@@ -189,6 +189,8 @@ func (s *Scheduler) SetFast(on bool) error {
 		return errors.New("sched: the event-driven decode path is set before the first pass")
 	case s.pp != nil || s.pd != nil:
 		return errors.New("sched: the event-driven decode path covers a colocated scheduler without pipeline stages")
+	case s.host != nil:
+		return errors.New("sched: the event-driven decode path does not poll a host tier's transfers")
 	case s.cfg.speculative() && (s.cfg.PageSize <= 1 || s.hybrid != nil):
 		return errors.New("sched: the event-driven decode path covers speculation over a paged pool without recurrent state")
 	case s.hybrid != nil && s.cfg.Mamba.ExtraBuffer && s.trackGrid() <= 0:
