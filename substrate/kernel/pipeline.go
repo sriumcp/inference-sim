@@ -476,8 +476,9 @@ func (k *Kernel) stageHost(b kernel.Batch, st *pipelineStage, draftKernels int) 
 			// it holds, so its replays are its layers' segments, or its breaks' regions under
 			// a breakable capture, not the whole model's.
 			if k.breakableCapture {
-				return time.Duration(float64(k.replayPerStep) *
-					float64(1+k.captureBreaksOf(st.layers)))
+				regions := k.captureBreaksOf(st.layers)
+				return time.Duration(float64(k.replayPerStep)*float64(1+regions)) +
+					k.regionDispatch(regions)
 			}
 			return time.Duration(float64(k.replayPerStep) *
 				float64(price.PiecewiseSegmentsOf(st.totalLayers, st.layers)))

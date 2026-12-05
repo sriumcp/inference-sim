@@ -6,6 +6,7 @@ import (
 	"github.com/inference-sim/inference-sim/engines/vllm/internal/upstream"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	latencykernel "github.com/inference-sim/inference-sim/substrate/kernel"
@@ -191,11 +192,15 @@ func TestNoDraftCostIsAddedOnTheBLISSide(t *testing.T) {
 		if got := spec.StepTime(batch); got != want {
 			rt.Fatalf("BLIS priced %d ticks; the kernel prices the verify-width batch at %d", got, want)
 		}
-		if without := plain.Kernel().StepTime(verify).NoOverlap; decodes > 0 &&
-			without >= spec.Kernel().StepTime(verify).NoOverlap {
-			rt.Fatalf("with %d decodes the batch costs %v without a drafter and %v with one; the "+
-				"kernel's price does not carry the draft passes", decodes, without,
-				spec.Kernel().StepTime(verify).NoOverlap)
+		// The draft passes are device time. The host's share is left out of the comparison: a
+		// deployment with no drafter prices a 1 + K token decode as a step that is not a uniform
+		// decode, which replays piecewise and pays its eager regions, where the speculating
+		// pool's uniform verify batch replays a full graph.
+		device := func(e kernel.StepEstimate) time.Duration { return e.NoOverlap - e.PerClass[kernel.ClassUncoveredHost] }
+		if without, with := device(plain.Kernel().StepTime(verify)), device(spec.Kernel().StepTime(verify)); decodes > 0 &&
+			without >= with {
+			rt.Fatalf("with %d decodes the batch's device time is %v without a drafter and %v with one; the "+
+				"kernel's price does not carry the draft passes", decodes, without, with)
 		}
 	})
 }

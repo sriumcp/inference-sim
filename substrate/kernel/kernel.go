@@ -173,6 +173,13 @@ type Kernel struct {
 	// breakableCapture is whether the model runs under a breakable capture at all, which a
 	// pipeline stage with no attention layer of its own (captureBreaks 0) still does.
 	breakableCapture bool
+	// eagerRegion is the host time one eager region of a breakable capture costs a step that
+	// replays piecewise: the Python dispatch of the region's ops, which the captured graph does
+	// not cover. Zero where the registry carries no entry.
+	eagerRegion time.Duration
+	// hostCoverUncaptured is the host cover of a step that does not replay one FULL graph,
+	// under asynchronous scheduling (hostCoverOf). Zero where the registry carries no entry.
+	hostCoverUncaptured float64
 
 	// Constants lifted out of the coefficient set once, so the hot path reads fields
 	// rather than hashing strings.
@@ -1668,6 +1675,13 @@ func (k *Kernel) blockingHost(mode graphMode, kernels int) time.Duration {
 	return time.Duration(float64(k.launchBlocking) * float64(n))
 }
 
+// regionDispatch is the host time of n eager regions of a breakable capture. A breakable
+// capture replays a captured piece between regions and runs each region eagerly, so every
+// region pays the Python dispatch of its ops (the registry's host_eager_region).
+func (k *Kernel) regionDispatch(n int) time.Duration {
+	return time.Duration(float64(k.eagerRegion) * float64(n))
+}
+
 // modeHost is one step's launch-and-replay host cost under a graph mode, for a step that
 // launches kernels kernels (stepKernels plus the drafter's).
 func (k *Kernel) modeHost(mode graphMode, kernels int) time.Duration {
@@ -1683,7 +1697,8 @@ func (k *Kernel) modeHost(mode graphMode, kernels int) time.Duration {
 		// architectures, vllm/config/vllm.py:79-106). The break regions' own launches are
 		// dispatch, which launchSeconds charges per kernel in every mode.
 		if k.captureBreaks > 0 {
-			return time.Duration(float64(k.replayPerStep) * float64(1+k.captureBreaks))
+			return time.Duration(float64(k.replayPerStep)*float64(1+k.captureBreaks)) +
+				k.regionDispatch(k.captureBreaks)
 		}
 		return time.Duration(float64(k.replayPerStep) * float64(k.plan.PiecewiseSegments()))
 	default:

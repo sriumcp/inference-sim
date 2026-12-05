@@ -551,3 +551,115 @@ coefficients:
         derives at 70 to 93 us per launch for DeepSeek's eager runs and states for no Kimi-K3 run; the
         interconnect's socket transport, which NCCL_SOCKET_IFNAME=eth0 in the recipe suggests). With one deployment the
         two cannot be told apart. Applied only where the run states CUDA_LAUNCH_BLOCKING=1, scoped to the deployment it was fitted on, and named in the Result's assumptions.
+
+  - host_launch_eager_per_kernel:
+      value: 87.0
+      units: us_per_transfer
+      method: assumed
+      fitted: false
+      scope: {hardware: [b200], model: [minimax-m3, minimax-m3-mxfp8, minimax-m3-nvfp4], host_cpu: [x86]}
+      code_ids: [83cd605daf97a2ed4d96602bb5b26435e0c60586da3922a3a503cad2a0415776, ddea61b29bbff8a0106f156182383a143609b269ca1c4db051b6508b019e6dc4]
+      ci95: [83.0, 89.0]
+      sources:
+        - {kind: discussion, cite: "NVIDIA AISimulate forward-pass collection, nvidia--MiniMax-M3-NVFP4 on b200-sxm, vLLM 0.28.0, pure-tp4, concurrency 15: 5,366 live engine iterations, 2,557 of them prefill-carrying steps above 512 tokens (experiments/scripts/a22r/extract_live_iter.py of the research tree reads them); scripts/fit_host_eager_dispatch.py", role: primary}
+        - {kind: discussion, cite: "the DeepSeek-V4.1-Flash entry above (92.87 us, derived independently on an H200 enforce-eager serving run): the two uncompiled architectures agree within 6 percent", role: supporting}
+      rationale: >
+        Python dispatch per launch of a MiniMax-M3 step that runs with no CUDA graph, on b200. vLLM runs M3 on
+        breakable CUDA graphs with torch.compile off (MiniMaxM3Sparse* is in DEFAULT_BREAKABLE_CUDAGRAPH_ARCHITECTURES,
+        vllm/config/vllm.py), so a step above the capture ceiling pays the interpreter for every op, the same
+        mechanism the V4.1 entry names. Measured: every prefill-carrying step above 512 tokens takes a flat 140 ms
+        (768-1,024 tokens 140.2 ms, 2,048-4,096 tokens 144.8 ms; a decode step is 9 ms) because the host issues
+        about 1,100 launches the device finishes behind. Without this entry the kernel priced such a step at the
+        part-wide 7 us a launch: 55 ms median against 144 measured (median |log| error 0.81 on 2,624 mixed steps;
+        0.08 with it). The value is the grid minimum of the median |log(pred / measured)| over the 2,557 rows
+        above the ceiling, interval from 400 bootstrap resamples of rows (one run, so it understates the spread
+        between runs). METHOD assumed and fitted false: the value is backed out of whole-step times of one
+        deployment pair, M3 NVFP4 on b200, and no held-out end-to-end gate has returned for it. It is scoped to the
+        M3 checkpoints because the general form (every uncompiled architecture) has one other anchor, V4.1, and a
+        third would be needed to key it by architecture; the V4.1 entry's 92.87 us is the independent check.
+        The composition is the kernel's additive one; the host issues ahead of the device, so a step whose device
+        time exceeds the host time (16k-token chunks) is priced about 20 percent high, which the cover coefficient
+        of VAL-12 would remove once measured.
+
+  - host_launch_eager_per_kernel:
+      value: 87.0
+      units: us_per_transfer
+      method: transferred
+      transferred_from: "hardware=b200,model=minimax-m3-nvfp4"
+      transfer_rule: "the value fitted on b200 is carried unchanged to the other parts, on the assumption that their host CPU and driver dispatch an eager op as fast as the b200 nodes behind the AISimulate run"
+      fitted: false
+      scope: {hardware: [a100-80, a100-sxm, b300, gb200-nvl72, gb300, h100, h200, l40s, rtx6000pro-server], model: [minimax-m3, minimax-m3-mxfp8, minimax-m3-nvfp4], host_cpu: [x86, grace]}
+      code_ids: [83cd605daf97a2ed4d96602bb5b26435e0c60586da3922a3a503cad2a0415776, ddea61b29bbff8a0106f156182383a143609b269ca1c4db051b6508b019e6dc4]
+      sources:
+        - {kind: discussion, cite: "the b200 entry above (scripts/fit_host_eager_dispatch.py)", role: primary}
+      rationale: >
+        TRANSFERRED, AN ASSUMED TRANSFER, NOT A DERIVATION: the b200 value for MiniMax-M3 on every other part. The
+        term is host CPU and driver work, not GPU work; nothing measures it on another part, and the direction of
+        the error is unknown. It is carried rather than left absent because absent would fall back to the part-wide
+        7 us, which the b200 rows show is about 12 times too small for this model.
+
+  - host_eager_region:
+      value: 530.0
+      units: us_per_transfer
+      method: assumed
+      fitted: false
+      scope: {hardware: [b200], host_cpu: [x86]}
+      code_ids: [83cd605daf97a2ed4d96602bb5b26435e0c60586da3922a3a503cad2a0415776, ddea61b29bbff8a0106f156182383a143609b269ca1c4db051b6508b019e6dc4]
+      ci95: [460.0, 600.0]
+      sources:
+        - {kind: discussion, cite: "NVIDIA AISimulate forward-pass collection, nvidia--MiniMax-M3-NVFP4 on b200-sxm, vLLM 0.28.0, pure-tp4, concurrency 15: 309 prefill-carrying steps of at most 512 tokens; scripts/fit_host_eager_dispatch.py", role: primary}
+      rationale: >
+        Python dispatch of one eager region of a breakable CUDA capture, on b200: the host time a step that
+        replays piecewise pays for each attention layer's indexer and attention, which the captured graph cannot
+        hold (each such pair is one @eager_break_during_capture region, BreakableCUDAGraphWrapper, vLLM v0.31.0).
+        The plan states whether the architecture is breakable (plan.GraphPolicy.Breakable, from vLLM's own list)
+        and the kernel counts the regions; the cost is a host term keyed by code identity and host CPU and read
+        for no model by name. Measured on MiniMax-M3 on b200: a step of at most 512 tokens that carries a prefill
+        takes 35 ms above a decode step (60 attention layers, so about 0.55 ms a region, which at the 87 us of the
+        eager entry is six ops). A decode-only step replays a FULL graph and pays nothing here (decode steps are priced
+        at 0.88 of measured with or without it). Fitted on the 309 rows at or below the ceiling with the eager entry
+        at its fitted value; interval from 400 bootstrap resamples of rows. Median |log| error of those steps 0.91
+        before, 0.19 after. Applies to every architecture the engine states breakable on b200: the DeepSeek-V4
+        family, which the kernel already counted regions for (its prefill-only DeepSeek-V4.1-Flash rows on b200,
+        outside the fit, move from 0.15 below measured to 0.23 above it at all sizes: priced 17 to 27 percent high, mostly
+        from the V4.1 eager entry that applies above 512 tokens, and the region term moves the small chunks from
+        0.63 below to 0.17 above), and now MiniMax-M3. METHOD assumed, fitted false: one deployment pair, no held-out
+        end-to-end gate yet.
+
+  - host_eager_region:
+      value: 530.0
+      units: us_per_transfer
+      method: transferred
+      transferred_from: "hardware=b200,host_cpu=x86"
+      transfer_rule: "the value fitted on b200 is carried unchanged to the other parts, on the assumption that their host CPU and driver dispatch an eager op as fast as the b200 nodes behind the AISimulate run"
+      fitted: false
+      scope: {hardware: [a100-80, a100-sxm, b300, gb200-nvl72, gb300, h100, h200, l40s, rtx6000pro-server], host_cpu: [x86, grace]}
+      code_ids: [83cd605daf97a2ed4d96602bb5b26435e0c60586da3922a3a503cad2a0415776, ddea61b29bbff8a0106f156182383a143609b269ca1c4db051b6508b019e6dc4]
+      sources:
+        - {kind: discussion, cite: "the b200 entry above (scripts/fit_host_eager_dispatch.py)", role: primary}
+      rationale: >
+        TRANSFERRED, AN ASSUMED TRANSFER, NOT A DERIVATION: the b200 value for every other part, so that an
+        architecture the engine states breakable pays its eager regions on every chip it runs on. The term is host
+        CPU and driver work, not GPU work; nothing measures it on another part, and the direction of the error is
+        unknown (a slower host makes it optimistic, a faster one pessimistic). Without it the other parts would
+        price the regions at zero while b200 prices them, a difference the data do not support.
+
+  - host_cover_uncaptured:
+      value: 1.0
+      units: dimensionless
+      method: assumed
+      fitted: false
+      scope: {hardware: [a100-80, a100-sxm, b200, b300, gb200-nvl72, gb300, h100, h200, l40s, rtx6000pro-server], host_cpu: [x86, grace]}
+      code_ids: [83cd605daf97a2ed4d96602bb5b26435e0c60586da3922a3a503cad2a0415776, ddea61b29bbff8a0106f156182383a143609b269ca1c4db051b6508b019e6dc4]
+      sources:
+        - {kind: discussion, cite: "vLLM EngineCore.step_with_batch_queue (vllm/v1/engine/core.py): under asynchronous scheduling the next batch is scheduled and issued with non_block=True while the current one runs on the device", role: primary}
+      rationale: >
+        The host cover (design section 9.4, VAL-12) of a step that dispatches ops from the host: one that replays a
+        piecewise capture with eager regions between the pieces, or one past the capture ceiling that runs with no
+        graph. Under asynchronous scheduling the engine issues such a step's ops while the device still runs earlier
+        work, so the dispatch hides under device time and the step costs the longer of the two, not their sum
+        (cover 1). The kernel applies it only where the run schedules asynchronously (the stated flag, else the
+        image's rule) and never to a step that replays one FULL graph, whose launch entries were fitted with no
+        cover. ASSUMED WHOLE, NOT MEASURED: the per-forward iteration rows that fit the eager entries are timed one
+        forward at a time and fit best at cover 0, so they cannot measure serving overlap; the value is the
+        mechanism's bound, checked only end to end.

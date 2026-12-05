@@ -65,6 +65,7 @@ DraftPolicy.RetainedTokens # kernel: TestEachResolvedPlanSettingMovesAPrice
 DraftPolicy.Chain # kernel: TestEachResolvedPlanSettingMovesAPrice
 EngramPlacement.Host # kernel: TestEachResolvedPlanSettingMovesAPrice
 EngramPlacement.Shards # kernel: TestEachResolvedPlanSettingMovesAPrice
+GraphPolicy.Breakable # kernel: TestBreakableCapturePaysItsEagerRegionsOnAStepThatCarriesAPrefill
 GraphPolicy.CodeID # kernel: TestTheEnginePathCodeIDDecidesWhichHostCoefficientPrices
 GraphPolicy.Buckets # kernel: TestEachResolvedPlanSettingMovesAPrice
 GraphPolicy.Ceiling # kernel: TestEachResolvedPlanSettingMovesAPrice

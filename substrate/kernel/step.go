@@ -340,6 +340,9 @@ func (k *Kernel) priceStep(b, drafted kernel.Batch,
 	// kernel dispatch joins it, for the same reason — a kernel cannot run before it has
 	// been dispatched.
 	host := k.hostPerStepSplit(b, drafted, draftKernels) + seconds(k.launchSeconds(b, draftKernels))
+	if cover := k.hostCoverOf(b); cover > 0 {
+		host = uncoveredHost(host, perResource, cover)
+	}
 	perResource[idxHost] = host.Seconds()
 
 	// The breakdown map is the only thing that can allocate here. A caller that supplied

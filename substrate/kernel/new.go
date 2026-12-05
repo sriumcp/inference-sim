@@ -1079,6 +1079,16 @@ func (k *Kernel) lift(c *resolve.Coefficients, g *model.Graph, cacheBytes float6
 				"faster than the run (https://github.com/inference-sim/inference-sim/issues/2811)")
 		}
 	}
+	// The eager regions of a breakable capture (regionDispatch). Priced without it where the
+	// registry carries no entry, which is how every breakable architecture was priced before it.
+	k.eagerRegion = time.Duration(k.optional(c, "host_eager_region", false, "") *
+		float64(time.Microsecond))
+	// The host cover of steps that dispatch from the host (hostCoverOf); absent is cover zero.
+	k.hostCoverUncaptured = k.optional(c, "host_cover_uncaptured", false, "")
+	if k.hostCoverUncaptured < 0 || k.hostCoverUncaptured > 1 {
+		return fmt.Errorf("host_cover_uncaptured is %v; a cover is a share of device time, from 0 to 1",
+			k.hostCoverUncaptured)
+	}
 	k.replayPerStep = time.Duration(k.optional(c, "host_replay_graph_per_step", true,
 		hostWithout("graph replay cost")) * float64(time.Microsecond))
 	// How much of a step a captured graph covers, which sets the launch count rather

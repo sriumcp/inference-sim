@@ -26,7 +26,8 @@ CURRENT = yaml.safe_load((REG / "coefficients" / "cost-model-host-overheads.yaml
 HOST = {"host_admission_per_request", "host_admission_per_token", "host_admission_per_token_rust_frontend",
         "host_output_token", "host_completion", "host_step_per_request"}
 GRAPHS = {"host_launch_eager_per_layer", "host_launch_eager_per_kernel", "host_launch_per_kernel",
-          "host_launch_blocking_per_kernel", "host_replay_graph_per_step"}
+          "host_launch_blocking_per_kernel", "host_replay_graph_per_step", "host_eager_region",
+          "host_cover_uncaptured"}
 
 
 # Entries the file gained after the snapshot was taken. Each is checked by the other tests here (keyed,
@@ -38,6 +39,16 @@ ADDED_AFTER_SNAPSHOT = {
         "SGLang's admission delay on B200, fitted on fit-role concurrency-1 units only",
     ("host_launch_eager_per_kernel", ("h200",), ("deepseek-v4-pro",), "calibrated"):
         "row 29: DeepSeek-V4-Pro's uncompiled prefill dispatch on H200, fitted on fit-role units only",
+    ("host_launch_eager_per_kernel", ("b200",), ("minimax-m3", "minimax-m3-mxfp8", "minimax-m3-nvfp4"), "assumed"):
+        "MiniMax-M3's uncompiled dispatch on b200, fitted on one AISimulate iteration run",
+    ("host_launch_eager_per_kernel", ("a100-80", "a100-sxm", "b300", "gb200-nvl72", "gb300", "h100", "h200", "l40s", "rtx6000pro-server"), ("minimax-m3", "minimax-m3-mxfp8", "minimax-m3-nvfp4"), "transferred"):
+        "MiniMax-M3's uncompiled dispatch carried from b200 to every other part",
+    ("host_eager_region", ("a100-80", "a100-sxm", "b300", "gb200-nvl72", "gb300", "h100", "h200", "l40s", "rtx6000pro-server"), (), "transferred"):
+        "the b200 eager-region dispatch carried to every other part",
+    ("host_eager_region", ("b200",), (), "assumed"):
+        "the dispatch of one eager region of a breakable capture on b200, fitted on one AISimulate iteration run",
+    ("host_cover_uncaptured", ("a100-80", "a100-sxm", "b200", "b300", "gb200-nvl72", "gb300", "h100", "h200", "l40s", "rtx6000pro-server"), (), "assumed"):
+        "the host cover of a step that dispatches from the host under asynchronous scheduling, assumed whole",
     ("host_launch_blocking_per_kernel", ("h200",), ("kimi-k3",), "calibrated"):
         "the launch round trip of a run that states CUDA_LAUNCH_BLOCKING=1, calibrated on one Kimi-K3 H200 deployment, not held out",
 }

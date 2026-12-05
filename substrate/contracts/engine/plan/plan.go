@@ -478,6 +478,11 @@ type GraphPolicy struct {
 	// (engines/*/code_paths.json): the key of the host_launch_* and host_replay_graph_* coefficients.
 	// Empty means the engine states none, and then only an unkeyed coefficient prices a launch.
 	CodeID string
+	// Breakable is whether the architecture runs breakable CUDA graphs: a piecewise step is one
+	// captured piece for each eager region, and each attention layer's indexer and attention is
+	// such a region, run with Python dispatch rather than replayed. The engine states it from the
+	// upstream's own list of architectures; the cost model prices the regions.
+	Breakable bool
 }
 
 // GraphMode is how captured graphs are keyed.

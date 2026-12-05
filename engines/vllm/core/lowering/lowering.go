@@ -30,6 +30,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/units"
 
 	blisvllm "github.com/inference-sim/inference-sim/engines/vllm"
+	vlower "github.com/inference-sim/inference-sim/engines/vllm/core/lower"
 	"github.com/inference-sim/inference-sim/engines/vllm/core/rulepack/pack"
 	"github.com/inference-sim/inference-sim/engines/vllm/core/vllmsettings"
 )
@@ -538,6 +539,7 @@ func lower(in Input, eng vllmsettings.Settings, g *model.Graph, sp *model.Specul
 			"cudagraph_mode %q is not one this kernel prices; add it with its launch "+
 				"count rather than letting it fall through", eng.CUDAGraphMode)
 	}
+	p.Graphs.Breakable = vlower.Breakable(arch)
 	uniformDecodeWidth := 1 + spec
 
 	// The sequence cap and the capture ceiling (VllmConfig._set_cudagraph_sizes,

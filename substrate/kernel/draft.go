@@ -502,7 +502,7 @@ func (k *Kernel) liftStepTerms(c *resolve.Coefficients, g *model.Graph) error {
 	// Not under dual-batch overlap: vLLM leaves the breakable wrapper off when it micro-batches
 	// (vllm/v1/worker/gpu_model_runner.py:5396-5407).
 	dbo := k.low.Microbatch
-	if a := g.Global.Architecture; !dbo && (a == enginefacts.ArchDeepseekV41 || a == enginefacts.ArchDeepseekV4) {
+	if a := g.Global.Architecture; !dbo && (k.low.Graphs.Breakable || a == enginefacts.ArchDeepseekV41 || a == enginefacts.ArchDeepseekV4) {
 		k.breakableCapture = true
 		k.captureBreaks = k.captureBreaksOf(k.plan.Layers)
 	}

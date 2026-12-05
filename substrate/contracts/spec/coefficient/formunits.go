@@ -40,6 +40,8 @@ var FormUnits = []FormUnit{
 	{`^host_admission_per_request$`, vocab.UnitMicrosecondsPerRequest, "microseconds per request"},
 	{`^host_admission_per_token(_|$)`, vocab.UnitMicrosecondsPerToken, "microseconds per prompt token"},
 	{`^host_completion$`, vocab.UnitMicrosecondsPerRequest, "microseconds per request"},
+	{`^host_cover_uncaptured$`, vocab.UnitDimensionless, "a share of device time, from 0 to 1"},
+	{`^host_eager_region$`, vocab.UnitMicrosecondsPerXfer, "microseconds per eager region of a breakable capture"},
 	{`^host_gather_rate_uva$`, vocab.UnitBytesPerMicrosecond, "a byte rate"},
 	{`^host_launch_(eager_|blocking_)?per_kernel$`, vocab.UnitMicrosecondsPerXfer, "microseconds per kernel launch"},
 	{`^host_launch_eager_per_layer$`, vocab.UnitMicrosecondsPerLayer, "microseconds per layer"},
