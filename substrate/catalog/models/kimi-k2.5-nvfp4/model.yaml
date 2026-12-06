@@ -12,3 +12,4 @@ config:
 tokenizer:
   path: tiktoken.model
   sha256: b6c497a7469b33ced9c38afb1ad6e47f03f5e5dc05f15930799210ec050c5103
+drafters: [kimi-k2.5-eagle3-mla]
