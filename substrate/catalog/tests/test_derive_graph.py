@@ -11589,3 +11589,28 @@ def test_the_qwen35_small_kernel_counts_come_from_the_deriver():
     assert bf16["global"]["small_kernel_passes"] == {"sglang": 14, "vllm": 14}
     other = MODELS / "qwen3.6-35b-a3b" / "config.json"
     assert "small_kernel_passes" not in d.derive(other, "qwen3.6-35b-a3b")["global"]
+
+
+
+def test_a_per_layer_qk_norm_spanning_the_whole_width_follows_the_qkv_projection(tmp_path):
+    """MiniMax-M2's config states use_qk_norm with qk_norm_type per_layer: one q_norm weight of
+    num_attention_heads x head_dim and one k_norm weight of num_key_value_heads x head_dim a layer,
+    so q and k are normalized over their whole projected width. Each attention layer then carries,
+    right after qkv_proj, one elementwise pass that reads and writes q and k, named for a norm that
+    spans the whole width, and no collective (whether one runs is the engine's). The same config
+    with use_qk_norm false carries none, and a qk_norm_type the handler does not derive is refused."""
+    if not (MODELS / "minimax-m2.5").exists():
+        pytest.skip("minimax-m2.5 is not in the catalog")
+    g = _derived_edited(tmp_path, "minimax-m2.5")
+    for kind in g["layer_kinds"]:
+        roles = [n.get("role") for n in kind["nodes"]]
+        at = roles.index("qkv_proj")
+        ew = kind["nodes"][at + 1]
+        assert (ew["op"], ew["role"], ew["bytes_per_token"]) == ("Elementwise", "qk_norm_whole_rope", 2 * (48 + 8) * 128 * 2)
+        assert [n["op"] for n in kind["nodes"]].count("AllReduce") == 2  # attn_out and mlp_out only
+        assert kind["edges"] == [[i, i + 1] for i in range(len(kind["nodes"]) - 1)]
+    off = _derived_edited(tmp_path, "minimax-m2.5", lambda raw: raw.update(use_qk_norm=False))
+    for kind in off["layer_kinds"]:
+        assert "qk_norm_whole_rope" not in {n.get("role") for n in kind["nodes"]}
+    with pytest.raises(Exception, match="qk_norm_type"):
+        _derived_edited(tmp_path, "minimax-m2.5", lambda raw: raw.update(qk_norm_type="per_head"))
