@@ -265,9 +265,6 @@ func Lower(a *config.ServerArgs, g *model.Graph, chip *hardware.Chip) (*plan.Low
 	if a.DsaPrefillBackend != nil {
 		override("dsa_prefill_backend", *a.DsaPrefillBackend, dsaPricedAs, dsaReason)
 	}
-	if a.DsaPrefillBackend != nil {
-		p.SparsePrefill = *a.DsaPrefillBackend
-	}
 	if a.DsaDecodeBackend != nil {
 		override("dsa_decode_backend", *a.DsaDecodeBackend, dsaPricedAs, dsaReason)
 	}
@@ -460,6 +457,7 @@ func Lower(a *config.ServerArgs, g *model.Graph, chip *hardware.Chip) (*plan.Low
 		draft = p.Drafts.Chain + 1
 	}
 	p.Cache.WindowHolds = windowHolds(g, int(p.PageTokens), draft)
+	p.SparsePrefillHeadPad, p.SparsePrefillGather = sparsePrefillForm(g, chip, p.Cache.Record, a.DsaPrefillBackend)
 	return out, nil
 }
 
