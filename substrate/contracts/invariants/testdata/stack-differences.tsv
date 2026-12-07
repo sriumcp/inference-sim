@@ -14,3 +14,4 @@ VAL-8	partial	M2	open
 X10	ci	now	m3 plan publish (#84: the plan table still lists M1)
 X27	ci	now	m3 plan publish (#84: the plan table still lists M1)
 LIF-4	ci	now	m3 plan publish (#84: the plan table still lists M1)
+X2	partial	M4	the engine-neutral pricing contract tests are in CI; the engine-word ratchet, the public-signature and scope-key checks are not yet

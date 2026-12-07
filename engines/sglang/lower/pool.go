@@ -457,6 +457,11 @@ func Lower(a *config.ServerArgs, g *model.Graph, chip *hardware.Chip) (*plan.Low
 	}
 	p.Cache.WindowHolds = windowHolds(g, int(p.PageTokens), draft)
 	p.SparsePrefillHeadPad, p.SparsePrefillGather = sparsePrefillForm(g, chip, p.Cache.Record, a.DsaPrefillBackend)
+	// SGLang's MLA prefill form depends on its backend, the cached prefix and graph capture
+	// (attention_backend_handler.py at v0.5.23: MHA one-shot or chunked-KV without a prefix or past
+	// chunked_prefix_cache_threshold, the absorbed method otherwise, and always under a captured
+	// prefill); that choice is not modelled, and the pool is priced in the absorbed form.
+	p.MLAPrefillAbsorbed = true
 	return out, nil
 }
 
