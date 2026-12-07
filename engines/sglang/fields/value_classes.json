@@ -149,6 +149,7 @@
    "value_classes": {
     "type": "enumerated",
     "covered": [
+     "cutedsl_mla",
      "dsa",
      "dsv4",
      "fa3",
@@ -529,6 +530,42 @@
     ],
     "stated": [
      {
+      "value": "flashinfer",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "cutedsl_mla",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "cutedsl_mla",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "cutedsl_mla",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "cutedsl_mla",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "cutedsl_mla",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "cutedsl_mla",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "trtllm_mla",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "trtllm_mla",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
       "value": "fa3",
       "trace": "config/testdata/serverargs.json"
      },
@@ -1275,6 +1312,18 @@
      {
       "value": "fa3",
       "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "cutedsl_mla",
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": "cutedsl_mla",
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": "cutedsl_mla",
+      "trace": "lower/testdata/sglang_lower.json"
      },
      {
       "value": "fa3",
@@ -1401,7 +1450,10 @@
        "python/sglang/srt/arg_groups/overrides.py:1423",
        "python/sglang/srt/arg_groups/overrides.py:1494"
       ],
-      "covered_by": []
+      "covered_by": [
+       "config/testdata/serverargs.json",
+       "lower/testdata/sglang_lower.json"
+      ]
      },
      {
       "values": [
@@ -1781,6 +1833,30 @@
      }
     ],
     "stated": [
+     {
+      "value": 16384,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 16384,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 16384,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 16384,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 16384,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 16384,
+      "trace": "config/testdata/serverargs.json"
+     },
      {
       "value": 128,
       "trace": "config/testdata/serverargs.json"
@@ -2703,6 +2779,46 @@
       "trace": "config/testdata/serverargs.json"
      },
      {
+      "value": null,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": null,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 32768,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 32768,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 32768,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 32768,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 32768,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 32768,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 32768,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 32768,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
       "value": 32768,
       "trace": "config/testdata/serverargs.json"
      },
@@ -3409,6 +3525,30 @@
      {
       "value": null,
       "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 32768,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 32768,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 32768,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 32768,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 32768,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 32768,
+      "trace": "lower/testdata/sglang_lower.json"
      },
      {
       "value": 262144,
@@ -3473,6 +3613,30 @@
      }
     ],
     "stated": [
+     {
+      "value": null,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": null,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": null,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": null,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": null,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": null,
+      "trace": "config/testdata/serverargs.json"
+     },
      {
       "value": null,
       "trace": "config/testdata/serverargs.json"
@@ -5064,6 +5228,30 @@
      {
       "value": false,
       "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": false,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": false,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": false,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": false,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": false,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": false,
+      "trace": "config/testdata/serverargs.json"
      }
     ],
     "classes": [
@@ -5322,6 +5510,30 @@
      }
     ],
     "stated": [
+     {
+      "value": false,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": false,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": false,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": false,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": false,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": false,
+      "trace": "config/testdata/serverargs.json"
+     },
      {
       "value": false,
       "trace": "config/testdata/serverargs.json"
@@ -7850,6 +8062,30 @@
       "trace": "config/testdata/serverargs.json"
      },
      {
+      "value": 1,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 1,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 1,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 1,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 1,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 1,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
       "value": 2,
       "trace": "config/testdata/serverargs.json"
      },
@@ -8299,6 +8535,30 @@
      }
     ],
     "stated": [
+     {
+      "value": 1,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 1,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 1,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 1,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 1,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 1,
+      "trace": "config/testdata/serverargs.json"
+     },
      {
       "value": 8,
       "trace": "config/testdata/serverargs.json"
@@ -9543,6 +9803,42 @@
       "trace": "config/testdata/serverargs.json"
      },
      {
+      "value": "fp8_e4m3",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "fp8_e4m3",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "fp8_e4m3",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "fp8_e4m3",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "fp8_e4m3",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "fp8_e4m3",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "auto",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "auto",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "auto",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
       "value": "auto",
       "trace": "config/testdata/serverargs.json"
      },
@@ -10281,6 +10577,18 @@
      {
       "value": "auto",
       "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "fp8_e4m3",
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": "fp8_e4m3",
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": "fp8_e4m3",
+      "trace": "lower/testdata/sglang_lower.json"
      },
      {
       "value": "fp8_e4m3",
@@ -10730,6 +11038,30 @@
      }
     ],
     "stated": [
+     {
+      "value": null,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": null,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": null,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": null,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": null,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": null,
+      "trace": "config/testdata/serverargs.json"
+     },
      {
       "value": null,
       "trace": "config/testdata/serverargs.json"
@@ -11786,6 +12118,46 @@
       "trace": "config/testdata/serverargs.json"
      },
      {
+      "value": 16384,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 16384,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 16384,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 16384,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 16384,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 16384,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 16384,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 16384,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 16384,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 16384,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
       "value": 32768,
       "trace": "config/testdata/serverargs.json"
      },
@@ -12688,6 +13060,46 @@
     ],
     "stated": [
      {
+      "value": 48,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 48,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 48,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 48,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 48,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 48,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 48,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 48,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": null,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": null,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
       "value": null,
       "trace": "config/testdata/serverargs.json"
      },
@@ -13572,6 +13984,46 @@
     ],
     "stated": [
      {
+      "value": 0.8,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 0.8,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 0.8,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 0.8,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 0.8,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 0.8,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 0.8,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 0.8,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 0.76963693359375,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 0.819672431640625,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
       "value": 0.85,
       "trace": "config/testdata/serverargs.json"
      },
@@ -14401,6 +14853,30 @@
      }
     ],
     "stated": [
+     {
+      "value": "<model>",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "<model>",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "<model>",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "<model>",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "<model>",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "<model>",
+      "trace": "config/testdata/serverargs.json"
+     },
      {
       "value": "<model>",
       "trace": "config/testdata/serverargs.json"
@@ -16255,6 +16731,30 @@
      },
      {
       "value": 1,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 1,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 1,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 1,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 1,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 1,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 1,
       "trace": "lower/testdata/sglang_lower.json"
      }
     ],
@@ -16881,6 +17381,30 @@
      }
     ],
     "stated": [
+     {
+      "value": "modelopt_fp4",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "modelopt_fp4",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "modelopt_fp4",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "modelopt_fp4",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "modelopt_fp4",
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": "modelopt_fp4",
+      "trace": "config/testdata/serverargs.json"
+     },
      {
       "value": null,
       "trace": "config/testdata/serverargs.json"
@@ -19758,6 +20282,54 @@
     ],
     "stated": [
      {
+      "value": 4,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 4,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 4,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 4,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 4,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 4,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 4,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 4,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 4,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 4,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 4,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 4,
+      "trace": "config/testdata/serverargs.json"
+     },
+     {
       "value": 8,
       "trace": "config/testdata/serverargs.json"
      },
@@ -21060,6 +21632,54 @@
      {
       "value": 1,
       "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 4,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 4,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 4,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 4,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 4,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 4,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
      },
      {
       "value": 8,

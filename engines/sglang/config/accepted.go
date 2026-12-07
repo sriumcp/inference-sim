@@ -76,7 +76,10 @@ var acceptedFields = map[string][]any{
 	// dsv4 is the backend SGLang's resolution sets for DeepSeek-V4 whatever the user states
 	// (model_overrides/deepseek_v4.py _deepseek_v4_overrides: overrides["attention_backend"] = "dsv4"),
 	// so stating it changes no resolved value; the InferenceX recipes state it.
-	"attention_backend":                   {nil, "flashinfer", "fa3", "dsa", "dsv4"},
+	"attention_backend": {nil, "flashinfer", "fa3", "dsa", "dsv4", "cutedsl_mla"},
+	// CuTe-DSL MLA decodes with TRT-LLM MLA prefill (_cutedsl_prefill_backend_fill), the pairing the pinned
+	// release names for an fp8 MLA cache on SM100 (oracle cases kimik25nvfp4-gb300-tp4-cutedsl-*).
+	"prefill_attention_backend":           {nil, "trtllm_mla"},
 	"stream_interval":                     nil,
 	"decode_log_interval":                 nil,
 	"flashinfer_allreduce_fusion_backend": {nil, "auto"},

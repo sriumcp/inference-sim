@@ -14470,6 +14470,7 @@
           "intel_xpu"
         ],
         "covered": [
+          "cutedsl_mla",
           "dsa",
           "dsv4",
           "fa3",

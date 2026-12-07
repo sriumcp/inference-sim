@@ -256,3 +256,39 @@ func TestKimiK25NVFP4OnGB300NamesTheExpertRampSubstitutionForThatPart(t *testing
 		t.Errorf("the expert-ramp substitution does not name the part it prices: %+v", n)
 	}
 }
+
+// Kimi K2.5 NVFP4 on GB300 with the MLA backends the pinned release names for an fp8 cache (CuTe-DSL MLA decode,
+// TRT-LLM MLA prefill, filled by SGLang's resolution): the pool lowers, and the plan's attention substitution
+// names both kernels, so the Result states the transfer.
+func TestKimiK25NVFP4LowersWithCuteDSLMLAAndNamesTheAttentionTransfer(t *testing.T) {
+	var c hardware.Chip
+	readYAML(t, "../../../substrate/catalog/hardware/gb300.yaml", &c)
+	c.Name = "gb300"
+	in := PoolInput{Deployment: pool(t, 4, "context_length: 32768\nmem_fraction_static: 0.8\nattention_backend: cutedsl_mla\nkv_cache_dtype: fp8_e4m3\n"),
+		Model: catalogGraph(t, "kimi-k2.5-nvfp4"), Chip: &c}
+	res, err := Resolve(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, d := AttentionBackends(&res.Args); p != "trtllm_mla" || d != "cutedsl_mla" {
+		t.Fatalf("backends prefill %q decode %q, want trtllm_mla and cutedsl_mla", p, d)
+	}
+	low, err := Pool(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := noteNamed(low, "attention_backend"); n == nil || n.Value != "prefill trtllm_mla, decode cutedsl_mla" {
+		t.Errorf("the attention substitution does not name the resolved pair: %+v", n)
+	}
+	if low.Plan.Cache.Record != "fp8" {
+		t.Errorf("cache record %q, want fp8", low.Plan.Cache.Record)
+	}
+	// The default backend is TRT-LLM MLA both ways, and its note names that one kernel.
+	def, err := Pool(PoolInput{Deployment: pool(t, 4, "context_length: 32768\nmem_fraction_static: 0.8\n"), Model: catalogGraph(t, "kimi-k2.5-nvfp4"), Chip: &c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := noteNamed(def, "attention_backend"); n == nil || n.Value != "trtllm_mla" {
+		t.Errorf("the default MLA backend's note: %+v, want trtllm_mla", n)
+	}
+}

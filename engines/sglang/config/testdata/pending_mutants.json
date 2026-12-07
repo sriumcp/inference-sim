@@ -4,7 +4,10 @@
   {
    "id": "config/attention.go:attentionBackends:==->!=#2:if prefill == nil || *prefill == \"\" {",
    "needs": {
-    "field": "prefill_attention_backend"
+    "value": [
+     "attention_backend",
+     "trtllm_mha"
+    ]
    },
    "stage": "S17",
    "issue": "inference-sim/blis-sglang#53"
@@ -20,23 +23,7 @@
   {
    "id": "config/attention.go:attentionBackendDefault:!=->==#1:if p != nil && d != nil && *p == *d {",
    "needs": {
-    "field": "prefill_attention_backend"
-   },
-   "stage": "S17",
-   "issue": "inference-sim/blis-sglang#53"
-  },
-  {
-   "id": "config/attention.go:attentionBackendDefault:&&->||#1:if p != nil && d != nil && *p == *d {",
-   "needs": {
-    "field": "prefill_attention_backend"
-   },
-   "stage": "S17",
-   "issue": "inference-sim/blis-sglang#53"
-  },
-  {
-   "id": "config/attention.go:attentionBackendDefault:!=->==#2:if p != nil && d != nil && *p == *d {",
-   "needs": {
-    "field": "prefill_attention_backend"
+    "field": "decode_attention_backend"
    },
    "stage": "S17",
    "issue": "inference-sim/blis-sglang#53"
@@ -44,7 +31,7 @@
   {
    "id": "config/attention.go:attentionBackendDefault:==->!=#1:if p != nil && d != nil && *p == *d {",
    "needs": {
-    "field": "prefill_attention_backend"
+    "field": "decode_attention_backend"
    },
    "stage": "S17",
    "issue": "inference-sim/blis-sglang#53"
@@ -141,21 +128,10 @@
    "issue": "inference-sim/blis-sglang#53"
   },
   {
-   "id": "config/attention.go:mlaBackendPageConstraints:||->&&#1:if (is(a, \"cutedsl_mla\") || is(d, \"cutedsl_mla\") || is(p, \"cutedsl_mla\")) && !in(32, 64) {",
-   "needs": {
-    "value": [
-     "attention_backend",
-     "cutedsl_mla"
-    ]
-   },
-   "stage": "S17",
-   "issue": "inference-sim/blis-sglang#53"
-  },
-  {
    "id": "config/attention.go:mlaBackendPageConstraints:||->&&#2:if (is(a, \"cutedsl_mla\") || is(d, \"cutedsl_mla\") || is(p, \"cutedsl_mla\")) && !in(32, 64) {",
    "needs": {
     "value": [
-     "attention_backend",
+     "prefill_attention_backend",
      "cutedsl_mla"
     ]
    },
@@ -417,6 +393,17 @@
    },
    "stage": "S17",
    "issue": "inference-sim/blis-sglang#53"
+  },
+  {
+   "id": "config/attention.go:mlaKVCacheDtypeChecks:!=->==#1:if !r.chip.isSM100() && r.chip.Capability[0] != 12 {",
+   "needs": {
+    "value": [
+     "attention_backend",
+     "trtllm_mla"
+    ]
+   },
+   "stage": "stated attention backends (trtllm_mla on a non-Blackwell part)",
+   "issue": "inference-sim/inference-sim#2344"
   }
  ],
  "equivalent": [

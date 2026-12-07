@@ -222,6 +222,11 @@
    "revision": "0fd0a5e6879298d3476e3b61852a79792a35ae3d",
    "licence": "nvidia open model license (substrate/catalog/models/kimi-k2.5-nvfp4/model.yaml)",
    "checkpoint_files": true
+  },
+  "kimi-k2.5-eagle3-mla": {
+   "repo": "lightseekorg/kimi-k2.5-eagle3-mla",
+   "revision": "9c0c42dfe8460a1d90ff9825de910fb51b0d293c",
+   "licence": "other (model card; substrate/catalog/models/kimi-k2.5-eagle3-mla/model.yaml)"
   }
  },
  "cases": [
@@ -2130,6 +2135,116 @@
     "kv_cache_dtype": "fp8_e4m3",
     "attention_backend": "tokenspeed_mla",
     "moe_runner_backend": "flashinfer_trtllm"
+   }
+  },
+  {
+   "name": "kimik25nvfp4-gb300-tp4-cutedsl-fill",
+   "model": "kimi-k2.5-nvfp4",
+   "chip": "GB300",
+   "args": {
+    "tp_size": 4,
+    "page_size": 64,
+    "context_length": 32768,
+    "max_prefill_tokens": 16384,
+    "schedule_policy": "fcfs",
+    "mem_fraction_static": 0.8,
+    "max_running_requests": 48,
+    "attention_backend": "cutedsl_mla",
+    "kv_cache_dtype": "fp8_e4m3"
+   }
+  },
+  {
+   "name": "kimik25nvfp4-gb300-tp4-cutedsl-prefill-trtllm",
+   "model": "kimi-k2.5-nvfp4",
+   "chip": "GB300",
+   "args": {
+    "tp_size": 4,
+    "page_size": 64,
+    "context_length": 32768,
+    "max_prefill_tokens": 16384,
+    "schedule_policy": "fcfs",
+    "mem_fraction_static": 0.8,
+    "max_running_requests": 48,
+    "attention_backend": "cutedsl_mla",
+    "prefill_attention_backend": "trtllm_mla",
+    "kv_cache_dtype": "fp8_e4m3"
+   }
+  },
+  {
+   "name": "kimik25nvfp4-gb300-tp4-cutedsl-page16",
+   "model": "kimi-k2.5-nvfp4",
+   "chip": "GB300",
+   "args": {
+    "tp_size": 4,
+    "page_size": 16,
+    "context_length": 32768,
+    "max_prefill_tokens": 16384,
+    "schedule_policy": "fcfs",
+    "mem_fraction_static": 0.8,
+    "max_running_requests": 48,
+    "attention_backend": "cutedsl_mla",
+    "kv_cache_dtype": "fp8_e4m3"
+   }
+  },
+  {
+   "name": "kimik25nvfp4-gb300-tp4-cutedsl-kv-e5m2",
+   "model": "kimi-k2.5-nvfp4",
+   "chip": "GB300",
+   "args": {
+    "tp_size": 4,
+    "page_size": 64,
+    "context_length": 32768,
+    "max_prefill_tokens": 16384,
+    "schedule_policy": "fcfs",
+    "mem_fraction_static": 0.8,
+    "max_running_requests": 48,
+    "attention_backend": "cutedsl_mla",
+    "kv_cache_dtype": "fp8_e5m2"
+   }
+  },
+  {
+   "name": "kimik25nvfp4-b200-tp4-prefill-trtllm",
+   "model": "kimi-k2.5-nvfp4",
+   "chip": "B200",
+   "args": {
+    "tp_size": 4,
+    "page_size": 64,
+    "context_length": 32768,
+    "max_prefill_tokens": 16384,
+    "schedule_policy": "fcfs",
+    "mem_fraction_static": 0.8,
+    "max_running_requests": 48,
+    "prefill_attention_backend": "trtllm_mla"
+   }
+  },
+  {
+   "name": "kimik25nvfp4-b200-tp4-kv-e5m2",
+   "model": "kimi-k2.5-nvfp4",
+   "chip": "B200",
+   "args": {
+    "tp_size": 4,
+    "page_size": 64,
+    "context_length": 32768,
+    "max_prefill_tokens": 16384,
+    "schedule_policy": "fcfs",
+    "mem_fraction_static": 0.8,
+    "max_running_requests": 48,
+    "kv_cache_dtype": "fp8_e5m2"
+   }
+  },
+  {
+   "name": "kimik25-h200-tp8-cutedsl",
+   "model": "kimi-k2.5",
+   "chip": "H200",
+   "args": {
+    "tp_size": 8,
+    "page_size": 64,
+    "context_length": 32768,
+    "max_prefill_tokens": 16384,
+    "schedule_policy": "fcfs",
+    "mem_fraction_static": 0.8,
+    "max_running_requests": 48,
+    "attention_backend": "cutedsl_mla"
    }
   }
  ]
