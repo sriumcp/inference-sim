@@ -15,6 +15,12 @@ global:
   small_kernel_passes:
     sglang: 19
     vllm: 19
+  positions:
+    length_keys:
+      max_position_embeddings: 262144
+    rope_scaling:
+      key: rope_parameters
+      rope_type: default
   weight_scale:
     elements: 16384
     bytes: 4

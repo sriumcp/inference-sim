@@ -145,6 +145,11 @@ type GlobalShape struct {
 	// original_max_position_embeddings to avoid degrading short sequences. Zero means it
 	// equals ContextWindow.
 	DefaultContextWindow int `yaml:"default_context_window,omitempty"`
+	// Positions are the checkpoint's position facts as its vendor configuration states them: the
+	// length keys of the text configuration and its RoPE scaling block. No engine rule is applied
+	// to them here. Each engine derives the context length it admits from them by its own
+	// upstream's rule (SUB-15). Nil means the graph predates the field.
+	Positions *Positions `yaml:"positions,omitempty"`
 
 	// Architecture is the model class the engine serves the checkpoint with, the
 	// configuration's architectures[0], such as "DeepseekV41ForCausalLM". It is the one
@@ -633,3 +638,28 @@ type Node struct {
 // Bool returns a pointer to b, for the fields that must be stated either way: HoldsEngineKV
 // and Shared.
 func Bool(b bool) *bool { return &b }
+
+// Positions are a checkpoint's position facts (GlobalShape.Positions).
+type Positions struct {
+	// LengthKeys are the text configuration's stated length keys among max_sequence_length,
+	// seq_length, max_seq_len, model_max_length and max_position_embeddings, by their
+	// configuration names. A key the configuration leaves out is absent.
+	LengthKeys map[string]int `yaml:"length_keys"`
+	// RopeScaling is the configuration's RoPE scaling block, with only the members that decide
+	// a length. Nil means the configuration states none, or an empty one.
+	RopeScaling *RopeScaling `yaml:"rope_scaling,omitempty"`
+}
+
+// RopeScaling is the length-deciding part of a RoPE scaling block, as stated.
+type RopeScaling struct {
+	// Key is the configuration key the block was read from: rope_scaling, or rope_parameters
+	// where the configuration uses that spelling.
+	Key string `yaml:"key"`
+	// RopeType and Type are the block's rope_type and its older spelling type; empty when unstated.
+	RopeType string `yaml:"rope_type,omitempty"`
+	Type     string `yaml:"type,omitempty"`
+	// Factor is the stated scaling factor; nil when unstated.
+	Factor *float64 `yaml:"factor,omitempty"`
+	// OriginalMaxPositionEmbeddings is the stated original_max_position_embeddings; nil when unstated.
+	OriginalMaxPositionEmbeddings *int `yaml:"original_max_position_embeddings,omitempty"`
+}

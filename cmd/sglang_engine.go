@@ -118,7 +118,12 @@ func (h sglangHost) Open(s engine.Spec) (sglangengine.Pool, error) {
 	if err != nil {
 		return sglangengine.Pool{}, err
 	}
-	ctx := in.Model.Global.ContextWindow
+	// The context length SGLang derives from the checkpoint's position facts (get_context_length);
+	// a graph that predates them carries the window the deriver wrote.
+	ctx, derived := sglanglower.DerivedContextLength(in.Model)
+	if !derived {
+		ctx = in.Model.Global.ContextWindow
+	}
 	if v, ok := args["context_length"]; ok {
 		if n, isInt := v.(int); isInt && n > 0 {
 			ctx = n

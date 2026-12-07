@@ -10186,6 +10186,42 @@ def declared_quant_method(cfg: dict[str, Any], raw: dict[str, Any]) -> str:
     return method.strip().lower() if isinstance(method, str) else ""
 
 
+# The configuration keys an engine reads a context length from, in the order SGLang prefers them
+# (CONTEXT_LENGTH_KEYS, srt/hf_transformers/common.py:679-691@c4af57ff); vLLM reads the same family.
+POSITION_LENGTH_KEYS = ("max_sequence_length", "seq_length", "max_seq_len", "model_max_length",
+                        "max_position_embeddings")
+# The scalar members of a RoPE scaling block that decide a context length; the per-dimension factor
+# lists of LongRoPE are not facts any engine's length rule reads.
+ROPE_LENGTH_MEMBERS = ("rope_type", "type", "factor", "original_max_position_embeddings")
+
+
+def position_facts(raw: dict[str, Any], model: str) -> dict[str, Any]:
+    """`global.positions`: the text config's length keys and its RoPE scaling block, as the vendor
+    config states them. These are checkpoint facts only. Each engine derives its effective context
+    length from them by its own rule, so no derived length is written here (SUB-15). The block is
+    read from rope_scaling, or from rope_parameters where the config states that spelling, and the
+    key it came from is recorded."""
+    text = text_config(raw)
+    keys = {}
+    for k in POSITION_LENGTH_KEYS:
+        v = text.get(k)
+        if v is None:
+            continue
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or int(v) != v or v < 1:
+            raise DeriveError(f"{model}: {k} is {v!r}, not a positive whole number")
+        keys[k] = int(v)
+    out: dict[str, Any] = {"length_keys": keys}
+    for where in ("rope_scaling", "rope_parameters"):
+        block = text.get(where)
+        if block is None and text is not raw:
+            block = raw.get(where)
+        if isinstance(block, dict) and block:
+            stated = {m: block[m] for m in ROPE_LENGTH_MEMBERS if block.get(m) is not None}
+            out["rope_scaling"] = {"key": where, **stated}
+            break
+    return out
+
+
 EXTRA_GLOBAL_KEYS = frozenset({"architecture", "weight_scale", "context_window",
                                "default_context_window",
                                "pipeline_boundary_bytes_per_token"})
@@ -10621,6 +10657,7 @@ def _derive(config_path: Path, model: str) -> dict[str, Any]:
         raise DeriveError(f"{model}: handler restates global {sorted(clash)}, which "
                           f"derive() computes itself")
     graph["global"].update(extra_global)
+    graph["global"]["positions"] = position_facts(raw, model)
     scale = int_group_scale(cfg, raw, model)
     if scale and graph["global"]["weight_dtype"] in ("int4", "int8"):
         if graph["global"].get("weight_scale") not in (None, scale):

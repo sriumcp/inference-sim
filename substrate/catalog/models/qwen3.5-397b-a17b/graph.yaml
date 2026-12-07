@@ -14,6 +14,12 @@ global:
   small_kernel_passes:
     sglang: 14
     vllm: 14
+  positions:
+    length_keys:
+      max_position_embeddings: 262144
+    rope_scaling:
+      key: rope_parameters
+      rope_type: default
 layer_kinds:
 - id: gdn_moe
   nodes:

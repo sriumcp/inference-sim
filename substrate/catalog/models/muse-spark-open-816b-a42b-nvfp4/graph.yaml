@@ -14,6 +14,12 @@ global:
   quant_method: modelopt
   context_window: 1048576
   pipeline_boundary_bytes_per_token: 32768
+  positions:
+    length_keys:
+      max_position_embeddings: 1048576
+    rope_scaling:
+      key: rope_parameters
+      rope_type: default
 layer_kinds:
 - id: swa_moe_bf16
   nodes:

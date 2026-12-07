@@ -11,6 +11,11 @@ global:
   tie_word_embeddings: true
   weight_dtype: bf16
   architecture: Gemma4ForConditionalGeneration
+  positions:
+    length_keys:
+      max_position_embeddings: 262144
+    rope_scaling:
+      key: rope_parameters
 layer_kinds:
 - id: swa_moe
   nodes:

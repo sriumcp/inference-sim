@@ -13,6 +13,9 @@ global:
   architecture: NemotronHForCausalLM
   quant_method: modelopt
   context_window: 262144
+  positions:
+    length_keys:
+      max_position_embeddings: 262144
 layer_kinds:
 - id: mamba
   nodes:
