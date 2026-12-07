@@ -14,3 +14,4 @@ VAL-8	partial	M2	open
 X10	ci	now	m3 plan publish (#84: the plan table still lists M1)
 X27	ci	now	m3 plan publish (#84: the plan table still lists M1)
 LIF-4	ci	now	m3 plan publish (#84: the plan table still lists M1)
+SGL-3	partial	M3	the checkpoint-facts contract test is in CI; the field-list completeness check and the T1 tier are not yet
