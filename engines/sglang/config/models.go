@@ -47,6 +47,9 @@ func (r *resolver) handleModelSpecificAdjustments() {
 	case r.isGptOss():
 		r.gptOssOverrides()
 		r.validateGptOssAttentionBackend()
+	case nemotronHFamily[r.model.Architecture]:
+		r.nemotronHOverrides()
+		r.handleMambaRadixCache()
 	}
 	if deepseekFamily[r.model.Architecture] && r.model.IsDeepseekDSA {
 		// SGLANG_DSA_PREFILL_DENSE_ATTN_KV_LEN_THRESHOLD is an environment default, not a field.

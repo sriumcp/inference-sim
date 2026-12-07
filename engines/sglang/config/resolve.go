@@ -77,6 +77,11 @@ type ModelFacts struct {
 	// MixedPrecisionMoEQuantAlgos is _mixed_precision_moe_quant_algos(hf_config): the quant_algo
 	// of the checkpoint's expert layers, upper case (model_overrides/qwen3_moe.py:17-26).
 	MixedPrecisionMoEQuantAlgos []string `json:"mixed_precision_moe_quant_algos"`
+	// ModelQuantization is ModelConfig.quantization, QuantAlgo is quantization_config.quant_algo and MlpHiddenAct is
+	// hf_config.mlp_hidden_act: what _nemotron_h_overrides reads (model_overrides/nemotron_h.py:31-55).
+	ModelQuantization *string `json:"model_quantization"`
+	QuantAlgo         *string `json:"quant_algo"`
+	MlpHiddenAct      *string `json:"mlp_hidden_act"`
 }
 
 func (m ModelFacts) useMLA() bool { return m.AttentionArch == "MLA" }

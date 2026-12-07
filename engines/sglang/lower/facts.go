@@ -86,6 +86,8 @@ type archFacts struct {
 	// (configs/model_config.py uses_compressed_kv_attention): attention_arch is MHA there, whatever
 	// the graph's attention nodes are called.
 	compressedKV bool
+	// mlpHiddenAct is hf_config.mlp_hidden_act where SGLang's resolution reads it (_nemotron_h_overrides).
+	mlpHiddenAct string
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -108,6 +110,8 @@ var archTable = map[string]archFacts{
 	// GPT-OSS: sliding-window and full attention with learned sinks over MXFP4 experts (the oracle's
 	// model_facts, cases gptoss-*).
 	"GptOssForCausalLM": {modelType: "gpt_oss", textModelType: "gpt_oss", attentionSinks: true},
+	// Nemotron-H: a hybrid of Mamba2 and attention layers over latent routed experts.
+	"NemotronHForCausalLM": {modelType: "nemotron_h", mlpHiddenAct: "relu2"},
 	// Qwen3.5 (qwen35.go): a hybrid of Gated DeltaNet and attention layers with a vision tower.
 	"Qwen3_5MoeForConditionalGeneration": {modelType: "qwen3_5_moe", fp8Block: []int{128, 128},
 		multimodal: true, textModelType: "qwen3_5_moe_text", visionLayers: 24, visionHidden: 1152},
@@ -141,6 +145,31 @@ func ModelFactsOf(g *model.Graph) (config.ModelFacts, error) {
 		m := "mxfp4"
 		f.QuantMethod = &m
 	}
+	if t.mlpHiddenAct != "" {
+		f.MlpHiddenAct = ptr(t.mlpHiddenAct)
+	}
+	// A ModelOpt checkpoint (quantization_config.quant_method modelopt) that stores its nodes in more than one
+	// quantized format is ModelOpt MIXED_PRECISION, which SGLang reads as modelopt_mixed, with the quant_algo of its
+	// routed experts (the oracle's cases nemotron3super-nvfp4-*). A single-format ModelOpt checkpoint is not covered.
+	modelopt := g.Global.QuantMethod == "modelopt"
+	if modelopt {
+		formats := map[model.DType]bool{}
+		var experts model.DType
+		g.EachNode(func(_ string, n model.Node) {
+			if n.WeightDType != "" && n.WeightDType != g.Global.WeightDType {
+				formats[n.WeightDType] = true
+				if n.Op == model.OpGroupedGEMM && !n.IsSharedExpert() {
+					experts = n.WeightDType
+				}
+			}
+		})
+		if len(formats) < 2 || experts != model.DTypeNVFP4 {
+			return config.ModelFacts{}, &NotLowered{Name: "a ModelOpt checkpoint that is not mixed precision with NVFP4 routed experts", Issue: issueLower}
+		}
+		m := "modelopt_mixed"
+		f.QuantMethod, f.ModelQuantization, f.QuantAlgo = &m, ptr(m), ptr("MIXED_PRECISION")
+		f.MixedPrecisionMoEQuantAlgos = []string{"NVFP4"}
+	}
 	if t.scaleFmt != "" {
 		sf := t.scaleFmt
 		f.QuantScaleFmt = &sf
@@ -163,7 +192,7 @@ func ModelFactsOf(g *model.Graph) (config.ModelFacts, error) {
 	// TestBlackwellModelFactsMatchTheOracle holds the four catalog graphs of DeepSeek-R1 and GLM-5
 	// to the oracle's reading of the header.
 	f.HasFP8WeightsInCheckpoint = arch == "DeepseekV3ForCausalLM" && g.Global.WeightDType == model.DTypeFP8
-	if t.fp8Block == nil && !mxfp4 {
+	if t.fp8Block == nil && !mxfp4 && !modelopt {
 		var mixed model.DType
 		g.EachNode(func(_ string, n model.Node) {
 			if n.WeightDType != "" && n.WeightDType != g.Global.WeightDType {
