@@ -38,3 +38,16 @@ for attention), refitted on exactly the same training split and scored on the sa
 ## Rules of the loop
 - A residual is fixed in phi or g, never by adding a theta key. A combined key is a named exception.
 - Every phi/g version and its held-out score is logged in ITERATIONS.md; S2/S3 are scored once per version.
+
+## Amendment 1 (after v1 was read): the target is a hardware-tied theta
+Reason: the requester clarified the goal: a coefficient set that does not grow with new engines
+or kernels, tied to the hardware. Recorded after v1's results were seen, so v1 is scored against
+both the original and the amended gates.
+- Tier HW (the target): one theta per chip and resource axis (GPU compute / HBM / L2 / launch),
+  shared by every kernel family. Everything that distinguishes one kernel from another must come
+  from phi, i.e. from code analysis of the kernel (tiles, stages, schedule, cluster, split-K,
+  swap-AB, extra passes), never from a fitted per-kernel number.
+- Primary split for tier HW: S2 (leave one family out, zero refit). S1 and S3 are also scored.
+- Gates for tier HW on S2, per family: G1-G3 as above, against B2 fitted on the held-out family
+  itself (the per-kernel refit today's registry needs) -- i.e. HW with no refit vs today with one.
+- Per-family theta (the original H0/H1) stays as the fallback tier and is reported as such.
