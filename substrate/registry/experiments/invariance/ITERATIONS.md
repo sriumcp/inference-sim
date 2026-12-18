@@ -220,3 +220,33 @@ change; the 64 -> 80 step appears in the prediction. Refit (S2 rule). FPM: tep2/
 bias rises from about -.1 toward 0 (EP decode medians down from .124/.095/.103/.087); pure-TP rows unchanged (Triton);
 EP rows at MoE rows 32-64 may rise above their current +.1 (a risk). The Triton step at 64 (BM16 swap -> BM64, measured
 +85 us vs +13 priced) is the next driver for pure-TP, not touched here.
+
+## Round 6 results (2026-12-18)
+Kernel level, vllm_fp8moe_flashinfer_cutlass fp8_block (r6a refit): median |err| in/S1/S2 .137/.143/.132 -> .131/.131/.118.
+Bias +.106 -> +.095. M2.7 shape, ep2/ep4, T >= 256: the over-prediction falls from +.10 to +.05. T 32-64 rises to +.11..+.14.
+At T 80, the predicted GEMMs barely move (+1 us): w13 is HBM-bound (281 us weights). The model's tile comp grows to only
+~0.75 of HBM time (209 -> 209 us waves path). The measured +70 us step at T 64 -> 80 stays unexplained.
+Refit S2 (median over 179 families): r6a physical-safe .163 (r5a .163); physical .165 (r5a .164). The S2 rule keeps
+physical-safe. MoE group S2 .1643 -> .1639.
+FPM dev, median |err| / bias, r5a -> r6a: tep2 decode .126/-.118 -> .117/-.108; tep4 .096/-.096 -> .082/-.081;
+dep2 .104/-.096 -> .106/-.101; dep4 .089/-.086 -> .094/-.090. EP prefill: tep2 .078 -> .084, tep4 .079 -> .089,
+dep2 .095 -> .098, dep4 .087 -> .089. Pure-TP: unchanged. Pooled .091/-.055 -> .094/-.058 (worse).
+At fixed r5a theta (no refit) the numbers are the same within .001, so the movement comes from the lowering.
+Direction vs declared: tep decode moved as declared. dep decode and pooled moved against it. The declared risk was
+rows at MoE input 32-64 going further over (they did: dep2 B 8-32 +.14..+.19, tep2 B 32-64 +.13..+.15). Kept: the
+change follows the source and improves the kernel family. The FPM worsening exposes an error that was compensating.
+Attribution: the EP-minus-TP deltas are priced (tep4 - pure-tp4, dep - tep). Every mode has the same step instead:
+the residual flips from about +.12 to about -.10 when the MoE input rows cross 64. Kernel data show the step in both
+backends:
+- FI ep2: 477 -> 546 us at 64 -> 80 (balanced routing).
+- Triton tp2: 439 -> 523 us; priced +13 us.
+Cause: both kernels widen their token tile at 64. Triton goes from BM16 + swap_ab to BM64; FlashInfer from tile_m 64
+to 128 (2 math WGs). Neither change moves HBM bytes. The measured +15-18% says the per-tile serial path (WGMMA on the
+padded token rows, per-k-block promotion, and the wait<0> drain) then exceeds the weight streaming. The waves form
+prices that path at about 0.75 of HBM time.
+Next driver: the per-tile cost at wide token tiles with few rows per expert, from the compiled kernels:
+- FlashInfer sm90 DeepGEMM 1D2D, tile_m 128: whether the two math WGs drift or run in lockstep (the lowering's
+  ilp = 2 assumes drift), and the stage count.
+- Triton BM64 at vLLM 0.25.1.
+Both sides of the step should improve together (EP and pure-TP decode at B <= 64 and B > 64).
+(breadth/results/*r6a*; step/results/run_step-r6a.log, step-breadth-h200_sxm-r6a-physical-safe.csv)
