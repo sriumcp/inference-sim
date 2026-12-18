@@ -35,7 +35,7 @@ import launch  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCR = os.environ.get("BLIS_INV_CACHE", os.path.expanduser("~/.cache/blis-invariance"))
-CFG_CACHE = os.path.join(HERE, "moe_triton_configs.json")   # generated snapshot of the tuned JSONs
+CFG_CACHE = os.path.join(SCR, "moe_triton_configs.json")   # generated snapshot of the tuned JSONs
 SMS = 132
 SMEM_SM = 228 * 1024        # hopper_facts.yaml: 228 KB smem / SM (227 KB opt-in per block)
 REGS_SM = 65536
@@ -330,11 +330,12 @@ AB = {"bfloat16": 2.0, "fp8": 1.0, "fp8_block": 1.0, "int4_wo": 2.0, "w4a16_mxfp
 def _git_show(repo, tag, path):
     try:
         return subprocess.run(["git", "-C", repo, "show", f"{tag}:{path}"], capture_output=True,
-                              text=True, check=True).stdout
+                              text=True, check=True, timeout=120).stdout
     except Exception:
         return None
 
 
+@functools.lru_cache(maxsize=None)
 def _git_ls(repo, tag, path):
     try:
         out = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "--name-only", tag, path],
@@ -366,7 +367,7 @@ def build_config_cache(needed):
         if fw == "vllm":
             sel = {"bfloat16": "", "fp8": ",dtype=fp8_w8a8", "fp8_block": ",dtype=fp8_w8a8,block_shape=[128,128]"}[dt]
             p = f"vllm/model_executor/layers/fused_moe/configs/E={E},N={N},device_name=NVIDIA_H200{sel}.json"
-            s = _git_show(vllm, tag, p)
+            s = _git_show(vllm, tag, p) if p in _git_ls(vllm, tag, "vllm/model_executor/layers/fused_moe/configs") else None
             if s:
                 hit = (p, json.loads(s))
         else:
@@ -386,6 +387,7 @@ def build_config_cache(needed):
             cache[key] = {"file": f"{fw}@{tag}:{hit[0]}", "cfg": js}
         else:
             cache[key] = None
+        print("cfg", key, "->", cache[key]["file"] if cache[key] else "default", file=sys.stderr, flush=True)
     json.dump(cache, open(CFG_CACHE, "w"), indent=0, sort_keys=True)
     return cache
 
@@ -454,6 +456,8 @@ def _router(A, d, mask, fw, graph=1, T=None, E=None, alt=0, cite=None):
 
 def _align(A, d, mask, numel, Eg, BM, graph=1, cite=C_ALIGN_V, alt=0):
     numel = np.asarray(numel, float)
+    if mask is None:
+        mask = np.ones(len(numel), bool)
     mpad = numel + Eg * (BM - 1)
     mpad = np.where(numel < Eg, np.minimum(numel * BM, mpad), mpad)
     sm = (numel < 1024) & (Eg <= 64)

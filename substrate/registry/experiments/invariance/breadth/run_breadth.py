@@ -67,7 +67,7 @@ def noise_sigma(d, floor=0.005, min_pairs=20):
     d["reg"] = np.floor(shape_med / np.log(4)).astype(int)
     best = {}
     for fam, g in d.groupby("family"):
-        p = g.pivot_table(index=key, columns="collection", values="lt", aggfunc="median", dropna=False)
+        p = g.groupby(key + ["collection"], dropna=False)["lt"].median().unstack("collection")  # observed shapes only
         reg = g.groupby(key, dropna=False)["reg"].first().reindex(p.index)
         for a, b in itertools.combinations(p.columns, 2):
             diff = (p[a] - p[b]); ok = diff.notna()

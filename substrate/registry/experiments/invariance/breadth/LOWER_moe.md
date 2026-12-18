@@ -175,4 +175,40 @@ lowering the sm90 heuristic in src-deepgemm-sgl, and the exact ep_scatter/gather
 
 ## Self-check (prior coefficients, `waves` form; measured/predicted p10 / p50 / p90)
 
-See the final report. Rows are 100% covered and every field is finite.
+Every row of every table has at least one launch, and every numeric field is finite.
+
+The `moe` table yields 16.2M launches (3 alts on the CUTLASS families); `wideep_moe` yields 122k,
+`wideep_context_moe` 6.7k and `wideep_generation_moe` 2.2k. 60% of `moe` rows contain a guessed launch.
+
+| table / kernel_source (dtype) | p10 | p50 | p90 | n |
+|---|---|---|---|---|
+| moe_torch_flow_cutlass bf16 / fp8 / fp8_block | 0.53 / 0.54 / 0.48 | 0.88 / 0.85 / 0.91 | 1.36 / 1.31 / 1.47 | 103k / 92k / 97k |
+| moe_torch_flow_nongated bf16 / fp8 / fp8_block | 0.67 / 0.73 / 0.69 | 0.98 / 0.96 / 1.23 | 1.41 / 1.41 / 1.71 | 25.5k / 26.1k / 729 |
+| moe_torch_flow (w4a16_mxfp4, OAI) | 1.36 | 2.03 | 3.14 | 3402 |
+| sglang_fused_moe_triton bf16 / fp8_block | 0.80 / 0.69 | 1.14 / 0.98 | 1.83 / 1.33 | 127k / 119k |
+| sglang_fused_moe_triton w4a16_mxfp4 (mapped to OAI, guessed) | 0.88 | 1.72 | 2.74 | 11.5k |
+| sglang_flashinfer_cutlass_moe bf16 | 1.37 | **3.23** | 3.91 | 17.3k |
+| sglang_marlin_moe int4_wo / mxfp4 / situ_as_silu | 0.71 / 0.93 / 1.20 | 1.80 / 1.75 / 1.47 | 4.63 / 2.84 / 2.79 | 25.2k / 3.1k / 488 |
+| vllm_fused_moe (0.19) bf16 / fp8 / fp8_block | 0.58 / 0.49 / 0.70 | 0.88 / 0.80 / 0.99 | 1.14 / 1.02 / 1.25 | 13k / 13k / 10.2k |
+| vllm_unquantizedfusedmoe_triton_tritonexperts | 0.62 | 0.89 | 1.11 | 52.9k |
+| vllm_fp8moe_triton_tritonexperts | 0.86 | 1.06 | 1.52 | 22.4k |
+| vllm_fp8moe_flashinfer_cutlass (fp8_block) | 0.51 | 0.96 | 1.45 | 30.2k |
+| vllm_modeloptfp8moe_flashinfer_cutlass (fp8) | 1.38 | **3.49** | 5.34 | 45.9k |
+| vllm_marlin_int4_moe (0.19) | 2.00 | **4.04** | 5.94 | 10.2k |
+| vllm_compressedtensors marlin (wna16 / wna16moe / w4a4mxfp4 situ) | 0.86 / 0.75 / 1.01 | 1.44 / 1.10 / 1.55 | 2.34 / 2.22 / 2.43 | 2.1k / 1.1k / 2.9k |
+| vllm_gptossmxfp4moe (OAI) | 0.97 | 1.29 | 1.87 | 5.8k |
+| vllm_mxfp4_moe (0.19.1, OAI) | 1.40 | **3.06** | 13.3 | 1.7k |
+| wideep_moe / wideep_compute_cutlass | 0.66 | 1.01 | 1.63 | 4.2k |
+| wideep_context_moe / deepepmoe | 0.72 | 0.90 | 1.41 | 954 |
+| wideep_generation_moe / deepepmoe | 0.74 | 0.97 | 1.11 | 720 |
+
+### Ratios beyond 3x: what was checked
+
+- **FlashInfer CUTLASS without autotune** (`vllm_modeloptfp8moe…` fp8, `sglang_flashinfer_cutlass_moe` bf16).
+  - The ratio rises from 1.1 at T=1 to about 4.5 at T≥32, then stays near 3 up to T=16384.
+  - Example: E=256, H=6144, I=2048, fp8, T=128 is measured at 14.3 ms. Streaming the 9.7 GB of weights once takes about 2 ms. TRT-LLM runs the same kernels autotuned (`moe_torch_flow_cutlass|fp8`) and sits at 0.85.
+  - Reading: neither collector autotunes FlashInfer, so the default tactic (`tactic=-1` in FusedMoeRunner) is used. It is likely a different kernel or tile, perhaps not TMA-WS. It is not lowered, and the lowering's 3 alts do not contain it.
+- **vLLM 0.19 `vllm_marlin_int4_moe`.** The ratio is about 4.5 at every T. The 0.24+ Marlin rows are at 1.1-1.5. So the 0.19 timed call ran something else (old collector, act_order or is_k_full, eager timing?). Unresolved.
+- **`vllm_mxfp4_moe` (0.19.1) and OAI in general.** The matmul_ogs opt_flags and routing kernels are guessed.
+
+No coefficient was fitted and no lowering was tuned to these ratios.

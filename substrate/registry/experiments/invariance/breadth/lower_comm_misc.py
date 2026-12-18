@@ -11,21 +11,19 @@ Three tables cannot be read by common.load as-is (no `latency` column, or `laten
 LOADERS[(dir, table)](sku) returns the frame the matching TABLES fn expects, with a correct `t` (s).
 Use it instead of common.load for those keys.
 
-Conventions for comm launches (stated once, used everywhere):
-  link_bytes = bytes crossing the busiest NVLink DIRECTION of one GPU (NVLink is full duplex, so the
-               max of egress and ingress), including protocol overhead on the wire (NCCL LL x2,
-               LL128 x128/120). NVLS / multimem (NVSwitch SHARP) traffic is counted the same way, at
-               the GPU's own ports: an `ld_reduce` of a chunk makes every GPU send its copy of the
-               chunk to the switch (egress) and the reducing GPU receive one reduced chunk; a
-               `multimem.st` makes the storing GPU send once and every other GPU receive once. So an
-               NVLS all-reduce costs (n+1)/n*S per GPU (vs 2(n-1)/n*S for a ring), all-gather and
-               reduce-scatter (n-1)/n*S; the switch's replication/reduction is free in this model.
-  link_steps = latency-bound synchronisation rounds: one-shot = 1, two-shot = 2, ring all-reduce
-               2(n-1), ring AG/RS n-1, NVLS all-reduce 2, NVLS AG/RS 1, alltoall 1.
-  hbm_bytes  = this GPU's local DRAM traffic of the launch (its buffer read by local and peer SMs,
-               local writes). Remote traffic is in link_bytes only.
-  Inter-node RDMA bytes (only sglang 0.5.6.post2 DeepEP rows with node_num > 1) are folded into
-  link_bytes scaled by RDMA_TO_NVL = NVLink/NIC datasheet bandwidth (guessed=1).
+Topology tiers (SCHEMA.md "Topology"; every byte charged to the tier it crosses):
+  link_bytes  = unicast NVLink (via NVSwitch) bytes in the busiest DIRECTION of one GPU (max of egress
+                and ingress), incl. protocol wire overhead (NCCL LL x2, LL128 x128/120).
+  nvls_bytes  = NVSwitch multicast / in-switch reduction traffic at the GPU's ports: ld_reduce makes
+                every GPU send its copy of a chunk and the reducer receive one reduced chunk; multimem.st
+                makes the storer send once and each other GPU receive once. NVLS all-reduce
+                (n+1)/n*S, NVLS AG/RS (n-1)/n*S, multicast one-shot (n-1)*S (ingress).
+  link_steps  = dependent NVLink round trips: one-shot 1, two-shot 2, NCCL hops x (1 LL/LL128, 2 Simple:
+                data + credit), DeepEP LL 2, DeepEP HT 1 + chunks per channel.
+  net_bytes / net_steps = per-NIC (rail) RDMA bytes / round trips (DeepEP internode, LL remote nodes).
+  pcie_*      = host-mapped polling (DeepEP HT dispatch host wait).
+  comm_sms    = SMs driving the transfer (NCCL CTAs after channel trimming, custom-AR blocks, DeepEP sms).
+  hbm_bytes   = this GPU's local DRAM traffic of the launch.
 """
 from __future__ import annotations
 
@@ -42,10 +40,6 @@ sys.path.insert(0, HERE)
 import launch  # noqa: E402
 
 SMS = 132
-# Hardware facts (datasheets): H200 SXM NVLink 900 GB/s total = 450 GB/s per direction; HGX H200
-# pairs each GPU with one ConnectX-7 400 Gb/s = 50 GB/s NIC.
-NVL_BW, NIC_BW = 450e9, 50e9
-RDMA_TO_NVL = NVL_BW / NIC_BW
 
 V = "vllm-project/vllm"
 G = "sgl-project/sglang"
@@ -90,68 +84,111 @@ class _B:
 
 
 # ============================================================================ NCCL model
-# NCCL algorithm/protocol choice: argmin over (algo, proto) of lat + nBytes/busBw with the tables of
-# src/graph/tuning.cc (v2.26.2-1: baseLat :128-131, hwLat NVLINK :140-142, Hopper llMaxBw/LL128/tree
-# caps :160-185, busBw/latency formulas :240-330, LL128 enable on sm90 :405-420). Graph search
-# results are NOT computed here: nChannels*bwIntra is taken as 16 x 20 GB/s (sm90SpeedArrayIntra,
-# src/graph/search.cc:918; 18 links x SM90_NVLINK_BW 20.6 GB/s = 370.8, src/graph/topo.h:17) -> guessed.
-# NVLS is off for <= 2 GPUs (src/transport/nvls.cc:157 `gpuCount <= 2`).
-NCCL_CITE = f"{N}@v2.26.2-1:src/graph/tuning.cc:128-330"
-RING_BW = 16 * 20.0      # GB/s, nChannels*bwIntra (guessed)
-NVLS_BW = 16 * 20.0      # GB/s (guessed)
-NCCL_CH = 16             # CTAs of a collective kernel = nChannels (guessed)
-LL_MAX = 141.0           # tuning.cc llMaxBws Hopper-N1
+# Topology of every measured collection (see LOWER_comm_misc.md "Topology"): one HGX H200 node, 8 GPUs,
+# each GPU 18 NVLink4 links into the NVSwitch fabric (NCCL fuses the switches into one NVS node),
+# NCCL link bw SM90_NVLINK_BW = 20.6 GB/s per link (src/graph/topo.h:17) -> 18 x 20.6 = 370.8 GB/s per GPU.
+NVL_LINKS, NVL_LINK_BW = 18, 20.6
+NCCL_NVL_TOTAL = NVL_LINKS * NVL_LINK_BW
+SM90_SPEEDS = [60.0, 50.0, 40.0, 30.0, 24.0, 20.0, 15.0, 12.0, 11.0, 6.0, 3.0]  # search.cc:918 (2.26.2)
+NCCL_CITE = (f"{N}@v<ver>:src/graph/search.cc(ncclTopoCompute,ncclTopoDupChannels),src/graph/connect.cc:452,"
+             "src/transport/nvls.cc:144-178,src/graph/tuning.cc(ncclTopoTuneModel),src/enqueue.cc:1734-1770")
+LL_MAX = 141.0           # tuning.cc llMaxBws Hopper-N1 (identical 2.23..2.30)
 WIRE = {"LL": 2.0, "LL128": 128.0 / 120.0, "Simple": 1.0}
-P2P_LL_THRESHOLD = 16384  # NCCL_P2P_LL_THRESHOLD default, src/enqueue.cc (per-peer bytes)
+# round trips per algorithm hop: LL/LL128 carry the flag in the data line (one-way, no credit
+# handshake); Simple waits for a head/tail credit from the receiver (data + credit = 2).
+HOP_RT = {"LL": 1.0, "LL128": 1.0, "Simple": 2.0}
+NT = {"LL": 512, "LL128": 640, "Simple": 512}            # include/device.h NCCL_*_MAX_NTHREADS
+THR = {"LL": 8, "LL128": 8, "Simple": 64}               # include/device.h:37-39 *_THREAD_THRESHOLD
+P2P_LL_THRESHOLD = 16384  # NCCL_P2P_LL_THRESHOLD default (per-peer bytes)
+
+
+def nccl_graphs(n):
+    """Reproduce the graph-search outcome on a single NVSwitch node (search.cc ncclTopoCompute):
+    ring/tree: speed = first sm90 speed <= maxBw (370.8); channels = floor(totalBw / speed) (each ring
+    consumes `speed` on the GPU<->NVS link) -> 6 x 60; ncclTopoDupChannels (bwIntra >= 50 on sm90 allows
+    it) -> 12 x 30; connect.cc:452 doubles comm->nChannels -> 24 CTAs (graph still 12 x 30 for tuning).
+    NVLS (n > 2, no NET): min=maxChannels = n (search.cc:975-982), totalBw *= n/(n-1) (:1011),
+    speed = first s with s*n <= that -> n=8: 8 x 50, n=4: 4 x 60; kernel uses nvlsChannels = 16
+    (nvls.cc:144,176)."""
+    sp = next(s for s in SM90_SPEEDS if s <= NCCL_NVL_TOTAL)
+    ch = int(NCCL_NVL_TOTAL // sp)
+    if sp >= 50.0:  # dup allowed (ccMin>80 forbids only bwIntra<50 with >4 channels)
+        ch, sp = ch * 2, sp / 2
+    ring = dict(gch=ch, bw=sp, cta=min(64, 2 * ch))
+    nvls = None
+    if n > 2:
+        tot = NCCL_NVL_TOTAL * n / (n - 1)
+        s = next(s for s in SM90_SPEEDS if s <= NCCL_NVL_TOTAL and s * n <= tot)
+        nvls = dict(gch=n, bw=s, cta=16)
+    return ring, nvls
 
 
 def nccl_choose(op, n, S):
-    """Return (algo, proto) NCCL picks for op on n GPUs of one NVSwitch node, S = nBytes (total)."""
+    """(algo, proto, ctas) NCCL picks: argmin lat + nBytes/busBw over tuning.cc's tables (baseLat,
+    hwLat NVLINK, Hopper caps; identical in 2.23.4, 2.26.2, 2.29.2, 2.30.7), then enqueue.cc channel
+    trimming (while nBytes < nc*nt*threshold: nc--; ring LL threshold *= nRanks, tuning.cc:489-493)."""
+    ring, nvls = nccl_graphs(n)
     if op == "alltoall":
-        return ("p2p", "LL" if S / n <= P2P_LL_THRESHOLD else "Simple")
+        return ("p2p", "LL" if S / n <= P2P_LL_THRESHOLD else "Simple", ring["cta"])
+    RB = ring["gch"] * ring["bw"]
     cands = []
     if op == "all_reduce":
         ns = 2 * (n - 1)
         r = n / ns
-        cands += [("ring", "LL", 6.6 + ns * 0.6, min(LL_MAX, RING_BW * 0.5) * r),
-                  ("ring", "LL128", 14.0 + ns * 1.9, min(RING_BW * 0.92, 16 * 36.7) * r),
-                  ("ring", "Simple", 8.4 + ns * 3.4, RING_BW * r)]
-        tb = min(RING_BW * 0.92, 16 * 38.7)
+        cands += [("ring", "LL", 6.6 + ns * 0.6, min(LL_MAX, RB * 0.5) * r),
+                  ("ring", "LL128", 14.0 + ns * 1.9, min(RB * 0.92, ring["gch"] * 36.7) * r),
+                  ("ring", "Simple", 8.4 + ns * 3.4, RB * r)]
+        tb = min(RB * 0.92, ring["gch"] * 38.7)
         cands += [("tree", "LL", 6.8 + 2 * (n - 1) * 0.6, min(tb / 3.8, LL_MAX) * 0.5),
-                  ("tree", "LL128", 14.0 + 2 * (n - 1) * 1.25, min(tb * 7 / 9, 16 * 36.7) * 0.5),
+                  ("tree", "LL128", 14.0 + 2 * (n - 1) * 1.25, min(tb * 7 / 9, ring["gch"] * 36.7) * 0.5),
                   ("tree", "Simple", 8.4 + 2 * (n - 1) * 4.0, tb * 0.5)]
-        if n > 2:
-            cands.append(("nvls", "Simple", 25.0, NVLS_BW * 5.0 / 6.0))
-    else:  # all_gather / reduce_scatter
+        if nvls:
+            cands.append(("nvls", "Simple", 25.0, nvls["gch"] * nvls["bw"] * 5.0 / 6.0))
+    else:  # all_gather / reduce_scatter (NVLS-tree/CollNet disabled: 1 node, no collnet; PAT needs 1 GPU/node)
         ns = n - 1
         r = n / ns
-        cands += [("ring", "LL", 6.6 + ns * 0.6, min(LL_MAX, RING_BW * 0.5) * r),
-                  ("ring", "LL128", 14.0 + ns * 1.9, min(RING_BW * 0.92, 16 * 36.7) * r),
-                  ("ring", "Simple", 8.4 + ns * 3.4, RING_BW * r)]
-        if n > 2:
-            cands.append(("nvls", "Simple", 25.0, NVLS_BW))
-    best = min(cands, key=lambda c: c[2] + S / (c[3] * 1e3))
-    return best[0], best[1]
+        cands += [("ring", "LL", 6.6 + ns * 0.6, min(LL_MAX, RB * 0.5) * r),
+                  ("ring", "LL128", 14.0 + ns * 1.9, min(RB * 0.92, ring["gch"] * 36.7) * r),
+                  ("ring", "Simple", 8.4 + ns * 3.4, RB * r)]
+        if nvls:
+            cands.append(("nvls", "Simple", 25.0, nvls["gch"] * nvls["bw"]))
+    algo, proto, _, _ = min(cands, key=lambda c: c[2] + S / (c[3] * 1e3))
+    if algo == "nvls":
+        return algo, proto, nvls["cta"]
+    nc = ring["cta"]
+    thr = THR[proto] * (n if (algo == "ring" and proto == "LL") else 1)
+    while S < nc * NT[proto] * thr and nc >= 2:
+        nc -= 1
+    return algo, proto, nc
 
 
-def nccl_launch(b, row, op, n, S, graph, alt=0, cite_extra=""):
-    algo, proto = nccl_choose(op, n, S)
+def nccl_launch(b, row, op, n, S, graph, alt=0, cite_extra="", ver="2.26.2-1"):
+    algo, proto, ctas = nccl_choose(op, n, S)
     f = WIRE[proto]
+    link = nv = 0.0
     if op == "all_reduce":
-        raw = (n + 1) / n * S if algo == "nvls" else 2 * (n - 1) / n * S
-        steps = 2 if algo == "nvls" else 2 * (n - 1)
-        hbm = 2 * S + raw
+        if algo == "nvls":   # ld_reduce (RS) + multimem.st (AG) through the switch
+            nv = (n + 1) / n * S
+            steps = 2 * HOP_RT[proto]
+        else:
+            link = 2 * (n - 1) / n * S * f
+            steps = 2 * (n - 1) * HOP_RT[proto]
+        hbm = 2 * S + 2 * (n - 1) / n * S
     elif op in ("all_gather", "reduce_scatter"):
-        raw = (n - 1) / n * S
-        steps = 1 if algo == "nvls" else n - 1
-        hbm = S + S / n + raw
-    else:  # alltoall
-        raw = (n - 1) / n * S
-        steps = 1
+        if algo == "nvls":
+            nv = (n - 1) / n * S
+            steps = HOP_RT[proto]
+        else:
+            link = (n - 1) / n * S * f
+            steps = (n - 1) * HOP_RT[proto]
+        hbm = S + S / n + (n - 1) / n * S
+    else:  # alltoall: grouped send/recv to all peers concurrently
+        link = (n - 1) / n * S * f
+        steps = HOP_RT[proto]
         hbm = 2 * S
-    b.add(row, alt=alt, name=f"nccl_{op}_{algo}_{proto}", grid=NCCL_CH, occ=1, hbm_bytes=hbm,
-          graph=graph, link_bytes=raw * f, link_steps=steps, link_gpus=n, guessed=1,
-          cite=NCCL_CITE + cite_extra)
+    b.add(row, alt=alt, name=f"nccl_{op}_{algo}_{proto}", grid=ctas, occ=1, hbm_bytes=hbm,
+          graph=graph, link_bytes=link, nvls_bytes=nv, link_steps=steps, link_gpus=n, comm_sms=ctas,
+          guessed=1, cite=NCCL_CITE.replace("<ver>", ver) + cite_extra)
 
 
 # ============================================================================ custom all-reduce kernels
@@ -165,10 +202,10 @@ def ca_vllm_kernel(b, row, n, S, graph, name="vllm_ca", cite=""):
     one = n == 2 or (n <= 4 and S < 512 * 1024) or (n <= 8 and S < 256 * 1024)
     if one:
         b.add(row, name=name + "_1stage", grid=blocks, occ=1, hbm_bytes=n * S + S, l2_bytes=n * S + S,
-              dep=2, graph=graph, link_bytes=(n - 1) * S, link_steps=1, link_gpus=n, cite=cite)
+              dep=2, graph=graph, link_bytes=(n - 1) * S, link_steps=1, link_gpus=n, comm_sms=blocks, cite=cite)
     else:
         b.add(row, name=name + "_2stage", grid=blocks, occ=1, hbm_bytes=3 * S + S / n, dep=3,
-              graph=graph, link_bytes=2 * (n - 1) / n * S, link_steps=2, link_gpus=n, cite=cite)
+              graph=graph, link_bytes=2 * (n - 1) / n * S, link_steps=2, link_gpus=n, comm_sms=blocks, cite=cite)
 
 
 def copy_launch(b, row, S, graph, name, cite, guessed=1, grid=None):
@@ -230,8 +267,8 @@ def lower_custom_allreduce(df):
                     copy_launch(b, i, S, 0, "fi_copy_in", cite)
                 b.add(i, name="fi_mnnvl_" + ("oneshot" if one else "twoshot"), grid=SMS, occ=1,
                       hbm_bytes=(n + 1) * S if one else 3 * S, dep=1 if one else 2, graph=g,
-                      link_bytes=(n - 1) * S if one else 2 * (n - 1) / n * S, link_steps=1 if one else 2,
-                      link_gpus=n, guessed=1, cite=cite)
+                      nvls_bytes=(n - 1) * S if one else 2 * (n - 1) / n * S, link_steps=1 if one else 2,
+                      link_gpus=n, comm_sms=SMS, guessed=1, cite=cite)
             elif S < ca_max:
                 cite = base + "vllm/distributed/device_communicators/custom_all_reduce.py(should_custom_ar);" \
                     "all_reduce_utils.py:31-37;csrc/custom_all_reduce.cuh(allreduce)"
@@ -244,10 +281,10 @@ def lower_custom_allreduce(df):
                 copy_launch(b, i, S, g, "symm_copy_in", cite)
                 if n in (4, 6, 8):
                     b.add(i, name="symm_multimem_all_reduce", grid=SMS, occ=1, hbm_bytes=S + S / n, dep=2,
-                          graph=g, link_bytes=(n + 1) / n * S, link_steps=2, link_gpus=n, guessed=1, cite=cite)
+                          graph=g, nvls_bytes=(n + 1) / n * S, link_steps=2, link_gpus=n, comm_sms=SMS, guessed=1, cite=cite)
                 else:
                     b.add(i, name="symm_two_shot_all_reduce", grid=SMS, occ=1, hbm_bytes=3 * S, dep=2,
-                          graph=g, link_bytes=2 * (n - 1) / n * S, link_steps=2, link_gpus=n, guessed=1, cite=cite)
+                          graph=g, link_bytes=2 * (n - 1) / n * S, link_steps=2, link_gpus=n, comm_sms=SMS, guessed=1, cite=cite)
                 copy_launch(b, i, S, g, "symm_copy_out", cite)
             else:
                 nccl_launch(b, i, "all_reduce", n, S, g, cite_extra=";" + base + "cuda_communicator.py(pynccl)")
@@ -270,7 +307,7 @@ def lower_custom_allreduce(df):
                     b.add(i, name="sgl_ca2_" + ("oneshot_push" if S <= push else ("oneshot_pull" if one else "twoshot_pull")),
                           grid=SMS, occ=1, hbm_bytes=(n + 1) * S if one else 3 * S, dep=2 if one else 3, graph=g,
                           link_bytes=(n - 1) * S if one else 2 * (n - 1) / n * S, link_steps=1 if one else 2,
-                          link_gpus=n, guessed=1, cite=cite)
+                          link_gpus=n, comm_sms=SMS, guessed=1, cite=cite)
                 else:
                     nccl_launch(b, i, "all_reduce", n, S, g, cite_extra=";" + base + "../parallel_state.py(pynccl)")
             else:
@@ -299,8 +336,12 @@ def lower_custom_allreduce(df):
                 b.add(i, name="trtllm_ar_" + ("oneshot" if one else "twoshot"), grid=SMS, occ=1,
                       hbm_bytes=(n + 1) * S if one else 3 * S, dep=1 if one else 2, graph=1,
                       link_bytes=(n - 1) * S if one else 2 * (n - 1) / n * S, link_steps=1 if one else 2,
-                      link_gpus=n, guessed=int(coll != "trtllm/1.3.0rc20"), cite=TRT_CITE)
+                      link_gpus=n, comm_sms=SMS, guessed=int(coll != "trtllm/1.3.0rc20"), cite=TRT_CITE)
     return b.frame()
+
+
+NCCL_TAG = {"nccl/2.23": "2.23.4-1", "nccl/2.26.2": "2.26.2-1", "nccl/2.29.2": "2.29.2-1",
+            "nccl/2.30.7": "2.30.7-1"}
 
 
 def lower_nccl(df):
@@ -311,13 +352,23 @@ def lower_nccl(df):
         op = r.op_name
         if r.kernel_source == "NCCL":
             # nccl-tests (-n iters back to back, -c 0): GPU-bound loop, host launch hidden -> graph=1
-            nccl_launch(b, i, op, n, S, 1, cite_extra=";" + COL + "/network/collect_nccl.py:84-130")
+            nccl_launch(b, i, op, n, S, 1, cite_extra=";" + COL + "/network/collect_nccl.py:84-130",
+                        ver=NCCL_TAG.get(r.collection, "2.26.2-1"))
         else:  # torch.distributed all_reduce from TRT-LLM image (eager)
-            nccl_launch(b, i, op, n, S, 0, cite_extra=";torch.distributed eager")
+            nccl_launch(b, i, op, n, S, 0, cite_extra=";torch.distributed eager", ver="2.30.7-1")
     return b.frame()
 
 
 # ============================================================================ DeepEP
+# DeepEP Config(num_sms, nvl_send_chunk, nvl_recv, rdma_send_chunk, rdma_recv) per num_ranks,
+# deep_ep/buffer.py:220-270 (v1.2.1): (dispatch, combine)
+DEEPEP_CHUNK = {8: ((6, 0), (4, 0)), 16: ((36, 20), (4, 12)), 32: ((32, 32), (1, 8)), 64: ((20, 28), (1, 20))}
+# Grouped top-k declared by the measured model recipes (aisimulate model_configs n_group/topk_group,
+# routed by collector/wideep/vllm/collect_moe_a2a.py:560-600): DeepSeek-V3/R1 (H 7168, E 256, k 8)
+# n_group 8, topk_group 4. All other measured shapes have n_group 1 or none.
+GROUPED = {(7168, 256, 8): (8, 4)}
+
+
 def _distinct_ranks(E, R, k):
     """E[# distinct ranks hit by k distinct experts drawn uniformly from E split evenly over R ranks]."""
     per = E // R
@@ -326,41 +377,60 @@ def _distinct_ranks(E, R, k):
     return R * (1 - p_miss)
 
 
-def deepep_ht(b, row, phase, Tk, H, k, E, R, sms, nodes, graph, dtype_bytes, cite, guessed):
-    """DeepEP normal (high-throughput). Intranode dispatch/combine kernels: grid = num_sms, 768 threads
-    (csrc/kernels/intranode.cu:480-504); channels = num_sms/2; per-channel chunk = num_max_nvl_chunked
-    send tokens 6 (dispatch) / 4 (combine) for 8 ranks (deep_ep/buffer.py:233-263).
-    Each token goes once to each distinct destination rank (dedup), bytes = hidden payload + topk
-    idx/weights (+ fp8 scales). Internode (nodes>1): one RDMA copy per distinct remote node, then NVLink."""
-    dr = _distinct_ranks(E, R, k)
+def _route(E, R, k, H, grouped):
+    """Expected distinct destination ranks per token."""
+    g = GROUPED.get((H, E, k)) if grouped else None
+    if g:
+        ng, tg = g
+        if ng % R == 0 or R % ng == 0:   # groups aligned with ranks: tg groups, spread over ranks
+            per_rank_groups = max(ng // R, 1)
+            return min(R, _distinct_ranks(tg * per_rank_groups, tg, k) if ng > R else tg)
+    return _distinct_ranks(E, R, k)
+
+
+def deepep_ht(b, row, phase, Tk, H, k, E, R, sms, nodes, graph, dtype_bytes, cite, guessed, grouped=False):
+    """DeepEP normal (high-throughput).
+    Intranode (nodes == 1): dispatch/combine kernel grid = num_sms, 768 threads (intranode.cu:480-504),
+    channels = num_sms/2; each token goes once to every distinct destination rank over NVLink;
+    chunk = nvl send tokens (buffer.py:233-263); link_steps = 1 + ceil(T / (channels*chunk)).
+    Internode (nodes > 1, internode.cu dispatch): one RDMA copy per distinct remote NODE to the
+    same-local-index GPU (rail-aligned), then NVLink forwarding to the target ranks there.
+    tests/test_internode.py:33-36 limits each token to num_topk_groups nodes (default min(nodes, 4))."""
     if phase == "dispatch":
         tok_bytes = H * dtype_bytes + (H / 128 * 4 if dtype_bytes == 1 else 0) + k * (8 + 4)
-        chunk = 6
+        ci = 0
     else:
         tok_bytes = H * 2
-        chunk = 4
+        ci = 1
     gpn = R // nodes
-    remote_ranks = dr * (R - 1) / R
-    if nodes == 1:
-        nvl = Tk * remote_ranks * tok_bytes
-        rdma = 0.0
-    else:
-        dn = nodes * (1 - (1 - 1 / nodes) ** k)  # distinct nodes hit (approx, independent experts)
-        rdma = Tk * dn * (nodes - 1) / nodes * tok_bytes
-        nvl = Tk * dr * (gpn - 1) / R * tok_bytes + rdma  # forwarded inside the node
+    nvl_chunk, rdma_chunk = DEEPEP_CHUNK.get(R, DEEPEP_CHUNK[64])[ci]
     ch = max(sms // 2, 1)
-    steps = 1 + math.ceil(Tk / (ch * chunk))
-    b.add(row, name=f"deepep_ht_{phase}", grid=sms, occ=1, hbm_bytes=Tk * tok_bytes + Tk * dr * tok_bytes,
-          dep=2, graph=graph, link_bytes=nvl + rdma * RDMA_TO_NVL, link_steps=steps, link_gpus=R,
-          guessed=guessed, cite=cite)
+    net = 0.0
+    nsteps = 0.0
+    if nodes == 1:
+        dr = _route(E, R, k, H, grouped)
+        nvl = Tk * dr * (R - 1) / R * tok_bytes
+        hbm = Tk * tok_bytes + Tk * dr * tok_bytes
+    else:
+        dn = min(nodes, 4)                           # nodes per token (group-limited)
+        dr_in = _distinct_ranks(E * dn // nodes, gpn * dn, k) / dn   # distinct ranks per hit node
+        net = Tk * dn * (nodes - 1) / nodes * tok_bytes            # per NIC (rail)
+        nvl = (Tk * dn * dr_in) * (gpn - 1) / gpn * tok_bytes       # NVLink forward inside the node
+        nsteps = 1 + math.ceil(Tk / (ch * max(rdma_chunk, 1)))
+        hbm = Tk * tok_bytes * (1 + dn * dr_in)
+    steps = 1 + math.ceil(Tk / (ch * max(nvl_chunk, 1)))
+    b.add(row, name=f"deepep_ht_{phase}" + ("_internode" if nodes > 1 else ""), grid=sms, occ=1,
+          hbm_bytes=hbm, dep=2, graph=graph, link_bytes=nvl, link_steps=steps, link_gpus=R,
+          net_bytes=net, net_steps=nsteps, comm_sms=sms, guessed=guessed, cite=cite)
 
 
 def deepep_ll(b, row, phase, Tk, H, k, E, R, nodes, graph, fp8, cite, guessed):
     """DeepEP low-latency: one message per (token, expert) selection, no dedup.
     dispatch msg = H (fp8) + H/128*4 scales + 16 header, or 2H+16 bf16; combine msg = 2H (bf16)
     (byte accounting of DeepEP tests/test_low_latency.py, matches the bandwidth columns: 2128 B/sel at
-    H=2048). grid = ceil(E / ceil(E/132)) CTAs (csrc/kernels/internode_ll.cu:351-390, :932-940);
-    two phases (send+count signal, receive) -> link_steps 2."""
+    H=2048). grid = ceil(E / ceil(E/132)) CTAs (internode_ll.cu:351-390, :932-940).
+    Same-node peers over NVLink (P2P), other nodes via IBGDA RDMA from this GPU's NIC; two phases
+    (send + count/flag signal, receive poll) -> 2 round trips on each tier used."""
     if phase == "dispatch":
         msg = (H + H / 128 * 4 + 16) if fp8 else (2 * H + 16)
     else:
@@ -368,40 +438,43 @@ def deepep_ll(b, row, phase, Tk, H, k, E, R, nodes, graph, fp8, cite, guessed):
     sel = Tk * k
     wg = math.ceil(E / SMS)
     grid = math.ceil(E / wg)
-    remote = sel * (R - 1) / R * msg
-    if nodes > 1:
-        gpn = R // nodes
-        nvl = sel * (gpn - 1) / R * msg
-        rdma = sel * (R - gpn) / R * msg
-        lb = nvl + rdma * RDMA_TO_NVL
-    else:
-        lb = remote
+    gpn = R // nodes
+    nvl = sel * (gpn - 1) / R * msg
+    net = sel * (R - gpn) / R * msg
     b.add(row, name=f"deepep_ll_{phase}", grid=grid, occ=1, hbm_bytes=Tk * H * 2 + sel * msg, dep=2,
-          graph=graph, link_bytes=lb, link_steps=2, link_gpus=R, guessed=guessed, cite=cite)
+          graph=graph, link_bytes=nvl, link_steps=2, net_bytes=net, net_steps=2 if nodes > 1 else 0,
+          link_gpus=R, comm_sms=grid, guessed=guessed, cite=cite)
 
 
 def lower_moe_a2a(df):
     """moe_a2a (vLLM 0.24 prepare/finalize around DeepEP; TRT-LLM 1.3.0rc11 DeepEP) -- one node, EP 8.
     Timed with CUDA events around the eager prepare()/finalize() calls
-    (collector/wideep/vllm/collect_moe_a2a.py:610-664) -> graph=0, plus host-side Python/notify
-    overheads not represented except as eager launches."""
+    (collector/wideep/vllm/collect_moe_a2a.py:610-664) -> graph=0.
+    HT dispatch (non-cached) has a HOST BUSY-WAIT: notify_dispatch writes the receive counts to
+    host-mapped memory and the CPU spins on them before it can size the outputs and launch the
+    dispatch kernel (deep_ep/buffer.py dispatch -> runtime intranode_dispatch, csrc/deep_ep.cpp
+    'while (true) ... moe_recv_counter'). Represented as pcie_steps = 1 (device->host mapped write
+    observed by the CPU) + the dispatch kernel launched eagerly after the sync (graph=0). The CPU
+    spin's own duration (Python/allocator work between) is not representable."""
     b = _B()
     for i, r in df.iterrows():
         be, ph = r.comm_backend, r.phase
         H, k, E, Tk, R = int(r.hidden_size), int(r.topk), int(r.num_experts), int(r.num_tokens), int(r.ep_size)
         nodes = int(r.node_num)
         dt = str(r.comm_dtype)
-        cite = DE + ":csrc/kernels/intranode.cu,internode_ll.cu;" + COL + "/wideep/vllm/collect_moe_a2a.py:600-690"
+        cite = DE + ":csrc/kernels/intranode.cu,internode_ll.cu;" + COL + "/wideep/vllm/collect_moe_a2a.py:560-690"
         if be.endswith("deepep_ht"):
             sms = int(r.sms) if int(r.sms) > 0 else 20
             if ph == "dispatch":
-                # get_dispatch_layout + notify_dispatch (1+num_ranks CTAs) + dispatch (+ host wait)
                 b.add(i, name="deepep_get_dispatch_layout", grid=max(1, math.ceil(Tk / 32)), occ=8,
                       hbm_bytes=Tk * k * 8 + Tk * R, graph=0, guessed=1, cite=cite)
-                b.add(i, name="deepep_notify_dispatch", grid=1 + R, occ=1, dep=4, hbm_bytes=R * R * 4 + E * 4, graph=0, link_bytes=R * R * 4,
-                      link_steps=2, link_gpus=R, guessed=1, cite=DE + ":csrc/kernels/intranode.cu:121-125")
+                b.add(i, name="deepep_notify_dispatch", grid=1 + R, occ=1, dep=4, hbm_bytes=R * R * 4 + E * 4,
+                      graph=0, link_bytes=R * R * 4, link_steps=2, link_gpus=R, comm_sms=1 + R,
+                      pcie_bytes=R * 4 + 8, pcie_steps=1, guessed=1,
+                      cite=DE + ":csrc/kernels/intranode.cu:121-125;csrc/deep_ep.cpp(intranode_dispatch host wait)")
             dbytes = {"bfloat16": 2, "default": 2, "nvfp4": 0.5, "fp8": 1}.get(dt, 2)
-            deepep_ht(b, i, ph, Tk, H, k, E, R, sms, nodes, 0, dbytes if ph == "dispatch" else 2, cite, 1)
+            deepep_ht(b, i, ph, Tk, H, k, E, R, sms, nodes, 0, dbytes if ph == "dispatch" else 2, cite, 1,
+                      grouped=True)
         else:
             fp8 = dt in ("fp8", "nvfp4")
             deepep_ll(b, i, ph, Tk, H, k, E, R, nodes, 0, fp8, cite, 1)
@@ -627,10 +700,9 @@ def lower_mhc(df):
 
 # ============================================================================ loaders
 def _data():
-    d = os.environ.get("AISIMULATE_DATA", "")
-    if not d:
-        raise SystemExit("set AISIMULATE_DATA")
-    return d
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    import common  # the experiment's one data location (env AISIMULATE_DATA or the cache)
+    return common.DATA
 
 
 def _glob(sku, op, table):

@@ -461,7 +461,8 @@ AIC_V41 = "AIC collector/sglang/collect_dsv41_module.py, dsv41_attention_runner.
 
 def load_dev(table="dsv41_module"):
     import glob
-    fs = glob.glob(f"{os.environ['AISIMULATE_DATA']}/h200_sxm/dsv41/*/*/{table}_perf.parquet")
+    import common  # noqa: E402
+    fs = glob.glob(f"{common.DATA}/h200_sxm/dsv41/*/*/{table}_perf.parquet")
     df = pd.concat([pd.read_parquet(f).assign(collection="/".join(f.split("/")[-3:-1]), fw=f.split("/")[-3]) for f in fs],
                    ignore_index=True)
     df = df[np.isfinite(df["latency"]) & (df["latency"] > 0)].copy()

@@ -83,7 +83,9 @@ class Chip:
 
 def smax(a, b, p):
     m = torch.clamp(torch.maximum(a, b), min=1e-30)
-    return m * (torch.pow(a / m, p) + torch.pow(b / m, p)) ** (1.0 / p)
+    # clamp the ratios away from 0: d(x^p)/dp = x^p log x is NaN at x = 0
+    ra = torch.clamp(a / m, min=1e-12); rb = torch.clamp(b / m, min=1e-12)
+    return m * (torch.pow(ra, p) + torch.pow(rb, p)) ** (1.0 / p)
 
 
 def tensors(L):

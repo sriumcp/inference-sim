@@ -31,3 +31,15 @@ and Triton -20% uniform (promotion not hidden), Triton 3 CTAs/SM ignored, TRT-LL
 Identical-code pairs give per-point sigma 0.8-2% (cuBLAS 1.0%, CUTLASS fp8 0.8%); perfect-model
 median 0.5-1.3% for most families. DeepGEMM vLLM vs SGLang differ 12-18% for identical configs:
 explained in code (vLLM JIT fixes N,K at compile time; different quant kernels; L2 protocol).
+
+## Breadth b1-light (2026-12-18): 7 op groups, 189 families, 37k rows, ONE 21-coefficient H200 set
+waves form, 3-fold S1/S2, 1 start (results/breadth-h200_sxm-b1-light.json, breadth/summarize.py).
+Median |rel err| per family: in 21.3%, S1 25.1%, S2 (unseen family, no refit) 24.0%; S2/in = 1.04.
+Per group (in / S2): gemm 17.3/18.8, linear 17.5/17.8, mla 17.8/21.8, moe 22.7/23.5,
+comm_misc 20.9/28.9, sparse 27.9/31.5, attention 35.0/29.3. 11/189 families within 2x floor.
+tau 0.435 (large per-family offsets): residual error is family-specific structure, not overfit.
+At bound: eps_fp8 (1.1), p (20, wants a hard max). Fabric: NVLink 360 GB/s (80% of nominal),
+NVLS 1.08 TB/s, launch 2.0 us, eager host 25 us/launch, per-CTA-wave 1.1 us.
+Worst families are measurement-definition problems (SGLang computescale is a dynamic-minus-
+static difference; wideep mlp has no collector) and named missing structure (eager host cost;
+Triton attention on the older mma.sync path; FlashInfer CUTLASS MoE default tactic).

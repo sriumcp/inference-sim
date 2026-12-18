@@ -17,20 +17,44 @@ COL = aisimulate@8ae6b65 `python/aisimulate/collector`. Clones are under `$BLIS_
 raises KeyError (not the ValueError it catches) or gets moe_a2a 1000× wrong. It needs
 `lower_comm_misc.LOADERS` (or `lower_comm_misc.load`).
 
-## How comm launches are represented
+## Topology of the measured systems
 
-- `link_bytes` counts the bytes crossing the busiest NVLink **direction** of one GPU (the larger of
-  egress and ingress), including protocol overhead on the wire: NCCL LL ×2, LL128 ×128/120.
-- NVLS/multimem (NVSwitch SHARP) is counted at the GPU's own ports, the same way. With `ld_reduce`, every GPU sends its
-  copy of the chunk to the switch and the reducer receives one reduced chunk. With `multimem.st`, the storer sends once and every
-  other GPU receives once. This gives NVLS all-reduce (n+1)/n·S per GPU (a ring is 2(n-1)/n·S) and NVLS AG/RS (n-1)/n·S. The switch's
-  replication and reduction cost nothing in this model.
-- `link_steps`: one-shot = 1, two-shot = 2, ring AR = 2(n-1), ring AG/RS = n-1, NVLS AR = 2,
-  NVLS AG/RS = 1, alltoall = 1, DeepEP LL = 2, DeepEP HT = 1 + ceil(T / (channels·chunk)).
-- `hbm_bytes` is this GPU's local DRAM traffic (its buffer read by local and peer SMs, plus local writes).
-  Remote bytes go only in `link_bytes`.
-- Inter-node RDMA bytes appear only in the sglang 0.5.6.post2 DeepEP rows with node_num>1. They are folded into
-  `link_bytes` × (450 GB/s NVLink per direction / 50 GB/s CX7 400G NIC) = ×9 (guessed=1).
+All collections in these tables were measured on one HGX H200 SXM system type (aisimulate `systems/h200_sxm.yaml`). Sources:
+- Per node: 8 GPUs (`num_gpus_per_node: 8`). Intra-node bandwidth 450 GB/s per GPU per direction (`intra_node_bw`).
+  This is NVLink4, 18 links per GPU, through 4 third-generation NVSwitch chips (NVIDIA HGX H200 datasheet / DGX H200 user guide).
+- NVLS (NVSwitch SHARP multicast and ld_reduce) is available on gen-3 NVSwitch. NCCL enables it for more than 2 GPUs (N:src/transport/nvls.cc:157).
+- NICs: `inter_node_bw: 50e9` per GPU, "1:1 CX7 NDR 400Gb/s" (h200_sxm.yaml:18). The collector's Slurm script binds one HCA per GPU
+  (COL/network/slurm/slurm_nccl_test_1node4gpu.sh:21 `NCCL_IB_HCA=mlx5_0,mlx5_1,mlx5_4,mlx5_5`). That gives 8 NICs per node, 1 per GPU.
+- PCIe 5.0 x16, 64 GB/s (`pcie_bw`).
+- Rail-optimised fabric: **assumed** (DGX SuperPOD reference architecture). Nothing in the collector states it, so it is guessed=1.
+
+| collection | GPUs used | nodes | tiers exercised |
+|---|---|---|---|
+| comm/nccl 2.23 / 2.26.2 / 2.29.2, torch 2.30.7 | 2, 4, 8 (`-g`/`-t num_gpus`) | 1 | NVLink; NVLS for n>2 |
+| comm/custom_allreduce vllm/sglang/trtllm | 2, 4, 8 (torchrun) | 1 | NVLink; NVLS for symm-mem multimem / FI mnnvl |
+| comm/moe_a2a vllm 0.24, trtllm 1.3.0rc11 | EP 8 (`node_num 1`) | 1 | NVLink, PCIe (host-mapped counters) |
+| comm/wideep_deepep_* sglang 0.5.12 | EP 8 | 1 | NVLink |
+| comm/wideep_deepep_* sglang 0.5.6.post2 | EP 8/16/32/64 (`node_num` 1/2/4/8) | **1-8** | NVLink + RDMA (one rail per GPU) |
+
+Only the sglang 0.5.6.post2 wideep rows with node_num>1 are multi-node.
+
+## How comm launches are represented (SCHEMA.md "Topology")
+
+- `link_bytes` counts unicast NVLink bytes in the busiest **direction** of one GPU (the larger of egress and ingress), including wire overhead: NCCL LL ×2, LL128 ×128/120.
+- `nvls_bytes` counts NVSwitch multicast or in-switch reduction traffic at the GPU's own ports. It never goes in link_bytes.
+  - With `ld_reduce`, every GPU sends its copy of the chunk and the reducer receives one reduced chunk.
+  - With `multimem.st`, the storer sends once and every other GPU receives once.
+  - This gives NVLS AR (n+1)/n·S, NVLS AG/RS (n-1)/n·S, and multicast one-shot (n-1)·S.
+- `link_steps` counts dependent round trips:
+  - one-shot 1, two-shot 2;
+  - NCCL hops × HOP_RT (LL and LL128 = 1, since flags travel with the data; Simple = 2, data plus a credit/flag round trip);
+  - DeepEP LL 2; DeepEP HT 1 + chunks per channel.
+- `net_bytes`/`net_steps` hold per-rail RDMA bytes and round trips. There is no fold into NVLink.
+- `comm_sms` is the number of SMs driving the transfer:
+  - NCCL: CTAs after channel trimming;
+  - custom AR: blocks;
+  - DeepEP: `num_sms` / the `sms` column (HT), or the LL grid.
+- `hbm_bytes` is this GPU's local DRAM traffic. No tier gets a software-specific coefficient.
 
 ## comm/custom_allreduce (bf16, `message_size` = elements)
 
@@ -47,13 +71,13 @@ Shape: `[1,size]` if size ≤ 4096, else `[size/4096, 4096]` (COL/network/collec
   n = 2/4/8) (V@v0.24.0:vllm/distributed/device_communicators/all_reduce_utils.py:31-37, custom_all_reduce.py:230-245).
 - Kernel (V@v0.24.0:csrc/custom_all_reduce.cuh:529-600; v0.31.0 :238-306): blocks = min(36,
   ceil(numel/8/512)), 512 threads. 1-stage if n==2 or (n≤4 and S<512 KB) or (n≤8 and S<256 KB), else 2-stage.
-  - 1-stage: link (n-1)S, steps 1.
-  - 2-stage: 2(n-1)/n·S, steps 2.
+  - 1-stage: link (n-1)S, steps 1, comm_sms = blocks.
+  - 2-stage: 2(n-1)/n·S, steps 2, comm_sms = blocks.
 - Symm-mem (S < 64M/32M/64M): copy-in, `multimem_all_reduce_` for n∈{4,6,8} on 9.0 (two-shot for n=2), copy-out
-  (symm_mem.py:117-156). The multimem kernel structure is guessed.
+  (symm_mem.py:117-156). The multimem AR goes to nvls_bytes; two-shot goes to link. The kernel structure is guessed.
 - 0.31: `VLLM_ALLREDUCE_USE_FLASHINFER` defaults to 1 (envs.py:1915). Backend auto → mnnvl. The sm90
   max is 64M/2M/0.5M for n = 2/4/8 (compilation/passes/fusion/allreduce_rms_fusion.py:104-109). It is one-shot iff S·n ≤ 1 MiB
-  (flashinfer@v0.7.0.post1:flashinfer/comm/trtllm_mnnvl_ar.py:44-51). guessed=1: is_buffer_size_sufficient and the workspace-init outcome were not modelled.
+  (flashinfer@v0.7.0.post1:flashinfer/comm/trtllm_mnnvl_ar.py:44-51). The multicast goes to nvls_bytes, and comm_sms = SM count. guessed=1: is_buffer_size_sufficient and the workspace-init outcome were not modelled.
 - Otherwise: the NCCL model below.
 
 **SGLang.**
@@ -73,39 +97,84 @@ Shape: `[1,size]` if size ≤ 4096, else `[size/4096, 4096]` (COL/network/collec
 
 ## comm/nccl (nccl-tests; `message_size` = total bytes / elem size)
 
-nccl-tests uses `-n iters -c 0` back-to-back, so it is GPU-bound and graph=1 (host enqueue assumed hidden).
+nccl-tests runs back-to-back (`-c 0`), so it is GPU-bound and graph=1. All lowering is in `nccl_graphs`/`nccl_choose`/`nccl_launch`. The constants below are identical at
+2.23.4, 2.26.2, 2.29.2 and 2.30.7 (checked in N at each tag). Cites are templated with the collection's version.
 
-The algorithm/protocol choice is the argmin of lat + nBytes/busBw over NCCL's own tables:
-- Source: N@v2.26.2-1:src/graph/tuning.cc (baseLat :128-131, NVLINK hwLat :140-142, Hopper llMaxBw/LL128/tree caps,
-  busBw/latency formulas :240-330).
-- NVLS is off for ≤2 GPUs (src/transport/nvls.cc:157).
-- Alltoall is P2P, LL when per-peer bytes ≤ 16 KiB.
+**Graph search** (intra-node, no NET):
+- SM90 NVLink bandwidth is 20.6 GB/s per link × 18 links (topo.h:17). Speed array {60,50,40,30,24,20,...} (search.cc:918).
+- Ring:
+  - The search reaches 6 channels at speed 60.
+  - ncclTopoDupChannels doubles this to 12 × 30 (search.cc:897-910).
+  - connect.cc:452 doubles nChannels again, giving **24 CTAs**.
+- NVLS:
+  - Channels min = max = min(32, n) when there is no NET (search.cc:975-982), with bw scaled by n/(n-1) (:1011). That is 8×50 at n=8 and 4×60 at n=4.
+  - The kernel runs `nvlsChannels` = NVLS_NCHANNELS_SM90 = **16 CTAs** (nvls.cc:144,176).
+- These are not the old 16 × 20 GB/s.
 
-What is **guessed**:
-- The graph-search result is not computed: nChannels·bwIntra = 16×20 GB/s (search.cc:918, topo.h:17), and grid = 16.
-- The same model is used for 2.23, 2.29 and 2.30.7 (only 2.26.2 was read).
+**Tuning** (tuning.cc):
+- Latency tables:
+  - baseLat: Tree {6.8,14,8.4}, Ring {6.6,14,8.4} µs.
+  - NVLink hwLat: Tree {.6,1.25,4}, Ring {.6,1.9,3.4}; NVLS 25.
+- Bandwidth adjustments:
+  - Ring: LL ×0.5, capped by Hopper llMaxBw 141; LL128 ×0.92, capped at 36.7 per channel.
+  - Tree: AR ×0.92 (38.7 per channel); LL /3.8; LL128 ×7/9.
+- busBw ratios: ring n/nsteps, NVLS AR 5/6, tree 0.5.
+- The choice is the argmin over (algo, proto). Tree/NVLS-tree/CollNet are never selected single-node (no NET, no CollNet), but they remain in the argmin.
 
-The resulting choice is ring LL for small messages and NVLS for large ones on 4 and 8 GPUs (crossover about 1 MB for 8-GPU AR). The data is consistent with NVLS:
-1 GiB AR on 8 GPUs gives busbw 460 GB/s, which a ring cannot reach on 450 GB/s links.
+**Channel trimming** (enqueue.cc:1734-1770):
+- `while nBytes < nc·nt·thr: nc--`, with thresholds LL 8 (×nRanks for ring LL), LL128 8, Simple 64 B/thread (device.h:37-39).
+- Max threads: LL 512, LL128 640, Simple 512.
+- comm_sms = the trimmed CTA count.
 
-## comm/moe_a2a, wideep_deepep_normal, wideep_deepep_ll (DeepEP, intranode unless node_num>1)
+**Bytes and steps:**
+- Ring AR: 2(n-1)/n·S·wire to link_bytes; steps 2(n-1)·HOP_RT.
+- Ring AG/RS: (n-1)/n·S·wire; steps (n-1)·HOP_RT.
+- NVLS: nvls_bytes as above; steps 2 (AR) or 1 (AG/RS) × HOP_RT.
+- Alltoall: P2P, LL when per-peer bytes ≤ 16 KiB; steps 1.
 
-**HT (normal)** (DE:csrc/kernels/intranode.cu:480-504, deep_ep/buffer.py:220-270):
-- Kernel: grid = num_sms (768 threads), channels = num_sms/2, chunk 6 (dispatch) or 4 (combine) at 8 ranks.
-- Each token goes once per distinct remote rank.
-- Payload: dispatch fp8 H + H/128·4 + topk·12, combine 2H.
-- Expected distinct ranks assume uniform routing (grouped top-k is ignored, guessed).
+The tuning model picks ring LL for small messages and NVLS for large ones (n=4, 8). A 1 GiB AR on 8 GPUs measures busbw 460 GB/s, which a ring cannot reach on 450 GB/s links, so the NVLS choice is consistent with the data.
+
+What is still guessed:
+- The NVLS kernel's internal round trips.
+- That per-channel caps are applied before the n/(n-1) scaling.
+- `tuner` plugins / env overrides are assumed absent.
+
+## comm/moe_a2a, wideep_deepep_normal, wideep_deepep_ll (DeepEP v1.2.1)
+
+**HT (normal)** (DE:csrc/kernels/intranode.cu:480-504, internode.cu; deep_ep/buffer.py:233-270 config table):
+- Kernel: grid = `sms` column (or num_sms), 768 threads → comm_sms = sms. Channels = sms/2.
+- Chunk sizes by rank count:
+
+  | ranks | dispatch nvl chunk | dispatch rdma chunk | combine nvl chunk | combine rdma chunk |
+  |---|---|---|---|---|
+  | 8 | 6 | - | 4 | - |
+  | 16 | 36 | 20 | 4 | 12 |
+  | 32 | 32 | 32 | 1 | 8 |
+  | 64 | 20 | 28 | 1 | 20 |
+
+- Payload per token: dispatch fp8 H + H/128·4 + topk·12; combine 2H.
+- Intranode: each token goes once per distinct remote local rank → link_bytes.
+- Internode:
+  - Each token goes once per distinct remote node: net_bytes = T·k_nodes·(nodes-1)/nodes·payload on this GPU's rail.
+  - net_steps = 1 + rdma chunks per channel.
+  - Then an NVLink forward to the local experts' ranks → link_bytes.
+- Routing:
+  - DeepEP tests use uniform random top-k intranode. test_internode limits each token to `num_topk_groups` nodes; k_nodes = min(nodes, 4) is guessed, since the default is None.
+  - moe_a2a (vLLM collector, collect_moe_a2a.py:560-600) applies the model's grouped top-k. DeepSeek-V3/R1 (H 7168, E 256, k 8) uses n_group 8, topk_group 4 (model configs). Distinct ranks are computed under that grouping.
 
 **LL** (DE:csrc/kernels/internode_ll.cu:351-390, 932-940):
-- Kernel: grid = ceil(E/ceil(E/132)).
-- One message per (token, expert): dispatch H+H/128·4+16 (fp8), combine 2H.
-- Payload sizes are confirmed by the table's bandwidth columns: 2128 and 4096 B/selection at H=2048.
+- Kernel: grid = ceil(E/ceil(E/132)) → comm_sms.
+- One message per (token, expert): dispatch H+H/128·4+16 (fp8), combine 2H. The table's bandwidth columns confirm this (2128 and 4096 B/selection at H=2048).
+- Same-node peers → link_bytes, remote nodes → net_bytes; steps 2 per tier used.
 
 **Timing.**
-- wideep_*: DeepEP tests via bench_kineto, i.e. kernel time only → graph=1.
-- moe_a2a: CUDA events around eager prepare/finalize (COL/wideep/vllm/collect_moe_a2a.py:610-664) → graph=0. HT dispatch also adds
-  get_dispatch_layout and notify_dispatch (1+R CTAs).
-- The host busy-wait of HT dispatch is not represented.
+- wideep_*: bench_kineto kernel time → graph=1.
+- moe_a2a: CUDA events around eager prepare/finalize (COL/wideep/vllm/collect_moe_a2a.py:610-664) → graph=0. HT dispatch also adds get_dispatch_layout and notify_dispatch (1+R CTAs).
+
+**Host busy-wait (HT dispatch).** The CPU spins on the host-mapped `moe_recv_counter` until notify_dispatch writes it, then allocates the outputs (DE:csrc/deep_ep.cpp, intranode_dispatch). It is represented as follows:
+- The notify launch carries pcie_bytes = R·4+8 and pcie_steps = 1 (the device→host counter write and the host's read round trip).
+- The dispatch launch is graph=0, so it pays the full launch cost after the wait.
+- The spin's extra host latency (polling interval, allocation) has **no field and is unrepresentable**.
 
 ## quantize/scale_matrix and computescale
 
@@ -151,21 +220,28 @@ Guessed=1 variants, with the same structure assumed:
   - [post+prenorm_gemm] = post + GEMM + big_fuse.
   - expand/contract = copies of (1+hc)·H·2 bytes per token.
 
-## Self-check (full data, PRIOR_MU, "waves")
+## Self-check (full data, PRIOR_MU, "waves", topology schema)
 
-Every row has at least one launch and all fields are finite. Medians of measured/predicted:
-- **custom_allreduce:** 0.33-0.85; p10 about 0.3.
-- **nccl:** AG/RS/AR 0.44-0.55, alltoall 0.94, torch.distributed 0.75.
-- **moe_a2a:** HT 0.49-0.71, LL 1.1-2.3 (TRT-LLM LL dispatch 2.3, p90 3.5).
-- **deepep_normal:** 0.68-1.06 (p90 2.2-2.9).
-- **deepep_ll:** 0.52-0.77.
-- **scale_matrix:** 0.39-0.56.
-- **computescale:** vLLM 0.33, TRT-LLM 0.58-0.66, SGLang 0.02-0.07 (17 non-zero rows; the measured quantity is a difference).
-- **mlp:** 0.54.
-- **mhc:** 0.89-1.2 for every variant.
+Every row has at least one launch and all fields are finite. Medians of measured/predicted (p10-p90 in `selfcheck()` output):
+- **custom_allreduce:** 0.49-0.96 (most 0.50-0.72). TRT-LLM 0.52-0.57.
+- **nccl:**
+  - AR 0.68; AG 0.82-0.87; RS 0.77-0.85.
+  - alltoall 1.20-1.22 (now under-predicted).
+  - torch.distributed AR 1.06.
+- **moe_a2a:**
+  - HT dispatch 1.12-1.18, combine 0.83-1.21.
+  - LL 1.5-3.2. The worst is TRT-LLM LL dispatch at 3.17.
+- **deepep_normal:** 1.48-1.56 at 0.5.12 (1 node); 1.23-1.32 at 0.5.6.post2 (1-8 nodes). p90 2-4.
+- **deepep_ll:** 1.07-1.21 (p10-p90 0.89-1.58).
+- **Non-comm tables** are unchanged:
+  - scale_matrix 0.39-0.56;
+  - computescale: vLLM 0.33, TRT-LLM 0.58-0.66, SGLang 0.02-0.07;
+  - mlp 0.54;
+  - mhc 0.72-1.45 (mostly about 0.96).
 
-Structural reasons predictions run high (no tuning was done):
-- The link_bw prior is 150 GB/s; large messages achieve about 260-340 GB/s by this byte accounting.
-- Every NCCL ring hop is priced at link_alpha (3 µs prior), but NCCL's own LL hop latency is 0.6 µs, so small ring rows are over-predicted. The schema has no
-  protocol-dependent step cost.
-- Each computescale "difference" launch still pays t_launch + c_cta.
+Structural unknowns (no tuning was done):
+- LL dispatch/combine are under-predicted by about 2-3×. The likely causes are per-(token, expert) message issue cost and the recv-side polling in moe_a2a eager timing. The schema has no per-message cost apart from steps.
+- The HT host spin is unrepresentable.
+- The NVLS kernel's internal round trips and the internode `num_topk_groups` default are guessed.
+- Rail-optimised fabric is assumed.
+- NCCL alltoall's P2P channel count is guessed.
