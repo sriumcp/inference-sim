@@ -147,3 +147,24 @@ Development FPM cells only (sealed never opened); theta r3u physical-safe until 
 Next driver (data): piecewise prefill host in TP modes, T = 2..64: predicted H 14.2 ms (eager attention 8.8 ms =
 41 framework ops/layer, piecewise glue 4.8 ms, replays 0.5 ms) vs 8.1 ms measured in total at pure-tp4 T=2
 (bias +.22..+.25).
+
+## Round 5 declaration (2026-12-18), written before any score with these changes
+Triton fp8 block-quant fused_moe_kernel from its compiled cubin (lowering/cubin_facts.yaml jit.kernels.
+moe_triton_fp8_block; sm_90a compile-only on the fork's CI through each engine's own launch code). Config the rows
+select: MiniMax-M2.7 (E 256, I/tp 1536/768/384/192) has no H200 JSON at any vLLM tag (moe_triton_configs.json
+snapshot), so get_default_config: BM64/BN128/BK128, 4 warps, 3 stages for M > 64 (BM16 below) - the config compiled.
+Facts: 236-238 regs (vLLM), 187-196 (SGLang) -> 2 CTAs/SM (register-bound; smem allows 3); lower_moe.py's formula
+64 + 1.5*BM*BN/threads = 160 -> 3. QGMMA (wgmma) x4 per k-step, wait 0 after it (no mma.sync); the k-loop is 262-271
+SASS instructions per warp (vLLM; SGLang 170-178), of which 128 FP32 (FMUL+FFMA scale) - the lowering prices only
+those 128 issue slots, not the other ~130 (address IADD3/ISETP/SEL, 12-14 LDGSTS, 11 LDS of scales, uniform ops).
+1. Occupancy from the compiled registers and smem (fallback: the formula, for configs not compiled).
+2. k-loop issue slots from the SASS loop length: CUDA-core ops per accumulator element per k-block =
+   64 * warps * (loop instructions - MMA instructions) / (BM * BN) (an issue slot = one warp instruction = 64 ops
+   at the FP32 rate, which on sm_90 is the issue rate); fallback: the promote expression (4 vLLM / 2 SGLang).
+3. Config sweep compiled for every other tuned/default fp8 block config the breadth rows select (fork CI
+   [moe-sweep]); their facts enter through the same lookup.
+Expected: Triton fp8_block MoE kernel bias (vllm tritonexperts -.12, vllm_fused_moe -.09, sglang -.07 median; -.29
+at the M2.7 shape M >= 1024, -.46 at I/tp <= 128) rises toward 0, most at large M and small I/tp (the waves become
+latency-bound at 2 CTAs/SM); small-M rows (|bias| < .05 now) may overshoot. Refit (eps_fp8, lat, t_chain, eps_cc may
+move); S2 rule picks the map. FPM: decode (MoE is the largest GPU term at 256-1024 tokens) bias rises from about -.10
+toward 0, prefill too; pooled median |err| down from .091.
