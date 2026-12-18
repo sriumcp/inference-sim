@@ -155,8 +155,15 @@ type kimiGemm struct {
 
 const kimiMaxCands = 64
 
+// hit is lower_gemm.gemm's L2 hit fraction at M (the same for every candidate).
+func (gm *kimiGemm) hit(fM float64) float64 {
+	N, K := gm.n, gm.k
+	wset := gm.copies*K*N*gm.eb + 1*(fM*K*gm.eb+fM*N*2)
+	return 1.0 / (1.0 + math.Pow(wset/gm.l2, 8))
+}
+
 // build writes candidate c's launches at M into gm.ls (lower_gemm.gemm main + splitk_reduce); false if invalid.
-func (gm *kimiGemm) build(c [3]float64, fM float64) (int, bool) {
+func (gm *kimiGemm) build(c [3]float64, fM, hit float64) (int, bool) {
 	N, K := gm.n, gm.k
 	BM, BN, SP := c[0], c[1], c[2]
 	if !(SP == 1 || math.Ceil(K/SP) >= 2*gm.bk) {
@@ -170,8 +177,6 @@ func (gm *kimiGemm) build(c [3]float64, fM float64) (int, bool) {
 	if SP > 1 {
 		U2 = U + 2*SP*fM*N*4
 	}
-	wset := gm.copies*K*N*gm.eb + 1*(fM*K*gm.eb+fM*N*2)
-	hit := 1.0 / (1.0 + math.Pow(wset/gm.l2, 8))
 	mcB := 1.0
 	if BM >= 128 && BN >= 128 {
 		mcB = 2.0
@@ -224,10 +229,11 @@ func (gm *kimiGemm) exact(e *coefs, n int) (G, H float64) { return e.seq(gm.ls[:
 // price is (G, H) of the cheapest candidate at M (pin _cat: least G + H, the first in candidate order), graph 0.
 func (gm *kimiGemm) price(e *coefs, M int) (float64, float64) {
 	fM := float64(max(M, 1))
+	hit := gm.hit(fM)
 	if !gm.prune {
 		best, bg, bh := math.Inf(1), 0.0, 0.0
 		for _, c := range gm.cands {
-			if n, ok := gm.build(c, fM); ok {
+			if n, ok := gm.build(c, fM, hit); ok {
 				if G, H := gm.exact(e, n); G+H < best {
 					best, bg, bh = G+H, G, H
 				}
@@ -237,7 +243,7 @@ func (gm *kimiGemm) price(e *coefs, M int) (float64, float64) {
 	}
 	arg, lmin := -1, math.Inf(1)
 	for i, c := range gm.cands {
-		n, ok := gm.build(c, fM)
+		n, ok := gm.build(c, fM, hit)
 		if !ok {
 			gm.lb[i] = math.Inf(1)
 			continue
@@ -251,7 +257,7 @@ func (gm *kimiGemm) price(e *coefs, M int) (float64, float64) {
 			arg, lmin = i, v
 		}
 	}
-	n, _ := gm.build(gm.cands[arg], fM)
+	n, _ := gm.build(gm.cands[arg], fM, hit)
 	ag, ah := gm.exact(e, n)
 	bound := (ag + ah) * (1 + 1e-9)
 	best, bg, bh := math.Inf(1), 0.0, 0.0
@@ -261,7 +267,7 @@ func (gm *kimiGemm) price(e *coefs, M int) (float64, float64) {
 		}
 		G, H := ag, ah
 		if i != arg {
-			n, _ := gm.build(c, fM)
+			n, _ := gm.build(c, fM, hit)
 			G, H = gm.exact(e, n)
 		}
 		if G+H < best {
@@ -274,8 +280,9 @@ func (gm *kimiGemm) price(e *coefs, M int) (float64, float64) {
 // checkBound reports whether lbTime bounds every valid candidate's exact price at M.
 func (gm *kimiGemm) checkBound(e *coefs, M int) bool {
 	fM := float64(max(M, 1))
+	hit := gm.hit(fM)
 	for _, c := range gm.cands {
-		n, ok := gm.build(c, fM)
+		n, ok := gm.build(c, fM, hit)
 		if !ok {
 			continue
 		}

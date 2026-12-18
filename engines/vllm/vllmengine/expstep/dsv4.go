@@ -39,7 +39,7 @@ func (c *lsJSON) check() error {
 
 var gemmColNames = []string{"grid", "occ", "units", "u_tc_bf16", "u_tc_fp8", "u_tc_tf32", "u_cc", "u_sfu", "skew",
 	"hbm_bytes", "l2_bytes", "dep", "link_bytes", "link_steps", "nvls_bytes", "net_bytes", "net_steps", "pcie_bytes",
-	"pcie_steps", "comm_sms", "mma_v2", "ilp", "host_ops", "u_chain", "u_gdep"}
+	"pcie_steps", "comm_sms", "mma_v2", "ilp", "host_ops", "u_chain", "u_gdep", "u_mchain", "smem_bytes"}
 
 type gemmJSON struct {
 	Off  []int  `json:"off"`
@@ -51,6 +51,7 @@ func rowLaunch(r []float64) launch {
 	l.grid, l.occ, l.units, l.tcBF16, l.tcFP8, l.tcTF32, l.cc, l.sfu, l.skew = r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8]
 	l.hbm, l.l2, l.dep, l.linkBytes, l.linkSteps, l.nvlsBytes, l.netBytes, l.netSteps = r[9], r[10], r[11], r[12], r[13], r[14], r[15], r[16]
 	l.pcieBytes, l.pcieSteps, l.commSMs, l.mmaV2, l.ilp, l.hostOps, l.uChain, l.uGdep = r[17], r[18], r[19], r[20], r[21], r[22], r[23], r[24]
+	l.uMchain, l.smem = r[25], r[26]
 	return l
 }
 
