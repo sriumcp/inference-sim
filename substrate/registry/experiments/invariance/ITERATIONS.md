@@ -69,3 +69,10 @@ Reason (user): vLLM 0.10.2 is too far from BLIS's pin. Replaced by a new pre-reg
 InferenceX's newest H200 epoch (primary ISL/OSL sweep) plus vLLM CI perf near the pin (12 models,
 8k/1k c128; held-out GLM-5.3, MiniMax-M2.5, MiniMax-M3, DeepSeek-V4-Pro; the ledger owner approved
 scoring post-cutoff rows as held-out).
+
+## Round 3 e2e pre-registration 2 declared 2026-12-18, before any e2e metric value was read
+e2e/PREREG2.md sha256 949a2fd89f8c5539fa341e16ac9af2386db930a67bfc72a1b8020d86befba1ea; cells: e2e/cells_dev.yaml (142), e2e/cells_heldout.yaml (84).
+Sources: InferenceX H200 vLLM v0.20.2/v0.21.0/v0.22.0 (+ v0.25.1, v0.21.0 for DeepSeek-V4-Pro;
+custom minimax-m3 image), ledger fit = dev, anchor = held-out, sealed never fetched; vLLM CI perf
+five nightlies within -148..+159 commits of the BLIS vLLM pin, 8k/1k c128, dev 7 models, held-out
+GLM-5.3, MiniMax-M2.5, MiniMax-M3, DeepSeek-V4-Pro.
