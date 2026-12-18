@@ -265,8 +265,8 @@ func (m *Metrics) ClientITLOverWindow(w MeasuredWindow) ClientITL {
 	}
 	gaps := measuredOwned(m.ClientGaps, m.StepOwners, func(o StepOwner) int { return o.ClientGaps }, inWindow)
 	return ClientITL{
-		MeanMs: CalculateMean(gaps), P50Ms: CalculatePercentile(gaps, 50), P90Ms: CalculatePercentile(gaps, 90),
-		P95Ms: CalculatePercentile(gaps, 95), P99Ms: CalculatePercentile(gaps, 99), Count: len(gaps),
+		MeanMs: gaps.Mean(), P50Ms: gaps.Percentile(50), P90Ms: gaps.Percentile(90),
+		P95Ms: gaps.Percentile(95), P99Ms: gaps.Percentile(99), Count: gaps.Len(),
 	}
 }
 
@@ -418,26 +418,26 @@ func (m *Metrics) buildMeasured() (MeasuredMetrics, measuredLatencies) {
 	lat.itlCount, lat.perUserCount = len(itls), len(perUser)
 
 	steps := measuredStepIntervals(m.AllITLs, m.StepOwners, inWindow)
-	out.StepIntervalMeanMs = CalculateMean(steps)
-	out.StepIntervalP90Ms = CalculatePercentile(steps, 90)
-	out.StepIntervalP99Ms = CalculatePercentile(steps, 99)
-	lat.stepCount = len(steps)
+	out.StepIntervalMeanMs = steps.Mean()
+	out.StepIntervalP90Ms = steps.Percentile(90)
+	out.StepIntervalP99Ms = steps.Percentile(99)
+	lat.stepCount = steps.Len()
 	client := measuredOwned(m.ClientGaps, m.StepOwners, func(o StepOwner) int { return o.ClientGaps }, inWindow)
-	lat.clientITLMean = CalculateMean(client)
-	lat.clientITLP50 = CalculatePercentile(client, 50)
-	lat.clientITLP90 = CalculatePercentile(client, 90)
-	lat.clientITLP95 = CalculatePercentile(client, 95)
-	lat.clientITLP99 = CalculatePercentile(client, 99)
-	lat.clientITLCount = len(client)
+	lat.clientITLMean = client.Mean()
+	lat.clientITLP50 = client.Percentile(50)
+	lat.clientITLP90 = client.Percentile(90)
+	lat.clientITLP95 = client.Percentile(95)
+	lat.clientITLP99 = client.Percentile(99)
+	lat.clientITLCount = client.Len()
 	chunks := measuredOwned(m.ClientChunkGaps, m.StepOwners, func(o StepOwner) int { return o.ClientChunkGaps }, inWindow)
-	lat.clientICLMean = CalculateMean(chunks)
-	lat.clientICLP50 = CalculatePercentile(chunks, 50)
-	lat.clientICLP90 = CalculatePercentile(chunks, 90)
-	lat.clientICLP95 = CalculatePercentile(chunks, 95)
-	lat.clientICLP99 = CalculatePercentile(chunks, 99)
-	lat.clientICLCount = len(chunks)
-	lat.stepP50 = CalculatePercentile(steps, 50)
-	lat.stepP95 = CalculatePercentile(steps, 95)
+	lat.clientICLMean = chunks.Mean()
+	lat.clientICLP50 = chunks.Percentile(50)
+	lat.clientICLP90 = chunks.Percentile(90)
+	lat.clientICLP95 = chunks.Percentile(95)
+	lat.clientICLP99 = chunks.Percentile(99)
+	lat.clientICLCount = chunks.Len()
+	lat.stepP50 = steps.Percentile(50)
+	lat.stepP95 = steps.Percentile(95)
 
 	out.GatewayQueueDelayMeanMs = CalculateMean(gateway)
 	out.GatewayQueueDelayP90Ms = CalculatePercentile(gateway, 90)
@@ -472,37 +472,28 @@ func reciprocalPerSecond(ms float64) float64 {
 	return 1000 / ms
 }
 
-// measuredStepIntervals returns, sorted, the AllITLs entries of the measured requests whose
-// completion is in the window, walking all in step with its owners.
-func measuredStepIntervals(all IntSeries, owners []StepOwner, inWindow func(int64) bool) []int64 {
+// measuredStepIntervals returns the AllITLs entries of the measured requests whose completion is
+// in the window, walking all in step with its owners.
+func measuredStepIntervals(all IntSeries, owners []StepOwner, inWindow func(int64) bool) latencyDist {
 	return measuredOwned(all, owners, func(o StepOwner) int { return o.Steps }, inWindow)
 }
 
 // measuredOwned is measuredStepIntervals for a series that StepOwners attributes by count:
 // Metrics.ClientGaps (count ClientGaps) or Metrics.ClientChunkGaps (count ClientChunkGaps). It
-// returns, sorted, the entries of the measured requests whose completion is in the window.
-func measuredOwned(all IntSeries, owners []StepOwner, count func(StepOwner) int, inWindow func(int64) bool) []int64 {
-	var out []int64
-	total := 0
-	for _, o := range owners {
-		if o.Phase.Measured() && inWindow(o.CompletionUs) {
-			total += count(o)
+// returns the entries of the measured requests whose completion is in the window, as a
+// latencyDist: the mean and percentiles of their sorted copy, without the copy.
+func measuredOwned(all IntSeries, owners []StepOwner, count func(StepOwner) int, inWindow func(int64) bool) latencyDist {
+	return latencyDistOf(func(emit func([]int64)) {
+		cur := seriesCursor{s: all}
+		for _, o := range owners {
+			n := count(o)
+			if o.Phase.Measured() && inWindow(o.CompletionUs) {
+				cur.take(n, emit)
+			} else {
+				cur.take(n, nil)
+			}
 		}
-	}
-	if total > 0 {
-		out = make([]int64, 0, total)
-	}
-	cur := seriesCursor{s: all}
-	for _, o := range owners {
-		n := count(o)
-		if o.Phase.Measured() && inWindow(o.CompletionUs) {
-			cur.take(n, func(piece []int64) { out = append(out, piece...) })
-		} else {
-			cur.take(n, nil)
-		}
-	}
-	sortInt64s(out)
-	return out
+	})
 }
 
 // sortInt64s sorts v ascending. The latency series it sorts are whole microseconds, usually over a narrow
