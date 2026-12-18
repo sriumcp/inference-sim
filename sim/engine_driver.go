@@ -120,6 +120,9 @@ type EngineDriver struct {
 
 	// reqs are the requests the engine holds, by ID.
 	reqs map[string]*driverReq
+	// endLog is the end of every batch apply has applied, in order: the step ends a pending
+	// decode run (driverReq.runStart) reads its gaps from.
+	endLog []int64
 	// inFlight are the batches scheduled and not yet completed, oldest first, each with when its
 	// step ends.
 	inFlight []driverBatch
@@ -255,6 +258,15 @@ type driverReq struct {
 	clientEnd    int64   // the end of the step that delivered the last of them
 	acceptCarry  float64 // the fraction of an accepted draft the request is owed
 	resumed      bool    // preempted after its first token, not yet emitting again
+	// A run of one-token decode steps not yet written to the request's ITL, ClientITL and
+	// ClientChunk lists (flushRun): the steps are endLog[runStart:runStart+runLen], the first
+	// one's gap measured from runPrev. Writing a long decode's gaps once, in order, instead of
+	// one entry per request per step leaves every list and value as before.
+	runStart, runLen int
+	runPrev          int64
+	// synced is the emitted count last written to the request's Metrics.Requests entry
+	// (syncEmitted); the entry is read only once the request leaves the driver or the run ends.
+	synced int
 	lookedUp     bool    // its first admission's prefix-cache lookup is recorded
 	prefillLeg   bool    // the prefill leg of a push-model pair: it ends with its transfer, not as a client response
 	remote       bool    // a decode sub-request whose prompt a peer's prefill computed (LandRemote)
@@ -435,6 +447,8 @@ func (d *EngineDriver) Run() {
 func (d *EngineDriver) Finalize() {
 	waiting, running := 0, 0
 	for _, r := range d.reqs {
+		d.flushRun(r)
+		d.syncEmitted(r)
 		if r.req.State == StateRunning {
 			running++
 		} else {
@@ -790,9 +804,13 @@ func (e *driverTimeoutEvent) dead(d *EngineDriver) bool {
 // *Request keeps its prompt alive for all of it, which grew a long agentic replay's memory without
 // bound (inference-sim#2201).
 func (d *EngineDriver) dropReq(id string) {
-	if r := d.reqs[id]; r != nil && r.timeout != nil {
-		r.timeout.req = nil
-		r.timeout = nil
+	if r := d.reqs[id]; r != nil {
+		d.flushRun(r)
+		d.syncEmitted(r)
+		if r.timeout != nil {
+			r.timeout.req = nil
+			r.timeout = nil
+		}
 	}
 	delete(d.reqs, id)
 }
@@ -1158,6 +1176,8 @@ func (d *EngineDriver) apply(b engine.Batch, res engine.Result, end int64) {
 		d.kvEventSink(end, events)
 	}
 	tokenAt := end + d.cfg.OutputTokenProcessingTime
+	d.endLog = append(d.endLog, end)
+	cur := len(d.endLog) - 1
 	// The ids of the step's first tokens; most steps have none, and a nil map reads as empty.
 	var firsts map[string]bool
 	if len(res.FirstTokens) > 0 {
@@ -1201,7 +1221,21 @@ func (d *EngineDriver) apply(b engine.Batch, res engine.Result, end int64) {
 			n-- // the first token's latency is TTFT, not an ITL entry
 			firstStep = true
 		}
-		if n > 0 {
+		if n == 1 && !grouped && !firstStep && (!d.cfg.ResumeGapFromLastToken || !r.resumed) {
+			// A one-token decode step: its gap, end - lastEnd + OutputTokenProcessingTime, joins
+			// the request's pending run when the run's last step is the one before this and set
+			// lastEnd; flushRun writes the run's entries as the branch below would have.
+			if r.runLen > 0 && (r.runStart+r.runLen != cur || r.lastEnd != d.endLog[cur-1]) {
+				d.flushRun(r)
+			}
+			if r.runLen == 0 {
+				r.runStart, r.runPrev = cur, r.lastEnd
+			}
+			r.runLen++
+			r.resumed = false
+			r.lastEnd = end
+		} else if n > 0 {
+			d.flushRun(r)
 			// A step emitting n tokens is one ITL entry: the step's advance since the
 			// request's last emitting step plus n tokens of output processing (end - lastEnd +
 			// n x OutputTokenProcessingTime). The first token's own output processing is TTFT's.
@@ -1247,12 +1281,6 @@ func (d *EngineDriver) apply(b engine.Batch, res engine.Result, end int64) {
 			d.deliver(r, emittedNow, end, firstStep, stepGap)
 		}
 		r.emitted += emittedNow
-		if emittedNow > 0 {
-			if rm, ok := d.Metrics.Requests[id]; ok {
-				rm.emittedTokens = r.emitted
-				d.Metrics.Requests[id] = rm
-			}
-		}
 	}
 	for _, f := range res.Finished {
 		d.noteProgress()
@@ -1263,6 +1291,48 @@ func (d *EngineDriver) apply(b engine.Batch, res engine.Result, end int64) {
 		}
 		d.flushUndelivered(r, f, end)
 		d.finish(r, f, end)
+	}
+}
+
+// flushRun writes r's pending run of one-token decode steps to its ITL, ClientITL and
+// ClientChunk lists: each step's gap from the step before (the run's first from runPrev) plus one
+// token of output processing, a chunk of one token.
+func (d *EngineDriver) flushRun(r *driverReq) {
+	if r.runLen == 0 {
+		return
+	}
+	req := r.req
+	if req.ITL == nil {
+		req.ITL = make([]int64, 0, itlCap(req))
+	}
+	if req.ClientITL == nil {
+		req.ClientITL = make([]int64, 0, itlCap(req))
+	}
+	if req.ClientChunk == nil {
+		req.ClientChunk = make([]int, 0, itlCap(req))
+	}
+	otp := d.cfg.OutputTokenProcessingTime
+	prev := r.runPrev
+	for _, e := range d.endLog[r.runStart : r.runStart+r.runLen] {
+		gap := e - prev + otp
+		req.ITL = append(req.ITL, gap)
+		req.ClientITL = append(req.ClientITL, gap)
+		req.ClientChunk = append(req.ClientChunk, 1)
+		prev = e
+	}
+	r.runLen = 0
+}
+
+// syncEmitted writes the tokens r has emitted to its Metrics.Requests entry, the count the
+// Result's request rows state for a request the run did not complete.
+func (d *EngineDriver) syncEmitted(r *driverReq) {
+	if r.emitted == r.synced {
+		return
+	}
+	r.synced = r.emitted
+	if rm, ok := d.Metrics.Requests[r.req.ID]; ok {
+		rm.emittedTokens = r.emitted
+		d.Metrics.Requests[r.req.ID] = rm
 	}
 }
 
@@ -1310,6 +1380,7 @@ func (d *EngineDriver) deliver(r *driverReq, emittedNow int, end int64, firstSte
 // StreamInterval: those emitted and not yet delivered, including the finishing step's own
 // (output_processor.py:413-418@3b3ffc97).
 func (d *EngineDriver) flushUndelivered(r *driverReq, f engine.Finished, end int64) {
+	d.flushRun(r)
 	if d.cfg.StreamInterval <= 1 || f.Reason == engine.FinishError || r.sent >= r.emitted || !r.req.TTFTSet {
 		return
 	}
@@ -1414,6 +1485,8 @@ func (d *EngineDriver) finishUnrun(fs []engine.Finished, now int64) {
 // __init__.py:85-86@3b3ffc97) is unservable, as a request the engine refuses at Add is: it is
 // dropped, not completed, so it adds no latency sample. Any other finish is a completion.
 func (d *EngineDriver) finish(r *driverReq, f engine.Finished, end int64) {
+	d.flushRun(r)
+	d.syncEmitted(r)
 	if f.Reason != engine.FinishError || r.emitted > 0 {
 		d.complete(r, f, end)
 		return
