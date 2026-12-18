@@ -39,6 +39,7 @@ SGL_OVR = {
     "is_arch_support_pdl": Src("lambda *a, **k: True"),
     "get_global_server_args": Src("lambda: __kc__.Env(enable_deterministic_inference=False, "
                                   "enable_fused_moe_sum_all_reduce=False)"),
+    "get_exec": Src("lambda: __kc__.Env(deterministic=__kc__.Env(enable_deterministic_inference=False))"),
     "padding_size": 0,
     "logger": Src("__kc__.Logger()"),
 }
@@ -177,3 +178,130 @@ GROUPS = {
     "sglang-0.5.14-attn": lambda: group_sglang_attn("sglang-0.5.14"),
     "sglang-0.5.21-attn": lambda: group_sglang_attn("sglang-0.5.21"),
 }
+
+
+# ----------------------------------------------------------------------------------------------- linear attention
+COMMITS["vllm-0.24"] = "ee0da84ab9e04ac7610e28580af62c365e898389"  # image v0.24.0, vllm ee0da84ab9 (= tag)
+COMMITS["trtllm-1.3.0rc29"] = "c76f4a856447820aa1f994b053da7580d69b657d"  # image 1.3.0rc29, TRT-LLM c76f4a8564
+
+FLA_OVR = {
+    "torch": Src("__kc__.TorchShim()"),
+    "is_nvidia_hopper": True, "is_nvidia": True, "is_amd": False, "is_intel": False, "is_intel_alchemist": False,
+    "device": "cuda", "device_platform": "nvidia", "use_cuda_graph": False,
+    "check_shared_mem": Src("lambda *a, **k: True"),  # H200: 227 KB opt-in smem per block
+    "input_guard": Src("lambda f: f"), "contiguous": Src("lambda f: f"), "tensor_cache": Src("lambda f: f"),
+    "autotune_cache_kwargs": {}, "SUPPRESS_LEVEL": 0,
+    # chunk metadata built on the host from cu_seqlens values; the stand-in carries the sequence lengths
+    "prepare_chunk_indices": Src("lambda cu, bt, *a, **k: __kc__.T((sum(-(-l // bt) for l in cu.kc_lens), 2), cu.dtype)"),
+    "prepare_chunk_offsets": Src("lambda cu, bt, *a, **k: __kc__.T((len(cu.kc_lens) + 1,), cu.dtype)"),
+}
+GDN = dict(Hk=16, Hv=32, D=128)  # Qwen3.5 / Qwen3-Next GDN layer, tp1 (catalog graph)
+
+
+def _cu(lens):
+    t = T((len(lens) + 1,), i32)
+    t.kc_lens = list(lens)
+    return t
+
+
+def group_sglang_gdn(ver):
+    c = COMMITS[ver]
+    ovr = dict(SGL_OVR, **FLA_OVR)
+    b = Bundler("sglang", c, ovr, follow=("sglang.srt.layers.attention.fla",))
+    base = "python/sglang/srt/layers/attention/fla/"
+    chunk = b.load(base + "chunk.py", ["chunk_gated_delta_rule_fwd"])
+    l2 = b.load(base + "l2norm.py", ["l2norm_fwd"])
+    Hk, Hv, D = GDN["Hk"], GDN["Hv"], GDN["D"]
+    lens = [2048, 2048, 2048, 2048]
+    Tn = sum(lens)
+    q, k = T((1, Tn, Hk, D), bf16), T((1, Tn, Hk, D), bf16)
+    v = T((1, Tn, Hv, D), bf16)
+    meta = dict(family="gdn_fla_chunk", engine=ver, shape=dict(GDN, lens=lens),
+                launch="sglang@%s:%schunk.py chunk_gated_delta_rule_fwd (+ l2norm_fwd q,k)" % (c[:10], base))
+    with label(f"{ver}/gdn/l2norm", **meta):
+        l2.l2norm_fwd(q)
+    with label(f"{ver}/gdn/chain", **meta):
+        chunk.chunk_gated_delta_rule_fwd(q=q, k=k, v=v, g=T((1, Tn, Hv), fp32), beta=T((1, Tn, Hv), bf16),
+                                         scale=D ** -0.5, initial_state=T((64, Hv, D, D), fp32),
+                                         initial_state_indices=T((len(lens),), i32), cu_seqlens=_cu(lens))
+    return b
+
+
+def group_vllm_gdn(ver):
+    c = COMMITS[ver]
+    ovr = dict(VLLM_OVR, **FLA_OVR)
+    ovr["PAD_SLOT_ID"] = -1
+    b = Bundler("vllm", c, ovr, follow=("vllm.model_executor.layers.fla.ops", "vllm.model_executor.layers.mamba.ops"))
+    fr = b.load("vllm/model_executor/layers/fla/ops/fused_recurrent.py",
+                ["fused_recurrent_gated_delta_rule_packed_decode"])
+    cc = b.load("vllm/model_executor/layers/mamba/ops/causal_conv1d.py", ["causal_conv1d_fn", "causal_conv1d_update"])
+    Hk, Hv, D = GDN["Hk"], GDN["Hv"], GDN["D"]
+    dim, W = (2 * Hk + Hv) * D, 4
+    for B in (32, 256):
+        with label(f"{ver}/gdn/packed_decode/B{B}", family="gdn_recurrent_decode", engine=ver, shape=dict(GDN, B=B),
+                   launch="vllm@%s:vllm/model_executor/layers/fla/ops/fused_recurrent.py "
+                          "fused_recurrent_gated_delta_rule_packed_decode" % c[:10]):
+            fr.fused_recurrent_gated_delta_rule_packed_decode(
+                mixed_qkv=T((B, dim), bf16), a=T((B, Hv), bf16), b=T((B, Hv), bf16), A_log=T((Hv,), fp32),
+                dt_bias=T((Hv,), fp32), scale=D ** -0.5, initial_state=T((B + 1, Hv, D, D), fp32),
+                out=T((B, 1, Hv, D), bf16), ssm_state_indices=T((B,), i32), use_qk_l2norm_in_kernel=True)
+        # conv state cache: (lines, width-1, dim) storage viewed as (lines, dim, width-1)
+        cs = T((B + 1, dim, W - 1), bf16, strides=((W - 1) * dim, 1, dim))
+        with label(f"{ver}/gdn/conv1d_update/B{B}", family="gdn_conv1d_update", engine=ver, shape=dict(dim=dim, W=W, B=B),
+                   launch="vllm@%s:vllm/model_executor/layers/mamba/ops/causal_conv1d.py causal_conv1d_update" % c[:10]):
+            cc.causal_conv1d_update(T((B, dim), bf16), cs, T((dim, W), bf16), bias=None, activation="silu",
+                                    conv_state_indices=T((B,), i32))
+    lens = [2048, 2048, 2048, 2048]
+    Tn = sum(lens)
+    md = H.Env(nums_dict={8: dict(tot=Tn // 8)}, batch_ptr=T((1024,), i32), token_chunk_offset_ptr=T((1024,), i32))
+    with label(f"{ver}/gdn/conv1d_fwd", family="gdn_conv1d_fwd", engine=ver, shape=dict(dim=dim, W=W, lens=lens),
+               launch="vllm@%s:vllm/model_executor/layers/mamba/ops/causal_conv1d.py causal_conv1d_fn" % c[:10]):
+        cc.causal_conv1d_fn(T((dim, Tn), bf16, strides=(1, dim)), T((dim, W), bf16), None,
+                            T((64, dim, W - 1), bf16, strides=((W - 1) * dim, 1, dim)), _cu(lens),
+                            cache_indices=T((len(lens),), i32), has_initial_state=T((len(lens),), H.boolean),
+                            activation="silu", metadata=md)
+    return b
+
+
+MAMBA2 = dict(nheads=128, headdim=64, dstate=128, ngroups=8, chunk_size=128)  # Nemotron-H class mixer
+
+
+def group_trt_mamba(ver):
+    c = COMMITS[ver]
+    ovr = {"torch": Src("__kc__.TorchShim()")}
+    b = Bundler("trtllm", c, ovr, follow=("tensorrt_llm._torch.modules.mamba",))
+    base = "tensorrt_llm/_torch/modules/mamba/"
+    cs = b.load(base + "ssd_chunk_state.py", ["_chunk_cumsum_fwd", "_chunk_state_fwd"])
+    sp = b.load(base + "ssd_state_passing.py", ["_state_passing_fwd"])
+    bm = b.load(base + "ssd_bmm.py", ["_bmm_chunk_fwd"])
+    sc = b.load(base + "ssd_chunk_scan.py", ["_chunk_scan_fwd"])
+    h, p, n, g, Q = (MAMBA2[x] for x in ("nheads", "headdim", "dstate", "ngroups", "chunk_size"))
+    L = 8192
+    nc = L // Q
+    x, dt = T((1, L, h, p), bf16), T((1, L, h), bf16)
+    Bm, Cm = T((1, L, g, n), bf16), T((1, L, g, n), bf16)
+    seq_idx = T((1, L), i32)
+    meta = dict(family="mamba2_ssd", engine=ver, shape=dict(MAMBA2, L=L),
+                launch="TensorRT-LLM@%s:%sssd_combined.py _mamba_chunk_scan_combined_fwd (each stage's host fn)" % (c[:10], base))
+    with label(f"{ver}/mamba2/chunk_cumsum", **meta):
+        cs._chunk_cumsum_fwd(dt, T((h,), fp32), Q, dt_bias=T((h,), fp32), dt_softplus=True, dt_limit=(0.0, float("inf")))
+    dA, dtc = T((1, h, nc, Q), fp32), T((1, h, nc, Q), fp32)
+    with label(f"{ver}/mamba2/chunk_state", **meta):
+        cs._chunk_state_fwd(Bm, x, dtc, dA, seq_idx=seq_idx, states_in_fp32=True)
+    with label(f"{ver}/mamba2/state_passing", **meta):
+        sp._state_passing_fwd(T((1, nc, h, p * n), fp32), dA, initial_states=None, seq_idx=seq_idx, chunk_size=Q,
+                              out_dtype=bf16, is_cont_batched=True, chunk_offsets=T((nc,), i32))
+    with label(f"{ver}/mamba2/bmm_chunk", **meta):
+        bm._bmm_chunk_fwd(Cm, Bm, Q, seq_idx=seq_idx, output_dtype=fp32)
+    with label(f"{ver}/mamba2/chunk_scan", **meta):
+        sc._chunk_scan_fwd(T((1, nc, g, Q, Q), fp32), x, dtc, dA, Cm, T((1, nc, h, p, n), bf16), D=T((h,), fp32),
+                           z=None, seq_idx=seq_idx, chunk_indices=T((nc,), i32), chunk_offsets=T((nc,), i32),
+                           initial_states=None, out=T((1, L, h, p), bf16))
+    return b
+
+
+GROUPS.update({
+    "sglang-0.5.14-gdn": lambda: group_sglang_gdn("sglang-0.5.14"),
+    "vllm-0.24-gdn": lambda: group_vllm_gdn("vllm-0.24"),
+    "trtllm-1.3.0rc29-mamba": lambda: group_trt_mamba("trtllm-1.3.0rc29"),
+})

@@ -19,12 +19,17 @@ jobs:
           - name: triton-3.6.0
             triton: "3.6.0"
             torch: "2.11.0"
-            groups: "vllm-0.25-moe sglang-0.5.14-moe sglang-0.5.14-attn"
+            groups: "vllm-0.25-moe sglang-0.5.14-moe sglang-0.5.14-attn sglang-0.5.14-gdn vllm-0.24-gdn"
           # torch 2.13.0 pins triton 3.7.1 (pytorch@v2.13.0:.ci/docker/triton_version.txt): vLLM 0.30/0.31, SGLang 0.5.20/0.5.21
           - name: triton-3.7.1
             triton: "3.7.1"
             torch: "2.13.0"
             groups: "vllm-0.30-moe sglang-0.5.21-moe sglang-0.5.21-attn"
+          # TensorRT-LLM 1.3.0rc29 image (NGC 26.08) ships triton 3.8.0 (audit/audit_dense.json versions column)
+          - name: triton-3.8.0
+            triton: "3.8.0"
+            torch: "2.13.0"
+            groups: "trtllm-1.3.0rc29-mamba"
     env:
       TRITON_V: ${{ matrix.triton }}
       TORCH_V: ${{ matrix.torch }}

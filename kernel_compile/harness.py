@@ -139,7 +139,68 @@ class T:
         return n
 
     def view(self, *shape):
+        if len(shape) == 1 and isinstance(shape[0], (tuple, list)):
+            shape = tuple(shape[0])
+        if -1 in shape:
+            known = 1
+            for x in shape:
+                if x != -1:
+                    known *= x
+            shape = tuple(self.numel() // known if x == -1 else x for x in shape)
         return T(shape, self.dtype, ptr=self._ptr)
+
+    reshape = view
+    is_cuda = True
+
+    @property
+    def device(self):
+        return _DEV
+
+    def __len__(self):
+        return self.shape[0]
+
+    def is_contiguous(self):
+        return self._strides == T(self.shape, self.dtype, ptr=0)._strides
+
+    def contiguous(self):
+        return self if self.is_contiguous() else T(self.shape, self.dtype)
+
+    def to(self, *a, **k):
+        dt = k.get("dtype") or next((x for x in a if isinstance(x, DType) or type(x).__name__ == "dtype"), None)
+        return self if dt is None or str(dt) == str(self.dtype) else T(self.shape, dt)
+
+    def new_empty(self, *shape, dtype=None, **k):
+        if len(shape) == 1 and isinstance(shape[0], (tuple, list)):
+            shape = tuple(shape[0])
+        return T(shape, dtype or self.dtype)
+
+    new_zeros = new_empty
+
+    def unsqueeze(self, d):
+        d = d % (self.ndim + 1)
+        sh = list(self.shape)
+        st = list(self._strides)
+        sh.insert(d, 1)
+        st.insert(d, st[d] * self.shape[d] if d < self.ndim else 1)
+        return T(sh, self.dtype, st, ptr=self._ptr)
+
+    def squeeze(self, d=None):
+        keep = [i for i in range(self.ndim) if not (self.shape[i] == 1 and (d is None or i == d % self.ndim))]
+        return T([self.shape[i] for i in keep], self.dtype, [self._strides[i] for i in keep], ptr=self._ptr)
+
+    def transpose(self, a, b):
+        sh, st = list(self.shape), list(self._strides)
+        sh[a], sh[b] = sh[b], sh[a]
+        st[a], st[b] = st[b], st[a]
+        return T(sh, self.dtype, st, ptr=self._ptr)
+
+    def element_size(self):
+        return getattr(self.dtype, "itemsize", 2)
+
+    def zero_(self):
+        return self
+
+    fill_ = lambda self, *a: self
 
     def __repr__(self):
         return f"T({self.shape},{self.dtype},{self._strides})"
@@ -356,10 +417,12 @@ class Bundler:
                 kw = {k.arg: k.value for k in tune.keywords if k.arg}
                 cfgs = kw.get("configs") or (tune.args[0] if tune.args else None)
                 key = kw.get("key")
-                code += "\ntry:\n    __AUTOTUNE__[%r] = dict(configs=%s, key=%s, src=%r)\nexcept Exception as _e:\n" \
-                        "    print('kc-bundle: autotune configs not evaluated for %s:', repr(_e))\n" % (
+                code += ("\ntry:\n    __AUTOTUNE__[%r] = dict(configs=%s, key=%s, src=%r)\n"
+                         "    %s = __kc__.AllConfigs(%s, __AUTOTUNE__[%r]['configs'], %r)\nexcept Exception as _e:\n"
+                         "    print('kc-bundle: autotune configs not evaluated for %s:', repr(_e))\n") % (
                             s.name, ast.unparse(cfgs) if cfgs is not None else "None",
-                            ast.unparse(key) if key is not None else "None", ast.unparse(tune), s.name)
+                            ast.unparse(key) if key is not None else "None", ast.unparse(tune),
+                            s.name, s.name, s.name, s.name, s.name)
             return code + "\n"
         seg = "".join(lines[s.lineno - 1:s.end_lineno])
         return self._guard(seg, "stmt@%d" % s.lineno)
@@ -496,6 +559,118 @@ def write_index(group):
 
 
 # ----------------------------------------------------------------------------------------------- run-time stand-ins
+_DT = {"float32": fp32, "float": fp32, "bfloat16": bf16, "float16": fp16, "half": fp16, "int32": i32, "int": i32,
+       "int64": i64, "long": i64, "float8_e4m3fn": fp8e4m3, "uint8": u8, "int8": i8, "bool": boolean}
+
+
+class _Device:
+    type, index = "cuda", 0
+
+    def __eq__(self, o):
+        return isinstance(o, _Device) or str(o) in ("cuda", "cuda:0")
+
+    def __hash__(self):
+        return 0
+
+    def __str__(self):
+        return "cuda:0"
+
+
+_DEV = _Device()
+
+
+class _Ctx:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+class _Cuda:
+    def device(self, *a, **k):
+        return _Ctx()
+
+    def get_device_capability(self, *a):
+        return (9, 0)
+
+    def current_device(self):
+        return 0
+
+    def get_device_name(self, *a):
+        return "NVIDIA H200"
+
+    def is_available(self):
+        return True
+
+    def __getattr__(self, k):
+        return Unused("torch.cuda." + k)
+
+
+class TorchShim:
+    """`torch` inside a bundle: allocations return stand-in tensors; dtypes are stand-ins; anything else is the
+    real torch (CPU wheel) when installed."""
+
+    def __init__(self):
+        try:
+            import torch as _t
+        except Exception:
+            _t = None
+        self._t = _t
+
+    cuda = _Cuda()
+
+    def __getattr__(self, k):
+        if k in _DT:
+            return _DT[k]
+        if self._t is None:
+            return Unused("torch." + k)
+        return getattr(self._t, k)
+
+    @staticmethod
+    def _shape(shape):
+        return tuple(shape[0]) if len(shape) == 1 and isinstance(shape[0], (tuple, list)) else tuple(shape)
+
+    def empty(self, *shape, dtype=None, **k):
+        return T(self._shape(shape), dtype or fp32)
+
+    zeros = ones = empty
+
+    def full(self, shape, value, dtype=None, **k):
+        return T(tuple(shape), dtype or fp32)
+
+    def empty_like(self, x, dtype=None, **k):
+        return T(x.shape, dtype or x.dtype)
+
+    zeros_like = ones_like = empty_like
+
+    def empty_strided(self, shape, strides, dtype=None, **k):
+        return T(shape, dtype or fp32, strides)
+
+
+class AllConfigs:
+    """Replaces an autotuned kernel: kernel[grid](...) compiles every config of the kernel's own autotune list."""
+
+    def __init__(self, fn, configs, name):
+        self.fn, self.configs, self.name = fn, configs, name
+
+    def __getitem__(self, grid):
+        def call(*a, **kw):
+            base, meta = CURRENT["label"], dict(CURRENT["meta"])
+            for i, c in enumerate(self.configs):
+                ck = dict(c.kwargs)
+                for opt in ("num_warps", "num_stages", "num_ctas", "maxnreg"):
+                    v = getattr(c, opt, None)
+                    if v is not None:
+                        ck[opt] = v
+                CURRENT["label"] = "%s/%s/cfg%d" % (base or self.name, self.name, i)
+                CURRENT["meta"] = dict(meta, autotune_config=ck, autotune_index=i, autotune_count=len(self.configs))
+                try:
+                    self.fn[grid](*a, **{**kw, **ck})
+                finally:
+                    CURRENT["label"], CURRENT["meta"] = base, meta
+        return call
+
 class _EnvVar:
     def get(self, *a):
         return False
