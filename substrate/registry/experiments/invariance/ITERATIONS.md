@@ -274,3 +274,20 @@ should pull t_chain or eps down. FPM: decode in every mode at MoE rows > 64 rise
 median |err| down for tep2/tep4/dep2/dep4/pure-tp2/pure-tp4 decode); decode at MoE rows <= 64 unchanged except through
 refit; prefill (MoE rows >> 64) rises: pure-tp4 prefill (-.105) and tep4 prefill (-.080) toward 0, tep2/dep2 prefill
 (near 0 now) may go positive (a risk).
+
+## Round 7 results (2026-12-18)
+Refit (r7a, same rows/init/folds as r6a): S2 median over 179 families physical-safe .1623 (r6a .1631), physical .1671
+(r6a .1652) -> S2 rule keeps physical-safe. MoE group S2 .164 -> .175 (worse). Fitted moves: lat e^-15.31 -> e^-15.55,
+eps_fp8 .84 -> .81; t_chain unchanged. Kernel families, in/S2/bias: vllm FI CUTLASS fp8_block .131/.118/+.095 ->
+.218/.212/+.195 (lockstep overshoots at every shape with T > 64, not only M2.7); vllm Triton fp8_block .108/.117/-.042
+-> .100/.103/+.022.
+FPM dev (uniform_random async), median |err| / bias, r6a -> r7a: decode tep2 .117/-.108 -> .033/-.002; tep4 .085/-.084
+-> .026/+.003; dep2 .106/-.101 -> .032/-.009; dep4 .094/-.090 -> .058/-.043; pure-tp2 .083/-.059 -> .066/-.033; pure-tp4
+.099/-.099 -> .076/-.075. Prefill tep2 .084/-.012 -> .089/+.066; tep4 .089/-.080 -> .062/-.022; dep2 .098/+.009 ->
+.100/+.069; dep4 .089/-.034 -> .067/+.011; pure-tp4 .122/-.105 -> .113/-.088. Pooled .095/-.058 -> .076/-.002, p90 .185
+-> .244 (tep2/dep2 prefill tails). Direction as declared, including the declared prefill risk (tep2/dep2 went positive).
+Decode gate (<= .05): tep2, tep4, dep2 pass; dep4, pure-tp2, pure-tp4 do not.
+(breadth/results/*r7a*; step/results/run_step-r7a.log, step-breadth-h200_sxm-r7a-physical-safe.csv)
+Next driver: pure-TP decode (Triton BM64, still -.075 at tp4; the kernel step is priced +61 of +85 us) and the FI
+fp8_block kernel family now over-predicting (+.195): the FPM gain rests on a lowering the kernel S2 rejects, so the
+FI per-tile cost at T > 64 outside the M2.7 shape is the check before this round is kept.
