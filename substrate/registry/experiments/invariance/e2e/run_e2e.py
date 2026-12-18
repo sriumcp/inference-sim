@@ -1,101 +1,100 @@
 #!/usr/bin/env python3
-"""Run BLIS on a list of end-to-end cells, in two modes, and extract the client's metrics.
+"""Run BLIS on a list of end-to-end cells (PREREG2.md), in two modes, and extract the clients' metrics.
 
-Experiment-only (amendment 7, e2e). It prices nothing from a measurement and reads none: it builds
-each cell's scenario and workload documents, runs BLIS, and writes what BLIS predicts. Scoring
-against measured values is a separate step.
+Experiment-only (amendment 7, e2e). It reads no measured value: it builds each cell's scenario and
+workload documents, runs BLIS, and writes what BLIS predicts. Scoring is a separate step. A cell's
+`measured` block is read for its `source` (and `repetitions_per_row`) only.
 
 Modes
   baseline  BLIS as built: the kernel prices every step (BLIS_EXP_STEPCOST_CMD unset).
-  hook      BLIS_EXP_STEPCOST_CMD set to the step model's server (default
-            `<python> <exp>/step/stepmodel.py --serve`, or --hook-cmd): BLIS sends it every step's
-            batch and uses its answer as the step's duration; memory and KV stay BLIS's
-            (engines/vllm/vllmengine/exp_stepcost.go has the line protocol).
+  hook      BLIS_EXP_STEPCOST_CMD = the step model's server (default `<python> <exp>/step/stepmodel.py
+            --serve`, or --hook-cmd): BLIS sends it every step's batch and uses its answer as the
+            step's duration; memory and KV stay BLIS's (engines/vllm/vllmengine/exp_stepcost.go). The
+            hook refuses dp > 1, so a DP cell is skipped in hook mode and flagged "baseline-only".
+  --check   build every cell's documents and run `blis replay|run --check` on them (start-up rules,
+            catalog, capacity, engine build), without simulating.
 
-Cells file (JSON list, or JSONL, or YAML when PyYAML is installed). One object per cell:
-  id            unique name (default: derived from the fields below)
-  model         catalog short name (substrate/catalog/models/<name>)
-  engine        "vllm" (the hook is vLLM-only) or "sglang"
-  version       the measured engine's version: recorded, and compared with the pin in stack.json
-  hardware      catalog hardware name, e.g. "h200"; gpus_per_node (default 8)
-  tp, dp, pp    parallel widths (dp, pp default 1); enable_expert_parallel (default false)
-  isl, osl      nominal input / output lengths
-  concurrency   closed-loop users (the client's --max-concurrency), all ready at t0; or
-  rate          open-loop requests/s (Poisson), only with lengths "blis"
-  num_prompts   requests (default 10*concurrency)
-  range_ratio   the client's --random-range-ratio (default 0.8)
-  seed          the client's --seed (default 0)
-  lengths       "numpy-legacy" (default): the exact per-request targets of benchmark_serving.py's
-                sample_random_requests -- np.random.seed(seed); randint(int(isl*r), isl+1, n) for
-                inputs, then for outputs -- replayed in request order through `blis replay` with a
-                closed-loop pool of `concurrency` sessions;
-                "blis": `blis run --workload-spec` with the catalog protocol `protocol`
-                (default inferencex-serving), lengths drawn by BLIS's seeded RNG;
-                "constant": every request exactly isl/osl (replay).
-  protocol      catalog protocol for lengths "blis"
-  settings      engine-block keys stated on the pool (e.g. max_num_seqs, max_num_batched_tokens,
-                enable_chunked_prefill, enable_prefix_caching, kv_cache_dtype,
-                gpu_memory_utilization, async_scheduling, max_model_len,
-                max_cudagraph_capture_size, enable_extensible_kv_cache)
-  env           engine environment variables (engine.env)
-  gpus          GPUs the throughput is divided by (default tp*dp*pp)
-  scenario      optional: an existing scenario file to use instead of generating one (path);
-                settings are then ignored
-  warmup        "test-request" (one unscored request before t0) or "none". With prefix caching
-                off a drained request leaves no state BLIS models, so it is not simulated; with
-                prefix caching on it is reported as a deviation.
+Cells file: YAML (PyYAML), JSON or JSONL list; one object per cell:
+  id, model (catalog short name), engine ("vllm"), version (the measured engine's; compared with the
+  pin), hardware, gpus_per_node, tp, dp, pp, enable_expert_parallel, isl, osl, concurrency (closed
+  loop, all ready at t0) or rate (open loop, lengths "blis" only), num_prompts (default 10*conc),
+  range_ratio, seed, lengths ("numpy-legacy" | "constant" | "blis"), protocol (for "blis"), warmup,
+  gpus (the per-GPU divisor), settings (engine-block keys; aliases below), env (engine.env),
+  unexpressed (deviations the cells file names), scenario (an existing file instead of generating).
+  Setting aliases: speculative {method, num_spec_tokens} -> speculative_config {method,
+  num_speculative_tokens}; cudagraph_mode -> compilation_config.cudagraph_mode.
 
-Metrics (benchmark_serving.py calculate_metrics; vllm bench serve defines them the same way)
-  median_ttft_ms   median over requests of TTFT: BLIS row ttft_us (from the request's admission,
-                   which is when the client sends it, to the first token).
-  median_tpot_ms   median over requests with out > 1 of (latency - ttft)/(out - 1), latency to the
-                   LAST content chunk: BLIS row tpot_us, which is the sum of the request's
-                   inter-token intervals over (out - 1). (Row e2e_us also holds the post-decode
-                   fixed overhead, which the client's latency does not, so tpot is not derived
-                   from e2e.)
-  median_itl_ms    median of every chunk-to-chunk gap, pooled over requests. The rows carry no
-                   per-token times, so this is the Result's icl_p50_ms (Request.ClientITL, one gap
-                   per chunk after the first; equal to itl_p50_ms without speculative decoding).
-                   BLIS's percentile rule may differ from numpy's linear interpolation by at most
-                   one sample's spacing.
-  output_tput_per_gpu  sum(output tokens) / (last completion - first send) / gpus, from the rows:
-                   last completion = max(arrival_us + e2e_us). The client's duration ends when
-                   gather() returns, after the usage chunk; e2e_us includes BLIS's post-decode
-                   overhead, the nearest BLIS instant. BLIS's own output_tok_s_per_gpu is recorded
-                   beside it.
+Client protocols
+  closed (InferenceX benchmark_serving.py): num_prompts requests, the exact numpy-legacy targets
+    (np.random.seed(seed); randint(int(L*r), L+1, n) for inputs then outputs) in request order,
+    replayed through `blis replay` with a closed-loop pool of `concurrency` sessions, all ready at t0.
+    Its 2*conc warm-ups of request 0 run with prefix caching off and leave no state BLIS models, so
+    they are not simulated.
+  repetitions (vLLM CI, measured.source == vllm-ci-perf; PREREG2 section 2): ONE `blis replay` of a
+    phased trace on one deployment with prefix caching on: for each of R = repetitions_per_row (3)
+    repetitions, a phase of W = 128 warm-ups (request 0's lengths, each a fresh prompt: the
+    unique cache_salt means no hit, but they occupy and evict blocks) at concurrency `concurrency`,
+    then, after that drains, the main phase: the num_prompts requests at concurrency `concurrency`,
+    drained. Main request i of every repetition is prefix group i with its whole prompt as the
+    group's prefix, so repetitions 2..R resend repetition 1's prompt token for token and hit what
+    the cache kept of it. Each metric is computed per main phase and the cell's value is the median
+    over the R phases (aggregate_perf.py takes the median of each field).
 
-Outputs, under --out (default e2e/results/<mode>/): <cell>.result.json.gz (the BLIS Result),
-summary.json (per-cell metrics, the documents' sha256, the deviations), and the generated
-documents under --out/docs/.
-
-Usage
-  venv/bin/python -I e2e/run_e2e.py --cells cells.json --mode baseline
-  venv/bin/python -I e2e/run_e2e.py --cells cells.json --mode hook [--hook-cmd "..."]
-  options: --blis <binary> (default: build one into a temp dir), --only id,id, --jobs N
+Metrics (benchmark_serving.py calculate_metrics; vllm bench serve is the same)
+  median_ttft_ms   median over requests of row ttft_us (admission = send, to the first token).
+  median_tpot_ms   median over requests with out > 1 of row tpot_us = (latency to the last content
+                   chunk - ttft)/(out - 1) (row e2e_us also holds the post-decode overhead, which the
+                   client's latency does not).
+  median_itl_ms    median of every chunk-to-chunk gap, pooled over the phase's requests: from the
+                   per-request gaps BLIS writes under BLIS_EXP_GAPS_FILE (sim/exp_gaps.go; the same
+                   Request.ClientITL the Result's icl_* pools), with numpy's median rule. Chunks
+                   follow stream_interval and, under speculation, carry a step's tokens.
+  output_tput_per_gpu  sum(output tokens) / (last completion - first send) / gpus, per phase; last
+                   completion = max(arrival_us + e2e_us).
+Hosts: each repeat's serving host (cluster, CPU, partial-node threads) from e2e/hardware_map.json is
+recorded per cell (`hosts`). In hook mode the cell runs once per distinct host_key, with
+BLIS_EXP_STEPCOST_CMD_HOST_KEY / _HOST_CPU set so the hook's init line carries settings.host_key and
+settings.host_cpu; `runs` holds each, and `metrics` is the host most repeats ran on. Baseline runs
+once (BLIS's pricing does not read the host).
+Speculative cells: --speculative-category coding --speculative-thinking off (the registry's
+existing profile; never fit to these rows).
+Outputs (default e2e/results/<mode>/): <cell>.result.json.gz, <cell>.gaps.jsonl.gz, summary.json
+(per-cell metrics, per-phase metrics, wall time, document sha256, deviations), docs/<cell>/.
 """
 
 import argparse
 import concurrent.futures as cf
+import copy
 import csv
 import gzip
 import hashlib
 import json
 import os
 import shlex
+import shutil
 import statistics
 import subprocess
 import sys
 import tempfile
+import time
+
+import re
+
+import yaml
 
 E2E = os.path.dirname(os.path.abspath(__file__))
 EXP = os.path.dirname(E2E)
 REPO = os.path.abspath(os.path.join(EXP, "..", "..", "..", ".."))
 STEPCOST_ENV = "BLIS_EXP_STEPCOST_CMD"
+GAPS_ENV = "BLIS_EXP_GAPS_FILE"
+DP_ROUTER = os.path.join(REPO, "tools", "harness", "vllm-dp-lb.epp.yaml")
 COEFFICIENTS = ["cost-model-primitives", "cost-model-collectives", "cost-model-host-overheads",
                 "cost-model-attention", "cost-model-recurrent", "cost-model-memory"]
 TRACE_COLUMNS = ("request_id,client_id,tenant_id,slo_class,session_id,round_index,prefix_group,prefix_length,"
                  "streaming,input_tokens,output_tokens,text_tokens,image_tokens,audio_tokens,video_tokens,"
                  "reason_ratio,model,deadline_us,arrival_time_us,first_chunk_time_us,last_chunk_time_us,status").split(",")
+VLLM_CI_WARMUPS = 128  # perf-eval run_vllm_bench.sh --num-warmups (PREREG2 section 2)
+IMPLEMENTED = ("3 repetitions on one server", "128 warm-ups per rep")
 
 
 # ---------------------------------------------------------------- cells
@@ -103,75 +102,121 @@ TRACE_COLUMNS = ("request_id,client_id,tenant_id,slo_class,session_id,round_inde
 def load_cells(path):
     text = open(path).read()
     if path.endswith((".yaml", ".yml")):
-        import yaml  # optional dependency
         cells = yaml.safe_load(text)
     elif path.endswith(".jsonl"):
         cells = [json.loads(l) for l in text.splitlines() if l.strip()]
     else:
         cells = json.loads(text)
+    derived = yaml.safe_load(open(DERIVED)) if os.path.exists(DERIVED) else {}
     out, seen = [], set()
     for c in cells:
-        c = dict(c)
-        for k in ("model", "engine", "tp", "isl", "osl"):
-            if k not in c and not (k == "model" and "scenario" in c):
-                raise SystemExit(f"cell {c}: missing {k}")
+        c = copy.deepcopy(c)
+        for k in ("engine", "tp", "isl", "osl"):
+            if k not in c:
+                raise SystemExit(f"cell {c.get('id')}: missing {k}")
         if ("concurrency" in c) == ("rate" in c):
-            raise SystemExit(f"cell {c}: state exactly one of concurrency, rate")
-        c.setdefault("dp", 1)
-        c.setdefault("pp", 1)
-        c.setdefault("gpus_per_node", 8)
-        c.setdefault("range_ratio", 0.8)
-        c.setdefault("seed", 0)
-        c.setdefault("lengths", "numpy-legacy")
-        c.setdefault("warmup", "none")
-        c.setdefault("settings", {})
-        c.setdefault("env", {})
+            raise SystemExit(f"cell {c.get('id')}: state exactly one of concurrency, rate")
+        for k, v in (("dp", 1), ("pp", 1), ("gpus_per_node", 8), ("range_ratio", 0.8), ("seed", 0),
+                     ("lengths", "numpy-legacy"), ("warmup", "none"), ("settings", {}), ("env", {}),
+                     ("unexpressed", []), ("measured", {})):
+            c.setdefault(k, v)
         c.setdefault("gpus", c["tp"] * c["dp"] * c["pp"])
         if "concurrency" in c:
             c.setdefault("num_prompts", 10 * c["concurrency"])
-        elif "num_prompts" not in c:
-            raise SystemExit(f"cell {c}: a rate cell needs num_prompts")
-        if "rate" in c and c["lengths"] != "blis":
-            raise SystemExit(f"cell {c}: a rate cell needs lengths: blis")
+        elif "num_prompts" not in c or c["lengths"] != "blis":
+            raise SystemExit(f"cell {c.get('id')}: a rate cell needs num_prompts and lengths: blis")
+        c["client_protocol"] = protocol_of(c)
         if "id" not in c:
             load = f"c{c['concurrency']}" if "concurrency" in c else f"r{c['rate']}"
             c["id"] = f"{c.get('model', 'scn')}-{c['engine']}-tp{c['tp']}-{c['isl']}x{c['osl']}-{load}"
         if c["id"] in seen:
             raise SystemExit(f"duplicate cell id {c['id']}")
+        apply_derived(c, derived)
         seen.add(c["id"])
         out.append(c)
     return out
 
 
+DERIVED = os.path.join(E2E, "derived_settings.yaml")
+
+
+def apply_derived(c, derived):
+    """Settings derived from the vLLM code that ran (derived_settings.yaml), and cells not scoreable."""
+    c.setdefault("notes", [])
+    for rule in derived.get("block_size", []):
+        if c.get("model") == rule["model"] and re.search(rule["id_regex"], c["id"]) \
+                and "block_size" not in c["settings"]:
+            c["settings"]["block_size"] = rule["block_size"]
+            c["notes"].append({"block_size": rule["block_size"], "backend": rule.get("backend"),
+                               "derivation": rule["derivation"], "citations": rule["citations"]})
+            if rule.get("pin_differs"):
+                c["unexpressed"] = c["unexpressed"] + [f"block_size {rule['block_size']} is the run's; "
+                                                       f"the pin would resolve {rule.get('pin_block_size')}"]
+    for rule in derived.get("not_scoreable", []):
+        if re.search(rule["id_regex"], c["id"]):
+            c["not_scoreable"] = {"reason": rule["reason"], "derivation": rule["derivation"],
+                                  "citations": rule["citations"]}
+
+
+def protocol_of(c):
+    if c["lengths"] == "blis":
+        return "blis"
+    if c["measured"].get("source") == "vllm-ci-perf":
+        return "repetitions"
+    return "closed"
+
+
+def repetitions_of(c):
+    return int(c.get("repetitions", c["measured"].get("repetitions_per_row", 3)))
+
+
 # ---------------------------------------------------------------- documents
 
-def yaml_scalar(v):
-    if isinstance(v, bool):
-        return "true" if v else "false"
-    if isinstance(v, (int, float)):
-        return repr(v)
-    return json.dumps(str(v))
+ALIASES = {"cudagraph_mode": "compilation_config.cudagraph_mode"}
 
 
-def scenario_doc(c):
-    name = c["id"]
-    lines = ["# GENERATED by e2e/run_e2e.py from the cells file; experiment-only.",
-             "kind: Scenario", f"name: {name}", "engine:", f"  kind: {c['engine']}",
-             f"model: {c['model']}", f"coefficients: [{', '.join(COEFFICIENTS)}]",
-             "cluster:", f"  hardware: {c['hardware']}", "  nodes: 1", f"  gpus_per_node: {c['gpus_per_node']}",
-             "---", "kind: Deployment", f"name: {name}", "pools:", "  - role: colocated", "    nodes: 1",
-             "    parallel:", f"      tp: {c['tp']}", f"      pp: {c['pp']}", f"      dp: {c['dp']}",
-             f"      enable_expert_parallel: {yaml_scalar(bool(c.get('enable_expert_parallel', False)))}",
-             "    engine:"]
-    for k, v in c["settings"].items():
-        lines.append(f"      {k}: {yaml_scalar(v)}")
-    if c["env"]:
-        lines.append("      env:")
-        for k, v in c["env"].items():
-            lines.append(f"        {k}: {yaml_scalar(str(v))}")
-    if not c["settings"] and not c["env"]:
-        lines[-1] = "    engine: {}"
-    return "\n".join(lines) + "\n"
+def normalize_settings(settings):
+    """The cells file's settings as dotted engine-block paths."""
+    flat = {}
+    for k, v in settings.items():
+        if k == "speculative" and isinstance(v, dict):
+            for sk, sv in v.items():
+                flat["speculative_config." + {"num_spec_tokens": "num_speculative_tokens"}.get(sk, sk)] = sv
+        elif isinstance(v, dict):
+            for sk, sv in v.items():
+                flat[f"{k}.{sk}"] = sv
+        else:
+            flat[ALIASES.get(k, k)] = v
+    return flat
+
+
+def nest(flat):
+    out = {}
+    for k, v in flat.items():
+        d = out
+        parts = k.split(".")
+        for p in parts[:-1]:
+            d = d.setdefault(p, {})
+        d[parts[-1]] = v
+    return out
+
+
+def scenario_doc(c, engine_paths, env, router_file):
+    scn = {"kind": "Scenario", "name": c["id"], "engine": {"kind": c["engine"]}, "model": c["model"],
+           "coefficients": COEFFICIENTS,
+           "cluster": {"hardware": c["hardware"], "nodes": 1, "gpus_per_node": c["gpus_per_node"]}}
+    engine = nest(engine_paths)
+    if env:
+        engine["env"] = {k: str(v) for k, v in env.items()}
+    pool = {"role": "colocated", "nodes": 1,
+            "parallel": {"tp": c["tp"], "pp": c["pp"], "dp": c["dp"],
+                         "enable_expert_parallel": bool(c.get("enable_expert_parallel", False))},
+            "engine": engine}
+    dep = {"kind": "Deployment", "name": c["id"], "pools": [pool]}
+    if router_file:
+        dep["router"] = {"endpoint_picker_config": router_file}
+    return ("# GENERATED by e2e/run_e2e.py from the cells file; experiment-only.\n"
+            + yaml.safe_dump(scn, sort_keys=False) + "---\n" + yaml.safe_dump(dep, sort_keys=False))
 
 
 def client_lengths(c):
@@ -187,18 +232,47 @@ def client_lengths(c):
     return ins, outs
 
 
+def _row(rid, session, a, b, phase=None, group="", plen=0):
+    row = [rid, "client", "t", "batch", session, 0, group, plen, "true", a, b, 0, 0, 0, 0, 0, "", 0, 0, 0, 0, "ok"]
+    return row + ([phase] if phase is not None else [])
+
+
 def write_trace(c, header, data):
+    """Returns {request_id: (phase, index, input, output)} for the scored requests."""
     ins, outs = client_lengths(c)
+    scored = {}
+    rows = []
+    if c["client_protocol"] == "closed":
+        hdr = "trace_version: 4\ntime_unit: microseconds\nmode: generated\n"
+        for i, (a, b) in enumerate(zip(ins, outs)):
+            rows.append(_row(i, f"main-{i}", a, b))
+            scored[i] = ("main", i, a, b)
+        cols = TRACE_COLUMNS
+    else:  # repetitions
+        R, W, C = repetitions_of(c), int(c.get("num_warmups", VLLM_CI_WARMUPS)), c["concurrency"]
+        phases = []
+        rid = 0
+        for k in range(1, R + 1):
+            phases += [{"name": f"warmup{k}", "start": "after_drain", "concurrency": C},
+                       {"name": f"main{k}", "start": "after_drain", "concurrency": C}]
+            for j in range(W):  # request 0 with a unique cache_salt: a fresh prompt
+                rows.append(_row(rid, f"w{k}-{j}", ins[0], outs[0], f"warmup{k}"))
+                rid += 1
+            for i, (a, b) in enumerate(zip(ins, outs)):
+                # The whole prompt is prefix group i: repetition k resends repetition 1's prompt.
+                rows.append(_row(rid, f"m{k}-{i}", 0, b, f"main{k}", f"prompt-{i}", a))
+                scored[rid] = (f"main{k}", i, a, b)
+                rid += 1
+        hdr = ("trace_version: 4\ntime_unit: microseconds\nmode: generated\n"
+               + yaml.safe_dump({"phases": phases}, sort_keys=False))
+        cols = TRACE_COLUMNS + ["phase"]
     with open(header, "w") as f:
-        f.write("trace_version: 4\ntime_unit: microseconds\nmode: generated\n")
+        f.write(hdr)
     with open(data, "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(TRACE_COLUMNS)
-        for i, (a, b) in enumerate(zip(ins, outs)):
-            # One-round session per request; the pool, not the trace, decides when it starts.
-            w.writerow([i, "client", "t", "batch", f"main-{i}", 0, "", 0, "true", a, b,
-                        0, 0, 0, 0, 0, "", 0, 0, 0, 0, "ok"])
-    return ins, outs
+        w.writerow(cols)
+        w.writerows(rows)
+    return scored
 
 
 def workload_spec_doc(c):
@@ -225,28 +299,83 @@ def sha256_file(p):
     return hashlib.sha256(open(p, "rb").read()).hexdigest()
 
 
+# ---------------------------------------------------------------- hosts
+
+HW_MAP = os.path.join(E2E, "hardware_map.json")
+_HW = None
+
+
+def _short_cpu(model):
+    return model.split(" (")[0].strip()
+
+
+def hosts_of(c):
+    """The serving host of each of the cell's measured repeats (e2e/hardware_map.json; metadata only):
+    [{record, host_key, host_cpu, basis}]. host_key is the cluster label (several when the map only
+    narrows it to a pool), with "@<n>t" for a partial-node allocation (torch default threads < 64)."""
+    global _HW
+    if _HW is None:
+        _HW = json.load(open(HW_MAP)) if os.path.exists(HW_MAP) else {}
+    m = c["measured"]
+    if m.get("source") == "vllm-ci-perf":
+        ci = _HW.get("vllm_ci_perf", {})
+        return [{"record": None, "host_key": "vllm-ci-nebius-gpu-h200-sxm",
+                 "host_cpu": "Intel Xeon Platinum 8468, 128 vCPU" if ci else "unknown",
+                 "basis": ci.get("confidence", "no hardware map")[:120]}]
+    ix = _HW.get("inferencex", {})
+    clusters, points, runs = ix.get("clusters", {}), ix.get("points", {}), ix.get("runs", {})
+    recs = m.get("records", [])
+    run_ids = [u.split("/runs/")[1].split("/")[0] for u in m.get("runs", [])]
+    out = []
+    for j, rec in enumerate(recs):
+        p = points.get(str(rec))
+        threads = None
+        if p is not None:
+            cl = p["cluster"] if isinstance(p["cluster"], list) else [p["cluster"]]
+            threads, basis = p.get("torch_default_threads"), p.get("cluster_basis", "")
+        else:
+            rid = run_ids[j] if len(run_ids) == len(recs) else (run_ids[0] if run_ids else None)
+            pool = set()
+            for k in (runs.get(rid, {}).get("points_by_cluster") or {}):
+                v = json.loads(k.split(" | ")[0])
+                pool.update(v if isinstance(v, list) else [v])
+            cl, basis = sorted(pool) or ["unknown"], f"run {rid} pool only: the point's runner is not recorded"
+        key = "|".join(sorted(cl))
+        if threads and "h200-cw" in cl and threads < 64:
+            key += f"@{threads}t"
+        cpus = sorted({_short_cpu(clusters[x]["cpu_model"]) for x in cl if x in clusters}) or ["unknown"]
+        cpu = " | ".join(cpus) + (f", {threads} torch threads" if threads else "")
+        out.append({"record": rec, "host_key": key, "host_cpu": cpu, "basis": basis})
+    return out
+
+
 # ---------------------------------------------------------------- deviations
 
 def pinned_version(engine):
-    stack = json.load(open(os.path.join(REPO, "stack.json")))
-    for e in stack["engines"]:
+    for e in json.load(open(os.path.join(REPO, "stack.json")))["engines"]:
         if e["kind"] == engine:
             return e["version"]
     return None
 
 
-def blis_fields(blis, scn_name, scn_dir):
+_FIELDS_CACHE = {}
+
+
+def blis_fields(blis, scn_name, scn_dir, key):
+    if key in _FIELDS_CACHE:
+        return _FIELDS_CACHE[key]
     p = subprocess.run([blis, "fields", "--scenario", scn_name, "--scenarios", scn_dir],
                        capture_output=True, text=True, cwd=REPO)
     if p.returncode != 0:
-        raise RuntimeError(f"blis fields: {p.stderr.strip()[-500:]}")
-    return json.loads(p.stdout)["fields"]
+        raise RuntimeError(f"blis fields: {p.stderr.strip()[-800:]}")
+    _FIELDS_CACHE[key] = json.loads(p.stdout)["fields"]
+    return _FIELDS_CACHE[key]
 
 
-def expressible(fields, c):
-    """Split the cell's settings and env into what BLIS can state and the named deviations: a key
-    `blis fields` does not know, cannot be written, or reports neither modelled nor proven inert is
-    left out of the scenario (BLIS refuses a stated unmodelled key) and named."""
+def expressible(fields, flat, env):
+    """Split the settings and env into what BLIS can state and the named deviations: a key `blis
+    fields` does not know, cannot write, or reports neither modelled nor proven inert is left out of
+    the scenario (BLIS refuses a stated unmodelled key) and named."""
     by_path, by_name = {}, {}
     for f in fields:
         w = f.get("write_as") or {}
@@ -254,19 +383,17 @@ def expressible(fields, c):
             by_path[(w["in"], w["path"])] = f
         by_name[f.get("name")] = f
     kept, dev = {"engine": {}, "engine.env": {}}, []
-    for where, keys in (("engine", c["settings"]), ("engine.env", c["env"])):
+    for where, keys in (("engine", flat), ("engine.env", env)):
         for k, v in keys.items():
             f = by_path.get((where, k))
             if f is None:
-                g = by_name.get(k)
+                g = by_name.get(k) or by_name.get(k.split(".")[-1])
                 dev.append(f"{where}.{k}={v}: " + ("not a field BLIS knows" if g is None else
                            f"BLIS cannot state it (status {g.get('status')}, write_as {g.get('write_as')})"))
             elif f.get("status") not in ("modelled", "proven_inert"):
                 dev.append(f"{where}.{k}={v}: status {f.get('status')}, left unstated")
             else:
                 kept[where][k] = v
-    for k in c.get("unexpressed", []):
-        dev.append(f"{k}: not expressible in BLIS (named by the cells file)")
     return kept["engine"], kept["engine.env"], dev
 
 
@@ -275,17 +402,82 @@ def cell_deviations(c):
     pin = pinned_version(c["engine"])
     if c.get("version") and pin and not pin.startswith(str(c["version"]).lstrip("v")):
         out.append(f"engine version: measured {c['version']}, BLIS runs the pin {pin}")
-    if c["warmup"] == "test-request" and c["settings"].get("enable_prefix_caching", True) is not False:
-        out.append("warm-up: the test request leaves request 0's prompt cached; not simulated")
+    for u in c["unexpressed"]:
+        if c["client_protocol"] == "repetitions" and u.startswith(IMPLEMENTED):
+            continue  # simulated (see the module docstring)
+        out.append(f"named by the cells file: {u}")
+    if c["client_protocol"] == "repetitions":
+        out.append("vLLM CI: the salted ready-check request before each repetition's warm-ups is not simulated")
+        out.append("vLLM CI: the 3 repetitions run back-to-back with no idle gap (BLIS carries no time-dependent state)")
     if c["lengths"] == "blis":
         out.append("lengths: drawn by BLIS's RNG, not the client's numpy stream (same distribution)")
     elif c["lengths"] == "numpy-legacy":
-        out.append("lengths: the client's numpy TARGETS; the sent prompt length can differ by the "
-                   "tokenizer's decode/re-encode residual and server-added special tokens, not modelled")
+        out.append("lengths: the client's numpy TARGETS; the sent prompt can differ by the tokenizer's "
+                   "decode/re-encode residual and server-added special tokens, not modelled")
+    if c["dp"] > 1:
+        out.append("dp > 1: ranks are replicas behind the llm-d router placing by requests in flight "
+                   "(tools/harness/vllm-dp-lb.epp.yaml), as vLLM's internal DP balancer; its KV-pressure term is not modelled")
     return out
 
 
-# ---------------------------------------------------------------- run + metrics
+# ---------------------------------------------------------------- metrics
+
+def median(xs):
+    return statistics.median(xs) if xs else None
+
+
+def phase_metrics(rows, gaps, gpus):
+    ttft = [r["ttft_us"] / 1e3 for r in rows if r.get("ttft_us") is not None]
+    tpot = [r["tpot_us"] / 1e3 for r in rows if r["output_tokens"] > 1 and r.get("tpot_us") is not None]
+    t0 = min(r["arrival_us"] for r in rows)
+    t1 = max(r["arrival_us"] + r["e2e_us"] for r in rows)
+    out_tok = sum(r["output_tokens"] for r in rows)
+    pooled = [g / 1e3 for r in rows for g in gaps.get(r["id"], [])]
+    return {"median_ttft_ms": median(ttft), "median_tpot_ms": median(tpot), "median_itl_ms": median(pooled),
+            "output_tput_per_gpu": out_tok / ((t1 - t0) / 1e6) / gpus, "requests": len(rows),
+            "output_tokens": out_tok, "itl_gaps": len(pooled), "duration_s": (t1 - t0) / 1e6,
+            "cached_tokens": sum(r.get("cached_local_tokens") or 0 for r in rows),
+            "prompt_tokens": sum(r["prompt_tokens"] for r in rows)}
+
+
+def metrics_of(res, c, scored, gaps):
+    rows = res["request_rows"]
+    q = res["requests"]
+    problems = []
+    expected = len(scored) if scored is not None else c["num_prompts"]
+    if q["completed"] != q["generated"] or q.get("length_capped"):
+        problems.append(f"requests {q}: not every request completed")
+    done = {r["id"]: r for r in rows if r["fate"] == "completed"}
+    by_phase = {}
+    if scored is None:
+        by_phase["main"] = list(done.values())
+    else:
+        for rid, (phase, i, a, b) in scored.items():
+            r = done.get(f"request_{rid}")
+            if r is None:
+                problems.append(f"request_{rid} ({phase} #{i}) did not complete")
+                continue
+            if r["prompt_tokens"] != a or r["output_tokens"] != b:
+                problems.append(f"request_{rid} ran {r['prompt_tokens']}/{r['output_tokens']}, targets {a}/{b}")
+            by_phase.setdefault(phase, []).append(r)
+    if sum(len(v) for v in by_phase.values()) != expected:
+        problems.append(f"{sum(len(v) for v in by_phase.values())} scored requests completed, want {expected}")
+    if gaps is None:
+        problems.append("no gaps file: median_itl_ms falls back to the Result's icl_p50_ms")
+    per = {ph: phase_metrics(rs, gaps or {}, c["gpus"]) for ph, rs in sorted(by_phase.items()) if rs}
+    keys = ("median_ttft_ms", "median_tpot_ms", "median_itl_ms", "output_tput_per_gpu")
+    out = {k: median([p[k] for p in per.values() if p[k] is not None]) for k in keys}
+    if gaps is None:
+        out["median_itl_ms"] = res["metrics"].get("icl_p50_ms", {}).get("value")
+    m = res["metrics"]
+    out.update({"phases": per, "problems": problems,
+                "blis_result": {k: m[k]["value"] for k in ("ttft_p50_ms", "tpot_p50_ms", "icl_p50_ms",
+                                                            "itl_p50_ms", "output_tok_s_per_gpu", "preemptions")
+                                if k in m}})
+    return out
+
+
+# ---------------------------------------------------------------- run
 
 def build_blis():
     d = tempfile.mkdtemp(prefix="blis-e2e-")
@@ -301,137 +493,229 @@ def default_hook_cmd():
     return f"{shlex.quote(sys.executable)} {shlex.quote(p)} --serve"
 
 
-def median(xs):
-    return statistics.median(xs) if xs else None
-
-
-def metrics_of(res, c, sent):
-    rows = res["request_rows"]
-    q = res["requests"]
-    problems = []
-    if q["completed"] != c["num_prompts"] or q["generated"] != c["num_prompts"] or q.get("length_capped"):
-        problems.append(f"requests {q}: not every request completed")
-    done = [r for r in rows if r["fate"] == "completed"]
-    if sent is not None:
-        ins, outs = sent
-        for r in done:
-            i = int(r["id"].split("_")[-1])
-            if r["prompt_tokens"] != ins[i] or r["output_tokens"] != outs[i]:
-                problems.append(f"{r['id']} ran {r['prompt_tokens']}/{r['output_tokens']}, targets {ins[i]}/{outs[i]}")
-                break
-    ttft = [r["ttft_us"] / 1e3 for r in done if r.get("ttft_us") is not None]
-    tpot = [r["tpot_us"] / 1e3 for r in done if r["output_tokens"] > 1 and r.get("tpot_us") is not None]
-    t0 = min(r["arrival_us"] for r in done)
-    t1 = max(r["arrival_us"] + r["e2e_us"] for r in done)
-    out_tok = sum(r["output_tokens"] for r in done)
-    m = res["metrics"]
-
-    def val(k):
-        return m[k]["value"] if k in m else None
-    return {
-        "median_ttft_ms": median(ttft),
-        "median_tpot_ms": median(tpot),
-        "median_itl_ms": val("icl_p50_ms"),
-        "output_tput_per_gpu": out_tok / ((t1 - t0) / 1e6) / c["gpus"],
-        "completed": len(done),
-        "output_tokens": out_tok,
-        "duration_s": (t1 - t0) / 1e6,
-        "blis": {k: val(k) for k in ("ttft_p50_ms", "tpot_p50_ms", "itl_p50_ms", "icl_p50_ms",
-                                     "output_tok_s_per_gpu", "preemptions")},
-        "problems": problems,
-    }
-
-
-def run_cell(c, args, blis, hook_cmd):
+def prepare(c, args, blis):
+    """Write the cell's documents; return (command, scored, record)."""
     docs = os.path.join(args.out, "docs", c["id"])
     os.makedirs(docs, exist_ok=True)
+    rec = {"id": c["id"], "mode": args.mode, "client_protocol": c["client_protocol"],
+           "cell": {k: v for k, v in c.items() if k != "measured"}}
     field_dev = []
     if c.get("scenario"):
         scn_dir, scn_name = os.path.dirname(os.path.abspath(c["scenario"])), os.path.basename(c["scenario"])
     else:
         scn_dir, scn_name = docs, c["id"] + ".yaml"
-        # First the bare deployment, to ask BLIS which of the cell's settings it can state.
-        with open(os.path.join(scn_dir, scn_name), "w") as f:
-            f.write(scenario_doc(dict(c, settings={}, env={})))
-        try:
-            settings, envs, field_dev = expressible(blis_fields(blis, scn_name, scn_dir), c)
-        except RuntimeError as e:
-            return {"id": c["id"], "cell": c, "mode": args.mode, "error": str(e)}
-        with open(os.path.join(scn_dir, scn_name), "w") as f:
-            f.write(scenario_doc(dict(c, settings=settings, env=envs)))
+        router = None
+        if c["dp"] > 1:
+            router = "vllm-dp-lb.epp.yaml"
+            shutil.copy(DP_ROUTER, os.path.join(docs, router))
+        flat = normalize_settings(c["settings"])
+        # Ask BLIS which of the cell's settings it can state: `blis fields` on the deployment with
+        # every setting and no env (an env var BLIS does not model is refused at load), else on the
+        # bare deployment.
+        path = os.path.join(scn_dir, scn_name)
+        fields, err = None, None
+        for trial in (flat, {}):
+            with open(path, "w") as f:
+                f.write(scenario_doc(c, trial, {}, router))
+            try:
+                fields = blis_fields(blis, scn_name, scn_dir, sha256_file(path))
+                break
+            except RuntimeError as e:
+                err = err or e  # report the full deployment's refusal
+        if fields is None:
+            raise err
+        settings, envs, field_dev = expressible(fields, flat, c["env"])
+        with open(path, "w") as f:
+            f.write(scenario_doc(c, settings, envs, router))
     common = ["--scenario", scn_name, "--scenarios", scn_dir, "--seed", str(c["seed"]),
               "--timeout", "-1", "--log", "error", "--format", "json"]
-    sent, wl = None, {}
-    if c["lengths"] == "blis":
+    spec_dev = []
+    if any(k.startswith("speculative_config.") for k in normalize_settings(c["settings"])):
+        # BLIS's existing acceptance default (PREREG2 section 5): the registry profile, which
+        # publishes the coding category only, thinking off (the client sends raw /v1/completions
+        # text, no chat template). Never fit to these rows.
+        common += ["--speculative-category", "coding", "--speculative-thinking", "off"]
+        spec_dev.append("speculative acceptance: the registry's coding/thinking-off profile; acceptance on "
+                        "random-token prompts is unknown")
+    scored = None
+    if c["client_protocol"] == "blis":
         spec = os.path.join(docs, "workload.yaml")
         with open(spec, "w") as f:
             f.write(workload_spec_doc(c))
         cmd = [blis, "run", "--workload-spec", spec] + common
-        wl = {"workload_spec": spec, "sha256": sha256_file(spec)}
+        rec["workload"] = {"workload_spec": spec, "sha256": sha256_file(spec)}
     else:
         h, d = os.path.join(docs, "trace.yaml"), os.path.join(docs, "trace.csv")
-        sent = write_trace(c, h, d)
-        cmd = [blis, "replay", "--trace-header", h, "--trace-data", d, "--session-mode", "closed-loop",
-               "--concurrent-sessions", str(c["concurrency"]), "--total-sessions", str(c["num_prompts"])] + common
-        wl = {"trace_header": h, "trace_data": d, "sha256": sha256_file(d)}
+        scored = write_trace(c, h, d)
+        cmd = [blis, "replay", "--trace-header", h, "--trace-data", d]
+        if c["client_protocol"] == "closed":
+            cmd += ["--session-mode", "closed-loop", "--concurrent-sessions", str(c["concurrency"]),
+                    "--total-sessions", str(c["num_prompts"])]
+        else:  # phased: the header's drain-gated phases gate it (a phased trace is not pooled)
+            cmd += ["--session-mode", "fixed"]
+        cmd += common
+        rec["workload"] = {"trace_header": h, "trace_data": d, "sha256": sha256_file(d)}
+    rec["scenario"] = os.path.join(scn_dir, scn_name)
+    rec["scenario_sha256"] = sha256_file(rec["scenario"])
+    rec["deviations"] = cell_deviations(c) + field_dev + spec_dev
+    rec["hosts"] = hosts_of(c)
+    return cmd, scored, rec
+
+
+def run_cell(c, args, blis, hook_cmd):
+    t_start = time.time()
+    if c.get("not_scoreable"):
+        return {"id": c["id"], "mode": args.mode, "skipped": c["not_scoreable"]["reason"],
+                "not_scoreable": c["not_scoreable"], "wall_s": 0.0}
+    try:
+        cmd, scored, rec = prepare(c, args, blis)
+    except RuntimeError as e:
+        return {"id": c["id"], "mode": args.mode, "error": str(e), "wall_s": time.time() - t_start}
     env = dict(os.environ)
     env.pop(STEPCOST_ENV, None)
-    if args.mode == "hook":
-        env[STEPCOST_ENV] = hook_cmd
-    p = subprocess.run(cmd, capture_output=True, cwd=REPO, env=env)
-    rec = {"id": c["id"], "cell": c, "mode": args.mode, "command": cmd,
-           "hook_cmd": hook_cmd if args.mode == "hook" else None,
-           "scenario": os.path.join(scn_dir, scn_name), "scenario_sha256": sha256_file(os.path.join(scn_dir, scn_name)),
-           "workload": wl, "deviations": cell_deviations(c) + field_dev}
-    if p.returncode != 0:
-        rec["error"] = p.stderr.decode(errors="replace")[-2000:]
+    env["GOMAXPROCS"] = str(args.gomaxprocs)
+    env.setdefault("OMP_NUM_THREADS", "1")
+    if args.check:
+        p = subprocess.run(cmd + ["--check"], capture_output=True, cwd=REPO, env=env)
+        try:
+            chk = json.loads(p.stdout)
+        except ValueError:
+            chk = {"valid": False, "refusals": [p.stderr.decode(errors="replace")[-1500:]]}
+        rec.update(check=chk, wall_s=time.time() - t_start)
         return rec
+    if args.mode == "hook" and c["dp"] > 1:
+        rec.update(skipped="baseline-only: the step hook refuses dp > 1", wall_s=time.time() - t_start)
+        return rec
+    rec["command"] = cmd
+    if args.mode == "baseline":
+        # BLIS's own pricing does not read the host: one run serves every repeat's host.
+        runs = {"all": None}
+    else:
+        rec["hook_cmd"] = hook_cmd
+        runs = {}
+        for h in rec["hosts"]:
+            runs.setdefault(h["host_key"], h["host_cpu"])
+    rec["runs"] = {}
+    for key, cpu in runs.items():
+        e = dict(env)
+        if args.mode == "hook":
+            e[STEPCOST_ENV] = hook_cmd
+            e[STEPCOST_ENV + "_HOST_KEY"] = key
+            e[STEPCOST_ENV + "_HOST_CPU"] = cpu
+        tag = c["id"] if key == "all" else c["id"] + "." + key.replace("|", "+").replace("@", "-")
+        rec["runs"][key] = simulate(cmd, e, args.out, tag, c, scored)
+    first = next(iter(rec["runs"].values()))
+    if "error" in first:
+        rec["error"] = first["error"]
+    else:
+        # The cell's metrics: the run for the host most of its repeats ran on (all hosts, baseline).
+        if args.mode == "hook":
+            top = max(runs, key=lambda k: sum(h["host_key"] == k for h in rec["hosts"]))
+            first = rec["runs"][top]
+            if "error" in first:
+                rec["error"] = first["error"]
+        rec["metrics"] = first.get("metrics")
+        rec["revisions"] = first.get("revisions")
+    rec["wall_s"] = time.time() - t_start
+    return rec
+
+
+def simulate(cmd, env, out_dir, tag, c, scored):
+    gaps_path = os.path.join(out_dir, tag + ".gaps.jsonl")
+    if os.path.exists(gaps_path):
+        os.remove(gaps_path)
+    env[GAPS_ENV] = gaps_path
+    t_sim = time.time()
+    p = subprocess.run(cmd, capture_output=True, cwd=REPO, env=env)
+    out = {"sim_wall_s": time.time() - t_sim}
+    if p.returncode != 0:
+        out["error"] = p.stderr.decode(errors="replace")[-2000:]
+        return out
     res = json.loads(p.stdout)
-    with open(os.path.join(args.out, c["id"] + ".result.json.gz"), "wb") as raw, \
+    with open(os.path.join(out_dir, tag + ".result.json.gz"), "wb") as raw, \
             gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as f:
         f.write(p.stdout)
-    rec["metrics"] = metrics_of(res, c, sent)
-    rec["revisions"] = res.get("revisions")
-    return rec
+    gaps = None
+    if os.path.exists(gaps_path):
+        gaps = {}
+        with open(gaps_path, "rb") as f:
+            blob = f.read()
+        for line in blob.splitlines():
+            g = json.loads(line)
+            gaps[g["id"]] = g["gaps_us"]
+        with open(gaps_path + ".gz", "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as f:
+            f.write(blob)
+        os.remove(gaps_path)
+    out["metrics"] = metrics_of(res, c, scored, gaps)
+    out["revisions"] = res.get("revisions")
+    return out
+
+
+def fmt(r):
+    if "error" in r:
+        return f"{r['id']}: ERROR {r['error'][-400:]}"
+    if "skipped" in r:
+        return f"{r['id']}: SKIPPED ({r['skipped']})"
+    if "check" in r:
+        ch = r["check"]
+        return f"{r['id']}: check valid={ch.get('valid')}" + ("" if ch.get("valid") else f" {ch.get('refusals')}")
+    m = r["metrics"]
+
+    def f(v, spec):
+        return "-" if v is None else format(v, spec)
+    return (f"{r['id']}: ttft {f(m['median_ttft_ms'], '.2f')} ms, tpot {f(m['median_tpot_ms'], '.3f')} ms, "
+            f"itl {f(m['median_itl_ms'], '.3f')} ms, {f(m['output_tput_per_gpu'], '.1f')} tok/s/gpu, "
+            f"{r['wall_s']:.1f}s, hosts {sorted({h['host_key'] for h in r.get('hosts', [])})}" + (f"  PROBLEMS {m['problems']}" if m["problems"] else ""))
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--cells", required=True)
-    ap.add_argument("--mode", choices=["baseline", "hook"], required=True)
+    ap.add_argument("--cells", required=True, nargs="+")
+    ap.add_argument("--mode", choices=["baseline", "hook"], default="baseline")
+    ap.add_argument("--check", action="store_true", help="build documents and run the start-up checks only")
     ap.add_argument("--hook-cmd", help="command for the hook mode (default: step/stepmodel.py --serve)")
     ap.add_argument("--blis", help="a built blis binary (default: build one)")
     ap.add_argument("--out", help="output directory (default e2e/results/<mode>)")
     ap.add_argument("--only", help="comma-separated cell ids")
-    ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 3))
+    ap.add_argument("--gomaxprocs", type=int, default=2)
     args = ap.parse_args()
-    args.out = os.path.abspath(args.out or os.path.join(E2E, "results", args.mode))
+    args.out = os.path.abspath(args.out or os.path.join(E2E, "results", args.mode + ("-check" if args.check else "")))
     os.makedirs(args.out, exist_ok=True)
-    cells = load_cells(args.cells)
+    cells = [c for path in args.cells for c in load_cells(path)]
     if args.only:
         want = set(args.only.split(","))
         cells = [c for c in cells if c["id"] in want]
-    hook_cmd = (args.hook_cmd or default_hook_cmd()) if args.mode == "hook" else None
+    hook_cmd = (args.hook_cmd or default_hook_cmd()) if args.mode == "hook" and not args.check else None
     blis = os.path.abspath(args.blis) if args.blis else build_blis()
-    recs = []
+    # One `blis fields` per deployment shape, done serially before the pool so the cache is shared.
+    recs, t0 = [], time.time()
     with cf.ThreadPoolExecutor(args.jobs) as ex:
-        futs = {ex.submit(run_cell, c, args, blis, hook_cmd): c["id"] for c in cells}
+        futs = [ex.submit(run_cell, c, args, blis, hook_cmd) for c in cells]
         for fu in cf.as_completed(futs):
             r = fu.result()
             recs.append(r)
-            m = r.get("metrics")
-            print(f"{r['id']}: " + (f"ttft {m['median_ttft_ms']:.2f} ms, tpot {m['median_tpot_ms']:.3f} ms, "
-                                     f"itl {m['median_itl_ms']:.3f} ms, {m['output_tput_per_gpu']:.1f} tok/s/gpu"
-                                     + (f"  PROBLEMS {m['problems']}" if m["problems"] else "")
-                                     if m else "ERROR " + r["error"][-300:]), flush=True)
+            print(fmt(r), flush=True)
+    # A run over some cells (--only) updates their records in an existing summary, keeping the rest.
+    spath = os.path.join(args.out, "summary.json")
+    if os.path.exists(spath):
+        old = json.load(open(spath))
+        if old.get("mode") == args.mode and old.get("check") == args.check:
+            done = {r["id"] for r in recs}
+            recs += [r for r in old["cells"] if r["id"] not in done]
     recs.sort(key=lambda r: r["id"])
-    summary = {"mode": args.mode, "cells_file": os.path.abspath(args.cells), "cells_sha256": sha256_file(args.cells),
-               "blis": blis, "hook_cmd": hook_cmd, "pinned_engines": json.load(open(os.path.join(REPO, "stack.json")))["engines"],
-               "cells": recs}
+    summary = {"mode": args.mode, "check": args.check,
+               "cells_files": {os.path.abspath(p): sha256_file(p) for p in args.cells},
+               "blis": blis, "hook_cmd": hook_cmd, "wall_s": time.time() - t0,
+               "pinned_engines": json.load(open(os.path.join(REPO, "stack.json")))["engines"], "cells": recs}
     with open(os.path.join(args.out, "summary.json"), "w") as f:
         json.dump(summary, f, indent=1)
-    bad = [r["id"] for r in recs if "error" in r or r["metrics"]["problems"]]
-    print(f"{len(recs)} cells -> {args.out}/summary.json" + (f"; FAILED/PROBLEMS: {bad}" if bad else ""))
+    if args.check:
+        bad = [r["id"] for r in recs if "error" in r or ("check" in r and not r["check"].get("valid"))]
+    else:
+        bad = [r["id"] for r in recs if "error" in r or ("metrics" in r and r["metrics"]["problems"])]
+    print(f"{len(recs)} cells -> {args.out}/summary.json in {time.time() - t0:.0f}s"
+          + (f"; FAILED/PROBLEMS ({len(bad)}): {bad}" if bad else ""))
     return 1 if bad else 0
 
 

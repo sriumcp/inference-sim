@@ -60,6 +60,7 @@ func TestExpStepCostHook(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(ExpStepCostEnv, script)
+	t.Setenv(ExpStepCostEnv+"_HOST_CPU", "test-cpu")
 	hooked := driveExpScenario(t, name)
 	for i, st := range hooked.Steps {
 		if d := st.End - st.Start; d != 12300 {
@@ -86,6 +87,9 @@ func TestExpStepCostHook(t *testing.T) {
 		switch {
 		case m.Init != nil:
 			inits++
+			if m.Init.Settings["host_cpu"] != "test-cpu" {
+				t.Errorf("init settings.host_cpu = %v, want the stated test-cpu", m.Init.Settings["host_cpu"])
+			}
 			if m.Init.Model == "" || m.Init.TP != 2 || m.Init.Version == "" || len(m.Init.Settings) == 0 {
 				t.Errorf("init line %+v: want model, tp 2, version and settings", *m.Init)
 			}

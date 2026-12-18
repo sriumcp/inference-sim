@@ -65,6 +65,7 @@ func (m *Metrics) RecordCompletion(c Completion) {
 	gaps := req.ClientTokenGaps()
 	m.ClientGaps.Add(gaps)
 	m.ClientChunkGaps.Add(req.ClientITL)
+	expRecordGaps(req)
 	m.StepOwners = append(m.StepOwners,
 		StepOwner{CompletionUs: c.E2E + req.ArrivalTime, Steps: len(req.ITL), ClientGaps: len(gaps),
 			ClientChunkGaps: len(req.ClientITL), Phase: req.Phase})

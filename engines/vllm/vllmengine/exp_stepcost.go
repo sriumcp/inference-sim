@@ -25,7 +25,8 @@ import (
 // prices, one line {"batch": [[new_tokens, context_tokens], ...]} -- new_tokens is the tokens the
 // step runs for the request (Scheduled), context_tokens the tokens already in its KV before the
 // step (Computed) -- and reads one line {"t": seconds}, the step's duration. Memory, KV and every
-// transfer stay the kernel's.
+// transfer stay the kernel's. BLIS_EXP_STEPCOST_CMD_HOST_CPU and _HOST_KEY, when set, are passed
+// through as settings.host_cpu and settings.host_key.
 const ExpStepCostEnv = "BLIS_EXP_STEPCOST_CMD"
 
 // stepHook is one running step-cost process.
@@ -70,6 +71,13 @@ func withExpStepCost(pr vllm.Pricer, p pool, version string) (vllm.Pricer, error
 	settings["moe"] = d.MoE
 	settings["experts"] = d.Experts
 	settings["experts_per_tok"] = d.ExpertsPerTok
+	// The serving host the run being reproduced ran on, when the harness states it (e2e/run_e2e.py
+	// from e2e/hardware_map.json): a step model whose host-side cost depends on the CPU reads it.
+	for env, key := range map[string]string{ExpStepCostEnv + "_HOST_CPU": "host_cpu", ExpStepCostEnv + "_HOST_KEY": "host_key"} {
+		if v := os.Getenv(env); v != "" {
+			settings[key] = v
+		}
+	}
 	h, err := startStepHook(cmd, stepHookInit{Model: d.Model, TP: d.TP, Version: version, Settings: settings})
 	if err != nil {
 		return nil, err

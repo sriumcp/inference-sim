@@ -1,0 +1,107 @@
+# Settings the cells files leave to the engine but BLIS needs stated, each DERIVED from the vLLM code
+# at the version that ran (never guessed), and cells that cannot be scored. Read by run_e2e.py; no
+# measured value informs anything here. A rule applies to every cell whose model matches and whose
+# id matches `id_regex`.
+
+block_size:
+  - model: minimax-m2.5
+    id_regex: '^ix-minimax-m2\.5-v0\.2[12]\.0-tp4-'
+    block_size: 16
+    backend: "FLASHINFER (stated by the run, --attention-backend FLASHINFER)"
+    derivation: >-
+      The run passes no --block-size, so CacheConfig sets DEFAULT_BLOCK_SIZE 16 and leaves
+      user_specified_block_size False; Platform.update_block_size_for_backend Phase 1 takes the
+      backend's get_preferred_block_size(16), which keeps 16 when the backend supports it; FlashInfer
+      supports [16, 32, 64]; MiniMaxM2ForCausalLM is not hybrid, so Phase 2 does not run. The pin
+      resolves the same 16 on SM90 (large pages need capability family 100).
+    citations:
+      - vllm-project/vllm@ad7125a431e1:vllm/config/cache.py:45,225-233   # v0.21.0
+      - vllm-project/vllm@ad7125a431e1:vllm/platforms/interface.py:466-502
+      - vllm-project/vllm@ad7125a431e1:vllm/v1/attention/backend.py:194-202
+      - vllm-project/vllm@ad7125a431e1:vllm/v1/attention/backends/flashinfer.py:340-343
+      - vllm-project/vllm@ad7125a431e1:vllm/model_executor/models/minimax_m2.py:519
+      - vllm-project/vllm@0b3ba88f1659:vllm/config/cache.py:45,225-233   # v0.22.0
+      - vllm-project/vllm@0b3ba88f1659:vllm/platforms/interface.py:470-506
+      - vllm-project/vllm@0b3ba88f1659:vllm/v1/attention/backend.py:194-202
+      - vllm-project/vllm@0b3ba88f1659:vllm/v1/attention/backends/flashinfer.py:339-342
+      - vllm-project/vllm@3b3ffc977c2a:vllm/v1/attention/backends/flashinfer.py:678-700   # pin
+      - vllm-project/vllm@3b3ffc977c2a:vllm/platforms/interface.py:729-757
+    pin_differs: false
+
+  - model: gemma-4-31b-it-fp8-dynamic
+    id_regex: '^ci-gemma-4-31b-it-fp8-dynamic-'
+    block_size: 64
+    backend: "TRITON_FLASH_ATTN on SM90 with mm_prefix (FLASH_ATTN/FA4 if multimodal input was off; same sizes)"
+    derivation: >-
+      cache_config.block_size resolves to 64 (the default; the single backend class prefers 64 and
+      FA's head-512 fp8 kernel needs 64-token pages; Gemma-4 is not hybrid in vLLM's mamba sense, so no
+      hybrid alignment). Page-size unification then runs the full-attention group at 128 and the
+      sliding-window group at 64 (scheduler block lcm 128, hash block gcd 64). The deployment states
+      the cache_config value, 64; whether BLIS unifies the groups as vLLM does is BLIS's own concern.
+      Identical at f8d351340508, 899943466f2d, f07ca06331e1, 2ef14f90f01f, c0e35334b8c4 and the pin.
+    citations:
+      - vllm-project/vllm@f8d351340508:vllm/config/cache.py:185,486-487
+      - vllm-project/vllm@f8d351340508:vllm/transformers_utils/model_arch_config_convertor.py:816-822
+      - vllm-project/vllm@f8d351340508:vllm/model_executor/models/config.py:571-636
+      - vllm-project/vllm@f8d351340508:vllm/platforms/cuda.py:165-179
+      - vllm-project/vllm@f8d351340508:vllm/v1/attention/backends/triton_flash_attn.py:64-72
+      - vllm-project/vllm@f8d351340508:vllm/v1/attention/backends/flash_attn.py:427-455,595-601
+      - vllm-project/vllm@f8d351340508:vllm/platforms/interface.py:755-757
+      - vllm-project/vllm@f8d351340508:vllm/model_executor/layers/attention/attention.py:675-731
+      - vllm-project/vllm@f8d351340508:vllm/v1/kv_cache_interface.py:498-506
+      - vllm-project/vllm@f8d351340508:vllm/v1/core/kv_cache_planning.py:214-293,793,993-998
+      - vllm-project/vllm@f8d351340508:vllm/v1/core/kv_cache_utils.py:917-919,950
+    pin_differs: false
+
+  - model: glm-5.1-fp8
+    id_regex: '^ci-glm-5\.1-fp8-'
+    block_size: 64
+    backend: "FLASH_ATTN_MLA_SPARSE (kv auto) + DEEPSEEK_V32_INDEXER"
+    derivation: &glm >-
+      DEFAULT_BLOCK_SIZE 64, not user-specified; update_block_size_for_backend runs after load_model,
+      so the MTP drafter's layers (same attention class) join; the backends are the sparse MLA backend
+      (head size 576 on SM90: FLASH_ATTN_MLA_SPARSE for kv auto, FLASHMLA_SPARSE for fp8, both
+      MultipleOf(64)) and the indexer, which accepts only [64] on CUDA; both prefer 64, so 64 is
+      kept. Not hybrid, one full-attention group, no page-size unification. Same logic at
+      f8d351340508..2ef14f90f01f and the pin.
+    citations: &glmcite
+      - vllm-project/vllm@2ef14f90f01f:vllm/config/cache.py:185,481-492
+      - vllm-project/vllm@2ef14f90f01f:vllm/v1/executor/multiproc_executor.py:876-890
+      - vllm-project/vllm@2ef14f90f01f:vllm/models/deepseek_v32/attention.py:200-216
+      - vllm-project/vllm@2ef14f90f01f:vllm/model_executor/models/deepseek_v2.py:641-680
+      - vllm-project/vllm@2ef14f90f01f:vllm/v1/attention/backends/mla/indexer.py:240-241
+      - vllm-project/vllm@2ef14f90f01f:vllm/platforms/interface.py:729-841
+      - vllm-project/vllm@2ef14f90f01f:vllm/v1/attention/backend.py:135-176
+      - vllm-project/vllm@2ef14f90f01f:vllm/model_executor/models/config.py:190-202
+      - vllm-project/vllm@2ef14f90f01f:vllm/model_executor/layers/attention/mla_attention.py:509
+      - vllm-project/vllm@2ef14f90f01f:vllm/platforms/cuda.py:137-153
+      - vllm-project/vllm@2ef14f90f01f:vllm/v1/attention/backends/mla/flashattn_mla_sparse.py:53-55,86-87,101-104
+      - vllm-project/vllm@2ef14f90f01f:vllm/v1/attention/backends/mla/flashmla_sparse.py:187-207,245
+      - vllm-project/vllm@2ef14f90f01f:vllm/v1/core/kv_cache_planning.py:141-150,966-971
+    pin_differs: false
+
+  - model: glm-5.3
+    id_regex: '^ci-glm-5\.3-'
+    block_size: 64
+    backend: "FLASHMLA_SPARSE (kv fp8) + DEEPSEEK_V32_INDEXER"
+    derivation: *glm
+    citations: *glmcite
+    pin_differs: false
+
+not_scoreable:
+  - id_regex: '^ci-(nemotron-3-super-120b-a12b-fp8|qwen3\.8-flash-next-fp8|glm-5\.1-fp8|glm-5\.3)-'
+    reason: "not scoreable: acceptance unknown"
+    derivation: >-
+      MTP acceptance is a property of the model's own continuations of the prompt. The prompts are
+      uniformly random token ids (RandomDataset, numpy default_rng(seed)), the client sets no
+      temperature (the server's generation default applies), and the recipes state natural MTP
+      (method mtp, num_speculative_tokens) with no synthetic acceptance, so no code fixes the
+      acceptance; BLIS's registry has no profile for these models on such traffic and the rows record
+      none.
+    citations:
+      - vllm-project/vllm@2ef14f90f01f:vllm/benchmarks/datasets/datasets.py:555-579,722
+      - vllm-project/vllm@2ef14f90f01f:vllm/benchmarks/serve.py:2335-2340
+      - vllm-project/perf-eval@a685abb587da:workloads/nemotron_3_super_5_h200.yaml:15-16
+      - vllm-project/perf-eval@a685abb587da:workloads/qwen3_8_flash_next_h200.yaml:11-12
+      - vllm-project/perf-eval@a685abb587da:workloads/glm_5_1_h200.yaml:14-15
+      - vllm-project/perf-eval@a685abb587da:workloads/glm_5_3_h200.yaml:19-20
