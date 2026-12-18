@@ -20,7 +20,19 @@ step, from a frozen snapshot. Before that, an agent reports at fixed theta only.
 | A10 | mhc TileLang, DeepEP, NCCL tuning | the comm_misc tail | K1 | comm agent (after A1) | queued |
 | A11 | Host/admission TTFT (MiniMax TP8 20-35 ms) and the tep4 35 ms CPU gap | e2e TTFT, FPM prefill | S2, E1 | after A2 | queued |
 | A12 | Stratified sampling (few-CTA rows, single-wave rows) in the combined refit | weak lat, bw_sm, t_drv | K3 | register agent | ready |
-| A13 | Combined refit (waves+physical vs physical-safe), choose by S2, then rescore FPM and e2e dev | the integration step | all | main | after A1-A4 |
+| A13 | Combined refit (waves+physical vs physical-safe), choose by S2, then rescore FPM and e2e dev | the integration step | all | main | r3u done (t_pyop unit fix); FPM pooled .103 |
+
+**r3u (2026-12-18): t_pyop unit fix.** The harness counted 1 t_pyop per eager launch of a module forward, and the step
+model counts 1 per binding call or frame, so r3x fitted t_pyop = 18.5 us. With 12 fine units per Python-issued launch
+(COEFFICIENTS.md 5b), the refit gives t_pyop = 2.96 us. S2: .169 (physical-safe, chosen) and .169 (physical), against
+.166 at r3x. Per-node constant t_launch + c_cta = 3.05 us; no coefficient at a bound.
+FPM dev median |err|: decode .104, prefill .102, pooled .103 (bias -.088). BLIS today: .171 / .216 / .212. r3b: .101 /
+.114 / .111.
+Residual ranking at r3u: under-prediction across all modes, bias -0.09.
+- Largest excess: prefill at 256-2048 tokens, in dep4 (-.17), pure-tp4 (-.12) and dep2 (-.11). MoE is 57-78% of
+  the predicted step.
+- The dep 1-token floor is 17-19 ms measured against 9.5-9.8 ms predicted, so about 8 ms of DP-only work is unpriced.
+- The decode median is 9-12% in every mode, against the S1 gate of 5%.
 
 ## Speed, ranked by e2e wall time
 

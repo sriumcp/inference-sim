@@ -358,6 +358,39 @@ needs a new phi field. The proposed bounds are not applied yet (the map keeps la
 Also found (fixed since by another agent): `run_breadth.py --init` read a runner result's theta as natural units and
 took `np.log`, so the r2-light warm start in the first r3a attempts was NaN and silently discarded.
 
+## 5b. One unit for t_pyop (r3u, 2026-12-18)
+
+**Mechanism.** Under P3 (t_host = t_pyop + t_drv) the kernel harness priced an eager launch inside a module or layer
+forward as t_drv + 1 x t_pyop. Graph-replay rows pin t_drv near 3.9 us; eager SGLang module rows cost about 22 us a
+launch. So r3x fitted t_pyop = 18.5 us, meaning "the whole Python issue path of one launch", while the step model
+prices t_pyop per binding call or library frame (C2). Same symbol, two units.
+
+**Counting fix (no new coefficient).** `timing_protocols.json` gives the 35 module/layer-forward eager entries
+`py_issue = 12` fine units per Python-issued launch. The count is from sglang@v0.5.21 RowParallelLinear.forward ->
+Fp8LinearMethod.apply: about 17 frames + 7 binding calls for 2 launches. It is GUESSED for non-linear launches.
+`launch.protocol_fields` applies it; `_launch`, `launch_time` and the SMEM constants are unchanged.
+
+**Refit r3u** (snapshot 56a1b0c09, 189 families, waves, P8; S2 chooses physical-safe):
+
+| map | in | S1 | S2 | t_pyop | t_drv | t_launch + c_cta | at bound |
+|---|---|---|---|---|---|---|---|
+| r3x physical-safe | .158 | .159 | .166 | 18.5 us | 3.86 us | 2.09 + 1.12 = 3.21 us | none |
+| r3u physical-safe | .155 | .170 | .169 | 2.96 us | 3.95 us | 2.08 + 0.97 = 3.05 us | none |
+| r3u physical | .162 | .173 | .169 | 2.96 us | 3.79 us | 2.06 + 0.97 = 3.03 us | none |
+
+**FPM dev** (uniform_random async, fake giant-KV rows apart, sealed cells closed): median |err| / bias.
+
+| theta | decode | prefill | pooled |
+|---|---|---|---|
+| BLIS today | .171 | .216 | .212 / -.208 |
+| r3b | .101 | .114 | .111 |
+| r3x | - | - | .522 / +.517 |
+| r3u physical-safe | .104 / -.098 | .102 / -.085 | .103 / -.088 |
+
+Every declared gate (commit 56a1b0c09) passes. t_pyop now lands in the fine-unit range: 2.96 us, not at a bound.
+t_pyop is still identified only through the 12-unit count. A per-family glue count in the module-forward
+lowerings would replace that GUESSED transfer.
+
 ## 6. Candidate t_frame (amendment-8 case, declared 2026-12-18 before the fit; verdict: NOT ADOPTED)
 
 **Meaning and units.** t_frame is the host-CPU cost of one CPython call frame in library code: one call to a
@@ -562,3 +595,6 @@ Not adopted yet. If adopted, these code paths would switch to rt_calls:
 - launch.py `_harness`/`over`, which add `rt_calls x t_rt`.
 
 **Status: pending.** Re-test after the FPM unification lands in step/shared.py, with the step model's own t_pyop.
+At r3u (section 5b) the data still identify it: nccl-tests NCCL half/int8 bias -0.33 (600 rows, py_ops 0, host =
+t_drv only), torch.distributed NCCL -0.85. This is the next amendment-8 test; it adds a coefficient, so `_launch`
+changes and the Go evaluator digest gate must be re-issued.
