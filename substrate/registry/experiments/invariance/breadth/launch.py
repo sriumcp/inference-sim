@@ -27,7 +27,7 @@ COLS = dict(alt=0, name="", grid=1.0, occ=1.0, persistent=0, units=np.nan, u_tc_
             comm_sms=0.0, mma_v2=0.0, ilp=1.0, host_ops=0.0, u_chain=0.0, u_gdep=0.0, stream=0, guessed=0, cite="",
             # pipeline fields (form cycle; SCHEMA.md): n_iter = 0 -> launch has none (waves fallback)
             n_iter=0.0, st_bytes=0.0, stages=1.0, pro_bytes=0.0, epi_bytes=0.0, epi_cc=0.0,
-            pro_hidden=0.0, epi_hidden=0.0, u_prod=0.0)
+            pro_hidden=0.0, epi_hidden=0.0, u_prod=0.0, spill_bytes=0.0)
 NUM = [c for c, v in COLS.items() if not isinstance(v, str)]
 
 
@@ -171,7 +171,9 @@ def cycle_comp(e, T, chip, per_unit, per_stream, ch, occ_eff, waves, active, hbm
             ilp streams overlap as in waves)
       c   = serial on-chip steps (u_chain) and unpipelined global loads (u_gdep) per iteration,
             paid by each of the ilp consumer streams (warpgroups) on its own path
-      w   = one stream's path per iteration: its share (tc + cc + sfu) / ilp of the work, plus c
+      sp  = register-spill local-memory traffic per iteration (spill_bytes / n_iter, store + reload)
+            at this SM's L2 share (1 CTA/SM leaves no L1 to hold it); the consumer issues and waits on it
+      w   = one stream's path per iteration: its share (tc + cc + sfu) / ilp of the work, plus c + sp
       q   = the producer warpgroup's own on-chip work per iteration (u_prod / n_iter, CUDA-core
             op equivalents, e.g. FA3 fp8's in-smem V transpose), between the load landing and the
             consumer seeing the stage
@@ -197,7 +199,8 @@ def cycle_comp(e, T, chip, per_unit, per_stream, ch, occ_eff, waves, active, hbm
     a = T["st_bytes"] * spb
     b = per_unit * S / n
     c = ch / n
-    wst = per_stream * S / n + c
+    sp = T["spill_bytes"] / n / r_l2
+    wst = per_stream * S / n + c + sp
     q = T["u_prod"] / n / (chip.fp32 * e["eps_cc"] / S)
     it = torch.maximum(torch.maximum(torch.maximum(b, wst), q), (e["lat"] + a + q + wst) / stg)
     pro = e["lat"] + T["pro_bytes"] * spb + a
@@ -206,7 +209,7 @@ def cycle_comp(e, T, chip, per_unit, per_stream, ch, occ_eff, waves, active, hbm
     ph, eh = T["pro_hidden"], T["epi_hidden"]
     ends = (1 - eh) * torch.maximum(epi, ph * pro) + (1 - ph) * pro
     path = n * it + ends
-    thr_mem = occ_eff * (n * a + (T["pro_bytes"] + T["epi_bytes"]) * spb)
+    thr_mem = occ_eff * (n * (a + sp) + (T["pro_bytes"] + T["epi_bytes"]) * spb)
     thr_cmp = occ_eff * (n * b + epi_c)
     rnd = torch.maximum(torch.maximum(thr_mem, thr_cmp), path)
     return waves * rnd * T["skew"] + ph * pro + eh * epi
@@ -237,7 +240,7 @@ def row_time(th, T, chip, nrows, form="waves"):
 USED = ["u_tc_bf16", "u_tc_fp8", "u_tc_tf32", "mma_v2", "u_cc", "u_sfu", "units", "hbm_bytes", "comm_sms",
         "link_steps", "link_bytes", "nvls_bytes", "net_steps", "net_bytes", "pcie_steps", "pcie_bytes", "graph",
         "host_ops", "occ", "ilp", "u_chain", "u_gdep", "skew", "l2_bytes", "dep",
-        "n_iter", "st_bytes", "stages", "pro_bytes", "epi_bytes", "epi_cc", "pro_hidden", "epi_hidden", "u_prod"]
+        "n_iter", "st_bytes", "stages", "pro_bytes", "epi_bytes", "epi_cc", "pro_hidden", "epi_hidden", "u_prod", "spill_bytes"]
 
 
 def compact(L, nrows):

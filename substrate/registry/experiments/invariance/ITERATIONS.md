@@ -76,3 +76,13 @@ Sources: InferenceX H200 vLLM v0.20.2/v0.21.0/v0.22.0 (+ v0.25.1, v0.21.0 for De
 custom minimax-m3 image), ledger fit = dev, anchor = held-out, sealed never fetched; vLLM CI perf
 five nightlies within -148..+159 commits of the BLIS vLLM pin, 8k/1k c128, dev 7 models, held-out
 GLM-5.3, MiniMax-M2.5, MiniMax-M3, DeepSeek-V4-Pro.
+
+## Round 3b: MoE lowering from source (2026-12-18)
+Six source-cited lowering changes in breadth/lower_moe.py. No theta change and no FPM sealed cell read. The
+citations and the before/after medians at the r3b theta are in breadth/LOWER_moe.md "Round 3b":
+1. Triton block-fp8 k-loop: ilp 1, with promote ops counted per engine.
+2. vLLM >= 0.29 refined fp8 block shape.
+3. MXFP8 -> Humming W8A16 at the pin. step/recipes/vllm-0.35.0.py routes quant_method mxfp8 to it.
+4. vLLM Marlin determine_exec_config. Registers guessed: the PTX is JIT-compiled.
+5. moe_wna16: 32 regs and local-memory accumulators (cubin_facts.yaml).
+6. OAI matmul_ogs opt_flags (triton_kernels v3.5.1).

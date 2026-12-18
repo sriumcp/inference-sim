@@ -53,6 +53,34 @@ def _r2(out, df, rules):
     return out
 
 
+# ------------------------------------------------------------------------------------------------
+# Round 3: protocol L2 residency. benchmark_with_power records ONE CUDA graph and replays it
+# back-to-back with no L2 flush (aisim@8ae6b6580 python/aisimulate/collector/helper.py:309-330 capture,
+# :384-393 replay loop; the graph captures the tensors of the capture call, so a randomized input
+# pool is fixed at capture). Every replay therefore touches the same buffers; a call whose working set
+# fits the 50 MB L2 (lowering/hopper_facts.md) is served from L2. Same rule and constant as
+# lower_gemm.py:43,171 (hit = 1/(1+(wset/L2)^8)), no coefficient. wset per row: explicit per kernel
+# source where the buffers are known (decode/update kernels, see callers), else the sum of the row's
+# launch hbm_bytes (an upper bound: in-place state and intermediates are counted on read and write).
+# ------------------------------------------------------------------------------------------------
+_L2_BYTES = 50e6
+_L2_CITE = ("R3 L2: no flush between replays of one captured graph (aisim@8ae6b6580 collector/helper.py:"
+            "309-330,384-393); hbm x (1-hit), hit=1/(1+(wset/50MB)^8) as lower_gemm.py:171")
+
+
+def _warm_l2(out, nrows, ws=None):
+    rows = out["row"].to_numpy()
+    hb = out["hbm_bytes"].to_numpy(float)
+    alt0 = out["alt"].to_numpy() == 0
+    tot = np.bincount(rows[alt0], weights=hb[alt0], minlength=nrows)
+    w = tot if ws is None else np.where(np.isnan(ws), tot, ws)
+    hit = 1.0 / (1.0 + (np.maximum(w, 1.0) / _L2_BYTES) ** 8)
+    out["l2_bytes"] = np.maximum(out["l2_bytes"].to_numpy(float), hb)
+    out["hbm_bytes"] = hb * (1.0 - hit[rows])
+    out["cite"] = out["cite"].astype(str) + "; " + _L2_CITE
+    return out
+
+
 # occupancy.py (sm_90 port of cuda_occupancy.h, see hopper_facts.md) lives with the lowering notes.
 _LOWERING_DIR = os.environ.get("LOWERING_DIR", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lowering"))
 
@@ -135,20 +163,43 @@ def _g_conv_trt(idx, B, L, C, W, cite, guessed):
     """TRT-LLM causal_conv1d_fwd_kernel: grid (batch, dim), 64 thr if L<=512 else 128; one CTA walks
     one channel's L tokens in chunks of thr*8 with a __syncthreads exchange per chunk."""
     thr = np.where(L <= 512, 64.0, 128.0)
-    nch = _g_cdiv(L, thr * 8)
-    grid = B * C
     hbm = B * C * L * 2 * 2 + B * C * (W - 1) * 2 * 2 + C * (W + 1) * 2
-    return launch.frame(idx, name="causal_conv1d_fwd_cuda", grid=grid, occ=np.where(thr == 64, 32, 16),
-                        u_cc=L * (2 * W + 4), u_sfu=L * 2, hbm_bytes=hbm, dep=nch + 1,
-                        guessed=guessed, cite=cite)
+    return _trt_conv_cm(idx, B, L, C, W, hbm, cite, guessed)
+
+
+def _trt_conv_cm(idx, B, L, C, W, hbm, cite, guessed):
+    """Round 3, shared by GDN and Mamba2 (same kernel, one structure). TRT-LLM causal_conv1d_fwd_kernel
+    (T20/T29 CC:60-220): grid (batch, dim) (:292/:293), 64 thr if L <= 512 else 128 (dispatch);
+    vec path iff L % 8 == 0 (:286/:287, batch mode). Per CTA, from code: thread 0 loads the x tail and
+    stores conv_states (:138/:139) before it reaches the weight __ldg (:162) and the chunk loop (:167),
+    whose first __syncthreads waits for it -> 1 dependent trip, then 1 per chunk of thr*8 tokens (no
+    prefetch across chunks): u_gdep = 1 + n_chunks. Per chunk the vec path has 3 __syncthreads
+    (:187,:194,:213) + the shuffle exchange; the non-vec path adds the pre-load __syncthreads (:178)
+    and the WARP_TRANSPOSE BlockLoad/BlockStore smem rounds: u_chain = n_chunks * (4 | 7).
+    smem = (vec ? 0 : BlockLoad/Store temp thr*16) + exchange thr*16 B (traits :30-38); regs not
+    compiled (64 guessed) -> occupancy.py."""
+    thr = np.where(L <= 512, 64.0, 128.0)
+    vec = np.mod(L, 8) == 0
+    nch = _g_cdiv(L, thr * 8)
+    occ = _m2_occ(thr, 64, np.where(vec, thr * 16, thr * 32))
+    return launch.frame(idx, name="causal_conv1d_fwd_cuda", grid=B * C, occ=occ,
+                        u_cc=L * (2 * W + 4), u_sfu=L * 2, hbm_bytes=hbm, u_gdep=1 + nch,
+                        u_chain=nch * np.where(vec, 4.0, 7.0), graph=1, guessed=guessed,
+                        cite=cite + "; R3 per-CTA chain T20 CC:138,162,167-213 (u_gdep 1+nch, u_chain), "
+                        "occ occupancy.py (regs 64 guessed)")
 
 
 def _g_conv_update_triton(idx, B, C, W, cite):
     """_causal_conv1d_update_kernel: grid (batch, ceil(dim/256)), 4 warps; in-place on x."""
     grid = B * _g_cdiv(C, 256)
     hbm = B * C * 2 * 2 + B * C * (W - 1) * 2 * 2 + C * W * 2
+    # Round 3: the latency path is per program (u_gdep), not per launch: state-index load (V24
+    # causal_conv1d.py:810) -> state columns + x (:856-915, addresses depend on the index) ->
+    # debug_barrier, second index load (:916-922) -> state store (:933) -> weight loads issue only
+    # after that store in program order (:945-952) -> compute -> out store (:1066): 4 dependent trips.
     return launch.frame(idx, name="causal_conv1d_update_triton", grid=grid, occ=8,
-                        u_cc=256 * (2 * W + 4), u_sfu=256 * 2, hbm_bytes=hbm, dep=3, cite=cite)
+                        u_cc=256 * (2 * W + 4), u_sfu=256 * 2, hbm_bytes=hbm, u_gdep=4,
+                        cite=cite + "; R3 chain V24 causal_conv1d.py:810,856-933,945-952,1066 (u_gdep 4)")
 
 
 def _g_conv_update_trt(idx, B, C, W, cite, guessed):
@@ -177,9 +228,17 @@ def _g_fi_fused(idx, B, L, Hk, Hv, name, cite):
     nch = _g_cdiv(L, _G_C)
     grid = B * Hv
     hbm, l2 = _g_fi_io(B, L, Hk, Hv)
+    # Round 3: per 64-token block the two state-MMA warpgroups run five dependent GEMM batches, each
+    # closed by warpgroup_wait<0> (q@kv, s@k, new_v, qk@v, kv update), turn-ordered between the two
+    # WGs by OrderedMathBarriers (FI12 flat/hopper/collective/flat_collective_tma_warpspecialized_
+    # delta_rule.hpp:905-1006; FI18 delta_rule_dsl/delta_rule_sm90.py:845,867,903,925,972): the state
+    # recurrence makes them a chain, u_chain = 5 per block. The inverse/decay CUDA-core work runs in
+    # the separate aux warpgroup while the math WGs issue MMAs (hpp:1189-1290): ilp = 2.
     return launch.frame(idx, name=name, grid=grid, occ=1, u_tc_bf16=nch * _G_FCHUNK,
                         u_cc=nch * _G_CCCHUNK, u_sfu=nch * _G_SFUCHUNK, hbm_bytes=hbm, l2_bytes=l2,
-                        dep=2, cite=cite)
+                        dep=2, u_chain=5 * nch, ilp=2.0,
+                        cite=cite + "; R3 5 wait<0> per block (FI12 hpp:905-1006, FI18 delta_rule_sm90.py:845-972), "
+                        "aux WG concurrent (ilp 2)")
 
 
 def _g_cp_chunk_len(maxL, H, T, B, sms=_G_SMS):
@@ -416,9 +475,16 @@ def _g_fused_qkvzba_conv_update(idx, B, Hk, Hv, W):
     grid = B * _g_cdiv(C, 256)
     hbm = B * (C + Hv * D) * 2 + B * Hv * 2 * 2 + B * C * (W - 1) * 2 * 2 + C * W * 2 \
         + B * C * 2 + B * Hv * D * 2 + B * Hv * 2 * 2
-    return launch.frame(idx, name="fused_qkvzba_conv1d_update", grid=grid, occ=4,
-                        u_cc=256 * (2 * W + 4), u_sfu=256 * 2, hbm_bytes=hbm, dep=3, guessed=1,
-                        cite="S21:python/sglang/kernels/ops/attention/triton_gdn_fused_proj.py:612-662")
+    # Round 3: num_warps=8 (:661) -> 256 threads, thread limit 2048/256 = 8 CTAs/SM (registers not
+    # compiled: one element per thread, so the thread limit binds unless > 32 regs; occ stays guessed).
+    # Per-program chain (no noalias on Triton pointers, so loads stay behind earlier stores): x and
+    # state-slot index (:402,408) -> state taps (:427, address from the slot) -> mixed_qkv store
+    # (:456) -> shifted-state reload (:464) -> state stores (:469,474) -> z load (:482) -> z store
+    # (:489) -> b/a loads (:492,497) -> stores (:504-505): 4 dependent trips.
+    return launch.frame(idx, name="fused_qkvzba_conv1d_update", grid=grid, occ=8,
+                        u_cc=256 * (2 * W + 4), u_sfu=256 * 2, hbm_bytes=hbm, u_gdep=4, guessed=1,
+                        cite="S21:python/sglang/kernels/ops/attention/triton_gdn_fused_proj.py:612-662; R3 "
+                        "num_warps=8 :661 -> occ 8 (thread limit; regs guessed), chain :402-505 (u_gdep 4)")
 
 
 # ------------------------------------------------------------------ table entry
@@ -548,6 +614,23 @@ def gdn(df):
         i, b, l, hk, hv, w = sel(m)
         parts.append(_g_fi_decode_bf16(i, b, hk, hv))
     out = pd.concat(parts, ignore_index=True)
+    # Round 3: protocol L2 residency; unique working sets of the single-kernel decode/update calls
+    # from the collectors' allocations (vLLM aisim@cbaf51b64f collect_gdn.py:466-478 state pool B+1,
+    # :525-541; SGLang aisim@5c0f54a55b :661-708; in-place state counted once), others generic.
+    ws = np.full(len(df), np.nan)
+    Vd = Hv * D
+    m = (ks == "causal_conv1d_update") & (fw != "trtllm")
+    ws[m] = (B * Cqkv * 2 + (B + 1) * (W - 1) * Cqkv * 2 + Cqkv * W * 2)[m]
+    m = ks == "fused_qkvzba_causal_conv1d_update_contiguous"
+    ws[m] = (B * (Cqkv + Vd) * 2 + B * 2 * Hv * 2 + B * Cqkv * (W - 1) * 2 + Cqkv * W * 2
+             + B * Cqkv * 2 + B * Vd * 2 + B * Hv * 2 * 2)[m]
+    m = ks == "fused_recurrent_gated_delta_rule_packed_decode"
+    ws[m] = ((B + 1) * Hv * D * D * 4 + B * Cqkv * 2 + B * Vd * 2 + B * Hv * 2 * 2)[m]
+    m = (ks == "causal_conv1d_update") & (fw == "trtllm")
+    ws[m] = (B * Ck * 2 + B * Ck * (W - 1) * 2 + Ck * (W + 1) * 2)[m]
+    m = ks == "fused_sigmoid_gating_delta_rule_update_flashinfer"
+    ws[m] = (B * Hv * D * D * 2 + B * (2 * Hk + Hv) * D * 2 + B * Vd * 2)[m]
+    out = _warm_l2(out, len(df), ws)
     return _r2(out, df, _R2_GDN)
 
 
@@ -639,44 +722,51 @@ def _m2_shapes(d):
 
 # ------------------------------------------------------------------ causal conv1d (prefill)
 def _m2_conv_channel_major(d, idx, ver):
-    """causal_conv1d_fwd_kernel: grid (batch, dim), 64 thr if L<=512 else 128 (T CC dispatch);
-    each CTA owns one channel and walks L in chunks of threads*8 tokens."""
+    """causal_conv1d_fwd_kernel, channel-major batch mode (rc20 collector: x (B, dim, L) contiguous,
+    bias, conv_states, no cache indices / has_initial_state; aic@dec5f4cd2 collect_mamba2.py:197,312-323).
+    Round 3: one shared structure with the GDN TRT conv (_trt_conv_cm)."""
     B, L, H, P, N, G, Q, W, dim = _m2_shapes(d)
-    thr = np.where(L <= 64 * 8, 64.0, 128.0)
-    chunk = thr * 8
-    nch = _m2_cdiv(L, chunk)
-    grid = B * dim
-    # smem: BlockLoad/Store temp (WARP_TRANSPOSE) + exchange thr*16 B; regs guessed 64
-    occ = _m2_occ(thr, 64, thr * 16 * 2)
-    elems = L  # per CTA (one channel)
     cite = ("T20:CC:292,317-332" if ver == "rc20" else "T29:CC:293,314-335") + " grid(batch,dim), 64/128 thr"
-    return launch.frame(idx, name="causal_conv1d_fwd", grid=grid, occ=occ,
-                        u_cc=elems * (2 * W + 4), u_sfu=elems * 2,
-                        hbm_bytes=B * dim * L * 2 * 2 + B * dim * (W - 1) * 2 * 2 + dim * (W + 1) * 2,
-                        dep=nch + 1, graph=1, guessed=0, cite=cite)
+    hbm = B * dim * L * 2 * 2 + B * dim * (W - 1) * 2 * 2 + dim * (W + 1) * 2
+    return _trt_conv_cm(idx, B, L, dim, W, hbm, cite, 0)
 
 
 def _m2_conv_token_major(d, idx):
     """causal_conv1d_channellast_fwd_kernel: grid (nC, nL, batch), 128 thr, 8 ch/thread,
-    kL = 64 if nC*ceil(seqlen/64)*batch >= 1024 else 32 (T29:CC:878-915, grid 851-852).
-    Assumed varlen 2D call (serving form, T29 mamba2_mixer.py:543-571): seqlen = total tokens,
-    so nL covers the whole packed axis and blocks past their own sequence exit early."""
+    kL = 64 if nC*ceil(seqlen/64)*batch >= 1024 else 32 (T29:CC:851-852,904). Varlen 2D call
+    (aisim@6260c770d7 collect_mamba2.py:146-178: x_tm.t(), cu_seqlens, cache_indices,
+    has_initial_state=False, out=): seqlen = total tokens T, so nL = ceil(T/kL) per batch entry and
+    the CTAs past their own sequence exit after reading query_start_loc (T29:CC:509,547).
+    Round 3 (from code):
+      occ 4: the kernel's own note "ptxas spends 127 registers per thread ... caps residency at
+        4 blocks/SM" (T29:CC:477-483), no smem.
+      per-CTA dependent trips: query_start_loc / cache_index (:509,515) -> x tail for the
+        conv_states publish (chunk 0, :611) or the halo (other chunks) -> one per kU=4 token
+        iteration (:727, loads not hoisted across iterations) -> one per tail token (:782).
+        Exiting CTAs: 1 trip. u_gdep = mean over all CTAs (each SM serves its CTAs' lifetimes at
+        occ in flight); per-unit work = mean over all CTAs."""
     B, L, H, P, N, G, Q, W, dim = _m2_shapes(d)
     T = B * L
     nC = _m2_cdiv(dim, 128 * 8)
     kL = np.where(nC * _m2_cdiv(T, 64) * B >= 1024, 64.0, 32.0)
     nL = _m2_cdiv(T, kL)
     grid = nC * nL * B
-    occ = _m2_occ(128, 64, 0)  # no smem (T29:CC:366-372 comment); regs guessed
+    nact = _m2_cdiv(L, kL)                        # working chunks per sequence
+    seg_last = L - (nact - 1) * kL
+    def chain(seg):
+        return 2 + np.floor(seg / 4) + np.mod(seg, 4)
+    ch_act = ((nact - 1) * chain(kL) + chain(seg_last)) / nact
+    f_act = np.minimum(nact / nL, 1.0)
+    u_gdep = f_act * ch_act + (1 - f_act) * 1.0
     tot_elems = T * dim
     per = tot_elems / grid
-    return launch.frame(idx, name="causal_conv1d_channellast_fwd", grid=grid, occ=occ,
+    return launch.frame(idx, name="causal_conv1d_channellast_fwd", grid=grid, occ=4.0,
                         u_cc=per * (2 * W + 4), u_sfu=per * 2,
                         hbm_bytes=tot_elems * 2 * 2 + B * dim * (W - 1) * 2 * 2 + dim * (W + 1) * 2,
                         l2_bytes=tot_elems * 2 * 2 * (1 + (W - 1) / kL) + B * dim * (W - 1) * 4,
-                        dep=3 + _m2_cdiv(np.minimum(L, kL), 4),  # halo+state+weights, then kU=4 token loads/iter (T29:CC:724-735)
-                        graph=1, guessed=1,
-                        cite="T29:CC:842-915 grid(nC,nL,batch); varlen layout of the collector call guessed")
+                        u_gdep=u_gdep, graph=1, guessed=0,
+                        cite="T29:CC:842-915 grid(nC,nL,batch); R3 occ 4 from T29:CC:477-483 (127 regs), "
+                        "per-CTA chain :509-782 (u_gdep), exits :547")
 
 
 # ------------------------------------------------------------------ decode
@@ -806,7 +896,8 @@ def mamba2(df):
             parts.append(_m2_ssd(d, idx))
         else:
             raise KeyError(f"mamba2: unknown kernel_source {k}")
-    return _r2(pd.concat(parts, ignore_index=True), df, _R2_M2)
+    out = _warm_l2(pd.concat(parts, ignore_index=True), len(df))   # Round 3: protocol L2 residency
+    return _r2(out, df, _R2_M2)
 
 
 _M2_COL29 = _AISIM + "6260c770d7:python/aisimulate/collector/trtllm/collect_mamba2.py"
@@ -899,7 +990,9 @@ def _kda_flashkda(r, B, L, H, new, graph, cite):
     f = tiles_real * H / g1                                 # fraction of CTAs with a real tile
     ws = tiles_real * H * (3 * C * D * 2 + D * 4 + 2 * C * C * 2)
     hbm1 = 3 * T * H * D * 2 + T * H * 2 + H * D * 4 + ws
-    out.append(_kda_f(r, name="flashkda_k1_prepare", grid=g1, occ=4.0,
+    # Round 3: K1 __launch_bounds__(128, 8) (FlashKDA@a3e42bbb/17a037d9 csrc/smxx/fwd_kernel1.cuh:92/93):
+    # ptxas caps registers for 8 resident CTAs; SharedStorageK1 (:35-72, ~25 KB) does not bind -> occ 8.
+    out.append(_kda_f(r, name="flashkda_k1_prepare", grid=g1, occ=8.0,
                       u_tc_bf16=f * 2 * 2 * C * C * D, u_cc=f * (2 * C ** 3 / 3 + 20 * C * D),
                       u_sfu=f * 5 * C * D, hbm_bytes=hbm1, graph=graph, guessed=1, cite=cite + " (K1; occ guessed)"))
     # K2: serial over ceil(L/16) chunks per (seq, head[, v-half])
@@ -914,9 +1007,16 @@ def _kda_flashkda(r, B, L, H, new, graph, cite):
     hbm2 = 2 * T * H * D * 2 + T * H * 2 + rd_ws + st
     l2 = hbm2 + np.where(vsplit, rd_ws, 0.0)
     occ2 = np.where(vsplit, 3.0, 2.0)
+    # Round 3: K2 issues warp-level SM80 mma.sync (MMA_Atom<SM80_16x8x16_F32BF16BF16F32_TN>,
+    # fwd_kernel2.cuh:578-580 @17a037d9, :413 @a3e42bbb) -> mma_v2 = 1. Per 16-token chunk the state
+    # recurrence is a chain of dependent k-steps (Round 1 convention, one per dependent MMA k-step):
+    # phase 1 q@S, k@S over K_BLOCKS = D/16 = 8 k-steps into one accumulator (:636-668), phase 3
+    # INV@u (k=16, 1), phase 4 out += Mqk@U (1), phase 5 S += k_restored^T @ U (k=CHUNK=16, 1; :771+)
+    # -> u_chain = 11 per chunk; the next chunk's phase 1 needs the updated S.
     out.append(_kda_f(r, name="flashkda_k2_recurrence", grid=g2, occ=occ2, u_tc_bf16=tc, u_cc=cc,
-                      u_sfu=nch * D, hbm_bytes=hbm2, l2_bytes=l2, graph=graph,
-                      cite=cite + " (K2; occ from SharedStorageK2 size estimate)"))
+                      u_sfu=nch * D, hbm_bytes=hbm2, l2_bytes=l2, graph=graph, mma_v2=1.0, u_chain=11 * nch,
+                      cite=cite + " (K2; occ from SharedStorageK2 size estimate; R3 SM80 mma.sync "
+                      "fwd_kernel2.cuh:578-580 -> mma_v2 1, chain 11/chunk :636-790)"))
     return out
 
 
@@ -983,10 +1083,16 @@ def _kda_fla_chunk(r, B, L, H, graph, cite, safe_gate, contig_copies, beta_raw):
     BV = 32.0
     hb = NT * H * D * D * 2 + T * P * 2 + B * H * D * D * 4 * 2
     rd = 3 * T * P * 2 + T * P * 4
+    # Round 3: same kernel as GDN S14 chunk_fwd_h (Round 1): the state h is carried in registers across
+    # the sequence's chunks (sglang@v0.5.16 / v0.5.20 kernels/ops/attention/fla/chunk_delta_h.py:144-272 /
+    # :167-328: W.h dots -> v_new -> gate -> K^T.v_new -> h), 4 serial rounds per chunk: u_chain = 4*nch,
+    # as in _g_fla_chain.
     out.append(_kda_f(r, name="chunk_delta_h", grid=(D / BV) * B * H, occ=_KDA_GUESS_OCC_TRITON,
+                      u_chain=4 * nch,
                       u_tc_bf16=nch * 2 * 2 * BT * D * BV, u_cc=nch * D * BV * 2, u_sfu=nch * D,
                       hbm_bytes=hb + rd, l2_bytes=hb + rd + 3 * (2 * T * P * 2 + T * P * 4), graph=graph,
-                      cite=cite + " (chunk_gated_delta_rule_fwd_kernel_h_blockdim64, BV=SGLANG_GDN_CHUNK_H_BV=32)"))
+                      cite=cite + " (chunk_gated_delta_rule_fwd_kernel_h_blockdim64, BV=SGLANG_GDN_CHUNK_H_BV=32; "
+                      "R3 u_chain 4/chunk, chunk_delta_h.py:144-272 @v0.5.16, :167-328 @v0.5.20)"))
     # chunk_gla_fwd_o_gk: grid (V/BV, NT, B*H), BV autotuned (guess 64)
     BVo = 64.0
     hbo = T * P * (2 + 4 + 2 + 2) + NT * H * D * D * 2 + T * H * BT * 2
@@ -1157,6 +1263,7 @@ def kda(df):
     out.loc[v31, "cite"] = out.loc[v31, "cite"].astype(str) + ("; R2: PDL GUESSED: vllm@v0.31.0:vllm/model_executor/"
                                                               "layers/mamba/ops/gather_initial_states.py:81, scatter_states.py:104 "
                                                               "launch_pdl=is_arch_support_pdl()")
+    out = _warm_l2(out, len(df))   # Round 3: protocol L2 residency (generic working set)
     return _r2(out, df, _R2_KDA)
 
 

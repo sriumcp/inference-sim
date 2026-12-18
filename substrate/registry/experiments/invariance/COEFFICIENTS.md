@@ -254,6 +254,29 @@ mix gap: flagged); eps_mma2 0.36 -> 0.51 (LUO 0.68); lat 124 -> 150 ns (LUO: 133
 t_drv 20.2 us (eager surcharge 21.8 us with t_pyop 1.6 us); p 5.7 -> 5.0. Still outside their physical ranges at r3p:
 bw_sm 532 GB/s (> 253 GB/s L1 port), l2bw 11.1 TB/s (> ~8.9), t_chain 118 ns (> 60), t_pyop 1.6 us (< 2), eps_cc.
 
+**Default map and second P1+P2 test (lowering as of 13:05, with other agents' in-progress edits).** `--theta-map`
+now defaults to `physical-safe` (P3-P5, 21 coefficients); `physical` adds P1+P2 (18); `none` restores the 24.
+Both refits use the same current sample (34,964 rows, 756,378 launches), so their difference is P1+P2 alone:
+
+| | in | S1 | S2 | tau | <= 2x floor (S1) |
+|---|---|---|---|---|---|
+| r3b (24, older lowering) | 0.166 | 0.174 | 0.178 | 0.316 | 12 |
+| r3ps (physical-safe) | 0.170 | 0.168 | 0.179 | 0.284 | 13 |
+| r3q (physical) | 0.181 | 0.181 | 0.187 | 0.293 | 13 |
+
+P1+P2 improves S2 for attention (0.256 -> 0.238), linear (0.187 -> 0.160) and gemm (0.142 -> 0.132), and worsens it for
+mla, moe and sparse. comm_misc S1 rose 0.24 -> 0.30 between r3b and r3ps: that comes from the concurrent comm lowering
+edits, not from the map. Under P1+P2, eps_cc again drops to 0.39. The families that pull it down are the ones that want a
+slower SFU: FA3 encoder/context (`lower_attention.py`) and the causal_conv1d kernels (`lower_linear.py`). The mla losers
+have no miscount of their own: all of generation_mla's shift is in `kv_pool_cast_fp8_bf16` (a torch dynamic-cast kernel
+whose u_cc is an issue count calibrated at eps_cc ~ 1), and it doubles when eps_cc halves. The fix belongs in the SFU-
+and issue-heavy lowerings that pull eps_cc down, not in lower_mla.
+
+**Stratified sample** (`--stratify regimes`): each (family, collection) quota is drawn from a lowered 4x seed-0 pool,
+with up to a third from rows whose main launches (>= 10% of the row's DRAM bytes) have fewer CTAs than SMs (bw_sm) and a
+third from rows whose main launches are all single-wave (lat). Family-normalised weights are unchanged. Effect on
+moe: few-CTA rows 16% -> 35%, single-wave 11% -> 30%; gemm few-CTA 27% -> 32%. Not yet fitted.
+
 ## 4. Statistical redundancy (kept; data named to separate it)
 
 `coef_audit.py hess` at r3b (24) and r3p (18). Two covariances: Laplace (inverse Hessian, trusts the model) and the

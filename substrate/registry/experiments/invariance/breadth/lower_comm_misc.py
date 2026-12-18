@@ -39,6 +39,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import launch  # noqa: E402
 
+# Round 3 (c): measurement-harness fields of patches/graph_replay.py (tm, rep_k, pdl, pdl_tail, eager_ops).
+# They are added as extra columns after launch.frame (launch.COLS does not know them yet); today's evaluator
+# ignores them (run_breadth keeps launch.USED only).
+HARNESS = dict(tm=-1.0, rep_k=1.0, pdl=0.0, pdl_tail=0.0, eager_ops=0.0)
+
 SMS = 132
 
 V = "vllm-project/vllm"
@@ -80,7 +85,14 @@ class _B:
         f = launch.frame(df["row"].to_numpy(), **kw)
         for c in ("alt", "persistent", "graph", "guessed"):
             f[c] = f[c].astype(np.int64)
+        for c, v in HARNESS.items():
+            f[c] = df[c].astype(float).fillna(v).to_numpy() if c in df else v
         return f
+
+    def harness(self, start, **kw):
+        """Set harness fields on every launch added since index `start` (one row's launches)."""
+        for r in self.rows[start:]:
+            r.update(kw)
 
 
 # ============================================================================ NCCL model
@@ -192,20 +204,48 @@ def nccl_launch(b, row, op, n, S, graph, alt=0, cite_extra="", ver="2.26.2-1"):
 
 
 # ============================================================================ custom all-reduce kernels
+# Round 3: dependent NVLink traversals (link_steps) per kernel, from the flag/data protocol at the version
+# that ran. Unit = one one-way NVLink traversal on the critical path (a posted store or flag arriving at a
+# peer, observed by its poll); a remote LOAD costs 2 (request + response); a release fence after remote
+# stores waits for their acks (+1). This is the unit ring hops already use (2(n-1) one-way hops).
+#   legacy CA 1-stage  barrier_at_start (flag st + poll: 1) + pull loads of n-1 peers (2)
+#                      + barrier_at_end<final_sync> (1)                                    = 4
+#   legacy CA 2-stage  start (1) + RS pull (2) + barrier_at_end release/acquire (1) + AG pull (2) = 6
+#   (vllm@v0.24.0:csrc/custom_all_reduce.cuh:199-242 barriers, :298-365 kernels; v0.31.0 same code)
+#   Lamport one-shot push (TRT-LLM allreduce_fusion_kernel_oneshot_lamport, SGLang V2 push, FlashInfer
+#                      mnnvl one-shot): posted stores into every peer's buffer, local poll on the -0
+#                      sentinel                                                           = 1
+#   SGLang V2 pull 1-shot: ctrl.sync<start> (1) + pull loads (2) + ctrl.sync<end> (1)      = 4
+#   SGLang V2 pull 2-shot / TRT-LLM twoshot_sync / NCCL symk RSxLD(MC)_AGxST(MC): start barrier (1)
+#                      + RS loads (2) + AG stores (1) + release fence ack (1) + end flag (1) = 6
+#   NCCL symk AGxLL(MC)_R: LL bcast + local recvReduce, one traversal per 512-pack epoch
+CA_STEPS = {"legacy_1stage": 4, "legacy_2stage": 6, "push": 1, "pull_1shot": 4, "pull_2shot": 6, "sync_2shot": 6}
+CA_STEPS_CITE = ("vllm@v0.24.0:csrc/custom_all_reduce.cuh:199-365;"
+                 "sglang@v0.5.14:python/sglang/jit_kernel/csrc/distributed/custom_all_reduce_push.cuh:105-190,"
+                 "custom_all_reduce_pull.cuh:71-129,include/sgl_kernel/distributed/common.cuh:49-90;"
+                 "TensorRT-LLM@v1.3.0rc20:cpp/tensorrt_llm/kernels/communicationKernels/allReduceFusionKernels.cu:28-160,447-590;"
+                 "nccl@v2.30.7-1:src/device/symmetric/all_reduce.cuh:393-575")
+
+
 def ca_vllm_kernel(b, row, n, S, graph, name="vllm_ca", cite=""):
     """vLLM/sgl-kernel legacy custom AR: blocks=min(36, ceil(numel/8/512)), 512 threads;
     1-stage if n==2 or (n<=4 and S<512K) or (n<=8 and S<256K), else 2-stage.
     vllm@v0.24.0:csrc/custom_all_reduce.cuh:529-600 (v0.31.0: :238-306);
-    sglang@v0.5.10:sgl-kernel/csrc/allreduce/custom_all_reduce.cuh:417-480 (identical rule)."""
+    sglang@v0.5.10:sgl-kernel/csrc/allreduce/custom_all_reduce.cuh:417-480 (identical rule).
+    Round 3: link_steps from the barrier/pull protocol (CA_STEPS); the latency of the remote loads is in
+    link_steps, so no local dep term (round 2 had dep 2/3 standing in for it)."""
     numel = S / 2
     blocks = int(min(36, max(1, math.ceil(numel / 8 / 512))))
     one = n == 2 or (n <= 4 and S < 512 * 1024) or (n <= 8 and S < 256 * 1024)
+    cite = cite + ";" + CA_STEPS_CITE
     if one:
         b.add(row, name=name + "_1stage", grid=blocks, occ=1, hbm_bytes=n * S + S, l2_bytes=n * S + S,
-              dep=2, graph=graph, link_bytes=(n - 1) * S, link_steps=1, link_gpus=n, comm_sms=blocks, cite=cite)
+              graph=graph, link_bytes=(n - 1) * S, link_steps=CA_STEPS["legacy_1stage"], link_gpus=n,
+              comm_sms=blocks, cite=cite)
     else:
-        b.add(row, name=name + "_2stage", grid=blocks, occ=1, hbm_bytes=3 * S + S / n, dep=3,
-              graph=graph, link_bytes=2 * (n - 1) / n * S, link_steps=2, link_gpus=n, comm_sms=blocks, cite=cite)
+        b.add(row, name=name + "_2stage", grid=blocks, occ=1, hbm_bytes=3 * S + S / n,
+              graph=graph, link_bytes=2 * (n - 1) / n * S, link_steps=CA_STEPS["legacy_2stage"], link_gpus=n,
+              comm_sms=blocks, cite=cite)
 
 
 # ---------------------------------------------------------------------------- Round 2 (audit FIX)
@@ -215,26 +255,54 @@ AIC = "ai-dynamo/aiconfigurator"
 _MB, _KB = 1 << 20, 1 << 10
 
 
-def _ar_kernel(b, row, n, S, graph, algo, grid, name, cite, guessed, comm_sms=None):
-    """One all-reduce kernel, bytes by algorithm (SCHEMA.md topology): one-shot (push/pull, LL
-    all-gather) moves (n-1)S over NVLink in 1 round trip; two-shot (RS + AG through loads/stores)
-    2(n-1)/n S in 2; multicast two-shot (multimem.ld_reduce + multimem.st) (n+1)/n S through
-    NVSwitch in 2; multicast one-shot (multimem.st all-gather) (n-1)S ingress through NVSwitch.
-    `wire` multiplies the bytes for LL packing (data + flag)."""
+def _ar_kernel(b, row, n, S, graph, algo, grid, name, cite, guessed, comm_sms=None, alt=0):
+    """One all-reduce kernel, bytes by algorithm (SCHEMA.md topology). Busiest direction of one GPU:
+    one-shot (push or pull, LL all-gather) (n-1)S; two-shot (RS + AG through loads/stores) 2(n-1)/n S;
+    multicast two-shot (multimem.ld_reduce: the GPU's copy of every chunk out + its reduced chunk in;
+    multimem.st: its chunk out once + every chunk in) (n+1)/n S; multicast one-shot (multimem.st
+    all-gather) (n-1)S ingress. `wire` x2 for LL packing (8 B data + 8 B flag per 16 B line).
+    Round 3: link_steps per protocol (CA_STEPS); Lamport push local DRAM: input read S, own copy S,
+    peers' pushes (n-1)S, poll reads nS, output S, clear of the previous epoch's nS buffer = (3n+2)S."""
     wire = 2.0 if "LL" in algo else 1.0
-    if algo in ("1shot", "AGxLL_R"):
-        kw = dict(hbm_bytes=(n + 1) * S, dep=2, link_bytes=(n - 1) * S * wire, link_steps=1)
+    cite = cite + ";" + CA_STEPS_CITE
+    if algo in ("1shot_push", "lamport_1shot"):
+        kw = dict(hbm_bytes=(3 * n + 2) * S, link_bytes=(n - 1) * S, link_steps=CA_STEPS["push"])
+    elif algo == "1shot_pull":
+        kw = dict(hbm_bytes=(n + 1) * S, link_bytes=(n - 1) * S, link_steps=CA_STEPS["pull_1shot"])
+    elif algo == "AGxLL_R":
+        ep = math.ceil(S / 8 / max(grid, 1) / 512)
+        kw = dict(hbm_bytes=(n + 1) * S, link_bytes=(n - 1) * S * wire, link_steps=ep)
     elif algo == "AGxLLMC_R":
-        kw = dict(hbm_bytes=(n + 1) * S, dep=2, nvls_bytes=(n - 1) * S * wire, link_steps=1)
+        ep = math.ceil(S / 8 / max(grid, 1) / 512)
+        kw = dict(hbm_bytes=(n + 1) * S, nvls_bytes=(n - 1) * S * wire, link_steps=ep)
     elif algo in ("2shot_mc", "RSxLDMC_AGxSTMC"):
         # multimem.ld_reduce / multimem.st: this GPU's DRAM is read and written by the switch on behalf of
         # the multicast op (remote-initiated), not by SM loads; the SM-issued traffic is the nvls_bytes,
         # capped by comm_sms. hbm_bytes = 0 so the per-SM DRAM cap does not price it a second time.
-        kw = dict(hbm_bytes=0.0, dep=2, nvls_bytes=(n + 1) / n * S, link_steps=2)
-    else:  # 2shot, RSxLD_AGxST
-        kw = dict(hbm_bytes=3 * S, dep=3, link_bytes=2 * (n - 1) / n * S, link_steps=2)
-    b.add(row, name=name, grid=grid, occ=1, graph=graph, link_gpus=n,
+        kw = dict(hbm_bytes=0.0, nvls_bytes=(n + 1) / n * S, link_steps=CA_STEPS["sync_2shot"])
+    else:  # 2shot pull, RSxLD_AGxST, TRT twoshot_sync
+        kw = dict(hbm_bytes=3 * S, link_bytes=2 * (n - 1) / n * S, link_steps=CA_STEPS["sync_2shot"])
+    b.add(row, alt=alt, name=name, grid=grid, occ=1, graph=graph, link_gpus=n,
           comm_sms=grid if comm_sms is None else comm_sms, guessed=guessed, cite=cite, **kw)
+
+
+def trt_ar_grid(tok, hid, oneshot, n, sms=SMS):
+    """allreduce_fusion_kernel_launcher grid on sm90 (TensorRT-LLM@v1.3.0rc20 and v1.2.0rc5 identical on
+    sm90: cpp/tensorrt_llm/kernels/communicationKernels/allReduceFusionKernels.cu:627-700): cluster_num =
+    tokens (oneshot) or ceil(tokens/n) (twoshot); threads_per_token = hidden/8; cluster 8 halved until it
+    divides, block = tpt/cluster doubled (cluster halved) while < 128 or cluster_num*cluster > SMs;
+    grid = (min(SMs, cluster_num*cluster)//cluster)*cluster."""
+    cn = tok if oneshot else -(-tok // n)
+    tpt = hid // 8
+    cs = 8
+    while tpt % cs and cs > 1:
+        cs //= 2
+    tpb = tpt // cs
+    while tpb < 128 and cs >= 2:
+        tpb, cs = tpb * 2, cs // 2
+    while cn * cs > sms and cs > 1 and tpb <= 512:
+        tpb, cs = tpb * 2, cs // 2
+    return max(1, (min(sms, cn * cs) // cs) * cs), tpb
 
 
 # NCCL symmetric-memory kernels (ncclSymkPickKernel), NCCL 2.30.7 (the NCCL of torch 2.13.0+cu130, the
@@ -432,7 +500,7 @@ def lower_custom_allreduce(df):
                     cf = base + "vllm/distributed/device_communicators/flashinfer_all_reduce.py:390-462;" + \
                         FI + "@v0.7.0.post1:flashinfer/comm/trtllm_mnnvl_ar.py:44-51"
                     b.add(i, alt=1, name="fi_mnnvl_" + ("oneshot" if one else "twoshot"), grid=SMS, occ=1,
-                          hbm_bytes=(n + 1) * S if one else 3 * S, dep=1 if one else 2, graph=g,
+                          hbm_bytes=(3 * n + 2) * S if one else 3 * S, graph=g,
                           nvls_bytes=(n - 1) * S if one else 2 * (n - 1) / n * S, link_steps=1 if one else 2,
                           link_gpus=n, comm_sms=SMS, guessed=1, cite=cf)
             elif vt >= (0, 31) and S <= fi_max:
@@ -443,7 +511,7 @@ def lower_custom_allreduce(df):
                 if eager:
                     copy_launch(b, i, S, 0, "fi_copy_in", cite)
                 b.add(i, name="fi_mnnvl_" + ("oneshot" if one else "twoshot"), grid=SMS, occ=1,
-                      hbm_bytes=(n + 1) * S if one else 3 * S, dep=1 if one else 2, graph=g,
+                      hbm_bytes=(3 * n + 2) * S if one else 3 * S, graph=g,
                       nvls_bytes=(n - 1) * S if one else 2 * (n - 1) / n * S, link_steps=1 if one else 2,
                       link_gpus=n, comm_sms=SMS, guessed=1, cite=cite)
             elif S < ca_max:
@@ -457,11 +525,11 @@ def lower_custom_allreduce(df):
                 cite = base + "vllm/distributed/device_communicators/symm_mem.py:117-156;all_reduce_utils.py:48-60"
                 copy_launch(b, i, S, g, "symm_copy_in", cite)
                 if n in (4, 6, 8):
-                    b.add(i, name="symm_multimem_all_reduce", grid=SMS, occ=1, hbm_bytes=S + S / n, dep=2,
-                          graph=g, nvls_bytes=(n + 1) / n * S, link_steps=2, link_gpus=n, comm_sms=SMS, guessed=1, cite=cite)
+                    b.add(i, name="symm_multimem_all_reduce", grid=SMS, occ=1, hbm_bytes=0.0,
+                          graph=g, nvls_bytes=(n + 1) / n * S, link_steps=CA_STEPS["sync_2shot"], link_gpus=n, comm_sms=SMS, guessed=1, cite=cite)
                 else:
-                    b.add(i, name="symm_two_shot_all_reduce", grid=SMS, occ=1, hbm_bytes=3 * S, dep=2,
-                          graph=g, link_bytes=2 * (n - 1) / n * S, link_steps=2, link_gpus=n, comm_sms=SMS, guessed=1, cite=cite)
+                    b.add(i, name="symm_two_shot_all_reduce", grid=SMS, occ=1, hbm_bytes=3 * S,
+                          graph=g, link_bytes=2 * (n - 1) / n * S, link_steps=CA_STEPS["sync_2shot"], link_gpus=n, comm_sms=SMS, guessed=1, cite=cite)
                 copy_launch(b, i, S, g, "symm_copy_out", cite)
             else:
                 nccl_launch(b, i, "all_reduce", n, S, g, cite_extra=";" + base + "cuda_communicator.py(pynccl)")
@@ -495,7 +563,7 @@ def lower_custom_allreduce(df):
                     copy_launch(b, i, S, g, "ca2_copy_out", cite, guessed=0, grid=cg)
                 else:
                     grid = SMS if algo == "1shot_push" else 64
-                    _ar_kernel(b, i, n, S, g, algo[:5], grid, "sgl_ca2_" + algo, cite, 0)
+                    _ar_kernel(b, i, n, S, g, algo, grid, "sgl_ca2_" + algo, cite, 0)
             elif vt >= (0, 5, 14):
                 # CustomAllReduceV2 default (environ.py:624 SGLANG_OPT_USE_CUSTOM_ALL_REDUCE_V2=True);
                 # H200 thresholds custom_all_reduce_v2.py:211-219; max = 16 MB pull (:55-62)
@@ -505,11 +573,12 @@ def lower_custom_allreduce(df):
                 if S <= max(16 << 20, push):
                     if eager:
                         copy_launch(b, i, S, 0, "ca2_copy_to_buffer", cite, grid=SMS)
-                    one = S <= push or S <= pull
-                    b.add(i, name="sgl_ca2_" + ("oneshot_push" if S <= push else ("oneshot_pull" if one else "twoshot_pull")),
-                          grid=SMS, occ=1, hbm_bytes=(n + 1) * S if one else 3 * S, dep=2 if one else 3, graph=g,
-                          link_bytes=(n - 1) * S if one else 2 * (n - 1) / n * S, link_steps=1 if one else 2,
-                          link_gpus=n, comm_sms=SMS, guessed=1, cite=cite)
+                    # Round 3: same JIT kernels as 0.5.20 (sglang@v0.5.14:python/sglang/jit_kernel/csrc/distributed/
+                    # custom_all_reduce_{push,pull}.cuh): push grid = m_max_num_cta_push, pull grid 64 (read at
+                    # 0.5.20, guessed here); algorithm from _determine_algo (custom_all_reduce_v2.py:162-173)
+                    algo = "1shot_push" if S <= push else ("1shot_pull" if S <= pull else "2shot_pull")
+                    _ar_kernel(b, i, n, S, g, algo, SMS if algo == "1shot_push" else 64, "sgl_ca2_" + algo,
+                               cite + ";" + base + "custom_all_reduce_v2.py:162-173", 1)
                 else:
                     nccl_launch(b, i, "all_reduce", n, S, g, cite_extra=";" + base + "../parallel_state.py(pynccl)")
             else:
@@ -540,14 +609,18 @@ def lower_custom_allreduce(df):
             if strat == 0:
                 nccl_launch(b, i, "all_reduce", n, S, 1, cite_extra=";" + tcite)
             else:
-                one = strat == 4
-                # allReduceFusionKernels (Lamport): one-shot pushes the whole input to every peer,
-                # two-shot = reduce-scatter + all-gather (allreduceOp.cpp:680-700)
-                b.add(i, name="trtllm_ar_" + ("oneshot" if one else "twoshot"), grid=SMS, occ=1,
-                      hbm_bytes=(n + 1) * S if one else 3 * S, dep=1 if one else 2, graph=1,
-                      link_bytes=(n - 1) * S if one else 2 * (n - 1) / n * S, link_steps=1 if one else 2,
-                      link_gpus=n, comm_sms=SMS, guessed=int(coll not in ("trtllm/1.3.0rc20", "trtllm/1.2.0rc5")),
-                      cite=tcite)
+                # TWOSHOT needs tokens >= tp, else ONESHOT (allreduceOp.cpp@v1.3.0rc20:1417-1422, @v1.2.0rc5:963-966)
+                one = strat == 4 or tok < n
+                # Round 3: runFusionAllReduce -> ar_fusion::allreduce_fusion_op (allreduceOp.cpp:299-301,647-824):
+                # ONESHOT = allreduce_fusion_kernel_oneshot_lamport (push to every peer's Lamport buffer, local
+                # -0 poll, clear of the previous epoch's buffer), TWOSHOT = allreduce_fusion_kernel_twoshot_sync
+                # (copy-in, barrier, RS loads, AG stores, barrier); grid from the cluster launcher (trt_ar_grid).
+                grid, _ = trt_ar_grid(tok, hid, one, n)
+                kc = tcite + f";{T}@v1.3.0rc20:cpp/tensorrt_llm/kernels/communicationKernels/" \
+                    "allReduceFusionKernels.cu:447-590,627-700"
+                _ar_kernel(b, i, n, S, 1, "lamport_1shot" if one else "2shot_sync", grid,
+                           "trtllm_ar_" + ("oneshot" if one else "twoshot"), kc,
+                           int(coll not in ("trtllm/1.3.0rc20", "trtllm/1.2.0rc5")))
     return b.frame()
 
 
@@ -821,6 +894,25 @@ def lower_deepep_ll(df):
 
 
 # ============================================================================ quantize
+_CUBIN = None
+
+
+def cubin_occ(family, pkg, threads, stat="median"):
+    """CTAs/SM from the shipped binary's register count (lowering/cubin_facts.yaml kernels.<family>.<pkg>,
+    following same_as) through lowering/occupancy.py (smem 0: these kernels use none or ~1 KB static)."""
+    global _CUBIN
+    import yaml
+    lw = os.path.join(os.path.dirname(HERE), "lowering")
+    if _CUBIN is None:
+        _CUBIN = yaml.safe_load(open(os.path.join(lw, "cubin_facts.yaml")))["kernels"]
+    e = _CUBIN[family][pkg]
+    while "same_as" in e:
+        e = _CUBIN[family][e["same_as"]]
+    sys.path.insert(0, lw)
+    import occupancy
+    return int(occupancy.max_active_blocks_per_sm(threads, int(e["regs"][stat]))["blocks"])
+
+
 def _rowkernel(b, row, name, M, K, rd, wr, l2_extra=0.0, ucc=0.0, cite="", guessed=0, threads=256, extra_w=0.0):
     """grid = M rows (one CTA per token), `threads` threads -> occ = 2048/threads (no smem limit)."""
     b.add(row, name=name, grid=M, occ=min(32, 2048 // threads), u_cc=ucc,
@@ -851,7 +943,10 @@ def lower_scale_matrix(df):
             # static_scaled_fp8_quant: grid(num_tokens), block 256; kernel identical v0.24.0 / v0.30.0
             ver = coll.split("/")[1]
             _rowkernel(b, i, "vllm_static_fp8_quant", M, K, 2, 1, ucc=K / 256 * 2,
-                       cite=f"{V}@v{ver}:csrc/libtorch_stable/quantization/w8a8/fp8/common.cu:305-330;" + col)
+                       cite=f"{V}@v{ver}:csrc/libtorch_stable/quantization/w8a8/fp8/common.cu:305-330;" + col +
+                       ";lowering/cubin_facts.yaml:vllm_scaled_fp8_quant(24-32 regs)")
+            b.rows[-1]["occ"] = cubin_occ("vllm_scaled_fp8_quant", "vllm-" + ver,
+                                          256, "max")
         elif fw == "trtllm":
             # scaleMatrix vectorised PER_TENSOR: grid = min(ceil(numel/8/256), 65536), block 256 (static path
             # unchanged rc20 -> rc29)
@@ -898,7 +993,8 @@ def lower_computescale(df):
             # dynamic_per_token_scaled_fp8_quant: grid(num_tokens), block min(K,256), row read twice
             # (absmax pass + quant pass), cub::BlockReduce (common.cu:138-180, :393-420). Extra vs static:
             # the second (L2/L1-resident) read and the block reduction + scale write.
-            b.add(i, name="vllm_dyn_per_token_extra", grid=M, occ=8, u_cc=K / 256 * 2,
+            b.add(i, name="vllm_dyn_per_token_extra", grid=M,
+              occ=cubin_occ("vllm_dynamic_per_token_fp8_quant", "vllm-0.24.0", 256, "max"), u_cc=K / 256 * 2,
                   hbm_bytes=4 * M, l2_bytes=2 * M * K + 4 * M, graph=1, guessed=1,
                   cite=f"{V}@v0.24.0:csrc/libtorch_stable/quantization/w8a8/fp8/common.cu:138-180,393-420")
         elif fw == "trtllm":
@@ -985,13 +1081,19 @@ def lower_mlp(df):
     for i, r in df.iterrows():
         M, H, I = int(r.num_token), int(r.hidden_size), int(r.intermediate_size)
         g = max(1, math.ceil(M * H / 128 / 16))
-        b.add(i, name="per_token_group_quant_fp8", grid=g, occ=8, hbm_bytes=3 * M * H + M * H / 128 * 4,
-              graph=1, guessed=1, cite=cite)
+        # Round 3: sgl-kernel per_token_group_quant_8bit, 16 groups x 16 threads = 256 threads/CTA
+        # (sglang@v0.5.6.post2:sgl-kernel/csrc/gemm/per_token_group_quant_8bit.cu:135-161); registers from the
+        # nearest shipped binary (sglang-kernel 0.4.4, median 34 -> 6 CTAs/SM; 0.3.19 not extracted)
+        occ_q = cubin_occ("sgl_per_token_group_quant", "sglang-kernel-0.4.4", 256)
+        qc = cite + ";sglang@v0.5.6.post2:sgl-kernel/csrc/gemm/per_token_group_quant_8bit.cu:135-161;" \
+            "lowering/cubin_facts.yaml:sgl_per_token_group_quant"
+        b.add(i, name="per_token_group_quant_fp8", grid=g, occ=occ_q, hbm_bytes=3 * M * H + M * H / 128 * 4,
+              graph=1, guessed=1, cite=qc)
         _deepgemm(b, i, M, 2 * I, H, 1, cite)
         b.add(i, name="silu_and_mul", grid=M, occ=4, hbm_bytes=M * 2 * I * 2 + M * I * 2, u_sfu=I / 256,
               graph=1, guessed=1, cite=cite)
-        b.add(i, name="per_token_group_quant_fp8", grid=max(1, math.ceil(M * I / 128 / 16)), occ=8,
-              hbm_bytes=3 * M * I + M * I / 128 * 4, graph=1, guessed=1, cite=cite)
+        b.add(i, name="per_token_group_quant_fp8", grid=max(1, math.ceil(M * I / 128 / 16)), occ=occ_q,
+              hbm_bytes=3 * M * I + M * I / 128 * 4, graph=1, guessed=1, cite=qc)
         _deepgemm(b, i, M, H, I, 1, cite)
     return b.frame()
 
@@ -1052,8 +1154,20 @@ def _mhc_gemm(b, row, Tn, H, hc, graph, guessed, fma=False, name="hc_prenorm_gem
         split = max(1, min(SMS // mt, (K // 64) // 4))
     units = mt * split
     kk = K / split
-    fl = 2.0 * 64 * Nn * kk
-    kw = dict(u_cc=fl / 2) if fma else dict(u_tc_tf32=fl)
+    # Round 3 (DeepGEMM at the pins that ran: vLLM v0.24/v0.25 891d57b4 / a6b593d2, v0.30/v0.31 e1f418c2,
+    # identical kernel: deepseek-ai/DeepGEMM@e1f418c2:csrc/jit_kernels/impls/sm90_tf32_hc_prenorm_gemm.hpp:20-40,
+    # deep_gemm/include/deep_gemm/impls/sm90_tf32_hc_prenorm_gemm.cuh:170-245):
+    #  - block_n = align(N, 16): the wgmma is m64 n32 k8 tf32 for N = 24 (hc 4), so the tensor pipe does
+    #    2*64*32*K per CTA, 32/24 of the useful FLOPs (round 2 counted N = 24: a 1.33x UNDER-count);
+    #  - A is bf16 in smem: every math thread loads its m64n8 A fragment with scalar LDS, converts bf16 -> fp32
+    #    on the CUDA cores and accumulates the row sum of squares (mul + fma + add per 2 elements: 2 FP32 ops
+    #    per element of the 64 x kk A tile) before issuing the RS wgmma (A from registers);
+    #  - warpgroup_wait<0> sits after that conversion, so converting stage s overlaps the in-flight wgmma of
+    #    stage s-1: CUDA-core and tensor work overlap (ilp 2), not add.
+    #  1 CTA/SM (smem_size = smem_capacity, :78). No other tensor/CUDA-core work in the kernel.
+    bn = -(-Nn // 16) * 16
+    fl = 2.0 * 64 * bn * kk
+    kw = dict(u_cc=2.0 * 64 * Nn * kk / 2) if fma else dict(u_tc_tf32=fl, u_cc=2.0 * 64 * kk, ilp=2.0)
     b.add(row, alt=alt, name=name + ("_fma" if fma else ""), grid=units, occ=1,
           hbm_bytes=Tn * K * 2 + Nn * K * 4 + split * Tn * (Nn + 1) * 4,
           l2_bytes=Tn * K * 2 + units * Nn * kk * 4 + split * Tn * (Nn + 1) * 4,

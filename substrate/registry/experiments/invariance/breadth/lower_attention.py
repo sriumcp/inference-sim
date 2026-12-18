@@ -329,10 +329,12 @@ def fa_core(rows, *, b, sq, sk, H, Hkv, d, dv, causal, wl, elem_q, elem_kv, BM, 
         # sgl-attn@65c54cc / vllm-fa@803020a: hopper/mainloop_fwd_sm90_tma_gmma_ws.hpp:59/57 (Transpose_V),
         # :128/124 (NumProducerThreads), :778/731 (KV_Same_Iter), :802-825/755-778 (transpose_V), :1485 (permute_output_fp8)
         fp8v = np.asarray(elem_kv) == 1
+        spill = np.asarray(cycle.get("spill_per_iter", 0.0), float) * it_unit_mean
         pipe = dict(n_iter=it_unit_mean, st_bytes=BN * (d + dv) * elem_kv, stages=cycle["stages"],
                     pro_bytes=BM * d * elem_q, epi_bytes=epi_b, epi_cc=BM * dv_mma * np.where(fp8v, 2.0, 1.0),
                     pro_hidden=cycle["pro_hidden"], epi_hidden=cycle["epi_hidden"],
-                    u_prod=np.where(fp8v, 4.0 * BN * dv * it_unit_mean, 0.0))
+                    u_prod=np.where(fp8v, 4.0 * BN * dv * it_unit_mean, 0.0), spill_bytes=spill)
+        l2 = l2 + spill * units
         dep = np.maximum(np.asarray(dep, float) - 1.0, 0.0)
     return L(rows, name=name, grid=grid, occ=occ, persistent=int(persistent), units=units, **pipe,
              u_tc_bf16=np.where(fp8, 0.0, tc), u_tc_fp8=np.where(fp8, tc, 0.0),
@@ -480,6 +482,25 @@ def _sub(o, m):
 #    consumer to hide it under); O goes out by st.global, not TMA, for varlen or split or PackGQA
 #    (Use_TMA_O, hopper/epilogue_fwd.hpp:38 / :37), and every timed FA3 call here is varlen/paged.
 FA3_PIPE = {"stages": 2.0, "pro_hidden": 1.0, "epi_hidden": 0.0}
+from lowering import cubin_facts as CF  # noqa: E402  (read-only helpers; no binary is read here)
+
+
+@functools.lru_cache(maxsize=None)
+def _fa3_frame(d, dv, BM, BN):
+    """Largest median stack frame (B) of vLLM's e4m3 FA3 kernels for this tile in the shipped wheels
+    (lowering/cubin_facts.yaml fa3_fwd, TMA path, no split/softcap); 0 when not listed."""
+    import yaml
+    y = yaml.safe_load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                         "lowering", "cubin_facts.yaml")))["fa3_fwd"]
+    best = 0
+    for pkg, v in y.items():
+        if not pkg.startswith("vllm"):
+            continue
+        for r in v if isinstance(v, list) else v.get("rows", []):
+            fb = r.get("frame_bytes_tma_nosplit_nosoftcap")
+            if r.get("elem") == "e4m3" and fb and (r["hdim"], r["hdim_v"], r["kBlockM"], r["kBlockN"]) == (d, dv, BM, BN):
+                best = max(best, fb["median"])
+    return best
 
 
 def fa3_main_and_tail(idx, o, pin, *, tail_zero, name="fa3_fwd", two_level=False):
@@ -512,11 +533,25 @@ def fa3_main_and_tail(idx, o, pin, *, tail_zero, name="fa3_fwd", two_level=False
     wg_chain = (round_hd(o["d"]) + o["BN"]) / 32.0
     chain = np.where(tl, wg_chain * np.where(sb, nwg, 1.0), 0.0)
     ilp = np.where(tl & (nwg == 1), 1.0, ilp)
+    # Register spills of the two-level fp8 kernels (form cycle): live accumulator registers per consumer
+    # thread (O + its backup + S + P, lowering/cubin_facts.py fa3_live_regs) above the setmaxnreg budget
+    # (fa3_reg_budget; vllm-fa hopper/flash_fwd_kernel_sm90.h:85-87) are stored and reloaded every KV
+    # block: 2 x excess x 4 B x consumer threads. Counted only where the shipped binary has a stack frame
+    # above the bf16 baseline (<= 40 B; lowering/cubin_facts.yaml fa3_fwd, frame_bytes_tma_nosplit_nosoftcap).
+    spill_it = np.zeros(len(idx))
+    if tl.any():
+        for k in np.where(tl)[0]:
+            BMk, BNk, dvk = int(o["BM"][k]), int(o["BN"][k]), int(round_hd(o["dv"][k]))
+            nw = max(BMk // 64, 1)
+            ex = CF.fa3_live_regs(BMk, BNk, dvk, "e4m3", True) - CF.fa3_reg_budget(nw, bool(o["nontma"][k]), True, True, dvk)
+            if ex > 0 and _fa3_frame(int(round_hd(o["d"][k])), dvk, BMk, BNk) > 40:
+                spill_it[k] = 2.0 * ex * 4.0 * nw * 128
+    pipe = dict(FA3_PIPE, spill_per_iter=spill_it)
     out.append(fa_core(idx, b=o["b"], sq=o["sq"], sk=o["sk"], H=o["H"], Hkv=o["Hkv"], d=o["d"], dv=o["dv"],
                        causal=o["causal"].astype(bool), wl=o["wl"].astype(int), elem_q=o["elem"],
                        elem_kv=o["elem"], BM=o["BM"], BN=o["BN"], pack=o["pack"].astype(bool),
                        splits=o["splits"], name=name, cite=c_main, extra_cc_per_iter=extra,
-                       dep=np.where(o["nontma"] > 0, 2.0, 1.0), ilp=ilp, chain_per_iter=chain, cycle=FA3_PIPE))
+                       dep=np.where(o["nontma"] > 0, 2.0, 1.0), ilp=ilp, chain_per_iter=chain, cycle=pipe))
     if tl.any():
         out[-1]["guessed"] = np.where(tl, 1, out[-1]["guessed"])
     sp = o["splits"] > 1

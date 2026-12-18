@@ -1065,6 +1065,46 @@ def lower_triton(df, d, fw, ks):
 
 
 # ---------- Marlin MoE (vLLM / SGLang weight-only int4 / mxfp4)
+C_MARLIN_EXEC = ("VLLM@v0.25.0:csrc/libtorch_stable/moe/marlin_moe_wna16/ops.cu:132-146 (small/large-batch thread configs), "
+                 ":183-224 (get_kernel_cache_size), :226-258 (is_valid_config, max_shared_mem - 512), :274-341 "
+                 "(determine_exec_config: allow_count = min(255*1024 / (regs*threads*4), smem / (cache + 1536)), cap 4 "
+                 "(thread_m_blocks == 1) else 2, reduced to N/thread_n*M*top_k*4/sms when that is smaller; the config "
+                 "with the largest count wins), :448 (stages 4 on sm90), :531 (grid = sms * blocks_per_sm); same at "
+                 "v0.30.0 :54-68,227-229. Registers: no sm_90 SASS ships (PTX JIT, lowering/cubin_facts.yaml), so regs "
+                 "= 201, the median of the shipped sm90 dense marlin::Marlin (cubin_facts vllm_marlin_dense v0.30.0): guessed")
+MARLIN_REGS = 201.0
+MARLIN_SMEM = 232448        # sm90 cudaDevAttrMaxSharedMemoryPerBlockOptin (hopper_facts.yaml)
+
+
+def _marlin_exec(tmb, m8, Mk, N_, K_, grp, sms=SMS):
+    """vLLM MoE Marlin determine_exec_config (C_MARLIN_EXEC), vectorised over rows: returns thread_k, thread_n,
+    threads, blocks_per_sm. 4-bit weights, no act-order, no zero point, bf16 activations, 4 stages."""
+    n = len(tmb)
+    small_cfg = ((128, 128, 256), (64, 128, 128), (128, 64, 128))
+    large_cfg = ((64, 256, 256), (64, 128, 128), (128, 64, 128))
+    best = np.zeros(n); otk = np.full(n, 128.0); otn = np.full(n, 128.0); oth = np.full(n, 256.0)
+    tb_m = tmb * 16
+    for ci in range(3):
+        tk_ = np.where(tmb > 1, large_cfg[ci][0], small_cfg[ci][0]).astype(float)
+        tn_ = np.where(tmb > 1, large_cfg[ci][1], small_cfg[ci][1]).astype(float)
+        th_ = np.where(tmb > 1, large_cfg[ci][2], small_cfg[ci][2]).astype(float)
+        sh_a = 4 * tb_m * tk_ * 2
+        sh_b = 4 * (tk_ * tn_ / 8) * 4
+        sh_red = tb_m * (tn_ + 8) * 2
+        tmp = np.maximum(np.maximum(sh_b, sh_red), np.minimum(sh_b, sh_red) + tn_ * 2)
+        sh_s = cdiv(tk_, grp) * tn_ * 2 * 4
+        cache = tmp + sh_a + sh_s + tb_m * 16
+        valid = (np.mod(K_, tk_) == 0) & (np.mod(N_, tn_) == 0) & (cache <= MARLIN_SMEM - 512)
+        allow = np.minimum(np.floor(255 * 1024 / (MARLIN_REGS * th_ * 4)), np.floor(MARLIN_SMEM / (cache + 1536)))
+        allow = np.where(tmb == 1, np.clip(allow, 1, 4), np.clip(allow, 1, 2))
+        lim = np.floor(N_ / tn_) * Mk * 4
+        allow = np.where(lim < sms * allow, np.maximum(np.floor(lim / sms), 1), allow)
+        take = valid & (allow > best)
+        best = np.where(take, allow, best)
+        otk = np.where(take, tk_, otk); otn = np.where(take, tn_, otn); oth = np.where(take, th_, oth)
+    return otk, otn, oth, np.maximum(best, 1.0)
+
+
 def lower_marlin(df, d, fw):
     n = len(df)
     A = Acc(n)
@@ -1122,16 +1162,22 @@ def lower_marlin(df, d, fw):
     tn = np.where(tmb > 1, 256.0, 128.0)
     wb = np.array([WB[x] for x in dt])
     gated = ~relu2_mask(df) | s10 | (fw == "vllm")
+    grp = np.where(mx, 32.0, np.where(dt == "int4_wo_g32", 32.0, 128.0))
     for g, (K_, nm) in enumerate(((H, "marlin_moe_w13"), (I, "marlin_moe_w2"))):
         N_ = np.where(gated, 2 * I, I) if g == 0 else H
-        tn_g = np.minimum(tn, np.maximum(64.0, N_))
+        if fw == "vllm":
+            # Round 3b: determine_exec_config (C_MARLIN_EXEC): the thread config with the most resident CTAs wins,
+            # grid = sms * blocks_per_sm
+            tk_g, tn_g, thr_g, bps = _marlin_exec(tmb, bsm == 8, M * k, N_, K_, grp)
+        else:
+            tk_g, tn_g, thr_g, bps = tk, np.minimum(tn, np.maximum(64.0, N_)), 256.0, np.ones(n)
         work = tiles * cdiv(N_, tn_g)
-        kt = cdiv(K_, tk)
-        kp = np.minimum(kt, np.maximum(1.0, cdiv(SMS, np.maximum(work, 1))))
+        kt = cdiv(K_, tk_g)
+        kp = np.minimum(kt, np.maximum(1.0, cdiv(SMS * bps, np.maximum(work, 1))))
         gemm(A, None, nm, m_tiles=tiles, BM=tmb * 16, BN=tn_g, K=K_, N=N_, n_act=nact,
              a_rows=np.minimum(M, pairs) if g == 0 else pairs, pairs=pairs, wb=wb, ab=2.0, ob=2.0,
-             tc="bf16", occ=1.0, persistent=1, dep=2 + 2 * (kp > 1), graph=graph,
-             cite=cm + "; " + C_MARLIN + "; " + C_MARLIN_MMA, guessed=1,
+             tc="bf16", occ=bps, persistent=1, dep=2 + 2 * (kp > 1), graph=graph,
+             cite=cm + "; " + C_MARLIN + "; " + C_MARLIN_MMA + ("; " + C_MARLIN_EXEC if fw == "vllm" else ""), guessed=1,
              cc_per_welem_tile=np.where(mx, 5.5, 3.5), k_parts=kp, mma_v2=1.0)
         if g == 0:
             _act(A, None, numel, I, gated, 2.0, graph, cite=cm, relu2_torch=True)
@@ -1216,11 +1262,19 @@ def lower_wna16_v19(df, d):
         # ops: per (valid token, k, n) sub+mul+fma on half2 = 1.5 instr + fp32 accumulate 0.5 instr,
         # 2 ops/instr issue slot -> 4; dequant ~2 ops per weight element per CTA (guessed counts)
         cc = pairs * N_ * K_ * 4.0 + tiles * N_ * K_ * 2.0
+        # Round 3b: `float res[64]` indexed by the runtime token m lives in local memory (VLLM@v0.25.0:csrc/
+        # libtorch_stable/moe/moe_wna16.cu:90,195-208; the shipped sm90 binary has 29-32 regs and a 272-304 B frame,
+        # lowering/cubin_facts.yaml vllm_moe_wna16_cuda): one ld.local + st.local of 4 B per (valid token, n, packed
+        # 8-wide k step). Up to 1024 threads x 256 B per CTA exceeds L1, so the traffic is charged to L2, and the two
+        # instructions to the issue slots (2 ops each).
+        loc = pairs * N_ * cdiv(K_, 8)
+        cc = cc + loc * 4.0
         ew(A, use_cuda, f"zero_out_{g + 1}", T * k * N_, 0, T * k * N_ * 2, cc=0, graph=graph, cite=C_WNA16)
         thr = np.minimum(cBN, 1024)
-        oc = occ_of(thr, BM * cBK * 2, 128)
+        oc = occ_of(thr, BM * cBK * 2, 32)                          # Round 3b: 32 regs (cubin_facts.yaml), was 128
         hbm = nact * N_ * K_ * wb + np.minimum(rows_in, pairs) * K_ * 2 + pairs * N_ * 2
-        l2 = tiles * cdiv(N_, cBN) * cdiv(K_, cBK) * (BM * cBK * 2 + cBN * cBK * wb) + pairs * N_ * cdiv(K_, cBK) * 4
+        l2 = (tiles * cdiv(N_, cBN) * cdiv(K_, cBK) * (BM * cBK * 2 + cBN * cBK * wb) + pairs * N_ * cdiv(K_, cBK) * 4
+              + loc * 8.0)
         A.add(use_cuda, name=f"moe_wna16_gemm_{nm}", grid=grid, occ=oc, units=np.maximum(grid, work),
               u_cc=cc / np.maximum(grid, work), hbm_bytes=hbm, l2_bytes=np.maximum(l2, hbm), dep=2, graph=graph,
               cite=C_WNA16, guessed=1)
@@ -1248,6 +1302,17 @@ def lower_wna16_v19(df, d):
 
 
 # ---------- OAI triton_kernels matmul_ogs (gpt-oss mxfp4 on Hopper)
+C_OAI_FLAGS = ("TK=triton@v3.5.1:python/triton_kernels/triton_kernels/matmul_ogs_details/opt_flags.py "
+               "make_default_opt_flags_nvidia (block_m = clamp(next_pow2(max(1, M // n_expts_tot)), 16, 128), group_m 8), "
+               "opt_flags_details/opt_flags_nvidia.py (compute_block_n: HopperMXScaleLayout with num_warps 8 -> 256 if "
+               "n > 128; compute_block_k: 4-bit weight without native mxfp -> 128; num_warps = layout.num_warps = 8; "
+               "compute_num_stages min(4, smem // stage)); matmul_ogs.py:356,364-371 (M = gathered rows; no TMA for 4-bit "
+               "weights on sm90 -> not persistent); routing.py:81-85 (n_blocks grid); VLLM@v0.25.0:vllm/model_executor/"
+               "layers/quantization/utils/mxfp4_utils.py:36-89 (_swizzle_mxfp4 num_warps=8; sm90 constraint split_k=1), "
+               "cmake/external_projects/triton_kernels.cmake:3 (v3.5.1; v0.30/pin pick the tag conditionally); "
+               "lowering/triton_mma.py (BM < 64 -> mma.sync); regs/dot_scaled upcast not lowered")
+
+
 def lower_oai(df, d, fw):
     """vLLM OAITritonMxfp4ExpertsMonolithic / TRT TritonFusedMoE: triton_kernels routing + 2x matmul_ogs. Round 2:
     no vLLM topk_softmax (the monolithic path routes inside triton_kernels), TRT TritonEPRouter launches (+EP prune),
@@ -1273,14 +1338,28 @@ def lower_oai(df, d, fw):
             small(A, epm, nm, cdiv(T * k, 256), T * k * 8, T * k * 8, threads=256, dep=1, graph=graph, cite=cite, guessed=1)
     avg = d["pairs"] / np.maximum(d["n_act"], 1)
     BM = np.clip(2 ** np.ceil(np.log2(np.maximum(avg, 1))), 16, 128)
+    # Round 3b, vLLM >= 0.24 (triton_kernels v3.5.1, C_OAI_FLAGS): block_m from the expected tokens per expert
+    # max(1, M // n_expts_tot) with M = T*k gathered rows, not from the active experts
+    v24 = (fw != "trtllm") & np.array([v >= "0.24" for v in vs])
+    tpe = np.maximum(1.0, np.floor(T * k / np.maximum(E, 1)))
+    BM = np.where(v24, np.clip(2 ** np.ceil(np.log2(tpe)), 16, 128), BM)
     tiles = np.zeros(n)
     for b in (16, 32, 64, 128):
         tiles = np.where(BM == b, d[f"t{b}"], tiles)
     rc29 = np.array([v.endswith("rc29") for v in vs]) if fw == "trtllm" else np.zeros(n, bool)
+    Mg = T * k
+    nblk = np.where(Mg <= E, Mg, cdiv(np.maximum(Mg - E + 1, 0), BM) + E - 1)     # RoutingData.n_blocks
     for g, (N_, K_, nm) in enumerate(((2 * I, H, "matmul_ogs_w13"), (H, I, "matmul_ogs_w2_scatter"))):
-        gemm(A, None, nm, m_tiles=tiles, BM=BM, BN=128.0, K=K_, N=N_,
+        BN = np.where(v24, np.where(N_ > 128, 256.0, np.clip(2 ** np.ceil(np.log2(np.maximum(N_, 1))), 16, 128)), 128.0)
+        st = np.minimum(4, np.floor(MARLIN_SMEM / (BM * 128 * 2 + 128 * BN * 0.5)))
+        oc = np.where(v24, occ_of(256, st * (BM * 128 * 2 + 128 * BN * 0.5), 128), 1.0)
+        v2 = np.where(v24, (triton_mma.mma_version(BM.astype(int), BN.astype(int), np.full(n, 128), np.full(n, 8),
+                                                   bits=16) == 2).astype(float), 0.0)
+        gemm(A, None, nm, m_tiles=tiles, BM=BM, BN=BN, K=K_, N=N_,
              n_act=d["n_act"], a_rows=np.minimum(T, d["pairs"]) if g == 0 else d["pairs"], pairs=d["pairs"],
-             wb=WB["w4a16_mxfp4"], ab=2.0, ob=2.0, tc="bf16", occ=1.0, dep=2, graph=graph, cite=cite, guessed=1,
+             wb=WB["w4a16_mxfp4"], ab=2.0, ob=2.0, tc="bf16", occ=oc, dep=2, graph=graph,
+             cite=cite + np.where(v24, "; " + C_OAI_FLAGS, ""), guessed=1,
+             grid_total=np.where(v24, nblk * cdiv(N_, BN), tiles * cdiv(N_, BN)), mma_v2=v2,
              cc_per_welem_tile=2.0)
         if g == 0:
             # TRT rc29: _swiglu_scalars beta 0 != 1 -> matmul without FusedActivation, then swiglu_torch

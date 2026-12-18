@@ -428,3 +428,178 @@ references above are superseded for the Oct-2026 collections by the commits belo
 three structural items above; every other (table, kernel_source) median is unchanged.
 **Not modelled**: PDL overlap (needs a schema field); the TRT-LLM eager fallback, if it happened.
 
+
+## Round 3 (code-derived structure; r3b theta, `waves`; then joint refit r3l)
+
+Scope: the linear group was 13.4% of the kernel error budget at r3b. I worked the families in order of error
+share. Everything below is read from the code that ran (collector commit, then engine tag, then kernel
+pin), with no tuning. The probe that scores every row at the r3b waves theta, with audit-excluded rows
+dropped, is `~/.cache/blis-invariance/scratch-linear-r3/probe.py`. Its before and after outputs are
+`before.json` and `a5.json`. The pre-round module is `before_lower_linear.py`.
+
+### Structural changes
+
+1. **Protocol L2 residency (all three tables, `_warm_l2`).**
+   - **Protocol.** `benchmark_with_power` captures one graph and replays it back-to-back with no L2 flush
+     (aisim@8ae6b6580 collector/helper.py:309-330 capture, :384-393 replay). The capture fixes the
+     tensors, including a randomized input pool.
+   - **Rule.** `hbm_bytes *= 1 - hit`, with `hit = 1/(1+(wset/50MB)^8)`. This is the rule and constant of
+     lower_gemm.py:43,171.
+   - **Working set.** It is explicit for the GDN decode/update calls, taken from the collector allocations
+     (aisim@cbaf51b64f collect_gdn.py:466-478, :525-541; aisim@5c0f54a55b :661-708). In-place state is
+     counted once. Everywhere else it is the row's summed launch hbm_bytes, which is an upper bound.
+2. **Per-program latency paths moved from per-launch `dep` to per-unit `u_gdep`.** Each of these is a
+   chain inside one CTA, and other resident CTAs hide it.
+   - **Triton `_causal_conv1d_update_kernel`, `u_gdep` 4** (V24 causal_conv1d.py:810, 856-933, 945-952, 1066).
+     The chain is index load, then state and x, then a second index load and the state store. The weight
+     loads are only issued after that store, then the out store follows.
+   - **S21 `_fused_qkvzba_causal_conv1d_update_contiguous_kernel`, `u_gdep` 4** (triton_gdn_fused_proj.py:402-505).
+     Loads stay behind earlier stores because Triton pointers carry no noalias. occ is 8 from
+     `num_warps=8` (:661), using the thread limit. Registers are not compiled, so this stays guessed.
+3. **TRT-LLM `causal_conv1d_fwd_kernel` (`_trt_conv_cm`), one structure for GDN rc20/rc29 and Mamba2 rc20.**
+   - **Latency path.** Thread 0's x-tail load and conv_states store (CC:138) precede the chunk loop
+     (:162-213). This gives `u_gdep = 1 + n_chunks`.
+   - **On-chip steps.** `u_chain = n_chunks * (4 | 7)`, counting the vec or non-vec `__syncthreads` and the
+     WARP_TRANSPOSE smem rounds. The vec path is taken iff L % 8 == 0 (:286).
+   - **Occupancy.** It now comes from `occupancy.py` with the code's smem size (traits :30-38). Registers
+     are guessed at 64, the same guess for both tables; before, GDN said 32/16 and Mamba2 said 16/8.
+   - **Mamba2 call form** (aic@dec5f4cd2 collect_mamba2.py:197, 312-323): bias and conv_states are passed;
+     no indices and no has_initial_state.
+4. **Mamba2 rc29 `causal_conv1d_channellast_fwd_kernel`.**
+   - **occ 4.** This comes from the kernel's own note, "ptxas spends 127 registers ... caps residency at
+     4 blocks/SM" (T29 CC:477-483). The earlier guess was 8.
+   - **Per-CTA chain, `u_gdep`.** query_start_loc, then the x tail or halo, then one trip per kU=4
+     iteration and one per tail token (:509-782).
+   - **Varlen early exits.** CTAs past their own sequence take 1 trip (:547; grid nL = ceil(T/kL) per batch
+     entry, :851). The call form is confirmed by aisim@6260c770d7 :146-178.
+5. **FlashInfer fused GDN prefill (FI12/13 CUTLASS, FI18 DSL fused).**
+   - **`u_chain` = 5 per 64-token block.** These are five dependent GEMM batches, each closed by
+     `warpgroup_wait<0>`, turn-ordered between the two math WGs (FI12
+     flat_collective_tma_warpspecialized_delta_rule.hpp:905-1006; FI18 delta_rule_sm90.py:845, 867, 903, 925, 972).
+   - **`ilp` = 2.** The CUDA-core inverse runs in the separate aux WG (hpp:1189-1290).
+6. **FlashKDA.**
+   - **K2 is warp-level `SM80_16x8x16` mma.sync, so `mma_v2` = 1** (fwd_kernel2.cuh:578-580 @17a037d9,
+     :413 @a3e42bbb). The earlier lowering priced it at the wgmma rate.
+   - **K2 state recurrence, `u_chain` = 11 per 16-token chunk.** These are dependent MMA k-steps:
+     8 + 1 + 1 + 1 (:636-790).
+   - **K1 occ 8,** from `__launch_bounds__(128, 8)` (fwd_kernel1.cuh:92/93).
+7. **KDA `chunk_delta_h` `u_chain` = 4 per chunk.** It is the same kernel as GDN S14 `chunk_fwd_h`
+   (Round 1), at sglang@v0.5.16 chunk_delta_h.py:144-272 and @v0.5.20 :167-328.
+
+### Per family, at the r3b theta
+
+Columns are measured/predicted median / robust log spread / median |rel err|. Families are ordered by the
+r3b error share. All rows are scored, with audit-excluded rows dropped.
+
+| family | n | before (r3b lowering) | after |
+|---|---|---|---|
+| gdn/fused_qkvzba_causal_conv1d_update_contiguous | 462 | 0.51 / 0.09 / 0.96 | 0.59 / 0.36 / 0.69 |
+| gdn/causal_conv1d_update | 2286 | 0.55 / 0.23 / 0.80 | 0.65 / 0.44 / 0.53 |
+| mamba2/causal_conv1d_fn_token_major | 609 | 1.74 / 0.52 / 0.43 | 1.74 / 0.56 / 0.45 |
+| gdn/chunk_gated_delta_rule | 4801 | 1.02 / 0.55 / 0.35 | 1.03 / 0.52 / 0.34 |
+| mamba2/causal_conv1d_fn | 619 | 1.28 / 0.51 / 0.30 | 0.98 / 0.10 / 0.06 |
+| kda/causal_conv1d_fn_qkv3 | 824 | 1.24 / 0.34 / 0.25 | 1.24 / 0.33 / 0.25 |
+| mamba2/mamba_chunk_scan_combined | 609 | 0.89 / 0.27 / 0.22 | 0.93 / 0.25 / 0.20 |
+| mamba2/causal_conv1d_update | 132 | 0.88 / 0.27 / 0.21 | 1.01 / 0.16 / 0.11 |
+| kda/flashkda_fwd | 844 | 1.22 / 0.28 / 0.18 | 1.05 / 0.30 / 0.18 |
+| gdn/fused_recurrent_gated_delta_rule | 86 | 0.85 / 0.11 / 0.18 | 0.89 / 0.20 / 0.21 |
+| gdn/chunk_gated_delta_rule_flashinfer | 18134 | 1.20 / 0.18 / 0.18 | 1.26 / 0.18 / 0.21 |
+| kda/kda_fused_decode | 11 | 1.20 / 0.03 / 0.17 | 1.23 / 0.05 / 0.19 |
+| kda/fused_sigmoid_gating_delta_rule_update | 152 | 1.19 / 0.13 / 0.16 | 1.27 / 0.23 / 0.21 |
+| kda/chunk_kda | 824 | 1.14 / 0.12 / 0.15 | 1.16 / 0.14 / 0.15 |
+| kda/causal_conv1d_update | 409 | 0.94 / 0.20 / 0.14 | 1.12 / 0.24 / 0.19 |
+| gdn/flashinfer_chunk_gated_delta_rule | 4529 | 1.13 / 0.13 / 0.14 | 1.16 / 0.13 / 0.14 |
+| gdn/causal_conv1d_fn | 27483 | 0.90 / 0.10 / 0.14 | 0.90 / 0.10 / 0.13 |
+| kda/fused_recurrent_kda_packed_decode | 76 | 1.02 / 0.18 / 0.13 | 1.17 / 0.19 / 0.15 |
+| kda/causal_conv1d_fn | 866 | 0.96 / 0.15 / 0.09 | 0.96 / 0.17 / 0.09 |
+| kda/fused_recurrent_kda | 179 | 1.01 / 0.12 / 0.08 | 1.05 / 0.11 / 0.08 |
+| gdn/fused_recurrent_gated_delta_rule_packed_decode | 2181 | 0.94 / 0.10 / 0.07 | 1.13 / 0.22 / 0.12 |
+| mamba2/selective_state_update_flashinfer | 66 | 0.94 / 0.08 / 0.07 | 1.02 / 0.14 / 0.08 |
+| gdn/fused_sigmoid_gating_delta_rule_update_flashinfer | 462 | 0.95 / 0.11 / 0.07 | 1.11 / 0.12 / 0.10 |
+| kda/fused_kda_decode | 44 | 1.01 / 0.03 / 0.02 | 1.04 / 0.05 / 0.04 |
+
+**Summary.** The sum of the family median |rel err| goes from 5.51 to 4.90, while the median over families
+is unchanged at 0.165.
+
+**Collections that moved most:**
+- GDN TRT conv rc20/rc29: 1.53/1.33 to 1.03/1.07, spread 0.64/0.41 to 0.16/0.17.
+- KDA flashkda: vLLM dev 1.70 to 1.23; vLLM 0.31.0 1.16 to 1.01.
+- KDA fused_recurrent_kda vLLM 0.31.0: 0.79 to 0.98, spread 0.29 to 0.12.
+
+### Joint refit r3l
+
+The command was `run_breadth.py --per-family 300 --forms waves --folds 3 --starts 3 --jobs 3 --init r3b --tag r3l`.
+Results are in `results/breadth-h200_sxm-r3l.json` and `r3l.log`. Other groups' lowerings changed in the
+same worktree between r3b and r3l, so the non-linear groups' deltas are not attributable to this round.
+
+**Linear group, family medians:**
+- in-sample 0.163 to 0.166
+- S2 0.188 to 0.175
+- budget share 13.4% to 12.6%
+
+**Linear group, pooled rows (per_group):**
+- in 0.171 to 0.155
+- S1 0.188 to 0.160
+- S2 0.208 to 0.187
+
+**All groups, in / S2 (pooled):**
+
+| group | r3b | r3l |
+|---|---|---|
+| attention | 0.237 / 0.266 | 0.234 / 0.256 |
+| comm_misc | 0.213 / 0.214 | 0.229 / 0.282 |
+| gemm | 0.130 / 0.141 | 0.133 / 0.142 |
+| linear | 0.171 / 0.208 | 0.155 / 0.187 |
+| mla | 0.152 / 0.165 | 0.154 / 0.162 |
+| moe | 0.165 / 0.179 | 0.159 / 0.165 |
+| sparse | 0.217 / 0.214 | 0.182 / 0.187 |
+
+All families: median in 0.166 to 0.170, S2 0.178 to 0.179. No coefficient sits at a bound.
+
+**Theta moves:** lat 124 to 235 ns, t_chain 130 to 117 ns, c_cta 1.12 to 0.97 us, t_launch 2.15 to 2.37 us.
+
+**Linear families in r3l, in / S2:**
+- fused_qkvzba 0.67 / 0.67
+- gdn conv_update 0.64 / 0.61
+- mamba2 token-major 0.37 / 0.39
+- mamba2 conv_fn 0.08 / 0.14
+- mamba2 conv_update 0.07 / 0.10
+
+### Left unexplained (not tuned)
+
+- **Repeat_n=10 graph floor, the largest single residual in the group.**
+  - **What the data shows.** Within one table and one shape, GDN `causal_conv1d_update` takes 1.5-2.0 us per
+    call in the vLLM/SGLang rows (repeat_n=10: ten calls in one graph) but 3.7-4.3 us in the TRT-LLM rows
+    (repeat_n=1: one call per replay). The kernels differ, but both are one tiny CTA wave.
+  - **Why.** With repeat_n=1 the replay loop is bound by the host's graph-launch interval. With repeat_n=10
+    the loop measures the device's per-kernel gap.
+  - **Where the error lands.** The schema has one `t_launch`, and the fit holds t_launch + c_cta at about
+    3.3 us. This alone puts every repeat_n=10 decode/update row about 2x high. That covers the fused_qkvzba
+    and conv_update medians of 0.5-0.65, and their B=1 ratios of about 0.5.
+  - **What is needed.** A per-replay host term (time = max(host interval / repeat_n, device)) in launch.py.
+    That is not a lowering change.
+- **Decode kernels after L2 residency.** Packed decode, FI bf16 decode and the KDA recurrent/update kernels
+  now predict 10-30% fast in the 15-40 MB working-set band.
+  - **The data.** In that band the measured rate stays about 3.5-4 TB/s, so there is no visible L2 speedup.
+    Example: packed decode at B=8-16, Hv=32.
+  - **The gap.** These are low-MLP one-warp CTAs. The evaluator caps HBM per SM (bw_sm) but has no per-SM
+    cap on L2-served bytes, so once DRAM bytes become L2 hits nothing bounds them.
+  - **Disposition.** This is an evaluator gap; the protocol fact is kept.
+- **Mamba2 token-major.** The measured cost is 0.57 us per token per CTA, linear in tokens from L=1 to kL.
+  - **Against the code.** The code issues the kU=4 token loads of an iteration together. The kernel
+    declares `__restrict__` and the loads are not hoisted across iterations, so the code gives one
+    dependent trip per 4 tokens. That predicts a quarter of the slope.
+  - **Status.** Not resolvable without SASS. The median is still 1.74.
+- **FlashInfer fused prefill.** It is measured at 3.1 us per 64-token block when one CTA runs per SM,
+  against 2.35 us predicted.
+  - **The likely binding path.** The aux WG's inverse runs concurrently and is pipelined ahead of the math
+    WGs. That chain is the 8x8 elimination, 3 blockwise mma.sync merge levels and 5 named barriers
+    (ampere/collective/flat_collective_inverse.hpp:85-114).
+  - **The gap.** The schema adds chains to work instead of taking the max of two concurrent pipelines,
+    so this is left out.
+- **Still guessed.** Every Triton register count (no Triton/ptxas on this host). This includes the Triton
+  conv occ 8, the kkt_solve config of S14 FLA, and the SSD autotune winners.
+  - **S14 FLA chain spread 0.52.** This collection is UNVERIFIABLE and shows erratic large-shape jumps.
+  - **SSD autotune.** The keys (chunk_size, hdim, dstate) exclude the shape, so the winner is fixed by the
+    first shape of each key. One representative config per kernel remains; as alts the five kernels'
+    configs multiply to about 10^4.

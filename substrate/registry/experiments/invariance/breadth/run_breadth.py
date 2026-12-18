@@ -9,8 +9,13 @@ tau  : spread of per-family offsets in a hierarchical fit (invariance diagnostic
 
 python run_breadth.py --per-family 600 --forms roofline,waves,overlap --tag b1 [--jobs N]
 
-Every fit (form x {in, hier, S1 fold k, S2 fold k}) is written to results/ckpt-<sku>-<tag>/ as it
-finishes; a rerun with the same arguments skips the fits on disk (a different sample or argument
+Lowering cache: each table's sampled rows and launches are cached by lowercache.py (key: the loaded
+rows' content, the lowering's import closure + data files, the sample spec), outside OneDrive under
+~/.cache/blis-invariance/cache/breadth; a rerun with unchanged lowerings skips lowering (bit-identical
+sample, verified). --no-lower-cache re-lowers.
+
+Every fit (form x {in, hier, S1 fold k, S2 fold k}) is written to ~/.cache/blis-invariance/breadth/
+ckpt-<sku>-<tag>/ (results/ckpt-<sku>-<tag>/ for a tag that already has one there) as it finishes; a rerun with the same arguments skips the fits on disk (a different sample or argument
 set is refused). Progress and peak RSS go to stdout; results/<tag>.status.json records the state.
 """
 from __future__ import annotations
@@ -115,7 +120,7 @@ class ThetaMap:
     """Reparametrisation layer (COEFFICIENTS.md section 2): the fitter optimises a reduced log vector z,
     expand(z) gives the 24 log coefficients launch.py consumes. Consumers of a result keep reading the
     expanded theta; the reduced one is stored next to it.
-    'physical' = P1-P5:
+    'physical-safe' (the default) = P3-P5; 'physical' = P1-P5:
       P1 eps_bf16 = eps_fp8 = eps_tf32 = f_tc (one sustained tensor clock / the datasheet-peak clock)
       P2 sfu_rate = 16 MUFU/clk/SM x SMs x f_clk x f_tc, f_clk = bf16 peak / (SMs x 4096) (1830 MHz, hopper_facts)
       P3 t_host(evaluator) = t_pyop + t_drv (an eager launch = one framework op + one driver launch)
@@ -123,17 +128,21 @@ class ThetaMap:
       P5 pcie_bw, pcie_alpha fixed (no launch has PCIe traffic): 64 GB/s per direction (DS) x 0.85, 2 us"""
     T_DRV_PRIOR = (4e-6, 0.7)    # host driver launch: ~2.5 us graph launch (BLOG_G), cudaLaunchKernel a few us
 
+    KINDS = ("physical", "physical-safe")
+
     def __init__(self, kind, chip):
         self.kind = kind
         full = launch.NAMES
-        if kind != "physical":
-            raise SystemExit(f"unknown --theta-map {kind!r}")
+        if kind not in self.KINDS:
+            raise SystemExit(f"unknown --theta-map {kind!r} (choices: {', '.join(self.KINDS)}, none)")
         clk = chip.bf16 / (chip.sms * 4096)
-        self.ties = {"eps_fp8": ("eps_bf16", 0.0), "eps_tf32": ("eps_bf16", 0.0),
-                     "sfu_rate": ("eps_bf16", float(np.log(16 * chip.sms * clk))), "nvls_bw": ("link_bw", 0.0)}
-        self.fixed = {"pcie_bw": float(np.log(64e9 * 0.85)), "pcie_alpha": float(np.log(2e-6))}
+        self.ties = {"nvls_bw": ("link_bw", 0.0)}                                   # P4
+        if kind == "physical":                                                       # P1, P2
+            self.ties.update({"eps_fp8": ("eps_bf16", 0.0), "eps_tf32": ("eps_bf16", 0.0),
+                              "sfu_rate": ("eps_bf16", float(np.log(16 * chip.sms * clk)))})
+        self.fixed = {"pcie_bw": float(np.log(64e9 * 0.85)), "pcie_alpha": float(np.log(2e-6))}   # P5
         self.keep = [n for n in full if n not in self.ties and n not in self.fixed]
-        self.rename = {"eps_bf16": "f_tc", "t_host": "t_drv"}
+        self.rename = {"eps_bf16": "f_tc", "t_host": "t_drv"} if kind == "physical" else {"t_host": "t_drv"}
         self.names = [self.rename.get(n, n) for n in self.keep]
         A = np.zeros((len(full), len(self.keep))); b = np.zeros(len(full))
         for q, n in enumerate(self.keep):
@@ -165,7 +174,9 @@ class ThetaMap:
         return np.sqrt((Jx ** 2) @ (np.asarray(sd) ** 2))
 
 
-THETA_MAP = ""   # set from --theta-map in main (parent and workers); "" = the 24 coefficients as is
+THETA_MAP = ""   # set from --theta-map in main (parent and workers); "" = the 24 coefficients as is.
+# Library default stays "" so other importers (bounds_r3, coef_audit, step) see the 24 coefficients; the CLI default
+# is physical-safe.
 
 
 class LaunchModel:
@@ -250,8 +261,11 @@ def parse_args(argv=None):
     ap.add_argument("--jobs", type=int, default=1, help="fits run in parallel processes (each fit is unchanged)")
     ap.add_argument("--no-lower-cache", dest="no_lower_cache", action="store_true",
                     help="re-lower every table (the lowering cache is neither read nor written)")
-    ap.add_argument("--theta-map", dest="theta_map", default="",
-                    help="fit a reparametrised theta (physical: COEFFICIENTS.md P1-P5); results keep the 24 names")
+    ap.add_argument("--theta-map", dest="theta_map", default="physical-safe",
+                    help="reparametrised theta (COEFFICIENTS.md section 2): physical-safe = P3-P5 (default), "
+                         "physical = P1-P5, none = the 24 coefficients; results always keep the 24 names")
+    ap.add_argument("--stratify", default="", choices=["", "regimes"],
+                    help="regimes: fill each family's quota partly from few-CTA and single-wave rows (COEFFICIENTS.md s.4)")
     ap.add_argument("--worker", default="", help=argparse.SUPPRESS)   # internal: run one fit job
     return ap.parse_args(argv)
 
@@ -310,6 +324,81 @@ def table_sample(a, dname, table, group, fn, d, log):
     return d[["group", "table", "family", "collection", "t", "sigma", "sigma_measured"]], L
 
 
+STRAT_POOL = 4      # candidate rows lowered per (family, collection), as a multiple of the quota
+STRAT_SHARE = 1 / 3  # share of the quota reserved for each identifying regime
+
+
+def table_sample_strat(a, dname, table, group, fn, d, log):
+    """--stratify regimes: as table_sample, but the per-(family, collection) quota is filled from a pool of
+    STRAT_POOL x quota seed-0 rows, lowered, with up to STRAT_SHARE of the quota each from two regimes that
+    identify weak directions (COEFFICIENTS.md section 4): rows with a launch of fewer CTAs than SMs
+    (bw_sm: per-SM bandwidth cap), and rows whose launches are all single-wave (lat: the dependent-latency
+    path); the rest at random. Row weights are family-normalised afterwards as before, so the per-family
+    balance of the loss is unchanged; only which rows represent a family changes."""
+    if "kernel_source" not in d:
+        d["kernel_source"] = table
+    ax = [(ks, c) for (dd, tt, ks, c) in AUDIT_EXCLUDED if dd == dname and tt == table]
+    if ax:
+        xm = pd.Series(list(zip(d["kernel_source"], d["collection"])), index=d.index).isin(ax)
+        if xm.any():
+            log(f"audit-excluded {group}:{table}: {int(xm.sum())} rows")
+            d = d[~xm]
+        if len(d) == 0:
+            return None
+    drop = [ks for (dd, tt, ks) in EXCLUDED if dd == dname and tt == table]
+    if drop:
+        x = d["kernel_source"].isin(drop) | ("*" in drop)
+        if x.any():
+            log(f"excluded {group}:{table}: {int(x.sum())} rows ({sorted(set(drop))})")
+            d = d[~x]
+        if len(d) == 0:
+            return None
+    if "phase" in d and table.startswith("wideep_deepep"):
+        d["kernel_source"] = d["kernel_source"].astype(str) + "/" + d["phase"].astype(str)
+    d["table"], d["group"] = table, group
+    d["family"] = family_of(d, table)
+    sig, has = noise_sigma(d)
+    d["sigma"], d["sigma_measured"] = sig, has
+    q = max(a.per_family // max(d.groupby("family")["collection"].nunique().max(), 1), 50)
+    d = d.sample(frac=1, random_state=0).groupby(["family", "collection"]).head(q * STRAT_POOL)
+    d = d.reset_index(drop=True)
+    try:
+        L = fn(d)
+    except Exception as e:  # a broken lowering is reported, never silently dropped
+        print(f"LOWERING FAILED {group}:{table}: {e!r}", file=sys.stderr)
+        return "failed"
+    sms = launch.Chip().sms
+    rows = L["row"].to_numpy()
+    units = np.maximum(L["units"].to_numpy(float), 1.0); occ = np.maximum(L["occ"].to_numpy(float), 1.0)
+    grid = np.minimum(units, sms * occ) if "persistent" not in L else np.where(
+        L["persistent"].to_numpy() > 0, np.minimum(units, sms * occ), units)
+    # regimes judged on the launches that carry the row's DRAM traffic (>= 10% of its bytes), so a row's
+    # tiny bookkeeping kernels (grid 1 prepare/metadata launches) do not mark it
+    hb = L["hbm_bytes"].to_numpy(float)
+    tot = np.bincount(rows, weights=hb, minlength=len(d))
+    main = hb >= 0.1 * np.maximum(tot[rows], 1.0)
+    has_l = np.zeros(len(d), bool); has_l[rows] = True
+    few = np.zeros(len(d), bool); few[rows[main & (grid < sms)]] = True
+    multi = np.zeros(len(d), bool); multi[rows[main & (np.ceil(units / (sms * occ)) > 1)]] = True
+    single = has_l & ~multi
+    keep = []
+    for _, g in d.groupby(["family", "collection"], sort=False):
+        ix = g.index.to_numpy(); ix = ix[has_l[ix]]          # pool order is the seed-0 shuffle
+        k = int(np.ceil(q * STRAT_SHARE)); chosen = []
+        for flag in (few, single):
+            cand = [i for i in ix[flag[ix]] if i not in chosen][:k]
+            chosen += cand
+        chosen += [i for i in ix if i not in chosen][:max(q - len(chosen), 0)]
+        keep += chosen[:q]
+    keep = np.array(sorted(keep), int)
+    log(f"{group}:{table}: stratified {len(keep)} of a {len(d)}-row pool "
+        f"(few-CTA {int(few[keep].sum())}, single-wave {int(single[keep].sum())}; pool shares {few[has_l].mean():.2f}, "
+        f"{single[has_l].mean():.2f})")
+    L = subset(L, keep); d = d.iloc[keep].reset_index(drop=True)
+    L = L[["row", "alt", "stream"] + launch.USED].copy()
+    return d[["group", "table", "family", "collection", "t", "sigma", "sigma_measured"]], L
+
+
 def _audit_digest():
     h = hashlib.sha256()
     for f in sorted(glob.glob(os.path.join(os.path.dirname(HERE), "audit", "audit_*.json"))):
@@ -333,8 +422,11 @@ def load_sample(a):
     # source did not change in between (another editor), so no entry holds code its key does not name
     src = {g: lowercache.sources_digest(sd) for g, sd in seeds.items()}
     tabs = tables()   # fills EXCLUDED (any module may exclude any table: part of every key)
-    code = lowercache.code_digest(table_sample, family_of, shape_key, noise_sigma, subset, META, MAD,
-                                  launch.USED, sorted(EXCLUDED.items()), sorted(AUDIT_EXCLUDED.items()))
+    strat = getattr(a, "stratify", "")
+    sampler = table_sample_strat if strat else table_sample
+    code = lowercache.code_digest(sampler, family_of, shape_key, noise_sigma, subset, META, MAD,
+                                  launch.USED, sorted(EXCLUDED.items()), sorted(AUDIT_EXCLUDED.items()),
+                                  *((STRAT_POOL, STRAT_SHARE, strat) if strat else ()))
     audit = _audit_digest()
     stats = {"hit": 0, "miss": 0}
     pending = []
@@ -360,7 +452,7 @@ def load_sample(a):
 
             def log(m):
                 logs.append(m); print(m, file=sys.stderr)
-            r = table_sample(a, dname, table, group, fn, d, log)
+            r = sampler(a, dname, table, group, fn, d, log)
             if r is None or r == "failed":
                 continue
             dd, L = r
@@ -426,7 +518,9 @@ def fingerprint(a, D, L):
     h = hashlib.sha256()
     spec = {k: getattr(a, k) for k in ("sku", "per_family", "only", "folds", "starts", "init")}
     if getattr(a, "theta_map", ""):
-        spec["theta_map"] = a.theta_map   # absent when unset: fingerprints of earlier runs are unchanged
+        spec["theta_map"] = a.theta_map
+    if getattr(a, "stratify", ""):
+        spec["stratify"] = a.stratify   # absent when unset: fingerprints of earlier runs are unchanged
     h.update(json.dumps(spec, sort_keys=True).encode())
     for x in (D["t"].to_numpy(), D["sigma"].to_numpy(), pd.factorize(D["family"])[0], L.to_numpy(np.float64)):
         h.update(np.ascontiguousarray(x).tobytes())
@@ -576,6 +670,8 @@ def main():
     global THETA_MAP, SOURCES_AT_START
     SOURCES_AT_START = code_sources()
     a = parse_args()
+    if a.theta_map == "none":
+        a.theta_map = ""
     THETA_MAP = a.theta_map
     load_inits(a)
     t0 = time.time()

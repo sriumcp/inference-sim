@@ -511,5 +511,5 @@ GUESSED = """
 - fp8_einsum (sm90_fp8_bmm) tile; FlashMLA MODEL1 extra-cache decode structure (lower_sparse, guessed=1)
 - V25 nested indexer/compressor stream overlap approximated as a separate stream
 - per-step attention metadata kernels (shapes, widths)
-- Marlin MoE lowering (vLLM v0.24/v0.25 structure; mma.sync tiles guessed)
+- Marlin MoE: lowered in breadth/lower_moe.py (thread config + blocks_per_sm from determine_exec_config, mma.sync); regs guessed (PTX JIT, no sm90 SASS)
 """

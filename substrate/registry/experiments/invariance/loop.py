@@ -73,12 +73,13 @@ DIAG_WORST = [   # largest round-2 hook |err| (max of TTFT, ITL, tput/GPU) whose
     "ci-qwen3.5-397b-a17b-fp8-899943466f2d-tp8ep-8192x1024-c128",
     "ix-gpt-oss-120b-v0.22.0-tp2-8192x1024-c32",
     "ix-minimax-m3-mxfp8-minimax-m3-tp8ep-8192x1024-c32",
-    "ix-deepseek-v4-pro-v0.21.0-tp8-8192x1024-c16",
     "ci-gpt-oss-120b-f8d351340508-tp4-8192x1024-c128",
     "ci-gemma-4-31b-it-fp8-dynamic-c0e35334b8c4-tp1-8192x1024-c128",   # the one gemma (Source B) cell kind
 ]
-# Left to --full: ix-deepseek-v4-pro-v0.21.0-tp8-8192x1024-c128 (worst cell of round 2, but its hook
-# run alone took 1617 s, the whole full run's critical path).
+# Left to --full (each alone would be the subset's critical path): ix-deepseek-v4-pro-v0.21.0-tp8-
+# 8192x1024-c128 (worst cell of round 2; 1617 s hook run in round 2) and ix-deepseek-v4-pro-v0.21.0-
+# tp8-8192x1024-c16 (475 s on 2026-12-18, 3x the next slowest subset cell); deepseek-v4-pro stays in
+# the subset through its c1 and c4 cells.
 DIAG = DIAG_LOW_CONCURRENCY + DIAG_WORST
 WALL_HINTS = [os.path.join(EXP, "e2e", "results", "hook-dev-r2", "summary.json")]
 
@@ -184,7 +185,10 @@ def stage_step(theta):
     return out
 
 
-def stage_blis():
+def stage_blis(prebuilt=None):
+    if prebuilt:   # --blis: a given binary; its sha256 is the key
+        TIMES["blis"] = 0.0
+        return os.path.abspath(prebuilt), sha_file(prebuilt)
     os.makedirs(os.path.join(LOOP, "bin"), exist_ok=True)
     tmp = os.path.join(LOOP, "bin", f".blis-{os.getpid()}")
     t = time.time()
@@ -337,9 +341,11 @@ def main():
     ap.add_argument("--theta", default="auto", help="'auto' (refit when its inputs changed) or a breadth result JSON")
     ap.add_argument("--full", action="store_true", help="after the diagnostic subset, every development cell")
     ap.add_argument("--no-e2e", dest="no_e2e", action="store_true", help="kernel + FPM levels only")
-    ap.add_argument("--refit-jobs", dest="refit_jobs", type=int, default=8,
-                    help="fit processes (each fit is single-threaded and unchanged; 8 = every fit at once)")
-    ap.add_argument("--e2e-jobs", dest="e2e_jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    ap.add_argument("--refit-jobs", dest="refit_jobs", type=int, default=3,
+                    help="fit processes (no fit changes with it; 3 measured faster than 8: torch threads contend)")
+    ap.add_argument("--e2e-jobs", dest="e2e_jobs", type=int, default=max(1, (os.cpu_count() or 2) // 3),
+                    help="cells at once (run_e2e default; 9 measured no faster than 6 on 18 cores: same results)")
+    ap.add_argument("--blis", help="a built blis binary (default: go build the repo)")
     ap.add_argument("--hook-cmd", dest="hook_cmd", help="passed to run_e2e.py (default: stepmodel.py --serve)")
     a = ap.parse_args()
     for p in [CELLS] + ([a.theta] if a.theta != "auto" else []):
@@ -353,7 +359,7 @@ def main():
     t0 = time.time()
     hints = WALL_HINTS + sorted(glob.glob(os.path.join(LOOP, "e2e", "hook-*", "summary.json")))
     with cf.ThreadPoolExecutor(4) as ex:
-        f_blis = ex.submit(stage_blis) if not a.no_e2e else None
+        f_blis = ex.submit(stage_blis, a.blis) if not a.no_e2e else None
         f_base = ex.submit(lambda: stage_baseline(a, *f_blis.result(), dev_ids)) if f_blis else None
         theta = os.path.abspath(a.theta) if a.theta != "auto" else stage_refit(a)
         f_step = ex.submit(stage_step, theta)

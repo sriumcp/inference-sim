@@ -442,3 +442,116 @@ theta (`results/breadth-h200_sxm-r2-light.json`, waves); self-check: every row h
      BM 16, BN 128 (64 for M <= 8), BK 128, GROUP_SIZE_M 1 for M <= 16 else 32 (`get_default_config`), now
      swap-AB MMAv3. A step-level composition that routes uniformly at random activates fewer distinct experts
      (about 256(1-e^{-Tk/256})) than the collector's balanced rows: that is the step composer's input, not this table's.
+
+## Round 3b
+
+Source-only changes: no theta was fitted, no lowering was tuned to a residual, and no FPM sealed cell was read.
+Validation uses the AISimulate `moe/*` rows at the r3b theta (`results/breadth-h200_sxm-r3b.json`, waves form).
+The figures are median measured/predicted. "Large" means num_tokens ≥ 2048 and "decode" means 128-512. The
+self-check passed: all 863k `moe` rows are priced, and every prediction is finite and positive. The scripts are
+in `$BLIS_INV_CACHE/scratch-moe-r3b/` (`evalm.py`, `probe.py`). They are not committed.
+
+### Changes
+
+1. **Triton block-fp8 k-loop** (`C_TRI_KLOOP`, applied to every fused_moe fp8_block row).
+   - Compiler versions that ran:
+     - torch 2.11 ships triton 3.6.0. This covers vLLM 0.24/0.25 and SGLang 0.5.14.
+     - torch 2.13 ships triton 3.7.1. This covers vLLM 0.30 and SGLang 0.5.20/0.5.21.
+     - Source: pytorch@v2.11.0/v2.13.0 `.ci/docker/triton_version.txt`.
+   - The dot's result feeds the scale multiply, so Triton inserts `wait{pendings=0}` after every dot. This is rule 2
+     of `WGMMAPipeline.cpp dotCanBeProperlyAsync` in both versions. The result is one lockstep warpgroup per CTA,
+     so `ilp` = 1 (SCHEMA.md). Round 1 had set `ilp` = occupancy.
+   - Promote cost, counted from the expression each kernel writes:
+     - vLLM: `dot*a_scale*b_scale + acc` compiles to FMUL + FFMA, 4 ops. Cited at v0.19.0:521, v0.24.0:502,
+       v0.25.0:523-525, v0.30.0:550-552, v0.31.0:548-550 and 3b3ffc977c2a:615-623 (the pin has a scalar `b_scale`
+       but still issues 2 instructions).
+     - SGLang with `BLOCK_SIZE_N ≤ group_n`: `dot*(a_scale*b_scale) + acc` compiles to one FFMA, 2 ops. Cited at
+       v0.5.10 :494-497,570-573, v0.5.14 :498, v0.5.21 :513.
+     - Both were 3 ops before.
+   - Medians, large: vLLM 0.24-0.31 1.372 → 1.343; vLLM 0.19 1.233 → 1.214; SGLang 1.135 → 1.128. These rows stay
+     L2-bound: `l2_bytes` re-reads the A and B tiles per CTA, and that term dominates the compute term.
+2. **vLLM ≥ 0.29 refined fp8 block shape.**
+   - Rule: when I/tp is not a multiple of 128, the scale block becomes [g, g] with g = gcd(128, I/tp, H) ≥ 32.
+     Only Triton accepts that key. No H200 JSON has `block_shape=[g,g]`, so the defaults run: BN = BK = g.
+   - Cites: VLLM@v0.30.0 `oracle/fp8.py:272-302`, `quantization/fp8.py:505-539`, `fused_moe.py:1320-1353,1095-1106`.
+     The same code is at v0.29.0, v0.31.0 and 3b3ffc977c2a:317-346.
+   - It explains why 0.30 rows with I/tp ∈ {64, 192, 320, 448, 704} sat at 2-4.7x. Rows with I/tp a multiple of
+     128 were at 1.3x.
+   - Effect on refined rows: large 2.53 → 2.08, small 2.26 → 1.79. The remaining ~2x is not explained by code.
+     These rows have twice the k-blocks, each with a synchronous scale load, and the fitted `lat` of 124 ns is
+     about one L2 hit.
+3. **MXFP8 MoE at the pin: Humming W8A16** (`WB["w8a16_mxfp8"]` note; kernel_source `vllm_mxfp8moe_humming`).
+   - On sm90, TRTLLM, DeepGEMM and CuTe-DSL are SM100-only for MXFP8, and `prioritize_humming` puts HUMMING ahead
+     of MARLIN at cc 90. Humming takes (kMxfp8Static, kMxfp8Dynamic) with bf16 activations, and
+     `humming-kernels==0.1.20` is a pinned requirement.
+   - Cites: VLLM@3b3ffc977c2a `oracle/mxfp8.py:17-33,119-160`, `humming/priority.py:11-48`,
+     `fused_humming_moe.py:447-566`, `requirements/cuda.txt:32-33`.
+   - Humming's source is not in the clones. It is priced with the Triton bf16 structure over 1-byte weights plus
+     e8m0/32 scales, `guessed=1`.
+   - `step/recipes/vllm-0.35.0.py` now routes graphs with `quant_method: mxfp8` to it. Before, every MiniMax-M3
+     checkpoint was priced as bf16 Triton.
+   - Effect on one MoE layer, M3 B32: TP4 0.90 → 0.48 ms; TP4+EP4 0.98 → 0.52 ms.
+4. **vLLM MoE Marlin exec config** (`C_MARLIN_EXEC`, `_marlin_exec`).
+   - The thread config with the most resident CTAs wins, from VLLM@v0.25.0 `ops.cu`:
+     - small/large lists at :132-146;
+     - cache size at :183-224;
+     - `allow_count` = min(255·1024/(regs·thr·4), smem/(cache+1536)), capped at 4 or 2 and cut by the small-work
+       rule, at :274-341;
+     - 4 stages at :448;
+     - grid = sms·blocks_per_sm at :531.
+     - The same code is at v0.30.0. Round 3 had used 1 CTA/SM and the first config.
+   - `_moe_C` ships no sm_90 SASS, only PTX that is JIT-compiled at load (`lowering/cubin_facts.yaml`). Registers
+     are therefore guessed at 201, the median of the shipped sm90 dense marlin. `mma_v2` = 1 is kept.
+   - Medians: decode 0.94 → 1.01; large 1.02 → 1.02.
+5. **vLLM 0.19 `moe_wna16` CUDA.**
+   - Registers are 32 (shipped binary, `cubin_facts.yaml`), not the 128 assumed before.
+   - `float res[64]` is indexed by the runtime m, so it lives in local memory (VLLM@v0.25.0 `moe_wna16.cu:90,195-208`).
+     That adds 8 B of L2 traffic and 2 instructions per (token, n, 8-wide k step).
+   - Medians: 2.44 → 2.36; decode 2.59 → 2.53. The ~2.4x gap remains unexplained.
+6. **OAI matmul_ogs opt_flags, vLLM ≥ 0.24** (`C_OAI_FLAGS`).
+   - Settings, from TK=triton@v3.5.1 `opt_flags.py` / `opt_flags_nvidia.py` / `matmul_ogs.py:356-371` /
+     `routing.py:81-85` and VLLM@v0.25.0 `mxfp4_utils.py:36-89`:
+     - block_m = clamp(next_pow2(T·k // E), 16, 128);
+     - block_n = 256 for N > 128 (HopperMXScaleLayout, 8 warps);
+     - block_k = 128, split_k = 1;
+     - not persistent (no TMA for 4-bit weights on sm90);
+     - grid = `n_blocks`·cdiv(N, BN);
+     - BM < 64 → mma.sync.
+   - vLLM 0.30 and the pin choose the triton_kernels tag conditionally. The v3.5.1 rules are assumed for them.
+     The `dot_scaled` upcast cost stays guessed.
+   - Medians: decode 1.643 → 1.382; large 1.319 → 1.318.
+
+Checked against the code, no change:
+- FlashInfer CUTLASS fp8_block. `_dgjit_best` equals FI@v0.6.13 `jit_utils.cuh get_best_gemm_config`, and the
+  dispatch threshold of 32 matches `fp8_blockscale_gemm_kernel.cuh:1461-1500`.
+- vLLM 0.25 Triton config. `get_default_config` (fused_moe.py:1238-1292): BM 16 if M ≤ 64, else 64, BN 128, BK 128.
+  No H200 JSON exists for MiniMax-M2.7.
+
+### Large-M and decode medians per backend (before → after)
+
+| backend | large | decode | n (large) |
+|---|---|---|---|
+| vLLM Triton fp8_block 0.24-0.31 | 1.372 → 1.343 | 1.116 → 1.111 | 5796 |
+| FlashInfer CUTLASS fp8_block (DeepGEMM-JIT) | 1.293 → 1.293 | 1.032 | 7833 |
+| FlashInfer CUTLASS fp8 default tactic | 1.093 | 2.321 | 11907 |
+| OAI matmul_ogs (vLLM) | 1.319 → 1.318 | 1.643 → 1.382 | 1512 |
+| vLLM Marlin | 1.023 | 0.942 → 1.013 | 1575 |
+| SGLang Triton fp8_block | 1.135 → 1.128 | 1.106 → 1.100 | 30765 |
+| TRT CUTLASS | 1.126 | 0.972 | 75894 |
+| DeepGEMM (SGLang DeepEP) | 0.786 | 0.990 | 882 |
+
+### The 2048 → 3072 step (MiniMax-M2.7 shape, vLLM 0.25, balanced)
+
+| backend | measured | predicted (before → after) | residual |
+|---|---|---|---|
+| Triton tp1/2/4 | 1.536 | 1.241 → 1.260 | 1.22 |
+| FlashInfer CUTLASS ep2-256 | 1.167 | 1.135 | 1.03 |
+
+The Triton step is tile quantisation: 64 → 96 rows per expert means BM = 64 goes from 1 to 2 tiles, and that part
+is lowered. The residual is per-tile cost. Measured, each extra tile sweep costs ~0.85 ms at tp1, about 28% of
+fp8 peak; the model prices it at ~38%.
+
+The same kernel and config in SGLang measures 1.2-1.3x faster than vLLM on identical shapes. The code differences
+are vLLM's `[BN]`-vector `b_scale`, the second FMUL and the K masks. With L2-bound pricing none of these moves the
+price. The named missing input is registers per thread, hence occupancy, which Triton JIT leaves out of every
+shipped binary and which cannot be compiled here (no Linux Triton/ptxas). It stays in the error budget.

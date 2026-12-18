@@ -430,3 +430,157 @@ Measured/predicted at the r2-light theta (waves). Before the change eps_tf32 was
 | mhc_module / `vllm.mhc_fused_post_pre_tilelang[fused_post_gemm,norm=fused]` (6) | 1.168 (0.97-1.22 over T) | 1.113 (1.08-1.15 over T) |
 
 After this fix eps_tf32 is identified only by the DeepGEMM `tf32_hc_prenorm_gemm` rows; expect weak identification.
+
+## Round 3 (b): comm_misc structure from code, and the r3c light refit
+
+Scope: the comm_misc share of the error budget (15.8% at r3b). Every change below cites the code at the
+version that ran. Nothing was tuned. Scratch scripts are in `$BLIS_INV_CACHE/scratch-comm-r3c/`
+(`ev.py`, `car.py`, `ls.py`, `dec.py`); they are not committed.
+
+### 1. Small all-reduce at ~0.5x: the shared cause
+
+**What the data show.** Look at graph rows with S <= 4 KiB, medians in microseconds at n = 2/4/8:
+- Legacy custom AR (vLLM 0.14-0.24, SGLang 0.5.9/0.5.10): 4.4-4.8.
+- Lamport/push kernels (SGLang V2 0.5.14/0.5.20, TRT-LLM): 2.1-3.6.
+- vLLM 0.31 (FlashInfer or NCCL symk): 2.9-3.2.
+
+At r3b the prediction was about 4.5 for all of them, so only the newer kernels sat near 0.5x.
+
+**Why.** Round 2 gave every one-shot kernel `link_steps = 1`. The fit then absorbed the legacy kernel's
+protocol latency into the per-launch constant: t_launch + c_cta = 3.27 us. That constant over-predicts
+every small graph kernel by about 2x, including the Lamport all-reduce and all three scale_matrix families
+(their floors measure 1.2-1.9 us per kernel).
+
+**The protocols, read from code.** The unit is one dependent one-way NVLink traversal; a remote load
+counts 2, and a release fence after remote stores adds 1. This is the unit ring hops already used.
+`CA_STEPS` holds the counts:
+- Legacy CA 1-stage = 4: start-flag barrier 1 + pull loads 2 + end barrier 1. Legacy 2-stage = 6
+  (vllm@v0.24.0:csrc/custom_all_reduce.cuh:199-242 barriers, :298-365 kernels).
+- Lamport one-shot push = 1: posted stores to every peer, then a local poll on the -0 sentinel.
+  This is TRT-LLM `allreduce_fusion_kernel_oneshot_lamport`
+  (TensorRT-LLM@v1.3.0rc20:cpp/tensorrt_llm/kernels/communicationKernels/allReduceFusionKernels.cu:447-524)
+  and SGLang V2 push (sglang@v0.5.14:python/sglang/jit_kernel/csrc/distributed/custom_all_reduce_push.cuh:105-190).
+- SGLang V2 pull 1-shot = 4.
+- Two-shot kernels = 6: SGLang V2 pull 2-shot, TRT-LLM `twoshot_sync` (:527-590), and NCCL symk
+  RSxLD(MC)_AGxST(MC) (nccl@v2.30.7-1:src/device/symmetric/all_reduce.cuh:393-505). Each is barrier 1,
+  then RS loads 2, then AG stores 1, then a fence ack 1, then a flag 1 (common.cuh:49-90 `PullController::sync`).
+- NCCL symk AGxLL(MC)_R = 1 per 512-pack epoch (:507-575).
+
+The round-2 `dep` stand-ins were removed: the latency now sits in `link_steps`.
+
+**Check (`ls.py`).** Fit only (per-launch, per-step) by least squares on all small graph rows:
+
+| lowering | per launch | per step | median abs log err | worst engine |
+|---|---|---|---|---|
+| r3b | -0.32 us | 3.68 us | 0.277 | ±0.31 to 0.35 |
+| r3c | 1.80 us | 0.67 us | 0.073 | TRT +0.21 to 0.34, vLLM 0.31 alt0 -0.39 |
+
+With the r3c counts, two physical numbers explain every engine. The 1.80 us per launch matches the
+scale_matrix floors.
+
+**Also unrepresentable: PDL.** TRT-LLM (`getEnvEnablePDL` defaults to true on sm90, envUtils.cpp:234-258),
+SGLang V2 (`is_arch_support_pdl`, jit_kernel/all_reduce.py:100-126) and the TRT scaleMatrix
+(cudaFp8Utils.cu:120-165) launch with programmatic stream serialisation. Inside a graph, the next kernel's
+launch overlaps this kernel's tail. That fits TRT scaleMatrix at 1.2 us against 1.8 us for vLLM's kernel
+without PDL. The schema has no field for it.
+
+### 2. Other structure changes (code-cited)
+
+- **TRT-LLM all-reduce grid.** Round 2 used SMS for every row. The grid now comes from the cluster
+  launcher (`trt_ar_grid`; allReduceFusionKernels.cu:627-700, the same on sm90 at v1.2.0rc5). For example,
+  a 1x4096 input runs 4 CTAs. TWOSHOT falls back to ONESHOT when tokens < tp (allreduceOp.cpp@rc20:1417-1422, @rc5:963-966).
+- **Lamport local DRAM traffic is (3n+2)S.** The parts are: input S, own copy S, peers' pushes (n-1)S,
+  poll nS, output S, and the clear of the previous epoch's nS buffer. Round 2 counted (n+1)S.
+- **SGLang 0.5.14 V2.** It now runs the same push/pull kernels as 0.5.20, through `_determine_algo`
+  (custom_all_reduce_v2.py:162-173). Push and pull are now distinct.
+- **NVLS bytes.** Every multicast byte count is the busiest port direction: ld_reduce + multimem.st is
+  (n+1)/n S, against 2(n-1)/n S unicast; LL multicast one-shot is (n-1)S ingress. This is the form the
+  nvls_bw = link_bw merge needs; the r3c theta ties them.
+- **mhc tf32 (coordinator's request).** I read DeepGEMM `sm90_tf32_hc_prenorm_gemm` at the vLLM pins
+  891d57b4, a6b593d2 and e1f418c2 (identical kernel; csrc/jit_kernels/impls/sm90_tf32_hc_prenorm_gemm.hpp:20-40,
+  deep_gemm/include/deep_gemm/impls/sm90_tf32_hc_prenorm_gemm.cuh:170-245).
+  - The instruction is a tf32 **wgmma** m64 n=align16(N) k8, RS form (A from registers).
+  - For N=24, BLOCK_N=32, so the tensor work is **1.33x MORE** than round 2 counted. The audit's
+    over-count hypothesis is refuted.
+  - The A tile is bf16, and the CUDA cores convert it to fp32 and add the row sum of squares
+    (u_cc = 2 per A element). That conversion overlaps the previous stage's wgmma, because `warpgroup_wait<0>`
+    comes after the conversion (ilp 2).
+  - The K-split rule is unchanged and correct.
+  - After the fix eps_tf32 rises from 0.225 to 0.305. Even with eps_tf32 = eps_bf16 the tensor term never
+    binds: the rows are HBM-bound. The remaining 8-11% under-prediction at mid T (3k-20k tokens, wave
+    tails) is not tensor work, and no lowering change explains it yet.
+- **Quant occupancy from cubins** (lowering/cubin_facts.yaml, through occupancy.py):
+  - sgl per_token_group_quant (256 threads, 34 regs): 8 -> 6 CTAs/SM. The figure is from
+    sglang-kernel 0.4.4; 0.3.19 was not extracted, so guessed=1.
+  - vllm scaled_fp8 (32 regs): 8, unchanged.
+  - dynamic_per_token (32): 8.
+
+### 3. Measured/predicted at the r3b theta, before -> after the lowering change
+
+Each cell is the median, with p10-p90 in brackets.
+
+| family | r3b lowering | r3c lowering |
+|---|---|---|
+| custom_allreduce vLLM graph | 0.98 [0.77-1.19] | 0.75 [0.60-1.07] |
+| custom_allreduce SGLang graph | 0.96 [0.56-1.18] | 0.76 [0.57-1.10] |
+| custom_allreduce TRTLLM | 0.88 [0.64-1.44] | 0.82 [0.64-1.21] |
+| mhc vllm pre 0.24-0.30 | 1.04 [0.97-1.25] | 1.00 [0.88-1.23] |
+| mhc trtllm dg_nosplit / dg_splitk | 0.95 / 1.06 | 0.87 / 0.98 |
+| wideep mlp (context, generation) | 0.95 | 0.93 |
+| nccl, deepep, scale_matrix, other mhc | unchanged | unchanged |
+
+The AR shift at r3b theta is expected: r3b's t_launch was fitted around the old steps.
+
+### 4. Light joint refit r3c (`run_breadth.py --per-family 300 --forms waves --folds 3 --starts 3 --jobs 3 --init r3b --tag r3c`)
+
+Median abs relative error, in-sample / S2, r3b -> r3c:
+
+| group | in-sample | S2 |
+|---|---|---|
+| comm_misc | 0.113 -> 0.138 | 0.118 -> 0.162 |
+| attention | 0.232 -> 0.221 | 0.236 -> 0.239 |
+| gemm | 0.154 -> 0.168 | 0.152 -> 0.150 |
+| linear | 0.163 -> 0.181 | 0.188 -> 0.179 |
+| mla | 0.164 -> 0.165 | 0.165 -> 0.183 |
+| moe | 0.139 -> 0.147 | 0.152 -> 0.137 |
+| sparse | 0.201 -> 0.174 | 0.222 -> 0.183 |
+| all families | 0.166 -> 0.172 | 0.178 -> 0.178 |
+
+At r3c, nvls_bw = link_bw. Other groups' lowerings and launch.py changed concurrently, so moves outside
+comm_misc are not attributable to this file.
+
+comm_misc families, in-sample (S2):
+- **Worse:** vLLM CA 0.065 -> 0.351 (0.115 -> 0.421); SGLang CA 0.097 -> 0.310 (0.150 -> 0.148); TRT CA 0.283 -> 0.307 (0.288 -> 0.211).
+- **Better:** DeepEP normal dispatch 0.415 -> 0.314; LL combine 0.349 -> 0.304; LL dispatch 0.292 -> 0.268; NCCL int8 0.233 -> 0.202, half 0.199 -> 0.179; mlp 0.11 -> 0.08.
+- **Unchanged:** scale_matrix 1.18 / 0.63 / 0.65.
+
+**Why custom AR got worse in the joint fit.** The fit keeps t_launch + c_cta = 3.33 us, because the other
+groups need it, and link_alpha = 1.0 us. The comm data alone ask for 1.8 us per launch and 0.67 us per step.
+The named missing input is the per-replay launch cost.
+- t_launch today stands for both the host graph-launch cost, paid once per replay, and the GPU cost of one
+  kernel node inside a graph.
+- The AR and scale_matrix collectors put 5 ops in each graph and replay it 20 times back to back, so the host
+  cost is amortised (collect_all_reduce.py@aisim 71650b7c8:531-640; trtllm collect_computescale.py@aic dec5f4cd2
+  `outside_loop_count = 5`).
+- Most other collectors replay one op per graph (helper.py benchmark_with_power, repeat_n = 1, num_runs 6).
+- Fixing it needs an evaluator field (ops per replay) and a split coefficient (graph-replay host cost against
+  in-graph node cost), following amendment 8. That is outside this file. Until then the code-correct step
+  counts stay, and the regression is reported, not tuned away.
+
+### 5. Still unexplained, worst first
+
+1. **scale_matrix (all three).** The lowering matches the code: one kernel, the exact grid, bytes and occupancy.
+   The miss is evaluator-side:
+   - the small-kernel floor (section 4);
+   - waves x c_cta. TRT scaleMatrix runs 65536 CTAs at occ 8, which is 62 waves x 0.97 us = 60 us of a 130 us row,
+     while the kernel actually streams at 4.36 TB/s. The per-wave cost is additive in the evaluator, but it is
+     hidden in a streaming kernel.
+   - PDL (section 1).
+2. **DeepEP normal/LL (0.27-0.38).** Not re-lowered this round.
+3. **NCCL.** The small-message data give a ~4.4 us intercept plus 0.83-0.92 us per ring hop, against the
+   custom kernels' 1.8 + 0.67. The NCCL prologue (work-struct load, channel setup) has not been read, and
+   alltoall P2P Simple is under-predicted 2x at 64K-512K.
+4. **TRT mhc dg_splitk.** rc20 measures 1.8x slower than rc29 at the same shape, but mhc_cuda.py / mhcKernels.cu
+   differ between them (+792/-506 lines). Round 2's "identical tactic space" claim is wrong, and rc20 must be
+   read separately.
+5. **mhc expand/contract (0.14-0.22).** The TensorIterator geometry is still guessed.

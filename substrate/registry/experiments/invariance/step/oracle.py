@@ -455,6 +455,8 @@ def run(th, d, ops, launches, us, grids, proxy, fix_head=False):
                 Go[c] += np.bincount(rows, rep * Gor[c][uid], n)
         cov += np.bincount(rows, rep * unc[uid], n)
     Hs = Hs + ops.attrs["graph_replays"] * e["t_host"]
+    if "eager_pyops" in ops.attrs:   # compose.eager_host_counts: Python host work of eager regions
+        Hs = Hs + ops.attrs["eager_pyops"] * e["t_pyop"] + ops.attrs["eager_extra_launches"] * e["t_host"]
     ht = {k: v.numpy() for k, v in C.host_terms(d, th).items()}
     hser = ht["chain"] + ht["update"] + ht["serial"]
     Gm_t = sum(Gm.values()); Go_t = sum(Go.values())

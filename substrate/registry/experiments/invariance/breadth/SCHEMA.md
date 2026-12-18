@@ -75,6 +75,9 @@ launch.frame(...), which fills defaults. Columns:
                      TMA-store wait); the last epilogue is paid once per launch
   u_prod       float producer-warpgroup on-chip work per unit between a stage landing and its
                      consumer (FA3 fp8 V transpose), FP32-op equivalents at the CUDA-core rate
+  spill_bytes  float register-spill local-memory bytes per unit (stores + reloads), from the shipped
+                     binary's frame (lowering/cubin_facts.yaml) and the source's live-register count;
+                     also add them to l2_bytes (they cross L2)
                      per iteration: max(b, w, q, (lat + a + q + w) / stages), q = u_prod / n_iter, w = (tc+cc+sfu)/ilp + chain
                      (one consumer stream's path), a = stage load
                      at this SM's DRAM/L2 share with all active SMs contending, b = work at SM rates;

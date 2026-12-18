@@ -643,3 +643,105 @@ Self-check: every row has a launch, all fields finite (medians.py problems = [])
 Unexplained: the glm5 sparse prefill residual (1.12, flat) remains after the serial structure; TRT DSA/DSV4 rows
 (1.5-3x) are priced with FlashMLA as a stand-in for TRT's own kernels and stay unexplained; vLLM FLASHMLA_SPARSE decode
 (0.81) is over-predicted at this theta.
+
+## Round 3, continued (r3b theta, form `waves`, runner sample `--per-family 300 --only sparse`)
+
+Worked in error-budget order (share = family `in` / sum over all 179 families in
+`results/breadth-h200_sxm-r3b.json`; sparse = 28%). Every change below replaces a guessed structure with the one in
+the source at the version that ran (repo@ref per item; the same strings are in the launch `cite` fields).
+
+### Structural changes
+
+1. **Paged MQA logits** (`mqa_logits_paged`, `dsv4_paged_mqa`; sglang `deep_gemm.fp8_paged_mqa_logits`, vLLM
+   `fp8_fp4_paged_mqa_logits`). sgl-project/DeepGEMM@v0.1.3 `csrc/apis/attention.hpp` (split_kv 256),
+   `csrc/jit_kernels/impls/smxx_fp8_fp4_paged_mqa_logits.hpp` (grid = num_sms, 4 math warpgroups),
+   `deep_gemm/include/deep_gemm/impls/sm90_fp8_paged_mqa_logits.cuh:29,143-330`,
+   `scheduler/paged_mqa_logits.cuh:42-118,215-233` (balanced task scheduler over (row, 256-token block)). The kernel
+   is persistent: one unit per CTA (`persistent_per_cta`, units = min(tasks, 132), per-unit work = tasks/units,
+   skew for the last round), not one unit per task (that charged c_cta per task). Tasks per row use the C4 compressed
+   length (`paged_c4_tasks`: sum_j ceil(max(j//4,1)/256)). Per task: wgmma 2*nh*hd*256*next_n fp8, CUDA-core
+   256*next_n*nh*3 (relu*weight reduce) + scale load, ilp 4 (4 WGs), u_chain 3 (TMA wait, MMA wait, reduce). KV
+   block bytes are L2 traffic; unique KV, logits and Q are HBM. 891d57b4 is identical; a6b593d2 /
+   vllm-project/DeepGEMM@e1f418c2 add multicast only for next_n = 4 (not in the sample).
+2. **DSV4 top-k v1** (`topk_v1_dsv4`): sglang@v0.5.14 `python/sglang/jit_kernel/csrc/deepseek_v4/topk_v1.cuh:73-263,336`,
+   sglang@v0.5.21 `python/sglang/kernels/jit/csrc/deepseek_v4/topk_v1.cuh:26,84-240,348`. One CTA per row (block
+   512 Flash / 1024 Pro at 0.5.14, 1024 at 0.5.21). Rows of length <= K are a copy (u_gdep 1). Longer rows run the
+   radix passes, each a dependent global read of the row plus a histogram/scan barrier chain: u_gdep 2*it + 4*refine
+   + 1 and u_chain it + 4*refine + 40 (flat), with it = ceil(L/threads). Row lengths are the C4 lengths
+   (`c4_row_stats`). The skew comes from the longest row.
+3. **GLM-5 / DSA fast_topk** (`glm5_topk`): sglang@v0.5.14 `sgl-kernel/csrc/elementwise/topk.cu:23-24,38,65,90-252,300-350`
+   (TopK 2048, 1024 threads, 4096-entry refine buffer). Same radix frame as item 2, with ratio 1 and K 2048.
+4. **DSV4 top-k v2, rows <= 16384** (`register.cuh`): sglang@v0.5.14
+   `sgl_kernel/deepseek_v4/topk/register.cuh:39-299`. One RegisterTopK CTA per row (occ 2, `topk_v2.cuh:61`
+   launch_bounds(1024,2)). At 0.5.14 the flat-tie path (:156,276-293) is O(n^2) in the tied candidates: tie_cc =
+   n^2*10, tie_chain = n/32*5, with n = min(L,1024). The measured ~82 us is flat in length and batch, as this predicts.
+   0.5.21 v2 was not read (guessed=1).
+5. **TRT-LLM DeepSeek-V4 attention** (`_trt_dsv4`, replaces the FlashMLA stand-in for all four TRT DSV4 tables):
+   TensorRT-LLM@v1.3.0rc29 `_torch/attention/backends/sparse/deepseek_v4/{module,flash_mla,compressor,indexer}.py`.
+   This is the full launch list: projections (fp8 1x128 quant + GEMM), compressor bf16 GEMM + reduction + the
+   footer-scale torch postprocess (`compressor.py:365-427`; used because Hopper serves `use_fp8_ds_mla`,
+   `backend.py:176-177`), the CSA indexer (`wq_b`, weights_proj, compressor N 512, paged/ragged logits, top-k), rope,
+   and the Hopper bf16 path `_forward_bf16` (`flash_mla.py:173-235,313-348`; per 512-token chunk, a SWA pool and a
+   compressed pool, each `dequant_gather` + `flash_mla_sparse_fwd`, then an fp32 merge). CSA decode uses
+   `flash_mla_with_kvcache` sparse decode. The output is o_a bf16 bmm + o_b fp8. The collector captures a CUDA graph
+   (aisim collector@3c6b058f `collector/trtllm/collect_dsv4_attn.py:911-917`, allow_graph_fail=False), so graph=1.
+6. **TRT DSA** (`dsa_module`, TRT rows): TensorRT-LLM@v1.3.0rc20 `_torch/attention_backend/sparse/dsa.py`
+   (rc29 `sparse/dsa/indexer.py`).
+   - The indexer K side is an fp32 cast, one fused TF32 `wk|weights_proj` linear and a bf16 cast (`:2426-2484`).
+   - Rows with max kv_len <= index_topk skip scoring and top-k (`:1040-1056`).
+   - rc20/rc23 context adds `smxx_clean_logits`: fp8_mqa_logits keeps its pybind default clean_logits=True, while
+     rc29 passes False (`indexer.py:1602,1641`).
+   - Prefill top-k is `indexer_topk_prefill` (`:2073-2132`). Decode top-k is `indexer_topk_decode`
+     (`indexerTopK.cu:775-980`): blocks per row from the column count, plus a merge launch when it uses more than one
+     block.
+   - New launches: latent_cache_concat and q concat.
+
+### Before -> after, median measured/predicted (p10-p90) and median |err|, r3b theta
+
+| family | before | after |
+|---|---|---|
+| dsv4_paged_mqa / sglang deep_gemm | 0.58 (0.42-0.90) 0.719 | 0.94 (0.81-1.15) 0.100 |
+| dsv4_hca_gen / TRT | 3.03 (2.45-3.98) 0.670 | 0.64 (0.60-0.71) 0.557 |
+| dsv4_paged_mqa / vLLM fp8_fp4 | 0.61 (0.38-1.20) 0.640 | 1.10 (0.86-1.21) 0.116 |
+| dsv4_topk / v1 | 2.00 (0.90-3.89) 0.510 | 0.93 (0.63-1.53) 0.263 |
+| dsv4_csa_ctx / TRT | 2.02 (1.78-2.29) 0.506 | 1.07 (0.81-1.31) 0.135 |
+| dsa_ctx / TRT default | 1.91 (1.39-2.14) 0.476 | 1.74 (1.31-1.93) 0.427 |
+| glm5_topk | 1.81 (1.11-3.17) 0.460 | 1.21 (0.75-1.72) 0.252 |
+| dsv4_hca_ctx / TRT | 1.83 (1.57-2.47) 0.453 | 0.75 (0.56-1.15) 0.356 |
+| dsv4_csa_gen / TRT | 1.80 (1.49-2.15) 0.446 | 0.79 (0.72-1.04) 0.263 |
+| dsa_gen / TRT default | 1.41 (1.19-1.87) 0.294 | 1.39 (1.26-1.77) 0.280 |
+| dsv4_topk / v2 | 1.00 (0.78-17.3) 0.280 | 1.28 (0.73-1.94) 0.352 |
+| dsa_gen / FLASHMLA_SPARSE (vLLM) | 0.80 (0.58-1.16) 0.254 | 0.82 (0.59-1.17) 0.217 |
+| dsa_gen / FLASH_ATTN_MLA_SPARSE | 0.84 (0.66-1.08) 0.206 | 0.87 (0.68-1.12) 0.177 |
+
+The other 29 sparse families are unchanged (within 0.005). The sum of the per-family median |err| goes from 11.21
+to 8.79 over 42 families, and the median across families from 0.201 to 0.176.
+
+### Not done / unexplained
+
+- **TRT DSV4 generation (0.64, flat).** About 110 launches, most of them tiny eager torch ops replayed in the graph
+  (35 in the compressor footer postprocess, 25 + 10 in the merge). The op counts are a by-hand reading of the source
+  (guessed=1; my count of the footer is about 50). At the r3b theta each launch costs t_launch + c_cta = 3.3 us,
+  while the measured 231 us / 110 launches is <= 2.1 us per launch. This is a per-node cost for graph replay, which
+  the theta has to carry, not a missing structure.
+- **TRT DSA context 1.74, generation 1.39.** TRT's FlashMLA pins differ (1408756a for rc20/rc23, 15f13e50 for rc29).
+  The sparse prefill per 64-head block per token is about 2.3x the vLLM rate on the same shape. Not explained.
+- **dsv4_topk v2:** the spread shrank (p90 17.3 -> 1.94), but the median moved to 1.28. 0.5.21 v2 was not read.
+- **Radix loops:** the lowering assumes one dependent load per loop iteration (no unrolling across iterations).
+- **TRT chunk groups** are capped at 64 per row (`TRT_V4_CAP`).
+- **Not yet examined:** msa sglang prefill (> 65536-token steps 3.8x under-predicted; index_block_score dominates),
+  dense_mha_fa3 (eager; the bs=1 rows are 1.5x), vLLM FLASHMLA_SPARSE context spread, msa TRT context, and
+  compressed_flashmla generation (1.37).
+
+### Light joint refit r3s (`run_breadth.py --per-family 300 --forms waves --folds 3 --starts 3 --jobs 3 --init r3b`)
+
+Median |err| per group, in-sample / S2 (summarize.py on `results/breadth-h200_sxm-r3b.json` and `-r3s.json`):
+
+| group | r3b in / S2 | r3s in / S2 |
+|---|---|---|
+| sparse | 0.201 / 0.222 (28.0% of budget) | 0.174 / 0.184 (23.8%) |
+| all families | 0.166 / 0.178 | 0.170 / 0.179 |
+
+The r3s sample also contains concurrent edits by other agents to lower_moe/lower_linear/lower_comm_misc. comm_misc
+went from 0.113 to 0.139 in-sample, and comm_bw_sm moved from 382 to 21.9 GB/s. That change is not from this file.
+At r3s, lat rose to 235 ns, t_chain fell to 117 ns and c_cta fell to 0.97 us.

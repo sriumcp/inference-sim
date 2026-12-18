@@ -472,7 +472,7 @@ def compose(df, dist="uniform_random"):
     # neox rope on 64 of 128 dims, forward_native -> Inductor (minimax_m2.py:196-205), q and k slices
     add("rope", {"T": Tp, "Hq": Hq, "Hk": Hk, "graph": graph}, "rope", NL)
     add("attention", {"b": g.B.to_numpy(), "sq": g.sq.to_numpy(), "sk": g.sk.to_numpy(), "Hq": Hq, "Hkv": Hk,
-                      "tot": g["T"].to_numpy(), "graph": g.attn_graph.to_numpy()}, "attn", NL)
+                      "tot": g["T"].to_numpy(), "graph": g.attn_graph.to_numpy(), "pg": graph}, "attn", NL)
     add("ar_norm", {"T": Tp, "tp": tp, "graph": graph}, lower_ar_norm, 2 * NL)
     add("router", {"M": Tp, "graph": graph}, "router", NL)
     moe_T = Tp * dp                                   # dep: every rank's experts see the gathered tokens
@@ -488,6 +488,11 @@ def compose(df, dist="uniform_random"):
         if isinstance(fn, str):
             # the breadth lowerings hard-code graph=1 (their collectors replay graphs); the step's mode decides
             L["graph"] = u["graph"].to_numpy()[L["row"].to_numpy()]
+            if fn == "attn":
+                # the q quant runs in Attention.forward before the unified_attention_with_output split
+                # op, i.e. inside the traced piece (captured under PIECEWISE), not in the eager op
+                q = (L["name"] == "q_scaled_fp8_quant").to_numpy()
+                L.loc[q, "graph"] = u["pg"].to_numpy()[L["row"].to_numpy()[q]]
         launches[op] = L
         m = codes >= 0
         ops.append(pd.DataFrame({"fpm_row": np.arange(n)[m], "op": op, "uid": codes[m],
@@ -495,11 +500,73 @@ def compose(df, dist="uniform_random"):
     ops = pd.concat(ops, ignore_index=True)
     ops = ops[ops.rep > 0].reset_index(drop=True)
     # CUDA-graph replays the host issues per step: FULL (uniform decode) one; PIECEWISE the model
-    # split at every attention op (vllm@v0.25.1:vllm/config/compilation.py:1122-1141) -> NL + 1
-    # pieces; eager none (its launches carry graph=0)
+    # split at every unified_attention_with_output and unified_kv_cache_update op
+    # (vllm@v0.25.1:vllm/config/compilation.py:747-748,1122-1141) -> 2 NL + 1 pieces; eager none
     dec = (df.workload_kind == "decode").to_numpy()
-    ops.attrs["graph_replays"] = np.where(graph == 1, np.where(dec, 1, NL + 1), 0).astype(float)
+    ops.attrs["graph_replays"] = np.where(graph == 1, np.where(dec, 1, 2 * NL + 1), 0).astype(float)
+    ops.attrs["eager_pyops"], ops.attrs["eager_extra_launches"] = eager_host_counts(df, g)
     return ops, launches, g
+
+
+# ------------------------------------------------------------------ Python host work of eager regions
+# Counted from code at the versions that ran (vllm v0.25.1 = 752a3a50, torch 2.11.0, triton 3.6.0,
+# flashinfer 0.6.13, DeepGEMM a6b593d = vllm cmake/external_projects/deepgemm.cmake:33), T > 2048
+# (CUDAGraphMode.NONE: CUDAGraphWrapper calls the runnable, cuda_graph.py:244-254; PiecewiseBackend
+# picks the compile range and runs the Inductor artifact, piecewise_backend.py:358-380). Unit: one
+# framework op = one torch/pybind binding call that launches nothing (allocation, view, size/stride
+# query, custom-op dispatch entry, CUDA driver host call) or one Python call frame in library code
+# (C2 convention, HOST_BOUNDARY.md); each priced at t_pyop. Launches stay t_host each (lowering).
+# Per call:
+#   fp8 block linear (torch.ops.vllm.dynamic_flashinfer_deepgemm_blockscale_gemm, kernels/linear/
+#     scaled_mm/flashinfer.py:191-323; DeepGEMM sm90_fp8_gemm_1d2d host: 4 cuTensorMapEncodeTiled,
+#     JIT-cache hash lookup): 20 bind + 11 frame + 3 torch = 34; +1 launch (TMA-aligned scale copy_)
+#     when T % 4 != 0 (deepgemm@a6b593d:csrc/jit_kernels/impls/smxx_layout.hpp:118-128)
+#   q/k norm, tp>1, T>2048 (rms_norm_tp.py:24,175-240): two Python Triton launches (13 frames + 11/23
+#     binds each, triton@v3.6.0 runtime/jit.py:695-751, backends/nvidia/driver.py:388-451) + the fp32
+#     all-reduce chain: 52 bind + 47 frame + 4 torch = 103
+#   attention split ops (unified_kv_cache_update, unified_attention_with_output, attention.py:769-840;
+#     flash_attn.py:749-1040): 10 + 31 = 41 (also eager under PIECEWISE)
+#   hidden all-reduce: tp=4 torch symm-mem (cuda_communicator.py:273-324, symm_mem.py:117-156)
+#     15 bind + 13 frame = 28; tp=2 flashinfer fused allreduce+RMSNorm (allreduce_rms_fusion.py:164-270,
+#     flashinfer@v0.6.13 comm/trtllm_mnnvl_ar.py) 7 + 14 = 21 and +1 launch (twoshot + rmsNormLamport);
+#     pynccl (S > symm max) 11 + 18 = 29
+#   router GateLinear M > 32 (router/gate_linear.py:166): 2
+#   MoE (runner/moe_runner.py:118-308,792; router/fused_topk_bias_router.py:159; modular_kernel.py):
+#     TritonExperts (experts/triton_moe.py:198-460; fused_moe.py:1382 config search; 2 Triton launch
+#     stacks) 136 bind + 60 specialisation calls + 165 frame = 361; FlashInfer CUTLASS
+#     (experts/flashinfer_cutlass_moe.py:376; flashinfer@v0.6.13 fused_moe/core.py:486-814, 2
+#     AutoTuner.choose_one cache hits, autotuner.py:940-1095) 51 + 108 = 159; ep-independent
+#   DP dispatch/combine (dep): 4 pynccl collectives x 29 = 116 (all2all.py:85-137)
+#   per piece: CUDAGraphWrapper.__call__ (2), PiecewiseBackend.__call__ + range lookup (3), the
+#     compiled-artifact call chain and split_module glue (8) = 13, every piece, both modes
+# Not counted (no unit for them): C++ host work below the binding (DeepGEMM config search, source
+# formatting and FNV hashing per GEMM; FlashInfer run_moe mutex, workspace and 11 C++-side launches).
+# (binding calls, Python frames) per call. Frames are priced at t_pyop (the C2 convention of
+# HOST_BOUNDARY.md: statements as framework-op equivalents; overstates if one frame < t_pyop).
+# BLIS_FRAME_UNIT scales the frame term for sensitivity only (0 = binding calls alone).
+_EB = dict(lin=(23, 11), qkn=(56, 47), attn=(20, 21), ar_symm=(15, 13), ar_fi=(7, 14), ar_nccl=(11, 18),
+           router=(1, 1), moe_triton=(196, 165), moe_fi=(51, 108), dp=(44, 72), piece=(1, 12))
+FRAME_UNIT = float(os.environ.get("BLIS_FRAME_UNIT", "1.0"))
+EAGER = {k: b + FRAME_UNIT * f for k, (b, f) in _EB.items()}
+
+
+def eager_host_counts(df, g):
+    """-> (pyops, extra eager launches) per row, for the Python host work above (guessed counts)."""
+    dec = (df.workload_kind == "decode").to_numpy()
+    T = g["T"].to_numpy(); tp = g.tp.to_numpy(); dp = g.dp.to_numpy(); ep = g.ep.to_numpy()
+    eager = g["graph"].to_numpy() == 0
+    S = T * H * 2.0
+    fmax = np.where(tp == 2, 64 * 2**20, np.where(tp == 4, 2 * 2**20, 0)) / (H * 2)
+    fused = (tp > 1) & (T <= fmax)
+    symm = np.array([SYMM_MAX.get(int(n), 0) for n in tp])
+    ar = np.where(tp == 1, 0, np.where(fused, EAGER["ar_fi"], np.where(S <= symm, EAGER["ar_symm"], EAGER["ar_nccl"])))
+    per_layer_eager = (2 * EAGER["lin"] + np.where(tp > 1, EAGER["qkn"], 0) + 2 * ar
+                       + np.where(T > 32, EAGER["router"], 0)
+                       + np.where(ep > 1, EAGER["moe_fi"], EAGER["moe_triton"]) + np.where(dp > 1, EAGER["dp"], 0))
+    extra = np.where(eager, NL * (2 * (T % 4 != 0) + 2 * fused), 0)
+    pieces = np.where(dec & ~eager, 0, 2 * NL + 1)          # FULL decode replays one graph, no pieces
+    py = np.where(eager, NL * per_layer_eager, 0) + np.where(dec & ~eager, 0, NL * EAGER["attn"]) + pieces * EAGER["piece"]
+    return py.astype(float), extra.astype(float)
 
 
 def _lower_op(op, u, fn, dist):
@@ -638,6 +705,9 @@ def price(th, ops, launches, nrows, chip=None, overlap=True, host_serial=None, h
             Hs = Hs + ht; Gs = Gs + gt
     if "graph_replays" in ops.attrs:
         Hs = Hs + torch.as_tensor(ops.attrs["graph_replays"], dtype=Hs.dtype) * e["t_host"]
+    if "eager_pyops" in ops.attrs:
+        Hs = Hs + torch.as_tensor(ops.attrs["eager_pyops"], dtype=Hs.dtype) * e["t_pyop"] \
+            + torch.as_tensor(ops.attrs["eager_extra_launches"], dtype=Hs.dtype) * e["t_host"]
     tot = (torch.maximum(Hs, Gs) if overlap else Hs + Gs) + Ss
     if host is not None:
         dec = host["chain"] > 0
