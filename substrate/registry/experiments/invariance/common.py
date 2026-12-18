@@ -17,7 +17,8 @@ import yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
-DATA = os.environ.get("AISIMULATE_DATA", "")
+CACHE = os.environ.get("BLIS_INV_CACHE", os.path.expanduser("~/.cache/blis-invariance"))
+DATA = os.environ.get("AISIMULATE_DATA", os.path.join(CACHE, "aisim-src/repo/python/aisimulate/src/aisimulate_core/systems/data"))
 AISIM_SHA = "8ae6b65801c4993febb3c827a0e68518b20b379e"
 
 

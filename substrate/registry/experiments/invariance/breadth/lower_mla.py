@@ -1,0 +1,646 @@
+"""Breadth-pass lowering, group "mla": MLA attention kernels, MLA modules, absorbed MLA BMMs, GLM-5.3 sparse MLA.
+
+Tables (h200_sxm):
+  mla/context_mla, mla/generation_mla            bare attention call (SGLang fa3, TRT-LLM default)
+  mla/mla_context_module, mla/mla_generation_module   whole DeepseekV2 MLA attention module (vLLM, TRT-LLM)
+  mla/wideep_context_mla, mla/wideep_generation_mla   SGLang self_attn module, fp8_block (legacy collector)
+  mla_bmm/mla_bmm                                absorbed W_UK / W_UV batched GEMMs
+  glm53_attention/glm53_attention_module         GLM-5.3 NoPE sparse-MLA module with IndexPool indexer
+
+Citations and what is guessed: LOWER_mla.md.  Each fn(df) returns launch.frame rows; one alt per row
+(no unresolved runtime choice is modelled as alts in this breadth pass: choices are guessed=1 instead).
+"""
+from __future__ import annotations
+
+import functools
+import json
+import os
+import sys
+
+import numpy as np
+import pandas as pd
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import launch  # noqa: E402
+
+SMS = 132
+L2_BYTES = 50 * 1024 * 1024
+
+# DeepSeek-V3 MLA geometry (collector constants: sglang/collect_mla.py:44-47, trtllm Scenario, vLLM HF config)
+HID, QLORA, KVLORA, ROPE, NOPE, VHD = 7168, 1536, 512, 64, 128, 128
+LAT = KVLORA + ROPE                 # 576: latent row (c_kv | k_pe)
+
+# ------------------------------------------------------------------ citations
+C_FA3_TILE = "flash-attention@0d03763:hopper/tile_size.h:13-40 (hdim64/dv512 -> 64x64; hdim192 -> 128x128)"
+C_FA3_SPLIT = ("flash-attention@0d03763:hopper/heuristics.h:24-58 + flash_api.cpp:442-470 (static) + "
+               "flash_prepare_scheduler.cu:140-160 (dynamic varlen split)")
+C_FA3_PACK = "flash-attention@0d03763:hopper/heuristics.h:9-17 (varlen => PackGQA)"
+C_FA3_COMB = "flash-attention@0d03763:hopper/flash_api.cpp:387-410,1188 (run_mha_fwd_combine)"
+C_FA3_PREP = "flash-attention@0d03763:hopper/flash_api.cpp:607-658 (prepare_varlen_num_blocks)"
+C_FMLA = ("vllm-project/FlashMLA@a6ec2ba:csrc/sm90/decode/dense/config.h:5-9 (BLOCK_M 64, PAGE 64, 576/512); "
+          "csrc/api/dense_decode.h:79 (num_sm_parts), :105-123 (sched meta in-call, block 64, overhead 5), :197-220 (combine)")
+C_FMLA_FP8 = "vllm-project/FlashMLA@a6ec2ba:csrc/extension/sm90/dense_fp8/flash_fwd_mla_kernel.h:707 (traits<576,64,64,8>)"
+C_TRT_FMLA = ("TensorRT-LLM@v1.3.0rc20:cpp/tensorrt_llm/kernels/flashMLA/flash_fwd_mla_kernel.h:850-873 "
+              "(grid (m_blocks,h,num_sm_parts), traits<576,64,64,8>, combine grid b*h*sq); common/attentionOp.cpp:1232 "
+              "(metadata precomputed in Python)")
+C_TRT_CTX = ("TensorRT-LLM@v1.3.0rc20:tensorrt_llm/_torch/modules/attention.py:2008-2056 (forward_context_default); "
+             "collector trtllm/collect_mla.py:484-492; fmha_v2 sm90 tile guessed")
+C_TRT_GEN = "TensorRT-LLM@v1.3.0rc20 collector trtllm/collect_mla.py:597-626 (mla_rope_generation + forward)"
+C_SGL_FA = ("sglang@v0.5.14:python/sglang/srt/layers/attention/flashattention_backend.py:1164-1270 (extend absorbed) "
+            ":1524-1566 (decode absorbed: get_key_buffer().to(bf16), flash_attn_with_kvcache(q=q_rope, qv=q_nope))")
+C_VLLM_THR = ("vllm@v0.24.0:vllm/v1/attention/backends/mla/flashmla.py:121 (reorder threshold 128), "
+              "flashattn_mla.py:118 (threshold 512), :346-361 (varlen + precomputed scheduler_metadata)")
+C_VLLM_MOD = ("vllm@v0.24.0:vllm/model_executor/layers/mla.py:121-182 (fused_qkv_a, norms, q_b, rope, mla_attn, o_proj); "
+              "layers/attention/mla_attention.py:789 (W_UK_T bmm), :1034 (W_UV bmm), :2044 (k concat)")
+C_TRT_MOD = ("TensorRT-LLM@v1.3.0rc20:tensorrt_llm/_torch/modules/attention.py:1701-1765 (kv_a_proj_with_mqa, norms, "
+             "q_b_proj || latent concat), :2509-2690 (absorption generation: bmm_out / fp8_block_scaling_bmm_out), "
+             ":1151-1176 (sm90 fp8 bmm = quant_1x128_permute102 + fp8_block_scaling_bmm_out + copy_)")
+C_CUBLAS = "lowering/cublas_bf16.md (cuBLAS heuristic closed: tile guessed 64/128x128)"
+C_DG = "lowering/deepgemm_fp8_block.md, vllm_fp8_linear.md, sglang_trtllm_fp8.md (1D2D block-fp8, tile guessed)"
+C_BMM_V = "collector vllm/collect_mla_bmm.py:85-90,122-131 (torch.bmm bf16)"
+C_BMM_S = ("collector sglang/collect_mla_bmm.py:56-79,140-160 (per_tensor_quant_mla_fp8 = 2 triton launches "
+           "sglang@v0.5.14 fp8_kernel.py:1593-1636 + bmm_fp8 cuBLASLt)")
+C_BMM_T = "collector trtllm/collect_mla_bmm.py:167-171,223-228,291-296,341-349"
+C_WIDE = ("collector sglang/collect_mla_module.py:1336-1350 (wideep fp8_block, fp8 kv), :1549-1553 (prefill eager); "
+          "legacy 0.5.6.post2/0.5.10 collector not in tree")
+C_GLM = ("collector README.glm53flash_attention.md (measured boundary, GPU-busy timing, x semantics); "
+         "vllm@v0.31.0:vllm/models/glm5next/nvidia/sparse_indexer.py:244-264,327-353 (pool topk = topk/kpool, "
+         "short-seq skip)")
+
+
+def cdiv(a, b):
+    return -(-np.asarray(a, dtype=np.float64) // b)
+
+
+# ------------------------------------------------------------------ builder
+class Acc:
+    def __init__(self):
+        self.parts = []
+
+    def add(self, rows, **kw):
+        rows = np.asarray(rows)
+        if rows.size == 0:
+            return
+        self.parts.append(launch.frame(rows, **kw))
+
+    def out(self):
+        return pd.concat(self.parts, ignore_index=True)
+
+
+def _sel(m, *arrs):
+    return [np.asarray(a)[m] if np.ndim(a) else a for a in arrs]
+
+
+def elementwise(acc, rows, name, n_elems, bytes_rw, cite, graph=1, guessed=0, ops=1.0, sfu=0.0, vec=8, threads=256):
+    per = vec * threads
+    grid = np.maximum(cdiv(n_elems, per), 1)
+    acc.add(rows, name=name, grid=grid, occ=2048 // threads, u_cc=per * ops, u_sfu=per * sfu,
+            hbm_bytes=bytes_rw, graph=graph, guessed=guessed, cite=cite)
+
+
+def rowwise(acc, rows, name, nrows, D, bytes_rw, cite, graph=1, guessed=0, ops_per=4.0):
+    thr = np.clip(D, 32, 1024)
+    acc.add(rows, name=name, grid=np.maximum(nrows, 1), occ=np.clip(np.floor(2048 / thr), 1, 32),
+            u_cc=D * ops_per, u_sfu=1.0, hbm_bytes=bytes_rw, dep=1.0, graph=graph, guessed=guessed, cite=cite)
+
+
+def tiny(acc, rows, name, cite, graph=1, guessed=0, dep=2.0, cc=1e3):
+    acc.add(rows, name=name, grid=1, occ=1, u_cc=cc, dep=dep, graph=graph, guessed=guessed, cite=cite)
+
+
+def gemm(acc, rows, name, M, N, K, kind, graph=1, batch=1.0, guessed=1, cite=None, quant=True):
+    """kind: 'bf16' (cuBLAS), 'fp8block' (DeepGEMM-like 1D2D, persistent), 'fp8bmm' (cuBLASLt per-tensor fp8).
+    batch: batched GEMM count (absorbed BMMs)."""
+    M = np.asarray(M, float) * np.ones(len(rows)); N = np.asarray(N, float) * np.ones(len(rows))
+    K = np.asarray(K, float) * np.ones(len(rows)); batch = np.asarray(batch, float) * np.ones(len(rows))
+    fp8 = kind != "bf16"
+    eb = 1.0 if fp8 else 2.0
+    BM = np.where(M <= 64, 64.0, 128.0)
+    # Narrow-N choice to fill the SMs (DeepGEMM block_n search / cuBLAS small-M tiles): largest BN in
+    # {128,64,32,16} giving >= 0.8*SMs CTAs, else 16.  Guessed (heuristics not reproduced).
+    BN = np.full(len(rows), 16.0)
+    for bn in (32.0, 64.0, 128.0):
+        BN = np.where(cdiv(M, BM) * cdiv(N, bn) * batch >= 0.8 * SMS, bn, BN)
+    tiles = cdiv(M, BM) * cdiv(N, BN) * batch
+    flops = 2 * BM * BN * K
+    hbm = batch * ((M * K + N * K) * eb + M * N * 2)
+    l2 = batch * (M * K * eb * cdiv(N, BN) + N * K * eb * cdiv(M, BM) + M * N * 2)
+    pers = 1 if kind == "fp8block" else 0
+    grid = np.minimum(tiles, SMS) if pers else tiles
+    acc.add(rows, name=name, grid=grid, occ=1, persistent=pers, units=tiles,
+            u_tc_bf16=0 if fp8 else flops, u_tc_fp8=flops if fp8 else 0,
+            u_cc=(2 * BM * BN * K / 128 if kind == "fp8block" else 0.0),
+            hbm_bytes=hbm, l2_bytes=l2, graph=graph, guessed=guessed,
+            cite=cite or (C_CUBLAS if kind == "bf16" else C_DG))
+    if fp8 and quant and kind == "fp8block":
+        # per-token-group (1x128) activation quant: read bf16, write fp8 + fp32 scale per 128
+        elementwise(acc, rows, name + ".act_quant", batch * M * K, batch * M * K * (2 + 1 + 4 / 128), C_DG,
+                    graph=graph, guessed=1, ops=4.0)
+
+
+# ------------------------------------------------------------------ attention structures
+@functools.lru_cache(maxsize=None)
+def _tile_nblocks(Lq, Lk, G, BM, BN, packed, causal):
+    """Return (m_tiles per (batch,kv-head [or q-head if not packed]), total n-blocks over those tiles, max n-blocks)."""
+    rows = Lq * G if packed else Lq
+    mt = int(-(-rows // BM))
+    if not causal or Lq == 1:
+        nb = int(-(-Lk // BN))
+        return mt, mt * nb, nb
+    i = np.arange(mt)
+    last_row = np.minimum((i + 1) * BM - 1, rows - 1)
+    lastq = last_row // G if packed else last_row
+    keys = np.minimum(Lk, Lk - Lq + lastq + 1)
+    nb = -(-keys // BN)
+    return mt, int(nb.sum()), int(nb.max())
+
+
+def fa_splits_static(total_mblocks, n_blocks, max_splits=128):
+    """FA3 num_splits_heuristic (heuristics.h:24-58), size_one_kv_head <= L2 assumed for MLA latent sizes."""
+    if total_mblocks >= 0.8 * SMS:
+        return 1
+    if n_blocks <= 4:
+        return 1
+    ms = int(min(max_splits, SMS, n_blocks))
+    s = np.arange(1, ms + 1)
+    waves = total_mblocks * s / SMS
+    eff = waves / np.ceil(waves)
+    return int(s[np.argmax(eff >= 0.85 * eff.max())])
+
+
+def fa_splits_dynamic(B, Hk, mt, nb, max_splits=128):
+    """Varlen dynamic split: static bound with batch=1 then flash_prepare_scheduler.cu:146-158."""
+    st = fa_splits_static(Hk * mt, nb, max_splits)
+    if st <= 1:
+        return 1
+    total_blocks = B * mt * nb
+    bps = int(np.ceil(total_blocks * 1.1 * Hk / SMS))
+    return int(max(min(-(-nb // max(bps, 1)), st), 1))
+
+
+def attn_tiles(acc, rows, name, *, B, Hk, G, Lq, Lk, dqk, dv, BM, BN, packed, causal, kv_row_bytes, q_bytes,
+               tc, splits, cite, graph=1, guessed=0, persistent=0, combine=True, combine_cite=C_FA3_COMB,
+               lat_tiles=False, occ=1):
+    """Generic tiled flash-attention launch (+ split-KV combine). Arrays per row."""
+    n = len(rows)
+    mt = np.empty(n); nbt = np.empty(n); nbm = np.empty(n)
+    for j in range(n):
+        mt[j], nbt[j], nbm[j] = _tile_nblocks(int(Lq[j]), int(Lk[j]), int(G[j]), int(BM), int(BN), bool(packed), bool(causal))
+    heads_mult = Hk if packed else Hk * G
+    tiles = B * heads_mult * mt
+    s = np.asarray(splits, float)
+    units = tiles * s
+    nb_mean = (B * heads_mult * nbt) / units
+    nb_max = np.ceil(nbm / s)
+    skew = np.maximum(nb_max / np.maximum(nb_mean, 1e-9), 1.0)
+    flops = 2.0 * BM * BN * (dqk + dv) * nb_mean
+    Hq = Hk * G
+    q_b = B * Hq * Lq * dqk * q_bytes
+    kv_b = B * Hk * Lk * kv_row_bytes
+    o_b = B * Hq * Lq * dv * 2
+    part = np.where(s > 1, B * Hq * Lq * (dv + 1) * 4 * s, 0.0)
+    l2 = q_b + B * heads_mult * nbt * BN * kv_row_bytes * (1 if packed else 1) + o_b + part
+    grid = np.minimum(units, SMS * occ) if persistent else units
+    acc.add(rows, name=name, grid=grid, occ=occ, persistent=persistent, units=units,
+            u_tc_bf16=flops if tc == "bf16" else 0.0, u_tc_fp8=flops if tc == "fp8" else 0.0,
+            u_cc=4.0 * BM * BN * nb_mean, u_sfu=1.0 * BM * BN * nb_mean, skew=skew,
+            hbm_bytes=q_b + np.minimum(kv_b, l2) + o_b + part, l2_bytes=np.maximum(l2, q_b + kv_b + o_b + part),
+            graph=graph, guessed=guessed, cite=cite)
+    if combine:
+        m = s > 1
+        if m.any():
+            r, B_, Hq_, Lq_, s_ = _sel(m, rows, B, Hq, Lq, s)
+            ntok = B_ * Hq_ * Lq_
+            acc.add(r, name=name + ".combine", grid=np.maximum(cdiv(ntok, 32), 1), occ=8,
+                    u_cc=32 * dv * s_ * 3.0, u_sfu=32 * s_, dep=1.0,
+                    hbm_bytes=ntok * (dv + 1) * 4 * s_ + ntok * dv * 2, graph=graph, guessed=1, cite=combine_cite)
+
+
+def fa3_mla_absorbed(acc, rows, *, B, H, Lq, Lk, causal, splits_cap=128, prepare=True, graph=1, kv_bytes=2,
+                     name="fa3_mla", guessed=0, cite=C_SGL_FA):
+    """FA3 with q=q_rope(64), qv=q_nope(512), shared latent KV: d=64, dv=512 -> tile 64x64, PackGQA (Hk=1)."""
+    n = len(rows)
+    BM, BN = 64, 64
+    sp = np.empty(n)
+    for j in range(n):
+        mt, _, _ = _tile_nblocks(int(Lq[j]), int(Lk[j]), int(H[j]), BM, BN, True, causal)
+        sp[j] = fa_splits_dynamic(int(B[j]), 1, mt, int(-(-int(Lk[j]) // BN)), splits_cap)
+    if prepare:
+        tiny(acc, rows, name + ".prepare_varlen", C_FA3_PREP, graph=graph, dep=2.0)
+    attn_tiles(acc, rows, name, B=B, Hk=np.ones(n), G=H, Lq=Lq, Lk=Lk, dqk=LAT, dv=KVLORA, BM=BM, BN=BN,
+               packed=True, causal=causal, kv_row_bytes=LAT * kv_bytes, q_bytes=2, tc="bf16", splits=sp,
+               cite=f"{cite}; {C_FA3_TILE}; {C_FA3_SPLIT}; {C_FA3_PACK}", graph=graph, guessed=guessed, persistent=1)
+
+
+def fa3_mha_prefill(acc, rows, *, B, H, L, graph=1, name="fa3_prefill_192_128", guessed=0, cite="", tc="bf16",
+                    BM=128, BN=128, q_bytes=2, kv_bytes=2, prepare=True, split=True):
+    """FA3 varlen causal prefill, d=192 dv=128, MHA (Hk = H)."""
+    n = len(rows)
+    sp = np.ones(n)
+    if split:
+        for j in range(n):
+            mt, _, _ = _tile_nblocks(int(L[j]), int(L[j]), 1, BM, BN, False, True)
+            sp[j] = fa_splits_dynamic(int(B[j]), int(H[j]), mt, int(-(-int(L[j]) // BN)))
+    if prepare:
+        tiny(acc, rows, name + ".prepare_varlen", C_FA3_PREP, graph=graph, dep=2.0)
+    attn_tiles(acc, rows, name, B=B, Hk=H, G=np.ones(n), Lq=L, Lk=L, dqk=NOPE + ROPE, dv=VHD, BM=BM, BN=BN,
+               packed=False, causal=True, kv_row_bytes=(NOPE + ROPE + VHD) * kv_bytes, q_bytes=q_bytes, tc=tc,
+               splits=sp, cite=f"{cite}; {C_FA3_TILE}; {C_FA3_SPLIT}", graph=graph, guessed=guessed, persistent=1)
+
+
+def flashmla(acc, rows, *, B, H, sq, Lk, fp8, sched_in_call, graph=1, name="flashmla", cite=C_FMLA, guessed=0,
+             kv_row_bytes=None):
+    """FlashMLA sm90 dense decode: tile 64 (s_q*h_q) x 64 tokens, grid (m_blocks, h_k=1, num_sm_parts),
+    num_sm_parts = max(SMs / m_blocks, 1); work split by sched meta (block 64, fixed overhead 5); combine."""
+    B = np.asarray(B, float); H = np.asarray(H, float); sq = np.asarray(sq, float); Lk = np.asarray(Lk, float)
+    if sched_in_call:
+        tiny(acc, rows, name + ".get_decoding_sched_meta", cite, graph=graph, dep=2.0 + cdiv(B, 32), cc=32 * B)
+    mb = cdiv(sq * H, 64)
+    parts = np.maximum(np.floor(SMS / mb), 1)
+    nb = cdiv(Lk, 64)
+    total = B * (nb + 5)
+    payload = cdiv(total, parts) + 5
+    real_mean = B * nb / parts
+    # busiest part: payload block-equivalents (incl. 5-block per-request overhead) vs the mean share
+    skew = np.maximum(np.minimum(payload, total) / np.maximum(total / parts, 1e-9), 1.0)
+    # per-request segment prologue/epilogue (Q load, O/partial store) is serial on a part: FlashMLA's own
+    # cost model prices it as 5 blocks; here as dependent round trips, one per request segment on the part
+    dep_req = cdiv(B, parts) + 1
+    units = mb * parts
+    flops = 2.0 * 64 * 64 * (LAT + KVLORA) * real_mean
+    kvb = kv_row_bytes if kv_row_bytes is not None else (LAT * (1 if fp8 else 2))
+    q_b = B * sq * H * LAT * (1 if fp8 else 2)
+    kv_b = B * Lk * kvb
+    seg = np.clip(np.minimum(B + parts - 1, B * nb), B, None)      # (part, request) segments written
+    nsplit = seg
+    part = np.where(seg > B, seg * H * sq * (KVLORA + 1) * 4 * 2, 0.0)
+    o_b = B * sq * H * KVLORA * 2
+    acc.add(rows, name=name, grid=units, occ=1, units=units,
+            u_tc_bf16=0.0 if fp8 else flops, u_tc_fp8=flops if fp8 else 0.0,
+            u_cc=4.0 * 64 * 64 * real_mean + (64 * 64 * real_mean * 2 if fp8 else 0.0),
+            u_sfu=64.0 * 64 * real_mean, skew=skew,
+            hbm_bytes=q_b + kv_b + part + o_b, l2_bytes=q_b + kv_b * mb + part + o_b, dep=dep_req,
+            graph=graph, guessed=guessed, cite=cite)
+    ntok = B * sq * H
+    acc.add(rows, name=name + ".combine", grid=np.maximum(ntok, 1), occ=16, u_cc=KVLORA * 3.0 * np.maximum(nsplit / B, 1),
+            u_sfu=np.maximum(nsplit / B, 1), dep=1.0, hbm_bytes=part + o_b, graph=graph, guessed=0, cite=cite)
+
+
+def trt_fmha_ctx(acc, rows, *, B, H, L, fp8, graph=1, cite=C_TRT_CTX):
+    """TRT-LLM context: (rope + latent-cache write [+ QKV fp8 quant]) preprocessing, then fmha_v2 sm90 d192/dv128."""
+    T = B * L
+    kvb = 1 if fp8 else 2
+    elementwise(acc, rows, "trt_mla_ctx_rope_cache", T * (H * ROPE + LAT),
+                T * (H * ROPE * 2 * 2 + LAT * 2 + LAT * kvb), cite, graph=graph, guessed=1, ops=6.0)
+    if fp8:
+        elementwise(acc, rows, "trt_qkv_fp8_quant", T * H * (192 + 192 + 128),
+                    T * H * (192 + 192 + 128) * 3, cite, graph=graph, guessed=1, ops=3.0)
+    fa3_mha_prefill(acc, rows, B=B, H=H, L=L, graph=graph, name="trt_fmha_v2_ctx", guessed=1, cite=cite,
+                    tc="fp8" if fp8 else "bf16", q_bytes=kvb, kv_bytes=kvb, prepare=False, split=False)
+
+
+def _arr(df, c):
+    return df[c].to_numpy(float)
+
+
+# ------------------------------------------------------------------ mla/context_mla, mla/generation_mla
+def _bare(df, phase):
+    acc = Acc()
+    idx = np.arange(len(df))
+    H = _arr(df, "num_heads"); B = _arr(df, "batch_size")
+    fp8 = (df["kv_cache_dtype"] == "fp8").to_numpy()
+    if phase == "ctx":
+        Lq = _arr(df, "isl"); Lk = Lq.copy(); T = B * Lq
+    else:
+        Lq = np.ones(len(df)); Lk = _arr(df, "step") + 1; T = B
+    sg = (df["fw"] == "sglang").to_numpy()
+    # SGLang fa3 absorbed path (both phases): KV write, [fp8 pool cast], FA3 qv kernel
+    if sg.any():
+        r = idx[sg]
+        T_, B_, H_, Lq_, Lk_, f8 = _sel(sg, T, B, H, Lq, Lk, fp8)
+        kvb = np.where(f8, 1, 2)
+        elementwise(acc, r, "set_mla_kv_buffer", T_ * LAT, T_ * LAT * (2 + kvb), C_SGL_FA, guessed=1)
+        m = f8
+        if m.any():
+            pool = (B_ * Lk_ + 1)[m]   # kv_cache_size + page_size tokens (collect_mla.py:368-381)
+            elementwise(acc, r[m], "kv_pool_cast_fp8_bf16", pool * LAT, pool * LAT * 3, C_SGL_FA)
+        fa3_mla_absorbed(acc, r, B=B_, H=H_, Lq=Lq_, Lk=Lk_, causal=(phase == "ctx"), prepare=True)
+    tr = ~sg
+    if tr.any():
+        r = idx[tr]
+        T_, B_, H_, Lq_, Lk_, f8 = _sel(tr, T, B, H, Lq, Lk, fp8)
+        if phase == "ctx":
+            tiny(acc, r, "trt_build_decoder_info", C_TRT_CTX, guessed=1)
+            for flag in (True, False):
+                m = f8 == flag
+                if m.any():
+                    trt_fmha_ctx(acc, r[m], B=B_[m], H=H_[m], L=Lq_[m], fp8=flag)
+        else:
+            elementwise(acc, r, "trt_mla_rope_generation", T_ * H_ * LAT,
+                        T_ * (H_ * LAT * 2 + H_ * LAT * np.where(f8, 1, 2) * f8 + LAT * 2 + LAT * np.where(f8, 1, 2)),
+                        C_TRT_GEN, guessed=1, ops=6.0)
+            for flag in (True, False):
+                m = f8 == flag
+                if m.any():
+                    flashmla(acc, r[m], B=B_[m], H=H_[m], sq=np.ones(m.sum()), Lk=Lk_[m], fp8=flag,
+                             sched_in_call=False, name="trt_flashmla", cite=C_TRT_FMLA)
+    return acc.out()
+
+
+def context_mla(df):
+    return _bare(df, "ctx")
+
+
+def generation_mla(df):
+    return _bare(df, "gen")
+
+
+# ------------------------------------------------------------------ module pieces
+def _lin(acc, rows, name, M, N, K, gk, cite, graph=1):
+    gemm(acc, rows, name, M, N, K, "fp8block" if gk == "fp8_block" else "bf16", graph=graph, cite=cite)
+
+
+def _vllm_module(df, phase):
+    acc = Acc()
+    idx = np.arange(len(df))
+    ks = df["kernel_source"].to_numpy()
+    H = _arr(df, "num_heads"); B = _arr(df, "batch_size")
+    if phase == "ctx":
+        Lq = _arr(df, "isl"); Lk = Lq + _arr(df, "step")
+    else:
+        Lq = np.ones(len(df)); Lk = _arr(df, "step")
+    T = B * Lq
+    fp8kv = (df["kv_cache_dtype"] == "fp8").to_numpy()
+    for gk in ("bfloat16", "fp8_block"):
+        g = (df["gemm_type"] == gk).to_numpy()
+        if not g.any():
+            continue
+        r = idx[g]
+        T_, B_, H_, Lq_, Lk_, f8, k_ = _sel(g, T, B, H, Lq, Lk, fp8kv, ks)
+        _lin(acc, r, "fused_qkv_a_proj", T_, QLORA + LAT, HID, gk, C_VLLM_MOD)
+        rowwise(acc, r, "q_a_layernorm", T_, QLORA, T_ * QLORA * 4, C_VLLM_MOD)
+        _lin(acc, r, "q_b_proj", T_, H_ * (NOPE + ROPE), QLORA, gk, C_VLLM_MOD)
+        rowwise(acc, r, "kv_a_layernorm", T_, KVLORA, T_ * KVLORA * 4, C_VLLM_MOD)
+        elementwise(acc, r, "rotary_embedding", T_ * (H_ + 1) * ROPE, T_ * (H_ + 1) * ROPE * 4, C_VLLM_MOD, ops=6.0)
+        elementwise(acc, r, "q_pe_setitem_copy", T_ * H_ * ROPE, T_ * H_ * ROPE * 4, C_VLLM_MOD, guessed=1)
+        elementwise(acc, r, "concat_and_cache_mla", T_ * LAT, T_ * LAT * (2 + np.where(f8, 1, 2)), C_VLLM_MOD)
+        pre = k_ == "FLASH_ATTN"
+        if pre.any():
+            rp = r[pre]
+            Tp, Bp, Hp, Lp = _sel(pre, T_, B_, H_, Lq_)
+            _lin(acc, rp, "kv_b_proj", Tp, Hp * (NOPE + VHD), KVLORA, gk, C_VLLM_MOD)
+            elementwise(acc, rp, "concat_k_nope_k_pe", Tp * Hp * (NOPE + ROPE), Tp * Hp * ((NOPE + ROPE) * 2 + NOPE * 2),
+                        C_VLLM_MOD)
+            fa3_mha_prefill(acc, rp, B=Bp, H=Hp, L=Lp, cite="vllm@v0.24.0 prefill/flash_attn.py (FA3 varlen)")
+            _lin(acc, rp, "o_proj", Tp, HID, Hp * VHD, gk, C_VLLM_MOD)
+        dec = ~pre
+        if dec.any():
+            rd = r[dec]
+            Td, Bd, Hd, Lqd, Lkd, kd = _sel(dec, T_, B_, H_, Lq_, Lk_, k_)
+            gemm(acc, rd, "bmm_W_UK_T", Td, KVLORA, NOPE, "bf16", batch=Hd, cite=C_VLLM_MOD)
+            fm = kd == "FLASHMLA"
+            if fm.any():
+                rf = rd[fm]
+                Tf, Bf, Hf, Lqf, Lkf = _sel(fm, Td, Bd, Hd, Lqd, Lkd)
+                elementwise(acc, rf, "q_concat_fp8_quant", Tf * Hf * LAT, Tf * Hf * LAT * 3 + Tf * Hf * KVLORA * 2,
+                            C_VLLM_MOD + "; fp8 q quant guessed", guessed=1)
+                flashmla(acc, rf, B=Bf, H=Hf, sq=Lqf, Lk=Lkf, fp8=True, sched_in_call=False,
+                         name="flashmla_fp8", cite=C_FMLA_FP8 + "; " + C_FMLA + "; " + C_VLLM_THR, kv_row_bytes=656,
+                         guessed=1)
+            fa = ~fm
+            if fa.any():
+                ra = rd[fa]
+                Ta, Ba, Ha, Lqa, Lka = _sel(fa, Td, Bd, Hd, Lqd, Lkd)
+                fa3_mla_absorbed(acc, ra, B=Ba, H=Ha, Lq=Lqa, Lk=Lka, causal=True, splits_cap=32, prepare=False,
+                                 name="fa3_mla_vllm", cite=C_VLLM_THR)
+            gemm(acc, rd, "bmm_W_UV", Td, VHD, KVLORA, "bf16", batch=Hd, cite=C_VLLM_MOD)
+            _lin(acc, rd, "o_proj", Td, HID, Hd * VHD, gk, C_VLLM_MOD)
+    return acc.out()
+
+
+def _trt_module(df, phase):
+    acc = Acc()
+    idx = np.arange(len(df))
+    H = _arr(df, "num_heads"); B = _arr(df, "batch_size")
+    if phase == "ctx":
+        Lq = _arr(df, "isl"); Lk = Lq + _arr(df, "step")
+    else:
+        Lq = np.ones(len(df)); Lk = _arr(df, "step") + 1
+    T = B * Lq
+    fp8kv = (df["kv_cache_dtype"] == "fp8").to_numpy()
+    for gk in ("bfloat16", "fp8_block"):
+        for flag in (True, False):
+            g = ((df["gemm_type"] == gk).to_numpy()) & (fp8kv == flag)
+            if not g.any():
+                continue
+            r = idx[g]
+            T_, B_, H_, Lq_, Lk_ = _sel(g, T, B, H, Lq, Lk)
+            _lin(acc, r, "kv_a_proj_with_mqa", T_, QLORA + LAT, HID, gk, C_TRT_MOD)
+            rowwise(acc, r, "q_a_layernorm", T_, QLORA, T_ * QLORA * 4, C_TRT_MOD)
+            rowwise(acc, r, "kv_a_layernorm", T_, KVLORA, T_ * KVLORA * 4, C_TRT_MOD)
+            _lin(acc, r, "q_b_proj", T_, H_ * (NOPE + ROPE), QLORA, gk, C_TRT_MOD)
+            elementwise(acc, r, "latent_cache_concat", T_ * LAT, T_ * LAT * 4, C_TRT_MOD)
+            if phase == "ctx":
+                _lin(acc, r, "kv_b_proj", T_, H_ * (NOPE + VHD), KVLORA, gk, C_TRT_MOD)
+                elementwise(acc, r, "k_nope_copy", T_ * H_ * NOPE, T_ * H_ * NOPE * 4, C_TRT_MOD)
+                tiny(acc, r, "trt_build_decoder_info", C_TRT_CTX, guessed=1)
+                trt_fmha_ctx(acc, r, B=B_, H=H_, L=Lq_, fp8=flag)
+            else:
+                if gk == "fp8_block":
+                    elementwise(acc, r, "fp8_quant_1x128_permute102", T_ * H_ * NOPE, T_ * H_ * NOPE * 3.03, C_TRT_MOD)
+                    gemm(acc, r, "fp8_block_scaling_bmm_k", T_, KVLORA, NOPE, "fp8block", batch=H_, quant=False,
+                         cite=C_TRT_MOD)
+                    elementwise(acc, r, "bmm_out_copy", T_ * H_ * KVLORA, T_ * H_ * KVLORA * 4, C_TRT_MOD)
+                else:
+                    gemm(acc, r, "bmm_out_k", T_, KVLORA, NOPE, "bf16", batch=H_, cite=C_TRT_MOD)
+                elementwise(acc, r, "trt_mla_rope_generation", T_ * H_ * LAT,
+                            T_ * (H_ * LAT * (2 + (1 if flag else 0)) + LAT * 2 + LAT * (1 if flag else 2)),
+                            C_TRT_GEN, guessed=1, ops=6.0)
+                flashmla(acc, r, B=B_, H=H_, sq=np.ones(len(r)), Lk=Lk_, fp8=flag, sched_in_call=False,
+                         name="trt_flashmla", cite=C_TRT_FMLA)
+                if gk == "fp8_block":
+                    elementwise(acc, r, "fp8_quant_1x128_permute102_v", T_ * H_ * KVLORA, T_ * H_ * KVLORA * 3.03,
+                                C_TRT_MOD)
+                    gemm(acc, r, "fp8_block_scaling_bmm_v", T_, VHD, KVLORA, "fp8block", batch=H_, quant=False,
+                         cite=C_TRT_MOD)
+                    elementwise(acc, r, "bmm_out_copy_v", T_ * H_ * VHD, T_ * H_ * VHD * 4, C_TRT_MOD)
+                else:
+                    gemm(acc, r, "bmm_out_v", T_, VHD, KVLORA, "bf16", batch=H_, cite=C_TRT_MOD)
+            _lin(acc, r, "o_proj", T_, HID, H_ * VHD, gk, C_TRT_MOD)
+    return acc.out()
+
+
+def _module(df, phase):
+    parts = []
+    for fw, fn in (("vllm", _vllm_module), ("trtllm", _trt_module)):
+        m = (df["fw"] == fw).to_numpy()
+        if m.any():
+            sub = df[m].reset_index(drop=True)
+            o = fn(sub, phase)
+            o["row"] = np.flatnonzero(m)[o["row"].to_numpy()]
+            parts.append(o)
+    return pd.concat(parts, ignore_index=True)
+
+
+def mla_context_module(df):
+    return _module(df, "ctx")
+
+
+def mla_generation_module(df):
+    return _module(df, "gen")
+
+
+# ------------------------------------------------------------------ wideep (SGLang DeepseekV2AttentionMLA, fp8_block, fp8 KV)
+def _sgl_fp8_bmm(acc, rows, name, T, H, N, K, graph):
+    """per_tensor_quant_mla_fp8 (2 triton launches, grid (num_seq, num_head)) + cuBLASLt fp8 bmm."""
+    for st in ("stage1_amax", "stage2_quant"):
+        acc.add(rows, name=f"{name}.per_tensor_quant_{st}", grid=np.maximum(T * H, 1), occ=16,
+                u_cc=K * 3.0, hbm_bytes=T * H * K * (2 if st == "stage1_amax" else 3), dep=1.0 if st == "stage1_amax" else 0.0,
+                graph=graph, cite=C_BMM_S)
+    gemm(acc, rows, name, T, N, K, "fp8bmm", batch=H, graph=graph, cite=C_BMM_S)
+
+
+def _wideep(df, phase):
+    acc = Acc()
+    idx = np.arange(len(df))
+    H = _arr(df, "num_heads"); B = _arr(df, "batch_size"); L = _arr(df, "isl")
+    graph = 0 if phase == "ctx" else 1
+    if phase == "ctx":
+        T = B * L
+    else:
+        T = B
+    r = idx
+    _lin(acc, r, "fused_qkv_a_proj", T, QLORA + LAT, HID, "fp8_block", C_WIDE, graph)
+    rowwise(acc, r, "q_a_layernorm", T, QLORA, T * QLORA * 4, C_WIDE, graph=graph)
+    rowwise(acc, r, "kv_a_layernorm", T, KVLORA, T * KVLORA * 4, C_WIDE, graph=graph)
+    _lin(acc, r, "q_b_proj", T, H * (NOPE + ROPE), QLORA, "fp8_block", C_WIDE, graph)
+    elementwise(acc, r, "rotary_embedding", T * (H + 1) * ROPE, T * (H + 1) * ROPE * 4, C_WIDE, graph=graph, ops=6.0)
+    elementwise(acc, r, "set_mla_kv_buffer_fp8", T * LAT, T * LAT * 3, C_WIDE, graph=graph, guessed=1)
+    if phase == "ctx":
+        # MHA prefill (no prefix): kv_b_proj, k concat, FA3 (fa3) / FlashInfer ragged prefill (FA3 template on sm90)
+        _lin(acc, r, "kv_b_proj", T, H * (NOPE + VHD), KVLORA, "fp8_block", C_WIDE, graph)
+        elementwise(acc, r, "concat_k", T * H * (NOPE + ROPE), T * H * (NOPE + ROPE) * 4, C_WIDE, graph=graph)
+        fa3_mha_prefill(acc, r, B=B, H=H, L=L, graph=graph, guessed=1, cite=C_WIDE + "; MHA prefill path guessed")
+    else:
+        _sgl_fp8_bmm(acc, r, "bmm_w_kc_fp8", T, H, KVLORA, NOPE, graph)
+        fa3_mla_absorbed(acc, r, B=B, H=H, Lq=np.ones(len(df)), Lk=L + 1, causal=False, prepare=True, graph=graph,
+                         kv_bytes=1, name="mla_decode", guessed=1, cite=C_WIDE + "; fa3 qv / flashinfer MLA decode guessed")
+        _sgl_fp8_bmm(acc, r, "bmm_w_vc_fp8", T, H, VHD, KVLORA, graph)
+    _lin(acc, r, "o_proj", T, HID, H * VHD, "fp8_block", C_WIDE, graph)
+    out = acc.out()
+    out["guessed"] = 1
+    return out
+
+
+def wideep_context_mla(df):
+    return _wideep(df, "ctx")
+
+
+def wideep_generation_mla(df):
+    return _wideep(df, "gen")
+
+
+# ------------------------------------------------------------------ mla_bmm
+def mla_bmm(df):
+    acc = Acc()
+    idx = np.arange(len(df))
+    T = _arr(df, "num_tokens"); H = _arr(df, "num_heads")
+    pre = (df["op_name"] == "mla_gen_pre").to_numpy()
+    N = np.where(pre, KVLORA, VHD); K = np.where(pre, NOPE, KVLORA)
+    ks = df["kernel_source"].to_numpy()
+    for src in np.unique(ks):
+        m = ks == src
+        r = idx[m]
+        T_, H_, N_, K_ = _sel(m, T, H, N, K)
+        if src in ("vllm_torch_bmm", "sglang_torch_bmm", "trtllm_bmm_out"):
+            gemm(acc, r, "bmm_bf16", T_, N_, K_, "bf16", batch=H_,
+                 cite=C_CUBLAS + "; " + (C_BMM_V if src.startswith("vllm") else C_BMM_S if src.startswith("sglang") else C_BMM_T))
+        elif src in ("sglang_sgl_kernel_bmm_fp8", "sglang_flashinfer_bmm_fp8"):
+            _sgl_fp8_bmm(acc, r, "bmm_fp8", T_, H_, N_, K_, 1)
+        elif src == "trtllm_fp8_block_scaling_bmm_out":
+            elementwise(acc, r, "fp8_quant_1x128_permute102", T_ * H_ * K_, T_ * H_ * K_ * 3.03, C_BMM_T)
+            gemm(acc, r, "fp8_block_scaling_bmm", T_, N_, K_, "fp8block", batch=H_, quant=False, cite=C_BMM_T + "; " + C_DG)
+        else:
+            raise KeyError(src)
+    return acc.out()
+
+
+# ------------------------------------------------------------------ glm53 sparse MLA module
+def glm53_attention_module(df):
+    acc = Acc()
+    geo = df["geometry"].map(json.loads)
+    H = geo.map(lambda g: g["num_heads"]).to_numpy(float)
+    ctx = geo.map(lambda g: g["is_context"]).to_numpy(bool)
+    gk = np.where(geo.map(lambda g: g["projection_quant_mode"]).to_numpy() == "fp8_block", "fp8_block", "bfloat16")
+    hid = geo.map(lambda g: g["hidden_size"]).to_numpy(float)
+    hd = geo.map(lambda g: g["head_dim"]).to_numpy(float)
+    vd = geo.map(lambda g: g["value_head_dim"]).to_numpy(float)
+    lat = geo.map(lambda g: g["kv_lora_rank"]).to_numpy(float)
+    ql = geo.map(lambda g: g["q_lora_rank"]).to_numpy(float)
+    ih = geo.map(lambda g: g["index_n_heads"]).to_numpy(float)
+    idd = geo.map(lambda g: g["index_head_dim"]).to_numpy(float)
+    pool = geo.map(lambda g: g["index_pool"]).to_numpy(float)
+    topk = geo.map(lambda g: g["index_topk"]).to_numpy(float)
+    B = _arr(df, "batch_size"); P = _arr(df, "prefix"); X = _arr(df, "x")
+    T = np.where(ctx, B * X, B)
+    Lk = np.where(ctx, P + X, X)
+    Lq = np.where(ctx, X, 1.0)
+    idx = np.arange(len(df))
+    for g_ in ("bfloat16", "fp8_block"):
+        m = gk == g_
+        if not m.any():
+            continue
+        r = idx[m]
+        T_, H_, hid_, hd_, vd_, lat_, ql_, ih_, idd_, pool_, topk_, B_, Lk_, Lq_, c_ = _sel(
+            m, T, H, hid, hd, vd, lat, ql, ih, idd, pool, topk, B, Lk, Lq, ctx)
+        _lin(acc, r, "fused_qkv_a_proj", T_, ql_ + lat_, hid_, g_, C_GLM)
+        rowwise(acc, r, "q_a_layernorm", T_, ql_, T_ * ql_ * 4, C_GLM)
+        rowwise(acc, r, "kv_a_layernorm", T_, lat_, T_ * lat_ * 4, C_GLM)
+        _lin(acc, r, "q_b_proj", T_, H_ * hd_, ql_, g_, C_GLM)
+        # indexer: wq_b, (wk + gate/weights), k norm, pool compress + write, q rotate/quant, logits, topk
+        _lin(acc, r, "indexer_wq_b", T_, ih_ * idd_, ql_, g_, C_GLM)
+        _lin(acc, r, "indexer_wk_weights", T_, idd_ + ih_ + 1, hid_, g_, C_GLM)
+        rowwise(acc, r, "indexer_k_norm", T_, idd_, T_ * idd_ * 4, C_GLM, guessed=1)
+        elementwise(acc, r, "kpool_compress_write", T_ * idd_, T_ * idd_ * 3, C_GLM, guessed=1, ops=8.0)
+        elementwise(acc, r, "indexer_q_hadamard_fp8", T_ * ih_ * idd_, T_ * ih_ * idd_ * 3, C_GLM, guessed=1, ops=8.0)
+        npool = cdiv(Lk_, pool_)
+        sparse = Lk_ > topk_
+        if sparse.any():
+            rs = r[sparse]
+            Ts, ihs, idds, nps, Lqs, Lks, cs, tks, pls = _sel(sparse, T_, ih_, idd_, npool, Lq_, Lk_, c_, topk_, pool_)
+            # causal fraction of pools visible to a fresh query block
+            vis = np.where(cs, np.clip((Lks - Lqs / 2) / Lks, 0.5, 1.0), 1.0)
+            gemm(acc, rs, "indexer_fp8_mqa_logits", Ts * ihs, nps * vis, idds, "fp8bmm", cite=C_GLM + "; DeepGEMM mqa logits guessed")
+            elementwise(acc, rs, "indexer_head_reduce", Ts * nps * vis, Ts * nps * vis * (4 + 4), C_GLM, guessed=1)
+            acc.add(rs, name="indexer_topk", grid=np.maximum(Ts, 1), occ=2, u_cc=nps * vis * 8.0, dep=4.0,
+                    hbm_bytes=Ts * nps * vis * 4 + Ts * (tks / pls) * 4, guessed=1, cite=C_GLM)
+            elementwise(acc, rs, "topk_pool_expand", Ts * tks, Ts * tks * 8, C_GLM)
+        gemm(acc, r, "bmm_q_absorb", T_, lat_, hd_, "bf16", batch=H_, cite=C_GLM)
+        elementwise(acc, r, "kv_cache_write", T_ * lat_, T_ * lat_ * 4, C_GLM)
+        # sparse MLA: each query token attends k = min(visible, topk) latent rows, heads padded to 64
+        kk = np.minimum(Lk_, topk_)
+        hb = cdiv(H_, 64)
+        units = T_ * hb
+        nb = cdiv(kk, 64)
+        flops = 2.0 * 64 * 64 * (lat_ + lat_) * nb
+        kv_unique = np.minimum(B_ * Lk_, T_ * kk) * lat_ * 2
+        acc.add(r, name="sparse_mla_fwd", grid=units, occ=1, units=units, u_tc_bf16=flops, u_cc=4.0 * 64 * 64 * nb,
+                u_sfu=64.0 * 64 * nb, hbm_bytes=kv_unique + T_ * H_ * lat_ * 2 * 2,
+                l2_bytes=T_ * hb * kk * lat_ * 2 + T_ * H_ * lat_ * 4, dep=1.0, guessed=1,
+                cite=C_GLM + "; FlashInfer sparse MLA SM90 / SGLang dsa: 64-head x 64-token tile guessed")
+        gemm(acc, r, "bmm_v_absorb", T_, vd_, lat_, "bf16", batch=H_, cite=C_GLM)
+        _lin(acc, r, "o_proj", T_, hid_, H_ * vd_, g_, C_GLM)
+    return acc.out()
+
+
+TABLES = {
+    ("mla", "context_mla"): context_mla,
+    ("mla", "generation_mla"): generation_mla,
+    ("mla", "mla_context_module"): mla_context_module,
+    ("mla", "mla_generation_module"): mla_generation_module,
+    ("mla", "wideep_context_mla"): wideep_context_mla,
+    ("mla", "wideep_generation_mla"): wideep_generation_mla,
+    ("mla_bmm", "mla_bmm"): mla_bmm,
+    ("glm53_attention", "glm53_attention_module"): glm53_attention_module,
+}

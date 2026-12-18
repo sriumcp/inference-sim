@@ -1,0 +1,247 @@
+# Breadth lowering: dense attention + encoder attention (H200, sm_90)
+
+Code: `lower_attention.py` (`TABLES` covers 3 tables). Every row gets at least one launch, and every numeric field is finite.
+
+**Timing protocol (all sources).** Every source is timed with `collector/helper.py:211-330` `benchmark_with_power`:
+- The timed call is captured once into a CUDA graph and replayed; `graph=1` throughout.
+- 3 warm-up iterations, then 6–20 runs (adaptive up to 3000).
+- No L2 flush between runs, so small working sets are L2-warm.
+- Metadata builders run before the graph (`builder.build`, `init_forward_metadata`). They are out of the timed region unless listed below.
+
+Pins:
+- vLLM: FA3/FA4 from vllm-project/flash-attention at the tag's `cmake/external_projects/vllm_flash_attn.cmake:42`:
+  - v0.24.0 → `803020a8`
+  - v0.25.0 → `2c839c33`
+  - v0.30.0 → `506341a1`
+  - `hopper/{tile_size.h, heuristics.h, flash_prepare_scheduler.cu}` are byte-identical across the three.
+- SGLang FA3 is sgl-project/sgl-attn:
+  - `65c54cc5` (`v0.5.14:sgl-kernel/CMakeLists.txt:84`)
+  - `f89bc230` (`v0.5.21:python/sglang/kernels/aot/CMakeLists.txt:85`)
+- TRT-LLM: tags `v1.3.0rc20` and `v1.3.0rc29`.
+
+Shared pricing primitive: `fa_core`. It covers any FlashAttention-like tile loop; each tile is a (BM query rows × BN keys) block.
+
+**Iteration count**
+- Per (batch, head-tile) it is computed exactly (`tile_iters`).
+- Rows are packed as query `r//g` when PackGQA is on.
+- Causal masking is bottom-right aligned: keys ≤ q + sk − sq.
+- A local window keeps keys in [q + sk − sq − wl, q + sk − sq].
+- So causal does roughly half the tiles, and the window bounds the tile count.
+
+**Per KV-block iteration**
+- Tensor-core work: 2·BM·BN·(d_mma + dv_mma), using the padded tile and padded head dim the kernel actually issues. It is fp8-rate when the dots are e4m3.
+- SFU: BM·BN exponentials.
+- FP32 (CUDA-core) work: about 5·BM·BN + BM·dv.
+
+**Bytes**
+- HBM: Q + unique K/V + O.
+- When split, the main kernel writes fp32 O_partial + LSE for every split.
+- L2 traffic: K/V re-read once per tile iteration.
+
+**Units and skew**
+- units = b · head-tiles · m-blocks · splits.
+- Persistent / dynamic schedulers: skew = max(1, (max-tile iterations / mean) / waves). This models LPT/atomic balancing, where only a long tile exceeding the wave average shows up.
+
+## FA3: vLLM `vllm_flash_attn_fa3` (context, generation) and `vllm_vit_flash_attn_fa3` (encoder)
+
+**Context and generation kernels, in order**
+1. `reshape_and_cache_flash`
+   - Why it is timed: `forward_includes_kv_cache_update = False` (`flash_attn.py:96` @v0.24; :79 @v0.25; :320 @v0.30), so the collector's `run()` calls `do_kv_cache_update` (`collector/vllm/collect_attn.py:300-307`).
+   - Grid = tokens, block = min(Hkv·d, 512) (`csrc/libtorch_stable/cache_kernels.cu:741-806`).
+   - It converts to fp8 with the k/v scale when the KV cache is fp8.
+2. FA3 `flash_fwd` (persistent `VarlenDynamicPersistentTileScheduler`; `flash_fwd_launch_template.h:60-78`).
+   - Tile: `tile_size_fwd_sm90(d_rounded, dv_rounded, causal, local, elem, paged_kv_non_TMA, one_mma_wg)` (`tile_size.h:9-90`).
+   - Paged KV uses TMA only if `page_size % kBlockN == 0 && seqlen_q·g > kBlockM && !local` (`flash_api.cpp:434-444`).
+     - With the collector's block_size = 64 (`collect_attn.py:99`), almost every case is PagedKVNonTMA. That uses the cp.async producer warpgroup and forces PackGQA.
+   - `use_one_mma_wg` (1 MMA warpgroup, BM = 64) when hd ∈ {64, 128}, seqlen_q·g ≤ 64, and not local (`heuristics.h:10-14`).
+   - Causal handling:
+     - Decode with seqlen_q = 1 drops causal unless 64 < hd ≤ 128 with paged KV (`flash_api.cpp:609-615`).
+     - A window is dropped if it is ≥ seqlen_k − 1.
+   - fp8 KV: the query is quantized outside the timed region (`collect_attn.py:286-287`), so the whole kernel is e4m3 and uses the fp8 tile table (two-level accumulation). The tile table's own comment says "FP8 prefill ~0.54x of BF16 with two-level accum at hd256". Expect the fp8 rows to sit above bf16 in measured/predicted, and they do (1.5–2.1).
+   - Splits:
+     - vLLM passes `num_splits = max_num_splits` (`flash_attn.py:891`).
+     - It is 32 when the token count is ≤ `max_cudagraph_capture_size` = min(2b, 512, 8192). That holds because the collector's default `CompilationConfig` has full cudagraphs (`flash_attn.py:367-391, 448-458`; `config/vllm.py:1685-1694`; `attention.py:30`).
+     - Otherwise it is 0, and the heuristic `num_splits_heuristic` applies with varlen pretending batch = 1 (`flash_api.cpp:468-501`, `heuristics.h:31-60`).
+     - The per-batch dynamic split is `clamp(ceil(nblk / ceil(1.1 · b · mblk · nblk · Hkv / 132)), 1, static)` (`flash_prepare_scheduler.cu:140-152`). It is 1 when b > 992.
+   - CTA count = b · Hkv · m-blocks · splits, persistent over 132 SMs. occ = 1 (smem > 113 KB).
+3. Tail, one of two launches:
+   - `flash_fwd_combine` when splits > 1: 256 threads, 8 or 16 rows per CTA (`flash_api.cpp:406-428`, `flash_fwd_combine_launch_template.h:60-80`).
+   - Otherwise the `zero_()` of the tile semaphore. AOT `scheduler_metadata` was built outside the timed region, so `skip_scheduler_metadata_computation` holds (`flash_api.cpp:1275-1278`).
+- The `prepare_varlen_num_blocks` kernel is not timed, because `get_scheduler_metadata` runs in `build`.
+
+**Encoder** (`vit_attn_wrappers.py` → `flash_attn_varlen_func`, non-causal, not paged, no scheduler_metadata):
+1. `prepare_varlen_num_blocks` (1 CTA) runs inside the timed call (`flash_fwd_launch_template.h:169-170`).
+2. The main kernel: hd 72/80 → d_rounded 96 (tile 192×144); hd 104 → 128 (tile 128×160).
+3. Combine, if the heuristic splits.
+
+`guessed = 0`.
+
+## FA3: SGLang `fa3` (context, generation) and `flash_attention_v3` (encoder)
+
+Same kernel family, sgl-attn tile table (`sgl-attn@65c54cc:hopper/tile_size.h:9-70`). Differences from vLLM's table:
+- hd ≤ 64: 192×(causal ‖ non-local paged → 128, else 192).
+- hd128: non-paged 128×176.
+- hd192/dv128: 128×128 non-paged.
+- `use_one_mma_wg` also applies when local.
+
+The `f89bc23` split heuristic uses total_q instead of pretending batch = 1 (`flash_api.cpp:448-459`).
+
+**Collector setup**
+- `page_size = 1` (`collector/sglang/collect_attn.py:427-428`), so PagedKVNonTMA always.
+- num_splits = 0, i.e. the heuristic (`flashattention_backend.py:218-224` @v0.5.14).
+- hd192 rows use dv = 128 (MiMo-V2 contract, `collect_attn.py:394-397`; `cases/models/MiMoV2FlashForCausalLM_cases.yaml:32`).
+
+**Timed launches, in order**
+1. Generation with fp8 KV only:
+   - `q.to(fp8)` (`flashattention_backend.py:857-872`).
+   - K and V `.to(fp8)` in `set_kv_buffer` (`memory_pool.py` MHATokenToKVPool.set_kv_buffer).
+   - Context fp8 rows arrive already cast (`collect_attn.py:641-647`).
+2. `store_cache` (fused JIT K+V scatter, `_set_kv_buffer_impl`).
+   - Its grid is **guessed**: one CTA per token, 256 threads.
+   - v0.5.14 with hd192/dv128 falls back to two `index_put` launches.
+3. `prepare_varlen_num_blocks` (extend, and decode on SWA layers).
+   - Decode on non-SWA layers uses scheduler_metadata precomputed in `init_forward_metadata` (`flashattention_backend.py:255-290`). Those rows instead get the semaphore `zero_()` when splits = 1.
+4. The FA3 main kernel.
+5. Combine, when splits > 1.
+
+`guessed = 1` (store grid). The encoder rows are not guessed:
+- They go through `sglang.jit_kernel.flash_attention` → the kernels-community `sgl-flash-attn3` build or the `sgl_kernel` fallback.
+- That build is not pinned in source, so the sgl-attn pin stands in for it. The tile choice for hd ≤ 128 is the same in both tables except hd104 (BN 176 vs 160).
+
+## SGLang `triton` (TritonAttnBackend; Gemma-4 profiles route SM90 to triton: `cases/models/Gemma4ForConditionalGeneration_cases.yaml:45,57`)
+
+Collector setup:
+- page_size = 1 and `max_kv_splits` = 8 (`collect_attn.py:116`).
+- `get_num_kv_splits_triton` and kv_indices are built in `init_forward_metadata`, outside the timed region.
+
+**Context**
+1. Casts:
+   - fp8 KV with bf16 attention: two K/V casts (`memory_pool.py:1421-1427`).
+   - fp8 attention: q/k/v are cast outside the timed region.
+2. `store_kvcache`:
+   - 128 threads; grid = ceil(T · nsplit / 4), with nsplit = 4/2/1 by row bytes (`jit_kernel/kvcache.py:77-83`).
+3. `_fwd_kernel`:
+   - Grid (b, H, ceil(isl/BM)); BM×BN = 64×64 for hd256 and 32×64 for hd512 (`extend_attention.py:93-100`).
+   - 8 warps, 1 stage (`:122, 622`).
+   - No GQA packing, so K/V are re-read per q-head (from L2).
+   - The causal loop starts at 0. The window only masks and does not prune (`:445-489`), so the lowering counts causal tiles.
+   - occ: 2 for hd256, 1 for hd512, from the smem estimate (**guessed**).
+
+**Decode**
+1. Casts (fp8).
+2. `store_kvcache`.
+3. Stage 1:
+   - G > 1: `_fwd_grouped_kernel_stage1`. Grid (b, Hkv, 8); BLOCK_H = 16 (padded rows), BLOCK_N = 32, 4 warps, 2 stages. With fp8 KV, Q is cast to fp8 in-kernel, so the dots are e4m3 (`decode_attention.py:344, 429-516`).
+   - G = 1: `_fwd_kernel_stage1`, CUDA-core `tl.sum` (`:182-246`).
+   - Splits: s = min(ceil(132 · max(log2(L/64), 1) / (b·Hkv)), 8) (`metadata.py:12-60`).
+   - Per-split length rounds up to 32 (`:324-326`). CTAs with z ≥ s exit; the lowering counts only live CTAs.
+   - hd256 SWA: reads min(L, W−1) tokens, but s comes from the full L (`triton_backend.py:1369-1402`).
+4. Stage 2: grid (b, H), merges the splits by LSE (`:597-645`).
+
+## vLLM `vllm_triton_attn` (v0.30.0, hd512, fp8 KV)
+
+**Why this backend is used**
+- FLASH_ATTN is rejected: hd512 upgrades to FA4, and FA4 is fp8-capable only on SM100 (`flash_attn.py:419-432`, `fa_utils.py:306-308`).
+- Why FLASHINFER was not chosen instead is **unknown**; the selector logs only at debug level.
+
+**Kernels**
+1. Triton `reshape_and_cache_kernel_flash`: grid (T, ceil(Hkv·D/TILE)), 16 warps (`triton_reshape_and_cache_flash.py:417-432`).
+2. `kernel_unified_attention`:
+   - BLOCK_M = 16 rows = 16/G queries × G heads; TILE 32 (fp8); fp8 dots.
+   - 2D grid (q-blocks, Hkv). 3D split (16 segments) only if seqlen_q = 1 and b ≤ 128 // Hkv (`triton_unified_attention.py:789-804, 1046-1055`; `triton_attn.py:139-152`).
+   - num_warps/stages are Triton defaults; occ = 2 is **guessed**.
+3. 3D only: `reduce_segments` (`:1170-1193`).
+
+`guessed = 1`.
+
+## vLLM `vllm_flash_attn_fa4` (hd512 bf16 KV)
+
+**Why FA4:** `get_flash_attn_version` upgrades to FA4 for head_size > 256 on SM90 (`fa_utils.py:125-142` @v0.24).
+
+**Kernels**
+1. `reshape_and_cache_flash`.
+2. CuTe-DSL `FlashAttentionForwardSm90`:
+   - 64×64 tile, 1 stage, 384 threads (2 MMA warpgroups + producer).
+   - PV is split 256/256 across the warpgroups. QK^T is assumed computed by both (**guessed**: `qk_mult = 2`).
+   - PackGQA when G > 1; TMA paged KV, since page 64 = tile_n (`flash_attn/cute/interface.py:151-153, 861-870`).
+3. Combine (tile_m 8, k_block 128), when splits > 1.
+
+**Splits**
+- vLLM passes `max_num_splits` = 32 when T ≤ min(2b, 512), else 0, i.e. the FA4 heuristic (`interface.py:258-270, 575-576`).
+- FA4 allocates `out_partial[num_splits, …]` and does not clamp to the KV blocks (`:588-591`).
+- So the lowering runs all 32 split CTAs (b · Hkv · 32 for decode). Empty splits still store fp32 partials, and the combine reads all 32.
+- One stage with 1 CTA/SM leaves no cross-CTA latency hiding. So the per-CTA chain (page table → K → V → partial store) repeats every wave: dep = 3 · waves.
+- This explains the v0.24/v0.25 decode rows well (median 1.1; it rises to about 3 at b = 512 with short L).
+
+`guessed = 1`.
+
+**Unresolved (v0.30.0):** at b ≤ 16 with L ≥ 1k, measured time grows linearly in L at about 150 GB/s per (b, Hkv = 2). That looks like no split and about 2 CTAs, which contradicts the num_splits = 32 that the v0.30 source passes (`flash_attn.py:1370`). v0.30 FA4 has a "SM90 SplitKV uses a fixed split count" path (`interface.py:1176-1189` @506341a) that was not traced further. These rows sit at ratio 4–25 and are left as they are.
+
+## TRT-LLM `torch_flow` (TrtllmAttention → `thop.attention`; on SM90 only `FallbackFmha` is available, `attention_backend/fmha/fallback.py:75`)
+
+Collector setup:
+- `tokens_per_block = 64`, RoPE neox with rope dim 128 (`collector/trtllm/collect_attn.py:147, 200`).
+- Generation fp8-KV rows pass `out_scale`, so attention output is fp8.
+
+**Context** (`common/attentionOp.cpp` enqueueContext)
+1. `computeSeqAndPaddingOffsets`: grid b, 256 threads (`:1639`, `gptKernels.cu:339-340`).
+2. `applyBiasRopeUpdateKVCacheV2`:
+   - BLOCK = 256 (192 for hd192); tokens per CTA = BLOCK / (Dh/8); grid (x, H_q) (`unfusedAttentionKernels_2_template.h:1273-1277, 1617-1651`).
+   - The body of `calGridSizeWithBestEfficiency` was not found, so the CTA cap is **guessed** (~132 · 2048/BLOCK).
+3. fmha_v2 SM90 warp-specialized:
+   - 384 threads; Q tile 128 rows of one head (no GQA packing).
+   - KV tile 256/128/64 (bf16, d ≤ 64/128/256) or 256/128 (e4m3).
+   - Persistent over min(tiles, 132) with an atomic tile counter. Causal skips tiles; for sliding windows the lowering assumes the kernel also prunes below the window (**guessed**).
+   - Source: `fmhaRunner.cpp:325, 365-435`; `fmha_v2/setup.py:4141-4400`; `warpspec/kernel_traits.h:221`.
+4. fp8 FMHA when:
+   - rc20: `attn_dtype` is fp8, or the KV cache is fp8 (paged-context forced on SM90, `trtllm.py:1432-1435`; `thop/attentionOp.cpp:1155`).
+   - rc29: only `attn_dtype` fp8 (`thop/attentionOp.cpp:1354`).
+   - The rc20 rows with fp8 KV and bf16 attention should abort per source (`common/attentionOp.cpp:681`), yet they exist. They are lowered as fp8 FMHA with guessed = 1.
+
+**Generation**
+- XQA when 1 < G ≤ 32 and `Hkv · b · max(1, ⌊L/128⌋) · 4 ≥ 132` (`decoderXQARunner.cpp:133-152`; `kernelUtils.cpp:56-62, 104-146`). Otherwise MMHA.
+- XQA, fp8 KV: the sm90 QGMMA kernel.
+  - 384 threads; M = roundUp(G, 8) heads; 64-token KV tile; e4m3 dots.
+  - RoPE and KV append are fused, except hd64, which gets a preprocessing kernel.
+- XQA, bf16 KV: preprocessing kernel, then `mha.cu` HMMA.
+  - 256 threads; M = roundUp(G, 16).
+- multiBlock (both XQA kernels) is m = ⌊L/128⌋, then m = min(m, round(√(8m))), throttled when the wave count exceeds 8 (`decoderXQARunnerUtils.h:404-438`).
+  - The merge happens in-kernel: the last CTA re-reads the partials, so dep = 3.
+  - Window rows: multiBlock uses the full L while the tile count uses the window.
+- MMHA:
+  - One CTA per (Q head, batch, seq-tile); CUDA-core dots; K/V re-read per Q head from L2.
+  - Fused RoPE, KV append and merge.
+  - Multi-block only when B·H < 132 (`attentionOp.cpp:1011-1018`, `decoderMaskedMultiheadAttentionLaunch.h:100-149`).
+  - Block-size tuning to 512/1024 is ignored (**guessed**).
+
+**Encoder**
+1. `computeSeqAndPaddingOffsets`.
+2. `applyBiasRopeUpdateKVCacheV2` (no RoPE; BLOCK 256/288/160).
+3. fmha_v2 HGMMA, non-causal, with D padded to min(roundUp(d, 64), nextPow2(d)), so hd72/80 compute at 128.
+
+## Self-check: measured / predicted at `PRIOR_MU`, "waves" form (p10 / median / p90)
+
+| table | source (collections) | p10 | med | p90 |
+|---|---|---|---|---|
+| context | vLLM fa3 (3) | 0.82 | 1.29 | 2.1–2.2 |
+| context | SGLang fa3 (2) | 0.63–0.65 | 1.03–1.06 | 1.34–1.40 |
+| context | TRT-LLM (2) | 0.92–0.94 | 1.35 | 1.95–1.99 |
+| context | vLLM fa4 (3) | 0.78–0.84 | 0.92–0.97 | 1.41–1.49 |
+| context | SGLang triton (2) | 0.86–0.88 | **2.8–2.9** | **5.4** |
+| context | vLLM triton (1) | 0.96 | **3.9** | **5.1** |
+| generation | vLLM fa3 (3) | 0.69 | 0.90 | 1.6 |
+| generation | SGLang fa3 (2) | 0.43–0.46 | 0.65–0.69 | 1.3 |
+| generation | TRT-LLM (2) | 0.93–0.95 | 1.45 | 2.9–3.0 |
+| generation | vLLM fa4 0.24/0.25 | 0.78 | 1.13–1.15 | 3.0 |
+| generation | vLLM fa4 0.30 | 0.84 | 1.52 | **8.3** |
+| generation | SGLang triton (2) | 0.41–0.42 | 0.78 | 2.0 |
+| generation | vLLM triton (1) | 0.70 | 1.24 | 2.8 |
+| encoder | vLLM vit fa3 (3) | 0.83–0.84 | 1.00–1.01 | 1.19–1.20 |
+| encoder | SGLang fa3 (2) | 0.88–0.89 | 1.04–1.05 | 1.23–1.26 |
+| encoder | TRT-LLM (2) | 0.82–0.83 | 1.12–1.13 | 1.24–1.32 |
+
+**Outliers that were investigated:**
+- **Triton context, about 4.7× at large isl.** The ratio is flat in isl, so it is not a counting error. BM = 32/64 tiles with 8 warps most likely lower to `mma.sync` rather than wgmma. The schema has no field for MMA instruction class. Structural unknown.
+- **vLLM FA3 fp8.** Two-level accumulation and the V transpose; see the tile-table comment above.
+- **FA4 v0.30.** See the unresolved note above.
+- **Small-batch decode below 1 (SGLang).** These rows are dominated by the number of launches times the prior `t_launch`/`c_cta`. That is a coefficient question, not a structural one.

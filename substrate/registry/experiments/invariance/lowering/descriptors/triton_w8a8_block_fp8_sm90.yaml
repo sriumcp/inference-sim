@@ -1,0 +1,112 @@
+# Kernel execution descriptor: SGLang 0.5.20 Triton w8a8 block-fp8 GEMM on sm_90 (H200)
+# Source-only lowering (no compile, no GPU). Triton wheels are Linux-only, so nothing was compiled
+# here; every item that needs ptxas or the real TTGIR is marked "undeterminable".
+#
+# Refs:
+#   SGL  = sglang@v0.5.20 (94602c9c2b7c)
+#   TRI  = triton@v3.7.1 (f797708c0626)  -- pinned by torch 2.13.0
+#   TORCH= torch-2.13.0 wheel METADATA (scratchpad/wheelmeta/t2.13.0:144 "Requires-Dist: triton==3.7.1")
+#   SGL pins torch: SGL:python/pyproject.toml:6 ("torch==2.13.0")
+# Path note: at v0.5.20 the kernel lives in python/sglang/kernels/ops/quantization/fp8_kernel.py
+# (not srt/layers/quantization/fp8_kernel.py); byte-identical to scratchpad/sgl_fp8_kernel_0520.py.
+
+kernel:
+  name: _w8a8_block_fp8_matmul
+  source: "SGL:python/sglang/kernels/ops/quantization/fp8_kernel.py:940-1029"
+  launch: "SGL:python/sglang/kernels/ops/quantization/fp8_kernel.py:1536-1621 (w8a8_block_fp8_matmul_triton)"
+  reached_from: "SGL:python/sglang/srt/layers/quantization/fp8_utils.py:1094-1107 (fallback when N%64!=0 or K%128!=0 or out!=bf16) -> triton_w8a8_block_fp8_linear :1274-1303"
+  config: {BLOCK_SIZE_M: 64, BLOCK_SIZE_N: 128, BLOCK_SIZE_K: 128, GROUP_SIZE_M: 32, num_warps: 4, num_stages: 3,
+           src: "SGL:.../fp8_kernel.py:1573-1580 (default; no H200 JSON matches a fallback shape, see sglang_trtllm_fp8.md (b))"}
+  needs_masking: "False whenever K%128==0 (SGL:.../fp8_kernel.py:1588); the fallback's quant asserts K%128==0, so loads are unmasked"
+  arg_specialisation:
+    stride_ak, stride_bk, stride_cn, stride_As_k, stride_Bs_k: "==1 -> specialised to constexpr 1 (TRI:python/src/specialize.cc:238)"
+    other_ints: "tt.divisibility=16 iff value%16==0 (TRI:python/triton/backends/compiler.py:83-86); stride_am=stride_bn=K -> divisible (K%128==0); stride_cm=N -> divisible only if N%16==0"
+    group_n: "runtime int (not constexpr): offs_bn//group_n is not known-uniform to AxisInfo"
+
+compile_pipeline_sm90: "TRI:third_party/nvidia/backend/compiler.py:260-319 -- accelerate_matmul(268) ... capability//10==9 branch (273-282): fuse_nested_loops, licm, hopper_warpspec (no-op: needs warp_specialize loop attr, TRI:third_party/nvidia/hopper/lib/Transforms/WarpSpecialization.cpp:34), assign_latencies(280), schedule_loops(281), pipeline(282). optimize_accumulator_init runs only in the >=100 branch (287)."
+
+mma:
+  version: "MMAv3 (wgmma). sm90 tries {3,2} (TRI:lib/Dialect/TritonGPU/Transforms/AccelerateMatmul.cpp:42-43); supportMMA v3 passes: numWarps%4==0, M=64%64, N=128%16, fp8e4m3 A (TRI:lib/Analysis/Utility.cpp:926-950)"
+  fp32_accumulation_in_mma: "max_num_imprecise_acc default = 2**30 on cc90 (TRI:third_party/nvidia/backend/compiler.py:204; applied TRI:python/triton/language/semantic.py:1571-1575) -> v3 not vetoed (Utility.cpp:944-948) and needsPartialAccumulator()=false since 2**30 > K=128 (TRI:lib/Dialect/TritonNvidiaGPU/IR/Ops.cpp:133-144): no split partial-acc fadds inside the dot"
+  instr_shape: "per warp {16,128,32} -> wgmma.m64n128k32.f32.e4m3.e4m3 per warpgroup (TRI:lib/Dialect/TritonGPU/Transforms/Utility.cpp:40-70: k=256/8=32, mWarps=64/16=4, nWarps=1, maxN=128)"
+  warps_per_cta: "[4,1] = one warpgroup (TRI:lib/Dialect/TritonGPU/Transforms/AccelerateMatmul.cpp:136-160)"
+  wgmma_per_k_block: "4 = numRepK 128/32 x numRepM 1 x numRepN 1 (TRI:third_party/nvidia/lib/TritonNVIDIAGPUToLLVM/DotOpToLLVM/WGMMA.cpp:221-226,271-322)"
+  operands: "A and B both from shared memory via descriptors (SS). B tile is [BK,BN] with K contiguous (stride_bk=1) = K-major, as fp8 wgmma requires."
+  c_operand: "tl.dot(a,b) has no acc -> splat 0 (TRI:python/triton/language/semantic.py:1564-1565); lowering sees isZeroConst(c) -> first wgmma useC=0 (WGMMA.cpp:212,276-282). The loop accumulator is NOT the dot's C."
+  combine_into_acc: "No. CombineDotAddFPattern (TRI:lib/Dialect/Triton/Transforms/Combine.cpp:235-270) needs add(dot(..,0), d) with the dot having one use; here the dot feeds a mulf (scale), and for fp8 on sm90 maxNumImpreciseAcc!=0 also vetoes it (Combine.cpp:254-258)."
+
+cta:
+  producer_warps: "0 (no warp specialisation; all 4 warps issue cp.async and wgmma)"
+  consumer_warpgroups: 1
+  consumer_mode: single
+  threads_per_cta: 128
+  registers_per_thread: "undeterminable (ptxas output). Live state: 64 fp32 accumulator + 64 fp32 dot result per thread (64x128/128 each), plus scale values and addresses; no setmaxnreg."
+  smem_bytes:
+    formula: "numBuffers * (BM*BK + BN*BK) * 1B = 3 * (8192 + 16384) = 73728 B for the A/B rings, + layout-conversion scratch (undeterminable, see below)"
+    numBuffers: "3 = stageDiff 2 (loadLatency=(num_stages-1)/(maxIndirection 0 +1)=2, TRI:lib/Dialect/TritonGPU/Transforms/Pipeliner/AssignLatencies.cpp:80) + 1 extra buffer added for any load whose local_alloc feeds a WarpGroupDot (LowerLoops.cpp:414-438,489-492). The extra buffer is allocated even though this dot ends up synchronous (below), so it is unused slack."
+    scratch: "undeterminable without TTGIR: convert_layout of a_s/b_s into the MMA slice layout (<= 64*4+128*4 B if done through smem, live inside the loop) and the epilogue MMA->blocked convert for the store (up to 64*128*2=16384 B, after the loop, can alias the dead ring). Expected total ~73.7-74.5 KB."
+  occupancy_limit: "smem-bound: floor(233472 / (73728+~768 + 1024 reserved)) = 3 CTAs/SM (hopper_facts.yaml:57,60), i.e. 12 warps/SM; also needs regs <= 65536/(3*128)=170/thread, regs undeterminable. No launch_bounds min-blocks (Triton sets maxntid only). One-CTA-per-tile, not persistent."
+
+pipeline:
+  loads: "cp.async (non-bulk, LDGSTS), not TMA. Pointer tl.load -> ttg.async_copy_global_to_local (TRI:lib/Dialect/TritonGPU/Transforms/Pipeliner/LowerLoops.cpp:156-185); TMA (createTMAAsyncLoad, :240) is only for tt.descriptor_load, which this kernel does not use. 16-B vectors -> cp.async.cg (TRI:third_party/nvidia/lib/TritonNVIDIAGPUToLLVM/LoadStoreOpToLLVM.cpp:1170-1214, CG iff nBytes==16)."
+  pipelined_loads: "only a and b (DFS from the dot's A/B operands, skipping C; TRI:.../Pipeliner/AssignLatencies.cpp:283-335). a_s and b_s feed the post-dot multiply, not the dot, and the loop has no tl.range(num_stages=) attr (pipelineWithoutDot=false, :66), so they stay synchronous ld.global in the same iteration (LowerLoops.cpp:449-454 skips stageDiff==0 loads)."
+  stages: "3 buffers, prefetch distance 2 k-blocks (prologue issues k=0,1)"
+  stage_bytes: {A: 8192, B: 16384, scale_A: "64 x 4 B gathered (row stride K/128 floats; scales row-major, SGL:.../fp8_utils.py:1295-1297 column_major_scales=False), not staged", scale_B: "1 float per CTA per k-block in effect (BN=group_n=128), but AxisInfo cannot prove uniformity (group_n runtime) so it is a per-thread ld.global of the same address; count per thread undeterminable"}
+  per_thread_cp_async_per_k_block: "A 8192/128 = 64 B = 4 x 16 B; B 16384/128 = 128 B = 8 x 16 B -> 12 x 16 B cp.async per thread per k-block"
+  multicast: "none (num_ctas=1, no clusters)"
+  producer_sequence_per_k_block: |
+    issued at the END of iteration i for k-block i+2 (ScheduleLoops puts higher-stage ops in earlier clusters,
+    TRI:.../Pipeliner/ScheduleLoops.cpp:213-223; dot = stage 2 first, loads = stage 0 last):
+      [cp.async A(i+2) 8192 B CTA-wide -> commit_group] [cp.async B(i+2) 16384 B -> commit_group]
+  consumer_sequence_per_k_block: |
+    1. ld.global a_s(i), b_s(i)           (remaining ops go to the last stage, ScheduleLoops.cpp:100-138)
+    2. cp.async.wait_group N; bar.sync    (N = commit groups between this buffer's commit and the wait,
+                                            computed by updateWaits/minNumInterleavedCommitOps,
+                                            WGMMAPipeline.cpp:60-137; hand-derived N=2 (A,B of k-block i+1
+                                            still outstanding) -- not confirmed by compiling)
+    3. wgmma.fence; 4 x wgmma.mma_async.m64n128k32.f32.e4m3.e4m3 (first useC=0); wgmma.commit_group
+    4. wgmma.wait_group 0                  <-- synchronous; see mma_pipelining
+    5. promote: t = d * a_s[row]; acc = fma(t, b_s[col], acc): 64 FMUL + 64 FFMA per thread
+       (enable_fp_fusion default) = 128 FP instr/thread, 16384 instr per 64x128 tile, ~24576 flops/tile
+    6. issue cp.async for k-block i+2 (producer_sequence), advance pointers
+  mma_pipelining: |
+    warp_group_dot_wait depth is 0 every iteration. asyncLaunchDots marks the dot isAsync and asks
+    dotCanBeProperlyAsync (TRI:lib/Dialect/TritonGPU/Transforms/Pipeliner/WGMMAPipeline.cpp:428-525). Rule 2
+    (:476-509) rejects any dot whose result is used unconditionally inside the loop by anything other than the
+    yield; here the result goes to the scale multiply, so it returns nullopt and a
+    warp_group_dot_wait{pendings=0} is inserted right after the dot (:724-734). properlyAsyncDots is empty, so
+    insertAsyncWarpGroupDotWaitInLoop (pending=1 pipelining, :599-697) never runs (:737-740).
+    Consequence: wgmma(i+1) cannot be issued until wgmma(i) has retired and the FMUL/FFMA promote has
+    been issued. With one warpgroup and 3 CTAs/SM, MMA overlap comes only from the other resident CTAs.
+    Within a CTA, tensor-core time and the promote serialise; only cp.async (prefetch distance 2)
+    overlaps the MMA.
+  stage_release: "Buffer i is re-filled by the cp.async for k-block i+3, issued at the end of iteration i+1, after wgmma(i+1) has completed (wait 0). With a sync dot the WAR hazard is already covered."
+  k_block: "128 = group_k, so scale indices advance every iteration (scale_step_k=1 since n_tiles_k_per_group_k=1). K tail: none (K%128==0 enforced); if needs_masking were set, masked cp.async with zero-fill."
+  m_n_tails: "offs_am%M, offs_bn%N wrap instead of masking loads: edge tiles load valid but duplicate rows of A/B (wasted bytes); only the store is masked. The fallback runs exactly when N%64!=0, so the last N tile always wraps."
+
+epilogue:
+  ops:
+    - "wait: none extra (the last in-loop wait 0 already retired the MMA)"
+    - "convert fp32->bf16: 64 values/thread (packed cvt bf16x2)"
+    - "layout convert MMA->blocked for the store through smem scratch: undeterminable (Triton may store straight from the MMA layout, or use stmatrix)"
+    - "st.global masked (offs_cm<M & offs_cn<N): 64*128*2 = 16384 B per full tile. Vector width: 16 B possible only when N%16==0 (stride_cm divisibility); otherwise narrower. Exact width undeterminable."
+  overlap: "none inside the CTA (no persistence, no TMA store); it overlaps only with other resident CTAs (<=3/SM)"
+
+scheduler:
+  persistent: false
+  grid: "cdiv(M,64)*cdiv(N,128) CTAs (SGL:.../fp8_kernel.py:1590-1594)"
+  raster: "grouped along M: GROUP_SIZE_M=32 tile rows per group, pid_m fastest within a group (SGL:.../fp8_kernel.py:978-986). For M<=2048, num_pid_m<=32, so this is column-major over tiles (all M tiles of one N column, then the next N column)."
+  split_k: none
+
+extra_kernels_in_timed_call:
+  - name: "per_token_group_quant (SGLang JIT flat kernel), see quant_kernels.yaml#sgl_per_token_group_quant_flat"
+    grid: "cdiv(M*(K/128)*8, 256) x 256"
+    bytes: "read 2MK, write MK + 4*M*K/128 (row-major fp32 scales)"
+  - name: "output.to(dtype) is a no-op (already bf16); bias add only if bias (SGL:.../fp8_utils.py:1302-1303)"
+
+undeterminable:
+  - "registers/thread and spills (ptxas)"
+  - "exact smem (scratch for convert_layout), exact cp.async.wait_group N (hand-derived 2)"
+  - "layout and number of ld.global for a_s/b_s (whether RemoveLayoutConversions rematerialises the load in MMA-slice layout)"
+  - "st.global vector width in the epilogue (depends on N%16 and on layout conversion)"
+  - "SASS instruction order chosen by ptxas inside an iteration"

@@ -1,0 +1,374 @@
+# LOWER_sparse: sparse attention (DSA, DeepSeek-V4 CSA/HCA, MiniMax-M3 MSA, DSV4.1)
+
+Breadth pass. Code: `lower_sparse.py`; `TABLES` holds every non-dev table under `sparse_attention/` and `msa/`.
+`dsv41/` has only a `dev-*` collection, which `common.load` skips, so it is in `DEV_TABLES`.
+It is checked with `load_dev()`. Coverage comes first. Every structural default carries
+`guessed=1`, and a launch with `guessed=0` has its grid and tile read from code.
+
+## Refs
+
+| short | what |
+|---|---|
+| AIC | aisimulate collector @ `common.AISIM_SHA`, `python/aisimulate/collector/...` |
+| FMLA | deepseek-ai/FlashMLA@15f13e5030374295491c5ce31b02d7e63a7772c6, the last commit that still has `csrc/sm90`. Clone: `scratchpad/src-flashmla`. sgl-kernel and vLLM vendor their own FlashMLA pins, which are not resolved here (guess: SM90 sparse kernels unchanged) |
+| DG | sgl-project/DeepGEMM@v0.1.3 (sglang 0.5.14 pin), v0.2.0 (0.5.21). The vLLM DeepGEMM pin is assumed to have the same sm90 mqa-logits structure |
+| SGL | sgl-project/sglang@v0.5.14 / v0.5.21 (`scratchpad/src-sglang`) |
+
+## Shared building blocks (`lower_sparse.py` helpers)
+
+| helper | kernel | structure (citation) | guessed |
+|---|---|---|---|
+| `gemm` | projections: cuBLAS bf16, DeepGEMM fp8_block, cutlass fp8 | bf16: 64x128 tile if M<=64, else 128x128; split-K fills the SMs when tiles < 132 and K >= 1 KiB, plus a reduce launch. fp8: persistent, grid min(tiles,132), plus block-scale promotion FMAs. The tile choices are not read from the selector; the proper GEMM lowering is in `lower_gemm.py` / `lowering/` | 1 |
+| `_lin` | linear in the module's `gemm_type` | fp8 / fp8_block also launch a per-token(-group) activation quant | 1 |
+| `ew` | norms, rope, hadamard, quant, cache stores | memory-bound, 2048 elements per CTA, occ 8 | 1 |
+| `fmla_sparse_prefill` | `flash_mla_sparse_fwd` (SM90) | B_H=64, B_TOPK=64, 384 threads, 1 CTA/SM (FMLA `csrc/sm90/prefill/sparse/config.h:23-27`); grid = s_q·h_q/64 (`phase1.cuh:46-47`); loops over topk/64 blocks, all of topk when no topk_length (`phase1.cuh:81`); FLOPs 2·64·topk·(d_qk+512) per CTA; gathered KV = valid·d_qk·2 B per CTA | 0 (kernel-level) / 1 (module) |
+| `fmla_sparse_decode` | `flash_mla_with_kvcache` + indices, fp8 sparse decode (SM90) + combine | BLOCK_M=64 heads, TOPK_BLOCK=64, 1 CTA/SM (`csrc/sm90/decode/sparse_fp8/config.h:20-34`); grid (h_q/64, s_q, num_sm_parts) (`splitkv_mla.cuh:770`); num_sm_parts = max(132/s_q/(h_q/64),1) (`api/sparse_decode.h:62`). Modelled as persistent over (b, s_q, head-block, 64-token block) units. Bytes/token: 656 (V32 layout) / 584 (MODEL1) / 1152 (bf16). Combine: one CTA per (b, s_q) | grid 0, combine 1 |
+| `mqa_logits_ragged` | DeepGEMM `fp8_mqa_logits` | block_qh=128 → block_q=128/n_heads queries share one streamed KV range; block_kv=256; 512 math threads (DG `smxx_fp8_mqa_logits.hpp:93-98`); persistent grid 132 (guessed); fp8 2·nh·hd per (q,k) pair plus nh ReLU·weight FMAs on CUDA cores; fp32 logits are written | 1 |
+| `mqa_logits_paged` | DeepGEMM `fp8_paged_mqa_logits` | split_kv = 4·block_kv = 256-token chunks per row; persistent over 132 SMs via schedule metadata (DG `smxx_fp8_paged_mqa_logits.hpp:57-62,177-181`). The metadata kernel is outside the timed call in the kernel-level benches and is omitted everywhere | 1 |
+| `topk_radix` | sgl-kernel `fast_topk_*` / jit dsv4 `topk_transform_512` | one 1024-thread CTA per row, RADIX=256 histogram passes (SGL `sgl-kernel/csrc/elementwise/topk.cu:24,94-98`; `jit_kernel/csrc/deepseek_v4/topk_v1.cuh:107-220`). top_last rows: one global pass, refinement in smem. flat (all-tie) rows: 5 passes re-read, and the same-bin smem `atomicAdd` serialises 32x per warp (`topk_v1.cuh:110-112`) | 1 |
+| `fa3_dense_causal` | FA3 varlen causal (dense MHA one-shot) | tile 128 q x 128 kv, grid bs·H·ceil(isl/128), skew = longest/mean causal extent | 1 |
+
+## Tables lowered here directly
+
+### `sparse_attention/glm5_mqa_logits_module` (sglang kernel-level, `deep_gemm.fp8_mqa_logits`)
+
+- **Timed call:** one `fp8_mqa_logits` over M=bs·isl query rows, 32 index heads x 128 (AIC `sglang/glm5_dsa_sparse_modules.py:199-260`).
+- **KV:** the cache is concatenated per request, and each token scans its causal span [r·seg, r·seg+past+p+1), so pairs = bs·(isl·past + isl(isl+1)/2).
+- **Timing:** CUDA graph, warmup 5, 20 iterations x 4 replays (`deepseekv4_sparse_modules.py:283-330`).
+- **Chunking:** Q-chunking for workspace above 8e6 elements (`_glm5_score_rows_per_chunk`) adds launches on huge shapes. It is not modelled (one launch).
+
+### `sparse_attention/glm5_topk_module` (`fast_topk_transform_fused`)
+
+- **Shape:** one launch per score chunk, rows = M, row length = causal KV length; the context mean is past + (isl+1)/2.
+- **Score modes:** `flat` (all zeros) and `top_last` select the tie path above.
+- **Excluded rows:** rows where the context is within the top-k are recorded as 0 ms and removed by `load`.
+
+### `sparse_attention/glm5_dsa_attn_module` (`flash_mla_sparse_fwd`)
+
+- **Shape:** q [M,64,576] bf16; indices [M,1,2048] padded with -1; no topk_length, so the kernel iterates over all 2048 (AIC `glm5_dsa_sparse_modules.py:475-505`).
+- **Gather:** the gathered bytes count only valid positions (masked loads, guessed).
+- **guessed:** 0.
+
+### `sparse_attention/dsv4_paged_mqa_logits_module` (sglang `deep_gemm.fp8_paged_mqa_logits`, vLLM `fp8_fp4_paged_mqa_logits`)
+
+- **Shape:** b = M = bs·isl rows, next_n = 1, 64 x 128 index heads.
+- **Context length:** `ctx_c4 = causal // 4`.
+  - sglang computes it per request (AIC `sglang/deepseekv4_sparse_modules.py:428-487`).
+  - vLLM computes it causally over the packed M rows (AIC `vllm/collect_dsv4_attn.py:599-660`).
+- **KV sharing:** the KV blocks are shared by every row, so unique HBM is one copy and L2 traffic carries the repeats.
+- **Timing:** CUDA graph.
+
+### `sparse_attention/dsv4_csa_topk_calib` (sglang jit `topk_transform_512` v1 / v2)
+
+- **Variants:** v1 is the context variant (writes raw indices), v2 the decode variant (planned) (`deepseekv4_sparse_modules.py:1094-1215`).
+- **Shape:** rows = bs·isl, length = causal/4, topk 512 (Flash) or 1024 (Pro). Rows with c4 <= topk are 0 and dropped.
+- **Guessed:** v2's structure (it is planned and possibly cluster/streaming, see `include/sgl_kernel/deepseek_v4/topk/{cluster,streaming}.cuh`) is not read. Decode flat rows run up to about 10x the prediction.
+
+### `sparse_attention/dsa_context_module`, `dsa_generation_module` (whole DSA attention layer)
+
+The timed call is one attention-layer forward with dummy weights, covering projections, indexer, attention and o_proj.
+- sglang: `DeepseekV2AttentionMLA` (AIC `sglang/collect_mla_module.py`).
+- vLLM: `DeepseekV2MLAAttention.forward` (AIC `vllm/collect_mla_module.py:1133-1160`).
+- TRT-LLM: the DSA attention module (AIC `trtllm/collect_mla_module.py`).
+
+`num_heads` is the local head count. Context KV per request is step+isl. Decode KV is step+1.
+
+**Timing protocol:**
+- sglang context runs eager: every `use_module_*` flag is forced False at `collect_mla_module.py:1551-1558`, and timing is back-to-back iterations with one sync.
+- sglang decode, vLLM and TRT-LLM replay CUDA graphs: vLLM `use_cuda_graph=True` (`:1151`), TRT-LLM the `benchmark_with_power` default.
+
+**Launch list per row (graph flag per protocol):**
+1. `fused_qkv_a_proj` [T, q_lora+kv_lora+rope] (+ act quant for fp8 types), then q_a/kv_a RMSNorm, then `q_b_proj` [T, H·(nope+rope)].
+2. Indexer (SGL `layers/attention/dsa/dsa_indexer.py:470-580,590-975,1259`).
+   - **Full** (op_name without `_skip_indexer`, absorbed path): `wk`, then k_norm+rope+hadamard, then index-K quant+store, then `wq_b` [T, idx_heads·128], then `weights_proj` (bf16 → fp32), then q rope+hadamard, then q quant+gate. Then:
+     - context: ragged `fp8_mqa_logits` + top-k over the causal length;
+     - decode: paged logits + top-k.
+   - **Skip-indexer rows** omit the indexer.
+   - **Dense one-shot rows** run only the K side (wk/norm/rope/quant/store), because MHA_ONE_SHOT never runs scoring (comment at AIC `collect_mla_module.py:1866-1873`).
+3. Absorbed paths: `w_uk_bmm` (H-batched [T,512,nope]), then rope + KV-cache store.
+4. Attention core, by `kernel_source`:
+   - `*flashmla_sparse`, vLLM `FLASHMLA_SPARSE` (context, or decode with bf16 KV), TRT-LLM (context, or bf16 KV) → `flash_mla_sparse_fwd`. With fp8 KV, a gather/dequant-to-bf16 launch comes first (SGL `dsa/dequant_k_cache.py`; guessed for vLLM and TRT-LLM).
+   - `*flashmla_kv`, vLLM `FLASHMLA_SPARSE` decode with fp8 KV → FlashMLA sparse fp8 decode kernel with b=T, s_q=1, + combine.
+   - `*fa3` (sglang decode), vLLM `FLASH_ATTN_MLA_SPARSE` → FA3 over a page-size-1 top-k page table. This is modelled with the FlashMLA decode structure, KV bytes 656/1152, and **guessed**.
+   - `sglang_dsa_dense_mha_fa3` → `kv_b_proj` over all bs·(prefix+isl) tokens, then K concat+rope, then FA3 causal (d_qk = nope+rope, d_v = v_head).
+5. `w_uv_bmm` (absorbed), then `o_proj` [T, hidden] (+ act quant).
+
+**What is guessed (guessed=1):**
+- All GEMM tile, split and fusion choices.
+- Every elementwise kernel's fusion boundary (the real engines fuse more, so the launch count is an upper bound).
+- Whether sparse kernels iterate the padded 2048 top-k or only the valid prefix in modules (full 2048 is assumed for compute).
+- TRT-LLM's Hopper DSA kernels: the same FlashMLA / DeepGEMM set is assumed, not read from the rc sources.
+- FA3 sparse for `FLASH_ATTN_MLA_SPARSE` / sglang `fa3`.
+- Dual-stream overlap of the indexer (`alt_stream`, `dsa_indexer.py:480-546`) is not modelled: launches add in series.
+
+### `dsv41/dsv41_module` (sglang dev collection, `DEV_TABLES` only)
+
+- **Components:** `linear` (fp8_block linear), `engram` (hash, embedding gather, projection, gate), `mhc` (hyper-connection mix projection, Sinkhorn, combine, post), and `attention` (MQALayer.forward per role swa/full/reindex/reuse: q/kv projections, compressor when compress_ratio > 0, CSA indexer when ratio == 4, FlashMLA sparse decode kernel over window + selected tokens, grouped o_lora + o_proj).
+- **Timing:** eager (`used_cuda_graph=False`).
+- **Guessed:** all structure, from the DSV4 analogy; the dev runner (`collect_dsv41_module.py`, `dsv41_attention_runner.py`) has not been audited.
+- **Result:** every component is measured 3-11x above the prediction, including a single fp8 linear (about 160 us for a GEMM that should take about 20 us). The timed region therefore likely includes host-side Python work, or a different measurement scope (`measurement_scope=local_compute`, `sample_count` 5-20) that the launch model does not represent. This is a structural unknown, not a lowering of the kernels.
+
+## Merged parts
+
+These sections were written per subgroup and merged into lower_sparse.py under '# ==== merged part: MSA / DSV4'. Their private helpers are prefixed (_geom_msa, _geom_dsv4).
+
+### DeepSeek-V4 CSA/HCA attention modules (part_dsv4.py)
+
+Tables: `dsv4_{csa,hca}_{context,generation}_module` (sglang 0.5.14/0.5.21 `compressed_flashmla`,
+vllm 0.24/0.25/0.30 `FLASHMLA_SPARSE_DSV4`, trtllm 1.3.0rc29 `DeepseekV4TrtllmAttention`) and
+`dsv4_hca_attn_module` (vllm 0.24/0.25).
+
+**Row semantics** (the same in all three collectors, #1429). `num_heads` is the rank-LOCAL head count.
+- Context rows: `isl` = new tokens per request, `step` = cached prefix.
+- Generation rows: `isl=1`, `step` = past KV. The query sees step+1 tokens.
+
+Sources: AIC `collector/sglang/collect_dsv4_attn.py:1237-1290,1515-1562`, `vllm/collect_dsv4_attn.py:454-560`,
+`trtllm/collect_dsv4_attn.py:243-262,790-826`.
+
+**Timing protocol.** Every timed call is `benchmark_with_power` with CUDA-graph replay, so every launch has graph=1.
+- sglang: `allow_graph_fail=False` is asserted.
+- vllm: `use_cuda_graph=True`. vLLM wraps `attention_impl` in `@eager_break_during_capture` (`attention.py:429`). Under the collector's plain `torch.cuda.graph` capture we assume it is captured anyway (unverified).
+- trtllm: the helper default is graph.
+
+Geometry comes from H.cfg(model):
+- V4-Flash: D 4096, 64 heads, q_lora 1024, o_groups 8, index topk 512.
+- V4-Pro: D 7168, 128 heads, q_lora 1536, o_groups 16, topk 1024.
+- Shared: head_dim 512, o_lora 1024, index 64x128, SWA 128.
+
+**Per-token attended lengths.** These are means over a request's query positions, using a 16-point midpoint rule over p = P+1..P+isl:
+- SWA = min(128, p).
+- CSA extra = min(topk, p//4).
+- HCA extra = p//128.
+
+### Common launch list (all engines, in order)
+1. fp8 only: activation quant of x.
+2. `wqkv_a` fused GEMM [T, q_lora+512, D]. Cited from SGLANG_OPT_FUSE_WQA_WKV=True (sglang environ.py:840) and vLLM `fused_wqa_wkv`.
+3. q/kv rmsnorm.
+4. fp8 only: quant.
+5. `wq_b` [T, h*512, q_lora].
+6. Fused q-norm+rope+SWA-cache insert (`deepseek_v4.py:489-526`, vLLM `_fused_qnorm_rope_kv_insert`).
+7. Compressor: bf16 GEMM [T, 2*coff*512, D] with fp32 out, where coff=2 for ratio 4 and 1 for ratio 128 (`compressor.py:369-380`). Then one fused compress/norm/rope/quant/store launch.
+8. CSA only, C4 indexer:
+   - weights_proj [T, 64, D] (bf16).
+   - Indexer compressor GEMM [T, 512, D] plus compress-store.
+   - Indexer wq_b [T, 64*128, q_lora].
+   - q rope+hadamard+fp8 quant.
+   - Logits, which depend on engine and phase:
+     - sglang (both phases) and all engines at decode: DeepGEMM `fp8_paged_mqa_logits`. Each token is a batch row, next_n=1, ctx = c4 length (`indexer.py:529-566`). The metadata launch is included.
+     - vLLM/TRT prefill: `cp_gather_indexer_k_quant_cache` followed by ragged `fp8_mqa_logits`, with pairs = T x c4 length (`sparse_attn_indexer.py:192-241`).
+   - Top-k radix per token row over the c4 length: `topk_transform_512[_v2]` and `top_k_per_row_{prefill,decode}`. The pass count is guessed.
+9. Core sparse attention (see below).
+10. Inverse rope on o.
+11. fp8 only: group quant.
+12. `wo_a` grouped einsum: batch = local groups, [T, 1024, h*512/g]. In fp8 this is `deep_gemm.fp8_einsum` (`deepseek_v4.py:1054-1075`).
+13. fp8 only: quant.
+14. `wo_b` [T, D, g*1024].
+
+The GEMMs use the coarse `H.gemm` (guessed=1).
+
+### Core attention, per (engine, phase)
+
+**Decode, all engines; plus sglang 0.5.14 context** (SGLANG_OPT_FLASHMLA_SPARSE_PREFILL=False, environ.py:796).
+- Kernel: FlashMLA SM90 sparse fp8 decode (MODEL1, 584 B/token), with the SWA main cache plus `extra_k_cache`. Each query token is a batch entry with s_q=1.
+- Persistent: units = T x (h_q/64) x ceil(len/64). num_sm_parts = 132/(h_q/64) (FMLA `api/sparse_decode.h:62`, `splitkv_mla.cuh:770`).
+- A combine launch follows.
+- h_q is padded to 64 if local heads ≤ 64, else 128 (`deepseek_v4.py:957-961`; vLLM `flashmla.py:59-66`).
+
+**sglang 0.5.21 context** (flag default True, environ.py:1578).
+- Dequant-gather of the compressed and SWA tokens into a bf16 workspace.
+- Combined indices.
+- `flash_mla_sparse_fwd` with `topk_length`: iterates ceil(len/64) blocks (FMLA phase1.cuh:81). Grid = T x h_q/64.
+
+**vLLM context** (`flashmla.py:237-347`).
+- The same kernel set, chunked by PREFILL_CHUNK_SIZE = 4 requests (`attention.py:119`).
+- Launches are replicated per chunk: ceil(bs/4) x 4 launches.
+
+**TRT-LLM context** (`flash_mla.py:262-360`, Hopper `_forward_bf16`). Per 512-token chunk:
+- `dequant_gather` builds a bf16 copy per query of all 128 SWA entries and of the padded compressed index width. The padded width is round128(topk) for CSA and round128(max c128) for HCA. Invalid indices are clamped and still gathered.
+- Two `flash_mla_sparse_fwd` calls, without `topk_length`, so the full padded width is computed.
+- A torch LSE merge of about 12 elementwise kernels, folded into one launch.
+- An output copy.
+- Chunks beyond 16 are folded into 16 equal launches (breadth cap, guessed).
+
+**`dsv4_hca_attn_module` (vLLM).** `forward_mqa` only (AIC `vllm/collect_dsv4_attn.py:677-715`). `num_heads` is native here.
+- isl>1 takes the vLLM chunked prefill path above.
+- isl=1 takes the sparse fp8 decode plus combine.
+
+### Guesses (guessed=1)
+- All GEMM tiles and split-K.
+- Elementwise grids.
+- Top-k pass count.
+- Combine grid.
+- The FlashMLA D_QK=512 instantiation's work, taken equal to the 576 version's per-block structure.
+- Multi-stream overlap is ignored, so launches are serial. sglang (bs ≤ 64 in capture mode) and vLLM overlap the indexer and compressor with wq_b on aux streams. This probably explains the decode ratios of about 0.5.
+- Every TRT-LLM row is marked guessed: its GEMM/indexer kernels were not read.
+
+### Self-check (prior theta, waves form): measured/predicted p10 / median / p90
+| table | sglang 0.5.14 | sglang 0.5.21 | vllm 0.24/0.25/0.30 | trtllm rc29 |
+|---|---|---|---|---|
+| csa_context | 0.58/0.83/0.98 | 0.70/1.07/1.82 | 0.50/0.84/1.27 | 1.59/1.97/2.29 |
+| hca_context | 0.56/0.83/1.04 | 0.72/1.20/2.33 | 0.51/0.85/0.99 | 1.33/1.80/2.79 |
+| csa_generation | 0.46/0.64/0.89 | 0.52/0.70/1.18 | 0.43/0.51/0.83 | 1.01/1.19/1.74 |
+| hca_generation | 0.46/0.64/0.83 | 0.59/0.87/1.57 | 0.45/0.56/0.86 | 1.67/1.97/3.85 |
+| hca_attn (vllm) | | | 0.42/0.85/1.07 (0.24), 0.43/0.93/1.28 (0.25) | |
+
+Every row has at least one launch and every numeric field is finite.
+
+The first TRT context lowering (vLLM-like) came out at 4-5x. TRT is 5x slower than vLLM on identical shapes. The cause is the per-query gather, the unmasked full-width sparse_fwd and the 512-token chunk loop, which the lowering now models.
+
+The residual TRT ratio of about 2x is unexplained. The TRT GEMM path and TRT indexer kernels were not read.
+
+### MSA: MiniMax-M3 block-sparse attention (msa_context_module, msa_generation_module)
+
+Geometry (model_configs/MiniMaxAI--MiniMax-M3_config.json): hidden 6144, 64 q / 4 kv heads, head_dim 128,
+sparse_attention_config: block 128, 4 index heads x dim 128 (index value disabled on every sparse layer),
+topk 16 blocks, init 0, local 1. So each query attends at most 16 x 128 = 2048 tokens.
+
+Row semantics (AIC collect_msa_module.py, all three fws): `num_heads` = LOCAL q heads; kv heads = max(1, H/16)
+(sglang:580, trtllm:448). Index heads: sglang max(1, 4//tp) (= kv heads), vLLM forces
+sparse_num_index_heads = num_kv_heads (vllm:401-412), TRT-LLM keeps all 4 replicated (trtllm:430-436).
+Context: isl = new tokens per request, step = prefix (kv length = step + isl). Generation: isl = 1,
+step = kv length (L = step + 1 used). The timed call is the whole attention module: fused qkv+index projection,
+fused per-head Gemma qk-norm + partial rope (+ cache insert), indexer, sparse attention, o_proj.
+
+Timing protocol:
+- sglang context: eager (AIC sglang:1037-1053 `use_cuda_graph=False`) -> graph=0.
+- sglang generation: graph iff the batch is covered by the decode graph (AIC sglang:838-856). The data's
+  kernel_source makes this exact: `_topk_radix` rows are bs 512-1024 (eager; graph capture pins
+  max_seqlen_k = max_context_len -> > 4096 score blocks -> split variant, AIC sglang:859-897), `_topk_split`
+  rows are bs <= 256 (graph).
+- vLLM: CUDA graph mandatory (AIC vllm:800-817). TRT-LLM triton backend: graph (AIC trtllm:904).
+
+### sglang (0.5.16, 0.5.21) and vLLM (0.24, 0.25, 0.30): Triton sparse path
+Kernels per call (SGL = sglang@v0.5.16 python/sglang/kernels/ops/attention/minimax_sparse, VLLM =
+vllm@v0.24.0 vllm/models/minimax_m3/common/ops):
+1. [fp8_block gemm only] act quant; `qkv_index_proj` GEMM M=T, N=(H+2kvh)*128+(nidx+1)*128, K=6144
+   (minimax_m3.py:523-560 / vLLM nvidia/model.py:176, fused [q|k|v|index_q|index_k]). Coarse H.gemm tiles (guessed).
+2. fused qk-norm + rope (vLLM also inserts k/v/index-k into the paged caches, nvidia/model.py:210-230);
+   sglang: separate `set_fused_kv_index_buffer` store (minimax_sparse_backend.py:283-291).
+3. Context:
+   - sglang only: 14 tiny eager metadata ops (cu_seqlens cat/cumsum/casts, get_cu_seqblocks,
+     backend.py:299-366, utils.py:163-175; count guessed) + `torch.full` fills of the fp32 score
+     [nidx, T, kv_blocks] and the topk index buffer (prefill/flash_with_topk_idx.py:480,535), + output contiguous copy.
+   - index block score: grid (cdiv(isl,64), bs*nidx) (VLLM index_topk.py:678-680 BLOCK_SIZE_Q=64; SGL
+     flash_with_topk_idx.py:487-491, BLOCK_SIZE_Q autotuned 64/128 -> 64 assumed). Per CTA: bf16 QK over its causal
+     kv range (prefix + q-block end), block-max. FLOPs 2*128 per (q,k) pair per index head; skew = longest/mean range.
+   - block top-k: grid (isl, bs, nidx) (SGL :542-543, VLLM :735-736), Triton bitonic over kv_blocks (ops guessed).
+   - sparse GQA: grid (isl, kvh, bs) (SGL prefill/topk_sparse.py:305-312, VLLM sparse_attn.py:466-467), BLOCK_H =
+     max(16, pow2(group)); per CTA attends min(16 blocks, causal blocks)*128 tokens; gathered K+V bytes
+     (fp8 kv: 1 B/elem + dequant ops). Unique HBM capped by the per-request KV.
+4. Generation:
+   - decode index score split over kv chunks: grid (bs*NUM_KV_CHUNKS, 1), chunks = pow2floor(min(256, TG/bs)),
+     TG = 4096 (SGL decode/flash_with_topk_idx.py:808-835), 512 (VLLM index_topk.py:812-824). 16-row padded MMA.
+   - top-k: `_topk_split` = partial (bs, nidx, pow2floor(min(16, 64/(bs*nidx)))) + merge (bs, nidx)
+     (SGL :967-1040; VLLM :862-890); `_topk_radix` = one JIT radix-select launch (SGL :959-962, grid guessed bs*nidx).
+   - sparse GQA decode split-K over selected blocks: grid (bs*NTC, kvh), NTC = pow2floor(min(16, 256/(bs*kvh)))
+     + merge grid (bs, H) (SGL decode/topk_sparse.py:335-406; VLLM sparse_attn.py:529-581).
+5. [fp8] act quant; `o_proj` GEMM M=T, N=6144, K=H*128.
+Guessed (guessed=1 on all): GEMM tiles/split-K, Triton autotune picks (num_warps -> occ 2-4), per-element op counts
+of score/top-k kernels, 0.5.21 assumed structurally equal to 0.5.16 (its diff adds a Gluon prefill and fp8 attention
+GEMM paths, 4k lines; not audited), vLLM 0.30 assumed equal to 0.24; index K cache taken as bf16 (vLLM may store it
+fp8 when the KV cache is fp8, nvidia/model.py:204-208).
+
+### TRT-LLM 1.3.0rc23 / rc29 "default": dense-masked torch reference
+TRT = TensorRT-LLM@v1.3.0rc23 tensorrt_llm/_torch/attention_backend/sparse/minimax_m3/triton_backend.py (rc29 moved
+to _torch/attention/backends/..., same function bodies). On SM90 the `default` kernel_source is the Python + Triton
+reference (AIC trtllm:20-34, 765-776), which is NOT sparse in work: it gathers padded K/V/index-K
+([bs, max_k, ...], :89-143, 3 gathers), then
+- index attention chunked over q so the fp32 per-q K slab fits 512 MiB (:221, :266-292, :339-369): per chunk
+  idx_k_padded.to(fp32) of the WHOLE padded cache, index_select per q, fp32 einsum (SGEMM, no TF32 assumed),
+  scale, copy; then masked_fill, triton block-max, local/valid where's, torch.topk(16), scatter to block mask (:367-441);
+- sparse GQA as dense masked attention over all max_k positions, chunked by the same 512 MiB budget (:235-264,
+  :547-583): per chunk K and V .to(fp32) of the whole padded cache, index_select, fp32 einsum QK, scale, masked_fill,
+  Triton masked softmax, fp32 einsum PV, keep-mul, copy; final cast.
+Chunk counts (up to ~22k chunks for bs*isl = 64k) are represented by at most 16 launch frames per (row, kernel),
+each carrying n/16 of the chunks' work (launch overhead of the remaining chunk launches is dropped; it is <1% where
+chunks are many). Same projections as above (fp8_block -> fp8 GEMMs). Guessed: SGEMM vs TF32, op counts and fusion
+of the torch mask ops, whether rc29 decode switches to kernels/triton_sparse_decode.py (file exists at rc29; dispatch
+not audited).
+
+### Self-check (prior theta, form waves; measured/predicted p10 / median / p90)
+| table | collection / kernel_source | n | p10 | p50 | p90 |
+|---|---|---|---|---|---|
+| context | sglang 0.5.16 prefill_triton_sparse | 26845 | 1.07 | 1.97 | 3.46 |
+| context | sglang 0.5.21 prefill_triton_sparse | 33112 | 0.85 | 1.33 | 2.73 |
+| context | trtllm rc23 default | 3388 | 0.66 | 0.89 | 1.53 |
+| context | trtllm rc29 default | 2420 | 0.68 | 0.99 | 1.59 |
+| context | vllm 0.24 / 0.25 / 0.30 | 7808/11268/4880 | 0.69-0.72 | 0.96-0.98 | 1.9-2.05 |
+| generation | sglang 0.5.16 radix / split | 246 / 1231 | 0.90 / 0.76 | 1.34 / 0.96 | 2.54 / 1.16 |
+| generation | sglang 0.5.21 radix / split | 304 / 1537 | 0.94 / 0.73 | 1.42 / 0.89 | 2.90 / 1.09 |
+| generation | trtllm rc23 / rc29 | 2556 / 1820 | 0.92 / 0.95 | 1.15 / 1.20 | 1.65 / 2.01 |
+| generation | vllm 0.24 / 0.30 | 5882 / 3680 | 0.51 / 0.52 | 0.73 / 0.75 | 1.01 / 1.03 |
+Remaining structural gap: sglang 0.5.16 context at long prefix (step > 16k) runs ~3x the prediction; the index
+score kernel there has only cdiv(isl,64)*bs*nidx CTAs scanning the full prefix through a paged (req_to_token)
+indirect gather; per-CTA latency of that dependent gather is not modelled (dep=0). Not tuned.
+
+## Self-check (no fit): measured/predicted at launch.PRIOR_MU, form waves
+
+Every row of every table has at least one launch, and every numeric field is finite. Columns: table, then kernel_source|fw|op_name suffix, n, p10, p50, p90.
+
+```
+== dsa_context_module: rows=608784 launches=10984598 rows_without_launch=0 nonfinite=0 (6s)
+FLASHMLA_SPARSE|vllm|                                         151212.0  0.56  1.27  2.06
+FLASHMLA_SPARSE|vllm|_skip_indexer                             76488.0  0.50  1.30  2.08
+FLASH_ATTN_MLA_SPARSE|vllm|                                   128988.0  0.46  0.86  1.11
+FLASH_ATTN_MLA_SPARSE|vllm|_skip_indexer                       65376.0  0.41  0.76  0.92
+default|trtllm|                                                19520.0  1.32  2.43  2.79
+sglang_dsa_dense_mha_fa3|sglang|                               38736.0  0.64  1.56  3.12
+sglang_dsa_dense_mha_fa3|sglang|_skip_indexer                  25774.0  0.71  1.90  5.29
+sglang_dsa_indexer_flashmla_kv|sglang|                         29171.0  1.00  1.49  2.95
+sglang_dsa_indexer_flashmla_sparse|sglang|                     29157.0  0.97  1.48  3.24
+sglang_dsa_skip_indexer_flashmla_kv|sglang|_skip_indexer       22146.0  1.06  1.47  3.83
+sglang_dsa_skip_indexer_flashmla_sparse|sglang|_skip_indexer   22216.0  0.87  1.46  4.23
+== dsa_generation_module: rows=93726 launches=1856826 rows_without_launch=0 nonfinite=0 (1s)
+FLASHMLA_SPARSE|vllm|                                     31227.0  0.36  0.54  1.06
+FLASHMLA_SPARSE|vllm|_skip_indexer                        15771.0  0.36  0.56  1.23
+FLASH_ATTN_MLA_SPARSE|vllm|                               13248.0  0.34  0.49  0.88
+FLASH_ATTN_MLA_SPARSE|vllm|_skip_indexer                   6624.0  0.35  0.61  0.90
+default|trtllm|                                           14720.0  1.04  1.29  2.05
+sglang_dsa_indexer_fa3|sglang|                             3612.0  0.31  0.44  1.74
+sglang_dsa_indexer_flashmla_kv|sglang|                     3612.0  0.30  0.40  1.08
+sglang_dsa_skip_indexer_fa3|sglang|_skip_indexer           2456.0  0.29  0.51  0.86
+sglang_dsa_skip_indexer_flashmla_kv|sglang|_skip_indexer   2456.0  0.29  0.42  1.01
+== glm5_mqa_logits_module: rows=6051 launches=6051 rows_without_launch=0 nonfinite=0 (0s)
+deep_gemm.fp8_mqa_logits|sglang  6051.0  0.87  0.99  1.26
+== glm5_topk_module: rows=7214 launches=7214 rows_without_launch=0 nonfinite=0 (0s)
+fast_topk_transform_fused|sglang  7214.0  0.72  1.41  2.32
+== glm5_dsa_attn_module: rows=6051 launches=6051 rows_without_launch=0 nonfinite=0 (0s)
+flash_mla_sparse_fwd|sglang  6051.0  1.34  1.42  1.52
+== dsv4_paged_mqa_logits_module: rows=15960 launches=15960 rows_without_launch=0 nonfinite=0 (0s)
+deep_gemm.fp8_paged_mqa_logits|sglang               6165.0  0.4  0.56  0.73
+vllm.utils.deep_gemm.fp8_fp4_paged_mqa_logits|vllm  9795.0  0.4  0.56  0.97
+== dsv4_csa_topk_calib: rows=6134 launches=6134 rows_without_launch=0 nonfinite=0 (0s)
+topk_transform_v1|sglang  5750.0  0.61  1.30  2.75
+topk_transform_v2|sglang   384.0  0.47  0.52  8.66
+== msa_context_module: rows=89721 launches=2649380 rows_without_launch=0 nonfinite=0 (1s)
+MiniMaxM3SparseTritonImpl|vllm               23956.0  0.71  0.97  2.00
+default|trtllm                                5808.0  0.66  0.94  1.56
+sglang_minimax_prefill_triton_sparse|sglang  59957.0  0.91  1.55  3.17
+== msa_generation_module: rows=17256 launches=429661 rows_without_launch=0 nonfinite=0 (0s)
+MiniMaxM3SparseTritonImpl|vllm                         9562.0  0.52  0.74  1.02
+default|trtllm                                         4376.0  0.93  1.17  1.76
+sglang_minimax_decode_triton_sparse_topk_radix|sglang   550.0  0.91  1.38  2.78
+sglang_minimax_decode_triton_sparse_topk_split|sglang  2768.0  0.74  0.91  1.13
+== dsv4_csa_context_module: rows=104326 launches=3957293 rows_without_launch=0 nonfinite=0 (1s)
+DeepseekV4TrtllmAttention|trtllm   5840.0  1.59  1.97  2.29
+FLASHMLA_SPARSE_DSV4|vllm         17510.0  0.49  0.83  1.28
+compressed_flashmla|sglang        80976.0  0.61  0.88  1.53
+== dsv4_csa_generation_module: rows=12576 launches=312900 rows_without_launch=0 nonfinite=0 (0s)
+DeepseekV4TrtllmAttention|trtllm  1544.0  1.01  1.19  1.74
+FLASHMLA_SPARSE_DSV4|vllm         4632.0  0.44  0.51  0.83
+compressed_flashmla|sglang        6400.0  0.48  0.68  1.00
+== dsv4_hca_context_module: rows=104736 launches=3045997 rows_without_launch=0 nonfinite=0 (1s)
+DeepseekV4TrtllmAttention|trtllm   5840.0  1.33  1.80  2.79
+FLASHMLA_SPARSE_DSV4|vllm         17520.0  0.49  0.85  0.99
+compressed_flashmla|sglang        81376.0  0.64  0.89  1.87
+== dsv4_hca_generation_module: rows=12576 launches=197732 rows_without_launch=0 nonfinite=0 (0s)
+DeepseekV4TrtllmAttention|trtllm  1544.0  1.67  1.97  3.85
+FLASHMLA_SPARSE_DSV4|vllm         4632.0  0.45  0.56  0.86
+compressed_flashmla|sglang        6400.0  0.52  0.71  1.29
+== dsv4_hca_attn_module: rows=5877 launches=251130 rows_without_launch=0 nonfinite=0 (0s)
+FLASHMLA_SPARSE_DSV4|vllm  5877.0  0.43  0.89  1.2
+```
+
+dsv41 (DEV_TABLES, load_dev()): linear 4.05, engram 8.95, mhc 4.48, attention 2.9-11 (medians); see the dsv41 section.

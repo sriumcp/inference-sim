@@ -1,0 +1,146 @@
+# Execution descriptor: DeepGEMM sm90_fp8_gemm_1d2d (fp8 x fp8 -> bf16, 1x128 act scales, 128x128 weight scales)
+# Lowered from source only. Citation form: <ref-alias>:<file-alias>:<line>.
+refs:
+  DG_A:  deepseek-ai/DeepGEMM@a6b593d2826719dcf4892609af7b84ee23aaf32a   # vllm 0.25.0
+  DG_V:  vllm-project/DeepGEMM@e1f418c2a4f20818221f6b0e578b4c2f634d4c3f  # vllm 0.30.0, 0.31.0
+  DG_S1: sgl-project/DeepGEMM@v0.1.3 (b4296edce3cd07e3b6392c8eb390cee9c41a6b70)  # sglang 0.5.14
+  DG_S2: sgl-project/DeepGEMM@v0.2.0 (7fec51c2eeb29b755a27d86b851c9996b6b5dca5)  # sglang 0.5.20, 0.5.21
+files:
+  K:  deep_gemm/include/deep_gemm/impls/sm90_fp8_gemm_1d2d.cuh
+  S:  deep_gemm/include/deep_gemm/scheduler/gemm.cuh
+  T:  deep_gemm/include/deep_gemm/common/tma_copy.cuh
+  M:  deep_gemm/include/deep_gemm/mma/sm90.cuh
+  H:  csrc/jit_kernels/heuristics/sm90.hpp
+  L:  csrc/jit_kernels/impls/sm90_fp8_gemm_1d2d.hpp
+  U:  csrc/jit_kernels/heuristics/utils.hpp
+line_mapping:
+  # K is the same code at all four refs. DG_A, DG_V and DG_S2 have identical line numbers.
+  # The only DG_A->DG_V/DG_S2 diffs are: a template-parameter rename (K:48, K:433), and, in DG_S2 only,
+  # `#pragma unroll` at K:282 = (Normal && SHAPE_M==SHAPE_N==SHAPE_K==0 && BLOCK_M==256 && BLOCK_N==128 ? 2 : 8).
+  # DG_S1 lacks the cd_dtype template param/assert and uses cute::cluster_sync():
+  #   DG_S1 line = DG_A line - 5 for lines >= 66 (e.g. k-loop K:283 -> 278, wait<0> K:321 -> 316).
+  # S (Normal GEMM path, kSplitKFactor=1) is behaviourally identical at all refs; line numbers per ref given inline.
+  # T: multicast semantics are identical at all refs (DG_V/DG_S2 add pack factor + cache-hint template args only).
+  # M: byte-identical at all refs.
+
+kernel:
+  name: sm90_fp8_gemm_1d2d_impl
+  source: K:38-50 (all refs)
+  instantiated_by: L:34-69 (DG_A), GemmType::Normal, KernelType::Kernel1D2D, L:92-103
+  launch_bounds: "__launch_bounds__(kNumTMAThreads + kNumMathThreads, 1)  K:49"
+  pdl: "cudaGridDependencySynchronize() at K:151; whether launched with PDL depends on deep_gemm.set_pdl (default false, DG_A csrc/jit/device_runtime.hpp:16); engine calls not traced here -> undeterminable from this repo"
+
+cta:
+  threads_per_cta: "128 TMA + (BLOCK_M <= 64 ? 128 : 256) math  (H:189-198)"
+  producer_warps:
+    count: "4 warps (one warpgroup, 128 threads, H:190), roles below"
+    roles:
+      - "warp kNumMathThreads/32 + 0, elected lane: prefetch 4 TMA descriptors once (K:97-102)"
+      - "warp +1, elected lane: init full/empty barriers once (K:130-141)"
+      - "warp +2, elected lane: the only TMA-load issuer, persistent over tiles (K:173-207); comment K:172 says warp 2 is used because warps 0/1 may run WGMMA with BLOCK_M==32"
+      - "the other 3 warps idle after setmaxnreg dealloc (K:169)"
+    scale_B_loader: "NOT the TMA warp. Math threads with threadIdx.x >= 32 load SFB from global (plain loads) into smem once per TILE, all ceil(K/128) [x2 if BLOCK_N does not divide 128] floats, then NamedBarrier::sync(kNumMathThreads, 0) (K:241-251)"
+  consumer_warpgroups: "1 if BLOCK_M <= 64, else 2 (math_wg_idx = threadIdx.x/128, K:220; H:191)"
+  math_wg_vs_wave_blocks:
+    WGMMA_M: 64  # M:26 (m64nNk32, N = BLOCK_N, K = 32, kNumAccum = 64*N/128 = N/2 fp32 regs/thread, M:26-29)
+    WAVE_BLOCK_M: "BLOCK_M <= 64 ? BLOCK_M : 128  (K:254)"
+    waves_per_k_block: "BLOCK_M / WAVE_BLOCK_M  (K:298) -> 1 for BLOCK_M in {16,32,64,128}, 2 for BLOCK_M = 256"
+    row_ownership: "math WG w owns rows [wave*WAVE_BLOCK_M + w*64, +64) of every wave (A desc base offset math_wg_idx*WGMMA::M*BLOCK_K, K:223; + m_offset*BLOCK_K per wave, K:313)"
+    meaning: "'math warpgroups' = 1 or 2 hardware WGs; 'wave blocks' = an unrolled per-WG loop over BLOCK_M/128 row groups inside one k-block. BLOCK_M=128: 2 WGs x 1 wave; BLOCK_M=256: 2 WGs x 2 waves (each WG issues 2 separate m64 WGMMA batches per k-block, each with its own wait<0>); BLOCK_M<=64: 1 WG x 1 wave"
+    small_M: "BLOCK_M in {16,32}: 1 WG still issues m64 WGMMAs (rows past BLOCK_M read padding, static assert K:88-89); only warps < kNumWGMMAStoreThreads/32 (= BLOCK_M*2/32 warps) promote and store (K:260-261, K:328-329, K:369-370)"
+  consumer_mode: cooperative
+  consumer_mode_detail: >
+    Both WGs split one tile by rows and consume the same stage: each WG waits on the same full barrier
+    (K:294) and every math warp's lane 0 arrives on the same empty barrier, which counts
+    kNumTMAMulticast*kNumMathThreads/32 arrivals (K:136, K:264-271). No named barrier inside the k-loop.
+    This is NOT lockstep: a WG may run ahead of the other. The producer refills stage s for k-block i only
+    after ALL math warps (both WGs, and with multicast both CTAs of the cluster) released k-block i-S
+    (K:185). Hence the leading WG can start k-block i only once the lagging WG has passed the empty-arrive
+    of k-block i-S: maximum drift = S-1 k-blocks fully ahead plus the in-flight one (S = kNumStages, 3..16).
+    Hard re-synchronisation happens only per tile: NamedBarrier::sync(kNumMathThreads,0) after the SFB load
+    (K:251) and twice NamedBarrier::sync(kNumWGMMAStoreThreads,1) in the epilogue (K:375, K:424;
+    kNumWGMMAStoreThreads = 2*WAVE_BLOCK_M = 256 for BLOCK_M >= 128, K:260).
+  registers_per_thread:
+    tma: "40 (warpgroup_reg_dealloc, K:147, K:169)"
+    math: "248 if kNumMathThreads == 128 else 232 (warpgroup_reg_alloc, K:148, K:217)"
+  smem_bytes:
+    formula: "align(BM*BN*2,1024) + S*(BM*128 + BN*128 + align(BM*4,128)) + align(ceil(K/128)*4*(128%BN==0 ? 1 : 2), 8) + 256"
+    cite: "H:154-186 (DG_A; DG_V/DG_S2 same expression at +0/+2 lines); kernel layout K:78-126 uses 2*S*8 B of barriers, host reserves 16*8*2=256 (H:156)"
+    capacity: "232448 (H:14)"
+  occupancy_limit: "persistent, grid = num_sms (132 unless set_num_sms) CTAs, 1 CTA/SM (launch_bounds min blocks 1, K:49; smem fills SM). L:130-132 (DG_A)"
+  cluster: "cluster_m*cluster_n in {1,2}, launched as cluster dim (size,1,1); kIsTMAMulticastOnA = cluster_n > 1 (L:65)"
+
+pipeline:
+  stages: "S = min(16, (232448 - smem_extra)/smem_per_stage)  (H:178-182); candidates with S<3, or S<4 when BM*BN<128*192, are rejected (H:105-108)"
+  k_block: 128 (K:58, H:60)
+  stage_bytes:
+    A: "BLOCK_M*128 (K:79)"
+    B: "BLOCK_N*128 (K:80)"
+    scale_A: "BLOCK_M*4 via TMA (box BLOCK_M x 1, MN-major, no swizzle; smem slot aligned to 128) (K:81-82, K:197-199, L:123-124)"
+    scale_B: "0 per stage; whole tile's SFB row(s) in smem: ceil(K/128)*4*(1|2) B, loaded once per tile by math threads (K:85, K:241-250)"
+    expect_tx: "BM*128 + BN*128 + BM*4 (K:205)"
+  multicast: >
+    cluster of 2 along grid x. Multicast on A (+scale_A) when cluster_n=2, on B when cluster_m=2 (K:179-180).
+    Only cluster rank 0 issues SM90_TMA_LOAD_MULTICAST of the full box to both CTAs; rank 1 issues nothing for
+    that operand (T:46-55). Disabled per tile when the scheduler group has an odd tail (S:115-127 DG_A,
+    is_tma_multicast_valid S:278-280). Swizzle A/B = 128B so one TMA instruction per operand (L:106-107, U:13-20, T:25-35).
+  producer_sequence_per_k_block:  # one elected thread of warp +2 (K:183-206)
+    - "wait, empty_barrier[stage], 0, phase^1 (K:185)"
+    - "tma_load_2d, A, BLOCK_M*128 (multicast or skipped on rank1 if multicast on A), full_barrier[stage] (K:194-196)"
+    - "tma_load_2d, scale_A, BLOCK_M*4, full_barrier[stage] (K:197-199)"
+    - "tma_load_2d, B, BLOCK_N*128, full_barrier[stage] (K:202-204)"
+    - "arrive_and_expect_tx, all, BM*128+BN*128+BM*4, full_barrier[stage] (K:205)"
+  producer_stage_ring: "stage_idx/phase advance continuously across k-blocks AND tiles (advance_pipeline K:158-165); no per-tile padding"
+  producer_teardown: "with multicast, one extra round of S empty waits after the last tile (K:210-213)"
+  consumer_sequence_per_k_block_per_WG:  # K:283-348 (DG_S1: 278-343)
+    - {op: ld_shared, what: scale_b_0 (+scale_b_1 if 128%BLOCK_N != 0), bytes_per_thread: "4 or 8", cite: "K:288-291"}
+    - {op: wait_full, barrier: "full_barriers[stage] (phase)", cite: "K:294"}
+    - repeat_per_wave: "BLOCK_M/WAVE_BLOCK_M times (K:298)"
+      ops:
+        - {op: ld_shared, what: "scale_a rows r_0, r_1 (skipped->0 on non-store warps)", bytes_per_thread: 8, cite: "K:303-304"}
+        - {op: other, what: "warpgroup_fence_operand(accum[*]) + warpgroup_arrive (wgmma.fence)", cite: "K:307-310"}
+        - {op: wgmma, shape: "m64n{BLOCK_N}k32 e4m3 x e4m3 -> f32, SS", count: "BLOCK_K/32 = 4", scale_d: "k (first zeroes accum)", cite: "K:311-316, M:33-71"}
+        - {op: commit, cite: "K:317"}
+        - {op: "warpgroup_wait(0)", cite: "K:321"}
+        - {op: release_stage, when: "only after the LAST wave's wait<0>", how: "lane 0 of each math warp arrives (lanes < 2 to both CTAs if multicast)", cite: "K:324-325, K:264-271"}
+        - {op: promote_fp32, flops_per_thread: "2 or 4 FMUL (scale_a*scale_b) + kNumAccum = BLOCK_N/2 FFMA", flops_per_tile_per_k_block: "BLOCK_M*BLOCK_N FFMA (only store warps; predicated selection of scale_*_0 vs _1 by i < num_former_iters)", cite: "K:328-347"}
+  release_vs_wgmma: "stage released immediately after warpgroup_wait<0> of the last wave, BEFORE that wave's promotion FMAs; earlier waves' promotions happen before the next wave's WGMMA (no wgmma/promotion overlap inside a WG)"
+  wait_depth: "warpgroup_wait<0> after every WGMMA batch; never more than 1 batch in flight per WG"
+  k_tail: "num_total_k_blocks = ceil(K/128) (K:92); partial last block relies on TMA OOB zero-fill; engines only route K%128==0 (deepgemm_fp8_block.md)"
+  num_former_iters_dispatch: "when 128/gcd(128,BLOCK_N) <= 4 and 128%BLOCK_N != 0, num_former_iters is specialised to a compile-time constant via dispatch_num_former_iters (K:276-281, K:27-36)"
+  invalid_rows: "scheduler.is_computation_valid is always true for Normal (S:299-301 DG_A); else branch K:351-357 only for grouped types"
+
+epilogue:
+  per_output_tile:
+    - {op: skip, cond: "not do_wgmma_store (warps outside first BLOCK_M*2 threads when BLOCK_M<64)", cite: "K:369-370"}
+    - {op: tma_store_wait_read, what: "cute::tma_store_wait<0> (cp.async.bulk.wait_group.read 0) by the BLOCK_N/TMA_D_BLOCK_N issuing threads: waits for the PREVIOUS tile's TMA store to finish reading smem_d", cite: "K:373-374"}
+    - {op: named_barrier, id: 1, participants: kNumWGMMAStoreThreads, cite: "K:375"}
+    - {op: convert+stsm, what: "per wave, kNumAccum/4 x (2 cvt float2->bf16x2 + STSM U32x2), swizzled to kSwizzleDMode", smem_bytes_per_tile: "BLOCK_M*BLOCK_N*2", cite: "K:379-422"}
+    - {op: accumulator_scaling, flops: 0, note: "all scaling already applied in per-k-block promotion"}
+    - {op: tma_store_fence, cite: "K:423"}
+    - {op: named_barrier, id: 1, participants: kNumWGMMAStoreThreads, cite: "K:424"}
+    - {op: tma_store_2d, issuers: "threads < BLOCK_N/TMA_D_BLOCK_N (TMA_D_BLOCK_N = swizzleD/2: 128B swizzle->64 cols, 64B->32, 32B->16; swizzle D = largest of 128/64/32/16 dividing BLOCK_N*2, H:138-139, U:13-20)", box: "TMA_D_BLOCK_N x BLOCK_M bf16", gmem_bytes: "BLOCK_M*BLOCK_N*2 (clipped at M,N edges)", then: "tma_store_arrive (commit group), no wait", cite: "K:428-442"}
+  overlap: >
+    (1) TMA store is asynchronous and drained only at the start of the NEXT tile's epilogue (K:373-374), so the
+    store overlaps the next tile's SFB load and full mainloop; the last tile's store drains at kernel exit.
+    (2) The producer thread is independent and keeps prefetching up to S stages of the next tile while the
+    math WGs run the epilogue (no producer/epilogue barrier).
+    (3) The math WGs themselves do not overlap epilogue with mainloop: both WGs do the epilogue together
+    (named barrier 1), then reload SFB for the next tile behind NamedBarrier 0 (K:241-251; SFB global-load
+    latency is exposed per tile, warp 0 is excluded so it can issue the TMA store).
+    Not pingpong: there is no inter-WG order barrier.
+
+scheduler:
+  persistent: "grid = num_sms CTAs; tile t of CTA b = iter*kNumSMs + blockIdx.x (S:179-180 DG_A, S:206-207 DG_V, S:171-172 DG_S1, S:196-197 DG_S2)"
+  order: >
+    L2 grouping: kNum1DBlocksPerGroup G in {8,16} minimising G*BLOCK_M + ceil(SMs/G)*BLOCK_N (or the transposed
+    form when multicast on A) (S:14-26). Not multicast-on-A: groups of G m-blocks, m fastest inside a group,
+    then n; multicast-on-A (cluster_n=2): groups of G n-blocks, n fastest (S:103-139 DG_A / S:129 DG_V /
+    S:95 DG_S1 / S:119 DG_S2). Odd-sized group tails are split so the multicast pair stays aligned (S:115-127).
+  split_k: none (kSplitKFactor defaults to 1; 1d2d does not pass it, K:155)
+extra_kernels:
+  - "none launched by sm90_fp8_gemm_1d2d itself when SFA is already MN-major TMA-aligned FP32 (the vLLM/SGLang default; see ../deepgemm_fp8_block.md 'Extra kernels inside the timed call'). Otherwise transpose_fp32/copy_ (grid formulas in that file)."
+  - "activation quant (vLLM per_token_group_fp8_quant / SGLang sglang_per_token_group_quant_fp8) is a separate preceding kernel."
+undeterminable:
+  - "PDL enablement by the engines (set_pdl not traced)."
+  - "Whether SGLang wheels equal tags v0.1.3/v0.2.0 (inherited assumption)."

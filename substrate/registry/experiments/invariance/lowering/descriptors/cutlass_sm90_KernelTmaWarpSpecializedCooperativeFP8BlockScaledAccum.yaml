@@ -1,0 +1,102 @@
+# Execution descriptor: CUTLASS 3.x sm90 KernelTmaWarpSpecializedCooperativeFP8BlockScaledAccum (persistent)
+# Lowered from source only (no GPU, no compile). Citation form repo@ref:file:line.
+# Revisions: cutlass v4.4.2 (vLLM v0.24/v0.25) and v4.7.1 (vLLM v0.30/v0.31): blockwise mainloop and
+# fp8_accumulation.hpp are byte-identical between the two (git diff empty), so all cutlass@v4.4.2:include/cutlass/ lines hold for cutlass@v4.7.1:include/cutlass/.
+# sgl-kernel 0.4.4 variant at cutlass 57e3cfb is described under `sgl_kernel_0_4_4_variant`.
+
+kernel:
+  name: KernelTmaWarpSpecializedCooperativeFP8BlockScaledAccum
+  alias: "using KernelTmaWarpSpecializedCooperativeFP8BlockScaledAccum = KernelTmaWarpSpecializedCooperativeFP8Blockwise (: KernelTmaWarpSpecializedCooperative) — cutlass@v4.4.2:include/cutlass/gemm/dispatch_policy.hpp:130,135"
+  builder: "BlockScaled builder -> MainloopSm90TmaGmmaWarpSpecializedBlockwiseFP8, AtomLayout 2x1x1 — cutlass@v4.4.2:include/cutlass/gemm/collective/builders/sm90_gmma_builder.inl:1051-1180 (enable_if :1078-1084, IsCooperative :1125-1129, policy :1156-1158)"
+  mainloop_source: "cutlass@v4.4.2:include/cutlass/gemm/collective/sm90_mma_tma_gmma_ss_warpspecialized_fp8_blockwise_scaling.hpp"
+  kernel_source: "cutlass@v4.4.2:include/cutlass/gemm/kernel/sm90_gemm_tma_warpspecialized_cooperative.hpp (same kernel as Cooperative FastAccum)"
+  used_by:
+    vllm: "M % 4 == 0 (no swap): OutType, ScaleGranularity (M=1, N=128, K=128), tile 128x128x128, cluster 1x2x1, epilogue TmaWarpSpecializedCooperative, LinearCombination (ElementC=void) — vllm@v0.24.0:csrc/libtorch_stable/quantization/w8a8/cutlass/c3x/scaled_mm_blockwise_sm90_fp8_dispatch.cuh:204-217, ScaleConfig SFA MN-major / SFB K-major :58-64, ElementC void :49, epilogue :74-91 (identical at v0.25/v0.30/v0.31)"
+    scheduler_tag: "GemmUniversal<..., CollectiveMainloop, CollectiveEpilogue> with no scheduler -> void -> PersistentTileSchedulerSm90 — vllm@v0.24.0:csrc/libtorch_stable/quantization/w8a8/cutlass/c3x/scaled_mm_blockwise_sm90_fp8_dispatch.cuh:125-126, cutlass@v4.4.2:include/cutlass/gemm/kernel/tile_scheduler.hpp:105-127"
+
+cta:
+  producer_warps:
+    count: "1 warpgroup, 2 warps active"
+    roles:
+      - "warp 0 Mainloop: TMA A, TMA B, TMA SFA (IsTmaLoadSFA) per k-block — cutlass@v4.4.2:include/cutlass/gemm/kernel/sm90_gemm_tma_warpspecialized_cooperative.hpp:600-665, cutlass@v4.4.2:include/cutlass/gemm/collective/sm90_mma_tma_gmma_ss_warpspecialized_fp8_blockwise_scaling.hpp:574-605"
+      - "warp 3 MainloopAux: cp.async of SFB (ScaleNsPerTile=1 < 32 -> not TMA) per k-block, then producer_commit with cpasync_barrier_arrive_noinc — cutlass@v4.4.2:include/cutlass/gemm/kernel/sm90_gemm_tma_warpspecialized_cooperative.hpp:667-700, mainloop :668-700"
+      - "warp 1 scheduler / warp 2 epilogue-C load: idle (static scheduler, C void)"
+    scale_tma_rule: "IsTmaLoadSFA = ScaleMsPerTile(128)>=32 && ScaleNsPerTile(1)<32 && MMajorSFA -> true; IsTmaLoadSFB -> false; NumProducerThreadEvents = 33 (1 TMA arrive + 32 cp.async lanes) — mainloop :141-146"
+  consumer_warpgroups: 2
+  consumer_mode: cooperative
+  cooperative_detail: "WG0/WG1 each own 64 of the 128 tile rows, same k-block/stage; coupled only through full/empty barriers of the shared stage — cutlass@v4.4.2:include/cutlass/gemm/collective/builders/sm90_gmma_builder.inl:1128-1129, kernel :469"
+  registers_per_thread:
+    producer_WG: "setmaxnreg.dec 40 — kernel :150,559"
+    consumer_WGs: "setmaxnreg.inc 232 (RegsPerThread = 128*128/256 = 64 < 208) — kernel :132-151,769"
+    accumulators: "accum 64 fp32 + accum_temp 64 fp32 (make_fragment_like) per consumer thread — mainloop :874"
+  threads_per_cta: 384
+  smem_bytes:
+    formula: "pipelines + tensors{epilogue + mainloop: Stages*(A 16384 + B 16384) + SFA ScaleMsPerTile*4*Stages + SFB ScaleNsPerTile*4*Stages (128-B aligned arrays)} — mainloop :187-217, kernel :163-181"
+  occupancy_limit: {launch_bounds: "(384,1)", ctas_per_sm: 1, persistent: true}
+
+pipeline:
+  stages:
+    formula: "(232448 - round_up(carveout,128)) / (round_up(BM*BK + BN*BK + 4*ScaleMsPerTile + 4*ScaleNsPerTile, 128) + 16) — cutlass@v4.4.2:include/cutlass/gemm/collective/builders/sm90_gmma_builder.inl:88-107,1154-1155"
+    hand_derived_value: 6
+    derivation: "stage = round_up(16384+16384+512+4,128)+16 = 33424; carveout = coop epi D only (C void): 128*32*2 stages*2 B = 16384 + barriers -> 16512; (232448-16512)/33424 = 6"
+  stage_bytes: {A: 16384, B: 16384, scale_A: "512 (128 fp32, TMA)", scale_B: "4 (1 fp32, cp.async)"}
+  expect_tx: "TmaTransactionBytes = A + B + SFA(512) + SFB(0, not TMA) — mainloop :403-413"
+  multicast: "cluster 1x2 -> A multicast to the 2 N-CTAs (each issues 8192 B of A); B unicast; SFA/SFB never multicast (mcast_mask_sf = 0) — cutlass@v4.4.2:include/cutlass/gemm/collective/builders/sm90_gmma_builder.inl:1134-1135, mainloop :552-572,591-599"
+  producer_sequence_per_k_block:
+    warp0:
+      - [producer_acquire, "stage s", "-", "empty[s]; arrive_and_expect_tx(full[s], 33280) — mainloop :577"]
+      - [tma_load, A, "16384 (8192 issued per CTA)", "full[s] — :587"]
+      - [tma_load, B, 16384, "full[s] — :588"]
+      - [tma_load, SFA, 512, "full[s] — :591-595"]
+    warp3_aux:
+      - [producer_acquire, "stage s", "-", "empty[s] — :671"]
+      - [cp_async, SFB, "4 (lane 0 only: thread_idx < ScaleNsPerTile)", "— :682-687,694-696"]
+      - [producer_commit, "-", "-", "cp.async.mbarrier.arrive.noinc on full[s] by all 32 lanes — :697-699"]
+  consumer_sequence_per_k_block:   # identical for both WGs; mainloop :885-976 (k-blocks 0..K-2) and :977-1076 (last)
+    instruction: "MMA_64x128x32_F32E4M3E4M3_SS_TN — cutlass@v4.4.2:include/cute/arch/mma_sm90.hpp:1700-1701"
+    wgmma_per_k_block_per_WG: "(64/64)*(128/32) = 4"
+    constants: "NumSplitsM = BM/128 = 1 (:208); ScaleMsPerTile=128, ScaleNsPerTile=1, ScaleMsPerWave=128 (:864-865); ScalePromotionInterval = 128/32 = 4 (:130)"
+    sequence:
+      - {op: wait_full, stage: s_t, cite: ":887 (first k-block :876-877)"}
+      - {op: ld_shared, what: SFB, bytes: "4 (1 distinct fp32; stride-0 broadcast fragment)", cite: ":896"}
+      - {op: ld_shared, what: SFA, bytes: "8 per thread (2 distinct rows of the m64 fragment); 256 B per WG", cite: ":904"}
+      - {op: other, what: "accumulate_ = ScaleOut::Zero (Interval==4 branch: accum_temp restarted every k-block)", cite: ":912-915"}
+      - {op: other, what: "warpgroup_fence_operand + warpgroup_arrive", cite: ":917-918"}
+      - {op: wgmma, count: 4, into: accum_temp, cite: ":920-925"}
+      - {op: commit, cite: ":926"}
+      - {op: other, what: "FMUL SFA_i *= SFB on 2 distinct scale regs per thread (issued while wgmma runs)", cite: ":936-941"}
+      - {op: "warpgroup_wait(0)", N: 0, cite: ":950"}
+      - {op: release_stage, stage: s_t, cite: ":951-955 (is_last always true with NumSplitsM=1); then consumer_try_wait(s_{t+1})"}
+      - {op: promote_fp32, what: "accum(i) += accum_temp(i) * SFA(i)", flops_per_thread: "64 FFMA", flops_per_tile: "128*128 = 16384 FFMA per k-block", cite: ":961-963 -> :734-742 -> cutlass@v4.4.2:include/cutlass/gemm/collective/fp8_accumulation.hpp:247-255,94-105"}
+    last_k_block_extra: "same sequence without the try_wait; Interval==4 so no residue promotion — :977-1076"
+  promotion_placement: "AFTER warpgroup_wait<0> and AFTER the stage release, i.e. the k-block's wgmmas are fully retired before the FFMA promote; the next k-block's wgmma is issued only after the promote finishes (no wgmma in flight across the promote for this WG)."
+  promotion_interval: "ScalePromotionInterval = ScaleGranularityK / MMA_K = 128/32 = 4 wgmma k-steps = exactly one 128-deep k-block: promote every k-block (the generic mma_count/prepare_if_needed path is compiled out, `!= 4` branches) — :130-135,906-915,734-742"
+  warpgroup_wait_depth: "0 every k-block (K_PIPE_MMAS=1 is declared at :403 but not used by this mma()); mma_tail is empty — :950,1039,1080-1082"
+  stage_release_vs_wgmma: "s_t released right after its own wgmmas complete (no lag)"
+  tensor_core_gap_per_k_block_per_WG: "wait<0> drain + release + 64 FFMA + consumer_wait + 2 LDS before the next wgmma issue; the other cooperative WG runs the same phase concurrently on its half, so the gap is not filled by it except by skew"
+  k_block_size: "BK = 128 = ScaleGranularityK"
+  k_tail: "ceil(K/128) k-blocks; A/B OOB zero-filled by TMA; SFB cp.async predicated by elem_less on the scale shape (:675-687)"
+
+epilogue:
+  fusion: "LinearCombination<ElementD, float, void, float>: D = alpha*acc (+ beta*C, C void -> no C load) — vllm@v0.24.0:csrc/libtorch_stable/quantization/w8a8/cutlass/c3x/scaled_mm_blockwise_sm90_fp8_dispatch.cuh:73-91, cutlass@v4.4.2:include/cutlass/epilogue/fusion/sm90_callbacks_tma_warpspecialized.hpp:126-134"
+  flops_per_element: "alpha*acc FMUL + beta-FMA node with void source: whether the compiler elides it is undeterminable without SASS (<= 2 flops) + cvt to bf16/fp16"
+  schedule: "TmaWarpSpecializedCooperative: epi tile 128x32 -> 4 subtiles; ReuseSmemC=false (C void); DelayTmaStore=true; StagesD=2 — cutlass@v4.4.2:include/cutlass/epilogue/collective/builders/sm90_builder.inl:69-84,117-121"
+  ops_per_subtile: "visit (2 flops) -> [DelayTmaStore: issue TMA store of PREVIOUS subtile: fence, NamedBarrier(256), store 8192 B, commit] -> wait_group.read<1> (not-ReuseSmemC acquire placed just before the smem write) -> NamedBarrier -> STSM 8192 B; last subtile stored after the loop — cutlass@v4.4.2:include/cutlass/epilogue/collective/sm90_epilogue_tma_warpspecialized.hpp:861-875,896,913-916"
+  overlap: "same as Cooperative FastAccum: no overlap of epilogue math with mainloop math (both WGs in the epilogue); producer prefetches next tile; TMA stores drained only at kernel end — cutlass@v4.4.2:include/cutlass/gemm/kernel/sm90_gemm_tma_warpspecialized_cooperative.hpp:775-866"
+
+scheduler:
+  persistent: true
+  grid: "cluster 1x2, max_active_clusters 0 -> GPC heuristic: 132 CTAs on 132 SMs, truncated to tiles — cutlass@v4.4.2:include/cutlass/gemm/kernel/tile_scheduler_params.h:212-308"
+  raster: "Heuristic (tiles_n > tiles_m -> AlongM else AlongN); swizzle 1 — cutlass@v4.4.2:include/cutlass/gemm/kernel/tile_scheduler_params.h:330-352"
+  split_k_stream_k: none
+
+extra_kernels:
+  - "none inside the CUTLASS call (workspace 0)"
+
+sgl_kernel_0_4_4_variant:
+  used_by: "sgl-kernel 0.4.4 fp8_blockwise_scaled_mm on sm90: KernelTmaWarpSpecializedCooperativeFP8Blockwise, tile 128x128x128, cluster 1x2x1, scale tile 1x128x128, ElementC void, epilogue Sm90EVT<Sm90AccFetch> (no alpha); StreamKScheduler when K > 3N else PersistentScheduler — sglang@3e97c9239f:sgl-kernel/csrc/cutlass_extensions/gemm/fp8_blockwise_gemm_sm90_dispatch.cuh:22-113,180-198, call sglang@3e97c9239f:sgl-kernel/csrc/gemm/fp8_blockwise_gemm_kernel.cu:474-483"
+  sgl_kernel_0_4_7: "no CUTLASS sm90 dense blockwise GEMM file remains (only MoE / expert-specialization blockwise) — git ls-tree sglang@4358a1617c:python/sglang/kernels/aot/csrc"
+  cutlass_pin: 57e3cfb47a2d
+  mainloop_difference_vs_4.4.2: "57e3cfb mma(): prologue k-block does NOT release; each loop k-block does wgmma x n -> commit -> FMUL scales -> warpgroup_wait<0> -> consumer_release(PREVIOUS stage) -> promote; i.e. same promote-after-wait<0> placement but stage release lags one k-block; no NumSplitsM loop — cutlass@57e3cfb47a2d:include/cutlass/gemm/collective/sm90_mma_tma_gmma_ss_warpspecialized_fp8_blockwise_scaling.hpp:845-976"
+  epilogue_difference_vs_4.4.2: "57e3cfb tma_store_fn always does wait_group.read right after each commit (acquire inside the store lambda) instead of just before the next smem write — cutlass@57e3cfb47a2d:include/cutlass/epilogue/collective/sm90_epilogue_tma_warpspecialized.hpp:754-758 vs cutlass@v4.4.2:include/cutlass/epilogue/collective/sm90_epilogue_tma_warpspecialized.hpp:754-760,869-875"
+  stream_k: "undeterminable in this pass: StreamK decomposition/reduction (workspace, fixup bytes, separate reduction) for K > 3N was not lowered"

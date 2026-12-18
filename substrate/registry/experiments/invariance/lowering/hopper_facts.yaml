@@ -1,0 +1,160 @@
+# sm_90 (Hopper) facts for a hardware-only GPU cost model: H100 SXM5 and H200 SXM.
+# Gathered 2026-12-17. Every value has `src` (URL + section, or file@ref:line) and `kind`:
+#   datasheet     - NVIDIA product page / datasheet table
+#   documentation - CUDA docs, PTX ISA, CUDA driver API, the architecture whitepaper text
+#   header        - cuda_occupancy.h (the occupancy-calculator logic NVIDIA ships)
+#   derived       - arithmetic on cited values (formula given)
+#   third_party   - not published by NVIDIA; recorded only so the gap is visible
+#
+# Source keys:
+#   PG_CC   = https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html
+#             (CUDA Programming Guide 5.1; Tables 32-36, 39)
+#   PG_CLU  = https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/intro-to-cuda-cpp.html  section 2.1.10
+#   PG_L1   = https://docs.nvidia.com/cuda/cuda-programming-guide/03-advanced/advanced-kernel-programming.html section 3.2.6
+#   HTG     = https://docs.nvidia.com/cuda/hopper-tuning-guide/index.html  (sections 1.4.x)
+#   PTX     = https://docs.nvidia.com/cuda/parallel-thread-execution/index.html  (PTX ISA 9.5 page)
+#   DRV_TMA = https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__TENSOR__MEMORY.html (cuTensorMapEncodeTiled)
+#   WP      = "NVIDIA H100 Tensor Core GPU Architecture" whitepaper V1.02 (gtc22-whitepaper-hopper.pdf).
+#             NVIDIA's own link (resources.nvidia.com/en-us-tensor-core/gtc22-whitepaper-hopper) is gated;
+#             copy read from https://www.ece.lsu.edu/koppel/gp/refs/gtc22-whitepaper-hopper.pdf
+#             sha256 2023ed533a66ea61ce9c8e84ff621c7ac595fd8d87c1a7aedf9bccd872fe6458 (mirror, not NVIDIA-hosted).
+#             Its H100 numbers are explicitly "preliminary"; the shipping datasheet supersedes them.
+#   DS_H100 = https://www.nvidia.com/en-us/data-center/h100/  (Specifications table, H100 SXM column; "* With sparsity")
+#   DS_H200 = https://www.nvidia.com/en-us/data-center/h200/  (Specifications table, H200 SXM column; "2 With sparsity",
+#             "1 Preliminary specifications")
+#   HDR     = cuda_occupancy.h from NVIDIA wheel nvidia-cuda-runtime-cu12==12.9.79
+#             (wheel sha256 25bba2dfb01d48a9b59ca474a1ac43c6ebf7011f1b0b8cc44f54eb6ac48a96c3,
+#              header sha256 ab4894501e14145facc8e3edbc66c6ba68b4197d4d6145d3708cd96285c04590)
+#   BLOG_G  = https://developer.nvidia.com/blog/constant-time-launch-for-straight-line-cuda-graphs-and-other-performance-enhancements
+
+compute_capability: {value: "9.0", src: "WP p.41 Table 4; PG_CC Table 33", kind: documentation}
+
+device:
+  sms:
+    h100_sxm: {value: 132, src: "WP p.18 ('8 GPCs, 66 TPCs, 2 SMs/TPC, 132 SMs per GPU'), WP p.39 Table 3", kind: documentation}
+    h200_sxm: {value: 132, src: "not stated on DS_H200; inferred: same GH100 and DS_H200 peak TFLOPS identical to DS_H100 in every row", kind: derived, note: "confirm with cudaGetDeviceProperties.multiProcessorCount if ever available"}
+    full_gh100: {value: 144, src: "WP p.18", kind: documentation}
+  gpcs_h100_sxm: {value: 8, src: "WP p.18", kind: documentation, note: "66 TPCs over 8 GPCs is not uniform (8.25 TPC/GPC); per-GPC SM count, which bounds cluster co-scheduling, is not published"}
+  tensor_cores_per_sm: {value: 4, src: "WP p.18, p.39 Table 3", kind: documentation}
+  fp32_cores_per_sm: {value: 128, src: "WP p.39 Table 3", kind: documentation}
+
+sm_limits:
+  warp_size: {value: 32, src: "PG_CC Table 33", kind: documentation}
+  max_threads_per_block: {value: 1024, src: "PG_CC Table 33", kind: documentation}
+  max_threads_per_sm: {value: 2048, src: "PG_CC Table 33 (9.0 column)", kind: documentation}
+  max_warps_per_sm: {value: 64, src: "PG_CC Table 33; WP p.41 Table 4", kind: documentation}
+  max_ctas_per_sm: {value: 32, src: "PG_CC Table 33; HTG 1.4.1.1; HDR:756-757 (case 9 -> 32)", kind: documentation}
+  registers_per_sm: {value: 65536, src: "PG_CC Table 34 ('64 K'); HTG 1.4.1.1", kind: documentation}
+  registers_per_block_max: {value: 65536, src: "PG_CC Table 34", kind: documentation}
+  registers_per_thread_max: {value: 255, src: "PG_CC Table 34; HTG 1.4.1.1", kind: documentation, note: "HDR:642-666 uses 256 as its allocation cap for cc 9; the documented usable maximum is 255"}
+  register_alloc_granularity_regs_per_warp: {value: 256, src: "HDR:671-693; Best Practices Guide 11.1.1 ('rounded up to the nearest 256 registers per warp')", kind: header}
+  register_sub_partitions: {value: 4, src: "HDR:698-722", kind: header, note: "regs are allocated per sub-partition (16384 regs each); CTA warp count is rounded up to a multiple of 4 for the per-CTA hardware check (HDR:1490-1496)"}
+  barriers_per_cta_slot: {value: 2, src: "HDR:1584-1585 (numBarriersAvailable = ctaLimitBlocks*2 = 64 per SM)", kind: header}
+  max_resident_grids_per_device: {value: 128, src: "PG_CC Table 33", kind: documentation}
+
+shared_memory:
+  l1_plus_smem_per_sm_bytes: {value: 262144, src: "PG_CC Table 35 ('9.0 | 256'); HTG 1.4.2.4; WP p.22", kind: documentation}
+  smem_per_sm_max_bytes: {value: 233472, src: "PG_CC Table 34 (228 KB); HTG 1.4.1.1", kind: documentation}
+  smem_per_block_max_optin_bytes: {value: 232448, src: "PG_CC Table 34 (227 KB); HTG 1.4.1.1", kind: documentation}
+  smem_per_block_default_bytes: {value: 49152, src: "PG_CC Table 34 footnote [4] / Table 39 ('without opt-in (48 KB)')", kind: documentation}
+  reserved_smem_per_block_bytes: {value: 1024, src: "HTG 1.4.2.4 ('CUDA reserves 1 KB of shared memory per thread block'); HDR:1370 and HDR:1160-1162 add it", kind: documentation}
+  smem_alloc_granularity_bytes: {value: 128, src: "HDR:613-637 (case 9 -> 128)", kind: header}
+  carveout_capacities_kb: {value: [0, 8, 16, 32, 64, 100, 132, 164, 196, 228], src: "PG_CC Table 35; HTG 1.4.2.4; HDR:886-1005", kind: documentation}
+  carveout_rounding: {value: "integer-percent carveout maps to the next larger supported capacity; driver treats it as a hint", src: "PG_L1 3.2.6; HDR:1041-1048", kind: documentation}
+  carveout_overridden_if_cta_needs_more: {value: true, src: "HDR:1403-1416 (if preference < per-CTA allocation, SM smem = align_up(per-CTA allocation))", kind: header}
+  banks: {value: 32, src: "PG_CC Table 34", kind: documentation}
+
+l2:
+  size_bytes_h100_sxm: {value: 52428800, src: "WP p.18 ('50 MB L2 Cache'); HTG 1.4.2.2", kind: documentation}
+  size_bytes_full_gh100: {value: 62914560, src: "WP p.18 ('60 MB')", kind: documentation}
+  size_bytes_h200_sxm: {value: null, src: "not on DS_H200", kind: third_party, note: "presumed 50 MB (same GH100); unpublished by NVIDIA for H200"}
+  partitioning: {value: "partitioned crossbar; each partition caches data for SMs in GPCs directly connected to it", src: "WP p.37 'H100 L2 Cache'", kind: documentation, note: "number of partitions, near/far latency and cross-partition bandwidth are NOT published for H100 (HTG does not describe L2 partitioning)"}
+  residency_control: {value: true, src: "PG_CC Table 32 ('L2 Cache Residency Management' 9.0 Yes)", kind: documentation}
+
+clusters:
+  max_portable_cluster_ctas: {value: 8, src: "PG_CLU 2.1.10 ('a maximum of 8 thread blocks in a cluster is supported as a portable cluster size'); HTG 1.4.1.3", kind: documentation}
+  max_nonportable_cluster_ctas: {value: 16, src: "HTG 1.4.1.3 ('nonportable cluster size of 16 by opting in'); WP p.41 Table 4", kind: documentation}
+  cluster_scope: {value: "CTAs of a cluster are co-scheduled on SMs of one GPC", src: "WP p.29 Thread Block Clusters ('Clusters in H100 run concurrently across SMs within a GPC')", kind: documentation}
+  distributed_smem: {value: "read/write/atomics on other CTAs' smem in the cluster", src: "HTG 1.4.1.3", kind: documentation}
+  ptx_directive: {value: ".maxclusterrank / .reqnctapercluster; requires sm_90", src: "PTX 11.8.1, 11.8.3", kind: documentation}
+
+tma:
+  tensor_rank: {value: "1..5", src: "PTX 5.5.1 ('Tensors can have dimensions: 1D, 2D, 3D, 4D or 5D'); DRV_TMA cuTensorMapEncodeTiled; HTG 1.4.1.2", kind: documentation}
+  box_dim_max_elements: {value: 256, src: "DRV_TMA cuTensorMapEncodeTiled ('boxDim ... less than or equal to 256')", kind: documentation}
+  box_inner_bytes_multiple: {value: 16, src: "DRV_TMA ('boxDim[0] * elementSizeInBytes ... multiple of 16 bytes'); PTX 5.5.3.1", kind: documentation}
+  global_address_alignment_bytes: {value: 16, src: "DRV_TMA ('globalAddress ... must be 16 byte aligned'; 32 for INTERLEAVE_32B)", kind: documentation}
+  global_strides: {value: "multiple of 16 B, < 2^40", src: "DRV_TMA", kind: documentation}
+  global_dim_max: {value: "2^31", src: "DRV_TMA", kind: documentation}
+  element_strides_max: {value: 8, src: "DRV_TMA", kind: documentation}
+  swizzle_inner_box_limit_bytes: {value: {SWIZZLE_32B: 32, SWIZZLE_64B: 64, SWIZZLE_128B: 128}, src: "DRV_TMA", kind: documentation}
+  bulk_copy_size_alignment: {value: "size multiple of 16 B, addresses 16 B aligned", src: "PTX 9.7.10.28.4.1 cp.async.bulk", kind: documentation}
+  tma_throughput: {value: null, kind: third_party, note: "no NVIDIA-published bytes/clk for TMA"}
+
+wgmma:
+  isa_requirement: {value: "sm_90a (architecture-specific target)", src: "PTX 9.7.17.5.2 wgmma.mma_async, Target ISA Notes ('Requires sm_90a')", kind: documentation}
+  warpgroup: {value: "4 contiguous warps, first warp-rank multiple of 4", src: "PTX 9.7.17.1", kind: documentation}
+  shapes_dense:  # PTX 9.7.17.2 Matrix Shape table
+    f16_bf16: {value: "m64nNk16, N in 8..256 step 8", src: "PTX 9.7.17.2", kind: documentation}
+    tf32: {value: "m64nNk8, N in 8..256 step 8", src: "PTX 9.7.17.2", kind: documentation}
+    e4m3_e5m2: {value: "m64nNk32, N in 8..256 step 8", src: "PTX 9.7.17.2", kind: documentation}
+    s8_u8: {value: "m64nNk32, N in {8,16,24,32,48,64,80,...,256} (step 16 above 32)", src: "PTX 9.7.17.2", kind: documentation}
+    b1: {value: "m64nNk256", src: "PTX 9.7.17.5.1.1.4 (fragment section title)", kind: documentation}
+  shapes_sparse: {value: "f16/bf16 m64nNk32, tf32 m64nNk16, e4m3/e5m2 m64nNk64", src: "PTX 9.7.17.2 (sparse rows)", kind: documentation}
+  mma_sync_shapes: {value: "see PTX 9.7.16.1 Matrix Shape (warp-level mma.sync still available on sm_90)", src: "PTX 9.7.16.1", kind: documentation}
+
+# Dense tensor-core FLOP (2*FMA) per clock per SM. NVIDIA does not print these numbers for H100;
+# they are derived from (a) A100 published peaks + clock + SMs and (b) WP's per-SM, clock-for-clock ratios.
+#   A100 per-SM/clk = peak / (108 SMs * 1.410 GHz)  (WP p.39 Table 3, A100 column)
+#   H100 per-SM/clk = 2x A100 "on equivalent data types" (WP p.22: "On a per SM basis, the Tensor Cores
+#                     deliver 2x the MMA ... rates of the A100 SM ... and 4x ... using the new FP8")
+tensor_dense_flop_per_clk_per_sm:
+  fp16_bf16: {value: 4096, kind: derived, src: "A100 312 TF/(108*1.41e9)=2049 -> 2048; x2 (WP p.22)"}
+  fp8:       {value: 8192, kind: derived, src: "4x A100 FP16 (WP p.22); WP p.23 'doubles throughput compared to FP16'"}
+  tf32:      {value: 2048, kind: derived, src: "A100 156 TF -> 1024; x2 (WP p.22, p.25 Fig.11)"}
+  int8:      {value: 8192, kind: derived, src: "A100 624 TOPS -> 4096; x2 (WP p.22, p.25 Fig.11)"}
+  fp64:      {value: 256,  kind: derived, src: "A100 19.5 TF -> 128; x2"}
+  sparse_multiplier: {value: 2, src: "WP p.22 ('Sparsity ... doubling the performance'); DS_* sparsity footnotes", kind: documentation}
+  accumulate_dtype_effect: {value: "none: FP16- and FP32-accumulate peaks equal for FP8/FP16", src: "WP p.39 Table 3", kind: documentation}
+
+clocks:
+  h100_sxm_max_boost_mhz: {value: 1980, kind: third_party, src: "not found on any nvidia.com page; e.g. https://www.techpowerup.com/gpu-specs/h100-sxm5.c3900"}
+  h100_sxm_base_mhz: {value: 1590, kind: third_party, src: "same as above"}
+  clock_implied_by_datasheet_tensor_peaks_mhz:
+    value: 1830
+    kind: derived
+    src: "DS_H100 BF16 1,979 TF sparse -> 989.5 dense / (132 SM * 4096) = 1.830 GHz; FP8 3,958 -> 1979/(132*8192)=1.830; TF32 989 -> 494.5/(132*2048)=1.829. DS_H200 identical."
+  clock_implied_by_datasheet_fp32_fp64_mhz:
+    value: 1980
+    kind: derived
+    src: "DS_H100 FP32 67 TF / (132 * 128 cores * 2) = 1.983 GHz; FP64 Tensor 67 TF / (132*256) = 1.983 GHz"
+    note: "the datasheet's tensor and non-tensor peaks imply DIFFERENT clocks (1830 vs ~1980 MHz); NVIDIA does not state which clock each assumes. WP Table 3 lists H100 boost clock as 'Not Finalized'."
+  wp_preliminary_tensor_peak: {value: "FP16 1000 TF dense, FP8 2000 TF dense", src: "WP p.20 Table 1 (preliminary)", kind: documentation}
+  clock_definition: {value: "GPU Peak Clock and GPU Boost Clock are synonymous for NVIDIA Data Center GPUs", src: "WP p.40 Table 3 footnote 3", kind: documentation}
+
+datasheet_peaks:   # as printed; tensor values are WITH sparsity
+  h100_sxm: {fp64: 34e12, fp64_tensor: 67e12, fp32: 67e12, tf32_tensor_sparse: 989e12, bf16_tensor_sparse: 1979e12, fp16_tensor_sparse: 1979e12, fp8_tensor_sparse: 3958e12, int8_tensor_sparse: 3958e12, src: DS_H100, kind: datasheet}
+  h200_sxm: {fp64: 34e12, fp64_tensor: 67e12, fp32: 67e12, tf32_tensor_sparse: 989e12, bf16_tensor_sparse: 1979e12, fp16_tensor_sparse: 1979e12, fp8_tensor_sparse: 3958e12, int8_tensor_sparse: 3958e12, src: DS_H200, kind: datasheet}
+
+memory:
+  h100_sxm_capacity_bytes: {value: 80e9, src: "DS_H100 'GPU Memory 80GB'", kind: datasheet}
+  h100_sxm_hbm_bw_Bps: {value: 3.35e12, src: "DS_H100 'GPU Memory Bandwidth 3.35TB/s'", kind: datasheet, note: "WP Table 3 preliminary 3000 GB/s; HTG 1.4.2.1 'up to 3 TB/s'"}
+  h100_sxm_hbm: {value: "HBM3, 5 stacks, 10x512-bit controllers (5120-bit)", src: "WP p.18, p.40 Table 3", kind: documentation}
+  h200_sxm_capacity_bytes: {value: 141e9, src: "DS_H200", kind: datasheet}
+  h200_sxm_hbm_bw_Bps: {value: 4.8e12, src: "DS_H200 'GPU Memory Bandwidth 4.8TB/s' (HBM3e)", kind: datasheet}
+  ecc: {value: "HBM sideband ECC (no capacity or bandwidth carve-out stated)", src: "WP p.38 ECC Memory Resiliency", kind: documentation}
+
+interconnect:
+  nvlink_total_bidir_Bps: {value: 900e9, src: "DS_H100 / DS_H200 'NVLink: 900GB/s'; HTG 1.4.3", kind: datasheet}
+  nvlink_links: {value: 18, src: "HTG 1.4.3; WP p.47", kind: documentation}
+  nvlink_per_link_bidir_Bps: {value: 50e9, src: "HTG 1.4.3 ('same bidirectional data rate of 50 GB/s per link')", kind: documentation}
+  nvlink_per_direction_Bps: {value: 450e9, src: "900/2", kind: derived}
+  pcie: {value: "Gen5 x16, 128 GB/s total (64 GB/s each direction)", src: "DS_H100/DS_H200 'PCIe Gen5: 128GB/s'; WP p.49", kind: datasheet}
+
+launch_overhead:
+  kernel_launch_us: {value: null, kind: third_party, note: "NVIDIA publishes no per-kernel launch latency for H100"}
+  graph_repeat_launch_cpu_us:
+    value: "~2.5 us + ~1 ns/node (straight-line graphs, >=10 nodes; 4-root graph ~6 us)"
+    src: "BLOG_G (CUDA 12.6 vs 11.8)"
+    kind: documentation
+    note: "measured on GeForce RTX 3060 + Xeon Silver 4208, not H100; device-side inter-kernel gain 'up to 60 ns/node'; Table 1 repeat-launch device runtime 7 us for 10 nodes, 53 us for 100 nodes"
+  cublaslt_heuristic_host_cost: {value: "could take tens of microseconds", src: "https://docs.nvidia.com/cuda/cublas/index.html section 3.1.2 Heuristics Cache", kind: documentation, note: "default heuristics cache 8192 entries"}

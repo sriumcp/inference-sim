@@ -1,0 +1,172 @@
+# Activation-quant kernels inside the timed linear calls (memory-bound), sm_90 / H200.
+# Source-only; no compile, no GPU. "in_flight_per_thread" counts independent global loads a thread
+# issues before its first use (vector width x unroll), read from source. nvcc unrolling of runtime-bound
+# loops is undeterminable and is marked so. Per-SM residency assumes the register limit does not bind
+# (registers undeterminable without ptxas): <= 2048 threads/SM, <= 32 CTAs/SM (hopper_facts.yaml).
+#
+# Refs:
+#   VLLM25 = vllm@v0.25.0 (702f4814fe54), VLLM30 = vllm@v0.30.0 (ced6857afa0e), VLLM31 = vllm@v0.31.0 (db9527a46873)
+#     file: csrc/libtorch_stable/quantization/w8a8/fp8/per_token_group_quant.cu  (abbrev PTGQ)
+#   SGL    = sglang@v0.5.20 (94602c9c2b7c)
+#   TRT20/TRT29 = TensorRT-LLM@v1.3.0rc20 / @v1.3.0rc29 (local copies in scratchpad/notes-trtllm/rc20|rc29)
+#   FI     = flashinfer@v0.6.12 (d768c14e7cf5) .. v0.7.0.post1 (946200de1ae9); kernel file blob
+#            5cc4143cd1bf identical at v0.6.12, v0.6.13, v0.6.18.post1, v0.7.0.post1
+
+vllm_per_token_group_quant_fp8:
+  entry: "torch.ops._C.per_token_group_fp8_quant (block-FP8 path; +quant_fp8 forced, see vllm_fp8_linear.md (d))"
+  v0.25.0:
+    kernel: "per_token_group_quant_8bit_kernel (VLLM25:PTGQ:98-163)"
+    grid: "num_groups/gpb, gpb = largest of {16,8,4,2,1} dividing num_groups (VLLM25:PTGQ:166-180,212-216)"
+    block: "gpb*16 threads; 16 threads per 128-element group (VLLM25:PTGQ:106)"
+    smem: "gpb*128*2 B dynamic (VLLM25:PTGQ:255-257)"
+    passes_over_global: "1 read (group staged into smem), 1 write"
+    per_thread_loop: |
+      pass 1 (VLLM25:PTGQ:42-75 ComputeGroupScale -> vectorize_with_alignment<8>):
+        1 x 16 B ld.global (8 bf16) per thread for an aligned 256-B group (128/8 = 16 vectors over 16 lanes, one
+        iteration; vectorization_utils.cuh:43-56 strided loop), abs-max, st.shared 16 B
+      reduce: 4 x __shfl_xor_sync within the 16-lane half-warp (VLLM25:PTGQ:21-40); lane 0 stores the fp32 scale (4 B)
+      __syncthreads (VLLM25:PTGQ:156)
+      pass 2 (VLLM25:PTGQ:77-96 QuantizeGroup): 16 B ld.shared -> 8 B st.global (8 fp8) per thread
+    in_flight_per_thread: "16 B (one load)"
+    in_flight_per_cta: "gpb*256 B (= the whole tile)"
+    grid_stride: "no (one group per 16-thread team, one shot)"
+    reduction: "warp shuffle only (no atomics, no block reduce)"
+    pdl: "yes: cudaLaunchKernelEx + ProgrammaticStreamSerialization=1 (VLLM25:PTGQ:222-241); cudaGridDependencySynchronize at kernel start, before any load (:123); cudaTriggerProgrammaticLaunchCompletion at the end, after the stores (:162). Only launch latency is hidden; loads wait for the primary to finish."
+  v0.30.0:
+    change: "same per-thread loop; grid = ceil(num_groups/gpb), gpb computed from (M rounded up to even)*G; bounds-checked instance when num_groups%gpb != 0 (VLLM30:PTGQ:218-231, kernel :101-169 valid_group guard)"
+    pdl: "same (VLLM30:PTGQ:248; wait :119; trigger :168)"
+  v0.31.0:
+    kernel: "per_token_group_quant_8bit_register_kernel (VLLM31:PTGQ:183-301) when CanUseRegisterPath: group 128, fp16/bf16, input and output_q contiguous and 16-B aligned (VLLM31:PTGQ:307-320,388-389). Otherwise the v0.30 smem kernel."
+    grid: "ceil(num_groups/32) (VLLM31:PTGQ:390-395)"
+    block: "256 threads, 8 threads per group, 32 groups per CTA"
+    smem: 0
+    passes_over_global: "1 read, 1 write (register-resident)"
+    per_thread_loop: |
+      cudaGridDependencySynchronize (:209-211); 2 x 16 B ld.global (uint4 x2 = 16 bf16, independent) (:222-230)
+      abs-max over 16 values; 3 x __shfl_xor_sync within the 8-lane group (:250-253)
+      lane 0 stores the fp32 scale (:267-274); 16 divides; 1 x 16 B st.global (16 fp8) (:282-296); trigger (:298-300)
+    in_flight_per_thread: "32 B (2 loads)"
+    in_flight_per_cta: "8 KiB"
+    grid_stride: "no"
+    reduction: "warp shuffle only"
+    pdl: "yes: LAUNCH_REGISTER_INST uses ProgrammaticStreamSerialization=1 (VLLM31:PTGQ:443-462)"
+  per_sm_upper_bound_bytes_in_flight: "v0.25/v0.30: 2048 thr x 16 B = 32 KiB; v0.31: 2048 thr x 32 B = 64 KiB (only if the grid has >=8 CTAs per SM; at decode the grid is tiny, e.g. K=7168, M=1 -> 7/4/2 CTAs)"
+  bytes: "read 2*M*K, write M*K + 4*M*K/128"
+
+sgl_per_token_quant_fp8:
+  entry: "SGL:python/sglang/kernels/ops/quantization/fp8_kernel.py:804-820 -> JIT per_token_quant_fp8 (CUDA import at :53-57)"
+  source: "SGL:python/sglang/kernels/jit/csrc/gemm/per_token_quant_fp8.cuh"
+  dispatch: "warp kernel if M >= sm_count*2*8 (=2112 on 132 SMs), else CTA kernel (:117-131). kVecSize = 16/sizeof(T) = 8 when K%8==0, else 4 (:157-174)"
+  cta_kernel:
+    grid: "M CTAs x 256 threads (one token per CTA) (:128-129)"
+    per_thread_loop: |
+      pass 1 (:83-91): for i = tid; i < K/8; i += 256: 16 B ld.global, abs-max  (runtime trip count K/2048; unroll by nvcc undeterminable)
+      reduce (:93-101): cta::reduce_max = warp butterfly shuffle -> smem[warp] -> __syncthreads -> warp 0 shuffle (include/sgl_kernel/cta.cuh:28-40); __syncthreads; thread 0 stores scale; __syncthreads
+      pass 2 (:104-114): same strided loop: 16 B ld.global again (second global read, L2-resident if the row fits) -> 8 B st.global (8 fp8)
+    in_flight_per_thread: ">= 16 B per pass (1 vector per iteration; more only if nvcc unrolls)"
+  warp_kernel:
+    grid: "cdiv(M,8) CTAs x 256 threads, one warp per token (:124-126)"
+    per_thread_loop: "pass 1: for i = lane; i < K/8; i += 32: 16 B ld.global (:41-49); warp::reduce_max (5 shuffles); lane 0 stores scale; pass 2: 16 B reload + 8 B store (:57-67)"
+    in_flight_per_thread: ">= 16 B per pass"
+  passes_over_global: "2 reads of the row (re-read in pass 2), 1 write"
+  reduction: "CTA kernel: warp shuffle + smem block reduce, 3 x __syncthreads; warp kernel: warp shuffle only. No atomics."
+  grid_stride: "strided loop within a token's row; one token per CTA (cta kernel) or per warp (warp kernel); no grid-stride across tokens"
+  pdl: "no: host::LaunchKernel without .enable_pdl/.config(use_pdl) (:125,:128); default use_pdl=false (include/sgl_kernel/utils.cuh:265-305)"
+  per_sm_upper_bound_bytes_in_flight: "2048 thr x 16 B = 32 KiB (per pass, without unroll); grid M CTAs, so at M < 132 most SMs are idle"
+  bytes: "read 2*2*M*K (two passes), write M*K + 4*M"
+
+sgl_per_token_group_quant_flat:
+  entry: "per_token_group_quant (JIT) via _run_per_token_group_quant_8bit_kernel (SGL:python/sglang/kernels/ops/quantization/fp8_kernel.py:528-604); used by the Triton block-FP8 fallback (row-major scales) and by the DeepGEMM path (column-major, TMA-aligned)"
+  source: "SGL:python/sglang/kernels/jit/csrc/gemm/per_token_group_quant.cuh"
+  geometry: "kBlockSize 256; kVecSize 16 elements (32 B) per lane; kNumLanes = 128/16 = 8 lanes per group (:231-233); 32 groups per CTA"
+  grid: "cdiv(M*G*8, 256), G = K/128 (:581-585)"
+  per_thread_loop: |
+    griddepcontrol.wait (:414) before any load
+    Vec32B load (:156-177): kMaxVecBytes = 16 on sm90 (include/sgl_kernel/utils.cuh:133) -> 2 x 16 B ld.global per lane (independent)
+    abs-max in packed bf16x2 (:290-295); warp::reduce_max<8> = 3 shuffles in the 8-lane subwarp (:296)
+    16 scale multiplies in fp32 (:320-327); 1 x 16 B st.global (16 fp8) (:330)
+    scale store: every one of the 8 lanes writes the same 4-B fp32 scale (no lane-0 guard; ScaleStoreArgs::store :106-137)
+    griddepcontrol.launch_dependents (:416)
+  in_flight_per_thread: "32 B (2 loads)"
+  in_flight_per_cta: "8 KiB"
+  passes_over_global: "1 read, 1 write"
+  grid_stride: "no (flat; the last partial warp duplicates tail work, :405-410)"
+  reduction: "warp shuffle only, no atomics"
+  pdl: "yes on sm90: use_pdl = is_arch_support_pdl() (SGL:python/sglang/kernels/ops/quantization/per_token_group_quant.py:110; python/sglang/kernels/jit/utils/arch.py:178-181 -> arch major >= 9); launch .config({.use_pdl}) (:584-585); griddepcontrol.wait/launch_dependents (include/sgl_kernel/utils.cuh:151-175)"
+  per_sm_upper_bound_bytes_in_flight: "2048 thr x 32 B = 64 KiB"
+  bytes: "read 2*M*K, write M*K + 4*M*K/128 (scale written 8x redundantly by the same lanes; same bytes in DRAM)"
+
+trtllm_fp8_quantize_1x128:
+  versions: "rc20 and rc29 run the same kernel: fp8_blockscale_gemm_kernel.cuh is identical (diff empty). fp8Quantize.cpp differs only in sm100 packed-UE8M0 code."
+  entry: "torch.ops.trtllm.fp8_quantize_1x128 (TRT20:cpp/tensorrt_llm/thop/fp8Quantize.cpp:32-70) -> fp8CS1x128 -> fp8_1x128_cs (TRT20:cpp/tensorrt_llm/kernels/cutlass_kernels/fp8_blockscale_gemm/fp8_blockscale_gemm_kernel.cuh:599-615)"
+  kernel: "scale_1x128_kernel<bf16, fp8e4m3, float, USE_UE8M0=false> (fp8_blockscale_gemm_kernel.cuh:182-270)"
+  grid: "kNumDeviceSMs*8 = 1056 CTAs x 256 threads (8 warps), fixed"
+  per_thread_loop: |
+    grid-stride over groups, one warp per 1x128 group (:190-192): warp_idx += 1056*8
+      2 x 4 B ld.global (bf16x2), unrolled, independent (:199-213): lane l reads elements 2l..2l+1 and 64+2l..64+2l+1
+      abs-max in bf16 (:214-225); find_max_elem_in_warp = 5 x __shfl_down_sync + 1 x __shfl_sync broadcast (:171-180)
+      lane 0 stores the fp32 dequant scale, column-major with M padded to 4 (:250-253)
+      4 x 1 B st.global (two scalar fp8 stores per 64-element half) (:255-268)
+    no software pipelining across iterations; loads of group g+8448 are issued only after group g's stores
+  in_flight_per_thread: "8 B (2 x 4 B) per iteration"
+  in_flight_per_cta: "2 KiB per iteration"
+  passes_over_global: "1 read, 1 write (values kept in registers)"
+  grid_stride: "yes; iterations per warp = ceil(M*ceil(K/128) / 8448)"
+  reduction: "warp shuffle only, no atomics"
+  pdl: "no: plain <<<>>> launch (:608-614), no griddepcontrol in the kernel"
+  per_sm_upper_bound_bytes_in_flight: "8 CTAs x 256 thr x 8 B = 16 KiB (1056/132 = 8 CTAs/SM = 2048 threads, if regs <= 32/thread; undeterminable)"
+  bytes: "read 2*M*K, write M_pad4*K allocated but only M*K written + 4*M_pad4*ceil(K/128) allocated (TRT20:thop/fp8Quantize.cpp:52-62)"
+
+trtllm_per_tensor_dynamic_quant:
+  entry: "torch.ops.tensorrt_llm.quantize_e4m3_per_tensor (TRT20:tensorrt_llm/_torch/modules/linear.py:649-651; rc29 :761-763) -> symmetric_quantize_per_tensor -> e4m3_quantize_helper (TRT20:cpp/tensorrt_llm/thop/fp8Op.cpp:340-342, :98-145; rc29 :342-344). The scale tensor has the input dtype (bf16) (fp8Op.cpp:141), so T_S = bf16. linear.py then casts the scale to fp32 (:651): one extra tiny elementwise kernel."
+  sequence: "cudaMemsetAsync(scale, 0, 2 B) -> amax kernel -> apply kernel (TRT20:cpp/tensorrt_llm/common/cudaFp8Utils.cu:498-546; TRT29 :560-625) -> scale .to(fp32)"
+  amax_rc20:
+    kernel: "computeFP8QuantizeScale<PER_TENSOR> (TRT20:cudaFp8Utils.cu:355-422, the PER_TENSOR branch :405-421)"
+    grid: "1024 x 1024 threads, fixed (:538-542)"
+    per_thread_loop: "grid-stride, scalar: for i = tid_global; i < numel; i += 1048576: 2 B ld.global (one bf16), fabs, max. Unroll by nvcc undeterminable."
+    in_flight_per_thread: ">= 2 B per iteration (scalar)"
+    reduction: "blockReduceMax<float> (tensorrt_llm/common/reduceKernelUtils.cuh; not read here), then thread 0 does atomicMaxExtd(bf16*) = an atomicCAS retry loop on one 16-bit address (TRT20:cudaFp8Utils.cu:335-350): up to 1024 CTAs contend on one address"
+    grid_stride: yes
+    pdl: "no (plain <<<>>>, :542)"
+    per_sm_bytes_in_flight: "2 CTAs x 1024 thr x 2 B = 4 KiB per iteration (if regs allow 2 CTAs)"
+  amax_rc29:
+    kernel: "computeFP8QuantizeScalePerTensorVec (TRT29:cudaFp8Utils.cu:424-462) when bf16 input is 16-B aligned; otherwise the scalar kernel with the same numel-sized grid (:602-621)"
+    grid: "scaleMatrixVecGridSize(numel) = clamp(cdiv(numel/8, 256), 1, 65536) x 256 threads (TRT29:cudaFp8Utils.cu:40-45)"
+    per_thread_loop: "grid-stride loop that in practice runs once (numel <= 8*256*65536 = 134M): 1 x 16 B ld.global (8 bf16), max; scalar tail for numel%8"
+    in_flight_per_thread: "16 B"
+    reduction: "blockReduceMax<float>, then 1 atomicMaxExtd(bf16) CAS loop per CTA, so cdiv(numel/8,256) CTAs contend (e.g. 16 for a [64,2048] activation)"
+    grid_stride: "nominally yes; effectively one shot"
+    pdl: "no (plain <<<>>>)"
+    per_sm_bytes_in_flight: "2048 thr x 16 B = 32 KiB max"
+  apply_both:
+    kernel: "scaleMatrixPerTensorVec<true, bf16> (TRT20/TRT29:cudaFp8Utils.cu:53-101), chosen when PER_TENSOR, input 16-B aligned and output 8-B aligned (:149-177); else scalar scaleMatrix on 1024 x 256 (:179-204)"
+    grid: "scaleMatrixVecGridSize(numel) x 256"
+    per_thread_loop: "cudaGridDependencySynchronize (:60-62); 2-B scale load; 1 x 16 B ld.global -> 4 x cvt.f32x2->e4m3x2 -> 1 x 8 B st.global; scalar tail; trigger (:99-101)"
+    in_flight_per_thread: "16 B"
+    pdl: "yes: ProgrammaticStreamSerialization = getEnvEnablePDL() (:171), default true on sm>=90 unless TRTLLM_ENABLE_PDL=0 (TensorRT-LLM@v1.3.0rc20:cpp/tensorrt_llm/common/envUtils.cpp:234-259; rc29 :235-260). The primary (amax) never triggers early, so the wait covers its whole execution."
+  passes_over_global: "2 reads of the activation (amax, apply), 1 write, plus 2-B memset and the scale cast"
+  bytes: "read 2*2*M*K, write M*K (+ a few bytes of scale)"
+  static_variant: "static_quantize_e4m3_per_tensor (linear.py:645-646): apply kernel only, with a float scale (fp8Op.cpp:71-86)"
+
+flashinfer_scale_1x128:
+  context: "vLLM's FlashInfer block-FP8 path (M<32) passes BF16 activations, and FlashInfer quantizes inside fp8_gemm_run (internal_quantize_a=true)"
+  kernel: "scale_1x128_kernel<bf16, fp8e4m3, float> (FI:csrc/nv_internal/tensorrt_llm/kernels/cutlass_kernels/fp8_blockscale_gemm/fp8_blockscale_gemm_kernel.cuh:829-891)"
+  launch: "fp8_gemm_run: <<<kNumDeviceSMs*8 = 1056, 256>>> (same file :1437-1452)"
+  per_thread_loop: "identical structure to trtllm_fp8_quantize_1x128: grid-stride, one warp per group, 2 x 4 B bf16x2 loads, 6 shuffles (:820-827), lane 0 writes the scale column-major with M padded to 4, 4 x 1 B fp8 stores. Difference: no 1e-10 amax floor (amax==0 -> scale 1) and no UE8M0 option."
+  in_flight_per_thread: "8 B per iteration"
+  passes_over_global: "1 read, 1 write"
+  grid_stride: yes
+  reduction: "warp shuffle only"
+  pdl: "no (plain <<<>>>)"
+  per_sm_upper_bound_bytes_in_flight: "16 KiB (8 CTAs x 256 x 8 B)"
+  versions: "same blob 5cc4143cd1bf at FlashInfer v0.6.12, v0.6.13, v0.6.18.post1 and v0.7.0.post1 (the pins of vLLM v0.24/v0.25/v0.30/v0.31)"
+
+summary_bytes_in_flight_per_thread:
+  vllm_v0.25_v0.30: 16
+  vllm_v0.31_register: 32
+  sgl_per_token_quant_fp8: "16 per pass (x2 passes), unroll undeterminable"
+  sgl_per_token_group_quant_flat: 32
+  trtllm_1x128_and_flashinfer_scale_1x128: 8
+  trtllm_per_tensor_amax_rc20: "2 (scalar), unroll undeterminable"
+  trtllm_per_tensor_amax_rc29: 16
+  trtllm_per_tensor_apply: 16

@@ -1,0 +1,43 @@
+# Breadth pass: the launch schema (one format for every op type)
+
+A lowering turns each measured row (one timed call in AISimulate) into the list of GPU kernel
+launches that call runs, each described only in hardware terms. The evaluator (launch.py) prices
+launches with ONE coefficient set per chip. Kernel or engine identity never reaches the evaluator.
+
+lower_<group>.py exports TABLES = {(dir, table): fn}; fn(df) -> pandas DataFrame of launches,
+df being common.load(sku, dir, table) after reset_index(drop=True). Build rows with
+launch.frame(...), which fills defaults. Columns:
+
+  row          int   positional index of the measured row in df
+  alt          int   alternative id (default 0). Launches with the same (row, alt) run in
+                     series and their times add; the row's time is the MIN over its alts.
+                     Use alts only where code shows a runtime choice we cannot resolve
+                     (autotuner, heuristic library); otherwise one alt.
+  name         str   short label (kernel name), for reports only
+  grid         float CTAs launched
+  occ          float CTAs resident per SM (from smem/registers/threads; hopper_facts + occupancy.py)
+  persistent   0/1   persistent kernel: grid = min(work units, SMs*occ) and per-CTA fields are
+                     per WORK UNIT; set units = number of work units
+  units        float work units (tiles, blocks, heads x splits...); default = grid
+  u_tc_bf16    float tensor-core FLOPs per unit at bf16/fp16 rate (count 2 per MAC)
+  u_tc_fp8     float tensor-core FLOPs per unit at fp8 rate
+  u_tc_tf32    float tensor-core FLOPs per unit at tf32 rate (half bf16)
+  u_cc         float CUDA-core FP32 ops per unit (FMA = 2) on the critical path of the unit
+  u_sfu        float special-function ops per unit (exp, rsqrt...)
+  skew         float busiest unit's work / mean unit's work (>= 1; default 1)
+  hbm_bytes    float compulsory DRAM bytes of the launch (reads + writes, unique)
+  l2_bytes     float L2->SM traffic of the launch, including re-reads (>= hbm_bytes)
+  dep          float serial dependent global-memory round trips on one unit's critical path
+                     that are NOT hidden by pipelining (e.g. a grid-wide reduction, a
+                     split-KV combine, a non-pipelined pointer chase). 0 if fully pipelined.
+  graph        0/1   1 if the timed region replays a CUDA graph (no host cost per launch);
+                     0 if launched eagerly from the host (host overhead per launch)
+  link_bytes   float bytes the busiest GPU sends over NVLink in this launch (comm ops)
+  link_steps   float latency-bound algorithm steps (ring steps, one-shot = 1, two-shot = 2...)
+  link_gpus    float GPUs in the collective
+  guessed      0/1   1 if any structural field is a default rather than read from code
+  cite         str   repo@ref:file:line for the structural choice (dispatch, grid, tile)
+
+Rules: every structural choice cites source (the clones in the scratchpad, pinned to the
+engine versions of each collection); FLOPs/bytes follow from shapes. When the timed call's
+kernel set cannot be determined, emit your best structure with guessed=1, never drop rows.

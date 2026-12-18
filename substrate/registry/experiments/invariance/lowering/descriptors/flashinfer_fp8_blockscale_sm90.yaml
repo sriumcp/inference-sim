@@ -1,0 +1,152 @@
+# Execution descriptor: FlashInfer fp8_blockscale_gemm_sm90 (TRT-LLM DeepGEMM-v1 port, NVRTC JIT)
+# Kernels fp8_gemm_kernel (normal) and fp8_gemm_kernel_swapAB. vLLM 0.25-0.31 routes only M<32 here (always swapAB).
+refs:
+  FI: flashinfer-ai/flashinfer@v0.7.0.post1 (946200de1ae9) — `git diff --stat` of csrc/nv_internal/tensorrt_llm/deep_gemm/
+      is empty vs v0.6.12 (d768c14e7cf5); v0.6.13 (57ba7eeb7ea3) and v0.6.18.post1 (8bc3b5780277) are between them
+      and were reported unchanged in ../vllm_fp8_linear.md. Line numbers below are at v0.7.0.post1.
+  CUTE: NVIDIA/cutlass@v4.1.0 (representative for tma_store_wait semantics only)
+files:
+  I: csrc/nv_internal/tensorrt_llm/deep_gemm/fp8_gemm_impl.cuh
+  G: csrc/nv_internal/tensorrt_llm/deep_gemm/fp8_gemm.cuh
+  J: csrc/nv_internal/tensorrt_llm/deep_gemm/jit_utils.cuh
+  S: csrc/nv_internal/tensorrt_llm/deep_gemm/scheduler.cuh
+  U: csrc/nv_internal/tensorrt_llm/deep_gemm/tma_utils.cuh
+  C: csrc/nv_internal/tensorrt_llm/deep_gemm/compiler.cuh
+  D: csrc/nv_internal/tensorrt_llm/kernels/cutlass_kernels/fp8_blockscale_gemm/fp8_blockscale_gemm_kernel.cuh
+
+kernel:
+  normal: "fp8_gemm_kernel  FI:I:64-74   (used when shape_m >= 32, FI:D:1345-1360)"
+  swapAB: "fp8_gemm_kernel_swapAB  FI:I:439-451  (shape_m < 32: GEMM run as D^T = W * X^T, A=weight [N_orig x K], B=act [M x K], FI:D:1361-1374)"
+  vllm_route: "M<32 only -> swapAB always (../vllm_fp8_linear.md, KLIN/scaled_mm/flashinfer.py:298-313)"
+  jit_constants: "normal: SHAPE_N, SHAPE_K, BLOCK_M, BLOCK_N, stages, multicast compiled in; swapAB: SHAPE_M(=N_orig), SHAPE_K compiled; token count is runtime (FI:C:206-222)"
+  launch_bounds: "(get_num_threads_per_sm(BLOCK_M), 1)  FI:I:68-69, 443-444"
+  pdl: "none (no cudaGridDependencySynchronize/griddepcontrol in I)"
+
+cta:
+  threads_per_cta: "128 TMA + (BLOCK_M == 64 ? 128 : 256) math (FI:I:28-32; G:194-203, 245-254)"
+  producer_warps:
+    count: "1 warpgroup (128 thr); a single thread threadIdx.x == kNumMathThreads does prefetch (I:106), barrier init (I:156-166) and all TMA loads (I:198, I:579)"
+    other_tma_threads: "idle after setmaxnreg dealloc (I:195, I:576)"
+    scale_loader_per_tile: >
+      normal: math threads >= 32 __ldg the tile's weight scales (SHAPE_K_SCALES floats, x2 if 128%BLOCK_N != 0) into
+      smem, then NamedBarrier(kNumMathThreads).sync (I:275-285). swapAB: same for the weight scales of the weight
+      row-block (SHAPE_K_SCALES floats) (I:654-663). Activation scales come via TMA per stage in both variants.
+  consumer_warpgroups: "1 if BLOCK_M == 64, 2 if BLOCK_M == 128 (no other BLOCK_M: J:142 picks 64 if shape_m<=64 else 128)"
+  waves: "none — each WG issues exactly one m64 WGMMA batch per k-block on rows [wg*64, +64) (I:331, I:711). No WAVE_BLOCK_M loop, no BLOCK_M 16/32/256."
+  consumer_mode: cooperative
+  consumer_mode_detail: >
+    Same stage protocol as DeepGEMM: both WGs wait the same full barrier (I:316 / I:690) and each math warp's
+    lane 0 arrives on the shared empty barrier initialised to kNumTMAMulticast*kNumMathThreads/32 (I:160 / I:541,
+    I:291-297 / I:669-675). No per-k-block named barrier -> not lockstep; a WG can lead by up to S-1 completed
+    k-blocks (producer refill of a stage needs every math warp's release, I:210 / I:591). Hard sync per tile:
+    NamedBarrier(kNumMathThreads) after the scale load (I:285 / I:663) and before the TMA store (I:420 / I:805).
+    Additional per-tile coupling: the K loop is padded to a multiple of S stage slots (see k_tail), so both WGs
+    restart at stage 0 every tile.
+  registers_per_thread: {tma: "40 (I:186, I:567)", math: "232 for both 1-WG and 2-WG configs (I:187, I:568)"}
+  smem_bytes:
+    normal: "BM*BN*2 + S*(BM*128 + BM*4 + BN*128) + align8(ceil(K/128)*4*(128%BN==0 ? 1 : 2)) + S*16   (J:91-110)"
+    swapAB: "BN*BM*2 + S*(BM*128 + align128(BN*4) + BN*128) + align8(ceil(K/128)*4) + S*16   (J:111-133)"
+    capacity: "232448 (J:196)"
+  occupancy_limit: "persistent, gridDim = num_sms (G:201, G:252), 1 CTA/SM (launch_bounds min 1)"
+  cluster: "(num_tma_multicast,1,1) (G:209-213, G:259-263)"
+
+config_selection:  # J:137-231
+  block_m: "64 if shape_m <= 64 else 128 (J:142); swapAB passes shape_m = N_orig"
+  block_n: "16..128 step 8 (J:145-148); fewest waves, then higher last-wave util, then smaller BN (J:165-191). For vLLM M<32 swapAB the token tile is BN=16 (../vllm_fp8_linear.md)"
+  stages: "first of {8,7,6,5,4} (or {6,5,4} if 128%BN != 0) whose smem <= 232448 (J:194-212)"
+  multicast: "2 iff token extent >= 1024 and the other dim divisible by 2*block (J:214-227) -> never for vLLM M<32"
+
+pipeline:
+  k_block: 128 (I:77)
+  normal:
+    stage_bytes: {A: "BM*128 act", B: "BN*128 weight", scale_A: "BM*4 act scales by TMA (box BM x 1, col-major, 16B-aligned M) (G:74-89, I:224-227)", scale_B: "0 per stage (weight scales per tile, above)"}
+    multicast: "A and scale_A multicast (rank 0 issues SM90_TMA_LOAD_MULTICAST, U:115-126); B never (I:230-232)"
+    producer_sequence_per_k_block:  # I:208-235
+      - "wait, empty_barrier[s], 0, (iter*kNumIterations + k_iter + 1)&1 (I:210)"
+      - "tma_load_2d, A, BM*128, full_barrier[s] (I:215-216)"
+      - "tma_load_2d, scale_A, BM*4, full_barrier[s] (I:224-227)"
+      - "tma_load_2d, B, BN*128, full_barrier[s] (I:231-232)"
+      - "arrive_and_expect_tx, all, BM*128 + BN*128 + BM*4, full_barrier[s] (I:233-234)"
+    consumer_sequence_per_k_block_per_WG:  # I:307-356
+      - {op: ld_shared, what: "scale_b_0 (+scale_b_1 if 128%BN != 0)", bytes_per_thread: "4 or 8", cite: "I:309-313"}
+      - {op: wait_full, cite: "I:316"}
+      - {op: ld_shared, what: "scale_a r_0, r_1", bytes_per_thread: 8, cite: "I:321-322"}
+      - {op: other, what: "fence_operand + warpgroup_arrive", cite: "I:326-327"}
+      - {op: wgmma, shape: "m64n{BN}k32 e4m3 SS", count: 4, cite: "I:329-334"}
+      - {op: commit, cite: "I:335"}
+      - {op: "warpgroup_wait(0)", cite: "I:338"}
+      - {op: release_stage, cite: "I:341"}
+      - {op: promote_fp32, flops_per_thread: "2|4 FMUL + BN/2 FFMA; runtime predicate i < num_former_iters (no compile-time dispatch)", flops_per_tile_per_k_block: "BM*BN FFMA", cite: "I:344-355"}
+  swapAB:
+    stage_bytes: {A: "BM*128 weight", B: "BN*128 act (token tile)", scale_B: "BN*4 act scales by TMA, slot padded to 128 B (I:466-470, I:610-613; G:128-144)", scale_A: "0 per stage (weight scale per tile; one float per k-block since BLOCK_M | 128, I:455, I:462)"}
+    multicast: "B (act) + scale_B multicast; A (weight) never (I:596-613)"
+    producer_sequence_per_k_block:  # I:589-618
+      - "wait, empty_barrier[s], 0, I:591"
+      - "tma_load_2d, A_weight, BM*128, full_barrier[s] (I:596-597)"
+      - "tma_load_2d, B_act, BN*128, full_barrier[s] (I:600-601)"
+      - "tma_load_2d, scale_B_act, BN*4, full_barrier[s] (I:610-613)"
+      - "arrive_and_expect_tx, all, BM*128 + BN*128 + BN*4, full_barrier[s] (I:616-617)"
+    consumer_sequence_per_k_block_per_WG:  # I:685-731
+      - {op: ld_shared, what: "weight scale scale_a_0", bytes_per_thread: 4, cite: "I:687"}
+      - {op: wait_full, cite: "I:690"}
+      - {op: ld_shared, what: "kNumAccum/4 float2 act scales (per-column)", bytes_per_thread: "8*BN/8 = BN B", plus: "BN/4 FMUL (scale_a*scale_b.x/.y)", cite: "I:695-702"}
+      - {op: other, what: "fence_operand + warpgroup_arrive", cite: "I:706-707"}
+      - {op: wgmma, shape: "m64n{BN}k32 e4m3 SS (M = weight rows, N = tokens)", count: 4, cite: "I:709-714"}
+      - {op: commit, cite: "I:715"}
+      - {op: "warpgroup_wait(0)", cite: "I:718"}
+      - {op: release_stage, cite: "I:721"}
+      - {op: promote_fp32, flops_per_thread: "BN/2 FFMA (per-column scale, no predicate)", flops_per_tile_per_k_block: "BM*BN FFMA", cite: "I:724-730"}
+  release_vs_wgmma: "released right after wait<0>, before promotion (I:338-341, I:718-721)"
+  wait_depth: "warpgroup_wait<0> every k-block (1 batch in flight per WG)"
+  k_tail: >
+    SHAPE_K compiled; K is walked in kNumIterations = ceil(K/(S*128)) rounds of S stages (I:97,101, I:176-183).
+    In the last round only (K % (S*128))/128 stages carry data; for the remaining stage slots the producer does
+    empty-wait + plain full_barrier.arrive() with no TMA (I:238-242) and the math WGs do full-wait + empty-arrive
+    with no WGMMA (I:359-363). Stage index restarts at 0 every tile; phase = (iter*kNumIterations + k_iter)&1.
+    Partial 128-blocks rely on TMA OOB fill; callers require K%128==0.
+
+epilogue:
+  normal_per_tile:  # I:366-430 (GemmType::Normal branch I:418-428)
+    - {op: convert+stsm, what: "kNumAccum/8 x STSM U32x4 (+1 U32x2 if kNumAccum%8) of bf16x2, row-major smem_d BM x BN, no swizzle, written immediately after the mainloop with no preceding barrier", smem_bytes: "BM*BN*2", cite: "I:367-384"}
+    - {op: accumulator_scaling, flops: 0}
+    - {op: tma_store_fence, cite: "I:419"}
+    - {op: named_barrier, participants: kNumMathThreads, cite: "I:420"}
+    - {op: tma_store_2d, issuers: "threadIdx.x == 0 only", box: "min(BN,N) x min(BM,M) bf16, SWIZZLE_NONE (G:64-72)", gmem_bytes: "BM*BN*2 clipped", cite: "I:422-424"}
+    - {op: "tma_store_arrive + tma_store_wait<0> (cp.async.bulk.wait_group.read 0, CUTE:include/cute/arch/copy_sm90_tma.hpp:1248-1254) immediately, by thread 0", cite: "I:425-426"}
+    - {op: __syncwarp, cite: "I:430"}
+  swapAB_per_tile:  # I:741-815
+    - {op: convert+stsm_transposed, what: "kNumAccum/8 x STSM_T U32x4 (+U32x2) into smem_d [BN tokens][BM weight cols]", smem_bytes: "BN*BM*2", cite: "I:743-769"}
+    - {op: tma_store_fence, cite: "I:804"}
+    - {op: named_barrier, participants: kNumMathThreads, cite: "I:805"}
+    - {op: tma_store_2d, issuers: "thread 0", box: "min(BM,N_orig) x min(BN,M) bf16, no swizzle (G:118-126)", cite: "I:807-809"}
+    - {op: "tma_store_arrive + tma_store_wait<0> immediately", cite: "I:810-811"}
+  overlap: >
+    The TMA store is effectively synchronous: thread 0 waits for the smem read-out right after issuing, and the
+    next tile's NamedBarrier(kNumMathThreads) (I:285 / I:663) includes thread 0, so no math WG starts the next
+    tile's mainloop until the store has drained smem_d. Overlap is limited to (a) warps 1.. issuing the next
+    tile's __ldg weight-scale loads while warp 0 waits, and (b) the producer prefetching up to S stages of the
+    next tile during the epilogue. No mainloop/epilogue overlap across WGs (not pingpong).
+
+scheduler:
+  persistent: "tile = iter*gridDim.x + blockIdx.x (S:149-157 normal, S:207-217 swapAB)"
+  normal_order: "groups of 16 N-blocks (kNumNBlocksPerGroup=16, S:107-109); inside a group n fastest, then m (S:41-55)"
+  swapAB_order: "groups of 16 weight row-blocks (BLOCK_M along N_orig); weight block fastest, token block slowest (S:161-164, S:214-215 call get_swizzled_block_idx with roles swapped)"
+  multicast_tail_fix: "none (host only enables multicast when divisible, J:130-135, J:214-227)"
+  split_k: none
+
+extra_kernels:
+  - "scale_1x128_kernel<<<num_sms*8 = 1056, 256>>> inside fp8_gemm_run when the input is BF16 (vLLM path: apply_input_quant=False passes BF16) (D:1437-1456). Reads 2*M*K, writes M*K + 4*M*ceil(K/128) (../vllm_fp8_linear.md)."
+
+differences_from_deepgemm_1d2d:
+  - "BLOCK_M only 64/128 -> no wave loop and no 1-WG-of-m64-for-M<=32 tile; BLOCK_N 16..128 step 8 (DG: 16..192 step 16)."
+  - "math registers 232 even with 1 WG (DG: 248)."
+  - "Stage ring restarts each tile with dummy stage arrivals for the K tail (DG: continuous ring across tiles)."
+  - "num_former_iters is a runtime predicate (DG specialises it at compile time when cheap)."
+  - "Epilogue: unswizzled single TMA store by thread 0 with immediate wait<0> -> store serialised before next tile (DG: swizzled multi-box store, wait deferred to next tile's epilogue)."
+  - "Scheduler: fixed 16-wide N-groups, n fastest (DG: 8/16 M-groups, m fastest, unless multicast-on-A)."
+  - "Multicast only on act operand, chosen statically; no runtime odd-tail disable (DG: dynamic is_tma_multicast_valid)."
+  - "swapAB variant exists (DG sm90 1d2d has none: H:125 asserts swap_ab==0); it uses per-stage TMA act scales and per-column promotion."
+  - "No PDL hook (DG: cudaGridDependencySynchronize)."
+  - "Producer is one thread of warp 0 of the TMA WG (DG: warp 2)."
+undeterminable:
+  - "Whether FlashInfer's pip wheel bundles exactly these sources (assumed: JIT from the installed package's include dirs). If the JIT compiler is invalid or TRTLLM_DG_ENABLED=0, fp8_gemm_run uses gemm_dispatch_old instead (D:1167-1172, D:1203, D:1426) — not described here."

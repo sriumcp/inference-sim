@@ -1,0 +1,116 @@
+# Execution descriptor: TensorRT-LLM fp8_block_scaling_gemm on SM90 (NVRTC DeepGEMM-v1 port)
+# Kernels fp8_gemm_kernel (M >= 32) and fp8_gemm_kernel_swapAB (M < 32).
+refs:
+  TR20: NVIDIA/TensorRT-LLM@v1.3.0rc20 (c25c23f71786)
+  TR29: NVIDIA/TensorRT-LLM@v1.3.0rc29 (c76f4a856447)
+  note: >
+    `git diff --stat v1.3.0rc20 v1.3.0rc29 -- cpp/include/tensorrt_llm/deep_gemm/` is empty, and the dispatch
+    file D has gemm_dispatch at the same lines in both, so line numbers below hold for both tags.
+    The kernel/scheduler/TMA/JIT-config code is token-identical (whitespace and clang-format only; verified by
+    normalised diff) to FlashInfer v0.7.0.post1 csrc/nv_internal/tensorrt_llm/deep_gemm/*, so every behavioural
+    statement in flashinfer_fp8_blockscale_sm90.yaml applies; only line numbers and the call path differ.
+files:
+  I: cpp/include/tensorrt_llm/deep_gemm/fp8_gemm_impl.cuh
+  G: cpp/include/tensorrt_llm/deep_gemm/fp8_gemm.cuh
+  J: cpp/include/tensorrt_llm/deep_gemm/jit_utils.cuh
+  S: cpp/include/tensorrt_llm/deep_gemm/scheduler.cuh
+  U: cpp/include/tensorrt_llm/deep_gemm/tma_utils.cuh
+  D: cpp/tensorrt_llm/kernels/cutlass_kernels/fp8_blockscale_gemm/fp8_blockscale_gemm_kernel.cuh
+
+kernel:
+  call_path: >
+    linear.py FP8BlockScalesLinearMethod SM90 branch: trtllm::fp8_quantize_1x128 then trtllm::fp8_block_scaling_gemm
+    (TR20 tensorrt_llm/_torch/modules/linear.py:1129-1133 / TR29 :1329-1333) -> fp8BlockScalingGemm.cpp:156-187 ->
+    fp8_gemm_run -> gemm_dispatch (D:640-679). AutoTuner offers only tactic 0 (see ../sglang_trtllm_fp8.py header).
+  normal: "fp8_gemm_kernel, I:75-76; used when shape_m >= 32 (D:652-665)"
+  swapAB: "fp8_gemm_kernel_swapAB, I:488-489; shape_m < 32 (D:666-678): A=weight, B=act"
+  launch_bounds: "(get_num_threads_per_sm(BLOCK_M), 1) I:75, I:488"
+  pdl: "none"
+
+cta:
+  threads_per_cta: "128 TMA + (BLOCK_M == 64 ? 128 : 256) math (I:37; G:178-185, G:222-229)"
+  producer_warps: "single thread threadIdx.x == kNumMathThreads: prefetch (I:109), barrier init (I:157-162), all TMA loads (I:212 normal, I:628 swap); rest of TMA WG idle"
+  scale_loader_per_tile: "math threads >= 32 __ldg weight scales then NamedBarrier(kNumMathThreads) (normal I:300-311, swap I:714-724)"
+  consumer_warpgroups: "1 if BLOCK_M == 64 else 2 (BLOCK_M = 64 iff GEMM shape_m <= 64, J:149)"
+  waves: "none; one m64 batch per WG per k-block (I:366, I:783)"
+  consumer_mode: cooperative
+  consumer_mode_detail: >
+    Shared full/empty stage barriers, empty count = kNumTMAMulticast*kNumMathThreads/32 (I:163, I:579; arrive
+    lambda I:317, I:730). No per-k-block named barrier -> WGs may drift by up to S-1 completed k-blocks; re-synced
+    per tile at the scale-load barrier (I:311, I:724) and pre-store barrier (I:465, I:894). Stage ring restarts
+    at 0 every tile (K padded to S-stage rounds, I:101-104, I:185-195).
+  registers_per_thread: {tma: "40 (I:199, I:615)", math: "232 (I:200, I:616)"}
+  smem_bytes:
+    normal: "BM*BN*2 + S*(BM*128 + BM*4 + BN*128) + align8(ceil(K/128)*4*(128%BN==0?1:2)) + S*16  (J:93-113)"
+    swapAB: "BN*BM*2 + S*(BM*128 + align128(BN*4) + BN*128) + align8(ceil(K/128)*4) + S*16  (J:114-135)"
+  occupancy_limit: "persistent, gridDim = num_sms = 132 (G:184, G:228), 1 CTA/SM"
+  cluster: "(num_tma_multicast,1,1) (G:193, G:236)"
+
+config_selection:  # J:144-250
+  block_m: "64 if shape_m <= 64 else 128 (J:149); swapAB passes shape_m = N_orig"
+  block_n: "16..128 step 8; fewest waves, then higher last-wave util, then smaller BN (J:169-203)"
+  stages: "first of {8,7,6,5,4} or {6,5,4} if 128%BN != 0 with smem <= 232448 (J:206-229)"
+  multicast: "2 iff (normal) M >= 1024 and N % (2*BN) == 0, (swap) token extent >= 1024 -> never for M<32 (J:231-247)"
+
+pipeline:
+  k_block: 128
+  normal:
+    producer_sequence_per_k_block:  # I:229-254
+      - "wait, empty_barrier[s], 0, I:229"
+      - "tma_load_2d, A_act, BM*128 (multicast if cluster 2), full_barrier[s] (I:234)"
+      - "tma_load_2d, scale_A_act, BM*4 (multicast), full_barrier[s] (I:245)"
+      - "tma_load_2d, B_weight, BN*128, full_barrier[s] (I:251)"
+      - "arrive_and_expect_tx, all, BM*128 + BN*128 + BM*4, full_barrier[s] (I:253)"
+    consumer_sequence_per_k_block_per_WG:
+      - {op: ld_shared, what: "scale_b_0 (+scale_b_1)", bytes_per_thread: "4|8", cite: "I:342-346"}
+      - {op: wait_full, cite: "I:349"}
+      - {op: ld_shared, what: "scale_a r_0,r_1", bytes_per_thread: 8, cite: "I:354-355"}
+      - {op: other, what: warpgroup_arrive, cite: "I:361"}
+      - {op: wgmma, shape: "m64n{BN}k32 e4m3 SS", count: 4, cite: "I:366-368"}
+      - {op: commit, cite: "I:370"}
+      - {op: "warpgroup_wait(0)", cite: "I:374"}
+      - {op: release_stage, cite: "I:377"}
+      - {op: promote_fp32, flops_per_thread: "2|4 FMUL + BN/2 FFMA (runtime predicate)", flops_per_tile_per_k_block: "BM*BN", cite: "I:380-392"}
+    k_tail_dummy_stages: "producer I:257-263, consumer I:395-401"
+  swapAB:
+    producer_sequence_per_k_block:  # I:645-672
+      - "wait, empty_barrier[s], 0, I:645"
+      - "tma_load_2d, A_weight, BM*128, full_barrier[s] (I:650)"
+      - "tma_load_2d, B_act, BN*128 (multicast if cluster 2), full_barrier[s] (I:654)"
+      - "tma_load_2d, scale_B_act, BN*4, smem slot padded to 128 B, full_barrier[s] (I:666)"
+      - "arrive_and_expect_tx, all, BM*128 + BN*128 + BN*4, full_barrier[s] (I:671)"
+    consumer_sequence_per_k_block_per_WG:
+      - {op: ld_shared, what: "weight scale", bytes_per_thread: 4, cite: "I:755"}
+      - {op: wait_full, cite: "I:758"}
+      - {op: ld_shared, what: "BN/8 float2 act scales + BN/4 FMUL", bytes_per_thread: "BN", cite: "I:766-771"}
+      - {op: other, what: warpgroup_arrive, cite: "I:778"}
+      - {op: wgmma, shape: "m64n{BN}k32 e4m3 SS (M=weight rows, N=tokens)", count: 4, cite: "I:783-785"}
+      - {op: commit, cite: "I:787"}
+      - {op: "warpgroup_wait(0)", cite: "I:791"}
+      - {op: release_stage, cite: "I:794"}
+      - {op: promote_fp32, flops_per_thread: "BN/2 FFMA", flops_per_tile_per_k_block: "BM*BN", cite: "I:797-803"}
+    k_tail_dummy_stages: "producer I:675-681, consumer I:807-813"
+  release_vs_wgmma: "after wait<0>, before promotion"
+  wait_depth: "warpgroup_wait<0> every k-block"
+
+epilogue:
+  normal: "STSM_N U32x4/U32x2 bf16 into unswizzled row-major smem_d (I:404-420); tma_store_fence (I:464); NamedBarrier(kNumMathThreads) (I:465); thread 0: SM90_TMA_STORE_2D box min(BN,N) x min(BM,M) (G:65-72) + tma_store_arrive + tma_store_wait<0> immediately (I:467-472); __syncwarp (I:476)"
+  swapAB: "STSM_T transposed into smem_d [BN][BM] (I:816-850); fence (I:893); NamedBarrier (I:894); thread 0 store + immediate wait<0> (I:896-901)"
+  accumulator_scaling_flops: 0
+  overlap: >
+    Same as FlashInfer: store drained by thread 0 before it reaches the next tile's NamedBarrier, so no math WG
+    starts the next mainloop until smem_d has been read out. Only the producer's prefetch of the next tile's S
+    stages and the other warps' __ldg of the next tile's weight scales overlap the store.
+
+scheduler:
+  persistent: "tile = iter*gridDim.x + blockIdx.x (S:166-169 normal, S:227-230 swap)"
+  normal_order: "16-wide N-block groups, n fastest then m (S:50-62, S:124)"
+  swapAB_order: "16-wide weight-block groups, weight block fastest, token block slowest (S:181, S:227-235)"
+  split_k: none
+
+extra_kernels:
+  inside_gemm_op: "none (output allocated with empty_cuda; inputs already FP8) — ../sglang_trtllm_fp8.py c3 header"
+  preceding_op_in_linear: "fp8_quantize_1x128: fixed 1056 x 256 grid-stride kernel; reads 2*M*K, writes M*K + 4*M*ceil(K/128); scales column-major with M padded to 4 (../sglang_trtllm_fp8.md)"
+
+differences_from_flashinfer: "none in kernel behaviour. Call path: TRT-LLM quantises in a separate op and calls the FP8-input fp8_gemm_run; FlashInfer (as used by vLLM) calls the BF16-input fp8_gemm_run, which launches scale_1x128_kernel inside the same call. TRT-LLM uses the normal kernel for M>=32; vLLM never sends M>=32 to FlashInfer."
+differences_from_deepgemm_1d2d: "see flashinfer_fp8_blockscale_sm90.yaml differences_from_deepgemm_1d2d (identical list)"

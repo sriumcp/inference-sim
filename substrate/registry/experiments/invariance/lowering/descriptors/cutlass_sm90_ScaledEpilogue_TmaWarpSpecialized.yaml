@@ -1,0 +1,48 @@
+# Execution descriptor: per-token x per-channel scale epilogue (EVT) + sm90 TMA store epilogue
+# Used by vLLM (v0.24/v0.25/v0.30/v0.31) and sgl-kernel (0.4.4/0.4.7) CUTLASS sm90 FP8 per-token GEMMs.
+# Lowered from source only. Citation form repo@ref:file:line.
+# Epilogue collective: cutlass v4.4.2 == v4.7.1 except one whitespace line (cutlass@v4.7.1:include/cutlass/...sm90_epilogue_tma_warpspecialized.hpp:662).
+# cutlass 57e3cfb (sgl) differs only in where store_pipeline.producer_acquire sits (matters only for C=void).
+
+kernel:
+  name: "ScaledEpilogue (vLLM c3x / sgl-kernel c3x) on CollectiveEpilogue<Sm90TmaWarpSpecialized<StagesC,StagesD,FragmentSize,ReuseSmemC=true,DelayTmaStore=false>>"
+  evt_vllm: "D = Compute1(multiplies<ElementD,float>)( ScaleA=Sm90ColOrScalarBroadcast<0,TileShape,float,Stride<1,0,0>>, Compute0(multiplies<float,float>)( ScaleB=Sm90RowOrScalarBroadcast<0,TileShape,float,Stride<0,1,0>>, AccFetch ) ) — vllm@v0.24.0:csrc/cutlass_extensions/epilogue/scaled_mm_epilogues_c3x.hpp:62-73,150-192 (same text vllm@v0.30.0:csrc/libtorch_stable/cutlass_extensions/epilogue/scaled_mm_epilogues_c3x.hpp:62-73,150-192)"
+  evt_sgl: "same tree — sglang@3e97c9239f:sgl-kernel/csrc/cutlass_extensions/epilogue/scaled_mm_epilogues_c3x.hpp:55-65,132-168 (identical sglang@4358a1617c:python/sglang/kernels/aot/csrc/cutlass_extensions/epilogue/scaled_mm_epilogues_c3x.hpp)"
+  broadcast_nodes: "vLLM-owned Sm90RowOrScalarBroadcast / Sm90ColOrScalarBroadcast — vllm@v0.24.0:csrc/cutlass_extensions/epilogue/broadcast_load_epilogue_c3x.hpp:73-280,285-450 (unchanged at v0.30.0); sgl copy: sglang@3e97c9239f:sgl-kernel/csrc/cutlass_extensions/epilogue/broadcast_load_epilogue_c3x.hpp:185-206,387-402"
+  element_types: "ElementAcc float; ElementC = ElementD = bf16/fp16 (C pointer = D pointer, never loaded) — vllm@v0.24.0:csrc/libtorch_stable/quantization/w8a8/cutlass/c3x/scaled_mm_sm90_fp8_dispatch.cuh:24-28,275-278; sglang@3e97c9239f:sgl-kernel/csrc/cutlass_extensions/gemm/fp8_gemm_sm90_dispatch.cuh:23-24"
+  bias_variants: "ScaledEpilogueBias adds Sm90RowBroadcast(bias) with multiply_add; ScaledEpilogueColumnBias (swap_ab) adds Sm90ColBroadcast — vllm@v0.24.0:csrc/cutlass_extensions/epilogue/scaled_mm_epilogues_c3x.hpp:194-270"
+
+cta:
+  executed_by: "consumer warps only: 128 threads (WS, Pingpong: one WG) or 256 (Cooperative: both WGs) — NamedBarrier participants size(TiledMma) cutlass@v4.4.2:include/cutlass/epilogue/collective/sm90_epilogue_tma_warpspecialized.hpp:711"
+  producer_load_warp: "idle: is_producer_load_needed() false for every node (AccFetch, Row/ColOrScalarBroadcast return false) — vllm@v0.24.0:csrc/cutlass_extensions/epilogue/broadcast_load_epilogue_c3x.hpp:129-136,331-338"
+  tma_store_issuer: "warp 0 of the epilogue thread set (thread_idx/32 == 0) — cutlass@v4.4.2:include/cutlass/epilogue/collective/sm90_epilogue_tma_warpspecialized.hpp:714"
+
+pipeline:
+  epilogue_tile: "EpilogueTileAuto: cooperative (min(128,BM), gcd(min(32,BN),BN)); WS/pingpong (min(64,BM), gcd(min(32,BN),BN)) for 16-bit D — cutlass@v4.4.2:include/cutlass/epilogue/collective/builders/sm90_builder.inl:114-130"
+  stages: "ReuseSmem = (bits(C)==bits(D) && bits(D)>8) = true; DelayTmaStore = is_void(C) = false; StagesD = min(EpiTiles,2); StagesC = max(min(EpiTiles,4), StagesD+1); FragmentSize = |epi tile|/(256 coop | 128) — cutlass@v4.4.2:include/cutlass/epilogue/collective/builders/sm90_builder.inl:66-86"
+  smem: "union{smem_C, smem_D} sized EPI_M*EPI_N*StagesC*2 B (ReuseSmemC) + fusion storage (row-scale float[BN]) + PipelineTransactionAsync<StagesC> barriers — cutlass@v4.4.2:include/cutlass/epilogue/collective/sm90_epilogue_tma_warpspecialized.hpp:161-229, vllm@v0.24.0:csrc/cutlass_extensions/epilogue/broadcast_load_epilogue_c3x.hpp:78-80"
+  store_pipeline: "PipelineTmaStore<StagesC, StagesD-1>; producer_commit = cp.async.bulk.commit_group, producer_acquire = cp.async.bulk.wait_group.read<StagesD-1> (always_wait=true in all three sm90 kernels), producer_tail = wait_group.read 0 — cutlass@v4.4.2:include/cutlass/epilogue/collective/sm90_epilogue_tma_warpspecialized.hpp:213-216, cutlass@v4.4.2:include/cutlass/pipeline/sm90_pipeline.hpp:650-705, cutlass@v4.4.2:include/cute/arch/copy_sm90_tma.hpp:1225-1228,1248-1251; always_wait cutlass@v4.4.2:include/cutlass/gemm/kernel/sm90_gemm_tma_warpspecialized.hpp:348, cutlass@v4.4.2:include/cutlass/gemm/kernel/sm90_gemm_tma_warpspecialized_pingpong.hpp:486, cutlass@v4.4.2:include/cutlass/gemm/kernel/sm90_gemm_tma_warpspecialized_cooperative.hpp:494"
+  wait_semantics: "wait_group.read only guarantees the smem source was read, not that global writes landed"
+
+epilogue:
+  ops_in_order_per_output_tile:   # cutlass@v4.4.2:include/cutlass/epilogue/collective/sm90_epilogue_tma_warpspecialized.hpp:535-923
+    - op: "begin(): ScaleB row (per output column): if row_broadcast, every epilogue thread copies its share of float[BN] gmem -> smem (ld.global + st.shared, OOB->0), then NamedBarrier sync; if scalar, fill regs from *ptr — vllm@v0.24.0:csrc/cutlass_extensions/epilogue/broadcast_load_epilogue_c3x.hpp:181-206"
+      bytes: "BN*4 B from gmem per tile (e.g. 512 B for BN=128)"
+    - op: "begin(): ScaleA col (per output row): copy_if gmem -> registers directly (no smem), sliced to one copy per thread row; scalar -> fill — vllm@v0.24.0:csrc/cutlass_extensions/epilogue/broadcast_load_epilogue_c3x.hpp:383-407 (sgl copies the unsliced filtered fragment: sglang@3e97c9239f:sgl-kernel/csrc/cutlass_extensions/epilogue/broadcast_load_epilogue_c3x.hpp:387-402)"
+      bytes: "BM*4 B distinct per tile; per-thread replication across the 4 lanes sharing a row is undeterminable without SASS (L1 hits)"
+    - op: "per subtile (epi_m inner, epi_n outer): begin_loop: at epi_m==0 LDS of the row-scale fragment smem->regs — broadcast_load_epilogue_c3x.hpp:207-215 (vLLM)"
+    - op: "visit per element: Compute0 = acc * scaleB (FMUL fp32); Compute1 = scaleA * x (FMUL) with round-to-nearest conversion to ElementD — vllm@v0.24.0:csrc/cutlass_extensions/epilogue/scaled_mm_epilogues_c3x.hpp:159-168, cutlass@v4.4.2:include/cutlass/epilogue/collective/sm90_epilogue_tma_warpspecialized.hpp:840-856"
+      flops: "2 FMUL + 1 F2F(bf16) per output element; per 128x128 tile 32768 FMUL + 16384 cvt"
+    - op: "NumericArrayConverter to SmemElementD (identity for bf16) — :891-893"
+    - op: "r2s copy: STSM (U32x4_N for row-major D; U16x8_T for swap_ab M-major D), EPI_M*EPI_N*2 B — :896, cutlass@v4.4.2:include/cutlass/epilogue/collective/builders/sm90_common.inl:42-65"
+    - op: "tma_store_fn: fence.proxy.async; NamedBarrier; warp 0 issues TMA store (EPI_M*EPI_N*2 B); commit_group; [ReuseSmemC] wait_group.read<StagesD-1>; NamedBarrier — :734-773,903-906"
+    - op: "store_tail (kernel-dependent placement): wait_group.read 0 — :925-948"
+  per_tile_bytes_example: "128x128 bf16 tile: smem store 32768 B, TMA store 32768 B, scales 512+512 B"
+  overlap_by_schedule:
+    KernelTmaWarpSpecializedFP8FastAccum: "none: single tile per CTA; mainloop -> epilogue -> store_tail serial; stores of the CTA drained before exit (cutlass@v4.4.2:include/cutlass/gemm/kernel/sm90_gemm_tma_warpspecialized.hpp:468-517)"
+    KernelTmaWarpSpecializedPingpongFP8FastAccum: "epilogue(tile i, WG a) overlaps mainloop(tile i+1, WG b) — order barrier stage 1 vs stage 0; store_tail drains WG a's TMA stores before handing the epilogue slot over (cutlass@v4.4.2:include/cutlass/gemm/kernel/sm90_gemm_tma_warpspecialized_pingpong.hpp:848-920)"
+    KernelTmaWarpSpecializedCooperativeFP8FastAccum: "epilogue math does NOT overlap mainloop math (both WGs in epilogue); only TMA producer prefetch of tile i+1 and the asynchronous TMA stores (drained only at kernel end, do_store_tail) overlap (cutlass@v4.4.2:include/cutlass/gemm/kernel/sm90_gemm_tma_warpspecialized_cooperative.hpp:775-866)"
+  revision_note_57e3cfb: "57e3cfb puts store_pipeline.producer_acquire unconditionally after each commit inside tma_store_fn (cutlass@57e3cfb47a2d:include/cutlass/epilogue/collective/sm90_epilogue_tma_warpspecialized.hpp:754-758); v4.4.2 moved it under `if constexpr (ReuseSmemC)` and, for non-reuse, just before the next smem write (cutlass@v4.4.2:include/cutlass/epilogue/collective/sm90_epilogue_tma_warpspecialized.hpp:754-760,869-875). For this ScaledEpilogue ReuseSmemC=true, so the order of operations is identical at 57e3cfb, v4.4.2 and v4.7.1."
+
+scheduler: "n/a (runs inside the GEMM kernel's tile loop)"
+extra_kernels: "none"

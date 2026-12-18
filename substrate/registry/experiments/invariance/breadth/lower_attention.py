@@ -1,0 +1,790 @@
+"""Breadth-pass lowering: dense attention (context, generation) and encoder attention on H200.
+
+Tables: (attention, context_attention), (attention, generation_attention),
+        (encoder_attention, encoder_attention).
+Each row -> the kernel launches of one timed call (AISimulate benchmark_with_power: CUDA-graph
+replay, warm L2, no flush; collector/helper.py:211-330). Citations: LOWER_attention.md, and
+the `cite` column of every launch.
+
+Kernel families:
+  FA3 (hopper/ of Dao-AILab flash-attention; vLLM fork @803020a/2c839c3/506341a, SGLang sgl-attn
+       @65c54cc/f89bc23): persistent warp-specialised kernel, tiles from tile_size_fwd_sm90,
+       PackGQA, split-KV with dynamic per-batch splits + combine kernel.
+  FA4 (vLLM hd512 bf16 KV), Triton (SGLang triton, vLLM TRITON_ATTN), TRT-LLM (FMHA v2 context,
+       XQA / MMHA generation), cache-write kernels.
+"""
+from __future__ import annotations
+
+import functools
+import math
+import os
+import sys
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import launch  # noqa: E402
+
+SMS = 132
+L2 = 50 * 1024 * 1024
+
+# --------------------------------------------------------------------------- citations
+VFA = {"vllm/0.24.0": "vllm-fa@803020a", "vllm/0.25.0": "vllm-fa@2c839c3", "vllm/0.30.0": "vllm-fa@506341a"}
+SFA = {"sglang/0.5.14": "sgl-attn@65c54cc", "sglang/0.5.21": "sgl-attn@f89bc23"}
+C_TILE = "hopper/tile_size.h:9-90 tile_size_fwd_sm90"
+C_SPLIT = "hopper/heuristics.h:31-60 num_splits_heuristic; flash_api.cpp:468-501 get_num_splits"
+C_DYN = "hopper/flash_prepare_scheduler.cu:140-152 dynamic split"
+C_COMB = "hopper/flash_api.cpp:406-428 + flash_fwd_combine_launch_template.h:60-80"
+C_SCHED = "hopper/flash_fwd_launch_template.h:60-78 (persistent varlen scheduler)"
+C_RCF = "vllm@{v}:csrc/libtorch_stable/cache_kernels.cu:741-806 grid(num_tokens) block(min(H*d,512))"
+
+
+def ceil_div(a, b):
+    return -(-np.asarray(a) // np.asarray(b))
+
+
+def round_hd(d):
+    """FA3 round_up_headdim (flash_api.cpp): 64/96/128/192/256."""
+    d = np.asarray(d)
+    return np.select([d <= 64, d <= 96, d <= 128, d <= 192], [64, 96, 128, 192], 256)
+
+
+# --------------------------------------------------------------------------- FA3 tile choice
+def fa3_tile(variant, d, dv, causal, local, elem, nontma, one_wg):
+    """tile_size_fwd_sm90 for the two pins (scalar). variant: 'vllm' or 'sgl'.
+    vllm-fa@803020a:hopper/tile_size.h:9-90; sgl-attn@65c54cc:hopper/tile_size.h:9-70."""
+    if elem == 2:
+        if d <= 64:
+            if dv == 512:
+                return 64, 64
+            if dv == 256:
+                return 128, 96
+            if one_wg:
+                return 64, 192
+            if variant == "vllm":
+                return 192, (128 if causal else (160 if (local or nontma) else 192))
+            return 192, (128 if (causal or (not local and nontma)) else 192)
+        if d <= 96:
+            return 192, (128 if (local or nontma) else 144)
+        if d <= 128:
+            if one_wg:
+                return 64, (128 if (causal or local or nontma) else 176)
+            if variant == "vllm":
+                return 128, (128 if (causal or local or nontma) else 160)
+            return 128, (128 if (causal or local or nontma) else 176)
+        if d <= 192:
+            if nontma or local:
+                return 128, 96
+            return 128, (128 if dv <= 128 else (96 if variant == "vllm" else 112))
+        return 128, (64 if local else 80)
+    # fp8 (e4m3)
+    if variant == "vllm":  # two-level accumulation tiles (FLASHATTENTION_DISABLE_FP8_TWO_LEVEL_ACCUMULATION unset)
+        if one_wg:
+            return (64, 128) if d <= 96 else (64, 96)
+        if d <= 64:
+            return 192, 128
+        if d <= 96:
+            return 128, 128
+        if d <= 128:
+            return 128, 192
+        if d <= 192:
+            return 128, 96
+        return 128, (64 if local else 128)
+    if d <= 64:
+        return (64, 128) if one_wg else (192, 160)
+    if d <= 96:
+        return 192, 128
+    if d <= 128:
+        return (64, 96) if one_wg else (128, 160 if nontma else 224)
+    if d <= 192:
+        return 128, (128 if (nontma and local) else 160)
+    return 128, (64 if local else 128)
+
+
+def splits_heuristic(total_mblocks, n_blocks, m_blocks, size_one_kv_head, causal_or_local, max_splits=128):
+    """hopper/heuristics.h:31-60 (identical in all five pins)."""
+    if total_mblocks >= 0.8 * SMS:
+        if size_one_kv_head > L2 and m_blocks >= SMS * 2 and not causal_or_local:
+            return min(ceil_div(size_one_kv_head, L2).item(), max_splits)
+        return 1
+    if n_blocks <= 4:
+        return 1
+    ms = min(max_splits, SMS, n_blocks)
+    eff = []
+    for s in range(1, ms + 1):
+        w = total_mblocks * s / SMS
+        eff.append(w / math.ceil(w))
+    best = max(eff)
+    for s in range(1, ms + 1):
+        if eff[s - 1] >= 0.85 * best:
+            return s
+    return 1
+
+
+@functools.lru_cache(maxsize=None)
+def tile_iters(sq, sk, g, BM, BN, pack, causal, wl):
+    """KV-block iterations per (batch, head-tile): (m_blocks, sum over m-blocks, max over m-blocks).
+    Row r of a packed tile is query r//g (PackGQA); causal is bottom-right aligned (keys <= q+sk-sq);
+    local keeps keys in [q+sk-sq-wl, q+sk-sq]. FA3 block_min/max: hopper/block.h get_n_block_min_max."""
+    R = sq * g if pack else sq
+    mb = -(-R // BM)
+    i = np.arange(mb)
+    lo_r = i * BM
+    hi_r = np.minimum((i + 1) * BM, R) - 1
+    q_lo = lo_r // g if pack else lo_r
+    q_hi = hi_r // g if pack else hi_r
+    nfull = -(-sk // BN)
+    if causal or wl >= 0:
+        n_max = np.minimum(nfull, (q_hi + sk - sq) // BN + 1)
+    else:
+        n_max = np.full(mb, nfull)
+    if wl >= 0:
+        n_min = np.maximum(0, (q_lo + sk - sq - wl) // BN)
+    else:
+        n_min = np.zeros(mb, dtype=np.int64)
+    it = np.maximum(n_max - n_min, 0)
+    return int(mb), int(it.sum()), int(it.max()) if mb else 0
+
+
+# --------------------------------------------------------------------------- launch builders
+def L(rows, **kw):
+    return launch.frame(rows, **kw)
+
+
+def elementwise(rows, name, n_elems, bytes_rw, cite, ops_per_elem=1.0, guessed=0, vec=8, threads=256, dep=1.0):
+    """Generic vectorised elementwise / copy kernel: one thread per `vec` elements."""
+    n = np.maximum(np.asarray(n_elems, float), 1.0)
+    grid = np.maximum(np.ceil(n / (vec * threads)), 1.0)
+    occ = 2048 // threads
+    return L(rows, name=name, grid=grid, occ=occ, u_cc=ops_per_elem * n / grid,
+             hbm_bytes=bytes_rw, dep=dep, guessed=guessed, cite=cite)
+
+
+def tiny(rows, name, cite, guessed=0, dep=1.0, threads=32):
+    """A 1-CTA bookkeeping kernel (memset of a semaphore, metadata prep)."""
+    return L(rows, name=name, grid=1.0, occ=1.0, u_cc=64.0, hbm_bytes=64.0, dep=dep, guessed=guessed, cite=cite)
+
+
+def fa_core(rows, *, b, sq, sk, H, Hkv, d, dv, causal, wl, elem_q, elem_kv, BM, BN, pack, splits,
+            name, cite, guessed=0, d_mma=None, dv_mma=None, occ=1.0, persistent=True, dep=1.0,
+            out_elem=2.0, extra_cc_per_iter=0.0, tc_fp8=None, qk_mult=1.0, cc_only=False):
+    """Price one flash-attention forward main kernel (FA3/FA4/FMHA-like tile loop).
+    All arguments are numpy arrays aligned with `rows` except name/cite.
+    Per KV-block iteration of a (BM x BN) tile: QK^T 2*BM*BN*d + PV 2*BM*BN*dv tensor FLOPs (padded
+    tile, as the hardware issues it), BM*BN exp (SFU), ~5 FP32 ops per score (scale/max/sub/sum/cvt)
+    + BM*dv rescale of O."""
+    n = len(rows)
+    d_mma = round_hd(d) if d_mma is None else d_mma
+    dv_mma = round_hd(dv) if dv_mma is None else dv_mma
+    g = H // Hkv
+    mb = np.empty(n)
+    isum = np.empty(n)
+    imax = np.empty(n)
+    for k in range(n):
+        mb[k], isum[k], imax[k] = tile_iters(int(sq[k]), int(sk[k]), int(g[k]) if pack[k] else 1, int(BM[k]),
+                                             int(BN[k]), bool(pack[k]), bool(causal[k]), int(wl[k]))
+    heads = np.where(pack, Hkv, H).astype(float)
+    tiles = b * heads * mb
+    units = tiles * splits
+    iters_total = b * heads * isum
+    it_unit_mean = iters_total / np.maximum(units, 1)
+    it_unit_max = np.ceil(imax / splits)
+    slots = SMS * occ
+    waves = np.ceil(units / slots)
+    skew = np.maximum(1.0, (it_unit_max / np.maximum(it_unit_mean, 1e-9)) / waves) if persistent else \
+        np.maximum(1.0, it_unit_max / np.maximum(it_unit_mean, 1e-9))
+    per_iter_tc = 2.0 * BM * BN * (qk_mult * d_mma + dv_mma)
+    per_iter_sfu = BM * BN
+    per_iter_cc = 5.0 * BM * BN + BM * dv_mma + extra_cc_per_iter
+    fp8 = (elem_q == 1) if tc_fp8 is None else tc_fp8
+    tc = per_iter_tc * it_unit_mean
+    if cc_only:  # no tensor cores (CUDA-core dot products): 2 FLOP per MAC on the FP32 pipe
+        per_iter_cc = per_iter_cc + per_iter_tc
+        tc = tc * 0.0
+    # bytes: Q read, K/V unique read (window-limited for decode), O (or O_accum+LSE when split) write
+    q_b = b * sq * H * d * elem_q
+    kv_touch = np.minimum(sk, np.where(wl >= 0, np.minimum(sk, sq + wl + BN), sk))
+    kv_b = b * Hkv * kv_touch * (d + dv) * elem_kv
+    o_b = np.where(splits > 1, splits * b * sq * H * (dv * 4 + 4), b * sq * H * dv * out_elem)
+    hbm = q_b + kv_b + o_b
+    l2 = q_b * np.maximum(1, splits) + iters_total * BN * (d + dv) * elem_kv * np.where(pack, 1, 1) + o_b
+    l2 = np.maximum(l2, hbm)
+    grid = np.minimum(units, slots) if persistent else units
+    return L(rows, name=name, grid=grid, occ=occ, persistent=int(persistent), units=units,
+             u_tc_bf16=np.where(fp8, 0.0, tc), u_tc_fp8=np.where(fp8, tc, 0.0),
+             u_cc=per_iter_cc * it_unit_mean, u_sfu=per_iter_sfu * it_unit_mean, skew=skew,
+             hbm_bytes=hbm, l2_bytes=l2, dep=dep, guessed=guessed, cite=cite)
+
+
+def fa3_combine(rows, *, rows_q, H, dv, splits, cite):
+    """flash_fwd_combine: 256 threads, kBlockM = 8 (dv>64, kBlockK 128) or 16 (kBlockK 64) rows of
+    (token, head); reads splits x (O_partial fp32 + LSE), writes bf16 O. MinBlocksPerSM = 2,
+    smem = 4 stages x kBlockM x kBlockK x 4 B (flash_fwd_combine_kernel.h:36-42,131-138)."""
+    kK = np.where(dv <= 64, 64, 128)
+    kM = np.where(kK == 128, 8, 16)
+    nrow = rows_q * H
+    grid = np.maximum(ceil_div(nrow, kM) * ceil_div(dv, kK), 1).astype(float)
+    rd = splits * nrow * (dv * 4 + 4)
+    wr = nrow * dv * 2
+    return L(rows, name="fa_combine", grid=grid, occ=4.0, u_cc=(splits * kM * kK * 3.0), u_sfu=splits * kM,
+             hbm_bytes=rd + wr, dep=2.0, cite=cite)
+
+
+def kv_store(rows, *, tokens, Hkv, d, dv, elem_kv, name, cite, guessed=0, threads=None):
+    """Scatter of new K,V rows into the paged cache (reshape_and_cache_flash-like: one CTA per token)."""
+    tok = np.maximum(tokens, 1).astype(float)
+    thr = np.minimum(Hkv * d, 512) if threads is None else threads
+    occ = np.minimum(32, 2048 // np.maximum(thr, 32))
+    elems = Hkv * (d + dv)
+    return L(rows, name=name, grid=tok, occ=occ, u_cc=2.0 * elems,
+             hbm_bytes=tok * (elems * (2 + elem_kv) + 8), dep=2.0, guessed=guessed, cite=cite)
+
+
+# --------------------------------------------------------------------------- FA3 (vLLM / SGLang)
+def fa3_rows(df, variant, phase, total_q_split=False):
+    """Vectorised FA3 decision per row -> dict of arrays. phase: 'ctx' | 'gen' | 'enc'."""
+    n = len(df)
+    b = df["batch_size"].to_numpy(np.int64)
+    H = df["num_heads"].to_numpy(np.int64)
+    if phase == "enc":
+        Hkv = H.copy()
+        d = df["head_dim"].to_numpy(np.int64)
+        sq = df["isl"].to_numpy(np.int64)
+        sk = sq.copy()
+        W = np.zeros(n, np.int64)
+        kv8 = np.zeros(n, bool)
+    else:
+        Hkv = df["num_key_value_heads"].to_numpy(np.int64)
+        d = df["head_dim"].to_numpy(np.int64)
+        W = df["window_size"].to_numpy(np.int64)
+        kv8 = (df["kv_cache_dtype"] == "fp8").to_numpy()
+        if phase == "ctx":
+            sq = df["isl"].to_numpy(np.int64)
+            sk = sq.copy()
+        else:
+            sq = np.ones(n, np.int64)
+            sk = df["step"].to_numpy(np.int64) + 1
+    dv = d.copy()
+    if variant == "sgl" and phase != "enc":
+        dv = np.where(d == 192, 128, d)  # MiMo-V2 contract (collector/sglang/collect_attn.py:394-397)
+    elem = np.where(kv8, 1, 2)
+    out = {k: np.empty(n) for k in ("BM", "BN", "splits", "pack", "causal", "wl", "nontma")}
+    cache = {}
+    tokens = b * sq
+    for k in range(n):
+        key = (int(b[k]), int(sq[k]), int(sk[k]), int(H[k]), int(Hkv[k]), int(d[k]), int(dv[k]), int(W[k]), int(elem[k]))
+        if key not in cache:
+            cache[key] = _fa3_decide(variant, total_q_split, phase, *key)
+        r = cache[key]
+        for f in out:
+            out[f][k] = r[f]
+    out.update(b=b, sq=sq, sk=sk, H=H, Hkv=Hkv, d=d, dv=dv, elem=elem, W=W, tokens=tokens)
+    return out
+
+
+def _fa3_decide(variant, total_q_split, phase, b, sq, sk, H, Hkv, d, dv, W, elem):
+    g = H // Hkv
+    dr, dvr = int(round_hd(d)), int(round_hd(dv))
+    causal = phase != "enc"
+    # window: vLLM passes (W-1, 0), SGLang (W, 0); dropped if >= max_seqlen_k - 1 (flash_api.cpp:607-621)
+    wl = -1
+    if W > 0:
+        wl = W - 1 if variant == "vllm" else W
+        if wl >= sk - 1:
+            wl = -1
+    if sq == 1 and wl < 0 and causal:
+        # flash_api.cpp:609-615: causal dropped for seqlen_q==1 unless 64<hd<=128 with paged KV
+        if not (64 < dr <= 128 and phase != "enc"):
+            causal = False
+    local = wl >= 0
+    if local:
+        causal = False
+    one_wg = (dr in (64, 128)) and sq * g <= 64 and (not local or variant == "sgl")
+    paged = phase != "enc"
+    page = 64 if variant == "vllm" else 1      # vLLM collector block_size=64; SGLang fa3 page_size=1
+    BM0, BN0 = fa3_tile(variant, dr, dvr, causal, local, elem, False, one_wg)
+    tma = paged and (page % BN0 == 0) and sq * g > BM0 and not local
+    nontma = paged and not tma
+    BM, BN = fa3_tile(variant, dr, dvr, causal, local, elem, nontma, one_wg)
+    # splits: vLLM passes num_splits = max_num_splits (32 when tokens <= cudagraph capture size
+    # min(2b, 512, 8192), else 0 = heuristic); SGLang passes 0 (heuristic).
+    static = 0
+    if variant == "vllm" and phase != "enc":
+        cap = min(2 * b, 512, 8192)
+        if b * sq <= cap:
+            static = 32
+    seqlen_k_loaded = sk if not local else max(0, min(sk, wl + 0 + 1 + BM))
+    nb = -(-seqlen_k_loaded // BN)
+    mb = -(-(sq * g) // BM)
+    if static == 0:
+        if total_q_split:
+            # sgl-attn@f89bc23 flash_api.cpp:448-459: varlen total_mblocks from total_q
+            tm = Hkv * (-(-(b * sq * g) // BM))
+        else:
+            # vllm-fa / sgl-attn@65c54cc: varlen pretends batch = 1 (flash_api.cpp:494)
+            tm = Hkv * mb
+        static = splits_heuristic(tm, nb, mb, sk * (d + dv) * elem, causal or local)
+    pack = True if (nontma or static > 1 or g > 1) else False   # varlen -> should_pack_gqa true
+    splits = 1
+    if static > 1 and b <= 992:
+        # dynamic split (flash_prepare_scheduler.cu:140-152)
+        nb_full = -(-sk // BN)
+        mbp = -(-(sq * (g if pack else 1)) // BM)
+        nh = Hkv if pack else H
+        total = b * mbp * nb_full
+        bps = math.ceil(total * 1.1 * nh / SMS)
+        splits = max(min(-(-nb_full // bps), static), 1)
+    return dict(BM=BM, BN=BN, splits=splits, pack=pack, causal=causal, wl=wl, nontma=nontma)
+
+
+def _sub(o, m):
+    return {k: (v[m] if isinstance(v, np.ndarray) else v) for k, v in o.items()}
+
+
+def fa3_main_and_tail(idx, o, pin, *, tail_zero, name="fa3_fwd"):
+    """Main FA3 kernel + (combine when split | semaphore zero-fill when needed)."""
+    out = []
+    c_main = f"{pin}:{C_TILE}; {C_SPLIT}; {C_DYN}; {C_SCHED}"
+    out.append(fa_core(idx, b=o["b"], sq=o["sq"], sk=o["sk"], H=o["H"], Hkv=o["Hkv"], d=o["d"], dv=o["dv"],
+                       causal=o["causal"].astype(bool), wl=o["wl"].astype(int), elem_q=o["elem"],
+                       elem_kv=o["elem"], BM=o["BM"], BN=o["BN"], pack=o["pack"].astype(bool),
+                       splits=o["splits"], name=name, cite=c_main,
+                       dep=np.where(o["nontma"] > 0, 2.0, 1.0)))
+    sp = o["splits"] > 1
+    if sp.any():
+        s = _sub(o, sp)
+        out.append(fa3_combine(idx[sp], rows_q=s["b"] * s["sq"], H=s["H"], dv=s["dv"], splits=s["splits"],
+                               cite=f"{pin}:{C_COMB}"))
+    if tail_zero is not None:
+        z = (~sp) & tail_zero
+        if z.any():
+            out.append(tiny(idx[z], "semaphore_zero", f"{pin}:hopper/flash_api.cpp:1275-1278 tile_count_semaphore zero_()"))
+    return out
+
+
+def lower_vllm_fa3(df, idx, phase, coll):
+    o = fa3_rows(df.iloc[idx], "vllm", phase)
+    pin = VFA[coll]
+    v = coll.split("/")[1]
+    out = []
+    if phase != "enc":
+        # timed run() calls impl.do_kv_cache_update (forward_includes_kv_cache_update=False,
+        # vllm@v0.24.0:vllm/v1/attention/backends/flash_attn.py:96) -> reshape_and_cache_flash
+        out.append(kv_store(idx, tokens=o["b"] * o["sq"], Hkv=o["Hkv"], d=o["d"], dv=o["dv"], elem_kv=o["elem"],
+                            name="reshape_and_cache_flash", cite=C_RCF.format(v=v)))
+        # AOT scheduler_metadata built outside the timed call (flash_attn.py:428-490); varlen ->
+        # scheduler_needs_semaphore; splits==1 with precomputed metadata -> zero_() launch
+        out += fa3_main_and_tail(idx, o, pin, tail_zero=np.ones(len(idx), bool))
+    else:
+        # vit_flash_attn_wrapper -> flash_attn_varlen_func, no scheduler_metadata -> prepare kernel
+        out.append(tiny(idx, "prepare_varlen_num_blocks", f"{pin}:hopper/flash_api.cpp:1028-1033 + flash_fwd_launch_template.h:169-170", dep=3.0))
+        out += fa3_main_and_tail(idx, o, pin, tail_zero=None)
+    return out
+
+
+def lower_sglang_fa3(df, idx, phase, coll):
+    pin = SFA[coll]
+    new = coll.endswith("0.5.21")
+    o = fa3_rows(df.iloc[idx], "sgl", phase, total_q_split=new)
+    out = []
+    n = len(idx)
+    c_be = f"sglang@v{coll.split('/')[1]}:python/sglang/srt/layers/attention/flashattention_backend.py"
+    if phase == "enc":
+        out.append(tiny(idx, "prepare_varlen_num_blocks", f"{pin}:hopper/flash_api.cpp:964-967 + flash_fwd_launch_template.h:169-170", dep=3.0))
+        out += fa3_main_and_tail(idx, o, pin, tail_zero=None)
+        return out
+    kv8 = o["elem"] == 1
+    if phase == "gen" and kv8.any():
+        s = _sub(o, kv8)
+        # q.to(kv dtype) in forward_decode (flashattention_backend.py:857-872 @v0.5.14)
+        out.append(elementwise(idx[kv8], "cast_q_fp8", s["b"] * s["H"] * s["d"], s["b"] * s["H"] * s["d"] * 3.0,
+                               f"{c_be}:857-872 q.to(fp8)"))
+        # set_kv_buffer: cache_k/v.to(fp8) (memory_pool.py set_kv_buffer)
+        for nm, dd in (("cast_k_fp8", s["d"]), ("cast_v_fp8", s["dv"])):
+            out.append(elementwise(idx[kv8], nm, s["b"] * s["Hkv"] * dd, s["b"] * s["Hkv"] * dd * 3.0,
+                                   f"sglang@v{coll.split('/')[1]}:python/sglang/srt/mem_cache/memory_pool.py set_kv_buffer .to(dtype)"))
+    # store_cache JIT kernel (one launch for K and V); 0.5.14 falls back to two index_put when
+    # K/V widths differ (hd192/dv128): memory_pool.py _set_kv_buffer_impl
+    out.append(kv_store(idx, tokens=o["b"] * o["sq"], Hkv=o["Hkv"], d=o["d"], dv=o["dv"], elem_kv=o["elem"],
+                        name="store_cache", guessed=1, threads=np.full(n, 256),
+                        cite=f"sglang@v{coll.split('/')[1]}:python/sglang/srt/mem_cache/memory_pool.py _set_kv_buffer_impl (grid guessed)"))
+    if not new:
+        m = o["d"] != o["dv"]
+        if m.any():
+            s = _sub(o, m)
+            out.append(kv_store(idx[m], tokens=s["b"] * s["sq"], Hkv=s["Hkv"], d=s["d"] * 0, dv=s["dv"], elem_kv=s["elem"],
+                                name="index_put_v", guessed=1, threads=np.full(m.sum(), 256),
+                                cite="sglang@v0.5.14:memory_pool.py _set_kv_buffer_impl naive k_cache[idx]=k; v_cache[idx]=v"))
+    # scheduler metadata: precomputed only for decode on non-SWA layers (flashattention_backend.py:255-290)
+    swa = o["wl"] >= 0
+    W = o["W"] > 0
+    prep = np.ones(n, bool) if phase == "ctx" else W
+    if prep.any():
+        out.append(tiny(idx[prep], "prepare_varlen_num_blocks", f"{pin}:hopper/flash_fwd_launch_template.h:169-170", dep=3.0))
+    out += fa3_main_and_tail(idx, o, pin, tail_zero=~prep)
+    return out
+
+
+# --------------------------------------------------------------------------- common row fields
+def basic(df, phase):
+    n = len(df)
+    o = dict(b=df["batch_size"].to_numpy(np.int64), H=df["num_heads"].to_numpy(np.int64),
+             d=df["head_dim"].to_numpy(np.int64))
+    if phase == "enc":
+        o["Hkv"] = o["H"].copy()
+        o["sq"] = df["isl"].to_numpy(np.int64)
+        o["sk"] = o["sq"].copy()
+        o["W"] = np.zeros(n, np.int64)
+        o["kv8"] = np.zeros(n, bool)
+        o["q8"] = np.zeros(n, bool)
+    else:
+        o["Hkv"] = df["num_key_value_heads"].to_numpy(np.int64)
+        o["W"] = df["window_size"].to_numpy(np.int64)
+        o["kv8"] = (df["kv_cache_dtype"] == "fp8").to_numpy()
+        o["q8"] = (df["attn_dtype"] == "fp8").to_numpy()
+        if phase == "ctx":
+            o["sq"] = df["isl"].to_numpy(np.int64)
+            o["sk"] = o["sq"].copy()
+        else:
+            o["sq"] = np.ones(n, np.int64)
+            o["sk"] = df["step"].to_numpy(np.int64) + 1
+    o["dv"] = o["d"].copy()
+    o["g"] = o["H"] // o["Hkv"]
+    o["ekv"] = np.where(o["kv8"], 1, 2)
+    return o
+
+
+def full(n, v):
+    return np.full(n, v)
+
+
+# --------------------------------------------------------------------------- SGLang Triton backend
+C_SGT = "sglang@v{v}:python/sglang/srt/layers/attention/triton_ops/{f}"
+
+
+def lower_sglang_triton(df, idx, phase, coll):
+    v = coll.split("/")[1]
+    o = basic(df.iloc[idx], phase)
+    n = len(idx)
+    b, H, Hkv, d, dv, g, sq, sk = (o[k] for k in ("b", "H", "Hkv", "d", "dv", "g", "sq", "sk"))
+    out = []
+    T = b * sq
+    # set_kv_buffer: bf16->fp8 casts of K and V when the inputs are bf16 (memory_pool.py:1421-1427)
+    cast = o["kv8"] & ~o["q8"]
+    if cast.any():
+        for nm in ("cast_k_fp8", "cast_v_fp8"):
+            ne = (T * Hkv * d)[cast]
+            out.append(elementwise(idx[cast], nm, ne, ne * 3.0, f"sglang@v{v}:python/sglang/srt/mem_cache/memory_pool.py:1421-1427"))
+    # store_kvcache JIT kernel: 128 threads, grid ceil(T*num_split/4) (kvcache.cuh:30, kvcache.py:77-83)
+    rowb = Hkv * d * o["ekv"]
+    nsplit = np.where(rowb % 2048 == 0, 4, np.where(rowb % 1024 == 0, 2, 1))
+    grid = np.maximum(ceil_div(T * nsplit, 4), 1).astype(float)
+    out.append(L(idx, name="store_kvcache", grid=grid, occ=16.0, u_cc=2.0 * T * Hkv * (d + dv) / grid,
+                 hbm_bytes=T * Hkv * (d + dv) * o["ekv"] * 2 + T * 8, dep=2.0,
+                 cite=f"sglang@v{v}:python/sglang/jit_kernel/kvcache.py:77-83 + csrc kvcache.cuh:30"))
+    if phase == "ctx":
+        # _fwd_kernel grid (b, H, ceil(isl/BLOCK_M)); BLOCK_M x BLOCK_N = 64x64 (hd256) / 32x64 (hd512);
+        # 8 warps, 1 stage; causal loop from 0 (window masks but does not prune)
+        BM = np.where(d <= 256, 64, 32)
+        BN = full(n, 64)
+        occ = np.where(d <= 256, 2.0, 1.0)
+        ein = np.where(o["q8"], 1, 2)
+        out.append(fa_core(idx, b=b, sq=sq, sk=sk, H=H, Hkv=Hkv, d=d, dv=dv, causal=full(n, True), wl=full(n, -1),
+                           elem_q=ein, elem_kv=ein, BM=BM, BN=BN, pack=full(n, False), splits=full(n, 1),
+                           name="extend_attention_fwd", d_mma=d, dv_mma=dv, occ=occ, persistent=False,
+                           cite=C_SGT.format(v=v, f="extend_attention.py:93-122,445-489,571-676")))
+        return out
+    # decode: stage1 + stage2, s = min(ceil(132*max(log2(L/64),1)/(b*Hkv)), 8) (metadata.py:12-60)
+    L_ = sk
+    denom = np.where(g > 1, b * Hkv, b * H)
+    s = np.minimum(np.ceil(SMS * np.maximum(np.log2(np.maximum(L_, 1) / 64.0), 1.0) / denom), 8).astype(np.int64)
+    s = np.maximum(s, 1)
+    Lw = np.where(o["W"] > 0, np.minimum(L_, o["W"] - 1), L_)  # window_kv_indptr length (triton_backend.py:1369-1374)
+    per_split = ceil_div(ceil_div(Lw, s), 32) * 32
+    s_eff = np.maximum(np.minimum(s, ceil_div(Lw, per_split)), 1)
+    grp = g > 1
+    if grp.any():
+        m = grp
+        out.append(fa_core(idx[m], b=b[m], sq=sq[m], sk=Lw[m], H=H[m], Hkv=Hkv[m], d=d[m], dv=dv[m],
+                           causal=full(m.sum(), False), wl=full(m.sum(), -1), elem_q=full(m.sum(), 2), elem_kv=o["ekv"][m],
+                           BM=full(m.sum(), 16), BN=full(m.sum(), 32), pack=full(m.sum(), True), splits=s_eff[m],
+                           name="decode_grouped_stage1", d_mma=d[m], dv_mma=dv[m], occ=2.0, persistent=False, dep=2.0,
+                           tc_fp8=o["kv8"][m], cite=C_SGT.format(v=v, f="decode_attention.py:324-326,344,429-516")))
+    if (~grp).any():
+        m = ~grp
+        out.append(fa_core(idx[m], b=b[m], sq=sq[m], sk=Lw[m], H=H[m], Hkv=Hkv[m], d=d[m], dv=dv[m],
+                           causal=full(m.sum(), False), wl=full(m.sum(), -1), elem_q=full(m.sum(), 2), elem_kv=o["ekv"][m],
+                           BM=full(m.sum(), 1), BN=full(m.sum(), 64), pack=full(m.sum(), False), splits=s_eff[m],
+                           name="decode_stage1", d_mma=d[m], dv_mma=dv[m], occ=4.0, persistent=False, dep=2.0,
+                           cc_only=True, cite=C_SGT.format(v=v, f="decode_attention.py:182-246")))
+    # stage2: grid (b, H), 4 warps; reads the 8-slot partials (valid ones), writes bf16
+    rd = b * H * s_eff * (dv * 4 + 4)
+    out.append(L(idx, name="decode_stage2", grid=(b * H).astype(float), occ=8.0, u_cc=s_eff * dv * 4.0, u_sfu=s_eff * 1.0,
+                 hbm_bytes=rd + b * H * dv * 2, dep=2.0, cite=C_SGT.format(v=v, f="decode_attention.py:597-645")))
+    return out
+
+
+# --------------------------------------------------------------------------- vLLM TRITON_ATTN (v0.30, hd512 fp8 KV)
+C_VT = "vllm@v0.30.0:vllm/v1/attention/ops/{f}"
+
+
+def lower_vllm_triton(df, idx, phase, coll):
+    o = basic(df.iloc[idx], phase)
+    n = len(idx)
+    b, H, Hkv, d, dv, g, sq, sk = (o[k] for k in ("b", "H", "Hkv", "d", "dv", "g", "sq", "sk"))
+    T = b * sq
+    out = []
+    # Triton reshape_and_cache_kernel_flash: grid (T, ceil(Hkv*D/TILE)), TILE=min(2048,next_pow2(Hkv*D)), 16 warps
+    tile = np.minimum(2048, 2 ** np.ceil(np.log2(Hkv * d)))
+    grid = T * ceil_div(Hkv * d, tile)
+    out.append(L(idx, name="reshape_and_cache_triton", grid=grid.astype(float), occ=4.0,
+                 u_cc=2.0 * T * Hkv * (d + dv) / grid, hbm_bytes=T * Hkv * (d + dv) * (2 + o["ekv"]) + T * 8, dep=2.0,
+                 cite=C_VT.format(f="triton_reshape_and_cache_flash.py:417-432")))
+    BMq = 16
+    thr3d = np.maximum(128 // Hkv, 1)
+    is3d = (sq == 1) & (b <= thr3d)
+    # 2D: grid (q-blocks, Hkv), BLOCK_M=16 rows = BLOCK_Q queries x G heads, TILE_SIZE 32, fp8 dots
+    m = ~is3d
+    if m.any():
+        k = int(m.sum())
+        out.append(fa_core(idx[m], b=b[m], sq=sq[m], sk=sk[m], H=H[m], Hkv=Hkv[m], d=d[m], dv=dv[m],
+                           causal=full(k, True), wl=full(k, -1), elem_q=full(k, 1), elem_kv=full(k, 1),
+                           BM=full(k, BMq), BN=full(k, 32), pack=full(k, True), splits=full(k, 1),
+                           name="kernel_unified_attention_2d", d_mma=d[m], dv_mma=dv[m], occ=2.0, persistent=False,
+                           dep=2.0, guessed=1, cite=C_VT.format(f="triton_unified_attention.py:789-804,937-1055 (warps/stages default: guessed)")))
+    if is3d.any():
+        k = int(is3d.sum())
+        m = is3d
+        nt = ceil_div(sk[m], 32)
+        tps = ceil_div(nt, 16)
+        segs = ceil_div(nt, tps)
+        out.append(fa_core(idx[m], b=b[m], sq=sq[m], sk=sk[m], H=H[m], Hkv=Hkv[m], d=d[m], dv=dv[m],
+                           causal=full(k, False), wl=full(k, -1), elem_q=full(k, 1), elem_kv=full(k, 1),
+                           BM=full(k, BMq), BN=full(k, 32), pack=full(k, True), splits=segs,
+                           name="kernel_unified_attention_3d", d_mma=d[m], dv_mma=dv[m], occ=2.0, persistent=False,
+                           dep=2.0, guessed=1, cite=C_VT.format(f="triton_unified_attention.py:323-325,1046-1093; triton_attn.py:139-152")))
+        rd = b[m] * H[m] * segs * (dv[m] * 4 + 8)
+        out.append(L(idx[m], name="reduce_segments", grid=(b[m] * H[m]).astype(float), occ=8.0,
+                     u_cc=segs * dv[m] * 4.0, u_sfu=segs * 1.0, hbm_bytes=rd + b[m] * H[m] * dv[m] * 2, dep=2.0,
+                     cite=C_VT.format(f="triton_unified_attention.py:1170-1193")))
+    return out
+
+
+# --------------------------------------------------------------------------- vLLM FA4 on sm90 (hd512 bf16 KV)
+def lower_vllm_fa4(df, idx, phase, coll):
+    v = coll.split("/")[1]
+    pin = VFA[coll]
+    o = basic(df.iloc[idx], phase)
+    n = len(idx)
+    b, H, Hkv, d, dv, g, sq, sk = (o[k] for k in ("b", "H", "Hkv", "d", "dv", "g", "sq", "sk"))
+    T = b * sq
+    out = [kv_store(idx, tokens=T, Hkv=Hkv, d=d, dv=dv, elem_kv=o["ekv"], name="reshape_and_cache_flash",
+                    cite=C_RCF.format(v=v))]
+    nblk = ceil_div(sk, 64)
+    mbs = ceil_div(g * sq, 64)
+    cap = np.minimum(2 * b, 512)
+    heur = np.where(nblk <= 4, 1, np.maximum(np.minimum.reduce([SMS // np.maximum(b * Hkv * mbs, 1), np.full(n, 128), nblk]), 1))
+    # vLLM passes num_splits = attn_metadata.max_num_splits = 32 when T <= min(2b, 512) (full-cudagraph AOT
+    # path, flash_attn.py:350-391,448-458 @v0.24; :1370 @v0.30), else 0 -> FA4 heuristic
+    # (interface.py:258-270,575-576). FA4 does not clamp the split count to the KV blocks: every split
+    # CTA runs (empty ones still write their fp32 partial tile) and the combine reads all of them
+    # (out_partial [num_splits, ...], interface.py:588-591).
+    s_req = np.where(T <= cap, 32, heur)
+    splits = np.maximum(s_req, 1)
+    units = b * np.where(g > 1, Hkv * mbs, H * ceil_div(sq, 64)) * splits
+    causal = sq > 1
+    # FlashAttentionForwardSm90: 64x64 tile, 2 MMA WGs + producer (384 thr), PV split 2x256 V columns,
+    # S computed by both WGs (guessed -> qk_mult=2), pack_gqa when G>1, TMA paged KV (page 64 == tile_n);
+    # 1 stage and 1 CTA/SM: no latency hiding across CTAs -> the per-CTA chain (page table -> K -> V ->
+    # partial store) repeats every wave (dep = 3 x waves).
+    waves = np.ceil(units / SMS)
+    f = fa_core(idx, b=b, sq=sq, sk=sk, H=H, Hkv=Hkv, d=d, dv=dv, causal=causal, wl=full(n, -1),
+                elem_q=full(n, 2), elem_kv=full(n, 2), BM=full(n, 64), BN=full(n, 64), pack=g > 1,
+                splits=splits, name="fa4_fwd_sm90", d_mma=d, dv_mma=dv, occ=1.0, persistent=False, qk_mult=2.0,
+                dep=3.0 * waves, guessed=1,
+                cite=f"{pin}:flash_attn/cute/interface.py:151-153,258-270,575-591,861-870; flash_fwd_sm90.py:101-122")
+    out.append(f)
+    sp = splits > 1
+    if sp.any():
+        out.append(fa3_combine(idx[sp], rows_q=T[sp], H=H[sp], dv=dv[sp], splits=splits[sp],
+                               cite=f"{pin}:flash_attn/cute/interface.py:2469-2476 (combine tile_m 8, k_block 128)"))
+    if v == "0.30.0":
+        m = b > 256
+        if m.any():
+            for nm in ("cu_seqlens_to_blocks_a", "cu_seqlens_to_blocks_b"):
+                out.append(tiny(idx[m], nm, f"{pin}:flash_attn/cute/interface.py:1259-1290", guessed=1))
+    return out
+
+
+# --------------------------------------------------------------------------- TRT-LLM (torch_flow, TrtllmAttention)
+C_TR = "trtllm@v{v}:cpp/tensorrt_llm/{f}"
+
+
+def _trt_prep(idx, o, v, T, heads_rw, out_q_elem, write_kv, gen_mode=False, rope=True):
+    """computeSeqAndPaddingOffsets (ctx only) + applyBiasRopeUpdateKVCacheV2.
+    BLOCK = 256 (Dh 64/128/256), 192 (Dh 192), 288/160 (Dh 72/80, encoder); tokens/CTA = BLOCK/(Dh/8);
+    grid (x, H_q), x via calGridSizeWithBestEfficiency (body not found -> capped at ~132*2048/BLOCK CTAs, guessed)."""
+    b, H, Hkv, d = o["b"], o["H"], o["Hkv"], o["d"]
+    blk = np.select([d == 192, d == 72, d == 80], [192, 288, 160], 256)
+    tok = np.maximum(blk // (d // 8), 1)
+    x = ceil_div(T, tok)
+    cap = np.maximum((SMS * (2048 // blk)) // np.maximum(H, 1), 1)
+    grid = (np.minimum(x, cap) * H).astype(float)
+    nrot = np.minimum(d, 128) if rope else d * 0
+    cc = T * (H + Hkv) * (6.0 * nrot + 2.0 * d)
+    rd = T * (H + 2 * Hkv) * d * 2
+    wr = T * H * d * out_q_elem + (T * 2 * Hkv * d * o["ekv"] if write_kv else 0)
+    out = []
+    if not gen_mode:
+        out.append(L(idx, name="computeSeqAndPaddingOffsets", grid=b.astype(float), occ=8.0, u_cc=256.0 * 8,
+                     hbm_bytes=b * 64.0 + 4096.0, dep=3.0, cite=C_TR.format(v=v, f="common/attentionOp.cpp:1639; kernels/gptKernels.cu:339-340")))
+    out.append(L(idx, name="applyBiasRopeUpdateKVCacheV2", grid=grid, occ=np.maximum(1, 2048 // blk).astype(float),
+                 u_cc=cc / grid, u_sfu=T * (H + Hkv) * nrot / grid, hbm_bytes=rd + wr, dep=2.0, guessed=1,
+                 cite=C_TR.format(v=v, f="common/attentionOp.cpp:1881; kernels/unfusedAttentionKernels/unfusedAttentionKernels_2_template.h:1273-1277,1617-1651 (grid cap guessed)")))
+    return out
+
+
+def _fmha_v2(idx, o, v, causal, wl, fp8, name="fmha_v2_sm90_ws", guessed=0):
+    """fmha_v2 Hopper warp-specialised: 384 thr (1 DMA + 2 compute WGs), Q tile 128 rows of one head (no GQA
+    packing), KV tile bf16 256/128/64 for d<=64 / <=128 / <=256, e4m3 256 (d<=128) / 128; persistent
+    min(tiles,132) with atomic tile counter; causal skips tiles above the diagonal; D padded to
+    min(roundUp(d,64), nextPow2(d))."""
+    d = o["d"]
+    dp = np.minimum(ceil_div(d, 64) * 64, 2 ** np.ceil(np.log2(d)).astype(np.int64))
+    BN = np.where(fp8, np.where(dp <= 128, 256, 128), np.select([dp <= 64, dp <= 128], [256, 128], 64))
+    n = len(idx)
+    eq = np.where(fp8, 1, 2)
+    return fa_core(idx, b=o["b"], sq=o["sq"], sk=o["sk"], H=o["H"], Hkv=o["Hkv"], d=d, dv=d, causal=causal, wl=wl,
+                   elem_q=eq, elem_kv=eq, BM=full(n, 128), BN=BN, pack=full(n, False), splits=full(n, 1),
+                   name=name, d_mma=dp, dv_mma=dp, occ=1.0, persistent=True, out_elem=eq, guessed=guessed,
+                   cite=C_TR.format(v=v, f="kernels/contextFusedMultiHeadAttention/fmhaRunner.cpp:325,365-435; fmha_v2/setup.py:4141-4400; fmha_v2/src/fmha/warpspec/kernel_traits.h:128,221; fused_multihead_attention_v2.cpp:379-437"))
+
+
+def _xqa_multiblock(L_, B, Hkv):
+    """decoderXQARunnerUtils.h:404-438."""
+    m = np.floor(L_ / 128.0)
+    m = np.minimum(m, np.round(np.sqrt(8 * m)))
+    wave = B * Hkv * m / SMS
+    m = np.where(wave > 8, np.floor(m / np.maximum(wave / 8, 1e-9)), m)
+    return np.clip(m, 1, np.maximum(6000 // B, 1)).astype(np.int64)
+
+
+def lower_trtllm(df, idx, phase, coll):
+    v = coll.split("/")[1]
+    rc29 = v.endswith("rc29")
+    o = basic(df.iloc[idx], phase)
+    n = len(idx)
+    b, H, Hkv, d, g, sq, sk, W = (o[k] for k in ("b", "H", "Hkv", "d", "g", "sq", "sk", "W"))
+    T = b * sq
+    out = []
+    if phase in ("ctx", "enc"):
+        if phase == "ctx":
+            # rc20 forces paged-context FMHA on SM90 -> fp8 KV => fp8 FMHA (trtllm.py:1432-1435, thop attentionOp.cpp:1155);
+            # rc29: fp8 FMHA only with fp8 attention (out_scale) (thop attentionOp.cpp:1354)
+            fp8 = o["q8"] | (o["kv8"] & (not rc29))
+            g_ = ((o["kv8"] & ~o["q8"]) if not rc29 else np.zeros(n, bool))
+            out += _trt_prep(idx, o, v, T, None, np.where(fp8, 1, 2), True)
+            wl = np.where((W > 0) & (W < sk), W - 1, -1)
+            causal = np.ones(n, bool)
+            out.append(_fmha_v2(idx, o, v, causal, wl, fp8))
+            if g_.any():
+                out[-1].loc[np.isin(out[-1]["row"], idx[g_]), "guessed"] = 1
+        else:
+            out += _trt_prep(idx, o, v, T, None, full(n, 2), False, rope=False)
+            out.append(_fmha_v2(idx, o, v, np.zeros(n, bool), full(n, -1), np.zeros(n, bool)))
+        return out
+    # ---------------- generation
+    L_ = sk
+    Lw = np.where((W > 0) & (W < L_), W, L_)
+    gate = Hkv * b * np.maximum(1, np.floor(L_ / 128.0)) * 4 >= SMS          # decoderXQARunner.cpp:133-152
+    xqa = (g > 1) & (g <= 32) & gate                                          # kernelUtils.cpp:56-62,104-146
+    mmha = ~xqa
+    if xqa.any():
+        m = xqa
+        s = _sub(o, m)
+        k = int(m.sum())
+        mb = _xqa_multiblock(L_[m], b[m], Hkv[m])
+        ntiles = ceil_div(Lw[m], 64)
+        sub = np.maximum(np.minimum(ntiles, mb), 1)
+        q8 = s["kv8"]
+        # bf16 KV (HMMA mha.cu) and hd64 (RoPE not fusable) need the generation-mode preprocessing kernel
+        pre = (~q8) | (s["d"] == 64)
+        if pre.any():
+            sp = _sub(s, pre)
+            out += _trt_prep(idx[m][pre], sp, v, sp["b"], None, full(int(pre.sum()), 2), True, gen_mode=True)
+        BM = np.where(q8, ceil_div(s["g"], 8) * 8, ceil_div(s["g"], 16) * 16)
+        f = fa_core(idx[m], b=s["b"], sq=s["sq"], sk=Lw[m], H=s["H"], Hkv=s["Hkv"], d=s["d"], dv=s["d"],
+                    causal=full(k, False), wl=full(k, -1), elem_q=full(k, 2), elem_kv=s["ekv"], BM=BM, BN=full(k, 64),
+                    pack=full(k, True), splits=sub, name="xqa", d_mma=s["d"], dv_mma=s["d"],
+                    occ=np.where(q8, 1.0, 2.0), persistent=False, tc_fp8=q8, out_elem=np.where(q8, 1, 2),
+                    dep=np.where(sub > 1, 3.0, 1.0),
+                    cite=C_TR.format(v=v, f="kernels/decoderMaskedMultiheadAttention/decoderXQARunner.cpp:133-152,526-544; decoderXQARunnerUtils.h:404-438; xqa/mha_sm90.cu:64,93-98,801-875,1709-1840; xqa/mha.cu:63,76"))
+        # in-kernel multi-block merge: last CTA re-reads the partials
+        f["hbm_bytes"] = f["hbm_bytes"] + np.where(sub > 1, sub * s["b"] * s["H"] * (s["d"] * 4 + 8), 0)
+        f["l2_bytes"] = np.maximum(f["l2_bytes"], f["hbm_bytes"])
+        out.append(f)
+    if mmha.any():
+        m = mmha
+        s = _sub(o, m)
+        BH = s["b"] * s["H"]
+        tpv = s["d"] * 2 // 16
+        blk = 256
+        max_tile = ceil_div(SMS, BH)
+        lim = ceil_div(L_[m] + 1, ceil_div(blk, tpv) * 8)
+        tiles = np.where(BH < SMS, np.maximum(np.minimum.reduce([ceil_div(SMS * (2048 // blk), BH), lim, max_tile]), 1), 1)
+        Lm = Lw[m]
+        # one CTA per (Q head, batch, seq tile): CUDA-core dot products, K/V re-read per Q head (L2), fused
+        # RoPE + KV append + multi-block merge (decoderMaskedMultiheadAttentionTemplate.h:2587-2750)
+        units = (BH * tiles).astype(float)
+        per_unit_tok = Lm / tiles
+        cc = per_unit_tok * (4.0 * s["d"] + 8.0 + np.where(s["kv8"], 2.0 * s["d"], 0.0)) + 6.0 * s["d"]
+        hbm = s["b"] * s["Hkv"] * Lm * 2 * s["d"] * s["ekv"] + BH * s["d"] * (2 + 2) \
+            + np.where(tiles > 1, BH * tiles * (s["d"] * 4 + 8) * 2, 0)
+        l2 = np.maximum(hbm, BH * Lm * 2 * s["d"] * s["ekv"])
+        out.append(L(idx[m], name="mmha", grid=units, occ=float(2048 // blk), units=units, u_cc=cc,
+                     u_sfu=per_unit_tok, hbm_bytes=hbm, l2_bytes=l2, dep=np.where(tiles > 1, 4.0, 2.0), guessed=1,
+                     cite=C_TR.format(v=v, f="common/attentionOp.cpp:1011-1018,2632; kernels/decoderMaskedMultiheadAttention/decoderMaskedMultiheadAttentionLaunch.h:100-149,255-345 (block tuning 512/1024 ignored)")))
+    return out
+
+
+# --------------------------------------------------------------------------- dispatch
+DISPATCH = {
+    "vllm_flash_attn_fa3": lower_vllm_fa3,
+    "vllm_vit_flash_attn_fa3": lower_vllm_fa3,
+    "fa3": lower_sglang_fa3,
+    "flash_attention_v3": lower_sglang_fa3,
+    "triton": lower_sglang_triton,
+    "vllm_triton_attn": lower_vllm_triton,
+    "vllm_flash_attn_fa4": lower_vllm_fa4,
+    "torch_flow": lower_trtllm,
+}
+
+
+def _lower(df, phase):
+    df = df.reset_index(drop=True)
+    parts = []
+    for (coll, ks), grp in df.groupby(["collection", "kernel_source"], sort=False):
+        idx = grp.index.to_numpy()
+        fn = DISPATCH[ks]
+        parts += fn(df, idx, phase, coll)
+    return pd.concat(parts, ignore_index=True)
+
+
+def lower_context(df):
+    return _lower(df, "ctx")
+
+
+def lower_generation(df):
+    return _lower(df, "gen")
+
+
+def lower_encoder(df):
+    return _lower(df, "enc")
+
+
+TABLES = {
+    ("attention", "context_attention"): lower_context,
+    ("attention", "generation_attention"): lower_generation,
+    ("encoder_attention", "encoder_attention"): lower_encoder,
+}
