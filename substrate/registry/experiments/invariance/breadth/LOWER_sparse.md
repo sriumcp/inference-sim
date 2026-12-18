@@ -1014,3 +1014,44 @@ Source: sglang@v0.5.21 `.../minimax_sparse/prefill/flash_with_topk_idx.py`.
 - The measured figure is ≤ 2.1 µs per node.
 - Physically, the dependent-kernel gap inside a graph (grid launch, first-wave CTA dispatch, completion flush) already contains the first wave's rasterisation. CTA dispatch is a per-wave cost: all CTAs of a wave are issued in parallel across the SMs.
 - So for one-wave nodes, c_cta is charged twice. The physically consistent rule is `max(waves - 1, 0) * c_cta` on top of t_launch, or t_launch defined to exclude dispatch. launch.py not edited.
+
+## Round 3: compressed_flashmla and TRT DSA from source (r3x-physical theta, fresh snapshot, no refit)
+
+The `TOPK_V1_UNROLL` knob is removed; the v1 chain stays one load per iteration until the SASS says otherwise.
+
+### compressed_flashmla (sglang DSV4 modules)
+
+1. **0.5.21 runs every row at native heads.**
+   - The collector's TP simulation patches `ps._TP.world_size` and `dp_attention._ATTN_TP_SIZE` (AISimulate@5c0f54a5 `collector/sglang/collect_dsv4_attn.py:564-627`).
+   - sglang@v0.5.21 DeepseekV4 attention instead takes `get_parallel().attn_tp_size` (`models/deepseek_v4.py:766-782`). That resolves from the published config or the process-group stamp (`runtime_context.py:375-405`), and ServerArgs carry tp_size=1 (`collect_dsv4_attn.py:890`).
+   - So `n_local_heads = n_heads`, and wq_b, wo_a and wo_b are built unsharded (`:863-913`). The persisted `num_heads` is native // tp (`:1257-1276`). Its cross-check reads `n_heads` and cannot see the mismatch.
+   - At v0.5.14 the same accessor is live: `get_attn_tp_group().world_size` (`runtime_context.py@v0.5.14:85-87,152-153`; `parallel_state.py:2277-2279`).
+   - Data agrees. Bf16, bs <= 8, step <= 1024: 0.5.21 Flash takes 113 us and Pro 205 us at every num_heads. 0.5.14 scales with heads.
+   - Lowered as h = native, tp = 1 for sglang/0.5.21 rows.
+2. **Decode top-k is v2 with tied scores.**
+   - Which v2 kernel runs:
+     - At 0.5.14 it is `topk_transform_512_v2`. That needs `SGLANG_OPT_USE_TOPK_V2` (default True, `environ.py:827`) and raw_indices None (`indexer.py:576-603`). Raw indices exist only for prefill (`deepseek_v4_backend.py:360-361`).
+     - At 0.5.21 it is `topk_transform_paged_v2` under the default backend `sgl-kernel` (`indexer.py:913-955`, `dsa_topk_backend.py:55-56`, `arg_groups/fields/exec_.py:279-286`).
+   - Why the scores tie: the collector loads dummy weights (AIC@e23be5a79 `collect_dsv4_attn.py:837`). Its own note (`:951-957`) says these collapse the C4 logits into a few fp16 bins. The re-init is env-gated (`:958-960`).
+   - The tie-break runs only when `num_equal + num_above > K` (`register.cuh:19,156`); length <= K takes the trivial path (`topk_v2.cuh:238`). That gate was missing in the shared helper, which is now `topk_v2_dsv4`.
+   - Data agrees. At 0.5.14 the residual jumps by about 80 us (Flash, K=512) and about 105 us (Pro, K=1024) exactly where c4 first exceeds K. It drops at c4 > 16384, where the short path ends.
+   - The tie cost is still under-priced, at about 49 us against about 80-105 us. This is the calibration v2 count, and I left it unchanged.
+
+| family | before mp (p10-p90), err | after |
+|---|---|---|
+| dsv4_csa_generation / compressed_flashmla | 1.35 (0.88-2.34), 0.287 | 1.17 (0.83-1.77), 0.187 |
+| dsv4_csa_context / compressed_flashmla | 1.00 (0.81-1.81), 0.196 | 0.91 (0.77-1.17), 0.149 |
+| dsv4_hca_context / compressed_flashmla | 0.94 (0.78-2.14), 0.185 | 0.88 (0.75-1.02), 0.139 |
+| dsv4_hca_generation / compressed_flashmla | 1.04 (0.85-1.76), 0.139 | 0.98 (0.81-1.07), 0.051 |
+
+The summed sparse err goes from 8.141 to 7.860, and no other family moved by more than 0.005. Still open: the 0.5.14 tie plateau (about +30 us), a fixed +12-25 us at small step, and the sglang context top-k (topk_radix; 0.5.14 prefill is v1 with raw_indices, 0.5.21 is v2).
+
+### TRT DSA default (context 1.78, generation 1.43): no change
+
+- **Call path.** Re-read at TensorRT-LLM@v1.3.0rc20 (`modules/attention.py:1822-2160,2803-2944`, `sparse/dsa.py:930-988,1908-2080`). It matches the lowered launch list. Short-seq MHA is off: `TRTLLM_MLA_SHORT_SEQ_MHA_THRESHOLD` defaults to 0 (`attention.py:1505-1512`). Skip rows use causal -1 padding (`dsa.py:930-946`). There is no topk_length.
+- **Same-shape cross-framework comparison** (bs 1, 128 heads, V3.2):
+  - TRT DSA module is 3.2x vLLM FLASHMLA_SPARSE at isl 1024 and 2.3x at isl 8192.
+  - The TRT dense MLA module is within 10% of vLLM at the same shapes. That rules out the machine and the harness.
+- **Generation.** The residual is a flat 50-70 us at every heads/bs/step. That is consistent with the one-CTA, 32-block `flash_mla_sparse_fwd` chain running at about 2x the priced per-block time, the same rate gap as context.
+- **Build.** TRT builds FlashMLA with upstream's setup.py flags: -O3, --use_fast_math, `--register-usage-level=10` (`cpp/tensorrt_llm/flash_mla/CMakeLists.txt`). `set_cuda_architectures` maps 90 to `90a-real` (`cpp/cmake/modules/cuda_configuration.cmake:517-553`).
+- **Verdict.** Still unexplained by source. It needs per-kernel times (nsys) of the TRT rc20 DSA module.

@@ -1003,12 +1003,29 @@ def lower_vllm_fa4(df, idx, phase, coll):
     waves = np.ceil(units / SMS)
     paged_nontma = v == "0.30.0"
     gdep = np.where(paged_nontma, 1.0, 0.0)
+    # Round 7: at vllm-fa@506341a (v0.30) the SM90 split-KV range is degenerate. BlockInfo.get_n_block_min_max
+    # (flash_attn/cute/block_info.py:51-67) ignores its num_splits argument when pack_split_idx is False and
+    # uses self.num_splits, and FlashAttentionForwardSm90 builds BlockInfo without num_splits
+    # (flash_fwd_sm90.py:680-689; the sm100 kernel passes it, flash_fwd_sm100.py:1167-1178) -> self.num_splits
+    # = 1: per-split blocks = all KV blocks, split 0 runs the whole range and splits 1..S-1 get an empty
+    # range (n_block_min = split_idx * all >= n_block_max) and only write their partial tile. The combine
+    # still runs over all S partials. At 803020a / 2c839c3 (v0.24 / v0.25) the argument is used
+    # (block_info.py:47-53 @803020a). Measured v0.30 decode rows scale with seqlen alone, 32x the v0.24
+    # rows at the same per-block cost.
+    deg = paged_nontma & (splits > 1)
+    s_work = np.where(deg, 1, splits)
     f = fa_core(idx, b=b, sq=sq, sk=sk, H=H, Hkv=Hkv, d=d, dv=dv, causal=causal, wl=full(n, -1),
                 elem_q=full(n, 2), elem_kv=full(n, 2), BM=full(n, 64), BN=full(n, 64), pack=g > 1,
-                splits=splits, name="fa4_fwd_sm90" + ("_paged_cpasync" if paged_nontma else "_paged_tma"),
+                splits=s_work, name="fa4_fwd_sm90" + ("_paged_cpasync" if paged_nontma else "_paged_tma"),
                 d_mma=d, dv_mma=dv, occ=1.0, persistent=False, qk_mult=2.0, ilp=2.0,
                 dep=3.0 * waves, guessed=1, gdep_per_iter=gdep,
                 cite=C_FA4[coll] + "; flash_fwd_sm90.py atom_layout_n=2 (S replicated per WG), softmax.py fmax_reduce")
+    if deg.any():
+        # empty split CTAs: one fp32 partial tile (64 x dv) + LSE each
+        tiles = b * np.where(g > 1, Hkv * mbs, H * ceil_div(sq, 64))
+        f["hbm_bytes"] = f["hbm_bytes"] + np.where(deg, tiles * (splits - 1) * 64.0 * (dv * 4 + 4), 0.0)
+        f["cite"] = np.where(deg, f["cite"] + "; vllm-fa@506341a block_info.py:51-67 degenerate SM90 split (Round 7)",
+                             f["cite"])
     out.append(f)
     sp = splits > 1
     if sp.any():

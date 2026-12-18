@@ -1849,6 +1849,20 @@ def _module(df, kind):
     T = bs * isl
     h = df["num_heads"].to_numpy(float)              # rank-local heads
     tp = df["tp_size"].to_numpy(float)
+    # Round 3: the sglang 0.5.21 collector's TP simulation does not reach the model. _tp_load_model_patch sets
+    # ps._TP.world_size and dp_attention._ATTN_TP_SIZE (AISimulate@5c0f54a5 collector/sglang/collect_dsv4_attn.py:564-627),
+    # but sglang 0.5.21 DeepseekV4 attention reads get_parallel().attn_tp_size (models/deepseek_v4.py:766-782), which
+    # resolves from the published parallel config / process-group stamp (runtime_context.py:375-405), not from
+    # _ATTN_TP_SIZE; the ServerArgs carry tp_size=1 (collect_dsv4_attn.py:890). So n_local_heads = n_heads and
+    # wq_b / wo_a / wo_b are built unsharded (:863-913) at every persisted num_heads (= native // tp, :1257-1276, whose
+    # cross-check reads n_heads and cannot see it). At 0.5.14 get_parallel().attn_tp_size reads
+    # get_attn_tensor_model_parallel_world_size() = get_attn_tp_group().world_size live at construction
+    # (runtime_context.py@v0.5.14:85-87,152-153; distributed/parallel_state.py@v0.5.14:2277-2279), inside the patched
+    # load_model (the 0.5.14 rows scale with num_heads; the 0.5.21 rows do not, 0.5.21 Flash 113 us / Pro 205 us bf16 at
+    # every num_heads, bs <= 8, step <= 1024).
+    full = (fw == "sglang") & (coll == "sglang/0.5.21")
+    h = np.where(full, g["Hn"], h)
+    tp = np.where(full, 1.0, tp)
     r = df["compress_ratio"].to_numpy(float)
     fp8 = (df["gemm_type"].to_numpy() == "fp8_block")
     gl = np.maximum(np.floor(g["G"] / tp), 1)        # local o_groups
