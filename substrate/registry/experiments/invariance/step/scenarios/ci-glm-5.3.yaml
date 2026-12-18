@@ -1,0 +1,32 @@
+# vLLM CI perf (perf-eval@a685abb5 workloads/glm_5_3_h200.yaml) serve flags for glm-5.3 on H200, for the BLIS-today
+# sanity comparison of step/stepmodel.py only (not a registry artifact; never committed).
+# Only flags the recipe states are written; the engine resolves every other setting as the pin does.
+kind: Scenario
+name: ci-glm-5.3
+engine: {kind: vllm}
+
+model: glm-5.3
+coefficients: [cost-model-primitives, cost-model-collectives, cost-model-host-overheads, cost-model-attention, cost-model-recurrent, cost-model-memory]
+
+cluster:
+  hardware: h200
+  nodes: 1
+  gpus_per_node: 8
+---
+kind: Deployment
+name: ci-glm-5.3
+
+pools:
+  - role: colocated
+    nodes: 1
+    parallel:
+      tp: 8
+      pp: 1
+      dp: 1
+      enable_expert_parallel: false
+    engine:
+      quantization: fp8
+      kv_cache_dtype: fp8
+      max_model_len: 65536
+      speculative_config: {method: mtp, num_speculative_tokens: 5}
+      block_size: 64   # pin default for this model (V:vllm/config/cache.py:185; FlashMLA-sparse needs 64), stated because BLIS refuses an unstated one with a drafter
