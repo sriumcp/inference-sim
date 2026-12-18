@@ -371,7 +371,89 @@ type Batch struct {
 	// like PadTokens the pad runs the GEMMs, the collectives and the experts, never attention.
 	// Zero means none. It must not be negative, and is read only with TailFrom.
 	TailPadTokens int
+
+	// Decodes are one-token decode requests stated by exact integer totals instead of one
+	// ReqShape each: requests in addition to Reqs, each scheduling one token on a context it has
+	// already computed past its prompt. A cost model prices them exactly as it would price the
+	// same requests listed in Reqs (DecodeTotals). The zero value states none.
+	Decodes DecodeTotals
 }
+
+// DecodeBound is one per-request term a cost model sums over decode requests: the entries a
+// request of context ctx reads, ceil(ctx / Entry), capped at Cap. Entry 1 with Cap W is a
+// sliding window's min(ctx, W); Entry E with no cap is a cache of E tokens per record; both
+// together are a top-k selection over such records. Every term is a whole number, so a sum of
+// terms is exact.
+type DecodeBound struct {
+	// Entry is the tokens per entry. It must be at least one.
+	Entry int
+	// Cap is the most entries counted. Zero means no cap.
+	Cap int
+}
+
+// Term is the bound's value for one request at context ctx: min(ceil(ctx / Entry), Cap), or
+// ceil(ctx / Entry) with no cap. A context at or below zero reads nothing.
+func (d DecodeBound) Term(ctx int) int64 {
+	if ctx <= 0 {
+		return 0
+	}
+	n := (ctx + d.Entry - 1) / d.Entry
+	if d.Cap > 0 {
+		n = min(n, d.Cap)
+	}
+	return int64(n)
+}
+
+// DecodeTotaler is a cost model that prices one-token decodes stated by totals
+// (Batch.Decodes). DecodeBounds is the bounds it sums, the list DecodeTotals.Bounded aligns with,
+// and whether it can price decodes from totals at all: false means a caller states every request
+// in Batch.Reqs. A cost model that does not implement it is handed no Decodes.
+type DecodeTotaler interface {
+	DecodeBounds() (bounds []DecodeBound, ok bool)
+}
+
+// DecodeTotals states a set of one-token decode requests by exact integer totals: how many,
+// the sum of their contexts, the longest, and one sum per bound the cost model declared
+// (Kernel.DecodeBounds), in that order. A request's context is its computed tokens plus the one
+// it schedules.
+//
+// Pricing from totals is the same arithmetic as pricing each request: every term a cost model
+// sums is a whole number, so for totals at or below 2^53 float64(total) equals the per-request
+// float sum bit for bit. A cost model that has a term that is not a whole number declares no
+// bounds, and its caller states every request in Reqs instead. The zero value states none.
+type DecodeTotals struct {
+	// Count is how many requests; each schedules one token.
+	Count int
+	// Context is the sum of their contexts.
+	Context int64
+	// Longest is the longest context.
+	Longest int
+	// Bounded is the sum of each declared bound's Term over the requests, aligned with the
+	// bounds the cost model declared.
+	Bounded []int64
+}
+
+// Add states one more request of context ctx under bounds (the cost model's declared list).
+func (t *DecodeTotals) Add(ctx int, bounds []DecodeBound) {
+	if len(t.Bounded) < len(bounds) {
+		t.Bounded = append(t.Bounded, make([]int64, len(bounds)-len(t.Bounded))...)
+	}
+	t.Count++
+	t.Context += int64(ctx)
+	t.Longest = max(t.Longest, ctx)
+	for i, b := range bounds {
+		t.Bounded[i] += b.Term(ctx)
+	}
+}
+
+// Reset empties the totals, keeping Bounded's storage.
+func (t *DecodeTotals) Reset() {
+	t.Count, t.Context, t.Longest = 0, 0, 0
+	t.Bounded = t.Bounded[:0]
+}
+
+// Requests is how many requests the batch runs: those in Reqs and those Decodes states.
+func (b Batch) Requests() int { return len(b.Reqs) + b.Decodes.Count }
 
 // ReqShape is one request's contribution. The three token counts are what an
 // engine's own region classifier reads; passing a region enum instead would move an
@@ -401,7 +483,7 @@ type ReqShape struct {
 // Tokens returns the batch's total scheduled token count, the quantity collective
 // thresholds compare against.
 func (b Batch) Tokens() int {
-	n := 0
+	n := b.Decodes.Count
 	for _, r := range b.Reqs {
 		n += r.Scheduled
 	}
@@ -412,7 +494,7 @@ func (b Batch) Tokens() int {
 // to the uniform decode width. It decides which of two collective thresholds
 // applies, and a single partially-rejected speculative request breaks it.
 func (b Batch) UniformDecode(uniformWidth int) bool {
-	if len(b.Reqs) == 0 {
+	if b.Requests() == 0 || b.Decodes.Count > 0 && uniformWidth != 1 {
 		return false
 	}
 	for _, r := range b.Reqs {
@@ -576,6 +658,13 @@ func (b Batch) Validate() error {
 		if r.TailRows > 0 && b.TailFrom == 0 {
 			over = append(over, fmt.Sprintf("Reqs[%d].TailRows %d is stated with no TailFrom", i, r.TailRows))
 		}
+	}
+	if d := b.Decodes; d.Count < 0 || d.Context < int64(d.Count) || d.Longest < 0 ||
+		d.Count > 0 && (d.Longest < 1 || int64(d.Longest) > d.Context) {
+		return fmt.Errorf("batch: Decodes: count %d, context %d, longest %d is no set of one-token decodes",
+			d.Count, d.Context, d.Longest)
+	} else if d.Count > 0 && b.TailFrom > 0 {
+		return fmt.Errorf("batch: Decodes are stated with a TailFrom: a tail trims each request's rows, which totals cannot")
 	}
 	if b.TailPadTokens > 0 && b.TailFrom == 0 {
 		over = append(over, fmt.Sprintf("TailPadTokens %d is stated with no TailFrom", b.TailPadTokens))
