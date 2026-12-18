@@ -291,3 +291,31 @@ Decode gate (<= .05): tep2, tep4, dep2 pass; dep4, pure-tp2, pure-tp4 do not.
 Next driver: pure-TP decode (Triton BM64, still -.075 at tp4; the kernel step is priced +61 of +85 us) and the FI
 fp8_block kernel family now over-predicting (+.195): the FPM gain rests on a lowering the kernel S2 rejects, so the
 FI per-tile cost at T > 64 outside the M2.7 shape is the check before this round is kept.
+
+## Round 8 declaration (2026-12-18), written before any refit or FPM score with this change
+Check of r7a's FI deep_gemm lockstep lowering against the compiled k-loop (cubin_facts.yaml jit moe_fi_deepgemm_fp8_block):
+- Promotion vs TMA: loads are issued by the producer warp ahead of the consumer (5/8 stages); neither the drain nor the
+  promotion waits on a load once the stage is full, so TMA overlaps both (already the max with t_hbm). Promotion vs the
+  other math WG: lockstep, both promote together with the tensor pipe idle -> ilp 1 stays (tc + cc add).
+- Drain count: one WARPGROUP.DEPBAR.LE 0 per stage per WG (5 per 5-stage unroll, 8 per 8-stage) = per k-block. Correct.
+- FFMA issue rate: 2 WGs x 4 warps x 64 FFMA over 4 sub-partitions = 128 issue cycles per k-block = 128x128 acc x 2 ops
+  at the FP32 rate (cc_per_acc_k 2). Correct.
+- Double count: yes. The drain returns when the WG's own QGMMAs have run on the tensor pipe; that time is the unit's tc
+  (per_unit). r7a put the nk drains on u_chain (added, t_chain 131 ns each: 24 x 131 ns = 3.1 us per 128x128 tile on a
+  ~10 us tile). Change (C_DG_DRAIN, lower_moe._dg_kchain lockstep path = FI and TRT-LLM deep_gemm): drains on u_mchain
+  (max with pipe time), u_chain = 3 per-tile steps, ilp 1. block_m 64 (1 WG) gets the same reading. SGLang DeepGEMM
+  unchanged. launch.py untouched.
+Kernel check at r7a theta (no refit), vllm FI CUTLASS fp8_block, median log(pred/meas): all rows +.154 -> +.057;
+T 32-64 +.104 -> +.081, T 64-80 +.169 -> +.045, T 128-256 +.157 -> +.039, T > 1024 +.107 -> +.008. M2.7 ep2 T 64 -> 80:
+measured 477 -> 546, predicted 515 -> 554 (r7a 525 -> 627); ep4 254 -> 292, predicted 272 -> 290. The step is still
+there (about half its size); the level at T >= 80 now matches. T <= 16 stays +.31 (swapAB, many-EP rows): 9 launches
+priced at ~3.3-4.4 us each vs ~2.5-3 us measured (the shared small-launch floor, not this lowering).
+Triton pure-TP (no lowering change): at r7a theta the M2.7 tp2 rows are -.01..-.03 at T >= 80 and +.06..+.08 at T 16-64
+(tp1 the same). The "missing" step is the T 16-64 plateau priced high, not BM64 priced low: there w13/w2 comp is ~1/3 of
+t_hbm (BM16 swap_ab, 4 CTAs/SM), so the launch is t_hbm (eta_hbm .896) + waves x c_cta + small-launch floor; the measured
+plateau implies ~4.45 TB/s on the weight stream. The compiled facts give no per-tile term to add at BM16 or BM64.
+Expected: kernel level, FI fp8_block bias falls from +.195 toward 0 at T > 32 (T <= 16 stays high), MoE group S2 back to
+about .165 or below; refit may move t_chain/eps_fp8 back toward r6a. FPM: EP decode at MoE rows > 64 loses most of r7a's
+gain (tep/dep decode bias goes negative again, about -.05..-.08), tep2/dep2 prefill positive bias falls toward 0, pooled
+p90 falls; pure-TP unchanged except through refit. If the EP gain vanishes, r7a's gain was the FI over-prediction
+compensating a component under-priced in every mode; named from residuals in the results.

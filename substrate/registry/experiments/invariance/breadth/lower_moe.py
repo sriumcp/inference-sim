@@ -970,6 +970,15 @@ C_DG_LOCK = ("Round 7, compiled: FI@v0.6.13 deep_gemm fp8_gemm_kernel GroupedWit
              "lockstep, their MMAs share the tensor pipe and their drains and promotions coincide -> ilp 1, nk drains on u_chain")
 
 
+C_DG_DRAIN = ("Round 8, compiled (same kernels as C_DG_LOCK): per stage and math WG the k-loop is mbarrier wait, ARRIVE, "
+              "4 QGMMA, WARPGROUP.DEPBAR.LE 0, empty arrive, 2 FMUL + 64 FFMA: one drain per k-block (5 per 5-stage unroll, 8 per "
+              "8-stage), no other blocking wait; TMA loads are issued by the producer warp, so neither the drain nor the promotion "
+              "waits on a load once the stage is full. The drain returns when this WG's 4 QGMMA (both WGs' 8 in lockstep) have "
+              "run on the tensor pipe: that time is the unit's tc, so the drain is a dependent MMA k-step (u_mchain, max with the "
+              "pipe time), not an added on-chip step (u_chain, which double-counted it). Promotion: 2 WGs x 4 warps x 64 FFMA "
+              "over 4 SM sub-partitions = 128 issue cycles per k-block = 128x128 acc x 2 ops at the FP32 rate (cc_per_acc_k 2), "
+              "serial with the MMA (ilp 1)")
+
 def _dg_kchain(wgs, nk, gdep, lockstep=False):
     """DeepGEMM-family k-loop (FI fp8_gemm_impl.cuh:316-354, sgl DeepGEMM sm90_fp8_gemm_1d2d.cuh:250-310): per k-block
     each math WG issues its WGMMA batch, warpgroup_wait<0>, then promotes. With 2 math WGs (BLOCK_M 128) that drift,
@@ -979,8 +988,13 @@ def _dg_kchain(wgs, nk, gdep, lockstep=False):
     Round 7 (C_DG_LOCK): lockstep=True for the FlashInfer / TRT-LLM deep_gemm port, whose compiled block_m 128 k-loop gates
     both math WGs on the same full barrier per stage: no drift, the drains stay on u_chain. SGLang DeepGEMM (lower_deepep)
     keeps the drift reading (its kernel is not compiled here)."""
-    two = (np.asarray(wgs, float) >= 2) & (not lockstep)
     nk = np.asarray(nk, float)
+    if lockstep:
+        # Round 8 (C_DG_DRAIN): the drain waits on the MMAs its own warpgroup(s) just issued, whose time is already the
+        # unit's tensor-pipe work (per_unit); it adds no step of its own -> u_mchain (max with the pipe time). ilp stays
+        # 1: the promotion FFMA follows the drain with the tensor pipe idle (lockstep), so tc + cc still add.
+        return dict(u_chain=0.0 * nk + 3.0, u_mchain=nk, u_gdep=gdep)
+    two = np.asarray(wgs, float) >= 2
     return dict(u_chain=np.where(two, 0.0, nk) + 3.0, u_mchain=np.where(two, nk, 0.0), u_gdep=gdep)
 
 
@@ -1658,7 +1672,7 @@ def _dgjit_gemm(A, mask, d, name, *, T_rows, N_, K_, El, Eg, pairs, nact, tiles_
     nk = cdiv(K_, 128)
     weight_m = np.where(swap, bm, tok_tile)   # the operand on the 64-row WGMMA side sets the math WGs
     gemm(A, mask, name, m_tiles=tiles, BM=tok_tile, BN=out_tile, K=K_, N=N_, n_act=nact, a_rows=pairs, pairs=pairs,
-         wb=WB["fp8_block"], ab=1.0, ob=2.0, tc="fp8", occ=1.0, persistent=1, dep=2, graph=graph, cite=cite + "; " + C_DG_TILE + "; " + C_DG_LOCK, guessed=0,
+         wb=WB["fp8_block"], ab=1.0, ob=2.0, tc="fp8", occ=1.0, persistent=1, dep=2, graph=graph, cite=cite + "; " + C_DG_TILE + "; " + C_DG_LOCK + "; " + C_DG_DRAIN, guessed=0,
          alt=alt, ilp=1.0, cc_per_acc_k=2.0, BK=128.0, l2_a_rows=pairs,
          smem_tile=_smem_tile(weight_m, np.where(swap, tok_tile, out_tile), K_, np.maximum(weight_m // 64, 1),
                               tok_tile * out_tile * 2.0, sfa=np.where(swap, 0.0, tok_tile * 4.0)),
