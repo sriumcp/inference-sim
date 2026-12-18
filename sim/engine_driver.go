@@ -1216,10 +1216,21 @@ func (d *EngineDriver) apply(b engine.Batch, res engine.Result, end int64) {
 				gap = max(end+d.cfg.OutputTokenProcessingTime-last, 0)
 			}
 			r.resumed = false
+			if r.req.ITL == nil {
+				// One entry per emitting step, at most one per output token: sized once
+				// instead of grown by doubling (the values are the same either way).
+				r.req.ITL = make([]int64, 0, itlCap(r.req))
+			}
 			r.req.ITL = append(r.req.ITL, gap)
 			r.lastEnd = end
 			if !grouped && !firstStep {
 				// Without grouping each emitting step is one chunk of the step's tokens.
+				if r.req.ClientITL == nil {
+					r.req.ClientITL = make([]int64, 0, itlCap(r.req))
+				}
+				if r.req.ClientChunk == nil {
+					r.req.ClientChunk = make([]int, 0, itlCap(r.req))
+				}
 				r.req.ClientITL = append(r.req.ClientITL, gap)
 				r.req.ClientChunk = append(r.req.ClientChunk, n)
 			}
@@ -1253,6 +1264,12 @@ func (d *EngineDriver) apply(b engine.Batch, res engine.Result, end int64) {
 		d.flushUndelivered(r, f, end)
 		d.finish(r, f, end)
 	}
+}
+
+// itlCap is the capacity a request's per-step latency lists start with: one entry a later
+// output token, the most a request emitting one token a step records.
+func itlCap(r *Request) int {
+	return min(max(len(r.OutputTokens)-1, 1), 1<<16)
 }
 
 // deliver is the client's view of a request's tokens under StreamInterval (vLLM's output

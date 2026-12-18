@@ -104,6 +104,8 @@ func ResolveGroups(layers []Group, disableHybrid bool) []Group {
 // group over one Pool, prefix-cache lookup, slot allocation and freeing. One full-attention
 // group is vLLM's UnitaryKVCacheCoordinator; more groups are its HybridKVCacheCoordinator.
 type Manager struct {
+	// byPoolBuf is toAllocateByPool's result buffer, which every caller reads before the next call.
+	byPoolBuf []int
 	Pool *Pool
 	// pools are KVCacheCoordinator.block_pools (vllm/v1/core/kv_cache_coordinator.py:136-151@6cec31a2,
 	// build pr-72024): pools[0] is Pool, the shared pool; pools[DraftPoolID] the drafter's private
@@ -845,7 +847,14 @@ func (m *Manager) AllocateSlots(id string, computed, numNew int, newComputed []*
 
 // Allocate is allocate_slots for one Alloc.
 func (m *Manager) Allocate(id string, a Alloc) bool {
-	newComputed := make([][]*Block, len(m.groups))
+	// newComputed is read, never kept: a manager of few groups holds it on the stack.
+	var stack [4][]*Block
+	var newComputed [][]*Block
+	if len(m.groups) <= len(stack) {
+		newComputed = stack[:len(m.groups)]
+	} else {
+		newComputed = make([][]*Block, len(m.groups))
+	}
 	copy(newComputed, a.NewComputed)
 	adopting := 0
 	for _, bs := range newComputed {
@@ -1169,7 +1178,12 @@ func (m *Manager) NumPools() int { return len(m.pools) }
 // (kv_cache_coordinator.py:180-262@6cec31a2): each group's blocks counted in its own pool.
 func (m *Manager) toAllocateByPool(id string, numTokens, main int, newComputed [][]*Block, totalComputed, localComputed int,
 	admission bool, prefillEnd, numPrompt int) []int {
-	byPool := make([]int, len(m.pools))
+	// Every caller reads the counts before the next call: one buffer serves them all.
+	if cap(m.byPoolBuf) < len(m.pools) {
+		m.byPoolBuf = make([]int, len(m.pools))
+	}
+	byPool := m.byPoolBuf[:len(m.pools)]
+	clear(byPool)
 	st := m.reqs[id]
 	for i, g := range m.groups {
 		have := len(tableOf(st, g))

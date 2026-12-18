@@ -93,6 +93,10 @@ type Engine struct {
 	pricer  Pricer
 	metrics *metrics.Model
 
+	// applyScratch holds apply's per-step working buffers, which no value apply returns
+	// refers to, so each step reuses the last one's instead of allocating its own.
+	applyScratch applyScratch
+
 	reqs map[string]*reqState
 	// hashSeed is the deployment's PYTHONHASHSEED (nil: unset), the root of every request's
 	// block-hash chain.
@@ -917,6 +921,32 @@ func (e *Engine) complete(id engine.BatchID, outcome engine.Outcome, end engine.
 	return res, fins, nil
 }
 
+// sampledReq is one request that sampled in a batch apply applies, with the length of its
+// scheduler-side output before the step's update.
+type sampledReq struct {
+	rid    string
+	before int
+	r      *sched.Request
+}
+
+// applyScratch is apply's reused working memory (Engine.applyScratch).
+type applyScratch struct {
+	ordered [][]int64
+	sampled []sampledReq
+	arena   []int64
+}
+
+// orderedFor is a cleared slice of n token slices, reusing the last step's array.
+func (sc *applyScratch) orderedFor(n int) [][]int64 {
+	if cap(sc.ordered) < n {
+		sc.ordered = make([][]int64, n)
+		return sc.ordered
+	}
+	o := sc.ordered[:n]
+	clear(o)
+	return o
+}
+
 // apply is update_from_output of one batch that ran tokens: the GPU's sampled tokens for it,
 // then take, which takes the batch off the queue and applies them, then the result, the
 // metrics step and post_step. A data-parallel rank's batch is applied the same way (DPGroup).
@@ -926,20 +956,16 @@ func (e *Engine) apply(b core.Batch, outcome engine.Outcome, end engine.Time, ta
 	// outcome accepted (at most the real drafts it verified; a -1 padding draft is always
 	// rejected, while under async scheduling every placeholder is the worker's real draft), the
 	// last assigned token as EOS.
-	ordered := make([][]int64, len(pb.b.Out.Order))
+	sc := &e.applyScratch
+	ordered := sc.orderedFor(len(pb.b.Out.Order))
 	next := 0 // the batch Order index the next sample is looked for from; Samples is a subsequence of Order
 	firsts := []string{}
 	emitted := make(map[string]int, len(pb.b.Samples))
 	// sampledReqs lists each request that sampled, with the length of its scheduler-side output
 	// before this step's update, in the batch's order; arena holds every request's sampled tokens
 	// in one array (a request's slice is capped at its own end), instead of one array per request.
-	type sampledReq struct {
-		rid    string
-		before int
-		r      *sched.Request
-	}
-	sampledReqs := make([]sampledReq, 0, len(pb.b.Samples))
-	arena := make([]int64, 0, len(pb.b.Samples))
+	sampledReqs := sc.sampled[:0]
+	arena := sc.arena[:0]
 	verified, trimmed := e.verified[b.ID]
 	delete(e.verified, b.ID)
 	for _, rid := range pb.b.Samples {
@@ -1008,6 +1034,11 @@ func (e *Engine) apply(b core.Batch, outcome engine.Outcome, end engine.Time, ta
 	}
 	fins := take()
 	e.gpu.ordered = nil
+	// take consumed the sampled tokens (the scheduler copies them into its requests' outputs):
+	// the buffers are free for the next step. A batch whose tokens outgrew the arena's capacity
+	// left the arena's last array behind; the next step reuses the larger one.
+	sc.arena = arena[:0]
+	defer func() { clear(sampledReqs); sc.sampled = sampledReqs[:0] }()
 	res := engine.Result{Emitted: emitted}
 	if !sort.SliceIsSorted(sampledReqs, func(i, j int) bool { return sampledReqs[i].rid < sampledReqs[j].rid }) {
 		sort.Slice(sampledReqs, func(i, j int) bool { return sampledReqs[i].rid < sampledReqs[j].rid })

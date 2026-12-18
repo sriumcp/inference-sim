@@ -124,6 +124,10 @@ func (c *Core) schedule() Batch {
 	}
 	for i, id := range out.Order {
 		if r := out.Reqs[i]; r != nil && !r.IsPrefillChunk {
+			if b.Samples == nil {
+				// Sized once for the rest of the batch instead of grown by doubling.
+				b.Samples = make([]string, 0, len(out.Order)-i)
+			}
 			b.Samples = append(b.Samples, id)
 		}
 	}
