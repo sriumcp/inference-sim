@@ -212,3 +212,56 @@ jobs:
           name: kernels-sass
           path: out
           retention-days: 30
+
+  # FA4 (CuTe DSL) SM90 forward, compiled through flash_attn.cute.interface with FakeTensorMode + compile_only, at the
+  # vllm-flash-attention commits vLLM 0.25 / 0.30 pin, with the cutlass-dsl / quack / tvm-ffi pins of those vLLMs.
+  fa4:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[all]') || contains(github.event.head_commit.message, '[fa4]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: vllm-0.30, fa: 506341a143fcabd4bb79052a7605ada727d6b3f5, torch: "2.13.0", dsl: "4.7.1", quack: "==0.6.5", tvm: "0.1.11"}
+          - {name: vllm-0.25, fa: 2c839c33742309ec41e620bf837495ec9926c56e, torch: "2.11.0", dsl: "4.5.2", quack: ">=0.3.3", tvm: "0.1.9"}
+    env:
+      KC_OUT: ${{ github.workspace }}/out
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "torch==${{ matrix.torch }}" einops typing_extensions torch-c-dlpack-ext \
+            "nvidia-cutlass-dsl[cu13]==${{ matrix.dsl }}" "quack-kernels${{ matrix.quack }}" "apache-tvm-ffi==${{ matrix.tvm }}" \
+            "nvidia-cuda-nvcc==13.0.*" "triton"
+          mkdir -p "$KC_OUT"
+          python -m pip freeze > "$KC_OUT/pip-freeze-fa4-${{ matrix.name }}.txt"
+      - name: fetch vllm-flash-attention flash_attn/cute at the pinned commit
+        run: |
+          git init -q fa && git -C fa fetch -q --depth 1 https://github.com/vllm-project/flash-attention "${{ matrix.fa }}" && git -C fa checkout -q FETCH_HEAD
+          mkdir -p shim/flash_attn && touch shim/flash_attn/__init__.py && cp -r fa/flash_attn/cute shim/flash_attn/cute
+          git -C fa rev-parse HEAD | tee "$KC_OUT/fa-commit-${{ matrix.name }}.txt"
+      - name: compile
+        run: |
+          cd shim
+          PYTHONPATH=$PWD python -u ../kernel_compile/fa4_compile.py fa4-${{ matrix.name }} "$KC_OUT/fa4" 2>&1 | tee "$KC_OUT/fa4-${{ matrix.name }}.log"
+          rc=${PIPESTATUS[0]}
+          SITE=$(python -c "import site;print(site.getsitepackages()[0])")
+          PTXAS=$(find "$SITE/nvidia" -path "*bin/ptxas" -type f | head -1)
+          CUOBJ=$(python -c "import triton,os;print(os.path.join(os.path.dirname(triton.__file__),'backends','nvidia','bin','cuobjdump'))")
+          for p in $(find "$KC_OUT/fa4" -name "*.ptx"); do
+            "$PTXAS" -v --gpu-name=sm_90a "$p" -o "${p%.ptx}.ptxas.cubin" > "${p%.ptx}.ptxas_v.log" 2>&1 || true
+          done
+          for c in $(find "$KC_OUT/fa4" -name "*.cubin"); do "$CUOBJ" -sass "$c" > "${c%.cubin}.sass" 2>&1 || true; done
+          exit $rc
+      - name: upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernels-fa4-${{ matrix.name }}
+          path: out
+          retention-days: 30
