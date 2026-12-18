@@ -26,6 +26,10 @@ import (
 // Version is the IR format this evaluator reads (step/IR.md).
 const Version = 1
 
+// EvaluatorDigest is stepir.evaluator_digest() of the breadth/launch.py waves evaluator waves.go implements
+// (testdata/launch_fixture.json carries the digest it was generated with; TestEvaluatorFixture checks both).
+const EvaluatorDigest = "9741512be5d294cc27eb7064b897738e71b57566e806546a8d3ae7fe9b4f3524"
+
 const (
 	modeFull = iota
 	modePiecewise
@@ -50,6 +54,9 @@ type Model struct {
 	// says op i is priced in FULL mode too (a context-keyed op), else FULL mode has it in fullG/H.
 	ops    []Op
 	inFull []bool
+
+	// g is the step geometry's scratch (an Op's price takes it by pointer; a local would escape)
+	g geo
 
 	// the last batch priced (the engine asks for each batch twice: StepTime and StageTimes)
 	last  [][2]int
@@ -76,6 +83,9 @@ type irFile struct {
 		DecSizes   []int `json:"dec_sizes"`
 		TokSizes   []int `json:"tok_sizes"`
 	} `json:"cfg"`
+	Generator struct {
+		Evaluator string `json:"evaluator"`
+	} `json:"generator"`
 	Coef    map[string]float64 `json:"coef"`
 	Chip    map[string]float64 `json:"chip"`
 	Compose struct {
@@ -123,6 +133,30 @@ func floats(s string) ([]float64, error) {
 	return out, nil
 }
 
+// coefsFrom builds the evaluator's coefficients from exp(theta) by launch.NAMES name and the chip.
+func coefsFrom(c, chip map[string]float64) (coefs, error) {
+	need := []string{"eps_bf16", "eps_fp8", "eps_tf32", "eps_cc", "sfu_rate", "eta_hbm", "bw_sm", "l2bw", "lat", "c_cta",
+		"t_launch", "t_host", "link_bw", "link_alpha", "nvls_bw", "net_bw", "net_alpha", "pcie_bw", "pcie_alpha",
+		"comm_bw_sm", "eps_mma2", "t_pyop", "t_chain", "p"}
+	for _, k := range need {
+		if _, ok := c[k]; !ok {
+			return coefs{}, fmt.Errorf("coef %s missing", k)
+		}
+	}
+	for _, k := range []string{"sms", "bf16", "fp8", "tf32", "fp32", "hbm"} {
+		if chip[k] <= 0 {
+			return coefs{}, fmt.Errorf("chip %s missing", k)
+		}
+	}
+	return coefs{epsBF16: c["eps_bf16"], epsFP8: c["eps_fp8"], epsTF32: c["eps_tf32"], epsCC: c["eps_cc"],
+		sfuRate: c["sfu_rate"], etaHBM: c["eta_hbm"], bwSM: c["bw_sm"], l2bw: c["l2bw"], lat: c["lat"],
+		cCTA: c["c_cta"], tLaunch: c["t_launch"], tHost: c["t_host"], linkBW: c["link_bw"],
+		linkAlpha: c["link_alpha"], nvlsBW: c["nvls_bw"], netBW: c["net_bw"], netAlpha: c["net_alpha"],
+		pcieBW: c["pcie_bw"], pcieAlpha: c["pcie_alpha"], commBWSM: c["comm_bw_sm"], epsMMA2: c["eps_mma2"],
+		tPyop: c["t_pyop"], tChain: c["t_chain"], p: c["p"],
+		sms: chip["sms"], bf16: chip["bf16"], fp8: chip["fp8"], tf32: chip["tf32"], fp32: chip["fp32"], hbm: chip["hbm"]}, nil
+}
+
 // Load reads a step IR file.
 func Load(path string) (*Model, error) {
 	raw, err := os.ReadFile(path)
@@ -137,6 +171,10 @@ func Load(path string) (*Model, error) {
 	}
 	if f.Kind != "blis-exp-step-ir" || f.Version != Version {
 		return nil, fmt.Errorf("expstep: %s: kind %q version %d, this build reads blis-exp-step-ir version %d", path, f.Kind, f.Version, Version)
+	}
+	if f.Generator.Evaluator != EvaluatorDigest {
+		return nil, fmt.Errorf("expstep: %s was priced with launch.py evaluator %.16s; this build implements %.16s (port breadth/launch.py to waves.go, then bump EvaluatorDigest)",
+			path, f.Generator.Evaluator, EvaluatorDigest)
 	}
 	m := &Model{path: path, sha: hex.EncodeToString(sum[:]), init: f.Init,
 		q: f.Cfg.Q, mnbt: f.Cfg.MNBT, mns: f.Cfg.MNS, maxCap: f.Cfg.MaxCapture, decMax: f.Cfg.DecMaxReqs,
@@ -161,22 +199,9 @@ func Load(path string) (*Model, error) {
 	if len(m.tG) != m.mnbt+1 || len(m.fullG) != m.decMax+1 || len(m.bpwG) != m.mns+1 || len(m.begG) != m.mns+1 {
 		return nil, fmt.Errorf("expstep: %s: table lengths do not match cfg", path)
 	}
-	c := f.Coef
-	need := []string{"eps_bf16", "eps_fp8", "eps_tf32", "eps_cc", "sfu_rate", "eta_hbm", "bw_sm", "l2bw", "lat", "c_cta",
-		"t_launch", "t_host", "link_bw", "link_alpha", "nvls_bw", "net_bw", "net_alpha", "pcie_bw", "pcie_alpha",
-		"comm_bw_sm", "eps_mma2", "t_pyop", "t_chain", "p"}
-	for _, k := range need {
-		if _, ok := c[k]; !ok {
-			return nil, fmt.Errorf("expstep: %s: coef %s missing", path, k)
-		}
+	if m.e, err = coefsFrom(f.Coef, f.Chip); err != nil {
+		return nil, fmt.Errorf("expstep: %s: %w", path, err)
 	}
-	m.e = coefs{epsBF16: c["eps_bf16"], epsFP8: c["eps_fp8"], epsTF32: c["eps_tf32"], epsCC: c["eps_cc"],
-		sfuRate: c["sfu_rate"], etaHBM: c["eta_hbm"], bwSM: c["bw_sm"], l2bw: c["l2bw"], lat: c["lat"],
-		cCTA: c["c_cta"], tLaunch: c["t_launch"], tHost: c["t_host"], linkBW: c["link_bw"],
-		linkAlpha: c["link_alpha"], nvlsBW: c["nvls_bw"], netBW: c["net_bw"], netAlpha: c["net_alpha"],
-		pcieBW: c["pcie_bw"], pcieAlpha: c["pcie_alpha"], commBWSM: c["comm_bw_sm"], epsMMA2: c["eps_mma2"],
-		tPyop: c["t_pyop"], tChain: c["t_chain"], p: c["p"],
-		sms: f.Chip["sms"], bf16: f.Chip["bf16"], fp8: f.Chip["fp8"], tf32: f.Chip["tf32"], fp32: f.Chip["fp32"], hbm: f.Chip["hbm"]}
 	m.decSizes, m.tokSizes = f.Cfg.DecSizes, f.Cfg.TokSizes
 	for _, t := range f.Templates {
 		var h TemplateHead
@@ -354,7 +379,8 @@ func (m *Model) price(reqs []engine.Scheduled) float64 {
 	if len(reqs) == 0 {
 		return 0
 	}
-	g := m.geometry(reqs)
+	m.g = m.geometry(reqs)
+	g := &m.g
 	if g.T > m.mnbt || g.B > m.mns {
 		panic(fmt.Errorf("expstep: %s: batch of %d requests and %d tokens is outside the IR (max_num_seqs %d, max_num_batched_tokens %d)",
 			m.path, g.B, g.T, m.mns, m.mnbt))
@@ -373,7 +399,7 @@ func (m *Model) price(reqs []engine.Scheduled) float64 {
 		if full && !m.inFull[i] {
 			continue
 		}
-		pg, ph := o.price(&m.e, &g, reqs)
+		pg, ph := o.price(&m.e, g, reqs)
 		G += pg
 		H += ph
 	}

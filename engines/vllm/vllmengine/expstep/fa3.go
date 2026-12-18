@@ -218,7 +218,7 @@ func (o *fa3Op) at(e *coefs, b, sq, sk, T int, graph bool) (float64, float64) {
 			wl = -1
 		}
 	}
-	if sq == 1 && wl < 0 && !(64 < dr && dr <= 128) {
+	if sq == 1 && wl < 0 && (dr <= 64 || dr > 128) {
 		causal = false
 	}
 	local := wl >= 0
@@ -228,7 +228,7 @@ func (o *fa3Op) at(e *coefs, b, sq, sk, T int, graph bool) (float64, float64) {
 	oneWG := (dr == 64 || dr == 128) && sq*g <= 64 && !local
 	base := b2i(causal)<<3 | b2i(local)<<2 | b2i(oneWG)
 	BN0, BM0 := o.tiles[base][1], o.tiles[base][0]
-	nontma := !((o.page%BN0 == 0) && sq*g > BM0 && !local)
+	nontma := o.page%BN0 != 0 || sq*g <= BM0 || local
 	ti := base | b2i(nontma)<<1
 	BM, BN, ovl := o.tiles[ti][0], o.tiles[ti][1], o.tiles[ti][2] != 0
 	static := 0

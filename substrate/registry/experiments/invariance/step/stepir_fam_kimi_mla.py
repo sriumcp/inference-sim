@@ -137,7 +137,8 @@ def fixture(out):
     chip = launch.Chip()
     ir = dict(version=stepir.IR_VERSION, kind="blis-exp-step-ir",
               init={"model": "synthetic-mla", "tp": 8, "version": "0.0.0", "settings": {"hardware": "h200"}},
-              generator=dict(note="synthetic fixture (step/stepir_fam_kimi_mla.py): prior-median theta, made-up tables"),
+              generator=dict(note="synthetic fixture (step/stepir_fam_kimi_mla.py): prior-median theta, made-up tables",
+                             evaluator=stepir.evaluator_digest()),
               cfg=dict(q=Q, mnbt=MNBT, mns=MNS, max_capture=CAP, dec_max_reqs=DMR, dec_sizes=DEC,
                        tok_sizes=list(range(1, CAP + 1)), nl=NL, breakable=False, spec_k=0),
               coef={n: float(np.exp(float(theta[i]))) for i, n in enumerate(launch.NAMES)},

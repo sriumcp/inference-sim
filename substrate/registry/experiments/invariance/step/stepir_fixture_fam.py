@@ -172,7 +172,8 @@ def main():
     chip = launch.Chip()
     ir = dict(version=stepir.IR_VERSION, kind="blis-exp-step-ir",
               init={"model": "synthetic-fam", "tp": 1, "version": "0.0.0", "settings": {"hardware": "h200"}},
-              generator=dict(note="synthetic fixture (step/stepir_fixture_fam.py): prior-median theta, made-up tables and heads"),
+              generator=dict(note="synthetic fixture (step/stepir_fixture_fam.py): prior-median theta, made-up tables and heads",
+                             evaluator=stepir.evaluator_digest()),
               cfg=dict(q=Q, mnbt=MNBT, mns=MNS, max_capture=CAP, dec_max_reqs=DMR, dec_sizes=DEC_SIZES,
                        tok_sizes=list(range(1, CAP + 1)), nl=NL, breakable=True, spec_k=0),
               coef=e, chip=dict(sms=chip.sms, bf16=chip.bf16, fp8=chip.fp8, tf32=chip.tf32, fp32=chip.fp32, hbm=chip.hbm),

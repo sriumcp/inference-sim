@@ -26,7 +26,11 @@ type launch struct {
 	netBytes, netSteps, pcieBytes   float64
 	pcieSteps, commSMs, mmaV2, ilp  float64
 	hostOps, uChain, uGdep          float64
+	uMchain, smem                   float64
 }
+
+// smemBperClk is launch.SMEM_B_PER_CLK: Hopper shared memory, 32 banks x 4 B per clock per SM.
+const smemBperClk = 128.0
 
 func newLaunch() launch {
 	return launch{grid: 1, occ: 1, skew: 1, ilp: 1, graph: 1}
@@ -91,8 +95,11 @@ func (e *coefs) time(l *launch) float64 {
 	ilp := fmax(l.ilp, 1.0)
 	ch := l.uChain*e.tChain + l.uGdep*e.lat
 	perUnit := fmax(fmax(tc, cc+sf), (tc+cc+sf)/ilp)
+	smem := l.smem / (smemBperClk * e.fp32 / (S * 256.0)) / S
+	perUnit = fmax(perUnit, smem)
 	thr := occEff * perUnit * S
-	latPath := perUnit*S + ch
+	mch := l.uMchain * e.tChain
+	latPath := fmax(perUnit*S, mch) + ch
 	comp := waves * fmax(thr, latPath) * l.skew
 	bw := fmin(e.hbm*e.etaHBM, active*e.bwSM)
 	tHBM := hbm / bw
