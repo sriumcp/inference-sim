@@ -28,6 +28,69 @@ block_size:
       - vllm-project/vllm@3b3ffc977c2a:vllm/platforms/interface.py:729-757
     pin_differs: false
 
+  # CONFIG_AUDIT.md M2. The three rules below were added by the configuration audit: BLIS resolved the
+  # pin's DEFAULT_BLOCK_SIZE 64 for these InferenceX cells, but the releases that ran (v0.20.2, v0.21.0,
+  # v0.22.0) default to 16 and the backends they selected keep 16. The run's own server.log has no
+  # "Setting kv cache block size to N for <backend> backend." line, which interface.py logs whenever the
+  # backend's preferred size differs from 16; that absence agrees with the derivation in all 56 records.
+  - model: gpt-oss-120b
+    id_regex: '^ix-gpt-oss-120b-v0\.2[012]\.[02]-tp[1248]-'
+    block_size: 16
+    backend: "FLASH_ATTN (server.log: \"Using FLASH_ATTN attention backend out of potential backends: ['FLASH_ATTN', 'TRITON_ATTN']\")"
+    derivation: >-
+      The run passes no --block-size, so CacheConfig sets DEFAULT_BLOCK_SIZE 16 and leaves
+      user_specified_block_size False. update_block_size_for_backend Phase 1 takes
+      FlashAttentionBackend.get_preferred_block_size(16). Off XPU that is the base rule, which keeps
+      16 because FlashAttention supports MultipleOf(16). The [16, 32, 64] branch needs a hybrid
+      (mamba) model with a float32 mamba cache. GptOssForCausalLM is not hybrid, so Phase 2 does not
+      run. The pin's DEFAULT_BLOCK_SIZE is 64 (cache.py:185@3b3ffc977c2a), and that is the value BLIS
+      resolved when nothing was stated.
+    citations: &bs16
+      - vllm-project/vllm@bc150f502991:vllm/config/cache.py:45,50,231          # v0.20.2
+      - vllm-project/vllm@bc150f502991:vllm/platforms/interface.py:463-495
+      - vllm-project/vllm@bc150f502991:vllm/v1/attention/backend.py:194-202
+      - vllm-project/vllm@bc150f502991:vllm/v1/attention/backends/flash_attn.py:75-100
+      - vllm-project/vllm@ad7125a431e1:vllm/config/cache.py:45,50,231          # v0.21.0
+      - vllm-project/vllm@ad7125a431e1:vllm/platforms/interface.py:466-498
+      - vllm-project/vllm@ad7125a431e1:vllm/v1/attention/backend.py:194-202
+      - vllm-project/vllm@ad7125a431e1:vllm/v1/attention/backends/flash_attn.py:78-103
+      - vllm-project/vllm@0b3ba88f1659:vllm/config/cache.py:45,50,231          # v0.22.0
+      - vllm-project/vllm@0b3ba88f1659:vllm/platforms/interface.py:470-502
+      - vllm-project/vllm@0b3ba88f1659:vllm/v1/attention/backend.py:194-202
+      - vllm-project/vllm@0b3ba88f1659:vllm/v1/attention/backends/flash_attn.py:77-102
+      - vllm-project/vllm@3b3ffc977c2a:vllm/config/cache.py:185                 # pin: 64
+      - "InferenceX /api/v1/server-log?id=<record>&file=server.log (every gpt-oss dev record): no 'Setting kv cache block size' line"
+    pin_differs: true
+    pin_block_size: 64
+
+  - model: kimi-k2.5
+    id_regex: '^ix-kimi-k2\.5-v0\.2[012]\.[02]-tp8-'
+    block_size: 16
+    backend: "FLASH_ATTN_MLA (server.log: \"Using FLASH_ATTN_MLA attention backend out of potential backends: ['FLASH_ATTN_MLA', 'FLASHMLA', ...]\")"
+    derivation: >-
+      DEFAULT_BLOCK_SIZE 16, not user-specified. FlashAttnMLABackend.get_supported_kernel_block_sizes
+      is [MultipleOf(16)] with no get_preferred_block_size override, so the base rule keeps 16. The
+      model is not hybrid. The run's server.log has no block-size change line.
+    citations: *bs16
+    backend_citations:
+      - vllm-project/vllm@bc150f502991:vllm/v1/attention/backends/mla/flashattn_mla.py:52-53
+      - vllm-project/vllm@ad7125a431e1:vllm/v1/attention/backends/mla/flashattn_mla.py:52-53
+      - vllm-project/vllm@0b3ba88f1659:vllm/v1/attention/backends/mla/flashattn_mla.py:52-53
+    pin_differs: true
+    pin_block_size: 64
+
+  - model: minimax-m2.5
+    id_regex: '^ix-minimax-m2\.5-v0\.2[01]\.[02]-tp8ep-'
+    block_size: 16
+    backend: "FLASH_ATTN (server.log: \"Using FLASH_ATTN attention backend out of potential backends: ['FLASH_ATTN', 'FLASHINFER', 'TR...\")"
+    derivation: >-
+      Same derivation as gpt-oss-120b above. The TP8+EP run states neither --block-size nor
+      --attention-backend. The selector picked FLASH_ATTN, which keeps the default 16, and
+      MiniMaxM2ForCausalLM is not hybrid.
+    citations: *bs16
+    pin_differs: true
+    pin_block_size: 64
+
   - model: gemma-4-31b-it-fp8-dynamic
     id_regex: '^ci-gemma-4-31b-it-fp8-dynamic-'
     block_size: 64
@@ -105,3 +168,69 @@ not_scoreable:
       - vllm-project/perf-eval@a685abb587da:workloads/qwen3_8_flash_next_h200.yaml:11-12
       - vllm-project/perf-eval@a685abb587da:workloads/glm_5_1_h200.yaml:14-15
       - vllm-project/perf-eval@a685abb587da:workloads/glm_5_3_h200.yaml:19-20
+
+# ---------------------------------------------------------------- added by the configuration audit
+# (CONFIG_AUDIT.md). The two sections below need e2e/patches/config_fidelity.diff, which teaches
+# run_e2e.apply_derived to read them. Without the patch they are ignored and nothing changes.
+
+# settings: engine-block keys the run RESOLVED, as its own server.log records, and that BLIS can
+# state. They are stated only when the cell does not state the key itself. run_e2e still passes each
+# key through `blis fields`, so a key BLIS cannot state is dropped and named, never approximated.
+settings:
+  - model: gpt-oss-120b
+    id_regex: '^ix-gpt-oss-120b-'
+    settings: {attention_backend: FLASH_ATTN}
+    derivation: >-
+      Auto-selected by the run. Every gpt-oss dev server.log reads "Using FLASH_ATTN attention backend
+      out of potential backends: ['FLASH_ATTN', 'TRITON_ATTN']." (gpt-oss has attention sinks, so
+      FLASHINFER is not a candidate on SM90). Stating it makes BLIS price the backend that ran, or
+      name the substitution (attention_backend_priced_as) if its pooled pairs are another backend's.
+    citations:
+      - "InferenceX /api/v1/server-log?id=<record>&file=server.log, all 43 gpt-oss dev records ([cuda.py] line)"
+  - model: minimax-m2.5
+    id_regex: '^ix-minimax-m2\.5-v0\.2[01]\.[02]-tp8ep-'
+    settings: {attention_backend: FLASH_ATTN}
+    derivation: >-
+      Auto-selected by the TP8+EP run. All 6 dev records read "Using FLASH_ATTN attention backend out
+      of potential backends: ['FLASH_ATTN', 'FLASHINFER', 'TRITON_ATTN']" (the TP4 runs state
+      FLASHINFER themselves).
+    citations:
+      - "InferenceX /api/v1/server-log?id=<record>&file=server.log, the 6 MiniMax-M2.5 TP8+EP dev records"
+
+# named_deviations: facts the runs' server.log records that BLIS has no field for. They are appended
+# to the cell's `unexpressed` list, so every Result's deviations name them. They change no number.
+named_deviations:
+  - id_regex: '^ix-minimax-m3-mxfp8-'
+    unexpressed:
+      - "torch.compile off: the image auto-enables VLLM_USE_BREAKABLE_CUDAGRAPH=1 ([vllm.py:1128] 'Auto-enabling VLLM_USE_BREAKABLE_CUDAGRAPH=1'; [vllm.py:1093] 'disabling vLLM's torch.compile pipeline. Equivalent to -cc.mode=none'); BLIS prices the VLLM_COMPILE lowering (compilation_config.mode and VLLM_USE_BREAKABLE_CUDAGRAPH are not_modelled)"
+      - "engine build: the custom minimax-m3 image is vLLM 0.1.dev17492+g454b47db8 (server.log banner). That commit is not on vllm-project/vllm; by commit count it sits near upstream main of 2026-06-10, between v0.22.1 and v0.25.0"
+      - "weights: the 06-13 and 06-15 repeats load different MiniMax-M3-MXFP8 snapshots (2a60e16e52376b8eb7a7a94c930401c1fe12b709 and 4dcbe117c837f0376137d295d69424c15201a899)"
+      - "MoE kernel: Marlin MxFp8 experts ('Using MARLIN MxFp8 MoE backend') and MarlinMxfp8LinearKernel. BLIS prices routed experts on the registry's weight-format ramp (moe_backend not_modelled)"
+  - id_regex: '^ix-deepseek-v4-pro-v0\.25\.1-'
+    unexpressed:
+      - "VLLM_USE_BREAKABLE_CUDAGRAPH=1 auto-enabled by v0.25.1 ([vllm.py:1128]). The run already states compilation_config.mode=NONE, so the new part is the breakable CUDA graph, which is not_modelled"
+  - id_regex: '^ix-deepseek-v4-pro-'
+    unexpressed:
+      - "MoE kernel: Marlin MXFP4 experts ('Using MARLIN Mxfp4 MoE backend'; v0.25.1 'Using MarlinExperts') and FlashInferFp8DeepGEMMDynamicBlockScaledKernel for FP8 linears. moe_backend is not_modelled"
+  - id_regex: '^ix-gpt-oss-120b-'
+    unexpressed:
+      - "MoE kernel: Marlin MXFP4 ('Using MARLIN Mxfp4 MoE backend', set by VLLM_MXFP4_USE_MARLIN=1). BLIS's estimation rule substitutes moe_backend: marlin, which BLIS cannot state (moe_backend not_modelled), so the experts are priced on the MXFP4 weight-format ramp"
+  - id_regex: '^ix-kimi-k2\.5-'
+    unexpressed:
+      - "MoE kernel: CompressedTensorsWNA16MarlinMoEMethod (Marlin W4A16, group 32). Attention: FLASH_ATTN_MLA, which BLIS's attention_backend field does not list, so it stays unstated"
+  - id_regex: '^ix-minimax-m2\.5-v0\.2[12]\.0-tp4-'
+    unexpressed:
+      - "MoE kernel: Triton FP8 run with an untuned config ('Using default MoE config. Performance might be sub-optimal! Config file not found'). BLIS's registry ramp does not know the run's experts used untuned tiles"
+  - id_regex: '^ix-minimax-m2\.5-v0\.2[01]\.[02]-tp8ep-'
+    unexpressed:
+      - "MoE kernel: FLASHINFER_CUTLASS FP8 ('Using FLASHINFER_CUTLASS Fp8 MoE backend'). moe_backend is not_modelled"
+  - id_regex: '^ix-.*-v0\.2[02]\.[02]-'
+    unexpressed:
+      - "FlashInfer autotune ran at start-up (v0.20.2 and v0.22.0 default on: 'Autotuning process'). The v0.21.0 records skip it ('Skipping FlashInfer autotune'), so identical-args neighbours differ here. enable_flashinfer_autotune is inert_unproven in BLIS"
+  - id_regex: '^ix-'
+    unexpressed:
+      - "client sends temperature 0.0 (greedy; benchmark_serving backend_request_func.py payload). The server's generation_config.json overrides (top_k/top_p) do not apply to greedy requests"
+  - id_regex: '^ci-'
+    unexpressed:
+      - "client sends no temperature, so the model's generation_config.json sampling applies (non-greedy top-k/top-p sampler). BLIS does not price the sampler variant"
+      - "server runs under perf-eval's nsys launcher (H200 profile nsys: true) with --profiler-config.profiler cuda --profiler-config.max_iterations 100 and VLLM_WORKER_MULTIPROC_METHOD=spawn. The measured repetitions run before the profiled pass and are untraced (perf-eval lib/run.sh:83-87, lib/nsys.sh)"

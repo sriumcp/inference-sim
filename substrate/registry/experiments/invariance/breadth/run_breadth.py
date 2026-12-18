@@ -126,7 +126,7 @@ class ThetaMap:
       P3 t_host(evaluator) = t_pyop + t_drv (an eager launch = one framework op + one driver launch)
       P4 nvls_bw = link_bw (NVLS bytes cross the same NVLink ports)
       P5 pcie_bw, pcie_alpha fixed (no launch has PCIe traffic): 64 GB/s per direction (DS) x 0.85, 2 us
-      P8 l2bw fixed: LUO 4472 B/clk / 114 SMs x SMs x 1.98 GHz (10.25 TB/s on 132 SMs; COEFFICIENTS.md section 7)"""
+      P8 l2bw fixed: LUO 4472 B/clk / 114 SMs x SMs x boost clock (FP32 peak / (SMs x 256) = 1.98 GHz) = 10.27 TB/s"""
     T_DRV_PRIOR = (4e-6, 0.7)    # host driver launch: ~2.5 us graph launch (BLOG_G), cudaLaunchKernel a few us
 
     KINDS = ("physical", "physical-safe")
@@ -136,6 +136,11 @@ class ThetaMap:
         full = launch.NAMES
         if kind not in self.KINDS:
             raise SystemExit(f"unknown --theta-map {kind!r} (choices: {', '.join(self.KINDS)}, none)")
+        # One documented clock (COEFFICIENTS.md P8): the collectors record no GPU clock, so spec-derived constants use
+        # the boost clock the datasheet FP32 peak implies, 67 TF / (132 SMs x 128 FMA x 2) = 1.98 GHz (DS).
+        # clk_tc (1830 MHz, the datasheet tensor peak / (SMs x 4096)) is not an assumed clock: it is the unit
+        # of f_tc, so 16 x SMs x clk_tc x f_tc (P2) is MUFU at the fitted running clock.
+        clk_boost = chip.fp32 / (chip.sms * 128 * 2)
         clk = chip.bf16 / (chip.sms * 4096)
         self.ties = {"nvls_bw": ("link_bw", 0.0)}                                   # P4
         if kind == "physical":                                                       # P1, P2
@@ -143,8 +148,8 @@ class ThetaMap:
                               "sfu_rate": ("eps_bf16", float(np.log(16 * chip.sms * clk)))})
         self.fixed = {"pcie_bw": float(np.log(64e9 * 0.85)), "pcie_alpha": float(np.log(2e-6))}   # P5
         # P8 l2bw fixed at the published whole-chip L2 throughput: LUO (arXiv:2402.13499) 4472 B/clk on the
-        # 114-SM H800, per SM (slices scale with SMs on GH100) x this chip's SMs x 1.98 GHz -> 10.25 TB/s on H200
-        self.fixed["l2bw"] = float(np.log(4472 / 114 * chip.sms * 1.98e9))
+        # 114-SM H800, per SM (slices scale with SMs on GH100) x this chip's SMs x clk_boost -> 10.27 TB/s on H200
+        self.fixed["l2bw"] = float(np.log(4472 / 114 * chip.sms * clk_boost))
         self.keep = [n for n in full if n not in self.ties and n not in self.fixed]
         self.rename = {"eps_bf16": "f_tc", "t_host": "t_drv"} if kind == "physical" else {"t_host": "t_drv"}
         self.names = [self.rename.get(n, n) for n in self.keep]

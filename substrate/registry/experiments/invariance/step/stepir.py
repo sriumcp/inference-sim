@@ -187,6 +187,10 @@ def _price(sm, op, keys):
                     sm.flush()
         finally:
             fastpath.PRIME["T"] = None
+    # stepmodel skips a key another process has meanwhile written to the shared disk cache without loading it
+    gone = [(op.name, k) for k in keys if (op.name, k) not in sm._op_cache]
+    if gone:
+        sm._op_cache.update(sm.disk.get_many(gone))
     return {k: sm._op_cache[(op.name, k)] for k in keys}
 
 

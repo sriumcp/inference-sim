@@ -140,10 +140,11 @@ def audit_ci(c, args):
             chk(out, key, real, src, cell, ok=any("max_model_len=auto" in u for u in c["unexpressed"]))
         else:
             chk(out, key, real, src, cell)
-    spec = sa.get("speculative-config")
+    spec = json.loads(sa["speculative-config"]) if "speculative-config" in sa else \
+        {k.split(".", 1)[1]: v for k, v in sa.items() if k.startswith("speculative-config.")}
     if spec:
-        sp = json.loads(spec)
-        chk(out, "speculative", {"method": sp.get("method"), "num_spec_tokens": sp.get("num_speculative_tokens")}, src, s.get("speculative"))
+        n = spec.get("num_speculative_tokens")
+        chk(out, "speculative", {"method": spec.get("method"), "num_spec_tokens": int(n) if n is not None else None}, src, s.get("speculative"))
     else:
         chk(out, "speculative", None, src, s.get("speculative"))
     cc = sa.get("compilation-config") or sa.get("compilation_config")
@@ -153,7 +154,10 @@ def audit_ci(c, args):
              "max-model-len", "kv-cache-dtype", "block-size", "gpu-memory-utilization", "language-model-only", "speculative-config",
              "tool-call-parser", "reasoning-parser", "enable-auto-tool-choice", "trust-remote-code", "compilation-config", "compilation_config"}
     for k in sorted(set(sa) - known):
-        chk(out, f"{k} (named, not stated)", sa[k], src, None, ok=any(k.replace("-", "_") in u for u in c["unexpressed"]))
+        if k.startswith("speculative-config."):
+            continue
+        base = k.replace("no-", "", 1) if k.startswith("no-") else k
+        chk(out, f"{k} (named, not stated)", sa[k], src, None, ok=any(base.replace("-", "_") in u for u in c["unexpressed"]))
     chk(out, "prefix caching", True, "vllm/config/cache.py default True at every W0 commit; no recipe disables it", s.get("enable_prefix_caching"))
     b = w["vllm_bench"]["configs"][0]
     bsrc = f"{src} vllm_bench.configs[0]; lib/run_vllm_bench.sh"

@@ -186,7 +186,13 @@ The light refit (section 3) confirms nothing breaks; it does not decide.
   another coefficient: it is a hardware spec, so it should not be fitted. The source is LUO (arXiv:2402.13499, H800,
   114 SMs): 4472 B/clk. Scaled to H200 per SM, on the assumption that GH100 L2 slices scale with SM count (the slice
   count is unpublished, HF), and by clock:
-  4472 / 114 = 39.2 B/clk/SM; x 132 SMs = 5178 B/clk; x 1.98 GHz = **10.25 TB/s**.
+  4472 / 114 = 39.2 B/clk/SM; x 132 SMs = 5178 B/clk; x 1.983 GHz = **10.27 TB/s**.
+  **One clock.** The collectors record no GPU clock: the FPM `collector.clock` field is a host wall clock, and no
+  dataset carries an nvidia-smi or SM-clock field. Every spec-derived constant therefore uses the H200 SXM boost clock
+  that NVIDIA's own FP32 peak implies: 67 TFLOPS / (132 SMs x 128 FMA x 2) = 1.983 GHz (DS; HF). This clock is in
+  code as `clk_boost`, from `Chip.fp32`. P2's 1830 MHz is not a second assumed clock. It is the unit of f_tc
+  (the datasheet bf16 peak / (132 x 4096)), so 16 x SMs x 1830 MHz x f_tc is MUFU at the fitted running clock;
+  P2 needs no change.
   The fit agrees with it: l2bw was fitted at 9.88 TB/s at r4b. Fixing it leaves S2 unchanged (0.1836 vs 0.1837,
   section 7). It is applied in both maps, physical and physical-safe (`ThetaMap.fixed["l2bw"]`), and is the default
   for the next refit. The running r3x refit predates it.
@@ -473,7 +479,7 @@ The fixed-theta row compares with the base in-sample figures: .1756 overall, gem
 
 **Decision.** The case is closed: the swap-GEMM shortfall came from a stale sample.
 - Keep the factor-2 form.
-- l2bw is fixed at the published 10.25 TB/s (LUO, scaled): this is merge P8, section 2.
+- l2bw is fixed at the published 10.27 TB/s (LUO, scaled at the boost clock): this is merge P8, section 2.
 - Reopen l2sm only with a single-SM L2 bandwidth sweep, 1-132 active SMs on an L2-resident buffer, run as a hardware
   spec measurement. It also needs swap-GEMM rows from the current lower_linear, rebuilt in a fresh sample.
 
