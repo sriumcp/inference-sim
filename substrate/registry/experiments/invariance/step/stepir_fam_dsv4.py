@@ -162,7 +162,7 @@ def write_fixture(out_dir):
                        dec_sizes=list(map(int, cfg["dec_sizes"])), tok_sizes=list(map(int, cfg["tok_sizes"])),
                        nl=cfg["_nl"], breakable=bool(cfg["breakable"]), spec_k=int(cfg["spec_k"])),
               coef=e, chip=dict(sms=chip.sms, bf16=chip.bf16, fp8=chip.fp8, tf32=chip.tf32, fp32=chip.fp32, hbm=chip.hbm),
-              compose=dict(t_pyop=e["t_pyop"], t_host=e["t_host"], replays={"FULL": 1, "PIECEWISE": 0, "EAGER": 0},
+              compose=dict(t_pyop=e["t_pyop"], t_host=e["t_host"], t_drv=e["t_host"], pyops={"FULL": 0.0, "PIECEWISE": 0.0, "EAGER": 0.0}, replays={"FULL": 1, "PIECEWISE": 0, "EAGER": 0},
                            chain=[[0.0, 0.0]], update=[0.0, 0.0]),
               tables={"full_G": z(dmr + 1), "full_H": z(dmr + 1), "T_G": z(mnbt + 1), "T_H": z(mnbt + 1),
                       "Bpw_G": z(mns + 1), "Bpw_H": z(mns + 1), "Beg_G": z(mns + 1), "Beg_H": z(mns + 1)},

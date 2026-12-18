@@ -130,7 +130,7 @@ func TestLoadRefusesOtherVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := t.TempDir() + "/v2.json"
-	if err := os.WriteFile(p, []byte(strings.Replace(string(raw), `"version":1,`, `"version":2,`, 1)), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte(strings.Replace(string(raw), `"version":2,`, `"version":3,`, 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "version 2") {

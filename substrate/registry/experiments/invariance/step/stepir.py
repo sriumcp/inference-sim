@@ -26,19 +26,20 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-SM = fastpath = launch = None   # heavy (torch) imports: _heavy(), so a cache hit (--out-dir) answers in milliseconds
+SM = SH = fastpath = launch = None   # heavy (torch) imports: _heavy(), so a cache hit (--out-dir) answers in milliseconds
 EXP = os.path.dirname(HERE)
 
 
 def _heavy():
-    global SM, fastpath, launch
+    global SM, SH, fastpath, launch
     if SM is None:
         import stepmodel as _sm
+        import shared as _sh
         import fastpath as _fp
         import launch as _la
-        SM, fastpath, launch = _sm, _fp, _la
+        SM, SH, fastpath, launch = _sm, _sh, _fp, _la
 
-IR_VERSION = 1
+IR_VERSION = 2
 COORDS = ("mode", "T", "B", "Bd", "Bp", "Td", "Pp", "qd")
 
 
@@ -249,6 +250,8 @@ def build(init, ep, recipe, theta=None, extra=(), log=print, classify_only=False
     sm = SM._model_from_init(init, a)
     sm.enable_disk_cache()
     cfg = sm.cfg
+    if cfg.get("harness") == "fpm":
+        raise Unsupported("stepir: the FPM harness window (host_terms serial segment) has no Go composition")
     q, mnbt, mns, cap = cfg["q"], cfg["max_num_batched_tokens"], cfg["max_num_seqs"], cfg["max_capture"]
     dmr = cfg["dec_max_reqs"]
     mml = int((init.get("settings") or {}).get("max_model_len") or 9472)
@@ -356,7 +359,11 @@ def build(init, ep, recipe, theta=None, extra=(), log=print, classify_only=False
         chain.append([hc["draft"][0], 0.0])
     if cfg.get("attn_backend") == "FLASHINFER" and getattr(sm.recipe, "BASE", None) is not None:
         chain.append([15.0, 0.5])
-    comp = dict(t_pyop=tp_, t_host=th_, replays=rep, chain=chain, update=list(hc["update"]))
+    # recipe compose: each graph replay costs shared.t_drv; a PIECEWISE or eager step of a non-breakable graph adds
+    # shared.piece_pyops(NL) framework ops (t_pyop each)
+    pieces = 0.0 if cfg["breakable"] else float(SH.piece_pyops(NL))
+    comp = dict(t_pyop=tp_, t_host=th_, t_drv=float(SH.t_drv(th_, tp_)), replays=rep,
+                pyops={"FULL": 0.0, "PIECEWISE": pieces, "EAGER": pieces}, chain=chain, update=list(hc["update"]))
 
     e = {n: float(np.exp(float(sm.theta[i]))) for i, n in enumerate(launch.NAMES)}
     chip = launch.Chip()
@@ -373,7 +380,17 @@ def build(init, ep, recipe, theta=None, extra=(), log=print, classify_only=False
         contrib=contrib,
         templates=[dict(t, name=op.name) for op, dep, t in ops if dep == "template"],
     )
+    worst = 0.0
+    for b in samples[:COMPOSE_CHECK]:
+        ref = sm.step([list(x) for x in b])
+        worst = max(worst, abs(ir_step_py(ir, sm, b) / ref - 1))
+    if worst > 1e-12:
+        raise SystemExit(f"stepir: the IR's composition differs from stepmodel by {worst:.3e} (relative) on the samples")
+    log(f"stepir: composition check on {min(len(samples), COMPOSE_CHECK)} batches: max rel diff {worst:.1e}")
     return ir, sm
+
+
+COMPOSE_CHECK = 300
 
 
 # --------------------------------------------------------------------------- reference evaluation of the IR
@@ -402,7 +419,8 @@ def ir_step_py(ir, sm, batch):
         G += op.rep(g) * pg
         H += op.rep(g) * ph
     c = ir["compose"]
-    H += c["replays"][g["mode"]] * c["t_host"]
+    H += c["replays"][g["mode"]] * c["t_drv"]
+    H += c["pyops"][g["mode"]] * c["t_pyop"]
     chain = 0.0
     for i, (a0, a1) in enumerate(c["chain"]):
         chain = (a0 + a1 * B) * c["t_pyop"] if i == 0 else chain + (a0 + a1 * B) * c["t_pyop"]

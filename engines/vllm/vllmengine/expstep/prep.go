@@ -119,21 +119,30 @@ func (p *prepOp) tabulate(e *coefs, mns, mnbt int) {
 	p.ls = make([]prepLaunch, len(by))
 	for i, b := range by {
 		p.ls[i].by = b
+		switch b {
+		case byB:
+			p.ls[i].g, p.ls[i].h = make([]float64, mns+1), make([]float64, mns+1)
+		case byT:
+			p.ls[i].g, p.ls[i].h = make([]float64, mnbt+1), make([]float64, mnbt+1)
+		}
+	}
+	// one launches() call per (B, T) point fills every row keyed by that coordinate
+	for _, kind := range [2]int{byB, byT} {
 		n := mns
-		if b == byT {
+		if kind == byT {
 			n = mnbt
 		}
-		if b == byBT {
-			continue
-		}
-		p.ls[i].g, p.ls[i].h = make([]float64, n+1), make([]float64, n+1)
 		for x := 1; x <= n; x++ {
 			B, T := x, 1
-			if b == byT {
+			if kind == byT {
 				B, T = 1, x
 			}
 			ls, _ := p.launches(B, T)
-			p.ls[i].g[x], p.ls[i].h[x] = e.one(&ls[i])
+			for i := range p.ls {
+				if p.ls[i].by == kind {
+					p.ls[i].g[x], p.ls[i].h[x] = e.one(&ls[i])
+				}
+			}
 		}
 	}
 }

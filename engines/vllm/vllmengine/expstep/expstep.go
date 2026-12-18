@@ -24,7 +24,7 @@ import (
 )
 
 // Version is the IR format this evaluator reads (step/IR.md).
-const Version = 1
+const Version = 2
 
 // EvaluatorDigest is stepir.evaluator_digest() of the breadth/launch.py waves evaluator waves.go implements
 // (testdata/launch_fixture.json carries the digest it was generated with; TestEvaluatorFixture checks both).
@@ -47,7 +47,8 @@ type Model struct {
 	replays                      [3]float64
 	chain                        [][2]float64
 	update                       [2]float64
-	tPy, tHost                   float64
+	tPy, tDrv                    float64
+	pyops                        [3]float64
 	e                            coefs
 	decSizes, tokSizes           []int
 	// ops are the closed-form ops (attention families, 2-D count ops) in the IR's order; inFull[i]
@@ -91,6 +92,8 @@ type irFile struct {
 	Compose struct {
 		TPyop   float64            `json:"t_pyop"`
 		THost   float64            `json:"t_host"`
+		TDrv    *float64           `json:"t_drv"`
+		PyOps   map[string]float64 `json:"pyops"`
 		Replays map[string]float64 `json:"replays"`
 		Chain   [][2]float64       `json:"chain"`
 		Update  [2]float64         `json:"update"`
@@ -178,13 +181,22 @@ func Load(path string) (*Model, error) {
 	}
 	m := &Model{path: path, sha: hex.EncodeToString(sum[:]), init: f.Init,
 		q: f.Cfg.Q, mnbt: f.Cfg.MNBT, mns: f.Cfg.MNS, maxCap: f.Cfg.MaxCapture, decMax: f.Cfg.DecMaxReqs,
-		chain: f.Compose.Chain, update: f.Compose.Update, tPy: f.Compose.TPyop, tHost: f.Compose.THost}
+		chain: f.Compose.Chain, update: f.Compose.Update, tPy: f.Compose.TPyop}
+	if f.Compose.TDrv == nil {
+		return nil, fmt.Errorf("expstep: %s: compose has no t_drv", path)
+	}
+	m.tDrv = *f.Compose.TDrv
 	for i, k := range []string{"FULL", "PIECEWISE", "EAGER"} {
 		v, ok := f.Compose.Replays[k]
 		if !ok {
 			return nil, fmt.Errorf("expstep: %s: compose.replays has no %s", path, k)
 		}
 		m.replays[i] = v
+		p, ok := f.Compose.PyOps[k]
+		if !ok {
+			return nil, fmt.Errorf("expstep: %s: compose.pyops has no %s", path, k)
+		}
+		m.pyops[i] = p
 	}
 	for name, dst := range map[string]*[]float64{"full_G": &m.fullG, "full_H": &m.fullH, "T_G": &m.tG, "T_H": &m.tH,
 		"Bpw_G": &m.bpwG, "Bpw_H": &m.bpwH, "Beg_G": &m.begG, "Beg_H": &m.begH} {
@@ -403,7 +415,8 @@ func (m *Model) price(reqs []engine.Scheduled) float64 {
 		G += pg
 		H += ph
 	}
-	H += m.replays[g.mode] * m.tHost
+	H += m.replays[g.mode] * m.tDrv
+	H += m.pyops[g.mode] * m.tPy
 	fB := float64(g.B)
 	chain := 0.0
 	for i, c := range m.chain {

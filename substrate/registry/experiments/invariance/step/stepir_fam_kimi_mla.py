@@ -143,7 +143,7 @@ def fixture(out):
                        tok_sizes=list(range(1, CAP + 1)), nl=NL, breakable=False, spec_k=0),
               coef={n: float(np.exp(float(theta[i]))) for i, n in enumerate(launch.NAMES)},
               chip=dict(sms=chip.sms, bf16=chip.bf16, fp8=chip.fp8, tf32=chip.tf32, fp32=chip.fp32, hbm=chip.hbm),
-              compose=dict(t_pyop=tp, t_host=th, replays={"FULL": 1, "PIECEWISE": 2 * NL + 1, "EAGER": 0},
+              compose=dict(t_pyop=tp, t_host=th, t_drv=th, pyops={"FULL": 0.0, "PIECEWISE": 0.0, "EAGER": 0.0}, replays={"FULL": 1, "PIECEWISE": 2 * NL + 1, "EAGER": 0},
                            chain=[[80.0, 20.0]], update=[20.0, 6.0]),
               tables={k: stepir._b64(v) for k, v in tab.items()}, templates=tmpl)
 
