@@ -60,6 +60,7 @@ def _data_deps(exp=None):
         # and every lowering process appends entries for other shapes, which changed every key that hashed them
         "breadth/lower_sparse.py": [os.path.join(sparse_cfg, "*_config.json")],
         "breadth/launch.py": [os.path.join(EXP, "breadth", "timing_protocols.json")],   # harness_fill
+        "breadth/lower_moe.py": [os.path.join(EXP, "lowering", "cubin_facts.yaml")],    # _jit_moe_facts
     }
 
 

@@ -630,6 +630,59 @@ def _default_cfg(fw, tag, M, E, N, dt):
     return dict(BLOCK_SIZE_M=64, BLOCK_SIZE_N=64, BLOCK_SIZE_K=32, GROUP_SIZE_M=8)
 
 
+JIT_FACTS = os.path.join(os.path.dirname(HERE), "lowering", "cubin_facts.yaml")
+
+
+@functools.lru_cache(maxsize=None)
+def _jit_moe_facts():
+    """Compiled block-fp8 fused_moe_kernel facts (lowering/cubin_facts.yaml jit.kernels.moe_triton_fp8_block: sm_90a
+    cubins built on the fork's CI through each engine's own launch code). Key (fw, compiler, BM, BN, BK, warps, stages,
+    gemm) and (fw, None, ...) -> dict(regs, smem, slots, v2): smem = static + dynamic bytes; slots = non-MMA SASS
+    instructions per warp in the k-loop (mma_loop.instructions - mma); v2 = 1 when the tensor-core SASS is mma.sync
+    (HMMA: BLOCK_SIZE_M 8 and BLOCK_SIZE_K 32 configs upcast fp8), 0 for wgmma (QGMMA). Registers and the k-loop depend on the config
+    (constexprs), not the shape (N, K, strides are runtime ints)."""
+    import yaml
+    out = {}
+    for e in yaml.safe_load(open(JIT_FACTS))["jit"]["kernels"].get("moe_triton_fp8_block", []):
+        if "regs" not in e or "config" not in e:
+            continue
+        c, ml = e["config"], e.get("mma_loop") or {}
+        fw = e["engine"].split("-")[0]
+        comp = e.get("compiler", "").split(" ")[-1]
+        v = dict(regs=float(e["regs"]), smem=float(e.get("smem_static", 0) + e.get("smem_dynamic", 0)),
+                 slots=float(ml["instructions"] - ml["mma"]) if ml.get("instructions") else None,
+                 v2=1.0 if "mma.sync" in str(e.get("mma_kind", "")) else 0.0)
+        k = (c["BLOCK_SIZE_M"], c["BLOCK_SIZE_N"], min(c["BLOCK_SIZE_K"], 128), c["num_warps"], c["num_stages"],
+             e["shape"]["gemm"])
+        for kk in ((fw, comp) + k, (fw, None) + k):
+            old = out.get(kk)
+            out[kk] = v if old is None else {f: max(old[f], v[f]) if old[f] is not None and v[f] is not None
+                                             else (old[f] if v[f] is None else v[f]) for f in v}
+    return out
+
+
+def _triton_compiler(fw, ver):
+    """Triton the engine image ran: torch 2.11 -> 3.6.0 (vLLM 0.24/0.25, SGLang 0.5.14), torch 2.13 -> 3.7.1 (vLLM 0.30/
+    0.31, SGLang 0.5.20/0.5.21) (pytorch@v2.11.0/v2.13.0 .ci/docker/triton_version.txt); others: nearest by config."""
+    v = tuple(int(x) for x in str(ver).lstrip("v").split(".")[:3] if x.isdigit())
+    if fw == "vllm":
+        return "3.7.1" if v >= (0, 30) else "3.6.0" if v >= (0, 24) else None
+    return "3.7.1" if v >= (0, 5, 20) else "3.6.0" if v >= (0, 5, 14) else None
+
+
+def jit_lookup(fw, ver, BM, BN, BK, W, S, gemm):
+    """Per row: (regs, smem, slots, v2) arrays from _jit_moe_facts, NaN where no compiled config matches."""
+    F = _jit_moe_facts()
+    n = len(BM)
+    out = np.full((4, n), np.nan)
+    for i in range(n):
+        k = (int(BM[i]), int(BN[i]), int(BK[i]), int(W[i]), int(S[i]), gemm)
+        v = F.get((fw, _triton_compiler(fw, ver[i])) + k) or F.get((fw, None) + k)
+        if v:
+            out[:, i] = (v["regs"], v["smem"], np.nan if v["slots"] is None else v["slots"], v["v2"])
+    return out
+
+
 def triton_cfg(fw, tag, M, E, N, dt):
     c = _cfg_cache().get(f"{fw}|{tag}|{E}|{N}|{dt}")
     if c:
@@ -1106,6 +1159,10 @@ def lower_triton(df, d, fw, ks):
         bn, bk, w, st, sr = (BN, BK, W, S, src) if g == 0 else (BN2, BK2, W2, S2, src2)
         thr = w * 32
         regs = np.minimum(255, 64 + 1.5 * BM * bn / thr)
+        # Round 5: block-fp8 rows take registers, smem and the k-loop's issue slots from the compiled cubin
+        # (_jit_moe_facts; formula / promote expression where the config was not compiled)
+        jr, js, jsl, jv2 = (np.where(blk, x, np.nan) for x in jit_lookup(fw, ver, BM, bn, bk, w, st, "w13" if g == 0 else "w2"))
+        regs = np.where(np.isnan(jr), regs, jr)
         # Round 1: tensor-core instruction per config (lowering/triton_mma.py; rule identical at Triton 3.5-3.7)
         # Round 3: vLLM >= 0.25 swaps A and B for fp8 on sm90 when BLOCK_SIZE_M < 64 and BLOCK_SIZE_N >= 64
         # (tl.dot(b, a): the MMA's M side is BLOCK_SIZE_N, its N side BLOCK_SIZE_M) (C_SWAP_V); same bytes and FLOPs
@@ -1115,7 +1172,9 @@ def lower_triton(df, d, fw, ks):
         v2 = (triton_mma.mma_version(mm_m, mm_n, bk.astype(int), w.astype(int), bits=8) == 2).astype(float)
         v2 = np.where(q, v2, (triton_mma.mma_version(BM.astype(int), bn.astype(int), bk.astype(int),
                                                      w.astype(int), bits=16) == 2).astype(float))
+        v2 = np.where(np.isnan(jv2), v2, jv2)                       # Round 5: the compiled MMA kind
         smem = st * (BM * bk * ab + bk * bn * wb)
+        smem = np.where(np.isnan(js), smem, js)
         oc = occ_of(thr, smem, regs)
         # block-fp8 Triton pattern (lowering/descriptors/triton_quant.md Part A): u_chain = u_gdep = k-blocks,
         # 3 promote ops / acc elem / k-block, ilp = occupancy
@@ -1129,6 +1188,9 @@ def lower_triton(df, d, fw, ks):
         zero_w = remote_pairs * N_ * 2.0                             # expert -1 CTAs write zeros (same launch)
         # Round 3b (C_TRI_KLOOP): one lockstep stream per CTA (ilp 1); promote ops from the kernel's expression
         prom = np.where((fw == "sglang") & (bn <= 128), 2.0, 4.0)
+        # Round 5: every non-MMA instruction of the compiled k-loop takes an issue slot (one warp instruction = 64 ops
+        # at the FP32 rate, which is the sm_90 issue rate per SMSP): ops per accumulator element per k-block
+        prom = np.where(np.isnan(jsl), prom, 64.0 * w * jsl / (BM * bn))
         for s_ in np.unique(sr):
             msk = sr == s_
             for t in np.unique(tc[msk]):
