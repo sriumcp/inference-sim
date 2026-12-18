@@ -405,7 +405,7 @@ def ew(A, mask, name, elems, rbytes, wbytes, cc=2.0, sfu=0.0, threads=256, vec=8
 def gemm(A, mask, name, *, m_tiles, BM, BN, K, N, n_act, a_rows, pairs, wb, ab, ob, tc,
          grid_total=None, occ=1.0, persistent=0, dep=2.0, graph=1, cite="", guessed=0, alt=0,
          cc_per_welem_tile=0.0, k_parts=1.0, extra_hbm=0.0, mma_v2=0.0, ilp=1.0, u_chain=0.0,
-         u_gdep=0.0, cc_per_acc_k=0.0, BK=None, l2_a_rows=None, mma_rows=None, u_mchain=0.0):
+         u_gdep=0.0, cc_per_acc_k=0.0, BK=None, l2_a_rows=None, mma_rows=None, u_mchain=0.0, smem_tile=0.0):
     """Grouped GEMM over the active experts: m_tiles row-tiles of BM (summed over experts),
     cdiv(N,BN) column tiles, full K.  Padding rows/cols count as tensor work (the MMA runs them).
     grid_total > units adds idle (early-exit) CTAs: per-unit work is the mean over all CTAs.
@@ -434,6 +434,7 @@ def gemm(A, mask, name, *, m_tiles, BM, BN, K, N, n_act, a_rows, pairs, wb, ab, 
         u_chain = np.asarray(u_chain, float) * work / units
         u_gdep = np.asarray(u_gdep, float) * work / units
         u_mchain = np.asarray(u_mchain, float) * work / units
+        smem_tile = np.asarray(smem_tile, float) * work / units
     hbm = (np.asarray(n_act, float) * N * K * wb + np.asarray(a_rows, float) * K * ab
            + np.asarray(pairs, float) * N * ob + extra_hbm)
     if l2_a_rows is None:
@@ -444,7 +445,7 @@ def gemm(A, mask, name, *, m_tiles, BM, BN, K, N, n_act, a_rows, pairs, wb, ab, 
     kw = {f"u_tc_{tc}": flops / units}
     A.add(mask, alt=alt, name=name, grid=grid, occ=occ, persistent=persistent, units=units,
           u_cc=deq / units, hbm_bytes=hbm, l2_bytes=np.maximum(l2, hbm), dep=dep, graph=graph,
-          cite=cite, guessed=guessed, mma_v2=mma_v2, ilp=ilp, u_chain=u_chain, u_gdep=u_gdep, u_mchain=u_mchain, **kw)
+          cite=cite, guessed=guessed, mma_v2=mma_v2, ilp=ilp, u_chain=u_chain, u_gdep=u_gdep, u_mchain=u_mchain, smem_bytes=smem_tile, **kw)
 
 
 # ------------------------------------------------------------------------------------ row prep
@@ -850,6 +851,25 @@ C_DG_TILE = ("Round 3c, per persistent tile: B scales __ldg -> st_shared by the 
              "fp8_gemm_impl.cuh:262-285,384-400; DeepGEMM sgl-project@ffe2b6b9:deep_gemm/include/deep_gemm/impls/"
              "sm90_fp8_gemm_1d2d.cuh:213-223,331-334,383 (lazy store wait + 2 syncs); cute tma_store_wait = "
              "cp.async.bulk.wait_group.read (CUTLASS v4.9.0 include/cute/arch/copy_sm90_tma.hpp:1248-1254)")
+
+
+C_SMEM_TMAWS = ("Round 3x smem_bytes (SCHEMA.md), per tile: per 128 B of K, TMA writes the full A box (OOB rows "
+                "zero-filled in smem: the box is written whole) and the B box, and each consumer warpgroup's wgmma reads "
+                "its 64-row A slice and the whole B tile from smem; epilogue = accumulators st.shared + TMA-store read of "
+                "BM x BN x out bytes. FI/TRT CUTLASS TMA-WS grouped: KernelPtrArrayTmaWarpSpecializedCooperative "
+                "(launchers/moe_gemm_tma_ws_launcher.inl:436-442; 2 consumer WGs split M), SS wgmma, TMA epilogue; "
+                "DeepGEMM: FI@v0.6.13 deep_gemm/fp8_gemm_impl.cuh:205-240 (TMA A, scales_a, B per stage), :316-338 "
+                "(make_smem_desc A slice per math WG + B), :365-400 (STSM + TMA store); sgl-project DeepGEMM@ffe2b6b9 "
+                "sm90_fp8_gemm_1d2d.cuh:160-190,250-290,340-383 (same; scales_a BM x 4 B per stage)")
+
+
+def _smem_tile(Ma, Nb, K_bytes, wgs, epi_bytes, sfa=0.0):
+    """smem bytes of one output tile (C_SMEM_TMAWS): A operand tile Ma rows (the side the math WGs split), B operand
+    Nb rows, K_bytes of K per row; sfa = per-k-block A-scale bytes (TMA write + ld.shared)."""
+    kb = cdiv(np.asarray(K_bytes, float), 128.0)
+    Ma = np.asarray(Ma, float); Nb = np.asarray(Nb, float); wgs = np.asarray(wgs, float)
+    per_k = 128.0 * ((Ma + Nb) + (Ma + wgs * Nb)) + 2.0 * np.asarray(sfa, float)
+    return kb * per_k + 2.0 * np.asarray(epi_bytes, float)
 
 
 def _dg_kchain(wgs, nk, gdep):
@@ -1492,6 +1512,8 @@ def _dgjit_gemm(A, mask, d, name, *, T_rows, N_, K_, El, Eg, pairs, nact, tiles_
     gemm(A, mask, name, m_tiles=tiles, BM=tok_tile, BN=out_tile, K=K_, N=N_, n_act=nact, a_rows=pairs, pairs=pairs,
          wb=WB["fp8_block"], ab=1.0, ob=2.0, tc="fp8", occ=1.0, persistent=1, dep=2, graph=graph, cite=cite + "; " + C_DG_TILE, guessed=0,
          alt=alt, ilp=np.maximum(weight_m // 64, 1), cc_per_acc_k=2.0, BK=128.0, l2_a_rows=pairs,
+         smem_tile=_smem_tile(weight_m, np.where(swap, tok_tile, out_tile), K_, np.maximum(weight_m // 64, 1),
+                              tok_tile * out_tile * 2.0, sfa=np.where(swap, 0.0, tok_tile * 4.0)),
          **_dg_kchain(np.maximum(weight_m // 64, 1), nk, gdep=1.0))
 
 
@@ -1573,7 +1595,8 @@ def lower_cutlass(df, d, fw, router="trtllm", gated=None, M=None, pairs=None, na
                     mm = tcs == t
                     gemm(A, mm, f"grouped_gemm{g + 1}_{tag}", m_tiles=m_tiles, BM=128.0, BN=16.0, K=K_, N=N_,
                          n_act=nact, a_rows=pairs, pairs=pairs, wb=wb, ab=ab, ob=2.0, tc=t, occ=1.0, persistent=1,
-                         dep=2, graph=graph, cite=C_FI_DEF, guessed=0, alt=a, l2_a_rows=pairs)
+                         dep=2, graph=graph, cite=C_FI_DEF + "; " + C_SMEM_TMAWS, guessed=0, alt=a, l2_a_rows=pairs,
+                         smem_tile=_smem_tile(128.0, 16.0, K_ * ab, 2.0, 128.0 * 16.0 * 2.0))
                 continue
             if a < 2:
                 tiles_m = _tiles_for(d, btok, tiles_tab)      # token tiles per expert
@@ -1588,7 +1611,8 @@ def lower_cutlass(df, d, fw, router="trtllm", gated=None, M=None, pairs=None, na
                 mm = tcs == t
                 gemm(A, mm, f"grouped_gemm{g + 1}_{tag}", m_tiles=m_tiles, BM=BMa, BN=BNx, K=K_, N=N_, n_act=nact,
                      a_rows=pairs, pairs=pairs, wb=wb, ab=ab, ob=2.0, tc=t, occ=oc, persistent=1, dep=2,
-                     graph=graph, cite=C_TILE_T, guessed=1, alt=a)
+                     graph=graph, cite=C_TILE_T + "; " + C_SMEM_TMAWS, guessed=1, alt=a,
+                     smem_tile=_smem_tile(BNx, BMa, K_ * ab, 2.0, BMa * BNx * 2.0))   # swap_ab: weights on the WG-split A side
         small(A, None, "finalizeMoeRouting", T, pairs * H * 3 + T * H * 2, pairs * H * 2 + T * H * 2 + pairs * 8,
               threads=256, graph=graph, cite=C_FI_DEF if fi_default else C_CUT_T, alt=a,
               guessed=0 if (fi_default or tag == "dg_jit") else 1)
@@ -1880,7 +1904,8 @@ def lower_deepep(df, phase):
             gemm(A, None, f"m_grouped_fp8_contiguous_{g + 1}", m_tiles=tiles, BM=BM, BN=BN, K=K_, N=N_,
                  n_act=d["n_act"], a_rows=Mtot, pairs=Mtot, wb=WB["fp8_block"], ab=1.0, ob=2.0, tc="fp8", occ=1.0,
                  persistent=1, dep=2, graph=graph, cite=cite + "; " + C_DG_HEUR + "; " + C_DG_TILE + "; " + C_DG_VALID,
-                 guessed=0, ilp=2.0, cc_per_acc_k=2.0, BK=128.0, **_dg_kchain(2.0, nk, gdep=2.0))
+                 guessed=0, ilp=2.0, cc_per_acc_k=2.0, BK=128.0, **_dg_kchain(2.0, nk, gdep=2.0),
+                 smem_tile=_smem_tile(BM, BN, K_, 2.0, BM * BN * 2.0, sfa=BM * 4.0))
         ew(A, None, "ep_gather", N * H, d["pairs"] * H * 2, N * H * 2, cc=d["k"], graph=graph, cite=cite, guessed=1)
     else:
         exp_m = np.ceil(d["pairs"] / np.maximum(El, 1))
@@ -1911,7 +1936,8 @@ def lower_deepep(df, phase):
                  n_act=d["n_act"], a_rows=d["pairs"], pairs=d["pairs"], wb=WB["fp8_block"], ab=1.0, ob=2.0, tc="fp8",
                  occ=1.0, persistent=1, dep=2, graph=graph, cite=cite + "; " + C_DG_HEUR + "; " + C_DG_TILE + "; " + C_DG_VALID,
                  guessed=0, ilp=np.maximum(BM // 64, 1), cc_per_acc_k=2.0, BK=128.0, mma_rows=d["t64"] * 64.0,
-                 **_dg_kchain(np.maximum(BM // 64, 1), nk, gdep=2.0))
+                 **_dg_kchain(np.maximum(BM // 64, 1), nk, gdep=2.0),
+                 smem_tile=_smem_tile(BM, BN, K_, np.maximum(BM // 64, 1), BM * BN * 2.0, sfa=BM * 4.0))
     return _recite(A.out(), df.assign(kernel_source="deepepmoe"), f"wideep_{phase}_moe")
 
 

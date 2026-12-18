@@ -651,3 +651,25 @@ Geometric-mean measured/predicted, before → after.
   - At large M, measured ≈ 27% of bf16 peak against 59% priced.
   - Missing input: the 4-warp dot_scaled upcast codegen (ops per weight element, registers and occupancy) from
     the CI compile agent.
+
+### Round 3x: smem_bytes for the CUTLASS TMA-WS and DeepGEMM MoE GEMMs (`C_SMEM_TMAWS`, `_smem_tile`)
+
+The cost is charged per tile. For each 128 B of K it is:
+
+- TMA writes of the full A box (rows past the expert's tokens are zero-filled but still written) plus the B box;
+- the wgmma reads: each consumer warpgroup reads its own 64-row A slice and the whole B tile;
+- the DeepGEMM A scales.
+
+On top of that, the epilogue costs the st.shared of the BM×BN output plus the TMA-store read of it.
+
+The 128×16 fallback has 2 cooperative warpgroups, so it moves 38.9 KB of smem per 2 KB of weight.
+
+Geometric-mean measured/predicted at r3x-physical θ (snapshot `~/.cache/blis-invariance/scratch-moe-r3s`):
+
+| family | before | after |
+|---|---|---|
+| sglang FI CUTLASS bf16 | 2.36 / 2.24 | 1.63 / 1.55 |
+| vLLM modelopt FI CUTLASS fp8 | 1.89 / 1.90 / 1.84 | 1.43 / 1.43 / 1.40 |
+| DeepGEMM (FI / TRT fp8_block) | — | moved ≤ 1% |
+
+The residual is 1.6-1.9 at T = 16-512 and 1.0-1.2 above 4096. Its cause is not identified yet.

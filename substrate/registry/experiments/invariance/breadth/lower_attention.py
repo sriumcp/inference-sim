@@ -834,10 +834,13 @@ def lower_sglang_triton(df, idx, phase, coll):
         chain = chain + np.where(v_qk == 3, 2.0, 0.0)
         # fp8 V on MMAv3: fp8 wgmma takes only K-major operands (AccelerateMatmul.cpp v3.6.0:377-378), so
         # V (BN x dv, dv contiguous) is transposed in registers: 64 STS.U8 per thread per KV block
-        # (kernel.sass hd256_fp8: 128 STS.U8 = 2 loops x 64). Each warp's STS.U8 hits 16 rows 16*dv_step
-        # apart in the 64B-swizzled transposed tile -> one bank -> 16 wavefronts. Shared-memory wavefronts
-        # per KV block = (BN*dv/32 threads-per-warp) * 16 / 32... = BN*dv/2; expressed at the FP32 issue
-        # rate (128 per clock per SM) as CUDA-core ops.
+        # (kernel.sass hd256_fp8: 128 STS.U8 = 2 loops x 64). Verified in the SASS (Triton 3.6.0 build,
+        # /*6830*/-/*68b0*/ and /*0140*/-/*0170*/): every STS.U8 is [R167 + imm], R167 = smem base +
+        # (tid & 15) * 0x400 + ((tid >> 4) & 15); the 64B swizzle is folded into the immediates (lane terms do
+        # not touch address bits 7-8), so lanes 0-15 sit 1024 B apart in one bank and lanes 16-31 write the
+        # neighbouring byte of the same word: 16 wavefronts per STS.U8. The 3.7.1 build (v0.5.21) has the same
+        # immediates and the same (tid >> 4) & 15 term. Wavefronts per KV block = 8 warps x 64 x 16 = BN*dv/2,
+        # expressed at the FP32 issue rate (128 per clock per SM) as CUDA-core ops.
         v8 = (v_pv == 3) & (ein == 1)
         xcc = np.where(v8, 128.0 * BN * dv / 2.0, 0.0) + np.where(swa, 300.0 * 256.0 * r_skip, 0.0)
         # num_stages = 1 (extend_attention.py:622): the K and V tile loads of each KV block are

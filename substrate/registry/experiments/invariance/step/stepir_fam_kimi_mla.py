@@ -57,11 +57,20 @@ def template(sm, op):
     t = dict(family="kimi_mla", ctx=True, which=which, recipe_module=G.get("__name__", ""),
              reorder=int(G["REORDER"]), Hl=int(c["Hl"]), lat=int(c["lat"]), nope=int(c["nope"]), rope=int(c["rope"]),
              vd=int(c["vd"]), sms=int(LMLA.SMS), ew_occ=int(occ_ew))
+    import inspect
+    dflt = lambda f, k: inspect.signature(f).parameters[k].default
     if which == "decode":
+        # fa3_mla_absorbed's tile is fixed in its body (BM, BN = 64, 64: hdim 64 / dv 512)
+        if "BM, BN = 64, 64" not in inspect.getsource(LMLA.fa3_mla_absorbed):
+            raise SystemExit("stepir_fam_kimi_mla: fa3_mla_absorbed tile changed")
         t.update(cap=int(c["cap"]), LAT=int(LMLA.LAT), KVLORA=int(LMLA.KVLORA), ilp=float(LMLA.ILP_LHDV),
-                 ls_sms=int(LS.SMS))
+                 ls_sms=int(LS.SMS), tile=64)
     else:
-        t.update(qk=int(c["qk"]), NOPE=int(LMLA.NOPE), ROPE=int(LMLA.ROPE), VHD=int(LMLA.VHD),
+        BM, BN = dflt(LMLA.fa3_mha_prefill, "BM"), dflt(LMLA.fa3_mha_prefill, "BN")
+        if BM != 128 or BN != 128:      # the context pass (attn_tiles in pre) states 128 x 128 itself
+            raise SystemExit("stepir_fam_kimi_mla: fa3_mha_prefill tile changed")
+        t.update(tile=int(BM), max_splits=int(dflt(LMLA.fa_splits_dynamic, "max_splits")),
+                 qk=int(c["qk"]), NOPE=int(LMLA.NOPE), ROPE=int(LMLA.ROPE), VHD=int(LMLA.VHD),
                  gemm=_gemm_consts(pin, int(c["Hl"]) * (int(c["nope"]) + int(c["vd"])), int(c["lat"])))
     return t
 

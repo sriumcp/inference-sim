@@ -1191,6 +1191,54 @@ def dsv4_paged_mqa(df):
                                 ntask=nt)), df, "sparse_attention")
 
 
+def topk_v2_dsv4(ri, R, Lv, Lm, tk, fl, g21, cite2):
+    """sglang topk_transform_512_v2 / topk_transform_paged_v2 frames (rows R, mean row length Lv, max Lm, topk tk,
+    all-tie rows fl, 0.5.21 rows g21). Shared by the calibration table and the DSV4 modules."""
+    parts = []
+    short = Lm <= 16384
+    if short.any():
+        # round 3: RegisterTopK::run (sglang@v0.5.14:python/sglang/jit_kernel/include/sgl_kernel/deepseek_v4/topk/
+        # register.cuh:39-294; launch_bounds(1024, 2) topk_v2.cuh:61): 16 scores per thread held in registers (4
+        # independent float4 loads, :67-74), 12-bit histogram by shared atomics (:87-98), block scan (warp shuffles
+        # + 2 __syncthreads, :111-149), one scatter pass (:153-215), page transform (:296-299). When the threshold
+        # bin overflows K (need_tiebreak, :156: every flat row) and num_ties = min(num_equal, kMaxTies 1024) > 64,
+        # the block-level path (:276-293) has each of the 32 warps rank num_ties/32 targets against all num_ties
+        # ties (smem reads + compares, then a 5-round warp reduce_sum per target): O(num_ties^2) work at any length.
+        # 0.5.21 rewrote v2 (topk_v2.cuh +829/-346): same structure assumed there, guessed=1.
+        q = short
+        nt_ = np.where(fl[q] & ~g21[q], np.minimum(Lv[q], 1024.0), 0.0)
+        # per inner iteration: LDS.64 tie, 2 FSETP + ISETP + select (is_greater), add, loop IADD/ISETP/BRA ~ 10 issue slots
+        tie_cc = nt_ * nt_ * 10 + nt_ * 5 * 2
+        tie_chain = np.where(nt_ > 64, nt_ / 32 * 5, 0.0)    # per warp: targets x 5 dependent shuffle rounds
+        parts.append(launch.frame(ri[q], name="topk_v2_short", grid=R[q], occ=2.0,
+                                  u_cc=Lv[q] * 10 + tk[q] * 4 + tie_cc, u_gdep=2.0, u_chain=2.0 + tie_chain,
+                                  hbm_bytes=R[q] * (Lv[q] * 4 + tk[q] * 8 + tk[q] / 64 * 4),
+                                  graph=1, guessed=g21[q].astype(int),
+                                  cite=cite2 + " (topk_short_transform); sglang@v0.5.14:python/sglang/jit_kernel/include/"
+                                       "sgl_kernel/deepseek_v4/topk/register.cuh:39-299 (register top-k, tie path :156,276-293)"))
+    lg = ~short
+    if lg.any():
+        cs = 8.0
+        fused = lg & (R <= 15)
+        if fused.any():
+            q = fused
+            parts.append(launch.frame(ri[q], name="topk_v2_fused_cluster", grid=R[q] * cs, occ=1.0,
+                                      u_cc=Lv[q] / cs * 6, hbm_bytes=R[q] * Lv[q] * 4 + R[q] * tk[q] * 8, dep=4.0,
+                                      graph=1, guessed=g21[q].astype(int), cite=cite2 + " (topk_fused_transform, cluster 8)"))
+        st = lg & ~fused
+        if st.any():
+            q = st
+            parts.append(launch.frame(ri[q], name="topk_v2_plan", grid=1, occ=1.0, u_cc=R[q] * 20, hbm_bytes=R[q] * 20,
+                                      dep=2.0, graph=1, guessed=g21[q].astype(int), cite=cite2 + " (plan kernel :119-210)"))
+            parts.append(launch.frame(ri[q], name="topk_v2_stage1_cluster", grid=15 * cs, occ=1.0, persistent=1,
+                                      units=R[q] * cs, u_cc=Lv[q] / cs * 6, hbm_bytes=R[q] * Lv[q] * 4, dep=4.0,
+                                      graph=1, guessed=g21[q].astype(int), cite=cite2 + " (topk_combine_preprocess, 15 clusters x 8)"))
+            parts.append(launch.frame(ri[q], name="topk_v2_stage2", grid=R[q], occ=2.0, u_cc=8192.0,
+                                      hbm_bytes=R[q] * tk[q] * 8 * 2, dep=2.0, graph=1, guessed=g21[q].astype(int),
+                                      cite=cite2 + " (topk_combine_transform)"))
+    return parts
+
+
 def dsv4_topk_calib(df):
     """sglang topk_transform_512 (v1, context) / _v2 (decode), rows = bs*isl, row length = causal//4,
     topk = index_topk (512 Flash / 1024 Pro) (AIC deepseekv4_sparse_modules.py:1094-1215). Rows with
@@ -1226,47 +1274,7 @@ def dsv4_topk_calib(df):
     if v2.any():
         ri, R, Lv, Lm, tk, fl, g21 = r[v2], rows[v2], L[v2], Lmax[v2], topk[v2], flat[v2], v21[v2]
         cite2 = "SGL@v0.5.14:python/sglang/jit_kernel/csrc/deepseek_v4/topk_v2.cuh:440-490; register.cuh:16-22; " + AIC_DSV4K + ":1094-1215"
-        short = Lm <= 16384
-        if short.any():
-            # round 3: RegisterTopK::run (sglang@v0.5.14:python/sglang/jit_kernel/include/sgl_kernel/deepseek_v4/topk/
-            # register.cuh:39-294; launch_bounds(1024, 2) topk_v2.cuh:61): 16 scores per thread held in registers (4
-            # independent float4 loads, :67-74), 12-bit histogram by shared atomics (:87-98), block scan (warp shuffles
-            # + 2 __syncthreads, :111-149), one scatter pass (:153-215), page transform (:296-299). When the threshold
-            # bin overflows K (need_tiebreak, :156: every flat row) and num_ties = min(num_equal, kMaxTies 1024) > 64,
-            # the block-level path (:276-293) has each of the 32 warps rank num_ties/32 targets against all num_ties
-            # ties (smem reads + compares, then a 5-round warp reduce_sum per target): O(num_ties^2) work at any length.
-            # 0.5.21 rewrote v2 (topk_v2.cuh +829/-346): same structure assumed there, guessed=1.
-            q = short
-            nt_ = np.where(fl[q] & ~g21[q], np.minimum(Lv[q], 1024.0), 0.0)
-            # per inner iteration: LDS.64 tie, 2 FSETP + ISETP + select (is_greater), add, loop IADD/ISETP/BRA ~ 10 issue slots
-            tie_cc = nt_ * nt_ * 10 + nt_ * 5 * 2
-            tie_chain = np.where(nt_ > 64, nt_ / 32 * 5, 0.0)    # per warp: targets x 5 dependent shuffle rounds
-            parts.append(launch.frame(ri[q], name="topk_v2_short", grid=R[q], occ=2.0,
-                                      u_cc=Lv[q] * 10 + tk[q] * 4 + tie_cc, u_gdep=2.0, u_chain=2.0 + tie_chain,
-                                      hbm_bytes=R[q] * (Lv[q] * 4 + tk[q] * 8 + tk[q] / 64 * 4),
-                                      graph=1, guessed=g21[q].astype(int),
-                                      cite=cite2 + " (topk_short_transform); sglang@v0.5.14:python/sglang/jit_kernel/include/"
-                                           "sgl_kernel/deepseek_v4/topk/register.cuh:39-299 (register top-k, tie path :156,276-293)"))
-        lg = ~short
-        if lg.any():
-            cs = 8.0
-            fused = lg & (R <= 15)
-            if fused.any():
-                q = fused
-                parts.append(launch.frame(ri[q], name="topk_v2_fused_cluster", grid=R[q] * cs, occ=1.0,
-                                          u_cc=Lv[q] / cs * 6, hbm_bytes=R[q] * Lv[q] * 4 + R[q] * tk[q] * 8, dep=4.0,
-                                          graph=1, guessed=g21[q].astype(int), cite=cite2 + " (topk_fused_transform, cluster 8)"))
-            st = lg & ~fused
-            if st.any():
-                q = st
-                parts.append(launch.frame(ri[q], name="topk_v2_plan", grid=1, occ=1.0, u_cc=R[q] * 20, hbm_bytes=R[q] * 20,
-                                          dep=2.0, graph=1, guessed=g21[q].astype(int), cite=cite2 + " (plan kernel :119-210)"))
-                parts.append(launch.frame(ri[q], name="topk_v2_stage1_cluster", grid=15 * cs, occ=1.0, persistent=1,
-                                          units=R[q] * cs, u_cc=Lv[q] / cs * 6, hbm_bytes=R[q] * Lv[q] * 4, dep=4.0,
-                                          graph=1, guessed=g21[q].astype(int), cite=cite2 + " (topk_combine_preprocess, 15 clusters x 8)"))
-                parts.append(launch.frame(ri[q], name="topk_v2_stage2", grid=R[q], occ=2.0, u_cc=8192.0,
-                                          hbm_bytes=R[q] * tk[q] * 8 * 2, dep=2.0, graph=1, guessed=g21[q].astype(int),
-                                          cite=cite2 + " (topk_combine_transform)"))
+        parts += topk_v2_dsv4(ri, R, Lv, Lm, tk, fl, g21, cite2)
     return _recite(cat(parts), df, "sparse_attention")
 
 
@@ -1930,9 +1938,27 @@ def _module(df, kind):
             parts += mqa_logits_ragged(row[q], T[q], g["IH"][q], g["IHD"][q], pairs, pairs, 1,
                                          DG + ":csrc/jit_kernels/impls/smxx_fp8_mqa_logits.hpp:93-98; " + VLLM_IDX + ":233-241")
         # top-k: sglang topk_transform_512 (v1 prefill / v2 decode), vLLM top_k_per_row_{prefill,decode}
-        parts += topk_radix(rs, T[s], c4[s], g["K"][s], 1,
-                              "sglang@v0.5.14:python/sglang/srt/layers/attention/dsv4/indexer.py:587-610 topk_transform_512[_v2]; "
-                              + VLLM_IDX + ":247,376 (radix select, guessed)")
+        # Round 3: sglang decode takes v2 at both versions: 0.5.14 topk_transform_512_v2 when SGLANG_OPT_USE_TOPK_V2
+        # (default True, environ.py:827) and raw_indices is None (indexer.py:576-603; c4_sparse_raw_indices is allocated
+        # for prefill only, deepseek_v4_backend.py:360-361); 0.5.21 topk_transform_paged_v2 under the default
+        # dsa_topk_backend "sgl-kernel" (indexer.py:913-955; dsa_topk_backend.py:55-56; arg_groups/fields/exec_.py:279-286).
+        # The scores are all ties: the collector loads dummy weights (SGLANG_LOAD_FORMAT default "dummy",
+        # AIC@e23be5a79 collector/sglang/collect_dsv4_attn.py:837), whose uniform(-1e-3, 1e-3) init collapses the C4
+        # logits into a few fp16 bins (its own note, :951-957; the AIC_DSV4_PROPER_INIT re-init is env-gated, :958-960),
+        # so v2 takes the tie-break path: the topk_v2_dsv4 flat structure.
+        sgen = (fw[s] == "sglang") & gen[s]
+        if sgen.any():
+            q = sgen
+            parts += topk_v2_dsv4(rs[q], T[s][q], c4[s][q], c4[s][q], g["K"][s][q], np.ones(q.sum(), bool),
+                                  coll[s][q] == "sglang/0.5.21",
+                                  "sglang@v0.5.14:python/sglang/srt/layers/attention/dsv4/indexer.py:576-603 topk_transform_512_v2; "
+                                  "sglang@v0.5.21:python/sglang/srt/layers/attention/dsv4/indexer.py:913-955 topk_transform_paged_v2; "
+                                  "AIC@e23be5a79:collector/sglang/collect_dsv4_attn.py:837,951-960 (dummy weights -> tied scores)")
+        if (~sgen).any():
+            q = ~sgen
+            parts += topk_radix(rs[q], T[s][q], c4[s][q], g["K"][s][q], 1,
+                                  "sglang@v0.5.14:python/sglang/srt/layers/attention/dsv4/indexer.py:587-610 topk_transform_512[_v2]; "
+                                  + VLLM_IDX + ":247,376 (radix select, guessed)")
         # indexer body on its stream (the two input GEMMs keep the GEMM-parallel placement above)
         # vLLM 0.25/0.30: only the indexer input prep runs on aux 0; logits + top-k run on the default
         # stream after the join (vllm@v0.30.0:vllm/models/deepseek_v4/attention.py:583-625)
