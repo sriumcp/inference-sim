@@ -208,13 +208,156 @@ def ca_vllm_kernel(b, row, n, S, graph, name="vllm_ca", cite=""):
               graph=graph, link_bytes=2 * (n - 1) / n * S, link_steps=2, link_gpus=n, comm_sms=blocks, cite=cite)
 
 
-def copy_launch(b, row, S, graph, name, cite, guessed=1, grid=None):
+# ---------------------------------------------------------------------------- Round 2 (audit FIX)
+# Producing collectors (audit/audit_moe_sparse_comm.json), cited per collection instead of AISim HEAD.
+AISIM_AR = "aisimulate@71650b7c8:python/aisimulate/collector/network/collect_all_reduce.py"
+AIC = "ai-dynamo/aiconfigurator"
+_MB, _KB = 1 << 20, 1 << 10
+
+
+def _ar_kernel(b, row, n, S, graph, algo, grid, name, cite, guessed, comm_sms=None):
+    """One all-reduce kernel, bytes by algorithm (SCHEMA.md topology): one-shot (push/pull, LL
+    all-gather) moves (n-1)S over NVLink in 1 round trip; two-shot (RS + AG through loads/stores)
+    2(n-1)/n S in 2; multicast two-shot (multimem.ld_reduce + multimem.st) (n+1)/n S through
+    NVSwitch in 2; multicast one-shot (multimem.st all-gather) (n-1)S ingress through NVSwitch.
+    `wire` multiplies the bytes for LL packing (data + flag)."""
+    wire = 2.0 if "LL" in algo else 1.0
+    if algo in ("1shot", "AGxLL_R"):
+        kw = dict(hbm_bytes=(n + 1) * S, dep=2, link_bytes=(n - 1) * S * wire, link_steps=1)
+    elif algo == "AGxLLMC_R":
+        kw = dict(hbm_bytes=(n + 1) * S, dep=2, nvls_bytes=(n - 1) * S * wire, link_steps=1)
+    elif algo in ("2shot_mc", "RSxLDMC_AGxSTMC"):
+        # multimem.ld_reduce / multimem.st: this GPU's DRAM is read and written by the switch on behalf of
+        # the multicast op (remote-initiated), not by SM loads; the SM-issued traffic is the nvls_bytes,
+        # capped by comm_sms. hbm_bytes = 0 so the per-SM DRAM cap does not price it a second time.
+        kw = dict(hbm_bytes=0.0, dep=2, nvls_bytes=(n + 1) / n * S, link_steps=2)
+    else:  # 2shot, RSxLD_AGxST
+        kw = dict(hbm_bytes=3 * S, dep=3, link_bytes=2 * (n - 1) / n * S, link_steps=2)
+    b.add(row, name=name, grid=grid, occ=1, graph=graph, link_gpus=n,
+          comm_sms=grid if comm_sms is None else comm_sms, guessed=guessed, cite=cite, **kw)
+
+
+# NCCL symmetric-memory kernels (ncclSymkPickKernel), NCCL 2.30.7 (the NCCL of torch 2.13.0+cu130, the
+# vLLM 0.31.0 image; audit nccl/2.30.7 entry). Reproduces sym_kernels.cc queryModel_lsa + the pick loop:
+# sm90 (cudaArch < 1000) baseLat LL 4.5 / else 7.8 us; smBw 65 GiB/s (AR); peakBw 480 GiB/s for
+# RSxLDMC_AGxSTMC else 320; busBytes LL n*S*9 (LL_BusFactor), RSxLD 2S(n-1)/n, RSxLDMC S/n+S with
+# busMultiplier n and nMaxBlocks divUp(16, n); nMaxBlocks 64 (ncclSymkMaxBlocks, sym_kernels.h:25);
+# least blocks within 2.5% of the max-block time; pick argmin time*(1+0.025*blocks). TMA kernels need
+# compCap >= 100 (ncclSymkMask), multicast (LLMC/LDMC) needs NVLS and n > 2 (ncclSymkInitOnce
+# hasLsaMultimem; NCCL_NVLS_ENABLE=1 in the collection env). Both windows registered
+# (symm_input/symm_output from nccl_symm_mem_context) -> ncclSymSendRegRecvReg: no legacy fallback
+# (scheduler/symmetric_sched.cc:158-160).
+NCCL_SYMK_CITE = ("NVIDIA/nccl@v2.30.7-1:src/sym_kernels.cc:151-165,337-421,539-640;src/include/sym_kernels.h:25-27;"
+                  "src/scheduler/symmetric_sched.cc:86-160")
+
+
+def _softmin(x, c, s):
+    return c - s * math.log1p((math.exp(c / s) - 1) * math.exp(-x / s))
+
+
+def _softplus(x, s):
+    z = x / s
+    return x if z >= 100 else s * math.log1p(math.exp(z))
+
+
+def symk_pick(n, S, multicast=True):
+    """-> (kernel, nBlocks, busMultiplier) per NCCL 2.30.7 ncclSymkPickKernel on sm90."""
+    gbps = (1 << 30) / 1e6
+    ks = ["AGxLL_R", "RSxLD_AGxST"] + (["AGxLLMC_R", "RSxLDMC_AGxSTMC"] if multicast and n > 2 else [])
+    best = None
+    for k in ks:
+        mul, nmax = 1.0, 64
+        if k == "AGxLL_R":
+            bus = n * S * 9
+        elif k == "AGxLLMC_R":
+            bus, mul = n * S * 9, 1.1
+        elif k == "RSxLD_AGxST":
+            bus = 2 * S * (n - 1) / n
+        else:
+            bus, mul, nmax = S / n + S, float(n), -(-16 // n)
+        lat = 4.5 if "LL" in k else 7.8
+        peak = (480 if k == "RSxLDMC_AGxSTMC" else 320) * gbps
+        f = lambda nb: lat + _softplus(bus / _softmin(nb * 65 * gbps * mul, peak, 65 * gbps) - 1, 1)
+        t, nb = f(nmax), nmax
+        for bn in range(1, nmax):
+            if f(bn) <= 1.025 * t:
+                t, nb = f(bn), bn
+                break
+        score = t * (1 + 0.025 * nb)
+        if best is None or score < best[0]:
+            best = (score, k, nb, mul)
+    return best[1], best[2], best[3]
+
+
+def vllm31_nccl_symm(b, row, n, S, graph, cite, alt=0):
+    """vllm@v0.31.0 all_reduce_symmetric_with_copy (pynccl.py:73-79): empty_like x2 inside the symm-mem
+    pool (no launch), symm_input.copy_(input) (contiguous same-dtype -> cudaMemcpyAsync, pytorch@v2.13.0
+    aten/src/ATen/native/cuda/Copy.cu memcpy_eligible), then ncclAllReduce on the registered windows ->
+    one symmetric kernel (symk_pick); output returned as is (no copy out). comm_sms = blocks x NCCL's
+    busMultiplier (sym_kernels.cc:162-165: a multimem block moves busMultiplier x a unicast block)."""
+    copy_launch(b, row, S, graph, "symm_copy_in", cite, guessed=0, alt=alt)
+    k, nb, mul = symk_pick(n, S)
+    _ar_kernel(b, row, n, S, graph, k, nb, "nccl_symk_" + k, cite + ";" + NCCL_SYMK_CITE, 1,
+               comm_sms=nb * mul)
+    if alt:
+        b.rows[-1]["alt"] = alt
+
+
+# SGLang CustomAllReduceV2 sm90 configs at v0.5.20 (graph context): (1shot push <=, 1shot pull <=,
+# 2shot pull <=, multicast Range) ; push grid = num_sm, pull grid 64, mc grid 128//n (n >= 4), 512 threads
+# (sglang@v0.5.20:python/sglang/srt/distributed/device_communicators/configs/custom_all_reduce_v2.py:233-279).
+# Every threshold clipped to the 16 MiB workspace (SGLANG_CUSTOM_ALL_REDUCE_V2_MAX_SIZE_KB, environ.py:1287;
+# custom_all_reduce_v2.py:145-189 + configs Heuristic.clip :64-70).
+SGL20_GRAPH = {2: (16 * _MB, 128 * _MB, 128 * _MB, None), 4: (384 * _KB, 384 * _KB, 128 * _MB, None),
+               8: (128 * _KB, 128 * _KB, 32 * _MB, (512 * _KB, 128 * _MB))}
+SGL20_MAX = 16 * _MB
+
+
+def sgl20_pick(n, S):
+    """custom_all_reduce_v2.py:335-347 (_pick_config) in graph context after the 16 MiB clip; None = NCCL."""
+    push, pull, two, mc = SGL20_GRAPH[n]
+    push, pull, two = min(push, SGL20_MAX), min(pull, SGL20_MAX), min(two, SGL20_MAX)
+    if S <= push:
+        return "1shot_push"
+    if S <= pull:
+        return "1shot_pull"
+    if mc is not None and min(mc[0], SGL20_MAX) <= S <= min(mc[1], SGL20_MAX):
+        return "2shot_mc"
+    if S <= two:
+        return "2shot_pull"
+    return None
+
+
+# TRT-LLM 1.2.0rc5 AUTO: selectImplementation -> NCCL if bytes > getMaxRequiredWorkspaceSize (16e6 for
+# n <= 2, 8e6 otherwise), else selectStrategyLookUpTable[SM90][tp][fusion NONE][hidden][log2 tokens]
+# (TensorRT-LLM@v1.2.0rc5:cpp/tensorrt_llm/thop/allreduceOp.cpp:927-987;
+# cpp/tensorrt_llm/common/customAllReduceUtils.h:34-44,125-160 lookup, :162-210 SM90 table, Fusion=NONE rows).
+TRT_TABLE_RC5 = {
+    2: [[4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 4, 4, 0, 0, 0], [4, 4, 4, 4, 4, 4, 5, 4, 4, 4, 4, 4, 4, 0, 0],
+        [4, 4, 5, 4, 4, 5, 5, 5, 4, 5, 4, 4, 4, 0, 0], [4, 4, 4, 4, 5, 4, 5, 4, 4, 4, 4, 4, 0, 0, 0],
+        [4, 4, 4, 4, 4, 5, 5, 5, 5, 4, 4, 5, 0, 0, 0], [4, 5, 4, 5, 4, 4, 4, 4, 4, 4, 4, 0, 0, 0, 0],
+        [4, 4, 5, 5, 4, 4, 4, 4, 4, 4, 0, 0, 0, 0, 0]],
+    4: [[4, 4, 4, 4, 5, 4, 4, 5, 4, 5, 4, 4, 0, 0, 0], [4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 4, 0, 0, 0, 0],
+        [4, 4, 4, 4, 5, 4, 5, 5, 5, 4, 4, 5, 0, 0, 0], [4, 4, 4, 4, 4, 5, 5, 4, 5, 4, 5, 5, 0, 0, 0],
+        [4, 4, 4, 4, 4, 4, 4, 5, 4, 5, 5, 0, 0, 0, 0], [4, 4, 4, 5, 5, 5, 5, 4, 5, 5, 0, 0, 0, 0, 0],
+        [4, 4, 4, 4, 4, 5, 4, 5, 5, 0, 0, 0, 0, 0, 0]],
+    8: [[4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 0, 0, 0, 0], [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 0, 0, 0],
+        [4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 0, 0], [4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 0, 0, 0],
+        [4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 0, 0, 0, 0], [4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 0, 0, 0, 0, 0],
+        [4, 4, 4, 4, 4, 5, 5, 5, 5, 0, 0, 0, 0, 0, 0]],
+}
+TRT_CITE_RC5 = (f"{T}@v1.2.0rc5:cpp/tensorrt_llm/thop/allreduceOp.cpp:927-987;"
+                "cpp/tensorrt_llm/common/customAllReduceUtils.h:34-44,125-210;"
+                f"{AIC}@13669a172:collector/collect_all_reduce.py(benchmark_trtllm_allreduce)")
+
+
+def copy_launch(b, row, S, graph, name, cite, guessed=1, grid=None, alt=0):
     """Device-to-device copy / clone / elementwise copy of S bytes (read S, write S).
     torch elementwise: 128 threads x 4 elems -> grid ceil(numel/512), occ 16
     (pytorch: aten/src/ATen/native/cuda/CUDALoops.cuh num_threads()=128, thread_work_size 4)."""
     numel = max(S / 2, 1)
     g = grid if grid is not None else max(1, math.ceil(numel / 512))
-    b.add(row, name=name, grid=g, occ=16, hbm_bytes=2 * S, graph=graph, guessed=guessed, cite=cite)
+    b.add(row, name=name, grid=g, occ=16, hbm_bytes=2 * S, graph=graph, guessed=guessed, cite=cite, alt=alt)
 
 
 # TRT-LLM AUTO lookup table, SM<=90, fusion NONE: [tp_index][hidden_index][log2(tokens)]
@@ -255,11 +398,45 @@ def lower_custom_allreduce(df):
             ca_max = min(ca_max, 8 << 20)
             symm_max = {2: 64 << 20, 4: 32 << 20, 6: 64 << 20, 8: 64 << 20}[n]
             fi_max = {2: 64 << 20, 4: 2 << 20, 8: 512 << 10}.get(n, 0)
-            if vt >= (0, 31) and S <= fi_max:
-                # FlashInfer MNNVL all-reduce default-on at 0.31 (envs.py:1915-1917), backend auto->mnnvl
-                # (flashinfer_all_reduce.py:143-170), sm90 max size FI_ALLREDUCE_FUSION_MAX_SIZE_MB[90]
-                # (compilation/passes/fusion/allreduce_rms_fusion.py:104-109); one-shot iff S*n <= 1 MiB
-                # (flashinfer@v0.7.0.post1:flashinfer/comm/trtllm_mnnvl_ar.py:44-51).
+            if vt >= (0, 31) and not eager:
+                # Round 2 (audit FIX vllm/0.31.0): CudaCommunicator.all_reduce order at v0.31.0
+                # (cuda_communicator.py:335-404): FlashInfer AR if its workspace came up and S fits
+                # -> else NCCL symmetric memory when should_nccl_symm_mem_allreduce (the collection ran
+                # VLLM_USE_NCCL_SYMM_MEM=1; all_reduce_utils.py:109-156: n >= 4 and S <= 16 KiB or
+                # S >= 512 KiB (n=4) / 128 KiB (n=8)) -> custom AR -> torch symm-mem -> pynccl.
+                # Whether the FI workspace initialised is not recorded (collector warms eagerly, failure
+                # memoised): FI is alt 1 (guessed), the non-FI chain alt 0.
+                cite = base + "vllm/distributed/device_communicators/cuda_communicator.py:335-404;" \
+                    "all_reduce_utils.py:31-37,48-60,86-156;" + AISIM_AR + ":531-785"
+                lo, hi = {4: (16 * _KB, 512 * _KB), 8: (16 * _KB, 128 * _KB)}.get(n, (None, None))
+                if lo is not None and (S <= lo or S >= hi):
+                    vllm31_nccl_symm(b, i, n, S, g, cite + ";" + base + "vllm/distributed/device_communicators/"
+                                     "pynccl.py:73-79")
+                elif S < ca_max:
+                    ca_vllm_kernel(b, i, n, S, g, cite=cite + ";csrc/custom_all_reduce.cuh(allreduce)")
+                elif S < symm_max:
+                    cs = cite + ";vllm/distributed/device_communicators/symm_mem.py(all_reduce)"
+                    copy_launch(b, i, S, g, "symm_copy_in", cs)
+                    _ar_kernel(b, i, n, S, g, "2shot_mc" if n in (4, 6, 8) else "2shot", SMS,
+                               "symm_" + ("multimem" if n in (4, 6, 8) else "two_shot") + "_all_reduce", cs, 1)
+                    copy_launch(b, i, S, g, "symm_copy_out", cs)
+                else:
+                    nccl_launch(b, i, "all_reduce", n, S, g, cite_extra=";" + cite + ";pynccl.py(all_reduce)",
+                                ver="2.30.7-1")
+                if S <= fi_max:
+                    # FlashInfer MNNVL all-reduce (VLLM_ALLREDUCE_USE_FLASHINFER default 1, envs.py:1915-1917;
+                    # backend auto -> mnnvl, flashinfer_all_reduce.py:143-170; sm90 max size from
+                    # PassConfig.default_fi_allreduce_fusion_max_size_mb, :390-412); one-shot iff S*n <= 1 MiB
+                    # (flashinfer@v0.7.0.post1:flashinfer/comm/trtllm_mnnvl_ar.py:44-51). No staging copy.
+                    one = S * n <= 64 * 1024 * 8 * 2
+                    cf = base + "vllm/distributed/device_communicators/flashinfer_all_reduce.py:390-462;" + \
+                        FI + "@v0.7.0.post1:flashinfer/comm/trtllm_mnnvl_ar.py:44-51"
+                    b.add(i, alt=1, name="fi_mnnvl_" + ("oneshot" if one else "twoshot"), grid=SMS, occ=1,
+                          hbm_bytes=(n + 1) * S if one else 3 * S, dep=1 if one else 2, graph=g,
+                          nvls_bytes=(n - 1) * S if one else 2 * (n - 1) / n * S, link_steps=1 if one else 2,
+                          link_gpus=n, comm_sms=SMS, guessed=1, cite=cf)
+            elif vt >= (0, 31) and S <= fi_max:
+                # eager rows: audit EXCLUDE (host-bound loop); breadth structure kept for reference
                 one = S * n <= 64 * 1024 * 8 * 2
                 cite = base + "vllm/distributed/device_communicators/cuda_communicator.py:335-369;" + \
                     FI + "@v0.7.0.post1:flashinfer/comm/trtllm_mnnvl_ar.py:44-51"
@@ -294,7 +471,32 @@ def lower_custom_allreduce(df):
             base = f"{G}@v{ver}:python/sglang/srt/distributed/device_communicators/"
             if eager:
                 copy_launch(b, i, S, 0, "clone", COL + "/network/collect_all_reduce.py:968-1020")
-            if vt >= (0, 5, 14):
+            if vt >= (0, 5, 20) and not eager:
+                # Round 2 (audit FIX sglang/0.5.20): CustomAllReduceV2 rewritten. Graph capture runs inside
+                # graph_capture() -> ca_comm.capture() (parallel_state.py:593-615), so _pick_config uses the
+                # graph heuristic (custom_all_reduce_v2.py:320-347). Kernel launch per algo
+                # (python/sglang/kernels/jit/csrc/distributed/custom_all_reduce.cuh:300-412):
+                #   1shot_push: one kernel, grid num_push_blocks = num_sm, writes a fresh output;
+                #   1shot_pull / 2shot_pull with use_graph: reduce over registered inputs, no staging copy
+                #     (2shot in place), grid num_pull_blocks = 64;
+                #   multicast 2shot (use_graph False): copy-in (PDL memcpy kernel 128 thr x 16 B when
+                #     S <= 8 MB, else cudaMemcpyAsync), MC kernel grid 128//n x 512 threads, copy-out.
+                # Above every threshold: in-place pynccl (_all_reduce_in_place, parallel_state.py:1023-1035).
+                algo = sgl20_pick(n, S)
+                cite = base + "configs/custom_all_reduce_v2.py:233-279;custom_all_reduce_v2.py:145-189,320-347;" \
+                    "python/sglang/kernels/jit/csrc/distributed/custom_all_reduce.cuh:300-412;" + AISIM_AR + ":787-1000"
+                if algo is None:
+                    nccl_launch(b, i, "all_reduce", n, S, g, ver="2.30.7-1",
+                                cite_extra=";" + base + "../parallel_state.py:1023-1035")
+                elif algo == "2shot_mc":
+                    cg = max(1, math.ceil(S / 16 / 128)) if S <= 8 * _MB else None
+                    copy_launch(b, i, S, g, "ca2_copy_in", cite, guessed=0, grid=cg)
+                    _ar_kernel(b, i, n, S, g, "2shot_mc", 128 // n, "sgl_ca2_2shot_mc", cite, 1)
+                    copy_launch(b, i, S, g, "ca2_copy_out", cite, guessed=0, grid=cg)
+                else:
+                    grid = SMS if algo == "1shot_push" else 64
+                    _ar_kernel(b, i, n, S, g, algo[:5], grid, "sgl_ca2_" + algo, cite, 0)
+            elif vt >= (0, 5, 14):
                 # CustomAllReduceV2 default (environ.py:624 SGLANG_OPT_USE_CUSTOM_ALL_REDUCE_V2=True);
                 # H200 thresholds custom_all_reduce_v2.py:211-219; max = 16 MB pull (:55-62)
                 push = {2: 2 << 20, 4: 384 << 10, 8: 160 << 10}[n]
@@ -321,14 +523,22 @@ def lower_custom_allreduce(df):
         else:  # TRTLLM (also the sglang/0.5.6.post2 rows labelled TRTLLM: values identical to trtllm/1.2.0rc5)
             tok, hid = _shape(numel)
             strat = 0
-            if S <= 67108864:
+            rc5 = coll in ("trtllm/1.2.0rc5", "sglang/0.5.6.post2")
+            ws = (16e6 if n <= 2 else 8e6) if rc5 else 67108864
+            if S <= ws:
                 hi = int(math.log2(hid)) - 7
                 ti = int(math.log2(tok))
-                tab = TRT_TABLE[n]
+                tab = (TRT_TABLE_RC5 if rc5 else TRT_TABLE)[n]
                 if 0 <= hi < len(tab) and 0 <= ti < len(tab[hi]):
                     strat = tab[hi][ti]
+            tcite = TRT_CITE_RC5 if rc5 else TRT_CITE
+            if coll == "trtllm/1.3.0rc10":
+                # audit UNVERIFIABLE: TLLM_DISABLE_ALLREDUCE_AUTOTUNE unset -> tunable_allreduce tactic not
+                # recorded (TensorRT-LLM@v1.3.0rc10:tensorrt_llm/_torch/distributed/ops.py:834-850); rc20 table
+                # kept as the best guess, every row guessed=1.
+                tcite += f";{T}@v1.3.0rc10:tensorrt_llm/_torch/distributed/ops.py:834-850(UNVERIFIABLE)"
             if strat == 0:
-                nccl_launch(b, i, "all_reduce", n, S, 1, cite_extra=";" + TRT_CITE)
+                nccl_launch(b, i, "all_reduce", n, S, 1, cite_extra=";" + tcite)
             else:
                 one = strat == 4
                 # allReduceFusionKernels (Lamport): one-shot pushes the whole input to every peer,
@@ -336,7 +546,8 @@ def lower_custom_allreduce(df):
                 b.add(i, name="trtllm_ar_" + ("oneshot" if one else "twoshot"), grid=SMS, occ=1,
                       hbm_bytes=(n + 1) * S if one else 3 * S, dep=1 if one else 2, graph=1,
                       link_bytes=(n - 1) * S if one else 2 * (n - 1) / n * S, link_steps=1 if one else 2,
-                      link_gpus=n, comm_sms=SMS, guessed=int(coll != "trtllm/1.3.0rc20"), cite=TRT_CITE)
+                      link_gpus=n, comm_sms=SMS, guessed=int(coll not in ("trtllm/1.3.0rc20", "trtllm/1.2.0rc5")),
+                      cite=tcite)
     return b.frame()
 
 
@@ -388,7 +599,8 @@ def _route(E, R, k, H, grouped):
     return _distinct_ranks(E, R, k)
 
 
-def deepep_ht(b, row, phase, Tk, H, k, E, R, sms, nodes, graph, dtype_bytes, cite, guessed, grouped=False):
+def deepep_ht(b, row, phase, Tk, H, k, E, R, sms, nodes, graph, dtype_bytes, cite, guessed, grouped=False,
+              chunks=None, alt=0):
     """DeepEP normal (high-throughput).
     Intranode (nodes == 1): dispatch/combine kernel grid = num_sms, 768 threads (intranode.cu:480-504),
     channels = num_sms/2; each token goes once to every distinct destination rank over NVLink;
@@ -403,7 +615,7 @@ def deepep_ht(b, row, phase, Tk, H, k, E, R, sms, nodes, graph, dtype_bytes, cit
         tok_bytes = H * 2
         ci = 1
     gpn = R // nodes
-    nvl_chunk, rdma_chunk = DEEPEP_CHUNK.get(R, DEEPEP_CHUNK[64])[ci]
+    nvl_chunk, rdma_chunk = chunks if chunks is not None else DEEPEP_CHUNK.get(R, DEEPEP_CHUNK[64])[ci]
     ch = max(sms // 2, 1)
     net = 0.0
     nsteps = 0.0
@@ -419,7 +631,7 @@ def deepep_ht(b, row, phase, Tk, H, k, E, R, sms, nodes, graph, dtype_bytes, cit
         nsteps = 1 + math.ceil(Tk / (ch * max(rdma_chunk, 1)))
         hbm = Tk * tok_bytes * (1 + dn * dr_in)
     steps = 1 + math.ceil(Tk / (ch * max(nvl_chunk, 1)))
-    b.add(row, name=f"deepep_ht_{phase}" + ("_internode" if nodes > 1 else ""), grid=sms, occ=1,
+    b.add(row, alt=alt, name=f"deepep_ht_{phase}" + ("_internode" if nodes > 1 else ""), grid=sms, occ=1,
           hbm_bytes=hbm, dep=2, graph=graph, link_bytes=nvl, link_steps=steps, link_gpus=R,
           net_bytes=net, net_steps=nsteps, comm_sms=sms, guessed=guessed, cite=cite)
 
@@ -481,30 +693,130 @@ def lower_moe_a2a(df):
     return b.frame()
 
 
+def _cached_notify(b, row, phase, Tk, H, k, E, R, sms, graph, cite, alt):
+    """Cached-handle notify launched before each timed intranode kernel (deep_ep.cpp:405-418 dispatch,
+    :585-590 combine @v1.2.1).
+    cached_notify_dispatch: grid 1 x 128 threads; barrier_block before and after copying the R x R rank
+      prefix matrix and zeroing channels*R*4 ints (intranode.cu:130-161) -> 2 cross-rank signal round trips.
+    cached_notify_combine: grid 1 + channels; block 0 = barrier, memset channels*R*2 ints, barrier; block
+      c+1 walks its channel's received tokens backwards 32 at a time, each step a 32-long __shfl_sync
+      chain (intranode.cu:509-575) -> u_chain = tokens per channel, u_gdep = ceil(tokens/32)."""
+    ch = max(sms // 2, 1)
+    if phase == "dispatch":
+        b.add(row, alt=alt, name="deepep_cached_notify_dispatch", grid=1, occ=1, hbm_bytes=4 * (R * R + ch * R * 4),
+              graph=graph, link_steps=2, link_gpus=R, comm_sms=1, guessed=0, cite=cite + ";" + DE + ":csrc/kernels/intranode.cu:130-161")
+    else:
+        recv = Tk * _distinct_ranks(E, R, k)
+        tpc = recv / ch
+        b.add(row, alt=alt, name="deepep_cached_notify_combine", grid=1 + ch, occ=1,
+              hbm_bytes=4 * ch * R * 2 + 4 * recv * R * 2, u_chain=tpc, u_gdep=math.ceil(tpc / 32),
+              graph=graph, link_steps=2, link_gpus=R, comm_sms=1, guessed=0,
+              cite=cite + ";" + DE + ":csrc/kernels/intranode.cu:509-575")
+
+
+# Chunk sizes the collectors sweep; the recorded value is the best over them (an autotune min -> alts).
+#   intranode (sglang 0.5.12, AIC@0c746cba2 collector/wideep/sglang/deepep/test_intranode.py:309-319,377-396):
+#     dispatch nvl_chunk 4..32 step 2, combine 1..16
+#   internode (sglang 0.5.6.post2, AIC@85bee563e collector/deep_collector/test_internode.py:262-266,315-317):
+#     dispatch nvl 4..44 step 4 x rdma 4..32 step 4; combine nvl 1..7 x rdma (12 if 2 nodes else 8)..32 step 4
+def _chunk_grid(phase, nodes):
+    if nodes == 1:
+        return [(c, 0) for c in (range(4, 33, 2) if phase == "dispatch" else range(1, 17))]
+    if phase == "dispatch":
+        return [(nv, rd) for nv in range(4, 45, 4) for rd in range(4, 33, 4)]
+    return [(nv, rd) for nv in range(1, 8) for rd in range(12 if nodes == 2 else 8, 33, 4)]
+
+
 def lower_deepep_normal(df):
-    """SGLang wideep DeepEP normal: DeepEP tests/test_intranode.py timing via bench_kineto (GPU kernel
-    time of the dispatch/combine kernel only; 'notify' reported separately) -> graph=1, notify excluded.
-    Dispatch payload assumed FP8 (is_sm90_compiled variant comes first: collect_deepep_normal.py:283-291)."""
+    """SGLang wideep DeepEP normal (high-throughput), per collection (Round 2, audit FIX):
+    sglang/0.5.12 (intranode, 8 GPUs): AIC@0c746cba2 collector/wideep/sglang/collect_deepep_normal.py:470-510 ->
+      deepep/test_intranode.py:286-410 -> utils.bench (utils.py:101-126): CUDA events around each eager call,
+      back to back -> graph=0. Each timed buffer.dispatch/combine with a cached handle launches
+      cached_notify_* then the kernel (deep_ep.cpp:417,506 / :596,619 @v1.2.1; DeepEP 9af0e0d = v1.2.1 per
+      sglang@v0.5.12:docker/Dockerfile:11). Dispatch payload FP8 (x_e4m3 first; the metric keeps the first).
+    sglang/0.5.6.post2 (internode, 2-8 nodes): AIC@85bee563e collector/deep_collector/test_internode.py
+      bench_kineto(('dispatch','notify')) -> kernel time of the dispatch/combine kernel only (graph=1, notify
+      excluded); DeepEP unpinned (Dockerfile.deepep clones main) -> guessed=1.
+    Both record the best over the swept chunk sizes: one alt per chunk setting (_chunk_grid)."""
     b = _B()
-    cite = DE + ":csrc/kernels/intranode.cu:480-504;deep_ep/buffer.py:220-270;" + \
-        COL + "/wideep/sglang/collect_deepep_normal.py:270-320"
     for i, r in df.iterrows():
         nodes = int(r.node_num)
         R = 8 * nodes
-        deepep_ht(b, i, r.phase, int(r.num_token), int(r.hidden_size), int(r.num_topk), int(r.num_experts),
-                  R, int(r.sms), nodes, 1, 1 if r.phase == "dispatch" else 2, cite, 1)
+        intra = nodes == 1
+        if intra:
+            cite = DE + ":csrc/kernels/intranode.cu:480-504;csrc/deep_ep.cpp:405-425,585-625;" + \
+                AIC + "@0c746cba2:collector/wideep/sglang/deepep/test_intranode.py:286-410,utils.py:101-126"
+            graph, guessed = 0, 1
+        else:
+            cite = "deepseek-ai/DeepEP@main(unpinned):csrc/kernels/internode.cu;" + \
+                AIC + "@85bee563e:collector/deep_collector/test_internode.py:240-330"
+            graph, guessed = 1, 1
+        Tk, H, k, E, sms = int(r.num_token), int(r.hidden_size), int(r.num_topk), int(r.num_experts), int(r.sms)
+        for a, ck in enumerate(_chunk_grid(r.phase, nodes)):
+            if intra:
+                _cached_notify(b, i, r.phase, Tk, H, k, E, R, sms, graph, cite, a)
+            deepep_ht(b, i, r.phase, Tk, H, k, E, R, sms, nodes, graph, 1 if r.phase == "dispatch" else 2,
+                      cite, guessed, chunks=ck, alt=a)
     return b.frame()
 
 
+DE_LL = "deepseek-ai/DeepEP@v1.2.1:csrc/kernels/internode_ll.cu"
+
+
+def deepep_ll_gdep(phase, Tk, H, k, E, fp8):
+    """Dependent global-memory round trips on one CTA's critical path of a fused SEND|RECV DeepEP LL
+    launch (v1.2.1). Launch: num_wg = ceil(E/132) warp groups of wpg = 32/num_wg warps, grid = ceil(E/num_wg)
+    (internode_ll.cu:349-357; combine :930-938 with grid >= ceil(T/ceil(T/132))).
+    DISPATCH send (:93-176): each CTA walks tokens token_idx = sm_id, += num_sms serially (bar.sync per token):
+      read + FP8 cast of the row (1), atomicAdd for the destination slot the copy needs (1), then the warp copy
+      of the message (UNROLLED_WARP_COPY 8 int4/lane: ceil(msg/16/256) dependent ld->st rounds).
+    grid sync between phases (cg::this_grid().sync(), :253): arrive + poll = 2.
+    DISPATCH recv (:255-334): per (local expert, source rank) warp group, sub-warp i copies tokens i, i+wpg..:
+      per token the src-info load (1) + UNROLLED_WARP_COPY(7) of the row (ceil(H*b/16/224)) + scales (fp8: 1).
+      Tokens per group under uniform routing: T*k/E.
+    COMBINE send (:663-751): per (expert, destination) group, per token src-info load (1), first TMA load (1),
+      tma_store_wait (1); then the clean-flag poll (1). grid sync (:781) 2. COMBINE recv (:783-916): 2 decode
+      groups per CTA (kMaxNumGroups, :784) reduce tokens sm_id + num_sms*g serially: k TMA loads through a
+      3-stage ring (ceil(k/3)) + the output store wait (1)."""
+    nwg = math.ceil(E / SMS)
+    wpg = max(32 // nwg, 1)
+    grid = math.ceil(E / nwg)
+    per_grp = Tk * k / E
+    if phase == "dispatch":
+        msg = (H + H / 128 * 4 + 16) if fp8 else (2 * H + 16)
+        send = math.ceil(Tk / grid) * (2 + math.ceil(msg / 16 / 256))
+        recv = math.ceil(per_grp / wpg) * (1 + math.ceil(H * (1 if fp8 else 2) / 16 / 224) + (1 if fp8 else 0))
+    else:
+        grid = max(grid, math.ceil(Tk / max(math.ceil(Tk / SMS), 1)))
+        send = math.ceil(per_grp / wpg) * 3 + 1
+        recv = math.ceil(Tk / (grid * 2)) * (math.ceil(k / 3) + 1)
+    return grid, send + 2 + recv
+
+
 def lower_deepep_ll(df):
-    """SGLang wideep DeepEP LL: DeepEP tests/test_low_latency.py bench_kineto (kernel time) -> graph=1;
-    FP8 dispatch (bandwidth columns imply 2128 B/selection at H=2048 = H + H/128*4 + 16)."""
+    """SGLang wideep DeepEP LL: test_low_latency.py bench_kineto with return_recv_hook=False (AIC@0c746cba2
+    collector/wideep/sglang/deepep/test_low_latency.py:232-300; 0.5.6.post2: AIC@85bee563e
+    collector/deep_collector/test_low_latency.py:219-240) -> kernel time of one fused SEND|RECV launch per
+    phase, graph=1. FP8 dispatch (use_fp8=True, :240), bf16 combine. Per-message structure as u_gdep
+    (deepep_ll_gdep, Round 2). sglang/0.5.6.post2: DeepEP commit unknown (audit UNVERIFIABLE) -> guessed=1."""
     b = _B()
-    cite = DE + ":csrc/kernels/internode_ll.cu:351-390;" + COL + "/wideep/sglang/collect_deepep_ll.py:190-240"
     for i, r in df.iterrows():
         nodes = int(r.node_num)
-        deepep_ll(b, i, r.phase, int(r.num_token), int(r.hidden_size), int(r.num_topk), int(r.num_experts),
-                  8 * nodes, nodes, 1, True, cite, int(nodes > 1))
+        old = r.collection == "sglang/0.5.6.post2"
+        col = (AIC + "@85bee563e:collector/deep_collector/test_low_latency.py:219-240") if old else \
+            (AIC + "@0c746cba2:collector/wideep/sglang/deepep/test_low_latency.py:232-300")
+        cite = DE_LL + ":93-176,253-393,554-938;" + col
+        Tk, H, k, E = int(r.num_token), int(r.hidden_size), int(r.num_topk), int(r.num_experts)
+        R = 8 * nodes
+        ph = r.phase
+        fp8 = ph == "dispatch"
+        msg = (H + H / 128 * 4 + 16) if ph == "dispatch" else 2 * H
+        sel = Tk * k
+        gpn = R // nodes
+        grid, gd = deepep_ll_gdep(ph, Tk, H, k, E, fp8)
+        b.add(i, name=f"deepep_ll_{ph}", grid=grid, occ=1, hbm_bytes=Tk * H * 2 + sel * msg, u_gdep=gd,
+              graph=1, link_bytes=sel * (gpn - 1) / R * msg, link_steps=2, net_bytes=sel * (R - gpn) / R * msg,
+              net_steps=2 if nodes > 1 else 0, link_gpus=R, comm_sms=grid, guessed=int(old or nodes > 1), cite=cite)
     return b.frame()
 
 
@@ -516,34 +828,62 @@ def _rowkernel(b, row, name, M, K, rd, wr, l2_extra=0.0, ucc=0.0, cite="", guess
           graph=1, guessed=guessed, cite=cite)
 
 
+SCALE_COL = {"vllm/0.24.0": AIC + "@d5bad971c:collector/vllm/collect_computescale.py",
+             "vllm/0.30.0": "aisimulate@ee219cc60:python/aisimulate/collector/vllm/collect_computescale.py",
+             "trtllm/1.3.0rc20": AIC + "@dec5f4cd2:collector/trtllm/collect_computescale.py",
+             "trtllm/1.3.0rc29": "aisimulate@3c6b058f2:python/aisimulate/collector/trtllm/collect_computescale.py",
+             "sglang/0.5.14": AIC + "@e23be5a79:collector/sglang/collect_computescale.py:22-25",
+             "sglang/0.5.21": "aisimulate@5c0f54a55:python/aisimulate/collector/sglang/collect_computescale.py"}
+# installed torch per SGLang collection (sglang@v<ver>:python/pyproject.toml pins)
+SGL_TORCH = {"sglang/0.5.14": "v2.11.0", "sglang/0.5.21": "v2.13.0"}
+
+
 def lower_scale_matrix(df):
     """Static per-tensor FP8 quant (the 'scale_matrix' half of the collector's dynamic-static split).
-    CUDA graph, warm (benchmark_with_power default use_cuda_graph=True, collector/helper.py:211-260)."""
+    CUDA graph of 5 calls / 5, warm (benchmark_with_power, collector/helper.py). Cites per collection
+    (Round 2, audit FIX: collector and engine at the producing commit / installed version)."""
     b = _B()
     for i, r in df.iterrows():
         M, K = int(r.m), int(r.k)
-        fw = r.fw
+        fw, coll = r.fw, r.collection
+        col = SCALE_COL.get(coll, COL + "/" + fw + "/collect_computescale.py")
         if fw == "vllm":
-            # static_scaled_fp8_quant: grid(num_tokens), block 256 (vllm@v0.24.0:
-            # csrc/libtorch_stable/quantization/w8a8/fp8/common.cu:305-330)
+            # static_scaled_fp8_quant: grid(num_tokens), block 256; kernel identical v0.24.0 / v0.30.0
+            ver = coll.split("/")[1]
             _rowkernel(b, i, "vllm_static_fp8_quant", M, K, 2, 1, ucc=K / 256 * 2,
-                       cite=f"{V}@v0.24.0:csrc/libtorch_stable/quantization/w8a8/fp8/common.cu:305-330")
+                       cite=f"{V}@v{ver}:csrc/libtorch_stable/quantization/w8a8/fp8/common.cu:305-330;" + col)
         elif fw == "trtllm":
-            # scaleMatrix vectorised PER_TENSOR: grid = min(ceil(numel/8/256), 65536), block 256
-            # (TensorRT-LLM@v1.3.0rc20:cpp/tensorrt_llm/common/cudaFp8Utils.cu:34-45,149-170)
+            # scaleMatrix vectorised PER_TENSOR: grid = min(ceil(numel/8/256), 65536), block 256 (static path
+            # unchanged rc20 -> rc29)
+            ver = coll.split("/")[1]
             numel = M * K
             grid = int(max(1, min(math.ceil(numel / 8 / 256), 65536)))
             per = numel / grid
             b.add(i, name="trtllm_scaleMatrix_vec", grid=grid, occ=8, u_cc=per / 256 * 2,
-                  hbm_bytes=3 * numel, graph=1, cite=f"{T}@v1.3.0rc20:cpp/tensorrt_llm/common/cudaFp8Utils.cu:34-45,149-170")
+                  hbm_bytes=3 * numel, graph=1,
+                  cite=f"{T}@v{ver}:cpp/tensorrt_llm/common/cudaFp8Utils.cu:34-45,149-170;" + col)
         else:
-            # sglang collector's static path is torch eager ops inside a CUDA graph:
-            # (x/scale) -> clamp -> .to(fp8) -> out.copy_ (collector/sglang/collect_computescale.py:21-24)
+            # out.copy_((x / scale).clamp(fp8 min, max).to(fp8)) inside the CUDA graph (Round 2, from the
+            # installed torch's TensorIterator dispatch, pytorch@<SGL_TORCH>:aten/src/ATen/native/cuda/CUDALoops.cuh):
+            #  div: x bf16 [M,K] / scale fp32 [1] (dimensioned -> result fp32); scale broadcasts (stride 0) so the
+            #    iterator is non-contiguous and needs dynamic casting -> gpu_kernel_impl cast branch,
+            #    launch_legacy_kernel_manual_unroll<128, 4>: grid ceil(N/512); reads 2 B, writes 4 B.
+            #  clamp (fp32 -> fp32, contiguous, no cast) -> launch_vectorized_kernel: 128 threads x
+            #    elems_per_thread<io_size=8> = 8 -> grid ceil(N/1024).
+            #  .to(fp8) (float -> e4m3, contiguous) -> vectorized, io_size 5 -> 8 elems/thread, grid ceil(N/1024).
+            #  out.copy_ (same dtype, contiguous) -> cudaMemcpyAsync (Copy.cu memcpy_eligible).
             numel = M * K
-            cite = COL + "/sglang/collect_computescale.py:21-24;" + PT + ":aten/src/ATen/native/cuda/CUDALoops.cuh"
-            g = max(1, math.ceil(numel / 512))
-            for nm, rd, wr in (("div", 2, 2), ("clamp", 2, 2), ("to_fp8", 2, 1), ("copy_", 1, 1)):
-                b.add(i, name=nm, grid=g, occ=16, hbm_bytes=numel * (rd + wr), u_cc=4, graph=1, guessed=1, cite=cite)
+            tv = SGL_TORCH.get(coll, "v2.11.0")
+            pt = f"{PT}@{tv}:aten/src/ATen/native/cuda/"
+            cite = col + ";" + pt + "CUDALoops.cuh(gpu_kernel_impl,launch_vectorized_kernel,elems_per_thread);" + \
+                pt + "thread_constants.h:18-22"
+            for nm, g, rd, wr, ept in (("div_bf16_by_fp32", math.ceil(numel / 512), 2, 4, 4),
+                                       ("clamp_fp32", math.ceil(numel / 1024), 4, 4, 8),
+                                       ("to_fp8", math.ceil(numel / 1024), 4, 1, 8)):
+                b.add(i, name=nm, grid=max(1, g), occ=16, hbm_bytes=numel * (rd + wr), u_cc=2 * ept,
+                      graph=1, guessed=0, cite=cite)
+            b.add(i, name="copy_memcpy", grid=max(1, math.ceil(numel / 16384)), occ=16, hbm_bytes=2 * numel, graph=1,
+                  guessed=1, cite=col + ";" + pt + "Copy.cu(memcpy_eligible)")
     return b.frame()
 
 
@@ -581,53 +921,130 @@ def lower_computescale(df):
 
 
 # ============================================================================ mlp (DeepSeek-V3 shared expert)
+DG_SGL0319 = "sgl-project/DeepGEMM@ffe2b6b97420a9f8c58268ca55755168e6e2f360"   # sgl-kernel 0.3.19 bundle
+
+
+def _dg_ffe2b6b9_config(M, N):
+    """DeepGEMM sm90 normal fp8 GEMM (Kernel1D2D, bf16 out) config at the commit sgl-kernel 0.3.19 bundles
+    (sglang@v0.5.6.post2:sgl-kernel/CMakeLists.txt:55-62): get_best_config
+    (DG_SGL0319:csrc/jit_kernels/heuristics/common.hpp:152-288): block_m in {64,128,256}, block_n 16..256
+    step 16 (sm90.hpp:14-21) legal iff (block_n <= 128 or in {144,160,192}) and (block_m <= 128 or
+    block_n <= 128) (sm90.hpp:44-72); minimise waves, then maximise last-wave utilisation, then the
+    tie-breaks of common.hpp:199-210; grid = ceil(blocks / waves) (should_minimize_num_sms, sm90.hpp:83-85);
+    multicast 2 when M >= 512 and legal (common.hpp:223-235); 128 + (1 or 2) x 128 threads (sm90.hpp:102-105)."""
+    best = None
+    for bm in (64, 128, 256):
+        for bn in range(16, 257, 16):
+            if bn > 128 and bn not in (144, 160, 192):
+                continue
+            if not (bm <= 128 or bn <= 128):
+                continue
+            nb = -(-M // bm) * -(-N // bn)
+            w = -(-nb // SMS)
+            lu = nb % SMS or SMS
+            if best is None or w < best[2]:
+                ok = True
+            elif w == best[2]:
+                ok = lu > best[3]
+                if lu == best[3]:
+                    ok |= bm == best[0] and bn < best[1]
+                    ok |= bn == best[1] and bm < best[0]
+                    ok |= bm != best[0] and bn > best[1] and bn <= N and bm <= M
+            else:
+                ok = False
+            if ok:
+                best = (bm, bn, w, lu)
+    bm, bn, w, _ = best
+    nb = -(-M // bm) * -(-N // bn)
+    # normal GEMM: divisibility not required, 132 % 2 == 0 -> legal on both sides (sm90.hpp:87-100)
+    mc = 2 if M >= 512 else 1
+    return bm, bn, nb, -(-nb // w), mc
+
+
 def _deepgemm(b, row, M, Nn, K, graph, cite):
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lowering"))
-    try:
-        import deepgemm_fp8_block as dg
-        c = dg.configs(np.array([M]), np.array([Nn]), np.array([K]), "sglang/0.5.14")
-        bm, bn, tiles = int(c["block_m"][0]), int(c["block_n"][0]), int(c["num_tiles"][0])
-        hbm = float(c["bytes_a"][0] + c["bytes_b"][0] + c["bytes_sfa"][0] + c["bytes_sfb"][0] + c["bytes_d"][0])
-    except Exception:  # fallback: fixed 128x128 tiles
-        bm, bn = 128, 128
-        tiles = int(_cdiv(M, bm) * _cdiv(Nn, bn))
-        hbm = M * K + Nn * K + 2 * M * Nn
-    l2 = tiles * (bm * K + bn * K) + 2 * M * Nn
-    b.add(row, name="deepgemm_fp8_1d2d", grid=min(tiles, SMS), occ=1, persistent=1, units=tiles,
-          u_tc_fp8=2.0 * bm * bn * K, hbm_bytes=hbm, l2_bytes=max(l2, hbm), graph=graph, guessed=1, cite=cite)
+    """One DeepGEMM fp8 1D2D GEMM (persistent: grid = min-SM count, units = output tiles)."""
+    bm, bn, tiles, grid, mc = _dg_ffe2b6b9_config(M, Nn)
+    hbm = M * K + Nn * K + M * (K / 128) * 4 + (Nn / 128) * (K / 128) * 4 + 2 * M * Nn
+    l2 = tiles * (bm * K + bn * K) / mc + 2 * M * Nn
+    b.add(row, name="deepgemm_fp8_1d2d", grid=grid, occ=1, persistent=1, units=tiles,
+          u_tc_fp8=2.0 * bm * bn * K, hbm_bytes=hbm, l2_bytes=max(l2, hbm), graph=graph, guessed=0,
+          cite=cite + ";" + DG_SGL0319 + ":csrc/jit_kernels/heuristics/common.hpp:152-288,sm90.hpp:14-105")
 
 
 def lower_mlp(df):
-    """sglang 0.5.6.post2 'deepseek_v3' fp8_block MLP (hidden 7168, intermediate 2048): no collector
-    in the repo (op_backend_facts.yaml:4180 backends ['unverified']). Assumed DeepseekV2MLP:
-    per-token-group fp8 quant -> DeepGEMM gate_up (N=2*I) -> silu_and_mul -> quant -> DeepGEMM down.
-    Eager (graph=0) assumed. All guessed."""
+    """sglang 0.5.6.post2 'deepseek_v3' fp8_block shared-expert MLP (hidden 7168, intermediate 2048).
+    Collector (Round 2, audit FIX): AIC@85bee563e collector/sglang/collect_wideep_mlp.py:156-240 builds
+    DeepseekV2MLP(Fp8Config block [128,128], tp 1) and times it with collector/helper.py:162-280
+    benchmark_with_power: CUDA-graph capture (raises on failure, :233-245), replay timing -> graph=1.
+    Kernels (sglang@v0.5.6.post2 DeepseekV2MLP): per-token-group fp8 quant -> DeepGEMM fp8 gate_up
+    (N = 2I) -> silu_and_mul -> quant -> DeepGEMM down; DeepGEMM is the sgl-kernel 0.3.19 bundle
+    (ENABLE_JIT_DEEPGEMM on sm90, deep_gemm_wrapper/configurer.py:9-22). Quant / activation grids guessed."""
     b = _B()
-    cite = f"{G}@v0.5.6.post2:python/sglang/srt/models/deepseek_v2.py(DeepseekV2MLP);deepgemm configs " \
-        "via ../lowering/deepgemm_fp8_block.py (SGL013)"
+    cite = f"{G}@v0.5.6.post2:python/sglang/srt/models/deepseek_v2.py(DeepseekV2MLP);" \
+        f"{AIC}@85bee563e:collector/sglang/collect_wideep_mlp.py:156-240,collector/helper.py:162-280"
     for i, r in df.iterrows():
         M, H, I = int(r.num_token), int(r.hidden_size), int(r.intermediate_size)
         g = max(1, math.ceil(M * H / 128 / 16))
         b.add(i, name="per_token_group_quant_fp8", grid=g, occ=8, hbm_bytes=3 * M * H + M * H / 128 * 4,
-              graph=0, guessed=1, cite=cite)
-        _deepgemm(b, i, M, 2 * I, H, 0, cite)
+              graph=1, guessed=1, cite=cite)
+        _deepgemm(b, i, M, 2 * I, H, 1, cite)
         b.add(i, name="silu_and_mul", grid=M, occ=4, hbm_bytes=M * 2 * I * 2 + M * I * 2, u_sfu=I / 256,
-              graph=0, guessed=1, cite=cite)
+              graph=1, guessed=1, cite=cite)
         b.add(i, name="per_token_group_quant_fp8", grid=max(1, math.ceil(M * I / 128 / 16)), occ=8,
-              hbm_bytes=3 * M * I + M * I / 128 * 4, graph=0, guessed=1, cite=cite)
-        _deepgemm(b, i, M, H, I, 0, cite)
+              hbm_bytes=3 * M * I + M * I / 128 * 4, graph=1, guessed=1, cite=cite)
+        _deepgemm(b, i, M, H, I, 1, cite)
     return b.frame()
 
 
 # ============================================================================ mhc
 MHC_CITE = f"{V}@v0.24.0:vllm/model_executor/kernels/mhc/tilelang.py:160-258,303-325;" \
     "kernels/mhc/tilelang_kernels.py:31-54,55-100,482-505"
+# Round 2 (audit FIX): one cite set per collection, at the engine tag and the producing collector.
+_SGL_MHC = {
+    "sglang/0.5.14": f"{G}@v0.5.14:python/sglang/srt/layers/mhc.py:489-494(_compute_num_split_for_mhc_pre),"
+                     "563-700(mhc_pre_big_fuse_with_norm_tilelang),786-975(_mhc_pre_impl),988-1056(mhc_post);"
+                     "python/sglang/srt/models/deepseek_v4.py:1279-1343(hc_pre norm=fused);"
+                     "DeepGEMM tf32_hc_prenorm_gemm bundled in sglang-kernel 0.4.4 (version unpinned);" + AIC + "@e23be5a79:collector/sglang/collect_mhc_module.py:237-300",
+    "sglang/0.5.21": f"{G}@v0.5.21:python/sglang/kernels/ops/layernorm/mhc.py:859-866(_compute_num_split_for_mhc_pre),"
+                     "936-(mhc_pre_big_fuse_with_norm_tilelang),1311-1385(mhc_post);"
+                     "python/sglang/srt/models/deepseek_v4.py:2800-2850(hc_pre norm=fused);"
+                     "DeepGEMM tf32_hc_prenorm_gemm bundled in sglang-kernel 0.4.7 (version unpinned);"
+                     "aisimulate@5c0f54a55:python/aisimulate/collector/sglang/collect_mhc_module.py",
+    "sglang/0.5.20": f"{G}@v0.5.20:python/sglang/kernels/ops/layernorm/mhc.py:738-746,815-860,980-1186,1188-1262,"
+                     "1762-1767(hc_expand/hc_contract);aisimulate@71650b7c8:collector/sglang/collect_mhc_module.py"
+                     "(nearest; producing collector 572c7ba absent)",
+}
+_VLLM_MHC = {
+    "vllm/0.30.0": f"{V}@v0.30.0:vllm/model_executor/kernels/mhc/tilelang.py:22-41(_hc_prenorm_gemm_outputs),"
+                   "540-653(mhc_pre_tilelang),789-811(mhc_post_tilelang);kernels/mhc/tilelang_kernels.py;"
+                   "aisimulate@7716512440:python/aisimulate/collector/vllm/collect_mhc_module.py",
+    "vllm/0.31.0": f"{V}@v0.31.0:vllm/model_executor/kernels/mhc/tilelang.py:22-41,542-655,791-813,814-984;"
+                   "kernels/mhc/tilelang_kernels.py:45-66,121-171,299-353,789-810;"
+                   "vllm/model_executor/layers/mhc.py:969-976;aisimulate@71650b7c8:collector/vllm/collect_mhc_module.py"
+                   "(nearest; producing collector 572c7ba absent)",
+}
+_TRT_MHC = (f"{T}@v<ver>:tensorrt_llm/_torch/modules/mhc/mhc_cuda.py(MhcPreMappingRunner.get_valid_tactics,forward;"
+            "_DG_NUM_SPLITS=16;mhc_post_mapping_cuda);cpp/tensorrt_llm/kernels/mhcKernels/mhcKernels.cu"
+            "(mhcBigFuseLaunch grid M x block_size; mhcGemmSqrsumFmaKernel grid (M, N/tile_n) x 256;"
+            "mhcPostMappingKernel grid B x 256);<col>")
+_TRT_COL = {"trtllm/1.3.0rc20": AIC + "@8cb6658da:collector/trtllm/collect_mhc_module.py:121-192",
+            "trtllm/1.3.0rc29": "aisimulate@3c6b058f2:python/aisimulate/collector/trtllm/collect_mhc_module.py"}
 
 
-def _mhc_gemm(b, row, Tn, H, hc, graph, guessed, fma=False, name="hc_prenorm_gemm", split=None):
+def mhc_cite(coll):
+    if coll in _SGL_MHC:
+        return _SGL_MHC[coll]
+    if coll in _VLLM_MHC:
+        return _VLLM_MHC[coll]
+    if coll in _TRT_COL:
+        return _TRT_MHC.replace("<ver>", coll.split("/")[1]).replace("<col>", _TRT_COL[coll])
+    return MHC_CITE
+
+
+def _mhc_gemm(b, row, Tn, H, hc, graph, guessed, fma=False, name="hc_prenorm_gemm", split=None, cite=MHC_CITE, alt=0):
     """tf32_hc_prenorm_gemm (DeepGEMM): D[T, (2+hc)hc] = x[T, hc*H] @ fn^T plus row sum-of-squares;
     block_m 64, block_k 64, split-k = compute_num_split(64, hc*H, ceil(T/64)) (tilelang.py:168-172,
-    tilelang_kernels.py:31-40)."""
+    tilelang_kernels.py:31-40; SGLang _compute_num_split_for_mhc_pre is the same formula)."""
     K = hc * H
     Nn = (2 + hc) * hc
     mt = int(_cdiv(Tn, 64))
@@ -637,26 +1054,71 @@ def _mhc_gemm(b, row, Tn, H, hc, graph, guessed, fma=False, name="hc_prenorm_gem
     kk = K / split
     fl = 2.0 * 64 * Nn * kk
     kw = dict(u_cc=fl / 2) if fma else dict(u_tc_tf32=fl)
-    b.add(row, name=name + ("_fma" if fma else ""), grid=units, occ=1,
+    b.add(row, alt=alt, name=name + ("_fma" if fma else ""), grid=units, occ=1,
           hbm_bytes=Tn * K * 2 + Nn * K * 4 + split * Tn * (Nn + 1) * 4,
           l2_bytes=Tn * K * 2 + units * Nn * kk * 4 + split * Tn * (Nn + 1) * 4,
-          graph=graph, guessed=guessed, cite=MHC_CITE, **kw)
+          graph=graph, guessed=guessed, cite=cite, **kw)
     return split
 
 
-def _mhc_bigfuse(b, row, Tn, H, hc, split, graph, guessed, iters=20):
+def _mhc_bigfuse(b, row, Tn, H, hc, split, graph, guessed, iters=20, norm=False, threads=96, cite=MHC_CITE,
+                 name="mhc_pre_big_fuse", alt=0):
     """mhc_pre_big_fuse: T.Kernel(num_tokens, threads=96): reduce split partials, sinkhorn on hc x hc,
-    layer_input = sum_j pre_j * residual_j (tilelang_kernels.py:55-100)."""
-    b.add(row, name="mhc_pre_big_fuse", grid=Tn, occ=16, u_cc=iters * 2 * hc * hc * 2 + 2 * hc * H / 96,
-          u_sfu=hc * hc + iters * 2 * hc, hbm_bytes=Tn * (hc * H * 2 + H * 2 + split * ((2 + hc) * hc + 1) * 4),
-          graph=graph, guessed=guessed, cite=MHC_CITE)
+    layer_input = sum_j pre_j * residual_j (tilelang_kernels.py:55-100). norm=True: the *_with_norm variant
+    (Round 2: vLLM 0.31 tilelang_kernels.py:299-353, SGLang mhc_pre_big_fuse_with_norm_tilelang) stashes the
+    unnormalised output, takes its sum of squares (one block reduction) and writes rsqrt(ss/H+eps)*w*out:
+    + 2 passes over H per token, + the norm weight read, + one block-reduction chain (log2(threads) rounds)."""
+    ucc = iters * 2 * hc * hc * 2 + 2 * hc * H / threads
+    hbm = Tn * (hc * H * 2 + H * 2 + split * ((2 + hc) * hc + 1) * 4)
+    kw = {}
+    if norm:
+        ucc += 4 * H / threads
+        kw = dict(u_chain=math.ceil(math.log2(threads)), l2_bytes=hbm + Tn * H * 2 + H * 2)
+        hbm += H * 2
+        name += "_with_norm"
+    b.add(row, alt=alt, name=name, grid=Tn, occ=max(1, min(16, 2048 // threads)), u_cc=ucc,
+          u_sfu=hc * hc + iters * 2 * hc, hbm_bytes=hbm, graph=graph, guessed=guessed, cite=cite, **kw)
 
 
-def _mhc_post(b, row, Tn, H, hc, graph, guessed, name="mhc_post"):
+def _mhc_post(b, row, Tn, H, hc, graph, guessed, name="mhc_post", threads=128, cite=MHC_CITE, alt=0):
     """mhc_post_tilelang: T.Kernel(n, threads=128): out[hc,H] = post*x + comb @ residual
-    (tilelang_kernels.py:482-540)."""
-    b.add(row, name=name, grid=Tn, occ=16, u_cc=2 * hc * hc * H / 128 + 2 * hc * H / 128,
-          hbm_bytes=Tn * (2 * hc * H * 2 + H * 2 + (hc * hc + hc) * 4), graph=graph, guessed=guessed, cite=MHC_CITE)
+    (tilelang_kernels.py:482-540; SGLang mhc_post_tilelang n_thr=128, h_blk 1024; TRT mhcPostMappingKernel
+    grid B x 256)."""
+    b.add(row, alt=alt, name=name, grid=Tn, occ=max(1, 2048 // threads),
+          u_cc=2 * hc * hc * H / threads + 2 * hc * H / threads,
+          hbm_bytes=Tn * (2 * hc * H * 2 + H * 2 + (hc * hc + hc) * 4), graph=graph, guessed=guessed, cite=cite)
+
+
+def _trt_pre(b, row, Tn, H, hc, ks, cite, guessed):
+    """TRT-LLM MhcPreMappingRunner.forward (rc20 / rc29, identical tactic space): the collector autotunes
+    (collect_mhc_module.py _autotune_pre) and records the backend only; tile_n / tile_m (fma) and the big-fuse
+    block size are the autotuner's pick -> one alt per valid tactic of the recorded backend (get_valid_tactics:
+    N = (2+hc)hc; fma tile_n in {1,2,3,4,6,8,12,24} dividing N (+ (8, tile_m 2)), bigfuse bs {128,256,512}).
+    dg_splitk: DeepGEMM tf32_hc_prenorm_gemm with num_splits = _DG_NUM_SPLITS = 16; dg_nosplit: 1.
+    fma: mhcGemmSqrsumFmaKernel<TN> grid (M, N/TN) x 256 threads, each CTA a K-long dot for TN outputs
+    (+ the row sum of squares in the n_start == 0 CTAs) on CUDA cores. Then mhcBigFuseKernel grid M x bs."""
+    K, Nn = hc * H, (2 + hc) * hc
+    if "fma" in ks:
+        gem = [(tn, tm) for tn in (1, 2, 3, 4, 6, 8, 12, 24) if Nn % tn == 0 for tm in (1,)] + \
+            ([(8, 2)] if Nn % 8 == 0 else [])
+    else:
+        gem = [None]
+    a = 0
+    for g in gem:
+        for bs in (128, 256, 512):
+            if g is None:
+                sp = 16 if "splitk" in ks else 1
+                _mhc_gemm(b, row, Tn, H, hc, 1, guessed, split=sp, cite=cite, alt=a)
+            else:
+                tn, tm = g
+                gy = Nn // tn
+                b.add(row, alt=a, name=f"mhcGemmSqrsumFma_tn{tn}", grid=Tn * gy, occ=8, u_cc=2.0 * K * tn + 2.0 * K / gy,
+                      hbm_bytes=Tn * K * 2 + Nn * K * 4 + Tn * (Nn + 1) * 4,
+                      l2_bytes=Tn * gy * K * 2 + Tn * Nn * K * 4 + Tn * (Nn + 1) * 4, u_chain=math.ceil(math.log2(256)),
+                      graph=1, guessed=guessed, cite=cite)
+                sp = 1
+            _mhc_bigfuse(b, row, Tn, H, hc, sp, 1, guessed, threads=bs, cite=cite, name="mhcBigFuse", alt=a)
+            a += 1
 
 
 def lower_mhc(df):
@@ -665,33 +1127,44 @@ def lower_mhc(df):
         Tn, H, hc = int(r.num_tokens), int(r.hidden_size), int(r.hc_mult)
         sites = int(r.num_sites)
         op, ks, coll = r.op_name, r.kernel_source, r.collection
-        guessed = int(not (coll.startswith("vllm/0.2") or coll == "vllm/0.30.0"))
+        cite = mhc_cite(coll)
+        # guessed: collections whose producing collector is absent (vLLM 0.31, SGLang 0.5.20) keep guessed=1
+        guessed = int(coll in ("vllm/0.31.0", "sglang/0.5.20"))
+        trt = coll.startswith("trtllm")
+        sgl = coll.startswith("sglang")
+        # fused RMSNorm in pre: SGLang hc_pre passes the layer norm (all three SGLang collections);
+        # vLLM 0.31 rows say norm=fused; TRT collector measures pre_mapping without the norm fold.
+        norm = sgl or "norm=fused" in ks
         for _ in range(sites):
             if op == "pre":
-                fma = "fma" in ks
-                split = 1 if "nosplit" in ks else None
-                sp = _mhc_gemm(b, i, Tn, H, hc, 1, guessed, fma=fma, split=split)
-                _mhc_bigfuse(b, i, Tn, H, hc, sp, 1, guessed)
+                if trt:
+                    _trt_pre(b, i, Tn, H, hc, ks, cite, guessed)
+                    continue
+                sp = _mhc_gemm(b, i, Tn, H, hc, 1, guessed, cite=cite)
+                _mhc_bigfuse(b, i, Tn, H, hc, sp, 1, guessed, norm=norm, cite=cite)
             elif op == "post":
-                _mhc_post(b, i, Tn, H, hc, 1, guessed)
+                if trt:
+                    _mhc_post(b, i, Tn, H, hc, 1, guessed, name="mhcPostMapping", threads=256, cite=cite)
+                else:
+                    _mhc_post(b, i, Tn, H, hc, 1, guessed, cite=cite)
             elif op == "fused_post_pre":
                 if "fused_post_gemm" in ks:
                     # T <= 32: post fused into the split GEMM kernel, n_splits 8 if T<8 and H<=4096 else 4
-                    # (vllm@v0.31.0 tilelang.py:814-983, tilelang_kernels.py:57-95)
+                    # (vllm@v0.31.0 tilelang.py:814-983, tilelang_kernels.py:67-97)
                     sp = 8 if (Tn < 8 and H <= 4096) else 4
-                    _mhc_post(b, i, Tn, H, hc, 1, 1, name="mhc_fused_post")
+                    _mhc_post(b, i, Tn, H, hc, 1, 1, name="mhc_fused_post", cite=cite)
                     b.rows[-1]["u_tc_tf32"] = 2.0 * Tn * (2 + hc) * hc * hc * H
                     b.rows[-1]["grid"] = max(Tn, 1) * sp
-                    _mhc_bigfuse(b, i, Tn, H, hc, sp, 1, 1)
+                    _mhc_bigfuse(b, i, Tn, H, hc, sp, 1, 1, norm=norm, cite=cite)
                 else:
-                    _mhc_post(b, i, Tn, H, hc, 1, 1)
-                    sp = _mhc_gemm(b, i, Tn, H, hc, 1, 1)
-                    _mhc_bigfuse(b, i, Tn, H, hc, sp, 1, 1)
-            elif op == "expand":  # [T,H] -> [T,hc,H]
-                copy_launch(b, i, 0, 1, "hc_expand", MHC_CITE)
+                    _mhc_post(b, i, Tn, H, hc, 1, 1, cite=cite)
+                    sp = _mhc_gemm(b, i, Tn, H, hc, 1, 1, cite=cite)
+                    _mhc_bigfuse(b, i, Tn, H, hc, sp, 1, 1, norm=norm, cite=cite)
+            elif op == "expand":  # [T,H] -> [T,hc,H]: one copy of a stride-0 (expand / repeat) view
+                copy_launch(b, i, 0, 1, "hc_expand", cite)
                 b.rows[-1].update(hbm_bytes=Tn * H * 2 * (1 + hc), grid=max(1, math.ceil(Tn * H * hc / 512)))
-            elif op == "contract":  # [T,hc,H] -> [T,H]
-                copy_launch(b, i, 0, 1, "hc_contract", MHC_CITE)
+            elif op == "contract":  # [T,hc,H] -> [T,H] mean over the hc axis (reduction kernel, grid guessed)
+                copy_launch(b, i, 0, 1, "hc_contract", cite)
                 b.rows[-1].update(hbm_bytes=Tn * H * 2 * (1 + hc), grid=max(1, math.ceil(Tn * H / 512)))
             else:
                 raise KeyError(op)

@@ -21,4 +21,4 @@ before and after your change at the PRIOR coefficients (launch.PRIOR_MU, form "w
 Final reply under 250 words: changes with citations, before/after medians, what remains unexplained.
 Data and clones: ~/.cache/blis-invariance (venv/bin/python, aisim-src/repo, src-*).
 Experiment dir: substrate/registry/experiments/invariance in the worktree
-/Users/sri/Library/CloudStorage/OneDrive-IBM/Documents/Projects/inference-sim-invariance
+<worktree>

@@ -32,58 +32,251 @@ HID, QLORA, KVLORA, ROPE, NOPE, VHD = 7168, 1536, 512, 64, 128, 128
 LAT = KVLORA + ROPE                 # 576: latent row (c_kv | k_pe)
 
 # ------------------------------------------------------------------ citations
-C_FA3_TILE = "flash-attention@0d03763:hopper/tile_size.h:13-40 (hdim64/dv512 -> 64x64; hdim192 -> 128x128)"
-C_FA3_SPLIT = ("flash-attention@0d03763:hopper/heuristics.h:24-58 + flash_api.cpp:442-470 (static) + "
-               "flash_prepare_scheduler.cu:140-160 (dynamic varlen split)")
-C_FA3_PACK = "flash-attention@0d03763:hopper/heuristics.h:9-17 (varlen => PackGQA)"
-C_FA3_COMB = "flash-attention@0d03763:hopper/flash_api.cpp:387-410,1188 (run_mha_fwd_combine)"
-C_FA3_PREP = "flash-attention@0d03763:hopper/flash_api.cpp:607-658 (prepare_varlen_num_blocks)"
-C_FMLA = ("vllm-project/FlashMLA@a6ec2ba:csrc/sm90/decode/dense/config.h:5-9 (BLOCK_M 64, PAGE 64, 576/512); "
-          "csrc/api/dense_decode.h:79 (num_sm_parts), :105-123 (sched meta in-call, block 64, overhead 5), :197-220 (combine)")
-C_FMLA_FP8 = "vllm-project/FlashMLA@a6ec2ba:csrc/extension/sm90/dense_fp8/flash_fwd_mla_kernel.h:707 (traits<576,64,64,8>)"
-C_TRT_FMLA = ("TensorRT-LLM@v1.3.0rc20:cpp/tensorrt_llm/kernels/flashMLA/flash_fwd_mla_kernel.h:850-873 "
-              "(grid (m_blocks,h,num_sm_parts), traits<576,64,64,8>, combine grid b*h*sq); common/attentionOp.cpp:1232 "
-              "(metadata precomputed in Python)")
-C_TRT_CTX = ("TensorRT-LLM@v1.3.0rc20:tensorrt_llm/_torch/modules/attention.py:2008-2056 (forward_context_default); "
-             "collector trtllm/collect_mla.py:484-492; fmha_v2 sm90 tile guessed")
-C_TRT_GEN = "TensorRT-LLM@v1.3.0rc20 collector trtllm/collect_mla.py:597-626 (mla_rope_generation + forward)"
-C_SGL_FA = ("sglang@v0.5.14:python/sglang/srt/layers/attention/flashattention_backend.py:1164-1270 (extend absorbed) "
-            ":1524-1566 (decode absorbed: get_key_buffer().to(bf16), flash_attn_with_kvcache(q=q_rope, qv=q_nope))")
-C_VLLM_THR = ("vllm@v0.24.0:vllm/v1/attention/backends/mla/flashmla.py:121 (reorder threshold 128), "
-              "flashattn_mla.py:118 (threshold 512), :346-361 (varlen + precomputed scheduler_metadata)")
-C_VLLM_MOD = ("vllm@v0.24.0:vllm/model_executor/layers/mla.py:121-182 (fused_qkv_a, norms, q_b, rope, mla_attn, o_proj); "
-              "layers/attention/mla_attention.py:789 (W_UK_T bmm), :1034 (W_UV bmm), :2044 (k concat)")
-C_TRT_MOD = ("TensorRT-LLM@v1.3.0rc20:tensorrt_llm/_torch/modules/attention.py:1701-1765 (kv_a_proj_with_mqa, norms, "
-             "q_b_proj || latent concat), :2509-2690 (absorption generation: bmm_out / fp8_block_scaling_bmm_out), "
-             ":1151-1176 (sm90 fp8 bmm = quant_1x128_permute102 + fp8_block_scaling_bmm_out + copy_)")
+# Per-collection citations (Round 2, audit/audit_dense.json). Cites below may hold <TOKEN> placeholders that
+# resolve() replaces with the text for the row's collection, so every row cites the build that produced it.
+# FA3 builds (tile_size.h / heuristics.h / flash_api.cpp / flash_prepare_scheduler.cu line numbers read at each pin):
+#   pin source: sglang 0.5.6.post2/0.5.10/0.5.14 sgl-kernel/CMakeLists.txt (0.5.14: :84 at the sglang-kernel 0.4.4 bump
+#   3e97c9239f); 0.5.21 python/sglang/kernels/aot/CMakeLists.txt:85; vLLM cmake/external_projects/vllm_flash_attn.cmake.
+_FA3 = {   # build, tile_size_fwd_sm90 lines, num_splits_heuristic, should_pack_gqa, get_num_splits, prepare call, combine call
+    "sglang/0.5.6.post2": ("sgl-project/sgl-attn@f20a523294", "10-54", 25, 9, 422, 638, 1178, "141-163"),
+    "sglang/0.5.10": ("sgl-project/sgl-attn@bcf72ccc68", "10-70", 33, 17, 422, 638, 1178, "141-163"),
+    "sglang/0.5.14": ("sgl-project/sgl-attn@65c54cc5a6", "10-70", 33, 17, 426, 642, 1220, "141-163"),
+    "sglang/0.5.21": ("sgl-project/sgl-attn@f89bc23066", "10-70", 33, 17, 426, 649, 1227, "141-163"),
+    "vllm/0.24.0": ("vllm-project/flash-attention@803020a8fa", "10-93", 32, 16, 468, 696, 1274, "144-166"),
+    "vllm/0.25.0": ("vllm-project/flash-attention@2c839c3374", "10-93", 32, 16, 468, 696, 1274, "144-166"),
+    "vllm/0.30.0": ("vllm-project/flash-attention@506341a143", "10-93", 32, 16, 498, 722, 1299, "144-166"),
+}
+
+
+def _fa3(c):
+    b, tile, heur, pack, split, prep, comb, sched = _FA3[c]
+    split_txt = (f"{b}:hopper/flash_api.cpp:{split}-460 (get_num_splits: varlen total_mblocks = "
+                 f"ceil(total_q*h/h_k/kBlockM)*h_k)" if c == "sglang/0.5.21" else
+                 f"{b}:hopper/flash_api.cpp:{split} (get_num_splits: varlen upper bound with batch=1)")
+    return {
+        "<FA3_TILE>": f"{b}:hopper/tile_size.h:{tile} (hdim64/dv512 -> 64x64; hdim192 -> 128x128)",
+        "<FA3_SPLIT>": (f"{split_txt} + heuristics.h:{heur} (num_splits_heuristic) + "
+                        f"flash_prepare_scheduler.cu:{sched} (dynamic varlen split; b > 992 -> 1)"),
+        "<FA3_PACK>": f"{b}:hopper/heuristics.h:{pack} (varlen => PackGQA)",
+        "<FA3_COMB>": f"{b}:hopper/flash_api.cpp:{comb} (run_mha_fwd_combine)",
+        "<FA3_PREP>": f"{b}:hopper/flash_api.cpp:{prep} (prepare_varlen_num_blocks)",
+    }
+
+
+# FlashMLA pins: vllm@<tag>:cmake/external_projects/flashmla.cmake (0.24/0.25 a6ec2ba, 0.30 0eee43b12f; sources moved)
+_FMLA = {
+    "a6ec2ba": ("vllm-project/FlashMLA@a6ec2ba:csrc/sm90/decode/dense/config.h:5-9 (BLOCK_M 64, PAGE 64, 576/512); "
+                "csrc/api/dense_decode.h:79 (num_sm_parts), :105-123 (sched meta in-call, block 64, overhead 5), "
+                ":197-220 (combine)",
+                "vllm-project/FlashMLA@a6ec2ba:csrc/extension/sm90/dense_fp8/flash_fwd_mla_kernel.h:707 (traits<576,64,64,8>)"),
+    "0eee43b12f": ("vllm-project/FlashMLA@0eee43b12f:csrc/kernels/sm90/decode/dense/config.h:7-11 (BLOCK_M 64, PAGE 64, "
+                   "576/512); csrc/api/dense_decode.cpp:79 (num_sm_parts), :110-122 (sched meta in-call, block 64, "
+                   "overhead 5), :196-222 (combine)",
+                   "vllm-project/FlashMLA@0eee43b12f:csrc/extension/sm90/dense_fp8/flash_fwd_mla_kernel.h:707 "
+                   "(traits<576,64,64,8>)"),
+}
+_VLLM_COL = {"vllm/0.24.0": "ai-dynamo/aiconfigurator@d5bad971c:collector/vllm/collect_mla_module.py",
+             "vllm/0.25.0": "ai-dynamo/aisimulate@cbaf51b64f:python/aisimulate/collector/vllm/collect_mla_module.py",
+             "vllm/0.30.0": "ai-dynamo/aisimulate@ee219cc60e:python/aisimulate/collector/vllm/collect_mla_module.py"}
+
+
+def _vllm(c):
+    t = "v" + c.split("/")[1]
+    v30 = c == "vllm/0.30.0"
+    fm = _FMLA["0eee43b12f" if v30 else "a6ec2ba"]
+    return {
+        "<VLLM_THR>": (f"vllm@{t}:vllm/v1/attention/backends/mla/flashmla.py:{113 if v30 else 121} (reorder threshold 128), "
+                       f"flashattn_mla.py:{110 if v30 else 118} (threshold 512), :{'249,353' if v30 else '257,360'} "
+                       "(varlen + precomputed scheduler_metadata)"),
+        "<VLLM_MOD>": (f"vllm@{t}:vllm/model_executor/layers/mla.py:{'163-255' if v30 else '120-182'} (fused_qkv_a, norms, "
+                       f"q_b, rope, mla_attn, o_proj); layers/attention/mla_attention.py:"
+                       f"{'1072-1081' if v30 else '789'} (W_UK_T bmm), :{1408 if v30 else 1034} (W_UV bmm), "
+                       f":{2856 if v30 else 2044} (k concat); collector {_VLLM_COL[c]}"),
+        "<FMLA>": fm[0], "<FMLA_FP8>": fm[1],
+    }
+
+
+# TRT-LLM: rc20 (c25c23f717) rows at v1.3.0rc20 (collector aiconfigurator@dec5f4cd2), rc29 (c76f4a8564) rows at
+# v1.3.0rc29 (collector aisimulate@3c6b058f2f, pr/228). mlaKernels.cu was re-read at rc29: for DeepSeek-V3 (rope_append,
+# no kv_norm_weight / quant_scale_qkv, dense context => absorption_mode false) the rc29 launches equal rc20's; the new
+# code (+1042 lines) is the DeepSeek-V4 fused kv-norm/rope/quant kernels and fused-FP8-Q variants, not reached here.
+_TRT = {
+    "trtllm/1.3.0rc20": dict(
+        tag="TensorRT-LLM@v1.3.0rc20", col="ai-dynamo/aiconfigurator@dec5f4cd2:collector/trtllm/collect_mla.py",
+        colm="ai-dynamo/aiconfigurator@dec5f4cd2:collector/trtllm/collect_mla_module.py",
+        ctx_rope="969-990 (grid (ceil(max_len/32), B, H+8), 256 threads)", ctx_q8="1062-1076 (non-absorption: 384 "
+        "threads, 64 tokens/CTA, grid (ceil(T/64), 1, H))", gen_rope="1084-1115 (grid (ceil(T/32), H+1+8 [+8H fp8]), 256 "
+        "threads)", op="common/attentionOp.cpp:1639 (buildDecoderInfo), :1827-1831 (rope context, fp8 quant), :1301-1312 "
+        "(FlashMLA)", ctx_col=":484-492", gen_col=":589-627",
+        mod=("tensorrt_llm/_torch/modules/attention.py:1701-1765 (kv_a_proj_with_mqa, norms, q_b_proj || latent concat), "
+             ":2008-2056 (forward_context_default: kv_b_proj + k_nope copy_), :2509-2690 (absorption generation: bmm_out / "
+             "fp8_block_scaling_bmm_out), :1151-1176 (sm90 fp8 bmm = quant_1x128_permute102 + fp8_block_scaling_bmm_out + "
+             "copy_)")),
+    "trtllm/1.3.0rc29": dict(
+        tag="TensorRT-LLM@v1.3.0rc29", col="ai-dynamo/aisimulate@3c6b058f2f:python/aisimulate/collector/trtllm/collect_mla.py",
+        colm="ai-dynamo/aisimulate@3c6b058f2f:python/aisimulate/collector/trtllm/collect_mla_module.py",
+        ctx_rope="1734-1828 (grid (ceil(max_len/32), B, H+8), 256 threads; fused-FP8-Q variant needs absorption_mode)",
+        ctx_q8="1895-1913 (non-absorption: 384 threads, 64 tokens/CTA, grid (ceil(T/64), 1, H))",
+        gen_rope="1923-1981 (grid (ceil(T/32), H+1+8 [+8H fp8]); q_rope_applied/quant_scale_qkv unset by the caller)",
+        op="common/attentionOp.cpp:1738 (buildDecoderInfo), :1925-1940 (rope context, fp8 quant; absorption_mode = "
+           "useSparseMLA() false), :1389-1400 (FlashMLA); thop/dsv3RopeOp.cpp:100-150 (mla_rope_generation)",
+        ctx_col=":498-520,:614-622", gen_col=":583-650",
+        mod=("tensorrt_llm/_torch/attention/mla.py:929-1010 (forward_impl: kv_a_proj_with_mqa, norms, q_b_proj), "
+             ":1112-1181 (forward_context_default: kv_b_proj + k_nope copy_; _use_kvbproj_strided_out is SM100f-only "
+             ":1071-1093), :1556-1760 (absorption generation; maybe_execute_in_parallel serial: the collector never "
+             "enables multi-stream), :192-205 (sm90 fp8 bmm = fp8_batched_quantize_1x128_permute102 + "
+             "fp8_block_scaling_bmm_out + copy_)")),
+}
+
+
+def _trt(c):
+    d = _TRT[c]
+    k = f"{d['tag']}:cpp/tensorrt_llm/kernels/mlaKernels.cu:"
+    return {
+        "<TRT_CTX>": f"{d['tag']}:{d['op']}; collector {d['col']}{d['ctx_col']}; fmha_v2 sm90 tile guessed",
+        "<TRT_CTX_ROPE>": k + d["ctx_rope"], "<TRT_CTX_Q8>": k + d["ctx_q8"], "<TRT_GEN_ROPE>": k + d["gen_rope"],
+        "<TRT_GEN>": f"{d['tag']}; collector {d['col']}{d['gen_col']} (mla_rope_generation + forward)",
+        "<TRT_MOD>": f"{d['tag']}:{d['mod']}; collector {d['colm']}",
+        "<FA3_TILE>": "fmha_v2 sm90 d192/dv128 tile not traced: FA3 128x128 tile structure as a stand-in (guessed)",
+        "<FA3_SPLIT>": "no KV split", "<FA3_PACK>": "", "<FA3_COMB>": "", "<FA3_PREP>": "",
+        "<TRT_FMLA>": (f"{d['tag']}:cpp/tensorrt_llm/kernels/flashMLA/flash_fwd_mla_kernel.h:855-873 (grid (m_blocks,h,"
+                       "num_sm_parts), traits<576,64,64,8>, combine grid b*h*sq); metadata precomputed in Python"),
+    }
+
+
+_SGL = {
+    "sglang/0.5.14": ("sglang@v0.5.14:python/sglang/srt/layers/attention/flashattention_backend.py:1164-1300 (extend "
+                      "absorbed) :1520-1580 (decode absorbed: get_key_buffer().to(bf16) :1525, flash_attn_with_kvcache("
+                      "q=q_rope, qv=q_nope)); collector ai-dynamo/aiconfigurator@e23be5a79:collector/sglang/collect_mla.py "
+                      "(context re-collection ai-dynamo/aisimulate@35b5292364)"),
+    "sglang/0.5.21": ("sglang@v0.5.21:python/sglang/srt/layers/attention/flashattention_backend.py:1770-1900 (extend "
+                      "absorbed) :2193-2250 (decode absorbed: get_key_buffer().to(bf16) :2195, flash_attn_with_kvcache("
+                      "q=q_rope, qv=q_nope)); MLA skips the scheduler_metadata precompute (:393-401 use_mla -> None), so "
+                      "prepare_varlen runs in-call; collector ai-dynamo/aisimulate@5c0f54a55b:python/aisimulate/collector/"
+                      "sglang/collect_mla.py:278-292"),
+}
+_SGL_POOL = {
+    "sglang/0.5.14": "sglang@v0.5.14:python/sglang/srt/mem_cache/memory_pool.py:2273-2278",
+    "sglang/0.5.21": "sglang@v0.5.21:python/sglang/srt/mem_cache/memory_pool.py:4605-4615",
+}
+
+
+def _sgl(c):
+    return {"<SGL_FA>": _SGL[c], "<SGL_POOL>": _SGL_POOL[c]}
+
+
+_RESOLVERS = [(lambda c: c in _FA3, _fa3), (lambda c: c in _VLLM_COL, _vllm), (lambda c: c in _TRT, _trt),
+              (lambda c: c in _SGL, _sgl)]
+
+
+def resolve(out, df):
+    """Replace <TOKEN> placeholders in each launch's cite by the text for that row's collection."""
+    col = df["collection"].astype(str).to_numpy()[out["row"].to_numpy()]
+    cites = out["cite"].to_numpy(object).copy()
+    for c in np.unique(col):
+        sub = {}
+        for ok, fn in _RESOLVERS:
+            if ok(c):
+                sub.update(fn(c))
+        m = col == c
+        for i in np.flatnonzero(m):
+            t = cites[i]
+            if "<" in t:
+                for k, v in sub.items():
+                    t = t.replace(k, v)
+                cites[i] = t
+    out["cite"] = cites
+    return out
+
+
+C_FA3_TILE, C_FA3_SPLIT, C_FA3_PACK = "<FA3_TILE>", "<FA3_SPLIT>", "<FA3_PACK>"
+C_FA3_COMB, C_FA3_PREP = "<FA3_COMB>", "<FA3_PREP>"
+C_FA3_PREP_992 = "batch > 992 -> multi-CTA prepare, splits 1 (flash_prepare_scheduler.cu gridDim.x > 1 branch)"
+C_FMLA, C_FMLA_FP8, C_TRT_FMLA = "<FMLA>", "<FMLA_FP8>", "<TRT_FMLA>"
+C_TRT_CTX, C_TRT_GEN, C_TRT_MOD = "<TRT_CTX>", "<TRT_GEN>", "<TRT_MOD>"
+C_SGL_FA, C_VLLM_THR, C_VLLM_MOD = "<SGL_FA>", "<VLLM_THR>", "<VLLM_MOD>"
 C_CUBLAS = "lowering/cublas_bf16.md (cuBLAS heuristic closed: tile guessed 64/128x128)"
 C_DG = "lowering/deepgemm_fp8_block.md, vllm_fp8_linear.md, sglang_trtllm_fp8.md (1D2D block-fp8, tile guessed)"
 C_BMM_V = "collector vllm/collect_mla_bmm.py:85-90,122-131 (torch.bmm bf16)"
-C_BMM_S = ("collector sglang/collect_mla_bmm.py:56-79,140-160 (per_tensor_quant_mla_fp8 = 2 triton launches "
-           "sglang@v0.5.14 fp8_kernel.py:1593-1636 + bmm_fp8 cuBLASLt)")
+C_BMM_S = "<BMM_S>"
+_BMM_S = {
+    "sglang/0.5.14": ("collector ai-dynamo/aiconfigurator@e23be5a79:collector/sglang/collect_mla_bmm.py:56-79,140-160 "
+                      "(per_tensor_quant_mla_fp8 = 2 triton launches, grid (num_seq, num_head), sglang@v0.5.14 "
+                      "fp8_kernel.py:1593-1636 + sgl_kernel bmm_fp8 cuBLASLt)"),
+    "sglang/0.5.21": ("collector ai-dynamo/aisimulate@5c0f54a55b:python/aisimulate/collector/sglang/collect_mla_bmm.py:"
+                      "19-32,83-85 (sgl_kernel has no bmm_fp8 at 0.5.21 -> sglang.srt.layers.quantization.fp8_utils.bmm_fp8); "
+                      "quant sglang@v0.5.21:python/sglang/kernels/ops/quantization/fp8_kernel.py:956-1000 (2 triton launches, "
+                      "grid (num_seq, num_head)); bmm sglang@v0.5.21:python/sglang/srt/layers/quantization/fp8_utils.py:"
+                      "246-273 -> flashinfer@v0.6.18 flashinfer/gemm/gemm_base.py bmm_fp8 (default backend 'cublas': "
+                      "cuBLASLt)"),
+}
 C_BMM_T = "collector trtllm/collect_mla_bmm.py:167-171,223-228,291-296,341-349"
-# The wideep tables' collector is not in the aisim tree (provenance: legacy). It was recovered from upstream
-# ai-dynamo/aiconfigurator: collector/sglang/collect_wideep_attn.py at ced205af09 (last version before its removal in
-# 57378df401; the 0.5.6.post2-era version 104b0d6264 differs only in the test-case lists).
-C_WIDE = "ai-dynamo/aiconfigurator@ced205af09:collector/sglang/collect_wideep_attn.py"
-C_WIDE_CTX = (C_WIDE + ":258-290 (prefill: self_attn of a dummy-weight DeepSeek-V3 ModelRunner, EAGER, cuda events around "
-              "one forward, 10 iters, first 2 dropped; qkv_latent_func is fetched once and cached by "
-              "sglang@v0.5.10:python/sglang/srt/layers/communicator.py:169-180, so fused_qkv_a is NOT in the timed region)")
-C_WIDE_GEN = (C_WIDE + ":434-472 (decode: benchmark_with_power, CUDA graph; same cached qkv_latent)")
-C_WIDE_KV = ("kv cache dtype: ServerArgs default 'auto' + DeepSeek-V3 quantization_config without kv_cache_quant_algo -> bf16 "
-             "(sglang@v0.5.10:python/sglang/srt/model_executor/model_runner.py:1902-1921); the 'fp8' kv label is hard-coded "
-             "at " + C_WIDE.split(":", 1)[1] + ":339-340,520-521")
-C_WIDE_BMM = ("w_kc/w_vc are block-dequantised to bf16 at load (SGL_USE_DEEPGEMM_BMM unset): "
-              "sglang@v0.5.10:python/sglang/srt/models/deepseek_common/deepseek_weight_loader.py:500-517 (v0.5.6.post2 "
-              "deepseek_v2.py:3455-3470) -> torch.bmm bf16 (forward_mla.py:298, :544-560)")
-C_WIDE_MHA = ("sglang@v0.5.10:python/sglang/srt/models/deepseek_common/attention_backend_handler.py:56-95 "
-              "(fa3/flashinfer, no prefix -> MHA_ONE_SHOT/CHUNKED_KV; _support_mha_one_shot runs Python sum() over the "
-              "seq_lens_cpu tensor: one CPU add per request); forward_mha.py:99-265 (kernel list)")
+# Wideep provenance (audit 2026-12-18): the 0.5.10 rows were produced by the module collector's wideep mode,
+# ai-dynamo/aiconfigurator@35bb11267:collector/sglang/collect_mla_module.py (collect_wideep_attn.py was deleted in
+# 57378df40 before those rows existed); the 0.5.6.post2 rows by the d2237d723-era collect_wideep_attn.py (SM90 timing
+# identical to ced205af09). Engine cites are per tag.
+_WIDE = {
+    "sglang/0.5.10": dict(
+        ctx="ai-dynamo/aiconfigurator@35bb11267:collector/sglang/collect_mla_module.py:711-830 (prefill: EAGER, cuda "
+            "events around one self_attn forward; cached qkv latent, so fused_qkv_a is NOT timed: "
+            "sglang@v0.5.10:python/sglang/srt/layers/communicator.py:169-180)",
+        gen="ai-dynamo/aiconfigurator@35bb11267:collector/sglang/collect_mla_module.py:892-1050 (decode: "
+            "benchmark_with_power, CUDA graph; same cached qkv latent)",
+        kv="kv cache bf16: collector :68-73,:513 + DeepSeek-V3 quantization_config without kv_cache_quant_algo "
+           "(sglang@v0.5.10:python/sglang/srt/model_executor/model_runner.py:1902-1921); bf16 run logged as "
+           "fp8_block/fp8 (collector :310-349, :633-642)",
+        bmm="w_kc/w_vc block-dequantised to bf16 at load: sglang@v0.5.10:python/sglang/srt/models/deepseek_common/"
+            "deepseek_weight_loader.py:500-517 -> torch.bmm bf16 (forward_mla.py:298, :544-560)",
+        mha="sglang@v0.5.10:python/sglang/srt/models/deepseek_common/attention_backend_handler.py:56-95 (fa3/flashinfer, "
+            "no prefix -> MHA_ONE_SHOT; _support_mha_one_shot sums seq_lens_cpu in Python: one CPU add per request); "
+            "forward_mha.py:99-265 (kernel list), :485-520 (concat_mla_k)"),
+    "sglang/0.5.6.post2": dict(
+        ctx="ai-dynamo/aiconfigurator@d2237d723:collector/sglang/collect_wideep_attn.py:256-290 (prefill: EAGER, cuda "
+            "events around one self_attn forward, 10 iters, first 2 dropped; dummy_qkv_latent_func caches the latent, "
+            "sglang@v0.5.6.post2:python/sglang/srt/layers/communicator.py:121-131, so fused_qkv_a is NOT timed)",
+        gen="ai-dynamo/aiconfigurator@d2237d723:collector/sglang/collect_wideep_attn.py:432-472 (decode: "
+            "benchmark_with_power, CUDA graph; same cached qkv latent)",
+        kv="kv cache bf16: ServerArgs 'auto' + quantization_config without kv_cache_quant_algo "
+           "(sglang@v0.5.6.post2:python/sglang/srt/model_executor/model_runner.py:1627-1640); the 'fp8' kv label is "
+           "hard-coded at collect_wideep_attn.py:338,519",
+        bmm="w_kc/w_vc block-dequantised to bf16 at load: sglang@v0.5.6.post2:python/sglang/srt/models/deepseek_v2.py:"
+            "3455-3470 -> torch.bmm bf16 (:1958, :2163)",
+        mha="sglang@v0.5.6.post2:python/sglang/srt/models/deepseek_v2.py:340-372 (_support_mha_one_shot sums "
+            "seq_lens_cpu in Python; fa3/flashinfer -> MHA_ONE_SHOT), :1664-1810 (forward_normal_prepare/core: kernel "
+            "list, concat_mla_k)"),
+}
+_WIDE_FA = {"sglang/0.5.10": "sglang@v0.5.10:python/sglang/srt/layers/attention/flashattention_backend.py (absorbed decode, "
+                             "q=q_rope, qv=q_nope)",
+            "sglang/0.5.6.post2": "sglang@v0.5.6.post2:python/sglang/srt/layers/attention/flashattention_backend.py "
+                                  "(absorbed decode, q=q_rope, qv=q_nope)"}
+
+
+def _wide(c):
+    d = _WIDE[c]
+    return {"<WIDE_CTX>": d["ctx"], "<WIDE_GEN>": d["gen"], "<WIDE_KV>": d["kv"], "<WIDE_BMM>": d["bmm"],
+            "<WIDE_MHA>": d["mha"], "<SGL_FA>": _WIDE_FA[c]}
+
+
+C_WIDE_CTX, C_WIDE_GEN, C_WIDE_KV, C_WIDE_BMM, C_WIDE_MHA = ("<WIDE_CTX>", "<WIDE_GEN>", "<WIDE_KV>", "<WIDE_BMM>",
+                                                            "<WIDE_MHA>")
+_RESOLVERS.append((lambda c: c in _WIDE, _wide))
+_RESOLVERS.append((lambda c: c in _BMM_S, lambda c: {"<BMM_S>": _BMM_S[c]}))
 # Rows of these tables are scored separately (collector recovered from upstream, legacy collections, no aisim ref).
 SEPARATE_SCORING = {("mla", "wideep_context_mla"), ("mla", "wideep_generation_mla")}
-C_GLM = ("collector README.glm53flash_attention.md (measured boundary, GPU-busy timing, x semantics); "
-         "vllm@v0.31.0:vllm/models/glm5next/nvidia/sparse_indexer.py:244-264,327-353 (pool topk = topk/kpool, "
-         "short-seq skip)")
+C_GLM = "<GLM>"
+_GLM = {
+    "vllm/0.31.0": ("collector README.glm53flash_attention.md (measured boundary, GPU-busy timing, x semantics; collector "
+                    "source_commit b7a0c078bb not public, nearest ai-dynamo/aisimulate@b8d6eacb5 has identical runner "
+                    "files); vllm@v0.31.0:vllm/models/glm5next/nvidia/sparse_indexer.py:244-264,327-353 (pool topk = "
+                    "topk/kpool, short-seq skip)"),
+    "sglang/0.5.20": ("collector README.glm53flash_attention.md (collector source_commit b7a0c078bb not public, nearest "
+                      "ai-dynamo/aisimulate@b8d6eacb5); sglang@v0.5.20:python/sglang/srt/layers/attention/dsa/"
+                      "dsa_indexer_kpool.py:1455-1470 (logits skipped only in extend when max kv len <= index_topk; "
+                      "decode always scores), :613-632 (short-seq full top-k), :634-670 + kpool_fp8_index.py:537-600 "
+                      "(group_topk = topk/kpool = 512 -> fused fast_kpool_topk_transform: pool pick and token expansion "
+                      "in one kernel)"),
+}
+_RESOLVERS.append((lambda c: c in _GLM, lambda c: {"<GLM>": _GLM[c]}))
 
 
 def cdiv(a, b):
@@ -211,10 +404,14 @@ def fa_splits_static(total_mblocks, n_blocks, max_splits=128):
     return int(s[np.argmax(eff >= 0.85 * eff.max())])
 
 
-def fa_splits_dynamic(B, Hk, mt, nb, max_splits=128):
-    """Varlen dynamic split: static bound with batch=1 then flash_prepare_scheduler.cu:146-158."""
-    st = fa_splits_static(Hk * mt, nb, max_splits)
-    if st <= 1:
+def fa_splits_dynamic(B, Hk, mt, nb, max_splits=128, total_q_mblocks=None):
+    """Varlen split: static upper bound from get_num_splits, then flash_prepare_scheduler.cu:146-158.
+    total_q_mblocks=None: the static bound pretends batch=1 (total_mblocks = h_k * num_m_blocks), the rule in
+    every FA3 build before sgl-attn@f89bc23066 (C_FA3_SPLIT). Otherwise it is the varlen count of real
+    total_q tiles, ceil(total_q * h/h_k / kBlockM) * h_k (C_FA3_SPLIT_F89, SGLang 0.5.21's build).
+    Batches over 992 take the multi-CTA prepare path, which sets every split to 1 (C_FA3_PREP_992)."""
+    st = fa_splits_static(Hk * mt if total_q_mblocks is None else total_q_mblocks, nb, max_splits)
+    if st <= 1 or B > 992:
         return 1
     total_blocks = B * mt * nb
     bps = int(np.ceil(total_blocks * 1.1 * Hk / SMS))
@@ -260,19 +457,24 @@ def attn_tiles(acc, rows, name, *, B, Hk, G, Lq, Lk, dqk, dv, BM, BN, packed, ca
 
 
 def fa3_mla_absorbed(acc, rows, *, B, H, Lq, Lk, causal, splits_cap=128, prepare=True, graph=1, kv_bytes=2,
-                     name="fa3_mla", guessed=0, cite=C_SGL_FA):
+                     name="fa3_mla", guessed=0, cite=C_SGL_FA, total_q_split=None, split_cite=None):
     """FA3 with q=q_rope(64), qv=q_nope(512), shared latent KV: d=64, dv=512 -> tile 64x64, PackGQA (Hk=1)."""
     n = len(rows)
     BM, BN = 64, 64
     sp = np.empty(n)
     for j in range(n):
         mt, _, _ = _tile_nblocks(int(Lq[j]), int(Lk[j]), int(H[j]), BM, BN, True, causal)
-        sp[j] = fa_splits_dynamic(int(B[j]), 1, mt, int(-(-int(Lk[j]) // BN)), splits_cap)
+        tq = None
+        if total_q_split is not None and total_q_split[j]:
+            # varlen: total_q = B*Lq rows (uniform requests), PackGQA factor h/h_k = H, h_k = 1
+            tq = int(-(-(int(B[j]) * int(Lq[j]) * int(H[j])) // BM))
+        sp[j] = fa_splits_dynamic(int(B[j]), 1, mt, int(-(-int(Lk[j]) // BN)), splits_cap, total_q_mblocks=tq)
     if prepare:
         tiny(acc, rows, name + ".prepare_varlen", C_FA3_PREP, graph=graph, dep=2.0)
     attn_tiles(acc, rows, name, B=B, Hk=np.ones(n), G=H, Lq=Lq, Lk=Lk, dqk=LAT, dv=KVLORA, BM=BM, BN=BN,
                packed=True, causal=causal, kv_row_bytes=LAT * kv_bytes, q_bytes=2, tc="bf16", splits=sp,
-               cite=f"{cite}; {C_FA3_TILE}; {C_FA3_SPLIT}; {C_FA3_PACK}", graph=graph, guessed=guessed, persistent=1)
+               cite=f"{cite}; {C_FA3_TILE}; {split_cite or C_FA3_SPLIT}; {C_FA3_PACK}; {C_FA3_PREP_992}", graph=graph,
+               guessed=guessed, persistent=1)
 
 
 def fa3_mha_prefill(acc, rows, *, B, H, L, graph=1, name="fa3_prefill_192_128", guessed=0, cite="", tc="bf16",
@@ -330,16 +532,34 @@ def flashmla(acc, rows, *, B, H, sq, Lk, fp8, sched_in_call, graph=1, name="flas
 
 
 def trt_fmha_ctx(acc, rows, *, B, H, L, fp8, graph=1, cite=C_TRT_CTX):
-    """TRT-LLM context: (rope + latent-cache write [+ QKV fp8 quant]) preprocessing, then fmha_v2 sm90 d192/dv128."""
+    """TRT-LLM context (dense, non-absorption): invokeMLARopeContext (rope on q_pe/k_pe + latent-cache write) [+
+    invokeMLAContextFp8Quantize of Q/K/V], then fmha_v2 sm90 d192/dv128. Grids from mlaKernels.cu (<TRT_CTX_ROPE>,
+    <TRT_CTX_Q8>), identical at rc20 and rc29 for this path."""
     T = B * L
     kvb = 1 if fp8 else 2
-    elementwise(acc, rows, "trt_mla_ctx_rope_cache", T * (H * ROPE + LAT),
-                T * (H * ROPE * 2 * 2 + LAT * 2 + LAT * kvb), cite, graph=graph, guessed=1, ops=6.0)
+    g = cdiv(L, 32) * B * (H + 8)                       # 256 threads -> 8 CTAs/SM by threads
+    work = T * (H * ROPE + LAT)
+    acc.add(rows, name="trt_mla_ctx_rope_cache", grid=np.maximum(g, 1), occ=8, u_cc=work * 6.0 / np.maximum(g, 1),
+            hbm_bytes=T * (H * ROPE * 2 * 2 + LAT * 2 + LAT * kvb), graph=graph, guessed=0,
+            cite=cite + "; <TRT_CTX_ROPE>")
     if fp8:
-        elementwise(acc, rows, "trt_qkv_fp8_quant", T * H * (192 + 192 + 128),
-                    T * H * (192 + 192 + 128) * 3, cite, graph=graph, guessed=1, ops=3.0)
+        g = cdiv(T, 64) * H                              # 384 threads -> 5 CTAs/SM by threads
+        n = T * H * (192 + 192 + 128)
+        acc.add(rows, name="trt_qkv_fp8_quant", grid=np.maximum(g, 1), occ=5, u_cc=n * 3.0 / np.maximum(g, 1),
+                hbm_bytes=n * 3, graph=graph, guessed=0, cite=cite + "; <TRT_CTX_Q8>")
     fa3_mha_prefill(acc, rows, B=B, H=H, L=L, graph=graph, name="trt_fmha_v2_ctx", guessed=1, cite=cite,
                     tc="fp8" if fp8 else "bf16", q_bytes=kvb, kv_bytes=kvb, prepare=False, split=False)
+
+
+def trt_rope_gen(acc, rows, T, H, f8, cite):
+    """invokeMLARopeGeneration: grid (ceil(T/32), H+1+8 [+8H with fp8 KV: q_nope quantize-copy rows]), 256 threads
+    (<TRT_GEN_ROPE>); same launch at rc20 and rc29 for the DeepSeek-V3 call (no quant_scale_qkv, no kv_norm_weight)."""
+    T = np.asarray(T, float); H = np.asarray(H, float); f8 = np.asarray(f8, bool)
+    g = cdiv(T, 32) * (H + 9 + 8 * H * f8)
+    acc.add(rows, name="trt_mla_rope_generation", grid=np.maximum(g, 1), occ=8,
+            u_cc=T * H * LAT * 6.0 / np.maximum(g, 1),
+            hbm_bytes=T * (H * LAT * 2 + H * LAT * np.where(f8, 1, 2) * f8 + LAT * 2 + LAT * np.where(f8, 1, 2)),
+            guessed=0, cite=cite + "; <TRT_GEN_ROPE>")
 
 
 def _arr(df, c):
@@ -362,18 +582,37 @@ def _bare(df, phase):
         r = idx[sg]
         T_, B_, H_, Lq_, Lk_, f8 = _sel(sg, T, B, H, Lq, Lk, fp8)
         kvb = np.where(f8, 1, 2)
-        elementwise(acc, r, "set_mla_kv_buffer", T_ * LAT, T_ * LAT * (2 + kvb), C_SGL_FA, guessed=1)
+        v21 = (df["collection"] == "sglang/0.5.21").to_numpy()[sg]
         m = f8
         if m.any():
-            # fp8 pool: cache_k_nope.to(fp8), cache_k_rope.to(fp8) before the Triton store
-            # (sglang@v0.5.14:python/sglang/srt/mem_cache/memory_pool.py:2273-2278); vectorised nocast copies
-            # (pytorch Copy.cu float8_copy_kernel_cuda -> gpu_kernel_nocast)
+            # fp8 pool: cache_k_nope.to(fp8), cache_k_rope.to(fp8) before the store (<SGL_POOL>); vectorised
+            # nocast copies (pytorch Copy.cu float8_copy_kernel_cuda -> gpu_kernel_nocast)
             for nm, d in (("k_nope_to_fp8", KVLORA), ("k_rope_to_fp8", ROPE)):
-                elementwise(acc, r[m], nm, T_[m] * d, T_[m] * d * 3,
-                            "sglang@v0.5.14:python/sglang/srt/mem_cache/memory_pool.py:2273-2278")
-            pool = (B_ * Lk_ + 1)[m]   # kv_cache_size + page_size tokens (collect_mla.py:368-381)
+                elementwise(acc, r[m], nm, T_[m] * d, T_[m] * d * 3, "<SGL_POOL>")
+        if (~v21).any():
+            # 0.5.14: legacy set_mla_kv_buffer_triton (grid shape not re-read here: guessed elementwise)
+            q = ~v21
+            elementwise(acc, r[q], "set_mla_kv_buffer", T_[q] * LAT, T_[q] * LAT * (2 + kvb[q]), C_SGL_FA, guessed=1)
+        if v21.any():
+            # 0.5.21: _scatter_mla_rows -> set_mla_kv_buffer_dcp_sharded_triton (dcp size 1, collector
+            # 5c0f54a55b collect_mla.py:240) -> SM90 JIT TMA store, one warp per token row
+            # (sglang@v0.5.21:python/sglang/kernels/ops/kvcache/mla_buffer.py:120-200; set_mla_kv_buffer.py:58-109;
+            # kernels/jit/csrc/elementwise/set_mla_kv_buffer.cuh:32-52 (kernel), :129-138 (warps per CTA 1/2/4/8 at
+            # n <= SMs, 2*SMs, 4*SMs, else; grid = ceil(n / warps)); kernels/jit/utils/arch.py:178-181 (PDL on SM90))
+            q = v21
+            n = T_[q]
+            nw = np.where(n <= SMS, 1.0, np.where(n <= 2 * SMS, 2.0, np.where(n <= 4 * SMS, 4.0, 8.0)))
+            acc.add(r[q], name="set_mla_kv_buffer_jit_tma", grid=np.maximum(cdiv(n, nw), 1),
+                    occ=np.minimum(32.0, 64.0 / nw), u_cc=nw * 32 * 4.0,
+                    hbm_bytes=n * LAT * (2 + kvb[q]) + n * 8, guessed=0,
+                    cite="sglang@v0.5.21:python/sglang/srt/mem_cache/memory_pool.py:4520-4532,4614 (_scatter_mla_rows); "
+                         "sglang@v0.5.21:python/sglang/kernels/ops/kvcache/mla_buffer.py:120-200, "
+                         "set_mla_kv_buffer.py:58-109, kernels/jit/csrc/elementwise/set_mla_kv_buffer.cuh:32-52,129-138")
+        if m.any():
+            pool = (B_ * Lk_ + 1)[m]   # kv_cache_size + page_size tokens (collector pool sizing)
             torch_dyncast(acc, r[m], "kv_pool_cast_fp8_bf16", pool * LAT, 1, 2, cite=C_SGL_FA + "; " + C_TORCH_DYNCAST)
-        fa3_mla_absorbed(acc, r, B=B_, H=H_, Lq=Lq_, Lk=Lk_, causal=(phase == "ctx"), prepare=True)
+        fa3_mla_absorbed(acc, r, B=B_, H=H_, Lq=Lq_, Lk=Lk_, causal=(phase == "ctx"), prepare=True,
+                         total_q_split=v21)
     tr = ~sg
     if tr.any():
         r = idx[tr]
@@ -385,15 +624,13 @@ def _bare(df, phase):
                 if m.any():
                     trt_fmha_ctx(acc, r[m], B=B_[m], H=H_[m], L=Lq_[m], fp8=flag)
         else:
-            elementwise(acc, r, "trt_mla_rope_generation", T_ * H_ * LAT,
-                        T_ * (H_ * LAT * 2 + H_ * LAT * np.where(f8, 1, 2) * f8 + LAT * 2 + LAT * np.where(f8, 1, 2)),
-                        C_TRT_GEN, guessed=1, ops=6.0)
+            trt_rope_gen(acc, r, T_, H_, f8, C_TRT_GEN)
             for flag in (True, False):
                 m = f8 == flag
                 if m.any():
                     flashmla(acc, r[m], B=B_[m], H=H_[m], sq=np.ones(m.sum()), Lk=Lk_[m], fp8=flag,
                              sched_in_call=False, name="trt_flashmla", cite=C_TRT_FMLA)
-    return acc.out()
+    return resolve(acc.out(), df)
 
 
 def context_mla(df):
@@ -465,7 +702,7 @@ def _vllm_module(df, phase):
             _lin(acc, rp, "kv_b_proj", Tp, Hp * (NOPE + VHD), KVLORA, gk, C_VLLM_MOD)
             elementwise(acc, rp, "concat_k_nope_k_pe", Tp * Hp * (NOPE + ROPE), Tp * Hp * ((NOPE + ROPE) * 2 + NOPE * 2),
                         C_VLLM_MOD)
-            fa3_mha_prefill(acc, rp, B=Bp, H=Hp, L=Lp, cite="vllm@v0.24.0 prefill/flash_attn.py (FA3 varlen)")
+            fa3_mha_prefill(acc, rp, B=Bp, H=Hp, L=Lp, cite="FA3 varlen prefill: <VLLM_MOD>")
             _lin(acc, rp, "o_proj", Tp, HID, Hp * VHD, gk, C_VLLM_MOD)
         dec = ~pre
         if dec.any():
@@ -489,7 +726,7 @@ def _vllm_module(df, phase):
                                  name="fa3_mla_vllm", cite=C_VLLM_THR)
             gemm(acc, rd, "bmm_W_UV", Td, VHD, KVLORA, "bf16", batch=Hd, cite=C_VLLM_MOD)
             _lin(acc, rd, "o_proj", Td, HID, Hd * VHD, gk, C_VLLM_MOD)
-    return acc.out()
+    return resolve(acc.out(), df)
 
 
 def _trt_module(df, phase):
@@ -527,9 +764,7 @@ def _trt_module(df, phase):
                     elementwise(acc, r, "bmm_out_copy", T_ * H_ * KVLORA, T_ * H_ * KVLORA * 4, C_TRT_MOD)
                 else:
                     gemm(acc, r, "bmm_out_k", T_, KVLORA, NOPE, "bf16", batch=H_, cite=C_TRT_MOD)
-                elementwise(acc, r, "trt_mla_rope_generation", T_ * H_ * LAT,
-                            T_ * (H_ * LAT * (2 + (1 if flag else 0)) + LAT * 2 + LAT * (1 if flag else 2)),
-                            C_TRT_GEN, guessed=1, ops=6.0)
+                trt_rope_gen(acc, r, T_, H_, np.full(len(r), flag), C_TRT_MOD)
                 flashmla(acc, r, B=B_, H=H_, sq=np.ones(len(r)), Lk=Lk_, fp8=flag, sched_in_call=False,
                          name="trt_flashmla", cite=C_TRT_FMLA)
                 if gk == "fp8_block":
@@ -541,7 +776,7 @@ def _trt_module(df, phase):
                 else:
                     gemm(acc, r, "bmm_out_v", T_, VHD, KVLORA, "bf16", batch=H_, cite=C_TRT_MOD)
             _lin(acc, r, "o_proj", T_, HID, H_ * VHD, gk, C_TRT_MOD)
-    return acc.out()
+    return resolve(acc.out(), df)
 
 
 def _module(df, phase):
@@ -598,7 +833,7 @@ def _wideep(df, phase):
         elementwise(acc, r, "set_mla_kv_buffer", T * LAT, T * LAT * 4, C_WIDE_MHA + "; " + C_WIDE_KV, graph=graph)
         _lin(acc, r, "kv_b_proj", T, H * (NOPE + VHD), KVLORA, "fp8_block", C_WIDE_MHA, graph)
         elementwise(acc, r, "concat_mla_k", T * H * (NOPE + ROPE), T * H * ((NOPE + ROPE) * 2 + NOPE * 2 + ROPE * 2 / H),
-                    "sglang@v0.5.10:forward_mha.py:485-520 (concat_mla_k / concat_and_cast_mha_k_triton)", graph=graph)
+                    C_WIDE_MHA, graph=graph)
         n0 = len(acc.parts)
         fa3_mha_prefill(acc, r, B=B, H=H, L=L, graph=graph, guessed=1,
                         cite=C_WIDE_MHA + "; FlashInfer ragged prefill on sm90 assumed to share the FA3 tile structure")
@@ -614,7 +849,7 @@ def _wideep(df, phase):
                          cite=C_WIDE_GEN + "; " + C_WIDE_KV + "; fa3: " + C_SGL_FA + "; flashinfer MLA decode guessed same")
         gemm(acc, r, "bmm_w_vc_bf16", T, VHD, KVLORA, "bf16", batch=H, graph=graph, cite=C_WIDE_BMM)
     _lin(acc, r, "o_proj", T, HID, H * VHD, "fp8_block", cite, graph)
-    out = acc.out()
+    out = resolve(acc.out(), df)
     out["guessed"] = 1
     return out
 
@@ -649,7 +884,7 @@ def mla_bmm(df):
             gemm(acc, r, "fp8_block_scaling_bmm", T_, N_, K_, "fp8block", batch=H_, quant=False, cite=C_BMM_T + "; " + C_DG)
         else:
             raise KeyError(src)
-    return acc.out()
+    return resolve(acc.out(), df)
 
 
 # ------------------------------------------------------------------ glm53 sparse MLA module
@@ -691,17 +926,35 @@ def glm53_attention_module(df):
         elementwise(acc, r, "kpool_compress_write", T_ * idd_, T_ * idd_ * 3, C_GLM, guessed=1, ops=8.0)
         elementwise(acc, r, "indexer_q_hadamard_fp8", T_ * ih_ * idd_, T_ * ih_ * idd_ * 3, C_GLM, guessed=1, ops=8.0)
         npool = cdiv(Lk_, pool_)
-        sparse = Lk_ > topk_
+        sgl = (df["fw"] == "sglang").to_numpy()[m]
+        # vLLM: logits skipped whenever Lk <= topk (<GLM> vllm sparse_indexer). SGLang 0.5.20: skipped only in
+        # extend (context) when the max kv length <= index_topk; decode always scores (<GLM> dsa_indexer_kpool.py)
+        sparse = np.where(sgl & ~c_, True, Lk_ > topk_)
         if sparse.any():
             rs = r[sparse]
-            Ts, ihs, idds, nps, Lqs, Lks, cs, tks, pls = _sel(sparse, T_, ih_, idd_, npool, Lq_, Lk_, c_, topk_, pool_)
+            Ts, ihs, idds, nps, Lqs, Lks, cs, tks, pls, sg_ = _sel(sparse, T_, ih_, idd_, npool, Lq_, Lk_, c_, topk_, pool_,
+                                                                   sgl)
             # causal fraction of pools visible to a fresh query block
             vis = np.where(cs, np.clip((Lks - Lqs / 2) / Lks, 0.5, 1.0), 1.0)
             gemm(acc, rs, "indexer_fp8_mqa_logits", Ts * ihs, nps * vis, idds, "fp8bmm", cite=C_GLM + "; DeepGEMM mqa logits guessed")
             elementwise(acc, rs, "indexer_head_reduce", Ts * nps * vis, Ts * nps * vis * (4 + 4), C_GLM, guessed=1)
+            # SGLang: one fused kpool top-k + transform kernel writes the expanded topk token ids;
+            # vLLM: pool top-k then a separate expansion launch
             acc.add(rs, name="indexer_topk", grid=np.maximum(Ts, 1), occ=2, u_cc=nps * vis * 8.0, dep=4.0,
-                    hbm_bytes=Ts * nps * vis * 4 + Ts * (tks / pls) * 4, guessed=1, cite=C_GLM)
-            elementwise(acc, rs, "topk_pool_expand", Ts * tks, Ts * tks * 8, C_GLM)
+                    hbm_bytes=Ts * nps * vis * 4 + Ts * np.where(sg_, tks, tks / pls) * 4, guessed=1, cite=C_GLM)
+            v_ = ~sg_
+            if v_.any():
+                elementwise(acc, rs[v_], "topk_pool_expand", Ts[v_] * tks[v_], Ts[v_] * tks[v_] * 8, C_GLM)
+        short = sgl & c_ & ~sparse
+        if short.any():
+            # SGLang extend short sequence: zeros(T, topk) fp32, topk_transform over it, full(T, kpool-1, -1), cat
+            rq = r[short]
+            Tq, tkq, plq = _sel(short, T_, topk_, pool_)
+            elementwise(acc, rq, "short_topk_dummy_zeros", Tq * tkq, Tq * tkq * 4, C_GLM)
+            acc.add(rq, name="short_topk_transform", grid=np.maximum(Tq, 1), occ=2, u_cc=tkq * 8.0, dep=2.0,
+                    hbm_bytes=Tq * tkq * 8, guessed=1, cite=C_GLM)
+            elementwise(acc, rq, "short_topk_pad_fill", Tq * (plq - 1), Tq * (plq - 1) * 4, C_GLM)
+            elementwise(acc, rq, "short_topk_cat", Tq * (tkq + plq - 1), Tq * (tkq + plq - 1) * 8, C_GLM)
         gemm(acc, r, "bmm_q_absorb", T_, lat_, hd_, "bf16", batch=H_, cite=C_GLM)
         elementwise(acc, r, "kv_cache_write", T_ * lat_, T_ * lat_ * 4, C_GLM)
         # sparse MLA: each query token attends k = min(visible, topk) latent rows, heads padded to 64
@@ -717,7 +970,12 @@ def glm53_attention_module(df):
                 cite=C_GLM + "; FlashInfer sparse MLA SM90 / SGLang dsa: 64-head x 64-token tile guessed")
         gemm(acc, r, "bmm_v_absorb", T_, vd_, lat_, "bf16", batch=H_, cite=C_GLM)
         _lin(acc, r, "o_proj", T_, hid_, H_ * vd_, g_, C_GLM)
-    return acc.out()
+    out = resolve(acc.out(), df)
+    # audit UNVERIFIABLE (vllm/0.31.0): collector commit b7a0c078bb not public, FlashInfer 0.7.0.post1 sparse-MLA SM90
+    # tile and indexer kernels not traced -> every launch of those rows is guessed (scored separately)
+    unv = (df["collection"] == "vllm/0.31.0").to_numpy()[out["row"].to_numpy()]
+    out.loc[unv, "guessed"] = 1
+    return out
 
 
 TABLES = {

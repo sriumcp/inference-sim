@@ -71,7 +71,11 @@ def _struct(df):
                 r = LS.sgl_fp8_scaled_mm_configs(Mi, Ni, Ki, v)
             elif src == "sglang_triton_w8a8_block_fp8":
                 pops[i] = 3
-                ilp[i] = 3  # occupancy 3 CTAs/SM (triton_quant.md)
+                # Round 2: ilp = resident CTAs/SM computed per config (gemm_hw._lowered_v5:
+                # SMEM_PER_SM // (stages*(BM+BN)*BK + 1024)), not a fixed 3 (triton_quant.md)
+                rt = LS.sgl_triton_block_fp8_configs(Mi, Ni, Ki, v)
+                smem = np.asarray(rt["stages"]) * (np.asarray(rt["BM"]) + np.asarray(rt["BN"])) * np.asarray(rt["BK"])
+                ilp[i] = np.clip(gemm_hw.SMEM_PER_SM // (smem + 1024), 1, 16)
             elif src == "torch_flow":
                 fb = i[dt[i] == "fp8_block"]
                 if len(fb):
@@ -127,7 +131,10 @@ def gemm(df):
                         # (descriptors/triton_quant.md, Part A): one dependent global round trip
                         u_gdep=np.where(df["kernel_source"].to_numpy()[r] == "sglang_triton_w8a8_block_fp8", nk, 0.0),
                         hbm_bytes=hbm, l2_bytes=np.maximum(l2, X["U2"][r, c]),
-                        guessed=gen.astype(int), cite="lowering/*.md, descriptors/; generic candidates for cuBLAS(Lt)")
+                        guessed=gen.astype(int),
+                        cite=np.where(gen, "UNVERIFIABLE (audit/audit_dense.json): cuBLAS(Lt) closed heuristic "
+                                      "picks the kernel; generic candidates (lowering/cublas_bf16.md)",
+                                      "lowering/*.md, descriptors/"))
     parts = [main]
     sk = split > 1
     if sk.any():
@@ -143,19 +150,47 @@ def gemm(df):
         q = LQ.quant_launch(df["m"].to_numpy()[i], df["k"].to_numpy()[i], cn.split("/")[1])
         q_bytes[i] = q["bytes_read"] + q["bytes_written"]; q_grid[i] = q["grid_ctas"]
         q_thr[i] = q["threads_per_cta"]; q_k[i] = q["kernels_launched"]
+    # Round 2: CUTLASS fp8-block rows -> Inductor group-128 quant (lowering/inductor_fp8_quant.py
+    # group_quant_launch): compulsory bytes to HBM, the looped variant's re-read to L2, and the
+    # scale-transpose clone as its own launch (fusion unresolved -> guessed).
+    q_l2 = q_bytes.copy(); q_guess = np.zeros(len(df)); q_cite = np.full(len(df), "lowering/vllm_fp8_linear.md, sglang_trtllm_fp8.md", object)
+    q_cite[ks == "CutlassFP8ScaledMMLinearKernel"] = "lowering/inductor_fp8_quant.md (per-token, Inductor)"
+    tr = {}
+    for cn in np.unique(coll[ks == "CutlassFp8BlockScaledMMKernel"]):
+        i = np.where((ks == "CutlassFp8BlockScaledMMKernel") & (coll == cn))[0]
+        g = LQ.group_quant_launch(df["m"].to_numpy()[i], df["k"].to_numpy()[i], cn.split("/")[1])
+        q_bytes[i] = g["bytes_read"] + g["bytes_written"]; q_l2[i] = g["bytes_read_issued"] + g["bytes_written"]
+        q_grid[i] = g["grid_ctas"]; q_thr[i] = g["threads_per_cta"]; q_k[i] = 1; q_guess[i] = 1
+        q_cite[i] = ("lowering/inductor_fp8_quant.py group_quant_launch: QuantFP8._quantize_group_native "
+                     "under Inductor (vllm@" + cn.split("/")[1] + " input_quant_fp8.py; config runtime-tuned)")
+        for j, ii in enumerate(i):
+            tr[ii] = (g["t_grid"][j], g["t_bytes"][j])
     qb = q_bytes[r]
     q = qb > 0
     if q.any():
         thr = np.maximum(q_thr[r][q], 32)
         parts.append(launch.frame(r[q], alt=c[q], name="act_quant", grid=np.maximum(q_grid[r][q], 1),
                                   occ=np.clip(np.floor(2048 / thr), 1, 32), hbm_bytes=qb[q],
-                                  cite="lowering/inductor_fp8_quant.md, vllm_fp8_linear.md, sglang_trtllm_fp8.md"))
+                                  l2_bytes=np.maximum(q_l2[r][q], qb[q]), guessed=q_guess[r][q],
+                                  cite=q_cite[r][q]))
         extra = q_k[r][q] - 1
         e = extra > 0
         if e.any():
             parts.append(launch.frame(r[q][e], alt=c[q][e], name="quant_extra_launch", grid=1,
                                       hbm_bytes=1.0, cite="quant kernels_launched"))
-    return pd.concat(parts, ignore_index=True)
+    if tr:
+        tm = np.isin(r, list(tr))
+        tg = np.array([tr[x][0] for x in r[tm]], float); tb = np.array([tr[x][1] for x in r[tm]], float)
+        parts.append(launch.frame(r[tm], alt=c[tm], name="scale_transpose_clone", grid=tg, occ=16,
+                                  hbm_bytes=tb, guessed=1,
+                                  cite="lowering/inductor_fp8_quant.py group_quant_launch: scales.transpose()"
+                                       ".contiguous() clone; fusion under loop_ordering_after_fusion unresolved"))
+    out = pd.concat(parts, ignore_index=True)
+    # UNVERIFIABLE rows (audit/audit_dense.json: cuBLAS/cuBLASLt closed heuristic picks the kernel):
+    # every launch of a row without a source-lowered GEMM config is guessed
+    unk = ~known
+    out.loc[unk[out["row"].to_numpy()], "guessed"] = 1
+    return out
 
 
 TABLES = {("gemm", "gemm"): gemm}

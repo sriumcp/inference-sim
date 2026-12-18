@@ -159,3 +159,93 @@ Every change below comes from source. No coefficient was touched. The medians ar
 | wideep_context fa3 / flashinfer | 1.17/1.12 → 0.64/0.63 | 0.63/0.59 → 0.32/0.31 |
 
 **Still unexplained.** The wideep context rows have a flat floor of about 600 µs up to B=16. Above that, latency grows about 5.7 µs per request, which reads as host work that scales with requests (ScheduleBatch/ForwardBatch state touched inside `attention_module`?). Only one CPU add per request is evidenced in code, so the prediction is now 0.3x at B=1024 and isl=1. I did not add host_ops that the code does not show.
+
+## Round 2
+
+Source: `audit/audit_dense.json` (MLA family), re-read at the commits the audit identified. Rows now cite the build of
+their own collection: `lower_mla.resolve()` swaps `<TOKEN>` placeholders by collection. These tables are `_FA3`,
+`_FMLA`, `_VLLM_COL`, `_TRT`, `_SGL`, `_WIDE`, `_BMM_S` and `_GLM` in `lower_mla.py`.
+
+**Structural changes**
+- **SGLang 0.5.21 FA3 split (context_mla, generation_mla).** sgl-attn@f89bc23066 (the build at
+  `python/sglang/kernels/aot/CMakeLists.txt:85` @v0.5.21) changes `hopper/flash_api.cpp:426-460 get_num_splits`. In
+  varlen it computes `total_mblocks = ceil(total_q*h/h_k/kBlockM)*h_k`, where every earlier pin pretended batch=1.
+  `fa_splits_dynamic(total_q_mblocks=...)` now applies this to 0.5.21 rows, with total_q = B*Lq, h/h_k = H and h_k = 1.
+  The dynamic prepare split (`flash_prepare_scheduler.cu:141-163`) already bounds splits by
+  `ceil(nb / ceil(1.1*B*mt*nb/SMs))`, so only 12 of 5,068 generation rows change and no context rows do.
+  Also added: for batches over 992 the prepare kernel runs multi-CTA and sets every split to 1 (`gridDim.x > 1`
+  branch). This rule is present at every FA3 pin; no row in these tables reaches it.
+- **SGLang 0.5.21 KV write (context_mla, generation_mla).** Re-reading 0.5.21 showed
+  `MLATokenToKVPool._scatter_mla_rows` (`memory_pool.py:4520-4532`) -> `set_mla_kv_buffer_dcp_sharded_triton`. With
+  dcp size 1 (collector 5c0f54a55b `collect_mla.py:240`) that becomes the SM90 JIT TMA-store kernel
+  (`kernels/ops/kvcache/mla_buffer.py:120-200`, `set_mla_kv_buffer.py`). The kernel is one warp per token row; the
+  CTA holds 1/2/4/8 warps for n <= SMs, 2*SMs, 4*SMs or more, and the grid is ceil(n/warps)
+  (`kernels/jit/csrc/elementwise/set_mla_kv_buffer.cuh:32-52,129-138`). It replaces the guessed elementwise launch
+  (guessed=0). PDL is on (`kernels/jit/utils/arch.py:178-181`); the schema has no PDL field. The 0.5.14 rows keep the
+  guessed elementwise store.
+- **TRT-LLM rc29 MLA (four tables).** I re-read `mlaKernels.cu` at v1.3.0rc29 (c76f4a8564). The +1042 lines are the
+  DeepSeek-V4 fused kv-norm/rope/quant kernels (`mlaKvNormRopeQuant{Context,Generation}Kernel`) and the fused-FP8-Q
+  variants. The DeepSeek-V3 calls do not reach them:
+  - Context: `absorption_mode = useSparseMLA()` is false (`attentionOp.cpp:1925-1940`).
+  - Generation: the collector passes no `quant_scale_qkv` and no `kv_norm_weight` (3c6b058f2f `collect_mla.py:583-650`;
+    `thop/dsv3RopeOp.cpp:100-150`).
+  - So the launches equal rc20's.
+
+  The three preprocessing kernels are now priced from their source grids, cited per tag, instead of guessed
+  elementwise:
+  - `invokeMLARopeContext`: grid (ceil(L/32), B, H+8), 256 threads.
+  - `invokeMLAContextFp8Quantize`, non-absorption: grid (ceil(T/64), 1, H), 384 threads.
+  - `invokeMLARopeGeneration`: grid (ceil(T/32), H+1+8 [+8H with fp8 KV]), 256 threads.
+
+  The rc29 modules moved to `_torch/attention/mla.py`. The SM90 paths are unchanged: `_use_kvbproj_strided_out` is
+  SM100f-only (:1071-1093), and the fp8 bmm is quantize_1x128_permute102 + bmm + copy_ (:192-205). The rope/bmm overlap
+  in `maybe_execute_in_parallel` runs serially because the collector never enables multi-stream
+  (`multi_stream_utils.py:66`). So stream=0 is correct for rc20 and rc29.
+- **glm53 SGLang 0.5.20.** `dsa_indexer_kpool.py:1455-1470` skips the logits only in extend when max kv len <=
+  index_topk; decode always scores. SGLang decode rows therefore always get logits + top-k. For SGLang short-context
+  rows I added the short-sequence path (`:613-632`: zeros, topk_transform, pad fill, cat). With group_topk = 2048/4 =
+  512, `topk_from_pooled_history_logits` (`kpool_fp8_index.py:537-600`) uses the fused fast_kpool top-k + transform.
+  That kernel writes the expanded token ids itself, so SGLang rows have no separate `topk_pool_expand`. The vLLM rule
+  is unchanged.
+- **glm53 vLLM 0.31.0 (UNVERIFIABLE).** Every launch is guessed=1. The reason: collector b7a0c078bb is not public, and
+  the FlashInfer 0.7.0.post1 sparse-MLA tile and the indexer are not traced.
+
+**Citation-only changes.** No launch fields change.
+- FA3 pins: vllm-flash-attention 803020a8fa / 2c839c3374 / 506341a143 for vLLM 0.24 / 0.25 / 0.30; sgl-attn
+  f20a523294 / bcf72ccc68 / 65c54cc5a6 / f89bc23066 for SGLang 0.5.6.post2 / 0.5.10 / 0.5.14 / 0.5.21. These replace
+  upstream 0d03763, with line numbers read at each pin.
+- FlashMLA 0eee43b12f for vLLM 0.30. The sources moved to `csrc/kernels/sm90/decode/dense/` and
+  `api/dense_decode.cpp:79,110-122`; the logic is unchanged.
+- vLLM module cites per tag. At v0.30.0: `layers/mla.py:163-255`, `mla_attention.py:1072-1081,1408,2856`,
+  `flashmla.py:113`, `flashattn_mla.py:110`.
+- vLLM collectors per collection: aic d5bad971c, aisim cbaf51b64f, aisim ee219cc60e.
+- SGLang 0.5.21: engine lines at v0.5.21. MLA skips the scheduler_metadata precompute (:393-401), so the prepare
+  kernel stays in-call. Collector: aisim 5c0f54a55b.
+- wideep 0.5.10: collector aiconfigurator@35bb11267 `collect_mla_module.py` (:711-830 eager prefill, :892-1050 graph
+  decode, :68-73/:513 bf16 KV, :310-349 bf16 run logged as fp8).
+- wideep 0.5.6.post2: collector aiconfigurator@d2237d723 `collect_wideep_attn.py`; engine lines at v0.5.6.post2
+  (`deepseek_v2.py:340-372, 1664-1810, 3455-3470`, `communicator.py:121-131`, `model_runner.py:1627-1640`).
+- mla_bmm SGLang 0.5.21: collector aisim 5c0f54a55b (`collect_mla_bmm.py:19-32,83-85`); quant at
+  `kernels/ops/quantization/fp8_kernel.py:956`; bmm `fp8_utils.py:246-273` -> flashinfer bmm_fp8 (cuBLAS backend). The
+  assumed structure is confirmed.
+
+**Self-check.** Run `scratch-r2/medians.py mla`: every row has at least one launch, and every field is finite. The
+table gives median measured/predicted at PRIOR_MU, waves form:
+
+| table / kernel_source | before | after |
+|---|---|---|
+| context_mla default (rc20 / rc29) | 0.980 / 0.984 | 1.017 / 1.024 |
+| context_mla flash_attention 0.5.21 | 0.806 | 0.812 |
+| generation_mla default (rc20 / rc29) | 0.899 / 0.906 | 0.901 / 0.909 |
+| generation_mla flash_attention 0.5.21 | 0.744 | 0.745 |
+| mla_context_module default (rc20 / rc29) | 0.838 / 0.800 | 0.843 / 0.804 |
+| mla_generation_module default | 0.766 | 0.766 |
+| glm53 SGLang 0.5.20 | 0.965 | 0.945 |
+| all other (table, kernel_source) | unchanged | unchanged |
+
+**Still open.**
+- The SGLang 0.5.14 KV store is still guessed (the legacy Triton kernel's grid was not re-read).
+- TRT fmha_v2 context tile: unchanged, guessed.
+- PDL overlap: there is no schema field for it (SGLang 0.5.21 KV store, TRT rope generation).
+- The rc29 attention runs 32-token pages, but the MLA collector forces 64 (`collect_mla.py:51-56`), so FlashMLA
+  pages are unaffected.

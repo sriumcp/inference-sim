@@ -26,6 +26,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lowering"))
 import deepgemm_fp8_block as LD  # noqa: E402
+import inductor_fp8_quant as LQ  # noqa: E402
 import sglang_trtllm_fp8 as LS  # noqa: E402
 import vllm_fp8_linear as LV  # noqa: E402
 
@@ -102,7 +103,9 @@ def _lowered(df):
             elif src == "CutlassFp8BlockScaledMMKernel":
                 r = LV.cutlass_fp8_block_configs(Mi, Ni, Ki, v)
                 put(m, r, tiles=np.asarray(r["tiles_m"], float) * np.asarray(r["tiles_n"], float), promo=1.0)
-                quant(m, LV.quant_pass(Mi, Ki, "group128", v))
+                # Round 2: the collector's QuantFP8 here is forward_native under Inductor, not the
+                # CUDA per_token_group_quant (lowering/inductor_fp8_quant.py group_quant_launch).
+                quant(m, LQ.group_quant_launch(Mi, Ki, v))
             elif src == "FlashInferFp8BlockScaledMMKernel":
                 r = LV.flashinfer_fp8_block_configs(Mi, Ni, Ki, v)
                 put(m, r, tiles=np.asarray(r["tiles_m"], float) * np.asarray(r["tiles_n"], float), promo=1.0)
@@ -112,10 +115,17 @@ def _lowered(df):
                 ok = np.asarray(r["valid"], bool)
                 put(m & np.isin(np.arange(len(df)), i[ok]), {k: (np.asarray(v_)[ok] if np.ndim(v_) else v_)
                                                               for k, v_ in r.items()}, swap=np.zeros(ok.sum(), bool), promo=1.0)
-                kind = "group128" if src.startswith("DeepGemm") else "sgl_per_token_group128"
-                # SGLang 0.5.14/0.5.21's group-128 quant was lowered only at 0.5.20; ASSUMED the same
-                # kernel there (FEATURES.md lists it as unverified).
-                q = LV.quant_pass(Mi, Ki, kind, v) if kind == "group128" else LS.quant_pass(Mi, Ki, kind, "0.5.20")
+                # Round 2 (audit/audit_dense.json): SGLang quant per version, from the code that ran:
+                #   0.5.14 -> JIT v2 kernel (sglang@v0.5.14:python/sglang/srt/layers/quantization/
+                #     fp8_kernel.py:543-580); 0.5.20 / 0.5.21 -> JIT per_token_group_quant with
+                #     column-major TMA-aligned scales (sglang@v0.5.21:python/sglang/kernels/ops/
+                #     quantization/fp8_kernel.py:488-619, identical to v0.5.20).
+                if src.startswith("DeepGemm"):
+                    q = LV.quant_pass(Mi, Ki, "group128", v)
+                elif v == "0.5.14":
+                    q = LS.quant_pass(Mi, Ki, "sgl_per_token_group128_jit_v2", v)
+                else:
+                    q = LS.quant_pass(Mi, Ki, "sgl_per_token_group128_colmajor", v)
                 quant(m, q)
             elif src == "sglang_sgl_kernel_fp8_scaled_mm":
                 put(m, LS.sgl_fp8_scaled_mm_configs(Mi, Ni, Ki, v))

@@ -185,7 +185,8 @@ calls in one CUDA graph and replays it, so latency is per call. Every launch is 
   These launches are `graph=0`.
 
 repeat_n is 10 on these rows:
-- the GLM conv rows (both engines)
+- the vLLM GLM conv rows (Round 2 correction: the sglang/0.5.20 conv and chunk_kda rows use repeat_n=1,
+  aisim@de7e99297 sglang/collect_kda.py:1078,1124)
 - the vLLM GLM decode rows
 - the sglang GLM decode rows (collector @71650b7c8 vllm 993-994, 1153-1154, 1199-1200; sglang 1189-1199, 1222)
 
@@ -375,3 +376,55 @@ The three outliers:
 - Neither could be confirmed from source without the autotune winner. Not tuned.
 
 KDA, Mamba2 and the conv kernels are unchanged this round. No eager-timed rows were found beyond vLLM dev `causal_conv1d_fn_qkv3`. Its host work is Python/NumPy list building (`collect_kda.py:291-301`), not countable framework ops, so `host_ops` was not set (it still predicts about 3× low).
+
+## Round 2 (audit/audit_dense.json fixes; prior coefficients, `waves`, medians before → after)
+
+Provenance is now attached per (collection, kernel_source) by `_r2()` (rules `_R2_GDN`, `_R2_M2`, `_R2_KDA`):
+each launch's `cite` gains `R2: <collector@commit / engine cite>`, and rows the audit could not verify, or whose
+structure the schema cannot carry, are forced to guessed=1 with the reason in the cite. The "COL @8ae6b658"
+references above are superseded for the Oct-2026 collections by the commits below.
+
+**Structural changes**
+1. **KDA vllm/0.31.0 `flashkda_fwd`**: added three ATen non-contiguous copy launches for `q/k/v.contiguous()`
+   inside `run_prefill_core` (aisim@de7e99297 vllm/collect_kda.py:1007, 1020-1022; q/k/v are views of
+   `conv_out.split(proj)` with row stride 3P). Each reads and writes T·P bf16; 128 thr × 8 elems/CTA
+   (pytorch@v2.13.0 aten/src/ATen/native/cuda/CUDALoops.cuh:678-680). `gather_initial_states`/`scatter_states`
+   launch with PDL (vllm@v0.31.0 gather_initial_states.py:81, scatter_states.py:104): guessed=1. Median 1.64 → 1.16.
+2. **GDN sglang/0.5.21 `flashinfer_chunk_gated_delta_rule`**: dropped `idx_clamp_to_int64`, `state_gather`,
+   `cu_seqlens_to_int64`. The collector computes them before `run_gdn_scan` (aisim@5c0f54a55b
+   sglang/collect_gdn.py:373-376); g, beta and the state pool are fp32 (:282-301), so the `.to(float32)` calls in
+   the timed body are no-ops. Kept l2norm ×2 (:379), exp_g (:384), FI18 (:380-392), index_copy_ (:393). The
+   call-form guess on exp_g, index_copy and the FI18 wrapper is cleared (FI18 internal guesses kept). Median 0.80 → 0.98.
+3. **GDN trtllm/1.3.0rc29 `chunk_gated_delta_rule_flashinfer`**: added the beta bf16→fp32 cast
+   (TensorRT-LLM@v1.3.0rc29 tensorrt_llm/_torch/modules/fla/flashinfer_chunk.py:110; the audit's ":89" is a
+   different line numbering, re-read here). Call path: collector aisim@3c6b058f2f trtllm/collect_gdn.py:274-375,
+   785-814 → gdn_mixer.py:68-84 → flashinfer_chunk.py. q/k/v are separate contiguous tensors in the collector, so
+   the :98-100 `.contiguous()` are no-ops; `use_qk_l2norm_in_kernel` defaults False. Median 0.99 → 0.93.
+
+**guessed=1 added (reason in cite)**
+- TRT-LLM GDN rc20 and rc29, mamba2 rc20: `allow_graph_fail=True` and `used_cuda_graph` not recorded
+  (aisim@3c6b058f2f collector/helper.py:219,307,403; aic@dec5f4cd2 collect_mamba2.py:231,282,332,388,518).
+  graph=1 is kept as the best guess. mamba2 rc29 (aisim@6260c770d7) uses the default allow_graph_fail=False
+  (:293-294), so its graph=1 is certain.
+- vLLM ≥0.30 Triton conv kernels (GDN 0.30.0, KDA 0.31.0): `launch_pdl=is_arch_support_pdl()`
+  (vllm@v0.30.0/v0.31.0 causal_conv1d.py:62-87,757,1275); back-to-back calls in the repeat_n=10 graph overlap,
+  and the schema has no PDL field. Consistent with conv_update minima of 1.3 us (V30) and 0.8 us (KDA V31).
+- UNVERIFIABLE: GDN vllm/0.24.0 (collector ref 'unknown'; nearest aic@9b71d8d12), GDN sglang/0.5.14
+  (ref 5a1834df28 not public), KDA sglang/0.5.16 (kimi-k3 branch engine; collector aic@72b6c0eeb8),
+  KDA vllm/0.1.dev19262 (preview b6bbf29dd). Score separately.
+
+**Citation-only**
+- GDN: vllm/0.25.0 → aisim@cbaf51b64f collect_gdn.py (runtime vllm@dd10e03f95); vllm/0.30.0 → aisim@ee219cc60e;
+  sglang/0.5.21 conv/decode → aisim@5c0f54a55b :317-343, :772-799 plus the v0.5.21 dispatcher
+  (srt/layers/attention/mamba/causal_conv1d.py:84-101); fused_qkvzba call form → :700-760 (occupancy still guessed);
+  S14 conv update → sglang@v0.5.14 causal_conv1d_triton.py:575,991-1092 (not the vLLM file); TRT-LLM rc29 →
+  aisim@3c6b058f2f :158,296-327 (conv), :551-571 (update; the audit's :494 is not the update lane), :392-466 (decode).
+- mamba2 rc29 → aisim@6260c770d7 collect_mamba2.py: token-major layout confirmed at :146-178 (regs still guessed),
+  conv_update :700-724, SSU tie-hdim call form :222-236,647-650, SSD :383-432 (autotune picks stay guessed).
+- KDA sglang/0.5.20 and vllm/0.31.0 → aisim@de7e99297 (pr/514, == bf65f5b0e; hash of meta ref 572c7ba30e
+  reproduced), replacing @71650b7c8. Timing note corrected above (sglang GLM conv repeat_n=1).
+
+**Self-check**: every row has ≥1 launch, all fields finite. Median measured/predicted changed only for the
+three structural items above; every other (table, kernel_source) median is unchanged.
+**Not modelled**: PDL overlap (needs a schema field); the TRT-LLM eager fallback, if it happened.
+

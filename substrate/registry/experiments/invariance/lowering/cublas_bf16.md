@@ -278,3 +278,13 @@ Further sm90 names (192x96_64x5_4x1, 128x128_64x6_2x1, coopA/coopB variants, the
 - `guess_config(M,N,K)`: an **unvalidated** prior (wave × padding × K-loop score). It gets 2/7 tiles right on TensorRT#4955 shapes: it hits 256x96 and 64x56 and misses 128x160, 192x208, 32x64 and 24x64. Treat it as a structured prior to fit, not a prediction.
 - `stages_for_tile`: `min(16, floor(212992 / ((Tm+Tn)·64·2)))`, which matches 19/20 named sm90 kernels. The miss is `hsh_192x192` (observed 3, fit 4). (`nvjet_tst_128x128_64x4_1x2_coopA` from nsys-ai#575 is a second known exception, not in the table.)
 - `decode_nvjet_name`, `examples` (20 named kernels with URLs), `tile_only_examples` (TensorRT#4955) and `check_examples()`, which runs the decode, space-membership, stage-rule and guess checks.
+
+## Round 2 (audit/audit_dense.json)
+
+The audit marks every cuBLAS/cuBLASLt row UNVERIFIABLE: a closed heuristic picks the kernel. This
+covers vLLM F.linear 0.24/0.25/0.30/0.31, sglang_torch_linear 0.5.14/0.5.20/0.5.21, and TRT-LLM
+bf16/fp8 rc20/rc29.
+
+In `breadth/lower_gemm.py`, every launch of a row without a source-lowered GEMM config now carries
+guessed=1, including its quant and split-K launches. Its cite starts with "UNVERIFIABLE
+(audit/audit_dense.json)", so these rows are scored separately. The medians did not change.

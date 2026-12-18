@@ -126,3 +126,13 @@ There was no switch from CUDA to Triton or `torch.compile` on the CUDA block pat
 - Whether DeepGEMM is installed, which decides whether the CUTLASS block kernel is reached at all.
 - The 16 B alignment of `x.data_ptr()`, which gates the v0.31.0 register path.
 - Exact `sizeof` of empty EVT storage. The stage counts are robust to it, as noted above.
+
+## Round 2 (audit/audit_dense.json)
+
+- `quant_pass('group128')` docstring corrected: the "+quant_fp8 force-enabled" claim holds only for a
+  model `VllmConfig` with block-quantised weights (`has_blocked_weights` reads `self.quant_config`,
+  vllm@v0.31.0 `vllm/config/vllm.py:1756-1771`). In the collector (`VllmConfig()`, aisim@cbaf51b64f
+  `collector/vllm/collect_gemm.py:254`, ee219cc60e `:253`, bf65f5b0e `:342`) CUTLASS-block rows run the
+  Inductor kernel (`inductor_fp8_quant.group_quant_launch`). `'group128'` stays correct for the DeepGEMM
+  branch, which calls `fp8_utils.per_token_group_quant_fp8` directly (vllm@v0.31.0
+  `scaled_mm/flashinfer.py:274-313`).

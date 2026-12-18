@@ -129,15 +129,26 @@ class Invariant(Model):
 # ------------------------------------------------------------------------------------- v2
 # Features added after v1, each from the collectors' code (FEATURES.md), never from a timing.
 TILES_V2 = TILES + [(16, 128), (32, 128), (16, 256), (32, 256), (64, 32), (128, 32)]  # swap-AB small-M tiles
-H200_TOTAL_MEMORY = 150109880320  # torch total_memory, catalog h200.yaml MemoryGiB
+H200_TOTAL_MEMORY = 150109880320
+L2_DEVICE_BYTES = 52428800  # cudaDevAttrL2CacheSize on H100/H200 (lowering/hopper_facts.yaml:68)  # torch total_memory, catalog h200.yaml MemoryGiB
 
 
 def copies(df):
     """How many weight copies one timed replay cycles through, and whether they share the input.
 
-    vllm/collect_gemm.py:351 -- 1 for fp8_block, else 6, one shared x.
-    sglang/collect_gemm.py:417-436 (and collect_gemm_0520.py:226-230) -- 45% memory budget, 1..6, own x/out.
-    trtllm/collect_gemm.py:179 -- max(1, min(5, ceil(L2 / weight bytes))).
+    Cites at the collector commit that produced each collection (audit/audit_dense.json):
+    vLLM -- 1 for fp8_block, else 6, one shared x: aisim@cbaf51b64f:python/aisimulate/collector/
+      vllm/collect_gemm.py:263 (0.25.0), aisim@ee219cc60e:...:262 (0.30.0), aisim@bf65f5b0e:...:351
+      (0.31.0, hash-verified stand-in for 572c7ba30e); aic@d5bad971c:collector/vllm/collect_gemm.py (0.24.0).
+    SGLang -- 45% memory budget, 1..6, own x/out: aic@e23be5a79:collector/sglang/collect_gemm.py:294-298
+      (0.5.14), aisim@5c0f54a55b:python/aisimulate/collector/sglang/collect_gemm.py:404-408 (0.5.21).
+      sglang/0.5.20 ran collect_gemm_0520.py, whose persistent bytes differ (Round 2):
+      fp8_block adds N*K + M*K + 4N + 4M, fp8 adds nothing (aisim@bf65f5b0e:python/aisimulate/
+      collector/sglang/collect_gemm_0520.py:216-228).
+    TRT-LLM -- max(1, min(5, ceil(L2 / weight bytes))) with L2 = cudaDeviceGetAttribute(
+      cudaDevAttrL2CacheSize) (aic@dec5f4cd2:collector/trtllm/collect_gemm.py:54-62,177-179 for rc20;
+      aisim@3c6b058f2f:python/aisimulate/collector/trtllm/collect_gemm.py:182-184 for rc29) =
+      52428800 B on H100/H200 (lowering/hopper_facts.yaml:68).
     """
     M = df["m"].to_numpy(float); N = df["n"].to_numpy(float); K = df["k"].to_numpy(float)
     dt = df["gemm_dtype"].to_numpy(); fw = df["fw"].to_numpy()
@@ -149,13 +160,20 @@ def copies(df):
     pers = pers + np.select([dt == "bfloat16", dt == "fp8", dt == "fp8_block"],
                             [N * K * 2, N * K + M * K + N * 4 + M * 4,
                              N * K + np.ceil(N / 128) * np.ceil(K / 128) * 4], 0)
+    # sglang/0.5.20: collect_gemm_0520.py@bf65f5b0e:216-222 (fp8_block persistent N*K+M*K+4N+4M,
+    # fp8 has no branch there -> nothing added)
+    s20 = (fw == "sglang") & (df["collection"].to_numpy() == "sglang/0.5.20")
+    pers20 = M * K * 2 + M * N * 2 + np.select([dt == "bfloat16", dt == "fp8_block"],
+                                               [N * K * 2, N * K + M * K + N * 4 + M * 4], 0)
+    pers = np.where(s20, pers20, pers)
     trans = np.where(dt == "bfloat16", 0, N * K * 4)
+    trans = np.where(s20 & (dt == "fp8"), 0, trans)
     budget = H200_TOTAL_MEMORY * 0.45
     cs = np.where(pers + trans >= budget, 1, np.clip((budget - trans) // np.maximum(pers, 1), 1, 6))
     c[s] = cs[s]
     t = fw == "trtllm"
     wb = N * K * np.where(dt == "bfloat16", 2, 1)
-    c[t] = np.clip(np.ceil(50e6 / wb[t]), 1, 5); shared[t] = True
+    c[t] = np.clip(np.ceil(L2_DEVICE_BYTES / wb[t]), 1, 5); shared[t] = True
     return c, shared
 
 

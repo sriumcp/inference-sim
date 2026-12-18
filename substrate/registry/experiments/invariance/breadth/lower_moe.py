@@ -12,10 +12,11 @@ by re-running the collector's generators (helper.py balanced_logits :2780, power
 as the collectors average 5 logits sets per timed call.
 
 Citation keys (all paths are inside the scratchpad clones named in BRIEF.md):
-  COL   = AISimulate collector @ AISIM_SHA (common.py), python/aisimulate/collector/...
-  VLLM  = src-vllm/repo at the collection tag (v0.19.0 / v0.24.0 / v0.25.0 / v0.30.0 / v0.31.0)
-  SGL   = src-sglang at the collection tag (v0.5.6.post2 / v0.5.10 / v0.5.14 / v0.5.20 / v0.5.21)
-  TRT   = src-trtllm at the collection tag (v1.3.0rc10 / rc20 / rc23 / rc29)
+  COL   = the collector file@commit that PRODUCED each collection (Round 2, audit/AUDIT_moe_sparse_comm.md):
+          src-aic = ai-dynamo/aiconfigurator clone, AISim = aisim-src/repo; per collection in COLLECTOR below,
+          appended to every launch's cite by _recite().
+  VLLM@<tag>, SGL@<tag>, TRT@<tag>, FI@<tag> = engine / library source at the tag whose lines were read;
+          every launch also carries the row's own engine tag (_recite), with moved files re-pathed.
 """
 from __future__ import annotations
 
@@ -45,27 +46,114 @@ THREADS_SM = 2048
 BMS = (1, 8, 16, 32, 48, 64, 128, 256)
 
 # ------------------------------------------------------------------------------------ citations
-C_COL_V = "COL:vllm/collect_moe.py:897-970 (FusedMoE module call, benchmark_with_power CUDA graph, 5 logits/iter for power_law)"
-C_COL_V19 = ("AIC=github.com/ai-dynamo/aiconfigurator@ed15900c (the commit that added the h200 vLLM 0.19.0 data): "
-             "collector/vllm/collect_moe_v2.py:463-474 (topk+softmax outside the timed call), :554-593 "
-             "(timed region = fused_experts only), :597-604 (benchmark_with_power, graph w/ eager fallback)")
-C_COL_S = "COL:sglang/collect_moe.py:463-620,1074-1124 (direct fused_moe w/ override_config, or framework layer; graph)"
-C_COL_T = "COL:trtllm/collect_moe.py:740-790 (create_moe().forward, autotuned, graph w/ eager fallback)"
-C_COL_DE = "COL:wideep/sglang/collect_deepep_moe.py:430-640 (context: run_moe_core eager, cuda events) / :663-900 (generation: graph)"
-C_COL_WT = "COL:wideep/trtllm/collect_moe_compute.py:1080-1180 (router on dp tokens + fused_moe on rank0 tokens; graph)"
-C_TOPK_V = "VLLM:csrc/libtorch_stable/moe/topk_softmax_kernels.cu:602-616 (topkGating, WARPS_PER_TB rows/CTA)"
-C_ALIGN_V = "VLLM:csrc/libtorch_stable/moe/moe_align_sum_kernels.cu:497-585 (small-batch 1 CTA if numel<1024&&E<=64 else align<<<2,1024>>> + sort<<<numel/256>>>)"
-C_PAD_V = "VLLM:vllm/model_executor/layers/fused_moe/moe_align_block_size.py:74-80 (max_num_tokens_padded)"
-C_TRI_V = "VLLM:vllm/model_executor/layers/fused_moe/fused_moe.py:706-770 (grid=cdiv(EM,BM)*cdiv(N,BN)), :1425-1471 (naive block assignment), :999-1075 (E=..,N=..,device_name=NVIDIA_H200 JSON), :1203-1300 (default config)"
-C_TRI_S = "SGL:python/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe_triton_config.py:52-150 (configs/triton_*/E=..,N=..,device_name=NVIDIA_H200 JSON, newest-first fallback), :153-240 (default); COL:sglang/collect_moe.py:1166-1181 (same config both GEMMs)"
-C_FLOW_V = "VLLM:vllm/model_executor/layers/fused_moe/fused_moe.py:1537-1740 (quant a1, align, w13, act, quant a2, zero cache3 if expert_map, w2, moe_sum)"
-C_FLOW_S = "SGL:python/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe.py:358-760 (align, w13, silu_and_mul, w2, moe_sum_reduce)"
-C_MARLIN = "VLLM:vllm/model_executor/layers/fused_moe/experts/marlin_moe.py:315-381 (block_size_m loop, 2x moe_wna16_marlin_gemm, act, sum); VLLM:csrc/libtorch_stable/moe/marlin_moe_wna16/ops.cu:132-146,488-533 (thread cfg, grid=sms*blocks_per_sm)"
-C_CUT_T = "TRT:cpp/tensorrt_llm/kernels/cutlass_kernels/moe_gemm/moe_kernels.cu:4232-4300 (prologue fused<=256 tok else 3-step, expandInputRows, setupTmaWS, gemm1, act, gemm2, finalize), :4429 (strides kernel)"
-C_TILE_T = "TRT:cpp/tensorrt_llm/kernels/cutlass_kernels/cutlass_heuristic.cpp:221-241 (grouped sm90 tiles 128x{16,32,64,128,256},256x128; swap_ab tactic :4509) - autotuner choice -> alts"
-C_ROUTE_T = "TRT:tensorrt_llm/_torch/modules/fused_moe/routing.py:751-761 (renorm_moe_routing_op, torch.topk+softmax if E>512)"
-C_OAI = "VLLM:vllm/model_executor/layers/fused_moe/experts/gpt_oss_triton_kernels_moe.py (routing + 2x matmul_ogs, fused swiglu); TRT collect_moe.py:440-450 (Hopper gpt-oss -> TritonFusedMoE)"
-C_DG = "SGL:python/sglang/srt/layers/moe/ep_moe/layer.py DeepEPMoE.run_moe_core (deep_gemm runner: ep_scatter, m_grouped_fp8_gemm_nt_contiguous/masked, silu_and_mul(+quant), ep_gather)"
+# Round 2: every engine cite names the tag whose lines were read; _recite() appends the row's own tag and
+# the producing collector (COLLECTOR) to every launch.
+C_COL_V = "COL (per collection, see COLLECTOR): FusedMoE module forward incl. router; benchmark_with_power CUDA graph (no allow_graph_fail -> capture failure raises); power_law 5 forwards/replay /5"
+C_COL_V19 = ("src-aic@ed15900c6:collector/vllm/collect_moe_v2.py:450-480 (topk+softmax outside the timed call), :554-607 "
+             "(timed region = fused_experts only), :602 (benchmark_with_power allow_graph_fail=True: graph w/ silent eager fallback)")
+C_COL_S = "COL (per collection): direct fused_moe w/ override_config (select_experts + 3 copies, or rank-0 clamp when EP>1) or framework layer (TopK + FusedMoE); graph"
+C_COL_T = "COL (per collection): create_moe().forward, autotuned, benchmark_with_power allow_graph_fail=True"
+C_COL_DE = "src-aic@9bfd8e68c (0.5.6.post2) / @feebdae3d (0.5.10):collector/wideep/sglang/collect_deepep_moe.py (context: run_moe_core eager, cuda events; fake dispatch, compute only) / (generation: graph)"
+C_COL_WT = "src-aic@297f15061:collector/wideep/trtllm/collect_wideep_moe_compute.py (router on dp tokens + fused_moe on rank0 tokens, compute only; graph)"
+C_TOPK_V = "VLLM@v0.24.0:csrc/libtorch_stable/moe/topk_softmax_kernels.cu:602-616 (topkGating, WARPS_PER_TB rows/CTA)"
+C_ALIGN_V = "VLLM@v0.24.0:csrc/libtorch_stable/moe/moe_align_sum_kernels.cu:497-585 (small-batch 1 CTA if numel<1024&&E<=64 else align<<<2,1024>>> + sort<<<numel/256>>>)"
+C_ALIGN_V19 = "VLLM@v0.19.0:csrc/moe/moe_align_sum_kernels.cu:491-590 (same small-batch / align+sort split)"
+C_PAD_V = "VLLM@v0.24.0:vllm/model_executor/layers/fused_moe/moe_align_block_size.py:74-80 (max_num_tokens_padded)"
+C_TRI_V = "VLLM@v0.24.0:vllm/model_executor/layers/fused_moe/fused_moe.py:706-770 (grid=cdiv(EM,BM)*cdiv(N,BN)), :1425-1471 (_prepare_expert_assignment: naive block assignment), :999-1075 (E=..,N=..,device_name=NVIDIA_H200 JSON), :1203-1300 (default config)"
+C_TRI_V19 = "VLLM@v0.19.0:vllm/model_executor/layers/fused_moe/fused_moe.py:725-860 (grid), :1018-1030,:1323-1352 (config: E=local,N=local H200 JSON), :1223-1320 (default), :1796-1806 (naive block assignment)"
+C_TRI_S = "SGL@v0.5.14:python/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe_triton_config.py:52-150 (configs/triton_*/E=..,N=..,device_name=NVIDIA_H200 JSON, exact then newest-first), :153-240 (default); same config both GEMMs on the direct path (override_config)"
+C_TRI_S10 = "SGL@v0.5.10:python/sglang/srt/layers/moe/fused_moe_triton/fused_moe_triton_config.py:60-115 (get_moe_configs: exact triton_3_5_1 then [3.4.0,3.3.1,3.2.0,3.1.0], else default); override_config both GEMMs"
+C_FLOW_V = "VLLM@v0.24.0:vllm/model_executor/layers/fused_moe/experts/triton_moe.py:198-528 (TritonExperts.apply: quant a1, _prepare_expert_assignment, w13, act(+quant), w2, moe_sum)"
+C_FLOW_V19 = "VLLM@v0.19.0:vllm/model_executor/layers/fused_moe/fused_moe.py:1633-1890 (fused_experts_impl: quant a1, align, w13, act, quant a2, cache3.zero_() if expert_map :1849, w2, moe_sum)"
+C_FLOW_S = "SGL@v0.5.14:python/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe.py:358-760 (align, w13, act, w2, moe_sum_reduce)"
+C_FLOW_S10 = "SGL@v0.5.10:python/sglang/srt/layers/moe/fused_moe_triton/fused_moe.py (align, w13, silu_and_mul, w2; k=2 torch.add, T<=32&k>2 collector-patched torch.sum+mul_, else moe_sum_reduce :637-658)"
+C_MARLIN = "VLLM@v0.24.0:vllm/model_executor/layers/fused_moe/experts/marlin_moe.py:315-381 (block_size_m loop, 2x moe_wna16_marlin_gemm, act, sum), :175-176 (output.zero_() if expert_map); VLLM@v0.24.0:csrc/libtorch_stable/moe/marlin_moe_wna16/ops.cu:132-146,488-533 (thread cfg, grid=sms*blocks_per_sm)"
+C_MARLIN30 = "VLLM@v0.30.0:vllm/model_executor/layers/fused_moe/experts/marlin_moe.py:300-330 (M=ceil(M*E_local/E_global) for block_size_m when global_num_experts given), :366-372 (pad-aware moe_sum, no output.zero_)"
+C_MARLIN_S = "SGL@<tag>:python/sglang/srt/layers/moe/fused_moe_triton/fused_marlin_moe.py (v0.5.10 :103-215, v0.5.14 :138-152,174-320, v0.5.21 :240-425): workspace torch.zeros, use_atomic_add on sm90 except mxfp4, cache3.zero_ if expert_map, moe_sum_reduce / torch.sum (mxfp4 0.5.14) / moe_topk_sum (mxfp4 0.5.21)"
+C_CUT_T = "TRT@v1.3.0rc20:cpp/tensorrt_llm/kernels/cutlass_kernels/moe_gemm/moe_kernels.cu:4232-4300 (prologue fused<=256 tok else 3-step, expandInputRows, setupTmaWS, gemm1, act, gemm2, finalize), :511-576 (fused prologue only for topk in {1,2,4,6,8} and log2(El+1)+1<=9), :4429 (strides kernel)"
+C_TILE_T = "TRT@v1.3.0rc20:cpp/tensorrt_llm/kernels/cutlass_kernels/cutlass_heuristic.cpp:221-241 (grouped sm90 tiles 128x{16,32,64,128,256},256x128; swap_ab tactic moe_kernels.cu:4490) - autotuner choice -> alts"
+C_ROUTE_T = ("TRT@<tag>:tensorrt_llm/_torch/modules/fused_moe/routing.py RenormalizeMoeRoutingMethod.apply (renorm_moe_routing_op, "
+             "else apply_pytorch: topk, idx .to(int32), values .to(float32), softmax): torch path if E>128|k>8 at rc10 (:465), "
+             "E>512|k>16 at rc20 (:757) / rc23 (:764) / rc29 (moe/fused_moe/routing.py:828)")
+C_ROUTE_T29 = ("TRT@v1.3.0rc29:tensorrt_llm/_torch/moe/fused_moe/routing.py:348-470 (Deepseekv3RoutingImpl.noaux_tc: fused "
+               "torch.ops.trtllm.noaux_tc_op unless n_group>1&(k>8|E>256|E/ng>32) or E>1024|k>32), :464-470 (idx .to(int32)); "
+               "AISim@3c6b058f:python/aisimulate/collector/trtllm/collect_moe.py:543-566 (DeepseekV3Gate for shapes whose case YAML "
+               "declares routing DeepSeekV3; fp32 router logits)")
+C_OAI = "VLLM@v0.24.0:vllm/model_executor/layers/fused_moe/experts/gpt_oss_triton_kernels_moe.py (OAITritonMxfp4ExpertsMonolithic: triton_kernels routing + 2x matmul_ogs, fused swiglu); opt_flags heuristic not traced"
+C_OAI_T = ("TRT@<tag>:tensorrt_llm/_torch/modules/fused_moe/fused_moe_triton.py TritonEPRouter.__call__ (rc20 :183-240: triton_kernels "
+           "topk -> bitmatrix metadata -> ragged metadata -> gate gather; ep>1 adds _routing_shift_bitmatrix_range, "
+           "_routing_clear_bitmatrix, compaction, metadata recompute), matmul_ogs w13 (fused swiglu iff beta==1) + w2 scatter")
+C_DG = ("SGL@v0.5.6.post2/v0.5.10:python/sglang/srt/layers/quantization/fp8.py Fp8MoEMethod.apply (v0.5.10 :1575-1611) -> "
+        "moe_runner/deep_gemm.py (v0.5.10 :134-215 _run_contiguous_gemm, :254,:320 masked path get_mn_major_tma_aligned_tensor, "
+        ":497-614 pre/post permute); ep_moe/kernels.py (ep_scatter :715-790, silu_and_mul_masked_post_quant :390-410)")
+C_DG_HEUR = ("DeepGEMM sgl-project@ffe2b6b9:csrc/jit_kernels/heuristics/common.hpp:153-220 (get_best_config: block_m 128 for "
+             "contiguous / {64,128} masked, block_n by waves then last-wave util), sm90.hpp:14-20,44-70 (block_n 16..256 step 16, "
+             "1D2D block_n>128 only 144/160/192); impls/smxx_layout.hpp:111-141 (transpose_fp32 grid (cdiv(mn,64), groups), 512 thr)")
+C_BS_T = ("TRT@v1.3.0rc20 (identical rc10, rc29):cpp/tensorrt_llm/kernels/cutlass_kernels/fp8_blockscale_gemm/fp8_blockscale_gemm_kernel.cuh:854-893 "
+          "(grouped_gemm_dispatch: expected_m>=32 on 132 SMs -> GroupedWithOffset, else swapAB), cpp/include/tensorrt_llm/deep_gemm/"
+          "jit_utils.cuh:144-245 (get_best_gemm_config: block_m 64 if m<=64 else 128, block_n 16..128 step 8 by waves / last-wave "
+          "util), fp8_blockscale_gemm.cu:93-140 (moeGemm internal 1x128 act quant), moe_kernels.cu:4188 (expected_m = "
+          "cdiv(rows*k, E_global)), :3259-3305 (BlockScaleFC1/FC2: gemm, doActivation, gemm, finalize)")
+C_BS_FI = ("FI@v0.6.12/v0.6.13/v0.6.18.post1 (identical):csrc/nv_internal/tensorrt_llm/kernels/cutlass_kernels/fp8_blockscale_gemm/"
+           "fp8_blockscale_gemm_kernel.cuh:1461-1500 (grouped_gemm_dispatch, same code as TRT), csrc/nv_internal/tensorrt_llm/"
+           "deep_gemm/jit_utils.cuh:64-200 (get_best_gemm_config)")
+
+# Producing collector per (table, collection) (audit_moe_sparse_comm.json "collector"; hashes matched by the audit)
+COLLECTOR = {
+    ("moe", "vllm/0.19.0"): "src-aic@ed15900c6:collector/vllm/collect_moe_v2.py:554-607",
+    ("moe", "vllm/0.24.0"): "src-aic@d5bad971c:collector/vllm/collect_moe.py:565-583 (+ rows appended by @04036a56c, @dbb322e6f, @1982d8d4b; timed region byte-identical)",
+    ("moe", "vllm/0.25.0"): "AISim@cbaf51b6:python/aisimulate/collector/vllm/collect_moe.py:815-833",
+    ("moe", "vllm/0.30.0"): "AISim@ee219cc6:python/aisimulate/collector/vllm/collect_moe.py:833-851",
+    ("moe", "vllm/0.31.0"): "collector 572c7ba3 NOT RECOVERABLE (UNVERIFIABLE, audit); lowered as the HEAD-equivalent vLLM region",
+    ("moe", "sglang/0.5.10"): "src-aic@af05a670a:collector/sglang/collect_moe.py:187-345 (Marlin), :470-560 (Triton direct), :756-775 (rank-0 workloads + clamp when EP>1); no framework path",
+    ("moe", "sglang/0.5.14"): "src-aic@e23be5a79:collector/sglang/collect_moe.py:1069-1081 (framework-layer condition), :700-760 (framework TopK + FusedMoE), :340-400 (direct path)",
+    ("moe", "sglang/0.5.20"): "collector 572c7ba3 NOT RECOVERABLE (UNVERIFIABLE, audit); lowered as the 0.5.21-equivalent region",
+    ("moe", "sglang/0.5.21"): "AISim@5c0f54a5:python/aisimulate/collector/sglang/collect_moe.py:1509-1521 (framework-layer condition)",
+    ("moe", "trtllm/1.3.0rc10"): "src-aic@512d2d362:collector/trtllm/collect_moe_v3.py (pipeline 48436666)",
+    ("moe", "trtllm/1.3.0rc20"): "src-aic@dec5f4cd2:collector/trtllm/collect_moe.py",
+    ("moe", "trtllm/1.3.0rc23"): "src-aic@1982d8d4b:collector/trtllm/collect_moe.py",
+    ("moe", "trtllm/1.3.0rc29"): "AISim@3c6b058f:python/aisimulate/collector/trtllm/collect_moe.py:407-419 (gating), :543-569 (routing), :589-590 (activation_type passed only if create_moe accepts it)",
+    ("wideep_moe", "trtllm/1.3.0rc10"): "src-aic@297f15061:collector/wideep/trtllm/collect_wideep_moe_compute.py",
+    ("wideep_context_moe", "sglang/0.5.6.post2"): "src-aic@9bfd8e68c:collector/wideep/sglang/collect_deepep_moe.py:207 (num_recv unpadded for uniform)",
+    ("wideep_context_moe", "sglang/0.5.10"): "src-aic@feebdae3d:collector/wideep/sglang/collect_deepep_moe.py:241,339-351",
+    ("wideep_generation_moe", "sglang/0.5.6.post2"): "src-aic@9bfd8e68c:collector/wideep/sglang/collect_deepep_moe.py (graph)",
+    ("wideep_generation_moe", "sglang/0.5.10"): "src-aic@feebdae3d:collector/wideep/sglang/collect_deepep_moe.py (graph)",
+}
+# (table, kernel_source, collection) the audit could not verify -> guessed=1 with the reason
+UNVERIFIABLE = {
+    ("moe", "vllm_mxfp4_moe", "vllm/0.19.0"): "backend (OAI Triton / FI cutlass / Marlin) depends on the unrecorded contributor env; src-aic@5ca6469e8:collector/vllm/collect_moe_v2.py:551-571",
+    ("moe", "vllm_fp8moe_triton_tritonexperts", "vllm/0.31.0"): "producing collector 572c7ba3 not recoverable",
+    ("moe", "vllm_fp8moe_flashinfer_cutlass_flashinferexperts", "vllm/0.31.0"): "producing collector 572c7ba3 not recoverable",
+    ("moe", "sglang_fused_moe_triton", "sglang/0.5.20"): "producing collector 572c7ba3 not recoverable",
+}
+
+# Model per shape (H, I, E, k) from the case YAMLs + packaged HF configs at the producing collectors
+# (src-aic@1982d8d4b:collector/cases/models/*_cases.yaml, aic-core/src/aiconfigurator_core/model_configs/*_config.json;
+# same shapes at d5bad971c/e23be5a79 and AISim@5c0f54a5/3c6b058f):
+#   relu2 non-gated: nemotron_h (mlp_hidden_act relu2) -> vLLM relu2_no_mul (collect_moe.py@d5bad971c:96-101),
+#   SGLang sglang_moe_is_gated: false, TRT NON_GATED_MOE_MODELS ["Nemotron-3"] (AISim@3c6b058f:47-50).
+RELU2_SHAPES = {(1024, 2688, 512, 22), (2048, 5120, 512, 22), (2688, 1856, 128, 6), (4096, 2688, 512, 22),
+                (8192, 5120, 512, 22)}
+# vLLM >=0.24 router per model_type (collect_moe.py@d5bad971c:50-146 _resolve_moe_runtime_config ->
+# VLLM@v0.24.0 fused_moe/router/router_factory.py:112-207):
+#   grouped : deepseek_v3/kimi_k2/mimo_v2_flash/glm_moe_dsa/nemotron_h (+kimi_linear @04036a56c:79-86) with bias ->
+#             grouped_topk_router.py:80-110 fused_grouped_topk -> ops.grouped_topk, one launch, grid=T,
+#             block = E-sized (single group) or n_group*32 (csrc/libtorch_stable/moe/grouped_topk_kernels.cu:925-975)
+#   bias    : deepseek_v4/deepseek_ref (ungrouped noaux_tc, sqrtsoftplus), minimax (sigmoid) -> FusedTopKBiasRouter,
+#             one fused kernel (fused_topk_bias_router.py:27-131 ops.topk_softmax/topk_sigmoid/topk_*softplus_sqrt)
+#   llama4  : CustomRoutingRouter -> models/llama4.py:75-84 (fast_topk, .float(), sigmoid, idx .to(int32)) +
+#             prepare_finalize/no_dp_ep.py:68-74 (a1 * topk_weights.to(dtype))
+#   gemma4  : gemma4_fused_routing_kernel_triton (one Triton launch; collect_moe.py@d5bad971c:335-343)
+#   softmax : FusedTopKRouter topk_softmax (qwen*, mixtral, gpt_oss)
+VLLM_ROUTER = {(7168, 2048, 256, 8): ("grouped", 8), (7168, 2048, 384, 8): ("grouped", 1),
+               (4096, 2048, 256, 8): ("grouped", 1), (6144, 2048, 256, 8): ("grouped", 1),
+               (3584, 3072, 896, 16): ("grouped", 1),
+               (4096, 2048, 256, 6): ("bias", 1), (7168, 3072, 384, 6): ("bias", 1),
+               (3072, 1536, 256, 8): ("bias", 1), (6144, 3072, 128, 4): ("bias", 1), (4096, 1280, 288, 8): ("bias", 1),
+               (5120, 8192, 16, 1): ("llama4", 1), (5120, 8192, 128, 1): ("llama4", 1),
+               (2816, 704, 128, 8): ("gemma4", 1)}
+for _s in RELU2_SHAPES:
+    VLLM_ROUTER[_s] = ("grouped", 1)
 
 
 # ------------------------------------------------------------------------------------ workloads
@@ -192,21 +280,27 @@ def workload(T, E, topk, ep, dist, draws=5):
         for _ in range(draws):
             cnt = _power_law_counts(rng, T, E, topk, ep, alpha)
             it.append(_assign(cnt, T, topk))
+    acc_g = []
     for sel in it:
         loc = sel < El
         tok0 = int(loc.any(1).sum())
         cl = np.bincount(sel[loc], minlength=El)[:El]
         acc_s.append(_stats(cl, tok0, topk))
         acc_c.append(_stats(cl, tok0, topk, clamp_extra=int(tok0 * topk - cl.sum())))
+        # Round 2: all experts' tiles (vLLM >=0.24 TritonExperts aligns over global E under EP and the
+        # remote expert -1 tiles still launch: VLLM@v0.24.0 fused_moe.py:1425-1471, moe_align_block_size.py:97-101)
+        cg = np.bincount(sel.ravel(), minlength=E)[:E]
+        acc_g.append({f"g{bm}": float(np.ceil(cg / bm).sum()) for bm in BMS})
     out = {k: float(np.mean([a[k] for a in acc_s])) for k in acc_s[0]}
     out.update({k + "_c": float(np.mean([a[k] for a in acc_c])) for k in acc_c[0]})
+    out.update({k: float(np.mean([a[k] for a in acc_g])) for k in acc_g[0]})
     return out
 
 
-def _rowstats(keys: pd.DataFrame):
+def _rowstats(keys: pd.DataFrame, draws=5):
     """keys: columns T,E,topk,ep,dist -> DataFrame of workload stats aligned to keys."""
     u = keys.drop_duplicates().reset_index(drop=True)
-    st = pd.DataFrame([workload(*r) for r in u.itertuples(index=False)])
+    st = pd.DataFrame([workload(*r, draws=draws) for r in u.itertuples(index=False)])
     u = pd.concat([u, st], axis=1)
     return keys.merge(u, on=list(keys.columns), how="left")
 
@@ -327,13 +421,13 @@ def prep(df, T=None):
     return d
 
 
-def attach_stats(df, d, dist_col="distribution", E=None, ep=None, T=None):
+def attach_stats(df, d, dist_col="distribution", E=None, ep=None, T=None, draws=5):
     keys = pd.DataFrame({"T": (df["num_tokens"] if T is None else pd.Series(T)).astype(np.int64).to_numpy(),
                          "E": (df["num_experts"] if E is None else pd.Series(E)).astype(np.int64).to_numpy(),
                          "topk": df["topk"].astype(np.int64).to_numpy(),
                          "ep": (df["moe_ep_size"] if ep is None else pd.Series(ep)).astype(np.int64).to_numpy(),
                          "dist": df[dist_col].astype(str).to_numpy()})
-    st = _rowstats(keys)
+    st = _rowstats(keys, draws)
     for c in st.columns:
         if c not in ("T", "E", "topk", "ep", "dist"):
             d[c] = st[c].to_numpy(float)
@@ -412,6 +506,51 @@ def build_config_cache(needed):
     return cache
 
 
+SGL_TRITON = {"v0.5.10": (3, 5, 1), "v0.5.14": (3, 6, 0), "v0.5.20": (3, 7, 1), "v0.5.21": (3, 7, 1)}   # audit "versions"
+
+
+def build_down_cache(needed):
+    """Round 2: SGLang framework rows also load <name>_down.json for w2 (SGL@v0.5.21:python/sglang/srt/layers/moe/
+    moe_runner/triton_utils/fused_moe_triton_config.py:54-177 get_moe_configs(down_moe=True): exact installed
+    triton dir, then newest-first; absent -> the up config, no TMA; :264-330 try_get_optimal_moe_config, down
+    BLOCK_SIZE_M forced to the up config's). needed: set of (tag, E, N, dtype)."""
+    cache = _cfg_cache()
+    sgl = f"{SCR}/src-sglang"
+    for tag, E, N, dt in sorted(needed):
+        key = f"sglang|{tag}|{E}|{N}|{dt}|down"
+        if key in cache:
+            continue
+        sel = {"bfloat16": "", "fp8_block": ",dtype=fp8_w8a8,block_shape=[128, 128]"}.get(dt, "")
+        names = [x for x in _git_ls(sgl, tag, "python/sglang/srt/layers/moe")
+                 if x.endswith(f"/E={E},N={N},device_name=NVIDIA_H200{sel}_down.json") and "/configs/triton_" in x]
+        def ver(p):
+            return tuple(int(t) for t in p.split("/configs/triton_")[1].split("/")[0].split("_"))
+        inst = SGL_TRITON.get(tag)
+        order = sorted(names, key=lambda p: (ver(p) != inst, tuple(-v for v in ver(p))))
+        hit = None
+        for pth in order:
+            txt = _git_show(sgl, tag, pth)
+            if txt:
+                hit = {"file": f"sglang@{tag}:{pth}", "cfg": json.loads(txt)}
+                break
+        cache[key] = hit
+        print("cfg", key, "->", hit["file"] if hit else "up", file=sys.stderr, flush=True)
+    json.dump(cache, open(CFG_CACHE, "w"), indent=0, sort_keys=True)
+    return cache
+
+
+def down_cfg(tag, M, E, N, dt):
+    c = _cfg_cache().get(f"sglang|{tag}|{E}|{N}|{dt}|down")
+    if not c:
+        return None
+    keys = sorted(int(k) for k in c["cfg"])
+    m = min(keys, key=lambda x: abs(x - M))
+    cfg = dict(c["cfg"][str(m)])
+    cfg.setdefault("num_warps", 4)
+    cfg.setdefault("num_stages", 3)
+    return cfg, c["file"].split("/")[-1]
+
+
 def _default_cfg(fw, tag, M, E, N, dt):
     if fw == "vllm":
         new = tag >= "v0.25.0"
@@ -443,7 +582,9 @@ def triton_cfg(fw, tag, M, E, N, dt):
     else:
         cfg, src = _default_cfg(fw, tag, M, E, N, dt), "default"
     cfg.setdefault("num_warps", 4)
-    cfg.setdefault("num_stages", 2 if fw == "sglang" else 3)  # triton.Config defaults (num_stages=3 / sgl override 2 guessed)
+    # Round 2: SGLang passes **config to the kernel launch; a config without num_stages gets Triton's default 3
+    # (audit: the round-1 value 2 was a guess)
+    cfg.setdefault("num_stages", 3)
     return cfg, src
 
 
@@ -453,25 +594,154 @@ FW_TAG = {"0.19.0": "v0.19.0", "0.19.1": "v0.19.1", "0.24.0": "v0.24.0", "0.25.0
 
 
 # ------------------------------------------------------------------------------------ families
-def _router(A, d, mask, fw, graph=1, T=None, E=None, alt=0, cite=None):
+def _shape_keys(df):
+    return list(zip(df["hidden_size"].astype(int), df["inter_size"].astype(int), df["num_experts"].astype(int),
+                    df["topk"].astype(int)))
+
+
+def relu2_mask(df):
+    return np.array([s in RELU2_SHAPES for s in _shape_keys(df)])
+
+
+def vllm_router_kind(df):
+    """Router per row for the vLLM >=0.24 FusedMoE collectors (VLLM_ROUTER); 0.19 rows: none (topk outside)."""
+    kind = np.array([VLLM_ROUTER.get(s, ("softmax", 1))[0] for s in _shape_keys(df)], object)
+    ng = np.array([VLLM_ROUTER.get(s, ("softmax", 1))[1] for s in _shape_keys(df)], float)
+    v19 = df["version"].astype(str).str.startswith("0.19").to_numpy()
+    kind[v19] = "none"
+    return kind, ng
+
+
+TRT_DSV3 = None
+
+
+def trt_router_kind(df, E=None):
+    """TRT routing per row: rc29 DeepSeekV3-declared shapes -> fused noaux_tc (C_ROUTE_T29); else
+    Renormalize with the tag's torch-path threshold (C_ROUTE_T)."""
+    tag = df["version"].astype(str).to_numpy()
+    E = df["num_experts"].to_numpy(float) if E is None else np.asarray(E, float)
+    k = df["topk"].to_numpy(float)
+    rc10 = np.array([t.endswith("rc10") for t in tag])
+    torch_path = np.where(rc10, (E > 128) | (k > 8), (E > 512) | (k > 16))
+    kind = np.where(torch_path, "torch", "renorm").astype(object)
+    dsv3 = _trt_dsv3_shapes()
+    rc29 = np.array([t.endswith("rc29") for t in tag])
+    decl = np.array([s in dsv3 for s in _shape_keys(df)])
+    kind[rc29 & decl] = "noaux_tc"
+    return kind
+
+
+@functools.lru_cache(maxsize=None)
+def _trt_dsv3_shapes():
+    """Shapes whose case YAML at AISim@3c6b058f declares sglang_moe_routing_method_type DeepSeekV3
+    (collect_moe.py@3c6b058f:543-566 _declared_moe_routing)."""
+    return frozenset(s for s, v in _case_moe("aisim", "3c6b058f").items()
+                     if any(e.get("sglang_moe_routing_method_type") == "DeepSeekV3" for e in v))
+
+
+CASE_CACHE = os.path.join(SCR, "moe_case_shapes.json")   # generated snapshot of the case YAMLs read below
+
+
+@functools.lru_cache(maxsize=None)
+def _case_moe(repo, commit):
+    """{(H,I,E,k): [case entries]} from the model case YAMLs at a collector commit (snapshot in CASE_CACHE)."""
+    import yaml
+    snap = json.load(open(CASE_CACHE)) if os.path.exists(CASE_CACHE) else {}
+    key0 = f"{repo}|{commit}"
+    if key0 not in snap:
+        if repo == "aisim":
+            rp, root = f"{SCR}/aisim-src/repo", "python/aisimulate/collector/cases/models"
+        else:
+            rp, root = f"{SCR}/src-aic", "collector/cases/models"
+        ent = []
+        for f in _git_ls(rp, commit, root):
+            if not f.endswith(".yaml"):
+                continue
+            try:
+                y = yaml.safe_load(_git_show(rp, commit, f) or "") or {}
+            except Exception:
+                continue
+            mv = (y.get("model_case_values") or {}).get("moe") or []
+            for c in ([mv] if isinstance(mv, dict) else mv):
+                try:
+                    k = [int(c["hidden_size"]), int(c["inter_size"]), int(c["num_experts"]), int(c["topk"])]
+                except Exception:
+                    continue
+                ent.append([k, {kk: vv for kk, vv in c.items() if kk.startswith("sglang_moe") or kk == "frameworks"
+                                and not isinstance(vv, dict)}])
+        snap[key0] = ent
+        json.dump(snap, open(CASE_CACHE, "w"), default=str)
+    out = {}
+    for k, c in snap[key0]:
+        out.setdefault(tuple(k), []).append(c)
+    return out
+
+
+def _router(A, d, mask, fw, graph=1, T=None, E=None, alt=0, cite=None, kind=None, ng=None):
+    """Routing launches. kind (per row): vllm softmax/grouped/bias/llama4/gemma4/none; trtllm renorm/torch/noaux_tc;
+    sglang softmax (select_experts topk_softmax) / grouped (framework biased grouped TopK)."""
     T = d["T"] if T is None else T
     E = d["E"] if E is None else E
     k = d["k"]
+    n = len(k)
     elems = T * E
     if mask is None:
-        mask = np.ones(len(k), bool)
+        mask = np.ones(n, bool)
+    if kind is None:
+        kind = np.full(n, "renorm" if fw == "trtllm" else "softmax", object)
+    kind = np.asarray(kind, object)
+    ng = np.ones(n) if ng is None else np.asarray(ng, float)
     if fw == "trtllm":
-        big = (E > 512) | (k > 16)
-        # renorm_moe_routing_op: one fused kernel; E>512: torch.topk (+cast) + softmax = 3 launches
-        small(A, mask & ~big, "renorm_routing", cdiv(T, 4), elems * (3 + k), T * E * 2 + T * k * 8,
+        m = mask & (kind == "renorm")
+        small(A, m, "renorm_routing", cdiv(T, 4), elems * (3 + k), T * E * 2 + T * k * 8,
               sfu=T * k, threads=128, graph=graph, cite=C_ROUTE_T, alt=alt)
-        small(A, mask & big, "torch_topk", cdiv(T, 1), elems * (3 + k), T * E * 2 + T * k * 6, threads=256,
+        m = mask & (kind == "torch")
+        small(A, m, "torch_topk", cdiv(T, 1), elems * (3 + k), T * E * 2 + T * k * 6, threads=256,
               graph=graph, cite=C_ROUTE_T, alt=alt, guessed=1)
-        ew(A, mask & big, "topk_idx_cast", T * k, T * k * 8, T * k * 4, graph=graph, cite=C_ROUTE_T, alt=alt)
-        ew(A, mask & big, "softmax", T * k, T * k * 2, T * k * 4, sfu=1.0, cc=4, graph=graph, cite=C_ROUTE_T, alt=alt)
+        ew(A, m, "topk_idx_cast", T * k, T * k * 8, T * k * 4, graph=graph, cite=C_ROUTE_T, alt=alt)
+        ew(A, m, "topk_val_cast", T * k, T * k * 2, T * k * 4, cc=1, graph=graph, cite=C_ROUTE_T, alt=alt)
+        ew(A, m, "softmax", T * k, T * k * 4, T * k * 4, sfu=1.0, cc=4, graph=graph, cite=C_ROUTE_T, alt=alt)
+        m = mask & (kind == "noaux_tc")
+        small(A, m, "noaux_tc", T, elems * (4 + k), T * E * 4 + E * 4 + T * k * 8, sfu=elems, threads=256,
+              graph=graph, cite=C_ROUTE_T29, alt=alt, guessed=1)
+        ew(A, m, "topk_idx_cast", T * k, T * k * 4, T * k * 4, cc=0, graph=graph, cite=C_ROUTE_T29, alt=alt)
         return
-    small(A, mask, "topk_softmax", cdiv(T, 4), elems * (3 + 2 * k), T * E * 2 + T * k * 8, sfu=elems,
+    m = mask & (kind == "softmax")
+    small(A, m, "topk_softmax", cdiv(T, 4), elems * (3 + 2 * k), T * E * 2 + T * k * 8, sfu=elems,
           threads=128, graph=graph, cite=cite or C_TOPK_V, alt=alt)
+    if fw == "sglang":
+        m = mask & (kind == "grouped")
+        # biased grouped / sigmoid TopK (framework TopK layer, fp32 logits): one fused gate kernel per token
+        small(A, m, "biased_grouped_topk", T, elems * (4 + k), T * E * 4 + E * 4 + T * k * 8, sfu=elems,
+              threads=256, graph=graph, guessed=1,
+              cite="SGL@<tag>:python/sglang/srt/layers/moe/topk.py (TopK.forward_cuda -> biased_grouped_topk / moe_fused_gate)",
+              alt=alt)
+        return
+    m = mask & (kind == "grouped")
+    small(A, m, "grouped_topk", T, elems * (4 + k), T * E * 4 + E * 4 + T * k * 8, sfu=elems, threads=256,
+          graph=graph, alt=alt,
+          cite="VLLM@<tag>:vllm/model_executor/layers/fused_moe/router/grouped_topk_router.py:80-110 (fused_grouped_topk, "
+               "VLLM_USE_FUSED_MOE_GROUPED_TOPK default) -> csrc/libtorch_stable/moe/grouped_topk_kernels.cu:925-975 "
+               "(grid=num_tokens, block=E-sized single group or n_group*32)")
+    m = mask & (kind == "bias")
+    small(A, m, "fused_topk_bias", cdiv(T, 4), elems * (4 + 2 * k), T * E * 4 + E * 4 + T * k * 8, sfu=elems,
+          threads=128, graph=graph, alt=alt, guessed=1,
+          cite="VLLM@<tag>:vllm/model_executor/layers/fused_moe/router/fused_topk_bias_router.py:27-131,159-237 "
+               "(one fused topk kernel with correction bias: topk_sigmoid / topk_*softplus_sqrt)")
+    m = mask & (kind == "gemma4")
+    small(A, m, "gemma4_routing_triton", cdiv(T, 4), elems * (3 + 2 * k), T * E * 2 + T * k * 8, sfu=elems,
+          threads=128, graph=graph, alt=alt, guessed=1,
+          cite="VLLM@<tag>:vllm/model_executor/models/gemma4.py gemma4_fused_routing_kernel_triton (one Triton launch)")
+    m = mask & (kind == "llama4")
+    c4 = ("VLLM@<tag>:vllm/model_executor/models/llama4.py:75-84 (fast_topk, .float(), sigmoid, idx .to(int32)); "
+          "prepare_finalize/no_dp_ep.py:68-74 (a1 * topk_weights.to(a1.dtype))")
+    small(A, m, "llama4_topk", T, elems * 2, T * E * 2 + T * k * 10, threads=256, graph=graph, alt=alt, cite=c4)
+    ew(A, m, "llama4_score_float", T * k, T * k * 2, T * k * 4, cc=0, graph=graph, alt=alt, cite=c4)
+    ew(A, m, "llama4_sigmoid", T * k, T * k * 4, T * k * 4, sfu=1.0, cc=2, graph=graph, alt=alt, cite=c4)
+    ew(A, m, "llama4_idx_cast", T * k, T * k * 8, T * k * 4, cc=0, graph=graph, alt=alt, cite=c4)
+    ew(A, m, "router_w_cast", T * k, T * k * 4, T * k * 2, cc=0, graph=graph, alt=alt, cite=c4)
+    ew(A, m, "apply_router_weight_on_input", T * d["H"], T * d["H"] * 2 + T * 2, T * d["H"] * 2, cc=1, graph=graph,
+       alt=alt, cite=c4)
 
 
 def _align(A, d, mask, numel, Eg, BM, graph=1, cite=C_ALIGN_V, alt=0):
@@ -490,9 +760,19 @@ def _align(A, d, mask, numel, Eg, BM, graph=1, cite=C_ALIGN_V, alt=0):
     return mpad
 
 
-def _act(A, mask, rows, I, gated, out_b, graph=1, cite="", alt=0, name="silu_and_mul"):
-    n_in = rows * I * np.where(np.asarray(gated), 2.0, 1.0)
-    ew(A, mask, name, rows * I, n_in * 2, rows * I * out_b, cc=6, sfu=2, graph=graph, cite=cite, alt=alt)
+def _act(A, mask, rows, I, gated, out_b, graph=1, cite="", alt=0, name="silu_and_mul", relu2_torch=False):
+    """Gated: one act_and_mul kernel. Non-gated relu2 on the vLLM / SGLang Triton paths runs two torch ops
+    (VLLM@v0.24.0 fused_moe/activation.py:167-169 relu_ + square; SGL@v0.5.14 triton_utils/fused_moe.py:673-674
+    square(relu)); in TRT/FlashInfer CUTLASS doActivation it is one kernel either way."""
+    gated = np.broadcast_to(np.asarray(gated, bool), np.shape(rows) if np.ndim(rows) else (A.n,))
+    n_in = rows * I * np.where(gated, 2.0, 1.0)
+    m_all = np.ones(A.n, bool) if mask is None else mask
+    if not relu2_torch:
+        ew(A, m_all, name, rows * I, n_in * 2, rows * I * out_b, cc=6, sfu=2, graph=graph, cite=cite, alt=alt)
+        return
+    ew(A, m_all & gated, name, rows * I, n_in * 2, rows * I * out_b, cc=6, sfu=2, graph=graph, cite=cite, alt=alt)
+    ew(A, m_all & ~gated, "relu_", rows * I, rows * I * 2, rows * I * 2, cc=1, graph=graph, cite=cite, alt=alt)
+    ew(A, m_all & ~gated, "square", rows * I, rows * I * 2, rows * I * out_b, cc=1, graph=graph, cite=cite, alt=alt)
 
 
 def _quant_group(A, mask, rows, K, graph=1, cite="", alt=0, name="per_token_group_quant_fp8", guessed=0):
@@ -502,19 +782,64 @@ def _quant_group(A, mask, rows, K, graph=1, cite="", alt=0, name="per_token_grou
 
 
 # ---------- Triton fused_moe (vLLM, SGLang)
+SGL_CASES = {"0.5.14": ("src-aic", "e23be5a79"), "0.5.20": ("aisim", "5c0f54a5"), "0.5.21": ("aisim", "5c0f54a5")}
+_FW_KEYS = ("sglang_moe_routing_method_type", "sglang_moe_num_expert_group", "sglang_moe_topk_group",
+            "sglang_moe_routed_scaling_factor")
+
+
+def _sgl_case_flags(ver, shape):
+    """(framework_layer, biased/grouped TopK) for a Triton-backend shape from the case YAML at the producing
+    collector: use_framework_layer = scoring_func != softmax or routing_method_type / routed_scaling_factor /
+    num_expert_group / topk_group set or not renormalize or correction bias or apply_router_weight_on_input
+    (src-aic@e23be5a79:collector/sglang/collect_moe.py:1069-1081; AISim@5c0f54a5 :1509-1521).
+    0.5.10 (src-aic@af05a670a) has no framework path: every row is the direct call."""
+    if ver not in SGL_CASES:
+        return False, False
+    ents = _case_moe(*SGL_CASES[ver]).get(tuple(int(x) for x in shape), [])
+    fw = grp = False
+    for c in ents:
+        f = (any(c.get(x) is not None for x in _FW_KEYS) or c.get("sglang_moe_scoring_func", "softmax") != "softmax"
+             or c.get("sglang_moe_renormalize", True) is False or bool(c.get("sglang_moe_has_correction_bias"))
+             or bool(c.get("sglang_moe_apply_router_weight_on_input")))
+        fw |= f
+        grp |= bool(c.get("sglang_moe_has_correction_bias")) or c.get("sglang_moe_scoring_func", "softmax") != "softmax"
+    return fw, grp
+
+
+def sgl_framework(df):
+    ver = df["version"].astype(str).to_numpy()
+    dt = df["moe_dtype"].astype(str).to_numpy()
+    out = np.zeros(len(df), bool); grp = np.zeros(len(df), bool)
+    for i, (v, s) in enumerate(zip(ver, _shape_keys(df))):
+        out[i], grp[i] = _sgl_case_flags(v, s)
+    # quantised modes always take the framework layer at 0.5.14+ (collect_moe.py@e23be5a79:1070)
+    q = np.isin(dt, ["int4_wo", "w4a16_mxfp4"]) & (ver != "0.5.10")
+    return out | q, grp
+
+
 def lower_triton(df, d, fw, ks):
     n = len(df)
     A = Acc(n)
-    dt = df["moe_dtype"].astype(str).to_numpy()
+    dt = df["moe_dtype"].astype(str).to_numpy().copy()
+    vs = df["version"].astype(str).to_numpy()
     ver = df["version"].astype(str).map(FW_TAG).to_numpy()
     H, I, E, El, k, T, ep = d["H"], d["I"], d["E"], d["El"], d["k"], d["T"], d["ep"]
-    gated = np.ones(n, bool)
     graph = 1
+    relu2 = relu2_mask(df)
+    v19 = (ver < "v0.24.0") if fw == "vllm" else np.zeros(n, bool)
+    s10 = (vs == "0.5.10") if fw == "sglang" else np.zeros(n, bool)
+    # Round 2: gated follows what each collector ran: vLLM >=0.24 builds FusedMoE with the model's activation
+    # (relu2_no_mul for nemotron_h, collect_moe.py@d5bad971c:96-101); SGLang 0.5.14+ passes sglang_moe_is_gated
+    # (collect_moe.py@e23be5a79:283,817); vLLM 0.19 fused_experts and SGLang 0.5.10 use the default gated silu.
+    gated = ~relu2 | v19 | s10
     direct_clamp = np.zeros(n, bool)
+    fwk = np.zeros(n, bool); grp = np.zeros(n, bool)
     if fw == "sglang":
-        # direct (non-framework) path unless the model's case YAML carries routing overrides
-        fwk = np.array([_sgl_framework_shape(r) for r in zip(df.hidden_size, df.inter_size, df.num_experts, df.topk)])
+        fwk, grp = sgl_framework(df)
         direct_clamp = (~fwk) & (ep > 1)
+        # w4a16_mxfp4 on the TRITON runner: MXFP4 weights upcast to bf16 at load (SGL@v0.5.14
+        # quantization/mxfp4.py:861-880; v0.5.21 :1095-1112,1427-1430) -> plain bf16 fused_moe with bias + clamped swiglu
+        dt[dt == "w4a16_mxfp4"] = "bfloat16"
     M = np.where(direct_clamp, d["tok0"], T)                    # tokens the kernel sees
     pairs = np.where(direct_clamp, d["pairs_c"], d["pairs"])
     nact = np.where(direct_clamp, d["n_act_c"], d["n_act"])
@@ -531,6 +856,18 @@ def lower_triton(df, d, fw, ks):
     BM, BN, BK, W, S = (m[c].to_numpy(float) for c in ("BM", "BN", "BK", "W", "S"))
     BK = np.where(dt == "fp8_block", np.minimum(BK, 128), BK)
     src = m["src"].to_numpy()
+    # Round 2: SGLang framework rows use the _down.json config for w2 when one exists (build_down_cache), with the
+    # up config's BLOCK_SIZE_M (one shared alignment); USE_TMA in it is noted in the cite (TMA loads, same MMA)
+    BN2, BK2, W2, S2 = BN.copy(), BK.copy(), W.copy(), S.copy()
+    src2 = src.copy()
+    if fw == "sglang" and fwk.any():
+        for i in np.nonzero(fwk)[0]:
+            r = down_cfg(ver[i], int(M[i]), int(El[i]), int(I[i]), dt[i])
+            if r:
+                c2, f2 = r
+                BN2[i], BK2[i], W2[i], S2[i] = c2["BLOCK_SIZE_N"], c2["BLOCK_SIZE_K"], c2["num_warps"], c2["num_stages"]
+                src2[i] = f2 + (" USE_TMA" if c2.get("USE_TMA") else "")
+        BK2 = np.where(dt == "fp8_block", np.minimum(BK2, 128), BK2)
     # m-tiles over local experts for the chosen BM
     tiles = np.zeros(n)
     for bm in BMS:
@@ -540,111 +877,112 @@ def lower_triton(df, d, fw, ks):
     if other.any():                                             # BM not in table: bound by pairs/BM + n_act
         tiles[other] = np.minimum(pairs[other], cdiv(pairs[other], BM[other]) + nact[other])
     naive = np.zeros(n, bool)
-    v19 = (ver < "v0.24.0") if fw == "vllm" else np.zeros(n, bool)
     if fw == "vllm":
-        # naive block assignment exists at 0.19 too (VLLM@v0.19.0 fused_moe.py fused_experts_impl,
-        # SPARSITY_FACTOR=4, expert_map None) and at >=0.24 (C_TRI_V :1425-1471)
+        # naive block assignment: no expert_map and T*k*4 <= E (C_TRI_V :1443-1451; C_TRI_V19 :1796-1806)
         naive = (ep == 1) & (T * k * 4 <= E)
     tiles = np.where(naive, numel, tiles)
+    # vLLM >=0.24 TritonExperts under EP: align over global E with ignore_invalid_experts=False, so the remote
+    # pairs' tiles carry expert -1 and their CTAs write zeros (fused_moe_kernel write_zeros_to_output) inside the
+    # same launch; expert_ids = expert_map[expert_ids] is one gather (VLLM@v0.24.0 moe_align_block_size.py:97-101,
+    # fused_moe.py:1425-1471; v0.30.0 experts/triton_moe.py:333-341)
+    remote = (fw == "vllm") & ~v19 & (ep > 1)
+    remote_pairs = np.where(remote, np.maximum(T * k - pairs, 0.0), 0.0)
     ab = np.array([AB[x] for x in dt])
     wb = np.array([WB[x] for x in dt])
     tc = np.array([TC[x] for x in dt])
     q = (dt == "fp8") | (dt == "fp8_block")
+    flow = np.where(v19, C_FLOW_V19, C_FLOW_V) if fw == "vllm" else np.where(s10, C_FLOW_S10, C_FLOW_S)
     # 1. routing
     if fw == "vllm":
-        # 0.19 rows: the legacy collector computes topk (torch.topk+softmax) BEFORE the timed
-        # fused_experts call (C_COL_V19): no routing launch in the timed region.
-        _router(A, d, ~v19, fw, graph)
+        # 0.19 rows: the legacy collector computes topk BEFORE the timed fused_experts call (C_COL_V19)
+        kind, ng = vllm_router_kind(df)
+        _router(A, d, ~v19, fw, graph, kind=kind, ng=ng)
     else:
         nr = ~direct_clamp
-        _router(A, d, nr, fw, graph, cite="SGL:sgl_kernel topk_softmax (select_experts)")
-        # direct path copies topk_weights/ids/router_logits into the captured buffers (COL:556-563)
-        ew(A, nr & ~_fwmask(df), "copy_router_logits", T * E, T * E * 4, T * E * 4, cc=0, graph=graph, cite=C_COL_S)
-        ew(A, nr & ~_fwmask(df), "copy_topk", T * k * 2, T * k * 8, T * k * 8, cc=0, graph=graph, cite=C_COL_S)
+        kind = np.where(fwk & grp, "grouped", "softmax").astype(object)
+        _router(A, d, nr, fw, graph, kind=kind,
+                cite="SGL@<tag>:python/sglang/srt/layers/moe/topk.py select_experts -> topk_softmax")
+        # direct path copies topk_weights/ids/router_logits into the captured buffers
+        # (src-aic@af05a670a:collector/sglang/collect_moe.py:493-501; @e23be5a79 :357-360)
+        ew(A, nr & ~fwk, "copy_router_logits", T * E, T * E * 4, T * E * 4, cc=0, graph=graph, cite=C_COL_S)
+        ew(A, nr & ~fwk, "copy_topk", T * k * 2, T * k * 8, T * k * 8, cc=0, graph=graph, cite=C_COL_S)
         ew(A, direct_clamp, "topk_ids_clamp", numel, numel * 4, numel * 4, cc=1, graph=graph, cite=C_COL_S)
+        # framework EP: the standard dispatcher maps global ids to local experts (local_expert_mapping gather; audit)
+        ew(A, fwk & (ep > 1), "local_expert_mapping", T * k, T * k * 4 + E * 4, T * k * 4, cc=0, graph=graph,
+           cite="SGL@<tag>:python/sglang/srt/layers/moe/token_dispatcher/standard.py (local_expert_mapping[topk_ids])",
+           guessed=1)
     # 2. input quant
-    # 0.19 fp8 rows pass static a1/a2 scales (C_COL_V19 :407-414): quant only, no absmax
+    # 0.19 fp8 rows pass static a1/a2 scales (collect_moe_v2.py@ed15900c6:407-412): quant only, no absmax
     ew(A, (dt == "fp8") & ~v19, "dyn_fp8_absmax", M * H, M * H * 2, 4, cc=2, graph=graph, cite=C_FLOW_V, guessed=1)
     ew(A, dt == "fp8", "scaled_fp8_quant", M * H, M * H * 2, M * H, cc=3, graph=graph, cite=C_FLOW_V)
     _quant_group(A, dt == "fp8_block", M, H, graph, cite=C_FLOW_V)
-    # 3. align
+    # 3. align (vLLM: global E; SGLang: local experts)
     Eg = np.where(fw == "vllm", E, El)
-    mpad = _align(A, d, ~naive, numel, Eg, BM, graph, cite=C_ALIGN_V + "; " + C_PAD_V)
+    mpad = np.zeros(n)
+    for ac in (np.unique(np.where(v19, C_ALIGN_V19, C_ALIGN_V + "; " + C_PAD_V))):
+        mm = np.where(v19, C_ALIGN_V19, C_ALIGN_V + "; " + C_PAD_V) == ac
+        mp = _align(A, d, ~naive & mm, numel, Eg, BM, graph, cite=ac)
+        mpad = np.where(mm, mp, mpad)
+    ew(A, remote, "expert_map_gather", cdiv(mpad, BM), cdiv(mpad, BM) * 8 + E * 4, cdiv(mpad, BM) * 4, cc=0,
+       graph=graph, cite=C_FLOW_V + "; moe_align_block_size.py:100-101 (expert_ids = expert_map[expert_ids])")
     EM = np.where(naive, numel * BM, np.where(M < BM, np.minimum(mpad, numel * BM), mpad))
     grid_m = cdiv(EM, BM)
-    # occupancy (registers guessed: 64 + accumulator fp32 per thread * 1.5)
-    thr = W * 32
-    regs = np.minimum(255, 64 + 1.5 * BM * BN / thr)
-    a_rows = np.minimum(M, pairs)
-    # Round 1: tensor-core instruction per config (lowering/triton_mma.py: MMAv3 needs BLOCK_M%64==0,
-    # num_warps%4==0, BLOCK_N%16==0; rule checked identical at Triton release/3.5.x-3.7.x
-    # lib/Analysis/Utility.cpp supportMMA, the Triton of torch 2.9.1-2.13 pinned by these tags)
     blk = dt == "fp8_block"
-    v2 = (triton_mma.mma_version(BM.astype(int), BN.astype(int), BK.astype(int), W.astype(int),
-                                 bits=8) == 2).astype(float)
-    v2 = np.where(q, v2, (triton_mma.mma_version(BM.astype(int), BN.astype(int), BK.astype(int),
-                                                 W.astype(int), bits=16) == 2).astype(float))
-    for g, (N_, K_, nm) in enumerate(((2 * I, H, "fused_moe_w13"), (H, I, "fused_moe_w2"))):
-        smem = S * (BM * BK * ab + BK * BN * wb)
+    a_rows = np.minimum(M, pairs)
+    for g, (K_, nm) in enumerate(((H, "fused_moe_w13"), (I, "fused_moe_w2"))):
+        N_ = np.where(gated, 2 * I, I) if g == 0 else H
+        bn, bk, w, st, sr = (BN, BK, W, S, src) if g == 0 else (BN2, BK2, W2, S2, src2)
+        thr = w * 32
+        regs = np.minimum(255, 64 + 1.5 * BM * bn / thr)
+        # Round 1: tensor-core instruction per config (lowering/triton_mma.py; rule identical at Triton 3.5-3.7)
+        v2 = (triton_mma.mma_version(BM.astype(int), bn.astype(int), bk.astype(int), w.astype(int), bits=8) == 2).astype(float)
+        v2 = np.where(q, v2, (triton_mma.mma_version(BM.astype(int), bn.astype(int), bk.astype(int),
+                                                     w.astype(int), bits=16) == 2).astype(float))
+        smem = st * (BM * bk * ab + bk * bn * wb)
         oc = occ_of(thr, smem, regs)
-        # block-fp8: `accumulator += tl.dot(a,b) * a_scale * b_scale` (VLLM fused_moe.py fused_moe_kernel
-        # k-loop; SGL@v0.5.14 fused_moe_triton_kernels.py:564-572) is the Triton block-fp8 pattern of
-        # lowering/descriptors/triton_quant.md Part A: wait<0> after every dot (u_chain = k-blocks),
-        # scales loaded synchronously each k-block (u_gdep = k-blocks), FMUL+FFMA promote (3 ops /
-        # acc elem / k-block), resident CTAs interleave (ilp = occupancy)
-        nk = cdiv(K_, BK)
-        ob = 2.0
-        grid_total = grid_m * cdiv(N_, BN)
-        cite = (C_TRI_V if fw == "vllm" else C_TRI_S)
+        # block-fp8 Triton pattern (lowering/descriptors/triton_quant.md Part A): u_chain = u_gdep = k-blocks,
+        # 3 promote ops / acc elem / k-block, ilp = occupancy
+        nk = cdiv(K_, bk)
+        grid_total = grid_m * cdiv(N_, bn)
+        if fw == "vllm":
+            cite = np.where(v19, C_TRI_V19, C_TRI_V)
+        else:
+            cite = np.where(s10, C_TRI_S10, C_TRI_S)
         A_rows = a_rows if g == 0 else pairs
-        for s in np.unique(src):
-            msk = src == s
+        zero_w = remote_pairs * N_ * 2.0                             # expert -1 CTAs write zeros (same launch)
+        for s_ in np.unique(sr):
+            msk = sr == s_
             for t in np.unique(tc[msk]):
-                mm = msk & (tc == t)
-                gemm(A, mm, nm, m_tiles=tiles, BM=BM, BN=BN, K=K_, N=N_, n_act=nact, a_rows=A_rows, pairs=pairs,
-                     wb=wb, ab=ab, ob=ob, tc=t, grid_total=grid_total, occ=oc, dep=2, graph=graph,
-                     cite=f"{cite}; cfg={s}; lowering/triton_mma.py", guessed=0, mma_v2=v2,
-                     ilp=np.where(blk, oc, 1.0), u_chain=np.where(blk, nk, 0.0),
-                     u_gdep=np.where(blk, nk, 0.0), cc_per_acc_k=np.where(blk, 3.0, 0.0), BK=BK)
+                for c_ in np.unique(cite[msk & (tc == t)]):
+                    mm = msk & (tc == t) & (cite == c_)
+                    gemm(A, mm, nm, m_tiles=tiles, BM=BM, BN=bn, K=K_, N=N_, n_act=nact, a_rows=A_rows, pairs=pairs,
+                         wb=wb, ab=ab, ob=2.0, tc=t, grid_total=grid_total, occ=oc, dep=2, graph=graph,
+                         cite=f"{c_}; cfg={s_}; lowering/triton_mma.py", guessed=0, mma_v2=v2,
+                         ilp=np.where(blk, oc, 1.0), u_chain=np.where(blk, nk, 0.0),
+                         u_gdep=np.where(blk, nk, 0.0), cc_per_acc_k=np.where(blk, 3.0, 0.0), BK=bk, extra_hbm=zero_w)
         if g == 0:
-            _act(A, None, np.where(direct_clamp, numel, T * k), I, True, 2.0, graph, cite=C_FLOW_V if fw == "vllm" else C_FLOW_S)
-            _quant_group(A, dt == "fp8_block", numel, I, graph, cite=C_FLOW_V)
+            for c_ in np.unique(flow):
+                _act(A, flow == c_, np.where(direct_clamp, numel, T * k), I, gated, 2.0, graph, cite=c_, relu2_torch=True)
+            _quant_group(A, dt == "fp8_block", numel, I, graph,
+                         cite=C_FLOW_V + " (unfused silu_and_mul + quant: assumes is_deep_gemm_e8m0_used() True, "
+                              "VLLM@v0.24.0 triton_moe.py:419-433, utils/deep_gemm.py:103-124, envs.py:1440)")
             ew(A, (dt == "fp8") & ~v19, "dyn_fp8_absmax2", numel * I, numel * I * 2, 4, cc=2, graph=graph, cite=C_FLOW_V, guessed=1)
             ew(A, dt == "fp8", "scaled_fp8_quant2", numel * I, numel * I * 2, numel * I, cc=3, graph=graph, cite=C_FLOW_V)
             if fw == "vllm":
-                ew(A, ep > 1, "zero_cache3", T * k * H, 0, T * k * H * 2, cc=0, graph=graph, cite=C_FLOW_V)
+                # legacy fused_experts_impl only (0.19): cache3.zero_() if expert_map (C_FLOW_V19 :1849);
+                # TritonExperts (>=0.24) has no zero_ (audit)
+                ew(A, (ep > 1) & v19, "zero_cache3", T * k * H, 0, T * k * H * 2, cc=0, graph=graph, cite=C_FLOW_V19)
     # 4. reduce over topk
-    red = np.ones(n, bool) if fw == "vllm" else (k > 2)
-    ew(A, red, "moe_sum", M * H, numel * H * 2, M * H * 2, cc=k, graph=graph,
-       cite=(C_FLOW_V if fw == "vllm" else C_FLOW_S))
-    ew(A, (~red) & (k == 2), "add_topk2", M * H, numel * H * 2, M * H * 2, cc=1, graph=graph, cite=C_FLOW_S)
+    if fw == "vllm":
+        ew(A, None, "moe_sum", M * H, numel * H * 2, M * H * 2, cc=k, graph=graph, cite=C_FLOW_V)
+    else:
+        small_t = s10 & (M <= 32) & (k > 2)        # collector patch: torch.sum + mul_ (af05a670a:37-47)
+        red = (k > 2) & ~small_t
+        ew(A, red, "moe_sum_reduce", M * H, numel * H * 2, M * H * 2, cc=k, graph=graph, cite=C_FLOW_S)
+        ew(A, small_t, "torch_sum", M * H, numel * H * 2, M * H * 2, cc=k, graph=graph, cite=C_FLOW_S10)
+        ew(A, small_t, "mul_scale", M * H, M * H * 2, M * H * 2, cc=1, graph=graph, cite=C_FLOW_S10)
+        ew(A, k == 2, "add_topk2", M * H, numel * H * 2, M * H * 2, cc=1, graph=graph, cite=C_FLOW_S)
     return A.out()
-
-
-@functools.lru_cache(maxsize=None)
-def _sgl_framework_shapes():
-    import yaml
-    out = set()
-    root = f"{SCR}/aisim-src/repo/python/aisimulate/collector/cases/models"
-    for f in os.listdir(root):
-        try:
-            y = yaml.safe_load(open(os.path.join(root, f)))
-        except Exception:
-            continue
-        for c in ((y or {}).get("model_case_values") or {}).get("moe") or []:
-            if any(c.get(x) not in (None, False) for x in ("sglang_moe_routing_method_type", "sglang_moe_num_expert_group",
-                                                           "sglang_moe_has_correction_bias", "sglang_moe_topk_group")) or \
-               c.get("sglang_moe_scoring_func", "softmax") != "softmax" or c.get("sglang_moe_renormalize", True) is False:
-                out.add((c.get("hidden_size"), c.get("inter_size"), c.get("num_experts"), c.get("topk")))
-    return frozenset(out)
-
-
-def _sgl_framework_shape(r):
-    return tuple(int(x) for x in r) in _sgl_framework_shapes()
-
-
-def _fwmask(df):
-    return np.array([_sgl_framework_shape(r) for r in zip(df.hidden_size, df.inter_size, df.num_experts, df.topk)])
 
 
 # ---------- Marlin MoE (vLLM / SGLang weight-only int4 / mxfp4)
@@ -652,40 +990,89 @@ def lower_marlin(df, d, fw):
     n = len(df)
     A = Acc(n)
     dt = df["moe_dtype"].astype(str).to_numpy()
-    H, I, E, El, k, T = d["H"], d["I"], d["E"], d["El"], d["k"], d["T"]
+    vs = df["version"].astype(str).to_numpy()
+    H, I, E, El, k, T, ep = d["H"], d["I"], d["E"], d["El"], d["k"], d["T"], d["ep"]
     graph = 1
-    _router(A, d, None, fw, graph, cite=C_TOPK_V if fw == "vllm" else "SGL:TopK select_experts")
-    # block_size_m loop: first of [8,16,32,48,64] with M*topk/E/bsm < 0.9 (E = local experts)
-    r = T * k / El
+    mx = dt == "w4a16_mxfp4"
+    s10 = (vs == "0.5.10") if fw == "sglang" else np.zeros(n, bool)
+    s21 = np.isin(vs, ["0.5.20", "0.5.21"]) if fw == "sglang" else np.zeros(n, bool)
+    v30 = (vs >= "0.30") if fw == "vllm" else np.zeros(n, bool)
+    # SGLang 0.5.10 (src-aic@af05a670a:collector/sglang/collect_moe.py:299-343): EP>1 -> rank-0 workload, remote ids
+    # clamped to expert 0 (weight 0), no router; EP=1 -> select_experts then fused_marlin_moe
+    clamp = s10 & (ep > 1)
+    M = np.where(clamp, d["tok0"], T)
+    pairs = np.where(clamp, d["pairs_c"], d["pairs"])
+    nact = np.where(clamp, d["n_act_c"], d["n_act"])
+    numel = M * k
+    stat = lambda b: np.where(clamp, d[f"t{b}_c"], d[f"t{b}"])
+    cm = C_MARLIN if fw == "vllm" else C_MARLIN_S
+    if fw == "vllm":
+        kind, ng = vllm_router_kind(df)
+        _router(A, d, None, fw, graph, kind=kind, ng=ng)
+    else:
+        fwk, grp = sgl_framework(df)
+        kind = np.where(fwk & grp, "grouped", "softmax").astype(object)
+        _router(A, d, ~clamp, fw, graph, kind=kind, cite="SGL@<tag>:python/sglang/srt/layers/moe/topk.py (select_experts / TopK)")
+        ew(A, clamp, "topk_ids_clamp", numel, numel * 4, numel * 4, cc=1, graph=graph,
+           cite=COLLECTOR[("moe", "sglang/0.5.10")])
+        ew(A, (~s10) & (ep > 1), "local_expert_mapping", T * k, T * k * 4 + E * 4, T * k * 4, cc=0, graph=graph,
+           cite="SGL@<tag>:python/sglang/srt/layers/moe/token_dispatcher/standard.py (local_expert_mapping[topk_ids])",
+           guessed=1)
+    # block_size_m loop: first of [8,16,32,48,64] with M*topk/E/bsm < 0.9 (E = local experts); vLLM 0.30 sets
+    # M = ceil(M*E_local/E_global) first when global_num_experts is given (C_MARLIN30)
+    Mb = np.where(v30, np.ceil(M * El / E), M)
+    r = Mb * k / El
     bsm = np.full(n, 64.0)
     for b in (48, 32, 16, 8):
         bsm = np.where(r / b < 0.9, b, bsm)
-    numel = T * k
-    _align(A, d, None, numel, np.where(fw == "vllm", E, El), bsm, graph, cite=C_ALIGN_V)
+    # SGLang 0.5.21: M==1 & no expert_map -> moe_align_single_token (one single-warp launch) (fused_marlin_moe.py:246-264)
+    single = s21 & (M == 1) & (ep == 1)
+    _align(A, d, ~single, numel, np.where(fw == "vllm", E, El), bsm, graph, cite=C_ALIGN_V if fw == "vllm" else cm)
+    small(A, single, "moe_align_single_token", 1, numel * 8, numel * 12 + El * 4, threads=32, dep=2, graph=graph, cite=cm)
+    if fw == "sglang":
+        # workspace torch.zeros(min((max(2N,K)//64)*(sorted/bsm), sms*4)) int32 (v0.5.10 :120, v0.5.14 :191, v0.5.21 :273)
+        ew(A, None, "workspace_zeros", SMS * 4, 0, SMS * 4 * 4, cc=0, graph=graph, cite=cm)
+        # v0.5.21: intermediate_cache13 = torch.zeros(M*topk*max(gemm1_n, K)) (:290-294)
+        N1z = np.where(relu2_mask(df), I, 2 * I)
+        ew(A, s21, "cache13_zeros", numel * np.maximum(N1z, H), 0, numel * np.maximum(N1z, H) * 2, cc=0, graph=graph, cite=cm)
     tiles = np.zeros(n)
     for b in (8, 16, 32, 48, 64):
-        tiles = np.where(bsm == b, d[f"t{b}"], tiles)
+        tiles = np.where(bsm == b, stat(b), tiles)
     tmb = cdiv(bsm, 16)
     tk = np.where(tmb > 1, 64.0, 128.0)
     tn = np.where(tmb > 1, 256.0, 128.0)
     wb = np.array([WB[x] for x in dt])
-    for g, (N_, K_, nm) in enumerate(((2 * I, H, "marlin_moe_w13"), (H, I, "marlin_moe_w2"))):
+    gated = ~relu2_mask(df) | s10 | (fw == "vllm")
+    for g, (K_, nm) in enumerate(((H, "marlin_moe_w13"), (I, "marlin_moe_w2"))):
+        N_ = np.where(gated, 2 * I, I) if g == 0 else H
         tn_g = np.minimum(tn, np.maximum(64.0, N_))
         work = tiles * cdiv(N_, tn_g)
         kt = cdiv(K_, tk)
         kp = np.minimum(kt, np.maximum(1.0, cdiv(SMS, np.maximum(work, 1))))
-        gemm(A, None, nm, m_tiles=tiles, BM=tmb * 16, BN=tn_g, K=K_, N=N_, n_act=d["n_act"],
-             a_rows=np.minimum(T, d["pairs"]) if g == 0 else d["pairs"], pairs=d["pairs"], wb=wb, ab=2.0, ob=2.0,
-             tc="bf16", occ=1.0, persistent=1, dep=2 + 2 * (kp > 1), graph=graph, cite=C_MARLIN, guessed=1,
+        gemm(A, None, nm, m_tiles=tiles, BM=tmb * 16, BN=tn_g, K=K_, N=N_, n_act=nact,
+             a_rows=np.minimum(M, pairs) if g == 0 else pairs, pairs=pairs, wb=wb, ab=2.0, ob=2.0,
+             tc="bf16", occ=1.0, persistent=1, dep=2 + 2 * (kp > 1), graph=graph, cite=cm + "; " + C_MARLIN, guessed=1,
              cc_per_welem_tile=1.5, k_parts=kp)
         if g == 0:
-            _act(A, None, numel, I, True, 2.0, graph, cite=C_MARLIN)
-    ew(A, None, "moe_sum", T * H, numel * H * 2, T * H * 2, cc=k, graph=graph, cite=C_MARLIN)
+            _act(A, None, numel, I, gated, 2.0, graph, cite=cm, relu2_torch=True)
+            if fw == "vllm":
+                # output.zero_() if expert_map: v0.24/v0.25 (marlin_moe.py:175-176); gone at v0.30 (C_MARLIN30)
+                ew(A, (ep > 1) & ~v30, "output_zero", T * k * H, 0, T * k * H * 2, cc=0, graph=graph, cite=C_MARLIN)
+            else:
+                # intermediate_cache3.zero_() if expert_map (framework EP; v0.5.14 :276, v0.5.21 :365; 0.5.10 none)
+                ew(A, (~s10) & (ep > 1), "cache3_zero", numel * H, 0, numel * H * 2, cc=0, graph=graph, cite=cm)
+    if fw == "vllm":
+        ew(A, None, "moe_sum", T * H, numel * H * 2, T * H * 2, cc=k, graph=graph, cite=C_MARLIN + "; " + C_MARLIN30)
+    else:
+        # mxfp4: torch.sum (0.5.14 :309-310) / moe_topk_sum (0.5.21 :401-418); else moe_sum_reduce
+        ew(A, ~mx, "moe_sum_reduce", M * H, numel * H * 2, M * H * 2, cc=k, graph=graph, cite=cm)
+        ew(A, mx, "topk_sum", M * H, numel * H * 2, M * H * 2, cc=k, graph=graph, cite=cm)
     return A.out()
 
 
 # ---------- vLLM 0.19 "vllm_marlin_int4_moe": the legacy collector does NOT run Marlin.
-C_WNA16 = ("VLLM@v0.19.0:vllm/model_executor/layers/fused_moe/fused_moe.py: invoke_fused_moe_triton_kernel "
+C_WNA16 = ("src-aic@ed15900c6:collector/vllm/collect_moe_v2.py:223-262,571-593 (int4 packed weights, fused_experts; the 'marlin' "
+           "label is a misnomer); VLLM@v0.19.0:vllm/model_executor/layers/fused_moe/fused_moe.py:866-900 invoke_fused_moe_triton_kernel "
            "(int4_w4a16 + block_shape -> should_moe_wna16_use_cuda: pairs/E_local<=6 -> moe_wna16 CUDA, else "
            "fused_moe_kernel_gptq_awq), get_default_config (int4: BLOCK_SIZE_M min(16,M) | 16/32/64 at M<=20/40/else), "
            "get_moe_wna16_block_config (Triton BN,BK = 32,64 if bs=1 else 64,32; CUDA 128.. with num_experts=B.size(1)), "
@@ -728,7 +1115,7 @@ def lower_wna16_v19(df, d):
     BM = np.where(use_cuda, np.minimum(16.0, T), np.where(T <= 20, 16.0, np.where(T <= 40, 32.0, 64.0)))
     numel = T * k
     # no router launch: topk outside the timed region (C_COL_V19); naive assignment never applies to wna16
-    mpad = _align(A, d, None, numel, E, BM, graph, cite=C_ALIGN_V + "; " + C_WNA16)
+    mpad = _align(A, d, None, numel, E, BM, graph, cite=C_ALIGN_V19 + "; " + C_WNA16)
     pairs, nact = d["pairs"], d["n_act"]
     tab = {}
     for b in BMS:
@@ -775,33 +1162,56 @@ def lower_wna16_v19(df, d):
              cite=C_WNA16 + "; lowering/triton_mma.py", guessed=0, mma_v2=v2, cc_per_welem_tile=12.0)
         if g == 0:
             _act(A, None, numel, I, True, 2.0, graph, cite=C_WNA16)
-            ew(A, ep > 1, "zero_cache3", T * k * H, 0, T * k * H * 2, cc=0, graph=graph, cite=C_FLOW_V)
+            ew(A, ep > 1, "zero_cache3", T * k * H, 0, T * k * H * 2, cc=0, graph=graph, cite=C_FLOW_V19)
     ew(A, None, "moe_sum", T * H, numel * H * 2, T * H * 2, cc=k, graph=graph, cite=C_WNA16)
     return A.out()
 
 
 # ---------- OAI triton_kernels matmul_ogs (gpt-oss mxfp4 on Hopper)
 def lower_oai(df, d, fw):
+    """vLLM OAITritonMxfp4ExpertsMonolithic / TRT TritonFusedMoE: triton_kernels routing + 2x matmul_ogs. Round 2:
+    no vLLM topk_softmax (the monolithic path routes inside triton_kernels), TRT TritonEPRouter launches (+EP prune),
+    TRT rc29 runs w13 without the fused activation (beta 0 -> swiglu_torch, 5 eager elementwise ops captured).
+    matmul_ogs opt_flags not traced: guessed."""
     n = len(df)
     A = Acc(n)
-    H, I, E, El, k, T = d["H"], d["I"], d["E"], d["El"], d["k"], d["T"]
+    H, I, E, El, k, T, ep = d["H"], d["I"], d["E"], d["El"], d["k"], d["T"], d["ep"]
     graph = 1
-    _router(A, d, None, "vllm" if fw != "trtllm" else "trtllm", graph, cite=C_OAI)
-    # routing(): bitmatrix/histogram + scatter/gather index compaction (guessed 3 launches)
-    for nm in ("routing_hist", "routing_offsets", "routing_indx"):
+    vs = df["version"].astype(str).to_numpy()
+    cite = C_OAI if fw != "trtllm" else C_OAI_T
+    # triton_kernels topk (one Triton kernel), bitmatrix metadata (col sum + sort), ragged metadata, gate gather
+    small(A, None, "tk_topk", cdiv(T, 32), T * E * (3 + k), T * E * 2 + T * k * 8, threads=128, graph=graph,
+          cite=cite, guessed=1)
+    for nm in ("bitmatrix_colsum", "bitmatrix_sort", "ragged_metadata"):
         small(A, None, nm, cdiv(T * k, 1024), T * k * 8, T * k * 16 + El * 8, threads=1024, dep=2, graph=graph,
-              cite=C_OAI, guessed=1)
+              cite=cite, guessed=1)
+    ew(A, None, "gate_scal_gather", T * k, T * k * 8, T * k * 4, cc=0, graph=graph, cite=cite, guessed=1)
+    if fw == "trtllm":
+        epm = ep > 1
+        for nm in ("routing_shift_bitmatrix_range", "routing_clear_bitmatrix", "compaction", "bitmatrix_colsum_ep",
+                   "bitmatrix_sort_ep"):
+            small(A, epm, nm, cdiv(T * k, 256), T * k * 8, T * k * 8, threads=256, dep=1, graph=graph, cite=cite, guessed=1)
     avg = d["pairs"] / np.maximum(d["n_act"], 1)
     BM = np.clip(2 ** np.ceil(np.log2(np.maximum(avg, 1))), 16, 128)
     tiles = np.zeros(n)
     for b in (16, 32, 64, 128):
         tiles = np.where(BM == b, d[f"t{b}"], tiles)
-    for g, (N_, K_, nm) in enumerate(((2 * I, H, "matmul_ogs_w13_swiglu"), (H, I, "matmul_ogs_w2_scatter"))):
-        gemm(A, None, nm, m_tiles=tiles, BM=BM, BN=128.0, K=K_, N=N_ / (2 if g == 0 else 1) * (2 if g == 0 else 1),
+    rc29 = np.array([v.endswith("rc29") for v in vs]) if fw == "trtllm" else np.zeros(n, bool)
+    for g, (N_, K_, nm) in enumerate(((2 * I, H, "matmul_ogs_w13"), (H, I, "matmul_ogs_w2_scatter"))):
+        gemm(A, None, nm, m_tiles=tiles, BM=BM, BN=128.0, K=K_, N=N_,
              n_act=d["n_act"], a_rows=np.minimum(T, d["pairs"]) if g == 0 else d["pairs"], pairs=d["pairs"],
-             wb=WB["w4a16_mxfp4"], ab=2.0, ob=2.0, tc="bf16", occ=1.0, dep=2, graph=graph, cite=C_OAI, guessed=1,
+             wb=WB["w4a16_mxfp4"], ab=2.0, ob=2.0, tc="bf16", occ=1.0, dep=2, graph=graph, cite=cite, guessed=1,
              cc_per_welem_tile=2.0)
-    ew(A, None, "reduce_topk", T * H, T * k * H * 2, T * H * 2, cc=k, graph=graph, cite=C_OAI, guessed=1)
+        if g == 0:
+            # TRT rc29: _swiglu_scalars beta 0 != 1 -> matmul without FusedActivation, then swiglu_torch
+            # (TRT@v1.3.0rc29:tensorrt_llm/_torch/moe/fused_moe/fused_moe_triton.py:59-86,489-505): mul(alpha),
+            # sigmoid, mul, add(beta), mul on the strided halves
+            c29 = "TRT@v1.3.0rc29:tensorrt_llm/_torch/moe/fused_moe/fused_moe_triton.py:59-86,489-505 (swiglu_torch, eager ops captured in the graph)"
+            for nm2, sf in (("swiglu_mul_alpha", 0), ("swiglu_sigmoid", 1), ("swiglu_mul_glu", 0), ("swiglu_add_beta", 0),
+                            ("swiglu_mul_out", 0)):
+                ew(A, rc29, nm2, d["pairs"] * I, d["pairs"] * I * 2 * (2 if nm2 in ("swiglu_mul_glu", "swiglu_mul_out") else 1),
+                   d["pairs"] * I * 2, cc=1, sfu=sf, graph=graph, cite=c29, guessed=1)
+    ew(A, None, "reduce_topk", T * H, T * k * H * 2, T * H * 2, cc=k, graph=graph, cite=cite, guessed=1)
     return A.out()
 
 
@@ -818,22 +1228,86 @@ C_FI_DEF = ("FI=flashinfer@v0.6.12/v0.6.13/v0.6.18(.post1) (vLLM 0.24/0.25/0.30 
             "StageCountAutoCarveout, :551 raster AlongN; unchanged in the non-weight-only list through v0.7.0.post1")
 
 
+def _dgjit_best(m, n, groups, sms=SMS):
+    """get_best_gemm_config (TRT jit_utils.cuh:144-245 / FI jit_utils.cuh:64-200), is_grouped_contiguous=False:
+    block_m = 64 if m<=64 else 128; block_n in 16..128 step 8 by fewest waves, then best last-wave util, then
+    larger block_m / smaller block_n."""
+    bm = 64 if m <= 64 else 128
+    best = None
+    for bn in range(16, 129, 8):
+        blocks = -(-m // bm) * -(-n // bn) * groups
+        waves = -(-blocks // sms)
+        util = blocks % sms or sms
+        if best is None or waves < best[0] or (waves == best[0] and (util > best[1] or (util == best[1] and bn < best[3]))):
+            best = (waves, util, bm, bn)
+    return best[2], best[3]
+
+
+def _dgjit_gemm(A, mask, d, name, *, T_rows, N_, K_, El, Eg, pairs, nact, tiles_tab, alt, graph, cite):
+    """TRT / FlashInfer DeepSeek block-scale grouped GEMM (C_BS_T / C_BS_FI): expected_m = cdiv(rows*k, E_global);
+    expected_m >= 32 -> GroupedWithOffset (token tile block_m over each expert's rows, block_n over N); else swapAB
+    (block_m 128 over N, block_n over tokens). Persistent on 132 SMs, 1 CTA/SM (stages fill 232 KB); promotion: FFMA
+    per accumulator element per k-block (2 ops), wait<0> per k-block (u_chain = k-blocks), math WGs drift
+    -> ilp = block_m/64 (lower_gemm.py round-1 convention for the TRT/FlashInfer ports)."""
+    n = A.n
+    mask = np.ones(n, bool) if mask is None else mask
+    k = d["k"]
+    exp_m = np.ceil(np.asarray(T_rows, float) * k / np.maximum(Eg, 1))
+    N_ = np.broadcast_to(np.asarray(N_, float), (n,)); K_ = np.broadcast_to(np.asarray(K_, float), (n,))
+    swap = exp_m < 32
+    key = pd.DataFrame({"m": exp_m.astype(np.int64), "n": N_.astype(np.int64), "g": np.asarray(El).astype(np.int64),
+                        "s": swap})
+    u = key.drop_duplicates().reset_index(drop=True)
+    res = [(_dgjit_best(int(r.n), int(r.m), int(r.g)) if r.s else _dgjit_best(int(r.m), int(r.n), int(r.g)))
+           for r in u.itertuples(index=False)]
+    u["bm"] = [x[0] for x in res]; u["bn"] = [x[1] for x in res]
+    mm_ = key.merge(u, on=list(key.columns), how="left")
+    bm, bn = mm_["bm"].to_numpy(float), mm_["bn"].to_numpy(float)
+    tok_tile = np.where(swap, bn, bm)          # token-side tile
+    out_tile = np.where(swap, bm, bn)          # output-feature tile
+    tiles = np.zeros(n)
+    for b in BMS:
+        sel = tok_tile == b
+        tiles[sel] = tiles_tab[f"t{b}"][sel]
+    other = ~np.isin(tok_tile, BMS)
+    tiles[other] = np.minimum(pairs[other], cdiv(pairs[other], tok_tile[other]) + nact[other])
+    nk = cdiv(K_, 128)
+    weight_m = np.where(swap, bm, tok_tile)   # the operand on the 64-row WGMMA side sets the math WGs
+    gemm(A, mask, name, m_tiles=tiles, BM=tok_tile, BN=out_tile, K=K_, N=N_, n_act=nact, a_rows=pairs, pairs=pairs,
+         wb=WB["fp8_block"], ab=1.0, ob=2.0, tc="fp8", occ=1.0, persistent=1, dep=2, graph=graph, cite=cite, guessed=0,
+         alt=alt, ilp=np.maximum(weight_m // 64, 1), u_chain=nk, cc_per_acc_k=2.0, BK=128.0, l2_a_rows=pairs)
+
+
 def lower_cutlass(df, d, fw, router="trtllm", gated=None, M=None, pairs=None, nact=None, maxc=None, tiles_tab=None,
-                  router_T=None, router_E=None, fi_default=False):
+                  router_T=None, router_E=None, fi_default=False, router_kind=None, router_ng=None, Eg=None):
     n = len(df)
-    A = Acc(n)
     dt = df["moe_dtype"].astype(str).to_numpy()
+    blk = dt == "fp8_block"
+    # Round 2: fp8_block never takes a CUTLASS tactic: BlockScaleFC1/FC2 -> DeepGEMM-JIT grouped GEMM (one alt)
+    if blk.any() and (~blk).any():
+        parts = []
+        for msk in (blk, ~blk):
+            ii = np.nonzero(msk)[0]
+            sub = lambda v: (v[ii] if isinstance(v, np.ndarray) and v.ndim == 1 and len(v) == n else v)
+            tt = None if tiles_tab is None else {kk: sub(vv) for kk, vv in tiles_tab.items()}
+            Lp = lower_cutlass(df.iloc[ii].reset_index(drop=True), {kk: sub(vv) for kk, vv in d.items()}, fw, router,
+                               sub(gated), sub(M), sub(pairs), sub(nact), sub(maxc), tt, sub(router_T), sub(router_E),
+                               fi_default, sub(router_kind), sub(router_ng), sub(Eg))
+            Lp["row"] = ii[Lp["row"].to_numpy()]
+            parts.append(Lp)
+        return pd.concat(parts, ignore_index=True)
+    A = Acc(n)
     H, I, El, k = d["H"], d["I"], d["El"], d["k"]
     T = d["T"] if M is None else M
     pairs = d["pairs"] if pairs is None else pairs
     nact = d["n_act"] if nact is None else nact
     maxc = d["maxc"] if maxc is None else maxc
-    gated = np.ones(n, bool) if gated is None else gated
+    gated = np.ones(n, bool) if gated is None else np.asarray(gated, bool)
+    Eg = d["E"] if Eg is None else Eg
     graph = 1
     wb = np.array([WB[x] for x in dt])
     ab = np.array([AB[x] for x in dt])
     tcs = np.array([TC[x] for x in dt])
-    blk = dt == "fp8_block"
     pt = dt == "fp8"
     N1 = np.where(gated, 2 * I, I)
     # tile alternatives: (out-feature tile, token tile); swap_ab puts tokens on the narrow side
@@ -841,14 +1315,18 @@ def lower_cutlass(df, d, fw, router="trtllm", gated=None, M=None, pairs=None, na
     alts = [("swapab_fit", 128.0, tt), ("swapab_half", 128.0, np.maximum(16.0, tt / 2)), ("noswap_128x128", 128.0, 128.0)]
     if fi_default:          # no autotune: the one default tactic (C_FI_DEF)
         alts = [("fi_default_128x16", 16.0, 128.0)]
+    if blk.all():
+        alts = [("dg_jit", 0.0, 0.0)]
+    bs_cite = C_BS_FI if router in ("vllm", "sglang") else C_BS_T
+    tab = d if tiles_tab is None else tiles_tab
     for a, (tag, bo, btok) in enumerate(alts):
         btok = np.broadcast_to(np.asarray(btok, float), (n,))
-        rmask = None
         if router is not None:
-            _router(A, d, rmask, router, graph, T=router_T, E=router_E, alt=a,
-                    cite=C_ROUTE_T if router == "trtllm" else C_TOPK_V)
+            _router(A, d, None, router, graph, T=router_T, E=router_E, alt=a, kind=router_kind, ng=router_ng,
+                    cite=C_TOPK_V if router == "vllm" else None)
         ew(A, pt, "static_fp8_quant", T * H, T * H * 2, T * H, cc=2, graph=graph, cite=C_CUT_T, alt=a)
-        fused = (T <= 256) & (El + 1 < 512)
+        # fused prologue needs T<=256, log2(El+1)+1<=9 AND topk in {1,2,4,6,8} (C_CUT_T :511-576)
+        fused = (T <= 256) & (El + 1 < 512) & np.isin(k, [1, 2, 4, 6, 8])
         small(A, fused, "fusedBuildExpertMapsSortFirstToken", 1, T * k * 8, T * k * 12 + El * 8, threads=256, dep=3,
               graph=graph, cite=C_CUT_T, alt=a)
         for nm in ("blockExpertPrefixSum", "globalExpertPrefixSum", "mergeExpertPrefixSum"):
@@ -863,8 +1341,12 @@ def lower_cutlass(df, d, fw, router="trtllm", gated=None, M=None, pairs=None, na
             K_ = H if g == 0 else I
             if g == 1:
                 _act(A, None, pairs, I, gated, ab, graph, cite=C_CUT_T, alt=a, name="doActivation")
-            _quant_group(A, blk, pairs, K_, graph, cite="TRT:cutlass_kernels/fp8_blockscale_gemm (1x128 act quant before grouped GEMM)",
-                         alt=a, guessed=1)
+            if tag == "dg_jit":
+                # moeGemm internal_quantize_a: bf16 input -> 1x128 fp8 + scales before each grouped GEMM (C_BS_T)
+                _quant_group(A, None, pairs, K_, graph, cite=bs_cite, alt=a)
+                _dgjit_gemm(A, None, d, f"dg_jit_grouped_gemm{g + 1}", T_rows=T, N_=N_, K_=K_, El=El, Eg=Eg,
+                            pairs=pairs, nact=nact, tiles_tab=tab, alt=a, graph=graph, cite=bs_cite)
+                continue
             if fi_default:
                 # 128 token rows x 16 output features; cooperative (2 consumer WGs on one tile, lockstep:
                 # ilp 1), persistent, 1 CTA/SM (stage count fills smem: StageCountAutoCarveout). A rows of a
@@ -878,9 +1360,7 @@ def lower_cutlass(df, d, fw, router="trtllm", gated=None, M=None, pairs=None, na
                 continue
             if a < 2:
                 tiles_m = _tiles_for(d, btok, tiles_tab)      # token tiles per expert
-                bm_, bn_, mt = btok, bo, tiles_m
-                # swapped: output features on the 128 side -> m-tiles count tokens, n-tiles out features
-                m_tiles, BMx, BNx = mt, bm_, bn_
+                m_tiles, BMx, BNx = tiles_m, btok, bo
             else:
                 m_tiles, BMx, BNx = _tiles_for(d, np.full(n, 128.0), tiles_tab), 128.0, 128.0
             BMa = np.broadcast_to(np.asarray(BMx, float), (n,))
@@ -893,7 +1373,8 @@ def lower_cutlass(df, d, fw, router="trtllm", gated=None, M=None, pairs=None, na
                      a_rows=pairs, pairs=pairs, wb=wb, ab=ab, ob=2.0, tc=t, occ=oc, persistent=1, dep=2,
                      graph=graph, cite=C_TILE_T, guessed=1, alt=a)
         small(A, None, "finalizeMoeRouting", T, pairs * H * 3 + T * H * 2, pairs * H * 2 + T * H * 2 + pairs * 8,
-              threads=256, graph=graph, cite=C_FI_DEF if fi_default else C_CUT_T, alt=a, guessed=0 if fi_default else 1)
+              threads=256, graph=graph, cite=C_FI_DEF if fi_default else C_CUT_T, alt=a,
+              guessed=0 if (fi_default or tag == "dg_jit") else 1)
     return A.out()
 
 
@@ -931,13 +1412,19 @@ def lower_moe_table(df):
     # tuned-config snapshot for the Triton rows
     tri = df["kernel_source"].map(FAMILY).isin(["triton_v", "triton_s"])
     if tri.any():
-        need = set()
+        need, need_dn = set(), set()
         sub = df[tri]
         for r in sub[["kernel_source", "version", "num_experts", "moe_ep_size", "inter_size", "moe_tp_size", "moe_dtype"]].drop_duplicates().itertuples(index=False):
             fw = "sglang" if r.kernel_source.startswith("sglang") else "vllm"
-            need.add((fw, FW_TAG[r.version], int(r.num_experts // r.moe_ep_size), int(r.inter_size // r.moe_tp_size), r.moe_dtype))
+            dt = "bfloat16" if (fw == "sglang" and r.moe_dtype == "w4a16_mxfp4") else r.moe_dtype
+            key = (fw, FW_TAG[r.version], int(r.num_experts // r.moe_ep_size), int(r.inter_size // r.moe_tp_size), dt)
+            need.add(key)
+            if fw == "sglang" and r.version != "0.5.10":
+                need_dn.add(key[1:])
         if any(f"{a}|{b}|{c}|{e}|{f}" not in _cfg_cache() for a, b, c, e, f in need):
             build_config_cache(need)
+        if any(f"sglang|{b}|{c}|{e}|{f}|down" not in _cfg_cache() for b, c, e, f in need_dn):
+            build_down_cache(need_dn)
     out = []
     fam = df["kernel_source"].map(FAMILY).to_numpy()
     if pd.isna(fam).any():
@@ -946,18 +1433,12 @@ def lower_moe_table(df):
         idx = np.nonzero(fam == f)[0]
         sdf = df.iloc[idx].reset_index(drop=True)
         sd = {k: v[idx] for k, v in d.items()}
+        ns = len(sdf)
         if f == "triton_v":
             L = lower_triton(sdf, sd, "vllm", None)
         elif f == "triton_s":
-            mx = sdf["moe_dtype"].to_numpy() == "w4a16_mxfp4"
-            parts = []
-            for msk, fn in ((~mx, lambda a, b: lower_triton(a, b, "sglang", None)), (mx, lambda a, b: _guess(lower_oai(a, b, "sglang")))):
-                ii = np.nonzero(msk)[0]
-                if len(ii):
-                    Lp = fn(sdf.iloc[ii].reset_index(drop=True), {k: v[ii] for k, v in sd.items()})
-                    Lp["row"] = ii[Lp["row"].to_numpy()]
-                    parts.append(Lp)
-            L = pd.concat(parts, ignore_index=True)
+            # Round 2: w4a16_mxfp4 is bf16 Triton after the load-time upcast (lower_triton), not OAI matmul_ogs
+            L = lower_triton(sdf, sd, "sglang", None)
         elif f == "wna16_v19":
             L = lower_wna16_v19(sdf, sd)
         elif f in ("marlin_v", "marlin_s"):
@@ -965,25 +1446,64 @@ def lower_moe_table(df):
         elif f in ("oai_v", "oai_t"):
             L = lower_oai(sdf, sd, "vllm" if f == "oai_v" else "trtllm")
         elif f in ("cutlass_t", "cutlass_t_ng"):
-            L = lower_cutlass(sdf, sd, "trtllm", router="trtllm", gated=np.full(len(sdf), f == "cutlass_t"))
-        elif f in ("cutlass_fi_v", "cutlass_fi_s"):
-            # bf16 / fp8 per-tensor: default tactic (C_FI_DEF). fp8_block: DeepSeek block-scale runner,
-            # which ignores the tactic (binding setRunnerProfiles mUseDeepSeekFP8BlockScaling; kernels.cuh
-            # BlockScaleFC1/FC2) -> kept as before
-            blk = sdf["moe_dtype"].to_numpy() == "fp8_block"
-            parts = []
-            for msk, fid in ((blk, False), (~blk, True)):
-                ii = np.nonzero(msk)[0]
-                if len(ii):
-                    Lp = lower_cutlass(sdf.iloc[ii].reset_index(drop=True), {k: v[ii] for k, v in sd.items()},
-                                       "vllm" if f == "cutlass_fi_v" else "sglang",
-                                       router="vllm" if f == "cutlass_fi_v" else "sglang", fi_default=fid)
-                    Lp["row"] = ii[Lp["row"].to_numpy()]
-                    parts.append(Lp)
-            L = pd.concat(parts, ignore_index=True)
+            # Round 2: rc29 moe_torch_flow_nongated rows ran gated SwiGLU: the collector passes activation_type only
+            # if create_moe accepts it (AISim@3c6b058f:python/aisimulate/collector/trtllm/collect_moe.py:589-590) and
+            # create_moe@v1.3.0rc29 takes `activation`, not `activation_type` (TRT@v1.3.0rc29:tensorrt_llm/_torch/moe/
+            # fused_moe/create_moe.py:268-285), so DEFAULT_MOE_ACTIVATION = SwigluActivation() ran (activation.py:260)
+            rc29 = sdf["version"].astype(str).str.endswith("rc29").to_numpy()
+            gated = np.full(ns, f == "cutlass_t") | rc29
+            L = lower_cutlass(sdf, sd, "trtllm", router="trtllm", gated=gated, router_kind=trt_router_kind(sdf))
+        elif f == "cutlass_fi_v":
+            # bf16 / fp8 per-tensor: default tactic (C_FI_DEF); fp8_block: DeepSeek block-scale runner -> DeepGEMM-JIT
+            # grouped GEMM (C_BS_FI) inside lower_cutlass. Nemotron relu2 rows non-gated (vLLM collector activation)
+            kind, ng = vllm_router_kind(sdf)
+            L = lower_cutlass(sdf, sd, "vllm", router="vllm", fi_default=True, gated=~relu2_mask(sdf),
+                              router_kind=kind, router_ng=ng)
+        elif f == "cutlass_fi_s":
+            # SGL@v0.5.14 quantization/unquant.py:505-521 / v0.5.21 moe_runner/flashinfer_cutlass.py:169-183,308-329:
+            # cutlass_fused_moe, no autotune, ActivationType Relu2 when is_gated false; framework biased grouped TopK
+            fwk, grp = sgl_framework(sdf)
+            kind = np.where(grp, "grouped", "softmax").astype(object)
+            L = lower_cutlass(sdf, sd, "sglang", router="sglang", fi_default=True, gated=~relu2_mask(sdf),
+                              router_kind=kind)
         L["row"] = idx[L["row"].to_numpy()]
         out.append(L)
-    return pd.concat(out, ignore_index=True)
+    return _recite(pd.concat(out, ignore_index=True), df, "moe")
+
+
+ENGINE_OF = {"vllm": "VLLM", "sglang": "SGL", "trtllm": "TRT"}
+
+
+def _recite(L, df, table):
+    """Round 2 citation repoint: every launch carries the producing collector@commit and its row's engine tag;
+    '<tag>' placeholders are filled; TRT rc29 moved files are re-pathed; UNVERIFIABLE entries -> guessed=1."""
+    coll = df["collection"].astype(str).to_numpy()[L["row"].to_numpy()]
+    ks = df["kernel_source"].astype(str).to_numpy()[L["row"].to_numpy()] if "kernel_source" in df else np.full(len(L), table)
+    cite = L["cite"].astype(str).to_numpy().copy()
+    g = L["guessed"].to_numpy().copy()
+    for c in np.unique(coll):
+        fw, v = c.split("/")
+        tag = FW_TAG.get(v, "v" + v)
+        m = coll == c
+        base = pd.Series(cite[m])
+        base = base.str.replace("@<tag>", "@" + tag, regex=False)
+        if v.endswith("rc29"):
+            base = (base.str.replace("cpp/tensorrt_llm/kernels/cutlass_kernels/moe_gemm/moe_kernels.cu",
+                                     "cpp/tensorrt_llm/kernels/cutlass_kernels/moe_gemm/moe_kernels.cu (rc29: moved to "
+                                     "cpp/tensorrt_llm/kernels/moe/cutlass/moe_kernels.cu, prologue :513-578, runMoe :4600-4761)",
+                                     regex=False)
+                    .str.replace("tensorrt_llm/_torch/modules/fused_moe/", "tensorrt_llm/_torch/moe/fused_moe/", regex=False))
+        col = COLLECTOR.get((table, c), "producing collector: see audit_moe_sparse_comm.json")
+        cite[m] = (base + f"; ROW={ENGINE_OF.get(fw, fw)}@{tag}; COL={col}").to_numpy()
+    for (tb, k_, c_), why in UNVERIFIABLE.items():
+        if tb != table:
+            continue
+        m = (ks == k_) & (coll == c_)
+        g[m] = 1
+        cite[m] = np.char.add(cite[m].astype(str), f"; UNVERIFIABLE: {why}")
+    L["cite"] = cite
+    L["guessed"] = g
+    return L
 
 
 def _guess(L):
@@ -998,7 +1518,8 @@ def lower_wideep_trt(df):
     n = len(df)
     eplb = df["distribution"].str.endswith("_eplb").to_numpy()
     base = df["distribution"].str.replace("_eplb", "", regex=False)
-    d = attach_stats(df.assign(distribution=base), d)
+    # Round 2: the collector replicates ONE power-law draw 5x (audit: src-aic@297f15061) -> draws=1
+    d = attach_stats(df.assign(distribution=base), d, draws=1)
     slots = df["num_slots"].to_numpy(float)
     El = np.floor(slots / d["ep"])
     d["El"] = El
@@ -1013,10 +1534,13 @@ def lower_wideep_trt(df):
         tab[f"t{b}"] = np.where(eplb, nact * cdiv(per, b), d[f"t{b}"])
     maxc = np.where(eplb, np.ceil(per), d["maxc"])
     dp = np.where(d["T"] < d["ep"], d["T"], np.floor(d["T"] / d["ep"]))
+    # Round 2: Renormalize over E = num_slots (256/288/384) > 128 -> torch path at rc10 (C_ROUTE_T :465); fp8_block
+    # -> torch.ops.trtllm.fused_moe with use_deepseek_fp8_block_scale -> DeepGEMM-JIT grouped GEMM (C_BS_T), no
+    # Python input quant (ops/moe_op_cutlass.py@v1.3.0rc10:488-489); expected_m over the global slots
     L = lower_cutlass(df, d, "trtllm", router="trtllm", M=M, pairs=pairs, nact=nact, maxc=maxc, tiles_tab=tab,
-                      router_T=dp, router_E=slots)
+                      router_T=dp, router_E=slots, router_kind=trt_router_kind(df, E=slots), Eg=slots)
     L["cite"] = L["cite"].astype(str) + "; " + C_COL_WT
-    return L
+    return _recite(L, df.assign(kernel_source=df.get("kernel_source", "wideep_compute_cutlass")), "wideep_moe")
 
 
 # ---------- SGLang DeepEP expert compute (DeepGEMM grouped fp8)
@@ -1042,10 +1566,42 @@ def _deepep_counts(df, phase):
                 alpha = float(dist.split("_")[-1])
                 rng = np.random.default_rng(zlib.crc32(repr(key).encode()))
                 draws = [_power_law_counts(rng, N, E, k, ep, alpha)[:El] for _ in range(5)]
-            st = [_stats(c, 0, k) | {"pad128": float((np.ceil(c / 128) * 128).sum())} for c in draws]
+            # Round 2: uniform rows feed UNPADDED num_recv (src-aic@9bfd8e68c:collector/sglang/collect_wideep_deepep_moe.py
+            # :202-207; @feebdae3d :241) and all_tokens = sum(num_recv) (SGL deep_gemm.py:506); power-law rows come
+            # from helper power_law_deepep_* which pads each expert to 128 (helper.py@9bfd8e68c:854)
+            pad = dist != "uniform"
+            st = [_stats(c, 0, k) | {"pad128": float((np.ceil(c / 128) * 128).sum()) if pad else float(c.sum())}
+                  for c in draws]
             cache[key] = {kk: float(np.mean([s[kk] for s in st])) for kk in st[0]}
         rows.append(cache[key])
     return pd.DataFrame(rows)
+
+
+def _dg_sgl_best(m, n, groups, block_ms, sms=SMS):
+    """DeepGEMM sgl-project@ffe2b6b9 get_best_config (C_DG_HEUR) for the SM90 fp8 1D2D kernel, bf16 out:
+    block_n 16..256 step 16, block_n>128 legal only for 144/160/192; fewest waves, then last-wave util, then the
+    tie rules of common.hpp:190-203."""
+    bns = [b for b in range(16, 257, 16) if b <= 128 or b in (144, 160, 192)]
+    best = None
+    for bm in block_ms:
+        for bn in bns:
+            if not (bm <= 128 or bn <= 128):
+                continue
+            blocks = -(-m // bm) * -(-n // bn) * groups
+            waves = -(-blocks // sms)
+            util = blocks % sms or sms
+            if best is None or waves < best[0]:
+                ok = True
+            elif waves == best[0]:
+                ok = util > best[1]
+                if util == best[1]:
+                    ok |= (bm == best[2] and bn < best[3]) or (bn == best[3] and bm < best[2]) or \
+                          (bm != best[2] and bn > best[3] and bn <= n and bm <= m)
+            else:
+                ok = False
+            if ok:
+                best = (waves, util, bm, bn)
+    return best[2], best[3]
 
 
 def lower_deepep(df, phase):
@@ -1075,7 +1631,7 @@ def lower_deepep(df, phase):
         ew(A, None, "ep_scatter_2", N * H, N * H * (1 + 4.0 / 128), Mtot * H * (1 + 4.0 / 128), cc=1, graph=graph,
            cite=cite, guessed=1, maxgrid=8192)
         BM = 128.0
-        tiles = Mtot / 128
+        tiles = cdiv(Mtot, 128)
         for g, (N_, K_) in enumerate(((2 * I, H), (H, I))):
             if g == 1:
                 _act(A, None, Mtot, I, True, 2.0, graph, cite=cite)
@@ -1083,24 +1639,45 @@ def lower_deepep(df, phase):
             sc = Mtot * K_ / 128 * 4                               # fp32 scales -> TMA-aligned column-major copy
             small(A, None, f"tma_align_input_scale_{g + 1}", np.minimum(Mtot, 8192), sc, 2 * sc, threads=128,
                   graph=graph, cite="SGL@v0.5.10:python/sglang/srt/layers/moe/ep_moe/kernels.py:946-965 (grid min(m,8192))")
-            gemm(A, None, f"m_grouped_fp8_contiguous_{g + 1}", m_tiles=tiles, BM=BM, BN=128.0, K=K_, N=N_,
+            # Round 2: block_n from the contiguous-layout heuristic (block_m = 128, groups 1) (C_DG_HEUR)
+            BN = np.array([_dg_sgl_best(int(m_), int(n_), 1, (128,))[1] for m_, n_ in
+                           zip(np.maximum(Mtot, 1), np.broadcast_to(N_, (n,)))], float)
+            nk = cdiv(K_, 128)
+            gemm(A, None, f"m_grouped_fp8_contiguous_{g + 1}", m_tiles=tiles, BM=BM, BN=BN, K=K_, N=N_,
                  n_act=d["n_act"], a_rows=Mtot, pairs=Mtot, wb=WB["fp8_block"], ab=1.0, ob=2.0, tc="fp8", occ=1.0,
-                 persistent=1, dep=2, graph=graph, cite=cite, guessed=1)
+                 persistent=1, dep=2, graph=graph, cite=cite + "; " + C_DG_HEUR, guessed=0,
+                 ilp=2.0, u_chain=nk, cc_per_acc_k=2.0, BK=128.0)
         ew(A, None, "ep_gather", N * H, d["pairs"] * H * 2, N * H * 2, cc=d["k"], graph=graph, cite=cite, guessed=1)
     else:
-        exp_m = d["pairs"] / np.maximum(El, 1)
-        BM = np.where(exp_m <= 64, 64.0, 128.0)
-        tiles = np.where(BM == 64, d["t64"], d["t128"])
+        exp_m = np.ceil(d["pairs"] / np.maximum(El, 1))
+        mn = 128 * d["ep"]                                          # masked buffer rows per expert (num_max_dispatch)
         for g, (N_, K_) in enumerate(((2 * I, H), (H, I))):
+            # Round 2: get_mn_major_tma_aligned_tensor on the fp32 scales before each masked GEMM = DeepGEMM
+            # transpose_fp32, grid (cdiv(mn,64), El), 512 threads (SGL deep_gemm.py:254,320; C_DG_HEUR smxx_layout)
+            sfk = cdiv(K_, 128)
+            small(A, None, f"transpose_fp32_{g + 1}", cdiv(mn, 64) * El, 0, 2 * El * mn * sfk * 4, threads=512,
+                  graph=graph, cite=C_DG + "; " + C_DG_HEUR)
             if g == 1:
-                rows_buf = El * 128 * d["ep"]
-                small(A, None, "silu_and_mul_masked_post_quant", El * cdiv(np.maximum(d["maxc"], 1), 64) * cdiv(I, 128),
+                # Triton silu_and_mul_masked_post_quant_fwd: grid (I/128, 64 if El<4 else 32, El), num_warps=1
+                # (SGL ep_moe/kernels.py:390-410; _MASKED_GEMM_FAST_ACT off)
+                small(A, None, "silu_and_mul_masked_post_quant", cdiv(I, 128) * np.where(El < 4, 64, 32) * El,
                       d["pairs"] * I * 6, d["pairs"] * 2 * I * 2 + d["pairs"] * I * (1 + 4.0 / 128), sfu=d["pairs"] * I * 2,
-                      threads=128, graph=graph, cite=cite, guessed=1)
-            gemm(A, None, f"m_grouped_fp8_masked_{g + 1}", m_tiles=tiles, BM=BM, BN=128.0, K=K_, N=N_,
+                      threads=32, graph=graph, cite=C_DG)
+            # Round 2: BM/BN from the masked heuristic over expected_m (block_m {64,128}) (C_DG_HEUR)
+            key = pd.DataFrame({"m": np.maximum(exp_m, 1).astype(int), "n": np.broadcast_to(N_, (n,)).astype(int),
+                                "g": El.astype(int)})
+            u = key.drop_duplicates().reset_index(drop=True)
+            bb = [_dg_sgl_best(int(r.m), int(r.n), int(r.g), (64, 128)) for r in u.itertuples(index=False)]
+            u["BM"] = [b[0] for b in bb]; u["BN"] = [b[1] for b in bb]
+            mm = key.merge(u, on=["m", "n", "g"], how="left")
+            BM, BN = mm["BM"].to_numpy(float), mm["BN"].to_numpy(float)
+            tiles = np.where(BM == 64, d["t64"], d["t128"])
+            nk = cdiv(K_, 128)
+            gemm(A, None, f"m_grouped_fp8_masked_{g + 1}", m_tiles=tiles, BM=BM, BN=BN, K=K_, N=N_,
                  n_act=d["n_act"], a_rows=d["pairs"], pairs=d["pairs"], wb=WB["fp8_block"], ab=1.0, ob=2.0, tc="fp8",
-                 occ=1.0, persistent=1, dep=2, graph=graph, cite=cite, guessed=1)
-    return A.out()
+                 occ=1.0, persistent=1, dep=2, graph=graph, cite=cite + "; " + C_DG_HEUR, guessed=0,
+                 ilp=np.maximum(BM // 64, 1), u_chain=nk, cc_per_acc_k=2.0, BK=128.0)
+    return _recite(A.out(), df.assign(kernel_source="deepepmoe"), f"wideep_{phase}_moe")
 
 
 TABLES = {

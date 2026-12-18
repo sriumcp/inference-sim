@@ -234,3 +234,155 @@ No coefficient was fitted and no lowering was tuned to these ratios.
 4. **host_ops, eager `wideep_context_moe`**: 23 framework ops (SGL@v0.5.10 = v0.5.6.post2 `moe_runner/deep_gemm.py:134-215,497-614`), plus 2 `tma_align_input_scale` launches (`DEEPGEMM_SCALE_UE8M0=False` on sm90). Median 0.90 -> 0.68 at the prior `t_pyop` of 15 us. This is a prior-coefficient effect only.
 
 Unchanged: Marlin 0.24+, OAI matmul_ogs, TRT CUTLASS, DeepEP generation.
+
+## Round 2
+
+This round applies the moe FIX verdicts of `audit/audit_moe_sparse_comm.json`. Each launch's cite now ends with three things:
+- `ROW=<engine>@<tag>`: the installed engine of that collection.
+- `COL=<collector>@<commit>`: the collector that produced the rows (`COLLECTOR` dict).
+- `UNVERIFIABLE: …` with `guessed=1`, for the four audit UNVERIFIABLE entries (`UNVERIFIABLE` dict).
+
+TRT rc29 moved two paths and the cites are re-pathed accordingly:
+- `kernels/moe/cutlass/moe_kernels.cu`;
+- `_torch/moe/fused_moe/`.
+
+Rows the audit EXCLUDEs are dropped by the runner and not lowered.
+
+### Changes
+
+**Gating**
+- **TRT rc29 `moe_torch_flow_nongated` is lowered gated.**
+  - The collector passes `activation_type` only if `create_moe` accepts it (AISim@3c6b058f:collector/trtllm/collect_moe.py:589-590).
+  - `create_moe` takes `activation` instead (TRT@v1.3.0rc29:tensorrt_llm/_torch/moe/fused_moe/create_moe.py:268-285).
+  - So `SwigluActivation()` ran (activation.py:260).
+- **Nemotron relu2 shapes are non-gated (`RELU2_SHAPES`).**
+  - Applies to vLLM ≥0.24 Triton and FlashInfer, SGLang 0.5.14+ Triton and Marlin, and all SGLang FlashInfer rows.
+  - vLLM: relu2_no_mul (collect_moe.py@d5bad971c:96-101) runs as 2 torch launches (VLLM@v0.24.0 fused_moe/activation.py:167-169).
+  - SGLang: square(relu) (SGL@v0.5.14 triton_utils/fused_moe.py:673-674).
+  - On CUTLASS it is one doActivation.
+  - vLLM 0.19 and SGLang 0.5.10 rows stay gated.
+
+**SGLang Triton paths**
+- **Framework vs direct path, from each row's producing case YAML.**
+  - The case YAML is read per collection: src-aic@e23be5a79 for 0.5.14, AISim@5c0f54a5 for 0.5.20/0.5.21. The HEAD YAMLs are no longer read.
+  - The condition is at collect_moe.py@e23be5a79:1069-1081.
+  - int4_wo and w4a16_mxfp4 always take the framework path.
+  - 0.5.10 (src-aic@af05a670a) has only the direct path:
+    - EP>1: rank-0 workload, plus the `topk_ids` clamp, with no router.
+    - EP=1: select_experts plus 3 buffer copies.
+  - Framework EP rows add a `local_expert_mapping` gather (guessed).
+- **The 0.5.10 reduction follows the collector patch:**
+  - k==2: add;
+  - T≤32 and k>2: torch.sum + mul_;
+  - otherwise moe_sum_reduce.
+- **w2 uses the `_down.json` configs on the SGLang framework path.**
+  - Lookup order: the exact installed Triton dir first, then newest-first. The up config's BLOCK_SIZE_M is kept (SGL@v0.5.21 fused_moe_triton_config.py:54-177, 264-330).
+  - New functions `build_down_cache` and `down_cfg`.
+  - Hits on H200 are E=256/N=512 bf16 and fp8_block, plus those listed in the audit. Every other shape falls back to the up config.
+- **The SGLang `num_stages` default is 3,** the Triton default. The round-1 value of 2 was a guess.
+- **SGLang `w4a16_mxfp4` on the Triton runner is bf16 fused_moe.** The weights are upcast at load (SGL@v0.5.14 quantization/mxfp4.py:861-880). It is not matmul_ogs.
+
+**vLLM TritonExperts under EP (≥0.24)**
+- Alignment runs over global E with remote tiles. Their CTAs write zeros inside the GEMM launch, counted as extra HBM.
+- One `expert_map` gather is added (moe_align_block_size.py@v0.24.0:97-101).
+- `zero_cache3` is kept for 0.19 only.
+
+**Routers, per model and version** (`vllm_router_kind`, `trt_router_kind`, `_router`)
+- vLLM:
+  - grouped_topk;
+  - fused_topk_bias;
+  - Llama4 (6 launches, including apply_router_weight_on_input);
+  - gemma4;
+  - topk_softmax.
+- SGLang: biased grouped TopK on framework shapes.
+- TRT:
+  - torch-path thresholds per tag: E>128 or k>8 at rc10 (routing.py:465); E>512 or k>16 at rc20/rc23;
+  - rc29 DeepSeekV3-declared shapes use `noaux_tc` (collector 3c6b058f:543-566).
+
+**CUTLASS prologue**
+- The fused prologue also requires topk ∈ {1,2,4,6,8} (moe_kernels.cu@rc20:511-549).
+
+**fp8_block on CUTLASS paths** (TRT torch_flow, wideep, vLLM FlashInfer)
+- Lowered as one DeepGEMM-JIT grouped-GEMM alt instead of CUTLASS tactics (TRT fp8_blockscale_gemm_kernel.cuh:854-893; FI@v0.6.12 same file :1461-1500).
+- The internal 1x128 activation quant is included.
+- Heuristic: expected_m = cdiv(rows·k, E_global). expected_m <32 → swapAB; otherwise block_m 64/128 with block_n 16..128 by waves.
+- Not guessed.
+
+**Marlin**
+- vLLM:
+  - 0.24/0.25: `output.zero_()` when EP (marlin_moe.py:175-176);
+  - 0.30: M is rescaled to M·E_local/E_global before block_size_m (:305-316).
+- SGLang:
+  - workspace zeros on every version;
+  - cache3 zero_ on framework EP;
+  - 0.5.21: the cache13 zeros and `moe_align_single_token`;
+  - mxfp4: torch.sum / moe_topk_sum reduction;
+  - 0.5.10 EP: the clamp path.
+
+**OAI (matmul_ogs)**
+- topk_softmax dropped; triton_kernels routing launches are used instead.
+- TRT adds the EP-prune launches.
+- TRT rc29 adds unfused w13 plus 5 `swiglu_torch` launches (fused_moe_triton.py@rc29:59-86, 489-505).
+- Still guessed.
+
+**WideEP and DeepEP**
+- `wideep_moe`:
+  - 1 power-law draw;
+  - rc10 torch router over E=num_slots;
+  - fp8_block via DeepGEMM-JIT.
+- DeepEP context, uniform rows: unpadded counts (src-aic@9bfd8e68c collect_wideep_deepep_moe.py:202-207). Power-law rows keep the pad to 128.
+- DeepEP GEMM tile sizes:
+  - block_n from the DeepGEMM sgl@ffe2b6b9 heuristic;
+  - block_m/block_n for masked GEMMs from the same heuristic;
+  - 1D2D promotion: u_chain = k-blocks, 2 ops per accumulator element per k-block.
+- DeepEP generation:
+  - two `transpose_fp32` launches (grid (cdiv(mn,64), El), 512 threads);
+  - `silu_and_mul_masked_post_quant` grid (I/128, 64|32, El) with 32 threads.
+
+**Citations**
+- Every cite is repointed to the tagged engine source and the producing collector commit.
+- `wna16_v19` now cites v0.19 for its alignment and flow.
+
+### Self-check
+
+`medians.py moe after_moe.json` → problems `[]`: every row has at least 1 launch and every field is finite.
+
+Median measured/predicted at PRIOR_MU, waves form:
+
+| table / kernel_source | n | before | after | guessed share |
+|---|---:|---:|---:|---:|
+| moe / moe_torch_flow | 3402 | 2.03 | 1.55 | 1.00 |
+| moe / moe_torch_flow_cutlass | 292734 | 0.87 | 0.85 | 0.76 |
+| moe / moe_torch_flow_nongated | 52320 | 0.97 | 0.89 | 1.00 |
+| moe / sglang_flashinfer_cutlass_moe | 17334 | 1.71 | 2.08 | 1.00 |
+| moe / sglang_fused_moe_triton | 256932 | 1.03 | 0.99 | 0.59 |
+| moe / sglang_marlin_moe | 28269 | 1.79 | 1.38 | 1.00 |
+| moe / sglang_marlin_moe_situ_as_silu | 488 | 1.47 | 1.42 | 1.00 |
+| moe / vllm_compressedtensorsw4a4mxfp4moe_marlin_marlinexperts_situ_as_silu | 2916 | 1.55 | 1.50 | 1.00 |
+| moe / vllm_compressedtensorswna16marlinmoe_marlin_marlinexperts | 2106 | 1.44 | 1.28 | 1.00 |
+| moe / vllm_compressedtensorswna16moe_marlin_marlinexperts | 1053 | 1.10 | 1.12 | 1.00 |
+| moe / vllm_fp8moe_flashinfer_cutlass_flashinferexperts | 30213 | 0.96 | 0.91 | 0.23 |
+| moe / vllm_fp8moe_triton_tritonexperts | 22356 | 1.02 | 1.01 | 0.22 |
+| moe / vllm_fused_moe | 36288 | 0.91 | 0.91 | 0.00 |
+| moe / vllm_gptossmxfp4moe_triton_oaitritonmxfp4expertsmonolithic | 5832 | 1.29 | 1.25 | 1.00 |
+| moe / vllm_marlin_int4_moe | 10206 | 1.87 | 1.87 | 0.25 |
+| moe / vllm_modeloptfp8moe_flashinfer_cutlass_flashinferexperts | 45927 | 1.56 | 1.63 | 0.10 |
+| moe / vllm_mxfp4_moe | 1701 | 3.06 | 2.96 | 1.00 |
+| moe / vllm_unquantizedfusedmoe_triton_tritonexperts | 52893 | 0.88 | 0.90 | 0.15 |
+| wideep_context_moe / deepepmoe | 954 | 0.68 | 0.71 | 1.00 |
+| wideep_generation_moe / deepepmoe | 720 | 0.97 | 0.90 | 0.00 |
+| wideep_moe / wideep_compute_cutlass | 4158 | 1.01 | 0.88 | 1.00 |
+
+By collection:
+- rc29 nongated moved from 1.23 to 0.91, in line with rc10-rc23 (0.87-0.89).
+- `moe_torch_flow` moved from about 2.0-2.4 to 1.54-1.56. Before, rc29 was 2.36, out of step with rc10/rc20 at about 1.93; the three versions now agree.
+- SGLang Marlin moved from 1.5-2.0 to 1.13-1.63.
+
+Every median is inside 0.3-3x. Tails left as-is, since they are cost-model misfits, not lowering errors:
+- **`sglang_flashinfer_cutlass_moe`** (median 2.08; 29% of rows >3x).
+  - All rows are Nemotron relu2 bf16 on the FlashInfer default tactic. The ratio peaks at T 16-128 (3.2).
+  - The non-gated fix halves FC1 and moves the median further from 1. The audit verdict is followed regardless.
+  - The cause is the same as the round-1 "FlashInfer CUTLASS without autotune" finding: the default tactic is not lowered.
+- **`vllm_mxfp4_moe`** (UNVERIFIABLE, guessed; median 2.96, half the rows >3x). Unchanged from round 1.
+- **`vllm_marlin_int4_moe`** (0.19, 1.87). Unchanged and unresolved.
+- **`wideep_context_moe`** (0.71). The DeepGEMM contiguous kernel is predicted slower than measured.

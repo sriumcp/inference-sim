@@ -369,11 +369,14 @@ def quant_pass(M, K, kind, version, in_bytes=2):
         #   because `dynamicSmemSz >= DEFAULT_SHARED_MEM_THRESHOLD_KB` compares BYTES to 48 (:259-267)
         #   -> pass-2 re-reads global (:95-96). Small-batch kernel: grid=M, 256 thr (:284-287),
         #   CUB block reduce, two global passes (:149-174). vec16 if K%16==0 (:255).
-        # 0.5.21: JIT per_token_quant_fp8 (sglang@v0.5.21:python/sglang/kernels/ops/quantization/
-        #   __init__.py:23-25,76-82 -> per_token_quant_fp8.py:19-50 -> sglang@v0.5.21:python/sglang/
-        #   kernels/jit/csrc/gemm/per_token_quant_fp8.cuh:117-131): same thresholds/grids
-        #   (sm_count*2*8; cdiv(M,8) x 256 or M x 256), vec = 16 B (8 bf16) (:157-159), two passes
-        #   over global (:42-49, :57-60), compiled with --use_fast_math on sm90 (per_token_quant_fp8.py:26-35).
+        # 0.5.21 (Round 2 re-cite): the collector imports the AOT op directly, `from sgl_kernel import
+        #   fp8_scaled_mm, sgl_per_token_quant_fp8` (aisim@5c0f54a55b:python/aisimulate/collector/
+        #   sglang/collect_gemm.py:67-70) -> torch.ops.sgl_kernel.sgl_per_token_quant_fp8
+        #   (sglang@4358a1617c:python/sglang/kernels/aot/python/sgl_kernel/gemm.py:71-76) whose source
+        #   sglang@4358a1617c:python/sglang/kernels/aot/csrc/gemm/per_token_quant_fp8.cu is
+        #   byte-identical to sglang@3e97c9239f:sgl-kernel/csrc/gemm/per_token_quant_fp8.cu:242-300
+        #   (git diff empty). Same grid/bytes rule as 0.5.14; the JIT sglang.kernels.ops path is NOT
+        #   what the collector times.
         if version not in ("0.5.14", "0.5.21"):
             raise ValueError(version)
         warp = M >= NUM_SMS * 2 * 8
@@ -382,6 +385,45 @@ def quant_pass(M, K, kind, version, in_bytes=2):
                     grid_ctas=grid, threads_per_cta=256,
                     bytes_read=2 * M * K * in_bytes, bytes_read_unique=M * K * in_bytes,
                     bytes_written=M * K + 4 * M)
+    if kind == "sgl_per_token_group128_jit_v2":
+        # 0.5.14 DeepGEMM rows (Round 2): the collector calls sglang_per_token_group_quant_fp8(x, 128,
+        #   column_major_scales=True, scale_tma_aligned=True, scale_ue8m0=False)
+        #   (aic@e23be5a79:collector/sglang/collect_gemm.py:43,238-243); group 128 is in
+        #   _V2_KERNEL_SUPPORTED_GROUP_SIZES -> enable_v2 -> sgl_per_token_group_quant_8bit_jit_v2
+        #   (sglang@v0.5.14:python/sglang/srt/layers/quantization/fp8_kernel.py:544-582; import :77-79)
+        #   -> JIT PerTokenGroupQuant8bitV2Kernel (sglang@v0.5.14:python/sglang/jit_kernel/
+        #   per_token_group_quant_8bit_v2.py:20-35, csrc sglang@v0.5.14:python/sglang/jit_kernel/csrc/
+        #   gemm/per_token_group_quant_8bit_v2.cuh). NaiveScheduler (:123-139): subwarps_per_block =
+        #   16/8/4/2/1 by divisibility of num_groups, grid = num_groups / spb, block = spb *
+        #   THREADS_PER_SUBWARP with THREADS_PER_SUBWARP = GROUP_SIZE/16 = 8 (:427); each lane one
+        #   32-B load (:23, :244-260) and one 16-B fp8 store (:344-346), single pass (group in
+        #   registers); column-major scale store, token stride 1 (:273-280); launched with PDL on sm90
+        #   (:396-397; no schema field). Scale buffer [K/128, align(M,4)] fp32 transposed
+        #   (fp8_kernel.py:490-498 @v0.5.14); only M*K/128 entries written.
+        if version != "0.5.14":
+            raise ValueError(version)
+        G = K // 128
+        ng = M * G
+        spb = np.select([ng % 16 == 0, ng % 8 == 0, ng % 4 == 0, ng % 2 == 0], [16, 8, 4, 2], 1)
+        return _out(shape, kernel="per_token_group_quant_8bit_v2_jit", grid_ctas=ng // spb,
+                    threads_per_cta=spb * 8, bytes_read=M * K * in_bytes, bytes_read_unique=M * K * in_bytes,
+                    bytes_written=M * K + 4 * M * G)
+    if kind == "sgl_per_token_group128_colmajor":
+        # 0.5.20 / 0.5.21 DeepGEMM rows (Round 2): sglang_per_token_group_quant_fp8 with
+        #   column_major_scales=True, scale_tma_aligned=True, scale_ue8m0=False ->
+        #   _run_per_token_group_quant_8bit_kernel -> JIT per_token_group_quant (the same flat kernel
+        #   as 'sgl_per_token_group128'; sglang@v0.5.21:python/sglang/kernels/ops/quantization/
+        #   fp8_kernel.py:488-560,567-619, identical to v0.5.20 per audit/audit_dense.json). Scales are
+        #   COLUMN-MAJOR TMA-aligned [K/128, align(M,4)] fp32 transposed
+        #   (create_per_token_group_quant_fp8_output_scale, v0.5.21 fp8_kernel.py:424-466, :460),
+        #   not the row-major [M, K/128] of the Triton block path; bytes written are the same
+        #   (M*K/128 entries; TMA padding rows untouched).
+        if version not in ("0.5.20", "0.5.21"):
+            raise ValueError(version)
+        grid = _cdiv(M * (K // 128) * 8, 256)
+        return _out(shape, kernel="per_token_group_quant_flat_colmajor", grid_ctas=grid, threads_per_cta=256,
+                    bytes_read=M * K * in_bytes, bytes_read_unique=M * K * in_bytes,
+                    bytes_written=M * K + 4 * M * (K // 128))
     if kind == "sgl_per_token_group128":
         # 0.5.20 Triton block path: sglang_per_token_group_quant_fp8(x,128,row-major fp32 scales)
         #   -> JIT per_token_group_quant flat kernel (sglang@v0.5.20:python/sglang/kernels/ops/

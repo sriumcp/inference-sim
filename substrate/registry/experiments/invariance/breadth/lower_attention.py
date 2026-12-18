@@ -44,12 +44,51 @@ L2 = 50 * 1024 * 1024
 # --------------------------------------------------------------------------- citations
 VFA = {"vllm/0.24.0": "vllm-fa@803020a", "vllm/0.25.0": "vllm-fa@2c839c3", "vllm/0.30.0": "vllm-fa@506341a"}
 SFA = {"sglang/0.5.14": "sgl-attn@65c54cc", "sglang/0.5.21": "sgl-attn@f89bc23"}
+# FA4 (vLLM hd512 bf16 KV) cites at each collection's own vllm-flash-attn pin (Round 2: the round-1
+# lines were 803020a's under every pin). Anchors: hd512 FwdConfig(64, 64), num_splits_heuristic,
+# num_splits / out_partial, paged-non-TMA flag, FlashAttentionForwardSm90(num_stages, paged_kv_non_tma).
+C_FA4 = {
+    "vllm/0.24.0": "vllm-fa@803020a:flash_attn/cute/interface.py:151-153,258-270,573-591,741,861-870 "
+                   "(page 64 == tile_n -> TMA paged KV); flash_fwd_sm90.py:101-122",
+    "vllm/0.25.0": "vllm-fa@2c839c3:flash_attn/cute/interface.py:151-153,323-335,641-669,820,939-948 "
+                   "(page 64 == tile_n -> TMA paged KV); runtime vllm@dd10e03f95 (v0.25.0rc3+1)",
+    "vllm/0.30.0": "vllm-fa@506341a:flash_attn/cute/interface.py:175-177,345-357,434-452,982-992,1364,1528-1537 "
+                   "(page 16 != tile_n 64 -> paged_kv_non_tma); flash_fwd_sm90.py:71,308,620-638,1018-1036,1094-1146; "
+                   "paged_kv.py:137-156,159-172,211-247; aisim@ee219cc60e:python/aisimulate/collector/vllm/"
+                   "collect_attn.py:125-128,200-202 + utils.py:617-642; vllm@v0.30.0:vllm/v1/attention/backends/"
+                   "flash_attn.py:322-327, config/cache.py:71",
+}
+C_FA4_COMB = {"vllm/0.24.0": "2466-2476", "vllm/0.25.0": "2611-2621", "vllm/0.30.0": "4036-4046"}
 C_TILE = "hopper/tile_size.h:9-90 tile_size_fwd_sm90"
 C_SPLIT = "hopper/heuristics.h:31-60 num_splits_heuristic; flash_api.cpp:468-501 get_num_splits"
 C_DYN = "hopper/flash_prepare_scheduler.cu:140-152 dynamic split"
 C_COMB = "hopper/flash_api.cpp:406-428 + flash_fwd_combine_launch_template.h:60-80"
 C_SCHED = "hopper/flash_fwd_launch_template.h:60-78 (persistent varlen scheduler)"
-C_RCF = "vllm@{v}:csrc/libtorch_stable/cache_kernels.cu:741-806 grid(num_tokens) block(min(H*d,512))"
+# Round 2: flash_api.cpp line numbers at vllm-fa@506341a (v0.30.0) moved by +30 (audit_dense: get_num_splits
+# :498, TMA test :473, causal drop :641-644, combine :436-458, semaphore zero :1300-1303).
+FAPI_506 = {"split": "hopper/heuristics.h:31-60 num_splits_heuristic; flash_api.cpp:498-531 get_num_splits",
+            "comb": "hopper/flash_api.cpp:436-458 + flash_fwd_combine_launch_template.h:60-80",
+            "sem": "hopper/flash_api.cpp:1300-1303 tile_count_semaphore zero_()",
+            "tma": "hopper/flash_api.cpp:473 (page_size % kBlockN && seqlen_q*G > kBlockM -> TMA)"}
+
+
+def _fapi(pin, k):
+    if pin.endswith("506341a"):
+        return FAPI_506[k]
+    return {"split": C_SPLIT, "comb": C_COMB, "sem": "hopper/flash_api.cpp:1275-1278 tile_count_semaphore zero_()",
+            "tma": "hopper/flash_api.cpp:443 (page_size % kBlockN && seqlen_q*G > kBlockM -> TMA)"}[k]
+
+
+C_RCF = "vllm@v{v}:csrc/libtorch_stable/cache_kernels.cu:{l} grid(num_tokens) block(min(H*d,512))"
+# Round 2: per-tag lines (audit_dense: v0.25.0 :746-811); the v0.25 collection ran vllm@dd10e03f95
+# (v0.25.0rc3+1; aisim benchmarks/evidence/collector/pr244/README.md:53-54), byte-identical for the
+# attention files, so v0.25.0 cites stand with the runtime recorded.
+RCF_LINES = {"0.24.0": "741-806", "0.25.0": "746-811", "0.30.0": "814-880 (grid/block :879-880)"}
+
+
+def rcf(v):
+    c = C_RCF.format(v=v, l=RCF_LINES.get(v, "741-806"))
+    return c + ("; runtime vllm@dd10e03f95 (v0.25.0rc3+1)" if v == "0.25.0" else "")
 
 
 def ceil_div(a, b):
@@ -277,7 +316,7 @@ def kv_store(rows, *, tokens, Hkv, d, dv, elem_kv, name, cite, guessed=0, thread
 
 
 # --------------------------------------------------------------------------- FA3 (vLLM / SGLang)
-def fa3_rows(df, variant, phase, total_q_split=False):
+def fa3_rows(df, variant, phase, total_q_split=False, page=None):
     """Vectorised FA3 decision per row -> dict of arrays. phase: 'ctx' | 'gen' | 'enc'."""
     n = len(df)
     b = df["batch_size"].to_numpy(np.int64)
@@ -310,7 +349,7 @@ def fa3_rows(df, variant, phase, total_q_split=False):
     for k in range(n):
         key = (int(b[k]), int(sq[k]), int(sk[k]), int(H[k]), int(Hkv[k]), int(d[k]), int(dv[k]), int(W[k]), int(elem[k]))
         if key not in cache:
-            cache[key] = _fa3_decide(variant, total_q_split, phase, *key)
+            cache[key] = _fa3_decide(variant, total_q_split, phase, *key, page=page)
         r = cache[key]
         for f in out:
             out[f][k] = r[f]
@@ -318,7 +357,7 @@ def fa3_rows(df, variant, phase, total_q_split=False):
     return out
 
 
-def _fa3_decide(variant, total_q_split, phase, b, sq, sk, H, Hkv, d, dv, W, elem):
+def _fa3_decide(variant, total_q_split, phase, b, sq, sk, H, Hkv, d, dv, W, elem, page=None):
     g = H // Hkv
     dr, dvr = int(round_hd(d)), int(round_hd(dv))
     causal = phase != "enc"
@@ -337,7 +376,10 @@ def _fa3_decide(variant, total_q_split, phase, b, sq, sk, H, Hkv, d, dv, W, elem
         causal = False
     one_wg = (dr in (64, 128)) and sq * g <= 64 and (not local or variant == "sgl")
     paged = phase != "enc"
-    page = 64 if variant == "vllm" else 1      # vLLM collector block_size=64; SGLang fa3 page_size=1
+    if page is None:
+        # vLLM 0.24/0.25 collector block_size=64 (aic@d5bad971c / aisim@cbaf51b64f vllm/collect_attn.py:96-99);
+        # SGLang fa3 page_size=1. vLLM 0.30 passes page=16 (lower_vllm_fa3, Round 2).
+        page = 64 if variant == "vllm" else 1
     BM0, BN0 = fa3_tile(variant, dr, dvr, causal, local, elem, False, one_wg)
     tma = paged and (page % BN0 == 0) and sq * g > BM0 and not local
     nontma = paged and not tma
@@ -384,7 +426,7 @@ def fa3_main_and_tail(idx, o, pin, *, tail_zero, name="fa3_fwd", two_level=False
     add the backup back (hopper/utils.h:238-251, 320-326 @803020a/2c839c3/506341a): 2 extra FP32 ops
     per O element per KV block on the MMA warpgroup's critical path."""
     out = []
-    c_main = f"{pin}:{C_TILE}; {C_SPLIT}; {C_DYN}; {C_SCHED}"
+    c_main = f"{pin}:{C_TILE}; {_fapi(pin, 'split')}; {C_DYN}; {C_SCHED}; {_fapi(pin, 'tma')}"
     extra = np.where(two_level & (o["elem"] == 1), 2.0 * o["BM"] * o["dv"], 0.0)
     if two_level:
         c_main += f"; {pin}:hopper/utils.h:238-251,320-326 (FP8 two-level accumulation)"
@@ -397,16 +439,21 @@ def fa3_main_and_tail(idx, o, pin, *, tail_zero, name="fa3_fwd", two_level=False
     if sp.any():
         s = _sub(o, sp)
         out.append(fa3_combine(idx[sp], rows_q=s["b"] * s["sq"], H=s["H"], dv=s["dv"], splits=s["splits"],
-                               cite=f"{pin}:{C_COMB}"))
+                               cite=f"{pin}:{_fapi(pin, 'comb')}"))
     if tail_zero is not None:
         z = (~sp) & tail_zero
         if z.any():
-            out.append(tiny(idx[z], "semaphore_zero", f"{pin}:hopper/flash_api.cpp:1275-1278 tile_count_semaphore zero_()"))
+            out.append(tiny(idx[z], "semaphore_zero", f"{pin}:{_fapi(pin, 'sem')}"))
     return out
 
 
 def lower_vllm_fa3(df, idx, phase, coll):
-    o = fa3_rows(df.iloc[idx], "vllm", phase)
+    # Round 2: the v0.30 collector asks the backend for its page (aisim@ee219cc60e:python/aisimulate/
+    # collector/vllm/collect_attn.py:125-128,200-202 + vllm/utils.py:617-642): FLASH_ATTN preferred block
+    # = DEFAULT_BLOCK_SIZE 16 (vllm@v0.30.0:vllm/v1/attention/backends/flash_attn.py:322-327, config/cache.py:71).
+    # 0.24/0.25 collectors fix block_size=64. Encoder (vit) is unpaged.
+    page = 16 if coll == "vllm/0.30.0" else 64
+    o = fa3_rows(df.iloc[idx], "vllm", phase, page=page)
     pin = VFA[coll]
     v = coll.split("/")[1]
     out = []
@@ -414,13 +461,14 @@ def lower_vllm_fa3(df, idx, phase, coll):
         # timed run() calls impl.do_kv_cache_update (forward_includes_kv_cache_update=False,
         # vllm@v0.24.0:vllm/v1/attention/backends/flash_attn.py:96) -> reshape_and_cache_flash
         out.append(kv_store(idx, tokens=o["b"] * o["sq"], Hkv=o["Hkv"], d=o["d"], dv=o["dv"], elem_kv=o["elem"],
-                            name="reshape_and_cache_flash", cite=C_RCF.format(v=v)))
+                            name="reshape_and_cache_flash", cite=rcf(v)))
         # AOT scheduler_metadata built outside the timed call (flash_attn.py:428-490); varlen ->
         # scheduler_needs_semaphore; splits==1 with precomputed metadata -> zero_() launch
         out += fa3_main_and_tail(idx, o, pin, tail_zero=np.ones(len(idx), bool), two_level=True)
     else:
         # vit_flash_attn_wrapper -> flash_attn_varlen_func, no scheduler_metadata -> prepare kernel
-        out.append(tiny(idx, "prepare_varlen_num_blocks", f"{pin}:hopper/flash_api.cpp:1028-1033 + flash_fwd_launch_template.h:169-170", dep=3.0))
+        c_prep = "1053-1058" if pin.endswith("506341a") else "1028-1033"   # Round 2: per-pin line
+        out.append(tiny(idx, "prepare_varlen_num_blocks", f"{pin}:hopper/flash_api.cpp:{c_prep} + flash_fwd_launch_template.h:169-170", dep=3.0))
         out += fa3_main_and_tail(idx, o, pin, tail_zero=None, two_level=True)
     return out
 
@@ -433,24 +481,44 @@ def lower_sglang_fa3(df, idx, phase, coll):
     n = len(idx)
     c_be = f"sglang@v{coll.split('/')[1]}:python/sglang/srt/layers/attention/flashattention_backend.py"
     if phase == "enc":
-        out.append(tiny(idx, "prepare_varlen_num_blocks", f"{pin}:hopper/flash_api.cpp:964-967 + flash_fwd_launch_template.h:169-170", dep=3.0))
+        # Round 2 (doc): the AOT FA3 pin is exact, not a stand-in: SGLANG_USE_SGL_FA3_KERNEL defaults True and the
+        # collector does not override it -> sgl_kernel.flash_attn (sglang@v0.5.14:python/sglang/jit_kernel/
+        # flash_attention_v3.py:31-38 + srt/environ.py:602; sglang@v0.5.21:srt/environ.py:1311 via
+        # sglang.kernels.ops.attention.flash_attention)
+        c_env = "sglang@v0.5.21:python/sglang/srt/environ.py:1311" if new else \
+            "sglang@v0.5.14:python/sglang/jit_kernel/flash_attention_v3.py:31-38 + python/sglang/srt/environ.py:602"
+        out.append(tiny(idx, "prepare_varlen_num_blocks", f"{pin}:hopper/flash_api.cpp:964-967 + flash_fwd_launch_template.h:169-170; {c_env}", dep=3.0))
         out += fa3_main_and_tail(idx, o, pin, tail_zero=None)
         return out
     kv8 = o["elem"] == 1
+    # Round 2: line anchors per version (v0.5.21: q cast :1332, scheduler metadata :393-420 + :930-935,
+    # MHATokenToKVPool.set_kv_buffer memory_pool.py:2584-2627; the round-1 numbers were v0.5.14's)
+    c_q = ":1328-1335" if new else ":857-872"
+    c_mp = "memory_pool.py:2584-2627 set_kv_buffer .to(dtype)" if new else "memory_pool.py set_kv_buffer .to(dtype)"
+    c_sched = ":393-420,930-935" if new else ":255-290"
     if phase == "gen" and kv8.any():
         s = _sub(o, kv8)
-        # q.to(kv dtype) in forward_decode (flashattention_backend.py:857-872 @v0.5.14)
+        # q.to(kv dtype) in forward_decode
         out.append(elementwise(idx[kv8], "cast_q_fp8", s["b"] * s["H"] * s["d"], s["b"] * s["H"] * s["d"] * 3.0,
-                               f"{c_be}:857-872 q.to(fp8)"))
-        # set_kv_buffer: cache_k/v.to(fp8) (memory_pool.py set_kv_buffer)
+                               f"{c_be}{c_q} q.to(fp8)"))
+        # set_kv_buffer: cache_k/v.to(fp8)
         for nm, dd in (("cast_k_fp8", s["d"]), ("cast_v_fp8", s["dv"])):
             out.append(elementwise(idx[kv8], nm, s["b"] * s["Hkv"] * dd, s["b"] * s["Hkv"] * dd * 3.0,
-                                   f"sglang@v{coll.split('/')[1]}:python/sglang/srt/mem_cache/memory_pool.py set_kv_buffer .to(dtype)"))
-    # store_cache JIT kernel (one launch for K and V); 0.5.14 falls back to two index_put when
-    # K/V widths differ (hd192/dv128): memory_pool.py _set_kv_buffer_impl
-    out.append(kv_store(idx, tokens=o["b"] * o["sq"], Hkv=o["Hkv"], d=o["d"], dv=o["dv"], elem_kv=o["elem"],
-                        name="store_cache", guessed=1, threads=np.full(n, 256),
-                        cite=f"sglang@v{coll.split('/')[1]}:python/sglang/srt/mem_cache/memory_pool.py _set_kv_buffer_impl (grid guessed)"))
+                                   f"sglang@v{coll.split('/')[1]}:python/sglang/srt/mem_cache/{c_mp}"))
+    if new:
+        # Round 2: v0.5.21 store_cache handles asymmetric K/V rows in one launch; grid from the thread
+        # heuristic (sgl21_store_cache)
+        out.append(sgl21_store_cache(idx, T=o["b"] * o["sq"], k_row_bytes=o["Hkv"] * o["d"] * o["elem"],
+                                     v_row_bytes=o["Hkv"] * o["dv"] * o["elem"], elems=o["Hkv"] * (o["d"] + o["dv"]),
+                                     elem_kv=o["elem"],
+                                     cite="sglang@v0.5.21:python/sglang/kernels/ops/kvcache/kvcache.py:25-48,70-125 + "
+                                          "kernels/jit/csrc/elementwise/kvcache.cuh:169-181; memory_pool.py:150-175"))
+    else:
+        # store_cache JIT kernel (one launch for K and V); 0.5.14 falls back to two index_put when
+        # K/V widths differ (hd192/dv128): memory_pool.py _set_kv_buffer_impl
+        out.append(kv_store(idx, tokens=o["b"] * o["sq"], Hkv=o["Hkv"], d=o["d"], dv=o["dv"], elem_kv=o["elem"],
+                            name="store_cache", guessed=1, threads=np.full(n, 256),
+                            cite=f"sglang@v{coll.split('/')[1]}:python/sglang/srt/mem_cache/memory_pool.py _set_kv_buffer_impl (grid guessed)"))
     if not new:
         m = o["d"] != o["dv"]
         if m.any():
@@ -458,12 +526,12 @@ def lower_sglang_fa3(df, idx, phase, coll):
             out.append(kv_store(idx[m], tokens=s["b"] * s["sq"], Hkv=s["Hkv"], d=s["d"] * 0, dv=s["dv"], elem_kv=s["elem"],
                                 name="index_put_v", guessed=1, threads=np.full(m.sum(), 256),
                                 cite="sglang@v0.5.14:memory_pool.py _set_kv_buffer_impl naive k_cache[idx]=k; v_cache[idx]=v"))
-    # scheduler metadata: precomputed only for decode on non-SWA layers (flashattention_backend.py:255-290)
+    # scheduler metadata: precomputed only for decode on non-SWA layers (flashattention_backend.py v0.5.14 :255-290; v0.5.21 :393-420,930-935)
     swa = o["wl"] >= 0
     W = o["W"] > 0
     prep = np.ones(n, bool) if phase == "ctx" else W
     if prep.any():
-        out.append(tiny(idx[prep], "prepare_varlen_num_blocks", f"{pin}:hopper/flash_fwd_launch_template.h:169-170", dep=3.0))
+        out.append(tiny(idx[prep], "prepare_varlen_num_blocks", f"{pin}:hopper/flash_fwd_launch_template.h:169-170; {c_be}{c_sched}", dep=3.0))
     out += fa3_main_and_tail(idx, o, pin, tail_zero=~prep)
     return out
 
@@ -502,7 +570,50 @@ def full(n, v):
 
 
 # --------------------------------------------------------------------------- SGLang Triton backend
-C_SGT = "sglang@v{v}:python/sglang/srt/layers/attention/triton_ops/{f}"
+C_SGT14 = "sglang@v{v}:python/sglang/srt/layers/attention/triton_ops/{f}"
+# Round 2: at v0.5.21 the Triton attention ops moved to python/sglang/kernels/ops/attention/
+# (triton_backend.py:159-186 imports; the old triton_ops/ paths do not exist). sm90 CUDA config unchanged.
+C_SGT21 = "sglang@v0.5.21:python/sglang/kernels/ops/attention/{f}"
+# per-version line anchors: extend tile table / kernel / num_stages; decode stage1 / grouped / stage2
+SGT_LINES = {
+    "0.5.14": dict(ext="extend_attention.py:93-122,445-489,571-676", dec_g="decode_attention.py:324-326,344,429-516",
+                   dec_n="decode_attention.py:182-246", dec_2="decode_attention.py:597-645"),
+    "0.5.21": dict(ext="extend_attention.py:118-125,147,327-780 (SKIP_TILE :521-525,712-716), :1004-1010 grid + "
+                       "num_stages 1 on CUDA (_get_num_stages_for_extend_attention :152-164 only gfx95 shapes differ)",
+                   dec_g="decode_attention.py:510-767,768-838 (BLOCK 32, BLOCK_H 16, num_warps 4, num_stages 2; "
+                         "_grouped_head_tiles :114-116; MLA tuning HIP-only :159-170)",
+                   dec_n="decode_attention.py:226-412,413-500", dec_2="decode_attention.py:904-1030"),
+}
+
+
+def _sgt(v, k):
+    return (C_SGT21 if v == "0.5.21" else C_SGT14).format(v=v, f=SGT_LINES[v][k])
+
+
+def sgl21_store_cache(rows, *, T, k_row_bytes, v_row_bytes, elems, elem_kv, cite):
+    """SGLang v0.5.21 JIT store_cache (one launch for K and V), num_split = 0 -> thread heuristic
+    (sglang@v0.5.21:python/sglang/kernels/ops/kvcache/kvcache.py:25-48 _jit_kvcache_module: start at 32
+    threads per row; double while per-thread K and V bytes are multiples of 8 and their sum >= 64; rows not
+    divisible by 32 stay at 32). Grid (kernels/jit/csrc/elementwise/kvcache.cuh:169-181): total_warps =
+    T * threads/32; warps per CTA = 1/2/4 if total_warps <= 132*{1,2,4} else 8; CTAs =
+    ceil(total_warps / warps_per_CTA), block (32, warps). Launched with PDL (kUsePDL; no schema field)."""
+    kb = np.asarray(k_row_bytes, np.int64)
+    vb = np.asarray(v_row_bytes, np.int64)
+    thr = np.full(len(kb), 32, np.int64)
+    for i in range(len(kb)):
+        if kb[i] % 32 or vb[i] % 32:
+            continue
+        n, a, c = 32, kb[i] / 32, vb[i] / 32
+        while a % 8 == 0 and c % 8 == 0 and (a + c) >= 64:
+            n *= 2; a /= 2; c /= 2
+        thr[i] = n
+    tw = np.maximum(T, 1) * (thr // 32)
+    wpc = np.where(tw <= SMS, 1, np.where(tw <= 2 * SMS, 2, np.where(tw <= 4 * SMS, 4, 8)))
+    grid = np.maximum(ceil_div(tw, wpc), 1).astype(float)
+    occ = np.minimum(32, 64 // wpc).astype(float)
+    tok = np.maximum(T, 1).astype(float)
+    return L(rows, name="store_cache", grid=grid, occ=occ, u_cc=2.0 * tok * elems / grid,
+             hbm_bytes=tok * (elems * (2 + elem_kv) + 8), dep=2.0, cite=cite)
 
 
 def lower_sglang_triton(df, idx, phase, coll):
@@ -512,19 +623,28 @@ def lower_sglang_triton(df, idx, phase, coll):
     b, H, Hkv, d, dv, g, sq, sk = (o[k] for k in ("b", "H", "Hkv", "d", "dv", "g", "sq", "sk"))
     out = []
     T = b * sq
-    # set_kv_buffer: bf16->fp8 casts of K and V when the inputs are bf16 (memory_pool.py:1421-1427)
+    # set_kv_buffer: bf16->fp8 casts of K and V when the inputs are bf16
+    # (v0.5.14 memory_pool.py:1421-1427; v0.5.21 MHATokenToKVPool.set_kv_buffer memory_pool.py:2584-2627)
+    c_mp = "1421-1427" if v == "0.5.14" else "2584-2627"
     cast = o["kv8"] & ~o["q8"]
     if cast.any():
         for nm in ("cast_k_fp8", "cast_v_fp8"):
             ne = (T * Hkv * d)[cast]
-            out.append(elementwise(idx[cast], nm, ne, ne * 3.0, f"sglang@v{v}:python/sglang/srt/mem_cache/memory_pool.py:1421-1427"))
-    # store_kvcache JIT kernel: 128 threads, grid ceil(T*num_split/4) (kvcache.cuh:30, kvcache.py:77-83)
+            out.append(elementwise(idx[cast], nm, ne, ne * 3.0, f"sglang@v{v}:python/sglang/srt/mem_cache/memory_pool.py:{c_mp}"))
     rowb = Hkv * d * o["ekv"]
-    nsplit = np.where(rowb % 2048 == 0, 4, np.where(rowb % 1024 == 0, 2, 1))
-    grid = np.maximum(ceil_div(T * nsplit, 4), 1).astype(float)
-    out.append(L(idx, name="store_kvcache", grid=grid, occ=16.0, u_cc=2.0 * T * Hkv * (d + dv) / grid,
-                 hbm_bytes=T * Hkv * (d + dv) * o["ekv"] * 2 + T * 8, dep=2.0,
-                 cite=f"sglang@v{v}:python/sglang/jit_kernel/kvcache.py:77-83 + csrc kvcache.cuh:30"))
+    if v == "0.5.21":
+        # Round 2: v0.5.21 store_cache = thread-count heuristic (sgl21_store_cache), not the 0.5.14 nsplit rule
+        out.append(sgl21_store_cache(idx, T=T, k_row_bytes=rowb, v_row_bytes=Hkv * dv * o["ekv"], elems=Hkv * (d + dv),
+                                     elem_kv=o["ekv"],
+                                     cite="sglang@v0.5.21:python/sglang/kernels/ops/kvcache/kvcache.py:25-48,70-125 + "
+                                          "kernels/jit/csrc/elementwise/kvcache.cuh:169-181; memory_pool.py:150-175"))
+    else:
+        # store_kvcache JIT kernel: 128 threads, grid ceil(T*num_split/4) (kvcache.cuh:30, kvcache.py:77-83)
+        nsplit = np.where(rowb % 2048 == 0, 4, np.where(rowb % 1024 == 0, 2, 1))
+        grid = np.maximum(ceil_div(T * nsplit, 4), 1).astype(float)
+        out.append(L(idx, name="store_kvcache", grid=grid, occ=16.0, u_cc=2.0 * T * Hkv * (d + dv) / grid,
+                     hbm_bytes=T * Hkv * (d + dv) * o["ekv"] * 2 + T * 8, dep=2.0,
+                     cite=f"sglang@v{v}:python/sglang/jit_kernel/kvcache.py:77-83 + csrc kvcache.cuh:30"))
     if phase == "ctx":
         # _fwd_kernel grid (b, H, ceil(isl/BLOCK_M)); BLOCK_M x BLOCK_N = 64x64 (hd256) / 32x64 (hd512);
         # 8 warps, 1 stage; causal loop from 0 (window masks but does not prune)
@@ -556,7 +676,7 @@ def lower_sglang_triton(df, idx, phase, coll):
                            name="extend_attention_fwd", d_mma=d, dv_mma=dv, occ=occ, persistent=False,
                            qk_mult=qk_mult, mma_v2=mv2, fp8_promote=(v_qk == 2), gdep_per_iter=2.0,
                            chain_per_iter=chain, guessed=1,
-                           cite=C_SGT.format(v=v, f="extend_attention.py:93-122,445-489,571-676") + "; " + C_TMMA
+                           cite=_sgt(v, "ext") + "; " + C_TMMA
                            + "; " + C_TSTAGE))
         return out
     # decode: stage1 + stage2, s = min(ceil(132*max(log2(L/64),1)/(b*Hkv)), 8) (metadata.py:12-60)
@@ -578,18 +698,18 @@ def lower_sglang_triton(df, idx, phase, coll):
                            # chained dots with M < N put the 4 warps on N -> 2 cross-warp rounds per block
                            mma_v2=1.0, fp8_promote=full(m.sum(), True),
                            chain_per_iter=2.0 + mma2_kchain(16, 32, d[m], 4) + mma2_kchain(16, dv[m], 32, 4),
-                           tc_fp8=o["kv8"][m], cite=C_SGT.format(v=v, f="decode_attention.py:324-326,344,429-516") + "; " + C_TMMA))
+                           tc_fp8=o["kv8"][m], cite=_sgt(v, "dec_g") + "; " + C_TMMA))
     if (~grp).any():
         m = ~grp
         out.append(fa_core(idx[m], b=b[m], sq=sq[m], sk=Lw[m], H=H[m], Hkv=Hkv[m], d=d[m], dv=dv[m],
                            causal=full(m.sum(), False), wl=full(m.sum(), -1), elem_q=full(m.sum(), 2), elem_kv=o["ekv"][m],
                            BM=full(m.sum(), 1), BN=full(m.sum(), 64), pack=full(m.sum(), False), splits=s_eff[m],
                            name="decode_stage1", d_mma=d[m], dv_mma=dv[m], occ=4.0, persistent=False, dep=2.0,
-                           cc_only=True, cite=C_SGT.format(v=v, f="decode_attention.py:182-246")))
+                           cc_only=True, cite=_sgt(v, "dec_n")))
     # stage2: grid (b, H), 4 warps; reads the 8-slot partials (valid ones), writes bf16
     rd = b * H * s_eff * (dv * 4 + 4)
     out.append(L(idx, name="decode_stage2", grid=(b * H).astype(float), occ=8.0, u_cc=s_eff * dv * 4.0, u_sfu=s_eff * 1.0,
-                 hbm_bytes=rd + b * H * dv * 2, dep=2.0, cite=C_SGT.format(v=v, f="decode_attention.py:597-645")))
+                 hbm_bytes=rd + b * H * dv * 2, dep=2.0, cite=_sgt(v, "dec_2")))
     return out
 
 
@@ -603,16 +723,22 @@ def lower_vllm_triton(df, idx, phase, coll):
     b, H, Hkv, d, dv, g, sq, sk = (o[k] for k in ("b", "H", "Hkv", "d", "dv", "g", "sq", "sk"))
     T = b * sq
     out = []
+    # Round 2: TRITON_ATTN is the collector's override for head_dim > 256 with fp8 KV (aisim@ee219cc60e:
+    # python/aisimulate/collector/vllm/collect_attn.py:170-190, mirroring Gemma4's uniform-backend policy).
+    # KV page 16 (framework_kv_block_size, collect_attn.py:200-202; triton_attn.py:307-314 MultipleOf(16)):
+    # a TILE_SIZE 32 KV block spans 2 pages (two block-table entries per tile); not modelled beyond this note.
     # Triton reshape_and_cache_kernel_flash: grid (T, ceil(Hkv*D/TILE)), TILE=min(2048,next_pow2(Hkv*D)), 16 warps
     tile = np.minimum(2048, 2 ** np.ceil(np.log2(Hkv * d)))
     grid = T * ceil_div(Hkv * d, tile)
     out.append(L(idx, name="reshape_and_cache_triton", grid=grid.astype(float), occ=4.0,
                  u_cc=2.0 * T * Hkv * (d + dv) / grid, hbm_bytes=T * Hkv * (d + dv) * (2 + o["ekv"]) + T * 8, dep=2.0,
-                 cite=C_VT.format(f="triton_reshape_and_cache_flash.py:417-432")))
+                 cite=C_VT.format(f="triton_reshape_and_cache_flash.py:417-432") + "; backend: aisim@ee219cc60e:"
+                      "python/aisimulate/collector/vllm/collect_attn.py:170-190 (TRITON_ATTN override), page 16 :200-202"))
     # BLOCK_M = 16 (G <= 16), TILE 32, Triton defaults num_warps=4 / num_stages=3
     # (triton@v3.7.1:third_party/nvidia/backend/compiler.py:107-109; triton_unified_attention.py:937-960,
     # 1090-1093 sets neither on sm90). Round 1: M = 16 -> MMAv2 for both dots (triton_mma.py); the
-    # collector feeds an fp8 query (collect_attn.py:285-286 needs_fp8_query), so both dots are fp8 and
+    # collector feeds an fp8 query (aisim@ee219cc60e:python/aisimulate/collector/vllm/collect_attn.py:358-359
+    # needs_fp8_query), so both dots are fp8 and
     # MMAv2 upcasts them to fp16 on sm90 (AccelerateMatmul.cpp:906-933). Chained dots with M < N:
     # warps on N (warpsPerTileV2) -> row max / row sum are cross-warp rounds. 3 stages: loads pipelined.
     BMq = 16
@@ -656,7 +782,7 @@ def lower_vllm_fa4(df, idx, phase, coll):
     b, H, Hkv, d, dv, g, sq, sk = (o[k] for k in ("b", "H", "Hkv", "d", "dv", "g", "sq", "sk"))
     T = b * sq
     out = [kv_store(idx, tokens=T, Hkv=Hkv, d=d, dv=dv, elem_kv=o["ekv"], name="reshape_and_cache_flash",
-                    cite=C_RCF.format(v=v))]
+                    cite=rcf(v))]
     nblk = ceil_div(sk, 64)
     mbs = ceil_div(g * sq, 64)
     cap = np.minimum(2 * b, 512)
@@ -671,20 +797,35 @@ def lower_vllm_fa4(df, idx, phase, coll):
     units = b * np.where(g > 1, Hkv * mbs, H * ceil_div(sq, 64)) * splits
     causal = sq > 1
     # FlashAttentionForwardSm90: 64x64 tile, 2 MMA WGs + producer (384 thr), PV split 2x256 V columns,
-    # S computed by both WGs (guessed -> qk_mult=2), pack_gqa when G>1, TMA paged KV (page 64 == tile_n);
+    # S computed by both WGs (guessed -> qk_mult=2), pack_gqa when G>1, num_stages = 1 (hd > 256);
     # 1 stage and 1 CTA/SM: no latency hiding across CTAs -> the per-CTA chain (page table -> K -> V ->
     # partial store) repeats every wave (dep = 3 x waves).
+    # Round 2 (audit_dense FIX): the KV page decides TMA vs cp.async (paged_kv_non_tma = page_size not in
+    # [None, tile_n]). v0.24/v0.25 collectors ran block_size 64 == tile_n -> TMA paged KV. The v0.30
+    # collector (aisim@ee219cc60e:python/aisimulate/collector/vllm/collect_attn.py:125-128,200-202 +
+    # vllm/utils.py:617-642) asks the backend for its page: FlashAttentionBackend.get_preferred_block_size
+    # (DEFAULT_BLOCK_SIZE = 16; vllm@v0.30.0:vllm/v1/attention/backends/flash_attn.py:322-327,
+    # vllm/v1/attention/backend.py:150-158, vllm/config/cache.py:71) = 16 != 64 -> NON-TMA: the producer
+    # warpgroup (128 threads) gathers each 64-key tile from 4 pages with cp.async (PagedKVManager,
+    # vllm-fa@506341a:flash_attn/cute/paged_kv.py:137-156 load_page_table, :211-247 load_KV;
+    # flash_fwd_sm90.py:620-638 PipelineCpAsync, :1018-1036). Non-TMA takes the non-overlapped producer
+    # loop (flash_fwd_sm90.py:1116 `not intra_wg_overlap or not use_tma_KV`): per KV block the page-table
+    # entries are read with a plain load (load_page_table, :1130) whose result the cp.async addresses
+    # need (compute_X_ptr, paged_kv.py:159-172) -> 1 unpipelined dependent global round trip per KV
+    # block (u_gdep = 1 per iteration), K(n) then V(n) with no K(n)/V(n-1) interleave.
     waves = np.ceil(units / SMS)
+    paged_nontma = v == "0.30.0"
+    gdep = np.where(paged_nontma, 1.0, 0.0)
     f = fa_core(idx, b=b, sq=sq, sk=sk, H=H, Hkv=Hkv, d=d, dv=dv, causal=causal, wl=full(n, -1),
                 elem_q=full(n, 2), elem_kv=full(n, 2), BM=full(n, 64), BN=full(n, 64), pack=g > 1,
-                splits=splits, name="fa4_fwd_sm90", d_mma=d, dv_mma=dv, occ=1.0, persistent=False, qk_mult=2.0,
-                dep=3.0 * waves, guessed=1,
-                cite=f"{pin}:flash_attn/cute/interface.py:151-153,258-270,575-591,861-870; flash_fwd_sm90.py:101-122")
+                splits=splits, name="fa4_fwd_sm90" + ("_paged_cpasync" if paged_nontma else "_paged_tma"),
+                d_mma=d, dv_mma=dv, occ=1.0, persistent=False, qk_mult=2.0,
+                dep=3.0 * waves, guessed=1, gdep_per_iter=gdep, cite=C_FA4[coll])
     out.append(f)
     sp = splits > 1
     if sp.any():
         out.append(fa3_combine(idx[sp], rows_q=T[sp], H=H[sp], dv=dv[sp], splits=splits[sp],
-                               cite=f"{pin}:flash_attn/cute/interface.py:2469-2476 (combine tile_m 8, k_block 128)"))
+                               cite=f"{pin}:flash_attn/cute/interface.py:{C_FA4_COMB[coll]} (combine tile_m 8, k_block 128)"))
     if v == "0.30.0":
         m = b > 256
         if m.any():
@@ -754,6 +895,15 @@ def lower_trtllm(df, idx, phase, coll):
     b, H, Hkv, d, g, sq, sk, W = (o[k] for k in ("b", "H", "Hkv", "d", "g", "sq", "sk", "W"))
     T = b * sq
     out = []
+    # Round 2 (audit_dense): KV page. rc20 collector tokens_per_block = 64 (aic@dec5f4cd2:collector/trtllm/
+    # collect_attn.py:147-148); rc29 collector takes KvCacheConfig().tokens_per_block = 32 (aisim@3c6b058f2f:
+    # python/aisimulate/collector/trtllm/collect_attn.py:100-119,198; TensorRT-LLM@v1.3.0rc29:tensorrt_llm/
+    # llmapi/llm_args.py:4289). XQA sm90 (byte-identical rc20->rc29) handles a 32-token page inside its
+    # 64-token tile as nbPagesPerTile = 2 TMA page loads into the same smem tile, page indices staged in smem
+    # (cpp/kernels/xqa/mha_sm90.cu:231-233,310,2035-2055; TOKENS_PER_PAGE macro nvrtcWrapper.cpp:182):
+    # same bytes, still TMA-pipelined -> no launch field changes. Recorded in the cite.
+    c_page = (f"; page 32 (aisim@3c6b058f2f:python/aisimulate/collector/trtllm/collect_attn.py:100-119,198): "
+              f"64-token tile = 2 page TMA loads (cpp/kernels/xqa/mha_sm90.cu:231-233,2035-2055)") if rc29 else "; page 64"
     if phase in ("ctx", "enc"):
         if phase == "ctx":
             # rc20 forces paged-context FMHA on SM90 -> fp8 KV => fp8 FMHA (trtllm.py:1432-1435, thop attentionOp.cpp:1155);
@@ -795,7 +945,8 @@ def lower_trtllm(df, idx, phase, coll):
                     pack=full(k, True), splits=sub, name="xqa", d_mma=s["d"], dv_mma=s["d"],
                     occ=np.where(q8, 1.0, 2.0), persistent=False, tc_fp8=q8, out_elem=np.where(q8, 1, 2),
                     dep=np.where(sub > 1, 3.0, 1.0),
-                    cite=C_TR.format(v=v, f="kernels/decoderMaskedMultiheadAttention/decoderXQARunner.cpp:133-152,526-544; decoderXQARunnerUtils.h:404-438; xqa/mha_sm90.cu:64,93-98,801-875,1709-1840; xqa/mha.cu:63,76"))
+                    cite=C_TR.format(v=v, f="kernels/decoderMaskedMultiheadAttention/decoderXQARunner.cpp:133-152,526-544; decoderXQARunnerUtils.h:404-438")
+                    + f"; trtllm@v{v}:cpp/kernels/xqa/mha_sm90.cu:64,93-98,801-875,1709-1840; cpp/kernels/xqa/mha.cu:63,76" + c_page)
         # in-kernel multi-block merge: last CTA re-reads the partials
         f["hbm_bytes"] = f["hbm_bytes"] + np.where(sub > 1, sub * s["b"] * s["H"] * (s["d"] * 4 + 8), 0)
         f["l2_bytes"] = np.maximum(f["l2_bytes"], f["hbm_bytes"])

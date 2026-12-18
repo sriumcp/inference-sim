@@ -535,12 +535,20 @@ def quant_pass(M, K, kind, version, num_sms=132, register_path_aligned=True):
                            weights, so QuantFP8.forward_native (input_quant_fp8.py:184-231) is
                            traced and Inductor emits a Triton kernel. Its grid/block come from
                            Inductor heuristics, NOT from vLLM source: reported as -1.
-      'group128'           (b) CUTLASS block path, and the DeepGEMM branch (M>=32) of the dynamic
-                           kernel: per_token_group_quant_fp8 CUDA kernel. With block-quantised
-                           weights vLLM force-enables +quant_fp8 (vllm@v0.31.0:vllm/config/vllm.py:
-                           1764-1771 and 2314-2321; v0.24.0:1124-1131), so forward_cuda runs at
-                           every tag (input_quant_fp8.py:106-116 -> fp8_utils.py:620-637, CUDA
-                           kernel preferred over the Triton fallback whenever x is contiguous).
+      'group128'           (b) the DeepGEMM branch (M>=32) of the dynamic FlashInfer/DeepGEMM
+                           kernel: fp8_utils.per_token_group_quant_fp8 CUDA kernel, called
+                           directly, not through QuantFP8 (vllm@v0.31.0:vllm/model_executor/kernels/
+                           linear/scaled_mm/flashinfer.py:274-313), so it is the CUDA kernel in the
+                           collector too.
+                           Round 2 (audit/audit_dense.json): NOT the CUTLASS block path in the
+                           collector. With a MODEL config holding block-quantised weights vLLM adds
+                           +quant_fp8 (has_blocked_weights reads self.quant_config:
+                           vllm@v0.31.0:vllm/config/vllm.py:1756-1771; dd10e03f95:1150-; v0.30.0:1576-),
+                           but the collector's VllmConfig() has quant_config None
+                           (aisim@cbaf51b64f:python/aisimulate/collector/vllm/collect_gemm.py:254,
+                           aisim@ee219cc60e:...:253, aisim@bf65f5b0e:...:342), so CUTLASS-block
+                           rows run QuantFP8.forward_native under Inductor:
+                           lowering/inductor_fp8_quant.py group_quant_launch.
       'flashinfer_1x128'   (c) FlashInfer-internal scale_1x128_kernel (vLLM launches none itself).
     Fusion caveat (not resolved here): with +quant_fp8 or a non-native rms_norm IR op, vLLM's
     fuse_norm_quant / fuse_act_quant passes are on (vllm@v0.31.0:vllm/config/vllm.py:156-174) and

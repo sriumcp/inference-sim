@@ -245,3 +245,150 @@ Structural unknowns (no tuning was done):
 - The NVLS kernel's internal round trips and the internode `num_topk_groups` default are guessed.
 - Rail-optimised fabric is assumed.
 - NCCL alltoall's P2P channel count is guessed.
+
+## Round 2
+
+This round applies the audit FIX verdicts (`audit/AUDIT_moe_sparse_comm.md`). The runner already drops the EXCLUDE rows (eager custom all-reduce, moe_a2a, the 0.5.6.post2 TRTLLM row, dev-*). No collector source was run on a GPU, and no parameter was fitted to data.
+
+### custom_allreduce
+
+- **vLLM 0.31 (`VLLM_USE_NCCL_SYMM_MEM=1`), graph rows.** `all_reduce_symmetric_with_copy` runs in two steps:
+  1. A `cudaMemcpyAsync` into the window.
+  2. An NCCL 2.30.7 symmetric kernel. `symk_pick(n, S)` reproduces `ncclSymkPickKernel` and its sm90 cost model (`NVIDIA/nccl@v2.30.7-1:src/sym_kernels.cc:151-165,337-421,539-640`; `symmetric_sched.cc:86-160`). It chooses among AGxLL_R, AGxLLMC_R, RSxLD and RSxLDMC_AGxSTMC, with `comm_sms = nBlocks × busMultiplier`.
+
+  The symm-mem gate is n=4: S≤16K or S≥512K; n=8: S≤16K or S≥128K. Otherwise the rows fall through to CA, then torch symm-mem, then pynccl.
+
+  Multicast kernels carry `hbm_bytes=0`, because the DRAM traffic is initiated by the switch and is not SM loads. Without this, the per-SM DRAM cap would price the data a second time (4× over-prediction).
+
+  FlashInfer MNNVL is kept as alt 1 with guessed=1. The `FI_MNNVL_ALLREDUCE_MAX_SIZE_MB` table at v0.31.0 has only sm103 keys, so sm90 uses the PassConfig default.
+- **SGLang 0.5.20 CustomAllReduceV2.** `sgl20_pick` implements the graph heuristic, clipped to the 16 MiB workspace. It selects:
+  - push (grid = num_sm) or pull (grid 64), both guessed=0;
+  - 2shot multicast: copy-in (PDL memcpy) + MC kernel (grid 128//n, guessed=1) + copy-out;
+  - otherwise in-place pynccl.
+- **TRT-LLM 1.2.0rc5.** AUTO uses the 4-D table (Fusion=NONE) and a workspace limit of 16e6 bytes for n≤2 and 8e6 otherwise. guessed=0 for rc5 and rc20.
+
+  The rc10 cite is marked UNVERIFIABLE and guessed=1.
+
+### DeepEP (v1.2.1)
+
+**Normal mode, SGLang 0.5.12.**
+- Timing is eager: `utils.bench`, graph=0.
+- Each row is lowered as a cached-notify kernel plus the main kernel:
+  - dispatch notify: grid 1, 2 steps (`intranode.cu:130-161`).
+  - combine notify: grid 1+ch, with a per-token `u_chain` (`intranode.cu:509-575`).
+- The collector autotunes the chunk size, so the chunk grids become alts (min over alts).
+  - intranode: dispatch 4..32 step 2, combine 1..16.
+  - internode: nvl × rdma grids.
+
+**Normal mode, SGLang 0.5.6.post2.** graph=1, and DeepEP is unpinned, so guessed=1.
+
+**LL mode.**
+- A non-split fused launch (`return_recv_hook=False`, bench_kineto) with graph=1.
+- `deepep_ll_gdep` gives the per-message dependent round trips. These come from the partial round-1 patch, re-verified against v1.2.1.
+- guessed=1 for 0.5.6.post2 and for multi-node rows.
+
+**What was not ported from the round-1 partial patch:**
+- The eager host_ops work, because those rows are excluded.
+- The NCCL prologue `dep=3`, because it has no source.
+
+### mlp (sglang 0.5.6.post2)
+
+The DeepGEMM bundled in sgl-kernel 0.3.19 is `sgl-project/DeepGEMM@ffe2b6b9`. `get_best_config` (waves / last-wave utilisation) picks the block, grid = ceil(blocks / waves), multicast 2 for M≥512. graph=1.
+
+Cites: AIC@85bee563e `collect_wideep_mlp.py:156-240`, `helper.py:162-280`.
+
+### scale_matrix
+
+Each collection now cites its own version.
+
+The SGLang path is three PyTorch 2.11/2.13 TensorIterator kernels. Their launch geometry is 128 threads, 4–8 elements per thread, and grids of N/512 or N/1024:
+- `div_bf16_by_fp32`
+- `clamp_fp32`
+- `to_fp8`
+
+Each is followed by a memcpy (guessed=1).
+
+### mhc
+
+Each collection's lowering now follows its own engine at its own tag (`mhc_cite`):
+- **vLLM 0.30.0 / 0.31.0.** Line ranges are repointed to those tags.
+  - The 0.31 `norm=fused` rows (pre and fused_post_pre) use `mhc_pre_big_fuse_with_norm_tilelang` (`tilelang_kernels.py:299-353`). This adds:
+    - 2 passes over H per token;
+    - the norm-weight read;
+    - a block-reduction chain.
+  - `hc_expand` and `hc_contract` follow `layers/mhc.py:969-976`.
+- **SGLang 0.5.14 / 0.5.21.** These follow SGLang's own `_mhc_pre_impl`:
+  - `SGLANG_OPT_DEEPGEMM_HC_PRENORM` defaults to True.
+  - `_compute_num_split_for_mhc_pre`.
+  - `hc_pre` always passes the layer norm, so these are the `*_with_norm` big-fuse variants.
+  - `mhc_post_tilelang` uses 128 threads.
+
+  guessed changes 1 → 0.
+- **SGLang 0.5.20.** Cites `sglang/kernels/ops/layernorm/mhc.py`. `hc_expand` is `x.repeat(1, n)`.
+- **TRT-LLM rc20 / rc29** (`mhc_cuda.py`, `mhcKernels.cu`, identical tactic space). These are lowered from `MhcPreMappingRunner`. The autotuner picks the tactic, so every valid tactic of the recorded backend is an alt:
+  - fma: `mhcGemmSqrsumFmaKernel<TN>`, grid (M, N/TN) × 256, CUDA-core FMA.
+  - dg_splitk: DeepGEMM with `_DG_NUM_SPLITS=16`.
+  - dg_nosplit: DeepGEMM with 1 split.
+
+  In all three cases the GEMM is followed by `mhcBigFuse` (grid M × {128, 256, 512}). Post is the single `mhcPostMappingKernel` (grid B × 256).
+- **Still guessed=1:** vLLM 0.31 and SGLang 0.5.20. The producing collector 572c7ba is unrecoverable, and the nearest is aisim@71650b7c8.
+
+### Self-check
+
+The check runs on the full data (audit EXCLUDE rows dropped), at PRIOR_MU, form "waves". problems = [].
+
+Each table gives the median measured/predicted, before → after.
+
+custom_allreduce:
+
+| kernel_source | before | after |
+|---|---|---|
+| SGLang_CustomAllReduce_graph | 0.55 | 0.55 |
+| TRTLLM | 0.54 | 0.54 |
+| vLLM_custom_graph | 0.60 | 0.61 |
+
+Per collection:
+- vLLM 0.31: 0.51 → 0.48. At large S the ratio is 0.88 for n=4 and 1.1 for n=8.
+- SGLang 0.5.20: 0.49 → 0.48.
+- TRT rc5: unchanged, but the guessed share falls from 1.00 to 0.33.
+
+DeepEP:
+
+| table | before | after |
+|---|---|---|
+| wideep_deepep_ll | 1.16 | 0.92 |
+| wideep_deepep_normal | 1.43 | 0.91 |
+
+Per collection:
+- normal 0.5.12: 1.52 → 0.89.
+- normal 0.5.6.post2: 1.27 → 1.34.
+
+mlp and scale_matrix:
+
+| table / kernel_source | before | after |
+|---|---|---|
+| wideep_context_mlp | 0.54 | 0.92 |
+| wideep_generation_mlp | 0.54 | 0.92 |
+| scale_matrix/sglang | 0.54 | 0.50 |
+| scale_matrix/static_scaled_fp8_quant | 0.52 | 0.52 |
+| scale_matrix/torch_ops | 0.39 | 0.39 |
+| nccl | 0.81 | 0.81 |
+
+mhc_module:
+
+| kernel_source | before | after |
+|---|---|---|
+| trtllm_mhc_pre_dg_splitk | 1.14 | 1.02 |
+| trtllm_mhc_pre_fma | 0.78 | 0.71 |
+| trtllm_mhc_post_mapping | 0.96 | 0.94 |
+| sglang_tilelang_mhc_pre | 0.98 | 0.97 |
+| sglang_tilelang_mhc_post | 0.96 | 0.96 |
+| vLLM pre / post | 0.97–1.01 | 0.97–1.01 |
+| expand / contract | 1.05–1.22 | 1.05–1.22 |
+
+### Still unexplained
+
+1. **Small-message all-reduce sits at about 0.5 in every engine.** The prior's per-step latency is systemic. No source-backed launch term accounts for it.
+2. **TRT fma pre sits at 0.71.** The autotuned tile is unobserved, and the FMA K-loop's per-iteration overhead is not in the schema.
+3. **DeepEP normal 0.5.6.post2 sits at 1.34.** DeepEP was built from unpinned main.
+4. **Expand/contract are over-predicted by about 1.2.** The TensorIterator geometry used for the strided repeat and the mean is a guess.

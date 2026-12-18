@@ -55,3 +55,8 @@ Each change from source (lower_gemm.py docstring, descriptors/):
 GEMM median in / S2: breadth 13.4 / 20.3% -> 12.0 / 16.5%. Triton block fp8 26.2 -> 13.7%
 (bias -0.27 -> +0.05). Remaining: CUTLASS blockwise -0.24 uniform in M (unexplained by code so
 far); cuBLAS +0.09 with eps_bf16 at its bound (generic candidates: selection not public).
+
+## Round 2 (2026-12-18): source audit, exclusions, fixes, refit; first FPM step scoring
+See ROUND2_SUMMARY.md. Kernel in/S2 21.7/23.8% -> 18.5/20.7%, tau 0.54 -> 0.31; at bound eps_bf16,
+eps_tf32, eps_mma2, p near 2. FPM development pooled 15.7% vs BLIS 16.9% (decode better in 5/6 modes,
+prefill 13-29% under in both).

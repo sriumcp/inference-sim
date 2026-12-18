@@ -284,8 +284,8 @@ reference (AIC trtllm:20-34, 765-776), which is NOT sparse in work: it gathers p
 Chunk counts (up to ~22k chunks for bs*isl = 64k) are represented by at most 16 launch frames per (row, kernel),
 each carrying n/16 of the chunks' work (launch overhead of the remaining chunk launches is dropped; it is <1% where
 chunks are many). Same projections as above (fp8_block -> fp8 GEMMs). Guessed: SGEMM vs TF32, op counts and fusion
-of the torch mask ops, whether rc29 decode switches to kernels/triton_sparse_decode.py (file exists at rc29; dispatch
-not audited).
+of the torch mask ops. (Round 2: the earlier guess that rc29 decode may switch to triton_sparse_decode.py is dropped:
+the audit found it unreachable from the triton backend.)
 
 ### Self-check (prior theta, form waves; measured/predicted p10 / median / p90)
 | table | collection / kernel_source | n | p10 | p50 | p90 |
@@ -378,3 +378,222 @@ dsv41 (DEV_TABLES, load_dev()): linear 4.05, engram 8.95, mhc 4.48, attention 2.
 There are no structural changes in this round, because time went to the MLA group (see LOWER_mla.md, Round 1). Leads, verified but not yet lowered:
 - **SGLang 0.5.21 timing:** the 0.5.21 dsa/msa/dsv4 rows have collector_ref 5c0f54a (fetchable into aisim-src). Its `collect_mla_module.py` times the module eagerly: all `use_module_*` flags are False (:1481), timing is back-to-back with one sync, and prefix > 65536 is forced eager (:1517-1521). These rows are graph=0, as the breadth pass already has them. The legacy 0.5.14 collection has no ref.
 - **Multi-stream overlap:** TRT-LLM's `maybe_execute_in_parallel` runs on aux streams only when `do_multi_stream()` is set (TensorRT-LLM@v1.3.0rc20 _torch/modules/multi_stream_utils.py:8-32,65-80). The DeepseekV3DecoderLayer collector never sets it, so serial launches are correct for TRT. sglang `alt_stream` overlap applies only under `get_is_capture_mode()`, which is graph capture (forward_mla.py:112,172). The DSV4/DSA decode rows that sglang times as graphs do overlap, and this is still unmodelled.
+
+## Round 2 (audit FIX verdicts, audit/AUDIT_moe_sparse_comm.md; prior theta, form `waves`)
+
+Source of every change: the audit entry's collector@commit and installed versions, re-read at those refs.
+dsv41 rows are dropped by the runner (EXCLUDE). Nothing was fitted; no change was made to match the data.
+
+### Structural changes
+
+1. **SGLang DSA decode at bs 512/1024 is eager** (`dsa_module`): graph = bs <= 256. The collector mirrors
+   sglang's decode graph coverage (`_generation_cuda_graph_enabled_for_tokens`,
+   ai-dynamo/aiconfigurator@e23be5a79 collector/sglang/collect_mla_module.py:213-228, :2118-2120); max_bs is
+   256 on H200 at tp_size < 4 (sglang@v0.5.14 server_args.py:3187-3196; v0.5.21
+   arg_groups/memory_hook.py:140-158). Eager rows also get framework host ops for the module body
+   (views/splits/rearrange, metadata getters, rope data_ptr guards, the torch.compile'd head-gate call:
+   22 with the indexer, 8 skip-indexer), counted from forward_mla.py:150-300 and dsa_indexer.py:468-545,
+   600-700, 1370-1560 at v0.5.14. The count is approximate, so these rows are guessed=1. The same body
+   count is applied to the eager sglang context rows.
+2. **SGLang DSA decode prefix = step** (was step-1). The collector decodes at position step
+   (collect_mla_module.py:2096-2109).
+3. **SGLang alt_stream overlap in graph-timed DSA decode.** This is the round-1 carry-over, and it uses the
+   `stream` field. Under `model_capture_mode` two things go on stream 1:
+   - q_b_proj (+ its act quant) runs on alt_stream (forward_mla.py:239-275);
+   - inside the indexer, wk + k_norm + k hadamard + index-K store run on alt_stream
+     (dsa_indexer.py:477-503, 519-528, 1383-1440; DUAL_STREAM_TOKEN_THRESHOLD 1024 at :99).
+
+   Eager rows stay serial: the overlap requires capture mode.
+
+   Limitation: the code joins the streams inside the module. The schema takes the max over whole-row stream
+   sums, so the overlap is approximated.
+4. **SGLang DSA context with prefix > 65536** runs `init_forward_metadata` inside every timed iteration
+   (collect_mla_module.py@e23be5a79:1459-1469, 1828-1837; AISim@5c0f54a5:1517, 1888-1897). It is lowered as
+   one tiny eager launch per GPU op of the extend branch, plus host ops, both counted from
+   sglang@v0.5.14 dsa_backend.py:620-971:
+   - GPU ops: 17 + 5*bs, plus get_mla_metadata for flashmla_kv;
+   - host ops: 5 + bs (`.item()`, `tolist`, `sum`).
+
+   See `_sgl_meta_launches` for the count. It applies to 26,214 context rows.
+5. **vLLM 0.30 FLASH_ATTN_MLA_SPARSE is FA3**, lowered by the new `fa3_sparse_mla`. The kernel is FA3 varlen
+   (vllm@v0.30.0 flashattn_mla_sparse.py:286-327, fa_version=3), lowered from
+   vllm-project/flash-attention@506341a1 as follows:
+   - **Call shape:** q = q_rope (d=64), q_v = q_nope (dv=512), one KV head, one query per "sequence", and a
+     page table of top-k slots with page size 1.
+   - **Tile:** 64x64 (hopper/tile_size.h:15-18).
+   - **Paged KV:** page size 1 means paged-KV without TMA, so PackGQA is on (flash_api.cpp:464-480).
+   - **Splits:** the static bound comes from num_splits_heuristic (heuristics.h:31-63) with
+     total_mblocks = ceil(H/64), because varlen sets num_splits_dynamic_ptr (flash_api.cpp:1054-1060).
+     The per-batch dynamic split comes from prepare_varlen_num_blocks (flash_prepare_scheduler.cu:143-163),
+     and b > 992 forces one split.
+   - **Extra launches:** the prepare kernel, plus the combine kernel when the row is split.
+
+   The SGLang `*_fa3` decode impl uses the same kernel through sgl-kernel. That FA3 pin was not read, so
+   those rows are guessed=1.
+6. **vLLM top-k and index remap:**
+   - Prefill uses `top_k_per_row_prefill`: one 512-thread CTA per row and a 2048-bin histogram
+     (vllm csrc/libtorch_stable/sampler.cu; v0.24 :330-545, 728-750).
+   - Decode uses `cooperative_topk` when rows <= 32 at v0.24 (sparse_attn_indexer.py:337-364) or rows <= 64
+     at v0.30 (indexer_topk.py:208-236). On H200 the cluster is 8 CTAs when rows <= 8, otherwise 4
+     (cooperative_topk.cu:94-100). Otherwise it uses persistent_topk -> FilteredTopK (topk.cu:36-44); that
+     kernel's internals were not read, so those rows are guessed=1.
+   - Added `triton_convert_req_index_to_global_index` (flashmla_sparse.py v0.24:610-672, v0.30:821-870).
+   - Added `cp_gather_indexer_k_quant_cache` for prefill (sparse_attn_indexer.py v0.24:192-203,
+     v0.30:523-531).
+   - The fp8 KV gather+upconvert is un-guessed (flashmla_sparse.py v0.24:712-730, v0.30:1044).
+7. **TRT-LLM DSA uses its own launches:**
+   - Top-k is `indexer_topk_prefill/decode` (TensorRT-LLM@v1.3.0rc20 sparse/dsa.py:2073-2132, 2300-2345;
+     rc23 :2539-2598, :2844). It is the same 512-thread, 2048-bin kernel (cpp/.../indexerTopK.cu:47, 707,
+     1126-1140).
+   - The attention kernel is flash_mla_sparse_fwd in both phases, and no fp8 dequant runs (all TRT rows are
+     bf16 KV).
+   - Added a q head-pad copy + output `.contiguous()` when H % 64 != 0 (modules/attention.py@rc20:2870-2917;
+     rc29 sparse/dsa/module.py:545-573).
+   - Added a `transform_local_topk_and_prepare_pool_view` launch. Its kernel body was not read, so it is
+     guessed=1.
+8. **DSV4 side streams:**
+   - **vLLM (all phases):**
+     - The compressor kv-score, indexer weights_proj and indexer compressor kv-score GEMMs go on aux streams
+       1-3 when T <= 1024 (attention.py@v0.24.0:368-431; VLLM_MULTI_STREAM_GEMM_TOKEN_THRESHOLD = 1024).
+     - The indexer goes on aux 0 and the compressor on aux 1 (:433-500).
+     - At v0.25/v0.30 only the indexer input prep (wq_b + fused_indexer_q_rope_quant + compress) is on aux.
+       Logits and top-k run on the default stream after the join (attention.py@v0.30.0:583-625).
+   - **SGLang decode under capture with T <= 64:** the compressor goes on stream 2 and the indexer on
+     stream 3 (deepseek_v4.py@v0.5.14:358-367, 555-610, 929-938).
+   - **TRT-LLM:** serial (do_multi_stream unset).
+9. **dsv4_csa_topk_calib, from the kernels:**
+   - **v1:** CTA = SGL_TOPK threads at 0.5.14 (topk_v1.cuh:14-19) and 1024 at 0.5.21 (:26, 348). Occupancy
+     is 3 at 512 threads and 2 at 1024.
+   - **v2 at 0.5.14** (topk_v2.cuh:440-490, register.cuh:16-22) has three paths:
+     - max_len <= 16384: short path, one 1024-thread CTA per row;
+     - rows <= 15: fused cluster grid (rows, 8);
+     - otherwise: plan, then a persistent 15x8-cluster stage 1, then a per-row stage 2.
+   - **v2 at 0.5.21** was rewritten (cluster 16 for small batch, :764-790). It keeps the same three paths and
+     is guessed=1.
+10. **MSA projections per engine (`_projections`):**
+    - sglang: qkv_proj + index_qkv_proj (minimax_m3.py@v0.5.16:523-565).
+    - TRT rc23: qkv_proj + bf16 index_q_proj (4x128) + bf16 index_k_proj (128), plus separate q/k/index
+      norms and two RoPE launches (modeling_minimaxm3.py@rc23:720-740).
+    - TRT rc29: qkv_proj + bf16 index_qk_proj (5x128) and separate norm/rope (@rc29:1065-1090).
+    - vLLM: unchanged (one fused GEMM).
+11. **Citation-only fixes:** `_recite()` rewrites each launch's cite to the refs of its own collection:
+    - FlashMLA: sgl df022eba / 3e18517f (`csrc/kernels/sm90`), vllm a6ec2ba7 / 0eee43b1, and "TRT-LLM
+      vendored (pin not resolved)" for TRT.
+    - DeepGEMM: sgl v0.1.3 / v0.2.0 (`sm90_*`, attention.hpp:150-151, 561-590); vLLM 891d57b4 / a6b593d2 /
+      vllm-project e1f418c2.
+    - sglang tag per collection, including the 0.5.21 moves (topk.cu -> kernels/aot, dequant_k_cache ->
+      kernels/ops, jit_kernel -> kernels/jit).
+    - vLLM and TRT tag per collection.
+    - The producing collector commit per collection (COLLECTOR).
+    - DSA launches on vLLM/TRT rows that cited sglang files now cite the engine's own files.
+    - The malformed `SGL_BE+'@v0.5.21'` cite is fixed.
+    - The rc29 triton_sparse_decode guess is dropped.
+
+### Not done / unexplained
+
+- **Line numbers carried from the first release.** These cites still use v0.24 or v0.5.14 line numbers for
+  later releases, marked "lines not re-read" where they are known to differ:
+  - vLLM 0.25/0.30 DSV4 attention.py and flashmla.py;
+  - sglang 0.5.21 dsa_indexer.py and deepseek_v4.py;
+  - TRT rc29 decode top-k call site (rc23 sparse MLA is in modules/mla.py:2980-3026, now cited).
+- **TRT-LLM DSV4** (`DeepseekV4TrtllmAttention`) is not re-read: it is still sglang/vLLM structure,
+  guessed=1, with ratios 1.2-2.0.
+- **The MSA sglang eager host floor** is only partly modelled. The rows are graph=0, so there is a per-launch
+  host cost, but there is no per-op Python count; ratios are 1.25-1.85.
+- **Over-prediction with no source explanation yet:**
+  - vLLM and SGLang flashmla_kv DSA decode, about 0.45-0.55;
+  - dsv4_paged_mqa_logits, 0.56.
+- **Under-prediction with no source explanation yet:**
+  - TRT DSA context, 2.3x;
+  - glm5_dsa_attn / glm5_topk, 1.4x.
+
+### Before -> after, median measured/predicted per (table, kernel_source, collection)
+
+| table / kernel_source / collection | n | before | after |
+|---|---|---|---|
+| dsa_context_module / FLASHMLA_SPARSE / vllm/0.24.0 | 33336 | 0.85 | 0.83 |
+| dsa_context_module / FLASHMLA_SPARSE / vllm/0.30.0 | 194364 | 1.34 | 1.30 |
+| dsa_context_module / FLASH_ATTN_MLA_SPARSE / vllm/0.30.0 | 194364 | 0.82 | 1.02 |
+| dsa_context_module / default / trtllm/1.3.0rc20 | 7808 | 2.50 | 2.34 |
+| dsa_context_module / default / trtllm/1.3.0rc23 | 3904 | 2.45 | 2.29 |
+| dsa_context_module / default / trtllm/1.3.0rc29 | 7808 | 2.37 | 2.22 |
+| dsa_context_module / sglang_dsa_dense_mha_fa3 / sglang/0.5.14 | 32280 | 1.91 | 1.13 |
+| dsa_context_module / sglang_dsa_dense_mha_fa3 / sglang/0.5.21 | 32230 | 1.48 | 0.91 |
+| dsa_context_module / sglang_dsa_indexer_flashmla_kv / sglang/0.5.14 | 13660 | 1.59 | 1.22 |
+| dsa_context_module / sglang_dsa_indexer_flashmla_kv / sglang/0.5.21 | 15511 | 1.41 | 1.10 |
+| dsa_context_module / sglang_dsa_indexer_flashmla_sparse / sglang/0.5.14 | 13660 | 1.58 | 1.18 |
+| dsa_context_module / sglang_dsa_indexer_flashmla_sparse / sglang/0.5.21 | 15497 | 1.40 | 1.06 |
+| dsa_context_module / sglang_dsa_skip_indexer_flashmla_kv / sglang/0.5.14 | 11125 | 1.78 | 1.33 |
+| dsa_context_module / sglang_dsa_skip_indexer_flashmla_kv / sglang/0.5.21 | 11021 | 1.23 | 1.05 |
+| dsa_context_module / sglang_dsa_skip_indexer_flashmla_sparse / sglang/0.5.14 | 11111 | 1.85 | 1.28 |
+| dsa_context_module / sglang_dsa_skip_indexer_flashmla_sparse / sglang/0.5.21 | 11105 | 1.07 | 0.93 |
+| dsa_generation_module / FLASHMLA_SPARSE / vllm/0.24.0 | 27126 | 0.58 | 0.57 |
+| dsa_generation_module / FLASHMLA_SPARSE / vllm/0.30.0 | 19872 | 0.48 | 0.47 |
+| dsa_generation_module / FLASH_ATTN_MLA_SPARSE / vllm/0.30.0 | 19872 | 0.51 | 0.60 |
+| dsa_generation_module / default / trtllm/1.3.0rc20 | 5888 | 1.31 | 1.26 |
+| dsa_generation_module / default / trtllm/1.3.0rc23 | 2944 | 1.31 | 1.25 |
+| dsa_generation_module / default / trtllm/1.3.0rc29 | 5888 | 1.27 | 1.22 |
+| dsa_generation_module / sglang_dsa_indexer_fa3 / sglang/0.5.14 | 1784 | 0.48 | 0.70 |
+| dsa_generation_module / sglang_dsa_indexer_fa3 / sglang/0.5.21 | 1828 | 0.40 | 0.60 |
+| dsa_generation_module / sglang_dsa_indexer_flashmla_kv / sglang/0.5.14 | 1784 | 0.43 | 0.51 |
+| dsa_generation_module / sglang_dsa_indexer_flashmla_kv / sglang/0.5.21 | 1828 | 0.36 | 0.43 |
+| dsa_generation_module / sglang_dsa_skip_indexer_fa3 / sglang/0.5.14 | 1224 | 0.52 | 0.67 |
+| dsa_generation_module / sglang_dsa_skip_indexer_fa3 / sglang/0.5.21 | 1232 | 0.49 | 0.64 |
+| dsa_generation_module / sglang_dsa_skip_indexer_flashmla_kv / sglang/0.5.14 | 1224 | 0.43 | 0.46 |
+| dsa_generation_module / sglang_dsa_skip_indexer_flashmla_kv / sglang/0.5.21 | 1232 | 0.41 | 0.44 |
+| dsv4_csa_context_module / DeepseekV4TrtllmAttention / trtllm/1.3.0rc29 | 5840 | 1.97 | 1.97 |
+| dsv4_csa_context_module / FLASHMLA_SPARSE_DSV4 / vllm/0.24.0 | 5840 | 0.84 | 1.07 |
+| dsv4_csa_context_module / FLASHMLA_SPARSE_DSV4 / vllm/0.25.0 | 5840 | 0.84 | 0.93 |
+| dsv4_csa_context_module / FLASHMLA_SPARSE_DSV4 / vllm/0.30.0 | 5830 | 0.83 | 0.92 |
+| dsv4_csa_context_module / compressed_flashmla / sglang/0.5.14 | 40592 | 0.83 | 0.83 |
+| dsv4_csa_context_module / compressed_flashmla / sglang/0.5.21 | 40384 | 1.07 | 1.07 |
+| dsv4_csa_generation_module / DeepseekV4TrtllmAttention / trtllm/1.3.0rc29 | 1544 | 1.19 | 1.19 |
+| dsv4_csa_generation_module / FLASHMLA_SPARSE_DSV4 / vllm/0.24.0 | 1544 | 0.51 | 0.79 |
+| dsv4_csa_generation_module / FLASHMLA_SPARSE_DSV4 / vllm/0.25.0 | 1544 | 0.51 | 0.73 |
+| dsv4_csa_generation_module / FLASHMLA_SPARSE_DSV4 / vllm/0.30.0 | 1544 | 0.51 | 0.74 |
+| dsv4_csa_generation_module / compressed_flashmla / sglang/0.5.14 | 3200 | 0.64 | 0.86 |
+| dsv4_csa_generation_module / compressed_flashmla / sglang/0.5.21 | 3200 | 0.70 | 1.00 |
+| dsv4_csa_topk_calib / topk_transform_v1 / sglang/0.5.14 | 3686 | 1.32 | 1.34 |
+| dsv4_csa_topk_calib / topk_transform_v1 / sglang/0.5.21 | 2064 | 1.26 | 1.26 |
+| dsv4_csa_topk_calib / topk_transform_v2 / sglang/0.5.14 | 244 | 0.66 | 1.26 |
+| dsv4_csa_topk_calib / topk_transform_v2 / sglang/0.5.21 | 140 | 0.50 | 0.51 |
+| dsv4_hca_attn_module / FLASHMLA_SPARSE_DSV4 / vllm/0.24.0 | 1959 | 0.85 | 0.85 |
+| dsv4_hca_attn_module / FLASHMLA_SPARSE_DSV4 / vllm/0.25.0 | 3918 | 0.93 | 0.93 |
+| dsv4_hca_context_module / DeepseekV4TrtllmAttention / trtllm/1.3.0rc29 | 5840 | 1.80 | 1.80 |
+| dsv4_hca_context_module / FLASHMLA_SPARSE_DSV4 / vllm/0.24.0 | 5840 | 0.85 | 0.86 |
+| dsv4_hca_context_module / FLASHMLA_SPARSE_DSV4 / vllm/0.25.0 | 5840 | 0.85 | 0.87 |
+| dsv4_hca_context_module / FLASHMLA_SPARSE_DSV4 / vllm/0.30.0 | 5840 | 0.85 | 0.86 |
+| dsv4_hca_context_module / compressed_flashmla / sglang/0.5.14 | 40592 | 0.83 | 0.83 |
+| dsv4_hca_context_module / compressed_flashmla / sglang/0.5.21 | 40784 | 1.20 | 1.20 |
+| dsv4_hca_generation_module / DeepseekV4TrtllmAttention / trtllm/1.3.0rc29 | 1544 | 1.97 | 1.97 |
+| dsv4_hca_generation_module / FLASHMLA_SPARSE_DSV4 / vllm/0.24.0 | 1544 | 0.56 | 0.64 |
+| dsv4_hca_generation_module / FLASHMLA_SPARSE_DSV4 / vllm/0.25.0 | 1544 | 0.56 | 0.64 |
+| dsv4_hca_generation_module / FLASHMLA_SPARSE_DSV4 / vllm/0.30.0 | 1544 | 0.55 | 0.63 |
+| dsv4_hca_generation_module / compressed_flashmla / sglang/0.5.14 | 3200 | 0.64 | 0.73 |
+| dsv4_hca_generation_module / compressed_flashmla / sglang/0.5.21 | 3200 | 0.87 | 0.98 |
+| dsv4_paged_mqa_logits_module / deep_gemm.fp8_paged_mqa_logits / sglang/0.5.14 | 2055 | 0.56 | 0.56 |
+| dsv4_paged_mqa_logits_module / deep_gemm.fp8_paged_mqa_logits / sglang/0.5.21 | 4110 | 0.56 | 0.56 |
+| dsv4_paged_mqa_logits_module / vllm.utils.deep_gemm.fp8_fp4_paged_mqa_logits / vllm/0.24.0 | 1959 | 0.54 | 0.54 |
+| dsv4_paged_mqa_logits_module / vllm.utils.deep_gemm.fp8_fp4_paged_mqa_logits / vllm/0.25.0 | 3918 | 0.54 | 0.54 |
+| dsv4_paged_mqa_logits_module / vllm.utils.deep_gemm.fp8_fp4_paged_mqa_logits / vllm/0.30.0 | 3918 | 0.57 | 0.57 |
+| glm5_dsa_attn_module / flash_mla_sparse_fwd / sglang/0.5.14 | 3025 | 1.42 | 1.42 |
+| glm5_dsa_attn_module / flash_mla_sparse_fwd / sglang/0.5.21 | 3026 | 1.42 | 1.42 |
+| glm5_mqa_logits_module / deep_gemm.fp8_mqa_logits / sglang/0.5.14 | 3025 | 0.99 | 0.99 |
+| glm5_mqa_logits_module / deep_gemm.fp8_mqa_logits / sglang/0.5.21 | 3026 | 0.98 | 0.98 |
+| glm5_topk_module / fast_topk_transform_fused / sglang/0.5.14 | 3606 | 1.41 | 1.41 |
+| glm5_topk_module / fast_topk_transform_fused / sglang/0.5.21 | 3608 | 1.41 | 1.41 |
+| msa_context_module / MiniMaxM3SparseTritonImpl / vllm/0.24.0 | 7808 | 0.98 | 0.98 |
+| msa_context_module / MiniMaxM3SparseTritonImpl / vllm/0.25.0 | 11268 | 0.96 | 0.96 |
+| msa_context_module / MiniMaxM3SparseTritonImpl / vllm/0.30.0 | 4880 | 0.96 | 0.96 |
+| msa_context_module / default / trtllm/1.3.0rc23 | 3388 | 0.89 | 0.80 |
+| msa_context_module / default / trtllm/1.3.0rc29 | 2420 | 0.99 | 0.88 |
+| msa_context_module / sglang_minimax_prefill_triton_sparse / sglang/0.5.16 | 26845 | 1.97 | 1.84 |
+| msa_context_module / sglang_minimax_prefill_triton_sparse / sglang/0.5.21 | 33112 | 1.33 | 1.24 |
+| msa_generation_module / MiniMaxM3SparseTritonImpl / vllm/0.24.0 | 5882 | 0.73 | 0.73 |
+| msa_generation_module / MiniMaxM3SparseTritonImpl / vllm/0.30.0 | 3680 | 0.75 | 0.75 |
+| msa_generation_module / default / trtllm/1.3.0rc23 | 2556 | 1.15 | 1.02 |
+| msa_generation_module / default / trtllm/1.3.0rc29 | 1820 | 1.20 | 1.11 |
+| msa_generation_module / sglang_minimax_decode_triton_sparse_topk_radix / sglang/0.5.16 | 246 | 1.34 | 1.25 |
+| msa_generation_module / sglang_minimax_decode_triton_sparse_topk_radix / sglang/0.5.21 | 304 | 1.42 | 1.35 |
+| msa_generation_module / sglang_minimax_decode_triton_sparse_topk_split / sglang/0.5.16 | 1231 | 0.96 | 0.84 |
+| msa_generation_module / sglang_minimax_decode_triton_sparse_topk_split / sglang/0.5.21 | 1537 | 0.89 | 0.76 |

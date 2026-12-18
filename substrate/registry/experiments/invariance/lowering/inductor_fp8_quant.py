@@ -5,7 +5,11 @@ Every rule cites ``repo@tag:path:line``. Repositories / commits read:
   V   = github.com/vllm-project/vllm        v0.24.0=ee0da84ab9 v0.25.0=702f4814fe
                                              v0.30.0=ced6857afa v0.31.0=db9527a468
   T   = github.com/pytorch/pytorch           v2.11.0=70d99e998b v2.13.0=cf30153c4c
-  A   = AISimulate collector repo @ 8ae6b65801 (python/aisimulate/collector/...)
+  A   = AISimulate collector (python/aisimulate/collector/...) at the collection commits
+        (audit/audit_dense.json): aic@d5bad971c (0.24.0), aisim@cbaf51b64f (0.25.0, runtime vllm@dd10e03f95),
+        aisim@ee219cc60e (0.30.0, pr/228), aisim@bf65f5b0e (0.31.0; hash-verified stand-in for 572c7ba30e).
+        CG line numbers below are at bf65f5b0e (= the 0.31.0 collector); at cbaf51b64f / ee219cc60e the
+        same code is CG:254-263 / 253-262.
 Path abbreviations:
   CO  = vllm/model_executor/custom_op.py         QF = vllm/model_executor/layers/quantization/input_quant_fp8.py
   VC  = vllm/config/vllm.py                      SK = vllm/model_executor/kernels/linear/scaled_mm/ScaledMMLinearKernel.py
@@ -305,6 +309,76 @@ def quant_launch(M, K, vllm_version, mode="collector", hint_M=None, hint_K=None)
     for key in _STR_KEYS:
         out[key] = np.array([r[key] for r in rows], object).reshape(M.shape)
     return out
+
+
+# ===================================================================================================
+# Round 2 (audit/audit_dense.json, CutlassFp8BlockScaledMMKernel vllm/0.25.0, 0.30.0, 0.31.0):
+# the GROUP-128 activation quant of CutlassFp8BlockScaledMMKernel in the collector is ALSO Inductor.
+#
+# Path. The kernel builds self.quant_fp8 = QuantFP8(static=False, group 1x128,
+#   num_token_padding=get_output_padding(), use_ue8m0=False, column_major_scales=True)
+#   (vllm@dd10e03f95 / v0.30.0:vllm/model_executor/kernels/linear/scaled_mm/cutlass.py:279-285;
+#   v0.31.0:280-286). '+quant_fp8' is added to custom_ops only when has_blocked_weights(), which
+#   reads self.quant_config (vllm@dd10e03f95:vllm/config/vllm.py:1150-; v0.30.0:1576-;
+#   v0.31.0:1756-1771); the collector's VllmConfig() has quant_config None
+#   (aisim@cbaf51b64f:python/aisimulate/collector/vllm/collect_gemm.py:254,
+#   aisim@ee219cc60e:...:253, aisim@bf65f5b0e:...:342), so custom_ops gets 'none' and
+#   QuantFP8.enabled() is False (custom_op.py:272- at dd10e03f95/v0.30.0, :269-307 at v0.31.0):
+#   forward_native -> _quantize_group_native runs under torch.compile(dynamic=True, inductor)
+#   (custom_op.py maybe_compile :209-266 / v0.31.0 :207-263). vLLM 0.25.0 runtime = vllm@dd10e03f95
+#   (v0.25.0rc3+1); input_quant_fp8.py:_quantize_group_native is identical at dd10e03f95 (:233-266),
+#   v0.30.0 (:230-263) and v0.31.0 (:233-266).
+# Graph (QF:_quantize_group_native): F.pad to G*128 when K % 128 != 0 (inlined into the masked load,
+#   constant_pad_nd lowering); view (M, G, 128); abs().max(dim=-1, keepdim) -> fp32 scale; x/scale,
+#   clamp, to fp8 (pointwise, numel M*G*128, fuses into the reduction: numel1 == numel2*rnumel2,
+#   T SD:1435-1459 / 2141-2163); slice + view; then scales.transpose(-2,-1).contiguous()
+#   .transpose(-1,-2) = a permuted CLONE of the (M, G) scales into column-major storage.
+# Reduction: rnumel = 128 is a STATIC size (group_size is a Python int), numel = M*G symbolic.
+#   Reduction hint (T@v2.11.0 IR:1374-1377, T@v2.13.0 IR:1493-1497): DEFAULT if numel_hint >=
+#   num_sm*2*32 = 8448, else INNER (stride analysis, row-major x).
+#   should_use_persistent_reduction (T@v2.11.0 CH:361-418, T@v2.13.0 CH:412-469): threshold 1024 for
+#   INNER, 64 otherwise -> INNER: PERSISTENT (x loaded once, pointwise reuses the registers);
+#   DEFAULT: 128 > 64 -> LOOPED reduction, pointwise in a second r-loop re-loads x (issued 2x, L2).
+#   No split: rnumel 128 <= 8192 (CH:451 at 2.11; 'argmax_value' never splits at 2.13, IR:1430-1434).
+# Config. Persistent (T@v2.13.0 TH:4686-4820, T@v2.11.0 TH:3576-3680): rnumel 128 < 256 skips the
+#   INNER filter -> XBLOCK in {1, 8, 32} (128*XBLOCK <= 4096, XBLOCK <= xnumel), num_warps 2
+#   (INNER: r//128 = 1 -> _num_warps min 2, register_intensive) -> BENCHMARKED at first launch.
+#   Looped DEFAULT: TH._reduction_configs returns several configs -> benchmarked. Either way the
+#   config is runtime-tuned: we report the autotuner stand-in XBLOCK = largest of {1,8,32} that
+#   still gives >= 132 CTAs (else 1) and flag config_runtime_tuned.
+# Transpose clone: a separate pointwise kernel (numel M*G, 4 B read + 4 B write per element; grid
+#   ceil(M*G / bs), bs = max(256, min(np2(M*G)//128, 1024)) T@v2.13.0 TH:3929). loop_ordering_after_
+#   fusion is on (T@v2.11.0 IC:782-786, T@v2.13.0 IC:923-927) and MIGHT let the scheduler fuse it as
+#   an epilogue of the reduction: NOT resolved from source -> 2 kernels assumed, flagged.
+# Not modelled: whether apply_weights copies the sliced (strided) x_quant before CUTLASS when
+#   K % 128 != 0 (the padded buffer is written: M*G*128 fp8 bytes).
+def group_quant_launch(M, K, vllm_version, group=128):
+    """Group-128 QuantFP8 forward_native under Inductor, as the vLLM collector runs it before
+    CutlassFp8BlockScaledMMKernel. Returns dict of arrays (per row):
+    path, kernels_launched (2: reduction+quant, scale transpose clone), grid_ctas, threads_per_cta,
+    bytes_read (compulsory), bytes_read_issued, bytes_written, t_grid, t_threads, t_bytes
+    (transpose clone), config_runtime_tuned, fusion_unresolved."""
+    v = _norm(vllm_version)
+    M, K = np.broadcast_arrays(np.asarray(M, np.int64), np.asarray(K, np.int64))
+    G = _cdiv(K, group)
+    MG = M * G
+    persistent = MG < NUM_SMS * 2 * 32
+    xb = np.where(_cdiv(MG, 32) >= NUM_SMS, 32, np.where(_cdiv(MG, 8) >= NUM_SMS, 8, 1))
+    grid = _cdiv(MG, xb)
+    # persistent INNER: num_warps 2; looped DEFAULT: num_warps from total_numel//128 = XBLOCK*R0/128
+    # with R0 <= 128 -> XBLOCK, clamped to [2, 16] (TH:3477-3545 triton_config_reduction)
+    nw = np.where(persistent, 2, np.clip(xb, 2, 16))
+    rd = M * K * 2
+    rd_issued = np.where(persistent, rd, 2 * rd)
+    wr = MG * group + 4 * MG                         # padded fp8 buffer + row-major fp32 scales
+    np2 = np.array([_np2(int(x)) for x in MG.ravel()], np.int64).reshape(MG.shape)
+    bs = np.maximum(256, np.minimum(np2 // 128, 1024))
+    return dict(path=np.where(persistent, "inductor_persistent_group", "inductor_looped_group"),
+                kernels_launched=np.full(M.shape, 2, np.int64), grid_ctas=grid,
+                threads_per_cta=32 * nw, bytes_read=rd, bytes_read_issued=rd_issued, bytes_written=wr,
+                t_grid=_cdiv(MG, bs), t_threads=np.full(M.shape, 128, np.int64), t_bytes=8 * MG,
+                config_runtime_tuned=np.ones(M.shape, bool), fusion_unresolved=np.ones(M.shape, bool),
+                torch_version=np.full(M.shape, TORCH_FOR_VLLM[v], object))
 
 
 if __name__ == "__main__":

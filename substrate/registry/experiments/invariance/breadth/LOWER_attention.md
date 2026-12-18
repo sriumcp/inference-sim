@@ -106,7 +106,7 @@ The `f89bc23` split heuristic uses total_q instead of pretending batch = 1 (`fla
 
 `guessed = 1` (store grid). The encoder rows are not guessed:
 - They go through `sglang.jit_kernel.flash_attention` → the kernels-community `sgl-flash-attn3` build or the `sgl_kernel` fallback.
-- That build is not pinned in source, so the sgl-attn pin stands in for it. The tile choice for hd ≤ 128 is the same in both tables except hd104 (BN 176 vs 160).
+- (Round 2) The pin is exact, not a stand-in: `SGLANG_USE_SGL_FA3_KERNEL` defaults True and the collector does not override it, so the AOT sgl_kernel FA3 at the sgl-attn pin runs (sglang@v0.5.14:python/sglang/jit_kernel/flash_attention_v3.py:31-38 + srt/environ.py:602; sglang@v0.5.21:srt/environ.py:1311). The tile choice for hd ≤ 128 is the same in both tables except hd104 (BN 176 vs 160).
 
 ## SGLang `triton` (TritonAttnBackend; Gemma-4 profiles route SM90 to triton: `cases/models/Gemma4ForConditionalGeneration_cases.yaml:45,57`)
 
@@ -119,7 +119,7 @@ Collector setup:
    - fp8 KV with bf16 attention: two K/V casts (`memory_pool.py:1421-1427`).
    - fp8 attention: q/k/v are cast outside the timed region.
 2. `store_kvcache`:
-   - 128 threads; grid = ceil(T · nsplit / 4), with nsplit = 4/2/1 by row bytes (`jit_kernel/kvcache.py:77-83`).
+   - v0.5.14: 128 threads; grid = ceil(T · nsplit / 4), with nsplit = 4/2/1 by row bytes (`jit_kernel/kvcache.py:77-83`). v0.5.21: thread-count heuristic, see Round 2.
 3. `_fwd_kernel`:
    - Grid (b, H, ceil(isl/BM)); BM×BN = 64×64 for hd256 and 32×64 for hd512 (`extend_attention.py:93-100`).
    - 8 warps, 1 stage (`:122, 622`).
@@ -142,7 +142,7 @@ Collector setup:
 
 **Why this backend is used**
 - FLASH_ATTN is rejected: hd512 upgrades to FA4, and FA4 is fp8-capable only on SM100 (`flash_attn.py:419-432`, `fa_utils.py:306-308`).
-- Why FLASHINFER was not chosen instead is **unknown**; the selector logs only at debug level.
+- (Round 2) The backend is the collector's override: head_dim > 256 with fp8 KV forces TRITON_ATTN (aisim@ee219cc60e:python/aisimulate/collector/vllm/collect_attn.py:170-190, mirroring Gemma-4's uniform-backend policy). KV page 16 (collect_attn.py:200-202).
 
 **Kernels**
 1. Triton `reshape_and_cache_kernel_flash`: grid (T, ceil(Hkv·D/TILE)), 16 warps (`triton_reshape_and_cache_flash.py:417-432`).
@@ -163,7 +163,7 @@ Collector setup:
 2. CuTe-DSL `FlashAttentionForwardSm90`:
    - 64×64 tile, 1 stage, 384 threads (2 MMA warpgroups + producer).
    - PV is split 256/256 across the warpgroups. QK^T is assumed computed by both (**guessed**: `qk_mult = 2`).
-   - PackGQA when G > 1; TMA paged KV, since page 64 = tile_n (`flash_attn/cute/interface.py:151-153, 861-870`).
+   - PackGQA when G > 1; v0.24/v0.25: TMA paged KV, since page 64 = tile_n (vllm-fa@803020a `flash_attn/cute/interface.py:151-153, 861-870`; @2c839c3 :151-153, 939-948). v0.30: page 16 → paged NON-TMA cp.async (Round 2).
 3. Combine (tile_m 8, k_block 128), when splits > 1.
 
 **Splits**
@@ -180,7 +180,7 @@ Collector setup:
 ## TRT-LLM `torch_flow` (TrtllmAttention → `thop.attention`; on SM90 only `FallbackFmha` is available, `attention_backend/fmha/fallback.py:75`)
 
 Collector setup:
-- `tokens_per_block = 64`, RoPE neox with rope dim 128 (`collector/trtllm/collect_attn.py:147, 200`).
+- `tokens_per_block = 64` for rc20 (aic@dec5f4cd2:collector/trtllm/collect_attn.py:147), 32 for rc29 (aisim@3c6b058f2f:python/aisimulate/collector/trtllm/collect_attn.py:100-119,198; see Round 2); RoPE neox with rope dim 128 (`collect_attn.py:200`).
 - Generation fp8-KV rows pass `out_scale`, so attention output is fp8.
 
 **Context** (`common/attentionOp.cpp` enqueueContext)
@@ -274,3 +274,65 @@ Triton pins: torch 2.11.0 → Triton 3.6.0 (SGLang v0.5.14), torch 2.13.0 → Tr
   - The source therefore still says 32 splits. The data looks like 1 split.
   - The collector ref `ee219cc6` is not in the AISimulate clone, so I could not see what `max_num_splits` it built. **No change.**
 - **SGLang hd256 decode, G = 1, fp8 KV, below 1 (0.4–0.6).** This looks like a launch-floor coefficient issue.
+
+## Round 2 (audit_dense FIX/UNVERIFIABLE items; prior coefficients, `waves`, medians before → after)
+
+Source: `audit/audit_dense.json` (attention, generation_attention, encoder_attention entries). Every
+change cites the collector commit that produced the rows and the engine/kernel pin installed then.
+
+Structural:
+1. **vLLM 0.30.0 FA4 (hd512 bf16, context + generation) ran paged NON-TMA KV.** The 0.30 collector asks the
+   backend for its page (aisim@ee219cc60e:python/aisimulate/collector/vllm/collect_attn.py:125-128,200-202 +
+   vllm/utils.py:617-642): `FlashAttentionBackend.get_preferred_block_size(DEFAULT_BLOCK_SIZE=16)` = 16
+   (vllm@v0.30.0:vllm/v1/attention/backends/flash_attn.py:322-327, vllm/v1/attention/backend.py:150-158,
+   vllm/config/cache.py:71). 16 != tile_n 64 → `paged_kv_non_tma` (vllm-fa@506341a:flash_attn/cute/interface.py:1364,
+   1528-1537). In that path (flash_fwd_sm90.py:71, 620-638, 1018-1036) the 128-thread producer warpgroup
+   gathers each 64-key tile from 4 pages with 16-byte cp.async (paged_kv.py:211-247), after reading the
+   page-table entries with a plain load (`load_page_table`, paged_kv.py:137-156) whose result the
+   cp.async addresses need (`compute_X_ptr`, :159-172). Non-TMA takes the non-overlapped producer loop
+   (flash_fwd_sm90.py:1116 `not intra_wg_overlap or not use_tma_KV`, page-table load at :1130), with
+   num_stages = 1 for hd512 (interface.py:1528). Lowered as `u_gdep = 1` per KV block (the page-table
+   round trip; `gdep_per_iter=1`), launch renamed `fa4_fwd_sm90_paged_cpasync`; bytes unchanged.
+   Medians: context 0.973 → 0.832, generation 1.523 → 1.426 (n = 697 / 928). The decode residual is
+   smaller but not explained (still 1.43 at prior); remaining candidates (cp.async issue rate of 32
+   × 16-B copies per producer thread per tile; MMA register cap 224 vs 240 at :307-308) have no
+   schema field. Still guessed=1 (qk_mult and the per-CTA chain).
+2. **SGLang 0.5.21 store_cache (FA3 and Triton rows)**: v0.5.21 replaced the nsplit 4/2/1 rule by a
+   thread-count heuristic (sglang@v0.5.21:python/sglang/kernels/ops/kvcache/kvcache.py:25-48: start at 32
+   threads/row, double while per-thread K and V bytes are multiples of 8 and sum >= 64) and a grid of
+   ceil(T·threads/32 / w) CTAs of w warps, w = 1/2/4/8 by total warps vs 132·{1,2,4}
+   (kernels/jit/csrc/elementwise/kvcache.cuh:169-181; PDL launch, no schema field). One launch also
+   for asymmetric K/V (memory_pool.py:150-175), so the FA3 0.5.21 `store_cache` is no longer guessed.
+   Medians: context fa3 0.5.21 1.026 → 1.090, generation fa3 0.5.21 0.652 → 0.656, triton 0.5.21
+   1.266 → 1.263 / 0.777 → 0.778.
+3. **vLLM 0.30.0 FA3: page = 16** (same collector cites as item 1), passed through `fa3_rows(page=)`.
+   The TMA test (vllm-fa@506341a:hopper/flash_api.cpp:473) was already false for every row (PagedKVNonTMA),
+   so 0 rows change, as the audit found (median 1.275 / 0.904 unchanged).
+
+Citation-only:
+- FA4 cites per pin (`C_FA4`): 803020a interface.py:151-153,258-270,573-591,741,861-870; 2c839c3
+  :151-153,323-335,641-669,820,939-948; 506341a :175-177,345-357,434-452,982-992,1364,1528-1537;
+  combine kernel lines per pin (2466-2476 / 2611-2621 / 4036-4046).
+- FA3 flash_api.cpp at 506341a (`_fapi`): get_num_splits :498-531, TMA test :473, combine :436-458,
+  semaphore zero :1300-1303 (audit); vit prepare :1053-1058. Earlier pins keep 803020a/2c839c3 lines
+  (identical there).
+- vLLM 0.30 TRITON_ATTN: backend = collector override (aisim@ee219cc60e collect_attn.py:170-190), fp8
+  query :358-359, page 16 (a TILE 32 KV block spans 2 pages; not modelled).
+- vLLM 0.25.0: runtime vllm@dd10e03f95 (v0.25.0rc3+1) recorded beside the v0.25.0 cites;
+  reshape_and_cache_flash lines per tag (v0.24 :741-806, v0.25 :746-811, v0.30 :814-880 with grid(num_tokens) block(min(H*d,512)) at :879-880, same structure).
+- SGLang 0.5.21 Triton: re-cited to python/sglang/kernels/ops/attention/ (old triton_ops/ paths do not
+  exist at v0.5.21): extend tiles :118-125, warps :147, kernel :327-780, grid + num_stages :1004-1010
+  (sm90 CUDA unchanged: num_stages 1; compact grid is HIP-only :990-1003); decode grouped :768-838,
+  stage1 :413-500, stage2 :904-1030. bf16→fp8 casts memory_pool.py:2584-2627.
+- SGLang 0.5.21 FA3: q cast flashattention_backend.py:1328-1335, scheduler metadata :393-420,930-935,
+  set_kv_buffer memory_pool.py:2584-2627 (the audit's :1920 is the abstract base method).
+- TRT-LLM rc29: page 32 recorded in the XQA cite. XQA sm90 (byte-identical rc20 → rc29,
+  cpp/kernels/xqa/mha_sm90.cu) loads a 32-token page into its 64-token tile as nbPagesPerTile = 2 TMA
+  loads (:231-233, 310, 2035-2055; TOKENS_PER_PAGE via nvrtcWrapper.cpp:182). Bytes are the same and the
+  loads stay TMA-pipelined, so no field changes and nothing is newly guessed. XQA cite path fixed to
+  cpp/kernels/xqa/. The rc29 paged-context FMHA page dependence was not re-checked.
+- Encoder: the SGLang FA3 pin is exact (doc fix above); vit prepare line at 506341a.
+- rc20 context fp8-KV/bf16 rows (25,674): already guessed=1; score separately (no change).
+
+No UNVERIFIABLE entries in this group. Self-check: all 3 tables, every row has >= 1 launch, all
+fields finite (`problems []`).

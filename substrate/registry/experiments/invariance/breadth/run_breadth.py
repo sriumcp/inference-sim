@@ -38,6 +38,20 @@ MAD = 1.4826
 EXCLUDED = {}
 
 
+def audit_excludes():
+    """(dir, table, kernel_source, collection) -> reason, from the source audit (AUDIT.md):
+    entries whose measured value is not the duration of a kernel sequence."""
+    out = {}
+    for f in glob.glob(os.path.join(os.path.dirname(HERE), "audit", "audit_*.json")):
+        for e in json.load(open(f)):
+            if e.get("verdict") == "EXCLUDE":
+                out[(e["dir"], e["table"], e["kernel_source"], e["collection"])] = e.get("fix") or "audit EXCLUDE"
+    return out
+
+
+AUDIT_EXCLUDED = audit_excludes()
+
+
 def tables():
     out = {}
     for f in sorted(glob.glob(os.path.join(HERE, "lower_*.py"))):
@@ -149,6 +163,14 @@ def main():
             continue
         if "kernel_source" not in d:
             d["kernel_source"] = table
+        ax = [(ks, c) for (dd, tt, ks, c) in AUDIT_EXCLUDED if dd == dname and tt == table]
+        if ax:
+            xm = pd.Series(list(zip(d["kernel_source"], d["collection"])), index=d.index).isin(ax)
+            if xm.any():
+                print(f"audit-excluded {group}:{table}: {int(xm.sum())} rows", file=sys.stderr)
+                d = d[~xm]
+            if len(d) == 0:
+                continue
         drop = [ks for (dd, tt, ks) in EXCLUDED if dd == dname and tt == table]
         if drop:
             x = d["kernel_source"].isin(drop) | ("*" in drop)
@@ -191,7 +213,8 @@ def main():
     fam_fold = {f: i % a.folds for i, f in enumerate(fams)}
     col_fold = {c: i % a.folds for i, c in enumerate(colls)}
     res = {"tag": a.tag, "n_rows": len(D), "n_families": len(fams), "forms": {},
-           "excluded": {"/".join(k): v for k, v in EXCLUDED.items()}}
+           "excluded": {"/".join(k): v for k, v in EXCLUDED.items()},
+           "audit_excluded": {"/".join(k): str(v) for k, v in AUDIT_EXCLUDED.items()}}
     for form in a.forms.split(","):
         out = pd.DataFrame(index=D.index)
         f_in, p = fit_predict(form, chip, D, L, sig, w, allr, allr, a.starts)

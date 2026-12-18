@@ -60,3 +60,41 @@ The code with per-rule `repo@ref:file:line` citations is in `sglang_trtllm_fp8.p
 - The TRT-LLM rowwise autotuned tactic.
 - Whether the PyPI wheels were built from exactly the version-bump commits. This only matters if the wheel differs, since the dispatch source is identical across 0.4.4..0.4.7.
 - Device-name matching for "H200 NVL" variants. JSON lookups require exactly `NVIDIA_H200`.
+
+## Round 2 (audit/audit_dense.json)
+
+- **New kind `sgl_per_token_group128_jit_v2` (SGLang 0.5.14 DeepGEMM rows).** The collector calls
+  `sglang_per_token_group_quant_fp8(..., column_major_scales=True, scale_tma_aligned=True)`
+  (aic@e23be5a79 `collector/sglang/collect_gemm.py:43,238-243`); group 128 enables v2 ->
+  `sgl_per_token_group_quant_8bit_jit_v2` (sglang@v0.5.14
+  `python/sglang/srt/layers/quantization/fp8_kernel.py:543-580`) -> JIT
+  `jit_kernel/csrc/gemm/per_token_group_quant_8bit_v2.cuh`: grid = num_groups / spb (spb 16/8/4/2/1 by
+  divisibility, `:123-139`), 8 threads per group (`:427`), 32-B loads, 16-B fp8 stores, column-major scale
+  store, PDL on sm90 (`:396-397`, no schema field). Replaces the 0.5.20 flat kernel that was ASSUMED.
+- **New kind `sgl_per_token_group128_colmajor` (0.5.20 / 0.5.21 DeepGEMM rows).** It is the same flat JIT
+  kernel and the same bytes, but the scales are column-major TMA-aligned [K/128, align(M,4)]
+  (sglang@v0.5.21 `python/sglang/kernels/ops/quantization/fp8_kernel.py:424-466, 488-619`). The
+  0.5.21 "ASSUMED" note in gemm_hw.py is removed.
+- `sgl_per_token` 0.5.21 re-cited: the collector imports the AOT `sgl_kernel.sgl_per_token_quant_fp8`
+  (aisim@5c0f54a55b `collector/sglang/collect_gemm.py:67-70`). Its source,
+  sglang@4358a1617c `python/sglang/kernels/aot/csrc/gemm/per_token_quant_fp8.cu`, is byte-identical to
+  sglang@3e97c9239f `sgl-kernel/csrc/gemm/per_token_quant_fp8.cu`. The JIT/`--use_fast_math` note is
+  dropped. Numbers are unchanged.
+- `gemm.copies` (../gemm.py):
+  - sglang/0.5.20 uses `collect_gemm_0520.py` persistent bytes (fp8_block: N*K+M*K+4N+4M; fp8: nothing
+    added, no transient), from aisim@bf65f5b0e `collector/sglang/collect_gemm_0520.py:216-228`.
+  - The TRT-LLM copy rule uses the device L2 of 52428800 B, not 50e6 (aic@dec5f4cd2
+    `collector/trtllm/collect_gemm.py:54-62,177-179`; aisim@3c6b058f2f `:182-184`;
+    hopper_facts.yaml:68).
+  - The other copy-rule cites now point at the collection commits.
+- Triton w8a8 block fp8 (`breadth/lower_gemm._struct`): ilp is now the per-config occupancy
+  SMEM_PER_SM // (stages*(BM+BN)*BK + 1024), as in `gemm_hw._lowered_v5`, instead of a hard-coded 3.
+- Effect at PRIOR_MU, waves (median measured/predicted):
+
+  | kernel_source | before | after |
+  |---|---|---|
+  | sglang DeepGEMM 0.5.14 | 0.971 | 0.974 |
+  | TRT-LLM torch_flow rc20 | 1.030 | 1.027 |
+  | TRT-LLM torch_flow rc29 | 0.993 | 0.989 |
+
+  sglang 0.5.20 DeepGEMM and Triton block are unchanged to 3 digits.

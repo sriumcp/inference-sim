@@ -33,6 +33,149 @@ if not os.path.isdir(_CFG_DIR) and os.environ.get("AISIMULATE_DATA"):
 FMLA = "deepseek-ai/FlashMLA@15f13e50"
 DG = "sgl-project/DeepGEMM@v0.1.3"
 
+# ------------------------------------------------------------------ round 2: per-collection refs
+# The builders below write cites with the round-0 placeholders FMLA / DG / SGL@v0.5.14 /
+# vllm@v0.24.0 / TensorRT-LLM@v1.3.0rc23|rc29 / AIC; _recite() rewrites each launch's cite to the
+# refs of ITS collection (audit/audit_moe_sparse_comm.json, "versions" and "collector" fields).
+FMLA_PIN = {"sglang/0.5.14": "sgl-project/FlashMLA@df022eba", "sglang/0.5.21": "sgl-project/FlashMLA@3e18517f",
+            "vllm/0.24.0": "vllm-project/FlashMLA@a6ec2ba7", "vllm/0.25.0": "vllm-project/FlashMLA@a6ec2ba7",
+            "vllm/0.30.0": "vllm-project/FlashMLA@0eee43b1"}
+DG_PIN = {"sglang/0.5.14": "sgl-project/DeepGEMM@v0.1.3", "sglang/0.5.21": "sgl-project/DeepGEMM@v0.2.0",
+          "vllm/0.24.0": "deepseek-ai/DeepGEMM@891d57b4 (vllm v0.24.0 tools/install_deepgemm.sh:10)",
+          "vllm/0.25.0": "deepseek-ai/DeepGEMM@a6b593d2 (vllm v0.25.0 tools/install_deepgemm.sh:11)",
+          "vllm/0.30.0": "vllm-project/DeepGEMM@e1f418c2 (vllm v0.30.0 tools/install_deepgemm.sh:13)"}
+# collector that produced each collection (audit "collector" field; hashes recomputed by the audit)
+COLLECTOR = {
+    "sparse_attention": {"sglang/0.5.14": "ai-dynamo/aiconfigurator@e23be5a79", "sglang/0.5.21": "AISimulate@5c0f54a5",
+                         "vllm/0.24.0": "AISimulate@fe0102c (DSA) / ai-dynamo/aiconfigurator@d5bad971c (DSV4)",
+                         "vllm/0.25.0": "AISimulate@cbaf51b6", "vllm/0.30.0": "AISimulate@ee219cc6 (DSA rows: @7716512/@743d178/@244b61f)",
+                         "trtllm/1.3.0rc20": "ai-dynamo/aiconfigurator@dec5f4cd2", "trtllm/1.3.0rc23": "ai-dynamo/aiconfigurator@1982d8d4",
+                         "trtllm/1.3.0rc29": "AISimulate@3c6b058f (DSA: @244b61f)"},
+    "msa": {"sglang/0.5.16": "ai-dynamo/aiconfigurator@dbb322e6f", "sglang/0.5.21": "AISimulate@5c0f54a5",
+            "vllm/0.24.0": "ai-dynamo/aiconfigurator@dbb322e6f", "vllm/0.25.0": "AISimulate@cbaf51b6",
+            "vllm/0.30.0": "AISimulate@ee219cc6", "trtllm/1.3.0rc23": "ai-dynamo/aiconfigurator@dbb322e6f",
+            "trtllm/1.3.0rc29": "AISimulate@3c6b058f"},
+}
+# sglang 0.5.21 moved kernels out of sgl-kernel / jit_kernel (audit, sparse FIX entries)
+SGL21_MOVES = [("sgl-kernel/csrc/elementwise/topk.cu", "python/sglang/kernels/aot/csrc/elementwise/topk.cu"),
+               ("python/sglang/srt/layers/attention/dsa/dequant_k_cache.py", "python/sglang/kernels/ops/attention/dsa/dequant_k_cache.py"),
+               ("python/sglang/jit_kernel/", "python/sglang/kernels/jit/"), ("jit_kernel/dsv4/", "kernels/jit/csrc/deepseek_v4/")]
+
+
+TRT_DSA_MOVES = {
+    "1.3.0rc23": [("sparse/dsa.py:2073-2132", "sparse/dsa.py:2539-2598"), ("sparse/dsa.py:2300-2345", "sparse/dsa.py:2844"),
+                  ("modules/attention.py:2870-2890", "modules/mla.py:2980-3000"),
+                  ("modules/attention.py:2912-2917", "modules/mla.py:3020-3026"),
+                  ("modules/attention.py:2893-2901", "modules/mla.py:3006-3012")],
+    "1.3.0rc29": [("_torch/attention_backend/sparse/dsa.py:2073-2132", "_torch/attention/backends/sparse/dsa/indexer.py:1500-1630 (prefill top-k)"),
+                  ("_torch/attention_backend/sparse/dsa.py:2300-2345", "_torch/attention/backends/sparse/dsa/indexer.py (decode top-k; call site not located)"),
+                  ("_torch/modules/attention.py:2870-2890", "_torch/attention/backends/sparse/dsa/module.py:545-560"),
+                  ("_torch/modules/attention.py:2912-2917", "_torch/attention/backends/sparse/dsa/module.py:570-573"),
+                  ("_torch/modules/attention.py:2893-2901", "_torch/attention/backends/sparse/dsa/indexer.py:225-262")],
+}
+
+
+SGL_DSA_PH = "SGL@v0.5.14:python/sglang/srt/layers/attention/dsa/dsa_indexer.py"
+SGL_MLA_PH = "SGL@v0.5.14:python/sglang/srt/models/deepseek_v2.py"
+
+
+VLLM30_LINES = [(":192-203 (v0.30.0: :523-531)", ":523-531"),
+                (":247-256 ops.top_k_per_row_prefill (v0.30.0: :617)", ":617-626 ops.top_k_per_row_prefill"),
+                ("sampler.cu:330-545,728-750", "sampler.cu:579-, 998- (same kernel, kSortingAlgorithmThreshold 12288)"),
+                ("flashmla_sparse.py:610-672 /", "flashmla_sparse.py:821-870 /"),
+                ("flashmla_sparse.py:712-730 ops.cp_gather", "flashmla_sparse.py:1044 ops.cp_gather"),
+                (":337-364 (v0.30.0 indexer_topk.py:208-236)", " -> vllm/model_executor/layers/indexer_topk.py:208-236 (cooperative if rows <= 64)")]
+
+
+def _recite_one(cite: str, coll: str, group: str) -> str:
+    fw, ver = coll.split("/", 1)
+    c = cite
+    if fw != "sglang" and group == "sparse_attention":
+        # DSA module launches that used sglang file cites: point at the engine's own files
+        # (same launch structure; the per-engine top-k / remap / attention launches carry their own cites)
+        if fw == "vllm":
+            eq = (f"vllm@v{ver}:vllm/model_executor/layers/sparse_attn_indexer.py + vllm/model_executor/layers/mla.py "
+                  "(indexer/MLA projections; launch structure as the sglang path, lines not re-read)")
+        else:
+            eq = (f"TensorRT-LLM@v{ver}:tensorrt_llm/_torch/modules/attention.py forward_dsa_proj/forward_dsa_attn + "
+                  "sparse dsa indexer (launch structure as the sglang path, lines not re-read)")
+        for ph in (SGL_DSA_PH, SGL_MLA_PH):
+            while ph in c:
+                i = c.index(ph)
+                j = c.find(";", i)
+                c = c[:i] + eq + (c[j:] if j >= 0 else "")
+        if fw == "trtllm":
+            c = c.replace(FMLA + ":", "TRT-LLM vendored FlashMLA (pin not resolved; structure as " + FMLA + "):")
+    if coll in FMLA_PIN:
+        c = c.replace(FMLA, FMLA_PIN[coll])
+        if coll == "sglang/0.5.21":
+            c = c.replace(FMLA_PIN[coll] + ":csrc/sm90/", FMLA_PIN[coll] + ":csrc/kernels/sm90/")
+    if coll in DG_PIN:
+        c = c.replace(DG, DG_PIN[coll])
+        if coll == "sglang/0.5.21":
+            c = c.replace("impls/smxx_", "impls/sm90_")
+            # line numbers at DeepGEMM v0.2.0 (audit glm5_mqa / dsv4_paged_mqa entries)
+            c = c.replace("sm90_fp8_mqa_logits.hpp:93-98", "sm90_fp8_mqa_logits.hpp:23-25,89-90; csrc/apis/attention.hpp:150-151")
+            c = c.replace("sm90_fp8_paged_mqa_logits.hpp:57-62,177-181", "sm90_fp8_paged_mqa_logits.hpp; csrc/apis/attention.hpp:561-590")
+    if fw == "sglang":
+        for old in ("SGL@v0.5.14", "sglang@v0.5.14", "sglang@v0.5.16", "SGL@v0.5.16"):
+            c = c.replace(old, f"sglang@v{ver}")
+        if ver == "0.5.21":
+            for a, b in SGL21_MOVES:
+                c = c.replace(a, b)
+            c = c.replace("elementwise/topk.cu:24,94-98", "elementwise/topk.cu:23,90-98")
+    if fw == "vllm":
+        if ver == "0.30.0":   # line numbers re-read at v0.30.0
+            for a, b in VLLM30_LINES:
+                c = c.replace(a, b)
+        c = c.replace("vllm@v0.24.0", f"vllm@v{ver}")
+    if fw == "trtllm" and ver != "1.3.0rc20" and "TensorRT-LLM@v1.3.0rc20:" in c:
+        # DSA cites were read at rc20; re-pointed to where the same code sits at rc23 / rc29
+        for a, b in TRT_DSA_MOVES.get(ver, []):
+            c = c.replace(a, b)
+        c = c.replace("TensorRT-LLM@v1.3.0rc20:", f"TensorRT-LLM@v{ver}:")
+    if fw == "trtllm":
+        c = c.replace("TensorRT-LLM@v1.3.0rc23", f"TensorRT-LLM@v{ver}").replace("TensorRT-LLM@v1.3.0rc29", f"TensorRT-LLM@v{ver}")
+        if ver in ("1.3.0rc20", "1.3.0rc23"):
+            c = c.replace("_torch/attention/backends/", "_torch/attention_backend/")
+        else:
+            c = c.replace("_torch/attention_backend/", "_torch/attention/backends/")
+    col = COLLECTOR.get(group, {}).get(coll)
+    if col:
+        c = c.replace("AIC:collector", col + ":collector").replace("AIC collector", col + ":collector")
+    return c
+
+
+def _recite(L: pd.DataFrame, df: pd.DataFrame, group: str) -> pd.DataFrame:
+    """Rewrite every launch cite to the refs of the launch row's collection (audit FIX, cite part)."""
+    colls = df["collection"].astype(str).to_numpy()[L["row"].to_numpy()]
+    key = pd.Series(list(zip(L["cite"].astype(str), colls)))
+    memo = {k: _recite_one(k[0], k[1], group) for k in set(key)}
+    L["cite"] = [memo[k] for k in key]
+    return L
+
+
+def _on_stream(frames, rows, k):
+    """Put the launches of `frames` that belong to `rows` on CUDA stream k (SCHEMA.md stream)."""
+    rows = np.asarray(rows)
+    for f in frames:
+        m = np.isin(f["row"].to_numpy(), rows)
+        f.loc[m, "stream"] = k
+    return frames
+
+
+def _host_ops_on(frames, rows, n):
+    """Add n host (framework) ops to the first launch of each listed row (eager regions only)."""
+    rows = np.asarray(rows)
+    if not len(rows):
+        return frames
+    n = np.broadcast_to(np.asarray(n, float), rows.shape)
+    f = frames[0]
+    first = ~f["row"].duplicated() & f["row"].isin(rows)
+    add = pd.Series(n, index=rows).groupby(level=0).first()
+    f.loc[first, "host_ops"] = f.loc[first, "host_ops"].to_numpy() + add.reindex(f.loc[first, "row"]).to_numpy()
+    return frames
+
 
 # ------------------------------------------------------------------ model configs
 _CFG_CACHE: dict = {}
@@ -239,6 +382,117 @@ def fa3_dense_causal(row, bs, isl, prefix, H, dqk, dv, graph, cite, guessed=1):
                          l2_bytes=l2, graph=graph, guessed=guessed, cite=cite)]
 
 
+# ------------------------------------------------------------------ round 2 kernel builders
+FA3 = "vllm-project/flash-attention@506341a1"
+
+
+def _fa3_num_splits_static(total_mblocks, num_n_blocks, num_m_blocks, size_one_kv_head, causal, sms=SMS, max_splits=128):
+    """FA3 num_splits_heuristic (FA3:hopper/heuristics.h:31-63), scalar."""
+    if total_mblocks >= 0.8 * sms:
+        if size_one_kv_head > 50 * 1024 * 1024 and num_m_blocks >= sms * 2 and not causal:
+            return min(-(-size_one_kv_head // (50 * 1024 * 1024)), max_splits)
+        return 1
+    if num_n_blocks <= 4:
+        return 1
+    ms = min(max_splits, sms, num_n_blocks)
+    eff = []
+    for s in range(1, ms + 1):
+        w = total_mblocks * s / sms
+        eff.append(w / np.ceil(w))
+    best = max(eff)
+    for s in range(1, ms + 1):
+        if eff[s - 1] >= 0.85 * best:
+            return s
+    return 1
+
+
+def fa3_sparse_mla(row, T, H, valid, topk, kv_unique_tok, graph, cite, guessed=0):
+    """FlashAttention-3 Hopper fwd as called for sparse MLA: one query token per 'sequence'
+    (cu_seqlens_q = arange, max_seqlen_q = 1), q = q_rope (d = 64), q_v = q_nope (dv = 512),
+    one KV head, page table = top-k slots with page size 1, seqused_k = valid count.
+      tile: tile_size_fwd_sm90(64, 512) = 64 x 64 (FA3:hopper/tile_size.h:15-18)
+      page size 1 % kBlockN != 0 -> paged-KV non-TMA (cp.async row gather) and PackGQA on
+        (FA3:hopper/flash_api.cpp:464-480): the H query heads of a token fill ceil(H/64) m-blocks
+      splits: static upper bound from num_splits_heuristic with total_mblocks = h_k*m_blocks (varlen
+        sets num_splits_dynamic_ptr, flash_api.cpp:1054-1060, :498-531), then per-batch dynamic
+        splits in prepare_varlen_num_blocks (FA3:hopper/flash_prepare_scheduler.cu:143-163);
+        batches > 992 force num_splits = 1 (flash_api.cpp:1068-1069)
+      + combine kernel when split (flash_api.cpp:440-460)."""
+    row = np.asarray(row)
+    n = len(row)
+    T = np.broadcast_to(np.asarray(T, float), (n,))
+    H = np.broadcast_to(np.asarray(H, float), (n,))
+    valid = np.maximum(np.broadcast_to(np.asarray(valid, float), (n,)), 1)
+    graph = np.broadcast_to(np.asarray(graph), (n,))
+    mb = np.maximum(cdiv(H, 64), 1)
+    nb = np.maximum(cdiv(valid, 64), 1)
+    nb_static = int(np.ceil(topk / 64))
+    stat = {m: _fa3_num_splits_static(int(m), nb_static, int(m), int(topk * 576 * 2), True) for m in np.unique(mb)}
+    s_static = np.array([stat[m] for m in mb], float)
+    total = T * mb * nb
+    bps = np.ceil(total * 1.1 / SMS)          # num_head = h_k = 1 with PackGQA
+    s_dyn = np.clip(cdiv(nb, np.maximum(bps, 1)), 1, s_static)
+    split = np.where((T <= 992) & (s_static > 1), s_dyn, 1.0)
+    units = T * mb * split
+    keys = nb * 64 / split
+    fl = 2 * 64 * keys * (576 + 512)
+    gath = units * keys * 1152
+    uniq = np.minimum(gath, np.asarray(kv_unique_tok, float) * 1152)
+    out_b = np.where(split > 1, T * H * 512 * 4 * split + T * H * 4 * split, T * H * 512 * 2)
+    hbm = uniq + T * H * 576 * 2 + out_b + T * valid * 4
+    out = [launch.frame(row, name="fa3_prepare_varlen_num_blocks", grid=1, occ=1, u_cc=np.maximum(T, 32) * 20,
+                        hbm_bytes=T * 16, dep=2, graph=graph, guessed=guessed,
+                        cite=FA3 + ":hopper/flash_prepare_scheduler.cu:47-210 (1 CTA for b <= 992); " + cite),
+           launch.frame(row, name="fa3_fwd_sparse_mla", grid=np.minimum(units, SMS), occ=1.0, persistent=1, units=units,
+                        u_tc_bf16=fl, u_sfu=64 * keys, u_cc=64 * keys * 4, skew=1.0,
+                        hbm_bytes=hbm, l2_bytes=np.maximum(gath, hbm), graph=graph, guessed=guessed,
+                        cite=FA3 + ":hopper/{tile_size.h:15-18,flash_api.cpp:464-531,1054-1069}; " + cite)]
+    sp = split > 1
+    if sp.any():
+        out.append(launch.frame(row[sp], name="fa3_fwd_combine", grid=cdiv(T[sp] * H[sp], 32), occ=4.0,
+                                u_cc=32 * 512 * split[sp] * 2, hbm_bytes=(T * H * (512 * 4 + 4) * split + T * H * 512 * 2)[sp],
+                                graph=graph[sp], guessed=guessed, cite=FA3 + ":hopper/flash_api.cpp:440-460 (dv > 64 -> 128 tile); " + cite))
+    return out
+
+
+def topk_per_row(row, rows, L, topk, graph, cite, name, guessed=0):
+    """One 512-thread CTA per score row, 2048-bin (11-bit) histogram passes over the row (each pass
+    reads the row from global twice: histogram + collect), final sort of <= 2048 candidates in smem;
+    rows with length <= topk only write indices. vLLM csrc/libtorch_stable/sampler.cu:330-545,
+    728-750 (top_k_per_row_prefill); TRT cpp/tensorrt_llm/kernels/indexerTopK.cu:47,707,1126-1140 (same kernel)."""
+    row = np.asarray(row)
+    rows = np.maximum(np.asarray(rows, float), 1)
+    L = np.maximum(np.asarray(L, float), 1)
+    short = L <= topk
+    rd = np.where(short, 0.0, 2.0)
+    cc = np.where(short, topk, L * 6 * rd / 2 + 2048 * 11 * 4)
+    hbm = rows * np.where(short, 0, L) * 4 + rows * topk * 4
+    return [launch.frame(row, name=name, grid=rows, occ=4.0, u_cc=cc, hbm_bytes=hbm,
+                         l2_bytes=hbm + rows * L * 4 * np.maximum(rd - 1, 0), dep=np.where(short, 1.0, 3.0),
+                         graph=graph, guessed=guessed, cite=cite)]
+
+
+def topk_cooperative(row, rows, L, topk, graph, cite, cs):
+    """vLLM cooperative_topk: grid (rows, CS) clusters of CS CTAs splitting each row, DSMEM
+    histogram merge (vllm@v0.24.0:csrc/libtorch_stable/cooperative_topk.cu:16-42,94-100)."""
+    row = np.asarray(row)
+    rows = np.maximum(np.asarray(rows, float), 1)
+    L = np.maximum(np.asarray(L, float), 1)
+    cs = np.broadcast_to(np.asarray(cs, float), rows.shape)
+    return [launch.frame(row, name="cooperative_topk", grid=rows * cs, occ=1.0, u_cc=L / cs * 6 + 4096 * 4,
+                         hbm_bytes=rows * L * 4 + rows * topk * 4, dep=4.0, graph=graph, guessed=0, cite=cite)]
+
+
+def convert_index(row, T, topk, graph, cite, name="convert_req_index_to_global", guessed=0):
+    """Triton per-token index remap request-local -> global KV slot (+ valid count): grid
+    (T, topk/128), reads top-k ids + block table entries, writes slots.
+    vLLM vllm/v1/attention/backends/mla/sparse_utils.py triton_convert_req_index_to_global_index (BLOCK_N=128)."""
+    row = np.asarray(row)
+    T = np.asarray(T, float)
+    return [launch.frame(row, name=name, grid=T * np.ceil(topk / 128), occ=8.0, u_cc=128 * 8,
+                         hbm_bytes=T * topk * 4 * 3 + T * 8, dep=1.0, graph=graph, guessed=guessed, cite=cite)]
+
+
 # ------------------------------------------------------------------ DSA attention module (V3.2 / GLM-5)
 SGL_DSA = "SGL@v0.5.14:python/sglang/srt/layers/attention/dsa/dsa_indexer.py"
 SGL_MLA = "SGL@v0.5.14:python/sglang/srt/models/deepseek_v2.py (forward_absorb / MHA one-shot)"
@@ -258,11 +512,53 @@ def _lin(row, M, N, K, gt, graph, name, cite):
     return parts
 
 
+SGL_IDX_TOPK = "SGL@v0.5.14:sgl-kernel/csrc/elementwise/topk.cu:24,94-98 (fast_topk_transform_fused)"
+VLLM_IDX_24 = "vllm@v0.24.0:vllm/model_executor/layers/sparse_attn_indexer.py"
+VLLM_FMS = "vllm@v0.24.0:vllm/v1/attention/backends/mla/flashmla_sparse.py"
+TRT_DSA = "TensorRT-LLM@v1.3.0rc20:tensorrt_llm/_torch/attention_backend/sparse/dsa.py"
+TRT_ATT = "TensorRT-LLM@v1.3.0rc20:tensorrt_llm/_torch/modules/attention.py"
+# SGLang DSA metadata in the timed loop (prefix > 65536, use_module_eager_dsa_context):
+# AIC@e23be5a79 collect_mla_module.py:1459-1469,1828-1837 (AISim@5c0f54a5 :1517,1888-1897) call
+# DeepseekSparseAttnBackend.init_forward_metadata each iteration; extend branch at
+# sglang@v0.5.14:python/sglang/srt/layers/attention/dsa_backend.py:620-895,897-971.
+SGL_META = "SGL@v0.5.14:python/sglang/srt/layers/attention/dsa_backend.py:620-971 (init_forward_metadata, extend)"
+# SGLang decode CUDA-graph coverage mirrored by the collector (_generation_cuda_graph_enabled_for_tokens,
+# AIC@e23be5a79 collect_mla_module.py:213-228,2118-2120): max_bs = 256 on H200 at tp_size < 4
+# (sglang@v0.5.14 server_args.py:3187-3196; v0.5.21 arg_groups/memory_hook.py:150-158).
+SGL_DECODE_MAX_BS = 256
+# Framework ops on the host path of one eager DSA module call that do not launch a kernel
+# (views/splits/rearrange, metadata getters, data_ptr guards, the torch.compile'd head-gate call),
+# counted from sglang@v0.5.14 deepseek_common/attention_forward_methods/forward_mla.py:150-300 and
+# dsa/dsa_indexer.py:468-545,600-700,1370-1560 (count approximate -> guessed=1).
+SGL_BODY_HOSTOPS_IDX = 22.0
+SGL_BODY_HOSTOPS_SKIP = 8.0
+
+
+def _sgl_meta_launches(rows, bs, ragged, fmla_kv, mha8):
+    """GPU ops + host ops of DSA init_forward_metadata (extend, prefix > 0), one tiny launch per op:
+    to(int32) 1, compute_cu_seqlens 2 (cumsum+pad, dsa_backend_mtp_precompute.py:52-57), page-table
+    gather 1, seqlens_expanded bs aranges + cat, cu_seqlens_q 3, _cal_indexer_k_start_end 4/request
+    + 3 cats, compute_dsa_seqlens clamp 1 + cu 2, _transform_table_1_to_real 3 (page 64);
+    + page_table_1_flattened cat (RAGGED or MHA fp8), + repeat_interleave (RAGGED, 2),
+    + get_mla_metadata (flashmla_kv). Host ops: 2x seq_lens_cpu.max().item(), sum(), 2x tolist(),
+    one .item() per request (dsa_backend.py:633,741-755,932-934; set_dsa_prefill_impl :2445-2446)."""
+    rows = np.asarray(rows)
+    nk = 17 + 5 * bs + (ragged | mha8) * 1 + ragged * 2 + fmla_kv * 1
+    nk = nk.astype(int)
+    rr = np.repeat(rows, nk)
+    parts = ew(rr, 4096.0, "dsa_metadata_small_op", 0, SGL_META, guessed=0)
+    parts[0]["host_ops"] = 0.0
+    first = ~parts[0]["row"].duplicated()
+    parts[0].loc[first, "host_ops"] = (5 + bs).astype(float)
+    return parts
+
+
 def dsa_module(df, phase):
     """Whole DSA attention layer forward (projections + indexer + sparse attention + o_proj)."""
     n = len(df)
     r = np.arange(n)
     fw = df["fw"].to_numpy()
+    coll = df["collection"].astype(str).to_numpy()
     ks = df["kernel_source"].astype(str).to_numpy()
     op = df["op_name"].astype(str).to_numpy()
     gt = df["gemm_type"].astype(str).to_numpy()
@@ -271,11 +567,20 @@ def dsa_module(df, phase):
     bs = df["batch_size"].to_numpy(float)
     isl = df["isl"].to_numpy(float) if phase == "context" else np.ones(n)
     step = df["step"].to_numpy(float)
-    prefix = step if phase == "context" else np.where(fw == "sglang", step - 1, step)
+    # round 2: sglang decode prefix = step (the collector appends one token to a step-token request
+    # and decodes at position step: AIC@e23be5a79 collect_mla_module.py:2096-2109)
+    prefix = step
     T = bs * isl
     kvlen = prefix + isl
-    # timing protocol: sglang context eager (collect_mla_module.py:1551-1558), everything else graph
-    graph = np.where((fw == "sglang") & (phase == "context"), 0, 1)
+    sg = fw == "sglang"
+    # timing: sglang context eager (collect_mla_module.py:1551-1558); sglang decode graph only for
+    # bs <= max_bs (round 2); vLLM / TRT-LLM graph
+    if phase == "context":
+        graph = np.where(sg, 0, 1)
+    else:
+        graph = np.where(sg & (bs > SGL_DECODE_MAX_BS), 0, 1)
+    # the dual-stream overlaps run only under model_capture_mode (graph rows)
+    dual = sg & (graph == 1) & (phase == "generation")
     parts = []
     models = df["model"].astype(str).to_numpy()
     for m in np.unique(models):
@@ -286,14 +591,19 @@ def dsa_module(df, phase):
         ih, idd, topk = c["index_n_heads"], c["index_head_dim"], c["index_topk"]
         rs, Hs, Ts, gs, g = r[sel], H[sel], T[sel], gt[sel], graph[sel]
         bss, isls, pre, kvl = bs[sel], isl[sel], prefix[sel], kvlen[sel]
-        kss, ops, kv8, fws = ks[sel], op[sel], kvd[sel] == "fp8", fw[sel]
+        kss, ops, kv8, fws, cols, duals = ks[sel], op[sel], kvd[sel] == "fp8", fw[sel], coll[sel], dual[sel]
+        sgs, vls, trs = fws == "sglang", fws == "vllm", fws == "trtllm"
         dense = np.char.find(kss.astype(str), "dense_mha") >= 0
         skip = np.char.find(ops.astype(str), "skip_indexer") >= 0
         cite = f"{SGL_MLA}; AIC collector/{{sglang,vllm,trtllm}}/collect_mla_module.py"
         # 1. fused q_a + kv_a projection, norms
+        p0 = len(parts)
         parts += _lin(rs, Ts, ql + kl + rope, hid, gs, g, "fused_qkv_a_proj", cite)
         parts += ew(rs, Ts * (ql + kl) * 2 * 2, "q_a_kv_a_rmsnorm", g, cite)
-        parts += _lin(rs, Ts, Hs * (nope + rope), ql, gs, g, "q_b_proj", cite)
+        qb = _lin(rs, Ts, Hs * (nope + rope), ql, gs, g, "q_b_proj", cite)
+        # sglang decode under capture: q_b_proj on alt_stream, overlapped with the indexer
+        # (sglang@v0.5.14 deepseek_common/attention_forward_methods/forward_mla.py:239-275)
+        parts += _on_stream(qb, rs[duals], 1)
         # 2. indexer (full unless skip; k-only on dense one-shot)
         full_idx = ~skip & ~dense
         k_only = ~skip & dense
@@ -301,9 +611,16 @@ def dsa_module(df, phase):
         if anyidx.any():
             a = anyidx
             ci = SGL_DSA + ":470-580 (_get_q_k_bf16: wq_b, wk, k_norm, rope, hadamard), :1259 (_store_index_k_cache)"
-            parts += _lin(rs[a], Ts[a], idd, hid, gs[a], g[a], "idx_wk", ci)
-            parts += ew(rs[a], Ts[a] * idd * 2 * 3, "idx_k_norm_rope_hadamard", g[a], ci, ops_per_elem=8)
-            parts += ew(rs[a], Ts[a] * idd * 2 + Ts[a] * (idd + 4), "idx_k_quant_store", g[a], ci)
+            kp = _lin(rs[a], Ts[a], idd, hid, gs[a], g[a], "idx_wk", ci)
+            kp += ew(rs[a], Ts[a] * idd * 2 * 3, "idx_k_norm_rope_hadamard", g[a], ci, ops_per_elem=8)
+            kp += ew(rs[a], Ts[a] * idd * 2 + Ts[a] * (idd + 4), "idx_k_quant_store", g[a], ci)
+            # dual stream: wk + k_norm + k hadamard + index-K store on alt_stream
+            # (sglang@v0.5.14 dsa/dsa_indexer.py:477-503,519-528,1383-1440; DUAL_STREAM_TOKEN_THRESHOLD 1024 :99)
+            parts += _on_stream(kp, rs[a & duals], 1)
+            vc = a & vls & (phase == "context")
+            if vc.any():  # vLLM prefill gathers the index-K cache before the ragged logits
+                parts += ew(rs[vc], bss[vc] * kvl[vc] * (idd + 4) * 2, "cp_gather_indexer_k_quant_cache", g[vc],
+                            VLLM_IDX_24 + ":192-203 (v0.30.0: :523-531)", elem_bytes=1, guessed=0)
         if full_idx.any():
             f = full_idx
             ci = SGL_DSA + ":470-560, :590-740 (_get_topk_paged), :794-975 (_get_topk_ragged)"
@@ -313,13 +630,44 @@ def dsa_module(df, phase):
             parts += ew(rs[f], Ts[f] * ih * (idd * 3 + 8), "idx_q_quant_gate", g[f], ci)
             if phase == "context":
                 pairs = bss[f] * (isls[f] * pre[f] + isls[f] * (isls[f] + 1) / 2)
-                parts += mqa_logits_ragged(rs[f], Ts[f], ih, idd, pairs, pairs, g[f], DG + ":smxx_fp8_mqa_logits.hpp:93-98; " + ci,
+                parts += mqa_logits_ragged(rs[f], Ts[f], ih, idd, pairs, pairs, g[f], DG + ":csrc/jit_kernels/impls/smxx_fp8_mqa_logits.hpp:93-98; " + ci,
                                             kv_unique_tok=bss[f] * kvl[f])
                 L = pre[f] + (isls[f] + 1) / 2
             else:
-                parts += mqa_logits_paged(rs[f], bss[f], 1, ih, idd, kvl[f], bss[f] * kvl[f], g[f], DG + ":smxx_fp8_paged_mqa_logits.hpp; " + ci)
+                parts += mqa_logits_paged(rs[f], bss[f], 1, ih, idd, kvl[f], bss[f] * kvl[f], g[f],
+                                          DG + ":csrc/jit_kernels/impls/smxx_fp8_paged_mqa_logits.hpp:57-62,177-181; " + ci)
                 L = kvl[f]
-            parts += topk_radix(rs[f], Ts[f], L, topk, g[f], "SGL@v0.5.14:sgl-kernel/csrc/elementwise/topk.cu:24,94-98 (fast_topk_transform_fused)")
+            # top-k: per engine (round 2)
+            fs, fv, ft = sgs[f], vls[f], trs[f]
+            Tf, gf = Ts[f], g[f]
+            if fs.any():
+                parts += topk_radix(rs[f][fs], Tf[fs], L[fs], topk, gf[fs], SGL_IDX_TOPK)
+            if fv.any() and phase == "context":
+                parts += topk_per_row(rs[f][fv], Tf[fv], L[fv], topk, gf[fv],
+                                      VLLM_IDX_24 + ":247-256 ops.top_k_per_row_prefill (v0.30.0: :617); "
+                                      "vllm@v0.24.0:csrc/libtorch_stable/sampler.cu:330-545,728-750", "top_k_per_row_prefill")
+            if fv.any() and phase == "generation":
+                v30 = cols[f][fv] == "vllm/0.30.0"
+                nrow = Tf[fv]
+                lim = np.where(v30, 64, 32)   # v0.24.0 sparse_attn_indexer.py:337-343; v0.30.0 indexer_topk.py:208-236
+                coop = nrow <= lim
+                rv, Lv, gv = rs[f][fv], L[fv], gf[fv]
+                if coop.any():
+                    cs = np.where(nrow[coop] <= 8, 8, 4)   # H200: no cluster-16 (cooperative_topk.cu:94-100)
+                    parts += topk_cooperative(rv[coop], nrow[coop], Lv[coop], topk, gv[coop],
+                                              "vllm@v0.24.0:csrc/libtorch_stable/cooperative_topk.cu:16-42,94-100; "
+                                              + VLLM_IDX_24 + ":337-364 (v0.30.0 indexer_topk.py:208-236)", cs)
+                if (~coop).any():
+                    parts += topk_per_row(rv[~coop], nrow[~coop], Lv[~coop], topk, gv[~coop],
+                                          "vllm@v0.24.0:csrc/libtorch_stable/topk.cu:36-44 persistent_topk -> FilteredTopKRaggedTransform "
+                                          "(rows > 32, >=128 KB smem); one CTA per row (filter kernel internals not read: guessed)",
+                                          "filtered_topk", guessed=1)
+            if ft.any():
+                nm = "indexer_topk_prefill" if phase == "context" else "indexer_topk_decode"
+                ln = ":2073-2132" if phase == "context" else ":2300-2345"
+                parts += topk_per_row(rs[f][ft], Tf[ft], L[ft], topk, gf[ft],
+                                      TRT_DSA + ln + f" torch.ops.trtllm.{nm}; TensorRT-LLM@v1.3.0rc20:cpp/tensorrt_llm/kernels/indexerTopK.cu:47,707,838-860,1126-1140",
+                                      nm)
         # 3. absorbed q_nope (W_UK) bmm, rope, kv-cache store
         sp = ~dense
         if sp.any():
@@ -327,18 +675,38 @@ def dsa_module(df, phase):
         parts += ew(rs, Ts * (Hs * rope * 2 * 2 + (kl + rope) * 2 * 2), "rope_kv_cache_store", g, cite, ops_per_elem=6)
         # 4. attention core
         valid = np.minimum(topk, kvl)
-        isprefill_kernel = sp & ((np.char.find(kss.astype(str), "flashmla_sparse") >= 0) |
-                                 ((kss == "FLASHMLA_SPARSE") & ((phase == "context") | ~kv8)) |
-                                 ((fws == "trtllm") & ((phase == "context") | ~kv8)))
-        kvkern = sp & ~isprefill_kernel & ((np.char.find(kss.astype(str), "flashmla_kv") >= 0) | (kss == "FLASHMLA_SPARSE") | (fws == "trtllm"))
-        fa3sp = sp & ~isprefill_kernel & ~kvkern
+        fa_v = sp & (kss == "FLASH_ATTN_MLA_SPARSE")
+        fa_s = sp & sgs & (np.char.find(kss.astype(str), "_fa3") >= 0) & ~dense
+        isprefill_kernel = sp & ~fa_v & ~fa_s & ((np.char.find(kss.astype(str), "flashmla_sparse") >= 0) |
+                                                  ((kss == "FLASHMLA_SPARSE") & ((phase == "context") | ~kv8)) | trs)
+        kvkern = sp & ~fa_v & ~fa_s & ~isprefill_kernel
+        # index remap request-local -> global slots (vLLM triton_convert_req_index_to_global_index,
+        # flashmla_sparse.py:610-672, flashattn_mla_sparse.py:286-296; TRT
+        # transform_local_topk_and_prepare_pool_view, modules/attention.py:2893-2901)
+        cv = sp & vls
+        if cv.any():
+            parts += convert_index(rs[cv], Ts[cv], topk, g[cv],
+                                   VLLM_FMS + ":610-672 / flashattn_mla_sparse.py:286-296 -> vllm@v0.24.0:vllm/v1/attention/backends/mla/sparse_utils.py")
+        ct = sp & trs
+        if ct.any():
+            parts += convert_index(rs[ct], Ts[ct], topk, g[ct],
+                                   TRT_ATT + ":2893-2901 transform_local_topk_and_prepare_pool_view (kernel body not read)",
+                                   name="transform_local_topk_to_pool", guessed=1)
+        if trs.any():  # SM90: pad q heads to a multiple of 64 (new_empty + copy) and slice-copy the output
+            pad = trs & sp & (np.mod(Hs, 64) != 0)
+            if pad.any():
+                Hp = cdiv(Hs[pad], 64) * 64
+                parts += ew(rs[pad], Ts[pad] * Hs[pad] * 576 * 2 * 2, "q_head_pad_copy", g[pad], TRT_ATT + ":2870-2890", guessed=0)
+                parts += ew(rs[pad], Ts[pad] * Hs[pad] * kl * 2 * 2, "attn_out_contiguous", g[pad], TRT_ATT + ":2912-2917", guessed=0)
         if isprefill_kernel.any():
             p = isprefill_kernel
             # fp8 KV feeding the bf16 sparse prefill kernel: gather+dequant to a bf16 workspace first
-            dq = p & kv8
+            dq = p & kv8 & ~trs
             if dq.any():
+                vdq = vls[dq]
                 parts += ew(rs[dq], bss[dq] * kvl[dq] * (656 + (kl + rope) * 2), "kv_dequant_bf16", g[dq],
-                            "SGL@v0.5.14:python/sglang/srt/layers/attention/dsa/dequant_k_cache.py (guessed for vLLM/TRT-LLM)")
+                            np.where(vdq, VLLM_FMS + ":712-730 ops.cp_gather_and_upconvert_fp8_kv_cache",
+                                     "SGL@v0.5.14:python/sglang/srt/layers/attention/dsa/dequant_k_cache.py"), guessed=0)
             parts += fmla_sparse_prefill(rs[p], Ts[p], Hs[p], topk, kl + rope, g[p],
                                          FMLA + ":csrc/sm90/prefill/sparse/{config.h:23-27,phase1.cuh:46-47,81}",
                                          valid_k=valid[p], guessed=1, kv_unique_tok=bss[p] * kvl[p])
@@ -347,11 +715,15 @@ def dsa_module(df, phase):
             parts += fmla_sparse_decode(rs[k_], Ts[k_], 1, Hs[k_], topk, kl + rope, np.where(kv8[k_], 656, 1152), g[k_],
                                         FMLA + ":csrc/sm90/decode/sparse_fp8/{config.h:20-34,splitkv_mla.cuh:770}; api/sparse_decode.h:62",
                                         guessed=1, kv_unique_tok=np.minimum(bss[k_] * kvl[k_], Ts[k_] * valid[k_]))
-        if fa3sp.any():
-            q = fa3sp
-            parts += fmla_sparse_decode(rs[q], Ts[q], 1, Hs[q], valid[q], kl + rope, np.where(kv8[q], 656, 1152), g[q],
-                                        "FA3 sparse (page_size=1 topk page table) -- structure borrowed from FlashMLA decode, guessed",
-                                        guessed=1, kv_unique_tok=np.minimum(bss[q] * kvl[q], Ts[q] * valid[q]))
+        if fa_v.any():  # vLLM 0.30 FLASH_ATTN_MLA_SPARSE: FA3 varlen (round 2)
+            q = fa_v
+            parts += fa3_sparse_mla(rs[q], Ts[q], Hs[q], valid[q], topk, np.minimum(bss[q] * kvl[q], Ts[q] * valid[q]), g[q],
+                                    "vllm@v0.30.0:vllm/v1/attention/backends/mla/flashattn_mla_sparse.py:286-327 (fa_version=3)", guessed=0)
+        if fa_s.any():  # sglang fa3 decode impl: the same FA3 Hopper kernel through sgl-kernel (pin not read)
+            q = fa_s
+            parts += fa3_sparse_mla(rs[q], Ts[q], Hs[q], valid[q], topk, np.minimum(bss[q] * kvl[q], Ts[q] * valid[q]), g[q],
+                                    "SGL@v0.5.14:python/sglang/srt/layers/attention/dsa_backend.py (fa3 decode impl, page_size=1 "
+                                    "top-k page table; sgl-kernel FA3 build assumed = upstream hopper heuristics)", guessed=1)
         if sp.any():
             parts += gemm(rs[sp], Ts[sp], vd, kl, False, g[sp], "w_uv_bmm", cite, batch=Hs[sp])
         if dense.any():
@@ -360,10 +732,25 @@ def dsa_module(df, phase):
             parts += _lin(rs[d], ntok, Hs[d] * (nope + vd), kl, gs[d], g[d], "kv_b_proj_all_tokens", cite)
             parts += ew(rs[d], ntok * Hs[d] * (nope + rope) * 2 * 2, "k_concat_rope", g[d], cite)
             parts += fa3_dense_causal(rs[d], bss[d], isls[d], pre[d], Hs[d], nope + rope, vd, g[d],
-                                      "flash-attention hopper varlen fwd (sglang fa3 backend), tile guessed")
+                                      "flash-attention hopper varlen fwd via sgl-kernel flash_attn_varlen_func (sglang fa3 backend; "
+                                      "sgl-kernel FA3 pin not read), tile guessed")
         # 5. output projection
         parts += _lin(rs, Ts, hid, Hs * vd, gs, g, "o_proj", cite)
-    return cat(parts)
+        # 6. sglang eager rows: framework ops on the host path (round 2)
+        eg = sgs & (g == 0)
+        if eg.any():
+            _host_ops_on(parts[p0:], rs[eg], np.where(skip[eg], SGL_BODY_HOSTOPS_SKIP, SGL_BODY_HOSTOPS_IDX))
+            for fr in parts[p0:]:
+                fr.loc[fr["row"].isin(rs[eg]) & (fr["host_ops"] > 0), "guessed"] = 1
+        if phase == "context":
+            mt = sgs & (pre > 65536)
+            if mt.any():
+                impl_sparse = np.char.find(kss.astype(str), "flashmla_sparse") >= 0
+                ragged = mt & kv8 & impl_sparse
+                parts += _sgl_meta_launches(rs[mt], bss[mt], ragged[mt].astype(int),
+                                            (np.char.find(kss.astype(str), "flashmla_kv") >= 0)[mt].astype(int),
+                                            (dense & kv8)[mt].astype(int))
+    return _recite(cat(parts), df, "sparse_attention")
 
 
 def dsa_context(df):
@@ -385,9 +772,9 @@ def glm5_mqa(df):
     r = np.arange(len(df))
     bs, isl, pre = (df[c].to_numpy(float) for c in ("batch_size", "isl", "step"))
     pairs = bs * (isl * pre + isl * (isl + 1) / 2)
-    return cat(mqa_logits_ragged(r, bs * isl, 32, 128, pairs, pairs, 1,
+    return _recite(cat(mqa_logits_ragged(r, bs * isl, 32, 128, pairs, pairs, 1,
                                  DG + ":csrc/jit_kernels/impls/smxx_fp8_mqa_logits.hpp:93-98; " + AIC_GLM5 + ":199-260",
-                                 kv_unique_tok=bs * (pre + isl)))
+                                 kv_unique_tok=bs * (pre + isl))), df, "sparse_attention")
 
 
 def glm5_topk(df):
@@ -397,8 +784,8 @@ def glm5_topk(df):
     bs, isl, pre = (df[c].to_numpy(float) for c in ("batch_size", "isl", "step"))
     flat = df["score_mode"].astype(str).to_numpy() == "flat"
     L = pre + (isl + 1) / 2
-    return cat(topk_radix(r, bs * isl, L, 2048, 1, "SGL@v0.5.14:sgl-kernel/csrc/elementwise/topk.cu:24,94-98,254-350; "
-                          + AIC_GLM5 + ":300-470", flat=flat, name="fast_topk_transform_fused"))
+    return _recite(cat(topk_radix(r, bs * isl, L, 2048, 1, "SGL@v0.5.14:sgl-kernel/csrc/elementwise/topk.cu:24,94-98,254-350; "
+                          + AIC_GLM5 + ":300-470", flat=flat, name="fast_topk_transform_fused")), df, "sparse_attention")
 
 
 def glm5_dsa_attn(df):
@@ -407,9 +794,9 @@ def glm5_dsa_attn(df):
     r = np.arange(len(df))
     bs, isl, pre = (df[c].to_numpy(float) for c in ("batch_size", "isl", "step"))
     valid = np.minimum(2048, pre + isl)
-    return cat(fmla_sparse_prefill(r, bs * isl, 64, 2048, 576, 1,
+    return _recite(cat(fmla_sparse_prefill(r, bs * isl, 64, 2048, 576, 1,
                                    FMLA + ":csrc/sm90/prefill/sparse/{config.h:23-27,phase1.cuh:46-47,81}; " + AIC_GLM5 + ":475-505",
-                                   valid_k=valid, guessed=0, kv_unique_tok=bs * valid))
+                                   valid_k=valid, guessed=0, kv_unique_tok=bs * valid)), df, "sparse_attention")
 
 
 def dsv4_paged_mqa(df):
@@ -423,22 +810,77 @@ def dsv4_paged_mqa(df):
     ctx = np.where(vl, (pre + (M + 1) / 2) / 4, (pre + (isl + 1) / 2) / 4)
     ctx = np.maximum(ctx, 1)
     uniq = np.maximum(np.where(vl, (pre + M) / 4, (pre + isl) / 4), 1)
-    return cat(mqa_logits_paged(r, M, 1, 64, 128, ctx, uniq, 1,
-                                DG + ":csrc/jit_kernels/impls/smxx_fp8_paged_mqa_logits.hpp:57-62,177-181; " + AIC_DSV4K + ":428-487"))
+    return _recite(cat(mqa_logits_paged(r, M, 1, 64, 128, ctx, uniq, 1,
+                                DG + ":csrc/jit_kernels/impls/smxx_fp8_paged_mqa_logits.hpp:57-62,177-181; " + AIC_DSV4K + ":428-487")), df, "sparse_attention")
 
 
 def dsv4_topk_calib(df):
-    """sglang.jit_kernel.dsv4.topk topk_transform_512 (v1, context) / _v2 (decode, planned):
-    rows = bs*isl, row length = causal//4, topk = index_topk (512 Flash / 1024 Pro)
-    (deepseekv4_sparse_modules.py:1094-1215). Rows with c4 <= topk are 0 and dropped by load."""
+    """sglang topk_transform_512 (v1, context) / _v2 (decode), rows = bs*isl, row length = causal//4,
+    topk = index_topk (512 Flash / 1024 Pro) (AIC deepseekv4_sparse_modules.py:1094-1215). Rows with
+    c4 <= topk are 0 and dropped by load. Round 2, from the kernels of each collection:
+    v1: one CTA per row; CTA = SGL_TOPK threads at 0.5.14 (topk_v1.cuh:14-19 kTopKBlockSize=SGL_TOPK),
+        1024 threads at 0.5.21 (kernels/jit/csrc/deepseek_v4/topk_v1.cuh:26,348); 64 KB smem -> 3 CTAs/SM
+        at 512 threads, 2 at 1024.
+    v2 (0.5.14 topk_v2.cuh:440-490): max_len <= 16384 (Register kMax1PassLength = 4*4*1024,
+        register.cuh:16-22): topk_short_transform, one 1024-thread CTA per row (2/SM); else rows <= 15:
+        fused cluster kernel grid (rows, 8); else persistent 15 clusters x 8 (stage 1) + per-row stage 2.
+        0.5.21 v2 was rewritten (cluster 16 for small batch, topk_v2.cuh:764-790): same three-path
+        structure assumed, guessed=1."""
     r = np.arange(len(df))
     bs, isl, pre = (df[c].to_numpy(float) for c in ("batch_size", "isl", "step"))
     sm = df["score_mode"].astype(str).to_numpy()
+    ks = df["kernel_source"].astype(str).to_numpy()
+    coll = df["collection"].astype(str).to_numpy()
     flat = np.char.find(sm.astype(str), "flat") >= 0
     topk = np.where(df["model"].astype(str).str.contains("Pro").to_numpy(), 1024, 512)
     L = np.maximum((pre + (isl + 1) / 2) / 4, 1)
-    return cat(topk_radix(r, bs * isl, L, topk, 1, "SGL@v0.5.14:python/sglang/jit_kernel/dsv4/topk (structure as sgl-kernel radix topk, guessed); "
-                          + AIC_DSV4K + ":1094-1215", flat=flat, name="topk_transform_512"))
+    Lmax = np.maximum((pre + isl) / 4, 1)
+    rows = bs * isl
+    v21 = coll == "sglang/0.5.21"
+    parts = []
+    v1 = ks == "topk_transform_v1"
+    if v1.any():
+        thr = np.where(v21[v1], 1024, topk[v1])
+        for t_ in np.unique(thr):
+            m = thr == t_
+            fr = topk_radix(r[v1][m], rows[v1][m], L[v1][m], topk[v1][m], 1,
+                            "SGL@v0.5.14:python/sglang/jit_kernel/csrc/deepseek_v4/topk_v1.cuh:14-19 (CTA = SGL_TOPK threads; "
+                            "v0.5.21 kernels/jit/csrc/deepseek_v4/topk_v1.cuh:26,348: 1024); " + AIC_DSV4K + ":1094-1215",
+                            flat=flat[v1][m], name="topk_transform_512_v1", guessed=0)
+            fr[0]["occ"] = 3.0 if t_ == 512 else 2.0
+            parts += fr
+    v2 = ~v1
+    if v2.any():
+        ri, R, Lv, Lm, tk, fl, g21 = r[v2], rows[v2], L[v2], Lmax[v2], topk[v2], flat[v2], v21[v2]
+        cite2 = "SGL@v0.5.14:python/sglang/jit_kernel/csrc/deepseek_v4/topk_v2.cuh:440-490; register.cuh:16-22; " + AIC_DSV4K + ":1094-1215"
+        short = Lm <= 16384
+        if short.any():
+            fr = topk_radix(ri[short], R[short], Lv[short], tk[short], 1, cite2 + " (topk_short_transform)",
+                            flat=fl[short], name="topk_v2_short", guessed=0)
+            fr[0]["occ"] = 2.0
+            fr[0].loc[np.isin(fr[0]["row"], ri[short & g21]), "guessed"] = 1
+            parts += fr
+        lg = ~short
+        if lg.any():
+            cs = 8.0
+            fused = lg & (R <= 15)
+            if fused.any():
+                q = fused
+                parts.append(launch.frame(ri[q], name="topk_v2_fused_cluster", grid=R[q] * cs, occ=1.0,
+                                          u_cc=Lv[q] / cs * 6, hbm_bytes=R[q] * Lv[q] * 4 + R[q] * tk[q] * 8, dep=4.0,
+                                          graph=1, guessed=g21[q].astype(int), cite=cite2 + " (topk_fused_transform, cluster 8)"))
+            st = lg & ~fused
+            if st.any():
+                q = st
+                parts.append(launch.frame(ri[q], name="topk_v2_plan", grid=1, occ=1.0, u_cc=R[q] * 20, hbm_bytes=R[q] * 20,
+                                          dep=2.0, graph=1, guessed=g21[q].astype(int), cite=cite2 + " (plan kernel :119-210)"))
+                parts.append(launch.frame(ri[q], name="topk_v2_stage1_cluster", grid=15 * cs, occ=1.0, persistent=1,
+                                          units=R[q] * cs, u_cc=Lv[q] / cs * 6, hbm_bytes=R[q] * Lv[q] * 4, dep=4.0,
+                                          graph=1, guessed=g21[q].astype(int), cite=cite2 + " (topk_combine_preprocess, 15 clusters x 8)"))
+                parts.append(launch.frame(ri[q], name="topk_v2_stage2", grid=R[q], occ=2.0, u_cc=8192.0,
+                                          hbm_bytes=R[q] * tk[q] * 8 * 2, dep=2.0, graph=1, guessed=g21[q].astype(int),
+                                          cite=cite2 + " (topk_combine_transform)"))
+    return _recite(cat(parts), df, "sparse_attention")
 
 
 TABLES = {
@@ -620,23 +1062,59 @@ def _gemm(r, M, N, K, fp8, graph, name, cite):
     return out
 
 
-def _projections(r, T, Hq, kvh, nidx, gfp8, graph, fw, pre):
-    """qkv(+index) projection, fused qk-norm+rope(+cache insert), o_proj; pre=True: before attention."""
+def _projections(r, T, Hq, kvh, nidx, gfp8, graph, fw, pre, coll=None):
+    """qkv(+index) projection, qk-norm+rope(+cache insert), o_proj; pre=True: before attention.
+    Round 2, per engine (audit msa FIX entries):
+      vLLM     one fused qkv|index_q|index_k GEMM + fused Gemma qk-norm/rope/insert
+               (vllm@v0.24.0:vllm/models/minimax_m3/nvidia/model.py:176-230)
+      sglang   qkv_proj N=(Hq+2kvh)*128 and index_qkv_proj N=(nidx+1)*128, both at gemm_type
+               (sglang@v0.5.16:python/sglang/srt/models/minimax_m3.py:523-565), fused qk-norm+rope
+      TRT rc23 qkv_proj at gemm_type + bf16 index_q_proj N=4*128 + bf16 index_k_proj N=128
+               (quant_config=None, TensorRT-LLM@v1.3.0rc23:tensorrt_llm/_torch/models/modeling_minimaxm3.py:720-740),
+               separate RMSNorms (q, k, index_q, index_k) and RoPE launches (q/k, index q/k)
+      TRT rc29 qkv_proj + one bf16 index_qk_proj N=(4+1)*128
+               (TensorRT-LLM@v1.3.0rc29:tensorrt_llm/_torch/models/modeling_minimaxm3.py:1065-1090), separate norm/rope"""
     out = []
-    cite = C_AIC.format(fw="sglang") + "; sglang@v0.5.16:python/sglang/srt/models/minimax_m3.py:523-560 (QKV + index_qkv proj)"
-    Nq = (Hq + 2 * kvh) * M3_HD + (nidx + 1) * M3_IDX_D  # q|k|v|index_q|index_k (disable_index_value)
+    coll = np.full(len(r), "", object) if coll is None else np.asarray(coll)
+    sg, vl, tr = fw == "sglang", fw == "vllm", fw == "trtllm"
+    t23 = tr & (coll == "trtllm/1.3.0rc23")
+    t29 = tr & ~t23
+    cite = C_AIC.format(fw="sglang") + "; sglang@v0.5.16:python/sglang/srt/models/minimax_m3.py:523-565 (qkv_proj + index_qkv_proj)"
+    C_V = "vllm@v0.24.0:vllm/models/minimax_m3/nvidia/model.py:176-230 (fused qkv|index proj, fused qk-norm rope insert)"
+    C_T23 = "TensorRT-LLM@v1.3.0rc23:tensorrt_llm/_torch/models/modeling_minimaxm3.py:720-740"
+    C_T29 = "TensorRT-LLM@v1.3.0rc29:tensorrt_llm/_torch/models/modeling_minimaxm3.py:1065-1090"
+    Nqkv = (Hq + 2 * kvh) * M3_HD
+    Nidx = (nidx + 1) * M3_IDX_D
     if pre:
         q8 = gfp8
         if q8.any():
             out += ew(r[q8], T[q8] * M3_HIDDEN * 3, "act_quant_fp8", graph[q8], cite + " (per-token-group fp8 quant)")
-        out += _gemm(r, T, Nq, M3_HIDDEN, gfp8, graph, "qkv_index_proj", cite)
-        # fused Gemma qk-norm + partial rope (+ kv/index-cache insert in vLLM, nvidia/model.py:210)
-        out += ew(r, T * Nq * 2 * 2, "qknorm_rope", graph, "vllm@v0.24.0:vllm/models/minimax_m3/nvidia/model.py:176-230; sglang fused qknorm rope",
-                    ops_per_elem=8)
-        store = fw != "vllm"
+        if vl.any():
+            out += _gemm(r[vl], T[vl], (Nqkv + Nidx)[vl], M3_HIDDEN, gfp8[vl], graph[vl], "qkv_index_proj", C_V)
+            out += ew(r[vl], (T * (Nqkv + Nidx) * 2 * 2)[vl], "qknorm_rope_insert", graph[vl], C_V, ops_per_elem=8)
+        if sg.any():
+            out += _gemm(r[sg], T[sg], Nqkv[sg], M3_HIDDEN, gfp8[sg], graph[sg], "qkv_proj", cite)
+            out += _gemm(r[sg], T[sg], Nidx[sg], M3_HIDDEN, gfp8[sg], graph[sg], "index_qkv_proj", cite)
+            out += ew(r[sg], (T * (Nqkv + Nidx) * 2 * 2)[sg], "qknorm_rope", graph[sg], cite + " (fused qk-norm rope)", ops_per_elem=8)
+        if tr.any():
+            out += _gemm(r[tr], T[tr], Nqkv[tr], M3_HIDDEN, gfp8[tr], graph[tr], "qkv_proj",
+                         np.where(t23[tr], C_T23, C_T29)[0] if (t23[tr].all() or t29[tr].all()) else C_T23 + " / " + C_T29)
+            nf = np.zeros(len(r), bool)
+            if t23.any():
+                out += _gemm(r[t23], T[t23], 4 * M3_IDX_D + 0 * T[t23], M3_HIDDEN, nf[t23], graph[t23], "index_q_proj_bf16", C_T23)
+                out += _gemm(r[t23], T[t23], M3_IDX_D + 0 * T[t23], M3_HIDDEN, nf[t23], graph[t23], "index_k_proj_bf16", C_T23)
+            if t29.any():
+                out += _gemm(r[t29], T[t29], 5 * M3_IDX_D + 0 * T[t29], M3_HIDDEN, nf[t29], graph[t29], "index_qk_proj_bf16", C_T29)
+            ct = np.where(t23, C_T23, C_T29)[tr]
+            for nm, w in (("q_rmsnorm", Hq * M3_HD), ("k_rmsnorm", kvh * M3_HD), ("index_q_rmsnorm", 4 * M3_IDX_D),
+                          ("index_k_rmsnorm", M3_IDX_D)):
+                out += ew(r[tr], (T * w * 2 * 2 + 0 * T)[tr], nm, graph[tr], ct[0] + " (separate norm)")
+            out += ew(r[tr], (T * (Hq + kvh) * M3_HD * 2 * 2)[tr], "qk_rope", graph[tr], ct[0] + " (separate rope)", ops_per_elem=6)
+            out += ew(r[tr], (T * 5 * M3_IDX_D * 2 * 2 + 0 * T)[tr], "index_qk_rope", graph[tr], ct[0] + " (separate rope)", ops_per_elem=6)
+        store = ~vl
         if store.any():
             out += ew(r[store], T[store] * (2 * kvh[store] * M3_HD + M3_IDX_D) * 2 * 2, "kv_index_cache_store", graph[store],
-                        "sglang@v0.5.16:minimax_sparse_backend.py:283-291 set_fused_kv_index_buffer")
+                      "sglang@v0.5.16:python/sglang/srt/layers/attention/minimax_sparse_backend.py:283-291 set_fused_kv_index_buffer")
     else:
         q8 = gfp8
         if q8.any():
@@ -650,7 +1128,7 @@ def _triton_context(r, df, graph):
     fw, Hq, kvh, nidx, bs, isl, step, L, T, ekv, gfp8 = [a[r] if isinstance(a, np.ndarray) else a for a in _geom_msa(df, "context")]
     g = graph[r]
     sg = fw == "sglang"
-    out = _projections(r, T, Hq, kvh, nidx, gfp8, g, fw, True)
+    out = _projections(r, T, Hq, kvh, nidx, gfp8, g, fw, True, df["collection"].to_numpy()[r])
     nblk = cdiv(L, M3_BLK)
     # 1) index block score: grid (cdiv(max_q, 64), batch*num_idx_heads)
     #    VLLM index_topk.py:678-680 (BLOCK_SIZE_Q=64); SGL prefill/flash_with_topk_idx.py:488-491 (autotuned 64/128)
@@ -696,7 +1174,7 @@ def _triton_context(r, df, graph):
                             u_cc=BH * ksel_mean * 4 + np.where(ekv == 1, ksel_mean * 2 * M3_HD, 0),
                             skew=ksel_max / ksel_mean, hbm_bytes=hbm, l2_bytes=gath + hbm, graph=g, guessed=1,
                             cite=np.where(sg, C_SGL + "/prefill/topk_sparse.py:305-312", C_VLLM + "/sparse_attn.py:466-467")))
-    out += _projections(r, T, Hq, kvh, nidx, gfp8, g, fw, False)
+    out += _projections(r, T, Hq, kvh, nidx, gfp8, g, fw, False, df["collection"].to_numpy()[r])
     return out
 
 
@@ -705,7 +1183,7 @@ def _triton_decode(r, df, graph):
     g = graph[r]
     ks = df["kernel_source"].to_numpy().astype(str)[r]
     sg = fw == "sglang"
-    out = _projections(r, T, Hq, kvh, nidx, gfp8, g, fw, True)
+    out = _projections(r, T, Hq, kvh, nidx, gfp8, g, fw, True, df["collection"].to_numpy()[r])
     nblk = cdiv(L, M3_BLK)
     # 1) decode index score, split over kv chunks: grid (batch*NUM_KV_CHUNKS, 1)
     #    SGL decode/flash_with_topk_idx.py:808-835 (TARGET_GRID 4096, max 256 chunks); VLLM index_topk.py:812-824 (512)
@@ -748,7 +1226,7 @@ def _triton_decode(r, df, graph):
     out.append(launch.frame(r, name="sparse_attn_merge", grid=bs * Hq, occ=8.0, u_cc=ntc2 * M3_HD * 4,
                             hbm_bytes=ntc2 * bs * Hq * (M3_HD + 1) * 4 + bs * Hq * M3_HD * 2, graph=g, guessed=1,
                             cite=np.where(sg, C_SGL + "/decode/topk_sparse.py:405-406", C_VLLM + "/sparse_attn.py:580-581")))
-    out += _projections(r, T, Hq, kvh, nidx, gfp8, g, fw, False)
+    out += _projections(r, T, Hq, kvh, nidx, gfp8, g, fw, False, df["collection"].to_numpy()[r])
     return out
 
 
@@ -765,7 +1243,7 @@ def _spread(r, n, cap=16):
 def _trt(r, df, phase):
     fw, Hq, kvh, nidx, bs, isl, step, L, T, ekv, gfp8 = [a[r] for a in _geom_msa(df, phase)]
     g = np.ones(len(r), int)  # AIC trtllm:904 use_cuda_graph=True for the triton backend
-    out = _projections(r, T, Hq, kvh, nidx, gfp8, g, fw, True)
+    out = _projections(r, T, Hq, kvh, nidx, gfp8, g, fw, True, df["collection"].to_numpy()[r])
     maxk = L
     nblk = cdiv(L, M3_BLK)
     gq = Hq / kvh
@@ -833,7 +1311,7 @@ def _trt(r, df, phase):
     out += ew(rr, sh * c * hq * M3_HD * 8, "gqa_keep_mul", gg, C_TRT + ":575-577", elem_bytes=4)
     out += ew(rr, sh * c * hq * M3_HD * 8, "gqa_out_copy", gg, C_TRT + ":578", elem_bytes=4)
     out += ew(r, T * Hq * M3_HD * 6, "out_cast", g, C_TRT + ":580-590")
-    out += _projections(r, T, Hq, kvh, nidx, gfp8, g, fw, False)
+    out += _projections(r, T, Hq, kvh, nidx, gfp8, g, fw, False, df["collection"].to_numpy()[r])
     return out
 
 
@@ -852,11 +1330,11 @@ def _lower(df, phase):
 
 
 def msa_context(df):
-    return _lower(df, "context")
+    return _recite(_lower(df, "context"), df.reset_index(drop=True), "msa")
 
 
 def msa_generation(df):
-    return _lower(df, "generation")
+    return _recite(_lower(df, "generation"), df.reset_index(drop=True), "msa")
 
 
 TABLES_MSA = {("msa", "msa_context_module"): msa_context, ("msa", "msa_generation_module"): msa_generation}
@@ -921,7 +1399,8 @@ def _attn_context_gather(row, T, bs, L, isl, Hq, swa, extra, r, P, fw, nchunk):
     parts = []
     comp_tok = bs * np.floor(L / r)
     swa_tok = bs * np.minimum(L, isl + 128)
-    cite = (VLLM_FM + ":237-347 (_forward_prefill)") if fw == "vllm" else (SGL_BE + "@v0.5.21:_forward_prefill_sparse")
+    cite = (VLLM_FM + ":237-347 (_forward_prefill)") if fw == "vllm" else \
+        "sglang@v0.5.21:python/sglang/srt/layers/attention/deepseek_v4_backend.py (_forward_prefill_sparse)"
     rr = np.repeat(row, nchunk.astype(int))
     rep = lambda a: np.repeat(np.asarray(a, float), nchunk.astype(int)) / np.repeat(nchunk, nchunk.astype(int))
     parts += ew(rr, rep(comp_tok * (BPT + 1024)), "dequant_gather_compressed", 1, cite)
@@ -955,6 +1434,23 @@ def _module(df, kind):
     Hq = np.where(h <= 64, 64.0, 128.0)              # FlashMLA h_q pad (sglang deepseek_v4.py:957-961; vllm flashmla.py:59-66)
     pmean, swa, extra, c4 = _lens(P, isl, r, g["K"], g["W"])
     csa = r == 4
+    # round 2: side streams. vLLM (every phase): attn_gemm_parallel_execute puts the compressor kv-score,
+    # indexer weights_proj and indexer compressor kv-score GEMMs on aux streams 0..2 when T <= 1024
+    # (vllm@v0.24.0:vllm/models/deepseek_v4/attention.py:368-431, VLLM_MULTI_STREAM_GEMM_TOKEN_THRESHOLD
+    # 1024 envs.py:1817); attention_impl runs the indexer on aux 0 and the compressor on aux 1 while
+    # wq_b + kv insert run on the default stream (:433-500). sglang: only under capture (decode) and
+    # x.shape[0] <= 64 on H200: indexer and compressor on their own alt streams
+    # (sglang@v0.5.14:python/sglang/srt/models/deepseek_v4.py:358-367,555-610,929-938).
+    # TRT-LLM: do_multi_stream unset in the collector -> serial (audit).
+    vl = fw == "vllm"
+    sgms = (fw == "sglang") & gen & (T <= 64)
+    gpar = vl & (T <= 1024)
+    s_idx = np.where(vl, 1, np.where(sgms, 3, 0))
+    s_cmp = np.where(vl & csa, 2, np.where(vl, 1, np.where(sgms, 2, 0)))
+    def stream_by(frames, svec):
+        for k in np.unique(svec[svec > 0]):
+            _on_stream(frames, row[svec == k], int(k))
+        return frames
     parts = []
     lin = lambda s, M, N, K, f, name, cite: gemm(row[s], M[s] if np.ndim(M) else M, N[s] if np.ndim(N) else N,
                                                      K[s] if np.ndim(K) else K, f[s] if np.ndim(f) else f, 1, name, cite)
@@ -971,26 +1467,39 @@ def _module(df, kind):
                   SGL_MOD + ":497-526 fused_q_norm_rope + set_swa_key_buffer_radix_fused_norm_rope; " + VLLM_ATT + ":509")
     # ---- attention compressor (coff = 1 + (ratio==4)): bf16 GEMM to fp32 kv_score + fused compress
     coff = np.where(csa, 2.0, 1.0)
-    parts += lin(allr, T, 2 * coff * 512, g["D"], np.zeros(n, bool), "compressor_wkv_gate",
-                 "sglang@v0.5.14:python/sglang/srt/layers/attention/dsv4/compressor.py:369-380,441-447")
-    parts += ew(row, T * 2 * coff * 512 * 4 + bs * np.ceil(isl / r + 1) * BPT, "compress_norm_rope_quant_store", 1,
-                  "dsv4/compressor.py:455-470 forward_compress (fused Triton/JIT)", elem_bytes=4)
+    parts += stream_by(lin(allr, T, 2 * coff * 512, g["D"], np.zeros(n, bool), "compressor_wkv_gate",
+                           "sglang@v0.5.14:python/sglang/srt/layers/attention/dsv4/compressor.py:369-380,441-447"),
+                       np.where(gpar, 1, np.where(sgms, 2, 0)))
+    parts += stream_by(ew(row, T * 2 * coff * 512 * 4 + bs * np.ceil(isl / r + 1) * BPT, "compress_norm_rope_quant_store", 1,
+                          "sglang@v0.5.14:python/sglang/srt/layers/attention/dsv4/compressor.py:455-470 forward_compress (fused Triton/JIT)",
+                          elem_bytes=4), s_cmp)
     # ---- C4 indexer (CSA only)
     if csa.any():
         s = csa
         rs = row[s]
-        parts += lin(s, T, g["IH"], g["D"], np.zeros(n, bool), "indexer_weights_proj", "sglang dsv4/indexer.py:670-677 (bf16)")
-        parts += lin(s, T, 2 * 2 * g["IHD"], g["D"], np.zeros(n, bool), "indexer_compressor_wkv_gate", "dsv4/indexer.py:678-686 (ratio 4, hd 128)")
+        p_i0 = len(parts)
+        parts += stream_by(lin(s, T, g["IH"], g["D"], np.zeros(n, bool), "indexer_weights_proj",
+                               "sglang@v0.5.14:python/sglang/srt/layers/attention/dsv4/indexer.py:670-677 (bf16)"),
+                           np.where(gpar, 2, np.where(sgms, 3, 0)))
+        parts += stream_by(lin(s, T, 2 * 2 * g["IHD"], g["D"], np.zeros(n, bool), "indexer_compressor_wkv_gate",
+                               "sglang@v0.5.14:python/sglang/srt/layers/attention/dsv4/indexer.py:678-686 (ratio 4, hd 128)"),
+                           np.where(gpar, 3, np.where(sgms, 3, 0)))
+        p_i1 = len(parts)
         parts += ew(rs, (T * 4 * g["IHD"] * 4 + bs * np.ceil(isl / 4 + 1) * IDX_BPT)[s], "indexer_compress_store", 1,
-                      "dsv4/compressor.py forward_compress (indexer, rotate=True)", elem_bytes=4)
-        parts += lin(s, T, g["IH"] * g["IHD"], g["QL"], fp8, "indexer_wq_b", "dsv4/indexer.py:662-669,697-711")
-        parts += ew(rs, (T * g["IH"] * g["IHD"] * 3)[s], "indexer_q_rope_hadamard_quant", 1, "dsv4/indexer.py:707-711")
+                      "sglang@v0.5.14:python/sglang/srt/layers/attention/dsv4/compressor.py forward_compress (indexer, rotate=True)", elem_bytes=4)
+        parts += lin(s, T, g["IH"] * g["IHD"], g["QL"], fp8, "indexer_wq_b", "sglang@v0.5.14:python/sglang/srt/layers/attention/dsv4/indexer.py:662-669,697-711")
+        parts += ew(rs, (T * g["IH"] * g["IHD"] * 3)[s], "indexer_q_rope_hadamard_quant", 1,
+                    np.where(vl[s] & (coll[s] != "vllm/0.24.0"),
+                             "vllm@v0.30.0:vllm/model_executor/layers/sparse_attn_indexer.py:154-275 fused_indexer_q_rope_quant "
+                             "(one Triton launch, grid (T, heads))",
+                             "sglang@v0.5.14:python/sglang/srt/layers/attention/dsv4/indexer.py:707-711"))
+        p_i2 = len(parts)
         ragged = s & ~gen & (fw != "sglang")       # vLLM/TRT prefill: gather K + fp8_mqa_logits (ragged)
         paged = s & ~ragged                        # sglang all phases, everyone at decode: fp8_paged_mqa_logits
         if paged.any():
             parts += mqa_logits_paged(row[paged], T[paged], 1.0, g["IH"][paged], g["IHD"][paged], c4[paged],
                                         (bs * np.maximum(np.floor(L / 4), 1))[paged], 1,
-                                        DG + ":csrc/jit_kernels/impls/smxx_fp8_paged_mqa_logits.hpp; sglang dsv4/indexer.py:529-566")
+                                        DG + ":csrc/jit_kernels/impls/smxx_fp8_paged_mqa_logits.hpp; sglang@v0.5.14:python/sglang/srt/layers/attention/dsv4/indexer.py:529-566")
         if ragged.any():
             q = ragged
             parts += ew(row[q], (bs * np.floor(L / 4) * IDX_BPT * 2)[q], "cp_gather_indexer_k_quant_cache", 1, VLLM_IDX + ":192-203", elem_bytes=1)
@@ -999,7 +1508,13 @@ def _module(df, kind):
                                          DG + ":csrc/jit_kernels/impls/smxx_fp8_mqa_logits.hpp:93-98; " + VLLM_IDX + ":233-241")
         # top-k: sglang topk_transform_512 (v1 prefill / v2 decode), vLLM top_k_per_row_{prefill,decode}
         parts += topk_radix(rs, T[s], c4[s], g["K"][s], 1,
-                              "sglang dsv4/indexer.py:587-610 topk_transform_512[_v2]; " + VLLM_IDX + ":247,376 (radix select, guessed)")
+                              "sglang@v0.5.14:python/sglang/srt/layers/attention/dsv4/indexer.py:587-610 topk_transform_512[_v2]; "
+                              + VLLM_IDX + ":247,376 (radix select, guessed)")
+        # indexer body on its stream (the two input GEMMs keep the GEMM-parallel placement above)
+        # vLLM 0.25/0.30: only the indexer input prep runs on aux 0; logits + top-k run on the default
+        # stream after the join (vllm@v0.30.0:vllm/models/deepseek_v4/attention.py:583-625)
+        stream_by(parts[p_i1:p_i2], s_idx)
+        stream_by(parts[p_i2:], np.where(vl & (coll != "vllm/0.24.0"), 0, s_idx))
     # ---- core sparse attention: SWA window 128 (main cache) + compressed extra cache
     kv_u = bs * (np.minimum(L, isl + 128) + np.floor(L / r))
     dec_path = gen | ((fw == "sglang") & (coll == "sglang/0.5.14"))   # 0.5.14: SGLANG_OPT_FLASHMLA_SPARSE_PREFILL=False (environ.py:796)
@@ -1029,7 +1544,7 @@ def _module(df, kind):
     L_ = cat(parts)
     trtm = np.isin(L_["row"].to_numpy(), row[fw == "trtllm"])
     L_.loc[trtm, "guessed"] = 1
-    return L_
+    return _recite(L_, df, "sparse_attention")
 
 
 TRT_CHUNK = 512    # flash_mla.py:20 _BF16_CONTEXT_CHUNK_SIZE
@@ -1090,7 +1605,7 @@ def dsv4_hca_attn(df):
         s = ~gen
         parts += _attn_context_gather(row[s], T[s], bs[s], L[s], isl[s], Hq[s], swa[s], extra[s], r[s], P[s], "vllm",
                                       np.ceil(bs[s] / 4))
-    return cat(parts)
+    return _recite(cat(parts), df, "sparse_attention")
 
 
 TABLES_DSV4 = {

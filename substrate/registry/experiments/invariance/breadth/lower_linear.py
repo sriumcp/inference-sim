@@ -20,6 +20,39 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import launch  # noqa: E402
 
+# ------------------------------------------------------------------------------------------------
+# Round 2 (audit/audit_dense.json): provenance per (collection, kernel_source). Each rule appends the
+# collector@commit / engine cite that produced the rows and, where the audit found the row unverifiable
+# or a structural fact the schema cannot carry (graph capture unrecorded, PDL), forces guessed=1.
+# A rule's kernel_source None matches every source of that collection.
+# ------------------------------------------------------------------------------------------------
+_AISIM = "ai-dynamo/aisimulate@"
+_AIC = "ai-dynamo/aiconfigurator@"
+_GRAPH_FAIL = ("graph=1 GUESSED: benchmark_with_power(allow_graph_fail=True) falls back to eager on capture "
+               "failure and the collector does not record used_cuda_graph (helper.py:219,307,403)")
+_PDL_V30 = ("PDL GUESSED: Triton conv launches with launch_pdl=current_platform.is_arch_support_pdl() (True on "
+            "sm_90), so back-to-back calls in the repeat_n graph overlap; no schema field")
+
+
+def _r2(out, df, rules):
+    col = df["collection"].astype(str).to_numpy()
+    ks = df["kernel_source"].astype(str).to_numpy()
+    rows = out["row"].to_numpy()
+    cite = out["cite"].astype(str).to_numpy().copy()
+    g = out["guessed"].to_numpy().copy()
+    for c, k, txt, guess in rules:
+        mrow = (col == c) if k is None else ((col == c) & (ks == k))
+        m = mrow[rows]
+        if not m.any():
+            continue
+        cite[m] = np.char.add(cite[m].astype(str), "; R2: " + txt)
+        if guess:
+            g[m] = 1
+    out["cite"] = cite
+    out["guessed"] = g
+    return out
+
+
 # occupancy.py (sm_90 port of cuda_occupancy.h, see hopper_facts.md) lives with the lowering notes.
 _LOWERING_DIR = os.environ.get("LOWERING_DIR", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lowering"))
 
@@ -459,32 +492,38 @@ def gdn(df):
                                      "flat/prefill/prefill_kernel_delta_rule_sm90.cuh TileShape<64,64,128> Cooperative"))
         if (~old).any():
             parts.append(_g_fi18(i[~old], b[~old], l[~old], hk[~old], hv[~old], "V30 -> FI18 gdn_prefill.py:355-365"))
-    m = ks == "flashinfer_chunk_gated_delta_rule"   # SGLang 0.5.21 FlashInferGDNKernel.extend (collector not in tree)
+    m = ks == "flashinfer_chunk_gated_delta_rule"   # SGLang 0.5.21 FlashInferGDNKernel.extend
     if m.any():
+        # Round 2: the collector (aisim@5c0f54a55b collect_gdn.py:366-394) precomputes cu_seqlens.to(int64),
+        # state_indices.to(int64) and the fp32 state gather OUTSIDE run_gdn_scan (:373-376); g and beta are
+        # already fp32 (:298-301) and the state pool is fp32 (:282-289), so .to(float32) is a no-op. Timed:
+        # qkv_prepare (l2norm q,k), exp(g), FI18 chunk, index_copy_ of the output state.
         i, b, l, hk, hv, w = sel(m)
         t = b * l
         c = "S21:python/sglang/srt/layers/attention/linear/kernels/gdn_flashinfer.py:465-577"
+        cc = _AISIM + "5c0f54a55b:python/aisimulate/collector/sglang/collect_gdn.py"
         for nm in ("q", "k"):
-            parts.append(_g_l2norm(i, t, hk, nm, c + " gdn_prefill_qkv_prepare_fwd -> l2norm_fwd (contiguous)"))
-        parts.append(_g_ew(i, "exp_g", t * hv, t * hv * 4, t * hv * 4, c + ":516", sfu=1, guessed=1))
-        parts.append(_g_ew(i, "idx_clamp_to_int64", b, b * 4, b * 8, c + ":523", guessed=1))
-        parts.append(_g_ew(i, "state_gather", b * hv * D * D, b * hv * D * D * 4, b * hv * D * D * 4, c + ":524-527", guessed=1))
-        parts.append(_g_ew(i, "cu_seqlens_to_int64", b + 1, (b + 1) * 4, (b + 1) * 8, c + ":529", guessed=1))
-        fi = _g_fi18(i, b, l, hk, hv, c)
-        fi["guessed"] = 1
-        parts.append(fi)
-        parts.append(_g_ew(i, "state_index_copy", b * hv * D * D, b * hv * D * D * 4, b * hv * D * D * 4, c + ":569-573", guessed=1))
+            parts.append(_g_l2norm(i, t, hk, nm, cc + ":379 qkv_prepare = gdn_prefill_qkv_prepare_fwd -> l2norm_fwd"))
+        parts.append(_g_ew(i, "exp_g", t * hv, t * hv * 4, t * hv * 4, cc + ":384 torch.exp(g fp32)", sfu=1))
+        parts.append(_g_fi18(i, b, l, hk, hv, c + "; " + cc + ":380-392"))
+        parts.append(_g_ew(i, "state_index_copy", b * hv * D * D, b * hv * D * D * 4, b * hv * D * D * 4,
+                           cc + ":393 recurrent_state.index_copy_(0, rows, out_state) (fp32 -> fp32, no cast)"))
     m = (ks == "chunk_gated_delta_rule_flashinfer") & (fw == "trtllm")
     if m.any():
         i, b, l, hk, hv, w = sel(m)
         t = b * l
-        c = "T29:tensorrt_llm/_torch/modules/fla/flashinfer_chunk.py chunk_gated_delta_rule (collector not in tree)"
-        parts.append(_g_ew(i, "exp_g", t * hv, t * hv * 4, t * hv * 4, c, sfu=1, guessed=1))
+        # Round 2: collector aisim@3c6b058f2f trtllm/collect_gdn.py:274-375 calls gdn_mixer.chunk_gated_delta_rule
+        # (:785-814) -> fla/flashinfer_chunk.py (T29 gdn_mixer.py:68-84) with separate contiguous q/k/v (so the
+        # :98-100 .contiguous() are no-ops), fp32 g (:289), bf16 beta, bf16 state, no l2norm (default False).
+        c = ("T29:tensorrt_llm/_torch/modules/fla/flashinfer_chunk.py chunk_gated_delta_rule; "
+             + _AISIM + "3c6b058f2f:python/aisimulate/collector/trtllm/collect_gdn.py:274-375")
+        parts.append(_g_ew(i, "exp_g", t * hv, t * hv * 4, t * hv * 4, c + " flashinfer_chunk.py:106", sfu=1))
+        parts.append(_g_ew(i, "beta_bf16_to_fp32", t * hv, t * hv * 2, t * hv * 4,
+                           "T29:tensorrt_llm/_torch/modules/fla/flashinfer_chunk.py:110 beta.squeeze(0).to(float32) "
+                           "(collector beta bf16: input_pool dtype, collect_gdn.py:276-288)"))
         parts.append(_g_tri(i, "gather_cast_vk_to_fp32", b * hv * D * D, 2, 4, c + " fused_state_io.py"))
-        fi = _g_fi18(i, b, l, hk, hv, c)
-        fi["guessed"] = 1
-        parts.append(fi)
-        parts.append(_g_tri(i, "cast_scatter_fp32_vk_to_vk", b * hv * D * D, 4, 2, c + " fused_state_io.py"))
+        parts.append(_g_fi18(i, b, l, hk, hv, c + " flashinfer_chunk.py:170"))
+        parts.append(_g_tri(i, "cast_scatter_fp32_vk_to_vk", b * hv * D * D, 4, 2, c + " flashinfer_chunk.py:219 fused_state_io.py"))
     m = (ks == "chunk_gated_delta_rule") & (fw == "sglang")
     if m.any():
         i, b, l, hk, hv, w = sel(m)
@@ -509,7 +548,42 @@ def gdn(df):
         i, b, l, hk, hv, w = sel(m)
         parts.append(_g_fi_decode_bf16(i, b, hk, hv))
     out = pd.concat(parts, ignore_index=True)
-    return out
+    return _r2(out, df, _R2_GDN)
+
+
+_V30_COL = _AISIM + "ee219cc60e:python/aisimulate/collector/vllm/collect_gdn.py"
+_S21_COL = _AISIM + "5c0f54a55b:python/aisimulate/collector/sglang/collect_gdn.py"
+_T29_COL = _AISIM + "3c6b058f2f:python/aisimulate/collector/trtllm/collect_gdn.py"
+_R2_GDN = [
+    # vLLM 0.24.0: collection_meta collector_ref 'unknown', collector_hash not reproduced at any public commit
+    ("vllm/0.24.0", None, "UNVERIFIABLE collector (meta ref 'unknown', hash not reproduced); closest merged state "
+     + _AIC + "9b71d8d12:collector/vllm/collect_gdn.py; kernels checked at vllm@v0.24.0 / flashinfer@v0.6.12", 1),
+    ("vllm/0.25.0", None, "COL " + _AISIM + "cbaf51b64f:python/aisimulate/collector/vllm/collect_gdn.py:266,388,490,579 "
+     "(benchmark sites); engine vllm@v0.25.0 (runtime vllm@dd10e03f95, v0.25.0rc3+1)", 0),
+    ("vllm/0.30.0", "causal_conv1d_fn", "COL " + _V30_COL + ":265 ; " + _PDL_V30
+     + " (vllm@v0.30.0:vllm/model_executor/layers/mamba/ops/causal_conv1d.py:62-87,757)", 1),
+    ("vllm/0.30.0", "causal_conv1d_update", "COL " + _V30_COL + ":492 ; " + _PDL_V30
+     + " (vllm@v0.30.0:vllm/model_executor/layers/mamba/ops/causal_conv1d.py:1275)", 1),
+    ("vllm/0.30.0", "chunk_gated_delta_rule_flashinfer", "COL " + _V30_COL + ":390", 0),
+    ("vllm/0.30.0", "fused_recurrent_gated_delta_rule_packed_decode", "COL " + _V30_COL + ":581", 0),
+    # SGLang 0.5.14: collector_ref 5a1834df28 absent from public refs, hash not reproduced
+    ("sglang/0.5.14", None, "UNVERIFIABLE collector (ref 5a1834df28 not public, collector_hash not reproduced)", 1),
+    ("sglang/0.5.14", "causal_conv1d_update", "S14 kernel is sglang@v0.5.14:python/sglang/srt/layers/attention/mamba/"
+     "causal_conv1d_triton.py:575,991-1092 (_causal_conv1d_update_kernel, grid (batch, cdiv(dim,BLOCK_N)))", 1),
+    ("sglang/0.5.21", "causal_conv1d_fn", "COL " + _S21_COL + ":317-343 (seq_lens_cpu passed, x=mixed_qkv.T); "
+     "dispatch sglang@v0.5.21:python/sglang/srt/layers/attention/mamba/causal_conv1d.py:84-101 Triton when "
+     "x.stride(-1)!=1 and seq_lens_cpu", 0),
+    ("sglang/0.5.21", "fused_recurrent_gated_delta_rule_packed_decode", "COL " + _S21_COL + ":772-799", 0),
+    ("sglang/0.5.21", "fused_qkvzba_causal_conv1d_update_contiguous", "call form COL " + _S21_COL
+     + ":700-760 fused_conv lane (gdn_backend.py:668-760 in place); only occupancy guessed", 0),
+    ("trtllm/1.3.0rc20", None, "COL " + _AIC + "dec5f4cd2:collector/trtllm/collect_gdn.py; " + _GRAPH_FAIL, 1),
+    ("trtllm/1.3.0rc29", "causal_conv1d_fn", "call form COL " + _T29_COL + ":158,296-327 (key channels, (B,C,L)); "
+     + _GRAPH_FAIL, 1),
+    ("trtllm/1.3.0rc29", "causal_conv1d_update", "call form COL " + _T29_COL + ":158,551-571 (repeat_n=1 graph lane); " + _GRAPH_FAIL, 1),
+    ("trtllm/1.3.0rc29", "chunk_gated_delta_rule_flashinfer", _GRAPH_FAIL, 1),
+    ("trtllm/1.3.0rc29", "fused_sigmoid_gating_delta_rule_update_flashinfer", "call form COL " + _T29_COL
+     + ":392-466 _bench_serving_decode_entry; " + _GRAPH_FAIL, 1),
+]
 
 
 def _g_l2norm(i, t, h, nm, cite):
@@ -732,7 +806,21 @@ def mamba2(df):
             parts.append(_m2_ssd(d, idx))
         else:
             raise KeyError(f"mamba2: unknown kernel_source {k}")
-    return pd.concat(parts, ignore_index=True)
+    return _r2(pd.concat(parts, ignore_index=True), df, _R2_M2)
+
+
+_M2_COL29 = _AISIM + "6260c770d7:python/aisimulate/collector/trtllm/collect_mamba2.py"
+_R2_M2 = [
+    ("trtllm/1.3.0rc20", None, "COL " + _AIC + "dec5f4cd2:collector/trtllm/collect_mamba2.py:231,282,332,388,518 "
+     "(allow_graph_fail=True); " + _GRAPH_FAIL, 1),
+    # rc29 collector: benchmark_with_power default allow_graph_fail=False (:293-294), so graph=1 is certain.
+    ("trtllm/1.3.0rc29", "causal_conv1d_fn_token_major", "varlen token-major layout confirmed by COL " + _M2_COL29
+     + ":146-178 (_prefill_conv_token_major_inputs); only regs guessed", 0),
+    ("trtllm/1.3.0rc29", "causal_conv1d_update", "COL " + _M2_COL29 + ":700-724", 0),
+    ("trtllm/1.3.0rc29", "selective_state_update_flashinfer", "tie-hdim dt/A/D call form confirmed by COL "
+     + _M2_COL29 + ":222-236,647-650", 0),
+    ("trtllm/1.3.0rc29", "mamba_chunk_scan_combined", "COL " + _M2_COL29 + ":383-432; autotune picks stay guessed", 0),
+]
 
 
 # ================================================================================================
@@ -1000,6 +1088,14 @@ def kda(df):
     gcite = _KDA_C["v31"] + ":vllm/model_executor/layers/mamba/ops/{gather_initial_states,scatter_states}.py"
     parts.append(_kda_f(r, name="gather_initial_states", grid=np.ceil(row / 1024) * B[m], occ=_kda_occ_thr(256),
                         u_cc=1024, hbm_bytes=B[m] * row * 4 * 2, graph=1, cite=gcite))
+    # Round 2: q/k/v are reshape views of conv_out.split(proj) (row stride 3P, collect_kda.py@de7e99297:1007), so
+    # q.contiguous(), k.contiguous(), v.contiguous() inside run_prefill_core (:1020-1022) each launch an ATen
+    # non-contiguous copy: 128 threads x 8 bf16 per thread (pytorch@v2.13.0:aten/src/ATen/native/cuda/
+    # CUDALoops.cuh:678-680), reading and writing T*P bf16. g1/initial_state/cu .contiguous() are no-ops.
+    ccol = _AISIM + "de7e99297:python/aisimulate/collector/vllm/collect_kda.py"
+    for nm in ("q", "k", "v"):
+        parts.append(_kda_ew(r, nm + ".contiguous()", B[m] * L[m] * P[m], 2 * B[m] * L[m] * P[m] * 2, 1,
+                             ccol + ":1007,1020-1022; pytorch@v2.13.0:aten/src/ATen/native/cuda/CUDALoops.cuh:678-680"))
     parts += _kda_flashkda(r, B[m], L[m], H[m], True, 1,
                            "FlashKDA@17a037d9:csrc/smxx/fwd_launch.cu:150-270,flash_kda.cpp:150-160")
     parts.append(_kda_f(r, name="scatter_states", grid=np.ceil(row / 1024) * B[m], occ=_kda_occ_thr(256),
@@ -1054,7 +1150,30 @@ def kda(df):
                                 _KDA_C["v31"] + ":vllm/models/glm5next/nvidia/ops/third_party/kda/kernels.py:59-99"))
 
     parts = [p for p in parts if len(p)]
-    return pd.concat(parts, ignore_index=True)
+    out = pd.concat(parts, ignore_index=True)
+    # Round 2: the vLLM 0.31.0 gather/scatter state kernels also launch with PDL (no schema field)
+    v31 = (col == "vllm/0.31.0")[out["row"].to_numpy()] & out["name"].isin(["gather_initial_states", "scatter_states"]).to_numpy()
+    out.loc[v31, "guessed"] = 1
+    out.loc[v31, "cite"] = out.loc[v31, "cite"].astype(str) + ("; R2: PDL GUESSED: vllm@v0.31.0:vllm/model_executor/"
+                                                              "layers/mamba/ops/gather_initial_states.py:81, scatter_states.py:104 "
+                                                              "launch_pdl=is_arch_support_pdl()")
+    return _r2(out, df, _R2_KDA)
+
+
+_R2_KDA = [
+    ("sglang/0.5.16", None, "UNVERIFIABLE engine: kimi-k3 branch build (image 4b8a7542) not public; collector is "
+     + _AIC + "72b6c0eeb8:collector/sglang/collect_kda.py (meta collector_ref; line numbers differ from aisim@40bc989a9)", 1),
+    ("vllm/0.1.dev19262", None, "UNVERIFIABLE engine: preview commit b6bbf29dd and its FlashKDA/torch pins not public "
+     "(vllm@v0.27.0 is a proxy); conv_qkv3 eager host floor has no schema field", 1),
+    ("sglang/0.5.20", None, "COL " + _AISIM + "de7e99297:python/aisimulate/collector/sglang/collect_kda.py "
+     "(pr/514; collector_hash of meta ref 572c7ba30e reproduced); conv and chunk_kda repeat_n=1 (:1078,:1124)", 0),
+    ("vllm/0.31.0", None, "COL " + _AISIM + "de7e99297:python/aisimulate/collector/vllm/collect_kda.py (pr/514; "
+     "collector_hash of meta ref 572c7ba30e reproduced)", 0),
+    ("vllm/0.31.0", "causal_conv1d_fn", _PDL_V30 + " (vllm@v0.31.0:vllm/model_executor/layers/mamba/ops/"
+     "causal_conv1d.py:757; repeat_n=10 at collect_kda.py:994)", 1),
+    ("vllm/0.31.0", "causal_conv1d_update", _PDL_V30 + " (vllm@v0.31.0:vllm/model_executor/layers/mamba/ops/"
+     "causal_conv1d.py:1275; repeat_n=10 at collect_kda.py:1154)", 1),
+]
 
 
 TABLES = {
