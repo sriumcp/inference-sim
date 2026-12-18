@@ -121,6 +121,10 @@ C_DG = ("SGL@v0.5.6.post2/v0.5.10:python/sglang/srt/layers/quantization/fp8.py F
 C_DG_HEUR = ("DeepGEMM sgl-project@ffe2b6b9:csrc/jit_kernels/heuristics/common.hpp:153-220 (get_best_config: block_m 128 for "
              "contiguous / {64,128} masked, block_n by waves then last-wave util), sm90.hpp:14-20,44-70 (block_n 16..256 step 16, "
              "1D2D block_n>128 only 144/160/192); impls/smxx_layout.hpp:111-141 (transpose_fp32 grid (cdiv(mn,64), groups), 512 thr)")
+C_DG_VALID = ("Round 3c: DeepGEMM sgl-project@ffe2b6b9:deep_gemm/include/deep_gemm/common/scheduler.cuh:226-234 "
+              "is_computation_valid (one __ldg per WG per tile): masked -> a 64-row warpgroup past masked_m[g] skips its "
+              "WGMMA and promotion (MMA rows = sum cdiv(c,64)*64); contiguous -> grouped_layout[row] >= 0, and ep_scatter "
+              "writes the expert id over each padded range (SGL@v0.5.10 ep_moe/kernels.py:612-640), so no rows are skipped")
 C_BS_T = ("TRT@v1.3.0rc20 (identical rc10, rc29):cpp/tensorrt_llm/kernels/cutlass_kernels/fp8_blockscale_gemm/fp8_blockscale_gemm_kernel.cuh:854-893 "
           "(grouped_gemm_dispatch: expected_m>=32 on 132 SMs -> GroupedWithOffset, else swapAB), cpp/include/tensorrt_llm/deep_gemm/"
           "jit_utils.cuh:144-245 (get_best_gemm_config: block_m 64 if m<=64 else 128, block_n 16..128 step 8 by waves / last-wave "
@@ -401,21 +405,24 @@ def ew(A, mask, name, elems, rbytes, wbytes, cc=2.0, sfu=0.0, threads=256, vec=8
 def gemm(A, mask, name, *, m_tiles, BM, BN, K, N, n_act, a_rows, pairs, wb, ab, ob, tc,
          grid_total=None, occ=1.0, persistent=0, dep=2.0, graph=1, cite="", guessed=0, alt=0,
          cc_per_welem_tile=0.0, k_parts=1.0, extra_hbm=0.0, mma_v2=0.0, ilp=1.0, u_chain=0.0,
-         u_gdep=0.0, cc_per_acc_k=0.0, BK=None, l2_a_rows=None):
+         u_gdep=0.0, cc_per_acc_k=0.0, BK=None, l2_a_rows=None, mma_rows=None, u_mchain=0.0):
     """Grouped GEMM over the active experts: m_tiles row-tiles of BM (summed over experts),
     cdiv(N,BN) column tiles, full K.  Padding rows/cols count as tensor work (the MMA runs them).
     grid_total > units adds idle (early-exit) CTAs: per-unit work is the mean over all CTAs.
     Round 1: mma_v2 / ilp / u_chain / u_gdep are passed through (per unit, SCHEMA.md);
     cc_per_acc_k = CUDA-core ops per accumulator element per k-block (block-scale promotion);
     l2_a_rows: A rows actually fetched per n-tile (TMA per-group descriptors do not fetch the
-    out-of-bound rows of a partial tile) instead of m_tiles*BM."""
+    out-of-bound rows of a partial tile) instead of m_tiles*BM.
+    Round 3c: mma_rows = token rows the MMA and promotion actually run (summed over experts) when a kernel skips
+    whole warpgroups of a tile (DeepGEMM is_computation_valid); default m_tiles*BM."""
     m_tiles = np.asarray(m_tiles, float)
     n_tiles = cdiv(N, BN)
     work = np.maximum(m_tiles * n_tiles, 1.0)
-    flops = m_tiles * BM * n_tiles * BN * np.asarray(K, float) * 2.0
+    rows_mma = m_tiles * BM if mma_rows is None else np.asarray(mma_rows, float)
+    flops = rows_mma * n_tiles * BN * np.asarray(K, float) * 2.0
     deq = m_tiles * n_tiles * BN * np.asarray(K, float) * cc_per_welem_tile
     if BK is not None:
-        deq = deq + m_tiles * n_tiles * BM * BN * cdiv(K, BK) * cc_per_acc_k
+        deq = deq + rows_mma * n_tiles * BN * cdiv(K, BK) * cc_per_acc_k
     if persistent:
         units = work * k_parts
         grid = np.minimum(units, SMS * occ)
@@ -426,6 +433,7 @@ def gemm(A, mask, name, *, m_tiles, BM, BN, K, N, n_act, a_rows, pairs, wb, ab, 
         # expert -1): their per-unit serial terms are 0, so the mean over all CTAs is chain*work/units
         u_chain = np.asarray(u_chain, float) * work / units
         u_gdep = np.asarray(u_gdep, float) * work / units
+        u_mchain = np.asarray(u_mchain, float) * work / units
     hbm = (np.asarray(n_act, float) * N * K * wb + np.asarray(a_rows, float) * K * ab
            + np.asarray(pairs, float) * N * ob + extra_hbm)
     if l2_a_rows is None:
@@ -436,7 +444,7 @@ def gemm(A, mask, name, *, m_tiles, BM, BN, K, N, n_act, a_rows, pairs, wb, ab, 
     kw = {f"u_tc_{tc}": flops / units}
     A.add(mask, alt=alt, name=name, grid=grid, occ=occ, persistent=persistent, units=units,
           u_cc=deq / units, hbm_bytes=hbm, l2_bytes=np.maximum(l2, hbm), dep=dep, graph=graph,
-          cite=cite, guessed=guessed, mma_v2=mma_v2, ilp=ilp, u_chain=u_chain, u_gdep=u_gdep, **kw)
+          cite=cite, guessed=guessed, mma_v2=mma_v2, ilp=ilp, u_chain=u_chain, u_gdep=u_gdep, u_mchain=u_mchain, **kw)
 
 
 # ------------------------------------------------------------------------------------ row prep
@@ -823,6 +831,55 @@ def _quant_group(A, mask, rows, K, graph=1, cite="", alt=0, name="per_token_grou
     # 1x128 groups: read bf16, write fp8 + fp32 scale per group
     ew(A, mask, name, rows * K, rows * K * 2, rows * K * (1 + 4.0 / 128), cc=5, graph=graph, cite=cite,
        alt=alt, guessed=guessed)
+
+
+C_SC1X128 = ("Round 3c. FI@v0.6.12/v0.6.13/v0.6.18 (identical) and TRT@v1.3.0rc10/rc20/rc29 (identical): "
+             "csrc/nv_internal/tensorrt_llm/kernels/cutlass_kernels/fp8_blockscale_gemm/fp8_blockscale_gemm_kernel.cuh "
+             "(FI line numbers) :1517-1534 fp8_grouped_gemm_run internal_quantize_a: scale_1x128_kernel<UseBinarySearch>, "
+             "256 threads, grid min(num_SMs, cdiv(max_shape_m*cdiv(K,128), 8)); binary search iff "
+             "max_shape_m*nk/(8*grid) <= E_l/log2(E_l); :895-1000 kernel: one warp per 1x128 group, grid-stride over all "
+             "groups, per iteration 4 scalar 64 B loads (input_line[lane]) -> 5-round __shfl_xor __hmax reduction "
+             "(warpReduceSum<bf16> :108-114) -> 4 stores; no __restrict__ and no unroll, so the next iteration's loads "
+             "stay behind this iteration's stores: one unpipelined round trip + 5 dependent shuffles per iteration; "
+             "expert walk in smem (linear: once over E_l; binary: log2(E_l) per expert crossing). cubin "
+             "flashinfer_trtllm_scale_1x128 (cubin_facts.yaml): 28-39 regs, no frame. max_shape_m is the workspace maximum "
+             "(fp8_blockscale_gemm.cu:219, monotone across calls): taken = this call's rows")
+C_DG_TILE = ("Round 3c, per persistent tile: B scales __ldg -> st_shared by the math WGs then NamedBarrier sync before the "
+             "k-loop (1 unpipelined global round trip + 1 step); epilogue STSM -> NamedBarrier -> TMA store -> "
+             "cp.async.bulk.wait_group.read 0 (2 steps). FI@v0.6.13:csrc/nv_internal/tensorrt_llm/deep_gemm/"
+             "fp8_gemm_impl.cuh:262-285,384-400; DeepGEMM sgl-project@ffe2b6b9:deep_gemm/include/deep_gemm/impls/"
+             "sm90_fp8_gemm_1d2d.cuh:213-223,331-334,383 (lazy store wait + 2 syncs); cute tma_store_wait = "
+             "cp.async.bulk.wait_group.read (CUTLASS v4.9.0 include/cute/arch/copy_sm90_tma.hpp:1248-1254)")
+
+
+def _dg_kchain(wgs, nk, gdep):
+    """DeepGEMM-family k-loop (FI fp8_gemm_impl.cuh:316-354, sgl DeepGEMM sm90_fp8_gemm_1d2d.cuh:250-310): per k-block
+    each math WG issues its WGMMA batch, warpgroup_wait<0>, then promotes. With 2 math WGs (BLOCK_M 128) that drift,
+    one WG's drain + promote runs under the other's WGMMA on the shared tensor pipe -> the nk drains are u_mchain
+    (overlap the pipe time, SCHEMA.md); with 1 math WG (BLOCK_M 64) nothing hides them -> u_chain. Plus the per-tile
+    steps of C_DG_TILE (3 on-chip, gdep global)."""
+    two = np.asarray(wgs, float) >= 2
+    nk = np.asarray(nk, float)
+    return dict(u_chain=np.where(two, 0.0, nk) + 3.0, u_mchain=np.where(two, nk, 0.0), u_gdep=gdep)
+
+
+def _scale_1x128_grouped(A, mask, rows, K, El, graph=1, cite="", alt=0):
+    """FI/TRT moeGemm internal_quantize_a (C_SC1X128): units = warps (grid*8, 8 resident per SM, one CTA per SM),
+    each a serial chain of `it` iterations of one round trip + 5 shuffle rounds."""
+    rows = np.asarray(rows, float)
+    nk = cdiv(K, 128)
+    El = np.maximum(np.asarray(El, float), 1.0)
+    groups = np.maximum(rows * nk, 1.0)
+    nb = np.minimum(float(SMS), cdiv(cdiv(rows, 4) * 4 * nk, 8))
+    nw = np.maximum(nb, 1.0) * 8.0
+    it = cdiv(groups, nw)
+    l2E = np.ceil(np.log2(np.maximum(El, 2.0)))
+    binary = rows * nk / nw <= El / l2E
+    walk = np.where(binary, np.minimum(it, El) * l2E, El)
+    hbm = rows * K * 2 + rows * K + rows * nk * 4 + El * 8
+    A.add(mask, alt=alt, name="scale_1x128_kernel", grid=nw, occ=8.0, units=nw, u_cc=it * 128 * 5.0,
+          hbm_bytes=hbm, l2_bytes=hbm, u_gdep=it, u_chain=5.0 * it + walk, dep=1.0, graph=graph, cite=cite,
+          guessed=0)
 
 
 # ---------- Triton fused_moe (vLLM, SGLang)
@@ -1433,8 +1490,9 @@ def _dgjit_gemm(A, mask, d, name, *, T_rows, N_, K_, El, Eg, pairs, nact, tiles_
     nk = cdiv(K_, 128)
     weight_m = np.where(swap, bm, tok_tile)   # the operand on the 64-row WGMMA side sets the math WGs
     gemm(A, mask, name, m_tiles=tiles, BM=tok_tile, BN=out_tile, K=K_, N=N_, n_act=nact, a_rows=pairs, pairs=pairs,
-         wb=WB["fp8_block"], ab=1.0, ob=2.0, tc="fp8", occ=1.0, persistent=1, dep=2, graph=graph, cite=cite, guessed=0,
-         alt=alt, ilp=np.maximum(weight_m // 64, 1), u_chain=nk, cc_per_acc_k=2.0, BK=128.0, l2_a_rows=pairs)
+         wb=WB["fp8_block"], ab=1.0, ob=2.0, tc="fp8", occ=1.0, persistent=1, dep=2, graph=graph, cite=cite + "; " + C_DG_TILE, guessed=0,
+         alt=alt, ilp=np.maximum(weight_m // 64, 1), cc_per_acc_k=2.0, BK=128.0, l2_a_rows=pairs,
+         **_dg_kchain(np.maximum(weight_m // 64, 1), nk, gdep=1.0))
 
 
 def lower_cutlass(df, d, fw, router="trtllm", gated=None, M=None, pairs=None, nact=None, maxc=None, tiles_tab=None,
@@ -1502,7 +1560,7 @@ def lower_cutlass(df, d, fw, router="trtllm", gated=None, M=None, pairs=None, na
                 _act(A, None, pairs, I, gated, ab, graph, cite=C_CUT_T, alt=a, name="doActivation")
             if tag == "dg_jit":
                 # moeGemm internal_quantize_a: bf16 input -> 1x128 fp8 + scales before each grouped GEMM (C_BS_T)
-                _quant_group(A, None, pairs, K_, graph, cite=bs_cite, alt=a)
+                _scale_1x128_grouped(A, None, pairs, K_, El, graph, cite=C_SC1X128, alt=a)
                 _dgjit_gemm(A, None, d, f"dg_jit_grouped_gemm{g + 1}", T_rows=T, N_=N_, K_=K_, El=El, Eg=Eg,
                             pairs=pairs, nact=nact, tiles_tab=tab, alt=a, graph=graph, cite=bs_cite)
                 continue
@@ -1805,8 +1863,8 @@ def lower_deepep(df, phase):
             nk = cdiv(K_, 128)
             gemm(A, None, f"m_grouped_fp8_contiguous_{g + 1}", m_tiles=tiles, BM=BM, BN=BN, K=K_, N=N_,
                  n_act=d["n_act"], a_rows=Mtot, pairs=Mtot, wb=WB["fp8_block"], ab=1.0, ob=2.0, tc="fp8", occ=1.0,
-                 persistent=1, dep=2, graph=graph, cite=cite + "; " + C_DG_HEUR, guessed=0,
-                 ilp=2.0, u_chain=nk, cc_per_acc_k=2.0, BK=128.0)
+                 persistent=1, dep=2, graph=graph, cite=cite + "; " + C_DG_HEUR + "; " + C_DG_TILE + "; " + C_DG_VALID,
+                 guessed=0, ilp=2.0, cc_per_acc_k=2.0, BK=128.0, **_dg_kchain(2.0, nk, gdep=2.0))
         ew(A, None, "ep_gather", N * H, d["pairs"] * H * 2, N * H * 2, cc=d["k"], graph=graph, cite=cite, guessed=1)
     else:
         exp_m = np.ceil(d["pairs"] / np.maximum(El, 1))
@@ -1835,8 +1893,9 @@ def lower_deepep(df, phase):
             nk = cdiv(K_, 128)
             gemm(A, None, f"m_grouped_fp8_masked_{g + 1}", m_tiles=tiles, BM=BM, BN=BN, K=K_, N=N_,
                  n_act=d["n_act"], a_rows=d["pairs"], pairs=d["pairs"], wb=WB["fp8_block"], ab=1.0, ob=2.0, tc="fp8",
-                 occ=1.0, persistent=1, dep=2, graph=graph, cite=cite + "; " + C_DG_HEUR, guessed=0,
-                 ilp=np.maximum(BM // 64, 1), u_chain=nk, cc_per_acc_k=2.0, BK=128.0)
+                 occ=1.0, persistent=1, dep=2, graph=graph, cite=cite + "; " + C_DG_HEUR + "; " + C_DG_TILE + "; " + C_DG_VALID,
+                 guessed=0, ilp=np.maximum(BM // 64, 1), cc_per_acc_k=2.0, BK=128.0, mma_rows=d["t64"] * 64.0,
+                 **_dg_kchain(np.maximum(BM // 64, 1), nk, gdep=2.0))
     return _recite(A.out(), df.assign(kernel_source="deepepmoe"), f"wideep_{phase}_moe")
 
 

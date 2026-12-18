@@ -154,9 +154,15 @@ def _g_conv_triton(idx, B, L, C, W, cite, l2_extra=1.0):
     hbm = T * C * 2 * 2 + B * C * (W - 1) * 2 + C * W * 2
     # prior-token halo re-read per program (W-1 tokens) and state reads hit L2
     l2 = hbm + grid * (W - 1) * 256 * 2 * l2_extra
+    # Round 3b: the token loop `for idx_token in range(segment_len)` loads x[token] and stores out[token]
+    # in every iteration (vllm@v0.30.0 causal_conv1d.py:422-444, same body at v0.24.0/v0.25.0 and in the
+    # sglang copies); Triton's pipeliner only stages loads that feed tl.dot and the store to `o` may
+    # alias x, so each token is one dependent global round trip, after the state-index / prior-token
+    # loads (:320-338): u_gdep = 2 + min(L, BLOCK_M=8) per program (was dep=3 per launch).
     return launch.frame(idx, name="causal_conv1d_fwd_triton", grid=grid, occ=8,
-                        u_cc=elem * (2 * W + 4), u_sfu=elem * 2, hbm_bytes=hbm, l2_bytes=l2, dep=3,
-                        guessed=0, cite=cite)
+                        u_cc=elem * (2 * W + 4), u_sfu=elem * 2, hbm_bytes=hbm, l2_bytes=l2,
+                        u_gdep=2 + np.minimum(L, 8), guessed=0,
+                        cite=cite + "; R3b serial token loop vllm@v0.30.0 causal_conv1d.py:422-444 (u_gdep 2+min(L,8))")
 
 
 def _g_conv_trt(idx, B, L, C, W, cite, guessed):
@@ -955,8 +961,11 @@ def _kda_conv_fwd(r, B, L, C, w_bytes, read_state, graph, cite, guessed=0, name=
     per = elems / grid
     hbm = 2 * elems * 2 + C * 4 * w_bytes + B * C * 3 * 2 * (1 + read_state)
     l2 = hbm + elems * 2 * (3.0 / 8.0)          # 3-token halo re-read per 8-token block
+    # Round 3b: same kernel as _g_conv_triton: one dependent load per token of the program's 8-token
+    # block plus the prologue (vllm@v0.30.0 causal_conv1d.py:422-444): u_gdep = 2 + min(L, 8).
     return _kda_f(r, name=name, grid=grid, occ=_kda_occ_thr(128), u_cc=per * (4 * 2 + 6), u_sfu=per * 2,
-                  hbm_bytes=hbm, l2_bytes=l2, graph=graph, guessed=guessed, cite=cite)
+                  hbm_bytes=hbm, l2_bytes=l2, graph=graph, guessed=guessed, u_gdep=2 + np.minimum(L, 8),
+                  cite=cite + "; R3b serial token loop vllm@v0.30.0 causal_conv1d.py:422-444")
 
 
 def _kda_conv_update(r, B, S, C, state_w, w_bytes, graph, cite, guessed=0):
@@ -1014,7 +1023,7 @@ def _kda_flashkda(r, B, L, H, new, graph, cite):
     # INV@u (k=16, 1), phase 4 out += Mqk@U (1), phase 5 S += k_restored^T @ U (k=CHUNK=16, 1; :771+)
     # -> u_chain = 11 per chunk; the next chunk's phase 1 needs the updated S.
     out.append(_kda_f(r, name="flashkda_k2_recurrence", grid=g2, occ=occ2, u_tc_bf16=tc, u_cc=cc,
-                      u_sfu=nch * D, hbm_bytes=hbm2, l2_bytes=l2, graph=graph, mma_v2=1.0, u_chain=11 * nch,
+                      u_sfu=nch * D, hbm_bytes=hbm2, l2_bytes=l2, graph=graph, mma_v2=1.0, u_mchain=11 * nch,
                       cite=cite + " (K2; occ from SharedStorageK2 size estimate; R3 SM80 mma.sync "
                       "fwd_kernel2.cuh:578-580 -> mma_v2 1, chain 11/chunk :636-790)"))
     return out

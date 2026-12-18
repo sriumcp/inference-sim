@@ -684,6 +684,7 @@ SGL_META = "SGL@v0.5.14:python/sglang/srt/layers/attention/dsa_backend.py:620-97
 # AIC@e23be5a79 collect_mla_module.py:213-228,2118-2120): max_bs = 256 on H200 at tp_size < 4
 # (sglang@v0.5.14 server_args.py:3187-3196; v0.5.21 arg_groups/memory_hook.py:150-158).
 SGL_DECODE_MAX_BS = 256
+SGL_BE_R3 = "SGL@v0.5.14:python/sglang/srt/layers/attention/dsa_backend.py"
 SGL_MHA_R3 = "SGL@v0.5.14:python/sglang/srt/models/deepseek_common/attention_forward_methods/forward_mha.py"
 # Framework ops on the host path of one eager DSA module call that do not launch a kernel
 # (views/splits/rearrange, metadata getters, data_ptr guards, the torch.compile'd head-gate call),
@@ -764,8 +765,12 @@ def dsa_module(df, phase):
         # (sglang@v0.5.14 deepseek_common/attention_forward_methods/forward_mla.py:239-275)
         parts += _on_stream(qb, rs[duals], 1)
         # 2. indexer (full unless skip; k-only on dense one-shot)
-        full_idx = ~skip & ~dense
-        k_only = ~skip & dense
+        # Round 3: sglang extend with max kv_len <= index_topk takes _forward_cuda_k_only (k path + index-K store, then
+        # topk_transform over a zeros [T, topk] dummy): no wq_b / head gate / q quant / logits
+        # (SGL@v0.5.14:python/sglang/srt/layers/attention/dsa/dsa_indexer.py:1393-1414, :990-1020)
+        sk = sgs & (phase == "context") & ~skip & ~dense & (kvl <= topk)
+        full_idx = ~skip & ~dense & ~sk
+        k_only = ~skip & (dense | sk)
         anyidx = full_idx | k_only
         if (anyidx & trs).any():
             # round 3: TRT pre_indexer_proj (TensorRT-LLM@v1.3.0rc20:tensorrt_llm/_torch/attention_backend/sparse/dsa.py:2426-2484;
@@ -783,7 +788,15 @@ def dsa_module(df, phase):
         if (anyidx & ~trs).any():
             a = anyidx & ~trs
             ci = SGL_DSA + ":470-580 (_get_q_k_bf16: wq_b, wk, k_norm, rope, hadamard), :1259 (_store_index_k_cache)"
-            kp = _lin(rs[a], Ts[a], idd, hid, gs[a], g[a], "idx_wk", ci)
+            # Round 3: vLLM fuses wk and weights_proj into one MergedColumnParallelLinear, N = index_head_dim + index heads
+            # (vllm@v0.24.0:vllm/model_executor/models/deepseek_v2.py:636-642,692,706)
+            av = a & vls
+            kp = []
+            if (a & ~vls).any():
+                kp += _lin(rs[a & ~vls], Ts[a & ~vls], idd, hid, gs[a & ~vls], g[a & ~vls], "idx_wk", ci)
+            if av.any():
+                kp += _lin(rs[av], Ts[av], idd + ih, hid, gs[av], g[av], "idx_wk_weights_proj",
+                           "vllm@v0.24.0:vllm/model_executor/models/deepseek_v2.py:636-642,692,706")
         if anyidx.any():
             a = anyidx
             ci = SGL_DSA + ":470-580 (_get_q_k_bf16: wq_b, wk, k_norm, rope, hadamard), :1259 (_store_index_k_cache)"
@@ -801,11 +814,29 @@ def dsa_module(df, phase):
             if vc.any():  # vLLM prefill gathers the index-K cache before the ragged logits
                 parts += ew(rs[vc], bss[vc] * kvl[vc] * (idd + 4) * 2, "cp_gather_indexer_k_quant_cache", g[vc],
                             VLLM_IDX_24 + ":192-203 (v0.30.0: :523-531)", elem_bytes=1, guessed=0)
+        if sk.any():
+            ck = SGL_DSA + ":1007-1020 (_forward_cuda_k_only dummy logits + topk_transform)"
+            parts += ew(rs[sk], Ts[sk] * topk * 4, "idx_dummy_logits_zeros", g[sk], ck, elem_bytes=4, guessed=0)
+            parts += topk_radix(rs[sk], Ts[sk], np.minimum(kvl[sk], topk), topk, g[sk], SGL_IDX_TOPK + "; " + ck)
+        sfc = full_idx & sgs & (phase == "context")
+        if sfc.any():
+            # Round 3, sglang full indexer at extend (eager): fp8 x -> bf16 for the head gate (:1490-1505, fp8 rows), the
+            # torch.compile'd _get_logits_head_gate pointwise (:455-462), topk_result torch.full(-1) (_get_topk_ragged
+            # :846), GetKAndS index-K gather over every request's kv (memory_pool.py:2624-2652), topk_result[:q] copy (:904)
+            cr = SGL_DSA + ":794-905 (_get_topk_ragged)"
+            f8x = sfc & (gs != "bfloat16")
+            if f8x.any():
+                parts += ew(rs[f8x], Ts[f8x] * hid * 3, "idx_gate_x_to_bf16", g[f8x], SGL_DSA + ":1490-1505", elem_bytes=1, guessed=0)
+            parts += ew(rs[sfc], Ts[sfc] * ih * 4 * 3, "idx_head_gate_pointwise", g[sfc], SGL_DSA + ":455-462 (torch.compile)", guessed=0)
+            parts += ew(rs[sfc], Ts[sfc] * topk * 4, "idx_topk_result_fill", g[sfc], cr, elem_bytes=4, guessed=0)
+            parts += ew(rs[sfc], bss[sfc] * kvl[sfc] * (idd + 4) * 2, "idx_get_k_and_s_gather", g[sfc],
+                        "SGL@v0.5.14:python/sglang/srt/mem_cache/memory_pool.py:2624-2652 (GetKAndS Triton)", elem_bytes=1, guessed=0)
+            parts += ew(rs[sfc], Ts[sfc] * topk * 4 * 2, "idx_topk_result_copy", g[sfc], cr, elem_bytes=4, guessed=0)
         if full_idx.any():
             f = full_idx
             ci = SGL_DSA + ":470-560, :590-740 (_get_topk_paged), :794-975 (_get_topk_ragged)"
             parts += _lin(rs[f], Ts[f], ih * idd, ql, gs[f], g[f], "idx_wq_b", ci)
-            nf = f & ~trs   # TRT: weights_proj is fused into the TF32 wk GEMM above
+            nf = f & ~trs & ~vls   # TRT: fused into the TF32 wk GEMM; vLLM: fused into wk_weights_proj (above)
             if nf.any():
                 parts += gemm(rs[nf], Ts[nf], ih, hid, False, g[nf], "idx_weights_proj", ci)
             parts += ew(rs[f], Ts[f] * ih * idd * 2 * 2, "idx_q_rope_hadamard", g[f], ci, ops_per_elem=8)
@@ -891,16 +922,53 @@ def dsa_module(df, phase):
                     parts += topk_per_row(rt[mb], nrow[mb], (bp * topk)[mb], topk, gt_[mb], cdec + " (merge)",
                                           "indexer_topk_decode_merge", guessed=1)
         # 3. absorbed q_nope (W_UK) bmm, rope, kv-cache store
-        sp = ~dense
+        # Round 3: vLLM 0.30 prefill with prefill_max_seq_len <= index_topk runs dense MHA (MLA common forward_mha) in place
+        # of sparse MQA; the indexer still runs under graph capture (its dense-MHA early return needs a non-capturing
+        # stream): vllm@v0.30.0:vllm/model_executor/layers/attention/sparse_mla_attention.py:130-138,405-421;
+        # mla_attention.py:1186-1211; model_executor/layers/sparse_attn_indexer.py:457-472
+        vden = vls & (cols == "vllm/0.30.0") & (phase == "context") & (kvl <= topk) & ~dense
+        sp = ~dense & ~vden
         if sp.any():
             parts += gemm(rs[sp], Ts[sp], kl, nope, False, g[sp], "w_uk_bmm", cite, batch=Hs[sp])
         parts += ew(rs, Ts * (Hs * rope * 2 * 2 + (kl + rope) * 2 * 2), "rope_kv_cache_store", g, cite, ops_per_elem=6)
         # 4. attention core
         valid = np.minimum(topk, kvl)
+        sx = sgs & sp & (phase == "context") & (np.char.find(kss.astype(str), "flashmla_") >= 0)
+        if sx.any():
+            # Round 3, sglang DSA forward_extend MLA path (SGL_BE_R3 :1596-1680): concat_mla_absorb_q_general; top-k index
+            # transform (RAGGED = fp8 store + flashmla_sparse + EXTEND: mask, add, where; else PAGED:
+            # transform_index_page_table_prefill, :2488-2503); RAGGED kv: dequantize_k_cache_paged over every request's
+            # kv when any prefix (else cat(k, k_rope)); head padding to 64 (flashmla_sparse :1938-1949) / to the
+            # flashmla_kv head count (:1988-1995): new_zeros + copy
+            isp = np.char.find(kss.astype(str), "flashmla_sparse") >= 0
+            rag = sx & kv8 & isp
+            pg = sx & ~rag
+            parts += ew(rs[sx], Ts[sx] * Hs[sx] * (kl + rope) * 2 * 2, "concat_mla_absorb_q", g[sx], SGL_BE_R3 + ":1661,1685", guessed=0)
+            if rag.any():
+                parts += _trt_small(rs[rag], np.full(rag.sum(), 3), Ts[rag] * topk * 4 * 2, "topk_ragged_offset_where",
+                                    SGL_BE_R3 + ":1620-1632")
+                rp = rag & (pre > 0)
+                if rp.any():
+                    parts += ew(rs[rp], bss[rp] * kvl[rp] * (656 + 1152), "dequantize_k_cache_paged", g[rp],
+                                SGL_BE_R3 + ":1666-1672; dsa/dequant_k_cache.py:168-289", elem_bytes=1, guessed=0)
+                r0 = rag & (pre <= 0)
+                if r0.any():
+                    parts += ew(rs[r0], Ts[r0] * (kl + rope) * 2 * 2, "kv_cat_k_rope", g[r0], SGL_BE_R3 + ":1673", guessed=0)
+            if pg.any():
+                parts += ew(rs[pg], Ts[pg] * topk * 4 * 3, "transform_index_page_table_prefill", g[pg], SGL_BE_R3 + ":1633-1640",
+                            elem_bytes=4, guessed=0)
+            padh = sx & ((Hs % 64) != 0)
+            if padh.any():
+                parts += _trt_small(rs[padh], np.full(padh.sum(), 2), Ts[padh] * 64 * (kl + rope) * 2, "q_head_pad_64",
+                                    SGL_BE_R3 + ":1938-1949")
         fa_v = sp & (kss == "FLASH_ATTN_MLA_SPARSE")
         fa_s = sp & sgs & (np.char.find(kss.astype(str), "_fa3") >= 0) & ~dense
+        # Round 3: vLLM FLASHMLA_SPARSE with an fp8 cache and fewer than MIN_HEADS_FOR_BF16_PREFILL = 32 heads per rank
+        # runs prefill as a mixed batch through the fp8 decode kernel, no upconvert (vllm@v0.24.0:
+        # vllm/v1/attention/backends/mla/flashmla_sparse.py:52-63,515-520)
+        vmix = (kss == "FLASHMLA_SPARSE") & kv8 & (Hs < 32)
         isprefill_kernel = sp & ~fa_v & ~fa_s & ((np.char.find(kss.astype(str), "flashmla_sparse") >= 0) |
-                                                  ((kss == "FLASHMLA_SPARSE") & ((phase == "context") | ~kv8)) | trs)
+                                                  ((kss == "FLASHMLA_SPARSE") & (((phase == "context") & ~vmix) | ~kv8)) | trs)
         kvkern = sp & ~fa_v & ~fa_s & ~isprefill_kernel
         # index remap request-local -> global slots (vLLM triton_convert_req_index_to_global_index,
         # flashmla_sparse.py:610-672, flashattn_mla_sparse.py:286-296; TRT
@@ -929,15 +997,24 @@ def dsa_module(df, phase):
         if isprefill_kernel.any():
             p = isprefill_kernel
             # fp8 KV feeding the bf16 sparse prefill kernel: gather+dequant to a bf16 workspace first
-            dq = p & kv8 & ~trs
+            dq = p & kv8 & ~trs & ~(sgs & (phase == "context"))   # sglang extend: dequantize_k_cache_paged above (SGL_BE_R3)
             if dq.any():
                 vdq = vls[dq]
                 parts += ew(rs[dq], bss[dq] * kvl[dq] * (656 + (kl + rope) * 2), "kv_dequant_bf16", g[dq],
                             np.where(vdq, VLLM_FMS + ":712-730 ops.cp_gather_and_upconvert_fp8_kv_cache",
                                      "SGL@v0.5.14:python/sglang/srt/layers/attention/dsa/dequant_k_cache.py"), guessed=0)
-            parts += fmla_sparse_prefill(rs[p], Ts[p], Hs[p], topk, kl + rope, g[p],
+            # Round 3: vLLM passes topk_length (valid counts from triton_convert_req_index_to_global_index,
+            # vllm@v0.24.0:vllm/v1/attention/backends/mla/flashmla_sparse.py:618-633,845-851), so each query loops
+            # ceil(len/64) blocks (vllm-project/FlashMLA@a6ec2ba7:csrc/sm90/prefill/sparse/phase1.cuh:80-81);
+            # mean causal length over the step's queries
+            vlen = np.minimum(float(topk), pre + (isls + 1) / 2)
+            parts += fmla_sparse_prefill(rs[p], Ts[p], Hs[p], np.where(vls[p], np.ceil(vlen[p] / 64) * 64, float(topk)), kl + rope, g[p],
                                          FMLA + ":csrc/sm90/prefill/sparse/{config.h:23-27,phase1.cuh:46-47,81}",
-                                         valid_k=valid[p], guessed=1, kv_unique_tok=bss[p] * kvl[p])
+                                         # Round 3: TRT calls flash_mla_sparse_fwd without topk_length (rc20
+                                         # _torch/modules/attention.py:2904; rc29 attention/backends/sparse/dsa/module.py:561-563;
+                                         # FlashMLA@1408756a flash_mla_interface.py:82-88 has none): every query loops all
+                                         # topk/64 blocks, the -1 pads (dsa.py:2094,2143) included
+                                         valid_k=np.where(trs[p], float(topk), valid[p]), guessed=1, kv_unique_tok=bss[p] * kvl[p])
         if kvkern.any():
             k_ = kvkern
             parts += fmla_sparse_decode(rs[k_], Ts[k_], 1, Hs[k_], topk, kl + rope, np.where(kv8[k_], 656, 1152), g[k_],
@@ -993,6 +1070,24 @@ def dsa_module(df, phase):
             parts += fa3_dense_causal(rs[d], bss[d], isls[d], pre[d], Hs[d], nope + rope, vd, g[d],
                                       "flash-attention hopper varlen fwd via sgl-kernel flash_attn_varlen_func (sglang fa3 backend; "
                                       "sgl-kernel FA3 pin not read), tile guessed")
+        if vden.any():
+            q = vden
+            cv = "vllm@v0.30.0:vllm/model_executor/layers/attention/mla_attention.py:3141-3260 (forward_mha)"
+            parts += _lin(rs[q], Ts[q], Hs[q] * (nope + vd), kl, gs[q], g[q], "kv_b_proj_new_tokens", cv)
+            parts += ew(rs[q], Ts[q] * Hs[q] * ((nope + rope) * 2 + nope * 2), "concat_k_nope_k_pe", g[q], cv, guessed=0)
+            hp = q & (pre > 0)
+            if hp.any():   # _compute_prefill_context: gather (+ fp8 upconvert), kv_b_proj, concat, FA with lse, merge
+                ntp = bss[hp] * pre[hp]
+                parts += ew(rs[hp], ntp * (np.where(kv8[hp], 656, 1152) + (kl + rope) * 2), "gather_and_maybe_dequant_cache",
+                            g[hp], cv, elem_bytes=1, guessed=0)
+                parts += _lin(rs[hp], ntp, Hs[hp] * (nope + vd), kl, gs[hp], g[hp], "kv_b_proj_context", cv)
+                parts += ew(rs[hp], ntp * Hs[hp] * ((nope + rope) * 2 + nope * 2), "concat_k_context", g[hp], cv, guessed=0)
+                parts += ew(rs[hp], Ts[hp] * Hs[hp] * vd * 4 * 3, "merge_attn_states", g[hp], cv, guessed=0)
+            if (q & ~hp).any():
+                n0 = q & ~hp
+                parts += ew(rs[n0], Ts[n0] * Hs[n0] * vd * 2 * 2, "output_copy", g[n0], cv, guessed=0)
+            parts += fa3_dense_causal(rs[q], bss[q], isls[q], pre[q], Hs[q], nope + rope, vd, g[q],
+                                      cv + "; FA3 varlen new tokens (causal) + context chunks (with lse)")
         # 5. output projection
         parts += _lin(rs, Ts, hid, Hs * vd, gs, g, "o_proj", cite)
         # 6. sglang eager rows: framework ops on the host path (round 2)
@@ -1417,16 +1512,24 @@ def _triton_context(r, df, graph):
     kv_max = step + islp
     units = nqb * bs * nidx
     pairs_u = 64 * kv_mean
-    if sg.any():  # eager metadata ops per forward: cu_seqlens cat/cumsum/casts (backend.py:299-310),
-        # get_cu_seqblocks (common/utils.py:163-175), output reshape().contiguous() (backend.py:357-366)
-        rs = np.repeat(r[sg], 14)
-        out += ew(rs, 4096.0, "sparse_meta_small_op", 0, "sglang@v0.5.16:minimax_sparse_backend.py:299-366; "
-                    "kernels/ops/attention/minimax_sparse/common/utils.py:163-175 (count guessed)")
-        out += ew(r[sg], (T * Hq * M3_HD * 4)[sg], "out_contiguous", g[sg], "sglang@v0.5.16:minimax_sparse_backend.py:362-366")
+    coll = df["collection"].astype(str).to_numpy()[r]
+    s16 = sg & (coll == "sglang/0.5.16")
+    if s16.any():  # Round 3: 0.5.16 eager metadata per forward: 7 ops for cu_seqlens (zeros, to, cumsum, to, cat, 2x
+        # .to(int32); backend.py:299-311) + 10 in get_cu_seqblocks (2 zeros_like, diff, 2x(add, floordiv), 2 copies,
+        # 2 cumsum_; common/utils.py:163-184, cache keyed on a fresh tensor -> misses). 0.5.21 caches the result per
+        # forward_batch (v0.5.21 minimax_sparse_backend.py:1439-1469), reset only in init_forward_metadata (outside the
+        # timed loop): no ops. o is already contiguous (backend.py:365): no copy.
+        rs = np.repeat(r[s16], 17)
+        out += ew(rs, 4096.0, "sparse_meta_small_op", 0, "sglang@v0.5.16:python/sglang/srt/layers/attention/minimax_sparse_backend.py:299-311; "
+                    "python/sglang/kernels/ops/attention/minimax_sparse/common/utils.py:163-184", guessed=0)
     if sg.any():  # torch.full(-inf) score [nidx, total_q, max_blocks] fp32 (SGL prefill/flash_with_topk_idx.py:480)
         out += ew(r[sg], (nidx * T * nblk * 4)[sg], "score_fill", g[sg], C_SGL + "/prefill/flash_with_topk_idx.py:480")
+    # Round 3: every CTA walks the kv blocks 0 .. its causal limit (BLOCK_SIZE_K 128: the BK=64 configs fail the
+    # static_assert at :118 and autotune drops them); per trip the slot ids load and then the K gather that depends
+    # on them (:186-201): 2 dependent global round trips per trip; DISABLE_INDEX_VALUE (collector) -> no V
+    trips = kv_mean / 128.0
     out.append(launch.frame(r, name="index_block_score", grid=units, occ=2.0, units=units,
-                            u_tc_bf16=2 * pairs_u * M3_IDX_D, u_cc=pairs_u * 3, skew=kv_max / kv_mean,
+                            u_tc_bf16=2 * pairs_u * M3_IDX_D, u_cc=pairs_u * 4, u_gdep=2 * trips, skew=kv_max / kv_mean,
                             hbm_bytes=bs * L * M3_IDX_D * 2 + T * nidx * M3_IDX_D * 2 + nidx * T * nblk * 4,
                             l2_bytes=units * kv_mean * M3_IDX_D * 2 + nidx * T * nblk * 4,
                             graph=g, guessed=1,
@@ -1435,8 +1538,14 @@ def _triton_context(r, df, graph):
     units = isl * bs * nidx
     if sg.any():
         out += ew(r[sg], (nidx * T * M3_TOPK * 4)[sg], "topk_idx_fill", g[sg], C_SGL + "/prefill/flash_with_topk_idx.py:535")
+    # Round 3 (C_SGL/prefill/flash_with_topk_idx.py:276-292,350-397; common/utils.py:233-262): one CTA per (token, head),
+    # trips = cdiv(valid blocks, BK), each trip a full bitonic sort of BK scores, log2(BK)(log2(BK)-1)/2 + 2 log2(BK)
+    # compare-exchange rounds, each a cross-warp exchange (barrier). The autotune key is BLOCK_SIZE_T only, so the config
+    # is fixed at the first (smallest) shape the collector sweeps: BK = 64 (2 warps) assumed -> 27 rounds/trip (guessed)
+    vb = cdiv(step + isl / 2 + M3_BLK, M3_BLK)
+    tk_trips = cdiv(vb, 64)
     out.append(launch.frame(r, name="block_topk", grid=units, occ=8.0, units=units,
-                            u_cc=(step + isl / 2) / M3_BLK * 2 * 25, skew=nblk / cdiv(step + isl / 2, M3_BLK),
+                            u_cc=tk_trips * 64 * 27 * 6, u_chain=tk_trips * 27, skew=cdiv(nblk, 64) / tk_trips,
                             hbm_bytes=nidx * T * (nblk / 2 + step / M3_BLK / 2 + M3_TOPK) * 4, graph=g, guessed=1,
                             cite=np.where(sg, C_SGL + "/prefill/flash_with_topk_idx.py:542-543", C_VLLM + "/index_topk.py:735-736")))
     # 3) sparse GQA over selected blocks: grid (max_q, num_kv_heads, batch), BLOCK_H = pow2(max(16, group))
@@ -1451,6 +1560,8 @@ def _triton_context(r, df, graph):
     out.append(launch.frame(r, name="sparse_gqa_fwd", grid=units, occ=2.0, units=units,
                             u_tc_bf16=2 * BH * ksel_mean * 2 * M3_HD, u_sfu=BH * ksel_mean,
                             u_cc=BH * ksel_mean * 4 + np.where(ekv == 1, ksel_mean * 2 * M3_HD, 0),
+                            # Round 3: min(16, valid) trips, each top-k index -> slot ids -> K/V gather (topk_sparse.py:181-230)
+                            u_gdep=3 * ksel_mean / M3_BLK,
                             skew=ksel_max / ksel_mean, hbm_bytes=hbm, l2_bytes=gath + hbm, graph=g, guessed=1,
                             cite=np.where(sg, C_SGL + "/prefill/topk_sparse.py:305-312", C_VLLM + "/sparse_attn.py:466-467")))
     out += _projections(r, T, Hq, kvh, nidx, gfp8, g, fw, False, df["collection"].to_numpy()[r])

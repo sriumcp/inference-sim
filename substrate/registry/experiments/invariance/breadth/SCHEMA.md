@@ -53,8 +53,13 @@ launch.frame(...), which fills defaults. Columns:
                      resident CTAs separately): per-unit time = max(tc, (tc + cc + sfu) / ilp)
   host_ops     float framework (Python/ATen) ops on the host critical path of an eager-timed region,
                      beyond the launch itself (graph=1 regions: 0)
-  u_chain      float serial dependent on-chip steps per unit that cannot overlap (reduction rounds,
-                     a triangular solve's row steps, a chunk recurrence): count per unit
+  u_chain      float serial dependent on-chip steps per unit on a resource other than the tensor pipe
+                     (reduction / barrier / shuffle rounds, a triangular solve's row steps on CUDA cores):
+                     count per unit, priced t_chain each and ADDED to the unit's pipe time
+  u_mchain     float dependent MMA k-steps per unit on the tensor pipe (one accumulator chained back to back,
+                     e.g. mma2_kchain, a recurrence's chained dots): priced t_chain each; their latency and
+                     the unit's pipe time overlap, latency path = max(pipe time, u_mchain*t_chain) + u_chain
+                     terms (form cycle: per iteration, the same max inside one stream's path)
   u_gdep       float dependent global-memory round trips per unit that the kernel does not pipeline
                      (a synchronous load whose result the same iteration needs), hidden only by
                      other streams/CTAs (ilp, occ)

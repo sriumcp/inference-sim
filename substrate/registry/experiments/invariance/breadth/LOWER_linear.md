@@ -603,3 +603,34 @@ All families: median in 0.166 to 0.170, S2 0.178 to 0.179. No coefficient sits a
   - **SSD autotune.** The keys (chunk_size, hdim, dstate) exclude the shape, so the winner is fixed by the
     first shape of each key. One representative config per kernel remains; as alts the five kernels'
     configs multiply to about 10^4.
+
+## Round 3b (frozen snapshot; measured/predicted at the r3b theta, no refit)
+
+- **`_g_conv_triton` and `_kda_conv_fwd`: `dep=3` -> `u_gdep = 2 + min(L, 8)`.** The token loop is serial, with
+  one load per iteration whose result the next step needs (vllm@v0.30.0
+  `vllm/model_executor/layers/mamba/ops/causal_conv1d.py:422-444`). That gives about 8 dependent loads per
+  program, plus the state and weight prologue.
+  - gdn/causal_conv1d_fn mare 0.128 -> 0.137
+  - kda conv_fn 0.094 -> 0.090
+  - kda conv_fn_qkv3 0.246 -> 0.290
+  - The increases are at small L, where the repeat_n floor (launch.py, comm agent) dominates. The change is
+    kept because it is code-derived.
+- **Mamba2 token-major conv, 0.57 µs/token, unexplained.**
+  - T29 `causal_conv1d` CC:727-782 batches the kU=4 loads (`__restrict__`), so one dependent trip covers
+    4 tokens.
+  - ALU (frcp_rn, expf) is about 0.1 µs/token.
+  - The 4x gap needs the TRT-LLM rc29 cubin SASS. No source-level count reaches it.
+- **flashkda_fwd: no structural change.**
+  - Small L is under-predicted 1.4-2x. The collector is repeat_n=1 in a CUDA graph (aisim@40bc989a9
+    `collector/vllm/collect_kda.py:314-315`), which is the graph-replay floor (launch.py, comm agent).
+  - Long L with B·H < SMs is over-predicted up to 1.9x (B=1: 0.52). There K2 runs one CTA per SM and is
+    latency-bound. Its 11 dependent mma.sync k-steps per chunk (fwd_kernel2.cuh @17a037d9 :636-790; state
+    resident in registers, phase 6 :780-830) are the tensor work itself. The waves form adds u_chain·t_chain
+    to the tensor time, so this is double-counted: an evaluator/convention issue shared with
+    `lower_attention.mma2_kchain`, not changed here.
+  - Re-read at a3e42bbb: the K2 fp32 state buffer is a union with the pipeline stages
+    (`SharedStorageK2`, fwd_kernel2.cuh:62-100), so occ 2 stands.
+- **chunk_kda: no change.** The launch list was re-read at sglang@v0.5.20 (`kda.py:1083-1240`,
+  `chunk_intra.py:914-1058`) and matches.
+  - 0.5.16 is 1.13. 0.5.20 is 1.19, rising to 1.2-1.5 at large T. That rise is spread over the Triton
+    kernels with guessed occupancy (`_KDA_GUESS_OCC_TRITON`). Registers come from the CI compile agent.

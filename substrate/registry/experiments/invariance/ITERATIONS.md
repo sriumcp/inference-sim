@@ -86,3 +86,20 @@ citations and the before/after medians at the r3b theta are in breadth/LOWER_moe
 4. vLLM Marlin determine_exec_config. Registers guessed: the PTX is JIT-compiled.
 5. moe_wna16: 32 regs and local-memory accumulators (cubin_facts.yaml).
 6. OAI matmul_ogs opt_flags (triton_kernels v3.5.1).
+
+## Round 3c: prefix-consistent MoE routing draws (2026-12-18), declared before any score uses them
+Change: the step model's uniform-random MoE routing statistic (busiest EP rank priced, EPLB off, mean over 5
+draws; step/compose.py `_uniform_random`) is computed with prefix-consistent draws (step/fastpath.py
+`prefix_uniform_random`, `DRAWS = "prefix-v1"`). For each expert geometry (E, top_k, ep) and draw d = 0..4,
+ONE matrix of Tmax x E float32 uniforms is generated from seed crc32(repr((E, top_k, ep, d, "urand-prefix")))
+and token count T reads its first T rows (per-row argpartition and the same `lower_moe._stats` as before).
+Before, each (T, E, top_k, ep) had its own seed.
+Reason: cost. The Go step IR (step/IR.md) tabulates the MoE op over every T = 1..max_num_batched_tokens. With
+per-T seeds that costs sum_T T*E*5 draws (about 10 h for MiniMax-M2.5 at 32768 tokens); prefix-consistent draws
+cost O(Tmax*E) for the whole table (seconds).
+Estimator properties: each T still gets an unbiased 5-draw Monte Carlo estimate of the same expectation with
+the same per-T variance (noise unchanged). The draws are now correlated across T, where before they were
+independent. The definition (uniform routing, busiest rank, EPLB off, 5 draws) is unchanged; the per-T seeding
+was an implementation detail. Seed scheme and IR version are recorded in every IR (generator.moe_draws).
+`STEPMODEL_MOE_DRAWS=per-T` restores the old seeding for comparison. The effect on the development data (old
+vs new draws, against the per-T Monte Carlo standard error) is reported before any score with it is used.

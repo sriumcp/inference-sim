@@ -33,7 +33,24 @@ SEARCH = [os.path.join(EXP, "breadth"), EXP, os.path.join(EXP, "lowering"), os.p
 REPO = os.path.abspath(os.path.join(EXP, "..", "..", "..", ".."))
 
 
-def _data_deps():
+def _roots(exp=None):
+    """(exp, search path, repo) of an experiment dir: this file's, or a frozen copy's (loop.py)."""
+    exp = os.path.abspath(exp or EXP)
+    return exp, [os.path.join(exp, "breadth"), exp, os.path.join(exp, "lowering"), os.path.join(exp, "step")], \
+        os.path.abspath(os.path.join(exp, "..", "..", "..", ".."))
+
+
+def _where(path, exp):
+    """A data file's name independent of where the tree is checked out or frozen."""
+    _, _, repo = _roots(exp)
+    for base, tag in ((repo, "repo:"), (CACHE, "cache:")):
+        if os.path.abspath(path).startswith(base + os.sep):
+            return tag + os.path.relpath(path, base)
+    return path
+
+
+def _data_deps(exp=None):
+    EXP, _, REPO = _roots(exp)
     sparse_cfg = os.environ.get("AISIM_MODEL_CONFIGS", os.path.join(
         CACHE, "aisim-src/repo/python/aisimulate/src/aisimulate_core/model_configs"))
     return {
@@ -45,10 +62,10 @@ def _data_deps():
     }
 
 
-def _resolve(name):
+def _resolve(name, search=None):
     """Local file of a dotted module name, or None (third-party / stdlib)."""
     parts = name.split(".")
-    for base in SEARCH:
+    for base in search or SEARCH:
         p = os.path.join(base, *parts)
         if os.path.isfile(p + ".py"):
             return p + ".py"
@@ -57,8 +74,10 @@ def _resolve(name):
     return None
 
 
-def closure(paths):
-    """Transitive local import closure of the given .py files (absolute paths, sorted)."""
+def closure(paths, exp=None):
+    """Transitive local import closure of the given .py files (absolute paths, sorted), resolved in
+    the experiment dir `exp` (default: this file's)."""
+    search = _roots(exp)[1]
     seen, todo = set(), [os.path.abspath(p) for p in paths]
     while todo:
         f = todo.pop()
@@ -75,22 +94,24 @@ def closure(paths):
                 names += [f"{n.module}.{a.name}" for a in n.names]
         for nm in names:
             for k in range(len(nm.split(".")), 0, -1):   # a package's __init__ and the module itself
-                r = _resolve(".".join(nm.split(".")[:k]))
+                r = _resolve(".".join(nm.split(".")[:k]), search)
                 if r and r not in seen:
                     todo.append(r)
     return sorted(seen)
 
 
-def sources_digest(paths):
-    """sha256 over the import closure's sources and their data dependencies."""
+def sources_digest(paths, exp=None):
+    """sha256 over the import closure's sources and their data dependencies (paths relative to the
+    experiment dir / repo / cache, so a frozen copy of the same code has the same digest)."""
     h = hashlib.sha256()
-    deps = _data_deps()
-    for f in closure(paths):
-        rel = os.path.relpath(f, EXP)
+    exp = _roots(exp)[0]
+    deps = _data_deps(exp)
+    for f in closure(paths, exp):
+        rel = os.path.relpath(f, exp)
         h.update(rel.encode() + b"\0" + open(f, "rb").read() + b"\0")
         for pat in deps.get(rel, []):
             for d in sorted(glob.glob(pat)) or [pat + " (absent)"]:
-                h.update(d.encode() + b"\0" + (open(d, "rb").read() if os.path.exists(d) else b"") + b"\0")
+                h.update(_where(d, exp).encode() + b"\0" + (open(d, "rb").read() if os.path.exists(d) else b"") + b"\0")
     return h.hexdigest()
 
 

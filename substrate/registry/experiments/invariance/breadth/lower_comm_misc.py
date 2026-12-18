@@ -1217,12 +1217,24 @@ def _mhc_bigfuse(b, row, Tn, H, hc, split, graph, guessed, iters=20, norm=False,
     ucc = iters * 2 * hc * hc * 2 + 2 * hc * H / threads
     hbm = Tn * (hc * H * 2 + H * 2 + split * ((2 + hc) * hc + 1) * 4)
     kw = {}
+    # Round 3 (c): occupancy from the kernel's shared memory (TileLang, no MMA: pass configs
+    # TL_DISABLE_WARP_SPECIALIZED / TL_DISABLE_TMA_LOWER, T.Pipelined num_stages=2 -> cp.async double buffer;
+    # vllm@v0.31.0 tilelang_kernels.py:299-500, vllm/tilelang_utils/__init__.py:55-60; v0.24.0 :43-49,55-100):
+    # xs (hc, hidden_block) bf16 x 2 stages + mixes; with_norm adds output_shared[H] bf16 and w_shared x 2 stages;
+    # hidden_block = gcd(1024, H) (norm) / gcd(512, H). Registers unknown (JIT cubin not shipped): not bounded.
+    hb = math.gcd(1024 if norm else 512, int(H))
+    smem = 2 * hc * hb * 2 + hc * (2 + hc) * 4 + hc * 4 + ((H * 2 + 2 * hb * 2) if norm else 0)
+    lw = os.path.join(os.path.dirname(HERE), "lowering")
+    if lw not in sys.path:
+        sys.path.insert(0, lw)
+    import occupancy
+    occ = int(occupancy.max_active_blocks_per_sm(threads, 32, static_smem=smem)["blocks"])
     if norm:
         ucc += 4 * H / threads
         kw = dict(u_chain=math.ceil(math.log2(threads)), l2_bytes=hbm + Tn * H * 2 + H * 2)
         hbm += H * 2
         name += "_with_norm"
-    b.add(row, alt=alt, name=name, grid=Tn, occ=max(1, min(16, 2048 // threads)), u_cc=ucc,
+    b.add(row, alt=alt, name=name, grid=Tn, occ=max(1, occ), u_cc=ucc,
           u_sfu=hc * hc + iters * 2 * hc, hbm_bytes=hbm, graph=graph, guessed=guessed, cite=cite, **kw)
 
 

@@ -181,6 +181,53 @@ def _mhc_post_pre(T, H, hc, it, graph, cite_v, norm_fused, first=False):
     return _cat(parts, graph)
 
 
+# ============================================================================ eager host work (V21)
+# The cells serve with compilation_config.mode=NONE (e2e/cells_dev.yaml 'unexpressed'), so the model is not
+# compiled (V21:vllm/config/vllm.py:955-963,985-989; the @support_torch_compile on DeepseekV4Model,
+# V21:vllm/model_executor/models/deepseek_v4.py:1255, is inert) and custom ops stay on (custom_ops 'all',
+# V21:vllm/config/vllm.py:995-1005). FULL_DECODE_ONLY = (FULL, NONE) (V21:vllm/config/compilation.py:62): a
+# batch that is not uniform decode dispatches to CUDAGraphMode.NONE (V21:vllm/v1/cudagraph_dispatcher.py:
+# 234-323), so every mixed or prefill step runs the
+# Python forward eagerly. Its CPU floor, in the step/compose.py convention (eager_host_counts, _EB): each
+# launch pays t_host (the lowerings); each torch/pybind binding call that launches nothing (allocation, view,
+# slice, size/stride read passed to a kernel, custom-op dispatch entry, stream/event call, CUDA driver host
+# call) and each Python frame in library code pays t_pyop. Assert-only dtype/shape checks are not counted
+# (under-count side). No host<->GPU sync exists in this forward at V21: the only .item() calls in the DSV4
+# attention/indexer path read CPU tensors (V21:vllm/v1/attention/backends/mla/flashmla_sparse.py:529-569,
+# indexer.py:95-111,378-707) and the MoE path (fused_moe/, Marlin) has none, so the eager region stays
+# max(H, G) (compose rule) and nothing is serialised. Units per call (binding calls + frames), guessed=1:
+#   lin  fp8 block linear (FlashInferFp8DeepGEMMDynamicBlockScaledKernel first on CUDA,
+#        V21:vllm/model_executor/kernels/linear/__init__.py:189-195): compose _EB lin 23 + 11
+#   tri  Python-launched Triton kernel with >~12 args (triton 3.6 with torch 2.11, V21:requirements/cuda.txt;
+#        compose qkn note: 13 frames + 23 binds)
+#   tl   tilelang 0.1.9 JITKernel call (tvm-ffi): 2 binds + 3 frames (guessed)
+#   dg   DeepGEMM call through vllm/utils/deep_gemm.py wrappers (V21:deep_gemm.py:290-470: wrapper + _lazy_init
+#        frames, 1 binding, ~4 cuTensorMapEncode host calls as binding-equivalents, compose convention): 7
+#   cop  torch.ops.vllm custom-op dispatch entry + registered function frame: 1 + 2
+#   mod  nn.Module __call__ (_wrapped_call_impl, _call_impl) + forward frame: 3
+#   ar   symm-mem all-reduce at TP8 (compose _EB ar_symm 15 + 13)
+#   norm vLLM RMSNorm CustomOp -> forward_cuda -> ops.rms_norm: mod 3 + dispatch 1 + wrapper 1 + 2 binds = 7
+#   moe  FusedMoE runner + DeepseekV4 routing + modular kernel without the experts body: compose moe_triton
+#        361 less TritonExperts' own (2 Triton stacks 72, 60 specialisation calls, config search ~10) = 219;
+#        + MarlinExperts body (V21:fused_moe/experts/marlin_moe.py:52-385, 720-773: fused_marlin_moe,
+#        moe_align_block_size, 3 _resize_cache views, 2 moe_wna16_marlin_gemm wrappers, swiglu_limit_func
+#        slices, moe_sum) 20 binds + 15 frames
+_U21 = dict(lin=34, tri=36, tl=5, dg=7, cop=3, mod=3, ar=28, norm=7, moe=219 + 35)
+_C21 = "eager Python host work counted from V21 code (compose.py convention; guessed)"
+
+
+def _host(L, n):
+    """Add n framework ops (t_pyop each) to the op's first launch row. Called only for eager (graph 0) keys."""
+    if L is None or not len(L) or n <= 0:
+        return L
+    L = L.copy()
+    i = L.index[0]
+    L.loc[i, "host_ops"] = float(L.loc[i, "host_ops"]) + float(n)
+    L.loc[i, "guessed"] = 1
+    L.loc[i, "cite"] = str(L.loc[i, "cite"]) + "; +" + str(int(n)) + " " + _C21
+    return L
+
+
 # ============================================================================ the builder
 def layers_deepseek_v4(graph, cfg, kind):
     ver = _version(cfg)
@@ -231,8 +278,91 @@ def layers_deepseek_v4(graph, cfg, kind):
     T_ = lambda v: (v["Tg"], v["graph"])
     ops = {}
 
+    # ---------------- eager Python host work per op (V21 only; units _U21 above). Counted per call from the code
+    # each op dispatches through; added only to eager keys (graph 0), never to a FULL decode replay.
+    u = _U21
+    py = not v25
+
+    def ehost(L, gph, n):
+        return _host(L, n) if (py and not gph) else L
+
+    def n_mhc(T):
+        # mhc_fused_post_pre / mhc_pre (V21:MHC:181-343,596-763): custom op, 4 input views + 4 shape reads + 6
+        # torch.empty + 1 view + 4 output views (19 binds), compute_num_split/cdiv/import frames (3); T <= 16:
+        # mhc_fused_tilelang, else mhc_post_tilelang + DeepGEMM tf32_hc_prenorm_gemm; then big_fuse tilelang;
+        # V21 separate attn/ffn RMSNorm (V21:M:1235,1253)
+        return u["cop"] + 19 + 3 + (u["tl"] if T <= 16 else 2 * u["tl"] + u["dg"]) + u["tl"] + u["norm"]
+
+    def n_in_gemms(T):
+        # DeepseekV4Attention.forward (V21:A:287-354): module, o_padded empty + shape, deepseek_v4_attention custom
+        # op, get_forward_context, o slice; attention_impl + attn_gemm_parallel_execute + envs lookup +
+        # execute_in_parallel frames (V21:A:356-421; vllm/utils/multi_stream_utils.py:61-110): start record, per aux
+        # stream (torch.cuda.stream enter/exit 2+2, wait, fn frame, done record) and the join wait; fused_wqa_wkv
+        # (lin); compressor kv_score torch.mm + .T; C4: indexer.weights_proj ReplicatedLinear (module + apply +
+        # F.linear) and the indexer compressor torch.mm + .T
+        n_aux = 1 + 2 * int(c4)
+        par = T <= 1024
+        return (u["mod"] + 2 + u["cop"] + 1 + 1 + 2 + 1 + 2 + 1 + ((1 + 8 * n_aux) if par else 0) + u["lin"] + 2
+                + ((u["mod"] + 3) + 2 if c4 else 0))
+
+    N_QKV = 1 + 2 + 1 + 2 + 3 + u["tri"]   # split, 2 weight.data, wrapper, 2 empty_like, 3 shapes, Triton (V21:A:425-431)
+    # one DeepseekCompressor call (V21:CMP:271-366): module, split, get_forward_context, 2 shape reads, is_rocm,
+    # _save_partial_states_kernel (Triton) + 5 stride reads, next_power_of_2, _fused_kernel (Triton) + 5 reads
+    N_CMP = u["mod"] + 1 + 1 + 2 + 1 + u["tri"] + 5 + 1 + u["tri"] + 5
+
+    def n_attn_impl(Bp, Bd):
+        # V21:A:416-521: maybe_execute_in_parallel (frame, record, fn0 frame; aux stream enter/exit, wait, fn1
+        # frame, record, join wait = 8), wq_b (lin) + view, _fused_qnorm_rope_kv_insert (frame, 2 views, .to, op),
+        # MLA compressor, F.pad; C4 adds the indexer (V21:A:1187-1209): module, wq_b (lin), view, its compressor,
+        # fused_indexer_q_rope_quant (wrapper, 3 allocs, Triton), SparseAttnIndexer (module, CustomOp dispatch,
+        # sparse_attn_indexer custom op, entry 13 = get_forward_context/fp8_dtype/_resolve_layer_name frames,
+        # k slice, topk fill slice, workspace frames; V21:SI:100-177); prefill rows 27 (workspace shapes and
+        # get_simultaneous frames, per chunk 2 slices, cp_gather wrapper, q/weights slices, 2 views,
+        # fp8_fp4_mqa_logits (dg), shape, topk slice, is_xpu, top_k_per_row_prefill + 2 strides; V21:SI:178-255);
+        # decode rows 19 (kv_cache_as_quant_view, reshape, 2 shapes, seq_lens slice, fp8_fp4_paged_mqa_logits (dg),
+        # weights/topk slices, is_cuda, workspace frames, persistent_topk; V21:SI:256-330)
+        n = 1 + 1 + 1 + u["lin"] + 1 + 5 + 8 + N_CMP + 1
+        if c4:
+            n += u["mod"] + u["lin"] + 1 + N_CMP + (1 + 3 + u["tri"]) + (u["mod"] + 1 + u["cop"] + 13)
+            n += (27 if Bp else 0) + (19 if Bd else 0)
+        return n
+
+    def n_mla(Bp, Bd):
+        # DeepseekV4MLAAttention.forward (V21:A:748-799): module, get_forward_context, cast; prefill
+        # (V21:A:915-1046): 3 slices, _forward_prefill frame, CPU query_start index, 2 topk slices, shape, workspace
+        # get_simultaneous frames (12); per chunk of 4 requests: compressed gather (block_table and seq_lens slices,
+        # seq_lens // ratio, wrapper, Triton _dequantize_and_gather_k_kernel, 4 reads; V21:vllm/v1/attention/ops/
+        # deepseek_v4_ops/cache_utils.py:306-350), SWA gather (4 slices, wrapper, Triton, 4 reads), 4 CPU index
+        # ops, combine_topk_swa_indices (wrapper, torch.full, empty, 3 slices, Triton; cache_utils.py:445-500),
+        # is_rocm, flash_mla_sparse_fwd (4 slices/views, interface 2 frames, binding); decode (V21:A:804-913):
+        # frame, 3 slices, C4 compute_global_topk_indices_and_lens (wrapper, 2 empties, Triton, 3 slices/views;
+        # cache_utils.py:352-400), is_rocm, 3 unsqueezes, flash_mla_with_kvcache (2 frames, binding, out view)
+        n = u["mod"] + 2
+        if Bp:
+            nch = math.ceil(Bp / 4)
+            per = ((2 + 2 + 1 + u["tri"] + 4) if r > 1 else 0) + (4 + 1 + u["tri"] + 4) + 4 + \
+                (1 + 1 + 1 + 3 + u["tri"]) + 1 + 7
+            n += 12 + per * nch
+        if Bd:
+            n += 1 + 3 + ((1 + 2 + u["tri"] + 3) if c4 else 0) + 1 + 3 + 4
+        return n
+
+    # o_proj (V21:A:309-354): o slice, is_rocm, fused_inv_rope_fp8_quant (wrapper, 3 allocs, Triton), z empty,
+    # deepseek_v4_fp8_einsum custom op + fp8_einsum (dg), flatten, wo_b (lin)
+    N_OPROJ = 1 + 1 + (1 + 3 + u["tri"]) + 1 + u["cop"] + u["dg"] + 1 + u["lin"]
+
+    def n_moe(T):
+        # DeepseekV4MoE (V21:M:887-906): module, _forward_fused_moe, GateLinear (module + torch.mm path), FusedMoE
+        # runner/routing/modular kernel + MarlinExperts body (moe), shared DeepseekV4MLP (V21:M:73-122: module,
+        # 2 lin, SiluAndMulWithClamp module + CustomOp + forward_cuda shape/empty/op), shared-experts aux stream
+        # switch when T <= 256 (8), routed scale + shared add + view (V21:fused_moe/runner/moe_runner.py:348-365,
+        # 660-683)
+        return (u["mod"] + 1 + u["mod"] + 2 + u["moe"] + (u["mod"] + 2 * u["lin"] + u["mod"] + 1 + 3)
+                + (8 if T <= 256 else 0) + 3)
+
     # ---------------- mHC before attention (attn RMSNorm fused in V25, separate in V21)
-    ops["mhc_attn"] = (T_, lambda k: _mhc_post_pre(k[0], H, hc, it, k[1], MHC + "; " + LAYER, v25, first=first))
+    ops["mhc_attn"] = (T_, lambda k: ehost(_mhc_post_pre(k[0], H, hc, it, k[1], MHC + "; " + LAYER, v25, first=first),
+                                           k[1], u["mod"] + n_mhc(k[0])))   # + the decoder-layer module call
 
     # ---------------- input GEMMs (attn_gemm_parallel_execute): fused_wqa_wkv (fp8 block, replicated) on the
     # default stream; compressor kv_score (bf16 torch.mm -> fp32), indexer weights_proj (bf16 ReplicatedLinear) and
@@ -249,11 +379,11 @@ def layers_deepseek_v4(graph, cfg, kind):
         if c4:
             parts.append(_st(_bf16(T, ih, H, GP + " indexer.weights_proj", gph), 2 if par else 0))
             parts.append(_st(_bf16(T, 2 * 2 * idd, H, GP + " indexer compressor kv_score", gph), 3 if par else 0))
-        return _cat(parts, gph)
+        return ehost(_cat(parts, gph), gph, n_in_gemms(T))
     ops["attn_in_gemms"] = (T_, in_gemms)
-    ops["q_kv_rmsnorm"] = (T_, lambda k: PIN.ew("fused_q_kv_rmsnorm", k[0] * (ql + D), k[0] * (ql + D) * 2,
-                                                k[0] * (ql + D) * 2, V + (A + ":345-352" if v25 else A + ":430-436")
-                                                + " (Triton fused_q_kv_rmsnorm)", cc=5, graph=k[1]))
+    ops["q_kv_rmsnorm"] = (T_, lambda k: ehost(PIN.ew("fused_q_kv_rmsnorm", k[0] * (ql + D), k[0] * (ql + D) * 2,
+                                                      k[0] * (ql + D) * 2, V + (A + ":345-352" if v25 else A + ":430-436")
+                                                      + " (Triton fused_q_kv_rmsnorm)", cc=5, graph=k[1]), k[1], N_QKV))
 
     # ---------------- attention_impl: wq_b + fused q-norm/RoPE/kv-quant/insert on default; compressor(s) and the
     # indexer on aux streams. V25 (attention.py:432-511): C4 -> 3-way (default wq_b+insert | aux0 indexer, whose
@@ -346,7 +476,7 @@ def layers_deepseek_v4(graph, cfg, kind):
             # q padded to the FlashMLA head count after the join (V21:deepseek_v4_attention.py:514-517)
             parts.append(PIN.ew("F.pad_q_heads", T * Hp * D, T * Hl * D * 2, T * Hp * D * 2, V + A + ":514-517",
                                 cc=0, graph=gph))
-        return _cat(parts, gph)
+        return ehost(_cat(parts, gph), gph, n_attn_impl(Bp, Bd))
     ops["attn_impl"] = (attn_impl_key, attn_impl)
 
     # ---------------- sparse MLA: FlashMLA (FLASHMLA_SPARSE_DSV4, the CUDA default on sm90,
@@ -385,7 +515,21 @@ def layers_deepseek_v4(graph, cfg, kind):
                 f["graph"] = gph
                 f["cite"] = f["cite"].astype(str) + "; " + Cp
             parts += pp
-        return _cat(parts, gph) if parts else None
+            if not v25:
+                # per chunk of 4 requests, two small launches the gather/combine path issues besides its kernels:
+                # seq_lens[...] // compress_ratio (GPU tensor) and combine_topk_swa_indices' torch.full(-1) of
+                # [chunk tokens, M]; M = N + window + max_num_batched_tokens (V21:A:991-1030; cache_utils.py:445-470)
+                n4 = int(nch[0])
+                Mw = math.ceil(int(cfg.get("max_model_len") or 8192) / r) + W + int(cfg["max_num_batched_tokens"])
+                for _ in range(n4):
+                    if r > 1:
+                        parts.append(PIN.ew("seq_lens_floordiv_ratio", 4, 16, 16, V + A + ":991-999", cc=1, graph=gph))
+                    tk = Pp / n4
+                    parts.append(PIN.ew("combine_indices_full_-1", tk * (K_TOP + W), 0, tk * (K_TOP + W) * 4,
+                                        V + "vllm/v1/attention/ops/deepseek_v4_ops/cache_utils.py:445-470 (torch.full; "
+                                        "width top_k + window, guessed)", cc=0, guessed=1, graph=gph))
+        L = _cat(parts, gph) if parts else None
+        return ehost(L, gph, n_mla(Bp, Bd))
     ops["sparse_mla"] = (mla_key, mla)
 
     # ---------------- output projection: fused inverse-RoPE + fp8 group quant (Triton), DeepGEMM fp8_einsum
@@ -401,12 +545,13 @@ def layers_deepseek_v4(graph, cfg, kind):
                                                        OP + "; DG@" + ("a6b593d2" if v25 else "891d57b4") +
                                                        ":csrc/apis/einsum.hpp:146-232 (sm90_fp8_bmm; tile guessed)", batch=Gl)]
         parts.append(PIN.gemm(T, H, Gl * ol, "fp8_block", OP + " wo_b", gph))
-        return _cat(parts, gph)
+        return ehost(_cat(parts, gph), gph, N_OPROJ)
     ops["o_proj"] = (T_, oproj)
-    ops["ar_attn"] = (T_, lambda k: _ar(k[0], H, tp, k[1], V + (A + ":232-239" if v25 else A + ":1002-1009") + " wo_b reduce"))
+    ops["ar_attn"] = (T_, lambda k: ehost(_ar(k[0], H, tp, k[1], V + (A + ":232-239" if v25 else A + ":1002-1009") + " wo_b reduce"),
+                                          k[1], u["ar"]))
 
     # ---------------- mHC before the FFN
-    ops["mhc_ffn"] = (T_, lambda k: _mhc_post_pre(k[0], H, hc, it, k[1], MHC + "; " + LAYER, v25))
+    ops["mhc_ffn"] = (T_, lambda k: ehost(_mhc_post_pre(k[0], H, hc, it, k[1], MHC + "; " + LAYER, v25), k[1], n_mhc(k[0])))
 
     # ---------------- MoE: GateLinear (bf16 weight, fp32 logits): dsv3_router_gemm for T <= 16 on Hopper
     # ((7168, 384) instantiated), else cuBLAS bf16->fp32 torch.mm (V25:vllm/model_executor/layers/fused_moe/router/
@@ -439,9 +584,31 @@ def layers_deepseek_v4(graph, cfg, kind):
               _st(PIN.ew("silu_and_mul_with_clamp", T * Is_r, T * 2 * Is_r * 2, T * Is_r * 2, V + M + " SiluAndMulWithClamp",
                          cc=6, sfu=1, graph=gph), s),
               _st(PIN.gemm(T, H, Is_r, "fp8_block", V + M + " shared down_proj (reduce_results False)", gph), s)]
-        return _cat([r_, mo] + sh, gph)
+        extra = []
+        if not v25:
+            # V21 Marlin routed activation with the swiglu clamp is torch-native, not one fused kernel: Marlin gets
+            # gemm1_clamp_limit = swiglu_limit (V21:vllm/model_executor/layers/fused_moe/oracle/mxfp4.py:1438-1454)
+            # and _fused_marlin_moe calls swiglu_limit_func (V21:fused_moe/experts/marlin_moe.py:160-165) =
+            # clamp(gate), clamp(up), F.silu, mul, output.copy_ (V21:fused_moe/utils.py:393-406): 5 launches, the
+            # lowering's one silu_and_mul stands for the silu, the other 4 are added. Then the runner scales the
+            # routed output by routed_scaling_factor (2.5, in place) and adds the shared output
+            # (V21:fused_moe/runner/moe_runner.py:348-365,660-683): 2 launches.
+            Il = int(math.ceil(I / tp / 128) * 128)
+            e = T * K6 * Il
+            CL = V + "vllm/model_executor/layers/fused_moe/utils.py:393-406 (swiglu_limit_func)"
+            extra = [PIN.ew("swiglu_clamp_gate", e, e * 2 * 2, e * 2, CL, cc=1, graph=gph),
+                     PIN.ew("swiglu_clamp_up", e, e * 2 * 2, e * 2, CL, cc=2, graph=gph),
+                     PIN.ew("swiglu_mul", e, e * 2 * 2, e * 2, CL, cc=1, graph=gph),
+                     PIN.ew("swiglu_copy_out", e, e * 2, e * 2, CL, cc=0, graph=gph)]
+            if float(c.get("routed_scaling_factor", 1.0)) != 1.0:
+                extra.append(PIN.ew("routed_scale_mul_", T * H, T * H * 2, T * H * 2, V + "vllm/model_executor/layers/"
+                                    "fused_moe/runner/moe_runner.py:358-365", cc=1, graph=gph))
+            extra.append(PIN.ew("shared_plus_routed_add", T * H, T * H * 4, T * H * 2, V + "vllm/model_executor/layers/"
+                                "fused_moe/runner/moe_runner.py:678-679", cc=1, graph=gph))
+        return ehost(_cat([r_, mo] + extra + sh, gph), gph, n_moe(T))
     ops["moe"] = (T_, moe)
-    ops["ar_mlp"] = (T_, lambda k: _ar(k[0], H, tp, k[1], V + "vllm/model_executor/layers/fused_moe/runner/moe_runner.py (final AR)"))
+    ops["ar_mlp"] = (T_, lambda k: ehost(_ar(k[0], H, tp, k[1], V + "vllm/model_executor/layers/fused_moe/runner/moe_runner.py (final AR)"),
+                                         k[1], u["ar"]))
 
     # ---------------- per-step ops, attached to the first layer kind (count 1)
     if first:
@@ -457,7 +624,12 @@ def layers_deepseek_v4(graph, cfg, kind):
                                   hbm_bytes=T * (hc * H * 2 + H * 2) + hc * hc * H * 4, graph=gph, guessed=1,
                                   cite=MF + "; " + (V + "vllm/model_executor/kernels/mhc/tilelang.py:613-640; tilelang_kernels.py:715-760"
                                                     if v25 else V + "vllm/model_executor/layers/mhc.py:844-1030") + " (two-pass, grid T)")]
-            return _cat(parts, gph)
+            # per eager step, the model forward around the layers (V21:M:1383-1432): DeepseekV4Model module,
+            # VocabParallelEmbedding (module, masked lookup binds, its TP all-reduce), unsqueeze/repeat, final
+            # hc_post custom op (+ body + tilelang), _mtp_hidden_buffer slice/copy_, hc_head (@torch.compile'd,
+            # V21:M:1552-1580: Dynamo guard evaluation + call, guessed 10), final norm
+            n = u["mod"] + (u["mod"] + 6 + u["ar"]) + 2 + (u["cop"] + 5 + u["tl"]) + 2 + 10 + u["norm"]
+            return ehost(_cat(parts, gph), gph, n)
         ops["step_hc_stream_and_head"] = (T_, step_dev)
 
         def step_meta(k):

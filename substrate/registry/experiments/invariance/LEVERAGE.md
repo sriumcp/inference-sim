@@ -12,7 +12,7 @@ step, from a frozen snapshot. Before that, an agent reports at fixed theta only.
 | A2 | Unify compose.py with stepmodel recipes (step/shared.py) | e2e is missing every FPM fix (CPU floor, symm-mem AR, router, q quant); ratio 0.45-1.62 | S1, S2, E1 | FPM agent | running |
 | A3 | Registers for JIT/Triton kernels, via CI compile | Triton MoE 1.1-1.3x, Triton hd256 2.6-3.3x, Triton linear, Inductor quant | K1, S2 | CI agent | running |
 | A4 | FlashInfer CUTLASS and DeepGEMM grouped MoE at large M | 1.29x and 0.79x on the FPM tep and MiniMax backends, so prefill | S2, E1 TTFT | MoE agent | running |
-| A5 | BLIS hybrid prefix cache (Qwen3.5) | vLLM CI TTFT outliers | E1 | prefix agent (own branch) | running |
+| A5 | KV capacity: BLIS ports vLLM's formula exactly but charges 0 for post-snapshot growth (workspaces, NCCL lazy buffers) in 127/142 dev cells, so its budget is too high. Fix by measuring it from server logs (vLLM 'GPU KV cache size'); diagnostic variant pins the logged figure. Second-wave TTFT not found in code; per-request data and logs needed | KV capacity in every e2e cell; Qwen3.5 TTFT -98% | E1 | config-audit agent | running |
 | A6 | Recipe bugs: M3 capture size, DSV4 v0.21 mixed steps, capture-size list in scenarios | M3 ITL +80-116%, DSV4 throughput +141% | E1 | FPM agent | running |
 | A7 | Per-SM L2 rate (amendment-8 case) | CUTLASS block-scaled swap 1.4-1.6x | K1 | register agent | running |
 | A8 | Sparse pass 2 (unreached families, TRT FlashMLA 2.3x) | sparse, 24% of budget | K1 | sparse agent | running |

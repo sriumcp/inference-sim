@@ -604,6 +604,13 @@ exit (trigger_completion_at_end defaults True, functional.py:3952) -> no overlap
 before the poll), pull 1-shot 0.25, pull 2-shot 1/3 (cites in lower_comm_misc.py SGL_PDL_CITE).
 L2: the aggregate L2 bound already exists in every form and both evaluator paths (launch.py t_l2 =
 l2_bytes / min(l2bw, 2*active*l2bw/SMs)); nothing added. r3g fits l2bw 10.1 TB/s.
+MMA k-chains (after r3g, not in it): new field u_mchain = dependent MMA k-steps on the tensor pipe; the latency
+path is max(pipe time, u_mchain*t_chain) + u_chain terms (SCHEMA.md). Moved there: flashkda K2 (11/chunk,
+lower_linear.py), the Triton mma2_kchain terms and the FA3 two-level-fp8 wgmma chain (lower_attention.py).
+At the r3g theta, flashkda_fwd with B*H < 132 and L > 1024 goes from 1.73-1.82x over to 1.29-1.39x; with
+B*H >= 132 from 0.95-1.04 to 0.86-0.88 (t_chain was fitted under the sum). Attention family median error
+0.2065 -> 0.2084 (waves): Triton context/generation better (0.47 -> 0.36, 0.46 -> 0.39), FA3 bf16 worse
+(0.18 -> 0.21, generation 0.11 -> 0.16). Not refit.
 
 ### 2. DeepEP and NCCL
 - DeepEP normal (sglang 0.5.12, v1.2.1): one eager Python call issues cached_notify_* and the kernel from C++,
@@ -639,3 +646,17 @@ regression is gone); DeepEP normal dispatch 0.415 -> 0.320. Worse: NCCL half / i
 2. **DeepEP LL kernel time** (kineto) is about 1.4x under at T = 1 (10-11 us measured). Removing the dispatch
    cost made it worse, so the fused send/recv critical path is missing steps.
 3. scale_matrix and mhc are as in Round 3 (b).
+
+### 5. mHC TileLang kernels, read at the pinned TileLang (after r3g)
+Pins: vLLM v0.24/v0.25 tilelang 0.1.9, v0.30/v0.31 0.1.12 (requirements/cuda.txt:15/17/20); SGLang v0.5.14
+0.1.8, v0.5.20/21 0.1.12 (python/pyproject.toml:73/84/85). No vLLM mHC TileLang kernel calls T.gemm: they are
+CUDA-core FMA and reductions, with TL_DISABLE_WARP_SPECIALIZED and TL_DISABLE_TMA_LOWER set
+(v0.31.0 vllm/tilelang_utils/__init__.py:55-60; v0.24.0 tilelang_kernels.py:43-49). T.Pipelined(num_stages=2)
+therefore lowers to a cp.async double buffer (tilelang v0.1.9 engine/phase.py:180-181). The GEMM runs in
+DeepGEMM tf32_hc_prenorm_gemm (wgmma tf32, Round 3 (b)). SGLang's TileLang T.gemm fallback (M = 32) would be
+mma.sync m16n8k8 (tilelang v0.1.8 src/op/gemm.cc:115-122); the collected rows take the DeepGEMM path.
+Change: mhc_pre_big_fuse occupancy from its shared memory (xs 2 stages, and for with_norm output_shared[H] and
+w_shared; tilelang_kernels.py:299-500 @v0.31.0) via lowering/occupancy.py: 6-7 CTAs/SM for with_norm
+(was 16), 21 for the plain kernel. At the r3g theta, cycle form, median measured/predicted: vLLM 0.31 pre
+1.107 -> 1.081, fused post+pre 1.040 -> 1.020, SGLang 0.5.14 pre 1.081 -> 1.058, 0.5.20 1.077 -> 1.070;
+v0.24 plain pre unchanged at 1.068. The remaining 2-8% is not explained.

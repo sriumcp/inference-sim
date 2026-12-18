@@ -31,7 +31,7 @@ COLS = dict(alt=0, name="", grid=1.0, occ=1.0, persistent=0, units=np.nan, u_tc_
             u_tc_tf32=0.0, u_cc=0.0, u_sfu=0.0, skew=1.0, hbm_bytes=0.0, l2_bytes=np.nan, dep=0.0,
             graph=1, link_bytes=0.0, link_steps=0.0, link_gpus=1.0,
             nvls_bytes=0.0, net_bytes=0.0, net_steps=0.0, pcie_bytes=0.0, pcie_steps=0.0,
-            comm_sms=0.0, mma_v2=0.0, ilp=1.0, host_ops=0.0, u_chain=0.0, u_gdep=0.0, stream=0, guessed=0, cite="",
+            comm_sms=0.0, mma_v2=0.0, ilp=1.0, host_ops=0.0, u_chain=0.0, u_mchain=0.0, u_gdep=0.0, stream=0, guessed=0, cite="",
             # pipeline fields (form cycle; SCHEMA.md): n_iter = 0 -> launch has none (waves fallback)
             n_iter=0.0, st_bytes=0.0, stages=1.0, pro_bytes=0.0, epi_bytes=0.0, epi_cc=0.0,
             pro_hidden=0.0, epi_hidden=0.0, u_prod=0.0, spill_bytes=0.0,
@@ -171,14 +171,17 @@ def _launch(th, T, chip, form="waves"):
         per_unit = smax(tc, cc + sf, e["p"])
     # one SM does occ_eff units at a time sharing its pipes: a round costs occ_eff * per-unit-at-SM-rate
     thr = occ_eff * per_unit * S
-    lat_path = per_unit * S + ch
+    # u_mchain: dependent MMA k-steps on the tensor pipe; their latency overlaps the unit's own pipe time
+    # (max), while u_chain / u_gdep steps on other resources (barriers, shuffles, global loads) add (SCHEMA.md)
+    mch = T["u_mchain"] * e["t_chain"]
+    lat_path = torch.maximum(per_unit * S, mch) + ch
     comp = waves * torch.maximum(thr, lat_path) * T["skew"]
     bw = torch.minimum(chip.hbm * e["eta_hbm"] + 0 * active, active * e["bw_sm"])
     t_hbm = hbm / bw
     t_l2 = T["l2_bytes"] / torch.minimum(e["l2bw"] + 0 * active, active * e["l2bw"] / S * 2)
     if form == "cycle":
         comp = torch.where(T["n_iter"] > 0, cycle_comp(e, T, chip, per_unit, (tc + cc + sf) / ilp, ch, occ_eff,
-                                                       waves, active, hbm),
+                                                       waves, active, hbm, mch),
                            comp)
         body = torch.maximum(torch.maximum(comp, t_hbm), t_l2)       # aggregate DRAM / L2 limits, hard max
     else:
@@ -216,7 +219,7 @@ def _combine(th, gpu, host, tm, rep_k, form):
     return torch.where(tm == TM_KERNEL, gpu, r)
 
 
-def cycle_comp(e, T, chip, per_unit, per_stream, ch, occ_eff, waves, active, hbm):
+def cycle_comp(e, T, chip, per_unit, per_stream, ch, occ_eff, waves, active, hbm, mch=0.0):
     """Explicit software pipeline of one CTA (form cycle), from the kernel's descriptor:
 
       a   = load time of one stage (st_bytes) at this SM's share of the memory system: DRAM share
@@ -225,7 +228,8 @@ def cycle_comp(e, T, chip, per_unit, per_stream, ch, occ_eff, waves, active, hbm
       b   = MMA / CUDA-core / SFU work of one k-iteration at SM rates (the unit's work / n_iter;
             ilp streams overlap as in waves)
       c   = serial on-chip steps (u_chain) and unpipelined global loads (u_gdep) per iteration,
-            paid by each of the ilp consumer streams (warpgroups) on its own path
+            paid by each of the ilp consumer streams (warpgroups) on its own path; dependent MMA
+            k-steps (u_mchain) overlap the stream's own pipe work: w = max(work, mchain) + c + sp
       sp  = register-spill local-memory traffic per iteration (spill_bytes / n_iter, store + reload)
             at this SM's L2 share (1 CTA/SM leaves no L1 to hold it); the consumer issues and waits on it
       w   = one stream's path per iteration: its share (tc + cc + sfu) / ilp of the work, plus c + sp
@@ -255,7 +259,7 @@ def cycle_comp(e, T, chip, per_unit, per_stream, ch, occ_eff, waves, active, hbm
     b = per_unit * S / n
     c = ch / n
     sp = T["spill_bytes"] / n / r_l2
-    wst = per_stream * S / n + c + sp
+    wst = torch.maximum(per_stream * S / n, mch / n) + c + sp     # MMA k-chain overlaps the stream's pipe work
     q = T["u_prod"] / n / (chip.fp32 * e["eps_cc"] / S)
     it = torch.maximum(torch.maximum(torch.maximum(b, wst), q), (e["lat"] + a + q + wst) / stg)
     pro = e["lat"] + T["pro_bytes"] * spb + a
@@ -302,7 +306,7 @@ def row_time(th, T, chip, nrows, form="waves"):
 # launch_time reads only these columns; identical launches (equal on all of them) are priced once.
 USED = ["u_tc_bf16", "u_tc_fp8", "u_tc_tf32", "mma_v2", "u_cc", "u_sfu", "units", "hbm_bytes", "comm_sms",
         "link_steps", "link_bytes", "nvls_bytes", "net_steps", "net_bytes", "pcie_steps", "pcie_bytes", "graph",
-        "host_ops", "occ", "ilp", "u_chain", "u_gdep", "skew", "l2_bytes", "dep",
+        "host_ops", "occ", "ilp", "u_chain", "u_mchain", "u_gdep", "skew", "l2_bytes", "dep",
         "n_iter", "st_bytes", "stages", "pro_bytes", "epi_bytes", "epi_cc", "pro_hidden", "epi_hidden", "u_prod", "spill_bytes",
         "tm", "rep_k", "pdl", "pdl_tail", "py_ops"]
 

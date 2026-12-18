@@ -336,13 +336,25 @@ C_TORCH_DYNCAST = ("pytorch@v2.11.0 (sglang 0.5.14 pin; v2.13.0 for 0.5.21, same
                    "elementwise_thread_work_size()=4 (512 elements per CTA)")
 
 
-# Per-element issue cost of the fp8 e4m3 -> bf16 dynamic cast, in FP32-op units (FMA = 2, fp32 pipe 128 lanes/SM):
-# software decode torch/headeronly/util/Float8_e4m3fn.h:68-130 (fp8e4m3fn_to_fp32_value: ~16 shift/and/or/sub/select
-# ops + one clz) + fetch_and_cast / cast_and_store dtype switches and unrolled index math (~8 int ops, guessed) +
-# one f32->bf16 convert. Rates per SM per clock, CUDA Best Practices / Programming Guide arithmetic-throughput
-# table, cc 9.0 (src-docs/bpg.txt:1833-1870): 32-bit shift/logical 64, clz 16, conversions 16 -> an int op = 4,
-# clz = 16, convert = 16 FP32-op units.  4*(16+8) + 16 + 16 = 128.
-DYNCAST_FP8_OPS = 4.0 * (16 + 8) + 16.0 + 16.0
+# Per-element CUDA-core cost of the fp8 e4m3 -> bf16 dynamic cast, in FP32-op units (FMA = 2; the fp32 pipe is
+# 128 lanes/SM/clk = 256 units/clk). Round 3 recount from the code that runs, per element, scalar (vec width 1:
+# LoadWithCast/StoreWithCast fetch one element each, pytorch@v2.11.0 aten/src/ATen/native/cuda/MemoryAccess.cuh:
+# 126-147; unrolled_elementwise_kernel, 128 threads x elementwise_thread_work_size()=4, CUDALoops.cuh:106,273-287,
+# 507-521, chosen for a dynamic cast at :1050-1063):
+#   integer pipe (64/SM/clk on cc 9.0 = 4 units each; src-docs/bpg.txt:1833-1870):
+#     unroll policy bound check + index (2), element_size * offset IMAD (1), fetch_and_cast runtime switch over
+#     the source ScalarType (c10/core/DynamicCast.h:69-80; jump-table compare + branch, ~3, guessed),
+#     fp8e4m3fn_to_fp32_value (torch/headeronly/util/Float8_e4m3fn.h:68-140): shl, and, and, renorm sub+max (2),
+#     inf_nan add+sar+and (3), zero_mask add+sar (2), result shl/shr/sub/shl/add/lop3/or (7) = 17,
+#     cast_and_store switch over the destination ScalarType (DynamicCast.h:92-103, ~3, guessed) -> 26 int ops;
+#   conversion/clz unit (16/SM/clk = 16 units each): __clz (Float8_e4m3fn.h:110) + __float2bfloat16
+#     (c10/util/BFloat16.h:127-129 on __CUDA_ARCH__ >= 800) -> 2 ops = 32 units, a different pipe from the
+#     integer ALU, so the two overlap and the integer pipe binds: 26 x 4 = 104 units per element.
+#   issue: ~32 instructions/element incl. LDG/STG/branches at 128 thread-instr/SM/clk = 0.25 clk < 0.41 clk
+#     (integer pipe), so issue does not bind.
+# Was 4*(16+8) + 16 + 16 = 128 (int ops guessed 8 for switches/index, and the clz/cvt pipe added rather than
+# overlapped). u_cc is a pipe-occupancy count, so it is priced correctly only at eps_cc ~ 1 (the clock ratio).
+DYNCAST_FP8_OPS = 4.0 * 26
 
 
 def torch_dyncast(acc, rows, name, n_elems, in_b, out_b, cite=C_TORCH_DYNCAST, graph=1, ops=DYNCAST_FP8_OPS):
@@ -568,7 +580,10 @@ def flashmla(acc, rows, *, B, H, sq, Lk, fp8, sched_in_call, graph=1, name="flas
     # split's O partial in the iteration that consumes the current one, so each split is one dependent global round
     # trip after the LSE gather; a row with one split returns at once (:38-40) (vllm-project/FlashMLA@a6ec2ba7:csrc/smxx/decode/combine/combine.cu:55-135,192-203)
     spr = np.maximum(nsplit / B, 1)
-    acc.add(rows, name=name + ".combine", grid=np.maximum(B * sq * cdiv(H, 8), 1), occ=8,
+    # occupancy from the cubin (lowering/cubin_facts.yaml, vllm-0.30.0 _flashmla_C.abi3.so: flash_fwd_mla_combine_kernel
+    # <bf16, 512, 8, MaxSplits, 256> 46-48 registers x 256 threads -> floor(65536 / (48 * 256)) = 5 CTAs/SM; was 8 by
+    # threads). The dense split-kv kernel itself is 245 registers x 256 threads -> 1 CTA/SM (occ=1 above, confirmed).
+    acc.add(rows, name=name + ".combine", grid=np.maximum(B * sq * cdiv(H, 8), 1), occ=5,
             u_cc=8 * KVLORA * 2.0 * spr, u_sfu=8 * spr, u_gdep=np.where(spr > 1, spr + 1, 0.0), dep=1.0, hbm_bytes=part + o_b, graph=graph,
             guessed=0, cite=cite + "; vllm-project/FlashMLA@a6ec2ba7:csrc/smxx/decode/combine/combine.cu:55-135,192-203")
 

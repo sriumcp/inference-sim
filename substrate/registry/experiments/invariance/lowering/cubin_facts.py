@@ -639,7 +639,7 @@ _PTXAS_FN = re.compile(r"(?:Compiling entry function|Function properties for) '?
 _PTXAS_USED = re.compile(r"Used (\d+) registers(?:, used (\d+) barriers)?(?:, (\d+) bytes cumulative stack size)?"
                          r"(?:, (\d+) bytes smem)?")
 _PTXAS_FRAME = re.compile(r"(\d+) bytes stack frame, (\d+) bytes spill stores, (\d+) bytes spill loads")
-_SASS = re.compile(r"/\*([0-9a-f]{4,})\*/\s+(@!?U?P[T0-9]+\s+)?([A-Z][A-Z0-9_.]*)\s*([^;]*);")
+_SASS = re.compile(r"/\*([0-9a-f]{4,})\*/\s+(@!?U?P[T0-9]+\s+)?([A-Z][A-Za-z0-9_.]*)\s*([^;]*);")
 _LABEL = re.compile(r"^\s*(\.L_x_\d+):")
 _MMA = ("HGMMA", "QGMMA", "IGMMA", "BGMMA", "HMMA", "IMMA", "QMMA", "DMMA")
 
@@ -667,11 +667,33 @@ def ptxas_log(text):
     return out, entry, warn
 
 
-def sass_mix(text):
-    """Opcode histogram of the whole kernel and of its MMA loop. The MMA loop is the innermost backward-branch span
-    (label .. BRA back to it) holding the most tensor-core instructions."""
-    ins, labels = [], {}
-    pending = []
+_PIPES = (
+    ("wgmma", ("HGMMA", "QGMMA", "IGMMA", "BGMMA")),
+    ("mma_sync", ("HMMA", "IMMA", "QMMA", "DMMA")),
+    ("fp32", ("FFMA", "FMUL", "FADD", "FMNMX", "FSEL", "FSETP", "FSET", "FCHK", "FSWZADD")),
+    ("fp16x2", ("HFMA2", "HMUL2", "HADD2", "HMNMX2", "HSETP2", "HSET2")),
+    ("imad", ("IMAD",)),
+    ("int_alu", ("IADD3", "LOP3", "SHF", "ISETP", "LEA", "IMNMX", "SEL", "PRMT", "IABS", "BMSK", "FLO", "POPC",
+                 "SGXT", "BREV", "IDP", "VIADD", "VIMNMX", "PLOP3", "P2R", "R2P", "CSET", "CSETP")),
+    ("uniform", ("UIADD3", "ULOP3", "USHF", "UISETP", "ULEA", "UIMAD", "USEL", "UPRMT", "UMOV", "UPLOP3", "USGXT",
+                 "UFLO", "UPOPC", "UBMSK", "R2UR", "S2UR", "UR2R", "VOTEU", "USETMAXREG")),
+    ("mufu", ("MUFU",)),
+    ("convert", ("F2F", "F2I", "I2F", "F2FP", "I2FP", "F2IP", "FRND", "I2I", "I2IP")),
+    ("move", ("MOV", "SHFL", "S2R", "CS2R", "LDC", "ULDC", "MOVM")),
+    ("ldg", ("LDG",)), ("stg", ("STG",)), ("lds", ("LDS", "LDSM")), ("sts", ("STS", "STSM")),
+    ("ldgsts", ("LDGSTS", "LDGDEPBAR")), ("tma", ("UTMALDG", "UTMASTG", "UTMAPF", "UBLKCP", "UTMACCTL", "UTMACMDFLUSH")),
+    ("local", ("LDL", "STL")), ("atomic", ("ATOM", "ATOMS", "ATOMG", "RED", "REDUX")),
+    ("sync", ("BAR", "SYNCS", "WARPGROUP", "DEPBAR", "MEMBAR", "WARPSYNC", "BSSY", "BSYNC", "NANOSLEEP", "ERRBAR",
+              "CCTL", "FENCE", "ELECT")),
+    ("branch", ("BRA", "EXIT", "RET", "CALL", "BRX", "JMP", "NOP", "YIELD", "WARPSYNC", "VOTE", "MATCH")),
+)
+_PIPE_OF = {op: p for p, ops in _PIPES for op in ops}
+_SASS_FUN = re.compile(r"^\s*Function : (\S+)")
+
+
+def _sass_ins(text):
+    """[(addr, opcode, args)] of one function's SASS (cuobjdump: numeric branch targets; nvdisasm: .L_x_ labels)."""
+    ins, labels, pending = [], {}, []
     for ln in text.splitlines():
         lm = _LABEL.match(ln)
         if lm:
@@ -685,31 +707,99 @@ def sass_mix(text):
             labels[p] = addr
         pending = []
         ins.append((addr, m.group(3), m.group(4)))
+    return ins, labels
+
+
+def _pipe_hist(ops):
+    h = {}
+    for o in ops:
+        b = o.split(".")[0]
+        p = _PIPE_OF.get(b, "other")
+        h[p] = h.get(p, 0) + 1
+    return {k: h[k] for k in [p for p, _ in _PIPES] + ["other"] if h.get(k)}
+
+
+def _wait_pattern(body):
+    """wgmma issue/wait order inside a span: G<n> = n wgmma, A = WARPGROUP.ARRIVE, W<k> = WARPGROUP.DEPBAR.LE k
+    (wait until <= k wgmma groups in flight), C = HGMMA/QGMMA that commits a group (gsb0 operand)."""
+    toks = []
+    for _a, op, args in body:
+        b = op.split(".")[0]
+        if b in ("HGMMA", "QGMMA", "IGMMA", "BGMMA"):
+            if toks and toks[-1][0] == "G":
+                toks[-1] = ("G", toks[-1][1] + 1)
+            else:
+                toks.append(("G", 1))
+        elif op.startswith("WARPGROUP.DEPBAR"):
+            m = re.search(r"0x([0-9a-f]+)", args)
+            toks.append(("W", int(m.group(1), 16) if m else -1))
+        elif op.startswith("WARPGROUP.ARRIVE"):
+            toks.append(("A", 0))
+    return " ".join(t + (str(n) if t != "A" else "") for t, n in toks)
+
+
+def sass_profile(text):
+    """Per function: whole-kernel opcode/pipe counts and the main loop. The main loop is the innermost
+    backward-branch span holding the most tensor-core instructions; a kernel without tensor-core loops uses
+    the innermost span with the most global/shared/TMA loads (None: straight-line code)."""
+    ins, labels = _sass_ins(text)
     base = lambda op: op.split(".")[0]
     full = {}
     for _, op, _a in ins:
         full[base(op)] = full.get(base(op), 0) + 1
     loops = []
-    for addr, op, args in ins:
-        if base(op) == "BRA":
-            t = re.search(r"\(\s*(\.L_x_\d+)\s*\)", args)
-            if t and t.group(1) in labels and labels[t.group(1)] <= addr:
-                lo = labels[t.group(1)]
-                body = [o for a, o, _x in ins if lo <= a <= addr]
-                nm = sum(1 for o in body if base(o) in _MMA)
-                loops.append((nm, -(addr - lo), lo, addr, body))
+    for i, (addr, op, args) in enumerate(ins):
+        if base(op) != "BRA":
+            continue
+        t = re.search(r"\(\s*(\.L_x_\d+)\s*\)|(\.L_x_\d+)|\b(0x[0-9a-f]+)\b", args)
+        if not t:
+            continue
+        lo = labels.get(t.group(1) or t.group(2)) if (t.group(1) or t.group(2)) else int(t.group(3), 16)
+        if lo is None or lo > addr:
+            continue
+        body = [x for x in ins if lo <= x[0] <= addr]
+        nm = sum(1 for x in body if base(x[1]) in _MMA)
+        nl = sum(1 for x in body if _PIPE_OF.get(base(x[1])) in ("ldg", "lds", "ldgsts", "tma"))
+        loops.append(dict(lo=lo, hi=addr, body=body, mma=nm, loads=nl))
     loop = None
     if loops:
-        best = max(l[0] for l in loops)
+        key = "mma" if max(l["mma"] for l in loops) else "loads"
+        best = max(l[key] for l in loops)
         if best:
-            cand = [l for l in loops if l[0] == best]
-            nm, neg, lo, hi, body = max(cand, key=lambda l: l[1])   # innermost (shortest) span among the best
-            hist = {}
-            for o in body:
-                hist[base(o)] = hist.get(base(o), 0) + 1
-            loop = dict(instructions=len(body), mma=nm, hist=hist,
-                        mma_shapes=sorted({o for o in body if base(o) in _MMA}))
-    return full, loop
+            loop = min((l for l in loops if l[key] == best), key=lambda l: l["hi"] - l["lo"])
+    def summ(body):
+        ops = [x[1] for x in body]
+        hist = {}
+        for o in ops:
+            hist[base(o)] = hist.get(base(o), 0) + 1
+        return dict(instructions=len(ops), pipes=_pipe_hist(ops),
+                    top=sorted(hist.items(), key=lambda kv: -kv[1])[:12],
+                    mma_shapes=sorted({o for o in ops if base(o) in _MMA}),
+                    wgmma_waits=_wait_pattern(body) or None,
+                    ldl_stl=[hist.get("LDL", 0), hist.get("STL", 0)])
+    res = dict(whole=summ(ins), loops_found=len(loops))
+    if loop:
+        res["main_loop"] = dict(summ(loop["body"]), selected_by=("tensor-core ops" if loop["mma"] else "loads"),
+                                span=[hex(loop["lo"]), hex(loop["hi"])])
+    tl = [l for l in loops if any(_PIPE_OF.get(base(x[1])) == "tma" for x in l["body"])]
+    if tl and loop and loop["mma"]:  # warp-specialised: the producer's TMA loop, when it is not the MMA loop
+        nt = lambda l: sum(1 for x in l["body"] if _PIPE_OF.get(base(x[1])) == "tma")
+        best = max(nt(l) for l in tl)
+        pl = min((l for l in tl if nt(l) == best), key=lambda l: l["hi"] - l["lo"])
+        if pl is not loop:
+            res["producer_loop"] = dict(summ(pl["body"]), span=[hex(pl["lo"]), hex(pl["hi"])])
+    return full, res
+
+
+def sass_mix(text):
+    """Back-compat for `jit`: whole-kernel opcode histogram and the main-loop summary (see sass_profile)."""
+    full, res = sass_profile(text)
+    ml = res.get("main_loop")
+    if not ml:
+        return full, None
+    return full, dict(instructions=ml["instructions"], mma=sum(v for k, v in ml["pipes"].items() if k in ("wgmma", "mma_sync")),
+                      hist=dict(ml["top"]), mma_shapes=ml["mma_shapes"], pipes=ml["pipes"],
+                      wgmma_waits=ml["wgmma_waits"], ldl_stl=ml["ldl_stl"])
 
 
 def ptx_mix(text):
@@ -803,8 +893,9 @@ def jit_entries(artifact_dirs, run_url):
                 mma_kind=mma_kind(full),
                 ptx=Flow(pm) if pm else None,
                 mma_loop=Flow(instructions=loop["instructions"], mma=loop["mma"],
-                              ops=Flow(sorted(loop["hist"].items(), key=lambda kv: -kv[1])[:14]),
-                              mma_shapes=loop["mma_shapes"]) if loop else None,
+                              pipes=Flow(loop["pipes"]), ops=Flow(sorted(loop["hist"].items(), key=lambda kv: -kv[1])[:14]),
+                              mma_shapes=loop["mma_shapes"], wgmma_waits=loop["wgmma_waits"],
+                              ldl_stl=loop["ldl_stl"]) if loop else None,
                 sass_ldl_stl=[full.get("LDL", 0), full.get("STL", 0)],
                 ptxas_warnings=warn[:3] or None,
                 cubin_sha256=_sha(cub), ptxas_rerun_identical=rec.get("ptxas_rerun_identical"),

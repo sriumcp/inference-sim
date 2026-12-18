@@ -294,3 +294,51 @@ Self-check: every row has a launch, all fields finite (medians.py problems = [])
 Unexplained: FLASHMLA fp8 decode now 0.91 (the per-score op counts are read from source but approximate;
 partial overlap of WG0's local P V with WG1's softmax in the bf16 kernel is not expressible with one ilp);
 mla_context_module FLASH_ATTN 0.78 is dominated by the non-attention launches of the module (unchanged here).
+
+## Round 3b (CUDA-core work from source; measured/predicted at the r3b theta, form `waves`, no refit)
+
+Frozen snapshot of the experiment directory; `lower_mla.py` is unchanged elsewhere.
+
+- **`kv_pool_cast_fp8_bf16` (SGLang fa3 decode, `get_key_buffer().to(bf16)`), `DYNCAST_FP8_OPS` 128 -> 104.**
+  Recounted per element from pytorch@v2.11.0:
+  - The cast is scalar, vec width 1. `LoadWithCast`/`StoreWithCast` fetch one element each
+    (`aten/src/ATen/native/cuda/MemoryAccess.cuh:126-147`).
+  - The kernel is `unrolled_elementwise_kernel`, 128 threads x 4 elements (`CUDALoops.cuh:106,273-287,507-521`),
+    chosen for a dynamic cast at `:1050-1063`.
+  - Integer pipe, 26 ops:
+    - index and bound work: 3
+    - the source switch, `c10/core/DynamicCast.h:69-80`: about 3, guessed
+    - `fp8e4m3fn_to_fp32_value`, `torch/headeronly/util/Float8_e4m3fn.h:68-140`: 17
+    - the destination switch, `:92-103`: about 3, guessed
+  - Conversion/clz unit: 2 ops, `__clz` and `__float2bfloat16` (`c10/util/BFloat16.h:127-129`). This unit runs
+    at 16/SM/clk, a different pipe from the integer ALU's 64/clk, so it overlaps. The integer pipe binds, at
+    26 x 4 = 104 FP32-op units. Issue (about 32 instructions) does not bind.
+  - The old value added the cvt pipe instead of overlapping it, and guessed 8 index/switch ops.
+  - u_cc is a pipe-occupancy count, so it is right only at eps_cc near 1. The r3b eps_cc is 1.03.
+- **FlashMLA combine occupancy 8 -> 5, from the cubin.** `flash_fwd_mla_combine_kernel<bf16,512,8,MaxSplits,256>`
+  uses 46-48 registers x 256 threads (cubin_facts vllm-0.30.0 `_flashmla_C.abi3.so`), so
+  floor(65536/(48·256)) = 5 CTAs/SM.
+  - The dense split-kv kernel uses 245 registers x 256 threads, giving 1 CTA/SM. This confirms occ=1, with 19
+    mbarriers.
+  - `get_mla_metadata_kernel` (FlashMLA@a6ec2ba7 `csrc/smxx/decode/get_decoding_sched_meta/get_decoding_sched_meta.cu`)
+    is 1 CTA x 32 threads, 35 registers. Thread 0 runs a serial loop over num_sm_parts + B. No timed row calls
+    it: TRT and vLLM precompute it outside the timed region (`sched_in_call=False` everywhere), so it is not priced.
+  - FlashMLA split-kv, num_splits and combine structure were already lowered from a6ec2ba7 in Round 3; this
+    re-read found no change.
+
+| family | before med / spread / mare | after |
+|---|---|---|
+| generation_mla/flash_attention | 1.005 / 0.134 / 0.091 | 1.058 / 0.131 / 0.114 |
+| generation_mla/default (TRT flashmla) | 1.011 / 0.185 / 0.123 | 1.010 / 0.183 / 0.122 |
+| mla_generation_module/FLASHMLA | 0.952 / 0.106 / 0.079 | 0.951 / 0.106 / 0.078 |
+| mla_generation_module/default | 0.861 / 0.143 / 0.162 | 0.859 / 0.142 / 0.164 |
+| mla_context_module/FLASHMLA | 0.970 / 0.157 / 0.106 | 0.965 / 0.155 / 0.103 |
+| context_mla/flash_attention | 0.900 / 0.352 / 0.240 | 0.904 / 0.352 / 0.239 |
+
+Unexplained:
+- Rows where the cast is 75-90% of the prediction measure 1.11x. At eps_cc 1.03 that implies about 115-118
+  units per element, against the code count of 104, of which 6 are guessed switch-dispatch ops. Closing the
+  gap needs the SASS of `unrolled_elementwise_kernel<direct_copy_kernel_cuda, ...>` from the torch wheel.
+- The worst MLA families are context-phase: FLASH_ATTN module 0.76, wideep context 0.86/0.98 with spread
+  0.4, and TRT fp8 block bmm 1.31. They are fa3/FlashInfer/fmha_v2 prefill tiles, not CUDA-core work, and were
+  not changed here.

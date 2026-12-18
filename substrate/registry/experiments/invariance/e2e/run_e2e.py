@@ -639,7 +639,13 @@ def run_cell(c, args, blis, hook_cmd):
         old = None
         if c["id"] in args.reuse_ids or os.path.exists(os.path.join(args.out, tag + ".done")):
             old = reuse_run(args.out, tag, c, scored)
-        rec["runs"][key] = old or simulate(cmd, e, args.out, tag, c, scored)
+        ccmd = cmd
+        ir = os.path.join(args.step_ir_dir, c["id"] + ".ir") if getattr(args, "step_ir_dir", None) else None
+        if ir and os.path.exists(ir):   # IR path: BLIS prices steps from the IR, no step-cost server
+            e.pop(STEPCOST_ENV, None)
+            ccmd = cmd + ["--exp-step-ir", ir]
+            rec["step_ir"] = {"path": ir, "sha256": sha256_file(ir)}
+        rec["runs"][key] = old or simulate(ccmd, e, args.out, tag, c, scored)
     first = next(iter(rec["runs"].values()))
     if "error" in first:
         rec["error"] = first["error"]
@@ -734,6 +740,9 @@ def main():
     ap.add_argument("--reuse-log", nargs="*", default=[],
                     help="logs of an interrupted run: cells they list as finished are reused from their saved "
                          "Result and gaps (runs that wrote a .done marker are always reused)")
+    ap.add_argument("--step-ir-dir", dest="step_ir_dir",
+                    help="hook mode, IR path: a cell with <dir>/<cell id>.ir runs BLIS with --exp-step-ir <that file> "
+                         "instead of the step-cost server (loop.py --step-path ir)")
     ap.add_argument("--wall-hints", nargs="*", default=[],
                     help="summary.json files of earlier runs: cells start longest-first by their recorded wall_s "
                          "(cells without a hint first), so the slowest cell never starts last. Order changes no "
