@@ -845,3 +845,72 @@ it: a single-op graph replays every 4.1 us (vLLM fp8_fp4_paged_mqa_logits, 10% q
 The sum of per-family median |err| over the 42 sparse families goes from 10.23 to 9.72. The MSA sglang regression
 comes from removing host work that 0.5.21 provably does not do: the measured small-step time (465 us for 13
 launches) is host time the model lacks, most likely the Triton launch path, which is not lowered.
+
+## Round 3, pass 2 at r3g theta (fresh snapshot at f2100acf0, graph replay = t_drv per replay + t_launch per node)
+
+Lowering "before" is lower_sparse.py at b651db9b0. "After" is the current file, which is unchanged since pass 2.
+Values are median measured/predicted (p10-p90) and median |err|.
+
+| family | before | after |
+|---|---|---|
+| dsa_ctx vLLM FLASHMLA_SPARSE | 0.96 (0.49-1.56) 0.353 | 1.09 (0.75-1.38) 0.152 |
+| dsa_gen vLLM FLASHMLA_SPARSE | 0.82 (0.59-1.17) 0.220 | 0.92 (0.71-1.17) 0.143 |
+| dsa_ctx sglang indexer flashmla_kv | 1.26 (0.99-2.26) 0.232 | 1.07 (0.88-2.00) 0.130 |
+| dsa_ctx sglang indexer flashmla_sparse | 1.15 (0.88-1.75) 0.192 | 0.98 (0.76-1.38) 0.193 |
+| dsa_ctx sglang skip flashmla_kv | 1.17 (0.81-1.89) 0.206 | 1.04 (0.78-1.64) 0.178 |
+| dsa_ctx sglang skip flashmla_sparse | 0.94 (0.72-1.64) 0.248 | 0.80 (0.66-1.49) 0.290 |
+| dsa_ctx sglang dense_mha_fa3 | 1.09 (0.72-2.68) 0.270 | 0.91 (0.65-1.99) 0.268 |
+| msa_ctx sglang prefill | 1.24 (0.83-3.80) 0.268 | 1.57 (1.04-3.14) 0.364 |
+| dsv4 csa_gen compressed_flashmla | 1.37 (0.90-2.37) 0.280 | 1.37 (0.86-2.36) 0.293 |
+| dsv4_paged_mqa vLLM / sglang | 1.04 (0.84-1.16) / 0.92 (0.83-1.10) | unchanged |
+| dsv4_topk v2 (top_last / flat) | 0.75 / 1.77 | unchanged |
+| dsa default TRT ctx / gen | 1.75 / 1.41 | 1.75 / 1.41 |
+
+The sum of per-family median |err| over the 42 sparse families goes from 8.53 to 8.33.
+
+### TLB-reach hypothesis for MSA beyond a 64k prefix: tested, not supported -> no amendment-8 case
+
+The test bins the residual by KV tokens gathered (bs * kv_len) at r3g theta, the same binning for every family.
+- **FlashMLA sparse gathers show no knee.**
+  - glm5 standalone `flash_mla_sparse_fwd`: 1.00-1.03 from 2^12 to more than 2^24 tokens (656/1152 B per token,
+    which is over 10 GB of footprint).
+  - vLLM DSA generation: 0.87-1.09 over the same range.
+  - sglang flashmla_kv generation: 0.91-1.01.
+- **The paged MQA logits gather shows no knee:** 1.05 -> 0.89 over 2^12-2^21.
+- **DSV4 FlashMLA decode** drifts mildly (CSA 1.15 -> 1.40, HCA 1.14 -> 0.76). The drifts run in opposite
+  directions, which is not a footprint knee.
+- **MSA prefill rises with footprint** (1.27 at 2^12-14 tokens to 2.1 above 2^24) **and more steeply as the score
+  kernel's CTA count falls**:
+
+| footprint (tokens) | 8 CTAs or fewer | 9 to 64 CTAs | more than 64 CTAs |
+|---|---|---|---|
+| 2^16 or fewer | 1.58 | 1.43 | 1.22 |
+| 2^16 to 2^20 | 2.81 | 1.76 | 1.45 |
+| above 2^20 | 3.35 | 3.16 | 1.65 |
+
+  That pattern belongs to a per-CTA serial chain: each trip loads the slot ids and then makes a dependent `tl.load`
+  K gather (`flash_with_topk_idx.py:186-201`). It is not a chip-wide TLB effect. Whether Triton's pipeliner overlaps
+  the indirect load across `num_stages` is the open question; the compiler is at triton v3.7.1.
+- **The TLB-reach figure itself could not be sourced.** arXiv 2402.13499 (v1) and 2501.12084 (v2) report no Hopper
+  TLB measurements; 2402.13499 only mentions warming the TLB.
+- **Verdict:** a footprint-only page-walk term fails the two-family criterion. MSA stays unexplained, as the serial
+  gather chain in a Triton loop.
+
+### TRT FlashMLA gap: the all-layer-pool hypothesis, lowered from source
+
+- **Pool layout** (TensorRT-LLM@v1.3.0rc29):
+  - The pool is [num_blocks, num_layers, 1, tokens_per_block, head_dim], viewed as rows of head_dim
+    (`sparse/dsa/metadata.py:1195-1225`).
+  - `convert_req_index_to_global` maps an index to (block * num_layers + layer) * tpb + pos, using
+    `get_primary_pool_page_index_params` = (num_local_layers, layer) (`dsa/cache_manager.py:223-225`;
+    `dsa/indexer.py:225-260`).
+  - In serving, consecutive 64-token blocks of one layer would therefore sit num_layers * 72 KB apart.
+- **The collector removes the effect.** It builds the cache manager with `num_layers=1`, `tokens_per_block=64` and
+  `max_tokens = bs * roundup(max_seq, 64)` (aisimulate@3c6b058f `collector/trtllm/collect_mla_module.py:570,679,696,713`).
+  The pool is then exactly the batch's KV and contiguous per block, the same footprint as vLLM's.
+- **No extra gather or copy kernel** in the timed region beyond those already lowered: convert_req_index_to_global,
+  the head-pad copy and the output `.contiguous()`.
+- **Verdict:** the source settles it against the hypothesis for this data.
+  - The remaining factor of 1.75 is flat across isl 1-32k and heads 1-128.
+  - The same kernel source (15f13e50 = a6ec2ba7 `csrc/sm90`) is priced at 1.01 through sglang and 1.09 through vLLM.
+  - It needs the rc29 cubin and per-kernel times; the module-level split is not observable from these rows.

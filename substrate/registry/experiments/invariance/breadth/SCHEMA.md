@@ -103,8 +103,11 @@ How the collector timed the row. `harness_fill` sets tm / rep_k from timing_prot
 audit entry, read from the collector's timing code at the commit that ran) unless the lowering set tm >= 0.
   tm           float -1 legacy pricing (graph flag; t_host per eager launch; launches summed);
                      0 graph replays back to back; 1 eager calls back to back (no sync per call, or
-                     per-call events without sync, or a host timer around the loop); 2 eager, synced per
-                     call; 3 profiler kernel time only (kineto / CUPTI)
+                     per-call events without sync, or a host timer around the loop); 2 eager with a host-device
+                     sync INSIDE the timed interval between ops (explicit sync, D2H copy, CPU spin on a GPU counter;
+                     timing_protocols.json sync_in_timed_region); 3 profiler kernel time only (kineto / CUPTI).
+                     Rule: a call timed between two CUDA events with the sync after the end event is tm 1 (host
+                     and GPU overlap inside the call), not tm 2, even when the stream was drained before it.
   rep_k        float measured ops per graph replay = what the collector divides one replay by (1 where
                      it does not divide: the row is the whole replay)
   pdl          float 1 if the kernel is launched with PDL and waits in-kernel (griddepcontrol.wait at entry)

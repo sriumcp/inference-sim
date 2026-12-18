@@ -407,7 +407,9 @@ def protocol_fields(e, d):
     if mode.startswith("nccl"):
         return np.full(n, TM_EAGER), np.ones(n), np.zeros(n)
     if mode.startswith("eager"):
-        return np.full(n, TM_SYNC if e.get("sync_per_call") else TM_EAGER), np.ones(n), np.ones(n)
+        # TM_SYNC only if a host-device sync sits inside the timed interval between ops (sync_in_timed_region);
+        # an event pair around eager calls with the sync after the end event overlaps host and GPU: TM_EAGER
+        return np.full(n, TM_SYNC if e.get("sync_in_timed_region") else TM_EAGER), np.ones(n), np.ones(n)
     tm = np.full(n, TM_GRAPH)
     if mode.startswith("graph (") and "batch_size" in d:          # graph iff bs covered by the capture list
         tm = np.where(d["batch_size"].to_numpy(float) <= 256, TM_GRAPH, TM_EAGER)
