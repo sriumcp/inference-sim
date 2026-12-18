@@ -436,6 +436,8 @@ def _router(A, d, mask, fw, graph=1, T=None, E=None, alt=0, cite=None):
     E = d["E"] if E is None else E
     k = d["k"]
     elems = T * E
+    if mask is None:
+        mask = np.ones(len(k), bool)
     if fw == "trtllm":
         big = (E > 512) | (k > 16)
         # renorm_moe_routing_op: one fused kernel; E>512: torch.topk (+cast) + softmax = 3 launches
@@ -465,7 +467,7 @@ def _align(A, d, mask, numel, Eg, BM, graph=1, cite=C_ALIGN_V, alt=0):
 
 
 def _act(A, mask, rows, I, gated, out_b, graph=1, cite="", alt=0, name="silu_and_mul"):
-    n_in = rows * I * (2 if gated else 1)
+    n_in = rows * I * np.where(np.asarray(gated), 2.0, 1.0)
     ew(A, mask, name, rows * I, n_in * 2, rows * I * out_b, cc=6, sfu=2, graph=graph, cite=cite, alt=alt)
 
 

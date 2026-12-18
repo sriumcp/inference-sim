@@ -1,0 +1,178 @@
+# Breadth lowering: group `moe` (lower_moe.py)
+
+Tables: `moe/moe` (863k rows, 18 kernel_sources), `moe/wideep_moe` (TRT-LLM WideEP compute),
+`moe/wideep_context_moe` and `moe/wideep_generation_moe` (SGLang DeepEP expert compute).
+Citation keys and paths are in the module docstring of `lower_moe.py`: COL = AISimulate collector
+(`$BLIS_INV_CACHE/aisim-src/repo/python/aisimulate/collector`), VLLM/SGL/TRT = the engine clone at
+the collection tag. Each launch's `cite` field holds the file:line for its structural choice.
+
+## The workload on the measured rank (shared by every family)
+
+The token distribution sets the per-expert token counts on the rank that is measured. The lowering
+re-runs the collector's generators in numpy:
+
+- **balanced:** `balanced_logits`, COL:helper.py:2780-2796. It is deterministic, so the counts are exact.
+- **power_law_a:** COL:helper.py:3076-3176. The steps are: sample the counts, round them, cap each at T, fix the sum, swap the max-load EP rank to rank 0, then fill columns with `_assign_experts_from_counts`.
+  - The round-robin argmin/argmax adjustment (:3047) is replaced by its water-fill limit.
+  - The RNG is numpy, not torch, so the counts are a matched draw, not the same draw.
+  - Power-law rows average 5 draws, because each collector times 5 logits sets per call and divides by 5 (COL:vllm/collect_moe.py:927-967, trtllm :742-785, sglang :1096-1124).
+- **DeepEP uniform** (COL:wideep/sglang/collect_deepep_moe.py:472-516, 767-777): `N*topk//E` per local expert. Decode rows give 1 token per expert when that base is 0.
+  - Context rows are padded to 128 per expert: the DeepGEMM contiguous layout aligns M to 128.
+
+The statistics kept are:
+
+- `tok0`: tokens with at least one local expert.
+- `pairs`: local token-expert pairs.
+- `n_act`: active local experts.
+- `maxc`: the largest count on one expert.
+- `t{BM}`: Σ_e ceil(c_e/BM), for BM in {1, 8, 16, 32, 48, 64, 128, 256}.
+
+Sharding: local experts are E/ep and the local intermediate size is inter/tp. Remote pairs are
+dropped, as vLLM's expert_map, TRT's start/end expert and SGLang's framework dispatcher do. There is
+one exception.
+
+**SGLang direct-Triton EP path.** COL:sglang/collect_moe.py:567-578 keeps only rank-0 tokens and
+clamps remote ids to expert 0 with weight 0. Expert 0 therefore computes every remote pair (the
+`_c` statistics). The direct path applies to a shape only if its case YAML carries no routing
+override. With an override (DeepSeek/GLM grouped sigmoid and similar), the shape takes the framework
+path, COL:1458-1468.
+
+Timing protocol: `benchmark_with_power` replays a CUDA graph (COL:helper.py:211-440), so `graph=1`.
+The exception is `wideep_context_moe`, which times eagerly with CUDA events around `run_moe_core`
+(`graph=0`). Warm-up leaves the weights L2-warm only when they fit in L2; HBM bytes are compulsory.
+
+## Families (kernel_source → structure)
+
+### Triton fused_moe
+
+kernel_sources: `vllm_fused_moe` (0.19), `vllm_unquantizedfusedmoe_triton_tritonexperts`,
+`vllm_fp8moe_triton_tritonexperts`, and `sglang_fused_moe_triton` (bf16 and fp8_block).
+
+Launches, in order:
+
+1. Routing:
+   - vLLM: topk_softmax / topkGating, one CTA per 4 rows (VLLM topk_softmax_kernels.cu:602-616).
+   - SGLang: `select_experts`, plus the two copy_ launches of the direct path (COL:556-563).
+   - SGLang direct EP path: a topk-id clamp instead of routing.
+2. Input quant:
+   - fp8 per-tensor: dynamic, so absmax then quant (2 launches; the absmax is guessed).
+   - fp8_block: per_token_group_quant 1x128.
+3. moe_align_block_size (VLLM moe_align_sum_kernels.cu:497-585):
+   - one CTA if numel < 1024 and E ≤ 64;
+   - otherwise align<<<2,1024>>> plus count_and_sort<<<numel/256>>>.
+   - The padded length is EM = numel + E·(BM-1) (moe_align_block_size.py:74-80).
+   - vLLM ≥ 0.24 skips the align (naive block assignment, fused_moe.py:1425-1471) when there is no expert map and T·topk·4 ≤ E.
+4. `fused_moe_kernel` for w13 (N = 2I, K = H).
+5. silu_and_mul.
+6. Intermediate quant (fp8). For vLLM EP, also a zero_ of cache3.
+7. `fused_moe_kernel` for w2 (N = H, K = I).
+8. moe_sum. SGLang does a torch add for topk=2 and skips the sum for topk=1.
+
+Grid: cdiv(EM,BM)·cdiv(N,BN) (fused_moe.py:706-770). Working CTAs are Σ_e ceil(c_e/BM)·cdiv(N,BN);
+the rest exit early. Work is spread as the mean over all CTAs, so `waves·c_cta` sees the idle CTAs.
+
+Tile selection:
+
+- **vLLM:** `configs/E={E/ep},N={inter/tp},device_name=NVIDIA_H200[,dtype=fp8_w8a8[,block_shape=[128,128]]].json` at the collection tag, nearest batch key (fused_moe.py:999-1075). Otherwise the tag's `get_default_config`; ≥ 0.25 adds BN=64 for M ≤ 8 under fp8_block.
+- **SGLang:** `configs/triton_*/…json`, newest Triton dir first (fused_moe_triton_config.py:52-150), else the default at :153-240. The direct path applies one config to both GEMMs through `override_config` (COL:1166-1181).
+- The JSON actually hit is recorded in each GEMM launch's cite (`cfg=<file>` or `cfg=default`). A snapshot of the JSONs, with repo@tag:path, is in `moe_triton_configs.json`.
+
+What is guessed:
+
+- Registers: 64 + 1.5·BM·BN/threads.
+- num_stages when the JSON omits it.
+- The installed Triton version, which decides the SGLang directory.
+- No GEMM launch is marked guessed=1 for structure.
+
+### Marlin MoE
+
+kernel_sources: `vllm_marlin_int4_moe`, `vllm_compressedtensors*marlin*`, `sglang_marlin_moe(_situ_as_silu)`.
+
+Launches: routing, align, marlin w13, silu_and_mul, marlin w2, sum.
+
+- block_size_m is the first of [8, 16, 32, 48, 64] with M·topk/E_local/bsm < 0.9 (marlin_moe.py:315-322).
+- Thread configs: thread_m_blocks > 1 → (k64, n256); otherwise (k128, n128) (ops.cu:132-146).
+- The grid is sms·blocks_per_sm and persistent (ops.cu:488-533).
+- K is striped across SMs when there are fewer tiles than SMs.
+
+guessed=1: the K-split and its global-reduction dependent steps, the dequant cost (1.5 CUDA-core ops
+per weight element per m-tile), and blocks_per_sm = 1. The SITU rows run silu, as the collector
+documents (COL:vllm/collect_moe.py:1-22).
+
+### OAI triton_kernels matmul_ogs (gpt-oss mxfp4, bf16 activations)
+
+kernel_sources: `vllm_gptossmxfp4moe_triton_oaitritonmxfp4expertsmonolithic`, `vllm_mxfp4_moe`,
+`moe_torch_flow` (TRT TritonFusedMoE on Hopper, COL:trtllm/collect_moe.py:440-450), and
+`sglang_fused_moe_triton|w4a16_mxfp4` (framework Mxfp4 method; mapped here, guessed).
+
+Launches: topk, 3 routing-index kernels, matmul_ogs w13 with fused swiglu, matmul_ogs w2 with
+scatter, and the topk reduce. Everything is guessed=1. The kernel set is from the engine wrapper;
+BM = next_pow2(tokens/expert) clamped to 16..128, BN = 128, and the opt_flags heuristic was not lowered.
+
+### CUTLASS grouped-GEMM MoE (TRT-LLM CutlassFusedMoE = FlashInfer cutlass_fused_moe)
+
+kernel_sources: `moe_torch_flow_cutlass`, `moe_torch_flow_nongated` (relu2, N1 = I),
+`vllm_fp8moe_flashinfer_cutlass_flashinferexperts` (fp8_block), `vllm_modeloptfp8moe_…` (fp8
+per-tensor), `sglang_flashinfer_cutlass_moe` (bf16), and `wideep_moe` (below).
+
+Launches (TRT moe_kernels.cu:4232-4300):
+
+1. Routing:
+   - TRT: renorm_moe_routing_op, or torch.topk + cast + softmax when E > 512 (routing.py:751-761).
+   - vLLM / SGLang: topk_softmax.
+2. Static fp8 quant (fp8 per-tensor only).
+3. Prologue: fusedBuildExpertMapsSortFirstToken if T ≤ 256 (:478-490); otherwise 3 prefix-sum kernels.
+4. expandInputRows.
+5. computeStrides (TMA WS).
+6. grouped GEMM1.
+7. doActivation.
+8. grouped GEMM2.
+9. finalizeMoeRouting.
+
+For fp8_block, a 1x128 activation quant precedes each GEMM (blockscale runner).
+
+Tiles: the grouped sm90 candidates are 128x{16..256} and 256x128 (cutlass_heuristic.cpp:221-241),
+plus the swap_ab tactic (:4509). The pick is made by the autotuner, which shows up in the lowering
+as 3 alts:
+
+- swap_ab, token tile = next_pow2(max tokens per expert);
+- the same at half that tile;
+- no-swap 128x128.
+
+Per-tactic detail is guessed=1: stage count, persistent grid, separate rather than fused finalize,
+and FlashInfer's default tactic when it is not autotuned.
+
+### wideep_moe (TRT-LLM WideEP compute, fp8_block)
+
+COL:wideep/trtllm/collect_moe_compute.py:1080-1180, accurate mode:
+
+- the router runs on dp = T/ep rows over num_slots;
+- fused_moe runs on `rank0_num_tokens` rows (that column is used directly), with local slots = num_slots/ep.
+
+Load on the local slots:
+
+- Non-EPLB rows: the power-law draw.
+- EPLB rows: evenly spread at T·topk/ep pairs (guessed=1). The EPLB placement in helper.py:2822-3018 was not re-run.
+
+### SGLang DeepEP expert compute (DeepGEMM fp8 grouped)
+
+**Context** (eager), launches:
+
+- 2 ep_scatter launches;
+- m_grouped_fp8_gemm_nt_contiguous for w13, with M = Σ padded num_recv (BM = 128);
+- silu_and_mul, then per-token-group quant;
+- the contiguous GEMM for w2;
+- ep_gather.
+
+**Generation** (graph), launches:
+
+- masked grouped GEMM for w13, with BM = 64 if expected_m ≤ 64, else 128;
+- silu_and_mul_masked_post_quant;
+- masked grouped GEMM for w2.
+
+Hidden is padded to 128. guessed=1: the DeepGEMM grouped BN, which is fixed at 128 instead of
+lowering the sm90 heuristic in src-deepgemm-sgl, and the exact ep_scatter/gather kernels.
+
+## Self-check (prior coefficients, `waves` form; measured/predicted p10 / p50 / p90)
+
+See the final report. Rows are 100% covered and every field is finite.

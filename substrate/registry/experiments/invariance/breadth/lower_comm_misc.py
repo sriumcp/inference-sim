@@ -83,7 +83,10 @@ class _B:
                     kw[c] = col.fillna(launch.COLS[c]).astype(object).to_numpy()
                 else:
                     kw[c] = col.astype(float).fillna(np.nan if c in ("units", "l2_bytes") else launch.COLS[c]).to_numpy()
-        return launch.frame(df["row"].to_numpy(), **kw)
+        f = launch.frame(df["row"].to_numpy(), **kw)
+        for c in ("alt", "persistent", "graph", "guessed"):
+            f[c] = f[c].astype(np.int64)
+        return f
 
 
 # ============================================================================ NCCL model
@@ -395,7 +398,7 @@ def lower_moe_a2a(df):
                 # get_dispatch_layout + notify_dispatch (1+num_ranks CTAs) + dispatch (+ host wait)
                 b.add(i, name="deepep_get_dispatch_layout", grid=max(1, math.ceil(Tk / 32)), occ=8,
                       hbm_bytes=Tk * k * 8 + Tk * R, graph=0, guessed=1, cite=cite)
-                b.add(i, name="deepep_notify_dispatch", grid=1 + R, occ=1, dep=4, graph=0, link_bytes=R * R * 4,
+                b.add(i, name="deepep_notify_dispatch", grid=1 + R, occ=1, dep=4, hbm_bytes=R * R * 4 + E * 4, graph=0, link_bytes=R * R * 4,
                       link_steps=2, link_gpus=R, guessed=1, cite=DE + ":csrc/kernels/intranode.cu:121-125")
             dbytes = {"bfloat16": 2, "default": 2, "nvfp4": 0.5, "fp8": 1}.get(dt, 2)
             deepep_ht(b, i, ph, Tk, H, k, E, R, sms, nodes, 0, dbytes if ph == "dispatch" else 2, cite, 1)
@@ -528,7 +531,7 @@ def lower_mlp(df):
     Eager (graph=0) assumed. All guessed."""
     b = _B()
     cite = f"{G}@v0.5.6.post2:python/sglang/srt/models/deepseek_v2.py(DeepseekV2MLP);deepgemm configs " \
-        "via scratchpad/lowering/deepgemm_fp8_block.py (SGL013)"
+        "via ../lowering/deepgemm_fp8_block.py (SGL013)"
     for i, r in df.iterrows():
         M, H, I = int(r.num_token), int(r.hidden_size), int(r.intermediate_size)
         g = max(1, math.ceil(M * H / 128 / 16))

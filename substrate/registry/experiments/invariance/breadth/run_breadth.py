@@ -39,8 +39,9 @@ def tables():
     out = {}
     for f in sorted(glob.glob(os.path.join(HERE, "lower_*.py"))):
         mod = importlib.import_module(os.path.basename(f)[:-3])
+        loaders = getattr(mod, "LOADERS", {})
         for k, fn in mod.TABLES.items():
-            out[k] = (os.path.basename(f)[6:-3], fn)
+            out[k] = (os.path.basename(f)[6:-3], fn, loaders.get(k))
     return out
 
 
@@ -134,13 +135,18 @@ def main():
     t0 = time.time()
     chip = launch.Chip()
     frames, Ls, off = [], [], 0
-    for (dname, table), (group, fn) in tables().items():
+    for (dname, table), (group, fn, loader) in tables().items():
         if a.only and group not in a.only.split(","):
             continue
         try:
-            d = common.load(a.sku, dname, table)
-        except ValueError:
+            d = loader(a.sku) if loader else common.load(a.sku, dname, table)
+        except (ValueError, KeyError) as e:
+            print(f"LOAD FAILED {group}:{table}: {e!r}", file=sys.stderr)
             continue
+        if "kernel_source" not in d:
+            d["kernel_source"] = table
+        if "phase" in d and table.startswith("wideep_deepep"):
+            d["kernel_source"] = d["kernel_source"].astype(str) + "/" + d["phase"].astype(str)
         d["table"], d["group"] = table, group
         d["family"] = family_of(d, table)
         sig, has = noise_sigma(d)

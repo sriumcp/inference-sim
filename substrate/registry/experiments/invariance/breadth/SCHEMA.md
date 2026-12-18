@@ -32,9 +32,19 @@ launch.frame(...), which fills defaults. Columns:
                      split-KV combine, a non-pipelined pointer chase). 0 if fully pipelined.
   graph        0/1   1 if the timed region replays a CUDA graph (no host cost per launch);
                      0 if launched eagerly from the host (host overhead per launch)
-  link_bytes   float bytes the busiest GPU sends over NVLink in this launch (comm ops)
-  link_steps   float latency-bound algorithm steps (ring steps, one-shot = 1, two-shot = 2...)
+  Topology: every byte is charged to the hardware tier it crosses; software choices (NCCL
+  algorithm ring/tree/NVLS/CollNet, protocol LL/LL128/Simple, DeepEP normal/LL, one-shot vs
+  two-shot) are LOWERED into these fields, never given their own coefficient. Protocol overhead
+  goes into bytes (LL: 2x, LL128: 128/120), protocol handshakes into steps (round trips).
+  link_bytes   float bytes the busiest GPU sends over NVLink (via NVSwitch) in this launch
+  link_steps   float dependent NVLink round trips on the critical path (ring 2(n-1), one-shot 1...)
   link_gpus    float GPUs in the collective
+  nvls_bytes   float bytes the busiest GPU moves through NVSwitch multicast/in-switch reduction (NVLS)
+  net_bytes    float bytes the busiest NIC sends inter-node (RDMA/IB/RoCE; rail-optimised: per rail)
+  net_steps    float dependent inter-node round trips on the critical path
+  pcie_bytes   float bytes over PCIe (host staging, non-NVLink peers); pcie_steps likewise
+  comm_sms     float SMs driving the transfer (NCCL channels, DeepEP num_sms, custom AR blocks);
+                     0 = copy engine / not SM-limited
   guessed      0/1   1 if any structural field is a default rather than read from code
   cite         str   repo@ref:file:line for the structural choice (dispatch, grid, tile)
 

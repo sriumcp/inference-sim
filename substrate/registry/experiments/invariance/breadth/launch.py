@@ -19,7 +19,9 @@ torch.set_default_dtype(torch.float64)
 
 COLS = dict(alt=0, name="", grid=1.0, occ=1.0, persistent=0, units=np.nan, u_tc_bf16=0.0, u_tc_fp8=0.0,
             u_tc_tf32=0.0, u_cc=0.0, u_sfu=0.0, skew=1.0, hbm_bytes=0.0, l2_bytes=np.nan, dep=0.0,
-            graph=1, link_bytes=0.0, link_steps=0.0, link_gpus=1.0, guessed=0, cite="")
+            graph=1, link_bytes=0.0, link_steps=0.0, link_gpus=1.0,
+            nvls_bytes=0.0, net_bytes=0.0, net_steps=0.0, pcie_bytes=0.0, pcie_steps=0.0,
+            comm_sms=0.0, guessed=0, cite="")
 NUM = [c for c, v in COLS.items() if not isinstance(v, str)]
 
 
@@ -54,8 +56,15 @@ THETA = [
     ("c_cta", 1.0e-6, 1.0),       # per-wave CTA scheduling + prologue/epilogue, s
     ("t_launch", 3e-6, 0.7),      # per graph-replayed launch, s
     ("t_host", 8e-6, 0.7),        # extra per eager launch, s
-    ("link_bw", 150e9, 0.5),      # per-GPU unidirectional NVLink achievable, B/s (H200: 450 GB/s/dir)
-    ("link_alpha", 3e-6, 0.7),    # per algorithm step, s
+    # --- fabric tiers: each byte is charged to the tier it crosses (SCHEMA.md, topology)
+    ("link_bw", 300e9, 0.5),      # NVLink via NVSwitch, per-GPU busiest direction, B/s (H200 nominal 450)
+    ("link_alpha", 1.5e-6, 0.7),  # NVLink round trip incl. flag/fence, per algorithm step, s
+    ("nvls_bw", 400e9, 0.7),      # NVSwitch multicast/in-switch reduction (NVLS), per GPU, B/s
+    ("net_bw", 45e9, 0.5),        # NIC/RDMA per GPU (catalog networks/ib-400g: 50 GB/s nominal)
+    ("net_alpha", 5e-6, 0.7),     # network round trip per step, s
+    ("pcie_bw", 50e9, 0.5),       # PCIe Gen5 x16 per GPU, B/s
+    ("pcie_alpha", 2e-6, 0.7),
+    ("comm_bw_sm", 25e9, 0.7),    # per-SM injection rate of SM-driven transfers, B/s
     ("p", 4.0, 0.4),              # smooth-max sharpness
 ]
 # Physical bounds (hard): efficiencies cannot exceed the boost/base clock ratio (~1980/1830 MHz,
@@ -73,7 +82,7 @@ class Chip:
 
 
 def smax(a, b, p):
-    m = torch.maximum(a, b)
+    m = torch.clamp(torch.maximum(a, b), min=1e-30)
     return m * (torch.pow(a / m, p) + torch.pow(b / m, p)) ** (1.0 / p)
 
 
@@ -91,7 +100,14 @@ def launch_time(th, T, chip, form="waves"):
     sf = T["u_sfu"] / e["sfu_rate"]
     units = torch.clamp(T["units"], min=1.0)
     hbm = T["hbm_bytes"]
-    comm = T["link_steps"] * e["link_alpha"] + T["link_bytes"] / e["link_bw"]
+    # fabric: SM-driven transfers are capped by the SMs driving them (comm_sms > 0)
+    cs = T["comm_sms"]
+    def cap(bw):
+        return torch.where(cs > 0, torch.minimum(bw + 0 * cs, cs * e["comm_bw_sm"]), bw + 0 * cs)
+    comm = (T["link_steps"] * e["link_alpha"] + T["link_bytes"] / cap(e["link_bw"])
+            + T["nvls_bytes"] / cap(e["nvls_bw"])
+            + T["net_steps"] * e["net_alpha"] + T["net_bytes"] / e["net_bw"]
+            + T["pcie_steps"] * e["pcie_alpha"] + T["pcie_bytes"] / e["pcie_bw"])
     over = (1 - T["graph"]) * e["t_host"] + e["t_launch"]
     if form == "roofline":
         comp = units * (tc + cc + sf)
