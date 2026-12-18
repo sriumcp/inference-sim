@@ -101,7 +101,7 @@ type TemplateHead struct {
 // Op is one closed-form op of a step: its (G, H) seconds at the step's geometry, times its
 // multiplicity. An op owns its scratch, so a Model's ops are cloned per pricer.
 type Op interface {
-	price(e *coefs, g *geo) (G, H float64)
+	price(e *coefs, g *geo, reqs []engine.Scheduled) (G, H float64)
 	clone() Op
 }
 
@@ -373,7 +373,7 @@ func (m *Model) price(reqs []engine.Scheduled) float64 {
 		if full && !m.inFull[i] {
 			continue
 		}
-		pg, ph := o.price(&m.e, &g)
+		pg, ph := o.price(&m.e, &g, reqs)
 		G += pg
 		H += ph
 	}

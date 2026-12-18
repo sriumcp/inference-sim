@@ -8,6 +8,8 @@
 package expstep
 
 import (
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
+
 	"encoding/json"
 	"fmt"
 	"math"
@@ -136,7 +138,7 @@ func (p *prepOp) tabulate(e *coefs, mns, mnbt int) {
 	}
 }
 
-func (p *prepOp) price(e *coefs, g *geo) (float64, float64) {
+func (p *prepOp) price(e *coefs, g *geo, reqs []engine.Scheduled) (float64, float64) {
 	B, T := g.B, g.T
 	var G, H float64
 	for i := range p.ls {

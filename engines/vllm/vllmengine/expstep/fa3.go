@@ -7,6 +7,8 @@
 package expstep
 
 import (
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
+
 	"encoding/json"
 	"fmt"
 	"math"
@@ -71,7 +73,7 @@ func init() {
 
 func (o *fa3Op) clone() Op { c := *o; return &c }
 
-func (o *fa3Op) price(e *coefs, g *geo) (float64, float64) {
+func (o *fa3Op) price(e *coefs, g *geo, reqs []engine.Scheduled) (float64, float64) {
 	if o.prefill {
 		if g.Bp == 0 {
 			return 0, 0
