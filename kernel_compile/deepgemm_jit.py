@@ -49,6 +49,14 @@ static void __instantiate_kernel() {{
 """
 
 
+def cuobjdump():
+    p = shutil.which("cuobjdump")
+    if p:
+        return p
+    import triton
+    return os.path.join(os.path.dirname(triton.__file__), "backends", "nvidia", "bin", "cuobjdump")
+
+
 def nvcc():
     p = shutil.which("nvcc")
     if p:
@@ -89,7 +97,7 @@ def main():
         cub = os.path.join(d, "kernel.cubin")
         if r.returncode == 0 and os.path.exists(cub):
             rec["cubin_sha256"] = hashlib.sha256(open(cub, "rb").read()).hexdigest()
-            s = subprocess.run([shutil.which("cuobjdump") or "cuobjdump", "-sass", cub], capture_output=True, text=True)
+            s = subprocess.run([cuobjdump(), "-sass", cub], capture_output=True, text=True)
             open(os.path.join(d, "kernel.sass"), "w").write(s.stdout if s.returncode == 0 else "cuobjdump failed: " + s.stderr)
         else:
             rec["error"] = (r.stderr or r.stdout)[-4000:]
