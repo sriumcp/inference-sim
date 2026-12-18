@@ -30,7 +30,10 @@ TRT_KERNELS = {
     "trt_dsa_indexer_topk": (r"\.so", r"(?i)(indexer|mqa_logits|topk_?(prefill|decode)|topKPerRow|top_k_per_row)", None, 24),
 }
 FI_KERNELS = {
-    "fi_moe_grouped_fp8": (r"fused_moe_90\.so", r"KernelPtrArrayTmaWarpSpecialized.*" + E4, None, 12),
+    # fp8 x fp8 grouped GEMM (CollectiveMma on MainloopSm90ArrayTmaGmmaWarpSpecialized, the per-tensor fp8 path);
+    # the mixed-input (w4a8) and blockwise mainloops are other paths
+    "fi_moe_grouped_fp8": (r"fused_moe_90\.so", r"CollectiveMma<cutlass::gemm::MainloopSm90ArrayTmaGmmaWarpSpecialized(FP8FastAccum)?<"
+                           r".*" + E4 + r".*" + E4, r"MixedInput|Blockwise", 16),
     "fi_moe_grouped_bf16": (r"fused_moe_90\.so", r"KernelPtrArrayTmaWarpSpecialized.*cutlass::bfloat16_t", E4, 8),
 }
 # SGLang absorbed-MLA (fa3 backend, both phases): FA3 with q=q_rope (d 64), qv=q_nope (dv 512) -> LargeHeadDimV tile
