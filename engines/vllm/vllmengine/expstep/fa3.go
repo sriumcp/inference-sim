@@ -368,7 +368,7 @@ func (o *fa3Op) at(e *coefs, b, sq, sk, T int, graph bool) (float64, float64) {
 	}
 	m.cc, m.sfu, m.skew = perCC*itMean, perSFU*itMean, skew
 	m.hbm, m.l2, m.dep, m.ilp = hbm, l2, dep, ilp
-	m.uChain, m.uGdep, m.graph = chain*itMean, 0, gr
+	m.uMchain, m.uGdep, m.graph = chain*itMean, 0, gr // fa_core mchain_per_iter: dependent wgmma steps overlap the pipe time
 	n++
 	if splits > 1 { // fa3_combine
 		kK := 128
