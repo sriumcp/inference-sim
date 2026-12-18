@@ -1019,11 +1019,24 @@ def dsv4_topk_calib(df):
         cite2 = "SGL@v0.5.14:python/sglang/jit_kernel/csrc/deepseek_v4/topk_v2.cuh:440-490; register.cuh:16-22; " + AIC_DSV4K + ":1094-1215"
         short = Lm <= 16384
         if short.any():
-            fr = topk_radix(ri[short], R[short], Lv[short], tk[short], 1, cite2 + " (topk_short_transform)",
-                            flat=fl[short], name="topk_v2_short", guessed=0)
-            fr[0]["occ"] = 2.0
-            fr[0].loc[np.isin(fr[0]["row"], ri[short & g21]), "guessed"] = 1
-            parts += fr
+            # round 3: RegisterTopK::run (sglang@v0.5.14:python/sglang/jit_kernel/include/sgl_kernel/deepseek_v4/topk/
+            # register.cuh:39-294; launch_bounds(1024, 2) topk_v2.cuh:61): 16 scores per thread held in registers (4
+            # independent float4 loads, :67-74), 12-bit histogram by shared atomics (:87-98), block scan (warp shuffles
+            # + 2 __syncthreads, :111-149), one scatter pass (:153-215), page transform (:296-299). When the threshold
+            # bin overflows K (need_tiebreak, :156: every flat row) and num_ties = min(num_equal, kMaxTies 1024) > 64,
+            # the block-level path (:276-293) has each of the 32 warps rank num_ties/32 targets against all num_ties
+            # ties (smem reads + compares, then a 5-round warp reduce_sum per target): O(num_ties^2) work at any length.
+            # 0.5.21 rewrote v2 (topk_v2.cuh +829/-346): same structure assumed there, guessed=1.
+            q = short
+            nt_ = np.where(fl[q] & ~g21[q], np.minimum(Lv[q], 1024.0), 0.0)
+            tie_cc = nt_ * nt_ * 6 + nt_ * 5 * 2                 # rank compares + reduce adds
+            tie_chain = np.where(nt_ > 64, nt_ / 32 * 5, 0.0)    # per warp: targets x 5 dependent shuffle rounds
+            parts.append(launch.frame(ri[q], name="topk_v2_short", grid=R[q], occ=2.0,
+                                      u_cc=Lv[q] * 10 + tk[q] * 4 + tie_cc, u_gdep=2.0, u_chain=4.0 + tie_chain,
+                                      hbm_bytes=R[q] * (Lv[q] * 4 + tk[q] * 8 + tk[q] / 64 * 4),
+                                      graph=1, guessed=g21[q].astype(int),
+                                      cite=cite2 + " (topk_short_transform); sglang@v0.5.14:python/sglang/jit_kernel/include/"
+                                           "sgl_kernel/deepseek_v4/topk/register.cuh:39-299 (register top-k, tie path :156,276-293)"))
         lg = ~short
         if lg.any():
             cs = 8.0

@@ -7,8 +7,9 @@ data cannot separate), which is kept and paired with the data that would separat
 neither `launch.py` nor any lowering; they are tested by reparametrising outside the evaluator
 (`breadth/coef_audit.py`, results in `breadth/results/coef-audit-*.json`).
 
-Fitted values: `r2` = `breadth-h200_sxm-r2-light.json`; `warm` = `bounds-r3-warm.json` (the better basin,
-BOUNDS_R3.md section 1); `r3a` = `breadth-h200_sxm-r3a.json` (section 4). All on the H200 SXM rows of AISimulate.
+Fitted values in section 1: `r2` = `breadth-h200_sxm-r2-light.json`; `warm` = `bounds-r3-warm.json` (the better basin,
+BOUNDS_R3.md section 1). The round-3 fits r3b (24 coefficients) and r3p (physical map) are in section 3. All on the
+H200 SXM rows of AISimulate.
 
 ## Sources (keys used below)
 
@@ -192,46 +193,103 @@ After P1-P6 theta has 17 fitted coefficients, each one hardware quantity:
 f_tc, eps_mma2, eps_cc (flagged: analysis gap), eta_hbm, bw_sm (P7 pending), l2bw, lat, t_chain, c_cta, t_launch,
 t_drv, t_pyop, link_bw, link_alpha, net_bw, net_alpha, comm_bw_sm; plus pcie_* as catalog constants.
 
-## 3. Light refit of the physical merges
+## 3. The physical merges: light refits and the real fit (r3p)
 
-Method (`coef_audit.py merge`): the variant is a linear map in log space (tie = same coordinate plus a documented
-log offset, fixed = removed), except P3 (`t_host_eval = t_pyop + t_drv`). Waves form, one start warm from the reference
-theta projected onto the variant, Adam 150 + L-BFGS 150 (as Fitter.fit), the r3a sample (34,964 rows, 179 families,
-537,881 launches; rebuilt by `bounds_r3.build`, identical to run_breadth's loading). In-sample and S2 (3 family folds,
-run_breadth's fold assignment), loss = data + prior. Variants: `base`, `eps_tc` (P1), `clock` (P1+P2), `host` (P3),
-`nvls_link` (P4), `physical` (P1-P5 together), and, for P6 only as a bracket, `p_hard` (p = 60) and `p_sum` (p = 1).
-P5 needs no refit: no launch has PCIe traffic, so the data loss is unchanged exactly and only the prior term changes.
+**Applied.** P1-P5 are now the parametrisation behind `run_breadth.py --theta-map physical` (class `ThetaMap`): the fitter
+optimises 18 reduced coefficients (f_tc, eps_cc, eta_hbm, bw_sm, l2bw, lat, c_cta, t_launch, t_drv, link_bw, link_alpha,
+net_bw, net_alpha, comm_bw_sm, eps_mma2, t_pyop, t_chain, p); `LaunchModel` expands them to the 24 names `launch.py`
+reads, so every consumer is unchanged. The result stores `theta` (24 names, log) and `theta_sd` (delta method) as before,
+plus `theta_reduced`, `theta_reduced_sd` (Laplace) and `theta_map`. `launch.py` is untouched. Without the flag the
+runner is unchanged (the fingerprint only gains a key when the flag is set).
 
-STATUS: not run yet. r3a died twice without output (memory); per the coordinator no fit runs until
-`breadth/results/breadth-h200_sxm-r3a.json` exists. Command once it does:
-`OMP_NUM_THREADS=4 python breadth/coef_audit.py merge base eps_tc clock host nvls_link physical p_hard p_sum`
-(results: `breadth/results/coef-audit-merge.json`).
+**Light refits** (`coef_audit.py merge`, waves, 1 start warm from r3a projected, the r3a sample, S2 = 3 family folds;
+family medians of |rel. err|; loss = data + prior):
+
+| variant | free | loss | in | S2 | S2 p90 |
+|---|---|---|---|---|---|
+| base (24) | 24 | 299,076 | 0.166 | 0.176 | 0.476 |
+| eps_tc (P1) | 22 | 300,786 | 0.170 | 0.179 | 0.473 |
+| clock (P1+P2) | 21 | 304,428 | 0.172 | 0.188 | 0.450 |
+| host (P3) | 24 | 299,078 | 0.166 | 0.176 | 0.476 |
+| nvls_link (P4) | 23 | 299,124 | 0.166 | 0.176 | 0.476 |
+| physical (P1-P5) | 18 | 304,476 | 0.176 | 0.187 | 0.451 |
+| p = 20 (near-max) | 23 | 299,357 | 0.169 | 0.174 | 0.466 |
+| p = 1 (sum) | 23 | 318,494 | 0.194 | 0.198 | 0.476 |
+
+P3, P4, P5 are free (loss change < 0.02%). P1 costs 0.6% of the loss, P2 another 1.2%: the data want MUFU at 1.8e12/s,
+0.47x the documented 16/clk/SM, and fp8 / tf32 at their own efficiencies. Both are lowering gaps, not hardware: u_sfu
+undercounts (exp = ex2 + FMUL, softmax rescale) or SFU work is serial with the MMA; eps_tf32 = 0.22 is the mhc per-unit
+FLOP bug (BOUNDS_R3 item 1). p = 20 loses nothing out of sample (S2 0.174): p's value is not what the data need, the
+per-launch overlap is (P6). p = 60 gives NaN gradients in `smax`, so 20 stands for the hard max.
+
+**Real fit r3p** (`run_breadth.py --per-family 300 --forms waves --folds 3 --starts 3 --jobs 3 --theta-map physical
+--init r3b --tag r3p`; 251 s) against r3b (same sample, 24 coefficients). Family medians; tau = spread of the
+per-family offsets.
+
+| | in | S1 | S2 | tau | families <= 2x floor (S1 / in) | at bound |
+|---|---|---|---|---|---|---|
+| r3b | 0.166 | 0.174 | 0.178 | 0.316 | 12 / 14 of 179 | none |
+| r3p | 0.177 | 0.187 | 0.188 | 0.308 | 12 / 12 of 179 | none |
+
+| group (in / S1 / S2) | r3b | r3p |
+|---|---|---|
+| attention | 0.237 / 0.241 / 0.266 | 0.239 / 0.237 / 0.251 |
+| comm_misc | 0.213 / 0.244 / 0.214 | 0.213 / 0.248 / 0.219 |
+| gemm | 0.130 / 0.131 / 0.141 | 0.131 / 0.122 / 0.129 |
+| linear | 0.171 / 0.188 / 0.208 | 0.165 / 0.177 / 0.184 |
+| mla | 0.152 / 0.160 / 0.165 | 0.166 / 0.175 / 0.180 |
+| moe | 0.165 / 0.186 / 0.179 | 0.170 / 0.178 / 0.177 |
+| sparse | 0.217 / 0.220 / 0.214 | 0.199 / 0.206 / 0.208 |
+
+S2 improves in attention, gemm, linear, sparse and moe; it worsens in mla and comm_misc. Families that got worse are
+those whose miss a per-dtype or per-pipe coefficient used to absorb: Marlin MoE x5 (0.07-0.09 -> 0.16-0.31, now
+under-predicted; eps_mma2 rose to 0.51, and Marlin is mma.sync fp16, so its residual is in its lowering), mhc
+`dg_splitk` (0.06 -> 0.24: the tf32 FLOP over-count is now visible), `context_attention/fa3/fp8` (0.16 -> 0.24), and
+`generation_mla/flash_attention` (0.08 -> 0.23). Better: DSV4 paged MQA logits (0.72 -> 0.08, 0.64 -> 0.12), Marlin
+int4, Triton attention, DSV4 top-k. 33 families got worse by > 2 points, 22 better.
+
+Values that moved (r3p vs r3b, natural units): eps_tf32 0.22 -> 0.90 (= f_tc), eps_fp8 0.83 -> 0.90, eps_bf16
+0.93 -> 0.90; sfu_rate 1.8e12 -> 3.5e12 (inside its documented range); eps_cc 0.99 -> 0.42 (absorbs the SFU and
+mix gap: flagged); eps_mma2 0.36 -> 0.51 (LUO 0.68); lat 124 -> 150 ns (LUO: 133-242); nvls_bw 455 -> 389 GB/s (= link_bw);
+t_drv 20.2 us (eager surcharge 21.8 us with t_pyop 1.6 us); p 5.7 -> 5.0. Still outside their physical ranges at r3p:
+bw_sm 532 GB/s (> 253 GB/s L1 port), l2bw 11.1 TB/s (> ~8.9), t_chain 118 ns (> 60), t_pyop 1.6 us (< 2), eps_cc.
 
 ## 4. Statistical redundancy (kept; data named to separate it)
 
-STATUS: waits for the r3a theta. `coef_audit.py hess` computes, at that theta: the exact Hessian of the total loss,
-the posterior covariance/correlation on the free coordinates, the eigen-decomposition, the weak directions of the
-prior-whitened data Hessian (eigenvalue < 1: the data say less than the prior), each direction's information by family,
-the expected gain from loading every AISimulate row of the same families (3,876,604 rows in the full tables against
-34,964 sampled; raw 1/sigma^2 weights, J of the sampled rows extrapolated by row count), and the shrinkage that
-published microbenchmarks would give as priors (LUO latencies, mma.sync ratio, L2 bandwidth; FA3/PG MUFU; NCCL link).
-Known before the fit (sample structure, `results/coef-audit-sample.pkl`):
+`coef_audit.py hess` at r3b (24) and r3p (18). Two covariances: Laplace (inverse Hessian, trusts the model) and the
+family-cluster sandwich H^-1 (sum_f g_f g_f^T) H^-1 (what redrawing the families would do; includes misfit). The Laplace
+sds are 0.002-0.05 log for everything with data, so only the sandwich is informative. Results:
+`breadth/results/coef-audit-hess.json` (r3b), `coef-audit-hess-physical.json` (r3p).
 
-| coefficient(s) | rows / families in the sample that exercise it | consequence |
-|---|---|---|
-| pcie_bw, pcie_alpha | 0 / 0 | unidentified (P5) |
-| eps_tf32 | 665 rows / 10 families, all mhc | identified by one kernel class only |
-| nvls_bw | 201 rows / 5 families | weak; with the comm_sms cap, only the 132-SM all-reduce rows |
-| net_bw, net_alpha | 456 rows / 4 DeepEP families | one library carries both |
-| t_host (graph=0) | 2,875 rows / 17 families | includes sync/D2H rows (P3) |
-| t_pyop (host_ops) | 2,000 rows / 12 families | disjoint from the t_host families |
-| eps_mma2 | 1,785 rows / 21 families | Triton attention + Marlin |
-| bw_sm | inactive at the fitted value (cap never binds) | flat direction |
+**At r3b (24 coefficients)**, sandwich |corr| > 0.8: p-bw_sm -0.99, p-eps_fp8 -0.96, bw_sm-eps_fp8 0.95,
+t_chain-t_launch -0.92, t_chain-bw_sm -0.83, t_launch-bw_sm 0.82, p-t_chain 0.82 (Laplace: only p-eps_fp8 -0.83).
+Sloppiest robust directions (sd in log): comm_bw_sm 1.75; p - bw_sm + comm_bw_sm 0.85; t_pyop - t_host 0.40;
+lat - eps_cc 0.36; eps_cc 0.25; t_host + t_pyop 0.21. Unidentified: pcie_bw, pcie_alpha (no rows).
+
+**At r3p (18)** the merges removed the big cluster (it ran through eps_fp8): sandwich sd of p 0.74 -> 0.10, bw_sm
+0.70 -> 0.17. Remaining, all physically distinct, so kept:
+
+| rank | weak direction (r3p, robust sd log) | carried today by | data that separate it (public) | expected gain |
+|---|---|---|---|---|
+| 1 | comm_bw_sm (7.3; inactive: fitted = link_bw, the SM cap never binds) | vLLM custom AR graph (88% of info) | SM-limited transfers: NCCL with NCCL_MIN/MAX_NCHANNELS swept, DeepEP `num_sms` sweeps, nvbandwidth SM-copy tests with few SMs (NVB); AISimulate comm rows beyond the sample | all AISimulate rows: 3.9x info; an NVB-style prior (sd 0.3) -> sd 0.30 |
+| 2 | lat (0.37), with bw_sm, l2bw, t_launch | FA4 decode (24%), Triton fp8_block GEMM | latency-bound single-wave launches at small M / short KV (u_gdep, dep > 0, units < SMs): AISimulate decode attention + small GEMM rows not sampled; LUO pointer chase (478.8 clk) as a prior | all rows: 50x; LUO prior (sd 0.15) -> sd 0.14 |
+| 3 | t_drv vs t_pyop (0.22 / 0.17; corr -0.51 Laplace) | disjoint families: eager graph=0 (sglang DSA indexer, MSA decode) vs host_ops (wideep context MLA) | rows with both an eager launch and a counted framework op; the same op timed eager and graph-replayed (AISimulate custom-AR `_graph` vs eager collections; vLLM CI eager-mode benchmarks); a host microbenchmark of cudaLaunchKernel and of an empty ATen op on the Xeon 8480C host | all rows: 21x (t_pyop), 48x (t_drv) |
+| 4 | bw_sm (0.17), corr 0.69 with l2bw and t_launch | CUTLASS fp8_scaled_mm (27%), Triton decode attention | memory-bound launches with few CTAs (grid < 132): small-batch decode, split-K off; AISimulate gemm small-M rows (n_full/n_sample ~550 for gemm) | all rows: 172x |
+| 5 | l2bw - t_launch (corr 0.87) | mhc FMA, MSA Triton | large-reuse launches (l2_bytes >> hbm_bytes) at sizes where launch cost is negligible, against tiny launches; LUO L2 throughput (4472 B/clk) as a prior | prior (sd 0.2): sd 0.11 -> 0.09 |
+| 6 | net_alpha - net_bw (DeepEP only, 4 families) | DeepEP normal/LL | a second inter-node library (NCCL internode in AISimulate, if collected; nccl-tests multi-node results) | all rows: 1.4x (data are already all sampled) |
+| 7 | link_alpha - link_bw | custom AR / TRT-LLM AR, NCCL | NCCL message-size sweeps from 8 B to 8 GB (latency floor vs plateau, NCB, NCCL); ring vs NVLS at the same sizes | all rows: 14x |
+| 8 | eps_cc (0.03 robust, but 35% from one family) | glm5 fast_topk (35%), generation_mla flash_attention | CUDA-core-bound kernels from other libraries (Triton norms, sampling, quant kernels) after counting issue slots | all rows: 72x |
+
+"all rows" = expected information along that direction if every AISimulate row of the same families (3,876,604 against
+34,964 sampled) were used, with raw 1/sigma^2 weights; with the family-normalised weights the runner uses, more rows of
+an existing family add no weight, so the gain needs either per-row weights or new families. FPM development cells constrain
+the step-level terms (t_launch, t_drv, t_pyop via host-bound decode steps) and are not used here (amendment 6).
 
 ## 5. Recommendation per coefficient
 
-Physical decisions (section 2) are final in substance; section 3 only checks that nothing breaks. Proposed changes
-to `launch.py` (not made): THETA, BOUNDS and the evaluator lines named.
+Physical decisions (section 2) are final in substance; section 3 only checks that nothing breaks. P1-P5 are applied
+through `--theta-map physical` (section 3); P6 (p) waits for the cycle evaluator now being added to `launch.py`; P7
+needs a new phi field. The proposed bounds are not applied yet (the map keeps launch.py's bounds).
 
 | coefficient | decision | reparametrisation / action | proposed bounds (source) |
 |---|---|---|---|
@@ -260,6 +318,5 @@ to `launch.py` (not made): THETA, BOUNDS and the evaluator lines named.
 | comm_bw_sm | keep | candidate for P7's Little's-law form with the remote latency | 15-35 GB/s |
 | p | **replace by structure** (P6) | per-launch overlap from the descriptors (max of pipelined pipes + fill; sum of serialised phases) | - |
 
-Also found: `run_breadth.py --init` reads a runner result's `forms.waves.theta` as natural units and takes `np.log`
-(line 161), but those values are already log: the r2-light warm start in r3a is NaN (the RuntimeWarning in r3a.log) and is
-silently discarded; only `bounds-r3-warm.json` (a bounds_r3 result, read correctly) warm-starts r3a.
+Also found (fixed since by another agent): `run_breadth.py --init` read a runner result's theta as natural units and
+took `np.log`, so the r2-light warm start in the first r3a attempts was NaN and silently discarded.

@@ -152,7 +152,8 @@ def launch_time(th, T, chip, form="waves"):
     t_hbm = hbm / bw
     t_l2 = T["l2_bytes"] / torch.minimum(e["l2bw"] + 0 * active, active * e["l2bw"] / S * 2)
     if form == "cycle":
-        comp = torch.where(T["n_iter"] > 0, cycle_comp(e, T, chip, per_unit, ch, occ_eff, waves, active, hbm),
+        comp = torch.where(T["n_iter"] > 0, cycle_comp(e, T, chip, per_unit, (tc + cc + sf) / ilp, ch, occ_eff,
+                                                       waves, active, hbm),
                            comp)
         body = torch.maximum(torch.maximum(comp, t_hbm), t_l2)       # aggregate DRAM / L2 limits, hard max
     else:
@@ -160,7 +161,7 @@ def launch_time(th, T, chip, form="waves"):
     return body + T["dep"] * e["lat"] + waves * e["c_cta"] + comm + over
 
 
-def cycle_comp(e, T, chip, per_unit, ch, occ_eff, waves, active, hbm):
+def cycle_comp(e, T, chip, per_unit, per_stream, ch, occ_eff, waves, active, hbm):
     """Explicit software pipeline of one CTA (form cycle), from the kernel's descriptor:
 
       a   = load time of one stage (st_bytes) at this SM's share of the memory system: DRAM share
@@ -168,10 +169,12 @@ def cycle_comp(e, T, chip, per_unit, ch, occ_eff, waves, active, hbm):
             min(2*l2bw/S, l2bw/active) for all of it (two pipes, the slower binds)
       b   = MMA / CUDA-core / SFU work of one k-iteration at SM rates (the unit's work / n_iter;
             ilp streams overlap as in waves)
-      c   = serial on-chip steps (u_chain) and unpipelined global loads (u_gdep) per iteration
-      one iteration of one CTA in steady state = max(b + c, (lat + a + b + c) / stages):
-            the consumer's own work, or the stage ring's round trip (load issue -> data -> MMA ->
-            release) shared by `stages` buffers in flight (Little's law)
+      c   = serial on-chip steps (u_chain) and unpipelined global loads (u_gdep) per iteration,
+            paid by each of the ilp consumer streams (warpgroups) on its own path
+      w   = one stream's path per iteration: its share (tc + cc + sfu) / ilp of the work, plus c
+      one iteration of one CTA in steady state = max(b, w, (lat + a + w) / stages):
+            the SM's pipes, one consumer's serial path, or the stage ring's round trip (load issue
+            -> data -> consume -> release) shared by `stages` buffers in flight (Little's law)
       prologue = lat + pro_bytes + one stage (pipeline fill);  epilogue = epi_bytes stored + epi_cc
       per tile, steady state: (1-epi_hidden) * max(epi, pro_hidden*pro) + (1-pro_hidden) * pro
             pro_hidden: the producer prefetches the next tile during this tile's epilogue
@@ -190,7 +193,8 @@ def cycle_comp(e, T, chip, per_unit, ch, occ_eff, waves, active, hbm):
     a = T["st_bytes"] * spb
     b = per_unit * S / n
     c = ch / n
-    it = torch.maximum(b + c, (e["lat"] + a + b + c) / stg)
+    wst = per_stream * S / n + c
+    it = torch.maximum(torch.maximum(b, wst), (e["lat"] + a + wst) / stg)
     pro = e["lat"] + T["pro_bytes"] * spb + a
     epi_c = T["epi_cc"] / (chip.fp32 * e["eps_cc"] / S)
     epi = T["epi_bytes"] * spb + epi_c
