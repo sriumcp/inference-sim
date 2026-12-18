@@ -90,3 +90,26 @@ themselves from being fitted to the data:
 - NVIDIA's FPM forward-pass dataset (huggingface nvidia/aisimulate-fpm-dataset @ ab834fc9) is
   SEALED: not used for fitting, diagnosis or any lowering decision until the final step-level
   check, which composes per-op predictions with frozen theta. Its result is reported as is.
+
+## Amendment 6: FPM split into development and sealed hold-out (declared 2026-12-18)
+Declared before any FPM row is scored. What has been seen so far: the file list, the parquet
+schema, and the first 3 rows of MiniMax-M2.7 vLLM 0.25.1 pure-tp4 (schema check only).
+FPM = huggingface nvidia/aisimulate-fpm-dataset @ ab834fc9 (Apache-2.0), H200 slice.
+- DEVELOPMENT (unsealed, usable for composition design, diagnosis and fitting):
+  MiniMax-M2.7 on vLLM 0.25.1, every parallel mode (pure-tp2/tp4, tep2/tep4, dep2/dep4),
+  including its history/ re-measurements.
+- SEALED (amendment 5 rules unchanged): every other H200 FPM cell: GLM-5.3-Flash on vLLM 0.31.0
+  and SGLang 0.5.20 (tp4, tp8), DeepSeek-V4.1-Flash on SGLang. It tests a new model and a new
+  engine at once. Cells may move from sealed to development only by a dated amendment
+  declared before that cell is scored.
+FPM scoring, fixed now:
+- Unit: one FPM row (a forward step; latency_ms is milliseconds; total_prefill_tokens and
+  total_kv_read_tokens are summed over the batch).
+- Metric: median and p90 |relative error| per (cell, workload_kind) and pooled.
+- Step floor: robust spread (1.4826 MAD / sqrt 2) of log latency between the current and the
+  history/ re-measurement of the same cell and batch composition, where both exist; reported
+  next to every error.
+- Baseline: today's BLIS kernel on the same rows (engines/vllm/kerneltests bandprobe, current
+  registry coefficients), scored identically.
+- Coefficients for the FPM prediction are the kernel-level fit (frozen); any step-level term
+  (host, overlap) is a hardware coefficient fitted on DEVELOPMENT rows only.
