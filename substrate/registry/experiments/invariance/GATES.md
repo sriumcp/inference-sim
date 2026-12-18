@@ -130,3 +130,17 @@ End-to-end (BLIS simulator; cells, metrics and floor fixed in e2e/PREREG.md befo
 Lowering rule restated: structure comes from code analysis of the exact engine and kernel versions
 that produced each measurement; model dimensions come from the catalog graph; pricing uses only the
 per-chip coefficients. BLIS's own plan is a cross-check, never the source of structure.
+
+## Amendment 8: admission rule for any new coefficient (declared 2026-12-18)
+A coefficient joins theta only if all hold, written down in COEFFICIENTS.md before it is fitted:
+1. Physical meaning: it names one hardware rate, latency or capacity (a pipe, a link, a memory,
+   a CPU's cost for one defined unit of work), with units, and a datasheet or microbenchmark range
+   that bounds it.
+2. Keyed to hardware only: its value may differ by GPU SKU, host CPU SKU, NIC, switch or link,
+   never by kernel, engine, engine version, model or workload.
+3. Not a patch: the residual it would absorb is shown NOT to be a lowering or analysis gap: the
+   code path was read at the version that ran, the work counts are complete, and the miss is
+   systematic across at least two families or engines that share the hardware resource.
+4. Identified: named data constrain it (which rows, which regime); its fitted value lands inside
+   the physical range; and the S2 (unseen-family) error does not get worse when it is added.
+Failing any of these, the fix belongs in the lowering, or the gap is reported as unexplained.
