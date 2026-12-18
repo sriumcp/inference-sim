@@ -486,11 +486,43 @@ def build_blis():
     return out
 
 
-def default_hook_cmd():
+def default_hook_cmd(theta=None):
     p = os.path.join(EXP, "step", "stepmodel.py")
     if not os.path.exists(p):
         raise SystemExit(f"{p} does not exist yet; pass --hook-cmd (e.g. a stub) to test the hook mode")
-    return f"{shlex.quote(sys.executable)} {shlex.quote(p)} --serve"
+    cmd = f"{shlex.quote(sys.executable)} -I {shlex.quote(p)} --serve"
+    if theta:
+        cmd += f" --theta {shlex.quote(os.path.abspath(theta))}"
+    return cmd
+
+
+def cell_recipe(c):
+    """The step recipe for the cell's measured engine version. BLIS's init line carries BLIS's pin
+    (s.UpstreamVersion), not the measured one, so the cell's version is passed as --recipe:
+    '0.22.0' -> vllm-0.22.0; '0.35.0-dev+g<sha> (...)' -> vllm-0.35.0 (stepmodel.recipe_for's rule);
+    the custom 'minimax-m3' image has no release number -> vllm-0.35.0, the only recipe with the
+    MiniMax-M3 layers (named a deviation)."""
+    v = str(c.get("version") or "")
+    if not re.match(r"^v?\d", v):
+        return "vllm-0.35.0", f"engine version {v!r} has no release number: step recipe vllm-0.35.0"
+    v = v.split()[0].split("+")[0].replace("-dev", "").lstrip("v")
+    name = f"vllm-{v}"
+    if not os.path.exists(os.path.join(EXP, "step", "recipes", name + ".py")):
+        return "vllm-0.35.0", f"no step recipe for {v}: vllm-0.35.0"
+    return name, None
+
+
+def cell_hook_cmd(c, hook_cmd, rec):
+    """The per-cell hook command: EP and the measured version's recipe go on the command line,
+    because the init line carries neither (EP lives in the parallel block, not the engine block;
+    the init version is BLIS's pin). TP, the engine settings and host_cpu come in the init line."""
+    if "stepmodel.py" not in hook_cmd:
+        return hook_cmd
+    recipe, dev = cell_recipe(c)
+    if dev:
+        rec.setdefault("deviations", []).append(dev)
+    ep = c["tp"] if c.get("enable_expert_parallel") else 1
+    return f"{hook_cmd} --ep {ep} --recipe {recipe}"
 
 
 def prepare(c, args, blis):
@@ -591,6 +623,7 @@ def run_cell(c, args, blis, hook_cmd):
         # BLIS's own pricing does not read the host: one run serves every repeat's host.
         runs = {"all": None}
     else:
+        hook_cmd = cell_hook_cmd(c, hook_cmd, rec)
         rec["hook_cmd"] = hook_cmd
         runs = {}
         for h in rec["hosts"]:
@@ -603,7 +636,10 @@ def run_cell(c, args, blis, hook_cmd):
             e[STEPCOST_ENV + "_HOST_KEY"] = key
             e[STEPCOST_ENV + "_HOST_CPU"] = cpu
         tag = c["id"] if key == "all" else c["id"] + "." + key.replace("|", "+").replace("@", "-")
-        rec["runs"][key] = simulate(cmd, e, args.out, tag, c, scored)
+        old = None
+        if c["id"] in args.reuse_ids or os.path.exists(os.path.join(args.out, tag + ".done")):
+            old = reuse_run(args.out, tag, c, scored)
+        rec["runs"][key] = old or simulate(cmd, e, args.out, tag, c, scored)
     first = next(iter(rec["runs"].values()))
     if "error" in first:
         rec["error"] = first["error"]
@@ -618,6 +654,19 @@ def run_cell(c, args, blis, hook_cmd):
         rec["revisions"] = first.get("revisions")
     rec["wall_s"] = time.time() - t_start
     return rec
+
+
+def reuse_run(out_dir, tag, c, scored):
+    """A finished run's metrics from its saved Result and gaps (--reuse), or None."""
+    rp, gp = os.path.join(out_dir, tag + ".result.json.gz"), os.path.join(out_dir, tag + ".gaps.jsonl.gz")
+    if not (os.path.exists(rp) and os.path.exists(gp)):
+        return None
+    res = json.loads(gzip.open(rp).read())
+    gaps = {}
+    for line in gzip.open(gp).read().splitlines():
+        g = json.loads(line)
+        gaps[g["id"]] = g["gaps_us"]
+    return {"reused": True, "metrics": metrics_of(res, c, scored, gaps), "revisions": res.get("revisions")}
 
 
 def simulate(cmd, env, out_dir, tag, c, scored):
@@ -636,6 +685,7 @@ def simulate(cmd, env, out_dir, tag, c, scored):
             gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as f:
         f.write(p.stdout)
     gaps = None
+    done = os.path.join(out_dir, tag + ".done")
     if os.path.exists(gaps_path):
         gaps = {}
         with open(gaps_path, "rb") as f:
@@ -646,6 +696,7 @@ def simulate(cmd, env, out_dir, tag, c, scored):
         with open(gaps_path + ".gz", "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as f:
             f.write(blob)
         os.remove(gaps_path)
+        open(done, "w").close()
     out["metrics"] = metrics_of(res, c, scored, gaps)
     out["revisions"] = res.get("revisions")
     return out
@@ -674,19 +725,32 @@ def main():
     ap.add_argument("--mode", choices=["baseline", "hook"], default="baseline")
     ap.add_argument("--check", action="store_true", help="build documents and run the start-up checks only")
     ap.add_argument("--hook-cmd", help="command for the hook mode (default: step/stepmodel.py --serve)")
+    ap.add_argument("--theta", help="theta JSON passed to stepmodel.py (default: its own default)")
     ap.add_argument("--blis", help="a built blis binary (default: build one)")
     ap.add_argument("--out", help="output directory (default e2e/results/<mode>)")
     ap.add_argument("--only", help="comma-separated cell ids")
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 3))
     ap.add_argument("--gomaxprocs", type=int, default=2)
+    ap.add_argument("--reuse-log", nargs="*", default=[],
+                    help="logs of an interrupted run: cells they list as finished are reused from their saved "
+                         "Result and gaps (runs that wrote a .done marker are always reused)")
     args = ap.parse_args()
+    args.reuse_ids = set()
+    for lp in args.reuse_log:
+        for line in open(lp):
+            m = re.match(r"^(\S+): ttft ", line)
+            if m:
+                args.reuse_ids.add(m.group(1))
     args.out = os.path.abspath(args.out or os.path.join(E2E, "results", args.mode + ("-check" if args.check else "")))
     os.makedirs(args.out, exist_ok=True)
     cells = [c for path in args.cells for c in load_cells(path)]
     if args.only:
         want = set(args.only.split(","))
         cells = [c for c in cells if c["id"] in want]
-    hook_cmd = (args.hook_cmd or default_hook_cmd()) if args.mode == "hook" and not args.check else None
+    # Cells whose step model shares an op-cache key (code/theta/graph/config) run next to each other.
+    cells.sort(key=lambda c: (c["model"], cell_recipe(c)[0], c["tp"], c["dp"], bool(c.get("enable_expert_parallel")),
+                              json.dumps(c.get("settings") or {}, sort_keys=True), c["isl"], c["osl"], c["concurrency"]))
+    hook_cmd = (args.hook_cmd or default_hook_cmd(args.theta)) if args.mode == "hook" and not args.check else None
     blis = os.path.abspath(args.blis) if args.blis else build_blis()
     # One `blis fields` per deployment shape, done serially before the pool so the cache is shared.
     recs, t0 = [], time.time()
