@@ -33,6 +33,9 @@ from fit_torch import Fitter  # noqa: E402
 META = {"framework", "version", "device", "op_name", "latency", "t", "collection", "fw", "kernel_source",
         "family", "group", "table", "backend", "runtime_run_id", "collector_attempt_id"}
 MAD = 1.4826
+# (dir, table, kernel_source) -> reason: measured quantity is not the duration of a kernel
+# sequence (a lowering module documents and cites each); scored nowhere, listed in the result.
+EXCLUDED = {}
 
 
 def tables():
@@ -42,6 +45,7 @@ def tables():
         loaders = getattr(mod, "LOADERS", {})
         for k, fn in mod.TABLES.items():
             out[k] = (os.path.basename(f)[6:-3], fn, loaders.get(k))
+        EXCLUDED.update(getattr(mod, "EXCLUDE", {}))
     return out
 
 
@@ -145,6 +149,14 @@ def main():
             continue
         if "kernel_source" not in d:
             d["kernel_source"] = table
+        drop = [ks for (dd, tt, ks) in EXCLUDED if dd == dname and tt == table]
+        if drop:
+            x = d["kernel_source"].isin(drop) | ("*" in drop)
+            if x.any():
+                print(f"excluded {group}:{table}: {int(x.sum())} rows ({sorted(set(drop))})", file=sys.stderr)
+                d = d[~x]
+            if len(d) == 0:
+                continue
         if "phase" in d and table.startswith("wideep_deepep"):
             d["kernel_source"] = d["kernel_source"].astype(str) + "/" + d["phase"].astype(str)
         d["table"], d["group"] = table, group
@@ -178,7 +190,8 @@ def main():
     colls = D["collection"].unique(); rng.shuffle(colls)
     fam_fold = {f: i % a.folds for i, f in enumerate(fams)}
     col_fold = {c: i % a.folds for i, c in enumerate(colls)}
-    res = {"tag": a.tag, "n_rows": len(D), "n_families": len(fams), "forms": {}}
+    res = {"tag": a.tag, "n_rows": len(D), "n_families": len(fams), "forms": {},
+           "excluded": {"/".join(k): v for k, v in EXCLUDED.items()}}
     for form in a.forms.split(","):
         out = pd.DataFrame(index=D.index)
         f_in, p = fit_predict(form, chip, D, L, sig, w, allr, allr, a.starts)
