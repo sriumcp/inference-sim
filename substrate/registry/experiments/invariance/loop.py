@@ -519,6 +519,10 @@ def gate(ok):
     return "PASS" if ok else "FAIL"
 
 
+def ids_of(st, a):
+    return st.get("ids") or []
+
+
 def summarize(st, prev, a):
     L = ["# Round-3 integration pipeline (loop.py), development data only", "",
          f"Tree `{st['tree']}` ({st['frozen']}); theta `{st['theta_name']}` (selected: {st['selected']}); "
@@ -576,6 +580,14 @@ def summarize(st, prev, a):
         for name, v in e.items():
             L.append(f"| {name} | {v['n']} | {pct(v['med'])} | {pct(v['bias'], True)} | {pct(v['today'])} | "
                      f"{pct(v['prev_round'])} (n={v['prev_n']}) | {pct(v['floor'])} |")
+    ec = st.get("e2e_cells")
+    if ec:
+        L += ["", f"e2e cells: {ec['run']} of {len(ids_of(st, a))} priced (pricer {', '.join(ec['pricer']) or '-'}); "
+              f"{len(ec['not_ported'])} not yet ported to the Go step IR; {len(ec['failed'])} failed."]
+        for i, why in sorted(ec["not_ported"].items()):
+            L.append(f"- not ported: `{i}`: {why[:240]}")
+        for i, why in sorted(ec["failed"].items()):
+            L.append(f"- failed: `{i}`: {why}")
     L += ["", "## Wall time per stage (s; concurrent stages overlap)", "", "| stage | wall |", "|---|---|"]
     L += [f"| {s} | {t:.0f} |" for s, t in st["times"].items()] + [f"| **total** | **{st['wall']:.0f}** |"]
     if NOTES:
@@ -632,7 +644,7 @@ def main():
     if missing:
         raise SystemExit(f"DIAG names cells not in cells_dev.yaml: {missing}")
     ids = dev_ids if a.full else DIAG
-    st = {"tree": tree, "frozen": R, "kernel": {}, "time": time.strftime("%F %T")}
+    st = {"tree": tree, "frozen": R, "kernel": {}, "time": time.strftime("%F %T"), "ids": ids, "step_path": a.step_path}
     with cf.ThreadPoolExecutor(8) as ex:
         f_blis = ex.submit(build_blis, R, a.blis) if not a.no_e2e else None
         f_base = ex.submit(lambda: e2e_baseline(X, *f_blis.result(), dev_ids, max(1, cap // 3))) if f_blis else None
@@ -669,6 +681,11 @@ def main():
             if not s_prev:
                 NOTES.append(f"no previous round at {a.prev}")
             st["e2e"] = e2e_stats(s_today, s_prev, ids)
+            cells = json.load(open(os.path.join(hook, "summary.json")))["cells"]
+            st["e2e_cells"] = {"run": sum(1 for r in cells if r["id"] in ids and r.get("metrics")),
+                               "not_ported": {r["id"]: r["not_ported"] for r in cells if r["id"] in ids and r.get("not_ported")},
+                               "failed": {r["id"]: str(r.get("error"))[:200] for r in cells if r["id"] in ids and r.get("error")},
+                               "pricer": sorted({p for r in cells if r["id"] in ids for p in (r.get("step_pricer") or {}).values()})}
         st["fpm"] = fpm_stats(f_fpm.result())
         st["fpm_dir"] = f_fpm.result()
     st["wall"] = time.time() - t0
@@ -677,7 +694,7 @@ def main():
     prev = None
     if os.path.exists(hist):
         lines = [json.loads(x) for x in open(hist) if x.strip()]
-        prev = next((x for x in reversed(lines) if x.get("full") == a.full), None)
+        prev = next((x for x in reversed(lines) if x.get("full") == a.full and x.get("step_path", "hook") == a.step_path), None)
     st["full"] = a.full
     md = summarize(st, prev, a)
     os.makedirs(os.path.join(LOOP, "runs"), exist_ok=True)

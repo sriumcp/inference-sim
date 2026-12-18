@@ -1209,8 +1209,11 @@ def topk_v2_dsv4(ri, R, Lv, Lm, tk, fl, g21, cite2):
         # tie-break only when the tied threshold bin overflows K: need_tiebreak = num_equal + num_above > K (kMaxTolerance 0,
         # register.cuh:19,156); a row with length <= K takes the trivial path (topk_v2.cuh:238,302,330)
         nt_ = np.where(fl[q] & ~g21[q] & (Lv[q] > tk[q]), np.minimum(Lv[q], 1024.0), 0.0)
-        # per inner iteration: LDS.64 tie, 2 FSETP + ISETP + select (is_greater), add, loop IADD/ISETP/BRA ~ 10 issue slots
-        tie_cc = nt_ * nt_ * 10 + nt_ * 5 * 2
+        # per inner iteration: LDS.64 tie, 2 FSETP + ISETP + select (is_greater), add, loop IADD/ISETP/BRA ~ 10 issue slots.
+        # Round 3: u_cc is in FP32 ops with FMA = 2 (SCHEMA.md u_cc; priced against the 67 TF FMA peak, launch.py:137), so one
+        # issued lane-instruction is 2 ops: the block tie loop (register.cuh:276-293) is num_ties^2 lane-iterations x 10
+        # instructions = 20 ops each (the earlier count priced it at half the issue rate)
+        tie_cc = nt_ * nt_ * 10 * 2 + nt_ * 5 * 2 * 2
         tie_chain = np.where(nt_ > 64, nt_ / 32 * 5, 0.0)    # per warp: targets x 5 dependent shuffle rounds
         parts.append(launch.frame(ri[q], name="topk_v2_short", grid=R[q], occ=2.0,
                                   u_cc=Lv[q] * 10 + tk[q] * 4 + tie_cc, u_gdep=2.0, u_chain=2.0 + tie_chain,
@@ -1260,8 +1263,10 @@ def dsv4_topk_calib(df):
     coll = df["collection"].astype(str).to_numpy()
     flat = np.char.find(sm.astype(str), "flat") >= 0
     topk = np.where(df["model"].astype(str).str.contains("Pro").to_numpy(), 1024, 512)
-    L = np.maximum((pre + (isl + 1) / 2) / 4, 1)
-    Lmax = np.maximum((pre + isl) / 4, 1)
+    # Round 3: the row length is causal // 4 (integer, per the docstring's collector reading), so the longest row is
+    # floor((pre + isl) / 4): step 65536 decode rows have length 16384 = kMax1PassLength and take the short path
+    Lmax = np.maximum(np.floor((pre + isl) / 4), 1)
+    L = np.minimum(np.maximum((pre + (isl + 1) / 2) / 4, 1), Lmax)
     rows = bs * isl
     v21 = coll == "sglang/0.5.21"
     parts = []

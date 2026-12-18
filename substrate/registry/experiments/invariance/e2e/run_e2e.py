@@ -94,6 +94,11 @@ EXP = os.path.dirname(E2E)
 REPO = os.path.abspath(os.path.join(EXP, "..", "..", "..", ".."))
 STEPCOST_ENV = "BLIS_EXP_STEPCOST_CMD"
 GAPS_FLAG = "--exp-gaps-file"
+# Settings only the step recipe reads (derived_settings.yaml): BLIS has no engine field for them (it refuses
+# engine.sampling), so they never enter the scenario; they reach the recipe's init document (settings.<key>)
+# through BLIS's experimental flag, stated by BLIS in the init of both pricers (IR init, step-cost server).
+RECIPE_SETTINGS = {"sampling": "--exp-sampling"}
+BLIS_FLAGS = set()   # the experimental flags the binary accepts (main)
 DP_ROUTER = os.path.join(REPO, "tools", "harness", "vllm-dp-lb.epp.yaml")
 COEFFICIENTS = ["cost-model-primitives", "cost-model-collectives", "cost-model-host-overheads",
                 "cost-model-attention", "cost-model-recurrent", "cost-model-memory"]
@@ -176,6 +181,41 @@ def apply_derived(c, derived):
         if re.search(rule["id_regex"], c["id"]):
             c["not_scoreable"] = {"reason": rule["reason"], "derivation": rule["derivation"],
                                   "citations": rule["citations"]}
+    c["recipe_settings"] = {k: c["settings"].pop(k) for k in RECIPE_SETTINGS if k in c["settings"]}
+
+
+def recipe_args(c):
+    """BLIS flags that carry the cell's recipe-only settings into the init document (empty if none)."""
+    out = []
+    for k, v in (c.get("recipe_settings") or {}).items():
+        if RECIPE_SETTINGS[k] in BLIS_FLAGS:
+            out += [RECIPE_SETTINGS[k], json.dumps(v, sort_keys=True)]
+    return out
+
+
+def recipe_settings_check(c, cmd, env):
+    """--check: every recipe-only setting of the cell must arrive in the init document the recipe reads."""
+    want = c.get("recipe_settings") or {}
+    if not want:
+        return {"ok": True, "settings": {}}
+    missing = [RECIPE_SETTINGS[k] for k in want if RECIPE_SETTINGS[k] not in BLIS_FLAGS]
+    if missing:
+        return {"ok": False, "why": f"this BLIS has no {missing}: {sorted(want)} cannot reach the recipe"}
+    d = tempfile.mkdtemp(prefix="recipe-check-")
+    init = os.path.join(d, "init.jsonl")
+    p = subprocess.run(cmd + recipe_args(c) + ["--exp-step-ir-init", init, "--horizon", "1000000"],
+                       capture_output=True, cwd=REPO, env=env)
+    if not os.path.exists(init):
+        return {"ok": False, "why": "init run wrote nothing: " + p.stderr.decode(errors="replace")[-400:]}
+    got = [json.loads(x) for x in open(init).read().splitlines() if x.strip()]
+    shutil.rmtree(d, ignore_errors=True)
+    bad = {}
+    for g in got:
+        st = (g.get("init", g).get("settings") or {})
+        for k, v in want.items():
+            if json.loads(json.dumps(st.get(k))) != json.loads(json.dumps(v)):
+                bad[k] = {"want": v, "init_states": st.get(k)}
+    return {"ok": not bad and bool(got), "settings": want, **({"mismatch": bad} if bad else {})}
 
 
 def protocol_of(c):
@@ -633,6 +673,7 @@ def run_cell(c, args, blis, hook_cmd):
             chk = json.loads(p.stdout)
         except ValueError:
             chk = {"valid": False, "refusals": [p.stderr.decode(errors="replace")[-1500:]]}
+        chk["recipe_settings"] = recipe_settings_check(c, cmd, env)
         rec.update(check=chk, wall_s=time.time() - t_start)
         return rec
     if args.mode == "hook" and c["dp"] > 1:
@@ -653,7 +694,12 @@ def run_cell(c, args, blis, hook_cmd):
         e = dict(env)
         ccmd = list(cmd)
         if args.mode == "hook":
-            host = ["--exp-host-key", key, "--exp-host-cpu", cpu] if key else []
+            host = (["--exp-host-key", key, "--exp-host-cpu", cpu] if key else []) + recipe_args(c)
+            lost = [k for k in (c.get("recipe_settings") or {}) if RECIPE_SETTINGS[k] not in BLIS_FLAGS]
+            if lost and f"recipe settings {lost} not forwarded" not in " ".join(rec.get("deviations", [])):
+                rec.setdefault("deviations", []).append(
+                    f"recipe settings {lost} not forwarded: this BLIS has no {[RECIPE_SETTINGS[k] for k in lost]} "
+                    "(the recipe prices its generation_config default)")
             ir = None
             if args.step_pricer == "ir":
                 ir = cell_ir(c, cmd + host, env, args, rec)
@@ -811,7 +857,10 @@ def fmt(r):
         return f"{r['id']}: SKIPPED ({r['skipped']})"
     if "check" in r:
         ch = r["check"]
-        return f"{r['id']}: check valid={ch.get('valid')}" + ("" if ch.get("valid") else f" {ch.get('refusals')}")
+        rs = ch.get("recipe_settings") or {}
+        return (f"{r['id']}: check valid={ch.get('valid')}" + ("" if ch.get("valid") else f" {ch.get('refusals')}")
+                + (f", recipe settings {'reach the recipe' if rs.get('ok') else 'LOST: ' + str(rs.get('why') or rs.get('mismatch'))}"
+                   if rs.get("settings") or not rs.get("ok", True) else ""))
     m = r["metrics"]
 
     def f(v, spec):
@@ -871,6 +920,9 @@ def main():
         cells.sort(key=lambda c: -hint.get(c["id"], float("inf")))   # stable: ties keep the cache-sharing order
     hook_cmd = (args.hook_cmd or default_hook_cmd(args.theta)) if args.mode == "hook" and not args.check else None
     blis = os.path.abspath(args.blis) if args.blis else build_blis()
+    hp = subprocess.run([blis, "run", "--help"], capture_output=True, text=True).stdout
+    BLIS_FLAGS.update(f for f in set(RECIPE_SETTINGS.values()) | {GAPS_FLAG, "--exp-step-ir", "--exp-step-ir-init"}
+                      if f in hp)
     # One `blis fields` per deployment shape, done serially before the pool so the cache is shared.
     recs, t0 = [], time.time()
     with cf.ThreadPoolExecutor(args.jobs) as ex:
@@ -895,6 +947,13 @@ def main():
         json.dump(summary, f, indent=1)
     if args.check:
         bad = [r["id"] for r in recs if "error" in r or ("check" in r and not r["check"].get("valid"))]
+        # assertion: every cell's recipe-only settings (sampling) reach the recipe's init document
+        lost = [r["id"] for r in recs if "check" in r and not (r["check"].get("recipe_settings") or {}).get("ok", True)]
+        if lost:
+            why = next(r["check"]["recipe_settings"].get("why") or r["check"]["recipe_settings"].get("mismatch")
+                       for r in recs if r["id"] == lost[0])
+            print(f"ASSERTION FAILED: recipe settings do not reach the recipe for {len(lost)} cells (e.g. {lost[0]}: {why})")
+            bad += [i for i in lost if i not in bad]
     else:
         bad = [r["id"] for r in recs if "error" in r or ("metrics" in r and r["metrics"]["problems"])]
     print(f"{len(recs)} cells -> {args.out}/summary.json in {time.time() - t0:.0f}s"

@@ -1072,3 +1072,48 @@ The summed sparse err goes from 8.141 to 7.860, and no other family moved by mor
   - `collector/opharness/results/pathdiff/sm90/trtllm-1.3.0rc{23,29}/dsa_{ctx,gen}_bf16_DeepSeek-V3.2.json` (AISimulate@3c6b058f) give verdict "aligned". Attention 2/2 and dsa_indexer 2/2 are matched against a serving capture at isl 4096.
   - They hold no times. The full kernel lists sit in an uncommitted probe workspace (`archive/evidence/pathdiff/...`, capture `facts/pathdiff/opcov_trt_dsa_ctx.json`).
 - **What this settles.** The collector runs the serving kernel set. The 2.3-3.2x gap cannot be assigned to a kernel from committed data; it needs an nsys or kineto capture of the rc20/rc23 module.
+
+### Top-k v2 tie cost, counted from source (sglang@v0.5.14 `jit_kernel/include/sgl_kernel/deepseek_v4/topk/register.cuh`)
+
+- **Structure.**
+  - All-tied rows overflow K (`:156`). The scatter appends up to kMaxTies = 1024 ties (`common.cuh:14`).
+  - num_ties > 64 takes the block path (`:276-293`): warp w ranks targets i = w, w+32, ..., and each lane scans j = lane, lane+32, ... over all ties.
+  - That makes num_ties² lane-iterations: 1,048,576 at 1024, i.e. 32,768 warp-iterations per CTA, plus num_ties warp reduce_sums (5 shuffles each).
+  - Per iteration: LDS.64, is_greater (2 FSETP + ISETP + combine), predicated add, loop IADD/ISETP/BRA, about 10 issued instructions.
+- **Unit error in the calibration lowering.** The count was right, but it was entered as u_cc = 10 per iteration. u_cc is FP32 ops with FMA = 2, priced against the 67 TF FMA peak (SCHEMA.md; `launch.py:137`). So one issued lane-instruction is 2 ops, and the tie loop was priced at half its issue cost.
+- **Fix.** tie_cc = num_ties² x 10 x 2.
+- **Measured law** (calibration v2_flat, 0.5.14, decode):
+  - The time is flat at 82 us for row lengths 1024-16384. The quadratic term alone is consistent with this.
+  - At length 768 it is 48.6 - 3 = 45.6 us, against 79 us at 1024. The ratio is 0.58; (768/1024)² = 0.56.
+- **Prediction.** It is now 73 us on the plateau (was 49), with 46.6 against 48.6 at length 768.
+- **Row-length fix.** The longest row length is now floor((pre + isl) / 4) (causal // 4). Step 65536 decode rows have length 16384 = kMax1PassLength and take the short path: measured 85 us, predicted 4.1 before this fix.
+- **Effect.** dsv4_csa_topk_calib / topk_transform_v2 goes from 1.24 (0.71-1.83), err 0.374, to 1.13 (0.71-1.48), err 0.236. dsv4_csa_generation / compressed_flashmla p90 goes from 1.77 to 1.47.
+- **Still open.** The remaining 1.13x on the plateau, about 9 us (about 0.6 extra issue slot per lane-iteration), needs the SASS. v2_top_last is over-predicted at 0.74.
+
+### compressed_flashmla at small steps: what runs, and the graph-node rule
+
+- **What runs.** Timed region: one `attention_module(...)` call captured by benchmark_with_power, under model_capture_mode at decode (AIC@e23be5a79 `collect_dsv4_attn.py:1480-1513`). Forward metadata is built by `_build_forward_batch` (`:1099-1119`) outside the graph, and there are no host ops inside the replay.
+  - Decode at step <= 16, bs 1 (sglang@v0.5.14 `models/deepseek_v4.py:554-617,916-1089`; `deepseek_v4_backend.py:1309-1453`; `dsv4/compressor.py:71-236,425-469`; `dsv4/indexer.py:356-405`), 30 launches:
+    - Main stream: wqkv_a (+ split-k), q_norm, wq_b + fused q norm/rope, then after the join flash_mla_with_kvcache + combine, inverse rope, wo_a einsum (+ split-k) and wo_b (+ split-k). With t = 1 the einsum output flattens as a view, so there is no copy.
+    - kv stream: the fused kv norm/rope cache insert.
+    - Compressor stream: wkv_gate GEMM, compress_forward, fused norm/rope, fused store.
+    - Indexer stream: the indexer compressor (4 + rotate), on two sub-streams the weights_proj and then the q path (wq_b, rope/hadamard/quant), and after their join paged mqa logits and top-k.
+  - The FlashMLA tile-scheduler metadata is created at metadata build and filled on the eager warm-up call, so no metadata kernel is replayed.
+  - The lowered launch list matches this.
+  - The source fork/join critical path, computed by hand for this row, is 93.7 us, the same as the harness's max-over-streams (94). There is no missing launch.
+- **Residual against node counts** (step <= 16, bs <= 2, median):
+
+| table / collection / model | measured | predicted | residual | stream-0 nodes | side-stream nodes |
+|---|---|---|---|---|---|
+| decode 0.5.14 Flash / Pro | 77 / 125 | 63 / 94 | +15 / +23 | 13 | 17-18 |
+| decode 0.5.21 Flash / Pro | 95 / 198 | 82 / 184 | +12 / +15 | 11-13 | 17-18 |
+| context 0.5.14 Flash / Pro | 98 / 129 | 130 / 156 | -34 / -27 | 30 | 0 |
+| context 0.5.21 Flash / Pro | 121 / 184 | 157 / 216 | -37 / -32 | 32 | 0 |
+
+- **Reading, a harness question; launch.py not edited.**
+  - The single-stream context rows are over-predicted by c_cta (1.12 us) per one-wave node, to within 2-6 us: 130 - 30 x 1.12 = 96 vs 98; 156 -> 122 vs 129; 157 -> 121 vs 121; 216 -> 180 vs 184. This supports the waves - 1 rule.
+  - With that rule, decode is under-predicted by roughly the side-stream node count x t_launch, to within about 8 us: 63 - 14.6 + 17.5 x 2.07 = 85 vs 77; 94 -> 116 vs 125.
+  - That fits graph-node dispatch being serial across streams, with only kernel bodies overlapping.
+  - The current rule (row = max over stream sums) hides side-stream dispatch entirely.
+
+### TRT DSA: closed as unexplained for this round (see above)

@@ -70,6 +70,15 @@ def _tree_digest():
     return h.hexdigest()
 
 
+def evaluator_digest():
+    """The identity of breadth/launch.py's waves evaluator (its source: _launch, smax, launch_time, the smem rate),
+    which the Go evaluator (expstep/waves.go) pins as EvaluatorDigest and checks every IR against."""
+    _heavy()
+    import inspect
+    src = "".join(inspect.getsource(f) for f in (launch._launch, launch.smax, launch.launch_time))
+    return hashlib.sha256((src + repr(launch.SMEM_B_PER_CLK)).encode()).hexdigest()
+
+
 def _draws():
     """fastpath.DRAWS without importing it (the MoE routing draws the IR's MoE tables use)."""
     return os.environ.get("STEPMODEL_MOE_DRAWS", "prefix-v1")
@@ -147,18 +156,22 @@ def fa3_template(sm, op):
     c = _cells(lf)
     LA = sys.modules["lower_attention"]
     mod = lf.__globals__.get("__name__", "")
-    pin = "fa3_rows_launches" in lf.__code__.co_names
-    if pin:
-        Hq, Hk, D, elem, W, aot = c["Hq"], c["Hk"], c["D"], c["elem"], c["W"], c["aot"]
-        # the page the pin's att passes fa3_rows_launches: its default (the call passes none)
-        import inspect
-        page = inspect.signature(lf.__globals__["fa3_rows_launches"]).parameters["page"].default
-        if "page" in c:
-            raise Unsupported(f"stepir: {op.name}: the pin's FA3 lowering now takes a page; read it here")
-        capS = sm.cfg["max_capture"]       # key flag int(T <= max_capture) -> static 32
-    else:
-        Hq, Hk, D, elem, W, aot = c["Hq"], c["Hk"], c["D"], c["elem"], c["W"], c["aot"]
-        page, capS = c["page"], c["cap"]
+    if "fa3_rows_launches" not in lf.__code__.co_names:
+        raise Unsupported(f"stepir: {op.name}: an FA3 att that does not lower through fa3_rows_launches")
+    Hq, Hk, D, elem, W, aot, page = c["Hq"], c["Hk"], c["D"], c["elem"], c["W"], c["aot"], c["page"]
+    # the static split cap: the key's flag int(T <= cap) (the pin: cfg max_capture; the tags: cfg cg_max when full
+    # graphs exist, else 0), read from the key lambda's closure, where the recipe put it
+    kf = op.key
+    if getattr(kf, "__qualname__", "").startswith("_view_key."):
+        vc = _cells(kf)
+        g0 = sm.recipe.geometry(((1, 100), (7, 0)), sm.cfg)
+        if vc["view"](g0) is not g0:
+            raise Unsupported(f"stepir: {op.name}: the FA3 key is on a non-identity geometry view (a drafter pass)")
+        kf = vc["f"]
+    kc = _cells(kf)
+    if "cap" not in kc:
+        raise Unsupported(f"stepir: {op.name}: the FA3 key closes over no split cap")
+    capS = int(kc["cap"])
     dr = int(LA.round_hd(D))
     tiles = {}
     for causal, local, nontma, one_wg in itertools.product((0, 1), repeat=4):
@@ -350,7 +363,7 @@ def build(init, ep, recipe, theta=None, extra=(), log=print, classify_only=False
     ir = dict(
         version=IR_VERSION, kind="blis-exp-step-ir",
         init=init, generator=dict(ep=ep, recipe=recipe, theta=os.path.relpath(sm.theta_path, HERE),
-                                  theta_sha256=_sha(sm.theta_path), code_digest=fastpath.code_digest(SM.EXP),
+                                  theta_sha256=_sha(sm.theta_path), code_digest=fastpath.code_digest(SM.EXP), evaluator=evaluator_digest(),
                                   catalog_graph=os.path.relpath(sm.graph.dir, SM.REPO), moe_draws=fastpath.DRAWS),
         cfg=dict(q=q, mnbt=mnbt, mns=mns, max_capture=cap, dec_max_reqs=dmr, dec_sizes=list(map(int, cfg["dec_sizes"])),
                  tok_sizes=list(map(int, cfg["tok_sizes"])), nl=NL, breakable=bool(cfg["breakable"]), spec_k=int(cfg["spec_k"])),
