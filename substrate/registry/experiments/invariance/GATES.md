@@ -62,3 +62,12 @@ hardware resource class on one chip, never a piece of software:
 - per link tier (NVLink, PCIe, scale-out NIC) bandwidth and latency; host CPU per-op cost.
 Which of these a kernel uses, how much, and how it overlaps them is phi, from code analysis.
 A coefficient keyed by a kernel, library, engine or version is the fallback tier only.
+
+## Amendment 3: the noise floor is the goal
+- G5 (target, tier HW): per family, held-out S1 median <= 1.5 x that family's re-measurement
+  floor (ITERATIONS.md: the same shape in another collection, predicted by the others' median).
+- Every family that misses G5 is reported with the named missing input that explains the gap
+  (an unlowered kernel choice, an unmodelled pass, a protocol effect), not left as residual.
+- Public third-party data (kernel-name traces, timing sweeps) may supply phi evidence or extra
+  fitting points only with recorded provenance, SKU, library versions and methodology; it is
+  never committed.
