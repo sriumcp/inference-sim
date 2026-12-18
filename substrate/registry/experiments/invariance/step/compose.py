@@ -539,13 +539,17 @@ def compose(df, dist="uniform_random"):
 #   DP dispatch/combine (dep): 4 pynccl collectives x 29 = 116 (all2all.py:85-137)
 #   per piece: CUDAGraphWrapper.__call__ (2), PiecewiseBackend.__call__ + range lookup (3), the
 #     compiled-artifact call chain and split_module glue (8) = 13, every piece, both modes
+#   FlashInfer run_moe C++ side (flashinfer@v0.6.13 csrc binding.cu:255,816-878; cutlass_fused_moe_kernels.cuh;
+#     fp8_blockscale_gemm_kernel.cuh:1168,1530-1550; deep_gemm/compiler.cuh:253; tma_utils.cuh:101): 27 CUDA
+#     runtime/driver host calls (cudaGetDevice, 2x per GEMM: 2 cudaFuncSetAttribute, getSMVersion's 3 calls,
+#     4 x (cudaGetDriverEntryPointByVersion + cuTensorMapEncodeTiled)) counted as binding-equivalents (+27)
 # Not counted (no unit for them): C++ host work below the binding (DeepGEMM config search, source
 # formatting and FNV hashing per GEMM; FlashInfer run_moe mutex, workspace and 11 C++-side launches).
 # (binding calls, Python frames) per call. Frames are priced at t_pyop (the C2 convention of
 # HOST_BOUNDARY.md: statements as framework-op equivalents; overstates if one frame < t_pyop).
 # BLIS_FRAME_UNIT scales the frame term for sensitivity only (0 = binding calls alone).
 _EB = dict(lin=(23, 11), qkn=(56, 47), attn=(20, 21), ar_symm=(15, 13), ar_fi=(7, 14), ar_nccl=(11, 18),
-           router=(1, 1), moe_triton=(196, 165), moe_fi=(51, 108), dp=(44, 72), piece=(1, 12))
+           router=(1, 1), moe_triton=(196, 165), moe_fi=(78, 108), dp=(44, 72), piece=(1, 12))
 FRAME_UNIT = float(os.environ.get("BLIS_FRAME_UNIT", "1.0"))
 EAGER = {k: b + FRAME_UNIT * f for k, (b, f) in _EB.items()}
 

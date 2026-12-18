@@ -343,3 +343,59 @@ needs a new phi field. The proposed bounds are not applied yet (the map keeps la
 
 Also found (fixed since by another agent): `run_breadth.py --init` read a runner result's theta as natural units and
 took `np.log`, so the r2-light warm start in the first r3a attempts was NaN and silently discarded.
+
+## 6. Candidate t_frame (amendment-8 case, declared 2026-12-18 before the fit; verdict: NOT ADOPTED)
+
+**Meaning and units.** t_frame is the host-CPU cost of one CPython call frame in library code: one call to a
+Python function in vllm, flashinfer, deep_gemm or the triton runtime, with the plain statements of its body, and no
+crossing into C++. Units are ns per frame on the host CPU. t_pyop stays the cost of one crossing of a torch/pybind
+binding that launches nothing: a dispatcher entry, an allocation, a view, or a size/stride query. The two are
+different work on the same core. One is bytecode interpretation; the other is argument unpacking, dispatch-key
+selection and C++ execution.
+
+**Range.** From public overhead figures:
+- Pure-Python arithmetic runs at about 32 M ops/s, about 31 ns per primitive. The same source gives 280 K
+  tiny-tensor torch ops/s, about 3.5 us per op (https://horace.io/brrr_intro.html).
+- A 1-element CPU torch add costs about 0.54 us per call (https://huggingface.co/blog/akhalilli/the-map-pytorch-01).
+
+A counted frame is about 1 to 20 primitives, so the range is 30 ns to 1 us. A Xeon 8468 or 8480C runs at
+2.0-3.8 GHz, below the desktop clocks behind those figures, so the range widens by x1.3-1.8, to **40 ns - 1.5 us**.
+
+**Hardware key.** t_frame depends on the host CPU SKU and its clock, and on the CPython build (3.12 in the image).
+It does not depend on kernel, engine or model. The counts per op come from code, in `step/compose.py` `_EB`, with
+citations at vllm v0.25.1 (752a3a50), torch 2.11.0, triton 3.6.0, flashinfer 0.6.13 and DeepGEMM a6b593d.
+
+**Identifying data, named in advance.**
+- The 1-token prefill floor: P=1 rows, every mode.
+- The 2049-token floors per mode: P=2049 rows with KV <= 16k.
+- The decode CPU chain: decode rows must stay GPU-bound.
+
+**Fit.** The fit ran on development rows only (244 identifying rows), from a frozen snapshot of step/ and breadth/,
+with log-squared loss. Every other coefficient was held at the r3b theta. The script is
+`/tmp/fitdir/fit_frame.py`; it is not committed.
+- With t_pyop alone, and frames priced at t_pyop: 1.59 us (r3b value 1.57).
+- Jointly: t_pyop = 3.78 us and t_frame = 1 ns. That value is the grid's lower bound. Its standard error is
+  unbounded, and its correlation with t_pyop is -0.95.
+
+**Prefill S2, median |rel err| per mode.**
+
+| mode | t_pyop only | with t_frame |
+|---|---|---|
+| dep2 | .217 | .214 |
+| dep4 | .284 | .281 |
+| pure-tp4 | .141 | .138 |
+| tep2 | .149 | .146 |
+| tep4 | .139 | .132 |
+
+With each mode held out in turn, the prefill error with t_frame is at or below the error without it in every mode.
+
+**Verdict.** Test 4 fails. The coefficient is not identified, and its value falls below the physical range (1 ns,
+against a floor of 40 ns). Test 3 fails too: the miss is not a frame cost.
+- With frames priced at 0, the 1-token floor is still predicted at 12.8 ms, against 6.6-10.0 ms measured. That
+  floor is made of t_host-priced items: 125 piecewise graph replays and 3 eager attention launches per layer.
+- The tep4 2049-token floor is predicted at 98 ms, against 132 ms measured. It sits in C++ below the binding,
+  which none of these units covers.
+
+The data point instead at t_host. It prices a graph replay and a C++-issued launch at the same 22 us as an ATen
+eager launch. Splitting it would need its own amendment-8 case. t_frame stays out of theta, and frames remain
+priced at t_pyop per the C2 convention.

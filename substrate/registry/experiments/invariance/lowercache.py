@@ -41,6 +41,7 @@ def _data_deps():
         "breadth/lower_moe.py": [os.path.join(CACHE, "moe_triton_configs.json"),
                                  os.path.join(CACHE, "moe_case_shapes.json")],
         "breadth/lower_sparse.py": [os.path.join(sparse_cfg, "*_config.json")],
+        "breadth/launch.py": [os.path.join(EXP, "breadth", "timing_protocols.json")],   # harness_fill
     }
 
 

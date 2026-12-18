@@ -9,6 +9,13 @@ Three forms share one coefficient vector (unused entries are ignored by the simp
   cycle    : no smooth max anywhere (p unused). A launch carrying the pipeline fields (n_iter > 0,
              SCHEMA.md "Pipeline fields", filled from lowering/descriptors/) is priced by an explicit
              per-CTA software-pipeline model; every other launch by the waves form with hard maxes.
+
+Measurement harness (every form, both evaluator paths; SCHEMA.md "Harness fields"): a row whose launches
+carry tm >= 0 is priced as the collector timed it, with the host/driver split of the physical theta-map (P3,
+t_host = t_pyop + t_drv): every kernel pays t_launch once as its GPU-side dispatch inside a graph or stream
+(minus a PDL prologue overlap), one graph replay pays t_drv once on the host, an eager call pays t_host plus
+its framework ops on the host; host and GPU run concurrently (back-to-back issue) unless the harness syncs
+per call. tm = -1 (default) keeps the legacy pricing (graph flag, t_host per eager launch, everything summed).
 """
 from __future__ import annotations
 
@@ -27,7 +34,9 @@ COLS = dict(alt=0, name="", grid=1.0, occ=1.0, persistent=0, units=np.nan, u_tc_
             comm_sms=0.0, mma_v2=0.0, ilp=1.0, host_ops=0.0, u_chain=0.0, u_gdep=0.0, stream=0, guessed=0, cite="",
             # pipeline fields (form cycle; SCHEMA.md): n_iter = 0 -> launch has none (waves fallback)
             n_iter=0.0, st_bytes=0.0, stages=1.0, pro_bytes=0.0, epi_bytes=0.0, epi_cc=0.0,
-            pro_hidden=0.0, epi_hidden=0.0, u_prod=0.0, spill_bytes=0.0)
+            pro_hidden=0.0, epi_hidden=0.0, u_prod=0.0, spill_bytes=0.0,
+            # harness fields (SCHEMA.md "Harness fields"): how the collector timed the row
+            tm=-1.0, rep_k=1.0, pdl=0.0, pdl_tail=0.0, eager_ops=0.0)
 NUM = [c for c, v in COLS.items() if not isinstance(v, str)]
 
 
@@ -104,6 +113,20 @@ def tensors(L):
 
 
 def launch_time(th, T, chip, form="waves"):
+    """Legacy per-launch time (tm = -1 pricing): body + per-wave/dep/comm terms + dispatch and host."""
+    return _launch(th, T, chip, form)[0]
+
+
+TM_GRAPH, TM_EAGER, TM_SYNC, TM_KERNEL = 0.0, 1.0, 2.0, 3.0
+
+
+def _launch(th, T, chip, form="waves"):
+    """(legacy time, GPU-side time under the harness, host-side time under the harness) per launch.
+    GPU side = kernel + comm + per-wave/dep terms + t_launch dispatch, less the PDL prologue overlap
+    pdl * min(t_launch, pdl_tail * this launch's own work) (the predecessor's tail is taken as this launch's
+    own: exact for graphs that repeat one op; the lowering states pdl_tail for that reading). tm 3 (kernel-only
+    profiler time) pays no dispatch. Host side: tm 1, 2 = t_host + (host_ops + eager_ops) * t_pyop per launch
+    (t_host = t_pyop + t_drv, P3); tm 0 host is per replay, set at row level (row_time)."""
     e = {n: torch.exp(th[i]) for i, n in enumerate(NAMES)}
     S = chip.sms
     tc = (T["u_tc_bf16"] / (chip.bf16 * e["eps_bf16"]) + T["u_tc_fp8"] / (chip.fp8 * e["eps_fp8"])
@@ -124,7 +147,8 @@ def launch_time(th, T, chip, form="waves"):
     over = (1 - T["graph"]) * e["t_host"] + e["t_launch"] + T["host_ops"] * e["t_pyop"]
     if form == "roofline":
         comp = units * (tc + cc + sf)
-        return torch.maximum(comp, hbm / (chip.hbm * e["eta_hbm"])) + comm + over
+        pre = torch.maximum(comp, hbm / (chip.hbm * e["eta_hbm"])) + comm
+        return _harness(e, T, pre, over)
     occ = torch.clamp(T["occ"], min=1.0)
     slots = S * occ
     waves = torch.ceil(units / slots)                                # rounds on the busiest SM
@@ -158,7 +182,36 @@ def launch_time(th, T, chip, form="waves"):
         body = torch.maximum(torch.maximum(comp, t_hbm), t_l2)       # aggregate DRAM / L2 limits, hard max
     else:
         body = smax(smax(comp, t_hbm, e["p"]), t_l2, e["p"])
-    return body + T["dep"] * e["lat"] + waves * e["c_cta"] + comm + over
+    return _harness(e, T, body + T["dep"] * e["lat"] + waves * e["c_cta"] + comm, over)
+
+
+def _harness(e, T, pre, over):
+    tm = T["tm"]
+    hide = T["pdl"] * torch.minimum(e["t_launch"] + 0 * pre, T["pdl_tail"] * pre)
+    gpu = pre + torch.where(tm == TM_KERNEL, torch.zeros_like(pre), e["t_launch"] - hide)
+    host = e["t_host"] + (T["host_ops"] + T["eager_ops"]) * e["t_pyop"]
+    return pre + over, gpu, host
+
+
+def _t_drv(th):
+    """Driver cost of one launch call (cudaLaunchKernel / cudaGraphLaunch): t_host - t_pyop (P3; exact
+    under the physical theta-maps, which expand t_host = t_pyop + t_drv), floored at 5% of t_host."""
+    th_ = torch.exp(th[NAMES.index("t_host")]); tp = torch.exp(th[NAMES.index("t_pyop")])
+    return torch.clamp(th_ - tp, min=0.05 * th_)
+
+
+def _combine(th, gpu, host, tm, rep_k, form):
+    """Row time from its GPU-side and host-side sums under the collector's timing mode (per (row, alt)).
+    tm 0 graph replays back to back: one cudaGraphLaunch (t_drv) per replay of rep_k measured ops, host and
+    GPU concurrent -> max(gpu, t_drv / rep_k). tm 1 eager back to back: max(gpu, host). tm 2 synced per
+    call: gpu + host. tm 3 kernel-only time: gpu. max = smooth max (p) except in form cycle (hard)."""
+    host = torch.where(tm == TM_GRAPH, _t_drv(th) / torch.clamp(rep_k, min=1.0), host)
+    if form == "cycle":
+        mx = torch.maximum(gpu, host)
+    else:
+        mx = smax(gpu, host, torch.exp(th[NAMES.index("p")]))
+    r = torch.where(tm == TM_SYNC, gpu + host, mx)
+    return torch.where(tm == TM_KERNEL, gpu, r)
 
 
 def cycle_comp(e, T, chip, per_unit, per_stream, ch, occ_eff, waves, active, hbm):
@@ -217,7 +270,9 @@ def cycle_comp(e, T, chip, per_unit, per_stream, ch, occ_eff, waves, active, hbm
 
 def row_time(th, T, chip, nrows, form="waves"):
     """Sum launches per (row, alt, stream); streams run concurrently (max); min over alts."""
-    t = launch_time(th, T, chip, form)
+    t_old, t_gpu, t_host = _launch(th, T, chip, form)
+    hm = T["tm"] >= 0
+    t = torch.where(hm, t_gpu, t_old)
     nalt = int(T["alt"].max()) + 1 if len(T["alt"]) else 1
     st = T["stream"].long()
     ns = int(st.max()) + 1 if len(st) else 1
@@ -230,6 +285,12 @@ def row_time(th, T, chip, nrows, form="waves"):
     else:
         acc = per.squeeze(1)
     key = T["row"] * nalt + T["alt"]
+    if bool(hm.any()):   # harness rows: GPU side combined over streams (acc), host side summed over all
+        G = nrows * nalt
+        host = torch.zeros(G).index_add(0, key, torch.where(hm, t_host, torch.zeros_like(t_host)))
+        tmr = torch.full((G,), -1.0).scatter_reduce(0, key, T["tm"], "amax", include_self=True)
+        kr = torch.ones(G).scatter_reduce(0, key, T["rep_k"], "amax", include_self=True)
+        acc = torch.where(tmr >= 0, _combine(th, acc, host, tmr, kr, form), acc)
     present = torch.zeros(nrows * nalt).index_add(0, key, torch.ones_like(t)) > 0
     acc = torch.where(present, acc, torch.full_like(acc, float("inf"))).view(nrows, nalt)
     return acc.min(dim=1).values
@@ -240,7 +301,8 @@ def row_time(th, T, chip, nrows, form="waves"):
 USED = ["u_tc_bf16", "u_tc_fp8", "u_tc_tf32", "mma_v2", "u_cc", "u_sfu", "units", "hbm_bytes", "comm_sms",
         "link_steps", "link_bytes", "nvls_bytes", "net_steps", "net_bytes", "pcie_steps", "pcie_bytes", "graph",
         "host_ops", "occ", "ilp", "u_chain", "u_gdep", "skew", "l2_bytes", "dep",
-        "n_iter", "st_bytes", "stages", "pro_bytes", "epi_bytes", "epi_cc", "pro_hidden", "epi_hidden", "u_prod", "spill_bytes"]
+        "n_iter", "st_bytes", "stages", "pro_bytes", "epi_bytes", "epi_cc", "pro_hidden", "epi_hidden", "u_prod", "spill_bytes",
+        "tm", "rep_k", "pdl", "pdl_tail", "eager_ops"]
 
 
 def compact(L, nrows):
@@ -257,11 +319,16 @@ def compact(L, nrows):
     gk, ginv = np.unique(np.stack([qinv, st]), axis=1, return_inverse=True)        # (row, alt, stream) present
     ginv = ginv.reshape(-1)
     pr, pc = np.unique(np.stack([ginv, uinv]), axis=1, return_counts=True)         # (group, unique launch)
+    tm = L["tm"].to_numpy(np.float64) if "tm" in L else np.full(len(L), -1.0)
+    rk = L["rep_k"].to_numpy(np.float64) if "rep_k" in L else np.ones(len(L))
+    tm_q = np.full(len(ra[0]), -1.0); np.maximum.at(tm_q, qinv, tm)          # per (row, alt): harness mode
+    rk_q = np.ones(len(ra[0])); np.maximum.at(rk_q, qinv, rk)
     return {"U": {c: torch.as_tensor(U[:, i].copy()) for i, c in enumerate(USED)},
             "pg": torch.as_tensor(pr[0]), "pu": torch.as_tensor(pr[1]),
             "pc": None if (pc == 1).all() else torch.as_tensor(pc.astype(np.float64)),
             "gq": torch.as_tensor(gk[0]), "qrow": torch.as_tensor(ra[0]),
             "streams": bool(len(st) and st.max() > 0), "nrows": int(nrows),
+            "harness": bool((tm >= 0).any()), "tm_q": torch.as_tensor(tm_q), "rk_q": torch.as_tensor(rk_q),
             "nlaunch": len(L), "nunique": len(U)}
 
 
@@ -270,7 +337,10 @@ def row_time_compact(th, C, chip, form="waves"):
     An empty stream slot of row_time contributes clamp(0, 1e-12)**30 = 0 exactly (underflow), so
     summing only present streams is the same smooth max; absent (row, alt) are +inf there and
     absent here."""
-    tu = launch_time(th, C["U"], chip, form)
+    U = C["U"]
+    hm_u = U["tm"] >= 0
+    t_old, t_gpu, t_host = _launch(th, U, chip, form)
+    tu = torch.where(hm_u, t_gpu, t_old) if C["harness"] else t_old
     v = tu[C["pu"]]
     if C["pc"] is not None:
         v = v * C["pc"]
@@ -285,5 +355,85 @@ def row_time_compact(th, C, chip, form="waves"):
         acc = torch.where(tot > 0, acc, torch.zeros_like(acc))
     else:
         acc = per                                # one group per (row, alt): gq is the identity
+    if C["harness"]:
+        hv = torch.where(hm_u, t_host, torch.zeros_like(t_host))[C["pu"]]
+        if C["pc"] is not None:
+            hv = hv * C["pc"]
+        hg = torch.zeros(G, dtype=tu.dtype).index_add(0, C["pg"], hv)
+        host = torch.zeros(Q, dtype=tu.dtype).index_add(0, C["gq"], hg) if C["streams"] else hg
+        acc = torch.where(C["tm_q"] >= 0, _combine(th, acc, host, C["tm_q"], C["rk_q"], form), acc)
     out = torch.full((C["nrows"],), float("inf"), dtype=tu.dtype)
     return out.scatter_reduce(0, C["qrow"], acc, "amin", include_self=False)
+
+
+# ------------------------------------------------------------------ harness fields per collector (all groups)
+# timing_protocols.json: one entry per audit entry (dir, table, kernel_source, collection), read from the
+# collector's timing code at the commit that ran (mode, ops per replay, divisor, syncs, ...). Rows of a table
+# get tm / rep_k from it unless their lowering already set tm >= 0 (lowering knowledge wins).
+PROTOCOLS = __import__("os").path.join(__import__("os").path.dirname(__import__("os").path.abspath(__file__)),
+                                       "timing_protocols.json")
+_PROT = None
+
+
+def _protocols():
+    global _PROT
+    if _PROT is None:
+        import json
+        _PROT = {(e["dir"], e["table"], e["kernel_source"], e["collection"]): e
+                 for e in json.load(open(PROTOCOLS))["entries"]}
+    return _PROT
+
+
+def _lead_int(s, default=1):
+    import re
+    m = re.match(r"\s*(\d+)", str(s))
+    return int(m.group(1)) if m else default
+
+
+def protocol_fields(e, d):
+    """(tm, rep_k) arrays for the rows d of one audit entry e. rep_k = measured ops per graph replay
+    (what the collector divides the replay time by); 1 where it does not divide (the row is the replay)."""
+    n = len(d)
+    mode, ops, div = str(e["mode"]), str(e["ops_per_replay"]), str(e["divisor"])
+    if mode.startswith("kineto"):
+        return np.full(n, TM_KERNEL), np.ones(n)
+    if mode.startswith("nccl"):
+        return np.full(n, TM_EAGER), np.ones(n)
+    if mode.startswith("eager"):
+        return np.full(n, TM_SYNC if e.get("sync_per_call") else TM_EAGER), np.ones(n)
+    tm = np.full(n, TM_GRAPH)
+    if mode.startswith("graph (") and "batch_size" in d:          # graph iff bs covered by the capture list
+        tm = np.where(d["batch_size"].to_numpy(float) <= 256, TM_GRAPH, TM_EAGER)
+    if "NOT divided" in div:
+        k = np.ones(n)
+    elif ops.startswith(("balanced", "power_law")) and "distribution" in d:
+        k = np.where(d["distribution"].astype(str).str.startswith("power_law").to_numpy(), 5.0, 1.0)
+    elif ops.startswith("max(1, min(5, ceil(L2") and {"n", "k"} <= set(d.columns):
+        k = np.clip(np.ceil(50e6 / (d["n"].to_numpy(float) * d["k"].to_numpy(float) * 2)), 1, 5)
+    elif ops.startswith("outside_loop_count (memory-adaptive"):
+        k = np.full(n, 6.0)                                         # 6 unless the weights exceed 45% of HBM
+    else:
+        k = np.full(n, float(_lead_int(ops)))
+    return tm.astype(float), np.where(tm == TM_GRAPH, k, 1.0)
+
+
+def harness_fill(L, d, dname, table):
+    """Fill tm / rep_k on the launches L of the rows d (one loaded table) from timing_protocols.json."""
+    P = _protocols()
+    if "kernel_source" not in d or "collection" not in d:
+        return L
+    rows = L["row"].to_numpy()
+    tm_r = np.full(len(d), -1.0); rk_r = np.ones(len(d))
+    ks = d["kernel_source"].astype(str).str.split("/").str[0].to_numpy()
+    for (k0, c), ix in d.groupby([pd.Series(ks, index=d.index), d["collection"].astype(str)]).indices.items():
+        e = P.get((dname, table, k0, c)) or P.get((dname, table, str(d["kernel_source"].iloc[ix[0]]), c))
+        if e is not None:
+            tm_r[ix], rk_r[ix] = protocol_fields(e, d.iloc[ix])
+    own = L["tm"].to_numpy(float) if "tm" in L else np.full(len(L), -1.0)
+    set_by_lowering = np.zeros(len(d), bool)
+    np.logical_or.at(set_by_lowering, rows, own >= 0)
+    take = ~set_by_lowering[rows]
+    L = L.copy()
+    L["tm"] = np.where(take, tm_r[rows], own)
+    L["rep_k"] = np.where(take, rk_r[rows], L["rep_k"].to_numpy(float) if "rep_k" in L else 1.0)
+    return L

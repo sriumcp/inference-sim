@@ -261,7 +261,7 @@ def tiny(rows, name, cite, guessed=0, dep=1.0, threads=32):
 def fa_core(rows, *, b, sq, sk, H, Hkv, d, dv, causal, wl, elem_q, elem_kv, BM, BN, pack, splits,
             name, cite, guessed=0, d_mma=None, dv_mma=None, occ=1.0, persistent=True, dep=1.0,
             out_elem=2.0, extra_cc_per_iter=0.0, tc_fp8=None, qk_mult=1.0, cc_only=False,
-            mma_v2=0.0, fp8_promote=None, gdep_per_iter=0.0, chain_per_iter=0.0, ilp=1.0, cycle=None):
+            mma_v2=0.0, fp8_promote=None, gdep_per_iter=0.0, chain_per_iter=0.0, ilp=1.0, cycle=None, softmax_isa=False):
     """Price one flash-attention forward main kernel (FA3/FA4/FMHA-like tile loop).
     All arguments are numpy arrays aligned with `rows` except name/cite.
     Per KV-block iteration of a (BM x BN) tile: QK^T 2*BM*BN*d + PV 2*BM*BN*dv tensor FLOPs (padded
@@ -294,6 +294,26 @@ def fa_core(rows, *, b, sq, sk, H, Hkv, d, dv, causal, wl, elem_q, elem_kv, BM, 
     per_iter_tc = 2.0 * BM * BN * (qk_mult * d_mma + dv_mma)
     per_iter_sfu = BM * BN
     per_iter_cc = 5.0 * BM * BN + BM * dv_mma + extra_cc_per_iter
+    if softmax_isa:
+        # Round 4 (FA3 only): the online softmax counted per instruction, each instruction charged at its own
+        # issue rate in FP32-op equivalents (u_cc is FMA = 2 at 128 FMA/clk/SM, i.e. 256 units/clk; an
+        # instruction at r per clk costs 256/r). Rates for cc 9.0, CUDA Best Practices Guide Table 5:
+        # FP32 add/mul/FMA 128, max.f32 64, warp shuffle 32, MUFU (ex2) 16, f32->bf16 conversion 16 (fn 10).
+        # vllm-fa@803020a / sgl-attn@65c54cc hopper/softmax.h:
+        #   reduce_max: thread_reduce (1 FMNMX per score) + quad_allreduce_ (Allreduce<4>: 2 SHFL + 2 FMNMX per
+        #     row per thread; a thread holds 2 rows x BN/4 columns of each 64-row atom) (:20-35, utils.h:79-96)
+        #   scale_apply_exp2: 1 FFMA + 1 ex2 per score (:77-85); rescale: 1 ex2 per row (:119), O *= scale
+        #     (1 FMUL per O element) and row_sum *= scale
+        #   reduce_sum without warp reduce: 1 FADD per score (:37-41)
+        #   P converted to bf16/fp8 for the RS PV gemm: 1 packed cvt per 2 scores (convert_type_out,
+        #     mainloop :1361/:1412) -> on the 16/clk conversion path, priced with the SFU work
+        #   masking: the first KV block always (Seqlenk mask, mainloop :1224) and ceil(BM/BN) more blocks per
+        #     tile at the causal diagonal / each local edge (:1283-1322): ~1 ISETP + 1 FSEL per score (64/clk + 128/clk)
+        mask_blocks = 1.0 + np.where(causal | (wl >= 0), np.ceil(BM / BN), 0.0) + np.where(wl >= 0, np.ceil(BM / BN) + 1, 0.0)
+        mfrac = np.clip(mask_blocks * b * heads * mb / np.maximum(b * heads * isum, 1.0), 0.0, 1.0)
+        per_iter_cc = ((2.0 + 4.0 + 2.0 + 96.0 / BN + 6.0 * mfrac) * BM * BN + 2.0 * BM * dv_mma + 4.0 * BM
+                       + extra_cc_per_iter)
+        per_iter_sfu = 1.5 * BM * BN + BM
     fp8 = (elem_q == 1) if tc_fp8 is None else tc_fp8
     if fp8_promote is not None:
         prom = np.asarray(fp8_promote, bool) & np.asarray(fp8, bool)
@@ -551,7 +571,7 @@ def fa3_main_and_tail(idx, o, pin, *, tail_zero, name="fa3_fwd", two_level=False
                        causal=o["causal"].astype(bool), wl=o["wl"].astype(int), elem_q=o["elem"],
                        elem_kv=o["elem"], BM=o["BM"], BN=o["BN"], pack=o["pack"].astype(bool),
                        splits=o["splits"], name=name, cite=c_main, extra_cc_per_iter=extra,
-                       dep=np.where(o["nontma"] > 0, 2.0, 1.0), ilp=ilp, chain_per_iter=chain, cycle=pipe))
+                       dep=np.where(o["nontma"] > 0, 2.0, 1.0), ilp=ilp, chain_per_iter=chain, cycle=pipe, softmax_isa=True))
     if tl.any():
         out[-1]["guessed"] = np.where(tl, 1, out[-1]["guessed"])
     sp = o["splits"] > 1

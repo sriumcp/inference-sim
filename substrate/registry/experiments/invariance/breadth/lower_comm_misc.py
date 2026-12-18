@@ -39,11 +39,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import launch  # noqa: E402
 
-# Round 3 (c): measurement-harness fields of patches/graph_replay.py (tm, rep_k, pdl, pdl_tail, eager_ops).
-# They are added as extra columns after launch.frame (launch.COLS does not know them yet); today's evaluator
-# ignores them (run_breadth keeps launch.USED only).
-HARNESS = dict(tm=-1.0, rep_k=1.0, pdl=0.0, pdl_tail=0.0, eager_ops=0.0)
-
 SMS = 132
 
 V = "vllm-project/vllm"
@@ -85,8 +80,6 @@ class _B:
         f = launch.frame(df["row"].to_numpy(), **kw)
         for c in ("alt", "persistent", "graph", "guessed"):
             f[c] = f[c].astype(np.int64)
-        for c, v in HARNESS.items():
-            f[c] = df[c].astype(float).fillna(v).to_numpy() if c in df else v
         return f
 
     def harness(self, start, **kw):
@@ -109,6 +102,15 @@ WIRE = {"LL": 2.0, "LL128": 128.0 / 120.0, "Simple": 1.0}
 # round trips per algorithm hop: LL/LL128 carry the flag in the data line (one-way, no credit
 # handshake); Simple waits for a head/tail credit from the receiver (data + credit = 2).
 HOP_RT = {"LL": 1.0, "LL128": 1.0, "Simple": 2.0}
+# Round 3 (c): single-node NVLS (nccl@v2.26.2-1:src/device/all_reduce.h:388-454; all_gather.h, reduce_scatter.h
+# NVLS paths same shape): separate warp groups for scatter, reduce/bcast through the switch and gather, linked
+# by Simple-protocol FIFOs whose flag and credit cross NVLink (2 one-way traversals per hand-off), the switch ops
+# multimem.ld_reduce (load: 2) and multimem.st (1). Critical path of one chunk:
+#   all_reduce      scatter->reducer hand-off 2 + ld_reduce 2 + multimem.st 1 + -> gather hand-off 2 = 7
+#   reduce_scatter  scatter->reducer hand-off 2 + ld_reduce 2 + -> gather hand-off 2                  = 6
+#   all_gather      scatter->bcast hand-off 2 + multimem.st 1 + -> gather hand-off 2                  = 5
+# (guessed=1: the FIFO hand-offs are counted from the primitive structure, not timed)
+NVLS_STEPS = {"all_reduce": 7.0, "reduce_scatter": 6.0, "all_gather": 5.0}
 NT = {"LL": 512, "LL128": 640, "Simple": 512}            # include/device.h NCCL_*_MAX_NTHREADS
 THR = {"LL": 8, "LL128": 8, "Simple": 64}               # include/device.h:37-39 *_THREAD_THRESHOLD
 P2P_LL_THRESHOLD = 16384  # NCCL_P2P_LL_THRESHOLD default (per-peer bytes)
@@ -181,7 +183,7 @@ def nccl_launch(b, row, op, n, S, graph, alt=0, cite_extra="", ver="2.26.2-1"):
     if op == "all_reduce":
         if algo == "nvls":   # ld_reduce (RS) + multimem.st (AG) through the switch
             nv = (n + 1) / n * S
-            steps = 2 * HOP_RT[proto]
+            steps = NVLS_STEPS["all_reduce"]
         else:
             link = 2 * (n - 1) / n * S * f
             steps = 2 * (n - 1) * HOP_RT[proto]
@@ -189,7 +191,7 @@ def nccl_launch(b, row, op, n, S, graph, alt=0, cite_extra="", ver="2.26.2-1"):
     elif op in ("all_gather", "reduce_scatter"):
         if algo == "nvls":
             nv = (n - 1) / n * S
-            steps = HOP_RT[proto]
+            steps = NVLS_STEPS[op]
         else:
             link = (n - 1) / n * S * f
             steps = (n - 1) * HOP_RT[proto]
@@ -255,7 +257,7 @@ AIC = "ai-dynamo/aiconfigurator"
 _MB, _KB = 1 << 20, 1 << 10
 
 
-def _ar_kernel(b, row, n, S, graph, algo, grid, name, cite, guessed, comm_sms=None, alt=0):
+def _ar_kernel(b, row, n, S, graph, algo, grid, name, cite, guessed, comm_sms=None, alt=0, **hk):
     """One all-reduce kernel, bytes by algorithm (SCHEMA.md topology). Busiest direction of one GPU:
     one-shot (push or pull, LL all-gather) (n-1)S; two-shot (RS + AG through loads/stores) 2(n-1)/n S;
     multicast two-shot (multimem.ld_reduce: the GPU's copy of every chunk out + its reduced chunk in;
@@ -283,7 +285,28 @@ def _ar_kernel(b, row, n, S, graph, algo, grid, name, cite, guessed, comm_sms=No
     else:  # 2shot pull, RSxLD_AGxST, TRT twoshot_sync
         kw = dict(hbm_bytes=3 * S, link_bytes=2 * (n - 1) / n * S, link_steps=CA_STEPS["sync_2shot"])
     b.add(row, alt=alt, name=name, grid=grid, occ=1, graph=graph, link_gpus=n,
-          comm_sms=grid if comm_sms is None else comm_sms, guessed=guessed, cite=cite, **kw)
+          comm_sms=grid if comm_sms is None else comm_sms, guessed=guessed, cite=cite, **kw, **hk)
+
+
+# Round 3 (c): PDL (programmatic dependent launch) as a prologue overlapped with the predecessor's tail:
+# pdl = 1 when the kernel is launched with the PDL attribute and waits in-kernel (griddepcontrol.wait /
+# cudaGridDependencySynchronize at entry); pdl_tail = share of the predecessor's work after its trigger
+# (griddepcontrol.launch_dependents), which the dependent's dispatch overlaps (launch.py _launch).
+#   TRT-LLM: PDL on by default on sm90 (cpp/tensorrt_llm/common/envUtils.cpp:234-258 getEnvEnablePDL);
+#     oneshot_lamport: wait at entry, trigger at end when trigger_completion_at_end (default True,
+#     tensorrt_llm/functional.py:3952 AllReduceParams; passed at _torch/distributed/ops.py:911-927);
+#     twoshot_sync: trigger at end -> pdl_tail 0 (no overlap beyond the implicit exit trigger)
+#   SGLang V2 JIT (is_arch_support_pdl: arch major >= 9, sglang@v0.5.14:python/sglang/jit_kernel/utils.py:419-422):
+#     push: PDLWaitPrimary at entry, PDLTriggerSecondary after the pushes, before the -0 poll (push.cuh:105-190):
+#       tail = the poll, ~1/2 of a small push kernel (guessed);
+#     pull 1-shot: trigger after the reduce, before ctrl.sync<end> (1 of 4 steps) -> 0.25;
+#     pull 2-shot: trigger before the fenced end sync (2 of 6 steps) -> 1/3 (pull.cuh:71-129).
+TRT_PDL_CITE = ("TensorRT-LLM@v1.3.0rc20:cpp/tensorrt_llm/common/envUtils.cpp:234-258,"
+                "tensorrt_llm/functional.py:3952,tensorrt_llm/_torch/distributed/ops.py:911-927")
+SGL_PDL_CITE = ("sglang@v0.5.14:python/sglang/jit_kernel/utils.py:419-422,"
+                "jit_kernel/csrc/distributed/custom_all_reduce_push.cuh:105-190,custom_all_reduce_pull.cuh:71-129")
+SGL_PDL = {"1shot_push": dict(pdl=1.0, pdl_tail=0.5), "1shot_pull": dict(pdl=1.0, pdl_tail=0.25),
+           "2shot_pull": dict(pdl=1.0, pdl_tail=1.0 / 3.0), "2shot_mc": {}}
 
 
 def trt_ar_grid(tok, hid, oneshot, n, sms=SMS):
@@ -563,7 +586,8 @@ def lower_custom_allreduce(df):
                     copy_launch(b, i, S, g, "ca2_copy_out", cite, guessed=0, grid=cg)
                 else:
                     grid = SMS if algo == "1shot_push" else 64
-                    _ar_kernel(b, i, n, S, g, algo, grid, "sgl_ca2_" + algo, cite, 0)
+                    _ar_kernel(b, i, n, S, g, algo, grid, "sgl_ca2_" + algo, cite + ";" + SGL_PDL_CITE, 0,
+                               **SGL_PDL[algo])
             elif vt >= (0, 5, 14):
                 # CustomAllReduceV2 default (environ.py:624 SGLANG_OPT_USE_CUSTOM_ALL_REDUCE_V2=True);
                 # H200 thresholds custom_all_reduce_v2.py:211-219; max = 16 MB pull (:55-62)
@@ -578,7 +602,8 @@ def lower_custom_allreduce(df):
                     # 0.5.20, guessed here); algorithm from _determine_algo (custom_all_reduce_v2.py:162-173)
                     algo = "1shot_push" if S <= push else ("1shot_pull" if S <= pull else "2shot_pull")
                     _ar_kernel(b, i, n, S, g, algo, SMS if algo == "1shot_push" else 64, "sgl_ca2_" + algo,
-                               cite + ";" + base + "custom_all_reduce_v2.py:162-173", 1)
+                               cite + ";" + base + "custom_all_reduce_v2.py:162-173;" + SGL_PDL_CITE, 1,
+                               **SGL_PDL[algo])
                 else:
                     nccl_launch(b, i, "all_reduce", n, S, g, cite_extra=";" + base + "../parallel_state.py(pynccl)")
             else:
@@ -619,8 +644,8 @@ def lower_custom_allreduce(df):
                 kc = tcite + f";{T}@v1.3.0rc20:cpp/tensorrt_llm/kernels/communicationKernels/" \
                     "allReduceFusionKernels.cu:447-590,627-700"
                 _ar_kernel(b, i, n, S, 1, "lamport_1shot" if one else "2shot_sync", grid,
-                           "trtllm_ar_" + ("oneshot" if one else "twoshot"), kc,
-                           int(coll not in ("trtllm/1.3.0rc20", "trtllm/1.2.0rc5")))
+                           "trtllm_ar_" + ("oneshot" if one else "twoshot"), kc + ";" + TRT_PDL_CITE,
+                           int(coll not in ("trtllm/1.3.0rc20", "trtllm/1.2.0rc5")), pdl=1.0, pdl_tail=0.0)
     return b.frame()
 
 
@@ -673,7 +698,7 @@ def _route(E, R, k, H, grouped):
 
 
 def deepep_ht(b, row, phase, Tk, H, k, E, R, sms, nodes, graph, dtype_bytes, cite, guessed, grouped=False,
-              chunks=None, alt=0):
+              chunks=None, alt=0, eager_ops=0.0):
     """DeepEP normal (high-throughput).
     Intranode (nodes == 1): dispatch/combine kernel grid = num_sms, 768 threads (intranode.cu:480-504),
     channels = num_sms/2; each token goes once to every distinct destination rank over NVLink;
@@ -706,7 +731,15 @@ def deepep_ht(b, row, phase, Tk, H, k, E, R, sms, nodes, graph, dtype_bytes, cit
     steps = 1 + math.ceil(Tk / (ch * max(nvl_chunk, 1)))
     b.add(row, alt=alt, name=f"deepep_ht_{phase}" + ("_internode" if nodes > 1 else ""), grid=sms, occ=1,
           hbm_bytes=hbm, dep=2, graph=graph, link_bytes=nvl, link_steps=steps, link_gpus=R,
-          net_bytes=net, net_steps=nsteps, comm_sms=sms, guessed=guessed, cite=cite)
+          net_bytes=net, net_steps=nsteps, comm_sms=sms, guessed=guessed, cite=cite, eager_ops=eager_ops)
+
+
+# Round 3 (c): host work of one eager cached-handle call besides the kernel launches (DeepEP@v1.2.1 9af0e0d
+# csrc/deep_ep.cpp intranode_dispatch / intranode_combine): dispatch = 7 torch::empty (recv_x, recv_src_idx,
+# recv_channel_prefix_matrix, send_head, recv_topk_idx, recv_topk_weights, recv_x_scales) + 2 stream_wait
+# (comm <- compute, compute <- comm); combine = 2 torch::empty (recv_topk_weights, recv_x) + 2 stream_wait.
+# Each priced at t_pyop (ATen-op host cost); the Python call itself is the launch's t_host (P3).
+DEEPEP_EAGER_OPS = {"dispatch": 9.0, "combine": 4.0}
 
 
 def deepep_ll(b, row, phase, Tk, H, k, E, R, nodes, graph, fp8, cite, guessed):
@@ -829,7 +862,8 @@ def lower_deepep_normal(df):
             if intra:
                 _cached_notify(b, i, r.phase, Tk, H, k, E, R, sms, graph, cite, a)
             deepep_ht(b, i, r.phase, Tk, H, k, E, R, sms, nodes, graph, 1 if r.phase == "dispatch" else 2,
-                      cite, guessed, chunks=ck, alt=a)
+                      cite, guessed, chunks=ck, alt=a,
+                      eager_ops=DEEPEP_EAGER_OPS[r.phase] if intra else 0.0)
     return b.frame()
 
 
@@ -955,7 +989,7 @@ def lower_scale_matrix(df):
             grid = int(max(1, min(math.ceil(numel / 8 / 256), 65536)))
             per = numel / grid
             b.add(i, name="trtllm_scaleMatrix_vec", grid=grid, occ=8, u_cc=per / 256 * 2,
-                  hbm_bytes=3 * numel, graph=1,
+                  hbm_bytes=3 * numel, graph=1, pdl=1.0, pdl_tail=0.0,   # GDS at entry, trigger at exit
                   cite=f"{T}@v{ver}:cpp/tensorrt_llm/common/cudaFp8Utils.cu:34-45,149-170;" + col)
         else:
             # out.copy_((x / scale).clamp(fp8 min, max).to(fp8)) inside the CUDA graph (Round 2, from the
