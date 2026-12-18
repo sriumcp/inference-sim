@@ -148,13 +148,13 @@ def _mode_of(r):
 
 
 def short(op):
-    """Op class of a composed op name '<mode>|<recipe op>' (L:<kind>/qkv_proj -> qkv_proj, head/x -> head:x)."""
+    """Op class of a composed op name '<mode>|<recipe op, '/' -> ':'>' (L:<kind>:qkv_proj -> qkv_proj, head:x)."""
     nm = op.split("|", 1)[-1]
     if nm.startswith("L:"):
-        nm = nm.split("/", 1)[1]
+        nm = nm.rsplit(":", 1)[1]
         return {"kv_write": "attention", "attn_decode": "attention", "attn_prefill": "attention",
                 "q_quant": "attention"}.get(nm, nm)
-    return nm.replace("/", ":")
+    return nm
 
 
 def compose(df, dist="uniform_random"):
@@ -186,7 +186,7 @@ def compose(df, dist="uniform_random"):
                 rp = float(op.rep(geo))
                 if rp <= 0:
                     continue
-                name = modes[i] + "|" + op.name
+                name = modes[i] + "|" + op.name.replace("/", ":")    # (op names are cache file names: no '/')
                 d = keys.setdefault(name, (op, {}))[1]
                 uid = d.setdefault(k, len(d))
                 rows.append(i); opn.append(name); uids.append(uid); reps.append(rp)

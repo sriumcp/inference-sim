@@ -182,6 +182,14 @@ The light refit (section 3) confirms nothing breaks; it does not decide.
   `lat` seen through the SM's in-flight capacity, which the code fixes (stages x stage bytes for TMA kernels from the
   descriptors; occupancy x loads in flight for plain kernels). Needs a new phi field `inflight_bytes`, so not refittable
   without a lowering change; it would also remove the out-of-range value (1.9e12).
+- **P8 (adopted 2026-12-18). l2bw is fixed at the published whole-chip L2 throughput.** It is not redundant with
+  another coefficient: it is a hardware spec, so it should not be fitted. The source is LUO (arXiv:2402.13499, H800,
+  114 SMs): 4472 B/clk. Scaled to H200 per SM, on the assumption that GH100 L2 slices scale with SM count (the slice
+  count is unpublished, HF), and by clock:
+  4472 / 114 = 39.2 B/clk/SM; x 132 SMs = 5178 B/clk; x 1.98 GHz = **10.25 TB/s**.
+  The fit agrees with it: l2bw was fitted at 9.88 TB/s at r4b. Fixing it leaves S2 unchanged (0.1836 vs 0.1837,
+  section 7). It is applied in both maps, physical and physical-safe (`ThetaMap.fixed["l2bw"]`), and is the default
+  for the next refit. The running r3x refit predates it.
 - **Not physically redundant (kept):** eps_mma2 vs eps_tc (a different issue path, LUO 0.68; it multiplies f_tc);
   lat vs t_chain (DRAM/L2 round trip vs shared-memory round: 133-242 ns vs 15-60 ns, LUO); c_cta vs t_launch (per wave vs
   per kernel); link_alpha / net_alpha (different links; pcie_alpha see P5); link_bw vs comm_bw_sm (port vs one SM's
@@ -400,7 +408,7 @@ The data point instead at t_host. It prices a graph replay and a C++-issued laun
 eager launch. Splitting it would need its own amendment-8 case. t_frame stays out of theta, and frames remain
 priced at t_pyop per the C2 convention.
 
-## 7. Candidate l2sm, per-SM L2 -> SM load rate (amendment-8 case, 2026-12-18; verdict: NOT ADOPTED)
+## 7. Candidate l2sm, per-SM L2 -> SM load rate (amendment-8 case, 2026-12-18; verdict: NOT ADOPTED, closed)
 
 **Meaning and units.** l2sm is the rate at which one SM can pull L2-resident bytes through its crossbar port, in
 B/s (B/clk/SM x SM clock). Today the evaluator has no such coefficient. The per-SM cap is `2 l2bw / S`, a model-form
@@ -463,8 +471,88 @@ The fixed-theta row compares with the base in-sample figures: .1756 overall, gem
   in mla, moe and comm_misc.
 - Test 3 fails: no family is per-SM-L2-bound, so the coefficient would be a patch.
 
-**Proposal.**
-- Keep the factor-2 form for now.
-- Fix l2bw at the published 10.25 TB/s (LUO, scaled). One coefficient fewer, S2 unchanged.
+**Decision.** The case is closed: the swap-GEMM shortfall came from a stale sample.
+- Keep the factor-2 form.
+- l2bw is fixed at the published 10.25 TB/s (LUO, scaled): this is merge P8, section 2.
 - Reopen l2sm only with a single-SM L2 bandwidth sweep, 1-132 active SMs on an L2-resident buffer, run as a hardware
   spec measurement. It also needs swap-GEMM rows from the current lower_linear, rebuilt in a fresh sample.
+
+## 8. Candidate t_rt, one non-launch CUDA runtime/driver call (amendment-8 case, 2026-12-18; verdict: PENDING)
+
+**Meaning and units.** t_rt is the host CPU plus driver time of one CUDA runtime or driver API call that launches no
+work: cudaEventRecord, cudaStreamWaitEvent, an event query, cudaGetFuncBySymbol, cuTensorMapEncodeTiled. It is
+measured in s on the host. It sits between two neighbours:
+- t_drv (fitted 3.6 us at lp) prices one launch call, cudaLaunchKernel/cuLaunchKernelEx or cudaGraphLaunch, which
+  writes a pushbuffer entry and doorbell.
+- t_pyop (1.6 us at r3b, 19 us at lp/r3g) prices one framework/binding crossing.
+- t_rt prices a call that enters the runtime/driver but submits no kernel. It is a different unit from both.
+
+**Range.** Few public microbenchmarks exist.
+- harrism/cuda_event_benchmark reports a timing-enabled cudaEventRecord at about 400 K/s, i.e. 2.5 us, and 10x
+  faster with cudaEventDisableTiming, i.e. about 0.25 us. That was a Ryzen 7 3700 with CUDA 10.2
+  (https://github.com/NVIDIA/NVTX/issues/3, https://github.com/harrism/cuda_event_benchmark).
+- A PyTorch issue cites about 1-5 us typical for cudaEventQuery, but the figure is unsourced
+  (https://github.com/pytorch/pytorch/issues/203022).
+- I found no Xeon / recent-driver figure. The range taken is **0.25-2.5 us**, with prior median 0.7 us and log
+  sd 0.7.
+- NCCL creates its scratch/launch events with cudaEventDisableTiming (nccl@v2.26.2-1 src/init.cc:390-391), so the
+  low end applies there.
+
+**Counts from code.**
+
+(a) NCCL, nccl-tests eager collective, one stream, not captured, LAUNCH_ORDER_IMPLICIT=0 (the default):
+- ncclLaunchPrepare: ncclStreamWaitStream = cudaEventRecord + cudaStreamWaitEvent (src/enqueue.cc:1419,
+  misc/strongstream.cc:325-329).
+- ncclLaunchFinish: cudaEventRecord + cudaStreamWaitEvent (enqueue.cc:1592,1595).
+- That gives 4 calls, plus cudaGetFuncBySymbol (enqueue.cc:1499) and cudaGetDevice/cudaSetDevice to the current
+  device (group.cc:207,239,249,580-582).
+- 2.29.2 drops the finish wait (enqueue.cc, ncclStreamAdvanceToEvent instead), leaving 3. 2.23.4 records
+  conditionally.
+- I used 4 for all versions: exact at 2.26.2, guessed elsewhere.
+- The plan build (ncclPrepareTasks, scheduling, tuning) is C++ host work, not a runtime call. It is not covered.
+
+(b) FPM: the count of 27 runtime/driver calls per FlashInfer CUTLASS MoE call is the FPM agent's, cited at
+step/shared.py:293-295 (binding.cu:255,816-878; fp8_blockscale_gemm_kernel.cuh; deep_gemm compiler.cuh;
+tma_utils.cuh). My spot check of binding.cu:816-878 at v0.6.13 finds one cudaGetDevice. The rest lie in the
+callees; I did not recount them. The 27 mix event/stream calls with cuTensorMapEncodeTiled, which is host-only
+encoding. They are one unit only if their costs are alike.
+
+**Identifying data.** Host-bound NCCL rows: nccl-tests, measured time under 15 us, nccl/NCCL/{int8,half}, 295 rows.
+At the lp theta their bias is -0.43 / -0.20 / -0.16 (2.23 / 2.26.2 / 2.29.2). With 4 x 0.55 us it becomes
+-0.27 / -0.08 / -0.05. Rows from 15-200 us stay at -0.2 to -0.4 (GPU side: link_alpha/lat, not host). In the FPM
+data, the tep prefill floors identify it, at 2049 tokens and above where MoE runs eager.
+
+**Tests.** Frozen snapshot: the lp sample (34,964 rows; its code digest equals the working tree's at the freeze),
+evaluator copy `/tmp/trt_snap/breadth`, `host += rt_calls x t_rt`, rt_calls = 4 on the nccl-tests launches.
+- Fixed theta (lp): comm_misc in-sample .2404 -> .2271 (0.55 us), and .2345 at 1.5 us. Other groups unchanged.
+- Light refit (as in section 7): t_rt = **0.99 us**, inside the range and not at a bound. t_drv 3.59 -> 3.56 us,
+  link_alpha 0.94 -> 0.85 us.
+
+| | in | S2 | attention | comm_misc | gemm | linear | mla | moe | sparse |
+|---|---|---|---|---|---|---|---|---|---|
+| base refit (S2) | .1802 | .1893 | .2012 | .2617 | .1311 | .1669 | .1727 | .1804 | .1947 |
+| t_rt refit (S2) | .1788 | .1866 | **.2085** | .2349 | .1307 | .1628 | .1709 | .1769 | .1943 |
+
+NCCL S2 by version: .312/.289/.239 -> .157/.194/.171. Across families, 32 improve and 13 worsen by more than .005.
+The worst are the torch_flow and triton context-attention families (+.02 to +.04). They change through the shared
+theta in their held-out fold.
+
+FPM tep prefill floor (estimate; the FPM agent rescores). Repricing the 27 calls from t_pyop to t_rt changes an
+eager MiniMax-M2.7 step by -62 x 27 x (t_pyop - t_rt):
+- at r3b, -0.97 ms: tep4 2049-token floor 98 -> 97 ms, against 132 ms measured, so it moves away;
+- at lp/r3g (t_pyop 19 us), -30 ms;
+- the 1-token floor (over-predicted) improves.
+
+**Verdict.** Tests 1-4 pass: meaning, range, hardware key, counts from code for NCCL, identified. Test 5 fails in
+two places:
+- attention S2 worsens by .007;
+- the FPM tep 2049-token floor moves away from the measurement.
+
+Not adopted yet. If adopted, these code paths would switch to rt_calls:
+- lower_comm_misc nccl(): 4 per collective;
+- the eager torch.distributed NCCL rows: 4;
+- step/shared.py moe_fi: 27 moved from binding-equivalents to rt_calls;
+- ar_nccl and dp (pynccl): 4 per collective;
+- launch.py `_harness`/`over`, which add `rt_calls x t_rt`.
+
+**Status: pending.** Re-test after the FPM unification lands in step/shared.py, with the step model's own t_pyop.

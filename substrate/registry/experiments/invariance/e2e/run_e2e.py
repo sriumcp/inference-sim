@@ -11,6 +11,13 @@ Modes
             --serve`, or --hook-cmd): BLIS sends it every step's batch and uses its answer as the
             step's duration; memory and KV stay BLIS's (engines/vllm/vllmengine/exp_stepcost.go). The
             hook refuses dp > 1, so a DP cell is skipped in hook mode and flagged "baseline-only".
+            The step model reaches BLIS as a step IR: the cell's deployment is lowered once
+            (step/stepir.py, cached under e2e/results/stepir/) and BLIS runs `--exp-step-ir <file>`,
+            pure Go, with no Python at simulation time and no fallback to it. A cell with an op that has
+            no Go closed form yet (stepir.py exit status 3) is reported "not yet ported" and not run.
+            --step-pricer pipe (the BLIS_EXP_STEPCOST_CMD server above) exists only to produce parity
+            references and goes with the hook. The init document the IR is lowered from comes from one
+            `blis --exp-step-ir-init` run of the cell's documents with a 1 s horizon.
   --check   build every cell's documents and run `blis replay|run --check` on them (start-up rules,
             catalog, capacity, engine build), without simulating.
 
@@ -46,7 +53,7 @@ Metrics (benchmark_serving.py calculate_metrics; vllm bench serve is the same)
                    chunk - ttft)/(out - 1) (row e2e_us also holds the post-decode overhead, which the
                    client's latency does not).
   median_itl_ms    median of every chunk-to-chunk gap, pooled over the phase's requests: from the
-                   per-request gaps BLIS writes under BLIS_EXP_GAPS_FILE (sim/exp_gaps.go; the same
+                   per-request gaps BLIS writes under --exp-gaps-file (sim/exp_gaps.go; the same
                    Request.ClientITL the Result's icl_* pools), with numpy's median rule. Chunks
                    follow stream_interval and, under speculation, carry a step's tokens.
   output_tput_per_gpu  sum(output tokens) / (last completion - first send) / gpus, per phase; last
@@ -86,7 +93,7 @@ E2E = os.path.dirname(os.path.abspath(__file__))
 EXP = os.path.dirname(E2E)
 REPO = os.path.abspath(os.path.join(EXP, "..", "..", "..", ".."))
 STEPCOST_ENV = "BLIS_EXP_STEPCOST_CMD"
-GAPS_ENV = "BLIS_EXP_GAPS_FILE"
+GAPS_FLAG = "--exp-gaps-file"
 DP_ROUTER = os.path.join(REPO, "tools", "harness", "vllm-dp-lb.epp.yaml")
 COEFFICIENTS = ["cost-model-primitives", "cost-model-collectives", "cost-model-host-overheads",
                 "cost-model-attention", "cost-model-recurrent", "cost-model-memory"]
@@ -631,21 +638,32 @@ def run_cell(c, args, blis, hook_cmd):
     rec["runs"] = {}
     for key, cpu in runs.items():
         e = dict(env)
+        ccmd = list(cmd)
         if args.mode == "hook":
-            e[STEPCOST_ENV] = hook_cmd
-            e[STEPCOST_ENV + "_HOST_KEY"] = key
-            e[STEPCOST_ENV + "_HOST_CPU"] = cpu
+            host = ["--exp-host-key", key, "--exp-host-cpu", cpu] if key else []
+            ir = None
+            if args.step_pricer == "ir":
+                ir = cell_ir(c, cmd + host, env, args, rec)
+                if ir is None:
+                    if "not_ported" not in rec:
+                        rec["error"] = rec.get("ir_error", "no step IR")
+                    break
+            if ir is not None:
+                ccmd = cmd + host + ["--exp-step-ir", ir]
+                rec.setdefault("step_ir", {})[key] = ir
+            else:
+                e[STEPCOST_ENV] = hook_cmd
+                e[STEPCOST_ENV + "_HOST_KEY"] = key
+                e[STEPCOST_ENV + "_HOST_CPU"] = cpu
+            rec.setdefault("step_pricer", {})[key] = "ir" if ir is not None else "pipe"
         tag = c["id"] if key == "all" else c["id"] + "." + key.replace("|", "+").replace("@", "-")
         old = None
         if c["id"] in args.reuse_ids or os.path.exists(os.path.join(args.out, tag + ".done")):
             old = reuse_run(args.out, tag, c, scored)
-        ccmd = cmd
-        ir = os.path.join(args.step_ir_dir, c["id"] + ".ir") if getattr(args, "step_ir_dir", None) else None
-        if ir and os.path.exists(ir):   # IR path: BLIS prices steps from the IR, no step-cost server
-            e.pop(STEPCOST_ENV, None)
-            ccmd = cmd + ["--exp-step-ir", ir] + ([] if key == "all" else ["--exp-host-key", key, "--exp-host-cpu", cpu])
-            rec["step_ir"] = {"path": ir, "sha256": sha256_file(ir)}
         rec["runs"][key] = old or simulate(ccmd, e, args.out, tag, c, scored)
+    if not rec["runs"]:
+        rec["wall_s"] = time.time() - t_start
+        return rec
     first = next(iter(rec["runs"].values()))
     if "error" in first:
         rec["error"] = first["error"]
@@ -660,6 +678,37 @@ def run_cell(c, args, blis, hook_cmd):
         rec["revisions"] = first.get("revisions")
     rec["wall_s"] = time.time() - t_start
     return rec
+
+
+def cell_ir(c, cmd, env, args, rec):
+    """The cell's step IR path (built or reused), or None when the deployment has an op with no Go closed form.
+    The init document is the one BLIS states: one `--exp-step-ir-init` run with a 1 s horizon."""
+    t0 = time.time()
+    d = tempfile.mkdtemp(prefix="stepir-init-")
+    init = os.path.join(d, "init.jsonl")
+    p = subprocess.run(cmd + ["--exp-step-ir-init", init, "--horizon", "1000000"], capture_output=True, cwd=REPO, env=env)
+    if p.returncode != 0 or not os.path.exists(init):
+        rec["ir_error"] = "init run: " + p.stderr.decode(errors="replace")[-1500:]
+        return None
+    lines = sorted(set(open(init).read().splitlines()))
+    if len(lines) != 1:
+        rec["ir_error"] = f"init run: {len(lines)} distinct init documents (one deployment expected)"
+        return None
+    recipe, _ = cell_recipe(c)
+    ep = c["tp"] if c.get("enable_expert_parallel") else 1
+    gen = [sys.executable, "-I", os.path.join(EXP, "step", "stepir.py"), "--init-file", init, "--ep", str(ep),
+           "--recipe", recipe, "--out-dir", args.ir_dir]
+    if args.theta:
+        gen += ["--theta", os.path.abspath(args.theta)]
+    q = subprocess.run(gen, capture_output=True, cwd=REPO, env=env)
+    rec.setdefault("ir_build_s", 0.0)
+    rec["ir_build_s"] += time.time() - t0
+    if q.returncode == 3:
+        rec["not_ported"] = q.stderr.decode(errors="replace").strip().splitlines()[-1][-600:]
+        return None
+    if q.returncode != 0:
+        raise RuntimeError("stepir.py: " + q.stderr.decode(errors="replace")[-2000:])
+    return q.stdout.decode().strip().splitlines()[-1]
 
 
 def reuse_run(out_dir, tag, c, scored):
@@ -679,12 +728,8 @@ def simulate(cmd, env, out_dir, tag, c, scored):
     gaps_path = os.path.join(out_dir, tag + ".gaps.jsonl")
     if os.path.exists(gaps_path):
         os.remove(gaps_path)
-    if GAPS_FLAG:   # BLIS with cmd/exp_flags.go: the gaps file is a flag (the env var is gone)
-        cmd = cmd + ["--exp-gaps-file", gaps_path]
-    else:
-        env[GAPS_ENV] = gaps_path
     t_sim = time.time()
-    p = subprocess.run(cmd, capture_output=True, cwd=REPO, env=env)
+    p = subprocess.run(cmd + [GAPS_FLAG, gaps_path], capture_output=True, cwd=REPO, env=env)
     out = {"sim_wall_s": time.time() - t_sim}
     if p.returncode != 0:
         out["error"] = p.stderr.decode(errors="replace")[-2000:]
@@ -711,18 +756,11 @@ def simulate(cmd, env, out_dir, tag, c, scored):
     return out
 
 
-GAPS_FLAG = False   # set in main from the binary's `run --help`
-
-
-def blis_flags(blis):
-    """The experimental flags this BLIS binary accepts."""
-    h = subprocess.run([blis, "run", "--help"], capture_output=True, text=True).stdout
-    return {f for f in ("--exp-gaps-file", "--exp-step-ir", "--exp-host-cpu", "--exp-host-key") if f in h}
-
-
 def fmt(r):
     if "error" in r:
         return f"{r['id']}: ERROR {r['error'][-400:]}"
+    if "not_ported" in r:
+        return f"{r['id']}: NOT YET PORTED ({r['not_ported']})"
     if "skipped" in r:
         return f"{r['id']}: SKIPPED ({r['skipped']})"
     if "check" in r:
@@ -743,7 +781,11 @@ def main():
     ap.add_argument("--mode", choices=["baseline", "hook"], default="baseline")
     ap.add_argument("--check", action="store_true", help="build documents and run the start-up checks only")
     ap.add_argument("--hook-cmd", help="command for the hook mode (default: step/stepmodel.py --serve)")
-    ap.add_argument("--theta", help="theta JSON passed to stepmodel.py (default: its own default)")
+    ap.add_argument("--theta", help="theta JSON passed to stepmodel.py / stepir.py (default: its own default)")
+    ap.add_argument("--step-pricer", choices=["ir", "pipe"], default="ir",
+                    help="hook mode: the step IR in Go (ir); pipe = the retired stepmodel.py server, only to produce "
+                         "parity references (no fallback: a cell the IR cannot price is reported not yet ported)")
+    ap.add_argument("--ir-dir", default=os.path.join(E2E, "results", "stepir"), help="step IR cache directory")
     ap.add_argument("--blis", help="a built blis binary (default: build one)")
     ap.add_argument("--out", help="output directory (default e2e/results/<mode>)")
     ap.add_argument("--only", help="comma-separated cell ids")
@@ -752,9 +794,6 @@ def main():
     ap.add_argument("--reuse-log", nargs="*", default=[],
                     help="logs of an interrupted run: cells they list as finished are reused from their saved "
                          "Result and gaps (runs that wrote a .done marker are always reused)")
-    ap.add_argument("--step-ir-dir", dest="step_ir_dir",
-                    help="hook mode, IR path: a cell with <dir>/<cell id>.ir runs BLIS with --exp-step-ir <that file> "
-                         "instead of the step-cost server (loop.py --step-path ir)")
     ap.add_argument("--wall-hints", nargs="*", default=[],
                     help="summary.json files of earlier runs: cells start longest-first by their recorded wall_s "
                          "(cells without a hint first), so the slowest cell never starts last. Order changes no "
@@ -786,11 +825,6 @@ def main():
         cells.sort(key=lambda c: -hint.get(c["id"], float("inf")))   # stable: ties keep the cache-sharing order
     hook_cmd = (args.hook_cmd or default_hook_cmd(args.theta)) if args.mode == "hook" and not args.check else None
     blis = os.path.abspath(args.blis) if args.blis else build_blis()
-    global GAPS_FLAG
-    flags = blis_flags(blis)
-    GAPS_FLAG = "--exp-gaps-file" in flags
-    if args.step_ir_dir and "--exp-step-ir" not in flags:
-        raise SystemExit(f"--step-ir-dir: {blis} has no --exp-step-ir flag")
     # One `blis fields` per deployment shape, done serially before the pool so the cache is shared.
     recs, t0 = [], time.time()
     with cf.ThreadPoolExecutor(args.jobs) as ex:

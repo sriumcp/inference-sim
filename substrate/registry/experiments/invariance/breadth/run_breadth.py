@@ -120,12 +120,13 @@ class ThetaMap:
     """Reparametrisation layer (COEFFICIENTS.md section 2): the fitter optimises a reduced log vector z,
     expand(z) gives the 24 log coefficients launch.py consumes. Consumers of a result keep reading the
     expanded theta; the reduced one is stored next to it.
-    'physical-safe' (the default) = P3-P5; 'physical' = P1-P5:
+    'physical-safe' (the default) = P3-P5, P8; 'physical' = P1-P5, P8:
       P1 eps_bf16 = eps_fp8 = eps_tf32 = f_tc (one sustained tensor clock / the datasheet-peak clock)
       P2 sfu_rate = 16 MUFU/clk/SM x SMs x f_clk x f_tc, f_clk = bf16 peak / (SMs x 4096) (1830 MHz, hopper_facts)
       P3 t_host(evaluator) = t_pyop + t_drv (an eager launch = one framework op + one driver launch)
       P4 nvls_bw = link_bw (NVLS bytes cross the same NVLink ports)
-      P5 pcie_bw, pcie_alpha fixed (no launch has PCIe traffic): 64 GB/s per direction (DS) x 0.85, 2 us"""
+      P5 pcie_bw, pcie_alpha fixed (no launch has PCIe traffic): 64 GB/s per direction (DS) x 0.85, 2 us
+      P8 l2bw fixed: LUO 4472 B/clk / 114 SMs x SMs x 1.98 GHz (10.25 TB/s on 132 SMs; COEFFICIENTS.md section 7)"""
     T_DRV_PRIOR = (4e-6, 0.7)    # host driver launch: ~2.5 us graph launch (BLOG_G), cudaLaunchKernel a few us
 
     KINDS = ("physical", "physical-safe")
@@ -141,6 +142,9 @@ class ThetaMap:
             self.ties.update({"eps_fp8": ("eps_bf16", 0.0), "eps_tf32": ("eps_bf16", 0.0),
                               "sfu_rate": ("eps_bf16", float(np.log(16 * chip.sms * clk)))})
         self.fixed = {"pcie_bw": float(np.log(64e9 * 0.85)), "pcie_alpha": float(np.log(2e-6))}   # P5
+        # P8 l2bw fixed at the published whole-chip L2 throughput: LUO (arXiv:2402.13499) 4472 B/clk on the
+        # 114-SM H800, per SM (slices scale with SMs on GH100) x this chip's SMs x 1.98 GHz -> 10.25 TB/s on H200
+        self.fixed["l2bw"] = float(np.log(4472 / 114 * chip.sms * 1.98e9))
         self.keep = [n for n in full if n not in self.ties and n not in self.fixed]
         self.rename = {"eps_bf16": "f_tc", "t_host": "t_drv"} if kind == "physical" else {"t_host": "t_drv"}
         self.names = [self.rename.get(n, n) for n in self.keep]
@@ -262,8 +266,8 @@ def parse_args(argv=None):
     ap.add_argument("--no-lower-cache", dest="no_lower_cache", action="store_true",
                     help="re-lower every table (the lowering cache is neither read nor written)")
     ap.add_argument("--theta-map", dest="theta_map", default="physical-safe",
-                    help="reparametrised theta (COEFFICIENTS.md section 2): physical-safe = P3-P5 (default), "
-                         "physical = P1-P5, none = the 24 coefficients; results always keep the 24 names")
+                    help="reparametrised theta (COEFFICIENTS.md section 2): physical-safe = P3-P5, P8 (default), "
+                         "physical = P1-P5, P8, none = the 24 coefficients; results always keep the 24 names")
     ap.add_argument("--stratify", default="", choices=["", "regimes"],
                     help="regimes: fill each family's quota partly from few-CTA and single-wave rows (COEFFICIENTS.md s.4)")
     ap.add_argument("--worker", default="", help=argparse.SUPPRESS)   # internal: run one fit job

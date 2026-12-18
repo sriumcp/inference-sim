@@ -967,3 +967,22 @@ Source: sglang@v0.5.21 `python/sglang/kernels/ops/attention/minimax_sparse/prefi
     rows over-predicts. It needs a host profile of one eager forward, not a lowering change.
 
 The sum of per-family median |err| at r3g goes from 8.53 (b651db9b0) to 8.21.
+
+### Memory-level parallelism check for the MSA score gather (before any amendment-8 case)
+
+Source: sglang@v0.5.21 `.../minimax_sparse/prefill/flash_with_topk_idx.py`.
+
+- **Which configs:** the K gather tile is [KD 128, K 128] bf16 = 32 KB (:214-221). Every config that survives the
+  static_assert uses 8 warps (:45-62), so 256 threads.
+- **Vector width:** the contiguous dim is KD (`stride_k_d` = 1), and the strides are specialized to divisibility 16,
+  so the gather should lower to 16 B vector `ld.global`. That gives 8 independent loads per thread, 4 KB per round.
+  - Nothing in the code serialises them: there is no dependence between them, and they take 32 registers per thread.
+  - Expected: 1 latency round for the K gather, and 1 for the 512 B slot-id load before it.
+  - If the gather instead lowered to per-element 2 B loads, that is 64 independent loads per thread. That still
+    fits in one round unless the scoreboard limit binds. The TTGIR/PTX dump settles which happens.
+- **Cited HBM latency:** arXiv 2501.12084 (v2, Table 3, H800 PCIe) measures global memory at 656 cycles, about
+  0.33-0.37 us at 1.98/1.755 GHz. Its Table 4 puts an L2 far miss at 744 cycles.
+- **Comparison:** 2 rounds x ~0.35 us + the dot and store gives about 0.8 us per trip, against the measured
+  ~2.8 us per trip (2 x 1.4 us).
+  - The MLP count plus DRAM latency explains about 1/3.5 of the gap.
+  - Not an amendment-8 case yet: whether the loop is pipelined, and how the gather vectorizes, wait on the TTGIR/PTX.

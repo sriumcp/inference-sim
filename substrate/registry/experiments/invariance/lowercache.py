@@ -115,11 +115,23 @@ def sources_digest(paths, exp=None):
     return h.hexdigest()
 
 
+def _canon(o):
+    """A repr independent of PYTHONHASHSEED: sets sorted, dicts by sorted key, recursively."""
+    if isinstance(o, (set, frozenset)):
+        return "{" + ", ".join(sorted(_canon(x) for x in o)) + "}"
+    if isinstance(o, dict):
+        return "{" + ", ".join(f"{_canon(k)}: {_canon(v)}" for k, v in sorted(o.items(), key=lambda kv: _canon(kv[0]))) + "}"
+    if isinstance(o, (list, tuple)):
+        return ("[" if isinstance(o, list) else "(") + ", ".join(_canon(x) for x in o) + ("]" if isinstance(o, list) else ")")
+    return repr(o)
+
+
 def code_digest(*objs):
-    """sha256 of the source of functions/classes and the repr of plain values."""
+    """sha256 of the source of functions/classes and the canonical repr of plain values (stable across
+    processes: a set's repr order follows the per-process string hash seed)."""
     h = hashlib.sha256()
     for o in objs:
-        h.update((inspect.getsource(o) if callable(o) else repr(o)).encode() + b"\0")
+        h.update((inspect.getsource(o) if callable(o) else _canon(o)).encode() + b"\0")
     return h.hexdigest()
 
 

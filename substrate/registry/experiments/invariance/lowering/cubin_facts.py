@@ -932,24 +932,99 @@ def jit_section(artifact_dirs, run_url, findings):
         kernels={f: v for f, v in sorted(fams.items())})}
 
 
-def write_jit(yaml_path, section):
-    """Replace (or append) the top-level `jit:` section of cubin_facts.yaml, leaving the rest byte-identical."""
+def _short(dm):
+    """A readable key for one instantiation: FA3 template fields, else the kernel's own template head."""
+    f = fa3_parse(dm)
+    if f:
+        return Flow({k: v for k, v in f.items() if v not in (False,)})
+    return dm[:220]
+
+
+def _loop_flow(ml):
+    if not ml:
+        return None
+    return Flow(instructions=ml["instructions"], pipes=Flow(ml["pipes"]), mma_shapes=ml["mma_shapes"],
+                wgmma_waits=ml["wgmma_waits"], ldl_stl=ml["ldl_stl"], top=Flow(ml["top"][:10]))
+
+
+def sass_entries(top):
+    """out/sass/<pkg>/<key>/NN.{sass,json} written by the fork's kernel_compile/sass_shipped.py (parsed only)."""
+    import os
+    out = {}
+    for root, _dirs, files in sorted(os.walk(top)):
+        for f in sorted(files):
+            if not (f.endswith(".json") and f[:-5].isdigit()):
+                continue
+            rec = json.load(open(os.path.join(root, f)))
+            sp = os.path.join(root, f[:-5] + ".sass")
+            if not os.path.exists(sp):
+                continue
+            full, res = sass_profile(open(sp).read())
+            fx = rec.get("facts") or {}
+            row = dict(kernel=_short(rec["demangled"]), lib=rec["lib"].split("/")[-1], regs=fx.get("regs"),
+                       frame_bytes=fx.get("frame_size"), static_smem=fx.get("static_smem"),
+                       max_threads=fx.get("max_threads"), maxreg=fx.get("maxreg"),
+                       mma_kind=mma_kind(full), whole_ldl_stl=[full.get("LDL", 0), full.get("STL", 0)],
+                       whole_pipes=Flow(res["whole"]["pipes"]),
+                       main_loop=_loop_flow(res.get("main_loop")),
+                       main_loop_selected_by=(res.get("main_loop") or {}).get("selected_by"),
+                       producer_loop=_loop_flow(res.get("producer_loop")),
+                       cubin_sha256=rec.get("cubin_sha256"))
+            pk = out.setdefault(rec["pkg"], {}).setdefault(rec["key"], dict(
+                wheel=Flow(url=rec["wheel_url"], sha256=rec["wheel_sha256"]), candidates=rec.get("candidates"),
+                dumped=0, instantiations=[]))
+            pk["dumped"] += 1
+            pk["instantiations"].append({k: v for k, v in row.items() if v is not None})
+    return out
+
+
+def sass_section(tops, run_url, findings):
+    pk = {}
+    for t in tops:
+        for p, ks in sass_entries(t).items():
+            pk.setdefault(p, {}).update(ks)
+    return {"sass": dict(
+        schema=dict(
+            what="SASS instruction mix of shipped wheel kernels, per instantiation, from cuobjdump 13.0 -sass of the sm_90 "
+                 "cubins inside each sha256-checked wheel (fork branch exp/kernel-compile, kernel_compile/sass_shipped.py: "
+                 "up to N instantiations per kernel, evenly spread over the sorted demangled names). JIT kernels carry "
+                 "the same counts in jit: (mma_loop).",
+            fields={"main_loop": "innermost backward-branch span with the most tensor-core ops (else the most loads): one "
+                                 "iteration's instruction count and per-pipe counts",
+                    "pipes": "wgmma = HGMMA/QGMMA/IGMMA; mma_sync = HMMA/IMMA/QMMA; fp32 = FFMA/FMUL/FADD/FMNMX/FSEL/FSETP; "
+                             "imad; int_alu = IADD3/LOP3/SHF/ISETP/LEA/SEL/PRMT...; uniform = U* and R2UR/S2UR; mufu; "
+                             "convert = F2F/F2I/I2F/F2FP/I2FP; move = MOV/SHFL/S2R/CS2R/LDC; ldg; stg; lds (LDS/LDSM); "
+                             "sts; ldgsts (cp.async + LDGDEPBAR); tma (UTMALDG/UTMASTG/UBLKCP); local (LDL/STL); "
+                             "atomic; sync (BAR/SYNCS/WARPGROUP/DEPBAR/MEMBAR); branch",
+                    "wgmma_waits": "issue order in the loop: A = WARPGROUP.ARRIVE (wgmma.fence), G<n> = n wgmma, "
+                                   "W<k> = WARPGROUP.DEPBAR.LE k (wait until <= k groups in flight; W0 = fully drained)",
+                    "producer_loop": "warp-specialised kernels: the TMA loop, when it is not the MMA loop",
+                    "regs / frame_bytes / static_smem / max_threads / maxreg": "the cubin's EIATTR records"},
+            run=run_url),
+        findings=findings,
+        packages={p: v for p, v in sorted(pk.items())})}
+
+
+def write_section(yaml_path, key, section):
+    """Replace (or append) one top-level section of cubin_facts.yaml, leaving the rest byte-identical."""
     import yaml
 
     class D(yaml.SafeDumper):
         pass
     D.add_representer(Flow, lambda d, v: d.represent_mapping("tag:yaml.org,2002:map", dict(v), flow_style=True))
-    text = open(yaml_path).read()
-    lines = text.splitlines(keepends=True)
-    start = next((i for i, ln in enumerate(lines) if ln.startswith("jit:")), None)
+    lines = open(yaml_path).read().splitlines(keepends=True)
+    start = next((i for i, ln in enumerate(lines) if ln.startswith(key + ":")), None)
     if start is not None:
         end = next((i for i in range(start + 1, len(lines)) if lines[i][:1] not in (" ", "\n", "-", "#") and lines[i].strip()), len(lines))
         lines = lines[:start] + lines[end:]
-    body = yaml.dump(section, Dumper=D, sort_keys=False, width=200, default_flow_style=None)
     out = "".join(lines)
     if not out.endswith("\n"):
         out += "\n"
-    open(yaml_path, "w").write(out + body)
+    open(yaml_path, "w").write(out + yaml.dump(section, Dumper=D, sort_keys=False, width=200, default_flow_style=None))
+
+
+def write_jit(yaml_path, section):
+    write_section(yaml_path, "jit", section)
 
 
 def main():
@@ -970,7 +1045,17 @@ def main():
     j.add_argument("--run-url", required=True)
     j.add_argument("--findings", help="YAML list of findings to carry in the section")
     j.add_argument("--yaml", required=True, help="cubin_facts.yaml to update in place (jit: section only)")
+    sa = sp.add_parser("sass")
+    sa.add_argument("artifacts", nargs="+", help="downloaded kernels-sass artifact dirs (untrusted; parsed only)")
+    sa.add_argument("--run-url", required=True)
+    sa.add_argument("--findings", help="YAML list of findings to carry in the section")
+    sa.add_argument("--yaml", required=True, help="cubin_facts.yaml to update in place (sass: section only)")
     args = ap.parse_args()
+    if args.cmd == "sass":
+        import yaml
+        fnd = yaml.safe_load(open(args.findings)) if args.findings else []
+        write_section(args.yaml, "sass", sass_section(args.artifacts, args.run_url, fnd))
+        return
     if args.cmd == "jit":
         import yaml
         fnd = yaml.safe_load(open(args.findings)) if args.findings else []
@@ -985,9 +1070,9 @@ def main():
         doc = families(args.facts)
         doc = dict(HEADER, **doc)
         keep = ""
-        try:  # the jit: section comes from `jit`, not from wheels: carry it over unchanged
+        try:  # the jit: and sass: sections come from `jit` / `sass`, not from wheels: carry them over unchanged
             old = open(args.out).read().splitlines(keepends=True)
-            st = next((i for i, ln in enumerate(old) if ln.startswith("jit:")), None)
+            st = next((i for i, ln in enumerate(old) if ln.startswith(("jit:", "sass:"))), None)
             keep = "".join(old[st:]) if st is not None else ""
         except OSError:
             pass

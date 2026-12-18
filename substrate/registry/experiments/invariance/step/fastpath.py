@@ -280,6 +280,65 @@ def install_moe(LM):
     LM._fast_moe = True
 
 
+# MoE routing draws (compose._uniform_random's definition: per-token top-k of distinct experts drawn uniformly,
+# the busiest EP rank priced, EPLB off, mean over 5 draws). DRAWS_PREFIX (default, ITERATIONS.md "prefix-consistent
+# MoE draws"): draw d of geometry (E, topk, ep) is ONE seeded Tmax x E matrix and token count T reads its first T
+# rows, so every T still gets an unbiased 5-draw estimate (now correlated across T) and the whole table over T costs
+# O(Tmax E). DRAWS_PER_T: compose.py's per-T seeding (an independent seed per (T, E, topk, ep)).
+DRAWS_PREFIX = "prefix-v1"
+DRAWS_PER_T = "per-T"
+DRAWS = os.environ.get("STEPMODEL_MOE_DRAWS", DRAWS_PREFIX)
+if DRAWS not in (DRAWS_PREFIX, DRAWS_PER_T):
+    raise SystemExit(f"STEPMODEL_MOE_DRAWS={DRAWS}: one of {DRAWS_PREFIX}, {DRAWS_PER_T}")
+
+
+def prefix_uniform_random(Tmax, E_, topk, ep, draws=5, chunk=4096):
+    """[None] + [stats(T) for T = 1..Tmax]: compose._uniform_random's statistics (same keys, same _stats) with
+    prefix-consistent draws. Seed of draw d: crc32(repr((E, topk, ep, d, "urand-prefix"))); the matrix is generated
+    row-chunk by row-chunk (numpy's stream is the same as one call), argpartition row-wise as compose does."""
+    import zlib
+    import lower_moe as LM
+    El = E_ // ep
+    per = []
+    for d in range(draws):
+        rng = np.random.default_rng(zlib.crc32(repr((E_, topk, ep, d, "urand-prefix")).encode()))
+        cnt = np.zeros(E_, np.int64)
+        anyr = np.zeros(ep, np.int64)
+        rows = [None]
+        done = 0
+        while done < Tmax:
+            n = min(chunk, Tmax - done)
+            sel = np.argpartition(rng.random((n, E_), dtype=np.float32), topk, axis=1)[:, :topk]
+            oh = np.zeros((n, E_), np.int64)
+            np.add.at(oh, (np.repeat(np.arange(n), topk), sel.ravel()), 1)
+            C = cnt[None, :] + np.cumsum(oh, axis=0)                    # counts after each of the n tokens
+            hit = np.zeros((n, ep), np.int64)
+            rk = sel // El
+            for j in range(topk):
+                hit[np.arange(n), rk[:, j]] = 1
+            A = anyr[None, :] + np.cumsum(hit, axis=0)                  # tokens touching each rank so far
+            R = C.reshape(n, ep, El).sum(2)
+            r = R.argmax(1)
+            for i in range(n):
+                cl = C[i, r[i] * El:(r[i] + 1) * El]
+                tok0 = int(A[i, r[i]])
+                a = LM._stats(cl, tok0, topk)
+                c = LM._stats(cl, tok0, topk, clamp_extra=int(tok0 * topk - cl.sum()))
+                rows.append((a, c))
+            cnt = C[-1].copy()
+            anyr = A[-1].copy()
+            done += n
+        per.append(rows)
+    out = [None]
+    for T in range(1, Tmax + 1):
+        acc_s = [per[d][T][0] for d in range(draws)]
+        acc_c = [per[d][T][1] for d in range(draws)]
+        o = {k: float(np.mean([a[k] for a in acc_s])) for k in acc_s[0]}
+        o.update({k + "_c": float(np.mean([a[k] for a in acc_c])) for k in acc_c[0]})
+        out.append(o)
+    return out
+
+
 class StatsMemo:
     """Persistent memo of compose._uniform_random(T, E, topk, ep): a pure function of its arguments and of the
     sources of compose.py / lower_moe.py and numpy's generator (scope), shared by every model and cell."""
@@ -299,16 +358,42 @@ class StatsMemo:
         inner = compose._uniform_random.__wrapped__ if hasattr(compose._uniform_random, "__wrapped__") else compose._uniform_random
         memo = self
 
-        @functools.lru_cache(maxsize=None)
-        def _uniform_random(T, E_, topk, ep, draws=5):
-            k = (T, E_, topk, ep, draws)
-            v = memo.mem.get(k)
-            if v is None:
-                v = inner(T, E_, topk, ep, draws)
-                memo.mem[k] = v
-                memo.pending.append((memo.scope, pickle.dumps(k, 4), pickle.dumps(v, 4)))
-            return v
+        if DRAWS == DRAWS_PREFIX:
+            self.scope += ":" + DRAWS_PREFIX
+            self.tables = {}
+
+            @functools.lru_cache(maxsize=None)
+            def _uniform_random(T, E_, topk, ep, draws=5):
+                g = (E_, topk, ep, draws)
+                tab = memo.tables.get(g)
+                if tab is None or len(tab) <= T:
+                    tab = memo._prefix_table(g, T)
+                return tab[T]
+        else:
+            @functools.lru_cache(maxsize=None)
+            def _uniform_random(T, E_, topk, ep, draws=5):
+                k = (T, E_, topk, ep, draws)
+                v = memo.mem.get(k)
+                if v is None:
+                    v = inner(T, E_, topk, ep, draws)
+                    memo.mem[k] = v
+                    memo.pending.append((memo.scope, pickle.dumps(k, 4), pickle.dumps(v, 4)))
+                return v
         compose._uniform_random = _uniform_random
+
+    def _prefix_table(self, g, T):
+        """[None, stats(1), ..., stats(Tmax)] for one expert geometry (prefix_uniform_random), from the store or
+        computed (Tmax = the next power of two >= max(T, 8192); a longer table has the same prefix)."""
+        Tmax = 1 << max(13, int(T).bit_length())
+        k = ("prefix", g)
+        v = self.mem.get(k)
+        if v is None or len(v) <= T:
+            v = prefix_uniform_random(Tmax, *g)
+            self.mem[k] = v
+            self.pending.append((self.scope, pickle.dumps(k, 4), pickle.dumps(v, 4)))
+            self.flush()
+        self.tables[g] = v
+        return v
 
     def flush(self):
         if not self.pending:
