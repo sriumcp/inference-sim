@@ -21,10 +21,10 @@ REF = os.environ.get("DG_REF", "")
 # (M, N, K) -> config of get_best_config<SM90ArchSpec> at deepseek-ai/DeepGEMM@a6b593d2 (vLLM 0.25 pin), num_sms 132,
 # fp32 128x128 weight scales (major_sfb K), compiled_dims "nk" (vLLM's pybind default), bf16 output.
 CONFIGS = [
-    dict(M=64, N=7168, K=2048, block_m=64, block_n=64, stages=13, cluster=1, mc_on_a=False, sw_a=128, sw_b=128, sw_cd=128),
-    dict(M=4096, N=7168, K=2048, block_m=256, block_n=128, stages=3, cluster=2, mc_on_a=True, sw_a=128, sw_b=128, sw_cd=128),
-    dict(M=64, N=2048, K=7168, block_m=64, block_n=16, stages=16, cluster=1, mc_on_a=False, sw_a=128, sw_b=128, sw_cd=32),
-    dict(M=4096, N=2048, K=7168, block_m=256, block_n=128, stages=3, cluster=2, mc_on_a=True, sw_a=128, sw_b=128, sw_cd=128),
+    dict(M=64, N=7168, K=2048, block_m=64, block_n=64, stages=13, smem_bytes=224832, cluster=1, mc_on_a=False, sw_a=128, sw_b=128, sw_cd=128),
+    dict(M=4096, N=7168, K=2048, block_m=256, block_n=128, stages=3, smem_bytes=216384, cluster=2, mc_on_a=True, sw_a=128, sw_b=128, sw_cd=128),
+    dict(M=64, N=2048, K=7168, block_m=64, block_n=16, stages=16, smem_bytes=170464, cluster=1, mc_on_a=False, sw_a=128, sw_b=128, sw_cd=32),
+    dict(M=4096, N=2048, K=7168, block_m=256, block_n=128, stages=3, smem_bytes=216544, cluster=2, mc_on_a=True, sw_a=128, sw_b=128, sw_cd=128),
 ]
 
 TEMPLATE = """#include <deep_gemm/impls/sm90_fp8_gemm_1d2d.cuh>

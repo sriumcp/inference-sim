@@ -9,6 +9,7 @@ permissions:
   contents: read
 jobs:
   triton:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[all]') || contains(github.event.head_commit.message, '[triton]')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -67,6 +68,7 @@ jobs:
           retention-days: 30
 
   deepgemm:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[all]') || contains(github.event.head_commit.message, '[deepgemm]')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -112,5 +114,95 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: kernels-deepgemm
+          path: out
+          retention-days: 30
+
+  # Inductor codegen of vLLM's per-token fp8 activation quant (QuantFP8.forward_native) with the CUDA torch build
+  # each vLLM pins (pyproject.toml:10): candidates and their registers/spills; the first-launch benchmark is not run.
+  inductor:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[all]') || contains(github.event.head_commit.message, '[inductor]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: vllm-0.24, commit: ee0da84ab9e04ac7610e28580af62c365e898389, torch: "2.11.0"}
+          - {name: vllm-0.25, commit: dd10e03f95f94edbea1975c67ace3a35ec9a8a40, torch: "2.11.0"}
+          - {name: vllm-0.30, commit: ced6857afa0ea7b2e3f0846a62e1394e90f15607, torch: "2.13.0"}
+    env:
+      KC_OUT: ${{ github.workspace }}/out
+      KC_WORK: ${{ github.workspace }}/work
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: install torch (CUDA build; its pinned triton comes with it)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "torch==${{ matrix.torch }}" numpy
+          mkdir -p "$KC_OUT"
+          python -m pip freeze > "$KC_OUT/pip-freeze-${{ matrix.name }}.txt"
+          python -c "import torch, triton; print(torch.__version__, torch.version.cuda, triton.__version__)"
+      - name: codegen and compile candidates
+        working-directory: kernel_compile
+        run: |
+          python -u inductor_quant.py ${{ matrix.name }} ${{ matrix.commit }} 32768 65536 2>&1 | tee "$KC_OUT/inductor-${{ matrix.name }}.log"
+          exit ${PIPESTATUS[0]}
+      - name: upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernels-inductor-${{ matrix.name }}
+          path: |
+            out
+            work/bundles
+          retention-days: 30
+
+  # SASS of shipped wheel kernels (sha256-checked wheels; cubins pulled with cubin_facts.py's fatbin parser at a pinned
+  # commit of the experiment branch; SASS from the CUDA 13.0 cuobjdump).
+  sass:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[all]') || contains(github.event.head_commit.message, '[sass]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CF_REF: ff7e62f956702846c9d3f2b793ee10a4a17929e2
+      KC_OUT: ${{ github.workspace }}/out
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CF_REF }}
+          path: cf
+          sparse-checkout: substrate/registry/experiments/invariance/lowering/cubin_facts.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: free disk
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h .
+      - name: install CUDA 13.0 cuobjdump/nvdisasm and parser deps
+        run: |
+          wget -q https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb
+          sudo dpkg -i cuda-keyring_1.1-1_all.deb
+          sudo apt-get update -q
+          sudo apt-get install -y -q cuda-cuobjdump-13-0 cuda-nvdisasm-13-0
+          /usr/local/cuda-13.0/bin/cuobjdump --version
+          python -m pip install zstandard lz4 cxxfilt pyyaml
+          mkdir -p "$KC_OUT"
+          /usr/local/cuda-13.0/bin/cuobjdump --version > "$KC_OUT/cuobjdump-version.txt"
+      - name: extract and dump
+        run: |
+          python -u kernel_compile/sass_shipped.py cf/substrate/registry/experiments/invariance/lowering/cubin_facts.py \
+            /usr/local/cuda-13.0/bin/cuobjdump "$KC_OUT/sass" 2>&1 | tee "$KC_OUT/sass.log"
+          exit ${PIPESTATUS[0]}
+      - name: upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernels-sass
           path: out
           retention-days: 30
