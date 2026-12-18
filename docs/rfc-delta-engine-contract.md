@@ -1,0 +1,197 @@
+# RFC: a delta engine contract and event-driven decode steps
+
+Status: draft, on `exp/sim-speed` (not filed as an issue). Template: `.github/agent-prompts/rfc.md`.
+
+## 1. Motivation and scope
+
+**What.** Let an engine describe each step as a *change* to the previous one, not as the
+whole running batch. Price that step from per-batch totals, and produce each request's
+per-token record only when someone reads it.
+
+**Why.** A decode step today costs O(running requests) in five places:
+
+- the scheduler's running loop and `update_from_output`;
+- the engine's batch and result;
+- the driver's timing;
+- the cost model's shape.
+
+Profiles of the benchmark matrix put 65-75% of wall time in that loop, plus 25-40% of CPU in
+allocation, fresh heap pages and zeroing. Most steps differ from the one before only by
+"every decoder advanced one token" plus a few events:
+
+- a KV block boundary crossed;
+- a request finished, was admitted or was preempted;
+- a prefill chunk.
+
+**How it behaves.** There is no new flag and no output change. A run's Result is
+byte-identical run to run (INV-6). Against the per-step form, every scheduling decision is
+identical, and metrics differ by at most 1e-9 relative.
+
+**Scope in:**
+- an optional delta capability in the engine contract;
+- exact per-batch totals in the shared cost model;
+- an event-driven decode path in the vLLM port;
+- lazy per-request outputs in the driver;
+- heap layout;
+- macro-stepping on top.
+
+**Scope out:**
+- SGLang's event form: it keeps the full-batch path, and the driver adapts;
+- DP groups, pipeline parallelism, speculative decoding, Mamba, KV connectors and LoRA. A step
+  involving any of these takes the per-step path (see *Fallback*).
+
+**Modeling decisions.** None change. The event form is a different evaluation order of the
+same vLLM decisions (`vllm/v1/core/sched/scheduler.py:817-1087, 2004-2041@3b3ffc97`).
+
+## 2. Holes
+
+**H1 Cost-model totals (shared kernel).**
+- **Responsibility:** price a step from a *decode set* given as integer totals.
+- **Surface:** a decode set keeps these totals:
+  - count;
+  - Σctx;
+  - Σrows·ctx;
+  - for each bound the plan holds (sliding window W, top-k entries, cache entry width E):
+    - Σmin(ctx, W);
+    - Σ⌈ctx/E⌉;
+    - Σmin(⌈ctx/E⌉, k);
+  - the longest context.
+
+  A request's term changes only when its context crosses a bound: W, k·E, or a multiple of E.
+  The set reports the next crossing step, so the caller updates the totals at that event.
+- **Imports:** the kernel contract only.
+- **Contracts:** every total is an exact integer, so for totals ≤ 2^53, `float64(total)`
+  equals the per-request sequential float sum, bit for bit. Non-integer terms (DCP local
+  tokens) differ from the per-request form by rounding only.
+- **Evidence:** a property test that random batches priced both ways agree within 1e-12
+  relative, and are bit-equal where every term is an integer. A differential test runs the
+  full catalog's perturbation scenarios.
+- **Invariants:** INV-6.
+- **Extension type:** backend swap of the shape input.
+- **No-op default:** callers that pass full batches price exactly as today.
+
+**H2 Delta capability (engine contract).**
+- **Responsibility:** an engine may answer a step as a delta.
+- **Surface:** two optional single-method interfaces. The driver checks them once, at
+  construction, and refuses an engine that implements one without the other (factory
+  validation):
+  - schedule-as-delta: the step's batch is the previous batch's steady decoders, plus the
+    joined, the left and the changed requests (any with tokens ≠ 1 or a prefill), plus the
+    steady set's totals (H1);
+  - complete-as-delta: "every steady decoder emitted one token", plus the exceptions: first
+    tokens, finishes, drafts.
+
+  The full-batch methods stay. A driver that sees no capability uses them. Nothing
+  vLLM-specific enters the substrate: the delta names requests and token counts only.
+- **Imports:** none new.
+- **Contracts:**
+  - the delta applied to the previous batch equals the batch the full-batch method would have
+    returned;
+  - the same holds for the result;
+  - the conservation laws of `enginetest` hold over deltas.
+- **Evidence:** the differential test materializes both forms every step and compares them.
+- **Invariants:** INV-1, INV-6, INV-13.
+- **Extension type:** optional interface.
+- **No-op default:** an engine without it (SGLang) is driven as today, byte-identical.
+
+**H3 Event-driven decode in the vLLM port.**
+- **Responsibility:** decide each step's running requests in O(events).
+- **Surface:**
+  - a steady decoder is stored as (base step, base length), and its length is computed on
+    demand;
+  - a min-heap of next-event steps per request: block-boundary crossing, max_tokens, and the
+    last assigned token (EOS);
+  - per-batch totals: steady count, KV blocks needed at this step's crossings;
+  - the running list keeps its order (`self.running`). A Fenwick index over it gives the token
+    budget spent before any position.
+- **Contracts:**
+  - The running loop's outcome is a function of:
+    - the budget prefix at each crossing request;
+    - each crossing's allocation result;
+    - victim choice: the running list's tail (FCFS) or max priority (`scheduler.py:931-1018`).
+
+    The event form evaluates exactly those in the same order. Every other steady decoder
+    schedules one token, as the per-step loop would.
+  - Admission from the waiting queue reads only totals (budget, free blocks, `max_num_seqs`).
+  - A request is materialized (Output tokens, `num_computed_tokens`, hashes) when it is
+    preempted, finished, observed by a reader, or leaves the steady state.
+- **Evidence:**
+  - the reference per-step loop is kept as a test path;
+  - a randomized differential test compares, at every step: batch membership, token counts,
+    preemption victims, block IDs allocated, waiting-queue order and timestamps;
+  - property tests check:
+    - INV-1;
+    - that KV blocks balance;
+    - that totals equal a fresh recomputation within 1e-12;
+    - that each request's computed length equals the materialized one.
+
+    Every new test is mutation-checked. The vLLM oracle tiers stay green.
+- **Invariants:** INV-1, INV-4 (KV conservation), INV-6.
+- **Extension type:** backend swap inside the port.
+- **No-op default:** the fallback path is today's code.
+- **Fallback:** a step whose running set includes a feature outside scope, or a reader of
+  per-request state, materializes everything and runs the per-step loop. This is exactly
+  today's behaviour, so fidelity never drops.
+
+**H4 Lazy per-request outputs (driver).**
+- **Responsibility:** per-step timing in O(1). Each request's ITL and chunk record is built
+  from the shared step-end log over its (first step, last step) span, at completion or
+  observation. This extends the driver's existing one-token decode runs.
+- **Contracts:** the Result's per-request rows and series are identical to the eager form.
+- **Evidence:** a differential test, eager vs lazy, on randomized runs; byte compare over the
+  scenario matrix.
+- **Invariants:** INV-6, INV-13.
+- **Extension type:** none (internal).
+
+**H5 Heap layout.**
+- **Responsibility:** dense integer request indices, arenas for per-step buffers, and token
+  series stored as runs. This cuts fresh heap pages and page zeroing.
+- **Evidence:** byte identity, plus allocation benchmarks.
+
+**H6 Macro-stepping.**
+- **Responsibility:** with steps costing O(1), advance through windows with no event and no
+  arrival in one call. Each step is still priced, because the totals change by count every
+  step.
+- **Evidence:** the same differential coverage, plus `winstat` windows.
+
+## 3. Trade-offs
+
+- **Interfaces at the coarse boundary, concrete slices inside.** I measured on Go 1.27,
+  darwin/arm64 (`go test -bench`, the minimum of 3, with `-gcflags=-m` for escapes):
+
+  | Call form | Cost |
+  |---|---|
+  | Per-element call through an interface held in a struct field (not devirtualizable) | 1.42 ns/element |
+  | Generic over a value type (GC-shape dictionary) | 0.84 ns/element |
+  | Concrete inlined loop | 0.37 ns/element |
+  | Interface whose concrete type the compiler can see (devirtualized) | 0.39 ns/element |
+  | Stack value passed to an interface method | moves to the heap: 64 B and 1 allocation per call, 12 ns |
+  | The same value passed to a concrete method | 1.1 ns, no allocation |
+
+  So the contract's interfaces stay where they are called once per step or event: the engine
+  boundary and the pricer. Per-request and per-total loops run over concrete dense slices in
+  the package that owns them. Generics are not used on hot paths: the dictionary call costs
+  2.3× a concrete loop. A batch or delta that crosses an interface boundary is built once per
+  engine and reused, so the escape the table shows costs one allocation per run, not per step.
+
+- **Delta contract vs a faster full contract.** Buffer reuse and dense slices were measured
+  at ×1.02-1.05: the O(N) walk itself is the cost, so only a delta removes it.
+- **Exact integer totals vs float running sums.** Float add-and-subtract drifts and breaks
+  INV-6 across histories. Integer totals are exact, and they are bit-identical to today
+  wherever terms are integers.
+- **Fallback vs covering every feature.** Fallback keeps vLLM fidelity by construction.
+  Features can join the event form one at a time, each with its own differential test.
+- **If wrong:** a missed event (for example, a bound the totals do not track) shows as a
+  decision or 1e-9 difference in the differential test. The test runs every step, not only
+  end states.
+
+## 4. Delivery order
+
+```
+H1 (kernel totals)       no dependency
+H5 (heap layout)         no dependency
+H2 (delta contract)      no dependency; the driver adapter lands with it
+H4 (lazy outputs)        depends on H2
+H3 (vLLM event decode)   depends on H1, H2, H4
+H6 (macro-stepping)      depends on H3
+```
