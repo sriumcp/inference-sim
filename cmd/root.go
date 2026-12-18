@@ -460,6 +460,7 @@ func registerSimConfigFlags(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&defaultsFilePath, "defaults-filepath", defaultDefaultsPath, "Path to default constants: the LoRA cost coefficients (the copy compiled into the binary is used when this is unset and no defaults.yaml is in the working directory)")
 	registerDataFlags(cmd)
 	registerFrameFlag(cmd)
+	registerExpFlags(cmd)
 
 	// Engine settings are the scenario's (#2021 B6, #2037): block size, sequence and token caps,
 	// max_model_len, long_prefill_token_threshold, prefix caching, cache dtype, speculation, the

@@ -233,7 +233,7 @@ func (p postRun) inputs(docs resultDocs, policy map[string]any, files []result.F
 	rec := buildFrameRecord(frameFacts{g: p.frame, horizonUs: cs.Horizon(), goodput: p.goodputTargets, data: resultData(data)})
 	return resultInputs{
 		FrameDocument:  rec.doc,
-		Resolved:       withRecordedSources(rec.resolved),
+		Resolved:       withRecordedSources(append(rec.resolved, expStepIRResolved...)),
 		Scenario:       docs.Scenario,
 		Deployment:     docs.Deployment,
 		Packaging:      resultPackaging(kernelOpened),

@@ -125,6 +125,7 @@ func snapshotResultFlags(command string, cmd *cobra.Command) {
 		logrus.Fatalf("%v", err)
 	}
 	resultOptionFiles = files
+	applyExpFlags()
 }
 
 // flagOverrides is one override per flag the user set to a value other than its default, that is

@@ -1511,7 +1511,7 @@ type vllmFactory struct{ data *load.Data }
 func (vllmFactory) Kind() string { return blisvllm.Kind }
 
 func (f vllmFactory) New(spec engine.Spec) (engine.Engine, error) {
-	return coreengine.New(coreengine.Input{Spec: spec, Data: f.data})
+	return coreengine.New(coreengine.Input{Spec: spec, Data: f.data, Experiment: expEngineOptions()})
 }
 
 // engineFieldList is the field list of the engine the scenario at scenarioPath names, as that

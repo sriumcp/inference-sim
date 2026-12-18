@@ -1,9 +1,10 @@
 package sim
 
-// EXPERIMENTAL (substrate/registry/experiments/invariance/e2e): when BLIS_EXP_GAPS_FILE names a
-// file, every completed request's client-observed chunk gaps (Request.ClientITL, the gaps the
-// Result's icl_* series pools) are appended to it, one JSON line {"id", "phase", "gaps_us"}, so a
-// harness can pool them per benchmark phase. Unset, nothing here runs and no output changes.
+// EXPERIMENTAL (substrate/registry/experiments/invariance/e2e): when SetExpGapsFile names a file
+// (cmd: --exp-gaps-file), every completed request's client-observed chunk gaps (Request.ClientITL,
+// the gaps the Result's icl_* series pools) are appended to it, one JSON line {"id", "phase",
+// "gaps_us"}, so a harness can pool them per benchmark phase. Unset, nothing here runs and no
+// output changes. A diagnostic output: it changes no byte of the Result.
 
 import (
 	"encoding/json"
@@ -12,23 +13,28 @@ import (
 	"sync"
 )
 
-const expGapsEnv = "BLIS_EXP_GAPS_FILE"
+const expGapsFlag = "--exp-gaps-file"
 
 var expGaps struct {
 	once sync.Once
 	mu   sync.Mutex
+	path string
 	f    *os.File
 }
 
+// SetExpGapsFile names the file completed requests' chunk gaps are appended to; "" turns it off.
+// Call it before the run starts.
+func SetExpGapsFile(path string) { expGaps.path = path }
+
 func expRecordGaps(req *Request) {
-	path := os.Getenv(expGapsEnv)
+	path := expGaps.path
 	if path == "" {
 		return
 	}
 	expGaps.once.Do(func() {
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 		if err != nil {
-			panic(fmt.Errorf("%s: %w", expGapsEnv, err))
+			panic(fmt.Errorf("%s: %w", expGapsFlag, err))
 		}
 		expGaps.f = f
 	})
@@ -43,6 +49,6 @@ func expRecordGaps(req *Request) {
 	expGaps.mu.Lock()
 	defer expGaps.mu.Unlock()
 	if _, err := expGaps.f.Write(append(b, '\n')); err != nil {
-		panic(fmt.Errorf("%s: %w", expGapsEnv, err))
+		panic(fmt.Errorf("%s: %w", expGapsFlag, err))
 	}
 }

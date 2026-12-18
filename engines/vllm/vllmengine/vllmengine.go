@@ -59,6 +59,7 @@ import (
 	"github.com/inference-sim/inference-sim/engines/vllm/core/kernelmodel"
 	"github.com/inference-sim/inference-sim/engines/vllm/core/placement"
 	vllm "github.com/inference-sim/inference-sim/engines/vllm/core/vllm"
+	"github.com/inference-sim/inference-sim/engines/vllm/vllmengine/expstep"
 )
 
 // The Roots keys the factory reads.
@@ -87,7 +88,7 @@ func Register() { vllm.Register(Factory()) }
 
 // Factory is the production factory Register registers. It is given no Data, so each call it
 // serves opens a fresh one from the spec's Roots.
-func Factory() vllm.Factory { return factoryFor(nil) }
+func Factory() vllm.Factory { return factoryFor(nil, Experiment{}) }
 
 // Input is what New builds an engine from: the spec, and optionally the run's opened data.
 type Input struct {
@@ -98,19 +99,22 @@ type Input struct {
 	// selected-entry report, and Roots[RootCatalog], Roots[RootRegistry] and the overlay keys
 	// are not consulted. When nil the engine opens a fresh Data from Roots for this call.
 	Data *load.Data
+	// Experiment are experiment-only pricing options (exp_stepcost.go); the zero value prices
+	// every step with the kernel, byte for byte.
+	Experiment Experiment
 }
 
 // New builds the pinned release's engine (and refuses other releases, as the registered factory does)
 // from in, reading in.Data when set.
-func New(in Input) (engine.Engine, error) { return factoryFor(in.Data).New(in.Spec) }
+func New(in Input) (engine.Engine, error) { return factoryFor(in.Data, in.Experiment).New(in.Spec) }
 
 // factoryFor builds the factory over the host's opened data, or none. A build opens its pool once,
 // with the data once, and completes the engine block and makes the pricer from that one pool, so
 // the build has one report and pays for one open (vllm.Factory.Open). Prepare and Pricer stay set
 // for a caller that wants one step alone.
-func factoryFor(data *load.Data) vllm.Factory {
+func factoryFor(data *load.Data, exp Experiment) vllm.Factory {
 	return vllm.Factory{
-		Pricer:  func(s engine.Spec) (vllm.Pricer, error) { return pricerFor(s, data) },
+		Pricer:  func(s engine.Spec) (vllm.Pricer, error) { return pricerForExp(s, data, exp) },
 		Prepare: func(s engine.Spec) (engine.Spec, error) { return prepare(s, data) },
 		Open: func(s engine.Spec) (engine.Spec, func() (vllm.Pricer, error), error) {
 			p, err := open(s, data)
@@ -118,7 +122,7 @@ func factoryFor(data *load.Data) vllm.Factory {
 				return s, nil, err
 			}
 			s.Config = p.complete(s.Config)
-			return s, func() (vllm.Pricer, error) { return withExpStepCost(pricerOf(p), p, s.UpstreamVersion) }, nil
+			return s, func() (vllm.Pricer, error) { return withExpStepCost(pricerOf(p), p, s.UpstreamVersion, exp) }, nil
 		},
 	}
 }
@@ -959,12 +963,15 @@ func vllmRuns(runs []kernelmodel.KVLayerRun) []vllm.KVLayerRun {
 }
 
 // pricerFor is the kernel's pricing for the spec's pool.
-func pricerFor(s engine.Spec, data *load.Data) (vllm.Pricer, error) {
+func pricerFor(s engine.Spec, data *load.Data) (vllm.Pricer, error) { return pricerForExp(s, data, Experiment{}) }
+
+// pricerForExp is pricerFor with the host's experiment options (exp_stepcost.go).
+func pricerForExp(s engine.Spec, data *load.Data, exp Experiment) (vllm.Pricer, error) {
 	p, err := open(s, data)
 	if err != nil {
 		return nil, err
 	}
-	return withExpStepCost(pricerOf(p), p, s.UpstreamVersion)
+	return withExpStepCost(pricerOf(p), p, s.UpstreamVersion, exp)
 }
 
 // pricerOf is the kernel's pricing for an opened pool.
@@ -999,10 +1006,16 @@ type kernelPricer struct {
 	// hook, when set (EXPERIMENTAL, exp_stepcost.go), prices every step in place of the kernel; nil
 	// unless BLIS_EXP_STEPCOST_CMD is set.
 	hook *stepHook
+	// ir, when set (EXPERIMENTAL, exp_stepcost.go), prices every step from a step IR in place of
+	// the kernel; nil unless the host passed Experiment.StepIR.
+	ir *expstep.Model
 }
 
 // StepTime implements core/vllm.Pricer.
 func (k kernelPricer) StepTime(b engine.Batch) engine.Duration {
+	if k.ir != nil {
+		return k.ir.Duration(b)
+	}
 	if k.hook != nil {
 		return k.hook.stepTime(b)
 	}
@@ -1062,6 +1075,9 @@ func (k kernelPricer) GroupTransferTime(t engine.Transfer, groupBlocks []int) en
 // StageTimes implements core/vllm.StagePricer: the batch's price split by pipeline stage
 // (core/kernelmodel.StageTimesOfStep), summing to StepTime.
 func (k kernelPricer) StageTimes(b engine.Batch) []engine.Duration {
+	if k.ir != nil {
+		return []engine.Duration{k.ir.Duration(b)}
+	}
 	if k.hook != nil {
 		return []engine.Duration{k.hook.stepTime(b)}
 	}

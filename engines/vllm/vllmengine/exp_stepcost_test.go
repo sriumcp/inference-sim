@@ -38,7 +38,7 @@ func TestExpStepCostHook(t *testing.T) {
 	const name = "d071-032.yaml" // minimax-m2.5, b200, tp2
 	t.Setenv(ExpStepCostEnv, "")
 	kernel := pricerOf(openPool(t, name))
-	if got, err := withExpStepCost(kernel, openPool(t, name), "v"); err != nil || !reflect.DeepEqual(got, kernel) {
+	if got, err := withExpStepCost(kernel, openPool(t, name), "v", Experiment{}); err != nil || !reflect.DeepEqual(got, kernel) {
 		t.Fatalf("unset: withExpStepCost changed the pricer (%v)", err)
 	}
 	base := driveExpScenario(t, name)
