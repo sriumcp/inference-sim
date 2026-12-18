@@ -918,6 +918,18 @@ jit:
       its group per k-step (wait 0). k-loop non-MMA instructions per warp: vLLM BM64/BN128 245-267, BM16/BN128 146-165, BM16/BN64 124-131; SGLang 165-174, 118-124, 89-101.', vs_lowering: 'lower_moe.py regs
       formula 64 + 1.5*BM*BN/threads under-counts the wide-accumulator configs (160 vs 236-244 at BM64/BN128 -> occ 3 vs 2; 112 vs 144-148 at BM32/BN128) and agrees at BM16; issue slots per k-step are 2-4x
       the FP32 promote count the lowering priced. Round 5 reads regs, smem, the k-loop length and the MMA kind from this table.'}
+  - {family: 'moe_fi_deepgemm_fp8_block (FlashInfer v0.6.13 deep_gemm fp8_gemm_kernel, GroupedWithOffset, MiniMax-M2.7 ep2/ep4 w13/w2; run 50404956492)', facts: 'block_m 64 (expected_m <= 64): 1 math warpgroup
+      + 1 TMA warpgroup (256 threads), 232 regs, 8 stages; block_m 128 (expected_m > 64): 2 math warpgroups + 1 TMA (384 threads), 168 regs at launch (setmaxnreg 232 math / 40 TMA), 5 stages. No spills. The
+      k-loop is unrolled over the stages and is the same per stage and per math warpgroup (the warpgroup index only offsets the A descriptor): mbarrier wait on the stage full barrier (SYNCS.PHASECHK), 2 LDS
+      (A scales), WARPGROUP.ARRIVE, 4 QGMMA.64x128x32 E4M3, WARPGROUP.DEPBAR.LE 0, empty-barrier arrive, then 2 FMUL + 64 FFMA promotion per thread into final_accum; the next stage QGMMA writes the same accum
+      registers, so it issues only after the promotion. Per k-block per warpgroup: 1 mbarrier wait + 1 wgmma drain.', vs_lowering: 'lower_moe._dgjit_gemm priced block_m 128 as 2 drifting warpgroups (ilp 2,
+      drains on u_mchain). Both math warpgroups wait on the same full barrier phase per stage, have identical work, and re-align at the per-tile NamedBarrier (fp8_gemm_impl.cuh:284) and the epilogue barrier:
+      in a weight-streaming regime the TMA arrival releases both together, their 8 QGMMA share the tensor pipe and both drain and promote at the same time. Nothing creates drift, so the two warpgroups run
+      in lockstep: ilp 1 and the per-k-block drain on u_chain, as for block_m 64.'}
+  - {family: 'moe_triton_fp8_block k-loop barriers (runs 50378783672, 50395682447; all 176 sweep launches)', facts: 'Every wgmma config (vLLM 0.25/0.30, SGLang 0.5.14/0.5.21; BM16 swap_ab and BM64 alike)
+      has 3 blocking on-chip waits per k-step: cp.async wait (DEPBAR.LE SB0) then BAR.SYNC, the wgmma drain (WARPGROUP.DEPBAR.LE 0), and STS -> BAR.SYNC -> LDS (the scale vectors re-laid through smem for
+      the accumulator layout). The 24 mma.sync configs (BM8, BK32) have 2 (no wgmma drain). The scale LDG is issued before the QGMMA batch and consumed after the drain.', vs_lowering: lower_triton priced
+      1 on-chip step (u_chain) per k-block; the compiled loop has 3 (wgmma) / 2 (mma.sync).}
   kernels:
     attention_triton_decode:
     - label: sglang-0.5.14/decode_stage1/hd512/g1/bf16
@@ -9962,3 +9974,166 @@ jit:
       cubin_sha256: 5277db3722f208e0bc72fc3223aa9635a40659ba5491d20d76cb6cefefaf03e3
       ptxas_rerun_identical: true
       run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
+    moe_fi_deepgemm_fp8_block:
+    - label: fi_deepgemm_grouped_ep2_w13_M64_bm64_bn128_s8
+      family: moe_fi_deepgemm_fp8_block
+      kernel: _ZN9deep_gemm15fp8_gemm_kernelILj3072ELj3072ELj64ELj128ELj128ELj128ELj8ELj128ELj128ELj1ENS_26GroupedWithOffsetSchedulerILj3072ELj64ELj128ELj128ELj1ELj24ELj16EEENS_31GroupedWithOffsetSchedulerInputEEEvP13__nv_bfloat16PfT10_14CUtensorMap_stS8_S8_S8_
+      source: 57ba7eeb7ea3003a2d6ad5d9a057c4f952709bac
+      compiler: Build cuda_13.0.r13.0/compiler.36424714_0
+      shape: {M: 64, N: 3072, K: 3072}
+      config: {ep: 2, M: 64, gemm: w13, N: 3072, K: 3072, groups: 128, block_m: 64, block_n: 128, stages: 8, smem_bytes: 215264, math_threads: 128, threads: 256}
+      threads: 256
+      regs: 232
+      regs_ptxas: 4
+      spill_stores: 0
+      spill_loads: 0
+      stack_frame: 0
+      frame_cubin: 0
+      smem_static: 1024
+      smem_dynamic: 215264
+      barriers: 0
+      ctas_per_sm: 1
+      ctas_per_sm_limit: {regs: 1, smem: 1, warps: 8}
+      mma_kind: wgmma (QGMMA x32)
+      ptx: {wgmma_mma_async: 32, wgmma_wait_group: {0: 8}, wgmma_fence: 8, mma_sync: 0, ld_local: 0, st_local: 0}
+      mma_loop: {instructions: 901, mma: 32, pipes: {wgmma: 32, fp32: 528, imad: 1, int_alu: 12, uniform: 260, move: 3, lds: 24, sync: 32, branch: 9}, ops: {FFMA: 512, UMOV: 65, UIADD3: 64, USHF: 64, ULOP3: 64,
+          QGMMA: 32, LDS: 24, SYNCS: 16, WARPGROUP: 16, FMUL: 16, BRA: 9, LEA: 4}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: (A G4 W0) x8, ldl_stl: [0, 0], waits: {bar_sync: 0, wgmma_drain: 8,
+          mbarrier_wait: 8}}
+      sass_ldl_stl: [0, 0]
+      cubin_sha256: 931ba5665760727158c84bd100bfb8aae0a8564b709a1e14eeca4fd5ce6b9004
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50404956492
+    - label: fi_deepgemm_grouped_ep2_w13_M80_bm128_bn128_s5
+      family: moe_fi_deepgemm_fp8_block
+      kernel: _ZN9deep_gemm15fp8_gemm_kernelILj3072ELj3072ELj128ELj128ELj128ELj128ELj5ELj128ELj128ELj1ENS_26GroupedWithOffsetSchedulerILj3072ELj128ELj128ELj128ELj1ELj24ELj16EEENS_31GroupedWithOffsetSchedulerInputEEEvP13__nv_bfloat16PfT10_14CUtensorMap_stS8_S8_S8_
+      source: 57ba7eeb7ea3003a2d6ad5d9a057c4f952709bac
+      compiler: Build cuda_13.0.r13.0/compiler.36424714_0
+      shape: {M: 80, N: 3072, K: 3072}
+      config: {ep: 2, M: 80, gemm: w13, N: 3072, K: 3072, groups: 128, block_m: 128, block_n: 128, stages: 5, smem_bytes: 199344, math_threads: 256, threads: 384}
+      threads: 384
+      regs: 168
+      regs_ptxas: 4
+      spill_stores: 0
+      spill_loads: 0
+      stack_frame: 0
+      frame_cubin: 0
+      smem_static: 1024
+      smem_dynamic: 199344
+      barriers: 0
+      ctas_per_sm: 1
+      ctas_per_sm_limit: {regs: 1, smem: 1, warps: 5}
+      mma_kind: wgmma (QGMMA x36)
+      ptx: {wgmma_mma_async: 36, wgmma_wait_group: {0: 9}, wgmma_fence: 9, mma_sync: 0, ld_local: 0, st_local: 0}
+      mma_loop: {instructions: 619, mma: 20, pipes: {wgmma: 20, fp32: 330, imad: 21, int_alu: 16, uniform: 186, move: 5, lds: 15, sync: 20, branch: 6}, ops: {FFMA: 320, UMOV: 61, UIADD3: 40, USHF: 40, ULOP3: 40,
+          IMAD: 21, QGMMA: 20, LDS: 15, SYNCS: 10, WARPGROUP: 10, FMUL: 10, VIADD: 7}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: (A G4 W0) x5, ldl_stl: [0, 0], waits: {bar_sync: 0, wgmma_drain: 5,
+          mbarrier_wait: 5}}
+      sass_ldl_stl: [0, 0]
+      cubin_sha256: a590acf74638dcb972a759d1b051574d8531a4ca0ba77766a6ee2fb495da9c10
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50404956492
+    - label: fi_deepgemm_grouped_ep2_w2_M64_bm64_bn128_s8
+      family: moe_fi_deepgemm_fp8_block
+      kernel: _ZN9deep_gemm15fp8_gemm_kernelILj3072ELj1536ELj64ELj128ELj128ELj128ELj8ELj128ELj128ELj1ENS_26GroupedWithOffsetSchedulerILj3072ELj64ELj128ELj128ELj1ELj24ELj16EEENS_31GroupedWithOffsetSchedulerInputEEEvP13__nv_bfloat16PfT10_14CUtensorMap_stS8_S8_S8_
+      source: 57ba7eeb7ea3003a2d6ad5d9a057c4f952709bac
+      compiler: Build cuda_13.0.r13.0/compiler.36424714_0
+      shape: {M: 64, N: 3072, K: 1536}
+      config: {ep: 2, M: 64, gemm: w2, N: 3072, K: 1536, groups: 128, block_m: 64, block_n: 128, stages: 8, smem_bytes: 215216, math_threads: 128, threads: 256}
+      threads: 256
+      regs: 232
+      regs_ptxas: 4
+      spill_stores: 0
+      spill_loads: 0
+      stack_frame: 0
+      frame_cubin: 0
+      smem_static: 1024
+      smem_dynamic: 215216
+      barriers: 0
+      ctas_per_sm: 1
+      ctas_per_sm_limit: {regs: 1, smem: 1, warps: 8}
+      mma_kind: wgmma (QGMMA x48)
+      ptx: {wgmma_mma_async: 48, wgmma_wait_group: {0: 12}, wgmma_fence: 12, mma_sync: 0, ld_local: 0, st_local: 0}
+      mma_loop: {instructions: 978, mma: 4, pipes: {wgmma: 4, fp32: 66, imad: 19, int_alu: 185, uniform: 274, mufu: 2, convert: 36, move: 121, ldg: 2, stg: 1, lds: 3, sts: 8, tma: 38, sync: 123, branch: 96},
+        ops: {UMOV: 124, MOV: 111, PLOP3: 108, BRA: 90, R2UR: 80, SYNCS: 65, FFMA: 64, UIADD3: 61, ELECT: 36, UTMALDG: 36, F2FP: 32, IADD3: 28}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: A G4
+          W0, ldl_stl: [0, 0], waits: {bar_sync: 1, wgmma_drain: 1, mbarrier_wait: 44}}
+      sass_ldl_stl: [0, 0]
+      cubin_sha256: f3c5a58259f0ac1165cb28f248401e8a3344e8804b374e16af39dc1e5f0667aa
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50404956492
+    - label: fi_deepgemm_grouped_ep2_w2_M80_bm128_bn128_s5
+      family: moe_fi_deepgemm_fp8_block
+      kernel: _ZN9deep_gemm15fp8_gemm_kernelILj3072ELj1536ELj128ELj128ELj128ELj128ELj5ELj128ELj128ELj1ENS_26GroupedWithOffsetSchedulerILj3072ELj128ELj128ELj128ELj1ELj24ELj16EEENS_31GroupedWithOffsetSchedulerInputEEEvP13__nv_bfloat16PfT10_14CUtensorMap_stS8_S8_S8_
+      source: 57ba7eeb7ea3003a2d6ad5d9a057c4f952709bac
+      compiler: Build cuda_13.0.r13.0/compiler.36424714_0
+      shape: {M: 80, N: 3072, K: 1536}
+      config: {ep: 2, M: 80, gemm: w2, N: 3072, K: 1536, groups: 128, block_m: 128, block_n: 128, stages: 5, smem_bytes: 199296, math_threads: 256, threads: 384}
+      threads: 384
+      regs: 168
+      regs_ptxas: 4
+      spill_stores: 0
+      spill_loads: 0
+      stack_frame: 0
+      frame_cubin: 0
+      smem_static: 1024
+      smem_dynamic: 199296
+      barriers: 0
+      ctas_per_sm: 1
+      ctas_per_sm_limit: {regs: 1, smem: 1, warps: 5}
+      mma_kind: wgmma (QGMMA x28)
+      ptx: {wgmma_mma_async: 28, wgmma_wait_group: {0: 7}, wgmma_fence: 7, mma_sync: 0, ld_local: 0, st_local: 0}
+      mma_loop: {instructions: 584, mma: 20, pipes: {wgmma: 20, fp32: 330, imad: 3, int_alu: 12, uniform: 172, move: 6, lds: 15, sync: 20, branch: 6}, ops: {FFMA: 320, UMOV: 49, UIADD3: 40, USHF: 40, ULOP3: 40,
+          QGMMA: 20, LDS: 15, SYNCS: 10, WARPGROUP: 10, FMUL: 10, BRA: 6, MOV: 5}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: (A G4 W0) x5, ldl_stl: [0, 0], waits: {bar_sync: 0, wgmma_drain: 5,
+          mbarrier_wait: 5}}
+      sass_ldl_stl: [0, 0]
+      cubin_sha256: 5eb5107cf53ba8feb644b7405ac6806aa2f382ef336aa4ed90068b38d6ae5d49
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50404956492
+    - label: fi_deepgemm_grouped_ep4_w13_M64_bm64_bn128_s8
+      family: moe_fi_deepgemm_fp8_block
+      kernel: _ZN9deep_gemm15fp8_gemm_kernelILj3072ELj3072ELj64ELj128ELj128ELj64ELj8ELj128ELj128ELj1ENS_26GroupedWithOffsetSchedulerILj3072ELj64ELj128ELj64ELj1ELj24ELj16EEENS_31GroupedWithOffsetSchedulerInputEEEvP13__nv_bfloat16PfT10_14CUtensorMap_stS8_S8_S8_
+      source: 57ba7eeb7ea3003a2d6ad5d9a057c4f952709bac
+      compiler: Build cuda_13.0.r13.0/compiler.36424714_0
+      shape: {M: 64, N: 3072, K: 3072}
+      config: {ep: 4, M: 64, gemm: w13, N: 3072, K: 3072, groups: 64, block_m: 64, block_n: 128, stages: 8, smem_bytes: 215264, math_threads: 128, threads: 256}
+      threads: 256
+      regs: 232
+      regs_ptxas: 4
+      spill_stores: 0
+      spill_loads: 0
+      stack_frame: 0
+      frame_cubin: 0
+      smem_static: 1024
+      smem_dynamic: 215264
+      barriers: 0
+      ctas_per_sm: 1
+      ctas_per_sm_limit: {regs: 1, smem: 1, warps: 8}
+      mma_kind: wgmma (QGMMA x32)
+      ptx: {wgmma_mma_async: 32, wgmma_wait_group: {0: 8}, wgmma_fence: 8, mma_sync: 0, ld_local: 0, st_local: 0}
+      mma_loop: {instructions: 901, mma: 32, pipes: {wgmma: 32, fp32: 528, imad: 1, int_alu: 12, uniform: 260, move: 3, lds: 24, sync: 32, branch: 9}, ops: {FFMA: 512, UMOV: 65, UIADD3: 64, USHF: 64, ULOP3: 64,
+          QGMMA: 32, LDS: 24, SYNCS: 16, WARPGROUP: 16, FMUL: 16, BRA: 9, LEA: 4}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: (A G4 W0) x8, ldl_stl: [0, 0], waits: {bar_sync: 0, wgmma_drain: 8,
+          mbarrier_wait: 8}}
+      sass_ldl_stl: [0, 0]
+      cubin_sha256: be69f2faa61f9f9866a9e27e326f03ee45785546efe7db05da5b255a0018163f
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50404956492
+    - label: fi_deepgemm_grouped_ep4_w13_M80_bm128_bn128_s5
+      family: moe_fi_deepgemm_fp8_block
+      kernel: _ZN9deep_gemm15fp8_gemm_kernelILj3072ELj3072ELj128ELj128ELj128ELj64ELj5ELj128ELj128ELj1ENS_26GroupedWithOffsetSchedulerILj3072ELj128ELj128ELj64ELj1ELj24ELj16EEENS_31GroupedWithOffsetSchedulerInputEEEvP13__nv_bfloat16PfT10_14CUtensorMap_stS8_S8_S8_
+      source: 57ba7eeb7ea3003a2d6ad5d9a057c4f952709bac
+      compiler: Build cuda_13.0.r13.0/compiler.36424714_0
+      shape: {M: 80, N: 3072, K: 3072}
+      config: {ep: 4, M: 80, gemm: w13, N: 3072, K: 3072, groups: 64, block_m: 128, block_n: 128, stages: 5, smem_bytes: 199344, math_threads: 256, threads: 384}
+      threads: 384
+      regs: 168
+      regs_ptxas: 4
+      spill_stores: 0
+      spill_loads: 0
+      stack_frame: 0
+      frame_cubin: 0
+      smem_static: 1024
+      smem_dynamic: 199344
+      barriers: 0
+      ctas_per_sm: 1
+      ctas_per_sm_limit: {regs: 1, smem: 1, warps: 5}
+      mma_kind: wgmma (QGMMA x36)
+      ptx: {wgmma_mma_async: 36, wgmma_wait_group: {0: 9}, wgmma_fence: 9, mma_sync: 0, ld_local: 0, st_local: 0}
+      mma_loop: {instructions: 619, mma: 20, pipes: {wgmma: 20, fp32: 330, imad: 21, int_alu: 16, uniform: 186, move: 5, lds: 15, sync: 20, branch: 6}, ops: {FFMA: 320, UMOV: 61, UIADD3: 40, USHF: 40, ULOP3: 40,
+          IMAD: 21, QGMMA: 20, LDS: 15, SYNCS: 10, WARPGROUP: 10, FMUL: 10, VIADD: 7}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: (A G4 W0) x5, ldl_stl: [0, 0], waits: {bar_sync: 0, wgmma_drain: 5,
+          mbarrier_wait: 5}}
+      sass_ldl_stl: [0, 0]
+      cubin_sha256: 44e978f081ff5c960bb88d98b53cb2a914bf11db35e069ad5eef485516ca12c1
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50404956492

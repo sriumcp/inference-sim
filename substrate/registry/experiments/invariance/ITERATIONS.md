@@ -250,3 +250,27 @@ Next driver: the per-tile cost at wide token tiles with few rows per expert, fro
 - Triton BM64 at vLLM 0.25.1.
 Both sides of the step should improve together (EP and pure-TP decode at B <= 64 and B > 64).
 (breadth/results/*r6a*; step/results/run_step-r6a.log, step-breadth-h200_sxm-r6a-physical-safe.csv)
+
+## Round 7 declaration (2026-12-18), written before any refit or FPM score with these changes
+Facts (lowering/cubin_facts.yaml jit: moe_fi_deepgemm_fp8_block + 2 findings; fork CI run 50404956492, exp/kernel-compile
+1d1ebe11c): FlashInfer v0.6.13 deep_gemm fp8_gemm_kernel (GroupedWithOffset), MiniMax-M2.7 ep2/ep4 w13/w2, compiled the way
+its JIT does (generateKernel source, compiler.cuh flags, nvcc 13.0, sm_90a). block_m 64: 1 math WG, 232 regs, 8 stages;
+block_m 128: 2 math WGs, 168 regs (setmaxnreg 232/40), 5 stages; no spills. Per stage, the same code in each math WG:
+full-barrier mbarrier wait, ARRIVE, 4 QGMMA.64x128x32, WARPGROUP.DEPBAR 0, empty arrive, 2 FMUL + 64 FFMA promotion; the
+next QGMMA rewrites the promoted registers. Both WGs wait on the same barrier phase with identical work and re-align at the
+per-tile NamedBarrier: lockstep, not drift. Triton fused_moe (existing SASS, all 176 sweep launches): every wgmma config
+has 3 on-chip waits per k-step (BAR.SYNC after the cp.async wait, the wgmma drain, BAR.SYNC of the smem scale re-layout),
+mma.sync configs 2; the lowering priced 1.
+Changes (breadth/lower_moe.py; no theta term added, launch.py untouched):
+1. FI / TRT-LLM deep_gemm (_dgjit_gemm): ilp 1 and the nk drains on u_chain at block_m 128 too (C_DG_LOCK). SGLang
+   DeepGEMM (lower_deepep) unchanged.
+2. Triton block-fp8 fused_moe: u_chain = 3 nk (wgmma) / 2 nk (mma.sync), was nk (C_TRI_WAITS).
+Kernel check at r6a theta (before declaring; M2.7, balanced, vLLM 0.25.0, meas -> pred, us): FI ep2 T 64 -> 80 measured
+477 -> 546, predicted 531 -> 629 (was 531 -> 537); FI ep4 254 -> 292, predicted 280 -> 328; Triton tp2 439 -> 523,
+predicted 475 -> 536 (was 475 -> 503). T <= 64 unchanged. Both families now step at 64; FI overshoots the level at T >= 80.
+Expected: kernel level, FI fp8_block bias at T > 64 rises (over-prediction grows before refit), TRT-LLM block-scale rows
+at expected_m > 64 rise; Triton fp8_block at BM64 rows (M > 64, large tiles) rises from its -.07 bias. Refit (S2 rule)
+should pull t_chain or eps down. FPM: decode in every mode at MoE rows > 64 rises from about -.10 toward 0 (bias and
+median |err| down for tep2/tep4/dep2/dep4/pure-tp2/pure-tp4 decode); decode at MoE rows <= 64 unchanged except through
+refit; prefill (MoE rows >> 64) rises: pure-tp4 prefill (-.105) and tep4 prefill (-.080) toward 0, tep2/dep2 prefill
+(near 0 now) may go positive (a risk).

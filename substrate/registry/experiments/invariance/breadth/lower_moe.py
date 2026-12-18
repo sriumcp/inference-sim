@@ -95,6 +95,10 @@ C_SWAP_V = ("VLLM@v0.25.0:vllm/model_executor/layers/fused_moe/utils.py:452-458 
 C_TRI_KLOOP = ("TRI@v3.6.0/v3.7.1:lib/Dialect/TritonGPU/Transforms/Pipeliner/WGMMAPipeline.cpp (dotCanBeProperlyAsync "
                "rule 2: wait 0 after each dot) -> ilp 1; promote slots VLLM fused_moe.py (dot*a_scale*b_scale+acc: FMUL+FFMA) / "
                "SGL fused_moe_triton_kernels.py (BLOCK_SIZE_N<=group_n: dot*(a_scale*b_scale)+acc: FFMA)")
+C_TRI_WAITS = ("Round 7, compiled (lowering/cubin_facts.yaml jit findings, runs 50378783672 / 50395682447, all 176 "
+               "fused_moe_kernel launches): per k-step every wgmma config has DEPBAR.LE SB0 (cp.async) -> BAR.SYNC, "
+               "WARPGROUP.DEPBAR 0, and STS -> BAR.SYNC -> LDS (scale vectors re-laid for the accumulator layout): 3 on-chip "
+               "waits; the mma.sync configs (BM8, BK32) 2")
 C_MARLIN_MMA = ("VLLM@v0.24.0/v0.25.0/v0.30.0:csrc/libtorch_stable/quantization/marlin/marlin_mma.h:9-126 (mma.sync m16n8k16 only); "
                 "csrc/libtorch_stable/moe/marlin_moe_wna16/marlin_template.h:1416-1421 (v0.25; v0.30 :1208-1213) mma/mma_trans, "
                 ":364-368 dequant_skip_flop, :1297-1305 dequant_data, :1392-1411 scale; "
@@ -957,13 +961,25 @@ def _ptr_array_chain(work, nact, El, extra=0.0):
     return dict(u_gdep=(gch * (3.0 + np.asarray(extra, float)) + steps) / tpc, u_chain=2.0 + 7.0 * steps / tpc)
 
 
-def _dg_kchain(wgs, nk, gdep):
+C_DG_LOCK = ("Round 7, compiled: FI@v0.6.13 deep_gemm fp8_gemm_kernel GroupedWithOffset, sm_90a (lowering/cubin_facts.yaml jit "
+             "moe_fi_deepgemm_fp8_block, fork CI run 50404956492): block_m 64 1 math WG, 232 regs, 8 stages; block_m 128 2 math "
+             "WGs, 168 regs (setmaxnreg 232/40), 5 stages. Per stage and per math WG the same code: mbarrier wait on the stage "
+             "full barrier, WARPGROUP.ARRIVE, 4 QGMMA.64x128x32, WARPGROUP.DEPBAR 0, empty arrive, 2 FMUL + 64 FFMA promotion; "
+             "the next QGMMA rewrites the promoted accum registers, so it waits for the promotion. Both WGs wait on the same "
+             "full-barrier phase with identical work and re-align at the per-tile NamedBarrier (fp8_gemm_impl.cuh:284): "
+             "lockstep, their MMAs share the tensor pipe and their drains and promotions coincide -> ilp 1, nk drains on u_chain")
+
+
+def _dg_kchain(wgs, nk, gdep, lockstep=False):
     """DeepGEMM-family k-loop (FI fp8_gemm_impl.cuh:316-354, sgl DeepGEMM sm90_fp8_gemm_1d2d.cuh:250-310): per k-block
     each math WG issues its WGMMA batch, warpgroup_wait<0>, then promotes. With 2 math WGs (BLOCK_M 128) that drift,
     one WG's drain + promote runs under the other's WGMMA on the shared tensor pipe -> the nk drains are u_mchain
     (overlap the pipe time, SCHEMA.md); with 1 math WG (BLOCK_M 64) nothing hides them -> u_chain. Plus the per-tile
-    steps of C_DG_TILE (3 on-chip, gdep global)."""
-    two = np.asarray(wgs, float) >= 2
+    steps of C_DG_TILE (3 on-chip, gdep global).
+    Round 7 (C_DG_LOCK): lockstep=True for the FlashInfer / TRT-LLM deep_gemm port, whose compiled block_m 128 k-loop gates
+    both math WGs on the same full barrier per stage: no drift, the drains stay on u_chain. SGLang DeepGEMM (lower_deepep)
+    keeps the drift reading (its kernel is not compiled here)."""
+    two = (np.asarray(wgs, float) >= 2) & (not lockstep)
     nk = np.asarray(nk, float)
     return dict(u_chain=np.where(two, 0.0, nk) + 3.0, u_mchain=np.where(two, nk, 0.0), u_gdep=gdep)
 
@@ -1191,6 +1207,8 @@ def lower_triton(df, d, fw, ks):
             cite = np.where(s10, C_TRI_S10, C_TRI_S)
         A_rows = a_rows if g == 0 else pairs
         zero_w = remote_pairs * N_ * 2.0                             # expert -1 CTAs write zeros (same launch)
+        # Round 7 (C_TRI_WAITS): on-chip serial steps per k-block from the compiled loop: 3 for wgmma (BAR.SYNC after the
+        # cp.async wait, the wgmma drain, BAR.SYNC of the smem scale re-layout), 2 for mma.sync (no drain); was 1
         # Round 3b (C_TRI_KLOOP): one lockstep stream per CTA (ilp 1); promote ops from the kernel's expression
         prom = np.where((fw == "sglang") & (bn <= 128), 2.0, 4.0)
         # Round 5: every non-MMA instruction of the compiled k-loop takes an issue slot (one warp instruction = 64 ops
@@ -1204,8 +1222,8 @@ def lower_triton(df, d, fw, ks):
                     gemm(A, mm, nm, m_tiles=tiles, BM=BM, BN=bn, K=K_, N=N_, n_act=nact, a_rows=A_rows, pairs=pairs,
                          wb=wb, ab=ab, ob=2.0, tc=t, grid_total=grid_total, occ=oc, dep=2, graph=graph,
                          cite=f"{c_}; cfg={s_}; lowering/triton_mma.py" + ("; " + C_SWAP_V if fw == "vllm" else "")
-                         + "; " + C_TRI_KLOOP, guessed=0, mma_v2=v2,
-                         ilp=1.0, u_chain=np.where(blk, nk, 0.0),
+                         + "; " + C_TRI_KLOOP + "; " + C_TRI_WAITS, guessed=0, mma_v2=v2,
+                         ilp=1.0, u_chain=np.where(blk, np.where(v2 > 0, 2.0, 3.0) * nk, 0.0),
                          u_gdep=np.where(blk, nk, 0.0), cc_per_acc_k=np.where(blk, prom, 0.0), BK=bk, extra_hbm=zero_w)
         if g == 0:
             for c_ in np.unique(flow):
@@ -1608,8 +1626,8 @@ def _dgjit_gemm(A, mask, d, name, *, T_rows, N_, K_, El, Eg, pairs, nact, tiles_
     """TRT / FlashInfer DeepSeek block-scale grouped GEMM (C_BS_T / C_BS_FI): expected_m = cdiv(rows*k, E_global);
     expected_m >= 32 -> GroupedWithOffset (token tile block_m over each expert's rows, block_n over N); else swapAB
     (block_m 128 over N, block_n over tokens). Persistent on 132 SMs, 1 CTA/SM (stages fill 232 KB); promotion: FFMA
-    per accumulator element per k-block (2 ops), wait<0> per k-block (u_chain = k-blocks), math WGs drift
-    -> ilp = block_m/64 (lower_gemm.py round-1 convention for the TRT/FlashInfer ports)."""
+    per accumulator element per k-block (2 ops), wait<0> per k-block (u_chain = k-blocks). Round 7: the math WGs run
+    in lockstep (C_DG_LOCK) -> ilp 1 at block_m 128 too (was block_m/64, the round-1 drift convention)."""
     n = A.n
     mask = np.ones(n, bool) if mask is None else mask
     k = d["k"]
@@ -1640,11 +1658,11 @@ def _dgjit_gemm(A, mask, d, name, *, T_rows, N_, K_, El, Eg, pairs, nact, tiles_
     nk = cdiv(K_, 128)
     weight_m = np.where(swap, bm, tok_tile)   # the operand on the 64-row WGMMA side sets the math WGs
     gemm(A, mask, name, m_tiles=tiles, BM=tok_tile, BN=out_tile, K=K_, N=N_, n_act=nact, a_rows=pairs, pairs=pairs,
-         wb=WB["fp8_block"], ab=1.0, ob=2.0, tc="fp8", occ=1.0, persistent=1, dep=2, graph=graph, cite=cite + "; " + C_DG_TILE, guessed=0,
-         alt=alt, ilp=np.maximum(weight_m // 64, 1), cc_per_acc_k=2.0, BK=128.0, l2_a_rows=pairs,
+         wb=WB["fp8_block"], ab=1.0, ob=2.0, tc="fp8", occ=1.0, persistent=1, dep=2, graph=graph, cite=cite + "; " + C_DG_TILE + "; " + C_DG_LOCK, guessed=0,
+         alt=alt, ilp=1.0, cc_per_acc_k=2.0, BK=128.0, l2_a_rows=pairs,
          smem_tile=_smem_tile(weight_m, np.where(swap, tok_tile, out_tile), K_, np.maximum(weight_m // 64, 1),
                               tok_tile * out_tile * 2.0, sfa=np.where(swap, 0.0, tok_tile * 4.0)),
-         **_dg_kchain(np.maximum(weight_m // 64, 1), nk, gdep=1.0))
+         **_dg_kchain(np.maximum(weight_m // 64, 1), nk, gdep=1.0, lockstep=True))
 
 
 def lower_cutlass(df, d, fw, router="trtllm", gated=None, M=None, pairs=None, nact=None, maxc=None, tiles_tab=None,

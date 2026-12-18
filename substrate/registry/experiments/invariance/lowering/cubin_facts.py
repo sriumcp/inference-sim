@@ -743,6 +743,15 @@ def _wait_pattern(body):
     return txt if len(txt) <= 240 else txt[:240] + " ..."
 
 
+def _waits(ops):
+    """Blocking on-chip waits in a span: CTA barriers (BAR.SYNC), wgmma drains (WARPGROUP.DEPBAR) and mbarrier phase
+    waits (SYNCS.PHASECHK, the TMA full/empty barriers of warp-specialised kernels). A cp.async wait (DEPBAR.LE SB0)
+    is a memory wait, not counted."""
+    return dict(bar_sync=sum(1 for o in ops if o.startswith("BAR.SYNC")),
+                wgmma_drain=sum(1 for o in ops if o.startswith("WARPGROUP.DEPBAR")),
+                mbarrier_wait=sum(1 for o in ops if o.startswith("SYNCS.PHASECHK")))
+
+
 def sass_profile(text):
     """Per function: whole-kernel opcode/pipe counts and the main loop. The main loop is the innermost
     backward-branch span holding tensor-core instructions; a kernel without tensor-core loops uses the innermost
@@ -785,7 +794,7 @@ def sass_profile(text):
                     top=sorted(hist.items(), key=lambda kv: -kv[1])[:12],
                     mma_shapes=sorted({o for o in ops if base(o) in _MMA}),
                     wgmma_waits=_wait_pattern(body) or None,
-                    ldl_stl=[hist.get("LDL", 0), hist.get("STL", 0)])
+                    ldl_stl=[hist.get("LDL", 0), hist.get("STL", 0)], waits=_waits(ops))
     res = dict(whole=summ(ins), loops_found=len(loops))
     if loop:
         res["main_loop"] = dict(summ(loop["body"]), selected_by=("tensor-core ops" if loop["mma"] else "loads"),
@@ -808,7 +817,7 @@ def sass_mix(text):
         return full, None
     return full, dict(instructions=ml["instructions"], mma=sum(v for k, v in ml["pipes"].items() if k in ("wgmma", "mma_sync")),
                       hist=dict(ml["top"]), mma_shapes=ml["mma_shapes"], pipes=ml["pipes"],
-                      wgmma_waits=ml["wgmma_waits"], ldl_stl=ml["ldl_stl"])
+                      wgmma_waits=ml["wgmma_waits"], ldl_stl=ml["ldl_stl"], waits=ml["waits"])
 
 
 def ptx_mix(text):
@@ -874,7 +883,7 @@ def jit_entries(artifact_dirs, run_url):
                 dyn = int(md.get("shared", 0) or 0)
                 compiler = "triton " + rec.get("triton", "")
             else:  # DeepGEMM: 128 TMA + 128/256 math threads, dynamic smem = the heuristic's smem_size
-                threads = 128 + (128 if cfg.get("block_m", 0) <= 64 else 256)
+                threads = int(cfg.get("threads") or 128 + (128 if cfg.get("block_m", 0) <= 64 else 256))
                 dyn = int(cfg.get("smem_bytes", 0) or 0)
                 compiler = " ".join(rec.get("nvcc", []))
             regs = k.get("regs") or pl.get("regs")
@@ -888,7 +897,7 @@ def jit_entries(artifact_dirs, run_url):
             row = dict(
                 label=rec["label"], family=meta.get("family") or rec.get("family"),
                 engine=meta.get("engine"), kernel=rec.get("kernel") or (k.get("name") if k else None),
-                source=meta.get("launch") or rec.get("deepgemm_ref"), compiler=compiler,
+                source=meta.get("launch") or rec.get("deepgemm_ref") or rec.get("flashinfer_ref"), compiler=compiler,
                 shape=Flow(shape) if isinstance(shape, dict) else shape,
                 config=Flow({kk: vv for kk, vv in {**cfg, **(meta.get("autotune_config") or {})}.items()
                              if not isinstance(vv, (dict, list))}),
@@ -904,7 +913,7 @@ def jit_entries(artifact_dirs, run_url):
                 mma_loop=Flow(instructions=loop["instructions"], mma=loop["mma"],
                               pipes=Flow(loop["pipes"]), ops=Flow(sorted(loop["hist"].items(), key=lambda kv: -kv[1])[:14]),
                               mma_shapes=loop["mma_shapes"], wgmma_waits=loop["wgmma_waits"],
-                              ldl_stl=loop["ldl_stl"]) if loop else None,
+                              ldl_stl=loop["ldl_stl"], waits=Flow(loop["waits"])) if loop else None,
                 sass_ldl_stl=[full.get("LDL", 0), full.get("STL", 0)],
                 ptxas_warnings=warn[:3] or None,
                 cubin_sha256=_sha(cub), ptxas_rerun_identical=rec.get("ptxas_rerun_identical"),
@@ -1037,6 +1046,31 @@ def write_section(yaml_path, key, section):
     open(yaml_path, "w").write(out + yaml.dump(section, Dumper=D, sort_keys=False, width=200, default_flow_style=None))
 
 
+def jit_add(yaml_path, artifact_dirs, run_url, findings):
+    """Append the launches of new artifact dirs (and findings) to the existing jit: section as text, leaving every
+    existing line byte-identical (a full `jit` regeneration needs every earlier artifact dir)."""
+    import yaml
+
+    class D(yaml.SafeDumper):
+        pass
+    D.add_representer(Flow, lambda d, v: d.represent_mapping("tag:yaml.org,2002:map", dict(v), flow_style=True))
+    rows, _s = jit_entries(artifact_dirs, run_url)
+    fams = {}
+    for r in rows:
+        fams.setdefault(r.get("family") or "other", []).append(r)
+    ind = lambda txt, n: "".join(" " * n + ln + "\n" for ln in txt.rstrip("\n").split("\n"))
+    lines = open(yaml_path).read().splitlines(keepends=True)
+    st = next(i for i, ln in enumerate(lines) if ln.startswith("jit:"))
+    end = next((i for i in range(st + 1, len(lines)) if lines[i][:1] not in (" ", "\n", "-", "#") and lines[i].strip()), len(lines))
+    kern = next(i for i in range(st, end) if lines[i].startswith("  kernels:"))
+    fam_txt = "".join(ind(yaml.dump({f: v}, Dumper=D, sort_keys=False, width=200, default_flow_style=None), 4)
+                      for f, v in sorted(fams.items()))
+    fnd_txt = ind(yaml.dump(findings, Dumper=D, sort_keys=False, width=200, default_flow_style=None), 2) if findings else ""
+    lines = lines[:kern] + [fnd_txt] + lines[kern:end] + [fam_txt] + lines[end:]
+    open(yaml_path, "w").write("".join(lines))
+    return sum(len(v) for v in fams.values())
+
+
 def write_jit(yaml_path, section):
     write_section(yaml_path, "jit", section)
 
@@ -1059,6 +1093,11 @@ def main():
     j.add_argument("--run-url", required=True)
     j.add_argument("--findings", help="YAML list of findings to carry in the section")
     j.add_argument("--yaml", required=True, help="cubin_facts.yaml to update in place (jit: section only)")
+    ja = sp.add_parser("jit-add")
+    ja.add_argument("artifacts", nargs="+", help="downloaded workflow artifact dirs (untrusted; parsed only)")
+    ja.add_argument("--run-url", required=True)
+    ja.add_argument("--findings", help="YAML list of findings to append")
+    ja.add_argument("--yaml", required=True, help="cubin_facts.yaml to update in place (jit: section, appended)")
     sa = sp.add_parser("sass")
     sa.add_argument("artifacts", nargs="+", help="downloaded kernels-sass artifact dirs (untrusted; parsed only)")
     sa.add_argument("--run-url", required=True)
@@ -1069,6 +1108,11 @@ def main():
         import yaml
         fnd = yaml.safe_load(open(args.findings)) if args.findings else []
         write_section(args.yaml, "sass", sass_section(args.artifacts, args.run_url, fnd))
+        return
+    if args.cmd == "jit-add":
+        import yaml
+        fnd = yaml.safe_load(open(args.findings)) if args.findings else []
+        print("jit-add:", jit_add(args.yaml, args.artifacts, args.run_url, fnd), "launches", file=sys.stderr)
         return
     if args.cmd == "jit":
         import yaml
