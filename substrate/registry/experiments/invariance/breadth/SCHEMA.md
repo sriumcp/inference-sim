@@ -119,7 +119,8 @@ audit entry, read from the collector's timing code at the commit that ran) unles
   pdl_tail     float share of the predecessor's work after its griddepcontrol.launch_dependents trigger
                      (0 = trigger at exit). The predecessor is taken as the launch itself (exact for graphs
                      that repeat one op)
-  py_ops       float Python framework ops on the host path of the launch (default 1: the call that issues it;
+  py_ops       float Python host units (binding calls + library frames, t_pyop's unit) on the launch's issue path (default 1: the
+                     call that issues it; times timing_protocols.json py_issue for module/layer-forward entries;
                      0 for a launch issued from C/C++ inside another call, and for C harnesses: nccl-tests)
 Pricing (no new coefficient; P3 split t_host = t_pyop + t_drv, t_drv = t_host - t_pyop):
   GPU side per launch = kernel + comm + waves*c_cta + dep*lat + t_launch - pdl*min(t_launch, pdl_tail*own work)

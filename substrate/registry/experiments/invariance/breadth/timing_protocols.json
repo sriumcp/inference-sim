@@ -1,5 +1,5 @@
 {
- "description": "Timing protocol of every collector behind the breadth-pass data, one object per entry of audit/audit_dense.json + audit/audit_moe_sparse_comm.json (same order). benchmark_with_power core (identical at every commit checked): warmup, capture repeat_n kernel_func calls in one CUDA graph, start event, actual_num_runs back-to-back replays, end event, sync, latency_ms = elapsed/actual_num_runs/repeat_n; actual_num_runs = num_runs unless measure_power (env COLLECTOR_MEASURE_POWER, default false) then max(num_runs, power_min_duration/(t*repeat_n)+1) capped 3000. sync_in_timed_region: true only when a host-device synchronization (explicit sync, D2H copy, CPU spin on a GPU-written counter) sits INSIDE the measured interval between ops, or a host timer spans a sync; event-timed calls with the sync after the end event are eager (host and GPU overlap). sync_position records where it sits.",
+ "description": "Timing protocol of every collector behind the breadth-pass data, one object per entry of audit/audit_dense.json + audit/audit_moe_sparse_comm.json (same order). benchmark_with_power core (identical at every commit checked): warmup, capture repeat_n kernel_func calls in one CUDA graph, start event, actual_num_runs back-to-back replays, end event, sync, latency_ms = elapsed/actual_num_runs/repeat_n; actual_num_runs = num_runs unless measure_power (env COLLECTOR_MEASURE_POWER, default false) then max(num_runs, power_min_duration/(t*repeat_n)+1) capped 3000. sync_in_timed_region: true only when a host-device synchronization (explicit sync, D2H copy, CPU spin on a GPU-written counter) sits INSIDE the measured interval between ops, or a host timer spans a sync; event-timed calls with the sync after the end event are eager (host and GPU overlap). sync_position records where it sits. py_issue (module/layer-forward entries only): fine units of Python host work per Python-issued launch (binding calls + library frames), the same unit t_pyop prices in the step model; default 1 (the issuing call).",
  "helper_cites": {
   "aisim@cbaf51b64f:python/aisimulate/collector/helper.py": "211-417",
   "aisim@71650b7c8:python/aisimulate/collector/helper.py": "211-431 (explicit_graph_cleanup added; timing identical)",
@@ -3334,7 +3334,9 @@
    "notes": "eager DeepseekV2AttentionMLA module forward(positions,hidden_states,forward_batch,zero_allocator); start/end event around each single call then torch.cuda.synchronize; 3 warmups; no benchmark_with_power, no power; @3d91ce086 :218-243 loop, :278 mean, :469-470 warmup=3/iters=10; identical at 9bfd8e68c :308-333, :368, :662-663 (both data commits) | sync_position after_end_event: start event, one eager module forward, end event, then torch.cuda.synchronize.",
    "verified": true,
    "sync_position": "after_end_event",
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "mla",
@@ -3358,7 +3360,9 @@
    "notes": "eager DeepseekV2AttentionMLA module forward(positions,hidden_states,forward_batch,zero_allocator); start/end event around each single call then torch.cuda.synchronize; 3 warmups; no benchmark_with_power, no power; wideep mla mode (is_wideep_mla :733) same as old collect_wideep_attn; loop :808-823 skips i<=1, mean :825; num_warmup=3,num_iterations=10 (:1194-1195); helper@35bb11267 lacks use_cuda_graph (n/a here) | sync_position after_end_event: loop :808-823: record start, forward, record end, synchronize.",
    "verified": true,
    "sync_position": "after_end_event",
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "mla",
@@ -3382,7 +3386,9 @@
    "notes": "eager DeepseekV2AttentionMLA module forward(positions,hidden_states,forward_batch,zero_allocator); start/end event around each single call then torch.cuda.synchronize; 3 warmups; no benchmark_with_power, no power; @3d91ce086 :218-243 loop, :278 mean, :469-470 warmup=3/iters=10; identical at 9bfd8e68c :308-333, :368, :662-663 (both data commits) | sync_position after_end_event: as 146.",
    "verified": true,
    "sync_position": "after_end_event",
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "mla",
@@ -3406,7 +3412,9 @@
    "notes": "eager DeepseekV2AttentionMLA module forward(positions,hidden_states,forward_batch,zero_allocator); start/end event around each single call then torch.cuda.synchronize; 3 warmups; no benchmark_with_power, no power; wideep mla mode (is_wideep_mla :733) same as old collect_wideep_attn; loop :808-823 skips i<=1, mean :825; num_warmup=3,num_iterations=10 (:1194-1195); helper@35bb11267 lacks use_cuda_graph (n/a here) | sync_position after_end_event: as 147.",
    "verified": true,
    "sync_position": "after_end_event",
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "mla",
@@ -4636,7 +4644,9 @@
    "notes": "routing precomputed uniform topk outside region :261-265; case moe :280-295; loop :312-319: synchronize, record start, call(), record end, synchronize, keep sample>=2 :320; no benchmark_with_power | sync_position after_end_event: synchronize, record start, call(), record end, synchronize (:312-319).",
    "verified": true,
    "sync_position": "after_end_event",
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "moe",
@@ -4659,7 +4669,9 @@
    "notes": "routing precomputed uniform topk outside region :261-265; case moe :280-295; loop :312-319: synchronize, record start, call(), record end, synchronize, keep sample>=2 :320; no benchmark_with_power; moe_runner_backend humming (isolated_runner :83) | sync_position after_end_event: as 203.",
    "verified": true,
    "sync_position": "after_end_event",
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "moe",
@@ -4682,7 +4694,9 @@
    "notes": "fp8 cast + ones scale + topk clone built outside events :289-303; synchronize :304; events around run_moe_core :305-313 (end_event.synchronize); i>2 kept :314; np.mean :319; run_moe(...,3,10,...) :836 => warmup 3, iterations 10; no DeepEP dispatch/combine | sync_position after_end_event: synchronize :304, events around run_moe_core :305-313, end_event.synchronize.",
    "verified": true,
    "sync_position": "after_end_event",
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "moe",
@@ -4705,7 +4719,9 @@
    "notes": "same protocol: synchronize :336, record :339, run_moe_core :341, end_event.synchronize :344, i>2 :346, np.mean :351; run_moe(...,3,10,...) :950 | sync_position after_end_event: synchronize :336, record :339, run_moe_core :341, end_event.synchronize :344.",
    "verified": true,
    "sync_position": "after_end_event",
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "moe",
@@ -5347,7 +5363,9 @@
    "graph_fallback": "n/a (no graph: all graph flags forced False :1429-1432)",
    "notes": "Own loop, not benchmark_with_power: 8 eager warmups each followed by sync, then one event pair around 10 back-to-back calls, one sync, avg=elapsed/10 (:1919-1934); num_warmup=8,num_iterations=10 (:2569-2570). prefix>65536 -> use_module_eager_dsa_context (:1464-1468). Value = module time incl. host launch gaps, not kernel time. Power not sampled on this path. skip_indexer rows at aiconfigurator@08165d078 use the same loop (:1431,:1925-1934).",
    "verified": true,
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "sparse_attention",
@@ -5372,7 +5390,9 @@
    "graph_fallback": "n/a (no graph: all graph flags forced False :1429-1432)",
    "notes": "Own loop, not benchmark_with_power: 8 eager warmups each followed by sync, then one event pair around 10 back-to-back calls, one sync, avg=elapsed/10 (:1919-1934); num_warmup=8,num_iterations=10 (:2569-2570). prefix>65536 -> use_module_eager_dsa_context (:1464-1468). Value = module time incl. host launch gaps, not kernel time. Power not sampled on this path. skip_indexer rows at aiconfigurator@08165d078 use the same loop (:1431,:1925-1934).",
    "verified": true,
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "sparse_attention",
@@ -5397,7 +5417,9 @@
    "graph_fallback": "n/a (no graph: all graph flags forced False :1429-1432)",
    "notes": "Own loop, not benchmark_with_power: 8 eager warmups each followed by sync, then one event pair around 10 back-to-back calls, one sync, avg=elapsed/10 (:1919-1934); num_warmup=8,num_iterations=10 (:2569-2570). prefix>65536 -> use_module_eager_dsa_context (:1464-1468). Value = module time incl. host launch gaps, not kernel time. Power not sampled on this path. skip_indexer rows at aiconfigurator@08165d078 use the same loop (:1431,:1925-1934).",
    "verified": true,
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "sparse_attention",
@@ -5422,7 +5444,9 @@
    "graph_fallback": "n/a (no graph: all graph flags forced False :1429-1432)",
    "notes": "Own loop, not benchmark_with_power: 8 eager warmups each followed by sync, then one event pair around 10 back-to-back calls, one sync, avg=elapsed/10 (:1919-1934); num_warmup=8,num_iterations=10 (:2569-2570). prefix>65536 -> use_module_eager_dsa_context (:1464-1468). Value = module time incl. host launch gaps, not kernel time. Power not sampled on this path. skip_indexer rows at aiconfigurator@08165d078 use the same loop (:1431,:1925-1934).",
    "verified": true,
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "sparse_attention",
@@ -5447,7 +5471,9 @@
    "graph_fallback": "n/a (no graph: all graph flags forced False :1429-1432)",
    "notes": "Own loop, not benchmark_with_power: 8 eager warmups each followed by sync, then one event pair around 10 back-to-back calls, one sync, avg=elapsed/10 (:1919-1934); num_warmup=8,num_iterations=10 (:2569-2570). prefix>65536 -> use_module_eager_dsa_context (:1464-1468). Value = module time incl. host launch gaps, not kernel time. Power not sampled on this path. skip_indexer rows at aiconfigurator@08165d078 use the same loop (:1431,:1925-1934).",
    "verified": true,
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "sparse_attention",
@@ -5470,7 +5496,9 @@
    "graph_fallback": "no silent fallback (allow_graph_fail default False); graph-or-eager chosen by _generation_cuda_graph_enabled_for_tokens",
    "notes": "benchmark_with_power(num_warmups=8,num_runs=10,repeat_n=1,use_cuda_graph=use_benchmark_cuda_graph) (:2195-2202); use_benchmark_cuda_graph = not(dsa and bs not graph-covered) (:2118-2120); coverage rule max_bs default 256 (e23be5a79 :213-229); 5 extra eager warmups w/ sync before capture. Eager rows (bs>max_bs) include launch overhead. Module time. skip_indexer rows at 08165d078 same (:2118,:2201).",
    "verified": true,
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "sparse_attention",
@@ -5493,7 +5521,9 @@
    "graph_fallback": "no silent fallback (allow_graph_fail default False); graph-or-eager chosen by _generation_cuda_graph_enabled_for_tokens",
    "notes": "benchmark_with_power(num_warmups=8,num_runs=10,repeat_n=1,use_cuda_graph=use_benchmark_cuda_graph) (:2195-2202); use_benchmark_cuda_graph = not(dsa and bs not graph-covered) (:2118-2120); coverage rule max_bs default 256 (e23be5a79 :213-229); 5 extra eager warmups w/ sync before capture. Eager rows (bs>max_bs) include launch overhead. Module time. skip_indexer rows at 08165d078 same (:2118,:2201).",
    "verified": true,
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "sparse_attention",
@@ -5516,7 +5546,9 @@
    "graph_fallback": "no silent fallback (allow_graph_fail default False); graph-or-eager chosen by _generation_cuda_graph_enabled_for_tokens",
    "notes": "benchmark_with_power(num_warmups=8,num_runs=10,repeat_n=1,use_cuda_graph=use_benchmark_cuda_graph) (:2195-2202); use_benchmark_cuda_graph = not(dsa and bs not graph-covered) (:2118-2120); coverage rule max_bs default 256 (e23be5a79 :213-229); 5 extra eager warmups w/ sync before capture. Eager rows (bs>max_bs) include launch overhead. Module time. skip_indexer rows at 08165d078 same (:2118,:2201).",
    "verified": true,
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "sparse_attention",
@@ -5539,7 +5571,9 @@
    "graph_fallback": "no silent fallback (allow_graph_fail default False); graph-or-eager chosen by _generation_cuda_graph_enabled_for_tokens",
    "notes": "benchmark_with_power(num_warmups=8,num_runs=10,repeat_n=1,use_cuda_graph=use_benchmark_cuda_graph) (:2195-2202); use_benchmark_cuda_graph = not(dsa and bs not graph-covered) (:2118-2120); coverage rule max_bs default 256 (e23be5a79 :213-229); 5 extra eager warmups w/ sync before capture. Eager rows (bs>max_bs) include launch overhead. Module time. skip_indexer rows at 08165d078 same (:2118,:2201).",
    "verified": true,
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "sparse_attention",
@@ -5564,7 +5598,9 @@
    "graph_fallback": "n/a (no graph: all graph flags forced False :1478-1481)",
    "notes": "Own loop, not benchmark_with_power: 8 eager warmups each followed by sync, then one event pair around 10 back-to-back calls, one sync, avg=elapsed/10 (:1981-1994); num_warmup=8,num_iterations=10 (:2645-2646). prefix>65536 -> use_module_eager_dsa_context (:1517-1521). Value = module time incl. host launch gaps, not kernel time. Power not sampled on this path.",
    "verified": true,
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "sparse_attention",
@@ -5589,7 +5625,9 @@
    "graph_fallback": "n/a (no graph: all graph flags forced False :1478-1481)",
    "notes": "Own loop, not benchmark_with_power: 8 eager warmups each followed by sync, then one event pair around 10 back-to-back calls, one sync, avg=elapsed/10 (:1981-1994); num_warmup=8,num_iterations=10 (:2645-2646). prefix>65536 -> use_module_eager_dsa_context (:1517-1521). Value = module time incl. host launch gaps, not kernel time. Power not sampled on this path.",
    "verified": true,
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "sparse_attention",
@@ -5614,7 +5652,9 @@
    "graph_fallback": "n/a (no graph: all graph flags forced False :1478-1481)",
    "notes": "Own loop, not benchmark_with_power: 8 eager warmups each followed by sync, then one event pair around 10 back-to-back calls, one sync, avg=elapsed/10 (:1981-1994); num_warmup=8,num_iterations=10 (:2645-2646). prefix>65536 -> use_module_eager_dsa_context (:1517-1521). Value = module time incl. host launch gaps, not kernel time. Power not sampled on this path.",
    "verified": true,
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "sparse_attention",
@@ -5639,7 +5679,9 @@
    "graph_fallback": "n/a (no graph: all graph flags forced False :1478-1481)",
    "notes": "Own loop, not benchmark_with_power: 8 eager warmups each followed by sync, then one event pair around 10 back-to-back calls, one sync, avg=elapsed/10 (:1981-1994); num_warmup=8,num_iterations=10 (:2645-2646). prefix>65536 -> use_module_eager_dsa_context (:1517-1521). Value = module time incl. host launch gaps, not kernel time. Power not sampled on this path.",
    "verified": true,
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "sparse_attention",
@@ -5664,7 +5706,9 @@
    "graph_fallback": "n/a (no graph: all graph flags forced False :1478-1481)",
    "notes": "Own loop, not benchmark_with_power: 8 eager warmups each followed by sync, then one event pair around 10 back-to-back calls, one sync, avg=elapsed/10 (:1981-1994); num_warmup=8,num_iterations=10 (:2645-2646). prefix>65536 -> use_module_eager_dsa_context (:1517-1521). Value = module time incl. host launch gaps, not kernel time. Power not sampled on this path.",
    "verified": true,
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "sparse_attention",
@@ -5687,7 +5731,9 @@
    "graph_fallback": "no silent fallback (allow_graph_fail default False); graph-or-eager chosen by _generation_cuda_graph_enabled_for_tokens",
    "notes": "benchmark_with_power(num_warmups=8,num_runs=10,repeat_n=1,use_cuda_graph=use_benchmark_cuda_graph) (:2266-2273); use_benchmark_cuda_graph = not(dsa and bs not graph-covered) (:2189-2191); coverage rule max_bs default 256 (e23be5a79 :213-229); 5 extra eager warmups w/ sync before capture. Eager rows (bs>max_bs) include launch overhead. Module time.",
    "verified": true,
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "sparse_attention",
@@ -5710,7 +5756,9 @@
    "graph_fallback": "no silent fallback (allow_graph_fail default False); graph-or-eager chosen by _generation_cuda_graph_enabled_for_tokens",
    "notes": "benchmark_with_power(num_warmups=8,num_runs=10,repeat_n=1,use_cuda_graph=use_benchmark_cuda_graph) (:2266-2273); use_benchmark_cuda_graph = not(dsa and bs not graph-covered) (:2189-2191); coverage rule max_bs default 256 (e23be5a79 :213-229); 5 extra eager warmups w/ sync before capture. Eager rows (bs>max_bs) include launch overhead. Module time.",
    "verified": true,
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "sparse_attention",
@@ -5733,7 +5781,9 @@
    "graph_fallback": "no silent fallback (allow_graph_fail default False); graph-or-eager chosen by _generation_cuda_graph_enabled_for_tokens",
    "notes": "benchmark_with_power(num_warmups=8,num_runs=10,repeat_n=1,use_cuda_graph=use_benchmark_cuda_graph) (:2266-2273); use_benchmark_cuda_graph = not(dsa and bs not graph-covered) (:2189-2191); coverage rule max_bs default 256 (e23be5a79 :213-229); 5 extra eager warmups w/ sync before capture. Eager rows (bs>max_bs) include launch overhead. Module time.",
    "verified": true,
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "sparse_attention",
@@ -5756,7 +5806,9 @@
    "graph_fallback": "no silent fallback (allow_graph_fail default False); graph-or-eager chosen by _generation_cuda_graph_enabled_for_tokens",
    "notes": "benchmark_with_power(num_warmups=8,num_runs=10,repeat_n=1,use_cuda_graph=use_benchmark_cuda_graph) (:2266-2273); use_benchmark_cuda_graph = not(dsa and bs not graph-covered) (:2189-2191); coverage rule max_bs default 256 (e23be5a79 :213-229); 5 extra eager warmups w/ sync before capture. Eager rows (bs>max_bs) include launch overhead. Module time.",
    "verified": true,
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "sparse_attention",
@@ -6623,7 +6675,9 @@
    "graph_fallback": false,
    "notes": "_run_prefill_point :976-1060: kernel_func = one attention_module(positions,hidden_states,forward_batch) under _forward_ctx :1037-1043; benchmark_with_power(num_warmups=8,num_runs=10,repeat_n=1,allow_graph_fail=False,use_cuda_graph=False) :1046-1054; warmup/iter 8/10 at :1288-1289. Eager back-to-back loop, one event pair, one sync. Host-inclusive stream time (audit: floor ~0.66-0.70 ms). helper.benchmark_with_power: latency=elapsed/actual_num_runs/repeat_n; measure_power not passed -> env COLLECTOR_MEASURE_POWER (default false); allow_graph_fail not passed (default False) -> capture failure raises, no row",
    "verified": true,
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "msa",
@@ -6646,7 +6700,9 @@
    "graph_fallback": false,
    "notes": "5c0f54a5 _run_prefill_point :996-1080; kernel_func :1057-1063; benchmark_with_power(8,10,1,use_cuda_graph=False) :1066-1074; 8/10 at :1308-1309. Eager, host-inclusive (audit floor ~0.42 ms). helper.benchmark_with_power: latency=elapsed/actual_num_runs/repeat_n; measure_power not passed -> env COLLECTOR_MEASURE_POWER (default false); allow_graph_fail not passed (default False) -> capture failure raises, no row",
    "verified": true,
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "msa",
@@ -6801,7 +6857,9 @@
    "graph_fallback": false,
    "notes": "dbb322e6f _run_decode_point; use_graph=_decode_graph_covered(model_runner,bs) (:838, bs<=decode max_bs); in_capture sparse metadata when graph; benchmark_with_power(num_warmups=8,num_runs=10,repeat_n=1,allow_graph_fail=False,use_cuda_graph=use_graph). radix rows are bs 512/1024, not graph-covered -> eager back-to-back loop; host-bound at short kv (audit min ~0.40 ms flat across bs). helper.benchmark_with_power: latency=elapsed/actual_num_runs/repeat_n; measure_power not passed -> env COLLECTOR_MEASURE_POWER (default false); allow_graph_fail not passed (default False) -> capture failure raises, no row",
    "verified": true,
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "msa",
@@ -6846,7 +6904,9 @@
    "graph_fallback": false,
    "notes": "5c0f54a5 :1149-1157; use_graph=_decode_graph_covered(model_runner,bs) (:838, bs<=decode max_bs); in_capture sparse metadata when graph; benchmark_with_power(num_warmups=8,num_runs=10,repeat_n=1,allow_graph_fail=False,use_cuda_graph=use_graph). bs 512/1024 eager loop; host floor ~0.41 ms. helper.benchmark_with_power: latency=elapsed/actual_num_runs/repeat_n; measure_power not passed -> env COLLECTOR_MEASURE_POWER (default false); allow_graph_fail not passed (default False) -> capture failure raises, no row",
    "verified": true,
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "msa",
@@ -6957,7 +7017,9 @@
    "graph_fallback": false,
    "notes": "AttentionRecorder._wrap :143-157 records cuda Event start/end around ONE Python MQALayer.forward call of the first layer of each geometry, inside an eager whole 40-layer forward (cuda_graph_backend_decode/prefill='disabled' :629-630); wo_b all-reduce moved outside (:156-157). Sample loop :371-391. Host-inclusive eager single-call interval, not graph kernel time.",
    "verified": true,
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "dsv41",
@@ -6981,7 +7043,9 @@
    "notes": "collect_linear :366-392 hooks shared.gate_up_proj.forward and down_proj.forward (:375-384); call = shared(hidden) (:390), 2 hooked calls (gate_up, ffn2) each its own row. LocalIntervals.install :301-315 (cuda Event start/end around each Python call of the hooked method); measure :324-364: per sample torch.cuda.synchronize(); call(); torch.cuda.synchronize() (:328-330), intervals of hooked calls SUMMED per (component,geometry) (:342). Stream idle at start -> interval = max(host enqueue, GPU) per call. row latency = median over plan iterations of the per-sample max over TP ranks (collect_dsv41_module.py:47,89,188) | sync_position after_end_event: synchronize; call (event pair per hooked call); synchronize (:328-330).",
    "verified": true,
    "sync_position": "after_end_event",
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "dsv41",
@@ -7005,7 +7069,9 @@
    "notes": "collect_linear: down_proj.forward (ffn2) interval; reduce_results asserted off (:370) so no all-reduce. LocalIntervals.install :301-315 (cuda Event start/end around each Python call of the hooked method); measure :324-364: per sample torch.cuda.synchronize(); call(); torch.cuda.synchronize() (:328-330), intervals of hooked calls SUMMED per (component,geometry) (:342). Stream idle at start -> interval = max(host enqueue, GPU) per call. row latency = median over plan iterations of the per-sample max over TP ranks (collect_dsv41_module.py:47,89,188) | sync_position after_end_event: as 307.",
    "verified": true,
    "sync_position": "after_end_event",
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "dsv41",
@@ -7029,7 +7095,9 @@
    "notes": "collect_engram :395-510, hooks :437-439, measure(...,expected_calls=3) :502-504. LocalIntervals.install :301-315 (cuda Event start/end around each Python call of the hooked method); measure :324-364: per sample torch.cuda.synchronize(); call(); torch.cuda.synchronize() (:328-330), intervals of hooked calls SUMMED per (component,geometry) (:342). Stream idle at start -> interval = max(host enqueue, GPU) per call. row latency = median over plan iterations of the per-sample max over TP ranks (collect_dsv41_module.py:47,89,188) | sync_position after_end_event: as 307; 3 event-paired intervals summed, no sync between them.",
    "verified": true,
    "sync_position": "after_end_event",
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "dsv41",
@@ -7053,7 +7121,9 @@
    "notes": "collect_mhc :512-570, hc_stats_stream=None (serial) :517, hooks :537-538, both_sites :555-566, measure(...,4) :568. LocalIntervals.install :301-315 (cuda Event start/end around each Python call of the hooked method); measure :324-364: per sample torch.cuda.synchronize(); call(); torch.cuda.synchronize() (:328-330), intervals of hooked calls SUMMED per (component,geometry) (:342). Stream idle at start -> interval = max(host enqueue, GPU) per call. row latency = median over plan iterations of the per-sample max over TP ranks (collect_dsv41_module.py:47,89,188) | sync_position after_end_event: as 307; 4 event-paired intervals summed, no sync between them.",
    "verified": true,
    "sync_position": "after_end_event",
-   "sync_in_timed_region": false
+   "sync_in_timed_region": false,
+   "py_issue": 12,
+   "py_issue_cite": "fine units (binding calls + library Python frames, the step model's unit, step/shared.py C2) per Python-issued launch inside a module/layer forward: counted on sglang@v0.5.21 RowParallelLinear.forward (python/sglang/srt/layers/linear.py:1611-1690) -> Fp8LinearMethod.apply (quantization/fp8.py:1148-) -> block fp8 quant + GEMM: about 17 frames + 7 binding calls for 2 launches; applied to every Python-issued launch of a module forward (GUESSED for non-linear launches)"
   },
   {
    "dir": "comm",

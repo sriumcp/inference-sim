@@ -415,10 +415,13 @@ def protocol_fields(e, d):
         return np.full(n, TM_KERNEL), np.ones(n), np.ones(n)
     if mode.startswith("nccl"):
         return np.full(n, TM_EAGER), np.ones(n), np.zeros(n)
+    # py_issue: fine units (binding calls + library frames, t_pyop's unit in the step model) per Python-issued
+    # launch of a module/layer forward (timing_protocols.json, counted on the SGLang fp8 linear path); 1 elsewhere
+    py = float(e.get("py_issue", 1))
     if mode.startswith("eager"):
         # TM_SYNC only if a host-device sync sits inside the timed interval between ops (sync_in_timed_region);
         # an event pair around eager calls with the sync after the end event overlaps host and GPU: TM_EAGER
-        return np.full(n, TM_SYNC if e.get("sync_in_timed_region") else TM_EAGER), np.ones(n), np.ones(n)
+        return np.full(n, TM_SYNC if e.get("sync_in_timed_region") else TM_EAGER), np.ones(n), np.full(n, py)
     tm = np.full(n, TM_GRAPH)
     if mode.startswith("graph (") and "batch_size" in d:          # graph iff bs covered by the capture list
         tm = np.where(d["batch_size"].to_numpy(float) <= 256, TM_GRAPH, TM_EAGER)
@@ -432,7 +435,7 @@ def protocol_fields(e, d):
         k = np.full(n, 6.0)                                         # 6 unless the weights exceed 45% of HBM
     else:
         k = np.full(n, float(_lead_int(ops)))
-    return tm.astype(float), np.where(tm == TM_GRAPH, k, 1.0), np.ones(n)
+    return tm.astype(float), np.where(tm == TM_GRAPH, k, 1.0), np.where(tm == TM_GRAPH, 1.0, py)
 
 
 def harness_fill(L, d, dname, table):
@@ -455,5 +458,6 @@ def harness_fill(L, d, dname, table):
     L["tm"] = np.where(take, tm_r[rows], own)
     L["rep_k"] = np.where(take, rk_r[rows], L["rep_k"].to_numpy(float) if "rep_k" in L else 1.0)
     own_py = L["py_ops"].to_numpy(float) if "py_ops" in L else np.ones(len(L))
-    L["py_ops"] = np.where(take, np.minimum(own_py, py_r[rows]), own_py)
+    # the lowering's py_ops (1 = issued from Python, 0 = from C/C++) scales the protocol's per-launch issue units
+    L["py_ops"] = np.where(take, np.minimum(own_py, 1.0) * py_r[rows], own_py)
     return L
