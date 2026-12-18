@@ -150,6 +150,8 @@ def _mode_of(r):
 def short(op):
     """Op class of a composed op name '<mode>|<recipe op, '/' -> ':'>' (L:<kind>:qkv_proj -> qkv_proj, head:x)."""
     nm = op.split("|", 1)[-1]
+    if nm.startswith("dummy:"):
+        return "dp_dummy"
     if nm.startswith("L:"):
         nm = nm.rsplit(":", 1)[1]
         return {"kv_write": "attention", "attn_decode": "attention", "attn_prefill": "attention",
@@ -191,6 +193,23 @@ def compose(df, dist="uniform_random"):
                 uid = d.setdefault(k, len(d))
                 rows.append(i); opn.append(name); uids.append(uid); reps.append(rp)
             replays[i], pyops[i] = _replays(geo, cfg)
+            if SH.fpm_dp_dummy(r.workload_kind, cfg):
+                # DP prefill point from idle: one dummy forward still on the GPU stream (shared.fpm_dp_dummy);
+                # its launches at the 1-token uniform-decode geometry, GPU time only (named "|dummy:", price())
+                gd = rec.geometry(((1, 1),), cfg)
+                for op in ops_:
+                    if op.name in SH.DUMMY_SKIP:
+                        continue
+                    k = op.key(gd)
+                    if k is None:
+                        continue
+                    rp = float(op.rep(gd))
+                    if rp <= 0:
+                        continue
+                    name = modes[i] + "|dummy:" + op.name.replace("/", ":")
+                    dd = keys.setdefault(name, (op, {}))[1]
+                    uid = dd.setdefault(k, len(dd))
+                    rows.append(i); opn.append(name); uids.append(uid); reps.append(rp)
         launches = {}
         for name, (op, d) in keys.items():
             ks = list(d)
@@ -280,6 +299,8 @@ def price(th, ops, launches, nrows, chip=None, overlap=True, host_serial=None, h
         G, H = op_prices(th, L, nu)
         uid = o.uid.to_numpy(); rep = o.rep.to_numpy(); rows = torch.as_tensor(o.fpm_row.to_numpy())
         ht = torch.zeros(nrows, dtype=torch.float64).index_add(0, rows, torch.as_tensor(rep * H[uid]))
+        if "|dummy:" in op:          # issued before the window opened: its GPU time only
+            ht = torch.zeros_like(ht)
         gt = torch.zeros(nrows, dtype=torch.float64).index_add(0, rows, torch.as_tensor(rep * G[uid]))
         per_op[op] = ht + gt
         Hs = Hs + ht; Gs = Gs + gt

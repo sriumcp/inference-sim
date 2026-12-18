@@ -376,6 +376,21 @@ DP_SYNC_PYOPS = 5.0
 FPM_CAPTURE = sorted(set([1, 2, 4] + list(range(8, 256, 8)) + list(range(256, 513, 16)) + list(range(544, 2049, 32)) + [2048]))
 
 
+# DP prefill from idle (ITERATIONS.md Round 4 item 1): with dp > 1 every idle engine-loop iteration runs
+# execute_dummy_batch (V:vllm/v1/engine/core.py:1925-1963 DPEngineCoreProc.run_busy_loop; v1/worker/gpu_worker.py:
+# 1101-1103: _dummy_run(uniform_decode_query_len, uniform_decode=True), FULL graph, no logits or sampler) while
+# engines_running; the harness's idle steps return empty outputs (DYN is_2d975ac5:1804-1807,1843-1880 -> core.py:
+# 1300-1317 model_executed False). _dummy_run does not synchronize the device (gpu_model_runner.py:5721-6090, only the
+# previous input-prep event), so a prefill point timed from GO (DYN:550-560) queues behind the last dummy forward.
+# Priced: one dummy forward's GPU time (count 1, guessed: 0-2 can be in flight) ahead of the step; decode steady
+# steps are timed after the admission step and carry none.
+DUMMY_SKIP = {"head/lm_head", "head/logits_all_gather", "head/sampler", "head/prepare_inputs"}
+
+
+def fpm_dp_dummy(workload_kind, cfg):
+    return workload_kind != "decode" and int(cfg.get("dp", 1)) > 1 and cfg.get("harness") == "fpm"
+
+
 def fpm_host_counts(isolated, B, dp=1):
     """-> dict(chain, update, serial) in framework ops for one FPM row (isolated = prefill point from idle)."""
     sync = DP_SYNC_PYOPS if dp > 1 else 0.0

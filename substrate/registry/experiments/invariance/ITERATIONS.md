@@ -127,3 +127,23 @@ Development FPM cells only (sealed never opened); theta r3u physical-safe until 
    tokens), -0.24 (1024-4096), larger for small I/tp (-0.48 at I/tp <= 128): a per-tile fixed term is missing.
    Expected: that family's large-M bias rises toward 0 most at small I/tp; theta refit (lat, t_chain, eps_fp8 may
    move); FPM pure-tp4 prefill 256-2048 and decode 256-1024 bias (-0.16..-0.20) rises toward 0.
+
+## Round 4 results (2026-12-18), theta r3u physical-safe (no refit: no lowering changed)
+1. DP in-flight dummy forward (step/shared.py fpm_dp_dummy, step/compose.py "|dummy:" ops, GPU time only).
+   FPM dev, median |err| (fake giant-KV rows apart): decode .104 -> .104, prefill .102 -> .087, pooled .103 -> .091,
+   log bias -.092 -> -.058. dep2 prefill .117/-.105 -> .094/+.024; dep4 .171/-.171 -> .084/-.025; T=1 dep2 rows
+   -.597 -> +.025. Direction as declared. Residual: dep2 prefill 4-64 tokens now +.28 (G alone already exceeds the
+   measurement there: the DP MoE on dp*T gathered tokens is over-priced at small T, a separate driver).
+   (step/results/step-breadth-h200_sxm-r3u-r4a-dpdummy.csv, run_step-r4a-dpdummy.log)
+2. Triton fused_moe: tested, NOT ADOPTED (no source change kept). Kernel level at r3u, vllm_fp8moe_triton_tritonexperts
+   fp8_block, log(pred/meas) at 1024-4096 tokens: -.241 baseline; + per-tile prologue round trips (u_gdep +3/+4)
+   -.231; + cp.async/wgmma smem traffic (_smem_tile, 1 WG) -.231; exposed wgmma k-step chain (u_mchain = k-blocks x
+   BK/32) -.203 but small-M +.07 worse. At the MiniMax-M2.7 shape (H 3072, E 256, M >= 1024, ep 1) the bias is -.45;
+   sensitivity: lat x10 -> x3.1, t_chain x10 -> x1.7, eps_fp8 x0.5 -> x1.19, l2bw x10 -> x0.91: the launch sits on
+   its latency path, and the miss grows as I/tp shrinks (-.13 at I/tp > 8192, -.46 at <= 128). The missing term is
+   per-tile/per-wave and not hidden by the 3 resident CTAs (they start a wave in phase); not found in code yet.
+3. NCCL host term: not added. In the FPM window NCCL calls are graph-captured except dp_comm under PIECEWISE/eager,
+   so the dev data do not identify a host API-call coefficient.
+Next driver (data): piecewise prefill host in TP modes, T = 2..64: predicted H 14.2 ms (eager attention 8.8 ms =
+41 framework ops/layer, piecewise glue 4.8 ms, replays 0.5 ms) vs 8.1 ms measured in total at pure-tp4 T=2
+(bias +.22..+.25).
