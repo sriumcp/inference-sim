@@ -437,6 +437,7 @@ class Bundler:
 _BACKEND = make_backend(TARGET)
 CURRENT = {"label": None, "meta": {}}
 RESULTS = []
+SEEN_LABELS = set()
 
 
 def _tool(name):
@@ -460,6 +461,13 @@ def _compile_run(self, *args, grid=None, warmup=False, **kwargs):
     src = ASTSource(self, signature, constexprs, attrs)
     kname = getattr(self, "__name__", None) or self.fn.__name__
     label = CURRENT["label"] or kname
+    if label in SEEN_LABELS:  # several kernels launched under one label (a host function's chain): one dir each
+        label = label + "/" + kname
+        n = 2
+        while label in SEEN_LABELS:
+            label = re.sub(r"#\d+$", "", label) + "#%d" % n
+            n += 1
+    SEEN_LABELS.add(label)
     rec = dict(label=label, kernel=kname, meta=dict(CURRENT["meta"]), triton=triton.__version__,
                signature={k: str(v) for k, v in signature.items()},
                constexprs={str(k): repr(v) for k, v in constexprs.items()},
