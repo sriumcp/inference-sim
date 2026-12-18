@@ -32,8 +32,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -927,6 +929,7 @@ type sampledReq struct {
 	rid    string
 	before int
 	r      *sched.Request
+	st     *reqState
 }
 
 // applyScratch is apply's reused working memory (Engine.applyScratch).
@@ -1013,7 +1016,7 @@ func (e *Engine) apply(b core.Batch, outcome engine.Outcome, end engine.Time, ta
 				panic("vllm: a request sampled twice in one batch, or not in it: " + rid)
 			}
 			ordered[next] = arena[start:len(arena):len(arena)]
-			sampledReqs = append(sampledReqs, sampledReq{rid, len(pb.b.Out.Reqs[next].Output), pb.b.Out.Reqs[next]})
+			sampledReqs = append(sampledReqs, sampledReq{rid, len(pb.b.Out.Reqs[next].Output), pb.b.Out.Reqs[next], st})
 		}
 	}
 	e.gpu.ordered = ordered
@@ -1040,8 +1043,10 @@ func (e *Engine) apply(b core.Batch, outcome engine.Outcome, end engine.Time, ta
 	sc.arena = arena[:0]
 	defer func() { clear(sampledReqs); sc.sampled = sampledReqs[:0] }()
 	res := engine.Result{Emitted: emitted}
-	if !sort.SliceIsSorted(sampledReqs, func(i, j int) bool { return sampledReqs[i].rid < sampledReqs[j].rid }) {
-		sort.Slice(sampledReqs, func(i, j int) bool { return sampledReqs[i].rid < sampledReqs[j].rid })
+	// The ids are distinct (a request samples once a batch), so every sort gives one order.
+	bySampledID := func(a, b sampledReq) int { return strings.Compare(a.rid, b.rid) }
+	if !slices.IsSortedFunc(sampledReqs, bySampledID) {
+		slices.SortFunc(sampledReqs, bySampledID)
 	}
 	order := make([]string, 0, len(sampledReqs))
 	for _, sr := range sampledReqs {
@@ -1051,7 +1056,7 @@ func (e *Engine) apply(b core.Batch, outcome engine.Outcome, end engine.Time, ta
 			continue // stopped: counted from its finish record below
 		}
 		if got := len(r.Output) - sr.before; got > 0 {
-			st := e.reqs[rid]
+			st := sr.st
 			if st.emitted == 0 {
 				firsts = append(firsts, rid)
 			}
