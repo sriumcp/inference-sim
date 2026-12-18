@@ -239,6 +239,8 @@ class StepModel:
         path = path or os.environ.get("STEPMODEL_CACHE",
                                       os.path.expanduser("~/.cache/blis-invariance/stepmodel-opcache.sqlite"))
         scope = fastpath.scope_of(fastpath.code_digest(EXP), self.theta_path, self.graph.dir, self.cfg)
+        if os.environ.get("STEPMODEL_SCOPE_DEBUG"):
+            print("SCOPE", scope[:12], fastpath.code_digest(EXP)[:12], self.theta_path, file=sys.stderr)
         self.disk = fastpath.OpCache(path, scope)
         if os.environ.get("STEPMODEL_SLOW") != "1":
             self.moestats = fastpath.StatsMemo(path, EXP)
