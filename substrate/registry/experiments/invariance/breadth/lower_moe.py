@@ -872,6 +872,28 @@ def _smem_tile(Ma, Nb, K_bytes, wgs, epi_bytes, sfa=0.0):
     return kb * per_k + 2.0 * np.asarray(epi_bytes, float)
 
 
+C_PTR_ARRAY = ("Round 3x per-tile fixed work on the consumer path of the CUTLASS ptr-array grouped kernel "
+               "(CUTLASS v4.4.0, FI@v0.6.13 3rdparty/cutlass = v4.4.0-30-gb46b16d0): kernel/"
+               "sm90_gemm_array_tma_warpspecialized_cooperative.hpp:961-1021 - on every group change the consumer WGs "
+               "acquire the epilogue store tensormap (fence.proxy.tensormap acquire, 1 round trip) before the TMA store, "
+               "then rewrite it for the next group: ptr_D/stride loads (1) and tensormap.cp_fenceproxy release to global "
+               "(1) -> 3 unpipelined round trips; +1 for the per-group alpha (fp8 per-expert dequant scale) in the "
+               "epilogue. The producer's A/B descriptor update (:698-720; collective/"
+               "sm90_mma_array_tma_gmma_ss_warpspecialized.hpp:716-756: ptr loads, tensormap.replace, release, acquire, "
+               "descriptor fetch) runs ahead of the consumers and is hidden. kernel/sm90_tile_scheduler_group.hpp:"
+               "334-372: each warp walks the groups 32 at a time (1 load + 5 shuffle prefix + ballot per step). "
+               "Epilogue: NamedBarrier + store-read wait (2 steps) per tile. Group changes per CTA = min(tiles per CTA, "
+               "active experts) (raster AlongN, linear stride gridDim)")
+
+
+def _ptr_array_chain(work, nact, El, extra=0.0):
+    work = np.maximum(np.asarray(work, float), 1.0)
+    tpc = work / np.minimum(work, float(SMS))
+    gch = np.minimum(tpc, np.maximum(np.asarray(nact, float), 1.0))
+    steps = cdiv(np.maximum(np.asarray(El, float), 1.0), 32.0)
+    return dict(u_gdep=(gch * (3.0 + np.asarray(extra, float)) + steps) / tpc, u_chain=2.0 + 7.0 * steps / tpc)
+
+
 def _dg_kchain(wgs, nk, gdep):
     """DeepGEMM-family k-loop (FI fp8_gemm_impl.cuh:316-354, sgl DeepGEMM sm90_fp8_gemm_1d2d.cuh:250-310): per k-block
     each math WG issues its WGMMA batch, warpgroup_wait<0>, then promotes. With 2 math WGs (BLOCK_M 128) that drift,
@@ -1593,10 +1615,12 @@ def lower_cutlass(df, d, fw, router="trtllm", gated=None, M=None, pairs=None, na
                 m_tiles = _tiles_for(d, np.full(n, 128.0), tiles_tab)
                 for t in np.unique(tcs):
                     mm = tcs == t
+                    ch = _ptr_array_chain(m_tiles * cdiv(N_, 16.0), nact, El, extra=(dt == "fp8").astype(float))
                     gemm(A, mm, f"grouped_gemm{g + 1}_{tag}", m_tiles=m_tiles, BM=128.0, BN=16.0, K=K_, N=N_,
                          n_act=nact, a_rows=pairs, pairs=pairs, wb=wb, ab=ab, ob=2.0, tc=t, occ=1.0, persistent=1,
-                         dep=2, graph=graph, cite=C_FI_DEF + "; " + C_SMEM_TMAWS, guessed=0, alt=a, l2_a_rows=pairs,
-                         smem_tile=_smem_tile(128.0, 16.0, K_ * ab, 2.0, 128.0 * 16.0 * 2.0))
+                         dep=2, graph=graph, cite=C_FI_DEF + "; " + C_SMEM_TMAWS + "; " + C_PTR_ARRAY, guessed=0,
+                         alt=a, l2_a_rows=pairs, smem_tile=_smem_tile(128.0, 16.0, K_ * ab, 2.0, 128.0 * 16.0 * 2.0),
+                         **ch)
                 continue
             if a < 2:
                 tiles_m = _tiles_for(d, btok, tiles_tab)      # token tiles per expert

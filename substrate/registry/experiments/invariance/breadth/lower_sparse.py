@@ -1206,7 +1206,9 @@ def topk_v2_dsv4(ri, R, Lv, Lm, tk, fl, g21, cite2):
         # ties (smem reads + compares, then a 5-round warp reduce_sum per target): O(num_ties^2) work at any length.
         # 0.5.21 rewrote v2 (topk_v2.cuh +829/-346): same structure assumed there, guessed=1.
         q = short
-        nt_ = np.where(fl[q] & ~g21[q], np.minimum(Lv[q], 1024.0), 0.0)
+        # tie-break only when the tied threshold bin overflows K: need_tiebreak = num_equal + num_above > K (kMaxTolerance 0,
+        # register.cuh:19,156); a row with length <= K takes the trivial path (topk_v2.cuh:238,302,330)
+        nt_ = np.where(fl[q] & ~g21[q] & (Lv[q] > tk[q]), np.minimum(Lv[q], 1024.0), 0.0)
         # per inner iteration: LDS.64 tie, 2 FSETP + ISETP + select (is_greater), add, loop IADD/ISETP/BRA ~ 10 issue slots
         tie_cc = nt_ * nt_ * 10 + nt_ * 5 * 2
         tie_chain = np.where(nt_ > 64, nt_ / 32 * 5, 0.0)    # per warp: targets x 5 dependent shuffle rounds

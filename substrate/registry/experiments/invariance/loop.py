@@ -587,6 +587,7 @@ def summarize(st, prev, a):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--at", help="freeze this commit (git worktree) instead of the working tree")
+    ap.add_argument("--tree", help="reuse this frozen tree ($CACHE/snap/<id>) instead of freezing")
     ap.add_argument("--theta", help="a breadth result JSON: skip the refit (a theta-only change)")
     ap.add_argument("--cycle", action="store_true", help="also refit the cycle form (reported; waves feeds the step model)")
     ap.add_argument("--full", action="store_true", help="every development cell (default: the diagnostic set)")
@@ -606,6 +607,11 @@ def main():
     t0 = time.time()
     for attempt in range(5):   # an editor writing mid-copy: wait and refreeze
         try:
+            if a.tree:   # an existing frozen tree (e.g. to rescore one tree with another theta)
+                R, tree = os.path.join(SNAP, a.tree), a.tree
+                if not os.path.exists(os.path.join(R, ".complete")):
+                    raise SystemExit(f"--tree {a.tree}: no complete frozen tree at {R}")
+                break
             R, tree = freeze(a.at)
             break
         except SystemExit as e:
