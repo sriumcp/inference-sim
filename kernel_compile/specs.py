@@ -1,0 +1,179 @@
+"""Kernel launches to compile, one group per (project, version). Each group calls the project's own launch function
+(bundled from the exact commit) with stand-in tensors of the measured shapes, so the constexprs, num_warps,
+num_stages and argument specialisation are the ones the code picks. Where a launch function needs a value the
+GPU run read from the device (capability, platform, env knob), it is set in `overrides` with the reason.
+
+Usage: python compile_jit.py <group> [<group> ...]
+"""
+import triton.language as tl
+
+import harness as H
+from harness import Bundler, Src, T, bf16, fp8e4m3, fp32, i32, i64, label
+
+COMMITS = {
+    # vLLM 0.25 rows ran dd10e03f95 (the v0.25.0 tag parent; audit/audit_dense.json, collector note)
+    "vllm-0.25": "dd10e03f95f94edbea1975c67ace3a35ec9a8a40",
+    # vLLM 0.30 rows ran image v0.30.0, vllm ced6857afa (= the v0.30.0 tag)
+    "vllm-0.30": "ced6857afa0ea7b2e3f0846a62e1394e90f15607",
+    # SGLang 0.5.14: image tag v0.5.14 (tag only) -> the tag commit
+    "sglang-0.5.14": "49e384ce9d304648e9959666ecb8ce8cd98d0deb",
+    # SGLang 0.5.21: image v0.5.21, source e00930c548 (= the v0.5.21 tag)
+    "sglang-0.5.21": "e00930c5489053f26d86b179cee0d087f846acbb",
+}
+
+# H200 values the measured runs read from the device or environment.
+VLLM_OVR = {
+    "envs": Src("__kc__.Env(VLLM_BATCH_INVARIANT=False, VLLM_TRITON_USE_TD=None)"),
+    "current_platform": Src("__kc__.Platform()"),
+    "logger": Src("__kc__.Logger()"),
+    "init_logger": Src("lambda *a, **k: __kc__.Logger()"),
+    "set_triton_allocator": Src("lambda *a, **k: None"),
+}
+SGL_OVR = {
+    "_is_cuda": True, "_is_hip": False, "_is_cpu": False, "_is_cpu_amx_available": False, "_use_aiter": False,
+    "_is_gfx95": False, "_is_gfx1250": False, "_is_npu": False, "_is_musa": False,
+    "CUDA_CAPABILITY": (9, 0),
+    "is_batch_invariant_mode_enabled": Src("lambda: False"),
+    "is_sm90_supported": Src("lambda *a, **k: True"),
+    "is_sm100_supported": Src("lambda *a, **k: False"),
+    "is_arch_support_pdl": Src("lambda *a, **k: True"),
+    "get_global_server_args": Src("lambda: __kc__.Env(enable_deterministic_inference=False, "
+                                  "enable_fused_moe_sum_all_reduce=False)"),
+    "padding_size": 0,
+    "logger": Src("__kc__.Logger()"),
+}
+
+MINIMAX = dict(E=256, H=3072, I=1536, topk=8)  # MiniMax-M2.7 (catalog graph), tp1
+MOE_M = (32, 256, 4096)  # small (BM16 / swap_ab in vLLM), decode (128-512), large (>=2048)
+
+
+def _align_em(numel, E, bm, ver):
+    # vllm@dd10e03f95/ced6857afa:vllm/model_executor/layers/fused_moe/moe_align_block_size.py:74-80
+    if ver.startswith("vllm"):
+        em = numel + E * (bm - 1)
+        return min(numel * bm, em) if numel < E else em
+    # sglang@v0.5.14:python/sglang/srt/layers/moe/moe_runner/triton_utils/moe_align_block_size.py:62-65
+    return numel * bm if numel < E else numel + (E + 1) * (bm - 1)
+
+
+def group_vllm_moe(ver):
+    c = COMMITS[ver]
+    b = Bundler("vllm", c, VLLM_OVR, follow=("vllm.model_executor.layers.fused_moe.utils",))
+    m = b.load("vllm/model_executor/layers/fused_moe/fused_moe.py",
+               ["invoke_fused_moe_triton_kernel", "get_default_config", "fused_moe_kernel"])
+    E, Hd, I, k = (MINIMAX[x] for x in ("E", "H", "I", "topk"))
+    for M in MOE_M:
+        cfg = m.get_default_config(M, E, I, Hd, k, "fp8_w8a8", [128, 128])
+        for gemm, (N, K, mul, tk, Mrows) in dict(w13=(2 * I, Hd, False, k, M), w2=(Hd, I, True, 1, M * k)).items():
+            em = _align_em(M * k, E, cfg["BLOCK_SIZE_M"], ver)
+            args = dict(
+                A=T((Mrows, K), fp8e4m3), B=T((E, N, K), fp8e4m3), C=T((M, k, N), bf16),
+                A_scale=T((Mrows, K // 128), fp32), B_scale=T((E, N // 128, K // 128), fp32),
+                topk_weights=T((M, k), fp32), sorted_token_ids=T((em,), i32),
+                expert_ids=T((-(-em // cfg["BLOCK_SIZE_M"]),), i32), num_tokens_post_padded=T((1,), i32),
+                mul_routed_weight=mul, top_k=tk, config=dict(cfg), compute_type=tl.bfloat16,
+                use_fp8_w8a8=True, use_int8_w8a8=False, use_int8_w8a16=False, use_int4_w4a16=False,
+                per_channel_quant=False, block_shape=[128, 128], B_bias=None)
+            with label(f"{ver}/fused_moe_fp8block/{gemm}/M{M}", family="moe_triton_fp8_block", engine=ver,
+                       shape=dict(MINIMAX, M=M, gemm=gemm, N=N, K=K), config=cfg,
+                       launch="vllm@%s:vllm/model_executor/layers/fused_moe/fused_moe.py "
+                              "invoke_fused_moe_triton_kernel + get_default_config" % c[:10]):
+                m.invoke_fused_moe_triton_kernel(**args)
+    return b
+
+
+def group_sglang_moe(ver, vllm_cfg_from=None):
+    c = COMMITS[ver]
+    if ver == "sglang-0.5.14":
+        kpath = "python/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe_triton_kernels.py"
+        cpath = "python/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe_triton_config.py"
+    else:
+        kpath = "python/sglang/kernels/ops/moe/fused_moe_triton_kernels.py"
+        cpath = "python/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe_triton_config.py"
+    ovr = dict(SGL_OVR)
+    # block-fp8 activation quant runs inside invoke_fused_moe_kernel (a separate kernel); only its output
+    # dtypes/shapes matter here: fp8 A, fp32 row-major (M, K/128) scales (column_major_scales=False default,
+    # sglang@v0.5.14:python/sglang/srt/layers/quantization/fp8_kernel.py:514-524)
+    ovr["sglang_per_token_group_quant_fp8"] = Src(
+        "lambda A, bk, *a, **k: (__kc__.T(A.shape, __kc__.fp8e4m3), __kc__.T((A.shape[0], A.shape[1] // bk), __kc__.fp32))")
+    b = Bundler("sglang", c, ovr, follow=())
+    m = b.load(kpath, ["invoke_fused_moe_kernel", "fused_moe_kernel"])
+    mc = b.load(cpath, ["get_default_config"])
+    E, Hd, I, k = (MINIMAX[x] for x in ("E", "H", "I", "topk"))
+    vm = None
+    if vllm_cfg_from:
+        vb = Bundler("vllm", COMMITS[vllm_cfg_from], VLLM_OVR, follow=("vllm.model_executor.layers.fused_moe.utils",))
+        vm = vb.load("vllm/model_executor/layers/fused_moe/fused_moe.py", ["get_default_config"])
+    for M in MOE_M:
+        # the collector: get_moe_configs(E, I, ...) is None for this shape (no JSON), so get_default_config
+        # (aisim@8ae6b6580:python/aisimulate/collector/sglang/collect_moe.py:1166-1181); one config for both GEMMs
+        # through override_config, so down_config is None and down_moe_use_tma is False.
+        cfgs = [("own", mc.get_default_config(M, E, 2 * I, Hd, k, "fp8_w8a8", False, [128, 128]))]
+        if vm is not None:
+            vc = vm.get_default_config(M, E, I, Hd, k, "fp8_w8a8", [128, 128])
+            vc = {kk: vv for kk, vv in vc.items() if kk != "SPLIT_K"}
+            if vc != cfgs[0][1]:
+                cfgs.append(("vllmcfg", vc))
+        for tag, cfg in cfgs:
+            for gemm, (N, K, mul, tk, Mrows) in dict(w13=(2 * I, Hd, False, k, M), w2=(Hd, I, True, 1, M * k)).items():
+                em = _align_em(M * k, E, cfg["BLOCK_SIZE_M"], ver)
+                kw = dict(A=T((Mrows, K), bf16), B=T((E, N, K), fp8e4m3), bias=None, C=T((M * k, N), bf16),
+                          A_scale=None, B_scale=T((E, N // 128, K // 128), fp32), B_zp=None,
+                          topk_weights=T((M, k), fp32), topk_ids=T((M, k), i32), sorted_token_ids=T((em,), i32),
+                          expert_ids=T((-(-em // cfg["BLOCK_SIZE_M"]),), i32), num_tokens_post_padded=T((1,), i32),
+                          mul_routed_weight=mul, top_k=tk, config=dict(cfg), compute_type=tl.bfloat16,
+                          use_fp8_w8a8=True, use_int8_w8a8=False, use_int8_w8a16=False, use_int4_w4a16=False,
+                          per_channel_quant=False, block_shape=[128, 128], c_sorted=False, filter_expert=True)
+                if gemm == "w2":
+                    kw.update(a_use_tma=False, b_use_tma=False, fuse_sum_all_reduce=False, router_topk=k)
+                with label(f"{ver}/fused_moe_fp8block/{gemm}/M{M}/{tag}", family="moe_triton_fp8_block", engine=ver,
+                           shape=dict(MINIMAX, M=M, gemm=gemm, N=N, K=K), config=cfg, config_source=tag,
+                           launch="sglang@%s:%s invoke_fused_moe_kernel + get_default_config" % (c[:10], kpath)):
+                    m.invoke_fused_moe_kernel(**kw)
+    return b
+
+
+# Gemma-4 31B attention shapes (catalog graph): sliding layers hd256 (32 q / 16 kv heads), global hd512 (32 / 4).
+ATTN = [dict(d=256, H=32, Hkv=16, W=1024), dict(d=256, H=32, Hkv=16, W=-1), dict(d=512, H=32, Hkv=4, W=-1)]
+
+
+def group_sglang_attn(ver):
+    c = COMMITS[ver]
+    if ver == "sglang-0.5.14":
+        path = "python/sglang/srt/layers/attention/triton_ops/extend_attention.py"
+        follow = ("sglang.srt.layers.attention.triton_ops",)
+    else:
+        path = "python/sglang/kernels/ops/attention/extend_attention.py"
+        follow = ("sglang.kernels.ops.attention",)
+    ovr = dict(SGL_OVR)
+    ovr["envs"] = Src("__kc__.Env()")
+    b = Bundler("sglang", c, ovr, follow=follow)
+    m = b.load(path, ["extend_attention_fwd", "_fwd_kernel"])
+    bsz, isl, prefix = 1, 4096, 0
+    for a in ATTN:
+        for kvdt in (bf16, fp8e4m3):
+            d, Hq, Hkv, W = a["d"], a["H"], a["Hkv"], a["W"]
+            # q is bf16 unless the whole kernel is fp8 (collector quantizes q outside the timed region for fp8 KV)
+            qdt = kvdt
+            Tn = bsz * isl
+            slots = 65536
+            args = [T((Tn, Hq, d), qdt), T((Tn, Hkv, d), kvdt), T((Tn, Hkv, d), kvdt), T((Tn, Hq, d), bf16),
+                    T((slots, Hkv, d), kvdt), T((slots, Hkv, d), kvdt), T((bsz + 1,), i32), T((bsz + 1,), i32),
+                    T((max(prefix, 1),), i64), None, True, None, isl, 1.0, 1.0]
+            kw = dict(sm_scale=d ** -0.5, logit_cap=0.0, sliding_window_size=(W - 1 if W > 0 else -1), sinks=None,
+                      window_kv_offsets=(T((bsz,), i32) if W > 0 else None), xai_temperature_len=-1)
+            nm = f"{ver}/extend_attention/hd{d}/{'fp8' if kvdt is fp8e4m3 else 'bf16'}/{'swa' if W > 0 else 'full'}"
+            with label(nm, family="attention_triton_extend", engine=ver, shape=dict(a, isl=isl, kv=str(kvdt)),
+                       launch="sglang@%s:%s extend_attention_fwd" % (c[:10], path)):
+                m.extend_attention_fwd(*args, **kw)
+    return b
+
+
+GROUPS = {
+    "vllm-0.25-moe": lambda: group_vllm_moe("vllm-0.25"),
+    "vllm-0.30-moe": lambda: group_vllm_moe("vllm-0.30"),
+    "sglang-0.5.14-moe": lambda: group_sglang_moe("sglang-0.5.14", vllm_cfg_from="vllm-0.25"),
+    "sglang-0.5.21-moe": lambda: group_sglang_moe("sglang-0.5.21", vllm_cfg_from="vllm-0.30"),
+    "sglang-0.5.14-attn": lambda: group_sglang_attn("sglang-0.5.14"),
+    "sglang-0.5.21-attn": lambda: group_sglang_attn("sglang-0.5.21"),
+}
