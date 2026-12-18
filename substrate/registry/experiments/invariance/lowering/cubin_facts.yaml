@@ -848,20 +848,21 @@ jit:
       'sglang@49e384ce9d304648e9959666ecb8ce8cd98d0deb:python/sglang/srt/layers/attention/fla/chunk_fwd.py': 76680de79e5b078e2321fc243382285af8396c91ab47bafa7be0a0738ad91a1d, 'sglang@49e384ce9d304648e9959666ecb8ce8cd98d0deb:python/sglang/srt/layers/attention/fla/chunk_o.py': 66730181136468620746b964c09e90fb5c78a915c89591b78595c5617edbeef5,
       'sglang@49e384ce9d304648e9959666ecb8ce8cd98d0deb:python/sglang/srt/layers/attention/fla/cumsum.py': 157c8fdae062f2e508c308b74bc20d0aa0fc31946d021cf6d8355276ede2120a, 'sglang@49e384ce9d304648e9959666ecb8ce8cd98d0deb:python/sglang/srt/layers/attention/fla/l2norm.py': 5ceb399c675644ea77156e1f1d239b0bcb1aff1ebdef20d5d23b7950ab8b9651,
       'sglang@49e384ce9d304648e9959666ecb8ce8cd98d0deb:python/sglang/srt/layers/attention/fla/op.py': 41cfb31f0658f7ef00c39dc0baeccd7e96cf0702a022f54c82d59c7c92e5e80e, 'sglang@49e384ce9d304648e9959666ecb8ce8cd98d0deb:python/sglang/srt/layers/attention/fla/utils.py': 72afecb7e66a2f3bed4058901859dbab6aec233ecf7ddc595a9d21e123ead20f,
-      'sglang@49e384ce9d304648e9959666ecb8ce8cd98d0deb:python/sglang/srt/layers/attention/fla/wy_fast.py': b61c70e6dad582541a7d0454bd79e8db5704075506894aeb314e6992e2f0e888, 'sglang@49e384ce9d304648e9959666ecb8ce8cd98d0deb:python/sglang/srt/layers/attention/triton_ops/extend_attention.py': 16ba1a2e64501569c3124fbd22ff7f14a1610d6ff0db171915df92d0c697dcf3,
-      ? 'sglang@49e384ce9d304648e9959666ecb8ce8cd98d0deb:python/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe_triton_config.py' : 6bd14aea63c629bfab25c8d9a4f68087e59cb023b732db67fde94007af3306e7,
-      ? 'sglang@49e384ce9d304648e9959666ecb8ce8cd98d0deb:python/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe_triton_kernels.py' : 028f69de76e6f642d4a4be6b36558a613f28952e1af56ca6f4b114e6f3da3159,
-      'sglang@e00930c5489053f26d86b179cee0d087f846acbb:python/sglang/kernels/ops/attention/decode_attention.py': 34ca0066e2716e1ffad048ec7cbb3a25af13eeb61e99034a663fed6277bf691a, 'sglang@e00930c5489053f26d86b179cee0d087f846acbb:python/sglang/kernels/ops/attention/extend_attention.py': f061599bb2c9243d50b565281c47de077ccc90135b9b1e5320a07425bedac112,
-      'sglang@e00930c5489053f26d86b179cee0d087f846acbb:python/sglang/kernels/ops/attention/minimax_sparse/common/utils.py': 7dd6ffa28fcc14374cc2d7006c884217300b344fe544e56d8bbc662c1a9af3bc, ? 'sglang@e00930c5489053f26d86b179cee0d087f846acbb:python/sglang/kernels/ops/attention/minimax_sparse/prefill/flash_with_topk_idx.py'
-      : 56c9aa8a19f060997da34644c1e79c75e025d881ec68074e5a1d2f2ef031bb1d, 'sglang@e00930c5489053f26d86b179cee0d087f846acbb:python/sglang/kernels/ops/attention/score_mod.py': 127e2e6466bbfac3c2189cc4f2a9d7751fd819b30d25de65378d66ae63bbafa6,
-      'sglang@e00930c5489053f26d86b179cee0d087f846acbb:python/sglang/kernels/ops/moe/fused_moe_triton_kernels.py': 01a3b41daf020d89b269ee6e50d6346d0f8cc440e0906b1eb0540e7ac2c7f1fd, ? 'sglang@e00930c5489053f26d86b179cee0d087f846acbb:python/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe_triton_config.py'
-      : 022c8aa47972dd975ebf7be9c6d04ac4c60604cf705cf80c9b38e45973193d09, 'trtllm@c76f4a856447820aa1f994b053da7580d69b657d:tensorrt_llm/_torch/modules/mamba/softplus.py': e08789d652cb1ab2a0f2dcfaf8db826880313907b35df5e6cc6af6c3053b8a47,
-      'trtllm@c76f4a856447820aa1f994b053da7580d69b657d:tensorrt_llm/_torch/modules/mamba/ssd_bmm.py': 0716587b0834023bcb538a2824a18b57329987350d6820115f925664b0375ee8, 'trtllm@c76f4a856447820aa1f994b053da7580d69b657d:tensorrt_llm/_torch/modules/mamba/ssd_chunk_scan.py': 802eebb88f0cb40349f8cc1ae71aeb36f3d84a480431a009dcbc9e622683ead5,
-      'trtllm@c76f4a856447820aa1f994b053da7580d69b657d:tensorrt_llm/_torch/modules/mamba/ssd_chunk_state.py': db38915f2fa844b95e7037b00986518b6b2743a5a6ac007f55f34eb5b574983b, 'trtllm@c76f4a856447820aa1f994b053da7580d69b657d:tensorrt_llm/_torch/modules/mamba/ssd_state_passing.py': 089044df0d185a354692937bdbd039c459685814d9b796a120e72e06296ae301,
-      'vllm@ced6857afa0ea7b2e3f0846a62e1394e90f15607:vllm/model_executor/layers/fused_moe/fused_moe.py': 7072eb06237be9d33dcb0ef7101410f886a6363c98cbee70a014c68b70f639cb, 'vllm@ced6857afa0ea7b2e3f0846a62e1394e90f15607:vllm/model_executor/layers/fused_moe/utils.py': a93a0bded4008db19d8b38370526ae34fafb9c8278e5b4f60acb6acc8fdc1850,
-      'vllm@dd10e03f95f94edbea1975c67ace3a35ec9a8a40:vllm/model_executor/layers/fused_moe/fused_moe.py': 72811a4e543cc6f415f184cb951b61522643cddc4d6456f61a2f8c1a53b2cf79, 'vllm@dd10e03f95f94edbea1975c67ace3a35ec9a8a40:vllm/model_executor/layers/fused_moe/utils.py': 984638e4b388378d9e7b9aee1cf248c86210a61f51cd9959465bc855cf3f6ca1,
-      'vllm@ee0da84ab9e04ac7610e28580af62c365e898389:vllm/model_executor/layers/fla/ops/fused_recurrent.py': 3a2a3c5245acba127af326f0b3f287b352776a8eb1e1f6e40c24a767fae3c2ef, 'vllm@ee0da84ab9e04ac7610e28580af62c365e898389:vllm/model_executor/layers/fla/ops/op.py': 456da84fd12411cf53c96a90dd4f78f49afb454c3d51d2c524ea8e7106fe8ae5,
-      'vllm@ee0da84ab9e04ac7610e28580af62c365e898389:vllm/model_executor/layers/mamba/ops/causal_conv1d.py': 5f3d16d730fd6dc427cf6981a3de58b1e1e625e624ae8fa0fe77891f58b8bd5c, 'vllm@ee0da84ab9e04ac7610e28580af62c365e898389:vllm/v1/attention/backends/utils.py': f1375ec8e3a2d5c77ab15773eef2c00a4117826a3c238ceb5bcd4efe9fa55381}
+      'sglang@49e384ce9d304648e9959666ecb8ce8cd98d0deb:python/sglang/srt/layers/attention/fla/wy_fast.py': b61c70e6dad582541a7d0454bd79e8db5704075506894aeb314e6992e2f0e888, 'sglang@49e384ce9d304648e9959666ecb8ce8cd98d0deb:python/sglang/srt/layers/attention/triton_ops/decode_attention.py': 1040f43a9ea579b944aa037b585997f8d7b585d85f459a1b1f420002b4bd092a,
+      'sglang@49e384ce9d304648e9959666ecb8ce8cd98d0deb:python/sglang/srt/layers/attention/triton_ops/extend_attention.py': 16ba1a2e64501569c3124fbd22ff7f14a1610d6ff0db171915df92d0c697dcf3, ? 'sglang@49e384ce9d304648e9959666ecb8ce8cd98d0deb:python/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe_triton_config.py'
+      : 6bd14aea63c629bfab25c8d9a4f68087e59cb023b732db67fde94007af3306e7, ? 'sglang@49e384ce9d304648e9959666ecb8ce8cd98d0deb:python/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe_triton_kernels.py'
+      : 028f69de76e6f642d4a4be6b36558a613f28952e1af56ca6f4b114e6f3da3159, 'sglang@e00930c5489053f26d86b179cee0d087f846acbb:python/sglang/kernels/ops/attention/decode_attention.py': 34ca0066e2716e1ffad048ec7cbb3a25af13eeb61e99034a663fed6277bf691a,
+      'sglang@e00930c5489053f26d86b179cee0d087f846acbb:python/sglang/kernels/ops/attention/extend_attention.py': f061599bb2c9243d50b565281c47de077ccc90135b9b1e5320a07425bedac112, 'sglang@e00930c5489053f26d86b179cee0d087f846acbb:python/sglang/kernels/ops/attention/minimax_sparse/common/utils.py': 7dd6ffa28fcc14374cc2d7006c884217300b344fe544e56d8bbc662c1a9af3bc,
+      ? 'sglang@e00930c5489053f26d86b179cee0d087f846acbb:python/sglang/kernels/ops/attention/minimax_sparse/prefill/flash_with_topk_idx.py' : 56c9aa8a19f060997da34644c1e79c75e025d881ec68074e5a1d2f2ef031bb1d,
+      'sglang@e00930c5489053f26d86b179cee0d087f846acbb:python/sglang/kernels/ops/attention/score_mod.py': 127e2e6466bbfac3c2189cc4f2a9d7751fd819b30d25de65378d66ae63bbafa6, 'sglang@e00930c5489053f26d86b179cee0d087f846acbb:python/sglang/kernels/ops/moe/fused_moe_triton_kernels.py': 01a3b41daf020d89b269ee6e50d6346d0f8cc440e0906b1eb0540e7ac2c7f1fd,
+      ? 'sglang@e00930c5489053f26d86b179cee0d087f846acbb:python/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe_triton_config.py' : 022c8aa47972dd975ebf7be9c6d04ac4c60604cf705cf80c9b38e45973193d09,
+      'trtllm@c76f4a856447820aa1f994b053da7580d69b657d:tensorrt_llm/_torch/modules/mamba/softplus.py': e08789d652cb1ab2a0f2dcfaf8db826880313907b35df5e6cc6af6c3053b8a47, 'trtllm@c76f4a856447820aa1f994b053da7580d69b657d:tensorrt_llm/_torch/modules/mamba/ssd_bmm.py': 0716587b0834023bcb538a2824a18b57329987350d6820115f925664b0375ee8,
+      'trtllm@c76f4a856447820aa1f994b053da7580d69b657d:tensorrt_llm/_torch/modules/mamba/ssd_chunk_scan.py': 802eebb88f0cb40349f8cc1ae71aeb36f3d84a480431a009dcbc9e622683ead5, 'trtllm@c76f4a856447820aa1f994b053da7580d69b657d:tensorrt_llm/_torch/modules/mamba/ssd_chunk_state.py': db38915f2fa844b95e7037b00986518b6b2743a5a6ac007f55f34eb5b574983b,
+      'trtllm@c76f4a856447820aa1f994b053da7580d69b657d:tensorrt_llm/_torch/modules/mamba/ssd_state_passing.py': 089044df0d185a354692937bdbd039c459685814d9b796a120e72e06296ae301, 'vllm@ced6857afa0ea7b2e3f0846a62e1394e90f15607:vllm/model_executor/layers/fused_moe/fused_moe.py': 7072eb06237be9d33dcb0ef7101410f886a6363c98cbee70a014c68b70f639cb,
+      'vllm@ced6857afa0ea7b2e3f0846a62e1394e90f15607:vllm/model_executor/layers/fused_moe/utils.py': a93a0bded4008db19d8b38370526ae34fafb9c8278e5b4f60acb6acc8fdc1850, 'vllm@dd10e03f95f94edbea1975c67ace3a35ec9a8a40:vllm/model_executor/layers/fused_moe/fused_moe.py': 72811a4e543cc6f415f184cb951b61522643cddc4d6456f61a2f8c1a53b2cf79,
+      'vllm@dd10e03f95f94edbea1975c67ace3a35ec9a8a40:vllm/model_executor/layers/fused_moe/utils.py': 984638e4b388378d9e7b9aee1cf248c86210a61f51cd9959465bc855cf3f6ca1, 'vllm@ee0da84ab9e04ac7610e28580af62c365e898389:vllm/model_executor/layers/fla/ops/fused_recurrent.py': 3a2a3c5245acba127af326f0b3f287b352776a8eb1e1f6e40c24a767fae3c2ef,
+      'vllm@ee0da84ab9e04ac7610e28580af62c365e898389:vllm/model_executor/layers/fla/ops/op.py': 456da84fd12411cf53c96a90dd4f78f49afb454c3d51d2c524ea8e7106fe8ae5, 'vllm@ee0da84ab9e04ac7610e28580af62c365e898389:vllm/model_executor/layers/mamba/ops/causal_conv1d.py': 5f3d16d730fd6dc427cf6981a3de58b1e1e625e624ae8fa0fe77891f58b8bd5c,
+      'vllm@ee0da84ab9e04ac7610e28580af62c365e898389:vllm/v1/attention/backends/utils.py': f1375ec8e3a2d5c77ab15773eef2c00a4117826a3c238ceb5bcd4efe9fa55381}
   findings:
   - {family: 'moe_triton_fp8_block (fused_moe_kernel, MiniMax E256 H3072 I1536 top8)', facts: 'BM64/BN128/BK128 w4 s3 (M>=256): vLLM 0.25/0.30 236-238 regs, SGLang 0.5.14/0.5.21 187-196 regs; no spills;
       both 2 CTAs/SM (register-bound). BM16 (M32): vLLM 86-87 regs, SGLang with vLLM config 79-80; 4 CTAs/SM (smem-bound, 55.8 KB). k-loop: 4 QGMMA (BM64) / 8 (BM16), one wgmma group drained per k-step
@@ -892,7 +893,139 @@ jit:
       next block depends on them; the wait (num 0) sits at the top of the next iteration, right before its dot: one K block in flight, two dependent round trips per block. num_stages 3: slot ids also go
       through cp.async one block further ahead (wait num 1, then 0), removing the slot round trip; the K gather is still issued one block ahead with no compute between issue and wait.', vs_lowering: 'lower_sparse.py
       index_block_score: occ 2 matches BQ64, BQ128 is occ 1; u_gdep = 2 trips per block matches num_stages 2, num_stages 3 has 1. Which config autotune keeps is a benchmark.'}
+  - {family: 'triton_decode_stage1_hd512 (SGLang 0.5.14 / 0.5.21 _fwd_kernel_stage1, MHA decode, g=1, BLOCK_N 64, 4 warps, 2 stages)', facts: 'Same code in both versions. bf16 KV: 241-242 regs, no spills
+      -> 2 CTAs/SM (register-bound); CUDA cores only (no mma.sync, no wgmma). Per KV block of 64 tokens: ~2800 instructions, K/V loaded with 64 LDG.E.128 + 32 LDG.E.64 per thread (plain dependent loads,
+      no cp.async despite num_stages 2), 171 SHFL.BFLY (dot reductions across lanes), 567 fp32 + 417 HFMA2. fp8 KV: 168 regs -> 3 CTAs/SM, ~2110 instructions per block of which 256 conversions.', vs_lowering: 'lowering
+      assumes occ 4 with overlapped loads: built occ 2 (bf16) / 3 (fp8), loads not pipelined and the loop is issue-bound on CUDA cores (shuffle reductions + fp32/HFMA2), consistent with the 0.18 ratio.'}
+  - family: fa4_sm90_fwd (vllm-fa flash_attn.cute FlashAttentionForwardSm90, CuTe-DSL JIT, compile_only, _arch=90)
+    pins: 'vllm 0.30: vllm-fa 506341a, nvidia-cutlass-dsl 4.7.1; vllm 0.25: vllm-fa 2c839c3, nvidia-cutlass-dsl 4.5.2. Cases hd128 (H32/Hkv8) and hd512 (H32/Hkv4); decode B32 sq1 sk4096 non-causal, context
+      B1 sq8192 sk8192 causal.'
+    cubin_sha256: {vllm-0.25_hd128_context: 145514f85188e4b2a6f1cd701bb72f07f4c65071d0b244066ccf1289797af65b, vllm-0.25_hd128_decode: 928d6ab0815883f7afc71d3b3f27a0ed44e8cb32a1c9300b3b15956194eddfac, vllm-0.25_hd512_context: 168b55947ab3ed963a09aa62f0883211442bb718cb4fec3e93cbb20ab68043f0,
+      vllm-0.25_hd512_decode: 24d1436d5037d2a612175ae96464072bc58e124c9948292e967f69fa86ae6d0b, vllm-0.30_hd128_context: a0835432666255aa4738053b20a6dce2605368883c1d8f9f92dbf9026721b555, vllm-0.30_hd128_decode: 1ce76335891663c04269a03aaf0c01edd81f9da56ef636daee03e658f8df3067,
+      vllm-0.30_hd512_context: d9ef51ddda1cedf1a5d42547d52310b405f1966a9ce761d568f1d787e6afa620, vllm-0.30_hd512_decode: a5ccb70fef622ed7af81e02709b1ca5aa22bab9394490dc4a879cf7a5006bbff}
+    facts: 'All 8: 384 threads (1 producer + 2 consumer warpgroups), cubin regs 168 with setmaxnreg dec 24 (producer) / inc 240 (consumers), no LDL/STL, static smem 1 KB (the tile smem is dynamic, set at
+      launch, not in the cubin; pip ptxas 13.0 rejects the DSL PTX .version 9.3 so no ptxas -v). Prologue before the first TMA load or wgmma: hd128 109-179 SASS instructions (10 mbarrier inits SYNCS.EXCH,
+      4 TMA descriptor prefetches UTMACCTL.PF, 2-4 FENCE.VIEW.ASYNC, the rest uniform-datapath index math ULDC/UIADD3/USHF); hd512 198-296 (6 mbarrier inits, 4 descriptor prefetches, 44-63 R2UR + 28-56
+      IMAD + 11-29 LDC of per-CTA address setup). Epilogue after the last wgmma: hd128 168 (0.25) / 265-273 (0.30), hd512 306-379: 64/128 FMUL + 32/64 F2FP rescale-and-pack, 8/16 STSM, hd512 8 UTMASTG;
+      0.30 adds a producer drain of 21-27 SYNCS try-waits with 10-13 NANOSLEEP. Main loop: 0.25 hd128 "A G8 A G8 W1 W0" (QK and PV overlapped one deep), hd512 "A G32 A G4 W1 W0"; 0.30 splits the consumer
+      loop ("A G8 W0" hd128, "A G4 W0" hd512 innermost) with TMA issue inside it.'
+    vs_lowering: 'The static per-CTA setup is a few hundred instructions (well under 1 us at 1.98 GHz even if fully serial) and there is no spill or register-allocation cost beyond one setmaxnreg pair:
+      the code does not explain 9-15 us of fixed residency per CTA against 2-4 us modelled. The excess has to come from latencies the binary does not show (first TMA descriptor fetch and first tile round
+      trip, mbarrier phase waits, the 0.30 producer drain with NANOSLEEP back-off, launch of a 1-CTA/SM 384-thread kernel with large dynamic smem); per-CTA timing on a GPU is needed to split them.'
   kernels:
+    attention_triton_decode:
+    - label: sglang-0.5.14/decode_stage1/hd512/g1/bf16
+      family: attention_triton_decode
+      engine: sglang-0.5.14
+      kernel: _fwd_kernel_stage1
+      source: sglang@49e384ce9d:python/sglang/srt/layers/attention/triton_ops/decode_attention.py _decode_att_m_fwd
+      compiler: triton 3.6.0
+      shape: {B: 8, H: 4, Hkv: 4, d: 512, splits: 8, kv: torch.bfloat16}
+      config: {}
+      threads: 128
+      regs: 242
+      regs_ptxas: 242
+      spill_stores: 0
+      spill_loads: 0
+      stack_frame: 0
+      frame_cubin: 0
+      smem_static: 1024
+      smem_dynamic: 4096
+      barriers: 1
+      ctas_per_sm: 2
+      ctas_per_sm_limit: {regs: 2, smem: 38, warps: 16}
+      mma_kind: none (CUDA cores only)
+      ptx: {wgmma_mma_async: 0, wgmma_wait_group: {}, wgmma_fence: 0, mma_sync: 0, ld_local: 0, st_local: 0}
+      mma_loop: {instructions: 2797, mma: 0, pipes: {fp32: 567, fp16x2: 417, imad: 321, int_alu: 902, uniform: 8, mufu: 33, move: 334, ldg: 96, lds: 53, sts: 53, sync: 12, branch: 1}, ops: {IMAD: 321, FFMA: 257,
+          HFMA2: 224, PRMT: 209, SHF: 194, LEA: 171, SHFL: 171, LOP3: 163, HADD2: 161, CS2R: 160, FMUL: 139, LDG: 96}, mma_shapes: [], wgmma_waits: null, ldl_stl: [0, 0]}
+      sass_ldl_stl: [0, 0]
+      cubin_sha256: afad5256d4a8c3262efdc7174d386d4172105d69a8ea1649736707fba70399dd
+      ptxas_rerun_identical: true
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
+    - label: sglang-0.5.14/decode_stage1/hd512/g1/fp8
+      family: attention_triton_decode
+      engine: sglang-0.5.14
+      kernel: _fwd_kernel_stage1
+      source: sglang@49e384ce9d:python/sglang/srt/layers/attention/triton_ops/decode_attention.py _decode_att_m_fwd
+      compiler: triton 3.6.0
+      shape: {B: 8, H: 4, Hkv: 4, d: 512, splits: 8, kv: torch.float8_e4m3fn}
+      config: {}
+      threads: 128
+      regs: 168
+      regs_ptxas: 168
+      spill_stores: 0
+      spill_loads: 0
+      stack_frame: 0
+      frame_cubin: 0
+      smem_static: 1024
+      smem_dynamic: 8192
+      barriers: 1
+      ctas_per_sm: 3
+      ctas_per_sm_limit: {regs: 3, smem: 22, warps: 16}
+      mma_kind: none (CUDA cores only)
+      ptx: {wgmma_mma_async: 0, wgmma_wait_group: {}, wgmma_fence: 0, mma_sync: 0, ld_local: 0, st_local: 0}
+      mma_loop: {instructions: 2108, mma: 0, pipes: {fp32: 793, fp16x2: 512, imad: 96, int_alu: 88, uniform: 8, mufu: 17, convert: 256, move: 208, ldg: 48, lds: 36, sts: 36, sync: 9, branch: 1}, ops: {
+          HADD2: 512, FFMA: 497, F2FP: 256, FADD: 146, SHFL: 116, FMUL: 99, IMAD: 96, CS2R: 80, IADD3: 48, LDG: 48, STS: 36, LDS: 36}, mma_shapes: [], wgmma_waits: null, ldl_stl: [0, 0]}
+      sass_ldl_stl: [0, 0]
+      cubin_sha256: 0b328f81817979ef18264b11817c3395df26415c0ba4eab132332824e69e5d76
+      ptxas_rerun_identical: true
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
+    - label: sglang-0.5.21/decode_stage1/hd512/g1/bf16
+      family: attention_triton_decode
+      engine: sglang-0.5.21
+      kernel: _fwd_kernel_stage1
+      source: sglang@e00930c548:python/sglang/kernels/ops/attention/decode_attention.py _decode_att_m_fwd
+      compiler: triton 3.7.1
+      shape: {B: 8, H: 4, Hkv: 4, d: 512, splits: 8, kv: torch.bfloat16}
+      config: {}
+      threads: 128
+      regs: 241
+      regs_ptxas: 241
+      spill_stores: 0
+      spill_loads: 0
+      stack_frame: 0
+      frame_cubin: 0
+      smem_static: 1024
+      smem_dynamic: 4096
+      barriers: 1
+      ctas_per_sm: 2
+      ctas_per_sm_limit: {regs: 2, smem: 38, warps: 16}
+      mma_kind: none (CUDA cores only)
+      ptx: {wgmma_mma_async: 0, wgmma_wait_group: {}, wgmma_fence: 0, mma_sync: 0, ld_local: 0, st_local: 0}
+      mma_loop: {instructions: 2804, mma: 0, pipes: {fp32: 567, fp16x2: 417, imad: 296, int_alu: 936, uniform: 8, mufu: 33, move: 332, ldg: 96, lds: 53, sts: 53, sync: 12, branch: 1}, ops: {IMAD: 296, FFMA: 257,
+          HFMA2: 224, PRMT: 205, SHF: 195, LEA: 178, SHFL: 171, LOP3: 164, HADD2: 161, CS2R: 160, FMUL: 139, LDG: 96}, mma_shapes: [], wgmma_waits: null, ldl_stl: [0, 0]}
+      sass_ldl_stl: [0, 0]
+      cubin_sha256: 3423bcab97a59aa68f7660a1e373ff09cd7f44b296732b7983a1031207a73586
+      ptxas_rerun_identical: true
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
+    - label: sglang-0.5.21/decode_stage1/hd512/g1/fp8
+      family: attention_triton_decode
+      engine: sglang-0.5.21
+      kernel: _fwd_kernel_stage1
+      source: sglang@e00930c548:python/sglang/kernels/ops/attention/decode_attention.py _decode_att_m_fwd
+      compiler: triton 3.7.1
+      shape: {B: 8, H: 4, Hkv: 4, d: 512, splits: 8, kv: torch.float8_e4m3fn}
+      config: {}
+      threads: 128
+      regs: 168
+      regs_ptxas: 168
+      spill_stores: 0
+      spill_loads: 0
+      stack_frame: 0
+      frame_cubin: 0
+      smem_static: 1024
+      smem_dynamic: 8192
+      barriers: 1
+      ctas_per_sm: 3
+      ctas_per_sm_limit: {regs: 3, smem: 22, warps: 16}
+      mma_kind: none (CUDA cores only)
+      ptx: {wgmma_mma_async: 0, wgmma_wait_group: {}, wgmma_fence: 0, mma_sync: 0, ld_local: 0, st_local: 0}
+      mma_loop: {instructions: 2116, mma: 0, pipes: {fp32: 793, fp16x2: 512, imad: 92, int_alu: 92, uniform: 16, mufu: 17, convert: 256, move: 208, ldg: 48, lds: 36, sts: 36, sync: 9, branch: 1}, ops: {
+          HADD2: 512, FFMA: 497, F2FP: 256, FADD: 146, SHFL: 116, FMUL: 99, IMAD: 92, CS2R: 79, IADD3: 50, LDG: 48, STS: 36, LDS: 36}, mma_shapes: [], wgmma_waits: null, ldl_stl: [0, 0]}
+      sass_ldl_stl: [0, 0]
+      cubin_sha256: d99e7989fc1fc384212d8e2684a111cfbd83bd7e18ffedecc2e46ab5f2c2e338
+      ptxas_rerun_identical: true
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     attention_triton_extend:
     - label: sglang-0.5.14/extend_attention/hd256/bf16/full
       family: attention_triton_extend
@@ -920,9 +1053,9 @@ jit:
           R2UR: 80, IMAD: 77, FADD: 68, FSEL: 66, FFMA: 66, CS2R: 48, LEA: 45, MOV: 44, HGMMA: 36, FMNMX: 36, FSETP: 36}, mma_shapes: [HGMMA.64x128x16.F32.BF16, HGMMA.64x32x16.F32.BF16], wgmma_waits: A
           G32 W0 A G4 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [22, 21]
-      cubin_sha256: 1cc38d9c30e12f7c76564f812b7abc9345c94d4b415f0611d6b4d416786abbda
+      cubin_sha256: ccbf1c7d3861e16a4f486ecb67df134dcbbe4e779dcb94e7d1afeb91be8db5e2
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.14/extend_attention/hd256/bf16/swa
       family: attention_triton_extend
       engine: sglang-0.5.14
@@ -949,9 +1082,9 @@ jit:
           branch: 2}, ops: {FMUL: 198, IMAD: 163, ISETP: 113, FSEL: 98, R2UR: 90, LOP3: 73, FADD: 68, FFMA: 66, CS2R: 48, LEA: 46, MOV: 45, STS: 39}, mma_shapes: [HGMMA.64x128x16.F32.BF16, HGMMA.64x32x16.F32.BF16],
         wgmma_waits: A G32 W0 A G4 W0, ldl_stl: [14, 0]}
       sass_ldl_stl: [72, 72]
-      cubin_sha256: 5f2df2af5ead5ef51fe9435ffaf182002e42cbeacb1bf888e92a69449dec47c3
+      cubin_sha256: 59876be06cb980fd6a52ddf226a65d5a27281656862ebe90ae47585a1f96b9a7
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.14/extend_attention/hd256/fp8/full
       family: attention_triton_extend
       engine: sglang-0.5.14
@@ -978,9 +1111,9 @@ jit:
           STS: 68, FADD: 68, FSEL: 66, FFMA: 66, PRMT: 64, IMAD: 36, FMNMX: 36, FSETP: 36, MUFU: 34, CS2R: 24, ISETP: 22}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3, QGMMA.64x32x32.F32.E4M3.E4M3], wgmma_waits: A
           G16 W0 A G2 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: f7453d9068ed543ae46ca39927d12c32fb7edffb3c9cf812e501b64122f6eee0
+      cubin_sha256: 08a639a608d3d9a1604096ad7ec11a30618828394ddc684005e65d508252e42f
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.14/extend_attention/hd256/fp8/swa
       family: attention_triton_extend
       engine: sglang-0.5.14
@@ -1007,9 +1140,9 @@ jit:
         ops: {FMUL: 198, ISETP: 106, FSEL: 98, STS: 91, IMAD: 77, FADD: 68, FFMA: 66, PRMT: 64, LOP3: 44, SEL: 40, VIADD: 36, FMNMX: 36}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3, QGMMA.64x32x32.F32.E4M3.E4M3],
         wgmma_waits: A G16 W0 A G2 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [2, 1]
-      cubin_sha256: 56354b70ca46861650f5a733ca1d5ebf536af341e10466bf1f25ed559cf8fc54
+      cubin_sha256: a5e3bc5a2defe25b1d67d426a92af158ba45d530261b7c89b31ac1e9f9afa240
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.14/extend_attention/hd512/bf16/full
       family: attention_triton_extend
       engine: sglang-0.5.14
@@ -1035,9 +1168,9 @@ jit:
       mma_loop: {instructions: 968, mma: 128, pipes: {mma_sync: 128, fp32: 202, imad: 77, int_alu: 186, mufu: 12, convert: 4, move: 88, ldg: 32, lds: 114, sts: 43, sync: 18, branch: 64}, ops: {HMMA: 128,
           FMUL: 108, LDSM: 104, IMAD: 77, ISETP: 74, LEA: 69, CS2R: 64, NOP: 59, STS: 42, LDG: 32, FSEL: 28, FADD: 27}, mma_shapes: [HMMA.16816.F32.BF16], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 0277c6434dfbb792ebe8d6c8fb8c6e08a622e3637fd741e3179383e8a4e16b48
+      cubin_sha256: 0563a4e8bb7af0e325714ae14a71ab472b92899cb976c136ea697379a2125a9b
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.14/extend_attention/hd512/fp8/full
       family: attention_triton_extend
       engine: sglang-0.5.14
@@ -1064,9 +1197,9 @@ jit:
           other: 2}, ops: {IMAD: 360, LDS: 282, MOV: 141, F2FP: 136, HMMA: 128, FFMA: 68, LEA: 55, ISETP: 51, FMUL: 44, STS: 34, CS2R: 32, FSEL: 28}, mma_shapes: [HMMA.16816.F32], wgmma_waits: null, ldl_stl: [
           3, 2]}
       sass_ldl_stl: [9, 13]
-      cubin_sha256: 3e1e4a5cb98c755405758206d85f16159d1af21b12725ff36b1aa362b1f69236
+      cubin_sha256: 0c0bfe975a91197e38a2c9adbad02ea60d6057dbf97dcbb0871e879af62f1a86
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/extend_attention/hd256/bf16/full
       family: attention_triton_extend
       engine: sglang-0.5.21
@@ -1093,9 +1226,9 @@ jit:
           FMUL: 198, R2UR: 81, IMAD: 70, FADD: 68, FSEL: 66, FFMA: 66, CS2R: 48, LEA: 44, UMOV: 39, HGMMA: 36, FMNMX: 36, FSETP: 36}, mma_shapes: [HGMMA.64x128x16.F32.BF16, HGMMA.64x32x16.F32.BF16], wgmma_waits: A
           G32 W0 A G4 W0, ldl_stl: [6, 0]}
       sass_ldl_stl: [30, 30]
-      cubin_sha256: fb65ab870c7c47913aa84a514458b7e6529345cd8dafd0d153bf793d308f23c9
+      cubin_sha256: 9ffc4c4e0f465b83baa41dee6a355dc27f244c3ccdbe22579af48cd5162f1a11
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/extend_attention/hd256/bf16/swa
       family: attention_triton_extend
       engine: sglang-0.5.21
@@ -1122,9 +1255,9 @@ jit:
           branch: 2}, ops: {FMUL: 198, IMAD: 143, LOP3: 99, FSEL: 98, ISETP: 94, R2UR: 81, FADD: 68, FFMA: 66, LDL: 49, CS2R: 48, LEA: 45, STS: 39}, mma_shapes: [HGMMA.64x128x16.F32.BF16, HGMMA.64x32x16.F32.BF16],
         wgmma_waits: A G32 W0 A G4 W0, ldl_stl: [49, 5]}
       sass_ldl_stl: [140, 156]
-      cubin_sha256: c4fc3ee4629e7d5e6bf9ec8b32da0317cf478f6fb2cf22e188fcdc1619a5d726
+      cubin_sha256: 2beb861dd9ca8e50771284172b93b18bd682e9de2c0575c8c6ed86af2b670b3e
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/extend_attention/hd256/fp8/full
       family: attention_triton_extend
       engine: sglang-0.5.21
@@ -1151,9 +1284,9 @@ jit:
           PRMT: 80, STS: 68, FADD: 68, FSEL: 66, FFMA: 66, FMNMX: 36, FSETP: 36, IMAD: 35, UMOV: 35, MUFU: 34, CS2R: 24}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3, QGMMA.64x32x32.F32.E4M3.E4M3], wgmma_waits: A
           G16 W0 A G2 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: b547fbff826e8f306e963ccc283766a509dc2e20cad36af097d6329c4c92dec2
+      cubin_sha256: 6c99ffb656f377dc1e9e2eb82c93505b70fd8248272940c5be1af4da5f16553f
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/extend_attention/hd256/fp8/swa
       family: attention_triton_extend
       engine: sglang-0.5.21
@@ -1180,9 +1313,9 @@ jit:
         ops: {FMUL: 198, FSEL: 98, ISETP: 92, STS: 91, PRMT: 80, IMAD: 69, FADD: 68, FFMA: 66, LOP3: 50, SEL: 40, UMOV: 38, FMNMX: 36}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3, QGMMA.64x32x32.F32.E4M3.E4M3],
         wgmma_waits: A G16 W0 A G2 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [33, 51]
-      cubin_sha256: ecae4b95aa5a683ab6e64b823581e6d5b0f08cf3c1549a714da6c0486bd46fdc
+      cubin_sha256: 66e69e6b5906f03622b045309211643da2a5c71ad48dfe8c6a08dba28a23272f
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/extend_attention/hd512/bf16/full
       family: attention_triton_extend
       engine: sglang-0.5.21
@@ -1208,9 +1341,9 @@ jit:
       mma_loop: {instructions: 977, mma: 128, pipes: {mma_sync: 128, fp32: 202, imad: 82, int_alu: 198, uniform: 4, mufu: 12, convert: 4, move: 88, ldg: 32, lds: 114, sts: 43, sync: 10, branch: 60}, ops: {
           HMMA: 128, FMUL: 108, LDSM: 104, IMAD: 82, LOP3: 65, LEA: 64, CS2R: 64, ISETP: 59, NOP: 59, STS: 42, LDG: 32, FSEL: 28}, mma_shapes: [HMMA.16816.F32.BF16], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 351e044aa60be80eee1cd6974d13c5c0fef2ae2dd82a5578d8533424260ae2c4
+      cubin_sha256: 94f3e0e932848efe4662b5657d8742317481a7c69dc906e18597ec1ebb4c3236
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/extend_attention/hd512/fp8/full
       family: attention_triton_extend
       engine: sglang-0.5.21
@@ -1236,9 +1369,9 @@ jit:
       mma_loop: {instructions: 1547, mma: 128, pipes: {mma_sync: 128, fp32: 202, imad: 351, int_alu: 142, uniform: 4, mufu: 12, convert: 136, move: 198, ldg: 16, lds: 290, sts: 35, sync: 20, branch: 13},
         ops: {IMAD: 351, LDS: 282, MOV: 140, F2FP: 136, HMMA: 128, FFMA: 68, LEA: 47, ISETP: 44, FMUL: 44, STS: 34, CS2R: 32, FSEL: 28}, mma_shapes: [HMMA.16816.F32], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [26, 39]
-      cubin_sha256: 48e2598779efe3b79fe289ce811eb301dbdb8616b972fb13dee1050f1e095878
+      cubin_sha256: 74488c715e0842bc923fd751ca63a47d76aee3c337a537bf80da32a71f148130
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     deepgemm_fp8_block:
     - label: deepgemm_sm90_fp8_gemm_1d2d_M4096_N2048_K7168
       family: deepgemm_fp8_block
@@ -1261,9 +1394,9 @@ jit:
       ctas_per_sm_limit: {regs: 1, smem: 1, warps: 5}
       mma_kind: wgmma (QGMMA x64)
       ptx: {wgmma_mma_async: 64, wgmma_wait_group: {0: 16}, wgmma_fence: 16, mma_sync: 0, ld_local: 0, st_local: 0}
-      mma_loop: {instructions: 1534, mma: 64, pipes: {wgmma: 64, fp32: 1056, int_alu: 34, uniform: 267, move: 16, lds: 40, sync: 48, branch: 9}, ops: {FFMA: 1024, UMOV: 104, UIADD3: 89, QGMMA: 64, LDS: 40,
-          ULEA: 33, WARPGROUP: 32, FMUL: 32, UISETP: 17, MOV: 16, SYNCS: 16, USEL: 16}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0
-          A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0, ldl_stl: [0, 0]}
+      mma_loop: {instructions: 730, mma: 8, pipes: {wgmma: 8, fp32: 132, imad: 6, int_alu: 159, uniform: 166, mufu: 1, convert: 66, move: 35, lds: 4, sts: 32, tma: 14, sync: 54, branch: 53}, ops: {FFMA: 128,
+          F2FP: 64, IADD3: 58, R2UR: 56, UIADD3: 50, UMOV: 45, BRA: 40, STSM: 32, SYNCS: 29, LEA: 24, LOP3: 23, MOV: 22}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: (A G4 W0) x2, ldl_stl: [
+          0, 0]}
       sass_ldl_stl: [0, 0]
       cubin_sha256: e39e1a730ddb0e8dc4fa2026a20ffb5a26d970ea7f81faad2d744c4c7d39dfda
       run: https://github.com/sriumcp/inference-sim/actions/runs/50370339873
@@ -1288,9 +1421,9 @@ jit:
       ctas_per_sm_limit: {regs: 1, smem: 1, warps: 5}
       mma_kind: wgmma (QGMMA x64)
       ptx: {wgmma_mma_async: 64, wgmma_wait_group: {0: 16}, wgmma_fence: 16, mma_sync: 0, ld_local: 0, st_local: 0}
-      mma_loop: {instructions: 1534, mma: 64, pipes: {wgmma: 64, fp32: 1056, int_alu: 34, uniform: 267, move: 16, lds: 40, sync: 48, branch: 9}, ops: {FFMA: 1024, UMOV: 104, UIADD3: 89, QGMMA: 64, LDS: 40,
-          ULEA: 33, WARPGROUP: 32, FMUL: 32, UISETP: 17, MOV: 16, SYNCS: 16, USEL: 16}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0
-          A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0, ldl_stl: [0, 0]}
+      mma_loop: {instructions: 752, mma: 8, pipes: {wgmma: 8, fp32: 132, imad: 12, int_alu: 170, uniform: 166, mufu: 2, convert: 68, move: 37, lds: 4, sts: 32, tma: 14, sync: 54, branch: 53}, ops: {FFMA: 128,
+          IADD3: 65, F2FP: 64, R2UR: 56, UIADD3: 50, UMOV: 45, BRA: 40, STSM: 32, SYNCS: 29, LEA: 25, ISETP: 25, MOV: 23}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: (A G4 W0) x2, ldl_stl: [
+          0, 0]}
       sass_ldl_stl: [0, 0]
       cubin_sha256: 2a26e304d4d34bb6ce18178e38a5e7eb09aa47fb8089658abc0501b98aabf47c
       run: https://github.com/sriumcp/inference-sim/actions/runs/50370339873
@@ -1315,8 +1448,9 @@ jit:
       ctas_per_sm_limit: {regs: 1, smem: 1, warps: 8}
       mma_kind: wgmma (QGMMA x32)
       ptx: {wgmma_mma_async: 32, wgmma_wait_group: {0: 8}, wgmma_fence: 8, mma_sync: 0, ld_local: 0, st_local: 0}
-      mma_loop: {instructions: 405, mma: 32, pipes: {wgmma: 32, fp32: 80, int_alu: 44, uniform: 184, lds: 24, sync: 32, branch: 9}, ops: {UMOV: 80, FFMA: 64, UIADD3: 56, ULEA: 32, QGMMA: 32, LDS: 24, SYNCS: 16,
-          WARPGROUP: 16, FMUL: 16, ISETP: 10, LEA: 9, BRA: 9}, mma_shapes: [QGMMA.64x16x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0, ldl_stl: [0, 0]}
+      mma_loop: {instructions: 312, mma: 4, pipes: {wgmma: 4, fp32: 10, imad: 17, int_alu: 27, uniform: 140, mufu: 1, convert: 6, move: 10, lds: 2, sts: 2, tma: 14, sync: 45, branch: 33, other: 1}, ops: {
+          UIADD3: 42, UMOV: 38, BRA: 26, SYNCS: 25, ULEA: 20, IMAD: 17, UTMALDG: 12, UISETP: 10, ISETP: 10, USEL: 9, MOV: 9, FFMA: 8}, mma_shapes: [QGMMA.64x16x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0, ldl_stl: [
+          0, 0]}
       sass_ldl_stl: [0, 0]
       cubin_sha256: 6614a997471751e36fdc810b2e8c3ef29304484c1fdf81118b179d5d7deb7e06
       run: https://github.com/sriumcp/inference-sim/actions/runs/50370339873
@@ -1342,8 +1476,7 @@ jit:
       mma_kind: wgmma (QGMMA x32)
       ptx: {wgmma_mma_async: 32, wgmma_wait_group: {0: 8}, wgmma_fence: 8, mma_sync: 0, ld_local: 0, st_local: 0}
       mma_loop: {instructions: 597, mma: 32, pipes: {wgmma: 32, fp32: 272, int_alu: 44, uniform: 184, lds: 24, sync: 32, branch: 9}, ops: {FFMA: 256, UMOV: 80, UIADD3: 56, ULEA: 32, QGMMA: 32, LDS: 24,
-          SYNCS: 16, WARPGROUP: 16, FMUL: 16, ISETP: 10, LEA: 9, BRA: 9}, mma_shapes: [QGMMA.64x64x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0 A G4 W0, ldl_stl: [
-          0, 0]}
+          SYNCS: 16, WARPGROUP: 16, FMUL: 16, ISETP: 10, LEA: 9, BRA: 9}, mma_shapes: [QGMMA.64x64x32.F32.E4M3.E4M3], wgmma_waits: (A G4 W0) x8, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
       cubin_sha256: c2b171362dbce041924525307042910f7829da14d4324f3f13dd4fed1c0d214a
       run: https://github.com/sriumcp/inference-sim/actions/runs/50370339873
@@ -1373,9 +1506,9 @@ jit:
       mma_loop: {instructions: 88, mma: 0, pipes: {fp32: 28, fp16x2: 4, imad: 15, int_alu: 25, mufu: 4, convert: 1, ldg: 1, stg: 2, lds: 1, sts: 2, sync: 2, branch: 3}, ops: {PRMT: 15, IMAD: 15, FADD: 12,
           FMUL: 12, FSETP: 4, MUFU: 4, IADD3: 4, HFMA2: 2, HMUL2: 2, BAR: 2, LEA: 2, STS: 2}, mma_shapes: [], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 73e2262c7ba98db47d978ec8a33937d3a4c88140e53bafe1ca8c531018dfb92c
+      cubin_sha256: 149d8af0b1ecdf1559b39e3387f2b494869bec19d4dcffc63da08b4b2a34d11d
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     gdn_conv1d_update:
     - label: vllm-0.24/gdn/conv1d_update/B256
       family: gdn_conv1d_update
@@ -1400,9 +1533,9 @@ jit:
       mma_kind: none (CUDA cores only)
       ptx: {wgmma_mma_async: 0, wgmma_wait_group: {}, wgmma_fence: 0, mma_sync: 0, ld_local: 0, st_local: 0}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 1e44f4703cba7b7c544e2ff6de51383f42853b7608444eb52b3e6a9a14e236f6
+      cubin_sha256: 567f8087ed97c4c93712b47f94f9504fdd83d4d9e0b87a8c1202b6238df6b7cc
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: vllm-0.24/gdn/conv1d_update/B32
       family: gdn_conv1d_update
       engine: vllm-0.24
@@ -1426,9 +1559,9 @@ jit:
       mma_kind: none (CUDA cores only)
       ptx: {wgmma_mma_async: 0, wgmma_wait_group: {}, wgmma_fence: 0, mma_sync: 0, ld_local: 0, st_local: 0}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 832b7dd4c8ddd3f78bf422dac6537bf19e625581661f99adcba5f8c3ed864f55
+      cubin_sha256: eeade3c3b0ada2f1e6c52d17856ce12a1be6c9501cde30ebabdbb32e5f47a47e
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     gdn_fla_chunk:
     - label: sglang-0.5.14/gdn/chain
       family: gdn_fla_chunk
@@ -1453,9 +1586,9 @@ jit:
       mma_kind: none (CUDA cores only)
       ptx: {wgmma_mma_async: 0, wgmma_wait_group: {}, wgmma_fence: 0, mma_sync: 0, ld_local: 0, st_local: 0}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 87afff8daca5036ad2dd6d19131a973840615be71a8294f764c0109198fd34a4
+      cubin_sha256: fb88e6a88c7ce238efd4c8801780a7b6d7d723e431fe54dc444d9821b97b59d6
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.14/gdn/chain/chunk_fwd_kernel_o
       family: gdn_fla_chunk
       engine: sglang-0.5.14
@@ -1479,9 +1612,9 @@ jit:
       mma_kind: wgmma (HGMMA x20)
       ptx: {wgmma_mma_async: 20, wgmma_wait_group: {0: 3}, wgmma_fence: 3, mma_sync: 0, ld_local: 0, st_local: 0}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: d7fffa29ea225ec8bb9e4cdb161876859ecf580f7fc4e02758bbd228c580804b
+      cubin_sha256: db2eb2852c1bea609686d87c72b229e318cbf39808ba37ce7d0d2ca13c7a1b09
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.14/gdn/chain/chunk_gated_delta_rule_fwd_kernel_h_blockdim64/cfg0
       family: gdn_fla_chunk
       engine: sglang-0.5.14
@@ -1505,12 +1638,12 @@ jit:
       mma_kind: wgmma (HGMMA x16)
       ptx: {wgmma_mma_async: 16, wgmma_wait_group: {0: 4}, wgmma_fence: 4, mma_sync: 0, ld_local: 0, st_local: 0}
       mma_loop: {instructions: 460, mma: 16, pipes: {wgmma: 16, fp32: 82, imad: 51, int_alu: 107, uniform: 58, mufu: 3, convert: 32, stg: 6, lds: 30, sts: 12, ldgsts: 28, sync: 33, branch: 1, other: 1},
-        ops: {IMAD: 51, IADD3: 33, F2FP: 32, FFMA: 32, ISETP: 29, UIADD3: 27, LDS: 26, FMUL: 25, LDGSTS: 21, FADD: 18, BAR: 16, HGMMA: 16}, mma_shapes: [HGMMA.64x32x16.F32.BF16], wgmma_waits: A G4 W0 A
-          G4 W0 A G4 W0 A G4 W0, ldl_stl: [0, 0]}
+        ops: {IMAD: 51, IADD3: 33, F2FP: 32, FFMA: 32, ISETP: 29, UIADD3: 27, LDS: 26, FMUL: 25, LDGSTS: 21, FADD: 18, BAR: 16, HGMMA: 16}, mma_shapes: [HGMMA.64x32x16.F32.BF16], wgmma_waits: (A G4 W0)
+          x4, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 8c3f90a193a9675d0bb2558cef810651c6e5bf472d6f91aac2ae163e59e89e60
+      cubin_sha256: 3f51515d9a6741d1764836cb583f7288b41a63b8da49620da4189823c7f46c8b
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.14/gdn/chain/chunk_gated_delta_rule_fwd_kkt_solve_kernel/cfg0
       family: gdn_fla_chunk
       engine: sglang-0.5.14
@@ -1536,9 +1669,9 @@ jit:
       mma_loop: {instructions: 161, mma: 40, pipes: {mma_sync: 40, imad: 4, int_alu: 32, uniform: 8, move: 12, ldg: 6, lds: 19, sts: 12, ldgsts: 3, sync: 8, branch: 17}, ops: {HMMA: 40, LDSM: 16, ISETP: 15,
           NOP: 13, CS2R: 12, STS: 12, PLOP3: 9, BAR: 7, LDG: 6, IADD3: 4, IMAD: 4, BRA: 4}, mma_shapes: [HMMA.16816.F32.BF16], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 6c7cc890e83450ed77285b29946a16afc09409d2ff51434c6b526efd22c20a91
+      cubin_sha256: 841125e5787bc6a329ba52e2e414f75d5254b879da824683ea13e8e0f6396306
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.14/gdn/chain/chunk_gated_delta_rule_fwd_kkt_solve_kernel/cfg1
       family: gdn_fla_chunk
       engine: sglang-0.5.14
@@ -1564,9 +1697,9 @@ jit:
       mma_loop: {instructions: 125, mma: 38, pipes: {mma_sync: 38, imad: 5, int_alu: 24, uniform: 5, move: 6, ldg: 3, lds: 20, sts: 6, ldgsts: 2, sync: 8, branch: 8}, ops: {HMMA: 38, LDSM: 17, ISETP: 10,
           BAR: 7, PLOP3: 6, CS2R: 6, STS: 6, IMAD: 5, NOP: 4, BRA: 4, IADD3: 3, SEL: 3}, mma_shapes: [HMMA.16816.F32.BF16], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: c7161e6801672f85701fab5163b29de41dc8ab8679ec15fb538eb3107ad482a8
+      cubin_sha256: eeeca5574c8ccf1197d5b5d7b6e7cd76a6fa1d59779e000482114e6371ede27d
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.14/gdn/chain/chunk_gated_delta_rule_fwd_kkt_solve_kernel/cfg2
       family: gdn_fla_chunk
       engine: sglang-0.5.14
@@ -1592,9 +1725,9 @@ jit:
       mma_loop: {instructions: 151, mma: 38, pipes: {mma_sync: 38, imad: 4, int_alu: 24, uniform: 5, move: 3, ldg: 3, lds: 38, sts: 9, ldgsts: 2, sync: 14, branch: 11}, ops: {HMMA: 38, LDS: 27, LDSM: 11,
           ISETP: 10, STS: 9, BAR: 7, BRA: 7, PLOP3: 6, IADD3: 4, IMAD: 4, NOP: 4, SEL: 3}, mma_shapes: [HMMA.16816.F32.BF16], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 3cd6d054d4b027e76d33b06d0c3ab7bc832561ee2492012bb33ad872bb3a540d
+      cubin_sha256: 59f642f863ed7deba5d74b3e0d6a0bcd41238f21a9e8b7de3259dbf43402af38
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.14/gdn/chain/chunk_gated_delta_rule_fwd_kkt_solve_kernel/cfg3
       family: gdn_fla_chunk
       engine: sglang-0.5.14
@@ -1620,9 +1753,9 @@ jit:
       mma_loop: {instructions: 296, mma: 80, pipes: {mma_sync: 80, imad: 24, int_alu: 53, uniform: 13, move: 24, ldg: 12, lds: 35, sts: 24, ldgsts: 5, sync: 8, branch: 18}, ops: {HMMA: 80, LDSM: 32, IMAD: 24,
           CS2R: 24, STS: 24, IADD3: 17, LOP3: 16, NOP: 14, LDG: 12, ISETP: 8, BAR: 7, P2R: 6}, mma_shapes: [HMMA.16816.F32.BF16], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: f113faa2733e0c41c06596cb033f632d5d07869cb27e94552023f7a4f0c00494
+      cubin_sha256: ba183d3d03436d2384612f05187c85dfdae003818ea5f8780110093ebd8b00cc
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.14/gdn/chain/chunk_gated_delta_rule_fwd_kkt_solve_kernel/cfg4
       family: gdn_fla_chunk
       engine: sglang-0.5.14
@@ -1648,9 +1781,9 @@ jit:
       mma_loop: {instructions: 219, mma: 76, pipes: {mma_sync: 76, imad: 14, int_alu: 25, uniform: 12, move: 12, ldg: 6, lds: 37, sts: 12, ldgsts: 3, sync: 14, branch: 8}, ops: {HMMA: 76, LDSM: 34, IMAD: 14,
           BAR: 13, CS2R: 12, STS: 12, IADD3: 9, LDG: 6, LOP3: 5, ISETP: 5, NOP: 4, BRA: 4}, mma_shapes: [HMMA.16816.F32.BF16], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 36697bdcf094aef3c281edb9f08a55e69c36a1b0349e9925c5faf4b3639d8a58
+      cubin_sha256: 86d7f25ec285cd3d64bdc68ae4d3b260e578f54aab9fb196bb256e7838c8cd8a
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.14/gdn/chain/chunk_gated_delta_rule_fwd_kkt_solve_kernel/cfg5
       family: gdn_fla_chunk
       engine: sglang-0.5.14
@@ -1676,9 +1809,9 @@ jit:
       mma_loop: {instructions: 182, mma: 76, pipes: {mma_sync: 76, imad: 10, int_alu: 12, uniform: 13, move: 6, ldg: 3, lds: 37, sts: 6, ldgsts: 2, sync: 8, branch: 9}, ops: {HMMA: 76, LDSM: 34, IMAD: 10,
           BAR: 7, CS2R: 6, STS: 6, NOP: 5, PLOP3: 4, UISETP: 4, IADD3: 4, BRA: 4, UMOV: 3}, mma_shapes: [HMMA.16816.F32.BF16], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: cadb26fe982ec21539f006917d5fcf2cc499483f96ee34b40249bd5fd8f18bef
+      cubin_sha256: 4dc2dac4b3d284e46ec522b1f76cdd3d75f00bb3eb045842129a42e8b199f3f1
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.14/gdn/chain/recompute_w_u_fwd_kernel
       family: gdn_fla_chunk
       engine: sglang-0.5.14
@@ -1704,9 +1837,9 @@ jit:
       mma_loop: {instructions: 148, mma: 4, pipes: {wgmma: 4, fp16x2: 16, imad: 14, int_alu: 46, uniform: 10, convert: 16, stg: 4, lds: 15, sts: 8, ldgsts: 5, sync: 9, branch: 1}, ops: {LEA: 16, HMUL2: 16,
           F2FP: 16, IMAD: 14, LDS: 11, LOP3: 9, STS: 8, P2R: 5, PLOP3: 5, IADD3: 5, ISETP: 5, BAR: 4}, mma_shapes: [HGMMA.64x64x16.F32.BF16], wgmma_waits: A G4 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: e0a7537a2f116d5025efc629b00a9c623702f1d5d5128bc63d2ece7e54c3294a
+      cubin_sha256: 29d8434d3bf89b65c4284b75e1d8d8670e35f220f9d40b12d692cfa5bb005185
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.14/gdn/l2norm
       family: gdn_fla_chunk
       engine: sglang-0.5.14
@@ -1730,9 +1863,9 @@ jit:
       mma_kind: none (CUDA cores only)
       ptx: {wgmma_mma_async: 0, wgmma_wait_group: {}, wgmma_fence: 0, mma_sync: 0, ld_local: 0, st_local: 0}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: c1424be2eb06b75666636877695d2fc6a6964d2de6bb11b32a390aa807fb8baa
+      cubin_sha256: 78bad31fefcb4db3a880bbbfdf650e87dfb2d2b87d472e28b503682d3e587302
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     gdn_recurrent_decode:
     - label: vllm-0.24/gdn/packed_decode/B256
       family: gdn_recurrent_decode
@@ -1757,9 +1890,9 @@ jit:
       mma_kind: none (CUDA cores only)
       ptx: {wgmma_mma_async: 0, wgmma_wait_group: {}, wgmma_fence: 0, mma_sync: 0, ld_local: 0, st_local: 0}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: ad2bbda93f1387d6935310efc5b85a15d2ec62db3e1042dfbb5108ae54cf54ac
+      cubin_sha256: 553791487c2ab04d658b9587fec0a771f9d5cfdc8a95a62a9585ae2799c6d909
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: vllm-0.24/gdn/packed_decode/B32
       family: gdn_recurrent_decode
       engine: vllm-0.24
@@ -1783,9 +1916,9 @@ jit:
       mma_kind: none (CUDA cores only)
       ptx: {wgmma_mma_async: 0, wgmma_wait_group: {}, wgmma_fence: 0, mma_sync: 0, ld_local: 0, st_local: 0}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: ad2bbda93f1387d6935310efc5b85a15d2ec62db3e1042dfbb5108ae54cf54ac
+      cubin_sha256: 553791487c2ab04d658b9587fec0a771f9d5cfdc8a95a62a9585ae2799c6d909
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     inductor_fp8_quant:
     - label: inductor-vllm-0.24/triton_red_fused__to_copy_abs_clamp_max_mul_reciprocal_unsqueeze_0/R0_BLOCK2048_XBLOCK1_w16_s1
       family: inductor_fp8_quant
@@ -2385,7 +2518,7 @@ jit:
       mma_kind: wgmma (HGMMA x10)
       ptx: {wgmma_mma_async: 10, wgmma_wait_group: {0: 2, 1: 2}, wgmma_fence: 3, mma_sync: 0, ld_local: 0, st_local: 0}
       mma_loop: {instructions: 314, mma: 2, pipes: {wgmma: 2, fp32: 64, imad: 10, int_alu: 133, uniform: 28, mufu: 16, convert: 8, lds: 18, sts: 12, ldgsts: 12, sync: 10, branch: 1}, ops: {ISETP: 52, FMUL: 48,
-          SEL: 33, IADD3: 20, PRMT: 20, LDS: 17, FADD: 16, MUFU: 16, UIADD3: 12, STS: 12, IMAD: 10, F2FP: 8}, mma_shapes: [HGMMA.64x64x16.F32.BF16], wgmma_waits: A G1 W1 A G1 W1, ldl_stl: [0, 0]}
+          SEL: 33, IADD3: 20, PRMT: 20, LDS: 17, FADD: 16, MUFU: 16, UIADD3: 12, STS: 12, IMAD: 10, F2FP: 8}, mma_shapes: [HGMMA.64x64x16.F32.BF16], wgmma_waits: (A G1 W1) x2, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
       cubin_sha256: f796f4e03eadf02fbbc1d346c7cda1b2f3c544777dc1ad3af2bffb399197c075
       ptxas_rerun_identical: true
@@ -2441,8 +2574,8 @@ jit:
       mma_kind: wgmma (HGMMA x12)
       ptx: {wgmma_mma_async: 12, wgmma_wait_group: {0: 2, 1: 2}, wgmma_fence: 3, mma_sync: 0, ld_local: 0, st_local: 0}
       mma_loop: {instructions: 593, mma: 4, pipes: {wgmma: 4, fp32: 128, imad: 36, int_alu: 247, uniform: 43, mufu: 32, convert: 16, lds: 27, sts: 24, ldgsts: 22, sync: 10, branch: 4}, ops: {ISETP: 98,
-          FMUL: 96, SEL: 63, PRMT: 40, IMAD: 36, FADD: 32, MUFU: 32, LDS: 25, IADD3: 24, STS: 24, LDGSTS: 18, UIADD3: 16}, mma_shapes: [HGMMA.64x256x16.F32.BF16], wgmma_waits: A G2 W1 A G2 W1, ldl_stl: [
-          0, 0]}
+          FMUL: 96, SEL: 63, PRMT: 40, IMAD: 36, FADD: 32, MUFU: 32, LDS: 25, IADD3: 24, STS: 24, LDGSTS: 18, UIADD3: 16}, mma_shapes: [HGMMA.64x256x16.F32.BF16], wgmma_waits: (A G2 W1) x2, ldl_stl: [0,
+          0]}
       sass_ldl_stl: [0, 0]
       cubin_sha256: bf7eea4eebd66b4e560173a458b9aa9679c9bd952eab82d7a11ab0bb0e12cab1
       ptxas_rerun_identical: true
@@ -2470,7 +2603,7 @@ jit:
       mma_kind: wgmma (HGMMA x10)
       ptx: {wgmma_mma_async: 10, wgmma_wait_group: {0: 2, 1: 2}, wgmma_fence: 3, mma_sync: 0, ld_local: 0, st_local: 0}
       mma_loop: {instructions: 354, mma: 2, pipes: {wgmma: 2, fp32: 64, imad: 23, int_alu: 155, uniform: 26, mufu: 16, convert: 8, lds: 18, sts: 12, ldgsts: 18, sync: 10, branch: 2}, ops: {ISETP: 55, FMUL: 48,
-          SEL: 36, IADD3: 24, IMAD: 23, PRMT: 19, LDS: 17, FADD: 16, MUFU: 16, LDGSTS: 14, STS: 12, PLOP3: 12}, mma_shapes: [HGMMA.64x256x16.F32.BF16], wgmma_waits: A G1 W1 A G1 W1, ldl_stl: [0, 0]}
+          SEL: 36, IADD3: 24, IMAD: 23, PRMT: 19, LDS: 17, FADD: 16, MUFU: 16, LDGSTS: 14, STS: 12, PLOP3: 12}, mma_shapes: [HGMMA.64x256x16.F32.BF16], wgmma_waits: (A G1 W1) x2, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
       cubin_sha256: 94ca4a5f02aeef689770d0a79242c98bc74952ba800003c170974c568bfaa201
       ptxas_rerun_identical: true
@@ -2498,8 +2631,8 @@ jit:
       mma_kind: wgmma (HGMMA x20)
       ptx: {wgmma_mma_async: 20, wgmma_wait_group: {0: 2, 1: 2}, wgmma_fence: 3, mma_sync: 0, ld_local: 0, st_local: 0}
       mma_loop: {instructions: 663, mma: 4, pipes: {wgmma: 4, fp32: 128, imad: 50, int_alu: 294, uniform: 38, mufu: 32, convert: 16, move: 7, lds: 23, sts: 16, ldgsts: 18, local: 26, sync: 10, branch: 1},
-        ops: {FMUL: 96, ISETP: 84, SEL: 73, IMAD: 50, LOP3: 36, PRMT: 35, IADD3: 32, FADD: 32, MUFU: 32, LDL: 26, LDS: 21, F2FP: 16}, mma_shapes: [HGMMA.64x128x16.F32.BF16], wgmma_waits: A G2 W1 A G2 W1,
-        ldl_stl: [26, 0]}
+        ops: {FMUL: 96, ISETP: 84, SEL: 73, IMAD: 50, LOP3: 36, PRMT: 35, IADD3: 32, FADD: 32, MUFU: 32, LDL: 26, LDS: 21, F2FP: 16}, mma_shapes: [HGMMA.64x128x16.F32.BF16], wgmma_waits: (A G2 W1) x2, ldl_stl: [
+          26, 0]}
       sass_ldl_stl: [43, 44]
       cubin_sha256: 2b752648b04065fb973b9260ec0a77dab8d9431f402325704234c42edded9774
       ptxas_rerun_identical: true
@@ -2527,7 +2660,7 @@ jit:
       mma_kind: wgmma (HGMMA x20)
       ptx: {wgmma_mma_async: 20, wgmma_wait_group: {0: 2, 1: 2}, wgmma_fence: 3, mma_sync: 0, ld_local: 0, st_local: 0}
       mma_loop: {instructions: 536, mma: 4, pipes: {wgmma: 4, fp32: 128, imad: 39, int_alu: 220, uniform: 31, mufu: 32, convert: 16, lds: 23, sts: 16, ldgsts: 16, sync: 10, branch: 1}, ops: {FMUL: 96, ISETP: 96,
-          SEL: 57, IMAD: 39, PRMT: 39, FADD: 32, MUFU: 32, IADD3: 28, LDS: 21, F2FP: 16, STS: 16, UIADD3: 15}, mma_shapes: [HGMMA.64x64x16.F32.BF16], wgmma_waits: A G2 W1 A G2 W1, ldl_stl: [0, 0]}
+          SEL: 57, IMAD: 39, PRMT: 39, FADD: 32, MUFU: 32, IADD3: 28, LDS: 21, F2FP: 16, STS: 16, UIADD3: 15}, mma_shapes: [HGMMA.64x64x16.F32.BF16], wgmma_waits: (A G2 W1) x2, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
       cubin_sha256: 22609c24197570379651dd49532e0121e586cd5213c81fcb598acd6a0e9dc61d
       ptxas_rerun_identical: true
@@ -2555,7 +2688,7 @@ jit:
       mma_kind: wgmma (HGMMA x10)
       ptx: {wgmma_mma_async: 10, wgmma_wait_group: {0: 2, 1: 2}, wgmma_fence: 3, mma_sync: 0, ld_local: 0, st_local: 0}
       mma_loop: {instructions: 339, mma: 2, pipes: {wgmma: 2, fp32: 64, imad: 16, int_alu: 140, uniform: 38, mufu: 16, convert: 8, lds: 18, sts: 12, ldgsts: 14, sync: 10, branch: 1}, ops: {ISETP: 52, FMUL: 48,
-          SEL: 33, IADD3: 24, PRMT: 22, LDS: 17, IMAD: 16, FADD: 16, MUFU: 16, UIADD3: 15, STS: 12, LDGSTS: 10}, mma_shapes: [HGMMA.64x128x16.F32.BF16], wgmma_waits: A G1 W1 A G1 W1, ldl_stl: [0, 0]}
+          SEL: 33, IADD3: 24, PRMT: 22, LDS: 17, IMAD: 16, FADD: 16, MUFU: 16, UIADD3: 15, STS: 12, LDGSTS: 10}, mma_shapes: [HGMMA.64x128x16.F32.BF16], wgmma_waits: (A G1 W1) x2, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
       cubin_sha256: 03cc79cad912d6a3aace08c391fa9ea1bba0f69fb8f1b04de483668285311287
       ptxas_rerun_identical: true
@@ -2583,8 +2716,8 @@ jit:
       mma_kind: wgmma (HGMMA x24)
       ptx: {wgmma_mma_async: 24, wgmma_wait_group: {0: 2, 1: 2}, wgmma_fence: 3, mma_sync: 0, ld_local: 0, st_local: 0}
       mma_loop: {instructions: 1245, mma: 8, pipes: {wgmma: 8, fp32: 256, imad: 94, int_alu: 563, uniform: 44, mufu: 64, convert: 32, move: 2, lds: 33, sts: 24, ldgsts: 26, local: 88, sync: 10, branch: 1},
-        ops: {FMUL: 192, ISETP: 154, SEL: 143, IMAD: 94, LDL: 88, LOP3: 80, PRMT: 67, FADD: 64, MUFU: 64, IADD3: 56, SHF: 47, F2FP: 32}, mma_shapes: [HGMMA.64x64x16.F32.BF16], wgmma_waits: A G4 W1 A G4
-          W1, ldl_stl: [88, 0]}
+        ops: {FMUL: 192, ISETP: 154, SEL: 143, IMAD: 94, LDL: 88, LOP3: 80, PRMT: 67, FADD: 64, MUFU: 64, IADD3: 56, SHF: 47, F2FP: 32}, mma_shapes: [HGMMA.64x64x16.F32.BF16], wgmma_waits: (A G4 W1) x2,
+        ldl_stl: [88, 0]}
       sass_ldl_stl: [92, 96]
       cubin_sha256: 93db96c9ad33646c75c09294fcbdf5eb978b241f7b12a507638243a45df97aec
       ptxas_rerun_identical: true
@@ -2612,7 +2745,7 @@ jit:
       mma_kind: wgmma (HGMMA x12)
       ptx: {wgmma_mma_async: 12, wgmma_wait_group: {0: 2, 1: 2}, wgmma_fence: 3, mma_sync: 0, ld_local: 0, st_local: 0}
       mma_loop: {instructions: 562, mma: 4, pipes: {wgmma: 4, fp32: 128, imad: 41, int_alu: 228, uniform: 41, mufu: 32, convert: 16, lds: 23, sts: 16, ldgsts: 22, sync: 10, branch: 1}, ops: {FMUL: 96, ISETP: 90,
-          SEL: 55, IMAD: 41, PRMT: 39, IADD3: 32, FADD: 32, MUFU: 32, LDS: 21, LDGSTS: 18, F2FP: 16, STS: 16}, mma_shapes: [HGMMA.64x128x16.F32.BF16], wgmma_waits: A G2 W1 A G2 W1, ldl_stl: [0, 0]}
+          SEL: 55, IMAD: 41, PRMT: 39, IADD3: 32, FADD: 32, MUFU: 32, LDS: 21, LDGSTS: 18, F2FP: 16, STS: 16}, mma_shapes: [HGMMA.64x128x16.F32.BF16], wgmma_waits: (A G2 W1) x2, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
       cubin_sha256: d339aac07108112ea4a8a526046084cdeb8b0cad7abdb408065994ff2377c9ca
       ptxas_rerun_identical: true
@@ -2640,7 +2773,7 @@ jit:
       mma_kind: wgmma (HGMMA x20)
       ptx: {wgmma_mma_async: 20, wgmma_wait_group: {0: 2, 1: 2}, wgmma_fence: 3, mma_sync: 0, ld_local: 0, st_local: 0}
       mma_loop: {instructions: 612, mma: 4, pipes: {wgmma: 4, fp32: 128, imad: 58, int_alu: 276, uniform: 33, mufu: 32, convert: 16, lds: 23, sts: 16, ldgsts: 15, sync: 10, branch: 1}, ops: {FMUL: 96, ISETP: 86,
-          SEL: 70, IMAD: 58, PRMT: 45, FADD: 32, MUFU: 32, IADD3: 25, LOP3: 23, LDS: 21, F2FP: 16, STS: 16}, mma_shapes: [HGMMA.64x32x16.F32.BF16], wgmma_waits: A G2 W1 A G2 W1, ldl_stl: [0, 0]}
+          SEL: 70, IMAD: 58, PRMT: 45, FADD: 32, MUFU: 32, IADD3: 25, LOP3: 23, LDS: 21, F2FP: 16, STS: 16}, mma_shapes: [HGMMA.64x32x16.F32.BF16], wgmma_waits: (A G2 W1) x2, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
       cubin_sha256: 9db65136e9617753b8998610be7b63ca221907b5c73153185e81c49882a61419
       ptxas_rerun_identical: true
@@ -2668,7 +2801,7 @@ jit:
       mma_kind: wgmma (HGMMA x18)
       ptx: {wgmma_mma_async: 18, wgmma_wait_group: {0: 2, 1: 2}, wgmma_fence: 3, mma_sync: 0, ld_local: 0, st_local: 0}
       mma_loop: {instructions: 205, mma: 2, pipes: {wgmma: 2, fp32: 32, imad: 15, int_alu: 73, uniform: 29, mufu: 8, convert: 4, lds: 16, sts: 6, ldgsts: 9, sync: 10, branch: 1}, ops: {ISETP: 29, FMUL: 24,
-          SEL: 18, LDS: 15, IMAD: 15, UIADD3: 12, IADD3: 12, PRMT: 9, FADD: 8, MUFU: 8, UISETP: 6, STS: 6}, mma_shapes: [HGMMA.64x16x16.F32.BF16], wgmma_waits: A G1 W1 A G1 W1, ldl_stl: [0, 0]}
+          SEL: 18, LDS: 15, IMAD: 15, UIADD3: 12, IADD3: 12, PRMT: 9, FADD: 8, MUFU: 8, UISETP: 6, STS: 6}, mma_shapes: [HGMMA.64x16x16.F32.BF16], wgmma_waits: (A G1 W1) x2, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
       cubin_sha256: a68a867fc1e0dd842c958cb9c41a86f23e97b34d32b65bfd55e275e25255367f
       ptxas_rerun_identical: true
@@ -2948,7 +3081,7 @@ jit:
       mma_kind: wgmma (HGMMA x12)
       ptx: {wgmma_mma_async: 12, wgmma_wait_group: {0: 2, 1: 2}, wgmma_fence: 3, mma_sync: 0, ld_local: 0, st_local: 0}
       mma_loop: {instructions: 521, mma: 4, pipes: {wgmma: 4, fp32: 128, imad: 30, int_alu: 219, uniform: 24, mufu: 32, convert: 16, lds: 23, sts: 16, ldgsts: 18, sync: 10, branch: 1}, ops: {FMUL: 96, ISETP: 95,
-          SEL: 56, PRMT: 39, FADD: 32, MUFU: 32, IMAD: 30, IADD3: 28, LDS: 21, F2FP: 16, STS: 16, LDGSTS: 14}, mma_shapes: [HGMMA.64x64x16.F32.BF16], wgmma_waits: A G2 W1 A G2 W1, ldl_stl: [0, 0]}
+          SEL: 56, PRMT: 39, FADD: 32, MUFU: 32, IMAD: 30, IADD3: 28, LDS: 21, F2FP: 16, STS: 16, LDGSTS: 14}, mma_shapes: [HGMMA.64x64x16.F32.BF16], wgmma_waits: (A G2 W1) x2, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
       cubin_sha256: 9659cca4f7f22746a1496917e80359f11e21076a4b2f80122eae4efeeecfe0a2
       ptxas_rerun_identical: true
@@ -3455,9 +3588,9 @@ jit:
       mma_loop: {instructions: 171, mma: 4, pipes: {wgmma: 4, fp32: 66, imad: 18, int_alu: 28, uniform: 29, ldg: 3, lds: 3, ldgsts: 14, sync: 5, branch: 1}, ops: {FFMA: 64, IMAD: 18, IADD3: 13, LDGSTS: 12,
           UIADD3: 11, ISETP: 7, UMOV: 6, SEL: 5, ULEA: 4, QGMMA: 4, LDG: 3, LDS: 3}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: b6020db4ce9e45ffebca9d6ba3179cc3bbdd2dd3f5b67cb654c3517e4134edc2
+      cubin_sha256: a1da0f02207e2c8c26577b4b70834a5c80bb1bc94c11e849f82b689d81630a55
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.14/fused_moe_fp8block/w13/M32/own
       family: moe_triton_fp8_block
       engine: sglang-0.5.14
@@ -3483,9 +3616,9 @@ jit:
       mma_loop: {instructions: 171, mma: 4, pipes: {wgmma: 4, fp32: 66, imad: 18, int_alu: 28, uniform: 29, ldg: 3, lds: 3, ldgsts: 14, sync: 5, branch: 1}, ops: {FFMA: 64, IMAD: 18, IADD3: 13, LDGSTS: 12,
           UIADD3: 11, ISETP: 7, UMOV: 6, SEL: 5, ULEA: 4, QGMMA: 4, LDG: 3, LDS: 3}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: b6020db4ce9e45ffebca9d6ba3179cc3bbdd2dd3f5b67cb654c3517e4134edc2
+      cubin_sha256: a1da0f02207e2c8c26577b4b70834a5c80bb1bc94c11e849f82b689d81630a55
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.14/fused_moe_fp8block/w13/M32/vllmcfg
       family: moe_triton_fp8_block
       engine: sglang-0.5.14
@@ -3511,9 +3644,9 @@ jit:
       mma_loop: {instructions: 126, mma: 8, pipes: {wgmma: 8, fp32: 20, imad: 20, int_alu: 22, uniform: 30, move: 1, ldg: 5, lds: 3, ldgsts: 11, sync: 5, branch: 1}, ops: {IMAD: 20, FFMA: 16, UIADD3: 14,
           IADD3: 10, LDGSTS: 9, UMOV: 8, QGMMA: 8, ISETP: 6, LDG: 5, FMUL: 4, SEL: 3, LDS: 3}, mma_shapes: [QGMMA.64x16x32.F32.E4M3.E4M3], wgmma_waits: A G8 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: b4765b524177f387a05412e0af1414a4853c579bbf7c115eb99742ad37680520
+      cubin_sha256: 966216aedf1b9e8b819be2d53815812bee4bb05192ef5fe0fee983c5062255fc
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.14/fused_moe_fp8block/w13/M4096/own
       family: moe_triton_fp8_block
       engine: sglang-0.5.14
@@ -3539,9 +3672,9 @@ jit:
       mma_loop: {instructions: 171, mma: 4, pipes: {wgmma: 4, fp32: 66, imad: 18, int_alu: 28, uniform: 29, ldg: 3, lds: 3, ldgsts: 14, sync: 5, branch: 1}, ops: {FFMA: 64, IMAD: 18, IADD3: 13, LDGSTS: 12,
           UIADD3: 11, ISETP: 7, UMOV: 6, SEL: 5, ULEA: 4, QGMMA: 4, LDG: 3, LDS: 3}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: b6020db4ce9e45ffebca9d6ba3179cc3bbdd2dd3f5b67cb654c3517e4134edc2
+      cubin_sha256: a1da0f02207e2c8c26577b4b70834a5c80bb1bc94c11e849f82b689d81630a55
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.14/fused_moe_fp8block/w2/M256/own
       family: moe_triton_fp8_block
       engine: sglang-0.5.14
@@ -3567,9 +3700,9 @@ jit:
       mma_loop: {instructions: 170, mma: 4, pipes: {wgmma: 4, fp32: 66, imad: 16, int_alu: 29, uniform: 28, move: 1, ldg: 3, lds: 3, ldgsts: 14, sync: 5, branch: 1}, ops: {FFMA: 64, IMAD: 16, IADD3: 14,
           LDGSTS: 12, UIADD3: 11, ISETP: 8, UMOV: 5, SEL: 5, ULEA: 4, QGMMA: 4, LDG: 3, LDS: 3}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 2e461e3de15e363d28a661f59b3475a741b3ac3a9703ad87601ff4b8514887cf
+      cubin_sha256: ec5fb6c16198b3836bdb375953119fefede2a48008cbf0366572022dc5d0492c
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.14/fused_moe_fp8block/w2/M32/own
       family: moe_triton_fp8_block
       engine: sglang-0.5.14
@@ -3595,9 +3728,9 @@ jit:
       mma_loop: {instructions: 170, mma: 4, pipes: {wgmma: 4, fp32: 66, imad: 16, int_alu: 29, uniform: 28, move: 1, ldg: 3, lds: 3, ldgsts: 14, sync: 5, branch: 1}, ops: {FFMA: 64, IMAD: 16, IADD3: 14,
           LDGSTS: 12, UIADD3: 11, ISETP: 8, UMOV: 5, SEL: 5, ULEA: 4, QGMMA: 4, LDG: 3, LDS: 3}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 2e461e3de15e363d28a661f59b3475a741b3ac3a9703ad87601ff4b8514887cf
+      cubin_sha256: ec5fb6c16198b3836bdb375953119fefede2a48008cbf0366572022dc5d0492c
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.14/fused_moe_fp8block/w2/M32/vllmcfg
       family: moe_triton_fp8_block
       engine: sglang-0.5.14
@@ -3623,9 +3756,9 @@ jit:
       mma_loop: {instructions: 130, mma: 8, pipes: {wgmma: 8, fp32: 20, imad: 18, int_alu: 23, uniform: 35, move: 1, ldg: 5, lds: 3, ldgsts: 11, sync: 5, branch: 1}, ops: {IMAD: 18, FFMA: 16, UIADD3: 14,
           UMOV: 13, IADD3: 11, LDGSTS: 9, QGMMA: 8, ISETP: 6, LDG: 5, FMUL: 4, SEL: 3, LDS: 3}, mma_shapes: [QGMMA.64x16x32.F32.E4M3.E4M3], wgmma_waits: A G8 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 19a262ebddade1858ab522e18963ea9c9bb18c37c3e5cf690a10724e3f06da2e
+      cubin_sha256: 87839e7eb92a489720629f4bc9e29059b60b00238fe45e3f1e4e70da5a2b3e81
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.14/fused_moe_fp8block/w2/M4096/own
       family: moe_triton_fp8_block
       engine: sglang-0.5.14
@@ -3651,9 +3784,9 @@ jit:
       mma_loop: {instructions: 170, mma: 4, pipes: {wgmma: 4, fp32: 66, imad: 16, int_alu: 29, uniform: 28, move: 1, ldg: 3, lds: 3, ldgsts: 14, sync: 5, branch: 1}, ops: {FFMA: 64, IMAD: 16, IADD3: 14,
           LDGSTS: 12, UIADD3: 11, ISETP: 8, UMOV: 5, SEL: 5, ULEA: 4, QGMMA: 4, LDG: 3, LDS: 3}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 2e461e3de15e363d28a661f59b3475a741b3ac3a9703ad87601ff4b8514887cf
+      cubin_sha256: ec5fb6c16198b3836bdb375953119fefede2a48008cbf0366572022dc5d0492c
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: vllm-0.25/fused_moe_fp8block/w13/M256
       family: moe_triton_fp8_block
       engine: vllm-0.25
@@ -3679,9 +3812,9 @@ jit:
       mma_loop: {instructions: 262, mma: 4, pipes: {wgmma: 4, fp32: 128, imad: 10, int_alu: 52, uniform: 32, move: 1, ldg: 3, lds: 11, sts: 1, ldgsts: 14, sync: 5, branch: 1}, ops: {FMUL: 64, FFMA: 64,
           IADD3: 27, UIADD3: 15, ISETP: 12, LDGSTS: 12, LDS: 11, IMAD: 10, SEL: 10, UMOV: 5, ULEA: 4, QGMMA: 4}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: fb3f4450ab805dbc527384d5aa62e587e7df2ead6828c3cf1d58af2cf455cd83
+      cubin_sha256: 79e368b1e53121908c33e1dc490a6daeafacf038201d8f424aec6f500edc26f8
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: vllm-0.25/fused_moe_fp8block/w13/M32
       family: moe_triton_fp8_block
       engine: vllm-0.25
@@ -3707,9 +3840,9 @@ jit:
       mma_loop: {instructions: 161, mma: 8, pipes: {wgmma: 8, fp32: 32, imad: 13, int_alu: 37, uniform: 43, ldg: 5, lds: 5, sts: 1, ldgsts: 11, sync: 5, branch: 1}, ops: {IADD3: 23, UIADD3: 20, FMUL: 16,
           FFMA: 16, IMAD: 13, LDGSTS: 9, UMOV: 8, QGMMA: 8, ISETP: 7, UISETP: 6, LDG: 5, LDS: 5}, mma_shapes: [QGMMA.64x16x32.F32.E4M3.E4M3], wgmma_waits: A G8 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: d5c013085f91f051367a000232243886a40523dfce982046e2d6e4a218a1c6d4
+      cubin_sha256: aa1ad5f6eb022c99d158b366b2131fc81518d8ed177a467f92e20cd9007000b8
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: vllm-0.25/fused_moe_fp8block/w13/M4096
       family: moe_triton_fp8_block
       engine: vllm-0.25
@@ -3735,9 +3868,9 @@ jit:
       mma_loop: {instructions: 262, mma: 4, pipes: {wgmma: 4, fp32: 128, imad: 10, int_alu: 52, uniform: 32, move: 1, ldg: 3, lds: 11, sts: 1, ldgsts: 14, sync: 5, branch: 1}, ops: {FMUL: 64, FFMA: 64,
           IADD3: 27, UIADD3: 15, ISETP: 12, LDGSTS: 12, LDS: 11, IMAD: 10, SEL: 10, UMOV: 5, ULEA: 4, QGMMA: 4}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: fb3f4450ab805dbc527384d5aa62e587e7df2ead6828c3cf1d58af2cf455cd83
+      cubin_sha256: 79e368b1e53121908c33e1dc490a6daeafacf038201d8f424aec6f500edc26f8
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: vllm-0.25/fused_moe_fp8block/w2/M256
       family: moe_triton_fp8_block
       engine: vllm-0.25
@@ -3763,9 +3896,9 @@ jit:
       mma_loop: {instructions: 262, mma: 4, pipes: {wgmma: 4, fp32: 128, imad: 7, int_alu: 53, uniform: 32, move: 3, ldg: 3, lds: 11, sts: 1, ldgsts: 14, sync: 5, branch: 1}, ops: {FMUL: 64, FFMA: 64, IADD3: 28,
           UIADD3: 15, ISETP: 12, LDGSTS: 12, LDS: 11, SEL: 10, IMAD: 7, UMOV: 5, ULEA: 4, QGMMA: 4}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 70ffc5e78986384a2676e50d30ba7a2f245b4dc6c7283c2bbbaf0766a06b4a04
+      cubin_sha256: 63c06f524907db01fc91be598ef564079b3e69e24b182ba4d8f7d3acbbb439be
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: vllm-0.25/fused_moe_fp8block/w2/M32
       family: moe_triton_fp8_block
       engine: vllm-0.25
@@ -3791,9 +3924,9 @@ jit:
       mma_loop: {instructions: 167, mma: 8, pipes: {wgmma: 8, fp32: 32, imad: 17, int_alu: 37, uniform: 43, move: 2, ldg: 5, lds: 5, sts: 1, ldgsts: 11, sync: 5, branch: 1}, ops: {IADD3: 23, UIADD3: 20,
           IMAD: 17, FMUL: 16, FFMA: 16, LDGSTS: 9, UMOV: 8, QGMMA: 8, ISETP: 7, UISETP: 6, LDG: 5, LDS: 5}, mma_shapes: [QGMMA.64x16x32.F32.E4M3.E4M3], wgmma_waits: A G8 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: c6ed67cb7f379d66b9c44c8f803cf256a07e1c44c60e07177234cd403bae98f7
+      cubin_sha256: 3c6e920af6bfed1dd6d2621747cdd4b0497de1af302406cabaa4e0393900a777
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: vllm-0.25/fused_moe_fp8block/w2/M4096
       family: moe_triton_fp8_block
       engine: vllm-0.25
@@ -3819,9 +3952,9 @@ jit:
       mma_loop: {instructions: 262, mma: 4, pipes: {wgmma: 4, fp32: 128, imad: 7, int_alu: 53, uniform: 32, move: 3, ldg: 3, lds: 11, sts: 1, ldgsts: 14, sync: 5, branch: 1}, ops: {FMUL: 64, FFMA: 64, IADD3: 28,
           UIADD3: 15, ISETP: 12, LDGSTS: 12, LDS: 11, SEL: 10, IMAD: 7, UMOV: 5, ULEA: 4, QGMMA: 4}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 70ffc5e78986384a2676e50d30ba7a2f245b4dc6c7283c2bbbaf0766a06b4a04
+      cubin_sha256: 63c06f524907db01fc91be598ef564079b3e69e24b182ba4d8f7d3acbbb439be
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/fused_moe_fp8block/w13/M256/own
       family: moe_triton_fp8_block
       engine: sglang-0.5.21
@@ -3847,9 +3980,9 @@ jit:
       mma_loop: {instructions: 176, mma: 4, pipes: {wgmma: 4, fp32: 66, imad: 18, int_alu: 29, uniform: 26, move: 1, ldg: 3, lds: 7, ldgsts: 14, sync: 7, branch: 1}, ops: {FFMA: 64, IMAD: 18, IADD3: 13,
           LDGSTS: 12, UIADD3: 10, ISETP: 8, UMOV: 8, LDS: 7, SEL: 6, QGMMA: 4, LDG: 3, BAR: 2}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: ae1b261c5a73de8e19ec08fc6834f10afe336267087dc2361dfa8ed768247fd7
+      cubin_sha256: eabdad959411fc57f201c3287e4d4af1425bd14e3072c95dff6562ecb85ce4d6
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/fused_moe_fp8block/w13/M32/own
       family: moe_triton_fp8_block
       engine: sglang-0.5.21
@@ -3875,9 +4008,9 @@ jit:
       mma_loop: {instructions: 176, mma: 4, pipes: {wgmma: 4, fp32: 66, imad: 18, int_alu: 29, uniform: 26, move: 1, ldg: 3, lds: 7, ldgsts: 14, sync: 7, branch: 1}, ops: {FFMA: 64, IMAD: 18, IADD3: 13,
           LDGSTS: 12, UIADD3: 10, ISETP: 8, UMOV: 8, LDS: 7, SEL: 6, QGMMA: 4, LDG: 3, BAR: 2}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: ae1b261c5a73de8e19ec08fc6834f10afe336267087dc2361dfa8ed768247fd7
+      cubin_sha256: eabdad959411fc57f201c3287e4d4af1425bd14e3072c95dff6562ecb85ce4d6
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/fused_moe_fp8block/w13/M32/vllmcfg
       family: moe_triton_fp8_block
       engine: sglang-0.5.21
@@ -3903,9 +4036,9 @@ jit:
       mma_loop: {instructions: 130, mma: 8, pipes: {wgmma: 8, fp32: 20, imad: 19, int_alu: 21, uniform: 30, move: 1, ldg: 5, lds: 7, ldgsts: 11, sync: 7, branch: 1}, ops: {IMAD: 19, FFMA: 16, UIADD3: 14,
           IADD3: 10, LDGSTS: 9, UMOV: 8, QGMMA: 8, LDS: 7, ISETP: 6, LDG: 5, FMUL: 4, SEL: 3}, mma_shapes: [QGMMA.64x16x32.F32.E4M3.E4M3], wgmma_waits: A G8 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: d69b864abca72290891d59490ab3d92a9bba338d9687a45aef4714bb18b8b078
+      cubin_sha256: f93ea63954fb886b8bfd555718a4540746032c1fee13252e583af8143b47f8e9
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/fused_moe_fp8block/w13/M4096/own
       family: moe_triton_fp8_block
       engine: sglang-0.5.21
@@ -3931,9 +4064,9 @@ jit:
       mma_loop: {instructions: 176, mma: 4, pipes: {wgmma: 4, fp32: 66, imad: 18, int_alu: 29, uniform: 26, move: 1, ldg: 3, lds: 7, ldgsts: 14, sync: 7, branch: 1}, ops: {FFMA: 64, IMAD: 18, IADD3: 13,
           LDGSTS: 12, UIADD3: 10, ISETP: 8, UMOV: 8, LDS: 7, SEL: 6, QGMMA: 4, LDG: 3, BAR: 2}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: c129be43701c78d072027886274f4af8dbd25714d5e07c2c9e16220e5dc88dbb
+      cubin_sha256: ce62895fa0a87bae0f4b7854956e4c2d885f6df7051dd0d94af0e1b4f0a59c1f
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/fused_moe_fp8block/w2/M256/own
       family: moe_triton_fp8_block
       engine: sglang-0.5.21
@@ -3959,9 +4092,9 @@ jit:
       mma_loop: {instructions: 178, mma: 4, pipes: {wgmma: 4, fp32: 66, imad: 17, int_alu: 31, uniform: 27, move: 1, ldg: 3, lds: 7, ldgsts: 14, sync: 7, branch: 1}, ops: {FFMA: 64, IMAD: 17, IADD3: 13,
           LDGSTS: 12, UIADD3: 10, UMOV: 9, ISETP: 9, LDS: 7, SEL: 6, QGMMA: 4, LDG: 3, BAR: 2}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 16da33e6466267116a4b4c7d35fbd07f3ba5c011173e9e4cd0ab4f8673a79d68
+      cubin_sha256: 359d9292bb800494465fe1277d2e8426a76f2eeffe138f0829bc23293b4d3592
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/fused_moe_fp8block/w2/M32/own
       family: moe_triton_fp8_block
       engine: sglang-0.5.21
@@ -3987,9 +4120,9 @@ jit:
       mma_loop: {instructions: 178, mma: 4, pipes: {wgmma: 4, fp32: 66, imad: 16, int_alu: 32, uniform: 27, move: 1, ldg: 3, lds: 7, ldgsts: 14, sync: 7, branch: 1}, ops: {FFMA: 64, IMAD: 16, IADD3: 15,
           LDGSTS: 12, UIADD3: 10, UMOV: 9, ISETP: 9, LDS: 7, SEL: 6, QGMMA: 4, LDG: 3, BAR: 2}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: ee0e89c09fde60285dcda9141aa92978eebef4ceb79a24ae679734c485732606
+      cubin_sha256: 07fdb0245a70aa19269e5a98e21de0c8de8b3692d26301a77754d870b09dadcd
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/fused_moe_fp8block/w2/M32/vllmcfg
       family: moe_triton_fp8_block
       engine: sglang-0.5.21
@@ -4015,9 +4148,9 @@ jit:
       mma_loop: {instructions: 131, mma: 8, pipes: {wgmma: 8, fp32: 20, imad: 19, int_alu: 22, uniform: 30, move: 1, ldg: 5, lds: 7, ldgsts: 11, sync: 7, branch: 1}, ops: {IMAD: 19, FFMA: 16, UIADD3: 14,
           IADD3: 11, LDGSTS: 9, UMOV: 8, QGMMA: 8, LDS: 7, ISETP: 6, LDG: 5, FMUL: 4, SEL: 3}, mma_shapes: [QGMMA.64x16x32.F32.E4M3.E4M3], wgmma_waits: A G8 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 79b8ce287a8f82fc0685dd717e27f71c1157f500446f57ba598487a71e8cec6d
+      cubin_sha256: 0e309afdff3974e13cf882ad6b259894ab77524afbe428b3bfbb3b2850d4eab7
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/fused_moe_fp8block/w2/M4096/own
       family: moe_triton_fp8_block
       engine: sglang-0.5.21
@@ -4043,9 +4176,9 @@ jit:
       mma_loop: {instructions: 178, mma: 4, pipes: {wgmma: 4, fp32: 66, imad: 17, int_alu: 31, uniform: 27, move: 1, ldg: 3, lds: 7, ldgsts: 14, sync: 7, branch: 1}, ops: {FFMA: 64, IMAD: 17, IADD3: 13,
           LDGSTS: 12, UIADD3: 10, UMOV: 9, ISETP: 9, LDS: 7, SEL: 6, QGMMA: 4, LDG: 3, BAR: 2}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 16da33e6466267116a4b4c7d35fbd07f3ba5c011173e9e4cd0ab4f8673a79d68
+      cubin_sha256: 359d9292bb800494465fe1277d2e8426a76f2eeffe138f0829bc23293b4d3592
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: vllm-0.30/fused_moe_fp8block/w13/M256
       family: moe_triton_fp8_block
       engine: vllm-0.30
@@ -4071,9 +4204,9 @@ jit:
       mma_loop: {instructions: 269, mma: 4, pipes: {wgmma: 4, fp32: 128, imad: 12, int_alu: 53, uniform: 31, ldg: 3, lds: 15, sts: 1, ldgsts: 14, sync: 7, branch: 1}, ops: {FMUL: 64, FFMA: 64, IADD3: 27,
           LDS: 15, UIADD3: 14, ISETP: 13, IMAD: 12, LDGSTS: 12, SEL: 11, UMOV: 9, QGMMA: 4, LDG: 3}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 6aa733a795237738489b4104b8ceb7d4cd0918980bee0d9b9611f99e34ed12a9
+      cubin_sha256: efc6b34b1911b03c71fae26e83c1f03f89a9c05198a71ffb83ce7dcd37a87c99
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: vllm-0.30/fused_moe_fp8block/w13/M32
       family: moe_triton_fp8_block
       engine: vllm-0.30
@@ -4099,9 +4232,9 @@ jit:
       mma_loop: {instructions: 167, mma: 8, pipes: {wgmma: 8, fp32: 32, imad: 15, int_alu: 36, uniform: 42, ldg: 5, lds: 9, sts: 1, ldgsts: 11, sync: 7, branch: 1}, ops: {IADD3: 23, UIADD3: 20, FMUL: 16,
           FFMA: 16, IMAD: 15, LDS: 9, LDGSTS: 9, UMOV: 8, QGMMA: 8, ISETP: 7, UISETP: 6, LDG: 5}, mma_shapes: [QGMMA.64x16x32.F32.E4M3.E4M3], wgmma_waits: A G8 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: ab9ee0cc7109358ad93986868583fb9b6925d539a4f9616fbede428a684f664b
+      cubin_sha256: fcac65139db9d17fd0af473103df1190f3f92dafca6cde973adde9e6119502cc
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: vllm-0.30/fused_moe_fp8block/w13/M4096
       family: moe_triton_fp8_block
       engine: vllm-0.30
@@ -4127,9 +4260,9 @@ jit:
       mma_loop: {instructions: 269, mma: 4, pipes: {wgmma: 4, fp32: 128, imad: 12, int_alu: 53, uniform: 31, ldg: 3, lds: 15, sts: 1, ldgsts: 14, sync: 7, branch: 1}, ops: {FMUL: 64, FFMA: 64, IADD3: 27,
           LDS: 15, UIADD3: 14, ISETP: 13, IMAD: 12, LDGSTS: 12, SEL: 11, UMOV: 9, QGMMA: 4, LDG: 3}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 6aa733a795237738489b4104b8ceb7d4cd0918980bee0d9b9611f99e34ed12a9
+      cubin_sha256: efc6b34b1911b03c71fae26e83c1f03f89a9c05198a71ffb83ce7dcd37a87c99
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: vllm-0.30/fused_moe_fp8block/w2/M256
       family: moe_triton_fp8_block
       engine: vllm-0.30
@@ -4155,9 +4288,9 @@ jit:
       mma_loop: {instructions: 271, mma: 4, pipes: {wgmma: 4, fp32: 128, imad: 11, int_alu: 54, uniform: 31, move: 2, ldg: 3, lds: 15, sts: 1, ldgsts: 14, sync: 7, branch: 1}, ops: {FMUL: 64, FFMA: 64,
           IADD3: 28, LDS: 15, UIADD3: 14, ISETP: 13, LDGSTS: 12, IMAD: 11, SEL: 11, UMOV: 9, QGMMA: 4, LDG: 3}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 7680f808e698b3b813b9e7fde108af13bc4edc271d4877a7385038f0d1284045
+      cubin_sha256: e3defc6888deaba8e0c85d863d24440e4cf5e5aee74530d380523c5d9d0a5138
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: vllm-0.30/fused_moe_fp8block/w2/M32
       family: moe_triton_fp8_block
       engine: vllm-0.30
@@ -4183,9 +4316,9 @@ jit:
       mma_loop: {instructions: 173, mma: 8, pipes: {wgmma: 8, fp32: 32, imad: 18, int_alu: 36, uniform: 42, move: 3, ldg: 5, lds: 9, sts: 1, ldgsts: 11, sync: 7, branch: 1}, ops: {IADD3: 23, UIADD3: 20,
           IMAD: 18, FMUL: 16, FFMA: 16, LDS: 9, LDGSTS: 9, UMOV: 8, QGMMA: 8, ISETP: 7, UISETP: 6, LDG: 5}, mma_shapes: [QGMMA.64x16x32.F32.E4M3.E4M3], wgmma_waits: A G8 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 806f31118e5073ac64decfa0cf7fb56adb9ca171fe971f5de404f6f64bc4ac73
+      cubin_sha256: 64c8bf44e4480d5b9b44ea8fb6cf8c2047e906587f07e58ec7f483a27c3ad0c3
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: vllm-0.30/fused_moe_fp8block/w2/M4096
       family: moe_triton_fp8_block
       engine: vllm-0.30
@@ -4211,9 +4344,9 @@ jit:
       mma_loop: {instructions: 271, mma: 4, pipes: {wgmma: 4, fp32: 128, imad: 11, int_alu: 54, uniform: 31, move: 2, ldg: 3, lds: 15, sts: 1, ldgsts: 14, sync: 7, branch: 1}, ops: {FMUL: 64, FFMA: 64,
           IADD3: 28, LDS: 15, UIADD3: 14, ISETP: 13, LDGSTS: 12, IMAD: 11, SEL: 11, UMOV: 9, QGMMA: 4, LDG: 3}, mma_shapes: [QGMMA.64x128x32.F32.E4M3.E4M3], wgmma_waits: A G4 W0, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 7680f808e698b3b813b9e7fde108af13bc4edc271d4877a7385038f0d1284045
+      cubin_sha256: e3defc6888deaba8e0c85d863d24440e4cf5e5aee74530d380523c5d9d0a5138
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     msa_index_score:
     - label: sglang-0.5.21/msa/prefill_score/isl8192/bf16/_flash_attn_fwd_with_block_score_kernel/cfg3
       family: msa_index_score
@@ -4241,9 +4374,9 @@ jit:
         ops: {IMAD: 155, ISETP: 119, VIADD: 50, FSEL: 48, FMNMX: 35, FMUL: 32, FADD: 32, LEA: 28, SEL: 24, BRA: 18, LOP3: 17, LDS: 11}, mma_shapes: [HGMMA.64x64x16.F32.BF16], wgmma_waits: A G8 W0, ldl_stl: [
           0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 28f1a4df4a8c29e00734e8a6e6302b13d9290fbfd6dd9f8107184d667cee3142
+      cubin_sha256: f66b44b173669b5f1d392194e822f314aa8813f6d01afa5986cc658a14c9c04f
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/msa/prefill_score/isl8192/bf16/_flash_attn_fwd_with_block_score_kernel/cfg4
       family: msa_index_score
       engine: sglang-0.5.21
@@ -4270,9 +4403,9 @@ jit:
         ops: {IMAD: 139, ISETP: 106, FSEL: 48, LOP3: 39, FMNMX: 35, FMUL: 32, FADD: 32, VIADD: 28, LEA: 26, SEL: 26, LDS: 22, BRA: 18}, mma_shapes: [HGMMA.64x64x16.F32.BF16], wgmma_waits: A G8 W0, ldl_stl: [
           0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: db9eb35ee3f03a9de189270d1081bab6dad20240b25ef09b238c020deb415a42
+      cubin_sha256: 2da29ab56ea9cacca4ad7ef89de388dcc2e412d7a4333074776ef8916e64bdaf
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/msa/prefill_score/isl8192/bf16/_flash_attn_fwd_with_block_score_kernel/cfg7
       family: msa_index_score
       engine: sglang-0.5.21
@@ -4299,9 +4432,9 @@ jit:
         ops: {ISETP: 166, IMAD: 152, FSEL: 96, VIADD: 66, FMNMX: 66, FMUL: 64, FADD: 64, LEA: 28, SEL: 24, UIADD3: 18, BRA: 18, LOP3: 16}, mma_shapes: [HGMMA.64x128x16.F32.BF16], wgmma_waits: A G8 W0, ldl_stl: [
           0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: c4aac68fd021ec5322952ee22cc962701662d155608b0aa5651cbe13c6d57fa2
+      cubin_sha256: 726c7c4260b875560bf277df0652698288ecebd5208b91b488a57639f0c91c4b
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/msa/prefill_score/isl8192/bf16/_flash_attn_fwd_with_block_score_kernel/cfg8
       family: msa_index_score
       engine: sglang-0.5.21
@@ -4328,9 +4461,9 @@ jit:
         ops: {ISETP: 154, IMAD: 152, FSEL: 96, FMNMX: 66, FMUL: 64, FADD: 64, LOP3: 54, VIADD: 28, LEA: 26, SEL: 26, LDS: 19, UIADD3: 18}, mma_shapes: [HGMMA.64x128x16.F32.BF16], wgmma_waits: A G8 W0, ldl_stl: [
           0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 411fdca175bd17b518a7081750a52531ec8bac48eb9b2c6090c22fa37631d7a2
+      cubin_sha256: 26fa2e54d941a3082f5617509b98a08cef344ff76bb3f89e58b59475d89bb79b
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/msa/prefill_score/isl8192/bf16/_topk_index_kernel/cfg0
       family: msa_index_score
       engine: sglang-0.5.21
@@ -4356,9 +4489,9 @@ jit:
       mma_loop: {instructions: 12055, mma: 0, pipes: {fp32: 2760, imad: 1707, int_alu: 3625, uniform: 1, convert: 75, move: 1800, ldg: 8, lds: 936, sts: 960, sync: 180, branch: 3}, ops: {LOP3: 2443, SHFL: 1800,
           IMAD: 1707, SEL: 1108, FMUL: 960, STS: 960, FFMA: 944, LDS: 936, FSETP: 600, FADD: 240, BAR: 180, I2FP: 75}, mma_shapes: [], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: f6ba8e2761daaf460760fd76d612f3fbe7127bb7454950e9d34d5c0f19805761
+      cubin_sha256: 439286a2226202ebcac91b48a5979be88a664ccb5f68561d804599e0bd78025a
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/msa/prefill_score/isl8192/bf16/_topk_index_kernel/cfg1
       family: msa_index_score
       engine: sglang-0.5.21
@@ -4384,9 +4517,9 @@ jit:
       mma_loop: {instructions: 5437, mma: 0, pipes: {fp32: 1190, imad: 834, int_alu: 1643, uniform: 1, convert: 17, move: 833, ldg: 4, lds: 384, sts: 384, sync: 144, branch: 3}, ops: {LOP3: 1110, IMAD: 834,
           SHFL: 832, SEL: 512, FFMA: 416, FMUL: 412, STS: 384, LDS: 384, FSETP: 258, BAR: 144, FADD: 96, I2FP: 17}, mma_shapes: [], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [1, 1]
-      cubin_sha256: 80bc5435ae81c5170c3e02941ac7f26668df3a0f90573deb1e2e58714114d736
+      cubin_sha256: 276ef9f5614bd248d57769c8d41263bb92c8e7fe4476806691ef5b1fc999e569
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/msa/prefill_score/isl8192/bf16/_topk_index_kernel/cfg2
       family: msa_index_score
       engine: sglang-0.5.21
@@ -4412,9 +4545,9 @@ jit:
       mma_loop: {instructions: 2677, mma: 0, pipes: {fp32: 560, imad: 417, int_alu: 740, uniform: 1, convert: 7, move: 419, ldg: 2, lds: 192, sts: 192, sync: 144, branch: 3}, ops: {LOP3: 493, IMAD: 417,
           SHFL: 416, SEL: 232, FMUL: 206, STS: 192, LDS: 192, FFMA: 184, BAR: 144, FSETP: 117, FADD: 48, ISETP: 9}, mma_shapes: [], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [1, 1]
-      cubin_sha256: fe1ca318b63a6fa5d1ff3dce7b12e97807e69c0b2938ef9f693a9e7e62d7eb53
+      cubin_sha256: f8c2a199ab792ab74b2abd9060c9ce4157012472c5c92f9993658ea1a78c1304
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/msa/prefill_score/isl8192/bf16/_topk_index_kernel/cfg3
       family: msa_index_score
       engine: sglang-0.5.21
@@ -4440,9 +4573,9 @@ jit:
       mma_loop: {instructions: 1346, mma: 0, pipes: {fp32: 263, imad: 208, int_alu: 326, uniform: 1, move: 208, ldg: 1, lds: 96, sts: 96, sync: 144, branch: 3}, ops: {LOP3: 211, IMAD: 208, SHFL: 208, BAR: 144,
           SEL: 105, FMUL: 103, STS: 96, LDS: 96, FFMA: 81, FSETP: 53, FADD: 24, ISETP: 6}, mma_shapes: [], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 4b7087d27fb9603956fe20c13c3b5295e46ad40e5c94df566ae936c231a25d8a
+      cubin_sha256: 7245fc3dc3314cad31dee538e7ba434c242928ca795b48025bca25de61066b2e
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/msa/prefill_score/isl8192/bf16/_topk_index_kernel/cfg4
       family: msa_index_score
       engine: sglang-0.5.21
@@ -4468,9 +4601,9 @@ jit:
       mma_loop: {instructions: 2052, mma: 0, pipes: {fp32: 456, imad: 336, int_alu: 606, uniform: 1, convert: 4, move: 336, ldg: 2, lds: 112, sts: 112, sync: 84, branch: 3}, ops: {LOP3: 402, IMAD: 336,
           SHFL: 336, SEL: 190, FMUL: 166, FFMA: 162, STS: 112, LDS: 112, FSETP: 96, BAR: 84, FADD: 28, ISETP: 9}, mma_shapes: [], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 65a127a20f1701447b18f2b1cf4c653bd4b57588923ebeff020808ed1835f68e
+      cubin_sha256: 76d02da5746963de47afae89912c8979ba979cf68b59ad6593b62a364e5835ec
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/msa/prefill_score/isl8192/bf16/_topk_index_kernel/cfg5
       family: msa_index_score
       engine: sglang-0.5.21
@@ -4496,9 +4629,9 @@ jit:
       mma_loop: {instructions: 1019, mma: 0, pipes: {fp32: 213, imad: 168, int_alu: 268, uniform: 2, move: 168, ldg: 1, lds: 56, sts: 56, sync: 84, branch: 3}, ops: {LOP3: 169, IMAD: 168, SHFL: 168, SEL: 88,
           BAR: 84, FMUL: 83, FFMA: 71, STS: 56, LDS: 56, FSETP: 43, FADD: 14, ISETP: 7}, mma_shapes: [], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: e05d68bc3889642d1f1f4d8f865032a0dbbc6e3db391eab41da3b210e238157e
+      cubin_sha256: 0032a0843ecbd938cd2b54e7dc69248366851ab489ba859eadbdfae090a2dca5
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/msa/prefill_score/isl8192/bf16/_topk_index_kernel/cfg6
       family: msa_index_score
       engine: sglang-0.5.21
@@ -4524,9 +4657,9 @@ jit:
       mma_loop: {instructions: 1019, mma: 0, pipes: {fp32: 213, imad: 168, int_alu: 268, uniform: 2, move: 168, ldg: 1, lds: 56, sts: 56, sync: 84, branch: 3}, ops: {LOP3: 169, IMAD: 168, SHFL: 168, SEL: 88,
           BAR: 84, FMUL: 83, FFMA: 71, STS: 56, LDS: 56, FSETP: 43, FADD: 14, ISETP: 7}, mma_shapes: [], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: e05d68bc3889642d1f1f4d8f865032a0dbbc6e3db391eab41da3b210e238157e
+      cubin_sha256: 0032a0843ecbd938cd2b54e7dc69248366851ab489ba859eadbdfae090a2dca5
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/msa/prefill_score/isl8192/bf16/_topk_index_kernel/cfg7
       family: msa_index_score
       engine: sglang-0.5.21
@@ -4552,9 +4685,9 @@ jit:
       mma_loop: {instructions: 732, mma: 0, pipes: {fp32: 169, imad: 132, int_alu: 209, uniform: 2, move: 132, ldg: 1, lds: 24, sts: 24, sync: 36, branch: 3}, ops: {LOP3: 135, IMAD: 132, SHFL: 132, SEL: 67,
           FMUL: 65, FFMA: 61, BAR: 36, FSETP: 34, STS: 24, LDS: 24, FADD: 6, ISETP: 3}, mma_shapes: [], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: afc005c9bb1adca1f2c034132474ae9e694ef028d51698328f1de1227114211a
+      cubin_sha256: 5277db3722f208e0bc72fc3223aa9635a40659ba5491d20d76cb6cefefaf03e3
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/msa/prefill_score/isl8192/fp8/_flash_attn_fwd_with_block_score_kernel/cfg3
       family: msa_index_score
       engine: sglang-0.5.21
@@ -4581,9 +4714,9 @@ jit:
         ops: {IMAD: 89, ISETP: 80, F2F: 64, FSEL: 48, FMNMX: 35, VIADD: 33, F2FP: 32, PRMT: 32, FMUL: 32, FADD: 32, LDS: 15, UIADD3: 12}, mma_shapes: [HGMMA.64x64x16.F32.BF16], wgmma_waits: A G8 W0, ldl_stl: [
           0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: fa10700feb34b973774e1f10aa498fdef068dcb755c277ec59f22458806bc5f7
+      cubin_sha256: ebc7320baace029e2f98b2580481c566be41786c701a6f2ac788b4fb98289430
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/msa/prefill_score/isl8192/fp8/_flash_attn_fwd_with_block_score_kernel/cfg4
       family: msa_index_score
       engine: sglang-0.5.21
@@ -4610,9 +4743,9 @@ jit:
         ops: {IMAD: 85, ISETP: 75, F2F: 64, FSEL: 48, FMNMX: 35, F2FP: 32, PRMT: 32, FMUL: 32, FADD: 32, LDS: 22, LOP3: 22, VIADD: 20}, mma_shapes: [HGMMA.64x64x16.F32.BF16], wgmma_waits: A G8 W0, ldl_stl: [
           0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: fc14887d5275145216df15ed27fba0658bcc7afe6d602c875a3ceaef19ed11a6
+      cubin_sha256: 46079ef7e17e79bf260e6463bf258ab2817ceadaf251a30faace87c3056add34
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/msa/prefill_score/isl8192/fp8/_flash_attn_fwd_with_block_score_kernel/cfg7
       family: msa_index_score
       engine: sglang-0.5.21
@@ -4639,9 +4772,9 @@ jit:
         ops: {ISETP: 133, FSEL: 96, IMAD: 86, FMNMX: 66, F2F: 64, FMUL: 64, FADD: 64, VIADD: 49, F2FP: 32, PRMT: 32, LDS: 12, SEL: 12}, mma_shapes: [HGMMA.64x128x16.F32.BF16], wgmma_waits: A G8 W0, ldl_stl: [
           0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 6fd5c0aa23f3838e8da3e927f8929fff55ced15814dd78a57b1d2761532f4956
+      cubin_sha256: c5ca0e2555a96288b1ccea03f29ca3279ece38b5e16e5451867acb4bad10dca5
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/msa/prefill_score/isl8192/fp8/_flash_attn_fwd_with_block_score_kernel/cfg8
       family: msa_index_score
       engine: sglang-0.5.21
@@ -4668,9 +4801,9 @@ jit:
           ISETP: 130, FSEL: 96, IMAD: 80, FMNMX: 66, F2F: 64, FMUL: 64, FADD: 64, LOP3: 38, F2FP: 32, PRMT: 32, LDS: 19, VIADD: 19}, mma_shapes: [HGMMA.64x128x16.F32.BF16], wgmma_waits: A G8 W0, ldl_stl: [
           0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 95ba1af449768ca07fca597160508b59fc3808fd60a7515aa53f81032008c930
+      cubin_sha256: 4dda0369f2c12c533cead320d851a91f616a0fbefeb77a9d0c5c7037aa1ae7f2
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/msa/prefill_score/isl8192/fp8/_topk_index_kernel/cfg0
       family: msa_index_score
       engine: sglang-0.5.21
@@ -4696,9 +4829,9 @@ jit:
       mma_loop: {instructions: 12055, mma: 0, pipes: {fp32: 2760, imad: 1707, int_alu: 3625, uniform: 1, convert: 75, move: 1800, ldg: 8, lds: 936, sts: 960, sync: 180, branch: 3}, ops: {LOP3: 2443, SHFL: 1800,
           IMAD: 1707, SEL: 1108, FMUL: 960, STS: 960, FFMA: 944, LDS: 936, FSETP: 600, FADD: 240, BAR: 180, I2FP: 75}, mma_shapes: [], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: f6ba8e2761daaf460760fd76d612f3fbe7127bb7454950e9d34d5c0f19805761
+      cubin_sha256: 439286a2226202ebcac91b48a5979be88a664ccb5f68561d804599e0bd78025a
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/msa/prefill_score/isl8192/fp8/_topk_index_kernel/cfg1
       family: msa_index_score
       engine: sglang-0.5.21
@@ -4724,9 +4857,9 @@ jit:
       mma_loop: {instructions: 5437, mma: 0, pipes: {fp32: 1190, imad: 834, int_alu: 1643, uniform: 1, convert: 17, move: 833, ldg: 4, lds: 384, sts: 384, sync: 144, branch: 3}, ops: {LOP3: 1110, IMAD: 834,
           SHFL: 832, SEL: 512, FFMA: 416, FMUL: 412, STS: 384, LDS: 384, FSETP: 258, BAR: 144, FADD: 96, I2FP: 17}, mma_shapes: [], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [1, 1]
-      cubin_sha256: 80bc5435ae81c5170c3e02941ac7f26668df3a0f90573deb1e2e58714114d736
+      cubin_sha256: 276ef9f5614bd248d57769c8d41263bb92c8e7fe4476806691ef5b1fc999e569
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/msa/prefill_score/isl8192/fp8/_topk_index_kernel/cfg2
       family: msa_index_score
       engine: sglang-0.5.21
@@ -4752,9 +4885,9 @@ jit:
       mma_loop: {instructions: 2677, mma: 0, pipes: {fp32: 560, imad: 417, int_alu: 740, uniform: 1, convert: 7, move: 419, ldg: 2, lds: 192, sts: 192, sync: 144, branch: 3}, ops: {LOP3: 493, IMAD: 417,
           SHFL: 416, SEL: 232, FMUL: 206, STS: 192, LDS: 192, FFMA: 184, BAR: 144, FSETP: 117, FADD: 48, ISETP: 9}, mma_shapes: [], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [1, 1]
-      cubin_sha256: fe1ca318b63a6fa5d1ff3dce7b12e97807e69c0b2938ef9f693a9e7e62d7eb53
+      cubin_sha256: f8c2a199ab792ab74b2abd9060c9ce4157012472c5c92f9993658ea1a78c1304
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/msa/prefill_score/isl8192/fp8/_topk_index_kernel/cfg3
       family: msa_index_score
       engine: sglang-0.5.21
@@ -4780,9 +4913,9 @@ jit:
       mma_loop: {instructions: 1346, mma: 0, pipes: {fp32: 263, imad: 208, int_alu: 326, uniform: 1, move: 208, ldg: 1, lds: 96, sts: 96, sync: 144, branch: 3}, ops: {LOP3: 211, IMAD: 208, SHFL: 208, BAR: 144,
           SEL: 105, FMUL: 103, STS: 96, LDS: 96, FFMA: 81, FSETP: 53, FADD: 24, ISETP: 6}, mma_shapes: [], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 4b7087d27fb9603956fe20c13c3b5295e46ad40e5c94df566ae936c231a25d8a
+      cubin_sha256: 7245fc3dc3314cad31dee538e7ba434c242928ca795b48025bca25de61066b2e
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/msa/prefill_score/isl8192/fp8/_topk_index_kernel/cfg4
       family: msa_index_score
       engine: sglang-0.5.21
@@ -4808,9 +4941,9 @@ jit:
       mma_loop: {instructions: 2052, mma: 0, pipes: {fp32: 456, imad: 336, int_alu: 606, uniform: 1, convert: 4, move: 336, ldg: 2, lds: 112, sts: 112, sync: 84, branch: 3}, ops: {LOP3: 402, IMAD: 336,
           SHFL: 336, SEL: 190, FMUL: 166, FFMA: 162, STS: 112, LDS: 112, FSETP: 96, BAR: 84, FADD: 28, ISETP: 9}, mma_shapes: [], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: 65a127a20f1701447b18f2b1cf4c653bd4b57588923ebeff020808ed1835f68e
+      cubin_sha256: 76d02da5746963de47afae89912c8979ba979cf68b59ad6593b62a364e5835ec
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/msa/prefill_score/isl8192/fp8/_topk_index_kernel/cfg5
       family: msa_index_score
       engine: sglang-0.5.21
@@ -4836,9 +4969,9 @@ jit:
       mma_loop: {instructions: 1019, mma: 0, pipes: {fp32: 213, imad: 168, int_alu: 268, uniform: 2, move: 168, ldg: 1, lds: 56, sts: 56, sync: 84, branch: 3}, ops: {LOP3: 169, IMAD: 168, SHFL: 168, SEL: 88,
           BAR: 84, FMUL: 83, FFMA: 71, STS: 56, LDS: 56, FSETP: 43, FADD: 14, ISETP: 7}, mma_shapes: [], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: e05d68bc3889642d1f1f4d8f865032a0dbbc6e3db391eab41da3b210e238157e
+      cubin_sha256: 0032a0843ecbd938cd2b54e7dc69248366851ab489ba859eadbdfae090a2dca5
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/msa/prefill_score/isl8192/fp8/_topk_index_kernel/cfg6
       family: msa_index_score
       engine: sglang-0.5.21
@@ -4864,9 +4997,9 @@ jit:
       mma_loop: {instructions: 1019, mma: 0, pipes: {fp32: 213, imad: 168, int_alu: 268, uniform: 2, move: 168, ldg: 1, lds: 56, sts: 56, sync: 84, branch: 3}, ops: {LOP3: 169, IMAD: 168, SHFL: 168, SEL: 88,
           BAR: 84, FMUL: 83, FFMA: 71, STS: 56, LDS: 56, FSETP: 43, FADD: 14, ISETP: 7}, mma_shapes: [], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: e05d68bc3889642d1f1f4d8f865032a0dbbc6e3db391eab41da3b210e238157e
+      cubin_sha256: 0032a0843ecbd938cd2b54e7dc69248366851ab489ba859eadbdfae090a2dca5
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672
     - label: sglang-0.5.21/msa/prefill_score/isl8192/fp8/_topk_index_kernel/cfg7
       family: msa_index_score
       engine: sglang-0.5.21
@@ -4892,6 +5025,6 @@ jit:
       mma_loop: {instructions: 732, mma: 0, pipes: {fp32: 169, imad: 132, int_alu: 209, uniform: 2, move: 132, ldg: 1, lds: 24, sts: 24, sync: 36, branch: 3}, ops: {LOP3: 135, IMAD: 132, SHFL: 132, SEL: 67,
           FMUL: 65, FFMA: 61, BAR: 36, FSETP: 34, STS: 24, LDS: 24, FADD: 6, ISETP: 3}, mma_shapes: [], wgmma_waits: null, ldl_stl: [0, 0]}
       sass_ldl_stl: [0, 0]
-      cubin_sha256: afc005c9bb1adca1f2c034132474ae9e694ef028d51698328f1de1227114211a
+      cubin_sha256: 5277db3722f208e0bc72fc3223aa9635a40659ba5491d20d76cb6cefefaf03e3
       ptxas_rerun_identical: true
-      run: https://github.com/sriumcp/inference-sim/actions/runs/50374906959
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50378783672

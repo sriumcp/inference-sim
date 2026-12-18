@@ -55,8 +55,9 @@ def _data_deps(exp=None):
         CACHE, "aisim-src/repo/python/aisimulate/src/aisimulate_core/model_configs"))
     return {
         "common.py": [os.path.join(REPO, "substrate/catalog/hardware", "*.yaml")],
-        "breadth/lower_moe.py": [os.path.join(CACHE, "moe_triton_configs.json"),
-                                 os.path.join(CACHE, "moe_case_shapes.json")],
+        # lower_moe's moe_triton_configs.json / moe_case_shapes.json are NOT keys: they memoise files read
+        # with `git show <tag>:<path>` at tags lower_moe.py names (immutable content, so the source pins them),
+        # and every lowering process appends entries for other shapes, which changed every key that hashed them
         "breadth/lower_sparse.py": [os.path.join(sparse_cfg, "*_config.json")],
         "breadth/launch.py": [os.path.join(EXP, "breadth", "timing_protocols.json")],   # harness_fill
     }

@@ -694,3 +694,14 @@ By regime: multi-node rows are at 0.73-1.04. Single node with T <= 8 measures 10
 predicted 4-5 us (2.2-2.5x). Missing: the kineto time of a kernel that waits on its peers includes their issue
 skew. The 30 back-to-back eager calls are host-issued per rank, and a fast rank's recv poll spins until the slow
 rank sends. Code gives no skew magnitude, so it is unpriced. This is the floor at small T, not GPU work.
+
+
+## Round 3 (e): evaluator tests on the per-node constant (frozen snapshots, light refits; not kept)
+- c_cta for (waves - 1) only (t_launch covers the first wave): refit t_launch 2.15 -> 3.13 us (= old t_launch +
+  c_cta), c_cta 0.97 us unchanged; S2 0.1653 -> 0.1634; over-charged families unchanged. Not kept: t_launch above
+  the measured per-node floors (<= 2.1 us).
+- the same plus serial graph dispatch across streams (row GPU time >= sum of every node's t_launch): t_launch
+  3.12 us, c_cta 0.96 us, S2 0.1655 -> 0.1649; only DSV4 csa generation compressed_flashmla improves
+  (0.200 -> 0.162). Not kept, same reason.
+- shared-memory bandwidth term smem_bytes (128 B/clk/SM x 1.983 GHz, architectural): added, default 0.
+Ranking of the families that hold the constant up: LEVERAGE.md, "Per-node constant drivers".

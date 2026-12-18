@@ -448,6 +448,8 @@ def e2e_step(X, blis, bsha, theta, ids, level, a, jobs, hints):
     # stepir's own key in $CACHE/loop/ir) or the step-cost server fallback (--step-pricer pipe)
     cmd += ["--step-pricer", "ir" if a.step_path == "ir" else "pipe", "--ir-dir", os.path.join(LOOP, "ir")]
     run(f"e2e {level}", cmd, out + f".{level}.log", cwd=X, ok=(0, 1))
+    if not os.path.exists(os.path.join(out, "summary.json")):
+        raise RuntimeError(f"e2e {level}: run_e2e wrote no summary (crashed); see {out}.{level}.log")
     return out
 
 

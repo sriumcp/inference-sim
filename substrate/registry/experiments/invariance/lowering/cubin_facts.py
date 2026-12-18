@@ -992,7 +992,10 @@ def sass_entries(top):
 def sass_section(tops, run_url, findings):
     pk = {}
     for t in tops:
+        t, _, url = t.partition("::")
         for p, ks in sass_entries(t).items():
+            for v in ks.values():
+                v["run"] = url or run_url
             pk.setdefault(p, {}).update(ks)
     return {"sass": dict(
         schema=dict(

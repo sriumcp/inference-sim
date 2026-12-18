@@ -26,7 +26,7 @@ import launch  # noqa: E402
 # the launch fields the waves form reads (launch.py _launch, tm = -1), in the order the IR's gemm rows hold them
 GEMM_COLS = ("grid", "occ", "units", "u_tc_bf16", "u_tc_fp8", "u_tc_tf32", "u_cc", "u_sfu", "skew", "hbm_bytes",
              "l2_bytes", "dep", "link_bytes", "link_steps", "nvls_bytes", "net_bytes", "net_steps", "pcie_bytes",
-             "pcie_steps", "comm_sms", "mma_v2", "ilp", "host_ops", "u_chain", "u_gdep")
+             "pcie_steps", "comm_sms", "mma_v2", "ilp", "host_ops", "u_chain", "u_gdep", "u_mchain", "smem_bytes")
 
 
 def _cells(fn):
@@ -39,14 +39,14 @@ def _b64(a):
 
 def _gemm_rows(PIN, N, K, mnbt):
     """PIN.gemm(T, N, K, 'fp8_block') launch rows for T = 1..mnbt: (offsets, flat rows). Refuses rows the Go waves
-    port does not carry (a second alt or stream, u_mchain, harness fields)."""
+    port does not carry (a second alt or stream, harness fields)."""
     off, rows = [0, 0], []
     for T in range(1, mnbt + 1):
         L = PIN.gemm(T, N, K, "fp8_block", "stepir", 0)
         if L["alt"].nunique() != 1 or (L["stream"].to_numpy() != 0).any():
             raise SystemExit(f"stepir_fam_dsv4: gemm ({T},{N},{K}) has alts/streams the template does not carry")
-        if (L["u_mchain"].to_numpy(float) != 0).any() or (L["tm"].to_numpy(float) != -1).any():
-            raise SystemExit(f"stepir_fam_dsv4: gemm ({T},{N},{K}) has u_mchain or harness fields")
+        if (L["tm"].to_numpy(float) != -1).any() or (L["n_iter"].to_numpy(float) < 0).any():
+            raise SystemExit(f"stepir_fam_dsv4: gemm ({T},{N},{K}) has harness fields")
         a = np.stack([L[c].to_numpy(float) for c in GEMM_COLS], 1)
         if not np.isfinite(a).all():
             raise SystemExit(f"stepir_fam_dsv4: gemm ({T},{N},{K}) non-finite field")
@@ -156,7 +156,7 @@ def write_fixture(out_dir):
     z = lambda n: stepir._b64(np.zeros(n))
     e = {n: float(np.exp(float(sm.theta[i]))) for i, n in enumerate(launch.NAMES)}
     chip = launch.Chip()
-    ir = dict(version=stepir.IR_VERSION, kind="blis-exp-step-ir",
+    ir = dict(version=stepir.IR_VERSION, kind="blis-exp-step-ir", generator=dict(evaluator=stepir.evaluator_digest()),
               init={"model": "fixture-dsv4", "tp": 8, "version": "0.0.0", "settings": {}},
               cfg=dict(q=q, mnbt=mnbt, mns=mns, max_capture=cap, dec_max_reqs=dmr,
                        dec_sizes=list(map(int, cfg["dec_sizes"])), tok_sizes=list(map(int, cfg["tok_sizes"])),

@@ -38,3 +38,59 @@ step, from a frozen snapshot. Before that, an agent reports at fixed theta only.
 - Held-out e2e and sealed FPM data stay closed until development converges.
 - Speed changes must stay exact.
 - Commit and push to the fork after each integration step, after the name scan.
+
+
+## Per-node constant drivers (under-predicted families, bias < -0.15)
+
+Computed at the r3ab0 light refit (physical-safe, init r3x-physical-safe, frozen snapshot of the tree), where
+t_launch = 2.141 us. Gradient share = the family's share of the total d loss / d log t_launch over families that
+pull it up. "t_launch if removed" = one Gauss-Newton step with that family's rows taken out. No single family moves
+t_launch by more than 1.6%: the constant is a collective average, so only fixing several of these together brings
+it down (waves-1 c_cta and serial multi-stream dispatch were tested and not kept; LOWER_comm_misc.md Round 3 (e)).
+Owner = the lowering file of the family's group.
+
+| rank | family | group | owner | bias (log) | t_launch if removed (us) | gradient share | suspected missing work |
+|---|---|---|---|---|---|---|---|
+| 1 | kda/fused_sigmoid_gating_delta_rule_update | linear | lower_linear.py | -0.20 | 2.106 | 0.064 |  |
+| 2 | moe/moe_torch_flow/w4a16_mxfp4 | moe | lower_moe.py | -0.62 | 2.107 | 0.062 | fallback CUTLASS tile shared-memory traffic (smem_bytes, MoE agent) |
+| 3 | kda/kda_fused_decode | linear | lower_linear.py | -0.22 | 2.119 | 0.040 |  |
+| 4 | mamba2/causal_conv1d_fn_token_major | linear | lower_linear.py | -0.36 | 2.120 | 0.039 | routed to linear agent (token-major conv) |
+| 5 | nccl/NCCL/half | comm_misc | lower_comm_misc.py | -0.35 | 2.121 | 0.037 | host: 4 event/stream API calls + plan build (~2.2 us, no coefficient); ~0.3 us/hop unexplained |
+| 6 | gemm/trtllm.fp8 | gemm | lower_gemm.py | -0.22 | 2.122 | 0.034 |  |
+| 7 | msa_generation_module/default/bfloat16 | sparse | lower_sparse.py | -0.25 | 2.123 | 0.034 |  |
+| 8 | nccl/NCCL/int8 | comm_misc | lower_comm_misc.py | -0.37 | 2.123 | 0.032 | as NCCL half |
+| 9 | moe/sglang_fused_moe_triton/w4a16_mxfp4 | moe | lower_moe.py | -0.31 | 2.125 | 0.030 |  |
+| 10 | moe/vllm_gptossmxfp4moe_triton_oaitritonmxfp4expertsmonolithic/w4a1... | moe | lower_moe.py | -0.27 | 2.125 | 0.029 |  |
+| 11 | moe/vllm_marlin_int4_moe/int4_wo | moe | lower_moe.py | -0.72 | 2.126 | 0.027 |  |
+| 12 | dsa_generation_module/default/bfloat16 | sparse | lower_sparse.py | -0.35 | 2.127 | 0.026 |  |
+| 13 | mla_bmm/trtllm_fp8_block_scaling_bmm_out/fp8 | mla | lower_mla.py | -0.20 | 2.129 | 0.021 |  |
+| 14 | context_attention/torch_flow/bfloat16 | attention | lower_attention.py | -0.19 | 2.130 | 0.021 |  |
+| 15 | moe/vllm_mxfp4_moe/w4a16_mxfp4 | moe | lower_moe.py | -0.41 | 2.132 | 0.017 | routed to MoE agent (mxfp4 path) |
+| 16 | context_attention/torch_flow/fp8 | attention | lower_attention.py | -0.18 | 2.132 | 0.016 |  |
+| 17 | dsv4_csa_generation_module/FLASHMLA_SPARSE_DSV4/bfloat16 | sparse | lower_sparse.py | -0.19 | 2.132 | 0.016 |  |
+| 18 | generation_attention/vllm_flash_attn_fa4/bfloat16 | attention | lower_attention.py | -0.46 | 2.133 | 0.014 |  |
+| 19 | moe/sglang_fused_moe_triton/bfloat16 | moe | lower_moe.py | -0.18 | 2.134 | 0.013 |  |
+| 20 | dsv4_csa_generation_module/compressed_flashmla/bfloat16 | sparse | lower_sparse.py | -0.17 | 2.134 | 0.013 | side-stream nodes dispatched serially (test (b): 0.200 -> 0.162) |
+| 21 | dsa_context_module/default/bfloat16 | sparse | lower_sparse.py | -0.56 | 2.135 | 0.012 |  |
+| 22 | gdn/chunk_gated_delta_rule_flashinfer | linear | lower_linear.py | -0.22 | 2.135 | 0.011 |  |
+| 23 | context_attention/vllm_flash_attn_fa4/bfloat16 | attention | lower_attention.py | -0.25 | 2.136 | 0.009 |  |
+| 24 | context_attention/vllm_flash_attn_fa3/bfloat16 | attention | lower_attention.py | -0.18 | 2.136 | 0.008 |  |
+| 25 | generation_attention/torch_flow/bfloat16 | attention | lower_attention.py | -0.27 | 2.136 | 0.008 |  |
+| 26 | context_mla/flash_attention/bfloat16 | mla | lower_mla.py | -0.20 | 2.137 | 0.008 |  |
+| 27 | mhc_module/vllm.model_executor.layers.mhc.hc_expand | comm_misc | lower_comm_misc.py | -0.26 | 2.137 | 0.007 |  |
+| 28 | context_attention/triton/bfloat16 | attention | lower_attention.py | -0.26 | 2.137 | 0.007 |  |
+| 29 | mhc_module/vllm.model_executor.layers.mhc.hc_contract | comm_misc | lower_comm_misc.py | -0.18 | 2.138 | 0.006 |  |
+| 30 | mhc_module/sglang.kernels.ops.layernorm.mhc.hc_expand | comm_misc | lower_comm_misc.py | -0.27 | 2.138 | 0.005 |  |
+| 31 | moe/vllm_modeloptfp8moe_flashinfer_cutlass_flashinferexperts/fp8 | moe | lower_moe.py | -0.18 | 2.139 | 0.003 |  |
+| 32 | wideep_deepep_normal/deepep/dispatch | comm_misc | lower_comm_misc.py | -0.35 | 2.139 | 0.003 | as combine (smaller) |
+| 33 | kda/chunk_kda | linear | lower_linear.py | -0.20 | 2.139 | 0.003 |  |
+| 34 | wideep_deepep_normal/deepep/combine | comm_misc | lower_comm_misc.py | -0.46 | 2.139 | 0.003 | 13-35 us gap not in the handshake count; unexplained |
+| 35 | moe/sglang_flashinfer_cutlass_moe/bfloat16 | moe | lower_moe.py | -0.39 | 2.140 | 0.002 |  |
+| 36 | msa_generation_module/sglang_minimax_decode_triton_sparse_topk_radi... | sparse | lower_sparse.py | -0.44 | 2.140 | 0.002 |  |
+| 37 | mhc_module/sglang.kernels.ops.layernorm.mhc.hc_contract | comm_misc | lower_comm_misc.py | -0.16 | 2.140 | 0.002 |  |
+| 38 | msa_context_module/sglang_minimax_prefill_triton_sparse/bfloat16 | sparse | lower_sparse.py | -0.28 | 2.140 | 0.001 |  |
+| 39 | kda/causal_conv1d_fn_qkv3 | linear | lower_linear.py | -0.16 | 2.141 | 0.000 |  |
+| 40 | glm53_attention_module/vllm0.31.0\|Glm5NextMLAAttention\|SparseAttnIn... | mla | lower_mla.py | -0.27 | 2.141 | -0.000 |  |
+| 41 | glm53_attention_module/sglang0.5.20\|DeepseekV2AttentionMLA\|IndexerK... | mla | lower_mla.py | -0.21 | 2.141 | -0.000 |  |
+| 42 | wideep_deepep_ll/deepep/combine | comm_misc | lower_comm_misc.py | -0.54 | 2.141 | -0.000 | kineto time includes peer issue skew (tm 3: no t_launch leverage) |
+| 43 | wideep_deepep_ll/deepep/dispatch | comm_misc | lower_comm_misc.py | -0.47 | 2.141 | -0.000 | as LL combine |

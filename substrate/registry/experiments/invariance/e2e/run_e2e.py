@@ -792,8 +792,10 @@ def cell_ir(c, cmd, env, args, rec):
     if q.returncode == 3:
         rec["not_ported"] = q.stderr.decode(errors="replace").strip().splitlines()[-1][-600:]
         return None
-    if q.returncode != 0:
-        raise RuntimeError("stepir.py: " + q.stderr.decode(errors="replace")[-2000:])
+    if q.returncode != 0:   # a generator crash fails this cell (reported), never the whole run
+        err = q.stderr.decode(errors="replace").strip().splitlines()
+        rec["ir_error"] = f"stepir.py exit {q.returncode}: " + " | ".join(err[-3:])[-1500:]
+        return None
     ir = q.stdout.decode().strip().splitlines()[-1]
     os.makedirs(os.path.dirname(idx), exist_ok=True)
     with open(idx + f".tmp{os.getpid()}", "w") as f:
