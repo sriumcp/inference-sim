@@ -345,3 +345,44 @@ token per step (tep2 3.2 -> 5.9 ms, dep2 3.0 -> 6.4, pure-tp2 -0.3 -> 5.1 from B
 cost outside the MoE GEMMs and attention, i.e. the per-token non-MoE ops of the step (router/top-k, ar_norm, qkv/o_proj,
 sampler) or the gaps between them in the step composition. Next driver: that per-token term, from per-op step data.
 (breadth/results/*r8a*; step/results/run_step-r8a.log, step-breadth-h200_sxm-r8a-physical-safe.csv)
+
+## Round 9 analysis (2026-12-18): the decode "per-token" deficit. No pricing change; nothing scored.
+Question: is the r8a decode deficit at B > 64 (~7-19 us per token) a per-request host cost or a missing per-token GPU
+op? Data: FPM dev decode, real_kv, KV <= 1e6, r8a theta, per-op predictions (compose.price per op class; /tmp scripts).
+1. Not one per-token term. Residual (meas - pred, ms) by B is flat between thresholds in tep: tep2 +4.6..+6.0 from
+   B 144 to 512, tep4 +2.0..+2.3 from 136 to 336. It moves in steps that every mode shares:
+   - B 64 -> 72: the MoE token-tile step (Round 8: priced at half size). tep2 -3.1 -> +2.1, pure-tp2 -1.9 -> +0.3.
+   - B 128 -> 136 (capture size 136): tep2 +1.3, dep2 +1.5, dep4 +2.5. At dep4 the predicted dp_comm falls 0.65 ms
+     at B 129 (NCCL tuning-model switch); the measurement rises.
+   - tp4, B 336 -> 352: +1.4 ms in pure-tp4 and tep4 alike; predicted -0.4. Padded T 352 crosses the sm90 TP4
+     FlashInfer AR+RMSNorm fusion ceiling (2 MiB, T 341). Prefill agrees: every tp4 prefill row is above the ceiling
+     (bias tep4 -.073, pure-tp4 -.089); tp2 is always fused (tep2 +.001). So the unfused tp4 path (custom AR
+     2-stage + Inductor add+RMSNorm) is under-priced by about 11-15 us per AR in the step. Kernel level,
+     vLLM_custom_graph tp4 at 2-4 MB is under by only 2-3.5 us. The mechanism is not identified.
+   A real slope exists only in the pure-TP modes (Triton; pure-tp2 about 17 us/token from B 136 to 512; pure-tp4
+   about 8) and in the DEP modes (dep4 about 20 us/token above B 256; dep2 about 11 above B 336).
+   A pooled fit "G + s*B + per-mode intercept" gives s = 10.4 us/token and 1.5% median error. That fit is an
+   artefact of these steps and slopes, not evidence of a common term.
+2. Not host. The pure-tp4 cell runs `--no-async-scheduling`: its provenance resolved-config shows async_scheduling
+   false; tep4/dep4 are null, which resolves to true (V0.25.1 config/vllm.py:992-1040). The model prices pure-tp4
+   with the async window: a wrong structure fact. So pure-tp4 serialises all host work, while tep4 hides it.
+   Natural experiment: (meas - G)(pure-tp4) minus (meas - G)(tep4) on matched points is -0.5..+0.5 ms for B <= 192
+   and +1.3..+1.6 at 256-512. That bounds the serial host at about 0.5 ms per step and 3-5 us per request.
+   This is too small to make a 7-19 us/token additive term under async scheduling.
+   It also means HOST_COUNTS overstate the host: (80 + 17B) + (27 + 7B) framework ops x t_pyop 2.95 us is about
+   70 us per request. That is C2 (HOST_BOUNDARY.md section 4). It is harmless while hidden under G.
+   No per-request host primitive is identified (amendment 8 not met).
+3. Not a missing replicated GPU op. The per-token ops priced in every mode are: sampler 2.5 us/token
+   (fp32 copy, temperature, softmax, exponential_, div, argmax over V 200064; source re-read at v0.25.1:
+   forward_cuda -> forward_native -> compiled_random_sample, no generators, no logprobs), router SGEMM 1-2, and
+   logits all_gather 0.8-1.1. None can supply the deficit, and tep would show any of them.
+4. MoE in-step vs kernel level (M2.7 shape, r8a, T 128 -> 512, per layer). Triton tp2 balanced: measured +35 us,
+   predicted +21 (under by 2.2 us/token over 62 layers). tp4: +24 vs +15 (1.6). FI ep2: +54 vs +81 (over by 4.4).
+   The FPM pure-tp2 slope implies about +124 us per layer for the MoE. That exceeds every kernel-level routing
+   distribution (balanced +35, power_law_1.01 +91, power_law_1.2 +119), so routing skew alone does not explain it.
+Next drivers, in order of size:
+(a) The MoE 64 -> 80 tile step (EP: tep2 about 5 ms, 10%).
+(b) The tp4 unfused AR+norm path (decode B > 336 and all tp4 prefill).
+(c) The pure-TP and DEP in-step MoE slope above B 128-256.
+(d) The dep dp_comm switch at B 129.
+(e) The pure-tp4 synchronous window. This is small by item 2.
