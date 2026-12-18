@@ -92,3 +92,28 @@ launch.frame(...), which fills defaults. Columns:
 Rules: every structural choice cites source (the clones in the scratchpad, pinned to the
 engine versions of each collection); FLOPs/bytes follow from shapes. When the timed call's
 kernel set cannot be determined, emit your best structure with guessed=1, never drop rows.
+
+Harness fields (Round 3 c; launch.py `_launch`, `_combine`, `harness_fill`; every form, both evaluator paths).
+How the collector timed the row. `harness_fill` sets tm / rep_k from timing_protocols.json (one entry per
+audit entry, read from the collector's timing code at the commit that ran) unless the lowering set tm >= 0.
+  tm           float -1 legacy pricing (graph flag; t_host per eager launch; launches summed);
+                     0 graph replays back to back; 1 eager calls back to back (no sync per call, or
+                     per-call events without sync, or a host timer around the loop); 2 eager, synced per
+                     call; 3 profiler kernel time only (kineto / CUPTI)
+  rep_k        float measured ops per graph replay = what the collector divides one replay by (1 where
+                     it does not divide: the row is the whole replay)
+  pdl          float 1 if the kernel is launched with PDL and waits in-kernel (griddepcontrol.wait at entry)
+  pdl_tail     float share of the predecessor's work after its griddepcontrol.launch_dependents trigger
+                     (0 = trigger at exit). The predecessor is taken as the launch itself (exact for graphs
+                     that repeat one op)
+  py_ops       float Python framework ops on the host path of the launch (default 1: the call that issues it;
+                     0 for a launch issued from C/C++ inside another call, and for C harnesses: nccl-tests)
+Pricing (no new coefficient; P3 split t_host = t_pyop + t_drv, t_drv = t_host - t_pyop):
+  GPU side per launch = kernel + comm + waves*c_cta + dep*lat + t_launch - pdl*min(t_launch, pdl_tail*own work)
+                        (t_launch = GPU-side dispatch of one node / stream launch; 0 for tm 3)
+  host side per launch (tm 1, 2) = t_drv + (py_ops + host_ops)*t_pyop; per row (tm 0) = t_drv / rep_k
+  row = max(gpu, host) for tm 0, 1 (smooth max p; hard in form cycle); gpu + host for tm 2; gpu for tm 3.
+Physical check of t_launch as the per-node cost: the per-op floor of graph rows with many ops per replay is
+0.8-2.2 us (kda 0.83, gdn 1.32, scale_matrix 1.14, gemm 2.22); 1-op replays floor near 4 us (= t_drv, the
+cudaGraphLaunch host cost, T_DRV_PRIOR). Both fit "t_launch per node + t_drv per replay"; no separate per-node
+coefficient is identified, so none is added (amendment 8 case not made).

@@ -99,6 +99,12 @@ def capture_tokens(max_tok):
     return sorted(set(x for x in s if x <= max_tok))
 
 
+def _user_capture(serve):
+    cc = serve.get("compilation_config") if isinstance(serve.get("compilation_config"), dict) else {}
+    return (serve.get("max_cudagraph_capture_size", cc.get("max_cudagraph_capture_size")),
+            serve.get("cudagraph_capture_sizes", cc.get("cudagraph_capture_sizes")))
+
+
 def resolve(graph, serve):
     arch = graph.glob["architecture"]
     if arch not in ARCH_LAYERS:
@@ -137,6 +143,29 @@ def resolve(graph, serve):
         dec_max_reqs = min(1024, mns)
         dec_sizes = capture_tokens(dec_max_reqs)
         cites["capture"] = V + "vllm/model_executor/models/config.py:1130-1166; vllm/config/vllm.py:2894-2999"
+    elif _user_capture(serve) != (None, None):
+        # stated max_cudagraph_capture_size / cudagraph_capture_sizes (V:vllm/config/vllm.py:2641-2792): a stated max
+        # skips the platform default and the uniform-decode extras; max = min(max_num_batched_tokens, stated);
+        # sizes [1,2,4] + 8..248/8 + 256../16 up to it, plus max_num_batched_tokens if within; stated sizes are
+        # taken as given (<= max_num_batched_tokens); the final max is the largest size (valid_max_size, :2769-2792).
+        # Steps above it run eager; FULL decode keys are the sizes that are exact multiples of q.
+        user, user_sizes = _user_capture(serve)
+        if user_sizes:
+            tok_sizes = sorted(x for x in set(int(v) for v in user_sizes) if x <= mnbt)
+        else:
+            m = min(mnbt, int(user))
+            tok_sizes = [i for i in (1, 2, 4) if i <= m]
+            if m >= 8:
+                tok_sizes += list(range(8, min(m + 1, 256), 8))
+            if m >= 256:
+                tok_sizes += list(range(256, m + 1, 16))
+            if mnbt <= m and mnbt not in tok_sizes:
+                tok_sizes.append(mnbt)
+            tok_sizes = sorted(set(tok_sizes))
+        max_tok = tok_sizes[-1] if tok_sizes else 0
+        dec_sizes = [x // q for x in tok_sizes if x % q == 0 and x // q <= mns]
+        dec_max_reqs = max(dec_sizes) if dec_sizes else 0
+        cites["capture"] = V + "vllm/config/vllm.py:2641-2792 (stated capture size)"
     else:
         max_tok = min(mns * q * 2, 512)
         tok_sizes = capture_tokens(max_tok)

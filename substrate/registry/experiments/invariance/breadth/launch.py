@@ -36,7 +36,7 @@ COLS = dict(alt=0, name="", grid=1.0, occ=1.0, persistent=0, units=np.nan, u_tc_
             n_iter=0.0, st_bytes=0.0, stages=1.0, pro_bytes=0.0, epi_bytes=0.0, epi_cc=0.0,
             pro_hidden=0.0, epi_hidden=0.0, u_prod=0.0, spill_bytes=0.0,
             # harness fields (SCHEMA.md "Harness fields"): how the collector timed the row
-            tm=-1.0, rep_k=1.0, pdl=0.0, pdl_tail=0.0, eager_ops=0.0)
+            tm=-1.0, rep_k=1.0, pdl=0.0, pdl_tail=0.0, py_ops=1.0)
 NUM = [c for c, v in COLS.items() if not isinstance(v, str)]
 
 
@@ -125,8 +125,9 @@ def _launch(th, T, chip, form="waves"):
     GPU side = kernel + comm + per-wave/dep terms + t_launch dispatch, less the PDL prologue overlap
     pdl * min(t_launch, pdl_tail * this launch's own work) (the predecessor's tail is taken as this launch's
     own: exact for graphs that repeat one op; the lowering states pdl_tail for that reading). tm 3 (kernel-only
-    profiler time) pays no dispatch. Host side: tm 1, 2 = t_host + (host_ops + eager_ops) * t_pyop per launch
-    (t_host = t_pyop + t_drv, P3); tm 0 host is per replay, set at row level (row_time)."""
+    profiler time) pays no dispatch. Host side: tm 1, 2 = t_drv + (py_ops + host_ops) * t_pyop per launch
+    (py_ops = 1: the Python call that issues it; 0 for a launch issued from C/C++ inside another call or by a
+    C harness such as nccl-tests); tm 0 host is per replay, set at row level (row_time)."""
     e = {n: torch.exp(th[i]) for i, n in enumerate(NAMES)}
     S = chip.sms
     tc = (T["u_tc_bf16"] / (chip.bf16 * e["eps_bf16"]) + T["u_tc_fp8"] / (chip.fp8 * e["eps_fp8"])
@@ -189,7 +190,8 @@ def _harness(e, T, pre, over):
     tm = T["tm"]
     hide = T["pdl"] * torch.minimum(e["t_launch"] + 0 * pre, T["pdl_tail"] * pre)
     gpu = pre + torch.where(tm == TM_KERNEL, torch.zeros_like(pre), e["t_launch"] - hide)
-    host = e["t_host"] + (T["host_ops"] + T["eager_ops"]) * e["t_pyop"]
+    t_drv = torch.clamp(e["t_host"] - e["t_pyop"], min=0.05 * e["t_host"])
+    host = t_drv + (T["py_ops"] + T["host_ops"]) * e["t_pyop"]
     return pre + over, gpu, host
 
 
@@ -302,7 +304,7 @@ USED = ["u_tc_bf16", "u_tc_fp8", "u_tc_tf32", "mma_v2", "u_cc", "u_sfu", "units"
         "link_steps", "link_bytes", "nvls_bytes", "net_steps", "net_bytes", "pcie_steps", "pcie_bytes", "graph",
         "host_ops", "occ", "ilp", "u_chain", "u_gdep", "skew", "l2_bytes", "dep",
         "n_iter", "st_bytes", "stages", "pro_bytes", "epi_bytes", "epi_cc", "pro_hidden", "epi_hidden", "u_prod", "spill_bytes",
-        "tm", "rep_k", "pdl", "pdl_tail", "eager_ops"]
+        "tm", "rep_k", "pdl", "pdl_tail", "py_ops"]
 
 
 def compact(L, nrows):
@@ -369,7 +371,8 @@ def row_time_compact(th, C, chip, form="waves"):
 # ------------------------------------------------------------------ harness fields per collector (all groups)
 # timing_protocols.json: one entry per audit entry (dir, table, kernel_source, collection), read from the
 # collector's timing code at the commit that ran (mode, ops per replay, divisor, syncs, ...). Rows of a table
-# get tm / rep_k from it unless their lowering already set tm >= 0 (lowering knowledge wins).
+# get tm / rep_k from it unless their lowering already set tm >= 0 (lowering knowledge wins); a C harness
+# (nccl-tests) issues its launches with no Python op (py_ops = 0).
 PROTOCOLS = __import__("os").path.join(__import__("os").path.dirname(__import__("os").path.abspath(__file__)),
                                        "timing_protocols.json")
 _PROT = None
@@ -391,16 +394,16 @@ def _lead_int(s, default=1):
 
 
 def protocol_fields(e, d):
-    """(tm, rep_k) arrays for the rows d of one audit entry e. rep_k = measured ops per graph replay
+    """(tm, rep_k, py_ops) arrays for the rows d of one audit entry e. rep_k = measured ops per graph replay
     (what the collector divides the replay time by); 1 where it does not divide (the row is the replay)."""
     n = len(d)
     mode, ops, div = str(e["mode"]), str(e["ops_per_replay"]), str(e["divisor"])
     if mode.startswith("kineto"):
-        return np.full(n, TM_KERNEL), np.ones(n)
+        return np.full(n, TM_KERNEL), np.ones(n), np.ones(n)
     if mode.startswith("nccl"):
-        return np.full(n, TM_EAGER), np.ones(n)
+        return np.full(n, TM_EAGER), np.ones(n), np.zeros(n)
     if mode.startswith("eager"):
-        return np.full(n, TM_SYNC if e.get("sync_per_call") else TM_EAGER), np.ones(n)
+        return np.full(n, TM_SYNC if e.get("sync_per_call") else TM_EAGER), np.ones(n), np.ones(n)
     tm = np.full(n, TM_GRAPH)
     if mode.startswith("graph (") and "batch_size" in d:          # graph iff bs covered by the capture list
         tm = np.where(d["batch_size"].to_numpy(float) <= 256, TM_GRAPH, TM_EAGER)
@@ -414,7 +417,7 @@ def protocol_fields(e, d):
         k = np.full(n, 6.0)                                         # 6 unless the weights exceed 45% of HBM
     else:
         k = np.full(n, float(_lead_int(ops)))
-    return tm.astype(float), np.where(tm == TM_GRAPH, k, 1.0)
+    return tm.astype(float), np.where(tm == TM_GRAPH, k, 1.0), np.ones(n)
 
 
 def harness_fill(L, d, dname, table):
@@ -423,12 +426,12 @@ def harness_fill(L, d, dname, table):
     if "kernel_source" not in d or "collection" not in d:
         return L
     rows = L["row"].to_numpy()
-    tm_r = np.full(len(d), -1.0); rk_r = np.ones(len(d))
+    tm_r = np.full(len(d), -1.0); rk_r = np.ones(len(d)); py_r = np.ones(len(d))
     ks = d["kernel_source"].astype(str).str.split("/").str[0].to_numpy()
     for (k0, c), ix in d.groupby([pd.Series(ks, index=d.index), d["collection"].astype(str)]).indices.items():
         e = P.get((dname, table, k0, c)) or P.get((dname, table, str(d["kernel_source"].iloc[ix[0]]), c))
         if e is not None:
-            tm_r[ix], rk_r[ix] = protocol_fields(e, d.iloc[ix])
+            tm_r[ix], rk_r[ix], py_r[ix] = protocol_fields(e, d.iloc[ix])
     own = L["tm"].to_numpy(float) if "tm" in L else np.full(len(L), -1.0)
     set_by_lowering = np.zeros(len(d), bool)
     np.logical_or.at(set_by_lowering, rows, own >= 0)
@@ -436,4 +439,6 @@ def harness_fill(L, d, dname, table):
     L = L.copy()
     L["tm"] = np.where(take, tm_r[rows], own)
     L["rep_k"] = np.where(take, rk_r[rows], L["rep_k"].to_numpy(float) if "rep_k" in L else 1.0)
+    own_py = L["py_ops"].to_numpy(float) if "py_ops" in L else np.ones(len(L))
+    L["py_ops"] = np.where(take, np.minimum(own_py, py_r[rows]), own_py)
     return L

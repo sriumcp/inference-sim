@@ -531,7 +531,7 @@ Each cell is the median, with p10-p90 in brackets.
 
 The AR shift at r3b theta is expected: r3b's t_launch was fitted around the old steps.
 
-### 4. Light joint refit r3c (`run_breadth.py --per-family 300 --forms waves --folds 3 --starts 3 --jobs 3 --init r3b --tag r3c`)
+### 4. Light joint refit r3c, PROVISIONAL (`run_breadth.py --per-family 300 --forms waves --folds 3 --starts 3 --jobs 3 --init r3b --tag r3c`)
 
 Median abs relative error, in-sample / S2, r3b -> r3c:
 
@@ -548,6 +548,8 @@ Median abs relative error, in-sample / S2, r3b -> r3c:
 
 At r3c, nvls_bw = link_bw. Other groups' lowerings and launch.py changed concurrently, so moves outside
 comm_misc are not attributable to this file.
+**Provisional:** r3c ran on the live tree while launch.py was being edited, so it may have read a half-edited
+file. It is superseded by r3g (Round 3 (c)), run from a frozen copy.
 
 comm_misc families, in-sample (S2):
 - **Worse:** vLLM CA 0.065 -> 0.351 (0.115 -> 0.421); SGLang CA 0.097 -> 0.310 (0.150 -> 0.148); TRT CA 0.283 -> 0.307 (0.288 -> 0.211).
@@ -563,9 +565,9 @@ The named missing input is the per-replay launch cost.
   cost is amortised (collect_all_reduce.py@aisim 71650b7c8:531-640; trtllm collect_computescale.py@aic dec5f4cd2
   `outside_loop_count = 5`).
 - Most other collectors replay one op per graph (helper.py benchmark_with_power, repeat_n = 1, num_runs 6).
-- Fixing it needs an evaluator field (ops per replay) and a split coefficient (graph-replay host cost against
-  in-graph node cost), following amendment 8. That is outside this file. Until then the code-correct step
-  counts stay, and the regression is reported, not tuned away.
+- Superseded (Round 3 (c)): this is a measurement-harness cost, not a new coefficient. A graph replay pays
+  t_drv (cudaGraphLaunch, the P3 driver share of t_host) once; each node pays t_launch on the GPU. That is now
+  in launch.py (harness fields tm / rep_k), so no split coefficient is proposed.
 
 ### 5. Still unexplained, worst first
 

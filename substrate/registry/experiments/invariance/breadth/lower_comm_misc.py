@@ -698,7 +698,7 @@ def _route(E, R, k, H, grouped):
 
 
 def deepep_ht(b, row, phase, Tk, H, k, E, R, sms, nodes, graph, dtype_bytes, cite, guessed, grouped=False,
-              chunks=None, alt=0, eager_ops=0.0):
+              chunks=None, alt=0):
     """DeepEP normal (high-throughput).
     Intranode (nodes == 1): dispatch/combine kernel grid = num_sms, 768 threads (intranode.cu:480-504),
     channels = num_sms/2; each token goes once to every distinct destination rank over NVLink;
@@ -731,15 +731,13 @@ def deepep_ht(b, row, phase, Tk, H, k, E, R, sms, nodes, graph, dtype_bytes, cit
     steps = 1 + math.ceil(Tk / (ch * max(nvl_chunk, 1)))
     b.add(row, alt=alt, name=f"deepep_ht_{phase}" + ("_internode" if nodes > 1 else ""), grid=sms, occ=1,
           hbm_bytes=hbm, dep=2, graph=graph, link_bytes=nvl, link_steps=steps, link_gpus=R,
-          net_bytes=net, net_steps=nsteps, comm_sms=sms, guessed=guessed, cite=cite, eager_ops=eager_ops)
+          net_bytes=net, net_steps=nsteps, comm_sms=sms, guessed=guessed, cite=cite)
 
 
-# Round 3 (c): host work of one eager cached-handle call besides the kernel launches (DeepEP@v1.2.1 9af0e0d
-# csrc/deep_ep.cpp intranode_dispatch / intranode_combine): dispatch = 7 torch::empty (recv_x, recv_src_idx,
-# recv_channel_prefix_matrix, send_head, recv_topk_idx, recv_topk_weights, recv_x_scales) + 2 stream_wait
-# (comm <- compute, compute <- comm); combine = 2 torch::empty (recv_topk_weights, recv_x) + 2 stream_wait.
-# Each priced at t_pyop (ATen-op host cost); the Python call itself is the launch's t_host (P3).
-DEEPEP_EAGER_OPS = {"dispatch": 9.0, "combine": 4.0}
+# Round 3 (c): one eager cached-handle call (DeepEP@v1.2.1 9af0e0d csrc/deep_ep.cpp intranode_dispatch /
+# intranode_combine) is ONE Python op that issues two launches from C++ (cached_notify_*, then the kernel):
+# the notify launch carries py_ops = 0. Its other host work (7 / 2 torch::empty, 2 stream_wait) is C++ ATen
+# allocation on the caching allocator, not a Python op, so it is not priced at t_pyop (no coefficient for it).
 
 
 def deepep_ll(b, row, phase, Tk, H, k, E, R, nodes, graph, fp8, cite, guessed):
@@ -810,13 +808,14 @@ def _cached_notify(b, row, phase, Tk, H, k, E, R, sms, graph, cite, alt):
     ch = max(sms // 2, 1)
     if phase == "dispatch":
         b.add(row, alt=alt, name="deepep_cached_notify_dispatch", grid=1, occ=1, hbm_bytes=4 * (R * R + ch * R * 4),
-              graph=graph, link_steps=2, link_gpus=R, comm_sms=1, guessed=0, cite=cite + ";" + DE + ":csrc/kernels/intranode.cu:130-161")
+              graph=graph, link_steps=2, link_gpus=R, comm_sms=1, guessed=0, py_ops=0.0,
+              cite=cite + ";" + DE + ":csrc/kernels/intranode.cu:130-161")
     else:
         recv = Tk * _distinct_ranks(E, R, k)
         tpc = recv / ch
         b.add(row, alt=alt, name="deepep_cached_notify_combine", grid=1 + ch, occ=1,
               hbm_bytes=4 * ch * R * 2 + 4 * recv * R * 2, u_chain=tpc, u_gdep=math.ceil(tpc / 32),
-              graph=graph, link_steps=2, link_gpus=R, comm_sms=1, guessed=0,
+              graph=graph, link_steps=2, link_gpus=R, comm_sms=1, guessed=0, py_ops=0.0,
               cite=cite + ";" + DE + ":csrc/kernels/intranode.cu:509-575")
 
 
@@ -862,8 +861,7 @@ def lower_deepep_normal(df):
             if intra:
                 _cached_notify(b, i, r.phase, Tk, H, k, E, R, sms, graph, cite, a)
             deepep_ht(b, i, r.phase, Tk, H, k, E, R, sms, nodes, graph, 1 if r.phase == "dispatch" else 2,
-                      cite, guessed, chunks=ck, alt=a,
-                      eager_ops=DEEPEP_EAGER_OPS[r.phase] if intra else 0.0)
+                      cite, guessed, chunks=ck, alt=a)
     return b.frame()
 
 
