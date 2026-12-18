@@ -338,3 +338,35 @@ def group_sglang_msa(ver):
 
 
 GROUPS.update({"sglang-0.5.21-msa": lambda: group_sglang_msa("sglang-0.5.21")})
+
+
+# ----------------------------------------------------------------------------------------------- Triton decode attention
+def group_sglang_decode(ver):
+    """_decode_att_m_fwd (MHA stage 1, kv_group_num 1): BLOCK_N 64, 4 warps, 2 stages, BLOCK_DMODEL = BLOCK_DV = 512
+    (Gemma-4 hd512 rows with g = 1; head counts are runtime values, kv_group_num 1 is the constexpr)."""
+    c = COMMITS[ver]
+    if ver == "sglang-0.5.14":
+        path = "python/sglang/srt/layers/attention/triton_ops/decode_attention.py"
+        follow = ()
+    else:
+        path = "python/sglang/kernels/ops/attention/decode_attention.py"
+        follow = ("sglang.kernels.ops.attention",)
+    ovr = dict(SGL_OVR)
+    ovr.update({"envs": Src("__kc__.Env()"), "torch": Src("__kc__.TorchShim()"),
+                "is_gfx95_supported": Src("lambda *a, **k: False"), "is_gfx1250_supported": Src("lambda *a, **k: False"),
+                "get_device_core_count": Src("lambda *a, **k: 132")})
+    b = Bundler("sglang", c, ovr, follow=follow)
+    m = b.load(path, ["_decode_att_m_fwd"])
+    B, H, d, S, slots = 8, 4, 512, 8, 65536
+    for kvdt in (bf16, fp8e4m3):
+        nm = f"{ver}/decode_stage1/hd{d}/g1/{'fp8' if kvdt is fp8e4m3 else 'bf16'}"
+        with label(nm, family="attention_triton_decode", engine=ver, shape=dict(B=B, H=H, Hkv=H, d=d, splits=S, kv=str(kvdt)),
+                   launch="sglang@%s:%s _decode_att_m_fwd" % (c[:10], path)):
+            m._decode_att_m_fwd(T((B, H, d), bf16), T((slots, H, d), kvdt), T((slots, H, d), kvdt),
+                                T((B, H, S, d), fp32), T((B, H, S), fp32), T((B + 1,), i32), T((B * 4096,), i64),
+                                T((B,), i32), S, d ** -0.5, 0.0)
+    return b
+
+
+GROUPS.update({"sglang-0.5.14-decode": lambda: group_sglang_decode("sglang-0.5.14"),
+               "sglang-0.5.21-decode": lambda: group_sglang_decode("sglang-0.5.21")})
