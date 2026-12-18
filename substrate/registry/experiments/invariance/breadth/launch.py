@@ -167,3 +167,56 @@ def row_time(th, T, chip, nrows, form="waves"):
     present = torch.zeros(nrows * nalt).index_add(0, key, torch.ones_like(t)) > 0
     acc = torch.where(present, acc, torch.full_like(acc, float("inf"))).view(nrows, nalt)
     return acc.min(dim=1).values
+
+
+# ------------------------------------------------------------------ compact evaluator (same result as row_time)
+# launch_time reads only these columns; identical launches (equal on all of them) are priced once.
+USED = ["u_tc_bf16", "u_tc_fp8", "u_tc_tf32", "mma_v2", "u_cc", "u_sfu", "units", "hbm_bytes", "comm_sms",
+        "link_steps", "link_bytes", "nvls_bytes", "net_steps", "net_bytes", "pcie_steps", "pcie_bytes", "graph",
+        "host_ops", "occ", "ilp", "u_chain", "u_gdep", "skew", "l2_bytes", "dep"]
+
+
+def compact(L, nrows):
+    """Theta-independent structure of row_time, built once: unique launch feature vectors (U),
+    (row, alt, stream) groups as sparse sums over U with multiplicities, group -> (row, alt) and
+    (row, alt) -> row maps (int64 indices, only present combinations; no dense nrows*nalt*ns grid)."""
+    A = np.ascontiguousarray(L[USED].to_numpy(np.float64))
+    U, uinv = np.unique(A, axis=0, return_inverse=True)
+    uinv = uinv.reshape(-1)
+    del A
+    row = L["row"].to_numpy(np.int64); alt = L["alt"].to_numpy(np.int64); st = L["stream"].to_numpy(np.int64)
+    ra, qinv = np.unique(np.stack([row, alt]), axis=1, return_inverse=True)        # (row, alt) present
+    qinv = qinv.reshape(-1)
+    gk, ginv = np.unique(np.stack([qinv, st]), axis=1, return_inverse=True)        # (row, alt, stream) present
+    ginv = ginv.reshape(-1)
+    pr, pc = np.unique(np.stack([ginv, uinv]), axis=1, return_counts=True)         # (group, unique launch)
+    return {"U": {c: torch.as_tensor(U[:, i].copy()) for i, c in enumerate(USED)},
+            "pg": torch.as_tensor(pr[0]), "pu": torch.as_tensor(pr[1]),
+            "pc": None if (pc == 1).all() else torch.as_tensor(pc.astype(np.float64)),
+            "gq": torch.as_tensor(gk[0]), "qrow": torch.as_tensor(ra[0]),
+            "streams": bool(len(st) and st.max() > 0), "nrows": int(nrows),
+            "nlaunch": len(L), "nunique": len(U)}
+
+
+def row_time_compact(th, C, chip, form="waves"):
+    """row_time on compact(L, nrows): equal to row_time up to float summation order.
+    An empty stream slot of row_time contributes clamp(0, 1e-12)**30 = 0 exactly (underflow), so
+    summing only present streams is the same smooth max; absent (row, alt) are +inf there and
+    absent here."""
+    tu = launch_time(th, C["U"], chip, form)
+    v = tu[C["pu"]]
+    if C["pc"] is not None:
+        v = v * C["pc"]
+    G = len(C["gq"]); Q = len(C["qrow"])
+    per = torch.zeros(G, dtype=tu.dtype).index_add(0, C["pg"], v)
+    if C["streams"]:
+        m = torch.zeros(Q, dtype=tu.dtype).scatter_reduce(0, C["gq"], per, "amax", include_self=False)
+        m = torch.clamp(m, min=1e-30)
+        s = torch.zeros(Q, dtype=tu.dtype).index_add(0, C["gq"], torch.clamp(per / m[C["gq"]], min=1e-12) ** 30)
+        acc = m * s ** (1 / 30)
+        tot = torch.zeros(Q, dtype=tu.dtype).index_add(0, C["gq"], per)
+        acc = torch.where(tot > 0, acc, torch.zeros_like(acc))
+    else:
+        acc = per                                # one group per (row, alt): gq is the identity
+    out = torch.full((C["nrows"],), float("inf"), dtype=tu.dtype)
+    return out.scatter_reduce(0, C["qrow"], acc, "amin", include_self=False)

@@ -7,16 +7,25 @@ Splits (all medians of |relative error| per family):
 floor: 0.674 x per-point measurement sigma from identical-code collection pairs (GATES amend. 4)
 tau  : spread of per-family offsets in a hierarchical fit (invariance diagnostic, never used to predict)
 
-python run_breadth.py --per-family 600 --forms roofline,waves,overlap --tag b1
+python run_breadth.py --per-family 600 --forms roofline,waves,overlap --tag b1 [--jobs N]
+
+Every fit (form x {in, hier, S1 fold k, S2 fold k}) is written to results/ckpt-<sku>-<tag>/ as it
+finishes; a rerun with the same arguments skips the fits on disk (a different sample or argument
+set is refused). Progress and peak RSS go to stdout; results/<tag>.status.json records the state.
 """
 from __future__ import annotations
 
 import argparse
+import gc
 import glob
+import hashlib
 import importlib
 import itertools
 import json
 import os
+import resource
+import signal
+import subprocess
 import sys
 import time
 
@@ -115,6 +124,8 @@ class LaunchModel:
             self.lo[i], self.hi[i] = np.log(lo), np.log(hi)
 
     def predict(self, th, X):
+        if "C" in X:   # compact structure (X_of): same values as row_time, priced once per unique launch
+            return launch.row_time_compact(th, X["C"], self.chip, self.form)
         return launch.row_time(th, X["T"], self.chip, X["n"], self.form)
 
 
@@ -128,22 +139,26 @@ def subset(L, rows):
 
 
 def X_of(L, rows):
-    return {"T": launch.tensors(subset(L, rows)), "n": len(rows), "_n": -1}
+    return {"C": launch.compact(subset(L, rows), len(rows)), "n": len(rows), "_n": -1}
 
 
 INITS = []
 
 
-def fit_predict(form, chip, D, L, sig, w, train, test, starts, hier=False):
+def fit_predict(form, chip, D, L, sig, w, train, test, starts, hier=False, log=None, X_train=None):
     f = Fitter(LaunchModel(form, chip), hierarchical=hier)
     codes = pd.factorize(D["family"].to_numpy()[train])[0]
-    f.fit(X_of(L, train), D["t"].to_numpy()[train], sig[train], w[train], codes, starts=starts,
-          adam_steps=150, lbfgs_iter=150, inits=INITS)
-    pred = f.predict(X_of(L, test)) if len(test) else np.array([])
+    Xtr = X_train if X_train is not None else X_of(L, train)
+    f.fit(Xtr, D["t"].to_numpy()[train], sig[train], w[train], codes, starts=starts,
+          adam_steps=150, lbfgs_iter=150, inits=INITS, log=log)
+    if len(test) == len(train) and len(test) and (test == train).all():
+        pred = f.predict(Xtr)
+    else:
+        pred = f.predict(X_of(L, test)) if len(test) else np.array([])
     return f, pred
 
 
-def main():
+def parse_args(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--sku", default="h200_sxm")
     ap.add_argument("--per-family", type=int, default=600)
@@ -153,16 +168,24 @@ def main():
     ap.add_argument("--starts", type=int, default=2)
     ap.add_argument("--tag", default="b1")
     ap.add_argument("--init", default="", help="comma list of result JSONs whose waves theta are warm starts")
-    a = ap.parse_args()
+    ap.add_argument("--jobs", type=int, default=1, help="fits run in parallel processes (each fit is unchanged)")
+    ap.add_argument("--worker", default="", help=argparse.SUPPRESS)   # internal: run one fit job
+    return ap.parse_args(argv)
+
+
+def load_inits(a):
     for pth in filter(None, a.init.split(",")):
         js = json.load(open(pth))
-        if "forms" in js:                       # a runner result: theta in natural units
-            th = js["forms"]["waves"]["theta"]
-            INITS.append(np.log([th[n] for n in launch.NAMES]))
+        if "forms" in js:                       # a runner result
+            th = js["forms"]["waves"]["theta"]          # stored in log units (summarize exponentiates)
+            INITS.append(np.array([th[n] for n in launch.NAMES], float))
         else:                                   # a bounds_r3 result: theta already in log units
             INITS.append(np.array([js["theta"][n] for n in launch.NAMES], float))
-    t0 = time.time()
-    chip = launch.Chip()
+
+
+def load_sample(a):
+    """The sample: every lowered table, audit/lowering exclusions, seed-0 sampling. Returns D (rows),
+    L (launches; only the columns the fit reads), sig, w."""
     frames, Ls, off = [], [], 0
     for (dname, table), (group, fn, loader) in tables().items():
         if a.only and group not in a.only.split(","):
@@ -209,38 +232,143 @@ def main():
             print(f"{group}:{table}: {len(bad)} rows without launches, dropped from scoring", file=sys.stderr)
             keep = np.array(sorted(set(range(len(d))) - bad))
             L = subset(L, keep); d = d.iloc[keep].reset_index(drop=True)
-        L = L.copy(); L["row"] += off; off += len(d)
+        L = L[["row", "alt", "stream"] + launch.USED].copy(); L["row"] += off; off += len(d)
         frames.append(d[["group", "table", "family", "collection", "t", "sigma", "sigma_measured"]]); Ls.append(L)
-        print(f"loaded {group}:{table} rows={len(d)} launches={len(L)}", file=sys.stderr)
+        print(f"loaded {group}:{table} rows={len(d)} launches={len(L)}", file=sys.stderr, flush=True)
+        del d
     D = pd.concat(frames, ignore_index=True)
     L = pd.concat(Ls, ignore_index=True)
+    del frames, Ls
     sig = D["sigma"].to_numpy()
     w = 1.0 / sig ** 2
     w = w / pd.Series(w).groupby(D["family"]).transform("sum").to_numpy() * len(D) / D["family"].nunique()
-    allr = np.arange(len(D))
+    return D, L, sig, w
+
+
+def folds_of(D, a):
     rng = np.random.default_rng(0)
     fams = D["family"].unique(); rng.shuffle(fams)
     colls = D["collection"].unique(); rng.shuffle(colls)
     fam_fold = {f: i % a.folds for i, f in enumerate(fams)}
     col_fold = {c: i % a.folds for i, c in enumerate(colls)}
+    return fams, {"S1": D["collection"].map(col_fold).to_numpy(), "S2": D["family"].map(fam_fold).to_numpy()}
+
+
+def job_list(a, D):
+    """Every fit of the run, longest first: (form, kind, fold)."""
+    _, fold_of = folds_of(D, a)
+    out = []
+    for form in a.forms.split(","):
+        out += [(form, "in", 0), (form, "hier", 0)]
+        for split in ("S1", "S2"):
+            for k in range(a.folds):
+                if (fold_of[split] == k).any() and (fold_of[split] != k).any():
+                    out.append((form, split, k))
+    return out
+
+
+def job_name(j):
+    return f"{j[0]}-{j[1]}-{j[2]}"
+
+
+def peak_mb(who=resource.RUSAGE_SELF):
+    r = resource.getrusage(who).ru_maxrss
+    return r / 2 ** 20 if sys.platform == "darwin" else r / 2 ** 10   # bytes on macOS, KiB on Linux
+
+
+def fingerprint(a, D, L):
+    h = hashlib.sha256()
+    h.update(json.dumps({k: getattr(a, k) for k in ("sku", "per_family", "only", "folds", "starts", "init")},
+                        sort_keys=True).encode())
+    for x in (D["t"].to_numpy(), D["sigma"].to_numpy(), pd.factorize(D["family"])[0], L.to_numpy(np.float64)):
+        h.update(np.ascontiguousarray(x).tobytes())
+    for pth in filter(None, a.init.split(",")):
+        h.update(open(pth, "rb").read())
+    return h.hexdigest()[:16]
+
+
+def ckpt_dir(a):
+    return os.path.join(HERE, "results", f"ckpt-{a.sku}-{a.tag}")
+
+
+def run_job(a, j, D, L, sig, w, X_all=None):
+    """One fit; its result is written atomically to the checkpoint directory."""
+    form, kind, k = j
+    chip = launch.Chip()
+    t0 = time.time()
+
+    def log(msg):
+        print(f"[{job_name(j)} {time.time() - t0:.0f}s rss {peak_mb():.0f}MB] {msg}", flush=True)
+    allr = np.arange(len(D))
+    rec = {}
+    if kind in ("in", "hier"):
+        X = X_all if X_all is not None else X_of(L, allr)
+        if kind == "in":
+            f, p = fit_predict(form, chip, D, L, sig, w, allr, allr, a.starts, log=log, X_train=X)
+            rec = {"pred": p, "test": allr, "theta": f.theta, "laplace_sd": f.laplace_sd()}
+        else:
+            f, _ = fit_predict(form, chip, D, L, sig, w, allr, np.array([], int), 1, hier=True, log=log, X_train=X)
+            offs, tau = f.offsets()
+            rec = {"theta": f.theta, "offsets": offs, "tau": np.array(tau)}
+    else:
+        _, fold_of = folds_of(D, a)
+        te = np.where(fold_of[kind] == k)[0]; tr = np.where(fold_of[kind] != k)[0]
+        f, p = fit_predict(form, chip, D, L, sig, w, tr, te, a.starts, log=log)
+        rec = {"pred": p, "test": te, "theta": f.theta}
+    rec["z"] = f.z.numpy(); rec["seconds"] = np.array(time.time() - t0); rec["peak_rss_mb"] = np.array(peak_mb())
+    d = ckpt_dir(a)
+    tmp = os.path.join(d, f".{job_name(j)}.tmp.npz")
+    np.savez(tmp, **rec)
+    os.replace(tmp, os.path.join(d, job_name(j) + ".npz"))
+    log(f"done, written ({rec['seconds']:.0f}s, peak rss {peak_mb():.0f}MB)")
+
+
+def run_jobs(a, todo, D, L, sig, w):
+    if a.jobs <= 1:
+        X_all = None
+        for j in todo:
+            if j[1] in ("in", "hier") and X_all is None:
+                X_all = X_of(L, np.arange(len(D)))
+            run_job(a, j, D, L, sig, w, X_all)
+            gc.collect()
+        return
+    # parallel: each worker reloads the cached sample and runs one fit (same code path, same result)
+    argv = [sys.executable, "-u", os.path.abspath(__file__)] + [x for x in sys.argv[1:]]
+    pending, running, failed = list(todo), {}, []
+    while pending or running:
+        while pending and len(running) < a.jobs:
+            j = pending.pop(0)
+            running[subprocess.Popen(argv + ["--worker", job_name(j)])] = j
+        time.sleep(5)
+        for pr in [p for p in running if p.poll() is not None]:
+            j = running.pop(pr)
+            if pr.returncode != 0:
+                print(f"job {job_name(j)} exited {pr.returncode}", flush=True); failed.append(j)
+    print(f"children peak rss {peak_mb(resource.RUSAGE_CHILDREN):.0f}MB", flush=True)
+    if failed:
+        raise RuntimeError(f"failed jobs: {[job_name(j) for j in failed]}")
+
+
+def assemble(a, D, fams):
     res = {"tag": a.tag, "n_rows": len(D), "n_families": len(fams), "forms": {},
            "excluded": {"/".join(k): v for k, v in EXCLUDED.items()},
            "audit_excluded": {"/".join(k): str(v) for k, v in AUDIT_EXCLUDED.items()}}
+    chip = launch.Chip()
     for form in a.forms.split(","):
+        R = {}
+        for f in glob.glob(os.path.join(ckpt_dir(a), f"{form}-*.npz")):
+            r = np.load(f)
+            R[os.path.basename(f)[len(form) + 1:-4]] = {k: r[k] for k in r.files}
         out = pd.DataFrame(index=D.index)
-        f_in, p = fit_predict(form, chip, D, L, sig, w, allr, allr, a.starts)
-        out["in"] = p
-        for split, fold_of in (("S1", D["collection"].map(col_fold)), ("S2", D["family"].map(fam_fold))):
+        p = np.full(len(D), np.nan); p[R["in-0"]["test"]] = R["in-0"]["pred"]; out["in"] = p
+        for split in ("S1", "S2"):
             pr = np.full(len(D), np.nan)
             for k in range(a.folds):
-                te = np.where(fold_of.to_numpy() == k)[0]; tr = np.where(fold_of.to_numpy() != k)[0]
-                if len(te) == 0 or len(tr) == 0:
-                    continue
-                _, pk = fit_predict(form, chip, D, L, sig, w, tr, te, a.starts)
-                pr[te] = pk
+                if f"{split}-{k}" in R:
+                    pr[R[f"{split}-{k}"]["test"]] = R[f"{split}-{k}"]["pred"]
             out[split] = pr
-        fh, _ = fit_predict(form, chip, D, L, sig, w, allr, np.array([], int), 1, hier=True)
-        offs, tau = fh.offsets()
+        offs, tau = R["hier-0"]["offsets"], float(R["hier-0"]["tau"])
+        theta = R["in-0"]["theta"]
         fam_codes = pd.factorize(D["family"].to_numpy())[1]
         err = {k: np.abs(out[k].to_numpy() / D["t"].to_numpy() - 1) for k in ("in", "S1", "S2")}
         err["bias_in"] = np.log(out["in"].to_numpy() / D["t"].to_numpy())   # signed: + = over-predicts
@@ -249,24 +377,81 @@ def main():
             **{k: (k, "median") for k in ("in", "S1", "S2", "bias_in")})
         tab["offset"] = pd.Series(offs, index=fam_codes).reindex(tab.index.get_level_values(1)).to_numpy()
         m = LaunchModel(form, chip)
-        at_bound = [n for n, v, lo, hi in zip(launch.NAMES, f_in.theta, m.lo, m.hi) if v <= lo + 1e-3 or v >= hi - 1e-3]
+        at_bound = [n for n, v, lo, hi in zip(launch.NAMES, theta, m.lo, m.hi) if v <= lo + 1e-3 or v >= hi - 1e-3]
         res["forms"][form] = {
             "at_bound": at_bound,
-            "theta": dict(zip(launch.NAMES, np.round(f_in.theta, 4).tolist())),
-            "theta_sd": dict(zip(launch.NAMES, np.round(f_in.laplace_sd(), 4).tolist())),
+            "theta": dict(zip(launch.NAMES, np.round(theta, 4).tolist())),
+            "theta_sd": dict(zip(launch.NAMES, np.round(R["in-0"]["laplace_sd"], 4).tolist())),
             "tau": tau, "per_family": tab.reset_index().round(4).to_dict(orient="records"),
             "per_group": D.assign(**err).groupby("group")[["in", "S1", "S2"]].median().round(4).to_dict(orient="index"),
         }
         pd.set_option("display.width", 220); pd.set_option("display.max_rows", 500)
-        print(f"\n=== form {form}  tau={tau:.3f}  ({time.time()-t0:.0f}s)")
+        print(f"\n=== form {form}  tau={tau:.3f}")
         print(tab.round(3).to_string())
         print("per group:", res["forms"][form]["per_group"])
         print("coefficients at a physical bound (structure missing):", at_bound or "none")
         print("theta:", {k: float(f"{np.exp(v):.4g}") for k, v in res["forms"][form]["theta"].items()})
-    os.makedirs(os.path.join(HERE, "results"), exist_ok=True)
-    with open(os.path.join(HERE, "results", f"breadth-{a.sku}-{a.tag}.json"), "w") as f:
-        json.dump(res, f, indent=1, sort_keys=True, default=float)
-    print(f"{time.time()-t0:.0f}s")
+    return res
+
+
+def write_status(a, **kw):
+    pth = os.path.join(HERE, "results", f"{a.tag}.status.json")
+    st = json.load(open(pth)) if os.path.exists(pth) else {}
+    st.update(kw, peak_rss_mb=round(peak_mb(), 1), pid=os.getpid(), time=time.strftime("%Y-%m-%d %H:%M:%S"))
+    with open(pth + ".tmp", "w") as f:
+        json.dump(st, f, indent=1)
+    os.replace(pth + ".tmp", pth)
+
+
+def main():
+    a = parse_args()
+    load_inits(a)
+    t0 = time.time()
+    d = ckpt_dir(a)
+    os.makedirs(d, exist_ok=True)
+    cache = os.path.join(d, "sample.pkl")
+    if a.worker:   # one fit, on the sample the parent cached
+        D, L, sig, w = pd.read_pickle(cache)
+        j = a.worker.split("-"); run_job(a, (j[0], j[1], int(j[2])), D, L, sig, w)
+        return
+    if not a.worker:
+        write_status(a, state="running", argv=sys.argv, started=time.strftime("%Y-%m-%d %H:%M:%S"))
+
+        def on_signal(sig_no, _frame):
+            write_status(a, state=f"killed by signal {sig_no}")
+            sys.exit(128 + sig_no)
+        for s_ in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(s_, on_signal)
+    try:
+        D, L, sig, w = load_sample(a)
+        print(f"sample: rows={len(D)} launches={len(L)} ({time.time() - t0:.0f}s, rss {peak_mb():.0f}MB)", flush=True)
+        fp = fingerprint(a, D, L)
+        man = os.path.join(d, "manifest.json")
+        if os.path.exists(man) and json.load(open(man))["fingerprint"] != fp:
+            raise SystemExit(f"{d} holds fits of a different sample/arguments; move it away to start over")
+        json.dump({"fingerprint": fp, "argv": sys.argv}, open(man, "w"), indent=1)
+        pd.to_pickle((D, L, sig, w), cache)
+        fams, _ = folds_of(D, a)
+        jobs = job_list(a, D)
+        done = [j for j in jobs if os.path.exists(os.path.join(d, job_name(j) + ".npz"))]
+        todo = [j for j in jobs if j not in done]
+        print(f"fits: {len(jobs)} total, {len(done)} already on disk (skipped), {len(todo)} to run, jobs={a.jobs}",
+              flush=True)
+        run_jobs(a, todo, D, L, sig, w)
+        del L
+        gc.collect()
+        res = assemble(a, D, fams)
+        os.makedirs(os.path.join(HERE, "results"), exist_ok=True)
+        with open(os.path.join(HERE, "results", f"breadth-{a.sku}-{a.tag}.json"), "w") as f:
+            json.dump(res, f, indent=1, sort_keys=True, default=float)
+        print(f"{time.time()-t0:.0f}s  peak rss {peak_mb():.0f}MB (self), "
+              f"{peak_mb(resource.RUSAGE_CHILDREN):.0f}MB (largest child)", flush=True)
+        write_status(a, state="ok", exit=0, seconds=round(time.time() - t0),
+                     children_peak_rss_mb=round(peak_mb(resource.RUSAGE_CHILDREN), 1))
+    except BaseException as e:
+        if not isinstance(e, SystemExit) or e.code not in (0, None):
+            write_status(a, state=f"failed: {e!r}", exit=1)
+        raise
 
 
 if __name__ == "__main__":

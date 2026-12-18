@@ -60,9 +60,12 @@ class Fitter:
             L = L + 0.5 * (off ** 2).sum() / tau ** 2 + nfam * ltau + 0.5 * ((ltau - math.log(0.05)) / 1.0) ** 2
         return L
 
-    def fit(self, X, t, sig, w, fam_codes, starts=6, seed=0, adam_steps=250, lbfgs_iter=200, inits=()):
+    def fit(self, X, t, sig, w, fam_codes, starts=6, seed=0, adam_steps=250, lbfgs_iter=200, inits=(), log=None):
         """Starts: the prior mean, then every warm start in inits (log-theta vectors, clipped to the
-        bounds), then random draws from the prior until `starts` random/prior starts are used."""
+        bounds), then random draws from the prior until `starts` random/prior starts are used.
+        A start with a non-finite entry is skipped: its loss is NaN at every step, so it can never
+        be the best start (the result is the same as running it). log(str) reports progress."""
+        import time
         Xt = to_t(X)
         logt = torch.as_tensor(np.log(t)); sig = torch.as_tensor(sig); w = torch.as_tensor(w)
         fam_idx = torch.as_tensor(fam_codes, dtype=torch.long); nfam = int(fam_codes.max()) + 1
@@ -72,7 +75,12 @@ class Fitter:
         best = None
         plan = [mu] + [np.clip(np.asarray(v, float), lo, hi) for v in inits]
         plan += [np.clip(mu + rng.normal(0, 1, len(mu)) * sd, lo, hi) for _ in range(max(starts - 1, 0))]
-        for th0 in plan:
+        for si, th0 in enumerate(plan):
+            t0 = time.time()
+            if not np.isfinite(th0).all():
+                if log:
+                    log(f"start {si}/{len(plan)}: skipped (non-finite entries {int((~np.isfinite(th0)).sum())})")
+                continue
             extra = [np.zeros(nfam), [math.log(0.05)]] if self.hier else []
             z = torch.tensor(np.concatenate([th0, *extra]), requires_grad=True)
             opt = torch.optim.Adam([z], lr=0.05)
@@ -92,6 +100,8 @@ class Fitter:
                 with torch.no_grad():
                     z.copy_(z_adam)
                 L = float(self.loss(z, Xt, logt, sig, w, fam_idx, nfam).detach())
+            if log:
+                log(f"start {si}/{len(plan)}: loss {L:.6f} ({time.time() - t0:.0f}s)")
             if math.isfinite(L) and (best is None or L < best[0]):
                 best = (L, z.detach().clone())
         if best is None:
