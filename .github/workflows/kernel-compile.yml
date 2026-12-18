@@ -127,9 +127,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: vllm-0.24, commit: ee0da84ab9e04ac7610e28580af62c365e898389, torch: "2.11.0"}
-          - {name: vllm-0.25, commit: dd10e03f95f94edbea1975c67ace3a35ec9a8a40, torch: "2.11.0"}
-          - {name: vllm-0.30, commit: ced6857afa0ea7b2e3f0846a62e1394e90f15607, torch: "2.13.0"}
+          - {name: vllm-0.24, commit: ee0da84ab9e04ac7610e28580af62c365e898389, torch: "2.11.0", triton: "3.6.0"}
+          - {name: vllm-0.25, commit: dd10e03f95f94edbea1975c67ace3a35ec9a8a40, torch: "2.11.0", triton: "3.6.0"}
+          - {name: vllm-0.30, commit: ced6857afa0ea7b2e3f0846a62e1394e90f15607, torch: "2.13.0", triton: "3.7.1"}
     env:
       KC_OUT: ${{ github.workspace }}/out
       KC_WORK: ${{ github.workspace }}/work
@@ -138,10 +138,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: install torch (CUDA build; its pinned triton comes with it)
+      # The CPU build of the same torch release: Inductor's codegen is the same Python; the CUDA build would need a
+      # driver for Dynamo's stream/RNG bookkeeping. Triton is the release torch pins (.ci/docker/triton_version.txt).
+      - name: install torch and its pinned triton
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "torch==${{ matrix.torch }}" numpy
+          python -m pip install "triton==${{ matrix.triton }}"
+          python -m pip install "torch==${{ matrix.torch }}" --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install numpy
           mkdir -p "$KC_OUT"
           python -m pip freeze > "$KC_OUT/pip-freeze-${{ matrix.name }}.txt"
           python -c "import torch, triton; print(torch.__version__, torch.version.cuda, triton.__version__)"

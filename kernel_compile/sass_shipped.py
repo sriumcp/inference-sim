@@ -32,7 +32,18 @@ FI_KERNELS = {
     "fi_moe_grouped_fp8": (r"fused_moe_90\.so", r"KernelPtrArrayTmaWarpSpecialized.*" + E4, None, 12),
     "fi_moe_grouped_bf16": (r"fused_moe_90\.so", r"KernelPtrArrayTmaWarpSpecialized.*cutlass::bfloat16_t", E4, 8),
 }
+# SGLang absorbed-MLA (fa3 backend, both phases): FA3 with q=q_rope (d 64), qv=q_nope (dv 512) -> LargeHeadDimV tile
+# 64x64 (sgl-attn hopper/tile_size.h), from sglang-kernel's flash_ops.
+SGL_KERNELS = {
+    "sgl_fa3_mla_absorbed_d64_dv512": (r"flash_ops", r"CollectiveMainloopFwdSm90<\d+, cute::tuple<cute::C<\d+>, "
+                                       r"cute::C<\d+>, cute::C<\d+>>, cute::tuple<cute::C<64>, cute::C<64>, cute::C<64>>, 512, ",
+                                       None, 24),
+}
 PKGS = [
+    dict(pkg="sglang-kernel-0.4.4", url=cf.PROVENANCE["sglang-kernel-0.4.4"][0], sha256=cf.PROVENANCE["sglang-kernel-0.4.4"][1],
+         kernels=SGL_KERNELS),
+    dict(pkg="sglang-kernel-0.4.7", url=cf.PROVENANCE["sglang-kernel-0.4.7"][0], sha256=cf.PROVENANCE["sglang-kernel-0.4.7"][1],
+         kernels=SGL_KERNELS),
     dict(pkg="vllm-0.24.0", url=cf.PROVENANCE["vllm-0.24.0"][0], sha256=cf.PROVENANCE["vllm-0.24.0"][1], kernels=VLLM_KERNELS),
     dict(pkg="vllm-0.25.0", url=cf.PROVENANCE["vllm-0.25.0"][0], sha256=cf.PROVENANCE["vllm-0.25.0"][1], kernels=VLLM_KERNELS),
     dict(pkg="vllm-0.30.0", url=cf.PROVENANCE["vllm-0.30.0"][0], sha256=cf.PROVENANCE["vllm-0.30.0"][1], kernels=VLLM_KERNELS),
@@ -82,6 +93,15 @@ def fetch(url, sha, dest):
     if sha and got != sha:
         raise SystemExit("sha256 mismatch for %s: %s != %s" % (url, got, sha))
     return got
+
+
+def demangle_all(names):
+    """binutils c++filt, one name per line (the python cxxfilt binding gave up on some long cutlass names)."""
+    if not names:
+        return []
+    r = subprocess.run(["c++filt"], input="\n".join(names) + "\n", capture_output=True, text=True)
+    out = r.stdout.split("\n")[:len(names)]
+    return out if len(out) == len(names) else names
 
 
 def split_sass(text):
@@ -148,11 +168,10 @@ def main():
                         continue
                     ci += 1
                     _ce, kern = cf.cubin_kernels(cub)
+                    kern = [k for k in kern if k.get("text_bytes")]
+                    dms = demangle_all([k["name"] for k in kern])
                     saved = None
-                    for k in kern:
-                        if not k.get("text_bytes"):
-                            continue
-                        dm = cf.demangle(k["name"])
+                    for k, dm in zip(kern, dms):
                         for key, (_lr, inc, exc, _cap) in ks_here.items():
                             if re.search(inc, dm) and not (exc and re.search(exc, dm)):
                                 if saved is None:
