@@ -2,7 +2,22 @@
 
 Rows whose config is read from code: one alt. cuBLAS / cuBLASLt rows (selection not public,
 lowering/cublas_bf16.md): one alt per legal generic candidate, min taken (autotuner stand-in).
-Not yet carried over from v5: L2 residency from the protocol's weight copies, stream interleave.
+
+Round 1 (ITERATIONS.md), each from source:
+- overlap of block-scale promotion with MMA, from lowering/descriptors/:
+    CUTLASS blockwise cooperative and ping-pong: wait<0> then promote, mainloops exclusive -> ilp 1
+      (cutlass_sm90.md table rows 4a/4b); FFMA per accumulator element per k-block -> 2 ops.
+    DeepGEMM 1d2d: math WGs not lockstep, may drift S-1 k-blocks -> ilp = #math WGs
+      (deepgemm_family.md); FlashInfer / TRT-LLM ports: same drift bound -> ilp = BLOCK_M/64.
+    Triton block fp8: wait 0 after each dot, FMUL+FFMA on acc (3 ops), 3 CTAs/SM interleave
+      -> ilp = occupancy (triton_quant.md).
+- TMA multicast from each lowered config's cluster (cluster_m shares the B tile, cluster_n the A
+  tile; DeepGEMM multicast_on_a), generic cuBLAS candidates 2x1 for large tiles (cublas_bf16.md).
+- vLLM per-token activation quant = the Inductor-generated kernel the collector runs
+  (lowering/inductor_fp8_quant.md): grid, threads, x read twice, extra split kernels.
+- L2 residency the timing protocol creates: the weight copies cycled per replay (gemm.copies,
+  collectors cited there); a working set inside the 50 MB L2 (hopper_facts.md) is served from L2
+  across replays (smooth threshold, no coefficient).
 """
 from __future__ import annotations
 
@@ -14,10 +29,59 @@ import pandas as pd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lowering"))
 sys.path.insert(0, HERE)
 import launch  # noqa: E402
 import gemm_hw  # noqa: E402
-from common import Chip as _C, chip as _chip  # noqa: E402,F401
+from gemm import BYTES, copies  # noqa: E402
+from common import chip as _chip  # noqa: E402
+import deepgemm_fp8_block as LD  # noqa: E402
+import inductor_fp8_quant as LQ  # noqa: E402
+import sglang_trtllm_fp8 as LS  # noqa: E402
+import vllm_fp8_linear as LV  # noqa: E402
+
+L2_BYTES = 50e6  # H200 L2 (lowering/hopper_facts.md)
+
+
+def _struct(df):
+    """Per-row structure from the lowerings: ilp, promotion ops/element/k-block, multicast."""
+    n = len(df)
+    ilp = np.ones(n); pops = np.zeros(n); mcA = np.ones(n); mcB = np.ones(n)
+    M = df["m"].to_numpy(); N = df["n"].to_numpy(); K = df["k"].to_numpy()
+    ks = df["kernel_source"].to_numpy(); coll = df["collection"].to_numpy(); dt = df["gemm_dtype"].to_numpy()
+    for c in np.unique(coll):
+        v = c.split("/")[1]
+        for src in np.unique(ks[coll == c]):
+            i = np.where((coll == c) & (ks == src))[0]
+            Mi, Ni, Ki = M[i], N[i], K[i]
+            r = None
+            if src == "CutlassFP8ScaledMMLinearKernel":
+                r = LV.cutlass_fp8_configs(Mi, Ni, Ki, v)
+            elif src == "CutlassFp8BlockScaledMMKernel":
+                r = LV.cutlass_fp8_block_configs(Mi, Ni, Ki, v); pops[i] = 2
+            elif src == "FlashInferFp8BlockScaledMMKernel":
+                r = LV.flashinfer_fp8_block_configs(Mi, Ni, Ki, v); pops[i] = 2
+                ilp[i] = np.maximum(np.asarray(r["BM"]) // 64, 1)
+            elif src in ("DeepGemmFp8BlockScaledMMKernel", "sglang_deepgemm_gemm_nt_f8f8bf16"):
+                d = LD.configs(Mi, Ni, Ki, c); pops[i] = 2
+                ilp[i] = np.asarray(d["num_math_threads"], float) / 128
+                mult = np.asarray(d["multicast"], float); on_a = np.asarray(d["multicast_on_a"], bool)
+                mcA[i] = np.where(on_a, mult, 1); mcB[i] = np.where(on_a, 1, mult)
+            elif src == "sglang_sgl_kernel_fp8_scaled_mm":
+                r = LS.sgl_fp8_scaled_mm_configs(Mi, Ni, Ki, v)
+            elif src == "sglang_triton_w8a8_block_fp8":
+                pops[i] = 3
+                ilp[i] = 3  # occupancy 3 CTAs/SM (triton_quant.md)
+            elif src == "torch_flow":
+                fb = i[dt[i] == "fp8_block"]
+                if len(fb):
+                    rr = LS.trtllm_fp8_block_configs(M[fb], N[fb], K[fb], v); pops[fb] = 2
+                    ilp[fb] = np.maximum(np.asarray(rr["BM"]) // 64, 1)
+                    if "cluster_m" in rr:
+                        mcB[fb] = np.asarray(rr["cluster_m"], float); mcA[fb] = np.asarray(rr.get("cluster_n", 1), float)
+            if r is not None and "cluster_m" in r:
+                mcB[i] = np.asarray(r["cluster_m"], float); mcA[i] = np.asarray(r["cluster_n"], float)
+    return ilp, pops, np.maximum(mcA, 1), np.maximum(mcB, 1)
 
 
 def gemm(df):
@@ -28,46 +92,69 @@ def gemm(df):
     valid = X["valid"]
     r, c = np.nonzero(valid)
     BM, BN, BK, nk = (X[k][r, c] for k in ("BM", "BN", "BK", "nk"))
-    M = df["m"].to_numpy(float)[r]; N = df["n"].to_numpy(float)[r]
+    M = df["m"].to_numpy(float)[r]; N = df["n"].to_numpy(float)[r]; K = df["k"].to_numpy(float)[r]
     fp8 = X["isfp8"][r, 0] > 0
     gen = ~X["known"][r]
-    # work units: tiles x split (persistent CTAs loop over them; same busiest-SM count)
-    SP = np.where(gen, gemm_hw.GEN_SPLITS[0], 1.0)
-    tiles = np.ceil(M / BM) * np.ceil(N / BN)
-    tiles = np.where(gen, tiles, lo["tiles"][r])
-    split = np.where(gen, np.repeat(np.asarray([g[2] for g in
-            [(bm, bn, s, ps) for bm, bn in gemm_hw.GEN_TILES for s in gemm_hw.GEN_SPLITS for ps in (0, 1)]])[None], n, 0)[r, c], np.nan_to_num(lo["split"][r], nan=1.0))
+    gen_split = np.asarray([g[2] for g in [(bm, bn, s, ps) for bm, bn in gemm_hw.GEN_TILES
+                                           for s in gemm_hw.GEN_SPLITS for ps in (0, 1)]], float)
+    tiles = np.where(gen, np.ceil(M / BM) * np.ceil(N / BN), lo["tiles"][r])
+    split = np.where(gen, gen_split[c], np.nan_to_num(lo["split"][r], nan=1.0))
     units = tiles * split
     flops = 2 * BM * BN * BK * nk
     eb = X["eb"][r, 0]
     occ = np.where(gen, 1.0, np.nan_to_num(lo["occ"][r], nan=1.0))
-    promo = np.where(gen, 0.0, np.nan_to_num(lo["promo"][r]))
-    # TMA multicast: a 2x1 cluster shares the B tile between its two CTAs (halves B's L2 reads).
-    # Generic (cuBLAS) candidates: nvjet names carry 2x1 / 1x2 clusters for large tiles
-    # (lowering/cublas_bf16.md, medium confidence); lowered configs: cluster not yet plumbed -> 1.
-    mc = np.where(gen & (BM >= 128) & (BN >= 128), 2.0, 1.0)
-    main = launch.frame(r, alt=c, name="gemm", grid=units, occ=occ, units=units,
+    ilp_r, pops_r, mcA_r, mcB_r = _struct(df)
+    ilp = np.where(gen, 1.0, ilp_r[r]); pops = np.where(gen, 0.0, pops_r[r])
+    big = (BM >= 128) & (BN >= 128)
+    mcA = np.where(gen, 1.0, mcA_r[r]); mcB = np.where(gen, np.where(big, 2.0, 1.0), mcB_r[r])
+    # protocol L2 residency (copies cycled per replay)
+    cp, shared = copies(df)
+    dt = df["gemm_dtype"].to_numpy()
+    ebr = np.array([BYTES[d][0] for d in dt], float)
+    Mr, Nr, Kr = (df[k].to_numpy(float) for k in ("m", "n", "k"))
+    wset = cp * Kr * Nr * ebr + np.where(shared, 1, cp) * (Mr * Kr * ebr + Mr * Nr * 2)
+    hit = 1.0 / (1.0 + (wset / L2_BYTES) ** 8)
+    hbm = X["U2"][r, c] * (1 - hit[r])
+    l2 = units * (BM / mcA + BN / mcB) * BK * nk * eb + M * N * 2
+    main = launch.frame(r, alt=c, name="gemm", grid=units, occ=occ, units=units, ilp=ilp,
                         u_tc_bf16=np.where(fp8, 0, flops), u_tc_fp8=np.where(fp8, flops, 0),
-                        u_cc=promo * 3 * BM * BN * nk,
-                        hbm_bytes=X["U2"][r, c], l2_bytes=units * (BM + BN / mc) * BK * nk * eb + M * N * 2,
-                        guessed=gen.astype(int), cite="lowering/*.md; generic candidates for cuBLAS(Lt)")
+                        u_cc=pops * BM * BN * nk,
+                        # wait<0> on every k-block before promotion drains the wgmma pipeline:
+                        # one dependent step per k-block (descriptors: CUTLASS 4a/4b, DeepGEMM,
+                        # FlashInfer/TRT-LLM ports, Triton block fp8 pendings=0)
+                        u_chain=np.where(pops > 0, nk, 0.0),
+                        # Triton block fp8 loads a_s/b_s with plain synchronous loads each k-block
+                        # (descriptors/triton_quant.md, Part A): one dependent global round trip
+                        u_gdep=np.where(df["kernel_source"].to_numpy()[r] == "sglang_triton_w8a8_block_fp8", nk, 0.0),
+                        hbm_bytes=hbm, l2_bytes=np.maximum(l2, X["U2"][r, c]),
+                        guessed=gen.astype(int), cite="lowering/*.md, descriptors/; generic candidates for cuBLAS(Lt)")
     parts = [main]
     sk = split > 1
     if sk.any():
-        parts.append(launch.frame(r[sk], alt=c[sk], name="splitk_reduce", grid=np.ceil(M[sk] * N[sk] / 4096),
-                                  occ=8, hbm_bytes=M[sk] * N[sk] * (4 * split[sk] + 2), u_cc=M[sk] * N[sk] * split[sk] / np.ceil(M[sk] * N[sk] / 4096),
+        g = np.ceil(M[sk] * N[sk] / 4096)
+        parts.append(launch.frame(r[sk], alt=c[sk], name="splitk_reduce", grid=g, occ=8,
+                                  hbm_bytes=M[sk] * N[sk] * (4 * split[sk] + 2), u_cc=M[sk] * N[sk] * split[sk] / g,
                                   cite="lowering/cublas_bf16.md (splitKreduce_kernel)", guessed=1))
-    qb = lo["q_bytes"][r]
+    # activation quant: Inductor kernel for vLLM per-token (the collector's path), else quant_pass
+    ks = df["kernel_source"].to_numpy(); coll = df["collection"].to_numpy()
+    q_bytes = lo["q_bytes"].copy(); q_grid = lo["q_grid"].copy(); q_thr = lo["q_threads"].copy(); q_k = lo["q_kernels"].copy()
+    for cn in np.unique(coll[ks == "CutlassFP8ScaledMMLinearKernel"]):
+        i = np.where((ks == "CutlassFP8ScaledMMLinearKernel") & (coll == cn))[0]
+        q = LQ.quant_launch(df["m"].to_numpy()[i], df["k"].to_numpy()[i], cn.split("/")[1])
+        q_bytes[i] = q["bytes_read"] + q["bytes_written"]; q_grid[i] = q["grid_ctas"]
+        q_thr[i] = q["threads_per_cta"]; q_k[i] = q["kernels_launched"]
+    qb = q_bytes[r]
     q = qb > 0
     if q.any():
-        thr = np.maximum(lo["q_threads"][r][q], 32)
-        parts.append(launch.frame(r[q], alt=c[q], name="act_quant", grid=np.maximum(lo["q_grid"][r][q], 1),
+        thr = np.maximum(q_thr[r][q], 32)
+        parts.append(launch.frame(r[q], alt=c[q], name="act_quant", grid=np.maximum(q_grid[r][q], 1),
                                   occ=np.clip(np.floor(2048 / thr), 1, 32), hbm_bytes=qb[q],
-                                  u_cc=0.0, cite="lowering/vllm_fp8_linear.md, sglang_trtllm_fp8.md"))
-        extra = lo["q_kernels"][r][q] - 1
+                                  cite="lowering/inductor_fp8_quant.md, vllm_fp8_linear.md, sglang_trtllm_fp8.md"))
+        extra = q_k[r][q] - 1
         e = extra > 0
         if e.any():
-            parts.append(launch.frame(r[q][e], alt=c[q][e], name="quant_extra_launch", grid=1, cite="quant_pass kernels_launched"))
+            parts.append(launch.frame(r[q][e], alt=c[q][e], name="quant_extra_launch", grid=1,
+                                      hbm_bytes=1.0, cite="quant kernels_launched"))
     return pd.concat(parts, ignore_index=True)
 
 

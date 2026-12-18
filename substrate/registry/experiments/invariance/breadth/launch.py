@@ -21,7 +21,7 @@ COLS = dict(alt=0, name="", grid=1.0, occ=1.0, persistent=0, units=np.nan, u_tc_
             u_tc_tf32=0.0, u_cc=0.0, u_sfu=0.0, skew=1.0, hbm_bytes=0.0, l2_bytes=np.nan, dep=0.0,
             graph=1, link_bytes=0.0, link_steps=0.0, link_gpus=1.0,
             nvls_bytes=0.0, net_bytes=0.0, net_steps=0.0, pcie_bytes=0.0, pcie_steps=0.0,
-            comm_sms=0.0, guessed=0, cite="")
+            comm_sms=0.0, mma_v2=0.0, ilp=1.0, host_ops=0.0, u_chain=0.0, u_gdep=0.0, stream=0, guessed=0, cite="")
 NUM = [c for c, v in COLS.items() if not isinstance(v, str)]
 
 
@@ -65,12 +65,16 @@ THETA = [
     ("pcie_bw", 50e9, 0.5),       # PCIe Gen5 x16 per GPU, B/s
     ("pcie_alpha", 2e-6, 0.7),
     ("comm_bw_sm", 25e9, 0.7),    # per-SM injection rate of SM-driven transfers, B/s
+    # --- refinement round 1 (ITERATIONS.md): structure the breadth pass showed missing
+    ("eps_mma2", 0.6, 0.5),       # warp-level mma.sync (MMAv2) rate relative to wgmma, same dtype
+    ("t_pyop", 15e-6, 0.7),       # host cost of one framework (Python/ATen) op in an eager region, s
+    ("t_chain", 30e-9, 0.7),      # one dependent on-chip step (shared-mem/reduction round), s
     ("p", 4.0, 0.4),              # smooth-max sharpness
 ]
 # Physical bounds (hard): efficiencies cannot exceed the boost/base clock ratio (~1980/1830 MHz,
 # lowering/hopper_facts.md) nor fall below what any shipping kernel reaches; the rest are wide.
 BOUNDS = {"eps_bf16": (0.3, 1.1), "eps_fp8": (0.3, 1.1), "eps_tf32": (0.2, 1.1), "eps_cc": (0.05, 1.1),
-          "eta_hbm": (0.5, 1.0), "p": (2.0, 20.0), "link_bw": (20e9, 480e9)}
+          "eta_hbm": (0.5, 1.0), "p": (2.0, 60.0), "link_bw": (20e9, 480e9), "eps_mma2": (0.1, 1.0)}
 NAMES = [t[0] for t in THETA]
 PRIOR_MU = np.log([t[1] for t in THETA])
 PRIOR_SD = np.array([t[2] for t in THETA])
@@ -98,6 +102,7 @@ def launch_time(th, T, chip, form="waves"):
     S = chip.sms
     tc = (T["u_tc_bf16"] / (chip.bf16 * e["eps_bf16"]) + T["u_tc_fp8"] / (chip.fp8 * e["eps_fp8"])
           + T["u_tc_tf32"] / (chip.tf32 * e["eps_tf32"]))            # per unit, whole-chip rate
+    tc = tc * (1 + T["mma_v2"] * (1 / e["eps_mma2"] - 1))           # fraction of MMAs issued as mma.sync
     cc = T["u_cc"] / (chip.fp32 * e["eps_cc"])
     sf = T["u_sfu"] / e["sfu_rate"]
     units = torch.clamp(T["units"], min=1.0)
@@ -110,7 +115,7 @@ def launch_time(th, T, chip, form="waves"):
             + T["nvls_bytes"] / cap(e["nvls_bw"])
             + T["net_steps"] * e["net_alpha"] + T["net_bytes"] / e["net_bw"]
             + T["pcie_steps"] * e["pcie_alpha"] + T["pcie_bytes"] / e["pcie_bw"])
-    over = (1 - T["graph"]) * e["t_host"] + e["t_launch"]
+    over = (1 - T["graph"]) * e["t_host"] + e["t_launch"] + T["host_ops"] * e["t_pyop"]
     if form == "roofline":
         comp = units * (tc + cc + sf)
         return torch.maximum(comp, hbm / (chip.hbm * e["eta_hbm"])) + comm + over
@@ -119,7 +124,12 @@ def launch_time(th, T, chip, form="waves"):
     waves = torch.ceil(units / slots)                                # rounds on the busiest SM
     active = torch.clamp(torch.minimum(units, torch.full_like(units, float(S))), min=1.0)
     occ_eff = torch.minimum(occ, torch.ceil(units / S))
-    per_unit = (tc + cc + sf) if form == "waves" else (tc + cc + sf)
+    # ilp = independent MMA issue streams sharing the SM's tensor pipe within one unit (DeepGEMM
+    # warpgroups that drift, resident CTAs): CUDA-core work of one stream hides under another's MMA.
+    # ilp = 1 (lockstep / wait<0> then promote): tensor and CUDA-core work add.
+    ilp = torch.clamp(T["ilp"], min=1.0)
+    ch = T["u_chain"] * e["t_chain"] + T["u_gdep"] * e["lat"]         # serial on-chip steps + dependent global loads
+    per_unit = torch.maximum(tc, (tc + cc + sf + ch / S) / ilp)      # per-unit terms are chip-rate times; x S later
     if form == "overlap":
         per_unit = smax(tc, cc + sf, e["p"])
     # one SM does occ_eff units at a time sharing its pipes: a round costs occ_eff * per-unit-at-SM-rate
@@ -132,11 +142,20 @@ def launch_time(th, T, chip, form="waves"):
 
 
 def row_time(th, T, chip, nrows, form="waves"):
-    """Sum launches per (row, alt); min over alts."""
+    """Sum launches per (row, alt, stream); streams run concurrently (max); min over alts."""
     t = launch_time(th, T, chip, form)
     nalt = int(T["alt"].max()) + 1 if len(T["alt"]) else 1
+    st = T["stream"].long()
+    ns = int(st.max()) + 1 if len(st) else 1
+    k3 = (T["row"] * nalt + T["alt"]) * ns + st
+    per = torch.zeros(nrows * nalt * ns).index_add(0, k3, t).view(nrows * nalt, ns)
+    if ns > 1:   # smooth max over streams keeps gradients for the side stream
+        m = torch.clamp(per.max(dim=1, keepdim=True).values, min=1e-30)
+        acc = m.squeeze(1) * (torch.clamp(per / m, min=1e-12) ** 30).sum(1) ** (1 / 30)
+        acc = torch.where(per.sum(1) > 0, acc, torch.zeros_like(acc))
+    else:
+        acc = per.squeeze(1)
     key = T["row"] * nalt + T["alt"]
-    acc = torch.zeros(nrows * nalt).index_add(0, key, t)
     present = torch.zeros(nrows * nalt).index_add(0, key, torch.ones_like(t)) > 0
     acc = torch.where(present, acc, torch.full_like(acc, float("inf"))).view(nrows, nalt)
     return acc.min(dim=1).values

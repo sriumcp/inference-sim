@@ -43,3 +43,15 @@ NVLS 1.08 TB/s, launch 2.0 us, eager host 25 us/launch, per-CTA-wave 1.1 us.
 Worst families are measurement-definition problems (SGLang computescale is a dynamic-minus-
 static difference; wideep mlp has no collector) and named missing structure (eager host cost;
 Triton attention on the older mma.sync path; FlashInfer CUTLASS MoE default tactic).
+
+## Round 1, GEMM (2026-12-18). GEMM-only fit, 200/family, 3 folds (results/breadth-*-gemm-r1*.json)
+Each change from source (lower_gemm.py docstring, descriptors/):
+- promotion overlap: ilp from descriptors (CUTLASS blockwise coop/ping-pong 1; DeepGEMM = #math
+  WGs, drift S-1; FlashInfer/TRT-LLM ports BLOCK_M/64; Triton = 3 resident CTAs);
+- wgmma drain: wait<0> each k-block = one dependent on-chip step (fitted t_chain 76 ns ~ 150 clk);
+- TMA multicast from each config's cluster; vLLM per-token quant = Inductor kernel (x read twice);
+- protocol L2 residency from the collectors' weight-copy counts (50 MB L2, no coefficient);
+- Triton block fp8 synchronous scale loads: one dependent global round trip per k-block.
+GEMM median in / S2: breadth 13.4 / 20.3% -> 12.0 / 16.5%. Triton block fp8 26.2 -> 13.7%
+(bias -0.27 -> +0.05). Remaining: CUTLASS blockwise -0.24 uniform in M (unexplained by code so
+far); cuBLAS +0.09 with eps_bf16 at its bound (generic candidates: selection not public).

@@ -45,6 +45,22 @@ launch.frame(...), which fills defaults. Columns:
   pcie_bytes   float bytes over PCIe (host staging, non-NVLink peers); pcie_steps likewise
   comm_sms     float SMs driving the transfer (NCCL channels, DeepEP num_sms, custom AR blocks);
                      0 = copy engine / not SM-limited
+  mma_v2       float fraction of the launch's tensor FLOPs issued as warp-level mma.sync (MMAv2)
+                     instead of wgmma (Triton without MMAv3, Ampere-style kernels); from the
+                     compiler's lowering rule, cited
+  ilp          float independent MMA issue streams per unit sharing the tensor pipe (descriptor:
+                     DeepGEMM math WGs that drift = #WGs; lockstep/cooperative = 1; set occ for
+                     resident CTAs separately): per-unit time = max(tc, (tc + cc + sfu) / ilp)
+  host_ops     float framework (Python/ATen) ops on the host critical path of an eager-timed region,
+                     beyond the launch itself (graph=1 regions: 0)
+  u_chain      float serial dependent on-chip steps per unit that cannot overlap (reduction rounds,
+                     a triangular solve's row steps, a chunk recurrence): count per unit
+  u_gdep       float dependent global-memory round trips per unit that the kernel does not pipeline
+                     (a synchronous load whose result the same iteration needs), hidden only by
+                     other streams/CTAs (ilp, occ)
+  stream       int   CUDA stream: launches on stream 0 run in series; a launch on stream k>0 runs
+                     concurrently with stream 0 (row time = max over streams). Only where the
+                     code launches on a side stream, cited.
   guessed      0/1   1 if any structural field is a default rather than read from code
   cite         str   repo@ref:file:line for the structural choice (dispatch, grid, tile)
 

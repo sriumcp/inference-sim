@@ -105,6 +105,31 @@ def rowwise(acc, rows, name, nrows, D, bytes_rw, cite, graph=1, guessed=0, ops_p
             u_cc=D * ops_per, u_sfu=1.0, hbm_bytes=bytes_rw, dep=1.0, graph=graph, guessed=guessed, cite=cite)
 
 
+C_TORCH_DYNCAST = ("pytorch@v2.11.0 (sglang 0.5.14 pin; v2.13.0 for 0.5.21, same path): aten/src/ATen/native/cuda/Copy.cu:203-241 "
+                   "(fp8->bf16 has out dtype bf16: not float8_copy_kernel_cuda, falls to gpu_kernel), "
+                   "CUDALoops.cuh gpu_kernel_impl (needs_dynamic_casting -> launch_unrolled_kernel, LoadWithCast/StoreWithCast: "
+                   "scalar per-element fetch_and_cast, no vector loads), thread_constants.h:18-20 (128 threads), "
+                   "elementwise_thread_work_size()=4 (512 elements per CTA)")
+
+
+# Per-element issue cost of the fp8 e4m3 -> bf16 dynamic cast, in FP32-op units (FMA = 2, fp32 pipe 128 lanes/SM):
+# software decode torch/headeronly/util/Float8_e4m3fn.h:68-130 (fp8e4m3fn_to_fp32_value: ~16 shift/and/or/sub/select
+# ops + one clz) + fetch_and_cast / cast_and_store dtype switches and unrolled index math (~8 int ops, guessed) +
+# one f32->bf16 convert. Rates per SM per clock, CUDA Best Practices / Programming Guide arithmetic-throughput
+# table, cc 9.0 (src-docs/bpg.txt:1833-1870): 32-bit shift/logical 64, clz 16, conversions 16 -> an int op = 4,
+# clz = 16, convert = 16 FP32-op units.  4*(16+8) + 16 + 16 = 128.
+DYNCAST_FP8_OPS = 4.0 * (16 + 8) + 16.0 + 16.0
+
+
+def torch_dyncast(acc, rows, name, n_elems, in_b, out_b, cite=C_TORCH_DYNCAST, graph=1, ops=DYNCAST_FP8_OPS):
+    """ATen copy_ with a dtype change that has no nocast specialisation (e.g. fp8 -> bf16): the unrolled
+    dynamic-cast kernel, 128 threads x 4 scalar elements, 16 CTAs/SM by threads; issue-bound (scalar loads,
+    software fp8 decode), so u_cc carries the per-element instruction cost (DYNCAST_FP8_OPS)."""
+    per = 512.0
+    acc.add(rows, name=name, grid=np.maximum(cdiv(n_elems, per), 1), occ=16, u_cc=per * ops,
+            hbm_bytes=n_elems * (in_b + out_b), graph=graph, guessed=0, cite=cite)
+
+
 def tiny(acc, rows, name, cite, graph=1, guessed=0, dep=2.0, cc=1e3):
     acc.add(rows, name=name, grid=1, occ=1, u_cc=cc, dep=dep, graph=graph, guessed=guessed, cite=cite)
 
@@ -323,8 +348,14 @@ def _bare(df, phase):
         elementwise(acc, r, "set_mla_kv_buffer", T_ * LAT, T_ * LAT * (2 + kvb), C_SGL_FA, guessed=1)
         m = f8
         if m.any():
+            # fp8 pool: cache_k_nope.to(fp8), cache_k_rope.to(fp8) before the Triton store
+            # (sglang@v0.5.14:python/sglang/srt/mem_cache/memory_pool.py:2273-2278); vectorised nocast copies
+            # (pytorch Copy.cu float8_copy_kernel_cuda -> gpu_kernel_nocast)
+            for nm, d in (("k_nope_to_fp8", KVLORA), ("k_rope_to_fp8", ROPE)):
+                elementwise(acc, r[m], nm, T_[m] * d, T_[m] * d * 3,
+                            "sglang@v0.5.14:python/sglang/srt/mem_cache/memory_pool.py:2273-2278")
             pool = (B_ * Lk_ + 1)[m]   # kv_cache_size + page_size tokens (collect_mla.py:368-381)
-            elementwise(acc, r[m], "kv_pool_cast_fp8_bf16", pool * LAT, pool * LAT * 3, C_SGL_FA)
+            torch_dyncast(acc, r[m], "kv_pool_cast_fp8_bf16", pool * LAT, 1, 2, cite=C_SGL_FA + "; " + C_TORCH_DYNCAST)
         fa3_mla_absorbed(acc, r, B=B_, H=H_, Lq=Lq_, Lk=Lk_, causal=(phase == "ctx"), prepare=True)
     tr = ~sg
     if tr.any():
