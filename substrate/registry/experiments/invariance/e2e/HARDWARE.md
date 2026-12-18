@@ -78,6 +78,35 @@ The pooled `h200` label dispatches each job (one config point) to any free runne
 - **DSV4 DEP8, v0.20.1 (3 runs):** recorded. Mixed dgxc, nb and cw.
 - **DSR1 SGLang v0.5.22, and agentic v0.35.0 / v1.0.0:** recorded. All on dgxc.
 
+### The declared cells (`cells_dev.yaml`, `cells_heldout.yaml`), re-derived with authenticated gh on 2026-12-18
+
+Scope: 180 cells, which hold 207 (cell, repeat) records from 16 runs (May to Jul 2026). Only fit and anchor roles were included; no sealed cell was listed or read.
+
+**Every repeat now has a recorded runner.** Each of the 207 records matches exactly one successful job, at the latest attempt no later than the record's attempt. The mapping is in `hardware_map.json`, under `inferencex.cells.pairs`.
+
+| Before | Count | After |
+|---|---|---|
+| pool only | 119 | recorded |
+| inferred | 46 | recorded |
+| already recorded | 42 | recorded |
+
+- **Recorded runners:**
+  - dgxc: 132 records (dev 91, held-out 41).
+  - cw: 57 records (dev 31, held-out 26).
+  - nb: 18 records (dev 13, held-out 5).
+- **Repeats on more than one cluster:** 5 cells.
+- **Check of the earlier inferences:** all 46 agree with the recorded runner.
+- **Torch thread counts match every recorded cluster:**
+  - cw: 20 at TP2, 40 at TP4 and 64 at TP8.
+  - dgxc and nb: 64 at every TP.
+  - TP1 has no thread line in its logs.
+- **No host-level record exists for these runs:**
+  - The job logs return HTTP 410 Gone.
+  - The artifact count is 0 for all 16 runs, because of the 90-day retention.
+  - The InferenceX server logs of all 207 records contain no NUMA, PCIe, clock, power-limit, driver, hostname or lscpu line.
+  - The host behind each runner therefore stays at cluster level: recorded for dgxc from the Aug-Dec 2026 fingerprints, and taken from the provider spec for cw and nb. No per-host record exists for May to Jul.
+  - GPU clocks and power limits, NUMA layout and PCIe topology appear nowhere in the public data.
+
 ## 2. vLLM CI perf (ci.vllm.ai, perf-eval `a685abb5`)
 
 - **Queue:** `H200`, set in `lib/gpu_profiles.yaml` and unchanged since 2026-05-06.
