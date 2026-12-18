@@ -597,3 +597,49 @@ dsv41 rows are dropped by the runner (EXCLUDE). Nothing was fitted; no change wa
 | msa_generation_module / sglang_minimax_decode_triton_sparse_topk_radix / sglang/0.5.21 | 304 | 1.42 | 1.35 |
 | msa_generation_module / sglang_minimax_decode_triton_sparse_topk_split / sglang/0.5.16 | 1231 | 0.96 | 0.84 |
 | msa_generation_module / sglang_minimax_decode_triton_sparse_topk_split / sglang/0.5.21 | 1537 | 0.89 | 0.76 |
+
+## Round 3 (source fixes; medians measured/predicted at the r2-light theta, form `waves`, all rows)
+
+1. **FlashMLA sparse prefill** (`fmla_sparse_prefill`; vllm-project/FlashMLA@a6ec2ba7 `csrc/sm90/prefill/sparse/config.h:24-27`,
+   `phase1.cuh:44-47,244-430`; identical up to namespace at @0eee43b1, sgl-project @df022eba, @3e18517f). What each CTA
+   computes: 64 heads of one query token; per PAIR of 64-token top-k blocks WG0 computes S0 = Q K0^T over all 576 dims
+   (9 k-tiles) and WG1 S1 = Q K1^T; each WG owns one dv/2 = 256 half of O and multiplies BOTH P blocks into it (local P
+   from registers, remote P through sS0/sS1). So S is computed once per block, not twice: the FLOPs 2*64*k*(576+512) were
+   right and stay. What was missing is the serial structure: the online softmax needs the peer's row max (wg0_bunch_0_ready
+   / wg1_bunch_0_ready), WG0 then rescales its P and O (scale_rS, rescale_rO) and the P blocks are swapped (wg0_s0_ready /
+   wg1_s1_ready); every gemm is waited before the softmax that consumes it. Encoded ilp 1 (explicit), u_cc 4 -> 13 per
+   score (softmax 6, P rescale 1, O rescale 6), u_chain 2 per block (4 handoffs per pair). This answers item 3b: FA4
+   (lower_attention, other fork) and FlashMLA sparse do not make opposite FLOP assumptions; FlashMLA's S is not duplicated.
+2. **FlashMLA sparse fp8 decode** (`fmla_sparse_decode`; `csrc/sm90/decode/sparse_fp8/splitkv_mla.cuh:186-262` WG0,
+   `:366-417` WG1, `:455-620` producer, `components/dequant.h`; same WG split at df022eba, 3e18517f, 0eee43b1):
+   WG0 computes S over dqk, softmax, its dv/2 half of P V; WG1 only the other half (P via smem, sScale_and_sS_ready/_free),
+   overlapping WG0's next QK^T -> ilp (dqk+512)/(dqk+256), u_chain 1 per block. The producer WG gathers each token with
+   ld.global (index prefetched one block ahead; 2 K buffers hide the latency) and dequantises fp8 -> bf16 into smem
+   (~2 ALU ops per element on the SM's shared pipes): u_cc += 2 * (64/(h_q/64 cluster CTAs)) * (dqk-64) per unit;
+   softmax + O rescale 6 -> 8 per score.
+3. **combine** (both decode paths): `csrc/smxx/decode/combine/combine.cu:55-135,192-203`, grid b x s_q x ceil(h_q/8),
+   256 threads, one dependent O-partial load per split (u_gdep), early return for unsplit rows (:38-40).
+4. **FA3 users**: `fa3_sparse_mla` (vLLM FLASH_ATTN_MLA_SPARSE, SGLang indexer_fa3; d64/dv512 LargeHeadDimV, vllm-fa@803020a8
+   `mainloop_fwd_sm90_tma_gmma_ws.hpp:89,99-103,1120-1132,1343-1395,1452-1530`, `flash_fwd_kernel_sm90.h:437-450`): ilp
+   1088/832, u_chain 1 per block. `fa3_dense_causal` (kBlockM 128 -> 2 consumer WGs, `:92,127,367-371`): ilp 2.
+5. Not lowered, checked: split-KV scheduler metadata stays where round 2 put it; the top-k index gather is the producer
+   stream's (hidden by double buffering), so no u_gdep is added to the consumer path.
+
+| (table, kernel_source) | before | after |
+|---|---|---|
+| glm5_dsa_attn_module / flash_mla_sparse_fwd | 1.393 | 1.116 (p10/p90 1.06/1.20) |
+| dsa_context_module / FLASHMLA_SPARSE | 1.275 | 1.168 |
+| dsa_context_module / FLASH_ATTN_MLA_SPARSE | 1.047 | 1.092 |
+| dsa_context_module / default (TRT, FlashMLA stand-in) | 2.300 | 2.037 |
+| dsa_context_module / sglang_dsa_skip_indexer_flashmla_sparse | 0.955 | 0.867 |
+| dsa_generation_module / FLASHMLA_SPARSE | 0.795 | 0.806 |
+| dsa_generation_module / sglang_dsa_indexer_flashmla_kv | 0.852 | 0.916 |
+| dsa_generation_module / sglang_dsa_skip_indexer_flashmla_kv | 0.864 | 0.935 |
+| dsa_generation_module / default (TRT) | 1.576 | 1.473 |
+| dsv4_hca_attn_module / FLASHMLA_SPARSE_DSV4 | 1.021 | 0.981 |
+| other dsv4 families | | within 0.02 |
+
+Self-check: every row has a launch, all fields finite (medians.py problems = []).
+Unexplained: the glm5 sparse prefill residual (1.12, flat) remains after the serial structure; TRT DSA/DSV4 rows
+(1.5-3x) are priced with FlashMLA as a stand-in for TRT's own kernels and stay unexplained; vLLM FLASHMLA_SPARSE decode
+(0.81) is over-predicted at this theta.

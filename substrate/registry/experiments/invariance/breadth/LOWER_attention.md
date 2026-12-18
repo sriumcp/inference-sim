@@ -336,3 +336,93 @@ Citation-only:
 
 No UNVERIFIABLE entries in this group. Self-check: all 3 tables, every row has >= 1 launch, all
 fields finite (`problems []`).
+
+## Round 3
+
+Sources: BOUNDS_R3.md section 3 (items 2, 3, 5) and the step oracle (item 7: vLLM FA3 with fp8 KV). Every change comes from code; nothing is tuned to residuals. The ratios below are measured/predicted at the **r2-light theta** (waves form, all rows, audit exclusions applied). Self-check: every row has a launch and all fields are finite.
+
+**1. FA3 softmax/MMA overlap.** Affects every FA3 user here: vLLM/SGLang context and generation, and the encoder ViT. The code is at vllm-fa@803020a and is identical at 2c839c3 and 506341a; sgl-attn 65c54cc and f89bc23 have the same structure.
+- Consumer warpgroups: `hopper/mainloop_fwd_sm90_tma_gmma_ws.hpp:92,127`. AtomLayoutQK = kBlockM/64, so NumMmaWarpGroups = kBlockM/64 (1, 2 or 3).
+- With two or more WGs, each WG's softmax runs while another WG's GEMMs hold the tensor pipe:
+  - ping-pong under `warp_scheduler_barrier_sync/arrive` (`:367-371` UseSchedulerBarrier, `:953-990`);
+  - or free drift when the barrier is off (bf16 hdim > 128; fp8 hdim < 128).
+- `IntraWGOverlap` is the 4th element of `tile_size_fwd_sm90` (`hopper/tile_size.h:9-90`). Its `fwd_step` (`:1212-1278`) issues QK of block n and PV of block n+1 asynchronously, then runs softmax of n while PV is in flight.
+- Encoding (`fa3_streams`, `fa3_overlap`): ilp = NWG when NWG >= 2; when NWG == 1, ilp = 2 with IntraWGOverlap and 1 without. Round 2 had ilp = 1, i.e. tc + cc + sfu in series.
+- Checked, unchanged:
+  - The split-KV combine (`flash_fwd_combine_launch_template.h:20-85`, `flash_fwd_combine_kernel.h:220-325`) is already a separate launch: 256 threads, kBlockM 8/16, a varlen grid of ceil(total_q*H/kBlockM) + b (the round-2 grid omits the "+ b").
+  - Causal n-block pruning: `tile_iters` follows `block.h` get_n_block_min_max.
+
+**2. vLLM FA3 with fp8 KV (item 7).** Only vLLM's FA fork has two-level FP8 accumulation (`hopper/utils.h:238-251,320-326`, unless FLASHATTENTION_DISABLE_FP8_TWO_LEVEL_ACCUMULATION is set; absent in sgl-attn).
+- Mechanism:
+  - Every non-zero-init fp8 gemm copies and clears the live accumulator with ordinary register moves before the wgmma batch.
+  - It adds the backup back right after the batch is issued. The PV gemm is called with wg_wait = -1 in `fwd_step`, mainloop `:1256`.
+  - Non-wgmma writes to accumulator registers inside a wgmma pipeline stage make ptxas serialize the kernel's wgmma.mma_async.
+- Evidence: `tile_size.h:76`, "FP8 prefill ~0.54x of BF16 with two-level accum at hd256". In the data, the measured fp8/bf16 time ratio at isl >= 4k is:
+
+  | hd | vLLM FA3 | SGLang FA3 |
+  |---|---|---|
+  | 64 | 1.04 | 0.83 |
+  | 128 | 1.12 | 0.84 |
+  | 192 | 1.32 | 0.77 |
+  | 256 | 1.64 | 0.69 |
+- Encoding: each fp8 wgmma (k = 32) exposes its latency: u_chain per KV block = (round_hd(d) + kBlockN)/32 per WG. It is NWG times that when the scheduler barrier serialises the WGs' GEMMs (fp8: hdim >= 128 and >= 2 WGs, `:367-369`). A single WG also loses its intra-WG overlap.
+- guessed = 1 on those rows: the serialization is ptxas behaviour, not readable from source.
+- The audit confirms the Q quant is outside the timed region (`flash_attn.py:283-284`), so no launch was added for it.
+
+**3. FA4 hd512 `qk_mult = 2` (item 3) is the code's structure, not a guess.**
+- hd512 sets `atom_layout_n = 2` for BOTH tiled MMAs (`flash_attn/cute/flash_fwd_sm90.py:101-110` @803020a/2c839c3, `:107-116` @506341a).
+- The QK atom is wgmma m64 x n(tile_n = 64) x k16 (cutlass@v4.7.1 `python/CuTeDSL/cutlass/utils/hopper_helpers.py:92-170`, instruction shape `(*tiler_mn, 16)`).
+- The 64x64 S tile is one atom, so the second WG's N coordinate indexes a size-1 (stride-0) rest mode. Both WGs therefore compute the full 64x64x512 S.
+- The softmax does no cross-WG reduction (`softmax.py:42-45,79`: per-thread `fmax_reduce` plus a quad shuffle). That is only correct if each WG holds whole rows.
+- PV is split into 2 x 256 V columns.
+- Overlap:
+  - FwdConfig(64, 64, mma_pv_is_rs = False, intra_wg_overlap = True) (`interface.py:151-153`, `:175-177` @506341a);
+  - use_scheduler_barrier = (num_wg >= 2 and hdim <= 128) = False (`flash_fwd_sm90.py:228-245`, `:286-301` @506341a);
+  - so the two WGs drift and ilp = 2 (was 1).
+- FlashMLA sparse makes the opposite choice, and the code shows it: S once per block, split across WGs (LOWER_sparse.md Round 3). The two lowerings are now each read from their own source and are not in conflict.
+- The rows stay guessed = 1 for the other round-2 reasons (pipeline stages, paging).
+
+**4. Triton extend attention (item 5): no structural error found.**
+- `_get_block_sizes_for_extend_attention` on sm90 is the same at v0.5.14 (`srt/layers/attention/triton_ops/extend_attention.py:36-124`) and v0.5.21 (`kernels/ops/attention/extend_attention.py:55-150`):
+  - Lq <= 128: 128x64; Lq <= 256: 64x64; else 32x64;
+  - num_warps 8 for Lq > 64;
+  - num_stages 1 on CUDA (`_get_num_stages_for_extend_attention :152-164`).
+- MMAv3 eligibility (triton@v3.6.0 `lib/Analysis/Utility.cpp:895-924`):
+  - BM 64 -> wgmma, with the chained QK dot's warps all on M (`AccelerateMatmul.cpp:138-147`), so QK is replicated across the 2 WGs; PV is (4, 2).
+  - BM 32 -> mma.sync.
+- Dots are still made async at num_stages = 1 (`SoftwarePipeliner.cpp:37-45`: `asyncLaunchDots` when stages >= 1).
+- The data agrees with the version split:
+  - At isl >= 4k, hd256 reaches 97 TF in bf16 and 170 TF in fp8 (fp8 is native and faster, so wgmma).
+  - hd512 reaches 97 TF in bf16 and 78 TF in fp8 (the fp8 -> fp16 promote is slower, so mma.sync).
+- So the rule is right per head dim. Unexplained: hd256 runs at ~10% of peak, measured/predicted 2.6-3.3. The named missing input is the ptxas report for `_fwd_kernel` at hd256 / 8 warps (spills, or wgmma serialization), which cannot be produced here (no sm90 ptxas on this host).
+
+**Before -> after (median; p90/p10 spread):**
+
+| (table, kernel_source) | median | spread |
+|---|---|---|
+| context / SGLang `fa3` | 1.03 -> 1.33 | 1.45 -> 1.80 |
+| context / `vllm_flash_attn_fa3` | 1.28 -> 1.41 | 1.88 -> 1.73 |
+| context / `vllm_flash_attn_fa4` | 1.26 -> 1.35 | 1.98 -> 1.74 |
+| encoder / `flash_attention_v3` | 0.93 -> 1.65 | 1.83 -> 1.43 |
+| encoder / `vllm_vit_flash_attn_fa3` | 0.94 -> 1.55 | 1.64 -> 1.48 |
+| generation / SGLang `fa3` | 0.91 -> 0.98 | 1.97 -> 2.19 |
+| generation / `vllm_flash_attn_fa3` | 1.21 -> 1.18 | 1.66 -> 1.61 |
+| generation / `vllm_flash_attn_fa4` | 1.74 -> 1.86 | 3.80 -> 3.88 |
+
+vLLM 0.25 FA3 by KV dtype:
+
+| | bf16 | fp8 |
+|---|---|---|
+| context | 1.19 -> 1.43 | 1.51 -> 1.39 |
+| generation | 1.09 -> 1.16 | 1.34 -> 1.23 |
+
+The fp8/bf16 inversion is now carried by structure.
+
+Reading these numbers:
+- The level shift is expected at this theta. r2-light's sfu_rate is 0.26x its prior, and BOUNDS_R3 shows it was pulled down by encoder FA3 priced in series. A refit is needed before judging the level.
+- The encoder isl profile flattened: 1.15 -> 0.75 from short to long isl before; 1.35 -> 1.65 after.
+- Still open: with the overlap encoded, long-isl FA3 is under-predicted (SGLang ctx 1.57 at 12k even at PRIOR_MU) unless eps_bf16 is about 0.65, below cuBLAS. The evaluator's per-unit form `max(tc, (tc+cc+sfu)/ilp)` has two gaps:
+  - no partial-overlap term;
+  - no `cc+sfu` floor: when non-tensor work exceeds tensor work, ilp > 1 prices below the non-tensor pipe time.
+
+  Suggested evaluator form (launch.py is not this group's file): `max(tc, cc+sfu, (tc+cc+sfu)/ilp)`.

@@ -153,6 +153,35 @@ def fa3_tile(variant, d, dv, causal, local, elem, nontma, one_wg):
     return 128, (64 if local else 128)
 
 
+def fa3_overlap(variant, d, dv, local, elem, nontma, one_wg):
+    """Round 3: IntraWGOverlap, the 4th element of tile_size_fwd_sm90 (vllm-fa@803020a:hopper/tile_size.h:9-90;
+    sgl-attn@65c54cc:hopper/tile_size.h:9-70; byte-identical at vllm-fa 2c839c3/506341a and sgl-attn f89bc23).
+    bf16: hdim<=64 with dv 512 or 256 -> False; the 192-row hdim64 tile -> !is_local (vLLM) / True (SGLang);
+    every other bf16 tile True. fp8: True except hdim>192, where it is !paged_kv_non_TMA."""
+    if elem == 2:
+        if d <= 64:
+            if dv in (512, 256):
+                return False
+            if one_wg:
+                return True
+            return (not local) if variant == "vllm" else True
+        return True
+    if d > 192 and not one_wg:
+        return not nontma
+    return True
+
+
+def fa3_streams(BM, dv, ovl):
+    """Round 3: independent MMA issue streams per CTA (SCHEMA.md ilp) of the FA3 sm90 mainloop.
+    NumMmaWarpGroups = kBlockM/64 (AtomLayoutQK, vllm-fa@803020a:hopper/mainloop_fwd_sm90_tma_gmma_ws.hpp:92,127).
+    With >= 2 consumer WGs each WG's softmax runs while another WG's GEMMs hold the tensor pipe: inter-WG
+    ping-pong under warp_scheduler_barrier_sync/arrive (:367-371, :953-990), or free drift when the barrier is
+    off -> ilp = NWG. One WG: IntraWGOverlap's fwd_step issues QK of block n and PV of block n+1 async and runs
+    softmax of n while PV is in flight (:1212-1278) -> 2 streams; without it, 1."""
+    nwg = np.maximum(np.asarray(BM, float) // 64, 1)
+    return np.where(nwg >= 2, nwg, np.where(np.asarray(ovl, bool), 2.0, 1.0))
+
+
 def splits_heuristic(total_mblocks, n_blocks, m_blocks, size_one_kv_head, causal_or_local, max_splits=128):
     """hopper/heuristics.h:31-60 (identical in all five pins)."""
     if total_mblocks >= 0.8 * SMS:
@@ -343,7 +372,7 @@ def fa3_rows(df, variant, phase, total_q_split=False, page=None):
     if variant == "sgl" and phase != "enc":
         dv = np.where(d == 192, 128, d)  # MiMo-V2 contract (collector/sglang/collect_attn.py:394-397)
     elem = np.where(kv8, 1, 2)
-    out = {k: np.empty(n) for k in ("BM", "BN", "splits", "pack", "causal", "wl", "nontma")}
+    out = {k: np.empty(n) for k in ("BM", "BN", "splits", "pack", "causal", "wl", "nontma", "ovl")}
     cache = {}
     tokens = b * sq
     for k in range(n):
@@ -412,7 +441,8 @@ def _fa3_decide(variant, total_q_split, phase, b, sq, sk, H, Hkv, d, dv, W, elem
         total = b * mbp * nb_full
         bps = math.ceil(total * 1.1 * nh / SMS)
         splits = max(min(-(-nb_full // bps), static), 1)
-    return dict(BM=BM, BN=BN, splits=splits, pack=pack, causal=causal, wl=wl, nontma=nontma)
+    ovl = fa3_overlap(variant, dr, dvr, local, elem, nontma, one_wg)
+    return dict(BM=BM, BN=BN, splits=splits, pack=pack, causal=causal, wl=wl, nontma=nontma, ovl=ovl)
 
 
 def _sub(o, m):
@@ -427,14 +457,35 @@ def fa3_main_and_tail(idx, o, pin, *, tail_zero, name="fa3_fwd", two_level=False
     per O element per KV block on the MMA warpgroup's critical path."""
     out = []
     c_main = f"{pin}:{C_TILE}; {_fapi(pin, 'split')}; {C_DYN}; {C_SCHED}; {_fapi(pin, 'tma')}"
-    extra = np.where(two_level & (o["elem"] == 1), 2.0 * o["BM"] * o["dv"], 0.0)
+    tl = two_level & (o["elem"] == 1)
+    extra = np.where(tl, 2.0 * o["BM"] * o["dv"], 0.0)
     if two_level:
         c_main += f"; {pin}:hopper/utils.h:238-251,320-326 (FP8 two-level accumulation)"
+    # Round 3: FA3 softmax/MMA overlap as issue streams (fa3_streams) instead of tc + cc + sfu in series.
+    ilp = fa3_streams(o["BM"], o["dv"], o["ovl"])
+    c_main += f"; {pin}:hopper/mainloop_fwd_sm90_tma_gmma_ws.hpp:92,127,367-371,953-990,1196-1240 (WG ping-pong, IntraWGOverlap)"
+    # Round 3 (item 7): vLLM's two-level FP8 accumulation copies and clears the live accumulator with ordinary
+    # register moves before the async wgmma batch and adds the backup back right after it is issued
+    # (hopper/utils.h:238-251 copy+clear, :320-326 add; the PV gemm is called with wg_wait=-1 in fwd_step,
+    # mainloop :1256). Non-wgmma instructions defining accumulator registers inside a wgmma pipeline stage make
+    # ptxas serialize the kernel's wgmma.mma_async (wait after each), so each fp8 wgmma (k = 32) exposes its
+    # pipeline latency: QK d/32 + PV kBlockN/32 instructions per KV block per WG. With the scheduler barrier
+    # (fp8: hdim >= 128 and >= 2 WGs, :367-369) the WGs' GEMMs are serialized, so the chain is NWG x that;
+    # otherwise per WG. One WG loses its intra-WG overlap (PV completes before softmax). The serialization is
+    # ptxas behaviour, not readable from source: guessed=1. Evidence it exists: tile_size.h:77 "FP8 prefill
+    # ~0.54x of BF16 with two-level accum at hd256".
+    nwg = np.maximum(o["BM"] // 64, 1)
+    sb = (nwg >= 2) & (round_hd(o["d"]) >= 128) & (o["ovl"] > 0)
+    wg_chain = (round_hd(o["d"]) + o["BN"]) / 32.0
+    chain = np.where(tl, wg_chain * np.where(sb, nwg, 1.0), 0.0)
+    ilp = np.where(tl & (nwg == 1), 1.0, ilp)
     out.append(fa_core(idx, b=o["b"], sq=o["sq"], sk=o["sk"], H=o["H"], Hkv=o["Hkv"], d=o["d"], dv=o["dv"],
                        causal=o["causal"].astype(bool), wl=o["wl"].astype(int), elem_q=o["elem"],
                        elem_kv=o["elem"], BM=o["BM"], BN=o["BN"], pack=o["pack"].astype(bool),
                        splits=o["splits"], name=name, cite=c_main, extra_cc_per_iter=extra,
-                       dep=np.where(o["nontma"] > 0, 2.0, 1.0)))
+                       dep=np.where(o["nontma"] > 0, 2.0, 1.0), ilp=ilp, chain_per_iter=chain))
+    if tl.any():
+        out[-1]["guessed"] = np.where(tl, 1, out[-1]["guessed"])
     sp = o["splits"] > 1
     if sp.any():
         s = _sub(o, sp)
@@ -813,14 +864,27 @@ def lower_vllm_fa4(df, idx, phase, coll):
     # entries are read with a plain load (load_page_table, :1130) whose result the cp.async addresses
     # need (compute_X_ptr, paged_kv.py:159-172) -> 1 unpipelined dependent global round trip per KV
     # block (u_gdep = 1 per iteration), K(n) then V(n) with no K(n)/V(n-1) interleave.
+    # Round 3 (item 3): qk_mult = 2 is the code's structure, not a guess. hd512 sets atom_layout_n = 2 for BOTH
+    # tiled MMAs (vllm-fa@803020a/2c839c3:flash_attn/cute/flash_fwd_sm90.py:101-110, @506341a :107-116):
+    # tiled_mma_qk = wgmma atom m64 x n(tile_n = 64) x k16 (cutlass@v4.7.1:python/CuTeDSL/cutlass/utils/
+    # hopper_helpers.py:92-170 make_trivial_tiled_mma: instruction shape (*tiler_mn, 16)) laid out (1, 2, 1).
+    # The 64 x 64 S tile is exactly one atom, so the second WG's N coordinate indexes a size-1 rest mode
+    # (stride 0) and both WGs compute the full 64 x 64 x 512 S; softmax does no cross-WG reduction
+    # (softmax.py:42-45,79 @803020a: per-thread fmax_reduce + quad shuffle only), which is only correct if
+    # each WG holds whole S rows. PV is split: tiler (64, min(256, dv)) x 2 WGs -> each WG 64 x 256 of O.
+    # Overlap: FwdConfig(64, 64, mma_pv_is_rs=False, intra_wg_overlap=True) (interface.py:151-153 @803020a/
+    # 2c839c3, :175-177 @506341a); num_wg_mma = 2 and use_scheduler_barrier = (num_wg >= 2 and hdim <= 128)
+    # = False (flash_fwd_sm90.py:228-245 / :286-301 @506341a): the two WGs drift, each WG's softmax hides
+    # under the other's GEMMs -> ilp = 2 (same rule as fa3_streams).
     waves = np.ceil(units / SMS)
     paged_nontma = v == "0.30.0"
     gdep = np.where(paged_nontma, 1.0, 0.0)
     f = fa_core(idx, b=b, sq=sq, sk=sk, H=H, Hkv=Hkv, d=d, dv=dv, causal=causal, wl=full(n, -1),
                 elem_q=full(n, 2), elem_kv=full(n, 2), BM=full(n, 64), BN=full(n, 64), pack=g > 1,
                 splits=splits, name="fa4_fwd_sm90" + ("_paged_cpasync" if paged_nontma else "_paged_tma"),
-                d_mma=d, dv_mma=dv, occ=1.0, persistent=False, qk_mult=2.0,
-                dep=3.0 * waves, guessed=1, gdep_per_iter=gdep, cite=C_FA4[coll])
+                d_mma=d, dv_mma=dv, occ=1.0, persistent=False, qk_mult=2.0, ilp=2.0,
+                dep=3.0 * waves, guessed=1, gdep_per_iter=gdep,
+                cite=C_FA4[coll] + "; flash_fwd_sm90.py atom_layout_n=2 (S replicated per WG), softmax.py fmax_reduce")
     out.append(f)
     sp = splits > 1
     if sp.any():

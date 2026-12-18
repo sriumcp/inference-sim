@@ -30,7 +30,9 @@ schema, collector/fpm_forward/database.py:259-343, and its runtime pins Dynamo's
     tokens, so per-expert load is a distribution, not reproducible from the row. EPLB off in
     every row (enable_eplb column, resolved config).
   - vLLM settings of the run (measurements/provenance/resolved-config-*.json): O2, cudagraph_mode
-    default (FULL_AND_PIECEWISE), capture sizes 1..2048, async_scheduling False, prefix caching
+    default (FULL_AND_PIECEWISE), capture sizes 1..2048, async_scheduling unset (None) in the
+    self-benchmark configs (tep4) -> vLLM 0.25.1 enables it (vllm/config/vllm.py:992-1040; the
+    pure-tp4/dep4 'async False' configs belong to static-serving runs, not FPM), prefix caching
     on, max_num_batched_tokens 8192, all2all allgather_reducescatter, kv fp8, moe/linear auto.
 
 Composition rule (exact for identical layers): a row's time = sum over ops of rep x op time, where
@@ -162,13 +164,14 @@ def fa3_decide(b, sq, sk, Hq, Hkv, total_tokens):
         nh = Hkv if pack else Hq
         bps = math.ceil(b * mbp * nb_full * 1.1 * nh / SMS)
         splits = max(min(-(-nb_full // bps), static), 1)
-    return dict(BM=BM, BN=BN, splits=splits, pack=pack, causal=causal, wl=-1, nontma=nontma)
+    ovl = LA.fa3_overlap("vllm", dr, dvr, False, elem, nontma, one_wg)   # IntraWGOverlap (tile_size.h)
+    return dict(BM=BM, BN=BN, splits=splits, pack=pack, causal=causal, wl=-1, nontma=nontma, ovl=ovl)
 
 
 def lower_attn(u):
     """u: unique (b, sq, sk, Hq, Hkv, tot). FA3 varlen with AOT scheduler metadata + kv write + Q quant."""
     n = len(u)
-    o = {k: np.empty(n) for k in ("BM", "BN", "splits", "pack", "causal", "wl", "nontma")}
+    o = {k: np.empty(n) for k in ("BM", "BN", "splits", "pack", "causal", "wl", "nontma", "ovl")}
     for i, r in enumerate(u.itertuples(index=False)):
         dd = fa3_decide(int(r.b), int(r.sq), int(r.sk), int(r.Hq), int(r.Hkv), int(r.tot))
         for k in o:
@@ -309,30 +312,28 @@ def lower_ar_norm(u):
 
 
 def lower_dp_comm(u):
-    """DEP: MoEPrepareAndFinalizeNaiveDPEPModular -> all_gatherv of bf16 [T,H] + topk ids/weights
-    [T,8] (int32 + fp32) before the experts, reduce_scatter of bf16 [dp*T,H] after
-    (vllm@v0.25.1:vllm/distributed/device_communicators/all2all.py:85-137; all2all_utils.py:318;
-    all2all_backend default allgather_reducescatter, resolved config). Through pynccl (NCCL 2.26.2
-    tuning model of the breadth lowering; NCCL version of the 0.25.1 wheel not checked: guessed)."""
+    """DEP: MoEPrepareAndFinalizeNaiveDPEPModular (naive_dp_ep.py:112-208). The FlashInfer CUTLASS
+    fp8-block experts expect unquantized inputs (flashinfer_cutlass_moe.py:127-128), so prepare
+    defers quantisation and dispatches bf16 [T,H] + topk_weights fp32 [T,8] + topk_ids int32 [T,8]
+    (naive_dp_ep.py:16-53,158) through EP-group all_gatherv (all2all.py:85-123). Every DP rank runs
+    the same point, so sizes are uniform -> sizes=None (cuda_communicator.py all_gatherv); symmetric
+    memory is off (VLLM_USE_NCCL_SYMM_MEM default 0, envs.py:256,1821; not set in the resolved
+    config), so the list path issues THREE ncclAllGather calls inside one ncclGroupStart/End
+    (cuda_communicator.py all_gatherv list branch -> pynccl.py:199-221), each priced as its own NCCL
+    collective (grouping shares one kernel launch; whether NCCL overlaps the three latencies inside
+    the group is not modelled: guessed=1). combine: reduce_scatterv with uniform sizes ->
+    one ncclReduceScatter of bf16 [dp*T,H] (cuda_communicator.py reduce_scatterv; pynccl.py
+    reduce_scatter). NCCL algorithm/protocol: the breadth NCCL 2.26.2 tuning model (the 0.25.1 wheel's
+    NCCL version not checked: guessed)."""
     b = LC._B()
     for i, r in enumerate(u.itertuples(index=False)):
         n, T = int(r.dp), float(r.T)
-        LC.nccl_launch(b, i, "all_gather", n, n * T * (H * 2 + TOPK * 8), int(r.graph), cite_extra=";" + V + "all2all.py:85-123")
+        for nbytes in (T * H * 2, T * TOPK * 4, T * TOPK * 4):
+            LC.nccl_launch(b, i, "all_gather", n, n * nbytes, int(r.graph), cite_extra=";" + V + "all2all.py:85-123;pynccl.py:199-221")
         LC.nccl_launch(b, i, "reduce_scatter", n, n * T * H * 2, int(r.graph), cite_extra=";" + V + "all2all.py:125-137")
     L = b.frame()
     L["guessed"] = 1
     return L
-
-
-def lower_dp_sync(u):
-    """Attention-DP: coordinate_batch_across_dp all-reduces a 4 x dp int32 tensor every step and
-    reads it back on the host (NCCL, async scheduling off) before the forward
-    (vllm@v0.25.1:vllm/v1/worker/dp_utils.py:18-53; vllm/config/parallel.py:224-228;
-    gpu_model_runner.py:3910-3920). Serial: the host waits for it (and for the slowest rank)."""
-    b = LC._B()
-    for i, r in enumerate(u.itertuples(index=False)):
-        LC.nccl_launch(b, i, "all_reduce", int(r.dp), 16.0 * int(r.dp), 0, cite_extra=";" + V + "vllm/v1/worker/dp_utils.py:18-53")
-    return b.frame()
 
 
 def lower_head(u):
@@ -379,6 +380,10 @@ def lower_head(u):
                        "collection": GEMM_COLL, "fw": "vllm", "version": "0.25.0"})
     G = LG.gemm(gd)
     G["graph"] = 0
+    # the lm_head GEMM's cuBLAS candidates are alternatives (min over alts); every other head launch
+    # runs whatever candidate is chosen, so it is repeated in every alt (found by step/oracle.py)
+    alts = np.unique(G["alt"].to_numpy())
+    L = pd.concat([L.assign(alt=a) for a in alts], ignore_index=True)
     return pd.concat([L, G], ignore_index=True)
 
 
@@ -447,7 +452,6 @@ def compose(df, dist="uniform_random"):
     add("moe", {"num_tokens": moe_T, "moe_tp_size": mtp, "moe_ep_size": ep, "kernel_source": mks, "graph": graph}, "moe", NL)
     if (dp > 1).any():
         add("dp_comm", {"T": Tp, "dp": dp, "graph": graph}, lower_dp_comm, NL, mask=dp > 1)
-        add("dp_sync", {"dp": dp}, lower_dp_sync, 1, mask=dp > 1)
     add("head", {"T": Tp, "B": g.B.to_numpy(), "tp": tp, "graph": graph}, lower_head, 1)
 
     launches, ops = {}, []
@@ -499,51 +503,69 @@ def _lower_op(op, u, fn, dist):
 
 
 # ------------------------------------------------------------------ host work outside the forward region
-# Counts of framework/Python-level calls on the EngineCore + worker critical path inside the timed
-# window, per step and per request, read from the code path (Dynamo is_2d975ac5 = dynamo@2d975ac541,
-# the first upstream revision with the kv-warm protocol that labels these rows; the data predates
-# its merge, so the exact revision is unknown). Calls are counted at the granularity of t_pyop
-# ("one framework op"); per-element work inside a call (pickling token lists, numpy copies) has no
-# hardware coefficient yet and is priced 0 (named missing term). All counts guessed=1.
-#
-# decode (two-step point; steady window = admission arrival -> steady arrival, is_2d975ac5:1937-1970):
-#   per request: Scheduler.update_from_output loop (dict lookup, _update_request_with_output,
-#     check_stop, EngineCoreOutput) 4 [vllm@v0.25.1:vllm/v1/core/sched/scheduler.py:1499-1850];
-#     Dynamo _extract_scheduled 2 [is:2034-2073]; output-thread msgspec encode 1 [core.py:992,1645];
-#     _bench_make_steady_step (filter, allocate_slots ~3, get_block_ids, 5 comprehensions,
-#     _update_after_schedule) 11 [is:5695-5778; scheduler.py:1164-1211]; cached-request pickle 1
-#     [multiproc_executor.py:307-326]; worker _update_states 1, _prepare_inputs 1, sampled-token
-#     bookkeeping 2, ModelRunnerOutput 1 [gpu_model_runner.py:1152-1470,1914-2080,3627-3740,4670]
-#     -> 24
-#   per step: EngineCore loop 5, update_from_output tail (events, stats, outputs) 10, Dynamo FPM
-#     encode/queued 5, schedule bookkeeping 10, two executor RPCs (execute_model, sample_tokens:
-#     pickle, shm write, wake, unpickle, reply) 2 x 5, worker _update_states/condense 10,
-#     _prepare_inputs + attention metadata ~40, sampler eager dispatch 10, D2H sync + tolist 2,
-#     output build 5 -> 107
-# prefill (narrow window schedule stamp -> update_from_output entry; scheduling, hashing and
-#   update_from_output are outside, is:1890-1945):
-#   per request: NewRequestData pickle/unpickle 2, input_batch.add_request ~8, _prepare_inputs 1,
-#     bookkeeping 2, output 1 -> 14   [gpu_input_batch.py:362; gpu_model_runner.py]
-#   per step: 2 RPCs 10, worker update/prepare/metadata 50, sampler 10, D2H 2, output 5 -> 77
-HOST_OPS = {"decode": (107.0, 24.0), "prefill": (77.0, 14.0)}
+# Scheduling mode of the FPM collection: async. The self-benchmark resolved configs (tep4
+# provenance/resolved-config-mm_tep4_{decode,prefill}_base.json) leave async_scheduling None, which
+# vLLM 0.25.1 resolves to True for an mp executor without spec decode (vllm/config/vllm.py:992-1040);
+# max_concurrent_batches is then 2 and EngineCore runs step_with_batch_queue (core.py:196-202,519-600).
+# The other modes' FPM files carry no config; the same collector is assumed (guessed). Consequences:
+#   decode (two-step point): the steady step is scheduled and dispatched while the admission step is
+#     on the GPU (Dynamo docstring is_70544474:12-29 and :1410-1416); its window is admission arrival
+#     -> steady arrival. In it the GPU runs the steady forward, while (a) the chain that must finish
+#     before the steady forward can start -- engine schedule of the steady step, the execute_model and
+#     sample_tokens RPCs, worker _update_states/_prepare_inputs, DP gloo sync, the launch stream --
+#     ran concurrently with the admission forward, and (b) the engine's update_from_output of the
+#     admission step runs concurrently with the steady forward. The worker returns an async output
+#     (no host sync on the sampled tokens; next input ids are scattered on the GPU,
+#     gpu_model_runner _prepare_input_ids async path). So step = max(G, H_chain, U_adm), not a sum.
+#   prefill (single step from idle, narrow window schedule stamp -> update_from_output entry,
+#     is_70544474:_iteration_wall_time): nothing to overlap with: pre-launch chain in series, then the
+#     forward region max(H_launch, G), then the D2H/output hop.
+# DP sync (dp>1): with async scheduling and an MoE model, disable_nccl_for_dp_synchronization
+#   resolves True (vllm/config/vllm.py:1047-1057) -> coordinate_batch_across_dp all-reduces a
+#   4 x dp int32 tensor over the CPU gloo group (vllm/v1/worker/dp_utils.py:18-53): host work on the
+#   worker chain, no GPU sync. No gloo coefficient exists: priced as one RPC (5 t_pyop), guessed.
+# Counts are framework calls at t_pyop granularity read from the code path (dynamo is_2d975ac5 /
+# is_70544474; vllm v0.25.1 scheduler.py, core.py, multiproc_executor.py, gpu_model_runner.py).
+# Per-element pure-Python work has no coefficient (named missing term, priced 0). All guessed=1.
+#   decode H_chain  per req: _bench_make_steady_step 11, cached-request pickle 1, worker
+#                   _update_states 1, _prepare_inputs 1, bookkeeping 2, ModelRunnerOutput 1 -> 17;
+#                   per step: schedule bookkeeping 10, two RPCs 2x5, worker update/condense 10,
+#                   _prepare_inputs + attention metadata 40, sampler eager dispatch 10 -> 80
+#                   (+ the launch stream H of the forward region)
+#   decode U_adm    per req: update_from_output loop 4, Dynamo _extract_scheduled 2, msgspec 1 -> 7;
+#                   per step: EngineCore loop 5, update tail 10, Dynamo FPM 5, output 5, tolist 2 -> 27
+#   prefill serial  per req 14, per step 77 (previous breakdown, unchanged)
+HOST_OPS = {"decode_chain": (80.0, 17.0), "decode_update": (27.0, 7.0), "prefill": (77.0, 14.0)}
+DP_SYNC_PYOPS = 5.0
 
 
-def host_serial(df, th):
-    """Per-row host seconds outside the forward region: (per-step + per-request x B) x t_pyop."""
+def host_terms(df, th):
+    """Per-row host seconds: dict(chain, update, serial). decode rows fill chain/update (overlapped
+    with the GPU); prefill rows fill serial (in series)."""
     import torch
     e = torch.exp(th[launch.NAMES.index("t_pyop")])
     dec = (df.workload_kind == "decode").to_numpy()
     B = df.batch_size.to_numpy(float)
-    n = np.where(dec, HOST_OPS["decode"][0] + HOST_OPS["decode"][1] * B,
-                 HOST_OPS["prefill"][0] + HOST_OPS["prefill"][1] * B)
-    return torch.as_tensor(n) * e
+    dp = df.dp.to_numpy(int) if "dp" in df else np.ones(len(df), int)
+    sync = np.where(dp > 1, DP_SYNC_PYOPS, 0.0)
+    f = lambda k: HOST_OPS[k][0] + HOST_OPS[k][1] * B
+    out = {"chain": np.where(dec, f("decode_chain") + sync, 0.0),
+           "update": np.where(dec, f("decode_update"), 0.0),
+           "serial": np.where(dec, 0.0, f("prefill") + sync)}
+    return {k: torch.as_tensor(v) * e for k, v in out.items()}
+
+
+def host_serial(df, th):
+    """Round-2 form (sum): every host term in series."""
+    h = host_terms(df, th)
+    return h["chain"] + h["update"] + h["serial"]
 
 
 # ------------------------------------------------------------------ pricing
-SERIAL_OPS = {"dp_sync"}   # the host blocks on these: never hidden under the forward's launch stream
+SERIAL_OPS = set()   # dp_sync is gloo host work under async scheduling (host_terms)
 
 
-def price(th, ops, launches, nrows, chip=None, overlap=True, host_serial=None):
+def price(th, ops, launches, nrows, chip=None, overlap=True, host_serial=None, host=None):
     """Row time (s). Per op: the alt with the least series time (min over alts, as row_time).
     overlap=False: sum of every launch (launch.row_time semantics, the round-2 first table).
     overlap=True : CUDA launches are asynchronous, so in the forward region the CPU issue stream
@@ -552,7 +574,9 @@ def price(th, ops, launches, nrows, chip=None, overlap=True, host_serial=None):
       sampler, vllm/v1/worker/gpu_model_runner.py; graph replays and eager launches queue on
       one stream). H = per-launch host issue cost: (1 - graph) t_host + host_ops t_pyop, plus
       t_host per CUDA-graph replay (ops 'graph_replays'); G = the rest of each launch's time.
-      host_serial (s, per row): host work outside the forward region, added in series."""
+      host_serial (s, per row): host work outside the forward region, added in series.
+      host (dict from host_terms): async-scheduling segments: decode max(G, H + chain, update),
+      prefill serial + max(H, G)."""
     import torch
     chip = chip or launch.Chip()
     e = {n: torch.exp(th[i]) for i, n in enumerate(launch.NAMES)}
@@ -587,6 +611,11 @@ def price(th, ops, launches, nrows, chip=None, overlap=True, host_serial=None):
     if "graph_replays" in ops.attrs:
         Hs = Hs + torch.as_tensor(ops.attrs["graph_replays"], dtype=Hs.dtype) * e["t_host"]
     tot = (torch.maximum(Hs, Gs) if overlap else Hs + Gs) + Ss
+    if host is not None:
+        dec = host["chain"] > 0
+        seg = torch.maximum(torch.maximum(Gs, Hs + host["chain"]), host["update"]) + Ss
+        tot = torch.where(dec, seg, torch.maximum(Hs, Gs) + Ss + host["serial"])
+        Hs = torch.where(dec, torch.maximum(Hs + host["chain"], host["update"]), Hs + host["serial"])
     if host_serial is not None:
         tot = tot + host_serial
     return tot, per_op, Hs, Gs

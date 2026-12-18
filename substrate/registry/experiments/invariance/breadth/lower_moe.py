@@ -69,6 +69,20 @@ C_FLOW_S = "SGL@v0.5.14:python/sglang/srt/layers/moe/moe_runner/triton_utils/fus
 C_FLOW_S10 = "SGL@v0.5.10:python/sglang/srt/layers/moe/fused_moe_triton/fused_moe.py (align, w13, silu_and_mul, w2; k=2 torch.add, T<=32&k>2 collector-patched torch.sum+mul_, else moe_sum_reduce :637-658)"
 C_MARLIN = "VLLM@v0.24.0:vllm/model_executor/layers/fused_moe/experts/marlin_moe.py:315-381 (block_size_m loop, 2x moe_wna16_marlin_gemm, act, sum), :175-176 (output.zero_() if expert_map); VLLM@v0.24.0:csrc/libtorch_stable/moe/marlin_moe_wna16/ops.cu:132-146,488-533 (thread cfg, grid=sms*blocks_per_sm)"
 C_MARLIN30 = "VLLM@v0.30.0:vllm/model_executor/layers/fused_moe/experts/marlin_moe.py:300-330 (M=ceil(M*E_local/E_global) for block_size_m when global_num_experts given), :366-372 (pad-aware moe_sum, no output.zero_)"
+# Round 3: Marlin issues warp-level mma.sync only (no wgmma anywhere in the kernel): mma_v2 = 1.
+# Dequant per B element per CTA (2 ops per instruction issue slot, as for the wna16 paths):
+#  int4 (kU4B8, bf16, group scales; dequant_skip_flop false): per 4 elements 2 lop3 + 1 shift + 2 hsub2 + 2 hmul2 scale
+#  = 7 instr -> 3.5 ops/elem; mxfp4 (kFE2M1f, e8m0 scales): per 4 elements 2x(and, shr, lop3) + 1 shl + 2 hmul2 bias
+#  + 2 hmul2 scale = 11 instr -> 5.5 ops/elem.
+C_SWAP_V = ("VLLM@v0.25.0:vllm/model_executor/layers/fused_moe/utils.py:452-458 (enable_swap_ab: sm90 and BLOCK_SIZE_M < 64 and "
+            "BLOCK_SIZE_N >= 64), fused_moe.py:761-764 (fp8_w8a8 only), :437-454,492-495,522-530,541-542 (SWAP_AB dot(b, a) + "
+            "trans); VLLM@v0.30.0:fused_moe.py:790-792, utils.py:629; absent at v0.24.0")
+C_MARLIN_MMA = ("VLLM@v0.24.0/v0.25.0/v0.30.0:csrc/libtorch_stable/quantization/marlin/marlin_mma.h:9-126 (mma.sync m16n8k16 only); "
+                "csrc/libtorch_stable/moe/marlin_moe_wna16/marlin_template.h:1416-1421 (v0.25; v0.30 :1208-1213) mma/mma_trans, "
+                ":364-368 dequant_skip_flop, :1297-1305 dequant_data, :1392-1411 scale; "
+                "quantization/marlin/dequant.h:173-199 (kU4B8 bf16), :433-470 (kFE2M1f bf16) @v0.25.0; "
+                "SGL@v0.5.10/v0.5.14:python/sglang/jit_kernel/csrc/gemm/marlin_moe/marlin_template.h:1314-1317/1300-1303, "
+                "SGL@v0.5.21:python/sglang/kernels/jit/csrc/gemm/marlin_moe/marlin_template.h:1310-1313 + marlin/marlin_template.h:88-130 (mma.sync)")
 C_MARLIN_S = "SGL@<tag>:python/sglang/srt/layers/moe/fused_moe_triton/fused_marlin_moe.py (v0.5.10 :103-215, v0.5.14 :138-152,174-320, v0.5.21 :240-425): workspace torch.zeros, use_atomic_add on sm90 except mxfp4, cache3.zero_ if expert_map, moe_sum_reduce / torch.sum (mxfp4 0.5.14) / moe_topk_sum (mxfp4 0.5.21)"
 C_CUT_T = "TRT@v1.3.0rc20:cpp/tensorrt_llm/kernels/cutlass_kernels/moe_gemm/moe_kernels.cu:4232-4300 (prologue fused<=256 tok else 3-step, expandInputRows, setupTmaWS, gemm1, act, gemm2, finalize), :511-576 (fused prologue only for topk in {1,2,4,6,8} and log2(El+1)+1<=9), :4429 (strides kernel)"
 C_TILE_T = "TRT@v1.3.0rc20:cpp/tensorrt_llm/kernels/cutlass_kernels/cutlass_heuristic.cpp:221-241 (grouped sm90 tiles 128x{16,32,64,128,256},256x128; swap_ab tactic moe_kernels.cu:4490) - autotuner choice -> alts"
@@ -935,7 +949,12 @@ def lower_triton(df, d, fw, ks):
         thr = w * 32
         regs = np.minimum(255, 64 + 1.5 * BM * bn / thr)
         # Round 1: tensor-core instruction per config (lowering/triton_mma.py; rule identical at Triton 3.5-3.7)
-        v2 = (triton_mma.mma_version(BM.astype(int), bn.astype(int), bk.astype(int), w.astype(int), bits=8) == 2).astype(float)
+        # Round 3: vLLM >= 0.25 swaps A and B for fp8 on sm90 when BLOCK_SIZE_M < 64 and BLOCK_SIZE_N >= 64
+        # (tl.dot(b, a): the MMA's M side is BLOCK_SIZE_N, its N side BLOCK_SIZE_M) (C_SWAP_V); same bytes and FLOPs
+        swap = (fw == "vllm") & (ver >= "v0.25.0") & q & (BM < 64) & (bn >= 64)
+        mm_m = np.where(swap, bn, BM).astype(int)
+        mm_n = np.where(swap, BM, bn).astype(int)
+        v2 = (triton_mma.mma_version(mm_m, mm_n, bk.astype(int), w.astype(int), bits=8) == 2).astype(float)
         v2 = np.where(q, v2, (triton_mma.mma_version(BM.astype(int), bn.astype(int), bk.astype(int),
                                                      w.astype(int), bits=16) == 2).astype(float))
         smem = st * (BM * bk * ab + bk * bn * wb)
@@ -957,7 +976,7 @@ def lower_triton(df, d, fw, ks):
                     mm = msk & (tc == t) & (cite == c_)
                     gemm(A, mm, nm, m_tiles=tiles, BM=BM, BN=bn, K=K_, N=N_, n_act=nact, a_rows=A_rows, pairs=pairs,
                          wb=wb, ab=ab, ob=2.0, tc=t, grid_total=grid_total, occ=oc, dep=2, graph=graph,
-                         cite=f"{c_}; cfg={s_}; lowering/triton_mma.py", guessed=0, mma_v2=v2,
+                         cite=f"{c_}; cfg={s_}; lowering/triton_mma.py" + ("; " + C_SWAP_V if fw == "vllm" else ""), guessed=0, mma_v2=v2,
                          ilp=np.where(blk, oc, 1.0), u_chain=np.where(blk, nk, 0.0),
                          u_gdep=np.where(blk, nk, 0.0), cc_per_acc_k=np.where(blk, 3.0, 0.0), BK=bk, extra_hbm=zero_w)
         if g == 0:
@@ -1051,8 +1070,9 @@ def lower_marlin(df, d, fw):
         kp = np.minimum(kt, np.maximum(1.0, cdiv(SMS, np.maximum(work, 1))))
         gemm(A, None, nm, m_tiles=tiles, BM=tmb * 16, BN=tn_g, K=K_, N=N_, n_act=nact,
              a_rows=np.minimum(M, pairs) if g == 0 else pairs, pairs=pairs, wb=wb, ab=2.0, ob=2.0,
-             tc="bf16", occ=1.0, persistent=1, dep=2 + 2 * (kp > 1), graph=graph, cite=cm + "; " + C_MARLIN, guessed=1,
-             cc_per_welem_tile=1.5, k_parts=kp)
+             tc="bf16", occ=1.0, persistent=1, dep=2 + 2 * (kp > 1), graph=graph,
+             cite=cm + "; " + C_MARLIN + "; " + C_MARLIN_MMA, guessed=1,
+             cc_per_welem_tile=np.where(mx, 5.5, 3.5), k_parts=kp, mma_v2=1.0)
         if g == 0:
             _act(A, None, numel, I, gated, 2.0, graph, cite=cm, relu2_torch=True)
             if fw == "vllm":

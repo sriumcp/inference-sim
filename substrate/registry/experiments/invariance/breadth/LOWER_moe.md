@@ -386,3 +386,59 @@ Every median is inside 0.3-3x. Tails left as-is, since they are cost-model misfi
 - **`vllm_mxfp4_moe`** (UNVERIFIABLE, guessed; median 2.96, half the rows >3x). Unchanged from round 1.
 - **`vllm_marlin_int4_moe`** (0.19, 1.87). Unchanged and unresolved.
 - **`wideep_context_moe`** (0.71). The DeepGEMM contiguous kernel is predicted slower than measured.
+
+## Round 3
+
+Source-only changes (no theta, no residual tuning). Before/after median measured/predicted at the r2-light
+theta (`results/breadth-h200_sxm-r2-light.json`, waves); self-check: every row has a launch, all fields finite.
+
+1. **Marlin MoE is mma.sync, not wgmma (item 4).** `mma_v2 = 1` on `marlin_moe_w13/w2`.
+   - vLLM: `VLLM@v0.24.0/v0.25.0/v0.30.0:csrc/libtorch_stable/quantization/marlin/marlin_mma.h:9-126` holds only
+     `mma.sync.aligned.m16n8k16/m16n8k8` (no wgmma in the file); called from
+     `csrc/libtorch_stable/moe/marlin_moe_wna16/marlin_template.h:1416-1421` (v0.25; v0.30 `:1208-1213`).
+   - SGLang: `SGL@v0.5.10/v0.5.14:python/sglang/jit_kernel/csrc/gemm/marlin_moe/marlin_template.h:1314-1317 / 1300-1303`,
+     `SGL@v0.5.21:python/sglang/kernels/jit/csrc/gemm/marlin_moe/marlin_template.h:1310-1313`, mma from
+     `.../gemm/marlin/marlin_template.h:88-130` (mma.sync only). v0.5.10 has no AOT sgl-kernel Marlin MoE.
+   - Dequant counts re-derived (2 ops per issue slot, as for the wna16 paths), per B element per CTA:
+     int4 `kU4B8` bf16 with group scales (`dequant_skip_flop` false, `marlin_template.h:364-368`): per 4 elements
+     2 lop3 + 1 shift (`dequant.h:173-188`) + 2 hsub2 (`:190-199`) + 2 hmul2 scale (`marlin_template.h:108-121`,
+     `:1408-1411`) = 7 instr -> **3.5 ops/elem**; mxfp4 `kFE2M1f` bf16 e8m0 scales: 2x(and, shr, lop3) + shl +
+     2 hmul2 bias (`dequant.h:433-470`) + 2 hmul2 scale = 11 instr -> **5.5 ops/elem** (was 1.5 for both).
+   - At r2 theta eps_mma2 = 1.0 (its bound), so the change seen here is the dequant count; mma_v2 = 1 now ties
+     these families to eps_mma2 at the next refit (BOUNDS_R3 item 4: the missing downward pull).
+
+   | family | before | after |
+   |---|---|---|
+   | sglang_marlin_moe (0.5.10 / 0.5.14 / 0.5.21) | 1.458 (1.706 / 1.215 / 1.178) | 1.206 (1.382 / 1.097 / 1.003) |
+   | sglang_marlin_moe_situ_as_silu | 1.401 | 0.967 |
+   | vllm ...w4a4mxfp4moe_marlin (0.24 / 0.25 / 0.30) | 1.521 (1.609 / 1.564 / 1.437) | 1.094 (1.195 / 1.182 / 0.942) |
+   | vllm ...wna16marlinmoe_marlin (0.24 / 0.25) | 1.336 | 1.154 |
+   | vllm ...wna16moe_marlin (0.30) | 1.136 | 0.924 |
+
+2. **vLLM >= 0.25 Triton fp8 SWAP_AB (items 8/9).** `enable_swap_ab` = sm90 and BLOCK_SIZE_M < 64 and
+   BLOCK_SIZE_N >= 64, fp8_w8a8 only (`VLLM@v0.25.0:vllm/model_executor/layers/fused_moe/utils.py:452-458`,
+   `fused_moe.py:761-764`; kernel `:437-454,492-495,522-530,541-542` runs `tl.dot(b, a)` and transposes; v0.30.0
+   `fused_moe.py:790-792`; absent at v0.24.0). The MMA's M side is BLOCK_SIZE_N, so the `triton_mma` rule is
+   evaluated on (BN, BM): BM=16 tiles become MMAv3 (were priced mma_v2 = 1). Bytes and FLOPs unchanged; no
+   median moves at r2 theta (eps_mma2 = 1.0).
+
+3. **MiniMax-M2.7 shape (H 3072, I 1536, E 256, k 8), vLLM 0.25: what the code does and does not explain.**
+   Present in `moe/moe`: Triton fp8_block tp 1/2/4 and FlashInfer CUTLASS fp8_block ep 2..256, 27 token counts.
+   - Checked, no step at 2048 -> 3072 in code: no H200 config JSON for E=256, N in {1536, 768, 384} at v0.25.0
+     (only N=256, 512: `git ls-tree v0.25.0 vllm/model_executor/layers/fused_moe/configs`), so
+     `get_default_config` (BM 64, BN 128, BK 128, GROUP_SIZE_M 32 for M > 64) holds at every M > 64; no MoE
+     chunking at v0.25.0 (no `VLLM_FUSED_MOE_CHUNK_SIZE` in `envs.py`; `modular_kernel.py:1042-1100` allocates
+     one chunk); no tactic or align-kernel change at that M.
+   - The step is tile quantisation, already lowered: balanced routing gives T*k/E = 64 rows per expert at 2048
+     (one BM=64 tile) and 96 at 3072 (two tiles, the second half empty). The GEMMs leave the weight-streaming
+     regime (2048: 1.06) for the compute/serial regime, where measured/predicted rises to 1.24 (3072) and 1.41
+     (16384); predicted step 1.29x vs measured 1.51x. FlashInfer CUTLASS shows the same drift without a step
+     (1.21 at 2048 -> 1.57 at 16384). Shared cause is on the compute side of block-fp8 MMAs (serial
+     wgmma-wait-promote, eps_fp8), not a config bucket: left in the error budget, unexplained by code.
+   - Small M (item 9, 16-64 tokens, tp 1/2/4): measured/predicted 0.90-0.97. These rows are pure weight
+     streaming (n_act = 256 experts under the collector's balanced routing; hbm = all expert weights; kernel
+     reaches ~4.5 TB/s = 94% of datasheet). The over-price is the fitted eta_hbm (0.918) plus the smooth max with
+     the L2 term at p = 2.19 (~3%), i.e. coefficients/evaluator form, not structure. Config at these M:
+     BM 16, BN 128 (64 for M <= 8), BK 128, GROUP_SIZE_M 1 for M <= 16 else 32 (`get_default_config`), now
+     swap-AB MMAv3. A step-level composition that routes uniformly at random activates fewer distinct experts
+     (about 256(1-e^{-Tk/256})) than the collector's balanced rows: that is the step composer's input, not this table's.

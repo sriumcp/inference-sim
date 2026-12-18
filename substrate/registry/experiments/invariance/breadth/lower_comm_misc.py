@@ -1089,6 +1089,45 @@ def _mhc_post(b, row, Tn, H, hc, graph, guessed, name="mhc_post", threads=128, c
           hbm_bytes=Tn * (2 * hc * H * 2 + H * 2 + (hc * hc + hc) * 4), graph=graph, guessed=guessed, cite=cite)
 
 
+def _mhc_fused_post_gemm(b, row, Tn, H, hc, cite):
+    """Round 3: vLLM 0.31 fused mHC post + pre-norm GEMM for T <= 32 (vllm@v0.31.0:vllm/model_executor/kernels/
+    mhc/tilelang.py:814-983, the fused_config branch :914-926). Config (tilelang_kernels.py:63-95
+    mhc_fused_post_pre_split_config, used as the compile key by MhcFusedTileLangKernel.dispatch :1675-1691):
+    n_thr 128; (tile_n, n_splits) = (2, 8) if T < 16 else (6, 8); tile_n shrinks until it divides
+    hc(hc+2), n_splits halves until H % (n_splits*128) == 0. Kernel mhc_fused_tilelang (:667-786):
+    T.Kernel(T, hc(hc+2)/tile_n, n_splits, threads=128) -> one CTA per (token, projection tile, k-slice).
+    Each thread owns h_iters = (H/n_splits)/128 hidden positions; per position it rebuilds the hc new
+    residual values (pm*x + sum_k cm[k,j]*res[k]: hc(hc+1) FMAs, recomputed by every projection-tile CTA),
+    the i_nt == 0 CTA also writes residual_out and accumulates its sum of squares (hc FMAs), then tile_n*hc
+    FP32 FMAs into acc (:740-756). No tensor cores: the GEMM is CUDA-core FMA (the round-2 lowering put the
+    whole T x hc(hc+2) x hc*H GEMM as tf32 tensor FLOPs on every CTA). Then a warp_reduce_sum per output
+    (5 shuffle rounds), a shared-memory cross-warp sum after one barrier (:758-784).
+    Bytes: residual_in and x are re-read by every projection-tile CTA (L2), the fp32 weight slice
+    tile_n x hc x H/n_splits by every token's CTA; unique DRAM = residual_in + x + weight + residual_out +
+    the split partials (yp, rp) + post/comb mixes."""
+    n_thr = 128
+    tile_n, sp = (2, 8) if Tn < 16 else (6, 8)
+    mix = hc * (hc + 2)
+    while tile_n > 1 and mix % tile_n:
+        tile_n -= 1
+    while sp > 1 and H % (sp * n_thr):
+        sp //= 2
+    n_tiles = mix // tile_n
+    hs = H / sp                                     # hidden positions per k-slice (all threads of one CTA)
+    ucc_mean = hs * (2.0 * hc * (hc + 1) + 2.0 * tile_n * hc) + hs * 2.0 * hc / n_tiles
+    ucc_max = hs * (2.0 * hc * (hc + 1) + 2.0 * tile_n * hc + 2.0 * hc)
+    grid = max(Tn, 1) * n_tiles * sp
+    hbm = (Tn * hc * H * 2 + Tn * H * 2 + mix * hc * H * 4 + Tn * hc * H * 2
+           + sp * Tn * (mix + 1) * 4 + Tn * (hc * hc + hc) * 4)
+    l2 = (n_tiles * Tn * (hc * H * 2 + H * 2) + Tn * mix * hc * H * 4 + Tn * hc * H * 2
+          + sp * Tn * (mix + 1) * 4 + grid * (hc * hc + hc) * 4)
+    b.add(row, name="mhc_fused_post_gemm_fma", grid=grid, occ=min(16, 2048 // n_thr), u_cc=ucc_mean,
+          skew=ucc_max / ucc_mean, hbm_bytes=hbm, l2_bytes=max(l2, hbm), u_chain=5 + 1 + 1, graph=1, guessed=1,
+          cite=f"{V}@v0.31.0:vllm/model_executor/kernels/mhc/tilelang.py:814-983; "
+               "kernels/mhc/tilelang_kernels.py:63-95,667-786,1660-1691; " + cite)
+    return sp
+
+
 def _trt_pre(b, row, Tn, H, hc, ks, cite, guessed):
     """TRT-LLM MhcPreMappingRunner.forward (rc20 / rc29, identical tactic space): the collector autotunes
     (collect_mhc_module.py _autotune_pre) and records the backend only; tile_n / tile_m (fma) and the big-fuse
@@ -1149,12 +1188,7 @@ def lower_mhc(df):
                     _mhc_post(b, i, Tn, H, hc, 1, guessed, cite=cite)
             elif op == "fused_post_pre":
                 if "fused_post_gemm" in ks:
-                    # T <= 32: post fused into the split GEMM kernel, n_splits 8 if T<8 and H<=4096 else 4
-                    # (vllm@v0.31.0 tilelang.py:814-983, tilelang_kernels.py:67-97)
-                    sp = 8 if (Tn < 8 and H <= 4096) else 4
-                    _mhc_post(b, i, Tn, H, hc, 1, 1, name="mhc_fused_post", cite=cite)
-                    b.rows[-1]["u_tc_tf32"] = 2.0 * Tn * (2 + hc) * hc * hc * H
-                    b.rows[-1]["grid"] = max(Tn, 1) * sp
+                    sp = _mhc_fused_post_gemm(b, i, Tn, H, hc, cite)
                     _mhc_bigfuse(b, i, Tn, H, hc, sp, 1, 1, norm=norm, cite=cite)
                 else:
                     _mhc_post(b, i, Tn, H, hc, 1, 1, cite=cite)

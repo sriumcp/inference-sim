@@ -60,7 +60,9 @@ class Fitter:
             L = L + 0.5 * (off ** 2).sum() / tau ** 2 + nfam * ltau + 0.5 * ((ltau - math.log(0.05)) / 1.0) ** 2
         return L
 
-    def fit(self, X, t, sig, w, fam_codes, starts=6, seed=0, adam_steps=250, lbfgs_iter=200):
+    def fit(self, X, t, sig, w, fam_codes, starts=6, seed=0, adam_steps=250, lbfgs_iter=200, inits=()):
+        """Starts: the prior mean, then every warm start in inits (log-theta vectors, clipped to the
+        bounds), then random draws from the prior until `starts` random/prior starts are used."""
         Xt = to_t(X)
         logt = torch.as_tensor(np.log(t)); sig = torch.as_tensor(sig); w = torch.as_tensor(w)
         fam_idx = torch.as_tensor(fam_codes, dtype=torch.long); nfam = int(fam_codes.max()) + 1
@@ -68,8 +70,9 @@ class Fitter:
         mu, sd = np.asarray(self.m.prior_mu), np.asarray(self.m.prior_sd)
         lo, hi = np.asarray(self.m.lo), np.asarray(self.m.hi)
         best = None
-        for s in range(starts):
-            th0 = mu if s == 0 else np.clip(mu + rng.normal(0, 1, len(mu)) * sd, lo, hi)
+        plan = [mu] + [np.clip(np.asarray(v, float), lo, hi) for v in inits]
+        plan += [np.clip(mu + rng.normal(0, 1, len(mu)) * sd, lo, hi) for _ in range(max(starts - 1, 0))]
+        for th0 in plan:
             extra = [np.zeros(nfam), [math.log(0.05)]] if self.hier else []
             z = torch.tensor(np.concatenate([th0, *extra]), requires_grad=True)
             opt = torch.optim.Adam([z], lr=0.05)

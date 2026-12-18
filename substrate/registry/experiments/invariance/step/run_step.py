@@ -86,7 +86,7 @@ def baseline(d):
     config). Rows are per-rank coordinates (every DP rank runs the point): bandprobe gets the
     per-rank batch; decode: batch,0,ctx; prefill: batch,new/req,kv/req (balanced partition mean)."""
     exe = os.path.join(tempfile.gettempdir(), "bandprobe-step")
-    subprocess.run(["go", "build", "-o", exe, "./engines/vllm/kerneltests/cmd/bandprobe"], cwd=REPO, check=True)
+    subprocess.run(["go", "build", "-buildvcs=false", "-o", exe, "./engines/vllm/kerneltests/cmd/bandprobe"], cwd=REPO, check=True)
     p = np.full(len(d), np.nan)
     refused = {}
     for m in MODES:
@@ -123,6 +123,7 @@ def main():
     d = load_dev()
     th = theta_from(a.theta)
     host = C.host_serial(d, th) if hasattr(C, "host_serial") else None
+    hterms = C.host_terms(d, th) if hasattr(C, "host_terms") else None
     tabs, preds = [], {}
     dists = a.dists.split(",")
     for dist in dists:
@@ -132,10 +133,15 @@ def main():
             variants = [("sum", False, None), ("overlap", True, None)]
             if host is not None:
                 variants.append(("overlap+host", True, host))
+            if hterms is not None:
+                variants.append(("async", True, "async"))
         else:
-            variants = [("overlap+host", True, host) if host is not None else ("overlap", True, None)]
+            variants = [("async", True, "async") if hterms is not None else ("overlap", True, None)]
         for name, ov, hs in variants:
-            t, per, Hs, Gs = C.price(th, ops, L, len(d), overlap=ov, host_serial=hs)
+            if isinstance(hs, str):
+                t, per, Hs, Gs = C.price(th, ops, L, len(d), overlap=ov, host=hterms)
+            else:
+                t, per, Hs, Gs = C.price(th, ops, L, len(d), overlap=ov, host_serial=hs)
             lab = f"{dist}:{name}"
             preds[lab] = t.numpy() * 1e3
             tabs.append(score(d, preds[lab], lab))
@@ -173,7 +179,7 @@ def main():
     # 5866-5946) scored separately: their excess over real_kv rows of equal size is linear in total
     # KV and not explained by any lowered GPU or host work (unexplained, kept in the error budget)
     fg = ((d.kv_seed_regime == "fake_fallback") & (d.total_kv_read_tokens > 1_000_000)).to_numpy()
-    head = [k for k in preds if k.startswith(dists[0]) and k.endswith("host")] or [dist0]
+    head = [k for k in preds if k.startswith(dists[0]) and k.endswith(":async")] or [dist0]
     cols = head[:1] + (["blis_baseline"] if "blis_baseline" in preds else [])
     out = []
     for lab in cols:

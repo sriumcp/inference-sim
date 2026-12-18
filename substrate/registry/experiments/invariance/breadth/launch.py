@@ -134,12 +134,13 @@ def launch_time(th, T, chip, form="waves"):
     #   latency bound: one stream's own serial path, its share of the work plus its dependent
     #   on-chip steps and unpipelined global loads; other resident units and streams hide it, so
     #   it is NOT multiplied by occ_eff (SCHEMA.md u_chain, u_gdep)
-    per_unit = torch.maximum(tc, (tc + cc + sf) / ilp)
+    # each pipe bounds the unit on its own; ilp independent warpgroups overlap them (round 3)
+    per_unit = torch.maximum(torch.maximum(tc, cc + sf), (tc + cc + sf) / ilp)
     if form == "overlap":
         per_unit = smax(tc, cc + sf, e["p"])
     # one SM does occ_eff units at a time sharing its pipes: a round costs occ_eff * per-unit-at-SM-rate
     thr = occ_eff * per_unit * S
-    lat_path = (tc + cc + sf) * S / ilp + ch
+    lat_path = per_unit * S + ch
     comp = waves * torch.maximum(thr, lat_path) * T["skew"]
     bw = torch.minimum(chip.hbm * e["eta_hbm"] + 0 * active, active * e["bw_sm"])
     t_hbm = hbm / bw

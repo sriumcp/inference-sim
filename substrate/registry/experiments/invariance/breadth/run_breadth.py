@@ -131,11 +131,14 @@ def X_of(L, rows):
     return {"T": launch.tensors(subset(L, rows)), "n": len(rows), "_n": -1}
 
 
+INITS = []
+
+
 def fit_predict(form, chip, D, L, sig, w, train, test, starts, hier=False):
     f = Fitter(LaunchModel(form, chip), hierarchical=hier)
     codes = pd.factorize(D["family"].to_numpy()[train])[0]
     f.fit(X_of(L, train), D["t"].to_numpy()[train], sig[train], w[train], codes, starts=starts,
-          adam_steps=150, lbfgs_iter=150)
+          adam_steps=150, lbfgs_iter=150, inits=INITS)
     pred = f.predict(X_of(L, test)) if len(test) else np.array([])
     return f, pred
 
@@ -149,7 +152,15 @@ def main():
     ap.add_argument("--folds", type=int, default=5)
     ap.add_argument("--starts", type=int, default=2)
     ap.add_argument("--tag", default="b1")
+    ap.add_argument("--init", default="", help="comma list of result JSONs whose waves theta are warm starts")
     a = ap.parse_args()
+    for pth in filter(None, a.init.split(",")):
+        js = json.load(open(pth))
+        if "forms" in js:                       # a runner result: theta in natural units
+            th = js["forms"]["waves"]["theta"]
+            INITS.append(np.log([th[n] for n in launch.NAMES]))
+        else:                                   # a bounds_r3 result: theta already in log units
+            INITS.append(np.array([js["theta"][n] for n in launch.NAMES], float))
     t0 = time.time()
     chip = launch.Chip()
     frames, Ls, off = [], [], 0

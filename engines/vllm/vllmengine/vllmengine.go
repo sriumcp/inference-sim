@@ -118,7 +118,7 @@ func factoryFor(data *load.Data) vllm.Factory {
 				return s, nil, err
 			}
 			s.Config = p.complete(s.Config)
-			return s, func() (vllm.Pricer, error) { return pricerOf(p), nil }, nil
+			return s, func() (vllm.Pricer, error) { return withExpStepCost(pricerOf(p), p, s.UpstreamVersion) }, nil
 		},
 	}
 }
@@ -964,7 +964,7 @@ func pricerFor(s engine.Spec, data *load.Data) (vllm.Pricer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return pricerOf(p), nil
+	return withExpStepCost(pricerOf(p), p, s.UpstreamVersion)
 }
 
 // pricerOf is the kernel's pricing for an opened pool.
@@ -996,10 +996,16 @@ type kernelPricer struct {
 	// buffered (page-cache) regime (TierTimeBuffered) instead of O_DIRECT (inference-sim#2462). nil
 	// or empty means every tier is O_DIRECT, so pricing is byte-identical to before (INV-6).
 	bufferedTiers map[string]bool
+	// hook, when set (EXPERIMENTAL, exp_stepcost.go), prices every step in place of the kernel; nil
+	// unless BLIS_EXP_STEPCOST_CMD is set.
+	hook *stepHook
 }
 
 // StepTime implements core/vllm.Pricer.
 func (k kernelPricer) StepTime(b engine.Batch) engine.Duration {
+	if k.hook != nil {
+		return k.hook.stepTime(b)
+	}
 	return engine.Duration(k.m.StepTimeOfStep(shapes(b), b.SkipDrafts))
 }
 
@@ -1056,6 +1062,9 @@ func (k kernelPricer) GroupTransferTime(t engine.Transfer, groupBlocks []int) en
 // StageTimes implements core/vllm.StagePricer: the batch's price split by pipeline stage
 // (core/kernelmodel.StageTimesOfStep), summing to StepTime.
 func (k kernelPricer) StageTimes(b engine.Batch) []engine.Duration {
+	if k.hook != nil {
+		return []engine.Duration{k.hook.stepTime(b)}
+	}
 	got := k.m.StageTimesOfStep(shapes(b), b.SkipDrafts)
 	out := make([]engine.Duration, len(got))
 	for i, d := range got {

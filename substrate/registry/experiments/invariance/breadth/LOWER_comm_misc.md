@@ -392,3 +392,41 @@ mhc_module:
 2. **TRT fma pre sits at 0.71.** The autotuned tile is unobserved, and the FMA K-loop's per-iteration overhead is not in the schema.
 3. **DeepEP normal 0.5.6.post2 sits at 1.34.** DeepEP was built from unpinned main.
 4. **Expand/contract are over-predicted by about 1.2.** The TensorIterator geometry used for the strided repeat and the mean is a guess.
+
+## Round 3
+
+Source: BOUNDS_R3.md section 3 item 1. Change justified by code; no data tuning.
+
+**mhc_module, vLLM 0.31 `fused_post_gemm` (6 rows, T <= 32).** The round-2 lowering was wrong in two ways:
+- It wrote the whole T x hc(hc+2) x hc*H GEMM (`2*T*(2+hc)*hc*hc*H`) into `u_tc_tf32`, a per-unit field, on a grid of T x split units. That over-counts by the grid size, 8-256x.
+- The kernel issues no tensor-core instructions at all.
+
+What the code does, at vllm@v0.31.0:
+- `vllm/model_executor/kernels/mhc/tilelang.py:814-983` (`mhc_fused_post_pre_tilelang`; fused branch `:914-926`): the fused kernel, then `_MHC_PRE_BIG_FUSE_TILELANG_KERNEL` with n_splits partials.
+- `kernels/mhc/tilelang_kernels.py:63-95` (`mhc_fused_post_pre_split_config`, also the compile key at `:1660-1691`):
+  - n_thr = 128;
+  - (tile_n, n_splits) = (2, 8) for T < 16 and (6, 8) otherwise;
+  - tile_n shrinks until it divides hc(hc+2); n_splits halves until H % (n_splits * 128) == 0.
+- `tilelang_kernels.py:667-786` (`mhc_fused_tilelang`):
+  - `T.Kernel(T, hc(hc+2)/tile_n, n_splits, threads=128)`.
+  - Each thread walks H/n_splits/128 hidden positions. At each position it rebuilds the hc new residuals (hc(hc+1) FMAs, recomputed by every projection-tile CTA), then does tile_n*hc FP32 FMAs into its accumulators. The i_nt == 0 CTA also writes residual_out and accumulates its sum of squares.
+  - The end is a warp_reduce_sum, one barrier, and a shared-memory cross-warp sum.
+
+New lowering (`_mhc_fused_post_gemm`):
+- u_cc per CTA from these counts; skew from the i_nt == 0 CTA's extra work; u_chain = 7.
+- DRAM: residual_in, x, the fp32 weight, residual_out and the split partials.
+- L2: residual_in and x re-read by every projection tile; the weight slice re-read by every token's CTA.
+- Then `mhc_pre_big_fuse_with_norm`, unchanged, with n_splits partials.
+- guessed stays 1, because the v0.31 collector is absent.
+
+The SGLang (`_mhc_gemm`: per 64-row tile, K/split) and TRT-LLM (`mhcGemmSqrsumFma`: per (token, tile_n) CTA) GEMM lowerings already count FLOPs per unit, so they do not share the bug. Nothing else changed.
+
+Self-check: every row has a launch and all fields are finite.
+
+Measured/predicted at the r2-light theta (waves). Before the change eps_tf32 was pinned at its 1.1 bound, which hid the over-count.
+
+| (table, kernel_source) | before | after |
+|---|---|---|
+| mhc_module / `vllm.mhc_fused_post_pre_tilelang[fused_post_gemm,norm=fused]` (6) | 1.168 (0.97-1.22 over T) | 1.113 (1.08-1.15 over T) |
+
+After this fix eps_tf32 is identified only by the DeepGEMM `tf32_hc_prenorm_gemm` rows; expect weak identification.

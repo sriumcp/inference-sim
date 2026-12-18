@@ -249,3 +249,48 @@ table gives median measured/predicted at PRIOR_MU, waves form:
 - PDL overlap: there is no schema field for it (SGLang 0.5.21 KV store, TRT rope generation).
 - The rc29 attention runs 32-token pages, but the MLA collector forces 64 (`collect_mla.py:51-56`), so FlashMLA
   pages are unaffected.
+
+## Round 3 (source fixes; medians measured/predicted at the r2-light theta, form `waves`, all rows)
+
+Changes, each read at the build the collection ran (same structure at every pin checked):
+1. **FA3 consumer-warpgroup overlap.** `attn_tiles` takes `ilp` and `chain_per_block` (u_chain per KV block).
+   - d64/dv512 MLA (`fa3_mla_absorbed`; SGLang fa3, vLLM FLASH_ATTN_MLA, wideep fa3 decode): LargeHeadDimV path.
+     vllm-fa@803020a8fa `hopper/mainloop_fwd_sm90_tma_gmma_ws.hpp:89,99-103` (AtomLayoutPV = (1, dv/256), MmaPV_use_RS_WG1),
+     `:1343-1395` (WG1: S = Q_rope K^T + Q_nope V^T, the 576-deep QK+QV gemms, waited before softmax; its dv/2 half of
+     P V), `:1452-1530` (`mma_pv`: WG2 only the other dv/2 half), `:1120-1132` (P handed over smem, PEmpty sync / PFull
+     arrive), `flash_fwd_kernel_sm90.h:437-450`. The QV gemm is in the S FLOPs (dqk = 576), no duplication.
+     Encoded ilp = (576+512)/(576+256) = 1.31 (the serial WG carries 832/1088 of the tensor work plus all softmax) and
+     u_chain 1 per block. Same files at 2c839c3 / 506341a and sgl-attn f20a523294, bcf72ccc68, 65c54cc5a6, f89bc23066.
+   - d192/dv128 prefill (`fa3_mha_prefill`, vLLM FLASH_ATTN, wideep fa3): kBlockM 128 -> NWG 2 (`:92,127`),
+     IntraWGOverlap on, no scheduler barrier at d > 128 (`:367-371`) -> ilp 2. TRT fmha_v2 and FlashInfer rows that only
+     borrow the FA3 tile as a stand-in keep ilp 1 (their structure was not read).
+   - No vllm-fa FP8 FA3 path occurs in this group (FLASH_ATTN prefill is bf16), so the two-level-accumulation
+     serialisation does not apply here.
+2. **FlashMLA dense decode** (vllm-project/FlashMLA@a6ec2ba7; df022eba/3e18517f/0eee43b1 same kernels):
+   - bf16 `csrc/sm90/decode/dense/splitkv_mla.cuh:331-560,742-944`: WG0/WG1 each take one 64-token block of a pair, exchange
+     row maxima, WG0 rescales P0 and O, each WG accumulates its dv/2 half from both P blocks; gemms waited before the
+     softmax (ilp 1). u_cc 4 -> 13 per score (softmax 6, P rescale 1, O rescale 6), u_chain 2 per block (4 handoffs/pair).
+   - fp8 `csrc/extension/sm90/dense_fp8/flash_fwd_mla_kernel.h:320-520`: __syncthreads per block, QK^T and PV waited,
+     WG1 loads K (cp.async, one block ahead) and transposes fp8 V. u_cc 6 -> 16 per score (softmax 6, permute+cvt 2,
+     O rescale 8; the V transpose overlaps WG0's QK^T and is left off the serial path), u_chain 2.
+   - combine: `csrc/smxx/decode/combine/combine.cu:55-135,192-203` grid (b, s_q, ceil(h_q/8)) x 256 threads (was one CTA
+     per head row), one dependent O-partial load per split (u_gdep = splits+1), early return when a row has 1 split (:38-40).
+   - TRT-LLM's vendored FlashMLA (pin unresolved) is priced with the same per-dtype structure (guessed).
+
+| (table, kernel_source) | before | after |
+|---|---|---|
+| context_mla / flash_attention (SGLang fa3) | 0.913 | 0.963 |
+| generation_mla / flash_attention | 0.874 | 0.893 |
+| generation_mla / default (TRT FlashMLA) | 1.107 | 0.958 |
+| mla_context_module / FLASH_ATTN | 0.716 | 0.782 |
+| mla_context_module / FLASHMLA | 0.974 | 0.986 |
+| mla_generation_module / FLASHMLA (fp8) | 0.983 | 0.913 |
+| mla_generation_module / FLASH_ATTN_MLA | 0.941 | 0.953 |
+| mla_generation_module / default (TRT) | 0.877 | 0.836 |
+| wideep_context_mla / fa3 | 0.902 | 0.956 |
+| wideep_generation_mla / fa3 | 0.975 | 0.981 |
+
+Self-check: every row has a launch, all fields finite (medians.py problems = []).
+Unexplained: FLASHMLA fp8 decode now 0.91 (the per-score op counts are read from source but approximate;
+partial overlap of WG0's local P V with WG1's softmax in the bf16 kernel is not expressible with one ilp);
+mla_context_module FLASH_ATTN 0.78 is dominated by the non-attention launches of the module (unchanged here).

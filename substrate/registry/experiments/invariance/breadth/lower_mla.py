@@ -191,6 +191,20 @@ def resolve(out, df):
 
 C_FA3_TILE, C_FA3_SPLIT, C_FA3_PACK = "<FA3_TILE>", "<FA3_SPLIT>", "<FA3_PACK>"
 C_FA3_COMB, C_FA3_PREP = "<FA3_COMB>", "<FA3_PREP>"
+# Round 3: FA3 warpgroup overlap (identical at every vllm-fa / sgl-attn pin read: 803020a, 2c839c3, 506341a,
+# sgl-attn f20a523294, bcf72ccc68, 65c54cc5a6, f89bc23066; line numbers at vllm-fa@803020a8fa).
+#   NWG = kBlockM/64 consumer warpgroups (mainloop_fwd_sm90_tma_gmma_ws.hpp:92 AtomLayoutQK, :127); with NWG >= 2 each
+#   WG's softmax runs while another WG's GEMMs hold the tensor pipe (:367-371 scheduler barrier, :1196-1240 fwd_step)
+#   -> ilp = NWG.
+#   LargeHeadDimV (d 64 / dv 512, MLA with HasQv; tile 64x64, IntraWGOverlap false, tile_size.h:18-19):
+#   AtomLayoutPV = (1, dv/256) (:99-103) -> 2 WGs; WG1 runs mma(): S = Q_rope K^T + Q_nope V^T (the 576-deep QK+QV
+#   gemms, :1352-1366), softmax, its dv/2 half of P V (MmaPV_use_RS_WG1, :89, :1381-1387); WG2 runs mma_pv(): only
+#   the other dv/2 half (:1452-1530), handed P through smem (write_P_to_smem PEmpty sync / PFull arrive, :1120-1132;
+#   flash_fwd_kernel_sm90.h:437-450). Serial path = WG1: (576 + 256)/(576 + 512) of the tensor work + all softmax ->
+#   ilp = (576+512)/(576+256); one PEmpty/PFull handoff per KV block (u_chain 1).
+C_FA3_ILP = ("vllm-fa@803020a8fa:hopper/mainloop_fwd_sm90_tma_gmma_ws.hpp:89,92-103,127,367-371,1120-1132,1196-1240,"
+             "1343-1395,1452-1530; flash_fwd_kernel_sm90.h:437-450 (FA3 consumer-WG overlap; same at all pins)")
+ILP_LHDV = (LAT + KVLORA) / (LAT + KVLORA / 2)
 C_FA3_PREP_992 = "batch > 992 -> multi-CTA prepare, splits 1 (flash_prepare_scheduler.cu gridDim.x > 1 branch)"
 C_FMLA, C_FMLA_FP8, C_TRT_FMLA = "<FMLA>", "<FMLA_FP8>", "<TRT_FMLA>"
 C_TRT_CTX, C_TRT_GEN, C_TRT_MOD = "<TRT_CTX>", "<TRT_GEN>", "<TRT_MOD>"
@@ -420,8 +434,10 @@ def fa_splits_dynamic(B, Hk, mt, nb, max_splits=128, total_q_mblocks=None):
 
 def attn_tiles(acc, rows, name, *, B, Hk, G, Lq, Lk, dqk, dv, BM, BN, packed, causal, kv_row_bytes, q_bytes,
                tc, splits, cite, graph=1, guessed=0, persistent=0, combine=True, combine_cite=C_FA3_COMB,
-               lat_tiles=False, occ=1):
-    """Generic tiled flash-attention launch (+ split-KV combine). Arrays per row."""
+               lat_tiles=False, occ=1, ilp=1.0, chain_per_block=0.0):
+    """Generic tiled flash-attention launch (+ split-KV combine). Arrays per row.
+    Round 3: ilp = independent MMA issue streams per CTA (C_FA3_ILP: FA3 consumer warpgroups), chain_per_block =
+    cross-warpgroup barrier handoffs on the critical path per KV block (u_chain)."""
     n = len(rows)
     mt = np.empty(n); nbt = np.empty(n); nbm = np.empty(n)
     for j in range(n):
@@ -445,7 +461,7 @@ def attn_tiles(acc, rows, name, *, B, Hk, G, Lq, Lk, dqk, dv, BM, BN, packed, ca
             u_tc_bf16=flops if tc == "bf16" else 0.0, u_tc_fp8=flops if tc == "fp8" else 0.0,
             u_cc=4.0 * BM * BN * nb_mean, u_sfu=1.0 * BM * BN * nb_mean, skew=skew,
             hbm_bytes=q_b + np.minimum(kv_b, l2) + o_b + part, l2_bytes=np.maximum(l2, q_b + kv_b + o_b + part),
-            graph=graph, guessed=guessed, cite=cite)
+            graph=graph, guessed=guessed, cite=cite, ilp=ilp, u_chain=chain_per_block * nb_mean)
     if combine:
         m = s > 1
         if m.any():
@@ -457,7 +473,7 @@ def attn_tiles(acc, rows, name, *, B, Hk, G, Lq, Lk, dqk, dv, BM, BN, packed, ca
 
 
 def fa3_mla_absorbed(acc, rows, *, B, H, Lq, Lk, causal, splits_cap=128, prepare=True, graph=1, kv_bytes=2,
-                     name="fa3_mla", guessed=0, cite=C_SGL_FA, total_q_split=None, split_cite=None):
+                     name="fa3_mla", guessed=0, cite=C_SGL_FA, total_q_split=None, split_cite=None, fa3=True):
     """FA3 with q=q_rope(64), qv=q_nope(512), shared latent KV: d=64, dv=512 -> tile 64x64, PackGQA (Hk=1)."""
     n = len(rows)
     BM, BN = 64, 64
@@ -473,12 +489,13 @@ def fa3_mla_absorbed(acc, rows, *, B, H, Lq, Lk, causal, splits_cap=128, prepare
         tiny(acc, rows, name + ".prepare_varlen", C_FA3_PREP, graph=graph, dep=2.0)
     attn_tiles(acc, rows, name, B=B, Hk=np.ones(n), G=H, Lq=Lq, Lk=Lk, dqk=LAT, dv=KVLORA, BM=BM, BN=BN,
                packed=True, causal=causal, kv_row_bytes=LAT * kv_bytes, q_bytes=2, tc="bf16", splits=sp,
-               cite=f"{cite}; {C_FA3_TILE}; {split_cite or C_FA3_SPLIT}; {C_FA3_PACK}; {C_FA3_PREP_992}", graph=graph,
-               guessed=guessed, persistent=1)
+               cite=f"{cite}; {C_FA3_TILE}; {split_cite or C_FA3_SPLIT}; {C_FA3_PACK}; {C_FA3_PREP_992}; {C_FA3_ILP}",
+               graph=graph, guessed=guessed, persistent=1, ilp=np.where(fa3, ILP_LHDV, 1.0),
+               chain_per_block=np.where(fa3, 1.0, 0.0))   # fa3=False: FlashInfer decode priced as stand-in
 
 
 def fa3_mha_prefill(acc, rows, *, B, H, L, graph=1, name="fa3_prefill_192_128", guessed=0, cite="", tc="bf16",
-                    BM=128, BN=128, q_bytes=2, kv_bytes=2, prepare=True, split=True):
+                    BM=128, BN=128, q_bytes=2, kv_bytes=2, prepare=True, split=True, ilp=None):
     """FA3 varlen causal prefill, d=192 dv=128, MHA (Hk = H)."""
     n = len(rows)
     sp = np.ones(n)
@@ -490,7 +507,28 @@ def fa3_mha_prefill(acc, rows, *, B, H, L, graph=1, name="fa3_prefill_192_128", 
         tiny(acc, rows, name + ".prepare_varlen", C_FA3_PREP, graph=graph, dep=2.0)
     attn_tiles(acc, rows, name, B=B, Hk=H, G=np.ones(n), Lq=L, Lk=L, dqk=NOPE + ROPE, dv=VHD, BM=BM, BN=BN,
                packed=False, causal=True, kv_row_bytes=(NOPE + ROPE + VHD) * kv_bytes, q_bytes=q_bytes, tc=tc,
-               splits=sp, cite=f"{cite}; {C_FA3_TILE}; {C_FA3_SPLIT}", graph=graph, guessed=guessed, persistent=1)
+               splits=sp, cite=f"{cite}; {C_FA3_TILE}; {C_FA3_SPLIT}; {C_FA3_ILP}", graph=graph, guessed=guessed,
+               persistent=1, ilp=BM / 64 if ilp is None else ilp)
+    # Round 3: FA3 NWG = kBlockM/64 consumer WGs (d192: IntraWGOverlap, no scheduler barrier) -> ilp 2; callers whose
+    # kernel is only priced with the FA3 tile as a stand-in (TRT fmha_v2, FlashInfer) pass ilp=1 (structure not read)
+
+
+# Round 3: FlashMLA dense decode per-score CUDA-core work and serial handoffs, read at vllm-project/FlashMLA@a6ec2ba7.
+#   bf16 (csrc/sm90/decode/dense/splitkv_mla.cuh:331-560,742-944): WG0 and WG1 each take one 64-token block of a pair,
+#   S = Q K^T over 576 (no duplication), exchange row maxima (sScale0Ready / sScale1Ready), WG0 rescales its P
+#   (wg0_scale_rP0) and its O half (wg0_rescale_rO0), each WG accumulates its dv/2 half of O from both blocks (local P
+#   from registers, remote P via smem: sP0Ready, rO1sP0sV0RIssued). Every gemm is waited (warpgroup_wait<0>) before
+#   the softmax that needs it, so softmax and MMAs do not overlap (ilp 1). CUDA-core ops per score: online softmax ~6
+#   (max, fma scale, cvt, sum, mask), P rescale 1 (half the blocks x 2), O rescale 6 (each WG's 64x256 half per own
+#   block + WG0's extra rescale per pair) = 13; 4 named-barrier handoffs per block pair (u_chain 2 per block).
+#   fp8 (csrc/extension/sm90/dense_fp8/flash_fwd_mla_kernel.h:320-520): __syncthreads per block, QK^T wgmma waited
+#   (wg_wait 0), softmax, SReady, PV waited; WG1 does the cp.async K load (one block ahead, cp_async_wait<0>) and the
+#   fp8 V transpose in smem (fp8_transpose_v.h, TransVReady + a second __syncthreads). Ops per score: softmax 6,
+#   permute_Cregs_fp8 + cvt 2, O rescale 64x512 / 64x64 = 8 -> 16 (the V transpose, ~4/score, runs on WG1 while WG0's
+#   QK^T holds the tensor pipe, so it is left off the serial path); 2 CTA barriers per block.
+FMLA_CC_BF16, FMLA_CC_FP8, FMLA_CHAIN = 13.0, 16.0, 2.0
+C_FMLA_R3 = ("vllm-project/FlashMLA@a6ec2ba7:csrc/sm90/decode/dense/splitkv_mla.cuh:331-560,742-944 (bf16), "
+             "csrc/extension/sm90/dense_fp8/flash_fwd_mla_kernel.h:320-520 (fp8): serial WG handoffs, per-score ops")
 
 
 def flashmla(acc, rows, *, B, H, sq, Lk, fp8, sched_in_call, graph=1, name="flashmla", cite=C_FMLA, guessed=0,
@@ -522,13 +560,17 @@ def flashmla(acc, rows, *, B, H, sq, Lk, fp8, sched_in_call, graph=1, name="flas
     o_b = B * sq * H * KVLORA * 2
     acc.add(rows, name=name, grid=units, occ=1, units=units,
             u_tc_bf16=0.0 if fp8 else flops, u_tc_fp8=flops if fp8 else 0.0,
-            u_cc=4.0 * 64 * 64 * real_mean + (64 * 64 * real_mean * 2 if fp8 else 0.0),
-            u_sfu=64.0 * 64 * real_mean, skew=skew,
+            u_cc=(FMLA_CC_FP8 if fp8 else FMLA_CC_BF16) * 64 * 64 * real_mean,
+            u_sfu=64.0 * 64 * real_mean, skew=skew, u_chain=FMLA_CHAIN * real_mean,
             hbm_bytes=q_b + kv_b + part + o_b, l2_bytes=q_b + kv_b * mb + part + o_b, dep=dep_req,
-            graph=graph, guessed=guessed, cite=cite)
-    ntok = B * sq * H
-    acc.add(rows, name=name + ".combine", grid=np.maximum(ntok, 1), occ=16, u_cc=KVLORA * 3.0 * np.maximum(nsplit / B, 1),
-            u_sfu=np.maximum(nsplit / B, 1), dep=1.0, hbm_bytes=part + o_b, graph=graph, guessed=0, cite=cite)
+            graph=graph, guessed=guessed, cite=cite + "; " + C_FMLA_R3)
+    # Round 3: combine = grid (b, s_q, ceil(h_q/8)) x 256 threads, one warp per head row; the split loop loads the next
+    # split's O partial in the iteration that consumes the current one, so each split is one dependent global round
+    # trip after the LSE gather; a row with one split returns at once (:38-40) (vllm-project/FlashMLA@a6ec2ba7:csrc/smxx/decode/combine/combine.cu:55-135,192-203)
+    spr = np.maximum(nsplit / B, 1)
+    acc.add(rows, name=name + ".combine", grid=np.maximum(B * sq * cdiv(H, 8), 1), occ=8,
+            u_cc=8 * KVLORA * 2.0 * spr, u_sfu=8 * spr, u_gdep=np.where(spr > 1, spr + 1, 0.0), dep=1.0, hbm_bytes=part + o_b, graph=graph,
+            guessed=0, cite=cite + "; vllm-project/FlashMLA@a6ec2ba7:csrc/smxx/decode/combine/combine.cu:55-135,192-203")
 
 
 def trt_fmha_ctx(acc, rows, *, B, H, L, fp8, graph=1, cite=C_TRT_CTX):
@@ -548,7 +590,7 @@ def trt_fmha_ctx(acc, rows, *, B, H, L, fp8, graph=1, cite=C_TRT_CTX):
         acc.add(rows, name="trt_qkv_fp8_quant", grid=np.maximum(g, 1), occ=5, u_cc=n * 3.0 / np.maximum(g, 1),
                 hbm_bytes=n * 3, graph=graph, guessed=0, cite=cite + "; <TRT_CTX_Q8>")
     fa3_mha_prefill(acc, rows, B=B, H=H, L=L, graph=graph, name="trt_fmha_v2_ctx", guessed=1, cite=cite,
-                    tc="fp8" if fp8 else "bf16", q_bytes=kvb, kv_bytes=kvb, prepare=False, split=False)
+                    tc="fp8" if fp8 else "bf16", q_bytes=kvb, kv_bytes=kvb, prepare=False, split=False, ilp=1.0)
 
 
 def trt_rope_gen(acc, rows, T, H, f8, cite):
@@ -836,6 +878,7 @@ def _wideep(df, phase):
                     C_WIDE_MHA, graph=graph)
         n0 = len(acc.parts)
         fa3_mha_prefill(acc, r, B=B, H=H, L=L, graph=graph, guessed=1,
+                        ilp=np.where((df["kernel_source"] == "fa3").to_numpy(), 2.0, 1.0),
                         cite=C_WIDE_MHA + "; FlashInfer ragged prefill on sm90 assumed to share the FA3 tile structure")
         # host ops: the view/split ops plus one CPU add per request (sum over seq_lens_cpu), on the main launch
         main = acc.parts[n0 + 1]
@@ -845,6 +888,7 @@ def _wideep(df, phase):
         elementwise(acc, r, "rotary_embedding", T * (H + 1) * ROPE, T * (H + 1) * ROPE * 4, cite, graph=graph, ops=6.0)
         elementwise(acc, r, "set_mla_kv_buffer", T * LAT, T * LAT * 4, C_SGL_FA + "; " + C_WIDE_KV, graph=graph)
         fa3_mla_absorbed(acc, r, B=B, H=H, Lq=np.ones(len(df)), Lk=L + 1, causal=False, prepare=True, graph=graph,
+                         fa3=(df["kernel_source"] == "fa3").to_numpy(),
                          kv_bytes=2, name="mla_decode", guessed=1,
                          cite=C_WIDE_GEN + "; " + C_WIDE_KV + "; fa3: " + C_SGL_FA + "; flashinfer MLA decode guessed same")
         gemm(acc, r, "bmm_w_vc_bf16", T, VHD, KVLORA, "bf16", batch=H, graph=graph, cite=C_WIDE_BMM)

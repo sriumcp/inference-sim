@@ -14,6 +14,10 @@ func (k kernelPricer) StepClassNanos(b engine.Batch) map[string]int64 {
 
 // StepTimeClasses implements core/vllm.ClassStepPricer: StepTime and StepClassNanos from the one estimate.
 func (k kernelPricer) StepTimeClasses(b engine.Batch) (engine.Duration, map[string]int64) {
+	if k.hook != nil {
+		// EXPERIMENTAL: the hook's time; the class split stays the kernel's estimate's.
+		return k.hook.stepTime(b), k.m.StepClassNanosOfStep(shapes(b), b.SkipDrafts)
+	}
 	t, c := k.m.StepTimeClassesOfStep(shapes(b), b.SkipDrafts)
 	return engine.Duration(t), c
 }

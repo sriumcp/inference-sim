@@ -249,6 +249,33 @@ def ew(row, nbytes, name, graph, cite, ops_per_elem=4.0, elem_bytes=2.0, sfu_per
                          hbm_bytes=nb, graph=graph, guessed=guessed, cite=cite)]
 
 
+# Round 3: FlashMLA SM90 sparse kernels, read at every pin the collections ran (FMLA_PIN: vllm-project/FlashMLA@a6ec2ba7,
+# @0eee43b1; sgl-project/FlashMLA@df022eba, @3e18517f; phase1.cuh identical up to namespace/include, line numbers at a6ec2ba7).
+# Sparse prefill (csrc/sm90/prefill/sparse/config.h:24-27 B_H 64, B_TOPK 64, 384 threads; phase1.cuh:44-47 grid
+# s_q*h_q/64; :244-372 WG0, :374-430 WG1, :432-520 producer): per pair of 64-token blocks WG0 computes S0 = Q K0^T
+# over all dqk (9 k-tiles at 576), WG1 S1 = Q K1^T; each WG owns one dv/2 half of O and multiplies BOTH P blocks into
+# it (gemm_rs local P, gemm_ss remote P via sS0/sS1). Online softmax needs the peer's max (sM via wg0_bunch_0_ready /
+# wg1_bunch_0_ready), then WG0 rescales P0 and O (scale_rS, rescale_rO) and the P blocks are swapped (wg0_s0_ready,
+# wg1_s1_ready): 4 named-barrier handoffs per pair; warpgroup_wait<0> before each softmax -> no MMA/softmax overlap.
+# CUDA-core ops per score: softmax ~6 (max, scaled sub, exp2 arg, cvt, sum, mask), P rescale 1, O rescale 6.
+FMLA_SP_CC, FMLA_SP_CHAIN = 13.0, 2.0
+FMLA_R3_PREFILL = ("vllm-project/FlashMLA@a6ec2ba7:csrc/sm90/prefill/sparse/config.h:24-27,phase1.cuh:44-47,"
+                   "244-430 (WG0/WG1 split S by block, O by dv half; serial handoffs)")
+# Sparse fp8 decode (csrc/sm90/decode/sparse_fp8/config.h:15-34; splitkv_mla.cuh:186-262 WG0, :366-417 WG1,
+# :455-620 producer): WG0 computes S over dqk for the 64-token block, softmax, its dv/2 half of P V; WG1 only the
+# other dv/2 half (P via smem, sScale_and_sS_ready / _free), so WG1's P V overlaps WG0's next QK^T:
+# ilp = (dqk+512)/(dqk+256), one handoff per block. The producer warpgroup gathers each token row with ld.global
+# (index prefetched one block ahead) and dequantises fp8 -> bf16 into smem (components/dequant.h cvt_fp8x8_bf16x8:
+# fp8x4->float4, float2->bf162, bf162 scale mul ~ 2 ops per element), sharing the SM's ALU pipes with the consumers;
+# with 2 K buffers its latency is hidden, its ALU work is not. h_q 128 = 2-CTA cluster, each CTA dequantises half
+# the tokens and st.async's them to the peer (:460, :573-600).
+FMLA_SD_CC = 8.0       # per score: softmax 6 + O rescale (WG0 + WG1 halves) 2
+FMLA_R3_DECODE = ("vllm-project/FlashMLA@a6ec2ba7:csrc/sm90/decode/sparse_fp8/splitkv_mla.cuh:186-262,366-417,"
+                  "455-620; components/dequant.h (WG0 S+half PV, WG1 half PV, producer dequant)")
+FMLA_COMBINE = ("vllm-project/FlashMLA@a6ec2ba7:csrc/smxx/decode/combine/combine.cu:55-135,192-203 (grid b x s_q x "
+                "ceil(h_q/8), 256 thr, one dependent O-partial load per split)")
+
+
 def fmla_sparse_prefill(row, T, Hq, topk, dqk, graph, cite, valid_k=None, guessed=0, kv_unique_tok=None):
     """FlashMLA SM90 sparse prefill (flash_mla_sparse_fwd, bf16 KV).
     FMLA:csrc/sm90/prefill/sparse/config.h B_H=64, B_TOPK=64, 384 threads, launch_bounds(...,1);
@@ -264,9 +291,13 @@ def fmla_sparse_prefill(row, T, Hq, topk, dqk, graph, cite, valid_k=None, guesse
     ut = np.asarray(T, float) * vk if kv_unique_tok is None else np.asarray(kv_unique_tok, float)
     uniq = np.minimum(gath, ut * dqk * 2)
     hbm = uniq + np.asarray(T, float) * Hp * (dqk * 2 + 512 * 2 + 8)
+    # Round 3 (FMLA_R3_PREFILL): per 64-token block S over dqk once (WG0 even blocks, WG1 odd blocks), P V split by
+    # dv halves, so the FLOPs above are not duplicated; the two WGs exchange row maxima and P through smem and every
+    # gemm is waited before the softmax that needs it -> serial (ilp 1), 13 CUDA-core ops per score, 2 handoffs/block.
     return [launch.frame(row, name="flash_mla_sparse_fwd", grid=grid, occ=1.0, u_tc_bf16=fl,
-                         u_sfu=64 * k, u_cc=64 * k * 4, hbm_bytes=hbm, l2_bytes=np.maximum(gath, hbm) + hbm,
-                         graph=graph, guessed=guessed, cite=cite)]
+                         u_sfu=64 * k, u_cc=64 * k * FMLA_SP_CC, u_chain=FMLA_SP_CHAIN * k / 64, ilp=1.0,
+                         hbm_bytes=hbm, l2_bytes=np.maximum(gath, hbm) + hbm,
+                         graph=graph, guessed=guessed, cite=cite + "; " + FMLA_R3_PREFILL)]
 
 
 def fmla_sparse_decode(row, b, s_q, Hq, topk_total, dqk, bytes_per_tok, graph, cite, guessed=0, kv_unique_tok=None):
@@ -290,12 +321,18 @@ def fmla_sparse_decode(row, b, s_q, Hq, topk_total, dqk, bytes_per_tok, graph, c
     uk = gath / (Hp / 64) if kv_unique_tok is None else np.asarray(kv_unique_tok, float) * bytes_per_tok
     hbm = np.minimum(gath, uk) + b * s_q * Hp * (dqk * 2 + 512 * 2)
     split = np.minimum(parts, nblk * b * s_q) > b * s_q  # some request split across parts
+    deq = 2.0 * (64 / (Hp / 64)) * (dqk - 64)      # producer dequant ops per unit (cluster halves the tokens per CTA)
     out = [launch.frame(row, name="flash_mla_sparse_decode", grid=np.minimum(grid, units), occ=1.0, persistent=1,
-                        units=units, u_tc_bf16=fl, u_cc=64 * 64 * 6, u_sfu=64 * 64,
-                        hbm_bytes=hbm, l2_bytes=np.maximum(gath, hbm), graph=graph, guessed=guessed, cite=cite)]
-    out.append(launch.frame(row, name="flash_mla_combine", grid=b * s_q, occ=4.0,
+                        units=units, u_tc_bf16=fl, u_cc=64 * 64 * FMLA_SD_CC + deq, u_sfu=64 * 64,
+                        ilp=(dqk + 512) / (dqk + 256), u_chain=1.0,
+                        hbm_bytes=hbm, l2_bytes=np.maximum(gath, hbm), graph=graph, guessed=guessed,
+                        cite=cite + "; " + FMLA_R3_DECODE)]
+    # combine: one warp per head, splits per (b, s_q) row = parts sharing it (sched meta spreads b*s_q*nblk over parts)
+    spr = np.maximum(np.minimum(parts, nblk * b * s_q) / np.maximum(b * s_q, 1), 1.0)
+    out.append(launch.frame(row, name="flash_mla_combine", grid=b * s_q * cdiv(np.asarray(Hq, float), 8), occ=8.0,
                             hbm_bytes=b * s_q * Hp * 512 * 4 * np.minimum(parts, nblk) * split + b * s_q * Hp * 512 * 2,
-                            u_cc=Hp * 512 * 2, dep=1.0, graph=graph, guessed=1, cite=FMLA + ":csrc/smxx/decode/combine (grid guessed)"))
+                            u_cc=8 * 512 * 2 * spr, u_sfu=8 * spr, u_gdep=np.where(spr > 1, spr + 1, 0.0), dep=1.0, graph=graph, guessed=1,
+                            cite=FMLA_COMBINE))
     return out
 
 
@@ -377,13 +414,20 @@ def fa3_dense_causal(row, bs, isl, prefix, H, dqk, dv, graph, cite, guessed=1):
     kvb = bs * (prefix + isl) * H * (dqk + dv) * 2
     hbm = kvb + bs * isl * H * (dqk + dv) * 2
     l2 = units * kv_avg * (dqk + dv) * 2 + hbm
+    # Round 3: kBlockM 128 -> 2 consumer warpgroups whose softmax runs under the other's GEMMs (ilp = NWG = 2, FA3_ILP)
     return [launch.frame(row, name="fa3_fwd_causal", grid=units, occ=1.0, u_tc_bf16=fl, u_sfu=128 * kv_avg,
                          u_cc=128 * kv_avg * 4, skew=(prefix + isl) / np.maximum(kv_avg, 1), hbm_bytes=hbm,
-                         l2_bytes=l2, graph=graph, guessed=guessed, cite=cite)]
+                         l2_bytes=l2, graph=graph, guessed=guessed, ilp=2.0, cite=cite + "; " + FA3_ILP)]
 
 
 # ------------------------------------------------------------------ round 2 kernel builders
 FA3 = "vllm-project/flash-attention@506341a1"
+# Round 3: FA3 consumer-warpgroup overlap (mainloop identical at 803020a/2c839c3/506341a and the sgl-attn pins).
+# NWG = kBlockM/64 (mainloop_fwd_sm90_tma_gmma_ws.hpp:92,127) -> ilp NWG. LargeHeadDimV (d 64, dv 512): WG1 computes
+# S (QK + QV, 576 deep), softmax and one dv/2 half of P V, WG2 only the other half, P handed through smem
+# (:89,99-103,1120-1132,1343-1395,1452-1530; flash_fwd_kernel_sm90.h:437-450) -> ilp (576+512)/(576+256), 1 handoff/block.
+FA3_ILP = ("vllm-project/flash-attention@803020a8:hopper/mainloop_fwd_sm90_tma_gmma_ws.hpp:89,92-103,127,367-371,"
+           "1120-1132,1343-1395,1452-1530; flash_fwd_kernel_sm90.h:437-450")
 
 
 def _fa3_num_splits_static(total_mblocks, num_n_blocks, num_m_blocks, size_one_kv_head, causal, sms=SMS, max_splits=128):
@@ -445,8 +489,9 @@ def fa3_sparse_mla(row, T, H, valid, topk, kv_unique_tok, graph, cite, guessed=0
                         cite=FA3 + ":hopper/flash_prepare_scheduler.cu:47-210 (1 CTA for b <= 992); " + cite),
            launch.frame(row, name="fa3_fwd_sparse_mla", grid=np.minimum(units, SMS), occ=1.0, persistent=1, units=units,
                         u_tc_bf16=fl, u_sfu=64 * keys, u_cc=64 * keys * 4, skew=1.0,
+                        ilp=(576 + 512) / (576 + 256), u_chain=keys / 64,
                         hbm_bytes=hbm, l2_bytes=np.maximum(gath, hbm), graph=graph, guessed=guessed,
-                        cite=FA3 + ":hopper/{tile_size.h:15-18,flash_api.cpp:464-531,1054-1069}; " + cite)]
+                        cite=FA3 + ":hopper/{tile_size.h:15-18,flash_api.cpp:464-531,1054-1069}; " + FA3_ILP + "; " + cite)]
     sp = split > 1
     if sp.any():
         out.append(launch.frame(row[sp], name="fa3_fwd_combine", grid=cdiv(T[sp] * H[sp], 32), occ=4.0,
