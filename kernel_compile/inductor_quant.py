@@ -38,7 +38,12 @@ MOCKS = dict(
     _exchange_device=lambda d: 0, _maybe_exchange_device=lambda d: 0, memory_allocated=lambda *a, **k: 0)
 for k, v in MOCKS.items():
     setattr(torch.cuda, k, v)
-torch._C._cuda_getDeviceCount = lambda: 1
+torch.cuda.get_rng_state = lambda *a, **k: torch.zeros(16, dtype=torch.uint8)
+torch.cuda.set_rng_state = lambda *a, **k: None
+for k, v in dict(_cuda_getDeviceCount=lambda: 1, _cuda_getDevice=lambda: 0, _cuda_setDevice=lambda d: None,
+                 _cuda_exchangeDevice=lambda d: 0, _cuda_maybeExchangeDevice=lambda d: 0,
+                 _cuda_isInBadFork=lambda: False).items():
+    setattr(torch._C, k, v)
 from torch._dynamo import device_interface as DI  # noqa: E402
 for k in ("is_available", "device_count", "current_device", "set_device", "get_device_properties",
           "synchronize", "exchange_device", "maybe_exchange_device", "memory_allocated", "is_bf16_supported"):

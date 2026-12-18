@@ -16,8 +16,17 @@ FA3 = r"CollectiveMainloopFwdSm90<\d+, cute::tuple<cute::C<\d+>, cute::C<\d+>, c
 VLLM_KERNELS = {
     "fa3_fp8_hd128": (r"_vllm_fa3_C", FA3 % (128, 128), None, 16),
     "fa3_fp8_hd256": (r"_vllm_fa3_C", FA3 % (256, 256), None, 16),
-    "flashmla_main": (r"_flashmla_C\.", r"(?i)mla", r"(?i)combine", 12),
-    "flashmla_combine": (r"_flashmla_C\.", r"(?i)combine", None, 6),
+    "flashmla_main": (r"_flashmla(_extension)?_C\.", r"(?i)mla|sparse|decode|prefill", r"(?i)combine", 40),
+    "flashmla_combine": (r"_flashmla(_extension)?_C\.", r"(?i)combine", None, 8),
+}
+# FlashMLA as TensorRT-LLM builds it, and the DSA indexer/top-k kernels (TRT-LLM@v1.3.0rc29 _torch/attention/backends/
+# sparse): the same FlashMLA names as vLLM's build, searched in every library of the wheel.
+MLA_RX = r"(?i)(flash_?mla|splitkv_mla|mla_combine|sparse_attn|sm90::(decode|prefill)|smxx::|flash_fwd_.*mla)"
+TRT_KERNELS = {
+    "trt_mamba2_conv_token_major": (r"\.so", r"causal_conv1d_channellast_fwd", None, 8),
+    "trt_flashmla_main": (r"\.so", MLA_RX, r"(?i)combine", 40),
+    "trt_flashmla_combine": (r"\.so", MLA_RX + r".*combine|combine.*" + MLA_RX, None, 8),
+    "trt_dsa_indexer_topk": (r"\.so", r"(?i)(indexer|mqa_logits|topk_?(prefill|decode)|topKPerRow|top_k_per_row)", None, 24),
 }
 FI_KERNELS = {
     "fi_moe_grouped_fp8": (r"fused_moe_90\.so", r"KernelPtrArrayTmaWarpSpecialized.*" + E4, None, 12),
@@ -36,8 +45,8 @@ PKGS = [
     dict(pkg="torch-2.11.0", pypi=("torch", "2.11.0", r"cp312-cp312-manylinux_2_28_x86_64\.whl$"), kernels={
         "kv_pool_cast_fp8_bf16": (r"libtorch_cuda\.so", r"unrolled_elementwise_kernel<.*direct_copy_kernel_cuda.*BFloat16.*LoadWithCast",
                                   None, 8)}),
-    dict(pkg="tensorrt_llm-1.3.0rc29", pypi=("tensorrt-llm", "1.3.0rc29", r"cp312-cp312-linux_x86_64\.whl$"), kernels={
-        "trt_mamba2_conv_token_major": (r"\.so", r"causal_conv1d_channellast_fwd", None, 8)}),
+    dict(pkg="tensorrt_llm-1.3.0rc29", pypi=("tensorrt-llm", "1.3.0rc29", r"cp312-cp312-manylinux_2_28_x86_64\.whl$"),
+         kernels=TRT_KERNELS),
 ]
 
 
@@ -159,6 +168,9 @@ def main():
         os.remove(whl)
         for key, lst in cands.items():
             lst.sort(key=lambda c: c["demangled"])
+            os.makedirs(os.path.join(OUT, p["pkg"]), exist_ok=True)
+            json.dump([dict(lib=c["lib"], name=c["name"], demangled=c["demangled"], **c["facts"]) for c in lst],
+                      open(os.path.join(OUT, p["pkg"], "candidates-%s.json" % key), "w"), indent=0)
             chosen = spread(lst, p["kernels"][key][3])
             d = os.path.join(OUT, p["pkg"], key)
             os.makedirs(d, exist_ok=True)
