@@ -399,3 +399,72 @@ against a floor of 40 ns). Test 3 fails too: the miss is not a frame cost.
 The data point instead at t_host. It prices a graph replay and a C++-issued launch at the same 22 us as an ATen
 eager launch. Splitting it would need its own amendment-8 case. t_frame stays out of theta, and frames remain
 priced at t_pyop per the C2 convention.
+
+## 7. Candidate l2sm, per-SM L2 -> SM load rate (amendment-8 case, 2026-12-18; verdict: NOT ADOPTED)
+
+**Meaning and units.** l2sm is the rate at which one SM can pull L2-resident bytes through its crossbar port, in
+B/s (B/clk/SM x SM clock). Today the evaluator has no such coefficient. The per-SM cap is `2 l2bw / S`, a model-form
+constant with no source (section 1, l2bw). At the r4b theta that cap is 150 GB/s, or 76 B/clk at 1.98 GHz. The case
+is to replace it with l2sm and keep l2bw as the whole-chip cap:
+`t_l2 = l2_bytes / min(l2bw, active l2sm)` (waves), and `r_l2 = min(l2sm, l2bw / active)` (cycle).
+
+**Range.**
+- Lower end, about 39 B/clk/SM: the whole-chip L2 throughput shared by every SM. LUO Table VII gives 4472 B/clk on
+  114 SMs. Chips and Cheese measured an H100 PCIe (114 SMs) at over 5.5 TB/s from the near L2 half and about
+  3.8 TB/s across the whole 50 MB, with far-half latency about twice the near-half figure
+  (https://chipsandcheese.com/p/nvidias-h100-funny-l2-and-tons-of-bandwidth,
+  https://old.chipsandcheese.com/2023/07/02/nvidias-h100-funny-l2-and-tons-of-bandwidth).
+- Upper end, 128 B/clk/SM: the L1/shared-memory port (LUO: 124-128 B/clk/SM).
+- The figure that would pin it, the rate of one SM with few SMs active, is not published for Hopper. 64 B/clk is
+  a common figure, but it has no Hopper citation. l2sm is therefore a fitted coefficient, not a hardware spec,
+  with bounds [39, 128] B/clk x 1.98 GHz = [77, 253] GB/s.
+
+**Relation to l2bw and bw_sm.** The three are physically distinct.
+- l2bw is the L2 slices' aggregate. The fit agrees with a published value: fitted 9.88 TB/s, against the LUO
+  figure scaled by SM count and clock, 4472/114 x 132 x 1.98 GHz = 10.25 TB/s. Fixing l2bw at that published
+  value costs nothing: S2 0.1836 against 0.1837 (below). The aggregate L2 cap the comm agent is adding is this
+  same quantity, so it should be the published constant, not a second coefficient.
+- l2sm is the one-SM port.
+- bw_sm is the one-SM DRAM concurrency limit (Little's law).
+- `l2bw/132` is a share, not a cap: it applies only when all SMs load at once.
+
+**Identifying data.** Elasticity of the row time to 1/rate at the r4b theta, averaged per family:
+- Per-SM-bound launches need few CTAs and an L2-resident working set. No family qualifies: the largest mean is
+  0.12, for a DSA indexer. gemm/flashinfer.fp8_block, cublas.bf16 and the custom all-reduces sit at 0.07-0.08, and
+  **gemm/cutlass.fp8_block at 0.014 (waves) and 0.009 (cycle)**. 191 rows exceed 0.3.
+- Aggregate-bound families are MSA and MLA context, Triton/CUTLASS MoE and DSV4 HCA context, at 0.25-0.45. 3080
+  rows exceed 0.3.
+- Fisher sum: l2sm 84, l2bw 973.
+
+The swap GEMM's residual is not the L2 port on this sample. With l2sm effectively infinite (1000 B/clk), cutlass
+fp8_block is still over-predicted, bias +0.12 (waves) and +0.17 (cycle). The model is already too slow there, and a
+slower port makes it worse. A 1.37-1.61x shortfall at `l2bw/132` must therefore come from a lowering newer than this
+snapshot, or from pricing at the all-SM share, which the evaluator does not do.
+
+**Tests.** Frozen snapshot: the r4b sample (waves, physical map, 34,964 rows), with the evaluator copy patched under
+`/tmp/coef_snap/breadth`. The light refit is one warm start plus the prior mean, Adam 150 + L-BFGS 150, S2 over 3
+family folds. Base is the current model: l2sm tied to 2 l2bw/S. Its fixed-theta prediction reproduces r4b in-0
+exactly (0.17558).
+
+| variant | in | S2 | attention | comm_misc | gemm | linear | mla | moe | sparse | l2sm (B/clk) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| base, refit (S2 per group) | .1756 | .1837 | .2328 | .2259 | .1210 | .1517 | .1807 | .1673 | .1847 | 76 (tied) |
+| fixed theta, l2sm = 64 B/clk (in per group) | .1774 | - | .2166 | .2207 | .1238 | .1474 | .1730 | .1568 | .1846 | 64 |
+| refit, l2sm = 64 B/clk | .1763 | .1862 | .2359 | .2238 | .1306 | .1491 | .1885 | .1673 | .1889 | 64 |
+| refit, l2sm free | .1739 | .1845 | .2346 | .2274 | .1190 | .1521 | .1865 | .1683 | .1851 | 128 (bound) |
+| refit, l2sm free, l2bw = 10.25 TB/s (published) | .1739 | .1836 | .2301 | .2267 | .1158 | .1503 | .1859 | .1681 | .1847 | 128 (bound) |
+
+The fixed-theta row compares with the base in-sample figures: .1756 overall, gemm .1195, comm_misc .2187.
+
+**Verdict.** Not adopted.
+- Test 4 fails: free, l2sm runs to its physical upper bound (the L1 port). It does so in both refits, and drags
+  bw_sm to 0.9-1.0 TB/s, which is unphysical.
+- Test 5 fails: at 64 B/clk, S2 worsens overall (.1862 against .1837) and in gemm, mla and sparse. Free, S2 worsens
+  in mla, moe and comm_misc.
+- Test 3 fails: no family is per-SM-L2-bound, so the coefficient would be a patch.
+
+**Proposal.**
+- Keep the factor-2 form for now.
+- Fix l2bw at the published 10.25 TB/s (LUO, scaled). One coefficient fewer, S2 unchanged.
+- Reopen l2sm only with a single-SM L2 bandwidth sweep, 1-132 active SMs on an L2-resident buffer, run as a hardware
+  spec measurement. It also needs swap-GEMM rows from the current lower_linear, rebuilt in a fresh sample.

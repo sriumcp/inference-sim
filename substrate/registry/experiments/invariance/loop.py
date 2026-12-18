@@ -60,6 +60,7 @@ SKU = "h200_sxm"
 MAPS = ["physical-safe", "physical"]
 REFIT_ARGS = ["--per-family", "300", "--folds", "3", "--starts", "3", "--stratify", "regimes",
               "--init", "breadth/results/breadth-h200_sxm-r3b.json"]
+KEEP_SNAPS = 6                              # frozen working-tree copies kept besides the current one
 PREV_ROUND = "e2e/results/hook-dev-r2"      # the previous round's hook run (summary.json), in the frozen tree
 
 # ---------------------------------------------------------------- held-out / sealed refusal
@@ -155,7 +156,7 @@ def say(msg):
         print(f"[loop {time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
-def run(name, cmd, log, cwd, env=None):
+def run(name, cmd, log, cwd, env=None, ok=(0,)):
     os.makedirs(os.path.dirname(log), exist_ok=True)
     t = time.time()
     say(f"{name}: start  (log {log})")
@@ -164,8 +165,11 @@ def run(name, cmd, log, cwd, env=None):
         f.flush()
         p = subprocess.run(cmd, cwd=cwd, stdout=f, stderr=subprocess.STDOUT, env=env or guard_env())
     dt = time.time() - t
-    if p.returncode != 0:
+    if p.returncode not in ok:
         raise RuntimeError(f"{name} failed (exit {p.returncode}); see {log}")
+    if p.returncode:
+        with _LOCK:
+            NOTES.append(f"{name}: some cells failed or flagged problems (exit {p.returncode}; {log})")
     say(f"{name}: done in {dt:.0f}s")
     return dt
 
@@ -250,6 +254,14 @@ def freeze(at):
         say(f"freeze: {len(files)} files -> {dst}")
     else:
         say(f"freeze: unchanged tree, reusing {dst}")
+    os.utime(dst)
+    copies = sorted((d for d in glob.glob(os.path.join(SNAP, "*")) if os.path.exists(os.path.join(d, ".manifest.json"))
+                     and d != dst), key=os.path.getmtime)
+    for d in copies[:-KEEP_SNAPS]:     # frozen copies are content-addressed: an old one is rebuilt if needed
+        shutil.rmtree(d, ignore_errors=True)
+    for d in glob.glob(os.path.join(SNAP, "*.tmp*")):
+        if time.time() - os.path.getmtime(d) > 3600:
+            shutil.rmtree(d, ignore_errors=True)
     return dst, h
 
 
@@ -387,7 +399,8 @@ def done_ids(out):
     p = os.path.join(out, "summary.json")
     if not os.path.exists(p):
         return set()
-    return {r["id"] for r in json.load(open(p))["cells"] if "error" not in r}
+    return {r["id"] for r in json.load(open(p))["cells"]
+            if "error" not in r and not ((r.get("metrics") or {}).get("problems"))}
 
 
 @timed("e2e baseline")
@@ -397,7 +410,7 @@ def e2e_baseline(X, blis, bsha, ids, jobs):
         say("e2e baseline: unchanged inputs, reusing")
         return out
     run("e2e baseline", [PY, "e2e/run_e2e.py", "--cells", "e2e/cells_dev.yaml", "--mode", "baseline",
-                         "--blis", blis, "--out", out, "--jobs", str(jobs)], out + ".log", cwd=X)
+                         "--blis", blis, "--out", out, "--jobs", str(jobs)], out + ".log", cwd=X, ok=(0, 1))
     return out
 
 
@@ -436,7 +449,7 @@ def e2e_step(X, blis, bsha, theta, ids, level, a, jobs, hints):
            "--out", out, "--jobs", str(jobs), "--only", ",".join(ids), "--wall-hints"] + hints
     if a.step_path == "ir":
         cmd += ["--step-ir-dir", ir_gen(X, blis, key, theta, ids, a)]
-    run(f"e2e {level}", cmd, out + f".{level}.log", cwd=X)
+    run(f"e2e {level}", cmd, out + f".{level}.log", cwd=X, ok=(0, 1))
     return out
 
 

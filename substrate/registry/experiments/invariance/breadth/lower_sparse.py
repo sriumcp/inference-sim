@@ -1572,6 +1572,14 @@ def _triton_context(r, df, graph):
                             u_gdep=3 * ksel_mean / M3_BLK,
                             skew=ksel_max / ksel_mean, hbm_bytes=hbm, l2_bytes=gath + hbm, graph=g, guessed=1,
                             cite=np.where(sg, C_SGL + "/prefill/topk_sparse.py:305-312", C_VLLM + "/sparse_attn.py:466-467")))
+    # Round 3: each sglang prefill Triton kernel is issued through @triton.heuristics -> @triton.autotune -> @triton.jit
+    # (sglang@v0.5.16 prefill/flash_with_topk_idx.py:12,19,61 and :276,277,293; topk_sparse.py:12,27,43; v0.5.21
+    # :25,32,74 / :304,305,321; topk_sparse.py:25,41,75): Heuristics.run and Autotuner.run are two Python dispatch
+    # layers above the JITFunction launch (eager rows: host_ops 2 each)
+    for fr in out:
+        m = fr["name"].isin(["index_block_score", "block_topk", "sparse_gqa_fwd"]).to_numpy() & np.isin(fr["row"].to_numpy(), r[sg])
+        if m.any():
+            fr.loc[m, "host_ops"] = fr.loc[m, "host_ops"].to_numpy() + 2.0
     out += _projections(r, T, Hq, kvh, nidx, gfp8, g, fw, False, df["collection"].to_numpy()[r])
     return out
 

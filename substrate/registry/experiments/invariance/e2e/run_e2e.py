@@ -643,7 +643,7 @@ def run_cell(c, args, blis, hook_cmd):
         ir = os.path.join(args.step_ir_dir, c["id"] + ".ir") if getattr(args, "step_ir_dir", None) else None
         if ir and os.path.exists(ir):   # IR path: BLIS prices steps from the IR, no step-cost server
             e.pop(STEPCOST_ENV, None)
-            ccmd = cmd + ["--exp-step-ir", ir]
+            ccmd = cmd + ["--exp-step-ir", ir] + ([] if key == "all" else ["--exp-host-key", key, "--exp-host-cpu", cpu])
             rec["step_ir"] = {"path": ir, "sha256": sha256_file(ir)}
         rec["runs"][key] = old or simulate(ccmd, e, args.out, tag, c, scored)
     first = next(iter(rec["runs"].values()))
@@ -679,7 +679,10 @@ def simulate(cmd, env, out_dir, tag, c, scored):
     gaps_path = os.path.join(out_dir, tag + ".gaps.jsonl")
     if os.path.exists(gaps_path):
         os.remove(gaps_path)
-    env[GAPS_ENV] = gaps_path
+    if GAPS_FLAG:   # BLIS with cmd/exp_flags.go: the gaps file is a flag (the env var is gone)
+        cmd = cmd + ["--exp-gaps-file", gaps_path]
+    else:
+        env[GAPS_ENV] = gaps_path
     t_sim = time.time()
     p = subprocess.run(cmd, capture_output=True, cwd=REPO, env=env)
     out = {"sim_wall_s": time.time() - t_sim}
@@ -706,6 +709,15 @@ def simulate(cmd, env, out_dir, tag, c, scored):
     out["metrics"] = metrics_of(res, c, scored, gaps)
     out["revisions"] = res.get("revisions")
     return out
+
+
+GAPS_FLAG = False   # set in main from the binary's `run --help`
+
+
+def blis_flags(blis):
+    """The experimental flags this BLIS binary accepts."""
+    h = subprocess.run([blis, "run", "--help"], capture_output=True, text=True).stdout
+    return {f for f in ("--exp-gaps-file", "--exp-step-ir", "--exp-host-cpu", "--exp-host-key") if f in h}
 
 
 def fmt(r):
@@ -774,6 +786,11 @@ def main():
         cells.sort(key=lambda c: -hint.get(c["id"], float("inf")))   # stable: ties keep the cache-sharing order
     hook_cmd = (args.hook_cmd or default_hook_cmd(args.theta)) if args.mode == "hook" and not args.check else None
     blis = os.path.abspath(args.blis) if args.blis else build_blis()
+    global GAPS_FLAG
+    flags = blis_flags(blis)
+    GAPS_FLAG = "--exp-gaps-file" in flags
+    if args.step_ir_dir and "--exp-step-ir" not in flags:
+        raise SystemExit(f"--step-ir-dir: {blis} has no --exp-step-ir flag")
     # One `blis fields` per deployment shape, done serially before the pool so the cache is shared.
     recs, t0 = [], time.time()
     with cf.ThreadPoolExecutor(args.jobs) as ex:

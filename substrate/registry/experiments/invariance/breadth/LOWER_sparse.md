@@ -914,3 +914,56 @@ The test bins the residual by KV tokens gathered (bs * kv_len) at r3g theta, the
   - The remaining factor of 1.75 is flat across isl 1-32k and heads 1-128.
   - The same kernel source (15f13e50 = a6ec2ba7 `csrc/sm90`) is priced at 1.01 through sglang and 1.09 through vLLM.
   - It needs the rc29 cubin and per-kernel times; the module-level split is not observable from these rows.
+
+## Round 3, pass 2 follow-up (r3g theta, fresh snapshot at f2100acf0)
+
+### MSA score kernel as a per-CTA dependent-load chain
+
+Source: sglang@v0.5.21 `python/sglang/kernels/ops/attention/minimax_sparse/prefill/flash_with_topk_idx.py:75-301`.
+
+- **Grid:** (cdiv(isl, BQ), bs * nidx_local).
+- **Autotune:** BQ is 64 or 128. The BK = 64 configs fail `static_assert(BLOCK_SIZE_K >= block_size=128)` (:135), and
+  the autotune key (:63-72) holds no shape, so one config is used per process.
+- **Per CTA:** 4 scalar metadata loads (:143-148), then trips = cdiv(min(L, prefix + (pid_q+1)*BQ), 128) (:202-203).
+  The mean over pid_q is (prefix + (cdiv(isl,BQ)*BQ + BQ)/2)/128; the skew is the last CTA's count over that mean.
+- **Per trip, 2 dependent global loads** (u_gdep 2, as lowered in pass 2):
+  1. `req_to_token[pos]`, 128 slot ids (:207-211);
+  2. the K gather `k_cache[slots]`, 128 x 128 bf16 = 32 KB, which needs those slot ids (:214-221).
+- **Then:** one dot, masks, a per-128-block max, and one score store (:227-260). With DISABLE_INDEX_VALUE there are
+  no V loads.
+- **Implied time per dependent load at r3g:** (measured minus the rest of the row) / (u_gdep * skew), over the rows
+  whose time is mostly this kernel.
+
+| score-kernel CTAs | 0.5.16 | 0.5.21 |
+|---|---|---|
+| 8 or fewer | 1.34 us | 1.38 us |
+| 9 to 64 | 1.42 us | 1.40 us |
+| more than 64 | 1.8 to 6.7 us (n = 4) | 3.9 us (n = 3) |
+
+  Up to 64 CTAs the figure is a stable ~1.4 us, against lat = 187 ns at r3g, which is fit on chains that mostly hit
+  in L2. The chain structure is right; the per-load latency is not.
+- **Open:** whether triton (pin not read) software-pipelines the indirect load across `num_stages`. The TTGIR for
+  this kernel would settle it. If it is not pipelined, the gap is a dependent HBM latency term (an amendment-8
+  candidate distinct from `lat`). Above 64 CTAs the rows are few and also throughput-bound.
+
+### The two pass-2 regressions
+
+- **MSA sglang prefill (1.24 -> 1.57) is fixed: now 1.32 (0.95-3.14), median |err| 0.244 (was 0.268).**
+  - Cause: removing the 0.5.21 metadata ops (cached per forward_batch, `v0.5.21 backend.py:1439-1469`) and the
+    no-op `contiguous` was correct, but it exposed missing host work.
+  - Each sglang prefill Triton kernel is issued through @triton.heuristics -> @triton.autotune -> @triton.jit
+    (v0.5.16 `flash_with_topk_idx.py:12,19,61`, `:276,277,293`, `topk_sparse.py:12,27,43`; v0.5.21 `:25,32,74`,
+    `:304,305,321`, `topk_sparse.py:25,41,75`).
+  - That adds 2 Python dispatch layers per launch: host_ops 2 on index_block_score, block_topk and sparse_gqa_fwd.
+  - What remains is the long-prefix chain above: step > 2^15 sits at 2.7.
+- **skip-indexer flashmla_sparse context (0.94 -> 0.80) is kept: right per code, and the score is worse.**
+  - These rows are all bf16, so they take the PAGED top-k transform. 469 of 600 rows have heads % 64 != 0.
+  - The added launches come from `dsa_backend.py@v0.5.14`: concat_mla_absorb_q (:1661), the PAGED
+    transform_index_page_table_prefill (:1635) and the head pad (:1947).
+  - The rows were already over-predicted before pass 2: 0.90 without padding, 0.92 with.
+  - The missing structure is the eager host cost. At r3g each eager launch is priced at t_drv + t_pyop = 22.6 us,
+    and the skip path adds a guessed body allowance of 8 host ops (`SGL_BODY_HOSTOPS_SKIP`, guessed=1).
+  - The sglang module's real per-launch host cost is below that, so every source-correct launch added to these eager
+    rows over-predicts. It needs a host profile of one eager forward, not a lowering change.
+
+The sum of per-family median |err| at r3g goes from 8.53 (b651db9b0) to 8.21.
