@@ -18,6 +18,7 @@ import (
 	"sort"
 
 	"github.com/inference-sim/inference-sim/engines/vllm/core/kv"
+	"github.com/inference-sim/inference-sim/engines/vllm/internal/refpath"
 )
 
 // Policy is SchedulerConfig.policy (vllm/config/scheduler.py:20,200@3b3ffc97).
@@ -282,6 +283,10 @@ type Finished struct {
 
 // Scheduler is vLLM's Scheduler.
 type Scheduler struct {
+	// scratchRunning is the array ScheduleThrottled builds each step's scheduled running
+	// requests in; the slice never leaves the call (Output copies its IDs and requests), so the
+	// next step reuses it. Original to blis-vllm (an allocation, not a decision).
+	scratchRunning []*Request
 	// reuse is the hashes of recently finished requests, for a new request to start its chain from (hash_reuse.go).
 	reuse prefixReuse
 
@@ -720,7 +725,10 @@ func (s *Scheduler) ScheduleThrottled(throttle bool) Output {
 	}
 
 	// Running requests (sched/scheduler.py:817-1087@3b3ffc97).
-	scheduledRunning := make([]*Request, 0, len(s.running))
+	scheduledRunning := s.scratchRunning[:0]
+	if refpath.On {
+		scheduledRunning = make([]*Request, 0, len(s.running)) // the reference path: a fresh array each step
+	}
 	var preempted []*Request
 	reqIndex := 0
 	for reqIndex < len(s.running) && tokenBudget > 0 {
@@ -1135,6 +1143,8 @@ func (s *Scheduler) ScheduleThrottled(throttle bool) Output {
 			delete(s.inflight, r)
 		}
 	}
+	clear(scheduledRunning)
+	s.scratchRunning = scheduledRunning[:0]
 	out.Step = s.currentStep
 	// An empty step that no running request's decode cadence needs is the idle step
 	// (scheduler.py:1934-1940@3b3ffc97).
