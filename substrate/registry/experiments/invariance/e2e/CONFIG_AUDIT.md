@@ -79,6 +79,7 @@ d. **KV capacity:** in most cells BLIS has more KV GiB than the logs report (§5
 e. **MM2.5 TP4 states FLASHINFER;** BLIS prices FLASH_ATTN (`attention_backend_priced_as` note).
 f. **FlashInfer autotune** is on at v0.20.2/v0.22.0 and off at v0.21.0 (`inert_unproven`).
 g. **CI sampling is not greedy.** BLIS does not price the sampler cost; this affects ITL slightly.
+   `derived_settings.yaml` `settings:` now gives every dev and held-out cell (226) a `sampling` value: `greedy` for every `ix-` cell (client payload temperature 0.0 at all 16 head_shas), and for `ci-` cells the checkpoint's generation_config.json values (e.g. Qwen3.5 T0.6/top_k 20/top_p 0.95), each cited with its HF revision and sha256 (`diagnostic/sampling_rules.py`). The configs are under `~/.cache/blis-invariance/e2e/hf_generation_config/` and are not committed. The held-out cells were mapped from their id, model and `measured.hf_model` only. BLIS names `engine.sampling` as a field it does not know, so the setting reaches the step recipes only if run_e2e forwards it.
 h. **API-server output coalescing under load** is not modelled. It affects the ITL distribution and the
    median slightly.
 i. **CI runs under an nsys wrapper** with profiler-config; the CI cells use `VLLM_WORKER_MULTIPROC_METHOD=spawn`.
