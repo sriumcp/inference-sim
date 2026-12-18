@@ -370,3 +370,91 @@ def group_sglang_decode(ver):
 
 GROUPS.update({"sglang-0.5.14-decode": lambda: group_sglang_decode("sglang-0.5.14"),
                "sglang-0.5.21-decode": lambda: group_sglang_decode("sglang-0.5.21")})
+
+
+# ----------------------------------------------------------------------------------------------- fused_moe config sweep
+# Every distinct (BLOCK_SIZE_M, BLOCK_SIZE_N, BLOCK_SIZE_K, num_warps, num_stages) the fp8 block-quant breadth rows select:
+# the tuned H200 JSONs at the collected (E, N) (vllm/model_executor/layers/fused_moe/configs/E=..,N=..,device_name=
+# NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128,128].json; sglang .../configs/triton_*/...) and get_default_config,
+# including vLLM >= 0.29's refined g x g block (BLOCK_SIZE_N = BLOCK_SIZE_K = g). Block sizes, warps and stages are
+# constexprs / launch options; N, K and the strides are runtime ints (16-divisibility specialised), so registers,
+# smem and the k-loop depend on the config, not the shape: each config is compiled once at the MiniMax tensors.
+# vLLM's launch clamps BLOCK_SIZE_K to min(block_shape) itself (vllm@dd10e03f95:fused_moe.py:805).
+VLLM_SWEEP = [(8, 32, 128, 4, 4), (8, 32, 128, 4, 5), (8, 64, 128, 4, 3), (8, 64, 128, 4, 4), (8, 64, 128, 4, 5),
+              (16, 64, 128, 4, 3), (16, 64, 128, 4, 4), (16, 64, 128, 4, 5), (16, 128, 128, 4, 2), (16, 128, 128, 4, 4),
+              (16, 128, 128, 4, 5), (16, 128, 128, 8, 3), (16, 128, 128, 8, 4), (32, 128, 128, 4, 3),
+              (64, 64, 128, 4, 3), (64, 128, 128, 4, 2), (64, 128, 128, 4, 4), (64, 256, 128, 8, 3),
+              (16, 64, 64, 4, 3), (64, 64, 64, 4, 3), (16, 32, 32, 4, 3), (64, 32, 32, 4, 3)]
+SGL_SWEEP = [(16, 64, 128, 4, 2), (16, 64, 128, 4, 3), (16, 64, 128, 4, 4), (16, 64, 128, 4, 5), (16, 128, 64, 4, 3),
+             (16, 128, 128, 4, 2), (16, 128, 128, 4, 3), (16, 128, 128, 4, 4), (16, 128, 128, 4, 5), (16, 256, 64, 4, 2),
+             (16, 256, 64, 4, 3), (16, 256, 128, 4, 2), (32, 64, 128, 4, 3), (32, 128, 64, 4, 3), (32, 128, 128, 4, 3),
+             (64, 32, 128, 4, 3), (64, 64, 128, 4, 2), (64, 64, 128, 4, 3), (64, 64, 128, 4, 4), (64, 128, 128, 4, 2),
+             (64, 128, 128, 4, 4), (128, 64, 128, 4, 4)]
+
+
+def group_vllm_moe_sweep(ver):
+    c = COMMITS[ver]
+    b = Bundler("vllm", c, VLLM_OVR, follow=("vllm.model_executor.layers.fused_moe.utils",))
+    m = b.load("vllm/model_executor/layers/fused_moe/fused_moe.py",
+               ["invoke_fused_moe_triton_kernel", "get_default_config", "fused_moe_kernel"])
+    E, Hd, I, k = (MINIMAX[x] for x in ("E", "H", "I", "topk"))
+    M = 256
+    base = m.get_default_config(M, E, I, Hd, k, "fp8_w8a8", [128, 128])
+    for bm, bn, bk, w, st in VLLM_SWEEP:
+        cfg = dict(base, BLOCK_SIZE_M=bm, BLOCK_SIZE_N=bn, BLOCK_SIZE_K=bk, num_warps=w, num_stages=st)
+        g = min(bk, 128)  # the refined g x g block (bk < 128) carries block_shape [g, g]
+        for gemm, (N, K, mul, tk, Mrows) in dict(w13=(2 * I, Hd, False, k, M), w2=(Hd, I, True, 1, M * k)).items():
+            em = _align_em(M * k, E, bm, ver)
+            args = dict(
+                A=T((Mrows, K), fp8e4m3), B=T((E, N, K), fp8e4m3), C=T((M, k, N), bf16),
+                A_scale=T((Mrows, K // g), fp32), B_scale=T((E, N // g, K // g), fp32),
+                topk_weights=T((M, k), fp32), sorted_token_ids=T((em,), i32),
+                expert_ids=T((-(-em // bm),), i32), num_tokens_post_padded=T((1,), i32),
+                mul_routed_weight=mul, top_k=tk, config=dict(cfg), compute_type=tl.bfloat16,
+                use_fp8_w8a8=True, use_int8_w8a8=False, use_int8_w8a16=False, use_int4_w4a16=False,
+                per_channel_quant=False, block_shape=[g, g], B_bias=None)
+            with label(f"{ver}/fused_moe_fp8block_sweep/{gemm}/BM{bm}_BN{bn}_BK{bk}_w{w}_s{st}", family="moe_triton_fp8_block",
+                       engine=ver, shape=dict(MINIMAX, M=M, gemm=gemm, N=N, K=K, group=g), config=cfg, config_source="sweep",
+                       launch="vllm@%s:vllm/model_executor/layers/fused_moe/fused_moe.py "
+                              "invoke_fused_moe_triton_kernel (config sweep)" % c[:10]):
+                m.invoke_fused_moe_triton_kernel(**args)
+    return b
+
+
+def group_sglang_moe_sweep(ver):
+    c = COMMITS[ver]
+    if ver == "sglang-0.5.14":
+        kpath = "python/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe_triton_kernels.py"
+    else:
+        kpath = "python/sglang/kernels/ops/moe/fused_moe_triton_kernels.py"
+    ovr = dict(SGL_OVR)
+    ovr["sglang_per_token_group_quant_fp8"] = Src(
+        "lambda A, bk, *a, **k: (__kc__.T(A.shape, __kc__.fp8e4m3), __kc__.T((A.shape[0], A.shape[1] // bk), __kc__.fp32))")
+    b = Bundler("sglang", c, ovr, follow=())
+    m = b.load(kpath, ["invoke_fused_moe_kernel", "fused_moe_kernel"])
+    E, Hd, I, k = (MINIMAX[x] for x in ("E", "H", "I", "topk"))
+    M = 256
+    for bm, bn, bk, w, st in SGL_SWEEP:
+        cfg = dict(BLOCK_SIZE_M=bm, BLOCK_SIZE_N=bn, BLOCK_SIZE_K=bk, GROUP_SIZE_M=32, num_warps=w, num_stages=st)
+        for gemm, (N, K, mul, tk, Mrows) in dict(w13=(2 * I, Hd, False, k, M), w2=(Hd, I, True, 1, M * k)).items():
+            em = _align_em(M * k, E, bm, ver)
+            kw = dict(A=T((Mrows, K), bf16), B=T((E, N, K), fp8e4m3), bias=None, C=T((M * k, N), bf16),
+                      A_scale=None, B_scale=T((E, N // 128, K // 128), fp32), B_zp=None,
+                      topk_weights=T((M, k), fp32), topk_ids=T((M, k), i32), sorted_token_ids=T((em,), i32),
+                      expert_ids=T((-(-em // bm),), i32), num_tokens_post_padded=T((1,), i32),
+                      mul_routed_weight=mul, top_k=tk, config=dict(cfg), compute_type=tl.bfloat16,
+                      use_fp8_w8a8=True, use_int8_w8a8=False, use_int8_w8a16=False, use_int4_w4a16=False,
+                      per_channel_quant=False, block_shape=[128, 128], c_sorted=False, filter_expert=True)
+            if gemm == "w2":
+                kw.update(a_use_tma=False, b_use_tma=False, fuse_sum_all_reduce=False, router_topk=k)
+            with label(f"{ver}/fused_moe_fp8block_sweep/{gemm}/BM{bm}_BN{bn}_BK{bk}_w{w}_s{st}", family="moe_triton_fp8_block",
+                       engine=ver, shape=dict(MINIMAX, M=M, gemm=gemm, N=N, K=K), config=cfg, config_source="sweep",
+                       launch="sglang@%s:%s invoke_fused_moe_kernel (config sweep)" % (c[:10], kpath)):
+                m.invoke_fused_moe_kernel(**kw)
+    return b
+
+
+GROUPS.update({"vllm-0.25-moe-sweep": lambda: group_vllm_moe_sweep("vllm-0.25"),
+               "vllm-0.30-moe-sweep": lambda: group_vllm_moe_sweep("vllm-0.30"),
+               "sglang-0.5.14-moe-sweep": lambda: group_sglang_moe_sweep("sglang-0.5.14"),
+               "sglang-0.5.21-moe-sweep": lambda: group_sglang_moe_sweep("sglang-0.5.21")})
