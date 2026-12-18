@@ -22,7 +22,7 @@ Surveyed 2026-12-18. This survey read hardware and environment metadata only; it
 ### Runner labels mapped to providers and nodes
 
 **`h200-dgxc-slurm`** (runners `_00`..`_13`, nodes `worker-0`..`13`)
-- Provider: NVIDIA DGX Cloud on **Nebius** (Soperator Slurm). Inferred: the fingerprints carry `/opt/soperator-outputs` paths, and the CPU SKU and 128 vCPUs match the Nebius `gpu-h200-sxm` preset.
+- Provider: NVIDIA DGX Cloud (recorded: commit b6596a104 calls `launch_h200-dgxc-slurm.sh` "the H200 DGX Cloud launcher"), hosted on **Nebius** (Soperator Slurm). The Nebius part is inferred: the fingerprints carry `/opt/soperator-outputs` paths, and the CPU SKU and 128 vCPUs match the Nebius `gpu-h200-sxm` preset.
 - CPU: Xeon Platinum 8468, 128 logical CPUs (torch default threads: 64). Recorded.
 - DRAM: 1,471,356 MiB allocatable per node.
 - NIC: 8x CX-7 400G IB, Quantum-2. Recorded in collectivex.
