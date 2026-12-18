@@ -129,11 +129,18 @@ def launch_time(th, T, chip, form="waves"):
     # ilp = 1 (lockstep / wait<0> then promote): tensor and CUDA-core work add.
     ilp = torch.clamp(T["ilp"], min=1.0)
     ch = T["u_chain"] * e["t_chain"] + T["u_gdep"] * e["lat"]         # serial on-chip steps + dependent global loads
-    per_unit = torch.maximum(tc, (tc + cc + sf + ch / S) / ilp)      # per-unit terms are chip-rate times; x S later
+    # Per round of occ_eff resident units on one SM (per-unit terms are chip-rate times; x S = SM rate):
+    #   throughput bound: the units share the SM's pipes -> occ_eff * max(tc, (tc+cc+sf)/ilp)
+    #   latency bound: one stream's own serial path, its share of the work plus its dependent
+    #   on-chip steps and unpipelined global loads; other resident units and streams hide it, so
+    #   it is NOT multiplied by occ_eff (SCHEMA.md u_chain, u_gdep)
+    per_unit = torch.maximum(tc, (tc + cc + sf) / ilp)
     if form == "overlap":
         per_unit = smax(tc, cc + sf, e["p"])
     # one SM does occ_eff units at a time sharing its pipes: a round costs occ_eff * per-unit-at-SM-rate
-    comp = waves * occ_eff * per_unit * S * T["skew"]
+    thr = occ_eff * per_unit * S
+    lat_path = (tc + cc + sf) * S / ilp + ch
+    comp = waves * torch.maximum(thr, lat_path) * T["skew"]
     bw = torch.minimum(chip.hbm * e["eta_hbm"] + 0 * active, active * e["bw_sm"])
     t_hbm = hbm / bw
     t_l2 = T["l2_bytes"] / torch.minimum(e["l2bw"] + 0 * active, active * e["l2bw"] / S * 2)

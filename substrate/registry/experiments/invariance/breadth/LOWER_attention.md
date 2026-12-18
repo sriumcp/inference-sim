@@ -245,3 +245,32 @@ Collector setup:
 - **vLLM FA3 fp8.** Two-level accumulation and the V transpose; see the tile-table comment above.
 - **FA4 v0.30.** See the unresolved note above.
 - **Small-batch decode below 1 (SGLang).** These rows are dominated by the number of launches times the prior `t_launch`/`c_cta`. That is a coefficient question, not a structural one.
+
+## Round 1 (structural changes; prior coefficients, `waves`, medians before → after)
+
+Triton pins: torch 2.11.0 → Triton 3.6.0 (SGLang v0.5.14), torch 2.13.0 → Triton 3.7.1 (SGLang v0.5.21, vLLM v0.30.0) (`pytorch@v2.11.0/v2.13.0:.ci/docker/triton_version.txt`). `supportMMA(op, 3)` is the same at both versions (`triton@v3.6.0:lib/Analysis/Utility.cpp:895-924`, `v3.7.1:926-955`), so `lowering/triton_mma.py` holds.
+
+1. **SGLang `_fwd_kernel` (context).** 8 warps, `num_stages = 1` (`extend_attention.py:622`).
+   - hd256: BM×BN = 64×64. Both dots are MMAv3.
+     - QK^T is chained into PV, so `warpsPerTileV3` puts all 8 warps on M (`AccelerateMatmul.cpp:138-147`). The 64-row tile is then covered by two warpgroups, so `qk_mult=2`.
+     - P relayout costs 1 chain round per block.
+   - hd512: BM = 32, so both dots fall back to MMAv2 (`mma_v2=1`).
+     - fp8 dots under MMAv2 on sm90 are upcast to fp16 (`AccelerateMatmul.cpp:906-933`). They are priced at the bf16 rate, plus a cvt per 2 elements.
+     - Chained v2 dots with M < N put the warps on N (`:98-104`). That makes 2 cross-warp reduction rounds per block, plus the serial k-steps of the ≤2-fragment accumulators (`mma2_kchain`).
+   - `num_stages = 1`: no load pipelining (`AssignLatencies.cpp:241-247`), so `u_gdep = 2` per KV block.
+   - The SWA `SKIP_TILE` test adds 1 round.
+   - Median: 2.77/2.93 → **1.09/1.15**.
+2. **SGLang decode grouped stage1.** BLOCK_H = 16, 4 warps, so MMAv2 with fp8 promotion plus the chain. Median 0.78 → 0.74/0.75. No change for small batches: the launch-floor coefficient question remains.
+3. **vLLM `kernel_unified_attention` (2D/3D).** BLOCK_M = 16, Triton defaults 4 warps / 3 stages (`triton@v3.7.1:third_party/nvidia/backend/compiler.py:107-109`).
+   - MMAv2 for both dots.
+   - The collector passes an fp8 query (`collect_attn.py:285-286`), so the fp8 promotion applies, plus the chain.
+   - Context 3.92 → **0.94** (p90 5.1 → 1.5). Generation 1.24 → 1.14.
+4. **vLLM FA3, fp8 two-level accumulation.** The PV wgmma backs up O, clears it, then re-adds it: 2 FP32 ops per O element per block (`vllm-fa@*:hopper/utils.h:238-251,320-326`). sgl-attn has no such code. Context median 1.28 → 1.27.
+   - The fp8 rows stay high. The V transpose (`Transpose_V`, `mainloop_fwd_sm90_tma_gmma_ws.hpp:57,919-925`) runs in the producer warpgroup, overlapped with the MMA. Code does not show it on the critical path, so it is **not modelled**.
+
+**Unexplained, left as is.**
+- **FA4 v0.30 decode (median 1.52, p90 8.3).** v0.30's own `flash_attn_interface.py:405-424` passes `num_splits = max_num_splits` straight to `_flash_attn_fwd`.
+  - `aot_schedule` is FA3-only (`flash_attn.py:651`), so no scheduler metadata exists. The `SM90 SplitKV fixed-count` raise (`cute/interface.py:1176-1189`) does not fire.
+  - The source therefore still says 32 splits. The data looks like 1 split.
+  - The collector ref `ee219cc6` is not in the AISimulate clone, so I could not see what `max_num_splits` it built. **No change.**
+- **SGLang hd256 decode, G = 1, fp8 KV, below 1 (0.4–0.6).** This looks like a launch-floor coefficient issue.

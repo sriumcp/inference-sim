@@ -40,6 +40,8 @@ _LOWERING_DIR = os.environ.get("LOWERING_DIR", os.path.join(os.path.dirname(os.p
 #   PT          = pytorch/pytorch@v2.11.0 aten/src/ATen/native/cuda/thread_constants.h:18-25
 #               (elementwise: 128 threads x 8 elems per thread)
 #   COL         = AISimulate collector @8ae6b658 collector/{vllm,sglang,trtllm}/collect_gdn.py
+_C_TMMA = ("triton@v3.6.0:lib/Analysis/Utility.cpp:895-924 supportMMA v3 (M%64, N%16, warps%4) "
+           "else MMAv2 (lowering/triton_mma.py)")
 _G_SMS = 132
 _G_C = 64.0     # chunk size of every chunked delta-rule kernel here
 _G_D = 128.0    # head_k_dim == head_v_dim == 128 in every row
@@ -248,12 +250,18 @@ def _g_fla_chain(idx, B, L, Hk, Hv, ver):
         out.append(launch.frame(idx, name="chunk_local_cumsum", grid=NT * Hv, occ=8, u_cc=64 * 2,
                                 hbm_bytes=T * Hv * 4 * 2, dep=1, cite=S + "cumsum.py:176-197 grid (NT, B*H), 8 warps"))
         out.append(_g_ew(idx, "zeros_A", T * Hv * 64, 0, T * Hv * 64 * 2, S + "chunk_fwd.py:395 torch.zeros A"))
+        # Round 1: every dot is a 16 x 16 sub-chunk tile (BC=16) -> MMAv2 (M % 64 != 0,
+        # lowering/triton_mma.py); the forward substitution is 4 register-resident loops of
+        # 14 steps, each two dependent tl.sum reductions (chunk_fwd.py:240-259) -> 112 serial
+        # rounds; the block merge is 8 dependent tf32 16x16x16 dots (2 k8 steps each, :270-302).
         out.append(launch.frame(idx, name="kkt_solve_fused", grid=NT * Hv, occ=4,
                                 u_tc_bf16=10 * 2 * 16 * 16 * D, u_tc_tf32=12 * 2 * 16 ** 3,
-                                u_cc=4 * 16 * 16 * 16 * 2, u_sfu=64 * 64,
+                                u_cc=4 * 16 * 16 * 16 * 2, u_sfu=64 * 64, mma_v2=1.0,
+                                u_chain=4 * 14 * 2 + 8 * 2,
                                 hbm_bytes=T * Hk * D * 2 + T * Hv * 4 * 2 + T * Hv * 64 * 2,
                                 l2_bytes=T * Hv * D * 2 + T * Hv * 4 * 2 + T * Hv * 64 * 2, dep=2,
-                                guessed=1, cite=S + "chunk_fwd.py:30-40 autotune BK{32,64} x warps{1,2,4}, :396 grid (NT, B*H)"))
+                                guessed=1, cite=S + "chunk_fwd.py:30-40 autotune BK{32,64} x warps{1,2,4}, :396 grid (NT, B*H); "
+                                "forward substitution :240-259; merge :270-302; " + _C_TMMA))
         bvs = [(32, 64, 0)]
         h_cite = S + "chunk_delta_h.py:24-26,43-47 BV=32, 4 warps, 2 stages; :328-331 grid (cdiv(V,BV), N*H)"
         o_cite = S + "chunk_o.py:138-172 BT=min(64,max(16,np2(T))), BK=128, BV=64, 4 warps; o=zeros_like"
@@ -268,11 +276,14 @@ def _g_fla_chain(idx, B, L, Hk, Hv, ver):
                                 hbm_bytes=T * Hk * D * 2 + T * Hv * (2 + 4) + T * Hv * 64 * 4,
                                 l2_bytes=T * Hv * D * 2 + T * Hv * (2 + 4) + T * Hv * 64 * 4,
                                 cite=S + "chunk_scaled_dot_kkt.py:122-141 A fp32, grid (NT, B*H), 8 warps"))
+        # Round 1: the 15-step forward substitution (solve_tril.py:59-61) is 1 warp at occ 16, so the
+        # per-step loads of 16 resident CTAs overlap; the evaluator multiplies u_gdep by resident
+        # CTAs, so it stays a per-launch chain (dep=16) as in the breadth pass.
         out.append(launch.frame(idx, name="solve_tril_16x16", grid=B * _g_cdiv(L, 16) * Hv, occ=16,
                                 u_cc=2 * 16 ** 3 / 3, hbm_bytes=T * Hv * 16 * 4 * 2, dep=16,
-                                cite=S + "solve_tril.py:384-403 grid (cdiv(T,16), B*H), 1 warp"))
+                                cite=S + "solve_tril.py:25-61,384-403 grid (cdiv(T,16), B*H), 1 warp"))
         out.append(launch.frame(idx, name="merge_16x16_to_64x64", grid=NT * Hv, occ=8,
-                                u_tc_tf32=12 * 2 * 16 ** 3,
+                                u_tc_tf32=12 * 2 * 16 ** 3, mma_v2=1.0, u_chain=8 * 2,
                                 hbm_bytes=T * Hv * 64 * 4 + T * Hv * 16 * 4 + T * Hv * 64 * 2,
                                 cite=S + "solve_tril.py:408-424 grid (cdiv(T,64), B*H), 4 warps"))
         bvs = [(32, 64, 0), (64, 128, 1)]
@@ -297,9 +308,13 @@ def _g_fla_chain(idx, B, L, Hk, Hv, ver):
         out.append(c)
         nvb = D / BVh
         h_bytes = NT * Hv * D * D * 2
+        # Round 1: dots are 64 x BV (M=64, N=BV in {32,64}, 4 warps) -> MMAv3. The state h is a
+        # chunk recurrence carried in registers (chunk_delta_h.py:144-272 @S14, :127-218 @T20):
+        # per chunk, wait on W.h, v_new -> smem as the next dot's operand, wait on K^T.v_new,
+        # h -> bf16 smem operand for the next chunk = 4 serial rounds per chunk.
         out.append(launch.frame(idx, alt=alt, name="chunk_fwd_h", grid=nvb * B * Hv, occ=4,
                                 u_tc_bf16=nch * 4 * 64 * D * BVh, u_cc=nch * (D * BVh * 2 + 64 * BVh * 2),
-                                u_sfu=nch * 64,
+                                u_sfu=nch * 64, u_chain=4 * nch,
                                 hbm_bytes=T * Hk * D * 2 + T * Hv * D * 2 * 3 + T * Hv * 4 + h_bytes + state_rw,
                                 l2_bytes=nvb * (T * Hv * D * 2 * 2 + T * Hv * 4) + T * Hv * D * 2 * 2 + h_bytes + state_rw,
                                 guessed=int(ver != "s14"), cite=h_cite))
@@ -307,6 +322,7 @@ def _g_fla_chain(idx, B, L, Hk, Hv, ver):
             out.append(_g_ew(idx, "zeros_o", T * Hv * D, 0, T * Hv * D * 2, S + "chunk_o.py:146 torch.zeros_like(v)"))
         nvo = D / BVo
         out.append(launch.frame(idx, alt=alt, name="chunk_fwd_o", grid=nvo * NT_o * Hv, occ=4,
+                                mma_v2=np.where(bt_o % 64 == 0, 0.0, 1.0),   # BT < 64 -> M % 64 != 0
                                 u_tc_bf16=2 * bt_o * D * BVo + 2 * bt_o * bt_o * D + 2 * bt_o * bt_o * BVo,
                                 u_cc=bt_o * bt_o * 4, u_sfu=bt_o * bt_o,
                                 hbm_bytes=T * Hk * D * 2 * 2 + T * Hv * D * 2 * 2 + T * Hv * 4 + NT * Hv * D * D * 2,

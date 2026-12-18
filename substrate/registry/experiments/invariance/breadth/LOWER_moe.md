@@ -212,3 +212,25 @@ The `moe` table yields 16.2M launches (3 alts on the CUTLASS families); `wideep_
 - **`vllm_mxfp4_moe` (0.19.1) and OAI in general.** The matmul_ogs opt_flags and routing kernels are guessed.
 
 No coefficient was fitted and no lowering was tuned to these ratios.
+
+## Round 1 (structural changes, each from source; prior coefficients, `waves`, median measured/predicted before -> after)
+
+1. **FlashInfer CUTLASS fused MoE, no autotune** (`vllm_modeloptfp8moe…` fp8 3.49 -> 1.56; `sglang_flashinfer_cutlass_moe` bf16 3.23 -> 1.71).
+   - FlashInfer 0.6.12 / 0.6.13 / 0.6.18(.post1) (vLLM 0.24/0.25/0.30 Dockerfile `FLASHINFER_VERSION`; SGLang 0.5.14/0.5.21 pyproject). `autotuner.py search_cache` finds no entry (bundled configs are B200/GB200 only), so it falls back to tactic -1. `fused_moe/core.py` passes `[-1,-1]`.
+   - `flashinfer_cutlass_fused_moe_binding.cu setRunnerProfiles` picks `mAllProfiles.front()` for GEMM1 and `mAllProfiles[gemm1_count]` for GEMM2.
+   - `moe_gemm_template_dispatch.h getConfigs` lists the TMA-WS configs first and appends the finalize and swap_ab copies after them. In `cutlass_heuristic.cpp get_candidate_tiles_sm90` (grouped, not weight-only), the first config is `CtaShape128x16x128B` with cluster 1x1x1.
+   - The default is therefore a 128-token x 16-output-feature tile: no swap_ab, finalize not fused, cooperative (`moe_gemm_tma_ws_launcher.inl:436-442`). It is lowered as the single alt, with `guessed=0`.
+   - fp8_block is unchanged. Its DeepSeek block-scale runner ignores the tactic.
+   - What remains is about 2x at T=16-256, falling to about 1x at large T. Not explained: the per-tile cost of N=16 tiles (epilogue, TMA descriptor setup per group) is not lowered.
+2. **vLLM 0.19 `vllm_marlin_int4_moe` is not Marlin** (4.04 -> 1.87).
+   - The h200 0.19.0 data came from aiconfigurator@ed15900c, `collector/vllm/collect_moe_v2.py`. It times only `fused_experts(... int4_w4a16_moe_quant_config(block_shape=[0,128]))`, with topk computed outside the timed region.
+   - In VLLM@v0.19.0 `fused_moe.py`, that call dispatches to `moe_wna16` CUDA (CUDA-core half2 FMA, atomicAdd over K-blocks, `output.zero_()`) when pairs/E ≤ 6, and otherwise to Triton `fused_moe_kernel_gptq_awq` with 12 dequant ops per weight element per CTA. Block configs are taken verbatim from `get_moe_wna16_block_config`.
+   - From 0.24 on, the collector builds `FusedMoE`, which selects Marlin. That is what changed between the versions.
+   - The CUDA-core op counts are guessed (`guessed=1`). What remains is about 1.9x, flat in T.
+3. **Triton fused_moe** (all versions): `mma_v2` per config, from `lowering/triton_mma.py`. The `supportMMA` rule is identical in Triton release/3.5.x-3.7.x, the Triton versions pinned through torch 2.9.1-2.13.
+   - block-fp8 (`accumulator += tl.dot(a,b)*a_scale*b_scale`, the triton_quant.md Part A pattern) gets `u_chain = u_gdep = k-blocks`, 3 promotion ops per accumulator element per k-block, and `ilp = occupancy`. Idle early-exit CTAs carry no chain.
+   - 0.19 rows have no router launch and no dynamic absmax (static scales, `collect_moe_v2.py:407-414`). Naive block assignment applies at 0.19 too.
+   - Medians: vllm_fused_moe fp8_block 0.99 -> 0.98, sglang fp8_block 0.98 -> 0.94, vllm tritonexperts fp8_block 1.06 -> 1.00. The p10-p90 spread narrowed for vLLM.
+4. **host_ops, eager `wideep_context_moe`**: 23 framework ops (SGL@v0.5.10 = v0.5.6.post2 `moe_runner/deep_gemm.py:134-215,497-614`), plus 2 `tma_align_input_scale` launches (`DEEPGEMM_SCALE_UE8M0=False` on sm90). Median 0.90 -> 0.68 at the prior `t_pyop` of 15 us. This is a prior-coefficient effect only.
+
+Unchanged: Marlin 0.24+, OAI matmul_ogs, TRT CUTLASS, DeepEP generation.

@@ -372,3 +372,9 @@ FLASHMLA_SPARSE_DSV4|vllm  5877.0  0.43  0.89  1.2
 ```
 
 dsv41 (DEV_TABLES, load_dev()): linear 4.05, engram 8.95, mhc 4.48, attention 2.9-11 (medians); see the dsv41 section.
+
+## Round 1
+
+There are no structural changes in this round, because time went to the MLA group (see LOWER_mla.md, Round 1). Leads, verified but not yet lowered:
+- **SGLang 0.5.21 timing:** the 0.5.21 dsa/msa/dsv4 rows have collector_ref 5c0f54a (fetchable into aisim-src). Its `collect_mla_module.py` times the module eagerly: all `use_module_*` flags are False (:1481), timing is back-to-back with one sync, and prefix > 65536 is forced eager (:1517-1521). These rows are graph=0, as the breadth pass already has them. The legacy 0.5.14 collection has no ref.
+- **Multi-stream overlap:** TRT-LLM's `maybe_execute_in_parallel` runs on aux streams only when `do_multi_stream()` is set (TensorRT-LLM@v1.3.0rc20 _torch/modules/multi_stream_utils.py:8-32,65-80). The DeepseekV3DecoderLayer collector never sets it, so serial launches are correct for TRT. sglang `alt_stream` overlap applies only under `get_is_capture_mode()`, which is graph capture (forward_mla.py:112,172). The DSV4/DSA decode rows that sglang times as graphs do overlap, and this is still unmodelled.

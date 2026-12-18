@@ -24,7 +24,19 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import launch  # noqa: E402
+from lowering.triton_mma import mma_version  # noqa: E402
+
+# Triton pins (round 1): torch 2.11.0 -> triton 3.6.0 (sglang v0.5.14 pyproject torch==2.11.0;
+# pytorch@v2.11.0:.ci/docker/triton_version.txt), torch 2.13.0 -> triton 3.7.1 (sglang v0.5.21,
+# vllm v0.30.0 requirements/cuda.txt; pytorch@v2.13.0 same file). supportMMA(op, 3) is identical in
+# both (triton@v3.6.0/v3.7.1:lib/Analysis/Utility.cpp:895-924 / 926-955).
+C_TMMA = ("triton@v3.6.0:lib/Analysis/Utility.cpp:895-924 supportMMA v3; "
+          "lib/Dialect/TritonGPU/Transforms/AccelerateMatmul.cpp:34-60 getMMAVersionSafe, "
+          ":906-933 sm90 MMAv2 fp8 operands promoted to fp16")
+C_TSTAGE = ("triton@v3.6.0:lib/Dialect/TritonGPU/Transforms/Pipeliner/AssignLatencies.cpp:241-247 "
+            "(num_stages<=1: loads not pipelined)")
 
 SMS = 132
 L2 = 50 * 1024 * 1024
@@ -147,6 +159,18 @@ def tile_iters(sq, sk, g, BM, BN, pack, causal, wl):
     return int(mb), int(it.sum()), int(it.max()) if mb else 0
 
 
+def mma2_kchain(BM, BN, K, warps):
+    """Dependent mma.sync k-steps per dot for a chained Triton MMAv2 dot whose warps sit on N
+    (warpsPerTileV2 with a chained dot and M < N puts every warp on N, AccelerateMatmul.cpp:98-104):
+    each warp owns a BM x (BN/warps) output; with <= 2 m16n8 accumulator fragments per warp the
+    K/16 m16n8k16 steps accumulate into the same registers back to back, so their latency is
+    serial (no other independent fragment to issue in between). Returns K/16 in that case, else 0
+    (enough independent fragments: issue-rate bound, priced by the tensor term)."""
+    BM, BN, K = (np.asarray(x, float) for x in (BM, BN, K))
+    frags = np.ceil(BM / 16) * np.maximum(np.floor(BN / warps / 8), 1)
+    return np.where(frags <= 2, np.ceil(K / 16), 0.0)
+
+
 # --------------------------------------------------------------------------- launch builders
 def L(rows, **kw):
     return launch.frame(rows, **kw)
@@ -168,12 +192,17 @@ def tiny(rows, name, cite, guessed=0, dep=1.0, threads=32):
 
 def fa_core(rows, *, b, sq, sk, H, Hkv, d, dv, causal, wl, elem_q, elem_kv, BM, BN, pack, splits,
             name, cite, guessed=0, d_mma=None, dv_mma=None, occ=1.0, persistent=True, dep=1.0,
-            out_elem=2.0, extra_cc_per_iter=0.0, tc_fp8=None, qk_mult=1.0, cc_only=False):
+            out_elem=2.0, extra_cc_per_iter=0.0, tc_fp8=None, qk_mult=1.0, cc_only=False,
+            mma_v2=0.0, fp8_promote=None, gdep_per_iter=0.0, chain_per_iter=0.0, ilp=1.0):
     """Price one flash-attention forward main kernel (FA3/FA4/FMHA-like tile loop).
     All arguments are numpy arrays aligned with `rows` except name/cite.
     Per KV-block iteration of a (BM x BN) tile: QK^T 2*BM*BN*d + PV 2*BM*BN*dv tensor FLOPs (padded
     tile, as the hardware issues it), BM*BN exp (SFU), ~5 FP32 ops per score (scale/max/sub/sum/cvt)
-    + BM*dv rescale of O."""
+    + BM*dv rescale of O.
+    Round 1: mma_v2 = fraction of tensor FLOPs issued as mma.sync (Triton rule, triton_mma.py);
+    fp8_promote = fp8 dots lowered to MMAv2 on sm90 are upcast to fp16 (AccelerateMatmul.cpp:906-933):
+    priced at the bf16 rate plus one cvt.f16x2.e4m3x2 per 2 operand elements (K, V, P tiles);
+    gdep_per_iter / chain_per_iter = synchronous global loads / on-chip barrier rounds per KV block."""
     n = len(rows)
     d_mma = round_hd(d) if d_mma is None else d_mma
     dv_mma = round_hd(dv) if dv_mma is None else dv_mma
@@ -198,6 +227,10 @@ def fa_core(rows, *, b, sq, sk, H, Hkv, d, dv, causal, wl, elem_q, elem_kv, BM, 
     per_iter_sfu = BM * BN
     per_iter_cc = 5.0 * BM * BN + BM * dv_mma + extra_cc_per_iter
     fp8 = (elem_q == 1) if tc_fp8 is None else tc_fp8
+    if fp8_promote is not None:
+        prom = np.asarray(fp8_promote, bool) & np.asarray(fp8, bool)
+        per_iter_cc = per_iter_cc + np.where(prom, 0.5 * (BN * (d_mma + dv_mma) + BM * BN), 0.0)
+        fp8 = np.asarray(fp8, bool) & ~prom
     tc = per_iter_tc * it_unit_mean
     if cc_only:  # no tensor cores (CUDA-core dot products): 2 FLOP per MAC on the FP32 pipe
         per_iter_cc = per_iter_cc + per_iter_tc
@@ -214,7 +247,9 @@ def fa_core(rows, *, b, sq, sk, H, Hkv, d, dv, causal, wl, elem_q, elem_kv, BM, 
     return L(rows, name=name, grid=grid, occ=occ, persistent=int(persistent), units=units,
              u_tc_bf16=np.where(fp8, 0.0, tc), u_tc_fp8=np.where(fp8, tc, 0.0),
              u_cc=per_iter_cc * it_unit_mean, u_sfu=per_iter_sfu * it_unit_mean, skew=skew,
-             hbm_bytes=hbm, l2_bytes=l2, dep=dep, guessed=guessed, cite=cite)
+             hbm_bytes=hbm, l2_bytes=l2, dep=dep, guessed=guessed, cite=cite,
+             mma_v2=np.where(cc_only, 0.0, mma_v2) if np.ndim(cc_only) else (0.0 if cc_only else mma_v2),
+             u_gdep=gdep_per_iter * it_unit_mean, u_chain=chain_per_iter * it_unit_mean, ilp=ilp)
 
 
 def fa3_combine(rows, *, rows_q, H, dv, splits, cite):
@@ -342,14 +377,21 @@ def _sub(o, m):
     return {k: (v[m] if isinstance(v, np.ndarray) else v) for k, v in o.items()}
 
 
-def fa3_main_and_tail(idx, o, pin, *, tail_zero, name="fa3_fwd"):
-    """Main FA3 kernel + (combine when split | semaphore zero-fill when needed)."""
+def fa3_main_and_tail(idx, o, pin, *, tail_zero, name="fa3_fwd", two_level=False):
+    """Main FA3 kernel + (combine when split | semaphore zero-fill when needed).
+    two_level (vLLM's FA fork only; absent from sgl-attn): FP8 gemms that accumulate into a live
+    accumulator (PV into O; QK^T is zero_init) copy O to a backup fragment, clear, run the wgmma and
+    add the backup back (hopper/utils.h:238-251, 320-326 @803020a/2c839c3/506341a): 2 extra FP32 ops
+    per O element per KV block on the MMA warpgroup's critical path."""
     out = []
     c_main = f"{pin}:{C_TILE}; {C_SPLIT}; {C_DYN}; {C_SCHED}"
+    extra = np.where(two_level & (o["elem"] == 1), 2.0 * o["BM"] * o["dv"], 0.0)
+    if two_level:
+        c_main += f"; {pin}:hopper/utils.h:238-251,320-326 (FP8 two-level accumulation)"
     out.append(fa_core(idx, b=o["b"], sq=o["sq"], sk=o["sk"], H=o["H"], Hkv=o["Hkv"], d=o["d"], dv=o["dv"],
                        causal=o["causal"].astype(bool), wl=o["wl"].astype(int), elem_q=o["elem"],
                        elem_kv=o["elem"], BM=o["BM"], BN=o["BN"], pack=o["pack"].astype(bool),
-                       splits=o["splits"], name=name, cite=c_main,
+                       splits=o["splits"], name=name, cite=c_main, extra_cc_per_iter=extra,
                        dep=np.where(o["nontma"] > 0, 2.0, 1.0)))
     sp = o["splits"] > 1
     if sp.any():
@@ -375,11 +417,11 @@ def lower_vllm_fa3(df, idx, phase, coll):
                             name="reshape_and_cache_flash", cite=C_RCF.format(v=v)))
         # AOT scheduler_metadata built outside the timed call (flash_attn.py:428-490); varlen ->
         # scheduler_needs_semaphore; splits==1 with precomputed metadata -> zero_() launch
-        out += fa3_main_and_tail(idx, o, pin, tail_zero=np.ones(len(idx), bool))
+        out += fa3_main_and_tail(idx, o, pin, tail_zero=np.ones(len(idx), bool), two_level=True)
     else:
         # vit_flash_attn_wrapper -> flash_attn_varlen_func, no scheduler_metadata -> prepare kernel
         out.append(tiny(idx, "prepare_varlen_num_blocks", f"{pin}:hopper/flash_api.cpp:1028-1033 + flash_fwd_launch_template.h:169-170", dep=3.0))
-        out += fa3_main_and_tail(idx, o, pin, tail_zero=None)
+        out += fa3_main_and_tail(idx, o, pin, tail_zero=None, two_level=True)
     return out
 
 
@@ -490,10 +532,32 @@ def lower_sglang_triton(df, idx, phase, coll):
         BN = full(n, 64)
         occ = np.where(d <= 256, 2.0, 1.0)
         ein = np.where(o["q8"], 1, 2)
+        # Round 1 (Triton 3.6/3.7 rule, lowering/triton_mma.py): 8 warps; QK^T result tile BM x BN,
+        # PV result tile BM x dv. BM=64 -> MMAv3 (wgmma) for both dots; BM=32 (hd512) -> MMAv2.
+        v_qk = mma_version(BM, BN, d, 8)
+        v_pv = mma_version(BM, dv, BN, 8)
+        f_qk = d / (d + dv)
+        mv2 = f_qk * (v_qk == 2) + (1 - f_qk) * (v_pv == 2)
+        # QK^T feeds the PV dot (chained): warpsPerTileV3 puts all 8 warps on M
+        # (AccelerateMatmul.cpp:138-147), so a 64-row wgmma tile is covered twice by the two
+        # warpgroups (replicated layout) -> QK^T issued twice; the P operand changes layout
+        # (8x1 -> PV's 4x2 warps) through shared memory once per KV block. MMAv2 chained dots
+        # put the warps on N when M < N (warpsPerTileV2, :98-104) -> the row max and row sum are
+        # cross-warp shared-memory reductions (2 barrier rounds per KV block).
+        qk_mult = np.where(v_qk == 3, 2.0, 1.0)
+        chain = np.where(v_qk == 3, 1.0, 2.0 + mma2_kchain(BM, BN, d, 8) + mma2_kchain(BM, dv, BN, 8))
+        # SWA layers: the SKIP_TILE test is a full-tile tl.max (one more cross-warp round,
+        # extend_attention.py:486-489)
+        chain = chain + np.where(o["W"] > 0, 1.0, 0.0)
+        # num_stages = 1 (extend_attention.py:622): the K and V tile loads of each KV block are
+        # synchronous (no software pipelining) -> 2 exposed global round trips per KV block.
         out.append(fa_core(idx, b=b, sq=sq, sk=sk, H=H, Hkv=Hkv, d=d, dv=dv, causal=full(n, True), wl=full(n, -1),
                            elem_q=ein, elem_kv=ein, BM=BM, BN=BN, pack=full(n, False), splits=full(n, 1),
                            name="extend_attention_fwd", d_mma=d, dv_mma=dv, occ=occ, persistent=False,
-                           cite=C_SGT.format(v=v, f="extend_attention.py:93-122,445-489,571-676")))
+                           qk_mult=qk_mult, mma_v2=mv2, fp8_promote=(v_qk == 2), gdep_per_iter=2.0,
+                           chain_per_iter=chain, guessed=1,
+                           cite=C_SGT.format(v=v, f="extend_attention.py:93-122,445-489,571-676") + "; " + C_TMMA
+                           + "; " + C_TSTAGE))
         return out
     # decode: stage1 + stage2, s = min(ceil(132*max(log2(L/64),1)/(b*Hkv)), 8) (metadata.py:12-60)
     L_ = sk
@@ -510,7 +574,11 @@ def lower_sglang_triton(df, idx, phase, coll):
                            causal=full(m.sum(), False), wl=full(m.sum(), -1), elem_q=full(m.sum(), 2), elem_kv=o["ekv"][m],
                            BM=full(m.sum(), 16), BN=full(m.sum(), 32), pack=full(m.sum(), True), splits=s_eff[m],
                            name="decode_grouped_stage1", d_mma=d[m], dv_mma=dv[m], occ=2.0, persistent=False, dep=2.0,
-                           tc_fp8=o["kv8"][m], cite=C_SGT.format(v=v, f="decode_attention.py:324-326,344,429-516")))
+                           # BLOCK_H=16 rows, 4 warps -> MMAv2 (M % 64 != 0); fp8 dots promoted to fp16;
+                           # chained dots with M < N put the 4 warps on N -> 2 cross-warp rounds per block
+                           mma_v2=1.0, fp8_promote=full(m.sum(), True),
+                           chain_per_iter=2.0 + mma2_kchain(16, 32, d[m], 4) + mma2_kchain(16, dv[m], 32, 4),
+                           tc_fp8=o["kv8"][m], cite=C_SGT.format(v=v, f="decode_attention.py:324-326,344,429-516") + "; " + C_TMMA))
     if (~grp).any():
         m = ~grp
         out.append(fa_core(idx[m], b=b[m], sq=sq[m], sk=Lw[m], H=H[m], Hkv=Hkv[m], d=d[m], dv=dv[m],
@@ -541,6 +609,12 @@ def lower_vllm_triton(df, idx, phase, coll):
     out.append(L(idx, name="reshape_and_cache_triton", grid=grid.astype(float), occ=4.0,
                  u_cc=2.0 * T * Hkv * (d + dv) / grid, hbm_bytes=T * Hkv * (d + dv) * (2 + o["ekv"]) + T * 8, dep=2.0,
                  cite=C_VT.format(f="triton_reshape_and_cache_flash.py:417-432")))
+    # BLOCK_M = 16 (G <= 16), TILE 32, Triton defaults num_warps=4 / num_stages=3
+    # (triton@v3.7.1:third_party/nvidia/backend/compiler.py:107-109; triton_unified_attention.py:937-960,
+    # 1090-1093 sets neither on sm90). Round 1: M = 16 -> MMAv2 for both dots (triton_mma.py); the
+    # collector feeds an fp8 query (collect_attn.py:285-286 needs_fp8_query), so both dots are fp8 and
+    # MMAv2 upcasts them to fp16 on sm90 (AccelerateMatmul.cpp:906-933). Chained dots with M < N:
+    # warps on N (warpsPerTileV2) -> row max / row sum are cross-warp rounds. 3 stages: loads pipelined.
     BMq = 16
     thr3d = np.maximum(128 // Hkv, 1)
     is3d = (sq == 1) & (b <= thr3d)
@@ -552,7 +626,8 @@ def lower_vllm_triton(df, idx, phase, coll):
                            causal=full(k, True), wl=full(k, -1), elem_q=full(k, 1), elem_kv=full(k, 1),
                            BM=full(k, BMq), BN=full(k, 32), pack=full(k, True), splits=full(k, 1),
                            name="kernel_unified_attention_2d", d_mma=d[m], dv_mma=dv[m], occ=2.0, persistent=False,
-                           dep=2.0, guessed=1, cite=C_VT.format(f="triton_unified_attention.py:789-804,937-1055 (warps/stages default: guessed)")))
+                           dep=2.0, guessed=1, mma_v2=1.0, fp8_promote=full(k, True),
+                           chain_per_iter=2.0 + mma2_kchain(16, 32, d[m], 4) + mma2_kchain(16, dv[m], 32, 4), cite=C_VT.format(f="triton_unified_attention.py:789-804,937-1055 (warps/stages default: guessed)")))
     if is3d.any():
         k = int(is3d.sum())
         m = is3d
@@ -563,7 +638,8 @@ def lower_vllm_triton(df, idx, phase, coll):
                            causal=full(k, False), wl=full(k, -1), elem_q=full(k, 1), elem_kv=full(k, 1),
                            BM=full(k, BMq), BN=full(k, 32), pack=full(k, True), splits=segs,
                            name="kernel_unified_attention_3d", d_mma=d[m], dv_mma=dv[m], occ=2.0, persistent=False,
-                           dep=2.0, guessed=1, cite=C_VT.format(f="triton_unified_attention.py:323-325,1046-1093; triton_attn.py:139-152")))
+                           dep=2.0, guessed=1, mma_v2=1.0, fp8_promote=full(k, True),
+                           chain_per_iter=2.0 + mma2_kchain(16, 32, d[m], 4) + mma2_kchain(16, dv[m], 32, 4), cite=C_VT.format(f="triton_unified_attention.py:323-325,1046-1093; triton_attn.py:139-152")))
         rd = b[m] * H[m] * segs * (dv[m] * 4 + 8)
         out.append(L(idx[m], name="reduce_segments", grid=(b[m] * H[m]).astype(float), occ=8.0,
                      u_cc=segs * dv[m] * 4.0, u_sfu=segs * 1.0, hbm_bytes=rd + b[m] * H[m] * dv[m] * 2, dep=2.0,

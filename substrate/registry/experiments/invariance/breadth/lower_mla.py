@@ -62,8 +62,25 @@ C_BMM_V = "collector vllm/collect_mla_bmm.py:85-90,122-131 (torch.bmm bf16)"
 C_BMM_S = ("collector sglang/collect_mla_bmm.py:56-79,140-160 (per_tensor_quant_mla_fp8 = 2 triton launches "
            "sglang@v0.5.14 fp8_kernel.py:1593-1636 + bmm_fp8 cuBLASLt)")
 C_BMM_T = "collector trtllm/collect_mla_bmm.py:167-171,223-228,291-296,341-349"
-C_WIDE = ("collector sglang/collect_mla_module.py:1336-1350 (wideep fp8_block, fp8 kv), :1549-1553 (prefill eager); "
-          "legacy 0.5.6.post2/0.5.10 collector not in tree")
+# The wideep tables' collector is not in the aisim tree (provenance: legacy). It was recovered from upstream
+# ai-dynamo/aiconfigurator: collector/sglang/collect_wideep_attn.py at ced205af09 (last version before its removal in
+# 57378df401; the 0.5.6.post2-era version 104b0d6264 differs only in the test-case lists).
+C_WIDE = "ai-dynamo/aiconfigurator@ced205af09:collector/sglang/collect_wideep_attn.py"
+C_WIDE_CTX = (C_WIDE + ":258-290 (prefill: self_attn of a dummy-weight DeepSeek-V3 ModelRunner, EAGER, cuda events around "
+              "one forward, 10 iters, first 2 dropped; qkv_latent_func is fetched once and cached by "
+              "sglang@v0.5.10:python/sglang/srt/layers/communicator.py:169-180, so fused_qkv_a is NOT in the timed region)")
+C_WIDE_GEN = (C_WIDE + ":434-472 (decode: benchmark_with_power, CUDA graph; same cached qkv_latent)")
+C_WIDE_KV = ("kv cache dtype: ServerArgs default 'auto' + DeepSeek-V3 quantization_config without kv_cache_quant_algo -> bf16 "
+             "(sglang@v0.5.10:python/sglang/srt/model_executor/model_runner.py:1902-1921); the 'fp8' kv label is hard-coded "
+             "at " + C_WIDE.split(":", 1)[1] + ":339-340,520-521")
+C_WIDE_BMM = ("w_kc/w_vc are block-dequantised to bf16 at load (SGL_USE_DEEPGEMM_BMM unset): "
+              "sglang@v0.5.10:python/sglang/srt/models/deepseek_common/deepseek_weight_loader.py:500-517 (v0.5.6.post2 "
+              "deepseek_v2.py:3455-3470) -> torch.bmm bf16 (forward_mla.py:298, :544-560)")
+C_WIDE_MHA = ("sglang@v0.5.10:python/sglang/srt/models/deepseek_common/attention_backend_handler.py:56-95 "
+              "(fa3/flashinfer, no prefix -> MHA_ONE_SHOT/CHUNKED_KV; _support_mha_one_shot runs Python sum() over the "
+              "seq_lens_cpu tensor: one CPU add per request); forward_mha.py:99-265 (kernel list)")
+# Rows of these tables are scored separately (collector recovered from upstream, legacy collections, no aisim ref).
+SEPARATE_SCORING = {("mla", "wideep_context_mla"), ("mla", "wideep_generation_mla")}
 C_GLM = ("collector README.glm53flash_attention.md (measured boundary, GPU-busy timing, x semantics); "
          "vllm@v0.31.0:vllm/models/glm5next/nvidia/sparse_indexer.py:244-264,327-353 (pool topk = topk/kpool, "
          "short-seq skip)")
@@ -392,6 +409,30 @@ def _lin(acc, rows, name, M, N, K, gk, cite, graph=1):
     gemm(acc, rows, name, M, N, K, "fp8block" if gk == "fp8_block" else "bf16", graph=graph, cite=cite)
 
 
+C_VLLM_NATIVE_RMS = ("vllm 0.24.0 legacy collection = ai-dynamo/aiconfigurator@d5bad971c9:collector/vllm/collect_mla_module.py "
+                     "(graph timing, :974-983), before c56db49fe2 added enable_engine_fused_ops (collector vllm/utils.py:516-531: "
+                     "without it rms_norm dispatches to its native IR impl); native impl vllm@v0.24.0:vllm/ir/ops/layernorm.py:9-21 "
+                     "(to f32, pow, mean, +eps, rsqrt, mul, to bf16, *weight: 8 launches)")
+
+
+def rms_norm_native(acc, rows, name, T, D, graph=1):
+    """vLLM IR rms_norm native implementation: an 8-launch ATen chain (C_VLLM_NATIVE_RMS)."""
+    n = T * D
+    for nm, rb, wb in (("to_f32", 2, 4), ("pow", 4, 4), ("mul_rsqrt", 4, 4), ("to_bf16", 4, 2), ("mul_weight", 2, 2)):
+        elementwise(acc, rows, f"{name}.{nm}", n, n * (rb + wb), C_VLLM_NATIVE_RMS, graph=graph)
+    rowwise(acc, rows, f"{name}.mean", T, D, n * 4 + T * 4, C_VLLM_NATIVE_RMS, graph=graph, ops_per=1.0)
+    for nm in ("add_eps", "rsqrt"):
+        elementwise(acc, rows, f"{name}.{nm}", T, T * 8, C_VLLM_NATIVE_RMS, graph=graph)
+
+
+def _vllm_norm(acc, rows, name, T, D, native):
+    """vllm_c fused rms_norm (one rowwise kernel) or, for the legacy 0.24.0 collection, the native chain."""
+    if native.any():
+        rms_norm_native(acc, rows[native], name, T[native], D)
+    if (~native).any():
+        rowwise(acc, rows[~native], name, T[~native], D, T[~native] * D * 4, C_VLLM_MOD)
+
+
 def _vllm_module(df, phase):
     acc = Acc()
     idx = np.arange(len(df))
@@ -403,16 +444,17 @@ def _vllm_module(df, phase):
         Lq = np.ones(len(df)); Lk = _arr(df, "step")
     T = B * Lq
     fp8kv = (df["kv_cache_dtype"] == "fp8").to_numpy()
+    native = (df["collection"] == "vllm/0.24.0").to_numpy()     # C_VLLM_NATIVE_RMS
     for gk in ("bfloat16", "fp8_block"):
         g = (df["gemm_type"] == gk).to_numpy()
         if not g.any():
             continue
         r = idx[g]
-        T_, B_, H_, Lq_, Lk_, f8, k_ = _sel(g, T, B, H, Lq, Lk, fp8kv, ks)
+        T_, B_, H_, Lq_, Lk_, f8, k_, nat = _sel(g, T, B, H, Lq, Lk, fp8kv, ks, native)
         _lin(acc, r, "fused_qkv_a_proj", T_, QLORA + LAT, HID, gk, C_VLLM_MOD)
-        rowwise(acc, r, "q_a_layernorm", T_, QLORA, T_ * QLORA * 4, C_VLLM_MOD)
+        _vllm_norm(acc, r, "q_a_layernorm", T_, QLORA, nat)
         _lin(acc, r, "q_b_proj", T_, H_ * (NOPE + ROPE), QLORA, gk, C_VLLM_MOD)
-        rowwise(acc, r, "kv_a_layernorm", T_, KVLORA, T_ * KVLORA * 4, C_VLLM_MOD)
+        _vllm_norm(acc, r, "kv_a_layernorm", T_, KVLORA, nat)
         elementwise(acc, r, "rotary_embedding", T_ * (H_ + 1) * ROPE, T_ * (H_ + 1) * ROPE * 4, C_VLLM_MOD, ops=6.0)
         elementwise(acc, r, "q_pe_setitem_copy", T_ * H_ * ROPE, T_ * H_ * ROPE * 4, C_VLLM_MOD, guessed=1)
         elementwise(acc, r, "concat_and_cache_mla", T_ * LAT, T_ * LAT * (2 + np.where(f8, 1, 2)), C_VLLM_MOD)
@@ -532,33 +574,46 @@ def _sgl_fp8_bmm(acc, rows, name, T, H, N, K, graph):
     gemm(acc, rows, name, T, N, K, "fp8bmm", batch=H, graph=graph, cite=C_BMM_S)
 
 
+# Framework ops on the host path of the eager prefill that launch nothing (views, splits, slices, new_empty,
+# reshape) counted from forward_mha.py:99-277 and the attention backend's q/k/v views (backend part guessed).
+WIDE_CTX_VIEW_OPS = 18
+
+
 def _wideep(df, phase):
+    """SGLang DeepseekV2AttentionMLA (DeepSeek-V3 fp8_block linears, bf16 KV), upstream collector C_WIDE."""
     acc = Acc()
     idx = np.arange(len(df))
     H = _arr(df, "num_heads"); B = _arr(df, "batch_size"); L = _arr(df, "isl")
     graph = 0 if phase == "ctx" else 1
-    if phase == "ctx":
-        T = B * L
-    else:
-        T = B
+    T = B * L if phase == "ctx" else B
     r = idx
-    _lin(acc, r, "fused_qkv_a_proj", T, QLORA + LAT, HID, "fp8_block", C_WIDE, graph)
-    rowwise(acc, r, "q_a_layernorm", T, QLORA, T * QLORA * 4, C_WIDE, graph=graph)
-    rowwise(acc, r, "kv_a_layernorm", T, KVLORA, T * KVLORA * 4, C_WIDE, graph=graph)
-    _lin(acc, r, "q_b_proj", T, H * (NOPE + ROPE), QLORA, "fp8_block", C_WIDE, graph)
-    elementwise(acc, r, "rotary_embedding", T * (H + 1) * ROPE, T * (H + 1) * ROPE * 4, C_WIDE, graph=graph, ops=6.0)
-    elementwise(acc, r, "set_mla_kv_buffer_fp8", T * LAT, T * LAT * 3, C_WIDE, graph=graph, guessed=1)
+    cite = C_WIDE_CTX if phase == "ctx" else C_WIDE_GEN
+    # no fused_qkv_a_proj: the latent comes from the cached qkv_latent_func output (C_WIDE_CTX)
+    rowwise(acc, r, "q_a_layernorm", T, QLORA, T * QLORA * 4, cite, graph=graph)
+    rowwise(acc, r, "kv_a_layernorm", T, KVLORA, T * KVLORA * 4, cite, graph=graph)
+    _lin(acc, r, "q_b_proj", T, H * (NOPE + ROPE), QLORA, "fp8_block", cite, graph)
     if phase == "ctx":
-        # MHA prefill (no prefix): kv_b_proj, k concat, FA3 (fa3) / FlashInfer ragged prefill (FA3 template on sm90)
-        _lin(acc, r, "kv_b_proj", T, H * (NOPE + VHD), KVLORA, "fp8_block", C_WIDE, graph)
-        elementwise(acc, r, "concat_k", T * H * (NOPE + ROPE), T * H * (NOPE + ROPE) * 4, C_WIDE, graph=graph)
-        fa3_mha_prefill(acc, r, B=B, H=H, L=L, graph=graph, guessed=1, cite=C_WIDE + "; MHA prefill path guessed")
+        elementwise(acc, r, "rotary_embedding", T * (H + 1) * ROPE, T * (H + 1) * ROPE * 4, cite, graph=graph, ops=6.0)
+        elementwise(acc, r, "q_pe_setitem_copy", T * H * ROPE, T * H * ROPE * 4, C_WIDE_MHA, graph=graph)
+        elementwise(acc, r, "set_mla_kv_buffer", T * LAT, T * LAT * 4, C_WIDE_MHA + "; " + C_WIDE_KV, graph=graph)
+        _lin(acc, r, "kv_b_proj", T, H * (NOPE + VHD), KVLORA, "fp8_block", C_WIDE_MHA, graph)
+        elementwise(acc, r, "concat_mla_k", T * H * (NOPE + ROPE), T * H * ((NOPE + ROPE) * 2 + NOPE * 2 + ROPE * 2 / H),
+                    "sglang@v0.5.10:forward_mha.py:485-520 (concat_mla_k / concat_and_cast_mha_k_triton)", graph=graph)
+        n0 = len(acc.parts)
+        fa3_mha_prefill(acc, r, B=B, H=H, L=L, graph=graph, guessed=1,
+                        cite=C_WIDE_MHA + "; FlashInfer ragged prefill on sm90 assumed to share the FA3 tile structure")
+        # host ops: the view/split ops plus one CPU add per request (sum over seq_lens_cpu), on the main launch
+        main = acc.parts[n0 + 1]
+        main["host_ops"] = WIDE_CTX_VIEW_OPS + B[main["row"].to_numpy()]
     else:
-        _sgl_fp8_bmm(acc, r, "bmm_w_kc_fp8", T, H, KVLORA, NOPE, graph)
+        gemm(acc, r, "bmm_w_kc_bf16", T, KVLORA, NOPE, "bf16", batch=H, graph=graph, cite=C_WIDE_BMM)
+        elementwise(acc, r, "rotary_embedding", T * (H + 1) * ROPE, T * (H + 1) * ROPE * 4, cite, graph=graph, ops=6.0)
+        elementwise(acc, r, "set_mla_kv_buffer", T * LAT, T * LAT * 4, C_SGL_FA + "; " + C_WIDE_KV, graph=graph)
         fa3_mla_absorbed(acc, r, B=B, H=H, Lq=np.ones(len(df)), Lk=L + 1, causal=False, prepare=True, graph=graph,
-                         kv_bytes=1, name="mla_decode", guessed=1, cite=C_WIDE + "; fa3 qv / flashinfer MLA decode guessed")
-        _sgl_fp8_bmm(acc, r, "bmm_w_vc_fp8", T, H, VHD, KVLORA, graph)
-    _lin(acc, r, "o_proj", T, HID, H * VHD, "fp8_block", C_WIDE, graph)
+                         kv_bytes=2, name="mla_decode", guessed=1,
+                         cite=C_WIDE_GEN + "; " + C_WIDE_KV + "; fa3: " + C_SGL_FA + "; flashinfer MLA decode guessed same")
+        gemm(acc, r, "bmm_w_vc_bf16", T, VHD, KVLORA, "bf16", batch=H, graph=graph, cite=C_WIDE_BMM)
+    _lin(acc, r, "o_proj", T, HID, H * VHD, "fp8_block", cite, graph)
     out = acc.out()
     out["guessed"] = 1
     return out

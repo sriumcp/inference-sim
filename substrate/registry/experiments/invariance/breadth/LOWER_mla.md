@@ -127,3 +127,35 @@ Two lowering errors were found and fixed during the check, with no tuning:
 4. The FA3, fmha_v2, DeepGEMM and cuBLAS tile and split choices use upstream or guessed rules, not the
    engine-pinned forks.
 5. The glm53 indexer and sparse kernels, and the TRT-LLM context preprocessing kernels, are structural guesses.
+
+## Round 1
+
+Every change below comes from source. No coefficient was touched. The medians are measured/predicted at PRIOR_MU, form "waves"; logMAD is the median |log ratio - median|.
+
+1. **SGLang fp8-KV pool cast (`kv_pool_cast_fp8_bf16`, context_mla / generation_mla).** The cast is `get_key_buffer().to(bf16)` (sglang@v0.5.14 flashattention_backend.py:1525; 0.5.21 :2195). Its size is (B·Lk + page) × 576, from MLATokenToKVPool `(size+page_size, 1, 576)` (memory_pool.py:2163-2168). That size was already right.
+   - **Kernel:** fp8→bf16 has no nocast specialisation (pytorch@v2.11.0 Copy.cu:203-241). It therefore runs `gpu_kernel_impl` → `launch_unrolled_kernel` with LoadWithCast/StoreWithCast (CUDALoops.cuh): scalar loads, 128 threads × 4 elements per CTA, and a software fp8 decode (torch/headeronly/util/Float8_e4m3fn.h:68).
+   - **Pricing:** the launch is issue-bound. `torch_dyncast` prices it at about 128 FP32-op units per element, from the per-element instruction counts and the cc 9.0 throughput table (src-docs/bpg.txt:1833-1870).
+   - **Matches the data:** the fp8-minus-bf16 differences in the data imply about 345 elements/ns at any size, which is about 1.0 TB/s on 3 B/element. That is consistent with an issue-bound kernel and not with a bandwidth-bound one.
+   - **Also added:** the fp8 store path's two `.to(fp8)` casts (memory_pool.py:2273-2278).
+   - **Result:** the fp8 large-B·Lk bias of about 1.9x is gone; it now reads about 0.75, the same as the bf16 rows.
+2. **Wideep rows: collector recovered.** The collector had been absent. It is ai-dynamo/aiconfigurator@ced205af09:collector/sglang/collect_wideep_attn.py, the last version before its deletion in 57378df401.
+   - **Timing protocol:**
+     - Prefill is eager: CUDA events around one forward, 10 iterations, the first 2 dropped.
+     - Decode is a CUDA graph.
+     - `qkv_latent_func` is cached (communicator.py:169-180), so `fused_qkv_a_proj` is not timed.
+   - **KV dtype:** the KV is bf16. The ServerArgs default is `auto`, and the DeepSeek-V3 config has no `kv_cache_quant_algo` (model_runner.py:1902-1921). The "fp8" label is hard-coded in the collector.
+   - **BMMs:** w_kc/w_vc are block-dequantised to bf16 (deepseek_weight_loader.py:500-517), so the BMMs are bf16 `torch.bmm`.
+   - **Host ops:** the prefill path has 18 view ops plus one CPU add per request (`_support_mha_one_shot` sums `seq_lens_cpu`). These are `host_ops`.
+   - **Scoring:** `SEPARATE_SCORING` lists both tables. Score them separately (legacy collections, collector from upstream).
+3. **vLLM 0.24.0 module rows.** These were collected by aiconfigurator@d5bad971c9, which predates `enable_engine_fused_ops` (added in c56db49fe2). The aisim refs cbaf51b/ee219cc both call it. The rows therefore run the native IR rms_norm, an 8-launch ATen chain (vllm@v0.24.0 vllm/ir/ops/layernorm.py:9-21).
+
+| (table, source) | median old → new | logMAD old → new |
+|---|---|---|
+| generation_mla sglang | 0.94 → 0.74 | 0.220 → 0.175 |
+| context_mla sglang | 0.90 → 0.81 | 0.165 → 0.130 |
+| mla_generation_module FLASHMLA / FA_MLA | 0.89/0.87 → 0.84/0.81 | 0.19/0.14 → 0.12/0.10 |
+| mla_context_module FLASHMLA / FA / FA_MLA | 0.89/0.70/0.82 → 0.83/0.69/0.79 | 0.19/0.14/0.12 → 0.12/0.11/0.08 |
+| wideep_generation fa3 / flashinfer | 0.57/0.54 → 0.82/0.79 | 0.14/0.16 → 0.11/0.11 |
+| wideep_context fa3 / flashinfer | 1.17/1.12 → 0.64/0.63 | 0.63/0.59 → 0.32/0.31 |
+
+**Still unexplained.** The wideep context rows have a flat floor of about 600 µs up to B=16. Above that, latency grows about 5.7 µs per request, which reads as host work that scales with requests (ScheduleBatch/ForwardBatch state touched inside `attention_module`?). Only one CPU add per request is evidenced in code, so the prediction is now 0.3x at B=1024 and isl=1. I did not add host_ops that the code does not show.

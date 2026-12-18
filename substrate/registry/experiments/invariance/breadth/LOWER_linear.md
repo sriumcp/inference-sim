@@ -352,3 +352,26 @@ The three outliers:
 - **Source of the two preview builds:**
   - The vLLM dev preview is proxied by v0.27.0, since commit b6bbf29dd is not public.
   - The sglang kimi-k3 branch is proxied by v0.5.16, plus v0.5.17 for `kda_fused_decode`.
+
+## Round 1 (structural changes; prior coefficients, `waves`, medians before → after)
+
+1. **S14 `chunk_gated_delta_rule_fwd_kkt_solve_kernel`.** All dots are 16×16 sub-chunk tiles, so MMAv2 (`mma_v2=1`, `lowering/triton_mma.py`).
+   - Forward substitution: 4 loops × 14 steps × 2 dependent `tl.sum` (`chunk_fwd.py:240-259`).
+   - Merge: 8 dependent tf32 dots of 2 k8-steps each (`:270-302`).
+   - Together: `u_chain = 128`.
+2. **T20 `merge_16x16_to_64x64`.** MMAv2, `u_chain = 16` (`solve_tril.py:408-424`).
+   - `solve_tril_16x16` is unchanged (dep = 16 per launch). Putting the per-step synchronous load in `u_gdep` overpriced it 3×, because the evaluator multiplies `u_gdep` by resident CTAs, while 16 one-warp CTAs/SM overlap their loads. This is recorded as a schema/evaluator mismatch, not tuned.
+3. **`chunk_fwd_h` (S14, T20).** The 64×BV dots are MMAv3. The state recurrence carried across chunks costs 4 serial rounds per chunk, `u_chain = 4·nch` (`S14 chunk_delta_h.py:144-272`; `T20 :127-218`).
+4. **`chunk_fwd_o`.** `mma_v2 = 1` when BT < 64 (M % 64 ≠ 0).
+
+**Medians:**
+- S14 FLA: 1.10 → 0.95 (p90 3.8 → 2.9).
+- T20: 1.11 → 1.10.
+- Other sources: unchanged.
+
+**Unexplained.** S14 still takes about 6–7 ns per token·v-head at large T, against 1.7 ns for T20 on the same shapes (that is 4×), and the residual grows with T·H, not with the chunk count.
+- Candidate: the h-tensor write traffic.
+- Candidate: the autotuned `kkt_solve` choosing `num_warps = 1`.
+- Neither could be confirmed from source without the autotune winner. Not tuned.
+
+KDA, Mamba2 and the conv kernels are unchanged this round. No eager-timed rows were found beyond vLLM dev `causal_conv1d_fn_qkv3`. Its host work is Python/NumPy list building (`collect_kda.py:291-301`), not countable framework ops, so `host_ops` was not set (it still predicts about 3× low).
