@@ -168,3 +168,23 @@ at the M2.7 shape M >= 1024, -.46 at I/tp <= 128) rises toward 0, most at large 
 latency-bound at 2 CTAs/SM); small-M rows (|bias| < .05 now) may overshoot. Refit (eps_fp8, lat, t_chain, eps_cc may
 move); S2 rule picks the map. FPM: decode (MoE is the largest GPU term at 256-1024 tokens) bias rises from about -.10
 toward 0, prefill too; pooled median |err| down from .091.
+
+## Round 5 results (2026-12-18)
+Facts: fork CI run 50395682447 (exp/kernel-compile 0b58e53ba, [moe-sweep]): 176 sm_90a compiles of fused_moe_kernel,
+no spills; vLLM BM64/BN128 236-244 regs -> 2 CTAs/SM (formula: 3); BM8 and BK32 configs are mma.sync, all others
+wgmma drained per k-step; k-loop non-MMA instructions per warp 2-4x the promote count (cubin_facts.yaml jit findings).
+Kernel level, median log(pred/meas), Triton fp8_block (r3u theta, old -> new lowering; then r5a refit):
+vllm tritonexperts -.122 -> -.071 -> -.069 (med|err| .139 -> .093); vllm_fused_moe -.085 -> -.031; sglang -.070 ->
+-.010 (.120 -> .095). M2.7 shape (H 3072, I 1536, E 256, ep 1, M >= 1024): -.28 -> -.18. Ablation at r3u theta:
+occupancy alone -.097, issue slots alone -.083, both -.071 (vllm tritonexperts). Direction as declared; small I/tp
+large M still -.36..-.43 (I/tp <= 128: tp 16-32 rows at vLLM 0.30 refined g x g blocks, w2 one k-step per tile).
+Refit: the live tree's audit/*.json EXCLUDE 10 comm_misc families that r3u still fitted (179 vs 189 families), so a
+control refit with the old lowering on the same rows (r5ctl) is the baseline. S2 (pooled, median over families):
+r5ctl .164, r5a physical-safe .163, r5a physical .164 -> S2 rule keeps physical-safe. MoE group S2 .160 -> .144.
+FPM dev (uniform_random async, fake giant-KV apart), median |err| / bias, r5ctl -> r5a:
+pure-tp2 decode .101/-.085 -> .083/-.059; pure-tp4 decode .125/-.125 -> .095/-.095; pure-tp4 prefill .140/-.124 ->
+.122/-.105; tep2/tep4/dep2/dep4 unchanged (+-.003); pooled .094/-.060 -> .091/-.055 (r3u lowering at r3u theta: .091).
+(breadth/results/*r5a*, *r5ctl*; step/results/run_step-r5a.log, run_step-r5ctl.log)
+Next driver: decode under EP (tep2 .126/-.118, tep4 .096, dep2 .104, dep4 .089, all biased -.09..-.12 and untouched
+here): those rows do not run the get_default_config BM64 Triton path at M >= 64 per local expert; then the residual
+Triton small-I/tp tile cost (one k-step tiles: prologue + scattered epilogue per CTA).
