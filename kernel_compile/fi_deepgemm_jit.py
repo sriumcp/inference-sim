@@ -58,7 +58,23 @@ for ep, groups in ((2, 128), (4, 64)):
                 continue
             CASES.append(dict(ep=ep, M=m, gemm=gemm, N=n, K=k, groups=groups))
 
-CODE = """#include <cuda_bf16.h>
+# generateKernel's source verbatim (compiler.cuh:184-235); under nvcc __CUDACC_RTC__ is unset, so the #else branch
+# (<string>, <cuda.h>) is the one compiled
+CODE = """#ifdef __CUDACC_RTC__
+#ifndef NVRTC_JIT_COMPILATION
+#define NVRTC_JIT_COMPILATION
+#endif
+
+#include <deep_gemm/nvrtc_std.cuh>
+
+#else
+
+#include <string>
+#include <cuda.h>
+
+#endif
+
+#include <cuda_bf16.h>
 #include <cuda_fp8.h>
 #include <deep_gemm/nvrtc_cutlass.cuh>
 #include <deep_gemm/fp8_gemm_impl.cuh>
