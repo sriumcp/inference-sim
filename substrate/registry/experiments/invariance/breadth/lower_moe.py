@@ -470,6 +470,18 @@ WB = {"bfloat16": 2.0, "fp8": 1.0, "fp8_block": 1.0 + 4.0 / (128 * 128), "int4_w
       "w4a16_mxfp4": 0.5 + 1.0 / 32}
 TC = {"bfloat16": "bf16", "fp8": "fp8", "fp8_block": "fp8", "int4_wo": "bf16", "w4a16_mxfp4": "bf16"}
 AB = {"bfloat16": 2.0, "fp8": 1.0, "fp8_block": 1.0, "int4_wo": 2.0, "w4a16_mxfp4": 2.0}
+# Round 3b: MXFP8 MoE on sm90 at the BLIS pin is Humming, weight-only (fp8 e4m3 weights + one e8m0 scale per 32,
+# bf16 activations): select_mxfp8_moe_backend tries FLASHINFER_TRTLLM, DEEPGEMM, FLASHINFER_CUTEDSL_BATCHED (all
+# SM100-only for MXFP8 at 3b3ffc977c2a: experts/trtllm_fp8_moe.py:201-208, deep_gemm_moe.py:203-212,
+# flashinfer_cutedsl_batched_moe.py:100-106), then prioritize_humming moves HUMMING ahead of MARLIN on cc 90
+# (quantization/utils/humming/priority.py:11-48); HummingExperts accepts (kMxfp8Static, kMxfp8Dynamic) and runs it
+# with unquantized activations (experts/fused_humming_moe.py:447-462,465-522,561-566); humming-kernels==0.1.20 is a
+# pinned requirement (requirements/cuda.txt:32-33) (VLLM@3b3ffc977c2a:vllm/model_executor/layers/fused_moe/oracle/
+# mxfp8.py:17-33,119-160). The Humming kernel source is not in the clones: priced with the Triton bf16 fused_moe
+# structure (WGMMA bf16, pin bf16 configs) over 1-byte weights, guessed=1.
+WB["w8a16_mxfp8"] = 1.0 + 1.0 / 32
+TC["w8a16_mxfp8"] = "bf16"
+AB["w8a16_mxfp8"] = 2.0
 
 
 # ------------------------------------------------------------------------------------ Triton configs
@@ -872,12 +884,14 @@ def lower_triton(df, d, fw, ks):
         # w4a16_mxfp4 on the TRITON runner: MXFP4 weights upcast to bf16 at load (SGL@v0.5.14
         # quantization/mxfp4.py:861-880; v0.5.21 :1095-1112,1427-1430) -> plain bf16 fused_moe with bias + clamped swiglu
         dt[dt == "w4a16_mxfp4"] = "bfloat16"
+    hum = dt == "w8a16_mxfp8"                                   # Round 3b: Humming W8A16 (see WB note), bf16 configs
+    dt_cfg = np.where(hum, "bfloat16", dt)
     M = np.where(direct_clamp, d["tok0"], T)                    # tokens the kernel sees
     pairs = np.where(direct_clamp, d["pairs_c"], d["pairs"])
     nact = np.where(direct_clamp, d["n_act_c"], d["n_act"])
     numel = M * k
     # config per row (unique keys)
-    key = pd.DataFrame({"tag": ver, "M": M.astype(np.int64), "E": El.astype(np.int64), "N": I.astype(np.int64), "dt": dt})
+    key = pd.DataFrame({"tag": ver, "M": M.astype(np.int64), "E": El.astype(np.int64), "N": I.astype(np.int64), "dt": dt_cfg})
     u = key.drop_duplicates()
     rows = []
     for r in u.itertuples(index=False):
@@ -1044,7 +1058,10 @@ def lower_triton(df, d, fw, ks):
         ew(A, small_t, "torch_sum", M * H, numel * H * 2, M * H * 2, cc=k, graph=graph, cite=C_FLOW_S10)
         ew(A, small_t, "mul_scale", M * H, M * H * 2, M * H * 2, cc=1, graph=graph, cite=C_FLOW_S10)
         ew(A, k == 2, "add_topk2", M * H, numel * H * 2, M * H * 2, cc=1, graph=graph, cite=C_FLOW_S)
-    return A.out()
+    L = A.out()
+    if hum.any():                                               # Humming kernel not lowered from its source
+        L.loc[hum[L["row"].to_numpy()], "guessed"] = 1.0
+    return L
 
 
 # ---------- Marlin MoE (vLLM / SGLang weight-only int4 / mxfp4)
@@ -1466,6 +1483,7 @@ FAMILY = {
     "vllm_fp8moe_flashinfer_cutlass_flashinferexperts": "cutlass_fi_v",
     "vllm_modeloptfp8moe_flashinfer_cutlass_flashinferexperts": "cutlass_fi_v",
     "sglang_flashinfer_cutlass_moe": "cutlass_fi_s",
+    "vllm_mxfp8moe_humming": "triton_v",          # Round 3b, BLIS pin only (WB["w8a16_mxfp8"] note), guessed
 }
 
 
@@ -1479,7 +1497,7 @@ def lower_moe_table(df):
         sub = df[tri]
         for r in sub[["kernel_source", "version", "num_experts", "moe_ep_size", "inter_size", "moe_tp_size", "moe_dtype"]].drop_duplicates().itertuples(index=False):
             fw = "sglang" if r.kernel_source.startswith("sglang") else "vllm"
-            dt = "bfloat16" if (fw == "sglang" and r.moe_dtype == "w4a16_mxfp4") else r.moe_dtype
+            dt = "bfloat16" if ((fw == "sglang" and r.moe_dtype == "w4a16_mxfp4") or r.moe_dtype == "w8a16_mxfp8") else r.moe_dtype
             key = (fw, FW_TAG[r.version], int(r.num_experts // r.moe_ep_size), int(r.inter_size // r.moe_tp_size), dt)
             need.add(key)
             if fw == "sglang" and r.version != "0.5.10":

@@ -889,8 +889,15 @@ def layers_minimax_m3(graph, cfg, kind):
         # MoE: FlashInfer CuTe-DSL SM90 BF16 cute_dsl_fused_moe_bf16, TP-sharded
         # (V:vllm/model_executor/layers/fused_moe/oracle/unquantized.py:80-85). No lowering of that kernel exists:
         # priced with the unquantized Triton fused-MoE lowering (pin H200 configs), guessed=1.
-        ops["moe"] = (T_, lambda k: _moe_frame(k[0], "vllm_unquantizedfusedmoe_triton_tritonexperts", "bfloat16", H, I, E, K4,
-                                               cfg["moe_tp"], cfg["ep"], k[1], V + "vllm/model_executor/layers/fused_moe/oracle/unquantized.py:80-85 (cute_dsl bf16; priced as Triton)", guessed=1))
+        # MXFP8 checkpoints (graph quant_method mxfp8) go through select_mxfp8_moe_backend instead: on sm90 that is
+        # Humming W8A16 (1-byte weights + e8m0/32, bf16 activations); the lowering and its citations live in
+        # breadth/lower_moe.py (WB["w8a16_mxfp8"] note, kernel_source vllm_mxfp8moe_humming), guessed=1.
+        if graph.glob.get("quant_method") == "mxfp8":
+            ops["moe"] = (T_, lambda k: _moe_frame(k[0], "vllm_mxfp8moe_humming", "w8a16_mxfp8", H, I, E, K4,
+                                                   cfg["moe_tp"], cfg["ep"], k[1], V + "vllm/model_executor/layers/fused_moe/oracle/mxfp8.py:17-33,119-160 (Humming on sm90)", guessed=1))
+        else:
+            ops["moe"] = (T_, lambda k: _moe_frame(k[0], "vllm_unquantizedfusedmoe_triton_tritonexperts", "bfloat16", H, I, E, K4,
+                                                   cfg["moe_tp"], cfg["ep"], k[1], V + "vllm/model_executor/layers/fused_moe/oracle/unquantized.py:80-85 (cute_dsl bf16; priced as Triton)", guessed=1))
 
         def shared(k):
             T, gph = k
@@ -1126,7 +1133,7 @@ GUESSED = """
 - torch symm-mem all-reduce priced as NCCL symmetric kernel
 - residual-SP all-gather payload (full hidden) for GLM at >= 1024 tokens
 - MiniMax CuTe-DSL bf16x3 router tile; fp32_router_gemm occupancy
-- MiniMax-M3 MoE (cute_dsl bf16) priced with the Triton unquantized lowering
+- MiniMax-M3 MoE (cute_dsl bf16) priced with the Triton unquantized lowering; MXFP8 (Humming W8A16) priced as Triton bf16 over 1-byte weights
 - MiniMax-M3 MSA kernels lowered at vllm@v0.24.0 parameters
 - FlashInfer CUTLASS MoE tactic (autotuned at the pin, default tactic in the lowering)
 - persistent_topk (GLM decode, rows > 64) priced as per-row radix top-k

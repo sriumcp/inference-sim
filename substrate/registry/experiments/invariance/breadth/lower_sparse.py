@@ -613,7 +613,7 @@ def fa3_sparse_mla(row, T, H, valid, topk, kv_unique_tok, graph, cite, guessed=0
     return out
 
 
-def topk_per_row(row, rows, L, topk, graph, cite, name, guessed=0):
+def topk_per_row(row, rows, L, topk, graph, cite, name, guessed=0, steps=1.0):
     """One 512-thread CTA per score row, 2048-bin (11-bit) histogram passes over the row (each pass
     reads the row from global twice: histogram + collect), final sort of <= 2048 candidates in smem;
     rows with length <= topk only write indices. vLLM csrc/libtorch_stable/sampler.cu:330-545,
@@ -622,11 +622,11 @@ def topk_per_row(row, rows, L, topk, graph, cite, name, guessed=0):
     rows = np.maximum(np.asarray(rows, float), 1)
     L = np.maximum(np.asarray(L, float), 1)
     short = L <= topk
-    rd = np.where(short, 0.0, 2.0)
-    cc = np.where(short, topk, L * 6 * rd / 2 + 2048 * 11 * 4)
+    rd = np.where(short, 0.0, 2.0 * steps)       # each histogram step reads the row twice (histogram + collect)
+    cc = np.where(short, topk, L * 6 * rd / 2 + 2048 * 11 * 4 * steps)
     hbm = rows * np.where(short, 0, L) * 4 + rows * topk * 4
     return [launch.frame(row, name=name, grid=rows, occ=4.0, u_cc=cc, hbm_bytes=hbm,
-                         l2_bytes=hbm + rows * L * 4 * np.maximum(rd - 1, 0), dep=np.where(short, 1.0, 3.0),
+                         l2_bytes=hbm + rows * L * 4 * np.maximum(rd - 1, 0), dep=np.where(short, 1.0, 1.0 + 2.0 * steps),
                          graph=graph, guessed=guessed, cite=cite)]
 
 
@@ -766,10 +766,27 @@ def dsa_module(df, phase):
         full_idx = ~skip & ~dense
         k_only = ~skip & dense
         anyidx = full_idx | k_only
+        if (anyidx & trs).any():
+            # round 3: TRT pre_indexer_proj (TensorRT-LLM@v1.3.0rc20:tensorrt_llm/_torch/attention_backend/sparse/dsa.py:2426-2484;
+            # rc29 sparse/dsa/indexer.py:2030-2046): hidden -> fp32 cast, ONE fused wk|weights_proj F.linear in fp32 (TF32),
+            # N = index_head_dim + index heads, then indexer_k -> bf16; replaces idx_wk + idx_weights_proj below
+            a = anyidx & trs
+            ci_t = TRT_DSA + ":2426-2484 pre_indexer_proj (fused wk|weights_proj, fp32/TF32)"
+            parts += ew(rs[a], Ts[a] * hid * (2 + 4), "idx_hidden_to_fp32", g[a], ci_t, guessed=0)
+            fw_ = gemm(rs[a], Ts[a], idd + ih, hid, False, g[a], "idx_wk_weights_proj_tf32", ci_t)
+            for fr_ in fw_:
+                fr_["u_tc_tf32"] = fr_["u_tc_bf16"]; fr_["u_tc_bf16"] = 0.0
+                fr_["hbm_bytes"] = fr_["hbm_bytes"] * 2; fr_["l2_bytes"] = fr_["l2_bytes"] * 2
+            parts += fw_
+            parts += ew(rs[a], Ts[a] * idd * (4 + 2), "idx_k_to_bf16", g[a], ci_t, guessed=0)
+        if (anyidx & ~trs).any():
+            a = anyidx & ~trs
+            ci = SGL_DSA + ":470-580 (_get_q_k_bf16: wq_b, wk, k_norm, rope, hadamard), :1259 (_store_index_k_cache)"
+            kp = _lin(rs[a], Ts[a], idd, hid, gs[a], g[a], "idx_wk", ci)
         if anyidx.any():
             a = anyidx
             ci = SGL_DSA + ":470-580 (_get_q_k_bf16: wq_b, wk, k_norm, rope, hadamard), :1259 (_store_index_k_cache)"
-            kp = _lin(rs[a], Ts[a], idd, hid, gs[a], g[a], "idx_wk", ci)
+            kp = [] if not (anyidx & ~trs).any() else kp
             kp += ew(rs[a], Ts[a] * idd * 2 * 3, "idx_k_norm_rope_hadamard", g[a], ci, ops_per_elem=8)
             kp += ew(rs[a], Ts[a] * idd * 2 + Ts[a] * (idd + 4), "idx_k_quant_store", g[a], ci)
             # dual stream: wk + k_norm + k hadamard + index-K store on alt_stream
@@ -783,10 +800,33 @@ def dsa_module(df, phase):
             f = full_idx
             ci = SGL_DSA + ":470-560, :590-740 (_get_topk_paged), :794-975 (_get_topk_ragged)"
             parts += _lin(rs[f], Ts[f], ih * idd, ql, gs[f], g[f], "idx_wq_b", ci)
-            parts += gemm(rs[f], Ts[f], ih, hid, False, g[f], "idx_weights_proj", ci)
+            nf = f & ~trs   # TRT: weights_proj is fused into the TF32 wk GEMM above
+            if nf.any():
+                parts += gemm(rs[nf], Ts[nf], ih, hid, False, g[nf], "idx_weights_proj", ci)
             parts += ew(rs[f], Ts[f] * ih * idd * 2 * 2, "idx_q_rope_hadamard", g[f], ci, ops_per_elem=8)
             parts += ew(rs[f], Ts[f] * ih * (idd * 3 + 8), "idx_q_quant_gate", g[f], ci)
+            # round 3: TRT skip_indexer_for_short_seqs (default True; TensorRT-LLM@v1.3.0rc20:tensorrt_llm/llmapi/llm_args.py:739,860,
+            # rc29 :1103; attention_backend/sparse/dsa.py:1040-1056 prepare): max kv_len <= index_topk -> no scoring / top-k,
+            # the dense [T, 2048] int32 index buffer is copied instead
+            tskip = f & trs & (kvl <= topk)
+            if tskip.any():
+                parts += ew(rs[tskip], Ts[tskip] * topk * 4 * 2, "dense_topk_index_copy", g[tskip],
+                            TRT_DSA + ":1040-1056 (skip_indexer_for_short_seqs)", elem_bytes=4, guessed=0)
+            f = f & ~tskip
+        if full_idx.any() and f.any():
+            ci = SGL_DSA + ":470-560, :590-740 (_get_topk_paged), :794-975 (_get_topk_ragged)"
             if phase == "context":
+                ct = f & trs & np.isin(cols, ["trtllm/1.3.0rc20", "trtllm/1.3.0rc23"])
+                if ct.any():
+                    # rc20/rc23 call fp8_mqa_logits without clean_logits -> pybind default True: smxx_clean_logits writes -inf
+                    # over every column outside [ks, ke) of the [T, align(sum kv + 256, 64)] logits (DeepGEMM@245dc5d6
+                    # csrc/apis/attention.hpp:468,485; TRT rc20 dsa.py indexer chunk <= 32768 tokens, llm_args.py:858); rc29
+                    # passes clean_logits=False (sparse/dsa/indexer.py:1602,1641)
+                    width = bss[ct] * kvl[ct] + 256
+                    causal = pre[ct] + (isls[ct] + 1) / 2
+                    parts += ew(rs[ct], Ts[ct] * np.maximum(width - causal, 0) * 4, "smxx_clean_logits", g[ct],
+                                "deepseek-ai/DeepGEMM@245dc5d6:csrc/apis/attention.hpp:468,485; deep_gemm/include/deep_gemm/impls/"
+                                "smxx_clean_logits.cuh (grid num_sms, bulk stores)", elem_bytes=4, guessed=0)
                 pairs = bss[f] * (isls[f] * pre[f] + isls[f] * (isls[f] + 1) / 2)
                 parts += mqa_logits_ragged(rs[f], Ts[f], ih, idd, pairs, pairs, g[f], DG + ":csrc/jit_kernels/impls/smxx_fp8_mqa_logits.hpp:93-98; " + ci,
                                             kv_unique_tok=bss[f] * kvl[f])
@@ -820,12 +860,31 @@ def dsa_module(df, phase):
                                           "vllm@v0.24.0:csrc/libtorch_stable/topk.cu:36-44 persistent_topk -> FilteredTopKRaggedTransform "
                                           "(rows > 32, >=128 KB smem); one CTA per row (filter kernel internals not read: guessed)",
                                           "filtered_topk", guessed=1)
-            if ft.any():
-                nm = "indexer_topk_prefill" if phase == "context" else "indexer_topk_decode"
-                ln = ":2073-2132" if phase == "context" else ":2300-2345"
+            if ft.any() and phase == "context":
+                # round 3: indexerTopK prefill: grid rows, 512 threads, 2048-bin histogram, up to 4 steps that each re-read
+                # the row (TensorRT-LLM@v1.3.0rc20:cpp/tensorrt_llm/kernels/indexerTopK.cu:173-380,483-508; step count on
+                # the collector's random logits not derived: all 4 assumed, guessed)
                 parts += topk_per_row(rs[f][ft], Tf[ft], L[ft], topk, gf[ft],
-                                      TRT_DSA + ln + f" torch.ops.trtllm.{nm}; TensorRT-LLM@v1.3.0rc20:cpp/tensorrt_llm/kernels/indexerTopK.cu:47,707,838-860,1126-1140",
-                                      nm)
+                                      TRT_DSA + ":2073-2132 torch.ops.trtllm.indexer_topk_prefill; TensorRT-LLM@v1.3.0rc20:"
+                                      "cpp/tensorrt_llm/kernels/indexerTopK.cu:173-380,483-508,707", "indexer_topk_prefill",
+                                      guessed=1, steps=4.0)
+            if ft.any() and phase == "generation":
+                # round 3: indexer_topk_decode (indexerTopK.cu:775-980): blocks per row bp = 10 when cols >= 200000; rows < 66:
+                # the bp <= min(10, cols/2048) that minimises waves; else min(2, cols/2048). bp > 1: a multi-block kernel on
+                # grid (rows, bp) and a merge kernel on grid rows
+                rt, Lt, gt_ = rs[f][ft], L[ft], gf[ft]
+                nrow = np.maximum(Tf[ft], 1)
+                cap = np.maximum(np.floor(Lt / 2048), 1)
+                bp_small = np.clip(np.floor(SMS / nrow), 1, np.minimum(10, cap))
+                bp = np.where(Lt >= 200000, 10.0, np.where(nrow < 66, bp_small, np.minimum(2, cap)))
+                cdec = (TRT_DSA + ":2300-2345 torch.ops.trtllm.indexer_topk_decode; TensorRT-LLM@v1.3.0rc20:"
+                        "cpp/tensorrt_llm/kernels/indexerTopK.cu:775-980")
+                parts += topk_per_row(rt, nrow * bp, Lt / bp, topk, gt_, cdec + " (multi-block part)", "indexer_topk_decode",
+                                      guessed=1)
+                mb = bp > 1
+                if mb.any():
+                    parts += topk_per_row(rt[mb], nrow[mb], (bp * topk)[mb], topk, gt_[mb], cdec + " (merge)",
+                                          "indexer_topk_decode_merge", guessed=1)
         # 3. absorbed q_nope (W_UK) bmm, rope, kv-cache store
         sp = ~dense
         if sp.any():
@@ -850,6 +909,12 @@ def dsa_module(df, phase):
             parts += convert_index(rs[ct], Ts[ct], topk, g[ct],
                                    TRT_ATT + ":2893-2901 transform_local_topk_and_prepare_pool_view (kernel body not read)",
                                    name="transform_local_topk_to_pool", guessed=1)
+        if trs.any():  # round 3: latent_cache torch.concat [T, 576] and q_concat torch.cat [T, H, 576]
+            # (TensorRT-LLM@v1.3.0rc20:tensorrt_llm/_torch/modules/attention.py:1847-1905 forward_dsa_proj, :2803-2943)
+            ts_ = trs & sp
+            parts += ew(rs[trs], Ts[trs] * (kl + rope) * 2 * 2, "latent_cache_concat", g[trs], TRT_ATT + ":1847-1905", guessed=0)
+            if ts_.any():
+                parts += ew(rs[ts_], Ts[ts_] * Hs[ts_] * (kl + rope) * 2 * 2, "q_concat_cat", g[ts_], TRT_ATT + ":2803-2943", guessed=0)
         if trs.any():  # SM90: pad q heads to a multiple of 64 (new_empty + copy) and slice-copy the output
             pad = trs & sp & (np.mod(Hs, 64) != 0)
             if pad.any():
@@ -1029,10 +1094,11 @@ def dsv4_topk_calib(df):
             # 0.5.21 rewrote v2 (topk_v2.cuh +829/-346): same structure assumed there, guessed=1.
             q = short
             nt_ = np.where(fl[q] & ~g21[q], np.minimum(Lv[q], 1024.0), 0.0)
-            tie_cc = nt_ * nt_ * 6 + nt_ * 5 * 2                 # rank compares + reduce adds
+            # per inner iteration: LDS.64 tie, 2 FSETP + ISETP + select (is_greater), add, loop IADD/ISETP/BRA ~ 10 issue slots
+            tie_cc = nt_ * nt_ * 10 + nt_ * 5 * 2
             tie_chain = np.where(nt_ > 64, nt_ / 32 * 5, 0.0)    # per warp: targets x 5 dependent shuffle rounds
             parts.append(launch.frame(ri[q], name="topk_v2_short", grid=R[q], occ=2.0,
-                                      u_cc=Lv[q] * 10 + tk[q] * 4 + tie_cc, u_gdep=2.0, u_chain=4.0 + tie_chain,
+                                      u_cc=Lv[q] * 10 + tk[q] * 4 + tie_cc, u_gdep=2.0, u_chain=2.0 + tie_chain,
                                       hbm_bytes=R[q] * (Lv[q] * 4 + tk[q] * 8 + tk[q] / 64 * 4),
                                       graph=1, guessed=g21[q].astype(int),
                                       cite=cite2 + " (topk_short_transform); sglang@v0.5.14:python/sglang/jit_kernel/include/"
@@ -1720,8 +1786,155 @@ def _module(df, kind):
     parts += lin(allr, T, g["D"], gl * g["R"], fp8, "wo_b", SGL_MOD + ":1077 wo_b (RowParallel)")
     L_ = cat(parts)
     trtm = np.isin(L_["row"].to_numpy(), row[fw == "trtllm"])
-    L_.loc[trtm, "guessed"] = 1
+    if trtm.any():   # round 3: TRT-LLM rows get their own launch list (_trt_dsv4), read at v1.3.0rc29
+        L_ = L_[~trtm]
+        t = fw == "trtllm"
+        L_ = cat([L_] + _trt_dsv4(row[t], gen[t], bs[t], isl[t], P[t], h[t], tp[t], r[t], {k: v[t] for k, v in g.items()}))
     return _recite(L_, df, "sparse_attention")
+
+
+# Round 3: TensorRT-LLM@v1.3.0rc29 DeepseekV4Attention on sm90 (fp8_block GEMMs, fp8_ds_mla pool), read from source.
+# Timed by AISimulate@3c6b058f collector/trtllm/collect_dsv4_attn.py:908-917 under a CUDA graph (helper.py:297-311);
+# do_multi_stream is unset (_torch/modules/multi_stream_utils.py:8-24) and the collector's aux_stream_dict has no
+# compressor/indexer streams (sparse/deepseek_v4/module.py:130-140): every launch is serial on stream 0.
+TRT_V4 = "TensorRT-LLM@v1.3.0rc29:tensorrt_llm/_torch"
+TRT_V4_MOD = TRT_V4 + "/attention/backends/sparse/deepseek_v4/module.py"
+TRT_V4_FM = TRT_V4 + "/attention/backends/sparse/deepseek_v4/flash_mla.py"
+TRT_V4_CMP = TRT_V4 + "/attention/backends/sparse/deepseek_v4/compressor.py"
+TRT_V4_IDX = TRT_V4 + "/attention/backends/sparse/deepseek_v4/indexer.py"
+TRT_V4_CAP = 64    # chunk groups per row: beyond 64 x 512 tokens, chunks are merged (launch count under-counted)
+
+
+def _trt_fp8_linear(rr, M, N, K, name, cite):
+    """sm90 fp8_block Linear: fp8_quantize_1x128 + trtllm.fp8_block_scaling_gemm (modules/linear.py:1325-1330);
+    the GEMM's own tiling is not read here (gemm() stand-in, guessed)."""
+    out = ew(rr, M * K * 3 + M * K / 128 * 4, name + "_quant_1x128", 1, TRT_V4 + "/modules/linear.py:1325-1330")
+    return out + gemm(rr, M, N, K, True, 1, name, TRT_V4 + "/modules/linear.py:1325-1330 fp8_block_scaling_gemm (tile guessed)")
+
+
+def _trt_small(rr, n_ops, nbytes, name, cite):
+    """n_ops eager torch elementwise launches over nbytes each (all replayed in the graph)."""
+    k = np.asarray(n_ops, int)
+    r2 = np.repeat(rr, k)
+    nb = np.repeat(np.broadcast_to(np.asarray(nbytes, float), np.shape(rr)), k)
+    return ew(r2, nb, name, 1, cite, guessed=1)
+
+
+def _trt_bf16_pool(rr, tc, Hp, width, valid, cite):
+    """One pool of DeepSeekV4FlashMLA._forward_bf16 per 512-token chunk (flash_mla.py:173-197,313-348): 3 small ops,
+    compiled dequant_gather writing one bf16 row (1024 B) per query per slot, arange + masked_fill, then
+    flash_mla_sparse_fwd over the padded width with no topk_length (s_q = chunk, h = Hp, d 512)."""
+    out = _trt_small(rr, 3, tc * width * 4, "pool_prep", TRT_V4_FM + ":173-197")
+    out += ew(rr, tc * width * (BPT + 1024 + 4), "dequant_gather_per_query", 1, TRT_V4_FM + ":173-197 (compiled dequant_gather)")
+    out += _trt_small(rr, 2, tc * width * 4, "mask_fill", TRT_V4_FM + ":313-348")
+    out += fmla_sparse_prefill(rr, tc, Hp, width, 512.0, 1, cite, valid_k=valid, guessed=1, kv_unique_tok=tc * width)
+    return out
+
+
+def _trt_dsv4(row, gen, bs, isl, P, h, tp, r, g):
+    T = bs * isl
+    Hp = np.maximum(np.ceil(h / 64), 1) * 64
+    D, QL, IH, IHD, K, R, G = g["D"], g["QL"], g["IH"], g["IHD"], g["K"], g["R"], g["G"]
+    gl = np.maximum(np.floor(G / tp), 1)
+    csa = r == 4
+    parts = []
+    # 1-3. projections and norms (mla.py:449; module.py:1043-1130)
+    parts += _trt_fp8_linear(row, T, QL + 512, D, "kv_a_proj", TRT_V4 + "/attention/mla.py:449")
+    parts += ew(row, T * QL * 4, "q_a_rmsnorm", 1, TRT_V4_MOD + ":1043-1071")
+    parts += ew(row, T * 512 * 4, "kv_a_rmsnorm", 1, TRT_V4_MOD + ":1043-1071")
+    parts += ew(row, T * (QL + 512) * 4, "latent_concat", 1, TRT_V4_MOD + ":1043-1071")
+    parts += _trt_fp8_linear(row, T, h * 512, QL, "q_b_proj", TRT_V4_MOD + ":1090-1130")
+    parts += ew(row, T * h * 512 * 4, "deepseek_v4_q_norm", 1, TRT_V4_MOD + ":1090-1130")
+    # 4. main compressor: bf16 F.linear N = 2*state_dim (2048 CSA overlap / 1024 HCA), reduction, ~35 eager torch ops of
+    # the footer-scale postprocess over the compressed rows, Triton quant_scatter (compressor.py:208-275,320-350,365-427)
+    ncomp = np.where(gen, bs, bs * np.ceil(isl / r))
+    parts += gemm(row, T, np.where(csa, 2048.0, 1024.0), D, False, 1, "compressor_wkv_gate_bf16", TRT_V4_CMP + ":208-275")
+    parts += ew(row, T * np.where(csa, 2048.0, 1024.0) * 4 + ncomp * 512 * 4, "compressor_reduction", 1, TRT_V4_CMP + ":320-350", elem_bytes=4)
+    parts += _trt_small(row, np.full(len(row), 35), ncomp * 512 * 4, "compressor_postprocess_torch", TRT_V4_CMP + ":365-427 (~35 eager ops)")
+    parts += ew(row, ncomp * (BPT + 512 * 4), "quant_scatter", 1, TRT_V4 + "/attention/backends/sparse/deepseek_v4/footer_scale_kv.py:108-150")
+    # 5. CSA indexer (indexer.py:107-198,337-354; dsa/indexer.py:1520-1600 context, :1690-1800 decode)
+    if csa.any():
+        s = csa
+        rs = row[s]
+        parts += _trt_fp8_linear(rs, T[s], IH[s] * IHD[s], QL[s], "indexer_wq_b", TRT_V4_IDX + ":107-198")
+        for nm in ("idx_mla_rope_inplace", "idx_rotate_activation", "idx_quant_1x128_sf_transpose"):
+            parts += ew(rs, T[s] * IH[s] * IHD[s] * 2 * 2, nm, 1, TRT_V4_IDX + ":107-198")
+        parts += gemm(rs, T[s], IH[s], D[s], False, 1, "indexer_weights_proj_bf16", TRT_V4_IDX + ":107-198")
+        parts += _trt_small(rs, np.full(len(rs), 2), T[s] * IH[s] * 4, "idx_weight_scale", TRT_V4_IDX + ":107-198")
+        parts += gemm(rs, T[s], np.full(len(rs), 512.0), D[s], False, 1, "indexer_compressor_bf16", TRT_V4_IDX + ":337-354")
+        parts += ew(rs, T[s] * 512 * 4 + ncomp[s] * IDX_BPT, "indexer_compressor_postprocess_scatter", 1, TRT_V4_IDX + ":337-354")
+        kvl = P[s] + isl[s]
+        run = kvl > K[s]                     # skipped when max per-request kv_len <= index_topk (dsa/metadata.py:1504-1524)
+        c4m = np.maximum(np.where(gen[s], (P[s] + 1) // 4, (P[s] + (isl[s] + 1) / 2) // 4), 1)
+        ctxr = run & ~gen[s]
+        if ctxr.any():
+            q = ctxr
+            parts += ew(rs[q], (bs[s] * np.floor(kvl / 4) * IDX_BPT * 2)[q], "indexer_k_cache_gather", 1,
+                        TRT_V4 + "/attention/backends/sparse/dsa/indexer.py:1520-1600", elem_bytes=1)
+            parts += mqa_logits_ragged(rs[q], T[s][q], IH[s][q], IHD[s][q], (T[s] * c4m)[q], (T[s] * c4m)[q], 1,
+                                       DG_PIN["sglang/0.5.21"] + " fp8_mqa_logits (TRT DeepGEMM pin not resolved); "
+                                       + TRT_V4 + "/attention/backends/sparse/dsa/indexer.py:1520-1600",
+                                       kv_unique_tok=(bs[s] * np.floor(kvl / 4))[q])
+            parts += topk_per_row(rs[q], T[s][q], c4m[q], K[s][q], 1, TRT_V4 + "/attention/backends/sparse/dsa/indexer.py:1520-1600 "
+                                  "indexer_topk_prefill; cpp/tensorrt_llm/kernels/indexerTopK.cu", "indexer_topk_prefill")
+        gr = run & gen[s]
+        if gr.any():
+            q = gr
+            parts += mqa_logits_paged(rs[q], T[s][q], 1, IH[s][q], IHD[s][q], c4m[q], (bs[s] * c4m)[q], 1,
+                                      "DeepGEMM fp8_paged_mqa_logits via " + TRT_V4 + "/attention/backends/sparse/dsa/indexer.py:1690-1800")
+            parts += topk_per_row(rs[q], T[s][q], c4m[q], K[s][q], 1, TRT_V4 + "/attention/backends/sparse/dsa/indexer.py:1690-1800 "
+                                  "indexer_topk_decode", "indexer_topk_decode")
+    # 6. core attention
+    parts += ew(row, T * h * 512 * 2 * 2, "q_mla_rope_inplace", 1, TRT_V4_FM + ":262-300")
+    parts += ew(row, T * 512 * 2 * 2, "latent_rope_inplace", 1, TRT_V4_FM + ":262-300")
+    parts += ew(row, T * 128 * 4 * 2, "local_to_global_slots", 1, TRT_V4 + "/attention/backends/sparse/deepseek_v4/footer_scale_kv.py:239-299")
+    parts += ew(row, T * (BPT + 1024), "quant_scatter_swa", 1, TRT_V4 + "/attention/backends/sparse/deepseek_v4/footer_scale_kv.py:239-299")
+    # HCA width: pow2ceil(ceil(max_seq/128)), max_seq = max(prefix + isl + 1, 512) (dsa/metadata.py:205-215); CSA: index_topk
+    hw = 2.0 ** np.ceil(np.log2(np.maximum(np.ceil(np.maximum(P + isl + 1, 512) / 128), 1)))
+    W = np.where(csa, K, hw)
+    Wp = np.maximum(np.ceil(W / 128), 1) * 128
+    parts += ew(row, T * (128 + W) * 4 * 2, "local_to_global_pool_idx", 1, TRT_V4_FM + ":262-300")
+    pad = np.mod(h, 64) != 0
+    if pad.any():
+        parts += ew(row[pad], (T * Hp * 512 * 2 * 2)[pad], "q_head_pad", 1, TRT_V4_FM + ":300-312")
+    fp8dec = gen & csa                     # CSA decode: _forward_fp8 (flash_mla.py:361-461)
+    if fp8dec.any():
+        s = fp8dec
+        ksel = np.minimum(K, np.maximum(np.floor((P + 1) / 4), 1))
+        parts += ew(row[s], (T * (128 + ksel) * 4 * 2)[s], "local_to_global_pad64", 1, TRT_V4_FM + ":361-461")
+        parts += ew(row[s], (T * Hp * 512 * 2 * 2)[s], "q_pad_sink_cat", 1, TRT_V4_FM + ":361-461")
+        parts += ew(row[s], np.full(s.sum(), 4096.0), "get_decoding_sched_meta", 1, FMLA + ":csrc/api/sparse_decode.h:419-511")
+        parts += fmla_sparse_decode(row[s], T[s], 1.0, Hp[s], (128 + _rup64(ksel))[s], 512.0, BPT, 1,
+                                    FMLA + ":csrc/api/sparse_decode.h:419-511 (MODEL1 fp8 split-KV); " + TRT_V4_FM + ":361-461",
+                                    guessed=1, kv_unique_tok=(bs * (np.minimum(P + 1, 128) + ksel))[s])
+        parts += ew(row[s], (T * h * 512 * 2 * 2)[s], "output_copy", 1, TRT_V4_FM + ":361-461")
+    bf = ~fp8dec                           # context, and HCA decode (no indexer -> _forward_bf16, flash_mla.py:475-496)
+    if bf.any():
+        rb = row[bf]
+        nch = np.maximum(np.ceil(T[bf] / 512), 1)
+        k = np.minimum(nch, TRT_V4_CAP).astype(int)
+        rr = np.repeat(rb, k)
+        rep = lambda a: np.repeat(np.asarray(a, float)[bf], k)
+        tc = rep(T) / np.repeat(k, k)      # tokens per chunk group
+        hp, Wr, Wpr = rep(Hp), rep(W), rep(Wp)
+        swv = np.minimum(rep(P + isl), 128)
+        parts += _trt_bf16_pool(rr, tc, hp, np.full(len(rr), 128.0), swv, TRT_V4_FM + ":313-331 (SWA pool, topk 128)")
+        small = Wr < 128
+        if small.any():
+            parts += _trt_small(rr[small], np.full(small.sum(), 2), (tc * 128 * 1024)[small], "pool_pad_newfull_cat", TRT_V4_FM + ":335-341")
+        parts += _trt_bf16_pool(rr, tc, hp, Wpr, Wr, TRT_V4_FM + ":335-348 (compressed pool)")
+        # _merge_pools: ~35 eager launches, ~10 of them streaming [chunk, Hp, 512] fp32 (flash_mla.py:198-235)
+        parts += _trt_small(rr, np.full(len(rr), 10), tc * hp * 512 * 4 * 2, "merge_pools_fp32", TRT_V4_FM + ":198-235")
+        parts += _trt_small(rr, np.full(len(rr), 25), tc * hp * 8, "merge_pools_small", TRT_V4_FM + ":198-235")
+        parts += ew(rr, tc * hp * 512 * (4 + 2), "output_copy_fp32_bf16", 1, TRT_V4_FM + ":350-359")
+    # 7. output (module.py:312-427): inverse rope, bf16 grouped bmm (o_a stays bf16 on sm90, mla.py:166-171), o_b
+    parts += ew(row, T * h * 512 * 2 * 2, "inverse_rope", 1, TRT_V4_MOD + ":312-427")
+    parts += gemm(row, T, R, h * 512 / gl, False, 1, "o_a_bmm_bf16", TRT_V4_MOD + ":312-427 trtllm.bmm_out", batch=gl)
+    parts += _trt_fp8_linear(row, T, D, gl * R, "o_b_proj", TRT_V4_MOD + ":312-427")
+    out = cat(parts)
+    out["guessed"] = 1
+    out["stream"] = 0
+    return [out]
 
 
 TRT_CHUNK = 512    # flash_mla.py:20 _BF16_CONTEXT_CHUNK_SIZE

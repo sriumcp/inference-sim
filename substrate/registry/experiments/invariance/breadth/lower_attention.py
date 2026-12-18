@@ -320,9 +320,19 @@ def fa_core(rows, *, b, sq, sk, H, Hkv, d, dv, causal, wl, elem_q, elem_kv, BM, 
     pipe = {}
     if cycle is not None:
         epi_b = np.where(splits > 1, BM * (dv * 4 + 4), BM * dv * out_elem)
+        # fp8 KV (FA3 Transpose_V = Is_FP8 && !V_colmajor): V lands in smem_vt and the producer, now a
+        # full warpgroup, transposes every KV block into smem_v (2 LDSM.T, byte permutes, STSM) before
+        # the PV wgmma may read it; V is loaded in K's iteration (KV_Same_Iter). The transpose moves
+        # 2*BN*dv smem bytes at 32 banks x 4 B per clock = 128 B/clk/SM (CUDA C++ Programming Guide,
+        # shared memory banks, cc 9.0), i.e. BN*dv/64 clocks = 4*BN*dv FP32-op equivalents at the
+        # SM's 256 FP32 ops/clk; O is byte-permuted once in the epilogue (permute_output_fp8).
+        # sgl-attn@65c54cc / vllm-fa@803020a: hopper/mainloop_fwd_sm90_tma_gmma_ws.hpp:59/57 (Transpose_V),
+        # :128/124 (NumProducerThreads), :778/731 (KV_Same_Iter), :802-825/755-778 (transpose_V), :1485 (permute_output_fp8)
+        fp8v = np.asarray(elem_kv) == 1
         pipe = dict(n_iter=it_unit_mean, st_bytes=BN * (d + dv) * elem_kv, stages=cycle["stages"],
-                    pro_bytes=BM * d * elem_q, epi_bytes=epi_b, epi_cc=BM * dv_mma,
-                    pro_hidden=cycle["pro_hidden"], epi_hidden=cycle["epi_hidden"])
+                    pro_bytes=BM * d * elem_q, epi_bytes=epi_b, epi_cc=BM * dv_mma * np.where(fp8v, 2.0, 1.0),
+                    pro_hidden=cycle["pro_hidden"], epi_hidden=cycle["epi_hidden"],
+                    u_prod=np.where(fp8v, 4.0 * BN * dv * it_unit_mean, 0.0))
         dep = np.maximum(np.asarray(dep, float) - 1.0, 0.0)
     return L(rows, name=name, grid=grid, occ=occ, persistent=int(persistent), units=units, **pipe,
              u_tc_bf16=np.where(fp8, 0.0, tc), u_tc_fp8=np.where(fp8, tc, 0.0),

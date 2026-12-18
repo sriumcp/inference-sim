@@ -563,8 +563,18 @@ def write_status(a, **kw):
     os.replace(pth + ".tmp", pth)
 
 
+def code_sources():
+    """Digest of the code a fit worker runs (this file's import closure: launch, fit_torch, common, ...)."""
+    import lowercache
+    return lowercache.sources_digest([os.path.abspath(__file__)])
+
+
+SOURCES_AT_START = None
+
+
 def main():
-    global THETA_MAP
+    global THETA_MAP, SOURCES_AT_START
+    SOURCES_AT_START = code_sources()
     a = parse_args()
     THETA_MAP = a.theta_map
     load_inits(a)
@@ -574,6 +584,10 @@ def main():
     cache = os.path.join(d, "sample.pkl")
     if a.worker:   # one fit, on the sample the parent cached
         D, L, sig, w = pd.read_pickle(cache)
+        if open(cache + ".src").read() != SOURCES_AT_START:
+            # a worker re-imports the code from disk: if it changed since the parent built the sample
+            # (an editor mid-change), its fit would mix two versions; refuse instead
+            raise SystemExit(f"worker {a.worker}: evaluator/fit sources changed since the sample was built; rerun")
         j = a.worker.split("-"); run_job(a, (j[0], j[1], int(j[2])), D, L, sig, w)
         return
     if not a.worker:
@@ -593,6 +607,8 @@ def main():
             raise SystemExit(f"{d} holds fits of a different sample/arguments; move it away to start over")
         json.dump({"fingerprint": fp, "argv": sys.argv}, open(man, "w"), indent=1)
         pd.to_pickle((D, L, sig, w), cache)
+        with open(cache + ".src", "w") as f_:
+            f_.write(SOURCES_AT_START)
         fams, _ = folds_of(D, a)
         jobs = job_list(a, D)
         done = [j for j in jobs if os.path.exists(os.path.join(d, job_name(j) + ".npz"))]

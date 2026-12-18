@@ -73,7 +73,9 @@ launch.frame(...), which fills defaults. Columns:
                      (persistent warp-specialised kernels); the first fill is paid once per launch
   epi_hidden   0/1   the epilogue runs under another consumer's mainloop (ping-pong WGs, deferred
                      TMA-store wait); the last epilogue is paid once per launch
-                     per iteration: max(b, w, (lat + a + w) / stages), w = (tc+cc+sfu)/ilp + chain
+  u_prod       float producer-warpgroup on-chip work per unit between a stage landing and its
+                     consumer (FA3 fp8 V transpose), FP32-op equivalents at the CUDA-core rate
+                     per iteration: max(b, w, q, (lat + a + q + w) / stages), q = u_prod / n_iter, w = (tc+cc+sfu)/ilp + chain
                      (one consumer stream's path), a = stage load
                      at this SM's DRAM/L2 share with all active SMs contending, b = work at SM rates;
                      per SM round: max(occ * memory work, occ * compute work, one CTA's path);

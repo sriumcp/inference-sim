@@ -41,6 +41,7 @@ What is NOT recorded in a cubin, so not read here:
 Usage:
   python -I cubin_facts.py extract <lib.so> [<lib.so> ...] --out <facts.json>
   python -I cubin_facts.py summarize <facts.json> [--grep REGEX]
+  python -I cubin_facts.py families <pkg-ver>.json ... --out cubin_facts.yaml   (file stem = package-version)
 """
 import argparse
 import json
@@ -51,6 +52,12 @@ import sys
 
 FATBIN_MAGIC = 0xBA55ED50
 ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+# Fatbin entry flag 0x100000: set on every entry of a library built only for 9.0a (vllm-fa CMakeLists.txt:257
+# FA3_ARCHS "9.0a"; all 192 entries of _vllm_fa3_C carry it). In _C, which is built for both 9.0 and 9.0a, the
+# kernels in the entries without it are 384-byte, 24-register stubs (the `#if` arch guard compiled out), and their
+# twins in the flagged entries are the real kernels. So the flag is read as "sm_90a". This is an empirical
+# reading; no public document defines the bit.
+FATBIN_ARCH_SPECIFIC = 0x100000
 EM_CUDA = 190
 SHT_NOBITS = 8
 STT_FUNC = 2
@@ -248,7 +255,8 @@ def extract(path, want_sm=(90,)):
                 continue
             ce, ks = cubin_kernels(cub)
             out["cubins"].append(dict(sm=hdr["sm"], fatbin_flags=hdr["flags"], elf_flags=ce["flags"],
-                                      abiver=ce["abiver"], kernels=ks))
+                                      abiver=ce["abiver"], arch_specific=bool(hdr["flags"] & FATBIN_ARCH_SPECIFIC),
+                                      kernels=ks))
     out["ptx_entries"] = sorted(set(out["ptx_entries"]))
     return out
 
@@ -356,17 +364,27 @@ def _occ_regs_threads(threads, regs):
     return int(r["blocks"])
 
 
+def live_kernels(facts):
+    """Yield (lib, cubin, kernel), dropping the non-arch-specific copy of a kernel that also has an sm_90a copy in
+    the same library. The device runs the 90a copy; the plain copy is the compiled-out arch-guard stub."""
+    for r in facts:
+        a_names = {k["name"] for c in r["cubins"] if c.get("arch_specific") for k in c["kernels"]}
+        for c in r["cubins"]:
+            for k in c["kernels"]:
+                if not c.get("arch_specific") and k["name"] in a_names:
+                    continue
+                yield r, c, k
+
+
 def fa3_family(pkg, facts):
     rows = {}
     two_level = pkg.startswith("vllm")      # FLASHATTENTION_DISABLE_FP8_TWO_LEVEL_ACCUMULATION is not defined in
-    for r in facts:                         # vllm-fa@2c839c33:CMakeLists.txt:290-310; sgl-attn has no such code
-        for c in r["cubins"]:
-            for k in c["kernels"]:
-                f = fa3_parse(k["demangled"])
-                if not f:
-                    continue
-                key = (f["elem"], f["d"], f["dv"], f["BM"], f["BN"], f["mmapv_rs"], f["intrawg_overlap"])
-                rows.setdefault(key, []).append((k, f))
+    for r, c, k in live_kernels(facts):     # vllm-fa@2c839c33:CMakeLists.txt:290-310; sgl-attn has no such code
+        f = fa3_parse(k["demangled"])
+        if not f:
+            continue
+        key = (f["elem"], f["d"], f["dv"], f["BM"], f["BN"], f["mmapv_rs"], f["intrawg_overlap"])
+        rows.setdefault(key, []).append((k, f))
     out = []
     for key in sorted(rows):
         el, d, dv, BM, BN, rs, ovl = key
@@ -384,8 +402,8 @@ def fa3_family(pkg, facts):
             consumer_regs_setmaxnreg=budget, two_level_fp8=tl,
             live_acc_regs_lower_bound=fa3_live_regs(BM, BN, dv, el, tl),
             frame_bytes=_q([k["frame_size"] or 0 for k, _ in ks]),
-            frame_bytes_paged_tma_nosplit_nosoftcap=_q([k["frame_size"] or 0 for k, f in ks
-                                                        if not (f["paged_nontma"] or f["split"] or f["softcap"])] or [0]),
+            frame_bytes_tma_nosplit_nosoftcap=(lambda v: _q(v) if v else None)(
+                [k["frame_size"] or 0 for k, f in ks if not (f["paged_nontma"] or f["split"] or f["softcap"])]),
             mbarriers=sorted({k["num_mbarriers"] for k, _ in ks}),
             static_smem=sorted({k["static_smem"] for k, _ in ks})))
     return out
@@ -406,6 +424,7 @@ def _base(dm):
     return o.rstrip("<(")
 
 
+FI_KEY = r"LIB:dtype_kv_(\w+?)_dtype_o.*head_dim_qk_(\d+)"
 NAMED = {   # family -> (library substring, kernel-name regex)
     "fa3_combine": ("fa3_C|flash_ops", r"flash::FlashAttnFwdCombine<"),
     "vllm_custom_allreduce": ("_C_stable|vllm_comm", r"vllm::cross_device_reduce_[12]stage<"),
@@ -419,33 +438,48 @@ NAMED = {   # family -> (library substring, kernel-name regex)
     "vllm_reshape_and_cache_flash": ("_C_stable", r"vllm::reshape_and_cache_flash_kernel<"),
     "vllm_marlin_dense": ("_C_stable", r"marlin::Marlin<"),
     "vllm_moe_wna16_cuda": ("_moe_C", r"moe_wna16_gemm_kernel<"),
-    "vllm_cutlass_sm90_gemm": ("_C_stable", r"cutlass::device_kernel<cutlass::gemm::kernel::GemmUniversal<.*KernelTmaWarpSpecialized"),
+    "vllm_c3x_sm90_fp8_scaled_mm": ("_C_stable", r"cutlass::device_kernel<vllm::cutlass_3x_gemm_sm90_fp8<cutlass::float_e4m3_t, cutlass::bfloat16_t, vllm::c3x::ScaledEpilogue,",
+                                    r"cutlass::gemm::(Kernel\w+).*?ScaledEpilogue, cute::tuple<cute::C<(\d+)>, cute::C<(\d+)>, cute::C<(\d+)>>, cute::tuple<cute::C<(\d+)>, cute::C<(\d+)>"),
+    "vllm_cutlass_sm90_gemm_other": ("_C_stable", r"cutlass::device_kernel<cutlass::gemm::kernel::GemmUniversal<.*KernelTmaWarpSpecialized"),
     "vllm_cutlass_moe_sm90_grouped": ("_C_stable", r"cutlass::device_kernel<cutlass::gemm::kernel::GemmUniversal<cutlass::gemm::GroupProblemShape"),
-    "sgl_cutlass_sm90_gemm": ("common_ops", r"cutlass::device_kernel<cutlass::gemm::kernel::GemmUniversal<.*KernelTmaWarpSpecialized"),
+    "sgl_cutlass_sm90_gemm": ("common_ops", r"cutlass::device_kernel<.*KernelTmaWarpSpecialized",
+                              r"cutlass::gemm::(Kernel\w+)"),
     "sgl_per_token_group_quant": ("common_ops", r"per_token_group_quant_8bit_kernel<"),
     "sgl_custom_allreduce": ("common_ops", r"cross_device_reduce_[12]stage<"),
-    "flashinfer_fused_moe_sm90_grouped": ("fused_moe_90", r"cutlass::device_kernel<.*(Sm90|KernelTmaWarpSpecialized|GroupProblemShape)"),
+    "flashinfer_fused_moe_sm90_grouped": ("fused_moe_90", r"cutlass::device_kernel<.*(Sm90|KernelTmaWarpSpecialized|GroupProblemShape)",
+                                          r"cutlass::gemm::(Kernel\w+)"),
     "flashinfer_fp8_blockscale_moe_gemm": ("fused_moe_90", r"fp8_blockscale_gemm::cooperative_1x128_by_128x128_fp8_gemm_kernel<"),
     "flashinfer_trtllm_scale_1x128": ("fused_moe_90", r"fp8_blockscale_gemm::scale_1x128_kernel<"),
-    "flashinfer_prefill_sm90": ("prefill.*_sm90", r"flashinfer::"),
-    "flashinfer_prefill_fa2": ("prefill_with_kv_cache(?!.*_sm90)", r"flashinfer::(BatchPrefillWith(Paged|Ragged)KVCacheKernel|PrefillWithKVCacheKernel)<"),
-    "flashinfer_decode": ("decode_with_kv_cache", r"flashinfer::BatchDecodeWithPagedKVCacheKernel<"),
+    "flashinfer_prefill_sm90": ("prefill.*_sm90", r"flashinfer::", FI_KEY),
+    "flashinfer_prefill_fa2": ("prefill_with_kv_cache(?!.*_sm90)", r"flashinfer::(BatchPrefillWith(Paged|Ragged)KVCacheKernel|PrefillWithKVCacheKernel)<", FI_KEY),
+    "flashinfer_decode": ("decode_with_kv_cache", r"flashinfer::BatchDecodeWithPagedKVCacheKernel<", FI_KEY),
 }
 
 
-def named_family(pkg, facts, lib_rx, name_rx):
+def named_family(pkg, facts, lib_rx, name_rx, key_rx=None):
     lr, nr = re.compile(lib_rx), re.compile(name_rx)
     ks = []
-    for r in facts:
+    for r, c, k in live_kernels(facts):
         lib = r["path"].rsplit("/", 2)[-2] + "/" + r["path"].rsplit("/", 1)[-1]
-        if not lr.search(lib):
-            continue
-        for c in r["cubins"]:
-            for k in c["kernels"]:
-                if nr.search(k["demangled"]):
-                    ks.append((lib, k))
+        if lr.search(lib) and nr.search(k["demangled"]):
+            ks.append((lib, k))
     if not ks:
         return None
+    if key_rx:
+        kr, groups = re.compile(key_rx), {}
+        on_lib = key_rx.startswith("LIB:")
+        kr = re.compile(key_rx[4:]) if on_lib else kr
+        for lib, k in ks:
+            m = kr.search(lib if on_lib else k["demangled"])
+            g = " ".join(x for x in m.groups() if x) if m else "other"
+            if on_lib:
+                g += " " + _base(k["demangled"]).split("::")[-1]
+            groups.setdefault(g, []).append((lib, k))
+        return {g: Flow(_facts_summary(v)) for g, v in sorted(groups.items())}
+    return Flow(_facts_summary(ks))
+
+
+def _facts_summary(ks):
     regs = [k["regs"] for _, k in ks]
     thr = sorted({tuple(k["max_threads"]) if k["max_threads"] else None for _, k in ks}, key=str)
     out = dict(instantiations=len(ks), libs=sorted({lib.split("/")[-1] for lib, _ in ks}),
@@ -456,6 +490,7 @@ def named_family(pkg, facts, lib_rx, name_rx):
                mbarriers=sorted({str(k["num_mbarriers"]) for _, k in ks}))
     if thr and all(thr) and len(thr) == 1:
         out["ctas_per_sm_regs_bound_at_max_regs"] = _occ_regs_threads(thr[0][0], max(regs))
+    out.pop("libs", None)
     return out
 
 
@@ -496,17 +531,101 @@ def families(paths):
         f = fa3_family(pkg, facts)
         if f:
             doc["fa3_fwd"][pkg] = dict(source=SOURCES.get(pkg), rows=[Flow(x) for x in f])
-        for fam, (lib_rx, name_rx) in NAMED.items():
-            v = named_family(pkg, facts, lib_rx, name_rx)
+        for fam, spec in NAMED.items():
+            v = named_family(pkg, facts, *spec)
             if v:
-                v.pop("libs", None)
-                doc["kernels"].setdefault(fam, {})[pkg] = Flow(v)
-    doc["fa3_fwd"] = _dedupe(doc["fa3_fwd"])
+                doc["kernels"].setdefault(fam, {})[pkg] = v
+    seen = []
+    for pkg, v in list(doc["fa3_fwd"].items()):
+        twin = next((q for q, w in seen if w == v["rows"]), None)
+        if twin:
+            doc["fa3_fwd"][pkg] = {"source": v["source"], "rows_same_as": twin}
+        seen.append((pkg, v["rows"]))
     doc["kernels"] = {k: _dedupe(v) for k, v in doc["kernels"].items()}
     return doc
 
 
-HEADER = {}
+HEADER = {
+    "schema": {
+        "what": "per-kernel facts the compiler decides, read from the sm_90/sm_90a cubins inside the shipped Linux x86_64 wheels "
+                "(lowering/cubin_facts.py extract -> families). Nothing in a wheel is executed.",
+        "fields": {
+            "regs / launch_regs": "EIATTR_REGCOUNT: registers per thread at launch. For warp-specialised kernels "
+                                  "(FA3, CUTLASS sm90) the consumer WGs then raise it with setmaxnreg; see consumer_regs_setmaxnreg (source).",
+            "launch_bounds_max_threads": "EIATTR_MAX_THREADS, i.e. __launch_bounds__ maxThreads. 'none' means no launch bounds were given; the block size is set at launch.",
+            "maxreg": "EIATTR_MAXREG_COUNT, the cap ptxas used. 65536/maxThreads (rounded down to 8) for minBlocks=1; 255 means no cap.",
+            "frame_bytes": "EIATTR_FRAME_SIZE: per-thread local-memory stack frame. It is the only spill evidence a cubin keeps "
+                           "(ptxas -v spill counts are not stored), and it also counts local arrays.",
+            "static_smem": ".nv.shared.<kernel> sh_size. CUDA 13 cubins report 1024 for kernels whose source has only extern "
+                           "(dynamic) shared memory; occupancy.py adds the 1 KB reservation itself, so check for double counting before "
+                           "you feed this in as sharedSizeBytes. The dynamic size is a launch argument and is not in the cubin.",
+            "ctas_per_sm_regs_bound": "occupancy.max_active_blocks_per_sm(threads, regs) with smem = 0, an upper bound.",
+            "cluster": "EIATTR_CTA_PER_CLUSTER. Always absent here: CUTLASS and FA3 set clusters at launch (cudaLaunchKernelEx).",
+            "wgmma": "not decoded. There is no reliable Hopper SASS decoder here, so this says nothing about whether ptxas serialised wgmma.",
+            "min_ctas_per_sm": "not recorded in cubins (.minnctapersm only shapes maxreg).",
+            "same_as": "the facts equal an earlier package's.",
+        },
+        "selection": "Only kernels the device runs are counted. If a kernel exists in both a plain sm_90 cubin and an sm_90a cubin "
+                     "(fatbin flag 0x100000) of the same library, the plain copy is a 384-byte, 24-register arch-guard stub and is dropped.",
+        "caveat_sglang_kernel_0.4.4": "flash_ops.abi3.so has two sm_90a copies of 2724 FA3 symbols, with different frame sizes. "
+                                      "Both are counted. Which copy is dispatched depends on host code that was not read.",
+    },
+    "findings": [
+        {"family": "FA3 fwd, vLLM fp8 KV (vllm-fa 803020a8 / 2c839c33 / 506341a1; identical facts in all three wheels)",
+         "binary": "On the TMA path with no split or softcap, frame_bytes are: e4m3 hd128 (128x192) 88-96, hd192/dv192 (128x96) 104 (hd192/dv128: 48), "
+                   "hd256 128x64 336, hd256 128x128 472-480. bf16 at the same hdims is <= 40. sgl-attn e4m3 hd256 128x128 is 56. "
+                   "All of them launch with 384 threads at 168 regs, 1 CTA/SM.",
+         "source": "Two-level fp8 accumulation (vllm-fa@2c839c33:hopper/utils.h:238-251; FLASHATTENTION_DISABLE_FP8_TWO_LEVEL_ACCUMULATION "
+                   "is not set, CMakeLists.txt:290-310) keeps a second O fragment live. The consumer budget is 240 "
+                   "(flash_fwd_kernel_sm90.h:86-87). Live lower bound = dv (O plus backup) + BN/2 (S) + BN/8 (P): hd128 248, "
+                   "hd192 252, hd256 296/336, all > 240. bf16 and sgl-attn stay <= 208.",
+         "disagreement": "breadth/lower_attention.py fa3_main_and_tail prices the fp8 penalty only as a wgmma-serialisation chain "
+                         "(guessed=1). The binary does not decide serialisation (not decoded). It does show spills exactly where "
+                         "the register arithmetic predicts them, growing with hdim the way the measured fp8/bf16 ratio does "
+                         "(1.04/1.12/1.32/1.64, LOWER_attention.md R3).",
+         "implication": "Add a local-memory term per KV block of about 2 x max(0, live - budget) x 4 B x 256 consumer threads. At "
+                        "hd256 BN128 that is >= 96 regs, about 196 KB, against 64 KB of K+V smem. Keep guessed=1 for the "
+                        "serialisation part. occ=1 (fa_core) is confirmed."},
+        {"family": "FA3 one-warpgroup tiles (kBlockM 64)", "binary": "256 threads, 255 regs. Frame is 0 in vLLM in both dtypes. In sgl-attn it is mostly 0 "
+                   "(14% of bf16 hd128 64x128 variants reach 704 B)",
+         "implication": "vLLM's one-WG tiles do not spill, so a register-spill reason does not support the one-WG fp8 ilp=1 rule."},
+        {"family": "fa3_combine", "binary": "256 threads, 46-56 regs: the register bound is 4 CTAs/SM",
+         "lowering": "lower_attention.py:345 occ=4", "verdict": "agrees (smem not checked)"},
+        {"family": "vLLM / sgl custom all-reduce", "binary": "__launch_bounds__(512,1), 26-103 regs, 64 B frame (128 B in v0.30)",
+         "lowering": "lower_comm_misc.py:204,207 occ=1", "verdict": "agrees (grid <= 36 makes occupancy moot)"},
+        {"family": "vLLM moe_wna16_gemm (CUDA)", "binary": "29-32 regs, frame 272-304 B, no launch bounds",
+         "source": "float res[64] local array (vllm@v0.25.0:csrc/libtorch_stable/moe/moe_wna16.cu:90); blockDim = BLOCK_SIZE_N (:240)",
+         "lowering": "lower_moe.py:1182 occ_of(thr, smem, regs=128)",
+         "disagreement": "the code assumes 128 regs; the binary has <= 32. The accumulators live in local memory (L1), "
+                         "a cost u_cc does not price.",
+         "implication": "regs do not limit occupancy (threads and smem do); add per-MAC local-memory traffic."},
+        {"family": "vLLM c3x FP8 scaled_mm (cutlass 4.4.2 / 4.7.1)",
+         "binary": "Pingpong and Cooperative FP8FastAccum: 384 thr, 168 launch regs. Plain WS FP8FastAccum (M <= 64, swap_ab): 256 thr, "
+                   "34 regs (64x16x256) and 58 regs (64x64x256), no reg cap. The same holds in v0.24/0.25/0.30 and sgl-kernel.",
+         "lowering": "descriptors/cutlass_sm90_KernelTmaWarpSpecializedFP8FastAccum.yaml:41 'undeterminable'",
+         "verdict": "now determined: 34/58. Regs never bind, so smem sets ctas_per_sm=1 as the descriptor says. "
+                    "launch_bounds (384,1)/(256,1) are confirmed."},
+        {"family": "quant / activation kernels",
+         "binary": "vLLM per_token_group_quant 24-48 regs; sgl-kernel per_token_group_quant 26-43; dynamic_per_token_fp8 31-32; "
+                   "scaled_fp8 24-32; act_and_mul <= 32",
+         "lowering": "lower_comm_misc.py:988,993 per_token_group_quant occ=8; :901 vllm_dyn_per_token occ=8",
+         "disagreement": "With 256-thread CTAs, 8 CTAs/SM needs <= 32 regs. The 43-48-reg variants give 5, the 34-reg ones 6. "
+                         "dyn_per_token (32 regs) gives 8, which agrees."},
+        {"family": "vLLM MoE Marlin (marlin_moe_wna16::Marlin)",
+         "binary": "there is no sm_90 SASS in _moe_C: only sm80/sm89 cubins plus compute_80 PTX "
+                   "(vllm@v0.25.0:CMakeLists.txt:555-577, archs '8.0+PTX')",
+         "implication": "on H200 the driver JIT-compiles the PTX at load, so the registers are not in any shipped binary. Dense "
+                        "marlin::Marlin does have sm90 SASS: 90-255 regs, 32% of instantiations with frames up to 208 B."},
+        {"family": "JIT-only (no shipped cubin)",
+         "kernels": "Triton (vLLM unified attention, SGLang extend attention, fused_moe, triton quant), DeepGEMM sm90 JIT "
+                    "(flashinfer-cubin 0.6.12 ships only sm100 DeepGEMM cubins), sgl JIT per_token_quant",
+         "implication": "Triton hd256 (2.6-3.3x under): the ptxas register and spill report for _fwd_kernel (BM64/BN64, 8 warps, "
+                        "num_stages 1) stays compiler-only. The ptxas that Triton bundles runs on Linux only."},
+        {"family": "FlashInfer (reference only: breadth/ has no FlashInfer attention consumer)",
+         "binary": "FA2-style prefill: 128 thr, hd256 238-255 regs (at the cap), e4m3 hd128 median 254-255. sm90 prefill: 384 thr at 168 "
+                   "regs, hd64 512 thr at 128. Decode: 48-79 regs."},
+    ],
+}
 
 
 def main():

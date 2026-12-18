@@ -27,7 +27,7 @@ COLS = dict(alt=0, name="", grid=1.0, occ=1.0, persistent=0, units=np.nan, u_tc_
             comm_sms=0.0, mma_v2=0.0, ilp=1.0, host_ops=0.0, u_chain=0.0, u_gdep=0.0, stream=0, guessed=0, cite="",
             # pipeline fields (form cycle; SCHEMA.md): n_iter = 0 -> launch has none (waves fallback)
             n_iter=0.0, st_bytes=0.0, stages=1.0, pro_bytes=0.0, epi_bytes=0.0, epi_cc=0.0,
-            pro_hidden=0.0, epi_hidden=0.0)
+            pro_hidden=0.0, epi_hidden=0.0, u_prod=0.0)
 NUM = [c for c, v in COLS.items() if not isinstance(v, str)]
 
 
@@ -172,9 +172,13 @@ def cycle_comp(e, T, chip, per_unit, per_stream, ch, occ_eff, waves, active, hbm
       c   = serial on-chip steps (u_chain) and unpipelined global loads (u_gdep) per iteration,
             paid by each of the ilp consumer streams (warpgroups) on its own path
       w   = one stream's path per iteration: its share (tc + cc + sfu) / ilp of the work, plus c
-      one iteration of one CTA in steady state = max(b, w, (lat + a + w) / stages):
-            the SM's pipes, one consumer's serial path, or the stage ring's round trip (load issue
-            -> data -> consume -> release) shared by `stages` buffers in flight (Little's law)
+      q   = the producer warpgroup's own on-chip work per iteration (u_prod / n_iter, CUDA-core
+            op equivalents, e.g. FA3 fp8's in-smem V transpose), between the load landing and the
+            consumer seeing the stage
+      one iteration of one CTA in steady state = max(b, w, q, (lat + a + q + w) / stages):
+            the SM's pipes, one consumer's serial path, the producer's path, or the stage ring's
+            round trip (load issue -> data -> producer -> consume -> release) shared by `stages`
+            buffers in flight (Little's law)
       prologue = lat + pro_bytes + one stage (pipeline fill);  epilogue = epi_bytes stored + epi_cc
       per tile, steady state: (1-epi_hidden) * max(epi, pro_hidden*pro) + (1-pro_hidden) * pro
             pro_hidden: the producer prefetches the next tile during this tile's epilogue
@@ -194,7 +198,8 @@ def cycle_comp(e, T, chip, per_unit, per_stream, ch, occ_eff, waves, active, hbm
     b = per_unit * S / n
     c = ch / n
     wst = per_stream * S / n + c
-    it = torch.maximum(torch.maximum(b, wst), (e["lat"] + a + wst) / stg)
+    q = T["u_prod"] / n / (chip.fp32 * e["eps_cc"] / S)
+    it = torch.maximum(torch.maximum(torch.maximum(b, wst), q), (e["lat"] + a + q + wst) / stg)
     pro = e["lat"] + T["pro_bytes"] * spb + a
     epi_c = T["epi_cc"] / (chip.fp32 * e["eps_cc"] / S)
     epi = T["epi_bytes"] * spb + epi_c
@@ -232,7 +237,7 @@ def row_time(th, T, chip, nrows, form="waves"):
 USED = ["u_tc_bf16", "u_tc_fp8", "u_tc_tf32", "mma_v2", "u_cc", "u_sfu", "units", "hbm_bytes", "comm_sms",
         "link_steps", "link_bytes", "nvls_bytes", "net_steps", "net_bytes", "pcie_steps", "pcie_bytes", "graph",
         "host_ops", "occ", "ilp", "u_chain", "u_gdep", "skew", "l2_bytes", "dep",
-        "n_iter", "st_bytes", "stages", "pro_bytes", "epi_bytes", "epi_cc", "pro_hidden", "epi_hidden"]
+        "n_iter", "st_bytes", "stages", "pro_bytes", "epi_bytes", "epi_cc", "pro_hidden", "epi_hidden", "u_prod"]
 
 
 def compact(L, nrows):
