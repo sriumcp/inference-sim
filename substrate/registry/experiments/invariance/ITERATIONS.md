@@ -103,3 +103,27 @@ independent. The definition (uniform routing, busiest rank, EPLB off, 5 draws) i
 was an implementation detail. Seed scheme and IR version are recorded in every IR (generator.moe_draws).
 `STEPMODEL_MOE_DRAWS=per-T` restores the old seeding for comparison. The effect on the development data (old
 vs new draws, against the per-T Monte Carlo standard error) is reported before any score with it is used.
+
+## Round 4 declaration (2026-12-18), written before any score with these changes
+Development FPM cells only (sealed never opened); theta r3u physical-safe until the refit below.
+1. DP prefill from idle carries one in-flight dummy forward. Mechanism (code): with DP > 1 the engine loop runs
+   `execute_dummy_batch` (a 1-token uniform-decode `_dummy_run`, FULL graph, no logits/sampler) on every idle
+   iteration while `engines_running` (V0.25.1 vllm/v1/engine/core.py:1925-1963; gpu_worker.py:1101-1103); the FPM
+   harness's idle steps return empty outputs (model_executed False, has_requests True: DYN is_2d975ac5:1804-1807,
+   1843-1880; core.py:1300-1317), and `_dummy_run` does not synchronize the device, only the previous input-prep
+   event (gpu_model_runner.py:5721-6090). A prefill point's timing starts after the GO barrier (DYN:550-560) with
+   the last dummy forward still on the GPU stream, so the measured step queues behind it. Priced: the dummy
+   forward's launches (the recipe's own ops at the 1-token FULL geometry, head ops lm_head/logits/sampler/
+   prepare excluded) added to the GPU time ahead of the step, prefill rows with dp > 1 only; count 1 (guessed:
+   0-2 can be in flight). Decode steady steps are unaffected (the admission step absorbs it).
+   Expected: dep2/dep4 prefill bias up from -0.105/-0.171 (small-T rows from about -0.5 toward 0); decode and
+   non-DP rows unchanged; pooled median down.
+2. Triton fused_moe per-tile serial prologue/epilogue. Mechanism (code, VLLM@v0.25.0 fused_moe.py:294-
+   fused_moe_kernel): load num_tokens_post_padded -> early-exit branch; load sorted_token_ids / expert_ids ->
+   expert -1 branch; A pointers depend on the loaded token ids, so the first pipeline stage lands one more
+   round trip later; w2 (MUL_ROUTED_WEIGHT) loads topk weights before its store. 3 (w13) / 4 (w2) dependent
+   global round trips per working tile, priced as u_gdep (lat each); none were counted (only per-k-block scale
+   loads). Kernel-level evidence at r3u: vllm_fp8moe_triton_tritonexperts fp8_block log(pred/meas) -0.16 (256-1024
+   tokens), -0.24 (1024-4096), larger for small I/tp (-0.48 at I/tp <= 128): a per-tile fixed term is missing.
+   Expected: that family's large-M bias rises toward 0 most at small I/tp; theta refit (lat, t_chain, eps_fp8 may
+   move); FPM pure-tp4 prefill 256-2048 and decode 256-1024 bias (-0.16..-0.20) rises toward 0.
