@@ -230,8 +230,8 @@ def group_sglang_gdn(ver):
 def group_vllm_gdn(ver):
     c = COMMITS[ver]
     ovr = dict(VLLM_OVR, **FLA_OVR)
-    ovr["PAD_SLOT_ID"] = -1
-    b = Bundler("vllm", c, ovr, follow=("vllm.model_executor.layers.fla.ops", "vllm.model_executor.layers.mamba.ops"))
+    b = Bundler("vllm", c, ovr, follow=("vllm.model_executor.layers.fla.ops", "vllm.model_executor.layers.mamba.ops",
+                                         "vllm.v1.attention.backends.utils"))
     fr = b.load("vllm/model_executor/layers/fla/ops/fused_recurrent.py",
                 ["fused_recurrent_gated_delta_rule_packed_decode"])
     cc = b.load("vllm/model_executor/layers/mamba/ops/causal_conv1d.py", ["causal_conv1d_fn", "causal_conv1d_update"])
