@@ -139,6 +139,11 @@ C_BS_FI = ("FI@v0.6.12/v0.6.13/v0.6.18.post1 (identical):csrc/nv_internal/tensor
            "fp8_blockscale_gemm_kernel.cuh:1461-1500 (grouped_gemm_dispatch, same code as TRT), csrc/nv_internal/tensorrt_llm/"
            "deep_gemm/jit_utils.cuh:64-200 (get_best_gemm_config)")
 
+C_EXPM_FI = ("FI@v0.6.13:csrc/fused_moe/cutlass_backend/flashinfer_cutlass_fused_moe_binding.cu:378 (getWorkspaceInfo(num_rows)), "
+             "cutlass_fused_moe_kernels.cuh:2732-2735 (blockscale getWorkspaceSize(num_rows, ...)), :2960 (moeGemm, no expected_m), "
+             "nv_internal/.../fp8_blockscale_gemm/fp8_blockscale_gemm.cu:254 (expected_m_ = shape_m), :140-155 -> "
+             "fp8_blockscale_gemm_kernel.cuh:1463-1500 (expected_m >= 32 -> grouped, tile_m 64 if <= 64 else 128)")
+
 # Producing collector per (table, collection) (audit_moe_sparse_comm.json "collector"; hashes matched by the audit)
 COLLECTOR = {
     ("moe", "vllm/0.19.0"): "src-aic@ed15900c6:collector/vllm/collect_moe_v2.py:554-607",
@@ -1599,7 +1604,7 @@ def _dgjit_best(m, n, groups, sms=SMS):
     return best[2], best[3]
 
 
-def _dgjit_gemm(A, mask, d, name, *, T_rows, N_, K_, El, Eg, pairs, nact, tiles_tab, alt, graph, cite):
+def _dgjit_gemm(A, mask, d, name, *, T_rows, N_, K_, El, Eg, pairs, nact, tiles_tab, alt, graph, cite, fi=False):
     """TRT / FlashInfer DeepSeek block-scale grouped GEMM (C_BS_T / C_BS_FI): expected_m = cdiv(rows*k, E_global);
     expected_m >= 32 -> GroupedWithOffset (token tile block_m over each expert's rows, block_n over N); else swapAB
     (block_m 128 over N, block_n over tokens). Persistent on 132 SMs, 1 CTA/SM (stages fill 232 KB); promotion: FFMA
@@ -1609,6 +1614,11 @@ def _dgjit_gemm(A, mask, d, name, *, T_rows, N_, K_, El, Eg, pairs, nact, tiles_
     mask = np.ones(n, bool) if mask is None else mask
     k = d["k"]
     exp_m = np.ceil(np.asarray(T_rows, float) * k / np.maximum(Eg, 1))
+    if fi:
+        # Round 6: FlashInfer passes no expected_m to moeGemm: the runner keeps the one getWorkspaceSize set from the
+        # call's num_rows (tokens), so the dispatch threshold (>= 32) and tile_m (64 if <= 64 else 128) see the token
+        # count, not tokens per expert (C_EXPM_FI)
+        exp_m = np.broadcast_to(np.asarray(T_rows, float), exp_m.shape).copy()
     N_ = np.broadcast_to(np.asarray(N_, float), (n,)); K_ = np.broadcast_to(np.asarray(K_, float), (n,))
     swap = exp_m < 32
     key = pd.DataFrame({"m": exp_m.astype(np.int64), "n": N_.astype(np.int64), "g": np.asarray(El).astype(np.int64),
@@ -1704,7 +1714,9 @@ def lower_cutlass(df, d, fw, router="trtllm", gated=None, M=None, pairs=None, na
                 # moeGemm internal_quantize_a: bf16 input -> 1x128 fp8 + scales before each grouped GEMM (C_BS_T)
                 _scale_1x128_grouped(A, None, pairs, K_, El, graph, cite=C_SC1X128, alt=a)
                 _dgjit_gemm(A, None, d, f"dg_jit_grouped_gemm{g + 1}", T_rows=T, N_=N_, K_=K_, El=El, Eg=Eg,
-                            pairs=pairs, nact=nact, tiles_tab=tab, alt=a, graph=graph, cite=bs_cite)
+                            pairs=pairs, nact=nact, tiles_tab=tab, alt=a, graph=graph,
+                            cite=bs_cite + ("; " + C_EXPM_FI if router in ("vllm", "sglang") else ""),
+                            fi=router in ("vllm", "sglang"))
                 continue
             if fi_default:
                 # 128 token rows x 16 output features; cooperative (2 consumer WGs on one tile, lockstep:
