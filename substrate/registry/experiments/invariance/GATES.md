@@ -71,3 +71,12 @@ A coefficient keyed by a kernel, library, engine or version is the fallback tier
 - Public third-party data (kernel-name traces, timing sweeps) may supply phi evidence or extra
   fitting points only with recorded provenance, SKU, library versions and methodology; it is
   never committed.
+
+## Amendment 4: the measurement floor, defined from identical-code pairs
+The cross-collection lookup floor (amendment 3) mixes measurement noise with code and protocol
+differences between engines. The measurement floor is sigma per point from noise.py: per family
+and shape region, the smallest robust spread of log(t_a/t_b) over collection pairs, / sqrt 2
+(tight when a pair measured identical code, e.g. vLLM 0.30/0.31). A perfect model's median
+|relative error| is ~0.674 sigma: cublas 0.6%, CUTLASS fp8 0.5%, FlashInfer 1.0%, CUTLASS block,
+DeepGEMM, Triton, TRT-LLM block 1.2-1.3%; SGLang fp8_scaled_mm 2.8% and TRT-LLM fp8 3.9% are
+upper bounds (no identical pair). G5 is evaluated against BOTH floors and both are reported.
