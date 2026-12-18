@@ -254,7 +254,15 @@ func GenerateRandomTokenIDs(rng *rand.Rand, length int) []TokenID {
 // ClientITL's chunks plus the first chunk's extra tokens), so its mean is the request's TPOT
 // when the output was delivered; with one token per chunk it is the engine's per-step series.
 func (r *Request) ClientTokenGaps() []int64 {
-	var out []int64
+	n := max(r.ClientFirstTokens-1, 0)
+	for i := range r.ClientITL {
+		n += max(r.ClientChunk[i], 1)
+	}
+	if n == 0 {
+		return nil
+	}
+	// Sized once: the same entries as growing it one append at a time.
+	out := make([]int64, 0, n)
 	for i := 1; i < r.ClientFirstTokens; i++ {
 		out = append(out, 0)
 	}

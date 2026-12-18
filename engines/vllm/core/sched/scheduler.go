@@ -688,7 +688,9 @@ func (s *Scheduler) ScheduleThrottled(throttle bool) Output {
 			}
 		}
 	}
-	out := Output{Scheduled: make(map[string]int, len(s.running)), PrefixHit: map[string]int{}, SpecDecode: map[string][]int64{}}
+	// PrefixHit and SpecDecode stay nil until a request writes one (most steps write neither);
+	// a nil map reads as the empty one.
+	out := Output{Scheduled: make(map[string]int, len(s.running))}
 	tokenBudget := s.maxScheduled()
 	if s.ppCap != nil && tokenBudget > 0 {
 		tokenBudget = s.ppCap.apply(s, tokenBudget) // scheduler.py:777-778@3b3ffc97
@@ -826,6 +828,9 @@ func (s *Scheduler) ScheduleThrottled(throttle bool) Output {
 				drafts := r.SpecTokens
 				if len(drafts) > n {
 					drafts = drafts[:n]
+				}
+				if out.SpecDecode == nil {
+					out.SpecDecode = map[string][]int64{}
 				}
 				out.SpecDecode[r.ID] = append([]int64(nil), drafts...)
 			}
@@ -1000,6 +1005,9 @@ func (s *Scheduler) ScheduleThrottled(throttle bool) Output {
 			if lookedUp {
 				// The admission's prefix lookup is recorded here, once the blocks are allocated and
 				// whether the request runs now or waits for its load (sched/scheduler.py:1560-1564, 1637-1641@3b3ffc97).
+				if out.PrefixHit == nil {
+					out.PrefixHit = map[string]int{}
+				}
 				out.PrefixHit[r.ID] = newLocal
 				if s.connector != nil {
 					if out.PrefixExternal == nil {
@@ -1036,6 +1044,9 @@ func (s *Scheduler) ScheduleThrottled(throttle bool) Output {
 				drafts := make([]int64, k)
 				for i := range drafts {
 					drafts[i] = -1
+				}
+				if out.SpecDecode == nil {
+					out.SpecDecode = map[string][]int64{}
 				}
 				out.SpecDecode[r.ID] = drafts
 			}
@@ -1351,6 +1362,11 @@ func (s *Scheduler) update(out Output, tokensOf func(i int, id string) []int64, 
 		var status Status
 		stop := false
 		emitted := 0
+		if r.Output == nil && len(toks) > 0 {
+			// Sized once for the request's budget instead of grown by doubling (the tokens are
+			// the same either way).
+			r.Output = make([]int64, 0, min(max(r.MaxTokens, len(toks)), 1<<14))
+		}
 		for _, tok := range toks {
 			r.Output = append(r.Output, tok)
 			r.updateHashes(s.KV.HashBlockSize(), s.hashLookahead)
