@@ -60,3 +60,6 @@ far); cuBLAS +0.09 with eps_bf16 at its bound (generic candidates: selection not
 See ROUND2_SUMMARY.md. Kernel in/S2 21.7/23.8% -> 18.5/20.7%, tau 0.54 -> 0.31; at bound eps_bf16,
 eps_tf32, eps_mma2, p near 2. FPM development pooled 15.7% vs BLIS 16.9% (decode better in 5/6 modes,
 prefill 13-29% under in both).
+
+## Round 3 e2e pre-registration declared 2026-12-18
+e2e/PREREG.md sha256 4d91cda9c3ec55352c6f6abe2a8c3c73976764f440acaa46290603cfeb7afda7 (git unavailable; committed later unchanged).

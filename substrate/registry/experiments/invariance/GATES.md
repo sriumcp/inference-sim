@@ -113,3 +113,20 @@ FPM scoring, fixed now:
   registry coefficients), scored identically.
 - Coefficients for the FPM prediction are the kernel-level fit (frozen); any step-level term
   (host, overlap) is a hardware coefficient fitted on DEVELOPMENT rows only.
+
+## Amendment 7: round-3 gates (declared 2026-12-18, before any round-3 scoring)
+Kernel level (AISimulate H200, joint fit, same splits and floor as before):
+- K1 median |rel err| <= 8% over families whose configuration is readable from code (families
+  labelled closed-heuristic, e.g. cuBLAS selection, are reported separately, not exempted silently).
+- K2 at least 40 of the scored families within 2x of their noise floor.
+- K3 no coefficient at a physical bound in the final fit.
+Step level (FPM development cells, amendment 6 scoring):
+- S1 decode median |rel err| <= 5% in every development mode; S2 prefill <= 8% in every mode.
+- The sealed cells are opened once, at the end of round 3, and reported whatever they show.
+End-to-end (BLIS simulator; cells, metrics and floor fixed in e2e/PREREG.md before scoring):
+- E1 median |rel err| per metric (TTFT, ITL/TPOT, output throughput) <= 10% on held-out cells.
+- E2 every metric compared against today's BLIS on the same cells, and the e2e noise floor from
+  repeated runs of the same configuration reported next to every error.
+Lowering rule restated: structure comes from code analysis of the exact engine and kernel versions
+that produced each measurement; model dimensions come from the catalog graph; pricing uses only the
+per-chip coefficients. BLIS's own plan is a cross-check, never the source of structure.
