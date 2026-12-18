@@ -40,6 +40,7 @@ import sys
 import time
 
 import numpy as np
+import pandas as pd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 EXP = os.path.dirname(HERE)
@@ -51,6 +52,10 @@ for p in (os.path.join(EXP, "breadth"), EXP, os.path.join(EXP, "lowering"), HERE
 
 import launch  # noqa: E402
 import torch  # noqa: E402
+import fastpath  # noqa: E402
+
+if os.environ.get("STEPMODEL_SLOW") != "1":      # STEPMODEL_SLOW=1: the reference path (verify_fastpath.py)
+    fastpath.install()
 
 torch.set_default_dtype(torch.float64)
 
@@ -147,6 +152,18 @@ def coef(theta, name):
 
 # ============================================================================ pricing
 def price_launches(L, theta, chip=None):
+    """One op's launches (all row 0) -> (G, H, launches of the chosen alt); fastpath.price_rows unless
+    STEPMODEL_SLOW=1 (then price_launches_ref)."""
+    if os.environ.get("STEPMODEL_SLOW") == "1":
+        return price_launches_ref(L, theta, chip)
+    if L is None or not len(L):
+        return 0.0, 0.0, 0
+    G, H, N = fastpath.price_rows(L.assign(row=0) if (L["row"].to_numpy() != 0).any() else L, theta, 1,
+                                  coef(theta, "t_host"), coef(theta, "t_pyop"))
+    return float(G[0]), float(H[0]), int(N[0])
+
+
+def price_launches_ref(L, theta, chip=None):
     """One op's launches (row = 0 for one key) -> (G seconds, H seconds, launches of the chosen alt).
     G: device time of the launch sequence excluding its host-issue share; H: host issue cost
     ((1 - graph) t_host + host_ops t_pyop), as step/compose.py:price splits it. Min over alts of
@@ -208,21 +225,121 @@ class StepModel:
                 mod.THETA = self.theta
         self.cfg = self.recipe.resolve(self.graph, dict(serve or {}))
         self.ops = self.recipe.ops(self.graph, self.cfg)
+        if os.environ.get("STEPMODEL_SLOW") != "1" and hasattr(self.recipe, "LM"):
+            fastpath.install_moe(self.recipe.LM)
+        self.moestats = None
         self._op_cache = {}      # (op name, key) -> (G, H, nlaunch, guessed share)
         self._step_cache = {}    # exact batch signature -> seconds
         self.check = False       # selftest: assert launch fields finite on every new lowering
+        self.disk = None         # persistent op-price cache (fastpath.OpCache), opened by enable_disk_cache
+        self.stats = {"miss": 0, "prefetched": 0, "disk": 0}
+        self._disk_loaded = set()
+
+    def enable_disk_cache(self, path=None):
+        path = path or os.environ.get("STEPMODEL_CACHE",
+                                      os.path.expanduser("~/.cache/blis-invariance/stepmodel-opcache.sqlite"))
+        scope = fastpath.scope_of(fastpath.code_digest(EXP), self.theta_path, self.graph.dir, self.cfg)
+        self.disk = fastpath.OpCache(path, scope)
+        if os.environ.get("STEPMODEL_SLOW") != "1":
+            self.moestats = fastpath.StatsMemo(path, EXP)
+        n = self.disk.count()           # read lazily: a memory miss asks the cache before lowering
+        self.stats["disk"] = n
+        return n
+
+    def flush(self):
+        if self.disk is not None:
+            self.disk.flush()
+        if self.moestats is not None:
+            self.moestats.flush()
+
+    def _op_price_many(self, op, keys):
+        """Price many keys of one op: lower each (vectorised when the op has lower_many), price all rows in one
+        launch_time evaluation (fastpath.price_rows is row-wise identical to price_launches)."""
+        keys = [k for k in keys if (op.name, k) not in self._op_cache]
+        if self.disk is not None and keys:
+            got = self.disk.get_many([(op.name, k) for k in keys])
+            keys = [k for k in keys if (op.name, k) not in got]
+        if not keys:
+            return
+        if op.lower_many is not None:
+            L = op.lower_many(keys)
+        else:
+            parts = []
+            for i, k in enumerate(keys):
+                f = op.lower(k)
+                if f is not None and len(f):
+                    f = f.copy()
+                    f["row"] = i
+                    parts.append(f)
+            L = pd.concat(parts, ignore_index=True) if parts else None
+        if self.check and L is not None and len(L):
+            check_finite(L, op.name)
+        G, H, N = fastpath.price_rows(L, self.theta, len(keys), coef(self.theta, "t_host"), coef(self.theta, "t_pyop"))
+        gsh = np.zeros(len(keys))
+        if L is not None and len(L):
+            r = L["row"].to_numpy(np.int64)
+            gsum = np.zeros(len(keys))
+            cnt = np.zeros(len(keys))
+            np.add.at(gsum, r, L["guessed"].to_numpy(float))
+            np.add.at(cnt, r, 1)
+            gsh = np.where(cnt > 0, gsum / np.maximum(cnt, 1), 0.0)
+        for i, k in enumerate(keys):
+            self._store((op.name, k), (float(G[i]), float(H[i]), int(N[i]), float(gsh[i])))
+
+    def _store(self, ck, hit):
+        self._op_cache[ck] = hit
+        if self.disk is not None:
+            self.disk.put(ck, hit)
 
     def _op_price(self, op, key):
         ck = (op.name, key)
         hit = self._op_cache.get(ck)
-        if hit is None:
-            L = op.lower(key)
+        if hit is not None:
+            return hit
+        many = getattr(op, "lower_many", None)
+        if self.disk is not None:
+            if many is None or op.neighbors is None:
+                # an op without a neighbourhood: its whole cached set, once (bounded: count-keyed ops)
+                if op.name not in self._disk_loaded:
+                    self._disk_loaded.add(op.name)
+                    self._op_cache.update(self.disk.load_op(op.name))
+                    hit = self._op_cache.get(ck)
+                    if hit is not None:
+                        return hit
+            else:
+                # the key's prefetch box in one query: later steps then hit memory
+                box = [ck] + [(op.name, k) for k in op.neighbors(key) if (op.name, k) not in self._op_cache]
+                got = self.disk.get_many(box)
+                self._op_cache.update(got)
+                if ck in got:
+                    return got[ck]
+        self.stats["miss"] += 1
+        if many is not None and os.environ.get("STEPMODEL_SLOW") != "1":
+            # vectorised: this key and the neighbours a following step is likely to ask for, in one lowering
+            keys = [key] + [k for k in op.neighbors(key) if k != key and (op.name, k) not in self._op_cache]
+            L = many(keys)
             if self.check and L is not None and len(L):
                 check_finite(L, op.name)
-            G, H, n = price_launches(L, self.theta)
-            gs = float(L["guessed"].astype(float).mean()) if L is not None and len(L) else 0.0
-            hit = (G, H, n, gs)
-            self._op_cache[ck] = hit
+            G, H, N = fastpath.price_rows(L, self.theta, len(keys), coef(self.theta, "t_host"), coef(self.theta, "t_pyop"))
+            if L is not None and len(L):
+                gsum = np.zeros(len(keys))
+                cnt = np.zeros(len(keys))
+                np.add.at(gsum, L["row"].to_numpy(np.int64), L["guessed"].to_numpy(float))
+                np.add.at(cnt, L["row"].to_numpy(np.int64), 1)
+                gsh = np.where(cnt > 0, gsum / np.maximum(cnt, 1), 0.0)
+            else:
+                gsh = np.zeros(len(keys))
+            for i, k in enumerate(keys):
+                self._store((op.name, k), (float(G[i]), float(H[i]), int(N[i]), float(gsh[i])))
+            self.stats["prefetched"] += len(keys) - 1
+            return self._op_cache[ck]
+        L = op.lower(key)
+        if self.check and L is not None and len(L):
+            check_finite(L, op.name)
+        G, H, n = price_launches(L, self.theta)
+        gs = float(L["guessed"].astype(float).mean()) if L is not None and len(L) else 0.0
+        hit = (G, H, n, gs)
+        self._store(ck, hit)
         return hit
 
     def step(self, batch, detail=False):
@@ -293,6 +410,9 @@ def serve(args):
         msg = json.loads(line)
         if "init" in msg:
             sm = _model_from_init(msg["init"], args)
+            if not args.no_cache:
+                nd = sm.enable_disk_cache()
+                print(f"stepmodel: op cache {sm.disk.path} scope {sm.disk.scope[:12]}: {nd} prices loaded", file=sys.stderr, flush=True)
             print(f"stepmodel: serving {sm.graph.name} with {os.path.basename(sm.recipe.__file__)} "
                   f"theta {os.path.relpath(sm.theta_path, HERE)}; cfg {json.dumps(sm.cfg.get('summary', {}))}",
                   file=sys.stderr, flush=True)
@@ -302,10 +422,87 @@ def serve(args):
         t = sm.step(msg["batch"])
         out.write(json.dumps({"t": t}) + "\n")
         out.flush()
+        if sm.disk is not None and sm.disk.due():
+            sm.flush()
         n += 1
         if n % 2000 == 0:
             print(f"stepmodel: {n} steps, {len(sm._step_cache)} unique, {len(sm._op_cache)} op shapes, "
                   f"{time.time() - t0:.0f}s", file=sys.stderr, flush=True)
+    if sm is not None and sm.disk is not None:
+        sm.flush()
+
+
+# ============================================================================ prime
+def prime(args):
+    """Fill the shared op cache for one hook configuration before a run: every op whose key depends only on
+    counts (tokens, requests, mode), over every decode count 1..max_num_seqs and every prefill token count
+    1..max_num_batched_tokens (EAGER counts above the capture ceiling every --eager-stride). Attention (keyed by
+    context) is left to the run's own vectorised prefetch. Same init line as the hook gets, so the same scope."""
+    msg = json.loads(args.prime)
+    init = msg.get("init", msg)
+    sm = _model_from_init(init, args)
+    n0 = sm.enable_disk_cache()
+    cfg = sm.cfg
+    q = cfg["q"]
+    mns, mnbt, cap = cfg["max_num_seqs"], cfg["max_num_batched_tokens"], cfg["max_capture"]
+    geo = lambda b: sm.recipe.geometry(tuple((int(a), int(c)) for a, c in b), cfg)
+    # count-keyed: the key does not move with context (decode) or prefix (prefill)
+    probes = [(geo([[q, 1000]] * 8), geo([[q, 1777]] * 8))]
+    for T in (max(q + 1, 300), min(mnbt, 2000)):
+        probes.append((geo([[T, 0]]), geo([[T, 640]])))
+    counted = [op for op in sm.ops if all(op.key(a) == op.key(b) for a, b in probes)]
+    Ts = list(range(1, min(cap, mnbt) + 1)) + list(range(cap + 1, mnbt + 1, max(1, args.eager_stride)))
+    if Ts[-1] != mnbt:
+        Ts.append(mnbt)
+    geos = [geo([[q, 1000]] * B) for B in range(1, mns + 1)] + [geo([[T, 0]]) for T in Ts if T > q]
+    t0 = time.time()
+    done = 0
+    for op in counted:
+        keys = []
+        seen = set()
+        for g in geos:
+            if op.rep(g) <= 0:
+                continue
+            k = op.key(g)
+            if k is not None and k not in seen and (op.name, k) not in sm._op_cache:
+                seen.add(k)
+                keys.append(k)
+        ints = sorted({k[0] for k in keys if isinstance(k, tuple) and k and isinstance(k[0], (int, np.integer))})
+        fastpath.PRIME["T"] = ints or None
+        t1 = time.time()
+        for c0 in range(0, len(keys), 512):
+            sm._op_price_many(op, keys[c0:c0 + 512])
+        fastpath.PRIME["T"] = None
+        done += len(keys)
+        if args.detail:
+            print(f"  {op.name:40s} {len(keys):6d} keys {time.time() - t1:7.1f}s", file=sys.stderr, flush=True)
+        if sm.disk.due():
+            sm.flush()
+    # context-keyed ops with a vectorised lowering (FA3 decode): every decode count x context in --ctx lo:hi
+    if args.ctx:
+        lo, hi = (int(x) for x in args.ctx.split(":"))
+        vec = [op for op in sm.ops if op not in counted and op.lower_many is not None]
+        for op in vec:
+            t1 = time.time()
+            keys, seen = [], set()
+            for B in range(1, mns + 1):
+                for c in range(lo, hi + 1, max(1, args.ctx_stride)):
+                    g = geo([[q, c]] * B)
+                    k = op.key(g)
+                    if k is not None and k not in seen and (op.name, k) not in sm._op_cache:
+                        seen.add(k)
+                        keys.append(k)
+            for c0 in range(0, len(keys), 4096):
+                sm._op_price_many(op, keys[c0:c0 + 4096])
+                if sm.disk.due():
+                    sm.flush()
+            done += len(keys)
+            if args.detail:
+                print(f"  {op.name:40s} {len(keys):6d} keys {time.time() - t1:7.1f}s", file=sys.stderr, flush=True)
+    sm.flush()
+    print(f"stepmodel --prime: {sm.graph.name} {len(counted)}/{len(sm.ops)} count-keyed ops, {done} prices added "
+          f"({n0} were cached), {time.time() - t0:.0f}s", file=sys.stderr)
+    return 0
 
 
 # ============================================================================ selftest
@@ -360,9 +557,18 @@ def main():
     ap.add_argument("--serve", action="store_true")
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--detail", action="store_true")
+    ap.add_argument("--no-cache", dest="no_cache", action="store_true", help="no persistent op-price cache under --serve")
+    ap.add_argument("--prime", default=None, help="hook init line (JSON): precompute its count-keyed op prices into the cache")
+    ap.add_argument("--ctx", default=None, help="--prime: decode context range lo:hi (tokens, e.g. ISL:ISL+OSL) for "
+                    "context-keyed ops with a vectorised lowering (FA3 decode)")
+    ap.add_argument("--ctx-stride", dest="ctx_stride", type=int, default=1)
+    ap.add_argument("--eager-stride", dest="eager_stride", type=int, default=1,
+                    help="--prime: token-count stride above the CUDA-graph capture ceiling (default 1 = every count)")
     a = ap.parse_args()
     if a.serve:
         return serve(a)
+    if a.prime:
+        return prime(a)
     if a.selftest:
         return selftest(a)
     a.recipe = a.recipe or "vllm-0.35.0"

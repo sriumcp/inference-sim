@@ -6,6 +6,9 @@ Three forms share one coefficient vector (unused entries are ignored by the simp
              cost, dependent-latency chain, host cost when eager, NVLink alpha-beta
   overlap  : as waves, but tensor, CUDA-core and SFU work on one SM add rather than overlap
              unless the kernel is pipelined (a crude stand-in for the descriptor evaluator)
+  cycle    : no smooth max anywhere (p unused). A launch carrying the pipeline fields (n_iter > 0,
+             SCHEMA.md "Pipeline fields", filled from lowering/descriptors/) is priced by an explicit
+             per-CTA software-pipeline model; every other launch by the waves form with hard maxes.
 """
 from __future__ import annotations
 
@@ -21,7 +24,10 @@ COLS = dict(alt=0, name="", grid=1.0, occ=1.0, persistent=0, units=np.nan, u_tc_
             u_tc_tf32=0.0, u_cc=0.0, u_sfu=0.0, skew=1.0, hbm_bytes=0.0, l2_bytes=np.nan, dep=0.0,
             graph=1, link_bytes=0.0, link_steps=0.0, link_gpus=1.0,
             nvls_bytes=0.0, net_bytes=0.0, net_steps=0.0, pcie_bytes=0.0, pcie_steps=0.0,
-            comm_sms=0.0, mma_v2=0.0, ilp=1.0, host_ops=0.0, u_chain=0.0, u_gdep=0.0, stream=0, guessed=0, cite="")
+            comm_sms=0.0, mma_v2=0.0, ilp=1.0, host_ops=0.0, u_chain=0.0, u_gdep=0.0, stream=0, guessed=0, cite="",
+            # pipeline fields (form cycle; SCHEMA.md): n_iter = 0 -> launch has none (waves fallback)
+            n_iter=0.0, st_bytes=0.0, stages=1.0, pro_bytes=0.0, epi_bytes=0.0, epi_cc=0.0,
+            pro_hidden=0.0, epi_hidden=0.0)
 NUM = [c for c, v in COLS.items() if not isinstance(v, str)]
 
 
@@ -145,8 +151,56 @@ def launch_time(th, T, chip, form="waves"):
     bw = torch.minimum(chip.hbm * e["eta_hbm"] + 0 * active, active * e["bw_sm"])
     t_hbm = hbm / bw
     t_l2 = T["l2_bytes"] / torch.minimum(e["l2bw"] + 0 * active, active * e["l2bw"] / S * 2)
-    body = smax(smax(comp, t_hbm, e["p"]), t_l2, e["p"])
+    if form == "cycle":
+        comp = torch.where(T["n_iter"] > 0, cycle_comp(e, T, chip, per_unit, ch, occ_eff, waves, active, hbm),
+                           comp)
+        body = torch.maximum(torch.maximum(comp, t_hbm), t_l2)       # aggregate DRAM / L2 limits, hard max
+    else:
+        body = smax(smax(comp, t_hbm, e["p"]), t_l2, e["p"])
     return body + T["dep"] * e["lat"] + waves * e["c_cta"] + comm + over
+
+
+def cycle_comp(e, T, chip, per_unit, ch, occ_eff, waves, active, hbm):
+    """Explicit software pipeline of one CTA (form cycle), from the kernel's descriptor:
+
+      a   = load time of one stage (st_bytes) at this SM's share of the memory system: DRAM share
+            min(bw_sm, eta_hbm*HBM/active) for the DRAM fraction of the launch's L2 traffic, L2 share
+            min(2*l2bw/S, l2bw/active) for all of it (two pipes, the slower binds)
+      b   = MMA / CUDA-core / SFU work of one k-iteration at SM rates (the unit's work / n_iter;
+            ilp streams overlap as in waves)
+      c   = serial on-chip steps (u_chain) and unpipelined global loads (u_gdep) per iteration
+      one iteration of one CTA in steady state = max(b + c, (lat + a + b + c) / stages):
+            the consumer's own work, or the stage ring's round trip (load issue -> data -> MMA ->
+            release) shared by `stages` buffers in flight (Little's law)
+      prologue = lat + pro_bytes + one stage (pipeline fill);  epilogue = epi_bytes stored + epi_cc
+      per tile, steady state: (1-epi_hidden) * max(epi, pro_hidden*pro) + (1-pro_hidden) * pro
+            pro_hidden: the producer prefetches the next tile during this tile's epilogue
+            epi_hidden: the epilogue runs under another consumer's mainloop (ping-pong, deferred store)
+            the first fill (pro_hidden) and the last epilogue (epi_hidden) are paid once per launch
+      one SM runs occ_eff CTAs concurrently: round = max(occ_eff * memory-pipe work,
+            occ_eff * compute-pipe work, one CTA's latency path)  -- inter-CTA overlap from occupancy
+      launch = waves * round * skew + once-terms.  Every max is a hard max (no p)."""
+    S = chip.sms
+    n = torch.clamp(T["n_iter"], min=1.0)
+    stg = torch.clamp(T["stages"], min=1.0)
+    r_hbm = torch.minimum(e["bw_sm"] + 0 * active, chip.hbm * e["eta_hbm"] / active)
+    r_l2 = torch.minimum(2 * e["l2bw"] / S + 0 * active, e["l2bw"] / active)
+    f = torch.clamp(hbm / torch.clamp(T["l2_bytes"], min=1.0), 0.0, 1.0)
+    spb = torch.maximum(f / r_hbm, 1.0 / r_l2)                       # s per byte into one SM
+    a = T["st_bytes"] * spb
+    b = per_unit * S / n
+    c = ch / n
+    it = torch.maximum(b + c, (e["lat"] + a + b + c) / stg)
+    pro = e["lat"] + T["pro_bytes"] * spb + a
+    epi_c = T["epi_cc"] / (chip.fp32 * e["eps_cc"] / S)
+    epi = T["epi_bytes"] * spb + epi_c
+    ph, eh = T["pro_hidden"], T["epi_hidden"]
+    ends = (1 - eh) * torch.maximum(epi, ph * pro) + (1 - ph) * pro
+    path = n * it + ends
+    thr_mem = occ_eff * (n * a + (T["pro_bytes"] + T["epi_bytes"]) * spb)
+    thr_cmp = occ_eff * (n * b + epi_c)
+    rnd = torch.maximum(torch.maximum(thr_mem, thr_cmp), path)
+    return waves * rnd * T["skew"] + ph * pro + eh * epi
 
 
 def row_time(th, T, chip, nrows, form="waves"):
@@ -173,7 +227,8 @@ def row_time(th, T, chip, nrows, form="waves"):
 # launch_time reads only these columns; identical launches (equal on all of them) are priced once.
 USED = ["u_tc_bf16", "u_tc_fp8", "u_tc_tf32", "mma_v2", "u_cc", "u_sfu", "units", "hbm_bytes", "comm_sms",
         "link_steps", "link_bytes", "nvls_bytes", "net_steps", "net_bytes", "pcie_steps", "pcie_bytes", "graph",
-        "host_ops", "occ", "ilp", "u_chain", "u_gdep", "skew", "l2_bytes", "dep"]
+        "host_ops", "occ", "ilp", "u_chain", "u_gdep", "skew", "l2_bytes", "dep",
+        "n_iter", "st_bytes", "stages", "pro_bytes", "epi_bytes", "epi_cc", "pro_hidden", "epi_hidden"]
 
 
 def compact(L, nrows):

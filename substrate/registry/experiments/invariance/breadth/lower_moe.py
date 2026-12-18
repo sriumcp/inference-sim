@@ -77,6 +77,24 @@ C_MARLIN30 = "VLLM@v0.30.0:vllm/model_executor/layers/fused_moe/experts/marlin_m
 C_SWAP_V = ("VLLM@v0.25.0:vllm/model_executor/layers/fused_moe/utils.py:452-458 (enable_swap_ab: sm90 and BLOCK_SIZE_M < 64 and "
             "BLOCK_SIZE_N >= 64), fused_moe.py:761-764 (fp8_w8a8 only), :437-454,492-495,522-530,541-542 (SWAP_AB dot(b, a) + "
             "trans); VLLM@v0.30.0:fused_moe.py:790-792, utils.py:629; absent at v0.24.0")
+# Round 3b: the block-fp8 Triton fused_moe k-loop, from the compiler that ran (torch 2.11 -> triton 3.6.0 for vLLM
+# 0.24/0.25 and SGLang 0.5.14; torch 2.13 -> 3.7.1 for vLLM 0.30, SGLang 0.5.20/0.5.21: pytorch@v2.11.0/v2.13.0
+# .ci/docker/triton_version.txt). The dot's result feeds the scale multiply unconditionally, so it is never properly
+# async: warp_group_dot_wait{pendings=0} right after every dot (triton@v3.6.0 and @v3.7.1:lib/Dialect/TritonGPU/
+# Transforms/Pipeliner/WGMMAPipeline.cpp dotCanBeProperlyAsync rule 2). One warpgroup per CTA issues MMA, waits, then
+# promotes: one lockstep stream (SCHEMA.md ilp: lockstep = 1; resident CTAs are occ). Promote issue slots per
+# accumulator element per k-block, from the expression the kernel writes (fp contraction fuses the final add):
+#   vLLM: dot * a_scale[:, None] * b_scale[None, :] (or * b_scale scalar at the pin) + acc -> FMUL + FFMA = 2 slots
+#         (VLLM@v0.19.0 fused_moe.py:521, v0.24.0 :502, v0.25.0 :523-525, v0.30.0 :550-552, v0.31.0 :548-550,
+#         3b3ffc977c2a :615-623);
+#   SGLang, BLOCK_SIZE_N <= group_n: dot * (a_scale[:, None] * b_scale) + acc -> 1 FFMA (the row product is per row)
+#         (SGL@v0.5.10 srt/layers/moe/fused_moe_triton/fused_moe_triton_kernels.py:494-497,570-573; v0.5.14
+#         moe_runner/triton_utils/fused_moe_triton_kernels.py:498; v0.5.20/v0.5.21 kernels/ops/moe/
+#         fused_moe_triton_kernels.py:513); BLOCK_SIZE_N > group_n: the vector form, 2 slots.
+# u_cc counts FP32 ops with an issue slot = 2 (FMA = 2), so 2 slots = 4 ops, 1 slot = 2 ops (was 3 for both).
+C_TRI_KLOOP = ("TRI@v3.6.0/v3.7.1:lib/Dialect/TritonGPU/Transforms/Pipeliner/WGMMAPipeline.cpp (dotCanBeProperlyAsync "
+               "rule 2: wait 0 after each dot) -> ilp 1; promote slots VLLM fused_moe.py (dot*a_scale*b_scale+acc: FMUL+FFMA) / "
+               "SGL fused_moe_triton_kernels.py (BLOCK_SIZE_N<=group_n: dot*(a_scale*b_scale)+acc: FFMA)")
 C_MARLIN_MMA = ("VLLM@v0.24.0/v0.25.0/v0.30.0:csrc/libtorch_stable/quantization/marlin/marlin_mma.h:9-126 (mma.sync m16n8k16 only); "
                 "csrc/libtorch_stable/moe/marlin_moe_wna16/marlin_template.h:1416-1421 (v0.25; v0.30 :1208-1213) mma/mma_trans, "
                 ":364-368 dequant_skip_flop, :1297-1305 dequant_data, :1392-1411 scale; "
@@ -870,6 +888,27 @@ def lower_triton(df, d, fw, ks):
     BM, BN, BK, W, S = (m[c].to_numpy(float) for c in ("BM", "BN", "BK", "W", "S"))
     BK = np.where(dt == "fp8_block", np.minimum(BK, 128), BK)
     src = m["src"].to_numpy()
+    # Round 3b: vLLM >= 0.29 refines the fp8 block scales when the TP shard of the intermediate dim is not a multiple
+    # of 128: block = gcd(128, 128, I/tp, H) if >= 32 (VLLM@v0.30.0:vllm/model_executor/layers/fused_moe/oracle/
+    # fp8.py:272-302, quantization/fp8.py:505-539; same at v0.29.0 :272, v0.31.0 :285, 3b3ffc977c2a :317-346). The
+    # refined key admits only Triton; the config file name then carries block_shape=[g,g], which no H200 JSON has at
+    # v0.30.0/v0.31.0/3b3ffc977c2a, so get_default_config runs with block_shape [g, g]: BLOCK_SIZE_N = g (64 for
+    # M <= 8 when g % 64 == 0), BLOCK_SIZE_K = g, BLOCK_SIZE_M 16 (M <= 64) else 64, 4 warps, 3 stages (4 for M <= 4)
+    # (VLLM@v0.30.0:fused_moe.py:1320-1353, :1095-1106). Weight and activation scales are per g x g / 1 x g.
+    gref = np.full(n, 128.0)
+    if fw == "vllm":
+        Ii, Hi = I.astype(np.int64), H.astype(np.int64)
+        gg = np.gcd(np.gcd(128, Ii), Hi).astype(float)
+        refined = (dt == "fp8_block") & (ver >= "v0.29.0") & (Ii % 128 != 0) & (gg >= 32)
+        if refined.any():
+            Mi = M.astype(float)
+            gref = np.where(refined, gg, 128.0)
+            BM = np.where(refined, np.where(Mi <= 64, 16.0, 64.0), BM)
+            BN = np.where(refined, np.where((Mi <= 8) & (gg % 64 == 0), 64.0, gg), BN)
+            BK = np.where(refined, gg, BK)
+            W = np.where(refined, 4.0, W)
+            S = np.where(refined, np.where(Mi <= 4, 4.0, 3.0), S)
+            src = np.where(refined, "default block_shape=[g,g] refined (VLLM@v0.30.0 oracle/fp8.py:272-302)", src)
     # Round 2: SGLang framework rows use the _down.json config for w2 when one exists (build_down_cache), with the
     # up config's BLOCK_SIZE_M (one shared alignment); USE_TMA in it is noted in the cite (TMA loads, same MMA)
     BN2, BK2, W2, S2 = BN.copy(), BK.copy(), W.copy(), S.copy()
@@ -903,6 +942,7 @@ def lower_triton(df, d, fw, ks):
     remote_pairs = np.where(remote, np.maximum(T * k - pairs, 0.0), 0.0)
     ab = np.array([AB[x] for x in dt])
     wb = np.array([WB[x] for x in dt])
+    wb = np.where(gref < 128, 1.0 + 4.0 / (gref * gref), wb)    # Round 3b: refined g x g weight scales
     tc = np.array([TC[x] for x in dt])
     q = (dt == "fp8") | (dt == "fp8_block")
     flow = np.where(v19, C_FLOW_V19, C_FLOW_V) if fw == "vllm" else np.where(s10, C_FLOW_S10, C_FLOW_S)
@@ -969,6 +1009,8 @@ def lower_triton(df, d, fw, ks):
             cite = np.where(s10, C_TRI_S10, C_TRI_S)
         A_rows = a_rows if g == 0 else pairs
         zero_w = remote_pairs * N_ * 2.0                             # expert -1 CTAs write zeros (same launch)
+        # Round 3b (C_TRI_KLOOP): one lockstep stream per CTA (ilp 1); promote ops from the kernel's expression
+        prom = np.where((fw == "sglang") & (bn <= 128), 2.0, 4.0)
         for s_ in np.unique(sr):
             msk = sr == s_
             for t in np.unique(tc[msk]):
@@ -976,9 +1018,10 @@ def lower_triton(df, d, fw, ks):
                     mm = msk & (tc == t) & (cite == c_)
                     gemm(A, mm, nm, m_tiles=tiles, BM=BM, BN=bn, K=K_, N=N_, n_act=nact, a_rows=A_rows, pairs=pairs,
                          wb=wb, ab=ab, ob=2.0, tc=t, grid_total=grid_total, occ=oc, dep=2, graph=graph,
-                         cite=f"{c_}; cfg={s_}; lowering/triton_mma.py" + ("; " + C_SWAP_V if fw == "vllm" else ""), guessed=0, mma_v2=v2,
-                         ilp=np.where(blk, oc, 1.0), u_chain=np.where(blk, nk, 0.0),
-                         u_gdep=np.where(blk, nk, 0.0), cc_per_acc_k=np.where(blk, 3.0, 0.0), BK=bk, extra_hbm=zero_w)
+                         cite=f"{c_}; cfg={s_}; lowering/triton_mma.py" + ("; " + C_SWAP_V if fw == "vllm" else "")
+                         + "; " + C_TRI_KLOOP, guessed=0, mma_v2=v2,
+                         ilp=1.0, u_chain=np.where(blk, nk, 0.0),
+                         u_gdep=np.where(blk, nk, 0.0), cc_per_acc_k=np.where(blk, prom, 0.0), BK=bk, extra_hbm=zero_w)
         if g == 0:
             for c_ in np.unique(flow):
                 _act(A, flow == c_, np.where(direct_clamp, numel, T * k), I, gated, 2.0, graph, cite=c_, relu2_torch=True)

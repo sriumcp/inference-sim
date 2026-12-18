@@ -734,6 +734,10 @@ def main():
     ap.add_argument("--reuse-log", nargs="*", default=[],
                     help="logs of an interrupted run: cells they list as finished are reused from their saved "
                          "Result and gaps (runs that wrote a .done marker are always reused)")
+    ap.add_argument("--wall-hints", nargs="*", default=[],
+                    help="summary.json files of earlier runs: cells start longest-first by their recorded wall_s "
+                         "(cells without a hint first), so the slowest cell never starts last. Order changes no "
+                         "result: each cell is its own BLIS run")
     args = ap.parse_args()
     args.reuse_ids = set()
     for lp in args.reuse_log:
@@ -750,6 +754,15 @@ def main():
     # Cells whose step model shares an op-cache key (code/theta/graph/config) run next to each other.
     cells.sort(key=lambda c: (c["model"], cell_recipe(c)[0], c["tp"], c["dp"], bool(c.get("enable_expert_parallel")),
                               json.dumps(c.get("settings") or {}, sort_keys=True), c["isl"], c["osl"], c["concurrency"]))
+    if args.wall_hints:
+        hint = {}
+        for hp in args.wall_hints:
+            if os.path.exists(hp):
+                for r in json.load(open(hp)).get("cells", []):
+                    w = max([r.get("wall_s") or 0] + [x.get("sim_wall_s") or 0 for x in (r.get("runs") or {}).values()])
+                    if w > 0:
+                        hint[r["id"]] = max(hint.get(r["id"], 0), w)
+        cells.sort(key=lambda c: -hint.get(c["id"], float("inf")))   # stable: ties keep the cache-sharing order
     hook_cmd = (args.hook_cmd or default_hook_cmd(args.theta)) if args.mode == "hook" and not args.check else None
     blis = os.path.abspath(args.blis) if args.blis else build_blis()
     # One `blis fields` per deployment shape, done serially before the pool so the cache is shared.

@@ -111,19 +111,96 @@ def noise_sigma(d, floor=0.005, min_pairs=20):
     return np.maximum(s, floor), has
 
 
+class ThetaMap:
+    """Reparametrisation layer (COEFFICIENTS.md section 2): the fitter optimises a reduced log vector z,
+    expand(z) gives the 24 log coefficients launch.py consumes. Consumers of a result keep reading the
+    expanded theta; the reduced one is stored next to it.
+    'physical' = P1-P5:
+      P1 eps_bf16 = eps_fp8 = eps_tf32 = f_tc (one sustained tensor clock / the datasheet-peak clock)
+      P2 sfu_rate = 16 MUFU/clk/SM x SMs x f_clk x f_tc, f_clk = bf16 peak / (SMs x 4096) (1830 MHz, hopper_facts)
+      P3 t_host(evaluator) = t_pyop + t_drv (an eager launch = one framework op + one driver launch)
+      P4 nvls_bw = link_bw (NVLS bytes cross the same NVLink ports)
+      P5 pcie_bw, pcie_alpha fixed (no launch has PCIe traffic): 64 GB/s per direction (DS) x 0.85, 2 us"""
+    T_DRV_PRIOR = (4e-6, 0.7)    # host driver launch: ~2.5 us graph launch (BLOG_G), cudaLaunchKernel a few us
+
+    def __init__(self, kind, chip):
+        self.kind = kind
+        full = launch.NAMES
+        if kind != "physical":
+            raise SystemExit(f"unknown --theta-map {kind!r}")
+        clk = chip.bf16 / (chip.sms * 4096)
+        self.ties = {"eps_fp8": ("eps_bf16", 0.0), "eps_tf32": ("eps_bf16", 0.0),
+                     "sfu_rate": ("eps_bf16", float(np.log(16 * chip.sms * clk))), "nvls_bw": ("link_bw", 0.0)}
+        self.fixed = {"pcie_bw": float(np.log(64e9 * 0.85)), "pcie_alpha": float(np.log(2e-6))}
+        self.keep = [n for n in full if n not in self.ties and n not in self.fixed]
+        self.rename = {"eps_bf16": "f_tc", "t_host": "t_drv"}
+        self.names = [self.rename.get(n, n) for n in self.keep]
+        A = np.zeros((len(full), len(self.keep))); b = np.zeros(len(full))
+        for q, n in enumerate(self.keep):
+            A[full.index(n), q] = 1.0
+        for k, (j, off) in self.ties.items():
+            A[full.index(k), self.keep.index(j)] = 1.0; b[full.index(k)] = off
+        for k, v in self.fixed.items():
+            b[full.index(k)] = v
+        self.A, self.b = torch.as_tensor(A), torch.as_tensor(b)
+        self.ih, self.ip = full.index("t_host"), full.index("t_pyop")
+
+    def expand(self, z):
+        z = torch.as_tensor(z)
+        th = self.A @ z + self.b
+        # P3: the evaluator's t_host is the eager surcharge t_pyop + t_drv (log-sum-exp in log space)
+        return torch.cat([th[:self.ih], torch.logaddexp(th[self.ih], th[self.ip]).reshape(1), th[self.ih + 1:]])
+
+    def project(self, th_full):
+        """A 24-name log theta -> the reduced vector (ties take the source; t_drv = t_host - t_pyop, >= 0.5 us)."""
+        th_full = np.asarray(th_full, float)
+        z = np.array([th_full[launch.NAMES.index(n)] for n in self.keep])
+        q = self.keep.index("t_host")
+        z[q] = np.log(max(np.exp(th_full[self.ih]) - np.exp(th_full[self.ip]), 5e-7))
+        return z
+
+    def expand_sd(self, z, sd):
+        """Delta-method sd of the expanded log coefficients from the reduced sd (diagonal)."""
+        Jx = torch.autograd.functional.jacobian(self.expand, torch.as_tensor(z, dtype=torch.float64)).numpy()
+        return np.sqrt((Jx ** 2) @ (np.asarray(sd) ** 2))
+
+
+THETA_MAP = ""   # set from --theta-map in main (parent and workers); "" = the 24 coefficients as is
+
+
 class LaunchModel:
-    def __init__(self, form, chip):
+    def __init__(self, form, chip, theta_map=None):
         self.form, self.chip = form, chip
         self.names = launch.NAMES
-        self.prior_mu = launch.PRIOR_MU
-        self.prior_sd = launch.PRIOR_SD
+        self.prior_mu = launch.PRIOR_MU.copy()
+        self.prior_sd = launch.PRIOR_SD.copy()
         self.lo = self.prior_mu - 4.0
         self.hi = self.prior_mu + 4.0
         for k, (lo, hi) in launch.BOUNDS.items():
             i = self.names.index(k)
             self.lo[i], self.hi[i] = np.log(lo), np.log(hi)
+        tm = THETA_MAP if theta_map is None else theta_map
+        self.map = ThetaMap(tm, chip) if tm else None
+        if self.map:   # reduced coordinates: prior and bounds of the kept coefficient (t_drv: its own prior)
+            ix = [launch.NAMES.index(n) for n in self.map.keep]
+            self.names = self.map.names
+            self.prior_mu, self.prior_sd = self.prior_mu[ix], self.prior_sd[ix]
+            self.lo, self.hi = self.lo[ix], self.hi[ix]
+            for k, (j, off) in self.map.ties.items():   # a tie keeps both coefficients' bounds
+                q = self.map.keep.index(j); i = launch.NAMES.index(k)
+                lo_k = np.log(launch.BOUNDS[k][0]) if k in launch.BOUNDS else launch.PRIOR_MU[i] - 4.0
+                hi_k = np.log(launch.BOUNDS[k][1]) if k in launch.BOUNDS else launch.PRIOR_MU[i] + 4.0
+                self.lo[q] = max(self.lo[q], lo_k - off); self.hi[q] = min(self.hi[q], hi_k - off)
+            q = self.names.index("t_drv")
+            self.prior_mu[q], self.prior_sd[q] = np.log(ThetaMap.T_DRV_PRIOR[0]), ThetaMap.T_DRV_PRIOR[1]
+            self.lo[q], self.hi[q] = self.prior_mu[q] - 4.0, self.prior_mu[q] + 4.0
+
+    def full(self, th):
+        """The 24 log coefficients launch.py reads."""
+        return self.map.expand(th) if self.map else th
 
     def predict(self, th, X):
+        th = self.full(th)
         if "C" in X:   # compact structure (X_of): same values as row_time, priced once per unique launch
             return launch.row_time_compact(th, X["C"], self.chip, self.form)
         return launch.row_time(th, X["T"], self.chip, X["n"], self.form)
@@ -146,11 +223,13 @@ INITS = []
 
 
 def fit_predict(form, chip, D, L, sig, w, train, test, starts, hier=False, log=None, X_train=None):
-    f = Fitter(LaunchModel(form, chip), hierarchical=hier)
+    m = LaunchModel(form, chip)
+    f = Fitter(m, hierarchical=hier)
     codes = pd.factorize(D["family"].to_numpy()[train])[0]
     Xtr = X_train if X_train is not None else X_of(L, train)
+    inits = [m.map.project(v) for v in INITS] if m.map else INITS   # warm starts are 24-name log thetas
     f.fit(Xtr, D["t"].to_numpy()[train], sig[train], w[train], codes, starts=starts,
-          adam_steps=150, lbfgs_iter=150, inits=INITS, log=log)
+          adam_steps=150, lbfgs_iter=150, inits=inits, log=log)
     if len(test) == len(train) and len(test) and (test == train).all():
         pred = f.predict(Xtr)
     else:
@@ -169,6 +248,10 @@ def parse_args(argv=None):
     ap.add_argument("--tag", default="b1")
     ap.add_argument("--init", default="", help="comma list of result JSONs whose waves theta are warm starts")
     ap.add_argument("--jobs", type=int, default=1, help="fits run in parallel processes (each fit is unchanged)")
+    ap.add_argument("--no-lower-cache", dest="no_lower_cache", action="store_true",
+                    help="re-lower every table (the lowering cache is neither read nor written)")
+    ap.add_argument("--theta-map", dest="theta_map", default="",
+                    help="fit a reparametrised theta (physical: COEFFICIENTS.md P1-P5); results keep the 24 names")
     ap.add_argument("--worker", default="", help=argparse.SUPPRESS)   # internal: run one fit job
     return ap.parse_args(argv)
 
@@ -183,11 +266,79 @@ def load_inits(a):
             INITS.append(np.array([js["theta"][n] for n in launch.NAMES], float))
 
 
+def table_sample(a, dname, table, group, fn, d, log):
+    """One loaded table -> (rows, launches): audit/lowering exclusions, noise sigma, seed-0 sampling,
+    lowering. A pure function of the loaded rows, the lowering source and the sample spec (cached)."""
+    if "kernel_source" not in d:
+        d["kernel_source"] = table
+    ax = [(ks, c) for (dd, tt, ks, c) in AUDIT_EXCLUDED if dd == dname and tt == table]
+    if ax:
+        xm = pd.Series(list(zip(d["kernel_source"], d["collection"])), index=d.index).isin(ax)
+        if xm.any():
+            log(f"audit-excluded {group}:{table}: {int(xm.sum())} rows")
+            d = d[~xm]
+        if len(d) == 0:
+            return None
+    drop = [ks for (dd, tt, ks) in EXCLUDED if dd == dname and tt == table]
+    if drop:
+        x = d["kernel_source"].isin(drop) | ("*" in drop)
+        if x.any():
+            log(f"excluded {group}:{table}: {int(x.sum())} rows ({sorted(set(drop))})")
+            d = d[~x]
+        if len(d) == 0:
+            return None
+    if "phase" in d and table.startswith("wideep_deepep"):
+        d["kernel_source"] = d["kernel_source"].astype(str) + "/" + d["phase"].astype(str)
+    d["table"], d["group"] = table, group
+    d["family"] = family_of(d, table)
+    sig, has = noise_sigma(d)
+    d["sigma"], d["sigma_measured"] = sig, has
+    d = d.sample(frac=1, random_state=0).groupby(["family", "collection"]).head(
+        max(a.per_family // max(d.groupby("family")["collection"].nunique().max(), 1), 50))
+    d = d.reset_index(drop=True)
+    try:
+        L = fn(d)
+    except Exception as e:  # a broken lowering is reported, never silently dropped
+        print(f"LOWERING FAILED {group}:{table}: {e!r}", file=sys.stderr)
+        return "failed"
+    bad = set(range(len(d))) - set(L["row"].unique())
+    if bad:
+        log(f"{group}:{table}: {len(bad)} rows without launches, dropped from scoring")
+        keep = np.array(sorted(set(range(len(d))) - bad))
+        L = subset(L, keep); d = d.iloc[keep].reset_index(drop=True)
+    L = L[["row", "alt", "stream"] + launch.USED].copy()
+    return d[["group", "table", "family", "collection", "t", "sigma", "sigma_measured"]], L
+
+
+def _audit_digest():
+    h = hashlib.sha256()
+    for f in sorted(glob.glob(os.path.join(os.path.dirname(HERE), "audit", "audit_*.json"))):
+        h.update(os.path.basename(f).encode() + b"\0" + open(f, "rb").read())
+    return h.hexdigest()
+
+
 def load_sample(a):
     """The sample: every lowered table, audit/lowering exclusions, seed-0 sampling. Returns D (rows),
-    L (launches; only the columns the fit reads), sig, w."""
+    L (launches; only the columns the fit reads), sig, w. Each table's (rows, launches) comes from the
+    lowering cache (lowercache.py) when its loaded rows, lowering-source closure and sample spec are
+    unchanged; --no-lower-cache re-lowers everything (and does not write the cache)."""
+    import lowercache
     frames, Ls, off = [], [], 0
-    for (dname, table), (group, fn, loader) in tables().items():
+    mods = {}
+    for f in sorted(glob.glob(os.path.join(HERE, "lower_*.py"))):
+        mods[os.path.basename(f)[6:-3]] = f
+    seeds = {g: [f, common.__file__, launch.__file__] for g, f in mods.items()}
+    # the group's lowering + the plumbing table_sample calls (its own code is in `code`); hashed
+    # BEFORE the lowerings are imported and again after they ran: an entry is written only if the
+    # source did not change in between (another editor), so no entry holds code its key does not name
+    src = {g: lowercache.sources_digest(sd) for g, sd in seeds.items()}
+    tabs = tables()   # fills EXCLUDED (any module may exclude any table: part of every key)
+    code = lowercache.code_digest(table_sample, family_of, shape_key, noise_sigma, subset, META, MAD,
+                                  launch.USED, sorted(EXCLUDED.items()), sorted(AUDIT_EXCLUDED.items()))
+    audit = _audit_digest()
+    stats = {"hit": 0, "miss": 0}
+    pending = []
+    for (dname, table), (group, fn, loader) in tabs.items():
         if a.only and group not in a.only.split(","):
             continue
         try:
@@ -195,47 +346,42 @@ def load_sample(a):
         except (ValueError, KeyError) as e:
             print(f"LOAD FAILED {group}:{table}: {e!r}", file=sys.stderr)
             continue
-        if "kernel_source" not in d:
-            d["kernel_source"] = table
-        ax = [(ks, c) for (dd, tt, ks, c) in AUDIT_EXCLUDED if dd == dname and tt == table]
-        if ax:
-            xm = pd.Series(list(zip(d["kernel_source"], d["collection"])), index=d.index).isin(ax)
-            if xm.any():
-                print(f"audit-excluded {group}:{table}: {int(xm.sum())} rows", file=sys.stderr)
-                d = d[~xm]
-            if len(d) == 0:
+        k = lowercache.key("breadth-table", src[group], code, audit, lowercache.frame_digest(d),
+                           dname, table, group, a.sku, a.per_family)
+        hit = None if getattr(a, "no_lower_cache", False) else lowercache.get("breadth", k)
+        if hit:
+            fr, meta = hit
+            for m in meta.get("log", []):
+                print(m, file=sys.stderr)
+            dd, L = fr["rows"], fr["launches"]
+            stats["hit"] += 1
+        else:
+            logs = []
+
+            def log(m):
+                logs.append(m); print(m, file=sys.stderr)
+            r = table_sample(a, dname, table, group, fn, d, log)
+            if r is None or r == "failed":
                 continue
-        drop = [ks for (dd, tt, ks) in EXCLUDED if dd == dname and tt == table]
-        if drop:
-            x = d["kernel_source"].isin(drop) | ("*" in drop)
-            if x.any():
-                print(f"excluded {group}:{table}: {int(x.sum())} rows ({sorted(set(drop))})", file=sys.stderr)
-                d = d[~x]
-            if len(d) == 0:
-                continue
-        if "phase" in d and table.startswith("wideep_deepep"):
-            d["kernel_source"] = d["kernel_source"].astype(str) + "/" + d["phase"].astype(str)
-        d["table"], d["group"] = table, group
-        d["family"] = family_of(d, table)
-        sig, has = noise_sigma(d)
-        d["sigma"], d["sigma_measured"] = sig, has
-        d = d.sample(frac=1, random_state=0).groupby(["family", "collection"]).head(
-            max(a.per_family // max(d.groupby("family")["collection"].nunique().max(), 1), 50))
-        d = d.reset_index(drop=True)
-        try:
-            L = fn(d)
-        except Exception as e:  # a broken lowering is reported, never silently dropped
-            print(f"LOWERING FAILED {group}:{table}: {e!r}", file=sys.stderr)
-            continue
-        bad = set(range(len(d))) - set(L["row"].unique())
-        if bad:
-            print(f"{group}:{table}: {len(bad)} rows without launches, dropped from scoring", file=sys.stderr)
-            keep = np.array(sorted(set(range(len(d))) - bad))
-            L = subset(L, keep); d = d.iloc[keep].reset_index(drop=True)
-        L = L[["row", "alt", "stream"] + launch.USED].copy(); L["row"] += off; off += len(d)
-        frames.append(d[["group", "table", "family", "collection", "t", "sigma", "sigma_measured"]]); Ls.append(L)
-        print(f"loaded {group}:{table} rows={len(d)} launches={len(L)}", file=sys.stderr, flush=True)
+            dd, L = r
+            stats["miss"] += 1
+            if not getattr(a, "no_lower_cache", False):
+                pending.append((group, k, {"rows": dd, "launches": L}, {"log": logs}))
+        L = L.copy(); L["row"] += off; off += len(dd)
+        frames.append(dd); Ls.append(L)
+        print(f"loaded {group}:{table} rows={len(dd)} launches={len(L)}" + (" (cached)" if hit else ""),
+              file=sys.stderr, flush=True)
         del d
+    stale = set()
+    for group, k, fr, meta in pending:
+        if group not in stale and lowercache.sources_digest(seeds[group]) != src[group]:
+            stale.add(group)
+        if group not in stale:
+            lowercache.put("breadth", k, fr, meta)
+    if stale:
+        print(f"lowering cache: NOT written for {sorted(stale)}: their source changed during this run",
+              file=sys.stderr, flush=True)
+    print(f"lowering cache: {stats['hit']} tables hit, {stats['miss']} lowered", file=sys.stderr, flush=True)
     D = pd.concat(frames, ignore_index=True)
     L = pd.concat(Ls, ignore_index=True)
     del frames, Ls
@@ -278,8 +424,10 @@ def peak_mb(who=resource.RUSAGE_SELF):
 
 def fingerprint(a, D, L):
     h = hashlib.sha256()
-    h.update(json.dumps({k: getattr(a, k) for k in ("sku", "per_family", "only", "folds", "starts", "init")},
-                        sort_keys=True).encode())
+    spec = {k: getattr(a, k) for k in ("sku", "per_family", "only", "folds", "starts", "init")}
+    if getattr(a, "theta_map", ""):
+        spec["theta_map"] = a.theta_map   # absent when unset: fingerprints of earlier runs are unchanged
+    h.update(json.dumps(spec, sort_keys=True).encode())
     for x in (D["t"].to_numpy(), D["sigma"].to_numpy(), pd.factorize(D["family"])[0], L.to_numpy(np.float64)):
         h.update(np.ascontiguousarray(x).tobytes())
     for pth in filter(None, a.init.split(",")):
@@ -287,8 +435,16 @@ def fingerprint(a, D, L):
     return h.hexdigest()[:16]
 
 
+CACHE = os.environ.get("BLIS_INV_CACHE", os.path.expanduser("~/.cache/blis-invariance"))
+
+
 def ckpt_dir(a):
-    return os.path.join(HERE, "results", f"ckpt-{a.sku}-{a.tag}")
+    """Checkpoints and the cached sample (large, rewritten often) live outside OneDrive; the result
+    JSON and status stay in results/. A run tagged before the move keeps its in-repo directory."""
+    old = os.path.join(HERE, "results", f"ckpt-{a.sku}-{a.tag}")
+    if os.path.isdir(old):
+        return old
+    return os.path.join(CACHE, "breadth", f"ckpt-{a.sku}-{a.tag}")
 
 
 def run_job(a, j, D, L, sig, w, X_all=None):
@@ -368,7 +524,10 @@ def assemble(a, D, fams):
                     pr[R[f"{split}-{k}"]["test"]] = R[f"{split}-{k}"]["pred"]
             out[split] = pr
         offs, tau = R["hier-0"]["offsets"], float(R["hier-0"]["tau"])
-        theta = R["in-0"]["theta"]
+        m = LaunchModel(form, chip)
+        z = R["in-0"]["theta"]; z_sd = R["in-0"]["laplace_sd"]
+        theta = m.full(torch.as_tensor(np.clip(z, m.lo, m.hi))).numpy() if m.map else z   # 24 names, log
+        theta_sd = m.map.expand_sd(np.clip(z, m.lo, m.hi), z_sd) if m.map else z_sd
         fam_codes = pd.factorize(D["family"].to_numpy())[1]
         err = {k: np.abs(out[k].to_numpy() / D["t"].to_numpy() - 1) for k in ("in", "S1", "S2")}
         err["bias_in"] = np.log(out["in"].to_numpy() / D["t"].to_numpy())   # signed: + = over-predicts
@@ -376,12 +535,13 @@ def assemble(a, D, fams):
             n=("t", "size"), floor=("floor", "median"), measured=("sigma_measured", "mean"),
             **{k: (k, "median") for k in ("in", "S1", "S2", "bias_in")})
         tab["offset"] = pd.Series(offs, index=fam_codes).reindex(tab.index.get_level_values(1)).to_numpy()
-        m = LaunchModel(form, chip)
-        at_bound = [n for n, v, lo, hi in zip(launch.NAMES, theta, m.lo, m.hi) if v <= lo + 1e-3 or v >= hi - 1e-3]
+        at_bound = [n for n, v, lo, hi in zip(m.names, z, m.lo, m.hi) if v <= lo + 1e-3 or v >= hi - 1e-3]
+        red = {"theta_map": m.map.kind, "theta_reduced": dict(zip(m.names, np.round(z, 4).tolist())),
+               "theta_reduced_sd": dict(zip(m.names, np.round(z_sd, 4).tolist()))} if m.map else {}
         res["forms"][form] = {
             "at_bound": at_bound,
             "theta": dict(zip(launch.NAMES, np.round(theta, 4).tolist())),
-            "theta_sd": dict(zip(launch.NAMES, np.round(R["in-0"]["laplace_sd"], 4).tolist())),
+            "theta_sd": dict(zip(launch.NAMES, np.round(theta_sd, 4).tolist())), **red,
             "tau": tau, "per_family": tab.reset_index().round(4).to_dict(orient="records"),
             "per_group": D.assign(**err).groupby("group")[["in", "S1", "S2"]].median().round(4).to_dict(orient="index"),
         }
@@ -404,7 +564,9 @@ def write_status(a, **kw):
 
 
 def main():
+    global THETA_MAP
     a = parse_args()
+    THETA_MAP = a.theta_map
     load_inits(a)
     t0 = time.time()
     d = ckpt_dir(a)

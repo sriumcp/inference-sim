@@ -358,23 +358,67 @@ def mqa_logits_ragged(row, Mq, nh, hd, pairs, out_elems, graph, cite, guessed=1,
                          graph=graph, guessed=guessed, cite=cite)]
 
 
-def mqa_logits_paged(row, b, next_n, nh, hd, ctx_len, kv_unique_tok, graph, cite, guessed=1):
-    """DeepGEMM sm90_fp8_paged_mqa_logits: persistent over num_sms, work split into
-    split_kv = block_kv*4 = 256-token chunks per (batch row) via get_paged_mqa_logits_metadata
-    (DG:csrc/jit_kernels/impls/smxx_fp8_paged_mqa_logits.hpp:57-62,177-181). The schedule-metadata
+def persistent_per_cta(ntask, sms=SMS):
+    """A persistent kernel whose CTAs each walk a contiguous, balanced task range through ONE continuous
+    pipeline (no per-task prologue/epilogue, the stage ring is not drained between tasks): one launch unit
+    per resident CTA. Returns (units, tasks per unit, skew = busiest CTA's tasks / mean)."""
+    ntask = np.maximum(np.asarray(ntask, float), 1.0)
+    units = np.minimum(ntask, sms)
+    per = ntask / units
+    skew = np.where(ntask > sms, np.ceil(ntask / sms) / per, 1.0)
+    return units, per, skew
+
+
+def paged_c4_tasks(P, n, split=256):
+    """sum_{i=1..n} ceil(max(floor((P+i)/4), 1) / split): the scheduler's task count for n query rows whose
+    causal c4 lengths are clamp((P+i)//4, 1) (AIC collectors: sglang per request, vLLM over the packed rows)."""
+    P = np.asarray(P, np.int64); n = np.asarray(n, np.int64)
+    top = int((P + n).max()) + 1
+    j = np.arange(top + 1)
+    g = np.concatenate([[0], np.cumsum(np.ceil(np.maximum(j[1:] // 4, 1) / split))])
+    return (g[P + n] - g[P]).astype(float)
+
+
+# Round 3: DeepGEMM sm90_fp8_paged_mqa_logits, read at every pin that ran (sgl-project/DeepGEMM@v0.1.3, @v0.2.0;
+# deepseek-ai/DeepGEMM@891d57b4 identical; @a6b593d2 / vllm-project/DeepGEMM@e1f418c2 add KV multicast only for next_n == 4).
+#   host (v0.1.3 csrc/apis/attention.hpp:fp8_fp4_paged_mqa_logits -> jit_kernels/impls/smxx_fp8_fp4_paged_mqa_logits.hpp):
+#     split_kv = 256 (attention.hpp "constexpr int split_kv = 256"), mma_m 64 on SM90 -> 4 math warpgroups + 128 TMA threads,
+#     grid = num_sms, launch_bounds(640, 1) (sm90_fp8_paged_mqa_logits.cuh:29) -> one CTA per SM
+#   scheduler (scheduler/paged_mqa_logits.cuh:42-118 metadata, :215-233 fetch_next_task): tasks = sum over rows of
+#     ceil(context_len / 256), split into num_sms contiguous ranges of floor/ceil(total / num_sms) tasks
+#   per task (cuh:230-330): each math WG takes one 64-token block (kv_idx + kv_group_idx; blocks past num_kv are still
+#     computed), wgmma [64 kv x next_n*heads] x 128 fp8, warpgroup_wait<0>, then ReLU * weight, intra-thread sum, 2
+#     __shfl_xor rounds, 2 stores; 3-stage KV ring per WG, Q ring 3 stages, never drained across tasks or rows.
+#   => one launch unit per CTA (persistent_per_cta), ilp 4 (the 4 WGs drift on different blocks), per WG per block
+#      3 dependent on-chip steps (wgmma wait, 2 shuffle rounds); no per-task CTA prologue.
+DG_PAGED_R3 = ("sgl-project/DeepGEMM@v0.1.3:csrc/apis/attention.hpp (split_kv 256); "
+               "csrc/jit_kernels/impls/smxx_fp8_fp4_paged_mqa_logits.hpp (4 math WGs, grid num_sms); "
+               "deep_gemm/include/deep_gemm/impls/sm90_fp8_paged_mqa_logits.cuh:29,143-330; scheduler/paged_mqa_logits.cuh:42-118,215-233")
+DG_PAGED_CHAIN = 3.0
+
+
+def mqa_logits_paged(row, b, next_n, nh, hd, ctx_len, kv_unique_tok, graph, cite, guessed=1, ntask=None):
+    """DeepGEMM sm90_fp8_paged_mqa_logits (round 3 structure, DG_PAGED_R3). ntask = scheduler tasks (256-token
+    splits summed over rows); default b * ceil(ctx/256) when only a mean context is known. The schedule-metadata
     kernel runs outside the timed call in the kernel-level benches and is omitted (guessed for modules)."""
     row = np.asarray(row)
-    b = np.asarray(b, float)
-    ctx = np.asarray(ctx_len, float)
-    chunks = np.maximum(cdiv(ctx, 256), 1)
-    units = b * chunks
-    tc = 2 * nh * hd * 256 * next_n
-    cc = 2 * nh * 256 * next_n * 2
-    l2 = units * 256 * (hd + 4) + b * next_n * nh * (hd + 4)
-    hbm = np.minimum(l2, np.asarray(kv_unique_tok, float) * (hd + 4)) + b * next_n * ctx * 4 + b * next_n * nh * (hd + 4)
-    main = launch.frame(row, name="fp8_paged_mqa_logits", grid=np.minimum(units, SMS), occ=1.0, persistent=1, units=units,
-                        u_tc_fp8=tc, u_cc=cc, hbm_bytes=hbm + b * next_n * ctx * 0, l2_bytes=np.maximum(l2, hbm),
-                        graph=graph, guessed=guessed, cite=cite)
+    n = len(row)
+    b = np.broadcast_to(np.asarray(b, float), (n,))
+    ctx = np.broadcast_to(np.asarray(ctx_len, float), (n,))
+    nh = np.broadcast_to(np.asarray(nh, float), (n,))
+    hd = np.broadcast_to(np.asarray(hd, float), (n,))
+    nt = b * np.maximum(cdiv(ctx, 256), 1) if ntask is None else np.asarray(ntask, float)
+    units, per, skew = persistent_per_cta(nt)
+    tc = 2 * nh * hd * 256 * next_n                       # 4 WGs x 64 tokens x (next_n*nh) x hd per task
+    cc = 256 * next_n * nh * 3 + 4 * 128 * 12          # per accum: fmax, fmul, fadd; scales, shuffles, stores
+    kv_task = 256 * (hd + 4)
+    l2 = nt * kv_task + b * next_n * nh * (hd + 4) + nt * 256 * next_n * 4
+    hbm = (np.minimum(nt * kv_task, np.asarray(kv_unique_tok, float) * (hd + 4)) + nt * 256 * next_n * 4
+           + b * next_n * nh * (hd + 4))
+    main = launch.frame(row, name="fp8_paged_mqa_logits", grid=units, occ=1.0, persistent=1, units=units,
+                        u_tc_fp8=tc * per, u_cc=cc * per, ilp=4.0, u_chain=DG_PAGED_CHAIN * per, skew=skew,
+                        hbm_bytes=hbm, l2_bytes=np.maximum(l2, hbm),
+                        graph=graph, guessed=guessed, cite=cite + "; " + DG_PAGED_R3)
     return [main]
 
 
@@ -394,6 +438,75 @@ def topk_radix(row, rows, L, topk, graph, cite, flat=False, guessed=1, name="top
     hbm = rows * L * 4 + rows * topk * 4 * 2
     return [launch.frame(row, name=name, grid=rows, occ=2.0, u_cc=per_row_cc, hbm_bytes=hbm,
                          l2_bytes=hbm + rows * L * 4 * (passes - 1), dep=passes + 1, graph=graph, guessed=guessed, cite=cite)]
+
+
+def c4_row_stats(P, n, K, ratio=4):
+    """Over query rows i = 1..n with causal compressed length c = max((P+i)//ratio, 1): (number of rows with c > K,
+    sum of c over those rows, max c). Rows with c <= K take the kernels' trivial path."""
+    P = np.asarray(P, np.int64); n = np.asarray(n, np.int64); K = np.broadcast_to(np.asarray(K, np.int64), P.shape)
+    top = int((P + n).max()) + 1
+    j = np.arange(top + 1)
+    c = np.maximum(j // ratio, 1)
+    nl = np.zeros(len(P)); sl = np.zeros(len(P))
+    for k in np.unique(K):
+        m = K == k
+        big = (c > k) & (j > 0)
+        g1 = np.cumsum(big); g2 = np.cumsum(np.where(big, c, 0))
+        nl[m] = g1[(P + n)[m]] - g1[P[m]]
+        sl[m] = g2[(P + n)[m]] - g2[P[m]]
+    return nl, sl, np.maximum((P + n) // ratio, 1).astype(float)
+
+
+# Round 3: sglang DeepSeek-V4 topk_transform_512 v1 (sglang@v0.5.14:python/sglang/jit_kernel/csrc/deepseek_v4/topk_v1.cuh;
+# sglang@v0.5.21:python/sglang/kernels/jit/csrc/deepseek_v4/topk_v1.cuh, same radix body, block 1024 = kMaxTopK at :26).
+#   launch :336 (v0.5.21 :348): grid = rows, block = kTopKBlockSize (SGL_TOPK at 0.5.14: 512 Flash / 1024 Pro; 1024 at
+#   0.5.21), 64 KB dynamic smem. seq_len <= K: naive_transform (:247-248, one page-table gather + write).
+#   radix_topk (:73-228): stage 1 loop over the row (:110-113: load, convert_to_uint8, shared atomicAdd), 8-step
+#   __syncthreads cumsum (:90-105), threshold. If the coarse bin settles the top-K (remain 0, the top_last case: the
+#   non-selected scores share one or two 8-bit bins) one more pass collects (:126-133). Otherwise (flat: every score in one
+#   bin) a second pass that atomically appends every tied index (atomicAdd with return, :142-157) and 4 refine rounds over
+#   min(len, 8192) smem-listed indices, each a cumsum plus a gather pass (:161-227), then the page-table transform (:253-259).
+#   Each loop iteration of a thread: one global load whose value feeds the shared atomic; the loops have runtime bounds and
+#   no unroll pragma (unroll not read from SASS: guessed) -> one dependent L2 round trip per iteration (u_gdep), the
+#   returning atomics (:142-157, :199-224) one on-chip dependent step per iteration (u_chain), each cumsum 8 steps.
+TOPK_V1_R3 = ("sglang@v0.5.14:python/sglang/jit_kernel/csrc/deepseek_v4/topk_v1.cuh:73-263,336 (radix passes; grid rows, "
+              "block SGL_TOPK); sglang@v0.5.21:python/sglang/kernels/jit/csrc/deepseek_v4/topk_v1.cuh:26,84-240,348 (block 1024)")
+
+
+def topk_v1_dsv4(row, rows, n_long, sum_long, Lmax, K, thr, flat, graph, cite, guessed=1, name="topk_transform_512_v1",
+                 buf=8192.0, occ=None, src=TOPK_V1_R3):
+    """One CTA per score row (TOPK_V1_R3). rows = all CTAs; n_long / sum_long: rows with length > K and their total
+    length (the radix path); the rest take naive_transform. thr = block threads."""
+    row = np.asarray(row)
+    n = len(row)
+    bc = lambda a: np.broadcast_to(np.asarray(a, float), (n,))
+    rows, n_long, sum_long, Lmax, K, thr = (bc(a) for a in (rows, n_long, sum_long, Lmax, K, thr))
+    flat = np.broadcast_to(np.asarray(flat, bool), (n,))
+    rows = np.maximum(rows, 1)
+    Ll = np.where(n_long > 0, sum_long / np.maximum(n_long, 1), 0.0)        # mean length of a radix row
+    it = np.ceil(Ll / thr)                                                    # loop iterations per thread per pass
+    ref = np.ceil(np.minimum(Ll, buf) / thr)                                  # refine-round iterations (flat)
+    # per radix row: global passes (gdep each iteration), returning-atomic iterations, cumsum steps
+    gdep_r = np.where(flat, 2 * it + 4 * ref, 2 * it) + 1                    # + page-table gather of the output
+    chain_r = np.where(flat, it + 4 * ref + 8 * 5, 8 + 2)                    # flat: pass-2 + refine returns, 5 cumsums
+    elems_r = np.where(flat, 2 * Ll + 4 * np.minimum(Ll, buf), 2 * Ll)
+    ops_r = elems_r * 10 + K * 6                                              # cvt/compare/atomic issue per element
+    fl = n_long / rows                                                        # fraction of CTAs on the radix path
+    u_gdep = fl * gdep_r + (1 - fl) * 1.0
+    u_chain = fl * chain_r
+    u_cc = fl * ops_r + (1 - fl) * K * 4
+    itm = np.ceil(Lmax / thr); refm = np.ceil(np.minimum(Lmax, buf) / thr)
+    gdep_max = np.where(Lmax > K, np.where(flat, 2 * itm + 4 * refm, 2 * itm) + 1, 1.0)
+    if occ is None:   # v1: 64 KB smem/CTA (3 fit in 228 KB); 2048 threads/SM -> 2 at 1024
+        occ = np.where(thr <= 512, 3.0, 2.0)
+    occ = np.broadcast_to(np.asarray(occ, float), (n,))
+    waves = np.maximum(np.ceil(rows / (SMS * occ)), 1)
+    # rows are independent CTAs: the busiest SM runs waves x mean plus one longest row's excess (tail)
+    skew = 1 + np.maximum(gdep_max / np.maximum(u_gdep, 1e-9) - 1, 0) / waves
+    hbm = sum_long * 4 + rows * K * 4 * 2 + rows * (K / 64) * 4
+    l2 = hbm + np.where(flat, sum_long * 4 + n_long * 4 * np.minimum(Ll, buf) * 4, sum_long * 4)
+    return [launch.frame(row, name=name, grid=rows, occ=occ, u_cc=u_cc, u_gdep=u_gdep, u_chain=u_chain, skew=skew,
+                         hbm_bytes=hbm, l2_bytes=l2, graph=graph, guessed=guessed, cite=cite + "; " + src)]
 
 
 def cat(parts):
@@ -828,9 +941,16 @@ def glm5_topk(df):
     r = np.arange(len(df))
     bs, isl, pre = (df[c].to_numpy(float) for c in ("batch_size", "isl", "step"))
     flat = df["score_mode"].astype(str).to_numpy() == "flat"
-    L = pre + (isl + 1) / 2
-    return _recite(cat(topk_radix(r, bs * isl, L, 2048, 1, "SGL@v0.5.14:sgl-kernel/csrc/elementwise/topk.cu:24,94-98,254-350; "
-                          + AIC_GLM5 + ":300-470", flat=flat, name="fast_topk_transform_fused")), df, "sparse_attention")
+    # round 3: the same radix body as DSV4 v1 (sglang@v0.5.14:sgl-kernel/csrc/elementwise/topk.cu:90-252, adapted from
+    # TileLang topk_selector): TopK 2048, kThreadsPerBlock 1024 (:23-24), refine buffer kSmem/8 = 4096 per round (:38,96);
+    # topk_transform_prefill_kernel / _decode_kernel (:300-350 / :269-298), grid = rows (:65), 2 CTAs/SM (1024 threads).
+    # Row lengths = past + i + 1 per request (AIC glm5_dsa_sparse_modules.py:266-272); score chunking above 8e6
+    # elements (:183-208) splits only shapes beyond the 0.2 x free-memory budget and is not modelled (guessed).
+    nl, sl, lm = c4_row_stats(pre + 1, isl, 2048, ratio=1)
+    return _recite(cat(topk_v1_dsv4(r, bs * isl, nl * bs, sl * bs, lm, 2048, 1024, flat, 1,
+                                    "SGL@v0.5.14:sgl-kernel/csrc/elementwise/topk.cu:23-24,38,65,90-252,300-350; " + AIC_GLM5 + ":259-470",
+                                    name="fast_topk_transform_fused", buf=4096.0, occ=2.0,
+                                    src="sglang@v0.5.14:sgl-kernel/csrc/elementwise/topk.cu (radix as topk_v1)")), df, "sparse_attention")
 
 
 def glm5_dsa_attn(df):
@@ -855,8 +975,11 @@ def dsv4_paged_mqa(df):
     ctx = np.where(vl, (pre + (M + 1) / 2) / 4, (pre + (isl + 1) / 2) / 4)
     ctx = np.maximum(ctx, 1)
     uniq = np.maximum(np.where(vl, (pre + M) / 4, (pre + isl) / 4), 1)
+    # round 3: exact scheduler task count from the collectors' context_lens (sglang per request, vLLM packed rows)
+    nt = np.where(vl, paged_c4_tasks(pre, M), bs * paged_c4_tasks(pre, isl))
     return _recite(cat(mqa_logits_paged(r, M, 1, 64, 128, ctx, uniq, 1,
-                                DG + ":csrc/jit_kernels/impls/smxx_fp8_paged_mqa_logits.hpp:57-62,177-181; " + AIC_DSV4K + ":428-487")), df, "sparse_attention")
+                                DG + ":csrc/jit_kernels/impls/smxx_fp8_paged_mqa_logits.hpp:57-62,177-181; " + AIC_DSV4K + ":428-487",
+                                ntask=nt)), df, "sparse_attention")
 
 
 def dsv4_topk_calib(df):
@@ -885,15 +1008,11 @@ def dsv4_topk_calib(df):
     parts = []
     v1 = ks == "topk_transform_v1"
     if v1.any():
+        # round 3: per-row radix structure (topk_v1_dsv4); row lengths per request from the collector's seq_lens
         thr = np.where(v21[v1], 1024, topk[v1])
-        for t_ in np.unique(thr):
-            m = thr == t_
-            fr = topk_radix(r[v1][m], rows[v1][m], L[v1][m], topk[v1][m], 1,
-                            "SGL@v0.5.14:python/sglang/jit_kernel/csrc/deepseek_v4/topk_v1.cuh:14-19 (CTA = SGL_TOPK threads; "
-                            "v0.5.21 kernels/jit/csrc/deepseek_v4/topk_v1.cuh:26,348: 1024); " + AIC_DSV4K + ":1094-1215",
-                            flat=flat[v1][m], name="topk_transform_512_v1", guessed=0)
-            fr[0]["occ"] = 3.0 if t_ == 512 else 2.0
-            parts += fr
+        nl, sl, lm = c4_row_stats(pre[v1], isl[v1], topk[v1])
+        parts += topk_v1_dsv4(r[v1], rows[v1], nl * bs[v1], sl * bs[v1], lm, topk[v1], thr, flat[v1], 1,
+                              AIC_DSV4K + ":1094-1215 (rows bs*isl, seq_lens causal//4 per request, page_size 64)")
     v2 = ~v1
     if v2.any():
         ri, R, Lv, Lm, tk, fl, g21 = r[v2], rows[v2], L[v2], Lmax[v2], topk[v2], flat[v2], v21[v2]

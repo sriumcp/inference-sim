@@ -23,6 +23,19 @@ import torch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+
+
+def _compose_src():
+    """Digest of compose.py's import closure (lowercache.py), loaded by path."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lowercache", os.path.join(os.path.dirname(HERE), "lowercache.py"))
+    m = sys.modules.get("lowercache")
+    if m is None:
+        m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); sys.modules["lowercache"] = m
+    return m.sources_digest([os.path.join(HERE, "compose.py")])
+
+
+_COMPOSE_SRC = _compose_src()   # hashed before compose and the lowerings are imported
 import compose as C  # noqa: E402
 import launch  # noqa: E402
 
@@ -60,6 +73,69 @@ def step_floor(cur):
                                  floor=1.4826 * np.median(np.abs(g - np.median(g))) / np.sqrt(2),
                                  shift=float(np.median(g))))
     return pd.DataFrame(rows)
+
+
+# ------------------------------------------------------------------ composition, cached and parallel
+# compose(d, dist) (the lowering of every FPM row) does not read theta: it is cached on disk
+# (lowercache.py) keyed by the dev rows' content, the dist and the import closure of compose.py;
+# a theta-only rerun reads it back, a cache miss lowers each dist in its own process.
+def _lc():
+    """lowercache.py (experiment dir; on sys.path once compose.py is imported)."""
+    import lowercache
+    return lowercache
+
+
+def _compose_key(d, dist, src=None):
+    lowercache = _lc()
+    return lowercache.key("fpm-compose", src or _COMPOSE_SRC, lowercache.frame_digest(d), dist)
+
+
+def _compose_worker(args):
+    d, dist, cfg = args
+    if cfg is not None:            # lower_moe's tuned-config snapshot, read once by the parent: the
+        C.LM._CFG = cfg            # workers never read the file while another rewrites it
+    ops, L, g = C.compose(d, dist=dist)
+    return ops, L, g
+
+
+def _pack(ops, L, g):
+    fr = {"ops": ops, "g": g}
+    fr.update({"L." + op: x for op, x in L.items()})
+    return fr
+
+
+def _unpack(fr):
+    return fr["ops"], {k[2:]: v for k, v in fr.items() if k.startswith("L.")}, fr["g"]
+
+
+def compose_all(d, dists, jobs=0, use_cache=True):
+    """{dist: (ops, launches, g)}, equal to C.compose(d, dist) (verified bit-identical)."""
+    import concurrent.futures as cf
+    import multiprocessing as mp
+    lowercache = _lc()
+    out, miss = {}, []
+    keys = {dist: _compose_key(d, dist) for dist in dists}
+    for dist in dists:
+        hit = lowercache.get("fpm-compose", keys[dist]) if use_cache else None
+        if hit:
+            out[dist] = _unpack(hit[0])
+        else:
+            miss.append(dist)
+    print(f"compose: {len(dists) - len(miss)} dists cached, {len(miss)} lowered", file=sys.stderr, flush=True)
+    if len(miss) > 1 and jobs != 1:
+        cfg = C.LM._cfg_cache() if hasattr(C.LM, "_cfg_cache") else None
+        with cf.ProcessPoolExecutor(min(len(miss), jobs or len(miss)), mp_context=mp.get_context("spawn")) as ex:
+            res = list(ex.map(_compose_worker, [(d, dist, cfg) for dist in miss]))
+    else:
+        res = [C.compose(d, dist=dist) for dist in miss]
+    fresh = use_cache and miss and _compose_src() == _COMPOSE_SRC   # unchanged while it ran
+    if use_cache and miss and not fresh:
+        print("compose: cache NOT written: the lowering source changed during this run", file=sys.stderr)
+    for dist, r in zip(miss, res):
+        out[dist] = r
+        if fresh:
+            lowercache.put("fpm-compose", keys[dist], _pack(*r))
+    return out
 
 
 def score(d, pred, label):
@@ -118,6 +194,9 @@ def main():
                          " the rest are sensitivity only")
     ap.add_argument("--baseline", action="store_true")
     ap.add_argument("--out", default=os.path.join(HERE, "results"))
+    ap.add_argument("--jobs", type=int, default=1, help="processes for uncached dists (1 = serial, the fastest measured: uniform_random dominates; 0 = one per dist)")
+    ap.add_argument("--no-lower-cache", dest="no_lower_cache", action="store_true",
+                    help="re-lower every dist (the lowering cache is neither read nor written)")
     a = ap.parse_args()
     pd.set_option("display.width", 250); pd.set_option("display.max_columns", 40)
     d = load_dev()
@@ -126,9 +205,14 @@ def main():
     hterms = C.host_terms(d, th) if hasattr(C, "host_terms") else None
     tabs, preds = [], {}
     dists = a.dists.split(",")
+    composed = compose_all(d, dists, a.jobs, not a.no_lower_cache)
     for dist in dists:
-        ops, L, g = C.compose(d, dist=dist)
+        ops, L, g = composed[dist]
         C.self_check(L)
+        # price() selects each op's rows with ops.op == op: a categorical makes that an integer
+        # compare (same mask, same rows, same order)
+        ops = ops.assign(op=ops["op"].astype("category"))
+        ops.attrs = composed[dist][0].attrs
         if dist == dists[0]:
             variants = [("sum", False, None), ("overlap", True, None)]
             if host is not None:

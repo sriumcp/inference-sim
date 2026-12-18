@@ -261,7 +261,7 @@ def tiny(rows, name, cite, guessed=0, dep=1.0, threads=32):
 def fa_core(rows, *, b, sq, sk, H, Hkv, d, dv, causal, wl, elem_q, elem_kv, BM, BN, pack, splits,
             name, cite, guessed=0, d_mma=None, dv_mma=None, occ=1.0, persistent=True, dep=1.0,
             out_elem=2.0, extra_cc_per_iter=0.0, tc_fp8=None, qk_mult=1.0, cc_only=False,
-            mma_v2=0.0, fp8_promote=None, gdep_per_iter=0.0, chain_per_iter=0.0, ilp=1.0):
+            mma_v2=0.0, fp8_promote=None, gdep_per_iter=0.0, chain_per_iter=0.0, ilp=1.0, cycle=None):
     """Price one flash-attention forward main kernel (FA3/FA4/FMHA-like tile loop).
     All arguments are numpy arrays aligned with `rows` except name/cite.
     Per KV-block iteration of a (BM x BN) tile: QK^T 2*BM*BN*d + PV 2*BM*BN*dv tensor FLOPs (padded
@@ -312,7 +312,19 @@ def fa_core(rows, *, b, sq, sk, H, Hkv, d, dv, causal, wl, elem_q, elem_kv, BM, 
     l2 = q_b * np.maximum(1, splits) + iters_total * BN * (d + dv) * elem_kv * np.where(pack, 1, 1) + o_b
     l2 = np.maximum(l2, hbm)
     grid = np.minimum(units, slots) if persistent else units
-    return L(rows, name=name, grid=grid, occ=occ, persistent=int(persistent), units=units,
+    # Pipeline fields (form cycle, SCHEMA.md), only when the caller passes the kernel's pipeline
+    # structure: per KV block the producer loads one K and one V tile (BN rows; PackGQA: one load
+    # serves the pack), the Q tile once per tile (prologue), O (or O_partial fp32 + LSE) once
+    # (epilogue, normalised by 1/row_sum: BM*dv FP32 ops). The fill's round trip is the prologue's
+    # lat, so it leaves `dep`.
+    pipe = {}
+    if cycle is not None:
+        epi_b = np.where(splits > 1, BM * (dv * 4 + 4), BM * dv * out_elem)
+        pipe = dict(n_iter=it_unit_mean, st_bytes=BN * (d + dv) * elem_kv, stages=cycle["stages"],
+                    pro_bytes=BM * d * elem_q, epi_bytes=epi_b, epi_cc=BM * dv_mma,
+                    pro_hidden=cycle["pro_hidden"], epi_hidden=cycle["epi_hidden"])
+        dep = np.maximum(np.asarray(dep, float) - 1.0, 0.0)
+    return L(rows, name=name, grid=grid, occ=occ, persistent=int(persistent), units=units, **pipe,
              u_tc_bf16=np.where(fp8, 0.0, tc), u_tc_fp8=np.where(fp8, tc, 0.0),
              u_cc=per_iter_cc * it_unit_mean, u_sfu=per_iter_sfu * it_unit_mean, skew=skew,
              hbm_bytes=hbm, l2_bytes=l2, dep=dep, guessed=guessed, cite=cite,
@@ -449,6 +461,17 @@ def _sub(o, m):
     return {k: (v[m] if isinstance(v, np.ndarray) else v) for k, v in o.items()}
 
 
+# FA3 sm90 pipeline (form cycle), identical at vllm-fa@803020a/2c839c3/506341a and sgl-attn@65c54cc/f89bc23:
+#  stages: kStages = 2 for Arch >= 90 (hopper/flash_fwd_launch_template.h:48), separate K and V pipelines.
+#  pro_hidden: the producer warp runs its own persistent tile loop (mainloop.load, flash_fwd_kernel_sm90.h:371
+#    vllm-fa / :398 sgl-attn) and the consumers fetch the next tile before the epilogue ("so that the next
+#    tile is ready to go", :452 / :503): the next tile's Q/K/V loads overlap this tile's epilogue.
+#  epi_hidden = 0: both MMA warpgroups split one tile's rows and run its epilogue together (no other
+#    consumer to hide it under); O goes out by st.global, not TMA, for varlen or split or PackGQA
+#    (Use_TMA_O, hopper/epilogue_fwd.hpp:38 / :37), and every timed FA3 call here is varlen/paged.
+FA3_PIPE = {"stages": 2.0, "pro_hidden": 1.0, "epi_hidden": 0.0}
+
+
 def fa3_main_and_tail(idx, o, pin, *, tail_zero, name="fa3_fwd", two_level=False):
     """Main FA3 kernel + (combine when split | semaphore zero-fill when needed).
     two_level (vLLM's FA fork only; absent from sgl-attn): FP8 gemms that accumulate into a live
@@ -483,7 +506,7 @@ def fa3_main_and_tail(idx, o, pin, *, tail_zero, name="fa3_fwd", two_level=False
                        causal=o["causal"].astype(bool), wl=o["wl"].astype(int), elem_q=o["elem"],
                        elem_kv=o["elem"], BM=o["BM"], BN=o["BN"], pack=o["pack"].astype(bool),
                        splits=o["splits"], name=name, cite=c_main, extra_cc_per_iter=extra,
-                       dep=np.where(o["nontma"] > 0, 2.0, 1.0), ilp=ilp, chain_per_iter=chain))
+                       dep=np.where(o["nontma"] > 0, 2.0, 1.0), ilp=ilp, chain_per_iter=chain, cycle=FA3_PIPE))
     if tl.any():
         out[-1]["guessed"] = np.where(tl, 1, out[-1]["guessed"])
     sp = o["splits"] > 1

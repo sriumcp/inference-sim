@@ -268,6 +268,44 @@ def ew(name, elems, rbytes, wbytes, cite, cc=2.0, sfu=0.0, guessed=0, graph=1, t
                         guessed=guessed, cite=cite)
 
 
+_GEMM_FRAMES = {}
+
+
+def _gemm_ks(M, kind):
+    if kind == "fp8_block":
+        return "FlashInferFp8BlockScaledMMKernel" if M < 32 else "DeepGemmFp8BlockScaledMMKernel"
+    return "torch.nn.functional.linear"
+
+
+def _gemm_frame(M, N, K, kind):
+    """LG.gemm's launches for one (M, N, K) (row 0). lower_gemm lowers rows independently and its cost is mostly
+    per call, so a miss lowers a window of M values with the same kernel source in one call (speed only; the
+    frames are the ones a one-row call returns, step/verify_fastpath.py)."""
+    k = (M, N, K, kind)
+    hit = _GEMM_FRAMES.get(k)
+    if hit is not None:
+        return hit
+    import fastpath
+    ks = _gemm_ks(M, kind)
+    win = fastpath.PRIME["T"] if fastpath.PRIME["T"] is not None else range(max(1, M - 32), M + 224)
+    Ms = [M] + [m for m in win if m != M and _gemm_ks(m, kind) == ks and (m, N, K, kind) not in _GEMM_FRAMES]
+    for c0 in range(0, len(Ms), 256):
+        Mc = Ms[c0:c0 + 256]
+        d = pd.DataFrame({"m": Mc, "n": N, "k": K, "gemm_dtype": "fp8_block" if kind == "fp8_block" else "bfloat16",
+                          "kernel_source": ks, "collection": GEMM_COLL, "fw": "vllm", "version": "0.31.0"})
+        L = LG.gemm(d)
+        rows = L["row"].to_numpy(np.int64)
+        order = np.argsort(rows, kind="stable")
+        L = L.iloc[order].reset_index(drop=True)
+        rows = rows[order]
+        cuts = np.searchsorted(rows, np.arange(len(Mc) + 1))
+        for i, m in enumerate(Mc):
+            f = L.iloc[cuts[i]:cuts[i + 1]].reset_index(drop=True)
+            f["row"] = 0
+            _GEMM_FRAMES[(m, N, K, kind)] = f
+    return _GEMM_FRAMES[k]
+
+
 def gemm(M, N, K, kind, cite, graph=1):
     """kind: 'fp8_block' (FlashInferFp8DeepGEMMDynamicBlockScaledKernel: M<32 FlashInfer fp8_blockscale_gemm_sm90
     swapAB with internal quant, else per_token_group_quant + DeepGEMM fp8_gemm_nt;
@@ -275,15 +313,7 @@ def gemm(M, N, K, kind, cite, graph=1):
     'bf16' (F.linear -> cuBLAS; candidates are alternatives, lowering/cublas_bf16.md). Cold weights (each layer
     its own), as step/compose.py sets."""
     M = int(max(M, 1))
-    if kind == "fp8_block":
-        ks = "FlashInferFp8BlockScaledMMKernel" if M < 32 else "DeepGemmFp8BlockScaledMMKernel"
-        d = pd.DataFrame({"m": [M], "n": [int(N)], "k": [int(K)], "gemm_dtype": "fp8_block", "kernel_source": ks,
-                          "collection": GEMM_COLL, "fw": "vllm", "version": "0.31.0"})
-    else:
-        d = pd.DataFrame({"m": [M], "n": [int(N)], "k": [int(K)], "gemm_dtype": "bfloat16",
-                          "kernel_source": "torch.nn.functional.linear", "collection": GEMM_COLL, "fw": "vllm",
-                          "version": "0.31.0"})
-    L = LG.gemm(d)
+    L = _gemm_frame(M, int(N), int(K), kind).copy()
     if kind == "fp8_block":
         L["guessed"] = np.maximum(L["guessed"], LIBREF_GAP)
     L["cite"] = L["cite"].astype(str) + "; " + cite
@@ -333,13 +363,9 @@ def collective(op, S, n, graph, cite):
 
 
 # ============================================================================ FA3 (dense attention)
-def fa3_launches(b, sq, sk, Hq, Hkv, d, elem, W, total_tokens, cap_tokens, aot, cite, graph):
-    """vLLM FLASH_ATTN = FA3 on sm90 (V:vllm/platforms/cuda.py:167-179; V:vllm/v1/attention/backends/fa_utils.py:
-    95-101). Split rule: max_num_splits 32 when tokens <= max capture size, else 0 = FA3 heuristic
-    (V:vllm/v1/attention/backends/flash_attn.py:893-905,995-1005; V:vllm/config/attention.py:64). Window
-    (W-1, 0) (V:flash_attn.py:563-566). Tiles/splits/overlap: lower_attention (VFA rules, LIBREF_GAP)."""
-    if b <= 0:
-        return []
+def _fa3_decide(b, sq, sk, Hq, Hkv, d, elem, W, static_cap, page=64):
+    """The FA3 per-call decision (tile, split, pack, causal/window) for one varlen call; static_cap is
+    vLLM's max_num_splits (32 when the step's tokens <= the max capture size, else 0 = FA3 heuristic)."""
     dr = int(LA.round_hd(d))
     g = Hq // Hkv
     causal = True
@@ -354,11 +380,10 @@ def fa3_launches(b, sq, sk, Hq, Hkv, d, elem, W, total_tokens, cap_tokens, aot, 
     if local:
         causal = False
     one_wg = (dr in (64, 128)) and sq * g <= 64 and not local
-    page = 64
     BM0, BN0 = LA.fa3_tile("vllm", dr, dr, causal, local, elem, False, one_wg)
     nontma = not ((page % BN0 == 0) and sq * g > BM0 and not local)
     BM, BN = LA.fa3_tile("vllm", dr, dr, causal, local, elem, nontma, one_wg)
-    static = 32 if total_tokens <= cap_tokens else 0
+    static = static_cap
     kl = sk if not local else max(0, min(sk, wl + 1 + BM))
     nb = -(-kl // BN)
     mb = -(-(sq * g) // BM)
@@ -372,28 +397,52 @@ def fa3_launches(b, sq, sk, Hq, Hkv, d, elem, W, total_tokens, cap_tokens, aot, 
         bps = math.ceil(b * mbp * (-(-sk // BN)) * 1.1 * nh / SMS)
         splits = max(min(-(-(-(-sk // BN)) // bps), static), 1)
     ovl = LA.fa3_overlap("vllm", dr, dr, local, elem, nontma, one_wg)
-    A = lambda v: np.array([v])
-    o = dict(BM=A(BM), BN=A(BN), splits=A(splits), pack=A(pack), causal=A(causal), wl=A(wl), nontma=A(nontma),
-             ovl=A(ovl), b=A(b), sq=A(sq), sk=A(sk), H=A(Hq), Hkv=A(Hkv), d=A(d), dv=A(d), elem=A(elem), W=A(W),
-             tokens=A(b * sq))
-    out = LA.fa3_main_and_tail(R0, o, VFA_PIN, tail_zero=np.array([aot]), two_level=True)
+    return dict(BM=BM, BN=BN, splits=splits, pack=pack, causal=causal, wl=wl, nontma=nontma, ovl=ovl, b=b, sq=sq,
+                sk=sk, H=Hq, Hkv=Hkv, d=d, dv=d, elem=elem, W=W, tokens=b * sq)
+
+
+def fa3_rows_launches(calls, Hq, Hkv, d, elem, W, aot, cite, graphs, page=64):
+    """FA3 launches for many calls at once: calls = [(b, sq, sk, static_cap), ...], graphs = per-call graph flag;
+    row i of the result is call i. Row-wise identical to fa3_launches of that call (same decisions, same
+    elementwise lowering)."""
+    rows = [_fa3_decide(b, sq, sk, Hq, Hkv, d, elem, W, sc, page) for (b, sq, sk, sc) in calls]
+    n = len(rows)
+    idx = np.arange(n)
+    o = {f: np.array([r[f] for r in rows]) for f in rows[0]}
+    out = LA.fa3_main_and_tail(idx, o, VFA_PIN, tail_zero=np.full(n, bool(aot)), two_level=True)
     if not aot:
-        # no AOT scheduler metadata (two window configs): FA3 prepares in-kernel (VFA:hopper/flash_api.cpp:685-710)
-        out.append(LA.tiny(R0, "prepare_varlen_num_blocks", VFA_PIN + ":hopper/flash_api.cpp:685-710", dep=3.0))
+        out.append(LA.tiny(idx, "prepare_varlen_num_blocks", VFA_PIN + ":hopper/flash_api.cpp:685-710", dep=3.0))
+    graphs = np.asarray(graphs)
     for f in out:
         f["guessed"] = np.maximum(f["guessed"], LIBREF_GAP)
         f["cite"] = f["cite"].astype(str) + "; " + cite
-        f["graph"] = graph
+        f["graph"] = graphs[f["row"].to_numpy(np.int64)]
     return out
+
+
+def fa3_launches(b, sq, sk, Hq, Hkv, d, elem, W, total_tokens, cap_tokens, aot, cite, graph):
+    """vLLM FLASH_ATTN = FA3 on sm90 (V:vllm/platforms/cuda.py:167-179; V:vllm/v1/attention/backends/fa_utils.py:
+    95-101). Split rule: max_num_splits 32 when tokens <= max capture size, else 0 = FA3 heuristic
+    (V:vllm/v1/attention/backends/flash_attn.py:893-905,995-1005; V:vllm/config/attention.py:64). Window
+    (W-1, 0) (V:flash_attn.py:563-566). Tiles/splits/overlap: lower_attention (VFA rules, LIBREF_GAP)."""
+    if b <= 0:
+        return []
+    return fa3_rows_launches([(b, sq, sk, 32 if total_tokens <= cap_tokens else 0)], Hq, Hkv, d, elem, W, aot,
+                             cite, [graph])
 
 
 # ============================================================================ op container
 class Op:
-    __slots__ = ("name", "stage", "key", "lower", "rep")
+    """lower(key) -> launches. Optional (attached to the lower function as .many / .neighbors): many(keys) ->
+    launches with row i for keys[i], row-wise identical to lower(keys[i]); neighbors(key) -> keys a later step
+    is likely to ask for (prefetched in the same vectorised lowering). Neither changes any price."""
+    __slots__ = ("name", "stage", "key", "lower", "rep", "lower_many", "neighbors")
 
     def __init__(self, name, stage, key, lower, rep=1):
         self.name, self.stage, self.key, self.lower = name, stage, key, lower
         self.rep = rep if callable(rep) else (lambda g, r=rep: r)
+        self.lower_many = getattr(lower, "many", None)
+        self.neighbors = getattr(lower, "neighbors", None)
 
 
 def _view_key(view, f):
@@ -532,16 +581,34 @@ def _fa3_attention_ops(cfg, Hq, Hk, D, elem, W, aot, cite, sinks=False):
         return LA.kv_store(R0, tokens=np.array([T]), Hkv=Hk, d=D, dv=D, elem_kv=elem, name="reshape_and_cache_flash",
                            cite=V + "csrc/cache_kernels.cu (reshape_and_cache_flash)").assign(graph=gph)
 
-    def dec(k):
-        b, q, sk, tot, gph = k
-        return _cat(fa3_launches(b, q, sk, Hq, Hk, D, elem, W, tot, cap, aot, cite, gph), gph)
+    def kvw_many(keys):
+        T = np.array([k[0] for k in keys])
+        L = LA.kv_store(np.arange(len(keys)), tokens=T, Hkv=Hk, d=D, dv=D, elem_kv=elem, name="reshape_and_cache_flash",
+                        cite=V + "csrc/cache_kernels.cu (reshape_and_cache_flash)")
+        L["graph"] = np.array([k[1] for k in keys])[L["row"].to_numpy(np.int64)]
+        return L
+    kvw.many = kvw_many
+    kvw.neighbors = lambda k: [(T, k[1]) for T in range(max(1, k[0] - 16), k[0] + 112)]
 
-    def pre(k):
-        b, sq, sk, tot, gph = k
-        return _cat(fa3_launches(b, sq, sk, Hq, Hk, D, elem, W, tot, cap, aot, cite, gph), gph)
+    # key (b, q, sk, cap flag, graph): the step's token count enters FA3 only through the split cap
+    def att(k):
+        b, q, sk, small, gph = k
+        return _cat(fa3_rows_launches([(b, q, sk, 32 if small else 0)], Hq, Hk, D, elem, W, aot, cite, [gph]), gph)
+
+    def att_many(keys):
+        out = fa3_rows_launches([(b, q, sk, 32 if small else 0) for (b, q, sk, small, g) in keys], Hq, Hk, D,
+                                elem, W, aot, cite, [k[4] for k in keys])
+        L = pd.concat(out, ignore_index=True)
+        L["alt"] = 0
+        return L
+    att.many = att_many
+    # decode: the mean context grows ~q per step and the decode count drifts; prefetch the box around it
+    att.neighbors = lambda k: [(b, k[1], sk, k[3], k[4]) for b in range(max(1, k[0] - 3), k[0] + 4)
+                               for sk in range(max(1, k[2] - 8), k[2] + 56)]
+    pre = lambda k: att(k)
     return {"kv_write": (lambda v: (int(v["T"]), v["agraph"]), kvw),
-            "attn_decode": (lambda v: (v["Bd"], v["qd"], v["ctxd"], int(v["T"]), v["agraph"]) if v["Bd"] else None, dec),
-            "attn_prefill": (lambda v: (v["Bp"], v["sqp"], v["skp"], int(v["T"]), v["agraph"]) if v["Bp"] else None, pre)}
+            "attn_decode": (lambda v: (v["Bd"], v["qd"], v["ctxd"], int(v["T"] <= cap), v["agraph"]) if v["Bd"] else None, att),
+            "attn_prefill": (lambda v: (v["Bp"], v["sqp"], v["skp"], int(v["T"] <= cap), v["agraph"]) if v["Bp"] else None, pre)}
 
 
 # ---------------------------------------------------------------- gpt-oss: torch.compile O2

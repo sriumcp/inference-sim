@@ -88,6 +88,57 @@ def _struct(df):
     return ilp, pops, np.maximum(mcA, 1), np.maximum(mcB, 1)
 
 
+# Pipeline roles per kernel (form cycle, SCHEMA.md pro_hidden / epi_hidden), from the descriptors:
+#   CUTLASS sm90 KernelTmaWarpSpecialized (schedule 0, non-persistent, one consumer WG): one tile per CTA,
+#     nothing to overlap fill or drain with inside the CTA (resident CTAs overlap via occ) -> (0, 0)
+#   Cooperative (2, 3): persistent; after mma_tail the producer warp prefetches the next tile's first
+#     stages during the epilogue; both WGs run the epilogue -> (1, 0)
+#     (descriptors/cutlass_sm90_KernelTmaWarpSpecializedCooperative*.yaml epilogue.overlap)
+#   Pingpong (1, 4): persistent; the two consumer WGs own alternate tiles and one WG's epilogue runs
+#     under the other's mainloop -> (1, 1) (descriptors/cutlass_sm90_KernelTmaWarpSpecializedPingpong*.yaml)
+#   DeepGEMM 1d2d: stage ring continuous across tiles, the TMA store's wait deferred to the next tile's
+#     epilogue -> (1, 1); FlashInfer / TRT-LLM ports (5, 6; TRT-LLM fp8 block): ring restarts per tile,
+#     store waited immediately, producer prefetch only -> (1, 0) (descriptors/deepgemm_family.md table)
+#   Triton block fp8 (cp.async, non-persistent): (0, 0), in-flight depth num_stages - 1 (prefetch
+#     distance, AssignLatencies.cpp:80; descriptors/triton_w8a8_block_fp8_sm90.yaml numBuffers)
+#   cuBLAS generic candidates (guessed): persistent candidates (1, 0), else (0, 0)
+_ROLES = {0: (0.0, 0.0), 1: (1.0, 1.0), 2: (1.0, 0.0), 3: (1.0, 0.0), 4: (1.0, 1.0), 5: (1.0, 0.0), 6: (1.0, 0.0)}
+
+
+def _roles(df):
+    """Per-row (pro_hidden, epi_hidden, stage-depth offset) of the source-lowered GEMM kernel."""
+    n = len(df)
+    ph = np.zeros(n); eh = np.zeros(n); doff = np.zeros(n)
+    M = df["m"].to_numpy(); N = df["n"].to_numpy(); K = df["k"].to_numpy()
+    ks = df["kernel_source"].to_numpy(); coll = df["collection"].to_numpy(); dt = df["gemm_dtype"].to_numpy()
+
+    def put(i, sched):
+        sched = np.asarray(sched, int)
+        ph[i] = [_ROLES.get(int(x), (0.0, 0.0))[0] for x in sched]
+        eh[i] = [_ROLES.get(int(x), (0.0, 0.0))[1] for x in sched]
+    for c in np.unique(coll):
+        v = c.split("/")[1]
+        for src in np.unique(ks[coll == c]):
+            i = np.where((coll == c) & (ks == src))[0]
+            Mi, Ni, Ki = M[i], N[i], K[i]
+            if src == "CutlassFP8ScaledMMLinearKernel":
+                put(i, LV.cutlass_fp8_configs(Mi, Ni, Ki, v)["schedule"])
+            elif src == "CutlassFp8BlockScaledMMKernel":
+                put(i, LV.cutlass_fp8_block_configs(Mi, Ni, Ki, v)["schedule"])
+            elif src == "FlashInferFp8BlockScaledMMKernel":
+                put(i, LV.flashinfer_fp8_block_configs(Mi, Ni, Ki, v)["schedule"])
+            elif src in ("DeepGemmFp8BlockScaledMMKernel", "sglang_deepgemm_gemm_nt_f8f8bf16"):
+                ph[i] = 1.0; eh[i] = 1.0
+            elif src == "sglang_sgl_kernel_fp8_scaled_mm":
+                put(i, LS.sgl_fp8_scaled_mm_configs(Mi, Ni, Ki, v)["schedule"])   # 0/1/2 as CUTLASS above
+            elif src == "sglang_triton_w8a8_block_fp8":
+                doff[i] = -1.0
+            elif src == "torch_flow":
+                fb = i[dt[i] == "fp8_block"]
+                ph[fb] = 1.0
+    return ph, eh, doff
+
+
 def gemm(df):
     m = gemm_hw.HardwareGemmV5(_chip("h200_sxm"))
     X = m.phi(df)
@@ -120,7 +171,17 @@ def gemm(df):
     hit = 1.0 / (1.0 + (wset / L2_BYTES) ** 8)
     hbm = X["U2"][r, c] * (1 - hit[r])
     l2 = units * (BM / mcA + BN / mcB) * BK * nk * eb + M * N * 2
-    main = launch.frame(r, alt=c, name="gemm", grid=units, occ=occ, units=units, ilp=ilp,
+    # pipeline fields (form cycle): one k-block per iteration; stage = the A and B tiles this CTA
+    # issues (multicast share, as l2 above); stages from the lowered config (generic: GEN_STAGES);
+    # epilogue = the output tile (bf16; split-K partials fp32) and its scaling (fp8: 2 FMUL/elem)
+    ph_r, eh_r, doff_r = _roles(df)
+    gen_ps = np.asarray([ps for bm, bn in gemm_hw.GEN_TILES for s in gemm_hw.GEN_SPLITS for ps in (0, 1)], float)
+    ph = np.where(gen, gen_ps[c], ph_r[r]); eh = np.where(gen, 0.0, eh_r[r])
+    stg = np.maximum(X["ST"][r, c] + np.where(gen, 0.0, doff_r[r]), 1.0)
+    pipe = dict(n_iter=nk, st_bytes=(BM / mcA + BN / mcB) * BK * eb, stages=stg,
+                epi_bytes=BM * BN * np.where(split > 1, 4.0, 2.0), epi_cc=np.where(fp8, 2.0, 1.0) * BM * BN,
+                pro_hidden=ph, epi_hidden=eh)
+    main = launch.frame(r, alt=c, name="gemm", grid=units, occ=occ, units=units, ilp=ilp, **pipe,
                         u_tc_bf16=np.where(fp8, 0, flops), u_tc_fp8=np.where(fp8, flops, 0),
                         u_cc=pops * BM * BN * nk,
                         # wait<0> on every k-block before promotion drains the wgmma pipeline:

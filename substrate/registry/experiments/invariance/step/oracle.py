@@ -389,12 +389,18 @@ def uid_times(th, op, L, fix_head=True):
 
 
 def model_asis(th, d, ops, launches):
-    """compose.price with overlap and host_serial, exactly (head alts as compose.py has them)."""
-    t, *_ = C.price(th, ops, launches, len(d), overlap=True, host_serial=C.host_serial(d, th))
+    """compose.price exactly as run_step's headline (async host segments, compose.host_terms)."""
+    t, *_ = C.price(th, ops, launches, len(d), overlap=True, host=C.host_terms(d, th))
     return t.numpy()
 
 
-def run(th, d, ops, launches, us, grids, proxy, fix_head=True):
+def _compose_total(G, H, S, ht):
+    """compose.price's async rule: decode max(G, H + chain, update) + S; prefill max(H, G) + S + serial."""
+    dec = ht["chain"] > 0
+    return np.where(dec, np.maximum(np.maximum(G, H + ht["chain"]), ht["update"]) + S, np.maximum(H, G) + S + ht["serial"])
+
+
+def run(th, d, ops, launches, us, grids, proxy, fix_head=False):
     n = len(d)
     e = {nm: float(torch.exp(th[i])) for i, nm in enumerate(launch.NAMES)}
     Hs = np.zeros(n); Ss = np.zeros(n); Sm = np.zeros(n); So = np.zeros(n); cov = np.zeros(n)
@@ -449,10 +455,13 @@ def run(th, d, ops, launches, us, grids, proxy, fix_head=True):
                 Go[c] += np.bincount(rows, rep * Gor[c][uid], n)
         cov += np.bincount(rows, rep * unc[uid], n)
     Hs = Hs + ops.attrs["graph_replays"] * e["t_host"]
-    hser = C.host_serial(d, th).numpy()
+    ht = {k: v.numpy() for k, v in C.host_terms(d, th).items()}
+    hser = ht["chain"] + ht["update"] + ht["serial"]
     Gm_t = sum(Gm.values()); Go_t = sum(Go.values())
-    pm = np.maximum(Hs, Gm_t) + Ss + Sm + hser
-    po = np.maximum(Hs, Go_t) + Ss + So + hser
+    # compose.lower_head now repeats the non-GEMM head launches in every alt (the head-alt bug is fixed
+    # in compose.py), so fix_head defaults to False; the host rule is compose.price's async form
+    pm = _compose_total(Gm_t, Hs, Ss + Sm, ht)
+    po = _compose_total(Go_t, Hs, Ss + So, ht)
     cov = 1.0 - cov / np.maximum(Go_t + So, 1e-30)   # measured-backed share of the oracle GPU time
     return dict(pm=pm, po=po, Gm=Gm, Go=Go, H=Hs, cov=np.clip(cov, 0.0, 1.0), host_serial=hser,
                 Sm=Ss + Sm, So=Ss + So), pd.DataFrame(flags)

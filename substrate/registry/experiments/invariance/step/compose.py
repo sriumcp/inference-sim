@@ -259,11 +259,22 @@ def lower_qknorm(u):
     if tri.any():
         parts.append(launch.frame(idx[tri], name="qk_variance_triton", grid=T[tri], occ=8, u_cc=2 * w[tri],
                                   hbm_bytes=rw[tri] / 2 + T[tri] * 8, guessed=1, cite=V + "rms_norm_tp.py:175-190"))
+        # _all_reduce_variance: tensor_model_parallel_all_reduce of the flattened fp32 [T,2] (8T bytes),
+        # eager (T > 2048 > max capture). CudaCommunicator.all_reduce order (cuda_communicator.py:273-333):
+        # custom AR needs a 16-byte multiple (custom_all_reduce.py:230-242) -> even T only, unregistered
+        # input copied into the IPC buffer first (:251-262, 276-280); torch symm-mem takes bf16 only
+        # (symm_mem.py:118-126) -> odd T falls through to pynccl all_reduce.
         S = T[tri] * 8.0
+        b = LC._B()
         for j, i in enumerate(idx[tri]):
-            b = LC._B()
-            LC.ca_vllm_kernel(b, i, int(tp[i]), S[j], 0, cite=V + "rms_norm_tp.py:190-200 (custom AR fp32 [T,2])")
-            parts.append(b.frame())
+            n = int(tp[i])
+            if int(T[i]) % 2 == 0:
+                LC.copy_launch(b, i, S[j], 0, "ca_copy_to_buffer", V + "custom_all_reduce.py:251-262 (registered=False)", grid=SMS)
+                LC.ca_vllm_kernel(b, i, n, S[j], 0, cite=V + "rms_norm_tp.py:24-40 (custom AR fp32 [T,2]); custom_all_reduce.py:230-242")
+            else:
+                LC.nccl_launch(b, i, "all_reduce", n, S[j], 0,
+                               cite_extra=";" + V + "rms_norm_tp.py:24-40; custom_all_reduce.py:230-235 (8T % 16 != 0); symm_mem.py:118-126 (bf16 only) -> pynccl")
+        parts.append(b.frame())
         parts.append(launch.frame(idx[tri], name="qk_apply_triton", grid=T[tri], occ=8, u_cc=3 * w[tri],
                                   hbm_bytes=rw[tri], guessed=1, cite=V + "rms_norm_tp.py:200-204"))
     one = tp == 1
@@ -272,6 +283,10 @@ def lower_qknorm(u):
     L = pd.concat(parts, ignore_index=True)
     L["graph"] = g[L["row"].to_numpy()]
     return L
+
+
+# torch symm-mem all-reduce max bytes on sm90 (vllm@v0.25.1:all_reduce_utils.py:48-60)
+SYMM_MAX = {2: 64 * 2**20, 4: 32 * 2**20, 6: 64 * 2**20, 8: 64 * 2**20}
 
 
 def lower_ar_norm(u):
@@ -299,8 +314,21 @@ def lower_ar_norm(u):
             if g[i] == 0:
                 LC.copy_launch(b, i, s, 0, "ca_copy_to_buffer", V + "custom_all_reduce.py (unregistered input, eager)", grid=SMS)
             LC.ca_vllm_kernel(b, i, n, s, int(g[i]), cite=V + "custom_all_reduce.py:123-133; csrc/custom_all_reduce.cuh:589-597")
+        elif s <= SYMM_MAX.get(n, 0):
+            # torch symmetric memory (VLLM_ALLREDUCE_USE_SYMM_MEM default 1, envs.py:233,1708; custom AR
+            # capped at min(32 MiB, 8 MiB) when symm-mem is up, custom_all_reduce.py:120-135,
+            # all_reduce_utils.py:31-60): copy into the symm buffer, multimem_all_reduce_ (n in 4,6,8 on
+            # sm90, symm_mem.py:25-29,128-156), copy out. torch@v2.11.0 (the image's torch)
+            # CUDASymmetricMemoryOps.cu:100-129,162-209: max_num_blocks 8 x 1024 threads, 16-B vectors.
+            cs = V + "vllm/distributed/device_communicators/symm_mem.py:128-156; " \
+                "pytorch@v2.11.0:torch/csrc/distributed/c10d/symm_mem/CUDASymmetricMemoryOps.cu:100-209"
+            gi = int(g[i])
+            LC.copy_launch(b, i, s, gi, "symm_copy_in", cs)
+            nb = int(min(8, max(1, math.ceil(s / 2 / n / (1024 * 8)))))
+            LC._ar_kernel(b, i, n, s, gi, "2shot_mc", nb, "symm_multimem_all_reduce", cs, 1)
+            LC.copy_launch(b, i, s, gi, "symm_copy_out", cs)
         else:
-            LC.nccl_launch(b, i, "all_reduce", n, s, int(g[i]), cite_extra=";" + V + "all_reduce_utils.py:52-58 (symm-mem range: priced as pynccl, guessed)")
+            LC.nccl_launch(b, i, "all_reduce", n, s, int(g[i]), cite_extra=";" + V + "cuda_communicator.py:325-333 (pynccl)")
     L = [b.frame()]
     un = (tp == 1) | ~fused
     L.append(ew_frame(u[un], "add_rmsnorm_inductor", T[un] * H, T[un] * H * 4, T[un] * H * 4,

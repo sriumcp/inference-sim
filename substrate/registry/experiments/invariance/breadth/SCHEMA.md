@@ -58,6 +58,25 @@ launch.frame(...), which fills defaults. Columns:
   u_gdep       float dependent global-memory round trips per unit that the kernel does not pipeline
                      (a synchronous load whose result the same iteration needs), hidden only by
                      other streams/CTAs (ilp, occ)
+  Pipeline fields (optional; read by form "cycle" only, launch.cycle_comp). A launch with n_iter > 0
+  is priced as an explicit software pipeline of one CTA; n_iter = 0 (default) falls back to the
+  waves form with hard maxes. Fill them from the kernel's descriptor (lowering/descriptors/) at the
+  commit that ran; per-unit work fields above stay the unit's totals (the evaluator divides by n_iter).
+  n_iter       float steady-state loop iterations per unit (GEMM k-blocks, attention KV blocks; mean)
+  st_bytes     float bytes one stage loads into the CTA per iteration (TMA/cp.async; multicast share)
+  stages       float loads in flight (CUTLASS/DeepGEMM stage count; Triton num_stages - 1; FA3 kStages)
+  pro_bytes    float bytes loaded once per unit before the loop (Q tile); the fill also pays one lat
+                     and one stage
+  epi_bytes    float bytes stored once per unit after the loop (output tile, split partials)
+  epi_cc       float CUDA-core ops per unit in the epilogue (scaling, normalisation)
+  pro_hidden   0/1   the producer prefetches the next unit's stages during this unit's epilogue
+                     (persistent warp-specialised kernels); the first fill is paid once per launch
+  epi_hidden   0/1   the epilogue runs under another consumer's mainloop (ping-pong WGs, deferred
+                     TMA-store wait); the last epilogue is paid once per launch
+                     per iteration: max(b + chain, (lat + a + b + chain) / stages), a = stage load
+                     at this SM's DRAM/L2 share with all active SMs contending, b = work at SM rates;
+                     per SM round: max(occ * memory work, occ * compute work, one CTA's path);
+                     launch also bounded by aggregate eta_hbm*HBM and l2bw (all hard maxes)
   stream       int   CUDA stream: launches on stream 0 run in series; a launch on stream k>0 runs
                      concurrently with stream 0 (row time = max over streams). Only where the
                      code launches on a side stream, cited.

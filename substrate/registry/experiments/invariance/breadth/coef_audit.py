@@ -52,14 +52,20 @@ VARIANTS = {
     "physical": {"ties": {**TIE_CLOCK, "nvls_bw": "link_bw"}, "host_drv": True,
                  "fixed": {"pcie_bw": 64e9 * 0.85, "pcie_alpha": 2e-6}},
     "p_hard": {"fixed": {"p": 60.0}},                                            # hard max (p's upper bound)
-    "p_sum": {"fixed": {"p": 1.0}},                                              # sum (no overlap)
+    "p_sum": {"fixed": {"p": 1.0}},
+    "p_20": {"fixed": {"p": 20.0}},                                              # near-hard max (p = 60 gives NaN gradients)                                              # sum (no overlap)
     "pcie_fixed": {"fixed": {"pcie_bw": 64e9 * 0.85, "pcie_alpha": 2e-6}},
 }
 
 
 def sample():
     if os.path.exists(CACHE):
-        return pd.read_pickle(CACHE)
+        D, L, sig, w = pd.read_pickle(CACHE)
+        L = L.drop(columns=[c for c in ("name", "cite") if c in L])     # strings: not read by the evaluator
+        for c, v in launch.COLS.items():   # fields added to the schema after the sample was built: defaults
+            if c not in L and not isinstance(v, str):                    # (n_iter = 0 -> waves pricing, unchanged)
+                L[c] = v
+        return D, L, sig, w
     D, L, sig, w = build(per_family=300)
     pd.to_pickle((D, L, sig, w), CACHE)
     return D, L, sig, w
@@ -141,8 +147,16 @@ def fit(m, z0, X, logt, sg, wt):
 
 
 def r3a_theta(path):
-    th = json.load(open(path))["forms"]["waves"]["theta"]   # log units
-    return np.array([th[n] for n in NAMES])
+    """Log theta from a runner result (forms.waves.theta, log), a bounds_r3 result (theta, log) or
+    coef-audit-merge.json ('base' entry, natural units)."""
+    js = json.load(open(path))
+    if "forms" in js:
+        th = js["forms"]["waves"]["theta"]
+    elif "base" in js:
+        return np.log([js["base"]["theta"][n] for n in NAMES])
+    else:
+        th = js["theta"]
+    return np.array([th[n] for n in NAMES], float)
 
 
 def merge(a):
@@ -162,10 +176,10 @@ def merge(a):
         names = ["t_drv" if (m.host_drv and n == "t_host") else n for n in m.keep]
 
         def run(tr, te):
-            Xtr = {"T": rb.X_of(L, tr)["T"], "n": len(tr)}
+            Xtr = rb.X_of(L, tr)
             g = lambda r: torch.as_tensor(r)
             z = fit(m, z0, Xtr, g(np.log(D["t"].to_numpy()[tr])), g(sig[tr]), g(w[tr]))
-            Xte = {"T": rb.X_of(L, te)["T"], "n": len(te)}
+            Xte = rb.X_of(L, te)
             with torch.no_grad():
                 d, p, _, lp = loss_terms(m, z, Xte, g(np.log(D["t"].to_numpy()[te])), g(sig[te]), g(w[te]))
             return z, float(d), float(p), np.exp(lp.numpy())
@@ -191,9 +205,11 @@ def merge(a):
 def hess(a):
     t0 = time.time()
     D, L, sig, w = sample()
-    m = rb.LaunchModel("waves", launch.Chip())
+    m = rb.LaunchModel("waves", launch.Chip(), a.theta_map or "")
+    NAMES = m.names
     lo, hi = np.asarray(m.lo), np.asarray(m.hi)
-    th = np.clip(r3a_theta(a.res), lo, hi)
+    js = json.load(open(a.res))["forms"]["waves"]
+    th = np.clip(np.array([js["theta_reduced"][n] for n in NAMES]) if m.map else r3a_theta(a.res), lo, hi)
     free = ~((th <= lo + 1e-3) | (th >= hi - 1e-3))
     T = launch.tensors(L); n = len(D); P = len(NAMES)
     logt = torch.as_tensor(np.log(D["t"].to_numpy())); sg = torch.as_tensor(sig); wt = torch.as_tensor(w)
@@ -223,7 +239,7 @@ def hess(a):
            "post_sd_log": dict(zip(fn, s.round(4).tolist())),
            "prior_sd_log": dict(zip(NAMES, m.prior_sd.round(3).tolist())),
            "data_info_diag": dict(zip(NAMES, np.diag(Hd).round(3).tolist())),
-           "sd_ratio_post_over_prior": {n: round(float(s[q] / m.prior_sd[IX[n]]), 3) for q, n in enumerate(fn)},
+           "sd_ratio_post_over_prior": {n: round(float(s[q] / m.prior_sd[NAMES.index(n)]), 3) for q, n in enumerate(fn)},
            "corr_pairs_gt_0.5": sorted([[fn[i], fn[j], round(float(R[i, j]), 3)] for i in range(len(F)) for j in range(i)
                                         if abs(R[i, j]) > 0.5], key=lambda x: -abs(x[2])),
            "eig_total": [{"eig": float(ev[q]), "vec": {fn[i]: round(float(V[i, q]), 3) for i in np.argsort(-abs(V[:, q]))[:5]}}
@@ -265,14 +281,31 @@ def hess(a):
                          if tot > 1e-9 else None}
     out["weak_directions"] = dirs
     # (b) published microbenchmarks as priors: sd in log units around the cited value
-    MB = {"lat": 0.15, "eps_mma2": 0.08, "sfu_rate": 0.05, "l2bw": 0.2, "eta_hbm": 0.05, "link_bw": 0.1,
+    MB = {"f_tc": 0.08, "lat": 0.15, "eps_mma2": 0.08, "sfu_rate": 0.05, "l2bw": 0.2, "eta_hbm": 0.05, "link_bw": 0.1,
           "t_chain": 0.5, "eps_bf16": 0.08, "eps_fp8": 0.08, "eps_tf32": 0.08, "comm_bw_sm": 0.3}
     add = np.array([1 / MB[n] ** 2 if n in MB else 0.0 for n in fn])
     C2 = np.linalg.inv(H[Fi] + np.diag(add)); s2 = np.sqrt(np.diag(C2)); R2 = C2 / np.outer(s2, s2)
     out["with_microbench_priors"] = {"sd_shrink": {n: round(float(s2[q] / s[q]), 3) for q, n in enumerate(fn)},
                                      "corr_pairs_gt_0.8": [[fn[i], fn[j], round(float(R2[i, j]), 3)] for i in range(len(F))
                                                            for j in range(i) if abs(R2[i, j]) > 0.8]}
-    json.dump(out, open(os.path.join(HERE, "results", "coef-audit-hess.json"), "w"), indent=1, default=float)
+    # (c) family-cluster sandwich covariance H^-1 (sum_f g_f g_f^T) H^-1: the spread theta would show if the families
+    # were redrawn (model misfit included), unlike the Laplace sd which assumes the model is right.
+    with torch.no_grad():
+        r = ((lp_of(th0) - logt) / sg).numpy()
+    psi = w * (NU + 1) * r / (NU + r * r) / sig
+    G = pd.DataFrame(psi[:, None] * J, columns=NAMES).groupby(fam).sum().to_numpy()[:, F]
+    Cs = C @ (G.T @ G) @ C; ss = np.sqrt(np.clip(np.diag(Cs), 1e-30, None)); Rs = Cs / np.outer(ss, ss)
+    evs, Vs = np.linalg.eigh(Cs); evs, Vs = evs[::-1], Vs[:, ::-1]      # largest robust variance first
+    out["sandwich"] = {"sd_log": dict(zip(fn, ss.round(4).tolist())),
+                       "corr_pairs_gt_0.8": sorted([[fn[i], fn[j], round(float(Rs[i, j]), 3)] for i in range(len(F))
+                                                    for j in range(i) if abs(Rs[i, j]) > 0.8], key=lambda x: -abs(x[2])),
+                       "corr_pairs_0.5_0.8": sorted([[fn[i], fn[j], round(float(Rs[i, j]), 3)] for i in range(len(F))
+                                                     for j in range(i) if 0.5 < abs(Rs[i, j]) <= 0.8], key=lambda x: -abs(x[2])),
+                       "sloppy": [{"sd_along": float(np.sqrt(max(evs[q], 0.0))),
+                                   "vec": {fn[i]: round(float(Vs[i, q]), 3) for i in np.argsort(-abs(Vs[:, q]))[:5]}}
+                                  for q in range(10)],
+                       "corr": Rs.round(3).tolist()}
+    json.dump(out, open(os.path.join(HERE, "results", "coef-audit-hess%s.json" % ("-" + a.theta_map if a.theta_map else "")), "w"), indent=1, default=float)
     print(json.dumps({k: out[k] for k in ("theta", "at_bound", "sd_ratio_post_over_prior", "corr_pairs_gt_0.5")}, indent=0))
     for e in out["eig_total"][:6]:
         print("eig", round(e["eig"], 3), e["vec"])
@@ -283,6 +316,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("mode", choices=["hess", "merge", "sample"])
     ap.add_argument("variants", nargs="*")
+    ap.add_argument("--theta-map", dest="theta_map", default="")
     ap.add_argument("--res", default=os.path.join(HERE, "results", "breadth-h200_sxm-r3a.json"))
     a = ap.parse_args()
     {"hess": hess, "merge": merge, "sample": lambda a: sample()}[a.mode](a)
