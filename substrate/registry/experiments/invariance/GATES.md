@@ -80,3 +80,13 @@ and shape region, the smallest robust spread of log(t_a/t_b) over collection pai
 |relative error| is ~0.674 sigma: cublas 0.6%, CUTLASS fp8 0.5%, FlashInfer 1.0%, CUTLASS block,
 DeepGEMM, Triton, TRT-LLM block 1.2-1.3%; SGLang fp8_scaled_mm 2.8% and TRT-LLM fp8 3.9% are
 upper bounds (no identical pair). G5 is evaluated against BOTH floors and both are reported.
+
+## Amendment 5: sealed hold-out for the lowering loop (declared 2026-12-18, before any FPM scoring)
+The breadth pass iterates prediction -> diagnosis -> lowering fix. To keep the lowerings
+themselves from being fitted to the data:
+- A lowering change must be justified by source (cited repo@ref:file:line); a residual only
+  says where to look. A gap the code does not explain stays in the error budget as unexplained.
+  Every change is logged in ITERATIONS.md with its citation.
+- NVIDIA's FPM forward-pass dataset (huggingface nvidia/aisimulate-fpm-dataset @ ab834fc9) is
+  SEALED: not used for fitting, diagnosis or any lowering decision until the final step-level
+  check, which composes per-op predictions with frozen theta. Its result is reported as is.
