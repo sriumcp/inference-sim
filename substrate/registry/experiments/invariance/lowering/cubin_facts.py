@@ -42,6 +42,8 @@ Usage:
   python -I cubin_facts.py extract <lib.so> [<lib.so> ...] --out <facts.json>
   python -I cubin_facts.py summarize <facts.json> [--grep REGEX]
   python -I cubin_facts.py families <pkg-ver>.json ... --out cubin_facts.yaml   (file stem = package-version)
+  python -I cubin_facts.py jit <artifact-dir> ... --run-url URL [--findings f.yaml] --yaml cubin_facts.yaml
+      (run-time compiled kernels: replaces the `jit:` section only; see "JIT kernels" below)
 """
 import argparse
 import json
@@ -628,6 +630,237 @@ HEADER = {
 }
 
 
+# ----------------------------------------------------------------------------------------------- JIT kernels (CI compile)
+# Kernels compiled at run time (Triton, DeepGEMM JIT) are in no wheel. The exp/kernel-compile branch of the fork
+# compiles them for sm_90a on a CPU-only GitHub runner, through each project's own launch code at the commit that ran,
+# and uploads per launch: kernel.cubin, ptxas_v.log (ptxas -v with the compiler's own flags), kernel.ptx, kernel.sass
+# (cuobjdump -sass) and launch.json. `jit` reads that artifact (untrusted data: parsed, never executed).
+_PTXAS_FN = re.compile(r"(?:Compiling entry function|Function properties for) '?([A-Za-z0-9_$]+)'?")
+_PTXAS_USED = re.compile(r"Used (\d+) registers(?:, used (\d+) barriers)?(?:, (\d+) bytes cumulative stack size)?"
+                         r"(?:, (\d+) bytes smem)?")
+_PTXAS_FRAME = re.compile(r"(\d+) bytes stack frame, (\d+) bytes spill stores, (\d+) bytes spill loads")
+_SASS = re.compile(r"/\*([0-9a-f]{4,})\*/\s+(@!?U?P[T0-9]+\s+)?([A-Z][A-Z0-9_.]*)\s*([^;]*);")
+_LABEL = re.compile(r"^\s*(\.L_x_\d+):")
+_MMA = ("HGMMA", "QGMMA", "IGMMA", "BGMMA", "HMMA", "IMMA", "QMMA", "DMMA")
+
+
+def ptxas_log(text):
+    """ptxas -v: per entry function registers, barriers, stack frame, spill stores/loads (bytes)."""
+    out, cur, entry = {}, None, None
+    for ln in text.splitlines():
+        m = _PTXAS_FN.search(ln)
+        if m:
+            cur = m.group(1)
+            if "Compiling entry function" in ln:
+                entry = cur
+            out.setdefault(cur, {})
+            continue
+        if cur is None:
+            continue
+        m = _PTXAS_FRAME.search(ln)
+        if m:
+            out[cur].update(stack_frame=int(m.group(1)), spill_stores=int(m.group(2)), spill_loads=int(m.group(3)))
+        m = _PTXAS_USED.search(ln)
+        if m:
+            out[cur].update(regs=int(m.group(1)), barriers=int(m.group(2) or 0))
+    warn = [ln.strip() for ln in text.splitlines() if "Local memory used" in ln or "warning" in ln.lower()]
+    return out, entry, warn
+
+
+def sass_mix(text):
+    """Opcode histogram of the whole kernel and of its MMA loop. The MMA loop is the innermost backward-branch span
+    (label .. BRA back to it) holding the most tensor-core instructions."""
+    ins, labels = [], {}
+    pending = []
+    for ln in text.splitlines():
+        lm = _LABEL.match(ln)
+        if lm:
+            pending.append(lm.group(1))
+            continue
+        m = _SASS.search(ln)
+        if not m:
+            continue
+        addr = int(m.group(1), 16)
+        for p in pending:
+            labels[p] = addr
+        pending = []
+        ins.append((addr, m.group(3), m.group(4)))
+    base = lambda op: op.split(".")[0]
+    full = {}
+    for _, op, _a in ins:
+        full[base(op)] = full.get(base(op), 0) + 1
+    loops = []
+    for addr, op, args in ins:
+        if base(op) == "BRA":
+            t = re.search(r"\(\s*(\.L_x_\d+)\s*\)", args)
+            if t and t.group(1) in labels and labels[t.group(1)] <= addr:
+                lo = labels[t.group(1)]
+                body = [o for a, o, _x in ins if lo <= a <= addr]
+                nm = sum(1 for o in body if base(o) in _MMA)
+                loops.append((nm, -(addr - lo), lo, addr, body))
+    loop = None
+    if loops:
+        best = max(l[0] for l in loops)
+        if best:
+            cand = [l for l in loops if l[0] == best]
+            nm, neg, lo, hi, body = max(cand, key=lambda l: l[1])   # innermost (shortest) span among the best
+            hist = {}
+            for o in body:
+                hist[base(o)] = hist.get(base(o), 0) + 1
+            loop = dict(instructions=len(body), mma=nm, hist=hist,
+                        mma_shapes=sorted({o for o in body if base(o) in _MMA}))
+    return full, loop
+
+
+def ptx_mix(text):
+    waits = {}
+    for n in re.findall(r"wgmma\.wait_group\.sync\.aligned\s+(\d+)", text):
+        waits[int(n)] = waits.get(int(n), 0) + 1
+    return dict(wgmma_mma_async=len(re.findall(r"wgmma\.mma_async", text)),
+                wgmma_wait_group=dict(sorted(waits.items())),
+                wgmma_fence=len(re.findall(r"wgmma\.fence", text)),
+                mma_sync=len(re.findall(r"\bmma\.sync", text)),
+                ld_local=len(re.findall(r"\bld\.local", text)), st_local=len(re.findall(r"\bst\.local", text)))
+
+
+def mma_kind(full):
+    w = {k: v for k, v in full.items() if k in ("HGMMA", "QGMMA", "IGMMA", "BGMMA")}
+    s = {k: v for k, v in full.items() if k in ("HMMA", "IMMA", "QMMA", "DMMA")}
+    if w and not s:
+        return "wgmma (" + ", ".join("%s x%d" % kv for kv in sorted(w.items())) + ")"
+    if s and not w:
+        return "mma.sync (" + ", ".join("%s x%d" % kv for kv in sorted(s.items())) + ")"
+    if w and s:
+        return "mixed (" + ", ".join("%s x%d" % kv for kv in sorted({**w, **s}.items())) + ")"
+    return "none (CUDA cores only)"
+
+
+def _sha(path):
+    import hashlib
+    return hashlib.sha256(open(path, "rb").read()).hexdigest()
+
+
+def jit_entries(artifact_dirs, run_url):
+    """One entry per compiled launch found under the artifact dirs (each holding <label>/launch.json + files)."""
+    import os
+    try:
+        import occupancy
+    except ImportError:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import occupancy
+    rows = []
+    for top in artifact_dirs:
+        idx_sources = {}
+        for root, _dirs, files in os.walk(top):
+            for f in files:
+                if f.startswith("index-") and f.endswith(".json"):
+                    idx_sources.update(json.load(open(os.path.join(root, f))).get("sources", {}))
+        for root, _dirs, files in sorted(os.walk(top)):
+            if "launch.json" not in files or "kernel.cubin" not in files:
+                continue
+            rec = json.load(open(os.path.join(root, "launch.json")))
+            cub = os.path.join(root, "kernel.cubin")
+            _e, ks = cubin_kernels(open(cub, "rb").read())
+            ks = [k for k in ks if k["text_bytes"]]
+            log = open(os.path.join(root, "ptxas_v.log")).read() if "ptxas_v.log" in files else ""
+            plog, entry, warn = ptxas_log(log)
+            full, loop = sass_mix(open(os.path.join(root, "kernel.sass")).read()) if "kernel.sass" in files else ({}, None)
+            pm = ptx_mix(open(os.path.join(root, "kernel.ptx")).read()) if "kernel.ptx" in files else {}
+            k = max(ks, key=lambda x: x["text_bytes"]) if ks else {}
+            pl = plog.get(entry) or (plog.get(k.get("name")) if k else None) or (next(iter(plog.values())) if plog else {})
+            md = rec.get("metadata") or {}
+            cfg = rec.get("config") or rec.get("meta", {}).get("config") or {}
+            if "num_warps" in md:
+                threads = int(md["num_warps"]) * 32 * int(md.get("num_ctas", 1) or 1)
+                dyn = int(md.get("shared", 0) or 0)
+                compiler = "triton " + rec.get("triton", "")
+            else:  # DeepGEMM: 128 TMA + 128/256 math threads, dynamic smem = the heuristic's smem_size
+                threads = 128 + (128 if cfg.get("block_m", 0) <= 64 else 256)
+                dyn = int(cfg.get("smem_bytes", 0) or 0)
+                compiler = " ".join(rec.get("nvcc", []))
+            regs = k.get("regs") or pl.get("regs")
+            st_smem = k.get("static_smem", 0)
+            occ = occupancy.max_active_blocks_per_sm(threads, regs, st_smem, dyn) if regs else None
+            meta = rec.get("meta", {})
+            cex = {kk.strip("()").strip(",").strip(): vv for kk, vv in (rec.get("constexprs") or {}).items()}
+            argn = None
+            src_files = {s: h for s, h in idx_sources.items()}
+            shape = meta.get("shape") or {kk: cfg.get(kk) for kk in ("M", "N", "K") if kk in cfg}
+            row = dict(
+                label=rec["label"], family=meta.get("family") or rec.get("family"),
+                engine=meta.get("engine"), kernel=rec.get("kernel") or (k.get("name") if k else None),
+                source=meta.get("launch") or rec.get("deepgemm_ref"), compiler=compiler,
+                shape=Flow(shape) if isinstance(shape, dict) else shape,
+                config=Flow({kk: vv for kk, vv in {**cfg, **(meta.get("autotune_config") or {})}.items()
+                             if not isinstance(vv, (dict, list))}),
+                threads=threads, regs=regs, regs_ptxas=pl.get("regs"),
+                spill_stores=pl.get("spill_stores"), spill_loads=pl.get("spill_loads"),
+                stack_frame=pl.get("stack_frame"), frame_cubin=k.get("frame_size"),
+                smem_static=st_smem, smem_dynamic=dyn, barriers=pl.get("barriers"),
+                ctas_per_sm=int(occ["blocks"]) if occ else None,
+                ctas_per_sm_limit=Flow(regs=int(occ["limit_regs"]), smem=int(occ["limit_smem"]),
+                                       warps=int(occ["limit_warps"])) if occ else None,
+                mma_kind=mma_kind(full),
+                ptx=Flow(pm) if pm else None,
+                mma_loop=Flow(instructions=loop["instructions"], mma=loop["mma"],
+                              ops=Flow(sorted(loop["hist"].items(), key=lambda kv: -kv[1])[:14]),
+                              mma_shapes=loop["mma_shapes"]) if loop else None,
+                sass_ldl_stl=[full.get("LDL", 0), full.get("STL", 0)],
+                ptxas_warnings=warn[:3] or None,
+                cubin_sha256=_sha(cub), ptxas_rerun_identical=rec.get("ptxas_rerun_identical"),
+                run=run_url)
+            rows.append({kk: vv for kk, vv in row.items() if vv is not None})
+    return rows, idx_sources
+
+
+def jit_section(artifact_dirs, run_url, findings):
+    rows, sources = [], {}
+    for d in artifact_dirs:
+        r, s = jit_entries([d], run_url)
+        rows += r
+        sources.update(s)
+    fams = {}
+    for r in rows:
+        fams.setdefault(r.get("family") or "other", []).append(r)
+    return {"jit": dict(
+        schema=dict(
+            what="per-launch facts of kernels compiled at run time (Triton, DeepGEMM JIT), which no wheel ships. Compiled for "
+                 "sm_90a on a CPU-only GitHub runner through each project's own launch code at the commit that ran "
+                 "(fork branch exp/kernel-compile, kernel_compile/); parsed here with `cubin_facts.py jit`.",
+            fields={"regs": "EIATTR_REGCOUNT of the cubin (regs_ptxas: ptxas -v; they agree)",
+                    "spill_stores / spill_loads / stack_frame": "ptxas -v, bytes per thread",
+                    "smem_dynamic": "Triton metadata.shared (the launcher's dynamic smem) or DeepGEMM's heuristic smem_size",
+                    "ctas_per_sm": "occupancy.max_active_blocks_per_sm(threads, regs, smem_static, smem_dynamic)",
+                    "mma_kind": "tensor-core SASS opcodes (HGMMA/QGMMA = wgmma bf16/fp8; HMMA = mma.sync)",
+                    "ptx": "PTX counts: wgmma.mma_async, wgmma.wait_group N (N = groups left in flight), mma.sync, local ld/st",
+                    "mma_loop": "the innermost SASS loop with the most tensor-core instructions: its length and top opcodes",
+                    "source": "repo@commit:path and the launch function that set constexprs, warps and stages",
+                    "run": "the workflow run that produced the cubin; cubin_sha256 identifies the artifact file"},
+            sources={k: v for k, v in sorted(sources.items())}),
+        findings=findings,
+        kernels={f: v for f, v in sorted(fams.items())})}
+
+
+def write_jit(yaml_path, section):
+    """Replace (or append) the top-level `jit:` section of cubin_facts.yaml, leaving the rest byte-identical."""
+    import yaml
+
+    class D(yaml.SafeDumper):
+        pass
+    D.add_representer(Flow, lambda d, v: d.represent_mapping("tag:yaml.org,2002:map", dict(v), flow_style=True))
+    text = open(yaml_path).read()
+    lines = text.splitlines(keepends=True)
+    start = next((i for i, ln in enumerate(lines) if ln.startswith("jit:")), None)
+    if start is not None:
+        end = next((i for i in range(start + 1, len(lines)) if lines[i][:1] not in (" ", "\n", "-", "#") and lines[i].strip()), len(lines))
+        lines = lines[:start] + lines[end:]
+    body = yaml.dump(section, Dumper=D, sort_keys=False, width=200, default_flow_style=None)
+    out = "".join(lines)
+    if not out.endswith("\n"):
+        out += "\n"
+    open(yaml_path, "w").write(out + body)
+
+
 def main():
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -641,7 +874,17 @@ def main():
     c = sp.add_parser("families")
     c.add_argument("facts", nargs="+")
     c.add_argument("--out", required=True)
+    j = sp.add_parser("jit")
+    j.add_argument("artifacts", nargs="+", help="downloaded workflow artifact dirs (untrusted; parsed only)")
+    j.add_argument("--run-url", required=True)
+    j.add_argument("--findings", help="YAML list of findings to carry in the section")
+    j.add_argument("--yaml", required=True, help="cubin_facts.yaml to update in place (jit: section only)")
     args = ap.parse_args()
+    if args.cmd == "jit":
+        import yaml
+        fnd = yaml.safe_load(open(args.findings)) if args.findings else []
+        write_jit(args.yaml, jit_section(args.artifacts, args.run_url, fnd))
+        return
     if args.cmd == "families":
         import yaml
 
@@ -650,9 +893,17 @@ def main():
         D.add_representer(Flow, lambda d, v: d.represent_mapping("tag:yaml.org,2002:map", dict(v), flow_style=True))
         doc = families(args.facts)
         doc = dict(HEADER, **doc)
+        keep = ""
+        try:  # the jit: section comes from `jit`, not from wheels: carry it over unchanged
+            old = open(args.out).read().splitlines(keepends=True)
+            st = next((i for i, ln in enumerate(old) if ln.startswith("jit:")), None)
+            keep = "".join(old[st:]) if st is not None else ""
+        except OSError:
+            pass
         with open(args.out, "w") as f:
             f.write("# Generated by lowering/cubin_facts.py families (do not edit by hand; edit FINDINGS in the script).\n")
             yaml.dump(doc, f, Dumper=D, sort_keys=False, width=200, default_flow_style=None)
+            f.write(keep)
         return
     if args.cmd == "extract":
         res = []

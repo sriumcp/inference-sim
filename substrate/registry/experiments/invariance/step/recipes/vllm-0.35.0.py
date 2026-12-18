@@ -366,11 +366,18 @@ def allreduce(S, n, graph, cite, choice):
     if choice == "custom":
         LC.ca_vllm_kernel(b, 0, n, S, graph, cite=cite + "; V:vllm/distributed/device_communicators/custom_all_reduce.py:141,249-263")
     elif choice == "symm":
-        # torch symm-mem all-reduce (V:.../all_reduce_utils.py:58-64); no lowering of torch's symm-mem kernels
-        # exists: priced as NCCL's symmetric kernel (guessed)
-        LC.vllm31_nccl_symm(b, 0, n, S, graph, cite + "; torch symm-mem priced as NCCL symk (guessed)")
-        for r in b.rows:
-            r["guessed"] = 1
+        # torch symm-mem all-reduce (V:.../all_reduce_utils.py:58-64; symm_mem.py:30-33,128-160): copy into the
+        # symmetric buffer, multimem_all_reduce_ (n in 4,6,8 on sm90; else two_shot), copy out. multimem launch
+        # config: at most 8 blocks x 1024 threads, 16-B vectors (pytorch@v2.11.0..v2.14.0:torch/csrc/distributed/
+        # c10d/symm_mem/CUDASymmetricMemoryOps.cu:100-129,162-209; v2.14.0 :233-236), as step/compose.py lower_ar_norm
+        cs = cite + "; V:vllm/distributed/device_communicators/symm_mem.py:128-160; pytorch CUDASymmetricMemoryOps.cu"
+        LC.copy_launch(b, 0, S, graph, "symm_copy_in", cs)
+        if n in (4, 6, 8):
+            nb = int(min(8, max(1, math.ceil(S / 2 / n / (1024 * 8)))))
+            LC._ar_kernel(b, 0, n, S, graph, "2shot_mc", nb, "symm_multimem_all_reduce", cs, 1)
+        else:
+            LC._ar_kernel(b, 0, n, S, graph, "2shot", SMS, "symm_two_shot_all_reduce", cs, 1)
+        LC.copy_launch(b, 0, S, graph, "symm_copy_out", cs)
     else:
         LC.nccl_launch(b, 0, "all_reduce", n, S, graph, cite_extra=";" + cite)
     return b.frame()
@@ -546,7 +553,17 @@ def layers_minimax_m2(graph, cfg, kind):
         parts = [launch.frame(R0, name="qk_variance_triton", grid=T, occ=8, u_cc=2 * w, hbm_bytes=rw / 2 + T * 8,
                               graph=gph, guessed=1, cite=C)]
         if tp > 1:
-            parts.append(allreduce(T * 8.0, tp, gph, C + " (fp32 [T,2]; FlashInfer AR rejects 8 B rows -> custom AR)", "custom"))
+            # fp32 [T,2] flattened (8T bytes): custom AR needs a 16-byte multiple (V:vllm/distributed/device_communicators/
+            # custom_all_reduce.py:511-520) -> even T; torch symm-mem takes bf16 only (symm_mem.py:133-134) -> odd T
+            # falls through to pynccl (as step/compose.py lower_qknorm, read at v0.25.1). Eager (unregistered input):
+            # the custom AR copies into its IPC buffer first.
+            Cq = C + " (fp32 [T,2] AR)"
+            if (T * 8) % 16 == 0:
+                if not gph:
+                    bb = _b(); LC.copy_launch(bb, 0, T * 8.0, 0, "ca_copy_to_buffer", Cq, grid=SMS); parts.append(bb.frame())
+                parts.append(allreduce(T * 8.0, tp, gph, Cq, "custom"))
+            else:
+                parts.append(allreduce(T * 8.0, tp, gph, Cq + "; 8T % 16 != 0 -> pynccl", "nccl"))
         parts.append(launch.frame(R0, name="qk_apply_triton", grid=T, occ=8, u_cc=3 * w, hbm_bytes=rw, graph=gph,
                                   guessed=1, cite=C))
         return _cat(parts, gph)

@@ -684,6 +684,7 @@ SGL_META = "SGL@v0.5.14:python/sglang/srt/layers/attention/dsa_backend.py:620-97
 # AIC@e23be5a79 collect_mla_module.py:213-228,2118-2120): max_bs = 256 on H200 at tp_size < 4
 # (sglang@v0.5.14 server_args.py:3187-3196; v0.5.21 arg_groups/memory_hook.py:150-158).
 SGL_DECODE_MAX_BS = 256
+SGL_MHA_R3 = "SGL@v0.5.14:python/sglang/srt/models/deepseek_common/attention_forward_methods/forward_mha.py"
 # Framework ops on the host path of one eager DSA module call that do not launch a kernel
 # (views/splits/rearrange, metadata getters, data_ptr guards, the torch.compile'd head-gate call),
 # counted from sglang@v0.5.14 deepseek_common/attention_forward_methods/forward_mla.py:150-300 and
@@ -788,6 +789,10 @@ def dsa_module(df, phase):
             ci = SGL_DSA + ":470-580 (_get_q_k_bf16: wq_b, wk, k_norm, rope, hadamard), :1259 (_store_index_k_cache)"
             kp = [] if not (anyidx & ~trs).any() else kp
             kp += ew(rs[a], Ts[a] * idd * 2 * 3, "idx_k_norm_rope_hadamard", g[a], ci, ops_per_elem=8)
+            sa = a & sgs
+            if sa.any():   # Round 3: sglang _get_k_bf16 is k_norm, rotary_emb, rotate_activation: 3 launches, not 1
+                kp += ew(np.repeat(rs[sa], 2), np.repeat(Ts[sa] * idd * 2 * 2, 2), "idx_k_rope_hadamard_split",
+                         np.repeat(g[sa], 2), SGL_DSA + ":562-579 (_get_k_bf16: k_norm, rotary_emb, rotate_activation)", guessed=0)
             kp += ew(rs[a], Ts[a] * idd * 2 + Ts[a] * (idd + 4), "idx_k_quant_store", g[a], ci)
             # dual stream: wk + k_norm + k hadamard + index-K store on alt_stream
             # (sglang@v0.5.14 dsa/dsa_indexer.py:477-503,519-528,1383-1440; DUAL_STREAM_TOKEN_THRESHOLD 1024 :99)
@@ -952,8 +957,39 @@ def dsa_module(df, phase):
         if dense.any():
             d = dense
             ntok = bss[d] * kvl[d]
+            # Round 3 (MHA_ONE_SHOT, SGL_MHA_R3): forward_normal_prepare runs kv_a_layernorm apart from q_a_layernorm,
+            # rotary_emb then the q[..., nope:] = q_pe write-back, then set_mla_kv_buffer (3 launches where the
+            # common list has one rope_kv_cache_store)
+            Td = Ts[d]
+            parts += ew(rs[d], Td * kl * 2 * 2, "kv_a_layernorm", g[d], SGL_MHA_R3 + ":232", guessed=0)
+            parts += ew(rs[d], Td * Hs[d] * rope * 2 * 2, "q_pe_writeback", g[d], SGL_MHA_R3 + ":254-255", guessed=0)
+            parts += ew(rs[d], Td * (kl + rope) * 2 * 2, "set_mla_kv_buffer", g[d], SGL_MHA_R3 + ":257,455-470", guessed=0)
+            # prefix > 0: the whole prefix + extend latent is fetched back from the pool (:258-279)
+            hp = d & (pre > 0)
+            f8 = hp & kv8
+            b16 = hp & ~kv8
+            if f8.any():   # fp8 DSA cache (656 B/token) -> bf16 (1152 B/token), then kv_a .contiguous() (:504-528, :525)
+                nt8 = bss[f8] * kvl[f8]
+                parts += ew(rs[f8], nt8 * (656 + 1152), "dequantize_k_cache_paged", g[f8],
+                            "SGL@v0.5.14:python/sglang/srt/layers/attention/dsa/dequant_k_cache.py:168-289", elem_bytes=1, guessed=0)
+                parts += ew(rs[f8], nt8 * kl * 2 * 2, "kv_a_contiguous", g[f8], SGL_MHA_R3 + ":525", guessed=0)
+            if b16.any():  # fetch_mha_one_shot_kv_indices: zeros, cumsum, slice copy, triton kv-indices; get_mla_kv_buffer
+                nt16 = bss[b16] * kvl[b16]
+                parts += _trt_small(rs[b16], np.full(b16.sum(), 3), 4096.0, "mha_one_shot_indptr",
+                                    "SGL@v0.5.14:python/sglang/srt/model_executor/forward_batch_deepseek_mha_mixin.py:189-215")
+                parts += ew(rs[b16], nt16 * 4 * 2, "create_flashinfer_kv_indices_triton", g[b16],
+                            "SGL@v0.5.14:python/sglang/srt/model_executor/forward_batch_deepseek_mha_mixin.py:203-211", elem_bytes=4, guessed=0)
+                parts += ew(rs[b16], nt16 * (kl + rope) * 2 * 2, "get_mla_kv_buffer", g[b16], SGL_MHA_R3 + ":481-490", guessed=0)
             parts += _lin(rs[d], ntok, Hs[d] * (nope + vd), kl, gs[d], g[d], "kv_b_proj_all_tokens", cite)
-            parts += ew(rs[d], ntok * Hs[d] * (nope + rope) * 2 * 2, "k_concat_rope", g[d], cite)
+            # _concat_and_cast_mha_k (:530-570): H 128 / nope 128 / rope 64 -> concat_mla_k; all powers of 2 ->
+            # concat_and_cast_mha_k_triton; else new_empty + two slice copies (GLM-5 nope 192)
+            ispow = lambda x: (x > 0) & ((x.astype(np.int64) & (x.astype(np.int64) - 1)) == 0)
+            two = ~(ispow(Hs[d]) & ispow(np.full(d.sum(), float(nope))) & ispow(np.full(d.sum(), float(rope))))
+            parts += ew(rs[d], ntok * Hs[d] * (nope * 2 * 2 + np.where(two, 0, rope * 2)) + np.where(two, 0, ntok * rope * 2), "k_concat_rope", g[d],
+                        SGL_MHA_R3 + ":530-570")
+            if two.any():
+                parts += ew(rs[d][two], (ntok * Hs[d] * rope * 2 * 2)[two], "k_rope_slice_copy", g[d][two],
+                            SGL_MHA_R3 + ":566-568 (fallback slice copies)", guessed=0)
             parts += fa3_dense_causal(rs[d], bss[d], isls[d], pre[d], Hs[d], nope + rope, vd, g[d],
                                       "flash-attention hopper varlen fwd via sgl-kernel flash_attn_varlen_func (sglang fa3 backend; "
                                       "sgl-kernel FA3 pin not read), tile guessed")

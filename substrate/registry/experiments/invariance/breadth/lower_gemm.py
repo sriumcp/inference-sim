@@ -41,6 +41,8 @@ import sglang_trtllm_fp8 as LS  # noqa: E402
 import vllm_fp8_linear as LV  # noqa: E402
 
 L2_BYTES = 50e6  # H200 L2 (lowering/hopper_facts.md)
+HINT_M_INNER_MAX = 132 * 64 - 1   # largest M hint that keeps the INNER (single-config) reduction hint
+SWEEP_K_MAX = 65536               # K of the collector's first (largest) GEMM case
 
 
 def _struct(df):
@@ -206,15 +208,34 @@ def gemm(df):
     # activation quant: Inductor kernel for vLLM per-token (the collector's path), else quant_pass
     ks = df["kernel_source"].to_numpy(); coll = df["collection"].to_numpy()
     q_bytes = lo["q_bytes"].copy(); q_grid = lo["q_grid"].copy(); q_thr = lo["q_threads"].copy(); q_k = lo["q_kernels"].copy()
+    q_gdep = np.zeros(len(df)); q_chain = np.zeros(len(df)); q_guess = np.zeros(len(df))
     for cn in np.unique(coll[ks == "CutlassFP8ScaledMMLinearKernel"]):
         i = np.where((ks == "CutlassFP8ScaledMMLinearKernel") & (coll == cn))[0]
-        q = LQ.quant_launch(df["m"].to_numpy()[i], df["k"].to_numpy()[i], cn.split("/")[1])
+        # Round 5: the kernel config is the one compiled at the FIRST call of the worker, not at the queried
+        # shape. QuantFP8 is compiled by torch.compile(forward_native, dynamic=True, backend="inductor",
+        # options={"graph_partition": False}) (vllm@v0.30.0 vllm/model_executor/custom_op.py:233-266,
+        # vllm/model_executor/utils.py:184-188): one dynamic graph whose Triton config is fixed by the size
+        # hints of the compiling call; vLLM's max_autotune / coordinate_descent switches apply only to
+        # VllmBackend single-size ranges (vllm/compilation/compiler_interface.py:752-759), so torch defaults
+        # (off: torch@v2.13.0 torch/_inductor/config.py:514,756). The collector's sweep runs token counts,
+        # N and K in descending order (aisim collector/case_generator.py:1702-1704), so the compiling call is
+        # M = 32768, K = 65536: R0_BLOCK 2048, XBLOCK 1 and, since M_hint >= 132*64 (ir.py:1495), the DEFAULT
+        # hint -> 6 configs benchmarked at the first launch (triton_heuristics.py:4326-4351). Stand-in: the
+        # contiguous config (XBLOCK 1, R0 2048, 16 warps; the INNER pick at that K_hint), guessed.
+        q = LQ.quant_launch(df["m"].to_numpy()[i], df["k"].to_numpy()[i], cn.split("/")[1],
+                            hint_M=HINT_M_INNER_MAX, hint_K=SWEEP_K_MAX)
         q_bytes[i] = q["bytes_read"] + q["bytes_written"]; q_grid[i] = q["grid_ctas"]
-        q_thr[i] = q["threads_per_cta"]; q_k[i] = q["kernels_launched"]
+        q_thr[i] = q["threads_per_cta"]; q_k[i] = q["kernels_launched"]; q_guess[i] = 1
+        # num_stages = 1: loads not pipelined (triton@v3.6.0 Pipeliner/AssignLatencies.cpp:241-247); per CTA the
+        # amax r-loop then the quant r-loop, one dependent global load per R0 block each, and one block
+        # reduction (5 warp-shuffle rounds + smem barrier + log2(num_warps) rounds + scale broadcast barrier)
+        rit = np.ceil(np.asarray(df["k"].to_numpy()[i], float) / np.maximum(np.asarray(q["r0_block"], float), 1))
+        q_gdep[i] = 2.0 * np.maximum(rit, 1.0)
+        q_chain[i] = 7.0 + np.log2(np.maximum(np.asarray(q["num_warps"], float), 1.0))
     # Round 2: CUTLASS fp8-block rows -> Inductor group-128 quant (lowering/inductor_fp8_quant.py
     # group_quant_launch): compulsory bytes to HBM, the looped variant's re-read to L2, and the
     # scale-transpose clone as its own launch (fusion unresolved -> guessed).
-    q_l2 = q_bytes.copy(); q_guess = np.zeros(len(df)); q_cite = np.full(len(df), "lowering/vllm_fp8_linear.md, sglang_trtllm_fp8.md", object)
+    q_l2 = q_bytes.copy(); q_cite = np.full(len(df), "lowering/vllm_fp8_linear.md, sglang_trtllm_fp8.md", object)
     q_cite[ks == "CutlassFP8ScaledMMLinearKernel"] = "lowering/inductor_fp8_quant.md (per-token, Inductor)"
     tr = {}
     for cn in np.unique(coll[ks == "CutlassFp8BlockScaledMMKernel"]):
@@ -233,6 +254,7 @@ def gemm(df):
         parts.append(launch.frame(r[q], alt=c[q], name="act_quant", grid=np.maximum(q_grid[r][q], 1),
                                   occ=np.clip(np.floor(2048 / thr), 1, 32), hbm_bytes=qb[q],
                                   l2_bytes=np.maximum(q_l2[r][q], qb[q]), guessed=q_guess[r][q],
+                                  u_gdep=q_gdep[r][q], u_chain=q_chain[r][q],
                                   cite=q_cite[r][q]))
         extra = q_k[r][q] - 1
         e = extra > 0

@@ -586,3 +586,56 @@ The named missing input is the per-replay launch cost.
    differ between them (+792/-506 lines). Round 2's "identical tactic space" claim is wrong, and rc20 must be
    read separately.
 5. **mhc expand/contract (0.14-0.22).** The TensorIterator geometry is still guessed.
+
+## Round 3 (c): the measurement harness in launch.py, DeepEP / NCCL from code, and refit r3g
+
+### 1. Harness pricing (launch.py; SCHEMA.md "Harness fields")
+The per-replay cost is the collector's, not a coefficient. Every collector's timing code was read at the commit
+that ran (`breadth/timing_protocols.json`, 385 entries = every audit entry; 55 at the nearest named commit,
+`verified: false`). `launch.harness_fill` turns each entry into per-row fields: tm (0 graph replays back to
+back, 1 eager back to back, 2 synced per call, 3 profiler kernel time), rep_k (measured ops per replay, as the
+collector divides), py_ops (0 for C harnesses: nccl-tests). Every sampled row is covered (none left at tm -1).
+Pricing with the existing P3 split only: each kernel pays t_launch on the GPU; a replay pays t_drv once
+(host, concurrent with the GPU: max(gpu, t_drv/rep_k)); an eager launch pays t_drv + py_ops*t_pyop on the host.
+Physical check: graph rows with many ops per replay floor at 0.8-2.2 us per op, 1-op replays near 4 us; r3g
+fits t_launch 2.0 us and t_drv = t_host - t_pyop = 4.4 us. No amendment-8 case: no extra coefficient.
+PDL as a prologue overlapped with the predecessor's tail (pdl, pdl_tail): TRT-LLM AR and scaleMatrix trigger at
+exit (trigger_completion_at_end defaults True, functional.py:3952) -> no overlap; SGLang V2 push 0.5 (trigger
+before the poll), pull 1-shot 0.25, pull 2-shot 1/3 (cites in lower_comm_misc.py SGL_PDL_CITE).
+L2: the aggregate L2 bound already exists in every form and both evaluator paths (launch.py t_l2 =
+l2_bytes / min(l2bw, 2*active*l2bw/SMs)); nothing added. r3g fits l2bw 10.1 TB/s.
+
+### 2. DeepEP and NCCL
+- DeepEP normal (sglang 0.5.12, v1.2.1): one eager Python call issues cached_notify_* and the kernel from C++,
+  so the notify launch has py_ops 0. Its 7 / 2 torch::empty and 2 stream waits are C++ allocator work, not
+  priced (no coefficient). 0.5.6.post2 internode and all LL rows are kineto kernel time (tm 3, no dispatch).
+- NCCL NVLS single node (all_reduce.h:388-454 @v2.26.2): link_steps from the scatter / switch / gather FIFO
+  hand-offs, AR 7, RS 6, AG 5 (was 2 x hop); guessed=1. Algorithm/protocol selection was already from
+  tuning.cc and enqueue.cc (nccl_choose), unchanged.
+
+### 3. Refit r3g (frozen copy of the tree; `--per-family 300 --forms waves --folds 3 --starts 3 --jobs 3
+--init r3b --tag r3g`, theta-map physical-safe). Median abs relative error, r3b -> r3g:
+
+| group | in-sample | S2 |
+|---|---|---|
+| attention | 0.237 -> 0.231 | 0.266 -> 0.270 |
+| comm_misc | 0.213 -> 0.225 | 0.214 -> 0.261 |
+| gemm | 0.130 -> 0.132 | 0.141 -> 0.134 |
+| linear | 0.171 -> 0.152 | 0.208 -> 0.173 |
+| mla | 0.152 -> 0.169 | 0.165 -> 0.184 |
+| moe | 0.165 -> 0.162 | 0.179 -> 0.170 |
+| sparse | 0.217 -> 0.182 | 0.214 -> 0.191 |
+| all families (median) | 0.166 -> 0.159 | 0.178 -> 0.174 |
+
+comm_misc: TRT CA 0.283 -> 0.192 (S2 0.288 -> 0.169); vLLM and SGLang CA back within 0.03 of r3b (the r3c
+regression is gone); DeepEP normal dispatch 0.415 -> 0.320. Worse: NCCL half / int8 0.20 / 0.23 -> 0.37
+(S2 0.18 / 0.20 -> 0.38 / 0.36) and DeepEP LL 0.29 / 0.35 -> 0.43.
+
+### 4. Still unexplained
+1. **NCCL small messages, 1.5-2.5x under-predicted on every op and n.** With custom AR now explained, link_alpha
+   falls to 0.31 us, and the 7-17 us nccl-tests floor has nothing to land on. Its host side is only t_drv here.
+   NCCL's own model has a fixed per-collective baseLat of 6.6-14 us (tuning.cc) that our launch structure does
+   not have: the host enqueue (ncclGroupEnd planning) and the kernel's work-fetch prologue are not lowered.
+2. **DeepEP LL kernel time** (kineto) is about 1.4x under at T = 1 (10-11 us measured). Removing the dispatch
+   cost made it worse, so the fused send/recv critical path is missing steps.
+3. scale_matrix and mhc are as in Round 3 (b).
