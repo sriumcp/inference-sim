@@ -188,3 +188,35 @@ pure-tp2 decode .101/-.085 -> .083/-.059; pure-tp4 decode .125/-.125 -> .095/-.0
 Next driver: decode under EP (tep2 .126/-.118, tep4 .096, dep2 .104, dep4 .089, all biased -.09..-.12 and untouched
 here): those rows do not run the get_default_config BM64 Triton path at M >= 64 per local expert; then the residual
 Triton small-I/tp tile cost (one k-step tiles: prologue + scattered epilogue per CTA).
+
+## Round 6 declaration (2026-12-18), written before any score with this change
+Attribution (r5a theta, FPM dev decode, matched rows (batch, KV, regime); /tmp scripts, not kept): the EP-minus-TP step
+deltas are predicted: tep4 - pure-tp4 measured +0.4..+1.3 ms vs predicted +0.0..+1.1 (B <= 256); dep2 - tep2 +6.2..+8.4 vs
++5.7..+9.8; dep4 - tep4 +5.5..+10.7 vs +6.4..+10.0 (B <= 256). Only tep2 - pure-tp2 at B 32-256 is short (+5.0..+6.4
+measured, +1.8..+2.6 predicted). So the EP deficit is mostly the deficit every mode shares: in all six modes the decode
+residual flips from about +.1 to about -.1 when the MoE input rows (T per rank, dp*T gathered under DEP) cross 64
+(tep/pure B 64 -> 80, dep2 B 32 -> 48, dep4 B 16 -> 24). Kernel level shows the same step: MiniMax-M2.7 shape
+(H 3072, I 1536, E 256), balanced routing, vLLM 0.25.0: FlashInfer CUTLASS fp8_block ep2 469/473/477 us at T 32/48/64,
+546 us at T 80 (predicted flat 475 -> 476); Triton tp2 433/436/439 -> 523 us (predicted +13 us).
+Backend (step 2): the cells' resolved config (dep4, tep4, pure-tp4 provenance/resolved-config-*.json): moe_backend auto,
+all2all_backend allgather_reducescatter, enable_eplb false, VLLM_IMAGE_TAG v0.25.1. At vllm@752a3a50 oracle/fp8.py
+_get_priority_backends: sm90 + fp8 block (kFp8Dynamic128Sym / kFp8Static128BlockSym) -> FLASHINFER_CUTLASS first when
+ep_size > 1, else TRITON; FlashInferExperts._supports_* accept sm90 fp8 block. The recipe prices exactly that (FI CUTLASS
+in tep/dep, Triton in pure-tp; dep via MoEPrepareAndFinalizeNaiveDPEPModular). Unverifiable: a package
+dynamo-sm90-moe-guard 0.1 is installed in every cell (no source, no log line names the backend chosen).
+Mechanism (FlashInfer@v0.6.13, the version vLLM 0.25.1 pins): the DeepSeek block-scale runner's expected_m is the call's
+num_rows (tokens), not tokens per expert: flashinfer_cutlass_fused_moe_binding.cu:378 getWorkspaceInfo(num_rows) ->
+cutlass_fused_moe_kernels.cuh:2732-2735 blockscale_gemm_runner->getWorkspaceSize(num_rows, ...) ->
+fp8_blockscale_gemm.cu:254 expected_m_ = shape_m; moeGemm passes expected_m_ (fp8_blockscale_gemm.cu:140-155; BlockScaleFC1
+cutlass_fused_moe_kernels.cuh:2960 passes none). grouped_gemm_dispatch (fp8_blockscale_gemm_kernel.cuh:1463-1500):
+expected_m >= 32 (132 SMs) -> GroupedWithOffset with get_best_gemm_config(expected_m, n, k, groups), tile_m 64 if
+expected_m <= 64 else 128 (:1225/1291); else swapAB over expected_m tokens. lower_moe._dgjit_gemm takes expected_m =
+cdiv(rows*k, E_global) (TRT-LLM's expected_tokens_per_expert, moe_kernels.cu:4188 at rc20, which TRT passes and FlashInfer
+does not), so every decode row is priced swapAB with a 16-wide token tile. Change: FlashInfer rows (vLLM, SGLang) use
+expected_m = num_rows; TRT-LLM rows unchanged.
+Expected: kernel level, vllm_fp8moe_flashinfer_cutlass fp8_block (and sglang FI fp8_block if any) at T > 64 rises (128-row
+token tile per expert: more tensor and smem work per tile), T 32-64 moves (swapAB 16 -> grouped tile 64), T < 32 small
+change; the 64 -> 80 step appears in the prediction. Refit (S2 rule). FPM: tep2/tep4/dep2/dep4 decode at MoE rows > 64
+bias rises from about -.1 toward 0 (EP decode medians down from .124/.095/.103/.087); pure-TP rows unchanged (Triton);
+EP rows at MoE rows 32-64 may rise above their current +.1 (a risk). The Triton step at 64 (BM16 swap -> BM64, measured
++85 us vs +13 priced) is the next driver for pure-TP, not touched here.
