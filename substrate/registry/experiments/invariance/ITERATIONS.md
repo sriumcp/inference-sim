@@ -63,3 +63,9 @@ prefill 13-29% under in both).
 
 ## Round 3 e2e pre-registration declared 2026-12-18
 e2e/PREREG.md sha256 4d91cda9c3ec55352c6f6abe2a8c3c73976764f440acaa46290603cfeb7afda7 (git unavailable; committed later unchanged).
+
+## Round 3: e2e pre-registration for InferenceX vLLM 0.10.2 withdrawn (2026-12-18), before any value was read
+Reason (user): vLLM 0.10.2 is too far from BLIS's pin. Replaced by a new pre-registration for
+InferenceX's newest H200 epoch (primary ISL/OSL sweep) plus vLLM CI perf near the pin (12 models,
+8k/1k c128; held-out GLM-5.3, MiniMax-M2.5, MiniMax-M3, DeepSeek-V4-Pro; the ledger owner approved
+scoring post-cutoff rows as held-out).
