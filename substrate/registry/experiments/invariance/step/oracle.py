@@ -482,6 +482,10 @@ def bins(d):
 
 
 def main():
+    if not hasattr(C, "_lower_op"):
+        raise SystemExit("oracle.py: not ported to the recipe-driven compose.py (step/shared.py, the vLLM 0.25.1 recipe "
+                         "ops); its counterpart tables key on the round-3 compose op set (git show f05327cd6:"
+                         "substrate/registry/experiments/invariance/step/compose.py)")
     ap = argparse.ArgumentParser()
     ap.add_argument("--theta", default=os.path.join(HERE, "..", "breadth", "results", "breadth-h200_sxm-r2-light.json"))
     ap.add_argument("--theta2", default=os.path.join(HERE, "..", "breadth", "results", "breadth-h200_sxm-r1-nocomm.json"))

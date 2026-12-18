@@ -555,3 +555,66 @@ The same kernel and config in SGLang measures 1.2-1.3x faster than vLLM on ident
 are vLLM's `[BN]`-vector `b_scale`, the second FMUL and the K masks. With L2-bound pricing none of these moves the
 price. The named missing input is registers per thread, hence occupancy, which Triton JIT leaves out of every
 shipped binary and which cannot be compiled here (no Linux Triton/ptxas). It stays in the error budget.
+
+## Round 3c: the FlashInfer/TRT block-scale path and DeepGEMM grouped, from source (2026-12-18)
+
+Source: FI@v0.6.12, v0.6.13 and v0.6.18 (vLLM 0.24, 0.25 and 0.30). The block-scale files are identical across
+the three: `fp8_blockscale_gemm{.cu,_kernel.cuh}`, `deep_gemm/*` and the BlockScaleFC1/FC2 sequence. TRT@v1.3.0rc10,
+rc20 and rc29 hold the same code. Every citation is in the `C_SC1X128`, `C_DG_TILE` and `C_DG_VALID` constants.
+
+### What ran
+
+- **Tactic.** Nothing is autotuned for fp8 block.
+  - `flashinfer_cutlass_fused_moe_binding.cu:631-633`: profiling returns early.
+  - `:816-822`: one fixed CUTLASS config is set, and the block-scale path never reads it.
+  - The GEMM config comes from DeepGEMM's `get_best_gemm_config` on every call. That function is
+    deterministic: block_m 64 or 128, block_n 16..128 by waves, stages up to 232448 B, and multicast 1 for
+    grouped GEMMs (`jit_utils.cuh:214-227`).
+  - The kernel is NVRTC-JIT'd and cached by shape name (`compiler.cuh:268-275`).
+  - JIT is live because `get_cutlass_fused_moe_module` sets the include dirs (`fused_moe/core.py:290-296`).
+- **The cubin kernel does not run.** `cooperative_1x128_by_128x128_fp8_gemm_kernel` (the cubin's 87/152-register
+  rows) is the fallback when DeepGEMM is disabled. The registers of the JIT kernel are set by
+  `setmaxnreg`: 40 for the TMA warpgroup and 232 for the math warpgroups (`fp8_gemm_impl.cuh:186-187`).
+- **Scheduler.**
+  - Persistent, with grid = SMs and tiles taken group-major with stride gridDim (`scheduler.cuh:409-434`).
+  - Per tile: one unpipelined B-scale `__ldg`, then a barrier, then the epilogue
+    (STSM → barrier → TMA store → `wait_group.read`).
+  - Per k-block: WGMMA → `wait<0>` → FFMA promotion.
+- **The missing kernel was `scale_1x128_kernel`.** It runs before each grouped GEMM.
+  - Launch: `min(SMs, …)` blocks of 256 threads, so 8 warps per SM.
+  - Each warp handles one 1×128 group per iteration: scalar loads, a 5-round shuffle max, then stores.
+  - Iterations are serial because there is no `__restrict__` and no unroll.
+  - It was priced as a bandwidth-bound elementwise kernel. Its cost is now 1 round trip + 5 chain steps per
+    iteration, plus the expert walk.
+- **Lowering changes.**
+  - The DeepGEMM k-chain uses `u_mchain` when 2 math warpgroups drift (BM 128) and `u_chain` when there is 1.
+  - In the SGLang masked layout, warpgroups past `masked_m` skip their work (`mma_rows`).
+
+### Median measured/predicted at r3b θ (no refit)
+
+after1 = the snapshot launch.py. after2 = after1 plus `u_mchain`, priced with a frozen copy of the current
+launch.py. The before lowering prices identically under both.
+
+| family | range | before | after1 | after2 |
+|---|---|---|---|---|
+| FI CUTLASS fp8_block | ≥2048 | 1.293 | 0.976 | 1.053 |
+| | 128-512 | 1.032 | 0.967 | 0.973 |
+| TRT CUTLASS fp8_block | ≥2048 | 1.214 | 0.897 | 0.947 |
+| | 128-512 | 0.955 | 0.857 | 0.866 |
+| TRT WideEP | ≥2048 | 1.309 | 1.003 | 1.075 |
+| DeepEP context | ≥2048 | 0.773 | 0.761 | 0.829 |
+| DeepEP generation | ≥2048 | 0.831 | 0.837 | 0.945 |
+
+Other families did not change (max |Δpred| = 0).
+
+### What the table shows
+
+- **FI no longer drifts with T.** Before, the ratio rose from 1.21 to 1.83 between 2048 and 16384 tokens. After2
+  it runs 0.95 → 1.11.
+- **The decode ratios point at θ.** The FI and TRT decode ratios now sit below 1. The 5 shuffle rounds and the
+  smem walk are priced at t_chain = 130 ns, which is the refit's job.
+- **Residual.**
+  - One group of rows is not explained: the DeepSeek-V3 shape (7168/2048/E256) on FI.
+  - At T = 16384 and EP ≥ 16 it measures ~10 ms and grows ~0.6 µs per token. The Kimi E384 rows at the same EP
+    measure 1 ms and predict within 1.4×.
+  - No lowered kernel accounts for the gap, so the cause is unknown.

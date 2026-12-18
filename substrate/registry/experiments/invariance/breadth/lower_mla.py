@@ -400,6 +400,73 @@ def gemm(acc, rows, name, M, N, K, kind, graph=1, batch=1.0, guessed=1, cite=Non
                     graph=graph, guessed=1, ops=4.0)
 
 
+C_TRT_Q1X128 = ("Round 3b. TensorRT-LLM@v1.3.0rc20 = rc29 (kernel file unchanged): thop/fp8Quantize.cpp:89-140 "
+                "fp8_batched_quantize_1x128_permute102 -> fp8CS1x128Reshape -> cpp/tensorrt_llm/kernels/cutlass_kernels/"
+                "fp8_blockscale_gemm/fp8_blockscale_gemm_kernel.cuh:618-627 scale_1x128_reshape_kernel<<<SMs*8, 256>>> "
+                "(one launch; the scale slice/view/contiguous is a no-op). Kernel :404-486: one warp per 1x128 group, "
+                "grid-stride over all T*H*K/128 groups; per iteration 2 bf16x2 loads per lane (128 B per warp each), "
+                "find_max_elem_in_warp = 5 __shfl_down + 1 __shfl broadcast (:165-174), 448/amax, 1 scattered fp32 scale "
+                "store (stride padded-T: one 32 B sector per 4 B), 4 fp8 byte stores per lane; no __restrict__ and no "
+                "unroll across iterations, so the next loads wait behind this iteration's stores: one unpipelined round "
+                "trip + 6 dependent shuffles per iteration (the C_SC1X128 reading of the same file, lower_moe.py). "
+                "Registers not in cubin_facts (TRT wheel): 8 CTAs/SM by threads, guessed.")
+
+
+def trt_quant_1x128_permute102(acc, rows, name, T, H, K, cite, graph=1):
+    """scale_1x128_reshape_kernel (C_TRT_Q1X128): units = warps (SMs*8 CTAs x 8 warps), 64 resident per SM."""
+    T = np.asarray(T, float); H = np.asarray(H, float); K = np.asarray(K, float) * np.ones(len(rows))
+    groups = np.maximum(T * H * cdiv(K, 128), 1.0)
+    nw = SMS * 8.0 * 8.0
+    it = cdiv(groups, nw)
+    n = T * H * K
+    hbm = n * 2 + n + groups * 32.0
+    acc.add(rows, name=name, grid=np.full(len(rows), SMS * 8.0), occ=64.0, units=np.full(len(rows), nw),
+            u_cc=it * 128 * 5.0, u_gdep=it, u_chain=6.0 * it, hbm_bytes=hbm, l2_bytes=hbm, dep=1.0, graph=graph,
+            guessed=1, cite=cite + "; " + C_TRT_Q1X128)
+
+
+C_TRT_DGB = ("Round 3b. TensorRT-LLM@v1.3.0rc20 = rc29 (cpp/include/tensorrt_llm/deep_gemm unchanged): "
+             "thop/fp8BlockScalingGemm.cpp:353-435 fp8_block_scaling_bmm_out -> strideBatchGemm (fp8_blockscale_gemm.cu:"
+             "197-205, no internal quantize) -> fp8_blockscale_gemm_kernel.cuh:1057-1080 strided_batch_gemm_dispatch: "
+             "JIT DeepGEMM GemmType::StridedBatched with deep_gemm/jit_utils.cuh:144-200 get_best_gemm_config: BLOCK_M = "
+             "64 if M <= 64 else 128, BLOCK_N in 16..128 step 8 minimising waves of ceil(M/BM)*ceil(N/BN)*batch over the "
+             "SMs, then the fullest last wave, then the larger BM / smaller BN; no multicast (num_groups > 1). Kernel "
+             "fp8_gemm_impl.cuh:286-311 per persistent tile: B scales __ldg -> st_shared by the math warps, NamedBarrier "
+             "(1 unpipelined round trip + 1 step); StridedBatched epilogue :450-460: STSM -> NamedBarrier -> "
+             "write_result_to_gmem (:40-72, math warps copy smem -> global with 16 B stores, no TMA store) -> 2 steps. "
+             "The tile choice replaces the generic guessed heuristic of gemm().")
+
+
+def _dg_jit_blocks(M, N, batch):
+    """deep_gemm::jit::get_best_gemm_config (C_TRT_DGB) for one shape: (BM, BN)."""
+    bm = 64 if M <= 64 else 128
+    best = None
+    for bn in range(16, 129, 8):
+        t = -(-M // bm) * -(-N // bn) * batch
+        w = -(-t // SMS); u = t % SMS or SMS
+        key = (w, -u, bn)   # fewer waves, fuller last wave, then the smaller BN (BM fixed)
+        if best is None or key < best[0]:
+            best = (key, bn)
+    return bm, best[1]
+
+
+def trt_fp8_bmm(acc, rows, name, M, N, K, batch, cite, graph=1):
+    """TRT-LLM sm90 fp8_block_scaling_bmm_out: JIT DeepGEMM strided-batched 1x128/128x128 block-scaled GEMM."""
+    n = len(rows)
+    M = np.asarray(M, float) * np.ones(n); N = np.asarray(N, float) * np.ones(n)
+    K = np.asarray(K, float) * np.ones(n); batch = np.asarray(batch, float) * np.ones(n)
+    BM = np.empty(n); BN = np.empty(n)
+    for j in range(n):
+        BM[j], BN[j] = _dg_jit_blocks(int(M[j]), int(N[j]), int(batch[j]))
+    tiles = cdiv(M, BM) * cdiv(N, BN) * batch
+    flops = 2 * BM * BN * K
+    hbm = batch * (M * K + N * K + M * N * 2) + batch * cdiv(M, 4) * 4 * cdiv(K, 128) * 4
+    l2 = batch * (M * K * cdiv(N, BN) + N * K * cdiv(M, BM) + M * N * 2)
+    acc.add(rows, name=name, grid=np.minimum(tiles, SMS), occ=1, persistent=1, units=tiles,
+            u_tc_fp8=flops, u_cc=2 * BM * BN * K / 128, u_gdep=1.0, u_chain=3.0,
+            hbm_bytes=hbm, l2_bytes=l2, graph=graph, guessed=0, cite=cite + "; " + C_TRT_DGB)
+
+
 # ------------------------------------------------------------------ attention structures
 @functools.lru_cache(maxsize=None)
 def _tile_nblocks(Lq, Lk, G, BM, BN, packed, causal):
@@ -446,7 +513,7 @@ def fa_splits_dynamic(B, Hk, mt, nb, max_splits=128, total_q_mblocks=None):
 
 def attn_tiles(acc, rows, name, *, B, Hk, G, Lq, Lk, dqk, dv, BM, BN, packed, causal, kv_row_bytes, q_bytes,
                tc, splits, cite, graph=1, guessed=0, persistent=0, combine=True, combine_cite=C_FA3_COMB,
-               lat_tiles=False, occ=1, ilp=1.0, chain_per_block=0.0):
+               lat_tiles=False, occ=1, ilp=1.0, chain_per_block=0.0, dynamic=0):
     """Generic tiled flash-attention launch (+ split-KV combine). Arrays per row.
     Round 3: ilp = independent MMA issue streams per CTA (C_FA3_ILP: FA3 consumer warpgroups), chain_per_block =
     cross-warpgroup barrier handoffs on the critical path per KV block (u_chain)."""
@@ -461,6 +528,15 @@ def attn_tiles(acc, rows, name, *, B, Hk, G, Lq, Lk, dqk, dv, BM, BN, packed, ca
     nb_mean = (B * heads_mult * nbt) / units
     nb_max = np.ceil(nbm / s)
     skew = np.maximum(nb_max / np.maximum(nb_mean, 1e-9), 1.0)
+    # Round 3b: FA3's persistent schedulers hand tiles out from an atomic counter (vllm-fa@803020a8fa
+    # hopper/tile_scheduler.hpp:340,661 atomicAdd(tile_count_semaphore)), longest-first for causal (LPT = Is_causal ||
+    # Is_local, flash_fwd_launch_template.h:62-66; tile_scheduler.hpp:561-590). Greedy list scheduling bounds the
+    # busiest SM at max(longest tile, total/SMs) in blocks, so the busiest-unit skew applies once, not on every wave:
+    # skew = max(nb_max, units * nb_mean / (SMs * occ)) / (waves * nb_mean), floored at 1 (SCHEMA skew >= 1).
+    dyn = np.broadcast_to(np.asarray(dynamic, float), skew.shape) > 0
+    wv = np.ceil(units / (SMS * occ))
+    sk_dyn = np.maximum(np.maximum(nb_max, units * nb_mean / (SMS * occ)) / np.maximum(wv * nb_mean, 1e-9), 1.0)
+    skew = np.where(dyn, sk_dyn, skew)
     flops = 2.0 * BM * BN * (dqk + dv) * nb_mean
     Hq = Hk * G
     q_b = B * Hq * Lq * dqk * q_bytes
@@ -502,12 +578,12 @@ def fa3_mla_absorbed(acc, rows, *, B, H, Lq, Lk, causal, splits_cap=128, prepare
     attn_tiles(acc, rows, name, B=B, Hk=np.ones(n), G=H, Lq=Lq, Lk=Lk, dqk=LAT, dv=KVLORA, BM=BM, BN=BN,
                packed=True, causal=causal, kv_row_bytes=LAT * kv_bytes, q_bytes=2, tc="bf16", splits=sp,
                cite=f"{cite}; {C_FA3_TILE}; {split_cite or C_FA3_SPLIT}; {C_FA3_PACK}; {C_FA3_PREP_992}; {C_FA3_ILP}",
-               graph=graph, guessed=guessed, persistent=1, ilp=np.where(fa3, ILP_LHDV, 1.0),
+               graph=graph, guessed=guessed, persistent=1, ilp=np.where(fa3, ILP_LHDV, 1.0), dynamic=fa3,
                chain_per_block=np.where(fa3, 1.0, 0.0))   # fa3=False: FlashInfer decode priced as stand-in
 
 
 def fa3_mha_prefill(acc, rows, *, B, H, L, graph=1, name="fa3_prefill_192_128", guessed=0, cite="", tc="bf16",
-                    BM=128, BN=128, q_bytes=2, kv_bytes=2, prepare=True, split=True, ilp=None):
+                    BM=128, BN=128, q_bytes=2, kv_bytes=2, prepare=True, split=True, ilp=None, dynamic=1):
     """FA3 varlen causal prefill, d=192 dv=128, MHA (Hk = H)."""
     n = len(rows)
     sp = np.ones(n)
@@ -520,7 +596,7 @@ def fa3_mha_prefill(acc, rows, *, B, H, L, graph=1, name="fa3_prefill_192_128", 
     attn_tiles(acc, rows, name, B=B, Hk=H, G=np.ones(n), Lq=L, Lk=L, dqk=NOPE + ROPE, dv=VHD, BM=BM, BN=BN,
                packed=False, causal=True, kv_row_bytes=(NOPE + ROPE + VHD) * kv_bytes, q_bytes=q_bytes, tc=tc,
                splits=sp, cite=f"{cite}; {C_FA3_TILE}; {C_FA3_SPLIT}; {C_FA3_ILP}", graph=graph, guessed=guessed,
-               persistent=1, ilp=BM / 64 if ilp is None else ilp)
+               persistent=1, ilp=BM / 64 if ilp is None else ilp, dynamic=dynamic)
     # Round 3: FA3 NWG = kBlockM/64 consumer WGs (d192: IntraWGOverlap, no scheduler barrier) -> ilp 2; callers whose
     # kernel is only priced with the FA3 tile as a stand-in (TRT fmha_v2, FlashInfer) pass ilp=1 (structure not read)
 
@@ -605,7 +681,8 @@ def trt_fmha_ctx(acc, rows, *, B, H, L, fp8, graph=1, cite=C_TRT_CTX):
         acc.add(rows, name="trt_qkv_fp8_quant", grid=np.maximum(g, 1), occ=5, u_cc=n * 3.0 / np.maximum(g, 1),
                 hbm_bytes=n * 3, graph=graph, guessed=0, cite=cite + "; <TRT_CTX_Q8>")
     fa3_mha_prefill(acc, rows, B=B, H=H, L=L, graph=graph, name="trt_fmha_v2_ctx", guessed=1, cite=cite,
-                    tc="fp8" if fp8 else "bf16", q_bytes=kvb, kv_bytes=kvb, prepare=False, split=False, ilp=1.0)
+                    tc="fp8" if fp8 else "bf16", q_bytes=kvb, kv_bytes=kvb, prepare=False, split=False, ilp=1.0,
+                    dynamic=0)   # fmha_v2 scheduler not read: keep the per-wave skew
 
 
 def trt_rope_gen(acc, rows, T, H, f8, cite):
@@ -815,9 +892,8 @@ def _trt_module(df, phase):
                 trt_fmha_ctx(acc, r, B=B_, H=H_, L=Lq_, fp8=flag)
             else:
                 if gk == "fp8_block":
-                    elementwise(acc, r, "fp8_quant_1x128_permute102", T_ * H_ * NOPE, T_ * H_ * NOPE * 3.03, C_TRT_MOD)
-                    gemm(acc, r, "fp8_block_scaling_bmm_k", T_, KVLORA, NOPE, "fp8block", batch=H_, quant=False,
-                         cite=C_TRT_MOD)
+                    trt_quant_1x128_permute102(acc, r, "fp8_quant_1x128_permute102", T_, H_, NOPE, C_TRT_MOD)
+                    trt_fp8_bmm(acc, r, "fp8_block_scaling_bmm_k", T_, KVLORA, NOPE, H_, C_TRT_MOD)
                     elementwise(acc, r, "bmm_out_copy", T_ * H_ * KVLORA, T_ * H_ * KVLORA * 4, C_TRT_MOD)
                 else:
                     gemm(acc, r, "bmm_out_k", T_, KVLORA, NOPE, "bf16", batch=H_, cite=C_TRT_MOD)
@@ -825,10 +901,8 @@ def _trt_module(df, phase):
                 flashmla(acc, r, B=B_, H=H_, sq=np.ones(len(r)), Lk=Lk_, fp8=flag, sched_in_call=False,
                          name="trt_flashmla", cite=C_TRT_FMLA)
                 if gk == "fp8_block":
-                    elementwise(acc, r, "fp8_quant_1x128_permute102_v", T_ * H_ * KVLORA, T_ * H_ * KVLORA * 3.03,
-                                C_TRT_MOD)
-                    gemm(acc, r, "fp8_block_scaling_bmm_v", T_, VHD, KVLORA, "fp8block", batch=H_, quant=False,
-                         cite=C_TRT_MOD)
+                    trt_quant_1x128_permute102(acc, r, "fp8_quant_1x128_permute102_v", T_, H_, KVLORA, C_TRT_MOD)
+                    trt_fp8_bmm(acc, r, "fp8_block_scaling_bmm_v", T_, VHD, KVLORA, H_, C_TRT_MOD)
                     elementwise(acc, r, "bmm_out_copy_v", T_ * H_ * VHD, T_ * H_ * VHD * 4, C_TRT_MOD)
                 else:
                     gemm(acc, r, "bmm_out_v", T_, VHD, KVLORA, "bf16", batch=H_, cite=C_TRT_MOD)
@@ -892,9 +966,19 @@ def _wideep(df, phase):
         elementwise(acc, r, "concat_mla_k", T * H * (NOPE + ROPE), T * H * ((NOPE + ROPE) * 2 + NOPE * 2 + ROPE * 2 / H),
                     C_WIDE_MHA, graph=graph)
         n0 = len(acc.parts)
-        fa3_mha_prefill(acc, r, B=B, H=H, L=L, graph=graph, guessed=1,
-                        ilp=np.where((df["kernel_source"] == "fa3").to_numpy(), 2.0, 1.0),
-                        cite=C_WIDE_MHA + "; FlashInfer ragged prefill on sm90 assumed to share the FA3 tile structure")
+        # Round 3b: FlashInfer (sglang 0.5.10 pins flashinfer 0.6.7.post2, python/pyproject.toml:30; backend "auto" on
+        # sm90, flashinfer_mla_backend.py:246-252) resolves to its FA3-derived sm90 kernel (flashinfer/utils.py:494-503,
+        # determine_attention_backend). Read at flashinfer@v0.6.7.post2: tile 128x128 for d192/dv128
+        # (hopper/prefill_sm90.cuh:507-524, "hack for deepseek prefill", same for the ragged dispatch :556), 2 MMA
+        # warpgroups + producer (kernel_traits.cuh:62 NUM_WARPS = (CTA_Q/64+1)*4) with intra-WG overlap
+        # (mainloop_mma.cuh:197-289 warpgroup_wait<1>) -> ilp 2 as FA3; work assigned on the host by PrefillSM90Plan
+        # (attention/scheduler.cuh:870-950: requests sorted by kv_len descending, q tiles last-first, each to the
+        # least-loaded of num_SM CTAs via a min-heap) = LPT list scheduling -> the same skew bound as FA3's dynamic
+        # scheduler. So both backends are priced with the same tile; the flashinfer stand-in is no longer guessed.
+        fa3_mha_prefill(acc, r, B=B, H=H, L=L, graph=graph, guessed=1, ilp=2.0, dynamic=1,
+                        cite=C_WIDE_MHA + "; FA3 vllm-fa/sgl-attn tile (fa3) or flashinfer@v0.6.7.post2 "
+                             "hopper/prefill_sm90.cuh:507-524, kernel_traits.cuh:62, attention/scheduler.cuh:870-950 "
+                             "(flashinfer, same 128x128 / 2-WG / LPT structure)")
         # host ops: the view/split ops plus one CPU add per request (sum over seq_lens_cpu), on the main launch
         main = acc.parts[n0 + 1]
         main["host_ops"] = WIDE_CTX_VIEW_OPS + B[main["row"].to_numpy()]
@@ -939,8 +1023,8 @@ def mla_bmm(df):
         elif src in ("sglang_sgl_kernel_bmm_fp8", "sglang_flashinfer_bmm_fp8"):
             _sgl_fp8_bmm(acc, r, "bmm_fp8", T_, H_, N_, K_, 1)
         elif src == "trtllm_fp8_block_scaling_bmm_out":
-            elementwise(acc, r, "fp8_quant_1x128_permute102", T_ * H_ * K_, T_ * H_ * K_ * 3.03, C_BMM_T)
-            gemm(acc, r, "fp8_block_scaling_bmm", T_, N_, K_, "fp8block", batch=H_, quant=False, cite=C_BMM_T + "; " + C_DG)
+            trt_quant_1x128_permute102(acc, r, "fp8_quant_1x128_permute102", T_, H_, K_, C_BMM_T)
+            trt_fp8_bmm(acc, r, "fp8_block_scaling_bmm", T_, N_, K_, H_, C_BMM_T)
         else:
             raise KeyError(src)
     return resolve(acc.out(), df)

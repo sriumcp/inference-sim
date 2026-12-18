@@ -133,10 +133,14 @@ def build(G, ver):
     LM, LS, LA, LG, launch = BASE.LM, BASE.LS, BASE.LA, BASE.LG, BASE.launch
     R0, ew, _cat = BASE.R0, BASE.ew, BASE._cat
     LM.FW_TAG.setdefault(ver, "v" + ver)            # Triton fused-MoE tuned configs read at the tag itself
-    # GEMM kernel-config collection nearest the tag (lowering/vllm_fp8_linear.py VERSIONS; ties to the older one)
+    # GEMM kernel-config collection nearest the tag among those every fp8/bf16 linear lowering knows
+    # (lowering/vllm_fp8_linear.py VERSIONS x lowering/deepgemm_fp8_block.py VERSION_TO_REF; ties to the older one)
+    import deepgemm_fp8_block as _LD
     import vllm_fp8_linear as _LV
     _vt = lambda x: tuple(int(p) for p in x.split("."))
-    BASE.GEMM_COLL = "vllm/" + min(_LV.VERSIONS, key=lambda c: (abs(_vt(c)[1] - _vt(ver)[1]) * 100 + abs(_vt(c)[2] - _vt(ver)[2]), _vt(c)[1] > _vt(ver)[1]))
+    _cands = [c for c in _LV.VERSIONS if "vllm/" + c in _LD.VERSION_TO_REF]
+    BASE.GEMM_COLL = "vllm/" + min(_cands, key=lambda c: (abs(_vt(c)[1] - _vt(ver)[1]) * 100 + abs(_vt(c)[2] - _vt(ver)[2]),
+                                                          _vt(c) > _vt(ver)))
     BASE.VFA_PIN = F["vfa"]
     if ver == "0.25.1":
         # FlashInfer-DeepGEMM dynamic fp8 block linear, M >= 32 branch: per_token_group_quant_fp8(column_major_scales=True)

@@ -342,3 +342,67 @@ Unexplained:
 - The worst MLA families are context-phase: FLASH_ATTN module 0.76, wideep context 0.86/0.98 with spread
   0.4, and TRT fp8 block bmm 1.31. They are fa3/FlashInfer/fmha_v2 prefill tiles, not CUDA-core work, and were
   not changed here.
+
+## Round 3c (context-phase prefill; measured/predicted at the r3b theta, form `waves`, no refit, frozen snapshot)
+
+What runs:
+- **vLLM `FLASH_ATTN` context module (0.24/0.25/0.30).** This is the MLA *prefill* backend
+  (`collector .../collect_mla_module.py:362-376`).
+  - It runs `vllm/v1/attention/backends/mla/prefill/flash_attn.py@v0.30.0:463-485`: FA3 varlen, causal, on
+    the non-absorbed q/k (192) and v (128), with v a strided view of the kv_b_proj output.
+  - There is no V padding: `requires_v_padding` is False for FA3 on sm90 (`:381-394`).
+  - The tile is 128x128 (`vllm-fa@803020a8fa hopper/tile_size.h:49-50`).
+  - step=0 rows have no context chunks. kv_b_proj and o_proj each run once over all tokens.
+- **SGLang wideep context (0.5.6.post2/0.5.10).** These run MHA_ONE_SHOT: kv_b_proj, then concat, then a
+  ragged prefill at d192/dv128.
+  - The fa3 backend uses the same FA3 tile.
+  - The flashinfer backend (flashinfer 0.6.7.post2 pin, `pyproject.toml:30`; backend "auto" on sm90 →
+    `determine_attention_backend` = fa3, `flashinfer/utils.py:494-503`) is FlashInfer's FA3-derived sm90
+    kernel:
+    - 128x128 for d192/dv128 (`hopper/prefill_sm90.cuh:507-524,556`)
+    - 2 MMA warpgroups + producer (`kernel_traits.cuh:62`)
+    - intra-WG overlap (`mainloop_mma.cuh:197-289`)
+  - The timed region is eager and synced per module call (`aiconfigurator@35bb11267 collect_mla_module.py:795-812`).
+- **TRT `fp8_block_scaling_bmm_out` (rc20 = rc29).** The timed region is
+  `fp8_batched_quantize_1x128_permute102` followed by `fp8_block_scaling_bmm_out`, with the output a
+  transposed view.
+  - The quant is one `scale_1x128_reshape_kernel<<<SMs·8, 256>>>`.
+  - The bmm is JIT DeepGEMM StridedBatched with `get_best_gemm_config` tiles and a generic-store epilogue.
+    Citations are in `C_TRT_Q1X128` and `C_TRT_DGB`.
+
+Changes:
+1. **Causal-tile skew under a dynamic scheduler.** The old pricing applied the busiest-tile skew (about 2 for
+   causal) on every wave.
+   - FA3's persistent schedulers take tiles from an atomic counter, longest first
+     (`tile_scheduler.hpp:340,561-590,661`; `flash_fwd_launch_template.h:62-66`).
+   - FlashInfer's `PrefillSM90Plan` assigns tiles on the host by LPT over a min-heap of CTA loads
+     (`attention/scheduler.cuh:870-950`).
+   - Under either, the busiest SM is max(longest tile, total/SMs), so the skew applies once:
+     skew = max(nb_max, units·nb_mean/(SMs·occ)) / (waves·nb_mean), floored at 1.
+   - This covers FA3 callers and FlashInfer wideep. TRT fmha_v2 is unread and keeps the old skew.
+2. **FlashInfer wideep: ilp 1 → 2 and dynamic=1**, from the structure read above. It was an FA3 stand-in.
+3. **TRT activation quant: elementwise → `trt_quant_1x128_permute102`.** Units are warps, 64 resident per SM.
+   Each iteration costs one unpipelined round trip (no `__restrict__`) plus 6 shuffles. Registers are guessed.
+4. **TRT fp8 bmm: generic `gemm()` → `trt_fp8_bmm`.** BM/BN come from `get_best_gemm_config`, with per tile
+   1 scale round trip and 3 steps. This also applies to the TRT module's bmm_k/bmm_v.
+
+| family | before med / spread / mare | after |
+|---|---|---|
+| mla_context_module/FLASH_ATTN | 0.764 / 0.163 / 0.308 | 0.908 / 0.112 / 0.102 |
+| mla_context_module/FLASH_ATTN_MLA | 0.907 / 0.123 / 0.107 | 0.919 / 0.119 / 0.097 |
+| wideep_context_mla/fa3 | 0.984 / 0.405 / 0.282 | 1.030 / 0.343 / 0.224 |
+| wideep_context_mla/flashinfer | 0.860 / 0.444 / 0.291 | 0.998 / 0.320 / 0.221 |
+| context_mla/flash_attention (SGLang absorbed) | 0.904 / 0.352 / 0.239 | 1.277 / 0.165 / 0.222 |
+| mla_bmm/trtllm_fp8_block_scaling_bmm_out | 1.306 / 0.288 / 0.234 | 1.235 / 0.414 / 0.252 |
+| mla_generation_module/default (TRT) | 0.859 / 0.142 / 0.164 | 0.855 / 0.149 / 0.170 |
+
+Unexplained:
+- **SGLang absorbed context** (FA3 64x64 LargeHeadDimV, `tile_size.h:17-19`) is now a flat 1.29 at long L.
+  The per-wave skew had been hiding a tile that runs slower than its priced work. A likely cause is the
+  wgmma rate at N = kBlockN = 64, which has no schema field; this needs a profile or the SASS.
+- **Wideep, small T, 1.5x under.** This is the per-call eager host path: the Python ops of the module beyond
+  `WIDE_CTX_VIEW_OPS`. Mid T (2-8k tokens) is about 0.75. Both regimes sit in the eager harness, so they
+  belong with the timing-protocol work in launch.py.
+- **TRT fp8 bmm, large T·H, 1.6-2.1x under (post > pre).** The pre and post rows do not separate the quant
+  from the GEMM. Both are latency-bound chains priced with the unloaded `lat`. Settling it needs the
+  per-kernel split of a kineto trace.

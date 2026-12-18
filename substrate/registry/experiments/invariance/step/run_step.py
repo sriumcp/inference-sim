@@ -32,7 +32,10 @@ def _compose_src():
     m = sys.modules.get("lowercache")
     if m is None:
         m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); sys.modules["lowercache"] = m
-    return m.sources_digest([os.path.join(HERE, "compose.py")])
+    import glob
+    # compose.py prices through the recipes (loaded by path, outside the static import closure) and stepmodel
+    return m.sources_digest([os.path.join(HERE, "compose.py"), os.path.join(HERE, "stepmodel.py"),
+                             os.path.join(HERE, "shared.py")] + sorted(glob.glob(os.path.join(HERE, "recipes", "*.py"))))
 
 
 _COMPOSE_SRC = _compose_src()   # hashed before compose and the lowerings are imported
@@ -230,7 +233,11 @@ def main():
             preds[lab] = t.numpy() * 1e3
             tabs.append(score(d, preds[lab], lab))
             if dist == dists[0] and name == variants[-1][0]:
-                sh = pd.DataFrame({k: v.numpy() / t.numpy() for k, v in per.items()})
+                cls = {}
+                for k, v in per.items():                 # per op class (compose.short), summed over deployments
+                    c = C.short(k) if hasattr(C, "short") else k
+                    cls[c] = cls.get(c, 0) + v.numpy()
+                sh = pd.DataFrame({k: v / t.numpy() for k, v in cls.items()})
                 sh["host_bound"] = (Hs > Gs).numpy().astype(float)
                 sh[["mode", "workload_kind"]] = d[["mode", "workload_kind"]].to_numpy()
                 shares = sh.groupby(["mode", "workload_kind"]).median().round(3)
