@@ -159,6 +159,19 @@ def apply_derived(c, derived):
             if rule.get("pin_differs"):
                 c["unexpressed"] = c["unexpressed"] + [f"block_size {rule['block_size']} is the run's; "
                                                        f"the pin would resolve {rule.get('pin_block_size')}"]
+    # Engine keys the run resolved and recorded in its own server.log (CONFIG_AUDIT.md); stated only
+    # where the cell does not state the key. expressible() still drops and names any BLIS cannot state.
+    for rule in derived.get("settings", []):
+        if rule.get("model") in (None, c.get("model")) and re.search(rule["id_regex"], c["id"]):
+            added = {k: v for k, v in rule["settings"].items() if k not in c["settings"]}
+            if added:
+                c["settings"].update(added)
+                c["notes"].append({"settings": added, "derivation": rule["derivation"], "citations": rule["citations"]})
+    # Facts of the run that BLIS has no field for: named in the cell's deviations, never approximated.
+    for rule in derived.get("named_deviations", []):
+        if re.search(rule["id_regex"], c["id"]):
+            c["unexpressed"] = c["unexpressed"] + [f"derived_settings.yaml: {u}" for u in rule["unexpressed"]
+                                                   if f"derived_settings.yaml: {u}" not in c["unexpressed"]]
     for rule in derived.get("not_scoreable", []):
         if re.search(rule["id_regex"], c["id"]):
             c["not_scoreable"] = {"reason": rule["reason"], "derivation": rule["derivation"],

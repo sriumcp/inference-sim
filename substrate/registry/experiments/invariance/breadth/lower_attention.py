@@ -1125,7 +1125,22 @@ def lower_trtllm(df, idx, phase, coll):
         hbm = s["b"] * s["Hkv"] * Lm * 2 * s["d"] * s["ekv"] + BH * s["d"] * (2 + 2) \
             + np.where(tiles > 1, BH * tiles * (s["d"] * 4 + 8) * 2, 0)
         l2 = np.maximum(hbm, BH * Lm * 2 * s["d"] * s["ekv"])
+        # Round 6: the per-CTA serial path of masked_multihead_attention_kernel (trtllm@v1.3.0rc20
+        # cpp/tensorrt_llm/kernels/decoderMaskedMultiheadAttention/decoderMaskedMultiheadAttentionTemplate.h,
+        # kernel :1309; rc29 same structure). Each CTA owns one (batch, Q head, seq tile) and walks a fixed
+        # sequence of block-wide phases whatever the step count:
+        #   barriers: RoPE smem transpose :1720/:1758, :1896, :2180, :2338, :2411            -> 6
+        #   block_sum (QK of the new token :1829, softmax sum :2261): warp tree 5 + barrier + warp-of-warps
+        #     tree log2(8 warps) (:1005-1040)                                                  -> 2 x 9
+        #   qk_max: in-warp xor tree (:2151-2165, 4) + cross-warp tree (:2215-2223, 3)          -> 7
+        #   output reduction over the V groups (:2490-2534): 2 barriers per halving, groups =
+        #     256 threads / (Dh / V_VEC), V_VEC = 16 B / elem                                 -> 2 log2(groups)
+        #   dependent global round trips: qkv load, K page pointer + K, V page pointer + V    -> 5
+        vvec = 16 // np.where(s["kv8"], 1, 2)
+        groups = np.maximum(blk // np.maximum(s["d"] // vvec, 1), 1)
+        chain = 6.0 + 18.0 + 7.0 + 2.0 * np.log2(groups)
         out.append(L(idx[m], name="mmha", grid=units, occ=float(2048 // blk), units=units, u_cc=cc,
+                     u_chain=chain, u_gdep=5.0,
                      u_sfu=per_unit_tok, hbm_bytes=hbm, l2_bytes=l2, dep=np.where(tiles > 1, 4.0, 2.0), guessed=1,
                      cite=C_TR.format(v=v, f="common/attentionOp.cpp:1011-1018,2632; kernels/decoderMaskedMultiheadAttention/decoderMaskedMultiheadAttentionLaunch.h:100-149,255-345 (block tuning 512/1024 ignored)")))
     return out

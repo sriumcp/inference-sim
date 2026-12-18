@@ -68,7 +68,7 @@ THETA = [
     ("bw_sm", 40e9, 0.7),         # per-SM achievable DRAM bandwidth (Little's law cap), B/s
     ("l2bw", 10e12, 1.0),         # chip L2->SM bandwidth, B/s
     ("lat", 700e-9, 0.5),         # dependent global-memory round trip, s
-    ("c_cta", 1.0e-6, 1.0),       # per-wave CTA scheduling + prologue/epilogue, s
+    ("c_cta", 1.0e-6, 1.0),       # per further wave (after the first, which t_launch covers): CTA scheduling + prologue/epilogue, s
     ("t_launch", 3e-6, 0.7),      # per graph-replayed launch, s
     ("t_host", 8e-6, 0.7),        # extra per eager launch, s
     # --- fabric tiers: each byte is charged to the tier it crosses (SCHEMA.md, topology)
@@ -186,7 +186,9 @@ def _launch(th, T, chip, form="waves"):
         body = torch.maximum(torch.maximum(comp, t_hbm), t_l2)       # aggregate DRAM / L2 limits, hard max
     else:
         body = smax(smax(comp, t_hbm, e["p"]), t_l2, e["p"])
-    return _harness(e, T, body + T["dep"] * e["lat"] + waves * e["c_cta"] + comm, over)
+    # t_launch covers dispatching the first wave of CTAs (the gap between back-to-back kernels); c_cta is the
+    # cost of each further wave (rasterising a new wave as earlier CTAs retire)
+    return _harness(e, T, body + T["dep"] * e["lat"] + torch.clamp(waves - 1.0, min=0.0) * e["c_cta"] + comm, over)
 
 
 def _harness(e, T, pre, over):

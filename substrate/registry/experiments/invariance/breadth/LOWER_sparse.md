@@ -986,3 +986,31 @@ Source: sglang@v0.5.21 `.../minimax_sparse/prefill/flash_with_topk_idx.py`.
   ~2.8 us per trip (2 x 1.4 us).
   - The MLP count plus DRAM latency explains about 1/3.5 of the gap.
   - Not an amendment-8 case yet: whether the loop is pipelined, and how the gather vectorizes, wait on the TTGIR/PTX.
+
+## Round 3: top-k v1 radix loop unroll check, and the per-node floor of a graph (r3x-physical theta)
+
+**top-k v1.** Source read: sglang@v0.5.14 `python/sglang/jit_kernel/csrc/deepseek_v4/topk_v1.cuh` and sglang@v0.5.21 `python/sglang/kernels/jit/csrc/deepseek_v4/topk_v1.cuh`, which has the same structure shifted about 9 lines.
+- The element loops are `for (idx = tx; idx < length; idx += BLOCK_SIZE)` (:110, :126, :142; refine :182, :199).
+  - Each has a runtime bound (`length` / `num_input`) and no `#pragma unroll`.
+  - The only pragmas are `#pragma unroll 8` on the constant 8-step cumsum (:91) and `#pragma unroll 4` on the 4 refine rounds (:162).
+- `input[idx]` depends only on `idx`, or in the refine loops on an LDS of `s_input_idx`. No load waits on an earlier iteration's load. The only stores are st.shared and smem atomics, so hoisting loads across iterations is legal.
+- Overlap therefore depends on the nvcc partial-unroll factor, which the source does not fix. U=4 below was a one-off test; no knob is kept (structure comes from code).
+- Before/after on a fresh snapshot, sparse sample, mp = median measured/predicted:
+
+| | v1 mp (p10-p90), err | glm5_topk mp, err |
+|---|---|---|
+| U=1 (previous lowering) | 0.82 (0.56-1.22), 0.297 | 1.00, 0.138 |
+| U=4 | 0.94 (0.62-1.90), 0.305 | 1.35, 0.266 |
+
+- By measured-time sextile, U=1 gives mp 0.57, 0.67, 0.75, 0.90, 0.99, 1.10 and U=4 gives 0.66 … 1.44.
+  - Cutting the chain removes time where rows are already under-predicted.
+  - The over-prediction sits in the shortest rows (≤6 µs), which are fixed cost, not chain.
+- Kept U=1, so the lowering is unchanged: no source fixes the unroll, and the data does not support one.
+- A refine-loop "idx then input" double count was also rejected: the idx read is LDS, not a global round trip.
+- Pending: SASS from CI.
+
+**Graph-node floor (TRT HCA, 110 nodes).**
+- launch.py `_launch` charges each kernel `body + dep*lat + waves*c_cta`, and `_harness` adds `t_launch` (less the PDL hide). A one-wave node costs at least t_launch 2.07 µs + c_cta 1.12 µs = 3.19 µs.
+- The measured figure is ≤ 2.1 µs per node.
+- Physically, the dependent-kernel gap inside a graph (grid launch, first-wave CTA dispatch, completion flush) already contains the first wave's rasterisation. CTA dispatch is a per-wave cost: all CTAs of a wave are issued in parallel across the SMs.
+- So for one-wave nodes, c_cta is charged twice. The physically consistent rule is `max(waves - 1, 0) * c_cta` on top of t_launch, or t_launch defined to exclude dispatch. launch.py not edited.

@@ -302,7 +302,37 @@ def sfa_copy(M, K, graph, ref="UP_A6B5"):
 EAGER_COUNTS = dict(lin=(23, 11), qkn=(56, 47), attn=(20, 21), ar_symm=(15, 13), ar_fi=(7, 14), ar_nccl=(11, 18),
                     router=(1, 1), moe_triton=(196, 165), moe_fi=(78, 108), dp=(44, 72), piece=(1, 12))
 FRAME_UNIT = float(os.environ.get("BLIS_FRAME_UNIT", "1.0"))
-EAGER = {k: b + FRAME_UNIT * f for k, (b, f) in EAGER_COUNTS.items()}
+# CUDA runtime/driver calls that launch nothing (COEFFICIENTS.md section 8, t_rt candidate, PENDING): moe_fi's 27 are
+# inside its binding count; each pynccl collective adds 4 event calls (nccl@v2.26.2-1 enqueue.cc:1419,1592,1595,
+# misc/strongstream.cc:325-329), not counted. BLIS_RT_RATIO = t_rt / t_pyop prices them for the sensitivity test
+# only (unset: the 27 stay binding-equivalents and pynccl adds none). The env var is not in the lowering-cache key:
+# run a variant with its own BLIS_INV_CACHE.
+RT_CALLS = dict(moe_fi=(27, True), ar_nccl=(4, False), dp=(16, False))     # (calls, already inside the bind count)
+RT_RATIO = os.environ.get("BLIS_RT_RATIO")
+
+
+def _eager(k, b, f):
+    n = b + FRAME_UNIT * f
+    if RT_RATIO is not None and k in RT_CALLS:
+        c, inside = RT_CALLS[k]
+        n += c * float(RT_RATIO) - (c if inside else 0)
+    return n
+
+
+EAGER = {k: _eager(k, b, f) for k, (b, f) in EAGER_COUNTS.items()}
+
+
+def t_drv(t_host, t_pyop):
+    """Driver cost of one cudaGraphLaunch / cudaLaunchKernel: t_host - t_pyop, floored at 5% of t_host (P3,
+    COEFFICIENTS.md; breadth/launch.py _t_drv and _harness, the same rule the breadth fit prices graph replays with).
+    An eager launch keeps t_host = t_drv + t_pyop (one framework op + one driver launch)."""
+    d = t_host - t_pyop
+    lo = 0.05 * t_host
+    try:
+        return max(d, lo)
+    except (TypeError, RuntimeError):
+        import torch
+        return torch.maximum(d, lo)
 
 
 def add_pyops(L, n):

@@ -737,6 +737,17 @@ def _m2_conv_channel_major(d, idx, ver):
     return _trt_conv_cm(idx, B, L, dim, W, hbm, cite, 0)
 
 
+# Round 3d: per element-token issue count of causal_conv1d_channellast_fwd_kernel (TensorRT-LLM@v1.3.0rc29
+# cpp/tensorrt_llm/kernels/causalConv1d/causalConv1d.cu), vectorised kE = 8, width 4, SiLU mode 1 (the default,
+# :402-406): bf16->f32 unpack 1 (:743-748), bias + 4 FFMA (:752-760), __expf = FMUL + MUFU.EX2 (1 + MUFU),
+# 1 + e FADD 1, __frcp_rn "expands to ~10 instructions" (:404-406: MUFU.RCP + 9), v * r FMUL 1 (:427), f32->bf16
+# pack 0.5 (:765-768, two lanes per F2FP), sliding-window carry 3 MOV per kU = 4 tokens = 0.75 (:772-780; the
+# token loop is not unrolled, nfull is a runtime bound) -> 18.25 ALU + 2 MUFU issue slots = 20.25 instructions.
+# The kernel is issue-bound (1 warp instruction per SMSP per clock = 128 lane-instructions/SM/clk), and one
+# lane-instruction is 2 FP32-op units (chip.fp32 = 128 lanes x FMA 2), so 40.5 units; was 2W+4 = 12 (FMA only).
+M2_TM_ISSUE_UNITS = 2.0 * 20.25
+
+
 def _m2_conv_token_major(d, idx):
     """causal_conv1d_channellast_fwd_kernel: grid (nC, nL, batch), 128 thr, 8 ch/thread,
     kL = 64 if nC*ceil(seqlen/64)*batch >= 1024 else 32 (T29:CC:851-852,904). Varlen 2D call
@@ -767,7 +778,7 @@ def _m2_conv_token_major(d, idx):
     tot_elems = T * dim
     per = tot_elems / grid
     return launch.frame(idx, name="causal_conv1d_channellast_fwd", grid=grid, occ=4.0,
-                        u_cc=per * (2 * W + 4), u_sfu=per * 2,
+                        u_cc=per * M2_TM_ISSUE_UNITS, u_sfu=per * 2,
                         hbm_bytes=tot_elems * 2 * 2 + B * dim * (W - 1) * 2 * 2 + dim * (W + 1) * 2,
                         l2_bytes=tot_elems * 2 * 2 * (1 + (W - 1) / kL) + B * dim * (W - 1) * 4,
                         u_gdep=u_gdep, graph=1, guessed=0,

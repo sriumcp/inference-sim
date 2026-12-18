@@ -26,9 +26,17 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import stepmodel as SM  # noqa: E402
-import fastpath  # noqa: E402
-import launch  # noqa: E402
+SM = fastpath = launch = None   # heavy (torch) imports: _heavy(), so a cache hit (--out-dir) answers in milliseconds
+EXP = os.path.dirname(HERE)
+
+
+def _heavy():
+    global SM, fastpath, launch
+    if SM is None:
+        import stepmodel as _sm
+        import fastpath as _fp
+        import launch as _la
+        SM, fastpath, launch = _sm, _fp, _la
 
 IR_VERSION = 1
 COORDS = ("mode", "T", "B", "Bd", "Bp", "Td", "Pp", "qd")
@@ -48,14 +56,37 @@ def _tree_digest():
     the experiment's Python files (step/, step/recipes/, breadth/, lowering/, top level), lowering data and the
     tuned-MoE config cache."""
     import glob
-    root = SM.EXP
+    root = EXP
     pats = ("*.py", "step/*.py", "step/recipes/*.py", "breadth/*.py", "lowering/*.py", "lowering/*.yaml",
             "lowering/descriptors/**/*")
     paths = [p for pat in pats for p in glob.glob(os.path.join(root, pat), recursive=True) if os.path.isfile(p)]
     mc = os.path.expanduser("~/.cache/blis-invariance/moe_triton_configs.json")
     if os.path.exists(mc):
         paths.append(mc)
-    return fastpath._src_digest([os.path.realpath(p) for p in paths])
+    h = hashlib.sha256()
+    for p in sorted({os.path.realpath(p) for p in paths}):
+        with open(p, "rb") as f:
+            h.update(p.encode() + b"\0" + f.read())
+    return h.hexdigest()
+
+
+def _draws():
+    """fastpath.DRAWS without importing it (the MoE routing draws the IR's MoE tables use)."""
+    return os.environ.get("STEPMODEL_MOE_DRAWS", "prefix-v1")
+
+
+def cache_key(init, ep, recipe, theta_path):
+    """The --out-dir cache key: (priced init, ep, recipe, theta bytes, every source, MoE draws, IR version)."""
+    return hashlib.sha256(json.dumps(dict(init=_priced_init(init), ep=ep, recipe=recipe, theta=_sha(theta_path),
+                                          code=_tree_digest(), draws=_draws(), ir=IR_VERSION),
+                                     sort_keys=True).encode()).hexdigest()[:24]
+
+
+def _priced_init(init):
+    """The init without the serving host (settings.host_cpu, host_key): no price reads it (the recipes keep it as
+    a summary label), so one IR serves every host of a cell; the Go side ignores it in CheckInit too."""
+    st = {k: v for k, v in (init.get("settings") or {}).items() if k not in ("host_cpu", "host_key")}
+    return dict(init, settings=st)
 
 
 class Unsupported(Exception):
@@ -169,7 +200,8 @@ def _family_plugins():
     return tuple(out)
 
 
-TEMPLATES = (fa3_template, prep_template) + _family_plugins()
+def _templates():
+    return (fa3_template, prep_template) + _family_plugins()
 
 
 # --------------------------------------------------------------------------- tables
@@ -195,6 +227,7 @@ def _price(sm, op, keys):
 
 
 def build(init, ep, recipe, theta=None, extra=(), log=print, classify_only=False):
+    _heavy()
     a = Args(ep, recipe, theta)
     sm = SM._model_from_init(init, a)
     sm.enable_disk_cache()
@@ -210,7 +243,7 @@ def build(init, ep, recipe, theta=None, extra=(), log=print, classify_only=False
     ops = []
     for op in sm.ops:
         t = None
-        for f in TEMPLATES:
+        for f in _templates():
             t = f(sm, op)
             if t is not None:
                 break
@@ -376,6 +409,8 @@ def main():
     raw = a.init if a.init else open(a.init_file).readline()
     msg = json.loads(raw)
     init = msg.get("init", msg)
+    if not a.recipe:
+        _heavy()
     recipe = a.recipe or SM.recipe_for(init.get("version"))
     extra = []
     if a.check:
@@ -387,10 +422,12 @@ def main():
         ap.error("--out or --out-dir")
     out = a.out
     if a.out_dir:
-        theta_path = SM.load_theta(a.theta)[1]
-        key = hashlib.sha256(json.dumps(dict(init=init, ep=a.ep, recipe=recipe, theta=_sha(theta_path),
-                                             code=_tree_digest(), draws=fastpath.DRAWS, ir=IR_VERSION),
-                                        sort_keys=True).encode()).hexdigest()[:24]
+        if a.theta:
+            theta_path = a.theta
+        else:
+            _heavy()
+            theta_path = SM.load_theta(None)[1]
+        key = cache_key(init, a.ep, recipe, theta_path)
         os.makedirs(a.out_dir, exist_ok=True)
         out = os.path.join(a.out_dir, key + ".json")
         if os.path.exists(out) and not a.check:

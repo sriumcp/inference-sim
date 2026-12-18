@@ -1624,8 +1624,20 @@ FAMILY = {
 }
 
 
+C_MXFP4_NOEP = ("Round 3x: harness entry. src-aic@ed15900c6:collector/vllm/collect_moe_v2.py:279-295 builds FusedMoE(..., "
+                "tp_size=moe_tp_size, dp_size=1, ep_size=moe_ep_size) under a default VllmConfig; vLLM@v0.19.0 "
+                "fused_moe/layer.py:308-314 passes only tp/dp/pcp to FusedMoEParallelConfig.make, and config.py:1084-1087 "
+                "use_ep needs parallel_config.enable_expert_parallel (default False) -> ep_size is ignored, all E experts are "
+                "local (measured t identical across ep 1..128, halves with tp). Lowered with ep = 1; power-law rows keep the "
+                "ep-shaped generator only through its expert counts over all E (rank-0 draw not reproduced)")
+
+
 def lower_moe_table(df):
     df = df.reset_index(drop=True)
+    noep = ((df["kernel_source"] == "vllm_mxfp4_moe") & (df["collection"] == "vllm/0.19.0")).to_numpy()
+    if noep.any():
+        df = df.copy()
+        df.loc[noep, "moe_ep_size"] = 1
     d = attach_stats(df, prep(df))
     # tuned-config snapshot for the Triton rows
     tri = df["kernel_source"].map(FAMILY).isin(["triton_v", "triton_s"])
@@ -1686,7 +1698,11 @@ def lower_moe_table(df):
                               router_kind=kind)
         L["row"] = idx[L["row"].to_numpy()]
         out.append(L)
-    return _recite(pd.concat(out, ignore_index=True), df, "moe")
+    L = _recite(pd.concat(out, ignore_index=True), df, "moe")
+    if noep.any():
+        m = noep[L["row"].to_numpy()]
+        L.loc[m, "cite"] = L.loc[m, "cite"].astype(str) + "; " + C_MXFP4_NOEP
+    return L
 
 
 ENGINE_OF = {"vllm": "VLLM", "sglang": "SGL", "trtllm": "TRT"}

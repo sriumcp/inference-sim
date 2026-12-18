@@ -159,7 +159,7 @@ def short(op):
 
 def compose(df, dist="uniform_random"):
     """-> (ops, launches, g): ops = DataFrame(fpm_row, op, uid, rep); launches = {op: frame with row = uid};
-    g = per-row geometry (the recipe's). ops.attrs: graph_replays (t_host each), eager_pyops (t_pyop each)."""
+    g = per-row geometry (the recipe's). ops.attrs: graph_replays (t_drv each), eager_pyops (t_pyop each)."""
     df = df.reset_index(drop=True)
     n = len(df)
     _DIST["override"] = None if dist == "uniform_random" else dist
@@ -265,7 +265,7 @@ def op_prices(th, L, nu):
 
 def price(th, ops, launches, nrows, chip=None, overlap=True, host_serial=None, host=None):
     """Row time (s). Per op and unique key: the recipe op price (op_prices); row G = sum rep x G, H = sum rep x H
-    + t_host per CUDA-graph replay + t_pyop per piecewise glue op (ops.attrs).
+    + t_drv per CUDA-graph replay (shared.t_drv) + t_pyop per piecewise glue op (ops.attrs).
     overlap=False: G + H (round-2 first table); overlap=True: max(H, G); host (host_terms): the FPM window
     shared.window (prefill serial + max(H, G); decode max(G, H + chain, update)); host_serial: added in series."""
     import torch
@@ -284,7 +284,7 @@ def price(th, ops, launches, nrows, chip=None, overlap=True, host_serial=None, h
         per_op[op] = ht + gt
         Hs = Hs + ht; Gs = Gs + gt
     if "graph_replays" in ops.attrs:
-        Hs = Hs + torch.as_tensor(ops.attrs["graph_replays"], dtype=Hs.dtype) * e["t_host"]
+        Hs = Hs + torch.as_tensor(ops.attrs["graph_replays"], dtype=Hs.dtype) * SH.t_drv(e["t_host"], e["t_pyop"])
     if "eager_pyops" in ops.attrs:
         Hs = Hs + torch.as_tensor(ops.attrs["eager_pyops"], dtype=Hs.dtype) * e["t_pyop"] \
             + torch.as_tensor(ops.attrs["eager_extra_launches"], dtype=Hs.dtype) * e["t_host"]

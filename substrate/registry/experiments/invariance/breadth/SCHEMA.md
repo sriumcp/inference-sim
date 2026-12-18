@@ -117,7 +117,7 @@ audit entry, read from the collector's timing code at the commit that ran) unles
   py_ops       float Python framework ops on the host path of the launch (default 1: the call that issues it;
                      0 for a launch issued from C/C++ inside another call, and for C harnesses: nccl-tests)
 Pricing (no new coefficient; P3 split t_host = t_pyop + t_drv, t_drv = t_host - t_pyop):
-  GPU side per launch = kernel + comm + waves*c_cta + dep*lat + t_launch - pdl*min(t_launch, pdl_tail*own work)
+  GPU side per launch = kernel + comm + (waves-1)*c_cta + dep*lat + t_launch (t_launch includes the first wave) - pdl*min(t_launch, pdl_tail*own work)
                         (t_launch = GPU-side dispatch of one node / stream launch; 0 for tm 3)
   host side per launch (tm 1, 2) = t_drv + (py_ops + host_ops)*t_pyop; per row (tm 0) = t_drv / rep_k
   row = max(gpu, host) for tm 0, 1 (smooth max p; hard in form cycle); gpu + host for tm 2; gpu for tm 3.

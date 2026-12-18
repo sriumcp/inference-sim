@@ -905,9 +905,11 @@ def jit_entries(artifact_dirs, run_url):
 
 
 def jit_section(artifact_dirs, run_url, findings):
+    """artifact_dirs: paths, each optionally `path::run-url` (artifacts from several workflow runs)."""
     rows, sources = [], {}
     for d in artifact_dirs:
-        r, s = jit_entries([d], run_url)
+        d, _, url = d.partition("::")
+        r, s = jit_entries([d], url or run_url)
         rows += r
         sources.update(s)
     fams = {}

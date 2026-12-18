@@ -634,3 +634,26 @@ All families: median in 0.166 to 0.170, S2 0.178 to 0.179. No coefficient sits a
   `chunk_intra.py:914-1058`) and matches.
   - 0.5.16 is 1.13. 0.5.20 is 1.19, rising to 1.2-1.5 at large T. That rise is spread over the Triton
     kernels with guessed occupancy (`_KDA_GUESS_OCC_TRITON`). Registers come from the CI compile agent.
+
+## Round 3d (mamba2 token-major conv; r3x-physical theta with the timing harness, no refit, frozen snapshot)
+
+- **`_m2_conv_token_major` u_cc per element-token: 12 → 40.5 (`M2_TM_ISSUE_UNITS`).** The count is from
+  TensorRT-LLM@v1.3.0rc29 `causalConv1d.cu` `causal_conv1d_channellast_fwd_kernel`, vectorised kE=8, width 4,
+  default SiLU mode 1 (`:402-406`). Per element-token:
+  - unpack: 1
+  - bias + 4 FFMA: 4
+  - `__expf`: FMUL + MUFU
+  - FADD: 1
+  - `__frcp_rn` (the source comment says it expands to about 10 instructions, MUFU included): 10
+  - FMUL: 1
+  - bf16 pack: 0.5
+  - sliding-window MOVs per 4-token iteration (the token loop is not unrolled): 0.75
+
+  That is 20.25 issue slots in total, 2 of them MUFU. The kernel is issue-bound, and one lane-instruction is
+  2 FP32-op units, so 40.5. The old count of 12 priced only the FMAs.
+- **Effect: family 1.875 / 0.496 / 0.467 → 1.572 / 0.515 / 0.402.** Rows with L ≥ 2k are now 1.0-1.16.
+- **Remaining:**
+  - Few-CTA rows (B·L ≤ 512, under 1 CTA per SM) are 2-4x under. Measured is about 3 µs per 4-token
+    iteration for a lone CTA, against about 1.1 µs from one load trip plus issue.
+  - Many-exit varlen rows (B=64, L ≥ 256) are about 0.67.
+  - Both need the rc29 SASS (queued with CI).

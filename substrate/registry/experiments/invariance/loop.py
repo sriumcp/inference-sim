@@ -16,8 +16,9 @@ Stages (each skipped when its content key is unchanged, each resumable):
               (lowercache.py, keyed on source + rows) is shared by all of them. Selected theta: the waves map
               with the lower S2 median (median over families of the per-family S2 median); both reported.
   3 fpm       run_step.py and oracle.py on the selected theta (FPM development rows only).
-  4 ir        --step-path ir: the step IR for every e2e cell (generator --ir-gen; BLIS --exp-step-ir). Until
-              both exist the default --step-path hook prices steps through stepmodel.py --serve.
+  4 ir        --step-path ir: every e2e cell's step IR (run_e2e --step-pricer ir: init run, step/stepir.py,
+              cached by stepir's key in $CACHE/loop/ir), concurrent with stage 3. Default --step-path hook: the
+              step-cost server (run_e2e --step-pricer pipe) until the IR path covers every cell.
   5 e2e       BLIS today (baseline) on every dev cell; the step model on the diagnostic set (all dev cells
               with --full); score_dev.py against BLIS today and against the previous round (--prev).
   6 summary   results/loop-summary.md: K/S/E gate table (GATES.md amendment 7), deltas from the previous
@@ -119,7 +120,7 @@ def self_test():
     ok = all(got.get(p) == "REFUSED" for p in bad) and all(got.get(p) == "OPENED" for p in good)
     for p in bad + good:
         print(f"{got.get(p, '?'):8s} {p}")
-    snaps = [s for s in glob.glob(os.path.join(SNAP, "*")) if os.path.isdir(s)]
+    snaps = [s for s in glob.glob(os.path.join(SNAP, "*")) if os.path.exists(os.path.join(s, ".complete"))]  # loop's
     leaked = [f for s in snaps for f in glob.glob(os.path.join(s, "**", "cells_heldout*"), recursive=True)]
     print("frozen trees holding a held-out file:", leaked or "none")
     print("SELF-TEST", "PASS" if ok and not leaked else "FAIL")
@@ -348,7 +349,18 @@ def fpm(X, theta, other_theta):
         say(f"fpm: unchanged inputs, reusing {out}")
 
     def one(j):
-        run(j[0], j[1], os.path.join(out, j[2].lower() + ".log"), cwd=X)
+        log = os.path.join(out, j[2].lower() + ".log")
+        try:
+            run(j[0], j[1], log, cwd=X)
+        except RuntimeError:
+            if j[2] != "ORACLE_DONE":
+                raise
+            # the oracle is a diagnostic: its refusal (e.g. not yet ported to the current compose) is
+            # reported, not fatal, and retried on the next run
+            tail = open(log, errors="replace").read().strip().splitlines()[-1:]
+            with _LOCK:
+                NOTES.append(f"oracle did not run: {tail[0][:200] if tail else '?'}")
+            return
         open(os.path.join(out, j[2]), "w").close()
     with cf.ThreadPoolExecutor(2) as ex:
         list(ex.map(one, jobs))
@@ -415,27 +427,12 @@ def e2e_baseline(X, blis, bsha, ids, jobs):
 
 
 def step_key(X, bsha, theta, a):
-    srcs = [os.path.join(X, "step", "stepmodel.py")] + sorted(glob.glob(os.path.join(X, "step", "recipes", "*.py")))
-    extra = [a.step_path] + ([sha_file(a.ir_gen)] if a.step_path == "ir" else [])
+    srcs = [os.path.join(X, "step", "stepmodel.py"), os.path.join(X, "step", "stepir.py")] + \
+        sorted(glob.glob(os.path.join(X, "step", "recipes", "*.py")))
+    srcs = [p for p in srcs if os.path.exists(p)]
+    extra = [a.step_path]
     return digest("step", bsha, sha_file(theta), lowercache.sources_digest(srcs, X),
                   sha_tree(os.path.join(X, "..", "..", "..", "catalog", "models")), e2e_files_key(X), extra)
-
-
-@timed("ir")
-def ir_gen(X, blis, key, theta, ids, a):
-    """Step IR for every cell (--step-path ir). Generator contract: <py> <ir-gen> --cells <cells> --only <ids>
-    --theta <theta> --out <dir> writes <dir>/<cell id>.ir; BLIS reads it with --exp-step-ir."""
-    if not a.ir_gen or not os.path.exists(a.ir_gen):
-        raise SystemExit("--step-path ir needs --ir-gen <generator> (not landed yet): use --step-path hook")
-    hp = subprocess.run([blis, "run", "--help"], capture_output=True, text=True).stdout
-    if "--exp-step-ir" not in hp:
-        raise SystemExit("--step-path ir: this BLIS has no --exp-step-ir flag (not landed yet): use --step-path hook")
-    out = os.path.join(LOOP, "ir", key[:16])
-    todo = [i for i in ids if not os.path.exists(os.path.join(out, i + ".ir"))]
-    if todo:
-        run("ir", [PY, os.path.abspath(a.ir_gen), "--cells", "e2e/cells_dev.yaml", "--only", ",".join(todo),
-                   "--theta", theta, "--out", out], out + ".log", cwd=X)
-    return out
 
 
 @timed("e2e step model")
@@ -447,8 +444,9 @@ def e2e_step(X, blis, bsha, theta, ids, level, a, jobs, hints):
         return out
     cmd = [PY, "e2e/run_e2e.py", "--cells", "e2e/cells_dev.yaml", "--mode", "hook", "--blis", blis, "--theta", theta,
            "--out", out, "--jobs", str(jobs), "--only", ",".join(ids), "--wall-hints"] + hints
-    if a.step_path == "ir":
-        cmd += ["--step-ir-dir", ir_gen(X, blis, key, theta, ids, a)]
+    # step IR (run_e2e --step-pricer ir: per cell, an init run, step/stepir.py lowers it, cached by
+    # stepir's own key in $CACHE/loop/ir) or the step-cost server fallback (--step-pricer pipe)
+    cmd += ["--step-pricer", "ir" if a.step_path == "ir" else "pipe", "--ir-dir", os.path.join(LOOP, "ir")]
     run(f"e2e {level}", cmd, out + f".{level}.log", cwd=X, ok=(0, 1))
     return out
 
@@ -594,8 +592,8 @@ def main():
     ap.add_argument("--full", action="store_true", help="every development cell (default: the diagnostic set)")
     ap.add_argument("--no-e2e", dest="no_e2e", action="store_true")
     ap.add_argument("--step-path", dest="step_path", choices=["hook", "ir"], default="hook",
-                    help="hook: stepmodel.py --serve per step (default, until the IR path lands); ir: step IR")
-    ap.add_argument("--ir-gen", dest="ir_gen", help="--step-path ir: the IR generator script")
+                    help="hook: stepmodel.py --serve prices every step (default until the IR path is complete); "
+                         "ir: step/stepir.py lowers each cell to a step IR that BLIS evaluates (--exp-step-ir)")
     ap.add_argument("--prev", default=PREV_ROUND, help="previous round's hook run (summary.json dir), frozen-tree relative")
     ap.add_argument("--blis", help="a built blis binary (default: go build the frozen tree)")
     ap.add_argument("--max-procs", dest="max_procs", type=int, default=max(4, (os.cpu_count() or 4) * 2 // 3),
@@ -606,7 +604,15 @@ def main():
         return self_test()
     install_guard()
     t0 = time.time()
-    R, tree = freeze(a.at)
+    for attempt in range(5):   # an editor writing mid-copy: wait and refreeze
+        try:
+            R, tree = freeze(a.at)
+            break
+        except SystemExit as e:
+            if attempt == 4 or "changed while being copied" not in str(e):
+                raise
+            say(f"{e}; retrying in 20 s")
+            time.sleep(20)
     X = os.path.join(R, EXP_REL)
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     cap = a.max_procs

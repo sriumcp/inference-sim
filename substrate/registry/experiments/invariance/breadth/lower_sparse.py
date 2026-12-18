@@ -492,7 +492,12 @@ def topk_v1_dsv4(row, rows, n_long, sum_long, Lmax, K, thr, flat, graph, cite, g
     Ll = np.where(n_long > 0, sum_long / np.maximum(n_long, 1), 0.0)        # mean length of a radix row
     it = np.ceil(Ll / thr)                                                    # loop iterations per thread per pass
     ref = np.ceil(np.minimum(Ll, buf) / thr)                                  # refine-round iterations (flat)
-    # per radix row: global passes (gdep each iteration), returning-atomic iterations, cumsum steps
+    # per radix row: global passes, returning-atomic iterations, cumsum steps.
+    # Round 3: the element loops (topk_v1.cuh @v0.5.14 :110,:126,:142, refine :182,:199; @v0.5.21 same, +9 lines) are
+    # `for (idx = tx; idx < length; idx += BLOCK_SIZE)` with a runtime bound and no #pragma unroll; input[idx] depends
+    # only on idx (refine: on s_input_idx in smem), never on an earlier iteration's load, and the only stores are
+    # st.shared / smem atomics, so loads may be hoisted across iterations, but the source fixes no unroll factor:
+    # one exposed load latency per iteration until the SASS shows otherwise. The refine's s_input_idx read is LDS.
     gdep_r = np.where(flat, 2 * it + 4 * ref, 2 * it) + 1                    # + page-table gather of the output
     chain_r = np.where(flat, it + 4 * ref + 8 * 5, 8 + 2)                    # flat: pass-2 + refine returns, 5 cumsums
     elems_r = np.where(flat, 2 * Ll + 4 * np.minimum(Ll, buf), 2 * Ll)

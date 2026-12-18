@@ -1138,11 +1138,11 @@ def compose(parts, g, cfg, host, theta):
     the next step's schedule, both RPCs and worker prepare/launch run while this step's GPU work runs; the previous
     step's update_from_output runs beside it, V:vllm/v1/engine/core.py:774-900; V:vllm/v1/worker/gpu/async_utils.py:
     117-221). G = every stage's device time in series (forward, head + sampler, drafter on one stream); H = launch
-    issue cost (eager launches t_host each) + t_host per CUDA-graph replay. Replays: FULL 1; PIECEWISE ~2*NL+1
+    issue cost (eager launches t_host each) + t_drv per CUDA-graph replay (shared.t_drv). Replays: FULL 1; PIECEWISE ~2*NL+1
     (torch.compile splits at attention and the KV update, V:vllm/config/compilation.py:971-995,1357-1386; count
     GUESSED) or NL+1 for breakable graphs (GUESSED); drafter passes 1..k-1 one FULL replay each."""
     import stepmodel as SM
-    th = SM.coef(theta, "t_host")
+    th = SH.t_drv(SM.coef(theta, "t_host"), SM.coef(theta, "t_pyop"))     # one cudaGraphLaunch per replay (P3)
     G = sum(p["G"] for p in parts.values())
     Hh = sum(p["H"] for p in parts.values())
     NL = cfg["_nl"]
