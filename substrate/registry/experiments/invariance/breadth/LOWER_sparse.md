@@ -745,3 +745,103 @@ Median |err| per group, in-sample / S2 (summarize.py on `results/breadth-h200_sx
 The r3s sample also contains concurrent edits by other agents to lower_moe/lower_linear/lower_comm_misc. comm_misc
 went from 0.113 to 0.139 in-sample, and comm_bw_sm moved from 382 to 21.9 GB/s. That change is not from this file.
 At r3s, lat rose to 235 ns, t_chain fell to 117 ns and c_cta fell to 0.97 us.
+
+## Round 3, pass 2 (r3b theta, frozen snapshot, no refit)
+
+All numbers come from one frozen copy of the evaluator, which includes the timing-protocol harness (`tm`/`rep_k`/`py_ops`). The copy is at
+`~/.cache/blis-invariance/scratch-sparse-r4/snap`. Only this file's lowering changed between before and after.
+
+### Structural changes (repo@ref cited in each launch's `cite`)
+
+1. **sglang MHA_ONE_SHOT (dense_mha_fa3)**, `SGL@v0.5.14 .../attention_forward_methods/forward_mha.py`:
+   - kv_a_layernorm (:232), q_pe write-back (:254-255) and set_mla_kv_buffer (:257) are separate launches.
+   - prefix > 0 re-reads the whole latent cache (:258-279). fp8: `dequantize_k_cache_paged` (656 -> 1152 B/token)
+     plus a `.contiguous()`. bf16: `fetch_mha_one_shot_kv_indices` (3 small ops + a Triton kernel) plus
+     `get_mla_kv_buffer`.
+   - `_concat_and_cast_mha_k` (:530-570) takes two slice copies when nope is not a power of 2 (GLM-5, nope 192).
+2. **sglang DSA indexer** (`dsa/dsa_indexer.py`):
+   - `_get_k_bf16` / `_get_q_k_bf16` run k_norm, rotary and rotate_activation as separate launches (:562-579).
+   - Extend with max kv_len <= index_topk takes `_forward_cuda_k_only`, with dummy logits and topk_transform
+     (:1393-1414, :1007-1020).
+   - The full extend path adds: the fp8 x -> bf16 for the gate (:1490-1505), the compiled head-gate pointwise
+     (:455-462), `topk_result` fill (:846), the GetKAndS index-K gather (`memory_pool.py:2624-2652`) and the
+     result copy (:904).
+3. **sglang DSA forward_extend MLA path** (`dsa_backend.py`):
+   - `concat_mla_absorb_q_general` (:1661,1685).
+   - Top-k transform (:1620-1640, :2488-2503): RAGGED = mask/add/where; PAGED = transform_index_page_table_prefill.
+   - RAGGED with a prefix dequantizes every request's kv (:1666-1672).
+   - Heads are padded to 64 (:1938-1949).
+   - The generic sglang-extend dequant is removed: it was double-counted.
+4. **TRT DSA**: `flash_mla_sparse_fwd` is called without `topk_length` (rc20 `modules/attention.py:2904`, rc29
+   `sparse/dsa/module.py:561-563`), so every query loops topk/64 blocks.
+5. **vLLM DSA**:
+   - wk and weights_proj are one GEMM with N = 128 + 64 (`v0.24.0 deepseek_v2.py:636-642`).
+   - fp8 with fewer than 32 heads runs the fp8 decode kernel as a mixed batch, with no upconvert
+     (`flashmla_sparse.py:52-63,515-520`).
+   - The prefill kernel loops ceil(topk_length/64), because vLLM passes valid counts (`:618-633,845-851`;
+     FlashMLA@a6ec2ba7 `phase1.cuh:80-81`).
+   - 0.30 with prefill_max_seq_len <= topk and query length > 1 runs dense MHA through MLA-common `forward_mha`,
+     with context chunks and merge (`sparse_mla_attention.py:130-138,405-421`; `mla_attention.py:1186-1211,3141-3260`).
+     The indexer still runs, because its early return needs a non-capturing stream (`sparse_attn_indexer.py:457-472`).
+6. **FlashMLA sparse fp8 decode CUDA-core recount** (a6ec2ba7 `splitkv_mla.cuh:32-85,380-396`, `dequant.h`):
+   - The per-score count is 6 plus an O rescale of 8, giving 14 (was 8).
+   - Dequant is 2.5 per element (was 2).
+   - Prefill (13 per score) re-checked: 13.75.
+7. **MiniMax-M3 sglang prefill** (`v0.5.16 .../minimax_sparse/prefill/flash_with_topk_idx.py`, `topk_sparse.py`):
+   - Score kernel: 2 dependent loads per 128-key trip (:186-201). BK = 64 configs fail the static_assert (:118).
+   - Block top-k: a bitonic sort per BK trip, 27 barrier rounds at BK = 64 (:276-292,350-397). BK = 64 is assumed,
+     because the autotune key fixes the config at the first, smallest shape (guessed).
+   - Sparse GQA: 3 dependent loads per selected block (:181-230).
+   - 0.5.16 metadata is 17 ops (`backend.py:299-311`, `common/utils.py:163-184`). 0.5.21 caches it per forward
+     (`v0.5.21 backend.py:1439-1469`). The spurious output copy is removed.
+8. **sglang DSV4 compressor** (`dsv4/compressor.py:147-196`): forward_compress is 3 launches, 4 for the indexer
+   compressor (with rotate).
+
+### Not changed (source contradicts the request, or not resolvable)
+
+- **vLLM DSA context timing mode.** It stays graph. The collector commit that produced the data (AUDIT: aisimulate@fe0102c,
+  @7716512) passes `use_cuda_graph=True`. An older aiconfigurator commit (d5bad971c:974) ran DSA context eagerly,
+  but it did not produce these rows.
+- **TRT FlashMLA gap (flat 1.75 context, 1.36 generation).**
+  - The kernel is the same: `csrc/sm90` is identical between 15f13e50 and a6ec2ba7, and 1408756a differs only in its
+    epilogue.
+  - Build flags are equivalent: TRT uses -O3 --use_fast_math, vLLM omits fast-math.
+  - The call differences (no topk_length, prefill kernel at generation, head padding) are lowered and do not move the
+    residual. The rows already have kv >= topk.
+  - The sglang standalone call of the same kernel is priced at 1.01, so the remaining factor is in the TRT call
+    context. Candidates are the gather from the layer-interleaved whole pool (TLB reach) and the cubin
+    (no TRT wheel locally).
+- **MSA sglang at > 64k prefix (3.6x).** The score kernel's 2 CTAs walk 8192 trips at about 2.4 us each. Those are
+  dependent HBM-miss gathers over a 256 MB pool. The single `lat` coefficient (124 ns, fit on L2-resident chains)
+  cannot price this without a new coefficient (amendment 8).
+- **DSV4 top-k v2 0.5.14 flat (1.84).** The tie path (`register.cuh:270-293`) is O(ties²) with ties = min(num_equal,
+  kMaxTies). My count gives about 25 us against 82 us measured. The 0.5.21 rows are now floor-bound (see below).
+- **compressed_flashmla generation (1.36).** No new launches exist at 0.5.21 for sm90 DSV4. The remaining gap
+  probably lies in the pinned kernels (not read).
+
+### Evaluator finding (not in this file)
+
+The graph-replay floor in `launch._combine` is t_drv / rep_k, with t_drv = t_host - t_pyop = 21 us. The data refutes
+it: a single-op graph replays every 4.1 us (vLLM fp8_fp4_paged_mqa_logits, 10% quantile), and a 4-op graph replays in
+11 us (DSV4 v2 top_last). That floor puts vLLM paged at 0.52 and v2 top_last at 0.52.
+
+### Before -> after (r3b theta, median measured/predicted (p10-p90), median |err|)
+
+| family | before | after |
+|---|---|---|
+| dsa_ctx sglang dense_mha_fa3 | 1.84 (0.78-3.67) 0.479 | 1.31 (0.74-2.61) 0.331 |
+| dsa_ctx vLLM FLASHMLA_SPARSE | 0.96 (0.49-1.57) 0.356 | 1.10 (0.74-1.38) 0.150 |
+| dsa_ctx sglang indexer flashmla_kv | 1.50 (1.03-2.86) 0.350 | 1.25 (0.91-2.20) 0.253 |
+| dsa_ctx sglang indexer flashmla_sparse | 1.42 (0.94-2.65) 0.339 | 1.17 (0.81-1.87) 0.244 |
+| dsa_ctx sglang skip flashmla_kv | 1.24 (0.96-2.49) 0.254 | 1.11 (0.89-1.94) 0.180 |
+| dsa_ctx sglang skip flashmla_sparse | 1.11 (0.78-2.27) 0.289 | 1.01 (0.71-1.77) 0.312 |
+| dsa_gen vLLM FLASHMLA_SPARSE | 0.82 (0.59-1.17) 0.217 | 0.92 (0.70-1.17) 0.146 |
+| dsa_gen vLLM FLASH_ATTN_MLA_SPARSE | 0.87 (0.68-1.12) 0.177 | 0.90 (0.73-1.15) 0.151 |
+| msa_ctx sglang prefill | 1.27 (0.83-4.01) 0.266 | 1.62 (1.07-3.53) 0.384 |
+| dsv4 csa_gen compressed_flashmla | 1.37 (0.91-2.35) 0.274 | 1.36 (0.87-2.35) 0.289 |
+| dsv4 csa/hca ctx compressed_flashmla | 1.04 / 0.98, err 0.171 / 0.174 | 1.00 / 0.95, err 0.202 / 0.182 |
+| dsa default TRT ctx / gen | 1.74 / 1.39 | 1.74 / 1.39 (unchanged) |
+
+The sum of per-family median |err| over the 42 sparse families goes from 10.23 to 9.72. The MSA sglang regression
+comes from removing host work that 0.5.21 provably does not do: the measured small-step time (465 us for 13
+launches) is host time the model lacks, most likely the Triton launch path, which is not lowered.

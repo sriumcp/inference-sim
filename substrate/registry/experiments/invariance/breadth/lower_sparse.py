@@ -269,7 +269,13 @@ FMLA_R3_PREFILL = ("vllm-project/FlashMLA@a6ec2ba7:csrc/sm90/prefill/sparse/conf
 # fp8x4->float4, float2->bf162, bf162 scale mul ~ 2 ops per element), sharing the SM's ALU pipes with the consumers;
 # with 2 K buffers its latency is hidden, its ALU work is not. h_q 128 = 2-CTA cluster, each CTA dequantises half
 # the tokens and st.async's them to the peer (:460, :573-600).
-FMLA_SD_CC = 8.0       # per score: softmax 6 + O rescale (WG0 + WG1 halves) 2
+# Round 3 recount (vllm-project/FlashMLA@a6ec2ba7:csrc/sm90/decode/sparse_fp8/splitkv_mla.cuh:32-85,380-396): per score
+# mask ~2.5, row max 1, FFMA 1, cvt 0.5, row sum 1 (EX2 is u_sfu) = 6, plus the O rescale: each 64x64 score block
+# rescales the 64 x 512 O accumulator (WG0 + WG1 halves) = 512*64/(64*64) = 8 per score -> 14 (was 6 + 2)
+FMLA_SD_CC = 14.0
+# fp8 -> bf16 per KV element (components/dequant.h cvt_fp8x8_bf16x8; splitkv_mla.cuh:583-591): e4m3x2->f16x2 0.5,
+# f16->f32 ~1, pack 0.5, HMUL2 0.5 = 2.5 (was 2)
+FMLA_DEQ = 2.5
 FMLA_R3_DECODE = ("vllm-project/FlashMLA@a6ec2ba7:csrc/sm90/decode/sparse_fp8/splitkv_mla.cuh:186-262,366-417,"
                   "455-620; components/dequant.h (WG0 S+half PV, WG1 half PV, producer dequant)")
 FMLA_COMBINE = ("vllm-project/FlashMLA@a6ec2ba7:csrc/smxx/decode/combine/combine.cu:55-135,192-203 (grid b x s_q x "
@@ -321,7 +327,7 @@ def fmla_sparse_decode(row, b, s_q, Hq, topk_total, dqk, bytes_per_tok, graph, c
     uk = gath / (Hp / 64) if kv_unique_tok is None else np.asarray(kv_unique_tok, float) * bytes_per_tok
     hbm = np.minimum(gath, uk) + b * s_q * Hp * (dqk * 2 + 512 * 2)
     split = np.minimum(parts, nblk * b * s_q) > b * s_q  # some request split across parts
-    deq = 2.0 * (64 / (Hp / 64)) * (dqk - 64)      # producer dequant ops per unit (cluster halves the tokens per CTA)
+    deq = FMLA_DEQ * (64 / (Hp / 64)) * (dqk - 64)      # producer dequant ops per unit (cluster halves the tokens per CTA)
     out = [launch.frame(row, name="flash_mla_sparse_decode", grid=np.minimum(grid, units), occ=1.0, persistent=1,
                         units=units, u_tc_bf16=fl, u_cc=64 * 64 * FMLA_SD_CC + deq, u_sfu=64 * 64,
                         ilp=(dqk + 512) / (dqk + 256), u_chain=1.0,
@@ -926,7 +932,9 @@ def dsa_module(df, phase):
         # of sparse MQA; the indexer still runs under graph capture (its dense-MHA early return needs a non-capturing
         # stream): vllm@v0.30.0:vllm/model_executor/layers/attention/sparse_mla_attention.py:130-138,405-421;
         # mla_attention.py:1186-1211; model_executor/layers/sparse_attn_indexer.py:457-472
-        vden = vls & (cols == "vllm/0.30.0") & (phase == "context") & (kvl <= topk) & ~dense
+        # (not for the fp8 mixed batch below 32 heads, nor for 1-token queries: those are decode tokens, no prefill
+        # metadata; guessed for the threshold)
+        vden = vls & (cols == "vllm/0.30.0") & (phase == "context") & (kvl <= topk) & ~dense & ~(kv8 & (Hs < 32)) & (isls > 1)
         sp = ~dense & ~vden
         if sp.any():
             parts += gemm(rs[sp], Ts[sp], kl, nope, False, g[sp], "w_uk_bmm", cite, batch=Hs[sp])
@@ -1863,6 +1871,13 @@ def _module(df, kind):
     parts += stream_by(ew(row, T * 2 * coff * 512 * 4 + bs * np.ceil(isl / r + 1) * BPT, "compress_norm_rope_quant_store", 1,
                           "sglang@v0.5.14:python/sglang/srt/layers/attention/dsv4/compressor.py:455-470 forward_compress (fused Triton/JIT)",
                           elem_bytes=4), s_cmp)
+    sgl = fw == "sglang"
+    SGL_CMP = "sglang@v0.5.14:python/sglang/srt/layers/attention/dsv4/compressor.py"
+    if sgl.any():   # Round 3: sglang forward_compress = compress_forward, compress_fused_norm_rope_inplace (:147-163), then
+        # forward_core_compressor's fused extra-cache store (:166-196): 3 launches where the lowering above has 1
+        ncomp = bs * np.ceil(isl / r + 1) * 512 * 4
+        parts += _on_stream(ew(np.repeat(row[sgl], 2), np.repeat(ncomp[sgl] * 2, 2), "compress_norm_rope_store_split", 1,
+                               SGL_CMP + ":147-163,166-196", elem_bytes=4, guessed=0), row[sgl & (s_cmp == 2)], 2)
     # ---- C4 indexer (CSA only)
     if csa.any():
         s = csa
@@ -1877,6 +1892,11 @@ def _module(df, kind):
         p_i1 = len(parts)
         parts += ew(rs, (T * 4 * g["IHD"] * 4 + bs * np.ceil(isl / 4 + 1) * IDX_BPT)[s], "indexer_compress_store", 1,
                       "sglang@v0.5.14:python/sglang/srt/layers/attention/dsv4/compressor.py forward_compress (indexer, rotate=True)", elem_bytes=4)
+        si = s & sgl
+        if si.any():   # Round 3: indexer compressor = compress_forward, fused norm+rope, rotate_activation, store (SGL_CMP:147-164,198-)
+            ni = bs * np.ceil(isl / 4 + 1) * g["IHD"] * 4
+            parts += ew(np.repeat(row[si], 3), np.repeat(ni[si] * 2, 3), "indexer_compress_split", 1,
+                        SGL_CMP + ":147-164,198-230", elem_bytes=4, guessed=0)
         parts += lin(s, T, g["IH"] * g["IHD"], g["QL"], fp8, "indexer_wq_b", "sglang@v0.5.14:python/sglang/srt/layers/attention/dsv4/indexer.py:662-669,697-711")
         parts += ew(rs, (T * g["IH"] * g["IHD"] * 3)[s], "indexer_q_rope_hadamard_quant", 1,
                     np.where(vl[s] & (coll[s] != "vllm/0.24.0"),

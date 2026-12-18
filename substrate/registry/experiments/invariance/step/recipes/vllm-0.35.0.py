@@ -51,6 +51,7 @@ import lower_gemm as LG  # noqa: E402
 import lower_moe as LM  # noqa: E402
 import lower_sparse as LS  # noqa: E402
 import compose as _c05  # noqa: E402,F401  (installs uniform_random routing in lower_moe + cold-L2 GEMM copies)
+import shared as SH  # noqa: E402  (lowerings and host counts shared with step/compose.py, one copy)
 
 ENGINE = "vllm"
 VERSION = "0.35.0+3b3ffc977c2a"
@@ -110,7 +111,13 @@ def resolve(graph, serve):
     if arch not in ARCH_LAYERS:
         raise SystemExit(f"recipe {ENGINE}-{VERSION}: architecture {arch} has no code analysis yet")
     tp = int(serve.get("tp") or 1)
-    if int(serve.get("dp") or 1) > 1:
+    # harness: "fpm" = the FPM collector's measurement (step/shared.py FPM_* : per-rank uniform DP points, isolated
+    # prefill window, harness host counts, default SamplingParams). Not a vLLM setting: callers pass it in serve.
+    harness = str(serve.get("harness") or "serve")
+    if harness not in ("serve", "fpm"):
+        raise SystemExit(f"recipe vllm-0.35.0: harness {harness} unknown")
+    dp = int(serve.get("dp") or 1)
+    if dp > 1 and harness != "fpm":
         raise SystemExit("recipe vllm-0.35.0: DP > 1 not modelled (the BLIS hook refuses it too)")
     ep_on = bool(serve.get("enable_expert_parallel") or serve.get("ep", 1) > 1 or
                  (isinstance(serve.get("moe"), dict) and serve["moe"].get("ep", 1) > 1))
@@ -176,7 +183,7 @@ def resolve(graph, serve):
         cites["capture"] = V + "vllm/config/vllm.py:2663-2766,2928-2936; vllm/config/compilation.py:128-138"
     # compile: breakable-cudagraph architectures run compile mode NONE (V:vllm/config/vllm.py:99-141,936-960)
     breakable = arch in BREAKABLE
-    cfg = dict(arch=arch, tp=tp, ep=tp if ep_on else 1, moe_tp=1 if ep_on else tp, kv8=kv8, spec_k=k, q=q,
+    cfg = dict(arch=arch, tp=tp, dp=dp, harness=harness, ep=tp * dp if ep_on else 1, moe_tp=1 if ep_on else tp, kv8=kv8, spec_k=k, q=q,
                acceptance=serve.get("acceptance"), max_num_batched_tokens=mnbt, max_num_seqs=mns,
                max_capture=max_tok, tok_sizes=tok_sizes, dec_sizes=dec_sizes, dec_max_reqs=dec_max_reqs, breakable=breakable,
                async_sched=True, block=int(serve.get("block_size") or (128 if arch.startswith("MiniMaxM3") else 64)),
@@ -185,11 +192,14 @@ def resolve(graph, serve):
     cites["block"] = V + "vllm/config/cache.py:185,481-490"
     gen, gsrc = GEN_CONFIG.get(arch, ({}, "no generation_config read: greedy-free gumbel default (guessed)"))
     cfg["sampler"] = ("topk_topp" if gen.get("top_k") else "topp" if gen.get("top_p", 1.0) < 1.0 else "gumbel")
+    if harness == "fpm":
+        cfg["sampler"] = "random"     # SamplingParams(max_tokens=...) built by the harness: no top-k/top-p (shared.py)
+        gsrc = "FPM harness SamplingParams defaults (step/shared.py)"
     cites["sampler"] = (V + "vllm/v1/worker/gpu/sample/sampler.py:93-95,225-355; vllm/v1/sample/ops/topk_topp_sampler.py:"
                         "341-375; generation_config " + gsrc)
     cfg["config"] = graph.config if "text_config" not in graph.config else {**graph.config, **graph.config["text_config"]}
     cfg["host_cpu"] = serve.get("host_cpu")      # BLIS_EXP_STEPCOST_CMD_HOST_CPU; keys future host coefficients
-    cfg["summary"] = dict(host_cpu=cfg["host_cpu"], model=graph.name, arch=arch, tp=tp, ep=cfg["ep"], kv="fp8" if kv8 else "bf16", spec_k=k,
+    cfg["summary"] = dict(host_cpu=cfg["host_cpu"], model=graph.name, arch=arch, tp=tp, dp=dp, harness=harness, ep=cfg["ep"], kv="fp8" if kv8 else "bf16", spec_k=k,
                           acceptance=cfg["acceptance"], mnbt=mnbt, mns=mns, max_capture=max_tok,
                           full_decode_max_reqs=dec_max_reqs, compile="NONE (breakable graphs)" if breakable else "inductor O2",
                           sampler=cfg["sampler"])
@@ -321,7 +331,7 @@ def _gemm_frame(M, N, K, kind):
     for c0 in range(0, len(Ms), 256):
         Mc = Ms[c0:c0 + 256]
         d = pd.DataFrame({"m": Mc, "n": N, "k": K, "gemm_dtype": "fp8_block" if kind == "fp8_block" else "bfloat16",
-                          "kernel_source": ks, "collection": GEMM_COLL, "fw": "vllm", "version": "0.31.0"})
+                          "kernel_source": ks, "collection": GEMM_COLL, "fw": "vllm", "version": GEMM_COLL.split("/")[1]})
         L = LG.gemm(d)
         rows = L["row"].to_numpy(np.int64)
         order = np.argsort(rows, kind="stable")
@@ -347,7 +357,17 @@ def gemm(M, N, K, kind, cite, graph=1):
         L["guessed"] = np.maximum(L["guessed"], LIBREF_GAP)
     L["cite"] = L["cite"].astype(str) + "; " + cite
     L["graph"] = graph
+    if kind == "fp8_block" and FP8_SFA_LAYOUT == "colmajor" and _gemm_ks(M, kind).startswith("DeepGemm"):
+        f = SH.sfa_copy(M, K, graph)
+        if f is not None:     # the same copy in every alt of the GEMM
+            L = pd.concat([L] + [f.assign(alt=a, cite=f["cite"].astype(str) + "; " + cite) for a in sorted(pd.unique(L["alt"]))],
+                          ignore_index=True)
     return L
+
+
+# activation-scale layout of the fp8 block linear's DeepGEMM branch: 'tma_aligned' at the pin (no copy kernel);
+# version recipes set 'colmajor' where the code reads so (shared.sfa_copy)
+FP8_SFA_LAYOUT = "tma_aligned"
 
 
 def bmm_bf16(Bh, M, N, K, name, cite, graph=1):
@@ -359,37 +379,18 @@ def _b():
     return LC._B()
 
 
-def allreduce(S, n, graph, cite, choice):
+def allreduce(S, n, graph, cite, choice=None):
     """One standalone all-reduce of S bytes over n ranks. choice in 'custom' | 'symm' | 'nccl' (callers pick
     by the pin's size thresholds; V:vllm/distributed/device_communicators/cuda_communicator.py:399-483)."""
-    b = _b()
-    if choice == "custom":
-        LC.ca_vllm_kernel(b, 0, n, S, graph, cite=cite + "; V:vllm/distributed/device_communicators/custom_all_reduce.py:141,249-263")
-    elif choice == "symm":
-        # torch symm-mem all-reduce (V:.../all_reduce_utils.py:58-64; symm_mem.py:30-33,128-160): copy into the
-        # symmetric buffer, multimem_all_reduce_ (n in 4,6,8 on sm90; else two_shot), copy out. multimem launch
-        # config: at most 8 blocks x 1024 threads, 16-B vectors (pytorch@v2.11.0..v2.14.0:torch/csrc/distributed/
-        # c10d/symm_mem/CUDASymmetricMemoryOps.cu:100-129,162-209; v2.14.0 :233-236), as step/compose.py lower_ar_norm
-        cs = cite + "; V:vllm/distributed/device_communicators/symm_mem.py:128-160; pytorch CUDASymmetricMemoryOps.cu"
-        LC.copy_launch(b, 0, S, graph, "symm_copy_in", cs)
-        if n in (4, 6, 8):
-            nb = int(min(8, max(1, math.ceil(S / 2 / n / (1024 * 8)))))
-            LC._ar_kernel(b, 0, n, S, graph, "2shot_mc", nb, "symm_multimem_all_reduce", cs, 1)
-        else:
-            LC._ar_kernel(b, 0, n, S, graph, "2shot", SMS, "symm_two_shot_all_reduce", cs, 1)
-        LC.copy_launch(b, 0, S, graph, "symm_copy_out", cs)
-    else:
-        LC.nccl_launch(b, 0, "all_reduce", n, S, graph, cite_extra=";" + cite)
-    return b.frame()
+    # shared.allreduce: custom (eager: copy into the IPC buffer first), torch symm-mem (copy in, multimem n in 4,6,8 /
+    # two_shot, copy out; V:vllm/distributed/device_communicators/symm_mem.py:30-33,128-160), or pynccl; same at the pin
+    return SH.allreduce(S, n, graph, cite, choice)
 
 
 def fused_ar_norm(T, H, n, graph, cite, guessed=1):
     """FlashInfer trtllm_fused_allreduce_norm, one-shot Lamport (kernel internals not read: priced like the
     TRT-LLM one-shot it ports, as step/compose.py does)."""
-    S = T * H * 2.0
-    return launch.frame(R0, name="fi_allreduce_add_rmsnorm_oneshot", grid=SMS, occ=1, hbm_bytes=(n + 1) * S + 2 * S,
-                        dep=1, link_bytes=(n - 1) * S, link_steps=1, link_gpus=n, comm_sms=SMS,
-                        u_cc=8 * T * H / SMS, graph=graph, guessed=guessed, cite=cite)
+    return SH.fused_ar_norm(T, H, n, graph, cite, guessed)
 
 
 def collective(op, S, n, graph, cite):
@@ -531,7 +532,7 @@ def layers_minimax_m2(graph, cfg, kind):
     Hq, Hk = HQ // tp, max(HKV // tp, 1)
     ex = graph.node(kind, role="experts")
     E, K8, I = ex["experts"], ex["top_k"], ex["n"]
-    rot = int(cfg["config"].get("rotary_dim", D))
+    rot = int(SH.model_fact(graph, "rotary_dim", D))    # catalog graph / its source config.json (shared.CONFIG_FACTS)
     M = "vllm/model_executor/models/minimax_m2.py"
     elem = 1 if cfg["kv8"] else 2
     ops = {}
@@ -542,31 +543,10 @@ def layers_minimax_m2(graph, cfg, kind):
 
     def qknorm(k):
         T, gph = k
-        w = (Hq + Hk) * D
-        rw = T * w * 2 * 2
-        C = V + "vllm/model_executor/layers/minimax_rms_norm/rms_norm_tp.py:23-27,153-252,393-420"
-        if tp > 1 and T <= 2048:
-            return launch.frame(R0, name="minimax_allreduce_rms_qk", grid=max(1, math.ceil(T / 4)), occ=4, u_cc=6 * w * 4,
-                                hbm_bytes=rw + tp * T * 8, link_bytes=(tp - 1) * T * 8, link_steps=1, link_gpus=tp,
-                                comm_sms=min(SMS, max(1, math.ceil(T / 4))), graph=gph, guessed=1,
-                                cite=C + " (Lamport kernel; grid/threads not read)")
-        parts = [launch.frame(R0, name="qk_variance_triton", grid=T, occ=8, u_cc=2 * w, hbm_bytes=rw / 2 + T * 8,
-                              graph=gph, guessed=1, cite=C)]
-        if tp > 1:
-            # fp32 [T,2] flattened (8T bytes): custom AR needs a 16-byte multiple (V:vllm/distributed/device_communicators/
-            # custom_all_reduce.py:511-520) -> even T; torch symm-mem takes bf16 only (symm_mem.py:133-134) -> odd T
-            # falls through to pynccl (as step/compose.py lower_qknorm, read at v0.25.1). Eager (unregistered input):
-            # the custom AR copies into its IPC buffer first.
-            Cq = C + " (fp32 [T,2] AR)"
-            if (T * 8) % 16 == 0:
-                if not gph:
-                    bb = _b(); LC.copy_launch(bb, 0, T * 8.0, 0, "ca_copy_to_buffer", Cq, grid=SMS); parts.append(bb.frame())
-                parts.append(allreduce(T * 8.0, tp, gph, Cq, "custom"))
-            else:
-                parts.append(allreduce(T * 8.0, tp, gph, Cq + "; 8T % 16 != 0 -> pynccl", "nccl"))
-        parts.append(launch.frame(R0, name="qk_apply_triton", grid=T, occ=8, u_cc=3 * w, hbm_bytes=rw, graph=gph,
-                                  guessed=1, cite=C))
-        return _cat(parts, gph)
+        # shared.qknorm_tp (as read at v0.25.1; at the pin the same rms_norm_tp.py structure, :23-27,153-252,393-420;
+        # tp == 1 runs variance + apply here)
+        return SH.qknorm_tp(T, tp, (Hq + Hk) * D, gph, V + "vllm/model_executor/layers/minimax_rms_norm/rms_norm_tp.py:23-27,153-252,393-420",
+                            tp1_fused=False)
     ops["qk_norm"] = (lambda v: (v["Tg"], v["graph"]), qknorm)
     ops["rope"] = (lambda v: (v["Tg"], v["graph"]),
                    lambda k: ew("rope_neox_inductor", k[0] * (Hq + Hk) * rot, k[0] * (Hq + Hk) * rot * 2 + k[0] * rot * 4,
@@ -586,75 +566,80 @@ def layers_minimax_m2(graph, cfg, kind):
     return ops
 
 
-def _ar_norm_inductor(k, H, tp, n_per_layer):
-    """n_per_layer hidden-state all-reduces with the next add+RMSNorm, torch.compile path: the AR+RMSNorm fusion
-    pass applies for T <= 2 MiB/(H*2) at TP4 (0.5 MiB at TP8) (V:vllm/config/vllm.py:232-255,3017-3037;
-    vllm/compilation/passes/fusion/allreduce_rms_fusion.py:996-1001,1093-1105); else FlashInfer AR (same limit),
-    custom AR below 8 MiB (TP4 table 32 MiB; TP8 256 KiB), torch symm-mem to 32 MiB (TP4) / 64 MiB (TP8), NCCL
-    above (V:vllm/distributed/device_communicators/cuda_communicator.py:399-483, custom_all_reduce.py:141,249-263,
-    all_reduce_utils.py:31-37,58-64), then the Inductor add+RMSNorm (V:vllm/platforms/cuda.py:773-801)."""
+def _ar_norm_inductor(k, H, tp, n_per_layer, eager_pyops=False):
+    """n_per_layer hidden-state all-reduces with the next add+RMSNorm, torch.compile path (shared.ar_norm): the
+    FlashInfer AR+RMSNorm fusion applies for S <= {TP2 64, TP4 2, TP8 0.5} MiB on sm90 (V:vllm/config/vllm.py:
+    232-255,3017-3037; vllm/compilation/passes/fusion/allreduce_rms_fusion.py:996-1001,1093-1105); else custom AR below
+    min(table, 8 MiB) (TP8 256 KiB), torch symm-mem to 32 MiB (TP4) / 64 MiB (TP8), NCCL above
+    (V:vllm/distributed/device_communicators/cuda_communicator.py:399-483, custom_all_reduce.py:141,249-263,
+    all_reduce_utils.py:31-37,58-64), then the Inductor add+RMSNorm (V:vllm/platforms/cuda.py:773-801).
+    eager_pyops: add the eager Python host work of each call (shared.EAGER) on eager keys."""
     T, gph = k
-    S = T * H * 2.0
-    C = V + "vllm/compilation/passes/fusion/allreduce_rms_fusion.py:996-1001,1093-1105"
-    parts = []
-    if tp > 1:
-        lim = (2 if tp <= 4 else 0.5) * 2**20
-        if S <= lim:
-            parts.append(fused_ar_norm(T, H, tp, gph, C))
-        else:
-            ca_lim = 8 * 2**20 if tp <= 4 else 256 * 2**10
-            sy_lim = (32 if tp <= 4 else 64) * 2**20
-            ch = "custom" if S < ca_lim else "symm" if S <= sy_lim else "nccl"
-            parts.append(allreduce(S, tp, gph, V + "vllm/distributed/device_communicators/cuda_communicator.py:399-483", ch))
-            parts.append(ew("add_rmsnorm_inductor", T * H, T * H * 4, T * H * 4, V + "vllm/platforms/cuda.py:773-801",
-                            cc=5, guessed=1, graph=gph))
-    else:
-        parts.append(ew("add_rmsnorm_inductor", T * H, T * H * 4, T * H * 4, V + "vllm/platforms/cuda.py:773-801",
-                        cc=5, guessed=1, graph=gph))
-    L = _cat(parts, gph)
+    L, kind = SH.ar_norm(T, H, tp, gph, V + "vllm/platforms/cuda.py:773-801")
+    if eager_pyops and not gph and kind:
+        L = SH.add_pyops(L, SH.EAGER[kind])
     L = pd.concat([L] * n_per_layer, ignore_index=True)
+    L["alt"] = 0
     return L
 
 
-def _fa3_attention_ops(cfg, Hq, Hk, D, elem, W, aot, cite, sinks=False):
+def _fa3_attention_ops(cfg, Hq, Hk, D, elem, W, aot, cite, sinks=False, cap=None, page=64, mark=None, q_quant=None):
     """FA3 varlen: one call over decode and prefill rows in reality; priced as a decode group + a prefill group
     at their mean shapes (mixed-batch split: guessed). Plus reshape_and_cache_flash (separate split op,
-    V:vllm/config/compilation.py:971-995,1357-1386). Attention runs outside PIECEWISE graphs."""
-    cap = cfg["max_capture"]
+    V:vllm/config/compilation.py:971-995,1357-1386). Attention runs outside PIECEWISE graphs.
+    Version recipes pass: cap (the token count up to which FA3 gets the static split cap 32), page (KV block),
+    mark (relabel, e.g. FLASHINFER priced with this lowering), q_quant (cite: the fp8 query quant that runs inside
+    the piece before the split op, Tg x Hq x D elements)."""
+    cap = cfg["max_capture"] if cap is None else cap
+    mark = mark or (lambda L: L)
 
+    # the two attention split ops (unified_kv_cache_update, unified_attention_with_output) run outside the graph
+    # unless FULL: their Python host work (shared.EAGER['attn']) rides on the kv write's launch (one per layer)
     def kvw(k):
         T, gph = k
-        return LA.kv_store(R0, tokens=np.array([T]), Hkv=Hk, d=D, dv=D, elem_kv=elem, name="reshape_and_cache_flash",
-                           cite=V + "csrc/cache_kernels.cu (reshape_and_cache_flash)").assign(graph=gph)
+        L = LA.kv_store(R0, tokens=np.array([T]), Hkv=Hk, d=D, dv=D, elem_kv=elem, name="reshape_and_cache_flash",
+                        cite=V + "csrc/cache_kernels.cu (reshape_and_cache_flash)").assign(graph=gph)
+        if not gph:
+            L["host_ops"] = L["host_ops"].to_numpy(float) + SH.EAGER["attn"]
+        return mark(L)
 
     def kvw_many(keys):
         T = np.array([k[0] for k in keys])
         L = LA.kv_store(np.arange(len(keys)), tokens=T, Hkv=Hk, d=D, dv=D, elem_kv=elem, name="reshape_and_cache_flash",
                         cite=V + "csrc/cache_kernels.cu (reshape_and_cache_flash)")
-        L["graph"] = np.array([k[1] for k in keys])[L["row"].to_numpy(np.int64)]
-        return L
+        g = np.array([k[1] for k in keys])[L["row"].to_numpy(np.int64)]
+        L["graph"] = g
+        L["host_ops"] = L["host_ops"].to_numpy(float) + np.where(g == 0, SH.EAGER["attn"], 0.0)
+        return mark(L)
     kvw.many = kvw_many
     kvw.neighbors = lambda k: [(T, k[1]) for T in range(max(1, k[0] - 16), k[0] + 112)]
 
     # key (b, q, sk, cap flag, graph): the step's token count enters FA3 only through the split cap
     def att(k):
         b, q, sk, small, gph = k
-        return _cat(fa3_rows_launches([(b, q, sk, 32 if small else 0)], Hq, Hk, D, elem, W, aot, cite, [gph]), gph)
+        return mark(_cat(fa3_rows_launches([(b, q, sk, 32 if small else 0)], Hq, Hk, D, elem, W, aot, cite, [gph], page), gph))
 
     def att_many(keys):
         out = fa3_rows_launches([(b, q, sk, 32 if small else 0) for (b, q, sk, small, g) in keys], Hq, Hk, D,
-                                elem, W, aot, cite, [k[4] for k in keys])
+                                elem, W, aot, cite, [k[4] for k in keys], page)
         L = pd.concat(out, ignore_index=True)
         L["alt"] = 0
-        return L
+        return mark(L)
     att.many = att_many
     # decode: the mean context grows ~q per step and the decode count drifts; prefetch the box around it
     att.neighbors = lambda k: [(b, k[1], sk, k[3], k[4]) for b in range(max(1, k[0] - 3), k[0] + 4)
                                for sk in range(max(1, k[2] - 8), k[2] + 56)]
-    pre = lambda k: att(k)
-    return {"kv_write": (lambda v: (int(v["T"]), v["agraph"]), kvw),
-            "attn_decode": (lambda v: (v["Bd"], v["qd"], v["ctxd"], int(v["T"] <= cap), v["agraph"]) if v["Bd"] else None, att),
-            "attn_prefill": (lambda v: (v["Bp"], v["sqp"], v["skp"], int(v["T"] <= cap), v["agraph"]) if v["Bp"] else None, pre)}
+    out = {"kv_write": (lambda v: (int(v["T"]), v["agraph"]), kvw),
+           "attn_decode": (lambda v: (v["Bd"], v["qd"], v["ctxd"], int(v["T"] <= cap), v["agraph"]) if v["Bd"] else None, att),
+           "attn_prefill": (lambda v: (v["Bp"], v["sqp"], v["skp"], int(v["T"] <= cap), v["agraph"]) if v["Bp"] else None, att)}
+    if q_quant:
+        # static per-tensor QuantFP8 of q for the fp8 KV cache, traced into the piece (captured under PIECEWISE)
+        def qq(k):
+            Tg, gph = k
+            n = Tg * Hq * D
+            return mark(LA.elementwise(R0, "q_scaled_fp8_quant", n, n * 3.0, q_quant, ops_per_elem=3).assign(graph=gph))
+        out["q_quant"] = (lambda v: (v["Tg"], v["graph"]), qq)
+    return out
 
 
 # ---------------------------------------------------------------- gpt-oss: torch.compile O2
@@ -1003,14 +988,14 @@ def head_ops(graph, cfg, stage="head", view=lambda g: g, rows_fn=None, sampler=T
         def emb(k):
             T, gph = k
             parts = [ew("embedding_gather", T * H, T * H * 2 + T * 8, T * H * 2, V + "vllm/model_executor/layers/vocab_parallel_embedding.py:472-491", cc=1, graph=gph)]
-            if tp > 1:
-                S = T * H * 2.0
-                parts.append(allreduce(S, tp, gph, V + "vocab_parallel_embedding.py:491 (AR; variant by size, guessed)",
-                                       "custom" if S < (8 * 2**20 if tp <= 4 else 256 * 2**10) else "symm"))
+            if tp > 1:   # tensor_model_parallel_all_reduce, variant by size (shared.ar_choice)
+                parts.append(allreduce(T * H * 2.0, tp, gph, V + "vocab_parallel_embedding.py:491 (tensor_model_parallel_all_reduce)"))
             return _cat(parts, gph)
         ops.append(Op(n("embedding"), stage, _view_key(view, lambda v: (v["Tg"], v["graph"])), emb))
         ops.append(Op(n("final_norm"), stage, _view_key(view, lambda v: (v["Tg"], v["graph"])),
-                      lambda k: ew("final_rmsnorm", k[0] * H, k[0] * H * 4, k[0] * H * 2, V + "logits_processor.py", cc=5, graph=k[1])))
+                      lambda k: ew("final_add_rmsnorm", k[0] * H, k[0] * H * 4, k[0] * H * 4,
+                                   V + "the model's final norm(hidden, residual): fused add+RMSNorm, reads x and residual, writes both",
+                                   cc=5, graph=k[1])))
     ops.append(Op(n("lm_head"), stage, _view_key(view, lambda v: (int(rows_fn(v)), v["graph"])),
                   lambda k: gemm(k[0], Vv // tp, H, "bf16", V + "vllm/model_executor/layers/logits_processor.py:91-96 (bf16 head)", k[1])))
     if tp > 1:
@@ -1139,6 +1124,8 @@ def host_terms(g, cfg, theta):
     import stepmodel as SM
     tp = SM.coef(theta, "t_pyop")
     B = g["B"]
+    if cfg.get("harness") == "fpm":     # the FPM collector's window (shared.FPM_HOST_OPS): isolated iff a prefill row
+        return {k: v * tp for k, v in SH.fpm_host_counts(g["Bp"] > 0, B, cfg.get("dp", 1)).items()}
     f = lambda key: HOST_COUNTS[key][0] + HOST_COUNTS[key][1] * B
     h = {"chain": f("chain") * tp, "update": f("update") * tp}
     if cfg["spec_k"]:
@@ -1168,7 +1155,10 @@ def compose(parts, g, cfg, host, theta):
     if cfg["spec_k"] > 1:
         rep += cfg["spec_k"] - 1
     Hh += rep * th
-    t = max(G, Hh + host["chain"], host["update"])
+    # torch.compile piecewise glue: every piece's Python wrapper chain, PIECEWISE and eager (shared.piece_pyops)
+    if g["mode"] != "FULL" and not cfg["breakable"]:
+        Hh += SH.piece_pyops(NL) * SM.coef(theta, "t_pyop")
+    t = SH.window(G, Hh, host)
     return t, {"mode": g["mode"], "G": G, "H": Hh, "replays": rep}
 
 

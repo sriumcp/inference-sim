@@ -1,7 +1,7 @@
 # Mirrors the FPM development cell MiniMaxAI--MiniMax-M2.7 / h200-sxm / vllm 0.25.1 / tep2
 # (GATES.md amendment 6), engine settings from the cell's measurements/provenance resolved config:
 # fp8 weights (fp8_block), fp8 KV, max_num_batched_tokens 8192, gpu_memory_utilization 0.92,
-# default cudagraph mode (FULL_AND_PIECEWISE at O2). Used only to score today's BLIS kernel
+# default cudagraph mode (FULL_AND_PIECEWISE at O2), the collector's capture sizes 1..2048. Used only to score today's BLIS kernel
 # (bandprobe) beside the step composition. Not a registry artifact.
 kind: Scenario
 name: m27-h200-tep2-fpm
@@ -34,4 +34,9 @@ pools:
       max_num_seqs: 1024
       max_model_len: 204800
       gpu_memory_utilization: 0.92
-      compilation_config: {cudagraph_mode: FULL_AND_PIECEWISE}
+      # capture sizes the FPM collector passes (aisimulate@8ae6b658 collector/fpm_forward/config.py:23,205-225;
+      # = the pure-tp4 cell's resolved-config-node0.json compilation_config.cudagraph_capture_sizes, 99 sizes)
+      compilation_config:
+        cudagraph_mode: FULL_AND_PIECEWISE
+        max_cudagraph_capture_size: 2048
+        cudagraph_capture_sizes: [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144, 152, 160, 168, 176, 184, 192, 200, 208, 216, 224, 232, 240, 248, 256, 272, 288, 304, 320, 336, 352, 368, 384, 400, 416, 432, 448, 464, 480, 496, 512, 544, 576, 608, 640, 672, 704, 736, 768, 800, 832, 864, 896, 928, 960, 992, 1024, 1056, 1088, 1120, 1152, 1184, 1216, 1248, 1280, 1312, 1344, 1376, 1408, 1440, 1472, 1504, 1536, 1568, 1600, 1632, 1664, 1696, 1728, 1760, 1792, 1824, 1856, 1888, 1920, 1952, 1984, 2016, 2048]

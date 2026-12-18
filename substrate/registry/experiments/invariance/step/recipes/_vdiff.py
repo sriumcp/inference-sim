@@ -36,24 +36,25 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 P = "vllm@3b3ffc977c2a:"
 
 # ---------------------------------------------------------------------------------------------- per-tag facts
-# line numbers read with `git show v<ver>:<path> | grep -n` (2026-12-18)
+# line numbers read with `git show v<ver>:<path> | grep -n` (2026-12-18); vfa = the vllm-flash-attn GIT_TAG of
+# T:cmake/external_projects/vllm_flash_attn.cmake:42
 FACTS = {
-    "0.20.2": dict(commit="bc150f5029", cg=(1423, 1592), asyn=(798, 838), disp=(165, 217), v2env=(1687, 1689),
+    "0.20.2": dict(commit="bc150f5029", vfa="vllm-fa@f5bc33c", cg=(1423, 1592), asyn=(798, 838), disp=(165, 217), v2env=(1687, 1689),
                    fi_samp=(717, 721, False), gmr=(1602, 1776, 2087, 3329), samp=(68, 232), topk=(94, 115, 325, 349, 245),
                    mx_marlin=(384, 392), mx_round=(513, 518), mx_method=143, mx_env=(1203, 1205), gpt_cap=(159, 171),
                    fp8lin=188, cutlass=(177, 257), fp8moe=(60, 98), fwdqk=82, f32=(514, 123), fi_ar=59, mm2=(115, 139),
                    mm2qk=234, fi_tc=799, kimi_moe=(96, 125)),
-    "0.21.0": dict(commit="ad7125a431", cg=(1476, 1645), asyn=(844, 884), disp=(165, 217), v2env=(1711, 1713),
+    "0.21.0": dict(commit="ad7125a431", vfa="vllm-fa@f5bc33c", cg=(1476, 1645), asyn=(844, 884), disp=(165, 217), v2env=(1711, 1713),
                    fi_samp=(726, 730, True), gmr=(1641, 1815, 2126, 3397), samp=(68, 232), topk=(111, 132, 385, 409, 305),
                    mx_marlin=(421, 429), mx_round=(569, 574), mx_method=143, mx_env=(1212, 1214), gpt_cap=(159, 171),
                    fp8lin=189, cutlass=(215, 299), fp8moe=(61, 100), fwdqk=102, f32=(520, 124), fi_ar=66, mm2=(116, 140),
                    mm2qk=247, fi_tc=810, kimi_moe=(96, 125)),
-    "0.22.0": dict(commit="0b3ba88f16", cg=(1597, 1766), asyn=(935, 975), disp=(170, 222), v2env=None,
+    "0.22.0": dict(commit="0b3ba88f16", vfa="vllm-fa@bce2942", cg=(1597, 1766), asyn=(935, 975), disp=(170, 222), v2env=None,
                    fi_samp=(818, 822, True), gmr=(1691, 1863, 2183, 3481), samp=(67, 238), topk=(111, 132, 395, 419, 311),
                    mx_marlin=(525, 533), mx_round=(665, 670), mx_method=142, mx_env=(1328, 1333), gpt_cap=(158, 170),
                    fp8lin=293, cutlass=(257, 341), fp8moe=(58, 97), fwdqk=102, f32=(588, 127), fi_ar=70, mm2=(116, 140),
                    mm2qk=247, fi_tc=810, kimi_moe=(96, 125)),
-    "0.25.1": dict(commit="752a3a5044", cg=(1669, 1833), asyn=(992, 1040), disp=(166, 218), v2env=None,
+    "0.25.1": dict(commit="752a3a5044", vfa="vllm-fa@2c839c3", cg=(1669, 1833), asyn=(992, 1040), disp=(166, 218), v2env=None,
                    fi_samp=(808, 812, True), gmr=(1738, 1914, 2238, 3596), samp=(72, 243), topk=(123, 147, 446, 471, 345),
                    mx_marlin=None, mx_round=None, mx_method=141, mx_env=None, gpt_cap=(366, 378),
                    fp8lin=352, cutlass=(265, 337), fp8moe=(69, 122), fwdqk=None, f32=(571, 144), fi_ar=90, mm2=None,
@@ -132,6 +133,16 @@ def build(G, ver):
     LM, LS, LA, LG, launch = BASE.LM, BASE.LS, BASE.LA, BASE.LG, BASE.launch
     R0, ew, _cat = BASE.R0, BASE.ew, BASE._cat
     LM.FW_TAG.setdefault(ver, "v" + ver)            # Triton fused-MoE tuned configs read at the tag itself
+    # GEMM kernel-config collection nearest the tag (lowering/vllm_fp8_linear.py VERSIONS; ties to the older one)
+    import vllm_fp8_linear as _LV
+    _vt = lambda x: tuple(int(p) for p in x.split("."))
+    BASE.GEMM_COLL = "vllm/" + min(_LV.VERSIONS, key=lambda c: (abs(_vt(c)[1] - _vt(ver)[1]) * 100 + abs(_vt(c)[2] - _vt(ver)[2]), _vt(c)[1] > _vt(ver)[1]))
+    BASE.VFA_PIN = F["vfa"]
+    if ver == "0.25.1":
+        # FlashInfer-DeepGEMM dynamic fp8 block linear, M >= 32 branch: per_token_group_quant_fp8(column_major_scales=True)
+        # without tma_aligned_scales (T:vllm/model_executor/kernels/linear/scaled_mm/flashinfer.py:277-298) -> DeepGEMM
+        # copies the scales to the TMA-aligned layout when M % 4 != 0 (shared.sfa_copy)
+        BASE.FP8_SFA_LAYOUT = "colmajor"
     LM.FAMILY.setdefault("vllm_gptossmxfp4moe_marlin_marlinexperts", "marlin_v")
     cg0, cg1 = F["cg"]
     a0, a1 = F["asyn"]
@@ -269,62 +280,16 @@ def build(G, ver):
         return cfg
 
     # ------------------------------------------------------------------ attention (page size, FA3 split cap, FlashInfer)
-    def fa3_launches(b, sq, sk, Hq, Hkv, d, elem, W, total_tokens, cap_tokens, aot, cite, graph, page):
-        """BASE.fa3_launches with the KV page size as a parameter (P hard-codes 64 = its default block; at the tags the
-        default block is 16 -> the non-TMA paged-KV path whenever page % BN != 0)."""
-        if b <= 0:
-            return []
-        dr = int(LA.round_hd(d))
-        g = Hq // Hkv
-        causal = True
-        wl = -1
-        if W > 0:
-            wl = W - 1
-            if wl >= sk - 1:
-                wl = -1
-        if sq == 1 and wl < 0 and not (64 < dr <= 128):
-            causal = False
-        local = wl >= 0
-        if local:
-            causal = False
-        one_wg = (dr in (64, 128)) and sq * g <= 64 and not local
-        BM0, BN0 = LA.fa3_tile("vllm", dr, dr, causal, local, elem, False, one_wg)
-        nontma = not ((page % BN0 == 0) and sq * g > BM0 and not local)
-        BM, BN = LA.fa3_tile("vllm", dr, dr, causal, local, elem, nontma, one_wg)
-        static = 32 if total_tokens <= cap_tokens else 0
-        kl = sk if not local else max(0, min(sk, wl + 1 + BM))
-        nb = -(-kl // BN)
-        mb = -(-(sq * g) // BM)
-        if static == 0:
-            static = LA.splits_heuristic(Hkv * mb, nb, mb, sk * 2 * d * elem, causal or local)
-        pack = bool(nontma or static > 1 or g > 1)
-        splits = 1
-        if static > 1 and b <= 992:
-            mbp = -(-(sq * (g if pack else 1)) // BM)
-            nh = Hkv if pack else Hq
-            bps = math.ceil(b * mbp * (-(-sk // BN)) * 1.1 * nh / BASE.SMS)
-            splits = max(min(-(-(-(-sk // BN)) // bps), static), 1)
-        ovl = LA.fa3_overlap("vllm", dr, dr, local, elem, nontma, one_wg)
-        A = lambda v: np.array([v])
-        o = dict(BM=A(BM), BN=A(BN), splits=A(splits), pack=A(pack), causal=A(causal), wl=A(wl), nontma=A(nontma),
-                 ovl=A(ovl), b=A(b), sq=A(sq), sk=A(sk), H=A(Hq), Hkv=A(Hkv), d=A(d), dv=A(d), elem=A(elem), W=A(W),
-                 tokens=A(b * sq))
-        out = LA.fa3_main_and_tail(R0, o, BASE.VFA_PIN, tail_zero=np.array([aot]), two_level=True)
-        if not aot:
-            out.append(LA.tiny(R0, "prepare_varlen_num_blocks", BASE.VFA_PIN + ":hopper/flash_api.cpp:685-710", dep=3.0))
-        for f in out:
-            f["guessed"] = np.maximum(f["guessed"], BASE.LIBREF_GAP)
-            f["cite"] = f["cite"].astype(str) + "; " + cite
-            f["graph"] = graph
-        return out
+    _pin_fa3_ops = BASE._fa3_attention_ops
 
     def _fa3_attention_ops(cfg, Hq, Hk, D, elem, W, aot, cite, sinks=False):
-        """P:_fa3_attention_ops with (a) page = cfg block (16 default at the tags), (b) the split cap = the final
-        max_cudagraph_capture_size only when full graphs exist (T:flash_attn.py:349-375,430-443 at 0.20.2), (c)
-        attention_backend FLASHINFER priced with the same FA3 lowering, guessed (no FlashInfer FA2/decode lowering;
-        sm90 FlashInfer: tensor-core decode wrapper, T:vllm/v1/attention/backends/flashinfer.py:fi_tc)."""
-        cap = cfg["cg_max"] if cfg.get("has_full") else 0
-        page = cfg["block"]
+        """P:_fa3_attention_ops with (a) page = cfg block (16 default at the tags -> the non-TMA paged-KV path whenever
+        page % BN != 0), (b) the split cap = the final max_cudagraph_capture_size only when full graphs exist
+        (T:flash_attn.py:349-375,430-443 at 0.20.2), (c) attention_backend FLASHINFER priced with the same FA3 lowering,
+        guessed (no FlashInfer FA2/decode lowering; sm90 FlashInfer: tensor-core decode wrapper,
+        T:vllm/v1/attention/backends/flashinfer.py:fi_tc), (d) at 0.25.1 the fp8 query quant (static per-tensor
+        QuantFP8 in Attention.forward before the unified_attention_with_output split op, T:vllm/model_executor/layers/
+        attention/attention.py:466-521) when the KV cache is fp8."""
         fi = cfg.get("attn_backend") == "FLASHINFER"
         if fi:
             cite = (T + f"vllm/v1/attention/backends/flashinfer.py:{F['fi_tc']} (FlashInfer decode/prefill wrappers; "
@@ -333,21 +298,13 @@ def build(G, ver):
 
         def mark(L):
             if fi and L is not None:
+                L = L.copy()
                 L["guessed"] = 1
                 L["name"] = "fi_" + L["name"].astype(str)
             return L
-
-        def kvw(k):
-            Tk, gph = k
-            return LA.kv_store(R0, tokens=np.array([Tk]), Hkv=Hk, d=D, dv=D, elem_kv=elem, name="reshape_and_cache_flash",
-                               cite=T + "csrc/cache_kernels.cu (reshape_and_cache_flash)").assign(graph=gph)
-
-        def att(k):
-            b, q_, sk, tot, gph = k
-            return mark(_cat(fa3_launches(b, q_, sk, Hq, Hk, D, elem, W, tot, cap, aot, cite, gph, page), gph))
-        return {"kv_write": (lambda v: (int(v["T"]), v["agraph"]), kvw),
-                "attn_decode": (lambda v: (v["Bd"], v["qd"], v["ctxd"], int(v["T"]), v["agraph"]) if v["Bd"] else None, att),
-                "attn_prefill": (lambda v: (v["Bp"], v["sqp"], v["skp"], int(v["T"]), v["agraph"]) if v["Bp"] else None, att)}
+        qq = (T + "vllm/model_executor/layers/attention/attention.py:466-521 (+quant_fp8 custom op)") if (ver == "0.25.1" and elem == 1) else None
+        return _pin_fa3_ops(cfg, Hq, Hk, D, elem, W, aot, cite, sinks, cap=cfg["cg_max"] if cfg.get("has_full") else 0,
+                            page=cfg["block"], mark=mark, q_quant=qq)
     BASE._fa3_attention_ops = _fa3_attention_ops
 
     # ------------------------------------------------------------------ gemm variants
@@ -363,7 +320,7 @@ def build(G, ver):
         else:
             ks = "CutlassFp8BlockScaledMMKernel"
         d = pd.DataFrame({"m": [M], "n": [int(N)], "k": [int(K)], "gemm_dtype": "fp8_block", "kernel_source": ks,
-                          "collection": BASE.GEMM_COLL, "fw": "vllm", "version": "0.31.0"})
+                          "collection": BASE.GEMM_COLL, "fw": "vllm", "version": BASE.GEMM_COLL.split("/")[1]})
         L = LG.gemm(d)
         L["guessed"] = np.maximum(L["guessed"], BASE.LIBREF_GAP)
         L["cite"] = (L["cite"].astype(str) + "; " + cite + "; " + T +
@@ -494,6 +451,48 @@ def build(G, ver):
             return ops_
         AL["MiniMaxM2ForCausalLM"] = layers_minimax_m2
 
+    if "MiniMaxM2ForCausalLM" in AL and ver == "0.25.1":
+        # MiniMax-M2.x at v0.25.1 (read for the FPM development cells, the lowerings in step/shared.py; step/compose.py
+        # prices FPM rows through exactly these ops). Diffs vs the pin builder:
+        #   router: GateLinear fp32 -> fp32_router_gemm M <= 32 else fp32 cuBLAS SGEMM (shared.lower_router) vs P
+        #           CuTe-DSL bf16x3; q/k norm at tp 1: one Inductor kernel (shared.qknorm_tp, rms_norm_tp.py:391-395);
+        #   eager (above the capture ceiling): each op's Python host work (shared.EAGER) on its launches;
+        #   DP under the FPM harness: MoE on the gathered dp*T tokens + naive DP/EP dispatch/combine (shared.dp_comm).
+        _pin_mm2_25 = AL["MiniMaxM2ForCausalLM"]
+        import shared as SH
+
+        def layers_minimax_m2_25(graph, cfg, kind):
+            ops_ = _pin_mm2_25(graph, cfg, kind)
+            H, tp, dp = cfg["H"], cfg["tp"], cfg.get("dp", 1)
+            att = graph.node(kind, op="Attention")
+            HQ, HKV, D = att["n_q"], att["n_kv"], att["d_h"]
+            Hq, Hk = HQ // tp, max(HKV // tp, 1)
+            ex = graph.node(kind, role="experts")
+            E, K8, I = ex["experts"], ex["top_k"], ex["n"]
+            MM = T + "vllm/model_executor/models/minimax_m2.py"
+            T_ = lambda v: (v["Tg"], v["graph"])
+            eg = lambda L, k, n: SH.add_pyops(L, n) if not k[1] else L
+
+            def lin(N_, K_):
+                return lambda k: eg(BASE.gemm(k[0], N_, K_, "fp8_block", MM + ":301-313", k[1]), k, SH.EAGER["lin"])
+            ops_["qkv_proj"] = (T_, lin((Hq + 2 * Hk) * D, H))
+            ops_["o_proj"] = (T_, lin(H, Hq * D))
+            QK = T + "vllm/model_executor/layers/minimax_rms_norm/rms_norm_tp.py:24-40,175-237,391-395"
+            ops_["qk_norm"] = (T_, lambda k: eg(SH.qknorm_tp(k[0], tp, (Hq + Hk) * D, k[1], QK, tp1_fused=True), k,
+                                               SH.EAGER["qkn"] if tp > 1 else 0))
+            ops_["router"] = (T_, lambda k: eg(SH.lower_router(k[0], E, H, k[1]), k, SH.EAGER["router"] if k[0] > 32 else 0))
+            fic = cfg["ep"] > 1
+            ks = "vllm_fp8moe_flashinfer_cutlass_flashinferexperts" if fic else "vllm_fp8moe_triton_tritonexperts"
+            f0, f1 = F["fp8moe"]
+            CM = T + f"vllm/model_executor/layers/fused_moe/oracle/fp8.py:{f0}-{f1} (EP>1 -> FLASHINFER_CUTLASS, else TRITON)"
+            ops_["moe"] = (T_, lambda k: eg(_moe_frame(k[0] * dp, ks, "fp8_block", H, I, E, K8, cfg["moe_tp"], cfg["ep"], k[1],
+                                                       CM, guessed=int(fic)), k, SH.EAGER["moe_fi" if fic else "moe_triton"]))
+            ops_["ar_norm"] = (T_, lambda k: BASE._ar_norm_inductor(k, H, tp, 2, eager_pyops=True))
+            if dp > 1:
+                ops_["dp_comm"] = (T_, lambda k: eg(SH.dp_comm(k[0], dp, H, K8, k[1]), k, SH.EAGER["dp"]))
+            return ops_
+        AL["MiniMaxM2ForCausalLM"] = layers_minimax_m2_25
+
     if "KimiK25ForConditionalGeneration" in AL and F["kimi_moe"]:
         _pin_kimi = AL["KimiK25ForConditionalGeneration"]
 
@@ -524,6 +523,16 @@ def build(G, ver):
         if not sampler or cfg["spec_k"]:
             return ops_           # drafter heads / rejection sampler: not re-analysed at the tag (P kept)
         Vv = cfg["V"]
+        Hh, tph = cfg["H"], cfg["tp"]
+        # MRV1: compute_logits runs after _model_forward, outside any CUDA graph (T:vllm/v1/worker/gpu_model_runner.py
+        # execute_model, at 0.25.1 :4352-4388: sample_hidden_states = hidden_states[logits_indices];
+        # self.model.compute_logits) -> lm_head and the logits all_gather are eager at every tag (P MRV2 keeps its own)
+        LP = T + "vllm/model_executor/layers/logits_processor.py"
+        for o in ops_:
+            if o.name.endswith("/lm_head"):
+                o.lower = lambda k: BASE.gemm(k[0], Vv // tph, Hh, "bf16", LP + " (bf16 head, eager after the forward)", 0)
+            elif o.name.endswith("/logits_all_gather"):
+                o.lower = lambda k: BASE.collective("all_gather", k[0] * Vv * 2.0, tph, 0, LP + " (tensor_model_parallel_all_gather, eager)")
         kind = cfg["sampler"]
         fi = cfg["fi_sampler"]
         S = T + f"vllm/v1/sample/sampler.py:{F['samp'][0]}-{F['samp'][1] + 60}"
@@ -534,7 +543,8 @@ def build(G, ver):
             BV = r * Vv
             parts = [ew("logits_fp32_copy", BV, BV * 2, BV * 4, S + " (logits.to(float32))", cc=1, graph=0),
                      ew("temperature_div", BV, BV * 4, BV * 4, S + " (apply_temperature, all_random)", cc=1, graph=0)]
-            if kind != "gumbel" and fi:
+            plain = kind in ("gumbel", "random")     # no top-k / top-p (random: the FPM harness' SamplingParams)
+            if not plain and fi:
                 # forward_cuda -> flashinfer_sample (T:topk_topp_sampler.py:c0,fs0): top_k_top_p_sampling_from_logits, or
                 # softmax + top_p_sampling_from_probs (same FlashInfer kernels as P)
                 C = TK + f":{c0}-{c0 + 30},{fs0}-{fs0 + 50}"
@@ -544,7 +554,7 @@ def build(G, ver):
                 parts.append(launch.frame(R0, name=nm, grid=max(B, 1), occ=1, u_cc=Vv * 4 * 4, hbm_bytes=BV * 4 * 4, dep=8,
                                           graph=0, guessed=1, cite=C + "; FI sampling.cuh (rounds guessed)"))
             else:
-                if kind != "gumbel":
+                if not plain:
                     # forward_native -> apply_top_k_top_p: Triton kernel for >= 8 rows, else torch sort path
                     # (T:topk_topp_sampler.py:ap0-ap0+10)
                     C = TK + f":{n0}-{n0 + 20},{ap0}-{ap0 + 60}"

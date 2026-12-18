@@ -660,3 +660,37 @@ w_shared; tilelang_kernels.py:299-500 @v0.31.0) via lowering/occupancy.py: 6-7 C
 (was 16), 21 for the plain kernel. At the r3g theta, cycle form, median measured/predicted: vLLM 0.31 pre
 1.107 -> 1.081, fused post+pre 1.040 -> 1.020, SGLang 0.5.14 pre 1.081 -> 1.058, 0.5.20 1.077 -> 1.070;
 v0.24 plain pre unchanged at 1.068. The remaining 2-8% is not explained.
+
+## Round 3 (d): NCCL small messages and DeepEP LL, from code (no refit; r3g theta; frozen snapshots)
+
+**NCCL (v2.26.2-1, nccl-tests eager, host timer).** Selection (nccl_choose, tuning.cc/enqueue.cc, defaults, no
+env): below 1 MB, ring LL for AR/AG/RS at n = 2/4/8, NVLS Simple from about 1 MB at n = 8 (NVLS-tree is
+multi-node only), p2p LL/Simple for alltoall. Channels trimmed to 1-2 at small sizes. LL packs 8 B data + 8 B flag
+per 16 B (WIRE 2). One LL hop = the one-way NVLink store plus the receiver's volatile poll load that observes it.
+Kernel prologue = 2 dependent load rounds (common.h:295-343 comm/channel copy, then the peer connection pointers).
+Added: u_gdep = 2 + hops. Host side per call (enqueue.cc:1362-1614): ncclLaunchPrepare stream-waits-stream
+(cudaEventRecord + cudaStreamWaitEvent), cuLaunchKernelEx, ncclLaunchFinish (cudaEventRecord +
+cudaStreamWaitEvent). No proxy host function on NVLink P2P, and implicit launch order is off by default.
+Data: measured = about 5.3 us + 0.83 us per LL hop (AR n = 2/4/8: 7/10/17 us). Alltoall is flat at 6.6 us for
+every n, so it is host-bound. Priced now: 0.54 us per hop (link_alpha 0.31 + lat 0.23) and a host floor of
+t_drv = 4.4 us. Missing:
+  (a) the 4 non-launch CUDA API calls plus plan building, about 2.2 us. There is no coefficient for a non-launch
+      runtime call. A candidate under amendment 8 is t_api, one cudaEventRecord/StreamWaitEvent, expected about
+      0.3-0.8 us; not added.
+  (b) about 0.3 us per hop that no counted step explains.
+NCCL half / int8: median measured/predicted 1.578 -> 1.430 / 1.580 -> 1.445, error 0.366 -> 0.301 / 0.367 -> 0.308.
+Alltoall at 16-128 KB per rank is still 2.2-2.5x (p2p round scheduling not lowered).
+
+**DeepEP LL (v1.2.1, internode_ll.cu).** Single node runs on NVLink P2P: allow_nvlink_for_low_latency_mode is
+True, and the collector never passes --disable-nvlink. num_sms = ceil(E / ceil(E/132)). The FP8 cast is in the
+send loop (already counted).
+Added from code:
+- dispatch: the count hand-off. The finish-counter release add, its ld_acquire poll, the counting warp's topk
+  read and release add, and the returning atomicAdd on packed_recv_count: +4 u_gdep (:176-233, :276-290).
+- combine: the clean-flag release and poll, +1 (:604-613, :742).
+- both: st_release_sys waits for the acks of earlier puts, so link_steps 2 -> 3.
+Dispatch 1.753 -> 1.640, error 0.429 -> 0.398. Combine 1.735 -> 1.706, error 0.424 -> 0.414.
+By regime: multi-node rows are at 0.73-1.04. Single node with T <= 8 measures 10.5/11.5 us against a
+predicted 4-5 us (2.2-2.5x). Missing: the kineto time of a kernel that waits on its peers includes their issue
+skew. The 30 back-to-back eager calls are host-issued per rank, and a fast rank's recv poll spins until the slow
+rank sends. Code gives no skew magnitude, so it is unpriced. This is the floor at small T, not GPU work.

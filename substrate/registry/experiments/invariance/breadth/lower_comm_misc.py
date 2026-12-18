@@ -200,7 +200,16 @@ def nccl_launch(b, row, op, n, S, graph, alt=0, cite_extra="", ver="2.26.2-1"):
         link = (n - 1) / n * S * f
         steps = HOP_RT[proto]
         hbm = 2 * S
-    b.add(row, alt=alt, name=f"nccl_{op}_{algo}_{proto}", grid=ctas, occ=1, hbm_bytes=hbm,
+    # Round 3 (d): dependent global loads on one channel's path (u_gdep, priced lat):
+    #   prologue: ncclShmem.comm / channel copy (one load round, __syncthreads) then the primitives'
+    #     peer-connection pointers read from channel.peers (a second, dependent round)
+    #     (nccl@v2.26.2-1:src/device/common.h:295-343; prims_ll.h / prims_simple.h constructors);
+    #   one poll load per hop: the receiver spins on a volatile load of its own buffer (LL: the flag in
+    #     each 16 B line, readLL; Simple: the tail counter) until the peer's NVLink store lands, so each
+    #     hop is the one-way traversal (link_steps) plus the load that observes it. NVLS: one per FIFO
+    #     hand-off (3 AR, 2 RS/AG).
+    hops = steps / HOP_RT[proto] if algo != "nvls" else (3.0 if op == "all_reduce" else 2.0)
+    b.add(row, alt=alt, name=f"nccl_{op}_{algo}_{proto}", grid=ctas, occ=1, hbm_bytes=hbm, u_gdep=2.0 + hops,
           graph=graph, link_bytes=link, nvls_bytes=nv, link_steps=steps, link_gpus=n, comm_sms=ctas,
           guessed=1, cite=NCCL_CITE.replace("<ver>", ver) + cite_extra)
 
@@ -891,10 +900,19 @@ def deepep_ll_gdep(phase, Tk, H, k, E, fp8):
         msg = (H + H / 128 * 4 + 16) if fp8 else (2 * H + 16)
         send = math.ceil(Tk / grid) * (2 + math.ceil(msg / 16 / 256))
         recv = math.ceil(per_grp / wpg) * (1 + math.ceil(H * (1 if fp8 else 2) / 16 / 224) + (1 if fp8 else 0))
+        # Round 3 (d), the count-send / receive hand-off (:176-233, :276-290): the send warp's
+        # atomic_add_release on the finish counter (1), the responsible warp's ld_acquire poll of it (1),
+        # the counting warp's topk read + release add that the poll also needs (1); receive: the returning
+        # atomicAdd on packed_recv_count before the copy (1).
+        send += 3
+        recv += 1
     else:
         grid = max(grid, math.ceil(Tk / max(math.ceil(Tk / SMS), 1)))
         send = math.ceil(per_grp / wpg) * 3 + 1
         recv = math.ceil(Tk / (grid * 2)) * (math.ceil(k / 3) + 1)
+        # Round 3 (d): SM 0 clears the next buffer then releases atomic_clean_flag (:604-613), which every
+        # sender polls before its flag store (:742): + 1 on the path.
+        send += 1
     return grid, send + 2 + recv
 
 
@@ -919,8 +937,11 @@ def lower_deepep_ll(df):
         sel = Tk * k
         gpn = R // nodes
         grid, gd = deepep_ll_gdep(ph, Tk, H, k, E, fp8)
+        # link_steps: data puts land, then the count/flag store with st_release_sys (:233 / :748): the .sys
+        # release waits for the acks of this GPU's earlier NVLink puts (+1) before the store's one-way
+        # traversal, then the receiver's poll observes it -> 3 (Round 3 (d); was 2)
         b.add(i, name=f"deepep_ll_{ph}", grid=grid, occ=1, hbm_bytes=Tk * H * 2 + sel * msg, u_gdep=gd,
-              graph=1, link_bytes=sel * (gpn - 1) / R * msg, link_steps=2, net_bytes=sel * (R - gpn) / R * msg,
+              graph=1, link_bytes=sel * (gpn - 1) / R * msg, link_steps=3, net_bytes=sel * (R - gpn) / R * msg,
               net_steps=2 if nodes > 1 else 0, link_gpus=R, comm_sms=grid, guessed=int(old or nodes > 1), cite=cite)
     return b.frame()
 
