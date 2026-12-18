@@ -102,7 +102,11 @@ def demangle_all(names):
         return []
     r = subprocess.run(["c++filt", "--no-recurse-limit"], input="\n".join(names) + "\n", capture_output=True, text=True)
     out = r.stdout.split("\n")[:len(names)]
-    return out if len(out) == len(names) else names
+    if len(out) != len(names):
+        return names
+    # GNU c++filt writes nested template closers as "> >"; the patterns use the ">>" form
+    fix = lambda t: re.sub(r"> (?=>)", ">", t)
+    return [fix(fix(t)) for t in out]
 
 
 def split_sass(text):
@@ -129,7 +133,10 @@ def spread(items, cap):
 def main():
     os.makedirs(OUT, exist_ok=True)
     index = []
+    only = set(os.environ.get("KC_SASS_PKGS", "").split(",")) - {""}
     for p in PKGS:
+        if only and p["pkg"] not in only:
+            continue
         if "pypi" in p:
             p["url"], p["sha256"] = pypi_file(*p["pypi"])
         whl = os.path.join(OUT, "_wheel.whl")
@@ -211,7 +218,7 @@ def main():
                 index.append(dict(pkg=p["pkg"], key=key, file=os.path.join(p["pkg"], key, "%02d" % i)))
             print(p["pkg"], key, "candidates", len(lst), "dumped", len(chosen), flush=True)
     json.dump(index, open(os.path.join(OUT, "index-sass.json"), "w"), indent=1)
-    missing = [(p["pkg"], k) for p in PKGS for k in p["kernels"] if not any(i["pkg"] == p["pkg"] and i["key"] == k for i in index)]
+    missing = [(p["pkg"], k) for p in PKGS if not only or p["pkg"] in only for k in p["kernels"] if not any(i["pkg"] == p["pkg"] and i["key"] == k for i in index)]
     print("missing:", missing)
 
 
