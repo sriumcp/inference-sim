@@ -51,3 +51,14 @@ both the original and the amended gates.
 - Gates for tier HW on S2, per family: G1-G3 as above, against B2 fitted on the held-out family
   itself (the per-kernel refit today's registry needs) -- i.e. HW with no refit vs today with one.
 - Per-family theta (the original H0/H1) stays as the fallback tier and is reported as such.
+
+## Amendment 2: what "family" means
+The requester confirmed theta per hardware and left "family" to the experiment. A family is a
+hardware resource class on one chip, never a piece of software:
+- tensor-core MMA throughput per input dtype (bf16, fp8, fp4, ...) and per issue mode the ISA
+  exposes (Hopper wgmma vs mma.sync; Blackwell tcgen05), since these are silicon paths;
+- HBM bandwidth; L2 capacity and bandwidth; shared-memory bandwidth;
+- SM scheduling (CTA launch, wave tail) and kernel launch / graph-replay cost;
+- per link tier (NVLink, PCIe, scale-out NIC) bandwidth and latency; host CPU per-op cost.
+Which of these a kernel uses, how much, and how it overlaps them is phi, from code analysis.
+A coefficient keyed by a kernel, library, engine or version is the fallback tier only.
