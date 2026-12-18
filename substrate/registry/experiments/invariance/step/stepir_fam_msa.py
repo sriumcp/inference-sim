@@ -14,6 +14,20 @@ def _cells(fn):
     return {n: c.cell_contents for n, c in zip(fn.__code__.co_freevars, fn.__closure__ or ())}
 
 
+KEYS = ("fw", "num_heads", "batch_size", "isl", "step", "kv_cache_dtype", "gemm_type", "kernel_source", "collection")
+
+
+def _row_literals(msa):
+    """The literal columns of the one-row frame msa() hands lower_sparse (fw, kv_cache_dtype, gemm_type,
+    kernel_source, collection), read from its code: the five string constants before the column-name tuple."""
+    cs = msa.__code__.co_consts
+    i = cs.index(KEYS) if KEYS in cs else -1
+    lit = [c for c in cs[:i] if isinstance(c, str)] if i >= 0 else []
+    if len(lit) != 5:
+        raise SystemExit(f"stepir_fam_msa: msa() builds its frame differently ({cs[:12]}); update the template")
+    return dict(zip(("fw", "kv_cache_dtype", "gemm_type", "kernel_source", "collection"), lit))
+
+
 def template(sm, op):
     lf = op.lower
     if not getattr(lf, "__qualname__", "").startswith("layers_minimax_m3.<locals>.<lambda>"):
@@ -32,6 +46,9 @@ def template(sm, op):
         raise SystemExit(f"stepir_fam_msa: {op.name}: dropped launch names {sorted(mc.get('drop', ()))}, the Go form "
                          f"assumes {sorted(DROP)}")
     LS = sys.modules["lower_sparse"]
-    return dict(family="msa", ctx=True, which=which, Hq=int(mc["Hq"]), hidden=int(LS.M3_HIDDEN), hd=int(LS.M3_HD),
+    r = _row_literals(msa)
+    return dict(family="msa", ctx=True, which=which, Hq=int(mc["Hq"]), fw=r["fw"],
+                kv_elem=1 if r["kv_cache_dtype"] == "fp8" else 2, gemm_fp8=int(r["gemm_type"] == "fp8_block"),
+                topk_radix=int(r["kernel_source"].endswith("topk_radix")), hidden=int(LS.M3_HIDDEN), hd=int(LS.M3_HD),
                 idx_d=int(LS.M3_IDX_D), blk=int(LS.M3_BLK), topk=int(LS.M3_TOPK), gqa=int(LS.M3_GQA), sms=int(LS.SMS),
                 recipe_module=lf.__globals__.get("__name__", ""))

@@ -618,3 +618,36 @@ Other families did not change (max |Δpred| = 0).
   - At T = 16384 and EP ≥ 16 it measures ~10 ms and grows ~0.6 µs per token. The Kimi E384 rows at the same EP
     measure 1 ms and predict within 1.4×.
   - No lowered kernel accounts for the gap, so the cause is unknown.
+
+## Round 3x: under-predicted families at r3x-physical θ (no refit; snapshot ~/.cache/blis-invariance/scratch-moe-r3x)
+
+Geometric-mean measured/predicted, before → after.
+
+- **vllm_mxfp4 w4a16 (vLLM 0.19): 3.95 → 1.50. A harness entry (`C_MXFP4_NOEP`).**
+  - The collector builds `FusedMoE(ep_size=…)` under a default VllmConfig.
+  - vLLM@v0.19.0 `use_ep` requires `enable_expert_parallel`, which is off by default (`config.py:1084-1087`).
+  - So every row runs all E experts: measured t is identical for ep 1..128 and halves with tp.
+  - These rows are now lowered with ep = 1.
+  - Backend: `_get_priority_backends` puts FI-TRTLLM (sm100) and CK (ROCm) first, then TRITON. `triton_kernels`
+    is vendored, so TRITON (OAI matmul_ogs) runs, as already lowered.
+- **sglang FI CUTLASS bf16 and vLLM modelopt fp8 FI CUTLASS: 2.3 and 1.9, unchanged. Not fixed yet.**
+  - Measured time follows weight bytes at ~1 TB/s at every M and scales as 1/(tp·ep).
+  - The default tactic is the 128×16 tile, so each 16-feature weight slice carries a full 128-row A tile through
+    TMA and smem.
+  - This waits for the fixed smem-bandwidth term (smem_bytes per unit) in launch.py.
+- **vllm_marlin_int4_moe (vLLM 0.19): 2.1, unchanged. The kernel is not Marlin.**
+  - `fused_experts(int4_w4a16, block [0,128])` runs `moe_wna16` CUDA when T·k/E_l ≤ 6.
+  - Otherwise it runs Triton `fused_moe_kernel_gptq_awq` with BM 16/32/64, BN 64, BK 32 and no
+    num_warps/num_stages in the config, so the Triton defaults 4/3 apply (`fused_moe.py:1141-1161,1259-1272`).
+    That matches the lowering.
+  - Measured: ~0.43 TB/s weight streaming at mid M, i.e. ~1.2 µs per BK = 32 k-iteration per resident-CTA slot
+    at the assumed occupancy of 4.
+  - Missing input: registers and TTGIR pipelining of the b / b_scale loads, which feed the dot through the
+    dequant. Waiting for the CI compile agent.
+- **moe_torch_flow mxfp4 (TRT rc10/20/29): 1.8, unchanged.**
+  - Triton 3.6.0 `triton_kernels`, with `TRITON_MOE_MXFP4_NUM_WARPS` defaulting to 4
+    (`fused_moe_triton.py:733`), so HopperMXScaleLayout gives block_n = 2·4·2·8 = 128
+    (`opt_flags_nvidia.py:18-25`). That matches the lowering.
+  - At large M, measured ≈ 27% of bf16 peak against 59% priced.
+  - Missing input: the 4-warp dot_scaled upcast codegen (ops per weight element, registers and occupancy) from
+    the CI compile agent.

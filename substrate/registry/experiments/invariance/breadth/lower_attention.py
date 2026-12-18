@@ -792,7 +792,10 @@ def lower_sglang_triton(df, idx, phase, coll):
         # 8 warps, 1 stage; causal loop from 0 (window masks but does not prune)
         BM = np.where(d <= 256, 64, 32)
         BN = full(n, 64)
-        occ = np.where(d <= 256, 2.0, 1.0)
+        # Round 7: ptxas (CUDA 12.8; Triton 3.6.0 build at sglang@49e384ce9d for v0.5.14, Triton 3.7.1 for v0.5.21; logs in
+        # ci-compile/*/kernels-triton-3.6.0/out/sglang-0.5.14_extend_attention_hd{256,512}_*/ptxas_v.log):
+        # 254-255 registers (hd256) and 246-255 (hd512) x 256 threads -> 1 CTA per SM for both.
+        occ = full(n, 1.0)
         ein = np.where(o["q8"], 1, 2)
         # Round 1 (Triton 3.6/3.7 rule, lowering/triton_mma.py): 8 warps; QK^T result tile BM x BN,
         # PV result tile BM x dv. BM=64 -> MMAv3 (wgmma) for both dots; BM=32 (hd512) -> MMAv2.
@@ -811,13 +814,39 @@ def lower_sglang_triton(df, idx, phase, coll):
         mchain = np.where(v_qk == 3, 0.0, mma2_kchain(BM, BN, d, 8) + mma2_kchain(BM, dv, BN, 8))
         # SWA layers: the SKIP_TILE test is a full-tile tl.max (one more cross-warp round,
         # extend_attention.py:486-489)
-        chain = chain + np.where(o["W"] > 0, 1.0, 0.0)
+        # Round 7: SKIP_TILE (extend_attention.py:486-489) skips the K/V loads and both dots of a KV block
+        # wholly outside the window, but every block still runs the mask build and the full-tile tl.max
+        # (kernel.sass hd256_*_swa: the swa builds carry 8 more BAR.SYNC per loop than the full builds (28 vs 12 for 2 loops), ~300 instructions per
+        # thread). Real work = windowed blocks (wl = W, mask q <= k + W); each block, real or skipped, pays
+        # the 8 rounds; skipped blocks add ~300 instructions x 256 threads.
+        Wa = o["W"].astype(np.int64)
+        wl_eff = np.where((Wa > 0) & (Wa < sk - 1), Wa, -1)
+        r_skip = np.zeros(n)
+        for k in np.nonzero(wl_eff >= 0)[0]:
+            _, i_full, _ = tile_iters(int(sq[k]), int(sk[k]), 1, int(BM[k]), int(BN[k]), False, True, -1)
+            _, i_win, _ = tile_iters(int(sq[k]), int(sk[k]), 1, int(BM[k]), int(BN[k]), False, True, int(wl_eff[k]))
+            r_skip[k] = max(i_full - i_win, 0) / max(i_win, 1)
+        swa = o["W"] > 0
+        chain = chain + np.where(swa, 8.0 * (1.0 + r_skip), 0.0)
+        # Round 7 (kernel.sass of the same builds): with MMAv3 the K and V tiles are loaded to registers,
+        # stored to shared memory and fenced (fence.proxy.async -> MEMBAR.ALL.CTA + FENCE.VIEW.ASYNC.S)
+        # before each wgmma: 2 fences per KV block in the loop; the MMAv2 (hd512) builds have none.
+        chain = chain + np.where(v_qk == 3, 2.0, 0.0)
+        # fp8 V on MMAv3: fp8 wgmma takes only K-major operands (AccelerateMatmul.cpp v3.6.0:377-378), so
+        # V (BN x dv, dv contiguous) is transposed in registers: 64 STS.U8 per thread per KV block
+        # (kernel.sass hd256_fp8: 128 STS.U8 = 2 loops x 64). Each warp's STS.U8 hits 16 rows 16*dv_step
+        # apart in the 64B-swizzled transposed tile -> one bank -> 16 wavefronts. Shared-memory wavefronts
+        # per KV block = (BN*dv/32 threads-per-warp) * 16 / 32... = BN*dv/2; expressed at the FP32 issue
+        # rate (128 per clock per SM) as CUDA-core ops.
+        v8 = (v_pv == 3) & (ein == 1)
+        xcc = np.where(v8, 128.0 * BN * dv / 2.0, 0.0) + np.where(swa, 300.0 * 256.0 * r_skip, 0.0)
         # num_stages = 1 (extend_attention.py:622): the K and V tile loads of each KV block are
         # synchronous (no software pipelining) -> 2 exposed global round trips per KV block.
-        out.append(fa_core(idx, b=b, sq=sq, sk=sk, H=H, Hkv=Hkv, d=d, dv=dv, causal=full(n, True), wl=full(n, -1),
+        out.append(fa_core(idx, b=b, sq=sq, sk=sk, H=H, Hkv=Hkv, d=d, dv=dv, causal=full(n, True), wl=wl_eff,
                            elem_q=ein, elem_kv=ein, BM=BM, BN=BN, pack=full(n, False), splits=full(n, 1),
                            name="extend_attention_fwd", d_mma=d, dv_mma=dv, occ=occ, persistent=False,
                            qk_mult=qk_mult, mma_v2=mv2, fp8_promote=(v_qk == 2), gdep_per_iter=2.0,
+                           extra_cc_per_iter=xcc,
                            chain_per_iter=chain, mchain_per_iter=mchain, guessed=1,
                            cite=_sgt(v, "ext") + "; " + C_TMMA
                            + "; " + C_TSTAGE))
@@ -1103,6 +1132,20 @@ def lower_trtllm(df, idx, phase, coll):
                     dep=np.where(sub > 1, 3.0, 1.0),
                     cite=C_TR.format(v=v, f="kernels/decoderMaskedMultiheadAttention/decoderXQARunner.cpp:133-152,526-544; decoderXQARunnerUtils.h:404-438")
                     + f"; trtllm@v{v}:cpp/kernels/xqa/mha_sm90.cu:64,93-98,801-875,1709-1840; cpp/kernels/xqa/mha.cu:63,76" + c_page)
+        # Round 6: bf16 KV runs the HMMA kernel cpp/kernels/xqa/mha.cu (8 warps: 4 GEMM0 x 2 warp-specialised,
+        # CTA tile 4 x 64 = 256 tokens, cp.async K/V double-buffered, :63-122). Fixed per-CTA serial path
+        # (trtllm@v1.3.0rc20; rc29 adds gemm0ToPostProcBarrier, +1): dependent global round trips = Q load,
+        # K page indices -> first K tile (waitGroup<0>, :1763-1881), first V tile (:2091-2287) -> 4;
+        # barriers = init :1621, Q barrier :1893-1900 (2), epilogue :2478-2539 (6), plus per 256-token tile
+        # the GEMM0->GEMM1 X hand-off and row-max exchange (xBar produced/consumed, ctaRowMaxBwdBarriers,
+        # :2060-2067, :2391-2467) -> 3 per tile.
+        hm = ~q8
+        if hm.any():
+            tok = Lw[m] / np.maximum(sub, 1)
+            ch = 9.0 + (1.0 if rc29 else 0.0) + 3.0 * np.ceil(np.maximum(tok, 1) / 256.0)
+            f["u_gdep"] = f["u_gdep"] + np.where(hm, 4.0, 0.0)
+            f["u_chain"] = f["u_chain"] + np.where(hm, ch, 0.0)
+            f["cite"] = np.where(hm, f["cite"] + "; xqa/mha.cu per-CTA chain (Round 6)", f["cite"])
         # in-kernel multi-block merge: last CTA re-reads the partials
         f["hbm_bytes"] = f["hbm_bytes"] + np.where(sub > 1, sub * s["b"] * s["H"] * (s["d"] * 4 + 8), 0)
         f["l2_bytes"] = np.maximum(f["l2_bytes"], f["hbm_bytes"])

@@ -60,6 +60,11 @@ launch.frame(...), which fills defaults. Columns:
                      e.g. mma2_kchain, a recurrence's chained dots): priced t_chain each; their latency and
                      the unit's pipe time overlap, latency path = max(pipe time, u_mchain*t_chain) + u_chain
                      terms (form cycle: per iteration, the same max inside one stream's path)
+  smem_bytes   float shared-memory traffic per unit, bytes: TMA / cp.async writes into smem, ldmatrix / wgmma
+                     smem-operand / ld.shared reads, st.shared writes. Priced at the architectural 128 B/clk/SM
+                     (32 banks x 4 B; NVIDIA Hopper Tuning Guide; arXiv:2402.13499) x 1.983 GHz (P8 clock), inside
+                     the per-unit pipe max with tc and cc (all forms; cycle via the per-iteration pipe term).
+                     Default 0: launches without it are unaffected.
   u_gdep       float dependent global-memory round trips per unit that the kernel does not pipeline
                      (a synchronous load whose result the same iteration needs), hidden only by
                      other streams/CTAs (ilp, occ)

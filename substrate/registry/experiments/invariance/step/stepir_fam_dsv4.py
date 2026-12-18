@@ -13,11 +13,15 @@ the Go side prices them with theta at load.
 from __future__ import annotations
 
 import base64
+import os
 import sys
 
 import numpy as np
 
-import launch
+_BREADTH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "breadth")
+if _BREADTH not in sys.path:
+    sys.path.insert(0, _BREADTH)
+import launch  # noqa: E402
 
 # the launch fields the waves form reads (launch.py _launch, tm = -1), in the order the IR's gemm rows hold them
 GEMM_COLS = ("grid", "occ", "units", "u_tc_bf16", "u_tc_fp8", "u_tc_tf32", "u_cc", "u_sfu", "skew", "hbm_bytes",
@@ -103,3 +107,100 @@ def template(sm, op):
     if which == "step_meta":
         return dict(family="dsv4_step_meta", ctx=False, W=int(c["W"]), sms=int(lf.__globals__["SMS"]), recipe_module=mod)
     return None
+
+
+# --------------------------------------------------------------------------- checked-in Go fixture
+def write_fixture(out_dir):
+    """The Go parity fixture for these families (expstep/testdata/dsv4_ir.json, dsv4_ref.jsonl): the deepseek-v4-pro
+    catalog entry's attention shapes at small serve limits (max_num_batched_tokens 48, max_num_seqs 16) under both
+    analysed tags, theta = breadth/launch.py's prior medians (no fitted value), zero count tables. Each reference line
+    holds a batch and, per template op, rep * (G, H) as stepmodel prices it (fastpath.price_rows); the Go test
+    compares every op's price on its own."""
+    import json
+    import random
+    import tempfile
+    import stepmodel as SM
+    import stepir
+    th = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+    json.dump({"forms": {"waves": {"theta": {t[0]: float(np.log(t[1])) for t in launch.THETA}}}}, th)
+    th.close()
+    serve = {"tp": 8, "max_num_seqs": 16, "max_num_batched_tokens": 48, "kv_cache_dtype": "fp8", "block_size": 256,
+             "cudagraph_mode": "FULL_DECODE_ONLY", "max_model_len": 4096, "enable_prefix_caching": False,
+             "quantization": "deepseek_v4_fp8"}
+    kinds = ("csa128_hash_first_moe", "csa128_moe", "csa4_moe")
+    templates, models, cfg0 = [], [], None
+    for tag in ("0.25.1", "0.21.0"):
+        sm = SM.StepModel("deepseek-v4-pro", serve, recipe="vllm-" + tag, theta=th.name)
+        cfg = sm.cfg
+        if cfg0 is None:
+            cfg0 = cfg
+        assert (cfg["q"], cfg["max_num_batched_tokens"], cfg["max_num_seqs"]) == (cfg0["q"], 48, 16)
+        ops = []
+        for op in sm.ops:
+            kind = op.name.split(":", 1)[1].split("/")[0] if op.name.startswith("L:") else None
+            if kind not in kinds:
+                continue
+            t = template(sm, op)
+            if t is None or (t["family"] == "dsv4_step_meta" and kind != kinds[0]) or \
+                    (t["family"] != "dsv4_step_meta" and kind == kinds[0]):
+                continue
+            t["rep"] = float(op.rep(None))
+            t["name"] = f"v{tag}:{op.name}"
+            templates.append(t)
+            ops.append((t["name"], op))
+        models.append((sm, ops))
+    os.unlink(th.name)
+    sm = models[0][0]
+    cfg = sm.cfg
+    q, mnbt, mns, cap, dmr = cfg["q"], cfg["max_num_batched_tokens"], cfg["max_num_seqs"], cfg["max_capture"], cfg["dec_max_reqs"]
+    z = lambda n: stepir._b64(np.zeros(n))
+    e = {n: float(np.exp(float(sm.theta[i]))) for i, n in enumerate(launch.NAMES)}
+    chip = launch.Chip()
+    ir = dict(version=stepir.IR_VERSION, kind="blis-exp-step-ir",
+              init={"model": "fixture-dsv4", "tp": 8, "version": "0.0.0", "settings": {}},
+              cfg=dict(q=q, mnbt=mnbt, mns=mns, max_capture=cap, dec_max_reqs=dmr,
+                       dec_sizes=list(map(int, cfg["dec_sizes"])), tok_sizes=list(map(int, cfg["tok_sizes"])),
+                       nl=cfg["_nl"], breakable=bool(cfg["breakable"]), spec_k=int(cfg["spec_k"])),
+              coef=e, chip=dict(sms=chip.sms, bf16=chip.bf16, fp8=chip.fp8, tf32=chip.tf32, fp32=chip.fp32, hbm=chip.hbm),
+              compose=dict(t_pyop=e["t_pyop"], t_host=e["t_host"], replays={"FULL": 1, "PIECEWISE": 0, "EAGER": 0},
+                           chain=[[0.0, 0.0]], update=[0.0, 0.0]),
+              tables={"full_G": z(dmr + 1), "full_H": z(dmr + 1), "T_G": z(mnbt + 1), "T_H": z(mnbt + 1),
+                      "Bpw_G": z(mns + 1), "Bpw_H": z(mns + 1), "Beg_G": z(mns + 1), "Beg_H": z(mns + 1)},
+              templates=templates)
+    rng = random.Random(11)
+    batches = [tuple(map(tuple, b)) for b in stepir.synth_batches(cfg, 4096, n=300, seed=5)]
+    for B in (1, 2, 3, 5, 8, 13, 16):                     # FULL: uniform decode, short to long contexts
+        for c in (1, 3, 64, 127, 128, 129, 600, 1023, 4000):
+            batches.append(((q, c),) * B)
+    for _ in range(100):                                  # chunked prefill on long prefixes, mixed with decodes
+        rows = [(rng.randint(1, 30), rng.randint(0, 3900))] + [(1, rng.randint(1, 4000)) for _ in range(rng.randint(0, 15))]
+        if sum(r[0] for r in rows) <= mnbt and len(rows) <= mns:
+            batches.append(tuple(rows))
+    for _ in range(60):                                   # several prefill chunks (2..4 chunks of 4 requests)
+        n = rng.randint(5, 16)
+        rows = [(rng.randint(2, 3), rng.randint(0, 2000)) for _ in range(n)]
+        if sum(r[0] for r in rows) <= mnbt:
+            batches.append(tuple(rows))
+    batches = list(dict.fromkeys(batches))
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, "dsv4_ir.json"), "w") as f:
+        json.dump(ir, f, separators=(",", ":"))
+    n = 0
+    with open(os.path.join(out_dir, "dsv4_ref.jsonl"), "w") as f:
+        for b in batches:
+            ops = {}
+            for smv, lst in models:
+                geo = smv.recipe.geometry(b, smv.cfg)
+                for name, op in lst:
+                    G, H = smv._op_price(op, op.key(geo))[:2]
+                    r = op.rep(geo)
+                    ops[name] = [r * G, r * H]
+            f.write(json.dumps({"b": [list(x) for x in b], "mode": geo["mode"], "ops": ops}) + "\n")
+            n += 1
+    print(f"stepir_fam_dsv4: fixture {len(templates)} templates, {n} batches -> {out_dir}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import stepmodel  # noqa: F401  (puts breadth/ on sys.path)
+    write_fixture(sys.argv[1])

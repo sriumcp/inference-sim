@@ -545,10 +545,16 @@ def build(G, ver):
         def samp(k):
             r, B = k
             BV = r * Vv
-            parts = [ew("logits_fp32_copy", BV, BV * 2, BV * 4, S + " (logits.to(float32))", cc=1, graph=0),
-                     ew("temperature_div", BV, BV * 4, BV * 4, S + " (apply_temperature, all_random)", cc=1, graph=0)]
+            parts = [ew("logits_fp32_copy", BV, BV * 2, BV * 4, S + " (logits.to(float32))", cc=1, graph=0)]
             plain = kind in ("gumbel", "random")     # no top-k / top-p (random: the FPM harness' SamplingParams)
-            if not plain and fi:
+            if kind == "greedy":
+                # all_greedy: greedy_sample = logits.argmax(-1), returned before temperature / top-k / top-p (T:sampler.py)
+                parts.append(ew("argmax", BV, BV * 4, B * 8, S + " (greedy_sample, all_greedy)", cc=2, graph=0))
+            else:
+                parts.append(ew("temperature_div", BV, BV * 4, BV * 4, S + " (apply_temperature, all_random)", cc=1, graph=0))
+            if kind == "greedy":
+                pass
+            elif not plain and fi:
                 # forward_cuda -> flashinfer_sample (T:topk_topp_sampler.py:c0,fs0): top_k_top_p_sampling_from_logits, or
                 # softmax + top_p_sampling_from_probs (same FlashInfer kernels as P)
                 C = TK + f":{c0}-{c0 + 30},{fs0}-{fs0 + 50}"

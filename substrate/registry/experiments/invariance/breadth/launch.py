@@ -31,7 +31,7 @@ COLS = dict(alt=0, name="", grid=1.0, occ=1.0, persistent=0, units=np.nan, u_tc_
             u_tc_tf32=0.0, u_cc=0.0, u_sfu=0.0, skew=1.0, hbm_bytes=0.0, l2_bytes=np.nan, dep=0.0,
             graph=1, link_bytes=0.0, link_steps=0.0, link_gpus=1.0,
             nvls_bytes=0.0, net_bytes=0.0, net_steps=0.0, pcie_bytes=0.0, pcie_steps=0.0,
-            comm_sms=0.0, mma_v2=0.0, ilp=1.0, host_ops=0.0, u_chain=0.0, u_mchain=0.0, u_gdep=0.0, stream=0, guessed=0, cite="",
+            comm_sms=0.0, mma_v2=0.0, ilp=1.0, host_ops=0.0, u_chain=0.0, u_mchain=0.0, u_gdep=0.0, smem_bytes=0.0, stream=0, guessed=0, cite="",
             # pipeline fields (form cycle; SCHEMA.md): n_iter = 0 -> launch has none (waves fallback)
             n_iter=0.0, st_bytes=0.0, stages=1.0, pro_bytes=0.0, epi_bytes=0.0, epi_cc=0.0,
             pro_hidden=0.0, epi_hidden=0.0, u_prod=0.0, spill_bytes=0.0,
@@ -118,6 +118,7 @@ def launch_time(th, T, chip, form="waves"):
 
 
 TM_GRAPH, TM_EAGER, TM_SYNC, TM_KERNEL = 0.0, 1.0, 2.0, 3.0
+SMEM_B_PER_CLK = 128.0   # Hopper shared memory, bytes per clock per SM (32 banks x 4 B)
 
 
 def _launch(th, T, chip, form="waves"):
@@ -167,8 +168,14 @@ def _launch(th, T, chip, form="waves"):
     #   it is NOT multiplied by occ_eff (SCHEMA.md u_chain, u_gdep)
     # each pipe bounds the unit on its own; ilp independent warpgroups overlap them (round 3)
     per_unit = torch.maximum(torch.maximum(tc, cc + sf), (tc + cc + sf) / ilp)
+    # shared-memory bandwidth (architectural, not fitted): 32 banks x 4 B = 128 B/clk/SM (NVIDIA Hopper Tuning
+    # Guide, shared memory; Luo et al. arXiv:2402.13499) at the P8 clock = FP32 peak / (SMs x 256) = 1.983 GHz.
+    # smem_bytes per unit (TMA/cp.async writes + ldmatrix/wgmma/ld.shared operand reads, stores); x / S makes it a
+    # whole-chip-rate time like tc / cc, so it sits inside the same per-unit pipe max.
+    smem = T["smem_bytes"] / (SMEM_B_PER_CLK * chip.fp32 / (S * 256.0)) / S
+    per_unit = torch.maximum(per_unit, smem)
     if form == "overlap":
-        per_unit = smax(tc, cc + sf, e["p"])
+        per_unit = torch.maximum(smax(tc, cc + sf, e["p"]), smem)
     # one SM does occ_eff units at a time sharing its pipes: a round costs occ_eff * per-unit-at-SM-rate
     thr = occ_eff * per_unit * S
     # u_mchain: dependent MMA k-steps on the tensor pipe; their latency overlaps the unit's own pipe time
@@ -308,7 +315,7 @@ def row_time(th, T, chip, nrows, form="waves"):
 # launch_time reads only these columns; identical launches (equal on all of them) are priced once.
 USED = ["u_tc_bf16", "u_tc_fp8", "u_tc_tf32", "mma_v2", "u_cc", "u_sfu", "units", "hbm_bytes", "comm_sms",
         "link_steps", "link_bytes", "nvls_bytes", "net_steps", "net_bytes", "pcie_steps", "pcie_bytes", "graph",
-        "host_ops", "occ", "ilp", "u_chain", "u_mchain", "u_gdep", "skew", "l2_bytes", "dep",
+        "host_ops", "occ", "ilp", "u_chain", "u_mchain", "u_gdep", "smem_bytes", "skew", "l2_bytes", "dep",
         "n_iter", "st_bytes", "stages", "pro_bytes", "epi_bytes", "epi_cc", "pro_hidden", "epi_hidden", "u_prod", "spill_bytes",
         "tm", "rep_k", "pdl", "pdl_tail", "py_ops"]
 

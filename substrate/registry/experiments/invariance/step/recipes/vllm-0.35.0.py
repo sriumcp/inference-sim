@@ -181,17 +181,47 @@ def resolve(graph, serve):
         dec_sizes = [n for n in capture_tokens(min(mns, 512)) if n * q <= max_tok] if q > 1 else list(tok_sizes)
         dec_max_reqs = max(dec_sizes)
         cites["capture"] = V + "vllm/config/vllm.py:2663-2766,2928-2936; vllm/config/compilation.py:128-138"
-    # compile: breakable-cudagraph architectures run compile mode NONE (V:vllm/config/vllm.py:99-141,936-960)
+    # compile: breakable-cudagraph architectures run compile mode NONE (V:vllm/config/vllm.py:99-141,936-960). The run's
+    # own statement (settings.env VLLM_USE_BREAKABLE_CUDAGRAPH, settings.compilation_config.mode; e2e/CONFIG_AUDIT.md
+    # section 3a) must agree with the builder: BREAKABLE builders lower the eager, unfused path (no Inductor fusion,
+    # eager split ops, NL+1 graph segments), the others the Inductor-fused one. A disagreement is refused, not priced.
     breakable = arch in BREAKABLE
+    env = {str(a): str(b) for a, b in dict(serve.get("env") or {}).items()}
+    ccfg = serve.get("compilation_config") if isinstance(serve.get("compilation_config"), dict) else {}
+    st_b = env.get("VLLM_USE_BREAKABLE_CUDAGRAPH")
+    st_off = str(ccfg.get("mode", serve.get("compilation_mode", ""))).upper() in ("0", "NONE")
+    if st_b is not None and (st_b.strip().lower() in ("1", "true", "yes", "on")) != breakable:
+        raise SystemExit(f"recipe {ENGINE}-{VERSION}: {arch}: VLLM_USE_BREAKABLE_CUDAGRAPH={st_b} but the builder lowers "
+                         f"{'breakable graphs' if breakable else 'the Inductor-compiled path'}")
+    if st_off and not breakable:
+        raise SystemExit(f"recipe {ENGINE}-{VERSION}: {arch}: compilation mode NONE stated; the builder lowers Inductor fusions only")
+    # MoE kernel: the backend the run dispatched (settings.moe_backend; CONFIG_AUDIT.md section 3b). Builders that have
+    # one lowering per backend read cfg["moe_backend"] and refuse a backend they have no lowering for.
+    moe_backend = str(serve.get("moe_backend") or "auto").lower()
     cfg = dict(arch=arch, tp=tp, dp=dp, harness=harness, ep=tp * dp if ep_on else 1, moe_tp=1 if ep_on else tp, kv8=kv8, spec_k=k, q=q,
                acceptance=serve.get("acceptance"), max_num_batched_tokens=mnbt, max_num_seqs=mns,
                max_capture=max_tok, tok_sizes=tok_sizes, dec_sizes=dec_sizes, dec_max_reqs=dec_max_reqs, breakable=breakable,
+               env=env, moe_backend=moe_backend, compile_off=breakable or st_off,
                async_sched=True, block=int(serve.get("block_size") or (128 if arch.startswith("MiniMaxM3") else 64)),
                H=graph.hidden, V=graph.vocab, cites=cites, _nl=graph.n_layers)
     cites["async"] = V + "vllm/config/vllm.py:1864-1891 (None -> True, mp executor; no spec-decode exclusion); vllm/config/scheduler.py:304"
     cites["block"] = V + "vllm/config/cache.py:185,481-490"
     gen, gsrc = GEN_CONFIG.get(arch, ({}, "no generation_config read: greedy-free gumbel default (guessed)"))
     cfg["sampler"] = ("topk_topp" if gen.get("top_k") else "topp" if gen.get("top_p", 1.0) < 1.0 else "gumbel")
+    # the request's sampling (settings.sampling: "greedy", or {temperature, top_k, top_p}; CONFIG_AUDIT.md section 3g):
+    # unstated = the client sends none, so generation_config applies (vllm bench serve, V:vllm/benchmarks/serve.py:
+    # 2314-2349). temperature 0 is greedy: argmax only (all_greedy).
+    smp = serve.get("sampling")
+    if isinstance(smp, str):
+        smp = {"temperature": 0.0} if smp.lower() == "greedy" else json.loads(smp) if smp.strip().startswith("{") else {}
+    if isinstance(smp, dict) and smp:
+        if float(smp.get("temperature", gen.get("temperature", 1.0))) == 0.0:
+            cfg["sampler"] = "greedy"
+        else:
+            g2 = {**gen, **smp}
+            cfg["sampler"] = ("topk_topp" if g2.get("top_k") and int(g2["top_k"]) > 0 else
+                              "topp" if float(g2.get("top_p", 1.0)) < 1.0 else "gumbel")
+        gsrc = "stated sampling " + json.dumps(smp, sort_keys=True)
     if harness == "fpm":
         cfg["sampler"] = "random"     # SamplingParams(max_tokens=...) built by the harness: no top-k/top-p (shared.py)
         gsrc = "FPM harness SamplingParams defaults (step/shared.py)"
@@ -923,6 +953,12 @@ def layers_minimax_m3(graph, cfg, kind):
         # MXFP8 checkpoints (graph quant_method mxfp8) go through select_mxfp8_moe_backend instead: on sm90 that is
         # Humming W8A16 (1-byte weights + e8m0/32, bf16 activations); the lowering and its citations live in
         # breadth/lower_moe.py (WB["w8a16_mxfp8"] note, kernel_source vllm_mxfp8moe_humming), guessed=1.
+        mb = cfg.get("moe_backend", "auto")
+        if graph.glob.get("quant_method") == "mxfp8" and mb not in ("auto", "humming"):
+            # The InferenceX M3 image dispatched Marlin MxFp8 ('Using MARLIN MxFp8 MoE backend', CONFIG_AUDIT.md 3b).
+            # breadth/lower_moe.py lower_marlin prices 4-bit weights only (_marlin_exec): no 8-bit Marlin lowering yet.
+            raise SystemExit(f"recipe {ENGINE}-{VERSION}: MiniMax-M3 mxfp8 moe_backend {mb}: no lowering (Marlin MxFp8 "
+                             "needs an 8-bit lower_marlin path in breadth/lower_moe.py)")
         if graph.glob.get("quant_method") == "mxfp8":
             ops["moe"] = (T_, lambda k: _moe_frame(k[0], "vllm_mxfp8moe_humming", "w8a16_mxfp8", H, I, E, K4,
                                                    cfg["moe_tp"], cfg["ep"], k[1], V + "vllm/model_executor/layers/fused_moe/oracle/mxfp8.py:17-33,119-160 (Humming on sm90)", guessed=1))
@@ -1026,7 +1062,9 @@ def head_ops(graph, cfg, stage="head", view=lambda g: g, rows_fn=None, sampler=T
             for nm in ("_rejection_kernel", "_resample_kernel", "_insert_resampled"):
                 parts.append(launch.frame(R0, name=nm, grid=max(B, 1), occ=4, u_cc=Vv * 4 / 4, hbm_bytes=BV * 4 / 3 + B * 64,
                                           dep=2, graph=0, guessed=1, cite=V + "vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py:1269-1486"))
-        elif kind == "gumbel":
+        elif kind in ("gumbel", "greedy"):
+            # greedy rows (temperature 0) take the same Triton gumbel_sample kernel, which skips the noise for them
+            # (guessed: one kernel either way)
             parts.append(ew("gumbel_sample", BV, BV * 4, B * 8, V + "vllm/v1/worker/gpu/sample/gumbel.py:393-480", cc=12, sfu=2, graph=0))
             parts.append(ew("gumbel_combine", B * 64, B * 64 * 8, B * 8, V + "gumbel.py:393-480", cc=2, graph=0))
         else:

@@ -693,10 +693,39 @@ def run_cell(c, args, blis, hook_cmd):
     return rec
 
 
+_IRX = {}
+
+
+def _ir_index(c, blis, recipe, ep, theta):
+    """The cell's entry in the IR index (<ir-dir>/cells/): a hash of everything the cell's IR is a function of
+    (the cell, this runner, the blis binary, every experiment source, the theta, the MoE draws), so a cell whose
+    IR exists starts BLIS at once, with no init run and no Python."""
+    if not _IRX:
+        sys.path.insert(0, os.path.join(EXP, "step"))
+        import stepir
+        h = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
+        _IRX.update(stepir=stepir, tree=stepir._tree_digest(), blis=h(blis), self=h(os.path.abspath(__file__)))
+    th = hashlib.sha256(open(theta, "rb").read()).hexdigest() if theta else None
+    return hashlib.sha256(json.dumps(dict(cell=c, recipe=recipe, ep=ep, theta=th, tree=_IRX["tree"], blis=_IRX["blis"],
+                                          runner=_IRX["self"], draws=_IRX["stepir"]._draws(), ir=_IRX["stepir"].IR_VERSION),
+                                     sort_keys=True, default=str).encode()).hexdigest()[:24]
+
+
 def cell_ir(c, cmd, env, args, rec):
     """The cell's step IR path (built or reused), or None when the deployment has an op with no Go closed form.
-    The init document is the one BLIS states: one `--exp-step-ir-init` run with a 1 s horizon."""
+    The init document is the one BLIS states: one `--exp-step-ir-init` run with a 1 s horizon (skipped when the
+    IR index already holds the cell)."""
     t0 = time.time()
+    recipe, _ = cell_recipe(c)
+    ep = c["tp"] if c.get("enable_expert_parallel") else 1
+    theta = os.path.abspath(args.theta) if args.theta else None
+    idx = os.path.join(args.ir_dir, "cells", _ir_index(c, cmd[0], recipe, ep, theta))
+    if os.path.exists(idx):
+        ir = open(idx).read().strip()
+        if os.path.exists(ir):
+            rec.setdefault("ir_build_s", 0.0)
+            rec["ir_build_s"] += time.time() - t0
+            return ir
     d = tempfile.mkdtemp(prefix="stepir-init-")
     init = os.path.join(d, "init.jsonl")
     p = subprocess.run(cmd + ["--exp-step-ir-init", init, "--horizon", "1000000"], capture_output=True, cwd=REPO, env=env)
@@ -707,12 +736,10 @@ def cell_ir(c, cmd, env, args, rec):
     if len(lines) != 1:
         rec["ir_error"] = f"init run: {len(lines)} distinct init documents (one deployment expected)"
         return None
-    recipe, _ = cell_recipe(c)
-    ep = c["tp"] if c.get("enable_expert_parallel") else 1
     gen = [sys.executable, "-I", os.path.join(EXP, "step", "stepir.py"), "--init-file", init, "--ep", str(ep),
            "--recipe", recipe, "--out-dir", args.ir_dir]
-    if args.theta:
-        gen += ["--theta", os.path.abspath(args.theta)]
+    if theta:
+        gen += ["--theta", theta]
     q = subprocess.run(gen, capture_output=True, cwd=REPO, env=env)
     rec.setdefault("ir_build_s", 0.0)
     rec["ir_build_s"] += time.time() - t0
@@ -721,7 +748,13 @@ def cell_ir(c, cmd, env, args, rec):
         return None
     if q.returncode != 0:
         raise RuntimeError("stepir.py: " + q.stderr.decode(errors="replace")[-2000:])
-    return q.stdout.decode().strip().splitlines()[-1]
+    ir = q.stdout.decode().strip().splitlines()[-1]
+    os.makedirs(os.path.dirname(idx), exist_ok=True)
+    with open(idx + f".tmp{os.getpid()}", "w") as f:
+        f.write(ir + "\n")
+    os.replace(idx + f".tmp{os.getpid()}", idx)
+    shutil.rmtree(d, ignore_errors=True)
+    return ir
 
 
 def reuse_run(out_dir, tag, c, scored):

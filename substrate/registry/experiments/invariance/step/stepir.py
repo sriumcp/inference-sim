@@ -150,7 +150,11 @@ def fa3_template(sm, op):
     pin = "fa3_rows_launches" in lf.__code__.co_names
     if pin:
         Hq, Hk, D, elem, W, aot = c["Hq"], c["Hk"], c["D"], c["elem"], c["W"], c["aot"]
-        page = 64
+        # the page the pin's att passes fa3_rows_launches: its default (the call passes none)
+        import inspect
+        page = inspect.signature(lf.__globals__["fa3_rows_launches"]).parameters["page"].default
+        if "page" in c:
+            raise Unsupported(f"stepir: {op.name}: the pin's FA3 lowering now takes a page; read it here")
         capS = sm.cfg["max_capture"]       # key flag int(T <= max_capture) -> static 32
     else:
         Hq, Hk, D, elem, W, aot = c["Hq"], c["Hk"], c["D"], c["elem"], c["W"], c["aot"]
