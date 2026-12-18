@@ -673,3 +673,43 @@ Geometric-mean measured/predicted at r3x-physical θ (snapshot `~/.cache/blis-in
 | DeepGEMM (FI / TRT fp8_block) | — | moved ≤ 1% |
 
 The residual is 1.6-1.9 at T = 16-512 and 1.0-1.2 above 4096. Its cause is not identified yet.
+
+### Round 3x: fixed per-expert and per-tile work in the FI CUTLASS fallback at small T (`C_PTR_ARRAY`, `_ptr_array_chain`)
+
+Source: CUTLASS v4.4.0. FI@v0.6.13's `3rdparty/cutlass` is v4.4.0-30-gb46b16d0, which is not fetchable offline.
+
+- **On the consumer critical path, per group change** (2 cooperative warpgroups, `:961-1021`): 3 unpipelined round
+  trips.
+  - Acquire the epilogue store tensormap.
+  - Load `ptr_D` and the stride.
+  - Release the rewritten descriptor with `tensormap.cp_fenceproxy`.
+  - +1 round trip for fp8, for the per-group alpha scale.
+- **Per tile:** NamedBarrier, plus the store-read wait, = 2 on-chip steps.
+- **Hidden (not charged):** the producer's A/B descriptor update (pointer loads, `tensormap.replace`, release,
+  acquire, descriptor fetch) runs ahead of the consumers, behind the stages.
+- **Tile scheduler:** groups are walked 32 at a time, each step 1 load + 5 shuffles + a ballot.
+- **Group changes per CTA** ≈ min(tiles per CTA, active experts). Raster is AlongN, so a CTA changes group every
+  1-2 tiles.
+- **The small kernels** (routing, prefix sums, expand, activation, finalize) are ≈ 3.5-14 µs each in this regime.
+  That is < 1% of these rows, so they are left as they are.
+
+Geometric-mean measured/predicted at T = 16-512, r3x-physical θ, with smem_bytes in both columns:
+
+| family | before | after |
+|---|---|---|
+| sglang FI CUTLASS bf16 | 1.854 | 1.620 |
+| modelopt FI CUTLASS fp8 | 1.650 | 1.328 |
+
+The remaining gap is about 0.38 µs per 128 B k-block, against 0.15 µs of smem. The TMA engine's rate for
+zero-filling the 125 OOB rows of the A box is not in source: named missing input.
+
+### Round 3x: Marlin MxFp8 for MiniMax-M3 (`C_MARLIN_MXFP8`, kernel_source `vllm_mxfp8moe_marlin`)
+
+- **Source.** The image's commit (g454b47db8) is not on upstream, so the pin 3b3ffc977c is used: guessed.
+- **8-bit lowering** in `lower_marlin` / `_marlin_exec`:
+  - `pack_factor = 32/8`, so the B smem cache doubles; group 32 with e8m0 scales; 4 stages.
+  - Same thread configs and allow_count rule as the 4-bit path.
+  - fp8→bf16 dequant (`dequant.h:357-374`) + group-scale multiply = 3.5 ops per weight per tile.
+  - mma.sync; regs 201 (guessed).
+- **Recipe.** `vllm-0.35.0.py` uses it when `moe_backend == marlin`, replacing the refusal.
+- **Not lowered:** the optional QAT activation emulation.

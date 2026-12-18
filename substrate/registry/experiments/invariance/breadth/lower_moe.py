@@ -1171,11 +1171,21 @@ C_MARLIN_EXEC = ("VLLM@v0.25.0:csrc/libtorch_stable/moe/marlin_moe_wna16/ops.cu:
                  "with the largest count wins), :448 (stages 4 on sm90), :531 (grid = sms * blocks_per_sm); same at "
                  "v0.30.0 :54-68,227-229. Registers: no sm_90 SASS ships (PTX JIT, lowering/cubin_facts.yaml), so regs "
                  "= 201, the median of the shipped sm90 dense marlin::Marlin (cubin_facts vllm_marlin_dense v0.30.0): guessed")
+C_MARLIN_MXFP8 = ("Round 3x, MiniMax-M3 'Using MARLIN MxFp8 MoE backend' (e2e/CONFIG_AUDIT.md 3b). Image vLLM "
+                  "0.1.dev17492+g454b47db8 is not on upstream: source = the pin VLLM@3b3ffc977c (guessed for the image). "
+                  "experts/marlin_moe.py:663-684 (weight_block_size [1,32] -> prepare_mxfp8_moe_layer_for_marlin), "
+                  ":206-341 fused_marlin_moe (quant_type float8_e4m3fn -> num_bits 8, group 32, e8m0 scales "
+                  "marlin_utils_fp8.py:346-353); csrc/moe/marlin_moe_wna16/ops.cu:54-68,93-131,186-236,298 (same thread "
+                  "configs; sh_b = stages*tk*tn/pack_factor*4 with pack_factor 32/8 = 4; allow_count rule; 4 stages); "
+                  "csrc/quantization/marlin/dequant.h:357-374 fp8->bf16 dequant: 2x(lop3+shift)+shl per 4 weights, + 2 "
+                  "HMUL2 group-scale per 4 -> 7 instr / 4 = 3.5 ops per weight element per tile; mma.sync m16n8k16 bf16; "
+                  "PTX JIT, no sm_90 SASS -> regs 201 guessed. Not lowered: the optional QAT mxfp8 activation emulation "
+                  "(marlin_moe.py:547,619-632; off unless qat_activation_key is set)")
 MARLIN_REGS = 201.0
 MARLIN_SMEM = 232448        # sm90 cudaDevAttrMaxSharedMemoryPerBlockOptin (hopper_facts.yaml)
 
 
-def _marlin_exec(tmb, m8, Mk, N_, K_, grp, sms=SMS):
+def _marlin_exec(tmb, m8, Mk, N_, K_, grp, sms=SMS, bits=4.0):
     """vLLM MoE Marlin determine_exec_config (C_MARLIN_EXEC), vectorised over rows: returns thread_k, thread_n,
     threads, blocks_per_sm. 4-bit weights, no act-order, no zero point, bf16 activations, 4 stages."""
     n = len(tmb)
@@ -1188,7 +1198,7 @@ def _marlin_exec(tmb, m8, Mk, N_, K_, grp, sms=SMS):
         tn_ = np.where(tmb > 1, large_cfg[ci][1], small_cfg[ci][1]).astype(float)
         th_ = np.where(tmb > 1, large_cfg[ci][2], small_cfg[ci][2]).astype(float)
         sh_a = 4 * tb_m * tk_ * 2
-        sh_b = 4 * (tk_ * tn_ / 8) * 4
+        sh_b = 4 * (tk_ * tn_ * np.asarray(bits, float) / 32) * 4     # pack_factor = 32 / num_bits
         sh_red = tb_m * (tn_ + 8) * 2
         tmp = np.maximum(np.maximum(sh_b, sh_red), np.minimum(sh_b, sh_red) + tn_ * 2)
         sh_s = cdiv(tk_, grp) * tn_ * 2 * 4
@@ -1212,6 +1222,7 @@ def lower_marlin(df, d, fw):
     H, I, E, El, k, T, ep = d["H"], d["I"], d["E"], d["El"], d["k"], d["T"], d["ep"]
     graph = 1
     mx = dt == "w4a16_mxfp4"
+    mx8 = dt == "w8a16_mxfp8"      # Round 3x: Marlin MxFp8 (C_MARLIN_MXFP8)
     s10 = (vs == "0.5.10") if fw == "sglang" else np.zeros(n, bool)
     s21 = np.isin(vs, ["0.5.20", "0.5.21"]) if fw == "sglang" else np.zeros(n, bool)
     v30 = (vs >= "0.30") if fw == "vllm" else np.zeros(n, bool)
@@ -1261,13 +1272,14 @@ def lower_marlin(df, d, fw):
     tn = np.where(tmb > 1, 256.0, 128.0)
     wb = np.array([WB[x] for x in dt])
     gated = ~relu2_mask(df) | s10 | (fw == "vllm")
-    grp = np.where(mx, 32.0, np.where(dt == "int4_wo_g32", 32.0, 128.0))
+    grp = np.where(mx | mx8, 32.0, np.where(dt == "int4_wo_g32", 32.0, 128.0))
+    bits = np.where(mx8, 8.0, 4.0)
     for g, (K_, nm) in enumerate(((H, "marlin_moe_w13"), (I, "marlin_moe_w2"))):
         N_ = np.where(gated, 2 * I, I) if g == 0 else H
         if fw == "vllm":
             # Round 3b: determine_exec_config (C_MARLIN_EXEC): the thread config with the most resident CTAs wins,
             # grid = sms * blocks_per_sm
-            tk_g, tn_g, thr_g, bps = _marlin_exec(tmb, bsm == 8, M * k, N_, K_, grp)
+            tk_g, tn_g, thr_g, bps = _marlin_exec(tmb, bsm == 8, M * k, N_, K_, grp, bits=bits)
         else:
             tk_g, tn_g, thr_g, bps = tk, np.minimum(tn, np.maximum(64.0, N_)), 256.0, np.ones(n)
         work = tiles * cdiv(N_, tn_g)
@@ -1278,6 +1290,10 @@ def lower_marlin(df, d, fw):
              tc="bf16", occ=bps, persistent=1, dep=2 + 2 * (kp > 1), graph=graph,
              cite=cm + "; " + C_MARLIN + "; " + C_MARLIN_MMA + ("; " + C_MARLIN_EXEC if fw == "vllm" else ""), guessed=1,
              cc_per_welem_tile=np.where(mx, 5.5, 3.5), k_parts=kp, mma_v2=1.0)
+        if mx8.any():
+            A.frames[-1]["cite"] = np.where(mx8[A.frames[-1]["row"].to_numpy()],
+                                            A.frames[-1]["cite"].astype(str) + "; " + C_MARLIN_MXFP8,
+                                            A.frames[-1]["cite"].astype(str))
         if g == 0:
             _act(A, None, numel, I, gated, 2.0, graph, cite=cm, relu2_torch=True)
             if fw == "vllm":
@@ -1669,6 +1685,7 @@ FAMILY = {
     "vllm_modeloptfp8moe_flashinfer_cutlass_flashinferexperts": "cutlass_fi_v",
     "sglang_flashinfer_cutlass_moe": "cutlass_fi_s",
     "vllm_mxfp8moe_humming": "triton_v",          # Round 3b, BLIS pin only (WB["w8a16_mxfp8"] note), guessed
+    "vllm_mxfp8moe_marlin": "marlin_v",           # Round 3x: MiniMax-M3 image (C_MARLIN_MXFP8)
 }
 
 

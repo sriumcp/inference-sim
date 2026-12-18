@@ -1055,3 +1055,20 @@ The summed sparse err goes from 8.141 to 7.860, and no other family moved by mor
 - **Generation.** The residual is a flat 50-70 us at every heads/bs/step. That is consistent with the one-CTA, 32-block `flash_mla_sparse_fwd` chain running at about 2x the priced per-block time, the same rate gap as context.
 - **Build.** TRT builds FlashMLA with upstream's setup.py flags: -O3, --use_fast_math, `--register-usage-level=10` (`cpp/tensorrt_llm/flash_mla/CMakeLists.txt`). `set_cuda_architectures` maps 90 to `90a-real` (`cpp/cmake/modules/cuda_configuration.cmake:517-553`).
 - **Verdict.** Still unexplained by source. It needs per-kernel times (nsys) of the TRT rc20 DSA module.
+
+### sglang context top-k from the dispatch (r3x-physical, fresh snapshot)
+
+- **0.5.14 prefill runs v1.** `c4_sparse_raw_indices` is allocated for prefill (`deepseek_v4_backend.py:360-361`), so `raw_indices` is set and `indexer.py:594-611` falls to `topk_transform_512`. That is `topk_v1_dsv4`, with block = SGL_TOPK = K, per-request c4 row stats, and tied scores (dummy weights).
+- **0.5.21 prefill runs v2.** It uses `topk_transform_paged_v2`, raw indices passed through (`indexer.py:913-955`), lowered as `topk_v2_dsv4`. The row chunking at `:1015-1070` is lowered as one launch.
+- **Effect.** Top-k is 2-3% of predicted context time (median). dsv4_csa_context / compressed_flashmla goes from 0.91 (0.77-1.17), err 0.149, to 0.89 (0.77-1.10), err 0.160; nothing else moved. The rest of the context over-prediction lies elsewhere: mp is 0.86 at step <= 16.
+
+### Per-kernel evidence for the TRT DSA module
+
+- **No per-kernel timings exist.**
+  - Every TRT DSA timing protocol entry is `mode: graph` (rc20, rc23, rc29); there is no tm = 3.
+  - The h200_sxm parquets carry only module `latency` (16 columns), with no trace file beside them.
+  - None of the local datasets name a DSA kernel.
+- **The pathdiff gates hold kernel identities only.**
+  - `collector/opharness/results/pathdiff/sm90/trtllm-1.3.0rc{23,29}/dsa_{ctx,gen}_bf16_DeepSeek-V3.2.json` (AISimulate@3c6b058f) give verdict "aligned". Attention 2/2 and dsa_indexer 2/2 are matched against a serving capture at isl 4096.
+  - They hold no times. The full kernel lists sit in an uncommitted probe workspace (`archive/evidence/pathdiff/...`, capture `facts/pathdiff/opcov_trt_dsa_ctx.json`).
+- **What this settles.** The collector runs the serving kernel set. The 2.3-3.2x gap cannot be assigned to a kernel from committed data; it needs an nsys or kineto capture of the rc20/rc23 module.

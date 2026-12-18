@@ -1970,8 +1970,29 @@ def _module(df, kind):
                                   "sglang@v0.5.14:python/sglang/srt/layers/attention/dsv4/indexer.py:576-603 topk_transform_512_v2; "
                                   "sglang@v0.5.21:python/sglang/srt/layers/attention/dsv4/indexer.py:913-955 topk_transform_paged_v2; "
                                   "AIC@e23be5a79:collector/sglang/collect_dsv4_attn.py:837,951-960 (dummy weights -> tied scores)")
-        if (~sgen).any():
-            q = ~sgen
+        # Round 3: sglang prefill. 0.5.14: c4_sparse_raw_indices is allocated for prefill (deepseek_v4_backend.py:360-361),
+        # so raw_indices is not None and indexer.py:594-611 falls to topk_transform_512 (v1, block SGL_TOPK = K). 0.5.21:
+        # topk_transform_paged_v2 for prefill too, raw indices passed through (indexer.py:913-955). Tied scores as at decode
+        # (dummy weights). Row-chunking of the 0.5.21 paged indexer (indexer.py:1015-1070) is one launch here.
+        sctx = (fw[s] == "sglang") & ~gen[s]
+        c14 = sctx & (coll[s] == "sglang/0.5.14")
+        if c14.any():
+            q = c14
+            Kq = g["K"][s][q]
+            nl, sl, lm = c4_row_stats(P[s][q], isl[s][q], Kq)
+            parts += topk_v1_dsv4(rs[q], T[s][q], nl * bs[s][q], sl * bs[s][q], lm, Kq, Kq, np.ones(q.sum(), bool), 1,
+                                  "sglang@v0.5.14:python/sglang/srt/layers/attention/dsv4/indexer.py:576-611 topk_transform_512 "
+                                  "(raw_indices set for prefill); AIC@e23be5a79:collector/sglang/collect_dsv4_attn.py:837,951-960")
+        c21 = sctx & (coll[s] == "sglang/0.5.21")
+        if c21.any():
+            q = c21
+            parts += topk_v2_dsv4(rs[q], T[s][q], c4[s][q], np.maximum(np.floor(L[s][q] / 4), 1), g["K"][s][q],
+                                  np.ones(q.sum(), bool), np.ones(q.sum(), bool),
+                                  "sglang@v0.5.21:python/sglang/srt/layers/attention/dsv4/indexer.py:913-955 topk_transform_paged_v2 "
+                                  "(prefill); AISimulate@5c0f54a5:collector/sglang/collect_dsv4_attn.py")
+        rest = ~sgen & ~c14 & ~c21
+        if rest.any():
+            q = rest
             parts += topk_radix(rs[q], T[s][q], c4[s][q], g["K"][s][q], 1,
                                   "sglang@v0.5.14:python/sglang/srt/layers/attention/dsv4/indexer.py:587-610 topk_transform_512[_v2]; "
                                   + VLLM_IDX + ":247,376 (radix select, guessed)")

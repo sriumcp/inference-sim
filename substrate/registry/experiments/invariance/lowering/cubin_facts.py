@@ -735,13 +735,18 @@ def _wait_pattern(body):
             toks.append(("W", int(m.group(1), 16) if m else -1))
         elif op.startswith("WARPGROUP.ARRIVE"):
             toks.append(("A", 0))
-    return " ".join(t + (str(n) if t != "A" else "") for t, n in toks)
+    words = [t + (str(n) if t != "A" else "") for t, n in toks]
+    for per in range(1, len(words) // 2 + 1):  # a repeated unit -> "(unit) xN"
+        if len(words) % per == 0 and words == words[:per] * (len(words) // per):
+            return "(%s) x%d" % (" ".join(words[:per]), len(words) // per)
+    txt = " ".join(words)
+    return txt if len(txt) <= 240 else txt[:240] + " ..."
 
 
 def sass_profile(text):
     """Per function: whole-kernel opcode/pipe counts and the main loop. The main loop is the innermost
-    backward-branch span holding the most tensor-core instructions; a kernel without tensor-core loops uses
-    the innermost span with the most global/shared/TMA loads (None: straight-line code)."""
+    backward-branch span holding tensor-core instructions; a kernel without tensor-core loops uses the innermost
+    span with the most global/shared/TMA loads (None: straight-line code)."""
     ins, labels = _sass_ins(text)
     base = lambda op: op.split(".")[0]
     full = {}
@@ -763,10 +768,14 @@ def sass_profile(text):
         loops.append(dict(lo=lo, hi=addr, body=body, mma=nm, loads=nl))
     loop = None
     if loops:
-        key = "mma" if max(l["mma"] for l in loops) else "loads"
-        best = max(l[key] for l in loops)
-        if best:
-            loop = min((l for l in loops if l[key] == best), key=lambda l: l["hi"] - l["lo"])
+        if max(l["mma"] for l in loops):
+            # the innermost loop holding tensor-core ops (the k / KV-block loop; outer persistent-tile loops also
+            # hold the epilogue)
+            loop = min((l for l in loops if l["mma"]), key=lambda l: l["hi"] - l["lo"])
+        else:
+            best = max(l["loads"] for l in loops)
+            if best:
+                loop = min((l for l in loops if l["loads"] == best), key=lambda l: l["hi"] - l["lo"])
     def summ(body):
         ops = [x[1] for x in body]
         hist = {}

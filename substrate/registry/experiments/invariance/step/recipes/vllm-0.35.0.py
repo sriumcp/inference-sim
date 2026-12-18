@@ -954,12 +954,17 @@ def layers_minimax_m3(graph, cfg, kind):
         # Humming W8A16 (1-byte weights + e8m0/32, bf16 activations); the lowering and its citations live in
         # breadth/lower_moe.py (WB["w8a16_mxfp8"] note, kernel_source vllm_mxfp8moe_humming), guessed=1.
         mb = cfg.get("moe_backend", "auto")
-        if graph.glob.get("quant_method") == "mxfp8" and mb not in ("auto", "humming"):
+        if graph.glob.get("quant_method") == "mxfp8" and mb == "marlin":
+            # The InferenceX M3 image dispatched Marlin MxFp8 ('Using MARLIN MxFp8 MoE backend', CONFIG_AUDIT.md 3b):
+            # 8-bit lower_marlin path (breadth/lower_moe.py C_MARLIN_MXFP8; pin source, guessed for the image build)
+            ops["moe"] = (T_, lambda k: _moe_frame(k[0], "vllm_mxfp8moe_marlin", "w8a16_mxfp8", H, I, E, K4,
+                                                   cfg["moe_tp"], cfg["ep"], k[1], V + "vllm/model_executor/layers/fused_moe/experts/marlin_moe.py:663-684 (Marlin MxFp8)", guessed=1))
+        elif graph.glob.get("quant_method") == "mxfp8" and mb not in ("auto", "humming"):
             # The InferenceX M3 image dispatched Marlin MxFp8 ('Using MARLIN MxFp8 MoE backend', CONFIG_AUDIT.md 3b).
             # breadth/lower_moe.py lower_marlin prices 4-bit weights only (_marlin_exec): no 8-bit Marlin lowering yet.
             raise SystemExit(f"recipe {ENGINE}-{VERSION}: MiniMax-M3 mxfp8 moe_backend {mb}: no lowering (Marlin MxFp8 "
                              "needs an 8-bit lower_marlin path in breadth/lower_moe.py)")
-        if graph.glob.get("quant_method") == "mxfp8":
+        elif graph.glob.get("quant_method") == "mxfp8":
             ops["moe"] = (T_, lambda k: _moe_frame(k[0], "vllm_mxfp8moe_humming", "w8a16_mxfp8", H, I, E, K4,
                                                    cfg["moe_tp"], cfg["ep"], k[1], V + "vllm/model_executor/layers/fused_moe/oracle/mxfp8.py:17-33,119-160 (Humming on sm90)", guessed=1))
         else:

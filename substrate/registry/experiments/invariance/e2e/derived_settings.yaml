@@ -196,6 +196,187 @@ settings:
       FLASHINFER themselves).
     citations:
       - "InferenceX /api/v1/server-log?id=<record>&file=server.log, the 6 MiniMax-M2.5 TP8+EP dev records"
+  # sampling: the request's sampling as the run's client sent it and the server resolved it (read by the
+  # step recipes as settings.sampling; CONFIG_AUDIT.md section 3g). Every dev and held-out cell has one rule.
+  - id_regex: '^ix-'
+    settings: {sampling: greedy}
+    derivation: >-
+      Every InferenceX record (16 head_shas) launches benchmark_lib.sh run_benchmark_serving with
+      --backend vllm, which maps to async_request_openai_completions; its payload fixes "temperature": 0.0,
+      and benchmark_lib passes no --extra-body. vLLM turns temperature < 1e-5 into greedy (top_p 1, top_k 0,
+      min_p 0), so the server's generation_config top_k/top_p have no effect. No record states
+      --generation-config or --override-generation-config.
+    citations:
+      - "SemiAnalysisAI/InferenceX@{e5f395ef27c5,1ce6f5be2c22,159e5360bf04,37af6d1dc7c9,5856170f783a,2d0147829bd8,8014ee63738f,21fb360d6cd3,cc04713cf1f3,5fa9848fc8d6,e5edb8cb9341,2264c8434e9f,e3e3f0716c3a,29a0b9577fd7,90ba4dc2e6e8,f6de379efb2a}:utils/bench_serving/backend_request_func.py:234-249,566"
+      - "SemiAnalysisAI/InferenceX@<head_sha>:benchmarks/benchmark_lib.sh:346-348 (--backend from the launch script: '--backend vllm' in every H200 vLLM script)"
+      - vllm-project/vllm@v0.21.0:vllm/sampling_params.py (temperature < _SAMPLING_EPS -> greedy; pin 3b3ffc977c2a sampling_params.py:654-659)
+      - "InferenceX reproduce records: logs.engine.engine_args.args has no generation-config key (diagnostic/config_audit.py loader)"
+  - model: gemma-4-31b-it-fp8-dynamic
+    id_regex: '^ci-'
+    settings: {sampling: {temperature: 1.0, top_k: 64, top_p: 0.95}}
+    derivation: >-
+      vllm bench serve (perf-eval run_vllm_bench.sh, backend openai, no sampling flag or extra_body in
+      the H200 workload) sends no sampling field, so the server's generation_config 'auto' default
+      applies: RedHatAI/gemma-4-31B-it-FP8-dynamic generation_config.json has temperature 1.0, top_k 64, top_p 0.95; absent fields take the completion API's
+      neutral default (temperature 1.0, top_k 0 = off, top_p 1.0). The file is unchanged since
+      2026-04-06, before every CI row date (2026-12), so the fetched revision is the one that ran.
+    citations:
+      - "https://huggingface.co/RedHatAI/gemma-4-31B-it-FP8-dynamic/resolve/260f2143947c491ee6c2885706df5564d80473b7/generation_config.json sha256 d4226bbe3117d2d253ba4609720ba82c6c4ce4627a9a6ae05387c78983ac03de"
+      - vllm-project/vllm@2ef14f90f01f:vllm/benchmarks/serve.py:2313-2341 (same lines at 899943466f2d, c0e35334b8c4, f07ca06331e1, f8d351340508)
+      - vllm-project/vllm@2ef14f90f01f:vllm/config/model.py:373,2130-2175 (generation_config auto; get_diff_sampling_param)
+      - vllm-project/vllm@2ef14f90f01f:vllm/entrypoints/openai/completion/protocol.py:320-328,340
+      - vllm-project/perf-eval@a685abb587da:lib/run_vllm_bench.sh:151-216
+  - model: glm-5.1-fp8
+    id_regex: '^ci-'
+    settings: {sampling: {temperature: 1.0, top_k: 0, top_p: 0.95}}
+    derivation: >-
+      vllm bench serve (perf-eval run_vllm_bench.sh, backend openai, no sampling flag or extra_body in
+      the H200 workload) sends no sampling field, so the server's generation_config 'auto' default
+      applies: zai-org/GLM-5.1-FP8 generation_config.json has temperature 1.0, top_p 0.95; absent fields take the completion API's
+      neutral default (temperature 1.0, top_k 0 = off, top_p 1.0). The file is unchanged since
+      2026-04-04, before every CI row date (2026-12), so the fetched revision is the one that ran.
+    citations:
+      - "https://huggingface.co/zai-org/GLM-5.1-FP8/resolve/f396cf805182f4ca10fa675e1a99815b3ca384db/generation_config.json sha256 3e1b16d3170dd6a247e266cc556827835902710bc9cee47de9886a84c676a025"
+      - vllm-project/vllm@2ef14f90f01f:vllm/benchmarks/serve.py:2313-2341 (same lines at 899943466f2d, c0e35334b8c4, f07ca06331e1, f8d351340508)
+      - vllm-project/vllm@2ef14f90f01f:vllm/config/model.py:373,2130-2175 (generation_config auto; get_diff_sampling_param)
+      - vllm-project/vllm@2ef14f90f01f:vllm/entrypoints/openai/completion/protocol.py:320-328,340
+      - vllm-project/perf-eval@a685abb587da:lib/run_vllm_bench.sh:151-216
+  - model: gpt-oss-120b
+    id_regex: '^ci-'
+    settings: {sampling: {temperature: 1.0, top_k: 0, top_p: 1.0}}
+    derivation: >-
+      vllm bench serve (perf-eval run_vllm_bench.sh, backend openai, no sampling flag or extra_body in
+      the H200 workload) sends no sampling field, so the server's generation_config 'auto' default
+      applies: openai/gpt-oss-120b generation_config.json has no sampling field; absent fields take the completion API's
+      neutral default (temperature 1.0, top_k 0 = off, top_p 1.0). The file is unchanged since
+      2025-08-13, before every CI row date (2026-12), so the fetched revision is the one that ran.
+    citations:
+      - "https://huggingface.co/openai/gpt-oss-120b/resolve/b5c939de8f754692c1647ca79fbf85e8c1e70f8a/generation_config.json sha256 f9970ada892d2d1f72e3ed0a6535ccebadd11897318794ca671d8c7014c957da"
+      - vllm-project/vllm@2ef14f90f01f:vllm/benchmarks/serve.py:2313-2341 (same lines at 899943466f2d, c0e35334b8c4, f07ca06331e1, f8d351340508)
+      - vllm-project/vllm@2ef14f90f01f:vllm/config/model.py:373,2130-2175 (generation_config auto; get_diff_sampling_param)
+      - vllm-project/vllm@2ef14f90f01f:vllm/entrypoints/openai/completion/protocol.py:320-328,340
+      - vllm-project/perf-eval@a685abb587da:lib/run_vllm_bench.sh:151-216
+  - model: kimi-k2.5
+    id_regex: '^ci-'
+    settings: {sampling: {temperature: 1.0, top_k: 0, top_p: 1.0}}
+    derivation: >-
+      vllm bench serve (perf-eval run_vllm_bench.sh, backend openai, no sampling flag or extra_body in
+      the H200 workload) sends no sampling field, so the server's generation_config 'auto' default
+      applies: moonshotai/Kimi-K2.5 generation_config.json has no sampling field; absent fields take the completion API's
+      neutral default (temperature 1.0, top_k 0 = off, top_p 1.0). The file is unchanged since
+      2026-01-01, before every CI row date (2026-12), so the fetched revision is the one that ran.
+    citations:
+      - "https://huggingface.co/moonshotai/Kimi-K2.5/resolve/94b44e57fb4797fde1c1872bed70aef3c93a07f6/generation_config.json sha256 5431db52f431099f309ece737670e977de148f8cfd5340e920ff1f44d7cff596"
+      - vllm-project/vllm@2ef14f90f01f:vllm/benchmarks/serve.py:2313-2341 (same lines at 899943466f2d, c0e35334b8c4, f07ca06331e1, f8d351340508)
+      - vllm-project/vllm@2ef14f90f01f:vllm/config/model.py:373,2130-2175 (generation_config auto; get_diff_sampling_param)
+      - vllm-project/vllm@2ef14f90f01f:vllm/entrypoints/openai/completion/protocol.py:320-328,340
+      - vllm-project/perf-eval@a685abb587da:lib/run_vllm_bench.sh:151-216
+  - model: nemotron-3-super-120b-a12b-fp8
+    id_regex: '^ci-'
+    settings: {sampling: {temperature: 1.0, top_k: 0, top_p: 0.95}}
+    derivation: >-
+      vllm bench serve (perf-eval run_vllm_bench.sh, backend openai, no sampling flag or extra_body in
+      the H200 workload) sends no sampling field, so the server's generation_config 'auto' default
+      applies: nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8 generation_config.json has temperature 1.0, top_p 0.95; absent fields take the completion API's
+      neutral default (temperature 1.0, top_k 0 = off, top_p 1.0). The file is unchanged since
+      2026-03-10, before every CI row date (2026-12), so the fetched revision is the one that ran.
+    citations:
+      - "https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8/resolve/744b1880a37996c5d56bf454ae164dfd74d77c4e/generation_config.json sha256 27d520b2df55efe6b978d06fbfe8213ae93288d063d462f40b4ed94637c019bf"
+      - vllm-project/vllm@2ef14f90f01f:vllm/benchmarks/serve.py:2313-2341 (same lines at 899943466f2d, c0e35334b8c4, f07ca06331e1, f8d351340508)
+      - vllm-project/vllm@2ef14f90f01f:vllm/config/model.py:373,2130-2175 (generation_config auto; get_diff_sampling_param)
+      - vllm-project/vllm@2ef14f90f01f:vllm/entrypoints/openai/completion/protocol.py:320-328,340
+      - vllm-project/perf-eval@a685abb587da:lib/run_vllm_bench.sh:151-216
+  - model: qwen3.5-397b-a17b-fp8
+    id_regex: '^ci-'
+    settings: {sampling: {temperature: 0.6, top_k: 20, top_p: 0.95}}
+    derivation: >-
+      vllm bench serve (perf-eval run_vllm_bench.sh, backend openai, no sampling flag or extra_body in
+      the H200 workload) sends no sampling field, so the server's generation_config 'auto' default
+      applies: Qwen/Qwen3.5-397B-A17B-FP8 generation_config.json has temperature 0.6, top_k 20, top_p 0.95; absent fields take the completion API's
+      neutral default (temperature 1.0, top_k 0 = off, top_p 1.0). The file is unchanged since
+      2026-02-18, before every CI row date (2026-12), so the fetched revision is the one that ran.
+    citations:
+      - "https://huggingface.co/Qwen/Qwen3.5-397B-A17B-FP8/resolve/ea5b4f81096f3901c91dea97f81324302495781d/generation_config.json sha256 303aba891d66ab63908a7b3cc9163bcb835fdf8b9f6301c73216f3f1eb3992dd"
+      - vllm-project/vllm@2ef14f90f01f:vllm/benchmarks/serve.py:2313-2341 (same lines at 899943466f2d, c0e35334b8c4, f07ca06331e1, f8d351340508)
+      - vllm-project/vllm@2ef14f90f01f:vllm/config/model.py:373,2130-2175 (generation_config auto; get_diff_sampling_param)
+      - vllm-project/vllm@2ef14f90f01f:vllm/entrypoints/openai/completion/protocol.py:320-328,340
+      - vllm-project/perf-eval@a685abb587da:lib/run_vllm_bench.sh:151-216
+  - model: qwen3.8-flash-next-fp8
+    id_regex: '^ci-'
+    settings: {sampling: {temperature: 1.0, top_k: 20, top_p: 0.95}}
+    derivation: >-
+      vllm bench serve (perf-eval run_vllm_bench.sh, backend openai, no sampling flag or extra_body in
+      the H200 workload) sends no sampling field, so the server's generation_config 'auto' default
+      applies: Qwen/Qwen3.8-Flash-Next-FP8 generation_config.json has temperature 1.0, top_k 20, top_p 0.95; absent fields take the completion API's
+      neutral default (temperature 1.0, top_k 0 = off, top_p 1.0). The file is unchanged since
+      2026-08-26, before every CI row date (2026-12), so the fetched revision is the one that ran.
+    citations:
+      - "https://huggingface.co/Qwen/Qwen3.8-Flash-Next-FP8/resolve/7fb48d708ca6cd8eeed8f4db0433be18af96984f/generation_config.json sha256 e70c136c1b78ddc1fb0905bac8e733a4dc448d4f852a5dd75143fffc70be550e"
+      - vllm-project/vllm@2ef14f90f01f:vllm/benchmarks/serve.py:2313-2341 (same lines at 899943466f2d, c0e35334b8c4, f07ca06331e1, f8d351340508)
+      - vllm-project/vllm@2ef14f90f01f:vllm/config/model.py:373,2130-2175 (generation_config auto; get_diff_sampling_param)
+      - vllm-project/vllm@2ef14f90f01f:vllm/entrypoints/openai/completion/protocol.py:320-328,340
+      - vllm-project/perf-eval@a685abb587da:lib/run_vllm_bench.sh:151-216
+  - model: minimax-m2.5
+    id_regex: '^ci-'
+    settings: {sampling: {temperature: 1.0, top_k: 40, top_p: 0.95}}
+    derivation: >-
+      vllm bench serve (perf-eval run_vllm_bench.sh, backend openai, no sampling flag or extra_body in
+      the H200 workload) sends no sampling field, so the server's generation_config 'auto' default
+      applies: MiniMaxAI/MiniMax-M2.5 generation_config.json has temperature 1.0, top_k 40, top_p 0.95; absent fields take the completion API's
+      neutral default (temperature 1.0, top_k 0 = off, top_p 1.0). The file is unchanged since
+      2026-02-12, before every CI row date (2026-12), so the fetched revision is the one that ran.
+    citations:
+      - "https://huggingface.co/MiniMaxAI/MiniMax-M2.5/resolve/36f171c15db66576b4b40a4011eb77fe9ac770c2/generation_config.json sha256 2c24fe5507e260bb081727e2a14693d9a982942e721b28720c184d201bffb9dd"
+      - vllm-project/vllm@2ef14f90f01f:vllm/benchmarks/serve.py:2313-2341 (same lines at 899943466f2d, c0e35334b8c4, f07ca06331e1, f8d351340508)
+      - vllm-project/vllm@2ef14f90f01f:vllm/config/model.py:373,2130-2175 (generation_config auto; get_diff_sampling_param)
+      - vllm-project/vllm@2ef14f90f01f:vllm/entrypoints/openai/completion/protocol.py:320-328,340
+      - vllm-project/perf-eval@a685abb587da:lib/run_vllm_bench.sh:151-216
+  - model: minimax-m3
+    id_regex: '^ci-'
+    settings: {sampling: {temperature: 1.0, top_k: 0, top_p: 0.95}}
+    derivation: >-
+      vllm bench serve (perf-eval run_vllm_bench.sh, backend openai, no sampling flag or extra_body in
+      the H200 workload) sends no sampling field, so the server's generation_config 'auto' default
+      applies: MiniMaxAI/MiniMax-M3 generation_config.json has temperature 1.0, top_p 0.95; absent fields take the completion API's
+      neutral default (temperature 1.0, top_k 0 = off, top_p 1.0). The file is unchanged since
+      2026-06-12, before every CI row date (2026-12), so the fetched revision is the one that ran.
+    citations:
+      - "https://huggingface.co/MiniMaxAI/MiniMax-M3/resolve/8f11016727d9e05be3ca12d45ce8ad88ccb2bafe/generation_config.json sha256 272d19efac5060ff8c9f76c7ed67909a5da1be466284ee4f1f1bd2a810c6fad2"
+      - vllm-project/vllm@2ef14f90f01f:vllm/benchmarks/serve.py:2313-2341 (same lines at 899943466f2d, c0e35334b8c4, f07ca06331e1, f8d351340508)
+      - vllm-project/vllm@2ef14f90f01f:vllm/config/model.py:373,2130-2175 (generation_config auto; get_diff_sampling_param)
+      - vllm-project/vllm@2ef14f90f01f:vllm/entrypoints/openai/completion/protocol.py:320-328,340
+      - vllm-project/perf-eval@a685abb587da:lib/run_vllm_bench.sh:151-216
+  - model: deepseek-v4-pro
+    id_regex: '^ci-'
+    settings: {sampling: {temperature: 1.0, top_k: 0, top_p: 1.0}}
+    derivation: >-
+      vllm bench serve (perf-eval run_vllm_bench.sh, backend openai, no sampling flag or extra_body in
+      the H200 workload) sends no sampling field, so the server's generation_config 'auto' default
+      applies: deepseek-ai/DeepSeek-V4-Pro generation_config.json has temperature 1.0, top_p 1.0; absent fields take the completion API's
+      neutral default (temperature 1.0, top_k 0 = off, top_p 1.0). The file is unchanged since
+      2026-04-24, before every CI row date (2026-12), so the fetched revision is the one that ran.
+    citations:
+      - "https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro/resolve/b5968e9190ef611bbf34a7229255be88a0e937c1/generation_config.json sha256 5fccff80f55a4d455bbe516bdd552edf3e9623df95e99fbf2a3c3389fdf91af0"
+      - vllm-project/vllm@2ef14f90f01f:vllm/benchmarks/serve.py:2313-2341 (same lines at 899943466f2d, c0e35334b8c4, f07ca06331e1, f8d351340508)
+      - vllm-project/vllm@2ef14f90f01f:vllm/config/model.py:373,2130-2175 (generation_config auto; get_diff_sampling_param)
+      - vllm-project/vllm@2ef14f90f01f:vllm/entrypoints/openai/completion/protocol.py:320-328,340
+      - vllm-project/perf-eval@a685abb587da:lib/run_vllm_bench.sh:151-216
+  - model: glm-5.3
+    id_regex: '^ci-'
+    settings: {sampling: {temperature: 1.0, top_k: 0, top_p: 0.95}}
+    derivation: >-
+      vllm bench serve (perf-eval run_vllm_bench.sh, backend openai, no sampling flag or extra_body in
+      the H200 workload) sends no sampling field, so the server's generation_config 'auto' default
+      applies: zai-org/GLM-5.3 generation_config.json has temperature 1.0, top_p 0.95; absent fields take the completion API's
+      neutral default (temperature 1.0, top_k 0 = off, top_p 1.0). The file is unchanged since
+      2026-08-27, before every CI row date (2026-12), so the fetched revision is the one that ran.
+    citations:
+      - "https://huggingface.co/zai-org/GLM-5.3/resolve/ba32f8c19c8738e2c57c71798c601d477a7bf844/generation_config.json sha256 ac76b43d8683d3b930126870fc8be73d8679308fe752fa1f381096d8354f6a55"
+      - vllm-project/vllm@2ef14f90f01f:vllm/benchmarks/serve.py:2313-2341 (same lines at 899943466f2d, c0e35334b8c4, f07ca06331e1, f8d351340508)
+      - vllm-project/vllm@2ef14f90f01f:vllm/config/model.py:373,2130-2175 (generation_config auto; get_diff_sampling_param)
+      - vllm-project/vllm@2ef14f90f01f:vllm/entrypoints/openai/completion/protocol.py:320-328,340
+      - vllm-project/perf-eval@a685abb587da:lib/run_vllm_bench.sh:151-216
+
 
 # named_deviations: facts the runs' server.log records that BLIS has no field for. They are appended
 # to the cell's `unexpressed` list, so every Result's deviations name them. They change no number.
