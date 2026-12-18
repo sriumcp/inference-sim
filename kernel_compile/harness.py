@@ -636,7 +636,7 @@ class TorchShim:
 
     zeros = ones = empty
 
-    def full(self, shape, value, dtype=None, **k):
+    def full(self, shape, value=None, dtype=None, fill_value=None, **k):
         return T(tuple(shape), dtype or fp32)
 
     def empty_like(self, x, dtype=None, **k):

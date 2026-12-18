@@ -21,11 +21,12 @@ VLLM_KERNELS = {
 }
 # FlashMLA as TensorRT-LLM builds it, and the DSA indexer/top-k kernels (TRT-LLM@v1.3.0rc29 _torch/attention/backends/
 # sparse): the same FlashMLA names as vLLM's build, searched in every library of the wheel.
-MLA_RX = r"(?i)(flash_?mla|splitkv_mla|mla_combine|sparse_attn|sm90::(decode|prefill)|smxx::|flash_fwd_.*mla)"
+MLA_BODY = r"(flash_?mla|splitkv_mla|mla_combine|sparse_attn|sm90::(decode|prefill)|smxx::|flash_fwd_.*mla)"
+MLA_RX = r"(?i)" + MLA_BODY
 TRT_KERNELS = {
     "trt_mamba2_conv_token_major": (r"\.so", r"causal_conv1d_channellast_fwd", None, 8),
     "trt_flashmla_main": (r"\.so", MLA_RX, r"(?i)combine", 40),
-    "trt_flashmla_combine": (r"\.so", MLA_RX + r".*combine|combine.*" + MLA_RX, None, 8),
+    "trt_flashmla_combine": (r"\.so", r"(?i)(?=.*combine).*" + MLA_BODY, None, 8),
     "trt_dsa_indexer_topk": (r"\.so", r"(?i)(indexer|mqa_logits|topk_?(prefill|decode)|topKPerRow|top_k_per_row)", None, 24),
 }
 FI_KERNELS = {
@@ -99,7 +100,7 @@ def demangle_all(names):
     """binutils c++filt, one name per line (the python cxxfilt binding gave up on some long cutlass names)."""
     if not names:
         return []
-    r = subprocess.run(["c++filt"], input="\n".join(names) + "\n", capture_output=True, text=True)
+    r = subprocess.run(["c++filt", "--no-recurse-limit"], input="\n".join(names) + "\n", capture_output=True, text=True)
     out = r.stdout.split("\n")[:len(names)]
     return out if len(out) == len(names) else names
 

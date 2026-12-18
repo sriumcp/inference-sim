@@ -58,6 +58,36 @@ import torch._subclasses.fake_tensor as FT  # noqa: E402
 FT.init_gpu_context = lambda *a, **k: None
 from torch._inductor.runtime import triton_helpers  # noqa: E402
 triton_helpers.set_driver_to_gpu = lambda: None
+import triton  # noqa: E402
+from triton.backends.compiler import GPUTarget  # noqa: E402
+
+
+class _NoGPUDriver:
+    """triton.runtime.driver.active without libcuda: the H200 target for codegen hashing and compile."""
+
+    def get_current_target(self):
+        return GPUTarget("cuda", 90, 32)
+
+    def get_current_device(self):
+        return 0
+
+    def set_current_device(self, d):
+        pass
+
+    def get_current_stream(self, d=None):
+        return 0
+
+    def get_device_interface(self):
+        return torch.cuda
+
+    def get_active_torch_device(self):
+        return torch.device("cuda", 0)
+
+    def is_active(self):
+        return True
+
+
+triton.runtime.driver.set_active(_NoGPUDriver())
 
 import torch._inductor.config as IC  # noqa: E402
 import importlib as _il  # noqa: E402
