@@ -42,7 +42,7 @@ torch.cuda.get_rng_state = lambda *a, **k: torch.zeros(16, dtype=torch.uint8)
 torch.cuda.set_rng_state = lambda *a, **k: None
 for k, v in dict(_cuda_getDeviceCount=lambda: 1, _cuda_getDevice=lambda: 0, _cuda_setDevice=lambda d: None,
                  _cuda_exchangeDevice=lambda d: 0, _cuda_maybeExchangeDevice=lambda d: 0,
-                 _cuda_isInBadFork=lambda: False).items():
+                 _cuda_isInBadFork=lambda: False, _cuda_getCurrentRawStream=lambda d=0: 0).items():
     setattr(torch._C, k, v)
 from torch._dynamo import device_interface as DI  # noqa: E402
 for k in ("is_available", "device_count", "current_device", "set_device", "get_device_properties",
