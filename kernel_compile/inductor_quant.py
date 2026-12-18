@@ -60,6 +60,18 @@ from torch._inductor.runtime import triton_helpers  # noqa: E402
 triton_helpers.set_driver_to_gpu = lambda: None
 
 import torch._inductor.config as IC  # noqa: E402
+import importlib as _il  # noqa: E402
+# The pattern libraries (attention fusion, pad_mm, misc) are registered once from example tensors made on the
+# graph's device, which needs a real CUDA allocator; register them from CPU examples instead. None of them can
+# match this graph (a row amax + scale + cast: no matmul, no attention), so the generated kernel is unaffected.
+for _m in ("torch._inductor.fx_passes.joint_graph", "torch._inductor.fx_passes.post_grad"):
+    try:
+        _mod = _il.import_module(_m)
+        if hasattr(_mod, "lazy_init"):
+            _orig = _mod.lazy_init
+            _mod.lazy_init = (lambda o: (lambda *a, **k: o(torch.device("cpu")) if a or k else o()))(_orig)
+    except Exception as _e:
+        print("pattern init patch skipped", _m, _e)
 IC.compile_threads = 1
 IC.use_static_cuda_launcher = False   # keep triton's CompiledKernel (the static launcher loads the cubin on a GPU)
 for knob in ("max_autotune", "max_autotune_pointwise", "coordinate_descent_tuning"):

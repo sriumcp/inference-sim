@@ -305,3 +305,36 @@ GROUPS.update({
     "vllm-0.24-gdn": lambda: group_vllm_gdn("vllm-0.24"),
     "trtllm-1.3.0rc29-mamba": lambda: group_trt_mamba("trtllm-1.3.0rc29"),
 })
+
+
+# ----------------------------------------------------------------------------------------------- MiniMax sparse (MSA)
+def group_sglang_msa(ver):
+    """flash_prefill_with_topk_index as the H200 collector runs it: not gfx95, so the else branch
+    _flash_attn_fwd_with_block_score_kernel (DISABLE_INDEX_VALUE, all autotune configs; BLOCK_SIZE_K 64 ones fail the
+    static_assert BLOCK_SIZE_K >= block_size=128) and the _topk_index_kernel. Geometry: lower_sparse.py _geom_msa
+    (tp1: 4 index heads, index dim 128, block 128, topk 16, init 0, local 1)."""
+    c = COMMITS[ver]
+    ovr = dict(SGL_OVR)
+    ovr.update({"torch": Src("__kc__.TorchShim()"), "is_gfx95_supported": Src("lambda *a, **k: False")})
+    b = Bundler("sglang", c, ovr, follow=("sglang.kernels.ops.attention.minimax_sparse",))
+    path = "python/sglang/kernels/ops/attention/minimax_sparse/prefill/flash_with_topk_idx.py"
+    m = b.load(path, ["flash_prefill_with_topk_index"])
+    nidx, kh, D, bq, bk = 4, 1, 128, 64, 128
+    for isl in (8192,):
+        bs, slots = 1, 65536
+        Tn = bs * isl
+        nqb = -(-isl // bq)
+        for kvdt in (bf16, fp8e4m3):
+            nm = f"{ver}/msa/prefill_score/isl{isl}/{'fp8' if kvdt is fp8e4m3 else 'bf16'}"
+            with label(nm, family="msa_index_score", engine=ver, shape=dict(nidx=nidx, kh=kh, d=D, isl=isl, bs=bs,
+                                                                             kv=str(kvdt)),
+                       launch="sglang@%s:%s flash_prefill_with_topk_index" % (c[:10], path)):
+                m.flash_prefill_with_topk_index(
+                    T((Tn, nidx, D), bf16), T((slots, kh, D), kvdt), None, None,
+                    T((8, 131072), i32), T((bs,), i32), T((bs + 1,), i32), T((bs,), i32), T((bs,), i32),
+                    isl, isl, bq, bk, 16, init_blocks=0, local_blocks=1, disable_index_value=True,
+                    cu_seqblocks_q=T((bs + 1,), i32), max_seqblock_q=nqb, all_seqblock_q=nqb * bs)
+    return b
+
+
+GROUPS.update({"sglang-0.5.21-msa": lambda: group_sglang_msa("sglang-0.5.21")})
