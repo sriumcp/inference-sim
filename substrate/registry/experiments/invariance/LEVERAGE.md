@@ -94,3 +94,29 @@ Owner = the lowering file of the family's group.
 | 41 | glm53_attention_module/sglang0.5.20\|DeepseekV2AttentionMLA\|IndexerK... | mla | lower_mla.py | -0.21 | 2.141 | -0.000 |  |
 | 42 | wideep_deepep_ll/deepep/combine | comm_misc | lower_comm_misc.py | -0.54 | 2.141 | -0.000 | kineto time includes peer issue skew (tm 3: no t_launch leverage) |
 | 43 | wideep_deepep_ll/deepep/dispatch | comm_misc | lower_comm_misc.py | -0.47 | 2.141 | -0.000 | as LL combine |
+
+## Kernel-family round 3k: missing launches (lowering only, combined refits)
+
+Refits: run_breadth.py --per-family 300 --folds 3 --starts 3 --stratify regimes --init r3b, waves form, on a copy of
+the tree (kf0 = HEAD lowerings, the baseline; r3k = this round). Results: breadth/results/breadth-h200_sxm-r3k-*.json.
+
+| refit | theta map | in | S1 | S2 | K2 (in <= 2x floor) | t_launch | c_cta | t_launch + c_cta | at bound |
+|---|---|---|---|---|---|---|---|---|---|
+| kf0 (baseline) | physical-safe | 0.1528 | 0.1618 | 0.1657 | 15 | 1.959 us | 1.123 us | 3.082 us | none |
+| kf0 (baseline) | physical | 0.1606 | 0.1614 | 0.1665 | 14 | 2.100 us | 0.965 us | 3.065 us | none |
+| r3k | physical-safe | 0.1519 | 0.1609 | 0.1653 | 15 | 1.939 us | 1.122 us | 3.062 us | none |
+| r3k | physical | 0.1615 | 0.1614 | 0.1662 | 13 | 2.087 us | 0.966 us | 3.053 us | none |
+
+Selected map (lower S2): physical-safe.
+
+| family | change | bias before -> after | error before -> after |
+|---|---|---|---|
+| gemm/trtllm.fp8 | + memset node, amax kernel (rc20: 1024 x 1024 grid), scale cast; quant_pass n_kernels was dropped (LOWER_gemm.md) | -0.210 -> +0.299 | 0.194 -> 0.348 |
+| moe/moe_torch_flow/w4a16_mxfp4 | + F.pad (fill + copy), rc29 router ne / div and unpad copy (LOWER_moe.md Round 3k) | -0.646 -> -0.543 | 0.476 -> 0.419 |
+
+Read and left as they are (no code-derived gap found this round): vllm_marlin_int4_moe (the wna16 CUDA kernel's
+per-thread strided 16 B weight loads and its local-memory accumulator; no coefficient for strided-sector DRAM
+efficiency), NCCL (needs a t_api coefficient in launch.py, amendment 8 candidate, see LOWER_comm_misc.md Round 3 (d)),
+mamba2 token-major conv (needs the rc29 SASS), the sglang Triton MoE families (mid-T throughput, registers from CI).
+gemm/trtllm.fp8 now over-predicts because its five graph nodes measure about 2.4 us each against the fitted
+3.06 us: it is the clearest single-family evidence that the per-node constant is too high.

@@ -115,6 +115,11 @@ C_OAI = "VLLM@v0.24.0:vllm/model_executor/layers/fused_moe/experts/gpt_oss_trito
 C_OAI_T = ("TRT@<tag>:tensorrt_llm/_torch/modules/fused_moe/fused_moe_triton.py TritonEPRouter.__call__ (rc20 :183-240: triton_kernels "
            "topk -> bitmatrix metadata -> ragged metadata -> gate gather; ep>1 adds _routing_shift_bitmatrix_range, "
            "_routing_clear_bitmatrix, compaction, metadata recompute), matmul_ogs w13 (fused swiglu iff beta==1) + w2 scatter")
+C_OAI_T_GLUE = ("TRT@v1.3.0rc10/rc20:tensorrt_llm/_torch/modules/fused_moe/fused_moe_triton.py (rc20 :1295-1315 "
+                "_maybe_pad_activation, :1368-1376 slice view), rc29 tensorrt_llm/_torch/moe/fused_moe/fused_moe_triton.py "
+                ":303-330 (scatter_valid_mask != -1, torch.div gather_indx), :1452-1458,1534-1547 (pad; unpad .contiguous()), "
+                ":984 k_alignment 128; pytorch@v2.9.0:aten/src/ATen/native/PadNd.cpp:29-108 (clone if no positive pad, "
+                "else empty + fill_ + copy_)")
 C_DG = ("SGL@v0.5.6.post2/v0.5.10:python/sglang/srt/layers/quantization/fp8.py Fp8MoEMethod.apply (v0.5.10 :1575-1611) -> "
         "moe_runner/deep_gemm.py (v0.5.10 :134-215 _run_contiguous_gemm, :254,:320 masked path get_mn_major_tma_aligned_tensor, "
         ":497-614 pre/post permute); ep_moe/kernels.py (ep_scatter :715-790, silu_and_mul_masked_post_quant :390-410)")
@@ -1451,6 +1456,21 @@ def lower_oai(df, d, fw):
         for nm in ("routing_shift_bitmatrix_range", "routing_clear_bitmatrix", "compaction", "bitmatrix_colsum_ep",
                    "bitmatrix_sort_ep"):
             small(A, epm, nm, cdiv(T * k, 256), T * k * 8, T * k * 8, threads=256, dep=1, graph=graph, cite=cite, guessed=1)
+    if fw == "trtllm":
+        # Round 3k (C_OAI_T_GLUE): eager torch ops of TritonMXFP4FusedMoEMethod.apply / TritonEPRouter, captured in
+        # the graph and not lowered before. Every tag: _maybe_pad_activation = F.pad to k_alignment 128 ->
+        # constant_pad_nd: fill_ + copy_ when H % 128 != 0, else clone (1 kernel). rc29 only: the router's
+        # scatter_valid_mask (row_sorted_indx != -1) and gather_indx (torch.div trunc) elementwise kernels, and
+        # _maybe_remove_padding materialises the slice (.contiguous() copy) when H was padded.
+        Hp = cdiv(H, 128) * 128
+        padded = Hp > H
+        rc29g = np.array([v.endswith("rc29") for v in vs])
+        ew(A, padded, "pad_fill", T * Hp, 0, T * Hp * 2, cc=0, graph=graph, cite=C_OAI_T_GLUE)
+        ew(A, padded, "pad_copy", T * H, T * H * 2, T * H * 2, cc=0, graph=graph, cite=C_OAI_T_GLUE)
+        ew(A, ~padded, "pad_clone", T * H, T * H * 2, T * H * 2, cc=0, graph=graph, cite=C_OAI_T_GLUE)
+        ew(A, rc29g, "router_scatter_valid_ne", T * k, T * k * 4, T * k, cc=1, vec=4, graph=graph, cite=C_OAI_T_GLUE)
+        ew(A, rc29g, "router_gather_div", T * k, T * k * 4, T * k * 8, cc=4, vec=4, graph=graph, cite=C_OAI_T_GLUE)
+        ew(A, rc29g & padded, "unpad_contiguous", T * H, T * H * 2, T * H * 2, cc=0, graph=graph, cite=C_OAI_T_GLUE)
     avg = d["pairs"] / np.maximum(d["n_act"], 1)
     BM = np.clip(2 ** np.ceil(np.log2(np.maximum(avg, 1))), 16, 128)
     # Round 3b, vLLM >= 0.24 (triton_kernels v3.5.1, C_OAI_FLAGS): block_m from the expected tokens per expert

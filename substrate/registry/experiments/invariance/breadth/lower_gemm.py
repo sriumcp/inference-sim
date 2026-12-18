@@ -247,6 +247,11 @@ def gemm(df):
                      "under Inductor (vllm@" + cn.split("/")[1] + " input_quant_fp8.py; config runtime-tuned)")
         for j, ii in enumerate(i):
             tr[ii] = (g["t_grid"][j], g["t_bytes"][j])
+    # Round 3k: TRT per-tensor dynamic quant reads the input twice (amax, then apply); the amax read is now its own
+    # launch (_trt_per_tensor_dynamic_extra), so act_quant keeps the apply's read + write only
+    tpt = (ks == "torch_flow") & (df["gemm_dtype"].to_numpy() == "fp8")
+    q_bytes[tpt] = np.maximum(q_bytes[tpt] - df["m"].to_numpy(float)[tpt] * df["k"].to_numpy(float)[tpt] * 2.0, 0.0)
+    q_l2[tpt] = q_bytes[tpt]
     qb = q_bytes[r]
     q = qb > 0
     if q.any():
@@ -261,6 +266,7 @@ def gemm(df):
         if e.any():
             parts.append(launch.frame(r[q][e], alt=c[q][e], name="quant_extra_launch", grid=1,
                                       hbm_bytes=1.0, cite="quant kernels_launched"))
+    parts += _trt_per_tensor_dynamic_extra(df, r, c)
     if tr:
         tm = np.isin(r, list(tr))
         tg = np.array([tr[x][0] for x in r[tm]], float); tb = np.array([tr[x][1] for x in r[tm]], float)
@@ -273,6 +279,47 @@ def gemm(df):
     # every launch of a row without a source-lowered GEMM config is guessed
     unk = ~known
     out.loc[unk[out["row"].to_numpy()], "guessed"] = 1
+    return out
+
+
+C_TRT_PT_DYN = ("TRT@v1.3.0rc20/rc29:tensorrt_llm/_torch/modules/linear.py (rc20 :641-651, rc29 :753-763 dynamic "
+                "quantize_e4m3_per_tensor, then cur_input_scale.to(torch.float32)); cpp/tensorrt_llm/thop/fp8Op.cpp:40-65,96-148 "
+                "(e4m3_dynamic_quantize -> invokeComputeScalesAndQuantizeMatrix); cpp/tensorrt_llm/common/cudaFp8Utils.cu "
+                "rc20:536-545 / rc29:597-626 (PER_TENSOR: cudaMemsetAsync(scale) + amax kernel + invokeQuantizeMatrix); amax "
+                "rc20 computeFP8QuantizeScale<PER_TENSOR> grid 1024 x block 1024 (:409-420), rc29 "
+                "computeFP8QuantizeScalePerTensorVec grid scaleMatrixVecGridSize x 256 (:425-460); bf16 atomicMaxExtd = load "
+                "+ atomicCAS loop (rc20 :335-350); blockReduceMax (reduceKernelUtils.cuh:130: warp shuffles, smem, barrier, "
+                "warp shuffles)")
+
+
+def _trt_per_tensor_dynamic_extra(df, r, c):
+    """TRT torch_flow fp8 (per-tensor, dynamic): the three launches of quantize_e4m3_per_tensor besides the apply
+    kernel (act_quant). Round 3k: quant_pass reports them as n_kernels = 4, but gemm_hw reads kernels_launched,
+    so they were dropped. memset node (2 B), amax kernel (its own grid: rc20 a fixed 1024 x 1024-thread grid,
+    i.e. ceil(1024 / (2 x 132)) = 4 waves however small the input), scale cast (1 element)."""
+    ks = df["kernel_source"].to_numpy(); dt = df["gemm_dtype"].to_numpy(); coll = df["collection"].to_numpy()
+    sel = (ks[r] == "torch_flow") & (dt[r] == "fp8")
+    if not sel.any():
+        return []
+    rr, cc = r[sel], c[sel]
+    M = df["m"].to_numpy(float)[rr]; K = df["k"].to_numpy(float)[rr]
+    MK = M * K
+    v20 = np.array([str(x).endswith("rc20") for x in coll[rr]])
+    vec = np.maximum(1, np.minimum(np.ceil(np.floor(MK / 8) / 256), 65536))   # scaleMatrixVecGridSize
+    grid = np.where(v20, 1024.0, vec)
+    thr = np.where(v20, 1024.0, 256.0)
+    # per thread: grid-stride element loads (rc20 scalar, rc29 one float4 per 8 elements), then the block reduce
+    per_thr = np.where(v20, np.ceil(MK / (1024.0 * 1024.0)), np.ceil(MK / 8.0 / (vec * 256.0)))
+    warps = thr / 32
+    # chain: warp shuffle max (5) + smem store/barrier (2) + warp-0 shuffle max (5) = 12 on-chip steps
+    # gdep: element load rounds (unrolled loop body issues one load per trip) + the bf16 atomicMaxExtd
+    # (plain load of the scale, then atomicCAS whose return value the loop condition needs) = 2
+    out = [launch.frame(rr, alt=cc, name="quant_scale_memset", grid=1, occ=16, hbm_bytes=2.0, cite=C_TRT_PT_DYN),
+           launch.frame(rr, alt=cc, name="quant_amax", grid=grid, occ=np.floor(2048 / thr),
+                        hbm_bytes=MK * 2.0, u_cc=MK * 2.0 / grid + warps * 12,
+                        u_gdep=np.maximum(per_thr, 1.0) + 2.0, u_chain=12.0, cite=C_TRT_PT_DYN),
+           launch.frame(rr, alt=cc, name="quant_scale_cast_f32", grid=1, occ=16, hbm_bytes=6.0, u_cc=1.0,
+                        u_gdep=1.0, cite=C_TRT_PT_DYN)]
     return out
 
 

@@ -713,3 +713,20 @@ zero-filling the 125 OOB rows of the A box is not in source: named missing input
   - mma.sync; regs 201 (guessed).
 - **Recipe.** `vllm-0.35.0.py` uses it when `moe_backend == marlin`, replacing the refusal.
 - **Not lowered:** the optional QAT activation emulation.
+
+### Round 3k: TRT TritonMXFP4 (`moe_torch_flow` w4a16_mxfp4) eager glue launches (`C_OAI_T_GLUE`)
+
+Read at TRT-LLM v1.3.0rc10/rc20 (`tensorrt_llm/_torch/modules/fused_moe/fused_moe_triton.py`) and rc29
+(`tensorrt_llm/_torch/moe/fused_moe/fused_moe_triton.py`). These torch ops sit in the timed region, are captured
+into the graph, and were not lowered:
+- every tag: `_maybe_pad_activation` pads H to `k_alignment` 128 (rc29 :984, :1452-1458). `F.pad` ->
+  `constant_pad_nd` (pytorch@v2.9.0 `aten/src/ATen/native/PadNd.cpp:29-108`) = `fill_` + `copy_` when H % 128 != 0
+  (gpt-oss H = 2880 -> 2944), else `clone()`: 2 or 1 kernels.
+- rc29 only: `TritonEPRouter.__call__` builds `scatter_valid_mask = row_sorted_indx != -1` and
+  `gather_indx = torch.div(col_sorted_indx, k, 'trunc')` (:303-330): 2 elementwise kernels; and
+  `_maybe_remove_padding` now materialises the slice with `.contiguous()` (:1534-1547): 1 copy when H was padded.
+  rc10/rc20 keep the slice a view and pass GatherIndx/ScatterIndx straight through (rc20 :224-243, :1368-1376).
+
+Refit r3k (physical-safe, both changes of this round): bias -0.646 -> -0.543, error 0.476 -> 0.419, S2 0.431 -> 0.376.
+The remainder is the matmul_ogs throughput at T >= 32 (measured ~27% of bf16 peak against ~59% priced; Round 3x
+note above): still waiting on the 4-warp dot_scaled codegen from the CI compile agent.
