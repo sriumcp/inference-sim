@@ -6,17 +6,14 @@ workload documents, runs BLIS, and writes what BLIS predicts. Scoring is a separ
 `measured` block is read for its `source` (and `repetitions_per_row`) only.
 
 Modes
-  baseline  BLIS as built: the kernel prices every step (BLIS_EXP_STEPCOST_CMD unset).
-  hook      BLIS_EXP_STEPCOST_CMD = the step model's server (default `<python> <exp>/step/stepmodel.py
-            --serve`, or --hook-cmd): BLIS sends it every step's batch and uses its answer as the
-            step's duration; memory and KV stay BLIS's (engines/vllm/vllmengine/exp_stepcost.go). The
-            hook refuses dp > 1, so a DP cell is skipped in hook mode and flagged "baseline-only".
-            The step model reaches BLIS as a step IR: the cell's deployment is lowered once
-            (step/stepir.py, cached under e2e/results/stepir/) and BLIS runs `--exp-step-ir <file>`,
-            pure Go, with no Python at simulation time and no fallback to it. A cell with an op that has
-            no Go closed form yet (stepir.py exit status 3) is reported "not yet ported" and not run.
-            --step-pricer pipe (the BLIS_EXP_STEPCOST_CMD server above) exists only to produce parity
-            references and goes with the hook. The init document the IR is lowered from comes from one
+  baseline  BLIS as built: the kernel prices every step.
+  hook      the step model prices every step; memory and KV stay BLIS's
+            (engines/vllm/vllmengine/exp_stepcost.go). The step model reaches BLIS as a step IR: the cell's
+            deployment is lowered once (step/stepir.py, cached under e2e/results/stepir/) and BLIS runs
+            `--exp-step-ir <file>`, pure Go, with no Python at simulation time and no fallback to it. A cell
+            with an op that has no Go closed form yet (stepir.py exit status 3) is reported "not yet ported"
+            and not run. The IR refuses dp > 1, so a DP cell is skipped in hook mode and flagged
+            "baseline-only". The init document the IR is lowered from comes from one
             `blis --exp-step-ir-init` run of the cell's documents with a 1 s horizon.
   --check   build every cell's documents and run `blis replay|run --check` on them (start-up rules,
             catalog, capacity, engine build), without simulating.
@@ -60,8 +57,7 @@ Metrics (benchmark_serving.py calculate_metrics; vllm bench serve is the same)
                    completion = max(arrival_us + e2e_us).
 Hosts: each repeat's serving host (cluster, CPU, partial-node threads) from e2e/hardware_map.json is
 recorded per cell (`hosts`). In hook mode the cell runs once per distinct host_key, with
-BLIS_EXP_STEPCOST_CMD_HOST_KEY / _HOST_CPU set so the hook's init line carries settings.host_key and
-settings.host_cpu; `runs` holds each, and `metrics` is the host most repeats ran on. Baseline runs
+--exp-host-key / --exp-host-cpu so the init document carries settings.host_key and settings.host_cpu; `runs` holds each, and `metrics` is the host most repeats ran on. Baseline runs
 once (BLIS's pricing does not read the host).
 Speculative cells: --speculative-category coding --speculative-thinking off (the registry's
 existing profile; never fit to these rows).
@@ -77,7 +73,6 @@ import gzip
 import hashlib
 import json
 import os
-import shlex
 import shutil
 import statistics
 import subprocess
@@ -92,7 +87,6 @@ import yaml
 E2E = os.path.dirname(os.path.abspath(__file__))
 EXP = os.path.dirname(E2E)
 REPO = os.path.abspath(os.path.join(EXP, "..", "..", "..", ".."))
-STEPCOST_ENV = "BLIS_EXP_STEPCOST_CMD"
 GAPS_FLAG = "--exp-gaps-file"
 # Settings only the step recipe reads (derived_settings.yaml): BLIS has no engine field for them (it refuses
 # engine.sampling), so they never enter the scenario; they reach the recipe's init document (settings.<key>)
@@ -546,16 +540,6 @@ def build_blis():
     return out
 
 
-def default_hook_cmd(theta=None):
-    p = os.path.join(EXP, "step", "stepmodel.py")
-    if not os.path.exists(p):
-        raise SystemExit(f"{p} does not exist yet; pass --hook-cmd (e.g. a stub) to test the hook mode")
-    cmd = f"{shlex.quote(sys.executable)} -I {shlex.quote(p)} --serve"
-    if theta:
-        cmd += f" --theta {shlex.quote(os.path.abspath(theta))}"
-    return cmd
-
-
 def cell_recipe(c):
     """The step recipe for the cell's measured engine version. BLIS's init line carries BLIS's pin
     (s.UpstreamVersion), not the measured one, so the cell's version is passed as --recipe:
@@ -570,19 +554,6 @@ def cell_recipe(c):
     if not os.path.exists(os.path.join(EXP, "step", "recipes", name + ".py")):
         return "vllm-0.35.0", f"no step recipe for {v}: vllm-0.35.0"
     return name, None
-
-
-def cell_hook_cmd(c, hook_cmd, rec):
-    """The per-cell hook command: EP and the measured version's recipe go on the command line,
-    because the init line carries neither (EP lives in the parallel block, not the engine block;
-    the init version is BLIS's pin). TP, the engine settings and host_cpu come in the init line."""
-    if "stepmodel.py" not in hook_cmd:
-        return hook_cmd
-    recipe, dev = cell_recipe(c)
-    if dev:
-        rec.setdefault("deviations", []).append(dev)
-    ep = c["tp"] if c.get("enable_expert_parallel") else 1
-    return f"{hook_cmd} --ep {ep} --recipe {recipe}"
 
 
 def prepare(c, args, blis):
@@ -654,7 +625,7 @@ def prepare(c, args, blis):
     return cmd, scored, rec
 
 
-def run_cell(c, args, blis, hook_cmd):
+def run_cell(c, args, blis):
     t_start = time.time()
     if c.get("not_scoreable"):
         return {"id": c["id"], "mode": args.mode, "skipped": c["not_scoreable"]["reason"],
@@ -664,7 +635,6 @@ def run_cell(c, args, blis, hook_cmd):
     except RuntimeError as e:
         return {"id": c["id"], "mode": args.mode, "error": str(e), "wall_s": time.time() - t_start}
     env = dict(os.environ)
-    env.pop(STEPCOST_ENV, None)
     env["GOMAXPROCS"] = str(args.gomaxprocs)
     env.setdefault("OMP_NUM_THREADS", "1")
     if args.check:
@@ -677,15 +647,16 @@ def run_cell(c, args, blis, hook_cmd):
         rec.update(check=chk, wall_s=time.time() - t_start)
         return rec
     if args.mode == "hook" and c["dp"] > 1:
-        rec.update(skipped="baseline-only: the step hook refuses dp > 1", wall_s=time.time() - t_start)
+        rec.update(skipped="baseline-only: the step IR refuses dp > 1", wall_s=time.time() - t_start)
         return rec
     rec["command"] = cmd
     if args.mode == "baseline":
         # BLIS's own pricing does not read the host: one run serves every repeat's host.
         runs = {"all": None}
     else:
-        hook_cmd = cell_hook_cmd(c, hook_cmd, rec)
-        rec["hook_cmd"] = hook_cmd
+        _, dev = cell_recipe(c)
+        if dev:
+            rec.setdefault("deviations", []).append(dev)
         runs = {}
         for h in rec["hosts"]:
             runs.setdefault(h["host_key"], h["host_cpu"])
@@ -700,21 +671,14 @@ def run_cell(c, args, blis, hook_cmd):
                 rec.setdefault("deviations", []).append(
                     f"recipe settings {lost} not forwarded: this BLIS has no {[RECIPE_SETTINGS[k] for k in lost]} "
                     "(the recipe prices its generation_config default)")
-            ir = None
-            if args.step_pricer == "ir":
-                ir = cell_ir(c, cmd + host, env, args, rec)
-                if ir is None:
-                    if "not_ported" not in rec:
-                        rec["error"] = rec.get("ir_error", "no step IR")
-                    break
-            if ir is not None:
-                ccmd = cmd + host + ["--exp-step-ir", ir]
-                rec.setdefault("step_ir", {})[key] = ir
-            else:
-                e[STEPCOST_ENV] = hook_cmd
-                e[STEPCOST_ENV + "_HOST_KEY"] = key
-                e[STEPCOST_ENV + "_HOST_CPU"] = cpu
-            rec.setdefault("step_pricer", {})[key] = "ir" if ir is not None else "pipe"
+            ir = cell_ir(c, cmd + host, env, args, rec)
+            if ir is None:
+                if "not_ported" not in rec:
+                    rec["error"] = rec.get("ir_error", "no step IR")
+                break
+            ccmd = cmd + host + ["--exp-step-ir", ir]
+            rec.setdefault("step_ir", {})[key] = ir
+            rec.setdefault("step_pricer", {})[key] = "ir"
         tag = c["id"] if key == "all" else c["id"] + "." + key.replace("|", "+").replace("@", "-")
         old = None
         if c["id"] in args.reuse_ids or os.path.exists(os.path.join(args.out, tag + ".done")):
@@ -877,11 +841,7 @@ def main():
     ap.add_argument("--cells", required=True, nargs="+")
     ap.add_argument("--mode", choices=["baseline", "hook"], default="baseline")
     ap.add_argument("--check", action="store_true", help="build documents and run the start-up checks only")
-    ap.add_argument("--hook-cmd", help="command for the hook mode (default: step/stepmodel.py --serve)")
-    ap.add_argument("--theta", help="theta JSON passed to stepmodel.py / stepir.py (default: its own default)")
-    ap.add_argument("--step-pricer", choices=["ir", "pipe"], default="ir",
-                    help="hook mode: the step IR in Go (ir); pipe = the retired stepmodel.py server, only to produce "
-                         "parity references (no fallback: a cell the IR cannot price is reported not yet ported)")
+    ap.add_argument("--theta", help="theta JSON passed to stepir.py (default: its own default)")
     ap.add_argument("--ir-dir", default=os.path.join(E2E, "results", "stepir"), help="step IR cache directory")
     ap.add_argument("--blis", help="a built blis binary (default: build one)")
     ap.add_argument("--out", help="output directory (default e2e/results/<mode>)")
@@ -920,7 +880,6 @@ def main():
                     if w > 0:
                         hint[r["id"]] = max(hint.get(r["id"], 0), w)
         cells.sort(key=lambda c: -hint.get(c["id"], float("inf")))   # stable: ties keep the cache-sharing order
-    hook_cmd = (args.hook_cmd or default_hook_cmd(args.theta)) if args.mode == "hook" and not args.check else None
     blis = os.path.abspath(args.blis) if args.blis else build_blis()
     hp = subprocess.run([blis, "run", "--help"], capture_output=True, text=True).stdout
     BLIS_FLAGS.update(f for f in set(RECIPE_SETTINGS.values()) | {GAPS_FLAG, "--exp-step-ir", "--exp-step-ir-init"}
@@ -928,7 +887,7 @@ def main():
     # One `blis fields` per deployment shape, done serially before the pool so the cache is shared.
     recs, t0 = [], time.time()
     with cf.ThreadPoolExecutor(args.jobs) as ex:
-        futs = [ex.submit(run_cell, c, args, blis, hook_cmd) for c in cells]
+        futs = [ex.submit(run_cell, c, args, blis) for c in cells]
         for fu in cf.as_completed(futs):
             r = fu.result()
             recs.append(r)
@@ -943,7 +902,7 @@ def main():
     recs.sort(key=lambda r: r["id"])
     summary = {"mode": args.mode, "check": args.check,
                "cells_files": {os.path.abspath(p): sha256_file(p) for p in args.cells},
-               "blis": blis, "hook_cmd": hook_cmd, "wall_s": time.time() - t0,
+               "blis": blis, "wall_s": time.time() - t0,
                "pinned_engines": json.load(open(os.path.join(REPO, "stack.json")))["engines"], "cells": recs}
     with open(os.path.join(args.out, "summary.json"), "w") as f:
         json.dump(summary, f, indent=1)

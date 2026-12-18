@@ -22,7 +22,7 @@ The fields mean:
 - `rep`: the op's multiplicity per step. Your `price` multiplies by it.
 - `ctx`: true if the op is priced in FULL (CUDA-graph) mode too. That is true of every op whose key reads the contexts. Look at the op's `key()` in the recipe and set `ctx` to what the Python does in FULL mode.
 
-**Constants must be independent of θ.** They are shapes, head counts, dtypes, tile choices, page sizes and chip numbers, never a priced second. Format v2 (below) prices the IR with a θ given at run time. A template that bakes in θ will then be wrong without any visible error. Read every coefficient through `e *coefs` at price time, or at load through `m.e`, as FA3's `tabulate` does.
+**Constants must be independent of θ.** They are shapes, head counts, dtypes, tile choices, page sizes and chip numbers, never a priced second. Format v3 (below) prices the IR with a θ given at run time. A template that bakes in θ will then be wrong without any visible error. Read every coefficient through `e *coefs` at price time, or at load through `m.e`, as FA3's `tabulate` does.
 
 ## Per-cell parameters: never hard-code
 
@@ -81,12 +81,12 @@ EXPSTEP_PARITY_IR=/tmp/x/ir.json EXPSTEP_PARITY_REF=/tmp/x/ref.jsonl \
 ```
 
 - **Per-step gate.** The maximum relative difference must be ≤ 1e-12 on every batch, decode, mixed and prefill alike, across all modes. The test also lists every µs-rounding flip (a step that rounds to a different µs between Go and Python); report each one with its values.
-- **e2e gate.** `run_e2e.py --step-pricer ir` against `--step-pricer pipe` on the cell gives Results byte-identical outside `runtime`. Compare them with a script that prints only paths, never metric values.
+- **e2e gate.** A Result is byte-identical to the Python step model's iff every step of the run rounds to the Python price's microsecond. The pipe hook is retired: freeze a cell's real batches with their `stepir_ref.py --batches ... --synth 0` prices as `testdata/frozen/<cell>_ref.jsonl.gz` next to its IR (`<cell>_ir.json`); `TestFrozenPipeReference` checks every batch. The IR's composition is checked against stepmodel by stepir.py itself (300 sampled batches, relative 1e-12).
 - **Speed.** Add a `Benchmark<Family>` in your `_test.go` and give the ns per step.
 - **Classify first.** `stepir.build(..., classify_only=True)` lists each op's dependency. An op that is not `(mode, T, B)` and has no template is the one you port.
 
-## Format v2 (in progress: write against it now)
+## Format v3 (in progress: write against it now)
 
-Today (v1) the token tables hold seconds priced with the generator's θ. v2 stores θ-independent launch rows per table key. Go prices them at load with a θ given by `--exp-step-theta <file>`, which the Result records next to the IR's sha256. An IR is then built once per (deployment, lowering hash), and a θ change rebuilds nothing.
+Today (v2; v2 added the recipe composition terms t_drv and pyops to v1) the token tables hold seconds priced with the generator's θ. v3 stores θ-independent launch rows per table key. Go prices them at load with a θ given by `--exp-step-theta <file>`, which the Result records next to the IR's sha256. An IR is then built once per (deployment, lowering hash), and a θ change rebuilds nothing.
 
-v2 does not change templates, and v1 code ports as is, provided your constants are θ-free and your Go code reads θ only through `coefs`.
+v3 does not change templates, and v2 code ports as is, provided your constants are θ-free and your Go code reads θ only through `coefs`.

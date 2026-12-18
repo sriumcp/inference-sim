@@ -124,7 +124,7 @@ func TestExpFlags_StepIRIsRecordedAndChecked(t *testing.T) {
 		t.Fatalf("the IR run did not complete its 6 requests:\n%s", withIR)
 	}
 	sum := sha256.Sum256(body)
-	want := map[string]string{"exp.step_ir.file": "this.ir.json", "exp.step_ir.sha256": hex.EncodeToString(sum[:]), "exp.step_ir.version": "1"}
+	want := map[string]string{"exp.step_ir.file": "this.ir.json", "exp.step_ir.sha256": hex.EncodeToString(sum[:]), "exp.step_ir.version": "2"}
 	got := expResolved(t, withIR)
 	for f, v := range want {
 		r, ok := got[f]

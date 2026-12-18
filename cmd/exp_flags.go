@@ -19,7 +19,6 @@ import (
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 
-	coreengine "github.com/inference-sim/inference-sim/engines/vllm/vllmengine"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/result"
 
 	sim "github.com/inference-sim/inference-sim/sim"
@@ -58,11 +57,6 @@ func init() {
 	}
 }
 
-// expEngineOptions are the experiment options the vLLM engine build receives.
-func expEngineOptions() coreengine.Experiment {
-	return coreengine.Experiment{StepIR: expStepIR, StepIRInit: expStepIRInit, HostCPU: expHostCPU, HostKey: expHostKey}
-}
-
 // applyExpFlags acts on the experimental options when a command starts: the gaps file, and the
 // step IR's identity for the Result (an unreadable IR is fatal here, naming the flag).
 func applyExpFlags() {
@@ -71,7 +65,7 @@ func applyExpFlags() {
 	if expStepIR == "" {
 		return
 	}
-	sha, ver, err := coreengine.ExpStepIRIdentity(expStepIR)
+	sha, ver, err := expStepIRIdentity(expStepIR)
 	if err != nil {
 		logrus.Fatalf("--exp-step-ir %s: %v", expStepIR, err)
 	}

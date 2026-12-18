@@ -1003,9 +1003,6 @@ type kernelPricer struct {
 	// buffered (page-cache) regime (TierTimeBuffered) instead of O_DIRECT (inference-sim#2462). nil
 	// or empty means every tier is O_DIRECT, so pricing is byte-identical to before (INV-6).
 	bufferedTiers map[string]bool
-	// hook, when set (EXPERIMENTAL, exp_stepcost.go), prices every step in place of the kernel; nil
-	// unless BLIS_EXP_STEPCOST_CMD is set.
-	hook *stepHook
 	// ir, when set (EXPERIMENTAL, exp_stepcost.go), prices every step from a step IR in place of
 	// the kernel; nil unless the host passed Experiment.StepIR.
 	ir *expstep.Model
@@ -1015,9 +1012,6 @@ type kernelPricer struct {
 func (k kernelPricer) StepTime(b engine.Batch) engine.Duration {
 	if k.ir != nil {
 		return k.ir.Duration(b)
-	}
-	if k.hook != nil {
-		return k.hook.stepTime(b)
 	}
 	return engine.Duration(k.m.StepTimeOfStep(shapes(b), b.SkipDrafts))
 }
@@ -1077,9 +1071,6 @@ func (k kernelPricer) GroupTransferTime(t engine.Transfer, groupBlocks []int) en
 func (k kernelPricer) StageTimes(b engine.Batch) []engine.Duration {
 	if k.ir != nil {
 		return []engine.Duration{k.ir.Duration(b)}
-	}
-	if k.hook != nil {
-		return []engine.Duration{k.hook.stepTime(b)}
 	}
 	got := k.m.StageTimesOfStep(shapes(b), b.SkipDrafts)
 	out := make([]engine.Duration, len(got))

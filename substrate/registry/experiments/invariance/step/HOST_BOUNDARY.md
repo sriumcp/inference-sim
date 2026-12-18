@@ -1,7 +1,7 @@
 # Host boundary: what stepmodel's step time covers, and what BLIS still charges
 
 B = this repository at the worktree head. V = vllm@3b3ffc977c2a (BLIS's pin, `stack.json`).
-The hook (`BLIS_EXP_STEPCOST_CMD`, `engines/vllm/vllmengine/exp_stepcost.go`) replaces one quantity:
+The step IR (`--exp-step-ir`, `engines/vllm/vllmengine/exp_stepcost.go`; the retired BLIS_EXP_STEPCOST_CMD pipe before it) replaces one quantity:
 the value `kernelPricer.StepTime` / `StageTimes` return (`B:engines/vllm/vllmengine/vllmengine.go:1005-1007,1064-1066`).
 So stepmodel's `t` has to hold exactly what that value held, and nothing BLIS adds around it.
 

@@ -2202,3 +2202,11 @@ func (s *adoptedSGLangRun) acceptanceInputs(in build.AcceptanceInputs) build.Acc
 	in.DefaultDraftSampler, in.DefaultVerifier = acceptance.DraftSampler(d.DefaultDraftSampler), acceptance.Verifier(d.DefaultVerifier)
 	return in
 }
+
+// expEngineOptions are the EXPERIMENTAL options (cmd/exp_flags.go) the vLLM engine build receives.
+func expEngineOptions() coreengine.Experiment {
+	return coreengine.Experiment{StepIR: expStepIR, StepIRInit: expStepIRInit, HostCPU: expHostCPU, HostKey: expHostKey}
+}
+
+// expStepIRIdentity is a step IR's identity for the Result (cmd/exp_flags.go): its sha256 and format version.
+func expStepIRIdentity(path string) (string, int, error) { return coreengine.ExpStepIRIdentity(path) }

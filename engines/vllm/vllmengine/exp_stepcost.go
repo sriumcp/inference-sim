@@ -1,45 +1,21 @@
 // Original to blis-vllm. EXPERIMENTAL (substrate/registry/experiments/invariance/e2e): step pricing
-// from a step IR (Experiment.StepIR, `--exp-step-ir`) or an external step-cost hook (off unless
-// BLIS_EXP_STEPCOST_CMD is set). Not a supported surface.
+// from a step IR (Experiment.StepIR, `--exp-step-ir`). Not a supported surface.
 
 package vllmengine
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
-	"io"
-	"math"
 	"os"
-	"os/exec"
 	"sync"
 
 	"github.com/inference-sim/inference-sim/engines/vllm/core/vllm"
 	"github.com/inference-sim/inference-sim/engines/vllm/vllmengine/expstep"
-	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
 )
 
-// ExpStepCostEnv names the command that prices steps in place of the kernel. Unset (or empty),
-// nothing in this file runs and every pricing path is the kernel's, byte for byte.
-//
-// When set, each pricer (one per engine instance) starts the command once through "sh -c", writes
-// one init line {"init": {"model", "tp", "version", "settings"}} and then, for every step it
-// prices, one line {"batch": [[new_tokens, context_tokens], ...]} -- new_tokens is the tokens the
-// step runs for the request (Scheduled), context_tokens the tokens already in its KV before the
-// step (Computed) -- and reads one line {"t": seconds}, the step's duration. Memory, KV and every
-// transfer stay the kernel's. BLIS_EXP_STEPCOST_CMD_HOST_CPU and _HOST_KEY, when set, are passed
-// through as settings.host_cpu and settings.host_key.
-const ExpStepCostEnv = "BLIS_EXP_STEPCOST_CMD"
-
-// stepHook is one running step-cost process.
-type stepHook struct {
-	mu  sync.Mutex
-	cmd string
-	in  io.WriteCloser
-	out *bufio.Reader
-}
-
-type stepHookInit struct {
+// expInitDoc is a deployment's init document: the input step/stepir.py lowers an IR from, and the
+// identity an IR is checked against (expstep.Model.CheckInit).
+type expInitDoc struct {
 	Model    string         `json:"model"`
 	TP       int            `json:"tp"`
 	Version  string         `json:"version"`
@@ -96,15 +72,15 @@ func loadExpIR(path string) (*expstep.Model, error) {
 
 // expInit is the init document of the pool's deployment: the model, TP, release and the engine
 // block plus the deployment facts a step model reads.
-func expInit(k kernelPricer, p pool, version string, exp Experiment, what string) (stepHookInit, error) {
+func expInit(k kernelPricer, p pool, version string, exp Experiment, what string) (expInitDoc, error) {
 	d := k.m.Deployment()
 	if d.DP > 1 || p.pp > 1 {
-		return stepHookInit{}, fmt.Errorf("vllmengine: %s prices single-rank steps only (dp=%d, pp=%d)", what, d.DP, p.pp)
+		return expInitDoc{}, fmt.Errorf("vllmengine: %s prices single-rank steps only (dp=%d, pp=%d)", what, d.DP, p.pp)
 	}
 	settings := map[string]any{}
 	if p.engine.Kind != 0 {
 		if err := p.engine.Decode(&settings); err != nil {
-			return stepHookInit{}, fmt.Errorf("vllmengine: %s: engine block: %w", what, err)
+			return expInitDoc{}, fmt.Errorf("vllmengine: %s: engine block: %w", what, err)
 		}
 	}
 	settings["hardware"] = d.Hardware
@@ -121,30 +97,21 @@ func expInit(k kernelPricer, p pool, version string, exp Experiment, what string
 	if exp.HostKey != "" {
 		settings["host_key"] = exp.HostKey
 	}
-	for env, key := range map[string]string{ExpStepCostEnv + "_HOST_CPU": "host_cpu", ExpStepCostEnv + "_HOST_KEY": "host_key"} {
-		if v := os.Getenv(env); v != "" {
-			settings[key] = v
-		}
-	}
-	return stepHookInit{Model: d.Model, TP: d.TP, Version: version, Settings: settings}, nil
+	return expInitDoc{Model: d.Model, TP: d.TP, Version: version, Settings: settings}, nil
 }
 
 // withExpStepCost returns pr unchanged when no experiment is set; otherwise the kernel pricer with
-// its step time taken from the step IR (exp.StepIR) or the hook command (ExpStepCostEnv).
+// its step time taken from the step IR (exp.StepIR), after appending the init document to
+// exp.StepIRInit when set.
 func withExpStepCost(pr vllm.Pricer, p pool, version string, exp Experiment) (vllm.Pricer, error) {
-	cmd := os.Getenv(ExpStepCostEnv)
-	if cmd == "" && exp.StepIR == "" && exp.StepIRInit == "" {
+	if exp.StepIR == "" && exp.StepIRInit == "" {
 		return pr, nil
 	}
 	k, ok := pr.(kernelPricer)
 	if !ok {
 		return nil, fmt.Errorf("vllmengine: experimental step pricing: pricer is %T, not the kernel pricer", pr)
 	}
-	what := "--exp-step-ir"
-	if exp.StepIR == "" && exp.StepIRInit == "" {
-		what = ExpStepCostEnv
-	}
-	init, err := expInit(k, p, version, exp, what)
+	init, err := expInit(k, p, version, exp, "--exp-step-ir")
 	if err != nil {
 		return nil, err
 	}
@@ -153,32 +120,21 @@ func withExpStepCost(pr vllm.Pricer, p pool, version string, exp Experiment) (vl
 			return nil, err
 		}
 	}
-	if exp.StepIR != "" {
-		if cmd != "" {
-			return nil, fmt.Errorf("vllmengine: --exp-step-ir and %s are both set", ExpStepCostEnv)
-		}
-		m, err := loadExpIR(exp.StepIR)
-		if err != nil {
-			return nil, fmt.Errorf("--exp-step-ir %s: %w", exp.StepIR, err)
-		}
-		if err := m.CheckInit(init); err != nil {
-			return nil, fmt.Errorf("--exp-step-ir: %w", err)
-		}
-		k.ir = m.Clone()
-		return k, nil
-	}
-	if cmd == "" {
+	if exp.StepIR == "" {
 		return pr, nil
 	}
-	h, err := startStepHook(cmd, init)
+	m, err := loadExpIR(exp.StepIR)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("--exp-step-ir %s: %w", exp.StepIR, err)
 	}
-	k.hook = h
+	if err := m.CheckInit(init); err != nil {
+		return nil, fmt.Errorf("--exp-step-ir: %w", err)
+	}
+	k.ir = m.Clone()
 	return k, nil
 }
 
-func appendInit(path string, init stepHookInit) error {
+func appendInit(path string, init expInitDoc) error {
 	b, err := json.Marshal(map[string]any{"init": init})
 	if err != nil {
 		return err
@@ -194,61 +150,4 @@ func appendInit(path string, init stepHookInit) error {
 		return fmt.Errorf("vllmengine: --exp-step-ir-init: %w", err)
 	}
 	return f.Close()
-}
-
-func startStepHook(command string, init stepHookInit) (*stepHook, error) {
-	c := exec.Command("sh", "-c", command)
-	c.Stderr = os.Stderr
-	in, err := c.StdinPipe()
-	if err != nil {
-		return nil, err
-	}
-	out, err := c.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := c.Start(); err != nil {
-		return nil, fmt.Errorf("vllmengine: %s: start %q: %w", ExpStepCostEnv, command, err)
-	}
-	h := &stepHook{cmd: command, in: in, out: bufio.NewReaderSize(out, 1<<16)}
-	if err := h.writeLine(map[string]any{"init": init}); err != nil {
-		return nil, err
-	}
-	return h, nil
-}
-
-func (h *stepHook) writeLine(v any) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	if _, err := h.in.Write(append(b, '\n')); err != nil {
-		return fmt.Errorf("vllmengine: %s: write to %q: %w", ExpStepCostEnv, h.cmd, err)
-	}
-	return nil
-}
-
-// stepTime asks the hook for the batch's duration, in microseconds, at least one. A hook that
-// fails or answers malformed panics: an experiment must not run on a silent fallback.
-func (h *stepHook) stepTime(b engine.Batch) engine.Duration {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	rows := make([][2]int, len(b.Reqs))
-	for i, r := range b.Reqs {
-		rows[i] = [2]int{r.Tokens, r.Computed}
-	}
-	if err := h.writeLine(map[string]any{"batch": rows}); err != nil {
-		panic(err)
-	}
-	line, err := h.out.ReadBytes('\n')
-	if err != nil {
-		panic(fmt.Errorf("vllmengine: %s: read from %q: %w", ExpStepCostEnv, h.cmd, err))
-	}
-	var resp struct {
-		T *float64 `json:"t"`
-	}
-	if err := json.Unmarshal(line, &resp); err != nil || resp.T == nil || math.IsNaN(*resp.T) || *resp.T < 0 {
-		panic(fmt.Errorf("vllmengine: %s: bad reply %q from %q", ExpStepCostEnv, line, h.cmd))
-	}
-	return max(engine.Duration(math.Round(*resp.T*1e6)), 1)
 }
