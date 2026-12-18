@@ -319,3 +319,29 @@ about .165 or below; refit may move t_chain/eps_fp8 back toward r6a. FPM: EP dec
 gain (tep/dep decode bias goes negative again, about -.05..-.08), tep2/dep2 prefill positive bias falls toward 0, pooled
 p90 falls; pure-TP unchanged except through refit. If the EP gain vanishes, r7a's gain was the FI over-prediction
 compensating a component under-priced in every mode; named from residuals in the results.
+
+## Round 8 results (2026-12-18)
+Refit (r8a, same rows/init/folds as r7a): S2 median over 179 families physical-safe .1619 (r7a .1623), physical .1624 ->
+S2 rule keeps physical-safe. MoE group S2 (summarize.py, median over its 30 families) .156 -> .145; in-sample .150 -> .136.
+theta barely moves (eps_fp8 .812 -> .811, t_chain, lat, eta_hbm unchanged): the change is in the lowering. vllm FI CUTLASS
+fp8_block in/S2/bias .218/.212/+.195 -> .128/.119/+.098; by T: <=16 +.31 (swapAB, small-launch floor), 16-64 +.08..+.10,
+64-256 +.04..+.05, 256-1024 +.06, >1024 +.01. M2.7 ep2 T 64 -> 80 measured 477 -> 546, predicted 515 -> 554; ep4 254 -> 292
+vs 272 -> 290: the step is reproduced at about half its size, the level above 64 matches. Triton fp8_block unchanged
+(.101/+.022).
+FPM dev (uniform_random async, giant-KV apart), median |err| / p90 / bias, r7a -> r8a (run_step-r7a.log, run_step-r8a.log):
+decode tep2 .033/.165/-.002 -> .101/.149/-.090; tep4 .023/.067/+.005 -> .066/.112/-.065; dep2 .032/.144/-.009 ->
+.094/.124/-.088; dep4 .058/.118/-.043 -> .089/.147/-.083; pure-tp2 .066/.127/-.033 and pure-tp4 .073/.153/-.073 unchanged.
+Prefill tep2 .089/.284/+.066 -> .087/.199/+.001; tep4 .062/.187/-.022 -> .084/.173/-.073; dep2 .100/.352/+.069 ->
+.102/.261/+.017; dep4 .067/.202/+.011 -> .086/.160/-.029; pure-tp4 .113/.194/-.088 unchanged. Pooled .075/.239/-.001 ->
+.090/.185/-.046. Direction as declared: r7a's EP decode gain vanishes once the FI family is no longer over-predicted.
+Kept: the kernel family and MoE S2 improve and the change follows the compiled loop; r7a's FPM gain was the FI
+over-prediction compensating another component.
+Residuals (r8a, decode, real KV): every mode is over at B <= 64 (+.07..+.15; the MoE kernel plateau at T 16-64 is +.07..+.10
+at kernel level in both backends: t_hbm at eta_hbm .896 + waves x c_cta + the small-launch floor) and under at B > 64,
+growing with B (-.05 at 64-128 to -.10..-.14 at 256-1024). The deficit at B > 64 does not depend on KV per request (bias by
+KV quartile flat, smallest at the longest KV), so it is not attention; it is not the MoE kernels (kernel level at T 128-1024:
+FI +.04..+.06, Triton tp1/tp2 -.02..+.02, tp4 -.08). The absolute gap grows about linearly with tokens, ~7-19 us per decode
+token per step (tep2 3.2 -> 5.9 ms, dep2 3.0 -> 6.4, pure-tp2 -0.3 -> 5.1 from B ~96 to ~384). Under-priced: a per-token
+cost outside the MoE GEMMs and attention, i.e. the per-token non-MoE ops of the step (router/top-k, ar_norm, qkv/o_proj,
+sampler) or the gaps between them in the step composition. Next driver: that per-token term, from per-op step data.
+(breadth/results/*r8a*; step/results/run_step-r8a.log, step-breadth-h200_sxm-r8a-physical-safe.csv)

@@ -1,0 +1,323 @@
+attention:context_attention: stratified 1900 of a 7600-row pool (few-CTA 1287, single-wave 1180; pool shares 0.31, 0.25)
+loaded attention:context_attention rows=1900 launches=5200 (cached)
+attention:generation_attention: stratified 1300 of a 5200-row pool (few-CTA 830, single-wave 845; pool shares 0.59, 0.59)
+loaded attention:generation_attention rows=1300 launches=4066 (cached)
+attention:encoder_attention: stratified 700 of a 2800-row pool (few-CTA 472, single-wave 469; pool shares 0.31, 0.30)
+loaded attention:encoder_attention rows=700 launches=1627 (cached)
+audit-excluded comm_misc:custom_allreduce: 690 rows
+comm_misc:custom_allreduce: stratified 720 of a 828-row pool (few-CTA 574, single-wave 672; pool shares 0.79, 0.93)
+loaded comm_misc:custom_allreduce rows=720 launches=895 (cached)
+audit-excluded comm_misc:nccl: 60 rows
+comm_misc:nccl: stratified 600 of a 1646-row pool (few-CTA 600, single-wave 600; pool shares 1.00, 1.00)
+loaded comm_misc:nccl rows=600 launches=600 (cached)
+audit-excluded comm_misc:moe_a2a: 888 rows
+comm_misc:wideep_deepep_normal: stratified 600 of a 2028-row pool (few-CTA 0, single-wave 600; pool shares 0.00, 1.00)
+loaded comm_misc:wideep_deepep_normal rows=600 launches=29521 (cached)
+comm_misc:wideep_deepep_ll: stratified 490 of a 542-row pool (few-CTA 490, single-wave 490; pool shares 1.00, 1.00)
+loaded comm_misc:wideep_deepep_ll rows=490 launches=490 (cached)
+audit-excluded comm_misc:computescale: 6529 rows
+comm_misc:scale_matrix: stratified 900 of a 3600-row pool (few-CTA 398, single-wave 600; pool shares 0.40, 0.60)
+loaded comm_misc:scale_matrix rows=900 launches=1800 (cached)
+comm_misc:wideep_context_mlp: stratified 18 of a 18-row pool (few-CTA 11, single-wave 9; pool shares 0.61, 0.50)
+loaded comm_misc:wideep_context_mlp rows=18 launches=90 (cached)
+comm_misc:wideep_generation_mlp: stratified 18 of a 18-row pool (few-CTA 11, single-wave 9; pool shares 0.61, 0.50)
+loaded comm_misc:wideep_generation_mlp rows=18 launches=90 (cached)
+comm_misc:mhc_module: stratified 1293 of a 1293-row pool (few-CTA 450, single-wave 762; pool shares 0.35, 0.59)
+loaded comm_misc:mhc_module rows=1293 launches=7770 (cached)
+gemm:gemm: stratified 1600 of a 6400-row pool (few-CTA 509, single-wave 1284; pool shares 0.26, 0.72)
+loaded gemm:gemm rows=1600 launches=95071 (cached)
+linear:gdn: stratified 1400 of a 5374-row pool (few-CTA 195, single-wave 809; pool shares 0.13, 0.54)
+loaded linear:gdn rows=1400 launches=3399 (cached)
+linear:mamba2: stratified 648 of a 1998-row pool (few-CTA 59, single-wave 264; pool shares 0.03, 0.28)
+loaded linear:mamba2 rows=648 launches=1248 (cached)
+linear:kda: stratified 1262 of a 3271-row pool (few-CTA 179, single-wave 605; pool shares 0.11, 0.37)
+loaded linear:kda rows=1262 launches=4980 (cached)
+mla:context_mla: stratified 750 of a 3000-row pool (few-CTA 500, single-wave 459; pool shares 0.31, 0.25)
+loaded mla:context_mla rows=750 launches=2939 (cached)
+mla:generation_mla: stratified 600 of a 2400-row pool (few-CTA 353, single-wave 419; pool shares 0.58, 0.67)
+loaded mla:generation_mla rows=600 launches=2321 (cached)
+mla:mla_context_module: stratified 1100 of a 4400-row pool (few-CTA 541, single-wave 364; pool shares 0.34, 0.14)
+loaded mla:mla_context_module rows=1100 launches=19185 (cached)
+mla:mla_generation_module: stratified 800 of a 3200-row pool (few-CTA 500, single-wave 465; pool shares 0.61, 0.57)
+loaded mla:mla_generation_module rows=800 launches=13945 (cached)
+mla:wideep_context_mla: stratified 600 of a 1920-row pool (few-CTA 200, single-wave 0; pool shares 0.30, 0.00)
+loaded mla:wideep_context_mla rows=600 launches=8400 (cached)
+mla:wideep_generation_mla: stratified 600 of a 2112-row pool (few-CTA 551, single-wave 234; pool shares 0.90, 0.13)
+loaded mla:wideep_generation_mla rows=600 launches=7489 (cached)
+mla:mla_bmm: stratified 1100 of a 4400-row pool (few-CTA 739, single-wave 733; pool shares 0.45, 0.44)
+loaded mla:mla_bmm rows=1100 launches=1700 (cached)
+mla:glm53_attention_module: stratified 600 of a 1836-row pool (few-CTA 378, single-wave 332; pool shares 0.44, 0.32)
+loaded mla:glm53_attention_module rows=600 launches=11698 (cached)
+moe:moe: stratified 4875 of a 19500-row pool (few-CTA 1598, single-wave 1323; pool shares 0.15, 0.10)
+loaded moe:moe rows=4875 launches=71185
+moe:wideep_moe: stratified 300 of a 1200-row pool (few-CTA 180, single-wave 149; pool shares 0.17, 0.12)
+loaded moe:wideep_moe rows=300 launches=3732
+moe:wideep_context_moe: stratified 300 of a 954-row pool (few-CTA 56, single-wave 22; pool shares 0.06, 0.02)
+loaded moe:wideep_context_moe rows=300 launches=3000
+moe:wideep_generation_moe: stratified 300 of a 720-row pool (few-CTA 127, single-wave 82; pool shares 0.20, 0.11)
+loaded moe:wideep_generation_moe rows=300 launches=1500
+sparse:dsa_context_module: stratified 1600 of a 6400-row pool (few-CTA 1048, single-wave 837; pool shares 0.33, 0.17)
+loaded sparse:dsa_context_module rows=1600 launches=49088 (cached)
+sparse:dsa_generation_module: stratified 1400 of a 5600-row pool (few-CTA 1165, single-wave 974; pool shares 0.85, 0.71)
+loaded sparse:dsa_generation_module rows=1400 launches=28899 (cached)
+sparse:glm5_mqa_logits_module: stratified 300 of a 1200-row pool (few-CTA 200, single-wave 200; pool shares 0.35, 0.35)
+loaded sparse:glm5_mqa_logits_module rows=300 launches=300 (cached)
+sparse:glm5_topk_module: stratified 300 of a 1200-row pool (few-CTA 146, single-wave 200; pool shares 0.18, 0.25)
+loaded sparse:glm5_topk_module rows=300 launches=300 (cached)
+sparse:glm5_dsa_attn_module: stratified 300 of a 1200-row pool (few-CTA 200, single-wave 200; pool shares 0.20, 0.20)
+loaded sparse:glm5_dsa_attn_module rows=300 launches=300 (cached)
+sparse:dsv4_paged_mqa_logits_module: stratified 500 of a 2000-row pool (few-CTA 170, single-wave 500; pool shares 0.22, 1.00)
+loaded sparse:dsv4_paged_mqa_logits_module rows=500 launches=500 (cached)
+sparse:dsv4_csa_topk_calib: stratified 590 of a 1584-row pool (few-CTA 447, single-wave 490; pool shares 0.50, 0.56)
+loaded sparse:dsv4_csa_topk_calib rows=590 launches=590 (cached)
+sparse:msa_context_module: stratified 700 of a 2800-row pool (few-CTA 408, single-wave 414; pool shares 0.31, 0.36)
+loaded sparse:msa_context_module rows=700 launches=38920 (cached)
+sparse:msa_generation_module: stratified 1200 of a 4150-row pool (few-CTA 709, single-wave 673; pool shares 0.63, 0.66)
+loaded sparse:msa_generation_module rows=1200 launches=32235 (cached)
+sparse:dsv4_csa_context_module: stratified 600 of a 2400-row pool (few-CTA 229, single-wave 270; pool shares 0.24, 0.31)
+loaded sparse:dsv4_csa_context_module rows=600 launches=109426 (cached)
+sparse:dsv4_csa_generation_module: stratified 600 of a 2400-row pool (few-CTA 506, single-wave 273; pool shares 0.82, 0.37)
+loaded sparse:dsv4_csa_generation_module rows=600 launches=21077 (cached)
+sparse:dsv4_hca_context_module: stratified 600 of a 2400-row pool (few-CTA 267, single-wave 284; pool shares 0.27, 0.30)
+loaded sparse:dsv4_hca_context_module rows=600 launches=121276 (cached)
+sparse:dsv4_hca_generation_module: stratified 600 of a 2400-row pool (few-CTA 503, single-wave 286; pool shares 0.82, 0.41)
+loaded sparse:dsv4_hca_generation_module rows=600 launches=19476 (cached)
+sparse:dsv4_hca_attn_module: stratified 300 of a 1200-row pool (few-CTA 147, single-wave 199; pool shares 0.36, 0.50)
+loaded sparse:dsv4_hca_attn_module rows=300 launches=14170 (cached)
+lowering cache: 37 tables hit, 4 lowered
+sample: rows=34964 launches=740498 (24s, rss 2404MB)
+fits: 8 total, 0 already on disk (skipped), 8 to run, jobs=3
+[waves-S1-0 21s rss 1886MB] start 0/5: loss 185483.990359 (18s)
+[waves-in-0 27s rss 2124MB] start 0/5: loss 277097.432346 (23s)
+[waves-hier-0 33s rss 2132MB] start 0/3: loss 210849.903675 (28s)
+[waves-S1-0 37s rss 1886MB] start 1/5: loss 185438.143830 (15s)
+[waves-in-0 44s rss 2124MB] start 1/5: loss 276673.557702 (17s)
+[waves-S1-0 53s rss 1886MB] start 2/5: loss 185411.299226 (16s)
+[waves-hier-0 59s rss 2132MB] start 1/3: loss 210856.049302 (26s)
+[waves-in-0 60s rss 2124MB] start 2/5: loss 276781.308913 (15s)
+[waves-S1-0 66s rss 1886MB] start 3/5: loss 185483.990359 (13s)
+[waves-in-0 73s rss 2124MB] start 3/5: loss 276890.553094 (13s)
+[waves-S1-0 77s rss 1886MB] start 4/5: loss 185727.767914 (11s)
+[waves-S1-0 78s rss 1886MB] done, written (78s, peak rss 1886MB)
+[waves-hier-0 79s rss 2132MB] start 2/3: loss 210511.875138 (20s)
+[waves-hier-0 79s rss 2132MB] done, written (79s, peak rss 2132MB)
+[waves-in-0 84s rss 2124MB] start 4/5: loss 277097.432346 (12s)
+[waves-in-0 86s rss 2124MB] done, written (86s, peak rss 2124MB)
+[waves-S1-1 14s rss 2040MB] start 0/5: loss 179083.388067 (10s)
+[waves-S1-2 13s rss 1444MB] start 0/5: loss 185867.663644 (12s)
+[waves-S1-1 26s rss 2040MB] start 1/5: loss 178874.290121 (12s)
+[waves-S2-0 17s rss 1731MB] start 0/5: loss 189956.729038 (14s)
+[waves-S1-2 23s rss 1444MB] start 1/5: loss 185867.663644 (9s)
+[waves-S1-1 37s rss 2040MB] start 2/5: loss 178763.371629 (11s)
+[waves-S1-2 32s rss 1444MB] start 2/5: loss 185840.533989 (10s)
+[waves-S2-0 28s rss 1731MB] start 1/5: loss 189956.729038 (11s)
+[waves-S1-2 43s rss 1444MB] start 3/5: loss 185867.663644 (10s)
+[waves-S1-1 50s rss 2040MB] start 3/5: loss 179030.589408 (12s)
+[waves-S2-0 41s rss 1731MB] start 2/5: loss 189741.800883 (13s)
+[waves-S1-2 57s rss 1444MB] start 4/5: loss 185867.663644 (14s)
+[waves-S1-2 61s rss 1565MB] done, written (61s, peak rss 1565MB)
+[waves-S2-0 56s rss 1731MB] start 3/5: loss 189956.729038 (15s)
+[waves-S1-1 68s rss 2040MB] start 4/5: loss 178319.092632 (18s)
+[waves-S1-1 69s rss 2040MB] done, written (69s, peak rss 2040MB)
+[waves-S2-0 69s rss 1731MB] start 4/5: loss 189920.143340 (14s)
+[waves-S2-0 72s rss 1731MB] done, written (72s, peak rss 1731MB)
+[waves-S2-1 21s rss 1849MB] start 0/5: loss 176507.913919 (17s)
+[waves-S2-2 21s rss 1662MB] start 0/5: loss 182995.647138 (16s)
+[waves-S2-1 32s rss 1849MB] start 1/5: loss 176717.428227 (11s)
+[waves-S2-2 32s rss 1662MB] start 1/5: loss 183504.449067 (11s)
+[waves-S2-1 44s rss 1849MB] start 2/5: loss 176376.718673 (11s)
+[waves-S2-2 43s rss 1662MB] start 2/5: loss 182550.217435 (11s)
+[waves-S2-1 56s rss 1849MB] start 3/5: loss 176796.250290 (13s)
+[waves-S2-2 53s rss 1662MB] start 3/5: loss 182997.086122 (10s)
+[waves-S2-2 65s rss 1662MB] start 4/5: loss 182550.217435 (12s)
+[waves-S2-2 67s rss 1662MB] done, written (67s, peak rss 1662MB)
+[waves-S2-1 72s rss 1849MB] start 4/5: loss 177131.850579 (15s)
+[waves-S2-1 73s rss 1849MB] done, written (73s, peak rss 1849MB)
+children peak rss 2132MB
+
+=== form waves  tau=0.307
+                                                                                                                                                                                                          n  floor  measured     in     S1     S2  bias_in  offset
+group     family                                                                                                                                                                                                                                                  
+attention context_attention/fa3/bfloat16                                                                                                                                                                200  0.010     1.000  0.111  0.121  0.083    0.025  -0.201
+          context_attention/fa3/fp8                                                                                                                                                                     200  0.014     1.000  0.137  0.149  0.119    0.046  -0.161
+          context_attention/torch_flow/bfloat16                                                                                                                                                         200  0.025     1.000  0.192  0.244  0.232   -0.185   0.091
+          context_attention/torch_flow/fp8                                                                                                                                                              200  0.021     1.000  0.187  0.249  0.233   -0.198  -0.065
+          context_attention/triton/bfloat16                                                                                                                                                             200  0.019     0.995  0.254  0.275  0.239   -0.130  -0.317
+          context_attention/triton/fp8                                                                                                                                                                  200  0.012     0.990  0.167  0.191  0.180   -0.049  -0.269
+          context_attention/vllm_flash_attn_fa3/bfloat16                                                                                                                                                300  0.006     1.000  0.168  0.160  0.175   -0.138   0.080
+          context_attention/vllm_flash_attn_fa4/bfloat16                                                                                                                                                300  0.006     0.993  0.274  0.268  0.264   -0.318   0.145
+          context_attention/vllm_triton_attn/bfloat16                                                                                                                                                   100  0.014     0.000  0.149  0.228  0.211    0.089  -0.276
+          encoder_attention/flash_attention_v3/bfloat16                                                                                                                                                 200  0.020     1.000  0.197  0.188  0.248    0.008   0.185
+          encoder_attention/torch_flow/bfloat16                                                                                                                                                         200  0.011     1.000  0.122  0.172  0.117   -0.057  -0.021
+          encoder_attention/vllm_vit_flash_attn_fa3/bfloat16                                                                                                                                            300  0.019     1.000  0.103  0.096  0.148    0.037   0.145
+          generation_attention/fa3/bfloat16                                                                                                                                                             200  0.017     1.000  0.180  0.195  0.169    0.058  -0.131
+          generation_attention/torch_flow/bfloat16                                                                                                                                                      200  0.017     1.000  0.322  0.340  0.334   -0.326  -0.070
+          generation_attention/triton/bfloat16                                                                                                                                                          200  0.012     1.000  0.361  0.399  0.342    0.177  -0.014
+          generation_attention/vllm_flash_attn_fa3/bfloat16                                                                                                                                             300  0.005     1.000  0.146  0.142  0.159   -0.138  -0.057
+          generation_attention/vllm_flash_attn_fa4/bfloat16                                                                                                                                             300  0.004     0.987  0.326  0.329  0.365   -0.395   0.363
+          generation_attention/vllm_triton_attn/bfloat16                                                                                                                                                100  0.012     0.000  0.240  0.235  0.224    0.020   0.132
+comm_misc custom_allreduce/SGLang_CustomAllReduce_graph/bfloat16                                                                                                                                        240  0.007     0.308  0.093  0.298  0.088    0.018  -0.266
+          custom_allreduce/TRTLLM/bfloat16                                                                                                                                                              180  0.007     0.394  0.186  0.238  0.179    0.128  -0.325
+          custom_allreduce/vLLM_custom_graph/bfloat16                                                                                                                                                   300  0.004     0.590  0.068  0.185  0.358    0.016  -0.280
+          mhc_module/sglang.hc_post[tilelang]                                                                                                                                                            35  0.010     0.000  0.026  0.023  0.035    0.009  -0.125
+          mhc_module/sglang.hc_pre[tilelang,prenorm_gemm=deepgemm,norm=fused]                                                                                                                            35  0.005     0.000  0.063  0.054  0.073   -0.065  -0.049
+          mhc_module/sglang.kernels.ops.layernorm.mhc.hc_contract                                                                                                                                        35  0.010     0.000  0.194  0.228  0.150   -0.167  -0.048
+          mhc_module/sglang.kernels.ops.layernorm.mhc.hc_expand                                                                                                                                          35  0.010     0.000  0.295  0.295  0.308   -0.276  -0.078
+          mhc_module/sglang_tilelang_mhc_post                                                                                                                                                           140  0.010     0.414  0.029  0.029  0.039    0.003  -0.100
+          mhc_module/sglang_tilelang_mhc_pre                                                                                                                                                            140  0.005     0.514  0.053  0.058  0.059   -0.045  -0.077
+          mhc_module/trtllm_mhc_post_mapping                                                                                                                                                            140  0.010     0.386  0.036  0.054  0.055    0.004  -0.087
+          mhc_module/trtllm_mhc_pre_dg_nosplit                                                                                                                                                           48  0.010     0.000  0.044  0.072  0.059    0.041  -0.274
+          mhc_module/trtllm_mhc_pre_dg_splitk                                                                                                                                                            59  0.005     0.000  0.076  0.063  0.086   -0.079  -0.195
+          mhc_module/trtllm_mhc_pre_fma                                                                                                                                                                  31  0.005     0.000  0.109  0.080  0.108    0.103  -0.202
+          mhc_module/vllm.mhc_fused_post_pre_tilelang[fused_post_gemm,norm=fused]                                                                                                                         6  0.005     0.000  0.033  0.028  0.044   -0.033  -0.091
+          mhc_module/vllm.mhc_fused_post_pre_tilelang[post+prenorm_gemm=deepgemm,norm=fused]                                                                                                             29  0.010     0.000  0.020  0.033  0.027   -0.007  -0.178
+          mhc_module/vllm.mhc_post_tilelang                                                                                                                                                              35  0.010     0.000  0.023  0.015  0.030    0.007  -0.114
+          mhc_module/vllm.mhc_pre_tilelang[prenorm_gemm=deepgemm,norm=fused]                                                                                                                             35  0.005     0.000  0.076  0.073  0.078   -0.079  -0.032
+          mhc_module/vllm.model_executor.kernels.mhc.tilelang.mhc_post_tilelang                                                                                                                         210  0.010     0.371  0.037  0.039  0.039   -0.014  -0.091
+          mhc_module/vllm.model_executor.kernels.mhc.tilelang.mhc_pre_tilelang                                                                                                                          210  0.006     0.514  0.064  0.064  0.071   -0.062  -0.004
+          mhc_module/vllm.model_executor.layers.mhc.hc_contract                                                                                                                                          35  0.010     0.000  0.181  0.189  0.195   -0.200  -0.033
+          mhc_module/vllm.model_executor.layers.mhc.hc_expand                                                                                                                                            35  0.010     0.000  0.233  0.280  0.201   -0.265  -0.076
+          nccl/NCCL/half                                                                                                                                                                                300  0.011     0.547  0.315  0.331  0.360   -0.379  -0.015
+          nccl/NCCL/int8                                                                                                                                                                                300  0.014     0.537  0.323  0.336  0.348   -0.390   0.022
+          scale_matrix/sglang/fp8                                                                                                                                                                       300  0.008     0.997  0.573  0.599  0.512    0.453  -0.192
+          scale_matrix/static_scaled_fp8_quant/fp8                                                                                                                                                      300  0.014     0.997  0.554  0.552  0.539    0.441  -0.226
+          scale_matrix/torch_ops/fp8                                                                                                                                                                    300  0.008     1.000  1.097  1.049  1.073    0.740  -0.886
+          wideep_context_mlp/deepseek_v3                                                                                                                                                                 18  0.020     0.000  0.128  0.164  0.144    0.068  -0.272
+          wideep_deepep_ll/deepep/combine                                                                                                                                                               245  0.020     0.000  0.418  0.429  0.425   -0.541   0.220
+          wideep_deepep_ll/deepep/dispatch                                                                                                                                                              245  0.020     0.000  0.405  0.411  0.453   -0.516   0.075
+          wideep_deepep_normal/deepep/combine                                                                                                                                                           300  0.020     0.000  0.466  0.511  0.422   -0.591   0.770
+          wideep_deepep_normal/deepep/dispatch                                                                                                                                                          300  0.020     0.000  0.472  0.546  0.475   -0.597   0.607
+          wideep_generation_mlp/deepseek_v3                                                                                                                                                              18  0.020     0.000  0.125  0.158  0.089    0.066  -0.266
+gemm      gemm/cublas.bf16                                                                                                                                                                              450  0.009     1.000  0.106  0.118  0.169    0.042  -0.202
+          gemm/cutlass.fp8_block                                                                                                                                                                        150  0.014     1.000  0.154  0.168  0.164    0.133  -0.235
+          gemm/cutlass.fp8_scaled_mm                                                                                                                                                                    200  0.005     1.000  0.164  0.166  0.163    0.046  -0.248
+          gemm/deepgemm.fp8_block                                                                                                                                                                       300  0.015     1.000  0.119  0.128  0.143    0.048  -0.231
+          gemm/flashinfer.fp8_block                                                                                                                                                                     150  0.011     1.000  0.110  0.131  0.108    0.066  -0.123
+          gemm/sglkernel.fp8_scaled_mm                                                                                                                                                                  100  0.029     1.000  0.091  0.096  0.097    0.021  -0.157
+          gemm/triton.fp8_block                                                                                                                                                                          50  0.010     0.000  0.155  0.191  0.162    0.048  -0.432
+          gemm/trtllm.fp8                                                                                                                                                                               100  0.041     1.000  0.357  0.348  0.356    0.306  -0.538
+          gemm/trtllm.fp8_block                                                                                                                                                                         100  0.011     1.000  0.154  0.157  0.166   -0.011  -0.187
+linear    gdn/causal_conv1d_fn                                                                                                                                                                          350  0.004     1.000  0.126  0.143  0.277    0.075  -0.563
+          gdn/causal_conv1d_update                                                                                                                                                                      300  0.009     0.997  0.461  0.517  0.253    0.379  -0.994
+          gdn/chunk_gated_delta_rule                                                                                                                                                                    100  0.086     0.990  0.249  0.240  0.249    0.055   0.069
+          gdn/chunk_gated_delta_rule_flashinfer                                                                                                                                                         200  0.005     1.000  0.214  0.197  0.197   -0.240   0.115
+          gdn/flashinfer_chunk_gated_delta_rule                                                                                                                                                          50  0.003     0.000  0.141  0.137  0.163   -0.152  -0.056
+          gdn/fused_qkvzba_causal_conv1d_update_contiguous                                                                                                                                               50  0.007     0.000  0.493  0.542  0.486    0.400  -0.823
+          gdn/fused_recurrent_gated_delta_rule                                                                                                                                                           50  0.003     0.000  0.197  0.211  0.202    0.029  -0.458
+          gdn/fused_recurrent_gated_delta_rule_packed_decode                                                                                                                                            250  0.003     0.988  0.091  0.082  0.158   -0.095  -0.201
+          gdn/fused_sigmoid_gating_delta_rule_update_flashinfer                                                                                                                                          50  0.004     0.000  0.106  0.111  0.119   -0.075  -0.181
+          kda/causal_conv1d_fn                                                                                                                                                                          150  0.063     0.973  0.080  0.075  0.291    0.045  -0.152
+          kda/causal_conv1d_fn_qkv3                                                                                                                                                                     150  0.254     0.940  0.401  0.309  0.378   -0.118   0.304
+          kda/causal_conv1d_update                                                                                                                                                                      266  0.053     0.906  0.160  0.181  0.159   -0.057  -0.126
+          kda/chunk_kda                                                                                                                                                                                 150  0.138     0.000  0.212  0.235  0.184   -0.229  -0.061
+          kda/flashkda_fwd                                                                                                                                                                              150  0.138     0.000  0.185  0.222  0.186   -0.056  -0.182
+          kda/fused_kda_decode                                                                                                                                                                           44  0.138     0.000  0.051  0.057  0.027   -0.052   0.227
+          kda/fused_recurrent_kda                                                                                                                                                                       146  0.138     0.000  0.083  0.081  0.072   -0.056   0.068
+          kda/fused_recurrent_kda_packed_decode                                                                                                                                                          76  0.138     0.000  0.136  0.115  0.140   -0.146   0.066
+          kda/fused_sigmoid_gating_delta_rule_update                                                                                                                                                    119  0.138     0.000  0.188  0.175  0.191   -0.209   0.401
+          kda/kda_fused_decode                                                                                                                                                                           11  0.058     0.000  0.209  0.195  0.222   -0.235   0.163
+          mamba2/causal_conv1d_fn                                                                                                                                                                       150  0.018     0.000  0.061  0.064  0.091    0.003  -0.466
+          mamba2/causal_conv1d_fn_token_major                                                                                                                                                           150  0.018     0.000  0.437  0.486  0.469   -0.518   0.637
+          mamba2/causal_conv1d_update                                                                                                                                                                   132  0.018     0.636  0.065  0.092  0.086    0.059  -0.357
+          mamba2/mamba_chunk_scan_combined                                                                                                                                                              150  0.018     0.000  0.205  0.189  0.182    0.135  -0.345
+          mamba2/selective_state_update_flashinfer                                                                                                                                                       66  0.018     0.000  0.064  0.097  0.064   -0.001  -0.254
+mla       context_mla/default/bfloat16                                                                                                                                                                  300  0.010     1.000  0.210  0.242  0.220   -0.178   0.132
+          context_mla/default/fp8                                                                                                                                                                       150  0.010     0.000  0.200  0.232  0.224   -0.173   0.129
+          context_mla/flash_attention/bfloat16                                                                                                                                                          300  0.009     1.000  0.156  0.143  0.110   -0.150   0.005
+          generation_mla/default/bfloat16                                                                                                                                                               300  0.010     1.000  0.131  0.151  0.153   -0.028  -0.287
+          generation_mla/flash_attention/bfloat16                                                                                                                                                       300  0.007     1.000  0.104  0.094  0.090   -0.022  -0.160
+          glm53_attention_module/sglang0.5.20|DeepseekV2AttentionMLA|IndexerKPool|qkv_a=Fp8LinearMethod|q_b=Fp8LinearMethod|kv_b=UnquantizedLinearMethod|o=Fp8LinearMethod|attn_backend=dsa|method=MLA  300  0.020     0.000  0.244  0.234  0.230   -0.253   0.060
+          glm53_attention_module/vllm0.31.0|Glm5NextMLAAttention|SparseAttnIndexerKpool|projections=UnquantizedLinearMethod|mla_impl=FlashInferMLASparseSM90Impl                                        300  0.020     0.000  0.287  0.262  0.304   -0.310   0.130
+          mla_bmm/sglang_flashinfer_bmm_fp8/fp8                                                                                                                                                         100  0.012     0.000  0.243  0.248  0.217    0.217  -0.382
+          mla_bmm/sglang_sgl_kernel_bmm_fp8/fp8                                                                                                                                                         100  0.012     0.000  0.170  0.209  0.148    0.157  -0.383
+          mla_bmm/sglang_torch_bmm/bfloat16                                                                                                                                                             200  0.011     0.950  0.076  0.071  0.065    0.057  -0.299
+          mla_bmm/trtllm_bmm_out/bfloat16                                                                                                                                                               200  0.031     0.935  0.096  0.084  0.097    0.031  -0.305
+          mla_bmm/trtllm_fp8_block_scaling_bmm_out/fp8                                                                                                                                                  200  0.010     0.900  0.232  0.221  0.217   -0.185   0.119
+          mla_bmm/vllm_torch_bmm/bfloat16                                                                                                                                                               300  0.013     0.993  0.067  0.068  0.056    0.024  -0.333
+          mla_context_module/FLASHMLA/bfloat16                                                                                                                                                          300  0.017     1.000  0.109  0.116  0.115    0.047  -0.181
+          mla_context_module/FLASH_ATTN/bfloat16                                                                                                                                                        300  0.011     0.990  0.113  0.112  0.166    0.106  -0.285
+          mla_context_module/FLASH_ATTN_MLA/bfloat16                                                                                                                                                    300  0.013     1.000  0.109  0.110  0.097    0.095  -0.269
+          mla_context_module/default/bfloat16                                                                                                                                                           200  0.013     1.000  0.199  0.180  0.205    0.181  -0.302
+          mla_generation_module/FLASHMLA/bfloat16                                                                                                                                                       300  0.018     1.000  0.067  0.072  0.072    0.024  -0.158
+          mla_generation_module/FLASH_ATTN_MLA/bfloat16                                                                                                                                                 300  0.006     1.000  0.060  0.060  0.057    0.041  -0.229
+          mla_generation_module/default/bfloat16                                                                                                                                                        200  0.005     1.000  0.149  0.140  0.129    0.139  -0.272
+          wideep_context_mla/fa3/fp8_block                                                                                                                                                              300  0.020     0.000  0.075  0.068  0.111   -0.019  -0.207
+          wideep_context_mla/flashinfer/fp8_block                                                                                                                                                       300  0.020     0.000  0.065  0.077  0.064    0.022  -0.257
+          wideep_generation_mla/fa3/fp8_block                                                                                                                                                           300  0.020     0.000  0.068  0.070  0.071   -0.006  -0.161
+          wideep_generation_mla/flashinfer/fp8_block                                                                                                                                                    300  0.020     0.000  0.074  0.074  0.071    0.016  -0.179
+moe       moe/moe_torch_flow/w4a16_mxfp4                                                                                                                                                                225  0.007     1.000  0.404  0.421  0.363   -0.518   0.424
+          moe/moe_torch_flow_cutlass/bfloat16                                                                                                                                                           225  0.017     1.000  0.108  0.112  0.105   -0.012  -0.216
+          moe/moe_torch_flow_cutlass/fp8                                                                                                                                                                225  0.014     1.000  0.121  0.102  0.114    0.032  -0.274
+          moe/moe_torch_flow_cutlass/fp8_block                                                                                                                                                          225  0.021     1.000  0.239  0.200  0.216    0.201  -0.402
+          moe/moe_torch_flow_nongated/bfloat16                                                                                                                                                          300  0.015     0.997  0.103  0.101  0.105   -0.029  -0.177
+          moe/moe_torch_flow_nongated/fp8                                                                                                                                                               300  0.008     1.000  0.121  0.133  0.136   -0.080  -0.147
+          moe/moe_torch_flow_nongated/fp8_block                                                                                                                                                          75  0.012     0.000  0.199  0.156  0.179    0.071  -0.399
+          moe/sglang_flashinfer_cutlass_moe/bfloat16                                                                                                                                                    150  0.027     1.000  0.308  0.317  0.328   -0.320  -0.017
+          moe/sglang_fused_moe_triton/bfloat16                                                                                                                                                          225  0.013     1.000  0.222  0.231  0.245   -0.216   0.070
+          moe/sglang_fused_moe_triton/fp8_block                                                                                                                                                         300  0.011     1.000  0.177  0.177  0.156    0.125  -0.391
+          moe/sglang_fused_moe_triton/w4a16_mxfp4                                                                                                                                                       150  0.024     1.000  0.300  0.304  0.297   -0.347   0.367
+          moe/sglang_marlin_moe/int4_wo                                                                                                                                                                 225  0.032     1.000  0.143  0.143  0.132    0.109  -0.380
+          moe/sglang_marlin_moe/w4a16_mxfp4                                                                                                                                                              75  0.012     0.000  0.088  0.093  0.129    0.009  -0.249
+          moe/sglang_marlin_moe_situ_as_silu/w4a16_mxfp4                                                                                                                                                 75  0.011     0.000  0.085  0.092  0.235   -0.022  -0.269
+          moe/vllm_compressedtensorsw4a4mxfp4moe_marlin_marlinexperts_situ_as_silu/w4a16_mxfp4                                                                                                          225  0.008     0.996  0.068  0.067  0.120    0.008  -0.253
+          moe/vllm_compressedtensorswna16marlinmoe_marlin_marlinexperts/int4_wo                                                                                                                         150  0.008     1.000  0.059  0.053  0.063    0.014  -0.284
+          moe/vllm_compressedtensorswna16moe_marlin_marlinexperts/int4_wo                                                                                                                                75  0.012     0.000  0.065  0.075  0.156    0.052  -0.320
+          moe/vllm_fp8moe_flashinfer_cutlass_flashinferexperts/fp8_block                                                                                                                                300  0.008     1.000  0.128  0.141  0.119    0.098  -0.342
+          moe/vllm_fp8moe_triton_tritonexperts/fp8_block                                                                                                                                                300  0.010     1.000  0.101  0.108  0.101    0.022  -0.366
+          moe/vllm_fused_moe/bfloat16                                                                                                                                                                    75  0.012     0.000  0.118  0.116  0.132    0.014  -0.226
+          moe/vllm_fused_moe/fp8                                                                                                                                                                         75  0.012     0.000  0.156  0.146  0.153    0.013  -0.171
+          moe/vllm_fused_moe/fp8_block                                                                                                                                                                   75  0.012     0.000  0.089  0.094  0.090    0.015  -0.320
+          moe/vllm_gptossmxfp4moe_triton_oaitritonmxfp4expertsmonolithic/w4a16_mxfp4                                                                                                                    225  0.006     1.000  0.217  0.212  0.217   -0.245   0.066
+          moe/vllm_marlin_int4_moe/int4_wo                                                                                                                                                               75  0.012     0.000  0.508  0.496  0.514   -0.709   0.888
+          moe/vllm_modeloptfp8moe_flashinfer_cutlass_flashinferexperts/fp8                                                                                                                              225  0.012     1.000  0.285  0.293  0.265   -0.141  -0.287
+          moe/vllm_mxfp4_moe/w4a16_mxfp4                                                                                                                                                                 75  0.012     0.000  0.372  0.379  0.349   -0.466   0.149
+          moe/vllm_unquantizedfusedmoe_triton_tritonexperts/bfloat16                                                                                                                                    225  0.011     1.000  0.097  0.092  0.103   -0.016  -0.209
+          wideep_context_moe/deepepmoe/fp8_block                                                                                                                                                        300  0.020     0.993  0.186  0.195  0.184    0.117  -0.425
+          wideep_generation_moe/deepepmoe/fp8_block                                                                                                                                                     300  0.018     0.983  0.058  0.055  0.048    0.018  -0.263
+          wideep_moe/wideep_compute_cutlass/fp8_block                                                                                                                                                   300  0.020     0.000  0.160  0.119  0.137    0.123  -0.345
+sparse    dsa_context_module/FLASHMLA_SPARSE/bfloat16                                                                                                                                                   200  0.035     0.980  0.177  0.176  0.159    0.019  -0.155
+          dsa_context_module/FLASH_ATTN_MLA_SPARSE/bfloat16                                                                                                                                             100  0.019     0.000  0.139  0.140  0.143    0.029  -0.215
+          dsa_context_module/default/bfloat16                                                                                                                                                           300  0.003     1.000  0.278  0.280  0.283   -0.325   0.213
+          dsa_context_module/sglang_dsa_dense_mha_fa3/bfloat16                                                                                                                                          200  0.039     1.000  0.310  0.298  0.323    0.143  -0.436
+          dsa_context_module/sglang_dsa_indexer_flashmla_kv/bfloat16                                                                                                                                    200  0.023     0.920  0.135  0.131  0.136    0.041  -0.304
+          dsa_context_module/sglang_dsa_indexer_flashmla_sparse/bfloat16                                                                                                                                200  0.028     1.000  0.167  0.173  0.173    0.106  -0.638
+          dsa_context_module/sglang_dsa_skip_indexer_flashmla_kv/bfloat16                                                                                                                               200  0.017     1.000  0.212  0.216  0.212   -0.024  -0.132
+          dsa_context_module/sglang_dsa_skip_indexer_flashmla_sparse/bfloat16                                                                                                                           200  0.050     1.000  0.334  0.327  0.347    0.258  -0.337
+          dsa_generation_module/FLASHMLA_SPARSE/bfloat16                                                                                                                                                200  0.011     0.000  0.148  0.151  0.128    0.075  -0.271
+          dsa_generation_module/FLASH_ATTN_MLA_SPARSE/bfloat16                                                                                                                                          100  0.011     0.000  0.143  0.147  0.132    0.091  -0.289
+          dsa_generation_module/default/bfloat16                                                                                                                                                        300  0.006     1.000  0.296  0.300  0.299   -0.350   0.212
+          dsa_generation_module/sglang_dsa_indexer_fa3/bfloat16                                                                                                                                         200  0.018     0.935  0.095  0.093  0.095    0.030  -0.201
+          dsa_generation_module/sglang_dsa_indexer_flashmla_kv/bfloat16                                                                                                                                 200  0.017     1.000  0.119  0.118  0.114    0.037  -0.223
+          dsa_generation_module/sglang_dsa_skip_indexer_fa3/bfloat16                                                                                                                                    200  0.009     1.000  0.108  0.110  0.108    0.022  -0.170
+          dsa_generation_module/sglang_dsa_skip_indexer_flashmla_kv/bfloat16                                                                                                                            200  0.011     1.000  0.134  0.126  0.145    0.058  -0.303
+          dsv4_csa_context_module/DeepseekV4TrtllmAttention/bfloat16                                                                                                                                    100  0.097     0.000  0.138  0.117  0.143   -0.049  -0.134
+          dsv4_csa_context_module/FLASHMLA_SPARSE_DSV4/bfloat16                                                                                                                                         300  0.003     1.000  0.146  0.144  0.152   -0.024  -0.266
+          dsv4_csa_context_module/compressed_flashmla/bfloat16                                                                                                                                          200  0.190     1.000  0.181  0.188  0.186    0.154  -0.356
+          dsv4_csa_generation_module/DeepseekV4TrtllmAttention/bfloat16                                                                                                                                 100  0.109     0.000  0.221  0.196  0.205    0.191  -0.307
+          dsv4_csa_generation_module/FLASHMLA_SPARSE_DSV4/bfloat16                                                                                                                                      300  0.008     1.000  0.182  0.186  0.190   -0.199   0.038
+          dsv4_csa_generation_module/compressed_flashmla/bfloat16                                                                                                                                       200  0.181     1.000  0.210  0.202  0.226   -0.194  -0.142
+          dsv4_csa_topk_calib/topk_transform_v1/fp8_e4m3                                                                                                                                                300  0.081     1.000  0.353  0.457  0.295    0.276  -0.915
+          dsv4_csa_topk_calib/topk_transform_v2/fp8_e4m3                                                                                                                                                290  0.023     0.903  0.254  0.248  0.244   -0.062  -0.506
+          dsv4_hca_attn_module/FLASHMLA_SPARSE_DSV4/bfloat16                                                                                                                                            300  0.004     0.997  0.165  0.164  0.179   -0.058  -0.141
+          dsv4_hca_context_module/DeepseekV4TrtllmAttention/bfloat16                                                                                                                                    100  0.121     0.000  0.307  0.391  0.387    0.255  -0.478
+          dsv4_hca_context_module/FLASHMLA_SPARSE_DSV4/bfloat16                                                                                                                                         300  0.003     1.000  0.101  0.104  0.106    0.082  -0.259
+          dsv4_hca_context_module/compressed_flashmla/bfloat16                                                                                                                                          200  0.254     1.000  0.166  0.154  0.200    0.151  -0.332
+          dsv4_hca_generation_module/DeepseekV4TrtllmAttention/bfloat16                                                                                                                                 100  0.143     0.000  0.488  0.468  0.481    0.398  -0.596
+          dsv4_hca_generation_module/FLASHMLA_SPARSE_DSV4/bfloat16                                                                                                                                      300  0.005     1.000  0.053  0.057  0.054    0.006  -0.140
+          dsv4_hca_generation_module/compressed_flashmla/bfloat16                                                                                                                                       200  0.177     1.000  0.050  0.043  0.046   -0.004  -0.441
+          dsv4_paged_mqa_logits_module/deep_gemm.fp8_paged_mqa_logits/fp8_e4m3                                                                                                                          200  0.010     0.995  0.102  0.130  0.146    0.076  -0.255
+          dsv4_paged_mqa_logits_module/vllm.utils.deep_gemm.fp8_fp4_paged_mqa_logits/fp8_e4m3                                                                                                           300  0.013     1.000  0.094  0.105  0.071   -0.047  -0.227
+          glm5_dsa_attn_module/flash_mla_sparse_fwd/bfloat16                                                                                                                                            300  0.014     1.000  0.043  0.085  0.230    0.001  -0.040
+          glm5_mqa_logits_module/deep_gemm.fp8_mqa_logits/fp8_e4m3                                                                                                                                      300  0.012     0.997  0.104  0.109  0.118   -0.108   0.004
+          glm5_topk_module/fast_topk_transform_fused/fp8_e4m3                                                                                                                                           300  0.003     0.997  0.288  0.282  0.272    0.119  -0.509
+          msa_context_module/MiniMaxM3SparseTritonImpl/bfloat16                                                                                                                                         300  0.007     1.000  0.142  0.143  0.161    0.086  -0.290
+          msa_context_module/default/bfloat16                                                                                                                                                           200  0.004     1.000  0.260  0.270  0.278   -0.092   0.056
+          msa_context_module/sglang_minimax_prefill_triton_sparse/bfloat16                                                                                                                              200  0.031     1.000  0.368  0.378  0.374   -0.089  -0.325
+          msa_generation_module/MiniMaxM3SparseTritonImpl/bfloat16                                                                                                                                      300  0.011     0.000  0.118  0.120  0.120    0.084  -0.171
+          msa_generation_module/default/bfloat16                                                                                                                                                        300  0.016     0.000  0.221  0.216  0.234   -0.250   0.211
+          msa_generation_module/sglang_minimax_decode_triton_sparse_topk_radix/bfloat16                                                                                                                 300  0.022     1.000  0.131  0.126  0.167   -0.113  -0.111
+          msa_generation_module/sglang_minimax_decode_triton_sparse_topk_split/bfloat16                                                                                                                 300  0.039     1.000  0.109  0.106  0.104    0.006  -0.099
+per group: {'attention': {'in': 0.1908, 'S1': 0.2095, 'S2': 0.2111}, 'comm_misc': {'in': 0.2416, 'S1': 0.301, 'S2': 0.2714}, 'gemm': {'in': 0.129, 'S1': 0.1392, 'S2': 0.1469}, 'linear': {'in': 0.1578, 'S1': 0.162, 'S2': 0.1964}, 'mla': {'in': 0.1205, 'S1': 0.1189, 'S2': 0.1212}, 'moe': {'in': 0.1537, 'S1': 0.1501, 'S2': 0.1584}, 'sparse': {'in': 0.163, 'S1': 0.1665, 'S2': 0.1862}}
+coefficients at a physical bound (structure missing): none
+theta: {'eps_bf16': 0.9089, 'eps_fp8': 0.8106, 'eps_tf32': 0.2961, 'eps_cc': 0.7885, 'sfu_rate': 1918000000000.0, 'eta_hbm': 0.8968, 'bw_sm': 763100000000.0, 'l2bw': 10270000000000.0, 'lat': 1.769e-07, 'c_cta': 9.738e-07, 't_launch': 2.132e-06, 't_host': 6.845e-06, 'link_bw': 350500000000.0, 'link_alpha': 3.353e-07, 'nvls_bw': 350500000000.0, 'net_bw': 49700000000.0, 'net_alpha': 1.174e-05, 'pcie_bw': 54400000000.0, 'pcie_alpha': 2e-06, 'comm_bw_sm': 342300000000.0, 'eps_mma2': 0.3819, 't_pyop': 2.954e-06, 't_chain': 1.315e-07, 'p': 6.628}
+255s  peak rss 3166MB (self), 2132MB (largest child)
