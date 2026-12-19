@@ -314,13 +314,13 @@ def _cat(parts, graph=None):
             import stepmodel as _SM
             if THETA is None:
                 raise RuntimeError("_cat: THETA unset (StepModel sets it before lowering)")
+            # every alt priced in one evaluation, each as price_launches prices it alone (stepmodel.price_alts)
+            alts, G, Hh = _SM.price_alts(p, THETA)
             best = None
-            for a in sorted(pd.unique(p["alt"])):
-                q = p[p["alt"] == a].copy()
-                G, Hh, _ = _SM.price_launches(q, THETA)
-                if best is None or G + Hh < best[0]:
-                    best = (G + Hh, q)
-            p = best[1]
+            for a, g, hh in zip(alts, G, Hh):
+                if best is None or g + hh < best[0]:
+                    best = (g + hh, a)
+            p = p[p["alt"] == best[1]].copy()
         out.append(p)
     L = pd.concat(out, ignore_index=True)
     L["alt"] = 0

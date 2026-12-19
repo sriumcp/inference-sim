@@ -154,6 +154,7 @@ def coef(theta, name):
 def price_launches(L, theta, chip=None):
     """One op's launches (all row 0) -> (G, H, launches of the chosen alt); fastpath.price_rows unless
     STEPMODEL_SLOW=1 (then price_launches_ref)."""
+    fastpath.THETA_READS[0] += 1     # a lowering that calls this resolved a choice at the theta (LowerCache scope)
     if os.environ.get("STEPMODEL_SLOW") == "1":
         return price_launches_ref(L, theta, chip)
     if L is None or not len(L):
@@ -163,11 +164,27 @@ def price_launches(L, theta, chip=None):
     return float(G[0]), float(H[0]), int(N[0])
 
 
+def price_alts(L, theta):
+    """(alts ascending, G, H): G[i], H[i] are price_launches(L[L.alt == alts[i]], theta)'s G and H, all alts in
+    one evaluation (fastpath.price_rows prices each row's (row, alt) group exactly as it prices the group alone:
+    the same launches, summed in the same order). For a lowering that resolves a runtime choice at the theta."""
+    fastpath.THETA_READS[0] += 1
+    alt = L["alt"].to_numpy()
+    alts = np.unique(alt)
+    if os.environ.get("STEPMODEL_SLOW") == "1":
+        r = [price_launches_ref(L[alt == a], theta) for a in alts]
+        return alts, np.array([x[0] for x in r]), np.array([x[1] for x in r])
+    G, H, _ = fastpath.price_rows(L.assign(row=np.searchsorted(alts, alt)), theta, len(alts),
+                                  coef(theta, "t_host"), coef(theta, "t_pyop"))
+    return alts, G, H
+
+
 def price_launches_ref(L, theta, chip=None):
     """One op's launches (row = 0 for one key) -> (G seconds, H seconds, launches of the chosen alt).
     G: device time of the launch sequence excluding its host-issue share; H: host issue cost
     ((1 - graph) t_host + host_ops t_pyop), as step/compose.py:price splits it. Min over alts of
     the series sum (launch.row_time semantics); streams > 0 run concurrently with stream 0."""
+    fastpath.THETA_READS[0] += 1
     if L is None or not len(L):
         return 0.0, 0.0, 0
     chip = chip or launch.Chip()
@@ -203,6 +220,51 @@ def check_finite(L, op):
         raise AssertionError(f"{op}: grid <= 0")
 
 
+# ============================================================================ lowering identity
+class _NoPrint(Exception):
+    pass
+
+
+def _fingerprint(v, depth=0):
+    """A value's identity for _lowering_aliases: scalars by type and repr (so -0.0 != 0.0 and NaN == NaN only
+    by repr), tuples elementwise, functions by code object, globals, defaults and closure cells (recursively),
+    anything else (dicts, lists, modules, objects) by its id: two ops whose lowerings fingerprint alike run the
+    same code on the same values."""
+    import types
+    if depth > 8:
+        raise _NoPrint
+    if v is None or isinstance(v, (bool, int, float, str, bytes, np.integer, np.floating, np.bool_)):
+        return (type(v).__name__, repr(v))
+    if isinstance(v, tuple):
+        return ("tuple",) + tuple(_fingerprint(x, depth + 1) for x in v)
+    if isinstance(v, types.FunctionType):
+        cells = []
+        for c in v.__closure__ or ():
+            try:
+                cells.append(_fingerprint(c.cell_contents, depth + 1))
+            except ValueError:            # an empty cell
+                cells.append(("empty",))
+        return ("fn", id(v.__code__), id(v.__globals__), _fingerprint(v.__defaults__, depth + 1),
+                _fingerprint(tuple(sorted((v.__kwdefaults__ or {}).items())), depth + 1), tuple(cells),
+                tuple(sorted((k, id(x)) for k, x in vars(v).items())))
+    return ("id", id(v))
+
+
+def _lowering_aliases(ops):
+    """{op name: name of the first op (in ops order) whose lowering is the same function on the same values}:
+    such ops lower every key to the same launches (e.g. a model's per-layer-kind copies of one projection), so
+    the lowering cache lowers a key once for all of them. Ops whose lowering cannot be fingerprinted keep their
+    own name."""
+    first, out = {}, {}
+    for op in ops:
+        try:
+            fp = (_fingerprint(op.lower), _fingerprint(op.lower_many))
+        except _NoPrint:
+            continue
+        out[op.name] = first.setdefault(fp, op.name)
+    return out
+
+
 # ============================================================================ the model
 def load_recipe(name):
     p = os.path.join(HERE, "recipes", name + ".py")
@@ -225,13 +287,17 @@ class StepModel:
                 mod.THETA = self.theta
         self.cfg = self.recipe.resolve(self.graph, dict(serve or {}))
         self.ops = self.recipe.ops(self.graph, self.cfg)
-        if os.environ.get("STEPMODEL_SLOW") != "1" and hasattr(self.recipe, "LM"):
-            fastpath.install_moe(self.recipe.LM)
+        self._lower_as = _lowering_aliases(self.ops)    # op name -> the first op with the same lowering
+        # the MoE frame memo: the pin recipe's LM, or a version recipe's (_vdiff: its BASE's)
+        lm = getattr(self.recipe, "LM", None) or getattr(getattr(self.recipe, "BASE", None), "LM", None)
+        if os.environ.get("STEPMODEL_SLOW") != "1" and lm is not None:
+            fastpath.install_moe(lm)
         self.moestats = None
         self._op_cache = {}      # (op name, key) -> (G, H, nlaunch, guessed share)
         self._step_cache = {}    # exact batch signature -> seconds
         self.check = False       # selftest: assert launch fields finite on every new lowering
         self.disk = None         # persistent op-price cache (fastpath.OpCache), opened by enable_disk_cache
+        self.lower = None        # persistent lowering cache (fastpath.LowerCache), opened by enable_disk_cache
         self.stats = {"miss": 0, "prefetched": 0, "disk": 0}
         self._disk_loaded = set()
 
@@ -242,6 +308,9 @@ class StepModel:
         if os.environ.get("STEPMODEL_SCOPE_DEBUG"):
             print("SCOPE", scope[:12], fastpath.code_digest(EXP)[:12], self.theta_path, file=sys.stderr)
         self.disk = fastpath.OpCache(path, scope)
+        if os.environ.get("STEPMODEL_LOWERCACHE", "1") != "0" and os.environ.get("STEPMODEL_SLOW") != "1":
+            free, th = fastpath.lowercache_scopes(EXP, self.recipe.__name__, self.theta_path, self.graph.dir, self.cfg)
+            self.lower = fastpath.LowerCache(fastpath.lowercache_root(), free, th)
         if os.environ.get("STEPMODEL_SLOW") != "1":
             self.moestats = fastpath.StatsMemo(path, EXP)
         n = self.disk.count()           # read lazily: a memory miss asks the cache before lowering
@@ -263,17 +332,7 @@ class StepModel:
             keys = [k for k in keys if (op.name, k) not in got]
         if not keys:
             return
-        if op.lower_many is not None:
-            L = op.lower_many(keys)
-        else:
-            parts = []
-            for i, k in enumerate(keys):
-                f = op.lower(k)
-                if f is not None and len(f):
-                    f = f.copy()
-                    f["row"] = i
-                    parts.append(f)
-            L = pd.concat(parts, ignore_index=True) if parts else None
+        L = self._lowered(op, keys)
         if self.check and L is not None and len(L):
             check_finite(L, op.name)
         G, H, N = fastpath.price_rows(L, self.theta, len(keys), coef(self.theta, "t_host"), coef(self.theta, "t_pyop"))
@@ -287,6 +346,38 @@ class StepModel:
             gsh = np.where(cnt > 0, gsum / np.maximum(cnt, 1), 0.0)
         for i, k in enumerate(keys):
             self._store((op.name, k), (float(G[i]), float(H[i]), int(N[i]), float(gsh[i])))
+
+    def _lower_keys(self, op, keys):
+        """(launches of keys with row i = keys[i], per key: did its lowering read the theta)."""
+        if op.lower_many is not None:
+            r0 = fastpath.THETA_READS[0]
+            L = op.lower_many(keys)
+            return L, [fastpath.THETA_READS[0] != r0] * len(keys)
+        parts, rows, used = [], [], []
+        for i, k in enumerate(keys):
+            r0 = fastpath.THETA_READS[0]
+            f = op.lower(k)
+            used.append(fastpath.THETA_READS[0] != r0)
+            if f is not None and len(f):
+                parts.append(f)
+                rows.append(np.full(len(f), i, np.int64))
+        if not parts:
+            return None, used
+        L = pd.concat(parts, ignore_index=True)
+        L["row"] = np.concatenate(rows)
+        return L, used
+
+    def _lowered(self, op, keys):
+        """Launches of keys (row i = keys[i]) for pricing: the lowering cache's where it holds a key, else lowered
+        (and stored). With the cache, only the numeric fields pricing reads."""
+        if self.lower is None:
+            return self._lower_keys(op, keys)[0]
+        name = self._lower_as.get(op.name, op.name)
+        miss = self.lower.missing(name, keys)
+        if miss:
+            L, used = self._lower_keys(op, miss)
+            self.lower.add(name, miss, L, used)
+        return self.lower.frame(name, keys)
 
     def _store(self, ck, hit):
         self._op_cache[ck] = hit
@@ -319,7 +410,7 @@ class StepModel:
         if many is not None and os.environ.get("STEPMODEL_SLOW") != "1":
             # vectorised: this key and the neighbours a following step is likely to ask for, in one lowering
             keys = [key] + [k for k in op.neighbors(key) if k != key and (op.name, k) not in self._op_cache]
-            L = many(keys)
+            L = self._lowered(op, keys)
             if self.check and L is not None and len(L):
                 check_finite(L, op.name)
             G, H, N = fastpath.price_rows(L, self.theta, len(keys), coef(self.theta, "t_host"), coef(self.theta, "t_pyop"))
@@ -335,7 +426,7 @@ class StepModel:
                 self._store((op.name, k), (float(G[i]), float(H[i]), int(N[i]), float(gsh[i])))
             self.stats["prefetched"] += len(keys) - 1
             return self._op_cache[ck]
-        L = op.lower(key)
+        L = self._lowered(op, [key]) if self.lower is not None else op.lower(key)
         if self.check and L is not None and len(L):
             check_finite(L, op.name)
         G, H, n = price_launches(L, self.theta)

@@ -110,8 +110,8 @@ def _bf16(M, N, K, cite, graph):
     if not _THETA:
         _THETA.append(PIN.THETA if PIN.THETA is not None else SM.load_theta()[0])   # PIN.THETA: the StepModel's theta
     best, ba = None, 0
-    for a in np.unique(L["alt"].to_numpy(int)):
-        G, H, _ = SM.price_launches(L[L["alt"] == a].assign(alt=0), _THETA[0])
+    alts, Gs, Hs = SM.price_alts(L, _THETA[0])     # each alt as price_launches prices it alone
+    for a, G, H in zip(alts, Gs, Hs):
         if best is None or G + H < best:
             best, ba = G + H, a
     return L[L["alt"] == ba].assign(alt=0).reset_index(drop=True)

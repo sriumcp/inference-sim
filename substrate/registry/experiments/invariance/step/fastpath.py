@@ -10,6 +10,10 @@
    depends on: the source of stepmodel, the recipes and every lowering module, the theta file's bytes, the
    model's catalog graph and the resolved config. A key's price is a pure function of those, so a hit returns
    the bytes the lowering would have produced.
+5. LowerCache: a persistent cache of lowered launches (~/.cache/blis-invariance/lowercache-ir), theta-free for
+   every key whose lowering read no theta (THETA_READS), so a refit re-prices from it instead of re-lowering.
+6. fast_frame builds one 2-D block per dtype; lower_comm_misc._B.frame skips its DataFrame of row dicts;
+   price_rows groups on one integer key; OpCache looks pending writes up by key (same values, less pandas).
 """
 from __future__ import annotations
 
@@ -40,7 +44,35 @@ def install():
     import lower_gemm
     lower_gemm._chip = memo
     launch.frame = fast_frame
+    import lower_comm_misc
+    lower_comm_misc._B.frame = _b_frame
     _INSTALLED = True
+
+
+def _b_frame(self):
+    """lower_comm_misc._B.frame without the intermediate DataFrame of row dicts: per launch field, the values the
+    rows give, as pd.DataFrame(rows)[c].astype(float).fillna(default) (numeric) or .fillna(default).astype(object)
+    (text) give them (None and NaN -> the default; units / l2_bytes keep NaN for launch.frame's fill)."""
+    rows = self.rows
+    if not rows:
+        return launch.frame(np.zeros(0, dtype=np.int64))
+    kw = {}
+    for c, dflt in _COLS:
+        if not any(c in r for r in rows):
+            continue
+        vals = [r.get(c) for r in rows]
+        if isinstance(dflt, str):
+            a = np.empty(len(vals), object)
+            a[:] = [dflt if v is None or (isinstance(v, float) and v != v) else v for v in vals]
+        else:
+            a = np.array([np.nan if v is None else float(v) for v in vals], dtype=np.float64)
+            if c not in ("units", "l2_bytes"):
+                a[np.isnan(a)] = dflt
+        kw[c] = a
+    f = launch.frame(np.array([r["row"] for r in rows], dtype=np.int64), **kw)
+    for c in ("alt", "persistent", "graph", "guessed"):
+        f[c] = f[c].astype(np.int64)
+    return f
 
 
 _COLS = list(launch.COLS.items())
@@ -60,11 +92,43 @@ def fast_frame(row, **kw):
     out["units"] = np.where(np.isnan(u.astype(float)), out["grid"], u)
     l2 = out["l2_bytes"]
     out["l2_bytes"] = np.where(np.isnan(l2.astype(float)), out["hbm_bytes"], l2)
-    return pd.DataFrame(out, copy=False)
+    f = _blocked_frame(out, n)
+    return f if f is not None else pd.DataFrame(out, copy=False)
+
+
+def _blocked_frame(cols, n):
+    """pd.DataFrame(cols, copy=False) built as one 2-D block per dtype (the columns, their order, dtypes and
+    values are the same; only pandas' internal block layout differs), so building it and concatenating it
+    later cost a few blocks instead of one per column. None (caller falls back) for any column that is not a
+    1-D bool/int/uint/float/object array of length n."""
+    try:
+        from pandas.core.internals import BlockManager
+        from pandas.core.internals.api import make_block
+    except ImportError:
+        return None
+    groups = {}
+    for i, (c, a) in enumerate(cols.items()):
+        if a.ndim != 1 or len(a) != n or a.dtype.kind not in "biufO":
+            return None
+        groups.setdefault(a.dtype, []).append(i)
+    names = list(cols)
+    arrs = list(cols.values())
+    blocks = [make_block(np.stack([arrs[i] for i in ix]), placement=ix) for dt, ix in groups.items()]
+    mgr = BlockManager(blocks, [pd.Index(names), pd.RangeIndex(n)])
+    return pd.DataFrame._from_mgr(mgr, axes=mgr.axes)
 
 
 def _num(L, c):
     return L[c].to_numpy(float)
+
+
+def _pairs(a, b):
+    """np.unique(np.stack([a, b], 1), axis=0, return_inverse=True) for integer a, b: the pairs as one int64 key
+    a' * span + b' (same lexicographic order, same groups), so the sort is a 1-D integer sort."""
+    a0, b0 = int(a.min()), int(b.min())
+    span = int(b.max()) - b0 + 1
+    u, inv = np.unique((a - a0) * span + (b - b0), return_inverse=True)
+    return np.stack([u // span + a0, u % span + b0], 1), inv.reshape(-1)
 
 
 def price_rows(L, theta, nrows, e_host, e_py):
@@ -81,17 +145,15 @@ def price_rows(L, theta, nrows, e_host, e_py):
     alt = L["alt"].to_numpy(np.int64)
     st = L["stream"].to_numpy(np.int64)
     d = t - h
-    # groups (row, alt)
-    ra, ra_inv = np.unique(np.stack([row, alt], 1), axis=0, return_inverse=True)
-    ra_inv = ra_inv.reshape(-1)
+    # groups (row, alt), sorted by (row, alt) (_pairs: np.unique(axis=0) of the pairs, on one integer key)
+    ra, ra_inv = _pairs(row, alt)
     nra = len(ra)
     Hs = np.zeros(nra)
     np.add.at(Hs, ra_inv, h)
     Ns = np.zeros(nra, np.int64)
     np.add.at(Ns, ra_inv, 1)
     # streams within (row, alt)
-    rs, rs_inv = np.unique(np.stack([ra_inv, st], 1), axis=0, return_inverse=True)
-    rs_inv = rs_inv.reshape(-1)
+    rs, rs_inv = _pairs(ra_inv, st)
     Ss = np.zeros(len(rs))
     np.add.at(Ss, rs_inv, d)
     g0 = np.zeros(nra)
@@ -162,6 +224,7 @@ class OpCache:
         self.db.execute("CREATE TABLE IF NOT EXISTS op2 (scope TEXT, name TEXT, k BLOB, v BLOB, PRIMARY KEY (scope, k))")
         self.db.execute("CREATE INDEX IF NOT EXISTS op2_name ON op2 (scope, name)")
         self.pending = []
+        self._pend = {}          # key blob -> value blob of pending (get_many looks them up without a scan)
         self.last = 0.0
 
     def due(self):
@@ -175,9 +238,10 @@ class OpCache:
         if not ks:
             return out
         blobs = {pickle.dumps(k, 4): k for k in ks}
-        for _, _, kb, vb in self.pending:
-            if kb in blobs:
-                out[blobs[kb]] = pickle.loads(vb)
+        for kb, k in blobs.items():
+            vb = self._pend.get(kb)
+            if vb is not None:
+                out[k] = pickle.loads(vb)
         bl = list(blobs)
         for c0 in range(0, len(bl), 500):
             chunk = bl[c0:c0 + 500]
@@ -199,7 +263,9 @@ class OpCache:
         return out
 
     def put(self, k, v):
-        self.pending.append((self.scope, k[0], pickle.dumps(k, 4), pickle.dumps(v, 4)))
+        kb, vb = pickle.dumps(k, 4), pickle.dumps(v, 4)
+        self.pending.append((self.scope, k[0], kb, vb))
+        self._pend.setdefault(kb, vb)
 
     def flush(self):
         if not self.pending:
@@ -209,6 +275,7 @@ class OpCache:
             self.db.executemany("INSERT OR IGNORE INTO op2 VALUES (?, ?, ?, ?)", self.pending)
             self.db.execute("COMMIT")
             self.pending = []
+            self._pend = {}
             import time
             self.last = time.time()
         except sqlite3.OperationalError as e:       # busy: keep them for the next flush
@@ -408,3 +475,177 @@ class StatsMemo:
                 self.db.execute("ROLLBACK")
             except sqlite3.OperationalError:
                 pass
+
+
+# ------------------------------------------------------------------------------------------ lowering cache
+# THETA_READS[0]: stepmodel.price_launches calls so far. A lowering that resolves a runtime choice at the theta
+# (recipe _cat's cheapest cuBLAS alt, _arch_deepseek_v4's bf16 GEMM) prices through it, so a lowering that leaves
+# the count unchanged did not read the theta and its launches are the same at every theta.
+THETA_READS = [0]
+LOWERCACHE_FORMAT = 1
+_LC_INT = ("alt", "stream")
+
+
+def lowering_digest(exp_dir):
+    """Every source a lowering can depend on, by path relative to the experiment dir (a frozen copy of the same
+    code has the same digest): the import closure (inv/lowercache.py) of the experiment modules loaded in this
+    process (the entry script excepted, also under cProfile: it lowers nothing) and of every recipe, their data dependencies, and the
+    lowering data (lowering/ YAML and descriptors)."""
+    import glob
+    import lowercache
+    root = os.path.realpath(exp_dir)
+    main = {os.path.realpath(f) for f in (getattr(sys.modules.get("__main__"), "__file__", None), sys.argv[0]) if f}
+    paths = set()
+    for m in list(sys.modules.values()):
+        f = getattr(m, "__file__", None)
+        if f and f.endswith(".py"):
+            f = os.path.realpath(f)
+            if f.startswith(root + os.sep) and f not in main:
+                paths.add(f)
+    paths |= {os.path.realpath(p) for p in glob.glob(os.path.join(exp_dir, "step", "recipes", "*.py"))}
+    if os.environ.get("STEPMODEL_SCOPE_DEBUG"):
+        print("LOWERING SOURCES", sorted(os.path.relpath(p, root) for p in paths), file=sys.stderr)
+    h = hashlib.sha256(lowercache.sources_digest(sorted(paths), exp_dir).encode())
+    for pat in ("lowering/*.yaml", "lowering/descriptors/**/*"):
+        for p in sorted(glob.glob(os.path.join(exp_dir, pat), recursive=True)):
+            if os.path.isfile(p):
+                with open(p, "rb") as f:
+                    h.update(os.path.relpath(p, exp_dir).encode() + b"\0" + f.read() + b"\0")
+    return h.hexdigest()
+
+
+class LowerCache:
+    """Persistent cache of lowered launches: (scope, op name, key) -> the numeric launch fields pricing reads
+    (launch.NUM as float64, alt and stream as int64), in the lowering's launch order. Two scopes: `free` (code,
+    graph, resolved config, recipe, MoE draws, library versions) for a key whose lowering read no theta, and
+    `theta` (free + the theta file's bytes) for one that did (THETA_READS). A theta-only change therefore
+    re-lowers only the keys that resolved a choice at the theta and re-prices the rest from the cache.
+    Entries are blocks (one per lowering call), zlib-compressed pickles written to a temporary name and renamed
+    into <root>/<scope>/<op>/, so concurrent writers never expose a partial block."""
+
+    def __init__(self, root, free, theta):
+        self.root, self.free, self.theta = root, free, theta
+        self.num = [c for c in launch.NUM if c not in _LC_INT]
+        self.blocks = []
+        self.idx = {}          # op name -> {key: (block, start, stop)}
+        self.stats = {"hit": 0, "lowered": 0, "theta_keys": 0}
+
+    def _dir(self, scope, name):
+        return os.path.join(self.root, scope[:40], hashlib.sha256(name.encode()).hexdigest()[:24])
+
+    def _register(self, name, blk):
+        b = len(self.blocks)
+        self.blocks.append(blk)
+        d = self.idx[name]
+        c = blk["cuts"]
+        for i, k in enumerate(blk["keys"]):
+            d.setdefault(k, (b, int(c[i]), int(c[i + 1])))
+
+    def index(self, name):
+        d = self.idx.get(name)
+        if d is None:
+            import glob
+            import zlib
+            self.idx[name] = d = {}
+            for scope in (self.free, self.theta):
+                for p in sorted(glob.glob(os.path.join(self._dir(scope, name), "*.blk"))):
+                    try:
+                        with open(p, "rb") as f:
+                            blk = pickle.loads(zlib.decompress(f.read()))
+                    except Exception:      # an unreadable block is a miss, never an error
+                        continue
+                    if blk.get("format") == LOWERCACHE_FORMAT and blk.get("num_cols") == self.num:
+                        self._register(name, blk)
+        return d
+
+    def missing(self, name, keys):
+        d = self.index(name)
+        return [k for k in keys if k not in d]
+
+    def add(self, name, keys, L, used):
+        """Store the launches of keys (L row i = keys[i]); used[i]: the lowering of keys[i] read the theta."""
+        import uuid
+        import zlib
+        n = len(keys)
+        if L is None or not len(L):
+            num = np.zeros((0, len(self.num)))
+            ints = np.zeros((0, len(_LC_INT)), np.int64)
+            row = np.zeros(0, np.int64)
+        else:
+            row = L["row"].to_numpy(np.int64)
+            order = np.argsort(row, kind="stable")      # each key's launches contiguous, in lowering order
+            row = row[order]
+            num = np.ascontiguousarray(L[self.num].to_numpy(float)[order])
+            ints = np.ascontiguousarray(np.stack([L[c].to_numpy(np.int64) for c in _LC_INT], 1)[order])
+        cuts = np.searchsorted(row, np.arange(n + 1))
+        used = np.asarray(used, bool)
+        self.stats["lowered"] += n
+        self.stats["theta_keys"] += int(used.sum())
+        for scope, sel in ((self.free, ~used), (self.theta, used)):
+            J = np.nonzero(sel)[0]
+            if not len(J):
+                continue
+            lens = cuts[J + 1] - cuts[J]
+            take = np.repeat(cuts[J] - np.concatenate([[0], np.cumsum(lens)[:-1]]), lens) + np.arange(lens.sum())
+            blk = dict(format=LOWERCACHE_FORMAT, num_cols=self.num, keys=[keys[j] for j in J],
+                       cuts=np.concatenate([[0], np.cumsum(lens)]).astype(np.int64), num=num[take], ints=ints[take])
+            self._register(name, blk)
+            d = self._dir(scope, name)
+            try:
+                os.makedirs(d, exist_ok=True)
+                p = os.path.join(d, uuid.uuid4().hex + ".blk")
+                with open(p + ".tmp", "wb") as f:
+                    f.write(zlib.compress(pickle.dumps(blk, 4), 1))
+                os.replace(p + ".tmp", p)
+            except OSError as e:          # a full or read-only disk costs speed, never a price
+                print(f"stepmodel: lowering cache write failed ({e})", file=sys.stderr)
+
+    def frame(self, name, keys):
+        """The launches of keys (all held), row i = keys[i]: the numeric fields pricing reads."""
+        d = self.idx[name]
+        self.stats["hit"] += len(keys)
+        by = {}
+        for i, k in enumerate(keys):
+            b, s, e = d[k]
+            if e > s:
+                by.setdefault(b, []).append((i, s, e))
+        nums, ints, rows = [], [], []
+        for b, lst in by.items():
+            a = np.asarray(lst, np.int64)
+            lens = a[:, 2] - a[:, 1]
+            take = np.repeat(a[:, 1] - np.concatenate([[0], np.cumsum(lens)[:-1]]), lens) + np.arange(lens.sum())
+            B = self.blocks[b]
+            nums.append(B["num"][take])
+            ints.append(B["ints"][take])
+            rows.append(np.repeat(a[:, 0], lens))
+        if nums:
+            num, it, row = np.concatenate(nums), np.concatenate(ints), np.concatenate(rows)
+        else:
+            num, it, row = np.zeros((0, len(self.num))), np.zeros((0, len(_LC_INT)), np.int64), np.zeros(0, np.int64)
+        out = {"row": row}
+        for j, c in enumerate(self.num):
+            out[c] = num[:, j]
+        for j, c in enumerate(_LC_INT):
+            out[c] = it[:, j]
+        return pd.DataFrame(out, copy=False)
+
+
+def lowercache_root():
+    return os.environ.get("STEPMODEL_LOWERCACHE_DIR", os.path.expanduser("~/.cache/blis-invariance/lowercache-ir"))
+
+
+def lowercache_scopes(exp_dir, recipe_name, theta_path, graph_dir, cfg):
+    """(free, theta) scope digests of LowerCache."""
+    h = hashlib.sha256()
+    h.update(json.dumps([LOWERCACHE_FORMAT, lowering_digest(exp_dir), recipe_name, DRAWS, sys.version,
+                         np.__version__, pd.__version__, torch.__version__, os.environ.get("STEPMODEL_SLOW", "")]).encode())
+    for fn in ("graph.yaml", "config.json"):
+        p = os.path.join(graph_dir, fn)
+        if os.path.exists(p):
+            with open(p, "rb") as f:
+                h.update(fn.encode() + b"\0" + f.read())
+    h.update(json.dumps(cfg, sort_keys=True, default=str).encode())
+    free = h.hexdigest()
+    with open(theta_path, "rb") as f:
+        th = hashlib.sha256(f.read()).hexdigest()
+    return free, hashlib.sha256((free + th).encode()).hexdigest()
