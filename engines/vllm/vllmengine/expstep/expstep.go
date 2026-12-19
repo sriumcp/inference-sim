@@ -21,9 +21,6 @@ import (
 	"reflect"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
-	"github.com/inference-sim/inference-sim/substrate/kernel/v2/compose"
-	"github.com/inference-sim/inference-sim/substrate/kernel/v2/hw"
-	"github.com/inference-sim/inference-sim/substrate/kernel/v2/program"
 )
 
 // Version is the IR format this evaluator reads (step/IR.md).
@@ -47,12 +44,13 @@ type Model struct {
 	q, mnbt, mns, maxCap, decMax int
 	fullG, fullH, tG, tH         []float64
 	bpwG, bpwH, begG, begH       []float64
-	// step is the composition (step/compose.py: max(G, H + chain, update)) as a layered-model step
-	// program evaluated by its composer; dur is its scratch: the segments' priced shares.
-	step               *compose.Step
-	dur                []float64
-	e                  coefs
-	decSizes, tokSizes []int
+	replays                      [3]float64
+	chain                        [][2]float64
+	update                       [2]float64
+	tPy, tDrv                    float64
+	pyops                        [3]float64
+	e                            coefs
+	decSizes, tokSizes           []int
 	// ops are the closed-form ops (attention families, 2-D count ops) in the IR's order; inFull[i]
 	// says op i is priced in FULL mode too (a context-keyed op), else FULL mode has it in fullG/H.
 	ops    []Op
@@ -138,11 +136,28 @@ func floats(s string) ([]float64, error) {
 	return out, nil
 }
 
-// coefsFrom builds the evaluator's coefficients from exp(theta) by launch.NAMES name and the chip
-// (Layer 1 of the layered model, hw.FromNames).
+// coefsFrom builds the evaluator's coefficients from exp(theta) by launch.NAMES name and the chip.
 func coefsFrom(c, chip map[string]float64) (coefs, error) {
-	h, err := hw.FromNames(c, chip)
-	return coefs{h}, err
+	need := []string{"eps_bf16", "eps_fp8", "eps_tf32", "eps_cc", "sfu_rate", "eta_hbm", "bw_sm", "l2bw", "lat", "c_cta",
+		"t_launch", "t_host", "link_bw", "link_alpha", "nvls_bw", "net_bw", "net_alpha", "pcie_bw", "pcie_alpha",
+		"comm_bw_sm", "eps_mma2", "t_pyop", "t_chain", "p"}
+	for _, k := range need {
+		if _, ok := c[k]; !ok {
+			return coefs{}, fmt.Errorf("coef %s missing", k)
+		}
+	}
+	for _, k := range []string{"sms", "bf16", "fp8", "tf32", "fp32", "hbm"} {
+		if chip[k] <= 0 {
+			return coefs{}, fmt.Errorf("chip %s missing", k)
+		}
+	}
+	return coefs{epsBF16: c["eps_bf16"], epsFP8: c["eps_fp8"], epsTF32: c["eps_tf32"], epsCC: c["eps_cc"],
+		sfuRate: c["sfu_rate"], etaHBM: c["eta_hbm"], bwSM: c["bw_sm"], l2bw: c["l2bw"], lat: c["lat"],
+		cCTA: c["c_cta"], tLaunch: c["t_launch"], tHost: c["t_host"], linkBW: c["link_bw"],
+		linkAlpha: c["link_alpha"], nvlsBW: c["nvls_bw"], netBW: c["net_bw"], netAlpha: c["net_alpha"],
+		pcieBW: c["pcie_bw"], pcieAlpha: c["pcie_alpha"], commBWSM: c["comm_bw_sm"], epsMMA2: c["eps_mma2"],
+		tPyop: c["t_pyop"], tChain: c["t_chain"], p: c["p"],
+		sms: chip["sms"], bf16: chip["bf16"], fp8: chip["fp8"], tf32: chip["tf32"], fp32: chip["fp32"], hbm: chip["hbm"]}, nil
 }
 
 // Load reads a step IR file.
@@ -166,22 +181,22 @@ func Load(path string) (*Model, error) {
 	}
 	m := &Model{path: path, sha: hex.EncodeToString(sum[:]), init: f.Init,
 		q: f.Cfg.Q, mnbt: f.Cfg.MNBT, mns: f.Cfg.MNS, maxCap: f.Cfg.MaxCapture, decMax: f.Cfg.DecMaxReqs,
-	}
+		chain: f.Compose.Chain, update: f.Compose.Update, tPy: f.Compose.TPyop}
 	if f.Compose.TDrv == nil {
 		return nil, fmt.Errorf("expstep: %s: compose has no t_drv", path)
 	}
-	var replays, pyops [3]float64
+	m.tDrv = *f.Compose.TDrv
 	for i, k := range []string{"FULL", "PIECEWISE", "EAGER"} {
 		v, ok := f.Compose.Replays[k]
 		if !ok {
 			return nil, fmt.Errorf("expstep: %s: compose.replays has no %s", path, k)
 		}
-		replays[i] = v
+		m.replays[i] = v
 		p, ok := f.Compose.PyOps[k]
 		if !ok {
 			return nil, fmt.Errorf("expstep: %s: compose.pyops has no %s", path, k)
 		}
-		pyops[i] = p
+		m.pyops[i] = p
 	}
 	for name, dst := range map[string]*[]float64{"full_G": &m.fullG, "full_H": &m.fullH, "T_G": &m.tG, "T_H": &m.tH,
 		"Bpw_G": &m.bpwG, "Bpw_H": &m.bpwH, "Beg_G": &m.begG, "Beg_H": &m.begH} {
@@ -199,15 +214,6 @@ func Load(path string) (*Model, error) {
 	if m.e, err = coefsFrom(f.Coef, f.Chip); err != nil {
 		return nil, fmt.Errorf("expstep: %s: %w", path, err)
 	}
-	// The composition's host terms are θ's t_pyop and the derived t_drv: one definition, in Layer 1.
-	if f.Compose.TPyop != m.e.TPyop {
-		return nil, fmt.Errorf("expstep: %s: compose.t_pyop %v is not θ's t_pyop %v", path, f.Compose.TPyop, m.e.TPyop)
-	}
-	m.e.TDrv = *f.Compose.TDrv
-	if m.step, err = compose.NewStep(composition(replays, pyops, f.Compose.Chain, f.Compose.Update)); err != nil {
-		return nil, fmt.Errorf("expstep: %s: %w", path, err)
-	}
-	m.dur = make([]float64, segments)
 	m.decSizes, m.tokSizes = f.Cfg.DecSizes, f.Cfg.TokSizes
 	for _, t := range f.Templates {
 		var h TemplateHead
@@ -279,8 +285,6 @@ func (m *Model) Clone() *Model {
 	for i, o := range m.ops {
 		c.ops[i] = o.clone()
 	}
-	c.step = m.step.Clone()
-	c.dur = make([]float64, segments)
 	c.last = nil
 	c.lastT = 0
 	return &c
@@ -411,43 +415,23 @@ func (m *Model) price(reqs []engine.Scheduled) float64 {
 		G += pg
 		H += ph
 	}
-	m.dur[segDevice], m.dur[segHost], m.dur[segChain], m.dur[segUpdate] = G, H, 0, 0
-	t := m.step.Seconds(&m.e.Hardware, program.Mode(g.mode), int64(g.B), m.dur)
+	H += m.replays[g.mode] * m.tDrv
+	H += m.pyops[g.mode] * m.tPy
+	fB := float64(g.B)
+	chain := 0.0
+	for i, c := range m.chain {
+		if i == 0 {
+			chain = (c[0] + c[1]*fB) * m.tPy
+		} else {
+			chain += (c[0] + c[1]*fB) * m.tPy
+		}
+	}
+	upd := (m.update[0] + m.update[1]*fB) * m.tPy
+	t := math.Max(math.Max(G, H+chain), upd)
 	if math.IsNaN(t) || t <= 0 || math.IsInf(t, 0) {
 		panic(fmt.Errorf("expstep: %s: step price %v for %d requests, %d tokens (an IR table entry the lowering did not reach)", m.path, t, g.B, g.T))
 	}
 	return t
-}
-
-// The composition's segments: the device stream; the host's issue path; the chain of host work
-// that follows it; the update, concurrent with both.
-const (
-	segDevice = iota
-	segHost
-	segChain
-	segUpdate
-	segments
-)
-
-// composition is step/compose.py's form as a step program: t = max(G, H + chain, update), with
-// H += replays[mode] t_drv + pyops[mode] t_pyop, chain = sum (c0 + c1 B) t_pyop and update =
-// (u0 + u1 B) t_pyop, each a count times a θ term (modeFull, modePiecewise, modeEager are the
-// program's modes in order).
-func composition(replays, pyops [3]float64, chain [][2]float64, update [2]float64) *program.StepProgram {
-	p := &program.StepProgram{Segments: make([]program.Segment, segments)}
-	p.Segments[segChain].After = []program.SegmentID{segHost}
-	for mode := range 3 {
-		h := []program.HostAction{
-			{Seg: segHost, Term: hw.TermTDrv, Count: program.Count{Const: replays[mode]}},
-			{Seg: segHost, Term: hw.TermTPyop, Count: program.Count{Const: pyops[mode]}},
-		}
-		for _, c := range chain {
-			h = append(h, program.HostAction{Seg: segChain, Term: hw.TermTPyop, Count: program.Count{Const: c[0], PerRequest: c[1]}})
-		}
-		h = append(h, program.HostAction{Seg: segUpdate, Term: hw.TermTPyop, Count: program.Count{Const: update[0], PerRequest: update[1]}})
-		p.Host[mode] = h
-	}
-	return p
 }
 
 // Duration is the step's duration in microseconds, at least one, as the pipe hook rounded it.

@@ -55,13 +55,13 @@ func TestEvaluatorFixture(t *testing.T) {
 }
 
 func launchField(l *launch, name string) (*float64, bool) {
-	m := map[string]*float64{"grid": &l.Grid, "occ": &l.Occ, "units": &l.Units, "u_tc_bf16": &l.TCBF16,
-		"u_tc_fp8": &l.TCFP8, "u_tc_tf32": &l.TCTF32, "u_cc": &l.CC, "u_sfu": &l.SFU, "skew": &l.Skew,
-		"hbm_bytes": &l.HBM, "l2_bytes": &l.L2, "dep": &l.Dep, "graph": &l.Graph, "link_bytes": &l.LinkBytes,
-		"link_steps": &l.LinkSteps, "nvls_bytes": &l.NVLSBytes, "net_bytes": &l.NetBytes, "net_steps": &l.NetSteps,
-		"pcie_bytes": &l.PCIeBytes, "pcie_steps": &l.PCIeSteps, "comm_sms": &l.CommSMs, "mma_v2": &l.MMAV2,
-		"ilp": &l.ILP, "host_ops": &l.HostOps, "u_chain": &l.UChain, "u_gdep": &l.UGdep, "u_mchain": &l.UMchain,
-		"smem_bytes": &l.Smem}
+	m := map[string]*float64{"grid": &l.grid, "occ": &l.occ, "units": &l.units, "u_tc_bf16": &l.tcBF16,
+		"u_tc_fp8": &l.tcFP8, "u_tc_tf32": &l.tcTF32, "u_cc": &l.cc, "u_sfu": &l.sfu, "skew": &l.skew,
+		"hbm_bytes": &l.hbm, "l2_bytes": &l.l2, "dep": &l.dep, "graph": &l.graph, "link_bytes": &l.linkBytes,
+		"link_steps": &l.linkSteps, "nvls_bytes": &l.nvlsBytes, "net_bytes": &l.netBytes, "net_steps": &l.netSteps,
+		"pcie_bytes": &l.pcieBytes, "pcie_steps": &l.pcieSteps, "comm_sms": &l.commSMs, "mma_v2": &l.mmaV2,
+		"ilp": &l.ilp, "host_ops": &l.hostOps, "u_chain": &l.uChain, "u_gdep": &l.uGdep, "u_mchain": &l.uMchain,
+		"smem_bytes": &l.smem}
 	p, ok := m[name]
 	return p, ok
 }

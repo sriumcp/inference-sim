@@ -88,13 +88,13 @@ func (o *gdnOp) lBeta(Pp int) launch {
 func (o *gdnOp) lSig(b int) launch {
 	Hk, Hv := o.hk, o.hv
 	k := newLaunch()
-	k.Grid = (128.0 / 32) * float64(b) * float64(Hv)
-	k.Units, k.Occ = k.Grid, 4
-	k.CC = 32.0*128*8/4 + 2*128*4
-	k.SFU = 6
-	k.HBM = float64(b*Hv*128*128*4*2 + b*(2*Hk+Hv)*128*2 + b*Hv*128*2 + b*Hv*2*2)
-	k.L2 = k.HBM + k.Grid*2*128*2
-	k.Dep, k.Graph = 3, 0
+	k.grid = (128.0 / 32) * float64(b) * float64(Hv)
+	k.units, k.occ = k.grid, 4
+	k.cc = 32.0*128*8/4 + 2*128*4
+	k.sfu = 6
+	k.hbm = float64(b*Hv*128*128*4*2 + b*(2*Hk+Hv)*128*2 + b*Hv*128*2 + b*Hv*2*2)
+	k.l2 = k.hbm + k.grid*2*128*2
+	k.dep, k.graph = 3, 0
 	return k
 }
 
@@ -109,12 +109,12 @@ func (o *gdnOp) lConvMixed(bd, qd, bp, sqp, Pp int) launch {
 	T := bd*qd + Pp
 	grid := (bd*qd + bp*int(math.Ceil(float64(sqp)/8))) * int(math.Ceil(float64(C)/256))
 	l := newLaunch()
-	l.Grid = float64(grid)
-	l.Units, l.Occ = l.Grid, 8
-	l.CC = float64(8 * 256 * (2*W + 4))
-	l.SFU = float64(8 * 256 * 2)
-	l.HBM = float64(T*C*4 + (bd+bp)*C*(W-1)*4 + C*W*2)
-	l.L2, l.Dep, l.Graph = l.HBM, 3, 0
+	l.grid = float64(grid)
+	l.units, l.occ = l.grid, 8
+	l.cc = float64(8 * 256 * (2*W + 4))
+	l.sfu = float64(8 * 256 * 2)
+	l.hbm = float64(T*C*4 + (bd+bp)*C*(W-1)*4 + C*W*2)
+	l.l2, l.dep, l.graph = l.hbm, 3, 0
 	return l
 }
 
@@ -127,13 +127,13 @@ func (o *gdnOp) lConvPrefill(bp, sqp, Pp int) launch {
 	T := B * L
 	hbm := T*fC*2*2 + B*fC*(fW-1)*2 + fC*fW*2
 	l := newLaunch()
-	l.Grid, l.Units, l.Occ = grid, grid, 8
-	l.CC = 8 * 256 * (2*fW + 4)
-	l.SFU = 8 * 256 * 2
-	l.L2 = hbm + grid*(fW-1)*256*2*1.0
-	l.UGdep = 2 + math.Min(L, 8)
-	l.HBM = hbm + float64(Pp*(C*2+Hv*8))
-	l.Graph = 0
+	l.grid, l.units, l.occ = grid, grid, 8
+	l.cc = 8 * 256 * (2*fW + 4)
+	l.sfu = 8 * 256 * 2
+	l.l2 = hbm + grid*(fW-1)*256*2*1.0
+	l.uGdep = 2 + math.Min(L, 8)
+	l.hbm = hbm + float64(Pp*(C*2+Hv*8))
+	l.graph = 0
 	return l
 }
 
@@ -168,12 +168,12 @@ func ewr(elems, rbytes, wbytes, cc, sfu, gr float64) launch {
 	el := math.Max(elems, 1.0)
 	grid := math.Max(1.0, math.Ceil(el/(256*8)))
 	l := newLaunch()
-	l.Grid, l.Units, l.Occ = grid, grid, 8
-	l.CC = cc * el / grid
-	l.SFU = sfu * el / grid
-	l.HBM = rbytes + wbytes
-	l.L2 = l.HBM
-	l.Graph = gr
+	l.grid, l.units, l.occ = grid, grid, 8
+	l.cc = cc * el / grid
+	l.sfu = sfu * el / grid
+	l.hbm = rbytes + wbytes
+	l.l2 = l.hbm
+	l.graph = gr
 	return l
 }
 
@@ -232,33 +232,33 @@ func (o *gdnOp) launches(bd, qd, bp, sqp, Pp int, gr float64) []launch {
 			// gdn_spec_decode
 			fb := float64(bd)
 			l := o.convUpdate(fb, float64(C*qd), fW)
-			l.Graph = gr
+			l.graph = gr
 			ls = append(ls, l)
 			k := newLaunch()
-			k.Grid = float64(bd * Hv)
-			k.Units, k.Occ = k.Grid, 2
-			k.CC = float64(qd*128*128*8) / 1
-			k.SFU = float64(qd * 8)
-			k.UChain = float64(qd)
-			k.HBM = float64(bd*Hv*128*128*4*2 + bd*qd*((2*Hk+Hv)*128*2+Hv*128*2+Hv*4) + bd*Hv*128*128*4*(qd-1))
-			k.L2 = k.HBM
-			k.Dep = float64(2 + qd)
-			k.Graph = gr
+			k.grid = float64(bd * Hv)
+			k.units, k.occ = k.grid, 2
+			k.cc = float64(qd*128*128*8) / 1
+			k.sfu = float64(qd * 8)
+			k.uChain = float64(qd)
+			k.hbm = float64(bd*Hv*128*128*4*2 + bd*qd*((2*Hk+Hv)*128*2+Hv*128*2+Hv*4) + bd*Hv*128*128*4*(qd-1))
+			k.l2 = k.hbm
+			k.dep = float64(2 + qd)
+			k.graph = gr
 			return append(ls, k)
 		}
 		l := o.convUpdate(float64(bd), fC, fW)
-		l.Graph = gr
+		l.graph = gr
 		ls = append(ls, l)
 		// _packed_decode
 		b := bd
 		k := newLaunch()
-		k.Grid = (128.0 / 4) * float64(b) * float64(Hv)
-		k.Units, k.Occ = k.Grid, 16
-		k.CC = float64(4*128*8 + 2*128*4)
-		k.SFU = 6
-		k.HBM = float64(b*Hv*128*128*4*2 + b*(2*Hk+Hv)*128*2 + b*Hv*128*2 + b*Hv*2*2)
-		k.L2 = k.HBM + k.Grid*2*128*2
-		k.Dep, k.Graph = 3, gr
+		k.grid = (128.0 / 4) * float64(b) * float64(Hv)
+		k.units, k.occ = k.grid, 16
+		k.cc = float64(4*128*8 + 2*128*4)
+		k.sfu = 6
+		k.hbm = float64(b*Hv*128*128*4*2 + b*(2*Hk+Hv)*128*2 + b*Hv*128*2 + b*Hv*2*2)
+		k.l2 = k.hbm + k.grid*2*128*2
+		k.dep, k.graph = 3, gr
 		return append(ls, k)
 	}
 	if bd == 0 {
@@ -280,13 +280,13 @@ func (o *gdnOp) launches(bd, qd, bp, sqp, Pp int, gr float64) []launch {
 // convUpdate is _g_conv_update_triton(B, C, W).
 func (o *gdnOp) convUpdate(B, C, W float64) launch {
 	l := newLaunch()
-	l.Grid = B * math.Ceil(C/256)
-	l.Units, l.Occ = l.Grid, 8
-	l.CC = 256 * (2*W + 4)
-	l.SFU = 256 * 2
-	l.HBM = B*C*2*2 + B*C*(W-1)*2*2 + C*W*2
-	l.L2 = l.HBM
-	l.UGdep = 4
+	l.grid = B * math.Ceil(C/256)
+	l.units, l.occ = l.grid, 8
+	l.cc = 256 * (2*W + 4)
+	l.sfu = 256 * 2
+	l.hbm = B*C*2*2 + B*C*(W-1)*2*2 + C*W*2
+	l.l2 = l.hbm
+	l.uGdep = 4
 	return l
 }
 
@@ -303,14 +303,14 @@ func fiFused(B, L, Hk, Hv float64) launch {
 	nch := math.Ceil(L / gC)
 	hbm, l2 := fiIO(B, L, Hk, Hv)
 	l := newLaunch()
-	l.Grid = B * Hv
-	l.Units, l.Occ = l.Grid, 1
-	l.TCBF16 = nch * gFCHUNK
-	l.CC = nch * gCCCHUNK
-	l.SFU = nch * gSFUCHNK
-	l.HBM, l.L2 = hbm, l2
-	l.Dep, l.UChain, l.ILP = 2, 5*nch, 2.0
-	l.Graph = 0
+	l.grid = B * Hv
+	l.units, l.occ = l.grid, 1
+	l.tcBF16 = nch * gFCHUNK
+	l.cc = nch * gCCCHUNK
+	l.sfu = nch * gSFUCHNK
+	l.hbm, l.l2 = hbm, l2
+	l.dep, l.uChain, l.ilp = 2, 5*nch, 2.0
+	l.graph = 0
 	return l
 }
 
@@ -328,22 +328,22 @@ func (o *gdnOp) fiChunk(ls []launch, B, L float64, Pp int) []launch {
 	bpc := ccp / 64
 	st := Hv * gD * gD * 4
 	l := newLaunch()
-	l.Grid = Hv * nblk * B
-	l.Units, l.Occ = l.Grid, 4
-	l.TCBF16 = gFC2 + third
-	l.CC = third / 4
-	l.SFU = 64 * 64
-	l.HBM = T*Hk*gD*2 + T*Hv*4 + T*Hv*64*4
-	l.L2 = T*Hv*gD*2 + T*Hv*4 + T*Hv*64*4
+	l.grid = Hv * nblk * B
+	l.units, l.occ = l.grid, 4
+	l.tcBF16 = gFC2 + third
+	l.cc = third / 4
+	l.sfu = 64 * 64
+	l.hbm = T*Hk*gD*2 + T*Hv*4 + T*Hv*64*4
+	l.l2 = T*Hv*gD*2 + T*Hv*4 + T*Hv*64*4
 	ls = append(ls, l)
 	fBlk := 2*gFC2 + 2*(2*gD*gD*64) + 2*(2*gD*gD*gD)
 	l = newLaunch()
-	l.Grid = Hv * ncp * B
-	l.Units, l.Occ = l.Grid, 1
-	l.TCBF16 = bpc * fBlk
-	l.SFU = bpc * 64
-	l.HBM = T*(Hk+Hv)*gD*2 + T*Hv*64*4 + T*Hv*4 + B*ncp*st*2
-	l.L2 = l.HBM
+	l.grid = Hv * ncp * B
+	l.units, l.occ = l.grid, 1
+	l.tcBF16 = bpc * fBlk
+	l.sfu = bpc * 64
+	l.hbm = T*(Hk+Hv)*gD*2 + T*Hv*64*4 + T*Hv*4 + B*ncp*st*2
+	l.l2 = l.hbm
 	ls = append(ls, l)
 	rows := 2.0
 	if Hv <= 8 {
@@ -354,30 +354,30 @@ func (o *gdnOp) fiChunk(ls []launch, B, L float64, Pp int) []launch {
 	simt := Hv <= 16
 	fFix := ncp * 2 * (gD * gD * gD) / rows
 	l = newLaunch()
-	l.Grid = B * Hv * rows
-	l.Units = l.Grid
+	l.grid = B * Hv * rows
+	l.units = l.grid
 	if simt {
-		l.Occ, l.CC = 8, fFix
+		l.occ, l.cc = 8, fFix
 	} else {
-		l.Occ, l.TCTF32 = 2, fFix
+		l.occ, l.tcTF32 = 2, fFix
 	}
-	l.HBM = B*ncp*st*3 + B*st*2
-	l.L2 = l.HBM
-	l.Dep = ncp
+	l.hbm = B*ncp*st*3 + B*st*2
+	l.l2 = l.hbm
+	l.dep = ncp
 	ls = append(ls, l)
 	hbm, l2 := fiIO(B, L, Hk, Hv)
 	l = newLaunch()
-	l.Grid = Hv * ncp * B
-	l.Units, l.Occ = l.Grid, 1
-	l.TCBF16 = bpc * (gFCHUNK - gFC2)
-	l.CC = bpc * (gCCCHUNK - third)
-	l.SFU = bpc * gSFUCHNK
-	l.HBM = hbm + T*Hv*64*4 + B*ncp*st
-	l.L2 = l2 + T*Hv*64*4 + B*ncp*st
-	l.Dep = 2
+	l.grid = Hv * ncp * B
+	l.units, l.occ = l.grid, 1
+	l.tcBF16 = bpc * (gFCHUNK - gFC2)
+	l.cc = bpc * (gCCCHUNK - third)
+	l.sfu = bpc * gSFUCHNK
+	l.hbm = hbm + T*Hv*64*4 + B*ncp*st
+	l.l2 = l2 + T*Hv*64*4 + B*ncp*st
+	l.dep = 2
 	ls = append(ls, l)
 	for i := len(ls) - 4; i < len(ls); i++ {
-		ls[i].Graph = 0
+		ls[i].graph = 0
 	}
 	return ls
 }

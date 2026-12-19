@@ -72,19 +72,19 @@ func ew(elems, rbytes, wbytes, cc float64) launch {
 	el := math.Max(elems, 1.0)
 	grid := math.Max(1.0, math.Ceil(el/(256*8)))
 	l := newLaunch()
-	l.Grid, l.Units, l.Occ = grid, grid, 8
-	l.CC = cc * el / grid
-	l.SFU = 0.0 * el / grid
-	l.HBM = rbytes + wbytes
-	l.L2 = l.HBM
-	l.Graph = 0
+	l.grid, l.units, l.occ = grid, grid, 8
+	l.cc = cc * el / grid
+	l.sfu = 0.0 * el / grid
+	l.hbm = rbytes + wbytes
+	l.l2 = l.hbm
+	l.graph = 0
 	return l
 }
 
 func h2d(bytes float64) launch {
 	l := newLaunch()
-	l.Grid, l.Units, l.Occ = 1, 1, 1
-	l.PCIeBytes, l.PCIeSteps, l.HBM, l.L2, l.Graph = bytes, 1, bytes, bytes, 0
+	l.grid, l.units, l.occ = 1, 1, 1
+	l.pcieBytes, l.pcieSteps, l.hbm, l.l2, l.graph = bytes, 1, bytes, bytes, 0
 	return l
 }
 

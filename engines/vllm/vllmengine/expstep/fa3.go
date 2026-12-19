@@ -360,15 +360,15 @@ func (o *fa3Op) at(e *coefs, b, sq, sk, T int, graph bool) (float64, float64) {
 	n := 0
 	m := &o.buf[n]
 	*m = newLaunch()
-	m.Grid, m.Occ, m.Units = grid, 1.0, units
+	m.grid, m.occ, m.units = grid, 1.0, units
 	if o.elem == 1 {
-		m.TCFP8 = tc
+		m.tcFP8 = tc
 	} else {
-		m.TCBF16 = tc
+		m.tcBF16 = tc
 	}
-	m.CC, m.SFU, m.Skew = perCC*itMean, perSFU*itMean, skew
-	m.HBM, m.L2, m.Dep, m.ILP = hbm, l2, dep, ilp
-	m.UMchain, m.UGdep, m.Graph = chain*itMean, 0, gr // fa_core mchain_per_iter: dependent wgmma steps overlap the pipe time
+	m.cc, m.sfu, m.skew = perCC*itMean, perSFU*itMean, skew
+	m.hbm, m.l2, m.dep, m.ilp = hbm, l2, dep, ilp
+	m.uMchain, m.uGdep, m.graph = chain*itMean, 0, gr // fa_core mchain_per_iter: dependent wgmma steps overlap the pipe time
 	n++
 	if splits > 1 { // fa3_combine
 		kK := 128
@@ -382,16 +382,16 @@ func (o *fa3Op) at(e *coefs, b, sq, sk, T int, graph bool) (float64, float64) {
 		nrow := int64(b*sq) * int64(o.hq)
 		c := &o.buf[n]
 		*c = newLaunch()
-		c.Grid = float64(max(((nrow+int64(kM)-1)/int64(kM))*int64(ceilDiv(dv, kK)), 1))
-		c.Units = c.Grid
-		c.Occ = 4.0
-		c.CC = float64(splits*kM*kK) * 3.0
-		c.SFU = float64(splits * kM)
+		c.grid = float64(max(((nrow+int64(kM)-1)/int64(kM))*int64(ceilDiv(dv, kK)), 1))
+		c.units = c.grid
+		c.occ = 4.0
+		c.cc = float64(splits*kM*kK) * 3.0
+		c.sfu = float64(splits * kM)
 		rd := int64(splits) * nrow * int64(dv*4+4)
 		wr := nrow * int64(dv) * 2
-		c.HBM = float64(rd + wr)
-		c.L2 = c.HBM
-		c.Dep, c.Graph = 2.0, gr
+		c.hbm = float64(rd + wr)
+		c.l2 = c.hbm
+		c.dep, c.graph = 2.0, gr
 		n++
 	}
 	G, H := e.seq(o.buf[:n])
@@ -409,6 +409,6 @@ func (o *fa3Op) at(e *coefs, b, sq, sk, T int, graph bool) (float64, float64) {
 
 func tinyLaunch(dep, graph float64) launch {
 	l := newLaunch()
-	l.Grid, l.Units, l.Occ, l.CC, l.HBM, l.L2, l.Dep, l.Graph = 1, 1, 1, 64, 64, 64, dep, graph
+	l.grid, l.units, l.occ, l.cc, l.hbm, l.l2, l.dep, l.graph = 1, 1, 1, 64, 64, 64, dep, graph
 	return l
 }

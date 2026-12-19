@@ -48,10 +48,10 @@ type gemmJSON struct {
 
 func rowLaunch(r []float64) launch {
 	l := newLaunch()
-	l.Grid, l.Occ, l.Units, l.TCBF16, l.TCFP8, l.TCTF32, l.CC, l.SFU, l.Skew = r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8]
-	l.HBM, l.L2, l.Dep, l.LinkBytes, l.LinkSteps, l.NVLSBytes, l.NetBytes, l.NetSteps = r[9], r[10], r[11], r[12], r[13], r[14], r[15], r[16]
-	l.PCIeBytes, l.PCIeSteps, l.CommSMs, l.MMAV2, l.ILP, l.HostOps, l.UChain, l.UGdep = r[17], r[18], r[19], r[20], r[21], r[22], r[23], r[24]
-	l.UMchain, l.Smem = r[25], r[26]
+	l.grid, l.occ, l.units, l.tcBF16, l.tcFP8, l.tcTF32, l.cc, l.sfu, l.skew = r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8]
+	l.hbm, l.l2, l.dep, l.linkBytes, l.linkSteps, l.nvlsBytes, l.netBytes, l.netSteps = r[9], r[10], r[11], r[12], r[13], r[14], r[15], r[16]
+	l.pcieBytes, l.pcieSteps, l.commSMs, l.mmaV2, l.ilp, l.hostOps, l.uChain, l.uGdep = r[17], r[18], r[19], r[20], r[21], r[22], r[23], r[24]
+	l.uMchain, l.smem = r[25], r[26]
 	return l
 }
 
@@ -81,7 +81,7 @@ func loadGemm(g *gemmJSON, mnbt int, e *coefs, host [4]float64) (*gemmTab, error
 		t.dh[gi] = make([]float64, 2*n)
 		for i := 0; i < n; i++ {
 			l := rowLaunch(rows[i*nc : (i+1)*nc])
-			l.Graph = float64(gi)
+			l.graph = float64(gi)
 			t.dh[gi][2*i], t.dh[gi][2*i+1] = e.one(&l)
 		}
 	}
@@ -93,8 +93,8 @@ func loadGemm(g *gemmJSON, mnbt int, e *coefs, host [4]float64) (*gemmTab, error
 			}
 			i := g.Off[T]
 			l := rowLaunch(rows[i*nc : (i+1)*nc])
-			l.Graph = 0
-			l.HostOps = l.HostOps + host[v]
+			l.graph = 0
+			l.hostOps = l.hostOps + host[v]
 			t.first[v][2*T], t.first[v][2*T+1] = e.one(&l)
 		}
 	}
@@ -145,10 +145,10 @@ func lsEw(nbytes, elemBytes float64) launch {
 	nb := math.Max(nbytes, 1.0)
 	elems := nb / elemBytes
 	l := newLaunch()
-	l.Grid = math.Max(math.Ceil(elems/2048), 1)
-	l.Units, l.Occ = l.Grid, 8.0
-	l.CC, l.SFU = 2048*4.0, 2048*0.0
-	l.HBM, l.L2 = nb, nb
+	l.grid = math.Max(math.Ceil(elems/2048), 1)
+	l.units, l.occ = l.grid, 8.0
+	l.cc, l.sfu = 2048*4.0, 2048*0.0
+	l.hbm, l.l2 = nb, nb
 	return l
 }
 
@@ -160,14 +160,14 @@ func topkPerRow(rowsIn, Lin float64, topk int) launch {
 	short := L <= fk
 	l := newLaunch()
 	rd, lx := 2.0*1.0, L
-	l.CC, l.Dep = L*6*rd/2+float64(2048*11*4)*1.0, 1.0+2.0*1.0
+	l.cc, l.dep = L*6*rd/2+float64(2048*11*4)*1.0, 1.0+2.0*1.0
 	if short {
 		rd, lx = 0.0, 0
-		l.CC, l.Dep = fk, 1.0
+		l.cc, l.dep = fk, 1.0
 	}
-	l.HBM = rows*lx*4 + rows*fk*4
-	l.Grid, l.Units, l.Occ = rows, rows, 4.0
-	l.L2 = l.HBM + rows*L*4*math.Max(rd-1, 0)
+	l.hbm = rows*lx*4 + rows*fk*4
+	l.grid, l.units, l.occ = rows, rows, 4.0
+	l.l2 = l.hbm + rows*L*4*math.Max(rd-1, 0)
 	return l
 }
 
@@ -283,16 +283,16 @@ func init() {
 			ls[tlSave] = ew(float64(T*a.D*2), float64(T)*a.SSave/2, float64(T)*a.SSave/2, 4)
 			ls[tlISave] = ew(float64(T*a.IDD*2), float64(T)*a.SISave/2, float64(T)*a.SISave/2, 4)
 			q := newLaunch()
-			q.Grid, q.Occ, q.CC = float64(T*a.IH), 8, float64(a.IDD*6)
-			q.Units, q.HBM = q.Grid, float64(T*a.IH*a.IDD*3+T*a.IH*8)
-			q.L2 = q.HBM
+			q.grid, q.occ, q.cc = float64(T*a.IH), 8, float64(a.IDD*6)
+			q.units, q.hbm = q.grid, float64(T*a.IH*a.IDD*3+T*a.IH*8)
+			q.l2 = q.hbm
 			ls[tlIQ] = q
 			ls[tlFill] = ew(float64(T*a.K), 0, float64(T*a.K*4), 0)
 			ls[tlPad] = ew(float64(T*a.Hp*a.D), float64(T*a.Hl*a.D*2), float64(T*a.Hp*a.D*2), 0)
 			for k := range ls {
 				for gi := 0; gi < 2; gi++ {
 					l := ls[k]
-					l.Graph = float64(gi)
+					l.graph = float64(gi)
 					i := ((k*2+gi)*n + T) * 2
 					o.tl[i], o.tl[i+1] = m.e.one(&l)
 				}
@@ -339,11 +339,11 @@ func (o *dsv4Attn) compress(e *coefs, mm *memo, T int, ne, cmpB float64, hd int,
 	}
 	fT := float64(max(T, 1))
 	l := newLaunch()
-	l.Grid, l.Units, l.Occ = fT, fT, 8
-	l.CC = ne / fT * float64(o.coff) * float64(o.r) * float64(hd) * 8
-	l.SFU = ne / fT * float64(hd)
-	l.HBM = math.Max(ne, 0.0)*cmpB + float64(T*16)
-	l.L2, l.Dep, l.Graph = l.HBM, 1, gr
+	l.grid, l.units, l.occ = fT, fT, 8
+	l.cc = ne / fT * float64(o.coff) * float64(o.r) * float64(hd) * 8
+	l.sfu = ne / fT * float64(hd)
+	l.hbm = math.Max(ne, 0.0)*cmpB + float64(T*16)
+	l.l2, l.dep, l.graph = l.hbm, 1, gr
 	d, h := e.one(&l)
 	return mm.put(k, d, h)
 }
@@ -356,7 +356,7 @@ func (o *dsv4Attn) indexer(e *coefs, g *geo, gr float64, a *acc, st int) {
 		kvu := float64(g.Bp*g.skp) / 4.0
 		if k := [4]uint64{fb(kvu), gk}; !o.mGather.hit(k) {
 			l := ew(kvu*132, kvu*132, kvu*132, 1)
-			l.Graph = gr
+			l.graph = gr
 			d, h := e.one(&l)
 			o.mGather.put(k, d, h)
 		}
@@ -370,21 +370,21 @@ func (o *dsv4Attn) indexer(e *coefs, g *geo, gr float64, a *acc, st int) {
 			units := math.Max(math.Ceil(Mq/bq), 1)
 			rq := pairs / Mq
 			l := newLaunch()
-			l.TCFP8 = float64(2*nh*hd) * rq * bq
-			l.CC = float64(2*nh) * rq * bq * 2
+			l.tcFP8 = float64(2*nh*hd) * rq * bq
+			l.cc = float64(2*nh) * rq * bq * 2
 			kvReads := units * rq * float64(hd+4)
 			uk := math.Min(kvReads, kvu*float64(hd+4))
-			l.HBM = Mq*float64(nh)*float64(hd+1+4) + pairs*4 + uk
-			l.Grid, l.Units, l.Occ = math.Min(units, float64(o.sms)), units, 1.0
-			l.L2 = math.Max(kvReads+l.HBM-uk, l.HBM)
-			l.Graph = gr
+			l.hbm = Mq*float64(nh)*float64(hd+1+4) + pairs*4 + uk
+			l.grid, l.units, l.occ = math.Min(units, float64(o.sms)), units, 1.0
+			l.l2 = math.Max(kvReads+l.hbm-uk, l.hbm)
+			l.graph = gr
 			d, h := e.one(&l)
 			o.mRag.put(k, d, h)
 		}
 		a.add(st, o.mRag.d, o.mRag.h)
 		if k := [4]uint64{fb(vis), uint64(Pp), gk}; !o.mTopP.hit(k) {
 			l := topkPerRow(float64(Pp), vis, o.k)
-			l.Graph = gr
+			l.graph = gr
 			d, h := e.one(&l)
 			o.mTopP.put(k, d, h)
 		}
@@ -411,9 +411,9 @@ func (o *dsv4Attn) indexer(e *coefs, g *geo, gr float64, a *acc, st int) {
 			l2 := nt*kvTask + b*nh*(hd+4) + nt*256*4
 			hbm := math.Min(nt*kvTask, kvu*(hd+4)) + nt*256*4 + b*nh*(hd+4)
 			l := newLaunch()
-			l.Grid, l.Occ, l.Units = units, 1.0, units
-			l.TCFP8, l.CC, l.ILP, l.UChain, l.Skew = tc*per, cc*per, 4.0, o.pch*per, skew
-			l.HBM, l.L2, l.Graph = hbm, math.Max(l2, hbm), gr
+			l.grid, l.occ, l.units = units, 1.0, units
+			l.tcFP8, l.cc, l.ilp, l.uChain, l.skew = tc*per, cc*per, 4.0, o.pch*per, skew
+			l.hbm, l.l2, l.graph = hbm, math.Max(l2, hbm), gr
 			d, h := e.one(&l)
 			o.mPaged.put(k, d, h)
 		}
@@ -427,15 +427,15 @@ func (o *dsv4Attn) indexer(e *coefs, g *geo, gr float64, a *acc, st int) {
 				}
 				rows, L := math.Max(float64(g.Bd), 1), math.Max(float64(L4), 1)
 				l = newLaunch()
-				l.Grid, l.Occ = rows*cs, 1.0
-				l.Units = l.Grid
-				l.CC = L/cs*6 + float64(4096*4)
-				l.HBM = rows*L*4 + rows*float64(o.k)*4
-				l.L2, l.Dep = l.HBM, 4.0
+				l.grid, l.occ = rows*cs, 1.0
+				l.units = l.grid
+				l.cc = L/cs*6 + float64(4096*4)
+				l.hbm = rows*L*4 + rows*float64(o.k)*4
+				l.l2, l.dep = l.hbm, 4.0
 			} else {
 				l = topkPerRow(float64(g.Bd), float64(L4), o.k)
 			}
-			l.Graph = gr
+			l.graph = gr
 			d, h := e.one(&l)
 			o.mTopD.put(k, d, h)
 		}
@@ -515,22 +515,22 @@ type dsv4MLAJSON struct {
 }
 
 type dsv4MLA struct {
-	rep         float64
-	v25, c4, py bool
-	r, w, k, d  int
-	hp          float64
-	bpt, lsBPT  float64
-	sms         float64
-	sdCC, deq   float64
-	spCC, spCh  float64
-	hBase, hDec float64
-	hPre1, hCh  float64
-	i16         [16]float64
-	mConv, mDec memo
-	mComb, mPre memo
-	pre         [4][2]float64 // the prefill chunk's four launches (t - h, h)
-	v21         [2][2]float64 // V21 per-chunk floordiv and torch.full launches
-	mV21        memo
+	rep          float64
+	v25, c4, py  bool
+	r, w, k, d   int
+	hp           float64
+	bpt, lsBPT   float64
+	sms          float64
+	sdCC, deq    float64
+	spCC, spCh   float64
+	hBase, hDec  float64
+	hPre1, hCh   float64
+	i16          [16]float64
+	mConv, mDec  memo
+	mComb, mPre  memo
+	pre          [4][2]float64 // the prefill chunk's four launches (t - h, h)
+	v21          [2][2]float64 // V21 per-chunk floordiv and torch.full launches
+	mV21         memo
 }
 
 func init() {
@@ -627,11 +627,11 @@ func (o *dsv4MLA) price(e *coefs, g *geo, _ []engine.Scheduled) (float64, float6
 		if o.c4 { // compute_global_topk_indices_and_lens (lower_sparse.convert_index)
 			if k := [4]uint64{uint64(g.Bd), fb(hConv), fb(gr)}; !o.mConv.hit(k) {
 				l := newLaunch()
-				l.Grid, l.Occ = b*math.Ceil(float64(o.k)/128), 8.0
-				l.Units = l.Grid
-				l.CC = 128 * 8
-				l.HBM = b*float64(o.k)*4*3 + b*8
-				l.L2, l.Dep, l.Graph, l.HostOps = l.HBM, 1.0, gr, hConv
+				l.grid, l.occ = b*math.Ceil(float64(o.k)/128), 8.0
+				l.units = l.grid
+				l.cc = 128 * 8
+				l.hbm = b*float64(o.k)*4*3 + b*8
+				l.l2, l.dep, l.graph, l.hostOps = l.hbm, 1.0, gr, hConv
 				d, h := e.one(&l)
 				o.mConv.put(k, d, h)
 			}
@@ -660,10 +660,10 @@ func (o *dsv4MLA) price(e *coefs, g *geo, _ []engine.Scheduled) (float64, float6
 			hbm := math.Min(gath, uk) + b*1.0*Hp*float64(o.d*2+512*2)
 			deq := o.deq * (64 / hp64) * float64(o.d-64)
 			l := newLaunch()
-			l.Grid, l.Occ, l.Units, l.TCBF16 = math.Min(grid, units), 1.0, units, fl
-			l.CC, l.SFU = 64*64*o.sdCC+deq, 64*64
-			l.ILP, l.UChain = float64(o.d+512)/float64(o.d+256), 1.0
-			l.HBM, l.L2, l.Graph, l.HostOps = hbm, math.Max(gath, hbm), gr, hDec
+			l.grid, l.occ, l.units, l.tcBF16 = math.Min(grid, units), 1.0, units, fl
+			l.cc, l.sfu = 64*64*o.sdCC+deq, 64*64
+			l.ilp, l.uChain = float64(o.d+512)/float64(o.d+256), 1.0
+			l.hbm, l.l2, l.graph, l.hostOps = hbm, math.Max(gath, hbm), gr, hDec
 			d, h := e.one(&l)
 			o.mDec.put(k, d, h)
 		}
@@ -676,14 +676,14 @@ func (o *dsv4MLA) price(e *coefs, g *geo, _ []engine.Scheduled) (float64, float6
 			}
 			spr := math.Max(math.Min(parts, nblk*b*1.0)/math.Max(b*1.0, 1), 1.0)
 			l := newLaunch()
-			l.Grid, l.Occ = b*1.0*math.Ceil(o.hp/8), 8.0
-			l.Units = l.Grid
-			l.HBM = b*1.0*Hp*512*4*math.Min(parts, nblk)*split + b*1.0*Hp*512*2
-			l.CC, l.SFU = 8*512*2*spr, 8*spr
+			l.grid, l.occ = b*1.0*math.Ceil(o.hp/8), 8.0
+			l.units = l.grid
+			l.hbm = b*1.0*Hp*512*4*math.Min(parts, nblk)*split + b*1.0*Hp*512*2
+			l.cc, l.sfu = 8*512*2*spr, 8*spr
 			if spr > 1 {
-				l.UGdep = spr + 1
+				l.uGdep = spr + 1
 			}
-			l.L2, l.Dep, l.Graph = l.HBM, 1.0, gr
+			l.l2, l.dep, l.graph = l.hbm, 1.0, gr
 			d, h := e.one(&l)
 			o.mComb.put(k, d, h)
 		}
@@ -714,17 +714,17 @@ func (o *dsv4MLA) price(e *coefs, g *geo, _ []engine.Scheduled) (float64, float6
 			ut := Tc * vk
 			hbm := math.Min(gath, ut*512.0*2) + Tc*Hq*(512.0*2+512*2+8)
 			f := newLaunch()
-			f.Grid = Tc * Hq / 64
-			f.Units, f.Occ, f.TCBF16 = f.Grid, 1.0, 2*64*kk*(512.0+512)
-			f.SFU, f.CC, f.UChain, f.ILP = 64*kk, 64*kk*o.spCC, o.spCh*kk/64, 1.0
-			f.HBM, f.L2 = hbm, math.Max(gath, hbm)+hbm
+			f.grid = Tc * Hq / 64
+			f.units, f.occ, f.tcBF16 = f.grid, 1.0, 2*64*kk*(512.0+512)
+			f.sfu, f.cc, f.uChain, f.ilp = 64*kk, 64*kk*o.spCC, o.spCh*kk/64, 1.0
+			f.hbm, f.l2 = hbm, math.Max(gath, hbm)+hbm
 			ls[3] = f
 			for i := range ls {
-				ls[i].Graph = gr
+				ls[i].graph = gr
 				o.pre[i][0], o.pre[i][1] = e.one(&ls[i])
 			}
 			l := ls[0]
-			l.HostOps = hPre
+			l.hostOps = hPre
 			d, h := e.one(&l)
 			o.mPre.put(k, d, h)
 		}
@@ -744,11 +744,11 @@ func (o *dsv4MLA) price(e *coefs, g *geo, _ []engine.Scheduled) (float64, float6
 			tk := float64(g.Pp) / fnch
 			if k := [4]uint64{fb(tk), fb(gr)}; !o.mV21.hit(k) {
 				f := ew(4, 16, 16, 1)
-				f.Graph = gr
+				f.graph = gr
 				o.v21[0][0], o.v21[0][1] = e.one(&f)
 				kw := float64(o.k + o.w)
 				c := ew(tk*kw, 0, tk*kw*4, 0)
-				c.Graph = gr
+				c.graph = gr
 				o.v21[1][0], o.v21[1][1] = e.one(&c)
 				o.mV21.put(k, 0, 0)
 			}
@@ -791,14 +791,14 @@ func init() {
 		o := &dsv4Meta{rep: h.Rep, mns: m.mns, mnbt: m.mnbt}
 		e := &m.e
 		dOf := func(l launch) float64 {
-			l.Graph = 0
+			l.graph = 0
 			d, hh := e.one(&l)
 			o.h = hh
 			return d
 		}
 		frame := func(cc, hbm, dep float64) launch {
 			l := newLaunch()
-			l.Grid, l.Units, l.Occ, l.CC, l.HBM, l.L2, l.Dep = 1, 1, 1, cc, hbm, hbm, dep
+			l.grid, l.units, l.occ, l.cc, l.hbm, l.l2, l.dep = 1, 1, 1, cc, hbm, hbm, dep
 			return l
 		}
 		W, S := a.W, a.SMS

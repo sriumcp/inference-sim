@@ -1,9 +1,8 @@
-// Original to blis-vllm. EXPERIMENTAL: the move of the waves evaluator and the step composition
-// into the layered model (substrate/kernel/v2: price, compose) is bitwise. Every fixture step
-// (testdata/*_ir.json, frozen/) and every launch of testdata/launch_fixture.json is priced and
-// its float64 bits hashed; movedBitsSHA256 is that hash from this package before the move (commit
-// 88021c79a), so any change in any bit of any price fails here.
-
+// Original to blis-vllm. EXPERIMENTAL: the round-3 step-IR evaluator is frozen until W4 deletes
+// it (DESIGN_R4 §9). Every fixture step (testdata/*_ir.json, frozen/) and every launch of
+// testdata/launch_fixture.json is priced and its float64 bits hashed; movedBitsSHA256 is that
+// hash at commit 88021c79a, so any change in any bit of any price fails here. The layered core's
+// composer is held to these prices by composer_parity_test.go.
 package expstep
 
 import (
