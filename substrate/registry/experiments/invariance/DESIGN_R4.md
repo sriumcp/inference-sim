@@ -1,6 +1,6 @@
 # Round 4 design: a layered, pure-Go step model
 
-Status: draft for maintainer review. This document defines the target architecture that round 4
+Status: accepted by the maintainer (2026-12-19); D1–D4 decided as recommended. This document defines the target architecture that round 4
 ports the invariant-coefficient step model into. It replaces the Python build step
 (`step/stepir.py` and the `--exp-step-ir` file) with code that runs inside `blis` itself.
 
@@ -227,12 +227,12 @@ Each item is a risk found while checking this design, and how the design answers
 
 ## 7. Decisions for the maintainer
 
-| # | Decision | Recommendation |
+| # | Decision | Decided (as recommended) |
 |---|---|---|
 | D1 | Older engine releases for validation (A9) | Keep L2–L4 for every library version with kernel data. Validate L6 at the pinned release, using near-pin data (vLLM CI) and new runs. Do not keep frozen old step programs in the main tree. |
 | D2 | Where the θ fit runs | A Python optimizer over `blis lower` output for now; move to Go when convenient (no interface change). |
 | D3 | GPUs without measurements | Allow runs with spec-derived θ plus declared priors, marked unfitted in the Result, or refuse. Recommendation: allow, marked. |
-| D4 | Selecting the new kernel | A scenario field (not a flag or env var) naming the kernel implementation. It is recorded in the Result. |
+| D4 | Selecting the pricing model a run uses: today's latency kernel or this layered model | A scenario field (pricing is part of what serves, SIM-19), not a flag or env var, recorded in the Result. Scoring is not selected: `blis score` scores whichever model produced the predictions, so both are compared on the same rows. Switching the default needs the maintainer's approval. |
 
 ## 8. Round 4 order of work
 
