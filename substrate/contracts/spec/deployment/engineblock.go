@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 
@@ -212,7 +213,26 @@ func unknownFields(n *yaml.Node, t reflect.Type, depth int) []string {
 // yamlFields maps the keys a struct decodes, as yaml.v3 names them (the tag's name, else the
 // field name in lower case), to their field types, merging inline structs. anyKey is true
 // when an inline map takes every other key.
-func yamlFields(t reflect.Type) (fields map[string]reflect.Type, anyKey bool) {
+func yamlFields(t reflect.Type) (map[string]reflect.Type, bool) {
+	if c, ok := yamlFieldsCache.Load(t); ok {
+		f := c.(typeFields)
+		return f.fields, f.anyKey
+	}
+	fields, anyKey := buildYAMLFields(t)
+	yamlFieldsCache.Store(t, typeFields{fields, anyKey})
+	return fields, anyKey
+}
+
+// typeFields is one yamlFields answer. A type's fields never change, so each is computed once
+// per process; callers only read the map.
+type typeFields struct {
+	fields map[string]reflect.Type
+	anyKey bool
+}
+
+var yamlFieldsCache sync.Map // reflect.Type -> typeFields
+
+func buildYAMLFields(t reflect.Type) (fields map[string]reflect.Type, anyKey bool) {
 	fields = map[string]reflect.Type{}
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
