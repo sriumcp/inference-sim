@@ -31,7 +31,8 @@ func TestEngineDriver_RefusesHalfTheDeltaCapability(t *testing.T) {
 
 // A driver drives an engine that states deltas exactly as it drives the same engine through its
 // full methods (RFC H2): every request's TTFT, ITL, client chunks and completion, and every
-// metric, are the same, over generated workloads, batch queues and driver settings.
+// metric, are the same, over generated workloads, batch queues and driver settings, the client's
+// stream interval among them (grouped delivery of steady decoders' tokens, written at settle).
 func TestEngineDriver_DeltaEngineRunsAsItsFullForm(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		cfg := enginetest.FIFOConfig{MaxRunning: rapid.IntRange(1, 6).Draw(rt, "running"),
@@ -45,7 +46,9 @@ func TestEngineDriver_DeltaEngineRunsAsItsFullForm(t *testing.T) {
 		dcfg := EngineDriverConfig{Horizon: horizon,
 			OutputTokenProcessingTime: int64(rapid.IntRange(0, 5).Draw(rt, "otp")),
 			ResumeGapFromLastToken:    rapid.Bool().Draw(rt, "resumeGap"),
-			ApplyAtStepStart:          cfg.InFlight == 1 && rapid.Bool().Draw(rt, "applyAtStart")}
+			ApplyAtStepStart:          cfg.InFlight == 1 && rapid.Bool().Draw(rt, "applyAtStart"),
+			// 0 and 1 deliver every step; above 1 the client receives groups (vLLM's stream_interval).
+			StreamInterval: rapid.IntRange(0, 12).Draw(rt, "streamInterval")}
 		type arrival struct {
 			at          int64
 			prompt, out int

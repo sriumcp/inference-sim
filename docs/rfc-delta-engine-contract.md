@@ -322,10 +322,10 @@ delta is its ranks' deltas side by side:
   steady decoder was run by the previous non-empty batch.
 - `SteadyPasses` is the least of the windows of the ranks that hold work. An idle rank bounds
   nothing.
-- The driver gates deltas off at `StreamInterval > 1`, and the committed DP-attention scenarios
-  state `stream_interval: 10`. So the path engages only at interval 1 until the driver covers
-  intervals. That is a driver item for `exp/macrostep`: a chunk boundary is a per-request event
-  every `StreamInterval` tokens, which H7's lazy outputs can compute.
+- `StreamInterval > 1` (the committed DP-attention scenarios state `stream_interval: 10`) is
+  covered on `exp/macrostep`: the driver writes a steady decoder's grouped client chunks when
+  it settles the request (`cover`), step by step as `apply` writes them, so the delta path no
+  longer turns off at intervals above one.
 
 **A3 Hybrid (Mamba) pools.** No contract change. Without the mamba extra buffer, a decode pass
 reads no recurrent state: `prepare_for_decode` clears the batch's tracking fields and stops.
