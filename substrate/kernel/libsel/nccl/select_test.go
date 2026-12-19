@@ -488,6 +488,7 @@ func TestSelect_InvalidInputsAreErrors(t *testing.T) {
 		{"negative bytes", func(in *Input) { in.Bytes = -2 }, ErrInvalidInput},
 		{"bytes not element multiple", func(in *Input) { in.Bytes = 3 }, ErrInvalidInput},
 		{"wrong version", func(in *Input) { in.Topology.Version = "2.28.3" }, ErrInvalidInput},
+		{"SGLang image's 2.31.2 (rewritten tuner, not ported)", func(in *Input) { in.Topology.Version = "2.31.2" }, ErrInvalidInput},
 		{"empty version", func(in *Input) { in.Topology.Version = "" }, ErrInvalidInput},
 		{"nranks mismatch", func(in *Input) { in.NRanks = 7 }, ErrInvalidInput},
 		{"zero nranks", func(in *Input) { in.NRanks = 0 }, ErrInvalidInput},

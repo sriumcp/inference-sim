@@ -51,5 +51,6 @@ fails the test.
 | `^_ZN\d+(deep_ep\|nixl_ep)\d+` | DeepEP / NIXL-EP all-to-all: optional, installed only by `docker/Dockerfile.efa`, no version pin in the release image | none filed |
 | `nvshmemi_` | NVSHMEM init kernels of the optional EP libraries above | none filed |
 | `^kernel_cutlass_(device_kernel\|_\|candidate_top_k\|key_sample\|kv_indices\|thresholds\|union_masks\|index_qk_write\|decode_gen\|kernel_prep)` | CuTe DSL kernels whose mangled name does not name their Python module; origin not identified | none filed |
+| `^memcpy32_post$` | unmangled copy kernel in 49 of 6726 expert-parallel MoE rows of OperatorX at 8ca76632, absent from every pinned library binary held (NCCL 2.30.7, cuBLAS 13.4.0.1, the vLLM wheel); likely a CUDA driver copy, not a library launch | none filed |
 | `^_ZN\d+m\d+m\d+_topk_kernel` | top-k kernel not found in the release wheel or the pinned sources | none filed |
 | `^(_div_kernel\|encode\|load_values\|rotary_kernel\|triton_\|exp2_kernel_kernel\|exp2_kernel_vectorized\d+_kernel\|dg_arange_int\d+_kernel\|position_gather_kernel\|_bmm_outer_product_kernel\|_per_token_nvfp4_gather_kernel\|_situ_reference_kernel)$` | JIT kernels not defined by a decorated function in the vLLM tree (library Python JIT, or generated) | none filed |

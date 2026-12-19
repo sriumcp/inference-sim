@@ -70,3 +70,46 @@ func (r *resolver) pipelineParallelOverlapDisable() {
 		r.declare("_pipeline_parallel_overlap_disable", "disable_overlap_schedule", true)
 	}
 }
+
+// CheckAttentionBackendBuild is the part of ModelRunner's attention-backend build that refuses a
+// backend server-args resolution accepted: _build_resolved_backend
+// (model_runner_components/attention_backend_setup.py:188-252@c4af57ff) builds the decode backend,
+// then the prefill one when they differ, each by ATTENTION_BACKENDS[name](runner) (:278-284), and an
+// SSM model builds none (:92-102). The builders' checks on a CUDA device (attention_registry.py@c4af57ff;
+// inference-sim/inference-sim#3168):
+//   - fa3 asserts (major == 8 and not use_mla_backend) or major == 9 (:292-301);
+//   - trtllm_mla raises ValueError on a model that is not MLA (:114-117);
+//   - trtllm_mha raises ValueError on an MLA model (:340-344).
+//
+// use_mla_backend is attention_arch == MLA (model_runner.py:434). trtllm_mla's refusal of decode
+// context parallelism with speculation (:118-127) is not here: dcp_size is not accepted.
+func CheckAttentionBackendBuild(prefill, decode string, chip Chip, m ModelFacts) error {
+	const site = "sglang/srt/layers/attention/attention_registry.py"
+	if m.AttentionArch == "SSM" {
+		return nil
+	}
+	backends := []string{decode}
+	if prefill != decode {
+		backends = append(backends, prefill)
+	}
+	for _, b := range backends {
+		switch major := chip.Capability[0]; b {
+		case "fa3":
+			if !(major == 8 && !m.useMLA() || major == 9) {
+				return &UpstreamRefusal{Site: site + ":create_flashattention_v3_backend",
+					Message: "FlashAttention v3 Backend requires SM>=80 and SM<=90. Please use `--attention-backend flashinfer`."}
+			}
+		case "trtllm_mla":
+			if !m.useMLA() {
+				return &UpstreamRefusal{Site: site + ":create_trtllm_mla_backend",
+					Message: "trtllm_mla backend can only be used with MLA models."}
+			}
+		case "trtllm_mha":
+			if m.useMLA() {
+				return &UpstreamRefusal{Site: site + ":create_trtllm_mha_backend",
+					Message: "trtllm_mha backend can only be used with non-MLA models."}
+			}
+		}
+	}
+	return nil
+}

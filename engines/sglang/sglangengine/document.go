@@ -143,6 +143,10 @@ func resolveFromPool(pool Pool, s engine.Spec) (resolution, error) {
 	if err := config.CheckServerArgs(&a); err != nil {
 		return resolution{}, err
 	}
+	prefill, decode := lower.AttentionBackends(&a)
+	if err := config.CheckAttentionBackendBuild(prefill, decode, pool.Chip, pool.Model); err != nil {
+		return resolution{}, err
+	}
 	if err := refuseUnmodelled(&a); err != nil {
 		return resolution{}, err
 	}

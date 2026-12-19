@@ -15,6 +15,7 @@
 *.out
 coverage.*
 !coverage.go
+!kernels/coverage.json
 *.coverprofile
 profile.cov
 
