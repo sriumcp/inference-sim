@@ -417,10 +417,11 @@ func (d *EngineDriver) applySteady(b engine.Batch, res engine.Result, seq, cur i
 			if r := d.reqs[id]; r != nil && w > 1 {
 				// A steady drafter the result lists: its verify here takes its step of the
 				// carry, and apply writes what it emitted, which the carry must state unless
-				// the request finished (its output may end before what it accepted).
+				// the request finished (its output may end before what it accepted) or its row
+				// emitted nothing (retracted, or finished, while the pass ran).
 				var n int
 				r.acceptCarry, n = d.delta.rule.AcceptStep(r.acceptCarry, w-1)
-				if got := res.Emitted[id]; got != 1+n && !finishedIn(res, id) {
+				if got := res.Emitted[id]; got != 0 && got != 1+n && !finishedIn(res, id) {
 					panic(fmt.Sprintf("engine driver: batch %d: steady drafter %s emitted %d, its carry accepts %d drafts", b.ID, id, got, n))
 				}
 			}

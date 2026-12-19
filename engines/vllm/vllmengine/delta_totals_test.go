@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -22,25 +23,50 @@ import (
 // the same step time, the same class times, the same FLOPs. The full forms of the batches and
 // results agree too. A scenario whose engine declines deltas must say why by its configuration;
 // at least one scenario must price steady decoders.
+//
+// A speculating scenario's delta engine states its verifies as steady drafters
+// (SetSpeculativeDeltas), priced by width totals with their drafter's pass (RFC section 5, A4):
+// those of this package's test data and the repository's speculative vLLM scenarios run at an
+// acceptance rate of 0, 0.35, 0.7 or 1, the full engine told each verify's count from its
+// request's carry and the delta engine the listed counts and the rule. Steady drafters must have
+// been priced.
 func TestDeltaBatchesPriceAsTheirFullForms(t *testing.T) {
 	entries, err := os.ReadDir("testdata")
 	if err != nil {
 		t.Fatal(err)
 	}
-	Register()
-	priced := 0
+	var paths []string
 	for _, ent := range entries {
-		name := ent.Name()
-		if ent.IsDir() || !strings.HasSuffix(name, ".yaml") {
-			continue
+		if !ent.IsDir() && strings.HasSuffix(ent.Name(), ".yaml") {
+			paths = append(paths, filepath.Join("testdata", ent.Name()))
 		}
+	}
+	for _, g := range []string{"../../../testdata/kernel/direct/*mtp*.yaml", "../../../examplescenarios/*mtp*.yaml",
+		"../../../testdata/scenarios/glm-5-h200-tp8-mtp3.yaml", "../../../testdata/kernel/*.yaml"} {
+		m, _ := filepath.Glob(g)
+		paths = append(paths, m...)
+	}
+	Register()
+	priced, drafters := 0, 0
+	for i, path := range paths {
+		name := path
+		alpha := []float64{0, 0.35, 0.7, 1}[i%4]
 		t.Run(name, func(t *testing.T) {
-			spec := engine.Spec{Kind: "vllm", UpstreamVersion: "0.35.0+3b3ffc977c2a", Roots: roots(t, name)}
+			abs, err := filepath.Abs(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			spec := engine.Spec{Kind: "vllm", UpstreamVersion: "0.35.0+3b3ffc977c2a", Roots: map[string]string{RootScenario: abs}}
 			ref, err := engine.New(spec)
 			if err != nil {
 				t.Skipf("the scenario builds no engine alone: %v", err)
 			}
 			del, _ := engine.New(spec)
+			if sp, ok := del.(engine.SpeculativeDeltas); ok {
+				if err := sp.SetSpeculativeDeltas(true); err != nil {
+					t.Fatal(err)
+				}
+			}
 			ds, dc, err := engine.Deltas(del)
 			if err != nil {
 				t.Fatal(err)
@@ -48,18 +74,25 @@ func TestDeltaBatchesPriceAsTheirFullForms(t *testing.T) {
 			if ds == nil {
 				t.Skip("the engine declines deltas for this configuration")
 			}
-			priced += lockstepPrices(t, ref, del, ds, dc, int64(len(name)))
+			p, d := lockstepPrices(t, ref, del, ds, dc, int64(len(filepath.Base(name))), alpha)
+			priced, drafters = priced+p, drafters+d
 		})
 	}
 	if priced == 0 {
 		t.Fatal("no scenario priced a steady decoder from totals")
 	}
+	if drafters == 0 {
+		t.Fatal("no scenario priced a steady drafter from width totals")
+	}
 }
 
 // lockstepPrices drives ref in full and del by deltas on one generated workload and compares
-// each step's prices and full forms; it returns how many steps stated steady decoders.
-func lockstepPrices(t *testing.T, ref, del engine.Engine, ds engine.DeltaScheduler, dc engine.DeltaCompleter, seed int64) int {
+// each step's prices and full forms; it returns how many steps stated steady decoders, and how
+// many of those stated steady drafters.
+func lockstepPrices(t *testing.T, ref, del engine.Engine, ds engine.DeltaScheduler, dc engine.DeltaCompleter, seed int64, alpha float64) (int, int) {
 	t.Helper()
+	rule := engine.SteadyOutcome{Alpha: alpha}
+	carry := map[string]float64{}
 	rng := rand.New(rand.NewSource(seed))
 	type arrival struct {
 		at engine.Time
@@ -80,9 +113,11 @@ func lockstepPrices(t *testing.T, ref, del engine.Engine, ds engine.DeltaSchedul
 		id     engine.BatchID
 		end    engine.Time
 		steady []string
+		full   engine.Batch
+		listed []engine.Scheduled
 	}
 	var q []flight
-	now, next, steadySteps := engine.Time(0), 0, 0
+	now, next, steadySteps, drafterSteps := engine.Time(0), 0, 0, 0
 	for step := 0; step < 100000; step++ {
 		for next < len(arr) && arr[next].at <= now {
 			e1, e2 := ref.Add(arr[next].r, now), del.Add(arr[next].r, now)
@@ -115,6 +150,9 @@ func lockstepPrices(t *testing.T, ref, del engine.Engine, ds engine.DeltaSchedul
 			}
 			if raw.Steady != nil && raw.Steady.Count > 0 {
 				steadySteps++
+				if raw.Steady.Width > 1 {
+					drafterSteps++
+				}
 			}
 			p1, c1 := ref.(engine.ClassPriced).StepTimeClasses(b1)
 			p2, c2 := del.(engine.ClassPriced).StepTimeClasses(raw)
@@ -124,7 +162,7 @@ func lockstepPrices(t *testing.T, ref, del engine.Engine, ds engine.DeltaSchedul
 			if f1, f2 := ref.(engine.Flopped).StepFLOPs(b1), del.(engine.Flopped).StepFLOPs(raw); f1 != f2 {
 				t.Fatalf("at %d: %v FLOPs in full, %v from totals", now, f1, f2)
 			}
-			q = append(q, flight{b1.ID, now + p1, steady})
+			q = append(q, flight{b1.ID, now + p1, steady, b1, raw.Reqs})
 		}
 		if len(q) == 0 {
 			if next >= len(arr) {
@@ -141,12 +179,32 @@ func lockstepPrices(t *testing.T, ref, del engine.Engine, ds engine.DeltaSchedul
 		f := q[0]
 		q = q[1:]
 		now = max(now, f.end)
-		r1, err1 := ref.Complete(f.id, engine.Outcome{}, now)
-		raw, err2 := dc.CompleteDelta(f.id, engine.Outcome{}, now)
+		// The driver's outcome: each verify's count from its request's carry, in verify order;
+		// the delta engine is told the listed ones and the rule.
+		var o1, o2 engine.Outcome
+		if alpha > 0 {
+			o1.Accepted, o2.Accepted, o2.Steady = map[string]int{}, map[string]int{}, &rule
+			listed := map[string]bool{}
+			for _, s := range f.listed {
+				listed[s.ID] = true
+			}
+			for _, s := range f.full.Reqs {
+				if s.Drafts > 0 {
+					var n int
+					carry[s.ID], n = rule.AcceptStep(carry[s.ID], s.Drafts)
+					o1.Accepted[s.ID] = n
+					if listed[s.ID] {
+						o2.Accepted[s.ID] = n
+					}
+				}
+			}
+		}
+		r1, err1 := ref.Complete(f.id, o1, now)
+		raw, err2 := dc.CompleteDelta(f.id, o2, now)
 		if err1 != nil || err2 != nil {
 			t.Fatalf("at %d: complete %v vs %v", now, err1, err2)
 		}
-		r2, err := tracker.Result(f.steady, raw)
+		r2, err := tracker.ResultWith(f.id, f.steady, o2, raw)
 		if err != nil {
 			t.Fatalf("at %d: %v", now, err)
 		}
@@ -154,7 +212,7 @@ func lockstepPrices(t *testing.T, ref, del engine.Engine, ds engine.DeltaSchedul
 			t.Fatalf("at %d: results differ\nfull  %+v\ndelta %+v", now, r1, r2)
 		}
 	}
-	return steadySteps
+	return steadySteps, drafterSteps
 }
 
 func sortedReqs(b engine.Batch) []engine.Scheduled {

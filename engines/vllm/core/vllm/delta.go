@@ -42,6 +42,48 @@ type deltaState struct {
 	// free keeps completed batches' marks and totals for the batches after them.
 	freeSteady [][]bool
 	freeTotals []*kernel.DecodeTotals
+	// specOn is SetSpeculativeDeltas. Under it a speculating engine's verifies of all K drafts are
+	// steady drafters of width = 1 + K (engine.SteadyDelta.Width), priced by width totals with
+	// their drafter's pass of draftWidth rows (kernel.DraftTotaler); width is one otherwise.
+	specOn            bool
+	width, draftWidth int
+}
+
+// DraftTotalsPricer is a TotalsPricer whose cost model prices verifies by width totals with their
+// drafter's pass (kernel.DraftTotaler): the bounds those totals align with, and the drafter's rows
+// a request.
+type DraftTotalsPricer interface {
+	TotalsPricer
+	DraftDecodeBounds() ([]kernel.DecodeBound, bool)
+	DraftWidth() int
+}
+
+// SetSpeculativeDeltas implements engine.SpeculativeDeltas: a host that reads a covered drafter's
+// tokens from the outcome's rule (engine.Outcome.Steady) lets a speculating engine state its
+// verifies as steady drafters. It is off by default, and set before the first batch.
+func (e *Engine) SetSpeculativeDeltas(on bool) error {
+	if e.delta.on || len(e.pending) > 0 || e.nextID > 0 {
+		return errors.New("vllm: SetSpeculativeDeltas after the first batch")
+	}
+	e.delta.specOn = on
+	return nil
+}
+
+// draftPricer is the pricer's drafter totals when the engine states steady drafters: it
+// speculates, the host opted in, and the cost model prices verifies by width totals.
+func (e *Engine) draftPricer() (DraftTotalsPricer, []kernel.DecodeBound, bool) {
+	if e.specTokens == 0 || !e.delta.specOn {
+		return nil, nil, false
+	}
+	dp, ok := e.pricer.(DraftTotalsPricer)
+	if !ok || dp.DraftWidth() < 1 {
+		return nil, nil, false
+	}
+	if _, ok := dp.DecodeBounds(); ok {
+		return nil, nil, false // a pricer that prices no drafter beside its totals
+	}
+	bounds, ok := dp.DraftDecodeBounds()
+	return dp, bounds, ok
 }
 
 // TotalsPricer is a Pricer that prices a delta batch's steady decoders from their totals
@@ -61,6 +103,10 @@ type TotalsPricer interface {
 func (e *Engine) DeltaReady() bool {
 	if e.pp > 1 {
 		return false
+	}
+	if e.specTokens > 0 {
+		_, _, ok := e.draftPricer()
+		return ok
 	}
 	tp, ok := e.pricer.(TotalsPricer)
 	if !ok {
@@ -125,7 +171,15 @@ func (e *Engine) ScheduleDelta(now engine.Time) (engine.Batch, error) {
 			return engine.Batch{}, errors.New("vllm: ScheduleDelta after Schedule: an engine is driven by deltas for its whole life or not at all")
 		}
 		e.delta.on = true
-		if tp, ok := e.pricer.(TotalsPricer); ok {
+		e.delta.width = 1
+		if dp, bounds, ok := e.draftPricer(); ok {
+			e.delta.bounds, e.delta.priced = bounds, true
+			e.delta.width, e.delta.draftWidth = 1+e.specTokens, dp.DraftWidth()
+		} else if e.specTokens > 0 && e.delta.specOn {
+			// A host that reads steady drafters with a cost model that prices none by totals (a
+			// test's): the engine states them, unpriced.
+			e.delta.width = 1 + e.specTokens
+		} else if tp, ok := e.pricer.(TotalsPricer); ok {
 			e.delta.bounds, e.delta.priced = tp.DecodeBounds()
 		}
 		if e.specTokens == 0 {
@@ -145,17 +199,60 @@ func (e *Engine) CompleteDelta(id engine.BatchID, outcome engine.Outcome, end en
 	return e.completePublic(id, outcome, end)
 }
 
+// coveredTokens is what a covered steady decoder of pb emits: one token, plus, for a steady
+// drafter, the drafts its carry accepted.
+func (e *Engine) coveredTokens(pb pendingBatch, st *reqState) int {
+	if e.delta.width > 1 && st.accOf == pb.b.ID+1 {
+		return 1 + st.acc
+	}
+	return 1
+}
+
 var (
-	_ engine.DeltaScheduler = (*Engine)(nil)
-	_ engine.DeltaCompleter = (*Engine)(nil)
+	_ engine.SpeculativeDeltas = (*Engine)(nil)
+	_ engine.DeltaScheduler    = (*Engine)(nil)
+	_ engine.DeltaCompleter    = (*Engine)(nil)
 )
 
 // steadyEntry reports whether batch entry sc of request st can be a steady decoder (the
 // contract's definition): one token past the prompt, no drafts, no lookup, and run by the
 // previous non-empty batch.
-func (d *deltaState) steadyEntry(sc engine.Scheduled, st *reqState) bool {
-	return st != nil && d.prevID != 0 && st.inBatch == d.prevID && sc.Tokens == 1 && sc.Drafts == 0 &&
-		sc.CachedTokens == 0 && !sc.PrefixLookup && sc.PromptLen > 0 && sc.Computed >= sc.PromptLen
+// Under steady drafters (width above one) the entry is a verify of all K drafts, each a real one
+// (real: none is a -1 padding slot, which the rejection sampler always rejects).
+func (d *deltaState) steadyEntry(sc engine.Scheduled, st *reqState, real bool) bool {
+	w := max(d.width, 1)
+	return st != nil && d.prevID != 0 && st.inBatch == d.prevID && sc.Tokens == w && sc.Drafts == w-1 &&
+		(w == 1 || real) && sc.CachedTokens == 0 && !sc.PrefixLookup && sc.PromptLen > 0 && sc.Computed >= sc.PromptLen
+}
+
+// verifies steps the acceptance carry of every verify of completed batch pb, in the batch's
+// order, by the outcome's rule (each request's verifies complete in order, so its carry steps in
+// verify order, as the host's does), records a steady drafter's count for apply, and adds each
+// verify's commit (one token plus those accepted: a listed one's from the outcome) to since for a
+// request in the steady set, which the reader adds to its Computed (engine.SteadyTracker).
+func (d *deltaState) verifies(pb pendingBatch, o engine.Outcome, reqs map[string]*reqState) {
+	rule := engine.SteadyOutcome{}
+	if o.Steady != nil {
+		rule = *o.Steady
+	}
+	for i, id := range pb.b.Out.Order {
+		st := reqs[id]
+		k := len(pb.b.Out.SpecDecode[id])
+		if st == nil || k == 0 {
+			continue
+		}
+		var acc int
+		if pb.steady[i] {
+			st.carry, acc = rule.AcceptStep(st.carry, k)
+			st.acc, st.accOf = acc, pb.b.ID+1
+		} else {
+			st.carry, _ = rule.AcceptStep(st.carry, k)
+			acc = o.Accepted[id]
+		}
+		if st.steadyIn == d.prevID {
+			st.since += 1 + acc
+		}
+	}
 }
 
 // begin starts a batch of n entries.
@@ -183,22 +280,35 @@ func (d *deltaState) begin(n int) {
 
 // add records entry i (sc, of request st) and reports whether it is steady, in which case the
 // batch states it in Steady rather than Reqs; joined collects the decoders that join.
-func (d *deltaState) add(i int, sc engine.Scheduled, st *reqState, joined *[]engine.Scheduled) bool {
-	steady := d.steadyEntry(sc, st)
+func (d *deltaState) add(i int, sc engine.Scheduled, st *reqState, real bool, joined *[]engine.Scheduled) bool {
+	steady := d.steadyEntry(sc, st, real)
 	if st != nil {
 		st.inBatch = d.next
 	}
 	if !steady {
 		return false
 	}
-	if st.steadyIn != d.prevID || st.steadyComputed+1 != sc.Computed {
+	advance := 1
+	if d.width > 1 {
+		advance = st.since // what the results read since its last entry committed
+	}
+	if st.steadyIn != d.prevID || st.steadyComputed+advance != sc.Computed {
 		*joined = append(*joined, sc)
 		st.joinedIn = d.next
 	}
-	st.steadyIn, st.steadyComputed = d.next, sc.Computed
+	st.steadyIn, st.steadyComputed, st.since = d.next, sc.Computed, 0
 	d.steady[i] = true
 	if d.totals != nil {
-		d.totals.Add(sc.Computed+1, d.bounds) // the decode's context, its new token included
+		if d.width > 1 {
+			// The verify's rows, and its drafter's pass over the context they commit at most.
+			d.totals.AddRows(sc.Computed, d.width, d.bounds)
+			if d.totals.Draft == nil {
+				d.totals.Draft = new(kernel.DecodeTotals)
+			}
+			d.totals.Draft.AddRows(sc.Computed+d.width, d.draftWidth, d.bounds)
+		} else {
+			d.totals.Add(sc.Computed+1, d.bounds) // the decode's context, its new token included
+		}
 	}
 	d.cur = append(d.cur, st)
 	return true
@@ -208,6 +318,9 @@ func (d *deltaState) add(i int, sc engine.Scheduled, st *reqState, joined *[]eng
 // previous one when it runs anything.
 func (d *deltaState) finish(b *engine.Batch, joined []engine.Scheduled) {
 	delta := &engine.SteadyDelta{Count: len(d.cur), Joined: joined}
+	if d.width > 1 {
+		delta.Width = d.width
+	}
 	for _, st := range d.prev {
 		// A decoder that stayed was marked for this batch with Computed one past; one that
 		// re-joined (a Computed that did not advance by one) left first.
@@ -230,14 +343,15 @@ func (d *deltaState) finish(b *engine.Batch, joined []engine.Scheduled) {
 // coverSteady states the result of a delta batch: each steady decoder that sampled exactly one
 // token, not its first, and is still live is covered -- counted on its request and dropped from
 // the requests the result lists -- and every other steady decoder is Except, listed as any
-// request is. It returns the sampled requests left to list and how many it covered.
+// request is. It returns the sampled requests left to list and how many tokens the decoders it
+// covered emitted.
 func (e *Engine) coverSteady(pb pendingBatch, srs []sampledReq, res *engine.Result) ([]sampledReq, int) {
 	covered := 0
 	keep := srs[:0]
 	for _, sr := range srs {
-		if pb.steady[sr.idx] && sr.r.Live() && len(sr.r.Output)-sr.before == 1 && sr.st.emitted > 0 {
-			sr.st.emitted++
-			covered++
+		if k := e.coveredTokens(pb, sr.st); pb.steady[sr.idx] && sr.r.Live() && len(sr.r.Output)-sr.before == k && sr.st.emitted > 0 {
+			sr.st.emitted += k
+			covered += k
 			pb.steady[sr.idx] = false
 			continue
 		}
