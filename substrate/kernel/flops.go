@@ -37,9 +37,11 @@ func (k *Kernel) StepFLOPs(b kernel.Batch) float64 {
 	if b.Decodes.Count > 0 {
 		k.checkDecodes(b)
 		decodes.decodes = b.Decodes
-		decodes.decodeBounds, _ = k.DecodeBounds()
-		tokens += float64(b.Decodes.Count)
-		logitsRows += float64(b.Decodes.Count)
+		decodes.decodeBounds, _ = k.DraftDecodeBounds()
+		// Every row of a decode samples (a verify's 1 + K rows each).
+		rows := float64(b.Decodes.Count * b.Decodes.RowWidth())
+		tokens += rows
+		logitsRows += rows
 	}
 	var total float64
 	for i := range k.plan.Layers {
@@ -79,7 +81,7 @@ func (k *Kernel) StepFLOPs(b kernel.Batch) float64 {
 					otherPairs += pairs
 				}
 			}
-			otherPairs += decodes.decodeTerm(kernel.DecodeBound{Entry: 1, Cap: max(a.Window, 0)})
+			otherPairs += decodes.rowTerm(kernel.DecodeBound{Entry: 1, Cap: max(a.Window, 0)})
 			total += float64(l.Count) * 4 * float64(a.QHeads) *
 				(float64(a.HeadDim)*otherPairs + width*prefillPairs)
 			total += float64(l.Count) * expand * cached

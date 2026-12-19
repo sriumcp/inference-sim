@@ -199,6 +199,19 @@ func (k *Kernel) priceDraft(b kernel.Batch, s *stepShape,
 		}
 		drafting = append(drafting, kernel.ReqShape{Computed: ctx, PromptLen: ctx})
 	}
+	// The decodes stated by totals draft too, their pass stated by its own totals
+	// (DecodeTotals.Draft, which initDecodeBounds admits for an autoregressive drafter only).
+	var byTotals *kernel.DecodeTotals
+	if b.Decodes.Count > 0 {
+		byTotals = b.Decodes.Draft
+		if byTotals == nil || byTotals.Count != b.Decodes.Count || byTotals.RowWidth() != k.DraftWidth() {
+			panic("latencykernel: decodes stated by totals without their drafter's pass at its width (DecodeTotals.Draft)")
+		}
+	}
+	drafts := len(drafting)
+	if byTotals != nil {
+		drafts += byTotals.Count
+	}
 
 	var overlap float64
 	kernels := 0
@@ -225,7 +238,7 @@ func (k *Kernel) priceDraft(b kernel.Batch, s *stepShape,
 	// A rank with no request to draft still launches the drafter when the group's agreed width
 	// (Batch.DraftPaddedTokens) is stated: vLLM's idle rank runs the dummy propose so the
 	// data-parallel group stays in step (vllm/v1/worker/gpu/model_runner.py:1013-1050@3b3ffc97), all of it pad.
-	if len(drafting) == 0 && b.DraftPaddedTokens <= 0 {
+	if drafts == 0 && b.DraftPaddedTokens <= 0 {
 		if k.draftFirstPass {
 			// No pass is charged below, but the first one was launched: its layers and lookup,
 			// not its head.
@@ -245,9 +258,12 @@ func (k *Kernel) priceDraft(b kernel.Batch, s *stepShape,
 		drafting[i].Scheduled = positions
 	}
 	pass := kernel.Batch{Reqs: drafting, DecodeThreshold: positions, SMBudget: b.SMBudget}
+	if byTotals != nil {
+		pass.Decodes = *byTotals
+	}
 	// The rows the engine launched beyond the draft's own are the group's agreed padding
 	// (Batch.DraftPaddedTokens): they run the GEMMs and the MoE paths, and no attention.
-	pass.PadTokens = max(b.DraftPaddedTokens-len(drafting)*positions, 0)
+	pass.PadTokens = max(b.DraftPaddedTokens-drafts*positions, 0)
 	ps := k.shapeOf(pass)
 	one := []layerKV{{}}
 	var per acct
@@ -301,11 +317,15 @@ func (k *Kernel) priceDraft(b kernel.Batch, s *stepShape,
 		}
 	}
 
-	if d.SequentialHead.Count > 0 && len(drafting) > 0 {
+	if d.SequentialHead.Count > 0 && drafts > 0 {
 		for i := range drafting {
 			drafting[i].Scheduled = 1
 		}
 		seq := kernel.Batch{Reqs: drafting, DecodeThreshold: 1, SMBudget: b.SMBudget}
+		if byTotals != nil {
+			// One row a request, as the pass's: an autoregressive drafter's width is one.
+			seq.Decodes = *byTotals
+		}
 		ss := k.shapeOf(seq)
 		var per acct
 		t := k.priceLayers([]price.PlannedLayer{d.SequentialHead}, nil, one, &ss, &per)
