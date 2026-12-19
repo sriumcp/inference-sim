@@ -170,7 +170,7 @@ func (c *ClusterSimulator) endRequestSeen(req *sim.Request, f sim.Fate, reason s
 	c.noteFateErr(c.fates.End(req.ID, f, reason, at))
 	delete(c.liveRequests, req.ID)
 	if c.gate != nil && !c.horizonReached {
-		// A benchmark client frees a worker when the request's stream ends, and a phase drains
+		// A benchmark client frees a worker when the request's stream ends (#3169), and a phase drains
 		// when its last stream does (vllm/benchmarks/serve.py L1070-L1082 @3b3ffc97, InferenceX
 		// utils/bench_serving/benchmark_serving.py L561-L568 @29a0b957): the gate hears the end
 		// the client sees. A request cannot arrive before the clock it is sent at.
