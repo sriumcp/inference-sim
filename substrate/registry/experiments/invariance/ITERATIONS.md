@@ -417,3 +417,28 @@ not explained by code). Refit: overall S2 within +-.003. FPM: pure-tp4 decode bi
 107 x t_pyop = 0.32 ms serial per step); dep4 decode slightly more negative at B >= 136 (dp_comm now LL -> Simple
 at 3.03 MiB, priced ~8 us lower per layer: the (c) direction is NOT fixed, Simple ring mid-size is priced ~2x low);
 every other mode and all prefill within +-.005.
+
+## Round 10 results (2026-12-18)
+Refit r10a (r8a argv, warm start r8a,r3b): S2 median over 179 families physical-safe .1594 (r8a .1619), physical .1606
+-> S2 rule keeps physical-safe. comm_misc group S2 .2714 -> .2742, in .2416 -> .2464; no coefficient at a bound.
+Kernel comm families, median log(pred/meas) over all rows (/tmp script, same metric before and after): nccl-tests half
+-.383 (r8a) -> -.378 (new lowering, r8a theta) -> -.360 (r10a); int8 -.401 -> -.394 -> -.379; torch.distributed
+(excluded) -.491 -> -.481. Fit bias_in / S2: NCCL half -.379/.360 -> -.357/.355, int8 -.390/.348 -> -.368/.338; vLLM
+custom graph +.016/.357 -> +.018/.373; TRT-LLM +.128/.179 -> +.158/.198. Every predicted protocol/algorithm switch now rises
+like the measurement (AR n=8 1 -> 2 MiB 21.1 -> 15.4 us before, now a rise; AG n=4/8 no longer drop to NVLS); the
+level stays low: the host floor (t_rt, COEFFICIENTS.md section 8, still pending: admitting it changes launch.py `_launch`
+and the Go IR) and a Simple/NVLS fixed cost 5-9 us above NCCL's own model that no code step explains (AG n=4 4 MiB
+35.9 measured vs 16.5 priced). The 10 excluded comm families stay excluded: eager host-bound floors and an
+unbarriered c10d call whose rank skew is not hardware work; no coefficient is identified for them.
+FPM dev (uniform_random async; run_step-r10a.log), median |err| / p90 / bias, r8a -> r10a: decode tep2 .101/.149/-.090 ->
+.100/.148/-.089; tep4 .066/.112/-.065 -> .064/.110/-.063; dep2 .094/.124/-.088 -> .091/.124/-.086; dep4 .089/.147/-.083
+-> .086/.142/-.079; pure-tp2 .066/.127/-.033 -> .063/.124/-.028; pure-tp4 .073/.153/-.073 -> .059/.141/-.054.
+Prefill tep2 .087/.199/+.001 -> .086/.198/+.001; tep4 .084/.173/-.073 -> .083/.174/-.073; dep2 .102/.261/+.017 ->
+.100/.261/+.019; dep4 .086/.160/-.029 -> .084/.160/-.026; pure-tp4 .113/.194/-.089 -> .112/.196/-.087. Pooled
+.090/.185/-.046 -> .088/.185/-.044.
+Direction vs declaration: pure-tp4 decode +.019 (declared +.01..+.02): as declared. dep4 decode moved +.004, not
+negative as declared (the refit theta, not dp_comm, dominates). Other modes within +-.005: as declared.
+Gates (S1 decode <= .05, S2 prefill <= .08): not met in any mode. (b) the unfused tp4 path is derived and priced as
+it runs; the 11-15 us per AR in-step gap stays unexplained. (c) the NCCL switch at the dep4 B 129 is now NCCL's own
+(AG/RS n=4 LL -> Simple at 3.03 MiB) but the Simple ring is priced ~2x low there, so the predicted dp_comm still falls.
+(breadth/results/*r10a*; step/results/run_step-r10a.log)

@@ -1,0 +1,87 @@
+compose: 0 dists cached, 1 lowered
+theta: ../breadth/results/breadth-h200_sxm-r10a-physical-safe.json  launches per op (unique shapes): {'pure-tp2|L:attn_moe:qkv_proj': 106, 'pure-tp2|L:attn_moe:o_proj': 106, 'pure-tp2|L:attn_moe:qk_norm': 53, 'pure-tp2|L:attn_moe:rope': 53, 'pure-tp2|L:attn_moe:kv_write': 102, 'pure-tp2|L:attn_moe:attn_decode': 2264, 'pure-tp2|L:attn_moe:q_quant': 53, 'pure-tp2|L:attn_moe:router': 2583, 'pure-tp2|L:attn_moe:moe': 469, 'pure-tp2|L:attn_moe:ar_norm': 106, 'pure-tp2|head:embedding': 106, 'pure-tp2|head:final_norm': 53, 'pure-tp2|head:lm_head': 13260, 'pure-tp2|head:logits_all_gather': 102, 'pure-tp2|head:sampler': 714, 'pure-tp2|head:prepare_inputs': 1224, 'pure-tp4|L:attn_moe:qkv_proj': 205, 'pure-tp4|L:attn_moe:o_proj': 205, 'pure-tp4|L:attn_moe:qk_norm': 110, 'pure-tp4|L:attn_moe:rope': 102, 'pure-tp4|L:attn_moe:kv_write': 301, 'pure-tp4|L:attn_moe:attn_decode': 3120, 'pure-tp4|L:attn_moe:q_quant': 102, 'pure-tp4|L:attn_moe:router': 5327, 'pure-tp4|L:attn_moe:moe': 910, 'pure-tp4|L:attn_moe:ar_norm': 424, 'pure-tp4|head:embedding': 252, 'pure-tp4|head:final_norm': 102, 'pure-tp4|head:lm_head': 13650, 'pure-tp4|head:logits_all_gather': 105, 'pure-tp4|head:sampler': 714, 'pure-tp4|head:prepare_inputs': 8304, 'pure-tp4|L:attn_moe:attn_prefill': 12712, 'tep2|L:attn_moe:qkv_proj': 205, 'tep2|L:attn_moe:o_proj': 205, 'tep2|L:attn_moe:qk_norm': 110, 'tep2|L:attn_moe:rope': 102, 'tep2|L:attn_moe:kv_write': 301, 'tep2|L:attn_moe:attn_decode': 2528, 'tep2|L:attn_moe:q_quant': 102, 'tep2|L:attn_moe:router': 5327, 'tep2|L:attn_moe:moe': 1052, 'tep2|L:attn_moe:ar_norm': 210, 'tep2|head:embedding': 254, 'tep2|head:final_norm': 102, 'tep2|head:lm_head': 13650, 'tep2|head:logits_all_gather': 105, 'tep2|head:sampler': 714, 'tep2|head:prepare_inputs': 8304, 'tep2|L:attn_moe:attn_prefill': 12308, 'tep4|L:attn_moe:qkv_proj': 205, 'tep4|L:attn_moe:o_proj': 205, 'tep4|L:attn_moe:qk_norm': 110, 'tep4|L:attn_moe:rope': 102, 'tep4|L:attn_moe:kv_write': 301, 'tep4|L:attn_moe:attn_prefill': 12712, 'tep4|L:attn_moe:q_quant': 102, 'tep4|L:attn_moe:router': 5327, 'tep4|L:attn_moe:moe': 1052, 'tep4|L:attn_moe:ar_norm': 424, 'tep4|head:embedding': 252, 'tep4|head:final_norm': 102, 'tep4|head:lm_head': 13650, 'tep4|head:logits_all_gather': 105, 'tep4|head:sampler': 714, 'tep4|head:prepare_inputs': 8304, 'tep4|L:attn_moe:attn_decode': 3120, 'dep2|L:attn_moe:qkv_proj': 205, 'dep2|L:attn_moe:o_proj': 205, 'dep2|L:attn_moe:qk_norm': 102, 'dep2|L:attn_moe:rope': 102, 'dep2|L:attn_moe:kv_write': 299, 'dep2|L:attn_moe:attn_prefill': 11514, 'dep2|L:attn_moe:q_quant': 102, 'dep2|L:attn_moe:router': 5327, 'dep2|L:attn_moe:moe': 1084, 'dep2|L:attn_moe:ar_norm': 204, 'dep2|L:attn_moe:dp_comm': 408, 'dep2|head:embedding': 102, 'dep2|head:final_norm': 102, 'dep2|head:lm_head': 13390, 'dep2|head:sampler': 700, 'dep2|head:prepare_inputs': 8280, 'dep2|dummy:L:attn_moe:qkv_proj': 2, 'dep2|dummy:L:attn_moe:o_proj': 2, 'dep2|dummy:L:attn_moe:qk_norm': 1, 'dep2|dummy:L:attn_moe:rope': 1, 'dep2|dummy:L:attn_moe:kv_write': 1, 'dep2|dummy:L:attn_moe:attn_decode': 2, 'dep2|dummy:L:attn_moe:q_quant': 1, 'dep2|dummy:L:attn_moe:router': 1, 'dep2|dummy:L:attn_moe:moe': 9, 'dep2|dummy:L:attn_moe:ar_norm': 2, 'dep2|dummy:L:attn_moe:dp_comm': 4, 'dep2|dummy:head:embedding': 1, 'dep2|dummy:head:final_norm': 1, 'dep2|L:attn_moe:attn_decode': 2090, 'dep4|L:attn_moe:qkv_proj': 205, 'dep4|L:attn_moe:o_proj': 205, 'dep4|L:attn_moe:qk_norm': 102, 'dep4|L:attn_moe:rope': 102, 'dep4|L:attn_moe:kv_write': 299, 'dep4|L:attn_moe:attn_prefill': 12578, 'dep4|L:attn_moe:q_quant': 102, 'dep4|L:attn_moe:router': 5327, 'dep4|L:attn_moe:moe': 1100, 'dep4|L:attn_moe:ar_norm': 204, 'dep4|L:attn_moe:dp_comm': 408, 'dep4|head:embedding': 102, 'dep4|head:final_norm': 102, 'dep4|head:lm_head': 13390, 'dep4|head:sampler': 700, 'dep4|head:prepare_inputs': 8280, 'dep4|dummy:L:attn_moe:qkv_proj': 2, 'dep4|dummy:L:attn_moe:o_proj': 2, 'dep4|dummy:L:attn_moe:qk_norm': 1, 'dep4|dummy:L:attn_moe:rope': 1, 'dep4|dummy:L:attn_moe:kv_write': 1, 'dep4|dummy:L:attn_moe:attn_decode': 2, 'dep4|dummy:L:attn_moe:q_quant': 1, 'dep4|dummy:L:attn_moe:router': 1, 'dep4|dummy:L:attn_moe:moe': 9, 'dep4|dummy:L:attn_moe:ar_norm': 2, 'dep4|dummy:L:attn_moe:dp_comm': 4, 'dep4|dummy:head:embedding': 1, 'dep4|dummy:head:final_norm': 1, 'dep4|L:attn_moe:attn_decode': 2692}
+
+== |rel err| per (mode, workload_kind); bias = median(pred/meas - 1)
+                       uniform_random:sum                      uniform_random:overlap                      uniform_random:overlap+host                      uniform_random:async                     
+                                        n    med    p90   bias                      n    med    p90   bias                           n    med    p90   bias                    n    med    p90   bias
+mode     workload_kind                                                                                                                                                                               
+dep2     decode                      1047  0.089  0.125 -0.083                   1047  0.091  0.124 -0.086                        1047  0.086  0.120 -0.078                 1047  0.091  0.124 -0.086
+         prefill                     8319  0.186  0.609  0.186                   8319  0.100  0.255  0.016                        8319  0.100  0.261  0.019                 8319  0.100  0.261  0.019
+dep4     decode                      1344  0.083  0.140 -0.074                   1344  0.086  0.142 -0.079                        1344  0.082  0.136 -0.069                 1344  0.086  0.142 -0.079
+         prefill                     9308  0.137  0.532  0.136                   9308  0.084  0.158 -0.030                        9308  0.084  0.160 -0.026                 9308  0.084  0.160 -0.026
+pure-tp2 decode                      1164  0.062  0.124 -0.024                   1164  0.063  0.124 -0.028                        1164  0.062  0.132 -0.019                 1164  0.063  0.124 -0.028
+pure-tp4 decode                      1557  0.066  0.157 -0.064                   1557  0.071  0.161 -0.071                        1557  0.061  0.152 -0.057                 1557  0.061  0.152 -0.057
+         prefill                     9505  0.227  0.768  0.210                   9505  0.115  0.194 -0.093                        9505  0.112  0.196 -0.087                 9505  0.112  0.196 -0.087
+tep2     decode                      1264  0.098  0.150 -0.086                   1264  0.100  0.148 -0.089                        1264  0.095  0.151 -0.082                 1264  0.100  0.148 -0.089
+         prefill                     8913  0.218  0.663  0.215                   8913  0.086  0.192 -0.003                        8913  0.086  0.198  0.001                 8913  0.086  0.198  0.001
+tep4     decode                      1557  0.063  0.112 -0.062                   1557  0.068  0.119 -0.067                        1557  0.058  0.107 -0.055                 1557  0.068  0.119 -0.067
+         prefill                     9505  0.251  0.657  0.235                   9505  0.087  0.174 -0.078                        9505  0.083  0.174 -0.073                 9505  0.083  0.174 -0.073
+pooled   all                        53483  0.165  0.622  0.157                  53483  0.090  0.186 -0.049                       53483  0.088  0.190 -0.043                53483  0.088  0.189 -0.044
+
+== step floor (current vs history re-measurement)
+    mode workload_kind               history  pairs  floor   shift
+    dep4        decode aisim-commit-68707ffb   1344 0.0022 -0.0047
+    dep4       prefill aisim-commit-68707ffb   9111 0.0074  0.0008
+pure-tp4        decode aisim-commit-68707ffb   1557 0.0532  0.1236
+pure-tp4       prefill aisim-commit-68707ffb   9505 0.0045  0.0015
+    tep4        decode aisim-commit-68707ffb   1557 0.0112 -0.0092
+    tep4       prefill aisim-commit-68707ffb   9505 0.0073  0.0088
+    tep4        decode aisim-commit-f2a2b61b   1557 0.0043  0.0031
+    tep4       prefill aisim-commit-f2a2b61b   9505 0.0064  0.0087
+
+== median share of predicted step per op (first dist)
+                        qkv_proj  o_proj  qk_norm   rope  attention  router    moe  ar_norm  head:embedding  head:final_norm  head:lm_head  head:logits_all_gather  head:sampler  head:prepare_inputs  dp_comm  dp_dummy  host_bound
+mode     workload_kind                                                                                                                                                                                                              
+dep2     decode            0.025   0.027    0.006  0.005      0.062   0.020  0.784    0.011           0.000              0.0         0.008                   0.000         0.010                0.004    0.035     0.000       0.000
+         prefill           0.024   0.026    0.005  0.004      0.194   0.022  0.641    0.010           0.000              0.0         0.004                   0.000         0.001                0.002    0.033     0.113       0.000
+dep4     decode            0.033   0.037    0.008  0.007      0.098   0.027  0.623    0.015           0.000              0.0         0.011                   0.000         0.013                0.006    0.085     0.000       0.000
+         prefill           0.030   0.031    0.006  0.006      0.267   0.025  0.523    0.012           0.000              0.0         0.004                   0.000         0.001                0.002    0.077     0.123       0.000
+pure-tp2 decode            0.024   0.022    0.007  0.005      0.056   0.025  0.791    0.027           0.000              0.0         0.005                   0.004         0.012                0.005    0.000     0.000       0.000
+pure-tp4 decode            0.029   0.024    0.009  0.007      0.076   0.036  0.650    0.063           0.001              0.0         0.004                   0.007         0.017                0.007    0.000     0.000       0.000
+         prefill           0.032   0.025    0.009  0.007      0.407   0.044  0.576    0.093           0.001              0.0         0.002                   0.000         0.002                0.004    0.000     0.000       0.043
+tep2     decode            0.022   0.020    0.006  0.005      0.052   0.023  0.803    0.025           0.000              0.0         0.005                   0.003         0.011                0.005    0.000     0.000       0.000
+         prefill           0.024   0.021    0.006  0.005      0.252   0.028  0.742    0.033           0.000              0.0         0.003                   0.000         0.001                0.002    0.000     0.000       0.020
+tep4     decode            0.029   0.023    0.009  0.007      0.073   0.036  0.676    0.062           0.001              0.0         0.004                   0.007         0.017                0.007    0.000     0.000       0.000
+         prefill           0.031   0.024    0.008  0.007      0.401   0.043  0.603    0.091           0.001              0.0         0.002                   0.000         0.002                0.004    0.000     0.000       0.034
+
+== by kv_seed_regime ( uniform_random:async )
+                                    n    med   bias
+mode     regime                                    
+dep2     fake_fallback             99  0.077  0.052
+         n/a                     8319  0.100  0.019
+         real_kv                  948  0.092 -0.088
+dep4     fake_fallback            100  0.081 -0.007
+         n/a                     9308  0.084 -0.026
+         real_kv                 1244  0.087 -0.084
+pure-tp2 fake_fallback            101  0.190  0.167
+         real_kv                 1063  0.061 -0.038
+pure-tp4 fake_fallback              4  0.541 -0.541
+         fake_fallback/giant>1M    98  0.558 -0.558
+         n/a                     9505  0.112 -0.087
+         real_kv                 1263  0.061 -0.058
+         real_kv/giant>1M         192  0.032 -0.015
+tep2     fake_fallback            101  0.176  0.172
+         n/a                     8913  0.086  0.001
+         real_kv                 1163  0.099 -0.092
+tep4     fake_fallback              4  0.587 -0.587
+         fake_fallback/giant>1M    98  0.549 -0.549
+         n/a                     9505  0.083 -0.073
+         real_kv                 1263  0.070 -0.069
+         real_kv/giant>1M         192  0.031 -0.027
+
+== headline: pre-declared routing ( uniform_random ) vs BLIS; fake giant-KV rows apart
+                       uniform_random:async (excl. fake giant)                      uniform_random:async (fake giant only)                     
+                                                             n    med    p90   bias                                      n    med    p90   bias
+mode     workload_kind                                                                                                                         
+dep2     decode                                           1047  0.091  0.124 -0.086                                    NaN    NaN    NaN    NaN
+         prefill                                          8319  0.100  0.261  0.019                                    NaN    NaN    NaN    NaN
+dep4     decode                                           1344  0.086  0.142 -0.079                                    NaN    NaN    NaN    NaN
+         prefill                                          9308  0.084  0.160 -0.026                                    NaN    NaN    NaN    NaN
+pure-tp2 decode                                           1164  0.063  0.124 -0.028                                    NaN    NaN    NaN    NaN
+pure-tp4 decode                                           1459  0.059  0.141 -0.054                                   98.0  0.558  0.612 -0.558
+         prefill                                          9505  0.112  0.196 -0.087                                    NaN    NaN    NaN    NaN
+tep2     decode                                           1264  0.100  0.148 -0.089                                    NaN    NaN    NaN    NaN
+         prefill                                          8913  0.086  0.198  0.001                                    NaN    NaN    NaN    NaN
+tep4     decode                                           1459  0.064  0.110 -0.063                                   98.0  0.549  0.619 -0.549
+         prefill                                          9505  0.083  0.174 -0.073                                    NaN    NaN    NaN    NaN
+pooled   all                                             53287  0.088  0.185 -0.044                                  196.0  0.554  0.614 -0.554
