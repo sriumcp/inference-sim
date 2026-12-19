@@ -30,6 +30,9 @@ type Block struct {
 	// Null marks the pool's reserved null block, which never holds KV.
 	Null bool
 
+	// freeing counts the block's listings in the Free call checking them; zero between calls.
+	freeing int
+
 	prev, next *Block
 	// in is the free queue that holds the block, nil when it is in none.
 	in *freeQueue
@@ -49,6 +52,9 @@ type Pool struct {
 	events *[]Event
 	// hashLookahead is the pool's num_hash_lookahead_tokens (SetHashLookahead).
 	hashLookahead int
+
+	// freeFirst and freeLast are freeOrdered's buffers, empty between calls.
+	freeFirst, freeLast []*Block
 }
 
 // Event is one KV cache event (vllm/distributed/kv_events.py:59-148@3b3ffc97), by content.
@@ -209,21 +215,25 @@ func (p *Pool) Free(ordered []*Block) { p.freeOrdered(ordered, false) }
 func (p *Pool) freeOrdered(ordered []*Block, evictFirst bool) {
 	// Check every block before changing any, so a refused call leaves the pool as it was: a
 	// block listed more times than it holds references is refused as a whole.
-	held := make(map[*Block]int, len(ordered))
-	for _, b := range ordered {
+	// Each block counts its listings in freeing, which is zero outside this call.
+	for i, b := range ordered {
 		if b.Null {
 			continue
 		}
-		held[b]++
-		if held[b] > b.RefCnt {
+		b.freeing++
+		if b.freeing > b.RefCnt {
+			for _, c := range ordered[:i+1] {
+				c.freeing = 0
+			}
 			panic(fmt.Sprintf("kv: freeing block %d more times than its %d reference(s)", b.ID, b.RefCnt))
 		}
 	}
-	var first, last []*Block
+	first, last := p.freeFirst[:0], p.freeLast[:0]
 	for _, b := range ordered {
 		if b.Null { // never pooled; its count is not maintained (block_pool.py:823-824@3b3ffc97)
 			continue
 		}
+		b.freeing = 0
 		b.RefCnt--
 		if b.RefCnt == 0 {
 			if b.Hash == nil || !p.caching || evictFirst {
@@ -235,6 +245,7 @@ func (p *Pool) freeOrdered(ordered []*Block, evictFirst bool) {
 	}
 	p.free.prependN(first)
 	p.free.appendN(last)
+	p.freeFirst, p.freeLast = first[:0], last[:0]
 }
 
 // FreeEvictFirst is free_blocks(ordered, evict_first=True): the freed blocks go to the eviction
