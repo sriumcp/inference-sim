@@ -357,9 +357,8 @@ track boundaries as events (`sched/lazy.go`):
   killed. A case that reaches a path the port refuses by panic (the lazy COW-source lock,
   #2442) ends there.
 
-**A4 Speculative decoding (EAGLE, MTP): kernel, contract and SGLang engine implemented; the
-driver is specified here.** The engine side is off until the driver opts in, so today's Results
-are unchanged.
+**A4 Speculative decoding (EAGLE, MTP): kernel, contract, driver, SGLang and vLLM implemented.**
+The driver opts in (`engine.SpeculativeDeltas`); today's Results are unchanged.
 
 - **Acceptance is not a stream draw.** The driver's `outcome()` (`sim/engine_driver.go`) keeps a
   per-request carry: `carry += α·drafts; n = min(floor(carry), drafts); carry -= n`. A request's
@@ -392,7 +391,7 @@ are unchanged.
   speculative golden configurations at α ∈ {0, 0.35, 0.7, 1}: 8471 passes, 10178 steady
   drafters, 4803 multi-token covered results and no re-joins. Ten of eleven mutants are killed,
   and the survivor is now killed by a contract unit test.
-- **What the driver must do (`exp/macrostep`).**
+- **What the driver does (`sim/engine_driver.go`; `exp/spec-delta`).**
   1. Call `SetSpeculativeDeltas(true)` (through an optional interface) only once it reads
      `SteadyDelta.Width`. Until then, a speculative SGLang run takes listed rows, as today.
   2. Count a steady pass as `Count*Width` tokens and `Count*(Width-1)` drafts.
@@ -404,7 +403,20 @@ are unchanged.
      `Result` already reports this count, and the driver checks it against its own carry.
   5. Advance the request's progress and its `Computed` by the commits of every result, and drop
      its carry when it finishes.
-- **Not done.** The fast scheduler path (`sched/lazy.go`) still refuses speculation, so the
+- **Driver evidence.** `TestEngineDriver_DeltaEngineRunsAsItsFullForm` draws drafts and acceptance
+  in [0, 1]; the FIFO fake states steady drafters and lists some entries and results it could
+  cover (`Differ.List`, `Except`). Mutants of the carry, the outcome's settle, the rule and both
+  width counts (`BusyOf`, `Batch.Tokens`, which counted a drafter as one token) are killed.
+- **vLLM.** A verify of all K real drafts by a request the previous batch ran is a steady drafter
+  of width 1+K, priced by width totals (`DraftTotalsPricer`); each request keeps the carry,
+  stepped at every verify in completion order, and stays while its Computed advanced by the
+  commits read since its last entry (under async scheduling its first stay re-joins). The
+  scheduler's event-driven path covers verifies (`sched.quietVerify`). `SteadyTracker` now
+  replays each listed verify at its own drafts. Evidence: `TestDeltaPathDifferentialUnderSpeculation`
+  (budgets of a few verifies, async and sync, acceptance 0..1, every batch, result, block and
+  metric per step) and `TestDeltaBatchesPriceAsTheirFullForms` on the repository's MTP scenarios.
+  Data-parallel vLLM groups state no deltas, speculative or not.
+- **Not done (SGLang).** The fast scheduler path (`sched/lazy.go`) still refuses speculation, so the
   scheduler lists its rows; only the totals and outcome are deltas. There is no per-member
   next-crossing heap for page crossings under a varying commit. DP-group speculative deltas are
   not covered.
