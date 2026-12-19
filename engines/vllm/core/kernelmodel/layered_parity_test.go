@@ -84,7 +84,6 @@ func TestLayeredStepMatchesTheRound3Recipe(t *testing.T) {
 	t.Logf("worst step error %.2f%%", 100*worst)
 }
 
-
 func oneTokenPrefills(b [][2]int) bool {
 	for _, r := range b {
 		if r[0] != 1 || r[1] != 0 {

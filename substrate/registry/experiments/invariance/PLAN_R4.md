@@ -58,3 +58,22 @@ W0, W1 and W2 start together; W1 is independent of the rest.
 - Compensating errors: a change is kept only if it holds at its own layer and does not worsen the
   layers above.
 - Nothing goes to main or upstream without the maintainer's approval.
+
+## W4 RESUME (exp/r4-w4)
+
+Done (vertical slice, gpt-oss-120b on H200, TP 1-8, `pricing: {core: layered}`):
+- L6 `engines/vllm/core/lowering/forward.go` (Forward, ForwardRows, HostActions; only for layered pools,
+  R10 holds: r10/check_byte_identical.sh and the byte gate pass). L5 roles `op/forward/{misc,attention,linear,
+  coll,experts}`; L4 `engines/vllm/kernels/{fa3,allreduce,moe,cache}`, `dispatch/{cublas,ncclsel,rules}`; L3
+  `motif/{motifs,gemm,coll,moe,waves}`; assembly `engines/vllm/core/kernelmodel/layered.go`. The engine prices a
+  layered pool by the composer's Overlap (`Model.stepOf`).
+- Parity with round 3 (fixture testdata/r3_gptoss_fixture.json.gz): every role exact (experts within 3.2%:
+  routing at its expectation), every step within 2% (`TestLayeredStepMatchesTheRound3Recipe`).
+- Dev score (43 IX gpt-oss cells, all blocked by client.sampling, so ungated diagnostics only;
+  w4/score-dev-gptoss-layered.json, `python3 w4/summarize_score.py <score> sim/score/testdata/r3-dev-input.json.gz`):
+  mean |err| TTFT/ITL/TPOT/tput: standard 16.7/12.1/10.1/15.9%, layered 15.3/21.1/16.2/15.4%, round-3 hook
+  38.0/9.1/15.4/26.1% (pre-A1). Layered ITL bias +19% (TP1 +33%, TP8 +7%) = round 3's A9 gap.
+
+Next: (1) A9 per-op attribution of a TP1 Marlin decode step (the r3 harness needs the moe.Facts source to
+price Marlin); (2) θ refit on kernel rows with `moe.MarlinBlock8Rows` on, kernel CV; (3) host counts from
+attrib/host_counts_l6.json; (4) widen by error share; (5) the sampler path once the score's sampling knob lands.
