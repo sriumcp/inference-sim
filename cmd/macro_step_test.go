@@ -105,17 +105,17 @@ func TestMacroStepping_EveryFeatureIsItsPerStepRun(t *testing.T) {
 	gen := macroScenarios(t)
 	load := []string{"--rate", "20", "--num-requests", "120"}
 	cases := map[string][]string{
-		"base":      {"--scenario", "llama-3.1-70b-instruct-h200-fp8-vllm-tp4.yaml", "--scenarios", ai},
-		"dp-ep":     {"--scenario", "minimax-m2.5-b200-fp4-vllm-tp2-ep4-dp2.yaml", "--scenarios", ai},
-		"pp":        {"--scenario", "pp2.yaml", "--scenarios", gen},
-		"mtp":       {"--scenario", "deepseek-v4-pro-b300-fp4-vllm-tp4-mtp2.yaml", "--scenarios", ex},
-		"offload":   {"--scenario", "deepseek-v4.1-flash-h100-tp8-dspark5.yaml", "--scenarios", ex, "--prompt-tokens", "4096"},
-		"pd":        {"--scenario", "glm-5-h200-3p1d-ib.yaml", "--scenarios", ex},
-		"hybrid":    {"--scenario", "hybrid.yaml", "--scenarios", gen},
-		"lora":      {"--scenario", "gpt-oss-120b-h100-fp4-vllm-tp2.yaml", "--scenarios", ex, "--lora-config", filepath.Join(gen, "lora.yaml")},
-		"cluster":   {"--scenario", "gpt-oss-120b-h100-fp4-vllm-tp2-2node.yaml", "--scenarios", ex, "--num-instances", "4"},
-		"sglang":    {"--scenario", "qwen3.5-397b-a17b-b200-fp8-sglang-tp4.yaml", "--scenarios", ai},
-		"closed":    {"--scenario", "gpt-oss-120b-h100-fp4-vllm-tp2.yaml", "--scenarios", ex, "--concurrency", "32"},
+		"base":    {"--scenario", "llama-3.1-70b-instruct-h200-fp8-vllm-tp4.yaml", "--scenarios", ai},
+		"dp-ep":   {"--scenario", "minimax-m2.5-b200-fp4-vllm-tp2-ep4-dp2.yaml", "--scenarios", ai},
+		"pp":      {"--scenario", "pp2.yaml", "--scenarios", gen},
+		"mtp":     {"--scenario", "deepseek-v4-pro-b300-fp4-vllm-tp4-mtp2.yaml", "--scenarios", ex},
+		"offload": {"--scenario", "deepseek-v4.1-flash-h100-tp8-dspark5.yaml", "--scenarios", ex, "--prompt-tokens", "4096"},
+		"pd":      {"--scenario", "glm-5-h200-3p1d-ib.yaml", "--scenarios", ex},
+		"hybrid":  {"--scenario", "hybrid.yaml", "--scenarios", gen},
+		"lora":    {"--scenario", "gpt-oss-120b-h100-fp4-vllm-tp2.yaml", "--scenarios", ex, "--lora-config", filepath.Join(gen, "lora.yaml")},
+		"cluster": {"--scenario", "gpt-oss-120b-h100-fp4-vllm-tp2-2node.yaml", "--scenarios", ex, "--num-instances", "4"},
+		"sglang":  {"--scenario", "qwen3.5-397b-a17b-b200-fp8-sglang-tp4.yaml", "--scenarios", ai},
+		"closed":  {"--scenario", "gpt-oss-120b-h100-fp4-vllm-tp2.yaml", "--scenarios", ex, "--concurrency", "32"},
 	}
 	for name, args := range cases {
 		t.Run(name, func(t *testing.T) {

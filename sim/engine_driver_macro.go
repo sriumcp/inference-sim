@@ -1,6 +1,5 @@
 package sim
 
-
 // Macro-stepping (RFC "delta engine contract", H6). Most of a run's instance events follow one
 // another with nothing else happening between them: a step's end completes its batch and
 // schedules the next, a KV transfer lands, a pipeline stage drains. A host that can prove no
