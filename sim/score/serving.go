@@ -3,8 +3,14 @@ package score
 // The client-side metric definitions of the benchmarks the e2e cells reproduce, applied to
 // BLIS's per-request rows. Each is pinned to the benchmark tool's own code:
 //
-//   - Serving benchmarks (InferenceX benchmark_serving.py; `vllm bench serve`, which vLLM CI's
-//     perf-eval runs): vLLM at the pin, vllm/benchmarks/serve.py calculate_metrics,
+//   - Serving benchmarks. InferenceX runs its own benchmark_serving.py at
+//     https://github.com/SemiAnalysisAI/InferenceX/tree/29a0b9577fd79bc7cd6cb2b9eeaabe603d32e1a3:
+//     utils/bench_serving/benchmark_serving.py calculate_metrics (L352-L447), the duration from
+//     benchmark_start_time (L574, after the 2*concurrency warm-ups of L508-L574, launched by
+//     benchmarks/benchmark_lib.sh L360) to L617, and backend_request_func.py L74-L106 (ttft from
+//     the time before the POST; itl = chunk gaps). Its definitions are the ones below, checked
+//     line by line. `vllm bench serve` (vLLM CI's perf-eval): vLLM at the pin,
+//     vllm/benchmarks/serve.py calculate_metrics,
 //     https://github.com/vllm-project/vllm/blob/3b3ffc977c2acdaebfd3b02ac61ad88584266408/vllm/benchmarks/serve.py#L626-L830
 //     ttft = send to first token; tpot = (latency - ttft) / (output_len - 1) over requests with
 //     output_len > 1; itl = every chunk-to-chunk gap, pooled over the requests; output

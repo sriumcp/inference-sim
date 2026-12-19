@@ -1,0 +1,574 @@
+package cmd
+
+// The run manifest of a measured cell (DESIGN_R4 8.5.1) and its classification against BLIS
+// (8.5.2-8.5.4): the facts of the cells file, derived_settings.yaml and, where given, the run's
+// vLLM server logs; the client's facts and the knob of the workload or frame that carries each;
+// and the run facts the logs show (engine starts, requests in flight).
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/inference-sim/inference-sim/sim/score"
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/fields"
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/result"
+)
+
+// serverLog is one measured record's parsed vLLM server log.
+type serverLog struct {
+	Record string
+	Log    *score.VLLMLog
+}
+
+// serverLogs reads the server log of each of the cell's measured records from dir, named as
+// diagnostic/fetch_logs.py names them (server_<record>.log). A record with no log is reported by
+// the caller as unverified; an empty dir reads none.
+func (c *scoreCell) serverLogs(dir string) ([]serverLog, []string, error) {
+	if dir == "" || c.Engine != "vllm" {
+		return nil, nil, nil
+	}
+	var logs []serverLog
+	var missing []string
+	for _, r := range c.Measured.Records {
+		rec := score.Text(r)
+		b, err := os.ReadFile(filepath.Join(dir, "server_"+rec+".log"))
+		if os.IsNotExist(err) {
+			missing = append(missing, rec)
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		l, err := score.ParseVLLMLog(string(b))
+		if err != nil {
+			return nil, nil, fmt.Errorf("cell %s record %s: %w", c.ID, rec, err)
+		}
+		logs = append(logs, serverLog{Record: rec, Log: l})
+	}
+	return logs, missing, nil
+}
+
+// runFacts are the engine arguments and env of the run: the cells file's settings and env,
+// the settings derived_settings.yaml states, key=value notes, and each server log's
+// non-default args. One fact per (key, value): a value several sources state is kept once,
+// with the first source.
+func (c *scoreCell) runFacts(logs []serverLog, notes []runFact) []runFact {
+	var out []runFact
+	seen := map[string]bool{}
+	add := func(f runFact) {
+		k := f.entryKey() + "\x00" + score.Text(f.Value)
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, f)
+		}
+	}
+	flat := c.flatSettings()
+	for _, k := range scoreSortedKeys(flat) {
+		src := "cells"
+		if rx, ok := c.derivedKeys[strings.SplitN(k, ".", 2)[0]]; ok {
+			src = "derived_settings.yaml " + rx
+		}
+		add(runFact{Key: k, Value: flat[k], Source: src})
+	}
+	for _, k := range scoreSortedKeys(c.Env) {
+		add(runFact{Key: k, Env: true, Value: c.Env[k], Source: "cells"})
+	}
+	for _, f := range notes {
+		add(f)
+	}
+	// A server log's non-default args are the run's stated flags. A mapping among them is printed as
+	// the whole resolved object, defaults included, so only the keys of it the launch command states
+	// are facts (and are compared with it); the rest are the run version's defaults, which the port
+	// resolves at the pin (DESIGN_R4 8.5).
+	stated := map[string]bool{}
+	for _, f := range out {
+		stated[f.entryKey()] = true
+	}
+	for _, l := range logs {
+		src := "server.log " + l.Record + " [" + l.Log.NonDefaultAt + "]"
+		for _, k := range scoreSortedKeys(l.Log.NonDefault) {
+			v := l.Log.NonDefault[k]
+			m, isMap := v.(map[string]any)
+			if !isMap {
+				add(runFact{Key: k, Value: v, Source: src})
+				continue
+			}
+			nested := score.Flatten(map[string]any{k: m})
+			for _, nk := range scoreSortedKeys(nested) {
+				if stated["engine."+nk] {
+					add(runFact{Key: nk, Value: nested[nk], Source: src})
+				}
+			}
+		}
+	}
+	return out
+}
+
+// noteKnobs map the cells files' descriptive unexpressed notes to the knob that carries each.
+var noteKnobs = []struct {
+	re           *regexp.Regexp
+	class, knob  string
+	reason, gap  string
+	needsWarmups bool
+}{
+	{re: regexp.MustCompile(`^client warm-up: \d+\*conc concurrent copies of request 0 before t0`), class: score.ClassExpressed,
+		knob:         "workload phase warmup: 2*conc copies of request 0 at the cell's concurrency, drained before the main phase (InferenceX@29a0b957 benchmarks/benchmark_lib.sh:360, utils/bench_serving/benchmark_serving.py:508-574)",
+		needsWarmups: true},
+	{re: regexp.MustCompile(`^\d+ repetitions on one server`), class: score.ClassExpressed,
+		knob: "workload phases main1..N on one server, each resending repetition 1's prompts as prefix groups (perf-eval@a685abb587da lib/run_vllm_bench.sh)"},
+	{re: regexp.MustCompile(`^\d+ warm-ups per rep`), class: score.ClassExpressed,
+		knob: "workload phases warmupK: fresh prompts (a unique cache_salt each) at the cell's concurrency"},
+	{re: regexp.MustCompile(`^prompt = \d+ - num_special_tokens random tokens`), class: score.ClassExpressed,
+		knob: "trace input_tokens: the client's prompt length in tokens"},
+	{re: regexp.MustCompile(`^static batch \(sglang\.benchmark\.one_batch_server`), class: score.ClassExpressed,
+		knob: "workload: static-batch phases (sglang@c4af57ff python/sglang/bench_one_batch_server.py warm-up L1617-1650, timed batch L1050-1140)"},
+	{re: regexp.MustCompile(`^block_size \d+ is the run's`), class: score.ClassExpressed, knob: "scenario engine.block_size"},
+	{re: regexp.MustCompile(`^server args from the test file`), class: score.ClassUnexpressible,
+		reason: "the run's server args are not yet translated", gap: "translate the SGLang test file's server args at the run's commit (W5)"},
+	{re: regexp.MustCompile(`^values only in job logs`), class: score.ClassIrrelevant,
+		reason: "provenance of the measured values (PREREG3), not a setting of the run"},
+	{re: regexp.MustCompile(`is on release/v\d`), class: score.ClassIrrelevant,
+		reason: "the run's engine commit; unstated defaults are the port's at the pin (DESIGN_R4 8.5)"},
+	{re: regexp.MustCompile(`^EAGLE steps`), class: score.ClassUnexpressible,
+		reason: "the driver states the registry's coding acceptance profile, not the run's logged acceptance",
+		gap:    "speculative acceptance from the run's logged acc_length (PREREG3 4.4) as a replay input"},
+}
+
+var noteSetting = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_.]*)=(.+)$`)
+
+// notes classifies the cells file's unexpressed notes: a key=value note is a fact for the
+// translator; a descriptive note is mapped to its knob, or is unexpressible.
+func (c *scoreCell) notes() ([]runFact, []score.Entry) {
+	var facts []runFact
+	var entries []score.Entry
+	for i, n := range c.Unexpressed {
+		if m := noteSetting.FindStringSubmatch(n); m != nil {
+			v := m[2]
+			if j := strings.Index(v, " ("); j > 0 {
+				v = v[:j]
+			}
+			fs, err := argvFacts([]string{"--" + m[1], v}, "cells.unexpressed")
+			if err == nil {
+				facts = append(facts, fs...)
+				continue
+			}
+		}
+		e := score.Entry{Key: fmt.Sprintf("note[%d]", i), Run: n, Source: "cells.unexpressed"}
+		matched := false
+		for _, k := range noteKnobs {
+			if k.re.MatchString(n) {
+				e.Class, e.Knob, e.Reason, e.Gap = k.class, k.knob, k.reason, k.gap
+				switch {
+				case k.needsWarmups && c.clientWarmups() == 0:
+					e.Class, e.Knob, e.Reason = score.ClassUnexpressible, "", "the driver models no client warm-up for this cell"
+				case k.needsWarmups && !c.warmupCarriesState():
+					e.Class, e.Knob = score.ClassIrrelevant, ""
+					e.Reason = "prefix caching is off: the warm-up, drained before the timed run, leaves no state it sees"
+				}
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			e.Class, e.Reason = score.ClassUnexpressible, "a note the scorer maps to no knob"
+		}
+		entries = append(entries, e)
+	}
+	return facts, entries
+}
+
+// derivedNoteEntries are derived_settings.yaml's named deviations of the cell, each with its
+// declared class, except those the translation supersedes (every key it names is carried).
+func (c *scoreCell) derivedNoteEntries(d *score.Diff) []score.Entry {
+	carried := map[string]bool{}
+	for _, e := range d.Entries {
+		if e.Class == score.ClassExpressed || e.Class == score.ClassIdentical {
+			carried[e.Key] = true
+		}
+	}
+	var out []score.Entry
+	for i, n := range c.derivedNotes {
+		all := len(n.Translated) > 0
+		for _, k := range n.Translated {
+			all = all && carried[k]
+		}
+		if all {
+			continue
+		}
+		out = append(out, score.Entry{Key: fmt.Sprintf("derived_note[%d]", i), Run: n.Note, Class: n.Class, Reason: n.Reason,
+			Gap: n.Gap, Source: "derived_settings.yaml"})
+	}
+	return out
+}
+
+// clientWarmups is the number of warm-up requests the cell's client sends before its timed run:
+// InferenceX's 2*max_concurrency (benchmark_lib.sh:360@29a0b957); 0 for the others, whose
+// warm-ups are their protocols' own phases.
+func (c *scoreCell) clientWarmups() int {
+	if c.protocol() == protoClosed && c.Measured.Source == "inferencex" {
+		return 2 * c.Concurrency
+	}
+	return 0
+}
+
+// warmupCarriesState reports whether the client's warm-up leaves state the timed run sees: the
+// warm-ups' copy of request 0 in the prefix cache. With prefix caching off the warm-up, drained
+// before benchmark_start_time, leaves none, and the driver runs the timed requests alone in a
+// closed loop, which frees a client slot when its last token arrives, as the client does; the
+// phase gate frees it at the request's end in the engine (sim/cluster/fates.go endRequest).
+func (c *scoreCell) warmupCarriesState() bool {
+	if c.clientWarmups() == 0 {
+		return false
+	}
+	v, ok := c.flatSettings()["enable_prefix_caching"]
+	return !ok || score.Text(v) != "false"
+}
+
+// clientEntries are the client's facts and the workload or frame knob that carries each.
+func (c *scoreCell) clientEntries() []score.Entry {
+	e := func(k, v, knob string) score.Entry {
+		return score.Entry{Key: "client." + k, Run: v, Knob: knob, Class: score.ClassExpressed, BLIS: v, Source: "cells"}
+	}
+	var out []score.Entry
+	switch c.protocol() {
+	case protoStaticBatch:
+		out = append(out, e("batch_size", strconv.Itoa(c.BatchSize), "workload phase main: batch_size requests at t0"),
+			e("lengths", fmt.Sprintf("%d/%d fixed", c.ISL, c.OSL), "trace input/output tokens"))
+	default:
+		lengths := fmt.Sprintf("%s isl %d osl %d", c.Lengths, c.ISL, c.OSL)
+		knob := "trace input/output tokens, constant"
+		if c.Lengths == "numpy-legacy" {
+			lengths += fmt.Sprintf(" range_ratio %v", *c.RangeRatio)
+			knob = "trace input/output tokens: numpy legacy MT19937 randint(len*range_ratio, len+1) seeded by the client seed, inputs then outputs (InferenceX utils/bench_serving/benchmark_serving.py:168-197, :771)"
+		}
+		out = append(out, e("lengths", lengths, knob), e("seed", strconv.FormatInt(c.Seed, 10), "the length generator's seed"),
+			e("concurrency", strconv.Itoa(c.Concurrency), "workload phase concurrency (closed loop)"),
+			e("num_prompts", strconv.Itoa(c.NumPrompts), "trace rows of the main phase"))
+		if w := c.clientWarmups(); w > 0 {
+			x := e("warmups", strconv.Itoa(w), "workload phase warmup")
+			if !c.warmupCarriesState() {
+				x.Class, x.Knob, x.BLIS = score.ClassIrrelevant, "", ""
+				x.Reason = "prefix caching is off: the warm-up, drained before the timed run, leaves no state it sees"
+			}
+			out = append(out, x)
+		}
+		if c.protocol() == protoRepetitions {
+			out = append(out, e("repetitions", strconv.Itoa(c.repetitions()), "workload phases main1..N on one server"))
+		}
+	}
+	if c.sampling != nil {
+		out = append(out, score.Entry{Key: "client.sampling", Run: score.Text(c.sampling), Class: score.ClassUnexpressible,
+			Source: "derived_settings.yaml",
+			Reason: "the port prices one sampler; vLLM at the pin branches on greedy and top-k/top-p requests (vllm/v1/worker/gpu/sample/sampler.py:277-330@3b3ffc97)",
+			Gap:    "an optional per-request sampling column in the workload (temperature, top_k, top_p; unset: today's sampler) read by the vLLM port's sampler pricing"})
+	}
+	return out
+}
+
+// runEntries are the facts of the run its server logs show: how many times the engine started,
+// the requests it held against the client's concurrency (attribution A6), and its version
+// against the port's.
+func (c *scoreCell) runEntries(logs []serverLog, missing []string, pin string) []score.Entry {
+	var out []score.Entry
+	for _, rec := range missing {
+		out = append(out, score.Entry{Key: "run.server_log", Run: rec, Class: score.ClassUnverified, Source: "cells",
+			Reason: "no server log for the record", Gap: "the record's server.log"})
+	}
+	for _, l := range logs {
+		src := "server.log " + l.Record
+		st := score.Entry{Key: "run.engine_starts", Run: strconv.Itoa(l.Log.EngineStarts), BLIS: "1", Source: src,
+			Class: score.ClassIdentical, Knob: "one engine per cell"}
+		switch {
+		case l.Log.EngineStarts == 0:
+			st.Class, st.Knob = score.ClassUnverified, ""
+			st.Reason, st.Gap = "the log shows no engine start (truncated log)", "the record's whole server.log"
+		case l.Log.EngineStarts > 1:
+			st.Class, st.Knob = score.ClassUnexpressible, ""
+			st.Reason = "the log shows the engine starting more than once; the driver runs one engine for the whole cell"
+		}
+		out = append(out, st)
+		if c.protocol() != protoStaticBatch && l.Log.Samples > 0 {
+			in := score.Entry{Key: "run.in_flight", Run: fmt.Sprintf("max %d (KV %.1f%%)", l.Log.MaxInFlight, l.Log.KVAtMax),
+				BLIS: fmt.Sprintf("<= %d", c.Concurrency), Source: src, Class: score.ClassIdentical,
+				Knob: "workload phase concurrency"}
+			if l.Log.MaxInFlight > c.Concurrency {
+				in.Class, in.Knob = score.ClassUnexpressible, ""
+				in.Reason = "the server held more requests than the client's concurrency allows: warm-up overlap or another client (attribution A6)"
+			}
+			out = append(out, in)
+		}
+		if l.Log.Version != "" {
+			v := score.Entry{Key: "engine.version", Run: l.Log.Version, BLIS: pin, Source: src, Class: score.ClassIdentical}
+			if !strings.Contains(pin, l.Log.Version) {
+				v.Class, v.Reason = score.ClassIrrelevant, "unstated defaults are the port's at the pin (DESIGN_R4 8.5)"
+			}
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// logBackends are the backends the cell's logs name by role: one name a role, or "" with the
+// names when the logs disagree.
+func logBackends(logs []serverLog) (map[string]string, map[string]string, map[string][]string) {
+	names, tags := map[string]map[string]bool{}, map[string]string{}
+	for _, l := range logs {
+		for role, ns := range l.Log.Backends {
+			if names[role] == nil {
+				names[role] = map[string]bool{}
+				tags[role] = "server.log " + l.Record + " [" + l.Log.BackendsAt[role] + "]"
+			}
+			for _, n := range ns {
+				names[role][n] = true
+			}
+		}
+	}
+	one, many := map[string]string{}, map[string][]string{}
+	for role, s := range names {
+		var all []string
+		for n := range s {
+			all = append(all, n)
+		}
+		if len(all) == 1 {
+			one[role] = all[0]
+		} else {
+			many[role] = scoreSortedKeys(toAnyMap(all))
+		}
+	}
+	return one, tags, many
+}
+
+func toAnyMap(xs []string) map[string]any {
+	m := map[string]any{}
+	for _, x := range xs {
+		m[x] = true
+	}
+	return m
+}
+
+// backendKnobs are the engine fields that select a role's backend, and how a log name is
+// spelled as the field's value: the attention backend by its enum name, the MoE backend in
+// lower case (vLLM's --moe-backend choices).
+var backendKnobs = map[string]struct {
+	field string
+	value func(string) string
+}{
+	"attention": {"attention_backend", func(s string) string { return s }},
+	"moe":       {"moe_backend", strings.ToLower},
+}
+
+// planChoice is the plan's selection for a role, as the log spells it.
+func planChoice(p scorePlan, role string) string {
+	switch role {
+	case "attention":
+		return strings.Join(p.Attention, ",")
+	case "moe":
+		return p.MoE
+	}
+	return ""
+}
+
+// scoreServerLogs is --server-logs: the directory of the measured runs' vLLM server logs.
+var scoreServerLogs string
+
+// computeCapability is the cell's part's compute capability, from the catalog in use.
+func (c *scoreCell) computeCapability() string {
+	d, err := runData()
+	if err != nil {
+		return ""
+	}
+	chip, err := d.Chip(c.Hardware)
+	if err != nil {
+		return ""
+	}
+	return chip.ComputeCapability
+}
+
+// translateCell builds the cell's manifest, translates it into the scenario (written under dir)
+// and classifies every entry: the cell -> scenario step of DESIGN_R4 8.5.
+func (c *scoreCell) translateCell(list fields.FieldList, dir, core string) (*translation, string, []serverLog, error) {
+	logs, missing, err := c.serverLogs(scoreServerLogs)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	noteFacts, noteEntries := c.notes()
+	sf := newSurface(list, c.computeCapability(), func(n string) bool { return replayCmd.Flags().Lookup(n) != nil })
+	t := sf.translate(c, c.runFacts(logs, noteFacts))
+	t.Diff.Add(noteEntries...)
+	t.Diff.Add(c.clientEntries()...)
+	t.Diff.Add(c.runEntries(logs, missing, list.Engine.Version)...)
+	name, err := c.writeScenario(dir, t, core)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	if c.Engine == "vllm" {
+		if name, err = c.crossCheckBackends(sf, t, logs, dir, name, core); err != nil {
+			return nil, "", nil, err
+		}
+		c.roundTrip(t)
+	}
+	t.Diff.Add(c.derivedNoteEntries(&t.Diff)...)
+	t.Diff.Sort()
+	return t, name, logs, nil
+}
+
+// crossCheckBackends compares each backend the server logs name with the plan's selection
+// (DESIGN_R4 8.5.4). Where they differ, the backend is stated through its knob and the plan
+// opened again; a selection that still differs is a mismatch, not a residual.
+func (c *scoreCell) crossCheckBackends(sf *surface, t *translation, logs []serverLog, dir, scn, core string) (string, error) {
+	one, tags, many := logBackends(logs)
+	var roles []string
+	for r := range one {
+		roles = append(roles, r)
+	}
+	for r := range many {
+		roles = append(roles, r)
+	}
+	for _, role := range scoreSortedKeys(toAnyMap(roles)) {
+		k, priced := backendKnobs[role]
+		if !priced {
+			continue // all_reduce: checked against the Result's resolution
+		}
+		if ns, ok := many[role]; ok {
+			t.Diff.Add(score.Entry{Key: "backend." + role, Run: strings.Join(ns, "|"), Source: tags[role], Class: score.ClassUnverified,
+				Reason: "the logs name more than one backend", Gap: "a per-record or per-layer backend in the manifest"})
+			continue
+		}
+		name := one[role]
+		e := score.Entry{Key: "backend." + role, Run: name, Source: tags[role]}
+		p, err := scorePlanOf(scn, dir)
+		if err != nil {
+			e.Class, e.Reason = score.ClassUnverified, "the plan did not open: "+err.Error()
+			t.Diff.Add(e)
+			continue
+		}
+		got := planChoice(p, role)
+		if score.SameValue(got, name) {
+			e.Class, e.BLIS, e.Knob = score.ClassIdentical, got, "the plan's selection"
+			t.Diff.Add(e)
+			continue
+		}
+		sub := sf.one(t, runFact{Key: k.field, Value: k.value(name), Source: tags[role]}, 0)
+		t.Diff.Add(sub)
+		if sub.Blocks() {
+			e.Class, e.BLIS, e.Reason, e.Gap = sub.Class, got, k.field+": "+sub.Reason, sub.Gap
+			t.Diff.Add(e)
+			continue
+		}
+		if scn, err = c.writeScenario(dir, t, core); err != nil {
+			return "", err
+		}
+		p, err = scorePlanOf(scn, dir)
+		got2 := planChoice(p, role)
+		if err != nil { // the port refuses the stated backend: take it back so the cell still runs
+			delete(t.Engine, k.field)
+			delete(t.set, "engine:"+k.field)
+			t.Diff.Entries[len(t.Diff.Entries)-1].Class = score.ClassUnexpressible
+			t.Diff.Entries[len(t.Diff.Entries)-1].Reason = "the port refuses it: " + err.Error()
+			if scn, err2 := c.writeScenario(dir, t, core); err2 != nil {
+				return scn, err2
+			}
+		}
+		switch {
+		case err != nil:
+			e.Class, e.BLIS, e.Reason = score.ClassUnexpressible, got, "the port refuses "+k.field+"="+k.value(name)+": "+err.Error()
+			e.Gap = "the port's " + k.field + " " + k.value(name)
+		case got2 == "":
+			e.Class, e.Knob = score.ClassUnverified, sub.Knob
+			e.Reason = k.field + " is stated; the plan names no " + role + " selection to compare"
+			e.Gap = "the plan's " + role + " selection for this weight format and part"
+		case score.SameValue(got2, name):
+			e.Class, e.BLIS, e.Knob = score.ClassExpressed, got2, sub.Knob
+			e.Reason = fmt.Sprintf("the plan selected %q unstated", got)
+		default:
+			e.Class, e.BLIS = score.ClassMismatch, got2
+			e.Reason = fmt.Sprintf("with %s=%s stated the plan selects %q: same setting, different selection (a port fidelity question)", k.field, k.value(name), got2)
+		}
+		t.Diff.Add(e)
+	}
+	return scn, nil
+}
+
+// roundTrip passes the translated engine block through the vLLM port's decoder and encoder and
+// checks that every setting written comes back with its value (the maintainer's round-trip rule,
+// DESIGN_R4 8.5). A setting the port drops or changes is a mismatch; a zero value the encoder
+// omits is the port's unset form.
+func (c *scoreCell) roundTrip(t *translation) {
+	block := nestPaths(t.Engine)
+	if len(t.Env) > 0 {
+		env := map[string]any{}
+		for k, v := range t.Env {
+			env[k] = score.Text(v)
+		}
+		block["env"] = env
+	}
+	back, err := vllmEngineRoundTrip(block)
+	if err != nil {
+		t.Diff.Add(score.Entry{Key: "engine.round_trip", Run: "the translated engine block", Class: score.ClassMismatch, Source: "translator",
+			Reason: "the vLLM port's decoder refuses it: " + err.Error()})
+		return
+	}
+	flat := score.Flatten(back)
+	check := func(key, path string, want any) {
+		got, ok := flat[path]
+		if ok && score.SameValue(got, want) || !ok && score.IsZero(want) {
+			return
+		}
+		t.Diff.Add(score.Entry{Key: "round_trip." + key, Run: score.Text(want), BLIS: score.Text(got), Class: score.ClassMismatch,
+			Source: "translator", Reason: "the vLLM port's decoder does not report back the written value"})
+	}
+	for _, k := range scoreSortedKeys(t.Engine) {
+		check("engine."+k, k, t.Engine[k])
+	}
+	for _, k := range scoreSortedKeys(t.Env) {
+		check("env."+k, "env."+k, score.Text(t.Env[k]))
+	}
+}
+
+// resultEntries compare what the run's Result resolved with the cell and the logs: the parallel
+// widths, and the all-reduce backend the logs name.
+func (c *scoreCell) resultEntries(res *result.Result, logs []serverLog) []score.Entry {
+	resolved := map[string]string{}
+	for _, r := range res.Resolutions {
+		if _, ok := resolved[r.Setting]; !ok {
+			resolved[r.Setting] = r.Engine
+		}
+	}
+	var out []score.Entry
+	for _, w := range []struct {
+		key, setting string
+		want         int
+	}{{"parallel.tp", "tensor_parallel_width", c.TP}, {"parallel.dp", "data_parallel_width", c.DP}} {
+		got, ok := resolved[w.setting]
+		e := score.Entry{Key: w.key, Run: strconv.Itoa(w.want), BLIS: got, Source: "cells", Knob: "scenario pool.parallel", Class: score.ClassIdentical}
+		switch {
+		case !ok:
+			e.Class, e.Reason = score.ClassUnverified, "the Result records no "+w.setting
+		case got != strconv.Itoa(w.want):
+			e.Class, e.Reason = score.ClassMismatch, "the Result resolved another width"
+		}
+		out = append(out, e)
+	}
+	one, tags, _ := logBackends(logs)
+	if name, ok := one["all_reduce"]; ok {
+		want := strings.ToLower(name)
+		if want == "pynccl" {
+			want = "nccl"
+		}
+		got, have := resolved["all_reduce_backend"]
+		e := score.Entry{Key: "backend.all_reduce", Run: name, BLIS: got, Source: tags["all_reduce"], Class: score.ClassIdentical,
+			Knob: "the Result's all_reduce_backend resolution"}
+		switch {
+		case !have:
+			e.Class, e.Reason = score.ClassUnverified, "the Result records no all-reduce backend"
+		case got != want:
+			e.Class, e.Reason = score.ClassMismatch, "the run's first all-reduce backend (dispatch order) is not the one BLIS resolved"
+		}
+		out = append(out, e)
+	}
+	return out
+}

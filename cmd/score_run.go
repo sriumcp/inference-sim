@@ -49,10 +49,10 @@ type cellSim struct {
 	Core string    `json:"core"`
 	Sim  score.Sim `json:"sim"`
 	// Problems are departures from the cell's request list (a request that did not complete or
-	// ran other lengths than its targets); Deviations are what the documents could not state.
-	Problems   []string `json:"problems,omitempty"`
-	Deviations []string `json:"deviations,omitempty"`
-	WallS      float64  `json:"wall_s"`
+	// ran other lengths than its targets). Diff is the cell's config diff (DESIGN_R4 8.5).
+	Problems []string    `json:"problems,omitempty"`
+	Diff     *score.Diff `json:"diff,omitempty"`
+	WallS    float64     `json:"wall_s"`
 }
 
 // scoreFatal is the panic a fatal log becomes while a cell runs in-process.
@@ -78,7 +78,9 @@ func cellFieldList(c *scoreCell, dir string) (fields.FieldList, error) {
 	// (run_e2e.py prepare's two trials). The list is the same for every scenario of the engine.
 	var first error
 	for _, settings := range []map[string]any{c.flatSettings(), nil} {
-		scn, err := c.scenarioDoc(settings, nil, "", coreStandard)
+		t := &translation{Engine: settings, Parallel: map[string]any{"tp": c.TP, "pp": c.PP, "dp": c.DP,
+			"enable_expert_parallel": c.EnableExpertParallel}}
+		scn, err := c.scenarioDoc(t, "", coreStandard)
 		if err != nil {
 			return fields.FieldList{}, err
 		}
@@ -162,14 +164,41 @@ func runCellOnce(c *scoreCell, core, workDir, stepIR string) (out cellSim) {
 		}
 	}
 	dir := filepath.Join(workDir, core, c.ID)
-	args, scored, dev, err := c.writeDocs(dir, list, core, stepIR)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fail(err)
+	}
+	t, scnName, logs, err := c.translateCell(list, dir, core)
 	if err != nil {
 		return fail(err)
 	}
-	out.Deviations = dev
-	res, gaps, err := executeReplay(append(args, scoreDataArgs...))
+	out.Diff = &t.Diff
+	args, scored, err := c.writeDocs(dir, scnName, t, core, stepIR)
 	if err != nil {
 		return fail(err)
+	}
+	res, gaps, err := executeReplay(append(args, scoreDataArgs...))
+	for try := 0; err != nil && try < 8; try++ {
+		// The port refuses a written setting by name: take it back, classify it with the
+		// port's message, and run again. Any other refusal fails the cell.
+		if !t.rejectRefused(err.Error()) {
+			break
+		}
+		if _, werr := c.writeScenario(dir, t, core); werr != nil {
+			return fail(werr)
+		}
+		res, gaps, err = executeReplay(append(args, scoreDataArgs...))
+	}
+	if err != nil {
+		for i := range t.Diff.Entries {
+			t.Diff.Entries[i].Reason = strings.ReplaceAll(t.Diff.Entries[i].Reason, workDir, "<work>")
+		}
+		return fail(err)
+	}
+	t.Diff.Add(c.resultEntries(res, logs)...)
+	t.Diff.Sort()
+	for i := range t.Diff.Entries { // the work directory is named alike in every worker
+		e := &t.Diff.Entries[i]
+		e.Reason, e.BLIS = strings.ReplaceAll(e.Reason, workDir, "<work>"), strings.ReplaceAll(e.BLIS, workDir, "<work>")
 	}
 	sm, problems := c.metricsOf(res, scored, gaps)
 	out.Problems = problems
