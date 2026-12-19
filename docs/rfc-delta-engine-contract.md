@@ -227,16 +227,22 @@ only together do they pay.
   property test with random arrivals and scrape intervals that the materialized state at every
   observation equals the per-step state; INV-1, INV-6, INV-13; byte identity on the 19 cases;
   a mutation per heap key, histogram term and guard.
-- **RESUME (state at the end of session 1):** done and pushed on `exp/macrostep`: H6 windows
-  (`sim/engine_driver_macro.go`, `sim/cluster/macro_step.go`), allocation cuts (client latency
-  views, `kv.blockSet`, block slabs), GC pacing (`cmd/blismain/gc.go`). Not started: H7 code.
-  Start with the as-of-t log and the second heap (driver and cluster only, testable with the
-  compat engine), then the lazy advance in `engines/vllm/core/sched` (fast.go, scheduler.go's
-  running loop and update), then `vllm/engine.go`'s apply and `core/engine.go`'s Samples. Bench
-  inputs: the 12 cases of the sim-speed bench plus replays of `run --trace-output` traces of
-  single_1k1k, conc256 and smallkv, and four feature cases (minimax-m2.5 DP2+EP, llama-70b with
-  pp: 2, granite-4.2-30b, gpt-oss with a 4-adapter LoRA config); judge by min-of-3 CPU time.
-
+- **RESUME (state at the end of session 2):** done and pushed on `exp/macrostep`: H6 windows
+  (`sim/engine_driver_macro.go`, `sim/cluster/macro_step.go`), allocation cuts, GC pacing
+  (`cmd/blismain/gc.go`); `fork/exp/sim-speed` merged (router fork pinned at the exp/scrape-speed
+  head); the bench in `scripts/bench/` (`prep.sh`, then `cpurss.sh <A> <B> 3`: min-of-3 CPU,
+  CPU per output token, peak RSS, byte identity); H7's as-of-t half (scrapes run in place,
+  above, with `TestMacroStepping_ScrapesReadThePerStepState`). Not started: the lazy advance.
+  Its ceiling, from CPU profiles of the merged build: the vLLM engine's schedule and complete
+  are 16% (single_1k8k) to 29% (conc256, smallkv) of a run's CPU, of which `kv.Manager.Allocate`
+  at block boundaries stays; so the lazy advance can give at most about x1.2-1.3 on those cases.
+  It touches about 90 reader sites of `Request.Output`, `NumComputed` and the block hashes in
+  `sched`, `vllm`, `engine` and `kv`; each must materialize first or read the lazy form. Order of
+  work: (1) a `lazy` record and `materialize(r)` in `sched`, called at the top of every reader
+  (start with an assertion mode that materializes everywhere and is byte-identical, then remove
+  calls one reader at a time under `TestDeltaPathDifferential`); (2) the event-step heap from
+  `DecodeQuiet`'s bounds, caps and EOS; (3) `update`'s skip of lazy requests; (4) `apply`'s
+  Samples over materialized requests only, with a steady count.
 ## 3. Trade-offs
 
 - **Interfaces at the coarse boundary, concrete slices inside.** I measured on Go 1.27,
@@ -279,3 +285,82 @@ H3 (vLLM event decode)   depends on H1, H2, H4
 H6 (macro-stepping)      depends on H3
 H7 (lazy steady, as-of-t) depends on H3, H6
 ```
+
+## 5. SGLang port: contract additions for the merge with `exp/macrostep`
+
+The SGLang port (`exp/sglang-delta`) adds to `substrate/contracts/engine` only. Nothing existing
+changes meaning, so an engine or driver that ignores the additions behaves as before.
+
+**A1 `SteadyWindow` (the engine's own window bound; delta.go).**
+- `SteadyPasses() int`: how many of the next passes, from the next `ScheduleDelta`, the engine
+  promises are pure. Each such batch is `PureSteady`, and each result `PureSteadyResult`.
+- An `Add`, `Finish`, `TransferDone`, `Deliver` or wake between the calls voids the promise.
+  Passes already in flight are not part of it. Calling it changes no state.
+- `PureSteady(Batch)` and `PureSteadyResult(Result)` state purity once, for engines and the
+  driver. `steadyHead()` in `sim/engine_driver_macro.go` tests the batch half of the same thing,
+  so H7 can read `SteadyPasses` instead of re-deriving it.
+- SGLang's bound (`sched.Scheduler.SteadyPasses`) is the least of:
+  - the passes before a member's finish event (`fin`), or its overlap length exclusion (`lenFin`);
+  - the passes whose KV fits (free plus evictable slots, against the page residue histogram).
+    Under the overlap loop it is one pass fewer, because the result of pass j is processed
+    after pass j+1 forms.
+  - It is zero when a waiting request could be admitted, a chunked request or a non-fast pass
+    is in flight, a request was received and not yet polled, or KV events are published.
+- Evidence: `TestDeltaEngineEqualsFullEngineStepByStep` holds every promise at every pass. Of
+  133585 fast passes, 117451 run under a promise. Each term is mutation-checked.
+
+**A2 Attention-DP groups (SGLang `DPGroup`).** No contract change. The group is one engine whose
+delta is its ranks' deltas side by side:
+- Count is the sum of the ranks' counts; Joined and Left are their union (Left sorted); Except
+  is the union of the ranks' Except.
+- A lock-step iteration is priced from each rank's listed requests and its steady totals:
+  `DPTotalsPricer.StepTimesAcrossDPTotals`. The CUDA-graph bucket is sized on the largest rank's
+  listed plus steady requests. The MoE gather's GroupTokens sums every rank's tokens, totals
+  included.
+- A rank that sits out an iteration the group runs states its steady decoders as Left there,
+  then lists them in its next pass (`Engine.sitOut`). This keeps the contract's rule that a
+  steady decoder was run by the previous non-empty batch.
+- `SteadyPasses` is the least of the windows of the ranks that hold work. An idle rank bounds
+  nothing.
+- `StreamInterval > 1` (the committed DP-attention scenarios state `stream_interval: 10`) is
+  covered on `exp/macrostep`: the driver writes a steady decoder's grouped client chunks when
+  it settles the request (`cover`), step by step as `apply` writes them, so the delta path no
+  longer turns off at intervals above one.
+
+**A3 Hybrid (Mamba) pools.** No contract change. Without the mamba extra buffer, a decode pass
+reads no recurrent state: `prepare_for_decode` clears the batch's tracking fields and stops.
+Such a pool now takes the event-driven path.
+
+With the extra buffer (`extra_buffer`, `extra_buffer_lazy`), most recorded hybrid
+configurations keep the per-step path for now. The events are known, but not yet written:
+- A member's track boundary is a per-request event every `trackGrid` tokens, with
+  `SeqLen % grid == 0` at launch. Its prealloc of the other ping-pong slot happens at launch,
+  and its `mambaPrefixCacheUpdate` at the result. Between boundaries a member's track index and
+  slot do not change.
+- The batch's per-row arrays (Indices, BufferIndices, Mask, MaskNextCPU, DecodeBatchIdx) are
+  needed only by a reader, through `syncAll` and `ForwardOf`.
+- So a member would carry a boundary event on the prep clock, as a finish does. At its pass it
+  is processed explicitly, as an in-flight length finish is (`lazyPass.explicit`). That pass's
+  result then applies the per-row result body to the boundary rows only.
+
+**A4 Speculative decoding (EAGLE, MTP): proposed, not implemented.** Three layers need changing.
+Each one is a change for its owner:
+
+- **Acceptance is not a stream draw.** The driver's `outcome()` (`sim/engine_driver.go`) uses a
+  per-request carry: `carry += α·drafts`, `accepted = min(floor(carry), drafts)`. A request's
+  accepted sequence is therefore a function of its own verify count, in float64 as the driver
+  computes it, and order cannot change it.
+  - Proposed contract (additive): `SteadyDelta.Width` (tokens per steady decoder: 1 + drafts;
+    0 means 1).
+  - Proposed contract (additive): `Outcome.Steady *SteadyOutcome{Alpha float64}`. It states the
+    rule once for the covered drafters, instead of `Accepted[id]` per row.
+  - The engine keeps each member's carry, replays the driver's float steps for it, and puts the
+    member's finish on its clock at join. The cost is O(remaining tokens) of scalar work, once.
+  - The driver's `outcome()` would walk only listed rows. A steady drafter's carry is
+    materialized when it is read (H4/H7, `exp/macrostep`).
+- **Kernel.** `initDecodeBounds` refuses `k.speculating`. Totals for verify-width decodes and
+  for the drafter's passes (`DraftPaddedTokens`) need a width-W form of `DecodeTotals`. That
+  change is in `substrate/kernel` and needs a byte-identity proof on every speculative scenario.
+- **SGLang engine.** A verify pass commits 1 + accepted tokens per member, so its KV pages and
+  page crossings advance by a varying amount. The page-residue histogram then becomes a
+  per-member next-crossing heap, keyed on the member's own accepted sequence.
