@@ -1,0 +1,18 @@
+# The byte gate's run/replay pairs (INV-13, internal/bytegate TestByteGateReplayPairs). One per
+# line, as in cases.txt: a name, a colon, and the arguments of one `blis run`. The gate runs it
+# with --trace-output and a stated --horizon, replays the trace with the same arguments less the
+# workload's own (--rate, --num-requests, --prefix-tokens), and requires the replay's metrics,
+# requests, breakdowns, goodput, window and per-request rows to equal the run's, byte for byte.
+#
+# The SGLang pairs are sized so that the replay of a trace that records only token counts differs
+# from the run (inference-sim#3167): SGLang's default page of 1 lets the radix cache match a single
+# first token, so a replay must serve the run's token IDs, not other IDs of the same lengths.
+# sglang-pair-single and sglang-pair-pd each diverged before the fix; the others hold the
+# deployment paths (several instances with a shared prefix, data-parallel attention, EAGLE).
+# SGLang refuses a host KV tier at this release (cases.txt, sglang-offload-refused), so no
+# offload pair exists.
+sglang-pair-single: run --scenario sglang-llama-default.yaml --rate 10 --num-requests 200 --seed 1
+sglang-pair-cluster: run --scenario sglang-llama-default.yaml --num-instances 3 --rate 30 --num-requests 200 --prefix-tokens 256 --seed 1 --epp-scrape-jitter 50000
+sglang-pair-pd: run --scenario sglang-llama-pd.yaml --num-instances 2 --prefill-instances 1 --decode-instances 1 --rate 8 --num-requests 120 --seed 1
+sglang-pair-dpattn: run --scenario sglang-dsr1-h200-dpattn.yaml --rate 8 --num-requests 120 --seed 2
+sglang-pair-eagle: run --scenario sglang-glm-eagle.yaml --speculative-thinking on --speculative-category coding --rate 6 --num-requests 120 --seed 2
