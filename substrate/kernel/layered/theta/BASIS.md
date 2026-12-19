@@ -1,0 +1,38 @@
+# Layer 1 basis: hardware and θ
+
+Growth rule: DESIGN_R4 §2.2. A new θ term is a θ change (amendment 8); a new chip field needs a
+citation, `FieldProvenance`, a validator test and the R10 byte-gate check.
+
+## Chip facts (`hardware.Chip`, catalog `hardware/*.yaml`)
+
+Read as they are; no Layer-1 hardware type.
+
+| Field | Unit | Source (h200) |
+|---|---|---|
+| `SMCount`, `TFlopsPeak`, `TFlopsFP8`, `BwPeakTBs`, `IntraNodeBwGBps`, `ComputeCapability`, `HostCPU` | existing | existing citations |
+| `TFlopsTF32` (added) | TFLOP/s dense | H200 datasheet, 989 sparse / 2 = 494.5 (round 3's chip used 494.7) |
+| `TFlopsFP32` (added) | TFLOP/s | H200 datasheet, 67 |
+| `L2CacheMiB` (added) | MiB | Hopper tuning guide, 50 MB |
+| `SharedMemoryKiBPerSM` (added) | KiB | CUDA programming guide, cc 9.0: 228 |
+| `RegistersPerSM` (added) | 32-bit registers | CUDA programming guide, cc 9.0: 64K |
+| `SharedMemoryBytesPerClockPerSM` (added) | B/clock | CUDA programming guide: 32 banks x 4 B |
+
+## θ (`registry/coefficients/layered/*.yaml`, `theta.Term`)
+
+The round-3 waves form's 24 terms (breadth/launch.py THETA), seeded from
+`breadth-h200_sxm-r11a-physical-safe.json`.
+
+| Scope | Terms | Units |
+|---|---|---|
+| hardware | eps_bf16, eps_fp8, eps_tf32, eps_cc, eps_mma2, eta_hbm, p | dimensionless |
+| hardware | sfu_rate | ops_per_us |
+| hardware | bw_sm, l2bw, comm_bw_sm, link_bw, nvls_bw, pcie_bw | bytes_per_us |
+| hardware | lat, t_chain | us_per_dependency |
+| hardware | c_cta | us_per_wave |
+| hardware | t_launch | us_per_launch |
+| hardware | link_alpha, pcie_alpha | us_per_hop |
+| fabric | net_bw (bytes_per_us), net_alpha (us_per_hop) | |
+| host_cpu | t_host (us_per_launch), t_pyop (us_per_host_op) | |
+
+Not yet in the basis: round 3's derived `t_drv` (t_host - t_pyop, floored at 5% of t_host) and
+the clock (round 3 derives it from TFlopsFP32 / (SMs x 256)); W4 decides each with a citation.
