@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/inference-sim/inference-sim/engines/vllm/vllmengine/expstep"
 )
 
 // With no experiment option the pricer is the kernel's own value. --exp-step-ir-init appends the
@@ -40,5 +42,23 @@ func TestExpStepCostOptions(t *testing.T) {
 	}
 	if m.Init.Model == "" || m.Init.TP != 2 || m.Init.Version != "v" || len(m.Init.Settings) == 0 {
 		t.Errorf("init line %+v: want model, tp 2, version and settings", *m.Init)
+	}
+}
+
+// A step IR prices whole batches, so a pricer carrying one declines decode totals: the engine then
+// offers no deltas and the IR sees the full batch (RFC delta-engine-contract, no-op default). The
+// same kernel pricer without the IR keeps offering them.
+func TestExpStepIRDeclinesDecodeTotals(t *testing.T) {
+	Register()
+	k, ok := pricerOf(openPool(t, "d071-032.yaml")).(kernelPricer)
+	if !ok {
+		t.Fatal("not the kernel pricer")
+	}
+	if _, ok := k.DecodeBounds(); !ok {
+		t.Skip("this deployment's kernel offers no decode totals")
+	}
+	k.ir = &expstep.Model{}
+	if _, ok := k.DecodeBounds(); ok {
+		t.Fatal("a pricer with a step IR offers decode totals: deltas would hide steady decoders from the IR")
 	}
 }
