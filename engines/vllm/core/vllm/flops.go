@@ -13,6 +13,9 @@ type FLOPsPricer interface {
 
 // StepFLOPs implements engine.Flopped; zero when the pricer states none.
 func (e *Engine) StepFLOPs(b engine.Batch) float64 {
+	if t := e.steadyTotals(b); t != nil {
+		return e.pricer.(TotalsPricer).StepFLOPsTotals(b, t)
+	}
 	if p, ok := e.pricer.(FLOPsPricer); ok {
 		return p.StepFLOPs(b)
 	}

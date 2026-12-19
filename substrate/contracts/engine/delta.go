@@ -43,11 +43,22 @@ func Deltas(e Engine) (DeltaScheduler, DeltaCompleter, error) {
 	c, okC := e.(DeltaCompleter)
 	switch {
 	case okS && okC:
+		if g, ok := e.(DeltaGate); ok && !g.DeltaReady() {
+			return nil, nil, nil
+		}
 		return s, c, nil
 	case okS || okC:
 		return nil, nil, fmt.Errorf("engine %T implements only one of DeltaScheduler and DeltaCompleter", e)
 	}
 	return nil, nil, nil
+}
+
+// DeltaGate is an engine with the delta capability that can decline it for the configuration it
+// was built with (Deltas then returns nils): an engine whose steps a simulator must read request by
+// request, such as one split into pipeline stages, or one whose cost model cannot price steady
+// decoders without their rows.
+type DeltaGate interface {
+	DeltaReady() bool
 }
 
 // SteadyDelta is a batch's steady decoders, stated as the change since the engine's previous

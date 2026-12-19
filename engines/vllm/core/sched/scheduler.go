@@ -180,6 +180,15 @@ type Request struct {
 	// ReplayStart is replay_start (vllm/v1/request.py:226@3b3ffc97): where a bounded-replay
 	// prefix hit's recomputed window begins, 0 when nothing is replayed (markPrefixReplay).
 	ReplayStart int
+
+	// schedNew is the tokens the step being scheduled gives the request (num_new_tokens), set
+	// wherever it is scheduled and read back into Output.Tokens.
+	schedNew int
+	// quietMain and quietProcessed bound the steps over which the request's one-token decode
+	// Allocate is a no-op (kv.Manager.DecodeQuiet), valid from the last Allocate that set them
+	// until the request leaves the running set. Zero is no bound. Not in vLLM: the event-driven
+	// decode path's (SetFast) record of when the request next has an allocation event.
+	quietMain, quietProcessed int
 }
 
 // Live reports whether the scheduler still holds the request: it has not been freed by a finish or
@@ -233,7 +242,8 @@ func (r *Request) tokenRange(from, to int) []int64 {
 
 // Output is SchedulerOutput's decision fields.
 type Output struct {
-	// Scheduled is num_scheduled_tokens.
+	// Scheduled is num_scheduled_tokens. It is nil in the event-driven decode path (SetFast),
+	// whose readers take Tokens instead.
 	Scheduled map[string]int
 	// Order lists the scheduled requests: running ones in running order, then new ones.
 	Order []string
@@ -241,6 +251,8 @@ type Output struct {
 	// each up by ID. A request that finishes or is aborted before the step completes is no longer
 	// Live.
 	Reqs []*Request
+	// Tokens are num_scheduled_tokens again, aligned with Order: the tokens each request runs.
+	Tokens []int
 	// Preempted is preempted_req_ids, in preemption order.
 	Preempted []string
 	// NewIDs are requests admitted from the waiting queue this step.
@@ -287,6 +299,9 @@ type Scheduler struct {
 	// requests in; the slice never leaves the call (Output copies its IDs and requests), so the
 	// next step reuses it. Original to blis-vllm (an allocation, not a decision).
 	scratchRunning []*Request
+	// fast is the event-driven decode path (SetFast); quietDecodes counts what it skipped.
+	fast         bool
+	quietDecodes int
 	// reuse is the hashes of recently finished requests, for a new request to start its chain from (hash_reuse.go).
 	reuse prefixReuse
 
@@ -695,7 +710,10 @@ func (s *Scheduler) ScheduleThrottled(throttle bool) Output {
 	}
 	// PrefixHit and SpecDecode stay nil until a request writes one (most steps write neither);
 	// a nil map reads as the empty one.
-	out := Output{Scheduled: make(map[string]int, len(s.running))}
+	out := Output{}
+	if !s.fast {
+		out.Scheduled = make(map[string]int, len(s.running))
+	}
 	tokenBudget := s.maxScheduled()
 	if s.ppCap != nil && tokenBudget > 0 {
 		tokenBudget = s.ppCap.apply(s, tokenBudget) // scheduler.py:777-778@3b3ffc97
@@ -751,6 +769,18 @@ func (s *Scheduler) ScheduleThrottled(throttle bool) Output {
 			reqIndex++
 			continue
 		}
+		if s.fast && s.quietDecode(r) {
+			// The event-driven decode path: a one-token decode whose Allocate is a no-op runs the
+			// body below with numNew 1 and nothing else changing (quietDecode says why each
+			// branch is a no-op), so it is that body's effect, without the call.
+			r.schedNew = 1
+			s.quietDecodes++
+			scheduledRunning = append(scheduledRunning, r)
+			tokenBudget--
+			inputBudget -= 1 + draftSlots
+			reqIndex++
+			continue
+		}
 		numNew := r.numTokensWithSpec() + r.Placeholders - r.NumComputed
 		if 0 < threshold && threshold < numNew {
 			numNew = threshold
@@ -777,6 +807,9 @@ func (s *Scheduler) ScheduleThrottled(throttle bool) Output {
 			if s.KV.Allocate(r.ID, kv.Alloc{Computed: r.NumComputed, New: numNew, Lookahead: s.cfg.Spec.Lookahead,
 				Hashes: r.hashes, NumTokens: r.NumTokens(), InFlight: r.numInFlight, HasScheduled: true, Run: s.run(r), PrefillEnd: r.prefillEnd()}) {
 				ok = true
+				if s.fast {
+					r.quietMain, r.quietProcessed = s.KV.DecodeQuiet(r.ID, s.cfg.Spec.Lookahead)
+				}
 				break
 			}
 			var victim *Request
@@ -797,7 +830,7 @@ func (s *Scheduler) ScheduleThrottled(throttle bool) Output {
 				}
 				if j := indexOf(scheduledRunning, victim); j >= 0 {
 					scheduledRunning = append(scheduledRunning[:j], scheduledRunning[j+1:]...)
-					restored := out.Scheduled[victim.ID]
+					restored := victim.schedNew
 					delete(out.Scheduled, victim.ID)
 					delete(out.SpecDecode, victim.ID)
 					tokenBudget += restored
@@ -824,7 +857,7 @@ func (s *Scheduler) ScheduleThrottled(throttle bool) Output {
 		}
 		scheduledRunning = append(scheduledRunning, r)
 		prefillScheduled = prefillScheduled || r.IsPrefillChunk
-		out.Scheduled[r.ID] = numNew
+		s.setScheduled(&out, r, numNew)
 		tokenBudget -= numNew
 		inputBudget -= numNew + draftSlots
 		reqIndex++
@@ -1041,10 +1074,11 @@ func (s *Scheduler) ScheduleThrottled(throttle bool) Output {
 			if s.cfg.MaxLoRAs > 0 && r.LoRA > 0 {
 				scheduledLoRAs[r.LoRA] = true
 			}
-			out.Scheduled[r.ID] = numNew
+			s.setScheduled(&out, r, numNew)
 			tokenBudget -= numNew
 			inputBudget -= numNew + draftSlots
 			r.Status = Running
+			r.clearQuiet()
 			r.NumComputed = numComputed
 			draftsNeeded = draftsNeeded || !draftsUnused(r, numComputed, numNew) // sched/scheduler.py:1960-1962@3b3ffc97
 			s.setFetchStage(r, fetchNone)
@@ -1081,13 +1115,16 @@ func (s *Scheduler) ScheduleThrottled(throttle bool) Output {
 
 	out.Order = make([]string, 0, len(scheduledRunning)+len(admitted))
 	out.Reqs = make([]*Request, 0, len(scheduledRunning)+len(admitted))
+	out.Tokens = make([]int, 0, len(scheduledRunning)+len(admitted))
 	for _, r := range scheduledRunning {
 		out.Order = append(out.Order, r.ID)
 		out.Reqs = append(out.Reqs, r)
+		out.Tokens = append(out.Tokens, r.schedNew)
 	}
 	for _, r := range admitted {
 		out.Order = append(out.Order, r.ID)
 		out.Reqs = append(out.Reqs, r)
+		out.Tokens = append(out.Tokens, r.schedNew)
 		out.NewIDs = append(out.NewIDs, r.ID)
 	}
 	for _, r := range preempted {
@@ -1109,13 +1146,15 @@ func (s *Scheduler) ScheduleThrottled(throttle bool) Output {
 	}
 	out.SkipDrafts = !draftsNeeded // skip_drafts=not drafts_needed (sched/scheduler.py:2163@3b3ffc97)
 	// The fence advances only for steps that write KV (sched/scheduler.py:1926-1929@3b3ffc97).
-	if s.deferBlockFree && len(out.Scheduled) > 0 {
+	if s.deferBlockFree && len(out.Order) > 0 {
 		s.schedSeq++
 	}
 	// _update_after_schedule (sched/scheduler.py:2004-2041@3b3ffc97): advance computed tokens now, so a prefill can
 	// be scheduled again next step.
-	for id, n := range out.Scheduled {
-		r := s.requests[id]
+	// Each scheduled request's counters advance on their own, so walking Order is walking
+	// num_scheduled_tokens.
+	for i, r := range out.Reqs {
+		n := out.Tokens[i]
 		r.NumComputed += n
 		r.numInFlight += n
 		if s.deferBlockFree {
@@ -1126,7 +1165,7 @@ func (s *Scheduler) ScheduleThrottled(throttle bool) Output {
 			// AsyncScheduler._update_after_schedule (async_scheduler.py:18-62@3b3ffc97): the token this
 			// step samples, and the drafts it verifies, are placeholders until the output
 			// returns.
-			r.Placeholders += 1 + len(out.SpecDecode[id])
+			r.Placeholders += 1 + len(out.SpecDecode[r.ID])
 			r.placeholderSteps++ // async_scheduler.py:48@3b3ffc97
 			// The next step's drafts are num_spec_tokens_to_schedule placeholders (async_scheduler.py:21-22@3b3ffc97,
 			// async_scheduler.py:49-51@3b3ffc97): the worker proposes the real ones itself, and EngineCore.post_step
@@ -1148,7 +1187,7 @@ func (s *Scheduler) ScheduleThrottled(throttle bool) Output {
 	out.Step = s.currentStep
 	// An empty step that no running request's decode cadence needs is the idle step
 	// (scheduler.py:1934-1940@3b3ffc97).
-	if s.cfg.SkipIdleSteps && len(out.Scheduled) == 0 && !s.hasDecodeAwaitingCadence() {
+	if s.cfg.SkipIdleSteps && len(out.Order) == 0 && !s.hasDecodeAwaitingCadence() {
 		s.idleStep = out.Step
 	}
 	return out
@@ -1262,6 +1301,7 @@ func (r *Request) mambaSplitRequest() MambaSplitRequest {
 // scheduling the request's in-flight output becomes stale: it still returns, but must not
 // move the counters the preemption reset (sched/scheduler.py:1982-1993@3b3ffc97).
 func (s *Scheduler) preempt(r *Request) {
+	r.clearQuiet()
 	s.freeRequestBlocks(r)
 	r.Status = Preempted
 	r.NumComputed = 0
@@ -1312,12 +1352,12 @@ func (s *Scheduler) update(out Output, tokensOf func(i int, id string) []int64, 
 	var skip map[string]bool
 	var fail []string
 	// A step with tokens can make schedule() produce work again (scheduler.py:2541-2545@3b3ffc97).
-	if len(out.Scheduled) > 0 || (out.Step != 0 && out.Step == s.idleStep) {
+	if len(out.Order) > 0 || (out.Step != 0 && out.Step == s.idleStep) {
 		s.idleStep = 0
 	}
 	// Every GPU write this and earlier steps enqueued has completed: deferred blocks whose fence
 	// has passed go back to the pool (sched/scheduler.py:2568-2572@3b3ffc97).
-	if s.deferBlockFree && len(out.Scheduled) > 0 {
+	if s.deferBlockFree && len(out.Order) > 0 {
 		s.processedSeq++
 		s.drainDeferredFrees()
 	}
@@ -1331,10 +1371,10 @@ func (s *Scheduler) update(out Output, tokensOf func(i int, id string) []int64, 
 		}
 		stale := false
 		if r != nil {
-			r.numInFlight -= out.Scheduled[id]
+			r.numInFlight -= out.Tokens[i]
 			if r.numStale > 0 {
 				stale = true
-				r.numStale -= out.Scheduled[id]
+				r.numStale -= out.Tokens[i]
 			}
 		}
 		if skip[id] {

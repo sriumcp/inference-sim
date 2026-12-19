@@ -365,7 +365,7 @@ func (g *DPGroup) schedule(now engine.Time) (engine.Batch, error) {
 		}
 		res := e.core.StepEnd(st.Step)
 		steps[i].Step = res
-		e.finishStep(*res.Processed, nil, nil, res.Finished, now)
+		e.finishStep(*res.Processed, nil, 0, nil, res.Finished, now)
 		if e.off != nil {
 			// This rank applied an empty step here instead of through Complete (apply), so its
 			// OnStepEnd tiering fold is skipped; fold its get_stats so a trailing cascade reaches the
@@ -523,7 +523,7 @@ func (g *DPGroup) Complete(id engine.BatchID, outcome engine.Outcome, end engine
 		if waited {
 			base = g.open.steps[i].Step
 		}
-		rr, _ := e.apply(cb, outcome, end, func() []sched.Finished {
+		rr, _ := e.apply(cb, nil, outcome, end, func() []sched.Finished {
 			step = e.core.StepEnd(base)
 			return step.Finished
 		})

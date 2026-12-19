@@ -1,0 +1,41 @@
+// Original to blis-vllm.
+
+package vllmengine
+
+import (
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
+	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
+)
+
+// DecodeBounds implements core/vllm.TotalsPricer.
+func (k kernelPricer) DecodeBounds() ([]kernel.DecodeBound, bool) { return k.m.DecodeBounds() }
+
+// StepTimeTotals implements core/vllm.TotalsPricer: StepTime of b's listed requests and the steady
+// decoders d states.
+func (k kernelPricer) StepTimeTotals(b engine.Batch, d *kernel.DecodeTotals) engine.Duration {
+	in := pooledShapes(b)
+	defer releaseShapes(in)
+	return engine.Duration(k.m.StepTimeOfTotals(*in, d, b.SkipDrafts))
+}
+
+// StepTimeClassesTotals implements core/vllm.TotalsPricer.
+func (k kernelPricer) StepTimeClassesTotals(b engine.Batch, d *kernel.DecodeTotals) (engine.Duration, map[string]int64) {
+	in := pooledShapes(b)
+	t, c := k.m.StepTimeClassesOfTotals(*in, d, b.SkipDrafts)
+	releaseShapes(in)
+	return engine.Duration(t), c
+}
+
+// StepClassNanosTotals implements core/vllm.TotalsPricer.
+func (k kernelPricer) StepClassNanosTotals(b engine.Batch, d *kernel.DecodeTotals) map[string]int64 {
+	in := pooledShapes(b)
+	defer releaseShapes(in)
+	return k.m.StepClassNanosOfTotals(*in, d, b.SkipDrafts)
+}
+
+// StepFLOPsTotals implements core/vllm.TotalsPricer.
+func (k kernelPricer) StepFLOPsTotals(b engine.Batch, d *kernel.DecodeTotals) float64 {
+	in := pooledShapes(b)
+	defer releaseShapes(in)
+	return k.m.StepFLOPsOfTotals(*in, d)
+}

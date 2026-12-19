@@ -289,7 +289,7 @@ func (c *Core) Complete(b Batch) []sched.Finished {
 
 func total(b Batch) int {
 	n := 0
-	for _, t := range b.Out.Scheduled {
+	for _, t := range b.Out.Tokens {
 		n += t
 	}
 	return n

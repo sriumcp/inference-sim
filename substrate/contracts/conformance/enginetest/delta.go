@@ -122,6 +122,10 @@ func NewDeltaFIFO(cfg FIFOConfig) (*DeltaFIFO, error) {
 	return &DeltaFIFO{FIFO: f}, nil
 }
 
+// DeltaReady implements engine.DeltaGate: a FIFO split into pipeline stages states its batches in
+// full, since a simulator reads each stage's requests.
+func (f *DeltaFIFO) DeltaReady() bool { return f.cfg.Stages <= 1 }
+
 // ScheduleDelta implements engine.DeltaScheduler.
 func (f *DeltaFIFO) ScheduleDelta(now engine.Time) (engine.Batch, error) {
 	b, err := f.Schedule(now)
