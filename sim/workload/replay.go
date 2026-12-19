@@ -50,8 +50,12 @@ func LoadTraceV2Requests(trace *TraceV2, seed int64) ([]*sim.Request, error) {
 
 	requests := make([]*sim.Request, 0, len(trace.Records))
 	for _, rec := range trace.Records {
-		// Synthetic token IDs from the record's own streams (replayRecordStreams).
-		rs := replayRecordStreams(seed, rec)
+		// Token IDs from the family the run drew them from, else the record's own streams
+		// (recordTokenStreams).
+		rs, err := recordTokenStreams(seed, rec)
+		if err != nil {
+			return nil, err
+		}
 		inputTokens := tokens(rs, purposeInputTokens, rec.InputTokens)
 
 		// Prepend prefix if in a group
@@ -90,6 +94,9 @@ func LoadTraceV2Requests(trace *TraceV2, seed int64) ([]*sim.Request, error) {
 			Streaming:        rec.Streaming,
 			Adapter:          rec.Adapter, // #1464: adapter identity from trace; "" = base-model-only
 			Phase:            sim.Phase(rec.Phase),
+		}
+		if rec.TokenStream != "" {
+			req.TokenStreams = rs // a re-export names the family the trace named
 		}
 		requests = append(requests, req)
 	}
@@ -374,7 +381,10 @@ func LoadTraceV2SessionBlueprints(trace *TraceV2, seed int64, thinkTimeSampler L
 
 	// Append non-session requests (same construction as LoadTraceV2Requests).
 	for _, rec := range nonSessionRecords {
-		rs := replayRecordStreams(seed, rec)
+		rs, err := recordTokenStreams(seed, rec)
+		if err != nil {
+			return nil, nil, err
+		}
 		inputTokens := tokens(rs, purposeInputTokens, rec.InputTokens)
 		if rec.PrefixGroup != "" {
 			if prefix, ok := prefixTokens[rec.PrefixGroup]; ok {
@@ -406,6 +416,9 @@ func LoadTraceV2SessionBlueprints(trace *TraceV2, seed int64, thinkTimeSampler L
 			PrefixLength:    rec.PrefixLength,
 			Streaming:       rec.Streaming,
 			Adapter:         rec.Adapter, // #1464: adapter identity from trace; "" = base-model-only
+		}
+		if rec.TokenStream != "" {
+			req.TokenStreams = rs // a re-export names the family the trace named
 		}
 		requests = append(requests, req)
 	}

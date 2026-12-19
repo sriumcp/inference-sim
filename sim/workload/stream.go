@@ -194,8 +194,9 @@ func (s *clientStreamState) produceNextSingleShot() (*sim.Request, int64, bool) 
 
 		// Token generation draws from the request's own streams (requestStreams), so a
 		// request's content depends only on its client and sequence number.
+		rs := requestStreams(s.streams, s.perClientSeq)
 		inputTokens, outputTokens, textCount, imageCount, audioCount, videoCount, err := requestContent(
-			requestStreams(s.streams, s.perClientSeq), s.client.Multimodal, s.inputSampler, s.outputSampler)
+			rs, s.client.Multimodal, s.inputSampler, s.outputSampler)
 		{
 			if err != nil {
 				// spec.Validate() does NOT validate MultimodalSpec distribution
@@ -237,6 +238,7 @@ func (s *clientStreamState) produceNextSingleShot() (*sim.Request, int64, bool) 
 			PrefixGroup:      s.client.PrefixGroup,
 			PrefixLength:     prefixLength,
 			Streaming:        s.client.Streaming,
+			TokenStreams:     rs,
 		}
 		s.perClientSeq++
 		return req, s.currentTime, true
