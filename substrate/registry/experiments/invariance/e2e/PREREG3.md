@@ -182,6 +182,30 @@ L(θ) = Σ_s w_s · mean_{g∈s} mean_{u∈g} ρ( (log pred_u − log meas_u) / 
 
 **Changes:** a change of weights or likelihood needs a dated amendment before the fit that uses it.
 
+
+## Amendment 2 (2026-12-19, before any round-4 measured value was opened)
+
+It follows the independent design review and DESIGN_R4 revision 2. Where it conflicts with the
+text above, this amendment wins.
+
+1. **Primary θ is kernel-only.** The primary fit uses the kernel source alone (AISimulate H200
+   training split, weight 1.0). All E-gates are scored with this primary θ.
+2. **Secondary joint fit, declared and optional.** It adds vLLM CI dev (0.5) and SGLang dev (0.5)
+   cells. It is reported beside the primary fit and never replaces it unless every `HostCPU` θ term
+   passes the invariance test (DESIGN §2.3: fit on library or engine version *a*, score on *b*, and
+   on both engines, with no degradation).
+3. **Removed from fitting:** FPM step rows (vLLM 0.25.1; no 0.25 engine lowering exists, D1) and
+   round-3 e2e cells at other versions. They are also not scored in round 4 (DESIGN §9). S1/S2 are
+   therefore not reported in round 4; round 3's values stand as the record.
+4. **E2v and E2s are scored on held-out cells,** not dev cells. On held-out cells, the new model's
+   median error must be below today's BLIS on every metric, per source. Dev comparisons are
+   reported as diagnostics.
+5. **Small samples:** E1v and E2v rest on 3 vLLM held-out cells. Each gated number is reported with
+   its noise floor and its cell count. A gate passed within the floor is reported as "passed
+   within noise".
+6. **Today's BLIS** (the comparison baseline) runs with its own kernel and coefficients, untouched
+   (DESIGN R10).
+
 ## 8. Scoring order
 
 1. **Dev,** any number of iterations, each logged in ITERATIONS.md. Floors (§6) are computed first.

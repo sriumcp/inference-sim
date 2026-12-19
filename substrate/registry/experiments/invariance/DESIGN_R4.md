@@ -1,265 +1,302 @@
-# Round 4 design: a layered, pure-Go step model
+# Round 4 design: a layered, pure-Go step model inside BLIS's latency kernel
 
-Status: accepted by the maintainer (2026-12-19); D1–D4 decided as recommended. This document defines the target architecture that round 4
-ports the invariant-coefficient step model into. It replaces the Python build step
-(`step/stepir.py` and the `--exp-step-ir` file) with code that runs inside `blis` itself.
+Status: revision 2 (2026-12-19). It answers all 37 findings of the independent design review
+(§10) and the maintainer's rule R10. The maintainer accepted revision 1's direction and decisions
+D1–D4. Revision 2 changes how the design is built, not its direction: it **reuses BLIS's existing
+contracts and data instead of adding parallel ones**, and it leaves today's BLIS scoring untouched.
 
 ## 0. Requirements
 
 | # | Requirement |
 |---|---|
-| R1 | No Python at simulation time, and no pre-build step: `blis run` and `blis replay` need only the binary, the catalog and the registry. |
-| R2 | One implementation of the lowering and the scoring, in Go. Python may *call* it (for fitting) but never re-implement it. |
-| R3 | Only Layer 1 (hardware) is fitted. Every other layer comes from code analysis or from data extracted mechanically from compiled code. |
-| R4 | Separation of concerns: onboarding a model, upgrading an engine or a library, or adding a GPU touches the fewest layers that the change actually affects. |
-| R5 | Speed: no up-front table; price what the simulation meets, memoize per layer, and keep the per-step cost independent of context length (it fits the delta-engine-contract RFC). |
-| R6 | Correctness: every layer is tested against its own ground truth; runs are deterministic (INV-6); run and replay agree (INV-13). |
-| R8 | Development is macOS-only, with no GPU and no Linux machine. Anything that needs Linux or compiled CUDA code (compiled facts, the engines' oracle tiers) runs as a GitHub Actions job. Measurements come from public sources. Every layer's tests and `blis score` must run on macOS. |
-| R7 | It fits the repository's existing rules: substrate ← engines ← sim/cmd; one release per engine (`stack.json`); ported files carry their provenance; data provenance per X12. |
+| R1 | No Python when `blis` is built or run. No pre-build step: `blis run`/`replay` need only the binary, the catalog and the registry. |
+| R2 | The lowering, pricing and scoring of the layered core exist once, in Go. Python may call Go (to fit θ) but never re-implements it. BLIS's existing development-time generators (`regen.py`, `gen_surface.py`, `derive_graph.py`, …) stay: their outputs are committed data, checked in CI by `--check`, and are never needed to build or run `blis`. |
+| R3 | Only θ is fitted. Every other quantity comes from code analysis, or is extracted mechanically from source or compiled binaries. |
+| R4 | Timing comes only from θ. Lowering yields only counts, bytes, FLOPs, chains, waves and structure. There are no hardcoded delays (§2.3). |
+| R5 | Separation of concerns: one owner per responsibility (§4). A change of one kind touches one layer. |
+| R6 | Maximal reuse: build on BLIS's contracts, catalog, engine lowering, kernel_impls tables, oracle, memo machinery and skills. Never duplicate them. |
+| R7 | Speed: price lazily, memoize exact pure functions, share immutable tables, and keep per-step work proportional to what changed (§6). |
+| R8 | Correctness: every layer is tested against its own ground truth. INV-6 determinism and INV-13 run/replay parity hold. The layered core passes `contracts/conformance/kerneltest`. |
+| R9 | macOS-only development, with no GPU and no Linux machine. Compiled facts, binary extraction and Linux-only tests run in GitHub Actions. Measurements come from public sources. |
+| **R10** | **Today's BLIS is untouched in what it computes** (maintainer, 2026-12-19). Its pricing, its coefficients and its outputs stay exactly as they are. Speed changes to today's BLIS are allowed only when they are byte-identical. The layered core's θ lives in its **own registry namespace** and never edits today's coefficient files. Every shared structure the layered core extends (catalog schema, `PoolPlan`, `kernel_impls`) is extended **additively**. A test proves today's Results are byte-identical before and after each such extension. |
 
-## 1. Where it fits in BLIS today
+## 1. Shape of the solution
 
-BLIS already has the right skeleton:
-- each engine lowers a resolved deployment into a plan in Go (`engines/sglang/lower`; the vLLM engine's `kernel_impls.json` and code paths);
-- the plan crosses the engine contract (`substrate/contracts/engine/plan`, `enginefacts`);
-- the substrate's latency kernel (`substrate/kernel`, interface `Kernel`) prices it.
-
-The new model is a **second implementation of the same `Kernel` contract**, selected by the
-scenario, with the plan contract extended as needed. Today's kernel stays as it is, so the two
-can be compared head to head on the same runs; neither changes the other's outputs.
-
-## 2. The layers
-
-| L | Layer | Owns | Lives in | Keyed by | Produced by (dev time) | Truth it is tested against |
-|---|---|---|---|---|---|---|
-| 1 | Hardware | Spec fields (SMs, clocks, bandwidth per memory level, pipe rates per dtype, smem/regs per SM, interconnect) **plus θ** | `substrate/catalog/hardware/*.yaml` (specs); `substrate/registry/coefficients/` (θ) | GPU | Specs: transcribed with source URLs. θ: **the only fit**, to kernel measurements | Spec sources; held-out kernel rows |
-| 2 | Compiled facts | Per kernel instance: regs, smem, threads, stages, spills, MMA kind, main-loop instruction counts by class | `substrate/registry/kernelfacts/<lib>@<ver>/<arch>.yaml` | (kernel, config, library version, GPU arch) | CI compile job (no GPU), from pinned sources; values carry URL+commit | The compiled code (re-extraction is byte-stable) |
-| 3 | Kernel cost | **Motifs** (tiled-GEMM pipeline, streaming elementwise/reduction, split+combine, flash-attention tile loop, collective steps, scan/conv) → the **work vector** x | `substrate/kernel/v2/motif` | Kernel template | Code analysis of kernel source + Layer 2 facts | Kernel measurements (residuals, never fitted beyond L1) |
-| 4 | Dispatch | **Problem descriptor** → **kernel choice** (template, tile, stages, warps, split, algorithm/protocol) | `substrate/kernel/v2/dispatch/<lib>@<ver>` for shared libraries; `engines/<e>/kernels/` for an engine's own kernels (e.g. vLLM's Triton fused MoE) | Library version (+ arch, + options passed in) | Rules transcribed from library source; tables (tuned configs) extracted with provenance | Library source; engine logs of what ran |
-| 5 | Operators | Closed set: GEMM (dense/grouped), MoE (route/dispatch/experts/combine), attention families, norm/elementwise fusions, embedding/LM head/sampling, collectives | `substrate/kernel/v2/op` | Operator type | Shape arithmetic | Shape tests |
-| 6 | Engine | (a) config schema + resolution → **resolved config** (incl. KV capacity); (b) **step program**: per-layer operator calls, streams, host actions, scheduling behaviours; (c) pinned library versions | `engines/vllm/…`, `engines/sglang/…` (one release each, as today) | Engine release | Ported from engine source with provenance; oracle-checked in CI | The engine's own code (oracle); step measurements at the pinned release |
-| 7 | Model | Graph: layer types, dims, experts, heads, quantization | `substrate/catalog/models/<m>/graph.yaml` (exists) | Model | Catalog derivation (exists) | Catalog validators |
-| 8 | Scenario | Raw settings + workload | Scenario/workload/frame documents (exist) | Run | User | SIM-19/20 |
-
-Plus one engine-neutral component that is not a layer: the **step composer** (`substrate/kernel/v2/compose`).
-It evaluates a step program with the max-plus form: for each stream it sums launch prices, overlaps
-streams as the program declares, adds host time, and takes the max. It is the Go evaluator that
-already exists in `expstep` (digest-gated), moved and generalized.
-
-### 2.1 Interfaces (the stable basis)
+BLIS already has the pipeline this design needs:
 
 ```
-L1  Hardware{Spec, Theta}                                      // data
-L2  Facts(kernelID, config, lib, arch) -> KernelFacts           // data lookup
-L3  Cost(kernelID, config, shape, KernelFacts, Spec) -> Work    // Work = x, the vector θ multiplies
-    Price(Work, Theta) -> seconds                               // max over regimes of x·w (exists)
-L4  Dispatch(lib, ProblemDesc, DispatchCtx) -> KernelChoice     // DispatchCtx: arch, options L6 passes
-L5  Lower(op, OpShape) -> []ProblemDesc                         // per stream, in order
-L6  Resolve(ScenarioSettings, Model, Hardware) -> ResolvedConfig
-    Program(ResolvedConfig, Model) -> StepProgram                // ops per layer, streams, host actions
-    StepInputs(batch delta) -> sufficient statistics             // see §3.2
+scenario ─▶ engine lowering (engines/vllm/core/lower, engines/sglang/lower) ─▶ plan.PoolPlan
+         ─▶ latency kernel (substrate/kernel, contract substrate/contracts/kernel) ─▶ StepEstimate
 ```
 
-Dependency rule: each layer calls only the layer below through these signatures. L3 never sees
-engine settings; L4 never prices; L6 never reaches into kernel internals. The CI architecture
-test that already enforces substrate ← engines ← sim/cmd gets one more rule: nothing outside
-`v2/dispatch` and `engines/*/kernels` constructs a `KernelChoice`.
+Round 4 adds a **second step-pricing core** behind the same `Kernel` contract, selected per
+deployment (D4). It consumes the same `PoolPlan`, `Batch` and decode totals, and it emits the same
+`StepEstimate`. Today's core and its coefficients are not modified (R10). The new core is the
+layered model: hardware-pinned θ, plus lowering by code analysis.
 
-### 2.2 Growth rules for the basis
+## 2. Layers, mapped onto BLIS
 
-The basis of each layer (its interface types, the work-vector terms, the motif set, the problem
-descriptor, the operator set, the step-program vocabulary, the graph schema) grows only with:
-1. a source or compiled-code citation showing the existing basis cannot represent the behaviour;
-2. a test at that layer;
-3. an entry in that layer's register (`COEFFICIENTS.md` for L1; a `BASIS.md` per layer for L2–L7).
+| L | Layer | Built on (existing, read-only for today's core) | Added for the layered core | Ground truth (and where it runs) |
+|---|---|---|---|---|
+| 1 | **Hardware and θ** | `catalog/hardware/*.yaml` (`hardware.Chip`, `FieldProvenance`, `chip_family.go`); `catalog/networks/*.yaml`; the registry's `coefficient.Entry` format (`Units`, `Method`, `Scope`) | Additive schema fields the motifs need (clocks, smem and registers per SM, L2, pipe rates per dtype), via SUB-2 and schemagen. **θ as entries in a separate namespace**, `registry/coefficients/layered/`, scoped `Hardware` (GPU), `Fabric` (network class) or `HostCPU` | Spec citations; held-out kernel rows (Mac) |
+| 2 | **Compiled facts** | `kernel_impls.json` rows and their `hash_inputs` | Per row and config: registers, smem, threads, stages, spills, MMA kind, main-loop instruction counts. Keyed by the row's source hash, arch and **toolchain** (CUDA, ptxas, flags). Stored as data in `registry/kernelfacts/` with a version table, not as Go packages | CI extraction from compiled sources **and from shipped binaries** (`cuobjdump`/`nvdisasm` on cuBLAS/cuBLASLt, NCCL, FlashInfer and sgl-kernel wheels). `--check` in CI. Committed, so a Mac sees them without CI |
+| 3 | **Kernel cost** | — | **Motifs** → the work vector x. Price = max over regimes of x·w(θ) (round 3's form) | Kernel measurements (Mac, `blis score kernels`) |
+| 4 | **Within-backend dispatch** | Engine lowering picks the **backend and algorithm** (`attention_backend.go`, `collectives.go`, all2all) | Only what the library picks *below* the backend the plan names: tile, split, stages, config. Rules from source; tables (tuned configs) extracted with provenance. **Opaque or autotuned choices** (§2.4) | Library source; the CI trace tier (§8.2) |
+| 5 | **Operators** | `PoolPlan` layers, MoE, collectives, launches | Shape arithmetic from the plan's ops to problem descriptors | Shape tests (Mac) |
+| 6 | **Engine** | Engine lowering → `PoolPlan` (KV groups, `KVBudget`, tiers, graphs, drafts, host, MoE, collectives, stages, microbatch, launches, `KernelImpl`); `fields.json`/`surface.json`; oracle | Additive `PoolPlan` fields: **host-action counts** and **stage/segment structure**, under the experimental-contract rule (`tools/prcheck/apidiff.go`). Today's core ignores them. No separate `Resolve`: resolution stays in engine lowering | Oracle (scheduling, CI); trace tier (op sequence, CI); step data at the pin |
+| 7 | **Model** | `catalog/models/*/graph.yaml` | — | Catalog validators |
 
-A residual alone is never a reason. A new term in the work vector is a θ change, so amendment 8
-applies.
+The **composer** is engine-neutral. It evaluates a plan's stages and segments in order: for each
+layer or stage it takes the max over the overlapping streams, then sums the stages
+(Σ over stages of max over streams, not max over streams of Σ). Host terms are added where the plan
+says the host is serial. It fills the whole `StepEstimate`: `Overlap`/`NoOverlap`, `Bottleneck`,
+`PerResource`, `PerClass` and `Stages`, with exact pipeline-parallel stage sums. It is the round-3
+Go evaluator, corrected and generalized.
 
-
-### 2.3 Where time comes from (maintainer rule, 2026-12-19)
-
-1. **Timing comes only from θ.** Every second in a price is a work-vector term multiplied by a θ
-   coefficient (Layer 1). No layer above Layer 1 contains a time constant: no µs literal, no fixed
-   delay, no "add 8 ms here". Lowering (Layers 2–7) produces only counts, bytes, FLOPs, chain lengths,
-   waves and structure, all from code analysis.
-2. **Enforced by a test.** A CI test fails if a package in Layers 2–7 declares a time-valued constant
-   or converts to a duration. Composer arithmetic on priced terms is exempt.
-3. **Fitting is θ only, but on any training data.** θ may be fitted jointly on the training splits of
-   kernel, step and end-to-end data, never on held-out data. Each data source enters with a stated
-   likelihood and weight, declared before the fit. Every coefficient still passes amendment 8.
-4. **Residuals are explained, not absorbed.** A residual is traced to the layer whose code analysis
-   is wrong, and fixed there with a citation. A new θ term is admitted only when the residual is a
-   genuine hardware or host effect that no existing term represents (amendment 8). A fix that holds
-   at its own layer but worsens the layers above is a compensating error and is not kept.
-
-## 3. Run time
-
-### 3.1 The flow
+### 2.1 Interfaces (Go)
 
 ```
-scenario ─▶ L6a Resolve ─▶ ResolvedConfig ─▶ L6b Program ─▶ StepProgram   (once, at construction)
-each step: batch delta ─▶ sufficient statistics ─▶ for each op in program:
-           L5 Lower ─▶ L4 Dispatch ─▶ L3 Cost ─▶ Price(θ) ─▶ composer ─▶ step time
+L1  hardware.Chip (extended) ; theta = layered registry entries by Scope
+L2  facts.Lookup(implRowHash, arch, toolchain, config) -> KernelFacts      // data
+L3  motif.Cost(choice, shape, KernelFacts, Chip) -> Work ; Price(Work, θ) -> s
+L4  dispatch.Choose(planKernelImpl, ProblemDesc, Ctx) -> KernelChoice    // Ctx: arch, graph mode, options from the plan
+L5  op.Lower(planOp, OpShape) -> []ProblemDesc
+L6  engine lowering -> plan.PoolPlan (additively extended)                // existing
+in  kernel.Batch, DecodeTotals, DecodeBound, delta.Steady                  // existing
+out kernel.StepEstimate                                                    // existing
 ```
 
-Everything above is Go, constructed from the embedded catalog and registry. No file is generated,
-and nothing runs before `blis` starts.
+Each layer calls only the layer below. Engine-specific vocabulary stays in `engines/`: the plan
+carries neutral names (e.g. graph mode = `full | piecewise | none`). Engine-owned kernels (vLLM's
+Triton fused MoE, custom all-reduce; sgl-kernel) have their L2/L4 data and rules under
+`engines/<e>/kernels/`.
 
-### 3.2 Memoization and factorization (speed and exactness)
+### 2.2 Growth rules
 
-Every layer is a pure function of its interface inputs, so each is memoized on exactly those
-inputs:
+A layer's basis (its interface types, work-vector terms, motif set, problem descriptor, plan
+vocabulary, schema fields) grows only with a source or binary citation, a test at that layer, and
+an entry in the layer's `BASIS.md`. A new work-vector term is a θ change, so amendment 8 applies.
 
-| Memo | Key | Storage | Typical size |
-|---|---|---|---|
-| Dispatch | (lib, ProblemDesc, DispatchCtx) | map on a small value struct | hundreds |
-| Kernel cost + price | (KernelChoice, shape) | map | thousands |
-| Token-count operators (GEMM, MoE, norms, collectives, sampling) | (op index, T) | dense `[]float64` per op, indexed by T ≤ max_num_batched_tokens, NaN = not yet computed | ops × T |
-| Attention | per-op **sufficient statistics** (below) | — | — |
+### 2.3 Where time comes from
 
-**Attention is the one operator whose cost depends on every request in the batch.** A cost cannot
-be memoized on the batch: the key space is 10⁶–10⁸. Instead each attention motif declares the
-exact **sufficient statistics** its cost depends on, for example Σ kv tokens, the number of
-CTAs per split class, the longest per-request chain, and the request count per q-length class.
-The engine updates them incrementally from batch deltas, in whole numbers (the RFC's step 1).
-The cost is then a function of a few integers.
+1. Every second in a layered-core price is a work-vector term multiplied by a θ entry. No time
+   constant exists in the **layered core's pricing-path packages** (L2–L5, the composer, and the
+   plan fields it reads). An AST test over exactly those packages enforces it.
+2. **θ fitting.** The primary θ is fitted on **kernel rows only**. Step and e2e data are used for
+   validation and for residual attribution. A joint fit including step or e2e training rows is
+   allowed only as a declared secondary analysis, and only if every host θ term passes the
+   **invariance test**: fit on library or engine version *a*, score on *b*, and on both engines,
+   with no degradation. This keeps θ hardware-only: a host term that absorbs an engine-layer error
+   fails invariance. Likelihoods and weights are declared before any fit.
+3. Residuals are traced to the layer that is wrong and fixed there (§8.3). A fix that holds at its
+   layer but worsens the layers above is a compensating error and is not kept.
 
-Rule: a sufficient statistic must be exact. If a motif's cost needs per-request detail that does
-not reduce exactly, it declares a per-request term, and the composer sums it from the delta-maintained
-totals. Bucketing that changes values is not allowed.
+### 2.4 Opaque and autotuned dispatch
 
-Determinism: memo fill order cannot change a value, because every function is pure, there is no
-map iteration on the price path, and summation order is fixed by the program. A first miss costs
-microseconds; the per-step cost is a fixed number of lookups and additions, independent of
-context length and batch size.
+Some choices cannot be read from source: cuBLAS/cuBLASLt heuristics, Triton `@autotune`, the
+FlashInfer autotuner, and NCCL tuner plugins. The rule:
+1. The **candidate set** comes from what can be read: tuning tables and configs in source; the
+   kernel names and resource facts in the shipped binary (L2 extraction); documented heuristics.
+2. The choice is modelled as **argmin over the candidate set of the price at θ**, which is what an
+   autotuner does by construction. The rule is declared per library in `BASIS.md` and tested at
+   kernel level: the chosen candidate's predicted time against the measured row.
+3. Where an engine logs or caches its tuning result (e.g. tuned-config files), the logged choice
+   wins over the argmin.
 
-### 3.3 What the Result records
+## 3. Step inputs and exactness
 
-The resolved config (L6a), the engine release, every pinned library version, the hardware record,
-and the θ sha256 are recorded in `input.resolved` (SIM-20). A run is reproducible from its Result.
+- The layered core consumes the existing `Batch` (`Decodes`, `PadTokens`) and the exact
+  whole-number `DecodeTotals`/`DecodeBound`s with their 2^53 bit-exactness proof. With the delta
+  capability it consumes `Steady`. Motifs declare `DecodeBound`s; nothing new is invented.
+- **Attention is not memoized.** It is computed each step from the totals and bounds, at a cost
+  proportional to the number of bounds, not to the number of requests or tokens.
+- **Maxima** (e.g. the longest chain) come from `Batch.Decodes`' maintained longest, or from a
+  multiset, never from a value that cannot be updated on removal.
+- **MoE routing balance:** the plan states the routing model. Per-expert loads are drawn from a
+  named stream (DEV-6), prefix-consistent, and the memo key includes the **drawn load statistic**
+  the cost depends on (e.g. max tokens per rank, exact). Memo on and memo off give identical
+  results, and the existing memo-transparency test proves it.
+- **CUDA-graph padding:** T is padded with `Batch.PadTokens` and the plan's capture sizes. The graph
+  mode is part of dispatch `Ctx`, because it changes split choices.
 
-## 4. Development time
+## 4. Ownership of every responsibility (layered core)
 
-### 4.1 Artifacts and who produces them
-
-| Artifact | Producer | Committed? |
-|---|---|---|
-| Hardware spec records | Hand-transcribed with source URL per field | Yes |
-| θ per GPU | Fit (§4.2) on kernel measurements | Yes (values + provenance + data sha256) |
-| Compiled facts | CI compile job from pinned library/engine sources; no GPU needed | Yes (derived values + URL + commit) |
-| Dispatch rules | Ported Go code with provenance header (`Derived from <lib>/<path> at <commit>`) | Yes |
-| Dispatch tables (e.g. tuned configs) | A Go generator extracts only the entries needed, with URL + commit + sha256 | Yes (derived values only, per X12) |
-| Motifs, operators, step programs | Go code, ported or derived from source with provenance | Yes |
-| Measurements (kernel, step, e2e) | Collected or downloaded at dev time | **No**; kept in the local cache, referenced by sha256 |
-| Scores | `blis score` (§4.2) | Yes (derived) |
-
-### 4.2 The Python bridge (no duplication)
-
-Python never lowers, dispatches or prices. It reaches Go through the CLI and plain files (stdlib
-formats: JSON Lines or CSV, no new Go dependency):
-
-| Command | Input | Output | Used by |
-|---|---|---|---|
-| `blis lower kernels` | kernel measurement rows (problem, library, arch) | per row: the kernel choice and the **work vector x** per regime | the θ fit |
-| `blis score kernels --theta` | rows + θ | per-family error, bias, floors | fit selection, gates K1–K3 |
-| `blis score steps --theta` | step measurement rows (FPM) | per-mode error, bias, p90 | gates S1/S2 |
-| `blis score e2e --theta` | cells + measured | per-metric error, by source | gate E1 |
-
-The fit needs only x: within a regime, price = x·w. So a Python fitter is a pure optimizer over
-a matrix Go produced (MAP, Student-t, family-balanced, as today). It may later move to Go
-(gonum) with no interface change. A `blis` build has no Python; only these harnesses, and the
-engines' oracle jobs in CI (which exist today), use Python.
-
-## 5. The four workflows
-
-### (a) Onboard a new model
-
-| Step | Layer | When |
-|---|---|---|
-| Derive `graph.yaml` (existing onboard-model skill) | L7 | always |
-| Check that every layer type maps to known operators; `blis` refuses an unmapped one, naming it | L5 check | always |
-| New computation (e.g. a new attention family): add the operator, its motif composition, the dispatch rule for the kernel the engine uses, and that kernel's compiled facts (CI) | L5, L3, L4, L2 | only if new |
-| The engine composes it differently (e.g. a new indexer stage): add it to the step program, ported with provenance | L6b | only if new |
-| Validate: kernel rows for any new kernel (`blis score kernels`), step and e2e rows if data exist | — | always |
-
-θ never changes. For a model with an existing architecture on existing kernels, onboarding is
-**L7 data only**.
-
-### (b) Upgrade vLLM (all models move with it)
-
-| Step | Layer |
+| Responsibility | Owner |
 |---|---|
-| Diff upstream old → new (the existing `blis-vllm-upgrade` skill, extended with the steps below) | — |
-| Config schema and resolution changes (new knobs, changed defaults, `auto` rules, KV capacity accounting) | L6a |
-| Step-program changes (CUDA-graph modes, fusions, async, scheduling, DP behaviour) | L6b |
-| New pinned library versions: for each library that changed, a new `dispatch/<lib>@<ver>` as a diff of the old, recompiled facts (CI), and a motif change only if a kernel's structure changed | L4, L2, (L3) |
-| vLLM's own kernels (Triton fused MoE, custom all-reduce) are an engine-owned library: same as above, under `engines/vllm/kernels` | L4, L2 |
-| Conformance: every catalog model × the scenario corpus resolves and prices; a refused operator blocks the upgrade; a diff report of step prices old → new, each change attributed to a layer and a cited upstream change | — |
-| Oracle tiers in CI (exist today) | L6 |
+| Backend and algorithm choice (attention backend, collective algorithm, all2all) | L6 engine lowering (existing) |
+| Tile, split, stages and config within a backend | L4 |
+| KV capacity, KV budget, fixed and sequence bytes | L6 lowering → `PoolPlan.KVBudget`; `Kernel.FixedBytes` and friends (existing). One owner: the plan. |
+| Host actions (framework ops, graph replay, synchronizations, tokenizer, admission) | Counts: L6 (plan). Time: θ `HostCPU` terms. |
+| Stream overlap, two-batch overlap, DeepEP overlap, pipeline stages | Structure: L6 (plan stages and segments). Arithmetic: the composer. |
+| MoE routing balance | Routing model: plan. Draws: named stream. Cost: L3 via the drawn statistic. |
+| Speculative decoding (drafter passes, adaptive verification) | Passes: plan `Drafts` (existing). Acceptance: a scenario or workload input recorded in the Result. |
+| LoRA | Plan adapter ops → L5 shapes → L4 (punica/sgmv kernels) |
+| Encoders, vision towers | Plan stages → L5 |
+| DP rank views and dummy batches | L6 (existing `dprankviews.go`), with its counts in the plan |
+| Prefix cache | The engine's scheduler (existing); not pricing |
+| KV offload tiers, P/D transfer, per-token overheads | Today's implementations in round 4 (§5); moved onto layered θ `Fabric`/`HostCPU` terms in a later round |
+| Provenance of a run | `Provenance()`, `[]CoefficientOrigin`, `StepEstimate.Trust` (existing). An unfitted GPU reports trust "assumed", rank 7. |
 
-θ never changes. A library version used by SGLang too is shared: the old version stays as long
-as SGLang pins it (L4/L2 are keyed by library version).
+## 5. The `Kernel` contract
 
-### (c) Upgrade SGLang
-
-The same as (b), in `engines/sglang`. Shared libraries are shared, not copied.
-
-### (d) Onboard new hardware
-
-| Step | Layer |
+| Method | When the layered core is selected (round 4) |
 |---|---|
-| Spec record with a source URL per field | L1 |
-| Recompile facts for the new architecture (CI) | L2 |
-| Dispatch: libraries choose differently per architecture; the arch is in `DispatchCtx`, so this is a rule diff, not a new layer | L4 |
-| New hardware features that change a kernel's structure (e.g. a new MMA or memory unit) → a motif, under the growth rule | L3 |
-| θ: fit on kernel measurements from that GPU. Until there are measurements, θ comes from the spec (the fixed-from-spec terms) plus **declared priors**, and the Result marks θ as unfitted | L1 |
-| Validate against step and e2e data when they exist | — |
+| `StepTime`, `StepEstimate` | The layered core |
+| `FixedBytes`, `SequenceFixedBytes`, `SequenceVariableBytes` | Today's (memory accounting, not time) |
+| `TierTime`, `PDTransferTime`, `AdmissionOverhead`, `OutputTokenOverhead`, `CompletionOverhead`, `Demand` | Today's, called unchanged. The Result's provenance says so. A later round prices them from layered θ. |
+| `Provenance`, `Resolved` | Today's, plus the layered core's θ entries and facts |
 
-No engine or model work is needed for a new GPU.
+The layered core passes `kerneltest` on its own. **Selection (D4):** an optional deployment field
+in the scenario, `pricing: {core: layered}`. Its documented default is today's core, so existing
+scenarios and their Results are unchanged (R10). It is regenerated through schemagen (X1/SUB-2)
+and recorded in the Result.
 
-## 6. Self-audit
+## 6. Speed
 
-Each item is a risk found while checking this design, and how the design answers it.
+- Token-count operators: memo per (op, padded T, Ctx, drawn statistic), in **immutable tables
+  shared** across instances and DP ranks (filled once, read lock-free; `Clone` shares them).
+- Dispatch and cost: maps keyed by value structs, shared the same way.
+- Attention: direct computation from bounds (§3).
+- Per-step work is proportional to what changed (`Steady` deltas), plus the number of bounds and
+  stages. This is the honest bound: when every decoder advances, a capped term still costs O(B)
+  unless its bound form is closed. Motifs prefer closed bound forms.
+- Built behind the existing `blis_nomemo` tag, so the memo-transparency contract test covers it.
+- BLIS core speed (gate G2) comes from workstream W1, byte-identical (R10). The layered core's
+  target is: no slower than today's core per step.
 
-| # | Risk | Resolution |
+## 7. Development methodology
+
+Every workflow is a checklist. Each step has a pass/fail check and the place it runs. The skills
+`onboard-model`, `blis-vllm-upgrade` and `blis-sglang-upgrade` are **extended** with the layered
+steps; their existing steps for today's core are unchanged (workstream W8).
+
+### 7.1 New model
+1. Catalog graph (existing skill). ✔ catalog validators (Mac)
+2. `blis` constructs the deployment with the layered core for every engine that serves it. An
+   unmapped op or a missing fact refuses, naming the layer. ✔ construction test (Mac)
+3. New computation → L5 op, L3 motif, L4 rule, L2 facts (CI extraction). ✔ kernel rows if public
+   data exist (Mac); the trace tier shows the op sequence matches (CI)
+4. Step and e2e cells if data exist. ✔ `blis score` (Mac)
+
+### 7.2 vLLM upgrade (all models)
+Existing skill (oracle tiers at zero mismatches, golden-reviewed trailers, a stratified sample,
+port-then-refit DEV-12 for today's core, upgrade report, Tier C), plus, for the layered core:
+1. `kernel_impls` regen. ✔ `regen.py --check` (CI)
+2. For each changed `kernel_impls` row: facts re-extracted, and L4 rules and tables diffed.
+   ✔ facts `--check` (CI); dispatch unit tests (Mac)
+3. Motif change only if a kernel's structure changed (cited). ✔ kernel rows (Mac)
+4. Trace tier: the plan's launch list against the engine's recorded op sequence for the stratified
+   sample. ✔ zero mismatches (CI)
+5. A price diff report old → new over the catalog, with every change attributed to a layer and an
+   upstream commit. ✔ report has no unattributed change (Mac)
+6. **No layered-θ refit.** An engine upgrade cannot change hardware; invariance (§2.3) checks it.
+
+### 7.3 SGLang upgrade
+The same as 7.2, in `engines/sglang`. Shared libraries are keyed by source hash, so a fork (e.g.
+sgl-kernel's FA3 vs vLLM's) is a different row, not a version of the same one.
+
+### 7.4 New GPU (H100, B200, B300)
+1. L1: additive schema fields with citations; `chip_family` arch. ✔ catalog validators (Mac); today's Results byte-identical (R10)
+2. Engine steps: arch-dependent backend selection in lowering, per-device tuned configs, KV
+   capacity from the device's driver total. ✔ oracle tiers (CI); construction tests (Mac)
+3. L2 facts for the new arch (CI extraction from sources and binaries). ✔ `--check` (CI)
+4. L3: new motifs where the hardware changes kernel structure (Blackwell: tcgen05/TMEM MMA,
+   2-CTA). Each needs a cited basis entry. ✔ kernel rows on that GPU (Mac)
+5. Layered θ fit on that GPU's kernel rows. ✔ K-gates and invariance (Mac). Until there are rows,
+   θ comes from spec plus declared priors, and runs report trust "assumed" (D3).
+6. Step and e2e cells at the pins. ✔ E-gates (Mac)
+
+### 7.5 Fixing a residual (§8.3)
+`blis score` attributes the residual. The fix goes in the attributed layer, with a citation, a
+test at that layer, and a re-score of all layers above. ✔ no layer above worsens beyond its floor.
+
+## 8. Ground truth, Mac and CI
+
+### 8.1 What runs where
+| Check | Mac | CI |
 |---|---|---|
-| A1 | Dispatch depends on more than the problem: architecture, environment knobs (`VLLM_USE_DEEP_GEMM`), engine options | `DispatchCtx` carries arch and the library options **L6 resolves and passes down**. L4 never reads engine config, so L6 owns the knob → option mapping. |
-| A2 | Some kernels belong to the engine (vLLM's Triton fused MoE and its tuned configs; custom all-reduce; sgl-kernel) | They are an engine-owned library under `engines/<e>/kernels`, using the same L2/L4 interfaces. The substrate never imports them. |
-| A3 | Host time (framework ops, graph replay, synchronizations) is engine behaviour, not kernels | Host actions are part of the L6 step program (counts from code analysis); θ host terms price them. No hardcoded delays anywhere (§2.3). Round 3's `t_pyop` unit bug cannot recur: there is one definition, in L1, with one unit. |
-| A4 | Multi-stream overlap (communication vs compute, async scheduling overlapping the CPU) | The step program declares streams and dependencies; the composer evaluates them. Overlap is engine behaviour (L6), and its arithmetic is engine-neutral (composer). |
-| A5 | MoE routing balance depends on the workload, not on code | Per-expert token counts come from a named random stream (DEV-6), prefix-consistent (approved in round 2). They are an input to L5, not a fit. |
-| A6 | Speculative-decoding acceptance is workload-dependent (round 3 could not score MTP cells) | Acceptance is a scenario/workload input recorded in the Result, outside the cost layers. A scoring rule must state where a cell's acceptance comes from. |
-| A7 | KV capacity (round 3: up to 5.5 GiB too high) | Part of L6a resolution, from the engine's memory-profiling code (activation peak, CUDA-graph pools, fragmentation), not a fit. |
-| A8 | Attention cost depends on every request (§3.2) | Exact sufficient statistics, maintained from deltas, or an explicit per-request term. No value-changing buckets. |
-| A9 | The engine is one release per build, but the round-3 measurements span vLLM 0.20–0.35 | **Decision needed (D1).** L2–L4 are keyed by library version, so kernel rows at any library version keep fitting θ. Step and e2e validation of L6 can run only at the pinned release, unless frozen older step programs are kept for validation. |
-| A10 | Duplication between Go and Python during the port | The Python lowering becomes a frozen reference used only by differential tests, family by family. Once a family's Go port matches byte for byte on every row, its Python is deleted. New lowering work after the port starts happens in Go only. |
-| A11 | Committing third-party data (tuned config tables, compiled facts) | Only derived values, each with URL + commit + sha256 (X12). Measurements are never committed. |
-| A12 | Compensating errors across layers (round 7) | Each layer is scored against its own truth (§2); θ alone may be fitted on any training data (§2.3), never per-layer knobs. A change is kept only if it holds at its own layer and does not worsen the layers above. |
-| A13 | Memo memory growth | Dense per-op arrays are bounded by max_num_batched_tokens; maps hold distinct choices and shapes, bounded by the configuration. Attention keeps no per-request memo. |
-| A14 | Run/replay parity (INV-13) | Everything is a pure function of the resolved inputs and of deltas the replay reproduces; memo state carries nothing across runs. |
-| A15 | Coexistence with the current kernel | Separate `Kernel` implementation selected by the scenario. The current kernel's outputs stay byte-identical, and a test proves it. |
-| A16 | `blis` refusing silently or falling back | Unmapped operator, missing facts, or missing dispatch rule → a construction-time error naming the missing piece and the layer. There are no defaults and no fallbacks. |
-| A17 | Python harnesses drifting from Go | They call `blis`; they hold no lowering. A CI test fails if a harness imports a lowering module. |
-| A18 | The evaluator digest gate (round 3) | It goes away: there is one evaluator, in Go. Fixtures freeze its outputs instead. |
+| Construction, unit, shape, dispatch, architecture tests; `blis score` at every level | ✔ | ✔ |
+| Today's Results byte-identical after any shared extension (R10) | ✔ | ✔ |
+| Compiled-fact and binary extraction; `--check` | — | ✔ |
+| Engine oracle tiers (scheduling decisions) | — | ✔ |
+| Trace tier (op sequence and backend choice) | — | ✔ |
 
-## 7. Decisions for the maintainer
+### 8.2 The trace tier (new, CI)
+It runs the engine's model forward on PyTorch's meta device, using the engines' existing fake
+implementations of their custom ops, under the existing oracle harness (GPU, clock and transports
+mocked; decisions never patched). It records the sequence of ops and custom-op calls and the
+backend each call selected, per stage. It compares them with the plan's launch list for the same
+deployment. This gives Layer 6 and the backend part of Layer 4 a ground truth that needs no GPU.
+Python is used here only as the oracle already uses it, in CI.
 
-| # | Decision | Decided (as recommended) |
+### 8.3 Residual attribution (`blis score`)
+- Kernel residual → by kernel family: L2, L3 or L4. A dispatch error shows as the wrong candidate
+  winning (§2.4).
+- Step residual → decomposed with kernel-level predictions per op: composition (L5/L6) vs kernel
+  (L2–L4) vs host (θ `HostCPU` with L6 counts).
+- E2E residual → step-priced vs scheduling. Scheduling is the engine core, which the oracle checks.
+Every residual above its layer's floor gets a written cause, or is listed as unexplained (P2).
+
+## 9. Migration
+
+- Round 3's `--exp-step-ir` flag, `exp_stepcost.go`, `expstep` and `sim/exp_gaps.go` are deleted
+  once W4's vertical slice passes parity on the round-3 fixtures (expstep's frozen outputs move to
+  the layered core's tests).
+- **Sunset rule for today's step core:** the layered core becomes the default when it beats
+  today's on held-out cells at every level for two consecutive rounds, with the maintainer's
+  approval. Today's core is retired one round later, also with the maintainer's approval.
+- Data: FPM step rows (vLLM 0.25.1) are not at the pin. With no 0.25 engine lowering in the tree
+  (D1), they can be neither scored nor fitted coherently in round 4. They stay in round 3's record.
+  Their kernel rows remain kernel training data, keyed by library source hash.
+
+## 10. Review response (all 37 findings)
+
+| # | Finding (short) | Resolution |
 |---|---|---|
-| D1 | Older engine releases for validation (A9) | Keep L2–L4 for every library version with kernel data. Validate L6 at the pinned release, using near-pin data (vLLM CI) and new runs. Do not keep frozen old step programs in the main tree. |
-| D2 | Where the θ fit runs | A Python optimizer over `blis lower` output for now; move to Go when convenient (no interface change). |
-| D3 | GPUs without measurements | Allow runs with spec-derived θ plus declared priors, marked unfitted in the Result, or refuse. Recommendation: allow, marked. |
-| D4 | Selecting the pricing model a run uses: today's latency kernel or this layered model | A scenario field (pricing is part of what serves, SIM-19), not a flag or env var, recorded in the Result. Scoring is not selected: `blis score` scores whichever model produced the predictions, so both are compared on the same rows. Switching the default needs the maintainer's approval. |
+| 1 | L6 duplicates `PoolPlan` | L6 = existing lowering → `PoolPlan`, additively extended (§2) |
+| 2 | Sufficient stats reinvent `DecodeTotals`/`DecodeBound`/`Steady` | Use them (§3) |
+| 3 | Dispatch pinning duplicates `kernel_impls.json` | L2/L4 keyed on `kernel_impls` rows and `hash_inputs` (§2) |
+| 4 | Backend and algorithm choice already in lowering | L4 is within-backend only (§2, §4) |
+| 5 | L1 bypasses `hardware.Chip` | Extend the catalog schema additively (§2) |
+| 6 | θ bypasses registry entries | Layered θ = registry entries in its own namespace (§2, R10) |
+| 7 | DType duplicates | Reuse the existing types (§2.1) |
+| 8 | Result record duplicates provenance | Use `Provenance`, `CoefficientOrigin`, `Trust` (§4) |
+| 9 | Memo duplicates | `blis_nomemo` tag and the transparency test (§6) |
+| 10 | Methodology restates the skills | Extend the skills (§7, W8) |
+| 11 | v2 covers step time only | Per-method table (§5) |
+| 12 | KV capacity has two owners | The plan owns it (§4) |
+| 13 | θ scope | Hardware, Fabric, HostCPU scopes (§2) |
+| 14 | "No engine work for a GPU" was false | Engine steps listed (§7.4) |
+| 15 | Libraries keyed by name; forks differ | Keyed by source hash (§7.3) |
+| 16 | Engine vocabulary in the substrate | Neutral plan names; engine-owned kernels in engines/ (§2.1) |
+| 17 | `@` in Go paths | Data directories and a version table (§2) |
+| 18 | P1 scope | Layered pricing-path packages only (§2.3) |
+| 19 | Composer max(Σ) | Σ over stages of max over streams (§2) |
+| 20 | kerneltest conformance | The full `StepEstimate` (§2, §5) |
+| 21 | MoE draws vs memo | Drawn statistic in the key; transparency test (§3) |
+| 22 | Attention memo unbounded | No attention memo (§3) |
+| 23 | Longest chain on removal | Maintained longest or a multiset (§3) |
+| 24 | cuBLAS and autotuners are opaque | §2.4 rule; binary extraction (§2) |
+| 25 | CUDA-graph padding | `PadTokens`, capture sizes, mode in `Ctx` (§3) |
+| 26 | Features with no layer | Ownership table (§4) |
+| 27 | Facts omit the toolchain | The toolchain is in the key (§2) |
+| 28 | D4 field breaks Results | Optional field with a documented default; schemagen (§5) |
+| 29 | PREREG3 vs D1 (FPM rows) | FPM out of round 4 (§9); PREREG3 amended |
+| 30 | e2e fitting absorbs L6 error | Kernel-only primary θ; invariance test for any joint fit (§2.3) |
+| 31 | E2 on dev is biased; E1v has 3 cells | E2 on held-out; PREREG3 amended; small-n stated with floors |
+| 32 | Workflow checks missing | Checklists (§7); trace tier (§8.2); committed facts; `--check`; attribution (§8.3); D3 trust |
+| 33 | "Independent of batch size" was false | Honest bound (§6) |
+| 34 | Dense memos too large | Shared immutable tables (§6) |
+| 35 | No sunset or skill workstream | Sunset rule (§9); W8 |
+| 36 | Python generators vs R2/G1 | Development-time generators are exempt (R2) |
+| 37 | Claimed artifacts that don't exist; expstep removal | Docs fixed when code lands; deletion step (§9) |
 
-## 8. Round 4 order of work
+## 11. Decisions (maintainer-accepted)
 
-1. Interfaces and the composer in `substrate/kernel/v2`; move the `expstep` evaluator into it.
-2. One vertical slice: dense GEMM + FA3 attention + the gpt-oss step program, on vLLM at the pinned
-   release. It must be byte-identical against the Python reference on every row that uses it, and
-   pass `blis score` for the slice.
-3. The `blis lower` and `blis score` commands; switch the θ fit to them.
-4. Families by leverage, with each family's Python deleted when its Go port matches:
-   MoE (Triton, FlashInfer), collectives, MLA/sparse attention, linear/state-space attention.
-5. The accuracy items of round 4 run on the Go layers as they land: mixed and prefill steps, host
-   gaps, and data parallelism.
+| # | Decision |
+|---|---|
+| D1 | Layers 2–4 are kept for every library source hash that has kernel data. The engine layer is validated only at the pinned release. |
+| D2 | θ is fitted by a Python optimizer over `blis lower` output for now; it may move to Go later. |
+| D3 | GPUs without measurements run with spec-derived θ plus priors, and report trust "assumed". |
+| D4 | The pricing core is selected by an optional scenario field, defaulting to today's core. |
+| R10 | Today's BLIS pricing, coefficients and outputs are untouched; only byte-identical speed changes. |
