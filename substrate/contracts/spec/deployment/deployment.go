@@ -33,6 +33,7 @@ package deployment
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -64,6 +65,74 @@ type Deployment struct {
 	// Adapters are the LoRA adapters, their capacity and cost coefficients, as the lora: block
 	// of the adapter configuration file, carried unopened (SIM-19).
 	Adapters map[string]any `yaml:"adapters,omitempty"`
+
+	// Pricing selects the step-pricing core that prices the deployment's steps (DESIGN_R4 D4).
+	// Absent, the deployment runs today's core (PricingStandard), so a deployment that does not
+	// state it is priced, and its Result written, exactly as before. A stated block is recorded
+	// in the Result with the rest of the deployment.
+	Pricing *Pricing `yaml:"pricing,omitempty"`
+}
+
+// PricingCore names a step-pricing core.
+type PricingCore string
+
+// The step-pricing cores. PricingStandard is today's cost model (substrate/kernel), the
+// default; PricingLayered is the layered core (substrate/kernel/layered, EXPERIMENTAL), which
+// a deployment selects only by stating it.
+const (
+	PricingStandard PricingCore = "standard"
+	PricingLayered  PricingCore = "layered"
+)
+
+// PricingCores is every core, in a fixed order.
+func PricingCores() []PricingCore { return []PricingCore{PricingStandard, PricingLayered} }
+
+// Pricing is the deployment's choice of step-pricing core.
+type Pricing struct {
+	Core PricingCore `yaml:"core"`
+}
+
+// UnmarshalYAML decodes a pricing block strictly: core is required and is one of PricingCores,
+// and no other key is accepted.
+func (p *Pricing) UnmarshalYAML(node *yaml.Node) error {
+	if err := validate.RejectUnknownKeys(node, Pricing{}, nil); err != nil {
+		return fmt.Errorf("line %d: pricing: %w", node.Line, err)
+	}
+	var raw struct {
+		Core *string `yaml:"core"`
+	}
+	if err := validate.DecodeNode(node, &raw); err != nil {
+		return err
+	}
+	if raw.Core == nil {
+		return fmt.Errorf("line %d: pricing: core is required (%s)", node.Line, coreList())
+	}
+	c := PricingCore(*raw.Core)
+	if !c.Valid() {
+		return fmt.Errorf("line %d: pricing: core %q is not one of %s", node.Line, c, coreList())
+	}
+	*p = Pricing{Core: c}
+	return nil
+}
+
+func coreList() string {
+	cs := PricingCores()
+	out := make([]string, len(cs))
+	for i, c := range cs {
+		out[i] = string(c)
+	}
+	return strings.Join(out, ", ")
+}
+
+// Valid reports whether c names a core.
+func (c PricingCore) Valid() bool { return c == PricingStandard || c == PricingLayered }
+
+// PricingCore is the core the deployment selects: its pricing block's, or PricingStandard.
+func (d *Deployment) PricingCore() PricingCore {
+	if d.Pricing == nil {
+		return PricingStandard
+	}
+	return d.Pricing.Core
 }
 
 // Router names the llm-d router's own inputs, exactly as a real deployment gives them to the

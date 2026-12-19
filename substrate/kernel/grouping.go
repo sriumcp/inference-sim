@@ -78,7 +78,13 @@ func NewGrouped(in Inputs, group func(enginefacts.KVCacheGroupsInput) (enginefac
 		k, err = newOnce(in)
 		var need *GroupingNeeded
 		if !errors.As(err, &need) {
-			return k, err
+			if err == nil {
+				err = checkPricingCore(in, k)
+			}
+			if err != nil {
+				return nil, err
+			}
+			return k, nil
 		}
 		answers := make([]KVGrouping, len(need.Inputs))
 		for i, req := range need.Inputs {

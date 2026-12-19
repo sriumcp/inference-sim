@@ -227,6 +227,9 @@
           },
           "type": "array"
         },
+        "pricing": {
+          "$ref": "#/$defs/deployment.Pricing"
+        },
         "router": {
           "$ref": "#/$defs/deployment.Router"
         }
@@ -382,6 +385,22 @@
         "nodes",
         "parallel",
         "role"
+      ],
+      "type": "object"
+    },
+    "deployment.Pricing": {
+      "additionalProperties": false,
+      "properties": {
+        "core": {
+          "enum": [
+            "standard",
+            "layered"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "core"
       ],
       "type": "object"
     },

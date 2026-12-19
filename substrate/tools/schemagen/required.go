@@ -34,6 +34,7 @@ var requiredKeys = map[string][]string{
 	"deployment.GPUPlacement":         {"gpu", "node"},
 	"deployment.Offload":              {"tiers"},
 	"deployment.PDTransfer":           {},
+	"deployment.Pricing":              {"core"},
 	"deployment.Parallelism":          {"dp", "pp", "tp"},
 	"deployment.Pool":                 {"nodes", "parallel", "role"},
 	"deployment.Router":               {},
