@@ -154,6 +154,8 @@ func sim11Precise(t *testing.T, speculative bool) func(*workload.TraceHeader, []
 //     TestReplayCmd_ClosedLoopAccumulate_FaithfulReExport and TestReplayFixedAccumulate_*.
 //   - Record.ImageTokens, AudioTokens, VideoTokens: consumed when an encode pool is deployed
 //     (sim/llmd TestEncode_RouterPlacesMultimodalRequestsOnEncoders); no committed scenario has one.
+//   - Record.TokenStream: consumed whenever a run wrote it; an SGLang deployment at its default
+//     page of 1 tells the IDs apart (TestSGLangReplayOfARunsTraceIsTheRun).
 //   - Record.Streaming: the router reads it through its response-header hooks; no configuration the
 //     repository ships has a plugin whose decision depends on it (sim/llmd's gateway tests pin
 //     the headers).
@@ -241,6 +243,10 @@ func TestSIM11_TraceFieldsConsumedChangeTheResult(t *testing.T) {
 		// name one, so one toggle cannot change either alone. TestResult_PhasedTraceReplaysDrainGated...
 		// shows the pair changes the run.
 		"TraceHeader.Phases": true, "TraceRecord.Phase": true,
+		// The token stream moves token IDs at equal counts, which the fixture's vLLM deployment
+		// (block hashes of 16 tokens) does not distinguish; SGLang's page of 1 does, and
+		// TestSGLangReplayOfARunsTraceIsTheRun fails when replay ignores the column (#3167).
+		"TraceRecord.TokenStream": true,
 	}
 	var consumed []string
 	for _, typ := range []string{"TraceHeader", "TraceRouterConfig", "TraceKVOffloadConfig", "TraceKVOffloadTier",

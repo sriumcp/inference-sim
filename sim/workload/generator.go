@@ -614,6 +614,7 @@ func generateRequestsForWindow(
 			Streaming:    client.Streaming,
 			Deadline:     computeDeadline(currentTime, client.Timeout, isClosedLoop(&client)), // #2291: same rule as the always-on single-shot path (stream.go)
 			SLOTargetUs:  derefInt64(client.SLOTargetUs),
+			TokenStreams: rs,
 		}
 		requests = append(requests, req)
 	}
