@@ -585,6 +585,15 @@ jobs:
             timeout: "10m"
             goflags: "-tags=blis_nomemo"
             flag: bytegate
+          # The layered step-pricing core (EXPERIMENTAL, DESIGN_R4) with its memos off: its tests
+          # (memo laws, StepTime equal on a warm core, a fresh clone and this build) are the
+          # memo-transparency check until a byte-gate case selects pricing: {core: layered} (W4).
+          # A new entry, not a renamed one; it is not a required check.
+          - name: "layered core, memos off"
+            packages: "./substrate/kernel/layered/..."
+            timeout: "10m"
+            goflags: "-tags=blis_nomemo"
+            flag: kernel
           # The same gate on arm64: the outputs must be identical across platforms (design X6),
           # and arm64 is where Go fuses a multiply and an add that amd64 does not.
           - name: "byte gate arm64"
