@@ -186,6 +186,12 @@ Rules:
    rule (§2.4) is only for truly closed ones (cuBLAS/cuBLASLt heuristics).
 4. **Disagreement is a defect.** If a public trace shows a kernel that our L4 selection does not
    predict, that is a failing test at L4. It is never tuned around in θ.
+5. **GPU traces are found, never generated.** Kernel-level execution traces (nsys, torch profiler,
+   `NCCL_DEBUG` logs, kernel names in benchmark metadata) come only from published, authoritative
+   runs: engine CI artifacts, InferenceX, AISimulate collections, and vendor or engine-team
+   publications. Each is cited by URL plus commit or sha256 and is matched to the pin within a
+   declared window. We never run GPU traces on the Mac or in CI. The CI "trace tier" (§8.2) is a
+   CPU-only meta-device forward that records the op sequence. It launches no kernels.
 
 ## 3. Step inputs and exactness
 
