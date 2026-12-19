@@ -35,7 +35,7 @@ bound on its gain, additive across disjoint rows; `decompose.py`). "Rerun" is a 
 |---|---|---|---|---|---|---|---|
 | 1 | **A1 run's MoE backend never reached the recipe.** `expressible()` drops env/keys BLIS can't state; the IR init is BLIS's. gpt-oss lost `VLLM_MXFP4_USE_MARLIN=1` (priced on OAI Triton, the run used Marlin MXFP4); M3's Marlin MxFp8 was never stated; MM2.5 TP4 lost `moe_backend=triton` + DeepGEMM/FI-blockscale env; `sampling` never forwarded | L6 config (harness) | **W6a, done** (`91ba96bd7`) | 65 IX (gpt-oss 43, M3 22) + MM2.5 12 | gpt-oss TP1 8k prefill: Triton 175 ms, Marlin 357 ms, measured c4 TTFT 353 ms; server.log names Marlin | share: IX TTFT 76%, tput 72%. Rerun (83 cells): IX TTFT 34.1 -> 15.0%, tput 16.0 -> 12.0%, TPOT 13.6 -> 13.6% (bias -11 -> +7%), ITL 9.6 -> 15.0% (A9 exposed) | done: `stepir.py --recipe-settings`, run_e2e forwards what BLIS did not state; derived rule M3 marlin |
 | 2 | **A9 Marlin MXFP4 MoE decode over-priced** (exposed by A1). B=16 decode: Marlin 348 us/MoE layer (~37% of HBM peak for the ~620 MB of experts read) vs Triton 216 us; measured ITL matches the Triton-priced step | L3/L4 kernel (`lower_marlin`, guessed=1) | layered core | 43 gpt-oss (+M3 decode) | gpt-oss TP1 8k: after A1 ITL c4 +19%, c16 +37..+54%; no kernel rows exist for the gpt-oss MXFP4 Marlin path (oracle/mxfp4.py, I x128 / H x256); other Marlin MXFP4 families fit at 6.8-9.5% | ITL/TPOT/tput on gpt-oss back to the round-3 level or better (~IX ITL -3..-5 pts after A1) | kernel rows for Marlin MXFP4 MoE at M <= 64 on H200 (CI kernel bench); then fix the block_size_m / tile choice or the waves bandwidth term in `lower_marlin` |
-| 3 | **A10 CI admission at c128 (KV capacity, prefix-cache retention for hybrid attention)** | L6 scheduling / KV (BLIS core) + data | engines/vllm owner + data | 17 CI | both pricers miss CI TTFT the same way (gemma -50/-45, kimi -23/-15, gpt-oss -46/-27..-40, qwen3.5 -98/-98). Sim reps 2-3 hit 99% (gpt-oss) / 96-98% (qwen3.5) of the prefix; measured TTFT is 2x (gpt-oss) to 19x (qwen3.5) the sim's cold rep. Gemma/Kimi get no hits in sim and still queue less than measured | CI TTFT up to its whole 50% (A6 overlaps qwen3.5) | CI server.log (GPU KV cache size, prefix-cache hit rate per rep) settles it; the logs are 403 today (CONFIG_AUDIT). Then: the SWA/GDN prefix-hit rule (vLLM hybrid KV manager) and KV capacity at the pin |
+| 3 | **A10 CI admission at c128** (section 6: protocol and capacity rule match; Qwen3.5 queue cap missing; Kimi capacity unlogged; Gemma follows A7) | L6 KV (port, unconfirmed) + data | engines/vllm owner + data | 17 CI | both pricers miss CI TTFT the same way (gemma -50/-45, kimi -23/-15, gpt-oss -46/-27..-40, qwen3.5 -98/-98). Sim reps 2-3 hit 99% (gpt-oss) / 96-98% (qwen3.5) of the prefix; measured TTFT is 2x (gpt-oss) to 19x (qwen3.5) the sim's cold rep. Gemma/Kimi get no hits in sim and still queue less than measured | CI TTFT up to its whole 50% (A6 overlaps qwen3.5) | CI server.log (GPU KV cache size, prefix-cache hit rate per rep) settles it; the logs are 403 today (CONFIG_AUDIT). Then: the SWA/GDN prefix-hit rule (vLLM hybrid KV manager) and KV capacity at the pin |
 | 4 | **A4 M3 prefill kernels** (cute_dsl MoE priced as Triton; MXFP8 as bf16 over 1-byte weights; MSA lowered at v0.24 params; all guessed) | L3/L4 kernel | layered core | 22 IX | excess grows with ISL, ~1/TP; Marlin (A1) adds 70 ms at 8k (217 -> 288) but measured is 448-525 ms | IX TTFT share 29% before A1; after A1 the M3 TTFT ratio moves only 0.51 -> 0.55 (TP8): A4 is the remaining driver | kernel rows for MSA prefill and Marlin MxFp8 MoE at M >= 1k; CI trace tier for the op sequence of the custom image |
 | 5 | **A2 PIECEWISE decode host over-counted** (MM2.5 TP4). H = 14.2 ms > G = 8.05: `kv_write` carries the whole eager attention path, 41 units/layer (20 bindings + 21 frames at FRAME_UNIT 1, each 2.96 us) = 7.9 ms; piece glue 125 x 13 = 4.8 ms. Measured ITL 7.9-8.7 ms bounds H <= ~8 ms | L6 host counts + θ HostCPU (`t_frame`) | layered core | 12 IX | ITL +70..+85% at c1-c16 (BLIS +6..+11%); computed: frames at 0.03 unit (about 90 ns) give H = 6.2 ms, step = G = 8.05 ms | IX ITL share 31%, TPOT 25% | identify `t_frame` (rejected in round 3 for lack of identifiability) with a host-side CPU trace (py-spy/nsys CPU timeline) of one PIECEWISE decode step and one eager prefill step; DSV4 v0.21 eager prefill (currently right) is the counter-check |
 | 6 | **A7 Gemma-4 decode at B=128, d=512 FA4 fp8-KV dequant (guessed)** | L3/L4 kernel (attention) | layered core | 5 CI | hook decode 36.6 ms, BLIS 99.4 ms; measured ITL implies ~53 ms; global layers d 512 run FA4 SM90 fp8_kv_dequant, lowering guessed (`dep`, combine tile) | CI ITL share 62%, TPOT 62%, tput 45% | FA4 SM90 d=512 fp8-KV decode kernel rows |
@@ -75,6 +75,54 @@ BLIS today is unchanged by construction (R10). Per family (`attrib/decompose-a1f
 c<=4 ITL -0.13 -> +0.15..+0.17, which is A9 (Marlin decode over-priced), now the top ITL driver. One cell
 (gpt-oss v0.22.0 TP2 8k c16) panicked once in `driverStepEnd` and passed on an identical rerun (exit 0), most
 likely an IR read while a sibling cell was writing it; it is scored from the rerun.
+
+## 6. A10 settled by code analysis (vLLM CI TTFT, all 17 dev CI cells and the 8 r4 CI cells)
+
+Sources: vLLM `3b3ffc97` (`~/.cache/blis-invariance/src-vllm-pin`), perf-eval `a685abb` (`lib/run_vllm_bench.sh`,
+`workloads/*_h200.yaml`), the dev CI rows (`vllm-perf-eval/raw`, H200 rows only; the API also returns MI355X rows
+for the same commits, which the cells correctly exclude).
+
+**(b) What the benchmark sends.** `vllm bench serve --dataset-name random --random-input-len 8192
+--random-output-len 1024 --ignore-eos --num-prompts N --max-concurrency 128`, no `--seed` (default 0), so every
+repetition sends the same prompts; `repetitions: 3` loops on the same server with no restart and no cache reset
+(`run_vllm_bench.sh:150-225`); each rep runs `num_warmups: 128` warm-ups, each with a fresh `cache_salt`
+(`vllm/benchmarks/serve.py:76-83,982-992`), and one salted ready check (`:939-969`); the value is the median of each
+field over the reps (`aggregate_perf.py`). **The harness already expresses this with BLIS knobs**: a phased trace
+(`run_e2e.write_trace`, protocol `repetitions`) where main request i of every rep is prefix group i with its whole
+prompt as the prefix, and the warm-ups are fresh groups. Only the ready check is unmodelled (one request). Classification:
+**no harness or cell error.** Server args match the cells (gpt-oss `--max-model-len 32768 --max-num-seqs 512`,
+Qwen3.5 `--max-num-seqs 256 --language-model-only`, N 256 for Qwen3.5 and 512 otherwise); prefix caching is on by
+default at the pin (`engine/arg_utils.py:3159-3161`, `config/cache.py:271`), so the cells' `enable_prefix_caching:
+true` is right.
+
+**(c) KV capacity.** With `gpu_memory_utilization` unset, the pin resolves 1.0 under the extensible KV cache, else 0.92
+(`config/cache.py:220-231,494-500`); every dev CI image (-148..+159 commits) has the same rule (checked at each commit).
+BLIS resolves a budget of 0.978 x device for the CI Kimi cell, i.e. it follows the extensible rule; at the IX cells,
+where server logs exist, BLIS's KV tokens are within 0.1-7% of the logged "GPU KV cache size" (Kimi 892k vs 892k,
+gpt-oss TP4 6.15M vs 6.59M, MM2.5 TP4 2.49M vs 2.47M). Classification: **no capacity error found where it can be
+checked.**
+
+**(a) Hit rule and retention.** The port has the hybrid coordinator and per-group managers with pin citations and
+oracle tests: SWA hit = right-to-left scan for `cdiv(window-1, block)` contiguous cached blocks
+(`engines/vllm/core/kv/manager.go:745-803` = `single_type_kv_cache_manager.py:1152-1236`), mamba align mode
+(`mamba_manager_align.go`), DFlash. Eviction is the free-queue LRU. No port difference found by reading.
+
+**What the TTFT miss is, per model** (sim per-rep TTFT from the phased runs; measured are H200 medians of 3 reps):
+
+| model | regime (from the data) | sim reps (ms) | measured | cause | class |
+|---|---|---|---|---|---|
+| Kimi-K2.5 | queue: working set 4.7M tokens >> KV ~0.9-1.0M, LRU scan gives 0 hits in vLLM and in BLIS; mean TTFT 26 s, p99 93 s | 10274 x3, 168 preemptions | 13.4 s | admission-queue time; tput is right (+1%), so the gap is capacity or admission order. Capacity is unlogged for CI | data (server.log) |
+| Gemma-4 31B | queue, 0 hits both | 3212 x3 | 6.4 s | follows the decode under-pricing: hook tput +40% (A7) drains the queue too fast | L3/L4 (A7) |
+| gpt-oss TP4 | mostly hits (working set 5.9M < 9.1M) | 759 / 80 / 80 | 0.14-0.18 s (p99 0.9 s) | reps 2-3 at near-full hits; TTFT is the hit-prefill step plus queueing behind decode; 2x low | open: price of the 1-block recompute and mixed steps at B=128 |
+| Qwen3.5-397B (GDN hybrid) | **whole run queued in vLLM** (median 16 s, mean 14-17 s, p99 24-28 s, steady 330 tok/s/GPU); BLIS never queues (6.0M tokens, 576-token unified blocks, 96-98% hits, tput +60%) | 865 / 343 / 265 | 6.4-17.6 s | an admission cap in vLLM that BLIS lacks: effective capacity must be < ~1.2M tokens (128 x 9.2k) vs BLIS 6.0M. Lead: align-mode mamba state retention at every `mamba_block_size = block_size` boundary under prefix caching (`models/config.py:1361-1367`) consuming the shared pool, and the hybrid page-size unification | **possible port fidelity bug (engines/vllm)**, not confirmed |
+
+Proposed check for the engines/vllm owner (not changed here, R10): run the oracle tier on the Qwen3.5 CI deployment
+(TP8 EP, prefix caching, mns 256, mml default) with 128 concurrent 9.2k-token requests and compare the number of running
+requests and free blocks per step with the port. If vLLM caps the running set near 128 x 9.2k / (blocks per request
+including retained mamba states), the port under-counts the per-request mamba footprint in align mode; the fix is in
+`mamba_manager_align.go`'s allocation count, and the expected effect is CI Qwen3.5 TTFT from -98% toward 0 and tput
++60% toward 0 for both pricers (4 dev cells, and the r4 hybrid cells: Qwen3.8-Flash-Next, Nemotron-3-Super). The
+same server.log line ("GPU KV cache size", "Maximum concurrency") from one CI run would settle it without the oracle.
 
 ## 4. Round-4 cells
 
