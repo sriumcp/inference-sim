@@ -23,5 +23,8 @@ func (f Facts) Facts(k facts.Key) (facts.KernelFacts, error) {
 	if k.Kernel == moe.KernelMarlin && k.Row.Library == "vllm-csrc" && k.Row.Variant == "_moe_C.moe_wna16_marlin_gemm[ptx-jit]" {
 		return facts.KernelFacts{Regs: marlinRegsEstimated}, nil
 	}
+	if k.Kernel == moe.KernelFusedMoE && k.Row.Library == RowTriton.Library && k.Row.Variant == RowTriton.Variant {
+		return tritonFacts(k), nil
+	}
 	return f.Next.Facts(k)
 }

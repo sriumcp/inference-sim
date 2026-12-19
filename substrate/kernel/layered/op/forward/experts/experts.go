@@ -12,7 +12,8 @@
 //   - vllm-csrc _moe_C.moe_wna16_marlin_gemm[ptx-jit] (MarlinExperts, moe_backend marlin,
 //     oracle/mxfp4.py:434): the hidden pad, topk_softmax and moe_align_block_size (row vllm-csrc
 //     _moe_C.routing), Marlin w13, the activation (vllm-csrc _C.act_and_mul), Marlin w2, the top-k
-//     sum and the output slice (pytorch aten).
+//     sum and the output slice (pytorch aten);
+//   - vllm-csrc triton.moe[jit] (TritonExperts, moe_backend triton, block-FP8 weights): see triton.go.
 //
 // Entry Shape: M top_k, N the per-rank intermediate size (the model's, I / expert tensor-parallel
 // size), K the hidden size, Experts the experts, Format the weight's stored format. The backend's
@@ -41,6 +42,10 @@ var (
 	Routing     = Row{"vllm-csrc", "_moe_C.routing"}
 	Activation  = Row{"vllm-csrc", "_C.act_and_mul"}
 	Elementwise = Row{"pytorch", "aten"}
+	// TritonMoE is vLLM's Triton fused_moe_kernel (TritonExperts, triton.go); Quant the per-token-group
+	// activation quantization its block-FP8 path runs.
+	TritonMoE = Row{"vllm-csrc", "triton.moe[jit]"}
+	Quant     = Row{"vllm-csrc", "_C.per_token_group_fp8_quant"}
 )
 
 // Row is a kernel row's library and variant.
@@ -76,11 +81,14 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 	if k <= 0 || n <= 0 || h <= 0 || e <= 0 {
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): top_k %d, intermediate %d, hidden %d, experts %d", l.Layer, k, n, h, e)
 	}
+	t := max(o.Padded(c), 1)
+	g := forward.GraphFlag(l, c.Launch)
+	if (Row{l.KernelImpl.Library, l.KernelImpl.Variant}) == TritonMoE {
+		return triton(o, l, t, k, n, h, e, g, dst)
+	}
 	if l.Shape.Format != MXFP4 {
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): weight format %+v has no lowering (MXFP4 only)", l.Layer, l.Shape.Format)
 	}
-	t := max(o.Padded(c), 1)
-	g := forward.GraphFlag(l, c.Launch)
 	gemm := func(row facts.RowID, nn, kk int64, down bool) op.Problem {
 		s := motif.Shape{M: t, N: nn, K: kk, Batch: k, Groups: e, In: plan.DtypeMXFP4, Out: plan.DtypeBF16, Flags: g}
 		if down {

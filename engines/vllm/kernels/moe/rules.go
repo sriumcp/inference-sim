@@ -36,7 +36,8 @@ func Rules() rules.Set {
 	return rules.Set{ByRow: map[rules.RowKey]rules.Rule{
 		RowOAI:     oai,
 		RowMarlin:  marlin,
-		RowRouting: routing,
+		RowRouting: tritonRouting, // routing, plus the Triton path's kernels (triton.go)
+		RowTriton:  triton,
 	}}
 }
 
