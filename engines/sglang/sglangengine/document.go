@@ -578,16 +578,33 @@ func (p *pricer) shapeTotals(b engine.Batch, d *kernel.DecodeTotals) kernel.Batc
 }
 
 // DecodeBounds implements core/sglang.TotalsPricer: the kernel's declared decode bounds, and false
-// when it cannot price decodes from totals. Totals state one-token decodes, so a pass whose decodes
-// carry drafts never states them so. A pricer that gathers the MoE input across attention-DP ranks
-// prices only through its group (StepTimesAcrossDPTotals), which sums the ranks' tokens, totals
-// included.
+// when it cannot price decodes from totals. A pass whose decodes verify drafts states them by
+// width totals, with the drafter's pass (kernel.DecodeTotals.Width, Draft), only where the kernel
+// prices a drafter from totals (DraftWidth). A pricer that gathers the MoE input across
+// attention-DP ranks prices only through its group (StepTimesAcrossDPTotals), which sums the
+// ranks' tokens, totals included.
 func (p *pricer) DecodeBounds() ([]kernel.DecodeBound, bool) {
+	if p.width > 1 {
+		d, ok := p.k.(kernel.DraftTotaler)
+		if !ok || d.DraftWidth() < 1 {
+			return nil, false
+		}
+		return d.DraftDecodeBounds()
+	}
 	t, ok := p.k.(kernel.DecodeTotaler)
-	if !ok || p.width > 1 {
+	if !ok {
 		return nil, false
 	}
 	return t.DecodeBounds()
+}
+
+// DraftWidth implements core/sglang.DraftTotalsPricer: the rows the kernel's drafter pass runs a
+// request, zero when the kernel does not price a drafter from totals.
+func (p *pricer) DraftWidth() int {
+	if d, ok := p.k.(kernel.DraftTotaler); ok {
+		return d.DraftWidth()
+	}
+	return 0
 }
 
 // StepTimeTotals implements core/sglang.TotalsPricer: StepTime of b's listed requests and the steady
