@@ -21,8 +21,8 @@ import (
 type Func func(inst facts.Instance, s motif.Shape, ld motif.Load, f facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error)
 
 // The motifs, by facts.Instance.Kernel. Ranges are reserved per family so files never collide:
-// 1-9 streaming, attention, cache writes and host work (this file's family); 10-19 dense GEMM
-// (gemm.go); 20-39 MoE (moe_*.go); 40-59 collectives (collective.go). Each family declares its own.
+// 1-9 streaming, attention, cache writes and host work (this package); 10-19 dense GEMM
+// (motif/gemm); 20-39 MoE (motif/moe); 40-59 collectives (motif/coll). Each family declares its own.
 const (
 	KernelNone    facts.KernelID = 0
 	KernelStream  facts.KernelID = 1
@@ -31,10 +31,12 @@ const (
 	KernelHost    facts.KernelID = 4
 )
 
-// registry holds the motifs; each motif file registers itself in init.
+// registry holds the motifs; each motif family's package registers its motifs in init
+// (motifs.Register), and an engine's assembly imports the families it prices with.
 var registry = map[facts.KernelID]Func{}
 
-func register(id facts.KernelID, fn Func) {
+// Register adds motif fn as kernel id. A second registration of an id panics.
+func Register(id facts.KernelID, fn Func) {
 	if _, dup := registry[id]; dup || id == KernelNone {
 		panic(fmt.Sprintf("motifs: kernel %d registered twice", id))
 	}
@@ -77,12 +79,13 @@ const (
 	FlagGraph uint32 = 1 << iota
 )
 
-// graph is Work.Graph for s.
-func graph(s *motif.Shape) float64 {
+// Graph is Work.Graph for s.
+func Graph(s *motif.Shape) float64 {
 	if s.Flags&FlagGraph != 0 {
 		return 1
 	}
 	return 0
 }
 
-func cdiv(a, b int64) int64 { return (a + b - 1) / b }
+// Cdiv is the ceiling of a / b for positive b.
+func Cdiv(a, b int64) int64 { return (a + b - 1) / b }

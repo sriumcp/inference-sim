@@ -2,7 +2,7 @@
 
 // Package forward is Layer 5 for an engine's Plan.Forward: each entry's Role (plan.ForwardRoles)
 // maps to the problems its kernels run, by shape arithmetic over the step's counts and contexts.
-// Each role file states the round-3 lowering it ports (step/recipes/vllm-0.35.0.py at 3b3ffc97).
+// Each role family's package (op/forward/<family>) registers its roles (RegisterRole) and states the round-3 lowering it ports (step/recipes/vllm-0.35.0.py at 3b3ffc97).
 package forward
 
 import (
@@ -16,17 +16,19 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 )
 
-// role is one Role's lowering: its token-count problems and, for a role that reads the step's
+// Role is one plan role's lowering: its token-count problems and, for a role that reads the step's
 // contexts, its context problems and context class.
-type role struct {
-	counts  func(o *Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error)
-	context func(o *Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error)
-	class   func(l *plan.LoweredLayer) int
+type Role struct {
+	Counts  func(o *Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error)
+	Context func(o *Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error)
+	Class   func(l *plan.LoweredLayer) int
 }
 
-var roles = map[string]role{}
+var roles = map[string]Role{}
 
-func registerRole(name string, r role) {
+// RegisterRole adds role name's lowering; a family package calls it in init. A second
+// registration panics.
+func RegisterRole(name string, r Role) {
 	if _, dup := roles[name]; dup {
 		panic("forward: role " + name + " registered twice")
 	}
@@ -108,28 +110,28 @@ func (o *Lowerer) RowFor(library, variant string) (facts.RowID, error) {
 // Counts is l's token-count problems.
 func (o *Lowerer) Counts(l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
 	r := roles[l.Role]
-	if r.counts == nil {
+	if r.Counts == nil {
 		return dst, nil
 	}
-	return r.counts(o, l, c, dst)
+	return r.Counts(o, l, c, dst)
 }
 
 // ContextClass is l's class: by role and the geometry the role's class function reads.
 func (o *Lowerer) ContextClass(l *plan.LoweredLayer) int {
 	r := roles[l.Role]
-	if r.context == nil {
+	if r.Context == nil {
 		return -1
 	}
-	return r.class(l)
+	return r.Class(l)
 }
 
 // Context is l's context problems.
 func (o *Lowerer) Context(l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
 	r := roles[l.Role]
-	if r.context == nil {
+	if r.Context == nil {
 		return dst, nil
 	}
-	return r.context(o, l, s, dst)
+	return r.Context(o, l, s, dst)
 }
 
 // Padded is the token count the step's graphed launches run at: the padded tokens rounded up to
