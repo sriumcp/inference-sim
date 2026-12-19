@@ -1,0 +1,95 @@
+package kernelmodel_test
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/inference-sim/inference-sim/engines/vllm/core/kernelmodel"
+	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest/r3"
+)
+
+// layeredScenario is gpt-oss-120b on H200 at tp under the layered core, with the engine settings
+// round 3's fixture was lowered at (max_num_seqs 1024, max_num_batched_tokens 8192, capture to
+// 1024, the default MoE backend, asynchronous scheduling).
+func layeredScenario(tp int) string {
+	return fmt.Sprintf(`kind: Scenario
+name: parity
+model: gpt-oss-120b
+engine: {kind: vllm}
+cluster: {hardware: h200, nodes: 1, gpus_per_node: 8}
+coefficients: [cost-model-primitives, cost-model-collectives, cost-model-host-overheads, cost-model-attention, cost-model-recurrent, cost-model-memory]
+---
+kind: Deployment
+name: parity
+pricing: {core: layered}
+pools:
+  - role: colocated
+    nodes: 1
+    parallel: {tp: %d, pp: 1, dp: 1}
+    engine: {max_num_seqs: 1024, max_num_batched_tokens: 8192, max_cudagraph_capture_size: 1024, enable_prefix_caching: false, max_model_len: 131072}
+`, tp)
+}
+
+// GIVEN round 3's frozen step prices of gpt-oss-120b at TP 1-8 (31 batches each: decode, prefill
+// and mixed; the pin recipe composed max(G, H + chain, update))
+// WHEN the vLLM engine builds the layered core for the same deployment and prices each batch
+// THEN the step time is within 3% of round 3's on every batch: the layers compose to the recipe's
+// step, the remaining gap being the MoE routing's expected value (round 3 averaged five random
+// draws).
+func TestLayeredStepMatchesTheRound3Recipe(t *testing.T) {
+	fx := r3.Load(t)
+	worst := 0.0
+	for _, cfg := range fx.Configs {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "s.yaml"), []byte(layeredScenario(cfg.TP)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		r := kernelmodel.DefaultRepos()
+		r.Scenarios = dir
+		m, err := kernelmodel.Open("s.yaml", r)
+		if err != nil {
+			t.Fatalf("tp %d: %v", cfg.TP, err)
+		}
+		var errs []float64
+		for _, st := range cfg.Steps {
+			if oneTokenPrefills(st.Batch) {
+				// Round 3's geometry ran a step of one-token prompts piecewise (a decode needed a
+				// context); vLLM's dispatcher keys a full graph on uniform query lengths alone, and
+				// so does the core (kernel.Batch.UniformDecode): a known round-3 deviation, skipped.
+				continue
+			}
+			var reqs []kernel.ReqShape
+			for _, b := range st.Batch {
+				// round 3's classifier: a decode schedules one token on a computed context
+				prompt := b[1] + b[0]
+				if b[0] == 1 && b[1] > 0 {
+					prompt = b[1]
+				}
+				reqs = append(reqs, kernel.ReqShape{Scheduled: b[0], Computed: b[1], PromptLen: prompt})
+			}
+			got := float64(m.StepTimeOfShapes(reqs)) * 1e-6 // ticks are microseconds
+			e := got/st.T - 1
+			errs = append(errs, e)
+			worst = math.Max(worst, math.Abs(e))
+			t.Logf("tp %d %s B %d: got %.1f us want %.1f us (%+.2f%%) G %.1f H %.1f", cfg.TP, st.Mode, len(st.Batch), got*1e6, st.T*1e6, 100*e, st.G*1e6, st.H*1e6)
+		}
+	}
+	if worst > 0.03 {
+		t.Errorf("worst step error %.2f%%", 100*worst)
+	}
+	t.Logf("worst step error %.2f%%", 100*worst)
+}
+
+
+func oneTokenPrefills(b [][2]int) bool {
+	for _, r := range b {
+		if r[0] != 1 || r[1] != 0 {
+			return false
+		}
+	}
+	return len(b) > 0
+}

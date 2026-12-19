@@ -97,7 +97,7 @@ func (m *Model) StepTimesAcrossDPOfStep(ranks [][]ReqShape, skipDrafts bool) []i
 	kbs := m.lockstepBatches(ranks, skipDrafts)
 	out := make([]int64, len(ranks))
 	for i := range kbs {
-		out[i] = max(1, ticks(m.k.StepTime(kbs[i]).NoOverlap))
+		out[i] = max(1, ticks(m.stepOf(m.k.StepTime(kbs[i]))))
 	}
 	return out
 }
@@ -119,7 +119,7 @@ func (m *Model) StepTimesClassesAcrossDPOfStep(ranks [][]ReqShape, skipDrafts bo
 	classes := make([]map[string]int64, len(ranks))
 	for i := range kbs {
 		e := m.k.StepTime(kbs[i])
-		times[i] = max(1, ticks(e.NoOverlap))
+		times[i] = max(1, ticks(m.stepOf(e)))
 		classes[i] = ClassNanos(e)
 	}
 	return times, classes

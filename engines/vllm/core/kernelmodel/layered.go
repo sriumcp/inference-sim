@@ -39,23 +39,31 @@ import (
 // plan states no forward (an architecture Layer 6 does not lower yet) is refused by the core.
 func layeredKernel(in latencykernel.Inputs, k *latencykernel.Kernel) (kernel.Kernel, error) {
 	p := &in.Lowered.Plan
-	ops, err := forward.New(p)
+	ls, err := layers(p)
 	if err != nil {
 		return nil, err
 	}
 	core, err := layered.New(layered.Inputs{Plan: p, Chip: in.Chip, Fabric: in.Fabric, Theta: in.Layered,
-		Options: options(p),
-		Layers: layered.Layers{
-			Facts:    motifs.FactFree{},
-			Costs:    motifs.Coster{},
-			Prices:   waves.Pricer{},
-			Dispatch: rules.Chooser{fa3.Set(), cache.Set(), allreduce.Set(), moe.Rules(), ncclsel.Set(), cublas.Set(), rules.Streaming},
-			Ops:      ops,
-		}})
+		Options: options(p), Layers: ls})
 	if err != nil {
 		return nil, err
 	}
 	return latencykernel.NewLayered(k, core), nil
+}
+
+// layers are Layers 2-5 of plan p's forward.
+func layers(p *plan.PoolPlan) (layered.Layers, error) {
+	ops, err := forward.New(p)
+	if err != nil {
+		return layered.Layers{}, err
+	}
+	return layered.Layers{
+		Facts:    moe.Facts{Next: motifs.FactFree{}},
+		Costs:    motifs.Coster{},
+		Prices:   waves.Pricer{},
+		Dispatch: rules.Chooser{fa3.Set(), cache.Set(), allreduce.Set(), moe.Rules(), ncclsel.Set(), cublas.Set(), rules.Streaming},
+		Ops:      ops,
+	}, nil
 }
 
 // options are the library options the plan resolves. FA3's ahead-of-time scheduling is on unless
