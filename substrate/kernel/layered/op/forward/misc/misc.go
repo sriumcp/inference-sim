@@ -17,6 +17,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
+	fcoll "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/coll"
 )
 
 // ew is one streaming elementwise problem: elems elements, rd and wr bytes, cc CUDA-core and sfu
@@ -66,11 +67,25 @@ func kvWrite(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pr
 func full(l *plan.LoweredLayer, c *op.Counts) bool { return !l.Eager && c.Launch == plan.LaunchGraph }
 
 // Embedding: the vocab-parallel gather (vocab_parallel_embedding.py:472-491), Tg·H elements.
-// Shape.N is the hidden size. The tensor-parallel all-reduce that follows is its own entry.
+// Shape.N is the hidden size; over a tensor-parallel group (Collective) the all-reduce follows.
 func embedding(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
 	t, h := o.Padded(c), int64(l.Shape.N)
-	return append(dst, ew(o.Row(l), t*h, t*h*bf16+t*i64, t*h*bf16, 1, 0, forward.GraphFlag(l, c.Launch))), nil
+	g := forward.GraphFlag(l, c.Launch)
+	dst = append(dst, ew(o.Row(l), t*h, t*h*bf16+t*i64, t*h*bf16, 1, 0, g))
+	if l.Collective == nil || l.Collective.Group <= 1 {
+		return dst, nil
+	}
+	row, err := o.RowFor(customAR.Library, customAR.Variant)
+	if err != nil {
+		return dst, err
+	}
+	return fcoll.AppendAllReduce(dst, row, t, h, l.Collective.Group, g), nil
 }
+
+// customAR is the row the embedding's tensor-parallel all-reduce is dispatched from
+// (tensor_model_parallel_all_reduce, vocab_parallel_embedding.py:491; vLLM's all-reduce backend
+// choice, engines/vllm/kernels/allreduce, picks the kernel by size).
+var customAR = struct{ Library, Variant string }{"vllm-csrc", "_C.custom_all_reduce"}
 
 // FinalNorm: the final fused add+RMSNorm, reading and writing x and the residual. Shape.N is the
 // hidden size.
