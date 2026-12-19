@@ -224,9 +224,12 @@ type stepper interface {
 // runPair drives a full engine and a delta engine through the same inputs, step for step, and
 // fails at the first step whose batch, price, result or state differs. It returns how many passes
 // ran and how many steady decoders the deltas covered.
-func runPair(t *testing.T, c deltaCase, newPricer func() Pricer) (passes, covered int) {
+func runPair(t *testing.T, c deltaCase, newPricer func() Pricer) (passes, covered, fast int) {
 	t.Helper()
 	pr := planRun(c)
+	// State is read at some steps only: a read writes every lazy request's fields, and the
+	// event-driven path must also hold over runs of passes no one reads.
+	peek := rand.New(rand.NewSource(c.seed + 1))
 	full, err := New(c.cfg, newPricer(), emptyList())
 	if err != nil {
 		t.Fatal(err)
@@ -302,7 +305,9 @@ func runPair(t *testing.T, c deltaCase, newPricer func() Pricer) (passes, covere
 			inFlight[1] = append(inFlight[1], pass{bs[1].ID, now + priced})
 			progressed = true
 		}
-		if s1, s2 := engineState(full), engineState(de); s1 != s2 {
+		if peek.Intn(5) > 0 {
+			// not read
+		} else if s1, s2 := engineState(full), engineState(de); s1 != s2 {
 			t.Fatalf("%s step %d: state after schedule\nfull  %s\ndelta %s", c.name, step, s1, s2)
 		}
 		if len(inFlight[0]) == 0 {
@@ -316,7 +321,10 @@ func runPair(t *testing.T, c deltaCase, newPricer func() Pricer) (passes, covere
 			}
 			if nextAt < 0 {
 				if !progressed {
-					return passes, covered
+					if s1, s2 := engineState(full), engineState(de); s1 != s2 {
+						t.Fatalf("%s: state at the end\nfull  %s\ndelta %s", c.name, s1, s2)
+					}
+					return passes, covered, de.sc.FastPasses()
 				}
 				continue
 			}
@@ -337,7 +345,9 @@ func runPair(t *testing.T, c deltaCase, newPricer func() Pricer) (passes, covere
 		if a, b := sortedResult(rs[0]), sortedResult(rs[1]); !reflect.DeepEqual(a, b) {
 			t.Fatalf("%s step %d: result\nfull  %+v\ndelta %+v", c.name, step, a, b)
 		}
-		if s1, s2 := engineState(full), engineState(de); s1 != s2 {
+		if peek.Intn(5) > 0 {
+			// not read
+		} else if s1, s2 := engineState(full), engineState(de); s1 != s2 {
 			t.Fatalf("%s step %d: state after complete\nfull  %s\ndelta %s", c.name, step, s1, s2)
 		}
 	}
@@ -345,24 +355,29 @@ func runPair(t *testing.T, c deltaCase, newPricer func() Pricer) (passes, covere
 	return
 }
 
-// The delta engine, read back through the contract's reference reading (engine.SteadyTracker),
-// schedules, prices and completes exactly what the full engine does, step by step, over every
-// recorded configuration with random arrivals, prefixes, budgets and client ends; and its deltas
-// cover steady decoders (the capability is used, not only offered).
+// GIVEN every recorded SGLang configuration a delta engine serves, under both loops, with random
+// arrivals, shared prefixes, budgets, ignore_eos and client ends (named seeded streams)
+// WHEN one engine is driven by the full methods (the per-step reference path) and a twin by its
+// deltas and event-driven passes, read back through the contract's reference reading
+// (engine.SteadyTracker)
+// THEN every pass's batch, price and result, and the scheduler state at random steps and at the
+// end, are equal; and the deltas cover steady decoders and fast passes run (the path is used, not
+// only offered).
 func TestDeltaEngineEqualsFullEngineStepByStep(t *testing.T) {
-	total, covered := 0, 0
+	total, covered, fast := 0, 0, 0
 	for _, c := range deltaCases(t, 3) {
 		for _, overlap := range []bool{false, true} {
 			c := c
 			c.cfg.EnableOverlap = overlap
 			c.name = fmt.Sprintf("%s/overlap=%v", c.name, overlap)
-			p, cv := runPair(t, c, func() Pricer { return totalsFlat{} })
+			p, cv, f := runPair(t, c, func() Pricer { return totalsFlat{} })
 			total += p
 			covered += cv
+			fast += f
 		}
 	}
-	if covered == 0 {
-		t.Fatalf("%d passes, no steady decoder covered", total)
+	if covered == 0 || fast == 0 {
+		t.Fatalf("%d passes, %d steady decoders covered, %d fast passes", total, covered, fast)
 	}
-	t.Logf("%d passes, %d steady decoders covered", total, covered)
+	t.Logf("%d passes, %d steady decoders covered, %d fast passes", total, covered, fast)
 }

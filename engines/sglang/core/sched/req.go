@@ -82,6 +82,8 @@ type Req struct {
 
 	// pd is the request's place in a P/D node's queues (disagg.go).
 	pd pdSlot
+	// lz is the request's state on the event-driven decode path (lazy.go).
+	lz lazyReq
 }
 
 // Finished is Req.finished (schedule_batch.py:1657).

@@ -11,9 +11,11 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 )
 
-// A pass whose steady decoders are stated by totals is shaped for the cost model exactly as the
-// same pass listed: the same listed rows, the same decodes in all, the same CUDA graph pad. (The
-// kernel prices totals as it prices the rows they sum: substrate/kernel's own property.)
+// GIVEN random passes of decodes and prefills, with and without CUDA graph buckets
+// WHEN a pass is shaped listed (the reference) and with a random subset of its one-token decodes
+// stated by totals
+// THEN the cost model sees the same listed rows, the same decodes in all and the same graph pad.
+// (The kernel prices totals as it prices the rows they sum: substrate/kernel's own property.)
 func TestAPassStatedByTotalsIsShapedAsThePassListed(t *testing.T) {
 	bounds := []kernel.DecodeBound{{Entry: 1, Cap: 128}, {Entry: 64}}
 	rng := rand.New(rand.NewSource(5))
