@@ -14,6 +14,7 @@ ports the invariant-coefficient step model into. It replaces the Python build st
 | R4 | Separation of concerns: onboarding a model, upgrading an engine or a library, or adding a GPU touches the fewest layers that the change actually affects. |
 | R5 | Speed: no up-front table; price what the simulation meets, memoize per layer, and keep the per-step cost independent of context length (it fits the delta-engine-contract RFC). |
 | R6 | Correctness: every layer is tested against its own ground truth; runs are deterministic (INV-6); run and replay agree (INV-13). |
+| R8 | Development is macOS-only, with no GPU and no Linux machine. Anything that needs Linux or compiled CUDA code (compiled facts, the engines' oracle tiers) runs as a GitHub Actions job. Measurements come from public sources. Every layer's tests and `blis score` must run on macOS. |
 | R7 | It fits the repository's existing rules: substrate ← engines ← sim/cmd; one release per engine (`stack.json`); ported files carry their provenance; data provenance per X12. |
 
 ## 1. Where it fits in BLIS today
