@@ -452,6 +452,18 @@ def expressible(fields, flat, env):
     return kept["engine"], kept["engine.env"], dev
 
 
+def forwarded_settings(c, flat, stated, stated_env):
+    """The recipe-only settings of a cell (stepir.py --recipe-settings): every engine key and env var of the cell
+    that BLIS did not state, plus the cells file's recipe-only settings (RECIPE_SETTINGS, e.g. sampling). Nested
+    as the init document's settings are ({"env": {...}, "compilation_config": {...}, "moe_backend": ...})."""
+    out = nest({k: v for k, v in flat.items() if k not in stated})
+    env = {k: str(v) for k, v in (c.get("env") or {}).items() if k not in stated_env}
+    if env:
+        out["env"] = env
+    out.update(c.get("recipe_settings") or {})
+    return out
+
+
 def cell_deviations(c):
     out = []
     pin = pinned_version(c["engine"])
@@ -591,6 +603,10 @@ def prepare(c, args, blis):
         settings, envs, field_dev = expressible(fields, flat, c["env"])
         with open(path, "w") as f:
             f.write(scenario_doc(c, settings, envs, router))
+        # What BLIS could not state still reaches the step recipe (hook mode): the run's own engine keys and env,
+        # forwarded to stepir.py --recipe-settings, so the recipe resolves the kernels the run dispatched (e.g.
+        # VLLM_MXFP4_USE_MARLIN -> Marlin MXFP4 MoE) instead of its defaults. BLIS's scenario and init are unchanged.
+        rec["recipe_settings"] = forwarded_settings(c, flat, settings, envs)
     common = ["--scenario", scn_name, "--scenarios", scn_dir, "--seed", str(c["seed"]),
               "--timeout", "-1", "--log", "error", "--format", "json"]
     spec_dev = []
@@ -667,7 +683,8 @@ def run_cell(c, args, blis):
         ccmd = list(cmd)
         if args.mode == "hook":
             host = (["--exp-host-key", key, "--exp-host-cpu", cpu] if key else []) + recipe_args(c)
-            lost = [k for k in (c.get("recipe_settings") or {}) if RECIPE_SETTINGS[k] not in BLIS_FLAGS]
+            lost = [k for k in (c.get("recipe_settings") or {}) if RECIPE_SETTINGS[k] not in BLIS_FLAGS
+                    and k not in (rec.get("recipe_settings") or {})]
             if lost and f"recipe settings {lost} not forwarded" not in " ".join(rec.get("deviations", [])):
                 rec.setdefault("deviations", []).append(
                     f"recipe settings {lost} not forwarded: this BLIS has no {[RECIPE_SETTINGS[k] for k in lost]} "
@@ -751,6 +768,9 @@ def cell_ir(c, cmd, env, args, rec):
            "--recipe", recipe, "--out-dir", args.ir_dir]
     if theta:
         gen += ["--theta", theta]
+    rs = rec.get("recipe_settings") or {}
+    if rs:
+        gen += ["--recipe-settings", json.dumps(rs, sort_keys=True)]
     # Cells that share a configuration key share one IR (stepir.py's --out-dir cache key: the priced init, i.e. the
     # init without the serving host, plus ep, recipe, theta and the sources): the first builds it under a lock and
     # the others, whatever their host, ISL, OSL or concurrency, wait and reuse it instead of lowering it again.
@@ -758,7 +778,7 @@ def cell_ir(c, cmd, env, args, rec):
     doc = json.loads(lines[0])
     doc = doc.get("init", doc)
     doc = dict(doc, settings={k: v for k, v in (doc.get("settings") or {}).items() if k not in ("host_cpu", "host_key")})
-    lk = hashlib.sha256(json.dumps([doc, ep, recipe, theta], sort_keys=True).encode()).hexdigest()[:24]
+    lk = hashlib.sha256(json.dumps([doc, ep, recipe, theta] + ([rs] if rs else []), sort_keys=True).encode()).hexdigest()[:24]
     os.makedirs(os.path.join(args.ir_dir, "locks"), exist_ok=True)
     with open(os.path.join(args.ir_dir, "locks", lk), "w") as lf:
         fcntl.flock(lf, fcntl.LOCK_EX)
