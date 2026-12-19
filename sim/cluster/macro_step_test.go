@@ -19,7 +19,9 @@ type macroCase struct {
 	horizon                 int64
 	// snapEvery is the progress snapshots' interval, 0 for none.
 	snapEvery int64
-	reqs      func() []*sim.Request
+	// scrape is the gateway's metrics loop (fakeGateway.scrapeUs and the rest), nil for none.
+	scrape *fakeGateway
+	reqs   func() []*sim.Request
 }
 
 // snapshots records a run's progress snapshots.
@@ -42,6 +44,11 @@ func runMacro(t interface {
 	cfg.BatchConfig = cengine.NewBatchConfig(int64(mc.seqs), 2048, 0)
 	cs := newTestCluster(compatDeployment(cfg, mc.instances), NewSliceRequestSource(mc.reqs()), nil)
 	o := &windowOracle{cs: cs}
+	if mc.scrape != nil {
+		o.gw = &fakeGateway{disaggregate: true, scrapeUs: mc.scrape.scrapeUs, scrapePhaseUs: mc.scrape.scrapePhaseUs,
+			byLoad: mc.scrape.byLoad, releaseOnScrape: mc.scrape.releaseOnScrape}
+		cs.SetGateway(o.gw)
+	}
 	if mc.snapEvery > 0 {
 		o.snaps = &snapshots{}
 		cs.SetProgressHook(o.snaps, mc.snapEvery)
@@ -49,17 +56,22 @@ func runMacro(t interface {
 	restore := o.install()
 	defer restore()
 	mustRun(t, cs)
+	o.observed = cs.win.observed
 	return cs, o
 }
 
 // windowOracle checks each event a window runs against a scan of every queue of the run written
 // apart from windowBounds: no cluster event and no other instance's event at or before it, within
-// the horizon. It is the last bound, so it sees only the events every other bound allowed.
+// the horizon. It is the last bound, so it sees only the events every other bound allowed, after
+// the window ran the scrapes before it in place (what they read is compared with the per-step
+// run's reads, gw.scrapes).
 type windowOracle struct {
 	cs         *ClusterSimulator
 	ran        int
 	times      []int64 // the instants of the events windows ran
 	snaps      *snapshots
+	gw         *fakeGateway
+	observed   int // the scrapes windows ran in place
 	violations []string
 }
 
@@ -113,6 +125,25 @@ func sameRun(t interface {
 	if per.Clock() != macro.Clock() {
 		t.Fatalf("the run ended at %d per step and %d with macro-stepping", per.Clock(), macro.Clock())
 	}
+	if !reflect.DeepEqual(per.inFlightSamples, macro.inFlightSamples) {
+		t.Fatalf("in-flight samples differ with macro-stepping")
+	}
+	pg, _ := per.gateway.(*fakeGateway)
+	mg, _ := macro.gateway.(*fakeGateway)
+	if pg != nil && mg != nil && !reflect.DeepEqual(pg.scrapes, mg.scrapes) {
+		t.Fatalf("scrapes read a different state with macro-stepping (%d reads per step, %d)%s",
+			len(pg.scrapes), len(mg.scrapes), firstScrapeDiff(pg.scrapes, mg.scrapes))
+	}
+}
+
+// firstScrapeDiff names the first read two scrape logs disagree on.
+func firstScrapeDiff(a, b []scrapeRecord) string {
+	for i := range min(len(a), len(b)) {
+		if a[i] != b[i] {
+			return fmt.Sprintf(": read %d is %+v per step, %+v", i, a[i], b[i])
+		}
+	}
+	return ""
 }
 
 // snapsOf is the progress snapshots cs delivered, by its oracle's hook.
@@ -229,5 +260,43 @@ func TestMacroStepping_TiesWithArrivals(t *testing.T) {
 	})
 	if ties == 0 {
 		t.Fatal("no arrival was tied to an instance event")
+	}
+}
+
+// TestMacroStepping_ScrapesReadThePerStepState is H7's as-of-t law (RFC delta-engine-contract,
+// step 7). GIVEN a generated run whose gateway scrapes every instance on a drawn interval and
+// phase (a daemon callback at PriorityGatewayScrape, as the router's metrics loop), routes by the
+// scraped load or round-robin, and may hold every request until the next scrape (a flow-control
+// queue the scrape releases), WHEN it runs with macro-stepping and per step, THEN every scrape
+// reads the same state at the same time (every instance's waiting, running, KV usage, KV blocks,
+// preemptions and publication sequence), so no scrape is skipped, repeated or moved, and every
+// metric, in-flight sample and progress snapshot is equal; the oracle sees no other event
+// skipped. Scrapes must have run inside windows, so the law fails if they end windows again.
+func TestMacroStepping_ScrapesReadThePerStepState(t *testing.T) {
+	inline, released := 0, 0
+	rapid.Check(t, func(t *rapid.T) {
+		mc := genMacroCase(t)
+		every := rapid.Int64Range(200, 100_000).Draw(t, "scrape interval")
+		mc.scrape = &fakeGateway{scrapeUs: every, scrapePhaseUs: rapid.Int64Range(0, every-1).Draw(t, "scrape phase"),
+			byLoad: rapid.Bool().Draw(t, "route by scraped load"), releaseOnScrape: rapid.Bool().Draw(t, "scrape releases requests")}
+		per, _ := runMacro(t, mc, false)
+		macro, o := runMacro(t, mc, true)
+		if len(o.violations) > 0 {
+			t.Fatalf("a window skipped an event: %v", o.violations[0])
+		}
+		sameRun(t, per, macro)
+		l := newClusterLedger(macro)
+		if injected := macro.Arrivals() - macro.RejectedRequests(); l.accounted() != injected {
+			t.Fatalf("INV-1: injected %d, accounted %d [%s]", injected, l.accounted(), l)
+		}
+		again, _ := runMacro(t, mc, true)
+		sameRun(t, macro, again)
+		inline += o.observed
+		if mc.scrape.releaseOnScrape {
+			released++
+		}
+	})
+	if inline == 0 || released == 0 {
+		t.Fatalf("scrapes ran in windows %d times, in %d runs that release requests: the law was not exercised", inline, released)
 	}
 }

@@ -211,18 +211,17 @@ only together do they pay.
   a connector or Mamba group, a LoRA change); any reader of per-request state (`Snapshot`'s
   per-request fields, KV events that carry token hashes, the driver's settle); the end of the run.
   Features outside H3's event form keep materializing every step (no change for them).
-- **Contract, as-of-t observations:**
-  - the driver logs, per event it runs inside a window, the gauges a scrape reads (Waiting,
-    Running, KV blocks used and total, preemptions) with the event's time;
-    `EngineMetricsAt(t)` for t before the driver's clock answers from the log: the state after
-    the last event before t (cluster events win ties, BC-4), which is the per-step answer;
-  - a router scrape (a daemon `CallbackEvent` at `PriorityScrape`) then no longer bounds a
-    window. The cluster keeps a second heap of the times of every other cluster event (pushed
-    and popped in the main heap's order) and the window bound reads that one;
-  - guards, each a window bound: the gateway holds no request (a scrape cannot release one);
-    no hosted plugin; the engine publishes no family the log does not hold (`ScrapeEngineMetrics`,
-    offload and tiering series, LoRA info), else scrapes stay barriers; an event injected into an
-    instance before its clock panics (R1), never silently reorders.
+- **Contract, as-of-t observations (as built):** a router scrape (a daemon `CallbackEvent` at
+  `cluster.PriorityGatewayScrape`) no longer ends a window. The window's last bound
+  (`observationsThrough`) runs each scrape at or before the window's next event in place, at its
+  own time, after every other bound has allowed that event: no other instance has an event at or
+  before it and the window's instance has run every event before it, so the scrape reads exactly
+  the per-step state, whatever families it reads, and needs no log and no second heap (the
+  planned design; the in-place run is exact by construction and simpler). Any other cluster event
+  at or before the next event ends the window; after each scrape the loop's between-event checks
+  (progress snapshot, aborts, plugin errors, drains) run again. Guards: the gateway holds no
+  request (a scrape may release one) and no plugin is hosted. Measured gain alone: x1.00-1.04
+  CPU (the windows it lengthens still pay the engine's per-request work per step).
 - **Evidence (planned):** the step-3 lockstep differential (`TestDeltaPathDifferential`) with the
   lazy path on, comparing every batch, result, block ID and running order at every step; a rapid
   property test with random arrivals and scrape intervals that the materialized state at every

@@ -989,7 +989,7 @@ func (c *ClusterSimulator) Run() error {
 			var ev sim.Event
 			if gate := c.windowFor(inst, members); gate != nil {
 				ev = inst.ProcessNextEventWithin(gate)
-				lastProgress = c.clock
+				lastProgress = c.win.lastEvent
 			} else {
 				ev = inst.ProcessNextEvent()
 			}

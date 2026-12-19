@@ -45,6 +45,43 @@ type fakeGateway struct {
 	evictAfterUs int64
 	evictOK      map[string]bool
 	done         map[string]DoneOutcome
+	// scrapeUs, when positive, scrapes every instance every scrapeUs from scrapePhaseUs on, as a
+	// daemon callback at PriorityGatewayScrape (the router's metrics collection), appending each
+	// instance's EngineMetricsAt and KV blocks in use to scrapes; byLoad then routes each request
+	// of a non-P/D deployment to the instance with the fewest waiting plus running requests at
+	// the last scrape (the lowest index on a tie), so a scrape that read the wrong state changes
+	// decisions.
+	scrapeUs, scrapePhaseUs int64
+	byLoad                  bool
+	scrapes                 []scrapeRecord
+	// releaseOnScrape holds every arriving request until the next scrape, which decides on
+	// each (a flow-control queue the metrics loop releases).
+	releaseOnScrape bool
+	queued          []*sim.Request
+}
+
+// scrapeRecord is what one scrape read of one instance, at its time.
+type scrapeRecord struct {
+	At, KVUsed       int64
+	Inst             InstanceID
+	Waiting, Running int
+	KVUsage          float64
+	Preemptions, Seq int64
+}
+
+// scrape records every instance's state now.
+func (g *fakeGateway) scrape() {
+	now := g.host.Now()
+	for _, inst := range g.host.Instances() {
+		em := inst.EngineMetricsAt(now)
+		g.scrapes = append(g.scrapes, scrapeRecord{At: now, KVUsed: inst.UsedKVBlocks(), Inst: inst.ID(),
+			Waiting: em.Waiting, Running: em.Running, KVUsage: em.KVUsage, Preemptions: em.Preemptions, Seq: int64(em.Seq)})
+	}
+	q := g.queued
+	g.queued, g.held = nil, 0
+	for _, req := range q {
+		g.decide(req)
+	}
 }
 
 func (g *fakeGateway) HeldUntil(int64) int64 { return g.heldUntil }
@@ -61,6 +98,14 @@ func (g *fakeGateway) Start(host GatewayHost) error {
 		tick = func() { g.host.Schedule(g.host.Now()+g.bgTickUs, PriorityGatewayBackground, true, tick) }
 		tick()
 	}
+	if g.scrapeUs > 0 {
+		var tick func()
+		tick = func() {
+			g.scrape()
+			g.host.Schedule(g.host.Now()+g.scrapeUs, PriorityGatewayScrape, true, tick)
+		}
+		g.host.Schedule(g.host.Now()+g.scrapePhaseUs, PriorityGatewayScrape, true, tick)
+	}
 	return nil
 }
 
@@ -75,6 +120,11 @@ func (g *fakeGateway) OnArrival(req *sim.Request) {
 			tick = func() { g.host.Schedule(g.host.Now()+g.tickUs, PriorityGatewayBackground, true, tick) }
 			tick()
 		}
+		return
+	}
+	if g.releaseOnScrape {
+		g.held++
+		g.queued = append(g.queued, req)
 		return
 	}
 	if g.holdUs > 0 {
@@ -102,6 +152,10 @@ func (g *fakeGateway) decide(req *sim.Request) {
 	}
 	if !pooled && g.pin != "" {
 		g.host.Dispatch(req, Placement{Decode: g.pin, Scores: g.scores})
+		return
+	}
+	if !pooled && g.byLoad {
+		g.host.Dispatch(req, Placement{Decode: g.leastLoaded()})
 		return
 	}
 	if !pooled {
@@ -150,6 +204,23 @@ func (g *fakeGateway) scheduleEviction(req *sim.Request) {
 }
 
 // pick returns the next routable instance with the role (0 = any) serving req's model.
+// leastLoaded is the instance with the fewest waiting plus running requests at the last scrape,
+// the lowest index on a tie; the first instance before any scrape.
+func (g *fakeGateway) leastLoaded() InstanceID {
+	insts := g.host.Instances()
+	if len(g.scrapes) < len(insts) {
+		return insts[0].ID()
+	}
+	last := g.scrapes[len(g.scrapes)-len(insts):]
+	best := 0
+	for i, r := range last {
+		if r.Waiting+r.Running < last[best].Waiting+last[best].Running {
+			best = i
+		}
+	}
+	return last[best].Inst
+}
+
 func (g *fakeGateway) pick(req *sim.Request, role PoolRole) (InstanceID, bool) {
 	var candidates []*InstanceSimulator
 	for _, inst := range g.host.Instances() {
