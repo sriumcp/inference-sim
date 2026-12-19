@@ -705,3 +705,134 @@ rank sends. Code gives no skew magnitude, so it is unpriced. This is the floor a
   (0.200 -> 0.162). Not kept, same reason.
 - shared-memory bandwidth term smem_bytes (128 B/clk/SM x 1.983 GHz, architectural): added, default 0.
 Ranking of the families that hold the constant up: LEVERAGE.md, "Per-node constant drivers".
+
+## Round 10: NCCL selection from source (breadth/nccl_tune.py)
+
+Cites are `file:line` at **v2.29.2-1**; [28] = v2.28.9-1 line, [26] = v2.26.2-1 line, when they differ.
+Port: `nccl_tune.py` (`choose(ver, op, n, S, graph)`; `__main__` prints the table, (`python3 -I nccl_tune.py` prints the table)).
+
+### 1. Graph search result (identical for sm90 at all three tags)
+- Link model: one GPU<->NVS link of 18 x SM90_NVLINK_BW = 18 x 20.6 = 370.8 GB/s (topo.h:20 [28 :19, 26 :17], topo.cc:612).
+  maxBw = totalBw = 370.8 (search.cc:19-52).
+- sm90 intra speeds {60,50,40,30,24,20,15,12,11,6,3} (search.cc:981 [26 :918]).
+- **Ring** (search.cc:1014 ncclTopoCompute [28 :991, 26 :928]; init.cc:1061 maxChannels=32): each channel uses every
+  GPU's uplink and downlink once, so 6 x 60 = 360 <= 370.8 (7 x 60 does not fit). Lower speeds never give a strictly
+  larger nCh x bw (search.cc:419-437 compare). ncclTopoDupChannels (search.cc:961-979): bw 60 >= 25, not (<50 and >4) ->
+  **12 ch x 30 GB/s**. Pass 2 cannot raise bw (12 x 40 > 370.8). Same for n = 2, 4, 8 (the NVSwitch neighbour-only
+  search, search.cc:282-306, does not change link usage).
+- **Tree** (BALANCED_TREE, min = max = 12 ch, init.cc:1066-1070): 12 x 30. No dup (bw < 50 and nCh > 4).
+- comm->nChannels = min(tree, ring) = 12 (init.cc:1243 [28 :1192, 26 :1010]), then doubled in ncclTopoPostset
+  (connect.cc:452, all tags) -> **24 coll channels**. No further doubling on one node (connect.cc:473-480 need nNodes > 1).
+  maxCTAs = MAXCHANNELS = 64 (device.h:86), so not capped. graphs[RING]->nChannels stays 12, bwIntra 30: the tuning
+  model uses **12 x 30 = 360 GB/s**, not 24 channels.
+- **NVLS graph**: min = max channels = nHeads = min(32, n) (search.cc:1064-1071). ncclTopoSearchTryNvls (search.cc:386-417)
+  charges every GPU's NVS link bw per channel and the head 2x -> (n+1) x bw <= 370.8: n = 2, 4 -> bwIntra 60;
+  n = 8 -> bwIntra 40 (9 x 50 = 450 fails). Pass 2 NVLS branch (search.cc:1201-1204) raises bwInter only, up to 60.
+  DupChannels skips NVLS.
+- **nvlsChannels** = NVLS_NCHANNELS_SM90 = 16 (nvls.cc:148, 194-199; [26] nvls.cc:144,176-178), capped by maxCTAs 64.
+  NVLS on by default: NCCL_NVLS_ENABLE = 2 (nvls.cc:152) -> CU_DEVICE_ATTRIBUTE_MULTICAST_SUPPORTED (nvls.cc:172);
+  only other checks are gpuCount >= 2 (nvls.cc:161) and NVLS graph nChannels > 0 (init.cc:1241). So NVLS is enabled
+  for n = 2 too; no size threshold; NVLS buffer = 16 ch x nHeads x 128 KiB chunk. If multicast bind fails, 2.29 WARNs and
+  fails; 2.28 silently disables NVLS unless NCCL_NVLS_ENABLE=1 (nvls.cc diff).
+- p2p: per peer 2 x (370.8/20.6) = 36 -> pow2 -> 32 per peer, p2pnChannels = pow2Up(24) = 32 (paths.cc:825-900).
+
+### 2. Tuning model (tuning.cc ncclTopoTuneModel :230-576; [28] same lines up to 561; [26] :197-520)
+- Constants for Hopper/NVLink (tuning.cc:142-199; [26] static tables): baseLat Tree {6.8,14,8.4}, Ring {6.6,14,8.4},
+  NVLS 0; hwLat NVLINK Ring {.6,1.9,3.4}, Tree {.6,1.25,4.0}, NVLS Simple 25; llMaxBw (single node, Hopper) 141;
+  perChMaxRingLL128 36.7; perChMaxTreeLL128 36.7; perChMaxTree 38.7; nvlsEfficiency[Hopper] = 0.85 (:134-139, 2.28+).
+- busBw = nCh x bw, with bw = graph bwIntra (one node), then (:304-310):
+  Ring LL min(141, 0.5 busBw); Ring LL128 min(0.92 busBw, 12 x 36.7); Tree AR min(0.92 busBw, 12 x 38.7) then
+  LL /3.8 (cap 141), LL128 x7/9 (cap 12 x 36.7); no 0.85 tree penalty (pattern stays BALANCED_TREE).
+- NVLS, 2.28/2.29 (:285-300): `intra = bwIntra*0.85*(nCh-1)/nCh`; AR: x2; AG/RS: x(ppn-1)/ppn; bw = min(intra, bwInter);
+  needs nCh >= 2. 2.26 ([26] :251): bw = min(bwIntra, bwInter), no efficiency.
+- busBw -> algBw (:345-351): Ring and NVLS (2.28+) x n/nsteps (AR nsteps = 2(n-1), AG/RS n-1); Tree x0.5; NVLS AG/RS
+  not converted. 2.26 ([26] :293): NVLS AR x5/6.
+- Latency (:353-401): Ring = baseLat + nsteps x hwLat (nNodes = 1: no inter steps); Tree AR = baseLat + 2(n-1) hwLat;
+  NVLS = 25 flat. Time = lat + S/(1000 x bw) (:586-604), Tree AR bw x treeCorrectionFactor[proto][log2(S/64)].
+- Resulting algBw (GB/s) / lat (us), AR: n=2 Ring LL 141/7.8, LL128 331/17.8, Simple 360/15.2, NVLS 102/25;
+  n=4 Ring 94/10.2, 221/25.4, 240/28.8, NVLS 204/25; n=8 Ring 80.6/15.0, 189/40.6, 206/56.0, **NVLS 272/25**
+  (2.26: 267). AG/RS n=8 Ring 161/10.8, 378.5/27.3, 411/32.2, NVLS 208/25 (2.26: 320).
+- Protocols: LL, Simple always; LL128 default-on (:478-494, LL128_C2C=1, typeInter PIX <= PXN, typeIntra NVL <= NVB,
+  uniform sm90). PAT off: needs nNodes == nRanks (:202-209). NVLS_TREE off on one node (:466); CollNet off.
+- Threads (:231-243, :542-549): Simple 512 (+32 sync warp for Ring), LL 512, LL128 640, NVLS 640; thresholds
+  LL 8 x nRanks (ring), LL128 8, Simple 64 (comm.h:42-44).
+
+### 3. Selection (enqueue.cc)
+- ncclPrepareTasks :357 [28 :~330]; numPipeOps = divUp(nTasks, nChannels) = 1 for a lone call (:420).
+- updateCollCostTable :1892-1927 [28 :1785]: NVLS allowed when nvlsSupport && bf16/half/fp32 sum (device.h:564);
+  topoGetAlgoInfo :1929-2019 [28 :1822]: min time, strict `<`, order Tree,Ring,...,NVLS x LL,LL128,Simple.
+- Channels: Ring/Tree `while (S < nc*nt*thr) nc--` from 24, then `nt /= 2` while nt%128==0 (:1995-2007); NVLS nc = 16
+  (:1986-1992). So Ring LL reaches 24 ch only at S >= 24*512*8n bytes (n=8: 768 KiB).
+- scheduleCollTasksToPlan :566-824 then splits into "cells": cell = 32 KiB traffic in 2.29 (:576, :609, :648), 16 KiB
+  and `max(16K, traffic/nCh)` in 2.28 [28 :529, :562, :601] and 2.26 [26 :497]. Rounding cells up per channel means the
+  kernel can use fewer than nMaxChannels (e.g. 22 instead of 24); this is the **only** 2.28.9 -> 2.29.2 difference in
+  the decision for this machine (algo/proto identical; see table).
+- calcCollChunking :2086-2349 (called per channel with nChannels = 1): stepSize = buffSize/8 -> LL 64 KiB step,
+  32 KiB data chunk; LL128 614400 B step, 576000 B data; Simple 512 KiB step x CHUNKSTEPS 4 = 2 MiB chunk (slice = 2
+  steps). NVLS: chunk min(128K, step), shrunk to 64K/32K/16K when channel bytes < 64/8/2 x nHeads x chunk (:2148-2162).
+  nLoops = ceil(channelBytes / (n x chunk)) for Ring, / (nHeads x chunk) for NVLS (:2234-2235). Device side shrinks the
+  last loop's chunk to divUp(rem, n) (device/all_reduce.h:36).
+- Symmetric kernels: not used by default. 2.28.9 requires both buffers in NCCL_WIN_COLL_SYMMETRIC windows
+  ([28] scheduler/symmetric_sched.cc:30). 2.29.2 considers LL symmetric kernels for unregistered buffers
+  (sym_kernels.cc:409-416) but falls back unless NCCL_SYM_NOWIN_ENABLE=1 (default 0) and the legacy pick is LL
+  (symmetric_sched.cc:14, :114-115). Copy-engine collectives need CTAPolicy ZERO or Blackwell (enqueue.cc:2919-2968).
+- CUDA graph capture: same algo/proto (tuner absent, default CTA policy). After selection, ncclRegisterCollNvlsBuffers
+  (:483) graph-registers NVLS buffers (GRAPH_REGISTER=1) and sets nMaxChannels = DIVUP(32, nHeads) for AR/AG,
+  DIVUP(40, nHeads) for RS (nvls.cc:891-907) -> **NVLS AR n=8 runs on 4 CTAs, zero-copy**; [26] fixed 4/5. Ring Simple
+  AG and out-of-place AR get IPC user-buffer registration (register/coll_reg.cc:181-235). Needs one rank per process
+  (init.cc:964-992).
+- alltoall = n send/recv p2p tasks (enqueue.cc:2936-2943); channels per peer from 32 (min 32/n), part >= 64 KiB;
+  LL if bytes <= nChannels x 16 KiB in 2.29 (`P2P_LL_THRESHOLD`), <= 32 x 16 KiB in 2.28; else Simple, p2pChunkSize
+  512 KiB (init.cc:736-760).
+
+### 4. Device critical path (2.29.2 src/device)
+- Ring AR loop = 2(n-1) dependent hop steps (all_reduce.h:42-81); AG/RS n-1. Each hop is one NVLink one-way write.
+- P2P on sm90 is **write**: read is enabled only for sm80 pairs (paths.cc:371 [26 :354]); P2P_READ_ENABLE unset.
+  So Simple sender writes into the receiver's FIFO and then the tail.
+- LL: 8 B data + 4 B flag per 16 B line, receiver polls flag in the data itself (prims_ll.h:89, :126); 1 traversal/hop.
+  LL128: 120 B data + 8 B flag per 128 B line (prims_ll128.h); 1 traversal/hop.
+- Simple: data stores, fence_acq_rel_sys, st_relaxed_sys tail (prims_simple.h:173-179); receiver waits tail, sender waits
+  head with NCCL_STEPS = 8 credits (prims_simple.h:109-116). Per hop: data + flag write (ordered, same direction);
+  credit (head) return only gates the sender once 8 steps are outstanding, which a 1-loop message never reaches.
+
+### 5. Selection summary (2.29.2 = 2.28.9 algo/proto; channels may differ by 22 vs 24)
+| op | n | choice by size (exact switch points from the model) |
+|---|---|---|
+| AR | 2 | Ring LL <= 1.64 MiB; Ring Simple above |
+| AR | 4 | Ring LL <= 2.39 MiB; Ring LL128 <= 8.97 MiB; Ring Simple above (NVLS never wins) |
+| AR | 8 | Ring LL <= 1.10 MiB; **NVLS Simple** above (16 ch, graph: 4) |
+| AG, RS | 2 | Ring LL <= 2.04 MiB; Ring Simple above |
+| AG, RS | 4 | Ring LL <= 3.03 MiB; Ring Simple above |
+| AG, RS | 8 | Ring LL <= 4.43 MiB; Ring LL128 <= 22.2 MiB; Ring Simple above (NVLS never wins) |
+2.26.2 gives the same algo/proto at every point (NVLS numbers differ slightly: AR n=8 267 vs 272 GB/s).
+
+### 6. The measured jumps vs the code
+- AR n=2 1->2 MiB (14.3 -> 26.8 us): **protocol switch Ring LL -> Ring Simple** at 1.64 MiB. Model 15.2 -> 21.0 us.
+- AR n=8 1->2 MiB (27.6 -> 38.3 us): **algorithm switch Ring LL -> NVLS** at 1.10 MiB. Model 28.0 -> 32.7 us.
+- AG n=2 2->4 MiB (16.5 -> 26.5): **LL -> Simple** at 2.04 MiB. Model 14.6 -> 17.6.
+- AG n=8 2->4 MiB (24 -> 36-41): **no switch**. Both sizes are Ring LL on 24 channels; the rise is LL's 161 GB/s slope
+  (model 23.8 -> 36.8 us, which matches). LL128 starts at 4.43 MiB.
+- So NCCL's own model predicts a rise at 1->2 MiB, not a drop: the switch happens where the two model lines cross.
+  Measured times after each switch are 5-9 us above the model (Simple ring and NVLS cost more than the model's 15.2/25 us).
+  Endpoints agree: small AR 7.8/10.2/15.0 us (meas ~6/10/16), AR n=8 512 MiB 1999 (2040), AG n=8 512 MiB 1337 (1392);
+  AR n=2 512 MiB 1507 (1682) is about 10% optimistic.
+- vs 2.26.2: decisions identical. Changes: NVLS bw formula (eff 0.85, (nCh-1)/nCh, ratio n/nsteps instead of 5/6),
+  NVLS AG/RS bw 320 -> 208, MinTrafficPerChannel 16K -> 32K (2.29 only), graph-NVLS channel rule. A port that sends AR
+  n=8 to NVLS at ~2 MiB *and* predicts a lower time there disagrees with NCCL's own 2.26 model (LL 28.0 us at 1 MiB,
+  NVLS 32.9 us at 2 MiB).
+
+### 7. Not determined from code / guesses (flagged)
+- GUESS: NVML shows all 18 links of each GPU going to NVSwitch, so NCCL builds one NVS node at 370.8 GB/s. A
+  `NCCL_DEBUG=INFO` run should print "24 coll channels, 24 collnet channels, 16 nvls channels, 32 p2p channels,
+  32 p2p channels per peer" and NVLS support is available. Not run.
+- GUESS: the driver reports multicast support (fabric manager up). If it does not, AR n=8 stays Ring LL and then
+  Ring LL128/Simple (no NVLS).
+- The graph search is reproduced by closed-form reasoning over ncclTopoCompute (link budget per speed), not by a
+  line-by-line port of the recursive search and its timeouts. Timeouts cannot change the result here because every
+  ring/tree/NVLS layout costs the same per-link bandwidth.
+- float32 rounding is emulated with struct; an exact tie in the model could resolve differently (none seen on the grid).
+- nccl-tests size convention assumed: AR = buffer, AG = total recv, RS = total send. Graph-mode channel override
+  assumes one rank per process (nvlsRegSupport = 1).
+- Real kernel time is not modelled: per-hop latency, the Simple fence/tail cost and NVLS multimem latency are not in
+  the code beyond the constants above. Why measured Simple/NVLS exceed the model by 5-9 us is not determinable from code.
+- Runtime connection (lazy connect on first use) and the NVLS buffer allocation are one-time costs, not per call.

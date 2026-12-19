@@ -101,7 +101,11 @@ LL_MAX = 141.0           # tuning.cc llMaxBws Hopper-N1 (identical 2.23..2.30)
 WIRE = {"LL": 2.0, "LL128": 128.0 / 120.0, "Simple": 1.0}
 # round trips per algorithm hop: LL/LL128 carry the flag in the data line (one-way, no credit
 # handshake); Simple waits for a head/tail credit from the receiver (data + credit = 2).
-HOP_RT = {"LL": 1.0, "LL128": 1.0, "Simple": 2.0}
+# Round 10 (nccl@v2.28.9-1/v2.29.2-1:src/device/prims_simple.h:109-116,173-179,293-315): a Simple hop is waitPeer
+# (poll the peer's tail) -> copy -> barrier -> postPeer = fence_acq_rel_sys, which waits for the posted NVLink data
+# stores to be acknowledged, then st_relaxed_sys of the tail: data out (1) + ack back (1) + tail out (1) = 3. P2P is
+# write on sm90 (paths.cc:371), so the data crosses once; the head credit gates only past NCCL_STEPS = 8 slices.
+HOP_RT = {"LL": 1.0, "LL128": 1.0, "Simple": 3.0}
 # Round 3 (c): single-node NVLS (nccl@v2.26.2-1:src/device/all_reduce.h:388-454; all_gather.h, reduce_scatter.h
 # NVLS paths same shape): separate warp groups for scatter, reduce/bcast through the switch and gather, linked
 # by Simple-protocol FIFOs whose flag and credit cross NVLink (2 one-way traversals per hand-off), the switch ops
@@ -137,47 +141,39 @@ def nccl_graphs(n):
     return ring, nvls
 
 
-def nccl_choose(op, n, S):
-    """(algo, proto, ctas) NCCL picks: argmin lat + nBytes/busBw over tuning.cc's tables (baseLat,
-    hwLat NVLINK, Hopper caps; identical in 2.23.4, 2.26.2, 2.29.2, 2.30.7), then enqueue.cc channel
-    trimming (while nBytes < nc*nt*threshold: nc--; ring LL threshold *= nRanks, tuning.cc:489-493)."""
-    ring, nvls = nccl_graphs(n)
+# Round 10: the NCCL each run linked (tune key of breadth/nccl_tune.py): nccl-tests collections by tag; torch 2.11
+# (vLLM 0.20-0.25) ships nvidia-nccl 2.28.9 (pytorch@v2.11.0:.github/scripts/generate_binary_build_matrix.py; the
+# FPM cell's resolved config installed_packages nvidia-nccl-cu13 2.28.9); torch 2.14 (vLLM 0.35) 2.29.3 and torch
+# 2.13 2.29.3/2.29.7, priced with the 2.29.2 decision (2.29.x tuning/enqueue unchanged for this machine: guessed);
+# 2.23.4 with the 2.26.2 decision (same decisions, LOWER_comm_misc.md Round 10).
+def _tune_ver(ver):
+    v = str(ver).replace("v", "").replace("-1", "")
+    if v.startswith("2.29") or v.startswith("2.30"):
+        return "2.29.2"
+    if v.startswith("2.28"):
+        return "2.28.9"
+    return "2.26.2"
+
+
+def nccl_choose(op, n, S, ver="2.26.2-1", graph=False):
+    """(algo, proto, ctas) NCCL picks on one HGX H200 node at the version that ran: breadth/nccl_tune.py, a port of
+    tuning.cc ncclTopoTuneModel (2.28+ NVLS bw = bwIntra x 0.85 x (nCh-1)/nCh, algBw ratio n/nsteps), enqueue.cc
+    topoGetAlgoInfo (argmin, strict <), channel/thread trimming and scheduleCollTasksToPlan's cell split, and the
+    graph-capture NVLS channel override (DIVUP(32, nHeads) AR/AG, DIVUP(40, nHeads) RS; nvls.cc:891-907)."""
+    import nccl_tune as NT_
+    ring, _ = nccl_graphs(n)
     if op == "alltoall":
         return ("p2p", "LL" if S / n <= P2P_LL_THRESHOLD else "Simple", ring["cta"])
-    RB = ring["gch"] * ring["bw"]
-    cands = []
-    if op == "all_reduce":
-        ns = 2 * (n - 1)
-        r = n / ns
-        cands += [("ring", "LL", 6.6 + ns * 0.6, min(LL_MAX, RB * 0.5) * r),
-                  ("ring", "LL128", 14.0 + ns * 1.9, min(RB * 0.92, ring["gch"] * 36.7) * r),
-                  ("ring", "Simple", 8.4 + ns * 3.4, RB * r)]
-        tb = min(RB * 0.92, ring["gch"] * 38.7)
-        cands += [("tree", "LL", 6.8 + 2 * (n - 1) * 0.6, min(tb / 3.8, LL_MAX) * 0.5),
-                  ("tree", "LL128", 14.0 + 2 * (n - 1) * 1.25, min(tb * 7 / 9, ring["gch"] * 36.7) * 0.5),
-                  ("tree", "Simple", 8.4 + 2 * (n - 1) * 4.0, tb * 0.5)]
-        if nvls:
-            cands.append(("nvls", "Simple", 25.0, nvls["gch"] * nvls["bw"] * 5.0 / 6.0))
-    else:  # all_gather / reduce_scatter (NVLS-tree/CollNet disabled: 1 node, no collnet; PAT needs 1 GPU/node)
-        ns = n - 1
-        r = n / ns
-        cands += [("ring", "LL", 6.6 + ns * 0.6, min(LL_MAX, RB * 0.5) * r),
-                  ("ring", "LL128", 14.0 + ns * 1.9, min(RB * 0.92, ring["gch"] * 36.7) * r),
-                  ("ring", "Simple", 8.4 + ns * 3.4, RB * r)]
-        if nvls:
-            cands.append(("nvls", "Simple", 25.0, nvls["gch"] * nvls["bw"]))
-    algo, proto, _, _ = min(cands, key=lambda c: c[2] + S / (c[3] * 1e3))
-    if algo == "nvls":
-        return algo, proto, nvls["cta"]
-    nc = ring["cta"]
-    thr = THR[proto] * (n if (algo == "ring" and proto == "LL") else 1)
-    while S < nc * NT[proto] * thr and nc >= 2:
-        nc -= 1
-    return algo, proto, nc
+    r = NT_.choose(_tune_ver(ver), op, int(n), int(max(S, 2)), bool(graph))
+    algo = {"RING": "ring", "NVLS": "nvls", "TREE": "tree"}[r["algo"]]
+    proto = {"LL": "LL", "LL128": "LL128", "SIMPLE": "Simple"}[r["proto"]]
+    return algo, proto, int(max(1, r["nChannels"]))
 
 
-def nccl_launch(b, row, op, n, S, graph, alt=0, cite_extra="", ver="2.26.2-1"):
-    algo, proto, ctas = nccl_choose(op, n, S)
+def nccl_launch(b, row, op, n, S, graph, alt=0, cite_extra="", ver="2.26.2-1", capture=None):
+    """capture: the call is recorded in a CUDA graph (NVLS user-buffer registration -> fewer NVLS CTAs); defaults
+    to `graph`. nccl-tests passes graph=1 (GPU-bound loop, host hidden) with capture=False: it never captures."""
+    algo, proto, ctas = nccl_choose(op, n, S, ver, graph if capture is None else capture)
     f = WIRE[proto]
     link = nv = 0.0
     if op == "all_reduce":
@@ -671,7 +667,7 @@ def lower_nccl(df):
         if r.kernel_source == "NCCL":
             # nccl-tests (-n iters back to back, -c 0): GPU-bound loop, host launch hidden -> graph=1
             nccl_launch(b, i, op, n, S, 1, cite_extra=";" + COL + "/network/collect_nccl.py:84-130",
-                        ver=NCCL_TAG.get(r.collection, "2.26.2-1"))
+                        ver=NCCL_TAG.get(r.collection, "2.26.2-1"), capture=False)
         else:  # torch.distributed all_reduce from TRT-LLM image (eager)
             nccl_launch(b, i, op, n, S, 0, cite_extra=";torch.distributed eager", ver="2.30.7-1")
     return b.frame()

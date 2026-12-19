@@ -259,7 +259,11 @@ def host_terms(df, th):
     iso = (df.workload_kind != "decode").to_numpy()
     B = df.batch_size.to_numpy(float)
     dp = df.dp.to_numpy(int) if "dp" in df else np.ones(len(df), int)
-    h = [SH.fpm_host_counts(bool(a), b, int(c)) for a, b, c in zip(iso, B, dp)]
+    # async scheduling per cell from its deployment (scenario engine.async_scheduling = the logged config;
+    # recipe resolve: None -> True)
+    asy = {m: bool(_deployment(m)[2].get("async_sched", True)) for m in df["mode"].unique()} if "mode" in df else {}
+    am = df["mode"].map(asy).fillna(True).to_numpy(bool) if "mode" in df else np.ones(len(df), bool)
+    h = [SH.fpm_host_counts(bool(a), b, int(c), bool(s)) for a, b, c, s in zip(iso, B, dp, am)]
     return {k: torch.as_tensor(np.array([x[k] for x in h], float)) * e for k in ("chain", "update", "serial")}
 
 

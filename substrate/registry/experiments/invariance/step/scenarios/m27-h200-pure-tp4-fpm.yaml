@@ -34,6 +34,9 @@ pools:
       max_num_seqs: 1024
       max_model_len: 204800
       gpu_memory_utilization: 0.92
+      # measurements/provenance/resolved-config-node0.json engine_args.async_scheduling: false (the only dev cell
+      # that states it; tep4 and dep4 log null -> True, pure-tp2/tep2/dep2 log no resolved config -> default True)
+      async_scheduling: false
       # capture sizes the FPM collector passes (aisimulate@8ae6b658 collector/fpm_forward/config.py:23,205-225;
       # = the pure-tp4 cell's resolved-config-node0.json compilation_config.cudagraph_capture_sizes, 99 sizes)
       compilation_config:

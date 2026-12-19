@@ -134,3 +134,9 @@ Two units of work have no existing coefficient.
   the hook with `stepmodel.py --serve --ep <n>`.
 - DP > 1 and PP > 1 are refused by the hook, so the DP8 configurations (deepseek-v4-pro near the pin and at 0.21.0
   DP8+EP; minimax-m3-mxfp8 DP8) stay baseline-only.
+
+## 6. Round 10: synchronous scheduling and the per-request counts
+The pure-tp4 FPM cell runs async_scheduling false (its logged config). Its decode window is serial: chain + update +
+max(H, G) (shared.fpm_host_counts). The per-request counts of FPM_HOST_OPS are C2-unit work (Python statements); with C2
+not admitted they are priced 0 (shared.FPM_PER_REQ_PRICED), not at t_pyop, which overstated them ~15x (ITERATIONS.md
+Round 9 item 2). This is an unpriced gap, not a fit.

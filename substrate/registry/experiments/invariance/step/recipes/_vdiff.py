@@ -239,7 +239,8 @@ def build(G, ver):
         cites["capture"] = (T + f"vllm/config/vllm.py:{cg0}-{cg1}; vllm/v1/cudagraph_dispatcher.py:{d0}-{d1}; "
                             f"vllm/model_executor/models/config.py:{F['gpt_cap'][0]}-{F['gpt_cap'][1]} vs "
                             "P:vllm/config/vllm.py:2663-2766, models/config.py:1130-1166")
-        cites["async"] = T + f"vllm/config/vllm.py:{a0}-{a1} (None -> True, mp executor; same as P:1864-1891)"
+        cites["async"] = T + f"vllm/config/vllm.py:{a0}-{a1} (None -> True, mp executor; same as P:1864-1891)" \
+            + ("" if cfg.get("async_sched", True) else "; stated async_scheduling false (serial step)")
         # ---- block size: DEFAULT_BLOCK_SIZE 16 kept by FLASH_ATTN / FLASHINFER / FLASH_ATTN_MLA (MultipleOf(16))
         # (T:vllm/config/cache.py:45,231 (0.25.1 :47); T:vllm/platforms/interface.py:470-495;
         # T:vllm/v1/attention/backends/flash_attn.py:86-100) vs P: 64 (P:vllm/config/cache.py:185)

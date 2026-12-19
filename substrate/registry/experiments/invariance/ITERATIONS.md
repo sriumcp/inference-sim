@@ -386,3 +386,34 @@ Next drivers, in order of size:
 (c) The pure-TP and DEP in-step MoE slope above B 128-256.
 (d) The dep dp_comm switch at B 129.
 (e) The pure-tp4 synchronous window. This is small by item 2.
+
+## Round 10 declaration (2026-12-18), written before any refit or FPM score with these changes
+(a) Config fact. The pure-tp4 dev cell logs `async_scheduling: false` (measurements/provenance/resolved-config-node0.json);
+tep4 (both phase configs) and dep4 log null (-> True); pure-tp2/tep2/dep2 have no resolved config (collector default,
+async). Fixed in the FPM scenario (step/scenarios/m27-h200-pure-tp4-fpm.yaml `async_scheduling: false`), read by the
+recipe (`_async_of`, None -> True) and by compose.host_terms per mode. Synchronous window from the harness code: a steady
+decode row is the period between consecutive update_from_output entries (DYN is_2d975ac5:12-14,1948-1960), so the
+previous update tail, this step's schedule and the worker chain are all inside: t = chain + update + max(H, G).
+The per-request host counts (FPM_HOST_OPS, 17 + 7 per request) are interpreted-Python statements (C2 unit,
+HOST_BOUNDARY.md section 4), not framework ops; at t_pyop they price 71 us per request against Round 9's bound of
+3-5 us. C2 is not admitted, so they are now priced 0 (counted, reported as an unpriced gap); per-step counts keep t_pyop.
+e2e cells: every InferenceX dev server log (135/135) prints "Asynchronous scheduling is enabled"; CI cells state
+nothing (default True at their tags). No e2e mismatch; derived_settings.yaml unchanged. stepir refuses async false
+(no Go composition); no cell uses it, so the Go IR and fixtures are unchanged.
+(b)/(c) NCCL selection from source. torch 2.11 (vLLM 0.20-0.25, the FPM cells) links NCCL 2.28.9; nccl-tests rows are
+2.29.2. New breadth/nccl_tune.py ports tuning.cc/enqueue.cc/search.cc/nvls.cc at v2.28.9-1/v2.29.2-1 (cites in its
+docstring; LOWER_comm_misc.md Round 10). The Round 3 port sent AR n=8 to NVLS at ~2 MiB and AG/RS n=4/8 to NVLS at
+~3-4 MiB with NVLS priced below ring LL (no 0.85 efficiency, AG/RS NVLS bw n x 50): wrong direction at every switch.
+Now: AR n=2 LL<=1.64 MiB then Simple; n=4 LL<=2.39, LL128<=8.97, Simple; n=8 LL<=1.10 then NVLS; AG/RS n=2 LL<=2.04,
+n=4 LL<=3.03 then Simple, n=8 LL<=4.43, LL128<=22.2, Simple (NVLS never). CUDA-graph capture: NVLS AR/AG on
+DIVUP(32, nHeads) CTAs (nvls.cc:891-907); nccl-tests is not captured (capture=False). Simple hop = 3 one-way
+traversals (data, fence_acq_rel_sys ack, tail; prims_simple.h:173-179), was 2.
+What runs above the tp4 AR+RMSNorm limit (T > 341, re-read at v0.25.1): FI AR off (VLLM_ALLREDUCE_USE_FLASHINFER 0),
+custom AR 2-stage (36 x 512, registered in graphs) for S < 8 MiB, torch symm-mem multimem 8-32 MiB, pynccl above
+(Ring Simple at n=4), then Inductor add+RMSNorm. This is what the lowering already prices; no repricing of (b).
+Expected at r8a theta: NCCL half/int8 bias -.383/-.401 -> -.378/-.394, every predicted switch now a rise (as
+measured); still low (host floor = t_rt candidate, pending; Simple/NVLS fixed cost ~5-9 us above NCCL's own model,
+not explained by code). Refit: overall S2 within +-.003. FPM: pure-tp4 decode bias up by about +.01..+.02 (adds
+107 x t_pyop = 0.32 ms serial per step); dep4 decode slightly more negative at B >= 136 (dp_comm now LL -> Simple
+at 3.03 MiB, priced ~8 us lower per layer: the (c) direction is NOT fixed, Simple ring mid-size is priced ~2x low);
+every other mode and all prefill within +-.005.

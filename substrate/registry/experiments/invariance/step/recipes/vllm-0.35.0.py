@@ -202,9 +202,10 @@ def resolve(graph, serve):
                acceptance=serve.get("acceptance"), max_num_batched_tokens=mnbt, max_num_seqs=mns,
                max_capture=max_tok, tok_sizes=tok_sizes, dec_sizes=dec_sizes, dec_max_reqs=dec_max_reqs, breakable=breakable,
                env=env, moe_backend=moe_backend, compile_off=breakable or st_off,
-               async_sched=True, block=int(serve.get("block_size") or (128 if arch.startswith("MiniMaxM3") else 64)),
+               async_sched=_async_of(serve), block=int(serve.get("block_size") or (128 if arch.startswith("MiniMaxM3") else 64)),
                H=graph.hidden, V=graph.vocab, cites=cites, _nl=graph.n_layers)
-    cites["async"] = V + "vllm/config/vllm.py:1864-1891 (None -> True, mp executor; no spec-decode exclusion); vllm/config/scheduler.py:304"
+    cites["async"] = V + "vllm/config/vllm.py:1864-1891 (None -> True, mp executor; no spec-decode exclusion); vllm/config/scheduler.py:304" \
+        + ("" if cfg["async_sched"] else "; stated async_scheduling false: EngineCore.step, schedule -> execute -> update in series")
     cites["block"] = V + "vllm/config/cache.py:185,481-490"
     gen, gsrc = GEN_CONFIG.get(arch, ({}, "no generation_config read: greedy-free gumbel default (guessed)"))
     cfg["sampler"] = ("topk_topp" if gen.get("top_k") else "topp" if gen.get("top_p", 1.0) < 1.0 else "gumbel")
@@ -425,7 +426,7 @@ def fused_ar_norm(T, H, n, graph, cite, guessed=1):
 
 def collective(op, S, n, graph, cite):
     b = _b()
-    LC.nccl_launch(b, 0, op, n, S, graph, cite_extra=";" + cite)
+    LC.nccl_launch(b, 0, op, n, S, graph, cite_extra=";" + cite, ver=SH.NCCL_VER)
     return b.frame()
 
 
@@ -1162,12 +1163,22 @@ HOST_COUNTS = {"chain": (80.0, 20.0), "update": (20.0, 6.0), "draft": (10.0, 0.0
 UNPRICED = {"host_serialize_bytes": 0.0}
 
 
+def _async_of(serve):
+    """engine async_scheduling as stated (the run's logged config); unset (None) resolves to True at the versions
+    these recipes cover (cites["async"])."""
+    a = serve.get("async_scheduling")
+    return True if a is None else bool(a)
+
+
 def host_terms(g, cfg, theta):
     import stepmodel as SM
     tp = SM.coef(theta, "t_pyop")
     B = g["B"]
     if cfg.get("harness") == "fpm":     # the FPM collector's window (shared.FPM_HOST_OPS): isolated iff a prefill row
-        return {k: v * tp for k, v in SH.fpm_host_counts(g["Bp"] > 0, B, cfg.get("dp", 1)).items()}
+        return {k: v * tp for k, v in SH.fpm_host_counts(g["Bp"] > 0, B, cfg.get("dp", 1),
+                                                          cfg.get("async_sched", True)).items()}
+    if not cfg.get("async_sched", True):
+        raise SystemExit(f"recipe {ENGINE}-{VERSION}: async_scheduling false outside the FPM harness: no serial serve composition")
     f = lambda key: HOST_COUNTS[key][0] + HOST_COUNTS[key][1] * B
     h = {"chain": f("chain") * tp, "update": f("update") * tp}
     if cfg["spec_k"]:

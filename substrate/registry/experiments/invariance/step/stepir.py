@@ -252,6 +252,8 @@ def build(init, ep, recipe, theta=None, extra=(), log=print, classify_only=False
     cfg = sm.cfg
     if cfg.get("harness") == "fpm":
         raise Unsupported("stepir: the FPM harness window (host_terms serial segment) has no Go composition")
+    if not cfg.get("async_sched", True):
+        raise Unsupported("stepir: async_scheduling false (serial schedule/execute/update) has no Go composition")
     q, mnbt, mns, cap = cfg["q"], cfg["max_num_batched_tokens"], cfg["max_num_seqs"], cfg["max_capture"]
     dmr = cfg["dec_max_reqs"]
     mml = int((init.get("settings") or {}).get("max_model_len") or 9472)

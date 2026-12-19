@@ -53,6 +53,11 @@ def model_fact(graph, key, default=None):
     return hit[0] if hit else default
 
 
+# NCCL linked by vLLM 0.20-0.25 (torch 2.11.0 -> nvidia-nccl 2.28.9; the FPM cell's resolved config lists
+# nvidia-nccl-cu13 2.28.9): the pynccl collectives' selection (breadth/nccl_tune.py). The pin (torch 2.14, NCCL
+# 2.29.3) decides the same algo/proto on this machine (guessed equal to 2.28.9 here; LOWER_comm_misc.md Round 10).
+NCCL_VER = "2.28.9-1"
+
 # ============================================================================ all-reduce (CudaCommunicator order)
 # sm90 tables, V:vllm/distributed/device_communicators/all_reduce_utils.py:31-60 (same at P:31-37,58-64):
 CUSTOM_AR_TABLE = {2: 64 * MiB, 4: 32 * MiB, 6: MiB // 2, 8: MiB // 4}
@@ -107,7 +112,8 @@ def allreduce(S, n, graph, cite, choice=None, dtype="bf16"):
             LC._ar_kernel(b, 0, n, S, g, "2shot", SMS, "symm_two_shot_all_reduce", cs, 1)
         LC.copy_launch(b, 0, S, g, "symm_copy_out", cs)
     else:
-        LC.nccl_launch(b, 0, "all_reduce", n, S, g, cite_extra=";" + cite + "; " + V + "cuda_communicator.py:325-333 (pynccl)")
+        LC.nccl_launch(b, 0, "all_reduce", n, S, g, cite_extra=";" + cite + "; " + V + "cuda_communicator.py:325-333 (pynccl)",
+                       ver=NCCL_VER)
     return b.frame()
 
 
@@ -240,8 +246,9 @@ def dp_comm(T, dp, H, topk, graph):
     b = LC._B()
     g = int(graph)
     for nbytes in (T * H * 2, T * topk * 4, T * topk * 4):
-        LC.nccl_launch(b, 0, "all_gather", dp, dp * nbytes, g, cite_extra=";" + V + "all2all.py:85-123;pynccl.py:199-221")
-    LC.nccl_launch(b, 0, "reduce_scatter", dp, dp * T * H * 2, g, cite_extra=";" + V + "all2all.py:125-137")
+        LC.nccl_launch(b, 0, "all_gather", dp, dp * nbytes, g, cite_extra=";" + V + "all2all.py:85-123;pynccl.py:199-221",
+                       ver=NCCL_VER)
+    LC.nccl_launch(b, 0, "reduce_scatter", dp, dp * T * H * 2, g, cite_extra=";" + V + "all2all.py:125-137", ver=NCCL_VER)
     L = b.frame()
     L["guessed"] = 1
     return L
@@ -370,6 +377,14 @@ def piece_pyops(n_layers):
 # sampler takes the plain random path (V:vllm/v1/sample/ops/topk_topp_sampler.py:147-168,191-204).
 FPM_HOST_OPS = {"decode_chain": (80.0, 17.0), "decode_update": (27.0, 7.0), "prefill": (77.0, 14.0)}
 DP_SYNC_PYOPS = 5.0
+# Round 10: the per-request counts above are interpreted-Python statements of the scheduler/update/worker loops
+# (allocate_slots, list building, dict updates, msgspec), not framework ops through the torch binding: the unit of
+# work is HOST_BOUNDARY.md section 4 C2 (t_pystmt), which is not admitted (its counts are GUESSED op-equivalents).
+# Pricing them at t_pyop overstated them ~15x (ITERATIONS.md Round 9 item 2: the pure-tp4 synchronous cell bounds
+# the whole serial host at ~0.5 ms per step, 3-5 us per request, vs 24 x 2.95 us = 71 us per request); harmless
+# while hidden under G (async), decisive in the synchronous window. They stay counted and are priced 0 (an
+# unpriced gap, reported), not at the wrong unit. Per-step counts (RPCs, prepare_inputs torch ops) keep t_pyop.
+FPM_PER_REQ_PRICED = 0.0
 # CUDA-graph capture sizes the FPM collector passes (AIS:python/aisimulate/collector/fpm_forward/config.py:23,
 # 205-225; = the pure-tp4 cell's measurements/provenance/resolved-config-node0.json compilation_config.
 # cudagraph_capture_sizes, 99 sizes, max_cudagraph_capture_size 2048)
@@ -391,12 +406,19 @@ def fpm_dp_dummy(workload_kind, cfg):
     return workload_kind != "decode" and int(cfg.get("dp", 1)) > 1 and cfg.get("harness") == "fpm"
 
 
-def fpm_host_counts(isolated, B, dp=1):
-    """-> dict(chain, update, serial) in framework ops for one FPM row (isolated = prefill point from idle)."""
+def fpm_host_counts(isolated, B, dp=1, async_sched=True):
+    """-> dict(chain, update, serial) in framework ops for one FPM row (isolated = prefill point from idle).
+    Synchronous scheduling (the cell's logged async_scheduling false): EngineCore.step runs schedule ->
+    execute_model (blocking) -> update_from_output in series (DYN is_2d975ac5:12-14), and a steady decode row's
+    wall_time is the period between consecutive update_from_output entries (DYN:1948-1960), so the update tail of
+    the previous step, this step's schedule and the worker chain are all in the window, none hidden under G:
+    serial = chain + update."""
     sync = DP_SYNC_PYOPS if dp > 1 else 0.0
-    f = lambda k: FPM_HOST_OPS[k][0] + FPM_HOST_OPS[k][1] * B
+    f = lambda k: FPM_HOST_OPS[k][0] + FPM_HOST_OPS[k][1] * B * FPM_PER_REQ_PRICED
     if isolated:
         return {"chain": 0.0, "update": 0.0, "serial": f("prefill") + sync}
+    if not async_sched:
+        return {"chain": 0.0, "update": 0.0, "serial": f("decode_chain") + sync + f("decode_update")}
     return {"chain": f("decode_chain") + sync, "update": f("decode_update"), "serial": 0.0}
 
 
