@@ -40,7 +40,26 @@ type Work struct {
 	// dependent-chain lengths (per unit, global, per-unit memory); Smem is shared-memory bytes.
 	HostOps, UChain, UGdep float64
 	UMchain, Smem          float64
+	// HostViews and HostFrames are host tensor-metadata bindings and Python frames, the two other
+	// host action classes beside HostOps (attribution A2); Replays counts CUDA-graph replays the host
+	// issues. HostChannel is where the host share runs: HostStep (0, the step's launch issue,
+	// overlapping its device work), HostUpdate (the previous step's output processing, overlapping
+	// this step) or HostSerial (in series with the step).
+	HostViews, HostFrames, Replays, HostChannel float64
 }
+
+// The host channels of Work.HostChannel.
+const (
+	HostStep   = 0
+	HostUpdate = 1
+	HostSerial = 2
+)
+
+// Runs reports whether w is a launch at all. The zero Work is no launch: a motif states a launch
+// that does not run at this shape (a split-K reduction with one split, a combine with one split)
+// as the zero Work, and it prices to nothing. A Work with Grid 0 and host actions is host work
+// with no device launch (graph replays, Python glue, scheduler actions).
+func (w *Work) Runs() bool { return w.Grid > 0 }
 
 // NewWork is the work of an empty launch with launch.COLS's defaults: one CTA, occupancy, skew,
 // ILP and graph capture 1, every amount 0.
@@ -98,10 +117,20 @@ type Coster interface {
 	Cost(inst facts.Instance, s Shape, ld Load, f facts.KernelFacts, env *Env) (Work, error)
 }
 
+// MultiCoster is a Coster whose motif runs several launches for one problem (a split and its
+// combine, a GEMM and its split-K reduction, a routing sequence): CostAll appends each launch's work
+// to dst in launch order. The core prices each and sums them (launches in series on one stream).
+// Zero Works (no launch) may be appended; they price to nothing.
+type MultiCoster interface {
+	CostAll(inst facts.Instance, s Shape, ld Load, f facts.KernelFacts, env *Env, dst []Work) ([]Work, error)
+}
+
 // Priced is one launch's price: its device and host shares in seconds, the resource it
 // occupies and the kernel class it reports under.
 type Priced struct {
+	// Host runs on HostChannel (Work.HostChannel).
 	Device, Host float64
+	HostChannel  uint8
 	Resource     kernel.Resource
 	Class        kernel.Class
 }

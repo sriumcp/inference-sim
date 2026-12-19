@@ -39,3 +39,9 @@ func toSI(u vocab.Unit) float64 {
 // Duration is a price in seconds as a time.Duration, rounded to the nanosecond: the layered
 // core's one conversion out of seconds.
 func Duration(seconds float64) time.Duration { return units.Seconds(seconds).Duration() }
+
+// tera is the catalog's TFLOP/s and TB/s prefix.
+const tera = 1e12
+
+// FromTera is a catalog rate in tera-units per second (TFlopsPeak, BwPeakTBs) in per-second units.
+func FromTera(x float64) float64 { return x * tera }

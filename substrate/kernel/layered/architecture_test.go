@@ -214,6 +214,14 @@ var planTimeName = regexp.MustCompile(`(?i:second|duration|latency|delay|usec|ms
 // 1's declared unit conversions.
 const unitsFile = "substrate/kernel/layered/theta/units.go"
 
+// formFile is the waves form's declared dimensionless constants (motif/waves/form.go): numerical
+// guards and per-clock rates of the form θ was fitted under, none a time.
+const formFile = "substrate/kernel/layered/motif/waves/form.go"
+
+func allowlisted(name string) bool {
+	return strings.HasSuffix(name, unitsFile) || strings.HasSuffix(name, formFile)
+}
+
 // checkP1 is rule (c) over one package's files and their type information. Syntactically: no use
 // of package time but time.Duration as a type, no units.Seconds or FromDuration, no Duration()
 // call. By type: no float constant other than 0 and 1 anywhere (a literal, a named constant, an
@@ -230,7 +238,7 @@ func checkP1(files []*ast.File, fset *token.FileSet, info *types.Info, root stri
 		bad = append(bad, p.String()+": "+what)
 	}
 	for _, file := range files {
-		if strings.HasSuffix(filepath.ToSlash(fset.Position(file.Pos()).Filename), unitsFile) {
+		if allowlisted(filepath.ToSlash(fset.Position(file.Pos()).Filename)) {
 			continue // the declared conversions; its float constants are exempt below too
 		}
 		timePkg := importName(file, "time")
@@ -281,7 +289,7 @@ func checkP1(files []*ast.File, fset *token.FileSet, info *types.Info, root stri
 		if tv.Value == nil || !isFloat(tv.Type) || seen[e.Pos()] {
 			continue
 		}
-		if name := filepath.ToSlash(fset.Position(e.Pos()).Filename); strings.HasSuffix(name, unitsFile) {
+		if name := filepath.ToSlash(fset.Position(e.Pos()).Filename); allowlisted(name) {
 			continue
 		}
 		if v := constant.ToFloat(tv.Value); v.Kind() == constant.Float || v.Kind() == constant.Int {

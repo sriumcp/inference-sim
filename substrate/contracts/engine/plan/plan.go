@@ -169,6 +169,17 @@ type PoolPlan struct {
 	PrefillMetadataSegmentLimit int
 	// PrefillExpertsGathered uses the batch-wide routed row count. Sharded decode rows count once.
 	PrefillExpertsGathered bool
+
+	// Forward and HostActions are the layered pricing core's view of a step (EXPERIMENTAL,
+	// DESIGN_R4 Layer 6, additive): every operation one forward pass launches, in launch order,
+	// each naming its own kernel row, and the host actions around it as counts. Today's cost model
+	// reads neither. An engine that does not lower its architecture for the layered core leaves
+	// Forward empty, and the layered core refuses the deployment naming Layer 6.
+	Forward     []LoweredLayer
+	HostActions HostActions
+	// ForwardRows are kernel rows Forward's operations choose among at run time beside the rows
+	// their entries name (vLLM's size-dependent all-reduce backends, a MoE layer's routing kernels).
+	ForwardRows []KernelImpl
 }
 
 // PrefillExchange replaces inferred sequence-parallel cache gathers for a layer kind.
@@ -411,6 +422,12 @@ type LoweredLayer struct {
 	Shape PrimitiveShape
 	// Collective is set exactly when Primitive is a collective.
 	Collective *Collective
+	// Role and Eager are read only by the layered pricing core (EXPERIMENTAL, DESIGN_R4 Layer 6, on
+	// PoolPlan.Forward entries): Role is the engine-neutral operation the entry runs (Forward's
+	// vocabulary, ForwardRoles), Eager that it runs outside the step's CUDA graphs whatever the step's
+	// launch. Today's cost model ignores both.
+	Role  string
+	Eager bool
 }
 
 // KernelImpl names the exact kernel that runs a primitive. The coefficient registry's lookup
@@ -432,6 +449,11 @@ type KernelImpl struct {
 	// change can change a kernel's speed without changing its source; the landing gate shows
 	// whether the old value still holds.
 	Toolkit string
+	// Version and Arch are the library version and the target architecture (sm_*) of the row, which
+	// only the layered pricing core reads (EXPERIMENTAL, DESIGN_R4 Layer 2: its facts are keyed by the
+	// row's full identity). Today's cost model and its lookup ignore them; entries it reads leave them
+	// empty.
+	Version, Arch string
 }
 
 // Dtype is a number format, in the catalog's words: the closed list of the catalog's dtypes, restated
@@ -1072,4 +1094,63 @@ func (w WeightOffload) Valid() error {
 		return fmt.Errorf("plan: weight offload backend %q; only uva is described", w.Backend)
 	}
 	return nil
+}
+
+// ForwardRoles is the closed vocabulary of PoolPlan.Forward's Role (EXPERIMENTAL, DESIGN_R4 Layer 6):
+// engine-neutral operation names that Layer 5 maps to problems.
+var ForwardRoles = []string{
+	RoleLinear, RoleRotary, RoleKVWrite, RoleAttention, RoleRouter, RoleExperts, RoleAllReduceNorm,
+	RoleEmbedding, RoleFinalNorm, RoleLMHead, RoleLogitsGather, RoleSampler, RolePrepareInputs,
+}
+
+// The Forward roles.
+const (
+	RoleLinear        = "linear"         // a dense GEMM (Shape N, K; the step's tokens are M)
+	RoleRotary        = "rotary"         // rotary embedding of the query and key heads
+	RoleKVWrite       = "kv_write"       // the KV-cache write of a layer's new keys and values
+	RoleAttention     = "attention"      // the attention kernel (decode and prefill rows)
+	RoleRouter        = "router"         // a routed MoE layer's gate GEMM
+	RoleExperts       = "experts"        // the routed experts (routing, grouped GEMMs, reduction)
+	RoleAllReduceNorm = "allreduce_norm" // a hidden-state all-reduce with the following add+RMSNorm
+	RoleEmbedding     = "embedding"      // the vocabulary lookup (and its all-reduce)
+	RoleFinalNorm     = "final_norm"     // the model's last add+RMSNorm
+	RoleLMHead        = "lm_head"        // the logits GEMM over the sampled rows
+	RoleLogitsGather  = "logits_gather"  // the logits all-gather across tensor-parallel ranks
+	RoleSampler       = "sampler"        // the sampler's device kernels
+	RolePrepareInputs = "prepare_inputs" // the step's input preparation kernels
+)
+
+// HostCount is a number of host actions by class (EXPERIMENTAL, DESIGN_R4 Layer 6 and
+// attribution A2): framework operator dispatches, tensor metadata or view bindings, and Python
+// frames. Each class is priced by its own θ HostCPU term; a count holds no time.
+type HostCount struct {
+	Ops, Views, Frames float64
+}
+
+// Add is h plus o, class by class.
+func (h HostCount) Add(o HostCount) HostCount {
+	return HostCount{h.Ops + o.Ops, h.Views + o.Views, h.Frames + o.Frames}
+}
+
+// Scale is h with every class multiplied by f.
+func (h HostCount) Scale(f float64) HostCount { return HostCount{h.Ops * f, h.Views * f, h.Frames * f} }
+
+// HostActions are the host's actions around one forward pass, as counts (EXPERIMENTAL, DESIGN_R4
+// Layer 6, §4: counts from the plan, time from θ HostCPU).
+type HostActions struct {
+	// Async is whether scheduling overlaps the step's device work (depth 2): the chain runs before
+	// this step's forward issues and the previous step's update beside it. Without it the chain and
+	// the update run in series with the step.
+	Async bool
+	// Chain and ChainPerRequest are the scheduler and worker actions that must finish before the
+	// forward issues, per step and per scheduled request; Update and UpdatePerRequest the
+	// previous step's output processing.
+	Chain, ChainPerRequest, Update, UpdatePerRequest HostCount
+	// Pieces is the graph replays of a piecewise step (FULL steps replay once), and PieceGlue the
+	// Python glue around each piece, paid in piecewise and eager steps.
+	Pieces    int
+	PieceGlue HostCount
+	// EagerAttention is the host work of an attention layer's split operations when they run
+	// outside a graph (piecewise and eager steps), per attention layer.
+	EagerAttention HostCount
 }

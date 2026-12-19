@@ -1,0 +1,88 @@
+// Original to blis. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2, Layer 3).
+
+// Package motifs is the layered core's kernel-cost layer (L3): each motif turns a chosen kernel
+// instance (Layer 4's facts.Instance, whose Kernel names the motif), a problem shape and load, the
+// instance's compiled facts and the chip into the work vectors of the launches it runs. Shape
+// arithmetic and counts only: no θ, no time. Each motif file states its Shape convention (which
+// motif.Shape field carries what) and cites the round-3 lowering it ports.
+//
+// Counts are computed in integer arithmetic where they are integers (bytes, elements, operations),
+// so no numeric constant meets a float (the P1 architecture test).
+package motifs
+
+import (
+	"fmt"
+
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+)
+
+// Func is one motif: it appends the work of each launch it runs to dst, in launch order.
+type Func func(inst facts.Instance, s motif.Shape, ld motif.Load, f facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error)
+
+// The motifs, by facts.Instance.Kernel. Ranges are reserved per family so files never collide:
+// 1-9 streaming, attention, cache writes and host work (this file's family); 10-19 dense GEMM
+// (gemm.go); 20-39 MoE (moe_*.go); 40-59 collectives (collective.go). Each family declares its own.
+const (
+	KernelNone    facts.KernelID = 0
+	KernelStream  facts.KernelID = 1
+	KernelFA3     facts.KernelID = 2
+	KernelKVStore facts.KernelID = 3
+	KernelHost    facts.KernelID = 4
+)
+
+// registry holds the motifs; each motif file registers itself in init.
+var registry = map[facts.KernelID]Func{}
+
+func register(id facts.KernelID, fn Func) {
+	if _, dup := registry[id]; dup || id == KernelNone {
+		panic(fmt.Sprintf("motifs: kernel %d registered twice", id))
+	}
+	registry[id] = fn
+}
+
+// Coster is the registry as a motif.Coster and motif.MultiCoster.
+type Coster struct{}
+
+var (
+	_ motif.Coster      = Coster{}
+	_ motif.MultiCoster = Coster{}
+)
+
+// CostAll is the motif's launches.
+func (Coster) CostAll(inst facts.Instance, s motif.Shape, ld motif.Load, f facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
+	fn, ok := registry[inst.Kernel]
+	if !ok {
+		return dst, fmt.Errorf("layer 3 (cost): no motif for kernel %d", inst.Kernel)
+	}
+	return fn(inst, s, ld, f, env, dst)
+}
+
+// Cost is a motif's single launch; a motif of several launches is an error here (the core uses
+// CostAll).
+func (c Coster) Cost(inst facts.Instance, s motif.Shape, ld motif.Load, f facts.KernelFacts, env *motif.Env) (motif.Work, error) {
+	ws, err := c.CostAll(inst, s, ld, f, env, nil)
+	if err != nil {
+		return motif.Work{}, err
+	}
+	if len(ws) != 1 {
+		return motif.Work{}, fmt.Errorf("layer 3 (cost): kernel %d runs %d launches", inst.Kernel, len(ws))
+	}
+	return ws[0], nil
+}
+
+// Flags common to every motif's Shape.Flags (bits 0-7; a motif's own flags start at bit 8).
+const (
+	// FlagGraph: the launch is captured in a CUDA graph (Work.Graph 1); else eager.
+	FlagGraph uint32 = 1 << iota
+)
+
+// graph is Work.Graph for s.
+func graph(s *motif.Shape) float64 {
+	if s.Flags&FlagGraph != 0 {
+		return 1
+	}
+	return 0
+}
+
+func cdiv(a, b int64) int64 { return (a + b - 1) / b }

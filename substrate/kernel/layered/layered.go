@@ -150,6 +150,7 @@ type gridKey struct {
 // priced is one problem's price as composer terms, and what it read.
 type priced struct {
 	device, host float64
+	hostChan     uint8 // motif.HostStep, HostUpdate or HostSerial
 	res, class   uint8
 	used         theta.Mask
 	surface      kernel.Trust // the surface's trust where one applied
@@ -245,8 +246,14 @@ func New(in Inputs) (*Core, error) {
 // Plan.Stages, the segments grouped by model layer, and every feature the plan uses handled.
 func (s *shared) plan() error {
 	p := s.in.Plan
-	for i := range p.Layers {
-		s.entries = append(s.entries, &p.Layers[i])
+	// The layered core's forward (Plan.Forward) when the engine lowers one; else the plan's
+	// lowered layers (the stand-in tests' form).
+	target := p.Layers
+	if len(p.Forward) > 0 {
+		target = p.Forward
+	}
+	for i := range target {
+		s.entries = append(s.entries, &target[i])
 	}
 	for i := range p.DraftLayers {
 		s.entries = append(s.entries, &p.DraftLayers[i])
@@ -259,7 +266,7 @@ func (s *shared) plan() error {
 		}
 	}
 	stage := 0
-	for _, l := range p.Layers {
+	for _, l := range target {
 		want := 0
 		if len(p.Stages) > 0 {
 			want = -1
@@ -275,8 +282,8 @@ func (s *shared) plan() error {
 		}
 		stage = l.Stage
 	}
-	s.target = segmentsOf(s.entries[:len(p.Layers)], 0, -1)
-	s.draft = segmentsOf(s.entries[len(p.Layers):], int32(len(p.Layers)), stage)
+	s.target = segmentsOf(s.entries[:len(target)], 0, -1)
+	s.draft = segmentsOf(s.entries[len(target):], int32(len(target)), stage)
 	var uses op.Feature
 	if len(p.DraftLayers) > 0 || p.Drafts.Chain > 0 || p.Drafts.TreeTopK > 0 {
 		uses |= op.FeatureDrafts
@@ -355,6 +362,7 @@ type Core struct {
 	q        dispatch.Query
 	ev       env
 	pair     [2]compose.Term
+	works    []motif.Work
 	view     theta.View
 	seen     []seen
 	// gen numbers the steps; classSlots and ctxTerms hold this step's context terms by class.
@@ -689,12 +697,23 @@ func (c *Core) terms(p *op.Problem, pr *priced) []compose.Term {
 	if p.Stream >= compose.MaxLanes {
 		panic(fmt.Errorf("layer 5 (operators): a problem on stream %d; streams 0-%d are the device's", p.Stream, compose.MaxLanes-1))
 	}
-	c.pair[0] = compose.Term{Chan: compose.Device, Lane: p.Stream, Resource: pr.res, Class: pr.class, Price: pr.device}
-	if pr.host > 0 {
-		c.pair[1] = compose.Term{Chan: c.hostChan, Resource: hostRes, Class: hostClass, Price: pr.host}
-		return c.pair[:2]
+	n := 0
+	if pr.device > 0 || pr.host == 0 {
+		c.pair[0] = compose.Term{Chan: compose.Device, Lane: p.Stream, Resource: pr.res, Class: pr.class, Price: pr.device}
+		n = 1
 	}
-	return c.pair[:1]
+	if pr.host > 0 {
+		ch := c.hostChan
+		switch pr.hostChan {
+		case motif.HostUpdate:
+			ch = compose.Update
+		case motif.HostSerial:
+			ch = compose.Serial
+		}
+		c.pair[n] = compose.Term{Chan: ch, Resource: hostRes, Class: hostClass, Price: pr.host}
+		n++
+	}
+	return c.pair[:n]
 }
 
 var hostRes, hostClass = mustIndex(compose.ResourceIndex(kernel.ResourceHost)), mustIndex(compose.ClassIndex(kernel.ClassUncoveredHost))
@@ -750,17 +769,49 @@ func (c *Core) price(p *op.Problem) (priced, error) {
 }
 
 func (c *Core) cost(p *op.Problem, inst facts.Instance, f facts.KernelFacts) (priced, error) {
-	w, err := c.in.Layers.Costs.Cost(inst, p.Desc.Shape, p.Load, f, &c.env)
+	var err error
+	if mc, ok := c.in.Layers.Costs.(motif.MultiCoster); ok {
+		c.works, err = mc.CostAll(inst, p.Desc.Shape, p.Load, f, &c.env, c.works[:0])
+	} else {
+		var w motif.Work
+		w, err = c.in.Layers.Costs.Cost(inst, p.Desc.Shape, p.Load, f, &c.env)
+		c.works = append(c.works[:0], w)
+	}
 	if err != nil {
 		return priced{}, fmt.Errorf("layer 3 (cost): %w", err)
 	}
 	c.view = c.theta.Read()
-	pr := c.in.Layers.Prices.Price(w, &c.env, &c.view)
-	out := priced{device: pr.Device, host: pr.Host, used: c.view.Used()}
-	if out.res, err = compose.ResourceIndex(pr.Resource); err != nil {
+	var out priced
+	var res kernel.Resource
+	var class kernel.Class
+	var top float64
+	launched := false
+	for i := range c.works {
+		w := &c.works[i]
+		if *w == (motif.Work{}) {
+			continue // no launch
+		}
+		pr := c.in.Layers.Prices.Price(*w, &c.env, &c.view)
+		if out.host > 0 && pr.Host > 0 && pr.HostChannel != out.hostChan {
+			return priced{}, fmt.Errorf("layer 3 (cost): one problem's launches put host work on two channels")
+		}
+		out.device += pr.Device
+		if pr.Host > 0 {
+			out.host += pr.Host
+			out.hostChan = pr.HostChannel
+		}
+		if !launched || pr.Device > top {
+			top, res, class, launched = pr.Device, pr.Resource, pr.Class, true
+		}
+	}
+	if !launched { // no launch at all: nothing to report
+		res, class = kernel.ResourceHost, kernel.ClassUncoveredHost
+	}
+	out.used = c.view.Used()
+	if out.res, err = compose.ResourceIndex(res); err != nil {
 		return priced{}, fmt.Errorf("layer 3 (price): %w", err)
 	}
-	if out.class, err = compose.ClassIndex(pr.Class); err != nil {
+	if out.class, err = compose.ClassIndex(class); err != nil {
 		return priced{}, fmt.Errorf("layer 3 (price): %w", err)
 	}
 	if sf := c.surfaces[p.Row]; sf != nil {
@@ -831,7 +882,7 @@ func (e *env) Price(inst facts.Instance) (motif.Priced, error) {
 	if err != nil {
 		return motif.Priced{}, err
 	}
-	return motif.Priced{Device: pr.device, Host: pr.host, Resource: compose.Resources[pr.res], Class: compose.Classes[pr.class]}, nil
+	return motif.Priced{Device: pr.device, Host: pr.host, HostChannel: pr.hostChan, Resource: compose.Resources[pr.res], Class: compose.Classes[pr.class]}, nil
 }
 
 // worse is the less trusted of a and b (the higher rank; a on a tie).
