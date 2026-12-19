@@ -156,6 +156,25 @@ type Chip struct {
 	// NVSwitches, such as H100 and H200 on 4- and 8-GPU HGX boards, or one whose NVSwitch the entry does
 	// not yet cite), and a consumer that needs it treats it as unknown.
 	NVLinkMulticast *bool `yaml:"NVLinkMulticast,omitempty"`
+
+	// The facts below are the die's micro-architecture: read only by the layered step-pricing
+	// core (substrate/kernel/layered, Layer 1), never by today's cost model, so stating them
+	// moves no price of today's core. Each is optional (zero: not stated) and is a published
+	// figure for the part, recorded like every other fact (Provenance, FieldProvenance).
+	//
+	// TF32Peak and FP32Peak are the dense TF32 tensor-core peak and the non-tensor FP32
+	// (CUDA-core) peak, in TFLOP/s.
+	TF32Peak float64 `yaml:"TFlopsTF32,omitempty"`
+	FP32Peak float64 `yaml:"TFlopsFP32,omitempty"`
+	// L2CacheMiB is the on-die L2 cache, in MiB.
+	L2CacheMiB float64 `yaml:"L2CacheMiB,omitempty"`
+	// SharedMemoryKiBPerSM is the most shared memory one SM provides (the configurable carve-out's
+	// maximum), in KiB; RegistersPerSM the 32-bit registers of one SM.
+	SharedMemoryKiBPerSM float64 `yaml:"SharedMemoryKiBPerSM,omitempty"`
+	RegistersPerSM       int     `yaml:"RegistersPerSM,omitempty"`
+	// SharedMemoryBytesPerClockPerSM is one SM's shared-memory bandwidth per clock: its bank
+	// count times the bank width.
+	SharedMemoryBytesPerClockPerSM int `yaml:"SharedMemoryBytesPerClockPerSM,omitempty"`
 }
 
 // The host CPU architectures a chip may state (Chip.HostCPU).

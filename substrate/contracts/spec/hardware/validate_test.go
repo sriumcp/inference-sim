@@ -573,7 +573,11 @@ var committedExceptions = []exception{
 	{"gb300", "MemoryGiB", vocab.FieldMeasured, "NVIDIA GB300"},
 	{"gb300", "SMCount", vocab.FieldMeasured, "NVIDIA GB300"},
 	{"h100", "MemoryGiB", vocab.FieldMeasured, "H100 SXM5 80GB HBM3"},
+	{"h200", "L2CacheMiB", vocab.FieldPublished, ""},
 	{"h200", "MemoryGiB", vocab.FieldMeasured, "NVIDIA H200"},
+	{"h200", "RegistersPerSM", vocab.FieldPublished, ""},
+	{"h200", "SharedMemoryBytesPerClockPerSM", vocab.FieldPublished, ""},
+	{"h200", "SharedMemoryKiBPerSM", vocab.FieldPublished, ""},
 	{"rtx6000pro-server", "MemoryGiB", vocab.FieldMeasured, "NVIDIA RTX PRO 6000 Blackwell Server Edition"},
 }
 
@@ -658,8 +662,8 @@ func TestCommittedChipsRecordTheirExceptions(t *testing.T) {
 	for _, p := range exceptionProblems(files, committedExceptions) {
 		t.Error(p)
 	}
-	if len(committedExceptions) != 13 {
-		t.Errorf("%d exceptions listed; the committed chips record seven measured memory totals (six driver totals and one nvidia-smi total) and six SM counts", len(committedExceptions))
+	if len(committedExceptions) != 17 {
+		t.Errorf("%d exceptions listed; the committed chips record seven measured memory totals (six driver totals and one nvidia-smi total), six SM counts and h200's four published micro-architecture facts", len(committedExceptions))
 	}
 }
 
@@ -853,5 +857,44 @@ func TestChipRefusesANegativeHostMemory(t *testing.T) {
 	c.HostMemoryGiBPerNode = -5
 	if p := c.Validate(); p.OK() {
 		t.Fatal("a chip with a negative host memory validated")
+	}
+}
+
+// The layered core's micro-architecture facts are optional and additive (DESIGN_R4 Layer 1,
+// R10): a chip that states none validates as before, a stated one takes a field source like any
+// other fact, and a negative or non-finite one is refused at its own field.
+func TestLayeredMicroarchitectureFacts(t *testing.T) {
+	base := func() *Chip {
+		return &Chip{Name: "x", Provenance: vocab.ProvenanceVendorSpec, BF16Peak: 100, MemoryBandwidthTBs: 1,
+			MemoryGiB: 80, IntraNodeBwGBps: 100, SMCount: 100}
+	}
+	if p := base().Validate(); !p.OK() {
+		t.Fatalf("a chip stating none of them was refused: %s", p.Error())
+	}
+	c := base()
+	c.TF32Peak, c.FP32Peak, c.L2CacheMiB, c.SharedMemoryKiBPerSM = 50, 7, 50, 228
+	c.RegistersPerSM, c.SharedMemoryBytesPerClockPerSM = 65536, 128
+	c.FieldProvenance = map[string]string{"L2CacheMiB": "published", "RegistersPerSM": "published"}
+	if p := c.Validate(); !p.OK() {
+		t.Fatalf("stated facts were refused: %s", p.Error())
+	}
+	for field, set := range map[string]func(*Chip){
+		"TFlopsTF32":                     func(c *Chip) { c.TF32Peak = -1 },
+		"TFlopsFP32":                     func(c *Chip) { c.FP32Peak = math.Inf(1) },
+		"L2CacheMiB":                     func(c *Chip) { c.L2CacheMiB = math.NaN() },
+		"SharedMemoryKiBPerSM":           func(c *Chip) { c.SharedMemoryKiBPerSM = -228 },
+		"RegistersPerSM":                 func(c *Chip) { c.RegistersPerSM = -1 },
+		"SharedMemoryBytesPerClockPerSM": func(c *Chip) { c.SharedMemoryBytesPerClockPerSM = -128 },
+	} {
+		c := base()
+		set(c)
+		if p := c.Validate(); p.OK() || !strings.Contains(p.Error(), field) {
+			t.Errorf("%s: the bad value was not refused at its field: %v", field, p)
+		}
+	}
+	c = base()
+	c.FieldProvenance = map[string]string{"L2CacheMiB": "published"}
+	if p := c.Validate(); p.OK() {
+		t.Error("a source for an unstated L2CacheMiB was accepted")
 	}
 }

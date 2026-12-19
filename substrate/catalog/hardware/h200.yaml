@@ -2,6 +2,10 @@ _comment: "SXM H200 shares the H100 GH100 Hopper compute die (same SMs/Tensor Co
 Provenance: vendor_spec
 FieldProvenance:
   MemoryGiB: "measured:NVIDIA H200"
+  L2CacheMiB: published
+  SharedMemoryKiBPerSM: published
+  RegistersPerSM: published
+  SharedMemoryBytesPerClockPerSM: published
 TFlopsPeak: 989.5
 TFlopsFP8: 1979.0
 BwPeakTBs: 4.8
@@ -17,3 +21,10 @@ _comment_cc: "ComputeCapability is the CUDA compute capability NVIDIA lists for 
 ComputeCapability: "9.0"
 _comment_host_cpu: "HostCPU is the architecture of the CPU that drives the GPUs, the packaging fact an engine-path coefficient (host, scheduler and launch cost) is scoped by (coefficient.Scope.HostCPU). Source: NVIDIA's DGX H200, which the same guide covers ('The DGX H100/H200 systems are built on eight NVIDIA H100 Tensor Core GPUs or eight NVIDIA H200 Tensor Core GPUs'; one shared CPU row, '2 x Intel Xeon 8480C PCIe Gen5 CPUs with 56 cores each', https://docs.nvidia.com/dgx/dgxh100-user-guide/introduction-to-dgxh100.html). Engine-path coefficients are scoped by it because they are code running on that CPU."
 HostCPU: x86
+_comment_layered: "Micro-architecture facts read only by the layered step-pricing core (DESIGN_R4 Layer 1); today's cost model reads none of them. TFlopsTF32 and TFlopsFP32 are the NVIDIA H200 datasheet's figures (https://www.nvidia.com/en-us/data-center/h200/): TF32 Tensor Core 989 TFLOPS is quoted with sparsity, so the dense peak is half, 494.5 (the same halving as TFlopsPeak's 1979 -> 989.5); FP32 67 TFLOPS is the non-tensor peak. The rest are the GH100 die's compute-capability 9.0 figures, which H200 SXM shares with H100 SXM5 (see _comment): the CUDA C++ Programming Guide's technical specifications per compute capability give 64K 32-bit registers per SM and 228 KB maximum shared memory per SM for 9.0 (https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html#features-and-technical-specifications-technical-specifications-per-compute-capability); its shared-memory section gives 32 banks of 32 bits per clock cycle, i.e. 128 B per clock per SM (#shared-memory-5-x); the NVIDIA Hopper Tuning Guide gives the 50 MB L2 cache (https://docs.nvidia.com/cuda/hopper-tuning-guide/index.html#l2-cache), which the driver reports as 52,428,800 B = 50 MiB (cudaDeviceProp.l2CacheSize)."
+TFlopsTF32: 494.5
+TFlopsFP32: 67
+L2CacheMiB: 50
+SharedMemoryKiBPerSM: 228
+RegistersPerSM: 65536
+SharedMemoryBytesPerClockPerSM: 128

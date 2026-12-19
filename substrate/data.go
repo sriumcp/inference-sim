@@ -32,6 +32,10 @@ var CatalogPatterns = []string{
 var RegistryPatterns = []string{
 	"acceptance/*.yaml",
 	"coefficients/*.yaml",
+	// The layered step-pricing core's θ (DESIGN_R4 Layer 1), its own namespace: the loader keeps
+	// it apart from the sets a scenario names (dataset.Registry.Layered), so today's core never
+	// reads it (R10).
+	"coefficients/layered/*.yaml",
 	"routing/*.yaml",
 }
 
@@ -39,7 +43,7 @@ var RegistryPatterns = []string{
 // directory prefixed. TestEmbedPatternsEqualLoaderPatterns checks that they agree (SUB-9).
 //
 //go:embed catalog/devices/*.yaml catalog/hardware/*.yaml catalog/measurements/sources.yaml catalog/models/*/graph.yaml catalog/models/*/model.yaml catalog/networks/*.yaml catalog/routers/*.yaml catalog/workloads/*.yaml
-//go:embed registry/acceptance/*.yaml registry/coefficients/*.yaml registry/routing/*.yaml
+//go:embed registry/acceptance/*.yaml registry/coefficients/*.yaml registry/coefficients/layered/*.yaml registry/routing/*.yaml
 var embedded embed.FS
 
 // Catalog returns the embedded catalog, rooted at catalog/.

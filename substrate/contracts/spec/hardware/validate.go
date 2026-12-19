@@ -61,6 +61,20 @@ func (c *Chip) Validate() *validate.Problems {
 	intraNodeFinite := p.FiniteField("IntraNodeBwGBps", c.IntraNodeBwGBps)
 	intraRackFinite := p.FiniteField("IntraRackBwGBps", c.IntraRackBwGBps)
 	tdpFinite := p.FiniteField("TDPWatts", c.TDPWatts)
+	// The micro-architecture facts of the layered core (Layer 1) are optional: a stated one is
+	// finite and positive, never negative (zero is "not stated").
+	for _, f := range []struct {
+		name string
+		v    float64
+	}{
+		{"TFlopsTF32", c.TF32Peak}, {"TFlopsFP32", c.FP32Peak}, {"L2CacheMiB", c.L2CacheMiB},
+		{"SharedMemoryKiBPerSM", c.SharedMemoryKiBPerSM}, {"RegistersPerSM", float64(c.RegistersPerSM)},
+		{"SharedMemoryBytesPerClockPerSM", float64(c.SharedMemoryBytesPerClockPerSM)},
+	} {
+		if p.FiniteField(f.name, f.v) && f.v < 0 {
+			p.Field(f.name, "must not be negative; omit it where the part's figure is unstated")
+		}
+	}
 	if bf16Finite && c.BF16Peak <= 0 {
 		p.Field("TFlopsPeak", "must be positive")
 	}

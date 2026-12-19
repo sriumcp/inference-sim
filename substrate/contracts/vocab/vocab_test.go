@@ -11,9 +11,9 @@ func TestVocabulariesAreClosed(t *testing.T) {
 		want []string
 	}{
 		{"units", AllUnits(), []string{
-			"bytes_per_rank", "bytes_per_token", "bytes_per_us", "dimensionless", "sm_count",
-			"tokens", "us_per_hop", "us_per_layer", "us_per_load",
-			"us_per_request", "us_per_step", "us_per_token", "us_per_transfer"}},
+			"bytes_per_rank", "bytes_per_token", "bytes_per_us", "dimensionless", "ops_per_us", "sm_count",
+			"tokens", "us_per_dependency", "us_per_hop", "us_per_host_op", "us_per_launch", "us_per_layer", "us_per_load",
+			"us_per_request", "us_per_step", "us_per_token", "us_per_transfer", "us_per_wave"}},
 		{"methods", AllMethods(), []string{
 			"assumed", "calibrated", "literature", "measured",
 			"not_charged", "roofline", "transferred", "vendor_spec"}},

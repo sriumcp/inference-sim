@@ -194,6 +194,10 @@ type Registry struct {
 	Sets       map[string]*coefficient.Set
 	Acceptance map[string]*acceptance.ProfileSet
 	Routing    map[string]*routing.ProfileSet
+	// Layered are the coefficient sets of coefficients/layered/, the layered step-pricing core's
+	// θ (DESIGN_R4 Layer 1), by stem. They are checked as every coefficient set is, and kept out
+	// of Sets: no scenario names them and today's cost model never reads them (R10).
+	Layered map[string]*coefficient.Set
 }
 
 // Problem is one finding against one file.
@@ -304,7 +308,7 @@ func CheckCatalog(files map[string][]byte) (*Catalog, []Problem) {
 // files: VAL-4's rule that no two entries a lookup could both return are left to load order.
 func CheckRegistry(files map[string][]byte) (*Registry, []Problem) {
 	r := &Registry{Sets: map[string]*coefficient.Set{}, Acceptance: map[string]*acceptance.ProfileSet{},
-		Routing: map[string]*routing.ProfileSet{}}
+		Routing: map[string]*routing.ProfileSet{}, Layered: map[string]*coefficient.Set{}}
 	var out []Problem
 	for _, rel := range sortedKeys(files) {
 		b := files[rel]
@@ -312,7 +316,12 @@ func CheckRegistry(files map[string][]byte) (*Registry, []Problem) {
 		switch dir {
 		case "coefficients":
 			v, p, err := CheckCoefficientSet(rel, b)
-			if collect(&out, rel, p, err) {
+			if !collect(&out, rel, p, err) {
+				break
+			}
+			if strings.HasPrefix(rel, "coefficients/layered/") {
+				r.Layered[Stem(rel)] = v
+			} else {
 				r.Sets[Stem(rel)] = v
 			}
 		case "acceptance":

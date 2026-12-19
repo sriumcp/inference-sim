@@ -41,6 +41,15 @@ const (
 	UnitTokens               Unit = "tokens"       // M_half, a token count
 	UnitSMCount              Unit = "sm_count"     // SMs withheld by a concurrent fetch
 	UnitMicrosecondsPerToken Unit = "us_per_token" // per-emitted-token host work
+
+	// The layered step-pricing core's θ (substrate/kernel/layered, registry namespace
+	// coefficients/layered): each multiplies a count of its own kind in a work vector, so the
+	// unit names that count. Today's cost model uses none of them.
+	UnitMicrosecondsPerLaunch     Unit = "us_per_launch"     // one kernel launch
+	UnitMicrosecondsPerWave       Unit = "us_per_wave"       // one wave of CTAs over the SMs
+	UnitMicrosecondsPerDependency Unit = "us_per_dependency" // one dependent round trip or on-chip step
+	UnitMicrosecondsPerHostOp     Unit = "us_per_host_op"    // one framework operation on the host
+	UnitOperationsPerMicrosecond  Unit = "ops_per_us"        // a pipe's operation rate
 )
 
 var units = map[Unit]bool{
@@ -49,7 +58,9 @@ var units = map[Unit]bool{
 	UnitMicrosecondsPerHop: true, UnitBytesPerMicrosecond: true,
 	UnitBytesPerRank: true, UnitBytesPerToken: true, UnitMicrosecondsPerLoad: true,
 	UnitMicrosecondsPerXfer: true, UnitTokens: true, UnitSMCount: true,
-	UnitMicrosecondsPerToken: true,
+	UnitMicrosecondsPerToken:  true,
+	UnitMicrosecondsPerLaunch: true, UnitMicrosecondsPerWave: true, UnitMicrosecondsPerDependency: true,
+	UnitMicrosecondsPerHostOp: true, UnitOperationsPerMicrosecond: true,
 }
 
 // Valid reports whether u is a recognized unit.
