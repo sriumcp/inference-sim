@@ -8,5 +8,5 @@ Growth rule: DESIGN_R4 §2.2.
   mma.sync, UMMA), main-loop instruction counts by class (MMA, FMA, SFU, LDS, STS, LDG, STG,
   barrier).
 - Instance launch parameters: tile (M, N, K), stages, warps, split, algorithm.
-- Data: none yet. W4 adds `registry/kernelfacts/` (data plus a version table), extracted in CI
+- Data: none yet. W4 adds a kernelfacts directory to the registry (data plus a version table), extracted in CI
   from compiled sources and shipped binaries, with `--check`.

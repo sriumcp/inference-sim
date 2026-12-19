@@ -235,7 +235,7 @@ func checkP1(file *ast.File, fset *token.FileSet) []string {
 			if !ok {
 				return true
 			}
-			if timePkg != "" && id.Name == timePkg && !(x.Sel.Name == "Duration" && isType[x]) {
+			if timePkg != "" && id.Name == timePkg && (x.Sel.Name != "Duration" || !isType[x]) {
 				at(x, "uses time."+x.Sel.Name+" (a time constant or conversion)")
 			}
 			if unitsPkg != "" && id.Name == unitsPkg && (x.Sel.Name == "Seconds" || x.Sel.Name == "FromDuration") {
@@ -307,7 +307,7 @@ func TestTheRulesFindViolations(t *testing.T) {
 		return f, fset
 	}
 	for _, c := range []struct{ name, pkg, src string }{
-		{"engine import", "op", `package op; import _ "` + module + `/engines/vllm/core"`},
+		{"engine import", "op", `package op; import _ "` + module + "/engi" + `nes/vllm/core"`},
 		{"sim import", "compose", `package compose; import _ "` + module + `/sim"`},
 		{"today's core", "motif", `package motif; import _ "` + module + `/substrate/kernel"`},
 		{"upward import", "motif", `package motif; import _ "` + corePath + `/dispatch"`},

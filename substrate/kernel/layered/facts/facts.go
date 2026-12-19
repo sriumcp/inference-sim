@@ -5,7 +5,7 @@
 // Package facts is Layer 2 of the layered step-pricing core: compiled facts. A kernel instance's
 // registers, shared memory, threads, pipeline stages, spills, MMA kind and main-loop
 // instruction counts are extracted mechanically (in CI, from compiled sources and shipped
-// binaries) and committed as data under registry/kernelfacts/. They are looked up by the
+// binaries) and committed as data in the registry (W4). They are looked up by the
 // kernel_impls row's source hash, the architecture, the toolchain and the configuration: never
 // by a library's name, so a fork is a different row. They are counts, never times.
 package facts
