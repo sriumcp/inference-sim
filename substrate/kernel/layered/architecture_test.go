@@ -289,8 +289,47 @@ func checkP1(files []*ast.File, fset *token.FileSet, info *types.Info, root stri
 			return true
 		})
 	}
+	// A constant assigned straight to a field of motif.Work (a work vector: counts, bytes,
+	// operations and structure flags, never a time; motif/BASIS.md) is a count, not a time: a
+	// kernel's dependent round trips or CTAs per SM.
+	workCount := map[token.Pos]bool{}
+	isWork := func(e ast.Expr) bool {
+		t := info.TypeOf(e)
+		if p, ok := t.(*types.Pointer); ok {
+			t = p.Elem()
+		}
+		n, ok := t.(*types.Named)
+		return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == corePath+"/motif" && n.Obj().Name() == "Work"
+	}
+	for _, file := range files {
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.AssignStmt:
+				if len(x.Lhs) != len(x.Rhs) {
+					return true
+				}
+				for i, l := range x.Lhs {
+					if sel, ok := l.(*ast.SelectorExpr); ok && isWork(sel.X) {
+						workCount[x.Rhs[i].Pos()] = true
+					}
+				}
+			case *ast.CompositeLit:
+				if x.Type != nil && isWork(x) {
+					for _, el := range x.Elts {
+						if kv, ok := el.(*ast.KeyValueExpr); ok {
+							workCount[kv.Value.Pos()] = true
+						}
+					}
+				}
+			}
+			return true
+		})
+	}
 	seen := map[token.Pos]bool{}
 	for e, tv := range info.Types {
+		if workCount[e.Pos()] {
+			continue
+		}
 		if tv.Value == nil || !isFloat(tv.Type) || seen[e.Pos()] {
 			continue
 		}

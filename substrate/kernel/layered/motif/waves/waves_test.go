@@ -1,4 +1,4 @@
-package waves
+package waves_test
 
 import (
 	"math"
@@ -7,6 +7,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest/r3"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/waves"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/theta"
 )
 
@@ -46,7 +47,7 @@ func TestPricerMatchesTheRound3WavesForm(t *testing.T) {
 				var G, H float64
 				for _, la := range l.Launches {
 					v := th.Read()
-					p := Pricer{}.Price(la.Work(), env, &v)
+					p := waves.Pricer{}.Price(la.Work(), env, &v)
 					G += p.Device
 					H += p.Host
 				}
@@ -72,7 +73,7 @@ func TestPriceIsMonotoneInWork(t *testing.T) {
 	env := &motif.Env{Chip: layeredtest.Chip(t), SMs: 132}
 	base := motif.NewWork()
 	base.Grid, base.Units, base.TCBF16, base.CC, base.HBM, base.L2 = 264, 264, 1e6, 1e5, 1e8, 1e8
-	price := func(w motif.Work) motif.Priced { v := th.Read(); return Pricer{}.Price(w, env, &v) }
+	price := func(w motif.Work) motif.Priced { v := th.Read(); return waves.Pricer{}.Price(w, env, &v) }
 	p0 := price(base)
 	grow := []func(*motif.Work){
 		func(w *motif.Work) { w.TCBF16 *= 2 }, func(w *motif.Work) { w.CC *= 4 }, func(w *motif.Work) { w.HBM *= 2 },
@@ -91,7 +92,7 @@ func TestPriceIsMonotoneInWork(t *testing.T) {
 	}
 	w := motif.Work{HostOps: 3, Replays: 2}
 	v := th.Read()
-	if p := price(w); rel(p.Host, 3*v.At(theta.TPyop)+2*Driver(&v)) > 1e-15 || p.Device != 0 {
+	if p := price(w); rel(p.Host, 3*v.At(theta.TPyop)+2*waves.Driver(&v)) > 1e-15 || p.Device != 0 {
 		t.Errorf("host-only work priced %+v", p)
 	}
 }

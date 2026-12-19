@@ -29,6 +29,7 @@ const (
 	KernelFA3     facts.KernelID = 2
 	KernelKVStore facts.KernelID = 3
 	KernelHost    facts.KernelID = 4
+	KernelH2D     facts.KernelID = 5
 )
 
 // registry holds the motifs; each motif family's package registers its motifs in init
