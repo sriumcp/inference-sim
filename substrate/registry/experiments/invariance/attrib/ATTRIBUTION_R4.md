@@ -210,6 +210,51 @@ bounds the mean unit at <= ~1.9 us. So the residual is the unit price, which a C
   Marlin. No code-analysis fix passes both levels. Data that settles it: Marlin MXFP4 rows at the gpt-oss shape,
   M <= 64 (section 5).
 
+### 8.2b A9 by code analysis of the Marlin pipeline (W4, session 3): no fix passes the kernel rows
+Source: vLLM@3b3ffc97 `csrc/moe/marlin_moe_wna16/marlin_template.h` (identical at v0.20.2 and v0.21.0, the cells'
+release; v0.30 -> pin only drops the 8-bit-activation path, ff9b7d3ae3).
+- **Expert activation is already sparse.** `parallel = num_tokens_past_padded / moe_block_size` (`:344-351`), and
+  moe_align pads only experts with rows (`moe_align_sum_kernels.cu:295-303`). The motif reads
+  `Routing.Active()` experts' weights and `Routing.Tiles(bsm)` row blocks (`motif/moe/marlin.go`, `oai.go grouped.eval`),
+  e.g. 4.0 / 15.3 / 51 / 111 of 128 experts at B = 1/4/16/64. It never prices all 128. Hypothesis refuted.
+- **Global -> shared memory overlaps compute.** A 4-stage cp.async ring (`:1508-1530` start_pipes; `:1535-1561` main loop issues
+  fetch_to_shared(pipe+stages-1) before matmul(k); `:897-904` wait_for_stage = cp_async_wait<stages-2>). So HBM vs compute is a
+  max, as priced (smax).
+- **Dequant vs MMA.** matmul(k) (`:1049-1158`) dequantises fragment j (LOP3/PRMT on the INT pipe, then HMUL2 scale) and issues
+  thread_m_blocks x 2 mma.sync (or 1 mma_trans at block 8, `:1142-1152`) on the tensor pipe. Fragment j+1 does not depend on
+  MMA j: "m dimension as the inner loop ... to encourage overlapping dequantization and matmul" (`:1093`). Registers are double
+  buffered (frag_b_quant[k%2], fetch_to_registers(k+1) before matmul(k), `:1544-1556`), and there are 2 warps/SMSP x 2 CTAs/SM.
+  The code therefore implies max over the pipes (ILP >= 2), not tensor + dequant (ILP 1, today).
+- **Stream-K remainder.** Grid = SMs x blocks_per_sm. Full DP tiles come first, then the remainder is split over all CTAs at
+  k-tile granularity (`:355-365`, iters = ceil(k_tiles x part2 / grid)). The motif ceils waves instead.
+
+Acceptance was declared before scoring: (a) every vLLM Marlin kernel family at r11a stays within its current error. The
+score is median |log(pred/meas)| (in-sample, r11a); bins are median log by num_tokens (<=8 | 8-64 | 64-512 | >512).
+
+| family (vLLM Marlin) | n | today | ILP 2 (pipe max) | stream-K remainder |
+|---|---|---|---|---|
+| mxfp4 (E896, K3584) | 2916 | .069 (-.06/+.08/+.05/-.05) | .322 (-.43/-.31/-.34/-.26) | .080 (-.10/+.05/+.01/-.07) |
+| int4 wna16marlinmoe | 2106 | .069 | .211 | .068 |
+| int4 wna16moe | 1053 | .066 | .204 | .056 |
+
+Both forms fail (a), and both were reverted; θ stays r11a and nothing ships. Effect on the gpt-oss Marlin MoE op (w13 + w2 +
+small launches, E128, Hp 3072, Ip 2944, TP1), Python lowering at r11a:
+
+| B | today us | ILP 2 | ratio | stream-K | E896 row at equal load: meas / today / ILP 2 |
+|---|---|---|---|---|---|
+| 1 | 61.1 | 45.7 | .75 | 49.4 | T1: 160 / 141 / 98 |
+| 4 | 128.8 | 87.9 | .68 | 114.1 | T4: 469 / 474 / 318 |
+| 16 | 405.6 | 269.2 | .66 | 385.8 | T16: 1596 / 1804 / 1197 |
+| 64 | 768.5 | 512.2 | .67 | 748.4 | T64: 5721 / 6182 / 4121 |
+
+The pipe-max form gives exactly the step's 0.668 x experts (§8.2a). The measured E896 rows at the same per-expert load
+(c ~ 0.1-2 rows, block 8, tn 128, kp 1, 2 CTAs/SM: the same template instance and per-tile arithmetic) run at
+2.1-2.9x their HBM bound, as the sum form prices. Per tile, the two shapes differ only in K and N, so no shape term of
+the code separates them. The disagreement is between data sources (kernel collector vs served step), not in the
+lowering. Open: whether the collector's timing (eager op, cycled weight copies) adds per-launch time that the
+served graph does not, or whether the gpt-oss cells' MoE is not this kernel. The trace tier or a Marlin row at E128
+settles it (section 5).
+
 ### 8.3 A10: align-mode scheduling and the Qwen3.5 queue
 - Port fidelity: `engines/vllm/core/sched/mamba_split.go` is derived from `scheduler.py:461-499,597-700@3b3ffc97`, and the
   oracle goldens (`mamba-align-*`, `mamba-ckpt-*`, `mamba-fuzz-*`, nemotron-like and kimi-k3-like) pass (`go test ./engines/vllm/core/sched/`).

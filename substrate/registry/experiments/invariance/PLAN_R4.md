@@ -83,6 +83,10 @@ Session 2 (A9):
   ~/.cache/blis-invariance/breadth/ckpt-h200_sxm-r4w4b8-physical-safe): rejected at the kernel level (S2 .157 -> .164,
   vLLM Marlin in-sample .057 -> .139). θ of record stays r11a. No pricing change, so the score is unchanged.
 
+Session 3 (A9, code analysis, ATTRIBUTION_R4 §8.2b): the Marlin template implies pipe-max overlap (ILP >= 2) and a
+stream-K remainder. Pipe-max reproduces the step's 0.668, but both fail the kernel rows at r11a (mxfp4 .069 -> .322 / .080).
+Reverted, so no pricing change. Active experts were already sparse in the motif.
+
 Next: (1) A9 needs Marlin MXFP4 kernel rows at the gpt-oss shape (E 128, K 2880, M <= 64), or a code-level reason
 why gpt-oss's exec config or split-K differs from the E 384/896 rows. Until then, nothing in Marlin moves.
 (2) Host counts from attrib/host_counts_l6.json. (3) Widen by error share. (4) The sampler path, once the score's
