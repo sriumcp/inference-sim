@@ -129,5 +129,6 @@ require (
 
 // The one permitted replace (design X11): the llm-d router fork keeps upstream's module path, so
 // a replace is the only way to substitute it (.github/agent-prompts/llm-d-router-fork.md). A release
-// names a -blis.N tag; this one names v1.1.0-blis.1, the merge of inference-sim/llm-d-router#33.
-replace github.com/llm-d/llm-d-router => github.com/inference-sim/llm-d-router v1.1.0-blis.1
+// names a -blis.N tag. TEMPORARY (experiment branch exp/sim-speed only): this one names the pushed
+// head of the fork's experiment branch exp/scrape-speed, v1.1.0-blis.1 plus cheaper hosted scrapes.
+replace github.com/llm-d/llm-d-router => github.com/inference-sim/llm-d-router v1.1.0-blis.1.0.20261219144219-bdfe1c03c21e

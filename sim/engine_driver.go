@@ -245,6 +245,8 @@ type EngineDriver struct {
 	// delta drives an engine that states deltas (deltaDriver).
 	delta         deltaDriver
 	groupInFlight []groupBatch
+	// windowSteps counts the step ends run inside an earlier event (ProcessNextEventWithin).
+	windowSteps int
 }
 
 type driverReq struct {
@@ -315,12 +317,12 @@ const openStint = math.MaxInt
 // deltas reports whether d drives its engine by deltas. It decides once, at the first step, when
 // the driver's group membership is settled, and keeps the answer for the engine's life (the
 // contract: deltas for every Schedule and Complete, or none). A driver that groups a request's
-// tokens for the client (StreamInterval above one) reads every step's tokens, and keeps the full
-// methods.
+// tokens for the client (StreamInterval above one) writes a steady decoder's groups when it
+// settles the request (cover), as apply writes them step by step.
 func (d *EngineDriver) deltas() bool {
 	if !d.delta.decided {
 		d.delta.decided = true
-		if d.leader == nil && len(d.members) == 0 && d.cfg.StreamInterval <= 1 {
+		if d.leader == nil && len(d.members) == 0 {
 			// NewEngineDriver refused an engine with half the capability.
 			d.delta.s, d.delta.c, _ = engine.Deltas(d.eng)
 		}
@@ -451,6 +453,21 @@ func (d *EngineDriver) cover(r *driverReq, from, to int) {
 	}
 	if d.cfg.ResumeGapFromLastToken && r.resumed {
 		panic(fmt.Sprintf("engine driver: %s resumed as a steady decoder", r.req.ID))
+	}
+	if d.cfg.StreamInterval > 1 {
+		// Grouped delivery: each step is written as apply writes a grouped one-token step, its
+		// own ITL entry (not a client chunk), then the client's view (deliver), which sends a
+		// group each time StreamInterval tokens have accumulated.
+		otp := d.cfg.OutputTokenProcessingTime
+		for _, end := range d.endLog[e0 : e0+k] {
+			gap := end - r.lastEnd + otp
+			r.resumed = false
+			r.req.AppendStepGap(gap, 1, false)
+			r.lastEnd = end
+			d.deliver(r, 1, end, false, gap)
+			r.emitted++
+		}
+		return
 	}
 	if r.runLen > 0 && (r.runStart+r.runLen != e0 || r.lastEnd != d.endLog[e0-1]) {
 		d.flushRun(r)
@@ -1448,24 +1465,9 @@ func (d *EngineDriver) apply(b engine.Batch, res engine.Result, end int64, seq i
 				gap = max(end+d.cfg.OutputTokenProcessingTime-last, 0)
 			}
 			r.resumed = false
-			if r.req.ITL == nil {
-				// One entry per emitting step, at most one per output token: sized once
-				// instead of grown by doubling (the values are the same either way).
-				r.req.ITL = make([]int64, 0, itlCap(r.req))
-			}
-			r.req.ITL = append(r.req.ITL, gap)
+			// Without grouping each emitting step is one chunk of the step's tokens.
+			r.req.AppendStepGap(gap, n, !grouped && !firstStep)
 			r.lastEnd = end
-			if !grouped && !firstStep {
-				// Without grouping each emitting step is one chunk of the step's tokens.
-				if r.req.ClientITL == nil {
-					r.req.ClientITL = make([]int64, 0, itlCap(r.req))
-				}
-				if r.req.ClientChunk == nil {
-					r.req.ClientChunk = make([]int, 0, itlCap(r.req))
-				}
-				r.req.ClientITL = append(r.req.ClientITL, gap)
-				r.req.ClientChunk = append(r.req.ClientChunk, n)
-			}
 		}
 		if !grouped && firstStep {
 			// The first chunk is the step's tokens, the first output and whatever else it emitted.
@@ -1500,22 +1502,10 @@ func (d *EngineDriver) flushRun(r *driverReq) {
 		return
 	}
 	req := r.req
-	if req.ITL == nil {
-		req.ITL = make([]int64, 0, itlCap(req))
-	}
-	if req.ClientITL == nil {
-		req.ClientITL = make([]int64, 0, itlCap(req))
-	}
-	if req.ClientChunk == nil {
-		req.ClientChunk = make([]int, 0, itlCap(req))
-	}
 	otp := d.cfg.OutputTokenProcessingTime
 	prev := r.runPrev
 	for _, e := range d.endLog[r.runStart : r.runStart+r.runLen] {
-		gap := e - prev + otp
-		req.ITL = append(req.ITL, gap)
-		req.ClientITL = append(req.ClientITL, gap)
-		req.ClientChunk = append(req.ClientChunk, 1)
+		req.AppendStepGap(e-prev+otp, 1, true)
 		prev = e
 	}
 	r.runLen = 0
@@ -1560,8 +1550,7 @@ func (d *EngineDriver) deliver(r *driverReq, emittedNow int, end int64, firstSte
 	}
 	if r.sent == 0 {
 		// The first send of a request whose first output is another engine's.
-		r.req.ClientITL = append(r.req.ClientITL, stepGap)
-		r.req.ClientChunk = append(r.req.ClientChunk, total)
+		r.req.AppendChunk(stepGap, total)
 		r.sent, r.clientEnd = total, end
 		return
 	}
@@ -1569,8 +1558,7 @@ func (d *EngineDriver) deliver(r *driverReq, emittedNow int, end int64, firstSte
 		return
 	}
 	m := total - r.sent
-	r.req.ClientITL = append(r.req.ClientITL, end-r.clientEnd+int64(m)*d.cfg.OutputTokenProcessingTime)
-	r.req.ClientChunk = append(r.req.ClientChunk, m)
+	r.req.AppendChunk(end-r.clientEnd+int64(m)*d.cfg.OutputTokenProcessingTime, m)
 	r.sent, r.clientEnd = total, end
 }
 
@@ -1583,8 +1571,7 @@ func (d *EngineDriver) flushUndelivered(r *driverReq, f engine.Finished, end int
 		return
 	}
 	m := r.emitted - r.sent
-	r.req.ClientITL = append(r.req.ClientITL, end-r.clientEnd+int64(m)*d.cfg.OutputTokenProcessingTime)
-	r.req.ClientChunk = append(r.req.ClientChunk, m)
+	r.req.AppendChunk(end-r.clientEnd+int64(m)*d.cfg.OutputTokenProcessingTime, m)
 	r.sent, r.clientEnd = r.emitted, end
 }
 

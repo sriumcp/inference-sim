@@ -32,7 +32,7 @@ type Host interface {
 const (
 	PriorityRequest     = cluster.PriorityGatewayRequest        // request-path hand-offs between BLIS and the router
 	PriorityKVEvents    = cluster.PriorityGatewayBackground     // KV-event delivery
-	PriorityScrape      = cluster.PriorityGatewayBackground + 1 // metrics collection
+	PriorityScrape      = cluster.PriorityGatewayScrape         // metrics collection
 	PriorityTimer       = cluster.PriorityGatewayBackground + 2 // tickers, deadlines and other runtime timers
 	PriorityHousekeeper = cluster.PriorityGatewayBackground + 3 // cleanup loops
 )

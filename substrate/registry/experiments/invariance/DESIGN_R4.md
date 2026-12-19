@@ -57,10 +57,10 @@ Go evaluator, corrected and generalized.
 
 ```
 L1  hardware.Chip (extended) ; theta = layered registry entries by Scope
-L2  facts.Lookup(implRowHash, arch, toolchain, config) -> KernelFacts      // data
-L3  motif.Cost(choice, shape, KernelFacts, Chip) -> Work ; Price(Work, θ) -> s
-L4  dispatch.Choose(planKernelImpl, ProblemDesc, Ctx) -> KernelChoice    // Ctx: arch, graph mode, options from the plan
-L5  op.Lower(planOp, OpShape) -> []ProblemDesc
+L2  facts.Facts(Key{Row{library, version, variant, arch sm_*, code hash, toolchain}, kernel, config}) -> KernelFacts   // data
+L3  motif.Cost(choice, Shape, Load, KernelFacts, Env{chip, fabric, SMs}) -> Work ; Price(Work, Env, θ view) -> priced terms
+L4  dispatch.Choose(Query{own Row, ProblemDesc, Ctx{this step's plan.Launch, SMs, options}}, Env{facts, price}) -> KernelChoice
+L5  op: Passes, Counts(layer, step counts) and Context(layer, step shape) -> []Problem{own Row, desc, load, stream}
 L6  engine lowering -> plan.PoolPlan (additively extended)                // existing
 in  kernel.Batch, DecodeTotals, DecodeBound, delta.Steady                  // existing
 out kernel.StepEstimate                                                    // existing
@@ -102,6 +102,172 @@ FlashInfer autotuner, and NCCL tuner plugins. The rule:
    kernel level: the chosen candidate's predicted time against the measured row.
 3. Where an engine logs or caches its tuning result (e.g. tuned-config files), the logged choice
    wins over the argmin.
+
+### 2.5 Layering rules, enforced by tests (revision 2.1)
+
+1. **Library versions come from engine version.** The kernel libraries a release ships, and their
+   versions, are resolved in engine lowering (L6) from the engine's own pins:
+   - `requirements/*.txt`;
+   - cmake `GIT_TAG`s (vllm-flash-attn, CUTLASS, DeepGEMM);
+   - the PyTorch pin, which fixes the cuBLAS/cuDNN/NCCL/Triton wheels;
+   - for SGLang, `sgl-kernel`.
+
+   Each pin is cited `file:line@commit`. A deployment that departs from the official image states
+   it in the scenario. `kernel_impls` rows marked `pinned: false` are **measurement provenance
+   only**. Their data counts for the pinned release only where the row's source hash equals the
+   pinned row's.
+2. **L2 completeness.** Every launch in a lowered step must resolve to a `kernel_impls` row: library,
+   version, primitive, variant, arch, source hash, selection site. Primitives to cover:
+   - attention;
+   - dense and quantized linear GEMM;
+   - MoE;
+   - all-reduce, all-gather, all-to-all;
+   - norm, rotary, activation;
+   - sampling;
+   - KV-cache write.
+
+   Opaque libraries (cuBLAS, NCCL) are rows with a binary-derived candidate set (§2.4). A test lowers
+   every catalog model at each pinned engine release and fails on an unresolved launch. Pricing by
+   work type alone is allowed only for launches listed in `BASIS.md` (L2) with a reason and an issue.
+3. **Key completeness.** Each layer's memo and fact key holds every input that layer reads, and
+   nothing it doesn't read:
+   - L1 keys hold no model or engine names;
+   - L2 keys are source hash × arch × toolchain;
+   - L5 keys hold no engine version;
+   - L6 holds no time.
+
+   A test perturbs each input a layer reads and checks that the key changes. A second test perturbs
+   inputs the layer must not read and checks that the key is unchanged.
+4. **Churn budget.** A script (`layering_budget`) classifies a diff by the layers it touches. The
+   change kind is declared in the commit or PR. A diff that exceeds its kind's budget fails.
+
+   | Change kind | Layers it may touch |
+   |---|---|
+   | New model | L7, plus L5 only for a new operator with a citation |
+   | Engine upgrade | L6, plus L2/L4 rows whose source hash changed |
+   | New GPU | L1, L2, plus L3 only for new instruction classes |
+   | Residual fix | the layer the attribution (§8.3) names |
+5. **Independent review gate.** Before a layer's first consumer builds on it, a reviewer that has not
+   seen the author's reasoning audits it against this document for four things: duplicated
+   structures, layer leaks, incomplete keys, unexplained constants.
+
+### 2.6 Source authority for lowering (revision 2.2)
+
+Each lowering fact is taken from the source that decides it.
+- **Source code gives the function:** how a choice depends on shape and config, so it covers shapes
+  nobody measured.
+- **The pinned artifact gives the value:** what the toolchain actually produced.
+- **An execution trace confirms** which kernel actually ran.
+
+When two sources disagree, the one closer to execution wins. The disagreement is filed as a failing
+test at that layer, never averaged away.
+
+| Fact | Authoritative source | Supporting sources | Not enough on its own |
+|---|---|---|---|
+| Engine config, scheduling, step structure (L6) | Engine Python source at the pin (`file:line@commit`) | Oracle conformance (CI); public run logs | Docs and blog posts |
+| Op sequence of a forward pass (L5/L6) | Engine model code at the pin plus `graph.yaml` | CI trace tier: meta-device forward (§8.2) | HF `config.json` alone |
+| Which backend and kernel family run (L6/L4) | Engine selection code plus library dispatch source (FlashInfer `plan`, CUTLASS heuristics, Triton tuned-config JSON in the engine tree) | Public profiler traces (kernel names) at or near the pin | Kernel names alone (no shape rule) |
+| Collective algorithm and protocol (NCCL) | **NCCL source** (`src/graph/tuning.cc`, `src/enqueue.cc`): the tuner's cost model and selection are open, so this is code analysis rather than an argmin | `NCCL_DEBUG=INFO` logs in public runs | Bandwidth tables |
+| Tile/stage/warp config of compiled kernels (L2/L4) | Kernel **source and its template instantiation list** (CUTLASS/CuTe params; FlashInfer JIT generator and its `jinja` templates; Triton `@triton.jit` source plus config) | Compiler source, to map parameters to code: **Triton's compiler** (pipeliner, `num_stages`/`num_warps` lowering) and LLVM NVPTX, both open | SASS alone (semantics lost) |
+| Registers, smem, spills, instruction mix, MMA kind (L2) | **Artifact compiled by the pinned toolchain:** shipped `.so`/cubin for AOT kernels; for JIT kernels (Triton, FlashInfer JIT), **compiled in CI with the pinned Triton/nvcc/ptxas for the target arch, with no GPU needed** | `cuobjdump --dump-resource-usage`, `nvdisasm` | Source-level estimates |
+| cuBLAS/cuBLASLt kernel choice (closed) | Binary candidate set (kernel names and resources in the shipped library) plus argmin at θ (§2.4) | Public traces naming the cuBLAS kernel per shape; validated per shape at kernel level | Assumed "best tile" |
+| Library versions (L6) | Engine pins (§2.5.1) | The official image's manifest | `pip freeze` of an unknown image |
+| Hardware rates and sizes (L1, specs) | Vendor architecture docs and whitepapers, with citations | Microbenchmark papers | Marketing peak numbers |
+| Time (L1 θ) | Fit on kernel rows (§2.3) | — | Any constant in code |
+
+Rules:
+1. **What we read is written down.** Every L2/L4/L6 fact records its source with commit or sha256,
+   and records whether it was read from source, compiled in CI, or extracted from a binary.
+2. **Compile instead of guessing.** A JIT kernel's L2 facts come from compiling it with the pinned
+   compiler, never from reading its source. A kernel's tiling semantics come from its source and
+   template parameters, never from reverse-engineering SASS.
+3. **Use open selection code.** Where a selection mechanism is open-source (NCCL tuner, FlashInfer
+   planner, CUTLASS heuristics, Triton tuned configs), it is ported as code analysis. The argmin
+   rule (§2.4) is only for truly closed ones (cuBLAS/cuBLASLt heuristics).
+4. **Disagreement is a defect.** If a public trace shows a kernel that our L4 selection does not
+   predict, that is a failing test at L4. It is never tuned around in θ.
+5. **GPU traces are found, never generated.** Kernel-level execution traces (nsys, torch profiler,
+   `NCCL_DEBUG` logs, kernel names in benchmark metadata) come only from published, authoritative
+   runs: engine CI artifacts, InferenceX, AISimulate collections, and vendor or engine-team
+   publications. Each is cited by URL plus commit or sha256 and is matched to the pin within a
+   declared window. We never run GPU traces on the Mac or in CI. The CI "trace tier" (§8.2) is a
+   CPU-only meta-device forward that records the op sequence. It launches no kernels.
+
+### 2.7 Interpolation (revision 2.4, maintainer-allowed; accuracy is the test)
+
+Interpolation is allowed where it is the most accurate principled choice. Three places:
+
+1. **Engine-defined lookup (L4/L6): port the engine's rule, not ours.** Where the engine itself does
+   a nearest-key or bucketed lookup, we port that lookup exactly. Examples:
+   - fused-MoE tuned-config JSON keyed by M;
+   - CUDA-graph capture sizes;
+   - FlashInfer planner buckets.
+
+   Interpolating there would be a fidelity bug.
+2. **Measured kernel surfaces (L3, timing).**
+   - **What it is:** a per-kernel correction surface fitted to measured kernel rows, interpolated
+     over the problem's shape coordinates.
+   - **Form:** multiplicative on the θ-model price, monotone, log-space, piecewise-linear over a
+     declared grid.
+   - **Key:** only by the L2 identity (library, version, variant, arch, code hash, toolchain) and the
+     hardware. Never by model or engine name, so it is reused wherever that exact kernel runs.
+   - **Where it applies:** only inside the convex hull of measured shapes. Outside the hull the θ
+     model stands alone, and Trust says which applied.
+   - **Admission:** a surface is admitted only if leave-one-shape-out cross-validation on its kernel
+     rows beats the θ model alone, with the gate declared in PREREG before the fit.
+   - **Never on e2e data:** step and e2e residuals are never interpolated. They are attributed to a
+     layer (§8.3).
+   - It is stored as registry data in the layered namespace, with provenance to each measured row.
+3. **Run-time memo interpolation (speed).** The memo may price a smooth-in-shape problem (for
+   example attention cost over context length) on a declared grid and interpolate between grid
+   points. Conditions:
+   - the bound on interpolation error is measured and declared per problem kind;
+   - results stay deterministic, because the grid is fixed by the problem kind, not by history;
+   - it applies only where the measured error is below 0.1% of step time.
+
+   Exact pricing remains the reference: the memo-on vs memo-off test compares the two within the
+   declared bound.
+
+Any interpolation must improve held-out accuracy at its own level and must not worsen the levels
+above (§2.3.3). Otherwise it is removed.
+
+### 2.8 Amendments from the W2 review (W2b; reviews/W2_REVIEW.md)
+
+Each amendment states what changed in the design and why. The code and its tests carry the rest.
+
+1. **Shared memo tables (§6, findings 13/14).** Keys arrive at run time (a new padded count, a new
+   draw), so a table cannot be filled before the run. `memo.Shared` is a read-mostly table filled
+   lazily under a lock, shared by `Clone` and every DP rank; a first stored value is never
+   replaced, so fill order cannot change a price. `memo.Frozen` remains for keys known up front.
+2. **NVLS (finding 10).** NVLS is a chip capability (θ `nvls_bw`) and an L4 algorithm choice, not a
+   plan field. `motif.Collective.NVLS` is set by L4; the plan states only the group and bytes.
+3. **Passes and micro-batching are L5's (findings 5, 9).** The engine's rule for when to
+   micro-batch (two-batch overlap's token threshold) and how many drafter passes a step runs is
+   lowering knowledge, so L5 declares it (`Passes`); the core walks what it declares and refuses
+   plan structure (drafter layers, micro-batching, launch changes, tails) whose operators do not
+   declare it (`Features`), naming layer 5.
+4. **Context classes (§3, §6).** Attention is still not memoized across steps. Within one step,
+   layers whose decoder-load problems are identical (one geometry) share one computation
+   (`ContextClass`); the class is per pass and micro-batch, keyed by a fixed stride.
+5. **Surface trust (§2.7.2).** `kernel.Trust` has no "surface applied" flag; a step's Trust is the
+   worse of θ's (over the terms read) and each applied surface's, so an applied surface shows.
+6. **The update channel (finding 9).** The composer has a channel for host work that overlaps a
+   whole stage (round 3's update); no plan field produces it until W4 adds `InFlight` host
+   actions additively.
+7. **Bounds of the wrapper (finding 2).** The wrapper's `DecodeBounds` is today's then the
+   layered core's, and steady decoders arrive as totals only when both cores allow it; each core
+   reads its own slice of `Decodes.Bounded`.
+8. **The MoE draw is a step input (finding 11).** `Batch.ExpertRankTokens` (the drawn tokens on
+   the busiest expert rank) is drawn upstream from a named stream (DEV-6); zero is even load.
+   Pricing never draws, so a price is a function of its batch. Today's core does not read it.
+9. **Dispatch argmin (findings 6, 7).** `dispatch.Env` prices a candidate instance for a load-free
+   problem so a chooser can take §2.4's argmin; decoder-load problems are priced at the
+   chosen instance. Choices are memoized by the complete query (row, descriptor, context).
+10. **Composer parity tolerance (finding 23).** Parity with round 3 is relative 1e-12, not bitwise:
+    summing per-operator segments reassociates floating-point sums (and FMA may fuse). The
+    parity test also requires the per-segment-host form to fail, so it discriminates.
+11. **Grids (§2.7.3).** A grid is declared per problem kind with its error bound; with the memo
+    off, pricing is exact, and the cross-build test asserts the bound, not equality.
 
 ## 3. Step inputs and exactness
 
@@ -153,8 +319,8 @@ and recorded in the Result.
 
 ## 6. Speed
 
-- Token-count operators: memo per (op, padded T, Ctx, drawn statistic), in **immutable tables
-  shared** across instances and DP ranks (filled once, read lock-free; `Clone` shares them).
+- Token-count operators: memo per (op, every step count, launch, drawn statistic), in **shared
+  tables** across instances and DP ranks (filled lazily, read-mostly; `Clone` shares them; §2.8.1).
 - Dispatch and cost: maps keyed by value structs, shared the same way.
 - Attention: direct computation from bounds (§3).
 - Per-step work is proportional to what changed (`Steady` deltas), plus the number of bounds and
@@ -212,6 +378,40 @@ test at that layer, and a re-score of all layers above. ✔ no layer above worse
 
 ## 8. Ground truth, Mac and CI
 
+### 8.0 Mac only (revision 2.3, maintainer decision, overrides every "CI" in this document)
+The experiment runs nothing on GPUs, Linux machines or GitHub Actions. Every "CI" step above becomes
+one of the following, on the Mac:
+1. **Committed artifacts are inputs.** Data already produced elsewhere is used as committed data,
+   with its provenance: `cubin_facts.yaml`, the oracle tables, AISimulate and InferenceX data, and
+   engine CI results.
+2. **L2 facts from shipped binaries, parsed on the Mac.** Download the pinned wheels: vLLM (`_C.so`
+   and friends), `flashinfer-cubin`/`flashinfer-jit-cache`, `sgl-kernel`, and the
+   `nvidia-cublas`/`nccl` wheels that PyTorch pins. Read the fatbin/cubin ELF sections in pure Go:
+   - kernel names;
+   - per-kernel registers, shared memory, max threads and stack/spill from the `.nv.info` EIATTR
+     records;
+   - each kernel's architecture.
+
+   These are the toolchain's own outputs, so they are authoritative. Each fact is cited to the wheel
+   sha256. Nothing is executed.
+3. **Kernels with no shipped binary** (Triton JIT in the engine tree; FlashInfer JIT variants absent
+   from the jit-cache wheel):
+   - tiling, stages and warps come from source, the tuned-config JSON and the Triton compiler's
+     source, by code analysis;
+   - resource facts are derived from those parameters by the compiler's own rules where they are
+     deterministic (smem = stages × tile bytes).
+
+   Anything else is marked `estimated` in provenance and Trust, with public traces as the check.
+   Instruction-mix facts come from the main loop of the source (tile loop trip counts and MMA shape),
+   never from disassembly.
+4. **Op sequence and backend choice** come from static analysis of the engine's model and selection
+   code at the pin, written as Go-side lowering with `file:line@commit` citations. A meta-device
+   forward (§8.2) is used only if the pinned engine imports on macOS CPU; it is optional, never
+   required.
+5. **Scheduling conformance** comes from the committed oracle tables plus code analysis. New oracle
+   runs are not part of this experiment.
+6. **`--check` modes** re-verify facts on the Mac: re-parsing wheels and checking sha256s.
+
 ### 8.1 What runs where
 | Check | Mac | CI |
 |---|---|---|
@@ -236,6 +436,60 @@ Python is used here only as the oracle already uses it, in CI.
   (L2–L4) vs host (θ `HostCPU` with L6 counts).
 - E2E residual → step-priced vs scheduling. Scheduling is the engine core, which the oracle checks.
 Every residual above its layer's floor gets a written cause, or is listed as unexplained (P2).
+
+### 8.4 Conformance ladder (revision 2.5)
+
+Every level has a reference, behavioral laws, and a test that names the first divergence. A level
+is "conformant" only when all three pass. It is "accurate" when its PREREG gate also passes.
+
+| Level | Reference (authoritative) | Laws (property / metamorphic) | Divergence report |
+|---|---|---|---|
+| L1 hardware facts | Vendor docs (cited) | Units, positivity, same-family ordering | Field and citation |
+| L2 kernel facts | Shipped binaries (sha256), compiler rules | Fuzzed parser round-trip; key completeness | Kernel name and attribute |
+| L4 dispatch | Engine and library selection source; public traces | Choice is stable under irrelevant inputs; argmin is optimal over its candidates | Shape, expected vs chosen kernel |
+| L3 kernel price | Measured kernel rows | Monotone in work; bandwidth and compute scaling; held-out CV | Row, term breakdown |
+| L5/L6 lowering | Engine source at the pin; committed oracle tables; meta-device op sequence if available | Op count scales with layers; TP/EP splits conserve work; DP ranks consistent | First op or launch that differs |
+| Step composition | Round-3 evaluator (multi-segment parity); step data | Σ stages of max streams; max ≤ Σ; permutation invariance | Step, stage, stream |
+| Scheduler (vLLM/SGLang ports) | Committed oracle tables; engine source | Conservation (INV-1); per-step = macro-step; no skipped events | Step, request, field |
+| Run/replay | `run` itself | INV-6, INV-13 byte identity | First differing Result field |
+| End-to-end | Public measurements at the pins (PREREG3) | Monotone in load; throughput ≤ capacity bound | Cell, metric, attributed layer (§8.3) |
+
+A fix is accepted only if it keeps every level below it conformant and does not worsen any level
+above it. Accuracy gains that break conformance anywhere are compensating errors (§2.3.3).
+
+### 8.5 Like-for-like comparison (revision 2.6)
+
+A measured cell is compared only with a simulation of the same thing. Round 4's largest single
+error, attribution A1, was a run's MoE backend env that never reached the model. So
+like-for-like comparison is a gate, not a habit.
+
+1. **The run manifest.** Each cell records everything the measured run used, from its authoritative
+   artifacts (launch command, server log, env, image digest, engine commit, benchmark-client args):
+   - engine flags and env;
+   - resolved backends (from the server log's selection lines);
+   - parallelism;
+   - quantization and dtypes;
+   - KV dtype and block size;
+   - CUDA-graph and compile mode;
+   - scheduler limits;
+   - prefix-cache setting;
+   - the client's dataset, seed, ISL/OSL distribution, concurrency or rate, warm-up, repetitions;
+   - server restarts and cache resets between repetitions;
+   - hardware and driver.
+2. **Config diff.** `blis score` compares the manifest with BLIS's resolved inputs (`input.resolved`,
+   SIM-20) and with the lowered plan's selected backends. Each difference is one of:
+   - **identical**;
+   - **expressed**: carried into the scenario, frame or recipe;
+   - **irrelevant**: declared, with a code-analysis reason that it does not affect timing;
+   - **unexpressible**: BLIS cannot state it.
+3. **Scoreability.** A cell with an unexpressible or unexplained difference is not scored. It is
+   reported with its diff and counted toward a coverage gap. The diff is part of every score
+   document.
+4. **Backend cross-check.** Where the server log names the backend or kernel selected, it must equal
+   the plan's L4/L6 choice. A mismatch is a failing test (§2.6.4), not an accuracy residual.
+5. **Same comparison on both sides.** Metrics are computed with the client's own definitions (TTFT
+   origin, ITL vs TPOT, warm-up exclusion, percentile method), ported from the client source at its
+   commit, on the same requests.
 
 ## 9. Migration
 

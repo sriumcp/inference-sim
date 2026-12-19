@@ -182,7 +182,7 @@ func (e *Engine) schedulePD() (engine.Batch, error) {
 	if step.Launched != nil {
 		e.nextBatch++
 		b.ID = e.nextBatch
-		b.Reqs = e.scheduled(step.Launched.Forward)
+		b.Reqs, _ = e.scheduled(step.Launched.Forward)
 		e.inFlight = append(e.inFlight, &flight{id: b.ID, l: step.Launched, step: step})
 	}
 	return b, nil

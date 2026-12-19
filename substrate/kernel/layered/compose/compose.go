@@ -1,6 +1,6 @@
 // Original to blis. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2, the
 // composer; §10 finding 19). It generalizes the round-3 step-IR evaluator's composition
-// (engines/vllm/vllmengine/expstep, price: max(G, H + chain, update) at 88021c79a), which is
+// (the vLLM engine's expstep package, price: max(G, H + chain, update) at 88021c79a), which is
 // this composer's one-stage, one-segment case; composer_parity_test.go in expstep holds the two
 // bitwise equal there.
 

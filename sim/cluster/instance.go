@@ -157,6 +157,12 @@ func (i *InstanceSimulator) ProcessNextEvent() sim.Event {
 	return i.drv.ProcessNextEvent()
 }
 
+// ProcessNextEventWithin is ProcessNextEvent followed by the steady step ends gate lets the
+// instance run inside it (sim.EngineDriver.ProcessNextEventWithin, RFC delta-engine-contract H6).
+func (i *InstanceSimulator) ProcessNextEventWithin(gate sim.WindowGate) sim.Event {
+	return i.drv.ProcessNextEventWithin(gate)
+}
+
 // StallErr is the progress watchdog's error for this instance's engine, nil while it makes
 // progress (sim.EngineDriver.StallErr, SIM-7).
 func (i *InstanceSimulator) StallErr() error { return i.drv.StallErr() }

@@ -177,6 +177,9 @@ type Scheduler struct {
 	recvCounter int
 	running     *Batch
 	last        *Batch
+	// lz is the event-driven decode path (lazy.go); fastPasses counts its passes.
+	lz         lazyState
+	fastPasses int
 	// pp is the micro-batch state of a pipeline-parallel loop (pp.go); nil without pipeline parallelism.
 	pp            *ppState
 	chunkedReq    *Req
@@ -621,16 +624,18 @@ func (s *Scheduler) getNextBatchToRun() *Batch {
 		}
 		// Merge the new batch into the running batch.
 		if !last.IsEmpty() && last != running {
+			old, from := running, running.Size()
 			if running.IsEmpty() {
-				running = last
+				running, from = last, 0
 			} else {
 				running.MergeBatch(last)
 			}
+			s.lazyMerged(old, running, from)
 		}
 	}
 	// Every step, not only after a merge.
 	runningBS := running.Size()
-	running.FilterBatch(nil)
+	s.filterRunning(running)
 	if running.Size() < runningBS {
 		running.BatchIsFull = false
 	}
@@ -821,6 +826,8 @@ func (s *Scheduler) getNewBatchPrefill(running *Batch) (*Batch, *Batch) {
 
 	// Mixed-style chunked prefill.
 	if s.cfg.IsMixedChunk && !running.IsEmpty() {
+		// The running rows are read and decoded one by one: the event-driven path ends here.
+		s.dissolve()
 		finishing := s.reqsFinishingInflight(running)
 		running.FilterBatch(finishing)
 		if len(finishing) > 0 {
@@ -841,6 +848,9 @@ func (s *Scheduler) getNewBatchPrefill(running *Batch) (*Batch, *Batch) {
 // updateRunningBatch is update_running_batch (:4459-4560): retract if the decode step does not
 // fit, then prepare it.
 func (s *Scheduler) updateRunningBatch(b *Batch) *Batch {
+	if s.lazyBatch(b) {
+		return s.lazyUpdateRunningBatch(b)
+	}
 	initial := b.Size()
 	finishing := s.reqsFinishingInflight(b)
 	b.FilterBatch(finishing)
@@ -848,7 +858,12 @@ func (s *Scheduler) updateRunningBatch(b *Batch) *Batch {
 		b.BatchIsFull = false
 		return b
 	}
-	retract := !b.CheckDecodeMem(s, nil)
+	return s.updateRunningBatchFrom(b, initial, finishing, !b.CheckDecodeMem(s, nil))
+}
+
+// updateRunningBatchFrom is updateRunningBatch from the decode memory check on: retract is its
+// answer.
+func (s *Scheduler) updateRunningBatchFrom(b *Batch, initial int, finishing map[*Req]bool, retract bool) *Batch {
 	if retract && len(finishing) > 0 {
 		// The queued result frees the finishing requests' KV at the end of this step; decode the
 		// rest next step instead of retracting them (:4472-4477).
@@ -1148,6 +1163,7 @@ func (s *Scheduler) Step(arrivals []Arrival) (rec StepRecord, err error) {
 
 // State reads what the scheduler holds now.
 func (s *Scheduler) State() State {
+	s.syncAll()
 	running := s.running
 	if s.pp != nil {
 		running = &Batch{Reqs: s.ppRunning(), BatchIsFull: s.pp.running[s.pp.ptr].BatchIsFull}

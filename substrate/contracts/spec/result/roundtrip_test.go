@@ -39,11 +39,12 @@ func (f *filler) fill(v reflect.Value, path string, inf bool, depth int) {
 	// A type with its own MarshalYAML writes something the reflection filler cannot predict,
 	// so a test supplies its value (customValues). A type that only has an UnmarshalYAML, to
 	// restore strict key checking, encodes as the plain struct it is and is filled like one.
+	// A closed vocabulary its strict decoder checks gets a valid word the same way.
+	if mk, ok := customValues[t]; ok {
+		v.Set(reflect.ValueOf(mk()))
+		return
+	}
 	if t.Implements(yamlMarshaler) || reflect.PointerTo(t).Implements(yamlMarshaler) {
-		if mk, ok := customValues[t]; ok {
-			v.Set(reflect.ValueOf(mk()))
-			return
-		}
 		f.skipped = append(f.skipped, path+" ("+t.String()+": its own MarshalYAML, no value supplied)")
 		return
 	}
@@ -95,10 +96,12 @@ func (f *filler) fill(v reflect.Value, path string, inf bool, depth int) {
 
 var (
 	yamlMarshaler = reflect.TypeOf((*yaml.Marshaler)(nil)).Elem()
-	// customValues gives a type with its own MarshalYAML a value that round-trips, where the
-	// reflection filler cannot build one.
+	// customValues gives a type with its own MarshalYAML, or a closed vocabulary its strict
+	// decoder checks, a value that round-trips, where the reflection filler cannot build one.
 	customValues = map[reflect.Type]func() any{
 		reflect.TypeOf(workload.ContextLimit(0)): func() any { return workload.ContextLimit(4096) },
+		// A pricing core is a closed vocabulary the strict decoder checks.
+		reflect.TypeOf(deployment.PricingCore("")): func() any { return deployment.PricingLayered },
 	}
 )
 

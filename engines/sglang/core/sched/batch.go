@@ -49,6 +49,8 @@ type Batch struct {
 	Prefill *PrefillStats
 	// Mamba is the batch's recurrent-state tracking arrays (a hybrid model).
 	Mamba mambaTrack
+	// lzp is the fast pass a launched snapshot records (lazy.go); nil otherwise.
+	lzp *lazyPass
 }
 
 func (b *Batch) Size() int     { return len(b.Reqs) }

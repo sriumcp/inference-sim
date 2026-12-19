@@ -1,0 +1,179 @@
+{
+ "kind": "blis-exp-l6-host-action-counts",
+ "doc": "L6 host-action counts per step, by code analysis at vLLM 3b3ffc977c (DESIGN_R4 section 2, L6 'host-action counts'; time comes only from theta HostCPU terms: t_bind per binding call, t_frame per Python frame, t_drv per graph replay or driver launch). status: counted = read line by line; estimated = bounded but not traced; open = needs the trace tier (section 8.2: forward on the meta device under sys.setprofile). Units are per attention layer unless stated.",
+ "engine": "vllm",
+ "commit": "3b3ffc977c",
+ "actions": [
+  {
+   "id": "piecewise.pieces",
+   "when": "cudagraph_mode PIECEWISE (or FULL_AND_PIECEWISE for a mixed/prefill step within capture), splitting_ops unset, inductor graph partition off",
+   "count": "2*NL + 1 graph replays per step (NL attention layers)",
+   "unit": "t_drv per replay",
+   "status": "counted",
+   "cite": [
+    "vllm/config/compilation.py:971-995 (_attention_ops)",
+    "vllm/config/compilation.py:1357,1385 (unified_kv_cache_update appended as a split op)"
+   ]
+  },
+  {
+   "id": "piecewise.piece_glue",
+   "when": "every piece boundary in PIECEWISE and in eager torch.compile steps",
+   "count": {
+    "bindings": 1,
+    "frames": "10-12"
+   },
+   "unit": "per piece",
+   "status": "counted",
+   "note": "matches the recipe's 1 binding + 12 frames per piece (shared.EAGER_COUNTS['piece']); no change",
+   "detail": {
+    "frames": [
+     "CUDAGraphWrapper.__call__",
+     "is_forward_context_available",
+     "get_forward_context",
+     "BatchDescriptor.__hash__ x2 (frozen slots dataclass: dict `in` + getitem)",
+     "BatchDescriptor.__eq__ x<=2",
+     "get_offloader",
+     "Offloader.sync_prev_onload",
+     "torch CUDAGraph.replay (Python method)",
+     "split GraphModule: nn.Module.__getattr__ for the submodule (1-2)"
+    ],
+    "bindings": [
+     "CUDAGraph.replay (C++)"
+    ]
+   },
+   "cite": [
+    "vllm/compilation/cuda_graph.py:230-325 (replay path; capture branch not taken)",
+    "vllm/forward_context.py:29-30 (BatchDescriptor)"
+   ]
+  },
+  {
+   "id": "attn.kv_cache_update",
+   "when": "every step outside a FULL graph (PIECEWISE pieces and eager)",
+   "count": {
+    "bindings": 5,
+    "frames": 6,
+    "kernel_launches": 1
+   },
+   "detail": {
+    "bindings": [
+     "torch.ops.vllm.unified_kv_cache_update dispatch",
+     "kv_cache.transpose",
+     ".split",
+     "torch.ops._C_cache_ops.reshape_and_cache_flash",
+     "key.new_empty(0)"
+    ],
+    "frames": [
+     "unified_kv_cache_update",
+     "_resolve_layer_name",
+     "get_attention_context",
+     "get_forward_context",
+     "impl.do_kv_cache_update",
+     "custom-op Python impl entry"
+    ]
+   },
+   "unit": "per attention layer per step",
+   "status": "counted",
+   "cite": [
+    "vllm/model_executor/layers/attention/attention.py:761-829",
+    "vllm/v1/attention/backends/flash_attn.py:1572-1594 (FA do_kv_cache_update)",
+    "vllm/v1/attention/backends/flashinfer.py:3327-3380 (FlashInfer)"
+   ],
+   "note": "the recipe's EAGER['attn'] (20 + 21) is the count for BOTH split ops (kv update + attention forward), attached once per layer at the kv-write launch; the earlier note here compared it to the kv-update half only and was wrong"
+  },
+  {
+   "id": "attn.forward_decode_flashinfer",
+   "when": "decode outside a FULL graph, FlashInfer backend (MiniMax-M2.5 TP4)",
+   "count": {
+    "bindings": "estimated 8-15",
+    "frames": "estimated 15-30 (FlashInferImpl.forward branches plus the flashinfer BatchDecodeWithPagedKVCacheWrapper.run chain)"
+   },
+   "unit": "per attention layer per step",
+   "status": "estimated",
+   "cite": [
+    "vllm/v1/attention/backends/flashinfer.py:2613-2900",
+    "vllm/model_executor/layers/attention/attention.py:848-878"
+   ]
+  },
+  {
+   "id": "eager_prefill.module_forward",
+   "when": "compile mode NONE / breakable CUDA graphs (DSV4 v0.25.1 prefill and mixed steps): every nn.Module forward runs in Python",
+   "count": "per module call: Module.__call__ -> _call_impl -> forward (3 frames) plus the op bindings inside; v0.21's recipe counts 3599 launches for a 512-token DSV4 chunk and prices about 228 ms of host, v0.25.1's counts no module frames (compose skips piece_pyops when breakable)",
+   "status": "open",
+   "note": "A3: the v0.25.1 count must include the module-forward frames that v0.21 counts; both versions measure about 230 ms per chunk"
+  },
+  {
+   "id": "attn.forward_fa",
+   "when": "attention forward outside a FULL graph, FLASH_ATTN backend (FA3 on sm90)",
+   "count": {
+    "bindings": "12-16",
+    "frames": "17-20"
+   },
+   "detail": {
+    "frames": [
+     "eager_break_during_capture wrapper",
+     "BreakableCUDAGraphCapture.current",
+     "maybe_transfer_kv_layer wrapper",
+     "has_kv_transfer_group",
+     "unified_attention_with_output",
+     "_resolve_layer_name",
+     "get_attention_context",
+     "get_forward_context",
+     "FlashAttentionImpl.forward",
+     "canonicalize_singleton_dim_strides x2",
+     "is_quantized_kv_cache",
+     "_descale x2-3",
+     "_maybe_symmetrize_window",
+     "FA4DenseAttentionKernel.__call__ / flash_attn_varlen_func wrapper (2-4)"
+    ],
+    "bindings": [
+     "custom-op dispatch",
+     "kv_cache.transpose",
+     "split",
+     "t.shape x2-3",
+     "query/output slices x2",
+     "cu_seqlens_q.shape",
+     "expand in _descale x2-3",
+     "varlen op call"
+    ]
+   },
+   "status": "counted (frames) / estimated (bindings inside the FA Python wrapper)",
+   "cite": [
+    "vllm/compilation/breakable_cudagraph.py:75-110",
+    "vllm/model_executor/layers/attention/kv_transfer_utils.py:15-60",
+    "vllm/model_executor/layers/attention/attention.py:845-878",
+    "vllm/v1/attention/backends/flash_attn.py:1311-1330,1332-1570",
+    "vllm/utils/torch_utils.py:158-181,988-990"
+   ],
+   "note": "kv update (5, 6) + forward (12-16, 17-20) = (17-21, 23-26) per layer vs the recipe's (20, 21): within the count uncertainty, no change"
+  },
+  {
+   "id": "attn.forward_flashinfer_xqa",
+   "when": "attention forward outside a FULL graph, FLASHINFER backend on sm90 (XQA decode: can_use_trtllm_attention decode and head_dim in [16,256]); MiniMax-M2.5 TP4 states FLASHINFER + PIECEWISE",
+   "count": {
+    "bindings": "~30-35 (estimated)",
+    "frames": "~25-28 (estimated)"
+   },
+   "detail": {
+    "frames": [
+     "the 8 wrapper/context frames as attn.forward_fa",
+     "FlashInferImpl.forward",
+     "canonicalize x3",
+     "maybe_quant_query",
+     "_get_trtllm_workspace_buffer",
+     "is_strictly_contiguous x4",
+     "get_xqa_bmm1_scale",
+     "get_flashinfer_layout_string",
+     "flashinfer xqa_batch_decode_with_kv_cache Python wrapper (3-6)"
+    ]
+   },
+   "status": "estimated",
+   "cite": [
+    "vllm/v1/attention/backends/flashinfer.py:1197-1243,1567-1573 (XQA selected on sm90)",
+    "vllm/v1/attention/backends/flashinfer.py:2613-2700,3086-3230 (forward, XQA decode branch)"
+   ],
+   "note": "the recipe prices FLASHINFER with the FA count and FA lowering (recipes/vllm-0.35.0.py:585); by count the recipe UNDER-counts MM2.5 TP4 attention host, so A2 is not a count over-statement"
+  }
+ ],
+ "t_frame_identifiability": "Not from kernel rows: in eager-launch-bound rows bindings and frames co-vary at a fixed ratio per op family (round-3 fit: corr(t_frame, t_pyop) = -0.95, t_frame driven to the 1 ns floor). Identifiable from (1) a CPU-only host microbenchmark on the serving CPU class (HostCPU scope): time a chain of k no-op Python frames and a torch binding on meta/CPU tensors, varying k at fixed bindings; or (2) step rows that differ only in frames, e.g. the same model's PIECEWISE vs FULL decode at equal batch (FULL has no glue), once the trace tier gives exact counts. Either keeps theta hardware-only and passes the invariance test (the counts are engine-version facts, the price per frame is a CPU fact).",
+ "a2_verdict": "Counts at the pin match the recipe (piece glue 1+12, FA attention pair ~20+21; FlashInfer-XQA more). MM2.5 TP4 PIECEWISE decode carries ~62 x (41 + 2 x 13) = ~4150 host units; measured ITL 7.9-8.7 ms needs a mean unit price <= ~1.9 us vs t_pyop 2.96 us. The residual is the PRICE per unit (theta HostCPU: frames and metadata bindings are each far cheaper than an aten dispatch), not the count. W4: carry counts in three classes {aten op dispatch, tensor metadata/view binding, Python frame} so HostCPU can price them separately once t_frame is identified (CPU microbenchmark or PIECEWISE-vs-FULL step pairs)."
+}
