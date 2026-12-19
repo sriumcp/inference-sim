@@ -176,6 +176,12 @@ type Request struct {
 	// whole. A replay with a warm-up sets PhaseWarmup on the requests the measured
 	// aggregates of the --metrics-path file must exclude.
 	Phase Phase
+
+	// TokenStreams is the stream family the workload drew the request's own token IDs from
+	// (its prompt after any shared prefix, and its output), when no session names it. A trace
+	// records it, so a replay draws the same IDs (INV-13, #3167): an engine whose prefix cache
+	// matches single tokens serves different IDs differently even at equal counts.
+	TokenStreams Streams
 }
 
 // String returns a human-readable representation of the request.

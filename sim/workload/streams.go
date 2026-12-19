@@ -9,6 +9,7 @@ package workload
 import (
 	"fmt"
 	"math/rand"
+	"strings"
 
 	"github.com/inference-sim/inference-sim/sim"
 )
@@ -86,6 +87,35 @@ func replayRecordStreams(seed int64, rec TraceRecord) sim.Streams {
 		return roundStreams(SessionStreams(seed, rec.SessionID), rec.RoundIndex)
 	}
 	return sim.Streams{Seed: seed, Component: componentReplayRequest, Entity: fmt.Sprint(rec.RequestID)}
+}
+
+// tokenStreamSep separates a token stream family's component from its entity in a trace's
+// token_stream cell. Neither a component nor an entity this package names contains it.
+const tokenStreamSep = "#"
+
+// encodeTokenStream is the token_stream cell of a request whose tokens were drawn from s: empty
+// when s is the zero family (the request names none, as a session round does).
+func encodeTokenStream(s sim.Streams) string {
+	if s.Component == "" {
+		return ""
+	}
+	return s.Component + tokenStreamSep + s.Entity
+}
+
+// recordTokenStreams is the family a replayed record that the session manager does not drive
+// draws its own token IDs from: the one its token_stream cell names, under the replay's seed,
+// or replayRecordStreams when the cell is empty (a trace another tool wrote). A cell that does
+// not name a family is an error.
+func recordTokenStreams(seed int64, rec TraceRecord) (sim.Streams, error) {
+	if rec.TokenStream == "" {
+		return replayRecordStreams(seed, rec), nil
+	}
+	component, entity, ok := strings.Cut(rec.TokenStream, tokenStreamSep)
+	if !ok || component == "" {
+		return sim.Streams{}, fmt.Errorf("request %d: token_stream %q is not <component>%s<entity>",
+			rec.RequestID, rec.TokenStream, tokenStreamSep)
+	}
+	return sim.Streams{Seed: seed, Component: component, Entity: entity}, nil
 }
 
 // CorpusShuffleStream is the stream replay's --shuffle-corpus draws the session order from.
