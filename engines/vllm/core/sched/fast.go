@@ -65,6 +65,61 @@ func (s *Scheduler) quietDecode(r *Request) bool {
 	return c+1 < r.quietMain && c-r.numInFlight < r.quietProcessed
 }
 
+// quietVerify is quietDecode for a speculating scheduler on the event-driven path: the tokens the
+// running loop's body would schedule for r, a verify of its drafts or a decode, when that body
+// would change nothing but the step's counters and the drafts it notes, and zero otherwise. Each
+// condition answers one branch of the body (sched/scheduler.py:817-1087@3b3ffc97):
+//
+//   - not a prefill chunk, which sets the step's prefill flag (the loop passes over a request
+//     finished in flight or held by the pipeline's decode cadence before it asks);
+//   - numNew, num_tokens_with_spec + placeholders - num_computed, is lowered by no cap: the
+//     long-prefill threshold, the token budget, the input budget less the draft slots,
+//     max_model_len (one slot is the sampled token's), the prefill lookahead reservation;
+//   - no Mamba split and no connector table;
+//   - an Allocate of numNew tokens and the drafter's lookahead that is a no-op
+//     (kv.Manager.DecodeQuiet: its bounds hold for any count of main-model tokens below them).
+//
+// The drafts the body notes (noteSpecDecode) are noted by the caller as the body notes them.
+func (s *Scheduler) quietVerify(r *Request, tokenBudget, inputLeft, threshold int) int {
+	if !s.fast || s.cfg.Spec.NumTokens == 0 {
+		return 0
+	}
+	// The loop has already passed over a request finished in flight or held by the cadence.
+	if r.IsPrefillChunk || s.connector != nil || s.mamba.Needed() {
+		return 0
+	}
+	c := r.NumComputed
+	n := r.numTokensWithSpec() + r.Placeholders - c
+	if n < 1 || 0 < threshold && threshold < n || n > tokenBudget || n > inputLeft || n > s.cfg.MaxModelLen-c-1 ||
+		s.reservePrefillLookahead(r, c, n) != n {
+		return 0
+	}
+	if c+n < r.quietMain && c-r.numInFlight < r.quietProcessed {
+		return n
+	}
+	return 0
+}
+
+// noteSpecDecode is the running loop body's speculative decode (sched/scheduler.py:1047-1063@3b3ffc97):
+// the drafts this step verifies are those beyond the request's known tokens; the rest wait for
+// update_draft_token_ids.
+func (s *Scheduler) noteSpecDecode(out *Output, r *Request, numNew int) {
+	if len(r.SpecTokens) == 0 {
+		return
+	}
+	if n := numNew + r.NumComputed - r.NumTokens() - r.Placeholders; n > 0 {
+		drafts := r.SpecTokens
+		if len(drafts) > n {
+			drafts = drafts[:n]
+		}
+		if out.SpecDecode == nil {
+			out.SpecDecode = map[string][]int64{}
+		}
+		out.SpecDecode[r.ID] = append([]int64(nil), drafts...)
+	}
+	r.SpecTokens = nil
+}
+
 // clearQuiet ends r's allocation bounds: its blocks are about to change outside the running
 // loop's Allocate (a preemption or a free), or it is entering the running set anew.
 func (r *Request) clearQuiet() { r.quietMain, r.quietProcessed = 0, 0 }

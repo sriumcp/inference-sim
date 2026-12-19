@@ -371,9 +371,19 @@ func specDeltaWorkload(seed int64) diffWorkload {
 	}
 	w.extra += fmt.Sprintf("speculative_config: {method: eagle3, num_speculative_tokens: %d}\n", k)
 	if seed%2 == 0 {
-		at := strings.Index(w.extra, "max_num_batched_tokens: ")
-		end := at + strings.IndexByte(w.extra[at:], '\n') + 1
-		w.extra = w.extra[:at] + fmt.Sprintf("max_num_batched_tokens: %d\n", (1+k)*(1+rng.Intn(4))+rng.Intn(1+k)) + w.extra[end:]
+		// vLLM refuses a budget below max_num_seqs: fewer seats, so the budget binds.
+		var seqs int
+		if _, err := fmt.Sscanf(w.extra[strings.Index(w.extra, "max_num_seqs: "):], "max_num_seqs: %d", &seqs); err != nil {
+			panic(err)
+		}
+		seqs = min(seqs, 1+rng.Intn(3*(1+k)))
+		set := func(key string, v int) {
+			at := strings.Index(w.extra, key+": ")
+			end := at + strings.IndexByte(w.extra[at:], '\n') + 1
+			w.extra = w.extra[:at] + fmt.Sprintf("%s: %d\n", key, v) + w.extra[end:]
+		}
+		set("max_num_seqs", seqs)
+		set("max_num_batched_tokens", max(seqs, (1+k)*(1+rng.Intn(4))+rng.Intn(1+k)))
 	}
 	w.name += fmt.Sprintf("-spec%d", k)
 	return w
@@ -385,22 +395,31 @@ func specDeltaWorkload(seed int64) diffWorkload {
 // WHEN the per-step engine (told every verify's count) and the delta engine (told the listed
 // counts and the rule, its verifies stated as steady drafters) run side by side
 // THEN every batch, result, block and metric agrees at every step; no drafter re-joins but at its
-// first stay under async scheduling, and no live emitting drafter is left uncovered.
+// first stay under async scheduling, and no live emitting drafter is left uncovered. The delta
+// engine's scheduler runs the event-driven path (sched.quietVerify), the reference's the body.
 func TestDeltaPathDifferentialUnderSpeculation(t *testing.T) {
 	seeds := 160
 	if testing.Short() {
 		seeds = 40
 	}
-	drafters := 0
+	drafters, quiet, refused := 0, 0, 0
 	for seed := int64(1); seed <= int64(seeds); seed++ {
 		w := specDeltaWorkload(seed)
 		if _, err := build(t, w.extra)(); err != nil {
-			continue // a budget the engine refuses for this configuration
+			refused++
+			continue // a configuration the engine refuses
 		}
-		_, d := lockstep(t, w, []float64{0, 0.35, 0.7, 1}[(seed/2)%4])
-		drafters += d
+		q, d := lockstep(t, w, []float64{0, 0.35, 0.7, 1}[(seed/2)%4])
+		drafters, quiet = drafters+d, quiet+q
 	}
 	if drafters == 0 {
 		t.Fatal("no verify ran as a steady drafter")
 	}
+	if quiet == 0 {
+		t.Fatal("no verify ran on the event-driven path (sched.quietVerify)")
+	}
+	if refused > seeds/10 {
+		t.Fatalf("%d of %d configurations refused: the generator does not reach the engine", refused, seeds)
+	}
+	t.Logf("%d steady drafters, %d verifies scheduled without the body, %d of %d configurations refused", drafters, quiet, refused, seeds)
 }
