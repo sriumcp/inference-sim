@@ -354,3 +354,21 @@ func (e *Engine) cover(f *flight, res *engine.Result) {
 	slices.Sort(except)
 	res.Steady = &engine.SteadyResult{Except: except}
 }
+
+// SteadyPasses implements engine.SteadyWindow: the scheduler's window of fast passes
+// (sched.Scheduler.SteadyPasses), when the last pass was itself stated by its steady decoders
+// alone, so the next fast pass states none joining; 0 otherwise.
+func (e *Engine) SteadyPasses() int {
+	if !e.delta.on || !e.delta.prevAll || len(e.pendingEv) > 0 {
+		return 0
+	}
+	// A pass in flight that was not fast restates the members' events when it completes.
+	for _, f := range e.inFlight {
+		if f.l.Fast == nil {
+			return 0
+		}
+	}
+	return e.sc.SteadyPasses()
+}
+
+var _ engine.SteadyWindow = (*Engine)(nil)

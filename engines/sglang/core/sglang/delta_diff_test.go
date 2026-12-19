@@ -160,8 +160,10 @@ func planRun(c deltaCase) plannedRun {
 type fullOfDelta struct {
 	*Engine
 	read enginetest.FullReader
-	// last is the delta form of the last batch ScheduleDelta returned.
-	last engine.Batch
+	// last is the delta form of the last batch ScheduleDelta returned; lastRes of the last
+	// result CompleteDelta returned.
+	last    engine.Batch
+	lastRes engine.Result
 }
 
 func (f *fullOfDelta) Schedule(now engine.Time) (engine.Batch, error) {
@@ -177,7 +179,53 @@ func (r recordDelta) ScheduleDelta(now engine.Time) (engine.Batch, error) {
 }
 
 func (f *fullOfDelta) Complete(id engine.BatchID, o engine.Outcome, end engine.Time) (engine.Result, error) {
-	return f.read.Complete(f.Engine, id, o, end)
+	return f.read.Complete(recordDeltaResult{f}, id, o, end)
+}
+
+type recordDeltaResult struct{ f *fullOfDelta }
+
+func (r recordDeltaResult) CompleteDelta(id engine.BatchID, o engine.Outcome, end engine.Time) (engine.Result, error) {
+	res, err := r.f.CompleteDelta(id, o, end)
+	r.f.lastRes = res
+	return res, err
+}
+
+// windowLaw checks engine.SteadyWindow's promise on a delta engine: after SteadyPasses says k,
+// the next k batches are PureSteady and their results PureSteadyResult, unless an input reached
+// the engine between (void voids the promise). It counts the passes run under a promise.
+type windowLaw struct {
+	owed     int
+	promised map[engine.BatchID]bool
+	total    int
+}
+
+func (w *windowLaw) void() { w.owed, w.promised = 0, map[engine.BatchID]bool{} }
+
+func (w *windowLaw) beforeSchedule(e *Engine) {
+	if w.owed == 0 {
+		w.owed = e.SteadyPasses()
+	}
+}
+
+func (w *windowLaw) scheduled(t *testing.T, name string, step int, b engine.Batch) {
+	t.Helper()
+	if w.owed == 0 {
+		return
+	}
+	if !engine.PureSteady(b) {
+		t.Fatalf("%s step %d: %d pure passes were promised, but the batch is %+v", name, step, w.owed, b)
+	}
+	w.owed--
+	w.total++
+	w.promised[b.ID] = true
+}
+
+func (w *windowLaw) completed(t *testing.T, name string, step int, id engine.BatchID, r engine.Result) {
+	t.Helper()
+	if w.promised[id] && !engine.PureSteadyResult(r) {
+		t.Fatalf("%s step %d: pass %d was promised pure, but its result is %+v", name, step, id, r)
+	}
+	delete(w.promised, id)
 }
 
 func sortedBatch(b engine.Batch) engine.Batch {
@@ -221,10 +269,11 @@ type stepper interface {
 	InFlightLimit() int
 }
 
-// runPair drives a full engine and a delta engine through the same inputs, step for step, and
-// fails at the first step whose batch, price, result or state differs. It returns how many passes
-// ran and how many steady decoders the deltas covered.
-func runPair(t *testing.T, c deltaCase, newPricer func() Pricer) (passes, covered, fast int) {
+// runPairWindow drives a full engine and a delta engine through the same inputs, step for step,
+// and fails at the first step whose batch, price, result or state differs, or at the first broken
+// window promise (windowLaw). It returns how many passes ran, how many steady decoders the deltas
+// covered, how many fast passes ran and how many passes ran under a promise.
+func runPairWindow(t *testing.T, c deltaCase, newPricer func() Pricer) (passes, covered, fast, promised int) {
 	t.Helper()
 	pr := planRun(c)
 	// State is read at some steps only: a read writes every lazy request's fields, and the
@@ -242,6 +291,8 @@ func runPair(t *testing.T, c deltaCase, newPricer func() Pricer) (passes, covere
 		t.Fatalf("%s: the engine offers no deltas", c.name)
 	}
 	delta := &fullOfDelta{Engine: de}
+	law := &windowLaw{}
+	law.void()
 	engines := []stepper{full, delta}
 	type pass struct {
 		id  engine.BatchID
@@ -258,6 +309,7 @@ func runPair(t *testing.T, c deltaCase, newPricer func() Pricer) (passes, covere
 	for step := 0; step < 20000; step++ {
 		for next < len(pr.arrivals) && pr.arrivals[next].At <= now {
 			a := pr.arrivals[next]
+			law.void()
 			e1, e2 := full.Add(a.Req, now), delta.Add(a.Req, now)
 			if (e1 == nil) != (e2 == nil) {
 				t.Fatalf("%s: Add %s: %v vs %v", c.name, a.Req.ID, e1, e2)
@@ -266,6 +318,7 @@ func runPair(t *testing.T, c deltaCase, newPricer func() Pricer) (passes, covere
 		}
 		for len(endTimes) > 0 && endTimes[0] <= now {
 			for _, id := range pr.ends[endTimes[0]] {
+				law.void()
 				if e1, e2 := full.Finish(id, engine.FinishAbort, now), delta.Finish(id, engine.FinishAbort, now); (e1 == nil) != (e2 == nil) {
 					t.Fatalf("%s: Finish %s: %v vs %v", c.name, id, e1, e2)
 				}
@@ -277,6 +330,7 @@ func runPair(t *testing.T, c deltaCase, newPricer func() Pricer) (passes, covere
 		for len(inFlight[0]) < full.InFlightLimit() {
 			var bs [2]engine.Batch
 			var errs [2]error
+			law.beforeSchedule(de)
 			for i, e := range engines {
 				bs[i], errs[i] = e.Schedule(now)
 			}
@@ -292,6 +346,7 @@ func runPair(t *testing.T, c deltaCase, newPricer func() Pricer) (passes, covere
 			if bs[0].Empty() {
 				break
 			}
+			law.scheduled(t, c.name, step, delta.last)
 			if st := delta.last.Steady; st != nil {
 				covered += st.Count
 			}
@@ -324,7 +379,7 @@ func runPair(t *testing.T, c deltaCase, newPricer func() Pricer) (passes, covere
 					if s1, s2 := engineState(full), engineState(de); s1 != s2 {
 						t.Fatalf("%s: state at the end\nfull  %s\ndelta %s", c.name, s1, s2)
 					}
-					return passes, covered, de.sc.FastPasses()
+					return passes, covered, de.sc.FastPasses(), law.total
 				}
 				continue
 			}
@@ -342,6 +397,7 @@ func runPair(t *testing.T, c deltaCase, newPricer func() Pricer) (passes, covere
 			}
 			inFlight[i] = inFlight[i][1:]
 		}
+		law.completed(t, c.name, step, p.id, delta.lastRes)
 		if a, b := sortedResult(rs[0]), sortedResult(rs[1]); !reflect.DeepEqual(a, b) {
 			t.Fatalf("%s step %d: result\nfull  %+v\ndelta %+v", c.name, step, a, b)
 		}
@@ -362,22 +418,24 @@ func runPair(t *testing.T, c deltaCase, newPricer func() Pricer) (passes, covere
 // (engine.SteadyTracker)
 // THEN every pass's batch, price and result, and the scheduler state at random steps and at the
 // end, are equal; and the deltas cover steady decoders and fast passes run (the path is used, not
-// only offered).
+// only offered); and every window the delta engine promises (engine.SteadyWindow) holds: each
+// promised pass is PureSteady and its result PureSteadyResult unless an input arrived between.
 func TestDeltaEngineEqualsFullEngineStepByStep(t *testing.T) {
-	total, covered, fast := 0, 0, 0
+	total, covered, fast, promised := 0, 0, 0, 0
 	for _, c := range deltaCases(t, 3) {
 		for _, overlap := range []bool{false, true} {
 			c := c
 			c.cfg.EnableOverlap = overlap
 			c.name = fmt.Sprintf("%s/overlap=%v", c.name, overlap)
-			p, cv, f := runPair(t, c, func() Pricer { return totalsFlat{} })
+			p, cv, f, w := runPairWindow(t, c, func() Pricer { return totalsFlat{} })
 			total += p
 			covered += cv
 			fast += f
+			promised += w
 		}
 	}
-	if covered == 0 || fast == 0 {
-		t.Fatalf("%d passes, %d steady decoders covered, %d fast passes", total, covered, fast)
+	if covered == 0 || fast == 0 || promised == 0 {
+		t.Fatalf("%d passes, %d steady decoders covered, %d fast passes, %d promised pure", total, covered, fast, promised)
 	}
-	t.Logf("%d passes, %d steady decoders covered, %d fast passes", total, covered, fast)
+	t.Logf("%d passes, %d steady decoders covered, %d fast passes, %d promised pure", total, covered, fast, promised)
 }

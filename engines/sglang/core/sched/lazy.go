@@ -636,3 +636,80 @@ func (s *Scheduler) slowCompleteEnd(b *Batch) {
 		r.lz.rank = rank
 	}
 }
+
+// SteadyPasses is how many of the next passes the scheduler promises are fast passes that drop,
+// finish and admit no request (engine.SteadyWindow, at the scheduler's side), provided no request
+// arrives or ends between them. It changes no state. The bound is the least of:
+//   - the passes before a member's finish: a member finishing on the done clock at f ends the
+//     window at the pass that completes f, and that pass is the prep clock's prep+k for the k-th
+//     next launch, every pass in flight being a fast pass (done + in flight = prep);
+//   - the passes whose KV fits: pass j takes need_j slots (every member's, or the pages the
+//     members starting a page take), which check_decode_mem passes while the free slots and the
+//     tree's evictable ones hold it;
+//   - none when a pass could admit, merge, chunk or retract: a waiting request the running batch
+//     is not full for, a chunked request, a last pass that was not this batch's decode.
+//
+// A scheduler that publishes KV events promises none: an eviction to make room is an event.
+func (s *Scheduler) SteadyPasses() int {
+	lz := &s.lz
+	if !lz.enabled || lz.batch == nil || s.running != lz.batch || lz.finished != 0 || len(lz.left) != 0 ||
+		lz.n == 0 || lz.n != s.running.Size() || s.chunkedReq != nil || s.cfg.EnableKVEvents ||
+		s.cfg.EnablePriorityPreemption || s.last != lz.batch || s.last.Mode != Decode {
+		return 0
+	}
+	if len(s.waiting) > 0 && !s.running.BatchIsFull {
+		return 0
+	}
+	// A request received but not yet polled, or one ended and not yet reported, reaches the next pass.
+	if len(s.recvPending) > 0 || len(s.abortedSinceTake) > 0 {
+		return 0
+	}
+	for _, p := range lz.inflight {
+		if !p.fast {
+			return 0
+		}
+	}
+	// A pass in flight that was not fast restates the members' events when it completes.
+	for _, q := range s.resultQueue {
+		if q.lzp == nil || !q.lzp.fast {
+			return 0
+		}
+	}
+	if lz.done+len(lz.inflight) != lz.prep {
+		return 0
+	}
+	e, ok := lz.fin.top()
+	if !ok {
+		return 0
+	}
+	k := e.at - lz.prep - 1
+	// Under the overlap loop a member whose queued result finishes it by length leaves the batch
+	// at the launch after done reaches its lenFin clock L: the pass then in flight, L+1, processes
+	// it by the per-step body.
+	if l, ok := lz.lenFin.top(); ok {
+		k = min(k, l.at-lz.prep)
+	}
+	if k <= 0 {
+		return 0
+	}
+	room := s.alloc.AvailableSize() + s.tree.EvictableSize()
+	fits := k
+	for j := 0; j < k; j++ {
+		need := lz.n
+		if lz.pageCnt != nil {
+			need = lz.pageCnt[floorModInt(lz.prep+j, len(lz.pageCnt))] * s.cfg.PageSize
+		}
+		if need > room {
+			fits = j
+			break
+		}
+		room -= need
+	}
+	// Under the overlap loop a pass's result is processed after the next pass is formed, and a
+	// next pass that cannot keep the members (its KV does not fit) processes the result by the
+	// per-step body: the last pass that fits is not promised.
+	if s.cfg.EnableOverlap && fits < k {
+		fits--
+	}
+	return max(fits, 0)
+}

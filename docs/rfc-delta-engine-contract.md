@@ -195,3 +195,26 @@ H4 (lazy outputs)        depends on H2
 H3 (vLLM event decode)   depends on H1, H2, H4
 H6 (macro-stepping)      depends on H3
 ```
+
+## 5. SGLang port: contract additions for the merge with `exp/macrostep`
+
+The SGLang port (`exp/sglang-delta`) adds to `substrate/contracts/engine` only. Nothing existing
+changes meaning, so an engine or driver that ignores the additions behaves as before.
+
+**A1 `SteadyWindow` (the engine's own window bound; delta.go).**
+- `SteadyPasses() int`: how many of the next passes, from the next `ScheduleDelta`, the engine
+  promises are pure. Each such batch is `PureSteady`, and each result `PureSteadyResult`.
+- An `Add`, `Finish`, `TransferDone`, `Deliver` or wake between the calls voids the promise.
+  Passes already in flight are not part of it. Calling it changes no state.
+- `PureSteady(Batch)` and `PureSteadyResult(Result)` state purity once, for engines and the
+  driver. `steadyHead()` in `sim/engine_driver_macro.go` tests the batch half of the same thing,
+  so H7 can read `SteadyPasses` instead of re-deriving it.
+- SGLang's bound (`sched.Scheduler.SteadyPasses`) is the least of:
+  - the passes before a member's finish event (`fin`), or its overlap length exclusion (`lenFin`);
+  - the passes whose KV fits (free plus evictable slots, against the page residue histogram).
+    Under the overlap loop it is one pass fewer, because the result of pass j is processed
+    after pass j+1 forms.
+  - It is zero when a waiting request could be admitted, a chunked request or a non-fast pass
+    is in flight, a request was received and not yet polled, or KV events are published.
+- Evidence: `TestDeltaEngineEqualsFullEngineStepByStep` holds every promise at every pass. Of
+  133585 fast passes, 117451 run under a promise. Each term is mutation-checked.
