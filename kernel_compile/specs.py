@@ -472,8 +472,9 @@ def group_vllm_wna16(ver):
     b = Bundler("vllm", c, VLLM_OVR, follow=("vllm.model_executor.layers.fused_moe.utils",))
     m = b.load("vllm/model_executor/layers/fused_moe/fused_moe.py",
                ["invoke_fused_moe_wna16_triton_kernel", "get_default_config", "fused_moe_kernel_gptq_awq"])
-    E, Hd, I, k = (MINIMAX[x] for x in ("E", "H", "I", "topk"))
-    for M in (256, 1024, 4096):
+    E0, Hd, I, k = (MINIMAX[x] for x in ("E", "H", "I", "topk"))
+    # E 8 = the M2.7 shape at ep 32 (8 local experts): the Triton path at M 16 / 32 (BLOCK_SIZE_M 16 / 32)
+    for M, E in ((256, E0), (1024, E0), (4096, E0), (16, 8), (32, 8)):
         cfg = m.get_default_config(M, E, I, Hd, k, "int4_w4a16", [0, 128])
         for gemm, (N, K, mul, tk, Mrows) in dict(w13=(2 * I, Hd, False, k, M), w2=(Hd, I, True, 1, M * k)).items():
             em = _align_em(M * k, E, cfg["BLOCK_SIZE_M"], ver)
@@ -482,8 +483,8 @@ def group_vllm_wna16(ver):
                         sorted_token_ids=T((em,), i32), expert_ids=T((-(-em // cfg["BLOCK_SIZE_M"]),), i32),
                         num_tokens_post_padded=T((1,), i32), mul_routed_weight=mul, top_k=tk, config=dict(cfg),
                         compute_type=tl.bfloat16, use_int8_w8a16=False, use_int4_w4a16=True, block_shape=[0, 128])
-            with label(f"{ver}/fused_moe_gptq_awq_int4/{gemm}/M{M}", family="moe_triton_wna16", engine=ver,
-                       shape=dict(MINIMAX, M=M, gemm=gemm, N=N, K=K), config=cfg,
+            with label(f"{ver}/fused_moe_gptq_awq_int4/{gemm}/M{M}_E{E}", family="moe_triton_wna16", engine=ver,
+                       shape=dict(MINIMAX, E=E, M=M, gemm=gemm, N=N, K=K), config=cfg,
                        launch="vllm@%s:vllm/model_executor/layers/fused_moe/fused_moe.py "
                               "invoke_fused_moe_wna16_triton_kernel + get_default_config" % c[:10]):
                 m.invoke_fused_moe_wna16_triton_kernel(**args)
