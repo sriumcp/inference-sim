@@ -103,6 +103,54 @@ FlashInfer autotuner, and NCCL tuner plugins. The rule:
 3. Where an engine logs or caches its tuning result (e.g. tuned-config files), the logged choice
    wins over the argmin.
 
+### 2.5 Layering rules, enforced by tests (revision 2.1)
+
+1. **Library versions come from engine version.** The kernel libraries a release ships, and their
+   versions, are resolved in engine lowering (L6) from the engine's own pins:
+   - `requirements/*.txt`;
+   - cmake `GIT_TAG`s (vllm-flash-attn, CUTLASS, DeepGEMM);
+   - the PyTorch pin, which fixes the cuBLAS/cuDNN/NCCL/Triton wheels;
+   - for SGLang, `sgl-kernel`.
+
+   Each pin is cited `file:line@commit`. A deployment that departs from the official image states
+   it in the scenario. `kernel_impls` rows marked `pinned: false` are **measurement provenance
+   only**. Their data counts for the pinned release only where the row's source hash equals the
+   pinned row's.
+2. **L2 completeness.** Every launch in a lowered step must resolve to a `kernel_impls` row: library,
+   version, primitive, variant, arch, source hash, selection site. Primitives to cover:
+   - attention;
+   - dense and quantized linear GEMM;
+   - MoE;
+   - all-reduce, all-gather, all-to-all;
+   - norm, rotary, activation;
+   - sampling;
+   - KV-cache write.
+
+   Opaque libraries (cuBLAS, NCCL) are rows with a binary-derived candidate set (§2.4). A test lowers
+   every catalog model at each pinned engine release and fails on an unresolved launch. Pricing by
+   work type alone is allowed only for launches listed in `BASIS.md` (L2) with a reason and an issue.
+3. **Key completeness.** Each layer's memo and fact key holds every input that layer reads, and
+   nothing it doesn't read:
+   - L1 keys hold no model or engine names;
+   - L2 keys are source hash × arch × toolchain;
+   - L5 keys hold no engine version;
+   - L6 holds no time.
+
+   A test perturbs each input a layer reads and checks that the key changes. A second test perturbs
+   inputs the layer must not read and checks that the key is unchanged.
+4. **Churn budget.** A script (`layering_budget`) classifies a diff by the layers it touches. The
+   change kind is declared in the commit or PR. A diff that exceeds its kind's budget fails.
+
+   | Change kind | Layers it may touch |
+   |---|---|
+   | New model | L7, plus L5 only for a new operator with a citation |
+   | Engine upgrade | L6, plus L2/L4 rows whose source hash changed |
+   | New GPU | L1, L2, plus L3 only for new instruction classes |
+   | Residual fix | the layer the attribution (§8.3) names |
+5. **Independent review gate.** Before a layer's first consumer builds on it, a reviewer that has not
+   seen the author's reasoning audits it against this document for four things: duplicated
+   structures, layer leaks, incomplete keys, unexplained constants.
+
 ## 3. Step inputs and exactness
 
 - The layered core consumes the existing `Batch` (`Decodes`, `PadTokens`) and the exact
