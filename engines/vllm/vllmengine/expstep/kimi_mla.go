@@ -184,44 +184,44 @@ func (gm *kimiGemm) build(c [3]float64, fM, hit float64) (int, bool) {
 	l2 := units*(BM/1+BN/mcB)*gm.bk*nk*gm.eb + fM*N*2
 	l := &gm.ls[0]
 	*l = newLaunch()
-	l.grid, l.occ, l.units, l.ilp = units, 1, units, 1
-	l.tcBF16 = 2 * BM * BN * gm.bk * nk
-	l.hbm = U2 * (1 - hit)
-	l.l2 = fmax(l2, U2)
-	l.graph = 0
+	l.Grid, l.Occ, l.Units, l.ILP = units, 1, units, 1
+	l.TCBF16 = 2 * BM * BN * gm.bk * nk
+	l.HBM = U2 * (1 - hit)
+	l.L2 = fmax(l2, U2)
+	l.Graph = 0
 	if SP <= 1 {
 		return 1, true
 	}
 	g := math.Ceil(fM * N / 4096)
 	s := &gm.ls[1]
 	*s = newLaunch()
-	s.grid, s.units, s.occ = g, g, 8
-	s.hbm = fM * N * (4*SP + 2)
-	s.l2 = s.hbm
-	s.cc = fM * N * SP / g
-	s.graph = 0
+	s.Grid, s.Units, s.Occ = g, g, 8
+	s.HBM = fM * N * (4*SP + 2)
+	s.L2 = s.HBM
+	s.CC = fM * N * SP / g
+	s.Graph = 0
 	return 2, true
 }
 
 // lbTime is a lower bound of e.time(l): the waves body with its smooth maxes replaced by max (smax(a, b) >= max(a,
 // b)), plus the launch and eager host terms; the dependency, per-wave, comm and host-op terms are non-negative.
 func lbTime(e *coefs, l *launch) float64 {
-	S := e.sms
-	tc := l.tcBF16/(e.bf16*e.epsBF16) + l.tcFP8/(e.fp8*e.epsFP8) + l.tcTF32/(e.tf32*e.epsTF32)
-	tc = tc * (1 + l.mmaV2*(1/e.epsMMA2-1))
-	cc := l.cc / (e.fp32 * e.epsCC)
-	sf := l.sfu / e.sfuRate
-	units := fmax(l.units, 1.0)
-	occ := fmax(l.occ, 1.0)
+	S := e.SMs
+	tc := l.TCBF16/(e.BF16*e.EpsBF16) + l.TCFP8/(e.FP8*e.EpsFP8) + l.TCTF32/(e.TF32*e.EpsTF32)
+	tc = tc * (1 + l.MMAV2*(1/e.EpsMMA2-1))
+	cc := l.CC / (e.FP32 * e.EpsCC)
+	sf := l.SFU / e.SFURate
+	units := fmax(l.Units, 1.0)
+	occ := fmax(l.Occ, 1.0)
 	waves := math.Ceil(units / (S * occ))
 	active := fmax(fmin(units, S), 1.0)
 	occEff := fmin(occ, math.Ceil(units/S))
-	ilp := fmax(l.ilp, 1.0)
+	ilp := fmax(l.ILP, 1.0)
 	perUnit := fmax(fmax(tc, cc+sf), (tc+cc+sf)/ilp)
-	comp := waves * fmax(occEff*perUnit*S, perUnit*S) * l.skew
-	tHBM := l.hbm / fmin(e.hbm*e.etaHBM, active*e.bwSM)
-	tL2 := l.l2 / fmin(e.l2bw, active*e.l2bw/S*2)
-	return fmax(fmax(comp, tHBM), tL2) + e.tLaunch + (1-l.graph)*e.tHost
+	comp := waves * fmax(occEff*perUnit*S, perUnit*S) * l.Skew
+	tHBM := l.HBM / fmin(e.HBM*e.EtaHBM, active*e.BWSM)
+	tL2 := l.L2 / fmin(e.L2BW, active*e.L2BW/S*2)
+	return fmax(fmax(comp, tHBM), tL2) + e.TLaunch + (1-l.Graph)*e.THost
 }
 
 func (gm *kimiGemm) exact(e *coefs, n int) (G, H float64) { return e.seq(gm.ls[:n]) }
@@ -313,26 +313,26 @@ func lsGemm(ls []launch, M, N, K, Bh float64, sms float64, graph float64) int {
 	l2 := units*(bm+bn)*(K/split)*eb + Bh*M*N*2
 	l := &ls[0]
 	*l = newLaunch()
-	l.grid, l.occ, l.units = units, 1, units
-	l.tcBF16, l.hbm, l.l2, l.graph = fl, hbm, fmax(l2, hbm), graph
+	l.Grid, l.Occ, l.Units = units, 1, units
+	l.TCBF16, l.HBM, l.L2, l.Graph = fl, hbm, fmax(l2, hbm), graph
 	if split <= 1 {
 		return 1
 	}
 	s := &ls[1]
 	*s = newLaunch()
-	s.grid = math.Ceil(Bh * M * N / 4096)
-	s.units, s.occ = s.grid, 8
-	s.hbm = Bh * M * N * (4*split + 2)
-	s.l2, s.cc, s.graph = s.hbm, 4096*split, graph
+	s.Grid = math.Ceil(Bh * M * N / 4096)
+	s.Units, s.Occ = s.Grid, 8
+	s.HBM = Bh * M * N * (4*split + 2)
+	s.L2, s.CC, s.Graph = s.HBM, 4096*split, graph
 	return 2
 }
 
 // mlaEw is lower_mla.elementwise (256 threads x 8, occ 8; u_cc and u_sfu per CTA of 2048 elements).
 func mlaEw(n, bytes, ops, sfu, graph float64) launch {
 	l := newLaunch()
-	l.grid = fmax(math.Ceil(n/2048), 1)
-	l.units, l.occ = l.grid, 8
-	l.cc, l.sfu, l.hbm, l.l2, l.graph = 2048*ops, 2048*sfu, bytes, bytes, graph
+	l.Grid = fmax(math.Ceil(n/2048), 1)
+	l.Units, l.Occ = l.Grid, 8
+	l.CC, l.SFU, l.HBM, l.L2, l.Graph = 2048*ops, 2048*sfu, bytes, bytes, graph
 	return l
 }
 
@@ -348,7 +348,7 @@ func (o *kimiMLAOp) tabulateDecode(e *coefs, nmax int) {
 			n := lsGemm(ls[:], ft, lat, nope, Hl, sms, fg)
 			el := float64(tok * o.hl * o.rope)
 			ls[n] = ew(el, el*2, el*2, 1)
-			ls[n].graph = fg
+			ls[n].Graph = fg
 			n++
 			n += lsGemm(ls[n:], ft, vd, lat, Hl, sms, fg)
 			o.decTok[gr][tok][0], o.decTok[gr][tok][1] = e.seq(ls[:n])
@@ -360,7 +360,7 @@ func (o *kimiMLAOp) tabulateDecode(e *coefs, nmax int) {
 
 func mlaTiny(graph float64) launch {
 	l := newLaunch()
-	l.grid, l.units, l.occ, l.cc, l.dep, l.graph = 1, 1, 1, 1e3, 2.0, graph
+	l.Grid, l.Units, l.Occ, l.CC, l.Dep, l.Graph = 1, 1, 1, 1e3, 2.0, graph
 	return l
 }
 
@@ -509,23 +509,23 @@ func attnTiles(ls []launch, sms int, B, Hk, G, Lq, Lk, dqk, dv, BM, BN int, pack
 	l2 := qb + fB*hm*nbt*fBN*float64(kvRowBytes)*1 + ob + part
 	l := &ls[0]
 	*l = newLaunch()
-	l.grid, l.occ, l.units = fmin(units, S*occ), occ, units
-	l.tcBF16 = flops
-	l.cc, l.sfu, l.skew = 4.0*fBM*fBN*nbMean, 1.0*fBM*fBN*nbMean, skew
-	l.hbm = qb + fmin(kvb, l2) + ob + part
-	l.l2 = fmax(l2, qb+kvb+ob+part)
-	l.graph, l.ilp, l.uChain = graph, ilp, chainPerBlock*nbMean
+	l.Grid, l.Occ, l.Units = fmin(units, S*occ), occ, units
+	l.TCBF16 = flops
+	l.CC, l.SFU, l.Skew = 4.0*fBM*fBN*nbMean, 1.0*fBM*fBN*nbMean, skew
+	l.HBM = qb + fmin(kvb, l2) + ob + part
+	l.L2 = fmax(l2, qb+kvb+ob+part)
+	l.Graph, l.ILP, l.UChain = graph, ilp, chainPerBlock*nbMean
 	if s <= 1 {
 		return 1
 	}
 	ntok := fB * Hq * fLq
 	c := &ls[1]
 	*c = newLaunch()
-	c.grid = fmax(math.Ceil(ntok/32), 1)
-	c.units, c.occ = c.grid, 8
-	c.cc, c.sfu, c.dep = 32*float64(dv)*s*3.0, 32*s, 1.0
-	c.hbm = ntok*float64(dv+1)*4*s + ntok*float64(dv)*2
-	c.l2, c.graph = c.hbm, graph
+	c.Grid = fmax(math.Ceil(ntok/32), 1)
+	c.Units, c.Occ = c.Grid, 8
+	c.CC, c.SFU, c.Dep = 32*float64(dv)*s*3.0, 32*s, 1.0
+	c.HBM = ntok*float64(dv+1)*4*s + ntok*float64(dv)*2
+	c.L2, c.Graph = c.HBM, graph
 	return 2
 }
 

@@ -150,12 +150,12 @@ func lsSplitK(M, N, K, gr float64) (launch, bool) {
 		return launch{}, false
 	}
 	l := newLaunch()
-	l.grid = math.Ceil(1.0 * M * N / 4096)
-	l.units, l.occ = l.grid, 8
-	l.hbm = 1.0 * M * N * (4*split + 2)
-	l.l2 = l.hbm
-	l.cc = 4096 * split
-	l.graph = gr
+	l.Grid = math.Ceil(1.0 * M * N / 4096)
+	l.Units, l.Occ = l.Grid, 8
+	l.HBM = 1.0 * M * N * (4*split + 2)
+	l.L2 = l.HBM
+	l.CC = 4096 * split
+	l.Graph = gr
 	return l, true
 }
 
@@ -238,11 +238,11 @@ func (o *msaOp) decIndex(bs, step, gr float64) launch {
 	units := bs * nkc
 	kvc := L / nkc
 	l := newLaunch()
-	l.grid, l.occ, l.units = units, 4, units
-	l.tcBF16 = 2 * 16 * 128 * kvc
-	l.cc = kvc * o.nidx * 3
-	l.hbm = bs*L*128*2 + bs*o.nidx*nblk*4
-	l.l2, l.graph = l.hbm, gr
+	l.Grid, l.Occ, l.Units = units, 4, units
+	l.TCBF16 = 2 * 16 * 128 * kvc
+	l.CC = kvc * o.nidx * 3
+	l.HBM = bs*L*128*2 + bs*o.nidx*nblk*4
+	l.L2, l.Graph = l.HBM, gr
 	return l
 }
 
@@ -256,21 +256,21 @@ func (o *msaOp) decPartial(bs, step, gr float64) launch {
 	ntc := o.decNtc(bs)
 	units := bs * o.nidx * ntc
 	l := newLaunch()
-	l.grid, l.occ, l.units = units, 4, units
-	l.cc = nblk / ntc * 40
-	l.hbm = bs * o.nidx * (nblk + ntc*32) * 4
-	l.l2, l.graph = l.hbm, gr
+	l.Grid, l.Occ, l.Units = units, 4, units
+	l.CC = nblk / ntc * 40
+	l.HBM = bs * o.nidx * (nblk + ntc*32) * 4
+	l.L2, l.Graph = l.HBM, gr
 	return l
 }
 
 func (o *msaOp) decMerge(bs, gr float64) launch {
 	ntc := o.decNtc(bs)
 	l := newLaunch()
-	l.grid = bs * o.nidx
-	l.occ, l.units = 4, l.grid
-	l.cc = ntc * 16 * 40
-	l.hbm = bs * o.nidx * (ntc*32 + 16) * 4
-	l.l2, l.graph = l.hbm, gr
+	l.Grid = bs * o.nidx
+	l.Occ, l.Units = 4, l.Grid
+	l.CC = ntc * 16 * 40
+	l.HBM = bs * o.nidx * (ntc*32 + 16) * 4
+	l.L2, l.Graph = l.HBM, gr
 	return l
 }
 
@@ -288,13 +288,13 @@ func (o *msaOp) decGQA(bs, step, gr float64) launch {
 	per := ksel / ntc2
 	gath := units * per * 2 * 128 * o.ekv
 	l := newLaunch()
-	l.grid, l.occ, l.units = units, 4, units
-	l.tcBF16 = 2 * 16 * per * 2 * 128
-	l.sfu = 16 * per
-	l.cc = 16 * per * 4
-	l.hbm = gath + bs*hq*128*2 + ntc2*bs*hq*(128+1)*4
-	l.l2 = gath * 1.0
-	l.graph = gr
+	l.Grid, l.Occ, l.Units = units, 4, units
+	l.TCBF16 = 2 * 16 * per * 2 * 128
+	l.SFU = 16 * per
+	l.CC = 16 * per * 4
+	l.HBM = gath + bs*hq*128*2 + ntc2*bs*hq*(128+1)*4
+	l.L2 = gath * 1.0
+	l.Graph = gr
 	return l
 }
 
@@ -302,11 +302,11 @@ func (o *msaOp) decAMerge(bs, gr float64) launch {
 	hq := o.hq
 	ntc2 := o.decNtc2(bs)
 	l := newLaunch()
-	l.grid = bs * hq
-	l.occ, l.units = 8, l.grid
-	l.cc = ntc2 * 128 * 4
-	l.hbm = ntc2*bs*hq*(128+1)*4 + bs*hq*128*2
-	l.l2, l.graph = l.hbm, gr
+	l.Grid = bs * hq
+	l.Occ, l.Units = 8, l.Grid
+	l.CC = ntc2 * 128 * 4
+	l.HBM = ntc2*bs*hq*(128+1)*4 + bs*hq*128*2
+	l.L2, l.Graph = l.HBM, gr
 	return l
 }
 
@@ -325,14 +325,14 @@ func (o *msaOp) ctxIndex(bs, isl, step float64) launch {
 	pairs := 64 * kvMean
 	trips := kvMean / 128.0
 	l := newLaunch()
-	l.grid, l.occ, l.units = units, 2.0, units
-	l.tcBF16 = 2 * pairs * 128
-	l.cc = pairs * 4
-	l.uGdep = 2 * trips
-	l.skew = kvMax / kvMean
-	l.hbm = bs*L*128*2 + T*nidx*128*2 + nidx*T*nblk*4
-	l.l2 = units*kvMean*128*2 + nidx*T*nblk*4
-	l.graph = 0
+	l.Grid, l.Occ, l.Units = units, 2.0, units
+	l.TCBF16 = 2 * pairs * 128
+	l.CC = pairs * 4
+	l.UGdep = 2 * trips
+	l.Skew = kvMax / kvMean
+	l.HBM = bs*L*128*2 + T*nidx*128*2 + nidx*T*nblk*4
+	l.L2 = units*kvMean*128*2 + nidx*T*nblk*4
+	l.Graph = 0
 	return l
 }
 
@@ -345,12 +345,12 @@ func (o *msaOp) ctxTopk(bs, isl, step float64) launch {
 	vb := math.Ceil((step + isl/2 + 128) / 128)
 	tk := math.Ceil(vb / 64)
 	l := newLaunch()
-	l.grid, l.occ, l.units = units, 8.0, units
-	l.cc = tk * 64 * 27 * 6
-	l.uChain = tk * 27
-	l.skew = math.Ceil(nblk/64) / tk
-	l.hbm = nidx * T * (nblk/2 + step/128/2 + 16) * 4
-	l.l2, l.graph = l.hbm, 0
+	l.Grid, l.Occ, l.Units = units, 8.0, units
+	l.CC = tk * 64 * 27 * 6
+	l.UChain = tk * 27
+	l.Skew = math.Ceil(nblk/64) / tk
+	l.HBM = nidx * T * (nblk/2 + step/128/2 + 16) * 4
+	l.L2, l.Graph = l.HBM, 0
 	return l
 }
 
@@ -364,16 +364,16 @@ func (o *msaOp) ctxGQA(bs, isl, step float64) launch {
 	gath := units * kselMean * 2 * 128 * o.ekv
 	hbm := math.Min(gath, bs*kvh*L*2*128*o.ekv) + T*hq*128*2*2
 	l := newLaunch()
-	l.grid, l.occ, l.units = units, 2.0, units
-	l.tcBF16 = 2 * bh * kselMean * 2 * 128
-	l.sfu = bh * kselMean
-	l.cc = bh*kselMean*4 + 0
+	l.Grid, l.Occ, l.Units = units, 2.0, units
+	l.TCBF16 = 2 * bh * kselMean * 2 * 128
+	l.SFU = bh * kselMean
+	l.CC = bh*kselMean*4 + 0
 	if o.ekv == 1 {
-		l.cc = bh*kselMean*4 + kselMean*2*128
+		l.CC = bh*kselMean*4 + kselMean*2*128
 	}
-	l.uGdep = 3 * kselMean / 128
-	l.skew = kselMax / kselMean
-	l.hbm, l.l2, l.graph = hbm, gath+hbm, 0
+	l.UGdep = 3 * kselMean / 128
+	l.Skew = kselMax / kselMean
+	l.HBM, l.L2, l.Graph = hbm, gath+hbm, 0
 	return l
 }
 

@@ -198,12 +198,12 @@ func (o *fa4Op) at(e *coefs, b, sq, sk int, c fa4Call, gr float64) (float64, flo
 	n := 0
 	m := &o.buf[n]
 	*m = newLaunch()
-	m.grid, m.occ, m.units = units, 1.0, units
-	m.tcFP8 = tc
-	m.cc, m.sfu, m.skew = perCC*itMean, perSFU*itMean, skew
-	m.hbm, m.l2, m.dep = hbm, l2, dep
-	m.ilp = float64(max(nwg, 1))
-	m.uChain, m.uGdep, m.graph = 0.0*itMean, 0.0*itMean, gr
+	m.Grid, m.Occ, m.Units = units, 1.0, units
+	m.TCFP8 = tc
+	m.CC, m.SFU, m.Skew = perCC*itMean, perSFU*itMean, skew
+	m.HBM, m.L2, m.Dep = hbm, l2, dep
+	m.ILP = float64(max(nwg, 1))
+	m.UChain, m.UGdep, m.Graph = 0.0*itMean, 0.0*itMean, gr
 	n++
 	if c.s > 1 { // fa3_combine
 		kK := 128
@@ -217,15 +217,15 @@ func (o *fa4Op) at(e *coefs, b, sq, sk int, c fa4Call, gr float64) (float64, flo
 		nrow := int64(b*sq) * int64(o.hq)
 		cb := &o.buf[n]
 		*cb = newLaunch()
-		cb.grid = float64(max(((nrow+int64(kM)-1)/int64(kM))*int64(ceilDiv(dv, kK)), 1))
-		cb.units, cb.occ = cb.grid, 4.0
-		cb.cc = float64(c.s*kM*kK) * 3.0
-		cb.sfu = float64(c.s * kM)
+		cb.Grid = float64(max(((nrow+int64(kM)-1)/int64(kM))*int64(ceilDiv(dv, kK)), 1))
+		cb.Units, cb.Occ = cb.Grid, 4.0
+		cb.CC = float64(c.s*kM*kK) * 3.0
+		cb.SFU = float64(c.s * kM)
 		rd := int64(c.s) * nrow * int64(dv*4+4)
 		wr := nrow * int64(dv) * 2
-		cb.hbm = float64(rd + wr)
-		cb.l2 = cb.hbm
-		cb.dep, cb.graph = 2.0, gr
+		cb.HBM = float64(rd + wr)
+		cb.L2 = cb.HBM
+		cb.Dep, cb.Graph = 2.0, gr
 		n++
 	}
 	G, H := e.seq(o.buf[:n])
