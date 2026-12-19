@@ -306,6 +306,11 @@ type deltaDriver struct {
 	// ends[q] is batch q's index in endLog.
 	issued, done int
 	ends         []int
+	// widths[q] is batch q's steady width (engine.SteadyDelta.RowWidth): above one, its steady
+	// decoders verified drafts and each emitted one token plus those its carry accepted.
+	widths []int32
+	// rule is the acceptance rule every delta batch's outcome states (engine.Outcome.Steady).
+	rule engine.SteadyOutcome
 }
 
 // steadyStint is a run of a request's steady entries: the delta batches from..to-1 (to is
@@ -393,6 +398,11 @@ func (d *EngineDriver) applySteady(b engine.Batch, res engine.Result, seq, cur i
 		panic(fmt.Sprintf("engine driver: delta batch %d applied out of order", seq))
 	}
 	d.delta.ends = append(d.delta.ends, cur)
+	w := 1
+	if b.Steady != nil {
+		w = b.Steady.RowWidth()
+	}
+	d.delta.widths = append(d.delta.widths, int32(w))
 	explicit := func(id string) {
 		if r := d.reqs[id]; r != nil {
 			d.settle(r, seq)
@@ -404,6 +414,16 @@ func (d *EngineDriver) applySteady(b engine.Batch, res engine.Result, seq, cur i
 		except = len(res.Steady.Except)
 		for _, id := range res.Steady.Except {
 			explicit(id)
+			if r := d.reqs[id]; r != nil && w > 1 {
+				// A steady drafter the result lists: its verify here takes its step of the
+				// carry, and apply writes what it emitted, which the carry must state unless
+				// the request finished (its output may end before what it accepted).
+				var n int
+				r.acceptCarry, n = d.delta.rule.AcceptStep(r.acceptCarry, w-1)
+				if got := res.Emitted[id]; got != 1+n && !finishedIn(res, id) {
+					panic(fmt.Sprintf("engine driver: batch %d: steady drafter %s emitted %d, its carry accepts %d drafts", b.ID, id, got, n))
+				}
+			}
 		}
 	}
 	for id := range res.Emitted {
@@ -454,6 +474,20 @@ func (d *EngineDriver) cover(r *driverReq, from, to int) {
 	if d.cfg.ResumeGapFromLastToken && r.resumed {
 		panic(fmt.Sprintf("engine driver: %s resumed as a steady decoder", r.req.ID))
 	}
+	if d.delta.wide(from, to) {
+		// Steady drafters: each verify emits one token plus the drafts its carry accepts, in
+		// verify order (RFC delta-engine-contract, section 5, A4, step 4).
+		for q := from; q < to; q++ {
+			k := 1
+			if w := int(d.delta.widths[q]); w > 1 {
+				var n int
+				r.acceptCarry, n = d.delta.rule.AcceptStep(r.acceptCarry, w-1)
+				k += n
+			}
+			d.decodeStep(r, e0+q-from, k)
+		}
+		return
+	}
 	if d.cfg.StreamInterval > 1 {
 		// Grouped delivery: each step is written as apply writes a grouped one-token step, its
 		// own ITL entry (not a client chunk), then the client's view (deliver), which sends a
@@ -481,6 +515,54 @@ func (d *EngineDriver) cover(r *driverReq, from, to int) {
 	r.emitted += k
 }
 
+// wide reports whether any of delta batches from..to-1 ran steady drafters (a width above one).
+func (dd *deltaDriver) wide(from, to int) bool {
+	for _, w := range dd.widths[from:to] {
+		if w > 1 {
+			return true
+		}
+	}
+	return false
+}
+
+// finishedIn reports whether res finishes request id.
+func finishedIn(res engine.Result, id string) bool {
+	for _, f := range res.Finished {
+		if f.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// decodeStep writes a decode step of r that emitted k tokens at endLog[cur], not its first and
+// not after a preemption, as apply writes one: a one-token step joins r's run (flushRun), a step
+// of more tokens is one ITL entry of its own, and under StreamInterval the client's view is
+// delivered.
+func (d *EngineDriver) decodeStep(r *driverReq, cur, k int) {
+	end := d.endLog[cur]
+	grouped := d.cfg.StreamInterval > 1
+	if k == 1 && !grouped {
+		if r.runLen > 0 && (r.runStart+r.runLen != cur || r.lastEnd != d.endLog[cur-1]) {
+			d.flushRun(r)
+		}
+		if r.runLen == 0 {
+			r.runStart, r.runPrev = cur, r.lastEnd
+		}
+		r.runLen++
+	} else {
+		d.flushRun(r)
+		gap := end - r.lastEnd + int64(k)*d.cfg.OutputTokenProcessingTime
+		r.req.AppendStepGap(gap, k, !grouped)
+	}
+	r.resumed = false
+	r.lastEnd = end
+	if grouped {
+		d.deliver(r, k, end, false, r.req.ITL[len(r.req.ITL)-1])
+	}
+	r.emitted += k
+}
+
 // stagedBatch is a pipelined runner step's sampling requests, the requests its schedule freed
 // (preempted, or finished since the schedule before), and when it left the last stage.
 type stagedBatch struct {
@@ -493,6 +575,13 @@ type stagedBatch struct {
 func NewEngineDriver(eng engine.Engine, cfg EngineDriverConfig) *EngineDriver {
 	d := &EngineDriver{eng: eng, cfg: cfg, Horizon: cfg.Horizon, Metrics: NewMetrics(),
 		reqs: map[string]*driverReq{}}
+	if sp, ok := eng.(engine.SpeculativeDeltas); ok {
+		// The driver reads a steady drafter's tokens from the outcome's rule (RFC
+		// delta-engine-contract, section 5, A4): cover replays each request's carry.
+		if err := sp.SetSpeculativeDeltas(true); err != nil {
+			panic(fmt.Sprintf("engine driver: %v", err))
+		}
+	}
 	if _, _, err := engine.Deltas(eng); err != nil {
 		panic(fmt.Sprintf("engine driver: %v", err))
 	}
@@ -921,7 +1010,7 @@ func (e *driverStepEnd) run(d *EngineDriver) {
 	}
 	fb := d.inFlight[0]
 	d.inFlight = d.inFlight[1:]
-	res, err := d.completeBatch(fb, d.outcome(fb.b), e.at)
+	res, err := d.completeBatch(fb, d.outcome(fb), e.at)
 	if err != nil {
 		if d.engineRefused(err, e.at) {
 			return
@@ -936,19 +1025,30 @@ func (e *driverStepEnd) run(d *EngineDriver) {
 // verified drafts, how many the target accepted. The count is the compatibility engine's carry
 // rule (commitDecodeTokens): the request accrues α x drafts each step it verifies, and is told
 // the whole part, so the long-run mean is exactly α of the drafts, deterministically (INV-6).
-func (d *EngineDriver) outcome(b engine.Batch) engine.Outcome {
+func (d *EngineDriver) outcome(fb driverBatch) engine.Outcome {
 	var out engine.Outcome
 	if d.cfg.Acceptance <= 0 {
 		return out
 	}
+	if fb.seq >= 0 {
+		// A delta batch's steady drafters accept by the rule, each by its own carry, which the
+		// engine and cover replay; only the listed rows are walked here (RFC
+		// delta-engine-contract, section 5, A4, step 3).
+		d.delta.rule.Alpha = d.cfg.Acceptance
+		out.Steady = &d.delta.rule
+	}
+	b := fb.b
 	for _, s := range b.Reqs {
 		r := d.reqs[s.ID]
 		if r == nil || s.Drafts <= 0 {
 			continue
 		}
-		r.acceptCarry += float64(d.cfg.Acceptance * float64(s.Drafts))
-		n := min(int(r.acceptCarry), s.Drafts)
-		r.acceptCarry -= float64(n)
+		if fb.seq >= 0 {
+			// Its steady verifies before this one take their steps of the carry first.
+			d.settle(r, fb.seq)
+		}
+		var n int
+		r.acceptCarry, n = engine.SteadyOutcome{Alpha: d.cfg.Acceptance}.AcceptStep(r.acceptCarry, s.Drafts)
 		if n > 0 {
 			if out.Accepted == nil {
 				out.Accepted = map[string]int{}
@@ -1069,7 +1169,7 @@ func (d *EngineDriver) kick(now int64) {
 		d.noteStep(now)
 		d.admit(b, now, start)
 		if d.cfg.ApplyAtStepStart {
-			res, err := d.completeBatch(driverBatch{b: b, seq: seq}, d.outcome(b), end)
+			res, err := d.completeBatch(driverBatch{b: b, seq: seq}, d.outcome(driverBatch{b: b, seq: seq}), end)
 			if err != nil {
 				if d.engineRefused(err, now) {
 					return

@@ -316,7 +316,7 @@ func (b Batch) Requests() int {
 func (b Batch) Tokens() int {
 	n := 0
 	if b.Steady != nil {
-		n = b.Steady.Count // a steady decoder runs one token
+		n = b.Steady.Count * b.Steady.RowWidth() // a steady decoder runs its width of tokens
 	}
 	for _, r := range b.Reqs {
 		n += r.Tokens

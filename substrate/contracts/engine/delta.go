@@ -53,6 +53,14 @@ func Deltas(e Engine) (DeltaScheduler, DeltaCompleter, error) {
 	return nil, nil, nil
 }
 
+// SpeculativeDeltas is an engine with the delta capability that states a verify's steady
+// decoders as steady drafters (SteadyDelta.Width above one) only for a reader that opts in: one
+// that reads a covered drafter's tokens from the batch's Outcome.Steady rule, not as one. The
+// reader calls it before the first batch; an engine that does not speculate ignores it.
+type SpeculativeDeltas interface {
+	SetSpeculativeDeltas(on bool) error
+}
+
 // DeltaGate is an engine with the delta capability that can decline it for the configuration it
 // was built with (Deltas then returns nils): an engine whose steps a simulator must read request by
 // request, such as one split into pipeline stages, or one whose cost model cannot price steady

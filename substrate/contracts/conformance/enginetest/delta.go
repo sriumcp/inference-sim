@@ -1,6 +1,7 @@
 package enginetest
 
 import (
+	"fmt"
 	"slices"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
@@ -16,11 +17,42 @@ type Differ struct {
 	prevAll    map[string]bool             // every request the previous non-empty batch ran
 	prevSteady map[string]engine.Scheduled // its steady decoders
 	steady     map[engine.BatchID][]string // each batch in flight's steady decoders, ascending
+	// Width, above one, states verifies of Width-1 drafts as steady drafters
+	// (engine.SteadyDelta.Width): a drafter is steady again when its Computed advanced by what
+	// its previous result committed (committed, read from Result), and a result covers it when it
+	// emitted one token plus the drafts the outcome's rule accepted (Accepted).
+	Width     int
+	committed map[string]int
+	// Accepted is each covered drafter's accepted drafts for the result being read, set by the
+	// caller (DeltaFIFO) before Result.
+	Accepted map[string]int
+	// List and Except, when set, are a test's choice of what the contract lets an engine state
+	// either way: List keeps an entry that could be steady listed in batch b (it leaves the steady
+	// set), and Except lists a steady decoder's result that could be covered.
+	List, Except func(id string, b engine.BatchID) bool
 }
 
-func steadyEntry(s engine.Scheduled) bool {
-	return s.Tokens == 1 && s.Drafts == 0 && s.CachedTokens == 0 && !s.PrefixLookup &&
+func steadyEntry(s engine.Scheduled, w int) bool {
+	return s.Tokens == w && s.Drafts == w-1 && s.CachedTokens == 0 && !s.PrefixLookup &&
 		s.PromptLen > 0 && s.Computed >= s.PromptLen
+}
+
+// width is the tokens a steady entry runs.
+func (d *Differ) width() int { return max(d.Width, 1) }
+
+// next is the Computed of p's entry that continues it.
+func (d *Differ) next(p engine.Scheduled) (int, bool) {
+	if d.width() == 1 {
+		return p.Computed + 1, true
+	}
+	c, ok := d.committed[p.ID]
+	return p.Computed + c, ok && c > 0
+}
+
+// continues reports whether entry c continues steady entry p.
+func (d *Differ) continues(p, c engine.Scheduled) bool {
+	n, ok := d.next(p)
+	return ok && c.Computed == n && c.PromptLen == p.PromptLen
 }
 
 // Batch returns full batch b stated as a delta.
@@ -34,15 +66,18 @@ func (d *Differ) Batch(b engine.Batch) engine.Batch {
 	var rest []engine.Scheduled
 	for _, s := range b.Reqs {
 		all[s.ID] = true
-		if steadyEntry(s) && d.prevAll[s.ID] {
+		if steadyEntry(s, d.width()) && d.prevAll[s.ID] && (d.List == nil || !d.List(s.ID, b.ID)) {
 			cur[s.ID] = s
 			continue
 		}
 		rest = append(rest, s)
 	}
 	delta := &engine.SteadyDelta{Count: len(cur)}
+	if d.Width > 1 {
+		delta.Width = d.Width
+	}
 	for id, p := range d.prevSteady {
-		if c, ok := cur[id]; !ok || c.Computed != p.Computed+1 || c.PromptLen != p.PromptLen {
+		if c, ok := cur[id]; !ok || !d.continues(p, c) {
 			delta.Left = append(delta.Left, id)
 		}
 	}
@@ -54,7 +89,7 @@ func (d *Differ) Batch(b engine.Batch) engine.Batch {
 	slices.Sort(ids)
 	for _, id := range ids {
 		c := cur[id]
-		if p, ok := d.prevSteady[id]; !ok || c.Computed != p.Computed+1 || c.PromptLen != p.PromptLen {
+		if p, ok := d.prevSteady[id]; !ok || !d.continues(p, c) {
 			delta.Joined = append(delta.Joined, c)
 		}
 	}
@@ -84,9 +119,20 @@ func (d *Differ) Result(id engine.BatchID, r engine.Result) engine.Result {
 	for k, v := range r.Emitted {
 		emitted[k] = v
 	}
+	if d.Width > 1 {
+		if d.committed == nil {
+			d.committed = map[string]int{}
+		}
+		for k, v := range r.Emitted {
+			d.committed[k] = v
+		}
+		for _, f := range r.Finished {
+			delete(d.committed, f.ID)
+		}
+	}
 	out := &engine.SteadyResult{}
 	for _, s := range steady {
-		if n, ok := emitted[s]; ok && n == 1 && !firsts[s] {
+		if n, ok := emitted[s]; ok && n == 1+d.Accepted[s] && !firsts[s] && (d.Except == nil || !d.Except(s, id)) {
 			delete(emitted, s)
 			continue
 		}
@@ -111,6 +157,28 @@ func (d *Differ) Result(id engine.BatchID, r engine.Result) engine.Result {
 type DeltaFIFO struct {
 	*FIFO
 	differ Differ
+	// specOn is SetSpeculativeDeltas; carry is each request's acceptance carry
+	// (engine.SteadyOutcome), stepped at each verify, listed or steady, in verify order; listed
+	// are each batch in flight's listed drafters.
+	specOn bool
+	carry  map[string]float64
+	listed map[engine.BatchID][]engine.Scheduled
+}
+
+// SetChoices sets the Differ's List and Except (Differ).
+func (f *DeltaFIFO) SetChoices(list, except func(id string, b engine.BatchID) bool) {
+	f.differ.List, f.differ.Except = list, except
+}
+
+// SetSpeculativeDeltas implements engine.SpeculativeDeltas: verifies are stated as steady drafters
+// of width 1 + Drafts.
+func (f *DeltaFIFO) SetSpeculativeDeltas(on bool) error {
+	f.specOn = on
+	f.differ.Width = 0
+	if on && f.cfg.Drafts > 0 {
+		f.differ.Width = 1 + f.cfg.Drafts
+	}
+	return nil
 }
 
 // NewDeltaFIFO is NewFIFO with the delta capability.
@@ -132,11 +200,49 @@ func (f *DeltaFIFO) ScheduleDelta(now engine.Time) (engine.Batch, error) {
 	if err != nil {
 		return b, err
 	}
-	return f.differ.Batch(b), nil
+	db := f.differ.Batch(b)
+	if f.differ.Width > 1 {
+		if f.listed == nil {
+			f.listed = map[engine.BatchID][]engine.Scheduled{}
+		}
+		f.listed[db.ID] = db.Reqs
+	}
+	return db, nil
 }
 
 // CompleteDelta implements engine.DeltaCompleter.
 func (f *DeltaFIFO) CompleteDelta(id engine.BatchID, o engine.Outcome, end engine.Time) (engine.Result, error) {
+	if f.differ.Width > 1 {
+		// The full outcome: each verify steps its request's carry by the rule, in verify order;
+		// a listed drafter's count is the outcome's, which must be the rule's.
+		rule := engine.SteadyOutcome{}
+		if o.Steady != nil {
+			rule = *o.Steady
+		}
+		if f.carry == nil {
+			f.carry = map[string]float64{}
+		}
+		full := map[string]int{}
+		for _, s := range f.listed[id] {
+			if s.Drafts > 0 {
+				var n int
+				f.carry[s.ID], n = rule.AcceptStep(f.carry[s.ID], s.Drafts)
+				if q := f.byID[s.ID]; q != nil && !q.done && n != o.Accepted[s.ID] {
+					// A request the host dropped is read with none.
+					return engine.Result{}, fmt.Errorf("deltafifo: %s accepted %d, its carry %d", s.ID, o.Accepted[s.ID], n)
+				}
+				full[s.ID] = n
+			}
+		}
+		delete(f.listed, id)
+		f.differ.Accepted = map[string]int{}
+		for _, sid := range f.differ.steady[id] {
+			var n int
+			f.carry[sid], n = rule.AcceptStep(f.carry[sid], f.differ.Width-1)
+			full[sid], f.differ.Accepted[sid] = n, n
+		}
+		o = engine.Outcome{Accepted: full}
+	}
 	r, err := f.Complete(id, o, end)
 	if err != nil {
 		return r, err
@@ -145,8 +251,9 @@ func (f *DeltaFIFO) CompleteDelta(id engine.BatchID, o engine.Outcome, end engin
 }
 
 var (
-	_ engine.DeltaScheduler = (*DeltaFIFO)(nil)
-	_ engine.DeltaCompleter = (*DeltaFIFO)(nil)
+	_ engine.DeltaScheduler    = (*DeltaFIFO)(nil)
+	_ engine.SpeculativeDeltas = (*DeltaFIFO)(nil)
+	_ engine.DeltaCompleter    = (*DeltaFIFO)(nil)
 )
 
 // FullReader reads a delta engine's batches and results back in their full forms
