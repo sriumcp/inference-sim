@@ -399,6 +399,26 @@ Python is used here only as the oracle already uses it, in CI.
 - E2E residual → step-priced vs scheduling. Scheduling is the engine core, which the oracle checks.
 Every residual above its layer's floor gets a written cause, or is listed as unexplained (P2).
 
+### 8.4 Conformance ladder (revision 2.5)
+
+Every level has a reference, behavioral laws, and a test that names the first divergence. A level
+is "conformant" only when all three pass. It is "accurate" when its PREREG gate also passes.
+
+| Level | Reference (authoritative) | Laws (property / metamorphic) | Divergence report |
+|---|---|---|---|
+| L1 hardware facts | Vendor docs (cited) | Units, positivity, same-family ordering | Field and citation |
+| L2 kernel facts | Shipped binaries (sha256), compiler rules | Fuzzed parser round-trip; key completeness | Kernel name and attribute |
+| L4 dispatch | Engine and library selection source; public traces | Choice is stable under irrelevant inputs; argmin is optimal over its candidates | Shape, expected vs chosen kernel |
+| L3 kernel price | Measured kernel rows | Monotone in work; bandwidth and compute scaling; held-out CV | Row, term breakdown |
+| L5/L6 lowering | Engine source at the pin; committed oracle tables; meta-device op sequence if available | Op count scales with layers; TP/EP splits conserve work; DP ranks consistent | First op or launch that differs |
+| Step composition | Round-3 evaluator (multi-segment parity); step data | Σ stages of max streams; max ≤ Σ; permutation invariance | Step, stage, stream |
+| Scheduler (vLLM/SGLang ports) | Committed oracle tables; engine source | Conservation (INV-1); per-step = macro-step; no skipped events | Step, request, field |
+| Run/replay | `run` itself | INV-6, INV-13 byte identity | First differing Result field |
+| End-to-end | Public measurements at the pins (PREREG3) | Monotone in load; throughput ≤ capacity bound | Cell, metric, attributed layer (§8.3) |
+
+A fix is accepted only if it keeps every level below it conformant and does not worsen any level
+above it. Accuracy gains that break conformance anywhere are compensating errors (§2.3.3).
+
 ## 9. Migration
 
 - Round 3's `--exp-step-ir` flag, `exp_stepcost.go`, `expstep` and `sim/exp_gaps.go` are deleted
