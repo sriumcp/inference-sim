@@ -34,7 +34,7 @@ bound on its gain, additive across disjoint rows; `decompose.py`). "Rerun" is a 
 | # | mechanism | layer | owner | cells | evidence | estimated gain | proposed fix |
 |---|---|---|---|---|---|---|---|
 | 1 | **A1 run's MoE backend never reached the recipe.** `expressible()` drops env/keys BLIS can't state; the IR init is BLIS's. gpt-oss lost `VLLM_MXFP4_USE_MARLIN=1` (priced on OAI Triton, the run used Marlin MXFP4); M3's Marlin MxFp8 was never stated; MM2.5 TP4 lost `moe_backend=triton` + DeepGEMM/FI-blockscale env; `sampling` never forwarded | L6 config (harness) | **W6a, done** (`91ba96bd7`) | 65 IX (gpt-oss 43, M3 22) + MM2.5 12 | gpt-oss TP1 8k prefill: Triton 175 ms, Marlin 357 ms, measured c4 TTFT 353 ms; server.log names Marlin | share: IX TTFT 76%, tput 72%. Rerun (83 cells): IX TTFT 34.1 -> 15.0%, tput 16.0 -> 12.0%, TPOT 13.6 -> 13.6% (bias -11 -> +7%), ITL 9.6 -> 15.0% (A9 exposed) | done: `stepir.py --recipe-settings`, run_e2e forwards what BLIS did not state; derived rule M3 marlin |
-| 2 | **A9 gpt-oss Marlin decode over-priced: NOT the Marlin lowering (section 8.2).** `lower_marlin` + r11a predicts the measured Marlin MXFP4 kernel rows (v0.24, same kernel source as v0.21) at median log(pred/meas) +0.007, +0.03 at T<=5; the gpt-oss step after A1 stays +17% (c<=4) to +37..54% (c16) | open: L6/L5 step composition for gpt-oss, not L3/L4 | layered core | 43 gpt-oss | B=4 Marlin 129 us/layer vs measured-row equivalent ~134 us; B=16 348 us | ITL/TPOT on gpt-oss | per-op attribution of one gpt-oss decode step (trace tier); the mma_trans count fix (8.2) waits for a theta refit |
+| 2 | **A9 gpt-oss Marlin decode over-priced: NOT the Marlin lowering (section 8.2).** `lower_marlin` + r11a predicts the measured Marlin MXFP4 kernel rows (v0.24, same kernel source as v0.21) at median log(pred/meas) +0.007, +0.03 at T<=5; the gpt-oss step after A1 stays +17% (c<=4) to +37..54% (c16) | located (8.2a): experts role (Marlin GEMMs) x0.67 vs e2e; composition refuted; kernel rows disagree | layered core | 43 gpt-oss | B=4 Marlin 129 us/layer vs measured-row equivalent ~134 us; B=16 348 us | ITL/TPOT on gpt-oss | per-op attribution of one gpt-oss decode step (trace tier); the mma_trans count fix (8.2) waits for a theta refit |
 | 3 | **A10 CI admission at c128: capacity knife-edge, not a port bug (section 8.3).** Align-mode split and hybrid hit rule are oracle-diff-tested at the pin (sched goldens `mamba-align-*`, pass); the 159 image commits do not touch them. In BLIS, KV capacity -5.5% (util 0.95: 6.00M -> 5.66M tokens) flips Qwen3.5 whole-run hits 43% -> 0% (LRU sequential scan over warm-ups + 256 prompts) and throughput 530 -> 334 tok/s/GPU (measured ~317-330) | L6 memory accounting (+-5%) + data | data (server.log KV size) | 17 CI | TTFT stays -95% at u95: a queue mechanism remains open | CI tput (qwen3.5 +60% -> ~+5%) once capacity is known | CI server.log "GPU KV cache size"; not stateable as a fix without it |
 | 4 | **A4 M3 prefill kernels** (cute_dsl MoE priced as Triton; MXFP8 as bf16 over 1-byte weights; MSA lowered at v0.24 params; all guessed) | L3/L4 kernel | layered core | 22 IX | excess grows with ISL, ~1/TP; Marlin (A1) adds 70 ms at 8k (217 -> 288) but measured is 448-525 ms | IX TTFT share 29% before A1; after A1 the M3 TTFT ratio moves only 0.51 -> 0.55 (TP8): A4 is the remaining driver | kernel rows for MSA prefill and Marlin MxFp8 MoE at M >= 1k; CI trace tier for the op sequence of the custom image |
 | 5 | **A2 MM2.5 TP4 PIECEWISE decode host over-PRICED, not over-counted (section 8.1).** Counts at the pin match the recipe (piece glue 1 + 12; FA attention pair ~20 + 21; the FlashInfer-XQA pair the run states is larger). The earlier "4x over-count" compared the pair count with the kv-update half and was wrong | θ HostCPU (`t_frame`, a cheap metadata-binding class) | layered core (θ) | 12 IX | ~4150 host units per step; measured ITL needs <= ~1.9 us per unit vs t_pyop 2.96 | IX ITL share 31%, TPOT 25% | identify `t_frame` (CPU microbenchmark on the serving CPU class, or PIECEWISE-vs-FULL step pairs); W4 carries counts in three classes |
@@ -190,6 +190,25 @@ bounds the mean unit at <= ~1.9 us. So the residual is the unit price, which a C
 - With the lowering validated on measured rows (gpt-oss B=4 Marlin 129 us/layer against the ~134 us that the measured E=896 row at
   T=1, scaled by weight bytes, implies), the gpt-oss post-A1 ITL excess is not in the MoE kernel. Open: per-op attribution of a
   gpt-oss decode step.
+
+### 8.2a A9 located (W4, layered core): the experts role, not composition
+- Per-role prices of a gpt-oss Marlin decode step (`TestLayeredMarlinRoleReport`, BLIS_A9_REPORT=1; the core's
+  Overlap equals the roles' device sum, `TestLayeredMarlinDecodeStepIsTheSumOfItsRoles`): a full-graph decode
+  step is device-bound (host 54 us, launched ahead), so L6/L5 composition adds nothing. TP1 B=4 ctx 1500:
+  7154 us = experts 4846 (Marlin w13 67 + w2 44 + 7 small launches 24 us per layer) + linear 734 + attention 547 +
+  lm_head 278 + router 240 + AR-norm 232 + kv_write 127 + rotary 114. BLIS today: 6051 (grouped_moe 3005).
+- Measured c4 ITL by TP against the role split (`w4/a9_decompose.py`): measured = 0.668 x experts + rest + 631 us
+  fits TP 1/2/4/8 to -38/+78/-17/-24 us (or 0.580 x experts + 1.462 x rest). The TP-proportional excess is the
+  experts role's Marlin GEMMs, priced ~1.5x what the served step implies; the rest is not over-priced.
+- At B=64 the Marlin GEMM is priced compute-bound: tensor (16 rows, mma.sync at eps_mma2) plus dequant summed
+  (ILP 1), 434 us for w13 against a 249 us HBM bound.
+- The block-size-8 count fix does not survive a kernel-row refit (r4w4b8-physical-safe, r11a argv, warm start
+  r11a, `BLIS_MARLIN_BLOCK8=1`): S2 median over 179 families .157 -> .164, vLLM Marlin in-sample .057 -> .139
+  (bias +.015 -> -.060), int4 .066 -> .115; eps_mma2 stays .384 (shared). It moves TP1 B=4 7154 -> 6325 us but is
+  rejected at the kernel level. Switch kept off (Go `moe.MarlinBlock8Rows`, Python `BLIS_MARLIN_BLOCK8`).
+- So the kernel rows (Marlin at E 384/896, K 7168/3584) and the gpt-oss step (E 128, K 2880) disagree on
+  Marlin. No code-analysis fix passes both levels. Data that settles it: Marlin MXFP4 rows at the gpt-oss shape,
+  M <= 64 (section 5).
 
 ### 8.3 A10: align-mode scheduling and the Qwen3.5 queue
 - Port fidelity: `engines/vllm/core/sched/mamba_split.go` is derived from `scheduler.py:461-499,597-700@3b3ffc97`, and the

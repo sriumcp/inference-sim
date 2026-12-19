@@ -15,8 +15,10 @@ import (
 
 // Harness prices problems the way the layered core does (Layer 4 choice with an argmin env, Layer 3
 // motifs, the waves Pricer at the θ of record), without the core: the parity tests' common path.
-// Facts are empty (the round-3 lowerings read no compiled fact).
+// Facts are empty unless Source is set (the round-3 lowerings read no compiled fact; Marlin reads
+// its register count from the engine's Layer 2 source).
 type Harness struct {
+	Source  facts.Source
 	Rows    []facts.Row
 	Chooser dispatch.Chooser
 	Ctx     dispatch.Ctx
@@ -40,15 +42,24 @@ type henv struct {
 	p *op.Problem
 }
 
-func (e *henv) Facts(facts.Instance) (facts.KernelFacts, error) { return facts.KernelFacts{}, nil }
+func (e *henv) Facts(inst facts.Instance) (facts.KernelFacts, error) {
+	if e.h.Source == nil {
+		return facts.KernelFacts{}, nil
+	}
+	return e.h.Source.Facts(facts.KeyOf(e.h.Rows[e.p.Row], inst))
+}
 
 func (e *henv) Price(inst facts.Instance) (motif.Priced, error) {
-	G, H, err := e.h.cost(e.p, inst)
+	f, err := e.Facts(inst)
+	if err != nil {
+		return motif.Priced{}, err
+	}
+	G, H, err := e.h.cost(e.p, inst, f)
 	return motif.Priced{Device: G, Host: H}, err
 }
 
-func (h *Harness) cost(p *op.Problem, inst facts.Instance) (G, H float64, err error) {
-	ws, err := motifs.Coster{}.CostAll(inst, p.Desc.Shape, p.Load, facts.KernelFacts{}, &h.env, nil)
+func (h *Harness) cost(p *op.Problem, inst facts.Instance, f facts.KernelFacts) (G, H float64, err error) {
+	ws, err := motifs.Coster{}.CostAll(inst, p.Desc.Shape, p.Load, f, &h.env, nil)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -74,7 +85,11 @@ func (h *Harness) Price(t testing.TB, probs []op.Problem) (G, H float64) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		g, hh, err := h.cost(p, ch.Instance())
+		f, err := (&henv{h: h, p: p}).Facts(ch.Instance())
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, hh, err := h.cost(p, ch.Instance(), f)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -86,3 +101,41 @@ func (h *Harness) Price(t testing.TB, probs []op.Problem) (G, H float64) {
 
 // View is a fresh read of the harness's θ (for tests that check a term directly).
 func (h *Harness) View() theta.View { return h.th.Read() }
+
+// Priced is one work vector of a problem with its price (diagnostics).
+type Priced struct {
+	Instance facts.Instance
+	Work     motif.Work
+	Price    motif.Priced
+}
+
+// Detail is every work vector of probs with its price, in launch order.
+func (h *Harness) Detail(t testing.TB, probs []op.Problem) []Priced {
+	t.Helper()
+	var out []Priced
+	for i := range probs {
+		p := &probs[i]
+		q := dispatch.Query{Row: h.Rows[p.Row], Desc: p.Desc, Ctx: h.Ctx}
+		e := &henv{h: h, p: p}
+		ch, err := h.Chooser.Choose(&q, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := e.Facts(ch.Instance())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ws, err := motifs.Coster{}.CostAll(ch.Instance(), p.Desc.Shape, p.Load, f, &h.env, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range ws {
+			if w == (motif.Work{}) {
+				continue
+			}
+			v := h.th.Read()
+			out = append(out, Priced{Instance: ch.Instance(), Work: w, Price: waves.Pricer{}.Price(w, &h.env, &v)})
+		}
+	}
+	return out
+}

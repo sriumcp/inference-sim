@@ -74,6 +74,16 @@ Done (vertical slice, gpt-oss-120b on H200, TP 1-8, `pricing: {core: layered}`):
   mean |err| TTFT/ITL/TPOT/tput: standard 16.7/12.1/10.1/15.9%, layered 15.3/21.1/16.2/15.4%, round-3 hook
   38.0/9.1/15.4/26.1% (pre-A1). Layered ITL bias +19% (TP1 +33%, TP8 +7%) = round 3's A9 gap.
 
-Next: (1) A9 per-op attribution of a TP1 Marlin decode step (the r3 harness needs the moe.Facts source to
-price Marlin); (2) θ refit on kernel rows with `moe.MarlinBlock8Rows` on, kernel CV; (3) host counts from
-attrib/host_counts_l6.json; (4) widen by error share; (5) the sampler path once the score's sampling knob lands.
+Session 2 (A9):
+- The round-3 harness takes a Layer 2 source (`r3.Harness.Source`; the engine's `moe.Facts` prices Marlin).
+- A9 is located in the experts role (ATTRIBUTION_R4 §8.2a). The step is device-bound, and its Overlap is the sum
+  of the roles. Measured c4 ITL = 0.668 x experts + rest + 631 us across TP 1-8 (`w4/a9_decompose.py`).
+  Composition is refuted as the cause.
+- Block-8 refit (r4w4b8-physical-safe, log /tmp/w4/refit-b8.log, checkpoint
+  ~/.cache/blis-invariance/breadth/ckpt-h200_sxm-r4w4b8-physical-safe): rejected at the kernel level (S2 .157 -> .164,
+  vLLM Marlin in-sample .057 -> .139). θ of record stays r11a. No pricing change, so the score is unchanged.
+
+Next: (1) A9 needs Marlin MXFP4 kernel rows at the gpt-oss shape (E 128, K 2880, M <= 64), or a code-level reason
+why gpt-oss's exec config or split-K differs from the E 384/896 rows. Until then, nothing in Marlin moves.
+(2) Host counts from attrib/host_counts_l6.json. (3) Widen by error share. (4) The sampler path, once the score's
+sampling knob lands (fork/exp/r4-int and r4-score had nothing new at this session).
