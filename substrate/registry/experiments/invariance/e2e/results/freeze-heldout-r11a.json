@@ -1,0 +1,10 @@
+{
+ "head": "bb0465505cab09aee5f22cb54282c1cc2112c00b",
+ "theta": "breadth/results/breadth-h200_sxm-r11a-physical-safe.json",
+ "theta_sha256": "33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343",
+ "cells": "e2e/cells_heldout.yaml",
+ "cells_sha256": "c8e13ddd1d00f994a41e0e1f6ef4c314ed0be8729f9506b3dcb3847fcbb55ce0",
+ "run_e2e_sha256": "2688e29b7720ec7015665849d18709ac633acd963128d2063c6ccf380334a33d",
+ "frozen_at": "2026-12-19T06:18:31+00:00",
+ "note": "Written before any held-out measured value was read (PREREG2 section 7). Held-out scored once."
+}
