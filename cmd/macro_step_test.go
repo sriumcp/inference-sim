@@ -103,6 +103,8 @@ func TestMacroStepping_EveryFeatureIsItsPerStepRun(t *testing.T) {
 	ex, _ := filepath.Abs("../examplescenarios")
 	ai, _ := filepath.Abs(testScenarios)
 	gen := macroScenarios(t)
+	spec, _ := filepath.Abs("../testdata/scenarios")
+	gate, _ := filepath.Abs("../testdata/bytegate/scenarios")
 	load := []string{"--rate", "20", "--num-requests", "120"}
 	cases := map[string][]string{
 		"base":    {"--scenario", "llama-3.1-70b-instruct-h200-fp8-vllm-tp4.yaml", "--scenarios", ai},
@@ -116,6 +118,11 @@ func TestMacroStepping_EveryFeatureIsItsPerStepRun(t *testing.T) {
 		"cluster": {"--scenario", "gpt-oss-120b-h100-fp4-vllm-tp2-2node.yaml", "--scenarios", ex, "--num-instances", "4"},
 		"sglang":  {"--scenario", "qwen3.5-397b-a17b-b200-fp8-sglang-tp4.yaml", "--scenarios", ai},
 		"closed":  {"--scenario", "gpt-oss-120b-h100-fp4-vllm-tp2.yaml", "--scenarios", ex, "--concurrency", "32"},
+		// Steady drafters (RFC section 5, A4): vLLM MTP and SGLang EAGLE at acceptance rates
+		// whose carries accept some drafts and not others.
+		"mtp-35":       {"--scenario", "deepseek-v4-pro-b300-fp4-vllm-tp4-mtp2.yaml", "--scenarios", ex, "--speculative-acceptance-rate", "0.35"},
+		"mtp3-70":      {"--scenario", "glm-5-h200-tp8-mtp3.yaml", "--scenarios", spec, "--speculative-acceptance-rate", "0.7"},
+		"sglang-eagle": {"--scenario", "sglang-glm-eagle.yaml", "--scenarios", gate, "--speculative-thinking", "on", "--speculative-category", "coding"},
 	}
 	for name, args := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -128,12 +135,15 @@ func TestMacroStepping_EveryFeatureIsItsPerStepRun(t *testing.T) {
 			if !reflect.DeepEqual(macro, per) {
 				t.Fatalf("the Result differs with macro-stepping")
 			}
-			if name != "base" && name != "closed" && name != "cluster" {
+			if name != "base" && name != "closed" && name != "cluster" && name != "mtp-35" && name != "sglang-eagle" {
 				return
 			}
 			prefix := filepath.Join(t.TempDir(), "trace")
 			runMacroLeg(t, false, append(run, "--trace-output", prefix)...)
 			scen := args[:4]
+			if strings.HasPrefix(name, "mtp") || strings.HasPrefix(name, "sglang-") {
+				scen = args // the acceptance flags are the run's, which replay states again
+			}
 			replay := append([]string{"replay", "--trace-header", prefix + ".yaml", "--trace-data", prefix + ".csv"}, scen...)
 			if name == "cluster" {
 				replay = append(replay, args[4:]...)
