@@ -364,6 +364,10 @@ func OpenInputsIn(scenario string, r Repos, poolIndex int, nodePool string) (Inp
 		Devices: devices, Coefficients: sets, Rules: er, Check: er,
 		group: GroupWith(er),
 	}
+	if dep.PricingCore() == deployment.PricingLayered {
+		// Read only for a pool that selects the layered core, so no other Result records them.
+		in.Layered = r.Data.LayeredSets()
+	}
 	if r.Lower != nil {
 		if in.Lowered, err = r.Lower(in); err != nil {
 			return Inputs{}, fmt.Errorf("%s: pool %d: %w", scenario, poolIndex, err)

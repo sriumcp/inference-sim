@@ -3,8 +3,15 @@
 Growth rule: DESIGN_R4 §2.2.
 
 - Input: one `plan.LoweredLayer` (primitive, shape, kernel row, collective, stage) and the step
-  `op.Shape`: tokens, padded tokens (`Batch.PadTokens`), requests, the steady decoders as
-  `kernel.DecodeTotals` (count, context total, longest, bounded terms), and the listed requests.
-  No per-request decode list: an operator's work is a function of totals (macro-stepping, §3).
-- Output: `Problem`s (descriptor, stream, token-count flag), in launch order.
+  `op.Counts`/`op.Shape`: tokens, padded tokens (tokens + `PadTokens`), requests, every other
+  `Batch` count, this step's launch and launch change, the pass and micro-batch, the steady
+  decoders as `kernel.DecodeTotals`, and the listed prefill requests. No per-request decode
+  list: operators declare `DecodeBounds` and read totals (§3).
+- `Passes`: the drafter passes and micro-batches of a step (L5 declares the micro-batch rule
+  and draft passes; the core walks them). `Features`: what plan structure the operators
+  handle; anything else is refused.
+- `Counts` (token-count problems, memoized by the complete `Counts`) and `Context`
+  (decoder-load problems, computed each step; `ContextClass` lets layers with one geometry
+  share one computation within a step, never across steps).
+- Output: `Problem`s (own row, descriptor, load, stream), in launch order.
 - Operators: none yet. W4 adds the first (dense GEMM, attention) with citations.

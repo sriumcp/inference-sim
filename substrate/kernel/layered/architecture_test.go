@@ -6,11 +6,13 @@
 //	    the layered packages ranked below it, so Layers 2-5 never import the composer or the core.
 //	(b) only Layer 4 (layered/dispatch/** and engines/*/kernels/**) constructs a KernelChoice,
 //	    scanned over every Go file of the repository.
-//	(c) P1, over the layered core's pricing-path packages only (facts, motif, dispatch, op,
-//	    compose, the core itself, and engines/*/kernels): no time constant and no duration
-//	    conversion. Layer 1 (theta) owns θ and the one seconds-to-Duration conversion; the
-//	    memo framework holds no price. time.Duration may appear as a type (the Kernel
-//	    contract's signatures), never as a conversion or a constant.
+//	(c) P1, over the layered core's pricing-path packages (facts, motif, dispatch, op, compose,
+//	    the core itself, theta, and engines/*/kernels), by go/types: no float constant but 0
+//	    and 1 (W2 finding 20), no time constant and no duration conversion, outside one
+//	    allowlisted units file (theta/units.go, Layer 1's declared unit conversions and its one
+//	    seconds-to-Duration conversion); and no plan field the packages read holds a time.
+//	    time.Duration may appear as a type (the Kernel contract's signatures), never as a
+//	    conversion or a constant. The memo framework and the test stand-ins hold no price.
 //
 // Each rule is a function over parsed source, run on the repository and on violating snippets
 // (TestTheRulesFindViolations, the rules' standing mutation check).
@@ -19,15 +21,21 @@ package layered
 
 import (
 	"go/ast"
+	"go/constant"
+	"go/importer"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
+
+	"golang.org/x/tools/go/packages"
 )
 
 const module = "github.com/inference-sim/inference-sim"
@@ -38,6 +46,8 @@ const corePath = module + "/substrate/kernel/layered"
 // only packages of lower rank.
 var rank = map[string]int{
 	"memo": 0, "theta": 1, "facts": 2, "motif": 3, "dispatch": 4, "op": 5, "compose": 6, "": 9,
+	// test support: stand-ins for Layers 2-5, importing the layers they stand in for, never the core
+	"layeredtest": 8,
 }
 
 // pricingPath are the packages P1 holds (DESIGN_R4 §2.3: L2-L5, the composer, the core).
@@ -196,104 +206,197 @@ func TestOnlyLayer4ConstructsAKernelChoice(t *testing.T) {
 	}
 }
 
-// timeName matches a name that says it holds a time.
-var timeName = regexp.MustCompile(`(?i:second|duration|latency|delay|micro|milli|nano|usec|msec|nsec)|[a-z0-9](Us|Ms|Ns|S)$|_(us|ms|ns|s)$`)
+// planTimeName matches a plan field named for a time (a plan field counts micro-batches, so the
+// prefix "micro" alone does not say time there).
+var planTimeName = regexp.MustCompile(`(?i:second|duration|latency|delay|usec|msec|nsec)|[a-z0-9](Us|Ms|Ns)$`)
 
-// unitLiterals are the literals of a duration conversion.
-var unitLiterals = map[float64]bool{1e-9: true, 1e-6: true, 1e-3: true, 1e3: true, 1e6: true, 1e9: true}
+// unitsFile is the one file on the pricing path where a numeric constant may meet a price: Layer
+// 1's declared unit conversions.
+const unitsFile = "substrate/kernel/layered/theta/units.go"
 
-// checkP1 is rule (c) for one non-test file of a pricing-path package.
-func checkP1(file *ast.File, fset *token.FileSet) []string {
+// checkP1 is rule (c) over one package's files and their type information. Syntactically: no use
+// of package time but time.Duration as a type, no units.Seconds or FromDuration, no Duration()
+// call. By type: no float constant other than 0 and 1 anywhere (a literal, a named constant, an
+// integer constant in a float context: x * 1000000, Term{Price: 5e-6}, x := 8e-6), outside the
+// units file; and no field of the engine's plan that the package reads holds a time (a
+// time.Duration, units.Seconds or a rate per second, or a field named for a time).
+func checkP1(files []*ast.File, fset *token.FileSet, info *types.Info, root string) []string {
 	var bad []string
-	at := func(n ast.Node, what string) { bad = append(bad, fset.Position(n.Pos()).String()+": "+what) }
-	timePkg := importName(file, "time")
-	unitsPkg := importName(file, module+"/substrate/contracts/units")
-	isType := map[ast.Node]bool{} // time.Duration selectors in type position
-	ast.Inspect(file, func(n ast.Node) bool {
-		mark := func(e ast.Expr) {
-			if s, ok := e.(*ast.SelectorExpr); ok {
-				isType[s] = true
+	at := func(pos token.Pos, what string) {
+		p := fset.Position(pos)
+		if rel, err := filepath.Rel(root, p.Filename); err == nil {
+			p.Filename = filepath.ToSlash(rel)
+		}
+		bad = append(bad, p.String()+": "+what)
+	}
+	for _, file := range files {
+		if strings.HasSuffix(filepath.ToSlash(fset.Position(file.Pos()).Filename), unitsFile) {
+			continue // the declared conversions; its float constants are exempt below too
+		}
+		timePkg := importName(file, "time")
+		unitsPkg := importName(file, module+"/substrate/contracts/units")
+		isType := map[ast.Node]bool{} // time.Duration selectors in type position
+		ast.Inspect(file, func(n ast.Node) bool {
+			mark := func(e ast.Expr) {
+				if s, ok := e.(*ast.SelectorExpr); ok {
+					isType[s] = true
+				}
+			}
+			switch x := n.(type) {
+			case *ast.Field:
+				mark(x.Type)
+			case *ast.MapType:
+				mark(x.Key)
+				mark(x.Value)
+			case *ast.ArrayType:
+				mark(x.Elt)
+			case *ast.ValueSpec:
+				mark(x.Type)
+			}
+			return true
+		})
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.SelectorExpr:
+				id, ok := x.X.(*ast.Ident)
+				if !ok {
+					return true
+				}
+				if timePkg != "" && id.Name == timePkg && (x.Sel.Name != "Duration" || !isType[x]) {
+					at(x.Pos(), "uses time."+x.Sel.Name+" (a time constant or conversion)")
+				}
+				if unitsPkg != "" && id.Name == unitsPkg && (x.Sel.Name == "Seconds" || x.Sel.Name == "FromDuration") {
+					at(x.Pos(), "converts with units."+x.Sel.Name+"; Layer 1 (theta.Duration) owns the conversion")
+				}
+			case *ast.CallExpr:
+				if s, ok := x.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == "Duration" && len(x.Args) == 0 {
+					at(x.Pos(), "calls a Duration() conversion")
+				}
+			}
+			return true
+		})
+	}
+	seen := map[token.Pos]bool{}
+	for e, tv := range info.Types {
+		if tv.Value == nil || !isFloat(tv.Type) || seen[e.Pos()] {
+			continue
+		}
+		if name := filepath.ToSlash(fset.Position(e.Pos()).Filename); strings.HasSuffix(name, unitsFile) {
+			continue
+		}
+		if v := constant.ToFloat(tv.Value); v.Kind() == constant.Float || v.Kind() == constant.Int {
+			if f, _ := constant.Float64Val(v); f == 0 || f == 1 {
+				continue
 			}
 		}
-		switch x := n.(type) {
-		case *ast.Field:
-			mark(x.Type)
-		case *ast.MapType:
-			mark(x.Key)
-			mark(x.Value)
-		case *ast.ArrayType:
-			mark(x.Elt)
-		case *ast.ValueSpec:
-			mark(x.Type)
+		seen[e.Pos()] = true
+		at(e.Pos(), "a float constant "+tv.Value.ExactString()+" on the pricing path (timing comes only from θ; a unit conversion is declared in "+unitsFile+")")
+	}
+	for id, sel := range info.Selections {
+		f, ok := sel.Obj().(*types.Var)
+		if !ok || sel.Kind() != types.FieldVal || f.Pkg() == nil || f.Pkg().Path() != module+"/substrate/contracts/engine/plan" {
+			continue
 		}
-		return true
-	})
-	ast.Inspect(file, func(n ast.Node) bool {
-		switch x := n.(type) {
-		case *ast.SelectorExpr:
-			id, ok := x.X.(*ast.Ident)
-			if !ok {
+		if planTimeName.MatchString(f.Name()) || holdsTime(f.Type()) {
+			at(id.Pos(), "reads plan field "+f.Name()+", which holds a time: the plan (Layer 6) holds no time")
+		}
+	}
+	sort.Strings(bad)
+	return bad
+}
+
+func isFloat(t types.Type) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsFloat != 0
+}
+
+// holdsTime reports whether t is, or directly is a container of, a time: time.Duration,
+// units.Seconds or a rate per second.
+func holdsTime(t types.Type) bool {
+	switch x := t.(type) {
+	case *types.Named:
+		o := x.Obj()
+		if o.Pkg() != nil && (o.Pkg().Path() == "time" && o.Name() == "Duration" ||
+			o.Pkg().Path() == module+"/substrate/contracts/units" && (o.Name() == "Seconds" || strings.HasSuffix(o.Name(), "PerSecond"))) {
+			return true
+		}
+		for i := 0; i < x.TypeArgs().Len(); i++ {
+			if holdsTime(x.TypeArgs().At(i)) {
 				return true
 			}
-			if timePkg != "" && id.Name == timePkg && (x.Sel.Name != "Duration" || !isType[x]) {
-				at(x, "uses time."+x.Sel.Name+" (a time constant or conversion)")
-			}
-			if unitsPkg != "" && id.Name == unitsPkg && (x.Sel.Name == "Seconds" || x.Sel.Name == "FromDuration") {
-				at(x, "converts with units."+x.Sel.Name+"; Layer 1 (theta.Duration) owns the conversion")
-			}
-		case *ast.CallExpr:
-			if s, ok := x.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == "Duration" && len(x.Args) == 0 {
-				at(x, "calls a Duration() conversion")
-			}
-		case *ast.ValueSpec:
-			for i, name := range x.Names {
-				if timeName.MatchString(name.Name) && i < len(x.Values) {
-					if _, lit := x.Values[i].(*ast.BasicLit); lit {
-						at(name, "a time constant: "+name.Name)
-					}
-				}
-			}
-		case *ast.BasicLit:
-			if x.Kind == token.FLOAT || x.Kind == token.INT {
-				if v, err := strconv.ParseFloat(strings.ReplaceAll(x.Value, "_", ""), 64); err == nil && unitLiterals[v] {
-					at(x, "a unit-conversion literal "+x.Value)
-				}
-			}
 		}
-		return true
-	})
-	return bad
+		return false
+	case *types.Pointer:
+		return holdsTime(x.Elem())
+	case *types.Slice:
+		return holdsTime(x.Elem())
+	case *types.Array:
+		return holdsTime(x.Elem())
+	case *types.Map:
+		return holdsTime(x.Key()) || holdsTime(x.Elem())
+	}
+	return false
+}
+
+// pricingPackages loads, with types, the packages P1 holds: the layered core's pricing path
+// (DESIGN_R4 §2.3: L2-L5, the composer, the core, and Layer 1's θ with its units file) and every
+// engine's kernels.
+func pricingPackages(t *testing.T, root string) []*packages.Package {
+	t.Helper()
+	cfg := &packages.Config{Dir: root, Mode: packages.NeedName | packages.NeedFiles | packages.NeedSyntax |
+		packages.NeedTypes | packages.NeedTypesInfo | packages.NeedImports | packages.NeedDeps}
+	pkgs, err := packages.Load(cfg, "./substrate/kernel/layered/...", "./engines/...")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []*packages.Package
+	for _, p := range pkgs {
+		rel := strings.TrimPrefix(p.PkgPath, module+"/")
+		inCore := strings.HasPrefix(p.PkgPath, corePath)
+		top := pkgOf(p.PkgPath)
+		held := pricingPath[top] || top == "theta"
+		if !inCore {
+			held = regexp.MustCompile(`^engines/[^/]+/kernels(/|$)`).MatchString(rel)
+		}
+		if !held {
+			continue
+		}
+		if len(p.Errors) > 0 {
+			t.Fatalf("%s: %v", p.PkgPath, p.Errors)
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 func TestP1NoTimeConstantOnThePricingPath(t *testing.T) {
 	root := repoRoot(t)
-	n := 0
-	check := func(rel string, file *ast.File, fset *token.FileSet) {
-		if strings.HasSuffix(rel, "_test.go") {
-			return
-		}
-		pkg := pkgOf(strings.TrimPrefix(filepath.ToSlash(filepath.Dir(rel)), "substrate/kernel/layered"))
-		if strings.HasPrefix(rel, "substrate/kernel/layered") && !pricingPath[pkg] {
-			return
-		}
-		for _, b := range checkP1(file, fset) {
+	pkgs := pricingPackages(t, root)
+	files := 0
+	for _, p := range pkgs {
+		for _, b := range checkP1(p.Syntax, p.Fset, p.TypesInfo, root) {
 			t.Errorf("%s (timing comes only from θ, DESIGN_R4 §2.3)", b)
 		}
-		n++
+		files += len(p.Syntax)
 	}
-	goFiles(t, root, "substrate/kernel/layered", check)
-	entries, err := os.ReadDir(filepath.Join(root, "engines"))
+	if files < 8 {
+		t.Fatalf("only %d files checked", files)
+	}
+}
+
+// typed is src parsed and type-checked as one package (imports from the standard library only;
+// other imports are left unresolved, which the syntactic checks do not need).
+func typed(t *testing.T, src string) ([]*ast.File, *token.FileSet, *types.Info) {
+	t.Helper()
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "x.go", src, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range entries {
-		if e.IsDir() {
-			goFiles(t, root, "engines/"+e.Name()+"/kernels", check)
-		}
-	}
-	if n < 6 {
-		t.Fatalf("only %d files checked", n)
-	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}
+	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil), Error: func(error) {}}
+	_, _ = conf.Check("x", fset, []*ast.File{f}, info)
+	return []*ast.File{f}, fset, info
 }
 
 // The rules on violating source: each must be found, and allowed source must pass.
@@ -351,15 +454,17 @@ func TestTheRulesFindViolations(t *testing.T) {
 	for _, src := range []string{
 		`package op; import "time"; var d = time.Second`,
 		`package op; import "time"; func f(x float64) time.Duration { return time.Duration(x) }`,
-		`package op; const stepDelay = 8.0`,
-		`package op; const launchUs = 5`,
+		`package op; const stepDelay = 8.0; func f(x float64) float64 { return x + stepDelay }`,
 		`package op; func f(x float64) float64 { return x * 1e-6 }`,
 		`package op; func f(x float64) float64 { return x * 1000000 }`,
+		`package op; func f() float64 { x := 8e-6; return x }`,
+		`package op; type Term struct{ Price float64 }; var t = Term{Price: 5e-6}`,
+		`package op; func f(n int) float64 { return float64(n) * 2 }`,
 		`package op; import "` + module + `/substrate/contracts/units"; var d = units.Seconds(1)`,
 		`package op; func f(s interface{ Duration() int }) int { return s.Duration() }`,
 	} {
-		f, fset := parse(src)
-		if len(checkP1(f, fset)) == 0 {
+		f, fset, info := typed(t, src)
+		if len(checkP1(f, fset, info, "/")) == 0 {
 			t.Errorf("rule (c) misses %q", src)
 		}
 	}
@@ -367,10 +472,25 @@ func TestTheRulesFindViolations(t *testing.T) {
 		`package op; const maxStreams = 8; func f(t, b int64) int64 { return t*4096 + b }`,
 		`package op; import "time"; type K interface{ T() time.Duration }; var m map[string]time.Duration`,
 		`package op; import "time"; func f(x time.Duration) time.Duration { return x }`,
+		`package op; func f(x float64) float64 { return max(x, 1) + 0 }`,
+		`package op; func f(n int64) float64 { return float64(2 * n) }`,
 	} {
-		f, fset := parse(src)
-		if b := checkP1(f, fset); len(b) != 0 {
+		f, fset, info := typed(t, src)
+		if b := checkP1(f, fset, info, "/"); len(b) != 0 {
 			t.Errorf("rule (c) refuses %q: %v", src, b)
 		}
 	}
+	if !holdsTime(types.NewSlice(durationType(t))) || holdsTime(types.Typ[types.Int]) {
+		t.Error("rule (c) does not tell a plan field holding a time")
+	}
+}
+
+// durationType is time.Duration's type.
+func durationType(t *testing.T) types.Type {
+	t.Helper()
+	p, err := importer.ForCompiler(token.NewFileSet(), "source", nil).Import("time")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p.Scope().Lookup("Duration").Type()
 }

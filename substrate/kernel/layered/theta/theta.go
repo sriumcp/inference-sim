@@ -9,23 +9,18 @@
 //
 // The chip itself is the catalog's hardware.Chip, read as it is: Layer 1 has no hardware type
 // of its own. Every second the layered core prices is a work-vector count times a θ term read
-// here, and Duration is the core's one conversion from seconds to a time.Duration (DESIGN_R4
-// §2.3), so the pricing-path packages above Layer 1 hold no time constant and convert nothing.
+// here, and Duration (units.go, the one allowlisted units file) is the core's one conversion from
+// seconds to a time.Duration (DESIGN_R4 §2.3), so the pricing-path packages above Layer 1 hold no time constant and convert nothing.
 package theta
 
 import (
 	"fmt"
-	"io/fs"
-	"path"
 	"sort"
 	"strings"
-	"time"
 
-	validate "github.com/inference-sim/inference-sim/substrate/contracts/check"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/coefficient"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/hardware"
-	"github.com/inference-sim/inference-sim/substrate/contracts/units"
 	"github.com/inference-sim/inference-sim/substrate/contracts/vocab"
 )
 
@@ -159,21 +154,6 @@ func ByName(name string) (Term, bool) {
 	return TermNone, false
 }
 
-// toSI is the factor from an entry's unit to the SI unit the layered core computes in: seconds
-// for a time, per second for a rate, 1 for a ratio.
-func toSI(u vocab.Unit) float64 {
-	switch u {
-	case vocab.UnitDimensionless:
-		return 1
-	case vocab.UnitBytesPerMicrosecond, vocab.UnitOperationsPerMicrosecond:
-		return 1e6
-	case vocab.UnitMicrosecondsPerDependency, vocab.UnitMicrosecondsPerWave, vocab.UnitMicrosecondsPerLaunch,
-		vocab.UnitMicrosecondsPerHop, vocab.UnitMicrosecondsPerHostOp:
-		return 1e-6
-	}
-	panic(fmt.Sprintf("theta: no SI factor for unit %q", u))
-}
-
 // Target is what θ is resolved for: the chip (by its catalog name and host CPU) and the
 // inter-node fabric, nil where the deployment spans one node.
 type Target struct {
@@ -189,55 +169,88 @@ func (t Target) String() string {
 	return fmt.Sprintf("%s (host_cpu %q, %s)", t.Chip.Name, t.Chip.HostCPU, f)
 }
 
-// Theta is θ resolved for one target, in SI units. It is immutable once loaded, so one value is
-// shared by every pricer of a deployment.
+// Mask is a set of terms, one bit a term: the terms a price read.
+type Mask uint32
+
+// Has reports whether m holds t.
+func (m Mask) Has(t Term) bool { return t.Valid() && m&(1<<t) != 0 }
+
+// Theta is θ resolved for one target, in SI units. It is immutable once resolved, so one value is
+// shared by every pricer of a deployment. It is read only through a View, which records the terms
+// a price reads (DESIGN_R4 §4: the Trust of a price is over the entries it used).
 type Theta struct {
 	v       [numTerms]float64
-	has     [numTerms]bool
+	has     Mask
 	origins []kernel.CoefficientOrigin
-	trust   kernel.Trust
+	trust   [numTerms]kernel.Trust
 }
 
 // Has reports whether the target's scope supplied t (a fabric term is absent on one node).
-func (th *Theta) Has(t Term) bool { return t.Valid() && th.has[t] }
+func (th *Theta) Has(t Term) bool { return th.has.Has(t) }
 
-// At is term t in SI units. A term the target's scope did not supply is a defect of the caller
-// (a priced launch crossed a fabric the deployment does not have), so it panics.
-func (th *Theta) At(t Term) float64 {
-	if !th.Has(t) {
-		panic(fmt.Sprintf("layer 1 (θ): %s was not resolved for this deployment", t.Name()))
-	}
-	return th.v[t]
-}
-
-// Origins are the entries θ was resolved from, in term order, for the kernel's Provenance.
+// Origins are the entries θ was resolved from, in term order, for the kernel's Provenance. The
+// slice is the caller's.
 func (th *Theta) Origins() []kernel.CoefficientOrigin {
 	return append([]kernel.CoefficientOrigin(nil), th.origins...)
 }
 
-// Trust is the least trusted method among the resolved entries (design VAL-3), the trust a
-// price that reads every term carries.
-func (th *Theta) Trust() kernel.Trust { return th.trust }
+// TrustOf is the least trusted entry among the terms m holds (design VAL-3): the Trust of a
+// price that read exactly those terms. The zero value when m holds no ranked term.
+func (th *Theta) TrustOf(m Mask) kernel.Trust {
+	var worst kernel.Trust
+	for t := TermNone + 1; t < numTerms; t++ {
+		if m.Has(t) && th.trust[t].Rank > worst.Rank {
+			worst = th.trust[t]
+		}
+	}
+	return worst
+}
 
-// Duration is a price in seconds as a time.Duration, rounded to the nanosecond: the layered
-// core's one conversion out of seconds.
-func Duration(seconds float64) time.Duration { return units.Seconds(seconds).Duration() }
+// View is one price's read of θ: At answers a term and records it. The zero value reads nothing;
+// a pricer gets one from Read.
+type View struct {
+	th   *Theta
+	used Mask
+}
 
-// Resolve resolves θ for target from sets, the sets of the layered namespace. Each term takes
-// the one entry whose scope names the target: hardware always, fabric for a fabric term and
-// host_cpu for a host term, and no other scope key (θ is a property of hardware only, DESIGN_R4
-// §2.3). A hardware or host term with no entry, a term with two, an entry that names no term,
-// states the wrong unit or another scope key, is an error naming Layer 1. A fabric term
-// is left unresolved when the target has no fabric.
+// Read is a view of th that has read nothing yet.
+func (th *Theta) Read() View { return View{th: th} }
+
+// At is term t in SI units, recorded as used. A term the target's scope did not supply is a
+// defect of the caller (a priced launch crossed a fabric the deployment does not have), so it
+// panics.
+func (v *View) At(t Term) float64 {
+	if !v.th.Has(t) {
+		panic(fmt.Sprintf("layer 1 (θ): %s was not resolved for this deployment", t.Name()))
+	}
+	v.used |= 1 << t
+	return v.th.v[t]
+}
+
+// Has reports whether the deployment has t, without reading it.
+func (v *View) Has(t Term) bool { return v.th.Has(t) }
+
+// Used is the terms the view has read.
+func (v *View) Used() Mask { return v.used }
+
+// Resolve resolves θ for target from sets, the sets of the layered namespace
+// (dataset.Registry.Layered, through load.Data.LayeredSets: the data in use, overlays included).
+// An entry applies where its scope admits the target (coefficient.Scope.Admits: hardware, fabric
+// and host CPU, case-insensitively), and where several apply the registry's precedence chooses
+// one (coefficient.Select, VAL-4). An entry that names no term, states the wrong unit, a scope key
+// other than hardware, fabric and host_cpu (θ is a property of hardware only, DESIGN_R4 §2.3), or
+// misses the key its term's scope needs, is an error naming Layer 1; so is a hardware or host
+// term with no entry, or entries the precedence does not order. A fabric term is left unresolved
+// when the target has no fabric.
 func Resolve(sets []*coefficient.Set, target Target) (*Theta, error) {
 	if target.Chip == nil || target.Chip.Name == "" {
 		return nil, fmt.Errorf("layer 1 (θ): no chip to resolve θ for")
 	}
-	type found struct {
-		set string
-		e   coefficient.Entry
+	point := coefficient.Point{Hardware: target.Chip.Name, HostCPU: target.Chip.HostCPU}
+	if target.Fabric != nil {
+		point.Fabric = target.Fabric.Name
 	}
-	var match [numTerms][]found
+	var match [numTerms][]coefficient.Candidate
 	var problems []string
 	for _, s := range sets {
 		for _, e := range s.Coefficients {
@@ -254,36 +267,31 @@ func Resolve(sets []*coefficient.Set, target Target) (*Theta, error) {
 				problems = append(problems, fmt.Sprintf("%s: %s: %s", s.Name, e.Name, msg))
 				continue
 			}
-			if applies(e.Scope, target) {
-				match[t] = append(match[t], found{s.Name, e})
+			if e.Scope.Admits(point) {
+				match[t] = append(match[t], coefficient.Candidate{Set: s.Name, Entry: e})
 			}
 		}
 	}
 	th := &Theta{}
-	worst := 0
 	for _, t := range Terms() {
-		switch m := match[t]; {
-		case len(m) > 1:
-			names := make([]string, len(m))
-			for i, f := range m {
-				names[i] = f.set + ":" + f.e.Scope.Describe()
-			}
-			problems = append(problems, fmt.Sprintf("%s has %d entries for %s: %s", t.Name(), len(m), target, strings.Join(names, ", ")))
-		case len(m) == 0:
+		if len(match[t]) == 0 {
 			if t.Scope() == ScopeFabric && target.Fabric == nil {
 				continue
 			}
 			problems = append(problems, fmt.Sprintf("no entry for %s on %s", t.Name(), target))
-		default:
-			f := m[0]
-			th.v[t] = f.e.Value * toSI(f.e.Units)
-			th.has[t] = true
-			th.origins = append(th.origins, kernel.CoefficientOrigin{Name: f.e.Name, Set: f.set,
-				Method: string(f.e.Method), Scope: f.e.Scope.Describe()})
-			if r, ranked := f.e.Method.Rank(); ranked && r > worst {
-				worst = r
-				th.trust = kernel.Trust{Rank: r, Method: string(f.e.Method), Entry: f.e.Name}
-			}
+			continue
+		}
+		c, _, err := coefficient.Select(match[t])
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s on %s: %v", t.Name(), target, err))
+			continue
+		}
+		th.v[t] = c.Entry.Value * toSI(c.Entry.Units)
+		th.has |= 1 << t
+		th.origins = append(th.origins, kernel.CoefficientOrigin{Name: c.Entry.Name, Set: c.Set,
+			Method: string(c.Entry.Method), Scope: c.Entry.Scope.Describe()})
+		if r, ranked := c.Entry.Method.Rank(); ranked {
+			th.trust[t] = kernel.Trust{Rank: r, Method: string(c.Entry.Method), Entry: c.Entry.Name}
 		}
 	}
 	if len(problems) > 0 {
@@ -312,58 +320,4 @@ func scopeProblem(t Term, s coefficient.Scope) string {
 		}
 	}
 	return ""
-}
-
-// applies reports whether every scope key s states names target.
-func applies(s coefficient.Scope, target Target) bool {
-	if !contains(s.Hardware, target.Chip.Name) {
-		return false
-	}
-	if len(s.HostCPU) > 0 && !contains(s.HostCPU, target.Chip.HostCPU) {
-		return false
-	}
-	if len(s.Fabric) > 0 && (target.Fabric == nil || !contains(s.Fabric, target.Fabric.Name)) {
-		return false
-	}
-	return true
-}
-
-func contains(vs []string, v string) bool {
-	for _, x := range vs {
-		if x == v {
-			return true
-		}
-	}
-	return false
-}
-
-// Load reads every coefficient set of the layered namespace of registry (a registry root, such
-// as substrate.Registry() or os.DirFS of a checkout), strictly decoded and validated, in name
-// order. A registry with no such namespace has no layered θ: Load returns no sets, and Resolve
-// then names every missing term.
-func Load(registry fs.FS) ([]*coefficient.Set, error) {
-	paths, err := fs.Glob(registry, Namespace+"/*.yaml")
-	if err != nil {
-		return nil, err
-	}
-	sort.Strings(paths)
-	var sets []*coefficient.Set
-	for _, p := range paths {
-		raw, err := fs.ReadFile(registry, p)
-		if err != nil {
-			return nil, err
-		}
-		var s coefficient.Set
-		if err := validate.DecodeStrict(p, raw, &s); err != nil {
-			return nil, fmt.Errorf("layer 1 (θ): %w", err)
-		}
-		if stem := strings.TrimSuffix(path.Base(p), ".yaml"); s.Name != stem {
-			return nil, fmt.Errorf("layer 1 (θ): %s names itself %q", p, s.Name)
-		}
-		if pr := s.Validate(); !pr.OK() {
-			return nil, fmt.Errorf("layer 1 (θ): %s: %s", p, pr.Error())
-		}
-		sets = append(sets, &s)
-	}
-	return sets, nil
 }

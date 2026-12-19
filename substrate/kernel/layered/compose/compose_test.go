@@ -1,123 +1,283 @@
-// Original to blis. EXPERIMENTAL: the composer's laws.
+// Original to blis. EXPERIMENTAL: the composer's laws, on random programs from seeded streams.
+// The reference for every law is a direct, naive evaluation of the stated rule (ref below); a
+// differential test against round 3 lives in the vLLM engine's expstep package.
 
 package compose
 
 import (
-	"math/rand"
+	"hash/fnv"
+	"math"
+	"math/rand/v2"
 	"testing"
-	"time"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/conformance/kerneltest"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 )
 
-func dev(lane uint8, s float64) Term {
-	return Term{Lane: lane, Resource: kernel.ResourceSM, Class: kernel.ClassDenseGEMM, Price: s}
+func stream(name string) *rand.Rand {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(name))
+	return rand.New(rand.NewPCG(h.Sum64(), 0))
 }
 
-func host(s float64) Term {
-	return Term{Lane: 1, Resource: kernel.ResourceHost, Class: kernel.ClassUncoveredHost, Price: s}
-}
+// step is a program as nested lists: stages of segments of terms.
+type step [][][]Term
 
-// Σ over segments of max over lanes: two layers whose dominant lane differs cost the sum of
-// their maxima, which is more than the max over lanes of the sums. This is where the corrected
-// form and round 3's max(G, H + chain, update) differ (DESIGN_R4 §10 finding 19); with one
-// segment, they coincide.
-func TestSumOfMaxNotMaxOfSum(t *testing.T) {
+func (s step) program() *Program {
 	var p Program
-	var c Composer
-	p.Add(dev(0, 3))
-	p.Add(host(1))
-	p.EndSegment()
-	p.Add(dev(0, 1))
-	p.Add(host(4))
-	ov, no := c.Seconds(&p)
-	if ov != 3+4 || no != 3+1+1+4 {
-		t.Fatalf("overlap %g, no overlap %g; want Σmax 7 (max of sums would be 5) and 9", ov, no)
-	}
-	p.Reset()
-	p.Add(dev(0, 3))
-	p.Add(dev(0, 1))
-	p.Add(host(1))
-	p.Add(host(4))
-	if ov, _ := c.Seconds(&p); ov != 5 {
-		t.Fatalf("one segment: %g, want max of sums 5", ov)
-	}
-}
-
-// A serial host term overlaps nothing; empty segments and stages are dropped.
-func TestSerialAndEmpty(t *testing.T) {
-	var p Program
-	var c Composer
-	p.EndSegment()
-	p.EndStage()
-	p.Add(dev(0, 2))
-	p.AddSerial(host(1))
-	p.Add(dev(0, 2))
-	if ov, _ := c.Seconds(&p); ov != 5 {
-		t.Fatalf("overlap %g, want 5", ov)
-	}
-	if e := c.Estimate(&p, kernel.Trust{}); e.Stages != nil {
-		t.Fatalf("one stage reported a split: %+v", e.Stages)
-	}
-}
-
-// Pipeline stages: the stage figures sum exactly to the step's (kerneltest.CheckStages), on
-// random programs whose stage prices do not round evenly; PerClass sums to NoOverlap within one
-// nanosecond per class; Bottleneck is the resource with the most time.
-func TestStagesSumExactly(t *testing.T) {
-	r := rand.New(rand.NewSource(7))
-	var c Composer
-	for trial := 0; trial < 500; trial++ {
-		var p Program
-		stages := 2 + r.Intn(4)
-		for s := 0; s < stages; s++ {
-			for g := 0; g < 1+r.Intn(5); g++ {
-				for k := 0; k < 1+r.Intn(4); k++ {
-					if r.Intn(3) == 0 {
-						p.Add(host(r.Float64() * 1e-5))
-					} else {
-						p.Add(Term{Lane: uint8(r.Intn(3)), Resource: kernel.ResourceHBM, Class: kernel.ClassOtherAttention, Price: r.Float64() * 1e-4})
-					}
-				}
-				p.EndSegment()
+	for _, st := range s {
+		for _, seg := range st {
+			for _, t := range seg {
+				p.Add(t)
 			}
-			p.EndStage()
+			p.EndSegment()
 		}
-		e := c.Estimate(&p, kernel.Trust{})
-		if len(e.Stages) != stages {
-			t.Fatalf("%d stages, want %d", len(e.Stages), stages)
+		p.EndStage()
+	}
+	return &p
+}
+
+// ref evaluates the rule as the package documents it, naively: per stage, max(Σ over segments of
+// max over used lanes, Σ host, Σ update) + Σ serial; NoOverlap the sum of every term.
+func ref(s step) (overlap, noOverlap float64) {
+	for _, st := range s {
+		var dev, host, upd, ser float64
+		for _, seg := range st {
+			lanes := map[uint8]float64{}
+			for _, t := range seg {
+				noOverlap += t.Price
+				switch t.Chan {
+				case Device:
+					lanes[t.Lane] += t.Price
+				case Host:
+					host += t.Price
+				case Update:
+					upd += t.Price
+				case Serial:
+					ser += t.Price
+				}
+			}
+			m := 0.0
+			for _, v := range lanes {
+				m = math.Max(m, v)
+			}
+			dev += m
 		}
-		if err := kerneltest.CheckStages(e); err != nil {
-			t.Fatal(err)
+		overlap += math.Max(math.Max(dev, host), upd) + ser
+	}
+	return overlap, noOverlap
+}
+
+func randomStep(r *rand.Rand) step {
+	s := make(step, 1+r.IntN(3))
+	for i := range s {
+		s[i] = make([][]Term, 1+r.IntN(5))
+		for j := range s[i] {
+			n := 1 + r.IntN(6)
+			for k := 0; k < n; k++ {
+				ch := Device
+				if r.IntN(3) == 0 {
+					ch = Channel(1 + r.IntN(3))
+				}
+				s[i][j] = append(s[i][j], Term{Chan: ch, Lane: uint8(r.IntN(4)), Resource: uint8(r.IntN(len(Resources))),
+					Class: uint8(r.IntN(len(Classes))), Price: r.Float64() * 1e-4})
+			}
 		}
-		var sum time.Duration
-		for _, d := range e.PerClass {
-			sum += d
+	}
+	return s
+}
+
+// GIVEN any program WHEN composed THEN Overlap and NoOverlap are the documented rule's (stages of
+// max(device chain, host, update) + serial, the chain Σ over segments of max over lanes), within
+// the rounding of a sum's order; and the laws hold: Overlap <= NoOverlap, Overlap >= every
+// stage's longest channel, and appending a term never makes a step cheaper.
+func TestComposerIsTheDocumentedRule(t *testing.T) {
+	r := stream("compose-rule")
+	var c Composer
+	for trial := 0; trial < 2000; trial++ {
+		s := randomStep(r)
+		got, gotNo := c.Seconds(s.program())
+		want, wantNo := ref(s)
+		if math.Abs(got-want) > 1e-12*want || math.Abs(gotNo-wantNo) > 1e-12*wantNo {
+			t.Fatalf("trial %d: composer %v/%v, rule %v/%v", trial, got, gotNo, want, wantNo)
 		}
-		if diff := sum - e.NoOverlap; diff < -time.Duration(len(e.PerClass)+stages) || diff > time.Duration(len(e.PerClass)+stages) {
-			t.Fatalf("PerClass sums to %v, NoOverlap %v", sum, e.NoOverlap)
+		if got > gotNo*(1+1e-12) {
+			t.Fatalf("trial %d: overlap %v above no-overlap %v", trial, got, gotNo)
 		}
-		want := kernel.ResourceHBM
-		if e.PerResource[kernel.ResourceHost] > e.PerResource[kernel.ResourceHBM] {
-			want = kernel.ResourceHost
-		}
-		if e.Bottleneck != want {
-			t.Fatalf("bottleneck %s, per resource %v", e.Bottleneck, e.PerResource)
+		st, seg := r.IntN(len(s)), 0
+		seg = r.IntN(len(s[st]))
+		more := append(step(nil), s...)
+		more[st] = append([][]Term(nil), s[st]...)
+		more[st][seg] = append(append([]Term(nil), s[st][seg]...), Term{Chan: Channel(r.IntN(4)), Lane: uint8(r.IntN(4)), Price: r.Float64() * 1e-4})
+		if bigger, _ := c.Seconds(more.program()); bigger < got*(1-1e-12) {
+			t.Fatalf("trial %d: a term more made the step cheaper: %v < %v", trial, bigger, got)
 		}
 	}
 }
 
+// GIVEN two layers whose dominant lane differs WHEN composed THEN they cost the sum of their
+// maxima, more than the max over lanes of the sums (the corrected form, DESIGN_R4 §2); and GIVEN
+// host work spread across layers WHEN the launches run ahead THEN it overlaps the whole chain
+// (max(G, H)), and WHEN they block THEN it adds (G + H).
+func TestSegmentsSumAndHostOverlapsTheStep(t *testing.T) {
+	two := step{{{{Lane: 0, Price: 3}, {Lane: 1, Price: 1}}, {{Lane: 0, Price: 1}, {Lane: 1, Price: 3}}}}
+	var c Composer
+	if o, _ := c.Seconds(two.program()); o != 6 {
+		t.Errorf("Σ max: %v, want 6 (max Σ would be 4)", o)
+	}
+	async := step{{{{Price: 2}, {Chan: Host, Price: 1}}, {{Price: 2}, {Chan: Host, Price: 1.5}}}}
+	if o, _ := c.Seconds(async.program()); o != 4 {
+		t.Errorf("host running ahead: %v, want max(4, 2.5) = 4", o)
+	}
+	blocking := step{{{{Price: 2}, {Chan: Serial, Price: 1}}, {{Price: 2}, {Chan: Serial, Price: 1.5}}}}
+	if o, _ := c.Seconds(blocking.program()); o != 6.5 {
+		t.Errorf("blocking host: %v, want 4 + 2.5", o)
+	}
+}
+
+// GIVEN any program WHEN estimated THEN the stage figures sum to the step's exactly
+// (kerneltest.CheckStages), PerClass sums to NoOverlap within a nanosecond per class, Bottleneck
+// is a resource with the most time, and EstimateInto, reusing a previous estimate's maps, gives
+// the estimate Estimate does.
+func TestEstimateLaws(t *testing.T) {
+	r := stream("compose-estimate")
+	var c Composer
+	var reused kernel.StepEstimate
+	for trial := 0; trial < 500; trial++ {
+		s := randomStep(r)
+		e := c.Estimate(s.program(), kernel.Trust{Rank: 2})
+		if err := kerneltest.CheckStages(e); err != nil {
+			t.Fatalf("trial %d: %v", trial, err)
+		}
+		if len(s) > 1 != (e.Stages != nil) {
+			t.Fatalf("trial %d: %d stages, %d stage figures", trial, len(s), len(e.Stages))
+		}
+		var sum int64
+		for _, d := range e.PerClass {
+			sum += int64(d)
+		}
+		if diff := sum - int64(e.NoOverlap); diff > int64(len(e.PerClass)) || -diff > int64(len(e.PerClass)) {
+			t.Fatalf("trial %d: classes sum %d, no-overlap %d", trial, sum, e.NoOverlap)
+		}
+		for res, d := range e.PerResource {
+			if d > e.PerResource[e.Bottleneck] {
+				t.Fatalf("trial %d: %s has %v, more than the bottleneck %s", trial, res, d, e.Bottleneck)
+			}
+		}
+		c.EstimateInto(s.program(), kernel.Trust{Rank: 2}, &reused)
+		if !equal(reused, e) {
+			t.Fatalf("trial %d: EstimateInto %+v, Estimate %+v", trial, reused, e)
+		}
+	}
+}
+
+func equal(a, b kernel.StepEstimate) bool {
+	if a.Overlap != b.Overlap || a.NoOverlap != b.NoOverlap || a.Bottleneck != b.Bottleneck || a.Trust != b.Trust ||
+		len(a.Stages) != len(b.Stages) || len(a.PerResource) != len(b.PerResource) || len(a.PerClass) != len(b.PerClass) {
+		return false
+	}
+	for i := range a.Stages {
+		if a.Stages[i] != b.Stages[i] {
+			return false
+		}
+	}
+	for k, v := range a.PerResource {
+		if b.PerResource[k] != v {
+			return false
+		}
+	}
+	for k, v := range a.PerClass {
+		if b.PerClass[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+// GIVEN a warm composer WHEN it estimates into a reused estimate THEN it allocates nothing.
+func TestEstimateIntoAllocatesNothing(t *testing.T) {
+	p := randomStep(stream("compose-alloc")).program()
+	var c Composer
+	var e kernel.StepEstimate
+	c.EstimateInto(p, kernel.Trust{}, &e)
+	if n := testing.AllocsPerRun(100, func() { c.EstimateInto(p, kernel.Trust{}, &e) }); n != 0 {
+		t.Errorf("%v allocations per estimate", n)
+	}
+}
+
+// GIVEN a term that names no channel, lane, resource or class, or a price that is negative, NaN
+// or infinite WHEN added THEN the composer refuses it.
 func TestRefusesBadTerms(t *testing.T) {
-	for name, term := range map[string]Term{"lane": {Lane: MaxLanes}, "negative": {Price: -1}} {
+	for name, term := range map[string]Term{
+		"lane": {Lane: MaxLanes}, "channel": {Chan: numChannels}, "resource": {Resource: uint8(len(Resources))},
+		"class": {Class: uint8(len(Classes))}, "negative": {Price: -1}, "nan": {Price: math.NaN()}, "inf": {Price: math.Inf(1)},
+	} {
 		t.Run(name, func(t *testing.T) {
 			defer func() {
 				if recover() == nil {
-					t.Fatal("no panic")
+					t.Fatal("accepted")
 				}
 			}()
 			var p Program
 			p.Add(term)
 		})
+	}
+	if _, err := ResourceIndex("warp"); err == nil {
+		t.Error("an unknown resource was indexed")
+	}
+	if _, err := ClassIndex("misc"); err == nil {
+		t.Error("an unknown class was indexed")
+	}
+}
+
+// GIVEN any program split into a memoized part (added as Sums) and the rest (added term by term)
+// WHEN composed THEN it is the program whose terms are all added directly, within the rounding of
+// a sum's order (the memoized path is the documented rule, not another one).
+func TestSumsComposeAsTheirTerms(t *testing.T) {
+	r := stream("compose-sums")
+	var c Composer
+	for trial := 0; trial < 1000; trial++ {
+		s := randomStep(r)
+		var sums Sums
+		var direct Program
+		seg := 0
+		rest := map[int][]Term{}
+		for st, stage := range s {
+			for _, terms := range stage {
+				sums.Open(seg, st)
+				for _, term := range terms {
+					if r.IntN(2) == 0 {
+						sums.Add(seg, st, term)
+					} else {
+						rest[seg] = append(rest[seg], term)
+					}
+				}
+				seg++
+			}
+		}
+		var p Program
+		p.AddTotals(&sums)
+		seg = 0
+		for st, stage := range s {
+			for i := range stage {
+				p.AddSegment(&sums, seg, i == 0)
+				for _, term := range rest[seg] {
+					p.Add(term)
+				}
+				for _, term := range s[st][i] {
+					direct.Add(term)
+				}
+				p.EndSegment()
+				direct.EndSegment()
+				seg++
+			}
+			p.EndStage()
+			direct.EndStage()
+		}
+		got, gotNo := c.Seconds(&p)
+		want, wantNo := c.Seconds(&direct)
+		if math.Abs(got-want) > 1e-12*want || math.Abs(gotNo-wantNo) > 1e-12*wantNo {
+			t.Fatalf("trial %d: sums %v/%v, terms %v/%v", trial, got, gotNo, want, wantNo)
+		}
 	}
 }

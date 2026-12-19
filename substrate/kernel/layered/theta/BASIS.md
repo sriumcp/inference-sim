@@ -19,6 +19,12 @@ Read as they are; no Layer-1 hardware type.
 
 ## θ (`registry/coefficients/layered/*.yaml`, `theta.Term`)
 
+Resolved with the registry's own scope rules (`coefficient.Scope.Admits`, `coefficient.Select`)
+at the point (hardware, host CPU, fabric). Prices read θ through a `theta.View`, which records
+the terms read; a step's Trust is the worst over those terms only (`TrustOf`). The one file on
+the pricing path that may hold a numeric constant is `units.go` (unit conversions, the
+seconds-to-Duration rounding); the architecture test checks this by type.
+
 The round-3 waves form's 24 terms (breadth/launch.py THETA), seeded from
 `breadth-h200_sxm-r11a-physical-safe.json`.
 

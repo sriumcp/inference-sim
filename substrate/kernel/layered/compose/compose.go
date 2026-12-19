@@ -1,16 +1,31 @@
 // Original to blis. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2, the
-// composer; §10 finding 19). It generalizes the round-3 step-IR evaluator's composition
-// (the vLLM engine's expstep package, price: max(G, H + chain, update) at 88021c79a), which is
-// this composer's one-stage, one-segment case; composer_parity_test.go in expstep holds the two
-// bitwise equal there.
+// composer; §4, stream and host overlap). It generalizes the round-3 step-IR evaluator's
+// composition (the vLLM engine's expstep package, price: max(G, H + chain, update) at 88021c79a):
+// round 3 is one stage whose device chain G is a sum of per-operator segments, with H + chain on
+// the step-wide host channel and update on the update channel. Reworked after the W2 review
+// (findings 9 and 15): host overlap is step-wide where the plan's launches run ahead, segments
+// are the plan's model layers, and evaluation allocates nothing.
 
 // Package compose is the layered core's step composer, engine-neutral. A step is a sequence of
-// pipeline stages; a stage a sequence of segments (a layer, or a serial host action); a segment
-// a set of priced terms, each on a lane. Lanes of one segment overlap, so a segment costs the
-// maximum over its lanes of each lane's sum; segments in a stage run one after another, so a
-// stage costs the sum of its segments: Σ over segments of max over lanes, never max over lanes of
-// Σ (which assumes every layer overlaps every other). Stages run in sequence too, and the
-// StepEstimate's stage figures sum to the step's exactly.
+// pipeline stages. Within a stage:
+//
+//   - the device chain is a sequence of segments (one model layer of the plan, with every
+//     primitive and micro-batch the layer runs), each a set of terms on device lanes (streams).
+//     Lanes of one segment overlap, so a segment costs the maximum over its lanes of each lane's
+//     sum, and segments run one after another: the chain is Σ over segments of max over lanes
+//     (never max over lanes of Σ, which would overlap every layer with every other). Shared-expert
+//     overlap, DeepEP's communication beside compute and two-batch overlap are lanes of a segment;
+//   - the host channel and the update channel are asynchronous and step-wide: their terms are
+//     summed and overlap the whole device chain (the host launching ahead of the device, the
+//     scheduler's update beside the forward pass);
+//   - serial terms run alone (a host that blocks on every launch, a synchronisation).
+//
+// A stage costs max(device chain, host, update) + serial; stages run in sequence, and the
+// StepEstimate's stage figures sum to the step's exactly. NoOverlap is the sum of every term.
+//
+// A program is evaluated as it is built (a streaming accumulator: no term is stored), and a
+// memoized part of a step (its token-count prices) is added as precomputed Sums, so a step costs
+// in proportion to its segments and the terms that are not memoized.
 //
 // The composer adds and compares priced terms only: it holds no time constant, and its one
 // conversion to a time.Duration is Layer 1's (theta.Duration), per stage, so the stage sums are
@@ -20,179 +35,309 @@ package compose
 import (
 	"fmt"
 	"math"
+	"math/bits"
 	"time"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/theta"
 )
 
-// MaxLanes bounds the lanes of one segment.
+// MaxLanes bounds the device lanes (streams) of one segment.
 const MaxLanes = 8
 
-// Term is one priced term: its lane, the resource it occupies, the class it reports under and
-// its price in seconds (non-negative, finite).
+// Channel is where a term runs.
+type Channel uint8
+
+// The channels.
+const (
+	// Device: a device stream (Term.Lane) of the open segment.
+	Device Channel = iota
+	// Host: the step-wide asynchronous host channel.
+	Host
+	// Update: the step-wide asynchronous update channel.
+	Update
+	// Serial: a term that runs alone.
+	Serial
+	numChannels
+)
+
+// Resources are the contract's resources, in the order Bottleneck breaks ties in; a term names
+// one by its index.
+var Resources = [...]kernel.Resource{kernel.ResourceSM, kernel.ResourceHBM, kernel.ResourceNVLink, kernel.ResourceNIC,
+	kernel.ResourcePCIe, kernel.ResourceCopyEngine, kernel.ResourceHost}
+
+// Classes are the contract's kernel classes; a term names one by its index.
+var Classes = [...]kernel.Class{kernel.ClassUncoveredHost, kernel.ClassGroupedMoE, kernel.ClassMLAAttention,
+	kernel.ClassOtherAttention, kernel.ClassDenseGEMM, kernel.ClassElementwise, kernel.ClassCollectives,
+	kernel.ClassKVTransfer}
+
+// ResourceIndex is r's index in Resources.
+func ResourceIndex(r kernel.Resource) (uint8, error) {
+	for i, x := range Resources {
+		if x == r {
+			return uint8(i), nil
+		}
+	}
+	return 0, fmt.Errorf("compose: resource %q is not one the contract names", r)
+}
+
+// ClassIndex is c's index in Classes.
+func ClassIndex(c kernel.Class) (uint8, error) {
+	for i, x := range Classes {
+		if x == c {
+			return uint8(i), nil
+		}
+	}
+	return 0, fmt.Errorf("compose: class %q is not one the contract names", c)
+}
+
+// Term is one priced term: its channel, its lane (Device terms), the resource and class it
+// reports under (indices into Resources and Classes) and its price in seconds (non-negative,
+// finite).
 type Term struct {
+	Chan     Channel
 	Lane     uint8
-	Resource kernel.Resource
-	Class    kernel.Class
+	Resource uint8
+	Class    uint8
 	Price    float64
 }
 
-// Program is a step's terms in order, with the boundaries of its segments and stages. Its zero
-// value is an empty program; Reset empties it and keeps its storage, so a pricer reuses one.
-type Program struct {
-	terms    []Term
-	segEnd   []int // terms[segEnd[i-1]:segEnd[i]] is segment i
-	stageEnd []int // segments [stageEnd[j-1], stageEnd[j]) are stage j
-}
-
-// Reset empties p.
-func (p *Program) Reset() { p.terms, p.segEnd, p.stageEnd = p.terms[:0], p.segEnd[:0], p.stageEnd[:0] }
-
-// Add appends t to the open segment.
-func (p *Program) Add(t Term) {
-	if t.Lane >= MaxLanes {
-		panic(fmt.Sprintf("compose: lane %d is outside the %d a segment may use", t.Lane, MaxLanes))
+// Check refuses a term that names no channel, lane, resource or class, or whose price is not
+// finite and non-negative.
+func (t Term) Check() {
+	if t.Chan >= numChannels || t.Lane >= MaxLanes || int(t.Resource) >= len(Resources) || int(t.Class) >= len(Classes) {
+		panic(fmt.Sprintf("compose: term %+v names no channel, lane, resource or class", t))
 	}
 	if !(t.Price >= 0) || math.IsInf(t.Price, 0) {
 		panic(fmt.Sprintf("compose: term %+v is not a finite non-negative price", t))
 	}
-	p.terms = append(p.terms, t)
 }
 
-// EndSegment closes the open segment; an empty one is dropped.
-func (p *Program) EndSegment() {
-	if n := len(p.segEnd); n > 0 && p.segEnd[n-1] == len(p.terms) || n == 0 && len(p.terms) == 0 {
-		return
+// Segment is one segment's device lane sums, and the lanes used.
+type Segment struct {
+	Lanes [MaxLanes]float64
+	Used  uint16
+}
+
+// Sums are a part of a program summed ahead: per segment its lanes; per stage its channels and
+// its no-overlap sum; and the part's per-resource and per-class sums. A memoized part of a step is
+// stored as Sums and added with AddSums, in the same order a program would add its terms.
+type Sums struct {
+	Segs     []Segment
+	SegStage []int32
+	Stage    []StagePart
+	PerRes   [len(Resources)]float64
+	PerClass [len(Classes)]float64
+	HasRes   uint16
+}
+
+// StagePart is one stage's channel sums and its no-overlap sum.
+type StagePart struct {
+	Chan      [numChannels]float64
+	NoOverlap float64
+}
+
+// Open opens segment seg of stage stage, and every segment and stage before it, empty.
+func (s *Sums) Open(seg, stage int) {
+	for len(s.Segs) <= seg {
+		s.Segs = append(s.Segs, Segment{})
+		s.SegStage = append(s.SegStage, int32(stage))
 	}
-	p.segEnd = append(p.segEnd, len(p.terms))
+	for len(s.Stage) <= stage {
+		s.Stage = append(s.Stage, StagePart{})
+	}
 }
 
-// AddSerial appends t as a segment of its own: a term nothing overlaps, such as a host action
-// the plan says runs while the device waits.
-func (p *Program) AddSerial(t Term) {
-	p.EndSegment()
-	p.Add(t)
-	p.EndSegment()
+// Add adds t to segment seg of stage stage (segments and stages numbered from 0, in order; a new
+// index opens it).
+func (s *Sums) Add(seg, stage int, t Term) {
+	t.Check()
+	s.Open(seg, stage)
+	if t.Chan == Device {
+		s.Segs[seg].Lanes[t.Lane] += t.Price
+		s.Segs[seg].Used |= 1 << t.Lane
+	} else {
+		s.Stage[stage].Chan[t.Chan] += t.Price
+	}
+	s.Stage[stage].NoOverlap += t.Price
+	s.PerRes[t.Resource] += t.Price
+	s.PerClass[t.Class] += t.Price
+	s.HasRes |= 1 << t.Resource
+}
+
+// Program is a step being composed: it sums terms as they are added. Its zero value is an empty
+// program; Reset empties it and keeps its storage, so a pricer reuses one.
+type Program struct {
+	lane     [MaxLanes]float64
+	used     uint16
+	open     bool // a segment or stage has terms
+	device   float64
+	ch       [numChannels]float64
+	no       float64
+	stageHas bool
+	stages   []stageSum
+	perRes   [len(Resources)]float64
+	perClass [len(Classes)]float64
+	hasRes   uint16
+}
+
+type stageSum struct{ overlap, noOverlap float64 }
+
+// Reset empties p.
+func (p *Program) Reset() {
+	st := p.stages[:0]
+	*p = Program{stages: st}
+}
+
+// Add adds t to the open segment (its channel decides how it overlaps).
+func (p *Program) Add(t Term) {
+	t.Check()
+	p.add(t)
+}
+
+func (p *Program) add(t Term) {
+	if t.Chan == Device {
+		p.lane[t.Lane] += t.Price
+		p.used |= 1 << t.Lane
+	} else {
+		p.ch[t.Chan] += t.Price
+	}
+	p.no += t.Price
+	p.perRes[t.Resource] += t.Price
+	p.perClass[t.Class] += t.Price
+	p.hasRes |= 1 << t.Resource
+	p.open = true
+}
+
+// AddSegment adds segment seg of s to the open segment, and its stage's channels and no-overlap
+// sum when first is true (the stage's first segment from s).
+func (p *Program) AddSegment(s *Sums, seg int, first bool) {
+	g := &s.Segs[seg]
+	for u := g.Used; u != 0; u &= u - 1 {
+		l := bits.TrailingZeros16(u)
+		p.lane[l] += g.Lanes[l]
+	}
+	p.used |= g.Used
+	if first {
+		st := &s.Stage[s.SegStage[seg]]
+		for c := Host; c < numChannels; c++ {
+			p.ch[c] += st.Chan[c]
+		}
+		p.no += st.NoOverlap
+	}
+	p.open = true
+}
+
+// AddTotals adds s's per-resource and per-class sums to the step's.
+func (p *Program) AddTotals(s *Sums) {
+	for i := range p.perRes {
+		p.perRes[i] += s.PerRes[i]
+	}
+	for i := range p.perClass {
+		p.perClass[i] += s.PerClass[i]
+	}
+	p.hasRes |= s.HasRes
+}
+
+// EndSegment closes the open segment: its cost is the max over its used lanes.
+func (p *Program) EndSegment() {
+	if p.used != 0 {
+		m, first := 0.0, true
+		for u := p.used; u != 0; u &= u - 1 {
+			v := p.lane[bits.TrailingZeros16(u)]
+			if first {
+				m, first = v, false
+			} else {
+				m = math.Max(m, v)
+			}
+		}
+		p.device += m
+	}
+	if p.open {
+		p.stageHas = true
+	}
+	p.lane, p.used, p.open = [MaxLanes]float64{}, 0, false
 }
 
 // EndStage closes the open segment and the open stage; an empty stage is dropped.
 func (p *Program) EndStage() {
 	p.EndSegment()
-	if n := len(p.stageEnd); n > 0 && p.stageEnd[n-1] == len(p.segEnd) || n == 0 && len(p.segEnd) == 0 {
-		return
+	if p.stageHas {
+		p.stages = append(p.stages, stageSum{overlap: math.Max(math.Max(p.device, p.ch[Host]), p.ch[Update]) + p.ch[Serial], noOverlap: p.no})
 	}
-	p.stageEnd = append(p.stageEnd, len(p.segEnd))
+	p.device, p.ch, p.no, p.stageHas = 0, [numChannels]float64{}, 0, false
 }
 
-// Composer evaluates programs. It owns scratch, so one pricer uses it at a time.
-type Composer struct {
-	stages []stageSum
-}
+// Composer evaluates programs. It is stateless; it remains a type so a pricer holds one.
+type Composer struct{}
 
-type stageSum struct{ overlap, noOverlap float64 }
-
-// Seconds is the step's Overlap and NoOverlap in seconds, unrounded: the sum over stages of the
-// stage figures, each the sum over its segments (of the max over lanes, of all terms). p's
-// open segment and stage are closed first.
+// Seconds is the step's Overlap and NoOverlap in seconds, unrounded. p's open segment and stage
+// are closed first.
 func (c *Composer) Seconds(p *Program) (overlap, noOverlap float64) {
-	c.sum(p)
-	for _, s := range c.stages {
+	p.EndStage()
+	for _, s := range p.stages {
 		overlap += s.overlap
 		noOverlap += s.noOverlap
 	}
 	return overlap, noOverlap
 }
 
-func (c *Composer) sum(p *Program) {
-	p.EndStage()
-	c.stages = c.stages[:0]
-	seg := 0
-	for _, end := range p.stageEnd {
-		var s stageSum
-		for ; seg < end; seg++ {
-			lo := 0
-			if seg > 0 {
-				lo = p.segEnd[seg-1]
-			}
-			var lane [MaxLanes]float64
-			var used uint16
-			for _, t := range p.terms[lo:p.segEnd[seg]] {
-				lane[t.Lane] += t.Price
-				used |= 1 << t.Lane
-				s.noOverlap += t.Price
-			}
-			m, first := 0.0, true
-			for l := 0; l < MaxLanes; l++ {
-				if used&(1<<l) == 0 {
-					continue
-				}
-				if first {
-					m, first = lane[l], false
-				} else {
-					m = math.Max(m, lane[l])
-				}
-			}
-			s.overlap += m
-		}
-		c.stages = append(c.stages, s)
-	}
+// Estimate is the StepEstimate of p, in new maps (EstimateInto reuses a caller's).
+func (c *Composer) Estimate(p *Program, trust kernel.Trust) kernel.StepEstimate {
+	var e kernel.StepEstimate
+	c.EstimateInto(p, trust, &e)
+	return e
 }
 
-// resources is the order Bottleneck breaks ties in.
-var resources = []kernel.Resource{kernel.ResourceSM, kernel.ResourceHBM, kernel.ResourceNVLink, kernel.ResourceNIC,
-	kernel.ResourcePCIe, kernel.ResourceCopyEngine, kernel.ResourceHost}
-
-// Estimate is the StepEstimate of p: Overlap and NoOverlap as the sums of the stages' figures,
-// each stage rounded to the nanosecond once, so the stages sum to the step exactly; Stages where
-// p has more than one stage; PerResource and PerClass as the rounded sums of their terms; and
-// Bottleneck the resource with the most time (ties to the first of SM, HBM, NVLink, NIC, PCIe,
-// copy engine, host). trust is the trust of the θ the prices used.
-func (c *Composer) Estimate(p *Program, trust kernel.Trust) kernel.StepEstimate {
-	c.sum(p)
-	e := kernel.StepEstimate{Trust: trust}
-	if len(c.stages) > 1 {
-		e.Stages = make([]kernel.StageEstimate, len(c.stages))
-	}
-	for i, s := range c.stages {
+// EstimateInto writes the StepEstimate of p into e, reusing e's maps and stage slice: Overlap and
+// NoOverlap as the sums of the stages' figures, each stage rounded to the nanosecond once, so the
+// stages sum to the step exactly; Stages where p has more than one stage (nil otherwise);
+// PerResource and PerClass as the rounded sums of their terms (a class with no time absent); and
+// Bottleneck the resource with the most time (ties to the first of Resources). trust is the trust
+// of the θ the prices used.
+func (c *Composer) EstimateInto(p *Program, trust kernel.Trust, e *kernel.StepEstimate) {
+	p.EndStage()
+	stages, perRes, perClass := e.Stages[:0], e.PerResource, e.PerClass
+	clear(perRes)
+	clear(perClass)
+	*e = kernel.StepEstimate{Trust: trust}
+	for _, s := range p.stages {
 		st := kernel.StageEstimate{Overlap: theta.Duration(s.overlap), NoOverlap: theta.Duration(s.noOverlap)}
 		e.Overlap += st.Overlap
 		e.NoOverlap += st.NoOverlap
-		if e.Stages != nil {
-			e.Stages[i] = st
+		if len(p.stages) > 1 {
+			stages = append(stages, st)
 		}
 	}
-	perRes := map[kernel.Resource]float64{}
-	perClass := map[kernel.Class]float64{}
-	for _, t := range p.terms {
-		perRes[t.Resource] += t.Price
-		perClass[t.Class] += t.Price
+	if len(p.stages) > 1 {
+		e.Stages = stages
 	}
-	if len(perRes) > 0 {
-		e.PerResource = make(map[kernel.Resource]time.Duration, len(perRes))
+	if p.hasRes != 0 {
+		if perRes == nil {
+			perRes = make(map[kernel.Resource]time.Duration, len(Resources))
+		}
 		var most time.Duration = -1
-		for _, r := range resources {
-			if v, ok := perRes[r]; ok {
-				d := theta.Duration(v)
-				e.PerResource[r] = d
-				if d > most {
-					most, e.Bottleneck = d, r
-				}
+		for i, r := range Resources {
+			if p.hasRes&(1<<i) == 0 {
+				continue
+			}
+			d := theta.Duration(p.perRes[i])
+			perRes[r] = d
+			if d > most {
+				most, e.Bottleneck = d, r
 			}
 		}
-		for r := range perRes {
-			if _, ok := e.PerResource[r]; !ok {
-				panic(fmt.Sprintf("compose: a term occupies resource %q, which the contract does not name", r))
+		e.PerResource = perRes
+	}
+	for i, cl := range Classes {
+		if d := theta.Duration(p.perClass[i]); d > 0 {
+			if perClass == nil {
+				perClass = make(map[kernel.Class]time.Duration, len(Classes))
 			}
+			perClass[cl] = d
 		}
 	}
-	for cl, v := range perClass {
-		if d := theta.Duration(v); d > 0 {
-			if e.PerClass == nil {
-				e.PerClass = map[kernel.Class]time.Duration{}
-			}
-			e.PerClass[cl] = d
-		}
+	if len(perClass) > 0 {
+		e.PerClass = perClass
 	}
-	return e
 }
