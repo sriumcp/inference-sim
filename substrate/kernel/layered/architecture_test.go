@@ -137,6 +137,11 @@ func TestDependencyDirection(t *testing.T) {
 			t.Errorf("%s: package %q has no rank in the layer order; add it", rel, pkg)
 		}
 		for _, b := range checkImports(pkg, file) {
+			// A layer's tests may read test support (layeredtest: stand-ins and the round-3 parity
+			// fixture); test support is no layer and no production file imports it.
+			if strings.HasSuffix(rel, "_test.go") && strings.Contains(b, corePath+"/layeredtest") {
+				continue
+			}
 			t.Errorf("%s imports %s", rel, b)
 		}
 		n++

@@ -18,35 +18,35 @@ import (
 
 // Launch is one launch row of the fixture (breadth/SCHEMA.md fields the waves form reads).
 type Launch struct {
-	Name                                         string  `json:"name"`
-	Alt                                          float64 `json:"alt"`
-	Grid, Occ, Units                             float64
-	TCBF16                                       float64 `json:"u_tc_bf16"`
-	TCFP8                                        float64 `json:"u_tc_fp8"`
-	TCTF32                                       float64 `json:"u_tc_tf32"`
-	CC                                           float64 `json:"u_cc"`
-	SFU                                          float64 `json:"u_sfu"`
-	Skew                                         float64 `json:"skew"`
-	HBM                                          float64 `json:"hbm_bytes"`
-	L2                                           float64 `json:"l2_bytes"`
-	Dep                                          float64 `json:"dep"`
-	Graph                                        float64 `json:"graph"`
-	LinkBytes                                    float64 `json:"link_bytes"`
-	LinkSteps                                    float64 `json:"link_steps"`
-	NVLSBytes                                    float64 `json:"nvls_bytes"`
-	NetBytes                                     float64 `json:"net_bytes"`
-	NetSteps                                     float64 `json:"net_steps"`
-	PCIeBytes                                    float64 `json:"pcie_bytes"`
-	PCIeSteps                                    float64 `json:"pcie_steps"`
-	CommSMs                                      float64 `json:"comm_sms"`
-	MMAV2                                        float64 `json:"mma_v2"`
-	ILP                                          float64 `json:"ilp"`
-	HostOps                                      float64 `json:"host_ops"`
-	UChain                                       float64 `json:"u_chain"`
-	UMchain                                      float64 `json:"u_mchain"`
-	UGdep                                        float64 `json:"u_gdep"`
-	Smem                                         float64 `json:"smem_bytes"`
-	Stream                                       float64 `json:"stream"`
+	Name             string  `json:"name"`
+	Alt              float64 `json:"alt"`
+	Grid, Occ, Units float64
+	TCBF16           float64 `json:"u_tc_bf16"`
+	TCFP8            float64 `json:"u_tc_fp8"`
+	TCTF32           float64 `json:"u_tc_tf32"`
+	CC               float64 `json:"u_cc"`
+	SFU              float64 `json:"u_sfu"`
+	Skew             float64 `json:"skew"`
+	HBM              float64 `json:"hbm_bytes"`
+	L2               float64 `json:"l2_bytes"`
+	Dep              float64 `json:"dep"`
+	Graph            float64 `json:"graph"`
+	LinkBytes        float64 `json:"link_bytes"`
+	LinkSteps        float64 `json:"link_steps"`
+	NVLSBytes        float64 `json:"nvls_bytes"`
+	NetBytes         float64 `json:"net_bytes"`
+	NetSteps         float64 `json:"net_steps"`
+	PCIeBytes        float64 `json:"pcie_bytes"`
+	PCIeSteps        float64 `json:"pcie_steps"`
+	CommSMs          float64 `json:"comm_sms"`
+	MMAV2            float64 `json:"mma_v2"`
+	ILP              float64 `json:"ilp"`
+	HostOps          float64 `json:"host_ops"`
+	UChain           float64 `json:"u_chain"`
+	UMchain          float64 `json:"u_mchain"`
+	UGdep            float64 `json:"u_gdep"`
+	Smem             float64 `json:"smem_bytes"`
+	Stream           float64 `json:"stream"`
 }
 
 // Work is the launch as a work vector.
@@ -76,9 +76,9 @@ type OpPrice struct {
 
 // Step is one batch's price.
 type Step struct {
-	Batch   [][2]int           `json:"batch"`
-	T       float64            `json:"t"`
-	Mode    string             `json:"mode"`
+	Batch   [][2]int `json:"batch"`
+	T       float64  `json:"t"`
+	Mode    string   `json:"mode"`
 	G, H    float64
 	Replays float64            `json:"replays"`
 	Host    map[string]float64 `json:"host"`
