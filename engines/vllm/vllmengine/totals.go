@@ -17,6 +17,17 @@ func (k kernelPricer) DecodeBounds() ([]kernel.DecodeBound, bool) {
 	return k.m.DecodeBounds()
 }
 
+// DraftDecodeBounds implements core/vllm.DraftTotalsPricer; a step IR declines it as DecodeBounds.
+func (k kernelPricer) DraftDecodeBounds() ([]kernel.DecodeBound, bool) {
+	if k.ir != nil {
+		return nil, false
+	}
+	return k.m.DraftDecodeBounds()
+}
+
+// DraftWidth implements core/vllm.DraftTotalsPricer.
+func (k kernelPricer) DraftWidth() int { return k.m.DraftWidth() }
+
 // StepTimeTotals implements core/vllm.TotalsPricer: StepTime of b's listed requests and the steady
 // decoders d states.
 func (k kernelPricer) StepTimeTotals(b engine.Batch, d *kernel.DecodeTotals) engine.Duration {

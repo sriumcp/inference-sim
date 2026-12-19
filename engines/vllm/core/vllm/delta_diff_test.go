@@ -19,13 +19,59 @@ import (
 type fullOfDelta struct {
 	*Engine
 	read enginetest.FullReader
+	// drafters counts the steady drafters the delta batches stated; rejoins those that left and
+	// joined in one batch (a Computed that did not advance by the commits read since); lazy the
+	// results that listed a steady drafter they could have covered (Except, live, emitting).
+	drafters, rejoins, lazy int
+	// joinedPrev are the drafters the previous non-empty batch joined: under async scheduling a
+	// drafter's first stay re-joins, its Computed advanced by its join's whole width with no
+	// commit read between (the result read was its prefill's).
+	joinedPrev map[string]bool
 }
 
 func (f *fullOfDelta) Schedule(now engine.Time) (engine.Batch, error) {
-	return f.read.Schedule(f.Engine, now)
+	return f.read.Schedule(countDrafters{f}, now)
+}
+
+// countDrafters is the engine's ScheduleDelta, counting its steady drafters.
+type countDrafters struct{ f *fullOfDelta }
+
+func (c countDrafters) ScheduleDelta(now engine.Time) (engine.Batch, error) {
+	b, err := c.f.ScheduleDelta(now)
+	if err == nil && b.Steady != nil && b.Steady.Width > 1 {
+		c.f.drafters += b.Steady.Count
+		joined := map[string]bool{}
+		for _, j := range b.Steady.Joined {
+			joined[j.ID] = true
+			if _, ok := slices.BinarySearch(b.Steady.Left, j.ID); ok && !c.f.joinedPrev[j.ID] {
+				c.f.rejoins++
+			}
+		}
+		c.f.joinedPrev = joined
+	} else if err == nil && !b.Empty() {
+		c.f.joinedPrev = nil
+	}
+	return b, err
 }
 func (f *fullOfDelta) Complete(id engine.BatchID, o engine.Outcome, end engine.Time) (engine.Result, error) {
-	return f.read.Complete(f.Engine, id, o, end)
+	return f.read.Complete(countDrafters{f}, id, o, end)
+}
+
+// CompleteDelta is the engine's, noting a steady drafter listed though live and emitting.
+func (c countDrafters) CompleteDelta(id engine.BatchID, o engine.Outcome, end engine.Time) (engine.Result, error) {
+	r, err := c.f.CompleteDelta(id, o, end)
+	if err == nil && r.Steady != nil && c.f.delta.width > 1 {
+		fin := map[string]bool{}
+		for _, x := range r.Finished {
+			fin[x.ID] = true
+		}
+		for _, x := range r.Steady.Except {
+			if !fin[x] && r.Emitted[x] > 0 {
+				c.f.lazy++
+			}
+		}
+	}
+	return r, err
 }
 
 func sortedBatch(b engine.Batch) engine.Batch {
@@ -84,7 +130,13 @@ func kvState(e *Engine) string {
 // carry every block cached and evicted, in order), every request's block IDs and counters, the
 // pool's usage, and the running order. It returns how many decodes the event-driven path ran
 // without the per-request body.
-func lockstep(t *testing.T, w diffWorkload) int {
+//
+// Under speculation the delta engine states its verifies as steady drafters (SetSpeculativeDeltas)
+// and each completion's outcome is what a driver states at acceptance rate alpha: each listed
+// verify's count from the request's carry, and the rule (engine.Outcome.Steady) for the steady
+// drafters, which the reader (FullReader) and the engine both replay. The per-step engine is told
+// every count. It also returns how many steady drafters the delta batches stated.
+func lockstep(t *testing.T, w diffWorkload, alpha float64) (quiet, drafters int) {
 	t.Helper()
 	newEngine := build(t, w.extra)
 	mk := func() *Engine {
@@ -97,7 +149,15 @@ func lockstep(t *testing.T, w diffWorkload) int {
 		return v
 	}
 	ref, dEng := mk(), mk()
+	if err := dEng.SetSpeculativeDeltas(true); err != nil {
+		t.Fatal(err)
+	}
+	rule := engine.SteadyOutcome{Alpha: alpha}
 	del := &fullOfDelta{Engine: dEng}
+	if alpha > 0 {
+		del.read.Rule = &rule
+	}
+	carry := map[string]float64{}
 	type flight struct {
 		id  engine.BatchID
 		end engine.Time
@@ -155,7 +215,18 @@ func lockstep(t *testing.T, w diffWorkload) int {
 		f1, f2 := refQ[0], delQ[0]
 		refQ, delQ = refQ[1:], delQ[1:]
 		now = f1.end
+		// The driver's outcome: each verify's count from its request's carry, in verify order.
 		var o engine.Outcome
+		for _, s := range f1.b.Reqs {
+			if s.Drafts > 0 && alpha > 0 {
+				var n int
+				carry[s.ID], n = rule.AcceptStep(carry[s.ID], s.Drafts)
+				if o.Accepted == nil {
+					o.Accepted = map[string]int{}
+				}
+				o.Accepted[s.ID] = n
+			}
+		}
 		r1, err1 := ref.Complete(f1.id, o, now)
 		r2, err2 := del.Complete(f2.id, o, now)
 		if (err1 == nil) != (err2 == nil) {
@@ -167,11 +238,18 @@ func lockstep(t *testing.T, w diffWorkload) int {
 		if s1, s2 := kvState(ref), kvState(dEng); s1 != s2 {
 			t.Fatalf("%s at %d: state after complete differs\nper-step %s\ndelta    %s\n%s", w.name, now, s1, s2, w.extra)
 		}
+		if m1, m2 := ref.Metrics(now), dEng.Metrics(now); !reflect.DeepEqual(m1, m2) {
+			t.Fatalf("%s at %d: metrics differ\nper-step %+v\ndelta    %+v\n%s", w.name, now, m1, m2, w.extra)
+		}
 	}
 	if next < len(w.arrivals) || len(refQ) > 0 {
 		t.Fatalf("%s: lockstep run did not finish", w.name)
 	}
-	return dEng.s.QuietDecodes()
+	if del.rejoins > 0 || del.lazy > 0 {
+		// The contract allows both; an engine that reads its commits right needs neither.
+		t.Fatalf("%s: %d steady drafters re-joined, %d coverable ones were listed\n%s", w.name, del.rejoins, del.lazy, w.extra)
+	}
+	return dEng.s.QuietDecodes(), del.drafters
 }
 
 // genDeltaWorkload is genDiffWorkload with, for two seeds in three (chunked prefill on), a hybrid KV layout: sliding
@@ -225,12 +303,17 @@ func TestDeltaPathDifferential(t *testing.T) {
 	if testing.Short() {
 		seeds = 60
 	}
-	quiet := 0
+	quiet, drafters := 0, 0
+	alphas := []float64{0, 0.35, 0.7, 1}
 	for seed := int64(1); seed <= int64(seeds); seed++ {
-		quiet += lockstep(t, genDeltaWorkload(seed))
+		q, d := lockstep(t, genDeltaWorkload(seed), alphas[seed%4])
+		quiet, drafters = quiet+q, drafters+d
 	}
 	if quiet == 0 {
 		t.Fatal("no decode ran on the event-driven path")
+	}
+	if drafters == 0 {
+		t.Fatal("no verify ran as a steady drafter")
 	}
 }
 
@@ -271,5 +354,53 @@ func TestDeltaAndFullDoNotMix(t *testing.T) {
 	}
 	if _, err := e2.(*Engine).ScheduleDelta(0); err == nil {
 		t.Error("ScheduleDelta after Schedule")
+	}
+}
+
+// specDeltaWorkload is genDeltaWorkload with speculation always on (chunked prefill on, which the
+// engine needs for it) and, for half the seeds, a token budget of a few verifies, so some verifies
+// are cut short (listed, fewer drafts) between steady ones and others wait a step.
+func specDeltaWorkload(seed int64) diffWorkload {
+	w := genDeltaWorkload(seed)
+	rng := rand.New(rand.NewSource(seed * 104729))
+	w.extra = strings.Replace(w.extra, "enable_chunked_prefill: false\n", "", 1)
+	k := 1 + rng.Intn(4)
+	if at := strings.Index(w.extra, "speculative_config:"); at >= 0 {
+		end := at + strings.IndexByte(w.extra[at:], '\n') + 1
+		w.extra = w.extra[:at] + w.extra[end:]
+	}
+	w.extra += fmt.Sprintf("speculative_config: {method: eagle3, num_speculative_tokens: %d}\n", k)
+	if seed%2 == 0 {
+		at := strings.Index(w.extra, "max_num_batched_tokens: ")
+		end := at + strings.IndexByte(w.extra[at:], '\n') + 1
+		w.extra = w.extra[:at] + fmt.Sprintf("max_num_batched_tokens: %d\n", (1+k)*(1+rng.Intn(4))+rng.Intn(1+k)) + w.extra[end:]
+	}
+	w.name += fmt.Sprintf("-spec%d", k)
+	return w
+}
+
+// TestDeltaPathDifferentialUnderSpeculation is the steady drafters' evidence (RFC section 5, A4):
+// GIVEN generated speculative workloads, some under a token budget of a few verifies, at
+// acceptance rates 0, 0.35, 0.7 and 1
+// WHEN the per-step engine (told every verify's count) and the delta engine (told the listed
+// counts and the rule, its verifies stated as steady drafters) run side by side
+// THEN every batch, result, block and metric agrees at every step; no drafter re-joins but at its
+// first stay under async scheduling, and no live emitting drafter is left uncovered.
+func TestDeltaPathDifferentialUnderSpeculation(t *testing.T) {
+	seeds := 160
+	if testing.Short() {
+		seeds = 40
+	}
+	drafters := 0
+	for seed := int64(1); seed <= int64(seeds); seed++ {
+		w := specDeltaWorkload(seed)
+		if _, err := build(t, w.extra)(); err != nil {
+			continue // a budget the engine refuses for this configuration
+		}
+		_, d := lockstep(t, w, []float64{0, 0.35, 0.7, 1}[(seed/2)%4])
+		drafters += d
+	}
+	if drafters == 0 {
+		t.Fatal("no verify ran as a steady drafter")
 	}
 }

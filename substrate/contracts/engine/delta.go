@@ -125,6 +125,9 @@ type SteadyTracker struct {
 
 type drafterCarry struct {
 	verifies, carried int
+	// drafts are the drafts of each verify after carried, in order: a listed verify may verify
+	// fewer than its steady ones.
+	drafts []int
 	carry             float64
 }
 
@@ -132,6 +135,16 @@ type pendingSteady struct {
 	width   int
 	ordinal map[string]int
 	listed  []string
+}
+
+// step replays the next verify's step of the carry under rule, at that verify's drafts, and
+// returns what it accepted.
+func (d *drafterCarry) step(rule SteadyOutcome) int {
+	var n int
+	d.carry, n = rule.AcceptStep(d.carry, d.drafts[0])
+	d.drafts = d.drafts[1:]
+	d.carried++
+	return n
 }
 
 func (t *SteadyTracker) drafter(id string) *drafterCarry {
@@ -198,7 +211,9 @@ func (t *SteadyTracker) Batch(b Batch) (full Batch, steady []string, err error) 
 	p := pendingSteady{width: w}
 	for _, s := range b.Reqs {
 		if s.Drafts > 0 {
-			t.drafter(s.ID).verifies++
+			d := t.drafter(s.ID)
+			d.verifies++
+			d.drafts = append(d.drafts, s.Drafts)
 			p.listed = append(p.listed, s.ID)
 		}
 	}
@@ -207,6 +222,7 @@ func (t *SteadyTracker) Batch(b Batch) (full Batch, steady []string, err error) 
 		for _, s := range t.members {
 			d := t.drafter(s.ID)
 			d.verifies++
+			d.drafts = append(d.drafts, w-1)
 			p.ordinal[s.ID] = d.verifies
 		}
 	}
@@ -298,17 +314,17 @@ func (t *SteadyTracker) ResultWith(id BatchID, steady []string, o Outcome, r Res
 		if w <= 1 {
 			continue
 		}
-		d, k := t.drafter(id), ordinal[id]
+		d, k := t.drafters[id], ordinal[id]
+		if d == nil {
+			continue // finished by an earlier result: the engine lists, never covers, its row
+		}
 		for d.carried < k-1 {
-			d.carry, _ = rule.AcceptStep(d.carry, w-1)
-			d.carried++
+			d.step(rule)
 		}
 		if d.carried != k-1 {
 			return Result{}, fmt.Errorf("steady result: drafter %q's verify %d read after verify %d", id, k, d.carried)
 		}
-		var n int
-		d.carry, n = rule.AcceptStep(d.carry, w-1)
-		d.carried++
+		n := d.step(rule)
 		accepted[id] = 1 + n
 		if i, ok := t.index[id]; ok {
 			t.members[i].Computed += 1 + n
