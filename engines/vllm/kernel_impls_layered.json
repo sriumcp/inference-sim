@@ -1653,6 +1653,26 @@
     },
     {
       "primitive": "gemm",
+      "selection": "fp8 block linear, M < 32: FlashInferFp8DeepGEMMDynamicBlockScaledKernel -> flashinfer fp8_blockscale_gemm_sm90 (scale_1x128 quant + DeepGEMM swapAB, JIT)",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "fp8_blockscale_gemm_sm90[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/fp8_blockscale_gemm_sm90_binding.cu blob 5363bdbabc74b5fd536418ca8c46e607013ff23a",
+        "csrc/nv_internal/tensorrt_llm/deep_gemm tree 133d88bbcc647e7e087b78942e21ecbbf266fe36",
+        "csrc/nv_internal/tensorrt_llm/kernels/cutlass_kernels/fp8_blockscale_gemm tree 937d49369df90f9d9c36809188d3d1a8b2cf5fde"
+      ],
+      "code_hash": "ac3a1526f4a2db3144cd64938a02c069401d88436fb2bd415c9e8c42f5514947",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/model_executor/kernels/linear/scaled_mm/flashinfer.py:200@3b3ffc97",
+        "vllm/model_executor/kernels/linear/scaled_mm/flashinfer.py:309@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
       "selection": "fp8 block linear: DeepGemmFp8BlockScaledMMKernel -> deep_gemm fp8_gemm_nt (JIT)",
       "library": "deep_gemm",
       "library_version": "e9ba7349966c8fb96d89a2d3475d36d7b62feb7c",

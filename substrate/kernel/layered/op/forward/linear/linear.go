@@ -4,7 +4,25 @@
 // (rows: the sampled requests, B; no drafts).
 
 // Package linear is Layer 5 for the dense linear roles: plan.RoleLinear, plan.RoleRouter and
-// plan.RoleLMHead, each one dispatch.ProblemGEMM in the cuBLAS shape convention (dispatch/cublas).
+// plan.RoleLMHead. A bf16 entry is one dispatch.ProblemGEMM in the cuBLAS shape convention
+// (dispatch/cublas). A block-FP8 entry (FP8Block128) runs vLLM's FlashInferFp8DeepGEMMDynamicBlockScaledKernel
+// (vllm/model_executor/kernels/linear/scaled_mm/flashinfer.py:236-321@3b3ffc97; round 3:
+// step/recipes/vllm-0.35.0.py gemm(..., "fp8_block") at 88021c79a): torch.cond(M < 32, ...) (:309)
+//
+//   - M < 32: FlashInfer fp8_blockscale_gemm_sm90 on the bf16 activation, which quantizes it
+//     internally (apply_input_quant False, :173) then runs its swap-AB GEMM: an elementwise problem
+//     (the quantization) and a GEMM, both on the entry's row, FlashInferRow;
+//   - M >= 32: per_token_group_quant_fp8 (group 128, column-major scales, :287-292) on GroupQuantRow,
+//     then DeepGEMM fp8_gemm_nt (:298-303) on DeepGEMMRow, both from the plan's ForwardRows.
+//
+// The activation scales are column-major, not TMA-aligned (tma_aligned_scales defaults False,
+// fp8_utils.py:665@3b3ffc97), so for M % 4 != 0 DeepGEMM copies them to the aligned layout inside
+// fp8_gemm_nt (DeepGEMM e9ba7349 csrc/jit_kernels/impls/smxx_layout.hpp:96-112). Round 3 priced the
+// pin as 'tma_aligned' (no copy, vllm-0.35.0.py FP8_SFA_LAYOUT); this port follows round 3 and emits
+// no copy.
+//
+// Block-FP8 shapes: the GEMM is {M tokens, N, K, In fp8, Out bf16}, the quantization {M rows, K, In
+// bf16, Out fp8} (motif/gemm fp8block.go), with N % 64 and K % 128 (vllm/utils/flashinfer.py:1424-1446).
 package linear
 
 import (
@@ -18,8 +36,26 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
 )
 
-// bf16 is the one weight format these roles price: 16 bits, no scale.
+// bf16 is the unquantized weight format: 16 bits, no scale.
 var bf16 = units.QuantFormat{PayloadBits: 16}
+
+// FP8Block128 is the block-FP8 weight format: an fp8 (e4m3) payload with one fp32 scale per 128 x 128
+// block (weight_block_size [128, 128]).
+var FP8Block128 = units.QuantFormat{PayloadBits: 8, ScaleBits: 32, BlockElements: 128 * 128}
+
+// Row is a kernel row's library and variant.
+type Row struct{ Library, Variant string }
+
+// The rows a block-FP8 entry runs: the entry names FlashInferRow; the plan lists DeepGEMMRow and
+// GroupQuantRow in ForwardRows.
+var (
+	FlashInferRow = Row{"flashinfer", "fp8_blockscale_gemm_sm90[jit]"}
+	DeepGEMMRow   = Row{"deep_gemm", "fp8_gemm_nt[jit]"}
+	GroupQuantRow = Row{"vllm-csrc", "_C.per_token_group_fp8_quant"}
+)
+
+// swapRows is the dynamic kernel's switch (scaled_mm/flashinfer.py:309@3b3ffc97: input.shape[0] < 32).
+const swapRows = 32
 
 // Tokens is a linear or router entry's problem: M the step's padded tokens at its capture bucket
 // (forward.Lowerer.Padded), N and K the entry's per-rank Shape.
@@ -37,12 +73,44 @@ func gemm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, m int64, dst [
 	if l.Shape.N <= 0 || l.Shape.K <= 0 {
 		return dst, fmt.Errorf("layer 5 (operators): %s entry (layer %d) has N %d, K %d", l.Role, l.Layer, l.Shape.N, l.Shape.K)
 	}
+	if l.Shape.Format == FP8Block128 {
+		return fp8Block(o, l, c, m, dst)
+	}
 	if l.Shape.Format != bf16 {
-		return dst, fmt.Errorf("layer 5 (operators): %s entry (layer %d) stores %+v; the dense linear roles price bf16 weights", l.Role, l.Layer, l.Shape.Format)
+		return dst, fmt.Errorf("layer 5 (operators): %s entry (layer %d) stores %+v; the dense linear roles price bf16 and block-FP8 weights", l.Role, l.Layer, l.Shape.Format)
 	}
 	s := motif.Shape{M: m, N: int64(l.Shape.N), K: int64(l.Shape.K), In: plan.DtypeBF16, Out: plan.DtypeBF16,
 		Flags: forward.GraphFlag(l, c.Launch)}
 	return append(dst, op.Problem{Row: o.Row(l), Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemGEMM, Shape: s}}), nil
+}
+
+// fp8Block is the block-FP8 entry's two problems at m rows (see the package comment).
+func fp8Block(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, m int64, dst []op.Problem) ([]op.Problem, error) {
+	n, k := int64(l.Shape.N), int64(l.Shape.K)
+	if n%64 != 0 || k%128 != 0 {
+		return dst, fmt.Errorf("layer 5 (operators): %s entry (layer %d): block-FP8 N %d, K %d (N %% 64, K %% 128; vLLM picks another kernel)", l.Role, l.Layer, n, k)
+	}
+	if (Row{l.KernelImpl.Library, l.KernelImpl.Variant}) != FlashInferRow {
+		return dst, fmt.Errorf("layer 5 (operators): %s entry (layer %d): a block-FP8 entry names %s %s, not %s %s",
+			l.Role, l.Layer, l.KernelImpl.Library, l.KernelImpl.Variant, FlashInferRow.Library, FlashInferRow.Variant)
+	}
+	m = max(m, 1)
+	g := forward.GraphFlag(l, c.Launch)
+	qs := motif.Shape{M: m, K: k, In: plan.DtypeBF16, Out: plan.DtypeFP8, Flags: g}
+	gs := motif.Shape{M: m, N: n, K: k, In: plan.DtypeFP8, Out: plan.DtypeBF16, Flags: g}
+	qRow, gRow := o.Row(l), o.Row(l)
+	if m >= swapRows {
+		var err error
+		if qRow, err = o.RowFor(GroupQuantRow.Library, GroupQuantRow.Variant); err != nil {
+			return dst, err
+		}
+		if gRow, err = o.RowFor(DeepGEMMRow.Library, DeepGEMMRow.Variant); err != nil {
+			return dst, err
+		}
+	}
+	return append(dst,
+		op.Problem{Row: qRow, Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemElementwise, Shape: qs}},
+		op.Problem{Row: gRow, Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemGEMM, Shape: gs}}), nil
 }
 
 func init() {
