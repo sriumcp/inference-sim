@@ -58,6 +58,33 @@ func (p *pricer) StepTimesAcrossDP(ranks []engine.Batch) []engine.Duration {
 	return out
 }
 
+// StepTimesAcrossDPTotals implements core/sglang.DPTotalsPricer: StepTimesAcrossDP of ranks whose
+// steady decoders totals states.
+func (p *pricer) StepTimesAcrossDPTotals(ranks []engine.Batch, totals []*kernel.DecodeTotals) []engine.Duration {
+	est, _ := p.dpEstimatesTotals(ranks, totals)
+	out := make([]engine.Duration, len(ranks))
+	for i, e := range est {
+		if e != nil {
+			out[i] = max(engine.Duration(e.NoOverlap.Microseconds()), 1)
+		}
+	}
+	return out
+}
+
+// StepTimesClassesAcrossDPTotals implements core/sglang.DPTotalsPricer.
+func (p *pricer) StepTimesClassesAcrossDPTotals(ranks []engine.Batch, totals []*kernel.DecodeTotals) ([]engine.Duration, []map[string]int64) {
+	est, _ := p.dpEstimatesTotals(ranks, totals)
+	times := make([]engine.Duration, len(ranks))
+	classes := make([]map[string]int64, len(ranks))
+	for i, e := range est {
+		if e != nil {
+			times[i] = max(engine.Duration(e.NoOverlap.Microseconds()), 1)
+			classes[i] = classNanos(*e)
+		}
+	}
+	return times, classes
+}
+
 // StepTimesClassesAcrossDP is StepTimesAcrossDP and each rank's time by kernel class, from one estimate
 // of each rank's batch (sglang.DPClassPricer); a rank that ran nothing states no classes.
 func (p *pricer) StepTimesClassesAcrossDP(ranks []engine.Batch) ([]engine.Duration, []map[string]int64) {
@@ -76,10 +103,30 @@ func (p *pricer) StepTimesClassesAcrossDP(ranks []engine.Batch) ([]engine.Durati
 // dpEstimates is each rank's estimate of the lock-step step (nil for a rank that ran no request) and the
 // batches priced.
 func (p *pricer) dpEstimates(ranks []engine.Batch) ([]*kernel.StepEstimate, []kernel.Batch) {
+	return p.dpEstimatesTotals(ranks, nil)
+}
+
+// dpEstimatesTotals is dpEstimates for ranks of which rank i also runs the one-token decodes
+// totals[i] states (totals nil, or its entry nil, for none): each rank's request count is its
+// listed requests and its steady decoders, which are decodes.
+func (p *pricer) dpEstimatesTotals(ranks []engine.Batch, totals []*kernel.DecodeTotals) ([]*kernel.StepEstimate, []kernel.Batch) {
 	width := max(p.width, 1)
+	steady := func(i int) *kernel.DecodeTotals {
+		if totals == nil {
+			return nil
+		}
+		return totals[i]
+	}
+	size := func(i int) int {
+		n := len(ranks[i].Reqs)
+		if d := steady(i); d != nil {
+			n += d.Count
+		}
+		return n
+	}
 	allDecode, largest := true, 0
-	for _, b := range ranks {
-		largest = max(largest, len(b.Reqs))
+	for i, b := range ranks {
+		largest = max(largest, size(i))
 		for _, r := range b.Reqs {
 			allDecode = allDecode && r.Tokens == width && r.Drafts == width-1
 		}
@@ -91,13 +138,16 @@ func (p *pricer) dpEstimates(ranks []engine.Batch) ([]*kernel.StepEstimate, []ke
 	kbs := make([]kernelBatch, len(ranks))
 	group := 0
 	for i, b := range ranks {
-		kbs[i].run = len(b.Reqs) > 0
+		kbs[i].run = size(i) > 0
 		if !kbs[i].run && !graph {
 			continue
 		}
 		kbs[i].b = p.shapeOf(b)
+		if d := steady(i); d != nil {
+			kbs[i].b.Decodes = *d
+		}
 		if graph {
-			kbs[i].b.PadTokens = (bucket - len(b.Reqs)) * width
+			kbs[i].b.PadTokens = (bucket - size(i)) * width
 		} else {
 			kbs[i].b.PadTokens = 0
 		}

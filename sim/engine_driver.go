@@ -317,12 +317,12 @@ const openStint = math.MaxInt
 // deltas reports whether d drives its engine by deltas. It decides once, at the first step, when
 // the driver's group membership is settled, and keeps the answer for the engine's life (the
 // contract: deltas for every Schedule and Complete, or none). A driver that groups a request's
-// tokens for the client (StreamInterval above one) reads every step's tokens, and keeps the full
-// methods.
+// tokens for the client (StreamInterval above one) writes a steady decoder's groups when it
+// settles the request (cover), as apply writes them step by step.
 func (d *EngineDriver) deltas() bool {
 	if !d.delta.decided {
 		d.delta.decided = true
-		if d.leader == nil && len(d.members) == 0 && d.cfg.StreamInterval <= 1 {
+		if d.leader == nil && len(d.members) == 0 {
 			// NewEngineDriver refused an engine with half the capability.
 			d.delta.s, d.delta.c, _ = engine.Deltas(d.eng)
 		}
@@ -453,6 +453,21 @@ func (d *EngineDriver) cover(r *driverReq, from, to int) {
 	}
 	if d.cfg.ResumeGapFromLastToken && r.resumed {
 		panic(fmt.Sprintf("engine driver: %s resumed as a steady decoder", r.req.ID))
+	}
+	if d.cfg.StreamInterval > 1 {
+		// Grouped delivery: each step is written as apply writes a grouped one-token step, its
+		// own ITL entry (not a client chunk), then the client's view (deliver), which sends a
+		// group each time StreamInterval tokens have accumulated.
+		otp := d.cfg.OutputTokenProcessingTime
+		for _, end := range d.endLog[e0 : e0+k] {
+			gap := end - r.lastEnd + otp
+			r.resumed = false
+			r.req.AppendStepGap(gap, 1, false)
+			r.lastEnd = end
+			d.deliver(r, 1, end, false, gap)
+			r.emitted++
+		}
+		return
 	}
 	if r.runLen > 0 && (r.runStart+r.runLen != e0 || r.lastEnd != d.endLog[e0-1]) {
 		d.flushRun(r)
