@@ -13,7 +13,8 @@ tests (R8).
 | Fast | **G1:** no Python at run time or build time. **G2:** BLIS core ≥2× faster than main at the median over the 12-scenario matrix, byte-identical to main for today's kernel. **G3:** a full development rescore (every vLLM and SGLang dev cell, new model and today's BLIS) runs on the Mac in ≤15 min. |
 | E2E accuracy (vLLM) | **E1v:** held-out median per metric (TTFT, ITL, TPOT, throughput) ≤10% per source. **E2v:** the new model beats today's BLIS on every metric on the dev set, per source. Report the noise floor next to every number. |
 | E2E accuracy (SGLang) | **E1s / E2s:** the same, on the SGLang cells. |
-| Layers | Kernel and step gates as in round 3 (K1–K3, S1/S2), scored by `blis score`; layer scores are checks, not fitting targets. |
+| Layers | Kernel and step gates as in round 3 (K1–K3, S1/S2), scored by `blis score`. |
+| Principles | **P1:** a CI test shows no time constant in Layers 2–7. **P2:** every residual over its layer's floor has a written cause and layer, or is listed as unexplained. |
 
 ## Data (Phase 0)
 
@@ -37,7 +38,7 @@ tests (R8).
 | W3 | `blis lower` / `blis score` | Kernel, step and e2e scoring in Go; the Python fitter switched to `blis lower` output; Go e2e driver replacing run_e2e.py | W2 |
 | W4 | vLLM 0.35.0 on the Go layers | Vertical slice (dense GEMM, FA3, gpt-oss) byte-identical with the Python reference; then MoE, collectives, MLA/sparse, linear attention; L6a config resolution incl. KV capacity; DP > 1. Each family's Python deleted on parity. | W2, W3 |
 | W5 | SGLang 1.0.0 on the Go layers | L6 for SGLang (config resolution, overlap scheduler, CUDA graphs, DP attention); sgl-kernel as an engine-owned library; shared library dispatch reused. Static-batch workloads in the driver. | W4's shared layers |
-| W6 | E2E accuracy | On the Go layers, by measured leverage: prefill-carrying and mixed steps, inter-step host gaps (the round-3 TTFT −34% driver); KV capacity; MTP acceptance as a scenario input; then the remaining kernel drivers. θ refit only on kernel rows. | W3, W4 (W5 for SGLang) |
+| W6 | E2E accuracy | On the Go layers, by measured leverage: prefill-carrying and mixed steps, inter-step host gaps (the round-3 TTFT −34% driver); KV capacity; MTP acceptance as a scenario input; then the remaining kernel drivers. θ (only) refit on training splits of kernel, step and e2e data with declared likelihoods (DESIGN §2.3); every residual traced to a layer and fixed there; no hardcoded delays. | W3, W4 (W5 for SGLang) |
 | W7 | Close | Held-out scored once per engine; ROUND4.md; pause for review | all |
 
 W0, W1 and W2 start together; W1 is independent of the rest.

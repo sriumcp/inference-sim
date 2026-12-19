@@ -76,6 +76,23 @@ descriptor, the operator set, the step-program vocabulary, the graph schema) gro
 A residual alone is never a reason. A new term in the work vector is a θ change, so amendment 8
 applies.
 
+
+### 2.3 Where time comes from (maintainer rule, 2026-12-19)
+
+1. **Timing comes only from θ.** Every second in a price is a work-vector term multiplied by a θ
+   coefficient (Layer 1). No layer above Layer 1 contains a time constant: no µs literal, no fixed
+   delay, no "add 8 ms here". Lowering (Layers 2–7) produces only counts, bytes, FLOPs, chain lengths,
+   waves and structure, all from code analysis.
+2. **Enforced by a test.** A CI test fails if a package in Layers 2–7 declares a time-valued constant
+   or converts to a duration. Composer arithmetic on priced terms is exempt.
+3. **Fitting is θ only, but on any training data.** θ may be fitted jointly on the training splits of
+   kernel, step and end-to-end data, never on held-out data. Each data source enters with a stated
+   likelihood and weight, declared before the fit. Every coefficient still passes amendment 8.
+4. **Residuals are explained, not absorbed.** A residual is traced to the layer whose code analysis
+   is wrong, and fixed there with a citation. A new θ term is admitted only when the residual is a
+   genuine hardware or host effect that no existing term represents (amendment 8). A fix that holds
+   at its own layer but worsens the layers above is a compensating error and is not kept.
+
 ## 3. Run time
 
 ### 3.1 The flow
@@ -209,7 +226,7 @@ Each item is a risk found while checking this design, and how the design answers
 |---|---|---|
 | A1 | Dispatch depends on more than the problem: architecture, environment knobs (`VLLM_USE_DEEP_GEMM`), engine options | `DispatchCtx` carries arch and the library options **L6 resolves and passes down**. L4 never reads engine config, so L6 owns the knob → option mapping. |
 | A2 | Some kernels belong to the engine (vLLM's Triton fused MoE and its tuned configs; custom all-reduce; sgl-kernel) | They are an engine-owned library under `engines/<e>/kernels`, using the same L2/L4 interfaces. The substrate never imports them. |
-| A3 | Host time (framework ops, graph replay, synchronizations) is engine behaviour, not kernels | Host actions are part of the L6 step program (counts from code analysis); θ host terms price them. Round 3's `t_pyop` unit bug cannot recur: there is one definition, in L1, with one unit. |
+| A3 | Host time (framework ops, graph replay, synchronizations) is engine behaviour, not kernels | Host actions are part of the L6 step program (counts from code analysis); θ host terms price them. No hardcoded delays anywhere (§2.3). Round 3's `t_pyop` unit bug cannot recur: there is one definition, in L1, with one unit. |
 | A4 | Multi-stream overlap (communication vs compute, async scheduling overlapping the CPU) | The step program declares streams and dependencies; the composer evaluates them. Overlap is engine behaviour (L6), and its arithmetic is engine-neutral (composer). |
 | A5 | MoE routing balance depends on the workload, not on code | Per-expert token counts come from a named random stream (DEV-6), prefix-consistent (approved in round 2). They are an input to L5, not a fit. |
 | A6 | Speculative-decoding acceptance is workload-dependent (round 3 could not score MTP cells) | Acceptance is a scenario/workload input recorded in the Result, outside the cost layers. A scoring rule must state where a cell's acceptance comes from. |
@@ -218,7 +235,7 @@ Each item is a risk found while checking this design, and how the design answers
 | A9 | The engine is one release per build, but the round-3 measurements span vLLM 0.20–0.35 | **Decision needed (D1).** L2–L4 are keyed by library version, so kernel rows at any library version keep fitting θ. Step and e2e validation of L6 can run only at the pinned release, unless frozen older step programs are kept for validation. |
 | A10 | Duplication between Go and Python during the port | The Python lowering becomes a frozen reference used only by differential tests, family by family. Once a family's Go port matches byte for byte on every row, its Python is deleted. New lowering work after the port starts happens in Go only. |
 | A11 | Committing third-party data (tuned config tables, compiled facts) | Only derived values, each with URL + commit + sha256 (X12). Measurements are never committed. |
-| A12 | Compensating errors across layers (round 7) | Each layer is scored against its own truth (§2), and step/e2e are never fitting targets. A change is kept only if it holds at its own layer and does not worsen the layers above. |
+| A12 | Compensating errors across layers (round 7) | Each layer is scored against its own truth (§2); θ alone may be fitted on any training data (§2.3), never per-layer knobs. A change is kept only if it holds at its own layer and does not worsen the layers above. |
 | A13 | Memo memory growth | Dense per-op arrays are bounded by max_num_batched_tokens; maps hold distinct choices and shapes, bounded by the configuration. Attention keeps no per-request memo. |
 | A14 | Run/replay parity (INV-13) | Everything is a pure function of the resolved inputs and of deltas the replay reproduces; memo state carries nothing across runs. |
 | A15 | Coexistence with the current kernel | Separate `Kernel` implementation selected by the scenario. The current kernel's outputs stay byte-identical, and a test proves it. |
