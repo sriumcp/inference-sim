@@ -579,10 +579,12 @@ func (p *pricer) shapeTotals(b engine.Batch, d *kernel.DecodeTotals) kernel.Batc
 
 // DecodeBounds implements core/sglang.TotalsPricer: the kernel's declared decode bounds, and false
 // when it cannot price decodes from totals. Totals state one-token decodes, so a pass whose decodes
-// carry drafts never states them so.
+// carry drafts never states them so. A pricer that gathers the MoE input across attention-DP ranks
+// prices only through its group (StepTimesAcrossDPTotals), which sums the ranks' tokens, totals
+// included.
 func (p *pricer) DecodeBounds() ([]kernel.DecodeBound, bool) {
 	t, ok := p.k.(kernel.DecodeTotaler)
-	if !ok || p.width > 1 || p.gather {
+	if !ok || p.width > 1 {
 		return nil, false
 	}
 	return t.DecodeBounds()

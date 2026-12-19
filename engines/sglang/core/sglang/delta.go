@@ -354,3 +354,45 @@ func (e *Engine) cover(f *flight, res *engine.Result) {
 	slices.Sort(except)
 	res.Steady = &engine.SteadyResult{Except: except}
 }
+
+// SteadyPasses implements engine.SteadyWindow: the scheduler's window of fast passes
+// (sched.Scheduler.SteadyPasses), when the last pass was itself stated by its steady decoders
+// alone, so the next fast pass states none joining; 0 otherwise.
+func (e *Engine) SteadyPasses() int {
+	if !e.delta.on || !e.delta.prevAll || len(e.pendingEv) > 0 {
+		return 0
+	}
+	// A pass in flight that was not fast restates the members' events when it completes.
+	for _, f := range e.inFlight {
+		if f.l.Fast == nil {
+			return 0
+		}
+	}
+	return e.sc.SteadyPasses()
+}
+
+var _ engine.SteadyWindow = (*Engine)(nil)
+
+// idle reports whether the engine holds no request and no pass in flight.
+func (e *Engine) idle() bool { return len(e.inFlight) == 0 && e.sc.Idle() }
+
+// sitOut is a group iteration this engine did not run, as a rank of an attention-DP group: its
+// steady decoders were not run by the group's last iteration, so they leave the group's steady set
+// now. It returns them, and forgets that its last pass ran them: its next pass lists them, and
+// they join the steady set from the pass after.
+func (e *Engine) sitOut() []string {
+	d := &e.delta
+	d.settle()
+	ids := make([]string, 0, len(d.prev))
+	for _, st := range d.prev {
+		ids = append(ids, st.id)
+		st.inPrev = false
+		if d.gone[st.id] == st {
+			delete(d.gone, st.id)
+		}
+	}
+	clear(d.prev)
+	d.prev = d.prev[:0]
+	d.prevID, d.prevAll = 0, false
+	return ids
+}
