@@ -57,10 +57,10 @@ Go evaluator, corrected and generalized.
 
 ```
 L1  hardware.Chip (extended) ; theta = layered registry entries by Scope
-L2  facts.Lookup(implRowHash, arch, toolchain, config) -> KernelFacts      // data
-L3  motif.Cost(choice, shape, KernelFacts, Chip) -> Work ; Price(Work, θ) -> s
-L4  dispatch.Choose(planKernelImpl, ProblemDesc, Ctx) -> KernelChoice    // Ctx: arch, graph mode, options from the plan
-L5  op.Lower(planOp, OpShape) -> []ProblemDesc
+L2  facts.Facts(Key{Row{library, version, variant, arch sm_*, code hash, toolchain}, kernel, config}) -> KernelFacts   // data
+L3  motif.Cost(choice, Shape, Load, KernelFacts, Env{chip, fabric, SMs}) -> Work ; Price(Work, Env, θ view) -> priced terms
+L4  dispatch.Choose(Query{own Row, ProblemDesc, Ctx{this step's plan.Launch, SMs, options}}, Env{facts, price}) -> KernelChoice
+L5  op: Passes, Counts(layer, step counts) and Context(layer, step shape) -> []Problem{own Row, desc, load, stream}
 L6  engine lowering -> plan.PoolPlan (additively extended)                // existing
 in  kernel.Batch, DecodeTotals, DecodeBound, delta.Steady                  // existing
 out kernel.StepEstimate                                                    // existing
@@ -231,6 +231,44 @@ Interpolation is allowed where it is the most accurate principled choice. Three 
 Any interpolation must improve held-out accuracy at its own level and must not worsen the levels
 above (§2.3.3). Otherwise it is removed.
 
+### 2.8 Amendments from the W2 review (W2b; reviews/W2_REVIEW.md)
+
+Each amendment states what changed in the design and why. The code and its tests carry the rest.
+
+1. **Shared memo tables (§6, findings 13/14).** Keys arrive at run time (a new padded count, a new
+   draw), so a table cannot be filled before the run. `memo.Shared` is a read-mostly table filled
+   lazily under a lock, shared by `Clone` and every DP rank; a first stored value is never
+   replaced, so fill order cannot change a price. `memo.Frozen` remains for keys known up front.
+2. **NVLS (finding 10).** NVLS is a chip capability (θ `nvls_bw`) and an L4 algorithm choice, not a
+   plan field. `motif.Collective.NVLS` is set by L4; the plan states only the group and bytes.
+3. **Passes and micro-batching are L5's (findings 5, 9).** The engine's rule for when to
+   micro-batch (two-batch overlap's token threshold) and how many drafter passes a step runs is
+   lowering knowledge, so L5 declares it (`Passes`); the core walks what it declares and refuses
+   plan structure (drafter layers, micro-batching, launch changes, tails) whose operators do not
+   declare it (`Features`), naming layer 5.
+4. **Context classes (§3, §6).** Attention is still not memoized across steps. Within one step,
+   layers whose decoder-load problems are identical (one geometry) share one computation
+   (`ContextClass`); the class is per pass and micro-batch, keyed by a fixed stride.
+5. **Surface trust (§2.7.2).** `kernel.Trust` has no "surface applied" flag; a step's Trust is the
+   worse of θ's (over the terms read) and each applied surface's, so an applied surface shows.
+6. **The update channel (finding 9).** The composer has a channel for host work that overlaps a
+   whole stage (round 3's update); no plan field produces it until W4 adds `InFlight` host
+   actions additively.
+7. **Bounds of the wrapper (finding 2).** The wrapper's `DecodeBounds` is today's then the
+   layered core's, and steady decoders arrive as totals only when both cores allow it; each core
+   reads its own slice of `Decodes.Bounded`.
+8. **The MoE draw is a step input (finding 11).** `Batch.ExpertRankTokens` (the drawn tokens on
+   the busiest expert rank) is drawn upstream from a named stream (DEV-6); zero is even load.
+   Pricing never draws, so a price is a function of its batch. Today's core does not read it.
+9. **Dispatch argmin (findings 6, 7).** `dispatch.Env` prices a candidate instance for a load-free
+   problem so a chooser can take §2.4's argmin; decoder-load problems are priced at the
+   chosen instance. Choices are memoized by the complete query (row, descriptor, context).
+10. **Composer parity tolerance (finding 23).** Parity with round 3 is relative 1e-12, not bitwise:
+    summing per-operator segments reassociates floating-point sums (and FMA may fuse). The
+    parity test also requires the per-segment-host form to fail, so it discriminates.
+11. **Grids (§2.7.3).** A grid is declared per problem kind with its error bound; with the memo
+    off, pricing is exact, and the cross-build test asserts the bound, not equality.
+
 ## 3. Step inputs and exactness
 
 - The layered core consumes the existing `Batch` (`Decodes`, `PadTokens`) and the exact
@@ -281,8 +319,8 @@ and recorded in the Result.
 
 ## 6. Speed
 
-- Token-count operators: memo per (op, padded T, Ctx, drawn statistic), in **immutable tables
-  shared** across instances and DP ranks (filled once, read lock-free; `Clone` shares them).
+- Token-count operators: memo per (op, every step count, launch, drawn statistic), in **shared
+  tables** across instances and DP ranks (filled lazily, read-mostly; `Clone` shares them; §2.8.1).
 - Dispatch and cost: maps keyed by value structs, shared the same way.
 - Attention: direct computation from bounds (§3).
 - Per-step work is proportional to what changed (`Steady` deltas), plus the number of bounds and
@@ -418,6 +456,40 @@ is "conformant" only when all three pass. It is "accurate" when its PREREG gate 
 
 A fix is accepted only if it keeps every level below it conformant and does not worsen any level
 above it. Accuracy gains that break conformance anywhere are compensating errors (§2.3.3).
+
+### 8.5 Like-for-like comparison (revision 2.6)
+
+A measured cell is compared only with a simulation of the same thing. Round 4's largest single
+error, attribution A1, was a run's MoE backend env that never reached the model. So
+like-for-like comparison is a gate, not a habit.
+
+1. **The run manifest.** Each cell records everything the measured run used, from its authoritative
+   artifacts (launch command, server log, env, image digest, engine commit, benchmark-client args):
+   - engine flags and env;
+   - resolved backends (from the server log's selection lines);
+   - parallelism;
+   - quantization and dtypes;
+   - KV dtype and block size;
+   - CUDA-graph and compile mode;
+   - scheduler limits;
+   - prefix-cache setting;
+   - the client's dataset, seed, ISL/OSL distribution, concurrency or rate, warm-up, repetitions;
+   - server restarts and cache resets between repetitions;
+   - hardware and driver.
+2. **Config diff.** `blis score` compares the manifest with BLIS's resolved inputs (`input.resolved`,
+   SIM-20) and with the lowered plan's selected backends. Each difference is one of:
+   - **identical**;
+   - **expressed**: carried into the scenario, frame or recipe;
+   - **irrelevant**: declared, with a code-analysis reason that it does not affect timing;
+   - **unexpressible**: BLIS cannot state it.
+3. **Scoreability.** A cell with an unexpressible or unexplained difference is not scored. It is
+   reported with its diff and counted toward a coverage gap. The diff is part of every score
+   document.
+4. **Backend cross-check.** Where the server log names the backend or kernel selected, it must equal
+   the plan's L4/L6 choice. A mismatch is a failing test (§2.6.4), not an accuracy residual.
+5. **Same comparison on both sides.** Metrics are computed with the client's own definitions (TTFT
+   origin, ITL vs TPOT, warm-up exclusion, percentile method), ported from the client source at its
+   commit, on the same requests.
 
 ## 9. Migration
 
