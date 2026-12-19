@@ -537,7 +537,13 @@ func fromDecoded(in latencykernel.Inputs, engine engineconfig.Engine, data *load
 	if data != nil {
 		k.RecordSelected(data)
 	}
-	m, err := newModel(k, identityOf(in, engine, pk))
+	var priced kernel.Kernel = k
+	if in.Deployment.PricingCore() == deployment.PricingLayered {
+		if priced, err = layeredKernel(in, k); err != nil {
+			return nil, err
+		}
+	}
+	m, err := newModel(priced, identityOf(in, engine, pk))
 	if err != nil {
 		return nil, err
 	}

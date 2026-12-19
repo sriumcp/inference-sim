@@ -23,6 +23,11 @@ func checkPricingCore(in Inputs, k *Kernel) error {
 	var p *plan.PoolPlan
 	if in.Lowered != nil {
 		p = &in.Lowered.Plan
+		if len(p.Forward) > 0 {
+			// The engine lowered a forward and assembles the core's Layers 2-5 itself, then prices
+			// the pool through NewLayered (engines/vllm/core/kernelmodel/layered.go).
+			return nil
+		}
 	}
 	_, err := layered.New(layered.Inputs{Plan: p, Chip: in.Chip, Fabric: in.Fabric, Theta: in.Layered})
 	return err

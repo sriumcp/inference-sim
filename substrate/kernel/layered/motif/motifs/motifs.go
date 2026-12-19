@@ -90,3 +90,26 @@ func Graph(s *motif.Shape) float64 {
 
 // Cdiv is the ceiling of a / b for positive b.
 func Cdiv(a, b int64) int64 { return (a + b - 1) / b }
+
+// readers are the kernels whose motif reads compiled facts (registers, shared memory, stages):
+// for them Layer 2 must hold an entry.
+var readers = map[facts.KernelID]bool{}
+
+// ReadsFacts declares that kernel's motif reads its facts.KernelFacts.
+func ReadsFacts(kernel facts.KernelID) { readers[kernel] = true }
+
+// FactFree is the Layer 2 source of a forward whose motifs read no compiled facts: a registered
+// kernel that does not read them gets the zero facts, which its work does not depend on; a kernel
+// with no motif, or one whose motif reads facts, is refused (it needs a facts table entry).
+type FactFree struct{}
+
+// Facts answers k as stated above.
+func (FactFree) Facts(k facts.Key) (facts.KernelFacts, error) {
+	if _, ok := registry[k.Kernel]; !ok {
+		return facts.KernelFacts{}, fmt.Errorf("layer 2 (compiled facts): no motif for %s", k)
+	}
+	if readers[k.Kernel] {
+		return facts.KernelFacts{}, fmt.Errorf("layer 2 (compiled facts): kernel %d's motif reads compiled facts and none are loaded for %s", k.Kernel, k)
+	}
+	return facts.KernelFacts{}, nil
+}

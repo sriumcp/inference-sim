@@ -166,6 +166,15 @@ func Lower(in Input) (low *plan.Lowered, err error) {
 	low.Plan.Cache.Paging = paging
 	low.Plan.Cache.WindowHolds = windowHolds(in, &low.Plan, c.pool.Parallel.PP, paging, g, draftGraph)
 	low.Plan.Stages = ppStages(len(g.Stack.Expand()), c.pool.Parallel.PP)
+	if in.Deployment.PricingCore() == deployment.PricingLayered {
+		major, minor := capability(*in.Chip)
+		if major == 0 {
+			return nil, fmt.Errorf("layer 6 (engine lowering): chip %q states no compute capability", in.Chip.Name)
+		}
+		if err := lowerForward(&low.Plan, g, in.Settings, c.pool.Parallel.TP, c.pool.Parallel.PP, blisvllm.ArchOf(major, minor)); err != nil {
+			return nil, err
+		}
+	}
 	// The behaviour lowered here is the release blisvllm.BehaviourVersion names, whatever release
 	// the scenario declares; the rules pack follows the declared release. Where they differ, a
 	// behaviour that changed between the two is priced at BehaviourVersion, and that is disclosed

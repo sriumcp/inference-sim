@@ -72,3 +72,32 @@ func Implementation(primitive plan.Primitive, selection, library, variant string
 	return unidentified, fmt.Errorf("vLLM %s cannot run %s %s for %s under %s on %s: kernel_impls.json covers them and lists no such build",
 		Upstream.Version, library, variant, primitive, selection, arch)
 }
+
+// KernelImplsLayeredJSON is the per-launch kernel_impls table the layered pricing core reads
+// (EXPERIMENTAL, DESIGN_R4 §2.5.2): every primitive the release launches, by row
+// (kernels/gen_kernel_impls.py writes it from kernels/coverage.json).
+//
+//go:embed kernel_impls_layered.json
+var KernelImplsLayeredJSON []byte
+
+var layeredImpls = sync.OnceValues(func() (*kernelimpls.Table, error) {
+	return kernelimpls.Parse("kernel_impls_layered.json", KernelImplsLayeredJSON)
+})
+
+// LayeredImplementation is the layered table's row of library and variant for primitive on arch,
+// with its full identity (version and arch included): the row a layered-core launch resolves to.
+// A launch with no row is refused (DESIGN_R4 §2.5.2: every launch resolves to a kernel row).
+func LayeredImplementation(primitive, library, variant, arch string) (plan.KernelImpl, error) {
+	t, err := layeredImpls()
+	if err != nil {
+		return plan.KernelImpl{}, err
+	}
+	for _, r := range t.Implementations {
+		if r.Primitive == primitive && r.Library == library && r.Variant == variant && r.TargetArch == arch {
+			return plan.KernelImpl{Library: r.Library, Version: r.LibraryVersion, Variant: r.Variant, Arch: r.TargetArch,
+				CodeHash: r.CodeHash, Toolkit: r.Toolkit}, nil
+		}
+	}
+	return plan.KernelImpl{}, fmt.Errorf("vLLM %s: kernel_impls_layered.json has no %s row %s %s on %s",
+		Upstream.Version, primitive, library, variant, arch)
+}

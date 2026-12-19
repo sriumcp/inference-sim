@@ -1,0 +1,75 @@
+// Original to blis-vllm. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2).
+// The layered pricing core's assembly for a vLLM pool that selects it (pricing: {core: layered}):
+// Layer 6 is the plan's Forward (core/lowering/forward.go), Layer 5 the forward roles, Layer 4
+// vLLM's rules (engines/vllm/kernels) and the libraries' (cuBLAS, NCCL), Layer 3 the motifs and
+// the waves form, Layer 1 the registry's θ. Layer 2 holds no compiled facts yet: no motif of
+// this forward reads one (motifs.FactFree refuses any that does).
+
+package kernelmodel
+
+import (
+	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
+	latencykernel "github.com/inference-sim/inference-sim/substrate/kernel"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/cublas"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/ncclsel"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/waves"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
+
+	// The forward roles and motif families register themselves.
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/coll"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gemm"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/attention"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/coll"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/experts"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/linear"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/misc"
+
+	"github.com/inference-sim/inference-sim/engines/vllm/kernels/allreduce"
+	"github.com/inference-sim/inference-sim/engines/vllm/kernels/cache"
+	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fa3"
+	"github.com/inference-sim/inference-sim/engines/vllm/kernels/moe"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+)
+
+// layeredKernel is k with its step time priced by the layered core over in's plan; a pool whose
+// plan states no forward (an architecture Layer 6 does not lower yet) is refused by the core.
+func layeredKernel(in latencykernel.Inputs, k *latencykernel.Kernel) (kernel.Kernel, error) {
+	p := &in.Lowered.Plan
+	ops, err := forward.New(p)
+	if err != nil {
+		return nil, err
+	}
+	core, err := layered.New(layered.Inputs{Plan: p, Chip: in.Chip, Fabric: in.Fabric, Theta: in.Layered,
+		Options: options(p),
+		Layers: layered.Layers{
+			Facts:    motifs.FactFree{},
+			Costs:    motifs.Coster{},
+			Prices:   waves.Pricer{},
+			Dispatch: rules.Chooser{fa3.Set(), cache.Set(), allreduce.Set(), moe.Rules(), ncclsel.Set(), cublas.Set(), rules.Streaming},
+			Ops:      ops,
+		}})
+	if err != nil {
+		return nil, err
+	}
+	return latencykernel.NewLayered(k, core), nil
+}
+
+// options are the library options the plan resolves. FA3's ahead-of-time scheduling is on unless
+// the model's attention layers use more than one window configuration (the metadata builder's
+// aot_schedule, vllm/v1/attention/backends/flash_attn.py:871-891@3b3ffc97).
+func options(p *plan.PoolPlan) uint64 {
+	windows := map[int]bool{}
+	for i := range p.Forward {
+		if p.Forward[i].Role == plan.RoleAttention {
+			windows[p.Forward[i].Shape.Window] = true
+		}
+	}
+	if len(windows) == 1 {
+		return fa3.OptionAOT
+	}
+	return 0
+}

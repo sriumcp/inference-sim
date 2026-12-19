@@ -187,6 +187,17 @@ settings:
       name the substitution (attention_backend_priced_as) if its pooled pairs are another backend's.
     citations:
       - "InferenceX /api/v1/server-log?id=<record>&file=server.log, all 43 gpt-oss dev records ([cuda.py] line)"
+  - model: gpt-oss-120b
+    id_regex: '^ix-gpt-oss-120b-'
+    settings: {moe_backend: marlin}
+    derivation: >-
+      The run sets VLLM_MXFP4_USE_MARLIN=1 (the cell's env), and its server.log reads "Using MARLIN
+      Mxfp4 MoE backend". The pin has no such variable; it expresses the same choice as the MoE
+      backend: select_gpt_oss_mxfp4_moe_backend maps moe_backend "marlin" to the Marlin MXFP4 experts
+      (the W4 layered lowering reads it; added in W4 of round 4).
+    citations:
+      - vllm-project/vllm@3b3ffc977c2a:vllm/model_executor/layers/fused_moe/oracle/mxfp4.py:434
+      - "InferenceX /api/v1/server-log?id=<record>&file=server.log, the gpt-oss dev records ([mxfp4.py] line)"
   - model: minimax-m2.5
     id_regex: '^ix-minimax-m2\.5-v0\.2[01]\.[02]-tp8ep-'
     settings: {attention_backend: FLASH_ATTN}
