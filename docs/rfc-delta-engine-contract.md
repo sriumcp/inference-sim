@@ -252,3 +252,25 @@ configurations keep the per-step path for now. The events are known, but not yet
 - So a member would carry a boundary event on the prep clock, as a finish does. At its pass it
   is processed explicitly, as an in-flight length finish is (`lazyPass.explicit`). That pass's
   result then applies the per-row result body to the boundary rows only.
+
+**A4 Speculative decoding (EAGLE, MTP): proposed, not implemented.** Three layers need changing.
+Each one is a change for its owner:
+
+- **Acceptance is not a stream draw.** The driver's `outcome()` (`sim/engine_driver.go`) uses a
+  per-request carry: `carry += α·drafts`, `accepted = min(floor(carry), drafts)`. A request's
+  accepted sequence is therefore a function of its own verify count, in float64 as the driver
+  computes it, and order cannot change it.
+  - Proposed contract (additive): `SteadyDelta.Width` (tokens per steady decoder: 1 + drafts;
+    0 means 1).
+  - Proposed contract (additive): `Outcome.Steady *SteadyOutcome{Alpha float64}`. It states the
+    rule once for the covered drafters, instead of `Accepted[id]` per row.
+  - The engine keeps each member's carry, replays the driver's float steps for it, and puts the
+    member's finish on its clock at join. The cost is O(remaining tokens) of scalar work, once.
+  - The driver's `outcome()` would walk only listed rows. A steady drafter's carry is
+    materialized when it is read (H4/H7, `exp/macrostep`).
+- **Kernel.** `initDecodeBounds` refuses `k.speculating`. Totals for verify-width decodes and
+  for the drafter's passes (`DraftPaddedTokens`) need a width-W form of `DecodeTotals`. That
+  change is in `substrate/kernel` and needs a byte-identity proof on every speculative scenario.
+- **SGLang engine.** A verify pass commits 1 + accepted tokens per member, so its KV pages and
+  page crossings advance by a varying amount. The page-residue histogram then becomes a
+  per-member next-crossing heap, keyed on the member's own accepted sequence.
