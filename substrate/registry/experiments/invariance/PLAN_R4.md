@@ -1,0 +1,51 @@
+# Round 4 plan
+
+Status: draft; cell counts are filled in from DATA_SURVEY_R4.md. Architecture: DESIGN_R4.md
+(accepted). Constraints: BLIS stays on vLLM 0.35.0 and SGLang 1.0.0 (stack.json); models already onboarded,
+plus any model or layer extension that gives a better like-for-like comparison at the pins
+(maintainer-approved); H200 (the only fitted θ); macOS only, with GitHub Actions for compiled facts and Linux-only
+tests (R8).
+
+## Goals and gates (to be declared in PREREG3.md before any validation data is opened)
+
+| Goal | Gate |
+|---|---|
+| Fast | **G1:** no Python at run time or build time. **G2:** BLIS core ≥2× faster than main at the median over the 12-scenario matrix, byte-identical to main for today's kernel. **G3:** a full development rescore (every vLLM and SGLang dev cell, new model and today's BLIS) runs on the Mac in ≤15 min. |
+| E2E accuracy (vLLM) | **E1v:** held-out median per metric (TTFT, ITL, TPOT, throughput) ≤10% per source. **E2v:** the new model beats today's BLIS on every metric on the dev set, per source. Report the noise floor next to every number. |
+| E2E accuracy (SGLang) | **E1s / E2s:** the same, on the SGLang cells. |
+| Layers | Kernel and step gates as in round 3 (K1–K3, S1/S2), scored by `blis score`; layer scores are checks, not fitting targets. |
+
+## Data (Phase 0)
+
+- **vLLM at 0.35.0:** vLLM CI perf near the pin, refreshed; InferenceX ISL/OSL at 0.35.x if
+  published (re-survey).
+- **SGLang at 1.0.0:** SGLang nightly CI (static batch sweeps, H200, ±1 release); InferenceX at
+  1.0.x if published. Fetch expiring artifacts first.
+- **Kernel and step rows:** existing data at older library versions still fit θ (Layers 2–4 are
+  keyed by library version, D1). Step-time (FPM) rows at vLLM 0.25.1 are no longer a gate, because
+  the engine layer is validated only at the pinned release; they stay available as a diagnostic.
+- The split holds out whole models per engine. Its counts are frozen in PREREG3 before scoring.
+
+## Workstreams and order
+
+| # | Workstream | Delivers | Depends on |
+|---|---|---|---|
+| W0 | Data and pre-registration | DATA_SURVEY_R4, cell lists, PREREG3 (gates, split, floors) | — |
+| W0b | Onboarding for like-for-like cells | Catalog graphs (and, if needed, operators or kernels) for models that have good data at the pins but are not yet onboarded, ranked by validation value | W0 |
+| W1 | Quick speed wins, BLIS core (`exp/sim-speed`) | Skip prompt canonicalization when no plugin reads prompt content; a fast non-crypto chain hash otherwise; lazy router metrics snapshots (BLIS side first; fork only if needed); startup trims. Each byte-identical, with tests. | — |
+| W2 | Layered Go core | `substrate/kernel/v2`: interfaces, composer (the expstep evaluator moved), memo framework, the scenario field selecting the pricing model (D4) | — |
+| W3 | `blis lower` / `blis score` | Kernel, step and e2e scoring in Go; the Python fitter switched to `blis lower` output; Go e2e driver replacing run_e2e.py | W2 |
+| W4 | vLLM 0.35.0 on the Go layers | Vertical slice (dense GEMM, FA3, gpt-oss) byte-identical with the Python reference; then MoE, collectives, MLA/sparse, linear attention; L6a config resolution incl. KV capacity; DP > 1. Each family's Python deleted on parity. | W2, W3 |
+| W5 | SGLang 1.0.0 on the Go layers | L6 for SGLang (config resolution, overlap scheduler, CUDA graphs, DP attention); sgl-kernel as an engine-owned library; shared library dispatch reused. Static-batch workloads in the driver. | W4's shared layers |
+| W6 | E2E accuracy | On the Go layers, by measured leverage: prefill-carrying and mixed steps, inter-step host gaps (the round-3 TTFT −34% driver); KV capacity; MTP acceptance as a scenario input; then the remaining kernel drivers. θ refit only on kernel rows. | W3, W4 (W5 for SGLang) |
+| W7 | Close | Held-out scored once per engine; ROUND4.md; pause for review | all |
+
+W0, W1 and W2 start together; W1 is independent of the rest.
+
+## Working rules
+
+- One agent per workstream, narrow scope, reporting in under 200 words; long jobs run unattended.
+- Every change: a declaration before scoring, tests at its own layer, a commit, a push to the fork.
+- Compensating errors: a change is kept only if it holds at its own layer and does not worsen the
+  layers above.
+- Nothing goes to main or upstream without the maintainer's approval.
