@@ -126,11 +126,13 @@ func (e *Engine) recordSchedule(b core.Batch) {
 
 // finishStep records one update_from_output, which ends at at: the batch's schedule, its outputs
 // and finishes, and the scheduler gauges after it.
-func (e *Engine) finishStep(b core.Batch, emitted map[string]int, drafts []metrics.Draft, fins []sched.Finished, at engine.Time) {
+// covered is the steady decoders of a delta result that emitted one token each and are not in
+// emitted.
+func (e *Engine) finishStep(b core.Batch, emitted map[string]int, covered int, drafts []metrics.Draft, fins []sched.Finished, at engine.Time) {
 	sc := e.sched[b.ID]
 	delete(e.sched, b.ID)
 	st := metrics.Step{Scheduled: sc.tokens, Preempted: sc.preempted, Admitted: sc.admitted,
-		Emitted: emitted, Drafts: drafts}
+		Emitted: emitted, SteadyEmitted: covered, Drafts: drafts}
 	for id, n := range emitted {
 		if r := e.reqs[id]; r != nil && r.emitted == n {
 			// This batch emitted the request's first output token.

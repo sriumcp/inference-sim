@@ -2,6 +2,7 @@ package latencykernel
 
 import (
 	"math"
+	"sync"
 	"time"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
@@ -55,10 +56,31 @@ type stepShape struct {
 	// graphed is whether the step replays a captured graph rather than launching eagerly
 	// (stepGraphed), which picks DeepEP low-latency's price (deepEPA2A.seconds).
 	graphed bool
+	// decodes are the step's one-token decodes stated by totals (kernel.Batch.Decodes), and
+	// decodeBounds the kernel's declared bounds they align with. Every term above that sums
+	// over decode requests includes them; decodeContexts and decodeRows list only Reqs'.
+	decodes      kernel.DecodeTotals
+	decodeBounds []kernel.DecodeBound
 }
 
 // shapeOf reduces a batch to the step shape.
 func (k *Kernel) shapeOf(b kernel.Batch) stepShape {
+	return k.shapeOfInto(b, make([]int, 0, len(b.Reqs)), make([]int, 0, len(b.Reqs)))
+}
+
+// shapeScratch holds the per-request slices of a stepShape for reuse across steps. Only
+// priceStep, which owns its shape for exactly the call, takes one and puts it back; every other
+// shapeOf allocates as before. A sync.Pool keeps the Kernel safe to call from any goroutine.
+type shapeScratch struct{ contexts, rows []int }
+
+var shapeScratchPool = sync.Pool{New: func() any { return new(shapeScratch) }}
+
+// freshShapes turns the scratch off, so every step allocates its shape as before: the reference
+// path the pooled one is tested against (TestPooledShapesPriceAsFreshOnes). Tests only.
+var freshShapes bool
+
+// shapeOfInto is shapeOf with decodeContexts and decodeRows appended to the given empty slices.
+func (k *Kernel) shapeOfInto(b kernel.Batch, decodeContexts, decodeRows []int) stepShape {
 	tokens := b.Tokens()
 	// Attention work depends on each request's own context length, so it is the one term
 	// that walks the batch. Everything else multiplies a pre-aggregated scalar.
@@ -87,7 +109,6 @@ func (k *Kernel) shapeOf(b kernel.Batch) stepShape {
 	// topk); see selectedKVTokensFor), and a bound cannot be applied to a batch-wide sum
 	// without changing the answer. min(sum) != sum(min) whenever any request sits on either side of the bound,
 	// which in a mixed batch is the normal case.
-	decodeContexts, decodeRows := make([]int, 0, len(b.Reqs)), make([]int, 0, len(b.Reqs))
 	var prefillRequests, decodeRequests int
 	// decodeTokens is the query rows the decode regime runs, which is what crosses in a
 	// decode-context combine: one row per scheduled token, so a speculative decode
@@ -242,6 +263,19 @@ func (k *Kernel) shapeOf(b kernel.Batch) stepShape {
 	// not split -- this is the same scalar it always was -- so the finding recorded at the
 	// ramp's own call site, that it is evaluated at the step's token count rather than a
 	// per-term one, still holds: what changed is how many tokens the step HAS.
+	var decodeBounds []kernel.DecodeBound
+	if d := b.Decodes; d.Count > 0 {
+		// One-token decodes stated by totals: what the loop above adds for each, in sums.
+		// shardDecodes is false here (DecodeBounds refuses PCP).
+		k.checkDecodes(b)
+		decodeBounds, _ = k.DecodeBounds()
+		anyContext = true
+		globalDecodeTokens += d.Count
+		decodeRequests += d.Count
+		decodeTokens += d.Count
+		decodeKVTokens += float64(d.Context)
+		decodeQueryCtx += float64(d.Context)
+	}
 	tokens -= withheldByPCP
 	attnTokensF := float64(tokens)
 	// The data-parallel lockstep pad. vLLM runs every rank's forward at the group's
@@ -289,6 +323,8 @@ func (k *Kernel) shapeOf(b kernel.Batch) stepShape {
 		logitsRows:           float64(globalDecodeTokens + prefillRequests),
 		pcpLocalDecodeTokens: pcpLocalDecodeTokens,
 		graphed:              k.stepGraphed(b),
+		decodes:              b.Decodes,
+		decodeBounds:         decodeBounds,
 	}
 }
 
@@ -332,8 +368,25 @@ func (k *Kernel) priceStep(b, drafted kernel.Batch,
 				string(vocab.FitContextTokens): 0}),
 		}
 	}
-	s := k.shapeOf(b)
+	// The shape lives for this call only (nothing priced below keeps its slices), so its
+	// per-request slices come from, and go back to, the scratch pool.
+	if freshShapes {
+		s := k.shapeOf(b)
+		return k.priceShaped(b, drafted, into, draft, tokens, &s)
+	}
+	sc := shapeScratchPool.Get().(*shapeScratch)
+	s := k.shapeOfInto(b, sc.contexts[:0], sc.rows[:0])
+	defer func() {
+		sc.contexts, sc.rows = s.decodeContexts[:0], s.decodeRows[:0]
+		shapeScratchPool.Put(sc)
+	}()
 
+	return k.priceShaped(b, drafted, into, draft, tokens, &s)
+}
+
+// priceShaped is the rest of priceStep, over the step's shape s.
+func (k *Kernel) priceShaped(b, drafted kernel.Batch, into map[kernel.Resource]time.Duration, draft bool,
+	tokens int, s *stepShape) kernel.StepEstimate {
 	// Composed PER LAYER, not once over the whole step.
 	//
 	// The rule is to partition a step into stages, where a stage is a
@@ -349,7 +402,7 @@ func (k *Kernel) priceStep(b, drafted kernel.Batch,
 	// Per-resource totals are still accumulated, because a caller wants to see where the
 	// work went even though the step time is not their max.
 	var perResource acct
-	overlapSeconds := k.priceTarget(b, &s, &perResource)
+	overlapSeconds := k.priceTarget(b, s, &perResource)
 	if local := s.prefillTokens + s.pcpLocalDecodeTokens; local > 0 && k.layout.PCP > 1 {
 		for _, bytes := range k.low.PrefillMetadataBytes {
 			on, cross := k.prefillExchangeSeconds(local, bytes)
@@ -368,12 +421,12 @@ func (k *Kernel) priceStep(b, drafted kernel.Batch,
 	}
 	if k.plan.Embedding.Count > 0 {
 		overlapSeconds += k.priceLayers([]price.PlannedLayer{k.plan.Embedding}, nil,
-			[]layerKV{{}}, &s, &perResource)
+			[]layerKV{{}}, s, &perResource)
 	}
 	// The device work that runs at sampling (the head, then any drafter passes): a sampler that
 	// awaits the host (hostAwaited) keeps the scheduler host from overlapping it.
 	beforeSampling := deviceSeconds(&perResource)
-	overlapSeconds += k.priceHead(k.plan.Head, &s, &perResource)
+	overlapSeconds += k.priceHead(k.plan.Head, s, &perResource)
 
 	// The drafter's passes, when the deployment speculates (see priceDraft). In a step that
 	// proposes no drafts (kernel.Batch.SkipDrafts) no request drafts: priceDraft then charges only
@@ -385,7 +438,7 @@ func (k *Kernel) priceStep(b, drafted kernel.Batch,
 	draftKernels := 0
 	if k.speculating && draft {
 		var d float64
-		d, draftKernels = k.priceDraft(drafted, &s, &perResource)
+		d, draftKernels = k.priceDraft(drafted, s, &perResource)
 		overlapSeconds += d
 	}
 
@@ -891,6 +944,7 @@ func (k *Kernel) priceLayers(layers []price.PlannedLayer, fits [][]gemmFit, kv [
 					for _, ctx := range s.decodeContexts {
 						read += k.statedReadBytes(a.Caches, 0, 0, ctx)
 					}
+					read += k.statedReadBytesTotal(s, a.Caches, 0, 0)
 					charge(read)
 					continue
 				}
@@ -1301,7 +1355,7 @@ func (k *Kernel) stepGraphed(b kernel.Batch) bool {
 // decode batch -- run's scheduler and estimate's pricer alike -- reads the same factor.
 func (k *Kernel) decodeStepFactor(b kernel.Batch) float64 {
 	f := k.stepFactor
-	if f <= 0 || f == 1 || len(b.Reqs) == 0 {
+	if f <= 0 || f == 1 || b.Requests() == 0 {
 		return 1
 	}
 	for _, r := range b.Reqs {

@@ -3,7 +3,6 @@
 package sim
 
 import (
-	"slices"
 	"sort"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/metrics"
@@ -317,14 +316,16 @@ func (m *Metrics) BuildOutput(instanceID string) MetricsOutput {
 		output.E2EP95Ms = CalculatePercentile(sortedE2Es, 95)
 		output.E2EP99Ms = CalculatePercentile(sortedE2Es, 99)
 
-		// --- ITL Calculations --- (a sorted copy: AllITLs stays aligned with StepOwners)
-		sortedITLs := make([]int64, 0, m.AllITLs.Len())
-		sortedITLs = slices.AppendSeq(sortedITLs, m.AllITLs.All)
-		sortInt64s(sortedITLs)
-		output.ITLMeanMs = CalculateMean(sortedITLs)
-		output.ITLP90Ms = CalculatePercentile(sortedITLs, 90)
-		output.ITLP95Ms = CalculatePercentile(sortedITLs, 95)
-		output.ITLP99Ms = CalculatePercentile(sortedITLs, 99)
+		// --- ITL Calculations --- (a latencyDist: AllITLs stays aligned with StepOwners)
+		itls := latencyDistOf(func(emit func([]int64)) {
+			for _, g := range m.AllITLs.segs {
+				emit(g)
+			}
+		})
+		output.ITLMeanMs = itls.Mean()
+		output.ITLP90Ms = itls.Percentile(90)
+		output.ITLP95Ms = itls.Percentile(95)
+		output.ITLP99Ms = itls.Percentile(99)
 
 		// --- P99 Scheduling Delay ---
 		sortedSchedulingDelays := make([]float64, 0, len(m.RequestSchedulingDelays))

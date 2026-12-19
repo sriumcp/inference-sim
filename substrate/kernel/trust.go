@@ -108,7 +108,7 @@ func extrapolatedEntries(terms []trustTerm) map[int]bool {
 // inputs is the step's coordinates on the fit dimensions of design VAL-10: the tokens one
 // rank runs, the requests in the step, and the longest context any request reads.
 func (s *stepShape) inputs() map[string]float64 {
-	longest := 0
+	longest := s.decodes.Longest
 	for _, c := range s.decodeContexts {
 		if c > longest {
 			longest = c

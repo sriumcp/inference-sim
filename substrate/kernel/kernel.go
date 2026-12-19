@@ -365,6 +365,8 @@ type Kernel struct {
 	graphOther         graphMode
 	graphModeName      string
 	uniformDecodeWidth int
+	// decodes is DecodeBounds' answer, computed once.
+	decodes decodeBoundsState
 	// captureTokens is the largest batch a captured graph covers, decode or not; a step
 	// with more tokens runs with no graph. Zero when nothing is captured.
 	captureTokens int

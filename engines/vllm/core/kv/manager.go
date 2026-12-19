@@ -104,6 +104,13 @@ func ResolveGroups(layers []Group, disableHybrid bool) []Group {
 // group over one Pool, prefix-cache lookup, slot allocation and freeing. One full-attention
 // group is vLLM's UnitaryKVCacheCoordinator; more groups are its HybridKVCacheCoordinator.
 type Manager struct {
+	// lastID and lastSt remember the last request state req found (nil: absent), since one
+	// allocation reads a request's state several times; every write to reqs forgets it.
+	lastID   string
+	lastSt   *reqState
+	lastSeen bool
+	// byPoolBuf is toAllocateByPool's result buffer, which every caller reads before the next call.
+	byPoolBuf []int
 	Pool *Pool
 	// pools are KVCacheCoordinator.block_pools (vllm/v1/core/kv_cache_coordinator.py:136-151@6cec31a2,
 	// build pr-72024): pools[0] is Pool, the shared pool; pools[DraftPoolID] the drafter's private
@@ -153,11 +160,22 @@ type reqState struct{ slots []slot }
 
 // ensure returns the request's state, creating it.
 func (m *Manager) ensure(id string) *reqState {
-	st := m.reqs[id]
+	st := m.req(id)
 	if st == nil {
 		st = &reqState{slots: make([]slot, len(m.groups))}
 		m.reqs[id] = st
+		m.lastSeen = false
 	}
+	return st
+}
+
+// req is reqs[id], remembering the answer for the next lookup of the same id.
+func (m *Manager) req(id string) *reqState {
+	if m.lastSeen && m.lastID == id {
+		return m.lastSt
+	}
+	st := m.reqs[id]
+	m.lastID, m.lastSt, m.lastSeen = id, st, true
 	return st
 }
 
@@ -255,6 +273,7 @@ func NewManagerWith(numBlocks, blockSize, maxModelLen int, enableCaching bool, w
 		retention: o.RetentionInterval, reprefillable: max(0, o.PrefillLookahead-1), maxInFlight: o.MaxInFlightTokens,
 	}
 	m.reqs = map[string]*reqState{}
+	m.lastSeen = false
 	m.Pool.SetHashLookahead(o.HashLookahead)
 	m.pools, m.watermarks = []*Pool{m.Pool}, []int{watermarkBlocks}
 	if o.DraftPoolBlocks > 0 {
@@ -442,7 +461,7 @@ func (m *Manager) GroupBlocks(g int, id string) []*Block {
 	if m.groups[g].align != nil {
 		return m.groups[g].reqBlocks[id]
 	}
-	if st := m.reqs[id]; st != nil {
+	if st := m.req(id); st != nil {
 		return st.slots[g].blocks
 	}
 	return nil
@@ -845,7 +864,14 @@ func (m *Manager) AllocateSlots(id string, computed, numNew int, newComputed []*
 
 // Allocate is allocate_slots for one Alloc.
 func (m *Manager) Allocate(id string, a Alloc) bool {
-	newComputed := make([][]*Block, len(m.groups))
+	// newComputed is read, never kept: a manager of few groups holds it on the stack.
+	var stack [4][]*Block
+	var newComputed [][]*Block
+	if len(m.groups) <= len(stack) {
+		newComputed = stack[:len(m.groups)]
+	} else {
+		newComputed = make([][]*Block, len(m.groups))
+	}
 	copy(newComputed, a.NewComputed)
 	adopting := 0
 	for _, bs := range newComputed {
@@ -1005,7 +1031,7 @@ func (m *Manager) RemainingBlocksFor(id string, numTokens, main, numComputed, pr
 }
 
 func (m *Manager) isRunning(id string) bool {
-	st := m.reqs[id]
+	st := m.req(id)
 	for _, g := range m.groups {
 		if g.align != nil {
 			if _, ok := g.numCached[id]; ok {
@@ -1057,7 +1083,7 @@ func (g *group) skippedTokens(computed int) int {
 // sliding-window group frees the blocks wholly below its window, tail first, into null slots
 // (_remove_blocks_in_range, single_type_kv_cache_manager.py:789-814@3b3ffc97).
 func (m *Manager) removeSkipped(id string, processed, numPrompt int) {
-	st := m.reqs[id]
+	st := m.req(id)
 	for _, g := range m.groups {
 		if g.align != nil {
 			g.align.removeSkippedBlocks(id, processed, numPrompt)
@@ -1169,8 +1195,13 @@ func (m *Manager) NumPools() int { return len(m.pools) }
 // (kv_cache_coordinator.py:180-262@6cec31a2): each group's blocks counted in its own pool.
 func (m *Manager) toAllocateByPool(id string, numTokens, main int, newComputed [][]*Block, totalComputed, localComputed int,
 	admission bool, prefillEnd, numPrompt int) []int {
-	byPool := make([]int, len(m.pools))
-	st := m.reqs[id]
+	// Every caller reads the counts before the next call: one buffer serves them all.
+	if cap(m.byPoolBuf) < len(m.pools) {
+		m.byPoolBuf = make([]int, len(m.pools))
+	}
+	byPool := m.byPoolBuf[:len(m.pools)]
+	clear(byPool)
+	st := m.req(id)
 	for i, g := range m.groups {
 		have := len(tableOf(st, g))
 		if g.spec.Kind == CircularBuffer {
@@ -1235,7 +1266,7 @@ func (m *Manager) CacheUpTo(id string, hashes []BlockHash, numTokens int, run St
 		if _, holds := g0.reqBlocks[id]; !holds {
 			return
 		}
-	} else if st := m.reqs[id]; st == nil || !st.slots[0].has {
+	} else if st := m.req(id); st == nil || !st.slots[0].has {
 		return
 	}
 	for _, g := range m.groups {
@@ -1271,7 +1302,7 @@ func (m *Manager) cache(g *group, id string, hashes []BlockHash, numTokens int, 
 			SharedPrefixBoundary: run.SharedPrefixBoundary}, numTokens)
 		return
 	}
-	st := m.reqs[id]
+	st := m.req(id)
 	numCached := 0
 	if st != nil {
 		numCached = st.slots[g.id].cached
@@ -1347,7 +1378,7 @@ func (m *Manager) Free(id string) { m.FreeRequest(id, FreeInfo{}) }
 // FreeRequest is the coordinator's free (kv_cache_coordinator.py:384-393@3b3ffc97): each group
 // first caches what it keeps only once the request is freed (cache_blocks_on_free), then frees.
 func (m *Manager) FreeRequest(id string, r FreeInfo) {
-	st := m.reqs[id]
+	st := m.req(id)
 	for _, g := range m.groups {
 		if g.align != nil {
 			g.align.cacheBlocksOnFree(r.mamba(id))
@@ -1362,6 +1393,7 @@ func (m *Manager) FreeRequest(id string, r FreeInfo) {
 		g.pool.Free(rev)
 	}
 	delete(m.reqs, id)
+	m.lastSeen = false
 }
 
 // trimNullHead is trim_null_head (vllm/v1/core/kv_cache_utils.py:217-240@3b3ffc97): a
@@ -1385,7 +1417,7 @@ func (m *Manager) PopBlocks(id string) []*Block { return m.PopBlocksRequest(id, 
 // The caller frees them later, reversed.
 func (m *Manager) PopBlocksRequest(id string, r FreeInfo) []*Block {
 	var out []*Block
-	st := m.reqs[id]
+	st := m.req(id)
 	for _, g := range m.groups {
 		if g.align != nil {
 			g.align.cacheBlocksOnFree(r.mamba(id))
@@ -1395,6 +1427,7 @@ func (m *Manager) PopBlocksRequest(id string, r FreeInfo) []*Block {
 		out = append(out, trimNullHead(tableOf(st, g))...)
 	}
 	delete(m.reqs, id)
+	m.lastSeen = false
 	return out
 }
 

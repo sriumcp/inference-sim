@@ -34,6 +34,9 @@ func (k *Kernel) decodeReadBytes(l *price.PlannedLayer, kv []layerKV, i int,
 		}
 		return 1
 	}
+	// The decodes stated by totals (stepShape.decodes) read one row each, at the same terms.
+	// DecodeBounds admits no decode-context shard, so dcpDecodeTokens of one of them is its
+	// selectedKVTokensFor when the layer is bounded, and its context otherwise.
 	if kv[i].stated {
 		var read float64
 		for r, ctx := range contexts {
@@ -42,7 +45,16 @@ func (k *Kernel) decodeReadBytes(l *price.PlannedLayer, kv []layerKV, i int,
 					l.AttnWindow, ctx)
 			}
 		}
-		return read
+		return read + k.statedReadBytesTotal(s, l.AttnCaches, l.AttnIndexTopK, l.AttnWindow)
+	}
+	totals := func() float64 {
+		if s.decodes.Count == 0 {
+			return 0
+		}
+		if readBounded(l) {
+			return s.selectedKVTokensTotal(l)
+		}
+		return float64(s.decodes.Context)
 	}
 	if perQuery {
 		var read float64
@@ -53,7 +65,7 @@ func (k *Kernel) decodeReadBytes(l *price.PlannedLayer, kv []layerKV, i int,
 				read += rows(r) * float64(ctx)
 			}
 		}
-		return read * kv[i].perToken
+		return (read + totals()) * kv[i].perToken
 	}
 	var tokens float64
 	if bounded := k.dcpDecodeTokens(l, l.AttnKind, contexts); bounded >= 0 {
@@ -65,7 +77,7 @@ func (k *Kernel) decodeReadBytes(l *price.PlannedLayer, kv []layerKV, i int,
 			}
 		}
 	}
-	return tokens * kv[i].perToken
+	return (tokens + totals()) * kv[i].perToken
 }
 
 // prefillAttention prices one attention kernel's prefill work, given in the units

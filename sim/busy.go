@@ -51,6 +51,9 @@ func BusyOf(b engine.Batch) (prefill, decode int) {
 		prefill += p
 		decode += s.Tokens - p
 	}
+	if b.Steady != nil {
+		decode += b.Steady.Count // each steady decoder runs one decode token
+	}
 	return prefill, decode
 }
 

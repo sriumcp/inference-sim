@@ -338,7 +338,7 @@ func (a *adaptiveVerify) trim(k *Kernel, b kernel.Batch) kernel.Batch {
 // request (vllm/v1/worker/gpu/cudagraph_utils.py:312-329@3b3ffc97), so a trimmed decode batch
 // still replays one; otherwise only a uniform decode does.
 func (k *Kernel) decodeGraphed(b kernel.Batch) bool {
-	if len(b.Reqs) == 0 || b.UniformDecode(k.uniformDecodeWidth) {
+	if b.Requests() == 0 || b.UniformDecode(k.uniformDecodeWidth) {
 		return true
 	}
 	if k.adaptive == nil {
