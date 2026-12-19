@@ -15,8 +15,10 @@ package kernelfacts
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -222,10 +224,54 @@ func LoadManifest(path string) (*Manifest, error) {
 	return &m, nil
 }
 
+// Ext is the facts files' extension: gzip-compressed canonical JSON (the JSON is about 25 times
+// the compressed size).
+const Ext = ".json.gz"
+
+// ReadData returns a facts file's JSON, decompressing a file whose name ends in .gz.
+func ReadData(path string) ([]byte, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil || !strings.HasSuffix(path, ".gz") {
+		return raw, err
+	}
+	z, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	defer z.Close()
+	out, err := io.ReadAll(io.LimitReader(z, maxFactsBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if len(out) > maxFactsBytes {
+		return nil, fmt.Errorf("%s: more than %d bytes of JSON", path, maxFactsBytes)
+	}
+	return out, nil
+}
+
+const maxFactsBytes = 1 << 30
+
+// WriteData writes a facts file's JSON gzip-compressed, with no name or time in the header so the
+// bytes depend on the JSON alone.
+func WriteData(path string, data []byte) error {
+	var b bytes.Buffer
+	z, err := gzip.NewWriterLevel(&b, gzip.BestCompression)
+	if err != nil {
+		return err
+	}
+	if _, err := z.Write(data); err != nil {
+		return err
+	}
+	if err := z.Close(); err != nil {
+		return err
+	}
+	return os.WriteFile(path, b.Bytes(), 0o644)
+}
+
 // LoadFile reads one facts file and checks it is self-consistent: the kind, every group's code
 // hash recomputed from its inputs, sorted unique groups.
 func LoadFile(path string) (*File, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := ReadData(path)
 	if err != nil {
 		return nil, err
 	}
@@ -258,9 +304,9 @@ type Table struct {
 	groups map[Key]*Group
 }
 
-// Load reads every *.json facts file in dir.
+// Load reads every facts file (*.json.gz) in dir.
 func Load(dir string) (*Table, error) {
-	paths, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	paths, err := filepath.Glob(filepath.Join(dir, "*"+Ext))
 	if err != nil {
 		return nil, err
 	}

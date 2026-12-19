@@ -67,6 +67,7 @@ Usage (kernels/regen.py does all of it, fetching the sources, in one command):
 
 import argparse
 import ast
+import gzip
 import hashlib
 import json
 import os
@@ -837,6 +838,246 @@ def load_classification(path=None):
     return cls
 
 
+# ---------------------------------------------------------------------------------------------
+# Coverage: every primitive the release launches (kernels/coverage.json -> kernel_impls_layered.json)
+# ---------------------------------------------------------------------------------------------
+
+MAX_LISTED_INPUTS = 8
+COVERAGE_PRIMITIVES = {"attention.prefill", "attention.decode", "gemm", "moe.grouped_gemm", "recurrent.update",
+                       "elementwise", "gather", "all_reduce", "all_gather", "reduce_scatter", "all2all"}
+
+
+def object_at(root, commit, path):
+    """path with the git object it names at commit (not HEAD), so a cache that holds the commit serves."""
+    path = path.rstrip("/")
+    entry = tree_index(root, commit).get(path)
+    if entry is None:
+        raise Refused(f"{root}: no entry {path} at {commit[:12]}")
+    return f"{path} {entry[0]} {entry[1]}"
+
+
+_TREES, _SHOWN = {}, {}
+
+
+def tree_index(root, commit):
+    """Every path of commit's tree (trees included) -> (kind, object id), read once."""
+    key = (root, commit)
+    if key not in _TREES:
+        idx = {}
+        for ln in git(root, "ls-tree", "-r", "-t", commit).splitlines():
+            meta, path = ln.split("\t", 1)
+            _, kind, oid = meta.split()
+            idx[path] = (kind, oid)
+        _TREES[key] = idx
+    return _TREES[key]
+
+
+def show(root, commit, rel):
+    key = (root, commit, rel)
+    if key not in _SHOWN:
+        show_many(root, commit, [rel])
+    return _SHOWN[key]
+
+
+def show_many(root, commit, rels):
+    """Read many blobs of commit in one git process (git cat-file --batch)."""
+    want = [r for r in rels if (root, commit, r) not in _SHOWN]
+    if not want:
+        return
+    out = subprocess.run(["git", "-C", root, "cat-file", "--batch"], capture_output=True,
+                         input="".join(f"{commit}:{r}\n" for r in want).encode())
+    if out.returncode != 0:
+        raise Refused(f"git -C {root} cat-file: {out.stderr.decode().strip()}")
+    data, pos = out.stdout, 0
+    for r in want:
+        nl = data.index(b"\n", pos)
+        head = data[pos:nl].decode().split()
+        if len(head) != 3 or head[1] != "blob":
+            raise Refused(f"{root}: no file {r} at {commit[:12]}")
+        size = int(head[2])
+        _SHOWN[(root, commit, r)] = data[nl + 1:nl + 1 + size].decode("utf-8").rstrip("\n")
+        pos = nl + 1 + size + 1
+
+
+def anchor(root, commit, rel, pattern):
+    """The first line of rel at commit that pattern matches, cited path:line@commit."""
+    rx = re.compile(pattern)
+    for i, line in enumerate(show(root, commit, rel).splitlines(), 1):
+        if rx.search(line):
+            return cite(rel, i, commit)
+    raise Refused(f"{rel}@{commit[:8]}: no line matches {pattern!r}")
+
+
+def load_facts(facts_dir):
+    """(library, version, variant, arch) -> (hash inputs, code hash, toolchains) over the facts files."""
+    out = {}
+    for name in sorted(os.listdir(facts_dir)):
+        if not name.endswith(".json.gz"):
+            continue
+        with gzip.open(os.path.join(facts_dir, name), "rt", encoding="utf-8") as f:
+            d = json.load(f)
+        for g in d["groups"]:
+            k = (d["library"], d["version"], g["variant"], g["arch"])
+            prev = out.get(k)
+            if prev and (prev[0] != g["hash_inputs"] or prev[1] != g["code_hash"]):
+                raise Refused(f"{name}: {k} has two builds")
+            tools = (prev[2] if prev else set()) | {g["toolchain"]}
+            out[k] = (g["hash_inputs"], g["code_hash"], tools)
+    return out
+
+
+def triton_kernels(root, commit, exclude):
+    """{path: [(kernel, line)]} for every @triton.jit (or autotune/heuristics) function under vllm/."""
+    files = git(root, "grep", "-lE", r"@(triton|tl|gluon)\.(jit|autotune|heuristics)", commit, "--", "vllm/*.py")
+    out = {}
+    rels = [ln.split(":", 1)[1] for ln in files.splitlines()]
+    show_many(root, commit, [r for r in rels if not re.search(exclude, r)])
+    for rel in rels:
+        if re.search(exclude, rel):
+            continue
+        tree = ast.parse(show(root, commit, rel))
+        found = []
+        for n in ast.walk(tree):
+            if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for d in n.decorator_list:
+                d = d.func if isinstance(d, ast.Call) else d
+                if (isinstance(d, ast.Attribute) and d.attr in ("jit", "autotune", "heuristics")
+                        and isinstance(d.value, ast.Name) and d.value.id in ("triton", "tl", "gluon")):
+                    found.append((n.name, n.lineno))
+                    break
+        if found:
+            out[rel] = sorted(found, key=lambda x: x[1])
+    return out
+
+
+def generate_coverage(vllm, cov, sources, facts_dir):
+    eng = cov["engine"]
+    commit = eng["commit"]
+    at_pin(vllm, "vllm", commit)
+    roots = dict(sources, engine=vllm)
+    facts = load_facts(facts_dir)
+    libs, lib_by_name = [], {}
+    for lib in cov["libraries"]:
+        pin = "the engine release itself" if lib["pin"] is None else anchor(vllm, commit, *lib["pin"])
+        libs.append({"name": lib["name"], "version": lib["version"], "pinned": True, "pin": pin, "origin": lib["origin"]})
+        lib_by_name[lib["name"]] = lib
+    rows, prims = [], set()
+
+    def add(prim, sel, lib, variant, arch, basis, inputs, tk, selected):
+        if prim not in COVERAGE_PRIMITIVES:
+            raise Refused(f"{sel}: {prim} is not a lowered primitive")
+        prims.add(prim)
+        rows.append({"primitive": prim, "selection": sel, "library": lib["name"], "library_version": lib["version"],
+                     "variant": variant, "target_arch": arch, "hash_basis": basis, "hash_inputs": sorted(inputs),
+                     "code_hash": code_hash(basis, lib["name"], variant, arch, inputs), "toolkit": tk,
+                     "selected_by": sorted(set(selected))})
+
+    def src_inputs(lib, paths):
+        root = roots.get(lib["source"]) if lib.get("source") else None
+        if root is None:
+            raise Refused(f"library {lib['name']} has no source checkout (--source {lib.get('source')}=DIR)")
+        at = commit if lib["source"] == "engine" else lib.get("commit", lib["version"])
+        return [object_at(root, at, p) for p in paths]
+
+    def tool(t):
+        return toolkit(vllm, commit, t) if t in COMPILERS else t
+
+    for r in cov["rows"]:
+        lib = lib_by_name[r["library"]]
+        selected = [anchor(vllm, commit, rel, pat) for rel, pat in r["selected_by"]]
+        for arch in r.get("archs", cov["archs"]):
+            if r["basis"] == "source":
+                inputs, tk = src_inputs(lib, r["paths"]), tool(r["toolkit"])
+            elif "facts_variant" in r:
+                k = (lib["name"], lib["version"], r["facts_variant"], r.get("facts_arch", arch))
+                if k not in facts:
+                    raise Refused(f"{r['selection']}: no kernel facts for {k}")
+                inputs, group_hash, tools = facts[k]
+                if len(inputs) > MAX_LISTED_INPUTS:
+                    # A group built from thousands of members is named by its kernel-facts code
+                    # hash, which commits to every member; the facts file lists them.
+                    inputs = [f"kernelfacts {k[0]} {k[1]} {k[2]} {k[3]} code_hash:{group_hash}"]
+                tk = ", ".join(sorted(tools))
+            else:
+                inputs = [cov["wheels"][t[1:]] if t.startswith("@") else t for t in r["hash_inputs"]]
+                tk = tool(r["toolkit"])
+            for prim in r["primitive"]:
+                add(prim, r["selection"], lib, r["variant"], arch, r["hash_basis"] if "hash_basis" in r else r["basis"],
+                    inputs, tk, selected)
+
+    tri = cov["triton"]
+    kernels = triton_kernels(vllm, commit, tri["exclude"])
+    groups = {i: [] for i in range(len(tri["groups"]))}
+    for rel in sorted(kernels):
+        for i, g in enumerate(tri["groups"]):
+            if re.search(g["match"], rel):
+                groups[i].append(rel)
+                break
+    names, files_of = {}, {}
+    lib = lib_by_name["vllm-csrc"]
+    for i, g in enumerate(tri["groups"]):
+        files = groups[i]
+        if not files:
+            raise Refused(f"triton group {g['variant']} holds no file")
+        objects = [object_at(vllm, commit, rel) for rel in files]
+        digest = hashlib.sha256(("\n".join(objects) + "\n").encode()).hexdigest()
+        inputs = [f"{g['variant']} files sha256:{digest}"]
+        files_of[g["variant"]] = objects
+        selected = [anchor(vllm, commit, *tri["selected_by"])]
+        for rel in files:
+            for name, line in kernels[rel]:
+                names.setdefault(name, []).append(f"{g['variant']} {cite(rel, line, commit)}")
+        for arch in cov["archs"]:
+            for prim in g["primitive"]:
+                add(prim, g["selection"], lib, g["variant"], arch, "source", inputs, tool("triton"), selected)
+    rows.sort(key=lambda r: (r["primitive"], r["selection"], r["library"], r["library_version"], r["variant"],
+                             r["target_arch"]))
+    libs.sort(key=lambda l: (l["name"], l["version"]))
+    table = {"kind": "KernelImplTable", "engine": {"kind": eng["kind"], "version": eng["version"], "commit": commit},
+             "primitives": sorted(prims), "archs": sorted(cov["archs"]), "libraries": libs, "implementations": rows}
+    return table, {"engine_commit": commit, "files": files_of,
+                   "kernels": {k: sorted(v) for k, v in sorted(names.items())}}
+
+
+def coverage_main(argv):
+    ap = argparse.ArgumentParser(prog="gen_kernel_impls.py coverage",
+                                 description="write kernel_impls_layered.json and triton_names.json from coverage.json")
+    ap.add_argument("engine_source", help="the engine checkout (any HEAD; it must hold the pinned commit, clean)")
+    ap.add_argument("--coverage", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "coverage.json"))
+    ap.add_argument("--facts", required=True, metavar="DIR", help="registry/kernelfacts")
+    ap.add_argument("--source", action="append", default=[], metavar="LIBRARY=DIR")
+    ap.add_argument("--out", required=True, metavar="TABLE")
+    ap.add_argument("--names", required=True, metavar="NAMES")
+    ap.add_argument("--check", action="store_true", help="fail when --out or --names is not current")
+    args = ap.parse_args(argv)
+    sources = dict(s.split("=", 1) for s in args.source)
+    try:
+        with open(args.coverage, encoding="utf-8") as f:
+            cov = json.load(f)
+        table, names = generate_coverage(args.engine_source, cov, sources, args.facts)
+    except Refused as e:
+        print(f"gen_kernel_impls coverage: {e}", file=sys.stderr)
+        return 1
+    outs = {args.out: render(dict(table, gaps=[])), args.names: json.dumps(names, indent=1) + "\n"}
+    for path, text in outs.items():
+        gz = path.endswith(".gz")
+        if args.check:
+            with (gzip.open(path, "rt", encoding="utf-8") if gz else open(path, encoding="utf-8")) as f:
+                if f.read() != text:
+                    print(f"gen_kernel_impls coverage: {path} is not current; regenerate it", file=sys.stderr)
+                    return 1
+        elif gz:
+            # No name and no time in the header: the bytes depend on the JSON alone.
+            with open(path, "wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0,
+                                                       compresslevel=9) as f:
+                f.write(text.encode("utf-8"))
+        else:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+    return 0
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("vllm_source")
@@ -874,4 +1115,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["coverage"]:
+        sys.exit(coverage_main(sys.argv[2:]))
     sys.exit(main(sys.argv[1:]))

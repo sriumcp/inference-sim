@@ -3,7 +3,6 @@ package kernelfacts
 import (
 	"bytes"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -95,9 +94,9 @@ func TestCommittedFactsObeyTheArchitectureLimits(t *testing.T) {
 // Every file is in the canonical form Marshal writes, so the generator's output and the
 // committed bytes are one thing; decoding then encoding is the identity.
 func TestCommittedFilesRoundTrip(t *testing.T) {
-	paths, _ := filepath.Glob(filepath.Join(dataDir, "*.json"))
+	paths, _ := filepath.Glob(filepath.Join(dataDir, "*"+Ext))
 	for _, p := range paths {
-		raw, err := os.ReadFile(p)
+		raw, err := ReadData(p)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -128,12 +127,12 @@ func TestManifestAndFilesAgree(t *testing.T) {
 	for _, l := range m.Libraries {
 		want[l.FileName()] = l
 	}
-	paths, _ := filepath.Glob(filepath.Join(dataDir, "*.json"))
+	paths, _ := filepath.Glob(filepath.Join(dataDir, "*"+Ext))
 	if len(paths) != len(want) {
 		t.Errorf("%d facts files for %d manifest entries", len(paths), len(want))
 	}
 	for _, p := range paths {
-		stem := strings.TrimSuffix(filepath.Base(p), ".json")
+		stem := strings.TrimSuffix(filepath.Base(p), Ext)
 		l, ok := want[stem]
 		if !ok {
 			t.Errorf("%s has no manifest entry", p)

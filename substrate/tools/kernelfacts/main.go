@@ -60,16 +60,16 @@ func main() {
 		if err != nil {
 			fail(err)
 		}
-		path := filepath.Join(*dir, name+".json")
+		path := filepath.Join(*dir, name+kernelfacts.Ext)
 		if *checkOnly {
-			have, err := os.ReadFile(path)
+			have, err := kernelfacts.ReadData(path)
 			if err != nil || !bytes.Equal(have, out) {
 				fmt.Fprintf(os.Stderr, "kernelfacts: %s is not what %s gives; regenerate it\n", path, lib.Wheel.File)
 				bad++
 			}
 			continue
 		}
-		if err := os.WriteFile(path, out, 0o644); err != nil {
+		if err := kernelfacts.WriteData(path, out); err != nil {
 			fail(err)
 		}
 		n := 0
