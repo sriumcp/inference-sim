@@ -83,8 +83,8 @@ type dpIter struct {
 	// batches is each rank's batch of the iteration as the rank issued it (its delta form when the
 	// group is driven by deltas).
 	batches map[int]engine.Batch
-	id   engine.BatchID
-	rank map[int]engine.BatchID
+	id      engine.BatchID
+	rank    map[int]engine.BatchID
 }
 
 // NewDP builds a group of dp attention ranks from one scheduler configuration: every rank is a

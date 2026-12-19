@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/inference-sim/inference-sim/engines/sglang/core/sched"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
-	"github.com/inference-sim/inference-sim/engines/sglang/core/sched"
 )
 
 // totalsFlatDP is totalsFlat across the ranks of a lock-step iteration, with the ranks coupled as
