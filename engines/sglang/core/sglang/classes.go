@@ -11,6 +11,10 @@ type ClassPricer interface {
 
 // StepClassNanos implements engine.ClassTimed; nil when the pricer states none.
 func (e *Engine) StepClassNanos(b engine.Batch) map[string]int64 {
+	if t := e.steadyTotals(b); t != nil {
+		_, c := e.pricer.(TotalsPricer).StepTimeClassesTotals(b, t)
+		return c
+	}
 	if p, ok := e.pricer.(ClassPricer); ok {
 		return p.StepClassNanos(b)
 	}
@@ -24,6 +28,10 @@ type ClassStepPricer interface {
 
 // StepTimeClasses implements engine.ClassPriced: the step's price (StepTime) and its class times (StepClassNanos), from one estimate when the pricer can give both.
 func (e *Engine) StepTimeClasses(b engine.Batch) (engine.Duration, map[string]int64) {
+	if t := e.steadyTotals(b); t != nil {
+		d, c := e.pricer.(TotalsPricer).StepTimeClassesTotals(b, t)
+		return max(d, 1), c
+	}
 	if p, ok := e.pricer.(ClassStepPricer); ok {
 		t, c := p.StepTimeClasses(b)
 		return max(t, 1), c

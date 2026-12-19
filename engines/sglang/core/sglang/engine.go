@@ -21,6 +21,7 @@ import (
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/fields"
 	"github.com/inference-sim/inference-sim/substrate/contracts/units"
 
@@ -66,11 +67,21 @@ type Engine struct {
 	// pd is the peer machinery of a node whose disaggregation_mode is prefill or decode (engine_pd.go);
 	// nil for a colocated engine.
 	pd *peerNode
+
+	// delta is the engine's side of the delta capability (delta.go).
+	delta deltaState
 }
 
 type scripted struct {
 	budgetEnds bool // the client's budget, not the script, ends the request
 	promptLen  int
+
+	// id is the request's ID. inBatch is the last pass that ran it; steadyIn the last pass it was a
+	// steady decoder of, at steadyComputed; joinedIn the last pass it joined the steady set in
+	// (delta.go).
+	id                          string
+	inBatch, steadyIn, joinedIn engine.BatchID
+	steadyComputed              int
 }
 
 type flight struct {
@@ -78,6 +89,10 @@ type flight struct {
 	l  *sched.Launched
 	// step is the launch of a P/D node's pass (engine_pd.go); the zero value for a colocated engine.
 	step sched.PDStep
+	// steady marks the pass's steady decoders by entry, and totals are theirs, when the engine is
+	// driven by deltas (delta.go).
+	steady []bool
+	totals *kernel.DecodeTotals
 }
 
 // New builds the engine over a scheduler configuration. The scheduler's pool, request rows and
@@ -240,7 +255,7 @@ func (e *Engine) Add(r engine.Request, now engine.Time) error {
 	if err != nil {
 		return err
 	}
-	e.scripts[r.ID] = &scripted{budgetEnds: budgetEnds, promptLen: len(prompt)}
+	e.scripts[r.ID] = &scripted{budgetEnds: budgetEnds, promptLen: len(prompt), id: r.ID}
 	e.collect()
 	return nil
 }
@@ -299,14 +314,20 @@ func (e *Engine) Schedule(now engine.Time) (engine.Batch, error) {
 	}
 	e.nextBatch++
 	b.ID = e.nextBatch
-	b.Reqs = e.scheduled(l.Forward)
-	e.inFlight = append(e.inFlight, &flight{id: b.ID, l: l})
+	var sts []*scripted
+	b.Reqs, sts = e.scheduled(l.Forward)
+	f := &flight{id: b.ID, l: l}
+	if e.delta.on {
+		f.steady, f.totals = e.split(&b, sts)
+	}
+	e.inFlight = append(e.inFlight, f)
 	return b, nil
 }
 
 // scheduled is the requests a forward pass runs, as the contract states them.
-func (e *Engine) scheduled(f sched.Forward) []engine.Scheduled {
+func (e *Engine) scheduled(f sched.Forward) ([]engine.Scheduled, []*scripted) {
 	var out []engine.Scheduled
+	var sts []*scripted
 	for i, rid := range f.RIDs {
 		s := engine.Scheduled{ID: rid}
 		switch {
@@ -321,7 +342,9 @@ func (e *Engine) scheduled(f sched.Forward) []engine.Scheduled {
 			}
 			s.Drafts = max(e.cfg.SpecNumDraftTokens-1, 0)
 		}
-		s.PromptLen = e.scripts[rid].promptLen
+		st := e.scripts[rid]
+		s.PromptLen = st.promptLen
+		sts = append(sts, st)
 		if !e.seen[rid] {
 			e.seen[rid] = true
 			s.PrefixLookup = !e.cfg.Disable
@@ -329,11 +352,14 @@ func (e *Engine) scheduled(f sched.Forward) []engine.Scheduled {
 		}
 		out = append(out, s)
 	}
-	return out
+	return out, sts
 }
 
 // StepTime prices a batch that runs requests.
 func (e *Engine) StepTime(b engine.Batch) engine.Duration {
+	if t := e.steadyTotals(b); t != nil {
+		return max(e.pricer.(TotalsPricer).StepTimeTotals(b, t), 1)
+	}
 	return max(e.pricer.StepTime(b), 1)
 }
 
@@ -375,6 +401,10 @@ func (e *Engine) Complete(id engine.BatchID, o engine.Outcome, end engine.Time) 
 		}
 		res.Finished = append(res.Finished, engine.Finished{ID: fin.ID, Reason: reason, OutputTokens: fin.Output})
 		delete(e.scripts, fin.ID)
+	}
+	if e.delta.on {
+		e.cover(f, &res)
+		e.delta.recycle(f)
 	}
 	return res, nil
 }
