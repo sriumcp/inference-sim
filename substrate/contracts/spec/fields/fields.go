@@ -175,7 +175,8 @@ type Estimation struct {
 	// for the recorded values and parts its clauses cover, the point is priced with Mode in
 	// place of the mode the value selects, and carries that substitution by name (design
 	// §11.3, "an execution mode is substituted"). It is never exact (Exact does not read it),
-	// and is allowed only with rule none. Approximate evaluates it.
+	// and is allowed with rule none, or beside a stand-in that ValidWhen limits, for values that
+	// stand-in is not exact for. Approximate evaluates it.
 	Approximates *Approximation `json:"approximates,omitempty" yaml:"approximates,omitempty"`
 }
 

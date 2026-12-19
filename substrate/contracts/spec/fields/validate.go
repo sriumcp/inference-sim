@@ -162,9 +162,16 @@ func (e Estimation) validate(p *validate.Problems) {
 	}
 	e.validateExactness(p)
 	if a := e.Approximates; a != nil {
+		// An approximation is for the values with no exact stand-in: every value under rule none,
+		// or, beside a stand-in exact only where valid_when holds, the values it does not cover.
 		if e.Rule != RuleNone {
-			p.Field("approximates", "only with rule %q: an approximation is for a field with no exact stand-in, got rule %q",
-				RuleNone, e.Rule)
+			for _, c := range a.When {
+				for _, v := range c.ValueIn {
+					if Exact(e, Facts{Value: v}) {
+						p.Field("approximates", "approximates %q, which the %s stand-in is exact for: an approximation is for a value with no exact stand-in", v, e.Rule)
+					}
+				}
+			}
 		}
 		ap := &validate.Problems{}
 		a.validate(ap)

@@ -43,7 +43,6 @@ func TestThePDBundleSettingsAreExecutionModesSubstituted(t *testing.T) {
 		{"moe_backend", "triton", "10.0", true},
 		{"moe_backend", "deep_gemm", "10.0", false},
 		{"compilation_config.mode", "0", "10.0", true},
-		{"compilation_config.mode", "3", "10.0", false},
 	} {
 		f := find(c.field)
 		facts := fields.Facts{Value: c.value, ComputeCapability: c.cc}
@@ -52,6 +51,20 @@ func TestThePDBundleSettingsAreExecutionModesSubstituted(t *testing.T) {
 		}
 		if fields.Exact(f.Estimation, facts) {
 			t.Errorf("%s=%s on %s: called an exact stand-in", c.field, c.value, c.cc)
+		}
+	}
+	// A stated VLLM_COMPILE is the mode vLLM resolves an unset one to above O0 (its default O2,
+	// vllm/config/vllm.py:541, 2010-2014@3b3ffc97): left unset, exactly, and not approximated.
+	mode := find("compilation_config.mode")
+	for _, v := range []string{"3", "VLLM_COMPILE", "vllm_compile"} {
+		facts := fields.Facts{Value: v, ComputeCapability: "9.0"}
+		if _, approx := fields.Approximate(mode.Estimation, facts); approx || !fields.Exact(mode.Estimation, facts) {
+			t.Errorf("compilation_config.mode=%s: exact %v, approximated %v; want exact only", v, fields.Exact(mode.Estimation, facts), approx)
+		}
+	}
+	for _, v := range []string{"1", "2", "dynamo_trace_once", "stock_torch_compile"} {
+		if fields.Exact(mode.Estimation, fields.Facts{Value: v}) {
+			t.Errorf("compilation_config.mode=%s: called an exact stand-in", v)
 		}
 	}
 }

@@ -165,9 +165,6 @@ func (c *scoreCell) notes() ([]runFact, []score.Entry) {
 				switch {
 				case k.needsWarmups && c.clientWarmups() == 0:
 					e.Class, e.Knob, e.Reason = score.ClassUnexpressible, "", "the driver models no client warm-up for this cell"
-				case k.needsWarmups && !c.warmupCarriesState():
-					e.Class, e.Knob = score.ClassIrrelevant, ""
-					e.Reason = "prefix caching is off: the warm-up, drained before the timed run, leaves no state it sees"
 				}
 				matched = true
 				break
@@ -215,19 +212,6 @@ func (c *scoreCell) clientWarmups() int {
 	return 0
 }
 
-// warmupCarriesState reports whether the client's warm-up leaves state the timed run sees: the
-// warm-ups' copy of request 0 in the prefix cache. With prefix caching off the warm-up, drained
-// before benchmark_start_time, leaves none, and the driver runs the timed requests alone in a
-// closed loop, which frees a client slot when its last token arrives, as the client does; the
-// phase gate frees it at the request's end in the engine (sim/cluster/fates.go endRequest).
-func (c *scoreCell) warmupCarriesState() bool {
-	if c.clientWarmups() == 0 {
-		return false
-	}
-	v, ok := c.flatSettings()["enable_prefix_caching"]
-	return !ok || score.Text(v) != "false"
-}
-
 // clientEntries are the client's facts and the workload or frame knob that carries each.
 func (c *scoreCell) clientEntries() []score.Entry {
 	e := func(k, v, knob string) score.Entry {
@@ -249,24 +233,55 @@ func (c *scoreCell) clientEntries() []score.Entry {
 			e("concurrency", strconv.Itoa(c.Concurrency), "workload phase concurrency (closed loop)"),
 			e("num_prompts", strconv.Itoa(c.NumPrompts), "trace rows of the main phase"))
 		if w := c.clientWarmups(); w > 0 {
-			x := e("warmups", strconv.Itoa(w), "workload phase warmup")
-			if !c.warmupCarriesState() {
-				x.Class, x.Knob, x.BLIS = score.ClassIrrelevant, "", ""
-				x.Reason = "prefix caching is off: the warm-up, drained before the timed run, leaves no state it sees"
-			}
-			out = append(out, x)
+			out = append(out, e("warmups", strconv.Itoa(w), "workload phase warmup"))
 		}
 		if c.protocol() == protoRepetitions {
 			out = append(out, e("repetitions", strconv.Itoa(c.repetitions()), "workload phases main1..N on one server"))
 		}
 	}
 	if c.sampling != nil {
-		out = append(out, score.Entry{Key: "client.sampling", Run: score.Text(c.sampling), Class: score.ClassUnexpressible,
-			Source: "derived_settings.yaml",
-			Reason: "the port prices one sampler; vLLM at the pin branches on greedy and top-k/top-p requests (vllm/v1/worker/gpu/sample/sampler.py:277-330@3b3ffc97)",
-			Gap:    "an optional per-request sampling column in the workload (temperature, top_k, top_p; unset: today's sampler) read by the vLLM port's sampler pricing"})
+		out = append(out, c.samplingEntry())
 	}
 	return out
+}
+
+// samplingDefaults is the fact that states the server's default sampling parameters, for a cell
+// whose client sends none (a mapping in derived_settings.yaml): the server applies its
+// generation_config defaults (vllm/config/model.py get_diff_sampling_param 2130-2175@3b3ffc97),
+// which override_generation_config states with the same effect. A greedy client sends its own
+// temperature 0, and states no default.
+func (c *scoreCell) samplingDefaults() (runFact, bool) {
+	m, ok := c.sampling.(map[string]any)
+	if !ok || c.Engine != "vllm" {
+		return runFact{}, false
+	}
+	return runFact{Key: "override_generation_config", Value: m,
+		Source: "derived_settings.yaml sampling (the server's generation_config defaults)"}, true
+}
+
+// samplingEntry is client.sampling: the request's sampling as the server resolved it, and the
+// knob that carries it. The sampler's passes depend on it (the lowering's request_sampler note,
+// v1/worker/gpu/sample/sampler.py:277-330, states.py:108-155@3b3ffc97).
+func (c *scoreCell) samplingEntry() score.Entry {
+	e := score.Entry{Key: "client.sampling", Run: score.Text(c.sampling), Source: "derived_settings.yaml"}
+	switch {
+	case score.Text(c.sampling) == "greedy" && c.Engine == "vllm":
+		e.Class, e.BLIS = score.ClassExpressed, "greedy"
+		e.Knob = "the port's sampler for a request that sets its own temperature 0: no pass beyond the argmax (no request_sampler note)"
+		e.Reason = "vLLM resets a greedy request's top_p, top_k and min_p and skips the temperature kernel (vllm/sampling_params.py:654-659, v1/worker/gpu/sample/states.py:108-119@3b3ffc97)"
+	case c.Engine == "vllm":
+		if _, ok := c.sampling.(map[string]any); ok {
+			e.Class, e.BLIS, e.Knob = score.ClassExpressed, score.Text(c.sampling), "scenario engine.override_generation_config"
+			e.Reason = "the client sends no sampling field; the server's generation_config defaults are stated as override_generation_config, which vLLM applies alike"
+			break
+		}
+		fallthrough
+	default:
+		e.Class = score.ClassUnexpressible
+		e.Reason = "no knob states this sampling for the " + c.Engine + " port"
+		e.Gap = "the " + c.Engine + " port's default sampling parameters"
+	}
+	return e
 }
 
 // runEntries are the facts of the run its server logs show: how many times the engine started,
@@ -397,7 +412,11 @@ func (c *scoreCell) translateCell(list fields.FieldList, dir, core string) (*tra
 	}
 	noteFacts, noteEntries := c.notes()
 	sf := newSurface(list, c.computeCapability(), func(n string) bool { return replayCmd.Flags().Lookup(n) != nil })
-	t := sf.translate(c, c.runFacts(logs, noteFacts))
+	facts := c.runFacts(logs, noteFacts)
+	if f, ok := c.samplingDefaults(); ok {
+		facts = append(facts, f)
+	}
+	t := sf.translate(c, facts)
 	t.Diff.Add(noteEntries...)
 	t.Diff.Add(c.clientEntries()...)
 	t.Diff.Add(c.runEntries(logs, missing, list.Engine.Version)...)
@@ -521,8 +540,13 @@ func (c *scoreCell) roundTrip(t *translation) {
 		t.Diff.Add(score.Entry{Key: "round_trip." + key, Run: score.Text(want), BLIS: score.Text(got), Class: score.ClassMismatch,
 			Source: "translator", Reason: "the vLLM port's decoder does not report back the written value"})
 	}
-	for _, k := range scoreSortedKeys(t.Engine) {
-		check("engine."+k, k, t.Engine[k])
+	written := score.Flatten(block) // a written mapping is checked leaf by leaf
+	delete(written, "env")
+	for _, k := range scoreSortedKeys(written) {
+		if strings.HasPrefix(k, "env.") {
+			continue
+		}
+		check("engine."+k, k, written[k])
 	}
 	for _, k := range scoreSortedKeys(t.Env) {
 		check("env."+k, "env."+k, score.Text(t.Env[k]))

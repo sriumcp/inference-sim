@@ -806,6 +806,16 @@ func lower(in Input, eng vllmsettings.Settings, g *model.Graph, sp *model.Specul
 	if p.Sampling, err = ergoTerms(g, deploymentParallel{TP: pl.TP}, eng.MaxNumSeqs, eng, note); err != nil {
 		return nil, err
 	}
+	major, minor := capability(c.chip)
+	sampler, err := requestSampler(eng.SamplingDefaults, g.Global.VocabSize, eng.FlashInferSampler, major, minor, c.chip.SMCount)
+	if err != nil {
+		return nil, err
+	}
+	if sampler != nil {
+		note("request_sampler", sampler.String(), "the sampler passes beyond the argmax that a request on "+
+			"override_generation_config's sampling parameters runs each step (v1/worker/gpu/sample/sampler.py:277-330, "+
+			"states.py:108-155@3b3ffc97); stated for a cost model that prices them, not priced here")
+	}
 	if err := fp8ChannelTRTLLMRefusal(g, c.family, eng.MoEBackend); err != nil {
 		return nil, err
 	}

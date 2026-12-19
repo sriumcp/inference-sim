@@ -298,7 +298,7 @@ func (c *scoreCell) writeTrace(header, data string) (map[int]scoredReq, []string
 	case protoClosed:
 		ins, outs := c.clientLengths()
 		w := c.clientWarmups()
-		if !c.warmupCarriesState() {
+		if w == 0 {
 			for i := range ins {
 				rows = append(rows, traceRow(i, fmt.Sprintf("main-%d", i), ins[i], outs[i], "", 0, nil))
 				scored[i] = scoredReq{"main", i, ins[i], outs[i]}

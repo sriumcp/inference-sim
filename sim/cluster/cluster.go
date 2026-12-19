@@ -650,7 +650,11 @@ func (cs *ClusterSimulator) wireInstance(inst *InstanceSimulator) {
 			}
 		} else {
 			at := doneTime(inst, req, tick)
-			cs.endByOutcome(req, doneOutcome(req), sim.DropUnservable, at)
+			if doneOutcome(req) == DoneCompleted {
+				cs.endRequestSeen(req, sim.FateCompleted, "", at, clientDoneTime(inst, req, tick))
+			} else {
+				cs.endByOutcome(req, doneOutcome(req), sim.DropUnservable, at)
+			}
 			cs.gateway.OnDone(req, at, doneOutcome(req))
 		}
 		if cs.sessionCallback == nil {
@@ -1643,7 +1647,9 @@ func (c *ClusterSimulator) decodeCompleted(inst *InstanceSimulator, subReqID str
 	if !parent.Push {
 		c.pdDecodeCompletedCount++
 	}
-	c.endRequest(parent.OriginalRequest, sim.FateCompleted, "", parent.CompletionTime)
+	// The client has the response at its last content chunk, before the overhead.
+	seen := parent.CompletionTime - inst.PostDecodeFixedOverhead()
+	c.endRequestSeen(parent.OriginalRequest, sim.FateCompleted, "", parent.CompletionTime, seen)
 	c.parentDone(parent, parent.CompletionTime, DoneCompleted)
 
 	// Issue #884: trigger session follow-up for the original (parent) request.
@@ -1663,8 +1669,7 @@ func (c *ClusterSimulator) decodeCompleted(inst *InstanceSimulator, subReqID str
 		// the session manager does not.
 		// (blis replay passes onRequestDone=nil, so this code never runs in replay mode.)
 		origCopy.ProgressIndex = parent.DecodeSubReq.ProgressIndex
-		// The client has the response at its last content chunk, before the overhead.
-		nextReqs := c.sessionCallback(&origCopy, parent.CompletionTime-inst.PostDecodeFixedOverhead())
+		nextReqs := c.sessionCallback(&origCopy, seen)
 		for _, next := range nextReqs {
 			c.pushArrival(next, next.ArrivalTime, &c.workloadSender)
 		}
