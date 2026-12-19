@@ -442,3 +442,28 @@ Gates (S1 decode <= .05, S2 prefill <= .08): not met in any mode. (b) the unfuse
 it runs; the 11-15 us per AR in-step gap stays unexplained. (c) the NCCL switch at the dep4 B 129 is now NCCL's own
 (AG/RS n=4 LL -> Simple at 3.03 MiB) but the Simple ring is priced ~2x low there, so the predicted dp_comm still falls.
 (breadth/results/*r10a*; step/results/run_step-r10a.log)
+
+## Round 11 declaration (2026-12-18), written before any refit or FPM score with these changes
+(a) NCCL chunk loops, Simple slices and per-slice sync from the device code at v2.28.9-1/v2.29.2-1
+(breadth/lower_comm_misc.py nccl_launch, nccl_loops). Ring Simple: per chunk loop a rank runs n (AG/RS) or 2n-1
+(AR) primitives, each SlicePerChunk = CHUNKSTEPS/SLICESTEPS = 2 sync rounds, empty slices included
+(prims_simple.h:186-318); a round is poll -> subBarrier -> reduceCopy (dependent first load) -> barrier -> postPeer
+(fence_acq_rel_sys + tail, 3 traversals on sending rounds). Ranks run in lockstep, so rounds are serial: link_steps
+= loops x 2 x sends x 3, u_gdep and u_chain 2 per round (was one 3-traversal hop per ring step, no loops, no
+barriers). LL/LL128 hops x loops. NVLS: first loop the NVLS_STEPS chain, each further loop one 2-traversal FIFO
+hand-off (all_reduce.h:388-456; guessed). Loops from nccl_tune.choose (busiest channel). No coefficient changes.
+Fixed theta r10a, nccl-tests median log(pred/meas): ring Simple -.051 -> -.015, NVLS -.209 -> -.181, LL/LL128/p2p
+unchanged; AG n=4 4 MiB 17.7 -> 23.8 us (35.9 measured): the slice rounds explain about a third of the mid-size
+gap; the rest (a Simple fixed cost of ~6-10 us above LL that no code step shows) stays unexplained.
+Expected after refit: link_bw rises (large Simple sizes are over-predicted +.1..+.2 at r10a because the fit traded
+bandwidth for the missing per-round cost); NCCL half/int8 bias -.357/-.368 -> about -.30; comm_misc S2 down; overall
+S2 within +-.003. FPM: dp_comm AG/RS n=4 Simple (dep4 B >= 129) up ~5 us per collective at fixed theta, so dep4
+decode bias up +.003..+.01 and the B 129 drop shrinks; pure-tp4 prefill nearly unchanged (pynccl only above 32 MiB);
+other modes within +-.005.
+(b) t_rt (COEFFICIENTS.md section 8) re-tested as an amendment-8 case on top of (a): rt_calls = 4 per NCCL
+collective (nccl-tests, torch.distributed and the step model's pynccl), host += rt_calls x t_rt. Admitted only if
+the fitted value lands in 0.25-2.5 us, not at a bound, and S2 (unseen family) is not worse than the (a) refit;
+expected 0.5-1.5 us, NCCL LL small-size bias -.37 -> about -.2, the 10 excluded host-bound comm families still
+not priced (their floor is Python/c10d, not rt calls). If admitted, the Go evaluator (expstep waves.go) gains the
+same term and EvaluatorDigest is re-issued.
+(c) pure-tp4 prefill in-step AR gap: source read at vLLM v0.25.1 pending; priced only if the code shows the work.

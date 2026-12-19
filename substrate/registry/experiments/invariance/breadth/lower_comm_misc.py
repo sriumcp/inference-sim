@@ -170,12 +170,27 @@ def nccl_choose(op, n, S, ver="2.26.2-1", graph=False):
     return algo, proto, int(max(1, r["nChannels"]))
 
 
+def nccl_loops(op, n, S, ver="2.26.2-1", graph=False):
+    """Chunk loops one channel runs (the busiest channel of scheduleCollTasksToPlan's split): ring
+    ceil(channelBytes / (n x chunk)), NVLS ceil(channelBytes / (nHeads x chunk)) (breadth/nccl_tune.py
+    calc_chunking; all_gather.h/reduce_scatter.h/all_reduce.h runRing `for elemOffset ... += chunkCount`,
+    all_reduce.h:421-452 NVLS `elemOffset += loopCount = nHeads x chunkSize`)."""
+    import nccl_tune as NT_
+    if op == "alltoall":
+        return 1
+    r = NT_.choose(_tune_ver(ver), op, int(n), int(max(S, 2)), bool(graph))
+    return int(max(1, r["nLoops"]))
+
+
 def nccl_launch(b, row, op, n, S, graph, alt=0, cite_extra="", ver="2.26.2-1", capture=None):
     """capture: the call is recorded in a CUDA graph (NVLS user-buffer registration -> fewer NVLS CTAs); defaults
     to `graph`. nccl-tests passes graph=1 (GPU-bound loop, host hidden) with capture=False: it never captures."""
-    algo, proto, ctas = nccl_choose(op, n, S, ver, graph if capture is None else capture)
+    cap_ = graph if capture is None else capture
+    algo, proto, ctas = nccl_choose(op, n, S, ver, cap_)
+    loops = nccl_loops(op, n, S, ver, cap_)
     f = WIRE[proto]
     link = nv = 0.0
+    chain = 0.0
     if op == "all_reduce":
         if algo == "nvls":   # ld_reduce (RS) + multimem.st (AG) through the switch
             nv = (n + 1) / n * S
@@ -184,6 +199,7 @@ def nccl_launch(b, row, op, n, S, graph, alt=0, cite_extra="", ver="2.26.2-1", c
             link = 2 * (n - 1) / n * S * f
             steps = 2 * (n - 1) * HOP_RT[proto]
         hbm = 2 * S + 2 * (n - 1) / n * S
+        ops_send, ops_all = 2 * (n - 1), 2 * n - 1
     elif op in ("all_gather", "reduce_scatter"):
         if algo == "nvls":
             nv = (n - 1) / n * S
@@ -192,10 +208,37 @@ def nccl_launch(b, row, op, n, S, graph, alt=0, cite_extra="", ver="2.26.2-1", c
             link = (n - 1) / n * S * f
             steps = (n - 1) * HOP_RT[proto]
         hbm = S + S / n + (n - 1) / n * S
+        ops_send, ops_all = n - 1, n
     else:  # alltoall: grouped send/recv to all peers concurrently
         link = (n - 1) / n * S * f
         steps = HOP_RT[proto]
         hbm = 2 * S
+        ops_send, ops_all = 1, 2
+    # Round 11: chunk loops, Simple slices and per-slice sync, from the device code at v2.28.9-1/v2.29.2-1.
+    #   Ring Simple (all_gather.h/reduce_scatter.h/all_reduce.h runRing): per chunk loop the rank runs ops_all
+    #   primitives (AG: send, n-2 recvCopySend, recv; RS: send, n-2 recvReduceSend, recvReduceCopy; AR: 2n-1),
+    #   each ProtoSimple<CHUNKSTEPS/SLICESTEPS = 2, SLICESTEPS> -> SlicePerChunk = 2 sync rounds, empty slices
+    #   included (prims_simple.h:299-318: a slice smaller than the data still waits and posts). One round
+    #   (prims_simple.h:229-296, :172-179): waitPeer poll (u_gdep 1) -> subBarrier (u_chain 1) -> reduceCopy, whose
+    #   first load is a dependent global load (u_gdep 1) -> barrier (u_chain 1) -> postPeer; a sending round's
+    #   postPeer is fence_acq_rel_sys + tail store (3 one-way traversals, HOP_RT). The ranks run in lockstep, so
+    #   rounds are serial on the critical path: link_steps = loops x 2 x ops_send x 3; u_gdep/u_chain 2 per round.
+    #   Was one hop per ring step (no slices, no loops, no barriers): 4x fewer Simple rounds for AR, AG, RS.
+    #   LL/LL128 (prims_ll*.h): flag in each line, no slices or barrier per step: hops x loops.
+    #   NVLS (all_reduce.h:388-456): scatter/reduce/gather warp groups pipeline over loops through Simple
+    #   FIFOs (ProtoSimple<1,1>): first loop the NVLS_STEPS chain, each further loop one FIFO hand-off
+    #   (2 traversals) on the slowest stage (guessed=1: stage balance not timed).
+    if algo == "nvls":
+        hops = (3.0 if op == "all_reduce" else 2.0) + (loops - 1)
+        steps = steps + 2.0 * (loops - 1)
+    elif proto == "Simple" and op != "alltoall":
+        rounds = loops * 2 * ops_all
+        steps = loops * 2 * ops_send * HOP_RT[proto]
+        hops = rounds * 2.0          # poll + first dependent load per round
+        chain = rounds * 2.0         # subBarrier + barrier per round
+    else:
+        steps = steps * loops
+        hops = steps / HOP_RT[proto]
     # Round 3 (d): dependent global loads on one channel's path (u_gdep, priced lat):
     #   prologue: ncclShmem.comm / channel copy (one load round, __syncthreads) then the primitives'
     #     peer-connection pointers read from channel.peers (a second, dependent round)
@@ -204,8 +247,8 @@ def nccl_launch(b, row, op, n, S, graph, alt=0, cite_extra="", ver="2.26.2-1", c
     #     each 16 B line, readLL; Simple: the tail counter) until the peer's NVLink store lands, so each
     #     hop is the one-way traversal (link_steps) plus the load that observes it. NVLS: one per FIFO
     #     hand-off (3 AR, 2 RS/AG).
-    hops = steps / HOP_RT[proto] if algo != "nvls" else (3.0 if op == "all_reduce" else 2.0)
     b.add(row, alt=alt, name=f"nccl_{op}_{algo}_{proto}", grid=ctas, occ=1, hbm_bytes=hbm, u_gdep=2.0 + hops,
+          u_chain=chain,
           graph=graph, link_bytes=link, nvls_bytes=nv, link_steps=steps, link_gpus=n, comm_sms=ctas,
           guessed=1, cite=NCCL_CITE.replace("<ver>", ver) + cite_extra)
 
