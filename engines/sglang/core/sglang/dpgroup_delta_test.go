@@ -104,3 +104,87 @@ func TestDPGroupDeltaEqualsFullGroupStepByStep(t *testing.T) {
 	}
 	t.Logf("%d iterations, %d steady decoders covered, %d fast passes, %d promised pure", total, covered, fast, promised)
 }
+
+// specFlatDP is specFlat across the ranks of a lock-step iteration, coupled as the MoE gather
+// couples them: every running rank also pays the group's tokens, a steady drafter's width of them
+// included. Listed or by width totals, an iteration costs the same.
+type specFlatDP struct{ specFlat }
+
+func (p specFlatDP) StepTimesAcrossDP(ranks []engine.Batch) []engine.Duration {
+	return p.StepTimesAcrossDPTotals(ranks, nil)
+}
+
+func (p specFlatDP) StepTimesAcrossDPTotals(ranks []engine.Batch, totals []*kernel.DecodeTotals) []engine.Duration {
+	steady := func(i int) *kernel.DecodeTotals {
+		if totals == nil || totals[i] == nil {
+			return &kernel.DecodeTotals{}
+		}
+		return totals[i]
+	}
+	group := 0
+	for i, b := range ranks {
+		group += b.Tokens() + steady(i).Count*steady(i).RowWidth()
+	}
+	out := make([]engine.Duration, len(ranks))
+	for i, b := range ranks {
+		if len(b.Reqs)+steady(i).Count == 0 {
+			continue
+		}
+		out[i] = p.StepTimeTotals(b, steady(i)) + engine.Duration(group)
+	}
+	return out
+}
+
+func (p specFlatDP) StepTimesClassesAcrossDPTotals(ranks []engine.Batch, totals []*kernel.DecodeTotals) ([]engine.Duration, []map[string]int64) {
+	return p.StepTimesAcrossDPTotals(ranks, totals), make([]map[string]int64, len(ranks))
+}
+
+// GIVEN every recorded speculative SGLang configuration as an attention-DP group of 2 to 4 ranks
+// under each load-balance method, under both loops, at an acceptance rate of 0, 0.35, 0.7 or 1
+// WHEN one group is driven by the full methods, told each verify's acceptance by the driver's
+// carry rule, and a twin (SetSpeculativeDeltas) by its deltas, told the rule for its steady
+// drafters, read back through engine.SteadyTracker.ResultWith
+// THEN every iteration's batch, price (each rank's width totals and drafter pass, coupled by the
+// group's gathered tokens) and result, and the ranks' state, are equal; the group's deltas state
+// the drafters' width; and steady drafters are covered with their accepted drafts.
+func TestDPGroupDeltaEqualsFullGroupUnderSpeculation(t *testing.T) {
+	total, covered, wide := 0, 0, 0
+	methods := []string{BalanceRoundRobin, BalanceTotalRequests, BalanceTotalTokens}
+	for i, c := range specCases(t, 1) {
+		for _, overlap := range []bool{false, true} {
+			if !servedLoop(c, overlap) {
+				continue
+			}
+			c := c
+			dp, method := 2+i%3, methods[i%len(methods)]
+			c.cfg.EnableOverlap = overlap
+			rule := engine.SteadyOutcome{Alpha: []float64{0, 0.35, 0.7, 1}[(i+map[bool]int{false: 0, true: 1}[overlap])%4]}
+			c.name = fmt.Sprintf("%s/dp%d/%s/overlap=%v/alpha=%v", c.name, dp, method, overlap, rule.Alpha)
+			kit := dpKit(c, dp, method)
+			kit.build = func() (deltaTwin, error) {
+				g, err := NewDP(c.cfg, dp, method, specFlatDP{}, emptyList())
+				if err != nil {
+					return nil, err
+				}
+				return g, g.SetSpeculativeDeltas(true)
+			}
+			kit.rule = &rule
+			kit.outcome = driverOutcome(rule)
+			kit.scheduled = func(b engine.Batch) {
+				if b.Steady != nil && b.Steady.Count > 0 {
+					if b.Steady.Width != c.cfg.SpecNumDraftTokens {
+						t.Fatalf("%s: an iteration of steady drafters states width %d, want %d", c.name, b.Steady.Width, c.cfg.SpecNumDraftTokens)
+					}
+					wide++
+				}
+			}
+			p, cv, _, _ := runTwins(t, c, kit)
+			total += p
+			covered += cv
+		}
+	}
+	if covered == 0 || wide == 0 {
+		t.Fatalf("%d iterations, %d steady drafters covered, %d iterations of drafters", total, covered, wide)
+	}
+	t.Logf("%d iterations, %d steady drafters covered, %d iterations of drafters", total, covered, wide)
+}

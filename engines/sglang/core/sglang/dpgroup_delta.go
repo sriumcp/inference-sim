@@ -52,6 +52,22 @@ func (g *DPGroup) DeltaReady() bool {
 	return true
 }
 
+// SetSpeculativeDeltas implements engine.SpeculativeDeltas for every rank: a verify iteration's
+// steady decoders are steady drafters, each rank's priced from its width totals and its drafter's
+// pass (DPTotalsPricer over kernel.DecodeTotals.Width and Draft), and the group's delta states
+// their width.
+func (g *DPGroup) SetSpeculativeDeltas(on bool) error {
+	if g.delta.on || len(g.inflight) > 0 || g.nextID > 0 {
+		return errors.New("sglang: SetSpeculativeDeltas after the group's first iteration")
+	}
+	for _, r := range g.ranks {
+		if err := r.SetSpeculativeDeltas(on); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ScheduleDelta implements engine.DeltaScheduler: Schedule, each rank scheduled by its deltas.
 func (g *DPGroup) ScheduleDelta(now engine.Time) (engine.Batch, error) {
 	if !g.delta.on {
@@ -69,6 +85,10 @@ func (g *DPGroup) ScheduleDelta(now engine.Time) (engine.Batch, error) {
 		return b, err
 	}
 	steady := &engine.SteadyDelta{}
+	if w := g.ranks[0].width(); w > 1 {
+		// Every rank verifies the same drafts: the group's steady drafters share their width.
+		steady.Width = w
+	}
 	it := g.lastIter(b.ID)
 	for i := range g.ranks {
 		rb, ran := it.batch(i)
@@ -175,4 +195,6 @@ var (
 	_ engine.DeltaCompleter = (*DPGroup)(nil)
 	_ engine.DeltaGate      = (*DPGroup)(nil)
 	_ engine.SteadyWindow   = (*DPGroup)(nil)
+
+	_ engine.SpeculativeDeltas = (*DPGroup)(nil)
 )
