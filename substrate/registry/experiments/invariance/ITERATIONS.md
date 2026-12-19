@@ -509,3 +509,43 @@ Triton T 16-64 plateau (item 2), no change: at r10a theta the M2.7 tp2 T 32 row 
 (eta_hbm .897) + 18 x c_cta (6 + 12 waves at 4 CTAs/SM, BM16 swap_ab) = 17.5 us. The measurement is ~HBM at ~4.45 TB/s
 with no per-wave additive cost; the compiled BM16 loop adds no work. The per-wave c_cta added outside the HBM max for
 multi-CTA-per-SM memory-bound launches is the launch form (launch.py), not this lowering.
+
+## Round 11 results, NCCL slice rounds (2026-12-18)
+Refit r11a (r10a argv, warm start r10a,r3b; lowering of f59adb5fd; the concurrent DeepGEMM change d738fca86 landed
+after it started): S2 median over 179 families physical-safe .1571 (r10a .1594), physical .1596 (.1606) -> S2 rule
+keeps physical-safe; no coefficient at a bound. link_bw 347 -> 336 GB/s (declared: up; it fell), link_alpha .335 ->
+.329 us. NCCL fit bias_in / S2: half -.357/.355 -> -.345/.353, int8 -.368/.338 -> -.353/.336 (declared about -.30:
+short; the small-size LL host floor dominates the stratified sample). Kernel rows at fixed r10a theta: ring Simple
+-.051 -> -.015, NVLS -.209 -> -.181; AG n=4 4 MiB 17.7 -> 23.8 us vs 35.9 measured.
+t_rt test (b) (snapshot with rt_calls = 4 per NCCL collective; r11b): t_rt 1.29 us physical-safe, 1.32 us physical
+(inside 0.25-2.5, not at a bound); NCCL bias -.345 -> -.109, NCCL S2 .353/.336 -> .227/.212; but overall S2
+physical-safe .1571 -> .1647 (43 families worse by > .005, 27 better), physical .1596 -> .1579; best-to-best .1571 ->
+.1579. Amendment 8 test 4 fails again: NOT admitted; launch.py `_launch`, the Go evaluator and EvaluatorDigest are
+unchanged (results r11b-* kept as evidence). The 10 excluded comm families stay excluded.
+(c) pure-tp4 prefill AR, source read at vLLM v0.25.1: the eager custom-AR input copy (custom_all_reduce.cu:86), the
+symm-mem copy in/out (symm_mem.py:133,154) and the size thresholds are already priced (step/shared.py allreduce);
+no separate barrier kernel (barriers inside custom_all_reduce.cuh:342,348 and CUDASymmetricMemoryOps.cu:141,159);
+no stream sync or .item(). The gap is not explained by code; nothing repriced.
+FPM dev (uniform_random async; run_step-r11a.log), median |err| / p90 / bias, r10a -> r11a: decode tep2
+.100/.148/-.089 -> .109/.149/-.105; tep4 .064/.110/-.063 -> .073/.118/-.073; dep2 .091/.124/-.086 -> .099/.121/-.096;
+dep4 .086/.142/-.079 -> .083/.140/-.081; pure-tp2 .063/.124/-.028 -> .063/.124/-.026; pure-tp4 .059/.141/-.054 ->
+.056/.138/-.051. Prefill tep2 .086/.198/+.001 -> .085/.169/-.012; tep4 .083/.174/-.073 -> .088/.176/-.080; dep2
+.100/.261/+.019 -> .101/.239/+.009; dep4 .084/.160/-.026 -> .081/.155/-.022; pure-tp4 .112/.196/-.087 ->
+.111/.196/-.085. Pooled .088/.185/-.044 -> .089/.173/-.049.
+Direction vs declaration: dep4 decode bias -.002 (declared +.003..+.01: not as declared; the refit theta dominates);
+pure-tp4 prefill as declared; tep2/tep4/dep2 decode moved -.010..-.016 (declared within +-.005: not as declared,
+through the shared theta, not the comm lowering). Gates (decode <= .05, prefill <= .08): not met in any mode.
+
+### Open items for round 4
+1. NCCL Simple/NVLS fixed cost: after slice rounds the mid-size Simple ring is still ~12 us low (AG n=4 4 MiB 23.8
+   vs 35.9 us); measured intercept ~12-14 us + ~1.5 us per slice round, NCCL's own model base 8.4 + 3.4/step. No code
+   step found for the base; check kernel prologue/epilogue (ncclShmem work loading, Simple conn setup) and the
+   large-size slope (busbw 250-265 GB/s at n=2 vs 320-410 at n=4/8, link_bw 336 single value).
+2. t_rt: identified (1.3 us) but fails amendment-8 test 4 on the physical-safe map; the shared-theta shift (lat
+   1.96 -> 1.77e-7) worsens unrelated families. Re-test once the FPM/breadth host units are unified; the moe_fi 27
+   runtime calls still need a recount from source before they can move to t_rt.
+3. pure-tp4 prefill 7-9% low above the fused AR+RMSNorm limit: every code path at v0.25.1 is priced; look at
+   piecewise-graph replay host cost and the custom AR kernel's in-graph timing at T > 341 with a trace.
+4. NCCL p2p alltoall (-.65 LL / -.32 Simple) and LL small-size floors (-.37): host enqueue of grouped send/recv,
+   unpriced.
+5. Decode bias -.05..-.10 in every mode remains the main gate gap (Round 9 analysis).

@@ -516,7 +516,7 @@ The fixed-theta row compares with the base in-sample figures: .1756 overall, gem
 - Reopen l2sm only with a single-SM L2 bandwidth sweep, 1-132 active SMs on an L2-resident buffer, run as a hardware
   spec measurement. It also needs swap-GEMM rows from the current lower_linear, rebuilt in a fresh sample.
 
-## 8. Candidate t_rt, one non-launch CUDA runtime/driver call (amendment-8 case, 2026-12-18; verdict: PENDING)
+## 8. Candidate t_rt, one non-launch CUDA runtime/driver call (amendment-8 case, 2026-12-18; verdict: NOT ADOPTED at round 11)
 
 **Meaning and units.** t_rt is the host CPU plus driver time of one CUDA runtime or driver API call that launches no
 work: cudaEventRecord, cudaStreamWaitEvent, an event query, cudaGetFuncBySymbol, cuTensorMapEncodeTiled. It is
@@ -598,3 +598,10 @@ Not adopted yet. If adopted, these code paths would switch to rt_calls:
 At r3u (section 5b) the data still identify it: nccl-tests NCCL half/int8 bias -0.33 (600 rows, py_ops 0, host =
 t_drv only), torch.distributed NCCL -0.85. This is the next amendment-8 test; it adds a coefficient, so `_launch`
 changes and the Go evaluator digest gate must be re-issued.
+
+**Round 11 re-test (2026-12-18).** On top of the round-11 NCCL slice lowering, rt_calls = 4 per NCCL collective,
+host += rt_calls x t_rt (snapshot; results breadth-h200_sxm-r11b-*). Fitted t_rt 1.29 us (physical-safe) / 1.32 us
+(physical): in range, not at a bound. NCCL nccl-tests bias -.345 -> -.109, S2 .353 -> .227. Overall S2 median
+physical-safe .1571 -> .1647, physical .1596 -> .1579; best map to best map .1571 -> .1579. Test 4 (S2 not worse)
+fails: not adopted; `_launch` and the Go evaluator digest unchanged.
+
