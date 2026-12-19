@@ -68,3 +68,50 @@ func (s *Scheduler) quietDecode(r *Request) bool {
 // clearQuiet ends r's allocation bounds: its blocks are about to change outside the running
 // loop's Allocate (a preemption or a free), or it is entering the running set anew.
 func (r *Request) clearQuiet() { r.quietMain, r.quietProcessed = 0, 0 }
+
+// orderBuffers gives out empty Order, Reqs and Tokens for n requests: a recycled output's when one
+// is large enough (Recycle), new ones otherwise.
+func (s *Scheduler) orderBuffers(out *Output, n int) {
+	if n == 0 && s.fast {
+		return // an empty schedule, which is never recycled, keeps no buffers
+	}
+	for i, f := range s.outFree {
+		if cap(f.Order) >= n {
+			s.outFree = append(s.outFree[:i], s.outFree[i+1:]...)
+			out.Order, out.Reqs, out.Tokens = f.Order, f.Reqs, f.Tokens
+			return
+		}
+	}
+	if s.fast {
+		n += n/4 + 8 // headroom, so a recycled output serves a batch that grew
+	}
+	out.Order = make([]string, 0, n)
+	out.Reqs = make([]*Request, 0, n)
+	out.Tokens = make([]int, 0, n)
+}
+
+// Recycle hands back the Order, Reqs and Tokens of an output whose batch has completed and that
+// nothing reads again, for a later schedule: on the event-driven path only, whose caller owns its
+// outputs' lifetimes (the delta engine), and the few largest at most.
+func (s *Scheduler) Recycle(o *Output) {
+	if !s.fast || cap(o.Order) == 0 || cap(o.Reqs) != cap(o.Order) || cap(o.Tokens) != cap(o.Order) {
+		return
+	}
+	clear(o.Reqs[:cap(o.Reqs)])
+	f := Output{Order: o.Order[:0], Reqs: o.Reqs[:0], Tokens: o.Tokens[:0]}
+	o.Order, o.Reqs, o.Tokens = nil, nil, nil
+	if len(s.outFree) < 4 {
+		s.outFree = append(s.outFree, f)
+		return
+	}
+	// Full: the smallest kept output gives way to a larger one.
+	small := 0
+	for i := range s.outFree {
+		if cap(s.outFree[i].Order) < cap(s.outFree[small].Order) {
+			small = i
+		}
+	}
+	if cap(s.outFree[small].Order) < cap(f.Order) {
+		s.outFree[small] = f
+	}
+}

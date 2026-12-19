@@ -66,8 +66,10 @@ type Core struct {
 	QueueSize int
 	GPU       GPU
 	// queue holds the in-flight batches, oldest first.
-	queue  []Batch
-	nextID int
+	queue []Batch
+	// samplesFree keeps completed batches' Samples for later batches (Recycle).
+	samplesFree [][]string
+	nextID      int
 	// PrefillScheduleInterval is scheduler_config.prefill_schedule_interval (core.py:281@3b3ffc97):
 	// without Throttle, prefills run only on every Nth executed step; 0 or 1 never throttles.
 	PrefillScheduleInterval int
@@ -101,6 +103,42 @@ func (c *Core) Schedules() int { return c.nextID }
 // InFlight is how many batches are queued.
 func (c *Core) InFlight() int { return len(c.queue) }
 
+// freeSamples is the index of a recycled Samples buffer of at least n, -1 when none is.
+func (c *Core) freeSamples(n int) int {
+	for i, f := range c.samplesFree {
+		if cap(f) >= n {
+			return i
+		}
+	}
+	return -1
+}
+
+// smallest is the index of the buffer of least capacity.
+func smallest(bufs [][]string) int {
+	k := 0
+	for i := range bufs {
+		if cap(bufs[i]) < cap(bufs[k]) {
+			k = i
+		}
+	}
+	return k
+}
+
+// Recycle hands back a completed batch's buffers that nothing reads again -- its Samples, and its
+// output's through the scheduler (sched.Scheduler.Recycle) -- for later batches.
+func (c *Core) Recycle(b *Batch) {
+	if cap(b.Samples) > 0 && c.Sched.Fast() {
+		f := b.Samples[:0]
+		b.Samples = nil
+		if len(c.samplesFree) < 4 {
+			c.samplesFree = append(c.samplesFree, f)
+		} else if k := smallest(c.samplesFree); cap(c.samplesFree[k]) < cap(f) {
+			c.samplesFree[k] = f // the smallest kept gives way to a larger one
+		}
+	}
+	c.Sched.Recycle(&b.Out)
+}
+
 // HasWork is has_work without the DP wave (engine/core.py:1866-1872@3b3ffc97).
 func (c *Core) HasWork() bool { return c.Sched.HasRequests() || len(c.queue) > 0 }
 
@@ -125,8 +163,18 @@ func (c *Core) schedule() Batch {
 	for i, id := range out.Order {
 		if r := out.Reqs[i]; r != nil && !r.IsPrefillChunk {
 			if b.Samples == nil {
-				// Sized once for the rest of the batch instead of grown by doubling.
-				b.Samples = make([]string, 0, len(out.Order)-i)
+				// Sized once for the rest of the batch instead of grown by doubling, in a
+				// recycled batch's when one is large enough (Recycle).
+				if k := c.freeSamples(len(out.Order) - i); k >= 0 {
+					b.Samples = c.samplesFree[k]
+					c.samplesFree = append(c.samplesFree[:k], c.samplesFree[k+1:]...)
+				} else {
+					n := len(out.Order) - i
+					if c.Sched.Fast() {
+						n += n/4 + 8 // headroom, as the scheduler's recycled outputs
+					}
+					b.Samples = make([]string, 0, n)
+				}
 			}
 			b.Samples = append(b.Samples, id)
 		}

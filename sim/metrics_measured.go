@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"sync"
 )
 
 // PercentileMethodNumpyLinear names the percentile method of every *_p<NN> aggregate:
@@ -556,9 +557,19 @@ func inFlightOver(samples []InFlightSample, startUs, endUs int64) (float64, int)
 }
 
 // radixSortNonNegative sorts v, whose entries are in [0, hi], by 11-bit digits, least significant first.
+// radixScratch holds radixSortNonNegative's scratch buffer between sorts.
+var radixScratch = sync.Pool{New: func() any { return new([]int64) }}
+
 func radixSortNonNegative(v []int64, hi int64) {
 	const bits = 11
-	tmp := make([]int64, len(v))
+	// The scratch is one buffer reused across the run's sorts: the latency series are sorted one
+	// after another, and a fresh buffer each time cost the heap pages of every series again.
+	pt := radixScratch.Get().(*[]int64)
+	if cap(*pt) < len(v) {
+		*pt = make([]int64, len(v))
+	}
+	tmp := (*pt)[:len(v)]
+	defer radixScratch.Put(pt)
 	src, dst := v, tmp
 	for shift := uint(0); hi>>shift > 0; shift += bits {
 		var count [1 << bits]int

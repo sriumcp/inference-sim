@@ -302,6 +302,8 @@ type Scheduler struct {
 	// fast is the event-driven decode path (SetFast); quietDecodes counts what it skipped.
 	fast         bool
 	quietDecodes int
+	// outFree keeps the Order, Reqs and Tokens of outputs whose batches completed (Recycle).
+	outFree []Output
 	// reuse is the hashes of recently finished requests, for a new request to start its chain from (hash_reuse.go).
 	reuse prefixReuse
 
@@ -1113,9 +1115,7 @@ func (s *Scheduler) ScheduleThrottled(throttle bool) Output {
 		}
 	}
 
-	out.Order = make([]string, 0, len(scheduledRunning)+len(admitted))
-	out.Reqs = make([]*Request, 0, len(scheduledRunning)+len(admitted))
-	out.Tokens = make([]int, 0, len(scheduledRunning)+len(admitted))
+	s.orderBuffers(&out, len(scheduledRunning)+len(admitted))
 	for _, r := range scheduledRunning {
 		out.Order = append(out.Order, r.ID)
 		out.Reqs = append(out.Reqs, r)

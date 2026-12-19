@@ -709,7 +709,10 @@ func (e *Engine) takeEmptyFinished() []engine.Finished {
 
 // batchOf is a scheduled batch in the contract's terms.
 func (e *Engine) batchOf(cb core.Batch) (engine.Batch, error) {
-	b := engine.Batch{Reqs: make([]engine.Scheduled, 0, len(cb.Out.Order))}
+	var b engine.Batch
+	if !e.delta.on {
+		b.Reqs = make([]engine.Scheduled, 0, len(cb.Out.Order))
+	}
 	e.noteLookups(cb)
 	var joined []engine.Scheduled
 	if e.delta.on {
@@ -954,7 +957,7 @@ func (e *Engine) complete(id engine.BatchID, outcome engine.Outcome, end engine.
 	}
 	pb := e.pending[0]
 	e.pending = e.pending[1:]
-	defer e.delta.recycle(pb)
+	defer e.recycle(pb)
 	res, fins := e.apply(pb.b, pb.steady, outcome, end, func() []sched.Finished {
 		if e.core.QueueSize > 1 {
 			// The step that blocked on this batch, or a later one, takes it off the queue
@@ -1015,7 +1018,6 @@ func (e *Engine) apply(b core.Batch, steady []bool, outcome engine.Outcome, end 
 	ordered := sc.orderedFor(len(pb.b.Out.Order))
 	next := 0 // the batch Order index the next sample is looked for from; Samples is a subsequence of Order
 	firsts := []string{}
-	emitted := make(map[string]int, len(pb.b.Samples))
 	// sampledReqs lists each request that sampled, with the length of its scheduler-side output
 	// before this step's update, in the batch's order; arena holds every request's sampled tokens
 	// in one array (a request's slice is capped at its own end), instead of one array per request.
@@ -1094,11 +1096,14 @@ func (e *Engine) apply(b core.Batch, steady []bool, outcome engine.Outcome, end 
 	// left the arena's last array behind; the next step reuses the larger one.
 	sc.arena = arena[:0]
 	defer func() { clear(sampledReqs); sc.sampled = sampledReqs[:0] }()
-	res := engine.Result{Emitted: emitted}
+	var res engine.Result
 	covered := 0
 	if pb.steady != nil {
 		sampledReqs, covered = e.coverSteady(pb, sampledReqs, &res)
 	}
+	// Sized for the requests the result lists: under deltas, not the steady decoders it covers.
+	emitted := make(map[string]int, len(sampledReqs))
+	res.Emitted = emitted
 	// The ids are distinct (a request samples once a batch), so every sort gives one order.
 	bySampledID := func(a, b sampledReq) int { return strings.Compare(a.rid, b.rid) }
 	if !slices.IsSortedFunc(sampledReqs, bySampledID) {

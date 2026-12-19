@@ -98,6 +98,15 @@ func (e *Engine) pendingOf(id engine.BatchID, cb core.Batch) pendingBatch {
 	return pb
 }
 
+// recycle keeps a completed batch's buffers for later batches: its steady marks and totals, and
+// the scheduler's output buffers (core.Core.Recycle; the event-driven path only).
+func (e *Engine) recycle(pb pendingBatch) {
+	if e.delta.on {
+		e.core.Recycle(&pb.b)
+	}
+	e.delta.recycle(pb)
+}
+
 // recycle keeps a completed batch's marks and totals for later batches.
 func (d *deltaState) recycle(pb pendingBatch) {
 	if pb.steady != nil {
