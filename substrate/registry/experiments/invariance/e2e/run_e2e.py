@@ -69,6 +69,7 @@ import argparse
 import concurrent.futures as cf
 import copy
 import csv
+import fcntl
 import gzip
 import hashlib
 import json
@@ -750,7 +751,18 @@ def cell_ir(c, cmd, env, args, rec):
            "--recipe", recipe, "--out-dir", args.ir_dir]
     if theta:
         gen += ["--theta", theta]
-    q = subprocess.run(gen, capture_output=True, cwd=REPO, env=env)
+    # Cells that share a configuration key share one IR (stepir.py's --out-dir cache key: the priced init, i.e. the
+    # init without the serving host, plus ep, recipe, theta and the sources): the first builds it under a lock and
+    # the others, whatever their host, ISL, OSL or concurrency, wait and reuse it instead of lowering it again.
+    # (max_model_len stays in the key: stepir reads it, e.g. the prep_mrv1 template's mml.)
+    doc = json.loads(lines[0])
+    doc = doc.get("init", doc)
+    doc = dict(doc, settings={k: v for k, v in (doc.get("settings") or {}).items() if k not in ("host_cpu", "host_key")})
+    lk = hashlib.sha256(json.dumps([doc, ep, recipe, theta], sort_keys=True).encode()).hexdigest()[:24]
+    os.makedirs(os.path.join(args.ir_dir, "locks"), exist_ok=True)
+    with open(os.path.join(args.ir_dir, "locks", lk), "w") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        q = subprocess.run(gen, capture_output=True, cwd=REPO, env=env)
     rec.setdefault("ir_build_s", 0.0)
     rec["ir_build_s"] += time.time() - t0
     if q.returncode == 3:
