@@ -63,8 +63,10 @@ type Model struct {
 	last  [][2]int
 	lastT float64
 
-	// trace, set only by composer_parity_test.go, receives the step's overlapping lanes as
-	// price composes them: device G (lane 0), host H then chain (lane 1), update (lane 2).
+	// trace, set only by composer_parity_test.go, receives each piece of the step as price
+	// composes it: the batch tables' device and host (lanes 0 and 1), then each operator's device
+	// and host shares, then the host's replay and framework-op terms, the chain (lane 1) and the
+	// update (lane 2). It never changes a price.
 	trace func(lane int, x float64)
 }
 
@@ -410,6 +412,10 @@ func (m *Model) price(reqs []engine.Scheduled) float64 {
 	default:
 		G, H = m.tG[g.T]+m.begG[g.B], m.tH[g.T]+m.begH[g.B]
 	}
+	if m.trace != nil {
+		m.trace(0, G)
+		m.trace(1, H)
+	}
 	full := g.mode == modeFull
 	for i, o := range m.ops {
 		if full && !m.inFull[i] {
@@ -418,9 +424,17 @@ func (m *Model) price(reqs []engine.Scheduled) float64 {
 		pg, ph := o.price(&m.e, g, reqs)
 		G += pg
 		H += ph
+		if m.trace != nil {
+			m.trace(0, pg)
+			m.trace(1, ph)
+		}
 	}
 	H += m.replays[g.mode] * m.tDrv
 	H += m.pyops[g.mode] * m.tPy
+	if m.trace != nil {
+		m.trace(1, m.replays[g.mode]*m.tDrv)
+		m.trace(1, m.pyops[g.mode]*m.tPy)
+	}
 	fB := float64(g.B)
 	chain := 0.0
 	for i, c := range m.chain {
@@ -432,8 +446,6 @@ func (m *Model) price(reqs []engine.Scheduled) float64 {
 	}
 	upd := (m.update[0] + m.update[1]*fB) * m.tPy
 	if m.trace != nil {
-		m.trace(0, G)
-		m.trace(1, H)
 		m.trace(1, chain)
 		m.trace(2, upd)
 	}

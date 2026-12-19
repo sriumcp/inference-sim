@@ -515,22 +515,22 @@ type dsv4MLAJSON struct {
 }
 
 type dsv4MLA struct {
-	rep          float64
-	v25, c4, py  bool
-	r, w, k, d   int
-	hp           float64
-	bpt, lsBPT   float64
-	sms          float64
-	sdCC, deq    float64
-	spCC, spCh   float64
-	hBase, hDec  float64
-	hPre1, hCh   float64
-	i16          [16]float64
-	mConv, mDec  memo
-	mComb, mPre  memo
-	pre          [4][2]float64 // the prefill chunk's four launches (t - h, h)
-	v21          [2][2]float64 // V21 per-chunk floordiv and torch.full launches
-	mV21         memo
+	rep         float64
+	v25, c4, py bool
+	r, w, k, d  int
+	hp          float64
+	bpt, lsBPT  float64
+	sms         float64
+	sdCC, deq   float64
+	spCC, spCh  float64
+	hBase, hDec float64
+	hPre1, hCh  float64
+	i16         [16]float64
+	mConv, mDec memo
+	mComb, mPre memo
+	pre         [4][2]float64 // the prefill chunk's four launches (t - h, h)
+	v21         [2][2]float64 // V21 per-chunk floordiv and torch.full launches
+	mV21        memo
 }
 
 func init() {

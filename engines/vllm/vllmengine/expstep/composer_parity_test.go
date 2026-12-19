@@ -1,17 +1,19 @@
-// Original to blis-vllm. EXPERIMENTAL: parity of the layered core's composer
-// (substrate/kernel/layered/compose) with the round-3 evaluator's composition on every fixture
-// step (testdata/*_ir.json and frozen/), DESIGN_R4 §2 and §10 finding 19.
+// Original to blis-vllm. EXPERIMENTAL: differential test of the layered core's composer
+// (substrate/kernel/layered/compose) against the round-3 evaluator's composition on every fixture
+// step (testdata/*_ir.json and frozen/), DESIGN_R4 §2 and W2 review finding 23.
 //
-// Round 3 composes a step as max(G, H + chain, update): three lanes (device, host, update) that
-// overlap across the whole step. That is the composer's one-stage, one-segment case, so the two
-// agree bitwise on every fixture: the composer is given the lanes' pieces (G; H, then chain;
-// update), sums each lane and takes the max over lanes. The pieces are traced as price
-// accumulated them rather than term by term, because Go contracts price's H += a*b into a fused
-// multiply-add on arm64, which a sum of separately rounded terms does not reproduce (one ulp).
-// They differ where a step has more than one segment (a layer whose dominant lane differs from
-// another's): the composer then charges Σ over segments of max over lanes, which is at least
-// round 3's max over lanes of Σ; compose.TestSumOfMaxNotMaxOfSum shows the case. The round-3
-// IR carries no per-layer segmentation, so no fixture exercises it.
+// Round 3 composes a step as max(G, H + chain, update), with G and H sums over its operators. The
+// composer is given round 3's pieces in its own structure, not round 3's totals: one segment per
+// operator (its device share on a lane), every host share on the step-wide host channel (round 3's
+// launches run ahead of the device), the chain on the host channel and the update on the update
+// channel. So the composer re-derives G as Σ over many segments, H + chain as the host channel and
+// the max over channels itself. The two agree to within the rounding of a fused multiply-add: Go
+// fuses price's H += a*b on arm64, which a sum of separately rounded terms does not reproduce,
+// so the tolerance is a relative 1e-12 (a few ulps), not bitwise.
+//
+// The test can fail: TestComposerParityDiscriminates runs the same pieces with each operator's host
+// share confined to its own segment (the composition the W2 review found, Σ max(dev, host)), and
+// requires that form to disagree with round 3 on the fixtures.
 package expstep
 
 import (
@@ -26,11 +28,14 @@ import (
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
-	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/compose"
 )
 
-func TestComposerMatchesRound3OnEveryFixture(t *testing.T) {
+// composeFixtures prices every fixture step with round 3 and with the composer, building the
+// composer's program from the traced pieces with host placed by hostChan; it returns the steps
+// and how many agree within the tolerance.
+func composeFixtures(t *testing.T, perSegmentHost bool) (total, agree int, worst float64) {
+	t.Helper()
 	irs, err := filepath.Glob("testdata/*_ir.json")
 	if err != nil {
 		t.Fatal(err)
@@ -41,29 +46,60 @@ func TestComposerMatchesRound3OnEveryFixture(t *testing.T) {
 	}
 	var p compose.Program
 	var c compose.Composer
-	total := 0
 	for _, ir := range append(irs, fr...) {
 		m, err := Load(ir)
 		if err != nil {
 			t.Fatal(err)
 		}
 		m.trace = func(lane int, x float64) {
-			p.Add(compose.Term{Lane: uint8(lane), Resource: kernel.ResourceSM, Class: kernel.ClassDenseGEMM, Price: x})
+			switch {
+			case lane == 0:
+				p.EndSegment()
+				p.Add(compose.Term{Chan: compose.Device, Price: x})
+			case lane == 1 && perSegmentHost:
+				p.Add(compose.Term{Chan: compose.Device, Lane: 1, Price: x})
+			case lane == 1:
+				p.Add(compose.Term{Chan: compose.Host, Price: x})
+			default:
+				p.Add(compose.Term{Chan: compose.Update, Price: x})
+			}
 		}
-		for i, reqs := range fixtureBatches(t, strings.TrimSuffix(ir, "_ir.json")) {
+		for _, reqs := range fixtureBatches(t, strings.TrimSuffix(ir, "_ir.json")) {
 			p.Reset()
 			want := m.price(reqs)
 			got, _ := c.Seconds(&p)
-			if math.Float64bits(got) != math.Float64bits(want) {
-				t.Fatalf("%s step %d: composer %v, round 3 %v", filepath.Base(ir), i, got, want)
+			rel := math.Abs(got-want) / want
+			worst = math.Max(worst, rel)
+			if rel <= 1e-12 {
+				agree++
 			}
 			total++
 		}
 	}
+	return total, agree, worst
+}
+
+// GIVEN round 3's pieces of every fixture step, one segment per operator WHEN the composer composes
+// them with the host channel step-wide THEN it equals round 3's max(G, H + chain, update) within
+// a few ulps, on every step.
+func TestComposerMatchesRound3OnEveryFixture(t *testing.T) {
+	total, agree, worst := composeFixtures(t, false)
 	if total < 20000 {
 		t.Fatalf("only %d fixture steps", total)
 	}
-	t.Logf("%d fixture steps bitwise equal", total)
+	if agree != total {
+		t.Fatalf("%d of %d fixture steps agree; worst relative difference %g", agree, total, worst)
+	}
+	t.Logf("%d multi-segment fixture steps agree (worst relative difference %g)", total, worst)
+}
+
+// GIVEN the same pieces WHEN each operator's host share overlaps only its own segment THEN the
+// composition disagrees with round 3 on the fixtures: the parity above is not a tautology.
+func TestComposerParityDiscriminates(t *testing.T) {
+	total, agree, _ := composeFixtures(t, true)
+	if agree > total/2 {
+		t.Fatalf("per-segment host agrees with round 3 on %d of %d steps; the parity test cannot tell the forms apart", agree, total)
+	}
 }
 
 // fixtureBatches reads base_ref.jsonl (or .jsonl.gz): each row's batch.

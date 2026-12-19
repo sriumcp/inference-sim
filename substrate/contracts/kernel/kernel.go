@@ -372,6 +372,14 @@ type Batch struct {
 	// Zero means none. It must not be negative, and is read only with TailFrom.
 	TailPadTokens int
 
+	// ExpertRankTokens is the tokens the most loaded expert-parallel rank's experts receive this
+	// step, drawn upstream by the simulator from a named stream (DEV-6) under the routing model the
+	// plan states: a cost model reads the draw, and never draws itself, so pricing a batch twice
+	// prices it the same (INV-6). Zero means not stated: the experts are priced as evenly loaded.
+	// It must not be negative (Validate). Today's cost model does not read it; the layered core
+	// does (DESIGN_R4 §3).
+	ExpertRankTokens int
+
 	// Decodes are one-token decode requests stated by exact integer totals instead of one
 	// ReqShape each: requests in addition to Reqs, each scheduling one token on a context it has
 	// already computed past its prompt. A cost model prices them exactly as it would price the
@@ -637,7 +645,7 @@ func (b Batch) Validate() error {
 	for field, v := range map[string]int{
 		"PadTokens": b.PadTokens, "SMBudget": b.SMBudget, "DecodeThreshold": b.DecodeThreshold,
 		"DraftPaddedTokens": b.DraftPaddedTokens, "TailFrom": b.TailFrom,
-		"TailPadTokens": b.TailPadTokens, "GroupTokens": b.GroupTokens,
+		"TailPadTokens": b.TailPadTokens, "GroupTokens": b.GroupTokens, "ExpertRankTokens": b.ExpertRankTokens,
 	} {
 		if v < 0 {
 			bad = append(bad, fmt.Sprintf("%s %d", field, v))

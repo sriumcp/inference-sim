@@ -46,18 +46,56 @@ type Work struct {
 // ILP and graph capture 1, every amount 0.
 func NewWork() Work { return Work{Grid: 1, Occ: 1, Skew: 1, ILP: 1, Graph: 1} }
 
-// Shape is the extent of one problem: GEMM-like extents and the batch or group count, and the
-// element types. A motif reads what its template needs; unused extents are 0. A drawn statistic
-// a cost depends on (a MoE rank's most loaded expert) is an extent here, so it keys a memo.
+// Collective is a collective problem's group as the plan states it (plan.Collective) and whether
+// the group's NVLink domain offers NVLink SHARP: typed inputs a collective motif reads
+// (W2 review finding 10). Whether NVLS is used is the Layer 4 choice (facts.Instance.Algo); that
+// it is available is a Layer 1 hardware fact, which Layer 5 copies here. The zero value is a
+// problem that is not a collective.
+type Collective struct {
+	// Group is the number of ranks; Bytes the message each rank contributes.
+	Group int32
+	Bytes int64
+	// CrossesNodes is true when the group spans more than one node (it then crosses the fabric).
+	CrossesNodes bool
+	// NVLS is true when the group's NVLink domain supports NVLink SHARP.
+	NVLS bool
+}
+
+// Shape is the extent of one problem: GEMM-like extents and the batch or group count, the
+// element types, the variant bits a rule and a motif read (causal, paged, transposed, a launch
+// count, ...) and, for a collective, its group. A motif reads what its template needs; unused
+// extents are 0. A drawn statistic a cost depends on (a MoE rank's most loaded expert,
+// kernel.Batch.ExpertRankTokens) is an extent here, so it keys a memo. Shape is comparable: it
+// is part of every dispatch and price key.
 type Shape struct {
 	M, N, K, Batch, Groups int64
 	In, Out                plan.Dtype
+	Flags                  uint32
+	Coll                   Collective
+}
+
+// Load is what a context problem (attention) reads of the step's contexts: the exact totals and
+// bounded sums of kernel.DecodeTotals over the problem's requests, and the longest context. It
+// is never part of a dispatch key (it is unbounded); Layer 3 reads it, every step (DESIGN_R4 §3).
+// Bounded is aligned with the bounds the operators declared (op.Lowerer.DecodeBounds) and shared
+// with the step's scratch: read-only.
+type Load struct {
+	Context, Longest int64
+	Bounded          []int64
+}
+
+// Env is the hardware a problem runs on: the catalog's chip, the fabric (nil on one node) and the
+// SMs the step may use (kernel.Batch.SMBudget, or the chip's count). It is fixed for a step.
+type Env struct {
+	Chip   *hardware.Chip
+	Fabric *hardware.Fabric
+	SMs    int
 }
 
 // Coster is Layer 3's cost: a pure function of its arguments. It never sees engine settings
 // (Layer 6) or θ.
 type Coster interface {
-	Cost(inst facts.Instance, s Shape, f facts.KernelFacts, chip *hardware.Chip) (Work, error)
+	Cost(inst facts.Instance, s Shape, ld Load, f facts.KernelFacts, env *Env) (Work, error)
 }
 
 // Priced is one launch's price: its device and host shares in seconds, the resource it
@@ -68,7 +106,31 @@ type Priced struct {
 	Class        kernel.Class
 }
 
-// Pricer is Price(Work, θ) -> seconds: the one place a work vector meets θ.
+// Pricer is Price(Work, θ) -> seconds: the one place a work vector meets θ. It reads θ through
+// th, which records the terms it read: the step's Trust is over those (DESIGN_R4 §4).
 type Pricer interface {
-	Price(w Work, chip *hardware.Chip, th *theta.Theta) Priced
+	Price(w Work, env *Env, th *theta.View) Priced
+}
+
+// SurfaceKey is what a measured correction surface is keyed by (DESIGN_R4 §2.7.2): a kernel's
+// full Layer 2 identity and the hardware, never a model or an engine.
+type SurfaceKey struct {
+	Row      facts.Row
+	Hardware string
+}
+
+// Surface is one kernel's measured correction (DESIGN_R4 §2.7.2): multiplicative on the θ
+// model's device price, fitted on that kernel's rows and interpolated over the problem's shape.
+// Factor answers only inside the hull of the measured shapes; outside it, inside is false and the
+// θ model stands alone.
+type Surface interface {
+	Factor(s Shape, ld Load) (factor float64, inside bool)
+	// Trust is the surface entry's own trust, which a price it corrected carries.
+	Trust() kernel.Trust
+}
+
+// Surfaces is the registry's measured surfaces. Nil, the default, is none: every price is the θ
+// model's alone.
+type Surfaces interface {
+	Surface(k SurfaceKey) (Surface, bool)
 }

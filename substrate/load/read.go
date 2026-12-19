@@ -261,3 +261,16 @@ func (d *Data) CheckRouterSubstitutions(r *pointrecord.Record) error {
 	}
 	return nil
 }
+
+// LayeredSets returns every coefficient set of the layered step-pricing core's namespace,
+// coefficients/layered/ (dataset.Registry.Layered, DESIGN_R4 Layer 1), in name order, overlays
+// included, and records each as loaded. Only a pool that selects the layered core reads them, so
+// today's Results never record them (R10).
+func (d *Data) LayeredSets() []*coefficient.Set {
+	var out []*coefficient.Set
+	for _, name := range sortedKeys(d.registry.Layered) {
+		d.markLoaded("coefficients/layered/" + name + ".yaml")
+		out = append(out, d.registry.Layered[name])
+	}
+	return out
+}

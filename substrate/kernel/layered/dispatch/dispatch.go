@@ -1,17 +1,30 @@
 // Original to blis. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2,
-// Layer 4, §2.4). KernelChoice and its construction rule are kept from the provisional dispatch
-// package at ec920abe8; the choice is now within the backend the plan names.
+// Layer 4, §2.4, §2.6.3, §2.7.1). KernelChoice and its construction rule are kept from the
+// provisional dispatch package at ec920abe8; the choice is now within the backend the plan names,
+// and the query carries the row, the step's launch and the means to price a candidate (W2 review
+// findings 7, 8 and 12).
 
 // Package dispatch is Layer 4 of the layered step-pricing core: within-backend dispatch. The
 // engine's lowering already chose the backend and algorithm (plan.KernelImpl, collectives,
 // all2all); a rule here chooses only what the library picks below it (tile, split, stages,
-// configuration), transcribed from the library's source and its tuned tables. An opaque or
-// autotuned choice is the argmin of the price over a candidate set read from source and binary
-// (DESIGN_R4 §2.4). Only this package's subpackages and engines/<e>/kernels construct a
-// KernelChoice (the architecture tests hold that). Dispatch never prices: it reads no θ.
+// configuration). There are two kinds of rule, both behind Chooser:
+//
+//   - an open selector, ported from the library's source as code analysis (NCCL's tuner,
+//     FlashInfer's planner, CUTLASS heuristics, Triton tuned configs and their nearest-key
+//     lookups, ported exactly, never interpolated; DESIGN_R4 §2.6.3, §2.7.1): it reads the query
+//     and, where the library reads them, the candidates' compiled facts (Env.Facts);
+//   - a closed one (cuBLAS/cuBLASLt heuristics, autotuners): the argmin over a candidate set read
+//     from source and binary of the price at θ (Argmin, DESIGN_R4 §2.4). A choice the engine logs
+//     or caches (a tuned-config file) wins over the argmin; the rule reads it first.
+//
+// Only this package's subpackages and engines/<e>/kernels construct a KernelChoice (the
+// architecture tests hold that). Dispatch reads no θ itself: an argmin prices through Env.
 package dispatch
 
 import (
+	"fmt"
+	"math"
+
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
@@ -31,33 +44,40 @@ const (
 	ProblemCollective
 	ProblemScan
 	ProblemCopy
+	NumProblemKinds
 )
 
-// ProblemDesc is one problem a library is asked to run: its kind, shape and the variant bits a
-// rule reads (causal, paged, transposed, ...). It is a comparable value (a memo key).
+// ProblemDesc is one problem a library is asked to run: its kind and its shape (with the variant
+// bits, motif.Shape.Flags). It is a comparable value (a memo key).
 type ProblemDesc struct {
 	Kind  ProblemKind
 	Shape motif.Shape
-	Flags uint32
 }
 
-// GraphMode is how the step's launches are issued, in neutral words: captured whole, captured
-// piecewise, or eager. It changes split choices, so it is part of Ctx (DESIGN_R4 §3).
-type GraphMode uint8
-
-// The graph modes.
-const (
-	GraphNone GraphMode = iota
-	GraphPiecewise
-	GraphFull
-)
-
-// Ctx is what a choice depends on besides the problem: the architecture (compute capability),
-// the graph mode and the library options the plan resolved, as bits a library assigns.
+// Ctx is what a choice depends on besides the row and the problem, fixed for one step: how the
+// step launches (the plan's graph policy applied to this step: plan.Launch, so a mixed step under
+// a full-decode, piecewise-other policy gets the piecewise choices), the SMs it may use, and the
+// library options the plan resolved, as bits a library assigns. The architecture is the row's
+// (facts.Row.Arch).
 type Ctx struct {
-	Arch    string
-	Graph   GraphMode
+	Launch  plan.Launch
+	SMs     int32
 	Options uint64
+}
+
+// Query is one dispatch question: the kernel_impls row the problem runs, the problem and the
+// step's context. All of it is the key of the choice.
+type Query struct {
+	Row  facts.Row
+	Desc ProblemDesc
+	Ctx  Ctx
+}
+
+// Env is what a rule may consult besides the query: the compiled facts of a candidate (Layer 2),
+// and its price at θ (Layer 3 through the core), for an argmin.
+type Env interface {
+	Facts(inst facts.Instance) (facts.KernelFacts, error)
+	Price(inst facts.Instance) (motif.Priced, error)
 }
 
 // KernelChoice is Layer 4's answer. Its content is unexported so that a choice is made only by
@@ -71,13 +91,42 @@ func NewKernelChoice(inst facts.Instance) KernelChoice { return KernelChoice{ins
 // Instance is the chosen kernel instance and its launch parameters.
 func (c KernelChoice) Instance() facts.Instance { return c.inst }
 
-// FactsKey is the Layer 2 key of the choice for the plan's row on arch.
-func (c KernelChoice) FactsKey(impl plan.KernelImpl, arch string) facts.Key {
-	return facts.Key{CodeHash: impl.CodeHash, Arch: arch, Toolchain: impl.Toolkit, Kernel: c.inst.Kernel, Config: c.inst.Config}
+// FactsKey is the Layer 2 key of the choice in row.
+func (c KernelChoice) FactsKey(row facts.Row) facts.Key {
+	return facts.KeyOf(row, c.inst)
 }
 
-// Chooser is Layer 4's interface: Choose(the plan's KernelImpl, ProblemDesc, Ctx) ->
-// KernelChoice. A row it has no rule for is an error naming Layer 4 and the row.
+// Chooser is Layer 4's interface. A row it has no rule for is an error naming Layer 4 and the
+// row. A choice is a pure function of the query, the facts and θ (fixed for a deployment), so
+// the core memoizes it by the query.
 type Chooser interface {
-	Choose(impl plan.KernelImpl, p ProblemDesc, ctx Ctx) (KernelChoice, error)
+	Choose(q *Query, env Env) (KernelChoice, error)
+}
+
+// Argmin is the closed-library rule of DESIGN_R4 §2.4: of the candidates, the one whose price at
+// θ (device plus host) is least, what an autotuner picks by construction. Ties go to the earlier
+// candidate, so the choice is deterministic in the candidate list's order (the order read from
+// the binary or the source). A candidate that cannot be priced, or prices to NaN, is an error.
+func Argmin(cands []facts.Instance, env Env) (KernelChoice, error) {
+	if len(cands) == 0 {
+		return KernelChoice{}, fmt.Errorf("layer 4 (dispatch): an argmin over no candidates")
+	}
+	best, bestAt := math.Inf(1), -1
+	for i, c := range cands {
+		p, err := env.Price(c)
+		if err != nil {
+			return KernelChoice{}, fmt.Errorf("layer 4 (dispatch): candidate %d: %w", i, err)
+		}
+		v := p.Device + p.Host
+		if math.IsNaN(v) {
+			return KernelChoice{}, fmt.Errorf("layer 4 (dispatch): candidate %d prices to NaN", i)
+		}
+		if v < best {
+			best, bestAt = v, i
+		}
+	}
+	if bestAt < 0 {
+		return KernelChoice{}, fmt.Errorf("layer 4 (dispatch): no candidate has a finite price")
+	}
+	return NewKernelChoice(cands[bestAt]), nil
 }

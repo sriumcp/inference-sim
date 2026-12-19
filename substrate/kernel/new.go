@@ -58,6 +58,10 @@ type Inputs struct {
 	Fabric         *hardware.Fabric
 	Devices        []*hardware.StorageDevice
 	Coefficients   []*coefficient.Set
+	// Layered are the coefficient sets of the registry's layered namespace (load.Data.LayeredSets),
+	// the layered step-pricing core's θ; OpenInputs sets them only for a deployment that selects
+	// the layered core (DESIGN_R4 D4), and today's core never reads them (R10).
+	Layered []*coefficient.Set
 	// Rules are the engine release's rules, carried for the engine's adapter, which reads them to
 	// answer the kernel's requests (KVGrouping) and for its own purposes. The cost model reads
 	// none of them: a lint fails if a non-test file under this package reads the field (SUB-6).
