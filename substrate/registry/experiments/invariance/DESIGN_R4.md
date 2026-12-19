@@ -302,6 +302,40 @@ test at that layer, and a re-score of all layers above. ✔ no layer above worse
 
 ## 8. Ground truth, Mac and CI
 
+### 8.0 Mac only (revision 2.3, maintainer decision, overrides every "CI" in this document)
+The experiment runs nothing on GPUs, Linux machines or GitHub Actions. Every "CI" step above becomes
+one of the following, on the Mac:
+1. **Committed artifacts are inputs.** Data already produced elsewhere is used as committed data,
+   with its provenance: `cubin_facts.yaml`, the oracle tables, AISimulate and InferenceX data, and
+   engine CI results.
+2. **L2 facts from shipped binaries, parsed on the Mac.** Download the pinned wheels: vLLM (`_C.so`
+   and friends), `flashinfer-cubin`/`flashinfer-jit-cache`, `sgl-kernel`, and the
+   `nvidia-cublas`/`nccl` wheels that PyTorch pins. Read the fatbin/cubin ELF sections in pure Go:
+   - kernel names;
+   - per-kernel registers, shared memory, max threads and stack/spill from the `.nv.info` EIATTR
+     records;
+   - each kernel's architecture.
+
+   These are the toolchain's own outputs, so they are authoritative. Each fact is cited to the wheel
+   sha256. Nothing is executed.
+3. **Kernels with no shipped binary** (Triton JIT in the engine tree; FlashInfer JIT variants absent
+   from the jit-cache wheel):
+   - tiling, stages and warps come from source, the tuned-config JSON and the Triton compiler's
+     source, by code analysis;
+   - resource facts are derived from those parameters by the compiler's own rules where they are
+     deterministic (smem = stages × tile bytes).
+
+   Anything else is marked `estimated` in provenance and Trust, with public traces as the check.
+   Instruction-mix facts come from the main loop of the source (tile loop trip counts and MMA shape),
+   never from disassembly.
+4. **Op sequence and backend choice** come from static analysis of the engine's model and selection
+   code at the pin, written as Go-side lowering with `file:line@commit` citations. A meta-device
+   forward (§8.2) is used only if the pinned engine imports on macOS CPU; it is optional, never
+   required.
+5. **Scheduling conformance** comes from the committed oracle tables plus code analysis. New oracle
+   runs are not part of this experiment.
+6. **`--check` modes** re-verify facts on the Mac: re-parsing wheels and checking sha256s.
+
 ### 8.1 What runs where
 | Check | Mac | CI |
 |---|---|---|
