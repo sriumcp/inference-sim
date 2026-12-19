@@ -4,13 +4,16 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"gopkg.in/yaml.v3"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/env"
@@ -2210,3 +2213,106 @@ func expEngineOptions() coreengine.Experiment {
 
 // expStepIRIdentity is a step IR's identity for the Result (cmd/exp_flags.go): its sha256 and format version.
 func expStepIRIdentity(path string) (string, int, error) { return coreengine.ExpStepIRIdentity(path) }
+
+// scorePlan is what a vLLM plan selected, as `blis score` cross-checks it against a measured
+// run's server log (DESIGN_R4 8.5.4): the attention backend of each target layer kind, and the
+// MoE backend the lowering resolved (its experts kernel where the engine identifies it).
+type scorePlan struct {
+	Attention []string
+	MoE       string
+	// Sampler is the sampler passes the lowering states for requests on the default sampling
+	// parameters (its request_sampler note); empty is none beyond the argmax.
+	Sampler string
+}
+
+var (
+	planAttentionNote = regexp.MustCompile(`target [^:,]+: ([A-Z0-9_]+)`)
+	planMoENote       = regexp.MustCompile(`moe_backend "([^"]*)"`)
+)
+
+// scorePlanOf builds the engine and opens the vLLM plan of a scenario as a run does. The attention backends are
+// the lowering's attention_backend note (one per target layer kind); the MoE backend is the one
+// whose experts kernel the plan identifies (expertsBackend), else the moe_backend the lowering
+// resolved (its moe_routing note).
+func scorePlanOf(scenario, dir string) (scorePlan, error) {
+	d, err := runData()
+	if err != nil {
+		return scorePlan{}, err
+	}
+	// The engine is built first, as a run builds it: its rules refuse what the engine refuses
+	// (enum-values-known: a moe_backend outside vLLM's literal), which opening the plan alone
+	// does not check.
+	if _, err := engineFieldList(filepath.Join(dir, scenario), d, 0); err != nil {
+		return scorePlan{}, err
+	}
+	m, err := kernelmodel.Open(scenario, kernelmodel.Repos{Scenarios: dir, Data: d})
+	if err != nil {
+		return scorePlan{}, err
+	}
+	low := m.Lowered()
+	var p scorePlan
+	seen := map[string]bool{}
+	for _, n := range append(append([]plan.Note{}, low.Notes...), low.Release...) {
+		switch n.Name {
+		case "attention_backend":
+			for _, g := range planAttentionNote.FindAllStringSubmatch(n.Value, -1) {
+				if !seen[g[1]] {
+					seen[g[1]] = true
+					p.Attention = append(p.Attention, g[1])
+				}
+			}
+		case "request_sampler":
+			p.Sampler = n.Value
+		case "moe_routing":
+			if g := planMoENote.FindStringSubmatch(n.Reason); g != nil && p.MoE == "" {
+				p.MoE = g[1]
+			}
+		}
+	}
+	sort.Strings(p.Attention)
+	if b := expertsBackend(low.Plan.MoE.Experts); b != "" {
+		p.MoE = b
+	}
+	return p, nil
+}
+
+// expertsBackend names the vLLM MoE backend whose experts kernel the plan identifies, in
+// --moe-backend's words: the lowering's expertsKernel (engines/vllm/core/lowering) names Triton's
+// and FlashInfer's kernels by their builds and any other stated backend by its own word
+// (Library). Empty when the plan identifies none.
+func expertsBackend(k plan.KernelImpl) string {
+	switch {
+	case k.Variant == plan.ExpertsTriton.Variant && k.Variant != "":
+		return "triton"
+	case k.Library == plan.ExpertsFlashInferCutlass.Library && k.Variant == plan.ExpertsFlashInferCutlass.Variant:
+		return "flashinfer_cutlass"
+	case k.Library == plan.ExpertsFlashInferTRTLLMMXFP4.Library && k.Variant == plan.ExpertsFlashInferTRTLLMMXFP4.Variant:
+		return "flashinfer_trtllm"
+	case k.Variant == "" && k.Library != "":
+		return k.Library
+	}
+	return ""
+}
+
+// vllmEngineRoundTrip passes an engine block, as nested settings, through the vLLM port's own
+// decoder and encoder (kernelmodel.DecodeEngine, SetEngine: engineconfig.Decode, Encode) and returns what the port reports back: the
+// round trip of the translator's output (DESIGN_R4 8.5, the maintainer's round-trip rule).
+func vllmEngineRoundTrip(block map[string]any) (map[string]any, error) {
+	var n yaml.Node
+	if err := n.Encode(block); err != nil {
+		return nil, err
+	}
+	pool := deployment.Pool{Engine: deployment.NewEngineBlock(&n)}
+	e, err := kernelmodel.DecodeEngine(pool)
+	if err != nil {
+		return nil, err
+	}
+	if err := kernelmodel.SetEngine(&pool, e); err != nil {
+		return nil, err
+	}
+	out := map[string]any{}
+	if pool.Engine.IsZero() {
+		return out, nil
+	}
+	return out, pool.Engine.Decode(&out)
+}

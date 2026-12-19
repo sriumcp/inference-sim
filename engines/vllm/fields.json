@@ -9791,7 +9791,16 @@
         "issue": "inference-sim/inference-sim#2617"
       },
       "estimation": {
-        "rule": "none",
+        "rule": "leave_unset",
+        "preserves": "the mode the lowering prices: vLLM resolves an unset compilation_config.mode to VLLM_COMPILE (3) when the optimization level is above O0, its default being O2 (vllm/config/vllm.py:541, 2010-2014@3b3ffc97), so a stated VLLM_COMPILE runs as the unset mode, whose launch counts and fusions the lowering prices",
+        "valid_when": [
+          {
+            "value_in": [
+              "3",
+              "vllm_compile"
+            ]
+          }
+        ],
         "approximates": {
           "mode": {
             "compilation_config.mode": null

@@ -157,15 +157,24 @@ func (c *ClusterSimulator) noteRunState(req *sim.Request, running bool) {
 // endRequest writes req's fate at the current site. It is called before the gateway, the
 // session driver or any hook hears of the end (SIM-8).
 func (c *ClusterSimulator) endRequest(req *sim.Request, f sim.Fate, reason string, at int64) {
+	c.endRequestSeen(req, f, reason, at, at)
+}
+
+// endRequestSeen is endRequest for a request whose client has the response at seen, before its
+// fate at: a completed response is the client's at its last content chunk, and the completion
+// overhead that follows is the server's (the instant the Result's row states, arrival plus E2E).
+func (c *ClusterSimulator) endRequestSeen(req *sim.Request, f sim.Fate, reason string, at, seen int64) {
 	if req == nil {
 		return
 	}
 	c.noteFateErr(c.fates.End(req.ID, f, reason, at))
 	delete(c.liveRequests, req.ID)
 	if c.gate != nil && !c.horizonReached {
-		// A phase drains when every request of it has its fate; the next phase is sent from that
-		// clock. A request cannot arrive before the clock it is sent at.
-		for _, next := range c.gate.Ended(req, at) {
+		// A benchmark client frees a worker when the request's stream ends (#3169), and a phase drains
+		// when its last stream does (vllm/benchmarks/serve.py L1070-L1082 @3b3ffc97, InferenceX
+		// utils/bench_serving/benchmark_serving.py L561-L568 @29a0b957): the gate hears the end
+		// the client sees. A request cannot arrive before the clock it is sent at.
+		for _, next := range c.gate.Ended(req, seen) {
 			c.pushArrival(next, max(next.ArrivalTime, c.clock), &c.workloadSender)
 		}
 	}

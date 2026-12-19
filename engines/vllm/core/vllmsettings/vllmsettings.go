@@ -95,6 +95,11 @@ type Settings struct {
 	KVCacheDTypeSkipLayers []string
 	// BatchShardedSampling is enable_batch_sharded_sampling.
 	BatchShardedSampling bool
+	// SamplingDefaults is override_generation_config's sampling parameters, the defaults of a
+	// request that states none; nil when it states none of them.
+	SamplingDefaults *SamplingDefaults
+	// FlashInferSampler is the env VLLM_USE_FLASHINFER_SAMPLER as stated; empty is unset (on).
+	FlashInferSampler string
 	// UseTRTLLMAttention is attention_config.use_trtllm_attention as stated (nil: auto-detect),
 	// DisableFlashInferQQuantization attention_config.disable_flashinfer_q_quantization, and
 	// AttentionBackend attention_backend ("" selects automatically).
@@ -289,6 +294,8 @@ func Of(e engineconfig.Engine) Settings {
 		LaunchBlocking:           e.Env["CUDA_LAUNCH_BLOCKING"] == "1",
 		KVCacheDTypeSkipLayers:   e.KVCacheDTypeSkipLayers,
 		BatchShardedSampling:     e.EnableBatchShardedSampling,
+		SamplingDefaults:         samplingDefaults(e.OverrideGenerationConfig),
+		FlashInferSampler:        e.Env["VLLM_USE_FLASHINFER_SAMPLER"],
 		UseTRTLLMAttention:       e.UseTRTLLMAttention,
 		AttentionBackend:         e.AttentionBackend,
 		NCCLNVLSEnable:           e.Env["NCCL_NVLS_ENABLE"],
@@ -398,4 +405,19 @@ func (s Settings) OnlineMoE() string {
 		return ""
 	}
 	return s.QuantizationConfigMoE
+}
+
+// SamplingDefaults are the sampling parameters of a request that states none
+// (override_generation_config's temperature, top_k, top_p, min_p); nil is unstated.
+type SamplingDefaults struct {
+	Temperature, TopP, MinP *float64
+	TopK                    *int
+}
+
+// samplingDefaults is o's sampling parameters, nil when it states none.
+func samplingDefaults(o *engineconfig.GenerationOverride) *SamplingDefaults {
+	if o == nil || (o.Temperature == nil && o.TopK == nil && o.TopP == nil && o.MinP == nil) {
+		return nil
+	}
+	return &SamplingDefaults{Temperature: o.Temperature, TopK: o.TopK, TopP: o.TopP, MinP: o.MinP}
 }

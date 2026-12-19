@@ -388,40 +388,83 @@ settings:
       - vllm-project/perf-eval@a685abb587da:lib/run_vllm_bench.sh:151-216
 
 
-# named_deviations: facts the runs' server.log records that BLIS has no field for. They are appended
-# to the cell's `unexpressed` list, so every Result's deviations name them. They change no number.
+# named_deviations: facts the runs' server.log records that the cells file does not state. Each is
+# justified entry by entry for blis score's config diff (DESIGN_R4 8.5): class irrelevant (with the
+# reason it does not change timing) or unexpressible (BLIS has no knob; gap names the one it needs).
+# `translated` lists the manifest keys that state the same fact when the translator carries them
+# (expressed or identical): the note is then superseded by those entries. An unexpressible note
+# keeps its cell from being scored.
 named_deviations:
   - id_regex: '^ix-minimax-m3-mxfp8-'
     unexpressed:
-      - "torch.compile off: the image auto-enables VLLM_USE_BREAKABLE_CUDAGRAPH=1 ([vllm.py:1128] 'Auto-enabling VLLM_USE_BREAKABLE_CUDAGRAPH=1'; [vllm.py:1093] 'disabling vLLM's torch.compile pipeline. Equivalent to -cc.mode=none'); BLIS prices the VLLM_COMPILE lowering (compilation_config.mode and VLLM_USE_BREAKABLE_CUDAGRAPH are not_modelled)"
-      - "engine build: the custom minimax-m3 image is vLLM 0.1.dev17492+g454b47db8 (server.log banner). That commit is not on vllm-project/vllm; by commit count it sits near upstream main of 2026-06-10, between v0.22.1 and v0.25.0"
-      - "weights: the 06-13 and 06-15 repeats load different MiniMax-M3-MXFP8 snapshots (2a60e16e52376b8eb7a7a94c930401c1fe12b709 and 4dcbe117c837f0376137d295d69424c15201a899)"
-      - "MoE kernel: Marlin MxFp8 experts ('Using MARLIN MxFp8 MoE backend') and MarlinMxfp8LinearKernel. BLIS prices routed experts on the registry's weight-format ramp (moe_backend not_modelled)"
+      - note: "torch.compile off: the image auto-enables VLLM_USE_BREAKABLE_CUDAGRAPH=1 ([vllm.py:1128] 'Auto-enabling VLLM_USE_BREAKABLE_CUDAGRAPH=1'; [vllm.py:1093] 'disabling vLLM's torch.compile pipeline. Equivalent to -cc.mode=none')"
+        class: unexpressible
+        reason: "compilation_config.mode and VLLM_USE_BREAKABLE_CUDAGRAPH have no knob (fields.json: not_modelled, write_as none); BLIS prices the VLLM_COMPILE lowering"
+        gap: "optional engine fields compilation_config.mode and env VLLM_USE_BREAKABLE_CUDAGRAPH (default: today's VLLM_COMPILE lowering); inference-sim/inference-sim#2617, #2611"
+      - note: "engine build: the custom minimax-m3 image is vLLM 0.1.dev17492+g454b47db8 (server.log banner), not on vllm-project/vllm; by commit count near upstream main of 2026-06-10, between v0.22.1 and v0.25.0"
+        class: unexpressible
+        reason: "the port runs vLLM at the pin; no knob selects an off-tree engine build"
+        gap: "none: an off-tree engine build is outside the port"
+      - note: "weights: the 06-13 and 06-15 repeats load different MiniMax-M3-MXFP8 snapshots (2a60e16e52376b8eb7a7a94c930401c1fe12b709 and 4dcbe117c837f0376137d295d69424c15201a899)"
+        class: irrelevant
+        reason: "both snapshots have the same config.json architecture, weight format and tensor shapes; step time reads shapes and formats, not weight values"
+      - note: "MoE kernel: Marlin MxFp8 experts ('Using MARLIN MxFp8 MoE backend') and MarlinMxfp8LinearKernel"
+        class: unexpressible
+        reason: "without the server log the MoE backend is not translated"
+        translated: [backend.moe]
   - id_regex: '^ix-deepseek-v4-pro-v0\.25\.1-'
     unexpressed:
-      - "VLLM_USE_BREAKABLE_CUDAGRAPH=1 auto-enabled by v0.25.1 ([vllm.py:1128]). The run already states compilation_config.mode=NONE, so the new part is the breakable CUDA graph, which is not_modelled"
+      - note: "VLLM_USE_BREAKABLE_CUDAGRAPH=1 auto-enabled by v0.25.1 ([vllm.py:1128]); the run already states compilation_config.mode=NONE, so the new part is the breakable CUDA graph"
+        class: unexpressible
+        reason: "VLLM_USE_BREAKABLE_CUDAGRAPH has no knob (fields.json: not_modelled, write_as none)"
+        gap: "optional env VLLM_USE_BREAKABLE_CUDAGRAPH in the vLLM port (default unset: today's behaviour); inference-sim/inference-sim#2611"
   - id_regex: '^ix-deepseek-v4-pro-'
     unexpressed:
-      - "MoE kernel: Marlin MXFP4 experts ('Using MARLIN Mxfp4 MoE backend'; v0.25.1 'Using MarlinExperts') and FlashInferFp8DeepGEMMDynamicBlockScaledKernel for FP8 linears. moe_backend is not_modelled"
+      - note: "MoE kernel: Marlin MXFP4 experts ('Using MARLIN Mxfp4 MoE backend'; v0.25.1 'Using MarlinExperts') and FlashInferFp8DeepGEMMDynamicBlockScaledKernel for FP8 linears"
+        class: unexpressible
+        reason: "without the server log the MoE backend is not translated"
+        translated: [backend.moe]
   - id_regex: '^ix-gpt-oss-120b-'
     unexpressed:
-      - "MoE kernel: Marlin MXFP4 ('Using MARLIN Mxfp4 MoE backend', set by VLLM_MXFP4_USE_MARLIN=1). BLIS's estimation rule substitutes moe_backend: marlin, which BLIS cannot state (moe_backend not_modelled), so the experts are priced on the MXFP4 weight-format ramp"
+      - note: "MoE kernel: Marlin MXFP4 ('Using MARLIN Mxfp4 MoE backend', set by VLLM_MXFP4_USE_MARLIN=1)"
+        class: unexpressible
+        reason: "the run's env VLLM_MXFP4_USE_MARLIN=1 did not reach the scenario"
+        translated: [env.VLLM_MXFP4_USE_MARLIN]
   - id_regex: '^ix-kimi-k2\.5-'
     unexpressed:
-      - "MoE kernel: CompressedTensorsWNA16MarlinMoEMethod (Marlin W4A16, group 32). Attention: FLASH_ATTN_MLA, which BLIS's attention_backend field does not list, so it stays unstated"
+      - note: "MoE kernel: CompressedTensorsWNA16MarlinMoEMethod (Marlin W4A16, group 32). Attention: FLASH_ATTN_MLA"
+        class: unexpressible
+        reason: "without the server log neither backend is translated or cross-checked"
+        translated: [backend.attention, backend.moe]
   - id_regex: '^ix-minimax-m2\.5-v0\.2[12]\.0-tp4-'
     unexpressed:
-      - "MoE kernel: Triton FP8 run with an untuned config ('Using default MoE config. Performance might be sub-optimal! Config file not found'). BLIS's registry ramp does not know the run's experts used untuned tiles"
+      - note: "MoE kernel: Triton FP8 run with an untuned config ('Using default MoE config. Performance might be sub-optimal! Config file not found')"
+        class: unexpressible
+        reason: "the run's Triton experts used vLLM's untuned default tile config; BLIS prices the registry's ramp, measured with tuned configs, and has no knob for the tile config"
+        gap: "an optional engine fact naming the MoE tile config in use (tuned file or the default), read where vLLM falls back to its default config (vllm/model_executor/layers/fused_moe/fused_moe.py get_moe_configs at the pin)"
   - id_regex: '^ix-minimax-m2\.5-v0\.2[01]\.[02]-tp8ep-'
     unexpressed:
-      - "MoE kernel: FLASHINFER_CUTLASS FP8 ('Using FLASHINFER_CUTLASS Fp8 MoE backend'). moe_backend is not_modelled"
+      - note: "MoE kernel: FLASHINFER_CUTLASS FP8 ('Using FLASHINFER_CUTLASS Fp8 MoE backend')"
+        class: unexpressible
+        reason: "without the server log the MoE backend is not translated"
+        translated: [backend.moe]
   - id_regex: '^ix-.*-v0\.2[02]\.[02]-'
     unexpressed:
-      - "FlashInfer autotune ran at start-up (v0.20.2 and v0.22.0 default on: 'Autotuning process'). The v0.21.0 records skip it ('Skipping FlashInfer autotune'), so identical-args neighbours differ here. enable_flashinfer_autotune is inert_unproven in BLIS"
+      - note: "FlashInfer autotune ran at start-up (v0.20.2 and v0.22.0 default on: 'Autotuning process'); the v0.21.0 records skip it ('Skipping FlashInfer autotune')"
+        class: irrelevant
+        reason: "fields.json: enable_flashinfer_autotune is inert_unproven (start-up autotuning; BLIS prices the kernels vLLM selects). Not proven: identical-args neighbours across versions differ"
   - id_regex: '^ix-'
     unexpressed:
-      - "client sends temperature 0.0 (greedy; benchmark_serving backend_request_func.py payload). The server's generation_config.json overrides (top_k/top_p) do not apply to greedy requests"
+      - note: "client sends temperature 0.0 (greedy; benchmark_serving backend_request_func.py payload)"
+        class: unexpressible
+        reason: "recorded as client.sampling"
+        translated: [client.sampling]
   - id_regex: '^ci-'
     unexpressed:
-      - "client sends no temperature, so the model's generation_config.json sampling applies (non-greedy top-k/top-p sampler). BLIS does not price the sampler variant"
-      - "server runs under perf-eval's nsys launcher (H200 profile nsys: true) with --profiler-config.profiler cuda --profiler-config.max_iterations 100 and VLLM_WORKER_MULTIPROC_METHOD=spawn. The measured repetitions run before the profiled pass and are untraced (perf-eval lib/run.sh:83-87, lib/nsys.sh)"
+      - note: "client sends no temperature, so the model's generation_config.json sampling applies (top-k/top-p sampler)"
+        class: unexpressible
+        reason: "recorded as client.sampling"
+        translated: [client.sampling]
+      - note: "server runs under perf-eval's nsys launcher with --profiler-config.profiler cuda --profiler-config.max_iterations 100 and VLLM_WORKER_MULTIPROC_METHOD=spawn"
+        class: irrelevant
+        reason: "the measured repetitions run before the profiled pass and are untraced (perf-eval@a685abb587da lib/run.sh:83-87, lib/nsys.sh); the worker start method changes start-up, not steps"
