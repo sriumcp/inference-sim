@@ -86,6 +86,8 @@ Session 2 (A9):
 Session 3 (A9, code analysis, ATTRIBUTION_R4 §8.2b): the Marlin template implies pipe-max overlap (ILP >= 2) and a
 stream-K remainder. Pipe-max reproduces the step's 0.668, but both fail the kernel rows at r11a (mxfp4 .069 -> .322 / .080).
 Reverted, so no pricing change. Active experts were already sparse in the motif.
+Like-for-like (§8.2c): the E896 rows time the same kernel, wrapper and config, in a graph, cold by size. Stop: A9 is not
+in the Marlin GEMM price.
 
 Next: (1) A9 needs Marlin MXFP4 kernel rows at the gpt-oss shape (E 128, K 2880, M <= 64), or a code-level reason
 why gpt-oss's exec config or split-K differs from the E 384/896 rows. Until then, nothing in Marlin moves.

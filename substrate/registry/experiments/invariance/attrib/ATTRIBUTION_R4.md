@@ -255,6 +255,32 @@ lowering. Open: whether the collector's timing (eager op, cycled weight copies) 
 served graph does not, or whether the gpt-oss cells' MoE is not this kernel. The trace tier or a Marlin row at E128
 settles it (section 5).
 
+### 8.2c A9 like-for-like: the E896 Marlin rows time the same kernel under the same conditions (stop)
+Collectors: vllm/0.24.0 `src-aic@d5bad971c:collector/vllm/collect_moe.py:565-583`; vllm/0.25.0 `AISim@cbaf51b6`;
+vllm/0.30.0 `AISim@ee219cc6:python/aisimulate/collector/vllm/collect_moe.py:815-851` (the timed region is the same in all
+three; per-collection |err| .073/.067/.071).
+
+| item | E896 rows (collector) | gpt-oss cells (VLLM_MXFP4_USE_MARLIN=1, v0.20.2 / pin) |
+|---|---|---|
+| timed region | whole `FusedMoE.forward`: router, moe_align, w13 Marlin, act, w2 Marlin, moe_sum (`:833-838`) | same ops inside the decode graph |
+| row lowering | prices those extra ops as separate launches (topk/align/sort/silu/sum/zeros); GEMM compared alone already | same launches in the experts role |
+| graph / eager | CUDA graph, 3 warmups, 6 replays (`helper.py:220` use_cuda_graph=True) | full-graph decode |
+| L2 | no flush; weights 896 x 33 MB >> 50 MB L2 (cold by size) | active experts x 13.5 MB per layer >> L2 |
+| weights | CompressedTensors W4A4 MXFP4 -> weight-only MarlinExperts W4A16: FE2M1f, e8m0 scales group 32, bf16 A | Mxfp4 MARLIN: FE2M1f, e8m0 group 32, bf16 A, + bias (epilogue) |
+| wrapper | MarlinExperts: is_k_full, no act_order, use_atomic_add False, use_fp32_reduce True (`experts/marlin_moe.py:147-148,198-199@3b3ffc97`), block_size_m loop `:317-323` | same wrapper, same args, w13 and w2 |
+| exec config | determine_exec_config: small cfg (128,128,256), 2 CTAs/SM, block 8 at decode | same (N, K multiples of 128) |
+| kernel source | v0.24-0.30 = v0.20.2 for the bf16 path (ff9b7d3ae3 drops only 8-bit A, after 0.30) | same |
+| weight values | random uint8, scale 127 (= 1.0); Marlin dequant is data-independent | real |
+
+Conclusion: the rows are the same kernel, with the same wrapper and config, under the same conditions; the
+non-GEMM ops are already separate launches in the row lowering. No like-for-like gap justifies pipe-max for the
+GEMM, so no fix was made. Extra evidence: the vllm/0.19.0 `vllm_mxfp4_moe` rows at the gpt-oss shape (E128, H=I=2880,
+k4; backend unrecorded, UNVERIFIABLE, lowered as OAI) fit the Marlin sum form at TP1 for T 8-512 (median log -.01/-.00) and
+under-predict at T<=8 (-.26). The OAI lowering gives -.44 and pipe-max -.40/-.62. If those rows are Marlin, they
+contradict 0.67 x Marlin at gpt-oss decode directly. A9 is therefore not in the Marlin GEMM price. The remaining candidates are
+outside it: the served cells' measured ITL, or other roles that scale with TP the way experts do (the 4-point fit
+cannot separate them, §8.2a).
+
 ### 8.3 A10: align-mode scheduling and the Qwen3.5 queue
 - Port fidelity: `engines/vllm/core/sched/mamba_split.go` is derived from `scheduler.py:461-499,597-700@3b3ffc97`, and the
   oracle goldens (`mamba-align-*`, `mamba-ckpt-*`, `mamba-fuzz-*`, nemotron-like and kimi-k3-like) pass (`go test ./engines/vllm/core/sched/`).
