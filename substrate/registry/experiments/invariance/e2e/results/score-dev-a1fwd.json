@@ -1,0 +1,6457 @@
+{
+ "cells": [
+  {
+   "baseline": {
+    "median_itl_ms": 11.208,
+    "median_tpot_ms": 11.208199613241991,
+    "median_ttft_ms": 415.6835,
+    "output_tput_per_gpu": 10.731501539862155
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.10277639369352631,
+    "median_tpot_ms": -0.10783035487024273,
+    "median_ttft_ms": -0.10730119084932876,
+    "output_tput_per_gpu": 0.12070927071390614
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-deepseek-v4-pro-v0.21.0-tp8-1024x1024-c1",
+   "measured": {
+    "median_itl_ms": 12.491869274526834,
+    "median_tpot_ms": 12.562856934694151,
+    "median_ttft_ms": 465.64809512346983,
+    "output_tput_per_gpu": 9.575633770769159
+   },
+   "missing": [],
+   "model": "deepseek-v4-pro",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 12.611,
+    "median_tpot_ms": 13.80200422832981,
+    "median_ttft_ms": 438.626,
+    "output_tput_per_gpu": 34.057525464163
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.11081506337758928,
+    "median_tpot_ms": -0.1270452955946948,
+    "median_ttft_ms": -0.09251559471851845,
+    "output_tput_per_gpu": 0.14331929978333968
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-deepseek-v4-pro-v0.21.0-tp8-1024x1024-c4",
+   "measured": {
+    "median_itl_ms": 14.182651415467262,
+    "median_tpot_ms": 15.810676268400819,
+    "median_ttft_ms": 483.342741150409,
+    "output_tput_per_gpu": 29.78828877516276
+   },
+   "missing": [],
+   "model": "deepseek-v4-pro",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 14.395,
+    "median_tpot_ms": 17.293515001756234,
+    "median_ttft_ms": 443.73400000000004,
+    "output_tput_per_gpu": 55.553262449385514
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.1128936442984706,
+    "median_tpot_ms": -0.1326266851646969,
+    "median_ttft_ms": -0.08910181425619645,
+    "output_tput_per_gpu": 0.15287654835934816
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-deepseek-v4-pro-v0.21.0-tp8-1024x1024-c8",
+   "measured": {
+    "median_itl_ms": 16.226915642619133,
+    "median_tpot_ms": 19.937799222056913,
+    "median_ttft_ms": 487.1389656327665,
+    "output_tput_per_gpu": 48.186653227045895
+   },
+   "missing": [],
+   "model": "deepseek-v4-pro",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 31.717,
+    "median_tpot_ms": 58.86037612818518,
+    "median_ttft_ms": 797.6075000000001,
+    "output_tput_per_gpu": 132.98563139258994
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.02514387793939321,
+    "median_tpot_ms": -0.08747529039901492,
+    "median_ttft_ms": -0.11678036905635403,
+    "output_tput_per_gpu": 0.09756643051413416
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-deepseek-v4-pro-v0.21.0-tp8-1024x1024-c64",
+   "measured": {
+    "median_itl_ms": 32.53505751490593,
+    "median_tpot_ms": 64.50277511271202,
+    "median_ttft_ms": 903.0681294389069,
+    "output_tput_per_gpu": 121.16408419151024
+   },
+   "missing": [],
+   "model": "deepseek-v4-pro",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 11.216,
+    "median_tpot_ms": 11.216,
+    "median_ttft_ms": 3092.892,
+    "output_tput_per_gpu": 8.613204872818953
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.1342791736913087,
+    "median_tpot_ms": -0.1386374790857211,
+    "median_ttft_ms": -0.06291808148539035,
+    "output_tput_per_gpu": 0.14094864157257847
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-deepseek-v4-pro-v0.21.0-tp8-8192x1024-c1",
+   "measured": {
+    "median_itl_ms": 12.955677695572376,
+    "median_tpot_ms": 13.021230582560015,
+    "median_ttft_ms": 3300.556695088744,
+    "output_tput_per_gpu": 7.549160899080702
+   },
+   "missing": [],
+   "model": "deepseek-v4-pro",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 14.455,
+    "median_tpot_ms": 35.33096943852168,
+    "median_ttft_ms": 3334.0119999999997,
+    "output_tput_per_gpu": 25.16146527622675
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.13290127018822673,
+    "median_tpot_ms": -0.10017117532131836,
+    "median_ttft_ms": -0.08679448232132869,
+    "output_tput_per_gpu": 0.12074340136328354
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-deepseek-v4-pro-v0.21.0-tp8-8192x1024-c8",
+   "measured": {
+    "median_itl_ms": 16.670535318553448,
+    "median_tpot_ms": 39.26410053727491,
+    "median_ttft_ms": 3650.8890227414668,
+    "output_tput_per_gpu": 22.45069232227474
+   },
+   "missing": [],
+   "model": "deepseek-v4-pro",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 17.807,
+    "median_tpot_ms": 62.57144714340207,
+    "median_ttft_ms": 3575.4635,
+    "output_tput_per_gpu": 29.152532422232646
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.11355940903029238,
+    "median_tpot_ms": -0.09100165222221668,
+    "median_ttft_ms": -0.0824536198389676,
+    "output_tput_per_gpu": 0.09921211451438827
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-deepseek-v4-pro-v0.21.0-tp8-8192x1024-c16",
+   "measured": {
+    "median_itl_ms": 20.08820464834571,
+    "median_tpot_ms": 68.83560052267387,
+    "median_ttft_ms": 3896.765958983451,
+    "output_tput_per_gpu": 26.521298334772904
+   },
+   "missing": [],
+   "model": "deepseek-v4-pro",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 23.561,
+    "median_tpot_ms": 115.14261442990217,
+    "median_ttft_ms": 6405.246999999999,
+    "output_tput_per_gpu": 32.494880395345405
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.2598294457824142,
+    "median_tpot_ms": 0.26653749116298564,
+    "median_ttft_ms": 0.5125572847561883,
+    "output_tput_per_gpu": -0.2114670212713341
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-cw"
+   ],
+   "id": "ix-deepseek-v4-pro-v0.21.0-tp8-8192x1024-c32",
+   "measured": {
+    "median_itl_ms": 31.83185262605548,
+    "median_tpot_ms": 90.91133522164716,
+    "median_ttft_ms": 4234.713663114235,
+    "output_tput_per_gpu": 41.209285181370824
+   },
+   "missing": [],
+   "model": "deepseek-v4-pro",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 208.537,
+    "median_tpot_ms": 208.08497631136288,
+    "median_ttft_ms": 240691.604,
+    "output_tput_per_gpu": 34.0010097697331
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.09773444972237932,
+    "median_tpot_ms": -0.09798143953854388,
+    "median_ttft_ms": -0.09897463168308585,
+    "output_tput_per_gpu": 0.10991129709164005
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-deepseek-v4-pro-v0.21.0-tp8-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 231.12596943974495,
+    "median_tpot_ms": 230.6881315223829,
+    "median_ttft_ms": 267130.773964338,
+    "output_tput_per_gpu": 30.633988372609384
+   },
+   "missing": [],
+   "model": "deepseek-v4-pro",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 27.874,
+    "median_tpot_ms": 27.873603683611247,
+    "median_ttft_ms": 487.4615,
+    "output_tput_per_gpu": 4.405833013056911
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.23355111087659175,
+    "median_tpot_ms": 0.23371817469621692,
+    "median_ttft_ms": 0.23212657533782077,
+    "output_tput_per_gpu": -0.2032083676518175
+   },
+   "dp": 8,
+   "ep": true,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-cw"
+   ],
+   "id": "ix-deepseek-v4-pro-v0.25.1-tp1dp8ep-1024x1024-c1",
+   "measured": {
+    "median_itl_ms": 22.59655052330345,
+    "median_tpot_ms": 22.5931693763648,
+    "median_ttft_ms": 395.62615542672575,
+    "output_tput_per_gpu": 5.529466970019143
+   },
+   "missing": [],
+   "model": "deepseek-v4-pro",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 1,
+   "version": "0.25.1"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 27.875,
+    "median_tpot_ms": 31.017740100330705,
+    "median_ttft_ms": 522.398,
+    "output_tput_per_gpu": 30.739302771437274
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.04040008740780765,
+    "median_tpot_ms": 0.09975276403852851,
+    "median_ttft_ms": 0.3372782234125875,
+    "output_tput_per_gpu": -0.09941600755426205
+   },
+   "dp": 8,
+   "ep": true,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-cw"
+   ],
+   "id": "ix-deepseek-v4-pro-v0.25.1-tp1dp8ep-1024x1024-c8",
+   "measured": {
+    "median_itl_ms": 26.792577526066452,
+    "median_tpot_ms": 28.204284739805427,
+    "median_ttft_ms": 390.6427180627361,
+    "output_tput_per_gpu": 34.13263285743931
+   },
+   "missing": [],
+   "model": "deepseek-v4-pro",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 1,
+   "version": "0.25.1"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 31.003,
+    "median_tpot_ms": 37.49229960180359,
+    "median_ttft_ms": 516.9455,
+    "output_tput_per_gpu": 51.735015981351474
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.033823831311951325,
+    "median_tpot_ms": 0.06023354808607073,
+    "median_ttft_ms": 0.38293463947760653,
+    "output_tput_per_gpu": -0.06284040523523504
+   },
+   "dp": 8,
+   "ep": true,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-cw"
+   ],
+   "id": "ix-deepseek-v4-pro-v0.25.1-tp1dp8ep-1024x1024-c16",
+   "measured": {
+    "median_itl_ms": 32.08835097029805,
+    "median_tpot_ms": 35.36230264500169,
+    "median_ttft_ms": 373.80327691789716,
+    "output_tput_per_gpu": 55.204061581781495
+   },
+   "missing": [],
+   "model": "deepseek-v4-pro",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 1,
+   "version": "0.25.1"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 38.553,
+    "median_tpot_ms": 49.86661124675469,
+    "median_ttft_ms": 539.856,
+    "output_tput_per_gpu": 78.57836279434733
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.0526613336831353,
+    "median_tpot_ms": -0.04193547857889679,
+    "median_ttft_ms": -0.004031074032062265,
+    "output_tput_per_gpu": 0.03989944215659058
+   },
+   "dp": 8,
+   "ep": true,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-deepseek-v4-pro-v0.25.1-tp1dp8ep-1024x1024-c32",
+   "measured": {
+    "median_itl_ms": 40.696111507713795,
+    "median_tpot_ms": 52.04932458284461,
+    "median_ttft_ms": 542.0410074293613,
+    "output_tput_per_gpu": 75.56342431667042
+   },
+   "missing": [],
+   "model": "deepseek-v4-pro",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 1,
+   "version": "0.25.1"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 53.689,
+    "median_tpot_ms": 93.51622112666385,
+    "median_ttft_ms": 905.8305,
+    "output_tput_per_gpu": 171.5833731702884
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.19212832456684403,
+    "median_tpot_ms": -0.10041765143423909,
+    "median_ttft_ms": -0.024679812307977445,
+    "output_tput_per_gpu": 0.1153060987108081
+   },
+   "dp": 8,
+   "ep": true,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-deepseek-v4-pro-v0.25.1-tp1dp8ep-1024x1024-c128",
+   "measured": {
+    "median_itl_ms": 66.45733676850796,
+    "median_tpot_ms": 103.9551534951307,
+    "median_ttft_ms": 928.7519231438637,
+    "output_tput_per_gpu": 153.8441987976423
+   },
+   "missing": [],
+   "model": "deepseek-v4-pro",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 1,
+   "version": "0.25.1"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 61.783,
+    "median_tpot_ms": 128.81756761213185,
+    "median_ttft_ms": 996.6379999999999,
+    "output_tput_per_gpu": 250.98833445672238
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.2768279623136609,
+    "median_tpot_ms": -0.08454376679726905,
+    "median_ttft_ms": -0.021592735093532323,
+    "output_tput_per_gpu": 0.09656005695360359
+   },
+   "dp": 8,
+   "ep": true,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-deepseek-v4-pro-v0.25.1-tp1dp8ep-1024x1024-c256",
+   "measured": {
+    "median_itl_ms": 85.4333364404738,
+    "median_tpot_ms": 140.71406468167524,
+    "median_ttft_ms": 1018.6330741271377,
+    "output_tput_per_gpu": 228.88699334353188
+   },
+   "missing": [],
+   "model": "deepseek-v4-pro",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 1,
+   "version": "0.25.1"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 27.881,
+    "median_tpot_ms": 27.881,
+    "median_ttft_ms": 3573.7465,
+    "output_tput_per_gpu": 3.945420226262992
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.2244951332250238,
+    "median_tpot_ms": 0.21914002611655903,
+    "median_ttft_ms": 0.009743448779451658,
+    "output_tput_per_gpu": -0.16731739757922948
+   },
+   "dp": 8,
+   "ep": true,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-deepseek-v4-pro-v0.25.1-tp1dp8ep-8192x1024-c1",
+   "measured": {
+    "median_itl_ms": 22.76938408613205,
+    "median_tpot_ms": 22.86939925088996,
+    "median_ttft_ms": 3539.261883124709,
+    "output_tput_per_gpu": 4.7382042266679845
+   },
+   "missing": [],
+   "model": "deepseek-v4-pro",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 1,
+   "version": "0.25.1"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 33.821,
+    "median_tpot_ms": 72.55248110416342,
+    "median_ttft_ms": 3883.2385,
+    "output_tput_per_gpu": 26.626212096725336
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.05582602490874944,
+    "median_tpot_ms": 0.27732574968596535,
+    "median_ttft_ms": 0.4141549215906577,
+    "output_tput_per_gpu": -0.19536080604243444
+   },
+   "dp": 8,
+   "ep": true,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-cw"
+   ],
+   "id": "ix-deepseek-v4-pro-v0.25.1-tp1dp8ep-8192x1024-c16",
+   "measured": {
+    "median_itl_ms": 32.03273948747665,
+    "median_tpot_ms": 56.800296339442525,
+    "median_ttft_ms": 2745.978139108047,
+    "output_tput_per_gpu": 33.090871407551056
+   },
+   "missing": [],
+   "model": "deepseek-v4-pro",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 1,
+   "version": "0.25.1"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 300.679,
+    "median_tpot_ms": 286.5422098370352,
+    "median_ttft_ms": 8967.012999999999,
+    "output_tput_per_gpu": 110.3407777950725
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.1852307740124033,
+    "median_tpot_ms": 0.13114970730908015,
+    "median_ttft_ms": 0.11928110825184013,
+    "output_tput_per_gpu": -0.11236552892523055
+   },
+   "dp": 8,
+   "ep": true,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-deepseek-v4-pro-v0.25.1-tp1dp8ep-8192x1024-c256",
+   "measured": {
+    "median_itl_ms": 253.68814799003303,
+    "median_tpot_ms": 253.3194394919639,
+    "median_ttft_ms": 8011.403867974877,
+    "output_tput_per_gpu": 124.30880209222744
+   },
+   "missing": [],
+   "model": "deepseek-v4-pro",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 1,
+   "version": "0.25.1"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 12.611,
+    "median_tpot_ms": 13.80200422832981,
+    "median_ttft_ms": 438.626,
+    "output_tput_per_gpu": 34.057525464163
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.00962250106717688,
+    "median_tpot_ms": -0.025044659665868663,
+    "median_ttft_ms": -0.07839296575477406,
+    "output_tput_per_gpu": 0.024580865625795978
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-deepseek-v4-pro-v0.25.1-tp8-1024x1024-c4",
+   "measured": {
+    "median_itl_ms": 12.733528390526772,
+    "median_tpot_ms": 14.156550210391856,
+    "median_ttft_ms": 475.9360374882817,
+    "output_tput_per_gpu": 33.24044651503546
+   },
+   "missing": [],
+   "model": "deepseek-v4-pro",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.25.1"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 41.933,
+    "median_tpot_ms": 98.36508101424559,
+    "median_ttft_ms": 1187.406,
+    "output_tput_per_gpu": 159.22594867342707
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.0452100546610783,
+    "median_tpot_ms": -0.030397965426219975,
+    "median_ttft_ms": -0.07864452261543342,
+    "output_tput_per_gpu": 0.02930727267469524
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-deepseek-v4-pro-v0.25.1-tp8-1024x1024-c128",
+   "measured": {
+    "median_itl_ms": 40.11920839548111,
+    "median_tpot_ms": 101.44892183264152,
+    "median_ttft_ms": 1288.759907707572,
+    "output_tput_per_gpu": 154.69233813890406
+   },
+   "missing": [],
+   "model": "deepseek-v4-pro",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.25.1"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 205.443,
+    "median_tpot_ms": 197.02775494533716,
+    "median_ttft_ms": 5509.619000000001,
+    "output_tput_per_gpu": 159.21999477417697
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.34284425374244143,
+    "median_tpot_ms": 0.337038188824236,
+    "median_ttft_ms": 0.3283015572040717,
+    "output_tput_per_gpu": -0.24250501321878748
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-cw"
+   ],
+   "id": "ix-deepseek-v4-pro-v0.25.1-tp8-1024x1024-c256",
+   "measured": {
+    "median_itl_ms": 152.99093653447926,
+    "median_tpot_ms": 147.36135182391413,
+    "median_ttft_ms": 4147.867605905049,
+    "output_tput_per_gpu": 210.19280332235985
+   },
+   "missing": [],
+   "model": "deepseek-v4-pro",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.25.1"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 19.128,
+    "median_tpot_ms": 20.969959327711223,
+    "median_ttft_ms": 128.4025,
+    "output_tput_per_gpu": 186.81661112016687
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.01477702008770354,
+    "median_tpot_ms": -0.04250408073338552,
+    "median_ttft_ms": -0.02874246617708187,
+    "output_tput_per_gpu": 0.04556605208641118
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-kimi-k2.5-v0.20.2-tp8-1024x1024-c32",
+   "measured": {
+    "median_itl_ms": 19.41489428281784,
+    "median_tpot_ms": 21.900834150575783,
+    "median_ttft_ms": 132.2023207321763,
+    "output_tput_per_gpu": 178.67509254664225
+   },
+   "missing": [],
+   "model": "kimi-k2.5",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.20.2"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 26.255,
+    "median_tpot_ms": 29.703923118822154,
+    "median_ttft_ms": 149.9525,
+    "output_tput_per_gpu": 264.0531142270173
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.021399005542985572,
+    "median_tpot_ms": -0.014732356010919934,
+    "median_ttft_ms": 0.0076709840884130465,
+    "output_tput_per_gpu": 0.019881079948175673
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-kimi-k2.5-v0.20.2-tp8-1024x1024-c64",
+   "measured": {
+    "median_itl_ms": 25.7049398496747,
+    "median_tpot_ms": 30.148075297143695,
+    "median_ttft_ms": 148.81097339093685,
+    "output_tput_per_gpu": 258.9057875653845
+   },
+   "missing": [],
+   "model": "kimi-k2.5",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.20.2"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 11.071,
+    "median_tpot_ms": 11.524780718645502,
+    "median_ttft_ms": 108.018,
+    "output_tput_per_gpu": 84.58717552534274
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.005544031245857672,
+    "median_tpot_ms": -0.012525186502245989,
+    "median_ttft_ms": -0.1830982170180796,
+    "output_tput_per_gpu": 0.020304788857131717
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-kimi-k2.5-v0.21.0-tp8-1024x1024-c8",
+   "measured": {
+    "median_itl_ms": 11.009960435330868,
+    "median_tpot_ms": 11.670961690479324,
+    "median_ttft_ms": 132.22887041047215,
+    "output_tput_per_gpu": 82.90383074658592
+   },
+   "missing": [],
+   "model": "kimi-k2.5",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 19.128,
+    "median_tpot_ms": 20.969959327711223,
+    "median_ttft_ms": 128.4025,
+    "output_tput_per_gpu": 186.81661112016687
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.014553710202832137,
+    "median_tpot_ms": -0.03858712294140809,
+    "median_ttft_ms": -0.019626681533347123,
+    "output_tput_per_gpu": 0.044969828473292894
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-kimi-k2.5-v0.21.0-tp8-1024x1024-c32",
+   "measured": {
+    "median_itl_ms": 19.410494714975357,
+    "median_tpot_ms": 21.81160646804322,
+    "median_ttft_ms": 130.97306666895747,
+    "output_tput_per_gpu": 178.77703836971736
+   },
+   "missing": [],
+   "model": "kimi-k2.5",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 36.342,
+    "median_tpot_ms": 59.42300733616338,
+    "median_ttft_ms": 479.2785,
+    "output_tput_per_gpu": 131.92198249430376
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.0538894547144142,
+    "median_tpot_ms": -0.009312139224397664,
+    "median_ttft_ms": -0.17429126985439125,
+    "output_tput_per_gpu": 0.012475148275061132
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-kimi-k2.5-v0.21.0-tp8-8192x1024-c64",
+   "measured": {
+    "median_itl_ms": 34.48369260877371,
+    "median_tpot_ms": 59.981564011132164,
+    "median_ttft_ms": 580.4449953138828,
+    "output_tput_per_gpu": 130.2965141604288
+   },
+   "missing": [],
+   "model": "kimi-k2.5",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 26.255,
+    "median_tpot_ms": 29.703923118822154,
+    "median_ttft_ms": 149.9525,
+    "output_tput_per_gpu": 264.0531142270173
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.022357894278143498,
+    "median_tpot_ms": -0.01284519455797406,
+    "median_ttft_ms": 0.016910797458451032,
+    "output_tput_per_gpu": 0.013342917773442098
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-kimi-k2.5-v0.22.0-tp8-1024x1024-c64",
+   "measured": {
+    "median_itl_ms": 25.68083070218563,
+    "median_tpot_ms": 30.09044068373997,
+    "median_ttft_ms": 147.458853200078,
+    "output_tput_per_gpu": 260.5762665290102
+   },
+   "missing": [],
+   "model": "kimi-k2.5",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 10.01,
+    "median_tpot_ms": 11.134177473381179,
+    "median_ttft_ms": 398.826,
+    "output_tput_per_gpu": 42.43600532790993
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.04594492337382028,
+    "median_tpot_ms": 0.03045066004315511,
+    "median_ttft_ms": -0.12063310660244553,
+    "output_tput_per_gpu": -0.020905152189554466
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-cw"
+   ],
+   "id": "ix-kimi-k2.5-v0.22.0-tp8-8192x1024-c4",
+   "measured": {
+    "median_itl_ms": 9.570293594151735,
+    "median_tpot_ms": 10.805153419878328,
+    "median_ttft_ms": 453.53765645995736,
+    "output_tput_per_gpu": 43.34207806609316
+   },
+   "missing": [],
+   "model": "kimi-k2.5",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 12.833,
+    "median_tpot_ms": 13.445868874222883,
+    "median_ttft_ms": 70.168,
+    "output_tput_per_gpu": 289.981382940337
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.0619326333067427,
+    "median_tpot_ms": -0.040127059228469375,
+    "median_ttft_ms": -0.37913208418780975,
+    "output_tput_per_gpu": 0.040389179672266406
+   },
+   "dp": 1,
+   "ep": true,
+   "hook": {
+    "median_itl_ms": 13.331,
+    "median_tpot_ms": 13.854473285899648,
+    "median_ttft_ms": 70.06899999999999,
+    "output_tput_per_gpu": 280.57005537016784
+   },
+   "hook_err": {
+    "median_itl_ms": 0.10314220639072591,
+    "median_tpot_ms": -0.010957630170574828,
+    "median_ttft_ms": -0.3800080664541622,
+    "output_tput_per_gpu": 0.006623414190797927
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m2.5-v0.20.2-tp8ep-1024x1024-c32",
+   "measured": {
+    "median_itl_ms": 12.084570713341236,
+    "median_tpot_ms": 14.007967412244486,
+    "median_ttft_ms": 113.01598651334643,
+    "output_tput_per_gpu": 278.7239511964977
+   },
+   "missing": [],
+   "model": "minimax-m2.5",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.20.2"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 9.731,
+    "median_tpot_ms": 10.411528916072035,
+    "median_ttft_ms": 147.8095,
+    "output_tput_per_gpu": 93.07547517411972
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.04830625787781173,
+    "median_tpot_ms": 0.02457154581708454,
+    "median_ttft_ms": -0.26665949217155027,
+    "output_tput_per_gpu": -0.01204703482341618
+   },
+   "dp": 1,
+   "ep": true,
+   "hook": {
+    "median_itl_ms": 10.008,
+    "median_tpot_ms": 10.764006706408345,
+    "median_ttft_ms": 158.977,
+    "output_tput_per_gpu": 89.82740515875844
+   },
+   "hook_err": {
+    "median_itl_ms": 0.07814705876488937,
+    "median_tpot_ms": 0.0592579705892986,
+    "median_ttft_ms": -0.21125317443707314,
+    "output_tput_per_gpu": -0.046523790346546634
+   },
+   "hosts": [
+    "h200-nb"
+   ],
+   "id": "ix-minimax-m2.5-v0.20.2-tp8ep-8192x1024-c8",
+   "measured": {
+    "median_itl_ms": 9.282592684030533,
+    "median_tpot_ms": 10.161836875695153,
+    "median_ttft_ms": 201.5564371831715,
+    "output_tput_per_gpu": 94.21043152341132
+   },
+   "missing": [],
+   "model": "minimax-m2.5",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.20.2"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 11.869,
+    "median_tpot_ms": 13.348951447129789,
+    "median_ttft_ms": 154.3355,
+    "output_tput_per_gpu": 143.73555782856494
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.08735200075765093,
+    "median_tpot_ms": 0.03878350799908836,
+    "median_ttft_ms": -0.15655723811006084,
+    "output_tput_per_gpu": -0.032815773054690855
+   },
+   "dp": 1,
+   "ep": true,
+   "hook": {
+    "median_itl_ms": 12.082,
+    "median_tpot_ms": 13.715996409816665,
+    "median_ttft_ms": 162.6565,
+    "output_tput_per_gpu": 139.43325919340404
+   },
+   "hook_err": {
+    "median_itl_ms": 0.10686552137112981,
+    "median_tpot_ms": 0.0673460700432591,
+    "median_ttft_ms": -0.11108301330963455,
+    "output_tput_per_gpu": -0.06176557115892167
+   },
+   "hosts": [
+    "h200-cw"
+   ],
+   "id": "ix-minimax-m2.5-v0.20.2-tp8ep-8192x1024-c16",
+   "measured": {
+    "median_itl_ms": 10.91550849378109,
+    "median_tpot_ms": 12.850561588951894,
+    "median_ttft_ms": 182.98277840949595,
+    "output_tput_per_gpu": 148.61238823396639
+   },
+   "missing": [],
+   "model": "minimax-m2.5",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.20.2"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 20.563,
+    "median_tpot_ms": 26.72264763347838,
+    "median_ttft_ms": 209.59750000000003,
+    "output_tput_per_gpu": 292.1806198426958
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.10563282229844306,
+    "median_tpot_ms": 0.013899380911889248,
+    "median_ttft_ms": -0.2817076540869411,
+    "output_tput_per_gpu": -0.007935143357617691
+   },
+   "dp": 1,
+   "ep": true,
+   "hook": {
+    "median_itl_ms": 19.145,
+    "median_tpot_ms": 25.893976505214447,
+    "median_ttft_ms": 222.49,
+    "output_tput_per_gpu": 300.6064016060067
+   },
+   "hook_err": {
+    "median_itl_ms": 0.029389699115094814,
+    "median_tpot_ms": -0.017541708139248158,
+    "median_ttft_ms": -0.23752495119361416,
+    "output_tput_per_gpu": 0.020673605510186377
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m2.5-v0.20.2-tp8ep-8192x1024-c64",
+   "measured": {
+    "median_itl_ms": 18.59839865937829,
+    "median_tpot_ms": 26.35631122433899,
+    "median_ttft_ms": 291.7997124604881,
+    "output_tput_per_gpu": 294.51765969371553
+   },
+   "missing": [],
+   "model": "minimax-m2.5",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.20.2"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 9.562,
+    "median_tpot_ms": 10.002354225553658,
+    "median_ttft_ms": 192.7505,
+    "output_tput_per_gpu": 96.04425535574917
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.0985938035501277,
+    "median_tpot_ms": 0.06278740395060711,
+    "median_ttft_ms": -0.32745890507104125,
+    "output_tput_per_gpu": -0.044708237960097263
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 14.753,
+    "median_tpot_ms": 15.313942659177146,
+    "median_ttft_ms": 242.61450000000002,
+    "output_tput_per_gpu": 62.575230116179554
+   },
+   "hook_err": {
+    "median_itl_ms": 0.6949962752326955,
+    "median_tpot_ms": 0.6271634653185305,
+    "median_ttft_ms": -0.15347445803958026,
+    "output_tput_per_gpu": -0.3776035681018033
+   },
+   "hosts": [
+    "h200-nb"
+   ],
+   "id": "ix-minimax-m2.5-v0.21.0-tp4-8192x1024-c4",
+   "measured": {
+    "median_itl_ms": 8.70385393500328,
+    "median_tpot_ms": 9.411434674867971,
+    "median_ttft_ms": 286.60033037886024,
+    "output_tput_per_gpu": 100.53918517067395
+   },
+   "missing": [],
+   "model": "minimax-m2.5",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 11.543,
+    "median_tpot_ms": 12.53379210232513,
+    "median_ttft_ms": 195.881,
+    "output_tput_per_gpu": 154.8056179075571
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.11406032640267383,
+    "median_tpot_ms": 0.05121781703932182,
+    "median_ttft_ms": -0.33735561493144073,
+    "output_tput_per_gpu": -0.027297309768770095
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 14.995,
+    "median_tpot_ms": 16.234454676323168,
+    "median_ttft_ms": 245.023,
+    "output_tput_per_gpu": 118.81096322232129
+   },
+   "hook_err": {
+    "median_itl_ms": 0.44722642245586886,
+    "median_tpot_ms": 0.3615949479888345,
+    "median_ttft_ms": -0.17111350686052462,
+    "output_tput_per_gpu": -0.25346544190452147
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m2.5-v0.21.0-tp4-8192x1024-c8",
+   "measured": {
+    "median_itl_ms": 10.361198335886002,
+    "median_tpot_ms": 11.923116122237769,
+    "median_ttft_ms": 295.6050098873675,
+    "output_tput_per_gpu": 159.1499843294942
+   },
+   "missing": [],
+   "model": "minimax-m2.5",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 14.983,
+    "median_tpot_ms": 17.121072220022292,
+    "median_ttft_ms": 204.3435,
+    "output_tput_per_gpu": 225.21326708645282
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.20938836423025808,
+    "median_tpot_ms": 0.27886383415580407,
+    "median_ttft_ms": -0.2884184103783288,
+    "output_tput_per_gpu": -0.15239103899446493
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 15.48,
+    "median_tpot_ms": 18.257483850923066,
+    "median_ttft_ms": 253.692,
+    "output_tput_per_gpu": 207.7505279743025
+   },
+   "hook_err": {
+    "median_itl_ms": 0.24950489743605386,
+    "median_tpot_ms": 0.3637484556792989,
+    "median_ttft_ms": -0.11657304179334793,
+    "output_tput_per_gpu": -0.21811351772161092
+   },
+   "hosts": [
+    "h200-cw@40t"
+   ],
+   "id": "ix-minimax-m2.5-v0.21.0-tp4-8192x1024-c16",
+   "measured": {
+    "median_itl_ms": 12.388907023705542,
+    "median_tpot_ms": 13.387721008878284,
+    "median_ttft_ms": 287.1680535026826,
+    "output_tput_per_gpu": 265.70420730247815
+   },
+   "missing": [],
+   "model": "minimax-m2.5",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 50.908,
+    "median_tpot_ms": 85.23713468619779,
+    "median_ttft_ms": 544.76,
+    "output_tput_per_gpu": 736.9932168688636
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.039006703218638084,
+    "median_tpot_ms": -0.20036692556955438,
+    "median_ttft_ms": -0.3251711911467391,
+    "output_tput_per_gpu": 0.25003862608358496
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 50.656,
+    "median_tpot_ms": 96.13384413265709,
+    "median_ttft_ms": 688.36,
+    "output_tput_per_gpu": 654.5009520397499
+   },
+   "hook_err": {
+    "median_itl_ms": -0.043763721973822056,
+    "median_tpot_ms": -0.09814188823194359,
+    "median_ttft_ms": -0.14728475133594476,
+    "output_tput_per_gpu": 0.11012076113007785
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m2.5-v0.21.0-tp4-8192x1024-c256",
+   "measured": {
+    "median_itl_ms": 52.974354941397905,
+    "median_tpot_ms": 106.59530903834813,
+    "median_ttft_ms": 807.2565854527056,
+    "output_tput_per_gpu": 589.5763550746342
+   },
+   "missing": [],
+   "model": "minimax-m2.5",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 11.869,
+    "median_tpot_ms": 13.348951447129789,
+    "median_ttft_ms": 154.3355,
+    "output_tput_per_gpu": 143.73555782856494
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.07923451756180788,
+    "median_tpot_ms": 0.03250160353920628,
+    "median_ttft_ms": -0.18433394997590646,
+    "output_tput_per_gpu": -0.026534525796858777
+   },
+   "dp": 1,
+   "ep": true,
+   "hook": {
+    "median_itl_ms": 12.082,
+    "median_tpot_ms": 13.715996409816665,
+    "median_ttft_ms": 162.6565,
+    "output_tput_per_gpu": 139.43325919340404
+   },
+   "hook_err": {
+    "median_itl_ms": 0.09860236255638744,
+    "median_tpot_ms": 0.06089143730601276,
+    "median_ttft_ms": -0.14035730686884118,
+    "output_tput_per_gpu": -0.055672334452638084
+   },
+   "hosts": [
+    "h200-cw"
+   ],
+   "id": "ix-minimax-m2.5-v0.21.0-tp8ep-8192x1024-c16",
+   "measured": {
+    "median_itl_ms": 10.997609701007605,
+    "median_tpot_ms": 12.928746455571874,
+    "median_ttft_ms": 189.2140784766525,
+    "output_tput_per_gpu": 147.65347270916197
+   },
+   "missing": [],
+   "model": "minimax-m2.5",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 28.396,
+    "median_tpot_ms": 40.66241062037692,
+    "median_ttft_ms": 278.821,
+    "output_tput_per_gpu": 384.42735413615145
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.09104491025410466,
+    "median_tpot_ms": -0.024043628309503573,
+    "median_ttft_ms": -0.20114329730298486,
+    "output_tput_per_gpu": 0.028722453480725108
+   },
+   "dp": 1,
+   "ep": true,
+   "hook": {
+    "median_itl_ms": 26.245,
+    "median_tpot_ms": 39.453557054075006,
+    "median_ttft_ms": 283.0155,
+    "output_tput_per_gpu": 395.04466398042985
+   },
+   "hook_err": {
+    "median_itl_ms": 0.008398143034898498,
+    "median_tpot_ms": -0.05305785354783488,
+    "median_ttft_ms": -0.18912553522816777,
+    "output_tput_per_gpu": 0.05713423249399163
+   },
+   "hosts": [
+    "h200-nb"
+   ],
+   "id": "ix-minimax-m2.5-v0.21.0-tp8ep-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 26.02642634883523,
+    "median_tpot_ms": 41.664168399191645,
+    "median_ttft_ms": 349.02504924684763,
+    "output_tput_per_gpu": 373.6939471238579
+   },
+   "missing": [],
+   "model": "minimax-m2.5",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 8.337,
+    "median_tpot_ms": 8.368130240534295,
+    "median_ttft_ms": 71.694,
+    "output_tput_per_gpu": 59.11994476904453
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.05571539187685848,
+    "median_tpot_ms": 0.04874477637382668,
+    "median_ttft_ms": -0.3211526039809429,
+    "output_tput_per_gpu": -0.02813103725079691
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 14.632,
+    "median_tpot_ms": 14.657384422637987,
+    "median_ttft_ms": 78.027,
+    "output_tput_per_gpu": 33.85441488863629
+   },
+   "hook_err": {
+    "median_itl_ms": 0.8528520587672057,
+    "median_tpot_ms": 0.8369522111504817,
+    "median_ttft_ms": -0.2611874666055881,
+    "output_tput_per_gpu": -0.4434694550065311
+   },
+   "hosts": [
+    "h200-cw@40t",
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m2.5-v0.22.0-tp4-1024x1024-c2",
+   "measured": {
+    "median_itl_ms": 7.897014729678631,
+    "median_tpot_ms": 7.979186575277361,
+    "median_ttft_ms": 105.61136482283473,
+    "output_tput_per_gpu": 60.831189218973755
+   },
+   "missing": [],
+   "model": "minimax-m2.5",
+   "n_rows": 3,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 9.247,
+    "median_tpot_ms": 9.341933057926234,
+    "median_ttft_ms": 73.724,
+    "output_tput_per_gpu": 103.42792062596114
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.11297045170777098,
+    "median_tpot_ms": 0.09324009629064256,
+    "median_ttft_ms": -0.30027435861260077,
+    "output_tput_per_gpu": -0.06869870771631892
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 14.753,
+    "median_tpot_ms": 14.828885816069,
+    "median_ttft_ms": 78.139,
+    "output_tput_per_gpu": 64.88224313855389
+   },
+   "hook_err": {
+    "median_itl_ms": 0.7756735237422674,
+    "median_tpot_ms": 0.7353509661137445,
+    "median_ttft_ms": -0.2583709254466662,
+    "output_tput_per_gpu": -0.415777514277589
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m2.5-v0.22.0-tp4-1024x1024-c4",
+   "measured": {
+    "median_itl_ms": 8.30839667469263,
+    "median_tpot_ms": 8.545179681593604,
+    "median_ttft_ms": 105.36129539832473,
+    "output_tput_per_gpu": 111.05742199964246
+   },
+   "missing": [],
+   "model": "minimax-m2.5",
+   "n_rows": 3,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 22.234,
+    "median_tpot_ms": 23.651512851602412,
+    "median_ttft_ms": 95.46950000000001,
+    "output_tput_per_gpu": 661.3560079993046
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.17503150575703819,
+    "median_tpot_ms": 0.06875224544538483,
+    "median_ttft_ms": -0.14175988664749128,
+    "output_tput_per_gpu": -0.06484529906582948
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 21.562,
+    "median_tpot_ms": 22.81136021931563,
+    "median_ttft_ms": 90.64,
+    "output_tput_per_gpu": 677.0528792413304
+   },
+   "hook_err": {
+    "median_itl_ms": 0.13951737551197518,
+    "median_tpot_ms": 0.030787865834356554,
+    "median_ttft_ms": -0.18517553905413364,
+    "output_tput_per_gpu": -0.04264998707895429
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m2.5-v0.22.0-tp4-1024x1024-c64",
+   "measured": {
+    "median_itl_ms": 18.922045826911926,
+    "median_tpot_ms": 22.130024009209013,
+    "median_ttft_ms": 111.23868310824037,
+    "output_tput_per_gpu": 707.2156161313679
+   },
+   "missing": [],
+   "model": "minimax-m2.5",
+   "n_rows": 3,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 30.729,
+    "median_tpot_ms": 35.547898940423835,
+    "median_ttft_ms": 141.291,
+    "output_tput_per_gpu": 1757.953495816116
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.06693107682515298,
+    "median_tpot_ms": -0.1329067973565934,
+    "median_ttft_ms": -0.23421735638333696,
+    "output_tput_per_gpu": 0.14595279725511845
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 31.828,
+    "median_tpot_ms": 36.163540795085666,
+    "median_ttft_ms": 138.298,
+    "output_tput_per_gpu": 1712.6930316520813
+   },
+   "hook_err": {
+    "median_itl_ms": -0.03356055560516025,
+    "median_tpot_ms": -0.11788990793832699,
+    "median_ttft_ms": -0.25043910760843036,
+    "output_tput_per_gpu": 0.11644897042620572
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m2.5-v0.22.0-tp4-1024x1024-c256",
+   "measured": {
+    "median_itl_ms": 32.9332584515214,
+    "median_tpot_ms": 40.99662969569254,
+    "median_ttft_ms": 184.50535694137216,
+    "output_tput_per_gpu": 1534.054020398495
+   },
+   "missing": [],
+   "model": "minimax-m2.5",
+   "n_rows": 3,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 7.939,
+    "median_tpot_ms": 7.9388560905881285,
+    "median_ttft_ms": 177.39600000000002,
+    "output_tput_per_gpu": 30.778336793864298
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.35892038960261996,
+    "median_tpot_ms": -0.50191304625348,
+    "median_ttft_ms": -0.38683178385710404,
+    "output_tput_per_gpu": 0.42001493163309167
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 14.571,
+    "median_tpot_ms": 14.571,
+    "median_ttft_ms": 206.55,
+    "output_tput_per_gpu": 16.914825441037845
+   },
+   "hook_err": {
+    "median_itl_ms": 0.17661808831089876,
+    "median_tpot_ms": -0.08580972872845205,
+    "median_ttft_ms": -0.2860611567097614,
+    "output_tput_per_gpu": -0.21960355255358321
+   },
+   "hosts": [
+    "h200-cw@40t",
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m2.5-v0.22.0-tp4-8192x1024-c1",
+   "measured": {
+    "median_itl_ms": 12.383797380607575,
+    "median_tpot_ms": 15.938695103080876,
+    "median_ttft_ms": 289.3104947870597,
+    "output_tput_per_gpu": 21.674657151997405
+   },
+   "missing": [],
+   "model": "minimax-m2.5",
+   "n_rows": 2,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 8.495,
+    "median_tpot_ms": 8.639565115109658,
+    "median_ttft_ms": 189.78050000000002,
+    "output_tput_per_gpu": 56.43472915209989
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.039583698052153116,
+    "median_tpot_ms": 0.02862120128856116,
+    "median_ttft_ms": -0.3509055604277037,
+    "output_tput_per_gpu": -0.00731635739519243
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 14.632,
+    "median_tpot_ms": 14.826347469039508,
+    "median_ttft_ms": 241.48649999999998,
+    "output_tput_per_gpu": 33.10751828782847
+   },
+   "hook_err": {
+    "median_itl_ms": 0.7906049052264987,
+    "median_tpot_ms": 0.7652156261491951,
+    "median_ttft_ms": -0.17405874480373218,
+    "output_tput_per_gpu": -0.41764065593386557
+   },
+   "hosts": [
+    "h200-nb"
+   ],
+   "id": "ix-minimax-m2.5-v0.22.0-tp4-8192x1024-c2",
+   "measured": {
+    "median_itl_ms": 8.171540219336748,
+    "median_tpot_ms": 8.399170758182713,
+    "median_ttft_ms": 292.37733129411936,
+    "output_tput_per_gpu": 56.85066896439921
+   },
+   "missing": [],
+   "model": "minimax-m2.5",
+   "n_rows": 2,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 27.291,
+    "median_tpot_ms": 36.04624851704055,
+    "median_ttft_ms": 309.777,
+    "output_tput_per_gpu": 434.5175938204954
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.3070653081258623,
+    "median_tpot_ms": 0.1383267400554482,
+    "median_ttft_ms": -0.2504572331300634,
+    "output_tput_per_gpu": -0.0925902791712564
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 26.24,
+    "median_tpot_ms": 37.78218259073981,
+    "median_ttft_ms": 386.25300000000004,
+    "output_tput_per_gpu": 413.03443464021456
+   },
+   "hook_err": {
+    "median_itl_ms": 0.25672909329898586,
+    "median_tpot_ms": 0.193146874087734,
+    "median_ttft_ms": -0.06541433892182547,
+    "output_tput_per_gpu": -0.13745388826679816
+   },
+   "hosts": [
+    "h200-cw@40t",
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m2.5-v0.22.0-tp4-8192x1024-c64",
+   "measured": {
+    "median_itl_ms": 20.879599382169545,
+    "median_tpot_ms": 31.66599469962792,
+    "median_ttft_ms": 413.2879585959017,
+    "output_tput_per_gpu": 478.85490296891186
+   },
+   "missing": [],
+   "model": "minimax-m2.5",
+   "n_rows": 2,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 36.184,
+    "median_tpot_ms": 53.54102358196444,
+    "median_ttft_ms": 367.5505,
+    "output_tput_per_gpu": 585.3488569168661
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.027024797922322152,
+    "median_tpot_ms": -0.15432667219495655,
+    "median_ttft_ms": -0.36881829366674546,
+    "output_tput_per_gpu": 0.18096938372172722
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 37.245,
+    "median_tpot_ms": 59.9141798489558,
+    "median_ttft_ms": 452.01099999999997,
+    "output_tput_per_gpu": 521.9040960339272
+   },
+   "hook_err": {
+    "median_itl_ms": 0.057139580992065175,
+    "median_tpot_ms": -0.053663518815429745,
+    "median_ttft_ms": -0.22377721085564917,
+    "output_tput_per_gpu": 0.05296653674437679
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m2.5-v0.22.0-tp4-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 35.23186594247818,
+    "median_tpot_ms": 63.31170893249157,
+    "median_ttft_ms": 582.3212179820985,
+    "output_tput_per_gpu": 495.65117011940447
+   },
+   "missing": [],
+   "model": "minimax-m2.5",
+   "n_rows": 2,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 1026.529,
+    "median_tpot_ms": 68.15226839299854,
+    "median_ttft_ms": 397.53,
+    "output_tput_per_gpu": 466.96450879628827
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.07074921230664699,
+    "median_tpot_ms": -0.12475167058409198,
+    "median_ttft_ms": -0.10877759774267015,
+    "output_tput_per_gpu": 0.13426259856399314
+   },
+   "dp": 8,
+   "ep": true,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp1dp8ep-1024x1024-c256",
+   "measured": {
+    "median_itl_ms": 1104.6845626551658,
+    "median_tpot_ms": 77.86620791207858,
+    "median_ttft_ms": 446.05027767829597,
+    "output_tput_per_gpu": 411.6899467437945
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 2,
+   "source": "inferencex",
+   "tp": 1,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 1555.856,
+    "median_tpot_ms": 103.62543596740235,
+    "median_ttft_ms": 531.7235000000001,
+    "output_tput_per_gpu": 617.809929098265
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.06917631550250558,
+    "median_tpot_ms": -0.11122264766817636,
+    "median_ttft_ms": -0.2073810377940868,
+    "output_tput_per_gpu": 0.11377264629538364
+   },
+   "dp": 8,
+   "ep": true,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp1dp8ep-1024x1024-c512",
+   "measured": {
+    "median_itl_ms": 1671.4830379933119,
+    "median_tpot_ms": 116.59324542364571,
+    "median_ttft_ms": 670.8437791094184,
+    "output_tput_per_gpu": 554.7002174575005
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 2,
+   "source": "inferencex",
+   "tp": 1,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 176.22,
+    "median_tpot_ms": 8.810351712180523,
+    "median_ttft_ms": 117.991,
+    "output_tput_per_gpu": 27.992457506149226
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.23208703158649802,
+    "median_tpot_ms": 0.23289323660813221,
+    "median_ttft_ms": -0.023148648220591928,
+    "output_tput_per_gpu": -0.18609239672386635
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 148.76,
+    "median_tpot_ms": 7.437980991455565,
+    "median_ttft_ms": 80.6705,
+    "output_tput_per_gpu": 33.254002530999884
+   },
+   "hook_err": {
+    "median_itl_ms": 0.04009344466466591,
+    "median_tpot_ms": 0.04084794318793694,
+    "median_ttft_ms": -0.3321262895159738,
+    "output_tput_per_gpu": -0.033107918681346105
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp4-1024x1024-c1",
+   "measured": {
+    "median_itl_ms": 143.02561059594154,
+    "median_tpot_ms": 7.146078387467739,
+    "median_ttft_ms": 120.78705709427595,
+    "output_tput_per_gpu": 34.39267232972666
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 801.463,
+    "median_tpot_ms": 44.31179985916549,
+    "median_ttft_ms": 196.734,
+    "output_tput_per_gpu": 354.18619577335147
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.3741931725678598,
+    "median_tpot_ms": 0.2904409961475547,
+    "median_ttft_ms": 0.1463383432923797,
+    "output_tput_per_gpu": -0.22480236227029304
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 674.685,
+    "median_tpot_ms": 36.012641347388964,
+    "median_ttft_ms": 132.51350000000002,
+    "output_tput_per_gpu": 434.158306013183
+   },
+   "hook_err": {
+    "median_itl_ms": 0.15681886828705327,
+    "median_tpot_ms": 0.04875425782590703,
+    "median_ttft_ms": -0.22786449696608213,
+    "output_tput_per_gpu": -0.04976959226971389
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp4-1024x1024-c64",
+   "measured": {
+    "median_itl_ms": 583.2244083285332,
+    "median_tpot_ms": 34.338493578127675,
+    "median_ttft_ms": 171.61948839202523,
+    "output_tput_per_gpu": 456.89792968234997
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 2,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 306.85249999999996,
+    "median_tpot_ms": 15.972967806966022,
+    "median_ttft_ms": 145.846,
+    "output_tput_per_gpu": 122.40950711752504
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.13151397907417817,
+    "median_tpot_ms": 0.1169829634839008,
+    "median_ttft_ms": -0.0035950653293831403,
+    "output_tput_per_gpu": -0.09656620606823618
+   },
+   "dp": 1,
+   "ep": true,
+   "hook": {
+    "median_itl_ms": 285.52,
+    "median_tpot_ms": 14.672047167015094,
+    "median_ttft_ms": 109.0125,
+    "output_tput_per_gpu": 133.075712485388
+   },
+   "hook_err": {
+    "median_itl_ms": 0.052850706138158676,
+    "median_tpot_ms": 0.026010126799409283,
+    "median_ttft_ms": -0.25523776489735317,
+    "output_tput_per_gpu": -0.01784511152864221
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp4ep-1024x1024-c8",
+   "measured": {
+    "median_itl_ms": 271.1875466629863,
+    "median_tpot_ms": 14.300099759038305,
+    "median_ttft_ms": 146.3722176849842,
+    "output_tput_per_gpu": 135.49361108664772
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 595.803,
+    "median_tpot_ms": 32.100088590886486,
+    "median_ttft_ms": 180.5935,
+    "output_tput_per_gpu": 244.45449356304488
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.326402068698862,
+    "median_tpot_ms": 0.2629745210179226,
+    "median_ttft_ms": 0.07481725426734487,
+    "output_tput_per_gpu": -0.20097344128578154
+   },
+   "dp": 1,
+   "ep": true,
+   "hook": {
+    "median_itl_ms": 503.024,
+    "median_tpot_ms": 26.521563340955133,
+    "median_ttft_ms": 128.6945,
+    "output_tput_per_gpu": 294.365276119471
+   },
+   "hook_err": {
+    "median_itl_ms": 0.11985349890010033,
+    "median_tpot_ms": 0.043488047154460086,
+    "median_ttft_ms": -0.23406396614878833,
+    "output_tput_per_gpu": -0.037834526359230125
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp4ep-1024x1024-c32",
+   "measured": {
+    "median_itl_ms": 449.1873271763325,
+    "median_tpot_ms": 25.416259834770617,
+    "median_ttft_ms": 168.0225166492164,
+    "output_tput_per_gpu": 305.94038570684984
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 245.96,
+    "median_tpot_ms": 13.911852938853613,
+    "median_ttft_ms": 564.346,
+    "output_tput_per_gpu": 67.70694756837263
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.09553267987860137,
+    "median_tpot_ms": 0.05081019718359947,
+    "median_ttft_ms": -0.19660830159245535,
+    "output_tput_per_gpu": -0.03040603581972845
+   },
+   "dp": 1,
+   "ep": true,
+   "hook": {
+    "median_itl_ms": 250.3,
+    "median_tpot_ms": 13.740311570043731,
+    "median_ttft_ms": 437.363,
+    "output_tput_per_gpu": 69.19628818664047
+   },
+   "hook_err": {
+    "median_itl_ms": 0.11486351347216606,
+    "median_tpot_ms": 0.037853086410754466,
+    "median_ttft_ms": -0.37737876517133295,
+    "output_tput_per_gpu": -0.009078007811631261
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp4ep-8192x1024-c4",
+   "measured": {
+    "median_itl_ms": 224.5117872953415,
+    "median_tpot_ms": 13.239168192448469,
+    "median_ttft_ms": 702.4543583393097,
+    "output_tput_per_gpu": 69.83020735449239
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 317.469,
+    "median_tpot_ms": 19.514276145205557,
+    "median_ttft_ms": 573.056,
+    "output_tput_per_gpu": 98.02132724082307
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.13108074775037437,
+    "median_tpot_ms": 0.056695449896487116,
+    "median_ttft_ms": -0.20523628181423825,
+    "output_tput_per_gpu": -0.03734392407028586
+   },
+   "dp": 1,
+   "ep": true,
+   "hook": {
+    "median_itl_ms": 290.041,
+    "median_tpot_ms": 17.26150400928048,
+    "median_ttft_ms": 435.9765,
+    "output_tput_per_gpu": 110.95026259811628
+   },
+   "hook_err": {
+    "median_itl_ms": 0.03336007975035771,
+    "median_tpot_ms": -0.06529186072535642,
+    "median_ttft_ms": -0.39535001085126986,
+    "output_tput_per_gpu": 0.08962964920548355
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp4ep-8192x1024-c8",
+   "measured": {
+    "median_itl_ms": 280.6775737553835,
+    "median_tpot_ms": 18.467266180730842,
+    "median_ttft_ms": 721.0394572466612,
+    "output_tput_per_gpu": 101.8238285632343
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 825.131,
+    "median_tpot_ms": 71.9915051172124,
+    "median_ttft_ms": 8770.847,
+    "output_tput_per_gpu": 184.6352025699373
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.3295035158465507,
+    "median_tpot_ms": 0.08216003680848338,
+    "median_ttft_ms": -0.35762278306730944,
+    "output_tput_per_gpu": -0.006743715773243397
+   },
+   "dp": 1,
+   "ep": true,
+   "hook": {
+    "median_itl_ms": 653.602,
+    "median_tpot_ms": 55.80616715634031,
+    "median_ttft_ms": 6664.9755000000005,
+    "output_tput_per_gpu": 237.56547708008588
+   },
+   "hook_err": {
+    "median_itl_ms": 0.053125087973106444,
+    "median_tpot_ms": -0.16113430597512657,
+    "median_ttft_ms": -0.5118569036018337,
+    "output_tput_per_gpu": 0.2779979101533636
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp4ep-8192x1024-c64",
+   "measured": {
+    "median_itl_ms": 620.6309273838997,
+    "median_tpot_ms": 66.52574727258495,
+    "median_ttft_ms": 13653.73299177736,
+    "output_tput_per_gpu": 185.88878369259407
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 176.033,
+    "median_tpot_ms": 8.969278414847565,
+    "median_ttft_ms": 94.6615,
+    "output_tput_per_gpu": 53.73132675021414
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.09444744310345299,
+    "median_tpot_ms": 0.07025390584091484,
+    "median_ttft_ms": -0.32177199445618965,
+    "output_tput_per_gpu": -0.04490081914396693
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 160.52,
+    "median_tpot_ms": 8.13924782043033,
+    "median_ttft_ms": 72.2065,
+    "output_tput_per_gpu": 59.31174604008421
+   },
+   "hook_err": {
+    "median_itl_ms": -0.002001309033156762,
+    "median_tpot_ms": -0.02878900982685595,
+    "median_ttft_ms": -0.48265693568875256,
+    "output_tput_per_gpu": 0.05429371437956765
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp8-1024x1024-c4",
+   "measured": {
+    "median_itl_ms": 160.8418943360448,
+    "median_tpot_ms": 8.380514535754267,
+    "median_ttft_ms": 139.5717947743833,
+    "output_tput_per_gpu": 56.257326806684105
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 2,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 212.896,
+    "median_tpot_ms": 11.031028980595696,
+    "median_ttft_ms": 97.951,
+    "output_tput_per_gpu": 88.48043707369311
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.11525103742929521,
+    "median_tpot_ms": 0.07194819958606669,
+    "median_ttft_ms": -0.3178631418874337,
+    "output_tput_per_gpu": -0.05947479679305556
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 194.62849999999997,
+    "median_tpot_ms": 9.982173353795595,
+    "median_ttft_ms": 77.039,
+    "output_tput_per_gpu": 97.71959802181014
+   },
+   "hook_err": {
+    "median_itl_ms": 0.0195571384070512,
+    "median_tpot_ms": -0.029975102650908303,
+    "median_ttft_ms": -0.46349561094696323,
+    "output_tput_per_gpu": 0.03873520324290758
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp8-1024x1024-c8",
+   "measured": {
+    "median_itl_ms": 190.8951373770833,
+    "median_tpot_ms": 10.290636231168012,
+    "median_ttft_ms": 143.59435182996094,
+    "output_tput_per_gpu": 94.07556200726786
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 2,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 277.005,
+    "median_tpot_ms": 14.621126946063647,
+    "median_ttft_ms": 107.3495,
+    "output_tput_per_gpu": 133.95580231308688
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.13655296478000678,
+    "median_tpot_ms": 0.06662193338241851,
+    "median_ttft_ms": -0.2897328261503048,
+    "output_tput_per_gpu": -0.04821651452844977
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 262.99,
+    "median_tpot_ms": 13.62940678335239,
+    "median_ttft_ms": 83.14699999999999,
+    "output_tput_per_gpu": 143.4567798651342
+   },
+   "hook_err": {
+    "median_itl_ms": 0.07904934642874317,
+    "median_tpot_ms": -0.005724779783230383,
+    "median_ttft_ms": -0.44986623408510895,
+    "output_tput_per_gpu": 0.01928988216155103
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp8-1024x1024-c16",
+   "measured": {
+    "median_itl_ms": 243.72379342094064,
+    "median_tpot_ms": 13.707881385579476,
+    "median_ttft_ms": 151.1396048590541,
+    "output_tput_per_gpu": 140.74188547904885
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 2,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 158.926,
+    "median_tpot_ms": 8.261874401429782,
+    "median_ttft_ms": 347.62300000000005,
+    "output_tput_per_gpu": 28.886774949052718
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.09928266333999636,
+    "median_tpot_ms": 0.08528764530017985,
+    "median_ttft_ms": -0.22395787937111267,
+    "output_tput_per_gpu": -0.05512477388091441
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 140.271,
+    "median_tpot_ms": 7.2768824532453245,
+    "median_ttft_ms": 293.6895,
+    "output_tput_per_gpu": 32.85241219007749
+   },
+   "hook_err": {
+    "median_itl_ms": -0.029752976420695076,
+    "median_tpot_ms": -0.04410182979275412,
+    "median_ttft_ms": -0.34436034903778634,
+    "output_tput_per_gpu": 0.0745896851207617
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp8-8192x1024-c2",
+   "measured": {
+    "median_itl_ms": 144.57246102392673,
+    "median_tpot_ms": 7.612612598335283,
+    "median_ttft_ms": 447.9434695094824,
+    "output_tput_per_gpu": 30.57205242611793
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 223.521,
+    "median_tpot_ms": 13.356350793650794,
+    "median_ttft_ms": 356.96950000000004,
+    "output_tput_per_gpu": 71.81665782515755
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.12147822518010676,
+    "median_tpot_ms": 0.05842298683932179,
+    "median_ttft_ms": -0.19010741597135283,
+    "output_tput_per_gpu": -0.035948452779705264
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 199.16,
+    "median_tpot_ms": 11.771217482372979,
+    "median_ttft_ms": 303.1565,
+    "output_tput_per_gpu": 81.27207224351956
+   },
+   "hook_err": {
+    "median_itl_ms": -0.0007489080360678635,
+    "median_tpot_ms": -0.06719077995832146,
+    "median_ttft_ms": -0.3121983778723937,
+    "output_tput_per_gpu": 0.09097902025619264
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp8-8192x1024-c8",
+   "measured": {
+    "median_itl_ms": 199.3092643097043,
+    "median_tpot_ms": 12.619104988956941,
+    "median_ttft_ms": 440.7615368254483,
+    "output_tput_per_gpu": 74.4946243094891
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 2,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 297.858,
+    "median_tpot_ms": 19.553014690814223,
+    "median_ttft_ms": 367.62699999999995,
+    "output_tput_per_gpu": 97.80520853206508
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.1785475578998601,
+    "median_tpot_ms": 0.06781642731635418,
+    "median_ttft_ms": -0.19228492078023152,
+    "output_tput_per_gpu": -0.05273726169846826
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 271.791,
+    "median_tpot_ms": 17.48551343374585,
+    "median_ttft_ms": 313.53999999999996,
+    "output_tput_per_gpu": 109.25541277427067
+   },
+   "hook_err": {
+    "median_itl_ms": 0.07540713799582655,
+    "median_tpot_ms": -0.04509259672442345,
+    "median_ttft_ms": -0.31111973293972917,
+    "output_tput_per_gpu": 0.058160225126351994
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp8-8192x1024-c16",
+   "measured": {
+    "median_itl_ms": 252.73311883211136,
+    "median_tpot_ms": 18.311213604341184,
+    "median_ttft_ms": 455.14440606348217,
+    "output_tput_per_gpu": 103.25034921930163
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 2,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 586.14,
+    "median_tpot_ms": 48.95584962046763,
+    "median_ttft_ms": 632.921,
+    "output_tput_per_gpu": 159.9158602731127
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.2742175977914727,
+    "median_tpot_ms": 0.04428896256168513,
+    "median_ttft_ms": -0.17111511360987963,
+    "output_tput_per_gpu": -0.038741592861510465
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 471.537,
+    "median_tpot_ms": 39.81324510835913,
+    "median_ttft_ms": 514.6624999999999,
+    "output_tput_per_gpu": 195.82699796650124
+   },
+   "hook_err": {
+    "median_itl_ms": 0.02508060089705122,
+    "median_tpot_ms": -0.15073412569189726,
+    "median_ttft_ms": -0.32598860230304383,
+    "output_tput_per_gpu": 0.1771211924727445
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp8-8192x1024-c64",
+   "measured": {
+    "median_itl_ms": 459.9999254569411,
+    "median_tpot_ms": 46.87960073845544,
+    "median_ttft_ms": 763.5813010856509,
+    "output_tput_per_gpu": 166.3609484042447
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 2,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 1105.61,
+    "median_tpot_ms": 80.67730631928592,
+    "median_ttft_ms": 708.4504999999999,
+    "output_tput_per_gpu": 194.33490435003972
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.1719794642080148,
+    "median_tpot_ms": 0.036890432215260116,
+    "median_ttft_ms": -0.15543792572096038,
+    "output_tput_per_gpu": -0.03353167583705874
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 813.1755,
+    "median_tpot_ms": 61.66239880202255,
+    "median_ttft_ms": 603.9715,
+    "output_tput_per_gpu": 252.99882236461124
+   },
+   "hook_err": {
+    "median_itl_ms": -0.1380097983944748,
+    "median_tpot_ms": -0.20749521442593444,
+    "median_ttft_ms": -0.2799900305731692,
+    "output_tput_per_gpu": 0.25821631828679514
+   },
+   "hosts": [
+    "h200-cw"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp8-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 943.3697720523924,
+    "median_tpot_ms": 77.80697343973291,
+    "median_ttft_ms": 838.8376906514168,
+    "output_tput_per_gpu": 201.07736538427505
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 2,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 162.0,
+    "median_tpot_ms": 8.099270549459856,
+    "median_ttft_ms": 81.003,
+    "output_tput_per_gpu": 15.28074885022896
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.017074153409307624,
+    "median_tpot_ms": -0.016966902796372474,
+    "median_ttft_ms": -0.2802069985976351,
+    "output_tput_per_gpu": 0.021388513872188986
+   },
+   "dp": 1,
+   "ep": true,
+   "hook": {
+    "median_itl_ms": 150.84,
+    "median_tpot_ms": 7.54187762720198,
+    "median_ttft_ms": 59.266999999999996,
+    "output_tput_per_gpu": 16.450490486710276
+   },
+   "hook_err": {
+    "median_itl_ms": -0.08478682284111083,
+    "median_tpot_ms": -0.08461937685319765,
+    "median_ttft_ms": -0.473353186744763,
+    "output_tput_per_gpu": 0.09957582546341182
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp8ep-1024x1024-c1",
+   "measured": {
+    "median_itl_ms": 164.81406055390835,
+    "median_tpot_ms": 8.239061912054988,
+    "median_ttft_ms": 112.53652069717646,
+    "output_tput_per_gpu": 14.96076041847981
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 219.6165,
+    "median_tpot_ms": 11.371515766337613,
+    "median_ttft_ms": 98.7375,
+    "output_tput_per_gpu": 85.78063708207912
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.04336036504340324,
+    "median_tpot_ms": -0.07357248424720153,
+    "median_ttft_ms": -0.32651886922671525,
+    "output_tput_per_gpu": 0.08827622463489249
+   },
+   "dp": 1,
+   "ep": true,
+   "hook": {
+    "median_itl_ms": 202.876,
+    "median_tpot_ms": 10.397020232512443,
+    "median_ttft_ms": 76.578,
+    "output_tput_per_gpu": 93.6315556286228
+   },
+   "hook_err": {
+    "median_itl_ms": -0.11628123305191318,
+    "median_tpot_ms": -0.15296378924687004,
+    "median_ttft_ms": -0.4776671676682456,
+    "output_tput_per_gpu": 0.1878787490084679
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp8ep-1024x1024-c8",
+   "measured": {
+    "median_itl_ms": 229.57077249884605,
+    "median_tpot_ms": 12.274587674673416,
+    "median_ttft_ms": 146.6076709330082,
+    "output_tput_per_gpu": 78.82248563397387
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 170.52,
+    "median_tpot_ms": 8.846216561856295,
+    "median_ttft_ms": 351.6825,
+    "output_tput_per_gpu": 27.04157735982745
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.03591484019267521,
+    "median_tpot_ms": -0.05225814594650624,
+    "median_ttft_ms": -0.33076477129267434,
+    "output_tput_per_gpu": 0.07316123597335467
+   },
+   "dp": 1,
+   "ep": true,
+   "hook": {
+    "median_itl_ms": 164.152,
+    "median_tpot_ms": 8.474576111111112,
+    "median_ttft_ms": 301.5395,
+    "output_tput_per_gpu": 28.342915769345563
+   },
+   "hook_err": {
+    "median_itl_ms": -0.07191820811229199,
+    "median_tpot_ms": -0.09207394825788506,
+    "median_ttft_ms": -0.4261845379090725,
+    "output_tput_per_gpu": 0.12480563220790053
+   },
+   "hosts": [
+    "h200-cw"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp8ep-8192x1024-c2",
+   "measured": {
+    "median_itl_ms": 176.87234189361334,
+    "median_tpot_ms": 9.333993770583213,
+    "median_ttft_ms": 525.4990844987333,
+    "output_tput_per_gpu": 25.19805640883106
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 230.239,
+    "median_tpot_ms": 13.706555555555557,
+    "median_ttft_ms": 363.026,
+    "output_tput_per_gpu": 69.98504191498259
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.02465837712282426,
+    "median_tpot_ms": -0.0939529339324503,
+    "median_ttft_ms": -0.34471294323918356,
+    "output_tput_per_gpu": 0.12450262903271092
+   },
+   "dp": 1,
+   "ep": true,
+   "hook": {
+    "median_itl_ms": 207.4,
+    "median_tpot_ms": 12.259119630800452,
+    "median_ttft_ms": 305.91949999999997,
+    "output_tput_per_gpu": 78.15632969425852
+   },
+   "hook_err": {
+    "median_itl_ms": -0.12140926348391778,
+    "median_tpot_ms": -0.189633067984333,
+    "median_ttft_ms": -0.44779412835240295,
+    "output_tput_per_gpu": 0.25579689333480204
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp8ep-8192x1024-c8",
+   "measured": {
+    "median_itl_ms": 236.05985287576914,
+    "median_tpot_ms": 15.12786263416218,
+    "median_ttft_ms": 553.9953769184649,
+    "output_tput_per_gpu": 62.23644134579144
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 303.624,
+    "median_tpot_ms": 19.855951853788937,
+    "median_ttft_ms": 372.78999999999996,
+    "output_tput_per_gpu": 96.18457609556431
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.029840282634396642,
+    "median_tpot_ms": -0.0958563045247035,
+    "median_ttft_ms": -0.3366987575026841,
+    "output_tput_per_gpu": 0.11834750553083606
+   },
+   "dp": 1,
+   "ep": true,
+   "hook": {
+    "median_itl_ms": 300.191,
+    "median_tpot_ms": 18.973097851268626,
+    "median_ttft_ms": 323.62850000000003,
+    "output_tput_per_gpu": 100.71471751583132
+   },
+   "hook_err": {
+    "median_itl_ms": 0.018196138264109818,
+    "median_tpot_ms": -0.1360571917086414,
+    "median_ttft_ms": -0.42417128636083945,
+    "output_tput_per_gpu": 0.1710199043988616
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp8ep-8192x1024-c16",
+   "measured": {
+    "median_itl_ms": 294.82629988342524,
+    "median_tpot_ms": 21.961057687131163,
+    "median_ttft_ms": 562.0221644639969,
+    "output_tput_per_gpu": 86.00598259474745
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 422.254,
+    "median_tpot_ms": 30.77430055645521,
+    "median_ttft_ms": 404.383,
+    "output_tput_per_gpu": 125.97816755387001
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.16773767112858984,
+    "median_tpot_ms": -0.07064582407237707,
+    "median_ttft_ms": -0.2914740701636892,
+    "output_tput_per_gpu": 0.08296122502171954
+   },
+   "dp": 1,
+   "ep": true,
+   "hook": {
+    "median_itl_ms": 389.815,
+    "median_tpot_ms": 27.658295941453027,
+    "median_ttft_ms": 347.425,
+    "output_tput_per_gpu": 139.79399873492386
+   },
+   "hook_err": {
+    "median_itl_ms": 0.07802805958260017,
+    "median_tpot_ms": -0.1647461561286514,
+    "median_ttft_ms": -0.3912710940534585,
+    "output_tput_per_gpu": 0.20172791095664055
+   },
+   "hosts": [
+    "h200-cw"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp8ep-8192x1024-c32",
+   "measured": {
+    "median_itl_ms": 361.6000497713685,
+    "median_tpot_ms": 33.113641013920486,
+    "median_ttft_ms": 570.7384627312422,
+    "output_tput_per_gpu": 116.32749598337968
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 1113.993,
+    "median_tpot_ms": 81.23226690883686,
+    "median_ttft_ms": 713.3389999999999,
+    "output_tput_per_gpu": 192.99430350537682
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.04190908979123975,
+    "median_tpot_ms": -0.1670853670477429,
+    "median_ttft_ms": -0.33062275965589394,
+    "output_tput_per_gpu": 0.20450635041076737
+   },
+   "dp": 1,
+   "ep": true,
+   "hook": {
+    "median_itl_ms": 815.2665,
+    "median_tpot_ms": 62.43194584397058,
+    "median_ttft_ms": 614.941,
+    "output_tput_per_gpu": 249.64233326760234
+   },
+   "hook_err": {
+    "median_itl_ms": -0.2988291461008191,
+    "median_tpot_ms": -0.3598543628545584,
+    "median_ttft_ms": -0.4229566733986997,
+    "output_tput_per_gpu": 0.5580551875916422
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-minimax-m3-mxfp8-minimax-m3-tp8ep-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 1162.7216041088104,
+    "median_tpot_ms": 97.52772216392688,
+    "median_ttft_ms": 1065.6756116077304,
+    "output_tput_per_gpu": 160.22688750421352
+   },
+   "missing": [],
+   "model": "minimax-m3-mxfp8",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "minimax-m3"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 6.087,
+    "median_tpot_ms": 6.216148962008669,
+    "median_ttft_ms": 78.979,
+    "output_tput_per_gpu": 621.868644720221
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.025632895715693715,
+    "median_tpot_ms": -0.026661282696615163,
+    "median_ttft_ms": -0.06137101848586968,
+    "output_tput_per_gpu": 0.03201572400877439
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 7.25,
+    "median_tpot_ms": 7.392559196617336,
+    "median_ttft_ms": 85.30850000000001,
+    "output_tput_per_gpu": 523.4671616225573
+   },
+   "hook_err": {
+    "median_itl_ms": 0.1605325293348483,
+    "median_tpot_ms": 0.15754370270105889,
+    "median_ttft_ms": 0.013852169177859919,
+    "output_tput_per_gpu": -0.13128544688119836
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-gpt-oss-120b-v0.20.2-tp1-1024x1024-c4",
+   "measured": {
+    "median_itl_ms": 6.247132085263729,
+    "median_tpot_ms": 6.386419086698188,
+    "median_ttft_ms": 84.14293779060245,
+    "output_tput_per_gpu": 602.5767149211903
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 1,
+   "version": "0.20.2"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 6.453,
+    "median_tpot_ms": 7.35403339936191,
+    "median_ttft_ms": 326.832,
+    "output_tput_per_gpu": 511.4594785614683
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.022726655715731292,
+    "median_tpot_ms": 0.01500319939641459,
+    "median_ttft_ms": -0.07296759978794343,
+    "output_tput_per_gpu": -0.011357494935652412
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 7.49,
+    "median_tpot_ms": 8.49937946029205,
+    "median_ttft_ms": 355.909,
+    "output_tput_per_gpu": 443.01815188787964
+   },
+   "hook_err": {
+    "median_itl_ms": 0.1870792889060635,
+    "median_tpot_ms": 0.1730837863517365,
+    "median_ttft_ms": 0.00950694707700861,
+    "output_tput_per_gpu": -0.14365341961538647
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-gpt-oss-120b-v0.20.2-tp1-8192x1024-c4",
+   "measured": {
+    "median_itl_ms": 6.3096038065850735,
+    "median_tpot_ms": 7.245330264707625,
+    "median_ttft_ms": 352.5572568178177,
+    "output_tput_per_gpu": 517.3351094470484
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 1,
+   "version": "0.20.2"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 13.084,
+    "median_tpot_ms": 17.486806423757866,
+    "median_ttft_ms": 348.596,
+    "output_tput_per_gpu": 877.9617410600225
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.25893085036844243,
+    "median_tpot_ms": 0.25089634901714275,
+    "median_ttft_ms": -0.7111976060833496,
+    "output_tput_per_gpu": -0.21837576565890326
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 16.031,
+    "median_tpot_ms": 20.861095254332817,
+    "median_ttft_ms": 378.3295,
+    "output_tput_per_gpu": 734.5643093931133
+   },
+   "hook_err": {
+    "median_itl_ms": 0.5424885709459264,
+    "median_tpot_ms": 0.4922717881002314,
+    "median_ttft_ms": -0.6865642024312115,
+    "output_tput_per_gpu": -0.34603839888230825
+   },
+   "hosts": [
+    "h200-cw"
+   ],
+   "id": "ix-gpt-oss-120b-v0.20.2-tp1-8192x1024-c16",
+   "measured": {
+    "median_itl_ms": 10.392945725470781,
+    "median_tpot_ms": 13.979420786940214,
+    "median_ttft_ms": 1207.0398561190814,
+    "output_tput_per_gpu": 1123.2529679688573
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 1,
+   "version": "0.20.2"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 19.643,
+    "median_tpot_ms": 28.741604914236657,
+    "median_ttft_ms": 372.82550000000003,
+    "output_tput_per_gpu": 1083.2283173248595
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.24586848439181552,
+    "median_tpot_ms": 0.1388279877329026,
+    "median_ttft_ms": -0.023981241501283557,
+    "output_tput_per_gpu": 0.04318934985830514
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 23.622,
+    "median_tpot_ms": 33.55269037197881,
+    "median_ttft_ms": 394.85249999999996,
+    "output_tput_per_gpu": 924.9297901104331
+   },
+   "hook_err": {
+    "median_itl_ms": 0.4982388300312308,
+    "median_tpot_ms": 0.3294575224092213,
+    "median_ttft_ms": 0.033683175748746796,
+    "output_tput_per_gpu": -0.1092580474698619
+   },
+   "hosts": [
+    "h200-cw"
+   ],
+   "id": "ix-gpt-oss-120b-v0.20.2-tp1-8192x1024-c32",
+   "measured": {
+    "median_itl_ms": 15.766511671245098,
+    "median_tpot_ms": 25.23788071932917,
+    "median_ttft_ms": 381.9859984796494,
+    "output_tput_per_gpu": 1038.3813039042172
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 1,
+   "version": "0.20.2"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 28.501,
+    "median_tpot_ms": 47.062728852049645,
+    "median_ttft_ms": 564.1775,
+    "output_tput_per_gpu": 1332.2357423696217
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.23386305681491604,
+    "median_tpot_ms": 0.08949472247022916,
+    "median_ttft_ms": 0.2680917858537013,
+    "output_tput_per_gpu": -0.0789442769356018
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 32.694,
+    "median_tpot_ms": 52.81259202472341,
+    "median_ttft_ms": 472.83799999999997,
+    "output_tput_per_gpu": 1184.4374674140256
+   },
+   "hook_err": {
+    "median_itl_ms": 0.4153860839797505,
+    "median_tpot_ms": 0.22260314466239395,
+    "median_ttft_ms": 0.06278960759600016,
+    "output_tput_per_gpu": -0.18112622768011855
+   },
+   "hosts": [
+    "h200-nb"
+   ],
+   "id": "ix-gpt-oss-120b-v0.20.2-tp1-8192x1024-c64",
+   "measured": {
+    "median_itl_ms": 23.09899777173996,
+    "median_tpot_ms": 43.19683967384766,
+    "median_ttft_ms": 444.9027320370078,
+    "output_tput_per_gpu": 1446.4225225561893
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 1,
+   "version": "0.20.2"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 4.483,
+    "median_tpot_ms": 4.557801368433411,
+    "median_ttft_ms": 56.1065,
+    "output_tput_per_gpu": 422.7288724637506
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.0641865930746165,
+    "median_tpot_ms": -0.06812750605875917,
+    "median_ttft_ms": 0.012086820383921504,
+    "output_tput_per_gpu": 0.07352547454785974
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 5.461,
+    "median_tpot_ms": 5.534698731501057,
+    "median_ttft_ms": 59.271,
+    "output_tput_per_gpu": 349.25254114546766
+   },
+   "hook_err": {
+    "median_itl_ms": 0.13996810511254076,
+    "median_tpot_ms": 0.1316055907697602,
+    "median_ttft_ms": 0.0691702018656557,
+    "output_tput_per_gpu": -0.11306862532228656
+   },
+   "hosts": [
+    "h200-nb"
+   ],
+   "id": "ix-gpt-oss-120b-v0.20.2-tp2-1024x1024-c4",
+   "measured": {
+    "median_itl_ms": 4.79048490524292,
+    "median_tpot_ms": 4.891013951014637,
+    "median_ttft_ms": 55.436449591070414,
+    "output_tput_per_gpu": 393.7762842952494
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 2,
+   "version": "0.20.2"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 5.575,
+    "median_tpot_ms": 5.746342770405065,
+    "median_ttft_ms": 57.771,
+    "output_tput_per_gpu": 679.3125590146274
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.050468405174106,
+    "median_tpot_ms": -0.05244455662524583,
+    "median_ttft_ms": 0.04362996260118157,
+    "output_tput_per_gpu": 0.06553984560444714
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 6.686,
+    "median_tpot_ms": 6.868600740740741,
+    "median_ttft_ms": 62.1555,
+    "output_tput_per_gpu": 568.2049436016497
+   },
+   "hook_err": {
+    "median_itl_ms": 0.1387566355167582,
+    "median_tpot_ms": 0.1326125642515361,
+    "median_ttft_ms": 0.12283571585151276,
+    "output_tput_per_gpu": -0.10873868023990318
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-gpt-oss-120b-v0.20.2-tp2-1024x1024-c8",
+   "measured": {
+    "median_itl_ms": 5.871315952390432,
+    "median_tpot_ms": 6.064386849954922,
+    "median_ttft_ms": 55.35582732409239,
+    "output_tput_per_gpu": 637.5290063688559
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 2,
+   "version": "0.20.2"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 13.4,
+    "median_tpot_ms": 14.798226339273562,
+    "median_ttft_ms": 78.37950000000001,
+    "output_tput_per_gpu": 2116.1777461179845
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.05029539025706509,
+    "median_tpot_ms": 0.007416687670694477,
+    "median_ttft_ms": -0.13701798379660757,
+    "output_tput_per_gpu": -0.0068904827796190116
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 16.84,
+    "median_tpot_ms": 18.089671006944446,
+    "median_ttft_ms": 82.1455,
+    "output_tput_per_gpu": 1728.6624965132917
+   },
+   "hook_err": {
+    "median_itl_ms": 0.3199234605917147,
+    "median_tpot_ms": 0.2314878843624426,
+    "median_ttft_ms": -0.09555318403363422,
+    "output_tput_per_gpu": -0.18874906396753188
+   },
+   "hosts": [
+    "h200-nb"
+   ],
+   "id": "ix-gpt-oss-120b-v0.20.2-tp2-1024x1024-c64",
+   "measured": {
+    "median_itl_ms": 12.758315540850163,
+    "median_tpot_ms": 14.689280533449752,
+    "median_ttft_ms": 90.82402475178242,
+    "output_tput_per_gpu": 2130.8604030308406
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 2,
+   "version": "0.20.2"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 4.666,
+    "median_tpot_ms": 5.217556674022827,
+    "median_ttft_ms": 212.5215,
+    "output_tput_per_gpu": 360.8707506770506
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.036167603223612343,
+    "median_tpot_ms": -0.03590430734916206,
+    "median_ttft_ms": -0.03158480937473185,
+    "output_tput_per_gpu": 0.037210502433814074
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 5.58,
+    "median_tpot_ms": 6.168614246254084,
+    "median_ttft_ms": 219.7715,
+    "output_tput_per_gpu": 306.97286720164436
+   },
+   "hook_err": {
+    "median_itl_ms": 0.1526328276922937,
+    "median_tpot_ms": 0.13983130342364114,
+    "median_ttft_ms": 0.0014518957681981526,
+    "output_tput_per_gpu": -0.11770216559140423
+   },
+   "hosts": [
+    "h200-cw@20t"
+   ],
+   "id": "ix-gpt-oss-120b-v0.20.2-tp2-8192x1024-c4",
+   "measured": {
+    "median_itl_ms": 4.8410906456410885,
+    "median_tpot_ms": 5.411865973259197,
+    "median_ttft_ms": 219.45287729613483,
+    "output_tput_per_gpu": 347.9243122107494
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 2,
+   "version": "0.20.2"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 16.336,
+    "median_tpot_ms": 27.78936726362418,
+    "median_ttft_ms": 360.287,
+    "output_tput_per_gpu": 1125.1088067167252
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.18489067671071058,
+    "median_tpot_ms": 0.07695515185697754,
+    "median_ttft_ms": -0.062025931973221926,
+    "output_tput_per_gpu": -0.06684459432511136
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 18.891,
+    "median_tpot_ms": 30.526283872690996,
+    "median_ttft_ms": 368.805,
+    "output_tput_per_gpu": 1022.1703080272079
+   },
+   "hook_err": {
+    "median_itl_ms": 0.37021117615952703,
+    "median_tpot_ms": 0.1830222103249015,
+    "median_ttft_ms": -0.03985010239443576,
+    "output_tput_per_gpu": -0.15222088498316277
+   },
+   "hosts": [
+    "h200-nb"
+   ],
+   "id": "ix-gpt-oss-120b-v0.20.2-tp2-8192x1024-c64",
+   "measured": {
+    "median_itl_ms": 13.786925934255123,
+    "median_tpot_ms": 25.803643926775774,
+    "median_ttft_ms": 384.11189848557115,
+    "output_tput_per_gpu": 1205.703572925251
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 2,
+   "version": "0.20.2"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 5.283,
+    "median_tpot_ms": 6.909224400282088,
+    "median_ttft_ms": 150.8155,
+    "output_tput_per_gpu": 549.5449697393351
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.42606847556986194,
+    "median_tpot_ms": -0.3586832949149966,
+    "median_ttft_ms": -0.6185641024426207,
+    "output_tput_per_gpu": 0.8035662009462314
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 6.726,
+    "median_tpot_ms": 8.395742483211233,
+    "median_ttft_ms": 151.6565,
+    "output_tput_per_gpu": 453.92504265517744
+   },
+   "hook_err": {
+    "median_itl_ms": -0.2693046690673655,
+    "median_tpot_ms": -0.2207041493897084,
+    "median_ttft_ms": -0.6164370824092306,
+    "output_tput_per_gpu": 0.48974862800451
+   },
+   "hosts": [
+    "h200-cw@40t"
+   ],
+   "id": "ix-gpt-oss-120b-v0.20.2-tp4-8192x1024-c16",
+   "measured": {
+    "median_itl_ms": 9.204930858686566,
+    "median_tpot_ms": 10.77349825055049,
+    "median_ttft_ms": 395.38884768262506,
+    "output_tput_per_gpu": 304.6990842093954
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.20.2"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 3.167,
+    "median_tpot_ms": 3.2270269165204546,
+    "median_ttft_ms": 34.829,
+    "output_tput_per_gpu": 300.6718713329245
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.19535220395384878,
+    "median_tpot_ms": -0.1971192695866828,
+    "median_ttft_ms": 0.09194070777775121,
+    "output_tput_per_gpu": 0.24483378734209493
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 4.145,
+    "median_tpot_ms": 4.220034282630721,
+    "median_ttft_ms": 38.4025,
+    "output_tput_per_gpu": 230.35107157039963
+   },
+   "hook_err": {
+    "median_itl_ms": 0.05313075927101263,
+    "median_tpot_ms": 0.049939865658482185,
+    "median_ttft_ms": 0.2039752226717706,
+    "output_tput_per_gpu": -0.04630654151288205
+   },
+   "hosts": [
+    "h200-cw"
+   ],
+   "id": "ix-gpt-oss-120b-v0.20.2-tp8-1024x1024-c8",
+   "measured": {
+    "median_itl_ms": 3.9358835201710463,
+    "median_tpot_ms": 4.019310458303321,
+    "median_ttft_ms": 31.89642052166164,
+    "output_tput_per_gpu": 241.53575713501772
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.20.2"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 3.671,
+    "median_tpot_ms": 3.8056560268118487,
+    "median_ttft_ms": 35.804,
+    "output_tput_per_gpu": 510.9088343093884
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.1832859431411109,
+    "median_tpot_ms": -0.18638361726882235,
+    "median_ttft_ms": 0.034821951887286096,
+    "output_tput_per_gpu": 0.23026163945542466
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 5.236,
+    "median_tpot_ms": 5.374440865892291,
+    "median_ttft_ms": 40.0065,
+    "output_tput_per_gpu": 362.77146057959544
+   },
+   "hook_err": {
+    "median_itl_ms": 0.16489098384994372,
+    "median_tpot_ms": 0.1490090291142574,
+    "median_ttft_ms": 0.15628433745332115,
+    "output_tput_per_gpu": -0.12645117510333315
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-gpt-oss-120b-v0.20.2-tp8-1024x1024-c16",
+   "measured": {
+    "median_itl_ms": 4.494841210544109,
+    "median_tpot_ms": 4.677457469620856,
+    "median_ttft_ms": 34.5991887152195,
+    "output_tput_per_gpu": 415.2846987373695
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.20.2"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 5.404,
+    "median_tpot_ms": 5.941948714272058,
+    "median_ttft_ms": 41.2455,
+    "output_tput_per_gpu": 1304.3911112790274
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.15935847334362674,
+    "median_tpot_ms": -0.17009083261206148,
+    "median_ttft_ms": -0.08722102856645375,
+    "output_tput_per_gpu": 0.2049932107407908
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 7.439,
+    "median_tpot_ms": 7.953959251972124,
+    "median_ttft_ms": 46.1785,
+    "output_tput_per_gpu": 974.9445685889825
+   },
+   "hook_err": {
+    "median_itl_ms": 0.15720435173885283,
+    "median_tpot_ms": 0.11092572784860621,
+    "median_ttft_ms": 0.02194818179786928,
+    "output_tput_per_gpu": -0.09934867246498225
+   },
+   "hosts": [
+    "h200-cw"
+   ],
+   "id": "ix-gpt-oss-120b-v0.20.2-tp8-1024x1024-c64",
+   "measured": {
+    "median_itl_ms": 6.4284238032996655,
+    "median_tpot_ms": 7.159757896124688,
+    "median_ttft_ms": 45.18673336133361,
+    "output_tput_per_gpu": 1082.488349023253
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.20.2"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 6.087,
+    "median_tpot_ms": 6.216148962008669,
+    "median_ttft_ms": 78.979,
+    "output_tput_per_gpu": 621.868644720221
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.016393918373392546,
+    "median_tpot_ms": -0.015618275460000275,
+    "median_ttft_ms": 0.014942766996402401,
+    "output_tput_per_gpu": 0.021685322793759454
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 7.25,
+    "median_tpot_ms": 7.392559196617336,
+    "median_ttft_ms": 85.30850000000001,
+    "output_tput_per_gpu": 523.4671616225573
+   },
+   "hook_err": {
+    "median_itl_ms": 0.17153673267502945,
+    "median_tpot_ms": 0.17067660624057934,
+    "median_ttft_ms": 0.09628186021996488,
+    "output_tput_per_gpu": -0.13998121543032482
+   },
+   "hosts": [
+    "h200-cw"
+   ],
+   "id": "ix-gpt-oss-120b-v0.21.0-tp1-1024x1024-c4",
+   "measured": {
+    "median_itl_ms": 6.188452993228566,
+    "median_tpot_ms": 6.3147748551645115,
+    "median_ttft_ms": 77.8162104979856,
+    "output_tput_per_gpu": 608.6694511963282
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 1,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 8.869,
+    "median_tpot_ms": 10.909977248677249,
+    "median_ttft_ms": 335.16150000000005,
+    "output_tput_per_gpu": 701.3807444457437
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.06033254468865934,
+    "median_tpot_ms": 0.04265731804919892,
+    "median_ttft_ms": -0.017247885243390937,
+    "output_tput_per_gpu": -0.03399375682421657
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 10.863,
+    "median_tpot_ms": 13.117663510501071,
+    "median_ttft_ms": 367.41700000000003,
+    "output_tput_per_gpu": 582.5199990222781
+   },
+   "hook_err": {
+    "median_itl_ms": 0.2987250459976216,
+    "median_tpot_ms": 0.25364403088825394,
+    "median_ttft_ms": 0.07733088003105681,
+    "output_tput_per_gpu": -0.19769973685982523
+   },
+   "hosts": [
+    "h200-cw"
+   ],
+   "id": "ix-gpt-oss-120b-v0.21.0-tp1-8192x1024-c8",
+   "measured": {
+    "median_itl_ms": 8.364357054233551,
+    "median_tpot_ms": 10.463626984453246,
+    "median_ttft_ms": 341.0437840502709,
+    "output_tput_per_gpu": 726.0623307567113
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 1,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 13.084,
+    "median_tpot_ms": 17.486806423757866,
+    "median_ttft_ms": 348.596,
+    "output_tput_per_gpu": 877.9617410600225
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.12116015479163433,
+    "median_tpot_ms": 0.06525663902623169,
+    "median_ttft_ms": -0.06774276969628712,
+    "output_tput_per_gpu": -0.058814230914730925
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 16.031,
+    "median_tpot_ms": 20.861095254332817,
+    "median_ttft_ms": 378.3295,
+    "output_tput_per_gpu": 734.5643093931133
+   },
+   "hook_err": {
+    "median_itl_ms": 0.37368682677045917,
+    "median_tpot_ms": 0.2708106716870211,
+    "median_ttft_ms": 0.01177412194112537,
+    "output_tput_per_gpu": -0.21253803879424238
+   },
+   "hosts": [
+    "h200-nb"
+   ],
+   "id": "ix-gpt-oss-120b-v0.21.0-tp1-8192x1024-c16",
+   "measured": {
+    "median_itl_ms": 11.670054402202368,
+    "median_tpot_ms": 16.41558079350985,
+    "median_ttft_ms": 373.9268397912383,
+    "output_tput_per_gpu": 932.8251338875497
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 1,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 19.643,
+    "median_tpot_ms": 28.741604914236657,
+    "median_ttft_ms": 372.82550000000003,
+    "output_tput_per_gpu": 1083.2283173248595
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.25573999368257394,
+    "median_tpot_ms": 0.1414723945421219,
+    "median_ttft_ms": -0.059209707190181815,
+    "output_tput_per_gpu": -0.1123361824932202
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 23.622,
+    "median_tpot_ms": 33.55269037197881,
+    "median_ttft_ms": 394.85249999999996,
+    "output_tput_per_gpu": 924.9297901104331
+   },
+   "hook_err": {
+    "median_itl_ms": 0.5101099694939553,
+    "median_tpot_ms": 0.33254457906983736,
+    "median_ttft_ms": -0.0036266320525589757,
+    "output_tput_per_gpu": -0.2420557187400907
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-gpt-oss-120b-v0.21.0-tp1-8192x1024-c32",
+   "measured": {
+    "median_itl_ms": 15.642569400370121,
+    "median_tpot_ms": 25.179413056034313,
+    "median_ttft_ms": 396.2896969169378,
+    "output_tput_per_gpu": 1220.3136998051473
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 1,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 28.501,
+    "median_tpot_ms": 47.062728852049645,
+    "median_ttft_ms": 564.1775,
+    "output_tput_per_gpu": 1332.2357423696217
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.2136496873037017,
+    "median_tpot_ms": 0.0821159569998835,
+    "median_ttft_ms": 0.2606111651476424,
+    "output_tput_per_gpu": -0.0732809530722831
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 32.694,
+    "median_tpot_ms": 52.81259202472341,
+    "median_ttft_ms": 472.83799999999997,
+    "output_tput_per_gpu": 1184.4374674140256
+   },
+   "hook_err": {
+    "median_itl_ms": 0.3921989711486342,
+    "median_tpot_ms": 0.2143228825539949,
+    "median_ttft_ms": 0.05652008828087052,
+    "output_tput_per_gpu": -0.17609119314345045
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-gpt-oss-120b-v0.21.0-tp1-8192x1024-c64",
+   "measured": {
+    "median_itl_ms": 23.48371222615242,
+    "median_tpot_ms": 43.491391608833574,
+    "median_ttft_ms": 447.54283921793103,
+    "output_tput_per_gpu": 1437.5832101285544
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 1,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 4.666,
+    "median_tpot_ms": 5.217556674022827,
+    "median_ttft_ms": 212.5215,
+    "output_tput_per_gpu": 360.8707506770506
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.03441190626735757,
+    "median_tpot_ms": -0.032848542505358624,
+    "median_ttft_ms": -0.10192372019172002,
+    "output_tput_per_gpu": 0.03871943320724447
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 5.58,
+    "median_tpot_ms": 6.168614246254084,
+    "median_ttft_ms": 219.7715,
+    "output_tput_per_gpu": 306.97286720164436
+   },
+   "hook_err": {
+    "median_itl_ms": 0.15473243956882654,
+    "median_tpot_ms": 0.1434440738689604,
+    "median_ttft_ms": -0.07128657040400432,
+    "output_tput_per_gpu": -0.11641860130956727
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-gpt-oss-120b-v0.21.0-tp2-8192x1024-c4",
+   "measured": {
+    "median_itl_ms": 4.83228825032711,
+    "median_tpot_ms": 5.394766903974537,
+    "median_ttft_ms": 236.64081189781427,
+    "output_tput_per_gpu": 347.4188882389475
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 2,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 5.938,
+    "median_tpot_ms": 7.168470269466365,
+    "median_ttft_ms": 218.28300000000002,
+    "output_tput_per_gpu": 531.9602239775974
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.012553930067340291,
+    "median_tpot_ms": 0.0018906931460838106,
+    "median_ttft_ms": -0.0732471997837093,
+    "output_tput_per_gpu": 0.0031329556655048663
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 6.926,
+    "median_tpot_ms": 8.23702025816721,
+    "median_ttft_ms": 223.176,
+    "output_tput_per_gpu": 464.1570423330974
+   },
+   "hook_err": {
+    "median_itl_ms": 0.18102871668009413,
+    "median_tpot_ms": 0.15123500910157484,
+    "median_ttft_ms": -0.0524732437199833,
+    "output_tput_per_gpu": -0.12472548739251721
+   },
+   "hosts": [
+    "h200-nb"
+   ],
+   "id": "ix-gpt-oss-120b-v0.21.0-tp2-8192x1024-c8",
+   "measured": {
+    "median_itl_ms": 5.864378996193409,
+    "median_tpot_ms": 7.1549424687800185,
+    "median_ttft_ms": 235.53530126810074,
+    "output_tput_per_gpu": 530.2988212810543
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 2,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 3.401,
+    "median_tpot_ms": 3.444037432178575,
+    "median_ttft_ms": 41.789,
+    "output_tput_per_gpu": 278.9457529880304
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.14740215276082502,
+    "median_tpot_ms": -0.14944931855692822,
+    "median_ttft_ms": 0.027278507996061796,
+    "output_tput_per_gpu": 0.18758702486127365
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 4.194,
+    "median_tpot_ms": 4.245976744186047,
+    "median_ttft_ms": 44.604,
+    "output_tput_per_gpu": 226.77488832932121
+   },
+   "hook_err": {
+    "median_itl_ms": 0.05139528706883256,
+    "median_tpot_ms": 0.048600221187033776,
+    "median_ttft_ms": 0.09647827348480065,
+    "output_tput_per_gpu": -0.0345258457624823
+   },
+   "hosts": [
+    "h200-nb"
+   ],
+   "id": "ix-gpt-oss-120b-v0.21.0-tp4-1024x1024-c4",
+   "measured": {
+    "median_itl_ms": 3.9889849722385406,
+    "median_tpot_ms": 4.0491854363520225,
+    "median_ttft_ms": 40.67932860925794,
+    "output_tput_per_gpu": 234.88447343100185
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 3.962,
+    "median_tpot_ms": 4.060337132039517,
+    "median_ttft_ms": 42.907,
+    "output_tput_per_gpu": 479.1576294638453
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.30710426244606337,
+    "median_tpot_ms": -0.3043639520318082,
+    "median_ttft_ms": -0.8087104961973333,
+    "output_tput_per_gpu": 0.866079537920138
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 5.192,
+    "median_tpot_ms": 5.293376277025422,
+    "median_ttft_ms": 45.906499999999994,
+    "output_tput_per_gpu": 368.3703205034903
+   },
+   "hook_err": {
+    "median_itl_ms": -0.09199528788994482,
+    "median_tpot_ms": -0.09311388832657475,
+    "median_ttft_ms": -0.7953380192901597,
+    "output_tput_per_gpu": 0.43461832849833515
+   },
+   "hosts": [
+    "h200-cw@40t"
+   ],
+   "id": "ix-gpt-oss-120b-v0.21.0-tp4-1024x1024-c8",
+   "measured": {
+    "median_itl_ms": 5.718032000004314,
+    "median_tpot_ms": 5.8368699320555875,
+    "median_ttft_ms": 224.30399549921276,
+    "output_tput_per_gpu": 256.7723506565515
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 6.341,
+    "median_tpot_ms": 6.7699597114833905,
+    "median_ttft_ms": 47.934,
+    "output_tput_per_gpu": 1151.821751249772
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.047114715904833404,
+    "median_tpot_ms": -0.06566010978110048,
+    "median_ttft_ms": -0.08447082863837141,
+    "output_tput_per_gpu": 0.08079851471888211
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 8.064,
+    "median_tpot_ms": 8.494681687695532,
+    "median_ttft_ms": 52.1725,
+    "output_tput_per_gpu": 916.0526467354682
+   },
+   "hook_err": {
+    "median_itl_ms": 0.2118068019150643,
+    "median_tpot_ms": 0.17237329227574572,
+    "median_ttft_ms": -0.0035163830920731387,
+    "output_tput_per_gpu": -0.14043267639134982
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-gpt-oss-120b-v0.21.0-tp4-1024x1024-c32",
+   "measured": {
+    "median_itl_ms": 6.6545261070132256,
+    "median_tpot_ms": 7.245714094361643,
+    "median_ttft_ms": 52.356605883687735,
+    "output_tput_per_gpu": 1065.7136696282037
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 3.493,
+    "median_tpot_ms": 3.825451394237363,
+    "median_ttft_ms": 141.9155,
+    "output_tput_per_gpu": 246.4198849686133
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.1284787914470289,
+    "median_tpot_ms": -0.12004323333204181,
+    "median_ttft_ms": -0.12707673613144177,
+    "output_tput_per_gpu": 0.14003221938566024
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 4.257,
+    "median_tpot_ms": 4.610197368273548,
+    "median_ttft_ms": 143.3095,
+    "output_tput_per_gpu": 205.66536010163315
+   },
+   "hook_err": {
+    "median_itl_ms": 0.062143081823646584,
+    "median_tpot_ms": 0.060469458845620716,
+    "median_ttft_ms": -0.11850223207915167,
+    "output_tput_per_gpu": -0.04851373111678914
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-gpt-oss-120b-v0.21.0-tp4-8192x1024-c4",
+   "measured": {
+    "median_itl_ms": 4.007934592664242,
+    "median_tpot_ms": 4.347317435517663,
+    "median_ttft_ms": 162.57500043138862,
+    "output_tput_per_gpu": 216.15168481940262
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 4.143,
+    "median_tpot_ms": 4.878245187848362,
+    "median_ttft_ms": 144.0095,
+    "output_tput_per_gpu": 390.0652889741889
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.0844411337040899,
+    "median_tpot_ms": -0.08078168729887492,
+    "median_ttft_ms": -0.027061180240411264,
+    "output_tput_per_gpu": 0.08437740962432927
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 5.311,
+    "median_tpot_ms": 6.0813758066017805,
+    "median_ttft_ms": 147.12,
+    "output_tput_per_gpu": 314.9937019120984
+   },
+   "hook_err": {
+    "median_itl_ms": 0.17367442406410305,
+    "median_tpot_ms": 0.14592682257358036,
+    "median_ttft_ms": -0.006046412472575091,
+    "output_tput_per_gpu": -0.12432081453414923
+   },
+   "hosts": [
+    "h200-cw@40t"
+   ],
+   "id": "ix-gpt-oss-120b-v0.21.0-tp4-8192x1024-c8",
+   "measured": {
+    "median_itl_ms": 4.525104995991569,
+    "median_tpot_ms": 5.306949524877967,
+    "median_ttft_ms": 148.01495949723176,
+    "output_tput_per_gpu": 359.71358819557366
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 5.283,
+    "median_tpot_ms": 6.909224400282088,
+    "median_ttft_ms": 150.8155,
+    "output_tput_per_gpu": 549.5449697393351
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.03590993648868446,
+    "median_tpot_ms": -0.03795237111766481,
+    "median_ttft_ms": -0.006025817092110808,
+    "output_tput_per_gpu": 0.04039034595116919
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 6.726,
+    "median_tpot_ms": 8.395742483211233,
+    "median_ttft_ms": 151.6565,
+    "output_tput_per_gpu": 453.92504265517744
+   },
+   "hook_err": {
+    "median_itl_ms": 0.22742187529379287,
+    "median_tpot_ms": 0.16903196085949745,
+    "median_ttft_ms": -0.00048306924573204846,
+    "output_tput_per_gpu": -0.1406358748258122
+   },
+   "hosts": [
+    "h200-cw@40t"
+   ],
+   "id": "ix-gpt-oss-120b-v0.21.0-tp4-8192x1024-c16",
+   "measured": {
+    "median_itl_ms": 5.479778497829102,
+    "median_tpot_ms": 7.181790373839311,
+    "median_ttft_ms": 151.72979599810787,
+    "output_tput_per_gpu": 528.210370153827
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.21.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 6.087,
+    "median_tpot_ms": 6.216148962008669,
+    "median_ttft_ms": 78.979,
+    "output_tput_per_gpu": 621.868644720221
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.018963616152367635,
+    "median_tpot_ms": -0.022104319030072594,
+    "median_ttft_ms": -0.03744161565669202,
+    "output_tput_per_gpu": 0.02925666226986312
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 7.25,
+    "median_tpot_ms": 7.392559196617336,
+    "median_ttft_ms": 85.30850000000001,
+    "output_tput_per_gpu": 523.4671616225573
+   },
+   "hook_err": {
+    "median_itl_ms": 0.1684760609323699,
+    "median_tpot_ms": 0.16296307470575822,
+    "median_ttft_ms": 0.039699311598666576,
+    "output_tput_per_gpu": -0.1336079280506085
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-gpt-oss-120b-v0.22.0-tp1-1024x1024-c4",
+   "measured": {
+    "median_itl_ms": 6.204662844538689,
+    "median_tpot_ms": 6.356658571027915,
+    "median_ttft_ms": 82.05112675204873,
+    "output_tput_per_gpu": 604.1920033325681
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 1,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 28.501,
+    "median_tpot_ms": 47.062728852049645,
+    "median_ttft_ms": 564.1775,
+    "output_tput_per_gpu": 1332.2357423696217
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.2282393206923805,
+    "median_tpot_ms": 0.09398100240494456,
+    "median_ttft_ms": 0.2898437273312322,
+    "output_tput_per_gpu": -0.08269462569030339
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 32.694,
+    "median_tpot_ms": 52.81259202472341,
+    "median_ttft_ms": 472.83799999999997,
+    "output_tput_per_gpu": 1184.4374674140256
+   },
+   "hook_err": {
+    "median_itl_ms": 0.4089349970427947,
+    "median_tpot_ms": 0.2276375333959002,
+    "median_ttft_ms": 0.08101994202860818,
+    "output_tput_per_gpu": -0.1844605126265928
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-gpt-oss-120b-v0.22.0-tp1-8192x1024-c64",
+   "measured": {
+    "median_itl_ms": 23.20476109161973,
+    "median_tpot_ms": 43.01969481059513,
+    "median_ttft_ms": 437.39988654851913,
+    "output_tput_per_gpu": 1452.3361354687083
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 1,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 7.433,
+    "median_tpot_ms": 7.807963521752983,
+    "median_ttft_ms": 61.6695,
+    "output_tput_per_gpu": 1003.6036261852317
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.01168095881295561,
+    "median_tpot_ms": -0.018801859102078766,
+    "median_ttft_ms": -0.021776900213678396,
+    "output_tput_per_gpu": 0.03034744378992804
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 9.116,
+    "median_tpot_ms": 9.511491275859388,
+    "median_ttft_ms": 66.371,
+    "output_tput_per_gpu": 822.5759988755626
+   },
+   "hook_err": {
+    "median_itl_ms": 0.21209691638115102,
+    "median_tpot_ms": 0.19527422624852808,
+    "median_ttft_ms": 0.05279993118020987,
+    "output_tput_per_gpu": -0.155504169523641
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-gpt-oss-120b-v0.22.0-tp2-1024x1024-c16",
+   "measured": {
+    "median_itl_ms": 7.520850747823715,
+    "median_tpot_ms": 7.957580835413836,
+    "median_ttft_ms": 63.04236734285951,
+    "output_tput_per_gpu": 974.043884161711
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 2,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 13.4,
+    "median_tpot_ms": 14.798226339273562,
+    "median_ttft_ms": 78.37950000000001,
+    "output_tput_per_gpu": 2116.1777461179845
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.050191897674878305,
+    "median_tpot_ms": 0.006970616603984903,
+    "median_ttft_ms": 0.1252652308451927,
+    "output_tput_per_gpu": -0.006209510285479225
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 16.84,
+    "median_tpot_ms": 18.089671006944446,
+    "median_ttft_ms": 82.1455,
+    "output_tput_per_gpu": 1728.6624965132917
+   },
+   "hook_err": {
+    "median_itl_ms": 0.31979339976454857,
+    "median_tpot_ms": 0.23094259747079127,
+    "median_ttft_ms": 0.1793322874016008,
+    "output_tput_per_gpu": -0.1881927914077547
+   },
+   "hosts": [
+    "h200-cw@20t"
+   ],
+   "id": "ix-gpt-oss-120b-v0.22.0-tp2-1024x1024-c64",
+   "measured": {
+    "median_itl_ms": 12.759572826325893,
+    "median_tpot_ms": 14.69578763795579,
+    "median_ttft_ms": 69.65424492955208,
+    "output_tput_per_gpu": 2129.4002790526642
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 2,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 8.159,
+    "median_tpot_ms": 10.859176413971955,
+    "median_ttft_ms": 227.9325,
+    "output_tput_per_gpu": 703.6251394182186
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.07106311601937332,
+    "median_tpot_ms": 0.03687487769556674,
+    "median_ttft_ms": -0.04756802057904441,
+    "output_tput_per_gpu": -0.03159596124039499
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 9.626,
+    "median_tpot_ms": 12.43423404431217,
+    "median_ttft_ms": 231.0245,
+    "output_tput_per_gpu": 614.2001088669336
+   },
+   "hook_err": {
+    "median_itl_ms": 0.2636418133107594,
+    "median_tpot_ms": 0.18726728551400917,
+    "median_ttft_ms": -0.03464788115018025,
+    "output_tput_per_gpu": -0.15467223566638966
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-gpt-oss-120b-v0.22.0-tp2-8192x1024-c16",
+   "measured": {
+    "median_itl_ms": 7.617664989084005,
+    "median_tpot_ms": 10.472986324161168,
+    "median_ttft_ms": 239.31630281731486,
+    "output_tput_per_gpu": 726.5822025272298
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 2,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 11.627,
+    "median_tpot_ms": 17.211040420536897,
+    "median_ttft_ms": 241.3695,
+    "output_tput_per_gpu": 900.2551039454279
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.1308759080302051,
+    "median_tpot_ms": 0.25520088761846793,
+    "median_ttft_ms": -0.9122968839668615,
+    "output_tput_per_gpu": 0.45459253204461936
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 13.781,
+    "median_tpot_ms": 19.53630068711859,
+    "median_ttft_ms": 244.6915,
+    "output_tput_per_gpu": 791.8205546063109
+   },
+   "hook_err": {
+    "median_itl_ms": 0.34038022607415996,
+    "median_tpot_ms": 0.4247820796465003,
+    "median_ttft_ms": -0.9110898145091956,
+    "output_tput_per_gpu": 0.27938876480903296
+   },
+   "hosts": [
+    "h200-cw@20t"
+   ],
+   "id": "ix-gpt-oss-120b-v0.22.0-tp2-8192x1024-c32",
+   "measured": {
+    "median_itl_ms": 10.281410999596119,
+    "median_tpot_ms": 13.711781588357498,
+    "median_ttft_ms": 2752.120003453456,
+    "output_tput_per_gpu": 618.9053526075801
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 2,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 3.401,
+    "median_tpot_ms": 3.444037432178575,
+    "median_ttft_ms": 41.789,
+    "output_tput_per_gpu": 278.9457529880304
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.14408471516983679,
+    "median_tpot_ms": -0.14553484258475913,
+    "median_ttft_ms": 0.025838417604735042,
+    "output_tput_per_gpu": 0.17038975764069852
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 4.194,
+    "median_tpot_ms": 4.245976744186047,
+    "median_ttft_ms": 44.604,
+    "output_tput_per_gpu": 226.77488832932121
+   },
+   "hook_err": {
+    "median_itl_ms": 0.05548624068735797,
+    "median_tpot_ms": 0.053426177429034105,
+    "median_ttft_ms": 0.09494117540122038,
+    "output_tput_per_gpu": -0.048506730259701425
+   },
+   "hosts": [
+    "h200-nb"
+   ],
+   "id": "ix-gpt-oss-120b-v0.22.0-tp4-1024x1024-c4",
+   "measured": {
+    "median_itl_ms": 3.973524086177349,
+    "median_tpot_ms": 4.030635307116321,
+    "median_ttft_ms": 40.73643498122692,
+    "output_tput_per_gpu": 238.33577760483513
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 4.919,
+    "median_tpot_ms": 5.136306774616626,
+    "median_ttft_ms": 44.957,
+    "output_tput_per_gpu": 759.8181069814437
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.06339236622089284,
+    "median_tpot_ms": -0.07674253856478475,
+    "median_ttft_ms": -0.9859958557686505,
+    "output_tput_per_gpu": 1.1122462302307463
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 6.486,
+    "median_tpot_ms": 6.708478837289327,
+    "median_ttft_ms": 48.2055,
+    "output_tput_per_gpu": 581.6453751137368
+   },
+   "hook_err": {
+    "median_itl_ms": 0.23497400136029456,
+    "median_tpot_ms": 0.20585732379077037,
+    "median_ttft_ms": -0.9849839452200031,
+    "output_tput_per_gpu": 0.6169373164795389
+   },
+   "hosts": [
+    "h200-cw@40t"
+   ],
+   "id": "ix-gpt-oss-120b-v0.22.0-tp4-1024x1024-c16",
+   "measured": {
+    "median_itl_ms": 5.2519324235618114,
+    "median_tpot_ms": 5.563244261933365,
+    "median_ttft_ms": 3210.2639945223927,
+    "output_tput_per_gpu": 359.7204227929618
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 8.075,
+    "median_tpot_ms": 8.926667663591772,
+    "median_ttft_ms": 53.295,
+    "output_tput_per_gpu": 1746.9188089205823
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.040412382642201816,
+    "median_tpot_ms": -0.07455735253283935,
+    "median_ttft_ms": -0.09504433589256112,
+    "output_tput_per_gpu": 0.08047759024880752
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 10.528,
+    "median_tpot_ms": 11.299244177593465,
+    "median_ttft_ms": 58.304500000000004,
+    "output_tput_per_gpu": 1378.58470204843
+   },
+   "hook_err": {
+    "median_itl_ms": 0.25108835115082373,
+    "median_tpot_ms": 0.17141164431818368,
+    "median_ttft_ms": -0.009982408894789851,
+    "output_tput_per_gpu": -0.14733880635040186
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-gpt-oss-120b-v0.22.0-tp4-1024x1024-c64",
+   "measured": {
+    "median_itl_ms": 8.415073156356812,
+    "median_tpot_ms": 9.645835631222663,
+    "median_ttft_ms": 58.8923878967762,
+    "output_tput_per_gpu": 1616.8024442953135
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 3.493,
+    "median_tpot_ms": 3.825451394237363,
+    "median_ttft_ms": 141.9155,
+    "output_tput_per_gpu": 246.4198849686133
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.13499883156835046,
+    "median_tpot_ms": -0.12939804587265502,
+    "median_ttft_ms": -0.09542280825437699,
+    "output_tput_per_gpu": 0.14769849986250017
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 4.257,
+    "median_tpot_ms": 4.610197368273548,
+    "median_ttft_ms": 143.3095,
+    "output_tput_per_gpu": 205.66536010163315
+   },
+   "hook_err": {
+    "median_itl_ms": 0.05419695791970569,
+    "median_tpot_ms": 0.04919561748394652,
+    "median_ttft_ms": -0.08653737568856557,
+    "output_tput_per_gpu": -0.04211535001572586
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-gpt-oss-120b-v0.22.0-tp4-8192x1024-c4",
+   "measured": {
+    "median_itl_ms": 4.038144834339619,
+    "median_tpot_ms": 4.394030332807874,
+    "median_ttft_ms": 156.88600298017263,
+    "output_tput_per_gpu": 214.70785663493993
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 4.143,
+    "median_tpot_ms": 4.878245187848362,
+    "median_ttft_ms": 144.0095,
+    "output_tput_per_gpu": 390.0652889741889
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.07997478146602621,
+    "median_tpot_ms": -0.07544036069912186,
+    "median_ttft_ms": -0.13358572277569614,
+    "output_tput_per_gpu": 0.08749352447409797
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 5.311,
+    "median_tpot_ms": 6.0813758066017805,
+    "median_ttft_ms": 147.12,
+    "output_tput_per_gpu": 314.9937019120984
+   },
+   "hook_err": {
+    "median_itl_ms": 0.17939993618970185,
+    "median_tpot_ms": 0.15258549041582214,
+    "median_ttft_ms": -0.11487180730965951,
+    "output_tput_per_gpu": -0.12180442412501236
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-gpt-oss-120b-v0.22.0-tp4-8192x1024-c8",
+   "measured": {
+    "median_itl_ms": 4.503137432038784,
+    "median_tpot_ms": 5.2762904419417795,
+    "median_ttft_ms": 166.21321206912398,
+    "output_tput_per_gpu": 358.6828612729634
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 7.073,
+    "median_tpot_ms": 10.47584856113705,
+    "median_ttft_ms": 166.32,
+    "output_tput_per_gpu": 736.9477752943128
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.025486680506941584,
+    "median_tpot_ms": -0.001039699463384447,
+    "median_ttft_ms": -0.0667836838367527,
+    "output_tput_per_gpu": 0.00552244232444199
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 8.576,
+    "median_tpot_ms": 12.022956202703389,
+    "median_ttft_ms": 164.86,
+    "output_tput_per_gpu": 640.2006000936732
+   },
+   "hook_err": {
+    "median_itl_ms": 0.243400787788425,
+    "median_tpot_ms": 0.14649003099826463,
+    "median_ttft_ms": -0.07497569815612704,
+    "output_tput_per_gpu": -0.1264834597992014
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-gpt-oss-120b-v0.22.0-tp4-8192x1024-c32",
+   "measured": {
+    "median_itl_ms": 6.897212937474251,
+    "median_tpot_ms": 10.486751631180635,
+    "median_ttft_ms": 178.2223447225988,
+    "output_tput_per_gpu": 732.9003752424743
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 9.542,
+    "median_tpot_ms": 16.496370578531774,
+    "median_ttft_ms": 249.662,
+    "output_tput_per_gpu": 943.562038656628
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.014428883712079177,
+    "median_tpot_ms": -0.006487931712042649,
+    "median_ttft_ms": -0.03653994840828134,
+    "output_tput_per_gpu": 0.01095291806610521
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 11.555,
+    "median_tpot_ms": 18.499763938714796,
+    "median_ttft_ms": 230.307,
+    "output_tput_per_gpu": 840.1680776514821
+   },
+   "hook_err": {
+    "median_itl_ms": 0.2284348932396849,
+    "median_tpot_ms": 0.11416863764631535,
+    "median_ttft_ms": -0.11123200926879573,
+    "output_tput_per_gpu": -0.09982562357317282
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-gpt-oss-120b-v0.22.0-tp4-8192x1024-c64",
+   "measured": {
+    "median_itl_ms": 9.406277909874916,
+    "median_tpot_ms": 16.604096824871686,
+    "median_ttft_ms": 259.1306194663048,
+    "output_tput_per_gpu": 933.3392503199931
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 4,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 2.874,
+    "median_tpot_ms": 2.8996741714154477,
+    "median_ttft_ms": 34.309,
+    "output_tput_per_gpu": 165.34988538431872
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.21422356997095982,
+    "median_tpot_ms": -0.21643017445089996,
+    "median_ttft_ms": -0.0038952020704017265,
+    "output_tput_per_gpu": 0.27510124380207346
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 3.721,
+    "median_tpot_ms": 3.755122621564482,
+    "median_ttft_ms": 37.9715,
+    "output_tput_per_gpu": 128.13785733145136
+   },
+   "hook_err": {
+    "median_itl_ms": 0.01735354771679143,
+    "median_tpot_ms": 0.014734967983818903,
+    "median_ttft_ms": 0.10243939883365116,
+    "output_tput_per_gpu": -0.011860571407680265
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-gpt-oss-120b-v0.22.0-tp8-1024x1024-c4",
+   "measured": {
+    "median_itl_ms": 3.6575288977473974,
+    "median_tpot_ms": 3.700594480375059,
+    "median_ttft_ms": 34.44316308014095,
+    "output_tput_per_gpu": 129.67588745445929
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 2.919,
+    "median_tpot_ms": 3.1313074285473133,
+    "median_ttft_ms": 100.4325,
+    "output_tput_per_gpu": 150.9760720995267
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.20827841089062515,
+    "median_tpot_ms": -0.1994815918079541,
+    "median_ttft_ms": -0.20818486167956318,
+    "output_tput_per_gpu": 0.25124137158055593
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 3.763,
+    "median_tpot_ms": 3.98337219292545,
+    "median_ttft_ms": 101.72,
+    "output_tput_per_gpu": 119.54925244704215
+   },
+   "hook_err": {
+    "median_itl_ms": 0.020640061602801518,
+    "median_tpot_ms": 0.01834867379868932,
+    "median_ttft_ms": -0.1980341436292552,
+    "output_tput_per_gpu": -0.00921405277614129
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-gpt-oss-120b-v0.22.0-tp8-8192x1024-c4",
+   "measured": {
+    "median_itl_ms": 3.6869021132588387,
+    "median_tpot_ms": 3.911599529134259,
+    "median_ttft_ms": 126.83831760659814,
+    "output_tput_per_gpu": 120.66102954125886
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 3.257,
+    "median_tpot_ms": 3.729983389568984,
+    "median_ttft_ms": 101.49549999999999,
+    "output_tput_per_gpu": 255.76838528859227
+   },
+   "baseline_err": {
+    "median_itl_ms": -0.18290998732301267,
+    "median_tpot_ms": -0.1703009436012003,
+    "median_ttft_ms": -0.15390625285273263,
+    "output_tput_per_gpu": 0.21387906680189395
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": {
+    "median_itl_ms": 4.209,
+    "median_tpot_ms": 4.690835052970025,
+    "median_ttft_ms": 103.5175,
+    "output_tput_per_gpu": 204.43476917609118
+   },
+   "hook_err": {
+    "median_itl_ms": 0.05592012998386231,
+    "median_tpot_ms": 0.04343130000409423,
+    "median_ttft_ms": -0.13705031779421506,
+    "output_tput_per_gpu": -0.029750738937778687
+   },
+   "hosts": [
+    "h200-dgxc-slurm"
+   ],
+   "id": "ix-gpt-oss-120b-v0.22.0-tp8-8192x1024-c8",
+   "measured": {
+    "median_itl_ms": 3.986096940934658,
+    "median_tpot_ms": 4.495585912509639,
+    "median_ttft_ms": 119.95774740353227,
+    "output_tput_per_gpu": 210.70334952100617
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "inferencex",
+   "tp": 8,
+   "version": "0.22.0"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 29.341,
+    "median_tpot_ms": 29.474432062561096,
+    "median_ttft_ms": 392.753,
+    "output_tput_per_gpu": 530.0371561416705
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.12836073673223414,
+    "median_tpot_ms": -0.14541869378037953,
+    "median_ttft_ms": -0.9761840921831151,
+    "output_tput_per_gpu": 0.6683213805817443
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": 0.1294759837028634,
+    "median_tpot_ms": 0.3194571795462007,
+    "median_ttft_ms": -0.9444876804261597,
+    "output_tput_per_gpu": 0.051533744524846936
+   },
+   "dp": 1,
+   "ep": true,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-qwen3.5-397b-a17b-fp8-2ef14f90f01f-tp8ep-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 26.003208942711353,
+    "median_tpot_ms": 34.48990967629054,
+    "median_ttft_ms": 16491.20424129069,
+    "output_tput_per_gpu": 317.7068653024433
+   },
+   "missing": [],
+   "model": "qwen3.5-397b-a17b-fp8",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 8,
+   "version": "0.35.0-dev+g2ef14f90f01f (+159 commits from pin)"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 29.341,
+    "median_tpot_ms": 29.474432062561096,
+    "median_ttft_ms": 392.753,
+    "output_tput_per_gpu": 530.0371561416705
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.1369122341158775,
+    "median_tpot_ms": 0.13137288356039312,
+    "median_ttft_ms": -0.9776380909670869,
+    "output_tput_per_gpu": 0.6086586265481011
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": 0.1380359331987091,
+    "median_tpot_ms": 0.746818076984721,
+    "median_ttft_ms": -0.9478767952050887,
+    "output_tput_per_gpu": 0.013928640443650497
+   },
+   "dp": 1,
+   "ep": true,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-qwen3.5-397b-a17b-fp8-899943466f2d-tp8ep-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 25.807620957493786,
+    "median_tpot_ms": 26.051916649978413,
+    "median_ttft_ms": 17563.482590951025,
+    "output_tput_per_gpu": 329.4901400423514
+   },
+   "missing": [],
+   "model": "qwen3.5-397b-a17b-fp8",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 8,
+   "version": "0.35.0-dev+g899943466f2d (-62 commits from pin)"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 29.341,
+    "median_tpot_ms": 29.474432062561096,
+    "median_ttft_ms": 392.753,
+    "output_tput_per_gpu": 530.0371561416705
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.13011481750040765,
+    "median_tpot_ms": -0.008513609075943784,
+    "median_ttft_ms": -0.9385715827467983,
+    "output_tput_per_gpu": 0.5908214547185551
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": 0.13123179816594432,
+    "median_tpot_ms": 0.5308360098751024,
+    "median_ttft_ms": -0.8568169663867563,
+    "output_tput_per_gpu": 0.002685969634555363
+   },
+   "dp": 1,
+   "ep": true,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-qwen3.5-397b-a17b-fp8-f07ca06331e1-tp8ep-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 25.96284868195653,
+    "median_tpot_ms": 29.727520551332223,
+    "median_ttft_ms": 6393.669535405934,
+    "output_tput_per_gpu": 333.1845661054676
+   },
+   "missing": [],
+   "model": "qwen3.5-397b-a17b-fp8",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 8,
+   "version": "0.35.0-dev+gf07ca06331e1 (+61 commits from pin)"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 29.341,
+    "median_tpot_ms": 29.474432062561096,
+    "median_ttft_ms": 392.753,
+    "output_tput_per_gpu": 530.0371561416705
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.13655573158884238,
+    "median_tpot_ms": -0.036042432864404894,
+    "median_ttft_ms": -0.9755207100232265,
+    "output_tput_per_gpu": 0.5856689158605655
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": 0.137679078312406,
+    "median_tpot_ms": 0.48833203286578963,
+    "median_ttft_ms": -0.9429414079622894,
+    "output_tput_per_gpu": -0.0005616471269479506
+   },
+   "dp": 1,
+   "ep": true,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-qwen3.5-397b-a17b-fp8-f8d351340508-tp8ep-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 25.81571601331234,
+    "median_tpot_ms": 30.576482894516325,
+    "median_ttft_ms": 16044.297051616013,
+    "output_tput_per_gpu": 334.2672299620704
+   },
+   "missing": [],
+   "model": "qwen3.5-397b-a17b-fp8",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 8,
+   "version": "0.35.0-dev+gf8d351340508 (-148 commits from pin)"
+  },
+  {
+   "baseline": null,
+   "baseline_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_why": "not scoreable: acceptance unknown",
+   "dp": 1,
+   "ep": true,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-qwen3.8-flash-next-fp8-2ef14f90f01f-tp8ep-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 24.132654070854187,
+    "median_tpot_ms": 12.240339954085977,
+    "median_ttft_ms": 332.0941876154393,
+    "output_tput_per_gpu": 1035.2602952019372
+   },
+   "missing": [],
+   "model": "qwen3.8-flash-next-fp8",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 8,
+   "version": "0.35.0-dev+g2ef14f90f01f (+159 commits from pin)"
+  },
+  {
+   "baseline": null,
+   "baseline_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_why": "not scoreable: acceptance unknown",
+   "dp": 1,
+   "ep": true,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-qwen3.8-flash-next-fp8-899943466f2d-tp8ep-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 24.20425834134221,
+    "median_tpot_ms": 12.389663266170977,
+    "median_ttft_ms": 329.51566600240767,
+    "output_tput_per_gpu": 1091.3608894876056
+   },
+   "missing": [],
+   "model": "qwen3.8-flash-next-fp8",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 8,
+   "version": "0.35.0-dev+g899943466f2d (-62 commits from pin)"
+  },
+  {
+   "baseline": null,
+   "baseline_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_why": "not scoreable: acceptance unknown",
+   "dp": 1,
+   "ep": true,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-qwen3.8-flash-next-fp8-f07ca06331e1-tp8ep-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 24.27388820797205,
+    "median_tpot_ms": 15.424187426689288,
+    "median_ttft_ms": 548.920770175755,
+    "output_tput_per_gpu": 912.3043068480096
+   },
+   "missing": [],
+   "model": "qwen3.8-flash-next-fp8",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 8,
+   "version": "0.35.0-dev+gf07ca06331e1 (+61 commits from pin)"
+  },
+  {
+   "baseline": null,
+   "baseline_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_why": "not scoreable: acceptance unknown",
+   "dp": 1,
+   "ep": true,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-qwen3.8-flash-next-fp8-f8d351340508-tp8ep-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 24.16670229285955,
+    "median_tpot_ms": 14.621118513752549,
+    "median_ttft_ms": 437.8174520097673,
+    "output_tput_per_gpu": 934.9182560484666
+   },
+   "missing": [],
+   "model": "qwen3.8-flash-next-fp8",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 8,
+   "version": "0.35.0-dev+gf8d351340508 (-148 commits from pin)"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 101.888,
+    "median_tpot_ms": 150.34616080156405,
+    "median_ttft_ms": 3497.295,
+    "output_tput_per_gpu": 830.2801890154971
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.891908772773853,
+    "median_tpot_ms": 0.2300895008456616,
+    "median_ttft_ms": -0.45287813962825474,
+    "output_tput_per_gpu": -0.166034595678204
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": 0.891908772773853,
+    "median_tpot_ms": 0.2300895008456616,
+    "median_ttft_ms": -0.45287813962825474,
+    "output_tput_per_gpu": -0.166034595678204
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-gemma-4-31b-it-fp8-dynamic-2ef14f90f01f-tp1-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 53.85460518300533,
+    "median_tpot_ms": 122.22375745683881,
+    "median_ttft_ms": 6392.168277874589,
+    "output_tput_per_gpu": 995.5810933077064
+   },
+   "missing": [],
+   "model": "gemma-4-31b-it-fp8-dynamic",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 1,
+   "version": "0.35.0-dev+g2ef14f90f01f (+159 commits from pin)"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 101.888,
+    "median_tpot_ms": 150.34616080156405,
+    "median_ttft_ms": 3497.295,
+    "output_tput_per_gpu": 830.2801890154971
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.875135758039433,
+    "median_tpot_ms": 0.2145195298658258,
+    "median_ttft_ms": -0.4611604983401728,
+    "output_tput_per_gpu": -0.155383257160012
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": 0.875135758039433,
+    "median_tpot_ms": 0.2145195298658258,
+    "median_ttft_ms": -0.4611604983401728,
+    "output_tput_per_gpu": -0.155383257160012
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-gemma-4-31b-it-fp8-dynamic-899943466f2d-tp1-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 54.33633248321712,
+    "median_tpot_ms": 123.79064898048496,
+    "median_ttft_ms": 6490.420596906915,
+    "output_tput_per_gpu": 983.025965390782
+   },
+   "missing": [],
+   "model": "gemma-4-31b-it-fp8-dynamic",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 1,
+   "version": "0.35.0-dev+g899943466f2d (-62 commits from pin)"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 101.888,
+    "median_tpot_ms": 150.34616080156405,
+    "median_ttft_ms": 3497.295,
+    "output_tput_per_gpu": 830.2801890154971
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.8743287950639451,
+    "median_tpot_ms": 0.21436769495567476,
+    "median_ttft_ms": -0.4613739173680923,
+    "output_tput_per_gpu": -0.1553107560488598
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": 0.8743287950639451,
+    "median_tpot_ms": 0.21436769495567476,
+    "median_ttft_ms": -0.4613739173680923,
+    "output_tput_per_gpu": -0.1553107560488598
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-gemma-4-31b-it-fp8-dynamic-c0e35334b8c4-tp1-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 54.35972614213824,
+    "median_tpot_ms": 123.80612678193138,
+    "median_ttft_ms": 6492.992286803201,
+    "output_tput_per_gpu": 982.9415906040866
+   },
+   "missing": [],
+   "model": "gemma-4-31b-it-fp8-dynamic",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 1,
+   "version": "0.35.0-dev+gc0e35334b8c4 (-96 commits from pin)"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 101.888,
+    "median_tpot_ms": 150.34616080156405,
+    "median_ttft_ms": 3497.295,
+    "output_tput_per_gpu": 830.2801890154971
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.8678817125969203,
+    "median_tpot_ms": 0.22227455197760793,
+    "median_ttft_ms": -0.45432607237944167,
+    "output_tput_per_gpu": -0.16095039715793646
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": 0.8678817125969203,
+    "median_tpot_ms": 0.22227455197760793,
+    "median_ttft_ms": -0.45432607237944167,
+    "output_tput_per_gpu": -0.16095039715793646
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-gemma-4-31b-it-fp8-dynamic-f07ca06331e1-tp1-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 54.54735131934285,
+    "median_tpot_ms": 123.00522870111952,
+    "median_ttft_ms": 6409.129743929952,
+    "output_tput_per_gpu": 989.5483964275028
+   },
+   "missing": [],
+   "model": "gemma-4-31b-it-fp8-dynamic",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 1,
+   "version": "0.35.0-dev+gf07ca06331e1 (+61 commits from pin)"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 101.888,
+    "median_tpot_ms": 150.34616080156405,
+    "median_ttft_ms": 3497.295,
+    "output_tput_per_gpu": 830.2801890154971
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.8744076175170701,
+    "median_tpot_ms": 0.21413776722580913,
+    "median_ttft_ms": -0.461374033138957,
+    "output_tput_per_gpu": -0.15503407627721322
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": 0.8744076175170701,
+    "median_tpot_ms": 0.21413776722580913,
+    "median_ttft_ms": -0.461374033138957,
+    "output_tput_per_gpu": -0.15503407627721322
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-gemma-4-31b-it-fp8-dynamic-f8d351340508-tp1-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 54.35744021087885,
+    "median_tpot_ms": 123.82957260697928,
+    "median_ttft_ms": 6492.993682390079,
+    "output_tput_per_gpu": 982.619731405751
+   },
+   "missing": [],
+   "model": "gemma-4-31b-it-fp8-dynamic",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 1,
+   "version": "0.35.0-dev+gf8d351340508 (-148 commits from pin)"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 52.587,
+    "median_tpot_ms": 92.93900439882698,
+    "median_ttft_ms": 11407.6335,
+    "output_tput_per_gpu": 140.84230627797962
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.03713892770772187,
+    "median_tpot_ms": 0.15568497864437503,
+    "median_ttft_ms": -0.1491069952051277,
+    "output_tput_per_gpu": -0.033213117413403714
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": 0.03713892770772187,
+    "median_tpot_ms": 0.15568497864437503,
+    "median_ttft_ms": -0.1491069952051277,
+    "output_tput_per_gpu": -0.033213117413403714
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-kimi-k2.5-2ef14f90f01f-tp8-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 50.70391111075878,
+    "median_tpot_ms": 80.41897759010847,
+    "median_ttft_ms": 13406.66033886373,
+    "output_tput_per_gpu": 145.68082047323827
+   },
+   "missing": [],
+   "model": "kimi-k2.5",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 8,
+   "version": "0.35.0-dev+g2ef14f90f01f (+159 commits from pin)"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 52.587,
+    "median_tpot_ms": 92.93900439882698,
+    "median_ttft_ms": 11407.6335,
+    "output_tput_per_gpu": 140.84230627797962
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.04334226630439497,
+    "median_tpot_ms": 0.16215623634733745,
+    "median_ttft_ms": -0.14629469440781784,
+    "output_tput_per_gpu": -0.03795215187642975
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": 0.04334226630439497,
+    "median_tpot_ms": 0.16215623634733745,
+    "median_ttft_ms": -0.14629469440781784,
+    "output_tput_per_gpu": -0.03795215187642975
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-kimi-k2.5-899943466f2d-tp8-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 50.4024438560009,
+    "median_tpot_ms": 79.97117899649595,
+    "median_ttft_ms": 13362.49572923407,
+    "output_tput_per_gpu": 146.39844219046486
+   },
+   "missing": [],
+   "model": "kimi-k2.5",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 8,
+   "version": "0.35.0-dev+g899943466f2d (-62 commits from pin)"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 52.587,
+    "median_tpot_ms": 92.93900439882698,
+    "median_ttft_ms": 11407.6335,
+    "output_tput_per_gpu": 140.84230627797962
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.03992897448492583,
+    "median_tpot_ms": 0.16072354202013983,
+    "median_ttft_ms": -0.14691905350484724,
+    "output_tput_per_gpu": -0.036816102305509135
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": 0.03992897448492583,
+    "median_tpot_ms": 0.16072354202013983,
+    "median_ttft_ms": -0.14691905350484724,
+    "output_tput_per_gpu": -0.036816102305509135
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-kimi-k2.5-f07ca06331e1-tp8-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 50.567876547575,
+    "median_tpot_ms": 80.06988833626534,
+    "median_ttft_ms": 13372.275569941849,
+    "output_tput_per_gpu": 146.22576915488773
+   },
+   "missing": [],
+   "model": "kimi-k2.5",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 8,
+   "version": "0.35.0-dev+gf07ca06331e1 (+61 commits from pin)"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 52.587,
+    "median_tpot_ms": 92.93900439882698,
+    "median_ttft_ms": 11407.6335,
+    "output_tput_per_gpu": 140.84230627797962
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.03396752908580791,
+    "median_tpot_ms": 0.15537044491630003,
+    "median_ttft_ms": -0.14896710863105334,
+    "output_tput_per_gpu": -0.03203544486375265
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": 0.03396752908580791,
+    "median_tpot_ms": 0.15537044491630003,
+    "median_ttft_ms": -0.14896710863105334,
+    "output_tput_per_gpu": -0.03203544486375265
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-kimi-k2.5-f8d351340508-tp8-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 50.85943080484867,
+    "median_tpot_ms": 80.44087055174748,
+    "median_ttft_ms": 13404.456649906931,
+    "output_tput_per_gpu": 145.5035781327294
+   },
+   "missing": [],
+   "model": "kimi-k2.5",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 8,
+   "version": "0.35.0-dev+gf8d351340508 (-148 commits from pin)"
+  },
+  {
+   "baseline": null,
+   "baseline_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_why": "not scoreable: acceptance unknown",
+   "dp": 1,
+   "ep": true,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-nemotron-3-super-120b-a12b-fp8-2ef14f90f01f-tp8ep-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 134.104966185987,
+    "median_tpot_ms": 59.044747552829904,
+    "median_ttft_ms": 487.8735453821718,
+    "output_tput_per_gpu": 233.4917560153493
+   },
+   "missing": [],
+   "model": "nemotron-3-super-120b-a12b-fp8",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 8,
+   "version": "0.35.0-dev+g2ef14f90f01f (+159 commits from pin)"
+  },
+  {
+   "baseline": null,
+   "baseline_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_why": "not scoreable: acceptance unknown",
+   "dp": 1,
+   "ep": true,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-nemotron-3-super-120b-a12b-fp8-899943466f2d-tp8ep-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 81.99971448630095,
+    "median_tpot_ms": 36.15127818409503,
+    "median_ttft_ms": 297.2637282218784,
+    "output_tput_per_gpu": 374.8546069200005
+   },
+   "missing": [],
+   "model": "nemotron-3-super-120b-a12b-fp8",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 8,
+   "version": "0.35.0-dev+g899943466f2d (-62 commits from pin)"
+  },
+  {
+   "baseline": null,
+   "baseline_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_why": "not scoreable: acceptance unknown",
+   "dp": 1,
+   "ep": true,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-nemotron-3-super-120b-a12b-fp8-f07ca06331e1-tp8ep-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 92.837980017066,
+    "median_tpot_ms": 42.49099017469575,
+    "median_ttft_ms": 339.10242235288024,
+    "output_tput_per_gpu": 318.5451913693586
+   },
+   "missing": [],
+   "model": "nemotron-3-super-120b-a12b-fp8",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 8,
+   "version": "0.35.0-dev+gf07ca06331e1 (+61 commits from pin)"
+  },
+  {
+   "baseline": null,
+   "baseline_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_why": "not scoreable: acceptance unknown",
+   "dp": 1,
+   "ep": true,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-nemotron-3-super-120b-a12b-fp8-f8d351340508-tp8ep-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 80.15188295394182,
+    "median_tpot_ms": 37.30898498004905,
+    "median_ttft_ms": 295.0936914421618,
+    "output_tput_per_gpu": 371.4761966894323
+   },
+   "missing": [],
+   "model": "nemotron-3-super-120b-a12b-fp8",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 8,
+   "version": "0.35.0-dev+gf8d351340508 (-148 commits from pin)"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 13.324,
+    "median_tpot_ms": 13.390384164222873,
+    "median_ttft_ms": 106.31700000000001,
+    "output_tput_per_gpu": 2367.3726658945807
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.22892305954951087,
+    "median_tpot_ms": 0.21762296741506004,
+    "median_ttft_ms": -0.273842878278992,
+    "output_tput_per_gpu": -0.16346837644516232
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": 0.23095220299818164,
+    "median_tpot_ms": 1.4254773427683172,
+    "median_ttft_ms": 6.446933653381025,
+    "output_tput_per_gpu": -0.5948977283488822
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-gpt-oss-120b-2ef14f90f01f-tp4-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 10.84201317280531,
+    "median_tpot_ms": 10.997151435677868,
+    "median_ttft_ms": 146.4104624465108,
+    "output_tput_per_gpu": 2829.985859750813
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 4,
+   "version": "0.35.0-dev+g2ef14f90f01f (+159 commits from pin)"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 13.324,
+    "median_tpot_ms": 13.390384164222873,
+    "median_ttft_ms": 106.31700000000001,
+    "output_tput_per_gpu": 2367.3726658945807
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.2230682288493253,
+    "median_tpot_ms": 0.20211156504000893,
+    "median_ttft_ms": -0.3873772411991827,
+    "output_tput_per_gpu": -0.1580694962696736
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": 0.22508770506027442,
+    "median_tpot_ms": 1.3945789809419797,
+    "median_ttft_ms": 5.282608684644603,
+    "output_tput_per_gpu": -0.5922832442554196
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-gpt-oss-120b-899943466f2d-tp4-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 10.89391391724348,
+    "median_tpot_ms": 11.13905277483726,
+    "median_ttft_ms": 173.543993383646,
+    "output_tput_per_gpu": 2811.838572667821
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 4,
+   "version": "0.35.0-dev+g899943466f2d (-62 commits from pin)"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 13.324,
+    "median_tpot_ms": 13.390384164222873,
+    "median_ttft_ms": 106.31700000000001,
+    "output_tput_per_gpu": 2367.3726658945807
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.2243403767188239,
+    "median_tpot_ms": 0.2072793678155087,
+    "median_ttft_ms": -0.21901290707537457,
+    "output_tput_per_gpu": -0.16106460680788415
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": 0.2263619534441177,
+    "median_tpot_ms": 1.4048731268962724,
+    "median_ttft_ms": 7.009229533372418,
+    "output_tput_per_gpu": -0.59373366890012
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-gpt-oss-120b-f07ca06331e1-tp4-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 10.882594622671604,
+    "median_tpot_ms": 11.091371658617739,
+    "median_ttft_ms": 136.1315711401403,
+    "output_tput_per_gpu": 2821.8772090265757
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 4,
+   "version": "0.35.0-dev+gf07ca06331e1 (+61 commits from pin)"
+  },
+  {
+   "baseline": {
+    "median_itl_ms": 13.324,
+    "median_tpot_ms": 13.390384164222873,
+    "median_ttft_ms": 106.31700000000001,
+    "output_tput_per_gpu": 2367.3726658945807
+   },
+   "baseline_err": {
+    "median_itl_ms": 0.227538147452645,
+    "median_tpot_ms": 0.21260728695170994,
+    "median_ttft_ms": -0.3971888976806589,
+    "output_tput_per_gpu": -0.16434972358732458
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": 0.22956500419566206,
+    "median_tpot_ms": 1.4154862210106125,
+    "median_ttft_ms": 5.18198754816914,
+    "output_tput_per_gpu": -0.5953245331693455
+   },
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-gpt-oss-120b-f8d351340508-tp4-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 10.854245163500307,
+    "median_tpot_ms": 11.042638707774913,
+    "median_ttft_ms": 176.3686826452613,
+    "output_tput_per_gpu": 2832.9706011196045
+   },
+   "missing": [],
+   "model": "gpt-oss-120b",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 4,
+   "version": "0.35.0-dev+gf8d351340508 (-148 commits from pin)"
+  },
+  {
+   "baseline": null,
+   "baseline_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_why": "not scoreable: acceptance unknown",
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-glm-5.1-fp8-2ef14f90f01f-tp8-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 49.44023955613375,
+    "median_tpot_ms": 41.84551575364052,
+    "median_ttft_ms": 120899.84418218955,
+    "output_tput_per_gpu": 93.6399148762372
+   },
+   "missing": [],
+   "model": "glm-5.1-fp8",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 8,
+   "version": "0.35.0-dev+g2ef14f90f01f (+159 commits from pin)"
+  },
+  {
+   "baseline": null,
+   "baseline_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_why": "not scoreable: acceptance unknown",
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-glm-5.1-fp8-899943466f2d-tp8-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 49.456206150352955,
+    "median_tpot_ms": 39.85450720234263,
+    "median_ttft_ms": 117007.49113038182,
+    "output_tput_per_gpu": 98.82568440673424
+   },
+   "missing": [],
+   "model": "glm-5.1-fp8",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 8,
+   "version": "0.35.0-dev+g899943466f2d (-62 commits from pin)"
+  },
+  {
+   "baseline": null,
+   "baseline_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_why": "not scoreable: acceptance unknown",
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-glm-5.1-fp8-f07ca06331e1-tp8-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 49.50391408056021,
+    "median_tpot_ms": 41.5956863449779,
+    "median_ttft_ms": 119062.05873051658,
+    "output_tput_per_gpu": 93.81456476702456
+   },
+   "missing": [],
+   "model": "glm-5.1-fp8",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 8,
+   "version": "0.35.0-dev+gf07ca06331e1 (+61 commits from pin)"
+  },
+  {
+   "baseline": null,
+   "baseline_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "baseline_why": "not scoreable: acceptance unknown",
+   "dp": 1,
+   "ep": false,
+   "hook": null,
+   "hook_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_rep1_err": {
+    "median_itl_ms": null,
+    "median_tpot_ms": null,
+    "median_ttft_ms": null,
+    "output_tput_per_gpu": null
+   },
+   "hook_why": "not run",
+   "hosts": [
+    "vllm-ci-nebius-gpu-h200-sxm"
+   ],
+   "id": "ci-glm-5.1-fp8-f8d351340508-tp8-8192x1024-c128",
+   "measured": {
+    "median_itl_ms": 49.56122627481818,
+    "median_tpot_ms": 40.7926559144174,
+    "median_ttft_ms": 119703.57053633781,
+    "output_tput_per_gpu": 97.66781038153388
+   },
+   "missing": [],
+   "model": "glm-5.1-fp8",
+   "n_rows": 1,
+   "source": "vllm-ci-perf",
+   "tp": 8,
+   "version": "0.35.0-dev+gf8d351340508 (-148 commits from pin)"
+  }
+ ],
+ "floors": {
+  "inferencex": {
+   "F1 all repeats": {
+    "median_itl_ms": [
+     0.002019865215413474,
+     40,
+     18
+    ],
+    "median_tpot_ms": [
+     0.0026901667718747307,
+     40,
+     18
+    ],
+    "median_ttft_ms": [
+     0.0053140240388327535,
+     40,
+     18
+    ],
+    "output_tput_per_gpu": [
+     0.0023902498177444157,
+     40,
+     18
+    ]
+   },
+   "F1 cross-host (flagged)": {
+    "median_itl_ms": [
+     0.15466377443836168,
+     7,
+     3
+    ],
+    "median_tpot_ms": [
+     0.2509376208857003,
+     7,
+     3
+    ],
+    "median_ttft_ms": [
+     0.03808546660405218,
+     7,
+     3
+    ],
+    "output_tput_per_gpu": [
+     0.18310378679218298,
+     7,
+     3
+    ]
+   },
+   "F1 same host": {
+    "median_itl_ms": [
+     0.0020184893034255495,
+     33,
+     15
+    ],
+    "median_tpot_ms": [
+     0.0017827705475906568,
+     33,
+     15
+    ],
+    "median_ttft_ms": [
+     0.004876079966860654,
+     33,
+     15
+    ],
+    "output_tput_per_gpu": [
+     0.001547354159868063,
+     33,
+     15
+    ]
+   },
+   "F2 neighbours": {
+    "median_itl_ms": [
+     0.00471141662969218,
+     30,
+     14
+    ],
+    "median_tpot_ms": [
+     0.004295025310029935,
+     30,
+     14
+    ],
+    "median_ttft_ms": [
+     0.02640509893037308,
+     30,
+     14
+    ],
+    "output_tput_per_gpu": [
+     0.0048832106693399695,
+     30,
+     14
+    ]
+   }
+  },
+  "vllm-ci-perf": {
+   "F1 (proxy: Source A all repeats)": {
+    "median_itl_ms": [
+     0.002019865215413474,
+     40,
+     18
+    ],
+    "median_tpot_ms": [
+     0.0026901667718747307,
+     40,
+     18
+    ],
+    "median_ttft_ms": [
+     0.0053140240388327535,
+     40,
+     18
+    ],
+    "output_tput_per_gpu": [
+     0.0023902498177444157,
+     40,
+     18
+    ]
+   },
+   "F2 neighbours": {
+    "median_itl_ms": [
+     0.003473658462907877,
+     29,
+     7
+    ],
+    "median_tpot_ms": [
+     0.018885924768161876,
+     29,
+     7
+    ],
+    "median_ttft_ms": [
+     0.02979625705795593,
+     29,
+     7
+    ],
+    "output_tput_per_gpu": [
+     0.013052384676846444,
+     29,
+     7
+    ]
+   }
+  }
+ }
+}

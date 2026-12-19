@@ -196,6 +196,16 @@ settings:
       FLASHINFER themselves).
     citations:
       - "InferenceX /api/v1/server-log?id=<record>&file=server.log, the 6 MiniMax-M2.5 TP8+EP dev records"
+  - model: minimax-m3-mxfp8
+    id_regex: '^ix-minimax-m3-mxfp8-'
+    settings: {moe_backend: marlin}
+    derivation: >-
+      Dispatched by the run. The MiniMax-M3 image's server.log reads "Using MARLIN MxFp8 MoE backend"
+      (CONFIG_AUDIT.md section 3b, MoE kernel row). BLIS cannot state moe_backend (not_modelled), so
+      run_e2e.py forwards it to the step recipe only (stepir.py --recipe-settings), whose MXFP8 MoE has
+      a Marlin MxFp8 lowering; BLIS's own scenario is unchanged.
+    citations:
+      - "InferenceX /api/v1/server-log?id=<record>&file=server.log, the MiniMax-M3 dev records ([mxfp8.py] line)"
   # sampling: the request's sampling as the run's client sent it and the server resolved it (read by the
   # step recipes as settings.sampling; CONFIG_AUDIT.md section 3g). Every dev and held-out cell has one rule.
   - id_regex: '^ix-'
