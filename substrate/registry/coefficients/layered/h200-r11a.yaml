@@ -1,9 +1,11 @@
 # Layered step-pricing core: θ of record for H200 (DESIGN_R4 Layer 1, R10).
 #
 # This set belongs to the layered core alone (substrate/kernel/layered). It lives in its own
-# namespace, coefficients/layered/, which today's cost model never reads: a scenario names its
-# coefficient sets by name under coefficients/, and the embedded registry
-# (substrate.RegistryPatterns) holds coefficients/*.yaml only. No file of today's core is edited.
+# namespace, coefficients/layered/, which today's cost model never reads. The embedded registry
+# holds it (substrate.RegistryPatterns names coefficients/layered/*.yaml), and the loader keeps it
+# apart from the sets a scenario names (dataset.Registry.Layered): a scenario's coefficients:
+# list cannot name it, and only a deployment whose pricing block selects the layered core reads
+# it (load.Data.LayeredSets). No file of today's core is edited.
 #
 # Seed: the round-3 θ of record, breadth-h200_sxm-r11a-physical-safe.json, forms.waves.theta,
 # mapped term by term (the entry name is launch.py's θ name). The fit stores log θ in SI units;
