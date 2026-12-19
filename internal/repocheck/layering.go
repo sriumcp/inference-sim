@@ -60,7 +60,9 @@ var Table1 = []Component{
 	// harness import substrate/kernel, and core/vllm's RecordSelected imports substrate/load. The
 	// exact package list is held in both directions by engines/vllm/imports_test.go
 	// (declaredSubstrateExceptions); this row only keeps the edge from reaching any other component.
-	{"engine module vllm", []string{"engines/vllm/..."}, []string{"substrate/contracts/...", "substrate/kernel", "substrate/load/..."}},
+	// The round-3 step-IR evaluator's tests (vllmengine/expstep) hold the layered core's composer
+	// to its prices (substrate/kernel/layered, EXPERIMENTAL) until W4 deletes the evaluator.
+	{"engine module vllm", []string{"engines/vllm/..."}, []string{"substrate/contracts/...", "substrate/kernel", "substrate/kernel/layered/...", "substrate/load/..."}},
 	{"engine module sglang", []string{"engines/sglang/..."}, []string{"substrate/contracts/..."}},
 	// The ledger and the substrate's own tools are substrate code: they may read any substrate
 	// package, and (by having no row for them) nothing of the simulator or an engine.

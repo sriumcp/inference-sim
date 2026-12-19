@@ -62,6 +62,10 @@ type Model struct {
 	// the last batch priced (the engine asks for each batch twice: StepTime and StageTimes)
 	last  [][2]int
 	lastT float64
+
+	// trace, set only by composer_parity_test.go, receives the step's overlapping lanes as
+	// price composes them: device G (lane 0), host H then chain (lane 1), update (lane 2).
+	trace func(lane int, x float64)
 }
 
 // Path and SHA256 identify the file the model was read from.
@@ -427,6 +431,12 @@ func (m *Model) price(reqs []engine.Scheduled) float64 {
 		}
 	}
 	upd := (m.update[0] + m.update[1]*fB) * m.tPy
+	if m.trace != nil {
+		m.trace(0, G)
+		m.trace(1, H)
+		m.trace(1, chain)
+		m.trace(2, upd)
+	}
 	t := math.Max(math.Max(G, H+chain), upd)
 	if math.IsNaN(t) || t <= 0 || math.IsInf(t, 0) {
 		panic(fmt.Errorf("expstep: %s: step price %v for %d requests, %d tokens (an IR table entry the lowering did not reach)", m.path, t, g.B, g.T))
