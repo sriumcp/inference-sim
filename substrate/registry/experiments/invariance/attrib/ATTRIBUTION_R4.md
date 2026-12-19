@@ -34,10 +34,10 @@ bound on its gain, additive across disjoint rows; `decompose.py`). "Rerun" is a 
 | # | mechanism | layer | owner | cells | evidence | estimated gain | proposed fix |
 |---|---|---|---|---|---|---|---|
 | 1 | **A1 run's MoE backend never reached the recipe.** `expressible()` drops env/keys BLIS can't state; the IR init is BLIS's. gpt-oss lost `VLLM_MXFP4_USE_MARLIN=1` (priced on OAI Triton, the run used Marlin MXFP4); M3's Marlin MxFp8 was never stated; MM2.5 TP4 lost `moe_backend=triton` + DeepGEMM/FI-blockscale env; `sampling` never forwarded | L6 config (harness) | **W6a, done** (`91ba96bd7`) | 65 IX (gpt-oss 43, M3 22) + MM2.5 12 | gpt-oss TP1 8k prefill: Triton 175 ms, Marlin 357 ms, measured c4 TTFT 353 ms; server.log names Marlin | share: IX TTFT 76%, tput 72%. Rerun (83 cells): IX TTFT 34.1 -> 15.0%, tput 16.0 -> 12.0%, TPOT 13.6 -> 13.6% (bias -11 -> +7%), ITL 9.6 -> 15.0% (A9 exposed) | done: `stepir.py --recipe-settings`, run_e2e forwards what BLIS did not state; derived rule M3 marlin |
-| 2 | **A9 Marlin MXFP4 MoE decode over-priced** (exposed by A1). B=16 decode: Marlin 348 us/MoE layer (~37% of HBM peak for the ~620 MB of experts read) vs Triton 216 us; measured ITL matches the Triton-priced step | L3/L4 kernel (`lower_marlin`, guessed=1) | layered core | 43 gpt-oss (+M3 decode) | gpt-oss TP1 8k: after A1 ITL c4 +19%, c16 +37..+54%; no kernel rows exist for the gpt-oss MXFP4 Marlin path (oracle/mxfp4.py, I x128 / H x256); other Marlin MXFP4 families fit at 6.8-9.5% | ITL/TPOT/tput on gpt-oss back to the round-3 level or better (~IX ITL -3..-5 pts after A1) | kernel rows for Marlin MXFP4 MoE at M <= 64 on H200 (CI kernel bench); then fix the block_size_m / tile choice or the waves bandwidth term in `lower_marlin` |
-| 3 | **A10 CI admission at c128** (section 6: protocol and capacity rule match; Qwen3.5 queue cap missing; Kimi capacity unlogged; Gemma follows A7) | L6 KV (port, unconfirmed) + data | engines/vllm owner + data | 17 CI | both pricers miss CI TTFT the same way (gemma -50/-45, kimi -23/-15, gpt-oss -46/-27..-40, qwen3.5 -98/-98). Sim reps 2-3 hit 99% (gpt-oss) / 96-98% (qwen3.5) of the prefix; measured TTFT is 2x (gpt-oss) to 19x (qwen3.5) the sim's cold rep. Gemma/Kimi get no hits in sim and still queue less than measured | CI TTFT up to its whole 50% (A6 overlaps qwen3.5) | CI server.log (GPU KV cache size, prefix-cache hit rate per rep) settles it; the logs are 403 today (CONFIG_AUDIT). Then: the SWA/GDN prefix-hit rule (vLLM hybrid KV manager) and KV capacity at the pin |
+| 2 | **A9 gpt-oss Marlin decode over-priced: NOT the Marlin lowering (section 8.2).** `lower_marlin` + r11a predicts the measured Marlin MXFP4 kernel rows (v0.24, same kernel source as v0.21) at median log(pred/meas) +0.007, +0.03 at T<=5; the gpt-oss step after A1 stays +17% (c<=4) to +37..54% (c16) | open: L6/L5 step composition for gpt-oss, not L3/L4 | layered core | 43 gpt-oss | B=4 Marlin 129 us/layer vs measured-row equivalent ~134 us; B=16 348 us | ITL/TPOT on gpt-oss | per-op attribution of one gpt-oss decode step (trace tier); the mma_trans count fix (8.2) waits for a theta refit |
+| 3 | **A10 CI admission at c128: capacity knife-edge, not a port bug (section 8.3).** Align-mode split and hybrid hit rule are oracle-diff-tested at the pin (sched goldens `mamba-align-*`, pass); the 159 image commits do not touch them. In BLIS, KV capacity -5.5% (util 0.95: 6.00M -> 5.66M tokens) flips Qwen3.5 whole-run hits 43% -> 0% (LRU sequential scan over warm-ups + 256 prompts) and throughput 530 -> 334 tok/s/GPU (measured ~317-330) | L6 memory accounting (+-5%) + data | data (server.log KV size) | 17 CI | TTFT stays -95% at u95: a queue mechanism remains open | CI tput (qwen3.5 +60% -> ~+5%) once capacity is known | CI server.log "GPU KV cache size"; not stateable as a fix without it |
 | 4 | **A4 M3 prefill kernels** (cute_dsl MoE priced as Triton; MXFP8 as bf16 over 1-byte weights; MSA lowered at v0.24 params; all guessed) | L3/L4 kernel | layered core | 22 IX | excess grows with ISL, ~1/TP; Marlin (A1) adds 70 ms at 8k (217 -> 288) but measured is 448-525 ms | IX TTFT share 29% before A1; after A1 the M3 TTFT ratio moves only 0.51 -> 0.55 (TP8): A4 is the remaining driver | kernel rows for MSA prefill and Marlin MxFp8 MoE at M >= 1k; CI trace tier for the op sequence of the custom image |
-| 5 | **A2 PIECEWISE decode host over-counted** (MM2.5 TP4). H = 14.2 ms > G = 8.05: `kv_write` carries the whole eager attention path, 41 units/layer (20 bindings + 21 frames at FRAME_UNIT 1, each 2.96 us) = 7.9 ms; piece glue 125 x 13 = 4.8 ms. Measured ITL 7.9-8.7 ms bounds H <= ~8 ms | L6 host counts + θ HostCPU (`t_frame`) | layered core | 12 IX | ITL +70..+85% at c1-c16 (BLIS +6..+11%); computed: frames at 0.03 unit (about 90 ns) give H = 6.2 ms, step = G = 8.05 ms | IX ITL share 31%, TPOT 25% | identify `t_frame` (rejected in round 3 for lack of identifiability) with a host-side CPU trace (py-spy/nsys CPU timeline) of one PIECEWISE decode step and one eager prefill step; DSV4 v0.21 eager prefill (currently right) is the counter-check |
+| 5 | **A2 MM2.5 TP4 PIECEWISE decode host over-PRICED, not over-counted (section 8.1).** Counts at the pin match the recipe (piece glue 1 + 12; FA attention pair ~20 + 21; the FlashInfer-XQA pair the run states is larger). The earlier "4x over-count" compared the pair count with the kv-update half and was wrong | θ HostCPU (`t_frame`, a cheap metadata-binding class) | layered core (θ) | 12 IX | ~4150 host units per step; measured ITL needs <= ~1.9 us per unit vs t_pyop 2.96 | IX ITL share 31%, TPOT 25% | identify `t_frame` (CPU microbenchmark on the serving CPU class, or PIECEWISE-vs-FULL step pairs); W4 carries counts in three classes |
 | 6 | **A7 Gemma-4 decode at B=128, d=512 FA4 fp8-KV dequant (guessed)** | L3/L4 kernel (attention) | layered core | 5 CI | hook decode 36.6 ms, BLIS 99.4 ms; measured ITL implies ~53 ms; global layers d 512 run FA4 SM90 fp8_kv_dequant, lowering guessed (`dep`, combine tile) | CI ITL share 62%, TPOT 62%, tput 45% | FA4 SM90 d=512 fp8-KV decode kernel rows |
 | 7 | **A5 TP8 MLA/EP decode over-priced** (Kimi-K2.5, DSV4 v0.21 at c >= 4) | L3/L4 kernel or collectives | layered core | 14 IX | decode hook/BLIS 1.10-1.36; ITL +9..+35% (BLIS -11..+5%) | IX ITL share 15% | per-op step attribution on FPM-style decode rows for an MLA model (none in dev); MLA decode + NCCL ~12 us fixed cost (ROUND3 §7.6) |
 | 8 | **A3 eager (compile-off, breakable) prefill host not counted** (DSV4 v0.25.1). 512-token chunk: G 72.7, H 20 ms; v0.21 prices about 228 ms/chunk from 3599 eager launches, and both measure about 230 ms. `compose` skips `piece_pyops` for breakable graphs and the recipe counts no per-module Python for compile-off prefill | L6 host counts (recipe) | layered core | 3 IX (+ r4 DSV4 cell) | TTFT -60%, mixed hook/BLIS 0.37 | IX TTFT share 5% | count the eager module-forward framework ops for compile-off prefill as v0.21's recipe does (code analysis, `vllm-0.25.1` recipe) |
@@ -148,15 +148,9 @@ host counts (layered core), not a harness or cell error.
 
 **A2/A3 host counts** (`attrib/host_counts_l6.json`, the L6 host-action form DESIGN_R4 section 2 names):
 - PIECEWISE pieces = 2*NL+1, confirmed at the pin (`compilation.py:971-995,1357,1385`).
-- The kv-cache update op outside a graph is 5 bindings + 6 frames per layer (counted, `attention.py:761-829`,
-  `flashinfer.py:3327-3380`). The recipe attaches 20 + 21 there (`EAGER['attn']`), 4x the bindings.
-- Piece glue (1 + 12 per piece in the recipe), the FlashInfer decode forward, and the eager module-forward chain of
-  compile-off prefill are bounded but not counted (status estimated/open).
-
-Re-pricing MiniMax-M2.5 TP4 decode with the counted kv-update (5 bindings, 6 frames) instead of 20 + 21 removes
-62 x (15 + 15 x FRAME_UNIT) x t_pyop. At FRAME_UNIT 1 that is 5.5 ms: H falls from 14.2 to 8.7 ms, so the step goes from
-14.6 to max(8.05, 8.7 + 0.4) = 9.1 ms against 7.9-8.7 ms measured. Even at the frame price that round 3 left
-unidentified, most of A2 is a count error at L6. The rest is the frame price.
+- The kv-cache update op outside a graph is 5 bindings + 6 frames per layer. **Correction (section 8.1):** the recipe's
+  `EAGER['attn']` (20 + 21) counts both split ops (kv update and attention forward) at one site, and the pin's pair is
+  ~17-21 + 23-26 for FA. The earlier "4x over-count" and the 14.6 -> 9.1 ms re-pricing were wrong. A2 is the unit price.
 
 **t_frame identifiability.** Not from kernel rows: bindings and frames co-vary at a fixed ratio per op family
 (round 3: corr -0.95, t_frame at its 1 ns floor). It becomes identifiable from either (1) a CPU-only host
@@ -164,6 +158,60 @@ microbenchmark on the serving CPU class (θ `HostCPU` scope): a chain of k no-op
 meta/CPU tensors, varying k at fixed bindings; or (2) step rows that differ only in frames, e.g. the same model's
 PIECEWISE vs FULL decode at equal batch, once the trace tier gives exact counts. Both keep θ hardware-only, and
 the counts stay engine facts (invariance test).
+
+## 8. Round-4 fix pass (coordinator items A2, A9, A10): counts and rules for W4
+
+Dev score per metric, BLIS today vs new: **unchanged from section 3** (IX TTFT 13.9 / 15.0, ITL 9.8 / 15.0, TPOT 7.3 / 13.6,
+tput 6.8 / 12.0; CI 45.3/22.3/20.2/16.1 vs 50.5/15.3/9.9/40.5). None of the three items yields a principled recipe-path fix: the
+code says the recipe's counts and the Marlin lowering are right at the pin, and the A10 gap is capacity data. Nothing was
+rescored because nothing changed.
+
+### 8.1 A2: L6 host counts at the pin (`attrib/host_counts_l6.json`, now counted)
+| action (per layer or per piece) | bindings | frames | cite @3b3ffc977c | recipe |
+|---|---|---|---|---|
+| piece replay glue (per piece, 2·NL+1 pieces) | 1 | 10-12 | `compilation/cuda_graph.py:230-325`, `forward_context.py:29`; pieces `config/compilation.py:971-995,1357,1385` | 1 + 12, keep |
+| kv update split op (FA) | 5 | 6 | `attention.py:761-829`, `flash_attn.py:1572-1594` | inside `EAGER['attn']` |
+| attention split op, FA3 forward | 12-16 | 17-20 | `breakable_cudagraph.py:75-110`, `kv_transfer_utils.py:15-60`, `attention.py:845-878`, `flash_attn.py:1311-1570`, `torch_utils.py:158-181,988` | pair 20 + 21, keep |
+| attention split op, FlashInfer XQA decode (sm90) | ~30-35 | ~25-28 | `flashinfer.py:1197-1243,1567-1573,2613-2700,3086-3230` | priced as FA (gap; under-count) |
+Rule for W4: carry each count in three classes, {aten op dispatch, tensor metadata/view binding, Python frame}, and price them by
+separate HostCPU terms. At one price (t_pyop 2.96 us), MM2.5 TP4 decode carries ~4150 units (H 14.2 ms); measured ITL 7.9-8.7 ms
+bounds the mean unit at <= ~1.9 us. So the residual is the unit price, which a CPU microbenchmark or PIECEWISE-vs-FULL step pairs identify.
+
+### 8.2 A9: Marlin MXFP4 MoE at the pin (`breadth/lower_moe.py` lower_marlin, unchanged)
+- Kernel source v0.21.0 and v0.24.0 are the same apart from the libtorch_stable move (`git diff`: only checks and messages in
+  `ops.cu`). The MXFP4 rounding is the same at v0.21.0 (`oracle/mxfp4.py:561-589`: I x128, H x256 on CUDA).
+- Thread config (`ops.cu` determine_exec_config), block_size_m (`marlin_moe.py:317-323`) and dequant (`dequant.h:433-470`, bf16
+  FE2M1f with skip_flop false: 7 int + 2 bias HMUL2; plus 2 scale HMUL2 per 4 weights = 11 instr = 5.5 ops/elem at 2 ops/issue) are
+  as lowered.
+- One count is not: block_size_m 8 runs `mma_trans` (`marlin_template.h:1142-1152`, `marlin_mma.h:78-126`). That is one m16n8k16
+  per 16 weight columns where a 16-row block runs two, so the tensor work per tile is 8 rows. Applied at r11a, it makes the measured
+  Marlin rows under-predict by 12-17% at T <= 512 (median: mxfp4 +0.007 -> -0.087, int4 +0.039 -> -0.088). r11a's `eps_mma2` has
+  absorbed the doubled MMA, so the fix belongs with a θ refit (W4 / refit owner), not alone. Reverted.
+- With the lowering validated on measured rows (gpt-oss B=4 Marlin 129 us/layer against the ~134 us that the measured E=896 row at
+  T=1, scaled by weight bytes, implies), the gpt-oss post-A1 ITL excess is not in the MoE kernel. Open: per-op attribution of a
+  gpt-oss decode step.
+
+### 8.3 A10: align-mode scheduling and the Qwen3.5 queue
+- Port fidelity: `engines/vllm/core/sched/mamba_split.go` is derived from `scheduler.py:461-499,597-700@3b3ffc97`, and the
+  oracle goldens (`mamba-align-*`, `mamba-ckpt-*`, `mamba-fuzz-*`, nemotron-like and kimi-k3-like) pass (`go test ./engines/vllm/core/sched/`).
+  The 159 commits from the pin to the CI image touch Mamba only for spec-decode and external hits (#70829, #70743) and a ROCm
+  kernel. **No fidelity bug, so no issue was filed** (fidelity rule: a settings or translation cause comes first).
+- Both engines cache the state at the prompt checkpoint 8064 = 14 x 576 (`get_reusable_prefix_length`; internal checkpoint or
+  aligned split). A rep therefore leaves about 16 attention + ~9 GDN state blocks per request in the LRU free queue.
+- BLIS counterfactual (BLIS today, `gpu_memory_utilization` knob):
+
+| util | KV tokens | whole-run hit | TTFT ms | TPOT ms | tput tok/s/GPU |
+|---|---|---|---|---|---|
+| 1.0 (pin default) | 5,996,614 | 43% | 393 | 29.5 | 530 |
+| 0.95 | 5,664,001 | 0% | 930 | 45.5 | 334 |
+| 0.92 | - | 0% | 916 | 45.5 | 334 |
+| 0.88 | - | 0% | 1072 | 45.5 | 334 |
+| measured | (unlogged) | - | ~16-19 s | ~35 | ~317-330 |
+
+  A 5.5% capacity cut flips the run into the LRU sequential-scan regime (0 hits) and lands throughput on the measured value. The
+  cell's error is then a capacity question at the +/-5% level (weights, activation peak, CUDA graphs), settled only by the
+  server.log "GPU KV cache size". The measured 16-19 s TTFT is not reproduced even with 0 hits, so a queue mechanism stays open
+  (A6 overlap). This is not a knob fix: stating util 0.95 would be fitting the cell.
 
 ## 4. Round-4 cells
 
