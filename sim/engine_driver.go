@@ -245,6 +245,8 @@ type EngineDriver struct {
 	// delta drives an engine that states deltas (deltaDriver).
 	delta         deltaDriver
 	groupInFlight []groupBatch
+	// windowSteps counts the step ends run inside an earlier event (ProcessNextEventWithin).
+	windowSteps int
 }
 
 type driverReq struct {

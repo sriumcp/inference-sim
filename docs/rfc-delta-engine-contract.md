@@ -35,10 +35,15 @@ identical, and metrics differ by at most 1e-9 relative.
 - heap layout;
 - macro-stepping on top.
 
-**Scope out:**
-- SGLang's event form: it keeps the full-batch path, and the driver adapts;
-- DP groups, pipeline parallelism, speculative decoding, Mamba, KV connectors and LoRA. A step
-  involving any of these takes the per-step path (see *Fallback*).
+**Scope in, every feature (maintainer decision, step 6):** macro-stepping (H6) covers DP groups
+(with expert parallelism), pipeline parallelism, speculative decoding and MTP, Mamba/hybrid
+models, KV connectors and offload, P/D, LoRA and SGLang. It runs the same per-step code, so no
+feature needs its own window rule (see H6).
+
+**Scope out, for the engine's event form (H3) only:** DP groups, pipeline parallelism,
+speculative decoding, Mamba, KV connectors and LoRA still state full batches to the driver, and
+SGLang keeps the full-batch path. That is a cost, not a fidelity limit: their steps are exact and
+macro-stepped. Extending H3 to them is open; H6's measurement (below) bounds what it can buy.
 
 **Modeling decisions.** None change. The event form is a different evaluation order of the
 same vLLM decisions (`vllm/v1/core/sched/scheduler.py:817-1087, 2004-2041@3b3ffc97`).
@@ -149,10 +154,34 @@ same vLLM decisions (`vllm/v1/core/sched/scheduler.py:817-1087, 2004-2041@3b3ffc
 - **Evidence:** byte identity, plus allocation benchmarks.
 
 **H6 Macro-stepping.**
-- **Responsibility:** with steps costing O(1), advance through windows with no event and no
-  arrival in one call. Each step is still priced, because the totals change by count every
-  step.
-- **Evidence:** the same differential coverage, plus `winstat` windows.
+- **Responsibility:** an instance event runs the instance's later events inside it while the
+  host can prove the loop would have run each of them next with nothing in between
+  (`sim.EngineDriver.ProcessNextEventWithin`, `sim/cluster/macro_step.go`). Each step is still
+  scheduled, priced (by its own call, so its time is the per-step float result) and applied by the
+  same code in the same order, so every decision and time is the per-step one by construction.
+- **Window bound, composed:** the window runs its next event at t only when every part allows it.
+  Driver parts (`driverBounds`): the event runs (not a dropped no-op); the engine has not refused.
+  Host parts (`windowBounds`): t is within the horizon; no cluster event at or before t (arrivals,
+  router scrapes and ticks, transfers, plugin and autoscaler wakes; cluster events win ties);
+  no other instance's event at or before t; no progress snapshot due; no completion, drop,
+  timeout or recorded completion on the event's members (a DP replica's ranks) since the window
+  began; no drain, gateway abort, plugin error or token release pending. Every feature's events
+  are queue entries, so a feature bounds windows by queueing events: a KV transfer's completion,
+  an adapter load, a rank's step, a stage drain. Nothing feature-specific is in the bound.
+- **Fallback:** none by feature. A window ends at the first part that refuses; the next event
+  then runs from the host's loop, as before.
+- **Evidence:** a rapid differential test (macro vs per-step, compat engines; random arrivals,
+  bursts, caps, KV sizes, seats, horizons, progress snapshots, arrivals tied to window instants)
+  with an oracle that rescans every queue for each windowed event; a CLI differential test per
+  feature (DP+EP, PP, MTP, offload, P/D, hybrid, LoRA, cluster, closed loop, SGLang, replay with
+  INV-13); byte identity on the bench matrix; mutation checks on each bound.
+- **Finding:** windows are short. The embedded router scrapes each instance every 50 ms and
+  decode steps take 6-80 ms, and arrivals bound them too, so 0-76% of instance events run in a
+  window and each saves only the host loop's per-event work; the engine's per-step cost
+  (O(running), mostly the scheduler's per-request output append) is unchanged. Measured
+  speedup is about x1.0-1.1. A larger gain needs both an engine that advances steady decoders
+  lazily across a window (per-request state touched only at events) and scrapes answered as of
+  their time, so that read-only scrapes stop bounding windows.
 
 ## 3. Trade-offs
 
