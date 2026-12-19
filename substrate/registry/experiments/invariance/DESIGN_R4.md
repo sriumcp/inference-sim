@@ -193,6 +193,44 @@ Rules:
    declared window. We never run GPU traces on the Mac or in CI. The CI "trace tier" (§8.2) is a
    CPU-only meta-device forward that records the op sequence. It launches no kernels.
 
+### 2.7 Interpolation (revision 2.4, maintainer-allowed; accuracy is the test)
+
+Interpolation is allowed where it is the most accurate principled choice. Three places:
+
+1. **Engine-defined lookup (L4/L6): port the engine's rule, not ours.** Where the engine itself does
+   a nearest-key or bucketed lookup, we port that lookup exactly. Examples:
+   - fused-MoE tuned-config JSON keyed by M;
+   - CUDA-graph capture sizes;
+   - FlashInfer planner buckets.
+
+   Interpolating there would be a fidelity bug.
+2. **Measured kernel surfaces (L3, timing).**
+   - **What it is:** a per-kernel correction surface fitted to measured kernel rows, interpolated
+     over the problem's shape coordinates.
+   - **Form:** multiplicative on the θ-model price, monotone, log-space, piecewise-linear over a
+     declared grid.
+   - **Key:** only by the L2 identity (library, version, variant, arch, code hash, toolchain) and the
+     hardware. Never by model or engine name, so it is reused wherever that exact kernel runs.
+   - **Where it applies:** only inside the convex hull of measured shapes. Outside the hull the θ
+     model stands alone, and Trust says which applied.
+   - **Admission:** a surface is admitted only if leave-one-shape-out cross-validation on its kernel
+     rows beats the θ model alone, with the gate declared in PREREG before the fit.
+   - **Never on e2e data:** step and e2e residuals are never interpolated. They are attributed to a
+     layer (§8.3).
+   - It is stored as registry data in the layered namespace, with provenance to each measured row.
+3. **Run-time memo interpolation (speed).** The memo may price a smooth-in-shape problem (for
+   example attention cost over context length) on a declared grid and interpolate between grid
+   points. Conditions:
+   - the bound on interpolation error is measured and declared per problem kind;
+   - results stay deterministic, because the grid is fixed by the problem kind, not by history;
+   - it applies only where the measured error is below 0.1% of step time.
+
+   Exact pricing remains the reference: the memo-on vs memo-off test compares the two within the
+   declared bound.
+
+Any interpolation must improve held-out accuracy at its own level and must not worsen the levels
+above (§2.3.3). Otherwise it is removed.
+
 ## 3. Step inputs and exactness
 
 - The layered core consumes the existing `Batch` (`Decodes`, `PadTokens`) and the exact
