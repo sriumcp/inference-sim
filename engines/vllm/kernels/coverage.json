@@ -2,6 +2,8 @@
   "comment": "Input of gen_kernel_impls.py coverage: every primitive the pinned vLLM launches, as kernel_impls rows for the layered cost model (kernel_impls_layered.json). A row's kernels are regexes over the mangled kernel names a profiler records; its selected_by are (path, line regex) anchors in the engine tree, resolved to path:line@commit at generation. basis binary rows take their hash inputs from the kernel facts (registry/kernelfacts) group of facts_variant, or from hash_inputs when the wheel is not read; basis source rows hash the paths' git objects at the library's commit. estimated marks a row whose kernels are built at run time (Triton, CuTe DSL, NVRTC, driver PTX JIT) or read from a proxy build, so their resources come from rules, not from a shipped cubin.",
   "engine": {"kind": "vllm", "version": "0.35.0+3b3ffc977c2a", "commit": "3b3ffc977c2acdaebfd3b02ac61ad88584266408"},
   "archs": ["sm_100a", "sm_90a"],
+  "compare": {"commit": "8ca766326652caf4b8e50d1b9118d8a22f6adc73", "why": "InferenceX OperatorX records kernels at this commit (1475 before the pin); a row whose identity is unchanged there is an L4 observation of the pin"},
+  "candidate_lists": "vllm/model_executor/kernels/linear/__init__.py",
   "libraries": [
     {"name": "cublas", "version": "13.4.0.1", "pin": ["requirements/cuda.txt", "^torch=="], "source": null,
      "origin": "nvidia-cublas 13.4.0.1 (cuda-toolkit[cublas]==13.2.1, required by torch 2.14.0+cu132 METADATA sha256:589099233eca4436fbf69129041aecce59b1d562fe759ccd7d3e14c42179a5dc)"},
@@ -204,7 +206,7 @@
     {"primitive": ["all_reduce"], "selection": "all-reduce backend SYMM_MEM (PyTorch symmetric memory)", "library": "pytorch", "variant": "symmetric_memory",
      "basis": "binary", "hash_inputs": ["@pytorch"], "toolkit": "cuda 13.2",
      "selected_by": [["vllm/distributed/device_communicators/symm_mem.py", "import torch\\.distributed\\._symmetric_memory as torch_symm_mem"]],
-     "kernels": ["^_ZN\\d+c10d\\d+symmetric_memory", "^_ZN\\d+_GLOBAL__N__\\w+_CUDASymmetricMemory", "^_Z\\d+barrier_on_stream_kernel"]},
+     "kernels": ["^_ZN\\d+c10d\\d+symmetric_memory", "^_ZN\\d+_GLOBAL__N__\\w+_CUDASymmetricMemory", "^_ZN\\d+_GLOBAL__N_\\w*?\\d+two_shot_all_reduce_kernel", "^_Z\\d+barrier_on_stream_kernel"]},
     {"primitive": ["all2all"], "selection": "FlashInfer MoE all-to-all", "library": "flashinfer", "variant": "moe_alltoall", "archs": ["sm_100a"],
      "basis": "binary", "facts_variant": "trtllm_gen_bmm",
      "selected_by": [["vllm/distributed/device_communicators/all2all.py", "allow_mnnvl="]],

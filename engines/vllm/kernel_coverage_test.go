@@ -12,10 +12,14 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/ianlancetaylor/demangle"
+
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/kernelimpls"
+	"github.com/inference-sim/inference-sim/substrate/kernel/kernelfacts"
 )
 
 // kernel_impls_layered.json is the coverage table of the layered cost model: every primitive the
@@ -351,10 +355,9 @@ func recordedNames(t *testing.T, gpu string) []string {
 
 // Every kernel the vLLM CI recorded at the pin on H200 (committed), H100 and B200 (cached)
 // resolves to a coverage row, a Triton kernel of the tree, or a BASIS.md exclusion with a reason
-// and an issue; and every exclusion is used, so none outlives the names it was written for.
+// and an issue.
 func TestEveryRecordedKernelResolves(t *testing.T) {
 	r := newResolver(t)
-	used := map[string]bool{}
 	for _, gpu := range []string{"h200", "h100", "b200"} {
 		t.Run(gpu, func(t *testing.T) {
 			names := recordedNames(t, gpu)
@@ -366,9 +369,6 @@ func TestEveryRecordedKernelResolves(t *testing.T) {
 				switch how := r.resolve(n); how {
 				case "":
 					miss = append(miss, n)
-				case "row", "triton":
-				default:
-					used[how] = true
 				}
 			}
 			if len(miss) > 0 {
@@ -376,13 +376,6 @@ func TestEveryRecordedKernelResolves(t *testing.T) {
 					len(miss), len(names), gpu, miss[:min(len(miss), 5)])
 			}
 		})
-	}
-	if len(used) > 0 {
-		for _, e := range r.excl {
-			if !used[e] {
-				t.Errorf("BASIS.md excludes %s, which no recorded kernel needs", e)
-			}
-		}
 	}
 }
 
@@ -411,6 +404,192 @@ func TestEveryRowRegexMatchesARecordedKernel(t *testing.T) {
 			if !slices.ContainsFunc(names, rx.MatchString) {
 				t.Errorf("%s (%s): regex %s matches no recorded kernel", c.Selection, c.Variant, k)
 			}
+		}
+	}
+}
+
+const operatorX = "kernels/operatorx_8ca76632.json.gz"
+
+// Every kernel name InferenceX OperatorX recorded under vLLM 8ca76632 (1475 commits before the
+// pin, same torch and CUDA, so the same cuBLAS and NCCL) resolves like a name recorded at the
+// pin, and every linear-kernel class it reports selecting is one the pin can still select: a
+// candidate its model_executor/kernels/linear lists name, or a *LinearKernel class it defines
+// (a model's own, such as DeepSeek V4.1's decode GEMV). The older engine selecting a class the
+// pin cannot is a selection the coverage has no row for. The scheme word names the quantization
+// method, not a kernel, so it is not a class.
+func TestEveryOperatorXKernelAndSelectionResolvesAtThePin(t *testing.T) {
+	r := newResolver(t)
+	var tn struct {
+		CandidateClasses []string `json:"candidate_classes"`
+		LinearKernels    []string `json:"linear_kernel_classes"`
+		Compare          struct {
+			Commit string `json:"commit"`
+		} `json:"compare"`
+	}
+	readGzipJSON(t, tritonNames, &tn)
+	var ox struct {
+		Commit string `json:"commit"`
+		Rows   []struct {
+			GPU      string            `json:"gpu"`
+			Op       string            `json:"op"`
+			Selected map[string]string `json:"selected"`
+			Names    []string          `json:"names"`
+		} `json:"rows"`
+	}
+	readGzipJSON(t, operatorX, &ox)
+	if ox.Commit != tn.Compare.Commit {
+		t.Fatalf("OperatorX rows are at %s but the coverage deltas are against %s", ox.Commit, tn.Compare.Commit)
+	}
+	if len(ox.Rows) == 0 || len(tn.CandidateClasses) == 0 {
+		t.Fatal("no OperatorX rows or no candidate classes")
+	}
+	known := knownQualifiedNames(t, r)
+	var miss []string
+	classes := 0
+	for _, row := range ox.Rows {
+		for _, n := range row.Names {
+			if strings.HasPrefix(n, "Memcpy ") || strings.HasPrefix(n, "Memset ") {
+				continue // the profiler's copy and fill records: runtime operations, no kernel
+			}
+			if r.resolveDemangled(n, known) == "" {
+				miss = append(miss, row.GPU+" "+row.Op+": "+n)
+			}
+		}
+		for k, c := range row.Selected {
+			if k == "scheme" {
+				continue
+			}
+			classes++
+			if !slices.Contains(tn.CandidateClasses, c) && !slices.Contains(tn.LinearKernels, c) {
+				t.Errorf("%s %s selects %s (%s), which the pin neither lists as a candidate nor defines", row.GPU, row.Op, c, k)
+			}
+		}
+	}
+	if classes == 0 {
+		t.Error("no OperatorX row reports a selected class")
+	}
+	slices.Sort(miss)
+	miss = slices.Compact(miss)
+	if len(miss) > 0 {
+		t.Errorf("%d OperatorX kernels resolve to no row, Triton kernel or BASIS.md line; first: %v", len(miss), miss[:min(len(miss), 8)])
+	}
+}
+
+// qualifiedName is the qualified function name of a demangled kernel signature, without its
+// return type, template arguments and parameters: what demangle.NoParams|NoTemplateParams prints
+// for the mangled name.
+func qualifiedName(sig string) string {
+	const anon = "(anonymous namespace)"
+	s := strings.ReplaceAll(strings.TrimPrefix(sig, "void "), anon, "\x00")
+	if i := strings.IndexAny(s, "<("); i >= 0 {
+		s = s[:i]
+	}
+	return strings.ReplaceAll(s, "\x00", anon)
+}
+
+// knownQualifiedNames maps the qualified name of every mangled name the coverage has seen (the
+// committed H200 recording and every kernel of the committed facts) to how that name resolves.
+func knownQualifiedNames(t *testing.T, r *resolver) map[string]string {
+	t.Helper()
+	var mangled []string
+	mangled = append(mangled, recordedNames(t, "h200")...)
+	facts, err := kernelfacts.Load(kernelFacts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range facts.Keys() {
+		ks, err := facts.Lookup(k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, kn := range ks {
+			mangled = append(mangled, kn.Name)
+		}
+	}
+	known := map[string]string{}
+	for _, m := range mangled {
+		q, err := demangle.ToString(m, demangle.NoParams, demangle.NoTemplateParams)
+		if err != nil {
+			continue
+		}
+		if how := r.resolve(m); how != "" && known[q] == "" {
+			known[q] = how
+		}
+	}
+	return known
+}
+
+// mangledPrefix is the Itanium mangling of a qualified name up to its template arguments or
+// parameters, enough for the coverage rows' anchored regexes over the mangled name.
+func mangledPrefix(q string) string {
+	parts := strings.Split(strings.ReplaceAll(q, "(anonymous namespace)", "_GLOBAL__N_1"), "::")
+	var b strings.Builder
+	if len(parts) > 1 {
+		b.WriteString("_ZN")
+	} else {
+		b.WriteString("_Z")
+	}
+	for _, p := range parts {
+		b.WriteString(strconv.Itoa(len(p)) + p)
+	}
+	return b.String()
+}
+
+// resolveDemangled resolves a profiler's demangled kernel signature: as written (nvjet, Triton and
+// other unmangled names), by its qualified name among the mangled names the coverage has seen,
+// or by the mangling of its qualified name against the row regexes.
+func (r *resolver) resolveDemangled(sig string, known map[string]string) string {
+	if how := r.resolve(sig); how != "" {
+		return how
+	}
+	q := qualifiedName(sig)
+	if how := known[q]; how != "" {
+		return how
+	}
+	p := mangledPrefix(q)
+	suffixes := []string{"I", "E", "v", ""}
+	// A first template argument that is a plain type name mangles as its length and name.
+	if rest, ok := strings.CutPrefix(strings.TrimPrefix(sig, "void "), q+"<"); ok {
+		if i := strings.IndexAny(rest, ",<>:("); i > 0 && rest[i] == '>' || i > 0 && rest[i] == ',' {
+			suffixes = append([]string{"I" + strconv.Itoa(i) + rest[:i]}, suffixes...)
+		}
+	}
+	for _, suffix := range suffixes {
+		if how := r.resolve(p + suffix); how != "" {
+			return how
+		}
+	}
+	return ""
+}
+
+// Every BASIS.md exclusion is needed by a name recorded at the pin (H200 committed; H100 and B200
+// cached) or by OperatorX at 8ca76632, so none outlives the names it was written for.
+func TestEveryBasisExclusionIsUsed(t *testing.T) {
+	r := newResolver(t)
+	home, _ := os.UserHomeDir()
+	if _, err := os.Stat(filepath.Join(home, ".cache/blis-invariance/r4traces/kernrec-3b3ffc97/kernel_table.json.gz")); err != nil {
+		t.Skip("no cached kernel-recording table")
+	}
+	var names []string
+	for _, gpu := range []string{"h200", "h100", "b200"} {
+		names = append(names, recordedNames(t, gpu)...)
+	}
+	var ox struct {
+		Rows []struct {
+			Names []string `json:"names"`
+		} `json:"rows"`
+	}
+	readGzipJSON(t, operatorX, &ox)
+	for _, row := range ox.Rows {
+		names = append(names, row.Names...)
+	}
+	used := map[string]bool{}
+	for _, n := range names {
+		used[r.resolve(n)] = true
+	}
+	for _, e := range r.excl {
+		if !used[e] {
+			t.Errorf("BASIS.md excludes %s, which no recorded kernel needs", e)
 		}
 	}
 }

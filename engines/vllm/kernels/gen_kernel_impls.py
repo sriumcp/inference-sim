@@ -951,6 +951,67 @@ def triton_kernels(root, commit, exclude):
     return out
 
 
+def pin_token(root, commit, rel, pattern):
+    """The version a pin line states at commit (a 40-hex commit or the ==version), or None when
+    the line or file is gone."""
+    try:
+        text = show(root, commit, rel)
+    except Refused:
+        return None
+    rx = re.compile(pattern)
+    for line in text.splitlines():
+        if rx.search(line):
+            m = re.search(r"[0-9a-f]{40}|==\s*([^\s;#]+)", line)
+            return m.group(0) if m else line.strip()
+    return None
+
+
+def object_or_none(root, commit, path):
+    entry = tree_index(root, commit).get(path.rstrip("/"))
+    return None if entry is None else entry[1]
+
+
+def row_delta(vllm, commit, old, r, lib):
+    """Whether a coverage row is the same at old as at commit, in two parts: the library (its pin,
+    or for kernels built from the engine tree their paths, csrc for the wheel's _C) and the
+    selection (the files of its selected_by anchors)."""
+    def diff(paths):
+        return sorted({p for p in paths if object_or_none(vllm, commit, p) != object_or_none(vllm, old, p)})
+
+    built = []
+    if r["basis"] == "source" and lib.get("source") == "engine":
+        built = r["paths"]
+    elif lib["name"] == "vllm-csrc":
+        built = ["csrc"]
+    lib_changed = diff(built)
+    if lib["pin"] is not None and pin_token(vllm, commit, *lib["pin"]) != pin_token(vllm, old, *lib["pin"]):
+        lib_changed.insert(0, f"{lib['name']} pin")
+    sel_changed = diff([rel for rel, _ in r["selected_by"]])
+    word = lambda ch: "unchanged" if not ch else "changed: " + ", ".join(ch)  # noqa: E731
+    return {"library": word(lib_changed), "selection": word(sel_changed)}
+
+
+def candidate_classes(vllm, commit, rel):
+    """Every class named in a _POSSIBLE_*KERNELS list of rel (the linear-kernel candidate lists)."""
+    out = set()
+    for n in ast.walk(ast.parse(show(vllm, commit, rel))):
+        if isinstance(n, (ast.Assign, ast.AnnAssign)):
+            target = n.targets[0] if isinstance(n, ast.Assign) else n.target
+            if isinstance(target, ast.Name) and target.id.startswith("_POSSIBLE_") and n.value is not None:
+                out |= {x.id for x in ast.walk(n.value) if isinstance(x, ast.Name) and x.id[0].isupper()
+                        and x.id != "PlatformEnum"}
+    return sorted(out)
+
+
+def linear_kernel_classes(vllm, commit):
+    """Every class named *LinearKernel defined under vllm/ at commit, those outside the candidate
+    lists included (a model's own kernel, chosen by its quantization config)."""
+    out = set()
+    for ln in git(vllm, "grep", "-h", "-E", "^[[:space:]]*class [A-Za-z0-9_]+LinearKernel[(:]", commit, "--", "vllm/").splitlines():
+        out.add(re.match(r"\s*class ([A-Za-z0-9_]+)", ln).group(1))
+    return sorted(out)
+
+
 def generate_coverage(vllm, cov, sources, facts_dir):
     eng = cov["engine"]
     commit = eng["commit"]
@@ -983,6 +1044,12 @@ def generate_coverage(vllm, cov, sources, facts_dir):
     def tool(t):
         return toolkit(vllm, commit, t) if t in COMPILERS else t
 
+    old = cov.get("compare", {}).get("commit")
+    deltas = {}
+    if old:
+        tree_index(vllm, old)
+        for r in cov["rows"]:
+            deltas[f"{r['selection']} | {r['variant']}"] = row_delta(vllm, commit, old, r, lib_by_name[r["library"]])
     for r in cov["rows"]:
         lib = lib_by_name[r["library"]]
         selected = [anchor(vllm, commit, rel, pat) for rel, pat in r["selected_by"]]
@@ -1036,8 +1103,17 @@ def generate_coverage(vllm, cov, sources, facts_dir):
     libs.sort(key=lambda l: (l["name"], l["version"]))
     table = {"kind": "KernelImplTable", "engine": {"kind": eng["kind"], "version": eng["version"], "commit": commit},
              "primitives": sorted(prims), "archs": sorted(cov["archs"]), "libraries": libs, "implementations": rows}
-    return table, {"engine_commit": commit, "files": files_of,
-                   "kernels": {k: sorted(v) for k, v in sorted(names.items())}}
+    extra = {}
+    if old:
+        extra["compare"] = {"commit": old, "rows": dict(sorted(deltas.items())),
+                            "triton_groups": {g: ("unchanged" if [o.split()[2] for o in objs] ==
+                                                  [object_or_none(vllm, old, o.split()[0]) for o in objs]
+                                                  else "changed") for g, objs in files_of.items()}}
+    if cov.get("candidate_lists"):
+        extra["candidate_classes"] = candidate_classes(vllm, commit, cov["candidate_lists"])
+        extra["linear_kernel_classes"] = linear_kernel_classes(vllm, commit)
+    return table, dict({"engine_commit": commit, "files": files_of,
+                        "kernels": {k: sorted(v) for k, v in sorted(names.items())}}, **extra)
 
 
 def coverage_main(argv):
