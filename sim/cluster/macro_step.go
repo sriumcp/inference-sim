@@ -1,0 +1,161 @@
+package cluster
+
+import "github.com/inference-sim/inference-sim/sim"
+
+// Macro-stepping's host side (RFC "delta engine contract", H6; sim.EngineDriver.ProcessNextEventWithin).
+// An instance event may run the instance's later events inside it when the loop would have run
+// each of them next anyway, with nothing between them that does any work: windowAllows is that
+// proof, asked before each one, composed of windowBounds.
+
+// window is the instance event a window runs in: its members (the instance, or a lockstep
+// replica's ranks) and their terminal-request counters before the event.
+type window struct {
+	inst    *InstanceSimulator
+	members []*InstanceSimulator
+	before  []windowCounters
+	// gate is windowAllows as a WindowGate, made once.
+	gate sim.WindowGate
+	// lastEvent is the time of the window's last instance event; observed counts the
+	// observations the window ran (inlineObservation).
+	lastEvent int64
+	observed  int
+}
+
+// windowCounters is what the loop's bookkeeping after an instance event reads of each member:
+// the terminal counters (afterInstanceEvent, recordInFlight) and the requests with a recorded
+// completion (a P/D pool's completion detectors).
+type windowCounters struct {
+	instanceCounters
+	recorded int
+}
+
+func windowCountersOf(inst *InstanceSimulator) windowCounters {
+	return windowCounters{instanceCounters: countersOf(inst), recorded: len(inst.Metrics().RequestCompletionTimes)}
+}
+
+// windowBound is one part of a window's host bound: whether the loop, back from the event just
+// run, would do nothing for its part but pick the window's next event, at t.
+type windowBound func(c *ClusterSimulator, t int64) bool
+
+// The windowBounds, by index. clusterBound is last: it runs observations, which only the other
+// bounds' answers allow; after each it asks progressBound's and pendingBound's checks again, the
+// loop's own between events.
+const (
+	horizonBound = iota
+	othersBound
+	progressBound
+	membersBound
+	pendingBound
+	clusterBound
+)
+
+// noSnapshotDue reports that no progress snapshot falls due after the event just run.
+func (c *ClusterSimulator) noSnapshotDue() bool {
+	return c.progressHook == nil || c.simClockProgressIntervalUs <= 0 || c.clock < c.nextSnapshotClockUs
+}
+
+// nothingPending reports that the loop has nothing else to do between events.
+func (c *ClusterSimulator) nothingPending() bool {
+	return c.abortErr == nil && (c.plugins == nil || c.plugins.err == nil) && len(c.drainWatches) == 0 &&
+		len(c.finishedParents) == 0
+}
+
+// windowBounds are the parts of windowAllows. Each names one source of work between events.
+var windowBounds = []windowBound{
+	// The horizon: the loop stops at the first event past it.
+	horizonBound: func(c *ClusterSimulator, t int64) bool { return t <= c.config.Horizon },
+	// Every other instance, a replica's other ranks included: the loop picks the earliest event,
+	// the lowest index on a tie.
+	othersBound: func(c *ClusterSimulator, t int64) bool {
+		for _, o := range c.instances {
+			if o != c.win.inst && o.HasPendingEvents() && o.PeekNextEventTime() <= t {
+				return false
+			}
+		}
+		return true
+	},
+	// A progress snapshot falls due after the event at or past its time.
+	progressBound: func(c *ClusterSimulator, _ int64) bool { return c.noSnapshotDue() },
+	// The members completed, dropped, timed out and recorded nothing since the window began,
+	// so afterInstanceEvent, recordInFlight and the completion detectors change nothing; none
+	// stalled, and none drains (afterInstanceEvent's drain check reads its queues).
+	membersBound: func(c *ClusterSimulator, _ int64) bool {
+		for i, m := range c.win.members {
+			if windowCountersOf(m) != c.win.before[i] || m.StallErr() != nil || m.State == sim.InstanceStateDraining {
+				return false
+			}
+		}
+		return true
+	},
+	// Nothing else pending between events: a gateway abort, a plugin error, a draining pod's
+	// watch, a finished parent's tokens to release.
+	pendingBound: func(c *ClusterSimulator, _ int64) bool { return c.nothingPending() },
+	// No cluster event at or before t but observations, which run in place.
+	clusterBound: func(c *ClusterSimulator, t int64) bool { return c.observationsThrough(t) },
+}
+
+// windowFor is the gate for an event of inst; members are the instances the event can advance
+// (eventMembers).
+func (c *ClusterSimulator) windowFor(inst *InstanceSimulator, members []*InstanceSimulator) sim.WindowGate {
+	c.win.inst = inst
+	if c.win.gate == nil {
+		c.win.gate = c.windowAllows
+	}
+	c.win.lastEvent = c.clock
+	c.win.members = append(c.win.members[:0], members...)
+	c.win.before = c.win.before[:0]
+	for _, m := range members {
+		c.win.before = append(c.win.before, windowCountersOf(m))
+	}
+	return c.win.gate
+}
+
+// windowAllows reports whether every windowBound allows the window's next event, at t; when they
+// do it advances the cluster clock to t, as the loop does.
+func (c *ClusterSimulator) windowAllows(t int64) bool {
+	for _, b := range windowBounds {
+		if !b(c, t) {
+			return false
+		}
+	}
+	c.clock = t
+	c.win.lastEvent = t
+	return true
+}
+
+// observationsThrough runs the cluster events at or before t when each is an observation
+// (inlineObservation), and reports whether none is left. Cluster events (arrivals, router scrapes
+// and ticks, transfers, autoscaler and plugin wakes) win ties with instance events (BC-4), so each
+// at or before t comes first. An observation runs here, at its time, as the loop would have run
+// it next: every instance has run each event before it and none after it (the bounds before this
+// one), so it reads exactly the per-event state (RFC delta-engine-contract H7, as-of-t
+// observations). Any other cluster event ends the window. After an observation the loop's checks
+// between events run again; a window they stop ends at the observation, where the loop resumes
+// as it would after that event.
+func (c *ClusterSimulator) observationsThrough(t int64) bool {
+	for len(c.clusterEvents) > 0 && c.clusterEvents[0].event.Timestamp() <= t {
+		if !c.inlineObservation(c.clusterEvents[0].event) {
+			return false
+		}
+		entry := c.popEvent()
+		c.clock = entry.event.Timestamp()
+		c.inInstanceEvent = false
+		entry.event.Execute(c)
+		c.inInstanceEvent = true
+		c.win.observed++
+		if !c.noSnapshotDue() || !c.nothingPending() {
+			return false
+		}
+	}
+	return true
+}
+
+// inlineObservation reports whether ev may run inside a window: a router scrape (a daemon
+// callback at PriorityGatewayScrape), which reads instance state and changes none, while
+// nothing it starts can reach an instance: the gateway holds no request a scrape could release
+// and no plugin is hosted (a plugin's wake may read the router's state).
+func (c *ClusterSimulator) inlineObservation(ev ClusterEvent) bool {
+	cb, ok := ev.(*CallbackEvent)
+	return ok && cb.daemon && cb.priority == PriorityGatewayScrape && c.plugins == nil &&
+		c.gateway != nil && c.gateway.Pending() == 0
+}

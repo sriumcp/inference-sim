@@ -30,6 +30,9 @@ type Block struct {
 	// Null marks the pool's reserved null block, which never holds KV.
 	Null bool
 
+	// freeing counts the block's listings in the Free call checking them; zero between calls.
+	freeing int
+
 	prev, next *Block
 	// in is the free queue that holds the block, nil when it is in none.
 	in *freeQueue
@@ -41,7 +44,7 @@ type Block struct {
 type Pool struct {
 	numBlocks int
 	free      freeQueue
-	cached    map[string][]*Block // hash -> blocks holding it, in insertion order
+	cached    map[string]blockSet // hash -> blocks holding it, in insertion order
 	caching   bool
 	null      *Block
 	// events, when non-nil, collects the KV cache events vLLM's BlockPool queues
@@ -49,6 +52,9 @@ type Pool struct {
 	events *[]Event
 	// hashLookahead is the pool's num_hash_lookahead_tokens (SetHashLookahead).
 	hashLookahead int
+
+	// freeFirst and freeLast are freeOrdered's buffers, empty between calls.
+	freeFirst, freeLast []*Block
 }
 
 // Event is one KV cache event (vllm/distributed/kv_events.py:59-148@3b3ffc97), by content.
@@ -108,7 +114,7 @@ func NewPool(numBlocks int, enableCaching bool) *Pool {
 	if numBlocks < 1 {
 		panic(fmt.Sprintf("kv: a pool needs at least one block, got %d", numBlocks))
 	}
-	p := &Pool{numBlocks: numBlocks, cached: map[string][]*Block{}, caching: enableCaching}
+	p := &Pool{numBlocks: numBlocks, cached: map[string]blockSet{}, caching: enableCaching}
 	p.free.init(numBlocks)
 	p.null = p.free.popLeft()
 	p.null.Null = true
@@ -126,7 +132,7 @@ func (p *Pool) NumFree() int { return p.free.n }
 func (p *Pool) NumCached() int {
 	n := 0
 	for _, bs := range p.cached {
-		n += len(bs)
+		n += bs.len()
 	}
 	return n
 }
@@ -151,8 +157,8 @@ func (p *Pool) CachedIn(h BlockHash, g uint32) *Block {
 	// nothing, so a lookup allocates nothing (WithGroup would allocate the key every call).
 	var buf [64]byte
 	key := append(append(buf[:0], h...), byte(g>>24), byte(g>>16), byte(g>>8), byte(g))
-	if bs := p.cached[string(key)]; len(bs) > 0 {
-		return bs[0]
+	if bs := p.cached[string(key)]; bs.one != nil {
+		return bs.one
 	}
 	return nil
 }
@@ -209,21 +215,25 @@ func (p *Pool) Free(ordered []*Block) { p.freeOrdered(ordered, false) }
 func (p *Pool) freeOrdered(ordered []*Block, evictFirst bool) {
 	// Check every block before changing any, so a refused call leaves the pool as it was: a
 	// block listed more times than it holds references is refused as a whole.
-	held := make(map[*Block]int, len(ordered))
-	for _, b := range ordered {
+	// Each block counts its listings in freeing, which is zero outside this call.
+	for i, b := range ordered {
 		if b.Null {
 			continue
 		}
-		held[b]++
-		if held[b] > b.RefCnt {
+		b.freeing++
+		if b.freeing > b.RefCnt {
+			for _, c := range ordered[:i+1] {
+				c.freeing = 0
+			}
 			panic(fmt.Sprintf("kv: freeing block %d more times than its %d reference(s)", b.ID, b.RefCnt))
 		}
 	}
-	var first, last []*Block
+	first, last := p.freeFirst[:0], p.freeLast[:0]
 	for _, b := range ordered {
 		if b.Null { // never pooled; its count is not maintained (block_pool.py:823-824@3b3ffc97)
 			continue
 		}
+		b.freeing = 0
 		b.RefCnt--
 		if b.RefCnt == 0 {
 			if b.Hash == nil || !p.caching || evictFirst {
@@ -235,6 +245,7 @@ func (p *Pool) freeOrdered(ordered []*Block, evictFirst bool) {
 	}
 	p.free.prependN(first)
 	p.free.appendN(last)
+	p.freeFirst, p.freeLast = first[:0], last[:0]
 }
 
 // FreeEvictFirst is free_blocks(ordered, evict_first=True): the freed blocks go to the eviction
@@ -384,26 +395,20 @@ func (p *Pool) insert(h []byte, b *Block, tokens int) {
 	// once. (Looking the key up for the check, again for the append and storing it were three
 	// hashings of a key in a map of millions.)
 	bs := p.cached[string(h)]
-	for _, x := range bs {
-		if x == b {
-			return
-		}
+	if bs.contains(b) {
+		return
 	}
 	if b.Hash == nil {
 		b.Hash, b.HashTokens = h, tokens
 	} else {
 		b.extra = append(b.extra, h)
 	}
-	p.cached[string(h)] = append(bs, b)
+	p.cached[string(h)] = bs.add(b)
 }
 
 func (p *Pool) holds(h []byte, b *Block) bool {
-	for _, x := range p.cached[string(h)] {
-		if x == b {
-			return true
-		}
-	}
-	return false
+	bs := p.cached[string(h)]
+	return bs.contains(b)
 }
 
 // evict removes every hash that reaches b from the cache map and resets b's hash
@@ -421,16 +426,8 @@ func (p *Pool) evict(b *Block) bool {
 		if i >= 0 {
 			h = b.extra[i]
 		}
-		bs := p.cached[string(h)]
-		found := false
-		for j, x := range bs {
-			if x == b {
-				bs = append(bs[:j], bs[j+1:]...)
-				found = true
-				break
-			}
-		}
-		if len(bs) == 0 {
+		bs, found := p.cached[string(h)].remove(b)
+		if bs.one == nil {
 			delete(p.cached, string(h))
 		} else {
 			p.cached[string(h)] = bs
@@ -516,14 +513,17 @@ type freeQueue struct {
 	// self.blocks list (block_pool.py:147@3b3ffc97); this port materializes blocks lazily (the
 	// virgin run), so the index fills as blocks are first handed out and is never pruned (a block
 	// object is reused, not freed). It lets a caller resolve an allocated or cached block by id —
-	// the KV-offload connector pins and frees GPU blocks by id (BlockByID).
-	byID map[int]*Block
+	// the KV-offload connector pins and frees GPU blocks by id (BlockByID). Blocks are handed out
+	// in ascending id from 0, so entry i is block i. slab is the rest of the chunk the next
+	// materialized blocks are carved from (one allocation per chunk, not per block).
+	byID []*Block
+	slab []Block
 }
 
 func (q *freeQueue) init(numBlocks int) {
 	q.head.next, q.virgin.prev, q.virgin.next, q.tail.prev = &q.virgin, &q.head, &q.tail, &q.virgin
 	q.nextID, q.endID, q.n = 0, numBlocks, numBlocks
-	q.byID = map[int]*Block{}
+	q.byID = nil
 }
 
 func (q *freeQueue) pushBack(b *Block) {
@@ -539,8 +539,16 @@ func (q *freeQueue) pushBack(b *Block) {
 func (q *freeQueue) popLeft() *Block {
 	b := q.head.next
 	if b == &q.virgin {
-		b = &Block{ID: q.nextID}
-		q.byID[b.ID] = b
+		if len(q.slab) == 0 {
+			q.slab = make([]Block, min(max(len(q.byID), 64), 4096, q.endID-q.nextID))
+		}
+		b = &q.slab[0]
+		q.slab = q.slab[1:]
+		b.ID = q.nextID
+		if b.ID != len(q.byID) {
+			panic(fmt.Sprintf("kv: block %d materialized out of order (%d before it)", b.ID, len(q.byID)))
+		}
+		q.byID = append(q.byID, b)
 		q.nextID++
 		q.n--
 		if q.nextID == q.endID {
@@ -609,4 +617,60 @@ func (q *freeQueue) appendN(bs []*Block) {
 	for _, b := range bs {
 		q.pushBack(b)
 	}
+}
+
+// blockSet is the blocks caching one hash, in insertion order: the first held inline, the rest
+// in more. Nearly every hash is cached by one block, which then needs no slice of its own.
+type blockSet struct {
+	one  *Block
+	more []*Block
+}
+
+func (s blockSet) len() int {
+	if s.one == nil {
+		return 0
+	}
+	return 1 + len(s.more)
+}
+
+func (s blockSet) contains(b *Block) bool {
+	if s.one == b && b != nil {
+		return true
+	}
+	for _, x := range s.more {
+		if x == b {
+			return true
+		}
+	}
+	return false
+}
+
+// add is s with b appended.
+func (s blockSet) add(b *Block) blockSet {
+	if s.one == nil {
+		s.one = b
+		return s
+	}
+	s.more = append(s.more, b)
+	return s
+}
+
+// remove is s without b, keeping the others' order, and whether s held b.
+func (s blockSet) remove(b *Block) (blockSet, bool) {
+	if s.one == nil {
+		return s, false
+	}
+	if s.one == b {
+		if len(s.more) == 0 {
+			return blockSet{}, true
+		}
+		return blockSet{one: s.more[0], more: s.more[1:]}, true
+	}
+	for j, x := range s.more {
+		if x == b {
+			s.more = append(s.more[:j], s.more[j+1:]...)
+			return s, true
+		}
+	}
+	return s, false
 }

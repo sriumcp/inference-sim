@@ -136,6 +136,9 @@ const (
 	// PriorityGatewayBackground and above is the router's background work (metrics
 	// collection, timers, housekeeping), after every cluster event at the timestamp.
 	PriorityGatewayBackground = 10
+	// PriorityGatewayScrape is a router's metrics collection. A daemon callback at it only reads
+	// instance state, so a macro-step window runs it in place (inlineObservation).
+	PriorityGatewayScrape = PriorityGatewayBackground + 1
 )
 
 // CallbackEvent runs a gateway callback.

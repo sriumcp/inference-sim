@@ -23,6 +23,9 @@ func (p *Pool) BlockByID(id int) *Block {
 	if id == 0 {
 		return p.null
 	}
+	if id < 0 || id >= len(p.free.byID) {
+		return nil
+	}
 	return p.free.byID[id]
 }
 

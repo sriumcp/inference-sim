@@ -48,6 +48,7 @@ var stackJSON []byte
 // refuses a plugin binary whose BLIS module, toolchain or router fork differs from the pins of
 // the compiled-in stack.json, naming each difference (checkBinary); stock blis is not checked.
 func Main() {
+	tuneGC()
 	if err := checkBinary(readBuildInfo(), stackJSON); err != nil {
 		logrus.Fatalf("%v", err)
 	}

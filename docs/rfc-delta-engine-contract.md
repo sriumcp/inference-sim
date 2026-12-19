@@ -35,10 +35,15 @@ identical, and metrics differ by at most 1e-9 relative.
 - heap layout;
 - macro-stepping on top.
 
-**Scope out:**
-- SGLang's event form: it keeps the full-batch path, and the driver adapts;
-- DP groups, pipeline parallelism, speculative decoding, Mamba, KV connectors and LoRA. A step
-  involving any of these takes the per-step path (see *Fallback*).
+**Scope in, every feature (maintainer decision, step 6):** macro-stepping (H6) covers DP groups
+(with expert parallelism), pipeline parallelism, speculative decoding and MTP, Mamba/hybrid
+models, KV connectors and offload, P/D, LoRA and SGLang. It runs the same per-step code, so no
+feature needs its own window rule (see H6).
+
+**Scope out, for the engine's event form (H3) only:** DP groups, pipeline parallelism,
+speculative decoding, Mamba, KV connectors and LoRA still state full batches to the driver, and
+SGLang keeps the full-batch path. That is a cost, not a fidelity limit: their steps are exact and
+macro-stepped. Extending H3 to them is open; H6's measurement (below) bounds what it can buy.
 
 **Modeling decisions.** None change. The event form is a different evaluation order of the
 same vLLM decisions (`vllm/v1/core/sched/scheduler.py:817-1087, 2004-2041@3b3ffc97`).
@@ -149,10 +154,88 @@ same vLLM decisions (`vllm/v1/core/sched/scheduler.py:817-1087, 2004-2041@3b3ffc
 - **Evidence:** byte identity, plus allocation benchmarks.
 
 **H6 Macro-stepping.**
-- **Responsibility:** with steps costing O(1), advance through windows with no event and no
-  arrival in one call. Each step is still priced, because the totals change by count every
-  step.
-- **Evidence:** the same differential coverage, plus `winstat` windows.
+- **Responsibility:** an instance event runs the instance's later events inside it while the
+  host can prove the loop would have run each of them next with nothing in between
+  (`sim.EngineDriver.ProcessNextEventWithin`, `sim/cluster/macro_step.go`). Each step is still
+  scheduled, priced (by its own call, so its time is the per-step float result) and applied by the
+  same code in the same order, so every decision and time is the per-step one by construction.
+- **Window bound, composed:** the window runs its next event at t only when every part allows it.
+  Driver parts (`driverBounds`): the event runs (not a dropped no-op); the engine has not refused.
+  Host parts (`windowBounds`): t is within the horizon; no cluster event at or before t (arrivals,
+  router scrapes and ticks, transfers, plugin and autoscaler wakes; cluster events win ties);
+  no other instance's event at or before t; no progress snapshot due; no completion, drop,
+  timeout or recorded completion on the event's members (a DP replica's ranks) since the window
+  began; no drain, gateway abort, plugin error or token release pending. Every feature's events
+  are queue entries, so a feature bounds windows by queueing events: a KV transfer's completion,
+  an adapter load, a rank's step, a stage drain. Nothing feature-specific is in the bound.
+- **Fallback:** none by feature. A window ends at the first part that refuses; the next event
+  then runs from the host's loop, as before.
+- **Evidence:** a rapid differential test (macro vs per-step, compat engines; random arrivals,
+  bursts, caps, KV sizes, seats, horizons, progress snapshots, arrivals tied to window instants)
+  with an oracle that rescans every queue for each windowed event; a CLI differential test per
+  feature (DP+EP, PP, MTP, offload, P/D, hybrid, LoRA, cluster, closed loop, SGLang, replay with
+  INV-13); byte identity on the bench matrix; mutation checks on each bound.
+- **Finding:** windows are short. The embedded router scrapes each instance every 50 ms and
+  decode steps take 6-80 ms, and arrivals bound them too, so 0-76% of instance events run in a
+  window and each saves only the host loop's per-event work; the engine's per-step cost
+  (O(running), mostly the scheduler's per-request output append) is unchanged. Measured
+  speedup is about x1.0-1.1. A larger gain needs both an engine that advances steady decoders
+  lazily across a window (per-request state touched only at events) and scrapes answered as of
+  their time, so that read-only scrapes stop bounding windows.
+
+**H7 Lazy steady decoders and as-of-t observations (step 7).** H6 measured that a window saves
+only the host loop's work: the engine still touches every running request every step
+(`sched.Scheduler.update`'s output append, the running loop, `vllm.Engine.apply`'s sampled list,
+`core.Core`'s Samples), and the router's 50 ms scrapes end most windows. H7 removes both, and
+only together do they pay.
+
+- **Contract, lazy advance (vLLM port, behind the delta capability):**
+  - a running request that is a steady decoder and quiet (`quietDecode`) is stored as
+    (base step s0, NumComputed c0, len(Output) o0); at step s it has NumComputed c0+(s-s0) and
+    Output o0+(s-s0) tokens, the tokens being its assigned outputs (`engine.Request.Output`),
+    which are known in advance;
+  - the scheduler keeps a min-heap of each lazy request's next event step: the first step its
+    `kv.Manager.DecodeQuiet` bound breaks (a new block, a block to cache, a window's skipped
+    block), its max_tokens or max_model_len cap, and its EOS (the last assigned token). A step
+    runs the per-request body (materialize, then vLLM's code) only for the requests whose event
+    step it is, in running order; every other steady decoder schedules one token, as now;
+  - per-step totals stay O(1): Count and Context advance by the steady count, Longest by one,
+    and each `DecodeBound`'s Bounded term by the decoders whose context crosses a multiple of
+    its Entry that step (a per-bound histogram of context mod Entry; a capped term leaves the
+    histogram at its cap step, which is an event);
+  - the sampled-request lists the engine and core build per step list only materialized
+    requests; covered (steady) decoders are counted, as the delta result already states them.
+- **Events that force materialization:** a request's own event step (above); preemption (victim
+  choice reads the running list's order, which is kept, and the victim's tokens); a finish,
+  abort or timeout; admission or re-admission; leaving the steady set (a prefill chunk, drafts,
+  a connector or Mamba group, a LoRA change); any reader of per-request state (`Snapshot`'s
+  per-request fields, KV events that carry token hashes, the driver's settle); the end of the run.
+  Features outside H3's event form keep materializing every step (no change for them).
+- **Contract, as-of-t observations (as built):** a router scrape (a daemon `CallbackEvent` at
+  `cluster.PriorityGatewayScrape`) no longer ends a window. The window's last bound
+  (`observationsThrough`) runs each scrape at or before the window's next event in place, at its
+  own time, after every other bound has allowed that event: no other instance has an event at or
+  before it and the window's instance has run every event before it, so the scrape reads exactly
+  the per-step state, whatever families it reads, and needs no log and no second heap (the
+  planned design; the in-place run is exact by construction and simpler). Any other cluster event
+  at or before the next event ends the window; after each scrape the loop's between-event checks
+  (progress snapshot, aborts, plugin errors, drains) run again. Guards: the gateway holds no
+  request (a scrape may release one) and no plugin is hosted. Measured gain alone: x1.00-1.04
+  CPU (the windows it lengthens still pay the engine's per-request work per step).
+- **Evidence (planned):** the step-3 lockstep differential (`TestDeltaPathDifferential`) with the
+  lazy path on, comparing every batch, result, block ID and running order at every step; a rapid
+  property test with random arrivals and scrape intervals that the materialized state at every
+  observation equals the per-step state; INV-1, INV-6, INV-13; byte identity on the 19 cases;
+  a mutation per heap key, histogram term and guard.
+- **RESUME (state at the end of session 1):** done and pushed on `exp/macrostep`: H6 windows
+  (`sim/engine_driver_macro.go`, `sim/cluster/macro_step.go`), allocation cuts (client latency
+  views, `kv.blockSet`, block slabs), GC pacing (`cmd/blismain/gc.go`). Not started: H7 code.
+  Start with the as-of-t log and the second heap (driver and cluster only, testable with the
+  compat engine), then the lazy advance in `engines/vllm/core/sched` (fast.go, scheduler.go's
+  running loop and update), then `vllm/engine.go`'s apply and `core/engine.go`'s Samples. Bench
+  inputs: the 12 cases of the sim-speed bench plus replays of `run --trace-output` traces of
+  single_1k1k, conc256 and smallkv, and four feature cases (minimax-m2.5 DP2+EP, llama-70b with
+  pp: 2, granite-4.2-30b, gpt-oss with a 4-adapter LoRA config); judge by min-of-3 CPU time.
 
 ## 3. Trade-offs
 
@@ -194,4 +277,5 @@ H2 (delta contract)      no dependency; the driver adapter lands with it
 H4 (lazy outputs)        depends on H2
 H3 (vLLM event decode)   depends on H1, H2, H4
 H6 (macro-stepping)      depends on H3
+H7 (lazy steady, as-of-t) depends on H3, H6
 ```

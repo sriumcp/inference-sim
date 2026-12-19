@@ -90,9 +90,11 @@ type Request struct {
 	//
 	// ClientFirstTokens is the tokens of the first chunk (TTFT's); ClientITL the gap before each
 	// later chunk, from the previous one, and ClientChunk the tokens in that chunk, one entry for
-	// each of ClientITL's. A request whose first output belongs to another engine (the decode half
-	// of a disaggregated request) has no first chunk here: ClientFirstTokens is 0 and its first
-	// chunk is the first entry of ClientITL.
+	// each of ClientITL's; a nil ClientChunk means every chunk so far is one token (ChunkTokens).
+	// A request whose first output belongs to another engine (the decode half of a disaggregated
+	// request) has no first chunk here: ClientFirstTokens is 0 and its first chunk is the first
+	// entry of ClientITL. While the client sees each engine step as a chunk, ClientITL is ITL's
+	// own entries (a view of the same array, AppendStepGap), not a copy.
 	ClientFirstTokens int
 	ClientITL         []int64
 	ClientChunk       []int
@@ -256,7 +258,7 @@ func GenerateRandomTokenIDs(rng *rand.Rand, length int) []TokenID {
 func (r *Request) ClientTokenGaps() []int64 {
 	n := max(r.ClientFirstTokens-1, 0)
 	for i := range r.ClientITL {
-		n += max(r.ClientChunk[i], 1)
+		n += max(r.ChunkTokens(i), 1)
 	}
 	if n == 0 {
 		return nil
@@ -273,9 +275,65 @@ func (r *Request) ClientTokenGaps() []int64 {
 	}
 	for i, gap := range r.ClientITL {
 		out = append(out, gap)
-		for j := 1; j < r.ClientChunk[i]; j++ {
+		for j := 1; j < r.ChunkTokens(i); j++ {
 			out = append(out, 0)
 		}
 	}
 	return out
+}
+
+// ChunkTokens is the tokens of the client's chunk i (ClientITL's entry i): ClientChunk's entry,
+// or one when ClientChunk is nil.
+func (r *Request) ChunkTokens(i int) int {
+	if r.ClientChunk == nil {
+		return 1
+	}
+	return r.ClientChunk[i]
+}
+
+// AppendChunk records a client chunk of n tokens after the gap gap (ClientITL and ClientChunk).
+// A run of one-token chunks keeps ClientChunk nil; the first larger one writes the ones before it.
+func (r *Request) AppendChunk(gap int64, n int) {
+	r.ClientITL = append(r.ClientITL, gap)
+	r.noteChunk(n)
+}
+
+// noteChunk records the token count of the chunk ClientITL's last entry stands for.
+func (r *Request) noteChunk(n int) {
+	if r.ClientChunk == nil {
+		if n == 1 {
+			return
+		}
+		k := len(r.ClientITL) - 1
+		r.ClientChunk = make([]int, k, max(k+1, itlCap(r)))
+		for i := range r.ClientChunk {
+			r.ClientChunk[i] = 1
+		}
+	}
+	r.ClientChunk = append(r.ClientChunk, n)
+}
+
+// AppendStepGap records one engine step's gap in ITL and, when client, the same gap as the
+// client's chunk of n tokens. While the client's chunks are the engine's steps (ClientITL is a
+// view of ITL's entries), ClientITL stays that view rather than a second copy: the entries are
+// the same either way, and a later append to either list that the other does not share leaves
+// the other's entries as they were (the view's capacity ends at its length).
+func (r *Request) AppendStepGap(gap int64, n int, client bool) {
+	mirror := client && len(r.ClientITL) == len(r.ITL) && (len(r.ITL) == 0 || &r.ClientITL[0] == &r.ITL[0])
+	if r.ITL == nil {
+		// One entry per emitting step, at most one per output token: sized once instead of
+		// grown by doubling (the values are the same either way).
+		r.ITL = make([]int64, 0, itlCap(r))
+	}
+	r.ITL = append(r.ITL, gap)
+	if !client {
+		return
+	}
+	if mirror {
+		k := len(r.ITL)
+		r.ClientITL = r.ITL[:k:k]
+	} else {
+		r.ClientITL = append(r.ClientITL, gap)
+	}
+	r.noteChunk(n)
 }

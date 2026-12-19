@@ -111,7 +111,7 @@ type Manager struct {
 	lastSeen bool
 	// byPoolBuf is toAllocateByPool's result buffer, which every caller reads before the next call.
 	byPoolBuf []int
-	Pool *Pool
+	Pool      *Pool
 	// pools are KVCacheCoordinator.block_pools (vllm/v1/core/kv_cache_coordinator.py:136-151@6cec31a2,
 	// build pr-72024): pools[0] is Pool, the shared pool; pools[DraftPoolID] the drafter's private
 	// pool under --draft-kv-pool. watermarks are watermark_blocks_by_pool (kv_cache_manager.py:219-222).
@@ -140,6 +140,8 @@ type Manager struct {
 	// reqs is each request's per-group block table and cached-block count, found once per call by the
 	// request's ID; a request holds an entry from its first block until Free or PopBlocks.
 	reqs map[string]*reqState
+	// skipped is removeSkipped's buffer of the blocks a window frees, empty between calls.
+	skipped []*Block
 }
 
 // slot is one request's state in one non-Mamba-align group: its block table (has is whether the group
@@ -1102,7 +1104,7 @@ func (m *Manager) removeSkipped(id string, processed, numPrompt int) {
 			m.dflashRemove(g, &st.slots[g.id], last)
 			continue
 		}
-		var freed []*Block
+		freed := m.skipped[:0]
 		for i := last - 1; i >= 0; i-- {
 			if bs[i] == g.pool.null {
 				break
@@ -1113,6 +1115,7 @@ func (m *Manager) removeSkipped(id string, processed, numPrompt int) {
 		if len(freed) > 0 {
 			g.pool.Free(freed)
 		}
+		m.skipped = freed[:0]
 	}
 }
 
