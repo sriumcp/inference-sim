@@ -227,16 +227,22 @@ only together do they pay.
   property test with random arrivals and scrape intervals that the materialized state at every
   observation equals the per-step state; INV-1, INV-6, INV-13; byte identity on the 19 cases;
   a mutation per heap key, histogram term and guard.
-- **RESUME (state at the end of session 1):** done and pushed on `exp/macrostep`: H6 windows
-  (`sim/engine_driver_macro.go`, `sim/cluster/macro_step.go`), allocation cuts (client latency
-  views, `kv.blockSet`, block slabs), GC pacing (`cmd/blismain/gc.go`). Not started: H7 code.
-  Start with the as-of-t log and the second heap (driver and cluster only, testable with the
-  compat engine), then the lazy advance in `engines/vllm/core/sched` (fast.go, scheduler.go's
-  running loop and update), then `vllm/engine.go`'s apply and `core/engine.go`'s Samples. Bench
-  inputs: the 12 cases of the sim-speed bench plus replays of `run --trace-output` traces of
-  single_1k1k, conc256 and smallkv, and four feature cases (minimax-m2.5 DP2+EP, llama-70b with
-  pp: 2, granite-4.2-30b, gpt-oss with a 4-adapter LoRA config); judge by min-of-3 CPU time.
-
+- **RESUME (state at the end of session 2):** done and pushed on `exp/macrostep`: H6 windows
+  (`sim/engine_driver_macro.go`, `sim/cluster/macro_step.go`), allocation cuts, GC pacing
+  (`cmd/blismain/gc.go`); `fork/exp/sim-speed` merged (router fork pinned at the exp/scrape-speed
+  head); the bench in `scripts/bench/` (`prep.sh`, then `cpurss.sh <A> <B> 3`: min-of-3 CPU,
+  CPU per output token, peak RSS, byte identity); H7's as-of-t half (scrapes run in place,
+  above, with `TestMacroStepping_ScrapesReadThePerStepState`). Not started: the lazy advance.
+  Its ceiling, from CPU profiles of the merged build: the vLLM engine's schedule and complete
+  are 16% (single_1k8k) to 29% (conc256, smallkv) of a run's CPU, of which `kv.Manager.Allocate`
+  at block boundaries stays; so the lazy advance can give at most about x1.2-1.3 on those cases.
+  It touches about 90 reader sites of `Request.Output`, `NumComputed` and the block hashes in
+  `sched`, `vllm`, `engine` and `kv`; each must materialize first or read the lazy form. Order of
+  work: (1) a `lazy` record and `materialize(r)` in `sched`, called at the top of every reader
+  (start with an assertion mode that materializes everywhere and is byte-identical, then remove
+  calls one reader at a time under `TestDeltaPathDifferential`); (2) the event-step heap from
+  `DecodeQuiet`'s bounds, caps and EOS; (3) `update`'s skip of lazy requests; (4) `apply`'s
+  Samples over materialized requests only, with a steady count.
 ## 3. Trade-offs
 
 - **Interfaces at the coarse boundary, concrete slices inside.** I measured on Go 1.27,
