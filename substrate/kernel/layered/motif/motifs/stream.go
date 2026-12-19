@@ -64,6 +64,7 @@ func KVStore(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts,
 // over PCIe in one step, the same bytes written to HBM; never in a graph.
 func H2D(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	w := motif.NewWork()
+	w.Units = w.Grid
 	w.PCIeBytes, w.PCIeSteps, w.HBM, w.L2 = float64(s.M), 1, float64(s.M), float64(s.M)
 	w.Graph = Graph(&s)
 	return append(dst, w), nil

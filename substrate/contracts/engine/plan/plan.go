@@ -1100,7 +1100,7 @@ func (w WeightOffload) Valid() error {
 // engine-neutral operation names that Layer 5 maps to problems.
 var ForwardRoles = []string{
 	RoleLinear, RoleRotary, RoleKVWrite, RoleAttention, RoleRouter, RoleExperts, RoleAllReduceNorm,
-	RoleEmbedding, RoleFinalNorm, RoleLMHead, RoleLogitsGather, RoleSampler, RolePrepareInputs,
+	RoleEmbedding, RoleFinalNorm, RoleLMHead, RoleLogitsGather, RoleSampler, RolePrepareInputs, RoleHost,
 }
 
 // The Forward roles.
@@ -1118,6 +1118,7 @@ const (
 	RoleLogitsGather  = "logits_gather"  // the logits all-gather across tensor-parallel ranks
 	RoleSampler       = "sampler"        // the sampler's device kernels
 	RolePrepareInputs = "prepare_inputs" // the step's input preparation kernels
+	RoleHost          = "host"           // the step's host actions outside any launch (plan.HostActions)
 )
 
 // HostCount is a number of host actions by class (EXPERIMENTAL, DESIGN_R4 Layer 6 and

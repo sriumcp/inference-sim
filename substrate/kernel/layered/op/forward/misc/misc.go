@@ -1,0 +1,170 @@
+// Original to blis. EXPERIMENTAL (DESIGN_R4 §2, Layer 5). The forward's streaming and bookkeeping
+// operators, ported from round 3's pin recipe step/recipes/vllm-0.35.0.py (88021c79a): rotary
+// (layers_gpt_oss "rope", :693), the KV write (_fa3_attention_ops kvw, :628-636), and the head's
+// embedding gather, final norm, sampler and input preparation (head_ops, :1020-1100). The work
+// counts are the recipe's; the vLLM sources they read are cited there at 3b3ffc97.
+
+// Package misc registers the forward roles whose problems are streaming kernels.
+package misc
+
+import (
+	"fmt"
+	"math"
+
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
+)
+
+// ew is one streaming elementwise problem: elems elements, rd and wr bytes, cc CUDA-core and sfu
+// SFU operations per element (step/shared.py ew).
+func ew(row facts.RowID, elems, rd, wr, cc, sfu int64, flags uint32) op.Problem {
+	var p op.Problem
+	p.Row = row
+	p.Desc = dispatch.ProblemDesc{Kind: dispatch.ProblemElementwise, Shape: motif.Shape{M: elems, N: rd, K: wr, Batch: cc, Groups: sfu, Flags: flags}}
+	return p
+}
+
+// bytes per element of the stored formats the roles read (bf16 activations, fp32 logits and
+// norms' residual stream, int64 indices).
+const (
+	bf16 int64 = 2
+	fp32 int64 = 4
+	i64  int64 = 8
+)
+
+// Rotary: YaRN rotary embedding over q and k, compiled by Inductor (gpt_oss.py:116-131;
+// compilation.py:1549-1562): Tg·(Hq+Hk)·D elements, reading them and a cos/sin row per token.
+func rotary(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
+	t := o.Padded(c)
+	n := t * int64(l.Shape.Heads+l.Shape.KVHeads) * int64(l.Shape.HeadDim)
+	return append(dst, ew(o.Row(l), n, n*bf16+t*int64(l.Shape.HeadDim)*fp32, n*bf16, 4, 0, forward.GraphFlag(l, c.Launch))), nil
+}
+
+// KVWrite: reshape_and_cache_flash (csrc/cache_kernels.cu), the split op outside piecewise graphs
+// (compilation.py:971-995): the step's tokens, unpadded. Outside a full graph the attention split
+// ops' Python work rides on this launch (plan.HostActions.EagerAttention, per layer).
+func kvWrite(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
+	var p op.Problem
+	p.Row = o.Row(l)
+	s := motif.Shape{M: int64(c.Tokens), Groups: int64(l.Shape.KVHeads), N: int64(l.Shape.HeadDim), K: int64(l.Shape.Format.PayloadBits / 8)}
+	if full(l, c) {
+		s.Flags = forward.GraphFlag(l, c.Launch)
+	} else {
+		e := o.Plan.HostActions.EagerAttention
+		s.Batch = int64(e.Ops + e.Views + e.Frames)
+	}
+	p.Desc = dispatch.ProblemDesc{Kind: dispatch.ProblemElementwise, Shape: s}
+	return append(dst, p), nil
+}
+
+// full is whether the attention split ops run inside the step's graph: only a full graph
+// captures them (compilation.py:971-995).
+func full(l *plan.LoweredLayer, c *op.Counts) bool { return !l.Eager && c.Launch == plan.LaunchGraph }
+
+// Embedding: the vocab-parallel gather (vocab_parallel_embedding.py:472-491), Tg·H elements.
+// Shape.N is the hidden size. The tensor-parallel all-reduce that follows is its own entry.
+func embedding(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
+	t, h := o.Padded(c), int64(l.Shape.N)
+	return append(dst, ew(o.Row(l), t*h, t*h*bf16+t*i64, t*h*bf16, 1, 0, forward.GraphFlag(l, c.Launch))), nil
+}
+
+// FinalNorm: the final fused add+RMSNorm, reading and writing x and the residual. Shape.N is the
+// hidden size.
+func finalNorm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
+	t, h := o.Padded(c), int64(l.Shape.N)
+	return append(dst, ew(o.Row(l), t*h, t*h*fp32, t*h*fp32, 5, 0, forward.GraphFlag(l, c.Launch))), nil
+}
+
+// Sampler: MRV2 sample_tokens with the Gumbel sampler (sampler.py:225-355; gumbel.py:393-480;
+// model_runner.py:2428), always eager. Shape.N is the full vocabulary (the logits are gathered);
+// the rows are the requests (no speculative decoding).
+func sampler(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
+	r, b := int64(c.Requests), int64(c.Requests)
+	bv := r * int64(l.Shape.N)
+	id := o.Row(l)
+	return append(dst,
+		ew(id, bv, bv*bf16, bv*fp32, 1, 0, 0),
+		ew(id, bv, bv*fp32, b*i64, 12, 2, 0),
+		ew(id, b*gumbelBlocks, b*gumbelBlocks*i64, b*i64, 2, 0, 0),
+		ew(id, b*postWords, b*postWords, b*postWords, 4, 0, 0)), nil
+}
+
+// gumbelBlocks is the per-row partial maxima gumbel_combine reduces; postWords the bytes per row
+// post_update touches (step/recipes/vllm-0.35.0.py:1074,1085).
+const (
+	gumbelBlocks int64 = 64
+	postWords    int64 = 16
+)
+
+// PrepareInputs: the step's input preparation (model_runner.py:1491-1721; block_table.py:138-224),
+// eager: the asynchronous host-to-device copy of B·64 + T·8 bytes, then three streaming kernels.
+// The block-table rows per request are the recipe's guess (128).
+func prepareInputs(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
+	b, t := int64(c.Requests), int64(c.Tokens)
+	id := o.Row(l)
+	var h op.Problem
+	h.Row = o.Row(l)
+	h.Desc = dispatch.ProblemDesc{Kind: dispatch.ProblemCopy, Shape: motif.Shape{M: b*h2dPerRequest + t*i64}}
+	bt := b * blockTableRows
+	return append(dst, h,
+		ew(id, t, t*i64, t*2*i64, 4, 0, 0),
+		ew(id, t, t*i64, t*i64, 2, 0, 0),
+		ew(id, bt, bt*fp32, bt*fp32, 1, 0, 0)), nil
+}
+
+// h2dPerRequest is the staged input bytes per request; blockTableRows the block-table entries
+// gathered per request (guessed; step/recipes/vllm-0.35.0.py:1093,1097).
+const (
+	h2dPerRequest  int64 = 64
+	blockTableRows int64 = 128
+)
+
+// Host: the step's host actions outside any launch (plan.HostActions), as the pin recipe composes
+// them (step/recipes/vllm-0.35.0.py compose and host_terms, :1173-1220): one driver call per
+// CUDA-graph replay (a full graph 1, a piecewise one Pieces, eager none), the torch.compile glue
+// of every piece unless the step is one full graph, and the scheduler's chain on the step's host
+// channel; the previous step's output processing on the update channel. Asynchronous scheduling
+// only: a synchronous plan is refused (the serve composition has no serial form at the pin).
+func host(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
+	a := &o.Plan.HostActions
+	if !a.Async {
+		return dst, fmt.Errorf("layer 5 (operators): host actions of a synchronous scheduler are not lowered")
+	}
+	b := float64(c.Requests)
+	step := a.Chain
+	step = step.Add(a.ChainPerRequest.Scale(b))
+	var replays int64
+	switch c.Launch {
+	case plan.LaunchGraph:
+		replays = 1
+	case plan.LaunchPiecewise:
+		replays = int64(a.Pieces)
+	}
+	if c.Launch != plan.LaunchGraph {
+		step = step.Add(a.PieceGlue.Scale(float64(a.Pieces)))
+	}
+	upd := a.Update
+	upd = upd.Add(a.UpdatePerRequest.Scale(b))
+	return append(dst, hostProblem(o.Row(l), step, replays, motif.HostStep), hostProblem(o.Row(l), upd, 0, motif.HostUpdate)), nil
+}
+
+func hostProblem(row facts.RowID, n plan.HostCount, replays, channel int64) op.Problem {
+	var p op.Problem
+	p.Row = row
+	p.Desc = dispatch.ProblemDesc{Kind: dispatch.ProblemNone, Shape: motif.Shape{M: int64(math.Round(n.Ops + n.Views + n.Frames)), N: replays, Groups: channel}}
+	return p
+}
+
+func init() {
+	forward.RegisterRole(plan.RoleHost, forward.Role{Counts: host})
+	forward.RegisterRole(plan.RoleRotary, forward.Role{Counts: rotary})
+	forward.RegisterRole(plan.RoleKVWrite, forward.Role{Counts: kvWrite})
+	forward.RegisterRole(plan.RoleEmbedding, forward.Role{Counts: embedding})
+	forward.RegisterRole(plan.RoleFinalNorm, forward.Role{Counts: finalNorm})
+	forward.RegisterRole(plan.RoleSampler, forward.Role{Counts: sampler})
+	forward.RegisterRole(plan.RolePrepareInputs, forward.Role{Counts: prepareInputs})
+}
