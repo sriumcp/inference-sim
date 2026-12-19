@@ -7,6 +7,7 @@ package score
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"regexp"
 	"sort"
@@ -29,6 +30,24 @@ type FloorStat struct {
 
 // MarshalJSON writes [sigma, n, groups].
 func (f FloorStat) MarshalJSON() ([]byte, error) { return json.Marshal([]any{f.Sigma, f.N, f.Groups}) }
+
+// UnmarshalJSON reads [sigma, n, groups].
+func (f *FloorStat) UnmarshalJSON(b []byte) error {
+	var t []json.RawMessage
+	if err := json.Unmarshal(b, &t); err != nil {
+		return err
+	}
+	if len(t) != 3 {
+		return fmt.Errorf("floor: want [sigma, n, groups], got %d items", len(t))
+	}
+	if err := json.Unmarshal(t[0], &f.Sigma); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(t[1], &f.N); err != nil {
+		return err
+	}
+	return json.Unmarshal(t[2], &f.Groups)
+}
 
 // Floors are floors by source, floor name and metric.
 type Floors map[string]map[string]map[string]FloorStat

@@ -142,6 +142,10 @@ func runCellOnce(c *scoreCell, core, workDir, stepIR string) (out cellSim) {
 		out.Sim = score.Sim{Error: strings.ReplaceAll(err.Error(), workDir, "<work>")}
 		return out
 	}
+	if c.notScoreable != "" {
+		out.Sim = score.Sim{Skipped: c.notScoreable}
+		return out
+	}
 	if core == coreExpStep && c.Engine != "vllm" {
 		out.Sim = score.Sim{Skipped: "the expstep core prices vLLM steps only"}
 		return out

@@ -10,6 +10,7 @@
 #
 # The run is pinned to one commit: REV (default HEAD) is checked out as a detached snapshot worktree under
 # <snap-root, default /tmp/e2e>/snap-<sha>, so an edit made while the run is in flight (another agent's work) reaches no cell.
+# The cells' derived settings (e2e/derived_settings.yaml) are applied.
 # Outputs: e2e/results/score-dev-<TAG>.json (the score) and score-input-dev-<TAG>.json (the scoring input,
 # which `blis score --input` rescores without running). Default measured data: the vLLM CI perf-eval cache;
 # the SGLang static-batch rows join with --measured <rows.json> (W5). Held-out cells are never run or scored
@@ -37,7 +38,7 @@ if [ ! -d "$SNAP" ]; then
 fi
 [ -x "$SNAP/blis" ] || (cd "$SNAP" && go build -buildvcs=false -o blis .)
 RES=$HERE/results; mkdir -p "$RES"
-ARGS=(score --cells "$REL/$CELLS" "${MEAS[@]}" --cores "$CORES" --jobs "$JOBS" --write-input "$RES/score-input-dev-$TAG.json")
+ARGS=(score --cells "$REL/$CELLS" --derived "$REL/e2e/derived_settings.yaml" "${MEAS[@]}" --cores "$CORES" --jobs "$JOBS" --write-input "$RES/score-input-dev-$TAG.json")
 [ -n "$STEPIR" ] && ARGS+=(--step-ir "$STEPIR")
 [ -n "$ONLY" ] && ARGS+=(--only "$ONLY")
 cd "$SNAP"

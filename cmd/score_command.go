@@ -41,6 +41,7 @@ var (
 	scoreWriteInput    string
 	scoreSplitFlag     string
 	scoreFreeze        string
+	scoreDerived       string
 )
 
 var scoreCmd = &cobra.Command{
@@ -68,22 +69,22 @@ var scoreCmd = &cobra.Command{
 }
 
 func init() {
-	f := scoreCmd.Flags()
-	f.BoolVar(&scoreKernel, "kernel", false, "score a kernel fit's rows (with --input)")
-	f.StringVar(&scoreInputPath, "input", "", "a scoring input document to score without running (\"-\" reads standard input)")
-	f.StringVar(&scoreCellsPath, "cells", "", "the cells file to run and score")
-	f.StringArrayVar(&scoreMeasuredPaths, "measured", nil, "measured data: a vLLM CI perf-eval directory or a rows JSON file (repeatable)")
-	f.StringSliceVar(&scoreCoresFlag, "cores", []string{coreStandard}, "the pricing cores to run: standard, expstep, layered")
-	f.StringVar(&scoreBaseline, "baseline", coreStandard, "the core the gates compare against (today's BLIS)")
-	f.StringVar(&scoreCandidate, "candidate", "", "the core under test (default: the last of --cores)")
-	f.StringVar(&scoreStepIRPath, "step-ir", "", "JSON map of cell id to step IR file, for the expstep core")
-	f.IntVar(&scoreJobs, "jobs", 0, "worker processes running cells (default GOMAXPROCS)")
-	f.StringSliceVar(&scoreOnly, "only", nil, "run only these cell ids")
-	f.StringVar(&scoreWorkDir, "work-dir", "", "where each cell's documents are written (default a temporary directory, removed after)")
-	f.BoolVar(&scoreSimsOnly, "sims-only", false, "print each cell's simulated metrics as JSON lines; score nothing")
-	f.StringVar(&scoreWriteInput, "write-input", "", "also write the scoring input document to this file")
-	f.StringVar(&scoreSplitFlag, "split", "dev", "dev or heldout: the cells the gates are decided on (PREREG3 amendment 2)")
-	f.StringVar(&scoreFreeze, "freeze", "", "the held-out freeze record (required with --split heldout)")
+	scoreCmd.Flags().BoolVar(&scoreKernel, "kernel", false, "score a kernel fit's rows (with --input)")
+	scoreCmd.Flags().StringVar(&scoreInputPath, "input", "", "a scoring input document to score without running (\"-\" reads standard input)")
+	scoreCmd.Flags().StringVar(&scoreCellsPath, "cells", "", "the cells file to run and score")
+	scoreCmd.Flags().StringArrayVar(&scoreMeasuredPaths, "measured", nil, "measured data: a vLLM CI perf-eval directory or a rows JSON file (repeatable)")
+	scoreCmd.Flags().StringSliceVar(&scoreCoresFlag, "cores", []string{coreStandard}, "the pricing cores to run: standard, expstep, layered")
+	scoreCmd.Flags().StringVar(&scoreBaseline, "baseline", coreStandard, "the core the gates compare against (today's BLIS)")
+	scoreCmd.Flags().StringVar(&scoreCandidate, "candidate", "", "the core under test (default: the last of --cores)")
+	scoreCmd.Flags().StringVar(&scoreStepIRPath, "step-ir", "", "JSON map of cell id to step IR file, for the expstep core")
+	scoreCmd.Flags().IntVar(&scoreJobs, "jobs", 0, "worker processes running cells (default GOMAXPROCS)")
+	scoreCmd.Flags().StringSliceVar(&scoreOnly, "only", nil, "run only these cell ids")
+	scoreCmd.Flags().StringVar(&scoreWorkDir, "work-dir", "", "where each cell's documents are written (default a temporary directory, removed after)")
+	scoreCmd.Flags().BoolVar(&scoreSimsOnly, "sims-only", false, "print each cell's simulated metrics as JSON lines; score nothing")
+	scoreCmd.Flags().StringVar(&scoreWriteInput, "write-input", "", "also write the scoring input document to this file")
+	scoreCmd.Flags().StringVar(&scoreSplitFlag, "split", "dev", "dev or heldout: the cells the gates are decided on (PREREG3 amendment 2)")
+	scoreCmd.Flags().StringVar(&scoreFreeze, "freeze", "", "the held-out freeze record (required with --split heldout)")
+	scoreCmd.Flags().StringVar(&scoreDerived, "derived", "", "derived settings applied to the cells (e2e/derived_settings.yaml)")
 	registerDataFlags(scoreCmd)
 	rootCmd.AddCommand(scoreCmd)
 }
@@ -204,7 +205,7 @@ func scoreDocument(w io.Writer, in *score.Input, notGated map[string]bool) error
 
 // runScoreCells runs the cells (in worker processes when --jobs > 1) and scores them.
 func runScoreCells(w io.Writer) error {
-	cells, err := loadScoreCells(scoreCellsPath)
+	cells, err := loadScoreCells(scoreCellsPath, scoreDerived)
 	if err != nil {
 		return err
 	}
@@ -399,6 +400,9 @@ func runScoreWorkers(cells []*scoreCell, cores []string, jobs int, work string) 
 			}
 			if scoreFreeze != "" {
 				args = append(args, "--freeze", scoreFreeze)
+			}
+			if scoreDerived != "" {
+				args = append(args, "--derived", scoreDerived)
 			}
 			args = append(args, dataArgs()...)
 			cmd := exec.Command(self, args...)

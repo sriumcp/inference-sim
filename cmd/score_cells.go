@@ -42,7 +42,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/fields"
-	"github.com/inference-sim/inference-sim/tools/harness"
+	"github.com/inference-sim/inference-sim/tools/harness/dplb"
 
 	"github.com/inference-sim/inference-sim/sim/score"
 )
@@ -61,7 +61,7 @@ type scoreCell struct {
 	PP                   int            `yaml:"pp"`
 	EnableExpertParallel bool           `yaml:"enable_expert_parallel"`
 	EnableDPAttention    bool           `yaml:"enable_dp_attention"`
-	Workload             string         `yaml:"workload"`
+	Pattern              string         `yaml:"workload"` // the cells file's workload key: static-batch or empty
 	BatchSize            int            `yaml:"batch_size"`
 	Arrivals             string         `yaml:"arrivals"`
 	ISL                  int            `yaml:"isl"`
@@ -81,6 +81,9 @@ type scoreCell struct {
 	Unexpressed          []string       `yaml:"unexpressed"`
 	Measured             scoreMeasured  `yaml:"measured"`
 	Split                scoreSplit     `yaml:"split"`
+
+	// notScoreable is derived_settings.yaml's reason the cell cannot be scored.
+	notScoreable string
 }
 
 type scoreMeasured struct {
@@ -131,8 +134,16 @@ const vllmCIWarmups = 128
 // sglangWarmupISL and sglangWarmupOSL are one_batch_server's warm-up case (L1617-1650).
 const sglangWarmupISL, sglangWarmupOSL = 1024, 16
 
-// loadScoreCells reads a cells file and applies its defaults (run_e2e.py load_cells).
-func loadScoreCells(path string) ([]*scoreCell, error) {
+// loadScoreCells reads a cells file, applies its defaults (run_e2e.py load_cells) and, when
+// derived names a derived-settings file, its rules.
+func loadScoreCells(path, derived string) ([]*scoreCell, error) {
+	var rules *derivedSettings
+	if derived != "" {
+		var err error
+		if rules, err = loadDerived(derived); err != nil {
+			return nil, err
+		}
+	}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -170,6 +181,9 @@ func loadScoreCells(path string) ([]*scoreCell, error) {
 		if c.GPUs == 0 {
 			c.GPUs = c.TP * c.DP * c.PP
 		}
+		if rules != nil {
+			rules.apply(c)
+		}
 		switch c.protocol() {
 		case protoStaticBatch:
 			if c.BatchSize <= 0 {
@@ -192,7 +206,7 @@ func loadScoreCells(path string) ([]*scoreCell, error) {
 
 func (c *scoreCell) protocol() string {
 	switch {
-	case c.Workload == protoStaticBatch:
+	case c.Pattern == protoStaticBatch:
 		return protoStaticBatch
 	case c.Measured.Source == "vllm-ci-perf":
 		return protoRepetitions
@@ -453,8 +467,8 @@ var scoreCoefficients = []string{"cost-model-primitives", "cost-model-collective
 	"cost-model-attention", "cost-model-recurrent", "cost-model-memory"}
 
 // dpRouterFile is the llm-d router configuration a DP cell's ranks are placed by, as vLLM's
-// internal DP balancer places them (tools/harness/vllm-dp-lb.epp.yaml).
-const dpRouterFile = "vllm-dp-lb.epp.yaml"
+// internal DP balancer places them (tools/harness/dplb).
+const dpRouterFile = dplb.File
 
 // scenarioDoc is the cell's scenario and deployment (run_e2e.py scenario_doc). core "layered"
 // states the deployment's pricing core (DESIGN_R4 D4); standard is the documented default and
@@ -506,7 +520,7 @@ func (c *scoreCell) writeDocs(dir string, list fields.FieldList, core, stepIR st
 	router := ""
 	if c.DP > 1 && c.Engine == "vllm" {
 		router = dpRouterFile
-		if err := os.WriteFile(filepath.Join(dir, router), harness.VLLMDPLoadBalancer(), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, router), dplb.Config(), 0o644); err != nil {
 			return nil, nil, nil, err
 		}
 	}
