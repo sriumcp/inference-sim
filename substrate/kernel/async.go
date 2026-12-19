@@ -19,7 +19,7 @@ import (
 // admission and release lag async scheduling also brings is the simulator's to price; the
 // kernel reports the resolved mode (Resolved().AsyncScheduling) for it.
 func (k *Kernel) schedulerHost(b kernel.Batch, device time.Duration) time.Duration {
-	host := time.Duration(float64(k.schedPerRequest) * float64(len(b.Reqs)))
+	host := time.Duration(float64(k.schedPerRequest) * float64(b.Requests()))
 	if !k.asyncScheduling {
 		return host
 	}
@@ -64,6 +64,9 @@ func deviceSeconds(totals *acct) float64 {
 func (k *Kernel) hostAwaited(b kernel.Batch, sampling float64) time.Duration {
 	if !k.low.Sampling.AwaitsHost || sampling <= 0 {
 		return 0
+	}
+	if b.Decodes.Count > 0 {
+		return seconds(sampling) // a decode stated by totals has computed past its prompt
 	}
 	for _, r := range b.Reqs {
 		if r.Computed >= r.PromptLen {

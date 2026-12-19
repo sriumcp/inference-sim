@@ -595,6 +595,7 @@ func construct(in Inputs) (*Kernel, error) {
 	if err := k.refuseUnallocatableDeepEP(); err != nil {
 		return nil, err
 	}
+	k.initDecodeBounds()
 	return k, nil
 }
 

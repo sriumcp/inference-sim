@@ -45,6 +45,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -1013,7 +1014,9 @@ func (k kernelPricer) StepTime(b engine.Batch) engine.Duration {
 	if k.ir != nil {
 		return k.ir.Duration(b)
 	}
-	return engine.Duration(k.m.StepTimeOfStep(shapes(b), b.SkipDrafts))
+	in := pooledShapes(b)
+	defer releaseShapes(in)
+	return engine.Duration(k.m.StepTimeOfStep(*in, b.SkipDrafts))
 }
 
 // VerifiedDrafts implements core/vllm.VerifyingPricer: how many of each request's scheduled
@@ -1072,7 +1075,9 @@ func (k kernelPricer) StageTimes(b engine.Batch) []engine.Duration {
 	if k.ir != nil {
 		return []engine.Duration{k.ir.Duration(b)}
 	}
-	got := k.m.StageTimesOfStep(shapes(b), b.SkipDrafts)
+	in := pooledShapes(b)
+	got := k.m.StageTimesOfStep(*in, b.SkipDrafts)
+	releaseShapes(in)
 	out := make([]engine.Duration, len(got))
 	for i, d := range got {
 		out[i] = engine.Duration(d)
@@ -1127,6 +1132,27 @@ func shapes(b engine.Batch) []kernelmodel.ReqShape {
 	}
 	return out
 }
+
+// shapesPool holds the shape buffers of the pricing calls that read a batch's shapes only for
+// the duration of the call (StepTime, StepTimeClasses, StepClassNanos, StepFLOPs, StageTimes): a
+// step's shapes are rebuilt from the batch every time, so reusing the buffer changes no price.
+var shapesPool = sync.Pool{New: func() any { return new([]kernelmodel.ReqShape) }}
+
+// pooledShapes is shapes(b) in a buffer from shapesPool; releaseShapes returns it.
+func pooledShapes(b engine.Batch) *[]kernelmodel.ReqShape {
+	p := shapesPool.Get().(*[]kernelmodel.ReqShape)
+	out := (*p)[:0]
+	if cap(out) < len(b.Reqs) {
+		out = make([]kernelmodel.ReqShape, 0, len(b.Reqs))
+	}
+	for _, r := range b.Reqs {
+		out = append(out, kernelmodel.ReqShape{Scheduled: r.Tokens, Computed: r.Computed, PromptLen: r.PromptLen})
+	}
+	*p = out
+	return p
+}
+
+func releaseShapes(p *[]kernelmodel.ReqShape) { shapesPool.Put(p) }
 
 // setIfAbsent adds key: value to a mapping node that does not state key.
 func setIfAbsent(m *yaml.Node, key, value string) {

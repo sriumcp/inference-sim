@@ -82,8 +82,12 @@ type Step struct {
 	Preempted []string
 	// Emitted is the output tokens each request produced this step; FirstTokens are the
 	// requests whose first output token this is.
-	Emitted     map[string]int
-	FirstTokens []string
+	Emitted map[string]int
+	// SteadyEmitted is the steady decoders of the step that emitted one token each and are not
+	// in Emitted (a delta result, engine.SteadyResult): Emitted plus these is every token the
+	// step produced.
+	SteadyEmitted int
+	FirstTokens   []string
 	// Finished are the requests the step finished.
 	Finished []Finish
 	// Forgotten are the requests a client aborted (AsyncLLM.abort): the frontend drops the request
@@ -270,7 +274,7 @@ func (m *Model) Step(s Step) map[string]int {
 		}
 		computed += p.prompt - cached
 	}
-	generated := 0
+	generated := s.SteadyEmitted
 	for _, n := range s.Emitted {
 		generated += n
 	}
@@ -282,7 +286,7 @@ func (m *Model) Step(s Step) map[string]int {
 	if s.EngineAborts > 0 {
 		m.observe("vllm:iteration_tokens_total", 0)
 	}
-	if len(s.Emitted) > 0 || len(s.FirstTokens) > 0 {
+	if len(s.Emitted) > 0 || s.SteadyEmitted > 0 || len(s.FirstTokens) > 0 {
 		// One observation per step that produced outputs: the prompt tokens computed for
 		// requests whose first token this is, plus the generated tokens (loggers.py:1272-1275).
 		m.observe("vllm:iteration_tokens_total", float64(computed+generated))

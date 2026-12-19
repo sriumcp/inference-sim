@@ -39,7 +39,7 @@ func TestMeasuredOwnedCountsAcrossSegments(t *testing.T) {
 	s.Add([]int64{4})
 	s.Add([]int64{5, 6})
 	owners := []StepOwner{{CompletionUs: 1, Steps: 2}, {CompletionUs: 100, Steps: 3}, {CompletionUs: 2, Steps: 1}}
-	got := measuredStepIntervals(s, owners, func(us int64) bool { return us < 50 })
+	got := measuredStepIntervals(s, owners, func(us int64) bool { return us < 50 }).Sorted()
 	if want := []int64{1, 2, 6}; !slices.Equal(got, want) {
 		t.Errorf("measured entries %v, want %v (owner 1 skips 3,4,5)", got, want)
 	}

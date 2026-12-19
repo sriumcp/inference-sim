@@ -372,7 +372,7 @@ func (d *EngineDriver) groupStepEnd(end int64) {
 		}
 	}
 	for _, o := range drivers {
-		o.apply(gb.shares[o], results[o], end)
+		o.apply(gb.shares[o], results[o], end, -1)
 		for range results[o].Finished {
 			// A finished request leaves its rank's instance when the step ends (the host loop's
 			// RequestLeftEvent), which is the instance's last event if nothing follows it.

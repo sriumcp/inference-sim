@@ -32,11 +32,14 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/fields"
 	"github.com/inference-sim/inference-sim/substrate/load"
 
@@ -92,6 +95,10 @@ type Engine struct {
 	core    *core.Core
 	pricer  Pricer
 	metrics *metrics.Model
+
+	// applyScratch holds apply's per-step working buffers, which no value apply returns
+	// refers to, so each step reuses the last one's instead of allocating its own.
+	applyScratch applyScratch
 
 	reqs map[string]*reqState
 	// hashSeed is the deployment's PYTHONHASHSEED (nil: unset), the root of every request's
@@ -168,6 +175,8 @@ type Engine struct {
 	// kv_load_failure_policy "fail": update_from_output finishes it as an error,
 	// scheduler.py:2894-2916@3b3ffc97), not yet reported: the next Batch's Finished reports them.
 	emptyFinished []sched.Finished
+	// delta is the delta capability's state (delta.go).
+	delta deltaState
 }
 
 // reqState is what the engine keeps of a request beside the scheduler's own record.
@@ -181,12 +190,23 @@ type reqState struct {
 	emitted     int
 	// lookup is the request's last admission lookup, which its batch reports once it runs.
 	lookup lookupInfo
+	// inBatch, steadyIn and joinedIn are the delta sequence numbers (deltaState) of the last
+	// batch that ran the request, in which it was steady, and in which it joined the steady set;
+	// steadyComputed is its Computed in the batch it was last steady in.
+	inBatch, steadyIn, joinedIn engine.BatchID
+	steadyComputed              int
 }
 
 // pendingBatch is one in-flight batch: the contract's ID and core/engine's batch.
 type pendingBatch struct {
 	id engine.BatchID
 	b  core.Batch
+	// steady marks, by Order index, the batch's steady decoders when ScheduleDelta stated it
+	// (deltaState); nil for a full batch.
+	steady []bool
+	// totals states those decoders for the cost model (TotalsPricer); nil when the batch has none
+	// or the pricer cannot price them so.
+	totals *kernel.DecodeTotals
 }
 
 // batchOutput is the GPU's answer for the batch being completed.
@@ -489,6 +509,14 @@ func (e *Engine) maxModelLen() int {
 // Schedule returns an empty batch, scheduling nothing, while a step is blocked: the simulator's
 // next Complete ends that step, and its following Schedule call is the loop's next step.
 func (e *Engine) Schedule(now engine.Time) (engine.Batch, error) {
+	if e.delta.on {
+		return engine.Batch{}, errors.New("vllm: Schedule of an engine driven by deltas")
+	}
+	return e.schedulePublic(now)
+}
+
+// schedulePublic is Schedule, and ScheduleDelta once the engine is driven by deltas.
+func (e *Engine) schedulePublic(now engine.Time) (engine.Batch, error) {
 	e.off.tick(now)
 	if p := e.off.peer(); p != nil {
 		// The p2p tier's poll thread runs a round when its interval has passed (offloadtiers_p2p.go).
@@ -555,7 +583,7 @@ func (e *Engine) scheduleQueued(now engine.Time) (engine.Batch, error) {
 		if executed {
 			e.nextID++
 			b.ID = e.nextID
-			e.pending = append(e.pending, pendingBatch{id: b.ID, b: cb})
+			e.pending = append(e.pending, e.pendingOf(b.ID, cb))
 		} else {
 			// It holds a queue slot (vLLM queues its future), but it is not in flight through the
 			// contract: there is nothing to price.
@@ -590,7 +618,7 @@ func (e *Engine) drainEmpty(at engine.Time) {
 		e.queuedEmpty = e.queuedEmpty[1:]
 		res := e.core.StepEnd(core.StepResult{})
 		e.emptyFinished = append(e.emptyFinished, res.Finished...)
-		e.finishStep(*res.Processed, nil, nil, res.Finished, at)
+		e.finishStep(*res.Processed, nil, 0, nil, res.Finished, at)
 		if e.off != nil {
 			// The batch-queue path (async scheduling or PP) applies an empty step here instead of
 			// through Complete, so its OnStepEnd tiering fold is otherwise skipped; vLLM folds
@@ -615,7 +643,7 @@ func (e *Engine) admit(cb core.Batch, now engine.Time) (engine.Batch, error) {
 		// output for it: update_from_output with nothing scheduled changes no request.
 		fins := e.core.Drop(cb)
 		e.emptyFinished = append(e.emptyFinished, fins...)
-		e.finishStep(cb, nil, nil, fins, now)
+		e.finishStep(cb, nil, 0, nil, fins, now)
 		if e.off != nil {
 			// vLLM's loop runs update_from_output -- and the OffloadingConnector's on_step_end
 			// get_stats -- on every has_requests() step, the empty settling steps that drain a
@@ -633,7 +661,7 @@ func (e *Engine) admit(cb core.Batch, now engine.Time) (engine.Batch, error) {
 	e.idleWake = 0
 	e.nextID++
 	b.ID = e.nextID
-	e.pending = append(e.pending, pendingBatch{id: b.ID, b: cb})
+	e.pending = append(e.pending, e.pendingOf(b.ID, cb))
 	return b, nil
 }
 
@@ -681,15 +709,23 @@ func (e *Engine) takeEmptyFinished() []engine.Finished {
 
 // batchOf is a scheduled batch in the contract's terms.
 func (e *Engine) batchOf(cb core.Batch) (engine.Batch, error) {
-	b := engine.Batch{Reqs: make([]engine.Scheduled, 0, len(cb.Out.Order))}
+	var b engine.Batch
+	if !e.delta.on {
+		b.Reqs = make([]engine.Scheduled, 0, len(cb.Out.Order))
+	}
 	e.noteLookups(cb)
+	var joined []engine.Scheduled
+	if e.delta.on {
+		e.delta.begin(len(cb.Out.Order))
+	}
 	for i, id := range cb.Out.Order {
 		r := cb.Out.Reqs[i]
-		n := cb.Out.Scheduled[id]
+		n := cb.Out.Tokens[i]
 		computed := r.NumComputed - n
 		sc := engine.Scheduled{ID: id, Tokens: n, Computed: computed, PromptLen: len(r.Prompt),
 			Drafts: len(cb.Out.SpecDecode[id])}
-		if st := e.reqs[id]; st != nil && st.lookup.set && !st.lookup.reported {
+		st := e.reqs[id]
+		if st != nil && st.lookup.set && !st.lookup.reported {
 			// A lookup vLLM's prefix-cache stats count: at the request's admission with no
 			// computed tokens, when prefix caching is on (record_prefix_cache_stats,
 			// vllm/v1/core/sched/scheduler.py:1637-1640@3b3ffc97 and kv_cache_manager.py:260-262, 304-313@3b3ffc97).
@@ -699,7 +735,13 @@ func (e *Engine) batchOf(cb core.Batch) (engine.Batch, error) {
 			sc.PrefixLookup = e.prefixCaching()
 			st.lookup.reported = true
 		}
+		if e.delta.on && e.delta.add(i, sc, st, &joined) {
+			continue // stated in b.Steady
+		}
 		b.Reqs = append(b.Reqs, sc)
+	}
+	if e.delta.on {
+		e.delta.finish(&b, joined)
 	}
 	if err := e.noteVerified(cb.ID, b); err != nil {
 		return engine.Batch{}, err
@@ -769,7 +811,12 @@ func (e *Engine) noteVerified(id int, b engine.Batch) error {
 }
 
 // StepTime implements engine.Engine.
-func (e *Engine) StepTime(b engine.Batch) engine.Duration { return max(e.pricer.StepTime(b), 1) }
+func (e *Engine) StepTime(b engine.Batch) engine.Duration {
+	if t := e.steadyTotals(b); t != nil {
+		return max(e.pricer.(TotalsPricer).StepTimeTotals(b, t), 1)
+	}
+	return max(e.pricer.StepTime(b), 1)
+}
 
 // PricedByShape implements engine.ShapePriced: the kernel prices a step from the requests' shapes alone.
 func (e *Engine) PricedByShape() bool { return true }
@@ -875,6 +922,14 @@ func (e *Engine) RecordSelected(d *load.Data) {
 
 // Complete implements engine.Engine: the batch's output and update_from_output.
 func (e *Engine) Complete(id engine.BatchID, outcome engine.Outcome, end engine.Time) (engine.Result, error) {
+	if e.delta.on {
+		return engine.Result{}, errors.New("vllm: Complete of an engine driven by deltas")
+	}
+	return e.completePublic(id, outcome, end)
+}
+
+// completePublic is Complete, and CompleteDelta once the engine is driven by deltas.
+func (e *Engine) completePublic(id engine.BatchID, outcome engine.Outcome, end engine.Time) (engine.Result, error) {
 	e.off.tick(end)
 	if p := e.off.peer(); p != nil {
 		p.advance(end)
@@ -902,7 +957,8 @@ func (e *Engine) complete(id engine.BatchID, outcome engine.Outcome, end engine.
 	}
 	pb := e.pending[0]
 	e.pending = e.pending[1:]
-	res, fins := e.apply(pb.b, outcome, end, func() []sched.Finished {
+	defer e.recycle(pb)
+	res, fins := e.apply(pb.b, pb.steady, outcome, end, func() []sched.Finished {
 		if e.core.QueueSize > 1 {
 			// The step that blocked on this batch, or a later one, takes it off the queue
 			// (v1/engine/core.py:855-873@3b3ffc97): it is the oldest queued batch once the empty schedules queued
@@ -917,29 +973,56 @@ func (e *Engine) complete(id engine.BatchID, outcome engine.Outcome, end engine.
 	return res, fins, nil
 }
 
+// sampledReq is one request that sampled in a batch apply applies, with the length of its
+// scheduler-side output before the step's update.
+type sampledReq struct {
+	rid    string
+	before int
+	r      *sched.Request
+	st     *reqState
+	idx    int // the request's index in the batch's Order
+}
+
+// applyScratch is apply's reused working memory (Engine.applyScratch).
+type applyScratch struct {
+	ordered [][]int64
+	sampled []sampledReq
+	arena   []int64
+}
+
+// orderedFor is a cleared slice of n token slices, reusing the last step's array.
+func (sc *applyScratch) orderedFor(n int) [][]int64 {
+	if cap(sc.ordered) < n {
+		sc.ordered = make([][]int64, n)
+		return sc.ordered
+	}
+	o := sc.ordered[:n]
+	clear(o)
+	return o
+}
+
 // apply is update_from_output of one batch that ran tokens: the GPU's sampled tokens for it,
 // then take, which takes the batch off the queue and applies them, then the result, the
 // metrics step and post_step. A data-parallel rank's batch is applied the same way (DPGroup).
-func (e *Engine) apply(b core.Batch, outcome engine.Outcome, end engine.Time, take func() []sched.Finished) (engine.Result, []sched.Finished) {
-	pb := pendingBatch{b: b}
+//
+// steady marks the batch's steady decoders when ScheduleDelta stated it: the result is then a
+// delta (engine.SteadyResult), each steady decoder that emitted one token, not its first, and is
+// still live counted rather than listed.
+func (e *Engine) apply(b core.Batch, steady []bool, outcome engine.Outcome, end engine.Time, take func() []sched.Finished) (engine.Result, []sched.Finished) {
+	pb := pendingBatch{b: b, steady: steady}
 	// The GPU's answer: each sampling request's next assigned token, plus the drafts the
 	// outcome accepted (at most the real drafts it verified; a -1 padding draft is always
 	// rejected, while under async scheduling every placeholder is the worker's real draft), the
 	// last assigned token as EOS.
-	ordered := make([][]int64, len(pb.b.Out.Order))
+	sc := &e.applyScratch
+	ordered := sc.orderedFor(len(pb.b.Out.Order))
 	next := 0 // the batch Order index the next sample is looked for from; Samples is a subsequence of Order
 	firsts := []string{}
-	emitted := make(map[string]int, len(pb.b.Samples))
 	// sampledReqs lists each request that sampled, with the length of its scheduler-side output
 	// before this step's update, in the batch's order; arena holds every request's sampled tokens
 	// in one array (a request's slice is capped at its own end), instead of one array per request.
-	type sampledReq struct {
-		rid    string
-		before int
-		r      *sched.Request
-	}
-	sampledReqs := make([]sampledReq, 0, len(pb.b.Samples))
-	arena := make([]int64, 0, len(pb.b.Samples))
+	sampledReqs := sc.sampled[:0]
+	arena := sc.arena[:0]
 	verified, trimmed := e.verified[b.ID]
 	delete(e.verified, b.ID)
 	for _, rid := range pb.b.Samples {
@@ -987,7 +1070,7 @@ func (e *Engine) apply(b core.Batch, outcome engine.Outcome, end engine.Time, ta
 				panic("vllm: a request sampled twice in one batch, or not in it: " + rid)
 			}
 			ordered[next] = arena[start:len(arena):len(arena)]
-			sampledReqs = append(sampledReqs, sampledReq{rid, len(pb.b.Out.Reqs[next].Output), pb.b.Out.Reqs[next]})
+			sampledReqs = append(sampledReqs, sampledReq{rid, len(pb.b.Out.Reqs[next].Output), pb.b.Out.Reqs[next], st, next})
 		}
 	}
 	e.gpu.ordered = ordered
@@ -1008,9 +1091,23 @@ func (e *Engine) apply(b core.Batch, outcome engine.Outcome, end engine.Time, ta
 	}
 	fins := take()
 	e.gpu.ordered = nil
-	res := engine.Result{Emitted: emitted}
-	if !sort.SliceIsSorted(sampledReqs, func(i, j int) bool { return sampledReqs[i].rid < sampledReqs[j].rid }) {
-		sort.Slice(sampledReqs, func(i, j int) bool { return sampledReqs[i].rid < sampledReqs[j].rid })
+	// take consumed the sampled tokens (the scheduler copies them into its requests' outputs):
+	// the buffers are free for the next step. A batch whose tokens outgrew the arena's capacity
+	// left the arena's last array behind; the next step reuses the larger one.
+	sc.arena = arena[:0]
+	defer func() { clear(sampledReqs); sc.sampled = sampledReqs[:0] }()
+	var res engine.Result
+	covered := 0
+	if pb.steady != nil {
+		sampledReqs, covered = e.coverSteady(pb, sampledReqs, &res)
+	}
+	// Sized for the requests the result lists: under deltas, not the steady decoders it covers.
+	emitted := make(map[string]int, len(sampledReqs))
+	res.Emitted = emitted
+	// The ids are distinct (a request samples once a batch), so every sort gives one order.
+	bySampledID := func(a, b sampledReq) int { return strings.Compare(a.rid, b.rid) }
+	if !slices.IsSortedFunc(sampledReqs, bySampledID) {
+		slices.SortFunc(sampledReqs, bySampledID)
 	}
 	order := make([]string, 0, len(sampledReqs))
 	for _, sr := range sampledReqs {
@@ -1020,7 +1117,7 @@ func (e *Engine) apply(b core.Batch, outcome engine.Outcome, end engine.Time, ta
 			continue // stopped: counted from its finish record below
 		}
 		if got := len(r.Output) - sr.before; got > 0 {
-			st := e.reqs[rid]
+			st := sr.st
 			if st.emitted == 0 {
 				firsts = append(firsts, rid)
 			}
@@ -1074,7 +1171,7 @@ func (e *Engine) apply(b core.Batch, outcome engine.Outcome, end engine.Time, ta
 	// stores and removals, each storage tier's stores), as vLLM's OffloadingConnector.take_events does.
 	res.KVEvents = append(res.KVEvents, e.off.kvEvents(e.s)...)
 	res.Handoffs = e.pd.handoffs(e.s, fins)
-	e.finishStep(pb.b, emitted, drafts, fins, end)
+	e.finishStep(pb.b, emitted, covered, drafts, fins, end)
 	// A request that finished here has had its final step consumed: its result and its metrics
 	// step are recorded, so its entry goes (the scheduler freed its own at the finish). Under a
 	// batch queue a later batch in flight may still name it: then it stays, finished, and its ID
@@ -1093,14 +1190,14 @@ func (e *Engine) apply(b core.Batch, outcome engine.Outcome, end engine.Time, ta
 			delete(e.aborted, id)
 		}
 	}
-	if e.specTokens > 0 && !e.async && len(pb.b.Out.Scheduled) > 0 {
+	if e.specTokens > 0 && !e.async && len(pb.b.Out.Order) > 0 {
 		// EngineCore.post_step (vllm/v1/engine/core.py:765-772@3b3ffc97): without async
 		// scheduling, after a step that ran, the drafter proposes num_speculative_tokens drafts
 		// for every request it ran, as the shared GPU mock does (oracle/mocks.json). Only their
 		// count reaches a decision; their acceptance is the outcome's (#2021 B3). Under async
 		// scheduling post_step proposes nothing: the scheduler set placeholders (core/sched).
 		drafts := map[string][]int64{}
-		for id := range pb.b.Out.Scheduled {
+		for _, id := range pb.b.Out.Order {
 			drafts[id] = make([]int64, e.specTokens)
 		}
 		e.s.UpdateDrafts(drafts)
@@ -1175,6 +1272,13 @@ func (e *Engine) inFlight(id string) bool {
 		return e.queued(id)
 	}
 	for _, p := range e.pending {
+		if p.b.Out.Scheduled == nil {
+			// The event-driven decode path builds no map (sched.Scheduler.SetFast).
+			if slices.Contains(p.b.Out.Order, id) {
+				return true
+			}
+			continue
+		}
 		if _, ok := p.b.Out.Scheduled[id]; ok {
 			return true
 		}

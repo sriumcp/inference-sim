@@ -31,6 +31,16 @@ func (k *Kernel) StepFLOPs(b kernel.Batch) float64 {
 			logitsRows++
 		}
 	}
+	// One-token decodes stated by totals (kernel.Batch.Decodes): a row each, read at the same
+	// pair counts queryKeyPairs gives one decode, min(ctx, window) or ctx.
+	var decodes stepShape
+	if b.Decodes.Count > 0 {
+		k.checkDecodes(b)
+		decodes.decodes = b.Decodes
+		decodes.decodeBounds, _ = k.DecodeBounds()
+		tokens += float64(b.Decodes.Count)
+		logitsRows += float64(b.Decodes.Count)
+	}
 	var total float64
 	for i := range k.plan.Layers {
 		l := &k.plan.Layers[i]
@@ -69,6 +79,7 @@ func (k *Kernel) StepFLOPs(b kernel.Batch) float64 {
 					otherPairs += pairs
 				}
 			}
+			otherPairs += decodes.decodeTerm(kernel.DecodeBound{Entry: 1, Cap: max(a.Window, 0)})
 			total += float64(l.Count) * 4 * float64(a.QHeads) *
 				(float64(a.HeadDim)*otherPairs + width*prefillPairs)
 			total += float64(l.Count) * expand * cached

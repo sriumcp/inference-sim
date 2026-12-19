@@ -295,14 +295,29 @@ type Batch struct {
 	// passes that propose (kernel.Batch.SkipDrafts). An engine that does not speculate, or whose
 	// upstream always proposes, leaves it false.
 	SkipDrafts bool
+	// Steady, when set, states the batch's steady decoders as a change to the engine's previous
+	// batch (DeltaScheduler): Reqs then lists only the requests that are not steady. Nil is a
+	// full batch, whose Reqs list every request it runs.
+	Steady *SteadyDelta
 }
 
 // Empty reports whether the batch runs nothing.
-func (b Batch) Empty() bool { return len(b.Reqs) == 0 }
+func (b Batch) Empty() bool { return len(b.Reqs) == 0 && (b.Steady == nil || b.Steady.Count == 0) }
+
+// Requests is how many requests the batch runs: those in Reqs and its steady decoders.
+func (b Batch) Requests() int {
+	if b.Steady == nil {
+		return len(b.Reqs)
+	}
+	return len(b.Reqs) + b.Steady.Count
+}
 
 // Tokens returns the batch's total scheduled tokens.
 func (b Batch) Tokens() int {
 	n := 0
+	if b.Steady != nil {
+		n = b.Steady.Count // a steady decoder runs one token
+	}
 	for _, r := range b.Reqs {
 		n += r.Tokens
 	}
@@ -445,6 +460,10 @@ type Result struct {
 	// Handoffs are the disaggregated prefills (Request.RemoteDecode) this batch finished whose
 	// KV the engine holds for a peer's pull, in the order they finished.
 	Handoffs []Handoff
+	// Steady, when set on the result of a delta batch (DeltaCompleter), states that each of the
+	// batch's steady decoders not in Steady.Except emitted exactly one output token, and appears
+	// nowhere else in the result.
+	Steady *SteadyResult
 }
 
 // Handoff is the KV a finished disaggregated prefill left for a peer engine to pull. The
