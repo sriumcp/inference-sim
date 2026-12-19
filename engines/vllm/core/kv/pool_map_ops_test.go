@@ -134,7 +134,7 @@ func TestPoolMapOperationsMatchTheReference(t *testing.T) {
 				for _, b := range bs {
 					want = append(want, indexOf(rb, b))
 				}
-				for _, b := range p.cached[k] {
+				for _, b := range p.cached[k].blocks() {
 					got = append(got, indexOf(pb, b))
 				}
 				if !reflect.DeepEqual(want, got) {
@@ -207,4 +207,12 @@ func BenchmarkPoolReplaceHash(b *testing.B) {
 		h[0], h[1], h[2], h[3] = byte(i), byte(i>>8), byte(i>>16), 0xEE
 		p.insert(h, blk, 16)
 	}
+}
+
+// blocks is s's blocks in insertion order.
+func (s blockSet) blocks() []*Block {
+	if s.one == nil {
+		return nil
+	}
+	return append([]*Block{s.one}, s.more...)
 }

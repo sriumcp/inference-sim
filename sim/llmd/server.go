@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/inference-sim/inference-sim/sim"
@@ -193,7 +194,7 @@ func (m *modelServers) renderChat(r *http.Request) (*http.Response, error) {
 
 func respond(r *http.Request, code int, contentType string, body []byte) *http.Response {
 	return &http.Response{
-		Status:        fmt.Sprintf("%d %s", code, http.StatusText(code)),
+		Status:        strconv.Itoa(code) + " " + http.StatusText(code),
 		StatusCode:    code,
 		Proto:         "HTTP/1.1",
 		ProtoMajor:    1,
@@ -209,11 +210,14 @@ func respond(r *http.Request, code int, contentType string, body []byte) *http.R
 // cache: each rank's publication time and sequence number (DEV-4). The time alone is not enough,
 // because an engine can publish twice at one instant.
 func publicationKey(ems []sim.EngineMetrics) string {
-	var b strings.Builder
+	b := make([]byte, 0, 24*len(ems))
 	for _, e := range ems {
-		fmt.Fprintf(&b, "%d@%d;", e.Seq, e.PublishedAt)
+		b = strconv.AppendUint(b, e.Seq, 10)
+		b = append(b, '@')
+		b = strconv.AppendInt(b, e.PublishedAt, 10)
+		b = append(b, ';')
 	}
-	return b.String()
+	return string(b)
 }
 
 // metricsText renders an instance's published engine metrics as vLLM's Prometheus exposition.
@@ -238,20 +242,7 @@ func (m *modelServers) metricsText(inst *cluster.InstanceSimulator) []byte {
 	}
 	model := m.g.servedModel(inst)
 	var b bytes.Buffer
-	series := func(kind, name string, v func(sim.EngineMetrics) any) {
-		fmt.Fprintf(&b, "# TYPE %s %s\n", name, kind)
-		for k, e := range ems {
-			if len(ems) == 1 {
-				fmt.Fprintf(&b, "%s{model_name=%q} %v\n", name, model, v(e))
-			} else {
-				fmt.Fprintf(&b, "%s{engine=\"%d\",model_name=%q} %v\n", name, k, model, v(e))
-			}
-		}
-	}
-	series("gauge", "vllm:num_requests_waiting", func(e sim.EngineMetrics) any { return e.Waiting })
-	series("gauge", "vllm:num_requests_running", func(e sim.EngineMetrics) any { return e.Running })
-	series("gauge", "vllm:kv_cache_usage_perc", func(e sim.EngineMetrics) any { return e.KVUsage })
-	series("counter", "vllm:num_preemptions_total", func(e sim.EngineMetrics) any { return e.Preemptions })
+	b.Write(appendCoreSeries(make([]byte, 0, 512), ems, model))
 	fmt.Fprintf(&b, "# TYPE vllm:cache_config_info gauge\nvllm:cache_config_info{block_size=\"%d\",num_gpu_blocks=\"%d\"} 1\n",
 		m.g.host.BlockSizeTokens(), inst.TotalKVBlocks())
 	offloadSeries(&b, ems, model)
@@ -265,6 +256,54 @@ func (m *modelServers) metricsText(inst *cluster.InstanceSimulator) []byte {
 	text := b.Bytes()
 	m.rendered[inst.ID()] = renderedMetrics{key: key, text: text}
 	return text
+}
+
+// appendCoreSeries appends the four series every endpoint publishes (waiting, running, KV usage,
+// preemptions) to b, one line per engine, as fmt's %q and %v would print them: the model name is
+// quoted by strconv.Quote, integers in decimal and the KV usage as the shortest 'g' form. A scrape
+// renders these on every new publication, so they skip fmt's reflection.
+func appendCoreSeries(b []byte, ems []sim.EngineMetrics, model string) []byte {
+	quoted := strconv.Quote(model)
+	for s := 0; s < 4; s++ {
+		name, kind := coreSeries[s][0], coreSeries[s][1]
+		b = append(b, "# TYPE "...)
+		b = append(b, name...)
+		b = append(b, ' ')
+		b = append(b, kind...)
+		b = append(b, '\n')
+		for k, e := range ems {
+			b = append(b, name...)
+			if len(ems) == 1 {
+				b = append(b, "{model_name="...)
+			} else {
+				b = append(b, `{engine="`...)
+				b = strconv.AppendInt(b, int64(k), 10)
+				b = append(b, `",model_name=`...)
+			}
+			b = append(b, quoted...)
+			b = append(b, "} "...)
+			switch s {
+			case 0:
+				b = strconv.AppendInt(b, int64(e.Waiting), 10)
+			case 1:
+				b = strconv.AppendInt(b, int64(e.Running), 10)
+			case 2:
+				b = strconv.AppendFloat(b, e.KVUsage, 'g', -1, 64)
+			case 3:
+				b = strconv.AppendInt(b, e.Preemptions, 10)
+			}
+			b = append(b, '\n')
+		}
+	}
+	return b
+}
+
+// coreSeries names appendCoreSeries' series and their Prometheus types, in the order rendered.
+var coreSeries = [4][2]string{
+	{"vllm:num_requests_waiting", "gauge"},
+	{"vllm:num_requests_running", "gauge"},
+	{"vllm:kv_cache_usage_perc", "gauge"},
+	{"vllm:num_preemptions_total", "counter"},
 }
 
 // offloadSeries renders the KV offload connector's two series the llm-d router reads, for the

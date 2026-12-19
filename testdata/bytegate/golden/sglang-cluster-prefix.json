@@ -1160,7 +1160,7 @@
   "revisions": {
     "simulator": "(devel)",
     "substrate": "(devel)",
-    "router": "v1.1.0-blis.1",
+    "router": "v1.1.0-blis.1.0.20261219144219-bdfe1c03c21e",
     "llm_d": "16d145f3078621f2ed4a7b795259be4692c58505",
     "engine_module": "(devel)"
   },

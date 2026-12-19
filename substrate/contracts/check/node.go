@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 )
@@ -550,6 +551,19 @@ type yamlField struct {
 
 // yamlFields maps a struct's YAML keys to their fields, merging inline structs.
 func yamlFields(t reflect.Type) map[string]yamlField {
+	if c, ok := yamlFieldsCache.Load(t); ok {
+		return c.(map[string]yamlField)
+	}
+	f := buildYAMLFields(t)
+	yamlFieldsCache.Store(t, f)
+	return f
+}
+
+// yamlFieldsCache holds each type's yamlFields: a type's fields never change, so they are
+// computed once per process; callers only read the map.
+var yamlFieldsCache sync.Map // reflect.Type -> map[string]yamlField
+
+func buildYAMLFields(t reflect.Type) map[string]yamlField {
 	out := map[string]yamlField{}
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)

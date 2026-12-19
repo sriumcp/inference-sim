@@ -92,7 +92,7 @@ var traceColumns = []string{
 
 // traceOptionalColumns follow traceColumns, in this order, each written only when some
 // record carries a value for it, so a trace that uses none has exactly traceColumns.
-var traceOptionalColumns = []string{"slo_target_us", "adapter", "think_time_us", "input_tokens_reset", "phase"}
+var traceOptionalColumns = []string{"slo_target_us", "adapter", "think_time_us", "input_tokens_reset", "phase", "token_stream"}
 
 // traceV3OnlyColumns are the version 3 columns version 4 does not have. Each is named in a
 // refusal, so a version 3 data file read as version 4 is pointed at the conversion.
@@ -161,6 +161,7 @@ func writeTraceV2Rows(w io.Writer, _ *TraceHeader, records []TraceRecord) error 
 		has["adapter"] = has["adapter"] || r.Adapter != ""
 		has["think_time_us"] = has["think_time_us"] || r.ThinkTimeUs != nil
 		has["phase"] = has["phase"] || r.Phase != ""
+		has["token_stream"] = has["token_stream"] || r.TokenStream != ""
 		has["input_tokens_reset"] = has["input_tokens_reset"] || r.InputTokensReset != nil
 	}
 	columns := append([]string{}, traceColumns...)
@@ -205,6 +206,8 @@ func writeTraceV2Rows(w io.Writer, _ *TraceHeader, records []TraceRecord) error 
 				row = append(row, ptr(r.InputTokensReset))
 			case "phase":
 				row = append(row, r.Phase)
+			case "token_stream":
+				row = append(row, r.TokenStream)
 			}
 		}
 		if err := writer.Write(row); err != nil {
@@ -435,6 +438,7 @@ func parseTraceRecord(row []string, at map[string]int) (*TraceRecord, error) {
 		Status:      trace.Status(t.row[at["status"]]),
 		Adapter:     t.str("adapter"),
 		Phase:       t.str("phase"),
+		TokenStream: t.str("token_stream"),
 	}
 	rec.RequestID = t.integer("request_id")
 	rec.RoundIndex = t.integer("round_index")
@@ -581,6 +585,7 @@ func RequestsToTraceRecords(requests []*sim.Request) []TraceRecord {
 			LastChunkTimeUs:  lastChunkUs,
 			Status:           status,
 			Adapter:          req.Adapter, // LoRA adapter id (#1464); "" = base-model-only
+			TokenStream:      encodeTokenStream(req.TokenStreams),
 		})
 	}
 	return records

@@ -79,7 +79,7 @@ func (a *adder) runningRequestTotalTokenOffset(r *Req) float64 {
 	if r.IgnoreEOS {
 		ratio = 1.0
 	}
-	return float64(min(r.MaxNewTokens-len(r.C.OutputIDs), a.s.cfg.ClipMaxNewTokens)) * ratio
+	return float64(min(r.MaxNewTokens-a.s.outLen(r), a.s.cfg.ClipMaxNewTokens)) * ratio
 }
 
 func (a *adder) ceilPaged(n int) int { return ceilTo(n, a.pageSize) }
@@ -278,8 +278,9 @@ func (a *adder) addOneReqIgnoreEOS(r *Req) AddResult {
 		if x.IgnoreEOS {
 			ratio = 1.0
 		}
-		left := float64(x.MaxNewTokens)*ratio - float64(len(x.C.OutputIDs))
-		return reqState{left, len(x.C.OriginInputIDs) + len(x.C.OutputIDs)}, left > 0
+		out := a.s.outLen(x)
+		left := float64(x.MaxNewTokens)*ratio - float64(out)
+		return reqState{left, len(x.C.OriginInputIDs) + out}, left > 0
 	}
 	if a.reqStates == nil {
 		a.reqStates = []reqState{}

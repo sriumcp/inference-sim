@@ -99,13 +99,23 @@ func (s *Scheduler) reportPrefill(b *Batch) {
 // reportDecode is the call at the end of process_batch_result_decode (:1104-1109): every call
 // counts the batch's tokens; every decode_log_interval-th also logs the gauges.
 func (s *Scheduler) reportDecode(b *Batch) {
-	s.forwardCtDecode++
+	if b.lzp != nil {
+		// A fast pass's snapshot holds no sequence lengths; the pass recorded their sum.
+		s.reportDecodeOf(b.Reqs, b.lzp.sumSeq)
+		return
+	}
 	sum := 0
 	for _, l := range b.SeqLens {
 		sum += l
 	}
+	s.reportDecodeOf(b.Reqs, sum)
+}
+
+// reportDecodeOf is reportDecode for a pass of reqs whose sequence lengths sum to sum.
+func (s *Scheduler) reportDecodeOf(reqs []*Req, sum int) {
+	s.forwardCtDecode++
 	r := s.poolReport()
-	r.Decode = &DecodeStats{Generated: len(b.Reqs), Running: s.queueOf(b.Reqs), SumSeqLens: sum}
+	r.Decode = &DecodeStats{Generated: len(reqs), Running: s.queueOf(reqs), SumSeqLens: sum}
 	interval := max(s.cfg.DecodeLogInterval, 1)
 	if s.forwardCtDecode%interval == 0 {
 		r.Logged = true

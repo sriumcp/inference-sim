@@ -5,9 +5,16 @@ closed form the Go evaluator implements (attention families).
 
   stepir.py --init '<init JSON>' --ep N --recipe vllm-X [--theta F] --out ir.json [--check batches.jsonl]
   stepir.py --init-file inits.json ...         (the file `blis run --exp-step-ir-init` writes)
+  stepir.py ... --recipe-settings '{"moe_backend": "marlin", "env": {"VLLM_MXFP4_USE_MARLIN": "1"}}'
 
 The init document is the one BLIS states for the deployment ({"model", "tp", "version", "settings"}); the IR records
 it, and the Go side refuses an IR whose init differs from the deployment it is asked to price.
+
+--recipe-settings: engine keys and env the measured run resolved (its launch args and server.log) that BLIS cannot
+state in a scenario (status not_modelled: it refuses them, so they never reach BLIS's init). The recipe resolves
+from the init settings with these merged in (dicts merged key by key); the IR still records BLIS's init unchanged
+(so CheckInit holds) and names the merged keys under generator.recipe_settings. They enter the cache key only
+when given, so every IR built without them keeps its key.
 """
 from __future__ import annotations
 
@@ -85,11 +92,28 @@ def _draws():
     return os.environ.get("STEPMODEL_MOE_DRAWS", "prefix-v1")
 
 
-def cache_key(init, ep, recipe, theta_path):
-    """The --out-dir cache key: (priced init, ep, recipe, theta bytes, every source, MoE draws, IR version)."""
-    return hashlib.sha256(json.dumps(dict(init=_priced_init(init), ep=ep, recipe=recipe, theta=_sha(theta_path),
-                                          code=_tree_digest(), draws=_draws(), ir=IR_VERSION),
-                                     sort_keys=True).encode()).hexdigest()[:24]
+def cache_key(init, ep, recipe, theta_path, recipe_settings=None):
+    """The --out-dir cache key: (priced init, ep, recipe, theta bytes, every source, MoE draws, IR version, and the
+    recipe-only settings when any are given)."""
+    k = dict(init=_priced_init(init), ep=ep, recipe=recipe, theta=_sha(theta_path), code=_tree_digest(),
+             draws=_draws(), ir=IR_VERSION)
+    if recipe_settings:
+        k["recipe_settings"] = recipe_settings
+    return hashlib.sha256(json.dumps(k, sort_keys=True).encode()).hexdigest()[:24]
+
+
+def merge_settings(init, recipe_settings):
+    """The init the recipe resolves from: BLIS's init with the recipe-only settings merged into settings (a dict
+    value, e.g. env or compilation_config, merged key by key; the recipe-only value wins). BLIS's init is not
+    modified."""
+    if not recipe_settings:
+        return init
+    def merge(a, b):
+        out = dict(a)
+        for k, v in b.items():
+            out[k] = merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+        return out
+    return dict(init, settings=merge(dict(init.get("settings") or {}), recipe_settings))
 
 
 def _priced_init(init):
@@ -244,10 +268,10 @@ def _price(sm, op, keys):
     return {k: sm._op_cache[(op.name, k)] for k in keys}
 
 
-def build(init, ep, recipe, theta=None, extra=(), log=print, classify_only=False):
+def build(init, ep, recipe, theta=None, extra=(), log=print, classify_only=False, recipe_settings=None):
     _heavy()
     a = Args(ep, recipe, theta)
-    sm = SM._model_from_init(init, a)
+    sm = SM._model_from_init(merge_settings(init, recipe_settings), a)
     sm.enable_disk_cache()
     cfg = sm.cfg
     if cfg.get("harness") == "fpm":
@@ -373,7 +397,8 @@ def build(init, ep, recipe, theta=None, extra=(), log=print, classify_only=False
         version=IR_VERSION, kind="blis-exp-step-ir",
         init=init, generator=dict(ep=ep, recipe=recipe, theta=os.path.relpath(sm.theta_path, HERE),
                                   theta_sha256=_sha(sm.theta_path), code_digest=fastpath.code_digest(SM.EXP), evaluator=evaluator_digest(),
-                                  catalog_graph=os.path.relpath(sm.graph.dir, SM.REPO), moe_draws=fastpath.DRAWS),
+                                  catalog_graph=os.path.relpath(sm.graph.dir, SM.REPO), moe_draws=fastpath.DRAWS,
+                                  **({"recipe_settings": recipe_settings} if recipe_settings else {})),
         cfg=dict(q=q, mnbt=mnbt, mns=mns, max_capture=cap, dec_max_reqs=dmr, dec_sizes=list(map(int, cfg["dec_sizes"])),
                  tok_sizes=list(map(int, cfg["tok_sizes"])), nl=NL, breakable=bool(cfg["breakable"]), spec_k=int(cfg["spec_k"])),
         coef=e, chip=dict(sms=chip.sms, bf16=chip.bf16, fp8=chip.fp8, tf32=chip.tf32, fp32=chip.fp32, hbm=chip.hbm),
@@ -441,11 +466,16 @@ def main():
     ap.add_argument("--out-dir", help="IR cache directory: the IR is written as <dir>/<key>.json, key = sha256 of "
                     "(init, ep, recipe, theta bytes, code digest, MoE draws); an existing one is reused. The path is "
                     "printed on stdout")
+    ap.add_argument("--recipe-settings", default=None,
+                    help="JSON object: engine keys/env the run resolved that BLIS cannot state (see the module doc)")
     ap.add_argument("--check", help="jsonl of batches ({'b': [[new, ctx], ...]} per line) checked against stepmodel")
     a = ap.parse_args()
     raw = a.init if a.init else open(a.init_file).readline()
     msg = json.loads(raw)
     init = msg.get("init", msg)
+    rs = json.loads(a.recipe_settings) if a.recipe_settings else None
+    if rs is not None and not isinstance(rs, dict):
+        ap.error("--recipe-settings must be a JSON object")
     if not a.recipe:
         _heavy()
     recipe = a.recipe or SM.recipe_for(init.get("version"))
@@ -464,14 +494,15 @@ def main():
         else:
             _heavy()
             theta_path = SM.load_theta(None)[1]
-        key = cache_key(init, a.ep, recipe, theta_path)
+        key = cache_key(init, a.ep, recipe, theta_path, rs)
         os.makedirs(a.out_dir, exist_ok=True)
         out = os.path.join(a.out_dir, key + ".json")
         if os.path.exists(out) and not a.check:
             print(out)
             return 0
     try:
-        ir, sm = build(init, a.ep, recipe, a.theta, extra=extra[:3000], log=lambda s: print(s, file=sys.stderr, flush=True))
+        ir, sm = build(init, a.ep, recipe, a.theta, extra=extra[:3000], log=lambda s: print(s, file=sys.stderr, flush=True),
+                        recipe_settings=rs)
     except Unsupported as e:
         print(e, file=sys.stderr)
         return 3

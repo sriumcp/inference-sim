@@ -225,6 +225,8 @@ type ClusterSimulator struct {
 	// per event.
 	memberScratch  [1]*InstanceSimulator
 	counterScratch []instanceCounters
+	// win is the window an instance event may run steady step ends in (macro_step.go).
+	win window
 	// startupErr is why construction could not build the deployment faithfully (an
 	// ungroupable DP replica); Run returns it before simulating anything.
 	startupErr error
@@ -984,7 +986,13 @@ func (c *ClusterSimulator) Run() error {
 			c.counterScratch = before
 
 			c.inInstanceEvent = true
-			ev := inst.ProcessNextEvent()
+			var ev sim.Event
+			if gate := c.windowFor(inst, members); gate != nil {
+				ev = inst.ProcessNextEventWithin(gate)
+				lastProgress = c.win.lastEvent
+			} else {
+				ev = inst.ProcessNextEvent()
+			}
 			c.inInstanceEvent = false
 
 			// If ProcessNextEvent() skipped a superseded wake or the timeout of a request that
