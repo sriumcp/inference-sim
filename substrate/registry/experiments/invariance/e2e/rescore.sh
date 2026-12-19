@@ -1,56 +1,46 @@
 #!/usr/bin/env bash
 # rescore.sh: the development e2e rescore in one command (experiment-only; development cells only).
 #
-#   e2e/rescore.sh THETA TAG [--baseline] [--jobs N] [--ref REV] [--only ids]
+#   e2e/rescore.sh TAG [--cores standard[,expstep|layered]] [--step-ir MAP.json] [--cells FILE]
+#                      [--measured PATH]... [--jobs N] [--only ids] [--ref REV] [--snap-root DIR]
 #
-# THETA  a breadth theta JSON (e.g. breadth/results/breadth-h200_sxm-r8a-physical-safe.json), resolved in REV.
-# TAG    the output name: e2e/results/hook-dev-<TAG>/, e2e/results/score-dev-<TAG>.{md,json}.
+# Everything runs in Go: `blis score` builds each cell's documents, runs every cell in-process under each
+# pricing core (worker processes in parallel, GOMAXPROCS by default), computes the benchmark clients'
+# metrics, and scores them with PREREG3's definitions (sim/score). No Python runs.
 #
 # The run is pinned to one commit: REV (default HEAD) is checked out as a detached snapshot worktree under
-# /tmp/e2e/snap-<sha>, so an edit made to the tree while the run is in flight (another agent's lowering work)
-# reaches no cell. BLIS is built from that snapshot; every dev cell's step IR (IR version 2) is lowered there
-# with THETA (cached under ~/.cache/blis-invariance/e2e-stepir, keyed by cell, sources, theta and binary, so a
-# rerun with an unchanged tree and theta lowers nothing); the cells run on the pure-Go step path
-# (--exp-step-ir) with the config-fidelity settings (derived_settings.yaml, applied by run_e2e.load_cells).
-# --baseline also reruns BLIS as built on the same cells into e2e/results/baseline-dev-<TAG>/ (otherwise the
-# newest e2e/results/baseline-dev-ir2 is scored). Cells sharing a deployment lower its IR once (a lock per
-# deployment in run_e2e.cell_ir). Held-out cells are never run or scored.
+# <snap-root, default /tmp/e2e>/snap-<sha>, so an edit made while the run is in flight (another agent's work) reaches no cell.
+# Outputs: e2e/results/score-dev-<TAG>.json (the score) and score-input-dev-<TAG>.json (the scoring input,
+# which `blis score --input` rescores without running). Default measured data: the vLLM CI perf-eval cache;
+# the SGLang static-batch rows join with --measured <rows.json> (W5). Held-out cells are never run or scored
+# here (blis score refuses them without --split heldout --freeze).
 set -euo pipefail
-THETA=${1:?theta}; TAG=${2:?tag}; shift 2
-BASE=0; JOBS=5; REF=HEAD; ONLY=()
+TAG=${1:?tag}; shift
+CORES=standard; STEPIR=; CELLS=e2e/cells_r4_dev.yaml; JOBS=0; REF=HEAD; ONLY=; MEAS=(); SNAPROOT=/tmp/e2e
 while [ $# -gt 0 ]; do
   case $1 in
-    --baseline) BASE=1;; --jobs) JOBS=$2; shift;; --ref) REF=$2; shift;; --only) ONLY=(--only "$2"); shift;;
+    --cores) CORES=$2; shift;; --step-ir) STEPIR=$2; shift;; --cells) CELLS=$2; shift;;
+    --measured) MEAS+=(--measured "$2"); shift;; --jobs) JOBS=$2; shift;; --only) ONLY=$2; shift;;
+    --ref) REF=$2; shift;; --snap-root) SNAPROOT=$2; shift;;
     *) echo "unknown arg $1" >&2; exit 2;;
   esac; shift
 done
-PY=${BLIS_INV_PY:-$HOME/.cache/blis-invariance/venv/bin/python3}
+[ ${#MEAS[@]} -gt 0 ] || MEAS=(--measured "$HOME/.cache/blis-invariance/e2e/vllm-perf-eval/raw")
 HERE=$(cd "$(dirname "$0")" && pwd)                      # the live worktree's e2e/ (results land here)
 REPO=$(git -C "$HERE" rev-parse --show-toplevel)
 SHA=$(git -C "$REPO" rev-parse --short=9 "$REF")
-SNAP=/tmp/e2e/snap-$SHA
+SNAP=$SNAPROOT/snap-$SHA
 REL=substrate/registry/experiments/invariance
 if [ ! -d "$SNAP" ]; then
-  mkdir -p /tmp/e2e
+  mkdir -p "$SNAPROOT"
   git -C "$REPO" worktree add --detach "$SNAP" "$SHA" >/dev/null
-  cp "$HERE/hardware_map.json" "$SNAP/$REL/e2e/" 2>/dev/null || true   # ignored file (host map)
 fi
-# The runner is tooling, not model: the live e2e/run_e2e.py drives the pinned snapshot's step model and BLIS.
-cp "$HERE/run_e2e.py" "$SNAP/$REL/e2e/run_e2e.py"
 [ -x "$SNAP/blis" ] || (cd "$SNAP" && go build -buildvcs=false -o blis .)
-TH=$SNAP/$REL/$THETA; [ -f "$TH" ] || TH=$(cd "$REPO/$REL" && realpath "$THETA")
-RES=$HERE/results; IRD=$HOME/.cache/blis-invariance/e2e-stepir
-cd "$SNAP/$REL"
-export OMP_NUM_THREADS=1
-if [ $BASE = 1 ]; then
-  "$PY" -I e2e/run_e2e.py --cells e2e/cells_dev.yaml --mode baseline --blis "$SNAP/blis" --jobs "$JOBS" \
-    --out "$RES/baseline-dev-$TAG" ${ONLY[@]+"${ONLY[@]}"} | tee "$RES/baseline-dev-$TAG.log" || true
-  BDIR=$RES/baseline-dev-$TAG
-else
-  BDIR=$RES/baseline-dev-ir2
-fi
-"$PY" -I e2e/run_e2e.py --cells e2e/cells_dev.yaml --mode hook --theta "$TH" --ir-dir "$IRD" --blis "$SNAP/blis" \
-  --jobs "$JOBS" --out "$RES/hook-dev-$TAG" ${ONLY[@]+"${ONLY[@]}"} \
-  --wall-hints "$RES/hook-dev-$TAG/summary.json" "$RES/hook-dev-r2/summary.json" | tee -a "$RES/hook-dev-$TAG.log" || true
-"$PY" -I "$HERE/score_dev.py" --baseline "$BDIR" --hook "$RES/hook-dev-$TAG" --out "$RES/score-dev-$TAG.md"
-echo "snapshot $SHA theta $THETA -> $RES/score-dev-$TAG.md"
+RES=$HERE/results; mkdir -p "$RES"
+ARGS=(score --cells "$REL/$CELLS" "${MEAS[@]}" --cores "$CORES" --jobs "$JOBS" --write-input "$RES/score-input-dev-$TAG.json")
+[ -n "$STEPIR" ] && ARGS+=(--step-ir "$STEPIR")
+[ -n "$ONLY" ] && ARGS+=(--only "$ONLY")
+cd "$SNAP"
+start=$(date +%s)
+./blis "${ARGS[@]}" > "$RES/score-dev-$TAG.json"
+echo "snapshot $SHA -> $RES/score-dev-$TAG.json in $(( $(date +%s) - start ))s"

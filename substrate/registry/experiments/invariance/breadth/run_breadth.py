@@ -41,6 +41,7 @@ import torch
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE)); sys.path.insert(0, HERE)
 import common  # noqa: E402
+import kernel_score  # noqa: E402
 import launch  # noqa: E402
 from fit_torch import Fitter  # noqa: E402
 
@@ -615,6 +616,7 @@ def assemble(a, D, fams):
            "excluded": {"/".join(k): v for k, v in EXCLUDED.items()},
            "audit_excluded": {"/".join(k): str(v) for k, v in AUDIT_EXCLUDED.items()}}
     chip = launch.Chip()
+    blis = kernel_score.blis_binary()
     for form in a.forms.split(","):
         R = {}
         for f in glob.glob(os.path.join(ckpt_dir(a), f"{form}-*.npz")):
@@ -634,25 +636,22 @@ def assemble(a, D, fams):
         theta = m.full(torch.as_tensor(np.clip(z, m.lo, m.hi))).numpy() if m.map else z   # 24 names, log
         theta_sd = m.map.expand_sd(np.clip(z, m.lo, m.hi), z_sd) if m.map else z_sd
         fam_codes = pd.factorize(D["family"].to_numpy())[1]
-        err = {k: np.abs(out[k].to_numpy() / D["t"].to_numpy() - 1) for k in ("in", "S1", "S2")}
-        err["bias_in"] = np.log(out["in"].to_numpy() / D["t"].to_numpy())   # signed: + = over-predicts
-        tab = D.assign(**{k: v for k, v in err.items()}, floor=0.674 * D["sigma"]).groupby(["group", "family"]).agg(
-            n=("t", "size"), floor=("floor", "median"), measured=("sigma_measured", "mean"),
-            **{k: (k, "median") for k in ("in", "S1", "S2", "bias_in")})
-        tab["offset"] = pd.Series(offs, index=fam_codes).reindex(tab.index.get_level_values(1)).to_numpy()
+        # Scoring (per-family table, per-group medians, K1-K3) is Go's: blis score --kernel (sim/score).
         at_bound = [n for n, v, lo, hi in zip(m.names, z, m.lo, m.hi) if v <= lo + 1e-3 or v >= hi - 1e-3]
+        ks = kernel_score.score(kernel_score.score_input(D, {k: out[k].to_numpy() for k in ("in", "S1", "S2")},
+                                                         dict(zip(fam_codes, offs)), at_bound), blis=blis)
         red = {"theta_map": m.map.kind, "theta_reduced": dict(zip(m.names, np.round(z, 4).tolist())),
                "theta_reduced_sd": dict(zip(m.names, np.round(z_sd, 4).tolist()))} if m.map else {}
         res["forms"][form] = {
             "at_bound": at_bound,
             "theta": dict(zip(launch.NAMES, np.round(theta, 4).tolist())),
             "theta_sd": dict(zip(launch.NAMES, np.round(theta_sd, 4).tolist())), **red,
-            "tau": tau, "per_family": tab.reset_index().round(4).to_dict(orient="records"),
-            "per_group": D.assign(**err).groupby("group")[["in", "S1", "S2"]].median().round(4).to_dict(orient="index"),
+            "tau": tau, "per_family": ks["per_family"], "per_group": ks["per_group"],
+            "groups": ks["groups"], "gates": ks["gates"],
         }
         pd.set_option("display.width", 220); pd.set_option("display.max_rows", 500)
         print(f"\n=== form {form}  tau={tau:.3f}")
-        print(tab.round(3).to_string())
+        print(pd.DataFrame(ks["per_family"]).set_index(["group", "family"]).round(3).to_string())
         print("per group:", res["forms"][form]["per_group"])
         print("coefficients at a physical bound (structure missing):", at_bound or "none")
         print("theta:", {k: float(f"{np.exp(v):.4g}") for k, v in res["forms"][form]["theta"].items()})
