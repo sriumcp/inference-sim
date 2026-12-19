@@ -151,6 +151,42 @@ FlashInfer autotuner, and NCCL tuner plugins. The rule:
    seen the author's reasoning audits it against this document for four things: duplicated
    structures, layer leaks, incomplete keys, unexplained constants.
 
+### 2.6 Source authority for lowering (revision 2.2)
+
+Each lowering fact is taken from the source that decides it.
+- **Source code gives the function:** how a choice depends on shape and config, so it covers shapes
+  nobody measured.
+- **The pinned artifact gives the value:** what the toolchain actually produced.
+- **An execution trace confirms** which kernel actually ran.
+
+When two sources disagree, the one closer to execution wins. The disagreement is filed as a failing
+test at that layer, never averaged away.
+
+| Fact | Authoritative source | Supporting sources | Not enough on its own |
+|---|---|---|---|
+| Engine config, scheduling, step structure (L6) | Engine Python source at the pin (`file:line@commit`) | Oracle conformance (CI); public run logs | Docs and blog posts |
+| Op sequence of a forward pass (L5/L6) | Engine model code at the pin plus `graph.yaml` | CI trace tier: meta-device forward (§8.2) | HF `config.json` alone |
+| Which backend and kernel family run (L6/L4) | Engine selection code plus library dispatch source (FlashInfer `plan`, CUTLASS heuristics, Triton tuned-config JSON in the engine tree) | Public profiler traces (kernel names) at or near the pin | Kernel names alone (no shape rule) |
+| Collective algorithm and protocol (NCCL) | **NCCL source** (`src/graph/tuning.cc`, `src/enqueue.cc`): the tuner's cost model and selection are open, so this is code analysis rather than an argmin | `NCCL_DEBUG=INFO` logs in public runs | Bandwidth tables |
+| Tile/stage/warp config of compiled kernels (L2/L4) | Kernel **source and its template instantiation list** (CUTLASS/CuTe params; FlashInfer JIT generator and its `jinja` templates; Triton `@triton.jit` source plus config) | Compiler source, to map parameters to code: **Triton's compiler** (pipeliner, `num_stages`/`num_warps` lowering) and LLVM NVPTX, both open | SASS alone (semantics lost) |
+| Registers, smem, spills, instruction mix, MMA kind (L2) | **Artifact compiled by the pinned toolchain:** shipped `.so`/cubin for AOT kernels; for JIT kernels (Triton, FlashInfer JIT), **compiled in CI with the pinned Triton/nvcc/ptxas for the target arch, with no GPU needed** | `cuobjdump --dump-resource-usage`, `nvdisasm` | Source-level estimates |
+| cuBLAS/cuBLASLt kernel choice (closed) | Binary candidate set (kernel names and resources in the shipped library) plus argmin at θ (§2.4) | Public traces naming the cuBLAS kernel per shape; validated per shape at kernel level | Assumed "best tile" |
+| Library versions (L6) | Engine pins (§2.5.1) | The official image's manifest | `pip freeze` of an unknown image |
+| Hardware rates and sizes (L1, specs) | Vendor architecture docs and whitepapers, with citations | Microbenchmark papers | Marketing peak numbers |
+| Time (L1 θ) | Fit on kernel rows (§2.3) | — | Any constant in code |
+
+Rules:
+1. **What we read is written down.** Every L2/L4/L6 fact records its source with commit or sha256,
+   and records whether it was read from source, compiled in CI, or extracted from a binary.
+2. **Compile instead of guessing.** A JIT kernel's L2 facts come from compiling it with the pinned
+   compiler, never from reading its source. A kernel's tiling semantics come from its source and
+   template parameters, never from reverse-engineering SASS.
+3. **Use open selection code.** Where a selection mechanism is open-source (NCCL tuner, FlashInfer
+   planner, CUTLASS heuristics, Triton tuned configs), it is ported as code analysis. The argmin
+   rule (§2.4) is only for truly closed ones (cuBLAS/cuBLASLt heuristics).
+4. **Disagreement is a defect.** If a public trace shows a kernel that our L4 selection does not
+   predict, that is a failing test at L4. It is never tuned around in θ.
+
 ## 3. Step inputs and exactness
 
 - The layered core consumes the existing `Batch` (`Decodes`, `PadTokens`) and the exact
