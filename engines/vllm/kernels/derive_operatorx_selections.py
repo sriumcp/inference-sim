@@ -1,10 +1,10 @@
 """Derive the kernel names and selected vLLM linear-kernel classes of InferenceX OperatorX rows at
 vLLM 8ca76632 (names and class words only; no timing values).
 
-    python3 -I substrate/registry/scripts/derive_operatorx_selections.py <operatorx-gh dir> <out.json.gz>
+    python3 -I engines/vllm/kernels/derive_operatorx_selections.py <operatorx-gh dir> <out.json.gz>
 
 Each output row is one (gpu, op, backend, quant method, selected classes) with the union of the
-kernel names it launched. engines/vllm/kernel_coverage_test.go resolves every name to a coverage
+kernel names it launched. ../kernel_coverage_test.go resolves every name to a coverage
 row and checks every class against the pin's candidate lists, so a selection the pin cannot make
 is a failing test. The per-row delta between 8ca76632 and the pin is in triton_names.json.gz
 (compare.rows), from gen_kernel_impls.py coverage.

@@ -14,7 +14,9 @@
 // (python/pyproject.toml:6@c4af57ff), whose cu132 wheel metadata
 // (https://download.pytorch.org/whl/cu132/torch-2.14.1%2Bcu132-cp312-cp312-manylinux_2_28_x86_64.whl.metadata,
 // sha256 9bb5d2fd8513010ef72c21a24e87b217b9a4b91912b2dd603103985b339fdf25)
-// also requires nvidia-nccl-cu13==2.30.7. One version covers both engines.
+// also requires nvidia-nccl-cu13==2.30.7: that is the pip install. SGLang's release image
+// reinstalls NCCL 2.31.2 (docker/Dockerfile:23,531-535@c4af57ff), whose tuner is rewritten
+// (src/tuning/*); Select refuses that version rather than answer for it.
 //
 // The time this package returns is NCCL's internal estimate (the value
 // topoGetAlgoInfo stores in ncclSimInfo.estimatedTime, enqueue.cc:2067); it

@@ -926,16 +926,45 @@ def load_facts(facts_dir):
     return out
 
 
-def triton_kernels(root, commit, exclude):
-    """{path: [(kernel, line)]} for every @triton.jit (or autotune/heuristics) function under vllm/."""
-    files = git(root, "grep", "-lE", r"@(triton|tl|gluon)\.(jit|autotune|heuristics)", commit, "--", "vllm/*.py")
+_DECORATOR = re.compile(r"^\s*@(triton|tl|gluon)\.(jit|autotune|heuristics)\b")
+_DEF = re.compile(r"^\s*(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+
+
+def decorated_by_lines(text):
+    """[(function, line)] for each def whose decorator list holds a Triton decorator, read from the
+    lines: the def is the first one after the decorator."""
+    found, pending = [], False
+    for i, ln in enumerate(text.splitlines(), 1):
+        if _DECORATOR.match(ln):
+            pending = True
+        elif pending:
+            m = _DEF.match(ln)
+            if m:
+                found.append((m.group(1), i))
+                pending = False
+    return found
+
+
+def triton_kernels(root, commit, exclude, package="vllm/"):
+    """{path: [(kernel, line)]} for every @triton.jit (or autotune/heuristics) function under the
+    engine's package directory (vllm/, or python/sglang/)."""
+    files = git(root, "grep", "-lE", r"@(triton|tl|gluon)\.(jit|autotune|heuristics)", commit, "--", package + "*.py")
     out = {}
     rels = [ln.split(":", 1)[1] for ln in files.splitlines()]
     show_many(root, commit, [r for r in rels if not re.search(exclude, r)])
     for rel in rels:
         if re.search(exclude, rel):
             continue
-        tree = ast.parse(show(root, commit, rel))
+        text = show(root, commit, rel)
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            # Syntax newer than this interpreter (match statements): read the decorated
+            # definitions line by line instead.
+            found = decorated_by_lines(text)
+            if found:
+                out[rel] = found
+            continue
         found = []
         for n in ast.walk(tree):
             if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -1015,7 +1044,7 @@ def linear_kernel_classes(vllm, commit):
 def generate_coverage(vllm, cov, sources, facts_dir):
     eng = cov["engine"]
     commit = eng["commit"]
-    at_pin(vllm, "vllm", commit)
+    at_pin(vllm, eng["kind"], commit)
     roots = dict(sources, engine=vllm)
     facts = load_facts(facts_dir)
     libs, lib_by_name = [], {}
@@ -1042,6 +1071,10 @@ def generate_coverage(vllm, cov, sources, facts_dir):
         return [object_at(root, at, p) for p in paths]
 
     def tool(t):
+        # An engine other than vLLM states its compilers' versions (cov["toolkits"]); toolkit()
+        # reads vLLM's requirements files.
+        if t in cov.get("toolkits", {}):
+            return cov["toolkits"][t]
         return toolkit(vllm, commit, t) if t in COMPILERS else t
 
     old = cov.get("compare", {}).get("commit")
@@ -1074,7 +1107,7 @@ def generate_coverage(vllm, cov, sources, facts_dir):
                     inputs, tk, selected)
 
     tri = cov["triton"]
-    kernels = triton_kernels(vllm, commit, tri["exclude"])
+    kernels = triton_kernels(vllm, commit, tri["exclude"], tri.get("package", "vllm/"))
     groups = {i: [] for i in range(len(tri["groups"]))}
     for rel in sorted(kernels):
         for i, g in enumerate(tri["groups"]):
@@ -1082,7 +1115,7 @@ def generate_coverage(vllm, cov, sources, facts_dir):
                 groups[i].append(rel)
                 break
     names, files_of = {}, {}
-    lib = lib_by_name["vllm-csrc"]
+    lib = lib_by_name[tri.get("library", "vllm-csrc")]
     for i, g in enumerate(tri["groups"]):
         files = groups[i]
         if not files:
@@ -1097,7 +1130,8 @@ def generate_coverage(vllm, cov, sources, facts_dir):
                 names.setdefault(name, []).append(f"{g['variant']} {cite(rel, line, commit)}")
         for arch in cov["archs"]:
             for prim in g["primitive"]:
-                add(prim, g["selection"], lib, g["variant"], arch, "source", inputs, tool("triton"), selected)
+                add(prim, g["selection"], lib, g["variant"], arch, "source", inputs, tool(tri.get("toolkit", "triton")),
+                    selected)
     rows.sort(key=lambda r: (r["primitive"], r["selection"], r["library"], r["library_version"], r["variant"],
                              r["target_arch"]))
     libs.sort(key=lambda l: (l["name"], l["version"]))

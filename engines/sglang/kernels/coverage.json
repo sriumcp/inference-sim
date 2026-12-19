@@ -1,0 +1,850 @@
+{
+ "comment": "Input of gen_kernel_impls.py coverage for SGLang c4af57ff: one row per selection the pinned release can make on H200 (sm_90a) and B200 (sm_100a). Selection names quote the server-args values (attention_backend, moe_runner_backend, fp8_gemm_runner_backend, linear_attn_backend, sampling_backend, moe_a2a_backend) that select the row.",
+ "engine": {
+  "kind": "sglang",
+  "version": "1.0.0+c4af57ff93f3",
+  "commit": "c4af57ff93f301846fa1da4c31f8523c08c7510d"
+ },
+ "archs": [
+  "sm_100a",
+  "sm_90a"
+ ],
+ "toolkits": {
+  "nvcc-jit": "cuda 13.0.3 (docker/Dockerfile:5 CUDA_VERSION), compiled at run time",
+  "triton": "triton (torch==2.14.1)",
+  "cutedsl": "nvidia-cutlass-dsl==4.8.0",
+  "flashinfer-jit": "cuda 13.0.3, FlashInfer JIT at run time"
+ },
+ "libraries": [
+  {
+   "name": "cublas",
+   "version": "13.1.1.3",
+   "pin": [
+    "python/pyproject.toml",
+    "^  \"torch==2\\.14\\.1\""
+   ],
+   "source": null,
+   "origin": "nvidia-cublas 13.1.1.3 (cuda-toolkit[cublas]==13.0.3, required by torch 2.14.1+cu130 METADATA sha256:f50fae9c2fd1e1d1e22f52426296a598741c51378935d0905c2c60288671729a)"
+  },
+  {
+   "name": "flashinfer",
+   "version": "0.7.4",
+   "pin": [
+    "python/pyproject.toml",
+    "\"flashinfer_python\\[cu13\\]==0\\.7\\.4\""
+   ],
+   "source": "flashinfer",
+   "commit": "77039051b0be921788dc2784ec41423b558878ec",
+   "origin": "https://github.com/flashinfer-ai/flashinfer v0.7.4 (77039051b0be921788dc2784ec41423b558878ec)"
+  },
+  {
+   "name": "flashinfer-cubin",
+   "version": "0.7.4",
+   "pin": [
+    "docker/Dockerfile",
+    "uv pip install flashinfer-cubin==\\$\\{FLASHINFER_VERSION\\}"
+   ],
+   "source": null,
+   "origin": "https://flashinfer.ai/whl flashinfer_cubin-0.7.4-py3-none-any.whl (FLASHINFER_VERSION=0.7.4, docker/Dockerfile:28)"
+  },
+  {
+   "name": "nccl",
+   "version": "2.31.2",
+   "pin": [
+    "docker/Dockerfile",
+    "^ARG SGL_NCCL_VERSION=2\\.31\\.2"
+   ],
+   "source": null,
+   "origin": "nvidia-nccl-cu13 2.31.2, reinstalled over torch's 2.30.7 by the release image (docker/Dockerfile:531-535)"
+  },
+  {
+   "name": "pytorch",
+   "version": "2.14.1+cu130",
+   "pin": [
+    "python/pyproject.toml",
+    "^  \"torch==2\\.14\\.1\""
+   ],
+   "source": null,
+   "origin": "https://download.pytorch.org/whl/cu130 torch-2.14.1+cu130"
+  },
+  {
+   "name": "sgl-deep-ep",
+   "version": "0.1.3",
+   "pin": [
+    "python/pyproject.toml",
+    "\"sgl-deep-ep==0\\.1\\.3\""
+   ],
+   "source": null,
+   "origin": "PyPI sgl-deep-ep 0.1.3"
+  },
+  {
+   "name": "sgl-deep-gemm",
+   "version": "0.2.9",
+   "pin": [
+    "python/pyproject.toml",
+    "\"sgl-deep-gemm==0\\.2\\.9\""
+   ],
+   "source": null,
+   "origin": "PyPI sgl-deep-gemm 0.2.9"
+  },
+  {
+   "name": "sgl-flash-attn3",
+   "version": "v1",
+   "pin": [
+    "python/sglang/kernels/ops/attention/flash_attention_v3.py",
+    "^SGL_FA3_KERNEL_REVISION = \"v1\""
+   ],
+   "source": null,
+   "origin": "Hugging Face kernels-community/sgl-flash-attn3 at revision v1, a branch name: the pin names no commit"
+  },
+  {
+   "name": "sgl-flash-mla",
+   "version": "1.0.5",
+   "pin": [
+    "python/pyproject.toml",
+    "\"sgl-flash-mla==1\\.0\\.5\""
+   ],
+   "source": null,
+   "origin": "PyPI sgl-flash-mla 1.0.5"
+  },
+  {
+   "name": "sglang",
+   "version": "c4af57ff93f301846fa1da4c31f8523c08c7510d",
+   "pin": null,
+   "source": "engine",
+   "origin": "https://github.com/sgl-project/sglang c4af57ff93f301846fa1da4c31f8523c08c7510d"
+  },
+  {
+   "name": "sglang-kernel",
+   "version": "0.4.11",
+   "pin": [
+    "python/pyproject.toml",
+    "\"sglang-kernel==0\\.4\\.11\""
+   ],
+   "source": null,
+   "origin": "PyPI sglang-kernel 0.4.11"
+  }
+ ],
+ "wheels": {
+  "pytorch": "wheel torch-2.14.1+cu130-cp312-cp312-manylinux_2_28_x86_64.whl sha256:5359b255ac68c0cabb8293952b38e00f0d1a570815cd87f19b61af702c071410",
+  "flashinfer-cubin": "wheel flashinfer_cubin-0.7.4-py3-none-any.whl sha256:8af62986f52e8cd29d1eaef7ecc63c441c1c214bd33175019a8f548a128bc2e2",
+  "sgl-deep-gemm": "wheel sgl_deep_gemm-0.2.9-py3-none-manylinux2014_x86_64.whl sha256:c637c655abbc6c85469ff7bffeae70cc7fc75aa053f573bd15d459ce07257953",
+  "sgl-deep-ep": "wheel sgl_deep_ep-0.1.3-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl sha256:491a2f9e2f079fe215f540bf4edb2a737f7b3fe73d7cf3f25a540e17b42eda37",
+  "sgl-flash-mla": "wheel sgl_flash_mla-1.0.5-cp310-abi3-manylinux2014_x86_64.whl sha256:f6513d46ad005283063f5fe9af7acab098ed77fee3e6d88423a687a6a811a84f",
+  "sglang-kernel": "wheel sglang_kernel-0.4.11-cp311-abi3-manylinux2014_x86_64.whl sha256:b1ae547c29b94bdf4fb31fcefd2f513d20693c6ec8566620cdf592bf8e463475"
+ },
+ "rows": [
+  {
+   "primitive": [
+    "attention.decode",
+    "attention.prefill"
+   ],
+   "selection": "attention_backend fa3 (FlashAttention 3 from the Hugging Face kernel hub)",
+   "library": "sgl-flash-attn3",
+   "variant": "flash_attn_varlen_func",
+   "archs": [
+    "sm_90a"
+   ],
+   "basis": "binary",
+   "hash_inputs": [
+    "hub kernels-community/sgl-flash-attn3 revision v1 (no commit pinned)"
+   ],
+   "toolkit": "prebuilt by the kernel hub",
+   "estimated": true,
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/attention/attention_registry.py",
+     "@register_attention_backend\\(\"fa3\"\\)"
+    ],
+    [
+     "python/sglang/kernels/ops/attention/flash_attention_v3.py",
+     "^SGL_FA3_KERNEL_REPO = "
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "attention.decode",
+    "attention.prefill"
+   ],
+   "selection": "attention_backend fa4 (FlashAttention 4, CuTe DSL in the SGLang tree)",
+   "library": "sglang",
+   "variant": "flash_attn.cute[jit]",
+   "archs": [
+    "sm_100a"
+   ],
+   "basis": "source",
+   "paths": [
+    "python/sglang/kernels/ops/attention/flash_attn/cute"
+   ],
+   "toolkit": "cutedsl",
+   "estimated": true,
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/attention/attention_registry.py",
+     "@register_attention_backend\\(\"fa4\"\\)"
+    ],
+    [
+     "python/sglang/kernels/ops/attention/flash_attention_v4.py",
+     "from sglang\\.kernels\\.ops\\.attention\\.flash_attn\\.cute import"
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "attention.decode",
+    "attention.prefill"
+   ],
+   "selection": "attention_backend flashinfer (FlashInfer JIT prefill and decode)",
+   "library": "flashinfer",
+   "variant": "attention[jit]",
+   "basis": "source",
+   "paths": [
+    "include/flashinfer/attention",
+    "csrc/batch_prefill.cu",
+    "csrc/batch_decode.cu"
+   ],
+   "toolkit": "flashinfer-jit",
+   "estimated": true,
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/attention/attention_registry.py",
+     "@register_attention_backend\\(\"flashinfer\"\\)"
+    ],
+    [
+     "python/sglang/srt/layers/attention/flashinfer_backend.py",
+     "^    from flashinfer import \\("
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "attention.decode",
+    "attention.prefill"
+   ],
+   "selection": "attention_backend trtllm_mha, trtllm_mla (FlashInfer TRT-LLM-gen cubins)",
+   "library": "flashinfer-cubin",
+   "variant": "trtllm_fmha",
+   "archs": [
+    "sm_100a"
+   ],
+   "basis": "binary",
+   "hash_inputs": [
+    "@flashinfer-cubin"
+   ],
+   "toolkit": "prebuilt cubins (flashinfer-cubin)",
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/attention/attention_registry.py",
+     "@register_attention_backend\\(\"trtllm_mha\"\\)"
+    ],
+    [
+     "python/sglang/srt/layers/attention/attention_registry.py",
+     "@register_attention_backend\\(\"trtllm_mla\"\\)"
+    ],
+    [
+     "python/sglang/srt/layers/attention/trtllm_mha_backend.py",
+     "^    import flashinfer$"
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "attention.decode",
+    "attention.prefill"
+   ],
+   "selection": "attention_backend flashmla, dsa, dsv4 (FlashMLA dense and sparse)",
+   "library": "sgl-flash-mla",
+   "variant": "flash_mla",
+   "basis": "binary",
+   "hash_inputs": [
+    "@sgl-flash-mla"
+   ],
+   "toolkit": "prebuilt (sgl-flash-mla wheel)",
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/attention/attention_registry.py",
+     "@register_attention_backend\\(\"flashmla\"\\)"
+    ],
+    [
+     "python/sglang/srt/layers/attention/attention_registry.py",
+     "@register_attention_backend\\(\"dsa\"\\)"
+    ],
+    [
+     "python/sglang/srt/layers/attention/attention_registry.py",
+     "@register_attention_backend\\(\"dsv4\"\\)"
+    ],
+    [
+     "python/sglang/kernels/ops/attention/flash_mla_interface.py",
+     "^import flash_mla$"
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "attention.decode",
+    "attention.prefill"
+   ],
+   "selection": "attention_backend dsa, dsv4 sparse indexer logits (DeepGEMM fp8_mqa_logits, JIT)",
+   "library": "sgl-deep-gemm",
+   "variant": "fp8_mqa_logits[jit]",
+   "basis": "binary",
+   "hash_inputs": [
+    "@sgl-deep-gemm"
+   ],
+   "toolkit": "nvcc-jit",
+   "estimated": true,
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/attention/attention_registry.py",
+     "@register_attention_backend\\(\"dsa\"\\)"
+    ],
+    [
+     "python/sglang/srt/layers/attention/dsa/dsa_indexer.py",
+     "fp8_mqa_logits"
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "gemm"
+   ],
+   "selection": "unquantized linear: F.linear -> cuBLASLt precompiled kernel",
+   "library": "cublas",
+   "variant": "cublasLtMatmul[precompiled]",
+   "basis": "binary",
+   "facts_variant": "cublasLtMatmul[precompiled]",
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/quantization/unquant.py",
+     "return F\\.linear\\(x, weight, bias\\)"
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "gemm"
+   ],
+   "selection": "cuBLASLt split-K reduction",
+   "library": "cublas",
+   "variant": "cublasLtMatmul[splitKreduce]",
+   "basis": "binary",
+   "facts_variant": "cublasLtMatmul[splitKreduce]",
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/quantization/unquant.py",
+     "return F\\.linear\\(x, weight, bias\\)"
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "gemm"
+   ],
+   "selection": "fp32 matmul and gemv through legacy cuBLAS (router, logits)",
+   "library": "cublas",
+   "variant": "cublasGemm[legacy]",
+   "basis": "binary",
+   "facts_variant": "cublasGemm[legacy]",
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/quantization/unquant.py",
+     "return F\\.linear\\(x, weight, bias\\)"
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "gemm"
+   ],
+   "selection": "fp8 per-tensor linear: torch._scaled_mm -> cuBLASLt",
+   "library": "cublas",
+   "variant": "cublasLtMatmul[precompiled]",
+   "basis": "binary",
+   "facts_variant": "cublasLtMatmul[precompiled]",
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/quantization/fp8_utils.py",
+     "torch\\._scaled_mm\\("
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "gemm"
+   ],
+   "selection": "fp8 per-channel linear: sgl_kernel.fp8_scaled_mm (CUTLASS)",
+   "library": "sglang-kernel",
+   "variant": "fp8_scaled_mm",
+   "basis": "binary",
+   "facts_variant": "fp8_scaled_mm",
+   "selected_by": [
+    [
+     "python/sglang/kernels/ops/gemm/__init__.py",
+     "return sgl_kernel\\.fp8_scaled_mm\\("
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "gemm"
+   ],
+   "selection": "fp8_gemm_runner_backend auto: block-scaled fp8 linear through DeepGEMM (JIT)",
+   "library": "sgl-deep-gemm",
+   "variant": "fp8_gemm_nt[jit]",
+   "basis": "binary",
+   "hash_inputs": [
+    "@sgl-deep-gemm"
+   ],
+   "toolkit": "nvcc-jit",
+   "estimated": true,
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/deep_gemm_wrapper/compile_utils.py",
+     "^    import deep_gemm$"
+    ],
+    [
+     "python/sglang/srt/layers/quantization/fp8_utils.py",
+     "from sglang\\.srt\\.layers import deep_gemm_wrapper"
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "gemm"
+   ],
+   "selection": "fp8_gemm_runner_backend flashinfer_cutedsl, and fp4 linear (FlashInfer CuTe DSL and CUTLASS GEMMs)",
+   "library": "flashinfer",
+   "variant": "gemm[jit]",
+   "archs": [
+    "sm_100a"
+   ],
+   "basis": "source",
+   "paths": [
+    "flashinfer/gemm",
+    "flashinfer/cute_dsl"
+   ],
+   "toolkit": "cutedsl",
+   "estimated": true,
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/quantization/fp8_utils.py",
+     "FLASHINFER_CUTEDSL = \"flashinfer_cutedsl\""
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "elementwise",
+    "gemm"
+   ],
+   "selection": "in-tree JIT CUDA kernels (rope, fused add-RMSNorm, KV-cache store, quantization and the other ops of sglang.kernels.jit)",
+   "library": "sglang",
+   "variant": "jit.csrc[jit]",
+   "basis": "source",
+   "paths": [
+    "python/sglang/kernels/jit/csrc",
+    "python/sglang/kernels/jit/include"
+   ],
+   "toolkit": "nvcc-jit",
+   "estimated": true,
+   "selected_by": [
+    [
+     "python/sglang/kernels/ops/attention/rope.py",
+     "^from sglang\\.kernels\\.jit\\.utils import"
+    ],
+    [
+     "python/sglang/srt/layers/layernorm.py",
+     "from sglang\\.kernels\\.ops\\.layernorm\\.norm import"
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "moe.grouped_gemm"
+   ],
+   "selection": "moe_runner_backend deep_gemm (DeepGEMM grouped GEMM, JIT)",
+   "library": "sgl-deep-gemm",
+   "variant": "m_grouped_fp8_gemm[jit]",
+   "basis": "binary",
+   "hash_inputs": [
+    "@sgl-deep-gemm"
+   ],
+   "toolkit": "nvcc-jit",
+   "estimated": true,
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/moe/utils.py",
+     "DEEP_GEMM = \"deep_gemm\""
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "moe.grouped_gemm"
+   ],
+   "selection": "moe_runner_backend flashinfer_cutlass, flashinfer_mxfp4 (FlashInfer CUTLASS fused MoE, JIT)",
+   "library": "flashinfer",
+   "variant": "cutlass_fused_moe[jit]",
+   "basis": "source",
+   "paths": [
+    "csrc/fused_moe",
+    "flashinfer/fused_moe"
+   ],
+   "toolkit": "flashinfer-jit",
+   "estimated": true,
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/moe/moe_runner/flashinfer_cutlass.py",
+     "from flashinfer\\.fused_moe import cutlass_fused_moe"
+    ],
+    [
+     "python/sglang/srt/layers/moe/utils.py",
+     "FLASHINFER_MXFP4 = \"flashinfer_mxfp4\""
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "moe.grouped_gemm"
+   ],
+   "selection": "moe_runner_backend flashinfer_trtllm, flashinfer_mxfp4 (FlashInfer TRT-LLM-gen MoE cubins)",
+   "library": "flashinfer-cubin",
+   "variant": "trtllm_fused_moe",
+   "archs": [
+    "sm_100a"
+   ],
+   "basis": "binary",
+   "hash_inputs": [
+    "@flashinfer-cubin"
+   ],
+   "toolkit": "prebuilt cubins (flashinfer-cubin)",
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/moe/moe_runner/flashinfer_trtllm.py",
+     "from flashinfer\\.fused_moe import core as fi_moe_core"
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "moe.grouped_gemm"
+   ],
+   "selection": "MoE routing: sgl_kernel.moe_fused_gate",
+   "library": "sglang-kernel",
+   "variant": "moe_fused_gate",
+   "basis": "binary",
+   "facts_variant": "moe_fused_gate",
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/moe/topk.py",
+     "from sgl_kernel import moe_fused_gate"
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "recurrent.update"
+   ],
+   "selection": "linear_attn_backend flashinfer (FlashInfer GDN kernels)",
+   "library": "flashinfer",
+   "variant": "gdn[jit]",
+   "basis": "source",
+   "paths": [
+    "flashinfer/gdn_decode.py",
+    "flashinfer/gdn_prefill.py",
+    "flashinfer/gdn_kernels"
+   ],
+   "toolkit": "cutedsl",
+   "estimated": true,
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/attention/linear/kernels/gdn_flashinfer.py",
+     "logger\\.info\\(\"Using FlashInfer GDN kernels\"\\)"
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "all_reduce"
+   ],
+   "selection": "all-reduce through PyNccl (NCCL)",
+   "library": "nccl",
+   "variant": "ncclDevKernel",
+   "basis": "binary",
+   "facts_variant": "ncclDevKernel",
+   "selected_by": [
+    [
+     "python/sglang/srt/distributed/device_communicators/pynccl.py",
+     "self\\.nccl\\.ncclAllReduce\\("
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "all_reduce"
+   ],
+   "selection": "all-reduce through NCCL symmetric kernels",
+   "library": "nccl",
+   "variant": "ncclSymkDevKernel",
+   "basis": "binary",
+   "facts_variant": "ncclSymkDevKernel",
+   "selected_by": [
+    [
+     "python/sglang/srt/distributed/device_communicators/pynccl.py",
+     "self\\.nccl\\.ncclAllReduce\\("
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "all_gather"
+   ],
+   "selection": "all-gather (NCCL)",
+   "library": "nccl",
+   "variant": "ncclDevKernel",
+   "basis": "binary",
+   "facts_variant": "ncclDevKernel",
+   "selected_by": [
+    [
+     "python/sglang/srt/distributed/device_communicators/pynccl.py",
+     "self\\.nccl\\.ncclAllGather\\("
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "reduce_scatter"
+   ],
+   "selection": "reduce-scatter (NCCL)",
+   "library": "nccl",
+   "variant": "ncclDevKernel",
+   "basis": "binary",
+   "facts_variant": "ncclDevKernel",
+   "selected_by": [
+    [
+     "python/sglang/srt/distributed/device_communicators/pynccl.py",
+     "self\\.nccl\\.ncclReduceScatter\\("
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "all2all"
+   ],
+   "selection": "expert all-to-all, moe_a2a_backend none (NCCL)",
+   "library": "nccl",
+   "variant": "ncclDevKernel",
+   "basis": "binary",
+   "facts_variant": "ncclDevKernel",
+   "selected_by": [
+    [
+     "python/sglang/srt/distributed/parallel_state.py",
+     "^def reg_all_to_all_single\\("
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "all2all"
+   ],
+   "selection": "moe_a2a_backend deepep (DeepEP)",
+   "library": "sgl-deep-ep",
+   "variant": "deep_ep",
+   "basis": "binary",
+   "hash_inputs": [
+    "@sgl-deep-ep"
+   ],
+   "toolkit": "prebuilt (sgl-deep-ep wheel)",
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/moe/token_dispatcher/deepep.py",
+     "from deep_ep import Buffer, Config"
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "all_reduce"
+   ],
+   "selection": "custom all-reduce (sgl_kernel.allreduce)",
+   "library": "sglang-kernel",
+   "variant": "custom_all_reduce",
+   "basis": "binary",
+   "facts_variant": "custom_all_reduce",
+   "selected_by": [
+    [
+     "python/sglang/srt/distributed/device_communicators/custom_all_reduce_ops.py",
+     "import sgl_kernel\\.allreduce as _custom_ar"
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "all_reduce"
+   ],
+   "selection": "FlashInfer all-reduce fusion, backend trtllm (all-reduce + RMSNorm)",
+   "library": "flashinfer",
+   "variant": "trtllm_allreduce_fusion[jit]",
+   "basis": "source",
+   "paths": [
+    "csrc/trtllm_allreduce_fusion.cu",
+    "include/flashinfer/comm"
+   ],
+   "toolkit": "flashinfer-jit",
+   "estimated": true,
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/flashinfer_comm_fusion.py",
+     "import flashinfer\\.comm as comm"
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "all_reduce"
+   ],
+   "selection": "all-reduce through PyTorch symmetric memory",
+   "library": "pytorch",
+   "variant": "symmetric_memory",
+   "basis": "binary",
+   "hash_inputs": [
+    "@pytorch"
+   ],
+   "toolkit": "cuda 13.0",
+   "selected_by": [
+    [
+     "python/sglang/srt/distributed/device_communicators/torch_symm_mem.py",
+     "import torch\\.distributed\\._symmetric_memory as torch_symm_mem"
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "elementwise"
+   ],
+   "selection": "RMSNorm (sgl_kernel.rmsnorm, fused_add_rmsnorm)",
+   "library": "sglang-kernel",
+   "variant": "rmsnorm",
+   "basis": "binary",
+   "facts_variant": "rmsnorm",
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/layernorm.py",
+     "^    from sgl_kernel import \\($"
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "elementwise"
+   ],
+   "selection": "gated activation (sgl_kernel.silu_and_mul)",
+   "library": "sglang-kernel",
+   "variant": "silu_and_mul",
+   "basis": "binary",
+   "facts_variant": "silu_and_mul",
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/activation.py",
+     "from sgl_kernel import silu_and_mul as _sgl_silu_and_mul"
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "elementwise"
+   ],
+   "selection": "sampling_backend flashinfer (FlashInfer top-k/top-p sampling)",
+   "library": "flashinfer",
+   "variant": "sampling[jit]",
+   "basis": "source",
+   "paths": [
+    "include/flashinfer/sampling.cuh"
+   ],
+   "toolkit": "flashinfer-jit",
+   "estimated": true,
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/sampler.py",
+     "top_k_top_p_sampling_from_probs = LazyImport\\("
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "elementwise",
+    "gather"
+   ],
+   "selection": "PyTorch eager kernels (copies, casts, reductions, index ops, embedding)",
+   "library": "pytorch",
+   "variant": "at",
+   "basis": "binary",
+   "hash_inputs": [
+    "@pytorch"
+   ],
+   "toolkit": "cuda 13.0",
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/vocab_parallel_embedding.py",
+     "from sglang\\.kernels\\.ops\\.embeddings\\.vocab_parallel_embedding import"
+    ]
+   ]
+  }
+ ],
+ "triton": {
+  "comment": "Every @triton.jit kernel in the SGLang package, grouped by primitive; the first group whose path regex matches a file takes it.",
+  "package": "python/sglang/",
+  "library": "sglang",
+  "toolkit": "triton",
+  "selected_by": [
+   "python/pyproject.toml",
+   "^  \"torch==2\\.14\\.1\""
+  ],
+  "exclude": "_hip\\.py$|/rocm_|gfx\\d|/aiter|/diffusion/|/multimodal_gen/|/test/|/benchmark/|ascend|/xpu|_xpu|/amd/|/npu",
+  "groups": [
+   {
+    "primitive": [
+     "moe.grouped_gemm"
+    ],
+    "selection": "moe_runner_backend triton, auto, marlin (fused_marlin_moe is Triton) and the other Triton MoE kernels in the SGLang tree",
+    "variant": "triton.moe[jit]",
+    "match": "/moe|fused_moe|_moe|eplb|/lora/moe"
+   },
+   {
+    "primitive": [
+     "recurrent.update"
+    ],
+    "selection": "linear_attn_backend triton and the other Triton linear-attention and state-space kernels in the SGLang tree",
+    "variant": "triton.recurrent[jit]",
+    "match": "/fla/|/linear/|mamba|gdn|kda|lightning|ssm|conv"
+   },
+   {
+    "primitive": [
+     "attention.decode",
+     "attention.prefill"
+    ],
+    "selection": "attention_backend triton and the other Triton attention kernels in the SGLang tree",
+    "variant": "triton.attention[jit]",
+    "match": "attention|attn|mla|dsa|dsv4|indexer|sparse|speculative"
+   },
+   {
+    "primitive": [
+     "gemm"
+    ],
+    "selection": "Triton GEMM and LoRA kernels in the SGLang tree",
+    "variant": "triton.gemm[jit]",
+    "match": "gemm|/lora/|quantization|matmul"
+   },
+   {
+    "primitive": [
+     "elementwise",
+     "gather"
+    ],
+    "selection": "Triton elementwise, norm, sampling, KV-cache and memory kernels in the SGLang tree",
+    "variant": "triton.elementwise[jit]",
+    "match": "."
+   }
+  ]
+ }
+}

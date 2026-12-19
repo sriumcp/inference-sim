@@ -19,7 +19,6 @@ import (
 	"github.com/ianlancetaylor/demangle"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/kernelimpls"
-	"github.com/inference-sim/inference-sim/substrate/kernel/kernelfacts"
 )
 
 // kernel_impls_layered.json is the coverage table of the layered cost model: every primitive the
@@ -487,25 +486,11 @@ func qualifiedName(sig string) string {
 	return strings.ReplaceAll(s, "\x00", anon)
 }
 
-// knownQualifiedNames maps the qualified name of every mangled name the coverage has seen (the
-// committed H200 recording and every kernel of the committed facts) to how that name resolves.
+// knownQualifiedNames maps the qualified name of every mangled name the committed H200 recording
+// holds to how that name resolves.
 func knownQualifiedNames(t *testing.T, r *resolver) map[string]string {
 	t.Helper()
-	var mangled []string
-	mangled = append(mangled, recordedNames(t, "h200")...)
-	facts, err := kernelfacts.Load(kernelFacts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, k := range facts.Keys() {
-		ks, err := facts.Lookup(k)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, kn := range ks {
-			mangled = append(mangled, kn.Name)
-		}
-	}
+	mangled := recordedNames(t, "h200")
 	known := map[string]string{}
 	for _, m := range mangled {
 		q, err := demangle.ToString(m, demangle.NoParams, demangle.NoTemplateParams)

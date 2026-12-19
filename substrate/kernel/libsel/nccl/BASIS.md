@@ -7,7 +7,10 @@ code cites `src/<file>:<line>@v2.30.7-1`.
 
 Version: vLLM 0.35.0 → torch 2.14.0 and SGLang 1.0.0 → torch 2.14.1; both cu132 wheels require
 `nvidia-nccl-cu13==2.30.7` (metadata sha256 `589099233eca…a5dc` and `9bb5d2fd8513…df25`; full
-values in `types.go`). One version, so nothing is parameterised by version.
+values in `types.go`). That is the pip install. SGLang's release image reinstalls NCCL 2.31.2
+(`docker/Dockerfile:23,531-535@c4af57ff`; its CI logs `using nccl==2.31.2`), and 2.31 rewrote this
+tuner (`src/tuning/*`). So this port is 2.30.7's: `Select` refuses any other `Topology.Version`, and a
+2.31.2 port is not done (`../INTERFACE.md`).
 
 ## Simplifications, each with its reason
 

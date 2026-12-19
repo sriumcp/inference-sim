@@ -74,7 +74,19 @@ libraries:
       sha256: cefa7fdb9710efd0f39c5f1be1d61ff6fc9a996c451265bd7fbdcf9455ed4b50
     pinned_by:
       - "vllm: torch==2.14.0 (requirements/cuda.txt:7@3b3ffc97); torch-2.14.0+cu132 METADATA (sha256 589099233eca4436fbf69129041aecce59b1d562fe759ccd7d3e14c42179a5dc) requires nvidia-nccl-cu13==2.30.7"
-      - "sglang: torch==2.14.1 (python/pyproject.toml:6@c4af57ff); torch-2.14.1+cu130 METADATA (https://download.pytorch.org/whl/cu130/torch-2.14.1%2Bcu130-cp312-cp312-manylinux_2_28_x86_64.whl.metadata, sha256 f50fae9c2fd1e1d1e22f52426296a598741c51378935d0905c2c60288671729a) requires nvidia-nccl-cu13==2.30.7"
+      - "sglang, installed by pip only: torch==2.14.1 (python/pyproject.toml:6@c4af57ff); torch-2.14.1+cu130 METADATA (https://download.pytorch.org/whl/cu130/torch-2.14.1%2Bcu130-cp312-cp312-manylinux_2_28_x86_64.whl.metadata, sha256 f50fae9c2fd1e1d1e22f52426296a598741c51378935d0905c2c60288671729a) requires nvidia-nccl-cu13==2.30.7. The release image replaces it with 2.31.2 (next entry)"
+    devices: [sm_90a, sm_100a]
+    variants:
+      - {variant: ncclDevKernel, match: '^ncclDevKernel_'}
+      - {variant: ncclSymkDevKernel, match: '^ncclSymkDevKernel_'}
+  - library: nccl
+    version: 2.31.2
+    wheel:
+      file: nvidia_nccl_cu13-2.31.2-py3-none-manylinux_2_18_x86_64.whl
+      url: https://files.pythonhosted.org/packages/14/fb/94933e00bb3dcfdf66ea3456739c6a51d322353f7cc64fa1f5f660e695ac/nvidia_nccl_cu13-2.31.2-py3-none-manylinux_2_18_x86_64.whl
+      sha256: 0bcaf0308854cb55fcc35af72e2c83143f3b71e65a4e865e2c586b1cdcdb5ae0
+    pinned_by:
+      - "sglang release image: docker/Dockerfile:23@c4af57ff ARG SGL_NCCL_VERSION=2.31.2, reinstalled over torch's pin at docker/Dockerfile:531-535@c4af57ff ('DeepEP needs SGL_NCCL_VERSION at runtime even if torch pins another version'); SGLang CI logs near the pin print 'using nccl==2.31.2'"
     devices: [sm_90a, sm_100a]
     variants:
       - {variant: ncclDevKernel, match: '^ncclDevKernel_'}
