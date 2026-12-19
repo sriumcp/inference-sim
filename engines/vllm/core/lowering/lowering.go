@@ -171,7 +171,14 @@ func Lower(in Input) (low *plan.Lowered, err error) {
 		if major == 0 {
 			return nil, fmt.Errorf("layer 6 (engine lowering): chip %q states no compute capability", in.Chip.Name)
 		}
-		if err := lowerForward(&low.Plan, g, in.Settings, c.pool.Parallel.TP, c.pool.Parallel.PP, blisvllm.ArchOf(major, minor)); err != nil {
+		sp, err := requestSampler(in.Settings.SamplingDefaults, g.Global.VocabSize, in.Settings.FlashInferSampler, major, minor, in.Chip.SMCount)
+		if err != nil {
+			return nil, err
+		}
+		if c.pool.Parallel.EnableExpertParallel && c.pool.Parallel.ExpertParallelWidth() > 1 && g.Global.Architecture != "GptOssForCausalLM" {
+			return nil, fmt.Errorf("layer 6 (engine lowering): the layered forward of %s is not lowered under expert parallelism (FlashInfer CUTLASS experts)", g.Global.Architecture)
+		}
+		if err := lowerForward(&low.Plan, g, in.Settings, c.pool.Parallel.TP, c.pool.Parallel.PP, blisvllm.ArchOf(major, minor), sp); err != nil {
 			return nil, err
 		}
 	}

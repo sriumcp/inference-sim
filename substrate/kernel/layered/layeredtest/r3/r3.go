@@ -101,10 +101,13 @@ type Fixture struct {
 }
 
 // Load reads the fixture.
-func Load(t testing.TB) *Fixture {
+func Load(t testing.TB) *Fixture { return LoadFile(t, "r3_gptoss_fixture.json.gz") }
+
+// LoadFile reads the fixture testdata/name (w4/fixtures.py --model ...).
+func LoadFile(t testing.TB, name string) *Fixture {
 	t.Helper()
 	_, here, _, _ := runtime.Caller(0)
-	f, err := os.Open(filepath.Join(filepath.Dir(here), "..", "..", "testdata", "r3_gptoss_fixture.json.gz"))
+	f, err := os.Open(filepath.Join(filepath.Dir(here), "..", "..", "testdata", name))
 	if err != nil {
 		t.Fatal(err)
 	}

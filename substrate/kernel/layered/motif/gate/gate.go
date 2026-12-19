@@ -1,0 +1,103 @@
+// Original to blis. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2, Layer 3).
+// Ports round 3's fp32-weight MoE gate launches (step/recipes/vllm-0.35.0.py _router_fp32w :541-556,
+// which prices the bf16x3 kernel through breadth/lower_sparse.py gemm :208-239, 88021c79a). Kernel
+// sources at vLLM 3b3ffc97: csrc/fp32_router_gemm.cu:78-229 (one CTA per kEPB experts) and
+// vllm/model_executor/layers/fused_moe/router/bf16x3_router_gemm_sm90.py (CuTe DSL wgmma, three
+// bf16 MMAs per fp32 product, split-K over a cluster).
+
+// Package gate is the fp32-weight gate GEMM motif family (KernelIDs 63-64). Counts only, no θ.
+package gate
+
+import (
+	"fmt"
+
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
+)
+
+// The family's kernels.
+const (
+	// KernelFP32Router is fp32_router_gemm: fp32 weights, bf16 tokens, fp32 logits.
+	KernelFP32Router facts.KernelID = 63
+	// KernelBF16x3 is the sm90 bf16x3 router GEMM, and its split-K reduction when it splits.
+	KernelBF16x3 facts.KernelID = 64
+)
+
+const (
+	fp32, bf16 int64 = 4, 2
+	routerOcc        = 8
+	// The bf16x3 kernel's tile and split as round 3 states them (lower_sparse.gemm, guessed): 64 or
+	// 128 token rows by 128 experts, split-K to fill the SMs at no less than 512 of K per split.
+	tileSmallM, tileM, tileN int64 = 64, 128, 128
+	minKPerSplit             int64 = 512
+	mmasPerProduct           int64 = 3 // hi*hi, hi*lo, lo*hi
+	reduceElems              int64 = 4096
+	reduceOcc                      = 8
+)
+
+// FP32Router (KernelFP32Router). Shape: M tokens, N experts, K hidden; FlagGraph. One CTA per
+// expert column; every CTA reads the tokens, so L2 serves them N times.
+func FP32Router(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
+	m, e, h := max(s.M, 1), s.N, s.K
+	if e <= 0 || h <= 0 {
+		return dst, fmt.Errorf("fp32 router gemm: experts %d, hidden %d", e, h)
+	}
+	w := motif.NewWork()
+	w.Grid, w.Units = float64(e), float64(e)
+	w.Occ = routerOcc
+	w.CC = float64(2 * m * h)
+	w.HBM = float64(e*h*fp32 + m*h*bf16 + m*e*fp32)
+	w.L2 = float64(e*h*fp32 + e*m*h*bf16 + m*e*fp32)
+	w.Graph = motifs.Graph(&s)
+	return append(dst, w), nil
+}
+
+// Split is the bf16x3 kernel's split-K factor for M x N x K on sms SMs (lower_sparse.gemm).
+func Split(m, n, k int64, sms int) (tiles, split, bm int64) {
+	bm = tileM
+	if m <= tileSmallM {
+		bm = tileSmallM
+	}
+	tiles = motifs.Cdiv(m, bm) * motifs.Cdiv(n, tileN)
+	split = min(max(int64(sms)/tiles, 1), max(k/minKPerSplit, 1))
+	return tiles, split, bm
+}
+
+// BF16x3 (KernelBF16x3). Shape: M tokens, N experts, K hidden; FlagGraph. The GEMM reads the
+// tokens, the fp32 weight's bf16 hi and lo halves and writes the logits; a split K adds the
+// reduction of the fp32 partials, which reads no weight.
+func BF16x3(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
+	m, n, k := max(s.M, 1), s.N, s.K
+	if n <= 0 || k <= 0 {
+		return dst, fmt.Errorf("bf16x3 router gemm: experts %d, hidden %d", n, k)
+	}
+	tiles, split, bm := Split(m, n, k, env.SMs)
+	units := tiles * split
+	g := motifs.Graph(&s)
+	w := motif.NewWork()
+	w.Grid, w.Units = float64(units), float64(units)
+	w.TCBF16 = float64(2*bm*tileN*k*mmasPerProduct) / float64(split)
+	hbm := m*k*bf16 + n*k*bf16 + m*n*bf16
+	w.L2 = max(float64(units*(bm+tileN)*k*bf16)/float64(split)+float64(m*n*bf16), float64(hbm))
+	w.HBM = float64(hbm + n*k*bf16)
+	w.Graph = g
+	dst = append(dst, w)
+	if split > 1 {
+		r := motif.NewWork()
+		grid := motifs.Cdiv(m*n, reduceElems)
+		r.Grid, r.Units = float64(grid), float64(grid)
+		r.Occ = reduceOcc
+		r.CC = float64(reduceElems * split)
+		r.HBM = float64(m * n * (fp32*split + bf16))
+		r.L2 = r.HBM
+		r.Graph = g
+		dst = append(dst, r)
+	}
+	return dst, nil
+}
+
+func init() {
+	motifs.Register(KernelFP32Router, FP32Router)
+	motifs.Register(KernelBF16x3, BF16x3)
+}

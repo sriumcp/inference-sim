@@ -30,11 +30,20 @@ var roleOps = map[string][]string{
 // THEN each role's device and host sums equal round 3's ops' to 1e-9 (the experts' device time to
 // 5%: the routing is the exact expectation where round 3 averaged five draws).
 func TestLayeredRolesMatchTheRound3Ops(t *testing.T) {
-	fx := r3.Load(t)
+	roleParity(t, r3.Load(t), layeredScenarioDoc, roleOps, map[string]float64{plan.RoleExperts + " G": 0.05})
+}
+
+// roleParity prices every fixture step role by role and holds each role's device and host sums to
+// round 3's ops' within 1e-9, or the role's bar (a stated deviation).
+func roleParity(t *testing.T, fx *r3.Fixture, doc string, roleOps map[string][]string, bars map[string]float64) {
+	t.Helper()
 	worst := map[string]float64{}
 	for _, cfg := range fx.Configs {
+		if !strings.Contains(doc, "TP") && cfg.TP != 4 {
+			continue
+		}
 		dir := t.TempDir()
-		body := strings.ReplaceAll(layeredScenarioDoc, "TP", fmt.Sprint(cfg.TP))
+		body := strings.ReplaceAll(doc, "TP", fmt.Sprint(cfg.TP))
 		if err := os.WriteFile(filepath.Join(dir, "s.yaml"), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -52,6 +61,7 @@ func TestLayeredRolesMatchTheRound3Ops(t *testing.T) {
 		}
 		o := ls.Ops.(*forward.Lowerer)
 		h := r3.NewHarness(t, o.Rows(), ls.Dispatch)
+		h.Source = ls.Facts // the engine's Layer 2 source, as the core reads it
 		h.Ctx.Options = options(p)
 		for _, st := range cfg.Steps {
 			var s op.Shape
@@ -117,9 +127,10 @@ func TestLayeredRolesMatchTheRound3Ops(t *testing.T) {
 	sort.Strings(keys)
 	for _, k := range keys {
 		bar := 1e-9
-		if k == plan.RoleExperts+" G" {
-			bar = 0.05 // routing at its expectation; round 3 averaged five draws
+		if b, ok := bars[k]; ok {
+			bar = b
 		}
+		t.Logf("%s: worst %+.4f%%", k, 100*worst[k])
 		if math.Abs(worst[k]) > bar {
 			t.Errorf("%s: worst %+.4f%% (bar %g)", k, 100*worst[k], bar)
 		}

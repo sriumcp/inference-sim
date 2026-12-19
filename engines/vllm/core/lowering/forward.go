@@ -11,7 +11,6 @@ import (
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
-	"github.com/inference-sim/inference-sim/substrate/contracts/units"
 
 	blisvllm "github.com/inference-sim/inference-sim/engines/vllm"
 	"github.com/inference-sim/inference-sim/engines/vllm/core/vllmsettings"
@@ -41,7 +40,20 @@ var (
 	rowMoERouting = forwardRow{plan.PrimMoEGroupedGEMM, "vllm-csrc", "_moe_C.routing"}
 	rowActAndMul  = forwardRow{plan.PrimElementwise, "vllm-csrc", "_C.act_and_mul"}
 	rowAten       = forwardRow{plan.PrimElementwise, "pytorch", "aten"}
+	// MiniMax-M2's rows (forward_arch.go): the Lamport q/k norm (_C_stable_libtorch, CMakeLists.txt:
+	// 569-574), the fp32 gate (csrc/fp32_router_gemm.cu) and its bf16x3 CuTe DSL kernel, FlashInfer's
+	// fused sampler, the Triton fused MoE.
+	rowLamportQK     = forwardRow{plan.PrimElementwise, "vllm-csrc", "_C_stable_libtorch[other]"}
+	rowFP32Router    = forwardRow{plan.PrimGEMM, "vllm-csrc", "_C.fp32_router_gemm+dsv3_fused_a_gemm"}
+	rowCuteDSLLinear = forwardRow{plan.PrimGEMM, "vllm-csrc", "cute_dsl.linear[jit]"}
+	rowFISampler     = forwardRow{plan.PrimElementwise, "flashinfer", "top_k_top_p_sampling_from_logits"}
+	rowTritonMoE     = forwardRow{plan.PrimMoEGroupedGEMM, "vllm-csrc", "triton.moe[jit]"}
 )
+
+// allRows orders the rows an architecture adds beyond its base list (forwardBuilder.rows).
+var allRows = []forwardRow{rowCublas, rowInductor, rowKVWrite, rowFA3, rowOAIMoE, rowMarlinMoE, rowARNorm, rowCustomAR,
+	rowEmbedding, rowGather, rowTritonEW, rowMoERouting, rowActAndMul, rowAten, rowLamportQK, rowFP32Router,
+	rowCuteDSLLinear, rowFISampler, rowTritonMoE}
 
 // Host-action counts of the serve loop at 3b3ffc97, each one framework action (t_pyop), as the pin
 // recipe counts them (step/recipes/vllm-0.35.0.py:1160 HOST_COUNTS; step/shared.py:309
@@ -58,8 +70,14 @@ var (
 
 // lowerForward states the forward of a pool that selects the layered core. An architecture it
 // does not lower yet leaves Forward empty, and the layered core refuses the pool naming Layer 6.
-func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, tp, pp int, arch string) error {
-	if g.Global.Architecture != "GptOssForCausalLM" {
+func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, tp, pp int, arch string, sp *SamplerPath) error {
+	var layer layerFunc
+	switch g.Global.Architecture {
+	case "GptOssForCausalLM":
+		layer = gptOssLayer
+	case "MiniMaxM2ForCausalLM":
+		layer = minimaxM2Layer
+	default:
 		return nil
 	}
 	if pp > 1 {
@@ -84,54 +102,42 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		p.Forward = append(p.Forward, l)
 	}
 	H, V := g.Global.HiddenSize, g.Global.VocabSize
-	bf16 := units.QuantFormat{PayloadBits: 16}
-	mxfp4 := units.QuantFormat{PayloadBits: 4, ScaleBits: 8, BlockElements: 32}
-	moe := rowOAIMoE
-	if eng.MoEBackend == "marlin" {
-		moe = rowMarlinMoE
-	}
 	kinds := map[string]*model.LayerKind{}
 	for i := range g.LayerKinds {
 		kinds[g.LayerKinds[i].ID] = &g.LayerKinds[i]
 	}
 	stack := g.Stack.Expand()
+	extra := map[forwardRow]bool{}
+	f := &forwardBuilder{entry: entry, H: H, tp: tp, eng: eng, extra: extra}
 	for i, id := range stack {
 		kind := kinds[id]
 		if kind == nil {
 			return fmt.Errorf("layer 6 (engine lowering): layer %d's kind %q is not in the graph", i, id)
 		}
-		att, ex := nodeOf(kind, model.Op("Attention"), ""), nodeOf(kind, model.Op("GroupedGEMM"), "experts")
-		router := nodeOf(kind, model.Op("GEMM"), "router")
-		if att == nil || ex == nil || router == nil {
-			return fmt.Errorf("layer 6 (engine lowering): gpt-oss layer kind %q lacks its attention, router or experts", id)
-		}
-		hq, hk, d := att.NumQHeads/tp, max(att.NumKVHeads/tp, 1), att.HeadDim
 		if i == 0 {
 			entry(0, plan.RoleEmbedding, rowEmbedding, plan.PrimitiveShape{N: H}, true, false)
 		}
-		// gpt_oss.py:142-156 (qkv and o projections), :116-131 (YaRN rotary, Inductor);
-		// flash_attn.py:563-566,595,871-905 (FA3 with sinks; window W-1); gate_linear.py:87-92
-		// (router); oracle/mxfp4.py:460-498 (MXFP4 experts); cuda.py:773-801 (AR + add-RMSNorm, two per layer).
-		entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: (hq + 2*hk) * d, K: H, Format: bf16}, false, false)
-		entry(i, plan.RoleRotary, rowInductor, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d}, false, false)
-		entry(i, plan.RoleKVWrite, rowKVWrite, plan.PrimitiveShape{KVHeads: hk, HeadDim: d, Format: bf16}, false, false)
-		entry(i, plan.RoleAttention, rowFA3, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d, Window: att.Window, Dtype: plan.DtypeBF16}, false, false)
-		entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: H, K: hq * d, Format: bf16}, false, false)
-		entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
-		entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: H, Format: bf16}, false, false)
-		entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Format: mxfp4}, false, false)
-		entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
+		if err := layer(f, i, kind); err != nil {
+			return err
+		}
 	}
 	last := len(stack) - 1
 	// The head (step/recipes/vllm-0.35.0.py head_ops): final norm, lm_head over the sampled rows,
 	// the logits all-gather (logits_processor.py:91-96,126-137), the sampler and the input
 	// preparation (model_runner.py:1491-1721,2288-2493; eager), then the step's host actions.
 	entry(last, plan.RoleFinalNorm, rowInductor, plan.PrimitiveShape{N: H}, false, false)
-	entry(last, plan.RoleLMHead, rowCublas, plan.PrimitiveShape{N: V / tp, K: H, Format: bf16}, false, false)
+	entry(last, plan.RoleLMHead, rowCublas, plan.PrimitiveShape{N: V / tp, K: H, Format: bf16Format}, false, false)
 	if tp > 1 {
 		entry(last, plan.RoleLogitsGather, rowGather, plan.PrimitiveShape{N: V}, true, false)
 	}
-	entry(last, plan.RoleSampler, rowTritonEW, plan.PrimitiveShape{N: V}, false, true)
+	srow, sshape, err2 := samplerEntry(sp, V)
+	if err2 != nil {
+		return err2
+	}
+	if srow != rowTritonEW {
+		extra[rowTritonEW] = true
+	}
+	entry(last, plan.RoleSampler, srow, sshape, false, true)
 	entry(last, plan.RolePrepareInputs, rowTritonEW, plan.PrimitiveShape{}, false, true)
 	if err != nil {
 		return err
@@ -139,7 +145,7 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 	commit := blisvllm.Upstream.Commit
 	p.Forward = append(p.Forward, plan.LoweredLayer{Layer: last, Role: plan.RoleHost, Eager: true,
 		KernelImpl: plan.KernelImpl{Library: "vllm", Version: blisvllm.Upstream.Version, Variant: "engine-host", Arch: arch, CodeHash: commit, Toolkit: "cpython"}})
-	for _, r := range []forwardRow{rowCustomAR, rowMoERouting, rowActAndMul, rowAten} {
+	for _, r := range f.rows(extra) {
 		k, err := row(r)
 		if err != nil {
 			return err

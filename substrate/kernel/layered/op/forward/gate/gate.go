@@ -1,0 +1,46 @@
+// Original to blis. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2, Layer 5).
+// Ports round 3's fp32-weight gate (step/recipes/vllm-0.35.0.py _router_fp32w :541-556, 88021c79a),
+// re-cited at vLLM 3b3ffc97: vllm/model_executor/layers/fused_moe/router/gate_linear.py:336-346
+// (Tier 2, fp32_router_gemm_dispatch), :545-591 (the dispatch: fp32_router_gemm up to a token
+// bound, else the bf16x3 router GEMM).
+
+// Package gate registers plan.RoleGateFP32: a routed MoE layer's gate over fp32 weights.
+//
+// Entry convention (Layer 6 emits): Shape.N the experts, Shape.K the hidden size, Shape.M the most
+// tokens the entry's kernel (fp32_router_gemm, KernelImpl) takes; above it the bf16x3 kernel runs on
+// the row of plan.ForwardRows named BF16x3. Layer 6 states the bound because it is the engine's
+// (gate_linear.py:443-445,572-587: 24 on sm90).
+package gate
+
+import (
+	"fmt"
+
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
+)
+
+// BF16x3 is the row the bf16x3 router GEMM is attributed to: a CuTe DSL kernel of the vLLM tree
+// (bf16x3_router_gemm_sm90.py), whose kernel symbols the cute_dsl.linear[jit] row's patterns match.
+var BF16x3 = [2]string{"vllm-csrc", "cute_dsl.linear[jit]"}
+
+func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
+	e, h, bound := int64(l.Shape.N), int64(l.Shape.K), int64(l.Shape.M)
+	if e <= 0 || h <= 0 || bound <= 0 {
+		return dst, fmt.Errorf("layer 5 (operators): fp32 gate entry (layer %d): experts %d, hidden %d, token bound %d", l.Layer, e, h, bound)
+	}
+	m := max(o.Padded(c), 1)
+	row := o.Row(l)
+	if m > bound {
+		var err error
+		if row, err = o.RowFor(BF16x3[0], BF16x3[1]); err != nil {
+			return dst, err
+		}
+	}
+	s := motif.Shape{M: m, N: e, K: h, In: plan.DtypeFP32, Out: plan.DtypeFP32, Flags: forward.GraphFlag(l, c.Launch)}
+	return append(dst, op.Problem{Row: row, Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemGEMM, Shape: s}}), nil
+}
+
+func init() { forward.RegisterRole(plan.RoleGateFP32, forward.Role{Counts: counts}) }

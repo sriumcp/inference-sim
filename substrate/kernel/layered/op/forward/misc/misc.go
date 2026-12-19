@@ -97,16 +97,47 @@ func finalNorm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.
 // Sampler: MRV2 sample_tokens with the Gumbel sampler (sampler.py:225-355; gumbel.py:393-480;
 // model_runner.py:2428), always eager. Shape.N is the full vocabulary (the logits are gathered);
 // the rows are the requests (no speculative decoding).
+//
+// An entry on FlashInfer's fused top-k/top-p row (FISampler) is the path the plan's sampler states
+// for requests whose top_k or top_p filter (layer 6, request_sampler; sampler.py:302-330,
+// topk_topp_sampler.py:83-140@3b3ffc97): the fp32 copy, the temperature kernel when Shape.M is 1
+// (states.py:108-119), FlashInfer's sampler over the rows and post_update; the streaming launches
+// run on the Triton row (plan.ForwardRows). Round 3's head_ops (:1075-1085) runs the temperature
+// kernel on every non-greedy path; the pin skips it at temperature 1.
 func sampler(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
 	r, b := int64(c.Requests), int64(c.Requests)
 	bv := r * int64(l.Shape.N)
 	id := o.Row(l)
+	if l.KernelImpl.Library == FISampler[0] && l.KernelImpl.Variant == FISampler[1] {
+		tr, err := o.RowFor(tritonEW[0], tritonEW[1])
+		if err != nil {
+			return dst, err
+		}
+		dst = append(dst, ew(tr, bv, bv*bf16, bv*fp32, 1, 0, 0))
+		if l.Shape.M == 1 {
+			dst = append(dst, ew(tr, bv, bv*fp32, bv*fp32, 1, 0, 0))
+		}
+		var p op.Problem
+		p.Row = id
+		p.Desc = dispatch.ProblemDesc{Kind: dispatch.ProblemReduction, Shape: motif.Shape{M: r, N: int64(l.Shape.N)}}
+		return append(dst, p, ew(tr, b*postWords, b*postWords, b*postWords, 4, 0, 0)), nil
+	}
+	dst = append(dst, ew(id, bv, bv*bf16, bv*fp32, 1, 0, 0))
+	if l.Shape.M == 1 { // the temperature kernel (states.py:108-119@3b3ffc97)
+		dst = append(dst, ew(id, bv, bv*fp32, bv*fp32, 1, 0, 0))
+	}
 	return append(dst,
-		ew(id, bv, bv*bf16, bv*fp32, 1, 0, 0),
 		ew(id, bv, bv*fp32, b*i64, 12, 2, 0),
 		ew(id, b*gumbelBlocks, b*gumbelBlocks*i64, b*i64, 2, 0, 0),
 		ew(id, b*postWords, b*postWords, b*postWords, 4, 0, 0)), nil
 }
+
+// FISampler is FlashInfer's fused top-k/top-p sampler row; tritonEW the row of the sampler's
+// streaming launches.
+var (
+	FISampler = [2]string{"flashinfer", "top_k_top_p_sampling_from_logits"}
+	tritonEW  = [2]string{"vllm-csrc", "triton.elementwise[jit]"}
+)
 
 // gumbelBlocks is the per-row partial maxima gumbel_combine reduces; postWords the bytes per row
 // post_update touches (step/recipes/vllm-0.35.0.py:1074,1085).

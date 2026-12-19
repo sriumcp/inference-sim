@@ -1101,6 +1101,7 @@ func (w WeightOffload) Valid() error {
 var ForwardRoles = []string{
 	RoleLinear, RoleRotary, RoleKVWrite, RoleAttention, RoleRouter, RoleExperts, RoleAllReduceNorm,
 	RoleEmbedding, RoleFinalNorm, RoleLMHead, RoleLogitsGather, RoleSampler, RolePrepareInputs, RoleHost,
+	RoleQKNorm, RoleGateFP32,
 }
 
 // The Forward roles.
@@ -1119,6 +1120,8 @@ const (
 	RoleSampler       = "sampler"        // the sampler's device kernels
 	RolePrepareInputs = "prepare_inputs" // the step's input preparation kernels
 	RoleHost          = "host"           // the step's host actions outside any launch (plan.HostActions)
+	RoleQKNorm        = "qk_norm"        // an RMSNorm over the full q and k width across tensor-parallel ranks
+	RoleGateFP32      = "gate_fp32"      // a routed MoE layer's gate GEMM over fp32 weights (tiered kernels)
 )
 
 // HostCount is a number of host actions by class (EXPERIMENTAL, DESIGN_R4 Layer 6 and
