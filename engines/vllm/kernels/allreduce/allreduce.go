@@ -1,4 +1,4 @@
-// Original to blis. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2, Layer 4).
+// Original to blis-vllm. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2, Layer 4).
 // Ports round 3's vLLM all-reduce backend choice at 3b3ffc97 (88021c79a): step/shared.py ar_norm,
 // ar_choice, allreduce and breadth/lower_comm_misc.py ca_vllm_kernel, read at vLLM 3b3ffc97 and
 // torch 2.14.0.

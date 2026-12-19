@@ -1,4 +1,4 @@
-// Original to blis. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2, Layer 4).
+// Original to blis-vllm. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2, Layer 4).
 // Ports round 3's FA3 per-call decision at vLLM 3b3ffc97 (88021c79a): step/recipes/vllm-0.35.0.py
 // _fa3_decide (:434-470) and breadth/lower_attention.py fa3_tile, fa3_overlap and
 // splits_heuristic (vllm-flash-attn 8bfb5666 hopper/tile_size.h:9-90, hopper/heuristics.h:31-60,
