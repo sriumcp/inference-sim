@@ -156,9 +156,35 @@ func planRun(c deltaCase) plannedRun {
 	return pr
 }
 
-// fullOfDelta drives an Engine through its deltas under the full methods' names.
+// deltaTwin is an engine the differential drives both ways: an Engine or a DPGroup.
+type deltaTwin interface {
+	stepper
+	engine.DeltaScheduler
+	engine.DeltaCompleter
+	engine.SteadyWindow
+	DeltaReady() bool
+}
+
+// twinKit builds the engines a differential compares and reads them.
+type twinKit struct {
+	build func() (deltaTwin, error)
+	// state is the engine's state as a string; fast how many fast passes it ran.
+	state func(deltaTwin) string
+	fast  func(deltaTwin) int
+}
+
+// engineKit is the kit of a single engine of c's configuration.
+func engineKit(c deltaCase, newPricer func() Pricer) twinKit {
+	return twinKit{
+		build: func() (deltaTwin, error) { return New(c.cfg, newPricer(), emptyList()) },
+		state: func(e deltaTwin) string { return engineState(e.(*Engine)) },
+		fast:  func(e deltaTwin) int { return e.(*Engine).sc.FastPasses() },
+	}
+}
+
+// fullOfDelta drives an engine through its deltas under the full methods' names.
 type fullOfDelta struct {
-	*Engine
+	deltaTwin
 	read enginetest.FullReader
 	// last is the delta form of the last batch ScheduleDelta returned; lastRes of the last
 	// result CompleteDelta returned.
@@ -182,6 +208,9 @@ func (f *fullOfDelta) Complete(id engine.BatchID, o engine.Outcome, end engine.T
 	return f.read.Complete(recordDeltaResult{f}, id, o, end)
 }
 
+// StepTime is the twin's StepTime: a fullOfDelta is priced by its delta form (pairs price it so).
+func (f *fullOfDelta) StepTime(b engine.Batch) engine.Duration { return f.deltaTwin.StepTime(b) }
+
 type recordDeltaResult struct{ f *fullOfDelta }
 
 func (r recordDeltaResult) CompleteDelta(id engine.BatchID, o engine.Outcome, end engine.Time) (engine.Result, error) {
@@ -201,7 +230,7 @@ type windowLaw struct {
 
 func (w *windowLaw) void() { w.owed, w.promised = 0, map[engine.BatchID]bool{} }
 
-func (w *windowLaw) beforeSchedule(e *Engine) {
+func (w *windowLaw) beforeSchedule(e engine.SteadyWindow) {
 	if w.owed == 0 {
 		w.owed = e.SteadyPasses()
 	}
@@ -274,23 +303,28 @@ type stepper interface {
 // window promise (windowLaw). It returns how many passes ran, how many steady decoders the deltas
 // covered, how many fast passes ran and how many passes ran under a promise.
 func runPairWindow(t *testing.T, c deltaCase, newPricer func() Pricer) (passes, covered, fast, promised int) {
+	return runTwins(t, c, engineKit(c, newPricer))
+}
+
+// runTwins is runPairWindow for the engines kit builds.
+func runTwins(t *testing.T, c deltaCase, kit twinKit) (passes, covered, fast, promised int) {
 	t.Helper()
 	pr := planRun(c)
 	// State is read at some steps only: a read writes every lazy request's fields, and the
 	// event-driven path must also hold over runs of passes no one reads.
 	peek := rand.New(rand.NewSource(c.seed + 1))
-	full, err := New(c.cfg, newPricer(), emptyList())
+	full, err := kit.build()
 	if err != nil {
 		t.Fatal(err)
 	}
-	de, err := New(c.cfg, newPricer(), emptyList())
+	de, err := kit.build()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !de.DeltaReady() {
 		t.Fatalf("%s: the engine offers no deltas", c.name)
 	}
-	delta := &fullOfDelta{Engine: de}
+	delta := &fullOfDelta{deltaTwin: de}
 	law := &windowLaw{}
 	law.void()
 	engines := []stepper{full, delta}
@@ -362,7 +396,7 @@ func runPairWindow(t *testing.T, c deltaCase, newPricer func() Pricer) (passes, 
 		}
 		if peek.Intn(5) > 0 {
 			// not read
-		} else if s1, s2 := engineState(full), engineState(de); s1 != s2 {
+		} else if s1, s2 := kit.state(full), kit.state(de); s1 != s2 {
 			t.Fatalf("%s step %d: state after schedule\nfull  %s\ndelta %s", c.name, step, s1, s2)
 		}
 		if len(inFlight[0]) == 0 {
@@ -376,10 +410,10 @@ func runPairWindow(t *testing.T, c deltaCase, newPricer func() Pricer) (passes, 
 			}
 			if nextAt < 0 {
 				if !progressed {
-					if s1, s2 := engineState(full), engineState(de); s1 != s2 {
+					if s1, s2 := kit.state(full), kit.state(de); s1 != s2 {
 						t.Fatalf("%s: state at the end\nfull  %s\ndelta %s", c.name, s1, s2)
 					}
-					return passes, covered, de.sc.FastPasses(), law.total
+					return passes, covered, kit.fast(de), law.total
 				}
 				continue
 			}
@@ -403,7 +437,7 @@ func runPairWindow(t *testing.T, c deltaCase, newPricer func() Pricer) (passes, 
 		}
 		if peek.Intn(5) > 0 {
 			// not read
-		} else if s1, s2 := engineState(full), engineState(de); s1 != s2 {
+		} else if s1, s2 := kit.state(full), kit.state(de); s1 != s2 {
 			t.Fatalf("%s step %d: state after complete\nfull  %s\ndelta %s", c.name, step, s1, s2)
 		}
 	}

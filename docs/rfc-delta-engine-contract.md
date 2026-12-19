@@ -218,3 +218,21 @@ changes meaning, so an engine or driver that ignores the additions behaves as be
     is in flight, a request was received and not yet polled, or KV events are published.
 - Evidence: `TestDeltaEngineEqualsFullEngineStepByStep` holds every promise at every pass. Of
   133585 fast passes, 117451 run under a promise. Each term is mutation-checked.
+
+**A2 Attention-DP groups (SGLang `DPGroup`).** No contract change. The group is one engine whose
+delta is its ranks' deltas side by side:
+- Count is the sum of the ranks' counts; Joined and Left are their union (Left sorted); Except
+  is the union of the ranks' Except.
+- A lock-step iteration is priced from each rank's listed requests and its steady totals:
+  `DPTotalsPricer.StepTimesAcrossDPTotals`. The CUDA-graph bucket is sized on the largest rank's
+  listed plus steady requests. The MoE gather's GroupTokens sums every rank's tokens, totals
+  included.
+- A rank that sits out an iteration the group runs states its steady decoders as Left there,
+  then lists them in its next pass (`Engine.sitOut`). This keeps the contract's rule that a
+  steady decoder was run by the previous non-empty batch.
+- `SteadyPasses` is the least of the windows of the ranks that hold work. An idle rank bounds
+  nothing.
+- The driver gates deltas off at `StreamInterval > 1`, and the committed DP-attention scenarios
+  state `stream_interval: 10`. So the path engages only at interval 1 until the driver covers
+  intervals. That is a driver item for `exp/macrostep`: a chunk boundary is a per-request event
+  every `StreamInterval` tokens, which H7's lazy outputs can compute.

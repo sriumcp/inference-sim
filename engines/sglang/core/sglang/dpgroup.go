@@ -8,6 +8,7 @@ package sglang
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -72,10 +73,16 @@ type DPGroup struct {
 
 	// pd is the P/D state of a group whose ranks are P/D nodes (dpgroup_pd.go); nil when colocated.
 	pd *dpPD
+
+	// delta is the group's side of the delta capability (dpgroup_delta.go).
+	delta dpDelta
 }
 
 // dpIter is one lock-step iteration in flight: each rank's own batch that ran tokens.
 type dpIter struct {
+	// batches is each rank's batch of the iteration as the rank issued it (its delta form when the
+	// group is driven by deltas).
+	batches map[int]engine.Batch
 	id   engine.BatchID
 	rank map[int]engine.BatchID
 }
@@ -234,13 +241,18 @@ func (g *DPGroup) InFlightLimit() int { return g.ranks[0].InFlightLimit() }
 // Schedule runs one iteration of every rank's scheduler loop. The contract batch is the ranks'
 // batches that run tokens; a rank with none runs the IDLE batch, which is no batch of the contract.
 func (g *DPGroup) Schedule(now engine.Time) (engine.Batch, error) {
+	return g.schedule(now, (*Engine).Schedule)
+}
+
+// schedule is Schedule, each rank scheduled by sch (Schedule, or ScheduleDelta under deltas).
+func (g *DPGroup) schedule(now engine.Time, sch func(*Engine, engine.Time) (engine.Batch, error)) (engine.Batch, error) {
 	if len(g.inflight) >= g.InFlightLimit() {
 		return engine.Batch{}, engine.ErrNoCapacity
 	}
-	it := &dpIter{rank: map[int]engine.BatchID{}}
+	it := &dpIter{rank: map[int]engine.BatchID{}, batches: map[int]engine.Batch{}}
 	var out engine.Batch
 	for i, r := range g.ranks {
-		rb, err := r.Schedule(now)
+		rb, err := sch(r, now)
 		if errors.Is(err, engine.ErrNoCapacity) {
 			continue
 		}
@@ -257,7 +269,7 @@ func (g *DPGroup) Schedule(now engine.Time) (engine.Batch, error) {
 			out.TransfersStarted = append(out.TransfersStarted, g.renumber(i, rb.TransfersStarted)...)
 		}
 		if rb.ID != 0 {
-			it.rank[i] = rb.ID
+			it.rank[i], it.batches[i] = rb.ID, rb
 			out.Reqs = append(out.Reqs, rb.Reqs...)
 		}
 	}
@@ -272,6 +284,10 @@ func (g *DPGroup) Schedule(now engine.Time) (engine.Batch, error) {
 
 // StepTime prices the iteration: the slowest rank's forward pass (engine.SlowestRank).
 func (g *DPGroup) StepTime(b engine.Batch) engine.Duration {
+	if ranks, totals, ok := g.dpTotals(b); ok {
+		d, _ := engine.Slowest(g.pricer.(DPTotalsPricer).StepTimesAcrossDPTotals(ranks, totals))
+		return d
+	}
 	per := engine.SplitByRank(b, len(g.ranks), g.RankOf)
 	return engine.SlowestRank(per, g.pricer, g.pricer.StepTime)
 }
@@ -279,6 +295,14 @@ func (g *DPGroup) StepTime(b engine.Batch) engine.Duration {
 // StepTimeClasses implements engine.ClassPriced: the iteration's price and the class times of the rank
 // that sets it, the slowest (its time is what the step costs); nil when the pricer states none.
 func (g *DPGroup) StepTimeClasses(b engine.Batch) (engine.Duration, map[string]int64) {
+	if ranks, totals, ok := g.dpTotals(b); ok {
+		times, classes := g.pricer.(DPTotalsPricer).StepTimesClassesAcrossDPTotals(ranks, totals)
+		worst, slow := engine.Slowest(times)
+		if slow < 0 {
+			return 1, nil
+		}
+		return worst, classes[slow]
+	}
 	p, ok := g.pricer.(DPClassPricer)
 	if !ok {
 		return g.StepTime(b), nil
@@ -329,11 +353,22 @@ func (g *DPGroup) Complete(id engine.BatchID, o engine.Outcome, end engine.Time)
 		out.Finished = append(out.Finished, res.Finished...)
 		out.KVEvents = append(out.KVEvents, res.KVEvents...)
 		out.Handoffs = append(out.Handoffs, res.Handoffs...)
+		if res.Steady != nil {
+			if out.Steady == nil {
+				out.Steady = &engine.SteadyResult{}
+			}
+			out.Steady.Except = append(out.Steady.Except, res.Steady.Except...)
+		}
 		for _, f := range res.Finished {
 			g.gone(f.ID)
 		}
 	}
 	g.inflight = g.inflight[1:]
+	if out.Steady != nil {
+		slices.Sort(out.Steady.Except)
+	} else if g.delta.on {
+		out.Steady = &engine.SteadyResult{}
+	}
 	return out, nil
 }
 

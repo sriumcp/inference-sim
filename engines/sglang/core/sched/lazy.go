@@ -713,3 +713,10 @@ func (s *Scheduler) SteadyPasses() int {
 	}
 	return max(fits, 0)
 }
+
+// Idle reports whether the scheduler holds no request and no pass: nothing waiting, received,
+// running, chunked or in flight. An idle scheduler's next pass launches nothing unless a request
+// arrives.
+func (s *Scheduler) Idle() bool {
+	return s.isFullyIdle() && len(s.recvPending) == 0 && len(s.abortedSinceTake) == 0
+}
