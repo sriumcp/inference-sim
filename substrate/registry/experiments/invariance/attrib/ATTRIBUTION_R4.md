@@ -124,6 +124,15 @@ including retained mamba states), the port under-counts the per-request mamba fo
 +60% toward 0 for both pricers (4 dev cells, and the r4 hybrid cells: Qwen3.8-Flash-Next, Nemotron-3-Super). The
 same server.log line ("GPU KV cache size", "Maximum concurrency") from one CI run would settle it without the oracle.
 
+**Update (fidelity rule, maintainer decision).** The Qwen3.5 lead above is **refuted by code**: with prefix caching,
+a request keeps only `2 + decode_hold + spec + prefill-checkpoint` mamba state blocks resident; earlier states are
+nulled by `remove_skipped_blocks` (`single_type_kv_cache_manager.py:1884-1915@3b3ffc97`). Mamba retention cannot cut
+capacity 5x. **No port fidelity bug is confirmed, so no issue was filed and engines/vllm is unchanged.** The remaining
+lead is scheduling: align mode schedules prefill in block multiples so states can be checkpointed (`vllm.py:3862-3872`,
+`num_prefill_checkpoint_blocks`). If that chunks an 8k prefill into many steps in vLLM but not in the port, it would
+explain a run-long queue and lower throughput. To be settled with the oracle tier on the Qwen3.5 CI deployment
+(running-set size and scheduled tokens per step); if it differs, it is a fidelity bug to file and fix under the new rule.
+
 ## 7. A8 and A2/A3 by code analysis
 
 **A8 (MiniMax-M2.5 TP4 TTFT low in both pricers).** The c1 and c2 cells isolate the prefill step (mnbt 32768: one step).
