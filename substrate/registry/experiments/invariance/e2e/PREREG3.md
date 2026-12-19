@@ -2,6 +2,7 @@
 
 Frozen 2026-12-19, before any round-4 validation measurement was opened.
 - Base HEAD at freeze: `ca02b6b523c99408182ef6620b90b2351d387fa9` (exp/invariant-coefficients); the freeze is the commit that adds this file.
+- **Amendment 3 (H100 and B200 addendum) frozen at commit `d27e7be0baa954a92234266eda01614ca7754c33`.** That section is never edited after the freeze.
 - Builds on PLAN_R4.md, DESIGN_R4.md (§2.3), DATA_SURVEY_R4.md, GATES.md amendments 7 and 8. The format follows PREREG2.md, and anything not restated here is as in PREREG2.
 - **Exposure at freeze.** No round-4 metric value has been read, except the Kimi-K2.5 SGLang weekly TP8 values at 291fbfcc, which DATA_SURVEY_R4 logs as exposed. The cell lists were made by `make_cells_r4.py`, which reads metadata fields only.
 
