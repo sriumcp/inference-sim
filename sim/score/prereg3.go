@@ -54,6 +54,9 @@ type Cell3 struct {
 	Why       map[string]string `json:"why,omitempty"`
 	// Err are the signed errors sim/measured - 1, per core.
 	Err map[string]Values `json:"err"`
+	// UngatedErr, for a cell the like-for-like gate left unscored, are the errors its runs
+	// would have had: a diagnostic, in no pooled statistic or gate.
+	UngatedErr map[string]Values `json:"ungated_err,omitempty"`
 }
 
 // Stratum are pooled errors over a subset of a source's cells.
@@ -105,6 +108,8 @@ type Report3 struct {
 	Candidate string    `json:"candidate"`
 	Cells     []Cell3   `json:"cells"`
 	Sources   []Source3 `json:"sources"`
+	// LikeForLike is every cell's config diff, the cells it left unscored and the coverage gaps.
+	LikeForLike *LikeForLike `json:"like_for_like,omitempty"`
 }
 
 // Options name the cores a PREREG3 score compares.
@@ -121,7 +126,9 @@ func ScorePrereg3(in *Input, o Options) (*Report3, error) {
 	if len(o.Cores) == 0 {
 		return nil, fmt.Errorf("score: no cores to score")
 	}
-	rep := &Report3{Protocol: "prereg3", Split: in.Split, Cores: o.Cores, Baseline: o.Baseline, Candidate: o.Candidate}
+	lfl := in.likeForLike()
+	in, ungated := in.Gate()
+	rep := &Report3{Protocol: "prereg3", Split: in.Split, Cores: o.Cores, Baseline: o.Baseline, Candidate: o.Candidate, LikeForLike: lfl}
 	bySource := map[string][]int{}
 	var sources []string
 	for _, c := range in.Cells {
@@ -150,6 +157,12 @@ func ScorePrereg3(in *Input, o Options) (*Report3, error) {
 				rec.Why[core] = s.why()
 			}
 			rec.Err[core] = errs(sm, rec.Measured, metrics)
+			if u, ok := ungated[core][c.ID]; ok {
+				if rec.UngatedErr == nil {
+					rec.UngatedErr = map[string]Values{}
+				}
+				rec.UngatedErr[core] = errs(u.pick(metrics, ""), rec.Measured, metrics)
+			}
 		}
 		if _, ok := bySource[c.Source]; !ok {
 			sources = append(sources, c.Source)

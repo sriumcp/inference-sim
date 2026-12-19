@@ -60,6 +60,11 @@ var scoreCmd = &cobra.Command{
 		"prereg3, selects the definitions).\n\n" +
 		"Kernel: --kernel --input names a fit's per-row predictions (breadth/kernel_score.py) and prints the per-family " +
 		"table, per-group medians and K1-K3.\n\n" +
+		"Like-for-like (DESIGN_R4 8.5): each cell's run manifest (the cells file, --derived, and with --server-logs the " +
+		"run's vLLM server logs) is translated into the scenario by the engine's own field list, and every flag, env var, " +
+		"note, client fact and selected backend is classified identical, expressed, irrelevant, unexpressible or " +
+		"mismatch. A cell with an unexpressible or mismatched entry is reported with its diff and not scored; the " +
+		"document's like_for_like section carries every diff and the coverage gaps.\n\n" +
 		"Held-out cells are refused unless --split heldout and --freeze name the freeze record.",
 	Args:         cobra.NoArgs,
 	SilenceUsage: true,
@@ -85,6 +90,7 @@ func init() {
 	scoreCmd.Flags().StringVar(&scoreSplitFlag, "split", "dev", "dev or heldout: the cells the gates are decided on (PREREG3 amendment 2)")
 	scoreCmd.Flags().StringVar(&scoreFreeze, "freeze", "", "the held-out freeze record (required with --split heldout)")
 	scoreCmd.Flags().StringVar(&scoreDerived, "derived", "", "derived settings applied to the cells (e2e/derived_settings.yaml)")
+	scoreCmd.Flags().StringVar(&scoreServerLogs, "server-logs", "", "a directory of the measured runs' vLLM server logs (server_<record>.log): their engine args and selected backends enter each cell's manifest")
 	registerDataFlags(scoreCmd)
 	rootCmd.AddCommand(scoreCmd)
 }
@@ -333,6 +339,12 @@ func buildScoreInput(cells []*scoreCell, rows map[string][]score.Row, sims []cel
 			in.Freeze = b
 		}
 	}
+	in.LikeForLike = map[string]*score.Diff{}
+	for _, s := range sims { // the diff of the first core that has one (standard first)
+		if _, ok := in.LikeForLike[s.ID]; !ok && s.Diff != nil {
+			in.LikeForLike[s.ID] = s.Diff
+		}
+	}
 	for _, s := range sims {
 		if in.Sims[s.Core] == nil {
 			in.Sims[s.Core] = map[string]score.Sim{}
@@ -403,6 +415,9 @@ func runScoreWorkers(cells []*scoreCell, cores []string, jobs int, work string) 
 			}
 			if scoreDerived != "" {
 				args = append(args, "--derived", scoreDerived)
+			}
+			if scoreServerLogs != "" {
+				args = append(args, "--server-logs", scoreServerLogs)
 			}
 			args = append(args, dataArgs()...)
 			cmd := exec.Command(self, args...)

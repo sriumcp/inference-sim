@@ -175,7 +175,8 @@ def apply_derived(c, derived):
     # Facts of the run that BLIS has no field for: named in the cell's deviations, never approximated.
     for rule in derived.get("named_deviations", []):
         if re.search(rule["id_regex"], c["id"]):
-            c["unexpressed"] = c["unexpressed"] + [f"derived_settings.yaml: {u}" for u in rule["unexpressed"]
+            notes = [u["note"] if isinstance(u, dict) else u for u in rule["unexpressed"]]  # blis score's classified form
+            c["unexpressed"] = c["unexpressed"] + [f"derived_settings.yaml: {u}" for u in notes
                                                    if f"derived_settings.yaml: {u}" not in c["unexpressed"]]
     for rule in derived.get("not_scoreable", []):
         if re.search(rule["id_regex"], c["id"]):

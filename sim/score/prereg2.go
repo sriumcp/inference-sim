@@ -93,6 +93,8 @@ type P2Report struct {
 	E1     map[string]bool `json:"e1,omitempty"`
 	Cells  []P2Cell        `json:"cells"`
 	Floors Floors          `json:"floors"`
+	// LikeForLike is every cell's config diff (DESIGN_R4 8.5); absent when the input has none.
+	LikeForLike *LikeForLike `json:"like_for_like,omitempty"`
 }
 
 // p2Cores are the two configurations round 3 compared.
@@ -104,7 +106,9 @@ var p2Primary = []string{MedianTTFTms, MedianITLms, OutputTputPerGPU}
 // ScorePrereg2 scores in under PREREG2.
 func ScorePrereg2(in *Input) *P2Report {
 	heldout := in.Split == "heldout"
-	rep := &P2Report{}
+	lfl := in.likeForLike()
+	in, _ = in.Gate()
+	rep := &P2Report{LikeForLike: lfl}
 	for _, c := range in.Cells {
 		rec := P2Cell{ID: c.ID, Source: c.Source, Model: c.Model, Version: c.Version, TP: c.TP, DP: c.DP, EP: c.EP,
 			NRows: len(c.Rows), Missing: c.Missing, Measured: cellMedian(c.Rows, ServingMetrics), Cores: map[string]any{}}

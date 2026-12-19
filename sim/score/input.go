@@ -22,6 +22,44 @@ type Input struct {
 	CIAllRows []KeyedRows `json:"ci_all_rows,omitempty"`
 	// Sims are each core's simulated result per cell id.
 	Sims map[string]map[string]Sim `json:"sims"`
+	// LikeForLike are the cells' config diffs (DESIGN_R4 8.5). A cell whose diff blocks is not
+	// scored under any core (Gate).
+	LikeForLike map[string]*Diff `json:"like_for_like,omitempty"`
+}
+
+// Gate returns in with every cell whose config diff blocks left unscored under every core
+// (DESIGN_R4 8.5.3): its sims are replaced by a skip naming the blocking entries. The input is
+// not modified. Ungated holds the replaced sims, for the report's diagnostics only.
+func (in *Input) Gate() (gated *Input, ungated map[string]map[string]Sim) {
+	out := *in
+	out.Sims = map[string]map[string]Sim{}
+	ungated = map[string]map[string]Sim{}
+	for core, byID := range in.Sims {
+		out.Sims[core] = map[string]Sim{}
+		for id, s := range byID {
+			if d := in.LikeForLike[id]; d != nil && !d.Scoreable() {
+				if ungated[core] == nil {
+					ungated[core] = map[string]Sim{}
+				}
+				ungated[core][id] = s
+				s = Sim{Skipped: d.Reason()}
+			}
+			out.Sims[core][id] = s
+		}
+	}
+	return &out, ungated
+}
+
+// likeForLike is the input's like-for-like section, nil when the input carries no diffs.
+func (in *Input) likeForLike() *LikeForLike {
+	if len(in.LikeForLike) == 0 {
+		return nil
+	}
+	order := make([]string, len(in.Cells))
+	for i, c := range in.Cells {
+		order[i] = c.ID
+	}
+	return Summarize(in.LikeForLike, order)
 }
 
 // Cell is one scored cell: what identifies and groups it, and its measured rows.

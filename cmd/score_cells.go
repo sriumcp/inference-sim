@@ -41,7 +41,6 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/inference-sim/inference-sim/substrate/contracts/spec/fields"
 	"github.com/inference-sim/inference-sim/tools/harness/dplb"
 
 	"github.com/inference-sim/inference-sim/sim/score"
@@ -84,6 +83,13 @@ type scoreCell struct {
 
 	// notScoreable is derived_settings.yaml's reason the cell cannot be scored.
 	notScoreable string
+	// derivedKeys are the settings derived_settings.yaml stated, by the id_regex of the rule.
+	derivedKeys map[string]string
+	// derivedNotes are derived_settings.yaml's named deviations of the cell.
+	derivedNotes []derivedNote
+	// sampling is the client's request sampling (derived_settings.yaml), recorded as
+	// client.sampling.
+	sampling any
 }
 
 type scoreMeasured struct {
@@ -291,12 +297,44 @@ func (c *scoreCell) writeTrace(header, data string) (map[int]scoredReq, []string
 	switch c.protocol() {
 	case protoClosed:
 		ins, outs := c.clientLengths()
-		for i := range ins {
-			rows = append(rows, traceRow(i, fmt.Sprintf("main-%d", i), ins[i], outs[i], "", 0, nil))
-			scored[i] = scoredReq{"main", i, ins[i], outs[i]}
+		w := c.clientWarmups()
+		if !c.warmupCarriesState() {
+			for i := range ins {
+				rows = append(rows, traceRow(i, fmt.Sprintf("main-%d", i), ins[i], outs[i], "", 0, nil))
+				scored[i] = scoredReq{"main", i, ins[i], outs[i]}
+			}
+			flags = []string{"--session-mode", "closed-loop", "--concurrent-sessions", strconv.Itoa(c.Concurrency),
+				"--total-sessions", strconv.Itoa(c.NumPrompts)}
+			break
 		}
-		flags = []string{"--session-mode", "closed-loop", "--concurrent-sessions", strconv.Itoa(c.Concurrency),
-			"--total-sessions", strconv.Itoa(c.NumPrompts)}
+		// InferenceX's client sends w copies of request 0 (the same prompt, test_input) through
+		// the concurrency semaphore and gathers them before benchmark_start_time
+		// (utils/bench_serving/benchmark_serving.py:508-574@29a0b957; w = 2*max_concurrency,
+		// benchmarks/benchmark_lib.sh:360). Request 0's prompt is prefix group p0 in both phases,
+		// so a prefix cache sees the warm-ups' copy of it.
+		wp, mp := "warmup", "main"
+		phases := []tracePhase{{wp, "after_drain", c.Concurrency}, {mp, "after_drain", c.Concurrency}}
+		rid := 0
+		for j := 0; j < w; j++ {
+			rows = append(rows, traceRow(rid, fmt.Sprintf("w-%d", j), 0, outs[0], "p0", ins[0], &wp))
+			rid++
+		}
+		for i := range ins {
+			if i == 0 {
+				rows = append(rows, traceRow(rid, "main-0", 0, outs[0], "p0", ins[0], &mp))
+			} else {
+				rows = append(rows, traceRow(rid, fmt.Sprintf("main-%d", i), ins[i], outs[i], "", 0, &mp))
+			}
+			scored[rid] = scoredReq{mp, i, ins[i], outs[i]}
+			rid++
+		}
+		b, err := yaml.Marshal(map[string]any{"phases": phases})
+		if err != nil {
+			return nil, nil, err
+		}
+		hdr += string(b)
+		cols = append(append([]string{}, traceColumns...), "phase")
+		flags = []string{"--session-mode", "fixed"}
 	case protoRepetitions:
 		ins, outs := c.clientLengths()
 		w := c.NumWarmups
@@ -394,47 +432,6 @@ func (c *scoreCell) flatSettings() map[string]any {
 	return flat
 }
 
-// expressible splits settings and env into what the engine's field list states as modelled or
-// proven inert, and the named deviations (run_e2e.py expressible).
-func expressible(list fields.FieldList, flat, env map[string]any) (map[string]any, map[string]any, []string) {
-	type pk struct{ in, path string }
-	byPath, byName := map[pk]fields.Field{}, map[string]fields.Field{}
-	for _, f := range list.Fields {
-		if w := f.WriteAs; w != nil && (w.In == "engine" || w.In == "engine.env") && w.Path != "" {
-			byPath[pk{string(w.In), w.Path}] = f
-		}
-		byName[f.Name] = f
-	}
-	kept := map[string]map[string]any{"engine": {}, "engine.env": {}}
-	var dev []string
-	for _, part := range []struct {
-		where string
-		keys  map[string]any
-	}{{"engine", flat}, {"engine.env", env}} {
-		for _, k := range scoreSortedKeys(part.keys) {
-			v := part.keys[k]
-			f, ok := byPath[pk{part.where, k}]
-			switch {
-			case !ok:
-				_, known := byName[k]
-				if !known {
-					_, known = byName[k[strings.LastIndex(k, ".")+1:]]
-				}
-				why := "not a field BLIS knows"
-				if known {
-					why = "BLIS cannot state it"
-				}
-				dev = append(dev, fmt.Sprintf("%s.%s=%v: %s", part.where, k, v, why))
-			case f.Status != fields.StatusModelled && f.Status != fields.StatusProvenInert:
-				dev = append(dev, fmt.Sprintf("%s.%s=%v: status %s, left unstated", part.where, k, v, f.Status))
-			default:
-				kept[part.where][k] = v
-			}
-		}
-	}
-	return kept["engine"], kept["engine.env"], dev
-}
-
 func scoreSortedKeys(m map[string]any) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
@@ -473,7 +470,8 @@ const dpRouterFile = dplb.File
 // scenarioDoc is the cell's scenario and deployment (run_e2e.py scenario_doc). core "layered"
 // states the deployment's pricing core (DESIGN_R4 D4); standard is the documented default and
 // is left unstated so today's scenarios are unchanged.
-func (c *scoreCell) scenarioDoc(engine, env map[string]any, router string, core string) ([]byte, error) {
+func (c *scoreCell) scenarioDoc(t *translation, router string, core string) ([]byte, error) {
+	engine, env := t.Engine, t.Env
 	scn := map[string]any{"kind": "Scenario", "name": c.ID, "engine": map[string]any{"kind": c.Engine}, "model": c.Model,
 		"coefficients": scoreCoefficients,
 		"cluster":      map[string]any{"hardware": c.Hardware, "nodes": 1, "gpus_per_node": c.GPUsPerNode}}
@@ -486,7 +484,7 @@ func (c *scoreCell) scenarioDoc(engine, env map[string]any, router string, core 
 		eng["env"] = e
 	}
 	pool := map[string]any{"role": "colocated", "nodes": 1,
-		"parallel": map[string]any{"tp": c.TP, "pp": c.PP, "dp": c.DP, "enable_expert_parallel": c.EnableExpertParallel},
+		"parallel": t.Parallel,
 		"engine":   eng}
 	dep := map[string]any{"kind": "Deployment", "name": c.ID, "pools": []any{pool}}
 	if router != "" {
@@ -511,50 +509,51 @@ func (c *scoreCell) frameDoc() []byte {
 	return []byte(fmt.Sprintf("kind: Frame\nschema_version: 1\nseed: %d\nstop:\n  rule: workload_end\n", c.Seed))
 }
 
-// writeDocs writes the cell's documents under dir and returns the replay arguments, the scored
-// requests and the deviations the documents name.
-func (c *scoreCell) writeDocs(dir string, list fields.FieldList, core, stepIR string) ([]string, map[int]scoredReq, []string, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, nil, nil, err
-	}
+// writeScenario writes the cell's scenario from its translation and returns its file name.
+func (c *scoreCell) writeScenario(dir string, t *translation, core string) (string, error) {
 	router := ""
 	if c.DP > 1 && c.Engine == "vllm" {
 		router = dpRouterFile
 		if err := os.WriteFile(filepath.Join(dir, router), dplb.Config(), 0o644); err != nil {
-			return nil, nil, nil, err
+			return "", err
 		}
 	}
-	engine, env, dev := expressible(list, c.flatSettings(), c.Env)
-	scn, err := c.scenarioDoc(engine, env, router, core)
+	scn, err := c.scenarioDoc(t, router, core)
 	if err != nil {
-		return nil, nil, nil, err
+		return "", err
 	}
-	scnName := c.ID + ".yaml"
-	if err := os.WriteFile(filepath.Join(dir, scnName), scn, 0o644); err != nil {
-		return nil, nil, nil, err
-	}
+	name := c.ID + ".yaml"
+	return name, os.WriteFile(filepath.Join(dir, name), scn, 0o644)
+}
+
+// writeDocs writes the cell's documents under dir and returns the replay arguments and the
+// scored requests. The scenario is the translation's (writeScenario), already written.
+func (c *scoreCell) writeDocs(dir, scnName string, t *translation, core, stepIR string) ([]string, map[int]scoredReq, error) {
 	frame := filepath.Join(dir, "frame.yaml")
 	if err := os.WriteFile(frame, c.frameDoc(), 0o644); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	h, d := filepath.Join(dir, "trace.yaml"), filepath.Join(dir, "trace.csv")
 	scored, flags, err := c.writeTrace(h, d)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	args := append([]string{"replay", "--trace-header", h, "--trace-data", d}, flags...)
 	args = append(args, "--scenario", scnName, "--scenarios", dir, "--frame", frame, "--timeout", "-1", "--log", "error")
+	args = append(args, t.Flags...)
 	if c.mtp() {
 		// BLIS's existing acceptance default (PREREG3 section 4.4): the registry's coding profile,
 		// thinking off (the clients send raw completions); never fit to these rows.
 		args = append(args, "--speculative-category", "coding", "--speculative-thinking", "off")
-		dev = append(dev, "speculative acceptance: the registry's coding/thinking-off profile; acceptance on random-token prompts is unknown")
+		t.Diff.Add(score.Entry{Key: "engine.speculative_acceptance", Run: "the run's own (random-token prompts)", BLIS: "registry coding profile, thinking off",
+			Class: score.ClassUnexpressible, Source: "cells", Reason: "the run's acceptance is unknown; the driver states the registry's profile (PREREG3 4.4)",
+			Gap: "the run's measured acceptance as a replay input"})
 	}
 	if core == coreExpStep {
 		if stepIR == "" {
-			return nil, nil, nil, fmt.Errorf("cell %s: core expstep needs a step IR (--step-ir)", c.ID)
+			return nil, nil, fmt.Errorf("cell %s: core expstep needs a step IR (--step-ir)", c.ID)
 		}
 		args = append(args, "--exp-step-ir", stepIR)
 	}
-	return args, scored, dev, nil
+	return args, scored, nil
 }
