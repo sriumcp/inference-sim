@@ -930,6 +930,14 @@ jit:
       has 3 blocking on-chip waits per k-step: cp.async wait (DEPBAR.LE SB0) then BAR.SYNC, the wgmma drain (WARPGROUP.DEPBAR.LE 0), and STS -> BAR.SYNC -> LDS (the scale vectors re-laid through smem for
       the accumulator layout). The 24 mma.sync configs (BM8, BK32) have 2 (no wgmma drain). The scale LDG is issued before the QGMMA batch and consumed after the drain.', vs_lowering: lower_triton priced
       1 on-chip step (u_chain) per k-block; the compiled loop has 3 (wgmma) / 2 (mma.sync).}
+  - {family: 'moe_triton_wna16 (vLLM 0.19.0 fused_moe_kernel_gptq_awq, int4 w4a16, group 128; run 50440551681)', facts: 'B tile [32, 64] i8 with lanes along K (coalesced:
+      16 distinct bytes per warp load) and its bf16 scales [32, 64] per element are loaded with plain LDG (16 LDG.E.U8 + 16 LDG.E.U16 per thread per k-step), not cp.async, and used in the
+      same k-step: one global round trip per k-step. Non-MMA instructions per warp per k-step: 281/290 (BM64 w13/w2, wgmma, 168 regs, 3 BAR.SYNC + 1 drain), 272/267 (BM16, mma.sync, 128/148
+      regs, 2 BAR.SYNC), 309/328 (BM32, mma.sync, 155/157 regs).', vs_lowering: 'lower_wna16_v19 priced 12 CUDA-core ops per weight element per CTA (35 from the loop), no wait per k-step,
+      and registers from the formula (112 at BM64 -> 4 CTAs/SM; compiled 168 -> 3).'}
+  - {family: 'moe_fi_deepgemm_fp8_block k-loop issue slots (run 50404956492)', facts: 'per stage and math warp 4 QGMMA + 119.8 (block_m 128 w13) / 112.8 (w2) / 108.6 (block_m 64) other
+      instructions: 64 FFMA + 2 FMUL, 3 LDS, ~37 uniform ops, SYNCS/WARPGROUP, IMAD/VIADD; none between the QGMMA batch and its drain.', vs_lowering: 'cc_per_acc_k 2 counted the FFMA only:
+      3.74 at block_m 128 (2 math warps per sub-partition), 3.39 at block_m 64 (Round 11 C_DG_SLOTS)'}
   kernels:
     attention_triton_decode:
     - label: sglang-0.5.14/decode_stage1/hd512/g1/bf16
@@ -10137,3 +10145,294 @@ jit:
       sass_ldl_stl: [0, 0]
       cubin_sha256: 44e978f081ff5c960bb88d98b53cb2a914bf11db35e069ad5eef485516ca12c1
       run: https://github.com/sriumcp/inference-sim/actions/runs/50404956492
+    moe_triton_wna16:
+    - label: vllm-0.19/fused_moe_gptq_awq_int4/w13/M1024_E256
+      family: moe_triton_wna16
+      engine: vllm-0.19
+      kernel: fused_moe_kernel_gptq_awq
+      source: vllm@2a69949bda:vllm/model_executor/layers/fused_moe/fused_moe.py invoke_fused_moe_wna16_triton_kernel + get_default_config
+      compiler: triton 3.6.0
+      shape: {E: 256, H: 3072, I: 1536, topk: 8, M: 1024, gemm: w13, N: 3072, K: 3072}
+      config: {BLOCK_SIZE_M: 64, GROUP_SIZE_M: 1, SPLIT_K: 1}
+      threads: 128
+      regs: 168
+      regs_ptxas: 168
+      spill_stores: 0
+      spill_loads: 0
+      stack_frame: 0
+      frame_cubin: 0
+      smem_static: 1024
+      smem_dynamic: 16384
+      barriers: 1
+      ctas_per_sm: 3
+      ctas_per_sm_limit: {regs: 3, smem: 12, warps: 16}
+      mma_kind: wgmma (HGMMA x2)
+      ptx: {wgmma_mma_async: 2, wgmma_wait_group: {0: 1}, wgmma_fence: 1, mma_sync: 0, ld_local: 0, st_local: 0}
+      mma_loop: {instructions: 283, mma: 2, pipes: {wgmma: 2, fp32: 16, imad: 56, int_alu: 99, uniform: 19, convert: 24, ldg: 32, lds: 7, sts: 16, ldgsts: 3, sync: 8, branch: 1}, ops: {IMAD: 56, LDG: 32, LOP3: 22,
+          IADD3: 20, VIADD: 20, SHF: 19, I2FP: 16, FMUL: 16, STS: 16, F2FP: 8, PRMT: 8, UMOV: 7}, mma_shapes: [HGMMA.64x64x16.F32.BF16], wgmma_waits: A G2 W0, ldl_stl: [0, 0], waits: {bar_sync: 3, wgmma_drain: 1,
+          mbarrier_wait: 0}}
+      sass_ldl_stl: [0, 0]
+      cubin_sha256: 4be29c96a6732d46a41e28f66be90177445baefb00e4f370528a2a4dc9316a95
+      ptxas_rerun_identical: true
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50440551681
+    - label: vllm-0.19/fused_moe_gptq_awq_int4/w13/M16_E8
+      family: moe_triton_wna16
+      engine: vllm-0.19
+      kernel: fused_moe_kernel_gptq_awq
+      source: vllm@2a69949bda:vllm/model_executor/layers/fused_moe/fused_moe.py invoke_fused_moe_wna16_triton_kernel + get_default_config
+      compiler: triton 3.6.0
+      shape: {E: 8, H: 3072, I: 1536, topk: 8, M: 16, gemm: w13, N: 3072, K: 3072}
+      config: {BLOCK_SIZE_M: 16, GROUP_SIZE_M: 1, SPLIT_K: 1}
+      threads: 128
+      regs: 128
+      regs_ptxas: 128
+      spill_stores: 0
+      spill_loads: 0
+      stack_frame: 0
+      frame_cubin: 0
+      smem_static: 1024
+      smem_dynamic: 6144
+      barriers: 1
+      ctas_per_sm: 4
+      ctas_per_sm_limit: {regs: 4, smem: 28, warps: 16}
+      mma_kind: mma.sync (HMMA x4)
+      ptx: {wgmma_mma_async: 0, wgmma_wait_group: {}, wgmma_fence: 0, mma_sync: 4, ld_local: 0, st_local: 0}
+      mma_loop: {instructions: 276, mma: 4, pipes: {mma_sync: 4, fp32: 16, imad: 64, int_alu: 95, uniform: 5, convert: 24, move: 3, ldg: 32, lds: 11, sts: 16, ldgsts: 2, sync: 3, branch: 1}, ops: {IMAD: 64,
+          LDG: 32, IADD3: 20, LOP3: 18, VIADD: 18, SHF: 18, I2FP: 16, FMUL: 16, STS: 16, PRMT: 12, LDS: 11, F2FP: 8}, mma_shapes: [HMMA.16816.F32.BF16], wgmma_waits: null, ldl_stl: [0, 0], waits: {bar_sync: 2,
+          wgmma_drain: 0, mbarrier_wait: 0}}
+      sass_ldl_stl: [0, 0]
+      cubin_sha256: c4f02efb6143c8ed4f13194ed9f2150e31451f33cf16bebfe6eb3e817481139c
+      ptxas_rerun_identical: true
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50440551681
+    - label: vllm-0.19/fused_moe_gptq_awq_int4/w13/M256_E256
+      family: moe_triton_wna16
+      engine: vllm-0.19
+      kernel: fused_moe_kernel_gptq_awq
+      source: vllm@2a69949bda:vllm/model_executor/layers/fused_moe/fused_moe.py invoke_fused_moe_wna16_triton_kernel + get_default_config
+      compiler: triton 3.6.0
+      shape: {E: 256, H: 3072, I: 1536, topk: 8, M: 256, gemm: w13, N: 3072, K: 3072}
+      config: {BLOCK_SIZE_M: 64, GROUP_SIZE_M: 1, SPLIT_K: 1}
+      threads: 128
+      regs: 168
+      regs_ptxas: 168
+      spill_stores: 0
+      spill_loads: 0
+      stack_frame: 0
+      frame_cubin: 0
+      smem_static: 1024
+      smem_dynamic: 16384
+      barriers: 1
+      ctas_per_sm: 3
+      ctas_per_sm_limit: {regs: 3, smem: 12, warps: 16}
+      mma_kind: wgmma (HGMMA x2)
+      ptx: {wgmma_mma_async: 2, wgmma_wait_group: {0: 1}, wgmma_fence: 1, mma_sync: 0, ld_local: 0, st_local: 0}
+      mma_loop: {instructions: 283, mma: 2, pipes: {wgmma: 2, fp32: 16, imad: 56, int_alu: 99, uniform: 19, convert: 24, ldg: 32, lds: 7, sts: 16, ldgsts: 3, sync: 8, branch: 1}, ops: {IMAD: 56, LDG: 32, LOP3: 22,
+          IADD3: 20, VIADD: 20, SHF: 19, I2FP: 16, FMUL: 16, STS: 16, F2FP: 8, PRMT: 8, UMOV: 7}, mma_shapes: [HGMMA.64x64x16.F32.BF16], wgmma_waits: A G2 W0, ldl_stl: [0, 0], waits: {bar_sync: 3, wgmma_drain: 1,
+          mbarrier_wait: 0}}
+      sass_ldl_stl: [0, 0]
+      cubin_sha256: 4be29c96a6732d46a41e28f66be90177445baefb00e4f370528a2a4dc9316a95
+      ptxas_rerun_identical: true
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50440551681
+    - label: vllm-0.19/fused_moe_gptq_awq_int4/w13/M32_E8
+      family: moe_triton_wna16
+      engine: vllm-0.19
+      kernel: fused_moe_kernel_gptq_awq
+      source: vllm@2a69949bda:vllm/model_executor/layers/fused_moe/fused_moe.py invoke_fused_moe_wna16_triton_kernel + get_default_config
+      compiler: triton 3.6.0
+      shape: {E: 8, H: 3072, I: 1536, topk: 8, M: 32, gemm: w13, N: 3072, K: 3072}
+      config: {BLOCK_SIZE_M: 32, GROUP_SIZE_M: 1, SPLIT_K: 1}
+      threads: 128
+      regs: 155
+      regs_ptxas: 155
+      spill_stores: 0
+      spill_loads: 0
+      stack_frame: 0
+      frame_cubin: 0
+      smem_static: 1024
+      smem_dynamic: 8192
+      barriers: 1
+      ctas_per_sm: 3
+      ctas_per_sm_limit: {regs: 3, smem: 22, warps: 16}
+      mma_kind: mma.sync (HMMA x8)
+      ptx: {wgmma_mma_async: 0, wgmma_wait_group: {}, wgmma_fence: 0, mma_sync: 8, ld_local: 0, st_local: 0}
+      mma_loop: {instructions: 317, mma: 8, pipes: {mma_sync: 8, fp32: 16, imad: 74, int_alu: 110, uniform: 13, convert: 24, move: 2, ldg: 32, lds: 15, sts: 16, ldgsts: 2, sync: 3, branch: 2}, ops: {IMAD: 74,
+          IADD3: 34, LDG: 32, LOP3: 21, SHF: 19, VIADD: 18, I2FP: 16, FMUL: 16, STS: 16, LDS: 15, PRMT: 10, F2FP: 8}, mma_shapes: [HMMA.16816.F32.BF16], wgmma_waits: null, ldl_stl: [0, 0], waits: {bar_sync: 2,
+          wgmma_drain: 0, mbarrier_wait: 0}}
+      sass_ldl_stl: [0, 0]
+      cubin_sha256: 17bac6bf612cc0134b84525a0c51a334aa6098369cf51267a360616590f77106
+      ptxas_rerun_identical: true
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50440551681
+    - label: vllm-0.19/fused_moe_gptq_awq_int4/w13/M4096_E256
+      family: moe_triton_wna16
+      engine: vllm-0.19
+      kernel: fused_moe_kernel_gptq_awq
+      source: vllm@2a69949bda:vllm/model_executor/layers/fused_moe/fused_moe.py invoke_fused_moe_wna16_triton_kernel + get_default_config
+      compiler: triton 3.6.0
+      shape: {E: 256, H: 3072, I: 1536, topk: 8, M: 4096, gemm: w13, N: 3072, K: 3072}
+      config: {BLOCK_SIZE_M: 64, GROUP_SIZE_M: 1, SPLIT_K: 1}
+      threads: 128
+      regs: 168
+      regs_ptxas: 168
+      spill_stores: 0
+      spill_loads: 0
+      stack_frame: 0
+      frame_cubin: 0
+      smem_static: 1024
+      smem_dynamic: 16384
+      barriers: 1
+      ctas_per_sm: 3
+      ctas_per_sm_limit: {regs: 3, smem: 12, warps: 16}
+      mma_kind: wgmma (HGMMA x2)
+      ptx: {wgmma_mma_async: 2, wgmma_wait_group: {0: 1}, wgmma_fence: 1, mma_sync: 0, ld_local: 0, st_local: 0}
+      mma_loop: {instructions: 283, mma: 2, pipes: {wgmma: 2, fp32: 16, imad: 56, int_alu: 99, uniform: 19, convert: 24, ldg: 32, lds: 7, sts: 16, ldgsts: 3, sync: 8, branch: 1}, ops: {IMAD: 56, LDG: 32, LOP3: 22,
+          IADD3: 20, VIADD: 20, SHF: 19, I2FP: 16, FMUL: 16, STS: 16, F2FP: 8, PRMT: 8, UMOV: 7}, mma_shapes: [HGMMA.64x64x16.F32.BF16], wgmma_waits: A G2 W0, ldl_stl: [0, 0], waits: {bar_sync: 3, wgmma_drain: 1,
+          mbarrier_wait: 0}}
+      sass_ldl_stl: [0, 0]
+      cubin_sha256: 4be29c96a6732d46a41e28f66be90177445baefb00e4f370528a2a4dc9316a95
+      ptxas_rerun_identical: true
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50440551681
+    - label: vllm-0.19/fused_moe_gptq_awq_int4/w2/M1024_E256
+      family: moe_triton_wna16
+      engine: vllm-0.19
+      kernel: fused_moe_kernel_gptq_awq
+      source: vllm@2a69949bda:vllm/model_executor/layers/fused_moe/fused_moe.py invoke_fused_moe_wna16_triton_kernel + get_default_config
+      compiler: triton 3.6.0
+      shape: {E: 256, H: 3072, I: 1536, topk: 8, M: 1024, gemm: w2, N: 3072, K: 1536}
+      config: {BLOCK_SIZE_M: 64, GROUP_SIZE_M: 1, SPLIT_K: 1}
+      threads: 128
+      regs: 168
+      regs_ptxas: 168
+      spill_stores: 0
+      spill_loads: 0
+      stack_frame: 0
+      frame_cubin: 0
+      smem_static: 1024
+      smem_dynamic: 16384
+      barriers: 1
+      ctas_per_sm: 3
+      ctas_per_sm_limit: {regs: 3, smem: 12, warps: 16}
+      mma_kind: wgmma (HGMMA x2)
+      ptx: {wgmma_mma_async: 2, wgmma_wait_group: {0: 1}, wgmma_fence: 1, mma_sync: 0, ld_local: 0, st_local: 0}
+      mma_loop: {instructions: 292, mma: 2, pipes: {wgmma: 2, fp32: 16, imad: 56, int_alu: 106, uniform: 19, convert: 24, move: 2, ldg: 32, lds: 7, sts: 16, ldgsts: 3, sync: 8, branch: 1}, ops: {IMAD: 56, LDG: 32,
+          LOP3: 26, IADD3: 23, SHF: 20, VIADD: 17, I2FP: 16, FMUL: 16, STS: 16, F2FP: 8, PRMT: 8, LDS: 7}, mma_shapes: [HGMMA.64x64x16.F32.BF16], wgmma_waits: A G2 W0, ldl_stl: [0, 0], waits: {bar_sync: 3,
+          wgmma_drain: 1, mbarrier_wait: 0}}
+      sass_ldl_stl: [0, 0]
+      cubin_sha256: e9db3241c41c6a6b29c76f6fd7df990f95502361863a7adb5c686d7a2d3a22a8
+      ptxas_rerun_identical: true
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50440551681
+    - label: vllm-0.19/fused_moe_gptq_awq_int4/w2/M16_E8
+      family: moe_triton_wna16
+      engine: vllm-0.19
+      kernel: fused_moe_kernel_gptq_awq
+      source: vllm@2a69949bda:vllm/model_executor/layers/fused_moe/fused_moe.py invoke_fused_moe_wna16_triton_kernel + get_default_config
+      compiler: triton 3.6.0
+      shape: {E: 8, H: 3072, I: 1536, topk: 8, M: 16, gemm: w2, N: 3072, K: 1536}
+      config: {BLOCK_SIZE_M: 16, GROUP_SIZE_M: 1, SPLIT_K: 1}
+      threads: 128
+      regs: 148
+      regs_ptxas: 148
+      spill_stores: 0
+      spill_loads: 0
+      stack_frame: 0
+      frame_cubin: 0
+      smem_static: 1024
+      smem_dynamic: 6144
+      barriers: 1
+      ctas_per_sm: 3
+      ctas_per_sm_limit: {regs: 3, smem: 28, warps: 16}
+      mma_kind: mma.sync (HMMA x4)
+      ptx: {wgmma_mma_async: 0, wgmma_wait_group: {}, wgmma_fence: 0, mma_sync: 4, ld_local: 0, st_local: 0}
+      mma_loop: {instructions: 271, mma: 4, pipes: {mma_sync: 4, fp32: 16, imad: 61, int_alu: 94, uniform: 5, convert: 24, move: 1, ldg: 32, lds: 11, sts: 16, ldgsts: 2, sync: 3, branch: 2}, ops: {IMAD: 61,
+          LDG: 32, IADD3: 21, VIADD: 19, SHF: 19, LOP3: 16, I2FP: 16, FMUL: 16, STS: 16, LDS: 11, PRMT: 10, F2FP: 8}, mma_shapes: [HMMA.16816.F32.BF16], wgmma_waits: null, ldl_stl: [0, 0], waits: {bar_sync: 2,
+          wgmma_drain: 0, mbarrier_wait: 0}}
+      sass_ldl_stl: [0, 0]
+      cubin_sha256: 22aad9b72f23f979ea3a4338e798ee7d91ad4e835df2cfd4bf3dd18dd1fd009c
+      ptxas_rerun_identical: true
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50440551681
+    - label: vllm-0.19/fused_moe_gptq_awq_int4/w2/M256_E256
+      family: moe_triton_wna16
+      engine: vllm-0.19
+      kernel: fused_moe_kernel_gptq_awq
+      source: vllm@2a69949bda:vllm/model_executor/layers/fused_moe/fused_moe.py invoke_fused_moe_wna16_triton_kernel + get_default_config
+      compiler: triton 3.6.0
+      shape: {E: 256, H: 3072, I: 1536, topk: 8, M: 256, gemm: w2, N: 3072, K: 1536}
+      config: {BLOCK_SIZE_M: 64, GROUP_SIZE_M: 1, SPLIT_K: 1}
+      threads: 128
+      regs: 168
+      regs_ptxas: 168
+      spill_stores: 0
+      spill_loads: 0
+      stack_frame: 0
+      frame_cubin: 0
+      smem_static: 1024
+      smem_dynamic: 16384
+      barriers: 1
+      ctas_per_sm: 3
+      ctas_per_sm_limit: {regs: 3, smem: 12, warps: 16}
+      mma_kind: wgmma (HGMMA x2)
+      ptx: {wgmma_mma_async: 2, wgmma_wait_group: {0: 1}, wgmma_fence: 1, mma_sync: 0, ld_local: 0, st_local: 0}
+      mma_loop: {instructions: 292, mma: 2, pipes: {wgmma: 2, fp32: 16, imad: 56, int_alu: 106, uniform: 19, convert: 24, move: 2, ldg: 32, lds: 7, sts: 16, ldgsts: 3, sync: 8, branch: 1}, ops: {IMAD: 56, LDG: 32,
+          LOP3: 26, IADD3: 23, SHF: 20, VIADD: 17, I2FP: 16, FMUL: 16, STS: 16, F2FP: 8, PRMT: 8, LDS: 7}, mma_shapes: [HGMMA.64x64x16.F32.BF16], wgmma_waits: A G2 W0, ldl_stl: [0, 0], waits: {bar_sync: 3,
+          wgmma_drain: 1, mbarrier_wait: 0}}
+      sass_ldl_stl: [0, 0]
+      cubin_sha256: e9db3241c41c6a6b29c76f6fd7df990f95502361863a7adb5c686d7a2d3a22a8
+      ptxas_rerun_identical: true
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50440551681
+    - label: vllm-0.19/fused_moe_gptq_awq_int4/w2/M32_E8
+      family: moe_triton_wna16
+      engine: vllm-0.19
+      kernel: fused_moe_kernel_gptq_awq
+      source: vllm@2a69949bda:vllm/model_executor/layers/fused_moe/fused_moe.py invoke_fused_moe_wna16_triton_kernel + get_default_config
+      compiler: triton 3.6.0
+      shape: {E: 8, H: 3072, I: 1536, topk: 8, M: 32, gemm: w2, N: 3072, K: 1536}
+      config: {BLOCK_SIZE_M: 32, GROUP_SIZE_M: 1, SPLIT_K: 1}
+      threads: 128
+      regs: 157
+      regs_ptxas: 157
+      spill_stores: 0
+      spill_loads: 0
+      stack_frame: 0
+      frame_cubin: 0
+      smem_static: 1024
+      smem_dynamic: 8192
+      barriers: 1
+      ctas_per_sm: 3
+      ctas_per_sm_limit: {regs: 3, smem: 22, warps: 16}
+      mma_kind: mma.sync (HMMA x8)
+      ptx: {wgmma_mma_async: 0, wgmma_wait_group: {}, wgmma_fence: 0, mma_sync: 8, ld_local: 0, st_local: 0}
+      mma_loop: {instructions: 336, mma: 8, pipes: {mma_sync: 8, fp32: 16, imad: 81, int_alu: 123, uniform: 13, convert: 24, move: 1, ldg: 32, lds: 15, sts: 16, ldgsts: 2, sync: 3, branch: 2}, ops: {IMAD: 81,
+          IADD3: 35, LDG: 32, LOP3: 30, SHF: 21, VIADD: 17, I2FP: 16, FMUL: 16, STS: 16, LDS: 15, PRMT: 10, F2FP: 8}, mma_shapes: [HMMA.16816.F32.BF16], wgmma_waits: null, ldl_stl: [0, 0], waits: {bar_sync: 2,
+          wgmma_drain: 0, mbarrier_wait: 0}}
+      sass_ldl_stl: [0, 0]
+      cubin_sha256: 94943b46dda2a8ef0ea38281a2c2fa3457eb48c4ca622c993b30bf2e23eed805
+      ptxas_rerun_identical: true
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50440551681
+    - label: vllm-0.19/fused_moe_gptq_awq_int4/w2/M4096_E256
+      family: moe_triton_wna16
+      engine: vllm-0.19
+      kernel: fused_moe_kernel_gptq_awq
+      source: vllm@2a69949bda:vllm/model_executor/layers/fused_moe/fused_moe.py invoke_fused_moe_wna16_triton_kernel + get_default_config
+      compiler: triton 3.6.0
+      shape: {E: 256, H: 3072, I: 1536, topk: 8, M: 4096, gemm: w2, N: 3072, K: 1536}
+      config: {BLOCK_SIZE_M: 64, GROUP_SIZE_M: 1, SPLIT_K: 1}
+      threads: 128
+      regs: 168
+      regs_ptxas: 168
+      spill_stores: 0
+      spill_loads: 0
+      stack_frame: 0
+      frame_cubin: 0
+      smem_static: 1024
+      smem_dynamic: 16384
+      barriers: 1
+      ctas_per_sm: 3
+      ctas_per_sm_limit: {regs: 3, smem: 12, warps: 16}
+      mma_kind: wgmma (HGMMA x2)
+      ptx: {wgmma_mma_async: 2, wgmma_wait_group: {0: 1}, wgmma_fence: 1, mma_sync: 0, ld_local: 0, st_local: 0}
+      mma_loop: {instructions: 292, mma: 2, pipes: {wgmma: 2, fp32: 16, imad: 56, int_alu: 106, uniform: 19, convert: 24, move: 2, ldg: 32, lds: 7, sts: 16, ldgsts: 3, sync: 8, branch: 1}, ops: {IMAD: 56, LDG: 32,
+          LOP3: 26, IADD3: 23, SHF: 20, VIADD: 17, I2FP: 16, FMUL: 16, STS: 16, F2FP: 8, PRMT: 8, LDS: 7}, mma_shapes: [HGMMA.64x64x16.F32.BF16], wgmma_waits: A G2 W0, ldl_stl: [0, 0], waits: {bar_sync: 3,
+          wgmma_drain: 1, mbarrier_wait: 0}}
+      sass_ldl_stl: [0, 0]
+      cubin_sha256: e9db3241c41c6a6b29c76f6fd7df990f95502361863a7adb5c686d7a2d3a22a8
+      ptxas_rerun_identical: true
+      run: https://github.com/sriumcp/inference-sim/actions/runs/50440551681

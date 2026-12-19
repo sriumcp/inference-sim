@@ -971,7 +971,7 @@ def _ptr_array_chain(work, nact, El, extra=0.0):
     return dict(u_gdep=(gch * (3.0 + np.asarray(extra, float)) + steps) / tpc, u_chain=2.0 + 7.0 * steps / tpc)
 
 
-R11_PACK, R11_SLOTS = True, True   # Round 11 (a) C_PERSIST, (b) C_DG_SLOTS; the refit / FPM decide (ITERATIONS.md)
+R11_PACK, R11_SLOTS = False, False   # Round 11 (a) C_PERSIST, (b) C_DG_SLOTS: not kept (ITERATIONS.md Round 11 results); r10a lowering
 
 
 C_PERSIST = ("Round 11: a persistent kernel launches min(tiles, SMs x occ) CTAs once; each loops over its tiles with the "

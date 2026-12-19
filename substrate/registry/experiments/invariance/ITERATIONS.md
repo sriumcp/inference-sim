@@ -549,3 +549,27 @@ through the shared theta, not the comm lowering). Gates (decode <= .05, prefill 
 4. NCCL p2p alltoall (-.65 LL / -.32 Simple) and LL small-size floors (-.37): host enqueue of grouped send/recv,
    unpriced.
 5. Decode bias -.05..-.10 in every mode remains the main gate gap (Round 9 analysis).
+
+## Round 11 results, MoE token-tile step (2026-12-18); declaration d738fca86
+Refit r11ab ((a) C_PERSIST + (b) C_DG_SLOTS, r10a argv, warm start r10a,r3b; lowering of d738fca86 = the comm lowering
+of f59adb5fd plus this change). Baseline with the same comm lowering and none of this change: r11a (comm round 11).
+Kernel (median over 179 families of the per-family S2): r11ab physical-safe .1614, physical .1657 -> physical-safe; r11a
+.1571. MoE group .1328 (r11a .1291, r10a .1350). K2 15/179 (r11a 14). In-sample median .146 (r10a .150), S1 .1555 (.1564).
+The S2 loss is fold theta: 45 families better, 57 worse, led by Marlin families whose S2 moved .07 -> .11..21 with in/S1
+unchanged. FI fp8_block family improves (S2 -.030), TRT deep_gemm fp8_block -.041/-.071.
+FPM dev (uniform_random async; run_step-r11ab.log), median |err| / p90 / bias, r10a -> r11ab: decode tep2 .100/.148/-.089
+-> .108/.148/-.104; tep4 .064/.110/-.063 -> .073/.118/-.073; dep2 .091/.124/-.086 -> .098/.120/-.096; dep4 .086/.142/-.079
+-> .082/.139/-.080; pure-tp2 .063/.124/-.028 -> .062/.122/-.023; pure-tp4 .059/.141/-.054 -> .055/.136/-.049. Prefill tep2
+.086/.198/+.001 -> .085/.169/-.012; tep4 .083/.174/-.073 -> .088/.176/-.080; dep2 .100/.261/+.019 -> .101/.240/+.010; dep4
+.084/.160/-.026 -> .080/.155/-.022; pure-tp4 .112/.196/-.087 -> .110/.195/-.084. Pooled .088/.185/-.044 -> .089/.173/-.048.
+r11a's FPM table equals r11ab's within .001 in every cell.
+Direction vs declaration: EP decode at B > 64 did not rise (tep2 bias -.089 -> -.104): with the kernel step now priced
+(M2.7 ep2 T 64 -> 80 within .02 at r10a theta) and the T <= 64 plateau removed, EP decode loses at B <= 64 what the
+plateau over-prediction was supplying. Compensating error, named: the FI plateau (+.08, waves x c_cta on 24 tile rounds)
+was offsetting part of the in-step EP decode deficit, which is not the MoE kernel.
+Not kept: kernel S2 is worse than r11a and FPM is unchanged. The code stays behind R11_PACK / R11_SLOTS = False (the
+r10a lowering); theta of record is r11a. An (a)-only refit was not obtained: its tag collided with the comm round's r11a
+(the run resumed that fit's checkpoints), so the (a)-only FPM run is discarded.
+Round-4 drivers (logged in LEVERAGE.md): the in-step EP decode deficit at B > 64 (not the MoE kernel), c_cta per tile round
+in persistent and multi-CTA memory-bound launches (launch form), vLLM 0.19 wna16 Triton k-loop (compiled, not priced),
+the moe_wna16 CUDA path, mamba2 token-major conv SASS, mxfp4 matmul_ogs registers, DSA generation module.

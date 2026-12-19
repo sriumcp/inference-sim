@@ -132,3 +132,14 @@ efficiency), NCCL (needs a t_api coefficient in launch.py, amendment 8 candidate
 mamba2 token-major conv (needs the rc29 SASS), the sglang Triton MoE families (mid-T throughput, registers from CI).
 gemm/trtllm.fp8 now over-predicts because its five graph nodes measure about 2.4 us each against the fitted
 3.06 us: it is the clearest single-family evidence that the per-node constant is too high.
+
+## Round-4 MoE drivers (Round 11, 2026-12-18)
+
+| # | Item | Evidence | Status |
+|---|---|---|---|
+| M1 | In-step EP decode deficit at B > 64 (tep2 bias -.10): not the MoE kernel | Round 11: M2.7 FI kernel rows within .02 at every T with C_PERSIST + C_DG_SLOTS, FPM EP decode unchanged or worse | open |
+| M2 | c_cta per tile round in persistent launches and per wave in multi-CTA memory-bound launches (launch form, launch.py owner) | FI fp8_block T 16-64 +.08 is 24 x c_cta; Triton BM16 T 32 +.08 is 18 x c_cta; measured both ~HBM. Packing every persistent MoE GEMM pushes CUTLASS ptr-array families further under (modelopt fp8 -.16 -> -.46), so c_cta stands in for unstated per-tile work there | open |
+| M3 | vLLM 0.19 wna16 Triton (vllm_marlin_int4_moe, -.80) | compiled (cubin_facts.yaml jit moe_triton_wna16, run 50440551681): 35 issue slots per weight element per CTA (12 priced), plain LDG of B and scales (1 round trip per k-step), 168 regs at BM64. Prototype at r10a theta: Triton-path rows -.88 -> +.06..+.11 at T >= 32 | ready, not applied (round closed) |
+| M4 | vLLM 0.19 moe_wna16 CUDA path (T k / E_local <= 6), -.7..-.95 | needs the v0.19 wheel SASS (PROVENANCE entry in cubin_facts.py) | open |
+| M5 | mamba2 token-major conv (-.54) | TRT wheel SASS run pushed ([sass-trt], exp/kernel-compile 2e2671133); not ingested | open |
+| M6 | mxfp4 matmul_ogs throughput (registers), DSA generation module (-.34) | not started | open |
