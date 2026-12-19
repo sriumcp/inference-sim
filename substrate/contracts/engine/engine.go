@@ -441,6 +441,29 @@ type Outcome struct {
 	// accepted, from the simulator's calibrated acceptance. A request absent from it
 	// accepted none. An engine that verified no drafts ignores it.
 	Accepted map[string]int
+	// Steady states, for a delta batch whose steady decoders verify drafts (SteadyDelta.Width
+	// above one), the rule their acceptance follows, instead of Accepted for each; nil accepts
+	// none (Alpha zero). Accepted then names listed requests only.
+	Steady *SteadyOutcome
+}
+
+// SteadyOutcome is the acceptance rule of a delta batch's steady drafters: each one's carry, the
+// sum of Alpha x its drafts over every verify it ran (this one included) less what it accepted
+// before, accepts min(floor(carry), drafts) (AcceptStep). A request's accepted sequence is a
+// function of its own verify count alone, so an engine or a reader replays it for any request.
+type SteadyOutcome struct {
+	Alpha float64
+}
+
+// AcceptStep is one verify of drafts drafts under the rule: the carry after it and how many it
+// accepted. It is the float arithmetic of the rule, bit for bit, for every party that replays it.
+func (o SteadyOutcome) AcceptStep(carry float64, drafts int) (float64, int) {
+	if o.Alpha <= 0 || drafts <= 0 {
+		return carry, 0
+	}
+	carry += float64(o.Alpha * float64(drafts))
+	n := min(int(carry), drafts)
+	return carry - float64(n), n
 }
 
 // Result is what a completed batch made visible.

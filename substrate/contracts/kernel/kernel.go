@@ -372,9 +372,9 @@ type Batch struct {
 	// Zero means none. It must not be negative, and is read only with TailFrom.
 	TailPadTokens int
 
-	// Decodes are one-token decode requests stated by exact integer totals instead of one
-	// ReqShape each: requests in addition to Reqs, each scheduling one token on a context it has
-	// already computed past its prompt. A cost model prices them exactly as it would price the
+	// Decodes are decode requests stated by exact integer totals instead of one ReqShape each:
+	// requests in addition to Reqs, each scheduling one token (or, under speculation, the verify's
+	// DecodeTotals.Width) on a context it has already computed past its prompt. A cost model prices them exactly as it would price the
 	// same requests listed in Reqs (DecodeTotals). The zero value states none.
 	Decodes DecodeTotals
 }
@@ -422,7 +422,7 @@ type DecodeTotaler interface {
 // float sum bit for bit. A cost model that has a term that is not a whole number declares no
 // bounds, and its caller states every request in Reqs instead. The zero value states none.
 type DecodeTotals struct {
-	// Count is how many requests; each schedules one token.
+	// Count is how many requests; each schedules RowWidth tokens.
 	Count int
 	// Context is the sum of their contexts.
 	Context int64
@@ -431,6 +431,54 @@ type DecodeTotals struct {
 	// Bounded is the sum of each declared bound's Term over the requests, aligned with the
 	// bounds the cost model declared.
 	Bounded []int64
+	// Width is the tokens each request schedules: one more than the drafts it verifies under
+	// speculation (a verify of 1 + K rows), the same for every request the totals state. Zero
+	// means one. A request's context is still its computed tokens plus all it schedules.
+	Width int
+	// Rows is, at a Width above one, each declared bound's Term summed over every scheduled row:
+	// a request of computed tokens c contributes Term(c+1+j) for each row j below Width, the
+	// context that row reads up to. It aligns with Bounded; nil at Width one, where it is Bounded.
+	Rows []int64
+	// Draft is, for a cost model that prices a drafter (DraftTotaler), the drafter's pass over
+	// the same requests stated by totals: each request at computed tokens c + Width, scheduling
+	// the drafter's own width (DraftTotaler.DraftWidth). Nil when the batch drafts nothing by
+	// totals.
+	Draft *DecodeTotals
+}
+
+// DraftTotaler is a cost model that prices a drafter and can price its passes from totals
+// (DecodeTotals.Draft). DraftWidth is the rows a drafter's pass schedules for each request.
+// DraftDecodeBounds is DecodeTotaler.DecodeBounds for a caller that states its verifies by width
+// totals with their drafter's pass (Width, Rows, Draft): the bounds those totals align with, and
+// whether the cost model prices them. A cost model whose DecodeBounds refuses a drafting
+// deployment may accept it here; a caller that states no Draft reads DecodeBounds.
+type DraftTotaler interface {
+	DraftWidth() int
+	DraftDecodeBounds() (bounds []DecodeBound, ok bool)
+}
+
+// RowWidth is the tokens each request the totals state schedules: Width, or one.
+func (t DecodeTotals) RowWidth() int { return max(t.Width, 1) }
+
+// AddRows states one more request of computed tokens computed that schedules width tokens, under
+// bounds (the cost model's declared list). Every request of one DecodeTotals schedules the same
+// width; AddRows(c, 1, bounds) is Add(c+1, bounds).
+func (t *DecodeTotals) AddRows(computed, width int, bounds []DecodeBound) {
+	if width < 1 || t.Count > 0 && width != t.RowWidth() {
+		panic(fmt.Sprintf("kernel: DecodeTotals.AddRows of width %d to totals of width %d", width, t.RowWidth()))
+	}
+	t.Width = width
+	if width > 1 {
+		if len(t.Rows) < len(bounds) {
+			t.Rows = append(t.Rows, make([]int64, len(bounds)-len(t.Rows))...)
+		}
+		for i, b := range bounds {
+			for j := 0; j < width; j++ {
+				t.Rows[i] += b.Term(computed + 1 + j)
+			}
+		}
+	}
+	t.Add(computed+width, bounds)
 }
 
 // Add states one more request of context ctx under bounds (the cost model's declared list).
@@ -446,10 +494,13 @@ func (t *DecodeTotals) Add(ctx int, bounds []DecodeBound) {
 	}
 }
 
-// Reset empties the totals, keeping Bounded's storage.
+// Reset empties the totals, keeping Bounded's and Rows' storage.
 func (t *DecodeTotals) Reset() {
-	t.Count, t.Context, t.Longest = 0, 0, 0
-	t.Bounded = t.Bounded[:0]
+	t.Count, t.Context, t.Longest, t.Width = 0, 0, 0, 0
+	t.Bounded, t.Rows = t.Bounded[:0], t.Rows[:0]
+	if t.Draft != nil {
+		t.Draft.Reset()
+	}
 }
 
 // Requests is how many requests the batch runs: those in Reqs and those Decodes states.
@@ -483,7 +534,7 @@ type ReqShape struct {
 // Tokens returns the batch's total scheduled token count, the quantity collective
 // thresholds compare against.
 func (b Batch) Tokens() int {
-	n := b.Decodes.Count
+	n := b.Decodes.Count * b.Decodes.RowWidth()
 	for _, r := range b.Reqs {
 		n += r.Scheduled
 	}
@@ -494,7 +545,7 @@ func (b Batch) Tokens() int {
 // to the uniform decode width. It decides which of two collective thresholds
 // applies, and a single partially-rejected speculative request breaks it.
 func (b Batch) UniformDecode(uniformWidth int) bool {
-	if b.Requests() == 0 || b.Decodes.Count > 0 && uniformWidth != 1 {
+	if b.Requests() == 0 || b.Decodes.Count > 0 && uniformWidth != b.Decodes.RowWidth() {
 		return false
 	}
 	for _, r := range b.Reqs {
@@ -663,6 +714,10 @@ func (b Batch) Validate() error {
 		d.Count > 0 && (d.Longest < 1 || int64(d.Longest) > d.Context) {
 		return fmt.Errorf("batch: Decodes: count %d, context %d, longest %d is no set of one-token decodes",
 			d.Count, d.Context, d.Longest)
+	} else if d.Width < 0 || d.Count > 0 && d.Context < int64(d.Count)*int64(d.RowWidth()) {
+		return fmt.Errorf("batch: Decodes: width %d over %d requests of context %d is no set of decodes", d.Width, d.Count, d.Context)
+	} else if d.Draft != nil && d.Draft.Count != d.Count {
+		return fmt.Errorf("batch: Decodes: a draft pass of %d requests for %d decodes", d.Draft.Count, d.Count)
 	} else if d.Count > 0 && b.TailFrom > 0 {
 		return fmt.Errorf("batch: Decodes are stated with a TailFrom: a tail trims each request's rows, which totals cannot")
 	}

@@ -156,6 +156,10 @@ var (
 type FullReader struct {
 	tracker engine.SteadyTracker
 	steady  map[engine.BatchID][]string
+	// Rule is, for an engine of steady drafters (engine.SteadyDelta.Width above one), the
+	// acceptance rule Complete states to it (engine.Outcome.Steady), as a driver does: the full
+	// outcome's counts for the batch's steady decoders are dropped, and the rule stands for them.
+	Rule *engine.SteadyOutcome
 }
 
 // Schedule is s's ScheduleDelta in its full form.
@@ -177,13 +181,24 @@ func (f *FullReader) Schedule(s engine.DeltaScheduler, now engine.Time) (engine.
 
 // Complete is c's CompleteDelta in its full form.
 func (f *FullReader) Complete(c engine.DeltaCompleter, id engine.BatchID, o engine.Outcome, end engine.Time) (engine.Result, error) {
+	if f.Rule != nil {
+		// The steady decoders' counts are the rule's, not listed.
+		steady := f.steady[id]
+		listed := map[string]int{}
+		for k, n := range o.Accepted {
+			if _, ok := slices.BinarySearch(steady, k); !ok {
+				listed[k] = n
+			}
+		}
+		o.Accepted, o.Steady = listed, f.Rule
+	}
 	r, err := c.CompleteDelta(id, o, end)
 	if err != nil {
 		return r, err
 	}
 	steady := f.steady[id]
 	delete(f.steady, id)
-	return f.tracker.Result(steady, r)
+	return f.tracker.ResultWith(id, steady, o, r)
 }
 
 // FullOfDeltaFIFO is a DeltaFIFO driven through the full methods' names by way of its deltas.

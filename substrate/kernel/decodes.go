@@ -14,6 +14,9 @@ import (
 type decodeBoundsState struct {
 	bounds []kernel.DecodeBound
 	ok     bool
+	// drafting is whether the totals the kernel prices are a drafting deployment's, which a
+	// caller states with their drafter's pass (DraftDecodeBounds).
+	drafting bool
 }
 
 // DecodeBounds is the bounds this kernel sums over one-token decode requests, the list a
@@ -25,15 +28,35 @@ type decodeBoundsState struct {
 // lists every request in Batch.Reqs -- when a term is not: a compressed read without a stated
 // cache (ctx / ratio), a chunked-local layer's position within its chunk, the decode-context and
 // prefill-context shards (a rank's share of each request), and the paths that walk requests one
-// by one for other reasons (pipeline stages, a drafter, adaptive verification). The list may
-// name a bound no step reads; it never omits one a step reads (decodeTerm panics on one).
+// by one for other reasons (pipeline stages, a drafter, adaptive verification). A drafting
+// deployment's totals are read through DraftDecodeBounds instead: under an autoregressive drafter
+// (EAGLE, MTP) the verify rows are stated by width (DecodeTotals.Width, Rows) and the drafter's
+// passes by their own totals (DecodeTotals.Draft), and the bounds include the drafter's layers'.
+// The list may name a bound no step reads; it never omits one a step reads (decodeTerm panics on
+// one).
 func (k *Kernel) DecodeBounds() (bounds []kernel.DecodeBound, ok bool) {
+	if k.decodes.drafting {
+		return nil, false
+	}
+	return k.decodes.bounds, k.decodes.ok
+}
+
+// DraftDecodeBounds implements kernel.DraftTotaler: DecodeBounds for a drafting deployment, whose
+// caller states its verifies by width totals with the drafter's pass (DecodeTotals.Draft). A
+// kernel that does not draft answers as DecodeBounds.
+func (k *Kernel) DraftDecodeBounds() (bounds []kernel.DecodeBound, ok bool) {
 	return k.decodes.bounds, k.decodes.ok
 }
 
 func (k *Kernel) initDecodeBounds() {
-	k.decodes = decodeBoundsState{}
-	if k.layout.DCP > 1 || k.layout.PCP > 1 || k.layout.PP > 1 || k.adaptive != nil || k.speculating {
+	k.decodes = decodeBoundsState{drafting: k.speculating}
+	if k.layout.DCP > 1 || k.layout.PCP > 1 || k.layout.PP > 1 || k.adaptive != nil {
+		return
+	}
+	d := k.plan.Draft
+	if k.speculating && d != nil && d.Drafting != model.DraftingAutoregressive {
+		// A parallel-block drafter's pass runs its block of queries and its head the drafts
+		// only: two widths a request, which one Draft totals does not state.
 		return
 	}
 	var bs []kernel.DecodeBound
@@ -53,35 +76,78 @@ func (k *Kernel) initDecodeBounds() {
 			}
 		}
 	}
-	for i := range k.plan.Layers {
-		l := &k.plan.Layers[i]
-		if l.AttnChunk > 0 {
+	// layers adds the bounds of a stack priced with kv as its caches' views, and reports whether
+	// every term it sums is a whole number.
+	layers := func(ls []price.PlannedLayer, kv []layerKV) bool {
+		for i := range ls {
+			l := &ls[i]
+			if l.AttnChunk > 0 {
+				return false
+			}
+			cacheBounds(l.AttnCaches, l.AttnIndexTopK, l.AttnWindow)
+			if i < len(kv) && !kv[i].stated && readBounded(l) {
+				// selectedKVTokensFor: a whole number only without a compression ratio.
+				if l.AttnCompressRatio > 1 {
+					return false
+				}
+				if l.AttnWindow > 0 {
+					add(kernel.DecodeBound{Entry: 1, Cap: l.AttnWindow})
+				}
+				if l.AttnIndexTopK > 0 {
+					add(kernel.DecodeBound{Entry: 1, Cap: l.AttnIndexTopK})
+				}
+			}
+			for _, a := range l.Attentions {
+				if a.Chunk > 0 {
+					return false
+				}
+				if a.Window > 0 {
+					add(kernel.DecodeBound{Entry: 1, Cap: a.Window}) // StepFLOPs' queryKeyPairs
+				}
+				cacheBounds(a.Caches, 0, 0)
+			}
+		}
+		return true
+	}
+	if !layers(k.plan.Layers, k.layerKV) {
+		return
+	}
+	if k.speculating && d != nil {
+		// The drafter's stacks, priced on the verify's shape (its context stack and first pass)
+		// and on its own pass's (DecodeTotals.Draft).
+		one := []price.PlannedLayer{d.Embedding, d.Head, d.SequentialHead}
+		if !layers(d.Layers, k.draftLayerKV) || !layers(d.Context, k.draftContextKV) || !layers(one, nil) {
 			return
-		}
-		cacheBounds(l.AttnCaches, l.AttnIndexTopK, l.AttnWindow)
-		if i < len(k.layerKV) && !k.layerKV[i].stated && readBounded(l) {
-			// selectedKVTokensFor: a whole number only without a compression ratio.
-			if l.AttnCompressRatio > 1 {
-				return
-			}
-			if l.AttnWindow > 0 {
-				add(kernel.DecodeBound{Entry: 1, Cap: l.AttnWindow})
-			}
-			if l.AttnIndexTopK > 0 {
-				add(kernel.DecodeBound{Entry: 1, Cap: l.AttnIndexTopK})
-			}
-		}
-		for _, a := range l.Attentions {
-			if a.Chunk > 0 {
-				return
-			}
-			if a.Window > 0 {
-				add(kernel.DecodeBound{Entry: 1, Cap: a.Window}) // StepFLOPs' queryKeyPairs
-			}
-			cacheBounds(a.Caches, 0, 0)
 		}
 	}
 	k.decodes.bounds, k.decodes.ok = bs, true
+}
+
+// DraftWidth implements kernel.DraftTotaler: the rows an autoregressive drafter's pass schedules
+// for each request, one; zero for a kernel that does not draft.
+func (k *Kernel) DraftWidth() int {
+	if !k.speculating || k.plan.Draft == nil {
+		return 0
+	}
+	return 1
+}
+
+// rowTerm is the sum of bound b's Term over every scheduled row of the decodes the step states by
+// totals: the row j of a request of computed tokens c reads up to c+1+j (queryKeyPairs' count).
+func (s *stepShape) rowTerm(b kernel.DecodeBound) float64 {
+	d := s.decodes
+	w := d.RowWidth()
+	if d.Count == 0 || w == 1 {
+		return s.decodeTerm(b)
+	}
+	if b.Entry == 1 && b.Cap == 0 {
+		// The sum over rows c+1 .. c+w of a request whose context is c+w.
+		return float64(int64(w)*d.Context - int64(d.Count)*int64(w*(w-1)/2))
+	}
+	if i := slices.Index(s.decodeBounds, b); i >= 0 && i < len(d.Rows) {
+		return float64(d.Rows[i])
+	}
+	panic("latencykernel: a step reads a decode bound DecodeBounds does not declare")
 }
 
 // decodeTerm is the sum of bound b's Term over the decodes the step states by totals.
@@ -134,14 +200,18 @@ func (k *Kernel) checkDecodes(b kernel.Batch) {
 	if b.Decodes.Count == 0 {
 		return
 	}
-	bounds, ok := k.DecodeBounds()
+	bounds, ok := k.DraftDecodeBounds()
 	if !ok {
 		panic("latencykernel: a batch states decodes by totals to a kernel that declares it cannot price them")
 	}
 	if b.DecodeThreshold < 1 {
 		panic("latencykernel: a batch states one-token decodes with a decode threshold below one, which prices them as prefills")
 	}
-	if len(b.Decodes.Bounded) != len(bounds) {
+	d := b.Decodes
+	if len(d.Bounded) != len(bounds) || d.RowWidth() > 1 && len(d.Rows) != len(bounds) {
 		panic("latencykernel: a batch's decode totals do not align with the kernel's declared bounds")
+	}
+	if d.RowWidth() > b.DecodeThreshold {
+		panic("latencykernel: a batch states decodes by totals wider than its decode threshold, which prices them as prefills")
 	}
 }

@@ -90,6 +90,11 @@ type scripted struct {
 	leftFast bool
 	// inPrev is set while the request is a steady decoder of the engine's previous pass.
 	inPrev bool
+	// Under speculation (delta.go's drafters): verifies counts the request's verify passes,
+	// carry is its acceptance carry after carried of them, and committed the tokens its results
+	// committed since it was last a steady drafter's entry.
+	verifies, carried, committed int
+	carry                        float64
 }
 
 type flight struct {
@@ -103,6 +108,9 @@ type flight struct {
 	totals *kernel.DecodeTotals
 	// listed are the requests a fast pass lists, nil when it states them all as steady.
 	listed map[string]bool
+	// ordinal is, for a pass of steady drafters, each one's verify count at this pass, by entry;
+	// accepted the drafts each one accepted.
+	ordinal, accepted []int
 }
 
 // New builds the engine over a scheduler configuration. The scheduler's pool, request rows and
@@ -333,6 +341,7 @@ func (e *Engine) Schedule(now engine.Time) (engine.Batch, error) {
 		b.Reqs, sts = e.scheduled(l.Forward)
 		if e.delta.on {
 			f.steady, f.totals = e.split(&b, sts)
+			f.ordinal, e.delta.ordinal = e.delta.ordinal, nil
 		}
 	}
 	e.inFlight = append(e.inFlight, f)
@@ -397,7 +406,11 @@ func (e *Engine) Complete(id engine.BatchID, o engine.Outcome, end engine.Time) 
 	if e.pd != nil {
 		return e.completePD(f, o.Accepted)
 	}
-	c, err := e.sc.Complete(f.l, o.Accepted)
+	accepted, err := e.steadyAccepted(f, o)
+	if err != nil {
+		return engine.Result{}, err
+	}
+	c, err := e.sc.Complete(f.l, accepted)
 	if err != nil {
 		return engine.Result{}, err
 	}

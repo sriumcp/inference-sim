@@ -268,13 +268,15 @@ func (k *Kernel) shapeOfInto(b kernel.Batch, decodeContexts, decodeRows []int) s
 		// One-token decodes stated by totals: what the loop above adds for each, in sums.
 		// shardDecodes is false here (DecodeBounds refuses PCP).
 		k.checkDecodes(b)
-		decodeBounds, _ = k.DecodeBounds()
+		decodeBounds, _ = k.DraftDecodeBounds()
 		anyContext = true
-		globalDecodeTokens += d.Count
+		// Each schedules its width (a verify's 1 + K rows) and reads its whole context.
+		rows := d.Count * d.RowWidth()
+		globalDecodeTokens += rows
 		decodeRequests += d.Count
-		decodeTokens += d.Count
+		decodeTokens += rows
 		decodeKVTokens += float64(d.Context)
-		decodeQueryCtx += float64(d.Context)
+		decodeQueryCtx += float64(int64(d.RowWidth()) * d.Context)
 	}
 	tokens -= withheldByPCP
 	attnTokensF := float64(tokens)
@@ -433,7 +435,7 @@ func (k *Kernel) priceShaped(b, drafted kernel.Batch, into map[kernel.Resource]t
 	// the work that keeps the drafter's KV in step, its context stack and a first pass over the
 	// scheduled tokens without its head, and not the passes that propose.
 	if drafted.SkipDrafts {
-		drafted.Reqs, drafted.DraftPaddedTokens = nil, 0
+		drafted.Reqs, drafted.DraftPaddedTokens, drafted.Decodes = nil, 0, kernel.DecodeTotals{}
 	}
 	draftKernels := 0
 	if k.speculating && draft {
