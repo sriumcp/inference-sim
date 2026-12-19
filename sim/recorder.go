@@ -1,5 +1,7 @@
 package sim
 
+import "slices"
+
 // The *Metrics side of the engine's recorder seam (engine_seams.go): the host's report record
 // written exactly as the engine used to write it.
 
@@ -63,8 +65,18 @@ func (m *Metrics) RecordCompletion(c Completion) {
 	m.recordCompletionOrder(req.ID, c.Clock, c.OutputTokens, c.Overhead)
 	m.AllITLs.Add(req.ITL)
 	gaps := req.ClientTokenGaps()
+	chunks := req.ClientITL
+	// A client view equal to the engine's (every token streamed as it is sampled) holds the
+	// same entries three times; keep the engine's one slice for all three, so a completed
+	// request costs one entry a token rather than three.
+	if slices.Equal(chunks, req.ITL) {
+		chunks = req.ITL
+		if len(gaps) == len(chunks) {
+			gaps = req.ITL
+		}
+	}
 	m.ClientGaps.Add(gaps)
-	m.ClientChunkGaps.Add(req.ClientITL)
+	m.ClientChunkGaps.Add(chunks)
 	m.StepOwners = append(m.StepOwners,
 		StepOwner{CompletionUs: c.E2E + req.ArrivalTime, Steps: len(req.ITL), ClientGaps: len(gaps),
 			ClientChunkGaps: len(req.ClientITL), Phase: req.Phase})

@@ -8,7 +8,7 @@ import (
 )
 
 // TestLatencyDistMatchesSortedCopy is the reference-vs-new property for the latency summaries:
-// on random multisets (narrow, wide, negative, single-valued, huge totals) cut into random
+// on random multisets (narrow, wide, negative, single-valued, huge totals, narrow with stalls) cut into random
 // pieces, latencyDist's mean, percentiles and count are bit-identical to CalculateMean and
 // CalculatePercentile of the sorted copy the old path built.
 func TestLatencyDistMatchesSortedCopy(t *testing.T) {
@@ -20,7 +20,7 @@ func TestLatencyDistMatchesSortedCopy(t *testing.T) {
 			n = rng.Intn(3) // empty and tiny
 		}
 		var gen func() int64
-		switch trial % 6 {
+		switch trial % 7 {
 		case 0: // decode-like: few distinct gaps
 			base := rng.Int63n(50000)
 			gen = func() int64 { return base + int64(rng.Intn(4))*rng.Int63n(3000) }
@@ -33,8 +33,16 @@ func TestLatencyDistMatchesSortedCopy(t *testing.T) {
 			gen = func() int64 { return v }
 		case 4: // a total past 2^53 inside a narrow span: the float loop
 			gen = func() int64 { return 1<<52 + rng.Int63n(1000) }
-		default:
+		case 5:
 			gen = func() int64 { return rng.Int63n(latencyDistMaxSpan) }
+		default: // decode-like with rare stalls past the counted span: counts plus the tail
+			base := rng.Int63n(50000)
+			gen = func() int64 {
+				if rng.Intn(50) == 0 {
+					return base + latencyDistMaxSpan - 2 + rng.Int63n(1<<30)
+				}
+				return base + rng.Int63n(3000)
+			}
 		}
 		all := make([]int64, n)
 		for i := range all {
@@ -57,11 +65,11 @@ func TestLatencyDistMatchesSortedCopy(t *testing.T) {
 			t.Fatalf("trial %d: Len %d, want %d", trial, d.Len(), len(want))
 		}
 		if got, w := d.Mean(), CalculateMean(want); math.Float64bits(got) != math.Float64bits(w) {
-			t.Fatalf("trial %d (kind %d): Mean %v, want %v", trial, trial%6, got, w)
+			t.Fatalf("trial %d (kind %d): Mean %v, want %v", trial, trial%7, got, w)
 		}
 		for _, p := range ps {
 			if got, w := d.Percentile(p), CalculatePercentile(want, p); math.Float64bits(got) != math.Float64bits(w) {
-				t.Fatalf("trial %d (kind %d): P%v %v, want %v", trial, trial%6, p, got, w)
+				t.Fatalf("trial %d (kind %d): P%v %v, want %v", trial, trial%7, p, got, w)
 			}
 		}
 		if !slices.Equal(d.Sorted(), want) && len(want) > 0 {

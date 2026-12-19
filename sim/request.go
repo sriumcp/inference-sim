@@ -261,6 +261,11 @@ func (r *Request) ClientTokenGaps() []int64 {
 	if n == 0 {
 		return nil
 	}
+	if n == len(r.ClientITL) {
+		// No entry expands (every chunk one token, at most one first token): the gaps are
+		// ClientITL itself, shared rather than copied (the caller does not change them).
+		return r.ClientITL[:n:n]
+	}
 	// Sized once: the same entries as growing it one append at a time.
 	out := make([]int64, 0, n)
 	for i := 1; i < r.ClientFirstTokens; i++ {
