@@ -124,6 +124,38 @@ including retained mamba states), the port under-counts the per-request mamba fo
 +60% toward 0 for both pricers (4 dev cells, and the r4 hybrid cells: Qwen3.8-Flash-Next, Nemotron-3-Super). The
 same server.log line ("GPU KV cache size", "Maximum concurrency") from one CI run would settle it without the oracle.
 
+## 7. A8 and A2/A3 by code analysis
+
+**A8 (MiniMax-M2.5 TP4 TTFT low in both pricers).** The c1 and c2 cells isolate the prefill step (mnbt 32768: one step).
+With A1's forwarded settings (Triton MoE, DeepGEMM and FI-blockscale off), the step model prices 8k at 191 ms
+(measured c1 TTFT 289) and 1k at 37.7 ms (measured c2 105, about 8 ms of which is the in-flight decode step). That
+is a fixed ~55 ms intercept plus a 0.66x slope, and BLIS today shows the same (177 / 72 ms). Both lengths exceed
+`max_capture` 512, so the step is eager, with host H = 19-21 ms < G. The untuned path is modelled: `lower_moe.py:634`
+follows vLLM's `get_default_config` for fp8 block-quant when no tuned JSON matches, as the run logged. Leading
+explanation, from the A3 parallel (DSV4 v0.25.1 eager prefill, host under-counted by about 10x): the eager-step
+host is under-counted (L6), and any CPU synchronization in the eager MoE path makes it serial rather than overlapped.
+Not settled: it needs the eager-prefill counts in `host_counts_l6.json` (status open) from the trace tier. Class: L6
+host counts (layered core), not a harness or cell error.
+
+**A2/A3 host counts** (`attrib/host_counts_l6.json`, the L6 host-action form DESIGN_R4 section 2 names):
+- PIECEWISE pieces = 2*NL+1, confirmed at the pin (`compilation.py:971-995,1357,1385`).
+- The kv-cache update op outside a graph is 5 bindings + 6 frames per layer (counted, `attention.py:761-829`,
+  `flashinfer.py:3327-3380`). The recipe attaches 20 + 21 there (`EAGER['attn']`), 4x the bindings.
+- Piece glue (1 + 12 per piece in the recipe), the FlashInfer decode forward, and the eager module-forward chain of
+  compile-off prefill are bounded but not counted (status estimated/open).
+
+Re-pricing MiniMax-M2.5 TP4 decode with the counted kv-update (5 bindings, 6 frames) instead of 20 + 21 removes
+62 x (15 + 15 x FRAME_UNIT) x t_pyop. At FRAME_UNIT 1 that is 5.5 ms: H falls from 14.2 to 8.7 ms, so the step goes from
+14.6 to max(8.05, 8.7 + 0.4) = 9.1 ms against 7.9-8.7 ms measured. Even at the frame price that round 3 left
+unidentified, most of A2 is a count error at L6. The rest is the frame price.
+
+**t_frame identifiability.** Not from kernel rows: bindings and frames co-vary at a fixed ratio per op family
+(round 3: corr -0.95, t_frame at its 1 ns floor). It becomes identifiable from either (1) a CPU-only host
+microbenchmark on the serving CPU class (θ `HostCPU` scope): a chain of k no-op Python frames and a torch binding on
+meta/CPU tensors, varying k at fixed bindings; or (2) step rows that differ only in frames, e.g. the same model's
+PIECEWISE vs FULL decode at equal batch, once the trace tier gives exact counts. Both keep θ hardware-only, and
+the counts stay engine facts (invariance test).
+
 ## 4. Round-4 cells
 
 `cells_r4_dev.yaml` (8 vLLM CI at the pin, 18 SGLang) carries no gpt-oss Marlin env; A1's channel still matters
