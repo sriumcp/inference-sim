@@ -20,14 +20,14 @@ Stages (each skipped when its content key is unchanged, each resumable):
               cached by stepir's key in $CACHE/loop/ir), concurrent with stage 3. Default --step-path hook: the
               step-cost server (run_e2e --step-pricer pipe) until the IR path covers every cell.
   5 e2e       BLIS today (baseline) on every dev cell; the step model on the diagnostic set (all dev cells
-              with --full); score_dev.py against BLIS today and against the previous round (--prev).
+              with --full); scored by `blis score` (retired here: use e2e/rescore.sh).
   6 summary   results/loop-summary.md: K/S/E gate table (GATES.md amendment 7), deltas from the previous
               loop run, wall time per stage. History: $CACHE/loop/history.jsonl.
 Independent stages run concurrently (blis build + baseline || refit; fpm || ir/e2e) under --max-procs.
 
 Held-out and sealed data: the frozen tree has no cells_heldout.yaml; every Python stage runs with a guard
 (sitecustomize audit hook, $CACHE/loop/guard) that refuses to open e2e held-out cells or any FPM cell but
-MiniMax-M2.7 / vLLM 0.25.1; score_dev.py gets an empty held-out list (its id-overlap check was done when the
+MiniMax-M2.7 / vLLM 0.25.1; the e2e scorer gets no held-out list (its id-overlap check was done when the
 split was declared, PREREG2). Processes started with python -I (the hook server) are not covered by the
 guard; they read no measured value. --self-test proves the refusal.
 """
@@ -310,23 +310,15 @@ def refit(X, tmap, form, jobs, sampled=None):
     return out
 
 
-def med(xs):
-    xs = [x for x in xs if x is not None and x == x]
-    return statistics.median(xs) if xs else None
-
-
 def kernel_stats(path, form):
+    """The kernel gates of a fit, as `blis score --kernel` computed them (run_breadth.py writes them beside the
+    table; sim/score/kernel.go is the one implementation)."""
     r = json.load(open(path))["forms"][form]
-    fams = r["per_family"]
-    groups = {}
-    for g in sorted({f["group"] for f in fams}) + ["pooled"]:
-        fs = [f for f in fams if g in ("pooled", f["group"])]
-        groups[g] = {"families": len(fs), **{k: med([f[k] for f in fs]) for k in ("in", "S1", "S2", "bias_in", "floor")}}
-    readable = [f for f in fams if "cublas" not in f["family"]]     # cuBLAS heuristic selection: closed
-    k1 = {k: med([f[k] for f in readable]) for k in ("S1", "S2")}
-    k2 = sum(1 for f in fams if f["S1"] is not None and f["floor"] and f["S1"] <= 2 * f["floor"])
-    return {"groups": groups, "K1": k1, "K1_n": len(readable), "K1_closed": len(fams) - len(readable),
-            "K2": k2, "K2_n": len(fams), "K3": r.get("at_bound", []), "tau": r.get("tau")}
+    if "gates" not in r:
+        raise SystemExit(f"{path}: no kernel gates (a fit written before scoring moved to blis score --kernel); refit")
+    g = r["gates"]
+    return {"groups": r["groups"], "K1": g["K1"], "K1_n": g["K1_n"], "K1_closed": g["K1_closed"],
+            "K2": g["K2"], "K2_n": g["K2_n"], "K3": g["K3"], "tau": r.get("tau")}
 
 
 # ---------------------------------------------------------------- 3 fpm
@@ -455,40 +447,8 @@ def e2e_step(X, blis, bsha, theta, ids, level, a, jobs, hints):
 
 @timed("score")
 def score(X, base, hook, name):
-    empty = os.path.join(LOOP, "guard", "no-heldout.yaml")
-    open(empty, "w").write("[]\n")
-    out = hook + f".score-{name}.md"
-    run(f"score {name}", [PY, "e2e/score_dev.py", "--cells", "e2e/cells_dev.yaml", "--heldout-cells", empty,
-                          "--baseline", base, "--hook", hook, "--out", out], out + ".log", cwd=X)
-    return os.path.splitext(out)[0] + ".json"
-
-
-E2E_METRICS = [("median_ttft_ms", "TTFT"), ("median_itl_ms", "ITL"), ("median_tpot_ms", "TPOT"),
-               ("output_tput_per_gpu", "tput/GPU")]
-
-
-def e2e_stats(score_today, score_prev, ids):
-    s, p = json.load(open(score_today)), json.load(open(score_prev)) if score_prev else None
-    prev_cells = {c["id"]: c for c in p["cells"]} if p else {}
-    ids = set(ids)
-    out = {}
-    for src in ("inferencex", "vllm-ci-perf"):
-        fl = s["floors"].get(src, {})
-        fname = "F1 same host" if src == "inferencex" else "F1 (proxy: Source A all repeats)"
-        for m, mn in E2E_METRICS:
-            cs = [c for c in s["cells"] if c["id"] in ids and c["source"] == src and c["hook"] and c["n_rows"]
-                  and c["hook_err"][m] is not None]
-            if not cs:
-                continue
-            prev = [prev_cells[c["id"]]["baseline_err"][m] for c in cs
-                    if c["id"] in prev_cells and prev_cells[c["id"]]["baseline_err"][m] is not None]
-            sig = (fl.get(fname) or {}).get(m, [None])[0]
-            out[f"{src} {mn}"] = {"n": len(cs), "med": med([abs(c["hook_err"][m]) for c in cs]),
-                                  "bias": med([c["hook_err"][m] for c in cs]),
-                                  "today": med([abs(c["baseline_err"][m]) for c in cs if c["baseline_err"][m] is not None]),
-                                  "prev_round": med([abs(x) for x in prev]), "prev_n": len(prev),
-                                  "floor": None if sig is None else 0.674 * sig}
-    return out
+    raise SystemExit("loop.py's round-3 e2e scoring (score_dev.py) is retired: e2e scoring is `blis score` "
+                     "(e2e/rescore.sh); round-3 scores are reproduced from sim/score/testdata by `blis score --input`")
 
 
 # ---------------------------------------------------------------- the diagnostic set
@@ -682,7 +642,7 @@ def main():
             s_prev = score(X, prev_dir, hook, "prev") if os.path.exists(os.path.join(prev_dir, "summary.json")) else None
             if not s_prev:
                 NOTES.append(f"no previous round at {a.prev}")
-            st["e2e"] = e2e_stats(s_today, s_prev, ids)
+            st["e2e"] = None  # unreachable: score() is retired (blis score)
             cells = json.load(open(os.path.join(hook, "summary.json")))["cells"]
             st["e2e_cells"] = {"run": sum(1 for r in cells if r["id"] in ids and r.get("metrics")),
                                "not_ported": {r["id"]: r["not_ported"] for r in cells if r["id"] in ids and r.get("not_ported")},

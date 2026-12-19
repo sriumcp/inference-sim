@@ -195,6 +195,10 @@ func primedPhase(pl PointLengths, copies int) replayRun {
 //go:embed vllm-dp-lb.epp.yaml
 var vllmDPLoadBalancer []byte
 
+// VLLMDPLoadBalancer returns a copy of that configuration, for the other harness that runs DP
+// cells (`blis score`).
+func VLLMDPLoadBalancer() []byte { return append([]byte(nil), vllmDPLoadBalancer...) }
+
 // vllmDPLoadBalancerFile is the name the variant scenario's router block gives that configuration.
 const vllmDPLoadBalancerFile = "vllm-dp-lb.epp.yaml"
 

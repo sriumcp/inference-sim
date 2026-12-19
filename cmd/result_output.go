@@ -46,6 +46,11 @@ func registerResultFlags(cmd *cobra.Command) {
 		"Also render the Result for a reader, to stderr: summary (the text sections run and replay printed before the Result document)")
 }
 
+// resultSink, when set, receives the Result in place of its encoding on stdout: `blis score`
+// runs its cells in-process and reads their request rows (score_run.go). Unset for every other
+// command, so their output is unchanged.
+var resultSink func(*result.Result)
+
 // checkResultFlags refuses a --format or --view value before the run, so a typo costs no
 // simulation.
 func checkResultFlags() {
@@ -65,6 +70,10 @@ func checkResultFlags() {
 // with --view summary, renders the text summary to stderr. A document the validator refuses
 // is fatal: it names every problem.
 func emitResult(r *result.Result, view *summaryView) {
+	if resultSink != nil { // an in-process run of `blis score` takes the document itself
+		resultSink(r)
+		return
+	}
 	if err := writeResult(os.Stdout, r); err != nil {
 		logrus.Fatalf("%v", err)
 	}
