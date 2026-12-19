@@ -33,6 +33,9 @@ type Launched struct {
 	reqs    []*Req
 	// mb is the micro-batch a pipeline-parallel loop launched the pass for.
 	mb int
+	// Fast is set for a pass the event-driven path formed (lazy.go): its Forward holds the mode,
+	// size and pool only, and its requests are the running batch's.
+	Fast *FastPass
 }
 
 // Enqueue is the ingest of one arrival (Scheduler.handle_generate_request). A feature the port
@@ -74,12 +77,20 @@ func (s *Scheduler) Launch() (l *Launched, err error) {
 		return nil, nil
 	}
 	batch := s.nextBatch()
-	if batch != nil {
+	switch {
+	case batch != nil && s.lz.fastLaunch:
+		l = s.fastLaunched(batch)
+	case batch != nil:
 		l = &Launched{Forward: s.runBatch(batch), batch: batch, reqs: slices.Clone(batch.Reqs)}
 		if s.cfg.EnableOverlap {
 			s.resultQueue = append(s.resultQueue, batch.snapshot())
 		}
-	} else if s.isFullyIdle() {
+		if s.lz.enabled && batch == s.running && batch.Mode == Decode && s.lz.batch == nil {
+			s.adopt(batch)
+		}
+		// The rows the next fast pass states as dropped are those dropped after this pass.
+		s.lz.left = s.lz.left[:0]
+	case s.isFullyIdle():
 		s.onIdle()
 	}
 	s.last = batch
@@ -93,6 +104,10 @@ type Completion struct {
 	Emitted map[string]int
 	// FirstTokens are the requests whose first output token this pass produced.
 	FirstTokens []string
+	// Fast is set for a fast pass: Emitted, FirstTokens and Finished list only its events, and
+	// every request of the pass not in Fast.Except emitted one token (lazy.go). Except may list
+	// every request of the pass.
+	Fast *FastResult
 	// Finished are the requests that finished, with the reason SGLang gives and their output length.
 	Finished []FinishedReq
 }
@@ -120,6 +135,19 @@ func (s *Scheduler) Complete(l *Launched, accepted map[string]int) (c Completion
 		}
 		b = s.resultQueue[0]
 		s.resultQueue = s.resultQueue[1:]
+	}
+	if l.Fast != nil && l.Fast.pass.fast {
+		return s.fastComplete(b, l.Fast.pass), nil
+	}
+	s.slowCompleteBegin(b)
+	defer s.slowCompleteEnd(b)
+	if l.Fast != nil {
+		// A fast pass whose members were dissolved in flight: the per-step body processes it, and
+		// its requests are listed.
+		c.Fast = &FastResult{}
+		for _, r := range b.Reqs {
+			c.Fast.Except = append(c.Fast.Except, r.RID())
+		}
 	}
 	before := map[*Req]int{}
 	for _, r := range b.Reqs {
@@ -197,6 +225,11 @@ func (s *Scheduler) Finish(id string) {
 	end := func(r *Req) {
 		if r.RID() != id || r.Finished() {
 			return
+		}
+		if r.lz.on {
+			s.sync(r)
+			s.leave(r)
+			s.lz.finished++
 		}
 		r.FinishedReason = "abort"
 		r.C.Finished = true

@@ -282,6 +282,11 @@ type Record struct {
 	// Phase names the header phase the request belongs to. Empty when the header lists no
 	// phases; required when it does.
 	Phase string `yaml:"phase,omitempty"`
+	// TokenStream names the random-stream family the run that wrote the trace drew the
+	// request's token IDs from, as "<component>#<entity>"; the replay draws them from the same
+	// family, so it serves the same token IDs and not only the same counts. Empty when the
+	// writer drew none or when the reader's default family is the writer's.
+	TokenStream string `yaml:"token_stream,omitempty"`
 }
 
 // Status is how a request ended in the run or capture that wrote the trace.

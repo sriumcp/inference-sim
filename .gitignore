@@ -59,6 +59,7 @@ __pycache__/
 data/
 *.txt
 !testdata/bytegate/cases.txt
+!testdata/bytegate/replay-pairs.txt
 !substrate/tools/frontfit/requirements.txt
 
 # binaries

@@ -125,6 +125,7 @@ var traceRecordFields = map[string]FieldEntry{
 	"Status":           {FieldInert, "a measured outcome, carried to a re-export"},
 	"Adapter":          {FieldConsumed, "the LoRA adapter the request names"},
 	"Phase":            {FieldConsumed, "the phase the request is sent in (PhaseGate)"},
+	"TokenStream":      {FieldConsumed, "the stream family the run drew the request's token IDs from; replay draws the same IDs (INV-13, #3167); a malformed cell is refused"},
 	"ThinkTimeUs":      {FieldConsumed, "closed-loop think time before the round; negative is refused (check.DurationUs)"},
 	"InputTokensReset": {FieldConsumed, "accumulate replay re-seeds the session's context to this length; negative is refused"},
 }

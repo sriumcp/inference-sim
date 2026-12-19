@@ -211,3 +211,35 @@ func (t *SteadyTracker) Result(steady []string, r Result) (Result, error) {
 	slices.Sort(full.EmittedOrder)
 	return full, nil
 }
+
+// SteadyWindow is an optional capability of a delta engine: the engine's own bound on a window
+// of pure steady passes (RFC delta-engine-contract, H6 and H7). A driver that macro-steps reads it
+// to know, before scheduling, how many passes it may run without per-request work: each such
+// pass's batch is PureSteady and its result PureSteadyResult, so the pass changes no request but
+// by one token each, and only its price (from the engine's totals) differs pass to pass.
+type SteadyWindow interface {
+	// SteadyPasses is how many of the engine's next passes, from its next ScheduleDelta on, it
+	// promises are pure: each of those ScheduleDelta calls returns a PureSteady batch and that
+	// batch's CompleteDelta a PureSteadyResult. The promise holds only while nothing else reaches
+	// the engine: an Add, Finish, TransferDone, Deliver or wake between the calls voids it, and
+	// the driver asks again. The passes already in flight are not part of it. 0 promises nothing.
+	// It changes no state: calling it, or not, leaves every later batch and result as they were.
+	SteadyPasses() int
+}
+
+// PureSteady reports whether b, a batch ScheduleDelta returned, is a pure steady pass: it runs
+// its steady decoders only, none joining or leaving, and lists, preempts, finishes and starts
+// nothing.
+func PureSteady(b Batch) bool {
+	d := b.Steady
+	return d != nil && d.Count > 0 && len(d.Joined) == 0 && len(d.Left) == 0 && len(b.Reqs) == 0 &&
+		len(b.Preempted) == 0 && len(b.Finished) == 0 && len(b.TransfersStarted) == 0
+}
+
+// PureSteadyResult reports whether r, a result CompleteDelta returned, is a pure steady result:
+// every steady decoder of its pass emitted one token, not its first, and did not finish, and
+// nothing else happened.
+func PureSteadyResult(r Result) bool {
+	return r.Steady != nil && len(r.Steady.Except) == 0 && len(r.Emitted) == 0 && len(r.FirstTokens) == 0 &&
+		len(r.Finished) == 0 && len(r.KVEvents) == 0 && len(r.Handoffs) == 0
+}

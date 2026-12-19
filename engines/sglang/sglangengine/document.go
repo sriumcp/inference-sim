@@ -553,19 +553,53 @@ func classNanos(e kernel.StepEstimate) map[string]int64 {
 }
 
 // shape is the batch the cost model prices for a pass.
-func (p *pricer) shape(b engine.Batch) kernel.Batch {
+func (p *pricer) shape(b engine.Batch) kernel.Batch { return p.shapeTotals(b, nil) }
+
+// shapeTotals is shape for a pass whose steady decoders d states by totals (nil for none): they are
+// decode requests of the pass beside those it lists, and the CUDA graph bucket holds them all.
+func (p *pricer) shapeTotals(b engine.Batch, d *kernel.DecodeTotals) kernel.Batch {
 	kb := p.shapeOf(b)
-	decode := len(b.Reqs) > 0
+	n := len(b.Reqs)
+	if d != nil {
+		kb.Decodes = *d
+		n += d.Count
+	}
+	decode := n > 0
 	width := max(p.width, 1)
 	for _, r := range b.Reqs {
 		decode = decode && r.Tokens == width && r.Drafts == width-1
 	}
 	if decode && len(p.buckets) > 0 {
-		if padded, ok := lower.PadToBucket(len(b.Reqs), p.buckets); ok {
-			kb.PadTokens = (padded - len(b.Reqs)) * width
+		if padded, ok := lower.PadToBucket(n, p.buckets); ok {
+			kb.PadTokens = (padded - n) * width
 		}
 	}
 	return kb
+}
+
+// DecodeBounds implements core/sglang.TotalsPricer: the kernel's declared decode bounds, and false
+// when it cannot price decodes from totals. Totals state one-token decodes, so a pass whose decodes
+// carry drafts never states them so. A pricer that gathers the MoE input across attention-DP ranks
+// prices only through its group (StepTimesAcrossDPTotals), which sums the ranks' tokens, totals
+// included.
+func (p *pricer) DecodeBounds() ([]kernel.DecodeBound, bool) {
+	t, ok := p.k.(kernel.DecodeTotaler)
+	if !ok || p.width > 1 {
+		return nil, false
+	}
+	return t.DecodeBounds()
+}
+
+// StepTimeTotals implements core/sglang.TotalsPricer: StepTime of b's listed requests and the steady
+// decoders d states.
+func (p *pricer) StepTimeTotals(b engine.Batch, d *kernel.DecodeTotals) engine.Duration {
+	return max(engine.Duration(p.k.StepTime(p.shapeTotals(b, d)).NoOverlap.Microseconds()), 1)
+}
+
+// StepTimeClassesTotals implements core/sglang.TotalsPricer.
+func (p *pricer) StepTimeClassesTotals(b engine.Batch, d *kernel.DecodeTotals) (engine.Duration, map[string]int64) {
+	e := p.k.StepTime(p.shapeTotals(b, d))
+	return max(engine.Duration(e.NoOverlap.Microseconds()), 1), classNanos(e)
 }
 
 // kernelBatch is a rank's batch in a lock-step step and whether the rank ran requests.

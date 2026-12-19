@@ -1,0 +1,398 @@
+// Original to blis-sglang.
+
+package sglang
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
+	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
+
+	"github.com/inference-sim/inference-sim/engines/sglang/core/sched"
+)
+
+// The delta capability (engine.DeltaScheduler, engine.DeltaCompleter; RFC "delta engine contract",
+// SGLang). A pass states its steady decoders -- one-token decodes past their prompts, with no drafts
+// and no prefix lookup, that the previous non-empty pass also ran -- as a change to that pass, and a
+// result states that they each emitted one token. Not in SGLang, which hands every request of every
+// pass to its model runner: the departure is the form of the answer, never a decision. The
+// scheduler takes the same decisions in the same order whichever form the engine answers in.
+
+// TotalsPricer is a Pricer that prices a delta pass's steady decoders from their totals
+// (kernel.DecodeTotals) beside the requests it lists, exactly as it prices them listed.
+type TotalsPricer interface {
+	DecodeBounds() ([]kernel.DecodeBound, bool)
+	StepTimeTotals(b engine.Batch, d *kernel.DecodeTotals) engine.Duration
+	StepTimeClassesTotals(b engine.Batch, d *kernel.DecodeTotals) (engine.Duration, map[string]int64)
+}
+
+// deltaState is the engine's side of the capability.
+type deltaState struct {
+	// on is set by the first ScheduleDelta: the engine is driven by deltas for its life.
+	on bool
+	// prev is the previous non-empty pass's steady decoders; prevID that pass's ID.
+	prev   []*scripted
+	prevID engine.BatchID
+	cur    []*scripted
+	// bounds are the cost model's declared decode bounds (TotalsPricer).
+	bounds []kernel.DecodeBound
+	// free keeps completed passes' marks and totals for the passes after them.
+	freeSteady [][]bool
+	freeTotals []*kernel.DecodeTotals
+
+	// The event-driven passes (sched.Launched.Fast). prevAll is whether every request of the
+	// previous pass was steady; fastK counts the fast passes since the last split, whose steady
+	// decoders' marks are written at the next split (settle). set is the steady decoders' totals,
+	// kept per pass; gone holds the forgotten requests still in prev, by ID.
+	prevAll bool
+	fastK   int
+	set     steadySet
+	gone    map[string]*scripted
+}
+
+// DeltaReady implements engine.DeltaGate. The engine offers deltas when its cost model prices
+// steady decoders from totals, and it is a colocated engine whose decode passes run one token per
+// request: a P/D node's passes are read by its peer request by request, a pipeline-parallel
+// engine's by stage, and a verify pass carries drafts, which the contract's steady decoder has
+// none of (engine.SteadyDelta).
+func (e *Engine) DeltaReady() bool {
+	if e.pd != nil || e.cfg.PPSize > 1 || e.cfg.SpecNumDraftTokens > 0 {
+		return false
+	}
+	tp, ok := e.pricer.(TotalsPricer)
+	if !ok {
+		return false
+	}
+	_, ok = tp.DecodeBounds()
+	return ok
+}
+
+// ScheduleDelta implements engine.DeltaScheduler.
+func (e *Engine) ScheduleDelta(now engine.Time) (engine.Batch, error) {
+	if !e.delta.on {
+		if len(e.inFlight) > 0 || e.nextBatch > 0 {
+			return engine.Batch{}, errors.New("sglang: ScheduleDelta after Schedule: an engine is driven by deltas for its whole life or not at all")
+		}
+		if !e.DeltaReady() {
+			return engine.Batch{}, errors.New("sglang: ScheduleDelta of an engine that offers no deltas (DeltaReady)")
+		}
+		e.delta.on = true
+		e.delta.bounds, _ = e.pricer.(TotalsPricer).DecodeBounds()
+		e.delta.gone = map[string]*scripted{}
+		// The event-driven decode path where the scheduler runs it: SetFast refuses what it does
+		// not cover, which keeps the per-step path. The delta form is stated either way.
+		_ = e.sc.SetFast(true)
+	}
+	b, err := e.Schedule(now)
+	if err != nil {
+		return b, err
+	}
+	if b.Steady == nil {
+		// A schedule that launched nothing states an empty delta: the next pass is a delta against
+		// the last one issued still.
+		b.Steady = &engine.SteadyDelta{}
+	}
+	return b, nil
+}
+
+// CompleteDelta implements engine.DeltaCompleter.
+func (e *Engine) CompleteDelta(id engine.BatchID, outcome engine.Outcome, end engine.Time) (engine.Result, error) {
+	if !e.delta.on {
+		return engine.Result{}, errors.New("sglang: CompleteDelta of an engine not driven by deltas")
+	}
+	return e.Complete(id, outcome, end)
+}
+
+var (
+	_ engine.DeltaScheduler = (*Engine)(nil)
+	_ engine.DeltaCompleter = (*Engine)(nil)
+	_ engine.DeltaGate      = (*Engine)(nil)
+)
+
+// steadyEntry reports whether pass entry sc of request st can be a steady decoder.
+func (d *deltaState) steadyEntry(sc engine.Scheduled, st *scripted) bool {
+	return st != nil && d.prevID != 0 && st.inBatch == d.prevID && sc.Tokens == 1 && sc.Drafts == 0 &&
+		sc.CachedTokens == 0 && !sc.PrefixLookup && sc.PromptLen > 0 && sc.Computed >= sc.PromptLen
+}
+
+// split states pass b (its full list of entries, in pass order) as a delta: the steady decoders
+// leave Reqs for Steady. It returns the pass's steady marks, by entry, and their totals, for the
+// pricer and the pass's result.
+func (e *Engine) split(b *engine.Batch, sts []*scripted) ([]bool, *kernel.DecodeTotals) {
+	d := &e.delta
+	n := len(b.Reqs)
+	var steady []bool
+	if k := len(d.freeSteady); k > 0 && cap(d.freeSteady[k-1]) >= n {
+		steady = d.freeSteady[k-1][:n]
+		clear(steady)
+		d.freeSteady = d.freeSteady[:k-1]
+	} else {
+		steady = make([]bool, n)
+	}
+	var totals *kernel.DecodeTotals
+	if k := len(d.freeTotals); k > 0 {
+		totals = d.freeTotals[k-1]
+		d.freeTotals = d.freeTotals[:k-1]
+	} else {
+		totals = new(kernel.DecodeTotals)
+	}
+	d.settle()
+	d.set.reset(d.bounds)
+	d.cur = d.cur[:0]
+	var joined []engine.Scheduled
+	keep := b.Reqs[:0]
+	for i, sc := range b.Reqs {
+		st := sts[i]
+		if !d.steadyEntry(sc, st) {
+			if st != nil {
+				st.inBatch = b.ID
+			}
+			keep = append(keep, sc)
+			continue
+		}
+		st.inBatch = b.ID
+		if st.steadyIn != d.prevID || st.steadyComputed+1 != sc.Computed {
+			joined = append(joined, sc)
+			st.joinedIn = b.ID
+		}
+		st.steadyIn, st.steadyComputed = b.ID, sc.Computed
+		steady[i] = true
+		totals.Add(sc.Computed+1, d.bounds)
+		st.tix = d.set.add(sc.Computed + 1)
+		d.cur = append(d.cur, st)
+	}
+	clear(b.Reqs[len(keep):])
+	b.Reqs = keep
+	delta := &engine.SteadyDelta{Count: len(d.cur), Joined: joined}
+	for _, st := range d.prev {
+		// A decoder that stayed was marked for this pass with Computed one past; one that re-joined
+		// left first.
+		if st.steadyIn != b.ID || st.joinedIn == b.ID {
+			delta.Left = append(delta.Left, st.id)
+			st.inPrev = false
+			if d.gone[st.id] == st {
+				delete(d.gone, st.id)
+			}
+		}
+	}
+	for _, st := range d.cur {
+		st.inPrev = true
+	}
+	slices.Sort(delta.Left)
+	b.Steady = delta
+	d.prev, d.cur = d.cur, d.prev
+	d.prevID = b.ID
+	d.prevAll = len(b.Reqs) == 0 && delta.Count > 0
+	return steady, totals
+}
+
+// settle writes the marks the fast passes since the last split left unwritten: each steady decoder
+// of the last pass that did not leave ran in every one of them, one token further each.
+func (d *deltaState) settle() {
+	if d.fastK == 0 {
+		return
+	}
+	keep := d.prev[:0]
+	for _, st := range d.prev {
+		if st.leftFast {
+			continue
+		}
+		st.inBatch, st.steadyIn = d.prevID, d.prevID
+		st.steadyComputed += d.fastK
+		keep = append(keep, st)
+	}
+	clear(d.prev[len(keep):])
+	d.prev = keep
+	d.fastK = 0
+}
+
+// forgetSteady drops a request the engine is done with. One still in the steady set waits in gone for
+// the pass that states it left.
+func (e *Engine) forgetSteady(id string) {
+	if st := e.scripts[id]; st != nil && e.delta.on && st.inPrev {
+		e.delta.gone[id] = st
+	}
+	delete(e.scripts, id)
+}
+
+// fastSplit states a fast pass (sched.Launched.Fast) as a delta. When every request of the
+// previous pass was steady, the fast pass's requests are that pass's less the rows it dropped, each
+// one token further: the delta is a count and the leavers, and the totals advance in O(1). Otherwise
+// the pass is listed (sched.Scheduler.ForwardOf) and split as any pass is; every request of a fast
+// pass is a steady decoder of it.
+func (e *Engine) fastSplit(b *engine.Batch, l *sched.Launched) ([]bool, *kernel.DecodeTotals) {
+	d := &e.delta
+	if !d.prevAll {
+		l.Forward = e.sc.ForwardOf(l)
+		var sts []*scripted
+		b.Reqs, sts = e.scheduled(l.Forward)
+		steady, totals := e.split(b, sts)
+		// A request the previous pass did not run (it was a prefill) is listed: the result lists it.
+		if len(b.Reqs) > 0 {
+			e.fastListed = map[string]bool{}
+			for _, sc := range b.Reqs {
+				e.fastListed[sc.ID] = true
+			}
+		}
+		return steady, totals
+	}
+	delta := &engine.SteadyDelta{Count: l.Forward.BatchSize}
+	if len(l.Fast.Left) > 0 {
+		delta.Left = slices.Clone(l.Fast.Left)
+		slices.Sort(delta.Left)
+		for _, id := range l.Fast.Left {
+			// A dropped row finished, or finishes with the result in flight (it is still live).
+			st := e.scripts[id]
+			if st == nil {
+				st = d.gone[id]
+				delete(d.gone, id)
+			}
+			if st == nil || !st.inPrev {
+				panic(fmt.Sprintf("sglang: fast pass %d drops %s, which was no steady decoder of the pass before", b.ID, id))
+			}
+			st.leftFast, st.inPrev = true, false
+			d.set.remove(st.tix)
+		}
+	}
+	d.set.advance()
+	var totals *kernel.DecodeTotals
+	if k := len(d.freeTotals); k > 0 {
+		totals = d.freeTotals[k-1]
+		d.freeTotals = d.freeTotals[:k-1]
+	} else {
+		totals = new(kernel.DecodeTotals)
+	}
+	d.set.totals(totals)
+	if totals.Count != delta.Count {
+		panic(fmt.Sprintf("sglang: fast pass %d runs %d requests, the steady set holds %d", b.ID, delta.Count, totals.Count))
+	}
+	b.Steady = delta
+	d.prevID = b.ID
+	d.fastK++
+	return nil, totals
+}
+
+// recycle keeps a completed pass's marks and totals for later passes.
+func (d *deltaState) recycle(f *flight) {
+	if f.steady != nil {
+		d.freeSteady = append(d.freeSteady, f.steady[:0])
+	}
+	if f.totals != nil {
+		f.totals.Reset()
+		d.freeTotals = append(d.freeTotals, f.totals)
+	}
+	f.steady, f.totals = nil, nil
+}
+
+// steadyTotals is the totals of b's steady decoders, nil when b states none. A delta pass with
+// steady decoders is priced only from its totals.
+func (e *Engine) steadyTotals(b engine.Batch) *kernel.DecodeTotals {
+	if b.Steady == nil || b.Steady.Count == 0 {
+		return nil
+	}
+	for i := len(e.inFlight) - 1; i >= 0; i-- {
+		if f := e.inFlight[i]; f.id == b.ID && f.totals != nil {
+			return f.totals
+		}
+	}
+	panic(fmt.Sprintf("sglang: pass %d states %d steady decoders that are not in flight", b.ID, b.Steady.Count))
+}
+
+// coverFast states the result of fast pass f from the scheduler's events: every request of the pass
+// not in except emitted one token, not its first, and did not finish. The steady decoders among
+// except are the result's Except; a listed request not in except is stated in Emitted.
+func (e *Engine) coverFast(f *flight, except []string, res *engine.Result) {
+	if f.listed == nil {
+		except = slices.Clone(except)
+		slices.Sort(except)
+		res.Steady = &engine.SteadyResult{Except: except}
+		return
+	}
+	events := make(map[string]bool, len(except))
+	var steady []string
+	for _, id := range except {
+		events[id] = true
+		if !f.listed[id] {
+			steady = append(steady, id)
+		}
+	}
+	for id := range f.listed {
+		if !events[id] {
+			res.Emitted[id] = 1
+		}
+	}
+	slices.Sort(steady)
+	res.Steady = &engine.SteadyResult{Except: steady}
+}
+
+// cover states the result of a delta pass: each steady decoder that emitted exactly one token, not
+// its first, and did not finish is covered -- dropped from the requests the result lists -- and every
+// other steady decoder is Except, listed as any request is.
+func (e *Engine) cover(f *flight, res *engine.Result) {
+	finished := map[string]bool{}
+	for _, fin := range res.Finished {
+		finished[fin.ID] = true
+	}
+	first := map[string]bool{}
+	for _, id := range res.FirstTokens {
+		first[id] = true
+	}
+	var except []string
+	for i, s := range f.steady {
+		if !s {
+			continue
+		}
+		id := f.l.Forward.RIDs[i]
+		if n, ok := res.Emitted[id]; ok && n == 1 && !finished[id] && !first[id] {
+			delete(res.Emitted, id)
+			continue
+		}
+		except = append(except, id)
+	}
+	slices.Sort(except)
+	res.Steady = &engine.SteadyResult{Except: except}
+}
+
+// SteadyPasses implements engine.SteadyWindow: the scheduler's window of fast passes
+// (sched.Scheduler.SteadyPasses), when the last pass was itself stated by its steady decoders
+// alone, so the next fast pass states none joining; 0 otherwise.
+func (e *Engine) SteadyPasses() int {
+	if !e.delta.on || !e.delta.prevAll || len(e.pendingEv) > 0 {
+		return 0
+	}
+	// A pass in flight that was not fast restates the members' events when it completes.
+	for _, f := range e.inFlight {
+		if f.l.Fast == nil {
+			return 0
+		}
+	}
+	return e.sc.SteadyPasses()
+}
+
+var _ engine.SteadyWindow = (*Engine)(nil)
+
+// idle reports whether the engine holds no request and no pass in flight.
+func (e *Engine) idle() bool { return len(e.inFlight) == 0 && e.sc.Idle() }
+
+// sitOut is a group iteration this engine did not run, as a rank of an attention-DP group: its
+// steady decoders were not run by the group's last iteration, so they leave the group's steady set
+// now. It returns them, and forgets that its last pass ran them: its next pass lists them, and
+// they join the steady set from the pass after.
+func (e *Engine) sitOut() []string {
+	d := &e.delta
+	d.settle()
+	ids := make([]string, 0, len(d.prev))
+	for _, st := range d.prev {
+		ids = append(ids, st.id)
+		st.inPrev = false
+		if d.gone[st.id] == st {
+			delete(d.gone, st.id)
+		}
+	}
+	clear(d.prev)
+	d.prev = d.prev[:0]
+	d.prevID, d.prevAll = 0, false
+	return ids
+}
