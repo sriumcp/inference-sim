@@ -74,7 +74,7 @@ type deltaCase struct {
 func deltaCases(t *testing.T, seeds int) []deltaCase {
 	t.Helper()
 	files, _ := testgz.Glob(filepath.Join(goldenDir, "*.trace.json"))
-	// The hybrid configurations whose decode reads no recurrent state (no mamba extra buffer).
+	// The hybrid configurations, with and without the mamba extra buffer.
 	hybrid, _ := testgz.Glob(hybridGoldens)
 	files = append(files, hybrid...)
 	var out []deltaCase
@@ -89,9 +89,6 @@ func deltaCases(t *testing.T, seeds int) []deltaCase {
 			t.Fatalf("%s: %v", f, err)
 		}
 		c := tr.Config
-		if c.Mamba != nil && c.Mamba.ExtraBuffer {
-			continue
-		}
 		if c.SpecNumDraftTokens > 0 || c.PPSize > 1 || c.PD != nil || (c.DisaggregationMode != "" && c.DisaggregationMode != "null") ||
 			c.DisableOverlapAfterPrefill || len(c.EOSTokenIDs) == 0 {
 			continue
@@ -104,6 +101,14 @@ func deltaCases(t *testing.T, seeds int) []deltaCase {
 		t.Fatal("no recorded configuration to run")
 	}
 	return out
+}
+
+// servedLoop reports whether c runs under the loop overlap names. extra_buffer_lazy needs the
+// overlap loop: without it the ping-pong buffer holds one slot, and the lazy prealloc's other
+// slot does not exist (SGLang's get_mamba_tracking_slots and mamba_lazy_prealloc_at_boundary
+// index it too).
+func servedLoop(c deltaCase, overlap bool) bool {
+	return overlap || c.cfg.Mamba == nil || !c.cfg.Mamba.Lazy
 }
 
 // plannedRun is a deltaCase's inputs: arrivals by time, client ends by time.
@@ -177,6 +182,14 @@ type twinKit struct {
 	// state is the engine's state as a string; fast how many fast passes it ran.
 	state func(deltaTwin) string
 	fast  func(deltaTwin) int
+	// outcome is what a driver tells the engines a pass's verify accepted (nil: nothing), and
+	// rule the acceptance rule it states for steady drafters.
+	outcome func(engine.Batch) engine.Outcome
+	rule    *engine.SteadyOutcome
+	// scheduled and completed, when set, see each delta pass and its delta result with the full
+	// form the reference reading made of it.
+	scheduled func(delta engine.Batch)
+	completed func(delta, full engine.Result)
 }
 
 // engineKit is the kit of a single engine of c's configuration.
@@ -315,6 +328,17 @@ func runPairWindow(t *testing.T, c deltaCase, newPricer func() Pricer) (passes, 
 // runTwins is runPairWindow for the engines kit builds.
 func runTwins(t *testing.T, c deltaCase, kit twinKit) (passes, covered, fast, promised int) {
 	t.Helper()
+	defer func() {
+		// A path the port does not model, which it states by panic (a refusal), ends the case: the
+		// reference engine meets it first, and nothing past it is served.
+		if p := recover(); p != nil {
+			if m := fmt.Sprint(p); strings.Contains(m, "is not modelled") {
+				t.Logf("%s: ends at an unmodelled path after %d passes: %s", c.name, passes, m)
+				return
+			}
+			panic(p)
+		}
+	}()
 	pr := planRun(c)
 	// State is read at some steps only: a read writes every lazy request's fields, and the
 	// event-driven path must also hold over runs of passes no one reads.
@@ -331,12 +355,14 @@ func runTwins(t *testing.T, c deltaCase, kit twinKit) (passes, covered, fast, pr
 		t.Fatalf("%s: the engine offers no deltas", c.name)
 	}
 	delta := &fullOfDelta{deltaTwin: de}
+	delta.read.Rule = kit.rule
 	law := &windowLaw{}
 	law.void()
 	engines := []stepper{full, delta}
 	type pass struct {
 		id  engine.BatchID
 		end engine.Time
+		b   engine.Batch
 	}
 	inFlight := [2][]pass{}
 	now := engine.Time(0)
@@ -387,6 +413,9 @@ func runTwins(t *testing.T, c deltaCase, kit twinKit) (passes, covered, fast, pr
 				break
 			}
 			law.scheduled(t, c.name, step, delta.last)
+			if kit.scheduled != nil {
+				kit.scheduled(delta.last)
+			}
 			if st := delta.last.Steady; st != nil {
 				covered += st.Count
 			}
@@ -396,8 +425,8 @@ func runTwins(t *testing.T, c deltaCase, kit twinKit) (passes, covered, fast, pr
 				t.Fatalf("%s step %d: price %d (full) vs %d (delta)", c.name, step, p1, priced)
 			}
 			passes++
-			inFlight[0] = append(inFlight[0], pass{bs[0].ID, now + p1})
-			inFlight[1] = append(inFlight[1], pass{bs[1].ID, now + priced})
+			inFlight[0] = append(inFlight[0], pass{bs[0].ID, now + p1, bs[0]})
+			inFlight[1] = append(inFlight[1], pass{bs[1].ID, now + priced, bs[1]})
 			progressed = true
 		}
 		if peek.Intn(5) > 0 {
@@ -429,15 +458,22 @@ func runTwins(t *testing.T, c deltaCase, kit twinKit) (passes, covered, fast, pr
 		p := inFlight[0][0]
 		now = max(now, p.end)
 		var rs [2]engine.Result
+		var o engine.Outcome
+		if kit.outcome != nil {
+			o = kit.outcome(p.b)
+		}
 		for i, e := range engines {
 			var err error
-			rs[i], err = e.Complete(inFlight[i][0].id, engine.Outcome{}, now)
+			rs[i], err = e.Complete(inFlight[i][0].id, o, now)
 			if err != nil {
 				t.Fatalf("%s step %d: Complete: %v", c.name, step, err)
 			}
 			inFlight[i] = inFlight[i][1:]
 		}
 		law.completed(t, c.name, step, p.id, delta.lastRes)
+		if kit.completed != nil {
+			kit.completed(delta.lastRes, rs[1])
+		}
 		if a, b := sortedResult(rs[0]), sortedResult(rs[1]); !reflect.DeepEqual(a, b) {
 			t.Fatalf("%s step %d: result\nfull  %+v\ndelta %+v", c.name, step, a, b)
 		}
@@ -462,12 +498,25 @@ func runTwins(t *testing.T, c deltaCase, kit twinKit) (passes, covered, fast, pr
 // promised pass is PureSteady and its result PureSteadyResult unless an input arrived between.
 func TestDeltaEngineEqualsFullEngineStepByStep(t *testing.T) {
 	total, covered, fast, promised := 0, 0, 0, 0
+	var buf struct{ passes, fast, promised, bnd int }
 	for _, c := range deltaCases(t, 3) {
 		for _, overlap := range []bool{false, true} {
+			if !servedLoop(c, overlap) {
+				continue
+			}
 			c := c
 			c.cfg.EnableOverlap = overlap
 			c.name = fmt.Sprintf("%s/overlap=%v", c.name, overlap)
-			p, cv, f, w := runPairWindow(t, c, func() Pricer { return totalsFlat{} })
+			kit := engineKit(c, func() Pricer { return totalsFlat{} })
+			bnd, fastOf := 0, kit.fast
+			kit.fast = func(e deltaTwin) int {
+				bnd = e.(*Engine).sc.FastBoundaryRows()
+				return fastOf(e)
+			}
+			p, cv, f, w := runTwins(t, c, kit)
+			if m := c.cfg.Mamba; m != nil && m.ExtraBuffer {
+				buf.passes, buf.fast, buf.promised, buf.bnd = buf.passes+p, buf.fast+f, buf.promised+w, buf.bnd+bnd
+			}
 			total += p
 			covered += cv
 			fast += f
@@ -478,4 +527,50 @@ func TestDeltaEngineEqualsFullEngineStepByStep(t *testing.T) {
 		t.Fatalf("%d passes, %d steady decoders covered, %d fast passes, %d promised pure", total, covered, fast, promised)
 	}
 	t.Logf("%d passes, %d steady decoders covered, %d fast passes, %d promised pure", total, covered, fast, promised)
+	// The hybrid pools with the mamba extra buffer run the path, and their track boundaries are
+	// processed as events of fast passes.
+	if buf.fast == 0 || buf.promised == 0 || buf.bnd == 0 {
+		t.Fatalf("extra buffer: %+v", buf)
+	}
+	t.Logf("extra buffer: %d passes, %d fast, %d promised pure, %d boundary rows on fast passes", buf.passes, buf.fast, buf.promised, buf.bnd)
+}
+
+// GIVEN every recorded hybrid configuration with the mamba extra buffer (eager and lazy), its
+// track grid shrunk to a few tokens so that most passes hold rows at a track boundary or one
+// short of it, at page sizes 1 and 2, under both loops (the lazy form under overlap only)
+// WHEN a full engine and a delta engine are driven through the same random inputs
+// THEN every pass, price, result and the recurrent state (tracking slots, positions and lengths)
+// are equal; and fast passes process boundary rows as events, under promised windows.
+func TestDeltaEngineEqualsFullEngineAtTrackBoundaries(t *testing.T) {
+	var passes, fast, promised, bnd int
+	for _, c := range deltaCases(t, 2) {
+		m := c.cfg.Mamba
+		if m == nil || !m.ExtraBuffer {
+			continue
+		}
+		for _, g := range []struct{ grid, page int }{{2, 1}, {3, 1}, {4, 2}} {
+			for _, overlap := range []bool{false, true} {
+				if !servedLoop(c, overlap) {
+					continue
+				}
+				c := c
+				mc := *m
+				mc.TrackInterval, mc.StateChunkSize, mc.TreeSlotInterval = g.grid, g.grid, g.grid
+				c.cfg.Mamba, c.cfg.PageSize, c.cfg.EnableOverlap = &mc, g.page, overlap
+				c.name = fmt.Sprintf("%s/grid%d/page%d/overlap=%v", c.name, g.grid, g.page, overlap)
+				kit := engineKit(c, func() Pricer { return totalsFlat{} })
+				fastOf := kit.fast
+				kit.fast = func(e deltaTwin) int {
+					bnd += e.(*Engine).sc.FastBoundaryRows()
+					return fastOf(e)
+				}
+				p, _, f, w := runTwins(t, c, kit)
+				passes, fast, promised = passes+p, fast+f, promised+w
+			}
+		}
+	}
+	if fast == 0 || promised == 0 || bnd == 0 {
+		t.Fatalf("%d passes, %d fast, %d promised, %d boundary rows", passes, fast, promised, bnd)
+	}
+	t.Logf("%d passes, %d fast, %d promised pure, %d boundary rows on fast passes", passes, fast, promised, bnd)
 }

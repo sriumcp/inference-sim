@@ -85,6 +85,9 @@ func TestDPGroupDeltaEqualsFullGroupStepByStep(t *testing.T) {
 	methods := []string{BalanceRoundRobin, BalanceTotalRequests, BalanceTotalTokens}
 	for i, c := range deltaCases(t, 1) {
 		for _, overlap := range []bool{false, true} {
+			if !servedLoop(c, overlap) {
+				continue
+			}
 			c := c
 			dp, method := 2+i%3, methods[i%len(methods)]
 			c.cfg.EnableOverlap = overlap
