@@ -37,25 +37,37 @@ func TestEngineDriver_DeltaEngineRunsAsItsFullForm(t *testing.T) {
 		cfg := enginetest.FIFOConfig{MaxRunning: rapid.IntRange(1, 6).Draw(rt, "running"),
 			TokenBudget: rapid.IntRange(1, 64).Draw(rt, "budget"), InFlight: rapid.IntRange(1, 2).Draw(rt, "inFlight"),
 			StepBaseUs: int64(rapid.IntRange(1, 50).Draw(rt, "base")), StepPerTokenUs: int64(rapid.IntRange(0, 3).Draw(rt, "perToken"))}
-		dcfg := EngineDriverConfig{Horizon: 1 << 40,
+		// A horizon inside the run ends it with steady decoders mid-run and batches in flight.
+		horizon := int64(1 << 40)
+		if rapid.Bool().Draw(rt, "cut") {
+			horizon = int64(rapid.IntRange(1, 4000).Draw(rt, "horizon"))
+		}
+		dcfg := EngineDriverConfig{Horizon: horizon,
 			OutputTokenProcessingTime: int64(rapid.IntRange(0, 5).Draw(rt, "otp")),
 			ResumeGapFromLastToken:    rapid.Bool().Draw(rt, "resumeGap"),
 			ApplyAtStepStart:          cfg.InFlight == 1 && rapid.Bool().Draw(rt, "applyAtStart")}
 		type arrival struct {
 			at          int64
 			prompt, out int
+			deadline    int64
 		}
 		var arr []arrival
 		var at int64
 		for i, n := 0, rapid.IntRange(1, 10).Draw(rt, "requests"); i < n; i++ {
 			at += int64(rapid.IntRange(0, 300).Draw(rt, "gap"))
-			arr = append(arr, arrival{at, rapid.IntRange(1, 40).Draw(rt, "prompt"), rapid.IntRange(1, 40).Draw(rt, "output")})
+			a := arrival{at: at, prompt: rapid.IntRange(1, 40).Draw(rt, "prompt"), out: rapid.IntRange(1, 40).Draw(rt, "output")}
+			if rapid.IntRange(0, 3).Draw(rt, "timesOut") == 0 {
+				// A timeout, often while the request decodes steadily.
+				a.deadline = at + int64(rapid.IntRange(1, 3000).Draw(rt, "deadline"))
+			}
+			arr = append(arr, a)
 		}
 		run := func(eng engine.Engine) (*EngineDriver, []*Request) {
 			d := NewEngineDriver(eng, dcfg)
 			var reqs []*Request
 			for i, a := range arr {
-				r := &Request{ID: fmt.Sprintf("r%02d", i), InputTokens: tokens(a.prompt), OutputTokens: tokens(a.out), ArrivalTime: a.at}
+				r := &Request{ID: fmt.Sprintf("r%02d", i), InputTokens: tokens(a.prompt), OutputTokens: tokens(a.out), ArrivalTime: a.at,
+					Deadline: a.deadline}
 				reqs = append(reqs, r)
 				d.InjectArrival(r)
 			}

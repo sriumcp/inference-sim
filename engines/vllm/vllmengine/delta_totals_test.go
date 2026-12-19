@@ -158,6 +158,9 @@ func lockstepPrices(t *testing.T, ref, del engine.Engine, ds engine.DeltaSchedul
 }
 
 func sortedReqs(b engine.Batch) []engine.Scheduled {
+	if len(b.Reqs) == 0 {
+		return nil
+	}
 	out := slices.Clone(b.Reqs)
 	slices.SortFunc(out, func(x, y engine.Scheduled) int { return strings.Compare(x.ID, y.ID) })
 	return out
