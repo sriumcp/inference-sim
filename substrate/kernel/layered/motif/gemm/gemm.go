@@ -1,8 +1,11 @@
 // Original to blis. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2, Layer 3).
 // Ports breadth/lower_gemm.py gemm() on its generic (cuBLAS) path, gemm_dtype bfloat16 and
 // kernel_source torch.nn.functional.linear, collection vllm/0.31.0 (the GEMM_COLL of
-// step/recipes/vllm-0.35.0.py), with gemm_hw.py phi's candidate geometry and gemm.py copies(), at
-// round 3 (88021c79a). The candidates are lowering/cublas_bf16.md's alternatives.
+// step/recipes/vllm-0.35.0.py), with gemm_hw.py phi's candidate geometry, at round 3 (88021c79a),
+// in the step context step/compose.py sets: every layer has its own weights, so none is L2-resident
+// between launches (compose.py overrides gemm.copies with 1e6 copies, and lower_gemm's residency
+// hit 1/(1 + (wset/50e6)^8) is then 0 to the last bit for any K*N >= 4096: HBM is all the bytes).
+// The candidates are lowering/cublas_bf16.md's alternatives.
 
 // Package gemm is Layer 3 for the dense GEMMs: the launches one candidate configuration of a
 // closed-library GEMM issues for a problem.
@@ -36,12 +39,6 @@ const (
 	// reduceOcc its resident CTAs per SM.
 	reduceElems = 4096
 	reduceOcc   = 8
-	// weightCopies is the weight copies the vLLM GEMM collector's timed replay cycles through, all
-	// sharing one input (gemm.py copies, vllm collections; bf16): the L2-residency working set.
-	weightCopies = 6
-	// residentBytes is the L2 size the residency term compares that working set to
-	// (lower_gemm.py L2_BYTES = 50e6, lowering/hopper_facts.md).
-	residentBytes int64 = 50_000_000
 )
 
 // Valid is whether instance inst can run a problem of depth k: no split, or each split's depth
@@ -82,13 +79,12 @@ func Cublas(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	if sp > 1 {
 		u += 2 * sp * m * n * partialBytes
 	}
-	wset := weightCopies*k*n*bf16Bytes + m*k*bf16Bytes + out
 	l2 := max(units*(bm+bn/mcB)*bk*nk*bf16Bytes+out, u)
 
 	w := motif.NewWork()
 	w.Grid, w.Units = float64(units), float64(units)
 	w.TCBF16 = float64(2 * bm * bn * bk * nk)
-	w.HBM = float64(u) * missed(wset, residentBytes)
+	w.HBM = float64(u) // cold weights: every byte from HBM
 	w.L2 = float64(l2)
 	w.Graph = motifs.Graph(&s)
 	dst = append(dst, w)
@@ -103,15 +99,6 @@ func Cublas(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 		dst = append(dst, r)
 	}
 	return dst, nil
-}
-
-// missed is the share of the bytes that miss L2: 1 - 1/(1 + (wset/l2)^8), a smooth step at the L2
-// size (lower_gemm.py), in round 3's order of operations.
-func missed(wset, l2 int64) float64 {
-	x := ratio(wset, l2)
-	x2 := x * x
-	x4 := x2 * x2
-	return 1 - 1/(1+x4*x4)
 }
 
 func ratio(a, b int64) float64 { return float64(a) / float64(b) }
