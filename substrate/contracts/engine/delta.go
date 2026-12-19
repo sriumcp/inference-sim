@@ -1,0 +1,202 @@
+package engine
+
+import (
+	"fmt"
+	"slices"
+	"sort"
+)
+
+// The delta capability (RFC "delta engine contract", H2). Most of an engine's steps differ from
+// the one before only by "every decoder advanced one token" plus a few events. An engine may say
+// so instead of listing every request: ScheduleDelta returns a Batch whose Steady states its steady
+// decoders as a change to its previous batch, and CompleteDelta a Result whose Steady states that
+// they each emitted one token. Nothing engine-specific crosses: the delta names requests and token
+// counts only. The full-batch methods stay, and a simulator that does not use the capability is
+// served exactly as before.
+//
+// A steady decoder of a batch is a request the batch runs for exactly one token, as a decode past
+// its prompt (Computed >= PromptLen > 0), with no drafts, no prefix-cache lookup and no cached
+// tokens, which the engine's previous non-empty batch also ran. Which requests an engine calls
+// steady is its choice within that definition; it may list any of them in Reqs instead.
+
+// DeltaScheduler is an engine that can state a batch as a delta. ScheduleDelta is Schedule, except
+// that the returned Batch's Steady is set: Reqs lists only the batch's requests that are not
+// steady, and Steady the change in the steady set since the engine's previous non-empty batch.
+type DeltaScheduler interface {
+	ScheduleDelta(now Time) (Batch, error)
+}
+
+// DeltaCompleter is an engine that can state a result as a delta. CompleteDelta is Complete for a
+// batch ScheduleDelta returned, except that the Result's Steady is set: each of the batch's steady
+// decoders not in Steady.Except emitted exactly one output token, was not its first and did not
+// finish, and appears nowhere else in the Result.
+type DeltaCompleter interface {
+	CompleteDelta(id BatchID, outcome Outcome, end Time) (Result, error)
+}
+
+// Deltas returns e's delta capability, or nils when it has none. An engine that implements one
+// of the two interfaces without the other is refused: a simulator could not complete the batches
+// it scheduled. A simulator that uses the capability uses it for every Schedule and Complete of
+// the engine's life; an engine may refuse a mix.
+func Deltas(e Engine) (DeltaScheduler, DeltaCompleter, error) {
+	s, okS := e.(DeltaScheduler)
+	c, okC := e.(DeltaCompleter)
+	switch {
+	case okS && okC:
+		return s, c, nil
+	case okS || okC:
+		return nil, nil, fmt.Errorf("engine %T implements only one of DeltaScheduler and DeltaCompleter", e)
+	}
+	return nil, nil, nil
+}
+
+// SteadyDelta is a batch's steady decoders, stated as the change since the engine's previous
+// non-empty batch (the previous batch ScheduleDelta returned that ran a request). A steady decoder
+// of the previous batch that is steady again runs one token at Computed one past its previous
+// entry, with the same PromptLen.
+type SteadyDelta struct {
+	// Count is how many steady decoders the batch runs.
+	Count int
+	// Joined are the batch's steady decoders that were not steady in the previous batch, each as
+	// the full batch lists it.
+	Joined []Scheduled
+	// Left are the previous batch's steady decoders that are not steady in this one, ascending.
+	// A request that left may still run in this batch, listed in Reqs.
+	Left []string
+}
+
+// SteadyResult states, on a Result of a delta batch, that each of the batch's steady decoders
+// emitted exactly one output token, except those in Except.
+type SteadyResult struct {
+	// Except are the batch's steady decoders the statement does not cover, ascending. Their
+	// output, first token and finish are stated in Emitted, EmittedOrder, FirstTokens and
+	// Finished, as any other request's are.
+	Except []string
+}
+
+// SteadyTracker turns the delta batches and results of one engine into the full forms the
+// full-batch methods would have returned. It is the reference reading of the delta contract: a
+// simulator that needs a full batch, and every test of an engine's deltas, reads through it. It
+// checks each delta against the steady set it holds and refuses one that cannot apply.
+type SteadyTracker struct {
+	members []Scheduled    // the previous non-empty batch's steady decoders, as that batch ran them
+	index   map[string]int // ID -> position in members
+}
+
+// Batch returns the full form of delta batch b: b with its steady decoders listed in Reqs after
+// its own requests, in the tracker's order, and Steady nil. steady is the IDs of those decoders,
+// ascending, for Result. A batch with no Steady is returned as it is.
+func (t *SteadyTracker) Batch(b Batch) (full Batch, steady []string, err error) {
+	if b.Steady == nil {
+		return b, nil, nil
+	}
+	d := b.Steady
+	if len(b.Reqs) == 0 && d.Count == 0 {
+		// An empty batch: the previous non-empty batch stays the reference.
+		if len(d.Joined) > 0 || len(d.Left) > 0 {
+			return Batch{}, nil, fmt.Errorf("steady delta: an empty batch states joins or leaves")
+		}
+		full = b
+		full.Steady = nil
+		return full, nil, nil
+	}
+	if t.index == nil {
+		t.index = map[string]int{}
+	}
+	if !sort.StringsAreSorted(d.Left) {
+		return Batch{}, nil, fmt.Errorf("steady delta: Left is not ascending")
+	}
+	for _, id := range d.Left {
+		if _, ok := t.index[id]; !ok {
+			return Batch{}, nil, fmt.Errorf("steady delta: %q left the steady set without being in it", id)
+		}
+		t.remove(id)
+	}
+	for i := range t.members {
+		t.members[i].Computed++
+	}
+	for _, s := range d.Joined {
+		if _, ok := t.index[s.ID]; ok {
+			return Batch{}, nil, fmt.Errorf("steady delta: %q joined the steady set it is in", s.ID)
+		}
+		if s.Tokens != 1 || s.Drafts != 0 || s.CachedTokens != 0 || s.PrefixLookup || s.PromptLen <= 0 || s.Computed < s.PromptLen {
+			return Batch{}, nil, fmt.Errorf("steady delta: %q joined as %+v, which is no steady decoder", s.ID, s)
+		}
+		t.index[s.ID] = len(t.members)
+		t.members = append(t.members, s)
+	}
+	if len(t.members) != d.Count {
+		return Batch{}, nil, fmt.Errorf("steady delta: Count %d, but the steady set holds %d", d.Count, len(t.members))
+	}
+	full = b
+	full.Steady = nil
+	full.Reqs = make([]Scheduled, 0, len(b.Reqs)+len(t.members))
+	full.Reqs = append(full.Reqs, b.Reqs...)
+	for _, s := range b.Reqs {
+		if _, ok := t.index[s.ID]; ok {
+			return Batch{}, nil, fmt.Errorf("steady delta: %q is both steady and listed", s.ID)
+		}
+	}
+	full.Reqs = append(full.Reqs, t.members...)
+	steady = make([]string, len(t.members))
+	for i, s := range t.members {
+		steady[i] = s.ID
+	}
+	slices.Sort(steady)
+	return full, steady, nil
+}
+
+func (t *SteadyTracker) remove(id string) {
+	i := t.index[id]
+	last := len(t.members) - 1
+	t.members[i] = t.members[last]
+	t.index[t.members[i].ID] = i
+	t.members = t.members[:last]
+	delete(t.index, id)
+}
+
+// Result returns the full form of r, the result of the batch whose steady decoders are steady
+// (Batch's second return): each covered decoder added to Emitted with one token, and EmittedOrder
+// rebuilt ascending. A result with no Steady is returned as it is.
+func (t *SteadyTracker) Result(steady []string, r Result) (Result, error) {
+	if r.Steady == nil {
+		return r, nil
+	}
+	except := r.Steady.Except
+	if !sort.StringsAreSorted(except) {
+		return Result{}, fmt.Errorf("steady result: Except is not ascending")
+	}
+	full := r
+	full.Steady = nil
+	full.Emitted = make(map[string]int, len(r.Emitted)+len(steady))
+	for id, n := range r.Emitted {
+		full.Emitted[id] = n
+	}
+	covered := map[string]bool{}
+	for _, id := range steady {
+		if _, ok := slices.BinarySearch(except, id); ok {
+			continue
+		}
+		if _, ok := r.Emitted[id]; ok {
+			return Result{}, fmt.Errorf("steady result: covered decoder %q is also in Emitted", id)
+		}
+		covered[id] = true
+		full.Emitted[id] = 1
+	}
+	for _, id := range r.FirstTokens {
+		if covered[id] {
+			return Result{}, fmt.Errorf("steady result: covered decoder %q has its first token", id)
+		}
+	}
+	for _, f := range r.Finished {
+		if covered[f.ID] {
+			return Result{}, fmt.Errorf("steady result: covered decoder %q finished", f.ID)
+		}
+	}
+	full.EmittedOrder = make([]string, 0, len(full.Emitted))
+	for id := range full.Emitted {
+		full.EmittedOrder = append(full.EmittedOrder, id)
+	}
+	slices.Sort(full.EmittedOrder)
+	return full, nil
+}

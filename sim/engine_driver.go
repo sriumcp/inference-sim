@@ -241,6 +241,8 @@ type EngineDriver struct {
 	// mirroring the normal driver's inFlight/driverStepEnd.
 	leader        *EngineDriver
 	members       []*EngineDriver
+	// delta drives an engine that states deltas (deltaDriver).
+	delta deltaDriver
 	groupInFlight []groupBatch
 }
 
@@ -275,6 +277,71 @@ type driverReq struct {
 type driverBatch struct {
 	b   engine.Batch
 	end int64
+	// steady are the batch's steady decoders when the engine stated it as a delta (deltaDriver),
+	// for the full form of its result.
+	steady []string
+}
+
+// deltaDriver is how a driver drives an engine that states its batches and results as deltas
+// (engine.DeltaScheduler and engine.DeltaCompleter): it asks for deltas and reads them back in
+// their full forms through one SteadyTracker, so everything downstream of Schedule and Complete
+// is the full-batch code. Only an engine of its own uses it: a data-parallel group's ranks step
+// in lockstep through the full methods.
+type deltaDriver struct {
+	decided bool
+	s       engine.DeltaScheduler
+	c       engine.DeltaCompleter
+	tracker engine.SteadyTracker
+}
+
+// deltas reports whether d drives its engine by deltas. It decides once, at the first step, when
+// the driver's group membership is settled, and keeps the answer for the engine's life (the
+// contract: deltas for every Schedule and Complete, or none).
+func (d *EngineDriver) deltas() bool {
+	if !d.delta.decided {
+		d.delta.decided = true
+		if d.leader == nil && len(d.members) == 0 {
+			// NewEngineDriver refused an engine with half the capability.
+			d.delta.s, d.delta.c, _ = engine.Deltas(d.eng)
+		}
+	} else if d.delta.s != nil && (d.leader != nil || len(d.members) > 0) {
+		panic("engine driver: an engine driven by deltas joined a data-parallel group")
+	}
+	return d.delta.s != nil
+}
+
+// scheduleBatch is the engine's next batch in its full form, with its steady decoders when the
+// engine stated it as a delta.
+func (d *EngineDriver) scheduleBatch(now int64) (engine.Batch, []string, error) {
+	if !d.deltas() {
+		b, err := d.eng.Schedule(now)
+		return b, nil, err
+	}
+	b, err := d.delta.s.ScheduleDelta(now)
+	if err != nil {
+		return b, nil, err
+	}
+	full, steady, err := d.delta.tracker.Batch(b)
+	if err != nil {
+		panic(fmt.Sprintf("engine driver: ScheduleDelta at %d: %v", now, err))
+	}
+	return full, steady, nil
+}
+
+// completeBatch is the engine's result for a batch scheduleBatch returned, in its full form.
+func (d *EngineDriver) completeBatch(fb driverBatch, outcome engine.Outcome, end int64) (engine.Result, error) {
+	if !d.deltas() {
+		return d.eng.Complete(fb.b.ID, outcome, end)
+	}
+	res, err := d.delta.c.CompleteDelta(fb.b.ID, outcome, end)
+	if err != nil {
+		return res, err
+	}
+	full, err := d.delta.tracker.Result(fb.steady, res)
+	if err != nil {
+		panic(fmt.Sprintf("engine driver: CompleteDelta(%d) at %d: %v", fb.b.ID, end, err))
+	}
+	return full, nil
 }
 
 // stagedBatch is a pipelined runner step's sampling requests, the requests its schedule freed
@@ -289,6 +356,9 @@ type stagedBatch struct {
 func NewEngineDriver(eng engine.Engine, cfg EngineDriverConfig) *EngineDriver {
 	d := &EngineDriver{eng: eng, cfg: cfg, Horizon: cfg.Horizon, Metrics: NewMetrics(),
 		reqs: map[string]*driverReq{}}
+	if _, _, err := engine.Deltas(eng); err != nil {
+		panic(fmt.Sprintf("engine driver: %v", err))
+	}
 	// The engine states the admission queue in its plan; an engine that states none, or one with
 	// no servers, has requests wait only their delay.
 	if p, ok := eng.(engine.Planned); ok {
@@ -713,7 +783,7 @@ func (e *driverStepEnd) run(d *EngineDriver) {
 	}
 	fb := d.inFlight[0]
 	d.inFlight = d.inFlight[1:]
-	res, err := d.eng.Complete(fb.b.ID, d.outcome(fb.b), e.at)
+	res, err := d.completeBatch(fb, d.outcome(fb.b), e.at)
 	if err != nil {
 		if d.engineRefused(err, e.at) {
 			return
@@ -831,7 +901,7 @@ func (d *EngineDriver) kick(now int64) {
 		return
 	}
 	for {
-		b, err := d.eng.Schedule(now)
+		b, steady, err := d.scheduleBatch(now)
 		if errors.Is(err, engine.ErrNoCapacity) {
 			break
 		}
@@ -859,7 +929,7 @@ func (d *EngineDriver) kick(now int64) {
 		d.noteStep(now)
 		d.admit(b, now, start)
 		if d.cfg.ApplyAtStepStart {
-			res, err := d.eng.Complete(b.ID, d.outcome(b), end)
+			res, err := d.completeBatch(driverBatch{b: b, steady: steady}, d.outcome(b), end)
 			if err != nil {
 				if d.engineRefused(err, now) {
 					return
@@ -870,7 +940,7 @@ func (d *EngineDriver) kick(now int64) {
 			d.schedule(&driverStepEnd{at: end, applied: true})
 			continue
 		}
-		d.inFlight = append(d.inFlight, driverBatch{b: b, end: end})
+		d.inFlight = append(d.inFlight, driverBatch{b: b, end: end, steady: steady})
 		d.schedule(&driverStepEnd{at: end})
 	}
 	d.rearmWake(now)
