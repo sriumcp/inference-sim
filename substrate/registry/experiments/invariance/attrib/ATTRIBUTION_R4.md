@@ -1,0 +1,77 @@
+# Attribution of the remaining e2e error (round 4, W6a)
+
+Experiment-only. **Dev cells only** (round-3 `cells_dev.yaml`, θ of record r11a); no held-out value was opened. The
+round-4 cells (`cells_r4_dev.yaml`) have no hook runs yet; section 4 says which findings carry over to them.
+Scripts: `attrib/decompose.py` (per-family signatures, Σ|err| shares, rerun comparison), `attrib/stepmix.py`
+(step-kind decomposition from each Result's `reports.engine.cluster.class_shares`), `attrib/test_forwarding.py`.
+Inputs: `e2e/results/score-dev-r11a.json`, `hook-dev-r11a/`, `baseline-dev-ir2/`, and the counterfactual rerun
+`score-dev-a1fwd.json` (fix A1, snapshot `91ba96bd7`).
+
+## 1. The suspected driver, tested
+
+"Prefill-carrying steps are priced too cheap under load": **true, but not as a general mixed-step or composition
+error.** `stepmix.py` compares hook and BLIS-today mean step times per step kind on the same cells (BLIS today gets the
+TTFT of these families right at c <= 4):
+
+| family | mixed-step hook / BLIS | decode-step hook / BLIS |
+|---|---|---|
+| gpt-oss (all versions, TP1-TP4) | **0.52-0.65** | 0.86-1.02 |
+| MiniMax-M3 TP4 / TP8 | **0.56 / 0.65** | 0.91 / 0.85 |
+| DSV4 v0.25.1 TP8 | **0.37** | 1.25 |
+| Kimi-K2.5, MiniMax-M2.5, Qwen3.5, Gemma-4, DSV4 v0.21 | 0.9-1.16 | 0.37-1.36 |
+
+The under-pricing sits in three families, with three different causes (A1, A4, A3 below); every other family's
+prefill-carrying steps are priced like BLIS today. Two more checks rule out host and client terms as the cause at low
+load. (1) The gpt-oss TTFT deficit at c4 grows with ISL and shrinks with TP (8k minus 1k: 20, 12, 8.5, 6.5 us/token at
+TP1/2/4/8), so it is device work. (2) After fix A1, gpt-oss TP1 8k c4 TTFT is 355.9 ms against 352.6 measured, which
+leaves at most a few ms for tokenization, IPC, detokenization and the client (mechanism (c)/(d) at low load).
+
+## 2. Ranked mechanisms
+
+Rank = error reduction x cells. "Share" is the mechanism's cells' share of Σ|err| on the metrics it moves (an upper
+bound on its gain, additive across disjoint rows; `decompose.py`). "Rerun" is a real counterfactual.
+
+| # | mechanism | layer | owner | cells | evidence | estimated gain | proposed fix |
+|---|---|---|---|---|---|---|---|
+| 1 | **A1 run's MoE backend never reached the recipe.** `expressible()` drops env/keys BLIS can't state; the IR init is BLIS's. gpt-oss lost `VLLM_MXFP4_USE_MARLIN=1` (priced on OAI Triton, the run used Marlin MXFP4); M3's Marlin MxFp8 was never stated; MM2.5 TP4 lost `moe_backend=triton` + DeepGEMM/FI-blockscale env; `sampling` never forwarded | L6 config (harness) | **W6a, done** (`91ba96bd7`) | 65 IX (gpt-oss 43, M3 22) + MM2.5 12 | gpt-oss TP1 8k prefill: Triton 175 ms, Marlin 357 ms, measured c4 TTFT 353 ms; server.log names Marlin | share: IX TTFT 76%, tput 72%. Rerun: pending (gpt-oss TP1 8k c4 TTFT 355.9 vs 352.6 measured) | done: `stepir.py --recipe-settings`, run_e2e forwards what BLIS did not state; derived rule M3 marlin |
+| 2 | **A9 Marlin MXFP4 MoE decode over-priced** (exposed by A1). B=16 decode: Marlin 348 us/MoE layer (~37% of HBM peak for the ~620 MB of experts read) vs Triton 216 us; measured ITL matches the Triton-priced step | L3/L4 kernel (`lower_marlin`, guessed=1) | layered core | 43 gpt-oss (+M3 decode) | gpt-oss TP1 8k: after A1 ITL c4 +19%, c16 +37..+54%; no kernel rows exist for the gpt-oss MXFP4 Marlin path (oracle/mxfp4.py, I x128 / H x256); other Marlin MXFP4 families fit at 6.8-9.5% | ITL/TPOT/tput on gpt-oss back to the round-3 level or better (~IX ITL -3..-5 pts after A1) | kernel rows for Marlin MXFP4 MoE at M <= 64 on H200 (CI kernel bench); then fix the block_size_m / tile choice or the waves bandwidth term in `lower_marlin` |
+| 3 | **A10 CI admission at c128 (KV capacity, prefix-cache retention for hybrid attention)** | L6 scheduling / KV (BLIS core) + data | engines/vllm owner + data | 17 CI | both pricers miss CI TTFT the same way (gemma -50/-45, kimi -23/-15, gpt-oss -46/-27..-40, qwen3.5 -98/-98). Sim reps 2-3 hit 99% (gpt-oss) / 96-98% (qwen3.5) of the prefix; measured TTFT is 2x (gpt-oss) to 19x (qwen3.5) the sim's cold rep. Gemma/Kimi get no hits in sim and still queue less than measured | CI TTFT up to its whole 50% (A6 overlaps qwen3.5) | CI server.log (GPU KV cache size, prefix-cache hit rate per rep) settles it; the logs are 403 today (CONFIG_AUDIT). Then: the SWA/GDN prefix-hit rule (vLLM hybrid KV manager) and KV capacity at the pin |
+| 4 | **A4 M3 prefill kernels** (cute_dsl MoE priced as Triton; MXFP8 as bf16 over 1-byte weights; MSA lowered at v0.24 params; all guessed) | L3/L4 kernel | layered core | 22 IX | excess grows with ISL, ~1/TP; Marlin (A1) adds 70 ms at 8k (217 -> 288) but measured is 448-525 ms | IX TTFT share 29% before A1; residual after A1: pending rerun | kernel rows for MSA prefill and Marlin MxFp8 MoE at M >= 1k; CI trace tier for the op sequence of the custom image |
+| 5 | **A2 PIECEWISE decode host over-counted** (MM2.5 TP4). H = 14.2 ms > G = 8.05: `kv_write` carries the whole eager attention path, 41 units/layer (20 bindings + 21 frames at FRAME_UNIT 1, each 2.96 us) = 7.9 ms; piece glue 125 x 13 = 4.8 ms. Measured ITL 7.9-8.7 ms bounds H <= ~8 ms | L6 host counts + θ HostCPU (`t_frame`) | layered core | 12 IX | ITL +70..+85% at c1-c16 (BLIS +6..+11%); computed: frames at 0.03 unit (about 90 ns) give H = 6.2 ms, step = G = 8.05 ms | IX ITL share 31%, TPOT 25% | identify `t_frame` (rejected in round 3 for lack of identifiability) with a host-side CPU trace (py-spy/nsys CPU timeline) of one PIECEWISE decode step and one eager prefill step; DSV4 v0.21 eager prefill (currently right) is the counter-check |
+| 6 | **A7 Gemma-4 decode at B=128, d=512 FA4 fp8-KV dequant (guessed)** | L3/L4 kernel (attention) | layered core | 5 CI | hook decode 36.6 ms, BLIS 99.4 ms; measured ITL implies ~53 ms; global layers d 512 run FA4 SM90 fp8_kv_dequant, lowering guessed (`dep`, combine tile) | CI ITL share 62%, TPOT 62%, tput 45% | FA4 SM90 d=512 fp8-KV decode kernel rows |
+| 7 | **A5 TP8 MLA/EP decode over-priced** (Kimi-K2.5, DSV4 v0.21 at c >= 4) | L3/L4 kernel or collectives | layered core | 14 IX | decode hook/BLIS 1.10-1.36; ITL +9..+35% (BLIS -11..+5%) | IX ITL share 15% | per-op step attribution on FPM-style decode rows for an MLA model (none in dev); MLA decode + NCCL ~12 us fixed cost (ROUND3 §7.6) |
+| 8 | **A3 eager (compile-off, breakable) prefill host not counted** (DSV4 v0.25.1). 512-token chunk: G 72.7, H 20 ms; v0.21 prices about 228 ms/chunk from 3599 eager launches, and both measure about 230 ms. `compose` skips `piece_pyops` for breakable graphs and the recipe counts no per-module Python for compile-off prefill | L6 host counts (recipe) | layered core | 3 IX (+ r4 DSV4 cell) | TTFT -60%, mixed hook/BLIS 0.37 | IX TTFT share 5% | count the eager module-forward framework ops for compile-off prefill as v0.21's recipe does (code analysis, `vllm-0.25.1` recipe) |
+| 9 | **A6 run artifacts**: both pricers miss TTFT by >70% | client/run (d) | data / PREREG | 8 (4 IX, 4 CI) | identical-args neighbours differ 3x (gpt-oss TP1 8k c16: 1207 ms on v0.20.2 vs 374 ms on v0.21.0); server logs show 15-41 waiting requests at ~1% KV use (warm-up overlap or stalls) | IX TTFT share 11%; CI tput 51% (qwen3.5) | name them in the next PREREG amendment as not scoreable, or model the client's warm-up overlap; not a pricing fix |
+| 10 | **A8 MiniMax-M2.5 TTFT low in both pricers** (-11..-38%) | open (L6 host or scheduling) | open | 18 IX | mixed-step hook/BLIS 0.91-1.15, so not step-model specific; TP4 1k c2: measured 105 ms vs 37 ms priced prefill | IX TTFT share 12% | price `[[8192,0]]` at TP4/TP8 against the c1 cell; check the untuned Triton config path for T > max_capture (eager) |
+
+(c) Host gaps between steps: no evidence of a missing inter-step gap at low load (gpt-oss TTFT after A1 within 1%; the
+c4 decode deficit before A1 was the MoE backend). Under async scheduling the window is max(G, H + chain, update);
+A2 and A3 are where H is wrong, not the gap.
+(d) Client semantics: lengths, warm-up and concurrency follow the clients; the only client-side residual found is A6.
+
+## 3. Fix implemented (A1)
+
+`91ba96bd7`: `step/stepir.py --recipe-settings JSON` merges the run's unstatable engine keys and env into the settings
+the recipe resolves from; the IR keeps BLIS's init (so `CheckInit` is unchanged) and records them under
+`generator.recipe_settings`; they enter the IR cache key only when given (existing IRs keep their keys).
+`e2e/run_e2e.py forwarded_settings()` forwards everything `expressible()` dropped plus the cells' recipe-only
+settings (`sampling`, previously never forwarded). `e2e/derived_settings.yaml`: M3 `moe_backend: marlin` from its
+server.log. Tests: `attrib/test_forwarding.py` (5 tests, mutation-checked). No file under substrate/kernel,
+contracts, cmd or engines changed; BLIS-today pricing is untouched (R10). Merge: the experiment branch owner.
+
+Rerun (score-dev-a1fwd): pending; interim per-cell: gpt-oss TP1 8k c4 TTFT 182 -> 356 ms (meas 353), ITL 5.60 -> 7.49 ms (meas 6.31).
+
+## 4. Round-4 cells
+
+`cells_r4_dev.yaml` (8 vLLM CI at the pin, 18 SGLang) carries no gpt-oss Marlin env; A1's channel still matters
+there: the DSV4 r4 cell names `compilation_config.mode=0` as unexpressed, which it can now state and forward. A10
+(CI admission and prefix retention) applies to all 8 r4 CI cells; A3, A5 and A7 apply to the DSV4, MLA and attention
+families present. The SGLang cells need the SGLang recipe; none of the above was checked against SGLang.
+
+## 5. Data that would settle the open rows
+
+- Marlin MXFP4 MoE (gpt-oss path) kernel rows at M <= 64 (A9); MSA prefill and Marlin MxFp8 rows (A4); FA4 SM90
+  d=512 fp8-KV decode rows (A7).
+- A host-side CPU trace of one PIECEWISE decode and one eager prefill step (A2, A3; identifies `t_frame`).
+- vLLM CI server.log: KV cache size and per-repetition prefix-cache hit rate (A10).
+- The CI trace tier (DESIGN §8.2) for the M3 custom image's op sequence (A4).
