@@ -183,6 +183,61 @@ same vLLM decisions (`vllm/v1/core/sched/scheduler.py:817-1087, 2004-2041@3b3ffc
   lazily across a window (per-request state touched only at events) and scrapes answered as of
   their time, so that read-only scrapes stop bounding windows.
 
+**H7 Lazy steady decoders and as-of-t observations (step 7).** H6 measured that a window saves
+only the host loop's work: the engine still touches every running request every step
+(`sched.Scheduler.update`'s output append, the running loop, `vllm.Engine.apply`'s sampled list,
+`core.Core`'s Samples), and the router's 50 ms scrapes end most windows. H7 removes both, and
+only together do they pay.
+
+- **Contract, lazy advance (vLLM port, behind the delta capability):**
+  - a running request that is a steady decoder and quiet (`quietDecode`) is stored as
+    (base step s0, NumComputed c0, len(Output) o0); at step s it has NumComputed c0+(s-s0) and
+    Output o0+(s-s0) tokens, the tokens being its assigned outputs (`engine.Request.Output`),
+    which are known in advance;
+  - the scheduler keeps a min-heap of each lazy request's next event step: the first step its
+    `kv.Manager.DecodeQuiet` bound breaks (a new block, a block to cache, a window's skipped
+    block), its max_tokens or max_model_len cap, and its EOS (the last assigned token). A step
+    runs the per-request body (materialize, then vLLM's code) only for the requests whose event
+    step it is, in running order; every other steady decoder schedules one token, as now;
+  - per-step totals stay O(1): Count and Context advance by the steady count, Longest by one,
+    and each `DecodeBound`'s Bounded term by the decoders whose context crosses a multiple of
+    its Entry that step (a per-bound histogram of context mod Entry; a capped term leaves the
+    histogram at its cap step, which is an event);
+  - the sampled-request lists the engine and core build per step list only materialized
+    requests; covered (steady) decoders are counted, as the delta result already states them.
+- **Events that force materialization:** a request's own event step (above); preemption (victim
+  choice reads the running list's order, which is kept, and the victim's tokens); a finish,
+  abort or timeout; admission or re-admission; leaving the steady set (a prefill chunk, drafts,
+  a connector or Mamba group, a LoRA change); any reader of per-request state (`Snapshot`'s
+  per-request fields, KV events that carry token hashes, the driver's settle); the end of the run.
+  Features outside H3's event form keep materializing every step (no change for them).
+- **Contract, as-of-t observations:**
+  - the driver logs, per event it runs inside a window, the gauges a scrape reads (Waiting,
+    Running, KV blocks used and total, preemptions) with the event's time;
+    `EngineMetricsAt(t)` for t before the driver's clock answers from the log: the state after
+    the last event before t (cluster events win ties, BC-4), which is the per-step answer;
+  - a router scrape (a daemon `CallbackEvent` at `PriorityScrape`) then no longer bounds a
+    window. The cluster keeps a second heap of the times of every other cluster event (pushed
+    and popped in the main heap's order) and the window bound reads that one;
+  - guards, each a window bound: the gateway holds no request (a scrape cannot release one);
+    no hosted plugin; the engine publishes no family the log does not hold (`ScrapeEngineMetrics`,
+    offload and tiering series, LoRA info), else scrapes stay barriers; an event injected into an
+    instance before its clock panics (R1), never silently reorders.
+- **Evidence (planned):** the step-3 lockstep differential (`TestDeltaPathDifferential`) with the
+  lazy path on, comparing every batch, result, block ID and running order at every step; a rapid
+  property test with random arrivals and scrape intervals that the materialized state at every
+  observation equals the per-step state; INV-1, INV-6, INV-13; byte identity on the 19 cases;
+  a mutation per heap key, histogram term and guard.
+- **RESUME (state at the end of session 1):** done and pushed on `exp/macrostep`: H6 windows
+  (`sim/engine_driver_macro.go`, `sim/cluster/macro_step.go`), allocation cuts (client latency
+  views, `kv.blockSet`, block slabs), GC pacing (`cmd/blismain/gc.go`). Not started: H7 code.
+  Start with the as-of-t log and the second heap (driver and cluster only, testable with the
+  compat engine), then the lazy advance in `engines/vllm/core/sched` (fast.go, scheduler.go's
+  running loop and update), then `vllm/engine.go`'s apply and `core/engine.go`'s Samples. Bench
+  inputs: the 12 cases of the sim-speed bench plus replays of `run --trace-output` traces of
+  single_1k1k, conc256 and smallkv, and four feature cases (minimax-m2.5 DP2+EP, llama-70b with
+  pp: 2, granite-4.2-30b, gpt-oss with a 4-adapter LoRA config); judge by min-of-3 CPU time.
+
 ## 3. Trade-offs
 
 - **Interfaces at the coarse boundary, concrete slices inside.** I measured on Go 1.27,
@@ -223,4 +278,5 @@ H2 (delta contract)      no dependency; the driver adapter lands with it
 H4 (lazy outputs)        depends on H2
 H3 (vLLM event decode)   depends on H1, H2, H4
 H6 (macro-stepping)      depends on H3
+H7 (lazy steady, as-of-t) depends on H3, H6
 ```
