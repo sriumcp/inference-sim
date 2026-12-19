@@ -249,3 +249,267 @@ The maintainer allows H100 onboarding, which means a θ fit on H100 kernel data 
 
 - `cells_r4_dev.yaml`, `cells_r4_heldout.yaml`: metadata only. Each cell carries `measured.rows` (commit, distance to pin, date and image or run/artifact) and `split` (role, whether gated, architecture).
 - `make_cells_r4.py`: generates both files. It reads `perf_meta_h200.json`, which holds metadata rows only, and from the nightly zips only commit, branch, model, variant and shape keys.
+
+
+## Amendment 3 (2026-12-19): H100 and B200 hardware addendum (§10), before any H100 or B200 measured value was opened
+
+The dated addendum promised in §10. Where it conflicts with §1–§11 or amendment 2 **for H100 or
+B200**, this amendment wins. It changes no H200 cell, split, gate or fit.
+
+- **Base HEAD:** `ab30d1960ff0341fc50cef3d2e2d07074f7c6fa8` (exp/invariant-coefficients). The freeze
+  is the commit that adds this section; its hash is recorded in the file header by the next commit.
+- **Sources:** DATA_SURVEY_R4_HW.md (metadata only), DESIGN_R4.md §2.3, §2.7, §7.4 and §8.0, GATES.md
+  amendments 4, 7 and 8.
+- **Exposure at freeze.** No H100, B200 or B300 metric value (latency, throughput, TTFT, acceptance,
+  kernel time) has been read, in the survey (its exposure log) or in writing this amendment. Read
+  while writing it: the allowlisted metadata columns of `hw-vllm-ci/meta.json` (sha256
+  `3929a352…`); from the nightly zips, only `commit_sha`, `gpu_config`, `model`, `variant` and
+  `batch_size`; from the B200 weekly logs, `[METRIC]` label fields with every number redacted
+  (`sgl_metric_shape.py`); the H100 job lists; and the AISimulate snapshot's directory listing (file
+  counts and op directory names, no table).
+- **Earlier H100 contact, declared.** COEFFICIENTS.md uses published H100 figures (FA3 SFU rate,
+  nccl-tests issue 212, nccl-collectives-bench) as *physical ranges* for H200 θ. They are not
+  AISimulate rows, are not fitted to, and keep the same role here. `datasets/REPORT.md` describes
+  incidental H100 traces; none is used.
+
+### A3.1 Common rules (both GPUs)
+
+1. **Mac only** (DESIGN §8.0). Nothing runs on a GPU, Linux machine or GitHub Actions. L2 facts
+   for sm_90 and sm_100 come from the pinned shipped wheels parsed in Go; JIT kernels (Triton,
+   CuTe-DSL, FlashInfer JIT) from source and compiler rules, marked `estimated` where §8.0.3 says so.
+2. **θ is kernel-only** (DESIGN §2.3.2, amendment 2.1). One θ per GPU, fitted on that GPU's kernel
+   rows alone. No H100 or B200 e2e or step row enters any primary fit. The secondary joint fit of
+   amendment 2.2 is not run for H100 or B200 in round 4.
+3. **Kernel data, the only fit source:** AISimulate at `8ae6b65801c4993febb3c827a0e68518b20b379e`
+   (the snapshot the H200 θ used; GATES.md), `systems/data/h100_sxm` and `systems/data/b200_sxm`.
+   - **Tables:** exactly the union of `TABLES` in `breadth/lower_*.py` at the GPU's freeze commit,
+     the same set as H200. Op directories no lowering reads (for example `dsv41`, `mlp`,
+     `power_upstream`) and the non-table files in `b200_sxm` (`README.md`,
+     `vllm-0.25.0-collection*.{md,json}`, `vllm-0.25.0-failures.json.gz`) are not opened.
+   - **Collections:** every framework/version collection the lowering covers at the version that ran
+     it (GATES amendment 5). A collection with no lowering at its version is excluded and listed,
+     not lowered by analogy.
+   - **Excluded until a later dated amendment, declared before their values are opened:** the
+     2026-11 `ai-dynamo/aisim-data` collections (vLLM 0.32.0, SGLang 0.5.23; collectors
+     `4de994111`, `e22b5faed`, `381cc8516`, `7a601bcc2` are not in `timing_protocols.json`); the
+     SGLang kernel-bench nightly records (timing harness unaudited); and every source in
+     TRACE_SURVEY_R4.md (K1–K6). They stay unopened. They are not diagnostics in round 4.
+4. **Fit procedure (same as H200):** the PREREG3 §7 kernel term, i.e. Huber k = 3 on
+   log(pred/meas)/σ_family, equal weight per family and mean within family; the H200 sampler
+   (`--per-family 300 --folds 3 --starts 3 --stratify regimes`, seed 0); bounds from `launch.py`;
+   splits S1 (leave one collection out), S1b, S2 (leave one family out) and S3 (top decile); the
+   amendment-4 floor computed from that GPU's own identical-code collection pairs. Every θ term
+   passes amendment 8 with that GPU's cited physical range.
+   - **Initialisation:** the physical-range midpoints of COEFFICIENTS.md, not the H200 θ. A fit
+     started from θ_H200 is also run and reported. If the two reach different optima, the lower
+     loss is θ_GPU and both are reported.
+5. **Interpolation surfaces (DESIGN §2.7.2)** are keyed by L2 identity *and* hardware, so no H200
+   surface is reused on H100 or B200. A surface is admitted on H100 or B200 only if, on its own
+   kernel's rows of that GPU:
+   - leave-one-shape-out CV median |rel err| is below the θ-only model's by more than 0.674σ of
+     that family's floor;
+   - and its CV p90 is no worse.
+
+   All K-gates and H2 below are scored **θ-only, without surfaces**; results with surfaces are
+   reported beside them.
+6. **Order of work:**
+   1. H100 kernel rows are opened only after the H200 freeze (§8.2) has recorded its commit
+      `C_H200` and θ_H200 sha256.
+   2. H100 is fitted and scored at `C_H200` with L2–L6 untouched.
+   3. B200 work starts after the H100 report is committed.
+   4. Each GPU's freeze records the commit, the θ sha256 and the scoring driver.
+   5. Held-out e2e cells are scored once per (GPU, engine, source), after that freeze, with no re-run
+      after values are read.
+7. **Hopper byte-identity.** Every B200 change dispatches on the L2 identity (arch `sm_100`, cubin)
+   or on an L1 field, never on a GPU name. After any B200 change, every H200 and H100 kernel
+   prediction, and today's BLIS Results (R10), must be byte-identical. A change that alters a Hopper
+   price falls under A3.7.
+
+### A3.2 H100: the θ invariance test
+
+**Claim.** H100 SXM and H200 SXM are the same GH100 die: 132 SMs, the same tensor and FP32 peaks, the
+same boost clock (1.98 GHz, derived as in DATA_SURVEY_R4_HW §3) and NVLink 4. Pricing H100 therefore
+needs **only declared L1 differences and a refitted θ.**
+
+**Declared L1 spec fields that may differ** (catalog `h100.yaml`, with citations):
+- HBM bandwidth: 3.35 TB/s versus 4.8 TB/s;
+- memory capacity: 80 GB versus 141 GB, and the KV capacity derived from it (L6 reads it from L1);
+- memory technology: HBM3 versus HBM3e;
+- the host CPU record.
+
+Library versions are L2 identity, not L1. The NCCL 2.27.3 comm tables (H100) versus 2.26.2 (H200)
+are lowered at their own versions under A3.1.3.
+
+**Gates (H100):**
+
+| Gate | Definition |
+|---|---|
+| **H1** (L2–L6 unchanged) | A Mac test prices every (table, shape, collection) present for both GPUs at `C_H200`, substituting H100 L1 fields. Every launch's work vector, dispatch choice, operator shape and engine plan must be identical to H200's; only terms that read a field listed above may differ. Any L2–L6 edit made after an H100 kernel value is opened fails H1, and is reverted under A3.7. The residual it targeted stays in the error budget. |
+| **H2** (held-out kernel error within a margin of H200) | The comparison set is the (family, collection) pairs present on both GPUs; H200-only and H100-only collections are excluded and listed. Pooled: H100 K1 median S1 \|rel err\| over code-readable families ≤ max(1.25 × the H200 median, H200 median + 1.0 percentage point). The H200 median is taken from the frozen H200 result, not refitted. Per family: at least 80% of the compared families pass max(1.5 × H200 family median, H200 family median + 2 × 0.674σ_H100,family). S2 is reported in the same form, not gated. |
+| **H3** (θ agreement) | Terms are classed before the fit, by the COEFFICIENTS.md register as frozen at `C_H200`. (a) **Must agree:** dimensionless efficiencies against the device's own datasheet peak (`eps_*`, `eta_hbm`), the model-form `p`, and absolute rates of on-die units shared by the die (`sfu_rate`, `l2bw`, `bw_sm`, `t_chain`, `c_cta`, `t_launch`) and of NVLink 4 (`link_bw`, `link_alpha`, `nvls_bw`, `comm_bw_sm`). (b) **May differ, reported:** `lat` (it includes a DRAM round trip, and HBM3 differs from HBM3e). (c) **Host terms** (`t_host`, `t_pyop`) are compared only if both collections record the same host CPU SKU; otherwise they are reported but not tested. (d) **Not identified** by single-node kernel rows (`net_*`, `pcie_*`): excluded. A term added after this freeze is classed by the same rule in COEFFICIENTS.md before the H100 fit. **Agreement:** \|log θ_H100 − log θ_H200\| ≤ max(log 1.10, 2·√(se_H100² + se_H200²)), with se from the fit's reported posterior or bootstrap sd. H3 passes if every class-(a) term agrees. Failures are listed with their cause; none is "fixed" by refitting. |
+| **K1–K3 (H100)** | As in §5, on H100 rows: K1 median ≤ 8% on code-readable families; K2 at least 40 families within 2× their H100 floor; K3 no coefficient at a bound. |
+| **I0** (zero-shot, diagnostic) | θ_H200 with H100 L1 fields, no refit, scored on the H100 S1 test points. This is GATES split S4 (leave one SKU out). Reported, not gated. |
+
+**H100 e2e cells: held-out diagnostics, not gated.** The 8 cells in `cells_r4_hw_heldout.yaml`
+(role `heldout-diagnostic`) are listed below. All are SGLang, the catalog graph is used as named, and
+Qwen2-57B-A14B (not in the catalog) is excluded.
+
+| Source | Cells | Rows |
+|---|---|---|
+| **Nightly** | Llama-3.1-8B-Instruct TP1, random 4096/2048: offline (500 prompts, rate ∞) and online (100 prompts, Poisson 1/s), 5 commits each | 5 per cell |
+| | Mixtral-8x7B-Instruct TP2 (graph `mixtral-8x7b-v0.1`, same architecture): offline (300 prompts) and static bs 1 × 256/256, 6 commits each | 6 per cell |
+| **Weekly** | Llama-3.1-8B-Instruct TP1 static batch, bs 1/8/16/64 × 4096/512 (the test's first bs-1 run is its warm-up, not a row) | 2 per cell |
+
+Why they are diagnostic rather than gated:
+1. **None is within ±300 commits.** They sit at +891..+1792, which is ±1 release only.
+2. **No same-commit repeat exists,** so F1 cannot be measured. Only F2, an upper bound that includes
+   code drift, is available.
+3. **Two catalog models** mean a whole-model split leaves one model per side. A gate would then rest
+   on one model, of an architecture (8B dense, 8×7B MoE) unlike every H200 cell.
+4. **The H100 question is θ transfer.** It is tested at kernel level (H1–H3), where the data is rich.
+   Since L2–L6 are unchanged by claim, there is nothing to develop on H100 e2e. All 8 cells are
+   therefore held out: none is used for development, and all are scored once after the H100 freeze.
+
+They are reported against today's BLIS, with the F2 floor and the cell count. The metric mapping
+(bench_serving keys and the one-batch keys to BLIS metrics) is fixed from the pinned source before
+scoring, and unmapped keys are listed. Rows are limited to the survey's commits; later runs are not
+added.
+
+### A3.3 B200
+
+**Required new L3 motifs (DESIGN §7.4.4).** Each needs, before its fit:
+- a cited basis entry (PTX ISA, CUTLASS, DeepGEMM, FlashInfer or FA4 source at `file:line@commit`);
+- the L2 facts that select it (arch, kernel name or template parameters from the wheel or the
+  source);
+- a COEFFICIENTS.md entry for every new θ term (amendment 8, with B200 physical ranges).
+
+| Motif | Structure modelled | Families it prices |
+|---|---|---|
+| **M1 tcgen05 / TMEM** | Single-thread UMMA issue; accumulator in TMEM (alloc and dealloc, `tcgen05.ld` TMEM→RF epilogue traffic); CLC tile scheduling in place of the persistent scheduler | CUTLASS SM100, DeepGEMM SM100, cuBLAS sm100 kernels, CuTe-DSL GEMMs (incl. dual GEMM), grouped MoE GEMM |
+| **M2 2-CTA** | `cta_group::2` MMA: a CTA pair shares an operand, so per-CTA operand traffic and smem are halved for it and waves are counted over pairs; cluster multicast TMA | the same families, wherever the L2 facts show `cta_group::2` |
+| **M3 FP8/FP4 block scaling** | `kind::mxf8f6f4` / `mxf4nvf4` MMA at the dtype's datasheet peak (`TFlopsNVFP4` in `b200.yaml`); scale-factor bytes (UE8M0 per 32, E4M3 per 16) and their TMEM copy; activation-quantize kernels as streaming ops | dense and MoE FP4/FP8 GEMMs, NVFP4 and MXFP8 quantize |
+| **M4 new attention kernels** | TMEM-resident S/P; softmax and correction warpgroups; regime max over the QK/PV tensor work, `exp` (SFU) work, TMEM traffic and the KV read | TRT-LLM-gen FMHA and MLA cubins (via FlashInfer), CUTLASS SM100 FMHA, FlashAttention-4 (CuTe DSL), FlashMLA SM100 |
+
+- **Unchanged in kind:** elementwise, norm, RoPE, quantize-copy and copy kernels keep their Hopper
+  motifs, with B200 L1 bandwidth and θ.
+- **Fabric:** NVLink 5 and NVLS get their own `Fabric` θ, fitted on B200 comm rows; they are not
+  scaled from Hopper.
+- **Motif admission gate (M-gate).** A new motif is admitted only if its family's S1 median error on
+  B200 rows beats the nearest motif without the new structure (refitted on the same B200 rows) by
+  more than 0.674σ of the family floor. For M3, that baseline is M1 at the dtype peak with no
+  scale-factor terms. A motif that fails is not used; the fallback is used and reported.
+- **Families with no admitted motif** are excluded from K1–K3 (B200) and listed. Their launches are
+  priced from spec plus declared priors with trust `assumed` (D3). Each e2e report gives the share
+  of simulated step time priced as `assumed`.
+- **No B200 θ without all four groups.** If M1–M4 are not all admitted (or recorded as failed by the
+  M-gate) by the end of round 4, there is no B200 freeze: B200 held-out e2e stays sealed for a later
+  round rather than being scored with a partial core.
+
+**B200 θ:** fitted on `b200_sxm` kernel rows only, by A3.1.4.
+
+**B200 L1:** additive `b200.yaml` fields (TMEM per SM, SM count 148, clocks, L2, NVFP4/MXFP8 peaks,
+NVLink 5), with the citations listed in DATA_SURVEY_R4_HW §3.
+
+**B200 e2e cells** (`make_cells_r4.py --hw`):
+
+| Source | Engine | Workload | Dev | Held-out (gated) | Not gated |
+|---|---|---|---|---|---|
+| vLLM CI perf, device `b200` (perf-eval `a685abb5`, `workloads/*_b200.yaml`), commits `89994346` −62, `f07ca063` +61, `2ef14f90` +159, `b6ca270c` +187, `a7969e71` +276 | vLLM | random 8192/1024 | gpt-oss-120b TP1 c128 (15 rows); MiniMax-M3-NVFP4 TP2 c16 (13 rows) | **Qwen3.5-397B-A17B-NVFP4** TP8+EP c128 (3 rows) | Qwen3.8-Flash-Next-FP8 TP4+EP, MTP k=2, dev (weight-0 MTP stratum, §4.4) |
+| SGLang nightly `consolidated-metrics`, `8-gpu-b200` / `4-gpu-b200`, same window as §2.2 (6 rows per cell, incl. the `31694664` same-commit pair) | SGLang | static batch, bs 1/8/16 × 8192/512 | Nemotron-3-Super BF16 {TP8, TP8+MTP}, NVFP4 {TP8, TP8+MTP}; Inkling-NVFP4 TP8; Laguna-XS-2.1-NVFP4 TP1: **18** | **GLM-5.2-FP8** {TP8, TP8+DP8, TP8+DP8+MTP}; **Laguna-S-2.1-NVFP4** TP1: **12** | — |
+| SGLang weekly `weekly-test-8-gpu-b200` (job logs), `291fbfcc` +917 and `f157ba0e` +1561 (2 rows per cell) | SGLang | static batch, bs 1/8/16 × 8192/512 | GLM-4.6 TP8; Kimi-K2.5 {TP8, TP8+DP8}: **9** | **MiniMax-M2.5** {TP8+EP8, TP8+DP8+EP8+DPAttn}; **Mistral-Large-3-675B** {TP8, TP8+MTP, NVFP4}: **15** | — |
+
+- **Settings:** vLLM serve arguments come from the perf-eval B200 recipe, and SGLang server
+  arguments from the test file at each run's commit. Both are configuration, not values, and are
+  resolved to BLIS fields before dev scoring.
+- **vLLM rows:** "rows" counts executions; same-commit executions are collapsed to their median
+  first (§2.1). DATA_SURVEY_R4_HW's "16 rows" counted commits.
+
+### A3.4 Metrics, gates and noise floors (as PREREG3, per GPU and source)
+
+- **Metrics and error:** as §4. §4.3 (prefix-cache repetitions) and §4.4 (MTP acceptance) apply
+  unchanged.
+- **Step level:** as amendment 2.3, no step gate in round 4. No H100 or B200 step data at the pins
+  was surveyed.
+- **B200 gates:**
+  - **K1–K3 (B200):** as §5, on families with an admitted motif.
+  - **M-gate:** see A3.3.
+  - **E1v-B200 and E2v-B200:** the held-out vLLM CI cell; E2 as amendment 2.4.
+  - **E1s-B200 and E2s-B200:** ≤ 10% median held-out error per metric, **separately** for the nightly
+    and the weekly source; both must pass. E2 as amendment 2.4.
+  - Today's BLIS is the baseline as in amendment 2.6. A cell today's BLIS cannot run is reported
+    `n/a` for E2 and listed.
+  - P1 and P2 apply to B200 residuals.
+- **H100 gates:** H1, H2, H3 and K1–K3 (H100); I0 and the e2e cells are diagnostic.
+- **Noise floors (§6 definition: σ = 1.4826·MAD of log(row/group median)):**
+  - **vLLM B200 F1:** same-commit re-executions, all dev. gpt-oss-120b has 3 at each of 5 commits;
+    MiniMax-M3-NVFP4 has 3 at each of 4 commits.
+  - **SGLang nightly B200 F1:** the `31694664` same-commit pair of each dev cell.
+  - **SGLang weekly B200:** no F1. The proxy is nightly B200 F1 for the same metric and batch size.
+  - **F2:** the commit spread per dev cell.
+  - **H100 e2e:** F2 only (A3.2).
+  - **Kernel floors:** amendment 4 on each GPU's own collection pairs.
+  - All floors are computed from dev cells before any held-out value is opened. Held-out floors are
+    labelled post-hoc.
+- **Small n.** A gate decided on fewer than 5 held-out cells of its source is reported as **"passed
+  within noise (n = k)"** when it meets its threshold, never as "passed". It is "failed (n = k)"
+  otherwise. This applies to E1v-B200 and E2v-B200, which rest on 1 cell with 3 rows and no
+  same-commit repeat. Any median error at or below 0.674σ_F1 is labelled "at the floor". Every gated
+  number carries its floor and its cell count.
+
+### A3.5 Dev/held-out split rule (deterministic, declared here)
+
+The split is per engine, by **model family**. The family is the catalog id with a trailing precision
+suffix (`-fp8-dynamic`, `-fp8`, `-nvfp4`, `-mxfp8`, `-fp4`, `-bf16`) removed.
+1. **Inherited held-out:** a family held out on that engine in §3 (H200) is held out on B200. This
+   includes GLM-5.3-Flash. A model held out on H200 is therefore never developed on, on any GPU,
+   which keeps the H200 held-out sets blind.
+2. **Inherited dev:** a family that is dev on that engine in §3 is dev, including the round-3-opened
+   and the exposed families.
+3. **New families** (no value read on any GPU or engine) are ordered by
+   `sha256("PREREG3-A3:<engine>:<family>")`, and the first ⌈n/2⌉ are held out. The salt is fixed as
+   written. The ranking was computed once, by the generator, and no other salt or rule was tried.
+
+| Engine | Inherited held-out | Inherited dev | New (hash rank) → held out |
+|---|---|---|---|
+| vLLM | qwen3.5-397b-a17b | gpt-oss-120b, minimax-m3, qwen3.8-flash-next | none new |
+| SGLang | glm-5.2, minimax-m2.5 | nemotron-3-super-120b-a12b, kimi-k2.5, glm-4.6 | laguna-s-2.1 (1, `6d994ba0`), mistral-large-3-675b-instruct-2512 (2, `a76146b0`) → **held out**; laguna-xs-2.1 (3), inkling (4) → dev |
+
+The split is recorded in `cells_r4_hw_dev.yaml` (sha256 `f5244c54…eeb4e`, 30 cells) and
+`cells_r4_hw_heldout.yaml` (sha256 `ce765fbd…fd304`: 28 B200 held-out cells and 8 H100 diagnostics).
+Both are generated by `python3 -I make_cells_r4.py --hw`. The H200 path (no flag) regenerates
+`cells_r4_dev.yaml` and `cells_r4_heldout.yaml` byte-identically.
+
+### A3.6 Exclusions
+
+- **Values seen.** None for H100, B200 or B300 (the DATA_SURVEY_R4_HW exposure log). As a
+  precaution, the B200 weekly Kimi-K2.5 cells are dev only (they are dev by A3.5 anyway). They come
+  from workflow run 47586346680, the same run as the exposed H200 Kimi-K2.5 TP8 row.
+- **Hardware:**
+  - **B300:** all data. No pinned e2e cell exists, and its kernel rows are not opened.
+  - **GB300** (`4-gpu-gb300` GLM-5.2-NVFP4): Grace host and a different SKU; no θ.
+- **Off-pin data:**
+  - B200 vLLM CI rows outside ±300 commits;
+  - every InferenceX row (single-turn, none at the pins; AgentX images unchecked);
+  - H100 PP, EAGLE3, LoRA and VLM tests;
+  - H100 nightly runs after 12-15.
+- **Kernel sources:** those of A3.1.3 that are excluded.
+
+### A3.7 Compensating errors (reverted)
+
+A change is a compensating error, and is reverted with `git revert`, if any of the following holds.
+Each revert is logged in ITERATIONS.md with before/after numbers per level and GPU.
+1. It improves its own level but worsens any level above beyond that level's floor, on **any**
+   GPU: H200, H100 or B200 (DESIGN §2.3.3).
+2. It changes a code path shared across GPUs to fix one GPU's residual and worsens another GPU's
+   matched rows beyond floor. The typical case is a Hopper motif or L4 rule edited for B200.
+3. It is an L2–L6 change motivated by an H100 residual (this also fails H1), or any change keyed on
+   a GPU, model, engine or workload name rather than an L1 field or an L2 identity.
+4. It lacks a source citation at the version that ran (GATES amendment 5), or a residual chose it.
+5. It moves a θ term outside its physical range or onto a bound, or adds a θ term that fails
+   amendment 8, to absorb a residual.
+6. It is an interpolation surface that passes its CV gate (A3.1.5) but worsens the level above on
+   dev beyond floor, or a surface keyed by anything other than L2 identity and hardware.
+7. It alters a frozen H200 result after the H200 held-out scoring. If kept, the H200 numbers are
+   rescored and labelled post-hoc; the frozen numbers stay the record.
+
+A reverted change's residual stays in the error budget as unexplained (P2).
