@@ -585,11 +585,18 @@ func (f Frontend) Effective() Frontend {
 // max_tokens (vllm/config/model.py:2171-2174@3b3ffc97) and serving passes as override_max_tokens: a
 // request's max_tokens is min(its own or the default, max_new_tokens, max_model_len - prompt)
 // (vllm/entrypoints/serve/utils/api_utils.py:231-264, chat_completion/serving.py:173-179,352-360@3b3ffc97).
-// The other generation parameters change what is sampled, which a simulated request's assigned output
-// already fixes, and are not keys: the strict decoder refuses them. Nil is unstated; a stated 0 is a
-// value (vLLM keeps any value that is not None, vllm/config/model.py:2151, 2167@3b3ffc97).
+// Temperature, TopK, TopP and MinP are the default sampling parameters of a request that states none
+// (vllm/config/model.py get_diff_sampling_param, 2130-2175@3b3ffc97): what they sample a simulated
+// request's assigned output already fixes, but they decide which of the sampler's passes run each step
+// (the lowering's request_sampler note; v1/worker/gpu/sample/sampler.py:277-330, states.py:108-155@3b3ffc97).
+// The other generation parameters are not keys: the strict decoder refuses them. Nil is unstated; a
+// stated 0 is a value (vLLM keeps any value that is not None, vllm/config/model.py:2151, 2167@3b3ffc97).
 type GenerationOverride struct {
-	MaxNewTokens *int `yaml:"max_new_tokens,omitempty"`
+	MaxNewTokens *int     `yaml:"max_new_tokens,omitempty"`
+	Temperature  *float64 `yaml:"temperature,omitempty"`
+	TopK         *int     `yaml:"top_k,omitempty"`
+	TopP         *float64 `yaml:"top_p,omitempty"`
+	MinP         *float64 `yaml:"min_p,omitempty"`
 }
 
 // DefaultDraftKVPoolCacheFraction is draft_kv_pool_cache_fraction's default,

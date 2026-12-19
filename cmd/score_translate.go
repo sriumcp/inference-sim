@@ -304,8 +304,14 @@ func argvFacts(argv []string, source string) ([]runFact, error) {
 	for i := 0; i < len(argv); i++ {
 		a := argv[i]
 		switch {
+		// -O<n>, -O=<n> and -O <n> are --optimization-level at the pin, not the compilation mode
+		// (vllm/utils/argparse_utils.py:395-406@3b3ffc97).
 		case strings.HasPrefix(a, "-O") && len(a) > 2 && !strings.HasPrefix(a, "--"):
-			add("compilation_config.mode", argValue(strings.TrimPrefix(strings.TrimPrefix(a[2:], "="), ".mode=")))
+			add("optimization_level", argValue(strings.TrimPrefix(a[2:], "=")))
+			continue
+		case a == "-O" && i+1 < len(argv) && strings.Contains("0123", argv[i+1]) && len(argv[i+1]) == 1:
+			add("optimization_level", argValue(argv[i+1]))
+			i++
 			continue
 		case short[a] != "":
 			if i+1 >= len(argv) {

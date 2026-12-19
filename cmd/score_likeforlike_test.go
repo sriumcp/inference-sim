@@ -88,22 +88,28 @@ func TestScore_A1_EnvSelectedMoEBackendIsExpressedAndCrossChecked(t *testing.T) 
 // GIVEN the same run with the env var missing from the cells file (the selection is only in the
 // log) WHEN translated THEN the backend cross-check finds the plan's default differs from the
 // log, states the knob, and the plan then agrees: backend.moe is expressed and the scenario names
-// marlin. GIVEN a log naming an attention backend the port cannot select THEN the cell is not scored
-// and the refused knob is taken back.
+// marlin. GIVEN a log naming an attention or MoE backend the engine refuses THEN the cell is not
+// scored and the refused knob is taken back.
 func TestScore_A1_LogOnlyBackendIsStatedOrBlocks(t *testing.T) {
 	tr := translateWithLog(t, a1Cell(nil), a1Log)
 	be, ok := entryOf(tr.Diff, "backend.moe")
 	if !ok || be.Class != score.ClassExpressed || tr.Engine["moe_backend"] != "marlin" {
 		t.Fatalf("backend.moe %+v (found %v), engine %v; want expressed with moe_backend marlin", be, ok, tr.Engine)
 	}
-	bad := a1Log + "INFO 01-01 00:00:01 [cuda.py:1] Using NO_SUCH_ATTN attention backend.\n"
-	tr = translateWithLog(t, a1Cell(nil), bad)
-	be, _ = entryOf(tr.Diff, "backend.attention")
-	if !be.Blocks() || tr.Diff.Scoreable() {
-		t.Fatalf("unselectable backend: %+v; want the cell blocked", be)
-	}
-	if _, set := tr.Engine["attention_backend"]; set {
-		t.Fatalf("a refused backend stays written: %v", tr.Engine)
+	for role, bad := range map[string]string{
+		"attention": a1Log + "INFO 01-01 00:00:01 [cuda.py:1] Using NO_SUCH_ATTN attention backend.\n",
+		// vLLM refuses a moe_backend outside its literal (vllm/config/kernel.py:128-172@3b3ffc97);
+		// so does the port's enum-values-known rule, which the cross-check must apply.
+		"moe": strings.Replace(a1Log, "'MARLIN'", "'NO_SUCH_BACKEND'", 1),
+	} {
+		tr = translateWithLog(t, a1Cell(nil), bad)
+		be, _ = entryOf(tr.Diff, "backend."+role)
+		if !be.Blocks() || tr.Diff.Scoreable() {
+			t.Fatalf("unselectable %s backend: %+v; want the cell blocked", role, be)
+		}
+		if _, set := tr.Engine[backendKnobs[role].field]; set {
+			t.Fatalf("a refused %s backend stays written: %v", role, tr.Engine)
+		}
 	}
 }
 
@@ -292,5 +298,68 @@ func TestScore_EngineRestartsBlockATruncatedLogDoesNot(t *testing.T) {
 		if e.Class != tc.class || tr.Diff.Scoreable() != (tc.starts <= 1) {
 			t.Fatalf("%d starts: %+v, scoreable %v", tc.starts, e, tr.Diff.Scoreable())
 		}
+	}
+}
+
+// GIVEN a cell whose client sends no sampling field, so the server's generation_config defaults
+// apply (derived_settings.yaml's sampling mapping) WHEN translated THEN client.sampling is expressed
+// through override_generation_config, the port reports the values back, and the plan states the
+// sampler passes vLLM runs for them (the lowering's request_sampler note): top-k/top-p for
+// {top_k 64, top_p 0.95}, none for the neutral defaults. GIVEN a greedy client THEN nothing is
+// written and the plan states no pass. A cell is not blocked by its sampling in any of the three.
+func TestScore_SamplingIsStatedAndReachesThePlan(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		sampling any
+		write    bool
+		topKTopP bool
+	}{
+		{"gemma-4 defaults", map[string]any{"temperature": 1.0, "top_k": 64, "top_p": 0.95}, true, true},
+		{"neutral defaults", map[string]any{"temperature": 1.0, "top_k": 0, "top_p": 1.0}, true, false},
+		{"greedy client", "greedy", false, false},
+	} {
+		c := a1Cell(map[string]any{"VLLM_MXFP4_USE_MARLIN": "1"})
+		c.sampling = tc.sampling
+		tr := translateWithLog(t, c, a1Log)
+		e, ok := entryOf(tr.Diff, "client.sampling")
+		if !ok || e.Class != score.ClassExpressed || !tr.Diff.Scoreable() {
+			t.Fatalf("%s: client.sampling %+v (found %v); blocking %v", tc.name, e, ok, tr.Diff.Blocking())
+		}
+		_, written := tr.Engine["override_generation_config"]
+		if written != tc.write {
+			t.Fatalf("%s: override_generation_config written %v, want %v", tc.name, written, tc.write)
+		}
+		dir := t.TempDir()
+		name, err := c.writeScenario(dir, tr, coreStandard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := scorePlanOf(name, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(p.Sampler, "top_k_top_p"); got != tc.topKTopP {
+			t.Fatalf("%s: plan sampler %+v, want top-k/top-p %v", tc.name, p.Sampler, tc.topKTopP)
+		}
+	}
+}
+
+// GIVEN a launch command WHEN it is read into facts THEN each flag is the engine argument vLLM's
+// parser makes of it at the pin: -O<n>, -O=<n> and -O <n> are optimization_level
+// (vllm/utils/argparse_utils.py:395-406@3b3ffc97), not the compilation mode; a JSON value is
+// flattened; --no-x is x false.
+func TestScore_ArgvFactsReadFlagsAsThePinDoes(t *testing.T) {
+	facts, err := argvFacts([]string{"model-x", "-O3", "-O=1", "-O", "0", "--compilation-config", `{"mode": 0}`, "--no-enable-prefix-caching"}, "launch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]string{}
+	for _, f := range facts {
+		got[f.Key] = append(got[f.Key], score.Text(f.Value))
+	}
+	want := map[string][]string{"model": {"model-x"}, "optimization_level": {"3", "1", "0"},
+		"compilation_config.mode": {"0"}, "enable_prefix_caching": {"false"}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("facts %v, want %v", got, want)
 	}
 }

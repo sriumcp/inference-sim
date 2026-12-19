@@ -48,9 +48,23 @@ func phasedCluster(t *testing.T, reqs []*sim.Request, phases []trace.Phase, hori
 	return cs
 }
 
-// A phase starts after the one before it drains, and the engine's prefix cache carries across:
-// the measured requests arrive after the last warm-up request ended, complete, and hit the prefix
-// the warm-up left, which sent together at the start they could not.
+// clientEnd is when the client has request id's whole response: its arrival plus the E2E its
+// Result row states (the benchmark client's latency, which stops at the stream's last chunk,
+// before the server's completion overhead: cmd/result_rows.go fillCompleted).
+func clientEnd(cs *ClusterSimulator, id string) int64 {
+	m := cs.AggregatedMetrics()
+	for _, rm := range m.RequestRows() {
+		if rm.ID == id {
+			return cs.RequestFacts()[id].ArrivalUs + int64(rm.ClientLatencyTicks(m.RequestE2Es[id]))
+		}
+	}
+	panic("no row for " + id)
+}
+
+// GIVEN a warm-up phase and a measured phase with an offset WHEN the warm-up's last stream ends
+// THEN the measured requests are sent at that instant plus the offset, as a client that gathers
+// the warm-up before starting the benchmark does, and the engine's prefix cache carries across:
+// the measured requests hit the prefix the warm-up left.
 func TestPhaseGate_MeasuredPhaseStartsAfterWarmupDrainsWithCacheCarried(t *testing.T) {
 	phases := []trace.Phase{{Name: "warmup"}, {Name: "measured", OffsetUs: 1000}}
 	cs := phasedCluster(t, phasedRequests(2, 2, 256, 8), phases, 0)
@@ -58,16 +72,11 @@ func TestPhaseGate_MeasuredPhaseStartsAfterWarmupDrainsWithCacheCarried(t *testi
 	if tally.ByFate[sim.FateCompleted] != 4 || tally.Created != 4 {
 		t.Fatalf("tally = %+v, want 4 created and completed", tally)
 	}
-	var lastWarmEnd int64
-	for _, rec := range cs.Fates().Records() {
-		if rec.ID[:4] == "warm" && rec.At > lastWarmEnd {
-			lastWarmEnd = rec.At
-		}
-	}
+	lastWarmEnd := max(clientEnd(cs, "warm_0"), clientEnd(cs, "warm_1"))
 	for _, id := range []string{"meas_0", "meas_1"} {
 		f := cs.RequestFacts()[id]
 		if f.ArrivalUs != lastWarmEnd+1000 {
-			t.Errorf("%s arrives at %d, want the warm-up's drain %d plus the phase offset 1000", id, f.ArrivalUs, lastWarmEnd)
+			t.Errorf("%s arrives at %d, want the warm-up's last stream end %d plus the phase offset 1000", id, f.ArrivalUs, lastWarmEnd)
 		}
 	}
 	hits := 0
@@ -81,32 +90,50 @@ func TestPhaseGate_MeasuredPhaseStartsAfterWarmupDrainsWithCacheCarried(t *testi
 	}
 }
 
-// A concurrency limit sends that many of a phase's requests and one more as each ends.
+// GIVEN a phase with concurrency c WHEN it runs THEN, counting a request in flight from its send
+// to its last token (a benchmark client's worker, vllm/benchmarks/serve.py L1070-L1082
+// @3b3ffc97), at most c are in flight at any instant and exactly c are reached; and every
+// request after the first c is sent at the instant another one's stream ended, so the worker
+// is never idle (the client does not wait for the server's completion overhead).
 func TestPhaseGate_ConcurrencyLimitsTheRequestsInFlight(t *testing.T) {
-	phases := []trace.Phase{{Name: "warmup"}, {Name: "measured", Concurrency: 2}}
-	cs := phasedCluster(t, phasedRequests(1, 6, 128, 16), phases, 0)
-	type span struct{ from, to int64 }
-	var spans []span
-	for _, rec := range cs.Fates().Records() {
-		if rec.ID[:4] == "meas" {
-			spans = append(spans, span{cs.RequestFacts()[rec.ID].ArrivalUs, rec.At})
-		}
-	}
-	if len(spans) != 6 {
-		t.Fatalf("%d measured requests ended, want 6", len(spans))
-	}
-	maxIn := 0
-	for _, s := range spans {
-		n := 0
-		for _, o := range spans {
-			if o.from <= s.from && s.from < o.to {
-				n++
+	for _, c := range []int{1, 2, 3} {
+		phases := []trace.Phase{{Name: "warmup"}, {Name: "measured", Concurrency: c}}
+		cs := phasedCluster(t, phasedRequests(1, 7, 128, 16), phases, 0)
+		type span struct{ from, to int64 }
+		var spans []span
+		ends := map[int64]int{}
+		for i := 0; i < 7; i++ {
+			id := fmt.Sprintf("meas_%d", i)
+			if f, ok := cs.Fates().Fate(id); !ok || f.Fate != sim.FateCompleted {
+				t.Fatalf("c=%d: %s did not complete", c, id)
 			}
+			sp := span{cs.RequestFacts()[id].ArrivalUs, clientEnd(cs, id)}
+			spans = append(spans, sp)
+			ends[sp.to]++
 		}
-		maxIn = max(maxIn, n)
-	}
-	if maxIn != 2 {
-		t.Errorf("at most %d measured requests were in flight at once, want exactly the limit 2 reached and kept", maxIn)
+		maxIn := 0
+		for _, s := range spans {
+			n := 0
+			for _, o := range spans {
+				if o.from <= s.from && s.from < o.to {
+					n++
+				}
+			}
+			maxIn = max(maxIn, n)
+		}
+		if maxIn != c {
+			t.Errorf("c=%d: at most %d measured requests were in flight at once, want exactly %d", c, maxIn, c)
+		}
+		start := spans[0].from
+		for i, s := range spans {
+			if s.from == start {
+				continue
+			}
+			if ends[s.from] == 0 {
+				t.Errorf("c=%d: meas_%d sent at %d, when no stream ended", c, i, s.from)
+			}
+			ends[s.from]--
+		}
 	}
 }
 

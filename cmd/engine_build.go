@@ -2220,6 +2220,9 @@ func expStepIRIdentity(path string) (string, int, error) { return coreengine.Exp
 type scorePlan struct {
 	Attention []string
 	MoE       string
+	// Sampler is the sampler passes the lowering states for requests on the default sampling
+	// parameters (its request_sampler note); empty is none beyond the argmax.
+	Sampler string
 }
 
 var (
@@ -2227,13 +2230,19 @@ var (
 	planMoENote       = regexp.MustCompile(`moe_backend "([^"]*)"`)
 )
 
-// scorePlanOf opens the vLLM plan of a scenario as a run opens it. The attention backends are
+// scorePlanOf builds the engine and opens the vLLM plan of a scenario as a run does. The attention backends are
 // the lowering's attention_backend note (one per target layer kind); the MoE backend is the one
 // whose experts kernel the plan identifies (expertsBackend), else the moe_backend the lowering
 // resolved (its moe_routing note).
 func scorePlanOf(scenario, dir string) (scorePlan, error) {
 	d, err := runData()
 	if err != nil {
+		return scorePlan{}, err
+	}
+	// The engine is built first, as a run builds it: its rules refuse what the engine refuses
+	// (enum-values-known: a moe_backend outside vLLM's literal), which opening the plan alone
+	// does not check.
+	if _, err := engineFieldList(filepath.Join(dir, scenario), d, 0); err != nil {
 		return scorePlan{}, err
 	}
 	m, err := kernelmodel.Open(scenario, kernelmodel.Repos{Scenarios: dir, Data: d})
@@ -2252,6 +2261,8 @@ func scorePlanOf(scenario, dir string) (scorePlan, error) {
 					p.Attention = append(p.Attention, g[1])
 				}
 			}
+		case "request_sampler":
+			p.Sampler = n.Value
 		case "moe_routing":
 			if g := planMoENote.FindStringSubmatch(n.Reason); g != nil && p.MoE == "" {
 				p.MoE = g[1]
