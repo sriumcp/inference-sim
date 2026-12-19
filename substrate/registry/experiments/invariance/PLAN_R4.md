@@ -45,6 +45,14 @@ W0, W1 and W2 start together; W1 is independent of the rest.
 
 ## Working rules
 
+- **Design alignment.** Every change names its layer (DESIGN_R4 §2) and the interface it touches.
+  A change that crosses a layer boundary, or adds to a layer's basis, needs its citation and a
+  `BASIS.md` entry (§2.2). The architecture tests (dependency direction, `KernelChoice` construction,
+  no time constants above Layer 1) run in CI from W2 onward.
+- **Port audit.** While porting, every Python constant is classified as a count or structure (stays,
+  with its source citation), a time (removed and priced by θ), or a guess (made explicit and either
+  derived from code or listed as unexplained).
+
 - One agent per workstream, narrow scope, reporting in under 200 words; long jobs run unattended.
 - Every change: a declaration before scoring, tests at its own layer, a commit, a push to the fork.
 - Compensating errors: a change is kept only if it holds at its own layer and does not worsen the
