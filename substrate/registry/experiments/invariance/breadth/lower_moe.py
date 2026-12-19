@@ -419,7 +419,7 @@ def ew(A, mask, name, elems, rbytes, wbytes, cc=2.0, sfu=0.0, threads=256, vec=8
 def gemm(A, mask, name, *, m_tiles, BM, BN, K, N, n_act, a_rows, pairs, wb, ab, ob, tc,
          grid_total=None, occ=1.0, persistent=0, dep=2.0, graph=1, cite="", guessed=0, alt=0,
          cc_per_welem_tile=0.0, k_parts=1.0, extra_hbm=0.0, mma_v2=0.0, ilp=1.0, u_chain=0.0,
-         u_gdep=0.0, cc_per_acc_k=0.0, BK=None, l2_a_rows=None, mma_rows=None, u_mchain=0.0, smem_tile=0.0):
+         u_gdep=0.0, cc_per_acc_k=0.0, BK=None, l2_a_rows=None, mma_rows=None, u_mchain=0.0, smem_tile=0.0, pack=False):
     """Grouped GEMM over the active experts: m_tiles row-tiles of BM (summed over experts),
     cdiv(N,BN) column tiles, full K.  Padding rows/cols count as tensor work (the MMA runs them).
     grid_total > units adds idle (early-exit) CTAs: per-unit work is the mean over all CTAs.
@@ -456,9 +456,19 @@ def gemm(A, mask, name, *, m_tiles, BM, BN, K, N, n_act, a_rows, pairs, wb, ab, 
     else:
         l2 = (n_tiles * np.asarray(l2_a_rows, float) * K * ab + m_tiles * n_tiles * BN * K * wb
               + np.asarray(pairs, float) * N * ob)
+    u_cc = deq / units
+    if persistent and pack:
+        # Round 11 (C_PERSIST): one unit per resident CTA, its busiest tile loop (ceil(units / grid) tiles); per-tile
+        # serial steps scale with the tiles it runs. The CTA is launched once: c_cta is paid per launch wave, not per tile
+        r = cdiv(units, grid)
+        flops = flops * r * grid / units
+        u_cc = u_cc * r
+        u_chain = np.asarray(u_chain, float) * r; u_gdep = np.asarray(u_gdep, float) * r
+        u_mchain = np.asarray(u_mchain, float) * r; smem_tile = np.asarray(smem_tile, float) * r
+        units = grid
     kw = {f"u_tc_{tc}": flops / units}
     A.add(mask, alt=alt, name=name, grid=grid, occ=occ, persistent=persistent, units=units,
-          u_cc=deq / units, hbm_bytes=hbm, l2_bytes=np.maximum(l2, hbm), dep=dep, graph=graph,
+          u_cc=u_cc, hbm_bytes=hbm, l2_bytes=np.maximum(l2, hbm), dep=dep, graph=graph,
           cite=cite, guessed=guessed, mma_v2=mma_v2, ilp=ilp, u_chain=u_chain, u_gdep=u_gdep, u_mchain=u_mchain, smem_bytes=smem_tile, **kw)
 
 
@@ -959,6 +969,15 @@ def _ptr_array_chain(work, nact, El, extra=0.0):
     gch = np.minimum(tpc, np.maximum(np.asarray(nact, float), 1.0))
     steps = cdiv(np.maximum(np.asarray(El, float), 1.0), 32.0)
     return dict(u_gdep=(gch * (3.0 + np.asarray(extra, float)) + steps) / tpc, u_chain=2.0 + 7.0 * steps / tpc)
+
+
+R11_PACK, R11_SLOTS = True, True   # Round 11 (a) C_PERSIST, (b) C_DG_SLOTS; the refit / FPM decide (ITERATIONS.md)
+
+
+C_PERSIST = ("Round 11: a persistent kernel launches min(tiles, SMs x occ) CTAs once; each loops over its tiles with the "
+             "per-tile scheduler / prologue / epilogue steps the lowering states (u_chain, u_gdep). The launch-form c_cta "
+             "(per-wave CTA scheduling + prologue/epilogue) is paid per wave of CTAs, i.e. once, not once per tile round: "
+             "the unit is the busiest CTA's tile loop (ceil(tiles / CTAs) tiles), gemm(pack=True)")
 
 
 C_DG_LOCK = ("Round 7, compiled: FI@v0.6.13 deep_gemm fp8_gemm_kernel GroupedWithOffset, sm_90a (lowering/cubin_facts.yaml jit "
@@ -1621,6 +1640,31 @@ C_FI_DEF = ("FI=flashinfer@v0.6.12/v0.6.13/v0.6.18(.post1) (vLLM 0.24/0.25/0.30 
             "StageCountAutoCarveout, :551 raster AlongN; unchanged in the non-weight-only list through v0.7.0.post1")
 
 
+C_DG_SLOTS = ("Round 11, compiled (lowering/cubin_facts.yaml jit moe_fi_deepgemm_fp8_block, run 50404956492): the k-loop per "
+              "stage and math warp is 4 QGMMA + 119.8 (block_m 128, w13; 112.8 w2) / 108.6 (block_m 64) other instructions "
+              "(64 FFMA + 2 FMUL promotion, 3 LDS of the A scales, ~37 uniform descriptor/address ops, SYNCS/WARPGROUP "
+              "barrier ops, IMAD/VIADD). Each takes one issue slot of its SM sub-partition, which runs 1 (block_m 64) or 2 "
+              "(block_m 128) math warps; in lockstep (C_DG_LOCK) they issue with the tensor pipe idle. CUDA-core ops per "
+              "accumulator element per k-block = 64 x math warps x slots / (block_m x block_n), as the Triton k-loop "
+              "(Round 5); was 2 (FFMA only)")
+
+
+def _dg_fi_slots():
+    """(block_m, gemm) -> non-MMA SASS instructions per math warp per k-block of the FI deep_gemm k-loop (C_DG_SLOTS);
+    (block_m, None) = mean over gemms. A loop without 4 QGMMA and 64 FFMA per drain is not the main loop (skipped)."""
+    import yaml
+    acc = {}
+    for e in yaml.safe_load(open(JIT_FACTS))["jit"]["kernels"].get("moe_fi_deepgemm_fp8_block", []):
+        ml, c = e.get("mma_loop") or {}, e["config"]
+        nd = (ml.get("waits") or {}).get("wgmma_drain", 0)
+        if not nd or ml.get("mma") != 4 * nd or (ml.get("ops") or {}).get("FFMA") != 64 * nd or ml["waits"].get("mbarrier_wait") != nd:
+            continue
+        v = (ml["instructions"] - ml["mma"]) / nd
+        for k in ((c["block_m"], c["gemm"]), (c["block_m"], None)):
+            acc.setdefault(k, []).append(v)
+    return {k: float(np.mean(v)) for k, v in acc.items()}
+
+
 def _dgjit_best(m, n, groups, sms=SMS):
     """get_best_gemm_config (TRT jit_utils.cuh:144-245 / FI jit_utils.cuh:64-200), is_grouped_contiguous=False:
     block_m = 64 if m<=64 else 128; block_n in 16..128 step 8 by fewest waves, then best last-wave util, then
@@ -1671,9 +1715,17 @@ def _dgjit_gemm(A, mask, d, name, *, T_rows, N_, K_, El, Eg, pairs, nact, tiles_
     tiles[other] = np.minimum(pairs[other], cdiv(pairs[other], tok_tile[other]) + nact[other])
     nk = cdiv(K_, 128)
     weight_m = np.where(swap, bm, tok_tile)   # the operand on the 64-row WGMMA side sets the math WGs
+    # Round 11 (C_DG_SLOTS): k-loop issue slots from the compiled loop (block_m = the 64-row side; same code per WG)
+    F = _dg_fi_slots()
+    gm = "w13" if name.endswith("1") else "w2"
+    sl = np.array([F.get((int(b), gm), F.get((int(b), None), np.nan)) for b in weight_m])
+    wg = np.maximum(weight_m // 64, 1)
+    cak = np.where(np.isnan(sl) | swap, 2.0, 64.0 * 4.0 * wg * sl / (tok_tile * out_tile))   # swapAB not compiled
+    if not R11_SLOTS:
+        cak = np.full(n, 2.0)
     gemm(A, mask, name, m_tiles=tiles, BM=tok_tile, BN=out_tile, K=K_, N=N_, n_act=nact, a_rows=pairs, pairs=pairs,
-         wb=WB["fp8_block"], ab=1.0, ob=2.0, tc="fp8", occ=1.0, persistent=1, dep=2, graph=graph, cite=cite + "; " + C_DG_TILE + "; " + C_DG_LOCK + "; " + C_DG_DRAIN, guessed=0,
-         alt=alt, ilp=1.0, cc_per_acc_k=2.0, BK=128.0, l2_a_rows=pairs,
+         wb=WB["fp8_block"], ab=1.0, ob=2.0, tc="fp8", occ=1.0, persistent=1, dep=2, graph=graph, cite=cite + "; " + C_DG_TILE + "; " + C_DG_LOCK + "; " + C_DG_DRAIN + "; " + C_DG_SLOTS + "; " + C_PERSIST, guessed=0,
+         alt=alt, ilp=1.0, cc_per_acc_k=cak, BK=128.0, l2_a_rows=pairs, pack=R11_PACK,
          smem_tile=_smem_tile(weight_m, np.where(swap, tok_tile, out_tile), K_, np.maximum(weight_m // 64, 1),
                               tok_tile * out_tile * 2.0, sfa=np.where(swap, 0.0, tok_tile * 4.0)),
          **_dg_kchain(np.maximum(weight_m // 64, 1), nk, gdep=1.0, lockstep=True))
@@ -2070,7 +2122,7 @@ def lower_deepep(df, phase):
             nk = cdiv(K_, 128)
             gemm(A, None, f"m_grouped_fp8_contiguous_{g + 1}", m_tiles=tiles, BM=BM, BN=BN, K=K_, N=N_,
                  n_act=d["n_act"], a_rows=Mtot, pairs=Mtot, wb=WB["fp8_block"], ab=1.0, ob=2.0, tc="fp8", occ=1.0,
-                 persistent=1, dep=2, graph=graph, cite=cite + "; " + C_DG_HEUR + "; " + C_DG_TILE + "; " + C_DG_VALID,
+                 persistent=1, pack=R11_PACK, dep=2, graph=graph, cite=cite + "; " + C_DG_HEUR + "; " + C_DG_TILE + "; " + C_DG_VALID + "; " + C_PERSIST,
                  guessed=0, ilp=2.0, cc_per_acc_k=2.0, BK=128.0, **_dg_kchain(2.0, nk, gdep=2.0),
                  smem_tile=_smem_tile(BM, BN, K_, 2.0, BM * BN * 2.0, sfa=BM * 4.0))
         ew(A, None, "ep_gather", N * H, d["pairs"] * H * 2, N * H * 2, cc=d["k"], graph=graph, cite=cite, guessed=1)
@@ -2101,7 +2153,7 @@ def lower_deepep(df, phase):
             nk = cdiv(K_, 128)
             gemm(A, None, f"m_grouped_fp8_masked_{g + 1}", m_tiles=tiles, BM=BM, BN=BN, K=K_, N=N_,
                  n_act=d["n_act"], a_rows=d["pairs"], pairs=d["pairs"], wb=WB["fp8_block"], ab=1.0, ob=2.0, tc="fp8",
-                 occ=1.0, persistent=1, dep=2, graph=graph, cite=cite + "; " + C_DG_HEUR + "; " + C_DG_TILE + "; " + C_DG_VALID,
+                 occ=1.0, persistent=1, pack=R11_PACK, dep=2, graph=graph, cite=cite + "; " + C_DG_HEUR + "; " + C_DG_TILE + "; " + C_DG_VALID + "; " + C_PERSIST,
                  guessed=0, ilp=np.maximum(BM // 64, 1), cc_per_acc_k=2.0, BK=128.0, mma_rows=d["t64"] * 64.0,
                  **_dg_kchain(np.maximum(BM // 64, 1), nk, gdep=2.0),
                  smem_tile=_smem_tile(BM, BN, K_, np.maximum(BM // 64, 1), BM * BN * 2.0, sfa=BM * 4.0))

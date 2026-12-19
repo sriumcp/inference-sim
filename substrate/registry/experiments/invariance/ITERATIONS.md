@@ -467,3 +467,45 @@ expected 0.5-1.5 us, NCCL LL small-size bias -.37 -> about -.2, the 10 excluded 
 not priced (their floor is Python/c10d, not rt calls). If admitted, the Go evaluator (expstep waves.go) gains the
 same term and EvaluatorDigest is re-issued.
 (c) pure-tp4 prefill in-step AR gap: source read at vLLM v0.25.1 pending; priced only if the code shows the work.
+
+## Round 11 declaration (2026-12-18), written before any refit or FPM score with these changes
+The MoE token-tile step at 64 -> 80 (FI deep_gemm; Round 8: priced at half size). Kernel check at r10a theta (no refit),
+M2.7 shape, balanced, vLLM 0.25.0, launch breakdown (/tmp script): at T 64 the two grouped GEMMs are priced 307.6 + 167.1
+us against HBM 281.3 + 140.8; of the excess, 23.3 us per GEMM is waves x c_cta with waves = 24 tile rounds of a
+persistent kernel. At T 80 the w13 tile path (tc + cc) is 0.92 of HBM time; measured GEMMs are ~1.03 x HBM at T 64 and
+~1.17 x at T >= 80. Checked against the compiled facts (lowering/cubin_facts.yaml jit moe_fi_deepgemm_fp8_block):
+- Stage count (8 -> 5): with the fitted lat the ring needs ~0.9 MB in flight; 5 stages x 16 KB B per SM is ~10 MB. Not
+  binding under any existing term.
+- TMA multicast / cluster: the kernels compile with cluster 1 (template arg kNumTMAMulticast 1); no change at 128.
+- CTAs vs SMs: N 3072 / block_n 128 x 128 local experts = 3072 tiles on 132 SMs = 24 rounds at both block_m: no new
+  wave quantization at the wider tile.
+- Per-expert tile padding: 2.5 rows per expert at T 80; already priced (MMA runs the padded rows; TMA zero-fills).
+- Promotion path per warpgroup: the k-loop per stage and math warp is 4 QGMMA + 119.8 other instructions at block_m 128
+  (w13; 112.8 w2), 108.6 at block_m 64; FFMA is only 64 of them. Order in the loop: barrier wait, 2 LDS, ARRIVE, 4 QGMMA,
+  DEPBAR 0, arrive, promotion and descriptor/address ops: none issues under the MMA batch. block_m 128 runs 2 math warps
+  per sub-partition, so the serial issue per k-block is 240 slots, not the 128 FFMA cycles priced.
+Changes (breadth/lower_moe.py; no theta term added, launch.py untouched):
+(a) C_PERSIST: the DeepGEMM-family persistent GEMMs (FI / TRT-LLM deep_gemm `_dgjit_gemm`, SGLang DeepGEMM
+    `lower_deepep`) are one unit per resident CTA running its busiest tile loop (ceil(tiles / CTAs) tiles; the per-tile
+    steps of C_DG_TILE scale with it), so c_cta is paid once per CTA wave, not per tile round (gemm(pack=True)). Not
+    applied to the CUTLASS ptr-array / Marlin persistent kernels: at r10a theta packing them moves already
+    under-predicted families further under (FI modelopt fp8 -.16 -> -.46), so there c_cta per round is standing in for
+    per-tile work the lowering does not state; not claimed here.
+(b) C_DG_SLOTS: FI / TRT-LLM deep_gemm cc_per_acc_k = 64 x math warps x compiled non-MMA slots per k-block /
+    (block_m x block_n) (3.74 at block_m 128, 3.39 at block_m 64; was 2), the Round 5 Triton rule. swapAB rows keep 2
+    (not compiled).
+Kernel check at r10a theta (no refit), vllm FI CUTLASS fp8_block, 400 rows: bias/median |err| +.065/.082 -> (a) +.027/.078
+-> (a)+(b) +.079/.095. Step error (median over 373 shapes of the T 65-128 minus T 33-64 residual) -.037 -> (a) -.036
+-> (a)+(b) +.014. M2.7 balanced ep2 T 32/64/80/128/512/2048, log(pred/meas): r10a +.079/+.078/+.015/+.021/+.072/+.008;
+(a) -.013/-.012/-.069/-.061/.000/-.044; (a)+(b) -.012/-.011/-.005/+.001/+.052/-.013 (ep4 alike). TRT deep_gemm fp8_block
++.134/+.130 -> (a) +.071/+.023 -> (a)+(b) +.080/+.036; wideep +.078 -> +.033 -> +.043; deepep context +.057 -> +.026.
+Expected after refit: MoE group S2 down with (a); (b) fixes the step shape but raises the family level at T > 64 outside
+M2.7 (the many-EP shapes, already over), so it may cost kernel S2. FPM: (a) lowers EP decode at MoE rows <= 64 (over
+now, +.07..+.15) and EP prefill slightly; alone it makes EP decode at B > 64 more negative. (b) raises EP decode at
+B > 64 (tep2 bias -.089 toward 0, the ~5 ms at B 64 -> 72) and EP prefill (tep2/dep2 prefill may go positive: the risk).
+Pure-TP (Triton) unchanged except through refit. Both refits (a) and (a)+(b) are run; each is kept only if it holds at
+kernel S2 and at FPM.
+Triton T 16-64 plateau (item 2), no change: at r10a theta the M2.7 tp2 T 32 row is +.081; the GEMMs are priced HBM
+(eta_hbm .897) + 18 x c_cta (6 + 12 waves at 4 CTAs/SM, BM16 swap_ab) = 17.5 us. The measurement is ~HBM at ~4.45 TB/s
+with no per-wave additive cost; the compiled BM16 loop adds no work. The per-wave c_cta added outside the HBM max for
+multi-CTA-per-SM memory-bound launches is the launch form (launch.py), not this lowering.
