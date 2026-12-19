@@ -35,18 +35,18 @@ type Floors map[string]map[string]map[string]FloorStat
 
 // P2Cell is one scored cell in score_dev.py's JSON form.
 type P2Cell struct {
-	ID      string          `json:"id"`
-	Source  string          `json:"source"`
-	Model   string          `json:"model"`
-	Version json.RawMessage `json:"version"`
-	TP      int             `json:"tp"`
-	DP      int             `json:"dp"`
-	EP      bool            `json:"ep"`
-	MTP     *bool           `json:"mtp,omitempty"`
-	Hosts   []string        `json:"hosts,omitempty"`
-	NRows   int             `json:"n_rows"`
-	Missing json.RawMessage `json:"missing"`
-	Measured Values         `json:"measured"`
+	ID       string          `json:"id"`
+	Source   string          `json:"source"`
+	Model    string          `json:"model"`
+	Version  json.RawMessage `json:"version"`
+	TP       int             `json:"tp"`
+	DP       int             `json:"dp"`
+	EP       bool            `json:"ep"`
+	MTP      *bool           `json:"mtp,omitempty"`
+	Hosts    []string        `json:"hosts,omitempty"`
+	NRows    int             `json:"n_rows"`
+	Missing  json.RawMessage `json:"missing"`
+	Measured Values          `json:"measured"`
 	// Per core: "<core>", "<core>_err", "<core>_why", "<core>_rep1_err".
 	Cores map[string]any `json:"-"`
 }
