@@ -56,6 +56,10 @@ __pycache__/
 !substrate/decision/artifact/*.json
 !substrate/decision/testdata/**/*.json
 !substrate/tools/frontfit/testdata/**/*.json
+# Derived kernel facts (gzip JSON) and the vLLM kernel coverage the layered cost model reads.
+!substrate/registry/kernelfacts/*.json.gz
+!engines/vllm/kernel_impls_layered.json
+!engines/vllm/kernels/coverage.json
 data/
 *.txt
 !testdata/bytegate/cases.txt
