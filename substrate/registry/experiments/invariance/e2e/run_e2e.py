@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Run BLIS on a list of end-to-end cells (PREREG2.md), in two modes, and extract the clients' metrics.
+"""SUPERSEDED by `blis score` (cmd/score_*.go, sim/score): the Go e2e driver runs and scores every cell
+in-process, with no Python. This script is kept only to lower round-3 step IRs (--mode hook: step/stepir.py)
+for the expstep core (`blis score --cores expstep --step-ir`), until W4 moves lowering to Go; its baseline
+mode and its metric extraction are no longer used.
+
+Run BLIS on a list of end-to-end cells (PREREG2.md), in two modes, and extract the clients' metrics.
 
 Experiment-only (amendment 7, e2e). It reads no measured value: it builds each cell's scenario and
 workload documents, runs BLIS, and writes what BLIS predicts. Scoring is a separate step. A cell's

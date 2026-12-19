@@ -9,9 +9,9 @@ package harness
 
 import (
 	"bytes"
-	_ "embed"
 	"errors"
 	"fmt"
+	"github.com/inference-sim/inference-sim/tools/harness/dplb"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -191,12 +191,10 @@ func primedPhase(pl PointLengths, copies int) replayRun {
 // vllmDPLoadBalancer is the router configuration of every point: vLLM's data-parallel load
 // balancer sends a request to the rank with the fewest requests in flight, and BLIS simulates
 // each rank as a replica behind the llm-d router, so the router places by requests in flight.
-//
-//go:embed vllm-dp-lb.epp.yaml
-var vllmDPLoadBalancer []byte
+var vllmDPLoadBalancer = dplb.Config()
 
 // vllmDPLoadBalancerFile is the name the variant scenario's router block gives that configuration.
-const vllmDPLoadBalancerFile = "vllm-dp-lb.epp.yaml"
+const vllmDPLoadBalancerFile = dplb.File
 
 // runBlis runs one point through `blis replay` in a fresh temporary directory and returns the
 // Result, read from standard output.
