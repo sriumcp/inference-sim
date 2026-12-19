@@ -236,3 +236,19 @@ delta is its ranks' deltas side by side:
   state `stream_interval: 10`. So the path engages only at interval 1 until the driver covers
   intervals. That is a driver item for `exp/macrostep`: a chunk boundary is a per-request event
   every `StreamInterval` tokens, which H7's lazy outputs can compute.
+
+**A3 Hybrid (Mamba) pools.** No contract change. Without the mamba extra buffer, a decode pass
+reads no recurrent state: `prepare_for_decode` clears the batch's tracking fields and stops.
+Such a pool now takes the event-driven path.
+
+With the extra buffer (`extra_buffer`, `extra_buffer_lazy`), most recorded hybrid
+configurations keep the per-step path for now. The events are known, but not yet written:
+- A member's track boundary is a per-request event every `trackGrid` tokens, with
+  `SeqLen % grid == 0` at launch. Its prealloc of the other ping-pong slot happens at launch,
+  and its `mambaPrefixCacheUpdate` at the result. Between boundaries a member's track index and
+  slot do not change.
+- The batch's per-row arrays (Indices, BufferIndices, Mask, MaskNextCPU, DecodeBatchIdx) are
+  needed only by a reader, through `syncAll` and `ForwardOf`.
+- So a member would carry a boundary event on the prep clock, as a finish does. At its pass it
+  is processed explicitly, as an in-flight length finish is (`lazyPass.explicit`). That pass's
+  result then applies the per-row result body to the boundary rows only.

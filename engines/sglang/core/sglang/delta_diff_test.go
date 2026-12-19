@@ -74,6 +74,9 @@ type deltaCase struct {
 func deltaCases(t *testing.T, seeds int) []deltaCase {
 	t.Helper()
 	files, _ := testgz.Glob(filepath.Join(goldenDir, "*.trace.json"))
+	// The hybrid configurations whose decode reads no recurrent state (no mamba extra buffer).
+	hybrid, _ := testgz.Glob(hybridGoldens)
+	files = append(files, hybrid...)
 	var out []deltaCase
 	for _, f := range files {
 		name := strings.TrimSuffix(filepath.Base(f), ".trace.json")
@@ -86,6 +89,9 @@ func deltaCases(t *testing.T, seeds int) []deltaCase {
 			t.Fatalf("%s: %v", f, err)
 		}
 		c := tr.Config
+		if c.Mamba != nil && c.Mamba.ExtraBuffer {
+			continue
+		}
 		if c.SpecNumDraftTokens > 0 || c.PPSize > 1 || c.PD != nil || (c.DisaggregationMode != "" && c.DisaggregationMode != "null") ||
 			c.DisableOverlapAfterPrefill || len(c.EOSTokenIDs) == 0 {
 			continue

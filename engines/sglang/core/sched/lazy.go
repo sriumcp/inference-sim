@@ -140,8 +140,13 @@ func (s *Scheduler) SetFast(on bool) error {
 	switch {
 	case s.step > 0 || s.forwardCt > 0:
 		return errors.New("sched: the event-driven decode path is set before the first pass")
-	case s.pp != nil || s.pd != nil || s.hybrid != nil || s.cfg.speculative():
-		return errors.New("sched: the event-driven decode path covers a colocated scheduler without pipeline stages, a hybrid pool or speculation")
+	case s.pp != nil || s.pd != nil || s.cfg.speculative():
+		return errors.New("sched: the event-driven decode path covers a colocated scheduler without pipeline stages or speculation")
+	case s.hybrid != nil && s.cfg.Mamba.ExtraBuffer:
+		// A decode pass tracks the requests at a track-grid boundary (prepare_for_decode's mamba
+		// part) and the result moves their tracked state: per-request work the path does not
+		// state as events yet. Without the extra buffer a decode pass reads no recurrent state.
+		return errors.New("sched: the event-driven decode path covers a hybrid pool without the mamba extra buffer")
 	case !ok:
 		return errors.New("sched: the allocator cannot take a decode step by count")
 	case (s.cfg.EnableMetrics || s.cfg.EnableKVEvents) && s.cfg.EnablePriorityScheduling:
@@ -460,6 +465,9 @@ func (s *Scheduler) lazyUpdateRunningBatch(b *Batch) *Batch {
 		b.BatchIsFull = false
 	}
 	b.Mode = Decode
+	// A hybrid pool's decode pass clears the batch's prefill-time tracking fields and, without
+	// the extra buffer, reads nothing else (prepareMambaForDecode returns before its rows).
+	b.prepareMambaForDecode(s)
 	if s.cfg.PageSize == 1 {
 		s.evictFromTreeCache(n)
 		if !lz.taker.TakeDecode(n, 0, &lz.q) {
