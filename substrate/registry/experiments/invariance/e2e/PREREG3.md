@@ -124,7 +124,7 @@ As in PREREG2 §2 and §7, BLIS simulates the 3 repetitions on one server (reps 
 | **E1s** | ≤ 10% median held-out error per metric (`last_ttft`, `latency`, `output_throughput`), **separately** for SGLang nightly and SGLang weekly. Both must pass. |
 | **E2s** | The new model beats today's BLIS on every metric on dev, per SGLang source. Today's BLIS is run through the same W5 static-batch driver, with today's kernel and registry. |
 | **K1–K3** | As in amendment 7: AISimulate H200 joint fit with the same splits and floor. K1: median ≤ 8% on code-readable families. K2: at least 40 families within 2× their floor. K3: no coefficient at a bound. Scored by `blis score`. |
-| **S1/S2** | As in amendment 7, on the FPM development cells (S1: decode ≤ 5% per mode; S2: prefill ≤ 8% per mode), lowered at the library versions that ran them. Scored by `blis score`. |
+| **S1/S2** | **Diagnostic, not gated** (amendment 2026-12-19, made before any round-4 value was opened). The FPM rows ran vLLM 0.25.1, not the pin, so under "pins only" they cannot gate the engine layer. They are still reported (decode ≤ 5%, prefill ≤ 8% per mode), lowered at the library versions that ran them, scored by `blis score`, and they remain training data for θ (DESIGN §2.3). |
 | **P1** | A CI test shows that no time constant and no duration conversion exist in Layers 2–7 (DESIGN §2.3.2). |
 | **P2** | ROUND4.md gives every (cell, metric) residual above 2σ_F1 of its source (§6) a written cause and layer, or lists it as unexplained. The same applies to kernel and step residuals above their floors. |
 
