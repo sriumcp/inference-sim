@@ -8,9 +8,12 @@ Usage: python compile_jit.py <group> [<group> ...]
 import triton.language as tl
 
 import harness as H
-from harness import Bundler, Src, T, bf16, fp8e4m3, fp32, i32, i64, label
+from harness import Bundler, Src, T, bf16, fp8e4m3, fp32, i32, i64, label, u8
 
 COMMITS = {
+    # vLLM 0.19 rows (legacy collector, vllm_marlin_int4_moe int4_wo) ran the v0.19.0 tag; torch 2.10.0
+    # (requirements/cuda.txt) pins triton 3.6.0 (pytorch@v2.10.0:.ci/docker/triton_version.txt)
+    "vllm-0.19": "2a69949bdadf0e8942b7a1619b229cb475beef20",
     # vLLM 0.25 rows ran dd10e03f95 (the v0.25.0 tag parent; audit/audit_dense.json, collector note)
     "vllm-0.25": "dd10e03f95f94edbea1975c67ace3a35ec9a8a40",
     # vLLM 0.30 rows ran image v0.30.0, vllm ced6857afa (= the v0.30.0 tag)
@@ -458,3 +461,33 @@ GROUPS.update({"vllm-0.25-moe-sweep": lambda: group_vllm_moe_sweep("vllm-0.25"),
                "vllm-0.30-moe-sweep": lambda: group_vllm_moe_sweep("vllm-0.30"),
                "sglang-0.5.14-moe-sweep": lambda: group_sglang_moe_sweep("sglang-0.5.14"),
                "sglang-0.5.21-moe-sweep": lambda: group_sglang_moe_sweep("sglang-0.5.21")})
+
+
+def group_vllm_wna16(ver):
+    """fused_moe_kernel_gptq_awq through vLLM 0.19's own invoke_fused_moe_wna16_triton_kernel + get_default_config, int4
+    w4a16 symmetric (zp None), group 128, the legacy collector's weights (src-aic@ed15900c6:collector/vllm/
+    collect_moe_v2.py:223-262: packed uint8 (E, N, K//2), bf16 scales (E, N, K//128)). M chosen so that
+    should_moe_wna16_use_cuda is False (M * topk / E > 6) for the Triton path, plus bs=1 configs (BN 32 / BK 64)."""
+    c = COMMITS[ver]
+    b = Bundler("vllm", c, VLLM_OVR, follow=("vllm.model_executor.layers.fused_moe.utils",))
+    m = b.load("vllm/model_executor/layers/fused_moe/fused_moe.py",
+               ["invoke_fused_moe_wna16_triton_kernel", "get_default_config", "fused_moe_kernel_gptq_awq"])
+    E, Hd, I, k = (MINIMAX[x] for x in ("E", "H", "I", "topk"))
+    for M in (256, 1024, 4096):
+        cfg = m.get_default_config(M, E, I, Hd, k, "int4_w4a16", [0, 128])
+        for gemm, (N, K, mul, tk, Mrows) in dict(w13=(2 * I, Hd, False, k, M), w2=(Hd, I, True, 1, M * k)).items():
+            em = _align_em(M * k, E, cfg["BLOCK_SIZE_M"], ver)
+            args = dict(A=T((Mrows, K), bf16), B=T((E, N, K // 2), u8), C=T((M, k, N), bf16),
+                        B_scale=T((E, N, K // 128), bf16), B_zp=None, topk_weights=T((M, k), fp32),
+                        sorted_token_ids=T((em,), i32), expert_ids=T((-(-em // cfg["BLOCK_SIZE_M"]),), i32),
+                        num_tokens_post_padded=T((1,), i32), mul_routed_weight=mul, top_k=tk, config=dict(cfg),
+                        compute_type=tl.bfloat16, use_int8_w8a16=False, use_int4_w4a16=True, block_shape=[0, 128])
+            with label(f"{ver}/fused_moe_gptq_awq_int4/{gemm}/M{M}", family="moe_triton_wna16", engine=ver,
+                       shape=dict(MINIMAX, M=M, gemm=gemm, N=N, K=K), config=cfg,
+                       launch="vllm@%s:vllm/model_executor/layers/fused_moe/fused_moe.py "
+                              "invoke_fused_moe_wna16_triton_kernel + get_default_config" % c[:10]):
+                m.invoke_fused_moe_wna16_triton_kernel(**args)
+    return b
+
+
+GROUPS.update({"vllm-0.19-wna16": lambda: group_vllm_wna16("vllm-0.19")})

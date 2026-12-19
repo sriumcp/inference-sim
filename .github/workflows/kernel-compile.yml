@@ -21,6 +21,7 @@ jobs:
             triton: "3.6.0"
             torch: "2.11.0"
             sweep: "vllm-0.25-moe-sweep sglang-0.5.14-moe-sweep"
+            wna16: "vllm-0.19-wna16"
             groups: "vllm-0.25-moe sglang-0.5.14-moe sglang-0.5.14-attn sglang-0.5.14-gdn vllm-0.24-gdn sglang-0.5.14-decode"
           # torch 2.13.0 pins triton 3.7.1 (pytorch@v2.13.0:.ci/docker/triton_version.txt): vLLM 0.30/0.31, SGLang 0.5.20/0.5.21
           - name: triton-3.7.1
@@ -37,7 +38,8 @@ jobs:
       TRITON_V: ${{ matrix.triton }}
       TORCH_V: ${{ matrix.torch }}
       # [moe-sweep] compiles only the fused_moe config sweep of the release's Triton (specs.py VLLM_SWEEP / SGL_SWEEP)
-      GROUPS: ${{ contains(github.event.head_commit.message, '[moe-sweep]') && (matrix.sweep || 'none') || matrix.groups }}
+      # [wna16] compiles only the vLLM 0.19 int4 w4a16 Triton MoE kernel (specs.py group_vllm_wna16)
+      GROUPS: ${{ contains(github.event.head_commit.message, '[moe-sweep]') && (matrix.sweep || 'none') || contains(github.event.head_commit.message, '[wna16]') && (matrix.wna16 || 'none') || matrix.groups }}
       KC_OUT: ${{ github.workspace }}/out
       KC_WORK: ${{ github.workspace }}/work
     steps:
