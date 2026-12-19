@@ -20,13 +20,30 @@ var expGaps struct {
 	mu   sync.Mutex
 	path string
 	f    *os.File
+	sink ExpGapsSink
 }
 
 // SetExpGapsFile names the file completed requests' chunk gaps are appended to; "" turns it off.
 // Call it before the run starts.
 func SetExpGapsFile(path string) { expGaps.path = path }
 
+// ExpGapsSink receives each completed request's id, benchmark phase and client chunk gaps.
+type ExpGapsSink func(id string, phase Phase, gapsUs []int64)
+
+// SetExpGapsSink hands completed requests' chunk gaps to sink instead of a file (an in-process
+// harness, `blis score`); nil turns it off. Call it before the run starts. Like the file, it
+// changes no byte of the Result.
+func SetExpGapsSink(sink ExpGapsSink) {
+	expGaps.mu.Lock()
+	defer expGaps.mu.Unlock()
+	expGaps.sink = sink
+}
+
 func expRecordGaps(req *Request) {
+	if sink := expGaps.sink; sink != nil {
+		sink(req.ID, req.Phase, append([]int64(nil), req.ClientITL...))
+		return
+	}
 	path := expGaps.path
 	if path == "" {
 		return
