@@ -22,6 +22,8 @@ type Role struct {
 	Counts  func(o *Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error)
 	Context func(o *Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error)
 	Class   func(l *plan.LoweredLayer) int
+	// Key, optional, is op.ContextKeyer's key of the role's context problems.
+	Key     func(o *Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool)
 	ordinal int // registration order, from 1: a role's classes never meet another role's
 }
 
@@ -132,6 +134,15 @@ func (o *Lowerer) lane(l *plan.LoweredLayer, padded int64, ps []op.Problem) {
 			ps[i].Stream = uint8(l.Stream)
 		}
 	}
+}
+
+// ContextKey is l's role's key of what its context problems read of s (op.ContextKeyer).
+func (o *Lowerer) ContextKey(l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
+	r := roles[l.Role]
+	if r.Key == nil {
+		return op.ContextKey{}, false
+	}
+	return r.Key(o, l, s)
 }
 
 // classBits are the bits of a role's own class; the role's ordinal is above them, so two roles'

@@ -228,6 +228,45 @@ func (p *Program) AddSegment(s *Sums, seg int, first bool) {
 	p.open = true
 }
 
+// AddSegmentLanes adds segment seg of s's device lanes to the open segment (no stage channels).
+func (p *Program) AddSegmentLanes(s *Sums, seg int) {
+	g := &s.Segs[seg]
+	for u := g.Used; u != 0; u &= u - 1 {
+		l := bits.TrailingZeros16(u)
+		p.lane[l] += g.Lanes[l]
+	}
+	p.used |= g.Used
+	p.open = true
+}
+
+// AddStage adds stage stage of s's channels and no-overlap sum to the open stage.
+func (p *Program) AddStage(s *Sums, stage int) {
+	st := &s.Stage[stage]
+	for c := Host; c < numChannels; c++ {
+		p.ch[c] += st.Chan[c]
+	}
+	p.no += st.NoOverlap
+	p.open = true
+}
+
+// AddTimes adds t as n identical segments' term would be: a device term to the open segment's
+// lane once (EndSegmentTimes scales the segment), every other sum n times.
+func (p *Program) AddTimes(t Term, n float64) {
+	t.Check()
+	if t.Chan == Device {
+		p.lane[t.Lane] += t.Price
+		p.used |= 1 << t.Lane
+	} else {
+		p.ch[t.Chan] += n * t.Price
+	}
+	v := n * t.Price
+	p.no += v
+	p.perRes[t.Resource] += v
+	p.perClass[t.Class] += v
+	p.hasRes |= 1 << t.Resource
+	p.open = true
+}
+
 // AddTotals adds s's per-resource and per-class sums to the step's.
 func (p *Program) AddTotals(s *Sums) {
 	for i := range p.perRes {
@@ -252,6 +291,26 @@ func (p *Program) EndSegment() {
 			}
 		}
 		p.device += m
+	}
+	if p.open {
+		p.stageHas = true
+	}
+	p.lane, p.used, p.open = [MaxLanes]float64{}, 0, false
+}
+
+// EndSegmentTimes closes the open segment as n identical segments: n times the max over its lanes.
+func (p *Program) EndSegmentTimes(n float64) {
+	if p.used != 0 {
+		m, first := 0.0, true
+		for u := p.used; u != 0; u &= u - 1 {
+			v := p.lane[bits.TrailingZeros16(u)]
+			if first {
+				m, first = v, false
+			} else {
+				m = math.Max(m, v)
+			}
+		}
+		p.device += n * m
 	}
 	if p.open {
 		p.stageHas = true

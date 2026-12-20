@@ -84,3 +84,7 @@ on another row goes to the other rules. Gaps:
 - The pin (3b3ffc97) moved DSV4 to `models/deepseek_v4/` with the delayed and reuse-residual mHC
   variants (`tilelang.py:251,1012`); the port prices v0.25.1's mHC.
 - Expert parallelism stays refused at Layer 6 (FlashInfer CUTLASS experts).
+- Eager host work (Layer 6 `dsv4EagerHost`, L5 `eager_host`): compilation mode is NONE for this
+  architecture at the pin and FULL_DECODE_ONLY replays no graph for a prefill or mixed step, so
+  those steps run the Python forward. Its framework actions per call are round 3's counts read
+  from v0.21.0 (guessed), less the two RMSNorm calls a layer the pin fuses into mHC.

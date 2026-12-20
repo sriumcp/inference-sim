@@ -421,6 +421,34 @@ func sparseMetadata(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst [
 
 func one(*plan.LoweredLayer) int { return 0 }
 
+// The family's context keys (op.ContextKeyer): what each context role reads of a step besides
+// the launch (the dispatch context, outside the key). Unread fields stay zero, so a step that
+// moves only what a role does not read reuses its priced terms.
+
+// compressorKey: the padded tokens and the records emitted (EmitTimesRatio).
+func compressorKey(o *forward.Lowerer, _ *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
+	g := GeometryOf(s)
+	return op.ContextKey{o.Padded(&s.Counts), g.Bd, g.Bp, g.Sqp, g.Pfx}, true
+}
+
+// indexerKey: the padded tokens, the decode rows and their compressed length, the prefill rows.
+func indexerKey(o *forward.Lowerer, _ *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
+	g := GeometryOf(s)
+	return op.ContextKey{o.Padded(&s.Counts), g.Bd, max(g.Ctxd/indexRatio, 1), g.Bp, g.Pp, g.Sqp, g.Skp}, true
+}
+
+// geometryKey: the whole Geometry.
+func geometryKey(_ *forward.Lowerer, _ *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
+	g := GeometryOf(s)
+	return op.ContextKey{g.Bd, g.Ctxd, g.Bp, g.Pp, g.Sqp, g.Skp, g.Pfx}, true
+}
+
+// metadataKey: the decode and prefill rows and the prefill tokens.
+func metadataKey(_ *forward.Lowerer, _ *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
+	g := GeometryOf(s)
+	return op.ContextKey{g.Bd, g.Bp, g.Pp}, true
+}
+
 // classOf: the entries of one role with the same Shape share their context prices (dense classes of
 // the distinct shapes, assigned in first-seen order).
 func classOf(l *plan.LoweredLayer) int {
@@ -447,9 +475,9 @@ func init() {
 	forward.RegisterRole(plan.RoleGroupedOProj, forward.Role{Counts: groupedOProj})
 	// The context roles: a layer's class is its geometry (ratio, window, top-k, heads), so the layers
 	// of one compressed type share their prices.
-	forward.RegisterRole(plan.RoleCompressor, forward.Role{Context: compressor, Class: classOf})
+	forward.RegisterRole(plan.RoleCompressor, forward.Role{Context: compressor, Class: classOf, Key: compressorKey})
 	forward.RegisterRole(plan.RoleIndexerQuery, forward.Role{Counts: indexerQuery})
-	forward.RegisterRole(plan.RoleSparseIndexer, forward.Role{Context: sparseIndexer, Class: one})
-	forward.RegisterRole(plan.RoleSparseMLA, forward.Role{Context: sparseMLA, Class: classOf})
-	forward.RegisterRole(plan.RoleSparseMetadata, forward.Role{Context: sparseMetadata, Class: one})
+	forward.RegisterRole(plan.RoleSparseIndexer, forward.Role{Context: sparseIndexer, Class: one, Key: indexerKey})
+	forward.RegisterRole(plan.RoleSparseMLA, forward.Role{Context: sparseMLA, Class: classOf, Key: geometryKey})
+	forward.RegisterRole(plan.RoleSparseMetadata, forward.Role{Context: sparseMetadata, Class: one, Key: metadataKey})
 }
