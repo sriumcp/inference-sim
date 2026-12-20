@@ -9,53 +9,78 @@ package kernelmodel
 
 import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/coefficient"
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/hardware"
 	latencykernel "github.com/inference-sim/inference-sim/substrate/kernel"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/cublas"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/fimoe"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/ncclsel"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/waves"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
 
+	kcsa "github.com/inference-sim/inference-sim/engines/vllm/kernels/csa"
+
 	// The forward roles and motif families register themselves.
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/coll"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/csa"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gate"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gemm"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/mla"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/norm"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/sampling"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/attention"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/coll"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/csa"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/experts"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/fused"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/gate"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/linear"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/misc"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/mla"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/qknorm"
 
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/allreduce"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/cache"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fa3"
+	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fa4"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fixed"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fp8linear"
+	"github.com/inference-sim/inference-sim/engines/vllm/kernels/inductor"
+	mlarules "github.com/inference-sim/inference-sim/engines/vllm/kernels/mla"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/moe"
+	"github.com/inference-sim/inference-sim/engines/vllm/kernels/scaledmm"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 )
 
 // layeredKernel is k with its step time priced by the layered core over in's plan; a pool whose
 // plan states no forward (an architecture Layer 6 does not lower yet) is refused by the core.
-func layeredKernel(in latencykernel.Inputs, k *latencykernel.Kernel) (kernel.Kernel, error) {
-	p := &in.Lowered.Plan
+func layeredKernel(in latencykernel.Inputs, k *latencykernel.Kernel) (kernel.Kernel, layeredEnv, error) {
+	env := layeredEnv{chip: in.Chip, fabric: in.Fabric, theta: in.Layered}
+	core, err := env.core(&in.Lowered.Plan)
+	if err != nil {
+		return nil, env, err
+	}
+	return latencykernel.NewLayered(k, core), env, nil
+}
+
+// layeredEnv is what the layered core reads beside the plan: Layer 1's chip, fabric and θ.
+type layeredEnv struct {
+	chip   *hardware.Chip
+	fabric *hardware.Fabric
+	theta  []*coefficient.Set
+}
+
+// core is the layered core over plan p in this environment.
+func (e layeredEnv) core(p *plan.PoolPlan) (*layered.Core, error) {
 	ls, err := layers(p)
 	if err != nil {
 		return nil, err
 	}
-	core, err := layered.New(layered.Inputs{Plan: p, Chip: in.Chip, Fabric: in.Fabric, Theta: in.Layered,
-		Options: options(p), Layers: ls})
-	if err != nil {
-		return nil, err
-	}
-	return latencykernel.NewLayered(k, core), nil
+	return layered.New(layered.Inputs{Plan: p, Chip: e.chip, Fabric: e.fabric, Theta: e.theta, Options: options(p), Layers: ls})
 }
 
 // layers are Layers 2-5 of plan p's forward.
@@ -68,7 +93,7 @@ func layers(p *plan.PoolPlan) (layered.Layers, error) {
 		Facts:    moe.Facts{Next: motifs.FactFree{}},
 		Costs:    motifs.Coster{},
 		Prices:   waves.Pricer{},
-		Dispatch: rules.Chooser{fa3.Set(), cache.Set(), allreduce.Set(), moe.Rules(), ncclsel.Set(), cublas.Set(), fp8linear.Rules(), fixed.Set(), rules.Streaming},
+		Dispatch: kcsa.Chooser{Next: rules.Chooser{mlarules.Set(), fa3.Set(), cache.Set(), allreduce.Set(), moe.Rules(), ncclsel.Set(), cublas.Set(), fp8linear.Rules(), fixed.Set(), fimoe.Set(), fa4.Set(), scaledmm.Set(), inductor.Set(), rules.Streaming}},
 		Ops:      ops,
 	}, nil
 }

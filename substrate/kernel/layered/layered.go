@@ -35,6 +35,7 @@
 package layered
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math"
 
@@ -163,6 +164,59 @@ type tokens struct {
 	segs  []stepSeg
 	used  theta.Mask
 	trust kernel.Trust // the worst surface trust among the terms
+	// blocks are the step's runs of segments of one stage, in order, each with its segments
+	// grouped by what a step adds to them (groupSegments).
+	blocks []segBlock
+}
+
+// segBlock is a run of consecutive segments of one stage.
+type segBlock struct {
+	stage  int
+	groups []segGroup
+}
+
+// segGroup is n segments of a block that cost the same in every step: the same token-count lane
+// sums, pass and micro-batches, and the same context classes in the same order (a class's terms
+// are its entries' terms, op.Lowerer.ContextClass). rep is the first of them.
+type segGroup struct {
+	rep int
+	n   float64
+}
+
+// groupSegments fills tk.blocks: a step then composes each group once, scaled by its count, so
+// its work grows with the plan's distinct segments, not its layers.
+func (tk *tokens) groupSegments() {
+	type key struct {
+		pass, micros int
+		lanes        [compose.MaxLanes]uint64
+		used         uint16
+		classes      string
+	}
+	var at map[key]int
+	for i := range tk.segs {
+		ss := &tk.segs[i]
+		if i == 0 || tk.segs[i-1].seg.stage != ss.seg.stage {
+			tk.blocks = append(tk.blocks, segBlock{stage: ss.seg.stage})
+			at = map[key]int{}
+		}
+		b := &tk.blocks[len(tk.blocks)-1]
+		g := &tk.sums.Segs[i]
+		k := key{pass: ss.pass, micros: ss.micros, used: g.Used}
+		for l := range g.Lanes {
+			k.lanes[l] = math.Float64bits(g.Lanes[l])
+		}
+		cl := make([]byte, 0, 8*len(ss.seg.class))
+		for _, x := range ss.seg.class {
+			cl = binary.LittleEndian.AppendUint64(cl, uint64(x))
+		}
+		k.classes = string(cl)
+		if j, ok := at[k]; ok {
+			b.groups[j].n++
+			continue
+		}
+		at[k] = len(b.groups)
+		b.groups = append(b.groups, segGroup{rep: i, n: 1})
+	}
 }
 
 // stepSeg is one segment as a step runs it.
@@ -303,18 +357,24 @@ func (s *shared) plan() error {
 	return s.need(uses, "the plan")
 }
 
-// segmentsOf groups entries (indices from base) by model layer, in order of first appearance.
+// segmentsOf groups entries (indices from base) by model layer and, within one, by overlap region
+// (an entry with Join opens the layer's next region: its streams joined before it), in order of
+// first appearance.
 // A stage of -1 is each entry's own; any other puts every segment on that stage (the drafter
 // runs on the last).
 func segmentsOf(entries []*plan.LoweredLayer, base int32, last int) []segment {
 	var segs []segment
-	at := map[[2]int]int{}
+	at := map[[3]int]int{}
+	region := map[[2]int]int{} // a layer's overlap regions: Plan entries with Join open the next
 	for i, l := range entries {
 		st := l.Stage
 		if last >= 0 {
 			st = last
 		}
-		k := [2]int{st, l.Layer}
+		if l.Join {
+			region[[2]int{st, l.Layer}]++
+		}
+		k := [3]int{st, l.Layer, region[[2]int{st, l.Layer}]}
 		j, ok := at[k]
 		if !ok {
 			j = len(segs)
@@ -361,6 +421,11 @@ type Core struct {
 	env      motif.Env
 	ctx      dispatch.Ctx
 	last     memo.Last[op.Counts, *tokens]
+	// shapeful are the context problems that read no Load, priced in recent steps
+	// (shapefulPrice); keyed the classes' priced terms by context key (keyedTerms). Both are
+	// direct-mapped (memo.Direct): a miss prices into the slot it takes, allocating nothing.
+	shapeful *memo.Direct[choiceKey, priced]
+	keyed    *memo.Direct[keyedKey, keyedVal]
 	slots    []slot
 	slot     int
 	used     theta.Mask
@@ -418,18 +483,22 @@ func (c *Core) StepEstimateInto(b kernel.Batch, e *kernel.StepEstimate) {
 	if len(tk.segs) > 0 {
 		stride = max(tk.segs[0].micros, 1)
 	}
-	for i, ss := range tk.segs {
-		c.prog.AddSegment(&tk.sums, i, i == 0 || tk.segs[i-1].seg.stage != ss.seg.stage)
-		for j, ent := range ss.seg.context {
-			for m := 0; m < max(ss.micros, 1); m++ {
-				c.shape.Pass, c.shape.Microbatch, c.shape.Microbatches = ss.pass, m, ss.micros
-				c.context(c.entries[ent], int(ss.seg.class[j]), stride)
-			}
-		}
-		if i+1 < len(tk.segs) && tk.segs[i+1].seg.stage != ss.seg.stage {
+	for bi := range tk.blocks {
+		b := &tk.blocks[bi]
+		if bi > 0 {
 			c.prog.EndStage()
-		} else {
-			c.prog.EndSegment()
+		}
+		c.prog.AddStage(&tk.sums, b.stage)
+		for _, g := range b.groups {
+			ss := &tk.segs[g.rep]
+			c.prog.AddSegmentLanes(&tk.sums, g.rep)
+			for j, ent := range ss.seg.context {
+				for m := 0; m < max(ss.micros, 1); m++ {
+					c.shape.Pass, c.shape.Microbatch, c.shape.Microbatches = ss.pass, m, ss.micros
+					c.context(c.entries[ent], int(ss.seg.class[j]), stride, g.n)
+				}
+			}
+			c.prog.EndSegmentTimes(g.n)
 		}
 	}
 	c.shape.Pass, c.shape.Microbatch, c.shape.Microbatches = 0, 0, 0
@@ -441,13 +510,6 @@ func (c *Core) StepEstimateInto(b kernel.Batch, e *kernel.StepEstimate) {
 func (c *Core) read(b kernel.Batch) {
 	if !c.boundsOK && b.Decodes.Count > 0 {
 		panic(fmt.Errorf("layer 5 (operators): the batch states decoders as totals, but the operators declared they cannot price them so (DecodeBounds)"))
-	}
-	if d := &b.Decodes; d.Width > 1 || len(d.Rows) > 0 || d.Draft != nil {
-		// Verify-width totals (a speculating engine's steady drafters) are not lowered: the
-		// operators price one-token decoders from totals, and a drafting plan is refused at
-		// construction by Handles; a batch that states them anyway is refused, never priced as
-		// one-token decoders.
-		panic(&MissingLayerError{5, "operators for decoders stated by verify-width totals (DecodeTotals.Width, Rows, Draft)"})
 	}
 	var uses op.Feature
 	if b.TailFrom > 0 || b.TailPadTokens > 0 {
@@ -471,8 +533,18 @@ func (c *Core) read(b kernel.Batch) {
 		c.bounded = append(c.bounded, 0)
 	}
 	d := kernel.DecodeTotals{Count: b.Decodes.Count, Context: b.Decodes.Context, Longest: b.Decodes.Longest, Bounded: c.bounded}
+	// Verifies stated by width totals (kernel.DecodeTotals.Width above one) are priced as the same
+	// requests listed would be: as wide rows (op.Shape.Verifies), never folded into the one-token
+	// decoders.
+	var v kernel.DecodeTotals
+	if w := b.Decodes.RowWidth(); w > 1 {
+		v = kernel.DecodeTotals{Count: d.Count, Context: d.Context, Longest: d.Longest, Width: w}
+		clear(c.bounded)
+		d = kernel.DecodeTotals{Bounded: c.bounded}
+	}
 	c.prefill = c.prefill[:0]
-	tokens, tail := b.Decodes.Count, b.Decodes.Count
+	tokens := b.Decodes.Count * b.Decodes.RowWidth()
+	tail := tokens
 	for _, r := range b.Reqs {
 		tokens += r.Scheduled
 		if r.TailRows > 0 {
@@ -500,7 +572,7 @@ func (c *Core) read(b kernel.Batch) {
 			DraftPaddedTokens: b.DraftPaddedTokens, SkipDrafts: b.SkipDrafts,
 			TailFrom: b.TailFrom, TailTokens: tail, TailPadTokens: b.TailPadTokens, SMBudget: b.SMBudget,
 			Launch: c.launchOf(b, padded), LaunchDelta: c.launchDelta(padded)},
-		DecodeThreshold: b.DecodeThreshold, Decodes: d, Prefill: c.prefill,
+		DecodeThreshold: b.DecodeThreshold, Decodes: d, Prefill: c.prefill, Verifies: v,
 	}
 	c.env = motif.Env{Chip: c.in.Chip, Fabric: c.in.Fabric, SMs: sms}
 	c.ctx = dispatch.Ctx{Launch: c.shape.Launch, SMs: int32(sms), Options: c.in.Options}
@@ -612,6 +684,7 @@ func (c *Core) buildTokens(cc op.Counts) (*tokens, error) {
 			}
 		}
 	}
+	tk.groupSegments()
 	return tk, nil
 }
 
@@ -624,7 +697,7 @@ type classSlot struct {
 // context adds the context problems of plan entry l, of context class class, to the program:
 // lowered and priced once a step for the class (and pass and micro-batch), the terms replayed for
 // every other layer of the class (memos on). stride is the most micro-batches a pass runs.
-func (c *Core) context(l *plan.LoweredLayer, class, stride int) {
+func (c *Core) context(l *plan.LoweredLayer, class, stride int, n float64) {
 	var slot *classSlot
 	if memo.On {
 		at := (c.shape.Pass*stride+c.shape.Microbatch)*c.classes + class
@@ -634,11 +707,17 @@ func (c *Core) context(l *plan.LoweredLayer, class, stride int) {
 		slot = &c.classSlots[at]
 		if slot.gen == c.gen {
 			for _, t := range c.ctxTerms[slot.lo:slot.hi] {
-				c.prog.Add(t)
+				c.prog.AddTimes(t, n)
 			}
 			return
 		}
 		slot.gen, slot.lo = c.gen, int32(len(c.ctxTerms))
+		if kr, ok := c.in.Layers.Ops.(op.ContextKeyer); ok {
+			if key, ok := kr.ContextKey(l, &c.shape); ok {
+				c.keyedTerms(l, keyedKey{class: class, pass: c.shape.Pass, micro: c.shape.Microbatch, key: key, ctx: c.ctx}, slot, n)
+				return
+			}
+		}
 	}
 	var err error
 	c.problems, err = c.in.Layers.Ops.Context(l, &c.shape, c.problems[:0])
@@ -657,7 +736,7 @@ func (c *Core) context(l *plan.LoweredLayer, class, stride int) {
 			}
 		}
 		for _, t := range c.terms(p, &pr) {
-			c.prog.Add(t)
+			c.prog.AddTimes(t, n)
 			if slot != nil {
 				c.ctxTerms = append(c.ctxTerms, t)
 			}
@@ -668,6 +747,64 @@ func (c *Core) context(l *plan.LoweredLayer, class, stride int) {
 	if slot != nil {
 		slot.hi = int32(len(c.ctxTerms))
 	}
+}
+
+// keyedMax bounds the keyed classes one pricer remembers across steps.
+const keyedMax = 256
+
+type keyedKey struct {
+	class, pass, micro int
+	key                op.ContextKey
+	ctx                dispatch.Ctx
+}
+
+type keyedVal struct {
+	terms   []compose.Term // the slot's own: a miss rewrites them in place
+	used    theta.Mask
+	surface kernel.Trust
+}
+
+// keyedTerms adds the terms of a class whose operator keys what its context problems read
+// (op.ContextKeyer): remembered from an earlier step with the same key, else lowered and priced
+// here and remembered (at most keyedMax keys per pricer, the table emptied when full). Exact: the
+// key fixes the problems, and a problem's price is a pure function of it and the step context.
+func (c *Core) keyedTerms(l *plan.LoweredLayer, k keyedKey, slot *classSlot, n float64) {
+	if c.keyed == nil {
+		c.keyed = memo.NewDirect[keyedKey, keyedVal](keyedMax)
+	}
+	v, ok := c.keyed.Get(k)
+	if !ok {
+		c.keyed.Invalidate(k)
+		vp := c.keyed.Slot(k)
+		vp.terms, vp.used, vp.surface = vp.terms[:0], 0, kernel.Trust{}
+		var err error
+		c.problems, err = c.in.Layers.Ops.Context(l, &c.shape, c.problems[:0])
+		if err != nil {
+			panic(fmt.Errorf("layer 5 (operators): plan layer %d (%s): %w", l.Layer, l.Primitive, err))
+		}
+		for i := range c.problems {
+			p := &c.problems[i]
+			pr, ok := c.again(p)
+			if !ok {
+				if pr, err = c.priceContext(p); err != nil {
+					panic(fmt.Errorf("plan layer %d (%s): %w", l.Layer, l.Primitive, err))
+				}
+				c.seen = append(c.seen, seen{p: *p, pr: pr})
+			}
+			vp.terms = append(vp.terms, c.terms(p, &pr)...)
+			vp.used |= pr.used
+			vp.surface = worse(vp.surface, pr.surface)
+		}
+		v = *vp
+		c.keyed.Put(k, v)
+	}
+	for _, t := range v.terms {
+		c.prog.AddTimes(t, n)
+	}
+	c.ctxTerms = append(c.ctxTerms, v.terms...)
+	slot.hi = int32(len(c.ctxTerms))
+	c.used |= v.used
+	c.surface = worse(c.surface, v.surface)
 }
 
 // seen is a context problem already priced this step, and its price.
@@ -741,6 +878,9 @@ func mustIndex(i uint8, err error) uint8 {
 // priceContext is a context problem's price: exact, or interpolated on its kind's declared grid
 // (memos on only; DESIGN_R4 §2.7.3).
 func (c *Core) priceContext(p *op.Problem) (priced, error) {
+	if memo.On && p.Load.Context == 0 && p.Load.Longest == 0 && len(p.Load.Bounded) == 0 {
+		return c.shapefulPrice(p)
+	}
 	if g := c.grids[p.Desc.Kind]; g != nil && memo.On {
 		if lo, hi, inside := g.Bracket(p.Load.Context); inside {
 			at := func(x int64) (priced, error) {
@@ -766,6 +906,30 @@ func (c *Core) priceContext(p *op.Problem) (priced, error) {
 		}
 	}
 	return c.price(p)
+}
+
+// shapefulMax bounds the context problems one pricer remembers across steps.
+const shapefulMax = 256
+
+// shapefulPrice is the price of a context problem that reads none of the step's Load (its
+// operator states every context figure it reads in the descriptor): a pure function of the row,
+// descriptor and step context like any token-count problem, so it is remembered exactly across
+// steps, in a table of at most shapefulMax entries per pricer (emptied when full), not a growing
+// attention memo (DESIGN_R4 §3: a problem that reads Load is priced every step).
+func (c *Core) shapefulPrice(p *op.Problem) (priced, error) {
+	key := choiceKey{p.Row, p.Desc, c.ctx}
+	if c.shapeful == nil {
+		c.shapeful = memo.NewDirect[choiceKey, priced](shapefulMax)
+	}
+	if pr, ok := c.shapeful.Get(key); ok {
+		return pr, nil
+	}
+	pr, err := c.price(p)
+	if err != nil {
+		return pr, err
+	}
+	c.shapeful.Put(key, pr)
+	return pr, nil
 }
 
 // price is one problem's price: dispatched (memoized by the complete key), costed, priced at θ,

@@ -54,8 +54,15 @@ func Smem(stages, k, bm, bn int64, swap bool) int64 {
 // token extent is at least 1024 and the other extent divides into 2 blocks (FIJ:215-227). For
 // swap-AB, shape_m is the weight's N and shape_n the tokens (FIK:1371-1373).
 func Best(shapeM, shapeN, k, sms int64, swap bool) (Config, error) {
-	if shapeM <= 0 || shapeN <= 0 || k <= 0 || sms <= 0 {
-		return Config{}, fmt.Errorf("fp8_blockscale_gemm: shape %d x %d, k %d on %d SMs", shapeM, shapeN, k, sms)
+	return BestGrouped(shapeM, shapeN, k, 1, sms, swap)
+}
+
+// BestGrouped is get_best_gemm_config for num_groups problems (FIJ:137-231): the waves count every group's
+// blocks (FIJ:153-162), and TMA multicast needs one group (FIJ:216-226). The grouped MoE GEMM calls it with the
+// rank's local experts (FIK:1483-1485, 1497-1499).
+func BestGrouped(shapeM, shapeN, k, groups, sms int64, swap bool) (Config, error) {
+	if shapeM <= 0 || shapeN <= 0 || k <= 0 || sms <= 0 || groups <= 0 {
+		return Config{}, fmt.Errorf("fp8_blockscale_gemm: shape %d x %d, k %d, %d groups on %d SMs", shapeM, shapeN, k, groups, sms)
 	}
 	bm := int64(128)
 	if shapeM <= 64 {
@@ -63,7 +70,7 @@ func Best(shapeM, shapeN, k, sms int64, swap bool) (Config, error) {
 	}
 	var bestN, bestWaves, bestUtil int64
 	for bn := int64(16); bn <= 128; bn += 8 {
-		blocks := cdiv(shapeM, bm) * cdiv(shapeN, bn)
+		blocks := cdiv(shapeM, bm) * cdiv(shapeN, bn) * groups
 		waves := cdiv(blocks, sms)
 		util := blocks % sms
 		if util == 0 {
@@ -86,6 +93,9 @@ func Best(shapeM, shapeN, k, sms int64, swap bool) (Config, error) {
 	}
 	if c.Stages == 0 {
 		return Config{}, fmt.Errorf("fp8_blockscale_gemm: no stage count fits k %d with block %d x %d", k, bm, bestN)
+	}
+	if groups != 1 {
+		return c, nil
 	}
 	if !swap {
 		if shapeM >= 1024 && shapeN%(bestN*2) == 0 && sms%2 == 0 {

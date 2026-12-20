@@ -76,7 +76,7 @@ func Marlin(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	if s.Groups <= 0 || s.Batch <= 0 || s.N <= 0 || s.K <= 0 || env == nil || env.SMs <= 0 {
 		return dst, fmt.Errorf("marlin: shape %+v or no SMs", s)
 	}
-	num, den, err := weightBytes(s.In)
+	num, den, ccNum, ccDen, err := marlinWeight(&s)
 	if err != nil {
 		return dst, err
 	}
@@ -87,7 +87,7 @@ func Marlin(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 		rows = 8
 	}
 	g := grouped{tiles: r.Tiles(bsm), active: r.Active(), bm: bm, rows: rows, bn: tn, n: s.N, k: s.K,
-		aRows: rowsRead(&s, r), pairs: r.Pairs(), wNum: num, wDen: den, ccNum: 11, ccDen: 2}
+		aRows: rowsRead(&s, r), pairs: r.Pairs(), wNum: num, wDen: den, ccNum: ccNum, ccDen: ccDen}
 	g.eval()
 	sms := int64(env.SMs)
 	kt := motifs.Cdiv(s.K, tk)

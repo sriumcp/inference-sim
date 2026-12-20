@@ -364,7 +364,8 @@ func (d *decoderReplay) tail(b kernel.Batch) kernel.Batch {
 		return b
 	}
 	b.Reqs = slices.Clone(b.Reqs)
-	rows := 0
+	// The decoders stated by totals keep every row (replayTrimsSteady): they count whole.
+	rows := b.Decodes.Count * b.Decodes.RowWidth()
 	for i := range b.Reqs {
 		if kept[i] < b.Reqs[i].Scheduled {
 			b.Reqs[i].TailRows = kept[i]

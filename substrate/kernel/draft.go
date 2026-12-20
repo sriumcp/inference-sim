@@ -200,7 +200,7 @@ func (k *Kernel) priceDraft(b kernel.Batch, s *stepShape,
 		drafting = append(drafting, kernel.ReqShape{Computed: ctx, PromptLen: ctx})
 	}
 	// The decodes stated by totals draft too, their pass stated by its own totals
-	// (DecodeTotals.Draft, which initDecodeBounds admits for an autoregressive drafter only).
+	// (DecodeTotals.Draft, at the pass's width, DraftWidth).
 	var byTotals *kernel.DecodeTotals
 	if b.Decodes.Count > 0 {
 		byTotals = b.Decodes.Draft
@@ -284,7 +284,10 @@ func (k *Kernel) priceDraft(b kernel.Batch, s *stepShape,
 			head[i].Scheduled = sampled
 		}
 		hb := kernel.Batch{Reqs: head, DecodeThreshold: sampled, SMBudget: b.SMBudget}
-		hb.PadTokens = max(b.DraftPaddedTokens/positions*sampled-len(drafting)*sampled, 0)
+		if byTotals != nil {
+			hb.Decodes = atWidth(byTotals, sampled) // the sampled rows of each request's block
+		}
+		hb.PadTokens = max(b.DraftPaddedTokens/positions*sampled-drafts*sampled, 0)
 		hshape := k.shapeOf(hb)
 		hs = &hshape
 	}
@@ -323,8 +326,12 @@ func (k *Kernel) priceDraft(b kernel.Batch, s *stepShape,
 		}
 		seq := kernel.Batch{Reqs: drafting, DecodeThreshold: 1, SMBudget: b.SMBudget}
 		if byTotals != nil {
-			// One row a request, as the pass's: an autoregressive drafter's width is one.
+			// One row a request: an autoregressive drafter's pass already is; a parallel-block
+			// one's is restated (atWidth).
 			seq.Decodes = *byTotals
+			if byTotals.RowWidth() != 1 {
+				seq.Decodes = atWidth(byTotals, 1)
+			}
 		}
 		ss := k.shapeOf(seq)
 		var per acct
@@ -379,7 +386,7 @@ func (k *Kernel) draftHasOwnGraphs() bool {
 // slow rank's width implies.
 func (k *Kernel) draftHost(b kernel.Batch, kernels int) time.Duration {
 	n := k.numSpecTokens()
-	reqs := 0
+	reqs := b.Decodes.Count // a decoder stated by totals has context: it is drafted
 	for _, r := range b.Reqs {
 		if r.Computed+r.Scheduled > 0 {
 			reqs++

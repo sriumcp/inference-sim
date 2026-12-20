@@ -128,7 +128,7 @@ func (m *Model) StepTimesClassesAcrossDPOfStep(ranks [][]ReqShape, skipDrafts bo
 // lockstepBatches is each rank's batch of one lockstep step, with the group's padding and token total (StepTimesAcrossDPOfStep).
 // totals, when not nil, states each rank's one-token decoders (or steady drafters) beside its rows
 // (kernel.Batch.Decodes; nil entries state none): a rank's request count, tokens and uniformity
-// count them as rows (DecodeBounds declines a pool with a decoder replay, so no tail is trimmed).
+// count them as rows, and a decoder replay keeps every row of theirs (decoderReplay.tail).
 func (m *Model) lockstepBatches(ranks [][]ReqShape, totals []*kernel.DecodeTotals, skipDrafts bool) []kernel.Batch {
 	kbs := make([]kernel.Batch, len(ranks))
 	maxTokens := 0
@@ -137,11 +137,11 @@ func (m *Model) lockstepBatches(ranks [][]ReqShape, totals []*kernel.DecodeTotal
 		// Each rank trims its own decoder replay tail, exactly as the single-rank path does
 		// (StepTimeOfStep): under DP every rank replays if any does (deepseek_v41/nvidia/model_state.py:539-542,
 		// 614-631@3b3ffc97), and m.replay.tail is nil-safe, so a pool with no replay is unchanged.
-		kbs[i] = m.replay.tail(kernel.Batch{Reqs: reqs, DecodeThreshold: m.decodeThreshold, SMBudget: m.smBudget,
-			SkipDrafts: skipDrafts})
+		kb := kernel.Batch{Reqs: reqs, DecodeThreshold: m.decodeThreshold, SMBudget: m.smBudget, SkipDrafts: skipDrafts}
 		if i < len(totals) && totals[i] != nil {
-			kbs[i].Decodes = *totals[i]
+			kb.Decodes = *totals[i] // before the tail, whose replay rows count them (decoderReplay.tail)
 		}
+		kbs[i] = m.replay.tail(kb)
 		dummy := kbs[i].Requests() == 0
 		if dummy {
 			kbs[i].PadTokens = m.pad.dummyWidth

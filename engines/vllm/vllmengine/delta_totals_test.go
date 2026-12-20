@@ -46,7 +46,11 @@ func TestDeltaBatchesPriceAsTheirFullForms(t *testing.T) {
 		// Data-parallel groups (DPGroup), plain and DP+EP: each lockstep iteration priced from its
 		// ranks' listed rows and steady totals with the group's padding (DPTotalsPricer).
 		"../../../testdata/kernel/aisimulate/*-dp[0-9]*.yaml", "../../../testdata/bytegate/scenarios/*-dp[0-9]*.yaml",
-		"../../../testdata/kernel/direct/*-dp[0-9]*.yaml"} {
+		"../../../testdata/kernel/direct/*-dp[0-9]*.yaml",
+		// DSpark (a parallel-block drafter) and DeepSeek V4.1's decoder replay, alone and in DP
+		// groups: the drafter's pass and heads, and the replay's rows, priced from totals.
+		"../../../testdata/scenarios/*dspark*.yaml", "../../../examplescenarios/*dspark*.yaml",
+		"../../../testdata/scenarios/*/*dspark*.yaml"} {
 		m, _ := filepath.Glob(g)
 		for _, p := range m {
 			if !slices.Contains(paths, p) {

@@ -38,4 +38,51 @@ pools:
     engine: {max_num_seqs: 1024, max_num_batched_tokens: 8192, max_cudagraph_capture_size: 512, enable_prefix_caching: false, max_model_len: 131072, moe_backend: triton, block_size: 64,
       override_generation_config: {temperature: 0.7, top_k: 40, top_p: 0.95}}
 `},
+	{"deepseek-v4-pro", "DeepseekV4ForCausalLM", `kind: Scenario
+name: f
+model: deepseek-v4-pro
+engine: {kind: vllm}
+cluster: {hardware: h200, nodes: 1, gpus_per_node: 8}
+` + coeffs + `---
+kind: Deployment
+name: f
+pricing: {core: layered}
+pools:
+  - role: colocated
+    nodes: 1
+    parallel: {tp: 8, pp: 1, dp: 1}
+    engine: {max_num_seqs: 1024, max_num_batched_tokens: 8192, enable_prefix_caching: false, max_model_len: 131072, kv_cache_dtype: fp8,
+      compilation_config: {cudagraph_mode: FULL_DECODE_ONLY}}
+`},
+	{"kimi-k2.5", "KimiK25ForConditionalGeneration", `kind: Scenario
+name: f
+model: kimi-k2.5
+engine: {kind: vllm}
+cluster: {hardware: h200, nodes: 1, gpus_per_node: 8}
+` + coeffs + `---
+kind: Deployment
+name: f
+pricing: {core: layered}
+pools:
+  - role: colocated
+    nodes: 1
+    parallel: {tp: 8, pp: 1, dp: 1}
+    engine: {max_num_seqs: 1024, max_num_batched_tokens: 8192, max_cudagraph_capture_size: 512, enable_prefix_caching: false, block_size: 64, max_model_len: 131072}
+`},
+	{"gemma-4-31b", "Gemma4ForConditionalGeneration", `kind: Scenario
+name: f
+model: gemma-4-31b-it-fp8-dynamic
+engine: {kind: vllm}
+cluster: {hardware: h200, nodes: 1, gpus_per_node: 8}
+` + coeffs + `---
+kind: Deployment
+name: f
+pricing: {core: layered}
+pools:
+  - role: colocated
+    nodes: 1
+    parallel: {tp: 1, pp: 1, dp: 1}
+    engine: {max_num_seqs: 1024, max_num_batched_tokens: 8192, max_cudagraph_capture_size: 512, enable_prefix_caching: false, max_model_len: 131072, block_size: 64, kv_cache_dtype: fp8,
+      override_generation_config: {temperature: 1.0, top_k: 64, top_p: 0.95}}
+`},
 }

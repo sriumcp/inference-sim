@@ -29,6 +29,9 @@ type Op uint8
 const (
 	AllReduce Op = iota
 	AllGather
+	// ReduceScatter is ncclReduceScatter: S the total send buffer per rank (n x the recv), bf16 sum
+	// (vLLM's naive DP+EP MoE combine, round 3 step/shared.py dp_comm).
+	ReduceScatter
 )
 
 // The node the graph search runs on (round 3, LOWER_comm_misc.md "Topology"): one HGX node, each
@@ -141,7 +144,7 @@ func graph(nch, intra, inter int64) nccl.Graph {
 }
 
 // Choose is NCCL's launch for op over n ranks of S bytes (all-reduce: the buffer; all-gather: the
-// gathered output), captured in a CUDA graph or not: the algorithm and protocol of libsel/nccl,
+// gathered output; reduce-scatter: the total send buffer, n x the recv), captured in a CUDA graph or not: the algorithm and protocol of libsel/nccl,
 // the channels of the busiest split and its chunk loops.
 func Choose(op Op, n int, S int64, capture bool) (coll.NCCL, error) {
 	if n < 2 {
@@ -171,6 +174,17 @@ func Choose(op Op, n int, S int64, capture bool) (coll.NCCL, error) {
 		}
 		in.Op, in.RedOp, in.Bytes = nccl.AllGather, nccl.RedOpNone, S/N
 		count, es, traffic, gbpe, tpb = S/N, 1, S, N, N
+	case ReduceScatter:
+		// nccl_tune.py:246-250 _sizes RS: count in bf16 elements of the per-rank recv, traffic the
+		// send buffer, n x elem bytes per element of the busiest channel; tpb n
+		// (nccl@v2.28.9-1:src/enqueue.cc:90 ncclFuncTrafficPerByte). libsel/nccl takes the per-rank
+		// recv bytes and multiplies by n itself (its select.go:54). Ring Simple chunks are
+		// REDUCESCATTER_CHUNKSTEPS = NCCL_STEPS/2 (src/include/collectives.h:24), ringChunkStep.
+		if S%(N*elem) != 0 {
+			return coll.NCCL{}, fmt.Errorf("ncclsel: reduce-scatter of %d bytes over %d ranks", S, n)
+		}
+		in.Op, in.RedOp, in.Bytes = nccl.ReduceScatter, nccl.Sum, S/N
+		count, es, traffic, gbpe, tpb = S/(N*elem), elem, S, N*elem, N
 	default:
 		return coll.NCCL{}, fmt.Errorf("ncclsel: op %d", op)
 	}
@@ -203,8 +217,8 @@ func Choose(op Op, n int, S int64, capture bool) (coll.NCCL, error) {
 	kindMax := g.commCh
 	if a == coll.NCCLNVLS {
 		kindMax = nvlsChannels
-		if capture { // ncclRegisterCollNvlsBuffers: DIVUP(4*8, nHeads) for AR/AG (nvls.cc, 2.28+)
-			nMax = divup(4*8, g.nvlsCh)
+		if capture {
+			nMax = nvlsRegChannels(op, g.nvlsCh)
 		}
 	}
 	// scheduleCollTasksToPlan's cell split (2.28.9)
@@ -264,6 +278,20 @@ func Choose(op Op, n int, S int64, capture bool) (coll.NCCL, error) {
 	return coll.NCCL{Algo: a, Proto: p, Channels: max(1, nCh), Loops: max(1, loops)}, nil
 }
 
+// nvlsRegChannels is the channel cap a captured NVLS call gets once ncclRegisterCollNvlsBuffers
+// graph-registers its user buffers, after the algorithm is chosen: DIVUP(4*8, nHeads) for AR/AG,
+// DIVUP(5*8, nHeads) for RS on sm_90 (compCap < 100) in one node
+// (nccl@v2.28.9-1:src/transport/nvls.cc:906-917 ncclNvlsRegResourcesQuery, called from
+// src/enqueue.cc:1961; round 3 breadth/nccl_tune.py:325-334). On this node RS never reaches it:
+// at 2.28.9 RS prices the same Ring/NVLS table as AG (nccl_tune.py:172,200: no Tree, NVLS Simple
+// only) and NVLS loses to Ring for both.
+func nvlsRegChannels(op Op, heads int64) int64 {
+	if op == ReduceScatter {
+		return divup(5*8, heads)
+	}
+	return divup(4*8, heads)
+}
+
 // chunkLoops is calc_chunking on one channel: the chunk the protocol's buffer holds, NVLS and
 // Tree LL128 reductions, the grain, then the loops over nBytes.
 func chunkLoops(a, p uint8, nBytes, n, heads int64) int64 {
@@ -312,7 +340,7 @@ func chunkLoops(a, p uint8, nBytes, n, heads int64) int64 {
 }
 
 // Rule is the NCCL rule for a collective problem (coll's Shape convention): all-gather when
-// coll.FlagAllGather, else all-reduce; captured when motifs.FlagGraph. The graph search is the
+// coll.FlagAllGather, reduce-scatter when coll.FlagReduceScatter (both is refused), else all-reduce; captured when motifs.FlagGraph. The graph search is the
 // sm_90 HGX node's, so a row of another architecture or a group across nodes is refused.
 func Rule(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 	s := &q.Desc.Shape
@@ -323,8 +351,13 @@ func Rule(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (ncclsel): only one sm_90 NVSwitch node is modelled (row %s, crosses nodes %v)", q.Row.Arch, s.Coll.CrossesNodes)
 	}
 	op := AllReduce
-	if s.Flags&coll.FlagAllGather != 0 {
+	switch s.Flags & (coll.FlagAllGather | coll.FlagReduceScatter) {
+	case coll.FlagAllGather:
 		op = AllGather
+	case coll.FlagReduceScatter:
+		op = ReduceScatter
+	case coll.FlagAllGather | coll.FlagReduceScatter:
+		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (ncclsel): all-gather and reduce-scatter flags both set")
 	}
 	c, err := Choose(op, int(s.Coll.Group), s.Coll.Bytes, s.Flags&motifs.FlagGraph != 0)
 	if err != nil {

@@ -7,6 +7,7 @@
 package attention
 
 import (
+	"fmt"
 	"math"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -27,7 +28,7 @@ const queryWidth = 1
 func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
 	bd, kd := int64(s.Decodes.Count), s.Decodes.Context
 	qd := int64(s.Decodes.Count)
-	var bp, qp, kp int64
+	var bp, qp, kp, kpMax int64
 	for _, r := range s.Prefill {
 		n, c := int64(r.Scheduled), int64(r.Computed)
 		if n <= queryWidth && c > 0 {
@@ -35,6 +36,28 @@ func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Pro
 			continue
 		}
 		bp, qp, kp = bp+1, qp+n, kp+c+n
+		kpMax = max(kpMax, c+n)
+	}
+	// Verifies by width totals: each is a listed request of Width rows on a computed context, so
+	// a prefill-group member (Width is above queryWidth); its context sum is Context.
+	if v := &s.Verifies; v.Count > 0 {
+		n := int64(v.RowWidth())
+		if n <= queryWidth {
+			return dst, fmt.Errorf("layer 5 (operators): verifies of width %d stated as wide rows", n)
+		}
+		bp, qp, kp = bp+int64(v.Count), qp+int64(v.Count)*n, kp+v.Context
+		kpMax = max(kpMax, int64(v.Longest)) // Longest counts the verified rows, as c+n does
+	}
+	// The call's extents (round 3's _fa4_call): the longest group query (each group at its mean),
+	// the longest key (the decodes' mean, the prefills' longest) and the call's requests,
+	// verifies stated by totals included.
+	var wide [3]int64
+	wide[0], wide[2] = 1, bd+bp
+	if bd > 0 {
+		wide[0], wide[1] = max(wide[0], mean(qd, bd)), mean(kd, bd)
+	}
+	if bp > 0 {
+		wide[0], wide[1] = max(wide[0], mean(qp, bp)), max(wide[1], kpMax)
 	}
 	var flags uint32
 	if !l.Eager && s.Launch == plan.LaunchGraph {
@@ -52,7 +75,7 @@ func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Pro
 		p.Row = o.Row(l)
 		p.Desc = dispatch.ProblemDesc{Kind: dispatch.ProblemAttention, Shape: motif.Shape{
 			Batch: b, M: mean(q, b), K: mean(k, b), N: int64(l.Shape.HeadDim),
-			Groups: int64(l.Shape.Heads)<<16 | int64(l.Shape.KVHeads), In: l.Shape.Dtype, Out: l.Shape.Dtype, Flags: flags}}
+			Groups: int64(l.Shape.Heads)<<16 | int64(l.Shape.KVHeads), In: l.Shape.Dtype, Out: l.Shape.Dtype, Flags: flags, Wide: wide}}
 		dst = append(dst, p)
 	}
 	add(bd, qd, kd)
@@ -62,8 +85,8 @@ func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Pro
 
 func mean(sum, n int64) int64 { return int64(math.RoundToEven(float64(sum) / float64(n))) }
 
-// class: layers of one window share their context prices.
-func class(l *plan.LoweredLayer) int { return l.Shape.Window }
+// class: layers of one window and head dim share their context prices.
+func class(l *plan.LoweredLayer) int { return l.Shape.Window<<12 | l.Shape.HeadDim }
 
 func init() {
 	forward.RegisterRole(plan.RoleAttention, forward.Role{Context: context, Class: class})

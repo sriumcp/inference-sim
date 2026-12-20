@@ -257,9 +257,9 @@ type batchField struct {
 	// tail fields are read only of a batch with no decoders as totals (a tail trims each
 	// request's rows, which totals cannot state: kernel.Batch.Validate)
 	tail bool
-	// refused fields are not lowered: a batch that sets one is refused naming Layer 5
-	// (verify-width totals, DESIGN_R4 §2.9), never priced as if it did not.
-	refused bool
+	// unread fields are declared read by no operator (op.Shape.Verifies: a verify listed reads
+	// no bound and the drafter's pass reads the step's own shape), so they must change nothing.
+	unread bool
 }
 
 var batchFields = map[string]batchField{
@@ -281,9 +281,17 @@ var batchFields = map[string]batchField{
 	"Decodes.Context": {false, func(b *kernel.Batch) { b.Decodes.Context++ }, false, false},
 	"Decodes.Longest": {false, func(b *kernel.Batch) { b.Decodes.Longest++; b.Decodes.Context++ }, false, false},
 	"Decodes.Bounded": {false, func(b *kernel.Batch) { b.Decodes.Bounded[0]++ }, false, false},
-	"Decodes.Width":   {false, func(b *kernel.Batch) { b.Decodes.Width = 3 }, false, true},
-	"Decodes.Rows":    {false, func(b *kernel.Batch) { b.Decodes.Rows = []int64{1} }, false, true},
-	"Decodes.Draft":   {false, func(b *kernel.Batch) { b.Decodes.Draft = &kernel.DecodeTotals{Count: 1} }, false, true},
+	// Width: the same requests verifying two rows each schedule twice the tokens (each context
+	// grows by the extra row so it covers its rows, Validate).
+	"Decodes.Width": {true, func(b *kernel.Batch) {
+		b.Decodes.Width, b.Decodes.Context, b.Decodes.Longest = 2, b.Decodes.Context+int64(b.Decodes.Count), b.Decodes.Longest+1
+		b.DecodeThreshold = max(b.DecodeThreshold, 2)
+	}, false, false},
+	"Decodes.Rows": {false, func(b *kernel.Batch) { b.Decodes.Rows = append(slices.Clone(b.Decodes.Rows), 7) }, false, true},
+	"Decodes.Draft": {false, func(b *kernel.Batch) {
+		b.Decodes.Draft = &kernel.DecodeTotals{Count: b.Decodes.Count, Context: b.Decodes.Context + int64(b.Decodes.Count),
+			Longest: b.Decodes.Longest + 1}
+	}, false, true},
 }
 
 // GIVEN every field of kernel.Batch (enumerated by reflection, so a new field fails until it is
@@ -308,6 +316,9 @@ func TestEveryBatchFieldReachesExactlyTheKeysThatReadIt(t *testing.T) {
 			t.Errorf("kernel.Batch.%s reaches neither the counts nor the context shape (classify it in batchFields)", n)
 		}
 	}
+	if t.Failed() {
+		return
+	}
 	p := lt.Model(4, 1)
 	p.Drafts.Chain, p.DraftLayers = 2, p.Layers[:3]
 	c := coreFor(t, p)
@@ -325,12 +336,6 @@ func TestEveryBatchFieldReachesExactlyTheKeysThatReadIt(t *testing.T) {
 			b := from
 			b.Reqs, b.Decodes.Bounded = slices.Clone(from.Reqs), slices.Clone(from.Decodes.Bounded)
 			f.perturb(&b)
-			if f.refused {
-				if !refusedAtLayer5(func() { c.read(b) }) {
-					t.Fatalf("trial %d: %s was read, not refused naming Layer 5", trial, n)
-				}
-				continue
-			}
 			if err := b.Validate(); err != nil {
 				t.Fatalf("%s: the perturbation is invalid: %v", n, err)
 			}
@@ -338,6 +343,14 @@ func TestEveryBatchFieldReachesExactlyTheKeysThatReadIt(t *testing.T) {
 			k0, s0 := c.shape.Counts, shapeOf(c)
 			c.read(b)
 			k1, s1 := c.shape.Counts, shapeOf(c)
+			if f.unread {
+				// A field the core declares it does not read moves neither the key, nor the shape,
+				// nor the price.
+				if k0 != k1 || !reflect.DeepEqual(s0, s1) || !reflect.DeepEqual(c.StepTime(from), c.StepTime(b)) {
+					t.Fatalf("trial %d: %s is declared unread but reached the core", trial, n)
+				}
+				continue
+			}
 			if (k0 != k1) != f.counts {
 				t.Fatalf("trial %d: %s moved the counts %v (want %v):\n%+v\n%+v", trial, n, k0 != k1, f.counts, k0, k1)
 			}
@@ -349,17 +362,6 @@ func TestEveryBatchFieldReachesExactlyTheKeysThatReadIt(t *testing.T) {
 	if pp := c.in.Plan; pp.Graphs.Decode == pp.Graphs.Other {
 		t.Fatal("the launch must differ by step for the counts to carry it")
 	}
-}
-
-// refusedAtLayer5 reports whether f panics with a MissingLayerError naming Layer 5.
-func refusedAtLayer5(f func()) (refused bool) {
-	defer func() {
-		var m *MissingLayerError
-		e, _ := recover().(error)
-		refused = errors.As(e, &m) && m.Layer == 5
-	}()
-	f()
-	return false
 }
 
 // countsSeen is the stand-in operators, recording the counts each token-count call was given.
@@ -739,5 +741,57 @@ func TestContextClassesAreTransparent(t *testing.T) {
 	b := kernel.Batch{Decodes: decodes(shared, 128, 8000)}
 	if w := coreFor(t, wide).StepTime(b); w.NoOverlap <= shared.StepTime(b).NoOverlap {
 		t.Errorf("wider attention on half the layers: %v, narrow %v", w.NoOverlap, shared.StepTime(b).NoOverlap)
+	}
+}
+
+// GIVEN a drafting plan (a chain of K drafts: verifies of 1+K rows) and a set of verifying
+// requests WHEN they are listed (each scheduling 1+K rows on its computed context) or stated by
+// width totals (kernel.DecodeTotals.Width, AddRows) THEN the step prices bit-identically, alone
+// and beside a prefill and one-token decoders listed; and moving one request's context moves the
+// price, so the equivalence is not a price that ignores contexts (RFC delta-engine-contract,
+// speculative: the layered core prices verifies from width totals as today's core does).
+func TestVerifiesPriceTheSameListedOrByWidthTotals(t *testing.T) {
+	for _, chain := range []int{1, 3} {
+		p := lt.Model(4, 1)
+		p.Drafts.Chain, p.DraftLayers = chain, p.Layers[:3]
+		c := coreFor(t, p)
+		bounds, _ := c.DecodeBounds()
+		w := 1 + chain
+		r := lt.Stream("verifies")
+		for trial := 0; trial < 200; trial++ {
+			computed := make([]int, 1+r.IntN(30))
+			for i := range computed {
+				computed[i] = 1 + r.IntN(20000)
+			}
+			listed := func(cs []int) []kernel.ReqShape {
+				out := make([]kernel.ReqShape, len(cs))
+				for i, x := range cs {
+					out[i] = kernel.ReqShape{Scheduled: w, Computed: x, PromptLen: 1 + r.IntN(x)}
+				}
+				return out
+			}
+			totals := func(cs []int) kernel.DecodeTotals {
+				var d kernel.DecodeTotals
+				for _, x := range cs {
+					d.AddRows(x, w, bounds)
+				}
+				return d
+			}
+			th := w + r.IntN(3) // at or above the width: verifies are decodes to the classifier
+			var extra []kernel.ReqShape
+			if trial%2 == 1 {
+				extra = []kernel.ReqShape{{Scheduled: 300, PromptLen: 900, Computed: 200}, {Scheduled: 1, PromptLen: 10, Computed: 500}}
+			}
+			want := c.StepTime(kernel.Batch{Reqs: append(slices.Clone(extra), listed(computed)...), DecodeThreshold: th})
+			got := c.StepTime(kernel.Batch{Reqs: extra, Decodes: totals(computed), DecodeThreshold: th})
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("chain %d, trial %d: width totals %+v, listed %+v", chain, trial, got, want)
+			}
+			moved := slices.Clone(computed)
+			moved[r.IntN(len(moved))] += 4096
+			if reflect.DeepEqual(c.StepTime(kernel.Batch{Reqs: extra, Decodes: totals(moved), DecodeThreshold: th}), want) {
+				t.Fatalf("chain %d, trial %d: a verify's context moved and the price did not", chain, trial)
+			}
+		}
 	}
 }

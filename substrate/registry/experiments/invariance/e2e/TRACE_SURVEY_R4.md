@@ -215,7 +215,7 @@ Survey date: 2026-12-19. Companion to `DATA_SURVEY_R4.md` (H200 e2e) and `DATA_S
   - `vllm-project/perf-eval` `a685abb587da83c01640e06256ac1c67a8054cc7`
   - `vllm-project/ci-infra` `c43eb6a3359064ebfdb83fb87f438f4254f49173`
   - `vllm-project/vllm-dashboard` `ccd0ed52ef4ec3acfd46edaeba0e50c3f1c58240`
-  - `SemiAnalysisAI/InferenceX` main (2026-12-19; `operatorx/`, `.github/workflows/profile.yml` sha256 `2a8fb1a2…`)
+  - `SemiAnalysisAI/InferenceX` main (2026-12-19; `operatorx/`, its profile.yml workflow, sha256 `2a8fb1a2…`)
   - `SemiAnalysisAI/InferenceX-app` main (API routes)
   - `pytorch/pytorch-integration-testing` main
 - **kernrec:** `latest.json` named commit `20ede350` (build 111672, 2026-12-17). The probe covered 3,759 main commits from 11-01 to 12-18 with HEAD requests only.

@@ -176,7 +176,8 @@ func flatTimes(price func(kernel.Batch), lists ...[]kernel.Batch) (ns, allocs []
 
 // GIVEN each lowered family WHEN steady decode steps of 8 decoders at 1k context and of 800 at
 // 100k are priced, contexts fixed and growing a token a step THEN the time per step grows by at
-// most flatBound and the allocations per step do not grow: the step reads totals only.
+// most flatBound and a step allocates nothing, a step whose context key is new each step (a
+// memo miss priced into its slot) included: the step reads totals only.
 func TestSteadyStepCostIsFlatOnEveryLoweredFamily(t *testing.T) {
 	if testing.Short() {
 		t.Skip("times pricing")
@@ -209,8 +210,8 @@ func TestSteadyStepCostIsFlatOnEveryLoweredFamily(t *testing.T) {
 			if ns[1] > flatBound*ns[0] {
 				t.Errorf("%s %s: a steady step costs %.2fx at 100x the decoders and context (bound %.1fx)", f.name, form.name, ns[1]/ns[0], flatBound)
 			}
-			if allocs[1] > allocs[0] {
-				t.Errorf("%s %s: allocations per step grow with the batch: %v", f.name, form.name, allocs)
+			if allocs[0] != 0 || allocs[1] != 0 {
+				t.Errorf("%s %s: a steady step allocates (%v per step at 8 x 1k and 800 x 100k)", f.name, form.name, allocs)
 			}
 		}
 	}

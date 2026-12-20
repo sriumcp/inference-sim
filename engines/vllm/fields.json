@@ -3010,7 +3010,8 @@
       "name": "VLLM_BLOCKSCALE_FP8_GEMM_FLASHINFER",
       "source": "env",
       "write_as": {
-        "in": "none"
+        "in": "engine.env",
+        "path": "VLLM_BLOCKSCALE_FP8_GEMM_FLASHINFER"
       },
       "status": "not_modelled",
       "evidence": {
@@ -7256,7 +7257,8 @@
       "name": "VLLM_USE_DEEP_GEMM",
       "source": "env",
       "write_as": {
-        "in": "none"
+        "in": "engine.env",
+        "path": "VLLM_USE_DEEP_GEMM"
       },
       "status": "not_modelled",
       "evidence": {
