@@ -1,0 +1,76 @@
+// Original to blis. EXPERIMENTAL (DESIGN_R4 §2, Layer 5). Ports round 3's block-FP8 FlashInfer CUTLASS MoE op
+// (step/recipes/vllm-0.35.0.py layers_minimax_m2 "moe" at ep > 1 through _moe_frame and breadth/lower_moe.py
+// lower_cutlass, kernel_source vllm_fp8moe_flashinfer_cutlass_flashinferexperts, at 88021c79a), re-cited at
+// vLLM@3b3ffc97 and FlashInfer 0.7.6.post1.
+
+package experts
+
+import (
+	"fmt"
+
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
+)
+
+// FICutlass is FlashInfer's CUTLASS fused MoE (vLLM FlashInferExperts, experts/flashinfer_cutlass_moe.py:282-425):
+// the backend vLLM selects for block-FP8 experts on Hopper under expert parallelism (fused_moe/oracle/fp8.py:
+// 128-138@3b3ffc97, "prefer Triton for TP and FI CUTLASS for EP").
+var FICutlass = Row{"flashinfer", "cutlass_fused_moe"}
+
+// ficutlass is FlashInferExperts with DeepSeek block-scale weights (use_deepseek_fp8_block_scale =
+// quant_config.is_block_quantized, flashinfer_cutlass_moe.py:134), data parallelism 1: no all-to-all
+// (fused_moe/config.py:1093-1096 use_all2all_kernels needs dp > 1, pcp > 1 or sequence parallelism), so every
+// rank routes every token and runs its local experts; the tensor-parallel all-reduce of the output stays
+// outside the experts (the layer's AR + norm entries):
+//
+//   - the router's top-k on vllm-csrc _moe_C.routing (topk_softmax, or topk_sigmoid with bias by Shape.Heads);
+//   - flashinfer_cutlass_fused_moe on the entry's row with the unquantized bf16 input (a1q_scale None,
+//     flashinfer_cutlass_moe.py:387-396): the row sort (scan), expandInputRows (copy), the w13 grouped GEMM
+//     (N 2·intermediate, K hidden), doActivation (elementwise), the w2 grouped GEMM (N hidden, K intermediate,
+//     FlagDown), finalizeMoeRouting (reduction).
+//
+// Entry Shape: as the role's, with KVHeads the expert-parallel width (0 or 1: one rank) and N the intermediate per
+// expert (expert parallelism shards no expert: the MoE tensor-parallel size is 1). Gated SiLU only; the 128x128
+// scale block only (the DeepSeek block-scale runner); hidden and intermediate multiples of 128.
+func ficutlass(o *forward.Lowerer, l *plan.LoweredLayer, t, k, n, h, e int64, g uint32, dst []op.Problem) ([]op.Problem, error) {
+	ep := max(int64(l.Shape.KVHeads), 1)
+	if edgeOf(l.Shape.Format) != 128 {
+		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d) on %s %s: weight format %+v has no lowering "+
+			"(128x128 block-FP8 only)", l.Layer, FICutlass.Library, FICutlass.Variant, l.Shape.Format)
+	}
+	if n%128 != 0 || h%128 != 0 || e%ep != 0 || ep > 255 {
+		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): intermediate %d, hidden %d, %d experts over %d ranks "+
+			"are not lowered on %s", l.Layer, n, h, e, ep, FICutlass.Variant)
+	}
+	var lb plan.Dtype
+	var rflag uint32
+	switch l.Shape.Heads {
+	case ScoringSoftmax:
+	case ScoringSigmoidBias:
+		lb, rflag = plan.DtypeFP32, mm.FlagBias
+	default:
+		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): router scoring %d has no lowering", l.Layer, l.Shape.Heads)
+	}
+	rRoute, err := o.RowFor(Routing.Library, Routing.Variant)
+	if err != nil {
+		return dst, err
+	}
+	row := o.Row(l)
+	f := g | mm.EPFlags(ep)
+	sh := func(nn, kk int64, flags uint32) motif.Shape {
+		return motif.Shape{M: t, N: nn, K: kk, Batch: k, Groups: e, In: plan.DtypeFP8, Out: plan.DtypeBF16, Flags: f | flags}
+	}
+	blk := mm.BlockFlags(128)
+	return append(dst,
+		problem(rRoute, dispatch.ProblemReduction, motif.Shape{M: t, Batch: k, Groups: e, In: lb, Flags: g | rflag}),
+		problem(row, dispatch.ProblemScan, sh(0, 0, 0)),
+		problem(row, dispatch.ProblemCopy, sh(0, h, 0)),
+		problem(row, dispatch.ProblemGroupedGEMM, sh(2*n, h, blk)),
+		problem(row, dispatch.ProblemElementwise, sh(n, 0, 0)),
+		problem(row, dispatch.ProblemGroupedGEMM, sh(h, n, blk|mm.FlagDown)),
+		problem(row, dispatch.ProblemReduction, sh(h, 0, 0))), nil
+}

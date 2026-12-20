@@ -48,12 +48,14 @@ var (
 	rowCuteDSLLinear = forwardRow{plan.PrimGEMM, "vllm-csrc", "cute_dsl.linear[jit]"}
 	rowFISampler     = forwardRow{plan.PrimElementwise, "flashinfer", "top_k_top_p_sampling_from_logits"}
 	rowTritonMoE     = forwardRow{plan.PrimMoEGroupedGEMM, "vllm-csrc", "triton.moe[jit]"}
+	// FlashInfer's CUTLASS fused MoE (block-FP8 experts under expert parallelism, forward_arch.go minimaxExperts).
+	rowFICutlassMoE = forwardRow{plan.PrimMoEGroupedGEMM, "flashinfer", "cutlass_fused_moe"}
 )
 
 // allRows orders the rows an architecture adds beyond its base list (forwardBuilder.rows).
 var allRows = []forwardRow{rowCublas, rowInductor, rowKVWrite, rowFA3, rowOAIMoE, rowMarlinMoE, rowARNorm, rowCustomAR,
 	rowEmbedding, rowGather, rowTritonEW, rowMoERouting, rowActAndMul, rowAten, rowLamportQK, rowFP32Router,
-	rowCuteDSLLinear, rowFISampler, rowTritonMoE}
+	rowCuteDSLLinear, rowFISampler, rowTritonMoE, rowFICutlassMoE}
 
 // Host-action counts of the serve loop at 3b3ffc97, each one framework action (t_pyop), as the pin
 // recipe counts them (step/recipes/vllm-0.35.0.py:1160 HOST_COUNTS; step/shared.py:309
@@ -70,7 +72,7 @@ var (
 
 // lowerForward states the forward of a pool that selects the layered core. An architecture it
 // does not lower yet leaves Forward empty, and the layered core refuses the pool naming Layer 6.
-func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, tp, pp int, arch string, sp *SamplerPath) error {
+func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, tp, pp, ep int, arch string, sp *SamplerPath) error {
 	var layer layerFunc
 	switch g.Global.Architecture {
 	case "GptOssForCausalLM":
@@ -108,7 +110,7 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 	}
 	stack := g.Stack.Expand()
 	extra := map[forwardRow]bool{}
-	f := &forwardBuilder{entry: entry, H: H, tp: tp, eng: eng, extra: extra}
+	f := &forwardBuilder{entry: entry, H: H, tp: tp, ep: max(ep, 1), eng: eng, extra: extra}
 	for i, id := range stack {
 		kind := kinds[id]
 		if kind == nil {
