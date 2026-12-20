@@ -54,3 +54,21 @@ fails the test.
 | `^memcpy32_post$` | unmangled copy kernel in 49 of 6726 expert-parallel MoE rows of OperatorX at 8ca76632, absent from every pinned library binary held (NCCL 2.30.7, cuBLAS 13.4.0.1, the vLLM wheel); likely a CUDA driver copy, not a library launch | none filed |
 | `^_ZN\d+m\d+m\d+_topk_kernel` | top-k kernel not found in the release wheel or the pinned sources | none filed |
 | `^(_div_kernel\|encode\|load_values\|rotary_kernel\|triton_\|exp2_kernel_kernel\|exp2_kernel_vectorized\d+_kernel\|dg_arange_int\d+_kernel\|position_gather_kernel\|_bmm_outer_product_kernel\|_per_token_nvfp4_gather_kernel\|_situ_reference_kernel)$` | JIT kernels not defined by a decorated function in the vLLM tree (library Python JIT, or generated) | none filed |
+
+## DeepSeek-V4 (kernels/csa)
+
+The rule answers the problems motif/csa tags (Shape.Flags bits 24-31) on the rows that run them,
+ported from round 3's v0.25.1 branch (`step/recipes/_arch_deepseek_v4.py`, `lower_sparse.py`):
+TileLang mHC on `vllm-csrc mhc.tilelang[jit]`; DeepGEMM's tf32 prenorm GEMM, MQA logits, paged
+schedule and fp8 batched einsum on `deep_gemm fp8_gemm_nt[jit]` (its regex covers every DeepGEMM
+kernel); FlashMLA's SM90 sparse decode, combine, prefill and planner on `flashmla
+flash_mla_with_kvcache`; top-k and index kernels on `_C_stable_libtorch[other]` and
+`triton.elementwise[jit]`. A tagged problem on another row is an error; a tagged streaming kernel
+on another row goes to the other rules. Gaps:
+- No CuTe DSL elementwise row exists; the pin's CuTe DSL kernels (MLA compressor at head 512,
+  indexer q, prefill KV gather) are priced on the Triton row, as v0.25.1 ran them.
+- `dsv3_router_gemm` is priced on the cuBLAS bf16 row (round 3's `gemm` of the router).
+- `hc_sinkhorn_iters` (20) is not in the catalog graph; lowering states it with its citation.
+- The pin (3b3ffc97) moved DSV4 to `models/deepseek_v4/` with the delayed and reuse-residual mHC
+  variants (`tilelang.py:251,1012`); the port prices v0.25.1's mHC.
+- Expert parallelism stays refused at Layer 6 (FlashInfer CUTLASS experts).

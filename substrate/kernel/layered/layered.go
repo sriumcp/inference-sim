@@ -297,18 +297,24 @@ func (s *shared) plan() error {
 	return s.need(uses, "the plan")
 }
 
-// segmentsOf groups entries (indices from base) by model layer, in order of first appearance.
+// segmentsOf groups entries (indices from base) by model layer and, within one, by overlap region
+// (an entry with Join opens the layer's next region: its streams joined before it), in order of
+// first appearance.
 // A stage of -1 is each entry's own; any other puts every segment on that stage (the drafter
 // runs on the last).
 func segmentsOf(entries []*plan.LoweredLayer, base int32, last int) []segment {
 	var segs []segment
-	at := map[[2]int]int{}
+	at := map[[3]int]int{}
+	region := map[[2]int]int{} // a layer's overlap regions: Plan entries with Join open the next
 	for i, l := range entries {
 		st := l.Stage
 		if last >= 0 {
 			st = last
 		}
-		k := [2]int{st, l.Layer}
+		if l.Join {
+			region[[2]int{st, l.Layer}]++
+		}
+		k := [3]int{st, l.Layer, region[[2]int{st, l.Layer}]}
 		j, ok := at[k]
 		if !ok {
 			j = len(segs)
