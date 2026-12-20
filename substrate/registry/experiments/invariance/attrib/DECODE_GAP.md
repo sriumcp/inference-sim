@@ -102,3 +102,21 @@ counterfactual). Today's PerClass sum differs from its step at long context (TP1
 
 **No fix implemented**: neither cause is a lowering or like-for-like bug. Cause 1 is a θ term not identifiable from
 kernel rows; cause 2 needs kernel rows at the served shape (counts at the pin were already verified, §8.2).
+
+## 6. t_frame: declared secondary HostCPU fit (PREREG3 amendment 2). Declaration, written before any rescoring
+
+- **Term.** `t_frame` (θ HostCPU, scope h200 / x86 host): one Python call frame of library code. The layered core
+  prices host operations and views at `t_pyop` and frames (plan.HostCount.Frames: piece glue 12 per piece, eager
+  attention pair 21 per layer) at `t_frame`. Nothing else changes; BLIS today is untouched.
+- **Fit set (one family, one version).** MiniMax-M2.5 v0.22.0 TP4 PIECEWISE, c ≤ 4 excluding c1 (8k c1 is the
+  run artifact of §5): `1024x1024-c2`, `1024x1024-c4`, `8192x1024-c2`. Objective: mean |log(sim median ITL / measured)|
+  over a grid of t_frame, layered core, sims from `blis score --sims-only` at this branch.
+- **Held out, no refit.** H1 MiniMax-M2.5 v0.21.0 TP4 (4 cells, other version); H2 MiniMax-M2.5 v0.22.0 TP4 cells not in
+  the fit set (c1, c64, c128, c256); H3 gpt-oss-120b, 43 cells, v0.20.2/v0.21.0/v0.22.0 (other family; frames enter its
+  non-graph steps). Metrics: TTFT, ITL, TPOT, output tput/GPU.
+- **Pass rule.** For every held-out group and every metric, the layered mean |err| after is at most the mean |err|
+  before + 0.5 pp; and t_frame lies in [0.05, 2.0] us and below t_pyop (plausibility, section 6 result cites the
+  reference figures). Fail on any one: revert, record why.
+- **Limbs that cannot be tested.** DSV4 v0.21 eager prefill (the ATTRIBUTION_R4 counter-check) and every SGLang cell are
+  not lowered by the layered core (Layer 6 refuses them), so t_frame cannot move them; the "both engines" limb of the
+  invariance test is therefore not available and is reported as untested, not passed.
