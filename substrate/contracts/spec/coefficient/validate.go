@@ -133,6 +133,13 @@ func (e Entry) validate(p *validate.Problems, at string) {
 	// but-blank optional string (supersedes, or copied_from on a non-copied method). Go
 	// stores these as plain strings, so "" cannot be told from absent without presence
 	// tracking, and no committed set carries a blank one — so this is left unchecked.
+	if e.Plausible != nil {
+		lo := p.FiniteField(at+".plausible.low", e.Plausible.Low)
+		hi := p.FiniteField(at+".plausible.high", e.Plausible.High)
+		if lo && hi && !(e.Plausible.Low > 0 && e.Plausible.Low <= e.Plausible.High) {
+			p.Field(at+".plausible", "the band [%v, %v] must be positive and ordered", e.Plausible.Low, e.Plausible.High)
+		}
+	}
 	if e.CI95 != nil {
 		// A non-finite interval endpoint would silently defeat the ordering and
 		// containment checks below (every comparison with NaN is false), so reject it

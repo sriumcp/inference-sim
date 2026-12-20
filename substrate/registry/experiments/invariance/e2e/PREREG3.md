@@ -539,3 +539,40 @@ Changing the dev rule after seeing these values would be post hoc. The maintaine
 5. **The invariance test still applies.** Amendment 2.2 stands: V1 is reported as "secondary" unless `t_frame` also passes the invariance test on held-out cells of a different engine version from the fit.
 
 Frozen in the commit that adds this amendment. It is not edited afterwards.
+
+## Amendment 5 (2026-12-19): the primary θ is a joint fit on kernel rows and e2e dev cells, before any held-out value is opened
+
+**Why.** The dev/held-out split of the e2e data exists so that the model can be trained on e2e dev
+and judged on e2e held-out, aiming at the e2e noise floor (maintainer, 2026-12-19). Amendment 2.1
+(primary θ is kernel-only) discarded that training signal. This amendment replaces Amendment 2.1,
+2.2 and the dev-side rule behind Amendment 4. Everything else stands.
+
+1. **What is fitted:** only L1 θ terms.
+   - Each is scoped `Hardware`, `Fabric` or `HostCPU`. Every term is declared in the layered
+     registry with units and provenance, including `t_frame` (Amendment 4's V1 term).
+   - The optional per-kernel correction surfaces of DESIGN §2.7.2 are fitted on kernel rows only,
+     never on e2e.
+   - Nothing at L2–L7 is fitted. Lowering stays code analysis.
+2. **Training data and weights,** declared now:
+   - the kernel training split, weight 1.0 per family (each family's rows normalized to sum 1);
+   - the scoreable e2e dev cells (like-for-like gate, DESIGN §8.5), weight 1.0 per source and
+     family, spread evenly over the source's metrics TTFT, ITL, TPOT and throughput;
+   - loss on log(pred/meas), with a Huber cutoff at 0.5.
+3. **Selection by cross-validation on dev only:**
+   - leave-one-family-out over the e2e dev families;
+   - leave-one-version-out where a family has several engine versions (the invariance test);
+   - the kernel held-out CV (S2).
+
+   A term or variant is kept only if both hold:
+   - (a) the LOFO/LOVO e2e error, the mean of the four metrics, improves;
+   - (b) kernel S2 does not worsen by more than 0.01.
+4. **Compensating-error guard.** A term whose fitted value is outside its plausibility band is
+   rejected even if the CV improves, and the residual it was absorbing is attributed to a layer
+   (§8.3). Bands are written in the registry entry before the fit, from specs or public overhead
+   figures with citations.
+5. **Held-out.** The frozen model (§8.2) is scored once on held-out. E2v/E2s, Amendment 2.4, decides
+   the round. Amendment 4's V0/V1 comparison is still reported as a diagnostic, where V1 is the
+   joint fit with `t_frame` and V0 is the joint fit with frames priced at `t_pyop`.
+6. **Reported side by side:** the kernel-only θ (r11a lineage), for transparency.
+
+Frozen in the commit that adds this amendment. It is not edited afterwards.
