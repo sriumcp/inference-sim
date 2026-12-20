@@ -83,9 +83,9 @@ type Step struct {
 	// Emitted is the output tokens each request produced this step; FirstTokens are the
 	// requests whose first output token this is.
 	Emitted map[string]int
-	// SteadyEmitted is the steady decoders of the step that emitted one token each and are not
-	// in Emitted (a delta result, engine.SteadyResult): Emitted plus these is every token the
-	// step produced.
+	// SteadyEmitted is the tokens the steady decoders of the step emitted that are not in
+	// Emitted (a delta result, engine.SteadyResult: one each, or one plus the drafts a steady
+	// drafter accepted): Emitted plus these is every token the step produced.
 	SteadyEmitted int
 	FirstTokens   []string
 	// Finished are the requests the step finished.

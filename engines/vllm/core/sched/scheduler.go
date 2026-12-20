@@ -771,6 +771,20 @@ func (s *Scheduler) ScheduleThrottled(throttle bool) Output {
 			reqIndex++
 			continue
 		}
+		if numNew := s.quietVerify(r, tokenBudget, inputBudget-draftSlots, threshold); numNew > 0 {
+			// The event-driven path under speculation: a verify (or a decode) whose Allocate is a
+			// no-op runs the body below with nothing but its counters and drafts changing
+			// (quietVerify says why each branch is a no-op).
+			r.schedNew = numNew
+			s.quietDecodes++
+			scheduledRunning = append(scheduledRunning, r)
+			tokenBudget -= numNew
+			inputBudget -= numNew + draftSlots
+			reqIndex++
+			draftsNeeded = draftsNeeded || !draftsUnused(r, r.NumComputed, numNew) // sched/scheduler.py:1248-1250@3b3ffc97
+			s.noteSpecDecode(&out, r, numNew)
+			continue
+		}
 		if s.fast && s.quietDecode(r) {
 			// The event-driven decode path: a one-token decode whose Allocate is a no-op runs the
 			// body below with numNew 1 and nothing else changing (quietDecode says why each
@@ -864,21 +878,7 @@ func (s *Scheduler) ScheduleThrottled(throttle bool) Output {
 		inputBudget -= numNew + draftSlots
 		reqIndex++
 		draftsNeeded = draftsNeeded || !draftsUnused(r, r.NumComputed, numNew) // sched/scheduler.py:1248-1250@3b3ffc97
-		// Speculative decode (sched/scheduler.py:1047-1063@3b3ffc97): the drafts this step verifies are those beyond the
-		// request's known tokens; the rest wait for update_draft_token_ids.
-		if len(r.SpecTokens) > 0 {
-			if n := numNew + r.NumComputed - r.NumTokens() - r.Placeholders; n > 0 {
-				drafts := r.SpecTokens
-				if len(drafts) > n {
-					drafts = drafts[:n]
-				}
-				if out.SpecDecode == nil {
-					out.SpecDecode = map[string][]int64{}
-				}
-				out.SpecDecode[r.ID] = append([]int64(nil), drafts...)
-			}
-			r.SpecTokens = nil
-		}
+		s.noteSpecDecode(&out, r, numNew)
 	}
 
 	// The LoRAs every running request holds, scheduled this step or not: one left out of this

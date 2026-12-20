@@ -195,6 +195,14 @@ type reqState struct {
 	// steadyComputed is its Computed in the batch it was last steady in.
 	inBatch, steadyIn, joinedIn engine.BatchID
 	steadyComputed              int
+	// Under steady drafters (deltaState.width above one): carry is the request's acceptance carry
+	// (engine.SteadyOutcome), stepped at each verify it runs, listed or steady, in verify order;
+	// acc is what its steady verify in batch accOf-1 accepted; since is what the results applied
+	// while it was in the steady set committed since its last steady entry (one token plus those
+	// accepted each), the advance its next entry's Computed must show to stay.
+	carry      float64
+	acc, accOf int
+	since      int
 }
 
 // pendingBatch is one in-flight batch: the contract's ID and core/engine's batch.
@@ -735,7 +743,7 @@ func (e *Engine) batchOf(cb core.Batch) (engine.Batch, error) {
 			sc.PrefixLookup = e.prefixCaching()
 			st.lookup.reported = true
 		}
-		if e.delta.on && e.delta.add(i, sc, st, &joined) {
+		if e.delta.on && e.delta.add(i, sc, st, e.async || realDrafts(cb.Out.SpecDecode[id]), &joined) {
 			continue // stated in b.Steady
 		}
 		b.Reqs = append(b.Reqs, sc)
@@ -773,6 +781,17 @@ func (e *Engine) batchOf(cb core.Batch) (engine.Batch, error) {
 		e.reqs[id].preemptions++
 	}
 	return b, nil
+}
+
+// realDrafts reports whether every draft slot holds a draft: without async scheduling a -1 is a
+// padding slot (apply's real count).
+func realDrafts(d []int64) bool {
+	for _, t := range d {
+		if t < 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // noteVerified records, for a batch whose pricer trims the verified drafts (VerifyingPricer),
@@ -1025,6 +1044,9 @@ func (e *Engine) apply(b core.Batch, steady []bool, outcome engine.Outcome, end 
 	arena := sc.arena[:0]
 	verified, trimmed := e.verified[b.ID]
 	delete(e.verified, b.ID)
+	if e.delta.width > 1 && pb.steady != nil {
+		e.delta.verifies(pb, outcome, e.reqs)
+	}
 	for _, rid := range pb.b.Samples {
 		st := e.reqs[rid]
 		if st == nil || st.finished {
@@ -1050,7 +1072,11 @@ func (e *Engine) apply(b core.Batch, steady []bool, outcome engine.Outcome, end 
 				// (vllm/v1/core/sched/scheduler.py:2669-2678@3b3ffc97).
 				real = min(real, verified[rid])
 			}
-			n += min(max(outcome.Accepted[rid], 0), real)
+			acc := outcome.Accepted[rid]
+			if st.accOf == b.ID+1 {
+				acc = st.acc // a steady drafter: its own carry's (deltaState.verifies)
+			}
+			n += min(max(acc, 0), real)
 		}
 		out := st.req.Output
 		start := len(arena)

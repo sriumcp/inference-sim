@@ -51,6 +51,8 @@ type Batch struct {
 	Mamba mambaTrack
 	// lzp is the fast pass a launched snapshot records (lazy.go); nil otherwise.
 	lzp *lazyPass
+	// specOrd is, for a fast verify dissolved in flight, each row's verify ordinal (spec_lazy.go).
+	specOrd []int
 }
 
 func (b *Batch) Size() int     { return len(b.Reqs) }
@@ -328,6 +330,7 @@ func (b *Batch) prepareForSpecDecode(s *Scheduler) {
 	for i, r := range b.Reqs {
 		r.C.KV.KVAllocatedLen = nxt[i]
 		b.SeqLens[i] = r.C.KV.KVCommittedLen
+		r.Verifies++
 	}
 }
 

@@ -63,6 +63,9 @@ type Req struct {
 	OverAccepted int
 	// NoLazyCheckpoint is mamba_lazy_checkpoint false: a finished request's keep slot is not donated.
 	NoLazyCheckpoint bool
+	// Verifies counts the verify passes prepared for the request (speculation): the ordinal of
+	// its latest verify, whose acceptance the host's rule states (spec_lazy.go).
+	Verifies int
 	// DecodeBatchIdx counts the decode batches the request has been in (decode_batch_idx).
 	DecodeBatchIdx  int
 	RetractionCount int

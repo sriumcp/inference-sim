@@ -331,36 +331,92 @@ delta is its ranks' deltas side by side:
 reads no recurrent state: `prepare_for_decode` clears the batch's tracking fields and stops.
 Such a pool now takes the event-driven path.
 
-With the extra buffer (`extra_buffer`, `extra_buffer_lazy`), most recorded hybrid
-configurations keep the per-step path for now. The events are known, but not yet written:
-- A member's track boundary is a per-request event every `trackGrid` tokens, with
-  `SeqLen % grid == 0` at launch. Its prealloc of the other ping-pong slot happens at launch,
-  and its `mambaPrefixCacheUpdate` at the result. Between boundaries a member's track index and
-  slot do not change.
-- The batch's per-row arrays (Indices, BufferIndices, Mask, MaskNextCPU, DecodeBatchIdx) are
-  needed only by a reader, through `syncAll` and `ForwardOf`.
-- So a member would carry a boundary event on the prep clock, as a finish does. At its pass it
-  is processed explicitly, as an in-flight length finish is (`lazyPass.explicit`). That pass's
-  result then applies the per-row result body to the boundary rows only.
+With the extra buffer (`extra_buffer`, `extra_buffer_lazy`) a pool also takes the path, with its
+track boundaries as events (`sched/lazy.go`):
+- A member's boundary is an event on the prep clock: the passes whose prepared sequence length
+  (`cMinusP + prep + 1`) is a multiple of the track grid, and, under the overlap loop, one short
+  of it (`mamba_track_mask_next_cpu`). `nextBoundary` finds the next one; a heap holds them, as
+  the finishes are held. Between its events a member's tracking position and slots do not move.
+- At such a pass's preparation (`lazyBoundaryPrep`) the due rows, in the batch's order, get their
+  mask, the lazy prealloc of the other ping-pong slot (one `alloc_tracking_slots` for them all,
+  as SGLang's), and what their result reads: the decode batch index and tracking position.
+- The pass's result (`fastComplete`) processes the finishing rows and the boundary rows together
+  in the batch's order, each by the per-step body (`mambaDecodeResult` on the row's arrays).
+  A boundary row that does not finish is synced through that result and stays a member.
+- The per-row arrays of the whole batch are written only for a reader: a fast pass dissolved in
+  flight, whose result the per-step body processes (`passMamba`). `ForwardOf` does not state
+  `Forward.Mamba`, which no engine reads.
+- The window (`SteadyPasses`) is unchanged: a boundary is internal to the engine, and its pass
+  is still pure for the driver.
+- `extra_buffer_lazy` needs the overlap loop. Without it the ping-pong buffer holds one slot and
+  the lazy prealloc indexes the other, in SGLang (`get_mamba_tracking_slots`,
+  `mamba_lazy_prealloc_at_boundary`) as in the port, so the differential skips that loop.
+- Evidence: the differential runs the 12 extra-buffer configurations pass by pass, and
+  `TestDeltaEngineEqualsFullEngineAtTrackBoundaries` shrinks their grid to 2 to 4 tokens at
+  page sizes 1 and 2 (23833 boundary rows on fast passes). Nine mutants of the events are
+  killed. A case that reaches a path the port refuses by panic (the lazy COW-source lock,
+  #2442) ends there.
 
-**A4 Speculative decoding (EAGLE, MTP): proposed, not implemented.** Three layers need changing.
-Each one is a change for its owner:
+**A4 Speculative decoding (EAGLE, MTP): kernel, contract, driver, SGLang and vLLM implemented.**
+The driver opts in (`engine.SpeculativeDeltas`); today's Results are unchanged.
 
-- **Acceptance is not a stream draw.** The driver's `outcome()` (`sim/engine_driver.go`) uses a
-  per-request carry: `carry += α·drafts`, `accepted = min(floor(carry), drafts)`. A request's
-  accepted sequence is therefore a function of its own verify count, in float64 as the driver
-  computes it, and order cannot change it.
-  - Proposed contract (additive): `SteadyDelta.Width` (tokens per steady decoder: 1 + drafts;
-    0 means 1).
-  - Proposed contract (additive): `Outcome.Steady *SteadyOutcome{Alpha float64}`. It states the
-    rule once for the covered drafters, instead of `Accepted[id]` per row.
-  - The engine keeps each member's carry, replays the driver's float steps for it, and puts the
-    member's finish on its clock at join. The cost is O(remaining tokens) of scalar work, once.
-  - The driver's `outcome()` would walk only listed rows. A steady drafter's carry is
-    materialized when it is read (H4/H7, `exp/macrostep`).
-- **Kernel.** `initDecodeBounds` refuses `k.speculating`. Totals for verify-width decodes and
-  for the drafter's passes (`DraftPaddedTokens`) need a width-W form of `DecodeTotals`. That
-  change is in `substrate/kernel` and needs a byte-identity proof on every speculative scenario.
-- **SGLang engine.** A verify pass commits 1 + accepted tokens per member, so its KV pages and
-  page crossings advance by a varying amount. The page-residue histogram then becomes a
-  per-member next-crossing heap, keyed on the member's own accepted sequence.
+- **Acceptance is not a stream draw.** The driver's `outcome()` (`sim/engine_driver.go`) keeps a
+  per-request carry: `carry += α·drafts; n = min(floor(carry), drafts); carry -= n`. A request's
+  accepted sequence is a function of its own verify count, in float64, and order cannot change
+  it. `engine.AcceptStep(carry, drafts)` repeats that arithmetic exactly; both sides must call it.
+- **Kernel (`substrate/contracts/kernel`, `substrate/kernel`, additive).** `DecodeTotals` gains
+  `Width` (tokens per row; 0 means 1), `Rows` (per-bound Σ_j Term(computed+1+j), filled by
+  `AddRows`) and `Draft *DecodeTotals` (the drafter's totals over the same members). `DecodeBounds`
+  still refuses a speculating kernel, so vLLM's speculative runs stay on listed rows.
+  `DraftTotaler.DraftDecodeBounds()` gives the bounds of the target and draft layers, and
+  `DraftWidth()` gives the drafter's width. The step, FLOPs, read-bytes and `priceDraft` paths read
+  `Count*RowWidth` rows and `Rows` terms. `TestSGLangSpeculativeStepsPriceByWidthTotalsAsListed`
+  (cmd) checks, on four SGLang speculative scenarios, that totals price bit-identically to the
+  listed rows. Ten of twelve mutants are killed. The two survivors are the width of
+  `decodeQueryCtx`, which only DS V4.1 reads and SGLang refuses, and the totals of the
+  sequential head.
+- **Contract (`substrate/contracts/engine`, additive).** `SteadyDelta.Width` is `1 + drafts`.
+  `Outcome.Steady *SteadyOutcome{Alpha}` states the rule once for the covered drafters: nil
+  means α = 0, and a listed row's `Accepted[id]` still wins. `SteadyTracker` (the reference
+  reading) holds a carry per drafter. At `Batch` it records each member's verify ordinal for that
+  pass. `ResultWith` replays the carry to that ordinal and emits `1 + n`. It advances
+  `Computed` by the commits of listed and steady verifies alike. A join must have
+  `Tokens == W` and `Drafts == W-1`, and a pass of another width is refused.
+- **SGLang engine.** `Engine.SetSpeculativeDeltas(true)` is an opt-in that is off by default and
+  set before the first pass. With a pricer that implements `DraftWidth() >= 1`, it lets
+  `DeltaReady` accept a speculative configuration. Steady verify rows go into
+  `AddRows(Computed, W)` and the drafter's rows into `Draft.AddRows(Computed+W, draftWidth)`. A
+  member's KV and its `Computed` advance by its committed `1 + accepted`, which the engine
+  replays from the same carry. `TestDeltaEngineEqualsFullEngineUnderSpeculation` runs the
+  speculative golden configurations at α ∈ {0, 0.35, 0.7, 1}: 8471 passes, 10178 steady
+  drafters, 4803 multi-token covered results and no re-joins. Ten of eleven mutants are killed,
+  and the survivor is now killed by a contract unit test.
+- **What the driver does (`sim/engine_driver.go`; `exp/spec-delta`).**
+  1. Call `SetSpeculativeDeltas(true)` (through an optional interface) only once it reads
+     `SteadyDelta.Width`. Until then, a speculative SGLang run takes listed rows, as today.
+  2. Count a steady pass as `Count*Width` tokens and `Count*(Width-1)` drafts.
+  3. In `outcome()`, walk only the listed rows. Set
+     `Outcome.Steady = &engine.SteadyOutcome{Alpha: acceptance}` and draw nothing for the steady
+     drafters.
+  4. For each covered drafter, emit `1 + n`, where n comes from that request's carry stepped by
+     `AcceptStep` once per verify it took part in, listed or steady, in verify order. The engine's
+     `Result` already reports this count, and the driver checks it against its own carry.
+  5. Advance the request's progress and its `Computed` by the commits of every result, and drop
+     its carry when it finishes.
+- **Driver evidence.** `TestEngineDriver_DeltaEngineRunsAsItsFullForm` draws drafts and acceptance
+  in [0, 1]; the FIFO fake states steady drafters and lists some entries and results it could
+  cover (`Differ.List`, `Except`). Mutants of the carry, the outcome's settle, the rule and both
+  width counts (`BusyOf`, `Batch.Tokens`, which counted a drafter as one token) are killed.
+- **vLLM.** A verify of all K real drafts by a request the previous batch ran is a steady drafter
+  of width 1+K, priced by width totals (`DraftTotalsPricer`); each request keeps the carry,
+  stepped at every verify in completion order, and stays while its Computed advanced by the
+  commits read since its last entry (under async scheduling its first stay re-joins). The
+  scheduler's event-driven path covers verifies (`sched.quietVerify`). `SteadyTracker` now
+  replays each listed verify at its own drafts. Evidence: `TestDeltaPathDifferentialUnderSpeculation`
+  (budgets of a few verifies, async and sync, acceptance 0..1, every batch, result, block and
+  metric per step) and `TestDeltaBatchesPriceAsTheirFullForms` on the repository's MTP scenarios.
+  Data-parallel vLLM groups state no deltas, speculative or not.
+- **SGLang (exp/spec-delta-sg, merged).** Attention-DP groups state steady drafters; the fast scheduler path runs verifies, with per-member page-crossing events. Formerly not done: the fast scheduler path (`sched/lazy.go`) still refuses speculation, so the
+  scheduler lists its rows; only the totals and outcome are deltas. There is no per-member
+  next-crossing heap for page crossings under a varying commit. DP-group speculative deltas are
+  not covered.

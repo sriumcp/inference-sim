@@ -141,12 +141,18 @@ func (s *Scheduler) Complete(l *Launched, accepted map[string]int) (c Completion
 	}
 	s.slowCompleteBegin(b)
 	defer s.slowCompleteEnd(b)
+	var ord []int
 	if l.Fast != nil {
 		// A fast pass whose members were dissolved in flight: the per-step body processes it, and
-		// its requests are listed.
+		// its requests are listed; under speculation, those whose verify took other than its
+		// accepted drafts, or finished (each row's acceptance is its verify's, b.specOrd).
 		c.Fast = &FastResult{}
-		for _, r := range b.Reqs {
-			c.Fast.Except = append(c.Fast.Except, r.RID())
+		if b.specOrd != nil {
+			ord = slices.Clone(b.specOrd)
+		} else {
+			for _, r := range b.Reqs {
+				c.Fast.Except = append(c.Fast.Except, r.RID())
+			}
 		}
 	}
 	before := map[*Req]int{}
@@ -173,6 +179,17 @@ func (s *Scheduler) Complete(l *Launched, accepted map[string]int) (c Completion
 			c.Finished = append(c.Finished, FinishedReq{ID: r.RID(), Reason: r.FinishedReason,
 				Output: len(r.C.OutputIDs), ScriptEnded: len(r.Script) > 0 && len(r.C.OutputIDs) >= len(r.Script)})
 		}
+	}
+	for i, r := range b.Reqs {
+		if ord == nil {
+			break
+		}
+		id := r.RID()
+		if n, ok := c.Emitted[id]; ok && n == 1+s.lz.acc.accepted(ord[i]) && before[r] > 0 && !slices.Contains(s.finishedThisStep, id) {
+			delete(c.Emitted, id)
+			continue
+		}
+		c.Fast.Except = append(c.Fast.Except, id)
 	}
 	return c, nil
 }

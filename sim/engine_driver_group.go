@@ -391,7 +391,7 @@ func (d *EngineDriver) groupStepEnd(end int64) {
 func (d *EngineDriver) groupOutcome(shares map[*EngineDriver]engine.Batch) engine.Outcome {
 	var out engine.Outcome
 	for o, ob := range shares {
-		oo := o.outcome(ob)
+		oo := o.outcome(driverBatch{b: ob, seq: -1})
 		for id, n := range oo.Accepted {
 			if out.Accepted == nil {
 				out.Accepted = map[string]int{}

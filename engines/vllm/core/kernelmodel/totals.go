@@ -22,6 +22,29 @@ func (m *Model) DecodeBounds() ([]kernel.DecodeBound, bool) {
 	return t.DecodeBounds()
 }
 
+// DraftDecodeBounds is the kernel's bounds for verifies stated by width totals with their
+// drafter's pass (kernel.DraftTotaler), and false when the model cannot price them so: its kernel
+// declares none, or the pool runs a decoder-side bounded replay.
+func (m *Model) DraftDecodeBounds() ([]kernel.DecodeBound, bool) {
+	if m.replay != nil {
+		return nil, false
+	}
+	t, ok := m.k.(kernel.DraftTotaler)
+	if !ok {
+		return nil, false
+	}
+	return t.DraftDecodeBounds()
+}
+
+// DraftWidth is the rows the kernel's drafter pass schedules for each request, zero for a kernel
+// that does not draft.
+func (m *Model) DraftWidth() int {
+	if t, ok := m.k.(kernel.DraftTotaler); ok {
+		return t.DraftWidth()
+	}
+	return 0
+}
+
 // totalsBatch is the kernel batch of reqs and the decoders d states (none when d is nil).
 func (m *Model) totalsBatch(reqs []ReqShape, d *kernel.DecodeTotals, skipDrafts bool) kernel.Batch {
 	b := kernel.Batch{Reqs: reqs, DecodeThreshold: m.decodeThreshold, SMBudget: m.smBudget, SkipDrafts: skipDrafts}
