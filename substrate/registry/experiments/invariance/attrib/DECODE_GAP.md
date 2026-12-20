@@ -156,3 +156,18 @@ sets in `blis score`: a tooling gap), output `attrib/tframe_fit_out.md`.
   kernel, and they do not supply the missing Marlin rows at the gpt-oss shape.
 - So round 3's better ITL (9.1%) on Triton MXFP4 priced a kernel the runs did not use; it was a compensating error. The
   gpt-oss ITL gap stays cause 2 of §5 (Marlin at an unmeasured shape). No lowering change; nothing to rescore.
+
+## 8. Eager-prefill host counts and t_frame retry. Declaration, written before rescoring
+
+- **Counts (L6, by code analysis at 3b3ffc977c; `attrib/host_counts_l6.json` eager_prefill.custom_ops_*).** A step whose
+  padded tokens exceed the capture ceiling runs the split graph without CUDA graphs under VLLM_COMPILE: each compiled
+  piece runs its Inductor wrapper (one launch each, already priced by t_host) and each opaque custom op runs its Python
+  body, which no plan counted. Per decoder layer, net of one frame per launch: MiniMax-M2.5 (TP4, Triton fp8 MoE,
+  FlashInfer) 279 frames, 19 ops, 155 views; gpt-oss (TP1, Marlin) 169 frames, 8 ops, 70 views. No GPU-CPU sync per
+  layer in either path. Lowered as `plan.HostActions.EagerLayer` x `Layers`, paid only in eager steps
+  (`misc.host`, step channel). Compile-off (mode NONE) module frames stay open (no lowered family runs it).
+- **Pricing.** Ops at t_pyop; frames **and views** at t_frame (a view/metadata call is a C-implemented method, a
+  Python-level cost; no plan had views before, so this moves nothing else).
+- **Fit and rule: unchanged from §6.** Fit on MiniMax v0.22.0 TP4 1k c2, 1k c4, 8k c2 (c1 stays in H2). Held out H1, H2,
+  H3, all four metrics; pass iff no held-out group's mean |err| rises more than 0.5 pp on any metric, and t_frame in
+  [0.05, 2.0] us below t_pyop. Baseline: the layered core before §8 (`/tmp/dg/baseline-layered.jsonl`, the §6 t_pyop run).

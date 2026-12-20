@@ -99,7 +99,7 @@
    "when": "compile mode NONE / breakable CUDA graphs (DSV4 v0.25.1 prefill and mixed steps): every nn.Module forward runs in Python",
    "count": "per module call: Module.__call__ -> _call_impl -> forward (3 frames) plus the op bindings inside; v0.21's recipe counts 3599 launches for a 512-token DSV4 chunk and prices about 228 ms of host, v0.25.1's counts no module frames (compose skips piece_pyops when breakable)",
    "status": "open",
-   "note": "A3: the v0.25.1 count must include the module-forward frames that v0.21 counts; both versions measure about 230 ms per chunk"
+   "note": "A3: the v0.25.1 count must include the module-forward frames that v0.21 counts; both versions measure about 230 ms per chunk; for VLLM_COMPILE eager steps (padded tokens above the capture ceiling) the compiled pieces run their Inductor wrappers (one launch each, priced by t_host) and every opaque custom op runs its Python body: counted below (DECODE_GAP \u00a78). Compile-off (mode NONE) module frames stay open."
   },
   {
    "id": "attn.forward_fa",
@@ -172,6 +172,67 @@
     "vllm/v1/attention/backends/flashinfer.py:2613-2700,3086-3230 (forward, XQA decode branch)"
    ],
    "note": "the recipe prices FLASHINFER with the FA count and FA lowering (recipes/vllm-0.35.0.py:585); by count the recipe UNDER-counts MM2.5 TP4 attention host, so A2 is not a count over-statement"
+  },
+  {
+   "id": "eager_prefill.custom_ops_minimax_m2",
+   "when": "eager step (padded tokens > max_cudagraph_capture_size) under VLLM_COMPILE, MiniMax-M2.5 TP>1, Triton fp8 block MoE, FLASHINFER, Hopper",
+   "count": {
+    "ops": 19,
+    "views": 155,
+    "frames": 279
+   },
+   "unit": "per decoder layer, net of one frame per kernel launch",
+   "status": "counted (hand-walked, +-15%)",
+   "detail": {
+    "moe_body": {
+     "frames": 228,
+     "ops": 12,
+     "views": 130,
+     "chain": "moe_runner.py:126,111,81; forward_context.py:204; moe_runner.py:960; routed_experts.py:292,705,888,622,613; fused_moe_router.py:72; base_router.py:248,176,191,212,132; fused_topk_bias_router.py:465,144,54; _custom_ops.py:2470; routed_experts.py:1440; fp8.py:875; modular_kernel.py:2039,1633,1376,1466,937,1263,1555; no_dp_ep.py:63,14,86; utils.py:599,323,305; fp8_utils.py:659; workspace.py:355,203,266,132; triton_moe.py:316,262,824; fused_moe.py:1647,1610,1761,877; moe_align_block_size.py:55; _custom_ops.py:2188,490,2179; utils.py:874,904,925; allocation.py:9; topk_weight_and_reduce.py:51; moe_runner.py:924"
+    },
+    "attention_beyond_pair": {
+     "frames": 3,
+     "views": 3,
+     "cite": "v1/attention/backends/flashinfer.py:2613,3327"
+    },
+    "fp32_router_gemm": {
+     "frames": 18,
+     "ops": 2,
+     "views": 8,
+     "cite": "gate_linear.py:545; bf16x3_router_gemm_sm90.py:616; jit_warmup.py:36,598; jit_warmup_cutedsl_helper.py:68"
+    },
+    "qk_norm": {
+     "frames": 1,
+     "ops": 1,
+     "views": 2,
+     "cite": "rms_norm_tp.py:209 (T<=2048, Lamport); T>2048 ~20 frames, 6 ops, 10 views via :153,:30"
+    },
+    "hidden_all_reduce_x2": {
+     "frames": 32,
+     "ops": 4,
+     "views": 12,
+     "cite": "parallel_state.py:730; cuda_communicator.py:399; custom_all_reduce.py:511,561,528,551 (T=1024); symm_mem.py:140 (T 2048-4096); pynccl.py:291 (T=8192)"
+    }
+   },
+   "syncs": "none per layer; flashinfer.py:2012 seq_lens.cpu() only without seq_lens_cpu_upper_bound or with spec decode; flashinfer.py:2706 first call with output-quant fusion only",
+   "per_step": "FlashInfer build (flashinfer.py:1835) + prefill_wrapper.plan() (:2230) once per KV group, 4 pin_memory calls (:2178-2189): not counted (estimated internals)"
+  },
+  {
+   "id": "eager_prefill.custom_ops_gpt_oss",
+   "when": "eager step under VLLM_COMPILE, gpt-oss TP1, Marlin MXFP4 MoE, FLASH_ATTN with sinks",
+   "count": {
+    "ops": 8,
+    "views": 70,
+    "frames": 169
+   },
+   "unit": "per decoder layer, net of one frame per launch",
+   "status": "counted (hand-walked, +-15%)",
+   "detail": {
+    "moe_body_chain": "runner chain as MiniMax; fused_topk_router.py:160,94,20; mxfp4.py:919; oracle/mxfp4.py:93 (x2, AttributeError caught twice); marlin_moe.py:725,206,67,904; moe_align_block_size.py:55; marlin_utils.py:399,417; _custom_ops.py:2626 x2; activation.py:314",
+    "attention_beyond_pair": 0,
+    "other_custom_ops": 0
+   },
+   "syncs": "none"
   }
  ],
  "t_frame_identifiability": "Not from kernel rows: in eager-launch-bound rows bindings and frames co-vary at a fixed ratio per op family (round-3 fit: corr(t_frame, t_pyop) = -0.95, t_frame driven to the 1 ns floor). Identifiable from (1) a CPU-only host microbenchmark on the serving CPU class (HostCPU scope): time a chain of k no-op Python frames and a torch binding on meta/CPU tensors, varying k at fixed bindings; or (2) step rows that differ only in frames, e.g. the same model's PIECEWISE vs FULL decode at equal batch (FULL has no glue), once the trace tier gives exact counts. Either keeps theta hardware-only and passes the invariance test (the counts are engine-version facts, the price per frame is a CPU fact).",
