@@ -417,6 +417,7 @@ func (c *scoreCell) translateCell(list fields.FieldList, dir, core string) (*tra
 		facts = append(facts, f)
 	}
 	t := sf.translate(c, facts)
+	c.classifyStartupFacts(&t.Diff)
 	t.Diff.Add(noteEntries...)
 	t.Diff.Add(c.clientEntries()...)
 	t.Diff.Add(c.runEntries(logs, missing, list.Engine.Version)...)

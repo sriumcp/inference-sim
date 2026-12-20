@@ -363,3 +363,52 @@ func TestScore_ArgvFactsReadFlagsAsThePinDoes(t *testing.T) {
 		t.Fatalf("facts %v, want %v", got, want)
 	}
 }
+
+// GIVEN a run that states VLLM_DEEP_GEMM_WARMUP WHEN its cell is classified THEN the fact is
+// irrelevant exactly where the pin's DeepGEMM warm-up has no target (no 128x128 block-FP8 weight,
+// no mega-MoE or einsum layer) or never runs (VLLM_USE_DEEP_GEMM=0); a model with a target keeps
+// the fact blocking, since 'skip' can leave a JIT compile inside a timed phase.
+func TestScore_DeepGEMMWarmupIsIrrelevantOnlyWithoutATarget(t *testing.T) {
+	for _, tc := range []struct {
+		model  string
+		env    map[string]any
+		blocks bool
+	}{
+		{"gpt-oss-120b", nil, false},               // MXFP4 experts, BF16 linears
+		{"gemma-4-31b-it-fp8-dynamic", nil, false}, // per-channel FP8
+		{"kimi-k2.5", nil, false},                  // int4 group-32 experts
+		{"qwen3.5-397b-a17b-fp8", nil, true},       // 128x128 block FP8
+		{"minimax-m2.5", nil, true},                // 128x128 block FP8
+		{"minimax-m2.5", map[string]any{"VLLM_USE_DEEP_GEMM": "0"}, false},
+		{"minimax-m3", nil, true}, // BF16, but a mega-MoE target
+	} {
+		env := map[string]any{"VLLM_DEEP_GEMM_WARMUP": "skip"}
+		for k, v := range tc.env {
+			env[k] = v
+		}
+		c := &scoreCell{ID: "w", Model: tc.model, Engine: "vllm", Env: env}
+		d := score.Diff{Entries: []score.Entry{{Key: "env.VLLM_DEEP_GEMM_WARMUP", Run: "skip", Class: score.ClassUnexpressible}}}
+		c.classifyStartupFacts(&d)
+		if got := d.Entries[0].Blocks(); got != tc.blocks {
+			t.Errorf("%s %v: blocks %v, want %v (%s)", tc.model, tc.env, got, tc.blocks, d.Entries[0].Reason)
+		}
+	}
+}
+
+// GIVEN the A1 cell whose run also states VLLM_DEEP_GEMM_WARMUP=skip WHEN translated THEN the
+// warm-up no longer blocks (gpt-oss has no DeepGEMM target), and the A1 failure is still caught:
+// a log naming a MoE backend the port cannot select keeps the cell from being scored.
+func TestScore_A1_StillCaughtWithTheWarmupIrrelevant(t *testing.T) {
+	env := map[string]any{"VLLM_DEEP_GEMM_WARMUP": "skip"}
+	tr := translateWithLog(t, a1Cell(env), a1Log)
+	if e, _ := entryOf(tr.Diff, "env.VLLM_DEEP_GEMM_WARMUP"); e.Class != score.ClassIrrelevant {
+		t.Fatalf("warm-up entry %+v, want irrelevant", e)
+	}
+	if !tr.Diff.Scoreable() {
+		t.Fatalf("cell blocked: %s", tr.Diff.Reason())
+	}
+	tr = translateWithLog(t, a1Cell(env), strings.Replace(a1Log, "'MARLIN'", "'NO_SUCH_BACKEND'", 1))
+	if be, _ := entryOf(tr.Diff, "backend.moe"); !be.Blocks() || tr.Diff.Scoreable() {
+		t.Fatalf("A1 not caught: backend.moe %+v, scoreable %v", be, tr.Diff.Scoreable())
+	}
+}
