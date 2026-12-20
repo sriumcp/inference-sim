@@ -44,14 +44,23 @@ func Driver(v *theta.View) float64 {
 }
 
 // hostOps is the host's framework actions of w at θ. The three classes are priced by one term,
-// t_pyop, until the HostCPU terms that separate them are identified (DESIGN_R4 §2.3: not from
-// kernel rows; BASIS.md).
+// t_pyop (V0, the default: DESIGN_R4 §2.3, kernel rows cannot separate them), unless θ holds the
+// optional HostCPU term t_frame (V1 of PREREG3 amendment 4, selected by a registry overlay):
+// then Python frames are priced at t_frame and operations and views at t_pyop. Without t_frame
+// the expression is today's, so V0's prices are unchanged to the bit.
 func hostOps(w *motif.Work, v *theta.View) float64 {
 	n := w.HostOps + w.HostViews + w.HostFrames
 	if n == 0 {
 		return 0
 	}
-	return n * v.At(theta.TPyop)
+	if w.HostFrames == 0 || !v.Has(theta.TFrame) {
+		return n * v.At(theta.TPyop)
+	}
+	var h float64
+	if ov := w.HostOps + w.HostViews; ov != 0 {
+		h = ov * v.At(theta.TPyop)
+	}
+	return h + w.HostFrames*v.At(theta.TFrame)
 }
 
 // Price is w's device and host shares at θ. The zero Work prices to nothing; a Work with Grid 0
