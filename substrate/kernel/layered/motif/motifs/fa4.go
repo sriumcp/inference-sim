@@ -15,7 +15,7 @@ import (
 
 // KernelFA4 is the FA4 (flash_attn.cute) sm90 forward: the main kernel and, with splits, the
 // combine.
-const KernelFA4 facts.KernelID = 85
+const KernelFA4 facts.KernelID = 110
 
 // The FA4 instance's Algo bits: the call packs the query heads of a KV head into one tile row
 // block (GQA packing), masks a local window, and runs the query natively in fp8 (else the query is

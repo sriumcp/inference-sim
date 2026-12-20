@@ -56,7 +56,7 @@ func kvWrite(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pr
 		s.Flags = forward.GraphFlag(l, c.Launch)
 	} else {
 		e := o.Plan.HostActions.EagerAttention
-		s.Batch = int64(e.Ops + e.Views + e.Frames)
+		s.Batch, s.HostFrames = int64(math.Round(e.Ops+e.Views)), int64(math.Round(e.Frames))
 	}
 	p.Desc = dispatch.ProblemDesc{Kind: dispatch.ProblemElementwise, Shape: s}
 	return append(dst, p), nil
@@ -201,7 +201,8 @@ func host(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Probl
 func hostProblem(row facts.RowID, n plan.HostCount, replays, channel int64) op.Problem {
 	var p op.Problem
 	p.Row = row
-	p.Desc = dispatch.ProblemDesc{Kind: dispatch.ProblemNone, Shape: motif.Shape{M: int64(math.Round(n.Ops + n.Views + n.Frames)), N: replays, Groups: channel}}
+	p.Desc = dispatch.ProblemDesc{Kind: dispatch.ProblemNone, Shape: motif.Shape{M: int64(math.Round(n.Ops + n.Views)),
+		HostFrames: int64(math.Round(n.Frames)), N: replays, Groups: channel}}
 	return p
 }
 

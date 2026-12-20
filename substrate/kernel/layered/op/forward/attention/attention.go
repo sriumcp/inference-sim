@@ -7,6 +7,7 @@
 package attention
 
 import (
+	"fmt"
 	"math"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -37,8 +38,19 @@ func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Pro
 		bp, qp, kp = bp+1, qp+n, kp+c+n
 		kpMax = max(kpMax, c+n)
 	}
+	// Verifies by width totals: each is a listed request of Width rows on a computed context, so
+	// a prefill-group member (Width is above queryWidth); its context sum is Context.
+	if v := &s.Verifies; v.Count > 0 {
+		n := int64(v.RowWidth())
+		if n <= queryWidth {
+			return dst, fmt.Errorf("layer 5 (operators): verifies of width %d stated as wide rows", n)
+		}
+		bp, qp, kp = bp+int64(v.Count), qp+int64(v.Count)*n, kp+v.Context
+		kpMax = max(kpMax, int64(v.Longest)) // Longest counts the verified rows, as c+n does
+	}
 	// The call's extents (round 3's _fa4_call): the longest group query (each group at its mean),
-	// the longest key (the decodes' mean, the prefills' longest) and the call's requests.
+	// the longest key (the decodes' mean, the prefills' longest) and the call's requests,
+	// verifies stated by totals included.
 	var wide [3]int64
 	wide[0], wide[2] = 1, bd+bp
 	if bd > 0 {

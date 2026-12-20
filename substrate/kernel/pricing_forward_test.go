@@ -160,3 +160,19 @@ func TestLayeredProvenanceIsNeverShared(t *testing.T) {
 		t.Error("writing one clone's provenance changed another's or today's")
 	}
 }
+
+// GIVEN the wrapper WHEN a drafting caller asks for the bounds it states width totals against
+// (kernel.DraftTotaler) THEN it gets today's drafting bounds followed by the layered core's (the
+// list own() cuts), not today's alone, which would hand the layered core a misaligned part.
+func TestLayeredDraftBoundsAreBothCores(t *testing.T) {
+	k, core, l := standinLayered(t)
+	tb, tok := k.DraftDecodeBounds()
+	cb, cok := core.DecodeBounds()
+	got, ok := l.DraftDecodeBounds()
+	if want := append(append([]kernel.DecodeBound(nil), tb...), cb...); !reflect.DeepEqual(got, want) || ok != (tok && cok) {
+		t.Fatalf("draft bounds %v (ok %v), want today's %v then the layered core's %v (ok %v)", got, ok, tb, cb, tok && cok)
+	}
+	if len(cb) == 0 {
+		t.Fatal("the stand-in core declares bounds, so the two lists differ")
+	}
+}

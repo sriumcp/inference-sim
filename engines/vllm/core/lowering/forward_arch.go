@@ -24,6 +24,22 @@ type forwardBuilder struct {
 	base  []forwardRow
 	// head, when a layer sets it, adds the architecture's head entries after the sampler's.
 	head func(last, vocab int)
+	// last is the entry appended last (nil before any).
+	last func() *plan.LoweredLayer
+}
+
+// join marks the last entry as the start of an overlap region (plan.LoweredLayer.Join).
+func (f *forwardBuilder) join() {
+	if l := f.last(); l != nil {
+		l.Join = true
+	}
+}
+
+// lane puts the last entry on stream s at most max padded tokens (0: always).
+func (f *forwardBuilder) lane(s, max int) {
+	if l := f.last(); l != nil {
+		l.Stream, l.StreamMaxTokens = s, max
+	}
 }
 
 // layerFunc lowers decoder layer i of kind.

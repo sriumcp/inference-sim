@@ -1,0 +1,32 @@
+# θ variant V1 of PREREG3 amendment 4: the HostCPU term t_frame for H200's x86 host (EXPERIMENTAL).
+#
+# NOT part of the embedded registry. V0, the default and the kernel-only θ of record
+# (coefficients/layered/h200-r11a.yaml), has no t_frame: Python frames are priced at t_pyop.
+# V1 is selected for a run or a score by naming this file's registry-layout directory as an overlay:
+#   --registry-overlay substrate/registry/experiments/invariance/theta/v1-tframe
+# The layered core then prices frames (plan.HostCount.Frames) at t_frame and operations and views at
+# t_pyop; lowering, host counts and every other θ term are V0's. The Result records the overlay
+# (data.registry.overlays, with its hash) and the entry among the kernel's coefficient origins.
+#
+# Fit (declared secondary HostCPU fit, PREREG3 amendment 2; DECODE_GAP.md §6, the procedure the
+# §8 retry in 79510a9ce repeated): grid {2.9565 (= t_pyop), 2.0, 1.5, 1.25, 1.0, 0.75, 0.5, 0.25,
+# 0.1} us, objective mean |log(sim median ITL / measured)| of the layered core over the dev cells
+# ix-minimax-m2.5-v0.22.0-tp4-1024x1024-c2, -1024x1024-c4, -8192x1024-c2 (InferenceX). Refitted at
+# this branch through this overlay (no rebuild per value): see the rationale for the grid result.
+# Adoption is decided on held-out data only, once, by amendment 4 rule 3.
+kind: CoefficientSet
+name: h200-tframe
+coefficients:
+  - t_frame:
+      value: 0.75
+      units: us_per_host_op
+      method: calibrated
+      fitted: true
+      validated:
+        - "PENDING: PREREG3 amendment 4 rule 3, the vLLM held-out set, scored once at the freeze beside V0"
+      scope: {hardware: [h200], host_cpu: [x86]}
+      sources:
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/attrib/DECODE_GAP.md §6, §8 (fit set and procedure); e2e/PREREG3.md amendment 4 (variant V1)", role: primary}
+      rationale: >-
+        one Python call frame of library code on the host (plan.HostCount.Frames), apart from an operation's dispatch (t_pyop).
+

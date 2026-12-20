@@ -21,11 +21,11 @@ const (
 	// KernelFP8ScaledMM is CUTLASS 3.x sm90 scaled_mm for an fp8 activation with per-token scales and
 	// an fp8 weight with per-channel scales (csrc/quantization/w8a8/cutlass/c3x/scaled_mm_sm90_fp8*).
 	// Instance: Tile {BM, BN, BK} as compiled, Algo ScaledMMAlgo(cluster M, cluster N, swap AB).
-	KernelFP8ScaledMM facts.KernelID = 86
+	KernelFP8ScaledMM facts.KernelID = 111
 	// KernelTokenQuant is an Inductor-generated per-token dynamic fp8 quantization: one program per
 	// XBLOCK rows, an amax loop then a quantize loop over R0-element blocks. Instance: Tile {R0
 	// block, XBLOCK}, Warps the program's warps.
-	KernelTokenQuant facts.KernelID = 87
+	KernelTokenQuant facts.KernelID = 112
 )
 
 // ScaledMMAlgo packs a scaled_mm configuration's cluster shape (each at most 7) and swap-AB flag
