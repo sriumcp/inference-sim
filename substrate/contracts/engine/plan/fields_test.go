@@ -123,7 +123,9 @@ func pricedFields(t *testing.T) map[string]string {
 			t.Errorf("%s is listed twice", field)
 		}
 		out[field] = proof
-		dir := map[string]string{"kernel": "../../../kernel", "envtest": "../../conformance/envtest"}[pkg]
+		dir := map[string]string{"kernel": "../../../kernel", "envtest": "../../conformance/envtest",
+			// The layered core's proofs: its plan fields priced end to end over a lowered vLLM plan.
+			"kernelmodel": "../../../../engines/vllm/core/kernelmodel"}[pkg]
 		if dir == "" {
 			t.Errorf("%s: the proof is in package %q, which this check does not know where to find", field, pkg)
 			continue
