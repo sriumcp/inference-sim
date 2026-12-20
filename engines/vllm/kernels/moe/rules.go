@@ -19,6 +19,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
 )
 
@@ -27,6 +28,11 @@ var (
 	RowOAI     = rules.RowKey{Library: "triton_kernels", Variant: "matmul_ogs[jit]"}
 	RowMarlin  = rules.RowKey{Library: "vllm-csrc", Variant: "_moe_C.moe_wna16_marlin_gemm[ptx-jit]"}
 	RowRouting = rules.RowKey{Library: "vllm-csrc", Variant: "_moe_C.routing"}
+	// RowHumming is the Humming kernels (HummingIndexedExperts), which a WNA16 MoE runs ahead of Marlin
+	// on compute capability 9.0 (quantization/utils/humming/priority.py:11-49@3b3ffc97). Their source is
+	// an external JIT package outside the pinned tree, so the row is priced with Marlin's launch
+	// configuration and motif as a stand-in (round 3, step/recipes/_arch_kimi.py:20-27; kernels/BASIS.md).
+	RowHumming = rules.RowKey{Library: "humming-kernels", Variant: "humming[jit]"}
 )
 
 // Rules is the rule of each row. Within a row the problem kind names the kernel: on the OAI row a
@@ -36,6 +42,7 @@ func Rules() rules.Set {
 	return rules.Set{ByRow: map[rules.RowKey]rules.Rule{
 		RowOAI:     oai,
 		RowMarlin:  marlin,
+		RowHumming: marlin,
 		RowRouting: tritonRouting, // routing, plus the Triton path's kernels (triton.go)
 		RowTriton:  triton,
 	}}
@@ -129,6 +136,10 @@ func routing(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 	s := &q.Desc.Shape
 	switch q.Desc.Kind {
 	case dispatch.ProblemReduction:
+		if s.Flags&mm.FlagGroupedTopk != 0 {
+			// use_grouped_topk: fused grouped_topk (grouped_topk_router.py:80-110@3b3ffc97)
+			return dispatch.NewKernelChoice(facts.Instance{Kernel: mm.KernelGroupedTopk}), nil
+		}
 		return dispatch.NewKernelChoice(facts.Instance{Kernel: mm.KernelTopkSoftmax}), nil
 	case dispatch.ProblemScan:
 		b := BlockSizeM(s.M, s.Batch, s.Groups, s.Groups)
@@ -260,13 +271,27 @@ func MarlinConfig(block int64, c ThreadConfig) facts.ConfigID {
 // mxGroup is the MXFP4 scale group (32 elements).
 const mxGroup = 32
 
+// marlinBits is the num_bits and group_size Marlin's determine_exec_config reads for the weight
+// (marlin_moe.py:293@3b3ffc97): MXFP4 4 bits in groups of 32; int4 with a 32-element scale group
+// (compressed-tensors WNA16 group_size 32) 4 bits in groups of 32.
+func marlinBits(s *motif.Shape) (int64, int64, error) {
+	switch {
+	case s.In == plan.DtypeMXFP4:
+		return int64(plan.DtypeMXFP4.Bits()), mxGroup, nil
+	case s.In == plan.DtypeINT4 && s.Flags&mm.FlagScaleG32 != 0:
+		return int64(plan.DtypeINT4.Bits()), 32, nil
+	}
+	return 0, 0, fmt.Errorf("weight %q (flags %#x) not lowered (MXFP4, int4 group 32)", s.In, s.Flags)
+}
+
 func marlin(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
 	s := &q.Desc.Shape
 	if q.Desc.Kind != dispatch.ProblemGroupedGEMM {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s runs no problem of kind %d", q.Row, q.Desc.Kind)
 	}
-	if s.In != plan.DtypeMXFP4 {
-		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s: weight %q not lowered (MXFP4 only)", q.Row, s.In)
+	bits, group, err := marlinBits(s)
+	if err != nil {
+		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s: %w", q.Row, err)
 	}
 	sm, err := optin(q)
 	if err != nil {
@@ -292,7 +317,7 @@ func marlin(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) 
 		}
 		return int64(f.Regs), nil
 	}
-	e, err := MarlinExec(s.M*s.Batch, s.N, s.K, b, int64(plan.DtypeMXFP4.Bits()), mxGroup, int64(q.Ctx.SMs), sm, regs)
+	e, err := MarlinExec(s.M*s.Batch, s.N, s.K, b, bits, group, int64(q.Ctx.SMs), sm, regs)
 	if err != nil {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s: %w", q.Row, err)
 	}

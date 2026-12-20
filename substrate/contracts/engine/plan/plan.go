@@ -1114,6 +1114,7 @@ var ForwardRoles = []string{
 	RoleNormQuant, RoleQKVNormRope, RoleActMulQuant, RoleActQuant, RoleLogitSoftcap,
 	RoleHyperConn, RoleHyperHead, RoleAllReduce, RoleTokenStream, RoleCompressor, RoleIndexerQuery,
 	RoleSparseIndexer, RoleSparseMLA, RoleGroupedOProj, RoleSparseMetadata,
+	RoleMLAAttention, RoleMLANorms, RoleGatedMLP, RoleMLAKVWrite,
 }
 
 // The Forward roles.
@@ -1150,6 +1151,10 @@ const (
 	RoleSparseMLA      = "sparse_mla"      // sparse MLA attention over the window and compressed caches
 	RoleGroupedOProj   = "grouped_o_proj"  // the grouped output projection's inverse rope, quantization and batched GEMM
 	RoleSparseMetadata = "sparse_metadata" // the sparse attention metadata the step builds eagerly
+	RoleMLAAttention   = "mla_attention"   // latent (MLA) attention: absorbed decode path and MHA prefill path
+	RoleMLANorms       = "mla_norms"       // MLA's q_a and kv_a RMSNorms over the latent projections
+	RoleGatedMLP       = "gated_mlp"       // a dense gated MLP (gate-up GEMM, act-and-mul, down GEMM), optionally on a side stream
+	RoleMLAKVWrite     = "mla_kv_write"    // the KV-cache write of one latent row per token (concat_and_cache_mla)
 )
 
 // HostCount is a number of host actions by class (EXPERIMENTAL, DESIGN_R4 Layer 6 and

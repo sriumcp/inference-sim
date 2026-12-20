@@ -139,3 +139,9 @@ func (h *Harness) Detail(t testing.TB, probs []op.Problem) []Priced {
 	}
 	return out
 }
+
+// PriceWork is one work vector's price at the harness's θ (a round-3 launch's, through Launch.Work).
+func (h *Harness) PriceWork(w motif.Work) motif.Priced {
+	v := h.th.Read()
+	return waves.Pricer{}.Price(w, &h.env, &v)
+}

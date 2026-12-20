@@ -12,6 +12,7 @@ import (
 	latencykernel "github.com/inference-sim/inference-sim/substrate/kernel"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/cublas"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/fimoe"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/ncclsel"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
@@ -25,6 +26,7 @@ import (
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/csa"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gate"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gemm"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/mla"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/norm"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/sampling"
@@ -36,6 +38,7 @@ import (
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/gate"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/linear"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/misc"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/mla"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/qknorm"
 
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/allreduce"
@@ -45,6 +48,7 @@ import (
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fixed"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fp8linear"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/inductor"
+	mlarules "github.com/inference-sim/inference-sim/engines/vllm/kernels/mla"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/moe"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/scaledmm"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -76,7 +80,7 @@ func layers(p *plan.PoolPlan) (layered.Layers, error) {
 		Facts:    moe.Facts{Next: motifs.FactFree{}},
 		Costs:    motifs.Coster{},
 		Prices:   waves.Pricer{},
-		Dispatch: kcsa.Chooser{Next: rules.Chooser{fa3.Set(), cache.Set(), allreduce.Set(), moe.Rules(), ncclsel.Set(), cublas.Set(), fp8linear.Rules(), fixed.Set(), fa4.Set(), scaledmm.Set(), inductor.Set(), rules.Streaming}},
+		Dispatch: kcsa.Chooser{Next: rules.Chooser{mlarules.Set(), fa3.Set(), cache.Set(), allreduce.Set(), moe.Rules(), ncclsel.Set(), cublas.Set(), fp8linear.Rules(), fixed.Set(), fimoe.Set(), fa4.Set(), scaledmm.Set(), inductor.Set(), rules.Streaming}},
 		Ops:      ops,
 	}, nil
 }
