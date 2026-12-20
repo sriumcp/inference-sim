@@ -7,6 +7,7 @@ package experts
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
@@ -36,7 +37,7 @@ var FICutlass = Row{"flashinfer", "cutlass_fused_moe"}
 // Entry Shape: as the role's, with KVHeads the expert-parallel width (0 or 1: one rank) and N the intermediate per
 // expert (expert parallelism shards no expert: the MoE tensor-parallel size is 1). Gated SiLU only; the 128x128
 // scale block only (the DeepSeek block-scale runner); hidden and intermediate multiples of 128.
-func ficutlass(o *forward.Lowerer, l *plan.LoweredLayer, t, k, n, h, e int64, g uint32, dst []op.Problem) ([]op.Problem, error) {
+func ficutlass(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, e int64, g uint32, dst []op.Problem) ([]op.Problem, error) {
 	ep := max(int64(l.Shape.KVHeads), 1)
 	if edgeOf(l.Shape.Format) != 128 {
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d) on %s %s: weight format %+v has no lowering "+
@@ -61,16 +62,32 @@ func ficutlass(o *forward.Lowerer, l *plan.LoweredLayer, t, k, n, h, e int64, g 
 	}
 	row := o.Row(l)
 	f := g | mm.EPFlags(ep)
-	sh := func(nn, kk int64, flags uint32) motif.Shape {
-		return motif.Shape{M: t, N: nn, K: kk, Batch: k, Groups: e, In: plan.DtypeFP8, Out: plan.DtypeBF16, Flags: f | flags}
+	shAt := func(m, nn, kk int64, flags uint32) motif.Shape {
+		return motif.Shape{M: m, N: nn, K: kk, Batch: k, Groups: e, In: plan.DtypeFP8, Out: plan.DtypeBF16, Flags: f | flags}
 	}
+	sh := func(nn, kk int64, flags uint32) motif.Shape { return shAt(t, nn, kk, flags) }
+	// The rank's own rows (expandInputRows, both grouped GEMMs, doActivation) are the busiest rank's: every rank
+	// routes all t tokens and finalizes them, but the layer's combine waits for the rank holding the most rows.
+	tl := busiestRankTokens(c, t, k, ep)
 	blk := mm.BlockFlags(128)
 	return append(dst,
 		problem(rRoute, dispatch.ProblemReduction, motif.Shape{M: t, Batch: k, Groups: e, In: lb, Flags: g | rflag}),
 		problem(row, dispatch.ProblemScan, sh(0, 0, 0)),
-		problem(row, dispatch.ProblemCopy, sh(0, h, 0)),
-		problem(row, dispatch.ProblemGroupedGEMM, sh(2*n, h, blk)),
-		problem(row, dispatch.ProblemElementwise, sh(n, 0, 0)),
-		problem(row, dispatch.ProblemGroupedGEMM, sh(h, n, blk|mm.FlagDown)),
+		problem(row, dispatch.ProblemCopy, shAt(tl, 0, h, 0)),
+		problem(row, dispatch.ProblemGroupedGEMM, shAt(tl, 2*n, h, blk)),
+		problem(row, dispatch.ProblemElementwise, shAt(tl, n, 0, 0)),
+		problem(row, dispatch.ProblemGroupedGEMM, shAt(tl, h, n, blk|mm.FlagDown)),
 		problem(row, dispatch.ProblemReduction, sh(h, 0, 0))), nil
+}
+
+// busiestRankTokens is the tokens at which the evenly loaded rank receives the rows the busiest expert-parallel
+// rank receives (op.Counts.ExpertRankTokens, kernel.Batch.ExpertRankTokens: R rows over the step's c.Padded
+// routed tokens), at the t tokens the launches run at: t·R·ep / (k·Padded), never below t (the busiest rank holds
+// at least the mean). With no drawn load (0), or one rank, it is t: every rank evenly loaded.
+func busiestRankTokens(c *op.Counts, t, k, ep int64) int64 {
+	if c.ExpertRankTokens <= 0 || ep <= 1 || c.Padded <= 0 {
+		return t
+	}
+	f := float64(c.ExpertRankTokens) * float64(ep) / (float64(k) * float64(c.Padded))
+	return max(t, int64(math.Round(float64(t)*f)))
 }

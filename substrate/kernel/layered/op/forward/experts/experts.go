@@ -102,7 +102,12 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 	case TritonMoE:
 		return triton(o, l, t, k, n, h, e, g, dst)
 	case FICutlass:
-		return ficutlass(o, l, t, k, n, h, e, g, dst)
+		return ficutlass(o, l, c, t, k, n, h, e, g, dst)
+	}
+	if c.ExpertRankTokens > 0 {
+		// Only an expert-parallel backend has a busiest rank; the others run every expert on every rank.
+		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d) on %s %s runs one rank and does not read "+
+			"the batch's drawn expert load (%d rows)", l.Layer, l.KernelImpl.Library, l.KernelImpl.Variant, c.ExpertRankTokens)
 	}
 	in, wflags := plan.DtypeMXFP4, uint32(0)
 	switch l.Shape.Format {

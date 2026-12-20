@@ -89,9 +89,10 @@ func New(p *plan.PoolPlan) (*Lowerer, error) {
 // Rows are the rows the forward names, in first-use order.
 func (o *Lowerer) Rows() []facts.Row { return o.rows }
 
-// Handles is no plan feature beyond a plain forward: drafts, micro-batching, launch changes,
-// trimmed tails, data-parallel groups and drawn expert loads are refused by the core.
-func (o *Lowerer) Handles() op.Feature { return 0 }
+// Handles is the drawn expert load (an expert-parallel experts entry prices its busiest rank, and
+// any other refuses a drawn load) and no other plan feature beyond a plain forward: drafts,
+// micro-batching, launch changes, trimmed tails and data-parallel groups are refused by the core.
+func (o *Lowerer) Handles() op.Feature { return op.FeatureExpertLoad }
 
 // DecodeBounds: the operators read decoders' totals only (count and context sum), no bound.
 func (o *Lowerer) DecodeBounds() ([]kernel.DecodeBound, bool) { return nil, true }
