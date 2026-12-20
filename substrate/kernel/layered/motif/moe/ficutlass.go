@@ -46,15 +46,26 @@ const (
 // output features tile the kernel's M (block_m), the tokens its N (block_n).
 const AlgoSwapAB = 1
 
-// Expert parallelism: bits 24-31 of a shape's flags state the expert-parallel width (the ranks the E experts are
-// split over; 0 or 1: one rank).
-const epShift = 24
+// Expert parallelism: bits 12-15 of a shape's flags state log2 of the expert-parallel width (the ranks the E
+// experts are split over, a power of two up to 2^15; 0: one rank). Bits 24-31 are the engine's kernel tag
+// (motif/csa TagShift), never used here.
+const epShift = 12
 
-// EPFlags states expert-parallel width ep in a shape's flags.
-func EPFlags(ep int64) uint32 { return uint32(ep&0xff) << epShift }
+// EPFlags states expert-parallel width ep (a power of two, EPWidthOK) in a shape's flags.
+func EPFlags(ep int64) uint32 {
+	var lg uint32
+	for ep > 1 {
+		ep >>= 1
+		lg++
+	}
+	return (lg & 0xf) << epShift
+}
+
+// EPWidthOK is whether EPFlags can state width ep.
+func EPWidthOK(ep int64) bool { return ep >= 1 && ep&(ep-1) == 0 && ep < 1<<15 }
 
 // EPOf is the expert-parallel width EPFlags stated in flags, at least 1.
-func EPOf(flags uint32) int64 { return max(int64(flags>>epShift)&0xff, 1) }
+func EPOf(flags uint32) int64 { return int64(1) << ((flags >> epShift) & 0xf) }
 
 // Launch geometry read from the FlashInfer sources cited above.
 const (

@@ -122,8 +122,35 @@ func TestFIExpandMovesBF16Rows(t *testing.T) {
 // WHEN any FlashInfer CUTLASS motif is costed
 // THEN it is refused, never priced.
 func TestFIRefusesUnevenPlacement(t *testing.T) {
-	s := fiShape(8, 3072, 3072, 3, 0)
+	s := fiShape(8, 3072, 3072, 512, 0)
+	s.Groups = 256
 	if _, err := moe.FIPrologue(facts.Instance{}, s, motif.Load{}, facts.KernelFacts{}, fiEnv, nil); err == nil {
-		t.Error("256 experts over 3 ranks priced")
+		t.Error("256 experts over 512 ranks priced")
+	}
+	s = fiShape(8, 3072, 3072, 8, 0)
+	s.Groups = 260
+	if _, err := moe.FIPrologue(facts.Instance{}, s, motif.Load{}, facts.KernelFacts{}, fiEnv, nil); err == nil {
+		t.Error("260 experts over 8 ranks priced")
+	}
+}
+
+// GIVEN every power-of-two expert-parallel width up to 2^14
+// WHEN it is stated in a shape's flags
+// THEN it reads back exactly, leaves bits 24-31 (the engine's kernel tag, motif/csa TagShift) and the block-edge
+// and MoE flag bits clear; widths that are not powers of two are not stateable.
+func TestEPFlagsRoundTripOutsideTheKernelTag(t *testing.T) {
+	for ep := int64(1); ep < 1<<15; ep *= 2 {
+		f := moe.EPFlags(ep)
+		if got := moe.EPOf(f); got != ep || !moe.EPWidthOK(ep) {
+			t.Errorf("ep %d: read back %d (ok %v)", ep, got, moe.EPWidthOK(ep))
+		}
+		if f&0xff000000 != 0 || f&(moe.BlockFlags(128)|moe.FlagDown|moe.FlagBias) != 0 {
+			t.Errorf("ep %d: flags %#x overlap the kernel tag, block edge or MoE flags", ep, f)
+		}
+	}
+	for _, ep := range []int64{0, 3, 6, 12, 1 << 15} {
+		if moe.EPWidthOK(ep) {
+			t.Errorf("ep %d stateable", ep)
+		}
 	}
 }

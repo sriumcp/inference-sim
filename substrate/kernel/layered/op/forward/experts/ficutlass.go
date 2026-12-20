@@ -42,7 +42,7 @@ func ficutlass(o *forward.Lowerer, l *plan.LoweredLayer, t, k, n, h, e int64, g 
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d) on %s %s: weight format %+v has no lowering "+
 			"(128x128 block-FP8 only)", l.Layer, FICutlass.Library, FICutlass.Variant, l.Shape.Format)
 	}
-	if n%128 != 0 || h%128 != 0 || e%ep != 0 || ep > 255 {
+	if n%128 != 0 || h%128 != 0 || e%ep != 0 || !mm.EPWidthOK(ep) {
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): intermediate %d, hidden %d, %d experts over %d ranks "+
 			"are not lowered on %s", l.Layer, n, h, e, ep, FICutlass.Variant)
 	}

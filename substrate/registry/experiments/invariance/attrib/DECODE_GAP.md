@@ -198,3 +198,16 @@ Experiment `e14e302cc` (EagerLayer lowered, t_frame term, views at t_frame), rev
 - Kept: the counts (`host_counts_l6.json` eager_prefill.custom_ops_minimax_m2, _gpt_oss) and the report test
   `TestPrefillHostReport`. Not kept: any pricing change. Open: gpt-oss Marlin experts (kernel rows vs e2e; no public
   rows at E 128, K 2880), unchanged and not tuned around.
+
+## 9. PREREG3 amendment 4: V0 default, V1 selectable for the vLLM freeze
+
+- **V0** (default, embedded): θ `h200-r11a` alone; frames priced at t_pyop. sha256 of
+  `coefficients/layered/h200-r11a.yaml`: `64735f8e35385231525bfb85e0d81164b842f1af3c714fea7a36947bdaf5b488` (unchanged).
+- **V1**: `--registry-overlay substrate/registry/experiments/invariance/theta/v1-tframe` (on `blis run`, `replay`
+  and `score`, which forwards it to every cell). It adds the set `h200-tframe` (t_frame 0.75 us), so frames are priced
+  at t_frame, operations and views at t_pyop; t_frame is an optional θ term (absent: V0's expression, bit for bit).
+  The Result records the overlay (`data.registry.overlays` with its hash) and the kernel provenance names t_frame.
+- **Refit at this branch** through the overlay (`attrib/tframe_fit_v1.py`, the §6 procedure and fit set): minimum
+  0.75 us (objective 0.584 -> 0.031), as in §6.1 and §8.1.
+- **Host counts are V0's.** §8's eager-layer counts (`EagerLayer`) are not lowered in either variant: they change
+  V0's eager-step prices, so adopting them is a lowering change that needs its own declaration (open question).

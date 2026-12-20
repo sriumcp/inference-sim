@@ -297,18 +297,24 @@ func (s *shared) plan() error {
 	return s.need(uses, "the plan")
 }
 
-// segmentsOf groups entries (indices from base) by model layer, in order of first appearance.
+// segmentsOf groups entries (indices from base) by model layer and, within one, by overlap region
+// (an entry with Join opens the layer's next region: its streams joined before it), in order of
+// first appearance.
 // A stage of -1 is each entry's own; any other puts every segment on that stage (the drafter
 // runs on the last).
 func segmentsOf(entries []*plan.LoweredLayer, base int32, last int) []segment {
 	var segs []segment
-	at := map[[2]int]int{}
+	at := map[[3]int]int{}
+	region := map[[2]int]int{} // a layer's overlap regions: Plan entries with Join open the next
 	for i, l := range entries {
 		st := l.Stage
 		if last >= 0 {
 			st = last
 		}
-		k := [2]int{st, l.Layer}
+		if l.Join {
+			region[[2]int{st, l.Layer}]++
+		}
+		k := [3]int{st, l.Layer, region[[2]int{st, l.Layer}]}
 		j, ok := at[k]
 		if !ok {
 			j = len(segs)
@@ -458,8 +464,18 @@ func (c *Core) read(b kernel.Batch) {
 		c.bounded = append(c.bounded, 0)
 	}
 	d := kernel.DecodeTotals{Count: b.Decodes.Count, Context: b.Decodes.Context, Longest: b.Decodes.Longest, Bounded: c.bounded}
+	// Verifies stated by width totals (kernel.DecodeTotals.Width above one) are priced as the same
+	// requests listed would be: as wide rows (op.Shape.Verifies), never folded into the one-token
+	// decoders.
+	var v kernel.DecodeTotals
+	if w := b.Decodes.RowWidth(); w > 1 {
+		v = kernel.DecodeTotals{Count: d.Count, Context: d.Context, Longest: d.Longest, Width: w}
+		clear(c.bounded)
+		d = kernel.DecodeTotals{Bounded: c.bounded}
+	}
 	c.prefill = c.prefill[:0]
-	tokens, tail := b.Decodes.Count, b.Decodes.Count
+	tokens := b.Decodes.Count * b.Decodes.RowWidth()
+	tail := tokens
 	for _, r := range b.Reqs {
 		tokens += r.Scheduled
 		if r.TailRows > 0 {
@@ -487,7 +503,7 @@ func (c *Core) read(b kernel.Batch) {
 			DraftPaddedTokens: b.DraftPaddedTokens, SkipDrafts: b.SkipDrafts,
 			TailFrom: b.TailFrom, TailTokens: tail, TailPadTokens: b.TailPadTokens, SMBudget: b.SMBudget,
 			Launch: c.launchOf(b, padded), LaunchDelta: c.launchDelta(padded)},
-		DecodeThreshold: b.DecodeThreshold, Decodes: d, Prefill: c.prefill,
+		DecodeThreshold: b.DecodeThreshold, Decodes: d, Prefill: c.prefill, Verifies: v,
 	}
 	c.env = motif.Env{Chip: c.in.Chip, Fabric: c.in.Fabric, SMs: sms}
 	c.ctx = dispatch.Ctx{Launch: c.shape.Launch, SMs: int32(sms), Options: c.in.Options}

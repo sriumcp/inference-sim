@@ -55,7 +55,7 @@ var (
 // allRows orders the rows an architecture adds beyond its base list (forwardBuilder.rows).
 var allRows = []forwardRow{rowCublas, rowInductor, rowKVWrite, rowFA3, rowOAIMoE, rowMarlinMoE, rowARNorm, rowCustomAR,
 	rowEmbedding, rowGather, rowTritonEW, rowMoERouting, rowActAndMul, rowAten, rowLamportQK, rowFP32Router,
-	rowCuteDSLLinear, rowFISampler, rowTritonMoE, rowFICutlassMoE}
+	rowCuteDSLLinear, rowFISampler, rowTritonMoE, rowTileLang, rowDeepGEMM, rowFlashMLA, rowFICutlassMoE}
 
 // Host-action counts of the serve loop at 3b3ffc97, each one framework action (t_pyop), as the pin
 // recipe counts them (step/recipes/vllm-0.35.0.py:1160 HOST_COUNTS; step/shared.py:309
@@ -79,6 +79,8 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		layer = gptOssLayer
 	case "MiniMaxM2ForCausalLM":
 		layer = minimaxM2Layer
+	case "DeepseekV4ForCausalLM":
+		layer = dsv4Layer
 	default:
 		return nil
 	}
@@ -110,7 +112,12 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 	}
 	stack := g.Stack.Expand()
 	extra := map[forwardRow]bool{}
-	f := &forwardBuilder{entry: entry, H: H, tp: tp, ep: max(ep, 1), eng: eng, extra: extra}
+	f := &forwardBuilder{entry: entry, H: H, tp: tp, ep: max(ep, 1), eng: eng, extra: extra, last: func() *plan.LoweredLayer {
+		if len(p.Forward) == 0 {
+			return nil
+		}
+		return &p.Forward[len(p.Forward)-1]
+	}}
 	for i, id := range stack {
 		kind := kinds[id]
 		if kind == nil {
