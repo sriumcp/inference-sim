@@ -29,6 +29,7 @@ type derivedRule struct {
 	Reason       string         `yaml:"reason"`
 	Derivation   any            `yaml:"derivation"`
 	Citations    any            `yaml:"citations"`
+	Facts        []resolvedFact `yaml:"facts"`
 	re           *regexp.Regexp
 }
 
@@ -37,6 +38,8 @@ type derivedSettings struct {
 	NotScoreable    []*derivedRule `yaml:"not_scoreable"`
 	Settings        []*derivedRule `yaml:"settings"`
 	NamedDeviations []*derivedRule `yaml:"named_deviations"`
+	// ResolvedFacts classify run facts the port has no knob for, by code analysis (score_sglang.go).
+	ResolvedFacts []*derivedRule `yaml:"resolved_facts"`
 }
 
 // recipeOnlySettings are settings only the step recipe reads (BLIS has no engine field for them):
@@ -96,10 +99,15 @@ func loadDerived(path string) (*derivedSettings, error) {
 	if err := dec.Decode(&d); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	for _, rs := range [][]*derivedRule{d.BlockSize, d.NotScoreable, d.Settings, d.NamedDeviations} {
+	for _, rs := range [][]*derivedRule{d.BlockSize, d.NotScoreable, d.Settings, d.NamedDeviations, d.ResolvedFacts} {
 		for _, r := range rs {
 			if r.re, err = regexp.Compile(r.IDRegex); err != nil {
 				return nil, fmt.Errorf("%s: id_regex %q: %w", path, r.IDRegex, err)
+			}
+			for _, f := range r.Facts {
+				if (f.Class != score.ClassIdentical && f.Class != score.ClassIrrelevant) || f.Key == "" || f.Reason == "" || len(f.Citations) == 0 {
+					return nil, fmt.Errorf("%s: id_regex %q: a resolved fact needs key, class identical or irrelevant, reason and citations", path, r.IDRegex)
+				}
 			}
 		}
 	}
@@ -144,6 +152,11 @@ func (d *derivedSettings) apply(c *scoreCell) {
 	for _, r := range d.NamedDeviations {
 		if r.matches(c, false) {
 			c.derivedNotes = append(c.derivedNotes, r.Unexpressed...)
+		}
+	}
+	for _, r := range d.ResolvedFacts {
+		if r.matches(c, false) {
+			c.resolvedFacts = append(c.resolvedFacts, r.Facts...)
 		}
 	}
 	for _, r := range d.NotScoreable {

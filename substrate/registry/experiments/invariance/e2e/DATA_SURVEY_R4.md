@@ -19,6 +19,12 @@ Survey date: 2026-12-19. This round extends `DATA_SURVEY.md` (rounds 2-3, 2026-1
 
 **Exposure log:**
 - **Kimi-K2.5 SGLang weekly, run 47586346680 (commit `291fbfcc`, 2026-12-06), variant TP8:** an unfiltered grep printed the metric values for batch sizes 1, 8 and 16 (latency, throughput, TTFT, acc_length). That configuration is therefore *seen* and is not eligible for held-out.
+- **W5 (2026-12-20), SGLang nightly run 46071158415 artifact 15242221972 (`31694664`, release/v1.0.0):** while
+  inspecting the artifact layout, an unfiltered print showed the **batch-size-1** row (latency, input/output
+  throughput, TTFT, acc_length) of every result in it, including the held-out **GLM-5.2-FP8 H200 TP8, TP8+DP8 and
+  TP8+DP8+MTP** bs1 cells (and B200/GB300 rows of other models). Only bs1 of that one artifact was shown; bs8/bs16
+  and the other commits were not. These three held-out cells are logged as *seen* at bs1; the held-out scoring
+  reports them with this flag. Since then the extraction reads only dev cells' rows.
 - No other metric value was read.
 
 ## Summary

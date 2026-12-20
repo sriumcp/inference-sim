@@ -88,8 +88,7 @@ func (s *surface) lookup(f runFact) (fields.Field, bool) {
 // translate classifies every fact against the surface and builds the scenario's settings. The
 // cell's own parallel widths are the pool's; a fact that states a width is compared with them.
 func (s *surface) translate(c *scoreCell, facts []runFact) *translation {
-	t := &translation{Engine: map[string]any{}, Env: map[string]any{}, Parallel: map[string]any{
-		"tp": c.TP, "pp": c.PP, "dp": c.DP, "enable_expert_parallel": c.EnableExpertParallel}, set: map[string]runFact{}}
+	t := &translation{Engine: map[string]any{}, Env: map[string]any{}, Parallel: c.poolParallel(), set: map[string]runFact{}}
 	facts = s.expand(facts)
 	sort.SliceStable(facts, func(i, j int) bool { return facts[i].entryKey() < facts[j].entryKey() })
 	for _, f := range facts {
@@ -205,6 +204,11 @@ func (s *surface) one(t *translation, f runFact, depth int) score.Entry {
 		e.Gap = "replay flag " + w.Path
 		return e
 	case fields.PlacementDerived:
+		if strings.HasPrefix(s.pin, "sglang ") {
+			if d, ok := sglangDerived(field.Name, t, f); ok {
+				return d
+			}
+		}
 		e.Class, e.Knob = score.ClassUnverified, "derived from "+w.From
 		e.Reason = "BLIS derives it from " + w.From + "; the scorer does not compare the derivation"
 		e.Gap = "compare " + f.Key + " with BLIS's " + w.From

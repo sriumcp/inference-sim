@@ -67,6 +67,9 @@ func (c *scoreCell) runFacts(logs []serverLog, notes []runFact) []runFact {
 		}
 	}
 	flat := c.flatSettings()
+	if _, ok := c.staticBatchVariant(); ok {
+		delete(flat, "variant") // the case label (client.variant), not a server setting
+	}
 	for _, k := range scoreSortedKeys(flat) {
 		src := "cells"
 		if rx, ok := c.derivedKeys[strings.SplitN(k, ".", 2)[0]]; ok {
@@ -133,16 +136,21 @@ var noteKnobs = []struct {
 	{re: regexp.MustCompile(`^static batch \(sglang\.benchmark\.one_batch_server`), class: score.ClassExpressed,
 		knob: "workload: static-batch phases (sglang@c4af57ff python/sglang/bench_one_batch_server.py warm-up L1617-1650, timed batch L1050-1140)"},
 	{re: regexp.MustCompile(`^block_size \d+ is the run's`), class: score.ClassExpressed, knob: "scenario engine.block_size"},
-	{re: regexp.MustCompile(`^server args from the test file`), class: score.ClassUnexpressible,
+	{re: noteServerArgs, class: score.ClassUnexpressible,
 		reason: "the run's server args are not yet translated", gap: "translate the SGLang test file's server args at the run's commit (W5)"},
 	{re: regexp.MustCompile(`^values only in job logs`), class: score.ClassIrrelevant,
 		reason: "provenance of the measured values (PREREG3), not a setting of the run"},
 	{re: regexp.MustCompile(`is on release/v\d`), class: score.ClassIrrelevant,
 		reason: "the run's engine commit; unstated defaults are the port's at the pin (DESIGN_R4 8.5)"},
-	{re: regexp.MustCompile(`^EAGLE steps`), class: score.ClassUnexpressible,
+	{re: noteEAGLE, class: score.ClassUnexpressible,
 		reason: "the driver states the registry's coding acceptance profile, not the run's logged acceptance",
 		gap:    "speculative acceptance from the run's logged acc_length (PREREG3 4.4) as a replay input"},
 }
+
+var (
+	noteServerArgs = regexp.MustCompile(`^server args from the test file`)
+	noteEAGLE      = regexp.MustCompile(`^EAGLE steps`)
+)
 
 var noteSetting = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_.]*)=(.+)$`)
 
@@ -171,6 +179,10 @@ func (c *scoreCell) notes() ([]runFact, []score.Entry) {
 				switch {
 				case k.needsWarmups && c.clientWarmups() == 0:
 					e.Class, e.Knob, e.Reason = score.ClassUnexpressible, "", "the driver models no client warm-up for this cell"
+				case k.re == noteServerArgs && c.ServerArgs != nil:
+					e.Class, e.Knob, e.Reason, e.Gap = score.ClassExpressed, "the cell's server_args, translated fact by fact ("+c.ServerArgs.Source+")", "", ""
+				case k.re == noteEAGLE && c.acceptLength > 0:
+					e.Class, e.Knob, e.Reason, e.Gap = score.ClassExpressed, "replay --speculative-acceptance-length from the rows' acc_length", "", ""
 				}
 				matched = true
 				break
@@ -452,11 +464,19 @@ func (c *scoreCell) translateCell(list fields.FieldList, dir, core string) (*tra
 	}
 	noteFacts, noteEntries := c.notes()
 	sf := newSurface(list, c.computeCapability(), func(n string) bool { return replayCmd.Flags().Lookup(n) != nil })
-	facts := c.runFacts(logs, noteFacts)
+	served, err := c.sglangServerFacts()
+	if err != nil {
+		return nil, "", nil, err
+	}
+	facts := c.runFacts(logs, append(noteFacts, served...))
 	if f, ok := c.samplingDefaults(); ok {
 		facts = append(facts, f)
 	}
 	t := sf.translate(c, facts)
+	c.classifyResolved(&t.Diff)
+	if e, ok := c.staticBatchVariant(); ok {
+		t.Diff.Add(e)
+	}
 	c.classifyStartupFacts(&t.Diff)
 	t.Diff.Add(noteEntries...)
 	t.Diff.Add(c.clientEntries()...)
@@ -607,7 +627,7 @@ func (c *scoreCell) resultEntries(res *result.Result, logs []serverLog) []score.
 	for _, w := range []struct {
 		key, setting string
 		want         int
-	}{{"parallel.tp", "tensor_parallel_width", c.TP}, {"parallel.dp", "data_parallel_width", c.DP}} {
+	}{{"parallel.tp", "tensor_parallel_width", c.poolParallel()["tp"].(int)}, {"parallel.dp", "data_parallel_width", c.DP}} {
 		got, ok := resolved[w.setting]
 		e := score.Entry{Key: w.key, Run: strconv.Itoa(w.want), BLIS: got, Source: "cells", Knob: "scenario pool.parallel", Class: score.ClassIdentical}
 		switch {
