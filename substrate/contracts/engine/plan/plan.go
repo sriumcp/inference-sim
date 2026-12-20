@@ -437,6 +437,21 @@ type LoweredLayer struct {
 	Join            bool
 	Stream          int
 	StreamMaxTokens int
+	// EagerHost is the host work the entry's Python runs where the step is not one CUDA graph
+	// (EXPERIMENTAL, read only by the layered core's eager_host role): framework actions as
+	// counts, each term added where its conditions hold. Today's cost model ignores it.
+	EagerHost []HostTerm
+}
+
+// HostTerm is a count of host actions an eager step runs, and when it runs them (EXPERIMENTAL,
+// DESIGN_R4 Layer 6): at padded tokens from MinTokens to MaxTokens (0: unbounded), only with
+// prefill rows (Prefill) or decode rows (Decode) where set, and PerChunk above 0 times once per
+// chunk of PerChunk prefill rows. A count holds no time (θ HostCPU prices it).
+type HostTerm struct {
+	Count                HostCount
+	MinTokens, MaxTokens int
+	Prefill, Decode      bool
+	PerChunk             int
 }
 
 // KernelImpl names the exact kernel that runs a primitive. The coefficient registry's lookup
@@ -1114,6 +1129,7 @@ var ForwardRoles = []string{
 	RoleHyperConn, RoleHyperHead, RoleAllReduce, RoleTokenStream, RoleCompressor, RoleIndexerQuery,
 	RoleSparseIndexer, RoleSparseMLA, RoleGroupedOProj, RoleSparseMetadata,
 	RoleMLAAttention, RoleMLANorms, RoleGatedMLP, RoleMLAKVWrite,
+	RoleEagerHost,
 }
 
 // The Forward roles.
@@ -1145,6 +1161,7 @@ const (
 	RoleSparseMLA      = "sparse_mla"      // sparse MLA attention over the window and compressed caches
 	RoleGroupedOProj   = "grouped_o_proj"  // the grouped output projection's inverse rope, quantization and batched GEMM
 	RoleSparseMetadata = "sparse_metadata" // the sparse attention metadata the step builds eagerly
+	RoleEagerHost      = "eager_host"      // a layer's Python host work in a step outside a CUDA graph (LoweredLayer.EagerHost)
 	RoleMLAAttention   = "mla_attention"   // latent (MLA) attention: absorbed decode path and MHA prefill path
 	RoleMLANorms       = "mla_norms"       // MLA's q_a and kv_a RMSNorms over the latent projections
 	RoleGatedMLP       = "gated_mlp"       // a dense gated MLP (gate-up GEMM, act-and-mul, down GEMM), optionally on a side stream

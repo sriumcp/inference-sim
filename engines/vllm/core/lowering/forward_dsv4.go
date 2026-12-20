@@ -178,6 +178,12 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	f.lane(1, dsv4SharedStreamMax)
 	entry(i, plan.RoleAllReduce, rowCustomAR, plan.PrimitiveShape{N: H}, true, false)
 	f.join()
+	// The layer's Python host work in a step outside the decode graph: the eager_host entry carries
+	// it (dsv4EagerHost); it has no launch, so it joins no region's device time.
+	entry(i, plan.RoleEagerHost, rowTritonEW, plan.PrimitiveShape{}, false, true)
+	if l := f.last(); l != nil {
+		l.EagerHost = dsv4EagerHost(c4, i == 0)
+	}
 	if i == 0 {
 		// Once a step (nvidia/model.py:1061-1130): the hc stream's expansion and head; the attention
 		// metadata built before the forward (sparse_swa.py:391-631, sparse_mla.py:197-300,
@@ -209,4 +215,75 @@ func attentionNode(k *model.LayerKind) *model.Node {
 		}
 	}
 	return nil
+}
+
+// DeepSeek-V4's eager host work. Compilation mode is NONE for this architecture at the pin
+// (vllm/config/vllm.py:99-113 lists DeepseekV4ForCausalLM among the breakable-cudagraph
+// architectures; :936-959 then sets compilation_config.mode NONE) and, under FULL_DECODE_ONLY, a
+// batch that is not a uniform decode replays no graph (config/compilation.py:172 (FULL, NONE);
+// v1/worker/gpu/cudagraph_utils.py:283-370 dispatch): every prefill and mixed step runs the model's
+// Python forward eagerly, and each torch/pybind binding call that launches nothing and each Python
+// frame of library code is a host action (θ t_pyop, the step/compose.py convention C2). The counts
+// per call are round 3's, read from vllm@v0.21.0 (step/recipes/_arch_deepseek_v4.py _U21 and
+// layers_deepseek_v4's n_* functions, all guessed=1); the pin's forward makes the same calls
+// (models/deepseek_v4/attention.py:475-700 execute_in_parallel / maybe_execute_in_parallel streams,
+// the compressor, indexer and FlashMLA wrappers; nvidia/model.py:742-841) except that it fuses the
+// attention and ffn RMSNorm into the mHC kernels (norm_weight, nvidia/model.py:761-841), so the
+// two per-layer RMSNorm calls v0.21.0 makes are not counted.
+const (
+	ehLin  = 34                                                // fp8 block linear: 23 binds + 11 frames (compose.py _EB lin)
+	ehTri  = 36                                                // a Python-launched Triton kernel: 23 binds + 13 frames
+	ehTL   = 5                                                 // a tilelang JITKernel call: 2 binds + 3 frames
+	ehDG   = 7                                                 // a DeepGEMM call through vllm/utils/deep_gemm.py
+	ehCop  = 3                                                 // a torch.ops.vllm custom-op dispatch entry and its frame
+	ehMod  = 3                                                 // nn.Module __call__ and the forward frame
+	ehAR   = 28                                                // the TP8 symm-mem all-reduce: 15 binds + 13 frames (compose.py _EB ar_symm)
+	ehNorm = 7                                                 // vLLM RMSNorm: module, CustomOp dispatch, wrapper, 2 binds
+	ehMoE  = 219 + 35                                          // FusedMoE runner, routing and modular kernel (compose moe_triton 361 less TritonExperts' 142) + the Marlin experts body
+	ehCmp  = ehMod + 1 + 1 + 2 + 1 + ehTri + 5 + 1 + ehTri + 5 // one compressor call
+	// dsv4MHCMaxFused is the token count up to which mHC runs the one fused tilelang kernel
+	// (mhc_fused_tilelang) instead of the post kernel, the prenorm GEMM and the big fuse.
+	dsv4MHCMaxFused = 16
+	// dsv4ChunkReqs is the sparse-MLA prefill chunk (PREFILL_CHUNK_SIZE 4 requests).
+	dsv4ChunkReqs = 4
+)
+
+// dsv4EagerHost is one DeepSeek-V4 layer's eager host terms (round 3's n_mhc, n_in_gemms, N_QKV,
+// n_attn_impl, n_mla, N_OPROJ, the two all-reduces and n_moe; with first the step's model-level
+// work around the layers).
+func dsv4EagerHost(c4, first bool) []plan.HostTerm {
+	b := func(n int) int {
+		if c4 {
+			return n
+		}
+		return 0
+	}
+	ops := func(n int) plan.HostCount { return plan.HostCount{Ops: float64(n)} }
+	mhc := ehCop + 19 + 3 + ehTL // custom op, 19 views/shape reads/allocs, 3 frames, big fuse
+	nAux := 1 + 2*b(1)
+	always := 2*mhc + ehMod + // mhc_attn (with the decoder-layer module call) and mhc_ffn
+		ehMod + 2 + ehCop + 1 + 1 + 2 + 1 + 2 + 1 + ehLin + 2 + b(ehMod+3+2) + // attention input GEMMs
+		1 + 2 + 1 + 2 + 3 + ehTri + // fused q/kv RMSNorm
+		1 + 1 + 1 + ehLin + 1 + 5 + 8 + ehCmp + 1 + b(ehMod+ehLin+1+ehCmp+(1+3+ehTri)+(ehMod+1+ehCop+13)) + // attention_impl
+		ehMod + 2 + // sparse MLA module
+		1 + 1 + (1 + 3 + ehTri) + 1 + ehCop + ehDG + 1 + ehLin + // o_proj
+		2*ehAR + // the two all-reduces
+		ehMod + 1 + ehMod + 2 + ehMoE + (ehMod + 2*ehLin + ehMod + 1 + 3) + 3 // MoE
+	perChunk := (2 + 2 + 1 + ehTri + 4) + (4 + 1 + ehTri + 4) + 4 + (1 + 1 + 1 + 3 + ehTri) + 1 + 7
+	t := []plan.HostTerm{
+		{Count: ops(always)},
+		{Count: ops(2 * ehTL), MaxTokens: dsv4MHCMaxFused},                // mhc_fused_tilelang, twice
+		{Count: ops(2 * (2*ehTL + ehDG)), MinTokens: dsv4MHCMaxFused + 1}, // post + prenorm GEMM, twice
+		{Count: ops(1 + 8*nAux), MaxTokens: dsv4GemmStreamMax},            // the input GEMMs' aux streams
+		{Count: ops(8), MaxTokens: dsv4SharedStreamMax},                   // the shared expert's aux stream
+		{Count: ops(b(27)), Prefill: true},                                // the indexer's prefill rows
+		{Count: ops(b(19)), Decode: true},                                 // the indexer's decode rows
+		{Count: ops(12), Prefill: true},                                   // sparse MLA prefill
+		{Count: ops(perChunk), Prefill: true, PerChunk: dsv4ChunkReqs},    // per prefill chunk
+		{Count: ops(1 + 3 + b(1+2+ehTri+3) + 1 + 3 + 4), Decode: true},    // sparse MLA decode
+	}
+	if first {
+		t = append(t, plan.HostTerm{Count: ops(ehMod + (ehMod + 6 + ehAR) + 2 + (ehCop + 5 + ehTL) + 2 + 10 + ehNorm)})
+	}
+	return t
 }

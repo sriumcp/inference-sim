@@ -48,16 +48,19 @@ func openDSV4(t *testing.T, doc string) *Model {
 	return m
 }
 
-// GIVEN round 3's frozen step prices of DeepSeek-V4-Pro at TP 8 (v0.25.1 branch of the recipe; 31
-// batches: decode, prefill, mixed)
+// GIVEN round 3's frozen step prices of DeepSeek-V4-Pro at TP 8 from both branches of its recipe
+// (31 batches: decode, prefill, mixed): v0.25.1's, whose kernels the port lowers, and v0.21.0's,
+// the one branch that counts the eager forward's Python host work (compilation mode NONE)
 // WHEN the engine builds the layered core for the same deployment and prices each batch
-// THEN every step is within 1% of round 3's (the roles compose to the recipe's step, side streams
-// overlapping within each op as round 3's per-op max).
+// THEN a graph-replayed decode, or an eager step whose device time exceeds v0.21.0's host time, is
+// within 1% of v0.25.1's step (the roles compose to the recipe's step, side streams overlapping
+// within each op as round 3's per-op max); a host-bound eager step is within 1.5% of v0.21.0's,
+// whose two extra RMSNorm calls a layer the pin fuses into mHC (about 1.0% of the step).
 func TestLayeredDSV4StepMatchesTheRound3Recipe(t *testing.T) {
-	fx := r3.LoadFile(t, "r3_dsv4_pro_fixture.json.gz")
+	v25 := r3.LoadFile(t, "r3_dsv4_pro_fixture.json.gz").Configs[0].Steps
+	v21 := r3.LoadFile(t, "r3_dsv4_pro_v21_fixture.json.gz").Configs[0].Steps
 	m := openDSV4(t, dsv4ScenarioDoc)
-	worst := 0.0
-	for _, st := range fx.Configs[0].Steps {
+	for i, st := range v25 {
 		if oneTokenPrefillBatch(st.Batch) {
 			continue // round 3 ran these eagerly; vLLM's dispatcher (and the core) a full decode graph
 		}
@@ -69,13 +72,16 @@ func TestLayeredDSV4StepMatchesTheRound3Recipe(t *testing.T) {
 			}
 			reqs = append(reqs, kernel.ReqShape{Scheduled: b[0], Computed: b[1], PromptLen: prompt})
 		}
+		want, tol, which := st.T, 0.01, "v0.25.1"
+		if st.Mode == "EAGER" && v21[i].H > st.T {
+			want, tol, which = v21[i].T, 0.015, "v0.21.0"
+		}
 		got := float64(m.StepTimeOfShapes(reqs)) * 1e-6
-		e := got/st.T - 1
-		worst = math.Max(worst, math.Abs(e))
-		t.Logf("%s B %d %v: got %.1f us want %.1f us (%+.2f%%)", st.Mode, len(st.Batch), st.Batch[:min(2, len(st.Batch))], got*1e6, st.T*1e6, 100*e)
-	}
-	if worst > 0.01 {
-		t.Errorf("worst step error %.2f%%", 100*worst)
+		e := got/want - 1
+		t.Logf("%s B %d %v: got %.1f us want %.1f us (%s, %+.2f%%)", st.Mode, len(st.Batch), st.Batch[:min(2, len(st.Batch))], got*1e6, want*1e6, which, 100*e)
+		if math.Abs(e) > tol {
+			t.Errorf("%s B %d %v: %+.2f%% from round 3's %s step", st.Mode, len(st.Batch), st.Batch[:min(2, len(st.Batch))], 100*e, which)
+		}
 	}
 }
 
