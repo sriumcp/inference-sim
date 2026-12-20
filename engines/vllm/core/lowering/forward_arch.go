@@ -19,6 +19,8 @@ import (
 type forwardBuilder struct {
 	entry func(layer int, role string, r forwardRow, s plan.PrimitiveShape, coll bool, eager bool)
 	H, tp int
+	// ep is the expert-parallel width (1: none).
+	ep    int
 	eng   vllmsettings.Settings
 	extra map[forwardRow]bool
 	base  []forwardRow
@@ -113,14 +115,19 @@ var fp32GateShapes = map[[2]int]bool{{3072, 256}: true, {6144, 128}: true, {5120
 func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	f.base = []forwardRow{rowCustomAR, rowTritonEW, rowCuteDSLLinear}
 	f.base = append(f.base, fp8LinearRows...)
-	f.base = append(f.base, tritonMoERows...)
+	if f.ep > 1 {
+		f.base = append(f.base, rowMoERouting)
+	} else {
+		f.base = append(f.base, tritonMoERows...)
+	}
 	att, ex := nodeOf(kind, model.Op("Attention"), ""), nodeOf(kind, model.Op("GroupedGEMM"), "experts")
 	router := nodeOf(kind, model.Op("GEMM"), "router")
 	if att == nil || ex == nil || router == nil {
 		return fmt.Errorf("layer 6 (engine lowering): MiniMax-M2 layer kind %q lacks its attention, router or experts", kind.ID)
 	}
-	if f.eng.MoEBackend != "" && f.eng.MoEBackend != "triton" && f.eng.MoEBackend != "auto" {
-		return fmt.Errorf("layer 6 (engine lowering): MiniMax-M2's experts are lowered on the Triton backend; moe_backend %q is not", f.eng.MoEBackend)
+	experts, expertN, err := minimaxExperts(f, ex.N)
+	if err != nil {
+		return err
 	}
 	if router.WeightDType != "fp32" || !fp32GateShapes[[2]int{f.H, router.N}] {
 		return fmt.Errorf("layer 6 (engine lowering): MiniMax-M2's gate (hidden %d, experts %d, weight %q) has no fp32_router_gemm instance", f.H, router.N, router.WeightDType)
@@ -137,10 +144,31 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: H, K: hq * d, Format: fp8BlockFormat}, false, false)
 	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
 	entry(i, plan.RoleGateFP32, rowFP32Router, plan.PrimitiveShape{M: fp32GateMaxTokensSM90, N: router.N, K: H, Format: fp32Format}, false, false)
-	entry(i, plan.RoleExperts, rowTritonMoE, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Format: fp8BlockMoEFormat,
-		Heads: routerSigmoidBias}, false, false)
+	entry(i, plan.RoleExperts, experts, plan.PrimitiveShape{M: ex.TopK, N: expertN, K: H, Experts: ex.Experts, Format: fp8BlockMoEFormat,
+		Heads: routerSigmoidBias, KVHeads: f.ep}, false, false)
 	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
 	return nil
+}
+
+// minimaxExperts is the experts' row and per-rank intermediate size. Hopper block-FP8 experts (activation
+// kFp8Dynamic128Sym, weights kFp8Static128BlockSym) prefer Triton without expert parallelism and FlashInfer
+// CUTLASS with it (fused_moe/oracle/fp8.py:128-138@3b3ffc97); moe_backend names one explicitly
+// (oracle/fp8.py:53, map_fp8_backend). Under expert parallelism the MoE tensor-parallel size is 1
+// (fused_moe/config.py FusedMoEParallelConfig.make: use_ep sets tp_size 1, ep_size tp x dp), so no expert is
+// sharded; the entry's KVHeads carries the width (op/forward/experts ficutlass.go).
+func minimaxExperts(f *forwardBuilder, n int) (forwardRow, int, error) {
+	b := f.eng.MoEBackend
+	if f.ep > 1 {
+		if b != "" && b != "auto" && b != "flashinfer_cutlass" {
+			return forwardRow{}, 0, fmt.Errorf("layer 6 (engine lowering): MiniMax-M2's experts under expert parallelism are lowered on "+
+				"FlashInfer CUTLASS; moe_backend %q is not", b)
+		}
+		return rowFICutlassMoE, n, nil
+	}
+	if b != "" && b != "triton" && b != "auto" {
+		return forwardRow{}, 0, fmt.Errorf("layer 6 (engine lowering): MiniMax-M2's experts are lowered on the Triton backend; moe_backend %q is not", b)
+	}
+	return rowTritonMoE, n / f.tp, nil
 }
 
 // samplerEntry is the sampler's row and shape for the plan's sampler path (requestSampler): the

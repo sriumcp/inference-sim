@@ -13,7 +13,8 @@
 //     oracle/mxfp4.py:434): the hidden pad, topk_softmax and moe_align_block_size (row vllm-csrc
 //     _moe_C.routing), Marlin w13, the activation (vllm-csrc _C.act_and_mul), Marlin w2, the top-k
 //     sum and the output slice (pytorch aten);
-//   - vllm-csrc triton.moe[jit] (TritonExperts, moe_backend triton, block-FP8 weights): see triton.go.
+//   - vllm-csrc triton.moe[jit] (TritonExperts, moe_backend triton, block-FP8 weights): see triton.go;
+//   - flashinfer cutlass_fused_moe (FlashInferExperts, block-FP8 weights under expert parallelism): see ficutlass.go.
 //
 // Entry Shape: M top_k, N the per-rank intermediate size (the model's, I / expert tensor-parallel
 // size), K the hidden size, Experts the experts, Format the weight's stored format. The backend's
@@ -97,8 +98,11 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 	}
 	t := max(o.Padded(c), 1)
 	g := forward.GraphFlag(l, c.Launch)
-	if (Row{l.KernelImpl.Library, l.KernelImpl.Variant}) == TritonMoE {
+	switch (Row{l.KernelImpl.Library, l.KernelImpl.Variant}) {
+	case TritonMoE:
 		return triton(o, l, t, k, n, h, e, g, dst)
+	case FICutlass:
+		return ficutlass(o, l, t, k, n, h, e, g, dst)
 	}
 	in, wflags := plan.DtypeMXFP4, uint32(0)
 	switch l.Shape.Format {
