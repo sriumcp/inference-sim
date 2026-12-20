@@ -647,6 +647,32 @@
   arrivals: all at t=0
   settings:
     variant: TP8
+  server_args:
+    source: 'sgl-project/sglang test/registered/e2e/models_large/test_nvidia_nemotron_3_super_nightly.py:17-44,65-81 + python/sglang/test/test_utils.py:767-784,822-824,2558-2564 @31694664 (identical at the cell''s other commits)'
+    argv:
+    - '--model-path'
+    - 'nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16'
+    - '--tp=8'
+    - '--trust-remote-code'
+    - '--reasoning-parser'
+    - 'nemotron_3'
+    - '--tool-call-parser'
+    - 'qwen3_coder'
+    - '--disable-radix-cache'
+    - '--model-loader-extra-config'
+    - '{"enable_multithread_load": true, "num_threads": 50}'
+    - '--tp'
+    - '8'
+    - '--enable-multimodal'
+    - '--device'
+    - 'cuda'
+    - '--host'
+    - '127.0.0.1'
+    - '--port'
+    - '11000'
+    env:
+      SGLANG_ENABLE_ASYNC_ASSERT: false
+      SGLANG_WAIT_PORT_TIMEOUT: 120
   unexpressed:
   - 'static batch (sglang.benchmark.one_batch_server at the run''s commit): all bs requests sent at t0, fixed input_len/output_len,
     ignore_eos; untimed warm-up run first'
@@ -710,6 +736,32 @@
   arrivals: all at t=0
   settings:
     variant: TP8
+  server_args:
+    source: 'sgl-project/sglang test/registered/e2e/models_large/test_nvidia_nemotron_3_super_nightly.py:17-44,65-81 + python/sglang/test/test_utils.py:767-784,822-824,2558-2564 @31694664 (identical at the cell''s other commits)'
+    argv:
+    - '--model-path'
+    - 'nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16'
+    - '--tp=8'
+    - '--trust-remote-code'
+    - '--reasoning-parser'
+    - 'nemotron_3'
+    - '--tool-call-parser'
+    - 'qwen3_coder'
+    - '--disable-radix-cache'
+    - '--model-loader-extra-config'
+    - '{"enable_multithread_load": true, "num_threads": 50}'
+    - '--tp'
+    - '8'
+    - '--enable-multimodal'
+    - '--device'
+    - 'cuda'
+    - '--host'
+    - '127.0.0.1'
+    - '--port'
+    - '11000'
+    env:
+      SGLANG_ENABLE_ASYNC_ASSERT: false
+      SGLANG_WAIT_PORT_TIMEOUT: 120
   unexpressed:
   - 'static batch (sglang.benchmark.one_batch_server at the run''s commit): all bs requests sent at t0, fixed input_len/output_len,
     ignore_eos; untimed warm-up run first'
@@ -773,6 +825,32 @@
   arrivals: all at t=0
   settings:
     variant: TP8
+  server_args:
+    source: 'sgl-project/sglang test/registered/e2e/models_large/test_nvidia_nemotron_3_super_nightly.py:17-44,65-81 + python/sglang/test/test_utils.py:767-784,822-824,2558-2564 @31694664 (identical at the cell''s other commits)'
+    argv:
+    - '--model-path'
+    - 'nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16'
+    - '--tp=8'
+    - '--trust-remote-code'
+    - '--reasoning-parser'
+    - 'nemotron_3'
+    - '--tool-call-parser'
+    - 'qwen3_coder'
+    - '--disable-radix-cache'
+    - '--model-loader-extra-config'
+    - '{"enable_multithread_load": true, "num_threads": 50}'
+    - '--tp'
+    - '8'
+    - '--enable-multimodal'
+    - '--device'
+    - 'cuda'
+    - '--host'
+    - '127.0.0.1'
+    - '--port'
+    - '11000'
+    env:
+      SGLANG_ENABLE_ASYNC_ASSERT: false
+      SGLANG_WAIT_PORT_TIMEOUT: 120
   unexpressed:
   - 'static batch (sglang.benchmark.one_batch_server at the run''s commit): all bs requests sent at t0, fixed input_len/output_len,
     ignore_eos; untimed warm-up run first'
@@ -836,6 +914,38 @@
   arrivals: all at t=0
   settings:
     variant: TP8+MTP
+  server_args:
+    source: 'sgl-project/sglang test/registered/e2e/models_large/test_nvidia_nemotron_3_super_nightly.py:17-44,65-81 + python/sglang/test/test_utils.py:767-784,822-824,2558-2564 @31694664 (identical at the cell''s other commits)'
+    argv:
+    - '--model-path'
+    - 'nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16'
+    - '--tp=8'
+    - '--trust-remote-code'
+    - '--reasoning-parser'
+    - 'nemotron_3'
+    - '--tool-call-parser'
+    - 'qwen3_coder'
+    - '--disable-radix-cache'
+    - '--model-loader-extra-config'
+    - '{"enable_multithread_load": true, "num_threads": 50}'
+    - '--speculative-algorithm=EAGLE'
+    - '--speculative-num-steps=3'
+    - '--speculative-eagle-topk=1'
+    - '--speculative-num-draft-tokens=4'
+    - '--max-running-requests=512'
+    - '--mem-fraction-static=0.75'
+    - '--tp'
+    - '8'
+    - '--enable-multimodal'
+    - '--device'
+    - 'cuda'
+    - '--host'
+    - '127.0.0.1'
+    - '--port'
+    - '11000'
+    env:
+      SGLANG_ENABLE_ASYNC_ASSERT: false
+      SGLANG_WAIT_PORT_TIMEOUT: 120
   unexpressed:
   - 'static batch (sglang.benchmark.one_batch_server at the run''s commit): all bs requests sent at t0, fixed input_len/output_len,
     ignore_eos; untimed warm-up run first'
@@ -901,6 +1011,38 @@
   arrivals: all at t=0
   settings:
     variant: TP8+MTP
+  server_args:
+    source: 'sgl-project/sglang test/registered/e2e/models_large/test_nvidia_nemotron_3_super_nightly.py:17-44,65-81 + python/sglang/test/test_utils.py:767-784,822-824,2558-2564 @31694664 (identical at the cell''s other commits)'
+    argv:
+    - '--model-path'
+    - 'nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16'
+    - '--tp=8'
+    - '--trust-remote-code'
+    - '--reasoning-parser'
+    - 'nemotron_3'
+    - '--tool-call-parser'
+    - 'qwen3_coder'
+    - '--disable-radix-cache'
+    - '--model-loader-extra-config'
+    - '{"enable_multithread_load": true, "num_threads": 50}'
+    - '--speculative-algorithm=EAGLE'
+    - '--speculative-num-steps=3'
+    - '--speculative-eagle-topk=1'
+    - '--speculative-num-draft-tokens=4'
+    - '--max-running-requests=512'
+    - '--mem-fraction-static=0.75'
+    - '--tp'
+    - '8'
+    - '--enable-multimodal'
+    - '--device'
+    - 'cuda'
+    - '--host'
+    - '127.0.0.1'
+    - '--port'
+    - '11000'
+    env:
+      SGLANG_ENABLE_ASYNC_ASSERT: false
+      SGLANG_WAIT_PORT_TIMEOUT: 120
   unexpressed:
   - 'static batch (sglang.benchmark.one_batch_server at the run''s commit): all bs requests sent at t0, fixed input_len/output_len,
     ignore_eos; untimed warm-up run first'
@@ -966,6 +1108,38 @@
   arrivals: all at t=0
   settings:
     variant: TP8+MTP
+  server_args:
+    source: 'sgl-project/sglang test/registered/e2e/models_large/test_nvidia_nemotron_3_super_nightly.py:17-44,65-81 + python/sglang/test/test_utils.py:767-784,822-824,2558-2564 @31694664 (identical at the cell''s other commits)'
+    argv:
+    - '--model-path'
+    - 'nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16'
+    - '--tp=8'
+    - '--trust-remote-code'
+    - '--reasoning-parser'
+    - 'nemotron_3'
+    - '--tool-call-parser'
+    - 'qwen3_coder'
+    - '--disable-radix-cache'
+    - '--model-loader-extra-config'
+    - '{"enable_multithread_load": true, "num_threads": 50}'
+    - '--speculative-algorithm=EAGLE'
+    - '--speculative-num-steps=3'
+    - '--speculative-eagle-topk=1'
+    - '--speculative-num-draft-tokens=4'
+    - '--max-running-requests=512'
+    - '--mem-fraction-static=0.75'
+    - '--tp'
+    - '8'
+    - '--enable-multimodal'
+    - '--device'
+    - 'cuda'
+    - '--host'
+    - '127.0.0.1'
+    - '--port'
+    - '11000'
+    env:
+      SGLANG_ENABLE_ASYNC_ASSERT: false
+      SGLANG_WAIT_PORT_TIMEOUT: 120
   unexpressed:
   - 'static batch (sglang.benchmark.one_batch_server at the run''s commit): all bs requests sent at t0, fixed input_len/output_len,
     ignore_eos; untimed warm-up run first'
@@ -1031,6 +1205,27 @@
   arrivals: all at t=0
   settings:
     variant: TP8
+  server_args:
+    source: 'job logs 145882332872:5897 (291fbfcc), 150858268262:32855 (f157ba0e), command= line; env test_utils.py:784'
+    argv:
+    - '--model-path'
+    - 'moonshotai/Kimi-K2.5'
+    - '--trust-remote-code'
+    - '--tool-call-parser=kimi_k2'
+    - '--reasoning-parser=kimi_k2'
+    - '--model-loader-extra-config'
+    - '{"enable_multithread_load": true, "num_threads": 64}'
+    - '--tp'
+    - '8'
+    - '--enable-multimodal'
+    - '--device'
+    - 'cuda'
+    - '--host'
+    - '127.0.0.1'
+    - '--port'
+    - '11000'
+    env:
+      SGLANG_WAIT_PORT_TIMEOUT: 120
   unexpressed:
   - 'static batch (sglang.benchmark.one_batch_server at the run''s commit): all bs requests sent at t0, fixed input_len/output_len,
     ignore_eos; untimed warm-up run first'
@@ -1075,6 +1270,27 @@
   arrivals: all at t=0
   settings:
     variant: TP8
+  server_args:
+    source: 'job logs 145882332872:5897 (291fbfcc), 150858268262:32855 (f157ba0e), command= line; env test_utils.py:784'
+    argv:
+    - '--model-path'
+    - 'moonshotai/Kimi-K2.5'
+    - '--trust-remote-code'
+    - '--tool-call-parser=kimi_k2'
+    - '--reasoning-parser=kimi_k2'
+    - '--model-loader-extra-config'
+    - '{"enable_multithread_load": true, "num_threads": 64}'
+    - '--tp'
+    - '8'
+    - '--enable-multimodal'
+    - '--device'
+    - 'cuda'
+    - '--host'
+    - '127.0.0.1'
+    - '--port'
+    - '11000'
+    env:
+      SGLANG_WAIT_PORT_TIMEOUT: 120
   unexpressed:
   - 'static batch (sglang.benchmark.one_batch_server at the run''s commit): all bs requests sent at t0, fixed input_len/output_len,
     ignore_eos; untimed warm-up run first'
@@ -1119,6 +1335,27 @@
   arrivals: all at t=0
   settings:
     variant: TP8
+  server_args:
+    source: 'job logs 145882332872:5897 (291fbfcc), 150858268262:32855 (f157ba0e), command= line; env test_utils.py:784'
+    argv:
+    - '--model-path'
+    - 'moonshotai/Kimi-K2.5'
+    - '--trust-remote-code'
+    - '--tool-call-parser=kimi_k2'
+    - '--reasoning-parser=kimi_k2'
+    - '--model-loader-extra-config'
+    - '{"enable_multithread_load": true, "num_threads": 64}'
+    - '--tp'
+    - '8'
+    - '--enable-multimodal'
+    - '--device'
+    - 'cuda'
+    - '--host'
+    - '127.0.0.1'
+    - '--port'
+    - '11000'
+    env:
+      SGLANG_WAIT_PORT_TIMEOUT: 120
   unexpressed:
   - 'static batch (sglang.benchmark.one_batch_server at the run''s commit): all bs requests sent at t0, fixed input_len/output_len,
     ignore_eos; untimed warm-up run first'
@@ -1163,6 +1400,28 @@
   arrivals: all at t=0
   settings:
     variant: TP8+DP8
+  server_args:
+    source: 'job logs 145882332872:8649 (291fbfcc), 150858268262:35598 (f157ba0e), command= line; env test_utils.py:784'
+    argv:
+    - '--model-path'
+    - 'moonshotai/Kimi-K2.5'
+    - '--trust-remote-code'
+    - '--tool-call-parser=kimi_k2'
+    - '--reasoning-parser=kimi_k2'
+    - '--model-loader-extra-config'
+    - '{"enable_multithread_load": true, "num_threads": 64}'
+    - '--attn-dp-size=8'
+    - '--tp'
+    - '8'
+    - '--enable-multimodal'
+    - '--device'
+    - 'cuda'
+    - '--host'
+    - '127.0.0.1'
+    - '--port'
+    - '11000'
+    env:
+      SGLANG_WAIT_PORT_TIMEOUT: 120
   unexpressed:
   - 'static batch (sglang.benchmark.one_batch_server at the run''s commit): all bs requests sent at t0, fixed input_len/output_len,
     ignore_eos; untimed warm-up run first'
@@ -1206,6 +1465,28 @@
   arrivals: all at t=0
   settings:
     variant: TP8+DP8
+  server_args:
+    source: 'job logs 145882332872:8649 (291fbfcc), 150858268262:35598 (f157ba0e), command= line; env test_utils.py:784'
+    argv:
+    - '--model-path'
+    - 'moonshotai/Kimi-K2.5'
+    - '--trust-remote-code'
+    - '--tool-call-parser=kimi_k2'
+    - '--reasoning-parser=kimi_k2'
+    - '--model-loader-extra-config'
+    - '{"enable_multithread_load": true, "num_threads": 64}'
+    - '--attn-dp-size=8'
+    - '--tp'
+    - '8'
+    - '--enable-multimodal'
+    - '--device'
+    - 'cuda'
+    - '--host'
+    - '127.0.0.1'
+    - '--port'
+    - '11000'
+    env:
+      SGLANG_WAIT_PORT_TIMEOUT: 120
   unexpressed:
   - 'static batch (sglang.benchmark.one_batch_server at the run''s commit): all bs requests sent at t0, fixed input_len/output_len,
     ignore_eos; untimed warm-up run first'
@@ -1249,6 +1530,28 @@
   arrivals: all at t=0
   settings:
     variant: TP8+DP8
+  server_args:
+    source: 'job logs 145882332872:8649 (291fbfcc), 150858268262:35598 (f157ba0e), command= line; env test_utils.py:784'
+    argv:
+    - '--model-path'
+    - 'moonshotai/Kimi-K2.5'
+    - '--trust-remote-code'
+    - '--tool-call-parser=kimi_k2'
+    - '--reasoning-parser=kimi_k2'
+    - '--model-loader-extra-config'
+    - '{"enable_multithread_load": true, "num_threads": 64}'
+    - '--attn-dp-size=8'
+    - '--tp'
+    - '8'
+    - '--enable-multimodal'
+    - '--device'
+    - 'cuda'
+    - '--host'
+    - '127.0.0.1'
+    - '--port'
+    - '11000'
+    env:
+      SGLANG_WAIT_PORT_TIMEOUT: 120
   unexpressed:
   - 'static batch (sglang.benchmark.one_batch_server at the run''s commit): all bs requests sent at t0, fixed input_len/output_len,
     ignore_eos; untimed warm-up run first'
@@ -1292,6 +1595,24 @@
   arrivals: all at t=0
   settings:
     variant: TP8
+  server_args:
+    source: 'job logs 145882332872:24399 (291fbfcc), 150858268262:50189 (f157ba0e), command= line; env test_utils.py:784'
+    argv:
+    - '--model-path'
+    - 'zai-org/GLM-4.6'
+    - '--tp=8'
+    - '--trust-remote-code'
+    - '--tp'
+    - '8'
+    - '--enable-multimodal'
+    - '--device'
+    - 'cuda'
+    - '--host'
+    - '127.0.0.1'
+    - '--port'
+    - '11000'
+    env:
+      SGLANG_WAIT_PORT_TIMEOUT: 120
   unexpressed:
   - 'static batch (sglang.benchmark.one_batch_server at the run''s commit): all bs requests sent at t0, fixed input_len/output_len,
     ignore_eos; untimed warm-up run first'
@@ -1335,6 +1656,24 @@
   arrivals: all at t=0
   settings:
     variant: TP8
+  server_args:
+    source: 'job logs 145882332872:24399 (291fbfcc), 150858268262:50189 (f157ba0e), command= line; env test_utils.py:784'
+    argv:
+    - '--model-path'
+    - 'zai-org/GLM-4.6'
+    - '--tp=8'
+    - '--trust-remote-code'
+    - '--tp'
+    - '8'
+    - '--enable-multimodal'
+    - '--device'
+    - 'cuda'
+    - '--host'
+    - '127.0.0.1'
+    - '--port'
+    - '11000'
+    env:
+      SGLANG_WAIT_PORT_TIMEOUT: 120
   unexpressed:
   - 'static batch (sglang.benchmark.one_batch_server at the run''s commit): all bs requests sent at t0, fixed input_len/output_len,
     ignore_eos; untimed warm-up run first'
@@ -1378,6 +1717,24 @@
   arrivals: all at t=0
   settings:
     variant: TP8
+  server_args:
+    source: 'job logs 145882332872:24399 (291fbfcc), 150858268262:50189 (f157ba0e), command= line; env test_utils.py:784'
+    argv:
+    - '--model-path'
+    - 'zai-org/GLM-4.6'
+    - '--tp=8'
+    - '--trust-remote-code'
+    - '--tp'
+    - '8'
+    - '--enable-multimodal'
+    - '--device'
+    - 'cuda'
+    - '--host'
+    - '127.0.0.1'
+    - '--port'
+    - '11000'
+    env:
+      SGLANG_WAIT_PORT_TIMEOUT: 120
   unexpressed:
   - 'static batch (sglang.benchmark.one_batch_server at the run''s commit): all bs requests sent at t0, fixed input_len/output_len,
     ignore_eos; untimed warm-up run first'
@@ -1421,6 +1778,25 @@
   arrivals: all at t=0
   settings:
     variant: TP8+EP8
+  server_args:
+    source: 'job logs 145882332872:26618 (291fbfcc), 150858268262:52433 (f157ba0e), command= line; env test_utils.py:784'
+    argv:
+    - '--model-path'
+    - 'meituan-longcat/LongCat-Flash-Lite-FP8'
+    - '--trust-remote-code'
+    - '--mem-fraction-static=0.85'
+    - '--ep=8'
+    - '--tp'
+    - '8'
+    - '--enable-multimodal'
+    - '--device'
+    - 'cuda'
+    - '--host'
+    - '127.0.0.1'
+    - '--port'
+    - '11000'
+    env:
+      SGLANG_WAIT_PORT_TIMEOUT: 120
   unexpressed:
   - 'static batch (sglang.benchmark.one_batch_server at the run''s commit): all bs requests sent at t0, fixed input_len/output_len,
     ignore_eos; untimed warm-up run first'
@@ -1464,6 +1840,25 @@
   arrivals: all at t=0
   settings:
     variant: TP8+EP8
+  server_args:
+    source: 'job logs 145882332872:26618 (291fbfcc), 150858268262:52433 (f157ba0e), command= line; env test_utils.py:784'
+    argv:
+    - '--model-path'
+    - 'meituan-longcat/LongCat-Flash-Lite-FP8'
+    - '--trust-remote-code'
+    - '--mem-fraction-static=0.85'
+    - '--ep=8'
+    - '--tp'
+    - '8'
+    - '--enable-multimodal'
+    - '--device'
+    - 'cuda'
+    - '--host'
+    - '127.0.0.1'
+    - '--port'
+    - '11000'
+    env:
+      SGLANG_WAIT_PORT_TIMEOUT: 120
   unexpressed:
   - 'static batch (sglang.benchmark.one_batch_server at the run''s commit): all bs requests sent at t0, fixed input_len/output_len,
     ignore_eos; untimed warm-up run first'
@@ -1507,6 +1902,25 @@
   arrivals: all at t=0
   settings:
     variant: TP8+EP8
+  server_args:
+    source: 'job logs 145882332872:26618 (291fbfcc), 150858268262:52433 (f157ba0e), command= line; env test_utils.py:784'
+    argv:
+    - '--model-path'
+    - 'meituan-longcat/LongCat-Flash-Lite-FP8'
+    - '--trust-remote-code'
+    - '--mem-fraction-static=0.85'
+    - '--ep=8'
+    - '--tp'
+    - '8'
+    - '--enable-multimodal'
+    - '--device'
+    - 'cuda'
+    - '--host'
+    - '127.0.0.1'
+    - '--port'
+    - '11000'
+    env:
+      SGLANG_WAIT_PORT_TIMEOUT: 120
   unexpressed:
   - 'static batch (sglang.benchmark.one_batch_server at the run''s commit): all bs requests sent at t0, fixed input_len/output_len,
     ignore_eos; untimed warm-up run first'

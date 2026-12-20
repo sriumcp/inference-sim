@@ -1,0 +1,229 @@
+package cmd
+
+// `blis score`'s SGLang cells (W5; DESIGN_R4 8.5). An SGLang static-batch cell's run manifest is
+// the server launch the run used (the cells file's server_args: the test file at the run's commit,
+// or the job log's `command=` line, popen_launch_server's print in python/sglang/test/test_utils.py),
+// translated through the SGLang port's field list as a vLLM cell's server log is. What differs from
+// a vLLM cell, each from SGLang's source at the pin (c4af57ff):
+//
+//   - flags: SGLang's argparse accepts a flag's declared aliases and, with allow_abbrev, a unique
+//     prefix (python/sglang/srt/server_args.py:706-740); the aliases the runs use are listed below
+//     from engines/sglang/fields/declarations.json.
+//   - parallelism: with attention data parallelism, SGLang's --tp is the whole world and
+//     --attn-dp-size the number of attention groups; the port's pool states the group's tensor
+//     width and the group count (engines/sglang/lower/pool.go, runtime_context.py:142-215).
+//   - acceptance: the speculative cells log the run's own accept length per case (acc_length,
+//     one_batch_server's /server_info read); the scorer states it as the replay's acceptance
+//     (PREREG3 4.4), realised naturally (real EAGLE verification).
+
+import (
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/inference-sim/inference-sim/sim/score"
+)
+
+// cellServerArgs is a cell's server launch: argv after the launcher (`sglang serve` /
+// `python3 -m sglang.launch_server`), the env the test process sets, and the source of both.
+type cellServerArgs struct {
+	Argv   []string       `yaml:"argv"`
+	Env    map[string]any `yaml:"env"`
+	Source string         `yaml:"source"`
+}
+
+// sglangFlagAliases are the run flags that are not their field's name with dashes: a declared
+// alias, or argparse's unique-prefix abbreviation (engines/sglang/fields/declarations.json flags).
+var sglangFlagAliases = map[string]struct{ field, why string }{
+	"tp":    {"tp_size", "argparse abbreviation of --tp-size (the one flag with prefix --tp; parallel.py:49@c4af57ff)"},
+	"ep":    {"ep_size", "declared alias of --ep-size (parallel.py:323@c4af57ff)"},
+	"model": {"model_path", "declared alias of --model-path (model.py:50@c4af57ff)"},
+}
+
+// sglangServerFacts are the cell's server launch as facts, by the field names of the port.
+func (c *scoreCell) sglangServerFacts() ([]runFact, error) {
+	if c.ServerArgs == nil {
+		return nil, nil
+	}
+	src := "server_args " + c.ServerArgs.Source
+	fs, err := sglangArgvFacts(c.ServerArgs.Argv, src)
+	if err != nil {
+		return nil, fmt.Errorf("cell %s: server_args: %w", c.ID, err)
+	}
+	for _, k := range scoreSortedKeys(c.ServerArgs.Env) {
+		fs = append(fs, runFact{Key: k, Env: true, Value: c.ServerArgs.Env[k], Source: src})
+	}
+	return fs, nil
+}
+
+// sglangArgvFacts reads an SGLang launch's flags as argparse does at the pin: --name value,
+// --name=value, and a bare store_true flag; a value is kept as the text the flag receives (a JSON
+// flag such as --model-loader-extra-config is one string field, not a mapping); a number or a
+// boolean literal is read as one. Aliases are mapped to their field (sglangFlagAliases).
+func sglangArgvFacts(argv []string, source string) ([]runFact, error) {
+	var out []runFact
+	for i := 0; i < len(argv); i++ {
+		a := argv[i]
+		if !strings.HasPrefix(a, "--") {
+			return nil, fmt.Errorf("unexpected argument %q", a)
+		}
+		name, val, hasVal := strings.Cut(strings.TrimPrefix(a, "--"), "=")
+		if !hasVal && i+1 < len(argv) && !strings.HasPrefix(argv[i+1], "--") {
+			val, hasVal = argv[i+1], true
+			i++
+		}
+		key, src := strings.ReplaceAll(name, "-", "_"), source
+		if al, ok := sglangFlagAliases[key]; ok {
+			key, src = al.field, source+" ("+al.why+")"
+		}
+		var v any = true
+		if hasVal {
+			v = val
+			if n, err := strconv.Atoi(val); err == nil {
+				v = n
+			} else if f, err := strconv.ParseFloat(val, 64); err == nil {
+				v = f
+			} else if val == "true" || val == "false" {
+				v = val == "true"
+			}
+		}
+		out = append(out, runFact{Key: key, Value: v, Source: src})
+	}
+	return out, nil
+}
+
+// sglangDPAttention: the cell runs SGLang's attention data parallelism (--attn-dp-size > 1 within
+// --tp): its GPUs are --tp, not tp x dp.
+func (c *scoreCell) sglangDPAttention() bool {
+	return c.Engine == "sglang" && c.EnableDPAttention && c.DP > 1
+}
+
+// poolParallel is the pool's parallel block for the cell: for SGLang attention data parallelism the
+// group's tensor width (tp / attn_dp_size) and the group count.
+func (c *scoreCell) poolParallel() map[string]any {
+	tp := c.TP
+	if c.sglangDPAttention() {
+		tp = c.TP / c.DP
+	}
+	return map[string]any{"tp": tp, "pp": c.PP, "dp": c.DP, "enable_expert_parallel": c.EnableExpertParallel}
+}
+
+// sglangDerived compares a fact the SGLang port derives from the pool with the derivation
+// (engines/sglang/lower/pool.go): tp_size = tp x dp, ep_size = tp_size under expert parallelism.
+// ok is false for a field this does not know.
+func sglangDerived(field string, t *translation, f runFact) (score.Entry, bool) {
+	e := score.Entry{Key: f.entryKey(), Run: score.Text(f.Value), Source: f.Source}
+	n, isInt := asIntAny(f.Value)
+	tp, _ := asIntAny(t.Parallel["tp"])
+	dp, _ := asIntAny(t.Parallel["dp"])
+	ep, _ := t.Parallel["enable_expert_parallel"].(bool)
+	var want int
+	switch field {
+	case "tp_size":
+		want = tp * dp
+	case "ep_size":
+		if !ep {
+			want = 1
+		} else {
+			want = tp * dp
+		}
+	default:
+		return e, false
+	}
+	e.BLIS, e.Knob = strconv.Itoa(want), "scenario pool.parallel (engines/sglang/lower/pool.go: tp_size = tp x dp; ep_size = tp_size when enable_expert_parallel)"
+	if isInt && n == want {
+		e.Class = score.ClassIdentical
+	} else {
+		e.Class, e.Reason = score.ClassMismatch, "the pool's derived "+field+" differs from the run's"
+	}
+	return e, true
+}
+
+func asIntAny(v any) (int, bool) {
+	switch x := v.(type) {
+	case int:
+		return x, true
+	case int64:
+		return int(x), true
+	case float64:
+		if x == float64(int(x)) {
+			return int(x), true
+		}
+	case string:
+		n, err := strconv.Atoi(x)
+		return n, err == nil
+	}
+	return 0, false
+}
+
+// resolvedFact is a reviewed code-analysis classification of a run fact the port has no knob for
+// (derived_settings.yaml resolved_facts): the value the run states is what the pin resolves when it
+// is unstated, or it does not change a step for this model.
+type resolvedFact struct {
+	Key       string   `yaml:"key"`
+	Value     any      `yaml:"value"`
+	Class     string   `yaml:"class"`
+	Reason    string   `yaml:"reason"`
+	Citations []string `yaml:"citations"`
+}
+
+// classifyResolved replaces a blocking entry of a fact a resolved_facts rule names (same key and
+// value) with the rule's class and reason.
+func (c *scoreCell) classifyResolved(d *score.Diff) {
+	for i := range d.Entries {
+		e := &d.Entries[i]
+		if !e.Blocks() {
+			continue
+		}
+		for _, r := range c.resolvedFacts {
+			if r.Key == e.Key && score.Text(r.Value) == e.Run {
+				e.Class, e.Reason, e.Gap = r.Class, r.Reason+" ("+strings.Join(r.Citations, "; ")+")", ""
+				break
+			}
+		}
+	}
+}
+
+// staticBatchVariant is the static-batch case label (the test's variant, one_batch_server
+// --run-name): it selects the measured row and states no setting of the server.
+func (c *scoreCell) staticBatchVariant() (score.Entry, bool) {
+	v, ok := c.Settings["variant"]
+	if !ok || c.protocol() != protoStaticBatch {
+		return score.Entry{}, false
+	}
+	return score.Entry{Key: "client.variant", Run: score.Text(v), Class: score.ClassIrrelevant, Source: "cells",
+		Reason: "the test case's label (ModelLaunchSettings.variant, one_batch_server --run-name): it names the measured row; the server is configured by server_args"}, true
+}
+
+// acceptanceOf is the cell's measured accept length (tokens per verification, the bonus token
+// included): the median of its rows' positive acc_length, 0 when none states one.
+func acceptanceOf(rows []score.Row) float64 {
+	var xs []float64
+	for _, r := range rows {
+		if v := r.Metrics["acc_length"]; v != nil && *v > 0 && !r.FloorOnly {
+			xs = append(xs, *v)
+		}
+	}
+	if len(xs) == 0 {
+		return 0
+	}
+	sort.Float64s(xs)
+	if len(xs)%2 == 1 {
+		return xs[len(xs)/2]
+	}
+	return (xs[len(xs)/2-1] + xs[len(xs)/2]) / 2
+}
+
+// speculativeServer: the server launch states a speculative algorithm.
+func (c *scoreCell) speculativeServer() bool {
+	if c.ServerArgs == nil {
+		return false
+	}
+	for _, a := range c.ServerArgs.Argv {
+		if strings.HasPrefix(a, "--speculative-algorithm") {
+			return true
+		}
+	}
+	return false
+}

@@ -80,6 +80,15 @@ type scoreCell struct {
 	Unexpressed          []string       `yaml:"unexpressed"`
 	Measured             scoreMeasured  `yaml:"measured"`
 	Split                scoreSplit     `yaml:"split"`
+	// ServerArgs is the server launch of an SGLang cell (score_sglang.go).
+	ServerArgs *cellServerArgs `yaml:"server_args"`
+
+	// resolvedFacts are derived_settings.yaml's code-analysis classifications of run facts the
+	// port has no knob for (score_sglang.go).
+	resolvedFacts []resolvedFact
+	// acceptLength is the run's own logged accept length (acc_length), read from the measured rows
+	// of a speculative cell; 0 when unknown.
+	acceptLength float64
 
 	// notScoreable is derived_settings.yaml's reason the cell cannot be scored.
 	notScoreable string
@@ -186,6 +195,9 @@ func loadScoreCells(path, derived string) ([]*scoreCell, error) {
 		}
 		if c.GPUs == 0 {
 			c.GPUs = c.TP * c.DP * c.PP
+			if c.sglangDPAttention() { // --tp is the world; the groups are within it
+				c.GPUs = c.TP * c.PP
+			}
 		}
 		if rules != nil {
 			rules.apply(c)
@@ -236,7 +248,7 @@ func (c *scoreCell) gated() bool { return c.Split.Gated == nil || *c.Split.Gated
 func (c *scoreCell) mtp() bool {
 	_, a := c.Settings["speculative"]
 	_, b := c.Settings["speculative_config"]
-	return a || b
+	return a || b || c.speculativeServer()
 }
 
 // clientLengths are the client's per-request (input, output) targets in request order.
@@ -541,7 +553,13 @@ func (c *scoreCell) writeDocs(dir, scnName string, t *translation, core, stepIR 
 	args := append([]string{"replay", "--trace-header", h, "--trace-data", d}, flags...)
 	args = append(args, "--scenario", scnName, "--scenarios", dir, "--frame", frame, "--timeout", "-1", "--log", "error")
 	args = append(args, t.Flags...)
-	if c.mtp() {
+	if c.mtp() && c.acceptLength > 0 {
+		// The run's own accept length (PREREG3 4.4): real verification, so realised naturally.
+		al := strconv.FormatFloat(c.acceptLength, 'g', 6, 64)
+		args = append(args, "--speculative-acceptance-length", al, "--speculative-acceptance-realisation", "natural")
+		t.Diff.Add(score.Entry{Key: "engine.speculative_acceptance", Run: al + " (the rows' median acc_length)", BLIS: al,
+			Knob: "replay --speculative-acceptance-length, realisation natural", Class: score.ClassExpressed, Source: "measured rows"})
+	} else if c.mtp() {
 		// BLIS's existing acceptance default (PREREG3 section 4.4): the registry's coding profile,
 		// thinking off (the clients send raw completions); never fit to these rows.
 		args = append(args, "--speculative-category", "coding", "--speculative-thinking", "off")
