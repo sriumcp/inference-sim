@@ -2,6 +2,8 @@ package kernelmodel
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -374,5 +376,44 @@ func TestEachEagerHostTermFieldMovesTheLayeredPrice(t *testing.T) {
 	if fine[0] != base[0] || fine[1] <= base[1] {
 		t.Errorf("PerChunk 1: decode %.3f us (was %.3f), 8-request prefill %.3f us (was %.3f); want the decode unchanged and the prefill higher",
 			fine[0]*1e6, base[0]*1e6, fine[1]*1e6, base[1]*1e6)
+	}
+}
+
+// GIVEN the substrate's list of priced plan fields (SUB-11), whose kernelmodel lines the substrate
+// cannot check (it reads no engine file, X7)
+// WHEN this package reads the list
+// THEN every proof the list names in package kernelmodel is a test function of this package, and
+// the list names at least the layered core's proofs.
+func TestEveryLayeredPlanFieldProofExists(t *testing.T) {
+	list, err := os.ReadFile("../../../../substrate/contracts/engine/plan/testdata/priced_plan_fields.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob("*_test.go")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no test files (%v)", err)
+	}
+	var src strings.Builder
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src.Write(b)
+	}
+	n := 0
+	for _, l := range strings.Split(string(list), "\n") {
+		_, proof, ok := strings.Cut(l, " # ")
+		pkg, name, ok2 := strings.Cut(strings.TrimSpace(proof), ": ")
+		if strings.HasPrefix(strings.TrimSpace(l), "#") || !ok || !ok2 || pkg != "kernelmodel" {
+			continue
+		}
+		n++
+		if !strings.Contains(src.String(), "func "+name+"(t *testing.T)") {
+			t.Errorf("%s: the proof kernelmodel: %s does not exist", strings.TrimSpace(l), name)
+		}
+	}
+	if n < 20 {
+		t.Errorf("the list names %d kernelmodel proofs; the layered core's plan fields are not reaching it", n)
 	}
 }
