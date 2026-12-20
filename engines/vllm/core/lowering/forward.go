@@ -53,7 +53,7 @@ var (
 // allRows orders the rows an architecture adds beyond its base list (forwardBuilder.rows).
 var allRows = []forwardRow{rowCublas, rowInductor, rowKVWrite, rowFA3, rowOAIMoE, rowMarlinMoE, rowARNorm, rowCustomAR,
 	rowEmbedding, rowGather, rowTritonEW, rowMoERouting, rowActAndMul, rowAten, rowLamportQK, rowFP32Router,
-	rowCuteDSLLinear, rowFISampler, rowTritonMoE}
+	rowCuteDSLLinear, rowFISampler, rowTritonMoE, rowAttnAux, rowHumming}
 
 // Host-action counts of the serve loop at 3b3ffc97, each one framework action (t_pyop), as the pin
 // recipe counts them (step/recipes/vllm-0.35.0.py:1160 HOST_COUNTS; step/shared.py:309
@@ -77,6 +77,8 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		layer = gptOssLayer
 	case "MiniMaxM2ForCausalLM":
 		layer = minimaxM2Layer
+	case "KimiK25ForConditionalGeneration":
+		layer = kimiLayer
 	default:
 		return nil
 	}

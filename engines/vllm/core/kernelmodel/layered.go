@@ -22,6 +22,7 @@ import (
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/coll"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gate"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gemm"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/mla"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/norm"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/sampling"
@@ -31,6 +32,7 @@ import (
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/gate"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/linear"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/misc"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/mla"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/qknorm"
 
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/allreduce"
@@ -38,6 +40,7 @@ import (
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fa3"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fixed"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fp8linear"
+	mlarules "github.com/inference-sim/inference-sim/engines/vllm/kernels/mla"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/moe"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 )
@@ -68,7 +71,7 @@ func layers(p *plan.PoolPlan) (layered.Layers, error) {
 		Facts:    moe.Facts{Next: motifs.FactFree{}},
 		Costs:    motifs.Coster{},
 		Prices:   waves.Pricer{},
-		Dispatch: rules.Chooser{fa3.Set(), cache.Set(), allreduce.Set(), moe.Rules(), ncclsel.Set(), cublas.Set(), fp8linear.Rules(), fixed.Set(), rules.Streaming},
+		Dispatch: rules.Chooser{mlarules.Set(), fa3.Set(), cache.Set(), allreduce.Set(), moe.Rules(), ncclsel.Set(), cublas.Set(), fp8linear.Rules(), fixed.Set(), rules.Streaming},
 		Ops:      ops,
 	}, nil
 }
