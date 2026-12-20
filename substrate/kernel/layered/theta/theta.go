@@ -57,6 +57,9 @@ const (
 	TPyop
 	TChain
 	P
+	// TFrame is one Python call frame of library code on the host (DECODE_GAP.md §6), apart from
+	// an operation's dispatch (TPyop).
+	TFrame
 	numTerms
 )
 
@@ -116,6 +119,7 @@ var specs = [numTerms]spec{
 	TPyop:     {"t_pyop", vocab.UnitMicrosecondsPerHostOp, ScopeHostCPU},
 	TChain:    {"t_chain", vocab.UnitMicrosecondsPerDependency, ScopeHardware},
 	P:         {"p", vocab.UnitDimensionless, ScopeHardware},
+	TFrame:    {"t_frame", vocab.UnitMicrosecondsPerHostOp, ScopeHostCPU},
 }
 
 // Name is the term's registry entry name.
