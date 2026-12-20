@@ -91,20 +91,69 @@ func Marlin(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	g.eval()
 	sms := int64(env.SMs)
 	kt := motifs.Cdiv(s.K, tk)
-	kp := min(float64(kt), max(1, math.Ceil(float64(sms*bps)/g.work)))
-	units := g.work * kp
 	w := motif.NewWork()
-	w.Units = units
-	w.Grid = min(units, float64(sms*bps))
-	w.Occ = float64(bps)
-	w.TCBF16 = g.flops / units
-	w.CC = g.deq / units
-	w.HBM, w.L2 = g.hbm, max(g.l2, g.hbm)
-	w.Dep = 2
-	if kp > 1 {
-		w.Dep = 4
+	if !MarlinStripes {
+		kp := min(float64(kt), max(1, math.Ceil(float64(sms*bps)/g.work)))
+		units := g.work * kp
+		w.Units = units
+		w.Grid = min(units, float64(sms*bps))
+		w.TCBF16 = g.flops / units
+		w.CC = g.deq / units
+		w.Dep = 2
+		if kp > 1 {
+			w.Dep = 4
+		}
+	} else {
+		busy, active, split := marlinStripes(g.work, float64(kt), float64(sms*bps))
+		// One unit per CTA with work; each runs the busiest CTA's r k-tiles (the k-tile is the
+		// schedule's quantum, so a unit's tensor and dequantisation work is r k-tiles' share).
+		perTile := 1 / (g.work * float64(kt))
+		w.Units, w.Grid = active, active
+		w.TCBF16 = g.flops * perTile * busy
+		w.CC = g.deq * perTile * busy
+		w.Dep = 2
+		if split {
+			w.Dep = 4
+		}
 	}
+	w.Occ = float64(bps)
+	w.HBM, w.L2 = g.hbm, max(g.l2, g.hbm)
 	w.MMAV2 = 1
 	w.Graph = motifs.Graph(&s)
 	return append(dst, w), nil
+}
+
+// MarlinStripes is attribution A9b (DECODE_GAP §10): price Marlin by the kernel's own schedule
+// (marlinStripes: one launch of persistent CTAs, data-parallel tiles then stream-K stripes of
+// k-tiles) instead of round 3's (the work split into whole K parts that fill the grid, priced in
+// launch waves). Off: round 3's schedule, which the θ of record (r11a) was fitted with.
+var MarlinStripes = marlinStripesBuild == "1"
+
+// marlinStripesBuild turns MarlinStripes on in an experiment build (-ldflags
+// "-X github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe.marlinStripesBuild=1").
+var marlinStripesBuild string
+
+// marlinStripes is the Marlin MoE kernel's work partition (csrc/moe/marlin_moe_wna16/
+// marlin_template.h:344-365@3b3ffc97, "DP + two-tile SK", vLLM PR 24722): of global (row block x
+// column tile) tiles of kt k-tiles each, over grid persistent CTAs, every CTA first runs part1 whole
+// tiles (data parallel), then the remaining part2 tiles' k-tiles are striped evenly, iters =
+// ⌈kt·part2/grid⌉ to a CTA (stream-K); part2 is global mod grid, plus one grid's worth when that
+// remainder is at most a third of the grid. It returns the busiest CTA's k-tiles, the CTAs that get
+// work, and whether a tile's k-tiles are split across CTAs (a global reduction). No launch waves:
+// the grid is launched once and the stripes balance the k-tiles across it. The group-alignment
+// rounding of iters (:367-374) applies only where the scale group spans at least a thread tile's
+// k-blocks; MXFP4's group (32 = 2 k-blocks) is below every thread_k (64 or 128 = 4 or 8 k-blocks).
+func marlinStripes(global, kt, grid float64) (busy, active float64, split bool) {
+	part2, part1 := global, 0.0
+	if global > grid {
+		part2 = math.Mod(global, grid)
+		if part2+part2+part2 <= grid { // part2_mn_tiles * 3 <= gridDim.x (:361): a count, no θ
+			part2 += grid
+		}
+		part1 = (global - part2) / grid
+	}
+	iters := math.Ceil(kt * part2 / grid)
+	busy = part1*kt + iters
+	active = min(grid, math.Ceil(global*kt/busy))
+	return busy, active, math.Mod(iters, kt) != 0
 }

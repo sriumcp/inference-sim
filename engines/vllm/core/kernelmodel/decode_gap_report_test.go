@@ -120,6 +120,11 @@ func TestDecodeGapReport(t *testing.T) {
 		body := strings.ReplaceAll(layeredScenarioDoc, "TP", fmt.Sprint(tp))
 		body = strings.ReplaceAll(body, "enable_prefix_caching: false", "enable_prefix_caching: false, moe_backend: marlin, block_size: 16, attention_backend: FLASH_ATTN")
 		cfgs = append(cfgs, cfg{"gpt-oss-120b", tp, body})
+		// The vLLM CI cell's engine: no VLLM_MXFP4_USE_MARLIN, so the pin's gpt-oss priority list
+		// selects OAI Triton on SM90 (oracle/mxfp4.py:460-498@3b3ffc97); block 64 (cache.py:185).
+		ci := strings.ReplaceAll(layeredScenarioDoc, "TP", fmt.Sprint(tp))
+		ci = strings.ReplaceAll(ci, "enable_prefix_caching: false", "enable_prefix_caching: false, block_size: 64, attention_backend: FLASH_ATTN")
+		cfgs = append(cfgs, cfg{"gpt-oss-120b-oai", tp, ci})
 	}
 	cfgs = append(cfgs, cfg{"minimax-m2.5-fullgraph", 4, minimaxScenarioDoc})
 	// The InferenceX MiniMax-M2.5 TP4 cells' engine: FlashInfer attention, PIECEWISE graphs, fp8 KV,

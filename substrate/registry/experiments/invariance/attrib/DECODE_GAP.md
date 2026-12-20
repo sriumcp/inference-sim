@@ -211,3 +211,45 @@ Experiment `e14e302cc` (EagerLayer lowered, t_frame term, views at t_frame), rev
   0.75 us (objective 0.584 -> 0.031), as in §6.1 and §8.1.
 - **Host counts are V0's.** §8's eager-layer counts (`EagerLayer`) are not lowered in either variant: they change
   V0's eager-step prices, so adopting them is a lowering change that needs its own declaration (open question).
+
+## 10. A9b: why the two vLLM sources disagree on gpt-oss, and Marlin's schedule
+
+Scripts: `a9b_roles.py` (roles, regression), `a9b_rescore.py` (e2e), `a9b_kernel_rows.py` (kernel rows); report rows
+`gpt-oss-120b-oai` added to `TestDecodeGapReport`. Dev cells only; BLIS today untouched.
+
+**Like-for-like across sources (the whole source split).** Same attention backend (FLASH_ATTN), FULL_AND_PIECEWISE,
+async scheduling, stream_interval 1 on both. The difference is the MoE backend: every InferenceX gpt-oss cell sets
+`VLLM_MXFP4_USE_MARLIN=1` (server.log `Using 'MARLIN' Mxfp4 MoE backend`). The vLLM CI cell sets nothing, so the pin's
+gpt-oss priority list picks TRITON (OAI triton_kernels) on SM90 (`oracle/mxfp4.py:460-498@3b3ffc97`; triton_kernels ships in
+the wheel, `CMakeLists.txt:1420-1422`, `setup.py:426-431`). Today's core prices both backends with one weight-format ramp. It
+lands on Marlin's speed, so it is close on InferenceX and +22% on CI. The layered core prices OAI 25-35% below Marlin. It is
++6% on CI (OAI) and +18% on InferenceX (Marlin).
+
+**Roles (both sources, joint regression; IX c<=64 + CI).** Layered: 0.66 experts(Marlin) + 0.96 experts(OAI) +
+0.63 attention + 0.95 rest + const, mean |res| 3.5%. Only the Marlin experts role splits the sources. Attention x0.63 is
+common to both sources (FA3 at large B is still open; at TP1 B64 ctx 7.8k the bf16-KV HBM bound is 3.9 ms against 5.6 ms
+priced, and today's 1.7 ms is below that bound).
+
+**Cause (code analysis, Layer 3).** `moe.Marlin` (a port of round 3's `lower_marlin`/`gemm(persistent=1)`) splits K into
+whole parts until the work fills the grid, then prices launch waves (`ceil(units / (SMs x occ))`). The Marlin MoE kernel
+launches its grid once: data-parallel whole tiles, then stream-K stripes of `ceil(kt*part2/grid)` k-tiles per CTA
+(`csrc/moe/marlin_moe_wna16/marlin_template.h:344-365@3b3ffc97`, "DP + two-tile SK"). It is balanced to one k-tile and has no
+waves. Example, TP4 decode B=4: 180 tiles over 264 CTAs is priced as 2 waves of half-K, which is one full tile per slot. The
+kernel runs 33 of 48 k-tiles, so the price is 1.47x. Fix: `marlinStripes`, behind `moe.MarlinStripes` (build switch). Test
+`TestA9bMarlinStripesBalanceTheKTiles` is behavioural: 7 mutants, 6 killed; the 7th (two-tile threshold) is equivalent for
+the busiest CTA.
+
+| group (median abs err %) | n | core | TTFT | ITL | TPOT | tput |
+|---|---|---|---|---|---|---|
+| gpt-oss InferenceX (Marlin) | 40 | today / layered / layered+stripes | 7.0 / 7.5 / 7.2 | 7.6 / 17.0 / **8.3** | 7.5 / 14.6 / **5.9** | 7.6 / 12.6 / **6.2** |
+| gpt-oss vLLM CI (OAI) | 1 | today / layered / +stripes | 32.9 / 47.6 / 47.6 | 22.7 / 6.1 / 6.1 | 21.4 / 5.2 / 5.2 | 16.4 / 3.5 / 3.5 |
+| DeepSeek-V4 InferenceX (Marlin) | 12 | today / layered / +stripes | 9.1 / 65.4 / 67.9 | 11.2 / 13.1 / **15.3** | 10.4 / 33.0 / **40.0** | 12.1 / 51.0 / **66.1** |
+
+Kernel rows at r11a (vLLM Marlin, moe table): mxfp4 median log(pred/meas) +0.001 -> -0.071 (|e| 0.069 -> 0.115); int4
++0.019/+0.042 -> -0.069/-0.048. r11a was fitted with the wave schedule, so these rows now read ~7% low.
+
+**Not adopted (default off).** The rule "no other family may worsen" fails on DeepSeek-V4. Its TPOT is already −12..−66%
+(too fast) with waves, and stripes make it faster. That is a compensating error inside the DSV4 lowering, which another
+agent owns, and is not tuned here. Large-B gpt-oss stays +20..+40% (TP1/TP2 c>=32): Marlin compute (tensor + dequant summed,
+ILP 1) and attention, both open. Adopting stripes needs: (1) a kernel-row refit of r11a with stripes, since a θ refit on the
+kernel rows is not e2e tuning; (2) DSV4's TPOT residual located by its owner.
