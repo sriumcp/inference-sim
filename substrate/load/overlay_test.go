@@ -322,40 +322,68 @@ func TestRegistryOverlaysComposeInOrderALaterEntryReplacesAnEarlierOne(t *testin
 }
 
 // A registry overlay reaches the layered core's namespace (coefficients/layered/) by the same
-// identities: an entry of an existing layered set is replaced in place, and today's sets are
-// untouched.
-func TestARegistryOverlayReachesTheLayeredNamespace(t *testing.T) {
+// rule as the other sets: a new layered set is added whole, an entry with the identity of one in
+// an existing layered set replaces it in place (PREREG3 amendment 4 selects θ variant V1 this
+// way). Before, an overlay's layered sets were parsed and silently dropped.
+func TestARegistryOverlayReachesTheLayeredSets(t *testing.T) {
 	base, err := Embedded()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var stem string
-	var e coefficient.Entry
+	var r11a *coefficient.Set
 	for _, s := range base.LayeredSets() {
-		stem, e = s.Name, s.Coefficients[0]
-		break
+		if s.Name == "h200-r11a" {
+			r11a = s
+		}
 	}
-	if stem == "" {
-		t.Skip("no layered set embedded")
+	if r11a == nil {
+		t.Fatal("no embedded h200-r11a")
 	}
+	e := r11a.Coefficients[0]
+	repl := "kind: CoefficientSet\nname: h200-r11a\ncoefficients:\n  - " + e.Name + ":\n      value: 0.5\n      units: " + string(e.Units) +
+		"\n      method: assumed\n      fitted: false\n      scope: {hardware: [h200]}\n      rationale: an overlay's replacement\n"
 	ov := t.TempDir()
-	write(t, filepath.Join(ov, "coefficients", "layered", stem+".yaml"), "kind: CoefficientSet\nname: "+stem+"\ncoefficients:\n  - "+e.Name+
-		":\n      value: 0.123\n      units: "+string(e.Units)+"\n      method: "+string(e.Method)+"\n      fitted: true\n      scope: {hardware: [h200]}\n      rationale: an overlay's replacement\n")
+	write(t, filepath.Join(ov, "coefficients", "layered", "h200-tframe.yaml"), `kind: CoefficientSet
+name: h200-tframe
+coefficients:
+  - t_frame:
+      value: 0.75
+      units: us_per_host_op
+      method: assumed
+      fitted: false
+      scope: {hardware: [h200], host_cpu: [x86]}
+      rationale: an overlay's new layered set
+`)
+	write(t, filepath.Join(ov, "coefficients", "layered", "h200-r11a.yaml"), repl)
 	d, err := Open(Options{RegistryOverlays: []string{ov}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	got := map[string]*coefficient.Set{}
 	for _, s := range d.LayeredSets() {
-		if s.Name != stem {
-			continue
-		}
-		if s.Coefficients[0].Value != 0.123 || len(s.Coefficients) != len(base.LayeredSets()[0].Coefficients) {
-			t.Errorf("the layered entry was not replaced in place: %+v", s.Coefficients[0])
-		}
+		got[s.Name] = s
 	}
-	for _, s := range base.LayeredSets() {
-		if s.Name == stem && s.Coefficients[0].Value == 0.123 {
-			t.Error("the overlay changed the base data")
+	if len(got) != len(base.LayeredSets())+1 || got["h200-tframe"] == nil || got["h200-tframe"].Coefficients[0].Value != 0.75 {
+		t.Fatalf("the overlay's new layered set did not arrive: %d sets", len(got))
+	}
+	m := got["h200-r11a"]
+	if m == nil || len(m.Coefficients) != len(r11a.Coefficients)+1 {
+		t.Fatalf("the layered set should gain one entry (another method is another identity)")
+	}
+	if r11a.Coefficients[0].Value == 0.5 {
+		t.Error("the overlay changed the base data")
+	}
+	// Same identity (name, scope, method): replaced in place.
+	same := strings.Replace(repl, "method: assumed\n      fitted: false", "method: "+string(e.Method)+"\n      fitted: true", 1)
+	same = strings.Replace(same, "      rationale:", "      sources:\n        - {kind: measured_case, cite: test, role: primary}\n      rationale:", 1)
+	write(t, filepath.Join(ov, "coefficients", "layered", "h200-r11a.yaml"), same)
+	d, err = Open(Options{RegistryOverlays: []string{ov}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range d.LayeredSets() {
+		if s.Name == "h200-r11a" && (len(s.Coefficients) != len(r11a.Coefficients) || s.Coefficients[0].Value != 0.5) {
+			t.Errorf("a same-identity layered entry was not replaced in place: %d entries, first %v", len(s.Coefficients), s.Coefficients[0].Value)
 		}
 	}
 }

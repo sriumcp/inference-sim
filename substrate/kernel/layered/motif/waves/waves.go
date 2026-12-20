@@ -43,18 +43,24 @@ func Driver(v *theta.View) float64 {
 	return math.Max(th-v.At(theta.TPyop), driverFloor*th)
 }
 
-// hostOps is the host's framework actions of w at θ: operator dispatches at t_pyop; Python frames
-// and tensor metadata/view calls (C-implemented methods, a Python-level cost) at t_frame
-// (DECODE_GAP.md §6 and §8: the secondary HostCPU fit, PREREG3 amendment 2).
+// hostOps is the host's framework actions of w at θ. The three classes are priced by one term,
+// t_pyop (V0, the default: DESIGN_R4 §2.3, kernel rows cannot separate them), unless θ holds the
+// optional HostCPU term t_frame (V1 of PREREG3 amendment 4, selected by a registry overlay):
+// then Python frames are priced at t_frame and operations and views at t_pyop. Without t_frame
+// the expression is today's, so V0's prices are unchanged to the bit.
 func hostOps(w *motif.Work, v *theta.View) float64 {
+	n := w.HostOps + w.HostViews + w.HostFrames
+	if n == 0 {
+		return 0
+	}
+	if w.HostFrames == 0 || !v.Has(theta.TFrame) {
+		return n * v.At(theta.TPyop)
+	}
 	var h float64
-	if w.HostOps != 0 {
-		h += w.HostOps * v.At(theta.TPyop)
+	if ov := w.HostOps + w.HostViews; ov != 0 {
+		h = ov * v.At(theta.TPyop)
 	}
-	if n := w.HostFrames + w.HostViews; n != 0 {
-		h += n * v.At(theta.TFrame)
-	}
-	return h
+	return h + w.HostFrames*v.At(theta.TFrame)
 }
 
 // Price is w's device and host shares at θ. The zero Work prices to nothing; a Work with Grid 0

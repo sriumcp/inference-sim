@@ -57,8 +57,9 @@ const (
 	TPyop
 	TChain
 	P
-	// TFrame is one Python call frame of library code on the host (DECODE_GAP.md §6), apart from
-	// an operation's dispatch (TPyop).
+	// TFrame is one Python call frame of library code on the host, apart from an operation's
+	// dispatch (t_pyop). Optional: the kernel-only θ of record has no entry (V0, frames at
+	// t_pyop); the V1 variant of PREREG3 amendment 4 supplies it by a registry overlay.
 	TFrame
 	numTerms
 )
@@ -92,34 +93,36 @@ type spec struct {
 	name  string
 	unit  vocab.Unit
 	scope Scope
+	// optional is a term θ may lack: a price that would read it reads its fallback instead.
+	optional bool
 }
 
 var specs = [numTerms]spec{
-	EpsBF16:   {"eps_bf16", vocab.UnitDimensionless, ScopeHardware},
-	EpsFP8:    {"eps_fp8", vocab.UnitDimensionless, ScopeHardware},
-	EpsTF32:   {"eps_tf32", vocab.UnitDimensionless, ScopeHardware},
-	EpsCC:     {"eps_cc", vocab.UnitDimensionless, ScopeHardware},
-	SFURate:   {"sfu_rate", vocab.UnitOperationsPerMicrosecond, ScopeHardware},
-	EtaHBM:    {"eta_hbm", vocab.UnitDimensionless, ScopeHardware},
-	BWSM:      {"bw_sm", vocab.UnitBytesPerMicrosecond, ScopeHardware},
-	L2BW:      {"l2bw", vocab.UnitBytesPerMicrosecond, ScopeHardware},
-	Lat:       {"lat", vocab.UnitMicrosecondsPerDependency, ScopeHardware},
-	CCTA:      {"c_cta", vocab.UnitMicrosecondsPerWave, ScopeHardware},
-	TLaunch:   {"t_launch", vocab.UnitMicrosecondsPerLaunch, ScopeHardware},
-	THost:     {"t_host", vocab.UnitMicrosecondsPerLaunch, ScopeHostCPU},
-	LinkBW:    {"link_bw", vocab.UnitBytesPerMicrosecond, ScopeHardware},
-	LinkAlpha: {"link_alpha", vocab.UnitMicrosecondsPerHop, ScopeHardware},
-	NVLSBW:    {"nvls_bw", vocab.UnitBytesPerMicrosecond, ScopeHardware},
-	NetBW:     {"net_bw", vocab.UnitBytesPerMicrosecond, ScopeFabric},
-	NetAlpha:  {"net_alpha", vocab.UnitMicrosecondsPerHop, ScopeFabric},
-	PCIeBW:    {"pcie_bw", vocab.UnitBytesPerMicrosecond, ScopeHardware},
-	PCIeAlpha: {"pcie_alpha", vocab.UnitMicrosecondsPerHop, ScopeHardware},
-	CommBWSM:  {"comm_bw_sm", vocab.UnitBytesPerMicrosecond, ScopeHardware},
-	EpsMMA2:   {"eps_mma2", vocab.UnitDimensionless, ScopeHardware},
-	TPyop:     {"t_pyop", vocab.UnitMicrosecondsPerHostOp, ScopeHostCPU},
-	TChain:    {"t_chain", vocab.UnitMicrosecondsPerDependency, ScopeHardware},
-	P:         {"p", vocab.UnitDimensionless, ScopeHardware},
-	TFrame:    {"t_frame", vocab.UnitMicrosecondsPerHostOp, ScopeHostCPU},
+	EpsBF16:   {name: "eps_bf16", unit: vocab.UnitDimensionless, scope: ScopeHardware},
+	EpsFP8:    {name: "eps_fp8", unit: vocab.UnitDimensionless, scope: ScopeHardware},
+	EpsTF32:   {name: "eps_tf32", unit: vocab.UnitDimensionless, scope: ScopeHardware},
+	EpsCC:     {name: "eps_cc", unit: vocab.UnitDimensionless, scope: ScopeHardware},
+	SFURate:   {name: "sfu_rate", unit: vocab.UnitOperationsPerMicrosecond, scope: ScopeHardware},
+	EtaHBM:    {name: "eta_hbm", unit: vocab.UnitDimensionless, scope: ScopeHardware},
+	BWSM:      {name: "bw_sm", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware},
+	L2BW:      {name: "l2bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware},
+	Lat:       {name: "lat", unit: vocab.UnitMicrosecondsPerDependency, scope: ScopeHardware},
+	CCTA:      {name: "c_cta", unit: vocab.UnitMicrosecondsPerWave, scope: ScopeHardware},
+	TLaunch:   {name: "t_launch", unit: vocab.UnitMicrosecondsPerLaunch, scope: ScopeHardware},
+	THost:     {name: "t_host", unit: vocab.UnitMicrosecondsPerLaunch, scope: ScopeHostCPU},
+	LinkBW:    {name: "link_bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware},
+	LinkAlpha: {name: "link_alpha", unit: vocab.UnitMicrosecondsPerHop, scope: ScopeHardware},
+	NVLSBW:    {name: "nvls_bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware},
+	NetBW:     {name: "net_bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeFabric},
+	NetAlpha:  {name: "net_alpha", unit: vocab.UnitMicrosecondsPerHop, scope: ScopeFabric},
+	PCIeBW:    {name: "pcie_bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware},
+	PCIeAlpha: {name: "pcie_alpha", unit: vocab.UnitMicrosecondsPerHop, scope: ScopeHardware},
+	CommBWSM:  {name: "comm_bw_sm", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware},
+	EpsMMA2:   {name: "eps_mma2", unit: vocab.UnitDimensionless, scope: ScopeHardware},
+	TPyop:     {name: "t_pyop", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU},
+	TChain:    {name: "t_chain", unit: vocab.UnitMicrosecondsPerDependency, scope: ScopeHardware},
+	P:         {name: "p", unit: vocab.UnitDimensionless, scope: ScopeHardware},
+	TFrame:    {name: "t_frame", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU, optional: true},
 }
 
 // Name is the term's registry entry name.
@@ -135,6 +138,9 @@ func (t Term) Unit() vocab.Unit { return specs[t].unit }
 
 // Scope is what the term is a property of.
 func (t Term) Scope() Scope { return specs[t].scope }
+
+// Optional reports whether θ may lack t (t_frame): Resolve leaves it unresolved, not an error.
+func (t Term) Optional() bool { return specs[t].optional }
 
 // Valid reports whether t names a term.
 func (t Term) Valid() bool { return t > TermNone && t < numTerms }
@@ -279,7 +285,7 @@ func Resolve(sets []*coefficient.Set, target Target) (*Theta, error) {
 	th := &Theta{}
 	for _, t := range Terms() {
 		if len(match[t]) == 0 {
-			if t.Scope() == ScopeFabric && target.Fabric == nil {
+			if t.Optional() || (t.Scope() == ScopeFabric && target.Fabric == nil) {
 				continue
 			}
 			problems = append(problems, fmt.Sprintf("no entry for %s on %s", t.Name(), target))

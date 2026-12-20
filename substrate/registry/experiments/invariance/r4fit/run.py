@@ -42,7 +42,7 @@ S2_TOL = 0.01
 
 def kernel_reach(K, theta):
     """Per term: families informed (median |elasticity| >= KERNEL_REACH), their median S2/floor (r11a)."""
-    out = os.path.join(J.WORK, "kernel_reach.json")
+    out = os.path.join(J.WORK, "kernel_reach-" + hashlib.sha256(open(J.R11A, "rb").read()).hexdigest()[:12] + ".json")
     if os.path.exists(out):
         return json.load(open(out))
     import pandas as pd
@@ -145,7 +145,7 @@ def per_family(sims, cells):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--families", default="gpt-oss-120b,minimax-m2.5")
+    ap.add_argument("--families", default="gpt-oss-120b,minimax-m2.5,deepseek-v4-pro")
     ap.add_argument("--out", default=os.path.join(J.INV, "r4fit", "results", "fit-r4-joint.json"))
     a = ap.parse_args()
     fams = a.families.split(",")

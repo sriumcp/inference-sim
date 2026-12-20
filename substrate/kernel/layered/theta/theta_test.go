@@ -71,18 +71,24 @@ func TestCommittedThetaIsTheRound3Record(t *testing.T) {
 	if err := json.Unmarshal(raw, &rec); err != nil {
 		t.Fatal(err)
 	}
-	// t_frame is the declared secondary HostCPU fit (h200-tframe), not a term of the kernel-only record.
-	if len(rec.Forms.Waves.Theta) != len(Terms())-1 {
-		t.Fatalf("the record has %d terms, the layered core %d besides t_frame", len(rec.Forms.Waves.Theta), len(Terms())-1)
+	var required []Term
+	for _, term := range Terms() {
+		if !term.Optional() {
+			required = append(required, term)
+		}
+	}
+	if len(rec.Forms.Waves.Theta) != len(required) {
+		t.Fatalf("the record has %d terms, the layered core %d required", len(rec.Forms.Waves.Theta), len(required))
 	}
 	th, err := Resolve(committed(t), target(t, "ib-400g"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, term := range Terms() {
-		if term == TFrame {
-			continue
-		}
+	// V0 of PREREG3 amendment 4: the embedded θ has no t_frame.
+	if th.Has(TFrame) {
+		t.Errorf("the embedded θ resolves t_frame; it is V1's and only an overlay may supply it")
+	}
+	for _, term := range required {
 		logv, ok := rec.Forms.Waves.Theta[term.Name()]
 		if !ok {
 			t.Errorf("%s is not in the record", term.Name())
@@ -94,8 +100,8 @@ func TestCommittedThetaIsTheRound3Record(t *testing.T) {
 			t.Errorf("%s = %.17g, the record's exp(%v) = %.17g", term.Name(), got, logv, want)
 		}
 	}
-	if len(th.Origins()) != len(Terms()) {
-		t.Errorf("%d origins for %d terms", len(th.Origins()), len(Terms()))
+	if len(th.Origins()) != len(required) {
+		t.Errorf("%d origins for %d terms", len(th.Origins()), len(required))
 	}
 }
 
@@ -151,11 +157,8 @@ func TestResolveUsesTheRegistrysScopeRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ups []*coefficient.Set
-	for _, c := range committed(t) {
-		ups = append(ups, upper(c))
-	}
-	got, err := Resolve(ups, target(t, "ib-400g"))
+	up := upper(committed(t)[0])
+	got, err := Resolve([]*coefficient.Set{up}, target(t, "ib-400g"))
 	if err != nil {
 		t.Fatalf("upper-cased scopes: %v", err)
 	}
@@ -178,7 +181,7 @@ func TestResolveUsesTheRegistrysScopeRules(t *testing.T) {
 		c := clone(s)
 		c.Coefficients = removeEntry(c.Coefficients, "lat")
 		c.Coefficients = append(c.Coefficients, order[0], order[1])
-		th, err := Resolve(append([]*coefficient.Set{c}, committed(t)[1:]...), target(t, "ib-400g"))
+		th, err := Resolve([]*coefficient.Set{c}, target(t, "ib-400g"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -301,5 +304,64 @@ func stream(name string) *rand.Rand {
 func TestDuration(t *testing.T) {
 	if d := Duration(1.5e-6); d.Nanoseconds() != 1500 {
 		t.Errorf("1.5 us is %v", d)
+	}
+}
+
+// v1Set is PREREG3 amendment 4's variant V1 as committed (theta/v1-tframe), read as an overlay reads it.
+func v1Set(t *testing.T) *coefficient.Set {
+	t.Helper()
+	d, err := load.Open(load.Options{RegistryOverlays: []string{v1Overlay}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range d.LayeredSets() {
+		if s.Name == "h200-tframe" {
+			return s
+		}
+	}
+	t.Fatalf("the overlay %s does not reach the layered sets", v1Overlay)
+	return nil
+}
+
+const v1Overlay = "../../../registry/experiments/invariance/theta/v1-tframe"
+
+// GIVEN the embedded θ (V0) and the same θ with V1's overlay set
+// WHEN each is resolved for H200
+// THEN t_frame is optional: V0 resolves without it (no error, no origin), V1 resolves it to the
+// committed 0.75 us with its own origin, and every other term is the same value from the same set.
+func TestTFrameIsOptionalAndOnlyAnOverlaySuppliesIt(t *testing.T) {
+	v0, err := Resolve(committed(t), target(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1, err := Resolve(append(committed(t), v1Set(t)), target(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v0.Has(TFrame) || !v1.Has(TFrame) {
+		t.Fatalf("t_frame resolved: V0 %v, V1 %v", v0.Has(TFrame), v1.Has(TFrame))
+	}
+	r := v1.Read()
+	if got := r.At(TFrame); math.Abs(got-0.75e-6) > 4*ulp(0.75e-6) {
+		t.Errorf("V1 t_frame = %g s, want 0.75 us", got)
+	}
+	for _, term := range Terms() {
+		if term == TFrame || !v0.Has(term) {
+			continue
+		}
+		a, b := v0.Read(), v1.Read()
+		if a.At(term) != b.At(term) {
+			t.Errorf("%s differs between V0 and V1", term.Name())
+		}
+	}
+	o0, o1 := v0.Origins(), v1.Origins()
+	if len(o1) != len(o0)+1 || o1[len(o1)-1].Name != "t_frame" || o1[len(o1)-1].Set != "h200-tframe" {
+		t.Errorf("V1's origins do not add exactly t_frame from h200-tframe: %+v", o1[len(o0):])
+	}
+	// A t_frame entry is still a host term: one without a host_cpu scope is refused.
+	bad := clone(v1Set(t))
+	bad.Coefficients[0].Scope.HostCPU = nil
+	if _, err := Resolve(append(committed(t), bad), target(t, "")); err == nil {
+		t.Error("a t_frame entry with no host_cpu scope resolved")
 	}
 }

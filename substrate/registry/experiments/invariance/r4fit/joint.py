@@ -82,7 +82,22 @@ class Term:
         return math.log(self.value * unit_si(self.units))
 
 
-def load_theta(d=LAYERED):
+V1_TFRAME = os.path.join(INV, "theta", "v1-tframe", "coefficients", "layered")
+
+
+def load_theta(d=LAYERED, optional=V1_TFRAME):
+    """The embedded layered θ (kernel-only, r11a), plus each optional term from its variant overlay with its
+    value set to its V0 fallback (t_frame: frames priced at t_pyop), so the start is the kernel-only θ."""
+    out = _read_sets(d)
+    if optional and os.path.isdir(optional):
+        for n, t in _read_sets(optional).items():
+            if n not in out:
+                t.value = out["t_pyop"].value if n == "t_frame" else t.value
+                out[n] = t
+    return out
+
+
+def _read_sets(d):
     import yaml
     out = {}
     for f in sorted(os.listdir(d)):
@@ -192,10 +207,15 @@ class E2E:
     def __init__(self, blis, theta, cells, jobs=0):
         self.blis, self.theta, self.cells, self.jobs = blis, theta, cells, jobs
         self.calls = 0
+        # the memo is keyed by the binary and the cells as well as θ: a rebuilt core or another cell set never
+        # reads an earlier run's sims
+        h = hashlib.sha256(open(blis, "rb").read())
+        h.update(",".join(sorted(c.id for c in cells)).encode())
+        self.key = h.hexdigest()[:12]
 
     def sims(self, values):
         d = overlay_dir(self.theta, values) if values else None
-        memo = os.path.join(d or os.path.join(WORK, "ov", "base"), "sims.json")
+        memo = os.path.join(d or os.path.join(WORK, "ov", "base"), f"sims-{self.key}.json")
         if os.path.exists(memo):
             return json.load(open(memo))
         self.calls += 1

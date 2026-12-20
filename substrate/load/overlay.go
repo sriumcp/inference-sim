@@ -76,13 +76,11 @@ func coefficientID(e coefficient.Entry) string {
 // registry does not have is added whole. Acceptance and routing profiles are identified the
 // same way, by their set and their key.
 func applyRegistryOverlay(r, ov *dataset.Registry) {
-	mergeSets(r.Sets, ov.Sets)
-	// The layered core's namespace (coefficients/layered/) merges by the same identities, so an
-	// overlay reaches the layered θ exactly as it reaches today's sets (DESIGN_R4 Layer 1).
-	if r.Layered == nil && len(ov.Layered) > 0 {
-		r.Layered = map[string]*coefficient.Set{}
-	}
-	mergeSets(r.Layered, ov.Layered)
+	mergeCoefficientSets(r.Sets, ov.Sets)
+	// The layered core's namespace (coefficients/layered/) merges by the same rule; before this,
+	// an overlay's layered sets were parsed and dropped (PREREG3 amendment 4 selects θ variant V1
+	// with an overlay).
+	mergeCoefficientSets(r.Layered, ov.Layered)
 	for stem, os := range ov.Acceptance {
 		base, ok := r.Acceptance[stem]
 		if !ok {
@@ -129,6 +127,33 @@ func applyRegistryOverlay(r, ov *dataset.Registry) {
 	}
 }
 
+// mergeCoefficientSets merges the overlay's sets ov into base: a coefficient with the identity of
+// one in the same set replaces it in place, any other is appended, a new set is added whole.
+func mergeCoefficientSets(base, ov map[string]*coefficient.Set) {
+	for stem, os := range ov {
+		b, ok := base[stem]
+		if !ok {
+			base[stem] = os
+			continue
+		}
+		merged := &coefficient.Set{Kind: b.Kind, Name: b.Name,
+			Coefficients: append([]coefficient.Entry(nil), b.Coefficients...)}
+		at := map[string]int{}
+		for i, e := range merged.Coefficients {
+			at[coefficientID(e)] = i
+		}
+		for _, e := range os.Coefficients {
+			if i, ok := at[coefficientID(e)]; ok {
+				merged.Coefficients[i] = e
+				continue
+			}
+			at[coefficientID(e)] = len(merged.Coefficients)
+			merged.Coefficients = append(merged.Coefficients, e)
+		}
+		base[stem] = merged
+	}
+}
+
 // checkSetLevelFields refuses an overlay that states a different role or caveats for a set
 // the registry already has. The merge applies profiles and coefficients only, so it would
 // drop those fields while the hash and provenance said the overlay applied. An overlay that
@@ -152,31 +177,4 @@ func checkSetLevelFields(r, ov *dataset.Registry) error {
 		}
 	}
 	return nil
-}
-
-// mergeSets merges an overlay's coefficient sets into base: a coefficient with the identity of
-// one in the same set replaces it in place; any other is appended; a new set is added whole.
-func mergeSets(base, ov map[string]*coefficient.Set) {
-	for stem, os := range ov {
-		b, ok := base[stem]
-		if !ok {
-			base[stem] = os
-			continue
-		}
-		merged := &coefficient.Set{Kind: b.Kind, Name: b.Name,
-			Coefficients: append([]coefficient.Entry(nil), b.Coefficients...)}
-		at := map[string]int{}
-		for i, e := range merged.Coefficients {
-			at[coefficientID(e)] = i
-		}
-		for _, e := range os.Coefficients {
-			if i, ok := at[coefficientID(e)]; ok {
-				merged.Coefficients[i] = e
-				continue
-			}
-			at[coefficientID(e)] = len(merged.Coefficients)
-			merged.Coefficients = append(merged.Coefficients, e)
-		}
-		base[stem] = merged
-	}
 }
