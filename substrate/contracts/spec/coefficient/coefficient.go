@@ -166,6 +166,10 @@ type Entry struct {
 
 	// CI95 is a confidence interval, where the fit produced one.
 	CI95 *Interval `yaml:"ci95,omitempty"`
+	// Plausible is the physical band the value must lie in, written from specs or public
+	// overhead figures (cited in Sources) before any fit that may move it. A fit that lands
+	// outside it is rejected, not stored (PREREG3 amendment 5, compensating-error guard).
+	Plausible *Interval `yaml:"plausible,omitempty"`
 	// Sources cite the evidence. A Method that claims evidence should carry at
 	// least one; a rules pack, not this schema, decides how strictly to require it.
 	Sources []Source `yaml:"sources,omitempty"`

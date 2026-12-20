@@ -22,10 +22,12 @@ coefficients:
       units: us_per_host_op
       method: calibrated
       fitted: true
+      plausible: [0.05, 2.0]
       validated:
         - "PENDING: PREREG3 amendment 4 rule 3, the vLLM held-out set, scored once at the freeze beside V0"
       scope: {hardware: [h200], host_cpu: [x86]}
       sources:
+        - {kind: publication, cite: "plausible band [0.05, 2.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): PyTorch op dispatch overhead 1-5 us (https://zeroentropy.dev/concepts/pytorch-internals/); bare CPython call 30-60 ns (https://pythonspeed.com/articles/python-extension-performance/); a library frame is above a bare call and below an op dispatch (DECODE_GAP.md section 6 band)", role: supporting}
         - {kind: measured_case, cite: "substrate/registry/experiments/invariance/attrib/DECODE_GAP.md §6, §8 (fit set and procedure); e2e/PREREG3.md amendment 4 (variant V1)", role: primary}
       rationale: >-
         one Python call frame of library code on the host (plan.HostCount.Frames), apart from an operation's dispatch (t_pyop).

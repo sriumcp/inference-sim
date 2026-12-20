@@ -111,3 +111,66 @@ func TestMarlinSplitsKOverThePersistentGrid(t *testing.T) {
 		t.Errorf("a large step: dep %v grid %v, want 2 and the full grid", w.Dep, w.Grid)
 	}
 }
+
+// GIVEN Marlin GEMMs of gpt-oss shapes whose (row block x column tile) work is below, just above
+// and far above the persistent grid (SMs x blocks per SM)
+// WHEN attribution A9b (MarlinStripes: the kernel's data-parallel + stream-K schedule,
+// marlin_template.h:344-365@3b3ffc97) prices them
+// THEN every k-tile of the work runs (units x per-unit tensor work covers the GEMM), the busiest
+// CTA runs within one k-tile of an even share (stream-K: no launch waves, no whole-tile rounding),
+// no unit is idle (the units are the CTAs that get k-tiles), the dequantisation follows the tensor
+// work, the grid never passes SMs x blocks per SM, and a tile whose k-tiles are split across CTAs
+// pays the reduction's round trips. Off (the default) the round-3 schedule is unchanged.
+func TestA9bMarlinStripesBalanceTheKTiles(t *testing.T) {
+	if moe.MarlinStripes {
+		t.Fatal("A9b is on by default")
+	}
+	const sms, bps = 132, 2
+	grid := float64(sms * bps)
+	cases := []struct {
+		name string
+		s    motif.Shape
+		tile [3]uint16
+	}{
+		{"TP4 one token (work < grid)", motif.Shape{M: 1, N: 2 * 768, K: 3072, Batch: 4, Groups: 128, In: plan.DtypeMXFP4}, [3]uint16{8, 128, 64}},
+		{"TP1 four tokens (work just above grid)", motif.Shape{M: 4, N: 2 * 2944, K: 3072, Batch: 4, Groups: 128, In: plan.DtypeMXFP4}, [3]uint16{8, 128, 64}},
+		{"TP1 64 tokens down (work >> grid)", motif.Shape{M: 64, N: 3072, K: 2944, Batch: 4, Groups: 128, In: plan.DtypeMXFP4, Flags: moe.FlagDown}, [3]uint16{8, 128, 64}},
+		{"prefill (block 64)", motif.Shape{M: 8192, N: 2 * 2944, K: 3072, Batch: 4, Groups: 128, In: plan.DtypeMXFP4}, [3]uint16{64, 256, 64}},
+	}
+	for _, c := range cases {
+		inst := facts.Instance{Kernel: moe.KernelMarlin, Tile: c.tile, Warps: 4, Stages: 4, Algo: bps}
+		off := marlin(t, c.s, inst)
+		moe.MarlinStripes = true
+		on := marlin(t, c.s, inst)
+		moe.MarlinStripes = false
+		r := moe.Routing{T: c.s.M, E: c.s.Groups, K: c.s.Batch}
+		work := r.Tiles(int64(c.tile[0])) * math.Ceil(float64(c.s.N)/float64(c.tile[1]))
+		kt := math.Ceil(float64(c.s.K) / float64(c.tile[2]))
+		total := off.TCBF16 * off.Units // the GEMM's tensor work (round 3's units cover it exactly)
+		perK := total / (work * kt)
+		busy := on.TCBF16 / perK // the busiest CTA's k-tiles
+		if on.Units*on.TCBF16 < total*(1-1e-12) {
+			t.Errorf("%s: units %v x %v under the GEMM's %v: k-tiles left unrun", c.name, on.Units, on.TCBF16, total)
+		}
+		if busy >= work*kt/grid+1 || math.Abs(busy-math.Round(busy)) > 1e-9 {
+			t.Errorf("%s: busiest CTA runs %v k-tiles, even share %v (kt %v): not balanced to a k-tile", c.name, busy, work*kt/grid, kt)
+		}
+		if (on.Units-1)*busy >= work*kt {
+			t.Errorf("%s: %v units of %v k-tiles for %v k-tiles: an idle unit", c.name, on.Units, busy, work*kt)
+		}
+		if on.Grid != on.Units || on.Grid > grid {
+			t.Errorf("%s: grid %v units %v, cap %v", c.name, on.Grid, on.Units, grid)
+		}
+		if rel(on.CC/on.TCBF16, off.CC/off.TCBF16) > 1e-12 {
+			t.Errorf("%s: dequantisation per tensor work %v, round 3 %v", c.name, on.CC/on.TCBF16, off.CC/off.TCBF16)
+		}
+		split := math.Mod(busy, kt) != 0
+		if want := map[bool]float64{true: 4, false: 2}[split]; on.Dep != want {
+			t.Errorf("%s: dep %v, want %v (busiest CTA %v of %v k-tiles a tile)", c.name, on.Dep, want, busy, kt)
+		}
+		on.Units, on.Grid, on.TCBF16, on.CC, on.Dep = off.Units, off.Grid, off.TCBF16, off.CC, off.Dep
+		if on != off {
+			t.Errorf("%s: A9b changed more than the schedule:\n on  %+v\n off %+v", c.name, on, off)
+		}
+	}
+}
