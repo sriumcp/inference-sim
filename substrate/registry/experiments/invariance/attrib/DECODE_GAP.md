@@ -1,0 +1,200 @@
+# Why the layered core over-predicts decode ITL (gpt-oss, MiniMax-M2.5 TP4)
+
+Experiment-only, dev cells only, θ r11a. No pricing changed; BLIS today untouched (R10).
+Scripts: `attrib/decode_gap.py <score.json>` (joins cells with step prices, regressions, counterfactuals) over
+`TestDecodeGapReport` (`engines/vllm/core/kernelmodel/decode_gap_report_test.go`, skipped unless
+`BLIS_DG_REPORT=<file>`): both cores price identical uniform decode batches (B 1-256, context = 0.9 ISL + 0.9 OSL/2)
+with the cells' engine (gpt-oss: Marlin, FLASH_ATTN, block 16; MiniMax: FLASHINFER, PIECEWISE, fp8 KV, block 16, Triton MoE).
+Score input: `w4/score-dev-gptoss-mm25-layered.json` (session 3; untracked).
+
+## 1. Referee: measured median ITL is the decode step
+
+- The sim's median ITL equals the step price at B = c (gpt-oss TP1 1k c4: sim 7.20 ms, step 7.15; TP1 8k c64: 32.6 vs 32.3),
+  and measured ITL ≈ TPOT at c ≤ 4 (6.25 vs 6.39 ms), so one token per chunk: **(d) client ITL definition is ruled out**
+  (stream_interval default 1 at the pin, `config/scheduler.py:313`).
+- Step price vs measured (mean signed / mean |err|):
+
+| group | n | layered | today |
+|---|---|---|---|
+| gpt-oss all | 43 | +18.4% / 20.3% | -2.6% / 12.5% |
+| MiniMax TP4 | 12 | +35.1% / 36.2% | +5.3% / 13.2% |
+| gpt-oss TP1 | 12 | +31.7% / 31.7% | +12.8% / 14.2% |
+| gpt-oss TP2 | 11 | +22.1% / 22.1% | +2.2% / 6.5% |
+| gpt-oss TP4 | 14 | +9.7% / 15.2% | -12.2% / 12.6% |
+| gpt-oss TP8 | 6 | +5.5% / 6.0% | -20.1% / 20.1% |
+| gpt-oss c<=8 | 21 | +9.3% / 10.5% | -10.3% / 11.1% |
+| gpt-oss c>=16 | 22 | +27.1% / 29.6% | +4.7% / 14.0% |
+| MiniMax c<=4 | 5 | +64.1% / 64.1% | -1.5% / 13.0% |
+| MiniMax c>=64 | 5 | +6.9% / 9.6% | +7.9% / 12.3% |
+
+## 2. Where the two cores differ (same batches; full tables from the script)
+
+gpt-oss (full graph, device-bound in the layered core; host 0.4-5.3 ms overlaps):
+
+| TP, B (ctx 1383) | layered experts | today grouped_moe | HBM bound of the active experts | layered attention | today attention |
+|---|---|---|---|---|---|
+| 1, 4 | 4846 | 3005 | 1510 | 547 | 793 |
+| 1, 64 | 24802 | 17855 | 11001 | 1934 | 862 |
+| 4, 4 | 2300 | 784 | 377 | 495 | 698 |
+| 8, 4 | 1870 | 392 | 189 | 495 | 682 |
+
+Today's core charges host serially (NoOverlap; 1.28 ms TP1, 1.52 TP4) but prices MoE 30-80% cheaper; the layered core
+overlaps host and prices Marlin at 2.2-3.5x the HBM bound at B ≥ 16 (today 1.6-1.7x). Everything else is close.
+
+MiniMax TP4 PIECEWISE: the layered step is **host-bound**: host 14.5-15.6 ms (≈ 4250 units x t_pyop 2.96 us: piece glue
+125 x 13, eager attention pair 62 x 41, chain) against device 6-9 ms. Measured ITL is 7.9-8.7 ms at c 2-4 and flat in
+batch and context (1k vs 8k: 7.90 vs 8.17 ms), the host-bound signature, so H ≈ 8 ms. A host channel of 14.5 ms is
+impossible under any overlap (H ≤ ITL in steady state). Today prices the same step at 8.3-9.2 ms (host 3.6 ms serial).
+
+## 3. Regressions (relative least squares; diagnosis, not a θ fit)
+
+| data, core: model | coefficients (const in us) | mean abs res | max |
+|---|---|---|---|
+| gpt-oss c<=64, layered: device | device 0.83 | 10.0% | 40.2% |
+| gpt-oss c<=64, layered: experts+attn+linear+coll+other | experts 0.656, attn 0.624, linear 0.861, coll 0.849, other 4.68 | 3.6% | 37.9% |
+| gpt-oss c<=64, today: moe+gemm+attn+coll+host | moe 1.03, gemm 0.369, attn 0.313, coll 1.32, host 1.72 | 4.8% | 39.1% |
+| gpt-oss c<=64, layered: experts+attn+const | experts 0.73, attn 0.41, const 2.17e+03 | 4.3% | 37.6% |
+| gpt-oss c<=64, today: moe+attn+const | moe 1.06, attn -0.396, const 3.58e+03 | 4.6% | 40.1% |
+| MiniMax TP4 c<=128, layered: device | device 1.08 | 20.0% | 49.1% |
+| MiniMax TP4 c<=128, layered: experts+attn+linear+coll+other | experts -1.22, attn 0.619, linear 99.9, coll -14.2, other -192 | 7.3% | 24.1% |
+| MiniMax TP4 c<=128, today: moe+gemm+attn+coll+host | moe -0.144, gemm -102, attn 2.59, coll 39.2, host 8.75 | 5.6% | 27.4% |
+| MiniMax TP4 c<=128, layered: experts+attn+const | experts 0.705, attn 0.86, const 5.94e+03 | 8.4% | 32.9% |
+| MiniMax TP4 c<=128, today: moe+attn+const | moe 0.967, attn 3, const 969 | 11.6% | 32.3% |
+
+gpt-oss: the layered device needs x0.83 overall; by component, experts x0.66-0.73 carries it (linear and collectives
+x0.85; attention x0.4-0.6 is collinear with B and the noisier term). MiniMax: the layered device alone needs x1.08 (the
+host, not the device, is over-priced); per-component fits on 12 MiniMax cells are ill-conditioned (meaningless signs).
+
+## 4. Hypotheses
+
+- **(a) rows in isolation vs served steady state.** L2: weights cannot be reused across layers or steps (active
+  experts 50-1400 MB a layer at TP1 vs 50 MB L2); `l2bw` is an assumed prior no row informs. Launch overlap: within a full
+  graph the layered core already charges the graph's chain once. Clocks: no evidence. What remains is shape transfer:
+  the Marlin rows (E 384/896, K 7168/3584) validate the lowering, but the gpt-oss shape (E 128, K 2880) is outside them
+  (§8.2a). Not settled without rows at that shape.
+- **(b) host serial vs async.** The layered composer requires async (misc.go host: refuses a synchronous scheduler)
+  and charges max(device, host, update); async is on by default at the pin (`config/vllm.py:1891`). Not the cause for
+  gpt-oss (device-bound). For MiniMax overlap cannot help: the host channel alone exceeds the measured ITL.
+- **(c) fixed costs counted twice.** gpt-oss: sampler, logits gather, prepare-inputs device sum < 0.1 ms; no double count.
+  MiniMax: the eager attention ops' launch (t_host 6.8 us, fitted on eagerly launched torch ops, so it includes the op's
+  own dispatch) and the EagerAttention count (20 ops) can both cover the two split-op calls: at most 2 x 62 x 2.96 =
+  0.37 ms, 2.5% of the 6.5 ms excess. Minor.
+- **(d) ITL definition.** Ruled out (section 1).
+
+## 5. Ranked causes (counterfactual step error vs measured, script section "Counterfactual")
+
+| family | as priced | counterfactual | after |
+|---|---|---|---|
+| gpt-oss (43) | +18.4% / 20.3% | experts x0.8 | +2.1% / 8.6% |
+| gpt-oss (43) | +18.4% / 20.3% | experts x0.67 | -8.6% / 10.4% |
+| MiniMax TP4 (11, c1 excluded) | +36.8% / 38.0% | t_frame 2.0 us | +21.8% / 22.6% |
+| MiniMax TP4 (11, c1 excluded) | +36.8% / 38.0% | t_frame 1.25 us | +10.3% / 11.8% |
+| MiniMax TP4 (11, c1 excluded) | +36.8% / 38.0% | t_frame 0.5 us | -0.3% / 8.2% |
+| # | cause | cells | explained | layer | fix the rules allow |
+|---|---|---|---|---|---|
+| 1 | MiniMax PIECEWISE host: Python frames (2802 of ~4250 units a step) priced at t_pyop 2.96 us, an op's price. Measured H ≈ 8 ms implies t_frame ≈ 1.25 us (0.42 t_pyop) with ops at 2.96 | 12 MiniMax TP4 (c ≤ 16 most) | +37% -> +10% (|err| 38 -> 12%) at t_frame 1.25 | θ HostCPU (classes already carried in plan.HostCount) | a separate t_frame term, identified on the serving CPU class by a frame-chain microbenchmark (ATTRIBUTION §7); not from e2e (that would be a secondary fit needing the invariance test) |
+| 2 | gpt-oss Marlin MXFP4 experts at 1.5x what the served step implies, TP-proportional, grows with B | 43 gpt-oss | +18% -> +2% (|err| 20 -> 9%) at experts x0.8; x0.67 overshoots to -9% (attention/linear also absorb some) | L3/L4 Marlin (shape transfer) or L1 eps_mma2 | Marlin MXFP4 kernel rows at E 128, K 2880, M ≤ 128 into the kernel-row fit; or a code-level reason the exec config or dequant/MMA overlap (ILP) differs at K 2880. Block-8 MMA count fix already rejected at kernel level (§8.2a) |
+| 3 | gpt-oss attention at large B (layered 2-4x today's at B ≥ 64) | c ≥ 32 TP1/TP2 | regression x0.4-0.6, collinear | L4 FA3 decode (split/combine) | FA3 decode rows at B 64-128, ctx 1-8k (gpt-oss head 64, sinks, window 128) |
+| 4 | eager attention launch vs EagerAttention ops overlap | MiniMax | ≤ 0.4 ms of 6.5 | L6 counts | settle with the host trace (ATTRIBUTION §5) |
+
+Open: MiniMax 8k c1 measures 12.4 ms ITL against 7.9-8.7 at c 2-4 (an A6-like run artifact; excluded from the
+counterfactual). Today's PerClass sum differs from its step at long context (TP1 B 64: 21.4 vs 22.6 ms): reporting only.
+
+**No fix implemented**: neither cause is a lowering or like-for-like bug. Cause 1 is a θ term not identifiable from
+kernel rows; cause 2 needs kernel rows at the served shape (counts at the pin were already verified, §8.2).
+
+## 6. t_frame: declared secondary HostCPU fit (PREREG3 amendment 2). Declaration, written before any rescoring
+
+- **Term.** `t_frame` (θ HostCPU, scope h200 / x86 host): one Python call frame of library code. The layered core
+  prices host operations and views at `t_pyop` and frames (plan.HostCount.Frames: piece glue 12 per piece, eager
+  attention pair 21 per layer) at `t_frame`. Nothing else changes; BLIS today is untouched.
+- **Fit set (one family, one version).** MiniMax-M2.5 v0.22.0 TP4 PIECEWISE, c ≤ 4 excluding c1 (8k c1 is the
+  run artifact of §5): `1024x1024-c2`, `1024x1024-c4`, `8192x1024-c2`. Objective: mean |log(sim median ITL / measured)|
+  over a grid of t_frame, layered core, sims from `blis score --sims-only` at this branch.
+- **Held out, no refit.** H1 MiniMax-M2.5 v0.21.0 TP4 (4 cells, other version); H2 MiniMax-M2.5 v0.22.0 TP4 cells not in
+  the fit set (c1, c64, c128, c256); H3 gpt-oss-120b, 43 cells, v0.20.2/v0.21.0/v0.22.0 (other family; frames enter its
+  non-graph steps). Metrics: TTFT, ITL, TPOT, output tput/GPU.
+- **Pass rule.** For every held-out group and every metric, the layered mean |err| after is at most the mean |err|
+  before + 0.5 pp; and t_frame lies in [0.05, 2.0] us and below t_pyop (plausibility, section 6 result cites the
+  reference figures). Fail on any one: revert, record why.
+- **Limbs that cannot be tested.** DSV4 v0.21 eager prefill (the ATTRIBUTION_R4 counter-check) and every SGLang cell are
+  not lowered by the layered core (Layer 6 refuses them), so t_frame cannot move them; the "both engines" limb of the
+  invariance test is therefore not available and is reported as untested, not passed.
+
+### 6.1 Result: FAILS the declared rule; reverted
+
+Implementation `71191be4e` (θ term `t_frame`, `motif.Shape.HostFrames`, frames priced apart in `waves.hostOps`; at
+t_frame = t_pyop every layered test is unchanged), reverted by the next commit. Script `attrib/tframe_fit.py`
+(needs `71191be4e` checked out; rebuilds blis per grid value because `--registry-overlay` does not reach the layered
+sets in `blis score`: a tooling gap), output `attrib/tframe_fit_out.md`.
+
+- Fit: t_frame = **0.75 us** on the grid (fit-set mean |log ITL ratio| 0.58 -> 0.03). Plausibility: inside [0.05, 2.0]
+  and 0.25 t_pyop. Reference: a bare CPython 3.9 call costs 24-55 ns on this Mac (empty / 3-arg / kw-only + attribute,
+  `timeit`), so 0.75 us is a library frame of ~15-30 bare calls' work; no public serving-CPU figure was retrieved.
+- Held out: H1 (other version) ITL 35.0 -> 6.4%, TPOT 34.7 -> 12.2%, tput 23.7 -> 12.2%, but **TTFT 28.0 -> 29.3% (+1.4 pp:
+  fail)**. H2 **ITL 12.1 -> 15.4, TPOT 10.8 -> 18.6, tput 12.7 -> 16.0% (fail)**. H3 gpt-oss unchanged to 0.1 pp (frames
+  only enter its non-graph steps, which are device-bound): not informative.
+- Why it fails: (1) H2's whole degradation is one cell, 8k c1 (measured 12.4 ms, the artifact of §5; ITL 14.5 -> 8.3);
+  the c ≥ 64 cells are device-bound and unchanged. (2) TTFT, already low by 28-29% in both pricers (A8: eager-prefill host
+  under-counted), drops a further 6-12 ms because the prefill steps' frames get cheaper. Both are other errors that the
+  old frame price was partly hiding (H2) or that a cheaper frame exposes (TTFT), which DESIGN §2.3 rule 3 treats as a
+  compensating error, not a pass. Excluding the c1 cell now would be post hoc.
+- To retry: re-declare once the eager-prefill host counts (A3/A8, `host_counts_l6.json`) are in the recipe, with the
+  c1 artifact excluded a priori; the SGLang limb stays untestable until SGLang is lowered.
+
+## 7. Did gpt-oss decode run Marlin? Yes (like-for-like holds)
+
+- Server logs (`~/.cache/blis-invariance/e2e/inferencex/serverlogs_dev`, every gpt-oss dev run): `Using 'MARLIN' Mxfp4
+  MoE backend.` at v0.20.2, v0.21.0 and v0.22.0 (logs that do not print it carry the `VLLM_MXFP4_USE_MARLIN` env warning
+  and are truncated multi-worker logs).
+- Code at the cells' versions (`vllm/model_executor/layers/fused_moe/oracle/mxfp4.py`: v0.20.2:385, v0.21.0:422,
+  v0.22.0:526): `select_mxfp4_moe_backend` returns `MARLIN` once at layer construction when the env is set; the
+  experts class is `MarlinExperts` (v0.21.0:163-167). No branch on M, phase or graph mode; inside Marlin only
+  block_size_m varies with M, which the lowering already follows (§8.2 of ATTRIBUTION_R4).
+- OperatorX artifacts (`r4traces/operatorx-gh`, 159 zips) are operator microbenchmarks, not served traces: the gpt-oss
+  rows there are dense GEMMs only (1056 H200 rows, `gemm_gpt_oss`); no MoE row at K 2880. They cannot show the decode
+  kernel, and they do not supply the missing Marlin rows at the gpt-oss shape.
+- So round 3's better ITL (9.1%) on Triton MXFP4 priced a kernel the runs did not use; it was a compensating error. The
+  gpt-oss ITL gap stays cause 2 of §5 (Marlin at an unmeasured shape). No lowering change; nothing to rescore.
+
+## 8. Eager-prefill host counts and t_frame retry. Declaration, written before rescoring
+
+- **Counts (L6, by code analysis at 3b3ffc977c; `attrib/host_counts_l6.json` eager_prefill.custom_ops_*).** A step whose
+  padded tokens exceed the capture ceiling runs the split graph without CUDA graphs under VLLM_COMPILE: each compiled
+  piece runs its Inductor wrapper (one launch each, already priced by t_host) and each opaque custom op runs its Python
+  body, which no plan counted. Per decoder layer, net of one frame per launch: MiniMax-M2.5 (TP4, Triton fp8 MoE,
+  FlashInfer) 279 frames, 19 ops, 155 views; gpt-oss (TP1, Marlin) 169 frames, 8 ops, 70 views. No GPU-CPU sync per
+  layer in either path. Lowered as `plan.HostActions.EagerLayer` x `Layers`, paid only in eager steps
+  (`misc.host`, step channel). Compile-off (mode NONE) module frames stay open (no lowered family runs it).
+- **Pricing.** Ops at t_pyop; frames **and views** at t_frame (a view/metadata call is a C-implemented method, a
+  Python-level cost; no plan had views before, so this moves nothing else).
+- **Fit and rule: unchanged from §6.** Fit on MiniMax v0.22.0 TP4 1k c2, 1k c4, 8k c2 (c1 stays in H2). Held out H1, H2,
+  H3, all four metrics; pass iff no held-out group's mean |err| rises more than 0.5 pp on any metric, and t_frame in
+  [0.05, 2.0] us below t_pyop. Baseline: the layered core before §8 (`/tmp/dg/baseline-layered.jsonl`, the §6 t_pyop run).
+
+### 8.1 Result: FAILS again; pricing reverted (counts kept in host_counts_l6.json)
+
+Experiment `e14e302cc` (EagerLayer lowered, t_frame term, views at t_frame), reverted by the next commit. Output
+`attrib/tframe_fit_out2.md` (columns: today, layered before, layered after; mean |err|):
+
+| group | TTFT today / before / after | ITL | TPOT | tput |
+|---|---|---|---|---|
+| FIT (v0.22 c2/c4) | 32.4 / 29.0 / 32.0 | 6.9 / 79.3 / 3.2 | 5.7 / 76.3 / 2.1 | 3.5 / 42.0 / 1.6 |
+| H1 MiniMax v0.21 | 27.7 / 28.0 / **29.3** | 10.5 / 35.0 / 6.4 | 10.8 / 34.7 / 12.2 | 8.8 / 23.7 / 12.2 |
+| H2 MiniMax v0.22 rest | 27.6 / 29.0 / 25.6 | 18.7 / 12.1 / **15.4** | 19.9 / 10.8 / **16.8** | 18.1 / 12.7 / **14.1** |
+| H3 gpt-oss (43) | 16.7 / 15.3 / 15.3 | 12.1 / 21.1 / 21.1 | 10.1 / 16.2 / 16.2 | 15.9 / 15.4 / 15.4 |
+
+- t_frame refits to 0.75 us (the eager counts do not move the fit cells' ITL). Plausible: a bare CPython call is
+  ~30-60 ns ([pythonspeed](https://pythonspeed.com/articles/python-extension-performance/), [gregros.dev](https://gregros.dev/runtimes/every-language-is-fast);
+  24-55 ns on this Mac), a PyTorch Python-to-C++ op dispatch 1-5 us ([zeroentropy](https://zeroentropy.dev/concepts/pytorch-internals/), consistent with t_pyop 2.96 us);
+  0.75 us sits between: a library frame with a body.
+- The eager counts help TTFT where the step is host-bound (H2 TTFT 29.0 -> 25.6%; fit 8k c2 +) but cannot close A8:
+  MiniMax 8k prefill is device-bound (170 ms device vs ~45 ms host after the counts); the 8k TTFT gap (~100 ms) is
+  device or scheduling, not host. gpt-oss is unchanged (its eager steps are device-bound).
+- Fails on: H1 TTFT +1.4 pp (1k-equivalent v0.21 8k cells: cheaper decode steps shorten the time-to-first-token wait less
+  than the cheaper frames cut it), and H2 ITL/TPOT/tput, driven by the 8k c1 cell (measured 12.4 ms ITL; priced 8.3
+  after) kept in as declared, plus c>=64 TPOT (mixed steps now cheaper). Same mechanism as §6.1: the t_pyop frame price was
+  hiding other residuals.
+- Kept: the counts (`host_counts_l6.json` eager_prefill.custom_ops_minimax_m2, _gpt_oss) and the report test
+  `TestPrefillHostReport`. Not kept: any pricing change. Open: gpt-oss Marlin experts (kernel rows vs e2e; no public
+  rows at E 128, K 2880), unchanged and not tuned around.
