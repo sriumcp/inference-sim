@@ -171,3 +171,30 @@ sets in `blis score`: a tooling gap), output `attrib/tframe_fit_out.md`.
 - **Fit and rule: unchanged from §6.** Fit on MiniMax v0.22.0 TP4 1k c2, 1k c4, 8k c2 (c1 stays in H2). Held out H1, H2,
   H3, all four metrics; pass iff no held-out group's mean |err| rises more than 0.5 pp on any metric, and t_frame in
   [0.05, 2.0] us below t_pyop. Baseline: the layered core before §8 (`/tmp/dg/baseline-layered.jsonl`, the §6 t_pyop run).
+
+### 8.1 Result: FAILS again; pricing reverted (counts kept in host_counts_l6.json)
+
+Experiment `e14e302cc` (EagerLayer lowered, t_frame term, views at t_frame), reverted by the next commit. Output
+`attrib/tframe_fit_out2.md` (columns: today, layered before, layered after; mean |err|):
+
+| group | TTFT today / before / after | ITL | TPOT | tput |
+|---|---|---|---|---|
+| FIT (v0.22 c2/c4) | 32.4 / 29.0 / 32.0 | 6.9 / 79.3 / 3.2 | 5.7 / 76.3 / 2.1 | 3.5 / 42.0 / 1.6 |
+| H1 MiniMax v0.21 | 27.7 / 28.0 / **29.3** | 10.5 / 35.0 / 6.4 | 10.8 / 34.7 / 12.2 | 8.8 / 23.7 / 12.2 |
+| H2 MiniMax v0.22 rest | 27.6 / 29.0 / 25.6 | 18.7 / 12.1 / **15.4** | 19.9 / 10.8 / **16.8** | 18.1 / 12.7 / **14.1** |
+| H3 gpt-oss (43) | 16.7 / 15.3 / 15.3 | 12.1 / 21.1 / 21.1 | 10.1 / 16.2 / 16.2 | 15.9 / 15.4 / 15.4 |
+
+- t_frame refits to 0.75 us (the eager counts do not move the fit cells' ITL). Plausible: a bare CPython call is
+  ~30-60 ns ([pythonspeed](https://pythonspeed.com/articles/python-extension-performance/), [gregros.dev](https://gregros.dev/runtimes/every-language-is-fast);
+  24-55 ns on this Mac), a PyTorch Python-to-C++ op dispatch 1-5 us ([zeroentropy](https://zeroentropy.dev/concepts/pytorch-internals/), consistent with t_pyop 2.96 us);
+  0.75 us sits between: a library frame with a body.
+- The eager counts help TTFT where the step is host-bound (H2 TTFT 29.0 -> 25.6%; fit 8k c2 +) but cannot close A8:
+  MiniMax 8k prefill is device-bound (170 ms device vs ~45 ms host after the counts); the 8k TTFT gap (~100 ms) is
+  device or scheduling, not host. gpt-oss is unchanged (its eager steps are device-bound).
+- Fails on: H1 TTFT +1.4 pp (1k-equivalent v0.21 8k cells: cheaper decode steps shorten the time-to-first-token wait less
+  than the cheaper frames cut it), and H2 ITL/TPOT/tput, driven by the 8k c1 cell (measured 12.4 ms ITL; priced 8.3
+  after) kept in as declared, plus c>=64 TPOT (mixed steps now cheaper). Same mechanism as §6.1: the t_pyop frame price was
+  hiding other residuals.
+- Kept: the counts (`host_counts_l6.json` eager_prefill.custom_ops_minimax_m2, _gpt_oss) and the report test
+  `TestPrefillHostReport`. Not kept: any pricing change. Open: gpt-oss Marlin experts (kernel rows vs e2e; no public
+  rows at E 128, K 2880), unchanged and not tuned around.

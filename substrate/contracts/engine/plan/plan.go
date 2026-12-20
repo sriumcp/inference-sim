@@ -1157,10 +1157,4 @@ type HostActions struct {
 	// EagerAttention is the host work of an attention layer's split operations when they run
 	// outside a graph (piecewise and eager steps), per attention layer.
 	EagerAttention HostCount
-	// EagerLayer is the Python of a decoder layer's opaque custom operations (MoE, all-reduce, norms,
-	// router) beyond their kernel launches, paid only where the layer runs outside any graph (an
-	// eager step), per decoder layer (EXPERIMENTAL; attrib/host_counts_l6.json eager_prefill).
-	EagerLayer HostCount
-	// Layers is the decoder layers EagerLayer is paid for.
-	Layers int
 }
