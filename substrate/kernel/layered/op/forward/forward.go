@@ -22,6 +22,7 @@ type Role struct {
 	Counts  func(o *Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error)
 	Context func(o *Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error)
 	Class   func(l *plan.LoweredLayer) int
+	ordinal int // registration order, from 1: a role's classes never meet another role's
 }
 
 var roles = map[string]Role{}
@@ -32,6 +33,7 @@ func RegisterRole(name string, r Role) {
 	if _, dup := roles[name]; dup {
 		panic("forward: role " + name + " registered twice")
 	}
+	r.ordinal = len(roles) + 1
 	roles[name] = r
 }
 
@@ -113,8 +115,28 @@ func (o *Lowerer) Counts(l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) (
 	if r.Counts == nil {
 		return dst, nil
 	}
-	return r.Counts(o, l, c, dst)
+	n := len(dst)
+	dst, err := r.Counts(o, l, c, dst)
+	o.lane(l, o.Padded(c), dst[n:])
+	return dst, err
 }
+
+// lane puts an entry's problems on its plan stream (plan.LoweredLayer.Stream) when the step's
+// padded tokens (at the capture bucket, Padded) are within its StreamMaxTokens; a problem a role already put on a stream keeps it.
+func (o *Lowerer) lane(l *plan.LoweredLayer, padded int64, ps []op.Problem) {
+	if l.Stream <= 0 || (l.StreamMaxTokens > 0 && padded > int64(l.StreamMaxTokens)) {
+		return
+	}
+	for i := range ps {
+		if ps[i].Stream == 0 {
+			ps[i].Stream = uint8(l.Stream)
+		}
+	}
+}
+
+// classBits are the bits of a role's own class; the role's ordinal is above them, so two roles'
+// context problems never share a class.
+const classBits = 40
 
 // ContextClass is l's class: by role and the geometry the role's class function reads.
 func (o *Lowerer) ContextClass(l *plan.LoweredLayer) int {
@@ -122,7 +144,7 @@ func (o *Lowerer) ContextClass(l *plan.LoweredLayer) int {
 	if r.Context == nil {
 		return -1
 	}
-	return r.Class(l)
+	return r.ordinal<<classBits | r.Class(l)&(1<<classBits-1)
 }
 
 // Context is l's context problems.
@@ -131,7 +153,10 @@ func (o *Lowerer) Context(l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) (
 	if r.Context == nil {
 		return dst, nil
 	}
-	return r.Context(o, l, s, dst)
+	n := len(dst)
+	dst, err := r.Context(o, l, s, dst)
+	o.lane(l, o.Padded(&s.Counts), dst[n:])
+	return dst, err
 }
 
 // Padded is the token count the step's graphed launches run at: the padded tokens rounded up to
