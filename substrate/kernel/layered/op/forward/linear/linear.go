@@ -43,6 +43,13 @@ var bf16 = units.QuantFormat{PayloadBits: 16}
 // block (weight_block_size [128, 128]).
 var FP8Block128 = units.QuantFormat{PayloadBits: 8, ScaleBits: 32, BlockElements: 128 * 128}
 
+// FP8PerChannel is an fp8 (e4m3) weight of depth k with one fp32 scale per output channel (a block
+// of k elements): compressed-tensors' W8A8 channel strategy, whose activation is quantized per token
+// at run time (compressed_tensors_w8a8_fp8.py:40-79@3b3ffc97).
+func FP8PerChannel(k int) units.QuantFormat {
+	return units.QuantFormat{PayloadBits: 8, ScaleBits: 32, BlockElements: k}
+}
+
 // Row is a kernel row's library and variant.
 type Row struct{ Library, Variant string }
 
@@ -72,6 +79,15 @@ func Rows(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Probl
 func gemm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, m int64, dst []op.Problem) ([]op.Problem, error) {
 	if l.Shape.N <= 0 || l.Shape.K <= 0 {
 		return dst, fmt.Errorf("layer 5 (operators): %s entry (layer %d) has N %d, K %d", l.Role, l.Layer, l.Shape.N, l.Shape.K)
+	}
+	// A per-channel format of depth 16384 has the size of FP8Block128; the block-FP8 entry names
+	// FlashInferRow, which tells them apart.
+	if l.Shape.Format == FP8PerChannel(l.Shape.K) && (Row{l.KernelImpl.Library, l.KernelImpl.Variant}) != FlashInferRow {
+		// The activation arrives fp8 with per-token scales (quantized by the producing kernel or an
+		// act_quant entry); the entry's row runs the scaled GEMM.
+		s := motif.Shape{M: m, N: int64(l.Shape.N), K: int64(l.Shape.K), In: plan.DtypeFP8, Out: plan.DtypeBF16,
+			Flags: forward.GraphFlag(l, c.Launch)}
+		return append(dst, op.Problem{Row: o.Row(l), Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemGEMM, Shape: s}}), nil
 	}
 	if l.Shape.Format == FP8Block128 {
 		return fp8Block(o, l, c, m, dst)

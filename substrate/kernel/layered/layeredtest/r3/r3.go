@@ -59,18 +59,49 @@ func (l *Launch) Work() motif.Work {
 		Smem: l.Smem}
 }
 
+// Key is an op's key, flattened: a nested tuple (an attention call's choice) is spliced in place and
+// a boolean is 1 or 0.
+type Key []float64
+
+// UnmarshalJSON flattens a key's nested arrays and booleans.
+func (k *Key) UnmarshalJSON(b []byte) error {
+	var raw []json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	*k = (*k)[:0]
+	for _, r := range raw {
+		var f float64
+		if json.Unmarshal(r, &f) == nil {
+			*k = append(*k, f)
+			continue
+		}
+		var t bool
+		if json.Unmarshal(r, &t) == nil {
+			*k = append(*k, map[bool]float64{true: 1}[t])
+			continue
+		}
+		var sub Key
+		if err := sub.UnmarshalJSON(r); err != nil {
+			return err
+		}
+		*k = append(*k, sub...)
+	}
+	return nil
+}
+
 // Lowered is one op at one key and its launches.
 type Lowered struct {
-	Op       string    `json:"op"`
-	Stage    string    `json:"stage"`
-	Key      []float64 `json:"key"`
-	Launches []Launch  `json:"launches"`
+	Op       string   `json:"op"`
+	Stage    string   `json:"stage"`
+	Key      Key      `json:"key"`
+	Launches []Launch `json:"launches"`
 }
 
 // OpPrice is an op's price in a step: its key, multiplicity and (G, H) per occurrence.
 type OpPrice struct {
-	Key  []float64 `json:"key"`
-	Rep  float64   `json:"rep"`
+	Key  Key     `json:"key"`
+	Rep  float64 `json:"rep"`
 	G, H float64
 }
 

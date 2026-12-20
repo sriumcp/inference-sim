@@ -91,6 +91,10 @@ type Shape struct {
 	In, Out                plan.Dtype
 	Flags                  uint32
 	Coll                   Collective
+	// Wide are a varlen call's call-wide extents, which a kernel that chooses its launch once per
+	// call reads beside the problem's own group: the longest query and key rows and the requests of
+	// the whole call (an attention problem; 0 elsewhere).
+	Wide [3]int64
 }
 
 // Load is what a context problem (attention) reads of the step's contexts: the exact totals and
