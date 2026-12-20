@@ -220,6 +220,12 @@ func New(in Inputs) (*Core, error) {
 		s.grids[k] = g
 	}
 	s.bounds, s.boundsOK = in.Layers.Ops.DecodeBounds()
+	if !s.boundsOK {
+		// Fast by construction (DESIGN_R4 §2.9): every operator prices decoders from their
+		// sufficient statistics, so operators that cannot are a design violation, refused here,
+		// never a per-request fallback.
+		return nil, &MissingLayerError{5, "operators that price decoders from their totals (op.Lowerer.DecodeBounds declared it cannot)"}
+	}
 	dense := map[int]int32{}
 	for _, segs := range [][]segment{s.target, s.draft} {
 		for i := range segs {
@@ -435,6 +441,13 @@ func (c *Core) StepEstimateInto(b kernel.Batch, e *kernel.StepEstimate) {
 func (c *Core) read(b kernel.Batch) {
 	if !c.boundsOK && b.Decodes.Count > 0 {
 		panic(fmt.Errorf("layer 5 (operators): the batch states decoders as totals, but the operators declared they cannot price them so (DecodeBounds)"))
+	}
+	if d := &b.Decodes; d.Width > 1 || len(d.Rows) > 0 || d.Draft != nil {
+		// Verify-width totals (a speculating engine's steady drafters) are not lowered: the
+		// operators price one-token decoders from totals, and a drafting plan is refused at
+		// construction by Handles; a batch that states them anyway is refused, never priced as
+		// one-token decoders.
+		panic(&MissingLayerError{5, "operators for decoders stated by verify-width totals (DecodeTotals.Width, Rows, Draft)"})
 	}
 	var uses op.Feature
 	if b.TailFrom > 0 || b.TailPadTokens > 0 {

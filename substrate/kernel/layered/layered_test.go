@@ -257,27 +257,33 @@ type batchField struct {
 	// tail fields are read only of a batch with no decoders as totals (a tail trims each
 	// request's rows, which totals cannot state: kernel.Batch.Validate)
 	tail bool
+	// refused fields are not lowered: a batch that sets one is refused naming Layer 5
+	// (verify-width totals, DESIGN_R4 §2.9), never priced as if it did not.
+	refused bool
 }
 
 var batchFields = map[string]batchField{
-	"Reqs":              {true, func(b *kernel.Batch) { b.Reqs = append(b.Reqs, kernel.ReqShape{Scheduled: 40, PromptLen: 100}) }, false},
-	"DecodeThreshold":   {false, func(b *kernel.Batch) { b.DecodeThreshold += 7 }, false},
-	"SMBudget":          {true, func(b *kernel.Batch) { b.SMBudget = 77 }, false},
-	"PadTokens":         {true, func(b *kernel.Batch) { b.PadTokens += 3 }, false},
-	"GroupTokens":       {true, func(b *kernel.Batch) { b.GroupTokens = 8 * (b.Tokens() + b.PadTokens) }, false},
-	"DraftPaddedTokens": {true, func(b *kernel.Batch) { b.DraftPaddedTokens += 16 }, false},
-	"SkipDrafts":        {true, func(b *kernel.Batch) { b.SkipDrafts = !b.SkipDrafts }, false},
-	"TailFrom":          {true, func(b *kernel.Batch) { b.TailFrom = 2 }, true},
-	"TailPadTokens":     {true, func(b *kernel.Batch) { b.TailFrom, b.TailPadTokens = 2, 5 }, true},
-	"ExpertRankTokens":  {true, func(b *kernel.Batch) { b.ExpertRankTokens += 9 }, false},
+	"Reqs":              {true, func(b *kernel.Batch) { b.Reqs = append(b.Reqs, kernel.ReqShape{Scheduled: 40, PromptLen: 100}) }, false, false},
+	"DecodeThreshold":   {false, func(b *kernel.Batch) { b.DecodeThreshold += 7 }, false, false},
+	"SMBudget":          {true, func(b *kernel.Batch) { b.SMBudget = 77 }, false, false},
+	"PadTokens":         {true, func(b *kernel.Batch) { b.PadTokens += 3 }, false, false},
+	"GroupTokens":       {true, func(b *kernel.Batch) { b.GroupTokens = 8 * (b.Tokens() + b.PadTokens) }, false, false},
+	"DraftPaddedTokens": {true, func(b *kernel.Batch) { b.DraftPaddedTokens += 16 }, false, false},
+	"SkipDrafts":        {true, func(b *kernel.Batch) { b.SkipDrafts = !b.SkipDrafts }, false, false},
+	"TailFrom":          {true, func(b *kernel.Batch) { b.TailFrom = 2 }, true, false},
+	"TailPadTokens":     {true, func(b *kernel.Batch) { b.TailFrom, b.TailPadTokens = 2, 5 }, true, false},
+	"ExpertRankTokens":  {true, func(b *kernel.Batch) { b.ExpertRankTokens += 9 }, false, false},
 	"Decodes.Count": {true, func(b *kernel.Batch) {
 		b.Decodes.Count++
 		b.Decodes.Context += 100
 		b.Decodes.Longest = max(b.Decodes.Longest, 100)
-	}, false},
-	"Decodes.Context": {false, func(b *kernel.Batch) { b.Decodes.Context++ }, false},
-	"Decodes.Longest": {false, func(b *kernel.Batch) { b.Decodes.Longest++; b.Decodes.Context++ }, false},
-	"Decodes.Bounded": {false, func(b *kernel.Batch) { b.Decodes.Bounded[0]++ }, false},
+	}, false, false},
+	"Decodes.Context": {false, func(b *kernel.Batch) { b.Decodes.Context++ }, false, false},
+	"Decodes.Longest": {false, func(b *kernel.Batch) { b.Decodes.Longest++; b.Decodes.Context++ }, false, false},
+	"Decodes.Bounded": {false, func(b *kernel.Batch) { b.Decodes.Bounded[0]++ }, false, false},
+	"Decodes.Width":   {false, func(b *kernel.Batch) { b.Decodes.Width = 3 }, false, true},
+	"Decodes.Rows":    {false, func(b *kernel.Batch) { b.Decodes.Rows = []int64{1} }, false, true},
+	"Decodes.Draft":   {false, func(b *kernel.Batch) { b.Decodes.Draft = &kernel.DecodeTotals{Count: 1} }, false, true},
 }
 
 // GIVEN every field of kernel.Batch (enumerated by reflection, so a new field fails until it is
@@ -319,6 +325,12 @@ func TestEveryBatchFieldReachesExactlyTheKeysThatReadIt(t *testing.T) {
 			b := from
 			b.Reqs, b.Decodes.Bounded = slices.Clone(from.Reqs), slices.Clone(from.Decodes.Bounded)
 			f.perturb(&b)
+			if f.refused {
+				if !refusedAtLayer5(func() { c.read(b) }) {
+					t.Fatalf("trial %d: %s was read, not refused naming Layer 5", trial, n)
+				}
+				continue
+			}
 			if err := b.Validate(); err != nil {
 				t.Fatalf("%s: the perturbation is invalid: %v", n, err)
 			}
@@ -337,6 +349,17 @@ func TestEveryBatchFieldReachesExactlyTheKeysThatReadIt(t *testing.T) {
 	if pp := c.in.Plan; pp.Graphs.Decode == pp.Graphs.Other {
 		t.Fatal("the launch must differ by step for the counts to carry it")
 	}
+}
+
+// refusedAtLayer5 reports whether f panics with a MissingLayerError naming Layer 5.
+func refusedAtLayer5(f func()) (refused bool) {
+	defer func() {
+		var m *MissingLayerError
+		e, _ := recover().(error)
+		refused = errors.As(e, &m) && m.Layer == 5
+	}()
+	f()
+	return false
 }
 
 // countsSeen is the stand-in operators, recording the counts each token-count call was given.
