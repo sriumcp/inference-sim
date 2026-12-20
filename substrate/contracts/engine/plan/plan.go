@@ -1101,7 +1101,7 @@ func (w WeightOffload) Valid() error {
 var ForwardRoles = []string{
 	RoleLinear, RoleRotary, RoleKVWrite, RoleAttention, RoleRouter, RoleExperts, RoleAllReduceNorm,
 	RoleEmbedding, RoleFinalNorm, RoleLMHead, RoleLogitsGather, RoleSampler, RolePrepareInputs, RoleHost,
-	RoleQKNorm, RoleGateFP32,
+	RoleQKNorm, RoleGateFP32, RoleMLAAttention, RoleMLANorms, RoleGatedMLP, RoleMLAKVWrite,
 }
 
 // The Forward roles.
@@ -1122,6 +1122,10 @@ const (
 	RoleHost          = "host"           // the step's host actions outside any launch (plan.HostActions)
 	RoleQKNorm        = "qk_norm"        // an RMSNorm over the full q and k width across tensor-parallel ranks
 	RoleGateFP32      = "gate_fp32"      // a routed MoE layer's gate GEMM over fp32 weights (tiered kernels)
+	RoleMLAAttention  = "mla_attention"  // latent (MLA) attention: absorbed decode path and MHA prefill path
+	RoleMLANorms      = "mla_norms"      // MLA's q_a and kv_a RMSNorms over the latent projections
+	RoleGatedMLP      = "gated_mlp"      // a dense gated MLP (gate-up GEMM, act-and-mul, down GEMM), optionally on a side stream
+	RoleMLAKVWrite    = "mla_kv_write"   // the KV-cache write of one latent row per token (concat_and_cache_mla)
 )
 
 // HostCount is a number of host actions by class (EXPERIMENTAL, DESIGN_R4 Layer 6 and

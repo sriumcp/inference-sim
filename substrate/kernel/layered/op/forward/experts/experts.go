@@ -46,7 +46,21 @@ var (
 	// activation quantization its block-FP8 path runs.
 	TritonMoE = Row{"vllm-csrc", "triton.moe[jit]"}
 	Quant     = Row{"vllm-csrc", "_C.per_token_group_fp8_quant"}
+	// Humming is the Humming kernels' row (HummingIndexedExperts: a compressed-tensors WNA16 MoE on
+	// compute capability 9.0, fused_moe/oracle/int_wna16.py:165-187 and quantization/utils/humming/
+	// priority.py:11-49@3b3ffc97); its launch sequence is Marlin's (round 3, step/recipes/_arch_kimi.py:
+	// 20-27: align, w13, activation, w2, sum; Layer 4 prices the GEMMs with Marlin's configuration).
+	Humming = Row{"humming-kernels", "humming[jit]"}
 )
+
+// Int4G32 is the compressed-tensors int4 weight with one bf16 scale per 32 elements (Kimi-K2.5's
+// routed experts, quantization_config group_size 32).
+var Int4G32 = units.QuantFormat{PayloadBits: 4, ScaleBits: 16, BlockElements: 32}
+
+// RouterGrouped is the entry's Shape.Heads for the grouped top-k router (use_grouped_topk,
+// GroupedTopKRouter, fused_moe/router/router_factory.py:172-215@3b3ffc97); 0 is topk_softmax and 1
+// sigmoid with a correction bias (triton.go).
+const RouterGrouped = 2
 
 // Row is a kernel row's library and variant.
 type Row struct{ Library, Variant string }
@@ -86,11 +100,16 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 	if (Row{l.KernelImpl.Library, l.KernelImpl.Variant}) == TritonMoE {
 		return triton(o, l, t, k, n, h, e, g, dst)
 	}
-	if l.Shape.Format != MXFP4 {
-		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): weight format %+v has no lowering (MXFP4 only)", l.Layer, l.Shape.Format)
+	in, wflags := plan.DtypeMXFP4, uint32(0)
+	switch l.Shape.Format {
+	case MXFP4:
+	case Int4G32:
+		in, wflags = plan.DtypeINT4, mm.FlagScaleG32
+	default:
+		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): weight format %+v has no lowering (MXFP4, int4 group 32)", l.Layer, l.Shape.Format)
 	}
 	gemm := func(row facts.RowID, nn, kk int64, down bool) op.Problem {
-		s := motif.Shape{M: t, N: nn, K: kk, Batch: k, Groups: e, In: plan.DtypeMXFP4, Out: plan.DtypeBF16, Flags: g}
+		s := motif.Shape{M: t, N: nn, K: kk, Batch: k, Groups: e, In: in, Out: plan.DtypeBF16, Flags: g | wflags}
 		if down {
 			s.Flags |= mm.FlagDown
 		}
@@ -106,7 +125,10 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 			gemm(row, 2*ip, h, false), gemm(row, h, ip, true),
 			problem(row, dispatch.ProblemReduction, motif.Shape{M: t, N: h, Batch: k, Flags: g}))
 		return dst, nil
-	case Marlin:
+	case Marlin, Humming:
+		if in == plan.DtypeMXFP4 && (Row{l.KernelImpl.Library, l.KernelImpl.Variant}) == Humming {
+			return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): the Humming row is lowered for WNA16 weights", l.Layer)
+		}
 		return marlin(o, l, t, k, n, h, e, g, gemm, dst)
 	}
 	return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d) names row %s %s, which no expert lowering runs",
@@ -121,6 +143,9 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 func marlin(o *forward.Lowerer, l *plan.LoweredLayer, t, k, n, h, e int64, g uint32,
 	gemm func(facts.RowID, int64, int64, bool) op.Problem, dst []op.Problem) ([]op.Problem, error) {
 	ip, hp := roundUp(n, 128), roundUp(h, 256)
+	if l.Shape.Format != MXFP4 {
+		ip, hp = n, h // the MXFP4 oracle's padding; a WNA16 weight is used as stored
+	}
 	rRoute, err := o.RowFor(Routing.Library, Routing.Variant)
 	if err != nil {
 		return dst, err
@@ -138,6 +163,9 @@ func marlin(o *forward.Lowerer, l *plan.LoweredLayer, t, k, n, h, e int64, g uin
 		dst = append(dst, stream(rEw, t*hp, t*h*bf16, t*hp*bf16, 0, 0, g))
 	}
 	route := motif.Shape{M: t, Batch: k, Groups: e, Flags: g}
+	if l.Shape.Heads == RouterGrouped {
+		route.Flags |= mm.FlagGroupedTopk
+	}
 	rows := t * k
 	dst = append(dst,
 		problem(rRoute, dispatch.ProblemReduction, route),
