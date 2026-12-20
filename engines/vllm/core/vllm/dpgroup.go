@@ -115,6 +115,8 @@ type dpIter struct {
 	// and steady totals (nil for none) of the batches it ran (dpgroup_delta.go).
 	steady [][]bool
 	totals []*kernel.DecodeTotals
+	// counts are each rank's steady decoders under deltas (RankSteady).
+	counts []int
 }
 
 // dpOpen is the iteration under way: every rank's step record, and which ranks' steps wait on

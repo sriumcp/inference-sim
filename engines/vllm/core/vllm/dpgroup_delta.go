@@ -30,8 +30,10 @@ import (
 // the group's steady set there, and the rank lists them in its next batch (Engine.sitOut). This
 // keeps the contract's rule that a steady decoder was run by the previous non-empty batch.
 //
-// Under external or hybrid balancing a router drives each rank's endpoint view (dprankview) through
-// the full methods, so such a group offers no deltas.
+// The form is the same whoever balances: under hybrid balancing the group is still driven as one
+// engine, and under external balancing each rank's endpoint view (dprankview) answers for its
+// rank, the leader's view stepping the group by these methods and the host splitting each
+// iteration's delta by rank (RankSteady).
 
 // DPTotalsPricer prices a lockstep iteration of a data-parallel group whose ranks state steady
 // decoders by totals: DPPricer's StepTimesAcrossDP and the class splits of the ranks' listed
@@ -48,12 +50,9 @@ type dpDelta struct {
 	on bool
 }
 
-// DeltaReady implements engine.DeltaGate: the group is driven as one engine (internal balancing),
-// its pricer prices a lockstep iteration from totals, and every rank offers deltas.
+// DeltaReady implements engine.DeltaGate: the group's pricer prices a lockstep iteration from
+// totals, and every rank offers deltas.
 func (g *DPGroup) DeltaReady() bool {
-	if g.balancing != "" {
-		return false
-	}
 	if _, ok := g.pricer.(DPTotalsPricer); !ok {
 		return false
 	}
@@ -91,9 +90,6 @@ func (g *DPGroup) ScheduleDelta(now engine.Time) (engine.Batch, error) {
 		if g.started() {
 			return engine.Batch{}, errors.New("vllm: ScheduleDelta after Schedule: a group is driven by deltas for its whole life or not at all")
 		}
-		if g.balancing != "" {
-			return engine.Batch{}, errors.New("vllm: ScheduleDelta of a group whose ranks a router drives (external or hybrid balancing)")
-		}
 		g.delta.on = true
 		for _, r := range g.ranks {
 			r.e.startDeltas()
@@ -121,6 +117,10 @@ func (it *dpIter) rankDelta(i, ranks int, e *Engine, rb engine.Batch, steady *en
 	}
 	it.steady[i], it.totals[i] = e.delta.take()
 	if d := rb.Steady; d != nil {
+		if it.counts == nil {
+			it.counts = make([]int, ranks)
+		}
+		it.counts[i] = d.Count
 		steady.Count += d.Count
 		steady.Joined = append(steady.Joined, d.Joined...)
 		steady.Left = append(steady.Left, d.Left...)
@@ -128,6 +128,18 @@ func (it *dpIter) rankDelta(i, ranks int, e *Engine, rb engine.Batch, steady *en
 			steady.Width = d.Width // every rank verifies the same drafts
 		}
 	}
+}
+
+// RankSteady is, for the iteration id in flight, each rank's steady decoders (SteadyDelta.Count):
+// a host that keeps one report per rank (external balancing's endpoint views) splits the group's
+// delta by rank with it. Nil for an iteration not in flight or one that states none.
+func (g *DPGroup) RankSteady(id engine.BatchID) []int {
+	for _, it := range g.inflight {
+		if it.id == id && it.counts != nil {
+			return slices.Clone(it.counts)
+		}
+	}
+	return nil
 }
 
 // steadyOf is rank i's steady marks of the iteration, nil when it states none.
