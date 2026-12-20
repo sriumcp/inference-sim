@@ -42,9 +42,17 @@ func TestDeltaBatchesPriceAsTheirFullForms(t *testing.T) {
 		}
 	}
 	for _, g := range []string{"../../../testdata/kernel/direct/*mtp*.yaml", "../../../examplescenarios/*mtp*.yaml",
-		"../../../testdata/scenarios/glm-5-h200-tp8-mtp3.yaml", "../../../testdata/kernel/*.yaml"} {
+		"../../../testdata/scenarios/glm-5-h200-tp8-mtp3.yaml", "../../../testdata/kernel/*.yaml",
+		// Data-parallel groups (DPGroup), plain and DP+EP: each lockstep iteration priced from its
+		// ranks' listed rows and steady totals with the group's padding (DPTotalsPricer).
+		"../../../testdata/kernel/aisimulate/*-dp[0-9]*.yaml", "../../../testdata/bytegate/scenarios/*-dp[0-9]*.yaml",
+		"../../../testdata/kernel/direct/*-dp[0-9]*.yaml"} {
 		m, _ := filepath.Glob(g)
-		paths = append(paths, m...)
+		for _, p := range m {
+			if !slices.Contains(paths, p) {
+				paths = append(paths, p)
+			}
+		}
 	}
 	Register()
 	priced, drafters := 0, 0

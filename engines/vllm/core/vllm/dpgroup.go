@@ -7,12 +7,14 @@
 package vllm
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	"github.com/inference-sim/inference-sim/substrate/contracts/metrics"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/fields"
 	"github.com/inference-sim/inference-sim/substrate/load"
@@ -94,6 +96,8 @@ type DPGroup struct {
 	// events to endpoint k's sink; a Removed or Cleared event names no request, so it cannot be
 	// routed from the batch split and must carry its rank from here. Reset at each Complete.
 	lastKVEvents [][]engine.KVEvent
+	// delta is the delta capability's state (dpgroup_delta.go).
+	delta dpDelta
 }
 
 // rankState is one rank: its scheduler, its engine core and the requests it serves.
@@ -107,6 +111,10 @@ type dpIter struct {
 	id    engine.BatchID
 	batch engine.Batch
 	rank  map[int]core.Batch
+	// steady and totals are, under deltas, each rank's steady marks (by its batch's Order index)
+	// and steady totals (nil for none) of the batches it ran (dpgroup_delta.go).
+	steady [][]bool
+	totals []*kernel.DecodeTotals
 }
 
 // dpOpen is the iteration under way: every rank's step record, and which ranks' steps wait on
@@ -288,6 +296,14 @@ func (g *DPGroup) add(r engine.Request, now engine.Time, route func() (int, erro
 // running, or when no rank has work. An iteration that runs no tokens on any rank is not in
 // flight: its dummy batches are priced, and the group steps again when they end.
 func (g *DPGroup) Schedule(now engine.Time) (engine.Batch, error) {
+	if g.delta.on {
+		return engine.Batch{}, errors.New("vllm: Schedule of a group driven by deltas")
+	}
+	return g.schedulePublic(now)
+}
+
+// schedulePublic is Schedule, and ScheduleDelta once the group is driven by deltas.
+func (g *DPGroup) schedulePublic(now engine.Time) (engine.Batch, error) {
 	// Each rank's offload tiers take the call's instant, and each rank's p2p tier runs a round of
 	// its poll thread when its interval has passed, as Engine.Schedule does for an engine's one tier
 	// (offloadtiers_p2p.go). vLLM gives every DP replica a p2p tier of its own
@@ -332,6 +348,10 @@ func (g *DPGroup) schedule(now engine.Time) (engine.Batch, error) {
 	// output, whose skip_drafts is false (SchedulerOutput.make_empty,
 	// vllm/v1/worker/gpu/model_runner.py:964-998@3b3ffc97), so it keeps the group drafting.
 	skipDrafts := true
+	var steady *engine.SteadyDelta
+	if g.delta.on {
+		steady = &engine.SteadyDelta{}
+	}
 	for i, st := range steps {
 		e := g.ranks[i].e
 		executed := false
@@ -347,6 +367,13 @@ func (g *DPGroup) schedule(now engine.Time) (engine.Batch, error) {
 				it.rank[i] = cb
 				executed = true
 				skipDrafts = skipDrafts && rb.SkipDrafts
+				if g.delta.on {
+					it.rankDelta(i, len(g.ranks), e, rb, steady)
+				}
+			} else if g.delta.on {
+				// A schedule that runs no tokens states no steady decoder: its marks go back.
+				s, t := e.delta.take()
+				e.delta.recycle(pendingBatch{steady: s, totals: t})
 			}
 			it.batch.Preempted = append(it.batch.Preempted, rb.Preempted...)
 			g.rankPreempted[i] += len(rb.Preempted)
@@ -380,6 +407,9 @@ func (g *DPGroup) schedule(now engine.Time) (engine.Batch, error) {
 		fins := e.takeEmptyFinished()
 		it.batch.Finished = append(it.batch.Finished, fins...)
 		g.retire(fins)
+	}
+	if g.delta.on {
+		g.finishDelta(it, steady)
 	}
 	it.batch.SkipDrafts = skipDrafts && !it.batch.Empty()
 	if !it.batch.Empty() {
@@ -457,6 +487,10 @@ func queuedTokens(e *Engine) bool {
 // StepTime prices the iteration: the slowest rank's forward pass (engine.SlowestRank). A DPPricer prices
 // each rank's batch with the group's padding; another pricer prices each rank's batch alone.
 func (g *DPGroup) StepTime(b engine.Batch) engine.Duration {
+	if per, totals, ok := g.dpTotals(b); ok {
+		d, _ := engine.Slowest(g.dpTotalsPricer().StepTimesAcrossDPTotals(per, totals))
+		return d
+	}
 	return engine.SlowestRank(g.rankBatches(b), g.pricer, g.pricer.StepTime)
 }
 
@@ -464,6 +498,13 @@ func (g *DPGroup) StepTime(b engine.Batch) engine.Duration {
 func (g *DPGroup) inFlight(r int, id string) bool {
 	for _, it := range g.inflight {
 		if cb, ok := it.rank[r]; ok {
+			if cb.Out.Scheduled == nil {
+				// The event-driven decode path builds no map (sched.Scheduler.SetFast).
+				if slices.Contains(cb.Out.Order, id) {
+					return true
+				}
+				continue
+			}
 			if _, sched := cb.Out.Scheduled[id]; sched {
 				return true
 			}
@@ -481,6 +522,14 @@ func (g *DPGroup) rankBatches(b engine.Batch) []engine.Batch {
 // and update_from_output, the batch being that rank's oldest queued one (Core.StepEnd). The
 // iteration under way whose ranks waited on these outputs then ends (endStep).
 func (g *DPGroup) Complete(id engine.BatchID, outcome engine.Outcome, end engine.Time) (engine.Result, error) {
+	if g.delta.on {
+		return engine.Result{}, errors.New("vllm: Complete of a group driven by deltas")
+	}
+	return g.completePublic(id, outcome, end)
+}
+
+// completePublic is Complete, and CompleteDelta once the group is driven by deltas.
+func (g *DPGroup) completePublic(id engine.BatchID, outcome engine.Outcome, end engine.Time) (engine.Result, error) {
 	idx := -1
 	for i, it := range g.inflight {
 		if it.id == id {
@@ -523,7 +572,7 @@ func (g *DPGroup) Complete(id engine.BatchID, outcome engine.Outcome, end engine
 		if waited {
 			base = g.open.steps[i].Step
 		}
-		rr, _ := e.apply(cb, nil, outcome, end, func() []sched.Finished {
+		rr, _ := e.apply(cb, it.steadyOf(i), outcome, end, func() []sched.Finished {
 			step = e.core.StepEnd(base)
 			return step.Finished
 		})
@@ -532,6 +581,12 @@ func (g *DPGroup) Complete(id engine.BatchID, outcome engine.Outcome, end engine
 		}
 		for k, v := range rr.Emitted {
 			res.Emitted[k] = v
+		}
+		if rr.Steady != nil {
+			if res.Steady == nil {
+				res.Steady = &engine.SteadyResult{}
+			}
+			res.Steady.Except = append(res.Steady.Except, rr.Steady.Except...)
 		}
 		res.FirstTokens = append(res.FirstTokens, rr.FirstTokens...)
 		res.Finished = append(res.Finished, rr.Finished...)
@@ -566,6 +621,13 @@ func (g *DPGroup) Complete(id engine.BatchID, outcome engine.Outcome, end engine
 			delete(g.rankOf, id)
 			delete(g.abortedOn, id)
 		}
+	}
+	if g.delta.on {
+		if res.Steady == nil {
+			res.Steady = &engine.SteadyResult{}
+		}
+		slices.Sort(res.Steady.Except)
+		g.recycleDelta(it)
 	}
 	sort.Strings(res.FirstTokens)
 	sort.Slice(res.Finished, func(i, j int) bool { return res.Finished[i].ID < res.Finished[j].ID })

@@ -50,6 +50,14 @@ type DPClassStepPricer interface {
 
 // StepTimeClasses implements engine.ClassPriced for the group: the step's price (StepTime) and its class times (StepClassNanos), from one estimate of each rank when the pricer can give both.
 func (g *DPGroup) StepTimeClasses(b engine.Batch) (engine.Duration, map[string]int64) {
+	if per, totals, ok := g.dpTotals(b); ok {
+		times, ranks := g.dpTotalsPricer().StepTimesClassesAcrossDPTotals(per, totals)
+		var worst engine.Duration
+		for _, d := range times {
+			worst = max(worst, d)
+		}
+		return max(worst, 1), slowestClasses(ranks)
+	}
 	p, ok := g.pricer.(DPClassStepPricer)
 	if !ok {
 		return g.StepTime(b), g.StepClassNanos(b)
@@ -65,6 +73,9 @@ func (g *DPGroup) StepTimeClasses(b engine.Batch) (engine.Duration, map[string]i
 // StepClassNanos implements engine.ClassTimed for the group: the step takes the slowest rank's time, so its classes are the slowest rank's (the rank whose class times sum highest; the first
 // of equals). nil when the pricer states none.
 func (g *DPGroup) StepClassNanos(b engine.Batch) map[string]int64 {
+	if per, totals, ok := g.dpTotals(b); ok {
+		return slowestClasses(g.dpTotalsPricer().StepClassNanosAcrossDPTotals(per, totals))
+	}
 	per := g.rankBatches(b)
 	var ranks []map[string]int64
 	if p, ok := g.pricer.(DPClassPricer); ok {
