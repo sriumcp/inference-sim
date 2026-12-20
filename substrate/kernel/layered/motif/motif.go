@@ -91,6 +91,10 @@ type Shape struct {
 	In, Out                plan.Dtype
 	Flags                  uint32
 	Coll                   Collective
+	// HostFrames is the Python frames of the host work riding on the problem (motifs.Host,
+	// motifs.KVStore), kept apart from its operations and views so that θ can price them apart
+	// (t_frame, an optional HostCPU term; PREREG3 amendment 4).
+	HostFrames int64
 }
 
 // Load is what a context problem (attention) reads of the step's contexts: the exact totals and

@@ -18,8 +18,11 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/waves"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
 
+	kcsa "github.com/inference-sim/inference-sim/engines/vllm/kernels/csa"
+
 	// The forward roles and motif families register themselves.
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/coll"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/csa"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gate"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gemm"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/mla"
@@ -28,6 +31,7 @@ import (
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/sampling"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/attention"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/coll"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/csa"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/experts"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/gate"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/linear"
@@ -71,7 +75,7 @@ func layers(p *plan.PoolPlan) (layered.Layers, error) {
 		Facts:    moe.Facts{Next: motifs.FactFree{}},
 		Costs:    motifs.Coster{},
 		Prices:   waves.Pricer{},
-		Dispatch: rules.Chooser{mlarules.Set(), fa3.Set(), cache.Set(), allreduce.Set(), moe.Rules(), ncclsel.Set(), cublas.Set(), fp8linear.Rules(), fixed.Set(), rules.Streaming},
+		Dispatch: kcsa.Chooser{Next: rules.Chooser{mlarules.Set(), fa3.Set(), cache.Set(), allreduce.Set(), moe.Rules(), ncclsel.Set(), cublas.Set(), fp8linear.Rules(), fixed.Set(), rules.Streaming}},
 		Ops:      ops,
 	}, nil
 }

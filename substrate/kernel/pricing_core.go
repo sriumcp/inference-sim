@@ -49,15 +49,28 @@ type Layered struct {
 	split  int // len(today's bounds): Decodes.Bounded[:split] is today's, [split:] the layered core's
 	bounds []kernel.DecodeBound
 	ok     bool
+	// draftOK is whether both cores price verifies stated by width totals (DraftDecodeBounds).
+	draftOK bool
 }
 
 // NewLayered is today's core k with its step time priced by core.
 func NewLayered(k *Kernel, core *layered.Core) *Layered {
-	tb, tok := k.DecodeBounds()
+	_, tok := k.DecodeBounds()
+	// Today's drafting bounds equal its DecodeBounds when it does not draft; when it drafts,
+	// DecodeBounds refuses and a caller states width totals against DraftDecodeBounds. Both
+	// lists are today's drafting bounds followed by the layered core's, split at one place.
+	tb, dok := k.DraftDecodeBounds()
 	lb, lok := core.DecodeBounds()
-	l := &Layered{Kernel: k, core: core, split: len(tb), ok: tok && lok}
+	l := &Layered{Kernel: k, core: core, split: len(tb), ok: tok && lok, draftOK: dok && lok}
 	l.bounds = append(append(l.bounds, tb...), lb...)
 	return l
+}
+
+// DraftDecodeBounds implements kernel.DraftTotaler over both cores: today's drafting bounds, then
+// the layered core's, and whether both price width totals. Embedding alone would answer today's
+// list only, and the layered core would read a misaligned part of Decodes.Bounded.
+func (l *Layered) DraftDecodeBounds() ([]kernel.DecodeBound, bool) {
+	return append([]kernel.DecodeBound(nil), l.bounds...), l.draftOK
 }
 
 // Clone is a kernel sharing l's cores and memo tables, with the layered core's own scratch.
@@ -74,12 +87,22 @@ func (l *Layered) DecodeBounds() ([]kernel.DecodeBound, bool) {
 
 // own is b with its bounded sums cut to today's (own(b, true)) or the layered core's.
 func (l *Layered) own(b kernel.Batch, today bool) kernel.Batch {
-	if bd := b.Decodes.Bounded; len(bd) >= l.split {
-		if today {
-			b.Decodes.Bounded = bd[:l.split]
-		} else {
-			b.Decodes.Bounded = bd[l.split:]
+	cut := func(xs []int64) []int64 {
+		if len(xs) < l.split {
+			return xs
 		}
+		if today {
+			return xs[:l.split]
+		}
+		return xs[l.split:]
+	}
+	b.Decodes.Bounded, b.Decodes.Rows = cut(b.Decodes.Bounded), cut(b.Decodes.Rows)
+	if d := b.Decodes.Draft; d != nil && today {
+		// Today's core prices the drafter's pass from these totals; the layered core does not read
+		// them (op.Shape.Verifies), so only today's gets a copy, cut to its bounds.
+		dd := *d
+		dd.Bounded, dd.Rows = cut(d.Bounded), cut(d.Rows)
+		b.Decodes.Draft = &dd
 	}
 	return b
 }

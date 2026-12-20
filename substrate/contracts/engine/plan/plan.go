@@ -428,6 +428,15 @@ type LoweredLayer struct {
 	// launch. Today's cost model ignores both.
 	Role  string
 	Eager bool
+	// Join, Stream and StreamMaxTokens are the layer's multi-stream structure (EXPERIMENTAL, read only
+	// by the layered pricing core, DESIGN_R4 Layer 6, §4): Join is true where the forward waits for
+	// its auxiliary streams before this entry (an event join), so the entries from it to the next
+	// join are one overlap region; Stream is the device stream the entry's launches run on (0: the
+	// default stream), and StreamMaxTokens the most padded tokens at which it does (above them the
+	// entry runs on the default stream; 0: at every size). Today's cost model ignores them.
+	Join            bool
+	Stream          int
+	StreamMaxTokens int
 }
 
 // KernelImpl names the exact kernel that runs a primitive. The coefficient registry's lookup
@@ -1101,7 +1110,10 @@ func (w WeightOffload) Valid() error {
 var ForwardRoles = []string{
 	RoleLinear, RoleRotary, RoleKVWrite, RoleAttention, RoleRouter, RoleExperts, RoleAllReduceNorm,
 	RoleEmbedding, RoleFinalNorm, RoleLMHead, RoleLogitsGather, RoleSampler, RolePrepareInputs, RoleHost,
-	RoleQKNorm, RoleGateFP32, RoleMLAAttention, RoleMLANorms, RoleGatedMLP, RoleMLAKVWrite,
+	RoleQKNorm, RoleGateFP32,
+	RoleHyperConn, RoleHyperHead, RoleAllReduce, RoleTokenStream, RoleCompressor, RoleIndexerQuery,
+	RoleSparseIndexer, RoleSparseMLA, RoleGroupedOProj, RoleSparseMetadata,
+	RoleMLAAttention, RoleMLANorms, RoleGatedMLP, RoleMLAKVWrite,
 }
 
 // The Forward roles.
@@ -1122,10 +1134,21 @@ const (
 	RoleHost          = "host"           // the step's host actions outside any launch (plan.HostActions)
 	RoleQKNorm        = "qk_norm"        // an RMSNorm over the full q and k width across tensor-parallel ranks
 	RoleGateFP32      = "gate_fp32"      // a routed MoE layer's gate GEMM over fp32 weights (tiered kernels)
-	RoleMLAAttention  = "mla_attention"  // latent (MLA) attention: absorbed decode path and MHA prefill path
-	RoleMLANorms      = "mla_norms"      // MLA's q_a and kv_a RMSNorms over the latent projections
-	RoleGatedMLP      = "gated_mlp"      // a dense gated MLP (gate-up GEMM, act-and-mul, down GEMM), optionally on a side stream
-	RoleMLAKVWrite    = "mla_kv_write"   // the KV-cache write of one latent row per token (concat_and_cache_mla)
+	// The compressed sparse attention and hyper-connection family (DeepSeek-V4's forward).
+	RoleHyperConn      = "hyper_conn"      // a hyper-connection mix before a sub-block (pre or post+pre)
+	RoleHyperHead      = "hyper_head"      // the hyper-connection stream's expansion and final head mix, once a step
+	RoleAllReduce      = "allreduce"       // a hidden-state all-reduce with no fused norm
+	RoleTokenStream    = "token_stream"    // a per-token streaming kernel (norm, rope, quantize, insert, copy)
+	RoleCompressor     = "compressor"      // a KV compressor: partial-state save and the compress/store of ratio boundaries
+	RoleIndexerQuery   = "indexer_query"   // the sparse indexer's query rope and quantization
+	RoleSparseIndexer  = "sparse_indexer"  // the sparse indexer's logits and top-k over the compressed keys
+	RoleSparseMLA      = "sparse_mla"      // sparse MLA attention over the window and compressed caches
+	RoleGroupedOProj   = "grouped_o_proj"  // the grouped output projection's inverse rope, quantization and batched GEMM
+	RoleSparseMetadata = "sparse_metadata" // the sparse attention metadata the step builds eagerly
+	RoleMLAAttention   = "mla_attention"   // latent (MLA) attention: absorbed decode path and MHA prefill path
+	RoleMLANorms       = "mla_norms"       // MLA's q_a and kv_a RMSNorms over the latent projections
+	RoleGatedMLP       = "gated_mlp"       // a dense gated MLP (gate-up GEMM, act-and-mul, down GEMM), optionally on a side stream
+	RoleMLAKVWrite     = "mla_kv_write"    // the KV-cache write of one latent row per token (concat_and_cache_mla)
 )
 
 // HostCount is a number of host actions by class (EXPERIMENTAL, DESIGN_R4 Layer 6 and
