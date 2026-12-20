@@ -16,7 +16,10 @@
 // sha256 9bb5d2fd8513010ef72c21a24e87b217b9a4b91912b2dd603103985b339fdf25)
 // also requires nvidia-nccl-cu13==2.30.7: that is the pip install. SGLang's release image
 // reinstalls NCCL 2.31.2 (docker/Dockerfile:23,531-535@c4af57ff), whose tuner is rewritten
-// (src/tuning/*); Select refuses that version rather than answer for it.
+// (src/tuning/*, src/enqueue/enqueue.cc ncclGetAlgoInfo). That release is ported beside
+// 2.30.7 from tag v2.31.2-1 (commit 7b83616df3ae082a1f32bb74c27458bfe8153a13): Topology.Version
+// selects it, and its constants and branches cite `src/<file>:<line>@v2.31.2-1` (see BASIS.md for
+// every behavioural difference). Any other version is refused.
 //
 // The time this package returns is NCCL's internal estimate (the value
 // topoGetAlgoInfo stores in ncclSimInfo.estimatedTime, enqueue.cc:2067); it
@@ -25,13 +28,22 @@ package nccl
 
 import "fmt"
 
-// Version2307 is the only NCCL release this port covers (see package doc).
+// Version2307 is the NCCL release pip installs with torch for vLLM 0.35.0 and
+// SGLang 1.0.0 (see package doc).
 const Version2307 = "2.30.7"
 
-// tag is appended to every citation.
-const tag = "@v2.30.7-1"
+// Version2312 is the NCCL release SGLang 1.0.0's image reinstalls
+// (docker/Dockerfile:23,531-535@c4af57ff). These two are the only versions covered.
+const Version2312 = "2.31.2"
 
-func cite(fileLine string) string { return fileLine + tag }
+// tag and tag2312 are appended to every citation of the respective release.
+const (
+	tag     = "@v2.30.7-1"
+	tag2312 = "@v2.31.2-1"
+)
+
+func cite(fileLine string) string     { return fileLine + tag }
+func cite2312(fileLine string) string { return fileLine + tag2312 }
 
 // Op is an NCCL collective. The zero value is invalid.
 type Op int
@@ -332,7 +344,7 @@ type Graph struct {
 // the communicator. Ranks are homogeneous: every node has RanksPerNode
 // GPUs of one compute capability (minCompCap == maxCompCap).
 type Topology struct {
-	Version      string // must be Version2307
+	Version      string // Version2307 or Version2312; anything else is an error
 	NNodes       int    // comm->nNodes
 	RanksPerNode int    // comm->localRanks == comm->maxLocalRanks
 	CompCap      int    // e.g. 90 (sm_90, H100/H200), 100 (sm_100, B200)
@@ -364,6 +376,11 @@ type Topology struct {
 	// NetDeviceOffload is comm->netDeviceType != NCCL_NET_DEVICE_HOST
 	// (IB and socket transports report HOST, src/transport/net_ib/init.cc:562@v2.30.7-1).
 	NetDeviceOffload bool
+	// MinNetBwGBs is comm->minNetBw: the smallest bandwidth (GB/s) of any network
+	// device local to a rank, reduced over ranks (src/init.cc:1522,1539@v2.31.2-1).
+	// Only Version2312 reads it, in the NVLSTree size correction on ARM
+	// (src/tuning/nvls.cc:159-165@v2.31.2-1); 2.30.7 ignores it. Zero is allowed.
+	MinNetBwGBs float64
 }
 
 // Input is one collective call.

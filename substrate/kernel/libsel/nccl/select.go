@@ -21,9 +21,11 @@ func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalidInput, fmt.Sprintf(format, args...))
 }
 
-// Select returns the algorithm and protocol NCCL 2.30.7's default tuner
-// picks for one collective call, with NCCL's internal time estimate,
-// the channel/warp counts, the full cost table and the source lines used.
+// Select returns the algorithm and protocol NCCL's default tuner picks for
+// one collective call under Topology.Version (2.30.7 or 2.31.2), with NCCL's
+// internal time estimate, the channel/warp counts, the full cost table and
+// the source lines used. The short-circuits below are the same in both
+// releases (taskAppend, src/enqueue/enqueue.cc:3259,3269-3275,3282-3284@v2.31.2-1).
 func Select(in Input) (Choice, error) {
 	if err := validateCall(in); err != nil {
 		return Choice{}, err
@@ -60,9 +62,13 @@ func Select(in Input) (Choice, error) {
 	for a := Algorithm(0); a < numAlgos; a++ {
 		for p := Protocol(0); p < numProtos; p++ {
 			v := table[a][p]
+			enabled := v != algoProtoIgnore && v >= 0
+			if m.v2312 { // a result is valid only with timeUs > 0, src/tuning/cost_model.cc:476-478@v2.31.2-1
+				enabled = v > 0
+			}
 			ch.Candidates = append(ch.Candidates, Candidate{
 				Algorithm: a, Protocol: p,
-				Enabled:             v != algoProtoIgnore && v >= 0,
+				Enabled:             enabled,
 				NCCLEstimatedTimeUs: float64(v),
 				BusBwGBs:            float64(m.bandwidths[coll][a][p]),
 				LatencyUs:           float64(m.latencies[coll][a][p]),
@@ -71,13 +77,21 @@ func Select(in Input) (Choice, error) {
 	}
 
 	var minTime float32
-	ch.Algorithm, ch.Protocol, minTime = argmin(&table)
+	if m.v2312 {
+		ch.Algorithm, ch.Protocol, minTime = argmin2312(&table)
+	} else {
+		ch.Algorithm, ch.Protocol, minTime = argmin(&table)
+	}
 	if ch.Algorithm == AlgoNone || ch.Protocol == ProtoNone { // enqueue.cc:2052-2065
 		return Choice{}, fmt.Errorf("%w for %s", ErrNoAlgorithm, in.Op)
 	}
 	ch.NCCLEstimatedTimeUs = float64(minTime) // enqueue.cc:2048,2067
 	ch.NChannels, ch.NWarps = m.channelsAndWarps(ch.Algorithm, ch.Protocol, nBytes)
-	ch.Citations = citationsFor(ch.Algorithm, ch.Protocol, in)
+	if m.v2312 {
+		ch.Citations = citationsFor2312(ch.Algorithm, ch.Protocol, in)
+	} else {
+		ch.Citations = citationsFor(ch.Algorithm, ch.Protocol, in)
+	}
 	return ch, nil
 }
 
@@ -95,6 +109,27 @@ func argmin(table *[numAlgos][numProtos]float32) (Algorithm, Protocol, float32) 
 			}
 			if table[a][p] >= 0.0 && table[a][p] < minTime { // enqueue.cc:2038-2042
 				algo, proto, minTime = a, p, table[a][p]
+			}
+		}
+	}
+	return algo, proto, minTime
+}
+
+// argmin2312 ports ncclTuningSelectBestTuning, src/tuning/tuning.cc:153-167@v2.31.2-1.
+// ncclTuningComputeAllTunings pushes each valid result to the FRONT of a list
+// in ascending id order (tuning.cc:130-142, 32-39), id = algo*NCCL_NUM_PROTOCOLS
+// + proto (src/tuning/tuning_general.cc:211-214), and the scan keeps the first
+// strictly smaller time: ties go to the HIGHER (algorithm, protocol) index,
+// the reverse of 2.30.7. Only results with timeUs > 0 are in the list
+// (src/tuning/cost_model.cc:476-478).
+func argmin2312(table *[numAlgos][numProtos]float32) (Algorithm, Protocol, float32) {
+	minTime := float32(math.MaxFloat32) // FLT_MAX, tuning.cc:155
+	algo, proto := AlgoNone, ProtoNone
+	for a := Algorithm(numAlgos - 1); a >= 0; a-- {
+		for p := Protocol(numProtos - 1); p >= 0; p-- {
+			v := table[a][p]
+			if v > 0 && v < minTime { // tuning.cc:161
+				algo, proto, minTime = a, p, v
 			}
 		}
 	}
@@ -124,17 +159,41 @@ func (m *model) costTable(in Input, coll int, nBytes int64) [numAlgos][numProtos
 		if a == AlgoNVLS && m.nNodes > 1 { // enqueue.cc:2008 (collNetSupport != 1)
 			continue
 		}
-		if a == AlgoPAT && in.Op == ReduceScatter && (dop == devPreMulSum || dop == devSumPostDiv) { // enqueue.cc:2010-2012
+		// enqueue.cc:2010-2012. 2.31.2 has no such rule for one rank per node
+		// (src/tuning/pat.cc:80-100@v2.31.2-1 excludes only multi-RPN PAT, not modelled).
+		if a == AlgoPAT && in.Op == ReduceScatter && (dop == devPreMulSum || dop == devSumPostDiv) && !m.v2312 {
+			continue
+		}
+		// 2.31.2: NVLS AllGather/ReduceScatter also need the NVLS graph to have
+		// at most NCCL_MAX_NVLS_ARITY channels (src/tuning/nvls.cc:142-146@v2.31.2-1).
+		if m.v2312 && a == AlgoNVLS && in.Op != AllReduce && in.Topology.NVLS.NChannels > maxNVLSArity {
 			continue
 		}
 		for p := Protocol(0); p < numProtos; p++ {
-			table[a][p] = m.algoTime(coll, a, p, nBytes)              // enqueue.cc:2014
-			if in.DataType.isFP8() && a == AlgoRing && m.nRanks > 8 { // enqueue.cc:2017-2020
+			table[a][p] = m.algoTime(coll, a, p, nBytes) // enqueue.cc:2014
+			if m.fp8Penalty(in) && a == AlgoRing {       // enqueue.cc:2017-2020
 				table[a][p] *= 1024.0
 			}
 		}
 	}
 	return table
+}
+
+// fp8Penalty reports whether NCCL relegates deep fp8 rings
+// (src/enqueue.cc:2017-2020@v2.30.7-1; ncclTuningGetTime,
+// src/tuning/tuning_general.cc:55-64@v2.31.2-1). In 2.31.2 the port follows
+// the datatype the tuner sees: AllGather and Broadcast tasks carry ncclInt8
+// (src/enqueue/enqueue.cc:2745-2749@v2.31.2-1), so they take no penalty. The
+// 2.30.7 port keeps its existing behaviour (penalty on any fp8 op) unchanged;
+// see BASIS.md.
+func (m *model) fp8Penalty(in Input) bool {
+	if !in.DataType.isFP8() || m.nRanks <= 8 {
+		return false
+	}
+	if m.v2312 && (in.Op == AllGather || in.Op == Broadcast) {
+		return false
+	}
+	return true
 }
 
 // nvlsSupported ports ncclNvlsSupported, src/include/device.h:587-602@v2.30.7-1.
@@ -272,8 +331,8 @@ func validateCall(in Input) error {
 		return invalid("bytes %d not a multiple of the element size %d", in.Bytes, es)
 	}
 	t := in.Topology
-	if t.Version != Version2307 {
-		return invalid("NCCL version %q not covered (only %s)", t.Version, Version2307)
+	if t.Version != Version2307 && t.Version != Version2312 {
+		return invalid("NCCL version %q not covered (only %s and %s)", t.Version, Version2307, Version2312)
 	}
 	if in.NRanks < 1 {
 		return invalid("nRanks %d < 1", in.NRanks)
@@ -320,6 +379,9 @@ func validateTopology(t Topology) error {
 	if t.TreePattern < TreePatternBalanced || t.TreePattern > TreePatternTree {
 		return invalid("unknown tree pattern %d", int(t.TreePattern))
 	}
+	if t.MinNetBwGBs < 0 || math.IsNaN(t.MinNetBwGBs) || t.MinNetBwGBs > 1e6 {
+		return invalid("minNetBw %g outside [0, 1e6]", t.MinNetBwGBs)
+	}
 	if t.CommChannels < 1 || t.CommChannels > maxChannels {
 		return invalid("comm nChannels %d outside [1, %d]", t.CommChannels, maxChannels)
 	}
@@ -354,4 +416,35 @@ func validateTopology(t Topology) error {
 		return invalid("NVLS graph/channels given without NVLS support (init.cc:1453 zeroes them)")
 	}
 	return nil
+}
+
+// citationsFor2312 lists the v2.31.2-1 source lines a 2.31.2 choice used.
+func citationsFor2312(a Algorithm, p Protocol, in Input) []string {
+	c := []string{
+		cite2312("src/enqueue/enqueue.cc:2097-2164"),     // ncclGetAlgoInfo: nBytes, general-kernel mask
+		cite2312("src/enqueue/enqueue.cc:485-486"),       // per-call nvlsSupport
+		cite2312("src/tuning/tuning.cc:126-167"),         // compute all, select best (ties -> higher id)
+		cite2312("src/tuning/cost_model.cc:296-376"),     // enable matrix, LL128 rule
+		cite2312("src/tuning/cost_model.cc:461-488"),     // valid iff timeUs > 0
+		cite2312("src/tuning/tuning_general.cc:52-65"),   // ncclTuningGetTime, fp8 penalty
+		cite2312("src/tuning/tuning_general.cc:86-113"),  // maxThreads, thread thresholds
+		cite2312("src/tuning/tuning_general.cc:140-198"), // nChannels / nWarps
+		cite2312("src/tuning/cost_model.cc:141-226"),     // constants, tree correction table
+	}
+	switch a {
+	case AlgoRing:
+		c = append(c, cite2312("src/tuning/ring.cc:21-90"), cite2312("src/tuning/ring.cc:92-118"))
+	case AlgoTree:
+		c = append(c, cite2312("src/tuning/tree.cc:11-61"), cite2312("src/tuning/tree.cc:63-82"))
+	case AlgoNVLS, AlgoNVLSTree:
+		c = append(c, cite2312("src/tuning/nvls.cc:19-125"), cite2312("src/tuning/nvls.cc:127-168"),
+			cite2312("src/include/device.h:608-623"))
+	case AlgoPAT:
+		c = append(c, cite2312("src/tuning/pat.cc:15-25"), cite2312("src/tuning/pat.cc:27-78"),
+			cite2312("src/tuning/pat.cc:80-101"))
+	}
+	if p == ProtoLL128 {
+		c = append(c, cite2312("src/tuning/cost_model.cc:116-138"))
+	}
+	return c
 }
