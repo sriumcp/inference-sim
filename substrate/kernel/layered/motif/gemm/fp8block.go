@@ -1,6 +1,6 @@
 // Original to blis. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2, Layer 3).
 // Ports breadth/lower_gemm.py gemm() for gemm_dtype fp8_block with kernel_source
-// FlashInferFp8BlockScaledMMKernel and DeepGemmFp8BlockScaledMMKernel (the main launch, _struct's ilp,
+// FlashInferFp8BlockScaledMMKernel, DeepGemmFp8BlockScaledMMKernel and CutlassFp8BlockScaledMMKernel (the main launch, _struct's ilp,
 // promotion ops and multicast, and the act_quant launch from gemm_hw._lowered's quant_pass), with
 // gemm_hw.py phi's U2, at round 3 (88021c79a), in the step context step/compose.py sets (cold weights:
 // every byte from HBM, as for the cuBLAS motif in this package).
@@ -30,7 +30,18 @@ const (
 	KernelFP8Quant1x128 facts.KernelID = 13
 	// KernelFP8GroupQuant is vLLM's per_token_group_quant_8bit_register_kernel (group 128).
 	KernelFP8GroupQuant facts.KernelID = 14
+	// KernelFP8Blockwise is vLLM's CUTLASS 3.x sm90 blockwise GEMM, cutlass_3x_gemm_fp8_blockwise
+	// (csrc/quantization/w8a8/cutlass/c3x/scaled_mm_blockwise_sm90_fp8_dispatch.cuh@3b3ffc97), with
+	// 1 x 128 activation groups and 128 x 128 weight blocks. Instance: Tile {BM, BN, 128} as compiled,
+	// Algo ScaledMMAlgo(cluster M, cluster N, swap AB).
+	KernelFP8Blockwise facts.KernelID = 113
 )
+
+// FlagBlockScaled marks an fp8 GEMM problem on the _C.cutlass_scaled_mm row whose operands carry
+// block scales (1 x 128 activation groups, 128 x 128 weight blocks): ops.cutlass_scaled_mm then runs
+// the blockwise kernel, not the per-token one (csrc/quantization/w8a8/cutlass/scaled_mm_entry.cu and
+// c3x/scaled_mm_sm90_fp8.cu: the scale shapes choose it).
+const FlagBlockScaled uint32 = 1 << 8
 
 // The cluster codes of KernelFP8DeepGEMM's Instance.Algo.
 const (
@@ -142,6 +153,33 @@ func DeepGEMM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFa
 	return append(dst, fp8Main(tiles, bm, bn, motifs.Cdiv(k, FP8BK), mcA, mcB, ilp, m, n, fp8U2(m, n, k), &s)), nil
 }
 
+// Blockwise is KernelFP8Blockwise for Shape {M tokens, N, K, In fp8, Out bf16, Flags FlagGraph |
+// FlagBlockScaled}: with swap AB the kernel computes D^T, so the tiles are ceil(N/BM) x ceil(M/BN)
+// (lowering/vllm_fp8_linear.py cutlass_fp8_block_configs: kernel_m N, kernel_n M); ilp 1 (both the
+// cooperative and the ping-pong mainloop wait<0> then promote, lower_gemm.py _struct and its header),
+// two promotion operations per accumulator element and k-block (pops 2), and the cluster's A share
+// along N, B share along M (mcA = cluster N, mcB = cluster M). Occupancy is one CTA per SM, as round 3
+// takes it; the shipped Layer 2 facts of both instances agree (384 threads at 168 registers, 64512 of
+// the SM's 65536: substrate/registry/kernelfacts/vllm-csrc-3b3ffc977c2acdaebfd3b02ac61ad88584266408.json.gz,
+// _C.cutlass_scaled_mm sm_90a; engines/vllm/kernels/scaledmm checks it), so the motif reads no facts.
+func Blockwise(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
+	m, n, k, err := fp8Shape(&s)
+	if err != nil {
+		return dst, err
+	}
+	bm, bn := int64(inst.Tile[0]), int64(inst.Tile[1])
+	if bm <= 0 || bn <= 0 || inst.Tile[2] != FP8BK {
+		return dst, fmt.Errorf("layer 3 (cost): blockwise tile %v", inst.Tile)
+	}
+	cm, cn, swap := scaledMMAlgo(inst.Algo)
+	km, kn := m, n
+	if swap {
+		km, kn = n, m
+	}
+	tiles := motifs.Cdiv(km, bm) * motifs.Cdiv(kn, bn)
+	return append(dst, fp8Main(tiles, bm, bn, motifs.Cdiv(k, FP8BK), cn, cm, 1, m, n, fp8U2(m, n, k), &s)), nil
+}
+
 // quantShape is a quant problem's rows and depth: Shape {M rows, K the row's elements, In bf16, Out
 // fp8, Flags FlagGraph}; K a multiple of the group.
 func quantShape(s *motif.Shape) (m, k int64, err error) {
@@ -197,4 +235,5 @@ func init() {
 	motifs.Register(KernelFP8DeepGEMM, DeepGEMM)
 	motifs.Register(KernelFP8Quant1x128, Quant1x128)
 	motifs.Register(KernelFP8GroupQuant, GroupQuant)
+	motifs.Register(KernelFP8Blockwise, Blockwise)
 }

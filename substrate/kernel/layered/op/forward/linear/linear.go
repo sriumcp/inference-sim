@@ -23,6 +23,15 @@
 //
 // Block-FP8 shapes: the GEMM is {M tokens, N, K, In fp8, Out bf16}, the quantization {M rows, K, In
 // bf16, Out fp8} (motif/gemm fp8block.go), with N % 64 and K % 128 (vllm/utils/flashinfer.py:1424-1446).
+//
+// A block-FP8 entry that names ScaledMMRow runs CutlassFp8BlockScaledMMKernel (scaled_mm/cutlass.py:267-332
+// @3b3ffc97), which the engine selects when the two kernels before it are unsupported (the engine
+// lowering decides; vllm/model_executor/kernels/linear/__init__.py:528-540): QuantFP8 (group 1 x 128,
+// column-major scales, :270-276) as vLLM's per_token_group_fp8_quant on GroupQuantRow, then
+// ops.cutlass_scaled_mm with the group scales on the entry's row, at every M (no torch.cond). The GEMM
+// carries gemm.FlagBlockScaled, which tells the row's Layer 4 rule that the scales are block scales.
+// A block-FP8 entry that names DeepGEMMRow runs DeepGemmFp8BlockScaledMMKernel: the same quantization,
+// then DeepGEMM fp8_gemm_nt, at every M.
 package linear
 
 import (
@@ -32,6 +41,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/units"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+	mgemm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gemm"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
 )
@@ -59,6 +69,8 @@ var (
 	FlashInferRow = Row{"flashinfer", "fp8_blockscale_gemm_sm90[jit]"}
 	DeepGEMMRow   = Row{"deep_gemm", "fp8_gemm_nt[jit]"}
 	GroupQuantRow = Row{"vllm-csrc", "_C.per_token_group_fp8_quant"}
+	// ScaledMMRow is CUTLASS scaled_mm, which a per-channel fp8 entry and a block-FP8 entry both name.
+	ScaledMMRow = Row{"vllm-csrc", "_C.cutlass_scaled_mm"}
 )
 
 // swapRows is the dynamic kernel's switch (scaled_mm/flashinfer.py:309@3b3ffc97: input.shape[0] < 32).
@@ -80,9 +92,12 @@ func gemm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, m int64, dst [
 	if l.Shape.N <= 0 || l.Shape.K <= 0 {
 		return dst, fmt.Errorf("layer 5 (operators): %s entry (layer %d) has N %d, K %d", l.Role, l.Layer, l.Shape.N, l.Shape.K)
 	}
-	// A per-channel format of depth 16384 has the size of FP8Block128; the block-FP8 entry names
-	// FlashInferRow, which tells them apart.
-	if l.Shape.Format == FP8PerChannel(l.Shape.K) && (Row{l.KernelImpl.Library, l.KernelImpl.Variant}) != FlashInferRow {
+	row := Row{l.KernelImpl.Library, l.KernelImpl.Variant}
+	// A per-channel format of depth 16384 has the size of FP8Block128. A block-FP8 entry naming
+	// FlashInferRow or DeepGEMMRow is told apart by its row; on ScaledMMRow, which both run, the entry
+	// is read as per-channel, and the engine lowering refuses to state a block-FP8 CUTLASS entry of
+	// that depth (engines/vllm core/lowering fp8BlockLinearRow).
+	if l.Shape.Format == FP8PerChannel(l.Shape.K) && row != FlashInferRow && row != DeepGEMMRow {
 		// The activation arrives fp8 with per-token scales (quantized by the producing kernel or an
 		// act_quant entry); the entry's row runs the scaled GEMM.
 		s := motif.Shape{M: m, N: int64(l.Shape.N), K: int64(l.Shape.K), In: plan.DtypeFP8, Out: plan.DtypeBF16,
@@ -103,6 +118,10 @@ func gemm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, m int64, dst [
 // fp8Block is the block-FP8 entry's two problems at m rows (see the package comment).
 func fp8Block(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, m int64, dst []op.Problem) ([]op.Problem, error) {
 	n, k := int64(l.Shape.N), int64(l.Shape.K)
+	switch (Row{l.KernelImpl.Library, l.KernelImpl.Variant}) {
+	case ScaledMMRow, DeepGEMMRow:
+		return quantThenGEMM(o, l, c, max(m, 1), n, k, dst)
+	}
 	if n%64 != 0 || k%128 != 0 {
 		return dst, fmt.Errorf("layer 5 (operators): %s entry (layer %d): block-FP8 N %d, K %d (N %% 64, K %% 128; vLLM picks another kernel)", l.Role, l.Layer, n, k)
 	}
@@ -127,6 +146,25 @@ func fp8Block(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, m int64, d
 	return append(dst,
 		op.Problem{Row: qRow, Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemElementwise, Shape: qs}},
 		op.Problem{Row: gRow, Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemGEMM, Shape: gs}}), nil
+}
+
+// quantThenGEMM is a block-FP8 entry on ScaledMMRow or DeepGEMMRow: the group quantization on
+// GroupQuantRow, then the entry's GEMM (block-scaled on ScaledMMRow), at m rows.
+func quantThenGEMM(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, m, n, k int64, dst []op.Problem) ([]op.Problem, error) {
+	qRow, err := o.RowFor(GroupQuantRow.Library, GroupQuantRow.Variant)
+	if err != nil {
+		return dst, err
+	}
+	g := forward.GraphFlag(l, c.Launch)
+	gf := g
+	if (Row{l.KernelImpl.Library, l.KernelImpl.Variant}) == ScaledMMRow {
+		gf |= mgemm.FlagBlockScaled
+	}
+	return append(dst,
+		op.Problem{Row: qRow, Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemElementwise,
+			Shape: motif.Shape{M: m, K: k, In: plan.DtypeBF16, Out: plan.DtypeFP8, Flags: g}}},
+		op.Problem{Row: o.Row(l), Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemGEMM,
+			Shape: motif.Shape{M: m, N: n, K: k, In: plan.DtypeFP8, Out: plan.DtypeBF16, Flags: gf}}}), nil
 }
 
 func init() {

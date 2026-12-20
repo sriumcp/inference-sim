@@ -1,6 +1,7 @@
 package latencykernel
 
 import (
+	"math"
 	"time"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -96,6 +97,11 @@ func (l *Layered) own(b kernel.Batch, today bool) kernel.Batch {
 		}
 		return xs[l.split:]
 	}
+	if !today && b.ExpertRankTokens == 0 {
+		// The busiest expert-parallel rank today's core prices reaches the layered core as the
+		// batch's drawn load (DESIGN_R4 §2.8.8): one busiest rank, two cores.
+		b.ExpertRankTokens = l.Kernel.expertRankRows(l.own(b, true))
+	}
 	b.Decodes.Bounded, b.Decodes.Rows = cut(b.Decodes.Bounded), cut(b.Decodes.Rows)
 	if d := b.Decodes.Draft; d != nil && today {
 		// Today's core prices the drafter's pass from these totals; the layered core does not read
@@ -137,3 +143,26 @@ func (l *Layered) Provenance() []kernel.CoefficientOrigin {
 }
 
 var _ kernel.Kernel = (*Layered)(nil)
+
+// expertRankRows is the token-expert rows the busiest expert-parallel rank's experts receive in
+// step b, exactly as today's core prices that rank (step.go priceLayers: the routed tokens, with
+// the data-parallel funnel, times top-k times the rank's expert share, times routingAt's
+// busiest-rank factor): the same balls-in-bins expectation or resolved routing profile, not a
+// second model of it. 0 (evenly loaded) without expert parallelism or routed experts. It reads
+// the step and never draws (INV-6).
+func (k *Kernel) expertRankRows(b kernel.Batch) int {
+	if k.layout.ExpertWidth <= 1 || (k.routing == nil && !k.ballsInBins) {
+		return 0
+	}
+	for i := range k.plan.Layers {
+		l := &k.plan.Layers[i]
+		if l.ExpertFLOPsPerTokenPerExpert <= 0 || l.TopK <= 0 {
+			continue
+		}
+		s := k.shapeOf(b)
+		routed := s.tokensF * s.funnel
+		tok, _ := k.routingAt(&s, routed, l.TopK)
+		return int(math.Round(routed * float64(l.TopK) * k.geom(l).share * tok))
+	}
+	return 0
+}
