@@ -425,5 +425,5 @@ class GridSims:
                 out[cid] = None
                 continue
             out[cid] = {m: math.exp((1 - f) * math.log(a[cid][m]) + f * math.log(b[cid][m]))
-                        for m in a[cid] if a[cid].get(m) and b[cid].get(m)}
+                        for m in METRICS if a[cid].get(m) and b[cid].get(m)}
         return out
