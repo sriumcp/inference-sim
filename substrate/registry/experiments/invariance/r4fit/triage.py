@@ -75,6 +75,9 @@ SENSITIVE = 0.02        # a family is sensitive to a direction if its median |ti
 HOST_CRIT, GPU_CRIT = 0.5, 0.1
 X_PRECONDITION = 0.05   # amendment 6 rule 6: no open lowering error above 5% in the host-critical rows
 REGIME_METRICS = ("median_itl_ms", "median_ttft_ms")
+# Diagnostic cells: run and differentiated, but not like-for-like, so never in the decomposition, the precondition
+# or a fit (amendment 6 rule 4(a)); reported beside them (coordinator lead: MiniMax TP4 low-concurrency ITL).
+DIAG = r"^ix-minimax-m2\.5-v0\.2[12]\.0-tp4-"
 
 
 def sign_of(units):
@@ -243,6 +246,74 @@ def implied_host_shift(pairs, min_dh=0.1):
     return [(ea - eb) / (ha - hb) for ea, ha, eb, hb in pairs if abs(ha - hb) >= min_dh]
 
 
+def precondition(rows, X=X_PRECONDITION, min_total=0.7):
+    """PREREG3 amendment 6, rules 4(b)-(c), 6 and 9, on rows that carry the residual e after the triage's
+    θ-consistent shift. Rule 6: within a family, host-critical rows on a minority host-CPU cluster whose
+    median e differs from the majority cluster's by more than 2σ of the source floor are excluded (and
+    reported). Rule 9: (a) at least two families keep host-critical rows; (b) no (family, source, version,
+    metric) set of host-critical rows has a Huber-mean e above X in |log|."""
+    hc = [x for x in rows if x["h"] >= HOST_CRIT and x.get("theta_total", 1.0) >= min_total]
+    excluded = []
+    for f in sorted({x["family"] for x in hc}):
+        by = {}
+        for x in hc:
+            if x["family"] == f and x.get("clusters") and len(x["clusters"]) == 1:
+                by.setdefault(x["clusters"][0], []).append(x)
+        if len(by) < 2:
+            continue
+        major = max(by, key=lambda c: len(by[c]))
+        m0 = float(np.median([x["e"] for x in by[major]]))
+        for c, xs in by.items():
+            if c == major:
+                continue
+            m1 = float(np.median([x["e"] for x in xs]))
+            tol = 2 * max(x["sigma"] for x in xs)
+            if abs(m1 - m0) > tol:
+                excluded.append({"family": f, "cluster": c, "majority": major, "n": len(xs),
+                                 "median_e": m1, "majority_median_e": m0, "tol": tol})
+    drop = {(e["family"], e["cluster"]) for e in excluded}
+    keep = [x for x in hc if not (x.get("clusters") and len(x["clusters"]) == 1 and (x["family"], x["clusters"][0]) in drop)]
+    sets = {}
+    for x in keep:
+        sets.setdefault((x["family"], x["source"], x["version"], x["metric"]), []).append(x)
+    table = []
+    for g, xs in sorted(sets.items()):
+        e = np.array([x["e"] for x in xs])
+        w = np.array([1.0 / (x["sigma"] ** 2 + SIGMA_MODEL ** 2) for x in xs])
+        size = huber_location(e, w)
+        table.append({"family": g[0], "source": g[1], "version": g[2], "metric": g[3], "n": len(xs), "size": size,
+                      "open": bool(abs(size) > X), "cells": sorted({x["cell"] for x in xs})})
+    fams = sorted({x["family"] for x in keep})
+    a_ok = len(fams) >= 2
+    b_ok = bool(table) and not any(t["open"] for t in table)
+    return {"X": X, "host_critical_rows": len(hc), "kept_rows": len(keep), "families": fams,
+            "cluster_excluded": excluded, "sets": table, "a_two_families": a_ok, "b_no_open_above_X": b_ok,
+            "holds": bool(a_ok and b_ok)}
+
+
+def diagnose(rows, dec, theta=None):
+    """Classify diagnostic rows (not like-for-like) after the gated θ-consistent shift:
+      - GPU lowering: host share <= 0.1, so no host term can move the metric;
+      - host: the residual is reachable through the host stream. Reported are the common host scale it needs
+        (e/h), and the t_frame alone it needs (e/D_frame); a needed scale outside the band, or one the other
+        host-critical family (its per-family host fit) does not share, is a count (L6) error, not θ;
+      - mixed otherwise (both)."""
+    hf = {f: sum(v[d] for d in HOST) for f, v in dec["per_family"].items()}
+    tpyop = theta["t_pyop"].value if theta else None
+    for x in rows:
+        x["e"] = x["r"] - float(np.dot(x["D"], [dec["consensus"][d] for d in DIR_NAMES]))
+        h, D = x["h"], x["D"]
+        x["regime"] = regime(h)
+        x["need_host_scale"] = float(math.exp(-x["e"] / h)) if h >= 0.05 else None   # multiply all host θ by this
+        fr = float(D[DIR_NAMES.index("t_frame")])
+        x["frame_share"] = fr
+        x["need_t_frame_us"] = (float(tpyop * math.exp(-x["e"] / fr)) if (tpyop and fr >= 0.05 and -x["e"] / fr > -50) else None)
+        x["other_family_host_fit"] = hf
+        x["class"] = ("GPU lowering (host not critical)" if h <= GPU_CRIT else
+                      "host stream (count or θ)" if h >= HOST_CRIT else "mixed")
+    return rows
+
+
 # ---------------------------------------------------------------------------------------------- Go runs
 def dev_ids(cells_file):
     ids = [l.split("id:")[1].strip() for l in open(os.path.join(J.REPO, cells_file)) if l.startswith("- id:")]
@@ -255,7 +326,7 @@ def dev_ids(cells_file):
     return out
 
 
-def base(blis, work, ix_rows, sgl_rows):
+def base(blis, work, ix_rows, sgl_rows, diag=DIAG):
     """Both cores at the committed θ on every dev cell: measured values, floors, scoreability."""
     cells, floors, coverage = [], {}, []
     for k, f in J.CELLS.items():
@@ -279,6 +350,12 @@ def base(blis, work, ix_rows, sgl_rows):
             J.dev_only(c["id"], c["model"], c["source"])
             e = (c["err"] or {}).get("layered") or {}
             ok = any(v is not None for v in e.values())
+            ue = (c.get("ungated_err") or {}).get("layered") or {}
+            if not ok and diag and re.match(diag, c["id"]) and any(v is not None for v in ue.values()):
+                d = J.Cell(c["id"], c["source"], c["model"], J.cell_version(c["id"]), c["measured"], k,
+                           (c["sims"] or {}).get("standard") or {}, (c["sims"] or {}).get("layered") or {})
+                d.diag = True
+                cells.append(d)
             std = (c["err"] or {}).get("standard") or {}
             coverage.append({"id": c["id"], "source": c["source"], "model": c["model"], "layered": ok,
                              "why": None if ok else str((c.get("why") or {}).get("layered", ""))[:200],
@@ -442,12 +519,20 @@ def summarize(path):
     P("\n## contrast clusters")
     for k, v in c["clusters"].items():
         P(f"| {k} | " + "; ".join(f"{cc}: n {d['n']} e {pct(d['e_median'])} h {d['h_median']:.2f}" for cc, d in v.items()) + " |")
+    P("\n## diagnostic rows (not like-for-like; not in the decomposition)")
+    for x in res.get("diag_rows", []):
+        D = x["D"]
+        P(f"| {x['cell']} | {SHORT[x['metric']]} | {pct(x['r'])} | {pct(x['e'])} | {x['h']:.2f} | {x['class']} | "
+          f"host {D[0]:.3f}/{D[1]:.3f}/{D[2]:.3f} gpu {D[3]:.3f}/{D[4]:.3f}/{D[5]:.3f}/{D[6]:.3f} | "
+          f"scale {x['need_host_scale'] if x['need_host_scale'] is None else round(x['need_host_scale'], 3)} | "
+          f"t_frame {x['need_t_frame_us'] if x['need_t_frame_us'] is None else round(x['need_t_frame_us'], 3)} |")
     P("\n## identifiability")
     P(json.dumps(res["identifiability"], indent=1))
     P("\n## precondition")
-    P(json.dumps({k: v for k, v in res["precondition"].items() if k != "open_above_X"}, indent=1))
-    for s in res["precondition"]["open_above_X"]:
-        P(f"  open: {s['family']} {s['source']} {s['version']} {SHORT[s['metric']]} {pct(s['size'])} n {s['n']}")
+    pc = res["precondition"]
+    P(json.dumps({k: v for k, v in pc.items() if k != "sets"}, indent=1))
+    for t in pc["sets"]:
+        P(f"| {t['family']} | {t['source']} | {t['version']} | {SHORT[t['metric']]} | {t['n']} | {pct(t['size'])} | {'OPEN' if t['open'] else 'ok'} |")
     P("\n## coverage")
     cov = {}
     for x in res["coverage"]:
@@ -493,23 +578,24 @@ def main():
             rows.append({"cell": c.id, "family": c.model, "source": c.source, "version": c.version, "metric": m,
                          "r": math.log(v0[c.id][m] / c.measured[m]), "D": D, "sigma": sig, "floor_kind": fk,
                          "J": Jm[(c.id, m)], "h": host_share(D), "theta_total": float(np.sum(D)),
-                         "clusters": hw.get(c.id), **parse_cell(c.id)})
+                         "clusters": hw.get(c.id), "diag": bool(getattr(c, "diag", False)), **parse_cell(c.id)})
+    diag_rows = [x for x in rows if x["diag"]]
+    rows = [x for x in rows if not x["diag"]]
     dec = decompose(rows)
+    diagnose(diag_rows, dec, theta)
     res = {"h": a.h, "cells": len(cells), "rows": len(rows), "v0_tie_max_abs_log": tie,
            "kinks": [list(k) for k in kinks], "floors": floors, "coverage": coverage, "cpu": cpu,
            "decomposition": {k: v for k, v in dec.items()}, "theta": {n: t.value for n, t in theta.items()},
            "binary_sha256": hashlib.sha256(open(blis, "rb").read()).hexdigest(),
-           "rows_detail": [{k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in x.items()} for x in rows]}
+           "rows_detail": [{k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in x.items()} for x in rows],
+           "diag_rows": [{k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in x.items()} for x in diag_rows]}
     res["identifiability"] = {
         "host_critical": identifiability([x["D"][:3] for x in rows if x["h"] >= HOST_CRIT]),
         "mixed_or_host": identifiability([x["D"][:3] for x in rows if x["h"] > GPU_CRIT]),
         "all": identifiability([x["D"][:3] for x in rows]),
         "public_host_rows": sorted(os.listdir(os.path.join(J.INV, "e2e", "host_rows")))
         if os.path.isdir(os.path.join(J.INV, "e2e", "host_rows")) else None}
-    hc = [s for s in dec["suspects"] if s["regime"] == "host-critical"]
-    res["precondition"] = {"X": X_PRECONDITION, "host_critical_rows": sum(1 for x in rows if x["h"] >= HOST_CRIT),
-                           "open_above_X": [s for s in hc if abs(s["size"]) > X_PRECONDITION],
-                           "holds": bool(hc) and not any(abs(s["size"]) > X_PRECONDITION for s in hc)}
+    res["precondition"] = precondition(rows)
     os.makedirs(os.path.dirname(a.json), exist_ok=True)
     json.dump(res, open(a.json, "w"), indent=1, default=float)
     log("written", a.json)

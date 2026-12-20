@@ -584,3 +584,20 @@ kernel S2 0.157->0.164; nvls_bw (5.36e5 B/us) and t_frame (8.09 us) fall outside
 worsens LOFO (0.140->0.191). Primary θ = kernel-only h200-r11a (sha256 ede85c93fa61b6591e1273cf5f24df648eb3ad978d8954ebebacdd69e1b8e502). Residuals go to their layers:
 gpt-oss ITL/TPOT +15-17% (Marlin MXFP4 experts at E128/K2880, FA3 decode at large B: L3/L4); DeepSeek-V4
 TTFT 65%, tput 51% (L5/L6); MiniMax-M2.5 TP4 not like-for-like (DEEP_GEMM / FlashInfer block-scale env), EP not lowered.
+
+## r4 residual triage and host-θ design (PREREG3 amendment 6), dev only — 2026-12-20
+
+Branch exp/r4-hostid; lowering as of 37c904c21. Amendment 6 (host θ identification) was frozen in 065d4acf8
+before any host fit; no host fit was run. Tool r4fit/triage.py: the Jacobian of 63 scoreable layered dev cells
+(252 rows) in 25 L1 terms, by central difference ±0.1 log through Go overlays. Report attrib/RESIDUAL_TRIAGE_R4.md;
+JSON r4fit/results/triage-r4.json.
+- Host-critical rows: 27 (DeepSeek-V4 26, MiniMax 1). gpt-oss host share 0 everywhere.
+- No host shift is attributable to θ (one family reaches it). Host classes: κ 129 (t_host/t_frame corr .95);
+  after the rule-5 tie t_frame := t_pyop, κ 4.8.
+- Precondition (rule 9, X 5%): **does not hold.** Open: DeepSeek-V4 v0.25.1 TTFT +8.2%, c128 TPOT +17.4%,
+  tput -17.8%; MiniMax TP8-EP c32 TTFT -54%.
+- Rule 6 excluded DeepSeek-V4 on h200-cw (Xeon 8562Y+): host-critical median +48% vs +4.0% on dgxc (8468).
+- Top lowering suspects: gpt-oss IX ITL +16.5..17.7% (A9 experts, all versions; exp/r4-gptoss); gpt-oss CI TTFT
+  -67% (A10 queue, not step pricing); MiniMax TP8-EP TTFT -29..-37% (EP comm path; exp/r4-w4d); DeepSeek-V4
+  v0.25.1 c128 ITL +31% (GPU-critical decode; exp/r4-w4d).
+- SGLang: no layered L2, so it is not triageable against θ.

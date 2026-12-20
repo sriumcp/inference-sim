@@ -168,3 +168,13 @@ Done:
 Open: the DSV4 DP-EP parity fixture against round 3 (fixtures.py --ep) was not generated. The input fusion of
 layer 0's norm and quant is not modelled for the CUTLASS linear. go test ./... failures are all pre-existing at
 37c904c21 (repocheck, stack, schemagen, prcheck, scripts, harness).
+
+
+## Host-ID RESUME (exp/r4-hostid)
+
+Done: PREREG3 amendment 6 (host θ identification; frozen 065d4acf8, before any host fit). r4fit/triage.py separates
+lowering errors from θ errors (Jacobian by Go overlays, Euler host share, per-family direction fits with a
+median-over-families θ shift; tests plant both kinds of error). Report: attrib/RESIDUAL_TRIAGE_R4.md.
+State: the precondition does not hold. Only DeepSeek-V4 is host-critical, its v0.25.1 high-concurrency rows are
+open, the MiniMax TP8-EP prefill is open, and public host rows have not landed. Re-run triage.py after each
+lowering fix (exp/r4-w4d, exp/r4-qwen host rows); run the host fit only when §7 of the report shows "holds".

@@ -96,6 +96,52 @@ class SeparatesThetaFromLowering(unittest.TestCase):
         self.assertEqual(out["attributable"]["t_pyop"], 1)
 
 
+def hrow(f, e, cluster="k1", metric="median_ttft_ms", version="v1"):
+    return {"cell": f"{f}-{cluster}-{e}", "family": f, "source": "inferencex", "version": version, "metric": metric,
+            "e": e, "h": 0.9, "theta_total": 1.0, "sigma": 0.005, "clusters": [cluster]}
+
+
+class Precondition(unittest.TestCase):
+    def test_one_family_never_holds(self):
+        p = T.precondition([hrow("a", 0.01), hrow("a", 0.0), hrow("b", 0.0, metric="median_itl_ms")][:2])
+        self.assertFalse(p["a_two_families"])
+        self.assertFalse(p["holds"])
+
+    def test_two_clean_families_hold_and_an_open_set_blocks(self):
+        rows = [hrow("a", 0.01), hrow("a", 0.02), hrow("b", -0.01), hrow("b", 0.0)]
+        self.assertTrue(T.precondition(rows)["holds"])
+        rows += [hrow("b", 0.12, version="v2"), hrow("b", 0.10, version="v2")]
+        p = T.precondition(rows)
+        self.assertFalse(p["holds"])
+        self.assertEqual([(t["family"], t["version"]) for t in p["sets"] if t["open"]], [("b", "v2")])
+
+    def test_minority_cluster_that_departs_is_excluded(self):
+        rows = [hrow("a", 0.01), hrow("a", 0.02), hrow("a", 0.0), hrow("a", 0.45, cluster="k2"),
+                hrow("b", 0.0), hrow("b", 0.01)]
+        p = T.precondition(rows)
+        self.assertEqual([(e["family"], e["cluster"]) for e in p["cluster_excluded"]], [("a", "k2")])
+        self.assertTrue(p["holds"])
+
+    def test_gpu_critical_rows_do_not_enter(self):
+        rows = [hrow("a", 0.0), hrow("b", 0.0), dict(hrow("b", 0.5, version="v9"), h=0.05)]
+        self.assertTrue(T.precondition(rows)["holds"])
+
+
+class Diagnose(unittest.TestCase):
+    def test_classes_and_needed_scales(self):
+        dec = T.decompose(synth())
+        host = np.zeros(len(D)); host[IDX["t_pyop"]] = 0.6; host[IDX["t_frame"]] = 0.3; host[IDX["memory"]] = 0.1
+        gpu = np.zeros(len(D)); gpu[IDX["compute"]] = 1.0
+        rows = [{"r": 0.5, "D": host, "h": 0.9}, {"r": 0.5, "D": gpu, "h": 0.0}]
+        a, b = T.diagnose(rows, dec)
+        self.assertEqual(a["class"], "host stream (count or θ)")
+        self.assertEqual(b["class"], "GPU lowering (host not critical)")
+        # a +e residual over host share h needs every host term scaled by exp(-e/h), i.e. cheaper
+        self.assertAlmostEqual(a["need_host_scale"], np.exp(-a["e"] / 0.9), places=9)
+        self.assertLess(a["need_host_scale"], 1.0)
+        self.assertIsNone(b["need_host_scale"])
+
+
 class Regime(unittest.TestCase):
     def test_host_share_is_euler_share(self):
         signs = {"t_host": 1.0, "t_pyop": 1.0, "eta_hbm": -1.0}
