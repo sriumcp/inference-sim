@@ -416,7 +416,7 @@ The driver opts in (`engine.SpeculativeDeltas`); today's Results are unchanged.
   (budgets of a few verifies, async and sync, acceptance 0..1, every batch, result, block and
   metric per step) and `TestDeltaBatchesPriceAsTheirFullForms` on the repository's MTP scenarios.
   Data-parallel vLLM groups state no deltas, speculative or not.
-- **Not done (SGLang).** The fast scheduler path (`sched/lazy.go`) still refuses speculation, so the
+- **SGLang (exp/spec-delta-sg, merged).** Attention-DP groups state steady drafters; the fast scheduler path runs verifies, with per-member page-crossing events. Formerly not done: the fast scheduler path (`sched/lazy.go`) still refuses speculation, so the
   scheduler lists its rows; only the totals and outcome are deltas. There is no per-member
   next-crossing heap for page crossings under a varying commit. DP-group speculative deltas are
   not covered.
