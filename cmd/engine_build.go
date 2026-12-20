@@ -30,6 +30,7 @@ import (
 	"github.com/inference-sim/inference-sim/engines/vllm/core/build"
 	"github.com/inference-sim/inference-sim/engines/vllm/core/kernelmodel"
 	cengine "github.com/inference-sim/inference-sim/engines/vllm/core/runconfig"
+	vllmmoe "github.com/inference-sim/inference-sim/engines/vllm/kernels/moe"
 	coreengine "github.com/inference-sim/inference-sim/engines/vllm/vllmengine"
 
 	"math"
@@ -2315,4 +2316,14 @@ func vllmEngineRoundTrip(block map[string]any) (map[string]any, error) {
 		return out, nil
 	}
 	return out, pool.Engine.Decode(&out)
+}
+
+// vllmTunedMoEConfigs are the tuned H200 fused-MoE config files the vLLM port's Triton selection reads,
+// which are those the pin ships (engines/vllm/kernels/moe TunedFiles).
+func vllmTunedMoEConfigs() map[string]bool {
+	out := map[string]bool{}
+	for _, n := range vllmmoe.TunedFiles() {
+		out[n] = true
+	}
+	return out
 }

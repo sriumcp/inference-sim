@@ -47,6 +47,13 @@ type Engine struct {
 	// mode NONE whatever was stated (vllm/config/vllm.py:1951-1953, 2175-2180@3b3ffc97),
 	// so no step replays a graph and none is fused by torch.compile. False is the default.
 	EnforceEager bool `yaml:"enforce_eager,omitempty"`
+	// CompilationMode is compilation_config.mode (vllm/config/compilation.py:36-49, 563@3b3ffc97): 0 or
+	// NONE, 1 or STOCK_TORCH_COMPILE, 2 or DYNAMO_TRACE_ONCE, 3 or VLLM_COMPILE, by number or name in any
+	// case (validate_mode_before, :1052-1068). Empty states nothing: vLLM resolves VLLM_COMPILE at the
+	// default optimization level, NONE where breakable CUDA graphs are on (vllm/config/vllm.py:936-960,
+	// 2010-2014@3b3ffc97). A mode other than VLLM_COMPILE without breakable graphs drops the piecewise
+	// half of cudagraph_mode (vllm/config/vllm.py:1250-1268@3b3ffc97).
+	CompilationMode string `yaml:"compilation_mode,omitempty"`
 	// MaxCUDAGraphCaptureSize is compilation_config.max_cudagraph_capture_size: the
 	// largest step, in tokens, a CUDA graph is captured for. A larger step runs eager,
 	// so with DSpark at K=5, where a decode step verifies 6 tokens per request, a size of
@@ -256,6 +263,12 @@ type Engine struct {
 	// or projector, so their weights are not resident. Tri-state: nil states nothing, which is
 	// vLLM's default, false. A text-only model has no MultiModalConfig and is unaffected.
 	LanguageModelOnly *bool `yaml:"language_model_only,omitempty"`
+	// MMEncoderTPMode is MultiModalConfig.mm_encoder_tp_mode (vllm/config/multimodal.py:419@3b3ffc97):
+	// "weights" shards each vision-tower layer over the tensor-parallel ranks, "data" keeps the whole
+	// tower on every rank and splits the images among them. A model whose class does not support data
+	// mode falls back to weights (vllm/config/model.py:912-924@3b3ffc97). Empty states nothing, which is
+	// vLLM's default, weights.
+	MMEncoderTPMode string `yaml:"mm_encoder_tp_mode,omitempty"`
 	// CPUOffloadGB is UVAOffloadConfig.cpu_offload_gb (vllm/config/offload.py:23@3b3ffc97): the GiB
 	// of model weights each GPU keeps in pinned host memory, read through UVA on every forward pass
 	// (vllm/model_executor/offloader/uva.py). Zero is unset, the engine default: nothing offloaded.

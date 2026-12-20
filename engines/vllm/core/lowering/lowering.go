@@ -636,6 +636,21 @@ func lower(in Input, eng vllmsettings.Settings, g *model.Graph, sp *model.Specul
 				"(vllm/config/vllm.py:2175-2180@3b3ffc97)")
 		graphMode = "NONE"
 	}
+	// A stated compilation mode or breakable-graph env resolves as VllmConfig does; unstated, nothing
+	// here changes (the resolved mode then keeps every piecewise graph, R10).
+	if eng.CompilationMode != "" || eng.BreakableCUDAGraph != "" {
+		mode, breakable, why := compileMode(eng, arch)
+		note("compilation_config.mode", mode, why)
+		if mode != "VLLM_COMPILE" && !breakable && graphMode != "NONE" {
+			if to := withoutPiecewise(graphMode); to != graphMode {
+				override("cudagraph_mode", graphMode, to,
+					"cudagraph mode "+graphMode+" is not compatible with compilation mode "+mode+": vLLM drops its "+
+						"piecewise half (_normalize_piecewise_cudagraph_mode, vllm/config/vllm.py:1250-1268; "+
+						"without_piecewise, vllm/config/compilation.py:190-195@3b3ffc97)")
+				graphMode = to
+			}
+		}
+	}
 	switch graphMode {
 	case "PIECEWISE":
 		p.Graphs.Decode, p.Graphs.Other = plan.LaunchPiecewise, plan.LaunchPiecewise

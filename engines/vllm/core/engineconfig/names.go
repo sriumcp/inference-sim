@@ -31,6 +31,7 @@ var moves = []move{
 	{"cudagraph_mode", "compilation_config.cudagraph_mode"},
 	{"decoder_replay_cudagraph_capture_sizes", "compilation_config.decoder_replay_cudagraph_capture_sizes"},
 	{"custom_ops", "compilation_config.custom_ops"},
+	{"compilation_mode", "compilation_config.mode"},
 	{"use_trtllm_attention", "attention_config.use_trtllm_attention"},
 	{"disable_flashinfer_q_quantization", "attention_config.disable_flashinfer_q_quantization"},
 	{"attention_config_backend", "attention_config.backend"},

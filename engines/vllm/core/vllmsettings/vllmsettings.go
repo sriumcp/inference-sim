@@ -59,6 +59,8 @@ type Settings struct {
 	// LanguageModelOnly is nil when unstated (vLLM's default, false: a multimodal model keeps its
 	// towers resident).
 	LanguageModelOnly *bool
+	// MMEncoderTPMode is mm_encoder_tp_mode as stated: "", "weights" or "data".
+	MMEncoderTPMode string
 
 	All2AllBackend         string
 	AllReduceBackend       string
@@ -115,6 +117,11 @@ type Settings struct {
 	NCCLNVLSEnable, NCCLMNNVLEnable string
 	// GEMMRS is env VLLM_ENABLE_GEMM_RS as stated ("" when unstated).
 	GEMMRS string
+	// CompilationMode is compilation_config.mode as stated ("" when unstated); BreakableCUDAGraph is
+	// env VLLM_USE_BREAKABLE_CUDAGRAPH as stated ("" when unstated). The lowering resolves both
+	// (core/lowering compileMode).
+	CompilationMode    string
+	BreakableCUDAGraph string
 	// ReasoningParser and ToolCallParser are the API server's reasoning_parser and tool_call_parser,
 	// and AutoToolChoice its enable_auto_tool_choice: vLLM builds the tool parser only with it
 	// (ParserManager.get_tool_parser, vllm/parser/parser_manager.py:34-35@3b3ffc97).
@@ -279,6 +286,7 @@ func Of(e engineconfig.Engine) Settings {
 		AsyncScheduling:          e.AsyncScheduling,
 		DisableCascadeAttn:       e.DisableCascadeAttn,
 		LanguageModelOnly:        e.LanguageModelOnly,
+		MMEncoderTPMode:          e.MMEncoderTPMode,
 		All2AllBackend:           e.All2AllBackend,
 		AllReduceBackend:         e.AllReduceBackend,
 		DisableCustomAllReduce:   e.DisableCustomAllReduce,
@@ -301,6 +309,8 @@ func Of(e engineconfig.Engine) Settings {
 		NCCLNVLSEnable:           e.Env["NCCL_NVLS_ENABLE"],
 		NCCLMNNVLEnable:          e.Env["NCCL_MNNVL_ENABLE"],
 		GEMMRS:                   e.Env["VLLM_ENABLE_GEMM_RS"],
+		CompilationMode:          e.CompilationMode,
+		BreakableCUDAGraph:       e.Env["VLLM_USE_BREAKABLE_CUDAGRAPH"],
 		ReasoningParser:          e.ReasoningParser,
 		ToolCallParser:           e.ToolCallParser,
 		AutoToolChoice:           e.EnableAutoToolChoice != nil && *e.EnableAutoToolChoice,

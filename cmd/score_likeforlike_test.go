@@ -412,3 +412,59 @@ func TestScore_A1_StillCaughtWithTheWarmupIrrelevant(t *testing.T) {
 		t.Fatalf("A1 not caught: backend.moe %+v, scoreable %v", be, tr.Diff.Scoreable())
 	}
 }
+
+// GIVEN a server log in which the engine set an env var itself ("Auto-enabling X=1") WHEN the cell is
+// translated THEN the var is a run fact from the log, written to the scenario's engine env; a derived note
+// that names it as translated is superseded; without the line the note keeps blocking.
+func TestScore_AutoEnabledEnvIsARunFactFromTheLog(t *testing.T) {
+	const auto = "INFO 01-01 00:00:00 [vllm.py:1128] Auto-enabling VLLM_USE_BREAKABLE_CUDAGRAPH=1. Set VLLM_USE_BREAKABLE_CUDAGRAPH=0 to opt out.\n"
+	note := derivedNote{Note: "breakable graphs auto-enabled", Class: score.ClassUnexpressible, Reason: "r",
+		Translated: []string{"env.VLLM_USE_BREAKABLE_CUDAGRAPH"}}
+	for _, tc := range []struct {
+		log    string
+		blocks bool
+	}{{a1Log + auto, false}, {a1Log, true}} {
+		c := a1Cell(nil)
+		c.derivedNotes = []derivedNote{note}
+		tr := translateWithLog(t, c, tc.log)
+		e, ok := entryOf(tr.Diff, "env.VLLM_USE_BREAKABLE_CUDAGRAPH")
+		if tc.blocks {
+			if ok || tr.Diff.Scoreable() {
+				t.Errorf("no auto line: env entry %+v (found %v), scoreable %v; want none and the note blocking", e, ok, tr.Diff.Scoreable())
+			}
+			continue
+		}
+		if !ok || e.Class != score.ClassExpressed || !strings.HasPrefix(e.Source, "server.log 1 [vllm.py:1128]") || tr.Env["VLLM_USE_BREAKABLE_CUDAGRAPH"] != "1" {
+			t.Errorf("auto line: env entry %+v (found %v), scenario env %v", e, ok, tr.Env)
+		}
+		if _, left := entryOf(tr.Diff, "derived_note[0]"); left || !tr.Diff.Scoreable() {
+			t.Errorf("auto line: the translated note is left (%v) or the cell blocked: %s", left, tr.Diff.Reason())
+		}
+	}
+}
+
+// GIVEN a log in which the engine found no tuned fused-MoE config file WHEN the manifest is built THEN
+// backend.moe_config is identical where the pin ships no file of that name either (the port selects
+// get_default_config), a mismatch where the pin ships it, and unverified outside the port's file set.
+func TestScore_MoEDefaultConfigIsComparedWithThePinsFiles(t *testing.T) {
+	line := func(f string) *score.VLLMLog {
+		l, err := score.ParseVLLMLog("WARNING 01-01 00:00:00 [fused_moe.py:1073] Using default MoE config. Performance might be sub-optimal! Config file not found at /x/configs/" + f + "\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	for f, want := range map[string]string{
+		"E=256,N=384,device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128,128].json": score.ClassIdentical,
+		"E=128,N=384,device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128,128].json": score.ClassMismatch,
+		"E=256,N=384,device_name=NVIDIA_H100,dtype=fp8_w8a8,block_shape=[128,128].json": score.ClassUnverified,
+	} {
+		e, ok := moeConfigEntry(serverLog{Record: "1", Log: line(f)})
+		if !ok || e.Class != want || e.Source != "server.log 1 [fused_moe.py:1073]" {
+			t.Errorf("%s: %+v (found %v), want class %s", f, e, ok, want)
+		}
+	}
+	if _, ok := moeConfigEntry(serverLog{Record: "1", Log: &score.VLLMLog{}}); ok {
+		t.Error("a log with no default-config line gave an entry")
+	}
+}

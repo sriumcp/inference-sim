@@ -10,7 +10,8 @@
   "compilation_config": {
    "cudagraph_mode": true,
    "custom_ops": true,
-   "decoder_replay_cudagraph_capture_sizes": true
+   "decoder_replay_cudagraph_capture_sizes": true,
+   "mode": true
   },
   "engram_config": {
    "cpu_offload": true,
@@ -70,6 +71,7 @@
   "enable_chunked_prefill": true,
   "enable_dbo": true,
   "enable_eplb": true,
+  "enable_extensible_kv_cache": true,
   "enable_prefix_caching": true,
   "enable_scale_out": false,
   "enforce_eager": true,
@@ -80,7 +82,6 @@
   "kv_cache_dtype": true,
   "kv_cache_dtype_skip_layers": true,
   "kv_cache_memory_bytes": true,
-  "enable_extensible_kv_cache": true,
   "kv_events_config": true,
   "language_model_only": true,
   "linear_backend": true,
@@ -97,6 +98,7 @@
   "max_num_batched_tokens": true,
   "max_num_scheduled_tokens": true,
   "max_num_seqs": true,
+  "mm_encoder_tp_mode": true,
   "moe_backend": true,
   "override_generation_config": true,
   "prefill_schedule_interval": true,

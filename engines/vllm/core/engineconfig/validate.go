@@ -10,6 +10,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/check"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -176,6 +177,13 @@ func validateSchedulerKnobs(p *validate.Problems, at string, e Engine) {
 	if p.FiniteField(at+".engine.cpu_offload_gb", e.CPUOffloadGB) && e.CPUOffloadGB < 0 {
 		p.Field(at+".engine.cpu_offload_gb", "must not be negative, got %v", e.CPUOffloadGB)
 	}
+	if _, ok := CompilationModeName(e.CompilationMode); !ok {
+		p.Field(at+".engine.compilation_config.mode", "must be 0-3 or NONE, STOCK_TORCH_COMPILE, DYNAMO_TRACE_ONCE or VLLM_COMPILE, got %q", e.CompilationMode)
+	}
+	// MMEncoderTPMode = Literal["weights", "data"], vllm/config/multimodal.py:419@3b3ffc97.
+	if m := e.MMEncoderTPMode; m != "" && m != "weights" && m != "data" {
+		p.Field(at+".engine.mm_encoder_tp_mode", "must be weights or data, got %q", m)
+	}
 	if b := e.KVCacheMemoryBytes; b != nil && *b < 1 {
 		p.Field(at+".engine.kv_cache_memory_bytes", "must be positive, got %d; omit it to size the cache from gpu_memory_utilization", *b)
 	}
@@ -231,4 +239,20 @@ func envName(s string) bool {
 		return false
 	}
 	return true
+}
+
+// CompilationModeName is a stated compilation_config.mode as its CompilationMode member name, as
+// validate_mode_before reads it (vllm/config/compilation.py:36-49, 1052-1068@3b3ffc97): "" for an
+// unstated mode; false for a value vLLM refuses.
+func CompilationModeName(v string) (string, bool) {
+	names := []string{"NONE", "STOCK_TORCH_COMPILE", "DYNAMO_TRACE_ONCE", "VLLM_COMPILE"}
+	if v == "" {
+		return "", true
+	}
+	for i, n := range names {
+		if v == n || strings.EqualFold(v, n) || v == strconv.Itoa(i) {
+			return n, true
+		}
+	}
+	return "", false
 }
