@@ -71,14 +71,18 @@ func TestCommittedThetaIsTheRound3Record(t *testing.T) {
 	if err := json.Unmarshal(raw, &rec); err != nil {
 		t.Fatal(err)
 	}
-	if len(rec.Forms.Waves.Theta) != len(Terms()) {
-		t.Fatalf("the record has %d terms, the layered core %d", len(rec.Forms.Waves.Theta), len(Terms()))
+	// t_frame is the declared secondary HostCPU fit (h200-tframe), not a term of the kernel-only record.
+	if len(rec.Forms.Waves.Theta) != len(Terms())-1 {
+		t.Fatalf("the record has %d terms, the layered core %d besides t_frame", len(rec.Forms.Waves.Theta), len(Terms())-1)
 	}
 	th, err := Resolve(committed(t), target(t, "ib-400g"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, term := range Terms() {
+		if term == TFrame {
+			continue
+		}
 		logv, ok := rec.Forms.Waves.Theta[term.Name()]
 		if !ok {
 			t.Errorf("%s is not in the record", term.Name())
@@ -147,8 +151,11 @@ func TestResolveUsesTheRegistrysScopeRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	up := upper(committed(t)[0])
-	got, err := Resolve([]*coefficient.Set{up}, target(t, "ib-400g"))
+	var ups []*coefficient.Set
+	for _, c := range committed(t) {
+		ups = append(ups, upper(c))
+	}
+	got, err := Resolve(ups, target(t, "ib-400g"))
 	if err != nil {
 		t.Fatalf("upper-cased scopes: %v", err)
 	}
@@ -171,7 +178,7 @@ func TestResolveUsesTheRegistrysScopeRules(t *testing.T) {
 		c := clone(s)
 		c.Coefficients = removeEntry(c.Coefficients, "lat")
 		c.Coefficients = append(c.Coefficients, order[0], order[1])
-		th, err := Resolve([]*coefficient.Set{c}, target(t, "ib-400g"))
+		th, err := Resolve(append([]*coefficient.Set{c}, committed(t)[1:]...), target(t, "ib-400g"))
 		if err != nil {
 			t.Fatal(err)
 		}

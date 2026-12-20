@@ -4,7 +4,9 @@ For each t_frame on a grid, writes a registry overlay setting it, runs `blis sco
 on the gpt-oss and MiniMax-M2.5 TP4 dev cells, and compares with the measured values of the session-3 score
 document (w4/score-dev-gptoss-mm25-layered.json). Fits on the fit set only, then reports every held-out group.
 
-python3 attrib/tframe_fit.py - <score.json> <workdir>     (run from the repository root)
+python3 attrib/tframe_fit.py - <score.json> <workdir> [baseline-layered.jsonl]
+The baseline (layered core before the change under test) defaults to the grid's t_frame = t_pyop run; today's core
+is read from the score document (sims, or measured x (1 + ungated error) where the cell is ungated).     (run from the repository root)
 """
 import json, os, re, subprocess, sys
 blis, score_path, work = sys.argv[1:4]
@@ -54,21 +56,32 @@ def errs(s, f, m):
 
 grid = [2.9565130727421596, 2.0, 1.5, 1.25, 1.0, 0.75, 0.5, 0.25, 0.1]
 res = {tf: sims(tf) for tf in grid}
+base = res[grid[0]]
+if len(sys.argv) > 4:
+    base = {d["id"]: d["m"] for d in map(json.loads, open(sys.argv[4])) if d["m"]}
+today = {}
+for c in score["cells"]:
+    s_ = (c["sims"] or {}).get("standard")
+    if not s_:
+        e = (c.get("ungated_err") or {}).get("standard") or {}
+        s_ = {m: c["measured"][m] * (1 + e[m]) for m in MS if e.get(m) is not None}
+    today[c["id"]] = s_
 import math
 obj = {tf: sum(abs(math.log(1 + e)) for e in errs(res[tf], GROUPS["FIT"], "median_itl_ms")) / 3 for tf in grid}
 best = min(obj, key=obj.get)
 print("fit objective (mean |log ITL ratio| on the fit set):", {k: round(v, 4) for k, v in obj.items()})
 print(f"best t_frame on the grid: {best} us\n")
-print("| group | n | metric | before (t_frame = t_pyop) | after (t_frame = %s) | delta pp | pass |" % best)
-print("|---|---|---|---|---|---|---|")
+print("| group | n | metric | today | layered before | layered after (t_frame = %s) | delta pp | pass |" % best)
+print("|---|---|---|---|---|---|---|---|")
 ok = True
 for g, f in GROUPS.items():
     for m in MS:
-        b, a = errs(res[grid[0]], f, m), errs(res[best], f, m)
+        b, a, t = errs(base, f, m), errs(res[best], f, m), errs(today, f, m)
         if not b:
             continue
         mb, ma = 100 * sum(map(abs, b)) / len(b), 100 * sum(map(abs, a)) / len(a)
         p = g == "FIT" or ma <= mb + 0.5
         ok &= p
-        print(f"| {g} | {len(b)} | {m} | {mb:.1f}% ({100*sum(b)/len(b):+.1f}) | {ma:.1f}% ({100*sum(a)/len(a):+.1f}) | {ma-mb:+.1f} | {'yes' if p else 'NO'} |")
+        mt = 100 * sum(map(abs, t)) / max(len(t), 1)
+        print(f"| {g} | {len(b)} | {m} | {mt:.1f}% | {mb:.1f}% ({100*sum(b)/len(b):+.1f}) | {ma:.1f}% ({100*sum(a)/len(a):+.1f}) | {ma-mb:+.1f} | {'yes' if p else 'NO'} |")
 print(f"\nheld-out pass: {ok}; plausibility [0.05, 2.0] us and < t_pyop: {0.05 <= best <= 2.0}")

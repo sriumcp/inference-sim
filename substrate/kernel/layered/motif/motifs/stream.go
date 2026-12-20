@@ -40,7 +40,7 @@ func Stream(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, 
 // KVStore is reshape_and_cache_flash (KernelKVStore): one CTA per token scattering the new keys
 // and values into the paged cache. Shape: M tokens, Groups KV heads, N head dim (keys and values
 // alike), K the cache element bytes; Batch the host's framework actions riding on the launch
-// (the eager split op's, 0 inside a graph); FlagGraph.
+// (the eager split op's operations and views, 0 inside a graph) and HostFrames its Python frames; FlagGraph.
 func KVStore(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	if s.Groups <= 0 || s.N <= 0 || s.K <= 0 {
 		return dst, fmt.Errorf("kv store: heads %d, head dim %d, element bytes %d", s.Groups, s.N, s.K)
@@ -57,6 +57,7 @@ func KVStore(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts,
 	w.Dep = 2
 	w.Graph = Graph(&s)
 	w.HostOps = float64(s.Batch)
+	w.HostFrames = float64(s.HostFrames)
 	return append(dst, w), nil
 }
 

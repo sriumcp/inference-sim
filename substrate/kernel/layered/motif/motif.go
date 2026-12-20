@@ -91,6 +91,9 @@ type Shape struct {
 	In, Out                plan.Dtype
 	Flags                  uint32
 	Coll                   Collective
+	// HostFrames is the Python frames and tensor metadata/view calls of the host work riding on the problem (Host, KVStore),
+	// priced apart from its operations and views (t_frame; DECODE_GAP.md §6).
+	HostFrames int64
 }
 
 // Load is what a context problem (attention) reads of the step's contexts: the exact totals and
