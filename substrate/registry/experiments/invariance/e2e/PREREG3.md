@@ -514,3 +514,28 @@ Each revert is logged in ITERATIONS.md with before/after numbers per level and G
    rescored and labelled post-hoc; the frozen numbers stay the record.
 
 A reverted change's residual stays in the error budget as unexplained (P2).
+
+## Amendment 4 (2026-12-19): the t_frame host term is decided on held-out only, before any held-out value is opened
+
+**Context.** A separate `HostCPU` term for Python frames, `t_frame`, was fitted on the MiniMax-M2.5 v0.22 TP4 c2/c4 dev cells: 0.75 µs (`exp/r4-decode` 71191be4e, with prefill host counts in 79510a9ce). It failed the dev rule "no held-out-from-fit dev family degrades on any metric", twice:
+- **Improved:** ITL in the fit cells 79.3% → 3.2%; MiniMax v0.21 ITL 35.0% → 6.4%.
+- **Degraded:** MiniMax v0.21 TTFT 28.0% → 29.3%; MiniMax v0.22 other-cell ITL 12.1% → 15.4%.
+
+Changing the dev rule after seeing these values would be post hoc. The maintainer chose to decide the term on held-out data only. No held-out value has been opened.
+
+**Rule** (it applies to the vLLM held-out set of §8.3):
+1. **Two frozen variants.** At the vLLM freeze (§8.2), both are frozen with their θ sha256:
+   - **V0:** layered core, θ without `t_frame` (frames priced at `t_pyop`);
+   - **V1:** the same core, with `t_frame` refitted only on the dev cells named above, by the procedure in 79510a9ce.
+
+   Lowering, host counts and every other θ term are identical between them.
+2. **One scoring run.** Both variants are scored in the single held-out run (§8.3), on the same scoreable cells. No re-run.
+3. **Adoption.** V1 becomes the model of record if and only if both hold:
+   - (a) the mean over the four metrics (TTFT, ITL, TPOT, throughput) of the pooled median |error| is lower for V1 than V0;
+   - (b) no single metric's pooled median |error| is worse for V1 than V0 by more than that metric's noise floor (§6).
+
+   Otherwise V0 is the model of record.
+4. **E2v uses the model of record.** Both variants' numbers are reported in ROUND4.md regardless of outcome.
+5. **The invariance test still applies.** Amendment 2.2 stands: V1 is reported as "secondary" unless `t_frame` also passes the invariance test on held-out cells of a different engine version from the fit.
+
+Frozen in the commit that adds this amendment. It is not edited afterwards.
