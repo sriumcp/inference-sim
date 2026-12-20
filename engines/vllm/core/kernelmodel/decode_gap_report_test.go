@@ -12,6 +12,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest/r3"
+	motifmoe "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
@@ -164,6 +165,57 @@ func TestDecodeGapReport(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
+			}
+		}
+	}
+}
+
+// TestRoleReportOfScenario writes, for the scenario file $BLIS_ROLE_SCENARIO (a cell's document from
+// `blis score --work-dir`), the layered core's per-role device prices of uniform decode steps at the
+// batches and context of $BLIS_ROLE_BATCHES ("b1,b2,...:ctx"), with moe.MarlinStripes off and on, as
+// JSON lines to $BLIS_ROLE_REPORT. Experiment diagnostics (DECODE_GAP §11); prices nothing new.
+func TestRoleReportOfScenario(t *testing.T) {
+	out, scen := os.Getenv("BLIS_ROLE_REPORT"), os.Getenv("BLIS_ROLE_SCENARIO")
+	if out == "" || scen == "" {
+		t.Skip("report: BLIS_ROLE_REPORT=<file> BLIS_ROLE_SCENARIO=<scenario.yaml> BLIS_ROLE_BATCHES=1,4:1500")
+	}
+	body, err := os.ReadFile(scen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := strings.Split(os.Getenv("BLIS_ROLE_BATCHES"), ":")
+	var ctx int
+	if len(spec) != 2 {
+		t.Fatal("BLIS_ROLE_BATCHES: b1,b2,...:ctx")
+	}
+	if _, err := fmt.Sscan(spec[1], &ctx); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	enc := json.NewEncoder(f)
+	defer func() { motifmoe.MarlinStripes = false }()
+	for _, on := range []bool{false, true} {
+		motifmoe.MarlinStripes = on
+		m := openDoc(t, string(body), true)
+		for _, bs := range strings.Split(spec[0], ",") {
+			var b int
+			if _, err := fmt.Sscan(bs, &b); err != nil {
+				t.Fatal(err)
+			}
+			roles, l := roleSumsAt(t, m, b, ctx)
+			r := map[string]any{"stripes": on, "b": b, "ctx": ctx, "launch": fmt.Sprint(l),
+				"step_us": float64(m.StepTimeOfShapes(uniformDecodes(b, ctx)))}
+			ro := map[string]float64{}
+			for k, v := range roles {
+				ro[k] = v[0] * 1e6
+			}
+			r["roles_us"] = ro
+			if err := enc.Encode(r); err != nil {
+				t.Fatal(err)
 			}
 		}
 	}
