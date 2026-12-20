@@ -24,6 +24,8 @@ type forwardBuilder struct {
 	eng   vllmsettings.Settings
 	extra map[forwardRow]bool
 	base  []forwardRow
+	// head, when a layer sets it, adds the architecture's head entries after the sampler's.
+	head func(last, vocab int)
 	// last is the entry appended last (nil before any).
 	last func() *plan.LoweredLayer
 }

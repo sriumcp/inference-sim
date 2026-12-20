@@ -34,6 +34,7 @@ import (
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/coll"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/csa"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/experts"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/fused"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/gate"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/linear"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/misc"
@@ -43,10 +44,13 @@ import (
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/allreduce"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/cache"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fa3"
+	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fa4"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fixed"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fp8linear"
+	"github.com/inference-sim/inference-sim/engines/vllm/kernels/inductor"
 	mlarules "github.com/inference-sim/inference-sim/engines/vllm/kernels/mla"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/moe"
+	"github.com/inference-sim/inference-sim/engines/vllm/kernels/scaledmm"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 )
 
@@ -76,7 +80,7 @@ func layers(p *plan.PoolPlan) (layered.Layers, error) {
 		Facts:    moe.Facts{Next: motifs.FactFree{}},
 		Costs:    motifs.Coster{},
 		Prices:   waves.Pricer{},
-		Dispatch: kcsa.Chooser{Next: rules.Chooser{mlarules.Set(), fa3.Set(), cache.Set(), allreduce.Set(), moe.Rules(), ncclsel.Set(), cublas.Set(), fp8linear.Rules(), fixed.Set(), fimoe.Set(), rules.Streaming}},
+		Dispatch: kcsa.Chooser{Next: rules.Chooser{mlarules.Set(), fa3.Set(), cache.Set(), allreduce.Set(), moe.Rules(), ncclsel.Set(), cublas.Set(), fp8linear.Rules(), fixed.Set(), fimoe.Set(), fa4.Set(), scaledmm.Set(), inductor.Set(), rules.Streaming}},
 		Ops:      ops,
 	}, nil
 }
