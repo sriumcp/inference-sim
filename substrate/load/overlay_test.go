@@ -320,3 +320,42 @@ func TestRegistryOverlaysComposeInOrderALaterEntryReplacesAnEarlierOne(t *testin
 		t.Errorf("deviation then model: %v, want the model's 0.7", got)
 	}
 }
+
+// A registry overlay reaches the layered core's namespace (coefficients/layered/) by the same
+// identities: an entry of an existing layered set is replaced in place, and today's sets are
+// untouched.
+func TestARegistryOverlayReachesTheLayeredNamespace(t *testing.T) {
+	base, err := Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stem string
+	var e coefficient.Entry
+	for _, s := range base.LayeredSets() {
+		stem, e = s.Name, s.Coefficients[0]
+		break
+	}
+	if stem == "" {
+		t.Skip("no layered set embedded")
+	}
+	ov := t.TempDir()
+	write(t, filepath.Join(ov, "coefficients", "layered", stem+".yaml"), "kind: CoefficientSet\nname: "+stem+"\ncoefficients:\n  - "+e.Name+
+		":\n      value: 0.123\n      units: "+string(e.Units)+"\n      method: "+string(e.Method)+"\n      fitted: true\n      scope: {hardware: [h200]}\n      rationale: an overlay's replacement\n")
+	d, err := Open(Options{RegistryOverlays: []string{ov}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range d.LayeredSets() {
+		if s.Name != stem {
+			continue
+		}
+		if s.Coefficients[0].Value != 0.123 || len(s.Coefficients) != len(base.LayeredSets()[0].Coefficients) {
+			t.Errorf("the layered entry was not replaced in place: %+v", s.Coefficients[0])
+		}
+	}
+	for _, s := range base.LayeredSets() {
+		if s.Name == stem && s.Coefficients[0].Value == 0.123 {
+			t.Error("the overlay changed the base data")
+		}
+	}
+}

@@ -76,28 +76,13 @@ func coefficientID(e coefficient.Entry) string {
 // registry does not have is added whole. Acceptance and routing profiles are identified the
 // same way, by their set and their key.
 func applyRegistryOverlay(r, ov *dataset.Registry) {
-	for stem, os := range ov.Sets {
-		base, ok := r.Sets[stem]
-		if !ok {
-			r.Sets[stem] = os
-			continue
-		}
-		merged := &coefficient.Set{Kind: base.Kind, Name: base.Name,
-			Coefficients: append([]coefficient.Entry(nil), base.Coefficients...)}
-		at := map[string]int{}
-		for i, e := range merged.Coefficients {
-			at[coefficientID(e)] = i
-		}
-		for _, e := range os.Coefficients {
-			if i, ok := at[coefficientID(e)]; ok {
-				merged.Coefficients[i] = e
-				continue
-			}
-			at[coefficientID(e)] = len(merged.Coefficients)
-			merged.Coefficients = append(merged.Coefficients, e)
-		}
-		r.Sets[stem] = merged
+	mergeSets(r.Sets, ov.Sets)
+	// The layered core's namespace (coefficients/layered/) merges by the same identities, so an
+	// overlay reaches the layered θ exactly as it reaches today's sets (DESIGN_R4 Layer 1).
+	if r.Layered == nil && len(ov.Layered) > 0 {
+		r.Layered = map[string]*coefficient.Set{}
 	}
+	mergeSets(r.Layered, ov.Layered)
 	for stem, os := range ov.Acceptance {
 		base, ok := r.Acceptance[stem]
 		if !ok {
@@ -167,4 +152,31 @@ func checkSetLevelFields(r, ov *dataset.Registry) error {
 		}
 	}
 	return nil
+}
+
+// mergeSets merges an overlay's coefficient sets into base: a coefficient with the identity of
+// one in the same set replaces it in place; any other is appended; a new set is added whole.
+func mergeSets(base, ov map[string]*coefficient.Set) {
+	for stem, os := range ov {
+		b, ok := base[stem]
+		if !ok {
+			base[stem] = os
+			continue
+		}
+		merged := &coefficient.Set{Kind: b.Kind, Name: b.Name,
+			Coefficients: append([]coefficient.Entry(nil), b.Coefficients...)}
+		at := map[string]int{}
+		for i, e := range merged.Coefficients {
+			at[coefficientID(e)] = i
+		}
+		for _, e := range os.Coefficients {
+			if i, ok := at[coefficientID(e)]; ok {
+				merged.Coefficients[i] = e
+				continue
+			}
+			at[coefficientID(e)] = len(merged.Coefficients)
+			merged.Coefficients = append(merged.Coefficients, e)
+		}
+		base[stem] = merged
+	}
 }

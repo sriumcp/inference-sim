@@ -68,15 +68,33 @@ var (
 	hostEagerAttention   = plan.HostCount{Ops: 20, Frames: 21}
 )
 
+// Python of a decoder layer's opaque custom operations beyond their kernel launches, run only in an
+// eager step (a padded token count above the capture ceiling: the split graph runs without CUDA
+// graphs and every custom op runs its Python body). Counted by hand at 3b3ffc977c, net of one frame
+// per launch (the per-launch t_host covers it), Hopper; attrib/host_counts_l6.json
+// eager_prefill.custom_ops_minimax_m2 and eager_prefill.custom_ops_gpt_oss carry the chains:
+//   - MiniMax-M2 (TP>1, Triton fp8 block MoE, FlashInfer): MoE body moe_runner.py:126 ->
+//     routed_experts.py:292 -> modular_kernel.py:2039 -> triton_moe.py:316 -> fused_moe.py:877 (228
+//     frames, 12 ops, 130 views); FlashInfer prefill beyond the counted pair (flashinfer.py:2613: 3
+//     frames, 3 views); fp32 router gemm (gate_linear.py:545, 18 frames, 2 ops, 8 views), q/k norm
+//     (rms_norm_tp.py:209, 1, 1, 2), two hidden all-reduces (custom_all_reduce.py:511, 2 x (16, 2, 6)).
+//   - gpt-oss (Marlin MXFP4): MoE body through marlin_moe.py:725 (169 frames, 8 ops, 70 views); no
+//     other opaque op at TP 1 (attention beyond the pair: 0).
+var (
+	hostEagerLayerMiniMaxM2 = plan.HostCount{Ops: 19, Views: 155, Frames: 279}
+	hostEagerLayerGptOss    = plan.HostCount{Ops: 8, Views: 70, Frames: 169}
+)
+
 // lowerForward states the forward of a pool that selects the layered core. An architecture it
 // does not lower yet leaves Forward empty, and the layered core refuses the pool naming Layer 6.
 func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, tp, pp int, arch string, sp *SamplerPath) error {
 	var layer layerFunc
+	var eagerLayer plan.HostCount
 	switch g.Global.Architecture {
 	case "GptOssForCausalLM":
-		layer = gptOssLayer
+		layer, eagerLayer = gptOssLayer, hostEagerLayerGptOss
 	case "MiniMaxM2ForCausalLM":
-		layer = minimaxM2Layer
+		layer, eagerLayer = minimaxM2Layer, hostEagerLayerMiniMaxM2
 	default:
 		return nil
 	}
@@ -157,7 +175,8 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 	// layered host role refuses it.
 	p.HostActions = plan.HostActions{Async: eng.AsyncScheduling == nil || *eng.AsyncScheduling,
 		Chain: hostChain, ChainPerRequest: hostChainPerRequest, Update: hostUpdate, UpdatePerRequest: hostUpdatePerRequest,
-		Pieces: 2*len(stack) + 1, PieceGlue: hostPieceGlue, EagerAttention: hostEagerAttention}
+		Pieces: 2*len(stack) + 1, PieceGlue: hostPieceGlue, EagerAttention: hostEagerAttention,
+		EagerLayer: eagerLayer, Layers: len(stack)}
 	return nil
 }
 
