@@ -77,6 +77,11 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		layer = gptOssLayer
 	case "MiniMaxM2ForCausalLM":
 		layer = minimaxM2Layer
+	case "Gemma4ForConditionalGeneration":
+		var err error
+		if layer, err = gemma4Layer(tp, p.Cache.ElementBytes); err != nil {
+			return err
+		}
 	default:
 		return nil
 	}
@@ -138,6 +143,9 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		extra[rowTritonEW] = true
 	}
 	entry(last, plan.RoleSampler, srow, sshape, false, true)
+	if f.head != nil {
+		f.head(last, V)
+	}
 	entry(last, plan.RolePrepareInputs, rowTritonEW, plan.PrimitiveShape{}, false, true)
 	if err != nil {
 		return err
