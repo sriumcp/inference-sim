@@ -120,3 +120,39 @@ kernel rows; cause 2 needs kernel rows at the served shape (counts at the pin we
 - **Limbs that cannot be tested.** DSV4 v0.21 eager prefill (the ATTRIBUTION_R4 counter-check) and every SGLang cell are
   not lowered by the layered core (Layer 6 refuses them), so t_frame cannot move them; the "both engines" limb of the
   invariance test is therefore not available and is reported as untested, not passed.
+
+### 6.1 Result: FAILS the declared rule; reverted
+
+Implementation `71191be4e` (θ term `t_frame`, `motif.Shape.HostFrames`, frames priced apart in `waves.hostOps`; at
+t_frame = t_pyop every layered test is unchanged), reverted by the next commit. Script `attrib/tframe_fit.py`
+(needs `71191be4e` checked out; rebuilds blis per grid value because `--registry-overlay` does not reach the layered
+sets in `blis score`: a tooling gap), output `attrib/tframe_fit_out.md`.
+
+- Fit: t_frame = **0.75 us** on the grid (fit-set mean |log ITL ratio| 0.58 -> 0.03). Plausibility: inside [0.05, 2.0]
+  and 0.25 t_pyop. Reference: a bare CPython 3.9 call costs 24-55 ns on this Mac (empty / 3-arg / kw-only + attribute,
+  `timeit`), so 0.75 us is a library frame of ~15-30 bare calls' work; no public serving-CPU figure was retrieved.
+- Held out: H1 (other version) ITL 35.0 -> 6.4%, TPOT 34.7 -> 12.2%, tput 23.7 -> 12.2%, but **TTFT 28.0 -> 29.3% (+1.4 pp:
+  fail)**. H2 **ITL 12.1 -> 15.4, TPOT 10.8 -> 18.6, tput 12.7 -> 16.0% (fail)**. H3 gpt-oss unchanged to 0.1 pp (frames
+  only enter its non-graph steps, which are device-bound): not informative.
+- Why it fails: (1) H2's whole degradation is one cell, 8k c1 (measured 12.4 ms, the artifact of §5; ITL 14.5 -> 8.3);
+  the c ≥ 64 cells are device-bound and unchanged. (2) TTFT, already low by 28-29% in both pricers (A8: eager-prefill host
+  under-counted), drops a further 6-12 ms because the prefill steps' frames get cheaper. Both are other errors that the
+  old frame price was partly hiding (H2) or that a cheaper frame exposes (TTFT), which DESIGN §2.3 rule 3 treats as a
+  compensating error, not a pass. Excluding the c1 cell now would be post hoc.
+- To retry: re-declare once the eager-prefill host counts (A3/A8, `host_counts_l6.json`) are in the recipe, with the
+  c1 artifact excluded a priori; the SGLang limb stays untestable until SGLang is lowered.
+
+## 7. Did gpt-oss decode run Marlin? Yes (like-for-like holds)
+
+- Server logs (`~/.cache/blis-invariance/e2e/inferencex/serverlogs_dev`, every gpt-oss dev run): `Using 'MARLIN' Mxfp4
+  MoE backend.` at v0.20.2, v0.21.0 and v0.22.0 (logs that do not print it carry the `VLLM_MXFP4_USE_MARLIN` env warning
+  and are truncated multi-worker logs).
+- Code at the cells' versions (`vllm/model_executor/layers/fused_moe/oracle/mxfp4.py`: v0.20.2:385, v0.21.0:422,
+  v0.22.0:526): `select_mxfp4_moe_backend` returns `MARLIN` once at layer construction when the env is set; the
+  experts class is `MarlinExperts` (v0.21.0:163-167). No branch on M, phase or graph mode; inside Marlin only
+  block_size_m varies with M, which the lowering already follows (§8.2 of ATTRIBUTION_R4).
+- OperatorX artifacts (`r4traces/operatorx-gh`, 159 zips) are operator microbenchmarks, not served traces: the gpt-oss
+  rows there are dense GEMMs only (1056 H200 rows, `gemm_gpt_oss`); no MoE row at K 2880. They cannot show the decode
+  kernel, and they do not supply the missing Marlin rows at the gpt-oss shape.
+- So round 3's better ITL (9.1%) on Triton MXFP4 priced a kernel the runs did not use; it was a compensating error. The
+  gpt-oss ITL gap stays cause 2 of §5 (Marlin at an unmeasured shape). No lowering change; nothing to rescore.
