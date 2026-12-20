@@ -1,0 +1,104 @@
+# Why the layered core over-predicts decode ITL (gpt-oss, MiniMax-M2.5 TP4)
+
+Experiment-only, dev cells only, θ r11a. No pricing changed; BLIS today untouched (R10).
+Scripts: `attrib/decode_gap.py <score.json>` (joins cells with step prices, regressions, counterfactuals) over
+`TestDecodeGapReport` (`engines/vllm/core/kernelmodel/decode_gap_report_test.go`, skipped unless
+`BLIS_DG_REPORT=<file>`): both cores price identical uniform decode batches (B 1-256, context = 0.9 ISL + 0.9 OSL/2)
+with the cells' engine (gpt-oss: Marlin, FLASH_ATTN, block 16; MiniMax: FLASHINFER, PIECEWISE, fp8 KV, block 16, Triton MoE).
+Score input: `w4/score-dev-gptoss-mm25-layered.json` (session 3; untracked).
+
+## 1. Referee: measured median ITL is the decode step
+
+- The sim's median ITL equals the step price at B = c (gpt-oss TP1 1k c4: sim 7.20 ms, step 7.15; TP1 8k c64: 32.6 vs 32.3),
+  and measured ITL ≈ TPOT at c ≤ 4 (6.25 vs 6.39 ms), so one token per chunk: **(d) client ITL definition is ruled out**
+  (stream_interval default 1 at the pin, `config/scheduler.py:313`).
+- Step price vs measured (mean signed / mean |err|):
+
+| group | n | layered | today |
+|---|---|---|---|
+| gpt-oss all | 43 | +18.4% / 20.3% | -2.6% / 12.5% |
+| MiniMax TP4 | 12 | +35.1% / 36.2% | +5.3% / 13.2% |
+| gpt-oss TP1 | 12 | +31.7% / 31.7% | +12.8% / 14.2% |
+| gpt-oss TP2 | 11 | +22.1% / 22.1% | +2.2% / 6.5% |
+| gpt-oss TP4 | 14 | +9.7% / 15.2% | -12.2% / 12.6% |
+| gpt-oss TP8 | 6 | +5.5% / 6.0% | -20.1% / 20.1% |
+| gpt-oss c<=8 | 21 | +9.3% / 10.5% | -10.3% / 11.1% |
+| gpt-oss c>=16 | 22 | +27.1% / 29.6% | +4.7% / 14.0% |
+| MiniMax c<=4 | 5 | +64.1% / 64.1% | -1.5% / 13.0% |
+| MiniMax c>=64 | 5 | +6.9% / 9.6% | +7.9% / 12.3% |
+
+## 2. Where the two cores differ (same batches; full tables from the script)
+
+gpt-oss (full graph, device-bound in the layered core; host 0.4-5.3 ms overlaps):
+
+| TP, B (ctx 1383) | layered experts | today grouped_moe | HBM bound of the active experts | layered attention | today attention |
+|---|---|---|---|---|---|
+| 1, 4 | 4846 | 3005 | 1510 | 547 | 793 |
+| 1, 64 | 24802 | 17855 | 11001 | 1934 | 862 |
+| 4, 4 | 2300 | 784 | 377 | 495 | 698 |
+| 8, 4 | 1870 | 392 | 189 | 495 | 682 |
+
+Today's core charges host serially (NoOverlap; 1.28 ms TP1, 1.52 TP4) but prices MoE 30-80% cheaper; the layered core
+overlaps host and prices Marlin at 2.2-3.5x the HBM bound at B ≥ 16 (today 1.6-1.7x). Everything else is close.
+
+MiniMax TP4 PIECEWISE: the layered step is **host-bound**: host 14.5-15.6 ms (≈ 4250 units x t_pyop 2.96 us: piece glue
+125 x 13, eager attention pair 62 x 41, chain) against device 6-9 ms. Measured ITL is 7.9-8.7 ms at c 2-4 and flat in
+batch and context (1k vs 8k: 7.90 vs 8.17 ms), the host-bound signature, so H ≈ 8 ms. A host channel of 14.5 ms is
+impossible under any overlap (H ≤ ITL in steady state). Today prices the same step at 8.3-9.2 ms (host 3.6 ms serial).
+
+## 3. Regressions (relative least squares; diagnosis, not a θ fit)
+
+| data, core: model | coefficients (const in us) | mean abs res | max |
+|---|---|---|---|
+| gpt-oss c<=64, layered: device | device 0.83 | 10.0% | 40.2% |
+| gpt-oss c<=64, layered: experts+attn+linear+coll+other | experts 0.656, attn 0.624, linear 0.861, coll 0.849, other 4.68 | 3.6% | 37.9% |
+| gpt-oss c<=64, today: moe+gemm+attn+coll+host | moe 1.03, gemm 0.369, attn 0.313, coll 1.32, host 1.72 | 4.8% | 39.1% |
+| gpt-oss c<=64, layered: experts+attn+const | experts 0.73, attn 0.41, const 2.17e+03 | 4.3% | 37.6% |
+| gpt-oss c<=64, today: moe+attn+const | moe 1.06, attn -0.396, const 3.58e+03 | 4.6% | 40.1% |
+| MiniMax TP4 c<=128, layered: device | device 1.08 | 20.0% | 49.1% |
+| MiniMax TP4 c<=128, layered: experts+attn+linear+coll+other | experts -1.22, attn 0.619, linear 99.9, coll -14.2, other -192 | 7.3% | 24.1% |
+| MiniMax TP4 c<=128, today: moe+gemm+attn+coll+host | moe -0.144, gemm -102, attn 2.59, coll 39.2, host 8.75 | 5.6% | 27.4% |
+| MiniMax TP4 c<=128, layered: experts+attn+const | experts 0.705, attn 0.86, const 5.94e+03 | 8.4% | 32.9% |
+| MiniMax TP4 c<=128, today: moe+attn+const | moe 0.967, attn 3, const 969 | 11.6% | 32.3% |
+
+gpt-oss: the layered device needs x0.83 overall; by component, experts x0.66-0.73 carries it (linear and collectives
+x0.85; attention x0.4-0.6 is collinear with B and the noisier term). MiniMax: the layered device alone needs x1.08 (the
+host, not the device, is over-priced); per-component fits on 12 MiniMax cells are ill-conditioned (meaningless signs).
+
+## 4. Hypotheses
+
+- **(a) rows in isolation vs served steady state.** L2: weights cannot be reused across layers or steps (active
+  experts 50-1400 MB a layer at TP1 vs 50 MB L2); `l2bw` is an assumed prior no row informs. Launch overlap: within a full
+  graph the layered core already charges the graph's chain once. Clocks: no evidence. What remains is shape transfer:
+  the Marlin rows (E 384/896, K 7168/3584) validate the lowering, but the gpt-oss shape (E 128, K 2880) is outside them
+  (§8.2a). Not settled without rows at that shape.
+- **(b) host serial vs async.** The layered composer requires async (misc.go host: refuses a synchronous scheduler)
+  and charges max(device, host, update); async is on by default at the pin (`config/vllm.py:1891`). Not the cause for
+  gpt-oss (device-bound). For MiniMax overlap cannot help: the host channel alone exceeds the measured ITL.
+- **(c) fixed costs counted twice.** gpt-oss: sampler, logits gather, prepare-inputs device sum < 0.1 ms; no double count.
+  MiniMax: the eager attention ops' launch (t_host 6.8 us, fitted on eagerly launched torch ops, so it includes the op's
+  own dispatch) and the EagerAttention count (20 ops) can both cover the two split-op calls: at most 2 x 62 x 2.96 =
+  0.37 ms, 2.5% of the 6.5 ms excess. Minor.
+- **(d) ITL definition.** Ruled out (section 1).
+
+## 5. Ranked causes (counterfactual step error vs measured, script section "Counterfactual")
+
+| family | as priced | counterfactual | after |
+|---|---|---|---|
+| gpt-oss (43) | +18.4% / 20.3% | experts x0.8 | +2.1% / 8.6% |
+| gpt-oss (43) | +18.4% / 20.3% | experts x0.67 | -8.6% / 10.4% |
+| MiniMax TP4 (11, c1 excluded) | +36.8% / 38.0% | t_frame 2.0 us | +21.8% / 22.6% |
+| MiniMax TP4 (11, c1 excluded) | +36.8% / 38.0% | t_frame 1.25 us | +10.3% / 11.8% |
+| MiniMax TP4 (11, c1 excluded) | +36.8% / 38.0% | t_frame 0.5 us | -0.3% / 8.2% |
+| # | cause | cells | explained | layer | fix the rules allow |
+|---|---|---|---|---|---|
+| 1 | MiniMax PIECEWISE host: Python frames (2802 of ~4250 units a step) priced at t_pyop 2.96 us, an op's price. Measured H ≈ 8 ms implies t_frame ≈ 1.25 us (0.42 t_pyop) with ops at 2.96 | 12 MiniMax TP4 (c ≤ 16 most) | +37% -> +10% (|err| 38 -> 12%) at t_frame 1.25 | θ HostCPU (classes already carried in plan.HostCount) | a separate t_frame term, identified on the serving CPU class by a frame-chain microbenchmark (ATTRIBUTION §7); not from e2e (that would be a secondary fit needing the invariance test) |
+| 2 | gpt-oss Marlin MXFP4 experts at 1.5x what the served step implies, TP-proportional, grows with B | 43 gpt-oss | +18% -> +2% (|err| 20 -> 9%) at experts x0.8; x0.67 overshoots to -9% (attention/linear also absorb some) | L3/L4 Marlin (shape transfer) or L1 eps_mma2 | Marlin MXFP4 kernel rows at E 128, K 2880, M ≤ 128 into the kernel-row fit; or a code-level reason the exec config or dequant/MMA overlap (ILP) differs at K 2880. Block-8 MMA count fix already rejected at kernel level (§8.2a) |
+| 3 | gpt-oss attention at large B (layered 2-4x today's at B ≥ 64) | c ≥ 32 TP1/TP2 | regression x0.4-0.6, collinear | L4 FA3 decode (split/combine) | FA3 decode rows at B 64-128, ctx 1-8k (gpt-oss head 64, sinks, window 128) |
+| 4 | eager attention launch vs EagerAttention ops overlap | MiniMax | ≤ 0.4 ms of 6.5 | L6 counts | settle with the host trace (ATTRIBUTION §5) |
+
+Open: MiniMax 8k c1 measures 12.4 ms ITL against 7.9-8.7 at c 2-4 (an A6-like run artifact; excluded from the
+counterfactual). Today's PerClass sum differs from its step at long context (TP1 B 64: 21.4 vs 22.6 ms): reporting only.
+
+**No fix implemented**: neither cause is a lowering or like-for-like bug. Cause 1 is a θ term not identifiable from
+kernel rows; cause 2 needs kernel rows at the served shape (counts at the pin were already verified, §8.2).
