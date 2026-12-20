@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest/r3"
 	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"

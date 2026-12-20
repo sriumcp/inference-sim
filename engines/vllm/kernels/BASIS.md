@@ -38,6 +38,18 @@ Notable facts behind rows:
 - FA4 (`flash_attn/cute`) and MSA prefill (`vllm/third_party/fmha_sm100`, from
   vllm-project/MSA 14437868) are CuTe DSL kernels compiled at run time.
 
+- Humming (`humming-kernels`, `humming[jit]`): the int4 group-32 WNA16 MoE kernel vLLM picks
+  first on sm90 for compressed-tensors experts (`model_executor/layers/fused_moe/oracle/priority.py:11-49`
+  at 3b3ffc97, `prioritize_humming`). Its kernels are compiled at run time and their source is not
+  in the pinned tree, so the layered core prices the row with the Marlin MoE motif and rule
+  (`kernels/moe/rules.go`), as round 3 did (`step/recipes/_arch_kimi.py:20-27`, marked guessed).
+  The resources are the Marlin sm_80 proxy's: a stand-in until a Humming build is held.
+- Dense latent attention (FLASH_ATTN_MLA, `kernels/mla`): the absorbed decode and the MHA prefill
+  run vllm-flash-attn's FA3 build on the FA3 row with head dims 576/512 and 192/128; the latent
+  KV write runs `_C.reshape_and_cache_flash` and the absorbed `torch.bmm`s run cuBLAS. The split
+  op's Python work outside a full graph is charged with the FA3 path's eager counts
+  (`plan.HostActions.EagerAttention`); the MLA backend's own counts are not yet measured.
+
 ## Names that resolve to no row
 
 `kernrec_test.go` resolves every kernel name in the vLLM CI kernel-recording tables at the pin
@@ -54,3 +66,25 @@ fails the test.
 | `^memcpy32_post$` | unmangled copy kernel in 49 of 6726 expert-parallel MoE rows of OperatorX at 8ca76632, absent from every pinned library binary held (NCCL 2.30.7, cuBLAS 13.4.0.1, the vLLM wheel); likely a CUDA driver copy, not a library launch | none filed |
 | `^_ZN\d+m\d+m\d+_topk_kernel` | top-k kernel not found in the release wheel or the pinned sources | none filed |
 | `^(_div_kernel\|encode\|load_values\|rotary_kernel\|triton_\|exp2_kernel_kernel\|exp2_kernel_vectorized\d+_kernel\|dg_arange_int\d+_kernel\|position_gather_kernel\|_bmm_outer_product_kernel\|_per_token_nvfp4_gather_kernel\|_situ_reference_kernel)$` | JIT kernels not defined by a decorated function in the vLLM tree (library Python JIT, or generated) | none filed |
+
+## DeepSeek-V4 (kernels/csa)
+
+The rule answers the problems motif/csa tags (Shape.Flags bits 24-31) on the rows that run them,
+ported from round 3's v0.25.1 branch (`step/recipes/_arch_deepseek_v4.py`, `lower_sparse.py`):
+TileLang mHC on `vllm-csrc mhc.tilelang[jit]`; DeepGEMM's tf32 prenorm GEMM, MQA logits, paged
+schedule and fp8 batched einsum on `deep_gemm fp8_gemm_nt[jit]` (its regex covers every DeepGEMM
+kernel); FlashMLA's SM90 sparse decode, combine, prefill and planner on `flashmla
+flash_mla_with_kvcache`; top-k and index kernels on `_C_stable_libtorch[other]` and
+`triton.elementwise[jit]`. A tagged problem on another row is an error; a tagged streaming kernel
+on another row goes to the other rules. Gaps:
+- No CuTe DSL elementwise row exists; the pin's CuTe DSL kernels (MLA compressor at head 512,
+  indexer q, prefill KV gather) are priced on the Triton row, as v0.25.1 ran them.
+- `dsv3_router_gemm` is priced on the cuBLAS bf16 row (round 3's `gemm` of the router).
+- `hc_sinkhorn_iters` (20) is not in the catalog graph; lowering states it with its citation.
+- The pin (3b3ffc97) moved DSV4 to `models/deepseek_v4/` with the delayed and reuse-residual mHC
+  variants (`tilelang.py:251,1012`); the port prices v0.25.1's mHC.
+- Expert parallelism stays refused at Layer 6 (FlashInfer CUTLASS experts).
+- Eager host work (Layer 6 `dsv4EagerHost`, L5 `eager_host`): compilation mode is NONE for this
+  architecture at the pin and FULL_DECODE_ONLY replays no graph for a prefill or mixed step, so
+  those steps run the Python forward. Its framework actions per call are round 3's counts read
+  from v0.21.0 (guessed), less the two RMSNorm calls a layer the pin fuses into mHC.

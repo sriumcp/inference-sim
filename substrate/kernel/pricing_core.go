@@ -1,6 +1,7 @@
 package latencykernel
 
 import (
+	"math"
 	"time"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -49,15 +50,28 @@ type Layered struct {
 	split  int // len(today's bounds): Decodes.Bounded[:split] is today's, [split:] the layered core's
 	bounds []kernel.DecodeBound
 	ok     bool
+	// draftOK is whether both cores price verifies stated by width totals (DraftDecodeBounds).
+	draftOK bool
 }
 
 // NewLayered is today's core k with its step time priced by core.
 func NewLayered(k *Kernel, core *layered.Core) *Layered {
-	tb, tok := k.DecodeBounds()
+	_, tok := k.DecodeBounds()
+	// Today's drafting bounds equal its DecodeBounds when it does not draft; when it drafts,
+	// DecodeBounds refuses and a caller states width totals against DraftDecodeBounds. Both
+	// lists are today's drafting bounds followed by the layered core's, split at one place.
+	tb, dok := k.DraftDecodeBounds()
 	lb, lok := core.DecodeBounds()
-	l := &Layered{Kernel: k, core: core, split: len(tb), ok: tok && lok}
+	l := &Layered{Kernel: k, core: core, split: len(tb), ok: tok && lok, draftOK: dok && lok}
 	l.bounds = append(append(l.bounds, tb...), lb...)
 	return l
+}
+
+// DraftDecodeBounds implements kernel.DraftTotaler over both cores: today's drafting bounds, then
+// the layered core's, and whether both price width totals. Embedding alone would answer today's
+// list only, and the layered core would read a misaligned part of Decodes.Bounded.
+func (l *Layered) DraftDecodeBounds() ([]kernel.DecodeBound, bool) {
+	return append([]kernel.DecodeBound(nil), l.bounds...), l.draftOK
 }
 
 // Clone is a kernel sharing l's cores and memo tables, with the layered core's own scratch.
@@ -74,12 +88,27 @@ func (l *Layered) DecodeBounds() ([]kernel.DecodeBound, bool) {
 
 // own is b with its bounded sums cut to today's (own(b, true)) or the layered core's.
 func (l *Layered) own(b kernel.Batch, today bool) kernel.Batch {
-	if bd := b.Decodes.Bounded; len(bd) >= l.split {
-		if today {
-			b.Decodes.Bounded = bd[:l.split]
-		} else {
-			b.Decodes.Bounded = bd[l.split:]
+	cut := func(xs []int64) []int64 {
+		if len(xs) < l.split {
+			return xs
 		}
+		if today {
+			return xs[:l.split]
+		}
+		return xs[l.split:]
+	}
+	if !today && b.ExpertRankTokens == 0 {
+		// The busiest expert-parallel rank today's core prices reaches the layered core as the
+		// batch's drawn load (DESIGN_R4 §2.8.8): one busiest rank, two cores.
+		b.ExpertRankTokens = l.Kernel.expertRankRows(l.own(b, true))
+	}
+	b.Decodes.Bounded, b.Decodes.Rows = cut(b.Decodes.Bounded), cut(b.Decodes.Rows)
+	if d := b.Decodes.Draft; d != nil && today {
+		// Today's core prices the drafter's pass from these totals; the layered core does not read
+		// them (op.Shape.Verifies), so only today's gets a copy, cut to its bounds.
+		dd := *d
+		dd.Bounded, dd.Rows = cut(d.Bounded), cut(d.Rows)
+		b.Decodes.Draft = &dd
 	}
 	return b
 }
@@ -114,3 +143,26 @@ func (l *Layered) Provenance() []kernel.CoefficientOrigin {
 }
 
 var _ kernel.Kernel = (*Layered)(nil)
+
+// expertRankRows is the token-expert rows the busiest expert-parallel rank's experts receive in
+// step b, exactly as today's core prices that rank (step.go priceLayers: the routed tokens, with
+// the data-parallel funnel, times top-k times the rank's expert share, times routingAt's
+// busiest-rank factor): the same balls-in-bins expectation or resolved routing profile, not a
+// second model of it. 0 (evenly loaded) without expert parallelism or routed experts. It reads
+// the step and never draws (INV-6).
+func (k *Kernel) expertRankRows(b kernel.Batch) int {
+	if k.layout.ExpertWidth <= 1 || (k.routing == nil && !k.ballsInBins) {
+		return 0
+	}
+	for i := range k.plan.Layers {
+		l := &k.plan.Layers[i]
+		if l.ExpertFLOPsPerTokenPerExpert <= 0 || l.TopK <= 0 {
+			continue
+		}
+		s := k.shapeOf(b)
+		routed := s.tokensF * s.funnel
+		tok, _ := k.routingAt(&s, routed, l.TopK)
+		return int(math.Round(routed * float64(l.TopK) * k.geom(l).share * tok))
+	}
+	return 0
+}

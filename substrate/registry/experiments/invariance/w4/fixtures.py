@@ -4,7 +4,7 @@ Lowers gpt-oss-120b through the round-3 pin recipe (step/recipes/vllm-0.35.0.py)
 size, every op's launches at every key a fixed batch set reaches, and each batch's step price at the θ of record.
 The layered Go core's parity tests (substrate/kernel/layered/...) read the gzip JSON this writes.
 
-    venv/bin/python w4/fixtures.py OUT.json.gz [--tp 1,2,4,8] [--model NAME] [--ep TPS]
+    venv/bin/python w4/fixtures.py OUT.json.gz [--tp 1,2,4,8] [--model NAME] [--ep TPS] [--serve JSON]
 """
 import argparse, gzip, json, math, os, sys
 
@@ -39,11 +39,12 @@ def main():
     ap.add_argument("--tp", default="1,2,4,8")
     ap.add_argument("--model", default="gpt-oss-120b")
     ap.add_argument("--ep", default="", help="comma list of tp values that run expert parallelism")
+    ap.add_argument("--serve", default="{}", help="JSON of extra serve settings (e.g. {\"kv_cache_dtype\": \"fp8\"})")
     a = ap.parse_args()
     doc = {"model": a.model, "recipe": "vllm-0.35.0", "configs": []}
     eps = {int(x) for x in a.ep.split(",") if x}
     for tp in [int(x) for x in a.tp.split(",")]:
-        serve = {"tp": tp}
+        serve = dict(json.loads(a.serve), tp=tp)
         if tp in eps:
             serve["enable_expert_parallel"] = True
         m = SM.StepModel(a.model, serve=serve, theta=os.path.join(os.path.dirname(HERE), "breadth", "results", "breadth-h200_sxm-r11a-physical-safe.json"))

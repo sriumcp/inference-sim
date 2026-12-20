@@ -22,6 +22,9 @@ type Role struct {
 	Counts  func(o *Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error)
 	Context func(o *Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error)
 	Class   func(l *plan.LoweredLayer) int
+	// Key, optional, is op.ContextKeyer's key of the role's context problems.
+	Key     func(o *Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool)
+	ordinal int // registration order, from 1: a role's classes never meet another role's
 }
 
 var roles = map[string]Role{}
@@ -32,12 +35,15 @@ func RegisterRole(name string, r Role) {
 	if _, dup := roles[name]; dup {
 		panic("forward: role " + name + " registered twice")
 	}
+	r.ordinal = len(roles) + 1
 	roles[name] = r
 }
 
 // Lowerer is Layer 5 over one plan's Forward.
 type Lowerer struct {
-	Plan  *plan.PoolPlan
+	Plan *plan.PoolPlan
+	// group is whether the forward dispatches to a data-parallel expert group (a RoleMoEDispatch entry).
+	group bool
 	rows  []facts.Row
 	rowOf map[plan.KernelImpl]facts.RowID
 	byLV  map[[2]string]facts.RowID
@@ -73,6 +79,7 @@ func New(p *plan.PoolPlan) (*Lowerer, error) {
 		if err := add(l.KernelImpl); err != nil {
 			return nil, err
 		}
+		o.group = o.group || l.Role == plan.RoleMoEDispatch
 	}
 	for _, k := range p.ForwardRows {
 		if err := add(k); err != nil {
@@ -85,9 +92,28 @@ func New(p *plan.PoolPlan) (*Lowerer, error) {
 // Rows are the rows the forward names, in first-use order.
 func (o *Lowerer) Rows() []facts.Row { return o.rows }
 
-// Handles is no plan feature beyond a plain forward: drafts, micro-batching, launch changes,
-// trimmed tails, data-parallel groups and drawn expert loads are refused by the core.
-func (o *Lowerer) Handles() op.Feature { return 0 }
+// Handles is the drawn expert load (an expert-parallel experts entry prices its busiest rank, and
+// any other refuses a drawn load) and no other plan feature beyond a plain forward: drafts,
+// micro-batching, launch changes and trimmed tails are refused by the core. The data-parallel expert
+// group's tokens (Batch.GroupTokens) are read by a forward that dispatches to one (RoleMoEDispatch:
+// the dispatch, the experts and the combine run over them) and refused by any other.
+func (o *Lowerer) Handles() op.Feature {
+	if o.group {
+		return op.FeatureExpertLoad | op.FeatureGroupTokens
+	}
+	return op.FeatureExpertLoad
+}
+
+// GroupTokens is the tokens the data-parallel expert group of n ranks hands the experts this step:
+// the batch's GroupTokens, or n times this rank's launch rows when the ranks run alike (0), never
+// below this rank's own (kernel.Batch.GroupTokens).
+func (o *Lowerer) GroupTokens(c *op.Counts, n int) int64 {
+	t := o.Padded(c)
+	if c.GroupTokens <= 0 {
+		return int64(max(n, 1)) * t
+	}
+	return max(int64(c.GroupTokens), t)
+}
 
 // DecodeBounds: the operators read decoders' totals only (count and context sum), no bound.
 func (o *Lowerer) DecodeBounds() ([]kernel.DecodeBound, bool) { return nil, true }
@@ -113,8 +139,37 @@ func (o *Lowerer) Counts(l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) (
 	if r.Counts == nil {
 		return dst, nil
 	}
-	return r.Counts(o, l, c, dst)
+	n := len(dst)
+	dst, err := r.Counts(o, l, c, dst)
+	o.lane(l, o.Padded(c), dst[n:])
+	return dst, err
 }
+
+// lane puts an entry's problems on its plan stream (plan.LoweredLayer.Stream) when the step's
+// padded tokens (at the capture bucket, Padded) are within its StreamMaxTokens; a problem a role already put on a stream keeps it.
+func (o *Lowerer) lane(l *plan.LoweredLayer, padded int64, ps []op.Problem) {
+	if l.Stream <= 0 || (l.StreamMaxTokens > 0 && padded > int64(l.StreamMaxTokens)) {
+		return
+	}
+	for i := range ps {
+		if ps[i].Stream == 0 {
+			ps[i].Stream = uint8(l.Stream)
+		}
+	}
+}
+
+// ContextKey is l's role's key of what its context problems read of s (op.ContextKeyer).
+func (o *Lowerer) ContextKey(l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
+	r := roles[l.Role]
+	if r.Key == nil {
+		return op.ContextKey{}, false
+	}
+	return r.Key(o, l, s)
+}
+
+// classBits are the bits of a role's own class; the role's ordinal is above them, so two roles'
+// context problems never share a class.
+const classBits = 40
 
 // ContextClass is l's class: by role and the geometry the role's class function reads.
 func (o *Lowerer) ContextClass(l *plan.LoweredLayer) int {
@@ -122,7 +177,7 @@ func (o *Lowerer) ContextClass(l *plan.LoweredLayer) int {
 	if r.Context == nil {
 		return -1
 	}
-	return r.Class(l)
+	return r.ordinal<<classBits | r.Class(l)&(1<<classBits-1)
 }
 
 // Context is l's context problems.
@@ -131,7 +186,10 @@ func (o *Lowerer) Context(l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) (
 	if r.Context == nil {
 		return dst, nil
 	}
-	return r.Context(o, l, s, dst)
+	n := len(dst)
+	dst, err := r.Context(o, l, s, dst)
+	o.lane(l, o.Padded(&s.Counts), dst[n:])
+	return dst, err
 }
 
 // Padded is the token count the step's graphed launches run at: the padded tokens rounded up to

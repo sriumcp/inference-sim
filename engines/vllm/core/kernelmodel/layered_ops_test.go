@@ -34,7 +34,8 @@ func TestLayeredRolesMatchTheRound3Ops(t *testing.T) {
 }
 
 // roleParity prices every fixture step role by role and holds each role's device and host sums to
-// round 3's ops' within 1e-9, or the role's bar (a stated deviation).
+// round 3's ops' within 1e-9, or the role's bar (a stated deviation). A roleOps key "a+b" is the sum
+// of roles a and b.
 func roleParity(t *testing.T, fx *r3.Fixture, doc string, roleOps map[string][]string, bars map[string]float64) {
 	t.Helper()
 	worst := map[string]float64{}
@@ -107,7 +108,12 @@ func roleParity(t *testing.T, fx *r3.Fixture, doc string, roleOps map[string][]s
 						}
 					}
 				}
-				for k, pair := range [][2]float64{{got[role][0], wg}, {got[role][1], wh}} {
+				var gr [2]float64 // a key "a+b" sums roles a and b (one round-3 op priced as two entries)
+				for _, r := range strings.Split(role, "+") {
+					gr[0] += got[r][0]
+					gr[1] += got[r][1]
+				}
+				for k, pair := range [][2]float64{{gr[0], wg}, {gr[1], wh}} {
 					if pair[1] == 0 && pair[0] == 0 {
 						continue
 					}

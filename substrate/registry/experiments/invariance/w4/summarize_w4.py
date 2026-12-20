@@ -13,7 +13,7 @@ for c in d['cells']:
             for m in ms:
                 if e.get(m) is not None: acc[(f,kind,core)][m].append(e[m])
         s=r3['sims']['hook'].get(c['id'])
-        if s and meas and (kind=='ungated' or (c.get('err') or {}).get('standard',{}).get('median_itl_ms') is not None):
+        if s and s.get('metrics') and meas and (kind=='ungated' or (c.get('err') or {}).get('standard',{}).get('median_itl_ms') is not None):
             for m in ms:
                 if s['metrics'].get(m) and meas.get(m): acc[(f,kind,'r3')][m].append(s['metrics'][m]/meas[m]-1)
 for k in sorted(acc):

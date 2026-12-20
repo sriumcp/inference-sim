@@ -62,6 +62,26 @@ type Shape struct {
 	DecodeThreshold int
 	Decodes         kernel.DecodeTotals
 	Prefill         []kernel.ReqShape
+	// Verifies are the batch's speculative verifies stated by width totals (kernel.Batch.Decodes at
+	// a RowWidth above one): Count requests each scheduling Width rows on a context it has computed,
+	// Context the sum of their contexts after the verify, Longest the longest. An operator prices
+	// them exactly as it prices the same requests listed in Prefill (Scheduled Width, Computed the
+	// context less Width): its sums over Prefill are order-free whole numbers, so the two agree bit
+	// for bit. Only Count, Width, Context and Longest are meaningful; Bounded, Rows and Draft are not
+	// read by any operator (a listed verify reads no bound). Zero Count: none.
+	Verifies kernel.DecodeTotals
+}
+
+// ContextKey summarizes what a layer's context problems read of a step's Shape.
+type ContextKey [10]int64
+
+// ContextKeyer is an optional Lowerer: ContextKey is, where it has one, a key of everything l's
+// context problems read of s besides the step's dispatch context (launch, SMs, options): two
+// shapes with equal keys give equal Context(l, s). The core then remembers a class's priced terms
+// across steps by key, exactly, in a bounded table; without a key the class is lowered and priced
+// every step (DESIGN_R4 §3).
+type ContextKeyer interface {
+	ContextKey(l *plan.LoweredLayer, s *Shape) (ContextKey, bool)
 }
 
 // Problem is one problem a layer runs: its kernel_impls row (an index into Lowerer.Rows), its

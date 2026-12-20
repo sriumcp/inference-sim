@@ -6,6 +6,8 @@ package lowering
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
@@ -19,9 +21,29 @@ import (
 type forwardBuilder struct {
 	entry func(layer int, role string, r forwardRow, s plan.PrimitiveShape, coll bool, eager bool)
 	H, tp int
+	// ep is the expert-parallel width (1: none).
+	ep    int
 	eng   vllmsettings.Settings
 	extra map[forwardRow]bool
 	base  []forwardRow
+	// head, when a layer sets it, adds the architecture's head entries after the sampler's.
+	head func(last, vocab int)
+	// last is the entry appended last (nil before any).
+	last func() *plan.LoweredLayer
+}
+
+// join marks the last entry as the start of an overlap region (plan.LoweredLayer.Join).
+func (f *forwardBuilder) join() {
+	if l := f.last(); l != nil {
+		l.Join = true
+	}
+}
+
+// lane puts the last entry on stream s at most max padded tokens (0: always).
+func (f *forwardBuilder) lane(s, max int) {
+	if l := f.last(); l != nil {
+		l.Stream, l.StreamMaxTokens = s, max
+	}
 }
 
 // layerFunc lowers decoder layer i of kind.
@@ -97,34 +119,135 @@ var fp32GateShapes = map[[2]int]bool{{3072, 256}: true, {6144, 128}: true, {5120
 func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	f.base = []forwardRow{rowCustomAR, rowTritonEW, rowCuteDSLLinear}
 	f.base = append(f.base, fp8LinearRows...)
-	f.base = append(f.base, tritonMoERows...)
+	if f.ep > 1 {
+		f.base = append(f.base, rowMoERouting)
+	} else {
+		f.base = append(f.base, tritonMoERows...)
+	}
 	att, ex := nodeOf(kind, model.Op("Attention"), ""), nodeOf(kind, model.Op("GroupedGEMM"), "experts")
 	router := nodeOf(kind, model.Op("GEMM"), "router")
 	if att == nil || ex == nil || router == nil {
 		return fmt.Errorf("layer 6 (engine lowering): MiniMax-M2 layer kind %q lacks its attention, router or experts", kind.ID)
 	}
-	if f.eng.MoEBackend != "" && f.eng.MoEBackend != "triton" && f.eng.MoEBackend != "auto" {
-		return fmt.Errorf("layer 6 (engine lowering): MiniMax-M2's experts are lowered on the Triton backend; moe_backend %q is not", f.eng.MoEBackend)
+	experts, expertN, err := minimaxExperts(f, ex.N)
+	if err != nil {
+		return err
 	}
 	if router.WeightDType != "fp32" || !fp32GateShapes[[2]int{f.H, router.N}] {
 		return fmt.Errorf("layer 6 (engine lowering): MiniMax-M2's gate (hidden %d, experts %d, weight %q) has no fp32_router_gemm instance", f.H, router.N, router.WeightDType)
 	}
 	tp, H, entry := f.tp, f.H, f.entry
 	hq, hk, d := att.NumQHeads/tp, max(att.NumKVHeads/tp, 1), att.HeadDim
-	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: (hq + 2*hk) * d, K: H, Format: fp8BlockFormat}, false, false)
+	qkvRow, err := f.fp8BlockLinearRow((hq+2*hk)*d, H)
+	if err != nil {
+		return err
+	}
+	oRow, err := f.fp8BlockLinearRow(H, hq*d)
+	if err != nil {
+		return err
+	}
+	entry(i, plan.RoleLinear, qkvRow, plan.PrimitiveShape{N: (hq + 2*hk) * d, K: H, Format: fp8BlockFormat}, false, false)
 	entry(i, plan.RoleQKNorm, rowLamportQK, plan.PrimitiveShape{N: (hq + hk) * d}, true, false)
 	// Partial rotary: the model's rotary_dim (64, config.json) is not in the catalog graph, so the
 	// rotary prices the full head dim (a graph gap: round 3 reads rotary_dim from config.json).
 	entry(i, plan.RoleRotary, rowInductor, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d}, false, false)
 	entry(i, plan.RoleKVWrite, rowKVWrite, plan.PrimitiveShape{KVHeads: hk, HeadDim: d, Format: bf16Format}, false, false)
 	entry(i, plan.RoleAttention, rowFA3, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d, Window: att.Window, Dtype: plan.DtypeBF16}, false, false)
-	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: H, K: hq * d, Format: fp8BlockFormat}, false, false)
+	entry(i, plan.RoleLinear, oRow, plan.PrimitiveShape{N: H, K: hq * d, Format: fp8BlockFormat}, false, false)
 	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
 	entry(i, plan.RoleGateFP32, rowFP32Router, plan.PrimitiveShape{M: fp32GateMaxTokensSM90, N: router.N, K: H, Format: fp32Format}, false, false)
-	entry(i, plan.RoleExperts, rowTritonMoE, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Format: fp8BlockMoEFormat,
-		Heads: routerSigmoidBias}, false, false)
+	entry(i, plan.RoleExperts, experts, plan.PrimitiveShape{M: ex.TopK, N: expertN, K: H, Experts: ex.Experts, Format: fp8BlockMoEFormat,
+		Heads: routerSigmoidBias, KVHeads: f.ep}, false, false)
 	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
 	return nil
+}
+
+// fp8BlockLinearRow is the row of a block-FP8 linear of n output and k input features on sm90: the first
+// supported kernel of vLLM's list (vllm/model_executor/kernels/linear/__init__.py:528-540@3b3ffc97),
+//
+//   - FlashInferFp8DeepGEMMDynamicBlockScaledKernel (rowFP8Linear) when FlashInfer's block-scale GEMM and
+//     DeepGEMM are both supported (BlockScaledMMLinearKernel.py:190-209: base and fallback) and both can
+//     implement the shape (N % 64, K % 128: vllm/utils/flashinfer.py:1424-1446, utils/deep_gemm.py:1175-1194);
+//   - DeepGemmFp8BlockScaledMMKernel (rowDeepGEMM) when DeepGEMM alone is (scaled_mm/deep_gemm.py:47-88);
+//   - CutlassFp8BlockScaledMMKernel (rowScaledMM) otherwise (scaled_mm/cutlass.py:267-315: any shape with
+//     1 x 128 activation groups).
+//
+// FlashInfer's is off when VLLM_BLOCKSCALE_FP8_GEMM_FLASHINFER is 0 (vllm/envs.py:1825-1827,
+// utils/flashinfer.py:1414-1420), DeepGEMM's when VLLM_USE_DEEP_GEMM is 0 (envs.py:1730,
+// utils/deep_gemm.py:165-171); both default on. The row's other launches join ForwardRows.
+func (f *forwardBuilder) fp8BlockLinearRow(n, k int) (forwardRow, error) {
+	dg, err := envOn("VLLM_USE_DEEP_GEMM", f.eng.UseDeepGEMM)
+	if err != nil {
+		return forwardRow{}, err
+	}
+	fi, err := envOn("VLLM_BLOCKSCALE_FP8_GEMM_FLASHINFER", f.eng.BlockScaleFP8FlashInfer)
+	if err != nil {
+		return forwardRow{}, err
+	}
+	fits := n%64 == 0 && k%128 == 0
+	r := rowScaledMM
+	switch {
+	case dg && fi && fits:
+		r = rowFP8Linear
+	case dg && fits:
+		r = rowDeepGEMM
+	}
+	if r == rowScaledMM && fp8BlockFormat == (units.QuantFormat{PayloadBits: 8, ScaleBits: 32, BlockElements: k}) {
+		// The per-channel format of this depth has the block format's size, and the layered linear
+		// reads a CUTLASS entry of that size as per-channel (op/forward/linear): refuse, not misprice.
+		return forwardRow{}, fmt.Errorf("layer 6 (engine lowering): a block-FP8 CUTLASS linear of depth %d has the size of a per-channel fp8 weight; the plan's format cannot tell them apart", k)
+	}
+	if r != rowFP8Linear {
+		f.addBase(fp8LinearRows[1])
+		if r == rowScaledMM {
+			f.addBase(rowScaledMM)
+		}
+	}
+	return r, nil
+}
+
+// addBase appends r to the architecture's rows once.
+func (f *forwardBuilder) addBase(r forwardRow) {
+	for _, x := range f.base {
+		if x == r {
+			return
+		}
+	}
+	f.base = append(f.base, r)
+}
+
+// envOn reads a vLLM boolean env var as vLLM does, bool(int(value)), "" being unstated (default on); a
+// value int() refuses stops the engine at startup, and the lowering refuses it.
+func envOn(name, v string) (bool, error) {
+	if v == "" {
+		return true, nil
+	}
+	x, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil {
+		return false, fmt.Errorf("layer 6 (engine lowering): env %s=%q is not an integer (vllm/envs.py reads bool(int(...)))", name, v)
+	}
+	return x != 0, nil
+}
+
+// minimaxExperts is the experts' row and per-rank intermediate size. Hopper block-FP8 experts (activation
+// kFp8Dynamic128Sym, weights kFp8Static128BlockSym) prefer Triton without expert parallelism and FlashInfer
+// CUTLASS with it (fused_moe/oracle/fp8.py:128-138@3b3ffc97); moe_backend names one explicitly
+// (oracle/fp8.py:53, map_fp8_backend). Under expert parallelism the MoE tensor-parallel size is 1
+// (fused_moe/config.py FusedMoEParallelConfig.make: use_ep sets tp_size 1, ep_size tp x dp), so no expert is
+// sharded; the entry's KVHeads carries the width (op/forward/experts ficutlass.go).
+func minimaxExperts(f *forwardBuilder, n int) (forwardRow, int, error) {
+	b := f.eng.MoEBackend
+	if f.ep > 1 {
+		if b != "" && b != "auto" && b != "flashinfer_cutlass" {
+			return forwardRow{}, 0, fmt.Errorf("layer 6 (engine lowering): MiniMax-M2's experts under expert parallelism are lowered on "+
+				"FlashInfer CUTLASS; moe_backend %q is not", b)
+		}
+		return rowFICutlassMoE, n, nil
+	}
+	if b != "" && b != "triton" && b != "auto" {
+		return forwardRow{}, 0, fmt.Errorf("layer 6 (engine lowering): MiniMax-M2's experts are lowered on the Triton backend; moe_backend %q is not", b)
+	}
+	return rowTritonMoE, n / f.tp, nil
 }
 
 // samplerEntry is the sampler's row and shape for the plan's sampler path (requestSampler): the

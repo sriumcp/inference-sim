@@ -1,0 +1,251 @@
+package kernelmodel
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest/r3"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
+)
+
+const dsv4ScenarioDoc = `kind: Scenario
+name: parity
+model: deepseek-v4-pro
+engine: {kind: vllm}
+cluster: {hardware: h200, nodes: 1, gpus_per_node: 8}
+coefficients: [cost-model-primitives, cost-model-collectives, cost-model-host-overheads, cost-model-attention, cost-model-recurrent, cost-model-memory]
+---
+kind: Deployment
+name: parity
+pricing: {core: layered}
+pools:
+  - role: colocated
+    nodes: 1
+    parallel: {tp: 8, pp: 1, dp: 1}
+    engine: {max_num_seqs: 512, max_num_batched_tokens: 512, enable_prefix_caching: false, max_model_len: 9472, kv_cache_dtype: fp8,
+      compilation_config: {cudagraph_mode: FULL_DECODE_ONLY}}
+`
+
+func openDSV4(t *testing.T, doc string) *Model {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "s.yaml"), []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := DefaultRepos()
+	r.Scenarios = dir
+	m, err := Open("s.yaml", r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// GIVEN round 3's frozen step prices of DeepSeek-V4-Pro at TP 8 from both branches of its recipe
+// (31 batches: decode, prefill, mixed): v0.25.1's, whose kernels the port lowers, and v0.21.0's,
+// the one branch that counts the eager forward's Python host work (compilation mode NONE)
+// WHEN the engine builds the layered core for the same deployment and prices each batch
+// THEN a graph-replayed decode, or an eager step whose device time exceeds v0.21.0's host time, is
+// within 1% of v0.25.1's step (the roles compose to the recipe's step, side streams overlapping
+// within each op as round 3's per-op max); a host-bound eager step is within 1.5% of v0.21.0's,
+// whose two extra RMSNorm calls a layer the pin fuses into mHC (about 1.0% of the step).
+func TestLayeredDSV4StepMatchesTheRound3Recipe(t *testing.T) {
+	v25 := r3.LoadFile(t, "r3_dsv4_pro_fixture.json.gz").Configs[0].Steps
+	v21 := r3.LoadFile(t, "r3_dsv4_pro_v21_fixture.json.gz").Configs[0].Steps
+	m := openDSV4(t, dsv4ScenarioDoc)
+	for i, st := range v25 {
+		if oneTokenPrefillBatch(st.Batch) {
+			continue // round 3 ran these eagerly; vLLM's dispatcher (and the core) a full decode graph
+		}
+		var reqs []kernel.ReqShape
+		for _, b := range st.Batch {
+			prompt := b[1] + b[0]
+			if b[0] == 1 && b[1] > 0 {
+				prompt = b[1]
+			}
+			reqs = append(reqs, kernel.ReqShape{Scheduled: b[0], Computed: b[1], PromptLen: prompt})
+		}
+		want, tol, which := st.T, 0.01, "v0.25.1"
+		if st.Mode == "EAGER" && v21[i].H > st.T {
+			want, tol, which = v21[i].T, 0.015, "v0.21.0"
+		}
+		got := float64(m.StepTimeOfShapes(reqs)) * 1e-6
+		e := got/want - 1
+		t.Logf("%s B %d %v: got %.1f us want %.1f us (%s, %+.2f%%)", st.Mode, len(st.Batch), st.Batch[:min(2, len(st.Batch))], got*1e6, want*1e6, which, 100*e)
+		if math.Abs(e) > tol {
+			t.Errorf("%s B %d %v: %+.2f%% from round 3's %s step", st.Mode, len(st.Batch), st.Batch[:min(2, len(st.Batch))], 100*e, which)
+		}
+	}
+}
+
+// BenchmarkLayeredDSV4Step is one steady step of DeepSeek-V4-Pro's layered core (decode and mixed).
+func BenchmarkLayeredDSV4Step(b *testing.B) { benchSteps(b, dsv4ScenarioDoc) }
+
+func benchSteps(b *testing.B, doc string) {
+	dir := b.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "s.yaml"), []byte(doc), 0o644); err != nil {
+		b.Fatal(err)
+	}
+	r := DefaultRepos()
+	r.Scenarios = dir
+	m, err := Open("s.yaml", r)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		reqs []kernel.ReqShape
+	}{
+		{"decode64", repeatReq(kernel.ReqShape{Scheduled: 1, Computed: 2000, PromptLen: 1024}, 64)},
+		{"mixed", append(repeatReq(kernel.ReqShape{Scheduled: 1, Computed: 2000, PromptLen: 1024}, 32),
+			kernel.ReqShape{Scheduled: 480, Computed: 512, PromptLen: 1024})},
+	} {
+		b.Run(c.name, func(b *testing.B) {
+			m.StepTimeOfShapes(c.reqs)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				m.StepTimeOfShapes(c.reqs)
+			}
+		})
+	}
+}
+
+func repeatReq(r kernel.ReqShape, n int) []kernel.ReqShape {
+	out := make([]kernel.ReqShape, n)
+	for i := range out {
+		out[i] = r
+	}
+	return out
+}
+
+// BenchmarkLayeredMiniMaxStep is the same steps on MiniMax-M2.5's (the reference cost).
+func BenchmarkLayeredMiniMaxStep(b *testing.B) { benchSteps(b, minimaxScenarioDoc) }
+
+// GIVEN DeepSeek-V4-Pro's layered core, whose sparse-attention classes are remembered across steps
+// by what they read of the step (op.ContextKeyer) and whose repeated layers are composed once per
+// distinct segment
+// WHEN one model prices a run of decode and mixed steps, contexts growing, twice over, and a fresh
+// model prices each step alone
+// THEN every price is the same: nothing remembered from another step changes a step's price.
+func TestLayeredDSV4PricesDoNotDependOnEarlierSteps(t *testing.T) {
+	var steps [][]kernel.ReqShape
+	for _, ctx := range []int{900, 4100, 4101, 9000, 9001, 9064, 20000} { // the same counts, contexts growing
+		d := repeatReq(kernel.ReqShape{Scheduled: 1, Computed: ctx, PromptLen: 1024}, 8)
+		steps = append(steps, d, append(d[:len(d):len(d)], kernel.ReqShape{Scheduled: 200, Computed: ctx / 2, PromptLen: ctx}))
+	}
+	alone := make([]int64, len(steps))
+	for i, s := range steps {
+		alone[i] = openDSV4(t, dsv4ScenarioDoc).StepTimeOfShapes(s)
+	}
+	m := openDSV4(t, dsv4ScenarioDoc)
+	for pass := 0; pass < 2; pass++ {
+		for i, s := range steps {
+			if got := m.StepTimeOfShapes(s); got != alone[i] {
+				t.Fatalf("pass %d step %d: %d after earlier steps, %d alone", pass, i, got, alone[i])
+			}
+		}
+	}
+}
+
+// BenchmarkLayeredDSV4StepGrowing is steady decode as a run sees it: 64 decoders whose contexts
+// grow by one token a step (the context-keyed classes miss whenever a key moves).
+func BenchmarkLayeredDSV4StepGrowing(b *testing.B) {
+	dir := b.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "s.yaml"), []byte(dsv4ScenarioDoc), 0o644); err != nil {
+		b.Fatal(err)
+	}
+	r := DefaultRepos()
+	r.Scenarios = dir
+	m, err := Open("s.yaml", r)
+	if err != nil {
+		b.Fatal(err)
+	}
+	reqs := repeatReq(kernel.ReqShape{Scheduled: 1, Computed: 2000, PromptLen: 1024}, 64)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		for j := range reqs {
+			reqs[j].Computed = 2000 + i%4000
+		}
+		m.StepTimeOfShapes(reqs)
+	}
+}
+
+// GIVEN DeepSeek-V4-Pro's context entries (compressors, indexer, sparse MLA, metadata) and steps
+// that differ in one figure at a time (decode rows, their context, a prefill's prefix, query and
+// rows, the launch)
+// WHEN each entry states its context key (op.ContextKeyer) and lowers its problems for every step
+// THEN two steps with the same key and launch lower the same problems: the key holds everything
+// the entry reads, which is what lets the core reuse a class's priced terms across steps.
+func TestDSV4ContextKeysHoldWhatTheEntriesRead(t *testing.T) {
+	m := openDSV4(t, dsv4ScenarioDoc)
+	low := m.Lowered()
+	p := &low.Plan
+	ls, err := layers(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := ls.Ops.(*forward.Lowerer)
+	var shapes []op.Shape
+	for _, launch := range []plan.Launch{plan.LaunchGraph, plan.LaunchEager} {
+		for _, bd := range []int{0, 3, 40} {
+			for _, ctx := range []int{900, 901, 4100, 4103, 9001} {
+				for _, pf := range [][3]int{{}, {1, 202, 450}, {1, 202, 2050}, {1, 202, 4000}, {1, 330, 450}, {2, 202, 450}, {2, 101, 450}} {
+					var s op.Shape
+					s.Launch = launch
+					s.Decodes.Count, s.Decodes.Context = bd, int64(bd*ctx)
+					tok := bd
+					for i := 0; i < pf[0]; i++ {
+						s.Prefill = append(s.Prefill, kernel.ReqShape{Scheduled: pf[1], Computed: pf[2], PromptLen: pf[1] + pf[2]})
+						tok += pf[1]
+					}
+					if tok == 0 {
+						continue
+					}
+					s.Tokens, s.Padded, s.Requests = tok, tok, bd+pf[0]
+					shapes = append(shapes, s)
+				}
+			}
+		}
+	}
+	seen := map[string]bool{}
+	checked := 0
+	for i := range p.Forward {
+		l := &p.Forward[i]
+		if o.ContextClass(l) < 0 || seen[l.Role+fmt.Sprint(o.ContextClass(l))] {
+			continue
+		}
+		seen[l.Role+fmt.Sprint(o.ContextClass(l))] = true
+		byKey := map[string][]op.Problem{}
+		for j := range shapes {
+			k, ok := o.ContextKey(l, &shapes[j])
+			if !ok {
+				t.Fatalf("%s: no context key", l.Role)
+			}
+			probs, err := o.Context(l, &shapes[j], nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := fmt.Sprint(k, shapes[j].Launch)
+			if prev, ok := byKey[id]; ok {
+				checked++
+				if !reflect.DeepEqual(prev, probs) {
+					t.Fatalf("%s (layer %d): key %v gives two problem lists", l.Role, l.Layer, k)
+				}
+				continue
+			}
+			byKey[id] = probs
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no two steps shared a key")
+	}
+}

@@ -1,6 +1,8 @@
 package waves_test
 
 import (
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/coefficient"
+	"github.com/inference-sim/inference-sim/substrate/load"
 	"math"
 	"testing"
 
@@ -94,5 +96,79 @@ func TestPriceIsMonotoneInWork(t *testing.T) {
 	v := th.Read()
 	if p := price(w); rel(p.Host, 3*v.At(theta.TPyop)+2*waves.Driver(&v)) > 1e-15 || p.Device != 0 {
 		t.Errorf("host-only work priced %+v", p)
+	}
+}
+
+// GIVEN θ without t_frame (V0) and with V1's t_frame overlay
+// WHEN host work holding operations, views and frames is priced
+// THEN V0 prices all three at t_pyop, bit for bit as one count (today's expression); V1 prices the
+// frames at t_frame and the rest at t_pyop; work with no frames prices the same under both and
+// does not read t_frame; and V1 with t_frame set to t_pyop reproduces V0 (metamorphic).
+func TestFramesPriceAtTFrameOnlyWhenThetaHasIt(t *testing.T) {
+	chip := layeredtest.Chip(t)
+	env := &motif.Env{Chip: chip, SMs: chip.SMCount}
+	d, err := load.Open(load.Options{RegistryOverlays: []string{"../../../../registry/experiments/invariance/theta/v1-tframe"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v0, err := theta.Resolve(layeredtest.Theta(t), theta.Target{Chip: chip})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1, err := theta.Resolve(d.LayeredSets(), theta.Target{Chip: chip})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v0.Has(theta.TFrame) || !v1.Has(theta.TFrame) {
+		t.Fatalf("t_frame: V0 %v, V1 %v", v0.Has(theta.TFrame), v1.Has(theta.TFrame))
+	}
+	r0, r1 := v0.Read(), v1.Read()
+	py, fr := r0.At(theta.TPyop), r1.At(theta.TFrame)
+	price := func(th *theta.Theta, w motif.Work) (float64, theta.Mask) {
+		v := th.Read()
+		p := waves.Pricer{}.Price(w, env, &v)
+		return p.Host, v.Used()
+	}
+	for _, c := range [][3]float64{{80, 0, 12}, {20, 3, 21}, {0, 0, 7}, {1, 0, 0}, {13, 155, 279}} {
+		w := motif.Work{HostOps: c[0], HostViews: c[1], HostFrames: c[2], HostChannel: motif.HostStep}
+		h0, _ := price(v0, w)
+		if want := (c[0] + c[1] + c[2]) * py; h0 != want {
+			t.Errorf("V0 %v: host %.17g, want %.17g (t_pyop per action)", c, h0, want)
+		}
+		h1, used := price(v1, w)
+		want := c[2] * fr
+		if c[0]+c[1] != 0 {
+			want += (c[0] + c[1]) * py
+		}
+		if math.Abs(h1-want) > 1e-18 {
+			t.Errorf("V1 %v: host %.17g, want %.17g", c, h1, want)
+		}
+		if c[2] == 0 && (h1 != h0 || used.Has(theta.TFrame)) {
+			t.Errorf("V1 %v without frames: host %.17g vs V0 %.17g, read t_frame %v", c, h1, h0, used.Has(theta.TFrame))
+		}
+		if c[2] > 0 && !(h1 < h0) {
+			t.Errorf("V1 %v: frames at t_frame (%g) < t_pyop (%g) must lower the host price: %g vs %g", c, fr, py, h1, h0)
+		}
+	}
+	// Metamorphic: V1's set with t_frame = t_pyop prices as V0 does (to rounding).
+	var eq []*coefficient.Set
+	for _, s := range d.LayeredSets() {
+		if s.Name == "h200-tframe" {
+			c := *s
+			c.Coefficients = append([]coefficient.Entry(nil), s.Coefficients...)
+			c.Coefficients[0].Value = py * 1e6
+			s = &c
+		}
+		eq = append(eq, s)
+	}
+	veq, err := theta.Resolve(eq, theta.Target{Chip: chip})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := motif.Work{HostOps: 20, HostFrames: 21, HostChannel: motif.HostStep}
+	a, _ := price(v0, w)
+	b, _ := price(veq, w)
+	if rel(a, b) > 1e-12 {
+		t.Errorf("t_frame = t_pyop: %.17g vs V0 %.17g", b, a)
 	}
 }

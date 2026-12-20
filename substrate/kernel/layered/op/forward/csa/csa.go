@@ -1,0 +1,483 @@
+// Original to blis. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2, Layer 5).
+// Ports round 3's DeepSeek-V4 layer builder (step/recipes/_arch_deepseek_v4.py layers_deepseek_v4, the
+// v0.25.1 branch, and breadth/lower_sparse.py _lens/_attn_context_gather, 88021c79a): the hyper-connection
+// mix, the per-token streaming kernels, the KV compressors, the sparse indexer, FlashMLA sparse attention,
+// the grouped output projection, the plain all-reduce and the per-step metadata. Shape arithmetic only.
+//
+// Package csa registers the compressed-sparse-attention and hyper-connection roles. Each role's entry
+// convention (the plan.PrimitiveShape fields Layer 6 fills) is stated at its function. Problems name
+// their kernel with a motif/csa tag (csa.Tag), which the engine's Layer 4 reads.
+package csa
+
+import (
+	"fmt"
+	"math"
+	"sync"
+
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+	mcsa "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/csa"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
+	fcoll "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/coll"
+)
+
+// Row is a kernel row's library and variant.
+type Row struct{ Library, Variant string }
+
+// The rows the roles name besides their entry's (the plan lists them in ForwardRows).
+var (
+	TileLang = Row{"vllm-csrc", "mhc.tilelang[jit]"}
+	DeepGEMM = Row{"deep_gemm", "fp8_gemm_nt[jit]"}
+	FlashMLA = Row{"flashmla", "flash_mla_with_kvcache"}
+	Triton   = Row{"vllm-csrc", "triton.elementwise[jit]"}
+	Stable   = Row{"vllm-csrc", "_C_stable_libtorch[other]"}
+	Aten     = Row{"pytorch", "aten"}
+)
+
+// Counts of the kernels' launchers as round 3 reads them.
+const (
+	queryWidth   = 1  // the decode classifier's query width without speculation (round 3's q)
+	fusedMax     = 16 // mhc_fused_post_pre: T <= 16 runs mhc_fused_tilelang (V25 mhc/tilelang.py:326-554)
+	coopMaxRows  = 32 // cooperative_topk for <= 32 decode rows (V25 sparse_attn_indexer.py:496-646)
+	coopWide     = 8  // its cluster: 8 CTAs at <= 8 rows, else 4 (cooperative_topk.cu:94-101)
+	indexRatio   = 4  // the indexer's compressed keys: one per 4 tokens
+	chunkReqs    = 4  // FlashMLA prefill chunks of 4 requests (PREFILL_CHUNK_SIZE, V25 attention.py:123)
+	recordSlack  = 1024
+	lensSamples  = 16 // _lens' midpoint samples over a request's new tokens (lower_sparse.NS)
+	topkMetaCols = 64 // build_c128a_topk_metadata's width (guessed in round 3)
+	bf16         = 2
+	fp32         = 4
+)
+
+func row(o *forward.Lowerer, r Row) (facts.RowID, error) { return o.RowFor(r.Library, r.Variant) }
+
+// div is a / b as a float (no float constant meets the arithmetic: P1).
+func div(a, b int64) float64 { return float64(a) / float64(b) }
+
+// tokBlock is FlashMLA's 64-token block (top-k lengths round up to it); samples is lensSamples. Both
+// are variables so a float never meets a numeric constant (P1).
+var tokBlock, samples int64 = 64, lensSamples
+
+// tagged is a problem of kind on row naming kernel k by its tag.
+func tagged(r facts.RowID, kind dispatch.ProblemKind, k facts.KernelID, s motif.Shape) op.Problem {
+	s.Flags |= mcsa.Tag(k)
+	var p op.Problem
+	p.Row = r
+	p.Desc = dispatch.ProblemDesc{Kind: kind, Shape: s}
+	return p
+}
+
+// ew is a streaming elementwise problem (motifs.Stream's convention) on row r.
+func ew(r facts.RowID, elems, rd, wr, cc, sfu int64, g uint32) op.Problem {
+	return tagged(r, dispatch.ProblemElementwise, motifs.KernelStream, motif.Shape{M: elems, N: rd, K: wr, Batch: cc, Groups: sfu, Flags: g})
+}
+
+// attnGraph is FlagGraph when the attention-side kernels run in the step's graph: only a full graph
+// captures them (round 3's agraph).
+func attnGraph(l *plan.LoweredLayer, launch plan.Launch) uint32 {
+	if !l.Eager && launch == plan.LaunchGraph {
+		return motifs.FlagGraph
+	}
+	return 0
+}
+
+// Geometry is the step as round 3's geometry states it (step/recipes/vllm-0.35.0.py:248-281): decode
+// rows (at most queryWidth new tokens on a computed context) and their mean keys; prefill rows, their
+// tokens and mean query, key and prefix lengths (rounded half to even).
+type Geometry struct {
+	Bd, Ctxd, Bp, Pp, Sqp, Skp, Pfx int64
+}
+
+// GeometryOf is s's geometry.
+func GeometryOf(s *op.Shape) Geometry {
+	bd, kd := int64(s.Decodes.Count), s.Decodes.Context
+	var g Geometry
+	var qp, kp, cp int64
+	for _, r := range s.Prefill {
+		n, c := int64(r.Scheduled), int64(r.Computed)
+		if n <= queryWidth && c > 0 {
+			bd, kd = bd+1, kd+c+n
+			continue
+		}
+		g.Bp, qp, kp, cp = g.Bp+1, qp+n, kp+c+n, cp+c
+	}
+	g.Bd, g.Pp = bd, qp
+	if bd > 0 {
+		g.Ctxd = mean(kd, bd)
+	}
+	if g.Bp > 0 {
+		g.Sqp, g.Skp, g.Pfx = mean(qp, g.Bp), mean(kp, g.Bp), mean(cp, g.Bp)
+	}
+	return g
+}
+
+func mean(sum, n int64) int64 { return int64(math.RoundToEven(float64(sum) / float64(n))) }
+
+// EmitTimesRatio is the records a compressor of ratio emits this step, times the ratio: a decode
+// token crosses a boundary with probability 1/ratio; a prefill chunk of Sqp tokens after Pfx emits
+// floor((Pfx+Sqp)/ratio) - floor(Pfx/ratio) (_arch_deepseek_v4.py n_emit).
+func (g Geometry) EmitTimesRatio(ratio int64) int64 {
+	e := g.Bd * queryWidth
+	if g.Bp > 0 {
+		e += ratio * g.Bp * ((g.Pfx+g.Sqp)/ratio - g.Pfx/ratio)
+	}
+	return e
+}
+
+// hyperConn (_mhc_post_pre): entry Shape N the hidden size, K the hc multiplier, M the sinkhorn
+// iterations, Heads 1 for the first sub-block (mhc_pre: no post-mapping), Window 1 where the next
+// RMSNorm is fused into the big fuse. Row: the TileLang mHC row; the prenorm GEMM runs on DeepGEMM's.
+func hyperConn(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
+	h, m, it := int64(l.Shape.N), int64(l.Shape.K), int64(l.Shape.M)
+	if h <= 0 || m <= 0 || it <= 0 {
+		return dst, fmt.Errorf("layer 5 (operators): hyper-connection entry (layer %d): hidden %d, hc %d, iterations %d", l.Layer, h, m, it)
+	}
+	t := max(o.Padded(c), 1)
+	g := forward.GraphFlag(l, c.Launch)
+	dg, err := row(o, DeepGEMM)
+	if err != nil {
+		return dst, err
+	}
+	tl := o.Row(l)
+	s := motif.Shape{M: t, N: h, K: m, Flags: g}
+	prenorm := tagged(dg, dispatch.ProblemGEMM, mcsa.KernelHCPrenorm, motif.Shape{M: t, N: (2 + m) * m, K: m * h, In: plan.DtypeFP32, Out: plan.DtypeFP32, Flags: g})
+	fuse := motif.Shape{M: t, N: h, K: m, Batch: it, Flags: g}
+	if l.Shape.Window == 1 {
+		fuse.Flags |= mcsa.FlagNormFused
+	}
+	switch {
+	case l.Shape.Heads == 1:
+		dst = append(dst, prenorm)
+	case t <= fusedMax:
+		dst = append(dst, tagged(tl, dispatch.ProblemReduction, mcsa.KernelMHCFused, s))
+		fuse.Flags |= mcsa.FlagAfterFused
+	default:
+		dst = append(dst, tagged(tl, dispatch.ProblemElementwise, mcsa.KernelMHCPost, s), prenorm)
+	}
+	dst = append(dst, tagged(tl, dispatch.ProblemReduction, mcsa.KernelMHCBigFuse, fuse))
+	if l.Shape.Window != 1 {
+		dst = append(dst, ew(tl, t*h, t*h*bf16, t*h*bf16, 5, 0, g)) // the separate attn/ffn RMSNorm
+	}
+	return dst, nil
+}
+
+// hyperHead (step_hc_stream_and_head, once a step): the embedding's repeat to hc streams, the final
+// mhc_post, the MTP hidden-buffer copy and the hc head mix. Entry Shape N hidden, K hc; row TileLang;
+// the copies on PyTorch's.
+func hyperHead(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
+	h, m := int64(l.Shape.N), int64(l.Shape.K)
+	if h <= 0 || m <= 0 {
+		return dst, fmt.Errorf("layer 5 (operators): hyper-connection head entry: hidden %d, hc %d", h, m)
+	}
+	t := max(o.Padded(c), 1)
+	g := forward.GraphFlag(l, c.Launch)
+	at, err := row(o, Aten)
+	if err != nil {
+		return dst, err
+	}
+	s := motif.Shape{M: t, N: h, K: m, Flags: g}
+	return append(dst,
+		ew(at, t*m*h, t*h*bf16, t*m*h*bf16, 0, 0, g),
+		tagged(o.Row(l), dispatch.ProblemElementwise, mcsa.KernelMHCPostFinal, s),
+		ew(at, t*m*h, t*m*h*bf16, t*m*h*bf16, 0, 0, g),
+		tagged(o.Row(l), dispatch.ProblemReduction, mcsa.KernelHCHead, s)), nil
+}
+
+// allReduce: a hidden-state all-reduce with no fused norm (CudaCommunicator's order). Entry Shape N
+// the hidden size, Collective the group; row vLLM's custom all-reduce, whose Layer 4 rule picks the
+// backend by size.
+func allReduce(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
+	if l.Collective == nil || l.Collective.Group <= 1 {
+		return dst, nil
+	}
+	return fcoll.AppendAllReduce(dst, o.Row(l), o.Padded(c), int64(l.Shape.N), l.Collective.Group, forward.GraphFlag(l, c.Launch)), nil
+}
+
+// tokenStream: one streaming kernel over the step's padded tokens. Entry Shape N elements, K bytes
+// read and M bytes written per token, Heads CUDA-core and KVHeads SFU operations per element.
+func tokenStream(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
+	n, rd, wr := int64(l.Shape.N), int64(l.Shape.K), int64(l.Shape.M)
+	if n <= 0 || rd < 0 || wr < 0 {
+		return dst, fmt.Errorf("layer 5 (operators): token stream entry (layer %d): %d elements, %d read, %d written per token", l.Layer, n, rd, wr)
+	}
+	t := max(o.Padded(c), 1)
+	return append(dst, ew(o.Row(l), t*n, t*rd, t*wr, int64(l.Shape.Heads), int64(l.Shape.KVHeads), forward.GraphFlag(l, c.Launch))), nil
+}
+
+// compressor (attn_impl's compressor): save_partial_states (Triton, grid T) and the compress/store
+// of the records the step emits. Entry Shape HeadDim the compressed head, N the saved-state bytes per
+// token, K the bytes per emitted record, Window the ratio; row the compress kernel's.
+func compressor(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
+	hd, save, rec, r := int64(l.Shape.HeadDim), int64(l.Shape.N), int64(l.Shape.K), int64(l.Shape.Window)
+	if hd <= 0 || save <= 0 || rec <= 0 || r <= 0 {
+		return dst, fmt.Errorf("layer 5 (operators): compressor entry (layer %d): head %d, state %d, record %d, ratio %d", l.Layer, hd, save, rec, r)
+	}
+	tr, err := row(o, Triton)
+	if err != nil {
+		return dst, err
+	}
+	t := max(o.Padded(&s.Counts), 1)
+	g := attnGraph(l, s.Launch)
+	geo := GeometryOf(s)
+	return append(dst,
+		ew(tr, t*hd*2, t*save/2, t*save/2, 4, 0, g),
+		tagged(o.Row(l), dispatch.ProblemElementwise, mcsa.KernelCompressStore,
+			motif.Shape{M: t, N: hd, K: rec, Batch: geo.EmitTimesRatio(r), Groups: r, Flags: g})), nil
+}
+
+// indexerQuery: fused_indexer_q_rope_quant (grid T x heads). Entry Shape Heads the indexer heads,
+// HeadDim its head dim.
+func indexerQuery(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
+	nh, hd := int64(l.Shape.Heads), int64(l.Shape.HeadDim)
+	if nh <= 0 || hd <= 0 {
+		return dst, fmt.Errorf("layer 5 (operators): indexer query entry (layer %d): heads %d, head dim %d", l.Layer, nh, hd)
+	}
+	t := max(o.Padded(c), 1)
+	return append(dst, tagged(o.Row(l), dispatch.ProblemElementwise, mcsa.KernelIndexerQ,
+		motif.Shape{M: t, N: nh, K: hd, Flags: attnGraph(l, c.Launch)})), nil
+}
+
+// sparseIndexer (SparseAttnIndexer): the top-k buffer's clear; prefill rows: the indexer key gather,
+// DeepGEMM's ragged fp8 logits and top_k_per_row_prefill; decode rows: DeepGEMM's paged fp8 logits and
+// cooperative_topk (<= 32 rows) or persistent_topk. Entry Shape Heads the indexer heads, HeadDim its
+// head dim, M the top-k; row DeepGEMM's.
+func sparseIndexer(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
+	nh, hd, k := int64(l.Shape.Heads), int64(l.Shape.HeadDim), int64(l.Shape.M)
+	if nh <= 0 || hd <= 0 || k <= 0 {
+		return dst, fmt.Errorf("layer 5 (operators): sparse indexer entry (layer %d): heads %d, head dim %d, top-k %d", l.Layer, nh, hd, k)
+	}
+	at, err := row(o, Aten)
+	if err != nil {
+		return dst, err
+	}
+	st, err := row(o, Stable)
+	if err != nil {
+		return dst, err
+	}
+	dg := o.Row(l)
+	t := max(o.Padded(&s.Counts), 1)
+	g := attnGraph(l, s.Launch)
+	geo := GeometryOf(s)
+	dst = append(dst, ew(at, t*k, 0, t*k*fp32, 0, 0, g))
+	if geo.Bp > 0 {
+		vis := math.Max(div(2*geo.Skp-geo.Sqp, 2*indexRatio), 1)
+		kvu := div(geo.Bp*geo.Skp, indexRatio)
+		gath := geo.Bp * geo.Skp * 33 // kvu x 132 bytes per indexer key (fp8 128 + fp32 scale)
+		dst = append(dst,
+			ew(st, gath, gath, gath, 1, 0, g),
+			tagged(dg, dispatch.ProblemAttention, mcsa.KernelMQARagged, motif.Shape{M: geo.Pp, N: nh, K: hd,
+				Batch: mcsa.Bits(vis), Groups: mcsa.Bits(kvu), Flags: g}),
+			tagged(st, dispatch.ProblemReduction, mcsa.KernelTopKPerRow, motif.Shape{M: geo.Pp, N: k, Batch: mcsa.Bits(vis), Flags: g}))
+	}
+	if geo.Bd > 0 {
+		l4 := max(geo.Ctxd/indexRatio, 1)
+		dst = append(dst, tagged(dg, dispatch.ProblemAttention, mcsa.KernelMQAPaged, motif.Shape{M: geo.Bd, N: nh, K: hd, Batch: l4, Flags: g}))
+		if geo.Bd <= coopMaxRows {
+			cs := int64(4)
+			if geo.Bd <= 8 {
+				cs = coopWide
+			}
+			dst = append(dst, tagged(st, dispatch.ProblemReduction, mcsa.KernelTopKCoop, motif.Shape{M: geo.Bd, N: k, K: l4, Batch: cs, Flags: g}))
+		} else {
+			dst = append(dst, tagged(st, dispatch.ProblemReduction, mcsa.KernelTopKPerRow, motif.Shape{M: geo.Bd, N: k, Batch: mcsa.Bits(float64(l4)), Flags: g}))
+		}
+	}
+	return dst, nil
+}
+
+func rup64(x float64) float64 { b := float64(tokBlock); return math.Max(math.Ceil(x/b), 1) * b }
+
+// lens is lower_sparse._lens for one request: the means over its query positions (midpoint rule,
+// lensSamples points) of the window and extra (compressed) lengths it attends.
+func lens(pfx, isl, r, k, w int64) (swa, extra float64) {
+	for i := range int64(lensSamples) {
+		p := float64(pfx + 1)
+		if isl != 1 {
+			p += div((2*i+1)*isl, 2*lensSamples)
+		}
+		swa += math.Min(float64(w), p)
+		c := math.Floor(p / float64(r))
+		if r == indexRatio {
+			c = math.Min(float64(k), c)
+		}
+		extra += c
+	}
+	return swa / float64(samples), extra / float64(samples)
+}
+
+// sparseMLA (FlashMLA sparse: decode and prefill). Entry Shape Heads the padded query heads (64 or
+// 128), HeadDim the qk head dim, Window the sliding window, K the compression ratio, M the indexer's
+// top-k (0: no indexer, the compressed tokens are attended whole), N the cache bytes per token; row
+// FlashMLA's; the index remap, gathers and index combine run on Triton's.
+func sparseMLA(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
+	hp, d, w, r, k, bpt := int64(l.Shape.Heads), int64(l.Shape.HeadDim), int64(l.Shape.Window), int64(l.Shape.K), int64(l.Shape.M), int64(l.Shape.N)
+	if d <= 0 || w <= 0 || r <= 0 || bpt <= 0 || (hp != 64 && hp != 128) {
+		return dst, fmt.Errorf("layer 5 (operators): sparse MLA entry (layer %d): heads %d, head dim %d, window %d, ratio %d, bytes %d", l.Layer, hp, d, w, r, bpt)
+	}
+	tr, err := row(o, Triton)
+	if err != nil {
+		return dst, err
+	}
+	fm := o.Row(l)
+	g := attnGraph(l, s.Launch)
+	geo := GeometryOf(s)
+	c4 := k > 0
+	if geo.Bd > 0 {
+		lc := geo.Ctxd
+		swa := min(w, lc)
+		ext := lc / r
+		if c4 {
+			ext = min(k, lc/indexRatio)
+			dst = append(dst, tagged(tr, dispatch.ProblemElementwise, mcsa.KernelConvertIndex, motif.Shape{M: geo.Bd, N: k, Flags: g}))
+		}
+		kt := int64(rup64(float64(swa)))
+		if ext > 0 {
+			kt += int64(rup64(float64(ext)))
+		}
+		dst = append(dst, tagged(fm, dispatch.ProblemAttention, mcsa.KernelFMLADecode, motif.Shape{M: geo.Bd, N: kt, K: d, Groups: hp, Batch: bpt,
+			Coll: motif.Collective{Bytes: geo.Bd * (swa + lc/r)}, Flags: g}))
+	}
+	if geo.Bp > 0 {
+		swa, extra := lens(geo.Pfx, geo.Sqp, r, k, w)
+		nch := (geo.Bp + chunkReqs - 1) / chunkReqs
+		lt := geo.Pfx + geo.Sqp
+		comp := float64(geo.Bp * (lt / r) * (bpt + recordSlack))
+		win := float64(geo.Bp * min(lt, geo.Sqp+w) * (bpt + recordSlack))
+		kk := rup64(swa + extra)
+		chunk := func(bytes float64, eb int64) op.Problem {
+			return tagged(tr, dispatch.ProblemElementwise, mcsa.KernelChunkStream, motif.Shape{M: nch, N: mcsa.Bits(bytes), K: eb, Flags: g})
+		}
+		dst = append(dst, chunk(comp, bf16), chunk(win, bf16), chunk(kk*float64(geo.Pp*8), fp32),
+			tagged(fm, dispatch.ProblemAttention, mcsa.KernelFMLAPrefill, motif.Shape{M: nch, N: geo.Pp, K: d, Groups: hp,
+				Batch: mcsa.Bits(kk), Coll: motif.Collective{Bytes: mcsa.Bits(swa + extra)}, Flags: g}))
+	}
+	return dst, nil
+}
+
+// groupedOProj (o_proj): the fused inverse rope and fp8 group quantization, then DeepGEMM's fp8 einsum
+// 'bhr,hdr->bhd' over the local groups (the wo_b linear is its own entry). Entry Shape Heads the local
+// heads, HeadDim the head dim, Experts the local groups, N the o_lora rank; row DeepGEMM's; the quant on
+// Triton's.
+func groupedOProj(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
+	hl, d, gl, ol := int64(l.Shape.Heads), int64(l.Shape.HeadDim), int64(l.Shape.Experts), int64(l.Shape.N)
+	if hl <= 0 || d <= 0 || gl <= 0 || ol <= 0 || hl%gl != 0 {
+		return dst, fmt.Errorf("layer 5 (operators): grouped o_proj entry (layer %d): heads %d, head dim %d, groups %d, rank %d", l.Layer, hl, d, gl, ol)
+	}
+	tr, err := row(o, Triton)
+	if err != nil {
+		return dst, err
+	}
+	t := max(o.Padded(c), 1)
+	g := forward.GraphFlag(l, c.Launch)
+	hpg := hl / gl
+	return append(dst,
+		ew(tr, t*hl*d, t*hl*d*bf16, t*hl*d+t*gl*(hpg*d/128)*fp32, 6, 0, g),
+		tagged(o.Row(l), dispatch.ProblemGEMM, mcsa.KernelFP8BatchedGEMM, motif.Shape{M: t, N: ol, K: hpg * d, Batch: gl,
+			In: plan.DtypeFP8, Out: plan.DtypeBF16, Flags: g})), nil
+}
+
+// sparseMetadata (step_attn_metadata, once a step, built eagerly): the window indices of decode and
+// prefill rows, DeepGEMM's paged-MQA schedule, FlashMLA's tile planner per compressed layer type
+// (inside the forward: in the graph), the prefill metadata and the C128 top-k metadata. Entry Shape
+// Window the sliding window, M the compressed layer types; row Triton's.
+func sparseMetadata(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
+	w, types := int64(l.Shape.Window), l.Shape.M
+	if w <= 0 {
+		return dst, fmt.Errorf("layer 5 (operators): sparse metadata entry: window %d", w)
+	}
+	dg, err := row(o, DeepGEMM)
+	if err != nil {
+		return dst, err
+	}
+	fm, err := row(o, FlashMLA)
+	if err != nil {
+		return dst, err
+	}
+	tr := o.Row(l)
+	geo := GeometryOf(s)
+	ag := uint32(0)
+	if s.Launch == plan.LaunchGraph {
+		ag = motifs.FlagGraph
+	}
+	td, tp := geo.Bd*queryWidth, geo.Pp
+	if td > 0 {
+		dst = append(dst, ew(tr, td*w, td*16, td*w*fp32, 2, 0, 0),
+			tagged(dg, dispatch.ProblemScan, mcsa.KernelPagedMQASched, motif.Shape{M: geo.Bd}))
+		for range types {
+			dst = append(dst, tagged(fm, dispatch.ProblemScan, mcsa.KernelFMLAPlanner, motif.Shape{M: geo.Bd, Flags: ag}))
+		}
+	}
+	if tp > 0 {
+		dst = append(dst, ew(tr, tp*w, tp*16, tp*w*fp32, 2, 0, 0),
+			tagged(tr, dispatch.ProblemScan, mcsa.KernelPrefillMeta, motif.Shape{M: geo.Bp}))
+	}
+	n := td + tp
+	return append(dst, ew(tr, n*topkMetaCols, n*16, n*topkMetaCols*fp32, 2, 0, 0)), nil
+}
+
+func one(*plan.LoweredLayer) int { return 0 }
+
+// The family's context keys (op.ContextKeyer): what each context role reads of a step besides
+// the launch (the dispatch context, outside the key). Unread fields stay zero, so a step that
+// moves only what a role does not read reuses its priced terms.
+
+// compressorKey: the padded tokens and the records emitted (EmitTimesRatio).
+func compressorKey(o *forward.Lowerer, _ *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
+	g := GeometryOf(s)
+	return op.ContextKey{o.Padded(&s.Counts), g.Bd, g.Bp, g.Sqp, g.Pfx}, true
+}
+
+// indexerKey: the padded tokens, the decode rows and their compressed length, the prefill rows.
+func indexerKey(o *forward.Lowerer, _ *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
+	g := GeometryOf(s)
+	return op.ContextKey{o.Padded(&s.Counts), g.Bd, max(g.Ctxd/indexRatio, 1), g.Bp, g.Pp, g.Sqp, g.Skp}, true
+}
+
+// geometryKey: the whole Geometry.
+func geometryKey(_ *forward.Lowerer, _ *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
+	g := GeometryOf(s)
+	return op.ContextKey{g.Bd, g.Ctxd, g.Bp, g.Pp, g.Sqp, g.Skp, g.Pfx}, true
+}
+
+// metadataKey: the decode and prefill rows and the prefill tokens.
+func metadataKey(_ *forward.Lowerer, _ *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
+	g := GeometryOf(s)
+	return op.ContextKey{g.Bd, g.Bp, g.Pp}, true
+}
+
+// classOf: the entries of one role with the same Shape share their context prices (dense classes of
+// the distinct shapes, assigned in first-seen order).
+func classOf(l *plan.LoweredLayer) int {
+	shapeMu.Lock()
+	defer shapeMu.Unlock()
+	c, ok := shapeClass[l.Shape]
+	if !ok {
+		c = len(shapeClass)
+		shapeClass[l.Shape] = c
+	}
+	return c
+}
+
+var (
+	shapeMu    sync.Mutex
+	shapeClass = map[plan.PrimitiveShape]int{}
+)
+
+func init() {
+	forward.RegisterRole(plan.RoleHyperConn, forward.Role{Counts: hyperConn})
+	forward.RegisterRole(plan.RoleHyperHead, forward.Role{Counts: hyperHead})
+	forward.RegisterRole(plan.RoleAllReduce, forward.Role{Counts: allReduce})
+	forward.RegisterRole(plan.RoleTokenStream, forward.Role{Counts: tokenStream})
+	forward.RegisterRole(plan.RoleGroupedOProj, forward.Role{Counts: groupedOProj})
+	// The context roles: a layer's class is its geometry (ratio, window, top-k, heads), so the layers
+	// of one compressed type share their prices.
+	forward.RegisterRole(plan.RoleCompressor, forward.Role{Context: compressor, Class: classOf, Key: compressorKey})
+	forward.RegisterRole(plan.RoleIndexerQuery, forward.Role{Counts: indexerQuery})
+	forward.RegisterRole(plan.RoleSparseIndexer, forward.Role{Context: sparseIndexer, Class: one, Key: indexerKey})
+	forward.RegisterRole(plan.RoleSparseMLA, forward.Role{Context: sparseMLA, Class: classOf, Key: geometryKey})
+	forward.RegisterRole(plan.RoleSparseMetadata, forward.Role{Context: sparseMetadata, Class: one, Key: metadataKey})
+}
