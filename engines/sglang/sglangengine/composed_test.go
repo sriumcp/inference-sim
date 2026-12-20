@@ -19,7 +19,7 @@ type splitKernel struct {
 
 func (k splitKernel) StepTime(kernel.Batch) kernel.StepEstimate {
 	return kernel.StepEstimate{NoOverlap: k.no, Overlap: k.over,
-		Stages: []kernel.StageEstimate{{NoOverlap: k.no, Overlap: k.over}}}
+		Stages: []kernel.StageEstimate{{NoOverlap: k.no * 2 / 3, Overlap: k.over * 3 / 4}, {NoOverlap: k.no / 3, Overlap: k.over / 4}}}
 }
 
 // GIVEN a kernel whose composed and serial edges differ
@@ -32,13 +32,14 @@ func TestAPassTakesTheComposedEdgeOnlyWhenThePoolSaysSo(t *testing.T) {
 	for _, c := range []struct {
 		composed bool
 		want     engine.Duration
-	}{{false, 9000}, {true, 4000}} {
+		stages   []engine.Duration
+	}{{false, 9000, []engine.Duration{6000, 3000}}, {true, 4000, []engine.Duration{3000, 1000}}} {
 		p := &pricer{k: k, composed: c.composed}
 		if got := p.StepTime(b); got != c.want {
 			t.Errorf("composed %v: StepTime %d, want %d", c.composed, got, c.want)
 		}
-		if st := p.StageTimes(b); len(st) != 1 || st[0] != c.want {
-			t.Errorf("composed %v: StageTimes %v, want [%d]", c.composed, st, c.want)
+		if st := p.StageTimes(b); len(st) != 2 || st[0] != c.stages[0] || st[1] != c.stages[1] {
+			t.Errorf("composed %v: StageTimes %v, want %v", c.composed, st, c.stages)
 		}
 		if dp := p.StepTimesAcrossDP([]engine.Batch{b, b}); len(dp) != 2 || dp[0] != c.want || dp[1] != c.want {
 			t.Errorf("composed %v: StepTimesAcrossDP %v, want both %d", c.composed, dp, c.want)

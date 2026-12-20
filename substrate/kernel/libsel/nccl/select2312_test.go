@@ -272,21 +272,34 @@ func TestSelect2312_ChangedCells(t *testing.T) {
 		}
 	})
 
-	t.Run("D10 fp8 AllGather is not relegated: the tuner sees ncclInt8 (enqueue.cc:2745-2749)", func(t *testing.T) {
+	t.Run("D10 fp8 AllGather is not relegated in either release: the tuner sees ncclInt8 (enqueue.cc:2733-2737@v2.30.7-1, 2745-2749@v2.31.2-1)", func(t *testing.T) {
 		topo := multiNode(2, 90) // 16 ranks > 8
 		in := call(AllGather, 1<<20, topo)
 		in.DataType = Float8E4M3
-		c7, c12 := pair(t, in)
+		f7, f12 := pair(t, in)
+		in.DataType = Int8
+		i7, i12 := pair(t, in)
 		for p := Protocol(0); p < numProtos; p++ {
-			k7, k12 := cell(c7, AlgoRing, p), cell(c12, AlgoRing, p)
-			if k7.Enabled && !near(k7.NCCLEstimatedTimeUs, k12.NCCLEstimatedTimeUs*1024, 1e-6) {
-				t.Fatalf("Ring/%s: %g vs %g, want a factor 1024", p, k7.NCCLEstimatedTimeUs, k12.NCCLEstimatedTimeUs)
+			for _, c := range [][2]Choice{{f7, i7}, {f12, i12}} {
+				kf, ki := cell(c[0], AlgoRing, p), cell(c[1], AlgoRing, p)
+				if kf.Enabled && kf.NCCLEstimatedTimeUs != ki.NCCLEstimatedTimeUs {
+					t.Fatalf("Ring/%s: fp8 AllGather %g, int8 %g: want no relegation", p, kf.NCCLEstimatedTimeUs, ki.NCCLEstimatedTimeUs)
+				}
 			}
 		}
-		sameExcept(t, "fp8 AG", AllGather, c7, c12, [2]int{int(AlgoRing), all})
-		in.Op, in.RedOp = ReduceScatter, Sum // a reduction keeps the penalty
-		c7, c12 = pair(t, in)
+		sameExcept(t, "fp8 AG", AllGather, f7, f12, [2]int{int(AlgoRing), all})
+		in.Op, in.RedOp, in.DataType = ReduceScatter, Sum, Float8E4M3 // a reduction keeps the penalty
+		c7, c12 := pair(t, in)
 		sameExcept(t, "fp8 RS", ReduceScatter, c7, c12)
+		in.DataType = BFloat16
+		b7, _ := pair(t, in)
+		in.DataType = Float8E4M3
+		for p := Protocol(0); p < numProtos; p++ {
+			kf := cell(c7, AlgoRing, p)
+			if kf.Enabled && !(kf.NCCLEstimatedTimeUs > 100*cell(b7, AlgoRing, p).NCCLEstimatedTimeUs) {
+				t.Fatalf("Ring/%s: fp8 ReduceScatter %g not relegated", p, kf.NCCLEstimatedTimeUs)
+			}
+		}
 	})
 
 	t.Run("D2 Ring/Simple keeps 512 threads on slow rings (tuning_general.cc:87-89)", func(t *testing.T) {

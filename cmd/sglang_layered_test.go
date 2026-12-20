@@ -12,6 +12,9 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	latencykernel "github.com/inference-sim/inference-sim/substrate/kernel"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
 
 	sgldispatch "github.com/inference-sim/inference-sim/engines/sglang/kernels/dispatch"
@@ -186,4 +189,115 @@ func planEqual(a, b plan.PoolPlan) bool {
 	ja, ea := json.Marshal(a)
 	jb, eb := json.Marshal(b)
 	return ea == nil && eb == nil && string(ja) == string(jb)
+}
+
+// GIVEN the pool's latent attention entry (plan.RoleMLAAttentionQV) and the same entry read as vLLM's
+// role (plan.RoleMLAAttention)
+// WHEN a decode step runs in the full graph and a prefill chunk runs between captured pieces
+// THEN the qv role drops exactly the concat copy, adds the eager wrapper's output copy of
+// tokens x heads x latent elements only outside the full graph, keeps every other launch of vLLM's
+// absorbed path, and refuses a request over its absorbed bound rather than pricing the MHA path.
+func TestSGLangQVAttentionDropsTheConcatAndCopiesEagerOutputs(t *testing.T) {
+	in, _, _ := sglangLayered(t)
+	o, err := forward.New(&in.Lowered.Plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.Aliases, o.RoleAliases = sglanglower.LayeredAliases(), sglanglower.LayeredRoleAliases()
+	var qv plan.LoweredLayer
+	for _, l := range in.Lowered.Plan.Forward {
+		if l.Role == plan.RoleMLAAttentionQV {
+			qv = l
+			break
+		}
+	}
+	vl := qv
+	vl.Role = plan.RoleMLAAttention
+	kinds := func(ps []op.Problem) (n map[dispatch.ProblemKind]int) {
+		n = map[dispatch.ProblemKind]int{}
+		for _, p := range ps {
+			n[p.Desc.Kind]++
+		}
+		return n
+	}
+	for _, c := range []struct {
+		name   string
+		launch plan.Launch
+		reqs   []kernel.ReqShape
+		tok    int64
+	}{
+		{"decode", plan.LaunchGraph, []kernel.ReqShape{{Scheduled: 1, Computed: 4096}, {Scheduled: 1, Computed: 4096}}, 2},
+		{"prefill", plan.LaunchPiecewise, []kernel.ReqShape{{Scheduled: 2048}}, 2048},
+	} {
+		s := &op.Shape{Counts: op.Counts{Tokens: int(c.tok), Padded: int(c.tok), Requests: len(c.reqs), Launch: c.launch}, Prefill: c.reqs}
+		pq, err := o.Context(&qv, s, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pv, err := o.Context(&vl, s, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kq, kv := kinds(pq), kinds(pv)
+		ewq := kv[dispatch.ProblemElementwise] - 1 // the concat dropped
+		var out []op.Problem
+		if c.launch != plan.LaunchGraph {
+			ewq++ // the output copy added
+			for _, p := range pq {
+				if p.Desc.Kind == dispatch.ProblemElementwise {
+					out = append(out, p)
+				}
+			}
+			want := c.tok * int64(qv.Shape.Heads) * int64(qv.Shape.HeadDim)
+			if len(out) != 1 || out[0].Desc.Shape.M != want {
+				t.Errorf("%s: eager output copies %+v, want one of %d elements", c.name, out, want)
+			}
+		}
+		if kq[dispatch.ProblemElementwise] != ewq || kq[dispatch.ProblemGEMM] != kv[dispatch.ProblemGEMM] || kq[dispatch.ProblemAttention] != kv[dispatch.ProblemAttention] {
+			t.Errorf("%s: qv launches %v, vLLM's role %v", c.name, kq, kv)
+		}
+	}
+	over := &op.Shape{Counts: op.Counts{Tokens: qv.Shape.Window + 1, Padded: qv.Shape.Window + 1, Requests: 1, Launch: plan.LaunchPiecewise},
+		Prefill: []kernel.ReqShape{{Scheduled: qv.Shape.Window + 1}}}
+	if _, err := o.Context(&qv, over, nil); err == nil {
+		t.Error("a request over the absorbed bound was priced")
+	}
+}
+
+// GIVEN the pool's greedy sampler entry
+// WHEN steps of 1, 4 and 16 requests are lowered
+// THEN it runs two launches outside any graph, the fp32 cast on the PyTorch row (reached through
+// the engine's alias) and the argmax on the entry's row, both over requests x vocabulary elements.
+func TestSGLangGreedySamplerCastsThenArgmaxesEveryRow(t *testing.T) {
+	in, _, _ := sglangLayered(t)
+	o, err := forward.New(&in.Lowered.Plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.Aliases, o.RoleAliases = sglanglower.LayeredAliases(), sglanglower.LayeredRoleAliases()
+	var gs plan.LoweredLayer
+	for _, l := range in.Lowered.Plan.Forward {
+		if l.Role == plan.RoleGreedySampler {
+			gs = l
+		}
+	}
+	at, err := o.RowFor("pytorch", "aten")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []int{1, 4, 16} {
+		ps, err := o.Counts(&gs, &op.Counts{Tokens: r, Padded: r, Requests: r, Launch: plan.LaunchGraph}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bv := int64(r) * int64(gs.Shape.N)
+		if len(ps) != 2 || ps[0].Row != at || ps[1].Row != o.Row(&gs) {
+			t.Fatalf("%d requests: %d launches on rows %v, want the cast on %d then the argmax on %d", r, len(ps), ps, at, o.Row(&gs))
+		}
+		for _, p := range ps {
+			if p.Desc.Shape.M != bv || p.Desc.Shape.Flags&motifs.FlagGraph != 0 {
+				t.Errorf("%d requests: launch over %d elements, flags %x; want %d, eager", r, p.Desc.Shape.M, p.Desc.Shape.Flags, bv)
+			}
+		}
+	}
 }

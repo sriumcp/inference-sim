@@ -148,3 +148,53 @@ exp/r4-gptoss. Gemma ITL -25% needs FA4 d512 fp8-KV rows; Gemma steady step ~3 �
 decode needs ExpertRankTokens drawn upstream; TP4 CutlassFp8BlockScaledMMKernel not lowered. DSV4 DP8-EP needs
 MXFP4 experts plus all-to-all. TestEveryPlanFieldIsPricedOrListed: the layered-only plan fields need proof tests
 (the check only knows the kernel and envtest packages). Qwen3.5, Nemotron-3 and GLM-5.1 have no scoreable dev cell.
+
+## W5 RESUME (exp/r4-w5; SGLang on the layered core)
+
+Base: fork/exp/r4-w4c 37c904c21, plus exp/r4-w5-nccl (NCCL 2.31.2 tuner, `nccl.Version2312`). Score:
+`blis score --cells e2e/cells_r4_dev.yaml --derived e2e/derived_settings.yaml --measured <rows> --cores
+standard,layered --only <ids>`. `w5/sgl_rows.py` writes the rows (nightly zips, weekly [METRIC] lines) to /tmp.
+
+Done:
+- Scorer: SGLang static-batch cells run like-for-like (server_args through the SGLang field list, DPA widths,
+  resolved facts, spec acceptance from the rows' acc_length).
+- The L6 lowering for Kimi-K2.5 on sm_9x is in `engines/sglang/lower/forward.go`. Every kernel choice is
+  cited at c4af57ff:
+  - fa3 absorbed MLA with qv (new role `mla_attention_qv`: no concat, and an eager output copy in BCG);
+  - FlashInfer AR+norm fusion at 2048 tokens or fewer, using its own one-shot/two-shot heuristic
+    (motif `AlgoTwoShot`);
+  - custom AR v2 up to 16 MiB, then NCCL 2.31.2;
+  - Marlin JIT MoE with SGLang's host tables;
+  - greedy fp32 cast and argmax (new role `greedy_sampler`).
+- SGLang's L4 rules are in `engines/sglang/kernels/dispatch`. L5 aliases (`forward.Lowerer.Aliases` and
+  `RoleAliases`) map vLLM row names to SGLang's rows.
+- When the pool is layered, the pricer reads the composed edge (`Pool.Composed`).
+- Host counts come from `attrib/host_counts_l6_sglang.json`, counted from scheduler source with cites. The
+  decode set is used, with result processing folded into the chain (one thread runs both).
+- Port fidelity:
+  - #3176: the coverage table had Marlin MoE and custom AR v2 as Triton and v1, and lacked moe_sum_reduce.
+  - #3177: the NCCL 2.30.7 port relegated fp8 AllGather.
+  - Both are fixed here with tests.
+- Kimi TP8 dev score (errors in %: TTFT, latency, output throughput):
+
+  | Cell | Layered | Today |
+  |---|---|---|
+  | bs1 | +10.2, +2.1, −1.1 | +9.0, +7.7, −7.0 |
+  | bs8 | +1.8, +2.3, −2.6 | +0.5, +2.4, −3.5 |
+  | bs16 | +1.1, +5.7, −9.1 | −0.2, +3.0, −5.7 |
+
+  The noise floor (F1 nightly proxy / F2 2-commit spread) is 0.4–1.7%. R10 and the byte gate pass.
+- Per-role ablation against today's classes, at prefill 8192:
+  - MLA attention: 56 ms layered, 99 ms today;
+  - experts: 207 ms layered, 193 ms today;
+  - AR: 156 ms layered, 128 ms today.
+- At decode bs16, the layered experts take 9.6 ms against today's 6.2 ms. This is the bs16 ITL residual, from
+  Marlin at 256-wide expert shards (L3/L1).
+
+Open:
+- Kimi TP8+DP8 (attention DP: dp_gather/scatter around the MoE, lockstep padding) is not lowered, and today's
+  core misses latency by +24 to +37%. This is the highest-leverage next family.
+- Nemotron-3 Super (Mamba2 hybrid; no layered roles) is not lowered. Today's TTFT is −18 to −32%.
+- GLM-4.6 and LongCat-Flash-Lite are refused by the port's architecture list under both cores.
+- The bs1 TTFT of +10% is the prefill at 8192 tokens.
+- HostActions holds one set, so prefill-step host work is short. Listed in `engines/sglang/kernels/BASIS.md`.

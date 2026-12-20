@@ -181,19 +181,15 @@ func (m *model) costTable(in Input, coll int, nBytes int64) [numAlgos][numProtos
 
 // fp8Penalty reports whether NCCL relegates deep fp8 rings
 // (src/enqueue.cc:2017-2020@v2.30.7-1; ncclTuningGetTime,
-// src/tuning/tuning_general.cc:55-64@v2.31.2-1). In 2.31.2 the port follows
-// the datatype the tuner sees: AllGather and Broadcast tasks carry ncclInt8
-// (src/enqueue/enqueue.cc:2745-2749@v2.31.2-1), so they take no penalty. The
-// 2.30.7 port keeps its existing behaviour (penalty on any fp8 op) unchanged;
-// see BASIS.md.
+// src/tuning/tuning_general.cc:55-64@v2.31.2-1). The port follows the datatype
+// the tuner sees: AllGather and Broadcast tasks carry ncclInt8 in both releases
+// (src/enqueue.cc:2733-2737@v2.30.7-1; src/enqueue/enqueue.cc:2745-2749@v2.31.2-1),
+// so they take no penalty; only fp8 reductions do.
 func (m *model) fp8Penalty(in Input) bool {
 	if !in.DataType.isFP8() || m.nRanks <= 8 {
 		return false
 	}
-	if m.v2312 && (in.Op == AllGather || in.Op == Broadcast) {
-		return false
-	}
-	return true
+	return in.Op != AllGather && in.Op != Broadcast
 }
 
 // nvlsSupported ports ncclNvlsSupported, src/include/device.h:587-602@v2.30.7-1.

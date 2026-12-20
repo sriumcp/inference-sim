@@ -46,9 +46,9 @@ short-circuits (`enqueue/enqueue.cc:485-486,2100-2101,3259,3269-3275,3282-3284`)
 fixtures (1x8 and 2x8 NVSwitch) only D11 applies, and no choice changes.
 
 **Note on the 2.30.7 port (D10).** NCCL 2.30.7 also stores AllGather/Broadcast tasks as `ncclInt8`
-(`src/enqueue.cc:2733-2737@v2.30.7-1`), so its fp8 penalty never applies to them either; the 2.30.7
-port penalises any fp8 op. It is left unchanged here (2.30.7 output must not move); the fix belongs
-in its own change.
+(`src/enqueue.cc:2733-2737@v2.30.7-1`), so its fp8 penalty never applies to them either. The 2.30.7
+port penalised any fp8 op; it now exempts AllGather/Broadcast as both releases do (issue #3177), so
+D10 is no longer a difference between the releases.
 
 ## Simplifications, each with its reason
 
