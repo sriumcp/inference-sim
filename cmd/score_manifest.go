@@ -80,6 +80,12 @@ func (c *scoreCell) runFacts(logs []serverLog, notes []runFact) []runFact {
 	for _, f := range notes {
 		add(f)
 	}
+	// An env var the engine says it set itself is a fact of the run like one the launch set.
+	for _, l := range logs {
+		for _, k := range scoreSortedKeys(toAnyMapS(l.Log.AutoEnv)) {
+			add(runFact{Key: k, Env: true, Value: l.Log.AutoEnv[k], Source: "server.log " + l.Record + " [" + l.Log.AutoEnvAt[k] + "]"})
+		}
+	}
 	// A server log's non-default args are the run's stated flags. A mapping among them is printed as
 	// the whole resolved object, defaults included, so only the keys of it the launch command states
 	// are facts (and are compared with it); the rest are the run version's defaults, which the port
@@ -316,6 +322,9 @@ func (c *scoreCell) runEntries(logs []serverLog, missing []string, pin string) [
 			}
 			out = append(out, in)
 		}
+		if e, ok := moeConfigEntry(l); ok {
+			out = append(out, e)
+		}
 		if l.Log.Version != "" {
 			v := score.Entry{Key: "engine.version", Run: l.Log.Version, BLIS: pin, Source: src, Class: score.ClassIdentical}
 			if !strings.Contains(pin, l.Log.Version) {
@@ -325,6 +334,37 @@ func (c *scoreCell) runEntries(logs []serverLog, missing []string, pin string) [
 		}
 	}
 	return out
+}
+
+func toAnyMapS(m map[string]string) map[string]any {
+	out := map[string]any{}
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+// moeConfigEntry compares the tuned fused-MoE config file a run looked for and did not find with the
+// pin's set: the port selects get_default_config exactly when the pin ships no file of that name
+// (engines/vllm/kernels/moe SelectTritonConfig, fused_moe.py:1594-1659@3b3ffc97).
+func moeConfigEntry(l serverLog) (score.Entry, bool) {
+	name := l.Log.MoEDefaultConfig
+	if name == "" {
+		return score.Entry{}, false
+	}
+	e := score.Entry{Key: "backend.moe_config", Run: "default (no " + name + ")", Source: "server.log " + l.Record + " [" + l.Log.MoEDefaultConfigAt + "]"}
+	switch {
+	case !strings.Contains(name, "device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128,128]"):
+		e.Class, e.Reason = score.ClassUnverified, "the port's tuned-file set covers H200 fp8_w8a8 128x128 files only"
+		e.Gap = "the pin's tuned fused-MoE files for this part and format"
+	case vllmTunedMoEConfigs()[name]:
+		e.Class, e.BLIS = score.ClassMismatch, name
+		e.Reason = "the pin ships this tuned file, so the port selects its tiles where the run used get_default_config"
+	default:
+		e.Class, e.BLIS = score.ClassIdentical, "default"
+		e.Knob = "the pin's fused-MoE config set: no " + name + " at 3b3ffc97, so the port selects get_default_config (engines/vllm/kernels/moe/triton.go SelectTritonConfig)"
+	}
+	return e, true
 }
 
 // logBackends are the backends the cell's logs name by role: one name a role, or "" with the
@@ -417,6 +457,7 @@ func (c *scoreCell) translateCell(list fields.FieldList, dir, core string) (*tra
 		facts = append(facts, f)
 	}
 	t := sf.translate(c, facts)
+	c.classifyStartupFacts(&t.Diff)
 	t.Diff.Add(noteEntries...)
 	t.Diff.Add(c.clientEntries()...)
 	t.Diff.Add(c.runEntries(logs, missing, list.Engine.Version)...)

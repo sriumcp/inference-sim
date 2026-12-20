@@ -91,6 +91,7 @@ func TestOfFillsEverySetting(t *testing.T) {
 	e.Env["NCCL_NVLS_ENABLE"], e.Env["NCCL_MNNVL_ENABLE"] = "0", "1"
 	e.Env["VLLM_ENABLE_GEMM_RS"] = "1"
 	e.Env["VLLM_USE_FLASHINFER_SAMPLER"] = "0"
+	e.Env["VLLM_USE_BREAKABLE_CUDAGRAPH"] = "1"
 	e.Env[BeamAlwaysConstrainOutputEnv] = "0"
 	var missing []string
 	zeroes(reflect.ValueOf(Of(e)), "Settings", &missing)

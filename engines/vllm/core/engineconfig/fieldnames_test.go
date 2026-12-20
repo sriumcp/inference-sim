@@ -84,6 +84,8 @@ func TestEngineFieldNames(t *testing.T) {
 		"max_cpu_loras":                          "--max-cpu-loras",
 		"decoder_replay_cudagraph_capture_sizes": "-O/--compilation-config decoder_replay_cudagraph_capture_sizes",
 		"custom_ops":                             "-O/--compilation-config custom_ops",
+		"compilation_mode":                       "-O/--compilation-config mode (vllm/config/compilation.py:563@3b3ffc97)",
+		"mm_encoder_tp_mode":                     "--mm-encoder-tp-mode (vllm/config/multimodal.py:419@3b3ffc97)",
 		"use_trtllm_attention":                   "--attention-config use_trtllm_attention",
 		"disable_flashinfer_q_quantization":      "--attention-config disable_flashinfer_q_quantization",
 		"attention_backend":                      "--attention-backend",

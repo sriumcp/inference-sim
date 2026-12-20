@@ -1,0 +1,184 @@
+# Layer 2 compiled-kernel facts: which wheels, and which kernel families (variants) of each, are
+# read into substrate/registry/kernelfacts/<library>-<version>.json by
+# `go run ./substrate/tools/kernelfacts -wheels <dir>` (DESIGN_R4 §8.0.2). People edit this file;
+# the facts files are generated. A variant's match is a regular expression over the demangled kernel
+# name; members, when given, over the wheel member path. A kernel two variants claim is refused.
+# Each library version cites the engine pin that selects it (DESIGN_R4 §2.5.1). Only derived facts
+# are committed; the wheels are cited by URL and sha256.
+kind: KernelFactsManifest
+libraries:
+  - library: vllm-csrc
+    version: 3b3ffc977c2acdaebfd3b02ac61ad88584266408
+    wheel:
+      file: vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl
+      url: https://wheels.vllm.ai/3b3ffc977c2acdaebfd3b02ac61ad88584266408/vllm-0.35.0rc1.dev438%2Bg3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl
+      sha256: 48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c
+    pinned_by:
+      - "vllm 3b3ffc97 (stack.json): the release's own per-commit wheel, built by vLLM CI from that commit"
+    devices: [sm_90a, sm_100a]
+    variants:
+      - {variant: _C.cutlass_scaled_mm, match: 'vllm::cutlass_3x_gemm|vllm::c3x::', members: '^vllm/_C'}
+      - {variant: _C.machete_mm, match: 'machete::', members: '^vllm/_C'}
+      - {variant: _C.gptq_marlin_gemm, match: '^void marlin::Marlin<', members: '^vllm/_C'}
+      - {variant: _C.rms_norm, match: 'vllm::(fused_add_)?rms_norm[a-z_]*kernel', members: '^vllm/_C'}
+      - {variant: _C.rotary_embedding, match: 'vllm::(batched_)?rotary_embedding_kernel', members: '^vllm/_C'}
+      - {variant: _C.act_and_mul, match: 'vllm::act_and_mul_kernel', members: '^vllm/_C'}
+      - {variant: _C.reshape_and_cache_flash, match: 'vllm::(reshape_and_cache|concat_and_cache)[a-z_]*kernel', members: '^vllm/_C'}
+      - {variant: _C.custom_all_reduce, match: 'vllm::cross_device_reduce', members: '^vllm/_C'}
+      - {variant: _C.per_token_group_fp8_quant, match: 'per_token_group_quant', members: '^vllm/_C'}
+      - {variant: _C.scaled_fp8_quant, match: 'vllm::(scaled_fp8_quant|dynamic_per_token_scaled_fp8_quant|segmented_max_reduction)[a-z_]*kernel', members: '^vllm/_C'}
+      - {variant: _C.scaled_fp4_quant, match: 'vllm::cvt_fp16_to_fp4', members: '^vllm/_C'}
+      - {variant: _moe_C.topk_softmax, match: 'vllm::moe::topkGating', members: '^vllm/_moe_C'}
+      - {variant: _moe_C.moe_align_block_size, match: 'vllm::moe::[a-z_]*align[a-z_]*kernel', members: '^vllm/_moe_C'}
+  - library: vllm-flash-attn
+    version: 8bfb5666d31549b235ff0889d7ae65e64cc514fc
+    wheel:
+      file: vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl
+      url: https://wheels.vllm.ai/3b3ffc977c2acdaebfd3b02ac61ad88584266408/vllm-0.35.0rc1.dev438%2Bg3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl
+      sha256: 48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c
+    pinned_by:
+      - "cmake/external_projects/vllm_flash_attn.cmake:42@3b3ffc97 (GIT_TAG 8bfb5666), built into the release wheel"
+    devices: [sm_90a]
+    variants:
+      - {variant: _vllm_fa3_C.fwd, match: '.', members: '_vllm_fa3_C'}
+  - library: flashmla
+    version: b18ed7442d7da2fdc38eac11436e28acc04cb1e6
+    wheel:
+      file: vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl
+      url: https://wheels.vllm.ai/3b3ffc977c2acdaebfd3b02ac61ad88584266408/vllm-0.35.0rc1.dev438%2Bg3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl
+      sha256: 48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c
+    pinned_by:
+      - "cmake/external_projects/flashmla.cmake:22@3b3ffc97 (GIT_TAG b18ed744), built into the release wheel"
+    devices: [sm_90a, sm_100a]
+    variants:
+      - {variant: flash_mla_with_kvcache, match: '.', members: '_flashmla_C'}
+      - {variant: flash_mla_extension, match: '.', members: '_flashmla_extension_C'}
+  - library: cublas
+    version: 13.4.0.1
+    wheel:
+      file: nvidia_cublas-13.4.0.1-py3-none-manylinux_2_27_x86_64.whl
+      url: https://files.pythonhosted.org/packages/3d/ec/c9b2998aebe3149dee2769e501257e048c8701de51263925f4dff76ddedc/nvidia_cublas-13.4.0.1-py3-none-manylinux_2_27_x86_64.whl
+      sha256: 53bf22e2ccbf644db74b6cc21cea7f5efb1a52aa64515438b430abbd05af4106
+    pinned_by:
+      - "vllm: requirements/cuda.txt:7@3b3ffc97 torch==2.14.0; torch-2.14.0+cu132 METADATA (https://download.pytorch.org/whl/cu132/torch-2.14.0%2Bcu132-cp312-cp312-manylinux_2_28_x86_64.whl.metadata, sha256 589099233eca4436fbf69129041aecce59b1d562fe759ccd7d3e14c42179a5dc) requires cuda-toolkit[cublas]==13.2.1, whose PyPI metadata requires nvidia-cublas==13.4.0.1.*"
+    devices: [sm_90a, sm_100a]
+    variants:
+      - {variant: 'cublasLtMatmul[precompiled]', match: '^(sm90_xmma_gemm|sm80_xmma_gemm|sm100_xmma_gemm)|cutlass3x.*gemm|xmma::gemm::kernel', note: 'the shipped candidate set of cuBLASLt matmul kernels (DESIGN_R4 §2.4). The nvjet kernels are not shipped as cubins: libcublasLt builds their names from a format string (nvjet_sm90_%s_%dx%d_...) and their code at run time, so they have no binary facts here'}
+      - {variant: 'cublasLtMatmul[splitKreduce]', match: 'cublasLt::splitKreduce'}
+      - {variant: 'cublasGemm[legacy]', match: '^void (gemmSN|gemmk1|gemv2N|gemv2T|gemvNSP)'}
+  - library: nccl
+    version: 2.30.7
+    wheel:
+      file: nvidia_nccl_cu13-2.30.7-py3-none-manylinux_2_18_x86_64.whl
+      url: https://files.pythonhosted.org/packages/3f/34/c500f90c7ae641b8e0f98965b36b8a7ac79cc8b296e8d251fe3eb592ee54/nvidia_nccl_cu13-2.30.7-py3-none-manylinux_2_18_x86_64.whl
+      sha256: cefa7fdb9710efd0f39c5f1be1d61ff6fc9a996c451265bd7fbdcf9455ed4b50
+    pinned_by:
+      - "vllm: torch==2.14.0 (requirements/cuda.txt:7@3b3ffc97); torch-2.14.0+cu132 METADATA (sha256 589099233eca4436fbf69129041aecce59b1d562fe759ccd7d3e14c42179a5dc) requires nvidia-nccl-cu13==2.30.7"
+      - "sglang, installed by pip only: torch==2.14.1 (python/pyproject.toml:6@c4af57ff); torch-2.14.1+cu130 METADATA (https://download.pytorch.org/whl/cu130/torch-2.14.1%2Bcu130-cp312-cp312-manylinux_2_28_x86_64.whl.metadata, sha256 f50fae9c2fd1e1d1e22f52426296a598741c51378935d0905c2c60288671729a) requires nvidia-nccl-cu13==2.30.7. The release image replaces it with 2.31.2 (next entry)"
+    devices: [sm_90a, sm_100a]
+    variants:
+      - {variant: ncclDevKernel, match: '^ncclDevKernel_'}
+      - {variant: ncclSymkDevKernel, match: '^ncclSymkDevKernel_'}
+  - library: nccl
+    version: 2.31.2
+    wheel:
+      file: nvidia_nccl_cu13-2.31.2-py3-none-manylinux_2_18_x86_64.whl
+      url: https://files.pythonhosted.org/packages/14/fb/94933e00bb3dcfdf66ea3456739c6a51d322353f7cc64fa1f5f660e695ac/nvidia_nccl_cu13-2.31.2-py3-none-manylinux_2_18_x86_64.whl
+      sha256: 0bcaf0308854cb55fcc35af72e2c83143f3b71e65a4e865e2c586b1cdcdb5ae0
+    pinned_by:
+      - "sglang release image: docker/Dockerfile:23@c4af57ff ARG SGL_NCCL_VERSION=2.31.2, reinstalled over torch's pin at docker/Dockerfile:531-535@c4af57ff ('DeepEP needs SGL_NCCL_VERSION at runtime even if torch pins another version'); SGLang CI logs near the pin print 'using nccl==2.31.2'"
+    devices: [sm_90a, sm_100a]
+    variants:
+      - {variant: ncclDevKernel, match: '^ncclDevKernel_'}
+      - {variant: ncclSymkDevKernel, match: '^ncclSymkDevKernel_'}
+  - library: flashinfer
+    version: 0.7.6.post1
+    wheel:
+      file: flashinfer_jit_cache_sm90a-0.7.6.post1+cu130-cp39-abi3-manylinux_2_28_x86_64.whl
+      url: https://github.com/flashinfer-ai/flashinfer/releases/download/v0.7.6.post1/flashinfer_jit_cache_sm90a-0.7.6.post1%2Bcu130-cp39-abi3-manylinux_2_28_x86_64.whl
+      sha256: 37e1ab6b0db53e4863c40a8b06f13434aba3bbb645c2b02b93230fc80fe5b4c0
+    pinned_by:
+      - "vllm: requirements/cuda.txt:13@3b3ffc97 flashinfer-python==0.7.6.post1. The release image does not install the jit-cache (docker/Dockerfile runs `flashinfer download-kernels`, the cubin package); these are FlashInfer's own AOT builds of the same JIT sources with CUDA 13.0, so their toolchain differs from the image's run-time JIT (CUDA 13.2.1)"
+    devices: [sm_90a]
+    variants:
+      - {variant: 'BatchPrefillWithPagedKVCacheWrapper[fa2]', match: 'flashinfer::BatchPrefillWithPagedKVCacheKernel<', members: '/batch_prefill_with_kv_cache_'}
+      - {variant: 'BatchPrefillWithRaggedKVCacheWrapper[fa2]', match: 'flashinfer::BatchPrefillWithRaggedKVCacheKernel<', members: '/batch_prefill_with_kv_cache_'}
+      - {variant: 'BatchPrefillWithPagedKVCacheWrapper[fa3]', match: 'flashinfer::(FP8)?PrefillWithKVCacheKernel<', members: '/batch_prefill_with_kv_cache_[^/]*_sm90/', note: 'the sm90 (FA3) module instantiates one kernel template for the paged and the ragged wrapper; its kernels are listed here only'}
+      - {variant: 'BatchDecodeWithPagedKVCacheWrapper[fa2]', match: 'flashinfer::BatchDecodeWithPagedKVCacheKernel<', members: '/batch_decode_with_kv_cache_'}
+      - {variant: cutlass_fused_moe, match: '.', members: '/fused_moe_90/'}
+      - {variant: trtllm_allreduce_fusion, match: 'trtllm_allreduce|trtllm_moe_allreduce', members: '/trtllm_comm/'}
+      - {variant: top_k_top_p_sampling_from_logits, match: 'flashinfer::sampling::', members: '/(sampling|topk)/'}
+  - name: flashinfer-0.7.6.post1-jit-cache-sm100a
+    library: flashinfer
+    version: 0.7.6.post1
+    wheel:
+      file: flashinfer_jit_cache_sm100a-0.7.6.post1+cu130-cp39-abi3-manylinux_2_28_x86_64.whl
+      url: https://github.com/flashinfer-ai/flashinfer/releases/download/v0.7.6.post1/flashinfer_jit_cache_sm100a-0.7.6.post1%2Bcu130-cp39-abi3-manylinux_2_28_x86_64.whl
+      sha256: 93981b284040e79153ab92bd2921fe2a5be8767cb49923da258b3ae2167fa368
+    pinned_by:
+      - "vllm: requirements/cuda.txt:13@3b3ffc97 flashinfer-python==0.7.6.post1 (FlashInfer's AOT build of the JIT sources, CUDA 13.0; see the sm90a entry)"
+    devices: [sm_100a]
+    variants:
+      - {variant: 'BatchPrefillWithPagedKVCacheWrapper[fa2]', match: 'flashinfer::BatchPrefillWithPagedKVCacheKernel<', members: '/batch_prefill_with_kv_cache_'}
+      - {variant: 'BatchPrefillWithRaggedKVCacheWrapper[fa2]', match: 'flashinfer::BatchPrefillWithRaggedKVCacheKernel<', members: '/batch_prefill_with_kv_cache_'}
+      - {variant: 'BatchDecodeWithPagedKVCacheWrapper[fa2]', match: 'flashinfer::BatchDecodeWithPagedKVCacheKernel<', members: '/batch_decode_with_kv_cache_'}
+      - {variant: trtllm_allreduce_fusion, match: 'trtllm_allreduce|trtllm_moe_allreduce', members: '/trtllm_comm/'}
+      - {variant: top_k_top_p_sampling_from_logits, match: 'flashinfer::sampling::', members: '/(sampling|topk)/'}
+  - name: flashinfer-0.7.6.post1-cubin
+    library: flashinfer
+    version: 0.7.6.post1
+    wheel:
+      file: flashinfer_cubin-0.7.6.post1-py3-none-any.whl
+      url: https://github.com/flashinfer-ai/flashinfer/releases/download/v0.7.6.post1/flashinfer_cubin-0.7.6.post1-py3-none-any.whl
+      sha256: 7ff64fe6c98280d915f84e2b25b5f9320d51e7b1eccb14002bd9a2173413e72d
+    pinned_by:
+      - "vllm: requirements/cuda.txt:13@3b3ffc97 flashinfer-python==0.7.6.post1; docker/Dockerfile:930@3b3ffc97 `flashinfer download-kernels` installs this cubin package in the release image"
+    devices: [sm_100a]
+    # The trtllm-gen fmha cubins (about 34,000 kernels, 8.7 MB of facts) are counted in the census
+    # but not committed: B200 is covered where it is cheap (DESIGN_R4 W4a scope).
+    variants:
+      - {variant: 'trtllm_gen_bmm', match: '^bmm_', members: '/batched_gemm'}
+      - {variant: 'trtllm_gen_gemm', match: '^gemm_', members: '/gemm-'}
+      - {variant: 'deep_gemm[sm100]', match: 'deep_gemm::', members: '/deep-gemm/'}
+  - library: sglang-kernel
+    version: 0.4.11
+    wheel:
+      file: sglang_kernel-0.4.11-cp311-abi3-manylinux2014_x86_64.whl
+      url: https://files.pythonhosted.org/packages/ed/87/4890f56b9b4af69376c73ecd3a8f8dd31a2cefb75d64e46bb024d48856d6/sglang_kernel-0.4.11-cp311-abi3-manylinux2014_x86_64.whl
+      sha256: b1ae547c29b94bdf4fb31fcefd2f513d20693c6ec8566620cdf592bf8e463475
+    pinned_by:
+      - "sglang: python/pyproject.toml:88@c4af57ff sglang-kernel==0.4.11; docker/Dockerfile:19@c4af57ff SGL_KERNEL_VERSION=0.4.11"
+    devices: [sm_90a, sm_100a]
+    variants:
+      - {variant: fp8_scaled_mm, match: 'cutlass::device_kernel<.*(Sm90|sm90|Sm100|sm100)|cutlass_3x|fp8_scaled_mm|fp8_blockwise'}
+      - {variant: moe_fused_gate, match: '^void (moe_fused_gate|moe_align|count_and_sort|topkGating)|topkGating'}
+      - {variant: per_token_group_quant_8bit, match: 'per_token_group_quant|per_tensor_quant|per_token_quant'}
+      - {variant: rmsnorm, match: 'flashinfer::norm::'}
+      - {variant: silu_and_mul, match: 'act_and_mul|flashinfer::activation::'}
+      - {variant: custom_all_reduce, match: 'sglang::cross_device_reduce|cross_device_reduce'}
+      - {variant: apply_rope_with_cos_sin_cache, match: 'BatchQKApplyRotary|rotary'}
+  - library: cublas
+    version: 13.1.1.3
+    wheel:
+      file: nvidia_cublas-13.1.1.3-py3-none-manylinux_2_27_x86_64.whl
+      url: https://files.pythonhosted.org/packages/3b/cd/154ca20c38269e05eff77c1464e6c1da89f50a6390b565e9d82e06bc11e1/nvidia_cublas-13.1.1.3-py3-none-manylinux_2_27_x86_64.whl
+      sha256: 37936a16db8fe4ac1f065c2139360608a543a09275cb1a1af612e08cfa065436
+    pinned_by:
+      - "sglang: python/pyproject.toml:6@c4af57ff torch==2.14.1; torch-2.14.1+cu130 METADATA (sha256 f50fae9c2fd1e1d1e22f52426296a598741c51378935d0905c2c60288671729a) requires cuda-toolkit[cublas]==13.0.3, whose PyPI metadata requires nvidia-cublas==13.1.1.3.*"
+    devices: [sm_90a, sm_100a]
+    variants:
+      - {variant: 'cublasLtMatmul[precompiled]', match: '^(sm90_xmma_gemm|sm80_xmma_gemm|sm100_xmma_gemm)|cutlass3x.*gemm|xmma::gemm::kernel'}
+      - {variant: 'cublasLtMatmul[splitKreduce]', match: 'cublasLt::splitKreduce'}
+      - {variant: 'cublasGemm[legacy]', match: '^void (gemmSN|gemmk1|gemv2N|gemv2T|gemvNSP)'}
+  - name: vllm-csrc-3b3ffc97-marlin-moe-sm80
+    library: vllm-csrc
+    version: 3b3ffc977c2acdaebfd3b02ac61ad88584266408
+    wheel:
+      file: vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl
+      url: https://wheels.vllm.ai/3b3ffc977c2acdaebfd3b02ac61ad88584266408/vllm-0.35.0rc1.dev438%2Bg3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl
+      sha256: 48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c
+    pinned_by:
+      - "vllm 3b3ffc97: _moe_C ships Marlin MoE only as sm_75/sm_80 SASS plus compute_80 PTX (no sm_90 or sm_100 SASS), so on H200 and B200 the driver JIT-compiles the PTX at load. These sm_80 facts are a proxy for that JIT build, not its facts (estimated)"
+    devices: [sm_80]
+    variants:
+      - {variant: '_moe_C.moe_wna16_marlin_gemm[sm80-proxy]', match: 'Marlin', members: '^vllm/_moe_C'}

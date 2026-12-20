@@ -39,6 +39,25 @@ var declaredSubstrateExceptions = []string{
 	"github.com/inference-sim/inference-sim/substrate/load vllmengine",
 }
 
+// layer4 is an engine's kernels package reading the layered core's dispatch, facts and motif
+// vocabulary: Layer 4 rules live with the engine (DESIGN_R4 §2, Layer 4; EXPERIMENTAL), and the
+// core's architecture test bounds what they may import.
+func layer4(path, dir string) bool {
+	const layered = "github.com/inference-sim/inference-sim/substrate/kernel/layered"
+	if dir == "core/kernelmodel" && (path == layered || strings.HasPrefix(path, layered+"/")) {
+		return true // the one assembly site of the layered core (core/kernelmodel/layered.go)
+	}
+	if !strings.HasPrefix(dir, "kernels/") || !strings.HasPrefix(path, layered+"/") {
+		return false
+	}
+	for _, p := range []string{"dispatch", "facts", "motif"} {
+		if r := strings.TrimPrefix(path, layered+"/"); r == p || strings.HasPrefix(r, p+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 const substrateContracts = "github.com/inference-sim/inference-sim/substrate/contracts"
 
 // isContracts reports whether an import path is the substrate's contracts package or one under it.
@@ -70,6 +89,9 @@ func substrateImportsOutsideContracts(t *testing.T, root string) []string {
 			v := strings.Trim(im.Path.Value, `"`)
 			if strings.HasPrefix(v, "github.com/inference-sim/inference-sim/substrate/") && !isContracts(v) {
 				rel, _ := filepath.Rel(root, filepath.Dir(p))
+				if layer4(v, filepath.ToSlash(rel)) {
+					continue
+				}
 				seen[v+" "+filepath.ToSlash(rel)] = true
 			}
 		}

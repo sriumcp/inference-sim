@@ -7227,11 +7227,12 @@
       "name": "VLLM_USE_BREAKABLE_CUDAGRAPH",
       "source": "env",
       "write_as": {
-        "in": "none"
+        "in": "engine.env",
+        "path": "VLLM_USE_BREAKABLE_CUDAGRAPH"
       },
       "status": "not_modelled",
       "evidence": {
-        "issue": "inference-sim/inference-sim#2611"
+        "issue": "inference-sim/inference-sim#2617"
       },
       "estimation": {
         "rule": "none"
@@ -9784,7 +9785,8 @@
       "name": "compilation_config.mode",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "compilation_config.mode"
       },
       "status": "not_modelled",
       "evidence": {
@@ -9806,7 +9808,7 @@
             "compilation_config.mode": null
           },
           "evidence": "the lowering's launch counts and fusions are those of the default VLLM_COMPILE mode, priced from the registry's per-kernel rates",
-          "differs": "a stated mode 0 (NONE) runs the model as plain PyTorch with no torch.compile fusion, so the step launches more, smaller kernels than the lowering counts; the step is priced faster than it ran",
+          "differs": "the lowering resolves the stated mode as VllmConfig does (breakable CUDA graphs set NONE, vllm/config/vllm.py:936-960; a mode other than VLLM_COMPILE without them drops the piecewise half of cudagraph_mode, :1250-1268@3b3ffc97), but not the torch.compile fusions it gives up: a stated mode 0 (NONE) on a model that does not run breakable graphs launches more, smaller kernels than the lowering counts, so the step is priced faster than it ran. A model that runs breakable graphs by default (DeepSeek-V4, MiniMax-M3, ...) already runs NONE at the pin, so a stated NONE changes nothing for it",
           "when": [
             {
               "value_in": [
@@ -14705,7 +14707,8 @@
       "name": "mm_encoder_tp_mode",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "mm_encoder_tp_mode"
       },
       "status": "not_modelled",
       "evidence": {

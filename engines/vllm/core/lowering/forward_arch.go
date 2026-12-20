@@ -1,0 +1,151 @@
+// Original to blis-vllm. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2,
+// Layer 6). The per-architecture decoder layers of the layered forward (forward.go), each lowered
+// as round 3's pin recipe states it (step/recipes/vllm-0.35.0.py, 88021c79a), re-cited at 3b3ffc97.
+
+package lowering
+
+import (
+	"fmt"
+
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
+	"github.com/inference-sim/inference-sim/substrate/contracts/units"
+
+	"github.com/inference-sim/inference-sim/engines/vllm/core/vllmsettings"
+)
+
+// forwardBuilder carries what a decoder layer's lowering reads and the rows its launches name
+// beyond its entries (plan.ForwardRows).
+type forwardBuilder struct {
+	entry func(layer int, role string, r forwardRow, s plan.PrimitiveShape, coll bool, eager bool)
+	H, tp int
+	eng   vllmsettings.Settings
+	extra map[forwardRow]bool
+	base  []forwardRow
+}
+
+// layerFunc lowers decoder layer i of kind.
+type layerFunc func(f *forwardBuilder, i int, kind *model.LayerKind) error
+
+// rows is the forward's extra rows: the architecture's in its order, then any other in table order.
+func (f *forwardBuilder) rows(extra map[forwardRow]bool) []forwardRow {
+	out := append([]forwardRow(nil), f.base...)
+	seen := map[forwardRow]bool{}
+	for _, r := range out {
+		seen[r] = true
+	}
+	for _, r := range allRows {
+		if extra[r] && !seen[r] {
+			out = append(out, r)
+			seen[r] = true
+		}
+	}
+	return out
+}
+
+var (
+	bf16Format  = units.QuantFormat{PayloadBits: 16}
+	fp32Format  = units.QuantFormat{PayloadBits: 32}
+	mxfp4Format = units.QuantFormat{PayloadBits: 4, ScaleBits: 8, BlockElements: 32}
+)
+
+// gptOssLayer: gpt_oss.py:142-156 (qkv and o projections), :116-131 (YaRN rotary, Inductor);
+// flash_attn.py:563-566,595,871-905 (FA3 with sinks; window W-1); gate_linear.py:87-92 (router);
+// oracle/mxfp4.py:460-498 (MXFP4 experts); cuda.py:773-801 (AR + add-RMSNorm, two per layer).
+func gptOssLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
+	f.base = []forwardRow{rowCustomAR, rowMoERouting, rowActAndMul, rowAten}
+	att, ex := nodeOf(kind, model.Op("Attention"), ""), nodeOf(kind, model.Op("GroupedGEMM"), "experts")
+	router := nodeOf(kind, model.Op("GEMM"), "router")
+	if att == nil || ex == nil || router == nil {
+		return fmt.Errorf("layer 6 (engine lowering): gpt-oss layer kind %q lacks its attention, router or experts", kind.ID)
+	}
+	tp, H, entry := f.tp, f.H, f.entry
+	hq, hk, d := att.NumQHeads/tp, max(att.NumKVHeads/tp, 1), att.HeadDim
+	moe := rowOAIMoE
+	if f.eng.MoEBackend == "marlin" {
+		moe = rowMarlinMoE
+	}
+	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: (hq + 2*hk) * d, K: H, Format: bf16Format}, false, false)
+	entry(i, plan.RoleRotary, rowInductor, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d}, false, false)
+	entry(i, plan.RoleKVWrite, rowKVWrite, plan.PrimitiveShape{KVHeads: hk, HeadDim: d, Format: bf16Format}, false, false)
+	entry(i, plan.RoleAttention, rowFA3, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d, Window: att.Window, Dtype: plan.DtypeBF16}, false, false)
+	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: H, K: hq * d, Format: bf16Format}, false, false)
+	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
+	entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: H, Format: bf16Format}, false, false)
+	entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Format: mxfp4Format}, false, false)
+	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
+	return nil
+}
+
+// fp32GateMaxTokensSM90 is the most tokens fp32_router_gemm takes on sm90 when the bf16x3 kernel is
+// allowed (gate_linear.py:443-445 _SM90_FP32_ROUTER_GEMM_MAX_TOKENS, :572-587@3b3ffc97); the
+// fp32 kernel exists for these (hidden, experts) only (:54-60 FP32_SUPPORTED_SHAPES).
+const fp32GateMaxTokensSM90 = 24
+
+// routerSigmoidBias states the experts' routing as sigmoid scores with a correction bias
+// (minimax_m2.py: scoring_func sigmoid, e_score_correction_bias; the experts role reads it from
+// Shape.Heads: 0 softmax, 1 sigmoid+bias, as op/forward/experts triton.go states).
+const routerSigmoidBias = 1
+
+var fp32GateShapes = map[[2]int]bool{{3072, 256}: true, {6144, 128}: true, {5120, 256}: true, {4096, 352}: true, {8192, 256}: true}
+
+// minimaxM2Layer: minimax_m2.py:301-313 (fp8 block qkv and o projections), the TP q/k RMSNorm
+// (minimax_rms_norm/rms_norm_tp.py:209-252), neox rotary (minimax_m2.py:194-203,243; native ->
+// Inductor), FA3 (flash_attn.py), the fp32-weight gate (gate_linear.py:336-346,545-591), the
+// block-FP8 experts (Triton at expert parallelism 1: fused_moe/oracle/fp8.py:128-138,543-547) and two
+// AR + add-RMSNorm (cuda.py:773-801).
+func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
+	f.base = []forwardRow{rowCustomAR, rowTritonEW, rowCuteDSLLinear}
+	f.base = append(f.base, fp8LinearRows...)
+	f.base = append(f.base, tritonMoERows...)
+	att, ex := nodeOf(kind, model.Op("Attention"), ""), nodeOf(kind, model.Op("GroupedGEMM"), "experts")
+	router := nodeOf(kind, model.Op("GEMM"), "router")
+	if att == nil || ex == nil || router == nil {
+		return fmt.Errorf("layer 6 (engine lowering): MiniMax-M2 layer kind %q lacks its attention, router or experts", kind.ID)
+	}
+	if f.eng.MoEBackend != "" && f.eng.MoEBackend != "triton" && f.eng.MoEBackend != "auto" {
+		return fmt.Errorf("layer 6 (engine lowering): MiniMax-M2's experts are lowered on the Triton backend; moe_backend %q is not", f.eng.MoEBackend)
+	}
+	if router.WeightDType != "fp32" || !fp32GateShapes[[2]int{f.H, router.N}] {
+		return fmt.Errorf("layer 6 (engine lowering): MiniMax-M2's gate (hidden %d, experts %d, weight %q) has no fp32_router_gemm instance", f.H, router.N, router.WeightDType)
+	}
+	tp, H, entry := f.tp, f.H, f.entry
+	hq, hk, d := att.NumQHeads/tp, max(att.NumKVHeads/tp, 1), att.HeadDim
+	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: (hq + 2*hk) * d, K: H, Format: fp8BlockFormat}, false, false)
+	entry(i, plan.RoleQKNorm, rowLamportQK, plan.PrimitiveShape{N: (hq + hk) * d}, true, false)
+	// Partial rotary: the model's rotary_dim (64, config.json) is not in the catalog graph, so the
+	// rotary prices the full head dim (a graph gap: round 3 reads rotary_dim from config.json).
+	entry(i, plan.RoleRotary, rowInductor, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d}, false, false)
+	entry(i, plan.RoleKVWrite, rowKVWrite, plan.PrimitiveShape{KVHeads: hk, HeadDim: d, Format: bf16Format}, false, false)
+	entry(i, plan.RoleAttention, rowFA3, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d, Window: att.Window, Dtype: plan.DtypeBF16}, false, false)
+	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: H, K: hq * d, Format: fp8BlockFormat}, false, false)
+	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
+	entry(i, plan.RoleGateFP32, rowFP32Router, plan.PrimitiveShape{M: fp32GateMaxTokensSM90, N: router.N, K: H, Format: fp32Format}, false, false)
+	entry(i, plan.RoleExperts, rowTritonMoE, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Format: fp8BlockMoEFormat,
+		Heads: routerSigmoidBias}, false, false)
+	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
+	return nil
+}
+
+// samplerEntry is the sampler's row and shape for the plan's sampler path (requestSampler): the
+// Gumbel sampler when no top-k/top-p filter runs, FlashInfer's fused top-k/top-p sampler when it
+// replaces the masking pass; Shape.M 1 when the temperature kernel runs. min_p and the unfused
+// masking pass are not lowered.
+func samplerEntry(sp *SamplerPath, vocab int) (forwardRow, plan.PrimitiveShape, error) {
+	s := plan.PrimitiveShape{N: vocab}
+	if sp == nil {
+		return rowTritonEW, s, nil
+	}
+	if sp.Temperature {
+		s.M = 1
+	}
+	switch {
+	case sp.MinP:
+		return forwardRow{}, s, fmt.Errorf("layer 6 (engine lowering): the sampler's min-p pass is not lowered for the layered core (path %s)", sp)
+	case sp.TopKTopP && !sp.Fused:
+		return forwardRow{}, s, fmt.Errorf("layer 6 (engine lowering): the sampler's unfused top-k/top-p masking pass is not lowered for the layered core (path %s)", sp)
+	case sp.TopKTopP:
+		return rowFISampler, s, nil
+	}
+	return rowTritonEW, s, nil
+}

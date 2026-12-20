@@ -59,6 +59,8 @@ var engineKeys = map[string][]string{
 	"max_cudagraph_capture_size":                {"max_cudagraph_capture_size", "compilation_config.max_cudagraph_capture_size"},
 	"cudagraph_capture_sizes":                   {"cudagraph_capture_sizes", "compilation_config.cudagraph_capture_sizes"},
 	"custom_ops":                                {"compilation_config.custom_ops"},
+	"compilation_mode":                          {"compilation_config.mode"},
+	"mm_encoder_tp_mode":                        {"mm_encoder_tp_mode"},
 	"decoder_replay_cudagraph_capture_sizes":    {"compilation_config.decoder_replay_cudagraph_capture_sizes"},
 	"use_trtllm_attention":                      {"attention_config.use_trtllm_attention"},
 	"mla_prefill_backend":                       {"attention_config.mla_prefill_backend"},
@@ -197,6 +199,8 @@ var noDefaultValue = map[string]string{
 var pricedByTheKernel = map[string]string{
 	"all2all_backend":                   "all2all_backend: allgather_reducescatter\n#2655",
 	"enforce_eager":                     "enforce_eager: true\n#2617",
+	"compilation_config.mode":           "compilation_config: {mode: 0}\n#2617",
+	"mm_encoder_tp_mode":                "mm_encoder_tp_mode: data\n#2615",
 	"mamba_cache_dtype":                 "mamba_cache_dtype: float32\n#2628",
 	"moe_backend":                       "moe_backend: triton\n#2394",
 	"kernel_config.moe_backend":         "moe_backend: triton\n#2394",

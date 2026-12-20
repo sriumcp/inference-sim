@@ -1,0 +1,165 @@
+// Original to blis. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2, Layer 3).
+// The waves form of breadth/launch.py (_launch, legacy tm = -1 pricing) at 88021c79a, as the round-3
+// step-IR evaluator ported it (engines/vllm/vllmengine/expstep/waves.go), reading θ through a view.
+
+// Package waves is the layered core's Pricer: Price(Work, θ), the one place a work vector meets θ.
+// It is round 3's waves form: busiest-SM compute over quantised waves, the per-SM bandwidth cap, L2,
+// a per-wave CTA cost, dependent-latency chains, NVLink, network and PCIe alpha-beta terms, launch
+// dispatch, and host terms (eager launch, framework actions, graph replays).
+package waves
+
+import (
+	"math"
+
+	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/theta"
+)
+
+// Pricer prices work vectors by the waves form. The zero value is ready.
+type Pricer struct{}
+
+var _ motif.Pricer = Pricer{}
+
+func pow1(x, p float64) float64 {
+	if x == 1 {
+		return 1
+	}
+	return math.Pow(x, p)
+}
+
+// smax is launch.smax: m (ra^p + rb^p)^(1/p) with the ratios clamped away from 0.
+func smax(a, b, p float64) float64 {
+	m := math.Max(math.Max(a, b), smaxFloor)
+	ra := math.Max(a/m, smaxRatioFloor)
+	rb := math.Max(b/m, smaxRatioFloor)
+	return m * math.Pow(pow1(ra, p)+pow1(rb, p), 1/p)
+}
+
+// Driver is one graph replay's (or driver launch's) host cost at θ: t_host - t_pyop, floored at a
+// fraction of t_host (shared.t_drv).
+func Driver(v *theta.View) float64 {
+	th := v.At(theta.THost)
+	return math.Max(th-v.At(theta.TPyop), driverFloor*th)
+}
+
+// hostOps is the host's framework actions of w at θ. The three classes are priced by one term,
+// t_pyop, until the HostCPU terms that separate them are identified (DESIGN_R4 §2.3: not from
+// kernel rows; BASIS.md).
+func hostOps(w *motif.Work, v *theta.View) float64 {
+	n := w.HostOps + w.HostViews + w.HostFrames
+	if n == 0 {
+		return 0
+	}
+	return n * v.At(theta.TPyop)
+}
+
+// Price is w's device and host shares at θ. The zero Work prices to nothing; a Work with Grid 0
+// is host work only (framework actions and graph replays).
+func (Pricer) Price(w motif.Work, env *motif.Env, v *theta.View) motif.Priced {
+	out := motif.Priced{HostChannel: uint8(w.HostChannel), Resource: kernel.ResourceHost, Class: kernel.ClassUncoveredHost}
+	if !w.Runs() {
+		h := hostOps(&w, v)
+		if w.Replays > 0 {
+			h += w.Replays * Driver(v)
+		}
+		out.Host = h
+		return out
+	}
+	c := env.Chip
+	S := float64(env.SMs)
+	fp32 := theta.FromTera(c.FP32Peak)
+	tc := w.TCBF16/(theta.FromTera(c.BF16Peak)*at(v, theta.EpsBF16, w.TCBF16)) +
+		w.TCFP8/(theta.FromTera(c.FP8Peak)*at(v, theta.EpsFP8, w.TCFP8)) +
+		w.TCTF32/(theta.FromTera(c.TF32Peak)*at(v, theta.EpsTF32, w.TCTF32))
+	if w.MMAV2 != 0 {
+		tc = tc * (1 + w.MMAV2*(1/v.At(theta.EpsMMA2)-1))
+	}
+	cc := 0.0
+	if w.CC != 0 {
+		cc = w.CC / (fp32 * v.At(theta.EpsCC))
+	}
+	sf := 0.0
+	if w.SFU != 0 {
+		sf = w.SFU / v.At(theta.SFURate)
+	}
+	units := math.Max(w.Units, 1)
+	capbw := func(bw float64) float64 {
+		if w.CommSMs > 0 {
+			return math.Min(bw, w.CommSMs*v.At(theta.CommBWSM))
+		}
+		return bw
+	}
+	comm := 0.0
+	if w.LinkSteps != 0 || w.LinkBytes != 0 {
+		comm += w.LinkSteps*v.At(theta.LinkAlpha) + w.LinkBytes/capbw(v.At(theta.LinkBW))
+	}
+	if w.NVLSBytes != 0 {
+		comm += w.NVLSBytes / capbw(v.At(theta.NVLSBW))
+	}
+	if w.NetSteps != 0 || w.NetBytes != 0 {
+		comm += w.NetSteps*v.At(theta.NetAlpha) + w.NetBytes/v.At(theta.NetBW)
+	}
+	if w.PCIeSteps != 0 || w.PCIeBytes != 0 {
+		comm += w.PCIeSteps*v.At(theta.PCIeAlpha) + w.PCIeBytes/v.At(theta.PCIeBW)
+	}
+	host := hostOps(&w, v)
+	if w.Graph != 1 {
+		host += (1 - w.Graph) * v.At(theta.THost)
+	}
+	if w.Replays > 0 {
+		host += w.Replays * Driver(v)
+	}
+	occ := math.Max(w.Occ, 1)
+	waves := math.Ceil(units / (S * occ))
+	active := math.Max(math.Min(units, S), 1)
+	occEff := math.Min(occ, math.Ceil(units/S))
+	ilp := math.Max(w.ILP, 1)
+	ch := 0.0
+	if w.UChain != 0 {
+		ch += w.UChain * v.At(theta.TChain)
+	}
+	if w.UGdep != 0 {
+		ch += w.UGdep * v.At(theta.Lat)
+	}
+	perUnit := math.Max(math.Max(tc, cc+sf), (tc+cc+sf)/ilp)
+	if w.Smem != 0 {
+		perUnit = math.Max(perUnit, w.Smem/(float64(c.SharedMemoryBytesPerClockPerSM)*fp32/(S*fp32FlopsPerClockPerSM))/S)
+	}
+	thr := occEff * perUnit * S
+	mch := 0.0
+	if w.UMchain != 0 {
+		mch = w.UMchain * v.At(theta.TChain)
+	}
+	latPath := math.Max(perUnit*S, mch) + ch
+	comp := waves * math.Max(thr, latPath) * w.Skew
+	bw := math.Min(theta.FromTera(c.MemoryBandwidthTBs)*v.At(theta.EtaHBM), active*v.At(theta.BWSM))
+	tHBM := w.HBM / bw
+	l2 := v.At(theta.L2BW)
+	tL2 := w.L2 / math.Min(l2, active*l2/S*l2ActiveFactor)
+	p := v.At(theta.P)
+	body := smax(smax(comp, tHBM, p), tL2, p)
+	dep := 0.0
+	if w.Dep != 0 {
+		dep = w.Dep * v.At(theta.Lat)
+	}
+	device := body + dep + waves*v.At(theta.CCTA) + comm + v.At(theta.TLaunch)
+	out.Device, out.Host = device, host
+	switch {
+	case comm > 0 && comm >= body:
+		out.Resource, out.Class = kernel.ResourceNVLink, kernel.ClassCollectives
+	case tHBM >= comp:
+		out.Resource, out.Class = kernel.ResourceHBM, kernel.ClassElementwise
+	default:
+		out.Resource, out.Class = kernel.ResourceSM, kernel.ClassDenseGEMM
+	}
+	return out
+}
+
+// at reads term t only when the work uses its pipe (n != 0), so Trust is over the terms read.
+func at(v *theta.View, t theta.Term, n float64) float64 {
+	if n == 0 {
+		return 1
+	}
+	return v.At(t)
+}

@@ -124,6 +124,9 @@ const (
 	InstLDG
 	InstSTG
 	InstBarrier
+	// InstOther is every other main-loop instruction that takes an issue slot (integer, uniform,
+	// address and branch instructions).
+	InstOther
 	NumInstClasses
 )
 

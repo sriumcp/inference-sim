@@ -30,6 +30,13 @@ type VLLMLog struct {
 	MaxInFlight, MaxWaiting int
 	KVAtMax                 float64
 	Samples                 int
+	// AutoEnv are the environment variables the engine says it set itself ("Auto-enabling X=1",
+	// vllm/config/vllm.py:939-944@3b3ffc97), with the tag that printed each.
+	AutoEnv, AutoEnvAt map[string]string
+	// MoEDefaultConfig is the tuned fused-MoE config file the engine looked for and did not find
+	// ("Using default MoE config ... Config file not found at <path>", fused_moe.py get_moe_configs),
+	// by its file name, and the tag that printed it; "" when no such line.
+	MoEDefaultConfig, MoEDefaultConfigAt string
 }
 
 var (
@@ -39,6 +46,8 @@ var (
 	vlMoE        = regexp.MustCompile(`Using '?([A-Za-z0-9_]+)'? ([A-Za-z0-9]+) MoE backend`)
 	vlWNA16      = regexp.MustCompile(`Using (Marlin) backend for WNA16 MoE`)
 	vlAllReduce  = regexp.MustCompile(`Using \[([^\]]*)\] all-reduce backends \(in dispatch order\) for group 'tp:0'`)
+	vlAutoEnv    = regexp.MustCompile(`Auto-enabling ([A-Z][A-Z0-9_]*)=([^ .]+)\.`)
+	vlMoEDefault = regexp.MustCompile(`Using default MoE config\..*Config file not found at (\S+\.json)`)
 	vlStats      = regexp.MustCompile(`Running: (\d+) reqs, Waiting: (\d+) reqs, GPU KV cache usage: ([0-9.]+)%`)
 	vlNonDefault = "non-default args: "
 )
@@ -47,7 +56,13 @@ var (
 // mostly progress output. A "non-default args" dict that does not parse is an error, since
 // it is the run's own statement of its flags.
 func ParseVLLMLog(text string) (*VLLMLog, error) {
-	l := &VLLMLog{Backends: map[string][]string{}, BackendsAt: map[string]string{}}
+	l := &VLLMLog{Backends: map[string][]string{}, BackendsAt: map[string]string{}, AutoEnv: map[string]string{}, AutoEnvAt: map[string]string{}}
+	tag := func(line string) string {
+		if t := vlTag.FindStringSubmatch(line); t != nil {
+			return t[1]
+		}
+		return ""
+	}
 	sets := map[string]map[string]bool{}
 	add := func(role, name, line string) {
 		if sets[role] == nil {
@@ -95,6 +110,14 @@ func ParseVLLMLog(text string) (*VLLMLog, error) {
 			if first != "" {
 				add("all_reduce", first, line)
 			}
+		}
+		if m := vlAutoEnv.FindStringSubmatch(line); m != nil {
+			if _, seen := l.AutoEnv[m[1]]; !seen {
+				l.AutoEnv[m[1]], l.AutoEnvAt[m[1]] = m[2], tag(line)
+			}
+		}
+		if m := vlMoEDefault.FindStringSubmatch(line); m != nil && l.MoEDefaultConfig == "" {
+			l.MoEDefaultConfig, l.MoEDefaultConfigAt = m[1][strings.LastIndex(m[1], "/")+1:], tag(line)
 		}
 		if m := vlStats.FindStringSubmatch(line); m != nil {
 			r, _ := strconv.Atoi(m[1])

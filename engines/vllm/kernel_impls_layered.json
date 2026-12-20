@@ -1,0 +1,2403 @@
+{
+  "kind": "KernelImplTable",
+  "engine": {
+    "kind": "vllm",
+    "version": "0.35.0+3b3ffc977c2a",
+    "commit": "3b3ffc977c2acdaebfd3b02ac61ad88584266408"
+  },
+  "primitives": [
+    "all2all",
+    "all_gather",
+    "all_reduce",
+    "attention.decode",
+    "attention.prefill",
+    "elementwise",
+    "gather",
+    "gemm",
+    "moe.grouped_gemm",
+    "recurrent.update",
+    "reduce_scatter"
+  ],
+  "archs": [
+    "sm_100a",
+    "sm_90a"
+  ],
+  "libraries": [
+    {
+      "name": "cublas",
+      "version": "13.4.0.1",
+      "pinned": true,
+      "pin": "requirements/cuda.txt:7@3b3ffc97",
+      "origin": "nvidia-cublas 13.4.0.1 (cuda-toolkit[cublas]==13.2.1, required by torch 2.14.0+cu132 METADATA sha256:589099233eca4436fbf69129041aecce59b1d562fe759ccd7d3e14c42179a5dc)"
+    },
+    {
+      "name": "deep_gemm",
+      "version": "e9ba7349966c8fb96d89a2d3475d36d7b62feb7c",
+      "pinned": true,
+      "pin": "cmake/external_projects/deepgemm.cmake:57@3b3ffc97",
+      "origin": "https://github.com/vllm-project/DeepGEMM e9ba7349966c8fb96d89a2d3475d36d7b62feb7c"
+    },
+    {
+      "name": "flashinfer",
+      "version": "0.7.6.post1",
+      "pinned": true,
+      "pin": "requirements/cuda.txt:13@3b3ffc97",
+      "origin": "https://github.com/flashinfer-ai/flashinfer f0f9df2bc4f0f8115cc128a6ea15891b2cd152bd"
+    },
+    {
+      "name": "flashkda",
+      "version": "a32181e2efebb75d500912a53a98b8b2a6866e03",
+      "pinned": true,
+      "pin": "cmake/external_projects/flashkda.cmake:16@3b3ffc97",
+      "origin": "https://github.com/vllm-project/FlashKDA a32181e2efebb75d500912a53a98b8b2a6866e03"
+    },
+    {
+      "name": "flashmla",
+      "version": "b18ed7442d7da2fdc38eac11436e28acc04cb1e6",
+      "pinned": true,
+      "pin": "cmake/external_projects/flashmla.cmake:22@3b3ffc97",
+      "origin": "https://github.com/vllm-project/FlashMLA b18ed7442d7da2fdc38eac11436e28acc04cb1e6"
+    },
+    {
+      "name": "humming-kernels",
+      "version": "0.1.20",
+      "pinned": true,
+      "pin": "requirements/cuda.txt:33@3b3ffc97",
+      "origin": "https://pypi.org/project/humming-kernels/0.1.20 humming_kernels-0.1.20-cp310-abi3-manylinux_2_28_x86_64.whl sha256:d4747cae223f81bb8d18bee766a5f41e67484a65bd665534fdbc8dc7adabd7c1"
+    },
+    {
+      "name": "msa",
+      "version": "14437868b453b3efc858878e24754cb5523e7d69",
+      "pinned": true,
+      "pin": "cmake/external_projects/fmha_sm100.cmake:20@3b3ffc97",
+      "origin": "https://github.com/vllm-project/MSA 14437868b453b3efc858878e24754cb5523e7d69 (vendored as vllm/third_party/fmha_sm100 in the release wheel)"
+    },
+    {
+      "name": "nccl",
+      "version": "2.30.7",
+      "pinned": true,
+      "pin": "requirements/cuda.txt:7@3b3ffc97",
+      "origin": "nvidia-nccl-cu13 2.30.7 (required by torch 2.14.0+cu132 METADATA sha256:589099233eca4436fbf69129041aecce59b1d562fe759ccd7d3e14c42179a5dc)"
+    },
+    {
+      "name": "pytorch",
+      "version": "2.14.0+cu132",
+      "pinned": true,
+      "pin": "requirements/cuda.txt:7@3b3ffc97",
+      "origin": "https://download.pytorch.org/whl/cu132 torch-2.14.0+cu132-cp312-cp312-manylinux_2_28_x86_64.whl sha256:0b059371a41b7c868589b00ff60a9f72118bc9b3c0bf12e820c06eb2a3aab55b"
+    },
+    {
+      "name": "tokenspeed-mla",
+      "version": "2.0.3",
+      "pinned": true,
+      "pin": "requirements/cuda.txt:30@3b3ffc97",
+      "origin": "https://pypi.org/project/tokenspeed-mla/2.0.3 tokenspeed_mla-2.0.3-py3-none-any.whl sha256:576ce91e861598347f09c429fe41269863d351bf3de8410a845dae39fa172e4a"
+    },
+    {
+      "name": "triton_kernels",
+      "version": "3ef5021860f07f76820cce2e4c8e92d5e834bf39",
+      "pinned": true,
+      "pin": "cmake/external_projects/triton_kernels.cmake:16@3b3ffc97",
+      "origin": "https://github.com/triton-lang/triton 3ef5021860f07f76820cce2e4c8e92d5e834bf39 (python/triton_kernels)"
+    },
+    {
+      "name": "vllm-csrc",
+      "version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "pinned": true,
+      "pin": "the engine release itself",
+      "origin": "https://github.com/vllm-project/vllm 3b3ffc977c2acdaebfd3b02ac61ad88584266408"
+    },
+    {
+      "name": "vllm-flash-attn",
+      "version": "8bfb5666d31549b235ff0889d7ae65e64cc514fc",
+      "pinned": true,
+      "pin": "cmake/external_projects/vllm_flash_attn.cmake:42@3b3ffc97",
+      "origin": "https://github.com/vllm-project/flash-attention 8bfb5666d31549b235ff0889d7ae65e64cc514fc"
+    }
+  ],
+  "implementations": [
+    {
+      "primitive": "all2all",
+      "selection": "FlashInfer MoE all-to-all",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "moe_alltoall",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "kernelfacts flashinfer 0.7.6.post1 trtllm_gen_bmm sm_100a code_hash:669c2c9cdd44aad1bd490a782e9ad33121fdc1704467434d23954932dd651d69"
+      ],
+      "code_hash": "7faf79a11c1d8aec9122dcc2f3167d31f2fd2e04047d01bbac4fa4b0f10a97d5",
+      "toolkit": "cuda V12.9.90",
+      "selected_by": [
+        "vllm/distributed/device_communicators/all2all.py:370@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "all2all",
+      "selection": "expert all-to-all and send/recv (NCCL)",
+      "library": "nccl",
+      "library_version": "2.30.7",
+      "variant": "ncclDevKernel",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member nvidia/nccl/lib/libnccl.so.2",
+        "wheel nvidia_nccl_cu13-2.30.7-py3-none-manylinux_2_18_x86_64.whl sha256:cefa7fdb9710efd0f39c5f1be1d61ff6fc9a996c451265bd7fbdcf9455ed4b50"
+      ],
+      "code_hash": "91e9fb74f50b5672c14b86fe45bf9e20c599811fda7a8698a23e15263a35360a",
+      "toolkit": "cuda V13.3.70",
+      "selected_by": [
+        "vllm/distributed/device_communicators/pynccl.py:561@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "all2all",
+      "selection": "expert all-to-all and send/recv (NCCL)",
+      "library": "nccl",
+      "library_version": "2.30.7",
+      "variant": "ncclDevKernel",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member nvidia/nccl/lib/libnccl.so.2",
+        "wheel nvidia_nccl_cu13-2.30.7-py3-none-manylinux_2_18_x86_64.whl sha256:cefa7fdb9710efd0f39c5f1be1d61ff6fc9a996c451265bd7fbdcf9455ed4b50"
+      ],
+      "code_hash": "5114e799a24d42ce05874393da951a2e24fca6641a397279d2e103b4f3e2bbef",
+      "toolkit": "cuda V13.3.70",
+      "selected_by": [
+        "vllm/distributed/device_communicators/pynccl.py:561@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "all_gather",
+      "selection": "MNNVL Lamport all-gather / reduce-scatter (vLLM)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.mnnvl_lamport",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/custom_all_gather_reduce_scatter.cu blob 2e360e90b556f987fcfeb1e7ce559ddd19c33a44",
+        "csrc/custom_all_gather_reduce_scatter.cuh blob d70ad75d25895fc11c782620c22f37fcefcdbdc4"
+      ],
+      "code_hash": "970c564cb34ec50c43fae8f402a24624aee6938db971856b02c9493707a33950",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/distributed/device_communicators/cuda_communicator.py:13@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "all_gather",
+      "selection": "MNNVL Lamport all-gather / reduce-scatter (vLLM)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.mnnvl_lamport",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/custom_all_gather_reduce_scatter.cu blob 2e360e90b556f987fcfeb1e7ce559ddd19c33a44",
+        "csrc/custom_all_gather_reduce_scatter.cuh blob d70ad75d25895fc11c782620c22f37fcefcdbdc4"
+      ],
+      "code_hash": "deeb33b399f671beaa3b9e806567a1a3411fc83162c0f93dab56df65c2d88aaa",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/distributed/device_communicators/cuda_communicator.py:13@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "all_gather",
+      "selection": "all-gather (NCCL)",
+      "library": "nccl",
+      "library_version": "2.30.7",
+      "variant": "ncclDevKernel",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member nvidia/nccl/lib/libnccl.so.2",
+        "wheel nvidia_nccl_cu13-2.30.7-py3-none-manylinux_2_18_x86_64.whl sha256:cefa7fdb9710efd0f39c5f1be1d61ff6fc9a996c451265bd7fbdcf9455ed4b50"
+      ],
+      "code_hash": "91e9fb74f50b5672c14b86fe45bf9e20c599811fda7a8698a23e15263a35360a",
+      "toolkit": "cuda V13.3.70",
+      "selected_by": [
+        "vllm/distributed/device_communicators/pynccl.py:324@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "all_gather",
+      "selection": "all-gather (NCCL)",
+      "library": "nccl",
+      "library_version": "2.30.7",
+      "variant": "ncclDevKernel",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member nvidia/nccl/lib/libnccl.so.2",
+        "wheel nvidia_nccl_cu13-2.30.7-py3-none-manylinux_2_18_x86_64.whl sha256:cefa7fdb9710efd0f39c5f1be1d61ff6fc9a996c451265bd7fbdcf9455ed4b50"
+      ],
+      "code_hash": "5114e799a24d42ce05874393da951a2e24fca6641a397279d2e103b4f3e2bbef",
+      "toolkit": "cuda V13.3.70",
+      "selected_by": [
+        "vllm/distributed/device_communicators/pynccl.py:324@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "all_reduce",
+      "selection": "all-reduce backend CUSTOM (vLLM custom all-reduce)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.custom_all_reduce",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_C_stable_libtorch.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "7f44f5a0c3608ef045c7ab3728799bc359f1ca29d4409d8b563ad422bebb75bf",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/distributed/device_communicators/custom_all_reduce.py:511@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "all_reduce",
+      "selection": "all-reduce backend CUSTOM (vLLM custom all-reduce)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.custom_all_reduce",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_C_stable_libtorch.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "807b3b1cd10d5476ec2027463cc2c022dc0e56b29ef2b43ccbd08c0fd5440666",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/distributed/device_communicators/custom_all_reduce.py:511@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "all_reduce",
+      "selection": "all-reduce backend FLASHINFER (TRT-LLM all-reduce fusion, MNNVL)",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "trtllm_allreduce_fusion",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member flashinfer_jit_cache_sm100a-0.7.6.post1+cu130.data/purelib/flashinfer_jit_cache/providers/sm100a/jit_cache/trtllm_comm/trtllm_comm.so",
+        "wheel flashinfer_jit_cache_sm100a-0.7.6.post1+cu130-cp39-abi3-manylinux_2_28_x86_64.whl sha256:93981b284040e79153ab92bd2921fe2a5be8767cb49923da258b3ae2167fa368"
+      ],
+      "code_hash": "d5e1333c17bbc5ce02424811858ea3f3144d0d3f0f3d2f1837a510f5be02d670",
+      "toolkit": "cuda V13.0.88",
+      "selected_by": [
+        "vllm/compilation/passes/fusion/allreduce_rms_fusion.py:92@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "all_reduce",
+      "selection": "all-reduce backend FLASHINFER (TRT-LLM all-reduce fusion, MNNVL)",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "trtllm_allreduce_fusion",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member flashinfer_jit_cache_sm90a-0.7.6.post1+cu130.data/purelib/flashinfer_jit_cache/providers/sm90a/jit_cache/trtllm_comm/trtllm_comm.so",
+        "wheel flashinfer_jit_cache_sm90a-0.7.6.post1+cu130-cp39-abi3-manylinux_2_28_x86_64.whl sha256:37e1ab6b0db53e4863c40a8b06f13434aba3bbb645c2b02b93230fc80fe5b4c0"
+      ],
+      "code_hash": "27159d481cfd08ac14c982ba667b8fc9ccdffa8c69ae6379068938f1b1f9afc9",
+      "toolkit": "cuda V13.0.88",
+      "selected_by": [
+        "vllm/compilation/passes/fusion/allreduce_rms_fusion.py:92@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "all_reduce",
+      "selection": "all-reduce backend NCCL_SYMM_MEM (NCCL symmetric kernels)",
+      "library": "nccl",
+      "library_version": "2.30.7",
+      "variant": "ncclSymkDevKernel",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member nvidia/nccl/lib/libnccl.so.2",
+        "wheel nvidia_nccl_cu13-2.30.7-py3-none-manylinux_2_18_x86_64.whl sha256:cefa7fdb9710efd0f39c5f1be1d61ff6fc9a996c451265bd7fbdcf9455ed4b50"
+      ],
+      "code_hash": "8c61d787a4b59c038b4182d2c08d85ef8eefc686490e2b7477298a6954a71243",
+      "toolkit": "cuda V13.3.70",
+      "selected_by": [
+        "vllm/distributed/device_communicators/cuda_communicator.py:14@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "all_reduce",
+      "selection": "all-reduce backend NCCL_SYMM_MEM (NCCL symmetric kernels)",
+      "library": "nccl",
+      "library_version": "2.30.7",
+      "variant": "ncclSymkDevKernel",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member nvidia/nccl/lib/libnccl.so.2",
+        "wheel nvidia_nccl_cu13-2.30.7-py3-none-manylinux_2_18_x86_64.whl sha256:cefa7fdb9710efd0f39c5f1be1d61ff6fc9a996c451265bd7fbdcf9455ed4b50"
+      ],
+      "code_hash": "898cc92f653d92b0216700afb41c748577603c22fcaf1b8868d837b303cc468c",
+      "toolkit": "cuda V13.3.70",
+      "selected_by": [
+        "vllm/distributed/device_communicators/cuda_communicator.py:14@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "all_reduce",
+      "selection": "all-reduce backend PYNCCL / NCCL_SYMM_MEM (NCCL)",
+      "library": "nccl",
+      "library_version": "2.30.7",
+      "variant": "ncclDevKernel",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member nvidia/nccl/lib/libnccl.so.2",
+        "wheel nvidia_nccl_cu13-2.30.7-py3-none-manylinux_2_18_x86_64.whl sha256:cefa7fdb9710efd0f39c5f1be1d61ff6fc9a996c451265bd7fbdcf9455ed4b50"
+      ],
+      "code_hash": "91e9fb74f50b5672c14b86fe45bf9e20c599811fda7a8698a23e15263a35360a",
+      "toolkit": "cuda V13.3.70",
+      "selected_by": [
+        "vllm/distributed/device_communicators/pynccl.py:291@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "all_reduce",
+      "selection": "all-reduce backend PYNCCL / NCCL_SYMM_MEM (NCCL)",
+      "library": "nccl",
+      "library_version": "2.30.7",
+      "variant": "ncclDevKernel",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member nvidia/nccl/lib/libnccl.so.2",
+        "wheel nvidia_nccl_cu13-2.30.7-py3-none-manylinux_2_18_x86_64.whl sha256:cefa7fdb9710efd0f39c5f1be1d61ff6fc9a996c451265bd7fbdcf9455ed4b50"
+      ],
+      "code_hash": "5114e799a24d42ce05874393da951a2e24fca6641a397279d2e103b4f3e2bbef",
+      "toolkit": "cuda V13.3.70",
+      "selected_by": [
+        "vllm/distributed/device_communicators/pynccl.py:291@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "all_reduce",
+      "selection": "all-reduce backend SYMM_MEM (PyTorch symmetric memory)",
+      "library": "pytorch",
+      "library_version": "2.14.0+cu132",
+      "variant": "symmetric_memory",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "wheel torch-2.14.0+cu132-cp312-cp312-manylinux_2_28_x86_64.whl sha256:0b059371a41b7c868589b00ff60a9f72118bc9b3c0bf12e820c06eb2a3aab55b"
+      ],
+      "code_hash": "d71b9ac55e5810aa767baa25744d6231556ed885e1a91eb7be963d3ab7e2e7b2",
+      "toolkit": "cuda 13.2",
+      "selected_by": [
+        "vllm/distributed/device_communicators/symm_mem.py:20@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "all_reduce",
+      "selection": "all-reduce backend SYMM_MEM (PyTorch symmetric memory)",
+      "library": "pytorch",
+      "library_version": "2.14.0+cu132",
+      "variant": "symmetric_memory",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "wheel torch-2.14.0+cu132-cp312-cp312-manylinux_2_28_x86_64.whl sha256:0b059371a41b7c868589b00ff60a9f72118bc9b3c0bf12e820c06eb2a3aab55b"
+      ],
+      "code_hash": "e9279aa2a3a85c7fc7377122d72e337563c5c7bd22f2c25d2362540e96e7a09d",
+      "toolkit": "cuda 13.2",
+      "selected_by": [
+        "vllm/distributed/device_communicators/symm_mem.py:20@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.decode",
+      "selection": "DSA top-k selection (vLLM _deepselect_C)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_deepselect_C.topk_select",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_deepselect_C.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "ce78f27c6bc4bd9fc6d01b13663fd28571d96c135e2f81bcca1955b97e47dfc6",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/_custom_ops.py:6@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.decode",
+      "selection": "DSA top-k selection (vLLM _deepselect_C)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_deepselect_C.topk_select",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_deepselect_C.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "7260b1e2570e3d9c47493e95b1ed1357f5d728d0eb44076aa40bee3a657730ab",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/_custom_ops.py:6@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.decode",
+      "selection": "PyTorch scaled_dot_product_attention (encoder and MLA reference paths)",
+      "library": "pytorch",
+      "library_version": "2.14.0+cu132",
+      "variant": "sdpa",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "wheel torch-2.14.0+cu132-cp312-cp312-manylinux_2_28_x86_64.whl sha256:0b059371a41b7c868589b00ff60a9f72118bc9b3c0bf12e820c06eb2a3aab55b"
+      ],
+      "code_hash": "f67658a938149c690b1df385e10e71d6317f3cba7053748c147fc04e01e7b81b",
+      "toolkit": "cuda 13.2",
+      "selected_by": [
+        "vllm/model_executor/layers/attention/mla_attention.py:80@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.decode",
+      "selection": "PyTorch scaled_dot_product_attention (encoder and MLA reference paths)",
+      "library": "pytorch",
+      "library_version": "2.14.0+cu132",
+      "variant": "sdpa",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "wheel torch-2.14.0+cu132-cp312-cp312-manylinux_2_28_x86_64.whl sha256:0b059371a41b7c868589b00ff60a9f72118bc9b3c0bf12e820c06eb2a3aab55b"
+      ],
+      "code_hash": "40c2e938642cbbb0e34d7871b5bd5082b868ce554bb61c47379bbb882d621a16",
+      "toolkit": "cuda 13.2",
+      "selected_by": [
+        "vllm/model_executor/layers/attention/mla_attention.py:80@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.decode",
+      "selection": "attention backend TOKENSPEED_MLA (tokenspeed-mla, CuTe DSL JIT)",
+      "library": "tokenspeed-mla",
+      "library_version": "2.0.3",
+      "variant": "mla_decode[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "wheel tokenspeed_mla-2.0.3-py3-none-any.whl sha256:576ce91e861598347f09c429fe41269863d351bf3de8410a845dae39fa172e4a"
+      ],
+      "code_hash": "e2381b9e9d2a6426f5939a4cf553750065a6edfc0098fcf1372a5caff31887ba",
+      "toolkit": "nvidia-cutlass-dsl==4.8.0",
+      "selected_by": [
+        "vllm/v1/attention/backends/registry.py:82@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.decode",
+      "selection": "attention backend TOKENSPEED_MLA (tokenspeed-mla, CuTe DSL JIT)",
+      "library": "tokenspeed-mla",
+      "library_version": "2.0.3",
+      "variant": "mla_decode[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "wheel tokenspeed_mla-2.0.3-py3-none-any.whl sha256:576ce91e861598347f09c429fe41269863d351bf3de8410a845dae39fa172e4a"
+      ],
+      "code_hash": "579dcf333ab132da2510696d8ce5f46b8e2a7bc02990dd38235b6ba87f8599f4",
+      "toolkit": "nvidia-cutlass-dsl==4.8.0",
+      "selected_by": [
+        "vllm/v1/attention/backends/registry.py:82@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.decode",
+      "selection": "attention backends FLASHINFER, FLASHINFER_MLA_SPARSE, FLASHINFER_MLA_SPARSE_SM90, FLASHINFER_TS (FA2/FA3 JIT; jit-cache proxy build)",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "BatchPrefillWithPagedKVCacheWrapper[fa2]",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "kernelfacts flashinfer 0.7.6.post1 BatchPrefillWithPagedKVCacheWrapper[fa2] sm_100a code_hash:b62cdb36e559c326bcf247c785736fd484aeb5efd87a9e4fdfe3e1bf25b0051a"
+      ],
+      "code_hash": "428289393d1477f7820e89e5c6ba59be80a81ea6b2ddb475620e685be5bd6138",
+      "toolkit": "cuda V13.0.88",
+      "selected_by": [
+        "vllm/v1/attention/backends/flashinfer.py:3370@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.decode",
+      "selection": "attention backends FLASHINFER, FLASHINFER_MLA_SPARSE, FLASHINFER_MLA_SPARSE_SM90, FLASHINFER_TS (FA2/FA3 JIT; jit-cache proxy build)",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "BatchPrefillWithPagedKVCacheWrapper[fa2]",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "kernelfacts flashinfer 0.7.6.post1 BatchPrefillWithPagedKVCacheWrapper[fa2] sm_90a code_hash:77bb4eefd1da9a71192b0e47fcd4ba0526eaaa595c5a6ff097035f57a9754c33"
+      ],
+      "code_hash": "7edd19306b04f5ff27c9e7bbe9a8e34a45ebaa83b64463a3bb30e7dab69d559f",
+      "toolkit": "cuda V13.0.88",
+      "selected_by": [
+        "vllm/v1/attention/backends/flashinfer.py:3370@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.decode",
+      "selection": "attention backends FLASHMLA, FLASHMLA_SPARSE, FLASHMLA_SPARSE_DSV41 (FlashMLA)",
+      "library": "flashmla",
+      "library_version": "b18ed7442d7da2fdc38eac11436e28acc04cb1e6",
+      "variant": "flash_mla_with_kvcache",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_flashmla_C.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "78431561ab713ebcb420a4b80703f176382afc6c8287e80878025e32c213c764",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/v1/attention/backends/mla/flashmla.py:322@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.decode",
+      "selection": "attention backends FLASHMLA, FLASHMLA_SPARSE, FLASHMLA_SPARSE_DSV41 (FlashMLA)",
+      "library": "flashmla",
+      "library_version": "b18ed7442d7da2fdc38eac11436e28acc04cb1e6",
+      "variant": "flash_mla_with_kvcache",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_flashmla_C.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "399e9237a5cf3d9ae0b3debfd3d199c96bf31be94214244d969ec8e006fd8ba1",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/v1/attention/backends/mla/flashmla.py:322@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.decode",
+      "selection": "attention backends FLASH_ATTN (FA4), FLASH_ATTN_MLA_SPARSE_FA4 (CuTe DSL JIT; SM90 fp8 and d=512 paths)",
+      "library": "vllm-flash-attn",
+      "library_version": "8bfb5666d31549b235ff0889d7ae65e64cc514fc",
+      "variant": "cute.flash_attn_varlen_func[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "flash_attn/cute tree ae39f70a93e133f9813ac83d0d7313d9617197b6"
+      ],
+      "code_hash": "f521bc58bc9ac217e936519d99f31b75b22603bc49dc53094da6a498c11fb144",
+      "toolkit": "nvidia-cutlass-dsl==4.8.0",
+      "selected_by": [
+        "vllm/v1/attention/backends/fa_utils.py:103@3b3ffc97",
+        "vllm/v1/attention/backends/fa_utils.py:15@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.decode",
+      "selection": "attention backends FLASH_ATTN (FA4), FLASH_ATTN_MLA_SPARSE_FA4 (CuTe DSL JIT; SM90 fp8 and d=512 paths)",
+      "library": "vllm-flash-attn",
+      "library_version": "8bfb5666d31549b235ff0889d7ae65e64cc514fc",
+      "variant": "cute.flash_attn_varlen_func[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "flash_attn/cute tree ae39f70a93e133f9813ac83d0d7313d9617197b6"
+      ],
+      "code_hash": "14ff490796864cf222a32fc86fceea2bc9ca76f01af59a5618ba0f82ccbad504",
+      "toolkit": "nvidia-cutlass-dsl==4.8.0",
+      "selected_by": [
+        "vllm/v1/attention/backends/fa_utils.py:103@3b3ffc97",
+        "vllm/v1/attention/backends/fa_utils.py:15@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.decode",
+      "selection": "attention backends FLASH_ATTN, FLASH_ATTN_MLA_SPARSE (FA3, vllm-flash-attn)",
+      "library": "vllm-flash-attn",
+      "library_version": "8bfb5666d31549b235ff0889d7ae65e64cc514fc",
+      "variant": "_vllm_fa3_C.fwd",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/vllm_flash_attn/_vllm_fa3_C.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "523746496a92c9488fa4fdfb2df13f6cc06a2c746a3bb798b3c6fc949049b5e8",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/v1/attention/backends/fa_utils.py:15@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.decode",
+      "selection": "attention backends TRITON_ATTN, TRITON_MLA, TRITON_MSA and the other Triton attention kernels in the vLLM tree",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "triton.attention[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "triton.attention[jit] files sha256:095810b31ce4b706b20db7eab37d18ab0b4d13b6017cc63b472a0f12f3fec26f"
+      ],
+      "code_hash": "15b4b960f062edfce179641c1a2011fd0cb1b305663b3bbfc5765a34b168843d",
+      "toolkit": "triton (torch==2.14.0)",
+      "selected_by": [
+        "vllm/triton_utils/__init__.py:7@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.decode",
+      "selection": "attention backends TRITON_ATTN, TRITON_MLA, TRITON_MSA and the other Triton attention kernels in the vLLM tree",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "triton.attention[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "triton.attention[jit] files sha256:095810b31ce4b706b20db7eab37d18ab0b4d13b6017cc63b472a0f12f3fec26f"
+      ],
+      "code_hash": "d24139b2d375e33944f9ebcd2df45b5993d40e074251d77fc12510cc2937e445",
+      "toolkit": "triton (torch==2.14.0)",
+      "selected_by": [
+        "vllm/triton_utils/__init__.py:7@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.decode",
+      "selection": "attention: merge states, KV gather/dequant, DSA top-k and indexer kernels",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.attention_aux",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/attention tree 924e96858b8414099caf8d8f2d236c18a3690627",
+        "csrc/cache_kernels.cu blob bd4a080c25ffa76bfbd0b63988e8183424ab65e8"
+      ],
+      "code_hash": "63a6cda656b370e33b0da04bbafe1f52f63a815bd8b48c80595d86b54bbf1220",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/_custom_ops.py:157@3b3ffc97",
+        "vllm/_custom_ops.py:3264@3b3ffc97",
+        "vllm/_custom_ops.py:3441@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.decode",
+      "selection": "attention: merge states, KV gather/dequant, DSA top-k and indexer kernels",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.attention_aux",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/attention tree 924e96858b8414099caf8d8f2d236c18a3690627",
+        "csrc/cache_kernels.cu blob bd4a080c25ffa76bfbd0b63988e8183424ab65e8"
+      ],
+      "code_hash": "d26faf797123bd429e69920a6e3390f4052f0ff59833f46b4f65c87538f7ad2a",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/_custom_ops.py:157@3b3ffc97",
+        "vllm/_custom_ops.py:3264@3b3ffc97",
+        "vllm/_custom_ops.py:3441@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.prefill",
+      "selection": "DSA top-k selection (vLLM _deepselect_C)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_deepselect_C.topk_select",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_deepselect_C.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "ce78f27c6bc4bd9fc6d01b13663fd28571d96c135e2f81bcca1955b97e47dfc6",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/_custom_ops.py:6@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.prefill",
+      "selection": "DSA top-k selection (vLLM _deepselect_C)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_deepselect_C.topk_select",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_deepselect_C.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "7260b1e2570e3d9c47493e95b1ed1357f5d728d0eb44076aa40bee3a657730ab",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/_custom_ops.py:6@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.prefill",
+      "selection": "PyTorch scaled_dot_product_attention (encoder and MLA reference paths)",
+      "library": "pytorch",
+      "library_version": "2.14.0+cu132",
+      "variant": "sdpa",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "wheel torch-2.14.0+cu132-cp312-cp312-manylinux_2_28_x86_64.whl sha256:0b059371a41b7c868589b00ff60a9f72118bc9b3c0bf12e820c06eb2a3aab55b"
+      ],
+      "code_hash": "f67658a938149c690b1df385e10e71d6317f3cba7053748c147fc04e01e7b81b",
+      "toolkit": "cuda 13.2",
+      "selected_by": [
+        "vllm/model_executor/layers/attention/mla_attention.py:80@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.prefill",
+      "selection": "PyTorch scaled_dot_product_attention (encoder and MLA reference paths)",
+      "library": "pytorch",
+      "library_version": "2.14.0+cu132",
+      "variant": "sdpa",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "wheel torch-2.14.0+cu132-cp312-cp312-manylinux_2_28_x86_64.whl sha256:0b059371a41b7c868589b00ff60a9f72118bc9b3c0bf12e820c06eb2a3aab55b"
+      ],
+      "code_hash": "40c2e938642cbbb0e34d7871b5bd5082b868ce554bb61c47379bbb882d621a16",
+      "toolkit": "cuda 13.2",
+      "selected_by": [
+        "vllm/model_executor/layers/attention/mla_attention.py:80@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.prefill",
+      "selection": "attention backend CUTLASS_MSA prefill (MSA fmha_sm100, CuTe DSL JIT)",
+      "library": "msa",
+      "library_version": "14437868b453b3efc858878e24754cb5523e7d69",
+      "variant": "fmha_sm100.prefill[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/third_party/fmha_sm100/",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "f272de33e4b950228dfcec8e1bea8dd9046327365cdd69de747f98e8a412e0d4",
+      "toolkit": "nvidia-cutlass-dsl==4.8.0",
+      "selected_by": [
+        "vllm/models/minimax_m3/nvidia/sparse_attention_msa.py:137@3b3ffc97",
+        "vllm/models/minimax_m3/nvidia/sparse_attention_msa.py:307@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.prefill",
+      "selection": "attention backends FLASHINFER, FLASHINFER_MLA_SPARSE, FLASHINFER_MLA_SPARSE_SM90, FLASHINFER_TS (FA2/FA3 JIT; jit-cache proxy build)",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "BatchPrefillWithPagedKVCacheWrapper[fa2]",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "kernelfacts flashinfer 0.7.6.post1 BatchPrefillWithPagedKVCacheWrapper[fa2] sm_100a code_hash:b62cdb36e559c326bcf247c785736fd484aeb5efd87a9e4fdfe3e1bf25b0051a"
+      ],
+      "code_hash": "428289393d1477f7820e89e5c6ba59be80a81ea6b2ddb475620e685be5bd6138",
+      "toolkit": "cuda V13.0.88",
+      "selected_by": [
+        "vllm/v1/attention/backends/flashinfer.py:3370@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.prefill",
+      "selection": "attention backends FLASHINFER, FLASHINFER_MLA_SPARSE, FLASHINFER_MLA_SPARSE_SM90, FLASHINFER_TS (FA2/FA3 JIT; jit-cache proxy build)",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "BatchPrefillWithPagedKVCacheWrapper[fa2]",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "kernelfacts flashinfer 0.7.6.post1 BatchPrefillWithPagedKVCacheWrapper[fa2] sm_90a code_hash:77bb4eefd1da9a71192b0e47fcd4ba0526eaaa595c5a6ff097035f57a9754c33"
+      ],
+      "code_hash": "7edd19306b04f5ff27c9e7bbe9a8e34a45ebaa83b64463a3bb30e7dab69d559f",
+      "toolkit": "cuda V13.0.88",
+      "selected_by": [
+        "vllm/v1/attention/backends/flashinfer.py:3370@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.prefill",
+      "selection": "attention backends FLASHMLA, FLASHMLA_SPARSE, FLASHMLA_SPARSE_DSV41 (FlashMLA)",
+      "library": "flashmla",
+      "library_version": "b18ed7442d7da2fdc38eac11436e28acc04cb1e6",
+      "variant": "flash_mla_with_kvcache",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_flashmla_C.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "78431561ab713ebcb420a4b80703f176382afc6c8287e80878025e32c213c764",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/v1/attention/backends/mla/flashmla.py:322@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.prefill",
+      "selection": "attention backends FLASHMLA, FLASHMLA_SPARSE, FLASHMLA_SPARSE_DSV41 (FlashMLA)",
+      "library": "flashmla",
+      "library_version": "b18ed7442d7da2fdc38eac11436e28acc04cb1e6",
+      "variant": "flash_mla_with_kvcache",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_flashmla_C.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "399e9237a5cf3d9ae0b3debfd3d199c96bf31be94214244d969ec8e006fd8ba1",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/v1/attention/backends/mla/flashmla.py:322@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.prefill",
+      "selection": "attention backends FLASH_ATTN (FA4), FLASH_ATTN_MLA_SPARSE_FA4 (CuTe DSL JIT; SM90 fp8 and d=512 paths)",
+      "library": "vllm-flash-attn",
+      "library_version": "8bfb5666d31549b235ff0889d7ae65e64cc514fc",
+      "variant": "cute.flash_attn_varlen_func[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "flash_attn/cute tree ae39f70a93e133f9813ac83d0d7313d9617197b6"
+      ],
+      "code_hash": "f521bc58bc9ac217e936519d99f31b75b22603bc49dc53094da6a498c11fb144",
+      "toolkit": "nvidia-cutlass-dsl==4.8.0",
+      "selected_by": [
+        "vllm/v1/attention/backends/fa_utils.py:103@3b3ffc97",
+        "vllm/v1/attention/backends/fa_utils.py:15@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.prefill",
+      "selection": "attention backends FLASH_ATTN (FA4), FLASH_ATTN_MLA_SPARSE_FA4 (CuTe DSL JIT; SM90 fp8 and d=512 paths)",
+      "library": "vllm-flash-attn",
+      "library_version": "8bfb5666d31549b235ff0889d7ae65e64cc514fc",
+      "variant": "cute.flash_attn_varlen_func[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "flash_attn/cute tree ae39f70a93e133f9813ac83d0d7313d9617197b6"
+      ],
+      "code_hash": "14ff490796864cf222a32fc86fceea2bc9ca76f01af59a5618ba0f82ccbad504",
+      "toolkit": "nvidia-cutlass-dsl==4.8.0",
+      "selected_by": [
+        "vllm/v1/attention/backends/fa_utils.py:103@3b3ffc97",
+        "vllm/v1/attention/backends/fa_utils.py:15@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.prefill",
+      "selection": "attention backends FLASH_ATTN, FLASH_ATTN_MLA_SPARSE (FA3, vllm-flash-attn)",
+      "library": "vllm-flash-attn",
+      "library_version": "8bfb5666d31549b235ff0889d7ae65e64cc514fc",
+      "variant": "_vllm_fa3_C.fwd",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/vllm_flash_attn/_vllm_fa3_C.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "523746496a92c9488fa4fdfb2df13f6cc06a2c746a3bb798b3c6fc949049b5e8",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/v1/attention/backends/fa_utils.py:15@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.prefill",
+      "selection": "attention backends TRITON_ATTN, TRITON_MLA, TRITON_MSA and the other Triton attention kernels in the vLLM tree",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "triton.attention[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "triton.attention[jit] files sha256:095810b31ce4b706b20db7eab37d18ab0b4d13b6017cc63b472a0f12f3fec26f"
+      ],
+      "code_hash": "15b4b960f062edfce179641c1a2011fd0cb1b305663b3bbfc5765a34b168843d",
+      "toolkit": "triton (torch==2.14.0)",
+      "selected_by": [
+        "vllm/triton_utils/__init__.py:7@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.prefill",
+      "selection": "attention backends TRITON_ATTN, TRITON_MLA, TRITON_MSA and the other Triton attention kernels in the vLLM tree",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "triton.attention[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "triton.attention[jit] files sha256:095810b31ce4b706b20db7eab37d18ab0b4d13b6017cc63b472a0f12f3fec26f"
+      ],
+      "code_hash": "d24139b2d375e33944f9ebcd2df45b5993d40e074251d77fc12510cc2937e445",
+      "toolkit": "triton (torch==2.14.0)",
+      "selected_by": [
+        "vllm/triton_utils/__init__.py:7@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.prefill",
+      "selection": "attention: merge states, KV gather/dequant, DSA top-k and indexer kernels",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.attention_aux",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/attention tree 924e96858b8414099caf8d8f2d236c18a3690627",
+        "csrc/cache_kernels.cu blob bd4a080c25ffa76bfbd0b63988e8183424ab65e8"
+      ],
+      "code_hash": "63a6cda656b370e33b0da04bbafe1f52f63a815bd8b48c80595d86b54bbf1220",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/_custom_ops.py:157@3b3ffc97",
+        "vllm/_custom_ops.py:3264@3b3ffc97",
+        "vllm/_custom_ops.py:3441@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.prefill",
+      "selection": "attention: merge states, KV gather/dequant, DSA top-k and indexer kernels",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.attention_aux",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/attention tree 924e96858b8414099caf8d8f2d236c18a3690627",
+        "csrc/cache_kernels.cu blob bd4a080c25ffa76bfbd0b63988e8183424ab65e8"
+      ],
+      "code_hash": "d26faf797123bd429e69920a6e3390f4052f0ff59833f46b4f65c87538f7ad2a",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/_custom_ops.py:157@3b3ffc97",
+        "vllm/_custom_ops.py:3264@3b3ffc97",
+        "vllm/_custom_ops.py:3441@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "KV-cache write (reshape_and_cache_flash, concat_and_cache_mla)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.reshape_and_cache_flash",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_C_stable_libtorch.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "809a7a82b4b413a4cd5c752241e4e1eefe61af167cb877381f8401f789e2bdec",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/_custom_ops.py:3106@3b3ffc97",
+        "vllm/v1/attention/backends/flash_attn.py:1597@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "KV-cache write (reshape_and_cache_flash, concat_and_cache_mla)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.reshape_and_cache_flash",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_C_stable_libtorch.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "26a9923099a08eb31790c061504e324499ef1be138c282f2b08d1a841036f81c",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/_custom_ops.py:3106@3b3ffc97",
+        "vllm/v1/attention/backends/flash_attn.py:1597@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "PyTorch eager and CUB kernels (copies, casts, reductions, sorts, index ops)",
+      "library": "pytorch",
+      "library_version": "2.14.0+cu132",
+      "variant": "aten",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "wheel torch-2.14.0+cu132-cp312-cp312-manylinux_2_28_x86_64.whl sha256:0b059371a41b7c868589b00ff60a9f72118bc9b3c0bf12e820c06eb2a3aab55b"
+      ],
+      "code_hash": "c8c02da662762c67ebd2ef3ae9bd5e2626f2aaaf06adf8170827525462a17299",
+      "toolkit": "cuda 13.2",
+      "selected_by": [
+        "vllm/model_executor/layers/utils.py:88@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "PyTorch eager and CUB kernels (copies, casts, reductions, sorts, index ops)",
+      "library": "pytorch",
+      "library_version": "2.14.0+cu132",
+      "variant": "aten",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "wheel torch-2.14.0+cu132-cp312-cp312-manylinux_2_28_x86_64.whl sha256:0b059371a41b7c868589b00ff60a9f72118bc9b3c0bf12e820c06eb2a3aab55b"
+      ],
+      "code_hash": "027ffa73e724575b18e81ebc2c991ee04a5b06175cd11311b313863bdda21dd1",
+      "toolkit": "cuda 13.2",
+      "selected_by": [
+        "vllm/model_executor/layers/utils.py:88@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "Triton elementwise, sampling and input-preparation kernels in the vLLM tree",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "triton.elementwise[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "triton.elementwise[jit] files sha256:b8a88e1db0ca3cdb23feac57874c1a6d2c2312cf6211539c61652c7e88d1d876"
+      ],
+      "code_hash": "b87fd5ec68a522c010902b856f1fbc32fa91095b052a8d744f1d63383b4d157a",
+      "toolkit": "triton (torch==2.14.0)",
+      "selected_by": [
+        "vllm/triton_utils/__init__.py:7@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "Triton elementwise, sampling and input-preparation kernels in the vLLM tree",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "triton.elementwise[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "triton.elementwise[jit] files sha256:b8a88e1db0ca3cdb23feac57874c1a6d2c2312cf6211539c61652c7e88d1d876"
+      ],
+      "code_hash": "915ec7f63c3734d87c60edf63a358b768297b5ee474d7d9de656dac189acac7d",
+      "toolkit": "triton (torch==2.14.0)",
+      "selected_by": [
+        "vllm/triton_utils/__init__.py:7@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "activation (act_and_mul, activation_kernel)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.act_and_mul",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_C_stable_libtorch.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "3464cd70fff94201877f419bbe0c4cdd1042f646ead6355b2b2634a7b70a485b",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/kernels/vllm_c.py:23@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "activation (act_and_mul, activation_kernel)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.act_and_mul",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_C_stable_libtorch.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "fcb9d8be2a0af1280b0b30ef920607f874dca41d1a93e5ba068b36c3321ec96e",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/kernels/vllm_c.py:23@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "activation quantization (per-token-group fp8/int8, scaled fp8/fp4)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.per_token_group_fp8_quant",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_C_stable_libtorch.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "73b90fd41672b8c31ce8312fc66147dc4b97d62b1cfa34219269ec96081ef5b8",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/_custom_ops.py:2424@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "activation quantization (per-token-group fp8/int8, scaled fp8/fp4)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.per_token_group_fp8_quant",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_C_stable_libtorch.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "0d2236afb60d2141f3cdb89f73ddbf41e266550a2008cdac4f0958764a26db6a",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/_custom_ops.py:2424@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "hyper-connection (mHC) fused ops, TileLang JIT",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "mhc.tilelang[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "vllm/model_executor/kernels/mhc tree 7b36f01eb7710ca940260943d24742d96fb00439"
+      ],
+      "code_hash": "7fa88d338540c4a29ffba4752f7b6e620605f05139af0152da12c5a1ce405902",
+      "toolkit": "tilelang==0.1.12 (requirements/cuda.txt)",
+      "selected_by": [
+        "vllm/model_executor/kernels/mhc/tilelang_kernels.py:140@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "hyper-connection (mHC) fused ops, TileLang JIT",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "mhc.tilelang[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "vllm/model_executor/kernels/mhc tree 7b36f01eb7710ca940260943d24742d96fb00439"
+      ],
+      "code_hash": "d00a53a502d85795c94b913e54678cee99f7943b4caef1595216634ea3cfae4e",
+      "toolkit": "tilelang==0.1.12 (requirements/cuda.txt)",
+      "selected_by": [
+        "vllm/model_executor/kernels/mhc/tilelang_kernels.py:140@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "rms_norm / fused_add_rms_norm (vLLM IR op, _C impl)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.rms_norm",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_C_stable_libtorch.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "f1e78eb8f4c812934d081400eb1b0b3093b283011544f70b1afbe689bdbf7d52",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/kernels/vllm_c.py:23@3b3ffc97",
+        "vllm/model_executor/layers/layernorm.py:83@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "rms_norm / fused_add_rms_norm (vLLM IR op, _C impl)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.rms_norm",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_C_stable_libtorch.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "7288e3d1e4704e702c34d36b9b0637cf6406a217add410626c75c290b79112ee",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/kernels/vllm_c.py:23@3b3ffc97",
+        "vllm/model_executor/layers/layernorm.py:83@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "rotary embedding (FlashInfer)",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "apply_rope_with_cos_sin_cache[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/flashinfer_rope_binding.cu blob cd70642b87c85963fff5ce26196c2cc30ce60dcd",
+        "csrc/rope.cu blob f1fd9b933fcf9f82ccb39529cec0175c10678c9f",
+        "include/flashinfer/pos_enc.cuh blob 6a92778746abb81ab48b953ae3fddf67a53cf595"
+      ],
+      "code_hash": "0afde512f9d1a2b0b6adb69223d3be074a7e1302d87f6efdfd0dde5195b5f7a5",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/model_executor/layers/rotary_embedding/base.py:243@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "rotary embedding (FlashInfer)",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "apply_rope_with_cos_sin_cache[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/flashinfer_rope_binding.cu blob cd70642b87c85963fff5ce26196c2cc30ce60dcd",
+        "csrc/rope.cu blob f1fd9b933fcf9f82ccb39529cec0175c10678c9f",
+        "include/flashinfer/pos_enc.cuh blob 6a92778746abb81ab48b953ae3fddf67a53cf595"
+      ],
+      "code_hash": "e5da23c392014c44ee6bab1c5b1eeec0db7fd52c60fe90cb0dbbbc55080de2c7",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/model_executor/layers/rotary_embedding/base.py:243@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "rotary embedding (vLLM IR op, _C impl)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.rotary_embedding",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_C_stable_libtorch.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "92a9999e984cd2c92b1d3a79b6441a0ef49b3d982df7eebca5a45d6cfc51892b",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/model_executor/layers/rotary_embedding/base.py:227@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "rotary embedding (vLLM IR op, _C impl)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.rotary_embedding",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_C_stable_libtorch.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "c5f446c32be13d5ec020d233f55bee7ef52a501ab98c0125e365a97c2f7dca8f",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/model_executor/layers/rotary_embedding/base.py:227@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "sampling (FlashInfer top-k/top-p, rejection sampling)",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "top_k_top_p_sampling_from_logits",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member flashinfer_jit_cache_sm100a-0.7.6.post1+cu130.data/purelib/flashinfer_jit_cache/providers/sm100a/jit_cache/sampling/sampling.so",
+        "member flashinfer_jit_cache_sm100a-0.7.6.post1+cu130.data/purelib/flashinfer_jit_cache/providers/sm100a/jit_cache/topk/topk.so",
+        "wheel flashinfer_jit_cache_sm100a-0.7.6.post1+cu130-cp39-abi3-manylinux_2_28_x86_64.whl sha256:93981b284040e79153ab92bd2921fe2a5be8767cb49923da258b3ae2167fa368"
+      ],
+      "code_hash": "3a55bffef38a2ca71631f195dce72cecebe7ed66c3fa394ae4008388cb0ebe5b",
+      "toolkit": "cuda V13.0.88",
+      "selected_by": [
+        "vllm/v1/sample/ops/topk_topp_sampler.py:341@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "sampling (FlashInfer top-k/top-p, rejection sampling)",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "top_k_top_p_sampling_from_logits",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member flashinfer_jit_cache_sm90a-0.7.6.post1+cu130.data/purelib/flashinfer_jit_cache/providers/sm90a/jit_cache/sampling/sampling.so",
+        "member flashinfer_jit_cache_sm90a-0.7.6.post1+cu130.data/purelib/flashinfer_jit_cache/providers/sm90a/jit_cache/topk/topk.so",
+        "wheel flashinfer_jit_cache_sm90a-0.7.6.post1+cu130-cp39-abi3-manylinux_2_28_x86_64.whl sha256:37e1ab6b0db53e4863c40a8b06f13434aba3bbb645c2b02b93230fc80fe5b4c0"
+      ],
+      "code_hash": "5067be53db12d937fd39699a39419a7ea177c1e0c96986aa82119a0931a49a9f",
+      "toolkit": "cuda V13.0.88",
+      "selected_by": [
+        "vllm/v1/sample/ops/topk_topp_sampler.py:341@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "torch.compile (Inductor) fused Triton kernels",
+      "library": "pytorch",
+      "library_version": "2.14.0+cu132",
+      "variant": "inductor[triton-jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "wheel torch-2.14.0+cu132-cp312-cp312-manylinux_2_28_x86_64.whl sha256:0b059371a41b7c868589b00ff60a9f72118bc9b3c0bf12e820c06eb2a3aab55b"
+      ],
+      "code_hash": "7d2382550492a9b88645f5ea660959c6cfa27262470831ffede21c3f1a7a8997",
+      "toolkit": "triton (torch==2.14.0)",
+      "selected_by": [
+        "vllm/config/compilation.py:508@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "torch.compile (Inductor) fused Triton kernels",
+      "library": "pytorch",
+      "library_version": "2.14.0+cu132",
+      "variant": "inductor[triton-jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "wheel torch-2.14.0+cu132-cp312-cp312-manylinux_2_28_x86_64.whl sha256:0b059371a41b7c868589b00ff60a9f72118bc9b3c0bf12e820c06eb2a3aab55b"
+      ],
+      "code_hash": "5bf4e18f26b9b6dc7f798db21916aa2b4f4908308d0d7a54206eb313209d541f",
+      "toolkit": "triton (torch==2.14.0)",
+      "selected_by": [
+        "vllm/config/compilation.py:508@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "vLLM CUDA ops outside the variants above (model-specific fused ops, top-k, conv, MNNVL multimem), from the release wheel's _C",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C_stable_libtorch[other]",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_C_stable_libtorch.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "2da060952adeb415fcb80dc9ad6e413198d749b44ac106d5225e0a91f351bf08",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/_custom_ops.py:6@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "vLLM CUDA ops outside the variants above (model-specific fused ops, top-k, conv, MNNVL multimem), from the release wheel's _C",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C_stable_libtorch[other]",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_C_stable_libtorch.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "750e0adce2eaa240dc3d3dba8432208981a2f1e58220fdf3110dca0778e55304",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/_custom_ops.py:6@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gather",
+      "selection": "vocab-parallel embedding lookup",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.vocab_parallel_embedding",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/vocab_parallel_embedding_kernels.cu blob 863da3cd87c8975420754eb9a667d0f17e0c5601"
+      ],
+      "code_hash": "1aaa206fc7e4bbc2c7005da1fa92c73da41780918e15d55c4734db21d0179474",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/_custom_ops.py:261@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gather",
+      "selection": "vocab-parallel embedding lookup",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.vocab_parallel_embedding",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/vocab_parallel_embedding_kernels.cu blob 863da3cd87c8975420754eb9a667d0f17e0c5601"
+      ],
+      "code_hash": "d007d99ef2fca23b3e13c34c33c4f31d4119ce237fed49ce1ec92997c9e3d2eb",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/_custom_ops.py:261@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "CuTe DSL linear kernels in the vLLM tree (JIT)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "cute_dsl.linear[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "vllm/model_executor/kernels/linear tree 59c95b197278bae8e0fcc68398d958652d2bd30f"
+      ],
+      "code_hash": "b9852cd26bc4a2ce7dca09b747bbaa88c5e2caec66a342a0f5f716ee5ae7a828",
+      "toolkit": "nvidia-cutlass-dsl==4.8.0",
+      "selected_by": [
+        "vllm/model_executor/kernels/linear/__init__.py:778@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "CuTe DSL linear kernels in the vLLM tree (JIT)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "cute_dsl.linear[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "vllm/model_executor/kernels/linear tree 59c95b197278bae8e0fcc68398d958652d2bd30f"
+      ],
+      "code_hash": "1ca00a24f09ebf60b2313de78b7b640a887ed0cfcc130b6656372cd800b1c3c6",
+      "toolkit": "nvidia-cutlass-dsl==4.8.0",
+      "selected_by": [
+        "vllm/model_executor/kernels/linear/__init__.py:778@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "FlashInfer CUTLASS GEMM and TRT-LLM fp8 block-scale GEMM",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "cutlass_fused_moe",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member flashinfer_jit_cache_sm90a-0.7.6.post1+cu130.data/purelib/flashinfer_jit_cache/providers/sm90a/jit_cache/fused_moe_90/fused_moe_90.so",
+        "wheel flashinfer_jit_cache_sm90a-0.7.6.post1+cu130-cp39-abi3-manylinux_2_28_x86_64.whl sha256:37e1ab6b0db53e4863c40a8b06f13434aba3bbb645c2b02b93230fc80fe5b4c0"
+      ],
+      "code_hash": "4f20f38d54422755acfa7a3a9e61f78ae794aed42012ad7d572a433b472082ba",
+      "toolkit": "cuda V13.0.88",
+      "selected_by": [
+        "vllm/model_executor/kernels/linear/__init__.py:528@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "FlashInfer TRT-LLM generated GEMM/BMM cubins (SM100)",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "trtllm_gen_bmm",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "kernelfacts flashinfer 0.7.6.post1 trtllm_gen_bmm sm_100a code_hash:669c2c9cdd44aad1bd490a782e9ad33121fdc1704467434d23954932dd651d69"
+      ],
+      "code_hash": "42adf5ae210fa1d8c6216814f27a07d1667f23110e3c14e4d56b963341c11932",
+      "toolkit": "cuda V12.9.90",
+      "selected_by": [
+        "vllm/model_executor/kernels/linear/__init__.py:528@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "Triton GEMM and LoRA kernels in the vLLM tree",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "triton.gemm[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "triton.gemm[jit] files sha256:6a01c6cf2f5d999de044e720e2220cc8c654204a84aa217ae8ede5b9ab9bb19c"
+      ],
+      "code_hash": "44b17feb04d4bf7ec1a2b4f83037c0f87ec5024a82eb3d607ca6c7ed314576ce",
+      "toolkit": "triton (torch==2.14.0)",
+      "selected_by": [
+        "vllm/triton_utils/__init__.py:7@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "Triton GEMM and LoRA kernels in the vLLM tree",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "triton.gemm[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "triton.gemm[jit] files sha256:6a01c6cf2f5d999de044e720e2220cc8c654204a84aa217ae8ede5b9ab9bb19c"
+      ],
+      "code_hash": "7e31b58a1a51476141ba6f8d6aeb96cba7b003c85ad3cc2f4b6cb10135b5f931",
+      "toolkit": "triton (torch==2.14.0)",
+      "selected_by": [
+        "vllm/triton_utils/__init__.py:7@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "cuBLASLt split-K reduction",
+      "library": "cublas",
+      "library_version": "13.4.0.1",
+      "variant": "cublasLtMatmul[splitKreduce]",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member nvidia/cu13/lib/libcublasLt.so.13",
+        "wheel nvidia_cublas-13.4.0.1-py3-none-manylinux_2_27_x86_64.whl sha256:53bf22e2ccbf644db74b6cc21cea7f5efb1a52aa64515438b430abbd05af4106"
+      ],
+      "code_hash": "67fd47fd9e7863dc65f7318da19dacabeab013f937a4c59e82f914199615bbaa",
+      "toolkit": "cuda V13.0.79",
+      "selected_by": [
+        "vllm/model_executor/layers/utils.py:94@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "cuBLASLt split-K reduction",
+      "library": "cublas",
+      "library_version": "13.4.0.1",
+      "variant": "cublasLtMatmul[splitKreduce]",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member nvidia/cu13/lib/libcublasLt.so.13",
+        "wheel nvidia_cublas-13.4.0.1-py3-none-manylinux_2_27_x86_64.whl sha256:53bf22e2ccbf644db74b6cc21cea7f5efb1a52aa64515438b430abbd05af4106"
+      ],
+      "code_hash": "884a58504ed9c4437745f891486c7870522403babfe2ea48e7cb3841ab037466",
+      "toolkit": "cuda V13.0.79",
+      "selected_by": [
+        "vllm/model_executor/layers/utils.py:94@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "fp32/fp64 matmul and gemv through legacy cuBLAS (router, sampler, logits)",
+      "library": "cublas",
+      "library_version": "13.4.0.1",
+      "variant": "cublasGemm[legacy]",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member nvidia/cu13/lib/libcublas.so.13",
+        "member nvidia/cu13/lib/libcublasLt.so.13",
+        "wheel nvidia_cublas-13.4.0.1-py3-none-manylinux_2_27_x86_64.whl sha256:53bf22e2ccbf644db74b6cc21cea7f5efb1a52aa64515438b430abbd05af4106"
+      ],
+      "code_hash": "d6dadecb38ebc3884f3b25a7516c438dfada9c3592ca793db1238004181fbdb0",
+      "toolkit": "cuda V13.0.79",
+      "selected_by": [
+        "vllm/model_executor/layers/utils.py:88@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "fp32/fp64 matmul and gemv through legacy cuBLAS (router, sampler, logits)",
+      "library": "cublas",
+      "library_version": "13.4.0.1",
+      "variant": "cublasGemm[legacy]",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member nvidia/cu13/lib/libcublas.so.13",
+        "member nvidia/cu13/lib/libcublasLt.so.13",
+        "wheel nvidia_cublas-13.4.0.1-py3-none-manylinux_2_27_x86_64.whl sha256:53bf22e2ccbf644db74b6cc21cea7f5efb1a52aa64515438b430abbd05af4106"
+      ],
+      "code_hash": "4f4c10752eaf72e419cc3c3b44e5febd37e8e5c684f6ed54a5eb456fd7f0c42a",
+      "toolkit": "cuda V13.0.79",
+      "selected_by": [
+        "vllm/model_executor/layers/utils.py:88@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "fp8 block linear, M < 32: FlashInferFp8DeepGEMMDynamicBlockScaledKernel -> flashinfer fp8_blockscale_gemm_sm90 (scale_1x128 quant + DeepGEMM swapAB, JIT)",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "fp8_blockscale_gemm_sm90[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/fp8_blockscale_gemm_sm90_binding.cu blob 5363bdbabc74b5fd536418ca8c46e607013ff23a",
+        "csrc/nv_internal/tensorrt_llm/deep_gemm tree 133d88bbcc647e7e087b78942e21ecbbf266fe36",
+        "csrc/nv_internal/tensorrt_llm/kernels/cutlass_kernels/fp8_blockscale_gemm tree 937d49369df90f9d9c36809188d3d1a8b2cf5fde"
+      ],
+      "code_hash": "ac3a1526f4a2db3144cd64938a02c069401d88436fb2bd415c9e8c42f5514947",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/model_executor/kernels/linear/scaled_mm/flashinfer.py:200@3b3ffc97",
+        "vllm/model_executor/kernels/linear/scaled_mm/flashinfer.py:309@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "fp8 block linear: DeepGemmFp8BlockScaledMMKernel -> deep_gemm fp8_gemm_nt (JIT)",
+      "library": "deep_gemm",
+      "library_version": "e9ba7349966c8fb96d89a2d3475d36d7b62feb7c",
+      "variant": "fp8_gemm_nt[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc tree b9738f8f806ee772e3c6b871632bf082bca24310",
+        "deep_gemm/include tree c34a43624016ba41ad54891afe945f0f21119d24"
+      ],
+      "code_hash": "ae26abb4946fb71f1b6c980b55ac8abb15e59816154725df36995be166f5d3d8",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/model_executor/kernels/linear/__init__.py:528@3b3ffc97",
+        "vllm/model_executor/kernels/linear/scaled_mm/deep_gemm.py:18@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "fp8 block linear: DeepGemmFp8BlockScaledMMKernel -> deep_gemm fp8_gemm_nt (JIT)",
+      "library": "deep_gemm",
+      "library_version": "e9ba7349966c8fb96d89a2d3475d36d7b62feb7c",
+      "variant": "fp8_gemm_nt[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc tree b9738f8f806ee772e3c6b871632bf082bca24310",
+        "deep_gemm/include tree c34a43624016ba41ad54891afe945f0f21119d24"
+      ],
+      "code_hash": "b0dec5ec90522a690410edb9fb5fcc26bcda044c4b415c70a6bd78a3e519696c",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/model_executor/kernels/linear/__init__.py:528@3b3ffc97",
+        "vllm/model_executor/kernels/linear/scaled_mm/deep_gemm.py:18@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "fp8 linear: CutlassFP8ScaledMMLinearKernel -> cutlass_scaled_mm",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.cutlass_scaled_mm",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_C_stable_libtorch.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "71431cd5f5f39fb2e847c6bea1c97fed69e45c43a0029164ea4618f1d2106a91",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/model_executor/kernels/linear/__init__.py:491@3b3ffc97",
+        "vllm/model_executor/kernels/linear/scaled_mm/cutlass.py:149@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "fp8 linear: CutlassFP8ScaledMMLinearKernel -> cutlass_scaled_mm",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.cutlass_scaled_mm",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_C_stable_libtorch.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "a086c18427515494ffd24f8b725a838329942e5b334361ec2674a51ad468f455",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/model_executor/kernels/linear/__init__.py:491@3b3ffc97",
+        "vllm/model_executor/kernels/linear/scaled_mm/cutlass.py:149@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "fp8 per-tensor linear: torch._scaled_mm -> cuBLASLt",
+      "library": "cublas",
+      "library_version": "13.4.0.1",
+      "variant": "cublasLtMatmul[precompiled]",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member nvidia/cu13/lib/libcublasLt.so.13",
+        "wheel nvidia_cublas-13.4.0.1-py3-none-manylinux_2_27_x86_64.whl sha256:53bf22e2ccbf644db74b6cc21cea7f5efb1a52aa64515438b430abbd05af4106"
+      ],
+      "code_hash": "bc98c8bef1424094f68bc7cc2143adfe7530bebec7a181b55c4a93ace2c9d4ab",
+      "toolkit": "cuda V13.0.79, cuda V13.2.51",
+      "selected_by": [
+        "vllm/model_executor/kernels/linear/scaled_mm/pytorch.py:122@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "fp8 per-tensor linear: torch._scaled_mm -> cuBLASLt",
+      "library": "cublas",
+      "library_version": "13.4.0.1",
+      "variant": "cublasLtMatmul[precompiled]",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member nvidia/cu13/lib/libcublasLt.so.13",
+        "wheel nvidia_cublas-13.4.0.1-py3-none-manylinux_2_27_x86_64.whl sha256:53bf22e2ccbf644db74b6cc21cea7f5efb1a52aa64515438b430abbd05af4106"
+      ],
+      "code_hash": "a701fa3f194a11a5560c42cc9eff2b66a3628664954972169ce8a7c6712e90f8",
+      "toolkit": "cuda V13.0.47",
+      "selected_by": [
+        "vllm/model_executor/kernels/linear/scaled_mm/pytorch.py:122@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "int4 linear: MacheteLinearKernel -> machete_mm",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.machete_mm",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_C_stable_libtorch.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "63a1f2a26972b95279ca32bcd1e9dc0e73b6ac3849c6362a0b64783a7907a451",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/model_executor/kernels/linear/__init__.py:574@3b3ffc97",
+        "vllm/model_executor/kernels/linear/mixed_precision/machete.py:118@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "int4 linear: MacheteLinearKernel -> machete_mm",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.machete_mm",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_C_stable_libtorch.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "a22f734e276ba3fd3404f8e56f50a598c2aa3e300391f491c992905fcdabe021",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/model_executor/kernels/linear/__init__.py:574@3b3ffc97",
+        "vllm/model_executor/kernels/linear/mixed_precision/machete.py:118@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "mxfp8 linear on SM90: EmulationMxfp8LinearKernel (weights dequantized at load, then F.linear -> cuBLASLt)",
+      "library": "cublas",
+      "library_version": "13.4.0.1",
+      "variant": "cublasLtMatmul[precompiled]",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member nvidia/cu13/lib/libcublasLt.so.13",
+        "wheel nvidia_cublas-13.4.0.1-py3-none-manylinux_2_27_x86_64.whl sha256:53bf22e2ccbf644db74b6cc21cea7f5efb1a52aa64515438b430abbd05af4106"
+      ],
+      "code_hash": "a701fa3f194a11a5560c42cc9eff2b66a3628664954972169ce8a7c6712e90f8",
+      "toolkit": "cuda V13.0.47",
+      "selected_by": [
+        "vllm/model_executor/kernels/linear/__init__.py:604@3b3ffc97",
+        "vllm/model_executor/kernels/linear/mxfp8/emulation.py:86@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "quantized linear and MoE: Humming kernels (JIT; HummingIndexedExperts)",
+      "library": "humming-kernels",
+      "library_version": "0.1.20",
+      "variant": "humming[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "wheel humming_kernels-0.1.20-cp310-abi3-manylinux_2_28_x86_64.whl sha256:d4747cae223f81bb8d18bee766a5f41e67484a65bd665534fdbc8dc7adabd7c1"
+      ],
+      "code_hash": "49477c89a54ca63fee3f6b20d967ba722a40da15d1a89567ba61ff2fa172ab22",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/model_executor/kernels/linear/__init__.py:47@3b3ffc97",
+        "vllm/model_executor/layers/fused_moe/oracle/fp8.py:111@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "quantized linear and MoE: Humming kernels (JIT; HummingIndexedExperts)",
+      "library": "humming-kernels",
+      "library_version": "0.1.20",
+      "variant": "humming[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "wheel humming_kernels-0.1.20-cp310-abi3-manylinux_2_28_x86_64.whl sha256:d4747cae223f81bb8d18bee766a5f41e67484a65bd665534fdbc8dc7adabd7c1"
+      ],
+      "code_hash": "32dca31216b50bcad84fd6d4e41cd9098ce8437209ea504d99a3afd80fb5591f",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/model_executor/kernels/linear/__init__.py:47@3b3ffc97",
+        "vllm/model_executor/layers/fused_moe/oracle/fp8.py:111@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "small-M router and fused-A GEMMs (fp32_router_gemm, dsv3_fused_a_gemm)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.fp32_router_gemm+dsv3_fused_a_gemm",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/dsv3_fused_a_gemm.cu blob c0989f8420dac67b0ea2db7434bf18d67045d52d",
+        "csrc/fp32_router_gemm.cu blob 6543e41ea594bcdc5c16f322d4f504813a4aa37a"
+      ],
+      "code_hash": "19c7400ca9a0ce57b7c32fe40e3f915cf9bb6c7d90ba5f00beac5905cdd8b88e",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/_custom_ops.py:2383@3b3ffc97",
+        "vllm/_custom_ops.py:3671@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "small-M router and fused-A GEMMs (fp32_router_gemm, dsv3_fused_a_gemm)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.fp32_router_gemm+dsv3_fused_a_gemm",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/dsv3_fused_a_gemm.cu blob c0989f8420dac67b0ea2db7434bf18d67045d52d",
+        "csrc/fp32_router_gemm.cu blob 6543e41ea594bcdc5c16f322d4f504813a4aa37a"
+      ],
+      "code_hash": "d30818aed987bb3aac40bdfbd6a6374ee5e3cee2ff315997f2fb4d0b63dfc5c6",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/_custom_ops.py:2383@3b3ffc97",
+        "vllm/_custom_ops.py:3671@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "unquantized linear: F.linear -> cuBLASLt precompiled kernel",
+      "library": "cublas",
+      "library_version": "13.4.0.1",
+      "variant": "cublasLtMatmul[precompiled]",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member nvidia/cu13/lib/libcublasLt.so.13",
+        "wheel nvidia_cublas-13.4.0.1-py3-none-manylinux_2_27_x86_64.whl sha256:53bf22e2ccbf644db74b6cc21cea7f5efb1a52aa64515438b430abbd05af4106"
+      ],
+      "code_hash": "bc98c8bef1424094f68bc7cc2143adfe7530bebec7a181b55c4a93ace2c9d4ab",
+      "toolkit": "cuda V13.0.79, cuda V13.2.51",
+      "selected_by": [
+        "vllm/model_executor/layers/utils.py:933@3b3ffc97",
+        "vllm/model_executor/layers/utils.py:94@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "unquantized linear: F.linear -> cuBLASLt precompiled kernel",
+      "library": "cublas",
+      "library_version": "13.4.0.1",
+      "variant": "cublasLtMatmul[precompiled]",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member nvidia/cu13/lib/libcublasLt.so.13",
+        "wheel nvidia_cublas-13.4.0.1-py3-none-manylinux_2_27_x86_64.whl sha256:53bf22e2ccbf644db74b6cc21cea7f5efb1a52aa64515438b430abbd05af4106"
+      ],
+      "code_hash": "a701fa3f194a11a5560c42cc9eff2b66a3628664954972169ce8a7c6712e90f8",
+      "toolkit": "cuda V13.0.47",
+      "selected_by": [
+        "vllm/model_executor/layers/utils.py:933@3b3ffc97",
+        "vllm/model_executor/layers/utils.py:94@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "unquantized linear: F.linear -> cuBLASLt runtime-generated nvjet kernel (candidate set)",
+      "library": "cublas",
+      "library_version": "13.4.0.1",
+      "variant": "nvjet[runtime-generated]",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member nvidia/cu13/lib/libcublasLt.so.13",
+        "wheel nvidia_cublas-13.4.0.1-py3-none-manylinux_2_27_x86_64.whl sha256:53bf22e2ccbf644db74b6cc21cea7f5efb1a52aa64515438b430abbd05af4106"
+      ],
+      "code_hash": "0fd008942227d49823fc73cbee47599e53274043fe7af2fe5ca3a8b9cc3b72b4",
+      "toolkit": "cuda V13.0.79, cuda V13.2.51",
+      "selected_by": [
+        "vllm/model_executor/layers/utils.py:933@3b3ffc97",
+        "vllm/model_executor/layers/utils.py:94@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "unquantized linear: F.linear -> cuBLASLt runtime-generated nvjet kernel (candidate set)",
+      "library": "cublas",
+      "library_version": "13.4.0.1",
+      "variant": "nvjet[runtime-generated]",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member nvidia/cu13/lib/libcublasLt.so.13",
+        "wheel nvidia_cublas-13.4.0.1-py3-none-manylinux_2_27_x86_64.whl sha256:53bf22e2ccbf644db74b6cc21cea7f5efb1a52aa64515438b430abbd05af4106"
+      ],
+      "code_hash": "51fe0358c7af6420c81037a6bd928acecc59687a7c7e09f6e8188c520db4e3dc",
+      "toolkit": "cuda V13.0.47",
+      "selected_by": [
+        "vllm/model_executor/layers/utils.py:933@3b3ffc97",
+        "vllm/model_executor/layers/utils.py:94@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "wNa16 linear: MarlinLinearKernel -> gptq_marlin_gemm",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.gptq_marlin_gemm",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_C_stable_libtorch.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "499d0b1b5175e8143a94a156eeb77d7850fe955c42dbf35d6bafa471017b2d65",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/model_executor/kernels/linear/__init__.py:574@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "moe.grouped_gemm",
+      "selection": "FlashInfer CUTLASS fused MoE (TRT-LLM kernels; jit-cache proxy build)",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "cutlass_fused_moe",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member flashinfer_jit_cache_sm90a-0.7.6.post1+cu130.data/purelib/flashinfer_jit_cache/providers/sm90a/jit_cache/fused_moe_90/fused_moe_90.so",
+        "wheel flashinfer_jit_cache_sm90a-0.7.6.post1+cu130-cp39-abi3-manylinux_2_28_x86_64.whl sha256:37e1ab6b0db53e4863c40a8b06f13434aba3bbb645c2b02b93230fc80fe5b4c0"
+      ],
+      "code_hash": "4f20f38d54422755acfa7a3a9e61f78ae794aed42012ad7d572a433b472082ba",
+      "toolkit": "cuda V13.0.88",
+      "selected_by": [
+        "vllm/model_executor/layers/fused_moe/oracle/fp8.py:53@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "moe.grouped_gemm",
+      "selection": "FlashInfer TRT-LLM-gen MoE routing/finalize and CuTe DSL MoE",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "trtllm_gen_bmm",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "kernelfacts flashinfer 0.7.6.post1 trtllm_gen_bmm sm_100a code_hash:669c2c9cdd44aad1bd490a782e9ad33121fdc1704467434d23954932dd651d69"
+      ],
+      "code_hash": "42adf5ae210fa1d8c6216814f27a07d1667f23110e3c14e4d56b963341c11932",
+      "toolkit": "cuda V12.9.90",
+      "selected_by": [
+        "vllm/model_executor/layers/fused_moe/oracle/fp8.py:52@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "moe.grouped_gemm",
+      "selection": "MoE routing and alignment (topk_softmax, grouped_topk, moe_align_block_size)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_moe_C.routing",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_moe_C_stable_libtorch.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "3e746575d14ebf8b62a70acb0d69a8b0f1f13f523eb288eecd1353a374550f54",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/_custom_ops.py:2201@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "moe.grouped_gemm",
+      "selection": "MoE routing and alignment (topk_softmax, grouped_topk, moe_align_block_size)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_moe_C.routing",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_moe_C_stable_libtorch.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "9a83c0258774eeab94af04e1d947674163c31b901992b7247deeddae7257c8fd",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/_custom_ops.py:2201@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "moe.grouped_gemm",
+      "selection": "Triton MoE kernels in the vLLM tree",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "triton.moe[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "triton.moe[jit] files sha256:2fee34655b309bce2d3aafced8d686b682f8f9721d21a9c11cb1135447bf6b4a"
+      ],
+      "code_hash": "d7021cacb252156e847829ff00152d6947d17fcd37a3cedbb78891f0d5e7892d",
+      "toolkit": "triton (torch==2.14.0)",
+      "selected_by": [
+        "vllm/triton_utils/__init__.py:7@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "moe.grouped_gemm",
+      "selection": "Triton MoE kernels in the vLLM tree",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "triton.moe[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "triton.moe[jit] files sha256:2fee34655b309bce2d3aafced8d686b682f8f9721d21a9c11cb1135447bf6b4a"
+      ],
+      "code_hash": "1d03c783072f17d528ed417e14afa4038336ca04e217346acae1f82f85802d4f",
+      "toolkit": "triton (torch==2.14.0)",
+      "selected_by": [
+        "vllm/triton_utils/__init__.py:7@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "moe.grouped_gemm",
+      "selection": "gpt-oss MoE: OAI triton_kernels matmul_ogs (Triton JIT)",
+      "library": "triton_kernels",
+      "library_version": "3ef5021860f07f76820cce2e4c8e92d5e834bf39",
+      "variant": "matmul_ogs[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "python/triton_kernels/triton_kernels tree 5b8be14d5aa10ec9d9cee35e3a04841fc556ad72"
+      ],
+      "code_hash": "356827e382c074fd4921b37b2855ee9583ff01e7a3d1a13a35f4de2498519838",
+      "toolkit": "triton (torch==2.14.0)",
+      "selected_by": [
+        "vllm/model_executor/layers/fused_moe/experts/gpt_oss_triton_kernels_moe.py:874@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "moe.grouped_gemm",
+      "selection": "gpt-oss MoE: OAI triton_kernels matmul_ogs (Triton JIT)",
+      "library": "triton_kernels",
+      "library_version": "3ef5021860f07f76820cce2e4c8e92d5e834bf39",
+      "variant": "matmul_ogs[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "python/triton_kernels/triton_kernels tree 5b8be14d5aa10ec9d9cee35e3a04841fc556ad72"
+      ],
+      "code_hash": "d48adb4206bf77534d3a167f8167151fbff27ce656f42997d6e422176aa00136",
+      "toolkit": "triton (torch==2.14.0)",
+      "selected_by": [
+        "vllm/model_executor/layers/fused_moe/experts/gpt_oss_triton_kernels_moe.py:874@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "moe.grouped_gemm",
+      "selection": "mxfp4/mxfp8/wNa16 MoE: Mxfp4MoeBackend.MARLIN -> moe_wna16_marlin_gemm (SASS sm_80 only: driver PTX JIT on sm_90a/sm_100a; facts from the sm_80 proxy build)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_moe_C.moe_wna16_marlin_gemm[ptx-jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_moe_C_stable_libtorch.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "cd051095064ba55f3fc7a45c0026976e01fa61d25a9e1971e905de658075a609",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/model_executor/layers/fused_moe/experts/marlin_moe.py:127@3b3ffc97",
+        "vllm/model_executor/layers/fused_moe/oracle/mxfp4.py:168@3b3ffc97",
+        "vllm/model_executor/layers/fused_moe/oracle/mxfp4.py:460@3b3ffc97",
+        "vllm/model_executor/layers/fused_moe/oracle/mxfp8.py:22@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "moe.grouped_gemm",
+      "selection": "mxfp4/mxfp8/wNa16 MoE: Mxfp4MoeBackend.MARLIN -> moe_wna16_marlin_gemm (SASS sm_80 only: driver PTX JIT on sm_90a/sm_100a; facts from the sm_80 proxy build)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_moe_C.moe_wna16_marlin_gemm[ptx-jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member vllm/_moe_C_stable_libtorch.abi3.so",
+        "wheel vllm-0.35.0rc1.dev438+g3b3ffc977-cp38-abi3-manylinux_2_28_x86_64.whl sha256:48090096f6828c35652375878095e4acafcca32a70d7bdba6564119178fba86c"
+      ],
+      "code_hash": "0e5d27d12bf4f80104bf906e27c8d9d272273024fb6ef7861a0d385b549173df",
+      "toolkit": "cuda V13.2.78",
+      "selected_by": [
+        "vllm/model_executor/layers/fused_moe/experts/marlin_moe.py:127@3b3ffc97",
+        "vllm/model_executor/layers/fused_moe/oracle/mxfp4.py:168@3b3ffc97",
+        "vllm/model_executor/layers/fused_moe/oracle/mxfp4.py:460@3b3ffc97",
+        "vllm/model_executor/layers/fused_moe/oracle/mxfp8.py:22@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "moe.grouped_gemm",
+      "selection": "wNa16 MoE: moe_wna16_gemm",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_moe_C.moe_wna16_gemm",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/moe/moe_wna16.cu blob a8971041d041c5eb879a1c8acc7a04885363bc3e"
+      ],
+      "code_hash": "99f3c34db3fa70bb15cdf8d1aa14011fc3d8d55de89b2d0c95d958df9e5124ea",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/_custom_ops.py:2319@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "moe.grouped_gemm",
+      "selection": "wNa16 MoE: moe_wna16_gemm",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_moe_C.moe_wna16_gemm",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/moe/moe_wna16.cu blob a8971041d041c5eb879a1c8acc7a04885363bc3e"
+      ],
+      "code_hash": "1d0de734fe7099914b62163324762750fae48c1a594007eda298a2f67d9385d4",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/_custom_ops.py:2319@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "recurrent.update",
+      "selection": "Triton linear-attention and state-space kernels in the vLLM tree",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "triton.recurrent[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "triton.recurrent[jit] files sha256:94ba5f9c329a889588e33303c522799c099a2d42aecc612fcf11ea6f4fd20c37"
+      ],
+      "code_hash": "bba98df02e9d6fbe0ec058075e845b7d7024c807fd35bbbe238673a3a454457e",
+      "toolkit": "triton (torch==2.14.0)",
+      "selected_by": [
+        "vllm/triton_utils/__init__.py:7@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "recurrent.update",
+      "selection": "Triton linear-attention and state-space kernels in the vLLM tree",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "triton.recurrent[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "triton.recurrent[jit] files sha256:94ba5f9c329a889588e33303c522799c099a2d42aecc612fcf11ea6f4fd20c37"
+      ],
+      "code_hash": "443b221d539474a59d91e913cdc90d22b7feb95f2b9cf92bf1417c79ff0fd610",
+      "toolkit": "triton (torch==2.14.0)",
+      "selected_by": [
+        "vllm/triton_utils/__init__.py:7@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "recurrent.update",
+      "selection": "linear attention: FlashKDA",
+      "library": "flashkda",
+      "library_version": "a32181e2efebb75d500912a53a98b8b2a6866e03",
+      "variant": "flash_kda_fwd",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc tree 104e11fadea8666f7128b85896fe49499bc93a55"
+      ],
+      "code_hash": "6c9472985c922fc4a40dbe61d8991d5f99821dff3e62c6d0cac9bf4e91cbba82",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/engine/arg_utils.py:879@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "recurrent.update",
+      "selection": "linear attention: FlashKDA",
+      "library": "flashkda",
+      "library_version": "a32181e2efebb75d500912a53a98b8b2a6866e03",
+      "variant": "flash_kda_fwd",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc tree 104e11fadea8666f7128b85896fe49499bc93a55"
+      ],
+      "code_hash": "8d3f4622963db8214ac0299ac3da15dac4534de86cbb3841b370bfc8ccfd3834",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/engine/arg_utils.py:879@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "recurrent.update",
+      "selection": "mamba selective state update (FlashInfer)",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "mamba.selective_state_update[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/flashinfer_mamba_binding.cu blob fcbc35ac91d5c272ae86c56c63f8bc4fc7e9fad7",
+        "include/flashinfer/mamba tree 5dc66803e003b780bebabb6c9958d3dace90fb1d"
+      ],
+      "code_hash": "8ed92742552937720ee22b5da9ce3cac5f7bedb61027157964fd641e4647efab",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/model_executor/layers/mamba/mamba_mixer2.py:1188@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "recurrent.update",
+      "selection": "mamba selective state update (FlashInfer)",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "mamba.selective_state_update[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/flashinfer_mamba_binding.cu blob fcbc35ac91d5c272ae86c56c63f8bc4fc7e9fad7",
+        "include/flashinfer/mamba tree 5dc66803e003b780bebabb6c9958d3dace90fb1d"
+      ],
+      "code_hash": "f39170cb05ec1ee24ae3179382169181599f4b8ec7c32ec3ca841cc71110e834",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/model_executor/layers/mamba/mamba_mixer2.py:1188@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "reduce_scatter",
+      "selection": "MNNVL Lamport all-gather / reduce-scatter (vLLM)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.mnnvl_lamport",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/custom_all_gather_reduce_scatter.cu blob 2e360e90b556f987fcfeb1e7ce559ddd19c33a44",
+        "csrc/custom_all_gather_reduce_scatter.cuh blob d70ad75d25895fc11c782620c22f37fcefcdbdc4"
+      ],
+      "code_hash": "970c564cb34ec50c43fae8f402a24624aee6938db971856b02c9493707a33950",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/distributed/device_communicators/cuda_communicator.py:13@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "reduce_scatter",
+      "selection": "MNNVL Lamport all-gather / reduce-scatter (vLLM)",
+      "library": "vllm-csrc",
+      "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
+      "variant": "_C.mnnvl_lamport",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/custom_all_gather_reduce_scatter.cu blob 2e360e90b556f987fcfeb1e7ce559ddd19c33a44",
+        "csrc/custom_all_gather_reduce_scatter.cuh blob d70ad75d25895fc11c782620c22f37fcefcdbdc4"
+      ],
+      "code_hash": "deeb33b399f671beaa3b9e806567a1a3411fc83162c0f93dab56df65c2d88aaa",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/distributed/device_communicators/cuda_communicator.py:13@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "reduce_scatter",
+      "selection": "reduce-scatter (NCCL)",
+      "library": "nccl",
+      "library_version": "2.30.7",
+      "variant": "ncclDevKernel",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member nvidia/nccl/lib/libnccl.so.2",
+        "wheel nvidia_nccl_cu13-2.30.7-py3-none-manylinux_2_18_x86_64.whl sha256:cefa7fdb9710efd0f39c5f1be1d61ff6fc9a996c451265bd7fbdcf9455ed4b50"
+      ],
+      "code_hash": "91e9fb74f50b5672c14b86fe45bf9e20c599811fda7a8698a23e15263a35360a",
+      "toolkit": "cuda V13.3.70",
+      "selected_by": [
+        "vllm/distributed/device_communicators/pynccl.py:382@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "reduce_scatter",
+      "selection": "reduce-scatter (NCCL)",
+      "library": "nccl",
+      "library_version": "2.30.7",
+      "variant": "ncclDevKernel",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member nvidia/nccl/lib/libnccl.so.2",
+        "wheel nvidia_nccl_cu13-2.30.7-py3-none-manylinux_2_18_x86_64.whl sha256:cefa7fdb9710efd0f39c5f1be1d61ff6fc9a996c451265bd7fbdcf9455ed4b50"
+      ],
+      "code_hash": "5114e799a24d42ce05874393da951a2e24fca6641a397279d2e103b4f3e2bbef",
+      "toolkit": "cuda V13.3.70",
+      "selected_by": [
+        "vllm/distributed/device_communicators/pynccl.py:382@3b3ffc97"
+      ]
+    }
+  ]
+}

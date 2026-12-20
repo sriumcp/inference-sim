@@ -69,3 +69,26 @@ func TestEncoderRunStatesNoTowerUnderPipelineParallelism(t *testing.T) {
 		t.Errorf("true at pp 2: %+v, want a tower that is not resident", got)
 	}
 }
+
+// mm_encoder_tp_mode "data" keeps the whole tower on every rank for a class that supports it
+// (vision.py:150-156, models/kimi_k25.py:293@3b3ffc97), and falls back to weights for one that does
+// not (config/model.py:912-924@3b3ffc97); "weights" and unset are the default.
+func TestEncoderRunFollowsMMEncoderTPMode(t *testing.T) {
+	for _, tc := range []struct {
+		arch, mode string
+		want       plan.EncoderMode
+	}{
+		{"KimiK25ForConditionalGeneration", "data", plan.EncoderBatchSplit},
+		{"Qwen3_5MoeForConditionalGeneration", "data", plan.EncoderBatchSplit}, // inherits the flag
+		{"KimiK25ForConditionalGeneration", "weights", plan.EncoderWeightsSharded},
+		{"KimiK25ForConditionalGeneration", "", plan.EncoderWeightsSharded},
+		{"LlavaForConditionalGeneration", "data", plan.EncoderWeightsSharded}, // no data support
+	} {
+		g := towerWithHeads(16)
+		g.Global.Architecture = tc.arch
+		got := encoderRun(vllmsettings.Settings{MMEncoderTPMode: tc.mode}, g, 8, 1)
+		if got == nil || got.Mode != tc.want {
+			t.Errorf("%s %q: %+v, want mode %v", tc.arch, tc.mode, got, tc.want)
+		}
+	}
+}

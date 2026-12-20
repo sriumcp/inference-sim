@@ -166,6 +166,22 @@ func Lower(in Input) (low *plan.Lowered, err error) {
 	low.Plan.Cache.Paging = paging
 	low.Plan.Cache.WindowHolds = windowHolds(in, &low.Plan, c.pool.Parallel.PP, paging, g, draftGraph)
 	low.Plan.Stages = ppStages(len(g.Stack.Expand()), c.pool.Parallel.PP)
+	if in.Deployment.PricingCore() == deployment.PricingLayered {
+		major, minor := capability(*in.Chip)
+		if major == 0 {
+			return nil, fmt.Errorf("layer 6 (engine lowering): chip %q states no compute capability", in.Chip.Name)
+		}
+		sp, err := requestSampler(in.Settings.SamplingDefaults, g.Global.VocabSize, in.Settings.FlashInferSampler, major, minor, in.Chip.SMCount)
+		if err != nil {
+			return nil, err
+		}
+		if c.pool.Parallel.EnableExpertParallel && c.pool.Parallel.ExpertParallelWidth() > 1 && g.Global.Architecture != "GptOssForCausalLM" {
+			return nil, fmt.Errorf("layer 6 (engine lowering): the layered forward of %s is not lowered under expert parallelism (FlashInfer CUTLASS experts)", g.Global.Architecture)
+		}
+		if err := lowerForward(&low.Plan, g, in.Settings, c.pool.Parallel.TP, c.pool.Parallel.PP, blisvllm.ArchOf(major, minor), sp); err != nil {
+			return nil, err
+		}
+	}
 	// The behaviour lowered here is the release blisvllm.BehaviourVersion names, whatever release
 	// the scenario declares; the rules pack follows the declared release. Where they differ, a
 	// behaviour that changed between the two is priced at BehaviourVersion, and that is disclosed
@@ -619,6 +635,21 @@ func lower(in Input, eng vllmsettings.Settings, g *model.Graph, sp *model.Specul
 			"enforce_eager is stated, so vLLM runs every step eagerly with no CUDA graph "+
 				"(vllm/config/vllm.py:2175-2180@3b3ffc97)")
 		graphMode = "NONE"
+	}
+	// A stated compilation mode or breakable-graph env resolves as VllmConfig does; unstated, nothing
+	// here changes (the resolved mode then keeps every piecewise graph, R10).
+	if eng.CompilationMode != "" || eng.BreakableCUDAGraph != "" {
+		mode, breakable, why := compileMode(eng, arch)
+		note("compilation_config.mode", mode, why)
+		if mode != "VLLM_COMPILE" && !breakable && graphMode != "NONE" {
+			if to := withoutPiecewise(graphMode); to != graphMode {
+				override("cudagraph_mode", graphMode, to,
+					"cudagraph mode "+graphMode+" is not compatible with compilation mode "+mode+": vLLM drops its "+
+						"piecewise half (_normalize_piecewise_cudagraph_mode, vllm/config/vllm.py:1250-1268; "+
+						"without_piecewise, vllm/config/compilation.py:190-195@3b3ffc97)")
+				graphMode = to
+			}
+		}
 	}
 	switch graphMode {
 	case "PIECEWISE":

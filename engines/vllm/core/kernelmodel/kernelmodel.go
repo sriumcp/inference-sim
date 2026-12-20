@@ -165,6 +165,10 @@ func withEngineRules(r Repos) Repos {
 // hardware configuration rather than per-step state, and re-deriving them inside the hot
 // StepTime path would cost more than storing them.
 type Model struct {
+	// overlap: the step time is the estimate's Overlap, the layered core's composed step (its
+	// async window; DESIGN_R4 §2 composer), not today's NoOverlap.
+	overlap bool
+
 	k  kernel.Kernel
 	id identity
 	// engine is the pool's engine block as this package decodes it, once at open: the kernel
@@ -537,11 +541,18 @@ func fromDecoded(in latencykernel.Inputs, engine engineconfig.Engine, data *load
 	if data != nil {
 		k.RecordSelected(data)
 	}
-	m, err := newModel(k, identityOf(in, engine, pk))
+	var priced kernel.Kernel = k
+	if in.Deployment.PricingCore() == deployment.PricingLayered {
+		if priced, err = layeredKernel(in, k); err != nil {
+			return nil, err
+		}
+	}
+	m, err := newModel(priced, identityOf(in, engine, pk))
 	if err != nil {
 		return nil, err
 	}
 	m.lowered = *low
+	m.overlap = priced != kernel.Kernel(k)
 	// Every reader below sees the engine as its release resolves it (resolveEngine): the block
 	// size, the memory budget and the batch settings the deployment left unstated.
 	m.resolved = resolveEngine(in, engine)
@@ -1083,7 +1094,7 @@ func (m *Model) StepTime(batch []*sim.Request) int64 {
 	b := m.batchOf(batch)
 	// max(1) upholds BLIS's postcondition without depending on a registry value staying
 	// non-zero. See the package comment.
-	return max(1, ticks(m.k.StepTime(b).NoOverlap))
+	return max(1, ticks(m.stepOf(m.k.StepTime(b))))
 }
 
 // V032Pieces names the parts of the pool's deployment that blis-vllm's engine for the pinned vLLM
@@ -1198,7 +1209,7 @@ func (m *Model) StepTimeOfShapes(reqs []ReqShape) int64 { return m.StepTimeOfSte
 func (m *Model) StepTimeOfStep(reqs []ReqShape, skipDrafts bool) int64 {
 	b := m.replay.tail(kernel.Batch{Reqs: reqs, DecodeThreshold: m.decodeThreshold, SMBudget: m.smBudget,
 		SkipDrafts: skipDrafts})
-	return max(1, ticks(m.k.StepTime(b).NoOverlap))
+	return max(1, ticks(m.stepOf(m.k.StepTime(b))))
 }
 
 // verifiedDrafter is the latency kernel's adaptive-verification answer (blis-substrate kernel/adaptive.go):
@@ -1235,14 +1246,14 @@ func (m *Model) StageTimesOfStep(reqs []ReqShape, skipDrafts bool) []int64 {
 	b := m.replay.tail(kernel.Batch{Reqs: reqs, DecodeThreshold: m.decodeThreshold, SMBudget: m.smBudget,
 		SkipDrafts: skipDrafts})
 	e := m.k.StepTime(b)
-	total := max(1, ticks(e.NoOverlap))
+	total := max(1, ticks(m.stepOf(e)))
 	if len(e.Stages) == 0 {
 		return []int64{total}
 	}
 	out := make([]int64, len(e.Stages))
 	var sum int64
 	for i, st := range e.Stages {
-		out[i] = max(1, ticks(st.NoOverlap))
+		out[i] = max(1, ticks(m.stageOf(st)))
 		sum += out[i]
 	}
 	// Rounding each stage can drift from the rounded whole by a tick a stage; the last stage
@@ -1774,4 +1785,21 @@ func rackHandoffAssumptions(id identity) []string {
 func defaultWindowOf(g *model.Graph) int {
 	_, def, _ := engineconfig.MaxModelLenWindow(g)
 	return def
+}
+
+// stepOf is the step time of e the engine prices with: today's core's NoOverlap, or the layered
+// core's composed step (Overlap: per stage the max over streams and host channels, summed).
+func (m *Model) stepOf(e kernel.StepEstimate) time.Duration {
+	if m.overlap {
+		return e.Overlap
+	}
+	return e.NoOverlap
+}
+
+// stageOf is stepOf for one pipeline stage.
+func (m *Model) stageOf(st kernel.StageEstimate) time.Duration {
+	if m.overlap {
+		return st.Overlap
+	}
+	return st.NoOverlap
 }

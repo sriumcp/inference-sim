@@ -4,6 +4,7 @@ allreduce_backend: nccl
 vllm_build: pr-72024
 compilation_config:
     cudagraph_mode: FULL_AND_PIECEWISE
+    mode: NONE
     decoder_replay_cudagraph_capture_sizes:
         - 4
     custom_ops:
@@ -47,6 +48,7 @@ prefill_schedule_interval: 2
 stream_interval: 4
 disable_hybrid_kv_cache_manager: false
 language_model_only: true
+mm_encoder_tp_mode: data
 cpu_offload_gb: 4
 max_model_len: auto
 kv_cache_memory_bytes: 123456789
@@ -106,5 +108,6 @@ cp_kv_cache_interleave_size: 2
 dcp_kv_cache_interleave_size: 2
 env:
     A_B: two
+    VLLM_USE_BREAKABLE_CUDAGRAPH: "0"
     VLLM_X: "1"
     VLLM_USE_RUST_FRONTEND: "1"

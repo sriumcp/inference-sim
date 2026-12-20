@@ -1337,6 +1337,13 @@ def _marlin_exec(tmb, m8, Mk, N_, K_, grp, sms=SMS, bits=4.0):
     return otk, otn, oth, np.maximum(best, 1.0)
 
 
+# Round 4 (A9, ATTRIBUTION_R4 §8.2): vLLM Marlin with block_size_m 8 runs mma_trans, one m16n8k16 per 16
+# weight columns for the 8 token rows (csrc/moe/marlin_moe_wna16/marlin_template.h:270,1144-1146@3b3ffc97;
+# marlin_mma.h:78-126), so a tile's tensor work is 8 rows. The Go motif's moe.MarlinBlock8Rows is the same
+# switch. Off (round 3's 16 rows) unless BLIS_MARLIN_BLOCK8=1.
+MARLIN_BLOCK8 = os.environ.get("BLIS_MARLIN_BLOCK8", "") == "1"
+
+
 def lower_marlin(df, d, fw):
     n = len(df)
     A = Acc(n)
@@ -1412,7 +1419,8 @@ def lower_marlin(df, d, fw):
              a_rows=np.minimum(M, pairs) if g == 0 else pairs, pairs=pairs, wb=wb, ab=2.0, ob=2.0,
              tc="bf16", occ=bps, persistent=1, dep=2 + 2 * (kp > 1), graph=graph,
              cite=cm + "; " + C_MARLIN + "; " + C_MARLIN_MMA + ("; " + C_MARLIN_EXEC if fw == "vllm" else ""), guessed=1,
-             cc_per_welem_tile=np.where(mx, 5.5, 3.5), k_parts=kp, mma_v2=1.0)
+             cc_per_welem_tile=np.where(mx, 5.5, 3.5), k_parts=kp, mma_v2=1.0,
+             mma_rows=np.where(MARLIN_BLOCK8 & (bsm == 8), tiles * 8.0, tiles * tmb * 16) if fw == "vllm" else None)
         if mx8.any():
             A.frames[-1]["cite"] = np.where(mx8[A.frames[-1]["row"].to_numpy()],
                                             A.frames[-1]["cite"].astype(str) + "; " + C_MARLIN_MXFP8,

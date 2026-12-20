@@ -58,3 +58,59 @@ W0, W1 and W2 start together; W1 is independent of the rest.
 - Compensating errors: a change is kept only if it holds at its own layer and does not worsen the
   layers above.
 - Nothing goes to main or upstream without the maintainer's approval.
+
+## W4 RESUME (exp/r4-w4)
+
+Done (vertical slice, gpt-oss-120b on H200, TP 1-8, `pricing: {core: layered}`):
+- L6 `engines/vllm/core/lowering/forward.go` (Forward, ForwardRows, HostActions; only for layered pools,
+  R10 holds: r10/check_byte_identical.sh and the byte gate pass). L5 roles `op/forward/{misc,attention,linear,
+  coll,experts}`; L4 `engines/vllm/kernels/{fa3,allreduce,moe,cache}`, `dispatch/{cublas,ncclsel,rules}`; L3
+  `motif/{motifs,gemm,coll,moe,waves}`; assembly `engines/vllm/core/kernelmodel/layered.go`. The engine prices a
+  layered pool by the composer's Overlap (`Model.stepOf`).
+- Parity with round 3 (fixture testdata/r3_gptoss_fixture.json.gz): every role exact (experts within 3.2%:
+  routing at its expectation), every step within 2% (`TestLayeredStepMatchesTheRound3Recipe`).
+- Dev score (43 IX gpt-oss cells, all blocked by client.sampling, so ungated diagnostics only;
+  w4/score-dev-gptoss-layered.json, `python3 w4/summarize_score.py <score> sim/score/testdata/r3-dev-input.json.gz`):
+  mean |err| TTFT/ITL/TPOT/tput: standard 16.7/12.1/10.1/15.9%, layered 15.3/21.1/16.2/15.4%, round-3 hook
+  38.0/9.1/15.4/26.1% (pre-A1). Layered ITL bias +19% (TP1 +33%, TP8 +7%) = round 3's A9 gap.
+
+Session 2 (A9):
+- The round-3 harness takes a Layer 2 source (`r3.Harness.Source`; the engine's `moe.Facts` prices Marlin).
+- A9 is located in the experts role (ATTRIBUTION_R4 §8.2a). The step is device-bound, and its Overlap is the sum
+  of the roles. Measured c4 ITL = 0.668 x experts + rest + 631 us across TP 1-8 (`w4/a9_decompose.py`).
+  Composition is refuted as the cause.
+- Block-8 refit (r4w4b8-physical-safe, log /tmp/w4/refit-b8.log, checkpoint
+  ~/.cache/blis-invariance/breadth/ckpt-h200_sxm-r4w4b8-physical-safe): rejected at the kernel level (S2 .157 -> .164,
+  vLLM Marlin in-sample .057 -> .139). θ of record stays r11a. No pricing change, so the score is unchanged.
+
+Next: (1) A9 needs Marlin MXFP4 kernel rows at the gpt-oss shape (E 128, K 2880, M <= 64), or a code-level reason
+why gpt-oss's exec config or split-K differs from the E 384/896 rows. Until then, nothing in Marlin moves.
+(2) Host counts from attrib/host_counts_l6.json. (3) Widen by error share. (4) The sampler path, once the score's
+sampling knob lands (fork/exp/r4-int and r4-score had nothing new at this session).
+
+Session 3 (widening, exp/r4-w4 at 8ca532f4b + merges of fork/exp/r4-score eec4f2061 and fork/exp/r4-int 7c48a85bd):
+- MiniMax-M2.5 (TP4, EP 1) lowers through the layered core: Layer 6 per-architecture layers
+  (core/lowering/forward_arch.go, forward_rows.go); block-FP8 linear (kernels/fp8linear, dispatch/{fiblockscale,
+  deepgemm}, motif/gemm/fp8block.go); Triton fused-MoE fp8 block (kernels/moe/triton*.go, motif/moe/triton.go,
+  experts/triton.go; compiled fused_moe facts under registry/kernelfacts/compiled); roles qk_norm and gate_fp32
+  (op/forward/{qknorm,gate}, motif/{norm,gate}); FlashInfer fused top-k/top-p sampler priced from the plan's
+  request_sampler path (motif/sampling, kernels/fixed). Parity (testdata/r3_minimax_m25_fixture.json.gz): roles exact
+  except experts -2.3% (routing expectation) and gate -4.1% (L3 fix: round 3 charged the weight read to the split-K
+  reduce); steps within 1.4%. Expert parallelism is refused for MiniMax (FlashInfer CUTLASS MoE not lowered).
+- Score (w4/score-dev-gptoss-mm25-layered.json, `python3 w4/summarize_w4.py <score> sim/score/testdata/r3-dev-input.json.gz`):
+  gated cells exist only for gpt-oss (43/43). gpt-oss gated mean |err| TTFT/ITL/TPOT/tput: layered 15.3/21.1/16.2/15.4,
+  today 16.7/12.1/10.1/15.9, round 3 38.0/9.1/15.4/26.1. gpt-oss stays the ITL outlier (+19% bias; A9 closed as not the
+  Marlin price: next suspects the served ITL definition and TP-scaling roles other than experts).
+  MiniMax-M2.5 TP4 (12 cells, all ungated: derived_note + DeepGEMM/FlashInfer env unexpressible): layered
+  28.7/36.5/35.2/23.7, today 30.3/13.4/14.7/12.4, round 3 24.6/37.2/35.2/23.3. Layered = round 3 (parity); the low-c ITL
+  excess (+70..85% at c<=4, PIECEWISE) is A2's host price.
+- Host classes: counts are carried in {Ops, Views, Frames} (plan.HostCount); MiniMax adds no host action beyond the FA3
+  pair and piece glue. θ HostCPU stays r11a's single t_pyop: the secondary joint fit (PREREG3 amendment 2) was not run.
+- Not yet lowered: Kimi-K2.5 (MLA + int4 Marlin), Qwen3.5/3.8 (GDN), Gemma-4 (FA4 d512), DSV4, MiniMax-M3 (MSA +
+  Marlin MxFp8), GLM-5.1 (DSA; Triton down-TMA path refused), Nemotron-3 (Mamba), FlashInfer CUTLASS MoE (EP).
+- Blockers: (1) no family but gpt-oss is gated-scoreable (IX: derived_note; CI: DEEP_GEMM_WARMUP, max_model_len,
+  acceptance unknown): a score-side like-for-like question. (2) A2 needs t_frame (CPU trace or PIECEWISE/FULL pairs).
+  (3) rotary_dim is not in the catalog graph (MiniMax partial rotary priced at full head dim). (4) The experts' group
+  quant is priced twice two ways (stream vs fp8block GroupQuant): unify. (5) TestEveryPlanFieldIsPricedOrListed lists
+  HostActions/HostCount/LoweredLayer fields (pre-existing from session 1).
+

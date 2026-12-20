@@ -187,6 +187,17 @@ settings:
       name the substitution (attention_backend_priced_as) if its pooled pairs are another backend's.
     citations:
       - "InferenceX /api/v1/server-log?id=<record>&file=server.log, all 43 gpt-oss dev records ([cuda.py] line)"
+  - model: gpt-oss-120b
+    id_regex: '^ix-gpt-oss-120b-'
+    settings: {moe_backend: marlin}
+    derivation: >-
+      The run sets VLLM_MXFP4_USE_MARLIN=1 (the cell's env), and its server.log reads "Using MARLIN
+      Mxfp4 MoE backend". The pin has no such variable; it expresses the same choice as the MoE
+      backend: select_gpt_oss_mxfp4_moe_backend maps moe_backend "marlin" to the Marlin MXFP4 experts
+      (the W4 layered lowering reads it; added in W4 of round 4).
+    citations:
+      - vllm-project/vllm@3b3ffc977c2a:vllm/model_executor/layers/fused_moe/oracle/mxfp4.py:434
+      - "InferenceX /api/v1/server-log?id=<record>&file=server.log, the gpt-oss dev records ([mxfp4.py] line)"
   - model: minimax-m2.5
     id_regex: '^ix-minimax-m2\.5-v0\.2[01]\.[02]-tp8ep-'
     settings: {attention_backend: FLASH_ATTN}
@@ -401,6 +412,7 @@ named_deviations:
         class: unexpressible
         reason: "compilation_config.mode and VLLM_USE_BREAKABLE_CUDAGRAPH have no knob (fields.json: not_modelled, write_as none); BLIS prices the VLLM_COMPILE lowering"
         gap: "optional engine fields compilation_config.mode and env VLLM_USE_BREAKABLE_CUDAGRAPH (default: today's VLLM_COMPILE lowering); inference-sim/inference-sim#2617, #2611"
+        translated: [env.VLLM_USE_BREAKABLE_CUDAGRAPH]   # server.log "Auto-enabling VLLM_USE_BREAKABLE_CUDAGRAPH=1"; breakable graphs set mode NONE (vllm/config/vllm.py:957-959@3b3ffc97)
       - note: "engine build: the custom minimax-m3 image is vLLM 0.1.dev17492+g454b47db8 (server.log banner), not on vllm-project/vllm; by commit count near upstream main of 2026-06-10, between v0.22.1 and v0.25.0"
         class: unexpressible
         reason: "the port runs vLLM at the pin; no knob selects an off-tree engine build"
@@ -418,6 +430,7 @@ named_deviations:
         class: unexpressible
         reason: "VLLM_USE_BREAKABLE_CUDAGRAPH has no knob (fields.json: not_modelled, write_as none)"
         gap: "optional env VLLM_USE_BREAKABLE_CUDAGRAPH in the vLLM port (default unset: today's behaviour); inference-sim/inference-sim#2611"
+        translated: [env.VLLM_USE_BREAKABLE_CUDAGRAPH]   # server.log "Auto-enabling VLLM_USE_BREAKABLE_CUDAGRAPH=1" (vllm.py:1128)
   - id_regex: '^ix-deepseek-v4-pro-'
     unexpressed:
       - note: "MoE kernel: Marlin MXFP4 experts ('Using MARLIN Mxfp4 MoE backend'; v0.25.1 'Using MarlinExperts') and FlashInferFp8DeepGEMMDynamicBlockScaledKernel for FP8 linears"
@@ -442,6 +455,7 @@ named_deviations:
         class: unexpressible
         reason: "the run's Triton experts used vLLM's untuned default tile config; BLIS prices the registry's ramp, measured with tuned configs, and has no knob for the tile config"
         gap: "an optional engine fact naming the MoE tile config in use (tuned file or the default), read where vLLM falls back to its default config (vllm/model_executor/layers/fused_moe/fused_moe.py get_moe_configs at the pin)"
+        translated: [backend.moe_config]   # server.log "Using default MoE config ... Config file not found at .../E=256,N=384,...json"; the pin ships no such file
   - id_regex: '^ix-minimax-m2\.5-v0\.2[01]\.[02]-tp8ep-'
     unexpressed:
       - note: "MoE kernel: FLASHINFER_CUTLASS FP8 ('Using FLASHINFER_CUTLASS Fp8 MoE backend')"
