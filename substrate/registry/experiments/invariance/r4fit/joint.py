@@ -32,7 +32,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INV = os.path.dirname(HERE)
-REPO = os.path.abspath(os.path.join(INV, *[".."] * 3))
+REPO = os.path.abspath(os.path.join(INV, *[".."] * 4))
 LAYERED = os.path.join(REPO, "substrate", "registry", "coefficients", "layered")
 WORK = os.environ.get("R4FIT_WORK", "/tmp/fit")
 METRICS = ["median_ttft_ms", "median_itl_ms", "median_tpot_ms", "output_tput_per_gpu"]
@@ -205,7 +205,7 @@ class E2E:
             if not ids:
                 continue
             cmd = [self.blis, "score", "--cells", CELLS[k], "--derived", f"{R}/e2e/derived_settings.yaml",
-                   "--server-logs", SERVER_LOGS, "--cores", "layered", "--sims-only", "--only", ",".join(ids)]
+                   "--server-logs", SERVER_LOGS, "--cores", "layered", "--baseline", "layered", "--sims-only", "--only", ",".join(ids)]
             if self.jobs:
                 cmd += ["--jobs", str(self.jobs)]
             if d:
@@ -328,6 +328,8 @@ class Problem:
     kernel_loss: object = None     # callable: full log-SI θ -> loss (None: F does not reach kernel rows)
     kernel_names: list = None
     tied: dict = field(default_factory=dict)   # name -> name it is tied to (V0: t_frame = t_pyop)
+    kernel_base: object = None     # full log-SI θ the free terms overwrite (default: the registry values)
+    exact_sims: object = None      # the sims scored after a fit (default e2e_sims); e2e_sims may be a surrogate
 
     def values(self, x):
         v = {n: self.theta[n].value * math.exp(xi) for n, xi in zip(self.free, x)}
@@ -336,7 +338,8 @@ class Problem:
         return v
 
     def full(self, v):
-        th = np.array([self.theta[n].log_si for n in self.kernel_names])
+        th = (np.array(self.kernel_base, float) if self.kernel_base is not None
+              else np.array([self.theta[n].log_si for n in self.kernel_names]))
         for n, val in v.items():
             if n in self.kernel_names:
                 th[self.kernel_names.index(n)] = math.log(val * unit_si(self.theta[n].units))
@@ -350,7 +353,7 @@ class Problem:
         return L
 
 
-def fit(p, span=3.0, maxfev=80):
+def fit(p, span=2.0, maxfev=80):
     """Minimise p over log offsets in [-span, span] per term: Brent for one term, Nelder-Mead otherwise.
     With no e2e training cell and no kernel reach the terms are unidentified: the start is returned."""
     from scipy.optimize import minimize, minimize_scalar
@@ -360,7 +363,7 @@ def fit(p, span=3.0, maxfev=80):
         return np.zeros(len(p.free)), p(np.zeros(len(p.free)))
     if len(p.free) == 1:
         r = minimize_scalar(lambda a: p(np.array([a])), bounds=(-span, span), method="bounded",
-                            options={"xatol": 2e-3, "maxiter": maxfev})
+                            options={"xatol": 5e-3, "maxiter": maxfev})
         return np.array([r.x]), float(r.fun)
     r = minimize(lambda x: p(np.clip(x, -span, span)), np.zeros(len(p.free)), method="Nelder-Mead",
                  options={"xatol": 2e-3, "fatol": 1e-7, "maxfev": maxfev * len(p.free), "initial_simplex":
@@ -394,8 +397,33 @@ def cross_validate(make_problem, cells, kind):
         p = make_problem(train)
         x, _ = fit(p)
         v = p.values(x)
-        s = p.e2e_sims(v)
+        s = (p.exact_sims or p.e2e_sims)(v)
         for c in test:
             pooled[c.id] = s.get(c.id)
         fitted[name], trained[name] = v, [c.id for c in train]
     return pooled, fitted, trained
+
+
+class GridSims:
+    """A one-term surrogate of E2E.sims: the layered sims on a fixed grid of log offsets of the term (the grid is
+    fixed by the span, not by the fit's history, so every fold reads the same Go runs), interpolated linearly in
+    log metric between nodes. Fits use it; every reported score is re-run exactly (Problem.exact_sims)."""
+
+    def __init__(self, E, problem_values, term, start, span=2.0, nodes=13):
+        self.term, self.start = term, start
+        self.grid = np.linspace(-span, span, nodes)
+        self.at = [E.sims(problem_values(np.array([g]))) for g in self.grid]
+
+    def __call__(self, values):
+        x = math.log(values[self.term] / self.start)
+        i = int(np.clip(np.searchsorted(self.grid, x) - 1, 0, len(self.grid) - 2))
+        f = (x - self.grid[i]) / (self.grid[i + 1] - self.grid[i])
+        a, b = self.at[i], self.at[i + 1]
+        out = {}
+        for cid in a:
+            if not a[cid] or not b.get(cid):
+                out[cid] = None
+                continue
+            out[cid] = {m: math.exp((1 - f) * math.log(a[cid][m]) + f * math.log(b[cid][m]))
+                        for m in a[cid] if a[cid].get(m) and b[cid].get(m)}
+        return out

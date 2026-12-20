@@ -97,6 +97,28 @@ class FoldsNeverLeak(unittest.TestCase):
         self.assertEqual(joint.folds(cells, "LOVO"), {})
 
 
+class Surrogate(unittest.TestCase):
+    def test_grid_is_exact_for_a_power_law_and_reads_fixed_nodes(self):
+        cells, sims = synthetic()
+        calls = []
+
+        class E:
+            def sims(self, v):
+                calls.append(dict(v)); return sims({**v, "link_alpha": TRUE["link_alpha"]})
+        p = joint.Problem(free=["t_pyop"], theta=theta(), e2e_sims=None, cells=cells)
+        g = joint.GridSims(E(), p.values, "t_pyop", START["t_pyop"])
+        self.assertEqual(len(calls), 13)
+        v = {"t_pyop": 2.2}
+        exact, approx = sims({**v, "link_alpha": TRUE["link_alpha"]}), g(v)
+        for c in cells:
+            for m in joint.METRICS:
+                self.assertAlmostEqual(math.log(approx[c.id][m] / exact[c.id][m]), 0.0, places=9)
+        p.e2e_sims = g
+        x, _ = joint.fit(p)
+        self.assertAlmostEqual(math.log(p.values(x)["t_pyop"] / TRUE["t_pyop"]), 0.0, delta=0.05)
+        self.assertEqual(len(calls), 13)   # the fit read only the grid
+
+
 class HeldOutGuard(unittest.TestCase):
     def test_refuses_held_out_models_on_their_engine(self):
         for cid, model, src in [("ci-gemma-4-31b-it-fp8-x", "gemma-4-31b-it-fp8-dynamic", "vllm-ci-perf"),
