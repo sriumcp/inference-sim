@@ -16,7 +16,7 @@ import (
 func TestVerifiesLowerTheSameListedOrByWidthTotals(t *testing.T) {
 	p := &plan.PoolPlan{Forward: []plan.LoweredLayer{{Role: plan.RoleAttention, Primitive: plan.PrimAttentionDecode,
 		KernelImpl: plan.KernelImpl{Library: "vllm-flash-attn", Version: "x", Variant: "fa3", Arch: "sm_90a", CodeHash: "h", Toolkit: "t"},
-		Shape: plan.PrimitiveShape{Heads: 8, KVHeads: 1, HeadDim: 64, Dtype: plan.DtypeBF16}}}}
+		Shape:      plan.PrimitiveShape{Heads: 8, KVHeads: 1, HeadDim: 64, Dtype: plan.DtypeBF16}}}}
 	o, err := forward.New(p)
 	if err != nil {
 		t.Fatal(err)

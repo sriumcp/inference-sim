@@ -135,7 +135,16 @@ Done:
 - MiniMax-M2.5 TP8-EP (6 IX cells): FlashInfer CUTLASS MoE (motif/moe/ficutlass, dispatch/fimoe). TP4 runs
   CutlassFp8BlockScaledMMKernel (kernels/linear/__init__.py:528-540), not lowered (cells refused like-for-like).
 
-Open: steady step >2 µs for DSV4 (~20 µs) and Kimi (~6 µs) (context-independent problems re-priced each step;
-generic memo pending); DSV4 TTFT -62% (eager prefill host counts under mode NONE, under attribution);
-MiniMax-EP decode needs ExpertRankTokens drawn upstream; Gemma-4 (FA4 d512) merging. Qwen3.5, Nemotron-3, GLM-5.1
-have no scoreable dev cell (acceptance unknown / like-for-like) and are not lowered.
+- DeepSeek-V4 follow-up: generic core speed (repeated segments composed once; load-free context work memoized
+  across steps): steady step DSV4 1.6 µs, Kimi 1.1 µs, MiniMax 0.8 µs (3.4 µs for DSV4 with every context growing).
+  Eager-forward host counts under compilation mode NONE (L6 plan.HostTerm; round 3's v0.21.0 counts less the
+  two fused RMSNorms; estimated counts, not measured): DSV4 TTFT 61.6 -> 14.9% mean.
+- Gemma-4 31B fp8 TP1 (5 CI gated): FA4 sm90 d512 fp8-KV, CUTLASS fp8 per-token scaled_mm, fused roles.
+  csa.Chooser reads its tag only on its own rows (it shared flag bits 24-31 with the window).
+- Final dev score: w4/score-w4c-final.txt (merged tree 618291d69+; R10 and the byte gate pass).
+
+Open: gpt-oss IX ITL (Marlin MXFP4 experts at an unmeasured shape; CI cells on OAI Triton are fine) is moved to
+exp/r4-gptoss. Gemma ITL -25% needs FA4 d512 fp8-KV rows; Gemma steady step ~3 µs under load. MiniMax-EP
+decode needs ExpertRankTokens drawn upstream; TP4 CutlassFp8BlockScaledMMKernel not lowered. DSV4 DP8-EP needs
+MXFP4 experts plus all-to-all. TestEveryPlanFieldIsPricedOrListed: the layered-only plan fields need proof tests
+(the check only knows the kernel and envtest packages). Qwen3.5, Nemotron-3 and GLM-5.1 have no scoreable dev cell.
