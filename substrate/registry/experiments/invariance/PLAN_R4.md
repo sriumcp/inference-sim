@@ -114,3 +114,28 @@ Session 3 (widening, exp/r4-w4 at 8ca532f4b + merges of fork/exp/r4-score eec4f2
   quant is priced twice two ways (stream vs fp8block GroupQuant): unify. (5) TestEveryPlanFieldIsPricedOrListed lists
   HostActions/HostCount/LoweredLayer fields (pre-existing from session 1).
 
+
+## W4c RESUME (exp/r4-w4c; widening to every scoreable vLLM dev family)
+
+Base: exp/r4-int 051c85011, then fork/exp/r4-int (spec-delta, ncclsel fixture). Score:
+`w4/score_w4c.sh <blis> <out.json>` (cells_dev.yaml, server logs, CI perf-eval rows, IX rows built from
+sim/score/testdata/r3-dev-input.json.gz into /tmp/w4c/ix-rows.json). Families were lowered in per-family
+worktrees (exp/r4-w4c-{dsv4,kimi,mmep,gemma,tframe}) and merged here.
+
+Done:
+- PREREG3 amendment 4: V0 stays the default; V1 (t_frame 0.75 µs) is selected by
+  `--registry-overlay substrate/registry/experiments/invariance/theta/v1-tframe` (an overlay now reaches the
+  layered θ namespace). V0 θ sha256 64735f8e…, V1 f0d27a7f…. Open: §8's eager-layer host counts are in neither variant.
+- Speculative verifies by width totals (Decodes.Width): priced as the same requests listed (op.Shape.Verifies),
+  bit-identical; Rows/Draft declared unread; the Layered wrapper's DraftDecodeBounds spans both cores.
+- DeepSeek-V4 TP8 (12 IX cells): L6 forward_dsv4.go, csa roles/motifs/L4 rule, plan Join/Stream; parity with
+  round 3 within 1% (31 steps but the one-token prefill). DP8-EP (9 cells) refused: MXFP4 experts + all-to-all.
+- Kimi-K2.5 (4 CI gated + 7 IX ungated): MLA roles (op/forward/mla), int4 MoE; parity within 0.8%.
+  FLASH_ATTN_MLA: not a port bug (#2627, oracle table lacks dense-MLA rows).
+- MiniMax-M2.5 TP8-EP (6 IX cells): FlashInfer CUTLASS MoE (motif/moe/ficutlass, dispatch/fimoe). TP4 runs
+  CutlassFp8BlockScaledMMKernel (kernels/linear/__init__.py:528-540), not lowered (cells refused like-for-like).
+
+Open: steady step >2 µs for DSV4 (~20 µs) and Kimi (~6 µs) (context-independent problems re-priced each step;
+generic memo pending); DSV4 TTFT -62% (eager prefill host counts under mode NONE, under attribution);
+MiniMax-EP decode needs ExpertRankTokens drawn upstream; Gemma-4 (FA4 d512) merging. Qwen3.5, Nemotron-3, GLM-5.1
+have no scoreable dev cell (acceptance unknown / like-for-like) and are not lowered.
