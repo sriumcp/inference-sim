@@ -54,9 +54,14 @@ func (k *Kernel) initDecodeBounds() {
 		return
 	}
 	d := k.plan.Draft
-	if k.speculating && d != nil && d.Drafting != model.DraftingAutoregressive {
-		// A parallel-block drafter's pass runs its block of queries and its head the drafts
-		// only: two widths a request, which one Draft totals does not state.
+	if k.speculating && d != nil && d.Drafting != model.DraftingAutoregressive && d.Drafting != model.DraftingParallelBlock {
+		return
+	}
+	if k.speculating && d != nil && d.Drafting == model.DraftingParallelBlock && !headsUnbounded(d) {
+		// A parallel-block drafter's pass runs its block of queries (DraftWidth) and its heads the
+		// drafts, or one row, only: priceDraft restates the pass's totals at the heads' widths
+		// (atWidth), which keeps the count and the context and no bounded term, so a head that
+		// reads one cannot be priced from them.
 		return
 	}
 	var bs []kernel.DecodeBound
@@ -123,13 +128,45 @@ func (k *Kernel) initDecodeBounds() {
 	k.decodes.bounds, k.decodes.ok = bs, true
 }
 
-// DraftWidth implements kernel.DraftTotaler: the rows an autoregressive drafter's pass schedules
-// for each request, one; zero for a kernel that does not draft.
+// DraftWidth implements kernel.DraftTotaler: the rows a drafter's pass schedules for each request,
+// one for an autoregressive drafter and its block of queries (blockQueries, num_query_per_req,
+// dflash/config.py:104-107@3b3ffc97) for a parallel-block one; zero for a kernel that does not
+// draft.
 func (k *Kernel) DraftWidth() int {
 	if !k.speculating || k.plan.Draft == nil {
 		return 0
 	}
+	if k.plan.Draft.Drafting == model.DraftingParallelBlock {
+		return k.blockQueries()
+	}
 	return 1
+}
+
+// headsUnbounded reports whether the drafter's heads (Head, SequentialHead) run no attention, so
+// no bounded term of a decode's context reaches them: their price from totals reads the count,
+// the rows and the context only.
+func headsUnbounded(d *price.DraftPlan) bool {
+	for _, l := range []price.PlannedLayer{d.Head, d.SequentialHead} {
+		if l.Count > 0 && (len(l.AttnCaches) > 0 || len(l.Attentions) > 0 || l.AttnWindow > 0 || l.AttnIndexTopK > 0 || l.AttnChunk > 0) {
+			return false
+		}
+	}
+	return true
+}
+
+// atWidth is totals t restated for rows of width w over the same requests at the same computed
+// tokens: the count, and the context and longest context moved by the width's difference. Its
+// bounded terms are zero, aligned with t's: only a layer that reads none is priced from it
+// (headsUnbounded), and the delta pricing law (TestDeltaBatchesPriceAsTheirFullForms) holds that.
+func atWidth(t *kernel.DecodeTotals, w int) kernel.DecodeTotals {
+	dw := w - t.RowWidth()
+	out := kernel.DecodeTotals{Count: t.Count, Context: t.Context + int64(t.Count*dw), Longest: t.Longest + dw,
+		Bounded: make([]int64, len(t.Bounded))}
+	if w > 1 {
+		out.Width = w
+		out.Rows = make([]int64, len(t.Bounded))
+	}
+	return out
 }
 
 // rowTerm is the sum of bound b's Term over every scheduled row of the decodes the step states by
