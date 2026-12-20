@@ -12,12 +12,9 @@
 package csa
 
 import (
-	"fmt"
-
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	mcsa "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/csa"
-	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 )
 
 // Chooser answers the family's tagged problems and passes every other to Next.
@@ -32,16 +29,15 @@ var rows = map[[2]string]bool{
 	{"vllm-csrc", "triton.elementwise[jit]"}: true, {"pytorch", "aten"}: true,
 }
 
-// Choose is the tagged kernel on one of the family's rows (a tagged problem on another row is an
-// error); else Next's choice.
+// Choose is the tagged kernel on one of the family's rows; else Next's choice. The tag is read
+// only on the family's own rows: elsewhere bits 24-31 of Shape.Flags are another rule's (an
+// attention problem's window, motifs.WindowShift, reaches them at a window of 256 or more, as
+// Gemma 4's 1024-token sliding layers do).
 func (c Chooser) Choose(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
+	if !rows[[2]string{q.Row.Library, q.Row.Variant}] {
+		return c.Next.Choose(q, env)
+	}
 	if k, ok := mcsa.KernelOf(q.Desc.Shape.Flags); ok {
-		if k == motifs.KernelStream && !rows[[2]string{q.Row.Library, q.Row.Variant}] {
-			return c.Next.Choose(q, env) // a streaming kernel elsewhere is the engine's other rules'
-		}
-		if !rows[[2]string{q.Row.Library, q.Row.Variant}] {
-			return dispatch.KernelChoice{}, fmt.Errorf("csa: kernel %d tagged on row %s %s, which does not run it", k, q.Row.Library, q.Row.Variant)
-		}
 		return dispatch.NewKernelChoice(facts.Instance{Kernel: k}), nil
 	}
 	return c.Next.Choose(q, env)

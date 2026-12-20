@@ -72,6 +72,18 @@ type Shape struct {
 	Verifies kernel.DecodeTotals
 }
 
+// ContextKey summarizes what a layer's context problems read of a step's Shape.
+type ContextKey [10]int64
+
+// ContextKeyer is an optional Lowerer: ContextKey is, where it has one, a key of everything l's
+// context problems read of s besides the step's dispatch context (launch, SMs, options): two
+// shapes with equal keys give equal Context(l, s). The core then remembers a class's priced terms
+// across steps by key, exactly, in a bounded table; without a key the class is lowered and priced
+// every step (DESIGN_R4 §3).
+type ContextKeyer interface {
+	ContextKey(l *plan.LoweredLayer, s *Shape) (ContextKey, bool)
+}
+
 // Problem is one problem a layer runs: its kernel_impls row (an index into Lowerer.Rows), its
 // descriptor (the dispatch and token-price key), what it reads of the contexts (context problems
 // only), and the device stream it runs on (streams of one model layer overlap: the composer's

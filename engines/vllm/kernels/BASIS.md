@@ -38,6 +38,18 @@ Notable facts behind rows:
 - FA4 (`flash_attn/cute`) and MSA prefill (`vllm/third_party/fmha_sm100`, from
   vllm-project/MSA 14437868) are CuTe DSL kernels compiled at run time.
 
+- Humming (`humming-kernels`, `humming[jit]`): the int4 group-32 WNA16 MoE kernel vLLM picks
+  first on sm90 for compressed-tensors experts (`model_executor/layers/fused_moe/oracle/priority.py:11-49`
+  at 3b3ffc97, `prioritize_humming`). Its kernels are compiled at run time and their source is not
+  in the pinned tree, so the layered core prices the row with the Marlin MoE motif and rule
+  (`kernels/moe/rules.go`), as round 3 did (`step/recipes/_arch_kimi.py:20-27`, marked guessed).
+  The resources are the Marlin sm_80 proxy's: a stand-in until a Humming build is held.
+- Dense latent attention (FLASH_ATTN_MLA, `kernels/mla`): the absorbed decode and the MHA prefill
+  run vllm-flash-attn's FA3 build on the FA3 row with head dims 576/512 and 192/128; the latent
+  KV write runs `_C.reshape_and_cache_flash` and the absorbed `torch.bmm`s run cuBLAS. The split
+  op's Python work outside a full graph is charged with the FA3 path's eager counts
+  (`plan.HostActions.EagerAttention`); the MLA backend's own counts are not yet measured.
+
 ## Names that resolve to no row
 
 `kernrec_test.go` resolves every kernel name in the vLLM CI kernel-recording tables at the pin
@@ -72,3 +84,7 @@ on another row goes to the other rules. Gaps:
 - The pin (3b3ffc97) moved DSV4 to `models/deepseek_v4/` with the delayed and reuse-residual mHC
   variants (`tilelang.py:251,1012`); the port prices v0.25.1's mHC.
 - Expert parallelism stays refused at Layer 6 (FlashInfer CUTLASS experts).
+- Eager host work (Layer 6 `dsv4EagerHost`, L5 `eager_host`): compilation mode is NONE for this
+  architecture at the pin and FULL_DECODE_ONLY replays no graph for a prefill or mixed step, so
+  those steps run the Python forward. Its framework actions per call are round 3's counts read
+  from v0.21.0 (guessed), less the two RMSNorm calls a layer the pin fuses into mHC.

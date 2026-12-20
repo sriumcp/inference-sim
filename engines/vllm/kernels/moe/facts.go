@@ -20,7 +20,9 @@ type Facts struct{ Next facts.Source }
 
 // Facts answers k.
 func (f Facts) Facts(k facts.Key) (facts.KernelFacts, error) {
-	if k.Kernel == moe.KernelMarlin && k.Row.Library == "vllm-csrc" && k.Row.Variant == "_moe_C.moe_wna16_marlin_gemm[ptx-jit]" {
+	if k.Kernel == moe.KernelMarlin && (k.Row.Library == "vllm-csrc" && k.Row.Variant == "_moe_C.moe_wna16_marlin_gemm[ptx-jit]" ||
+		k.Row.Library == RowHumming.Library && k.Row.Variant == RowHumming.Variant) {
+		// The Humming row runs Marlin's configuration as its stand-in (RowHumming), with Marlin's estimate.
 		return facts.KernelFacts{Regs: marlinRegsEstimated}, nil
 	}
 	if k.Kernel == moe.KernelFusedMoE && k.Row.Library == RowTriton.Library && k.Row.Variant == RowTriton.Variant {
