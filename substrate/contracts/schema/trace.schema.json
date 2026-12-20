@@ -359,6 +359,9 @@
         "think_time_us": {
           "type": "integer"
         },
+        "token_stream": {
+          "type": "string"
+        },
         "video_tokens": {
           "type": "integer"
         }
