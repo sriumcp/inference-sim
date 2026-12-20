@@ -118,6 +118,8 @@ const (
 	stepsTwoStage = 6
 	stepsSync2    = 6
 	stepsPush     = 1
+	// stepsTwoShotPush: the two-shot Lamport form's two push rounds.
+	stepsTwoShotPush = 2
 )
 
 // ratio is a*b/c in float, from integers (a byte share such as (n-1)/n x S).
@@ -177,8 +179,12 @@ func AddRMSNorm(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFac
 }
 
 // FusedARNorm is KernelFusedARNorm (shared.fused_ar_norm): one CTA per SM, one-shot Lamport push
-// ((n-1)S out, (n+1)S + 2S DRAM), one dependent traversal; eager adds rmsNormLamport.
-func FusedARNorm(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
+// ((n-1)S out, (n+1)S + 2S DRAM), one dependent traversal; eager adds rmsNormLamport. Algo
+// AlgoTwoShot is the two-shot form (FlashInfer allreduce_fusion_kernel_twoshot_sync): a
+// reduce-scatter push of S/n chunks then the all-gather of the reduced chunks (2(n-1)/n S over
+// links, two Lamport rounds), DRAM the input, the received chunks, the gathered sum, the residual
+// and the output (5S). Algo 0 is the one-shot.
+func FusedARNorm(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	n, S, err := group(&s)
 	if err != nil {
 		return dst, err
@@ -193,6 +199,15 @@ func FusedARNorm(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFa
 	w.L2 = w.HBM
 	w.Dep = 1
 	w.LinkBytes, w.LinkSteps = float64((n-1)*S), stepsPush
+	switch inst.Algo {
+	case 0:
+	case AlgoTwoShot:
+		w.HBM = float64(5 * S)
+		w.LinkBytes, w.LinkSteps = ratio(2*(n-1), S, n), stepsTwoShotPush
+	default:
+		return dst, fmt.Errorf("fused all-reduce+norm: algorithm %d", inst.Algo)
+	}
+	w.L2 = w.HBM
 	w.CC = float64(fiCC*s.M*s.N) / float64(sms)
 	w.Graph = motifs.Graph(&s)
 	dst = append(dst, w)

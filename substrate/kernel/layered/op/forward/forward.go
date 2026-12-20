@@ -41,10 +41,19 @@ func RegisterRole(name string, r Role) {
 
 // Lowerer is Layer 5 over one plan's Forward.
 type Lowerer struct {
-	Plan  *plan.PoolPlan
-	rows  []facts.Row
-	rowOf map[plan.KernelImpl]facts.RowID
-	byLV  map[[2]string]facts.RowID
+	Plan *plan.PoolPlan
+	// Aliases are the engine's rows for the launches a role names by another engine's row (EXPERIMENTAL):
+	// a role names an auxiliary launch's row (the MLA path's concat, a gated MLP's activation, the
+	// Marlin sequence's routing) as the engine it was ported from runs it; an engine whose same
+	// launch runs on a row of its own maps that name to its row here. RowFor and Stands read it;
+	// nil for an engine whose plan uses the names as they are.
+	Aliases map[[2]string][2]string
+	// RoleAliases are Aliases that hold for one role's entries only (keyed by plan role), read
+	// first by RowIn: the same named row can stand for different launches in different roles.
+	RoleAliases map[string]map[[2]string][2]string
+	rows        []facts.Row
+	rowOf       map[plan.KernelImpl]facts.RowID
+	byLV        map[[2]string]facts.RowID
 }
 
 var _ op.Lowerer = (*Lowerer)(nil)
@@ -105,10 +114,33 @@ func (o *Lowerer) Row(l *plan.LoweredLayer) facts.RowID { return o.rowOf[l.Kerne
 // RowFor is the row of library and variant among the forward's rows.
 func (o *Lowerer) RowFor(library, variant string) (facts.RowID, error) {
 	id, ok := o.byLV[[2]string{library, variant}]
+	if a, aliased := o.Aliases[[2]string{library, variant}]; !ok && aliased {
+		id, ok = o.byLV[a]
+	}
 	if !ok {
 		return 0, fmt.Errorf("layer 5 (operators): the plan's forward names no row %s %s", library, variant)
 	}
 	return id, nil
+}
+
+// RowIn is RowFor for a launch of entry l: l's role's alias of library and variant first.
+func (o *Lowerer) RowIn(l *plan.LoweredLayer, library, variant string) (facts.RowID, error) {
+	if a, ok := o.RoleAliases[l.Role][[2]string{library, variant}]; ok {
+		if id, ok := o.byLV[a]; ok {
+			return id, nil
+		}
+		return 0, fmt.Errorf("layer 5 (operators): the plan's forward names no row %s %s (the %s role's row for %s %s)", a[0], a[1], l.Role, library, variant)
+	}
+	return o.RowFor(library, variant)
+}
+
+// Stands is whether l's row is library and variant's, or the engine's row Aliases maps them to.
+func (o *Lowerer) Stands(l *plan.LoweredLayer, library, variant string) bool {
+	if l.KernelImpl.Library == library && l.KernelImpl.Variant == variant {
+		return true
+	}
+	a, ok := o.Aliases[[2]string{library, variant}]
+	return ok && a == [2]string{l.KernelImpl.Library, l.KernelImpl.Variant}
 }
 
 // Counts is l's token-count problems.

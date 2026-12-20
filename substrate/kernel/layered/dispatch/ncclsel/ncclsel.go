@@ -144,6 +144,13 @@ func graph(nch, intra, inter int64) nccl.Graph {
 // gathered output), captured in a CUDA graph or not: the algorithm and protocol of libsel/nccl,
 // the channels of the busiest split and its chunk loops.
 func Choose(op Op, n int, S int64, capture bool) (coll.NCCL, error) {
+	return ChooseAt(nccl.Version2307, op, n, S, capture)
+}
+
+// ChooseAt is Choose with NCCL's tuner at version v (libsel/nccl: 2.30.7, the vLLM pin's, or
+// 2.31.2, the SGLang release image's, docker/Dockerfile:23,531-535@c4af57ff); the graph search is
+// the same node's.
+func ChooseAt(v string, op Op, n int, S int64, capture bool) (coll.NCCL, error) {
 	if n < 2 {
 		return coll.NCCL{}, fmt.Errorf("ncclsel: %d ranks", n)
 	}
@@ -153,7 +160,7 @@ func Choose(op Op, n int, S int64, capture bool) (coll.NCCL, error) {
 	if err != nil {
 		return coll.NCCL{}, err
 	}
-	top := nccl.Topology{Version: nccl.Version2307, NNodes: 1, RanksPerNode: n, CompCap: 90,
+	top := nccl.Topology{Version: v, NNodes: 1, RanksPerNode: n, CompCap: 90,
 		CPUArch: nccl.CPUArchX86, CPUVendor: nccl.CPUVendorIntel, CommChannels: int(g.commCh),
 		Ring: graph(g.ringCh, g.ringBW, g.ringBW), Tree: graph(g.treeCh, g.treeBW, g.treeBW),
 		TreePattern: nccl.TreePatternBalanced, NVLSSupport: true,
@@ -314,7 +321,18 @@ func chunkLoops(a, p uint8, nBytes, n, heads int64) int64 {
 // Rule is the NCCL rule for a collective problem (coll's Shape convention): all-gather when
 // coll.FlagAllGather, else all-reduce; captured when motifs.FlagGraph. The graph search is the
 // sm_90 HGX node's, so a row of another architecture or a group across nodes is refused.
-func Rule(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
+func Rule(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
+	return RuleAt(nccl.Version2307)(q, env)
+}
+
+// RuleAt is Rule with NCCL's tuner at version v.
+func RuleAt(v string) rules.Rule {
+	return func(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
+		return rule(v, q)
+	}
+}
+
+func rule(v string, q *dispatch.Query) (dispatch.KernelChoice, error) {
 	s := &q.Desc.Shape
 	if q.Desc.Kind != dispatch.ProblemCollective {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (ncclsel): problem kind %d is no collective", q.Desc.Kind)
@@ -326,7 +344,7 @@ func Rule(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 	if s.Flags&coll.FlagAllGather != 0 {
 		op = AllGather
 	}
-	c, err := Choose(op, int(s.Coll.Group), s.Coll.Bytes, s.Flags&motifs.FlagGraph != 0)
+	c, err := ChooseAt(v, op, int(s.Coll.Group), s.Coll.Bytes, s.Flags&motifs.FlagGraph != 0)
 	if err != nil {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4: %w", err)
 	}
@@ -340,4 +358,9 @@ func Rule(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 // Set is the NCCL rules: NCCL's collective kernel row.
 func Set() rules.Set {
 	return rules.Set{ByRow: map[rules.RowKey]rules.Rule{{Library: "nccl", Variant: "ncclDevKernel"}: Rule}}
+}
+
+// SetAt is Set with NCCL's tuner at version v.
+func SetAt(v string) rules.Set {
+	return rules.Set{ByRow: map[rules.RowKey]rules.Rule{{Library: "nccl", Variant: "ncclDevKernel"}: RuleAt(v)}}
 }

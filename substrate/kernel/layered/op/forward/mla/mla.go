@@ -102,6 +102,18 @@ func geometry(l *plan.LoweredLayer) (geom, error) {
 // threshold (decoders, short prefills and extends) run the absorbed path at their mean shape, the
 // others the MHA path (round 3's _mla_split; means rounded half to even).
 func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
+	return attention(o, l, s, false, dst)
+}
+
+// contextQV is plan.RoleMLAAttentionQV: the absorbed path with the query's parts passed apart (no
+// concat). A step outside a full graph runs the attention eagerly between captured pieces, and the
+// eager wrapper copies the output rows into the captured buffer (one streaming copy of the step's
+// tokens' latent outputs).
+func contextQV(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
+	return attention(o, l, s, true, dst)
+}
+
+func attention(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, qv bool, dst []op.Problem) ([]op.Problem, error) {
 	g, err := geometry(l)
 	if err != nil {
 		return dst, err
@@ -113,6 +125,9 @@ func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Pro
 		if n <= g.reorder {
 			bd, td, sd = bd+1, td+n, sd+c+n
 			continue
+		}
+		if qv {
+			return dst, fmt.Errorf("layer 5 (operators): mla_attention_qv entry (layer %d): a request scheduling %d tokens is over the absorbed bound %d, and the MHA path is not lowered for this role", l.Layer, n, g.reorder)
 		}
 		bp, pp, cp = bp+1, pp+n, cp+c
 	}
@@ -137,11 +152,16 @@ func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Pro
 		if c := o.Plan.Graphs.Ceiling; c > 0 && td <= int64(c) {
 			f |= mm.FlagSplitCap
 		}
-		dst = append(dst,
-			bmm(cb, tok, g.lat, g.nope, g.hl, gf),
-			ew(at, el, el*bf16, el*bf16, ccCopy, 0, gf),
-			attn(fa, motif.Shape{Batch: bd, M: q, K: ctx, N: g.lat, Groups: g.hl<<16 | 1, Flags: f}),
-			bmm(cb, tok, g.vd, g.lat, g.hl, gf))
+		dst = append(dst, bmm(cb, tok, g.lat, g.nope, g.hl, gf))
+		if !qv {
+			dst = append(dst, ew(at, el, el*bf16, el*bf16, ccCopy, 0, gf))
+		}
+		dst = append(dst, attn(fa, motif.Shape{Batch: bd, M: q, K: ctx, N: g.lat, Groups: g.hl<<16 | 1, Flags: f}))
+		if qv && gf == 0 {
+			ol := tok * g.hl * g.lat
+			dst = append(dst, ew(at, ol, ol*bf16, ol*bf16, ccCopy, 0, 0))
+		}
+		dst = append(dst, bmm(cb, tok, g.vd, g.lat, g.hl, gf))
 	}
 	if bp == 0 {
 		return dst, nil
@@ -251,6 +271,7 @@ func kvWrite(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pr
 func init() {
 	forward.RegisterRole(plan.RoleMLAKVWrite, forward.Role{Counts: kvWrite})
 	forward.RegisterRole(plan.RoleMLAAttention, forward.Role{Context: context, Class: class})
+	forward.RegisterRole(plan.RoleMLAAttentionQV, forward.Role{Context: contextQV, Class: class})
 	forward.RegisterRole(plan.RoleMLANorms, forward.Role{Counts: norms})
 	forward.RegisterRole(plan.RoleGatedMLP, forward.Role{Counts: gatedMLP})
 }

@@ -98,7 +98,14 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 	}
 	t := max(o.Padded(c), 1)
 	g := forward.GraphFlag(l, c.Launch)
-	switch (Row{l.KernelImpl.Library, l.KernelImpl.Variant}) {
+	entry := Row{l.KernelImpl.Library, l.KernelImpl.Variant}
+	for _, r := range []Row{TritonMoE, FICutlass, OAI, Marlin, Humming} {
+		if o.Stands(l, r.Library, r.Variant) {
+			entry = r // an engine's own row for a launch sequence the role names (forward.Lowerer.Aliases)
+			break
+		}
+	}
+	switch entry {
 	case TritonMoE:
 		return triton(o, l, t, k, n, h, e, g, dst)
 	case FICutlass:
@@ -119,7 +126,7 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 		}
 		return problem(row, dispatch.ProblemGroupedGEMM, s)
 	}
-	switch (Row{l.KernelImpl.Library, l.KernelImpl.Variant}) {
+	switch entry {
 	case OAI:
 		// TRITON (OAI) on CUDA: intermediate round_up 64, hidden unpadded (oracle/mxfp4.py:1056-1057).
 		ip := roundUp(n, 64)
@@ -130,7 +137,7 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 			problem(row, dispatch.ProblemReduction, motif.Shape{M: t, N: h, Batch: k, Flags: g}))
 		return dst, nil
 	case Marlin, Humming:
-		if in == plan.DtypeMXFP4 && (Row{l.KernelImpl.Library, l.KernelImpl.Variant}) == Humming {
+		if in == plan.DtypeMXFP4 && entry == Humming {
 			return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): the Humming row is lowered for WNA16 weights", l.Layer)
 		}
 		return marlin(o, l, t, k, n, h, e, g, gemm, dst)
@@ -150,15 +157,15 @@ func marlin(o *forward.Lowerer, l *plan.LoweredLayer, t, k, n, h, e int64, g uin
 	if l.Shape.Format != MXFP4 {
 		ip, hp = n, h // the MXFP4 oracle's padding; a WNA16 weight is used as stored
 	}
-	rRoute, err := o.RowFor(Routing.Library, Routing.Variant)
+	rRoute, err := o.RowIn(l, Routing.Library, Routing.Variant)
 	if err != nil {
 		return dst, err
 	}
-	rAct, err := o.RowFor(Activation.Library, Activation.Variant)
+	rAct, err := o.RowIn(l, Activation.Library, Activation.Variant)
 	if err != nil {
 		return dst, err
 	}
-	rEw, err := o.RowFor(Elementwise.Library, Elementwise.Variant)
+	rEw, err := o.RowIn(l, Elementwise.Library, Elementwise.Variant)
 	if err != nil {
 		return dst, err
 	}

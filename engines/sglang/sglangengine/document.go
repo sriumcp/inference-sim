@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
@@ -46,6 +47,10 @@ type Pool struct {
 	Args map[string]any
 	// Env is the process environment the settings read; the zero value is the defaults.
 	Env *sglang.Env
+	// Composed is whether a pass takes the kernel's composed step (StepEstimate.Overlap: per stage
+	// the max over its streams and host channels), as the layered pricing core states it
+	// (DESIGN_R4 §2 composer; EXPERIMENTAL), rather than today's NoOverlap edge.
+	Composed bool
 }
 
 // RootScenario is the key of engine.Spec.Roots that names the scenario file a host opens the
@@ -257,7 +262,7 @@ func newFromDocument(h Host, s engine.Spec) (engine.Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	pr := &pricer{k: r.pool.Kernel, buckets: buckets, width: width}
+	pr := &pricer{k: r.pool.Kernel, buckets: buckets, width: width, composed: r.pool.Composed}
 	var eng pdNode
 	if a.AttnDpSize > 1 {
 		g, err := newDPGroup(r, cfg, pr, list)
@@ -496,8 +501,10 @@ func specValue(algorithm *string, v *int) int {
 // pricer prices a pass with the host's cost model. A decode-only pass is padded to the CUDA graph
 // bucket that holds it (decode_cuda_graph_runner.py, base_cuda_graph_runner.py:166-180).
 type pricer struct {
-	k       kernel.Kernel
-	buckets []int
+	k kernel.Kernel
+	// composed: a pass takes the estimate's Overlap (Pool.Composed), else its NoOverlap.
+	composed bool
+	buckets  []int
 	// width is the tokens a decode request carries in a pass: 1, or num_draft_tokens under
 	// speculation (the verify pass feeds the pending token and the drafts after it).
 	width int
@@ -506,10 +513,26 @@ type pricer struct {
 	gather bool
 }
 
+// edge is the step time of e a pass takes: its composed Overlap under Pool.Composed, else NoOverlap.
+func (p *pricer) edge(e kernel.StepEstimate) time.Duration {
+	if p.composed {
+		return e.Overlap
+	}
+	return e.NoOverlap
+}
+
+// stageEdge is edge for one pipeline stage.
+func (p *pricer) stageEdge(st kernel.StageEstimate) time.Duration {
+	if p.composed {
+		return st.Overlap
+	}
+	return st.NoOverlap
+}
+
 func (p *pricer) StepTime(b engine.Batch) engine.Duration {
 	// NoOverlap is the edge the vLLM engine measured nearly unbiased (engines/vllm/core/kernelmodel); microseconds,
 	// at least one so a pass always takes time.
-	return max(engine.Duration(p.k.StepTime(p.shape(b)).NoOverlap.Microseconds()), 1)
+	return max(engine.Duration(p.edge(p.k.StepTime(p.shape(b))).Microseconds()), 1)
 }
 
 // StageTimes is the pass split by pipeline stage, in stage order (the kernel's StepEstimate.Stages):
@@ -517,14 +540,14 @@ func (p *pricer) StepTime(b engine.Batch) engine.Duration {
 // StepTime. A kernel that states no stages gives the one StepTime.
 func (p *pricer) StageTimes(b engine.Batch) []engine.Duration {
 	e := p.k.StepTime(p.shape(b))
-	total := max(engine.Duration(e.NoOverlap.Microseconds()), 1)
+	total := max(engine.Duration(p.edge(e).Microseconds()), 1)
 	if len(e.Stages) == 0 {
 		return []engine.Duration{total}
 	}
 	out := make([]engine.Duration, len(e.Stages))
 	var sum engine.Duration
 	for i, st := range e.Stages {
-		out[i] = max(engine.Duration(st.NoOverlap.Microseconds()), 1)
+		out[i] = max(engine.Duration(p.stageEdge(st).Microseconds()), 1)
 		sum += out[i]
 	}
 	if d := total - sum; d != 0 {
@@ -541,7 +564,7 @@ func (p *pricer) StepClassNanos(b engine.Batch) map[string]int64 {
 // StepTimeClasses is StepTime and StepClassNanos from one estimate (core/sglang.ClassStepPricer).
 func (p *pricer) StepTimeClasses(b engine.Batch) (engine.Duration, map[string]int64) {
 	e := p.k.StepTime(p.shape(b))
-	return max(engine.Duration(e.NoOverlap.Microseconds()), 1), classNanos(e)
+	return max(engine.Duration(p.edge(e).Microseconds()), 1), classNanos(e)
 }
 
 // classNanos is an estimate's time by kernel class, in nanoseconds; nil when it states none.
@@ -614,13 +637,13 @@ func (p *pricer) DraftWidth() int {
 // StepTimeTotals implements core/sglang.TotalsPricer: StepTime of b's listed requests and the steady
 // decoders d states.
 func (p *pricer) StepTimeTotals(b engine.Batch, d *kernel.DecodeTotals) engine.Duration {
-	return max(engine.Duration(p.k.StepTime(p.shapeTotals(b, d)).NoOverlap.Microseconds()), 1)
+	return max(engine.Duration(p.edge(p.k.StepTime(p.shapeTotals(b, d))).Microseconds()), 1)
 }
 
 // StepTimeClassesTotals implements core/sglang.TotalsPricer.
 func (p *pricer) StepTimeClassesTotals(b engine.Batch, d *kernel.DecodeTotals) (engine.Duration, map[string]int64) {
 	e := p.k.StepTime(p.shapeTotals(b, d))
-	return max(engine.Duration(e.NoOverlap.Microseconds()), 1), classNanos(e)
+	return max(engine.Duration(p.edge(e).Microseconds()), 1), classNanos(e)
 }
 
 // kernelBatch is a rank's batch in a lock-step step and whether the rank ran requests.
