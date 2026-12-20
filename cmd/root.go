@@ -1077,7 +1077,7 @@ func inferenceCommand(cmd *cobra.Command, command string, evaluate func(*inferen
 		logrus.Fatalf("LoRA workload validation: %v", err)
 	}
 
-	startTime := time.Now() // Get current time (start)
+	startTime := runStarted()
 
 	if err := refuseDPAutoscaler(lr.ModelConfig.IsMoE(), dataParallelism, bundleAutoscalerIntervalUs > 0); err != nil {
 		logrus.Fatalf("%v", err)

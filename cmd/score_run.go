@@ -53,6 +53,10 @@ type cellSim struct {
 	Problems []string    `json:"problems,omitempty"`
 	Diff     *score.Diff `json:"diff,omitempty"`
 	WallS    float64     `json:"wall_s"`
+	// FastPath is the cell's run's fast-path report (the Result's runtime.fast_path), and
+	// Simulator the build that ran it (revisions.simulator): a harness holds both (guardFastPath).
+	FastPath  *result.FastPath `json:"fast_path,omitempty"`
+	Simulator string           `json:"simulator,omitempty"`
 }
 
 // scoreFatal is the panic a fatal log becomes while a cell runs in-process.
@@ -194,6 +198,10 @@ func runCellOnce(c *scoreCell, core, workDir, stepIR string) (out cellSim) {
 		}
 		return fail(err)
 	}
+	if res.Runtime != nil {
+		out.FastPath = res.Runtime.FastPath
+	}
+	out.Simulator = res.Revisions.Simulator
 	t.Diff.Add(c.resultEntries(res, logs)...)
 	t.Diff.Sort()
 	for i := range t.Diff.Entries { // the work directory is named alike in every worker

@@ -1,6 +1,10 @@
 package cluster
 
-import "github.com/inference-sim/inference-sim/sim"
+import (
+	"fmt"
+
+	"github.com/inference-sim/inference-sim/sim"
+)
 
 // Macro-stepping's host side (RFC "delta engine contract", H6; sim.EngineDriver.ProcessNextEventWithin).
 // An instance event may run the instance's later events inside it when the loop would have run
@@ -19,6 +23,8 @@ type window struct {
 	// observations the window ran (inlineObservation).
 	lastEvent int64
 	observed  int
+	// breaks counts the windows each bound ended (windowAllows), by bound index.
+	breaks [numWindowBounds]int64
 }
 
 // windowCounters is what the loop's bookkeeping after an instance event reads of each member:
@@ -47,7 +53,18 @@ const (
 	membersBound
 	pendingBound
 	clusterBound
+	numWindowBounds
 )
+
+// windowBoundNames name the bounds in the fast-path report (FastPath).
+var windowBoundNames = [numWindowBounds]string{
+	horizonBound:  "host: horizon",
+	othersBound:   "host: another instance's event",
+	progressBound: "host: progress snapshot due",
+	membersBound:  "host: a member completed, dropped, stalled or drains",
+	pendingBound:  "host: work pending between events",
+	clusterBound:  "host: a cluster event (not an observation)",
+}
 
 // noSnapshotDue reports that no progress snapshot falls due after the event just run.
 func (c *ClusterSimulator) noSnapshotDue() bool {
@@ -113,8 +130,9 @@ func (c *ClusterSimulator) windowFor(inst *InstanceSimulator, members []*Instanc
 // windowAllows reports whether every windowBound allows the window's next event, at t; when they
 // do it advances the cluster clock to t, as the loop does.
 func (c *ClusterSimulator) windowAllows(t int64) bool {
-	for _, b := range windowBounds {
+	for i, b := range windowBounds {
 		if !b(c, t) {
+			c.win.breaks[i]++
 			return false
 		}
 	}
@@ -158,4 +176,26 @@ func (c *ClusterSimulator) inlineObservation(ev ClusterEvent) bool {
 	cb, ok := ev.(*CallbackEvent)
 	return ok && cb.daemon && cb.priority == PriorityGatewayScrape && c.plugins == nil &&
 		c.gateway != nil && c.gateway.Pending() == 0
+}
+
+// FastPath is the run's fast-path accounting (sim.FastPathReport): every instance's, and the
+// host's reasons for the windows its gate ended.
+func (c *ClusterSimulator) FastPath() sim.FastPathReport {
+	var r sim.FastPathReport
+	var host int64
+	for _, inst := range c.instances {
+		r.Add(inst.drv.FastPath())
+		host += inst.drv.HostBreaks()
+	}
+	var named int64
+	for i, n := range c.win.breaks {
+		r.AddBreak(windowBoundNames[i], n)
+		named += n
+	}
+	if host != named {
+		// Every window the gate closed is one bound's: a mismatch is a defect of this accounting.
+		panic(fmt.Sprintf("fast path: the drivers count %d windows the host ended, the host %d", host, named))
+	}
+	r.Observations = int64(c.win.observed)
+	return r
 }

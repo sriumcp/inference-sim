@@ -36,20 +36,29 @@ type dpDelta struct {
 }
 
 // DeltaReady implements engine.DeltaGate: every rank offers deltas and the group's pricer prices
-// a lock-step iteration from totals.
-func (g *DPGroup) DeltaReady() bool {
+// a lock-step iteration from totals. It is DeltaRefusal's "".
+func (g *DPGroup) DeltaReady() bool { return g.DeltaRefusal() == "" }
+
+// The group's own delta refusals (engine.DeltaRefuser).
+const (
+	RefuseGroupPD    = "sglang: data-parallel P/D node: its peer reads its passes request by request"
+	RefuseNoDPTotals = "sglang: data-parallel group whose pricer prices no lock-step iteration from totals (DPTotalsPricer)"
+)
+
+// DeltaRefusal implements engine.DeltaRefuser: the group's own reason, else its first rank's.
+func (g *DPGroup) DeltaRefusal() string {
 	if g.pd != nil {
-		return false
+		return RefuseGroupPD
 	}
 	if _, ok := g.pricer.(DPTotalsPricer); !ok {
-		return false
+		return RefuseNoDPTotals
 	}
 	for _, r := range g.ranks {
-		if !r.DeltaReady() {
-			return false
+		if why := r.DeltaRefusal(); why != "" {
+			return why
 		}
 	}
-	return true
+	return ""
 }
 
 // SetSpeculativeDeltas implements engine.SpeculativeDeltas for every rank: a verify iteration's
@@ -194,6 +203,7 @@ var (
 	_ engine.DeltaScheduler = (*DPGroup)(nil)
 	_ engine.DeltaCompleter = (*DPGroup)(nil)
 	_ engine.DeltaGate      = (*DPGroup)(nil)
+	_ engine.DeltaRefuser   = (*DPGroup)(nil)
 	_ engine.SteadyWindow   = (*DPGroup)(nil)
 
 	_ engine.SpeculativeDeltas = (*DPGroup)(nil)

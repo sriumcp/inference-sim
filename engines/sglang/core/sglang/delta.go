@@ -88,25 +88,45 @@ func (e *Engine) width() int { return max(e.cfg.SpecNumDraftTokens, 1) }
 // steady decoders from totals, and it is a colocated engine whose decode passes run one token per
 // request: a P/D node's passes are read by its peer request by request, a pipeline-parallel
 // engine's by stage, and a verify pass carries drafts, which the contract's steady decoder has
-// none of (engine.SteadyDelta).
-func (e *Engine) DeltaReady() bool {
-	if e.pd != nil || e.cfg.PPSize > 1 {
-		return false
+// none of (engine.SteadyDelta). It is DeltaRefusal's "".
+func (e *Engine) DeltaReady() bool { return e.DeltaRefusal() == "" }
+
+// The engine's delta refusals (engine.DeltaRefuser), each a fixed sentence.
+const (
+	RefusePD             = "sglang: P/D node: its peer reads its passes request by request"
+	RefusePipeline       = "sglang: pipeline stages (pp > 1): the host reads each stage's requests"
+	RefuseNoTotals       = "sglang: the cost model prices no steady decoders from totals (TotalsPricer)"
+	RefuseSpecNotOptedIn = "sglang: speculative decoding and the host does not read steady drafters (SetSpeculativeDeltas)"
+	RefuseNoDraftTotals  = "sglang: speculative decoding and the cost model prices no drafter pass from totals (DraftTotalsPricer)"
+	RefuseNoBounds       = "sglang: the cost model's operators cannot price decoders from totals (DecodeBounds)"
+)
+
+// DeltaRefusal implements engine.DeltaRefuser: why the engine offers no deltas, "" when it does.
+func (e *Engine) DeltaRefusal() string {
+	if e.pd != nil {
+		return RefusePD
+	}
+	if e.cfg.PPSize > 1 {
+		return RefusePipeline
 	}
 	tp, ok := e.pricer.(TotalsPricer)
 	if !ok {
-		return false
+		return RefuseNoTotals
 	}
 	if e.cfg.SpecNumDraftTokens > 0 {
 		// A verify's steady drafters, when the host reads them (SetSpeculativeDeltas) and the cost
 		// model prices the drafter's passes from totals.
-		dp, ok := tp.(DraftTotalsPricer)
-		if !e.delta.specOn || !ok || dp.DraftWidth() < 1 {
-			return false
+		if !e.delta.specOn {
+			return RefuseSpecNotOptedIn
+		}
+		if dp, ok := tp.(DraftTotalsPricer); !ok || dp.DraftWidth() < 1 {
+			return RefuseNoDraftTotals
 		}
 	}
-	_, ok = tp.DecodeBounds()
-	return ok
+	if _, ok := tp.DecodeBounds(); !ok {
+		return RefuseNoBounds
+	}
+	return ""
 }
 
 // ScheduleDelta implements engine.DeltaScheduler.
@@ -152,6 +172,7 @@ var (
 	_ engine.DeltaScheduler = (*Engine)(nil)
 	_ engine.DeltaCompleter = (*Engine)(nil)
 	_ engine.DeltaGate      = (*Engine)(nil)
+	_ engine.DeltaRefuser   = (*Engine)(nil)
 )
 
 // steadyEntry reports whether pass entry sc of request st can be a steady decoder of width w: a
