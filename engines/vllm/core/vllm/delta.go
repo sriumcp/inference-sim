@@ -182,9 +182,10 @@ func (e *Engine) ScheduleDelta(now engine.Time) (engine.Batch, error) {
 		} else if tp, ok := e.pricer.(TotalsPricer); ok {
 			e.delta.bounds, e.delta.priced = tp.DecodeBounds()
 		}
-		if e.specTokens == 0 {
-			// The event-driven decode path where the scheduler runs it: SetFast refuses a KV
-			// connector, which keeps the per-step path. The delta form is stated either way.
+		if e.specTokens == 0 || e.delta.width > 1 {
+			// The event-driven decode path where the scheduler runs it (under speculation, its
+			// verifies: sched.quietVerify): SetFast refuses a KV connector, which keeps the
+			// per-step path. The delta form is stated either way.
 			_ = e.s.SetFast(true)
 		}
 	}
@@ -228,8 +229,8 @@ func (d *deltaState) steadyEntry(sc engine.Scheduled, st *reqState, real bool) b
 // verifies steps the acceptance carry of every verify of completed batch pb, in the batch's
 // order, by the outcome's rule (each request's verifies complete in order, so its carry steps in
 // verify order, as the host's does), records a steady drafter's count for apply, and adds each
-// verify's commit (one token plus those accepted: a listed one's from the outcome) to since for a
-// request in the steady set, which the reader adds to its Computed (engine.SteadyTracker).
+// verify's commit (one token plus those accepted: a listed one's from the outcome) to since,
+// which the reader adds to a member's Computed (engine.SteadyTracker); a join starts it anew.
 func (d *deltaState) verifies(pb pendingBatch, o engine.Outcome, reqs map[string]*reqState) {
 	rule := engine.SteadyOutcome{}
 	if o.Steady != nil {
@@ -249,9 +250,7 @@ func (d *deltaState) verifies(pb pendingBatch, o engine.Outcome, reqs map[string
 			st.carry, _ = rule.AcceptStep(st.carry, k)
 			acc = o.Accepted[id]
 		}
-		if st.steadyIn == d.prevID {
-			st.since += 1 + acc
-		}
+		st.since += 1 + acc // read at its next steady entry, which a join resets
 	}
 }
 
