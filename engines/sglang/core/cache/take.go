@@ -114,3 +114,27 @@ var (
 	_ DecodeTaker = (*TokenAllocator)(nil)
 	_ DecodeTaker = (*PagedAllocator)(nil)
 )
+
+// ExtendTaker is a paged allocator that takes a verify pass's KV by count (the event-driven decode
+// path under speculation): TakeExtend moves the allocator as AllocExtend of bs sequences extending
+// by extendTokens tokens over whole pages, newPages of them, does, and puts the pages on q.
+type ExtendTaker interface {
+	TakeExtend(bs, newPages, extendTokens int, q *SlotQueue) bool
+}
+
+// TakeExtend implements ExtendTaker: AllocExtend's free-list check (the merge when its bound on the
+// pages exceeds the free list, and the refusal when the pages do too) and its taking of newPages
+// pages, for sequences whose prefix and end are page aligned.
+func (a *PagedAllocator) TakeExtend(bs, newPages, extendTokens int, q *SlotQueue) bool {
+	if maxNewPages := extendTokens/a.pageSize + bs + 1; maxNewPages > len(a.free) {
+		a.mergeAndSortFree()
+		if maxNewPages > len(a.free) && newPages > len(a.free) {
+			return false
+		}
+	}
+	q.pushSlice(a.free[:newPages:newPages])
+	a.free = a.free[newPages:]
+	return true
+}
+
+var _ ExtendTaker = (*PagedAllocator)(nil)

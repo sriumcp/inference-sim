@@ -148,7 +148,7 @@ func (p specFlatDP) StepTimesClassesAcrossDPTotals(ranks []engine.Batch, totals 
 // group's gathered tokens) and result, and the ranks' state, are equal; the group's deltas state
 // the drafters' width; and steady drafters are covered with their accepted drafts.
 func TestDPGroupDeltaEqualsFullGroupUnderSpeculation(t *testing.T) {
-	total, covered, wide := 0, 0, 0
+	total, covered, wide, fast := 0, 0, 0, 0
 	methods := []string{BalanceRoundRobin, BalanceTotalRequests, BalanceTotalTokens}
 	for i, c := range specCases(t, 1) {
 		for _, overlap := range []bool{false, true} {
@@ -178,13 +178,14 @@ func TestDPGroupDeltaEqualsFullGroupUnderSpeculation(t *testing.T) {
 					wide++
 				}
 			}
-			p, cv, _, _ := runTwins(t, c, kit)
+			p, cv, f, _ := runTwins(t, c, kit)
 			total += p
 			covered += cv
+			fast += f
 		}
 	}
-	if covered == 0 || wide == 0 {
-		t.Fatalf("%d iterations, %d steady drafters covered, %d iterations of drafters", total, covered, wide)
+	if covered == 0 || wide == 0 || fast == 0 {
+		t.Fatalf("%d iterations, %d steady drafters covered, %d iterations of drafters, %d event-driven rank passes", total, covered, wide, fast)
 	}
-	t.Logf("%d iterations, %d steady drafters covered, %d iterations of drafters", total, covered, wide)
+	t.Logf("%d iterations, %d steady drafters covered, %d iterations of drafters, %d event-driven rank passes", total, covered, wide, fast)
 }

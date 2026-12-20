@@ -57,6 +57,8 @@ type deltaState struct {
 	draftWidth int
 	// ordinal is the last split's steady drafters' verify counts, by entry, for its flight.
 	ordinal []int
+	// specFast is set when the fast passes since the last split ran steady drafters.
+	specFast bool
 }
 
 // DraftTotalsPricer is a TotalsPricer whose cost model prices a drafter from totals: the width of
@@ -205,7 +207,7 @@ func (e *Engine) split(b *engine.Batch, sts []*scripted) ([]bool, *kernel.Decode
 		if w > 1 {
 			advance = st.committed
 		}
-		if st.steadyIn != d.prevID || st.steadyComputed+advance != sc.Computed {
+		if st.steadyIn != d.prevID || (st.steadyComputed+advance != sc.Computed && st.steadyComputed != fastDrafter) {
 			joined = append(joined, sc)
 			st.joinedIn = b.ID
 		}
@@ -255,6 +257,9 @@ func (e *Engine) split(b *engine.Batch, sts []*scripted) ([]bool, *kernel.Decode
 	return steady, totals
 }
 
+// fastDrafter marks a steady drafter whose last passes were fast: its sequence is the reader's.
+const fastDrafter = -1
+
 // settle writes the marks the fast passes since the last split left unwritten: each steady decoder
 // of the last pass that did not leave ran in every one of them, one token further each.
 func (d *deltaState) settle() {
@@ -268,11 +273,19 @@ func (d *deltaState) settle() {
 		}
 		st.inBatch, st.steadyIn = d.prevID, d.prevID
 		st.steadyComputed += d.fastK
+		if d.specFast {
+			// A drafter ran a verify in each fast pass, and what their results committed is the
+			// scheduler's: the reader applied the same results, so a drafter steady in every pass
+			// since is where the reader holds it (fastDrafter).
+			st.verifies += d.fastK
+			st.steadyComputed = fastDrafter
+		}
 		keep = append(keep, st)
 	}
 	clear(d.prev[len(keep):])
 	d.prev = keep
 	d.fastK = 0
+	d.specFast = false
 }
 
 // forgetSteady drops a request the engine is done with. One still in the steady set waits in gone for
@@ -306,6 +319,7 @@ func (e *Engine) fastSplit(b *engine.Batch, l *sched.Launched) ([]bool, *kernel.
 		return steady, totals
 	}
 	delta := &engine.SteadyDelta{Count: l.Forward.BatchSize}
+	w := e.width()
 	if len(l.Fast.Left) > 0 {
 		delta.Left = slices.Clone(l.Fast.Left)
 		slices.Sort(delta.Left)
@@ -320,10 +334,13 @@ func (e *Engine) fastSplit(b *engine.Batch, l *sched.Launched) ([]bool, *kernel.
 				panic(fmt.Sprintf("sglang: fast pass %d drops %s, which was no steady decoder of the pass before", b.ID, id))
 			}
 			st.leftFast, st.inPrev = true, false
-			d.set.remove(st.tix)
+			if w > 1 {
+				st.verifies += d.fastK
+			} else {
+				d.set.remove(st.tix)
+			}
 		}
 	}
-	d.set.advance()
 	var totals *kernel.DecodeTotals
 	if k := len(d.freeTotals); k > 0 {
 		totals = d.freeTotals[k-1]
@@ -331,7 +348,22 @@ func (e *Engine) fastSplit(b *engine.Batch, l *sched.Launched) ([]bool, *kernel.
 	} else {
 		totals = new(kernel.DecodeTotals)
 	}
-	d.set.totals(totals)
+	if w > 1 {
+		// A drafter's sequence advances by what its results commit, which the scheduler holds.
+		delta.Width = w
+		d.specFast = true
+		if totals.Draft == nil {
+			totals.Draft = new(kernel.DecodeTotals)
+		}
+		draft := totals.Draft
+		e.sc.FastSeqLens(func(c int) {
+			totals.AddRows(c, w, d.bounds)
+			draft.AddRows(c+w, d.draftWidth, d.bounds)
+		})
+	} else {
+		d.set.advance()
+		d.set.totals(totals)
+	}
 	if totals.Count != delta.Count {
 		panic(fmt.Sprintf("sglang: fast pass %d runs %d requests, the steady set holds %d", b.ID, delta.Count, totals.Count))
 	}
@@ -373,12 +405,17 @@ func (e *Engine) steadyTotals(b engine.Batch) *kernel.DecodeTotals {
 // agree with the rule. It records the drafters' counts on f for the result's statement, and the
 // tokens their results commit.
 func (e *Engine) steadyAccepted(f *flight, o engine.Outcome) (map[string]int, error) {
-	if !e.delta.on || e.cfg.SpecNumDraftTokens <= 0 || f.steady == nil {
+	if !e.delta.on || e.cfg.SpecNumDraftTokens <= 0 {
 		return o.Accepted, nil
 	}
 	rule := engine.SteadyOutcome{}
 	if o.Steady != nil {
 		rule = *o.Steady
+	}
+	// The event-driven path replays its members' verifies by the same rule.
+	e.sc.SetAcceptance(rule)
+	if f.steady == nil {
+		return o.Accepted, nil
 	}
 	drafts := e.width() - 1
 	var out map[string]int
@@ -439,9 +476,10 @@ func (e *Engine) steadyAccepted(f *flight, o engine.Outcome) (map[string]int, er
 }
 
 // coverFast states the result of fast pass f from the scheduler's events: every request of the pass
-// not in except emitted one token, not its first, and did not finish. The steady decoders among
-// except are the result's Except; a listed request not in except is stated in Emitted.
-func (e *Engine) coverFast(f *flight, except []string, res *engine.Result) {
+// not in except emitted one token (a verify's, one plus the drafts it accepted), not its first, and
+// did not finish. The steady decoders among except are the result's Except; a listed request not in
+// except is stated in Emitted.
+func (e *Engine) coverFast(f *flight, except []string, accepted map[string]int, res *engine.Result) {
 	if f.listed == nil {
 		except = slices.Clone(except)
 		slices.Sort(except)
@@ -456,9 +494,10 @@ func (e *Engine) coverFast(f *flight, except []string, res *engine.Result) {
 			steady = append(steady, id)
 		}
 	}
+	drafts := e.width() - 1
 	for id := range f.listed {
 		if !events[id] {
-			res.Emitted[id] = 1
+			res.Emitted[id] = 1 + min(max(accepted[id], 0), drafts)
 		}
 	}
 	slices.Sort(steady)

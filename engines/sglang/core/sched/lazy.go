@@ -45,6 +45,9 @@ type lazyReq struct {
 	// computed.
 	eos     []int
 	eosDone bool
+	// off is, under speculation, the request's verify count less the prep clock, fixed while it
+	// is a member (spec_lazy.go).
+	off int
 }
 
 // lazyEvent is a member's event at a clock value.
@@ -149,6 +152,13 @@ type lazyState struct {
 	rowB    Batch
 	rows    []lazyRow
 	bndDone int
+	// Under speculation (spec_lazy.go): acc is the acceptance rule's table; page the members' page
+	// events on the done clock; due the members whose next verify extends their allocation;
+	// extender takes that KV by count.
+	acc      acceptTable
+	page     lazyHeap
+	due      []*Req
+	extender cache.ExtendTaker
 }
 
 // lazyRow is a row a fast pass's result processes: a finish (fin), a track boundary (e), or both.
@@ -156,12 +166,16 @@ type lazyRow struct {
 	r   *Req
 	fin bool
 	e   *bndRow
+	// ord is, under speculation, the verify ordinal of the row's pass.
+	ord int
 }
 
 // SetFast turns on the event-driven decode path. A scheduler whose passes the path does not cover
-// -- pipeline stages, a P/D node, speculation, an allocator that cannot take by
-// count, or a metrics reporter that splits the running requests by priority -- keeps the per-step
-// path, and is refused. It may be set before the first pass only.
+// -- pipeline stages, a P/D node, an allocator that cannot take by count, speculation over a
+// token-granular pool or recurrent state, or a metrics reporter that splits the running requests
+// by priority -- keeps the per-step path, and is refused. It may be set before the first pass only.
+// Under speculation the path holds members once the host has stated its acceptance rule
+// (SetAcceptance).
 func (s *Scheduler) SetFast(on bool) error {
 	if !on {
 		if s.lz.enabled {
@@ -173,8 +187,10 @@ func (s *Scheduler) SetFast(on bool) error {
 	switch {
 	case s.step > 0 || s.forwardCt > 0:
 		return errors.New("sched: the event-driven decode path is set before the first pass")
-	case s.pp != nil || s.pd != nil || s.cfg.speculative():
-		return errors.New("sched: the event-driven decode path covers a colocated scheduler without pipeline stages or speculation")
+	case s.pp != nil || s.pd != nil:
+		return errors.New("sched: the event-driven decode path covers a colocated scheduler without pipeline stages")
+	case s.cfg.speculative() && (s.cfg.PageSize <= 1 || s.hybrid != nil):
+		return errors.New("sched: the event-driven decode path covers speculation over a paged pool without recurrent state")
 	case s.hybrid != nil && s.cfg.Mamba.ExtraBuffer && s.trackGrid() <= 0:
 		return errors.New("sched: the event-driven decode path needs a positive mamba track grid")
 	case !ok:
@@ -183,6 +199,14 @@ func (s *Scheduler) SetFast(on bool) error {
 		return errors.New("sched: the event-driven decode path does not split the reports by priority")
 	case s.cfg.EnablePriorityPreemption:
 		return errors.New("sched: the event-driven decode path does not preempt running requests for priority")
+	}
+	if s.cfg.speculative() {
+		ext, ok := s.alloc.(cache.ExtendTaker)
+		if !ok {
+			return errors.New("sched: the allocator cannot take a verify's KV by count")
+		}
+		s.lz.enabled, s.lz.taker, s.lz.extender = true, taker, ext
+		return nil
 	}
 	s.lz.enabled, s.lz.taker = true, taker
 	if s.hybrid != nil && s.cfg.Mamba.ExtraBuffer {
@@ -214,6 +238,9 @@ func floorModInt(a, m int) int {
 func (s *Scheduler) outLen(r *Req) int {
 	n := len(r.C.OutputIDs)
 	if r.lz.on {
+		if s.cfg.speculative() {
+			return n + s.specAdv(r, s.lz.done)
+		}
 		n += s.lz.done - r.lz.done0
 	}
 	return n
@@ -258,6 +285,10 @@ func (s *Scheduler) join(r *Req) {
 		} else if slices.Contains(s.cfg.EOSTokenIDs, s.sampledToken) {
 			j = min(j, max(l, len(r.Script)))
 		}
+	}
+	if s.cfg.speculative() {
+		s.specJoin(r, j)
+		return
 	}
 	heap.Push(&lz.fin, lazyEvent{at: lz.done + j - l + 1, r: r, gen: lz.gen})
 	if s.cfg.EnableOverlap {
@@ -400,6 +431,18 @@ func (s *Scheduler) bndResult(e *bndRow) {
 // its row, and the tokens of the results processed since.
 func (s *Scheduler) sync(r *Req) {
 	lz := &s.lz
+	if s.cfg.speculative() {
+		// The verifies prepared since, whose KV their preparation allocated, and the tokens the
+		// results processed since committed (spec_lazy.go).
+		k := s.specAdv(r, lz.done)
+		for i := 0; i < k; i++ {
+			r.C.OutputIDs = append(r.C.OutputIDs, s.tokenFor(r))
+		}
+		r.C.KV.KVCommittedLen += k
+		r.Verifies += lz.prep - r.lz.prep0
+		r.lz.prep0, r.lz.done0 = lz.prep, lz.done
+		return
+	}
 	if k := lz.prep - r.lz.prep0; k > 0 {
 		c := r.C.KV.KVCommittedLen
 		row := *r.C.KV.ReqPoolIdx
@@ -475,7 +518,12 @@ func (s *Scheduler) syncAll() {
 		b.ReqPoolIndices = make([]int, 0, len(b.Reqs))
 		for _, r := range b.Reqs {
 			b.SeqLens = append(b.SeqLens, r.C.KV.KVCommittedLen)
-			b.ReqPoolIndices = append(b.ReqPoolIndices, r.lz.row)
+			// A row that never joined (a merge the path cannot hold) keeps its own.
+			row := r.lz.row
+			if r.C.KV.ReqPoolIdx != nil {
+				row = *r.C.KV.ReqPoolIdx
+			}
+			b.ReqPoolIndices = append(b.ReqPoolIndices, row)
 		}
 	}
 }
@@ -508,6 +556,18 @@ func (s *Scheduler) dissolve() {
 	}
 	s.syncAll()
 	for _, p := range lz.inflight {
+		if s.cfg.speculative() {
+			// The per-step body reads each row's acceptance from its verify's ordinal: a member's
+			// latest verify less the passes prepared after this one; a row that left was prepared
+			// in none after it.
+			p.b.specOrd = make([]int, len(p.b.Reqs))
+			for i, r := range p.b.Reqs {
+				p.b.specOrd[i] = r.Verifies
+				if r.lz.on {
+					p.b.specOrd[i] -= lz.prep - 1 - p.at
+				}
+			}
+		}
 		if lz.grid > 0 {
 			// The per-step body reads the pass's mamba arrays.
 			s.passMamba(p, p.b.Reqs, &p.b.Mamba)
@@ -518,18 +578,28 @@ func (s *Scheduler) dissolve() {
 		r.lz.on = false
 	}
 	lz.inflight = lz.inflight[:0]
+	// The passes in flight complete by the per-step body: the clocks restart level, so a member
+	// that joins later reads every pass the done clock counts as one it ran.
+	lz.done = lz.prep
 	lz.batch, lz.n, lz.finished, lz.sumC = nil, 0, 0, 0
 	clear(lz.pageCnt)
 	lz.fin, lz.lenFin, lz.bnd, lz.bndRows = lz.fin[:0], lz.lenFin[:0], lz.bnd[:0], nil
+	lz.page = lz.page[:0]
+	clear(lz.due)
+	lz.due = lz.due[:0]
 }
 
 // adopt makes the live requests of decode batch b the members. b's sequence lengths are its
 // requests' committed KV (prepare_for_decode leaves them so).
 func (s *Scheduler) adopt(b *Batch) {
 	lz := &s.lz
+	if s.cfg.speculative() && !lz.acc.set {
+		// The members' events need the host's acceptance rule, stated with its first result.
+		return
+	}
 	lz.batch = b
 	for i, r := range b.Reqs {
-		if r.Finished() || r.IsRetracted || r.ToFinish != "" || r.C.KV.ReqPoolIdx == nil || b.SeqLens[i] != r.C.KV.KVCommittedLen || r.lz.on {
+		if r.Finished() || r.IsRetracted || r.ToFinish != "" || r.C.KV.ReqPoolIdx == nil || b.SeqLens[i] != r.C.KV.KVCommittedLen || r.lz.on || !s.specHolds(r) {
 			if !r.Finished() {
 				// A row the path cannot hold: the batch stays per-step.
 				s.dissolve()
@@ -574,7 +644,7 @@ func (s *Scheduler) lazyMerged(old, running *Batch, from int) {
 	}
 	for i := from; i < len(running.Reqs); i++ {
 		r := running.Reqs[i]
-		if r.Finished() || r.IsRetracted || r.ToFinish != "" || r.C.KV.ReqPoolIdx == nil || r.lz.on {
+		if r.Finished() || r.IsRetracted || r.ToFinish != "" || r.C.KV.ReqPoolIdx == nil || r.lz.on || !s.specHolds(r) {
 			// A row the path cannot hold: the batch goes back to the per-step code.
 			s.dissolve()
 			return
@@ -622,6 +692,9 @@ func (s *Scheduler) lazyUpdateRunningBatch(b *Batch) *Batch {
 		return b
 	}
 	n := lz.n
+	if s.cfg.speculative() {
+		return s.specUpdateRunningBatch(b, initial, excluded)
+	}
 	need := n
 	if lz.pageCnt != nil {
 		need = lz.pageCnt[floorModInt(lz.prep, len(lz.pageCnt))] * s.cfg.PageSize
@@ -729,9 +802,16 @@ func (s *Scheduler) fastLaunched(b *Batch) *Launched {
 	s.forwardCt++
 	s.fastPasses++
 	p := &lazyPass{fast: true, sumSeq: lz.sumC + lz.n*lz.prep, at: lz.prep - 1, b: b, bnd: lz.bndRows}
+	mode := Decode
+	if s.cfg.speculative() {
+		mode, p.sumSeq = TargetVerify, 0
+		if s.cfg.EnableMetrics || s.cfg.EnableKVEvents {
+			p.sumSeq = s.specSumSeq(lz.done)
+		}
+	}
 	lz.bndRows = nil
 	lz.inflight = append(lz.inflight, p)
-	l := &Launched{Forward: Forward{Mode: Decode, BatchSize: b.Size(), AvailableTokens: s.alloc.AvailableSize()}, batch: b,
+	l := &Launched{Forward: Forward{Mode: mode, BatchSize: b.Size(), AvailableTokens: s.alloc.AvailableSize()}, batch: b,
 		Fast: &FastPass{Left: slices.Clone(lz.left), pass: p}}
 	lz.left = lz.left[:0]
 	if s.cfg.EnableOverlap {
@@ -773,8 +853,13 @@ func (s *Scheduler) fastComplete(b *Batch, p *lazyPass) Completion {
 	// The rows the result processes, in the batch's order: those it finishes, and those at a track
 	// boundary (bnd, already in that order).
 	rows := lz.rows[:0]
-	for _, r := range fin {
-		rows = append(rows, lazyRow{r: r, fin: true})
+	for k, r := range fin {
+		x := lazyRow{r: r, fin: true, ord: r.Verifies}
+		if k < len(fin)-len(p.explicit) {
+			// Synced here, its verifies count the passes prepared after this one.
+			x.ord -= lz.prep - 1 - p.at
+		}
+		rows = append(rows, x)
 	}
 	for i := range p.bnd {
 		rows = append(rows, lazyRow{r: p.bnd[i].r, e: &p.bnd[i]})
@@ -791,6 +876,19 @@ func (s *Scheduler) fastComplete(b *Batch, p *lazyPass) Completion {
 			x.fin, x.e = true, rows[i].e
 		}
 		r := x.r
+		if s.cfg.speculative() {
+			// A finishing row, synced to the result before this one (a row that left in flight was
+			// synced when it left, and prepared in no verify after this one).
+			got := s.specRow(&s.lz.rowB, 0, r, s.lz.acc.accepted(x.ord))
+			if !r.Finished() {
+				panic("sched: a member's finish event does not match its result")
+			}
+			c.Emitted[r.RID()] = got
+			c.Finished = append(c.Finished, FinishedReq{ID: r.RID(), Reason: r.FinishedReason, Output: len(r.C.OutputIDs),
+				ScriptEnded: len(r.Script) > 0 && len(r.C.OutputIDs) >= len(r.Script)})
+			c.Fast.Except = append(c.Fast.Except, r.RID())
+			continue
+		}
 		if !x.fin {
 			if r.Finished() || r.IsRetracted {
 				// A row that ended while the pass ran (processDecode skips it).
@@ -920,16 +1018,28 @@ func (s *Scheduler) SteadyPasses() int {
 	}
 	room := s.alloc.AvailableSize() + s.tree.EvictableSize()
 	fits := k
-	for j := 0; j < k; j++ {
-		need := lz.n
-		if lz.pageCnt != nil {
-			need = lz.pageCnt[floorModInt(lz.prep+j, len(lz.pageCnt))] * s.cfg.PageSize
+	if s.cfg.speculative() {
+		if !s.cfg.EnableOverlap {
+			return s.specFits(k, room)
 		}
-		if need > room {
-			fits = j
-			break
+		// Under the overlap loop pass j's result is processed after pass j+1 is formed: a pass
+		// is promised only when the one after it fits too, the window's last included.
+		if f := s.specFits(k+1, room); f <= k {
+			return max(f-1, 0)
 		}
-		room -= need
+		return k
+	} else {
+		for j := 0; j < k; j++ {
+			need := lz.n
+			if lz.pageCnt != nil {
+				need = lz.pageCnt[floorModInt(lz.prep+j, len(lz.pageCnt))] * s.cfg.PageSize
+			}
+			if need > room {
+				fits = j
+				break
+			}
+			room -= need
+		}
 	}
 	// Under the overlap loop a pass's result is processed after the next pass is formed, and a
 	// next pass that cannot keep the members (its KV does not fit) processes the result by the

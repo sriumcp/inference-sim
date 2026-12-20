@@ -1088,22 +1088,17 @@ func (s *Scheduler) processSpecDecode(b *Batch) {
 		if r.Finished() || r.IsRetracted {
 			continue
 		}
-		accepted := min(max(s.acceptedDrafts(r.RID()), 0), drafts)
-		acceptLen := accepted + 1
-		appended := 0
-		for appended < acceptLen && !r.Finished() {
-			r.C.OutputIDs = append(r.C.OutputIDs, s.tokenFor(r))
-			r.UpdateFinishState(s.cfg.EOSTokenIDs)
-			appended++
+		var accepted int
+		if b.specOrd != nil {
+			// A fast verify dissolved in flight: each row's acceptance is its verify's in the
+			// rule's table (spec_lazy.go).
+			accepted = s.lz.acc.accepted(b.specOrd[i])
+		} else {
+			accepted = min(max(s.acceptedDrafts(r.RID()), 0), drafts)
 		}
-		r.OverAccepted += acceptLen - appended
-		r.C.KV.KVCommittedLen += acceptLen
-		s.mambaSpecResult(b, i, r, accepted)
-		if r.Finished() {
-			s.noteFinished(r)
-			s.releaseKVCache(r, (s.hybrid == nil || !s.cfg.Mamba.Lazy || !r.NoLazyCheckpoint))
-		}
+		s.specRow(b, i, r, accepted)
 	}
+	b.specOrd = nil
 	s.alloc.FreeGroupEnd()
 	if s.cfg.EnableMetrics || s.cfg.EnableKVEvents {
 		s.reportDecode(b)

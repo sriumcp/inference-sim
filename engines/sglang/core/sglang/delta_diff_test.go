@@ -67,6 +67,8 @@ type deltaCase struct {
 	name string
 	cfg  sched.Config
 	seed int64
+	// long runs more requests with longer outputs: the pool fills while verifies run.
+	long bool
 }
 
 // deltaCases are the recorded configurations a delta engine serves (no speculation, no P/D, no
@@ -133,7 +135,10 @@ func planRun(c deltaCase) plannedRun {
 	}
 	var pr plannedRun
 	pr.ends = map[engine.Time][]string{}
-	n := 6 + rng.Intn(20)
+	n, outMax := 6+rng.Intn(20), 60
+	if c.long {
+		n, outMax = 40+rng.Intn(20), 400
+	}
 	at := engine.Time(0)
 	for i := 0; i < n; i++ {
 		at += engine.Time(rng.Intn(4000))
@@ -147,7 +152,7 @@ func planRun(c deltaCase) plannedRun {
 		if len(prompt) > maxIn-1 {
 			prompt = prompt[:maxIn-1]
 		}
-		out := make([]int32, 1+rng.Intn(60))
+		out := make([]int32, 1+rng.Intn(outMax))
 		for j := range out {
 			out[j] = int32(300 + rng.Intn(100))
 		}
@@ -404,6 +409,11 @@ func runTwins(t *testing.T, c deltaCase, kit twinKit) (passes, covered, fast, pr
 				t.Fatalf("%s step %d: Schedule: %v vs %v", c.name, step, errs[0], errs[1])
 			}
 			if errs[0] != nil {
+				if strings.Contains(errs[0].Error(), "is not modelled") {
+					// A refusal the scheduler states as an error ends the case as one by panic does.
+					t.Logf("%s: ends at an unmodelled path after %d passes: %v", c.name, passes, errs[0])
+					return passes, covered, kit.fast(de), law.total
+				}
 				break
 			}
 			if a, b := sortedBatch(bs[0]), sortedBatch(bs[1]); !reflect.DeepEqual(a, b) {

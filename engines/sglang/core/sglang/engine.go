@@ -336,6 +336,7 @@ func (e *Engine) Schedule(now engine.Time) (engine.Batch, error) {
 	if l.Fast != nil {
 		f.steady, f.totals = e.fastSplit(&b, l)
 		f.listed, e.fastListed = e.fastListed, nil
+		f.ordinal, e.delta.ordinal = e.delta.ordinal, nil
 	} else {
 		var sts []*scripted
 		b.Reqs, sts = e.scheduled(l.Forward)
@@ -432,7 +433,7 @@ func (e *Engine) Complete(id engine.BatchID, o engine.Outcome, end engine.Time) 
 	}
 	if e.delta.on {
 		if c.Fast != nil {
-			e.coverFast(f, c.Fast.Except, &res)
+			e.coverFast(f, c.Fast.Except, accepted, &res)
 		} else {
 			e.cover(f, &res)
 		}

@@ -84,6 +84,20 @@ func specCases(t *testing.T, seeds int) []deltaCase {
 		for s := 0; s < seeds; s++ {
 			out = append(out, deltaCase{name: fmt.Sprintf("%s/seed%d", name, s), cfg: c, seed: int64(len(out)*7919 + s + 17)})
 		}
+		if c.PageSize == 1 && !strings.HasPrefix(name, "hybrid") {
+			// The same configuration over pages: the event-driven path holds verifies only there.
+			paged := c
+			paged.PageSize = 4
+			for s := 0; s < seeds; s++ {
+				out = append(out, deltaCase{name: fmt.Sprintf("%s-paged/seed%d", name, s), cfg: paged, seed: int64(len(out)*7919 + s + 17)})
+			}
+			// Long and short of KV: verifies extend pages under pressure, retract and re-form.
+			for _, kv := range []int{512, 384} {
+				long := paged
+				long.MaxTotalNumTokens = min(paged.MaxTotalNumTokens, kv)
+				out = append(out, deltaCase{name: fmt.Sprintf("%s-paged-long%d", name, kv), cfg: long, seed: int64(len(out)*7919 + 17), long: true})
+			}
+		}
 	}
 	if len(out) == 0 {
 		t.Fatal("no recorded speculative configuration")
@@ -124,9 +138,11 @@ func driverOutcome(rule engine.SteadyOutcome) func(engine.Batch) engine.Outcome 
 // THEN every pass's batch, price (from width totals and the drafter's pass totals) and result,
 // and the scheduler state at random steps, are equal; steady drafters are covered, a drafter
 // that stays steady never leaves and re-joins in one pass (the engine advances it by what its
-// results committed, as the reader does), and covered drafters emit their accepted drafts.
+// results committed, as the reader does), covered drafters emit their accepted drafts, the
+// scheduler runs verifies by its event-driven path, and every window of passes it promises
+// (engine.SteadyWindow) holds.
 func TestDeltaEngineEqualsFullEngineUnderSpeculation(t *testing.T) {
-	passes, covered, rejoined, multi := 0, 0, 0, 0
+	passes, covered, rejoined, multi, fast, promised := 0, 0, 0, 0, 0, 0
 	for i, c := range specCases(t, 2) {
 		for _, overlap := range []bool{false, true} {
 			if !servedLoop(c, overlap) {
@@ -160,6 +176,14 @@ func TestDeltaEngineEqualsFullEngineUnderSpeculation(t *testing.T) {
 					if delta.Steady == nil {
 						return
 					}
+					// A steady drafter is listed only when its result is not the covered one: it
+					// finished, or the result skipped it.
+					for _, id := range delta.Steady.Except {
+						_, emitted := full.Emitted[id]
+						if emitted && !slices.ContainsFunc(full.Finished, func(f engine.Finished) bool { return f.ID == id }) {
+							t.Fatalf("%s: steady drafter %s emitted %d, did not finish, and was not covered", c.name, id, full.Emitted[id])
+						}
+					}
 					for id, n := range full.Emitted {
 						_, listed := delta.Emitted[id]
 						if !listed && n > 1 {
@@ -170,12 +194,13 @@ func TestDeltaEngineEqualsFullEngineUnderSpeculation(t *testing.T) {
 			}
 			// One carry per twin: the delta twin's outcome is the same rule over the same batch.
 			kit.outcome = driverOutcome(rule)
-			p, cv, _, _ := runTwins(t, c, kit)
-			passes, covered = passes+p, covered+cv
+			p, cv, f, w := runTwins(t, c, kit)
+			passes, covered, fast, promised = passes+p, covered+cv, fast+f, promised+w
 		}
 	}
-	if covered == 0 || multi == 0 || rejoined != 0 {
-		t.Fatalf("%d passes, %d steady drafters, %d covered results of accepted drafts, %d re-joined in one pass", passes, covered, multi, rejoined)
+	if covered == 0 || multi == 0 || rejoined != 0 || fast == 0 || promised == 0 {
+		t.Fatalf("%d passes, %d steady drafters, %d covered results of accepted drafts, %d re-joined in one pass, %d event-driven passes, %d promised",
+			passes, covered, multi, rejoined, fast, promised)
 	}
-	t.Logf("%d passes, %d steady drafters, %d covered results of accepted drafts", passes, covered, multi)
+	t.Logf("%d passes, %d steady drafters, %d covered results of accepted drafts, %d event-driven passes, %d promised", passes, covered, multi, fast, promised)
 }
