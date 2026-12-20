@@ -196,6 +196,16 @@ func (o *Ops) Context(l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op
 		ld.Longest = max(ld.Longest, ctx)
 		*n += int64(r.Scheduled)
 	}
+	if v := &s.Verifies; v.Count > 0 { // the same sums over verifies stated by width totals
+		w := int64(v.RowWidth())
+		ld, n := &large, &nLarge
+		if int(w) <= s.DecodeThreshold {
+			ld, n = &small, &nSmall
+		}
+		ld.Context += w * v.Context
+		ld.Longest = max(ld.Longest, int64(v.Longest))
+		*n += int64(v.Count) * w
+	}
 	if nSmall > 0 {
 		dst = append(dst, attn(nSmall, 1, small))
 	}

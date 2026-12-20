@@ -62,6 +62,14 @@ type Shape struct {
 	DecodeThreshold int
 	Decodes         kernel.DecodeTotals
 	Prefill         []kernel.ReqShape
+	// Verifies are the batch's speculative verifies stated by width totals (kernel.Batch.Decodes at
+	// a RowWidth above one): Count requests each scheduling Width rows on a context it has computed,
+	// Context the sum of their contexts after the verify, Longest the longest. An operator prices
+	// them exactly as it prices the same requests listed in Prefill (Scheduled Width, Computed the
+	// context less Width): its sums over Prefill are order-free whole numbers, so the two agree bit
+	// for bit. Only Count, Width, Context and Longest are meaningful; Bounded, Rows and Draft are not
+	// read by any operator (a listed verify reads no bound). Zero Count: none.
+	Verifies kernel.DecodeTotals
 }
 
 // Problem is one problem a layer runs: its kernel_impls row (an index into Lowerer.Rows), its

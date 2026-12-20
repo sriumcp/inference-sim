@@ -7,6 +7,7 @@
 package attention
 
 import (
+	"fmt"
 	"math"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -35,6 +36,15 @@ func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Pro
 			continue
 		}
 		bp, qp, kp = bp+1, qp+n, kp+c+n
+	}
+	// Verifies by width totals: each is a listed request of Width rows on a computed context, so
+	// a prefill-group member (Width is above queryWidth); its context sum is Context.
+	if v := &s.Verifies; v.Count > 0 {
+		n := int64(v.RowWidth())
+		if n <= queryWidth {
+			return dst, fmt.Errorf("layer 5 (operators): verifies of width %d stated as wide rows", n)
+		}
+		bp, qp, kp = bp+int64(v.Count), qp+int64(v.Count)*n, kp+v.Context
 	}
 	var flags uint32
 	if !l.Eager && s.Launch == plan.LaunchGraph {

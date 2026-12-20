@@ -458,8 +458,18 @@ func (c *Core) read(b kernel.Batch) {
 		c.bounded = append(c.bounded, 0)
 	}
 	d := kernel.DecodeTotals{Count: b.Decodes.Count, Context: b.Decodes.Context, Longest: b.Decodes.Longest, Bounded: c.bounded}
+	// Verifies stated by width totals (kernel.DecodeTotals.Width above one) are priced as the same
+	// requests listed would be: as wide rows (op.Shape.Verifies), never folded into the one-token
+	// decoders.
+	var v kernel.DecodeTotals
+	if w := b.Decodes.RowWidth(); w > 1 {
+		v = kernel.DecodeTotals{Count: d.Count, Context: d.Context, Longest: d.Longest, Width: w}
+		clear(c.bounded)
+		d = kernel.DecodeTotals{Bounded: c.bounded}
+	}
 	c.prefill = c.prefill[:0]
-	tokens, tail := b.Decodes.Count, b.Decodes.Count
+	tokens := b.Decodes.Count * b.Decodes.RowWidth()
+	tail := tokens
 	for _, r := range b.Reqs {
 		tokens += r.Scheduled
 		if r.TailRows > 0 {
@@ -487,7 +497,7 @@ func (c *Core) read(b kernel.Batch) {
 			DraftPaddedTokens: b.DraftPaddedTokens, SkipDrafts: b.SkipDrafts,
 			TailFrom: b.TailFrom, TailTokens: tail, TailPadTokens: b.TailPadTokens, SMBudget: b.SMBudget,
 			Launch: c.launchOf(b, padded), LaunchDelta: c.launchDelta(padded)},
-		DecodeThreshold: b.DecodeThreshold, Decodes: d, Prefill: c.prefill,
+		DecodeThreshold: b.DecodeThreshold, Decodes: d, Prefill: c.prefill, Verifies: v,
 	}
 	c.env = motif.Env{Chip: c.in.Chip, Fabric: c.in.Fabric, SMs: sms}
 	c.ctx = dispatch.Ctx{Launch: c.shape.Launch, SMs: int32(sms), Options: c.in.Options}
