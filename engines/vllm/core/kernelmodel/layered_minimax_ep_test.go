@@ -73,6 +73,7 @@ func TestLayeredMiniMaxEPStepMatchesTheRound3Recipe(t *testing.T) {
 	m := openEP(t, strings.ReplaceAll(minimaxEPScenarioDoc, "TP", "8"))
 	low := m.Lowered()
 	recipe := withoutEagerHost(low.Plan) // round 3 predates the eager custom ops' Python
+	round3Host(&recipe)                  // and counts two pieces a layer, 12 glue frames and the FA pair
 	even, err := m.layered.core(&recipe)
 	if err != nil {
 		t.Fatal(err)

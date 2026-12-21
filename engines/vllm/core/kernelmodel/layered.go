@@ -50,13 +50,13 @@ import (
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/cache"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fa3"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fa4"
-	"github.com/inference-sim/inference-sim/engines/vllm/kernels/xqa"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fixed"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fp8linear"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/inductor"
 	mlarules "github.com/inference-sim/inference-sim/engines/vllm/kernels/mla"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/moe"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/scaledmm"
+	"github.com/inference-sim/inference-sim/engines/vllm/kernels/xqa"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 )
 

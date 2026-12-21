@@ -75,6 +75,7 @@ func TestLayeredMiniMaxStepMatchesTheRound3Recipe(t *testing.T) {
 	}
 	low := m.Lowered()
 	recipe := withoutEagerHost(low.Plan) // round 3 predates the eager custom ops' Python
+	round3Host(&recipe)                  // and counts two pieces a layer, 12 glue frames and the FA pair
 	core, err := m.layered.core(&recipe)
 	if err != nil {
 		t.Fatal(err)

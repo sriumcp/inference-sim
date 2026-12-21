@@ -40,6 +40,9 @@ type forwardBuilder struct {
 	// arch is the rows' target architecture and kvBytes the KV cache's element bytes (plan.Cache).
 	arch    string
 	kvBytes float64
+	// eagerAttention, when a layer sets it, replaces hostEagerAttention (the FA pair) in the plan's
+	// host actions: the backend's own count of an attention layer's split operations.
+	eagerAttention *plan.HostCount
 }
 
 // join marks the last entry as the start of an overlap region (plan.LoweredLayer.Join).
@@ -303,6 +306,7 @@ func (f *forwardBuilder) minimaxAttention(d int) (forwardRow, units.QuantFormat,
 	xqa := b == backendFlashInfer && f.arch == "sm_90a" && f.kvBytes == 1 &&
 		(f.eng.UseTRTLLMAttention == nil || *f.eng.UseTRTLLMAttention) && d >= 16 && d <= 256 && d%16 == 0
 	if xqa {
+		f.eagerAttention = &hostEagerAttentionXQA
 		return rowXQA, fp8CacheFormat, plan.DtypeFP8, nil
 	}
 	return rowFA3, bf16Format, plan.DtypeBF16, nil

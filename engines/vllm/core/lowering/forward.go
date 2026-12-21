@@ -26,12 +26,12 @@ type forwardRow struct {
 // selections are cited at each kernel's Layer 4 rule in engines/vllm/kernels and
 // substrate/kernel/layered/dispatch).
 var (
-	rowCublas     = forwardRow{plan.PrimGEMM, "cublas", "cublasLtMatmul[precompiled]"}
-	rowInductor   = forwardRow{plan.PrimElementwise, "pytorch", "inductor[triton-jit]"}
-	rowKVWrite    = forwardRow{plan.PrimElementwise, "vllm-csrc", "_C.reshape_and_cache_flash"}
-	rowFA3        = forwardRow{plan.PrimAttentionDecode, "vllm-flash-attn", "_vllm_fa3_C.fwd"}
+	rowCublas   = forwardRow{plan.PrimGEMM, "cublas", "cublasLtMatmul[precompiled]"}
+	rowInductor = forwardRow{plan.PrimElementwise, "pytorch", "inductor[triton-jit]"}
+	rowKVWrite  = forwardRow{plan.PrimElementwise, "vllm-csrc", "_C.reshape_and_cache_flash"}
+	rowFA3      = forwardRow{plan.PrimAttentionDecode, "vllm-flash-attn", "_vllm_fa3_C.fwd"}
 	// rowXQA is the FlashInfer backend's SM90 decode (forward_arch.go minimaxAttention).
-	rowXQA = forwardRow{plan.PrimAttentionDecode, "flashinfer", "xqa_batch_decode_with_kv_cache"}
+	rowXQA        = forwardRow{plan.PrimAttentionDecode, "flashinfer", "xqa_batch_decode_with_kv_cache"}
 	rowOAIMoE     = forwardRow{plan.PrimMoEGroupedGEMM, "triton_kernels", "matmul_ogs[jit]"}
 	rowMarlinMoE  = forwardRow{plan.PrimMoEGroupedGEMM, "vllm-csrc", "_moe_C.moe_wna16_marlin_gemm[ptx-jit]"}
 	rowARNorm     = forwardRow{plan.PrimAllReduce, "flashinfer", "trtllm_allreduce_fusion"}
@@ -69,8 +69,19 @@ var (
 	hostChainPerRequest  = plan.HostCount{Ops: 20}
 	hostUpdate           = plan.HostCount{Ops: 20}
 	hostUpdatePerRequest = plan.HostCount{Ops: 6}
-	hostPieceGlue        = plan.HostCount{Ops: 1, Frames: 12}
+	hostPieceGlue        = plan.HostCount{Ops: 1, Frames: 10}
 	hostEagerAttention   = plan.HostCount{Ops: 20, Frames: 21}
+	// hostEagerAttentionXQA is one attention layer's split operations on the FlashInfer backend with
+	// XQA decode (sm90, fp8 cache), read line by line at 3b3ffc97 with FlashInfer 0.7.6.post1, torch
+	// 2.14.0 and CPython 3.14 (attrib/host_counts_l6.json attn.forward_flashinfer_xqa, which lists every
+	// frame and binding), net of the two launches' own frames: the split group's inlined function
+	// (compilation/codegen.py:64-89); the attention half (OpOverload.__call__, the 8 wrapper and context
+	// frames of attention.py:845-878, FlashInferImpl.forward flashinfer.py:2613-3240 with its helpers,
+	// two Enum property reads of two frames each, Tensor.split through torch._VF, and FlashInfer's two
+	// @flashinfer_api auto-dump wrappers of 5 frames each, api_logging.py:2343-2373) 50 frames, 1 dispatch
+	// and 58 metadata or view bindings; the KV-update half (attention.py:805-827, flashinfer.py:3327-3380)
+	// 10 frames, 2 dispatches and 2 views. A one-request decode reads 2 more strides (torch_utils.py:168-180).
+	hostEagerAttentionXQA = plan.HostCount{Ops: 3, Views: 60, Frames: 61}
 )
 
 // hostAdmission is one prompt token's render-path work at 3b3ffc97 for a text prompt (a
@@ -95,7 +106,7 @@ var hostAdmission = plan.AdmissionCounts{Encode: 1, Serial: 4}
 // does not lower yet leaves Forward empty, and the layered core refuses the pool naming Layer 6.
 func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, tp, pp, ep int, arch string, sp *SamplerPath) error {
 	var layer layerFunc
-	pieces := 0 // the piecewise graph's pieces; 0: two per layer plus one (attention split ops)
+	pieces := 0 // the piecewise graph's pieces; 0: one per layer plus one (attention split ops)
 	switch g.Global.Architecture {
 	case "GptOssForCausalLM":
 		layer = gptOssLayer
@@ -155,11 +166,11 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 	}
 	f := &forwardBuilder{entry: entry, H: H, tp: tp, ep: max(ep, 1), eng: eng, extra: extra, eagerMin: eagerMin, mxfp4: mxfp4Library(p.MoE.Experts),
 		arch: arch, kvBytes: p.Cache.ElementBytes, last: func() *plan.LoweredLayer {
-		if len(p.Forward) == 0 {
-			return nil
-		}
-		return &p.Forward[len(p.Forward)-1]
-	}}
+			if len(p.Forward) == 0 {
+				return nil
+			}
+			return &p.Forward[len(p.Forward)-1]
+		}}
 	for i, id := range stack {
 		kind := kinds[id]
 		if kind == nil {
@@ -201,7 +212,16 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		return err
 	}
 	if pieces == 0 {
-		pieces = 2*len(stack) + 1
+		// A layer's split ops (the KV update and the attention) form one split group, so the graph
+		// has a piece before each layer's group and one after the last: split_graph keeps consecutive
+		// splitting ops together (compilation/backends.py:562-573@3b3ffc97; Attention.forward issues
+		// the two back to back, attention.py:612-631) and folds a lone torch.empty between them into
+		// the piece before (:423-460, the MLA layer's output buffer, mla_attention.py:1075).
+		pieces = len(stack) + 1
+	}
+	eagerAttention := hostEagerAttention
+	if f.eagerAttention != nil {
+		eagerAttention = *f.eagerAttention
 	}
 	commit := blisvllm.Upstream.Commit
 	p.Forward = append(p.Forward, plan.LoweredLayer{Layer: last, Role: plan.RoleHost, Eager: true,
@@ -218,7 +238,7 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 	// layered host role refuses it.
 	p.HostActions = plan.HostActions{Async: eng.AsyncScheduling == nil || *eng.AsyncScheduling,
 		Chain: hostChain, ChainPerRequest: hostChainPerRequest, Update: hostUpdate, UpdatePerRequest: hostUpdatePerRequest,
-		Pieces: pieces, PieceGlue: hostPieceGlue, EagerAttention: hostEagerAttention, Admission: hostAdmission}
+		Pieces: pieces, PieceGlue: hostPieceGlue, EagerAttention: eagerAttention, Admission: hostAdmission}
 	return nil
 }
 

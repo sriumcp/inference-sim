@@ -37,7 +37,8 @@ pools:
 
 // GIVEN round 3's frozen step prices of gpt-oss-120b at TP 1-8 (31 batches each: decode, prefill
 // and mixed; the pin recipe composed max(G, H + chain, update))
-// WHEN the vLLM engine builds the layered core for the same deployment and prices each batch
+// WHEN the vLLM engine builds the layered core for the same deployment and prices each batch on round
+// 3's host counts (round3Host: the pin has one piece a layer plus one and 10 glue frames)
 // THEN the step time is within 3% of round 3's on every batch: the layers compose to the recipe's
 // step, the remaining gap being the MoE routing's expected value (round 3 averaged five random
 // draws).
@@ -76,7 +77,7 @@ func TestLayeredStepMatchesTheRound3Recipe(t *testing.T) {
 				}
 				reqs = append(reqs, kernel.ReqShape{Scheduled: b[0], Computed: b[1], PromptLen: prompt})
 			}
-			got := float64(m.StepTimeOfShapes(reqs)) * 1e-6 // ticks are microseconds
+			got := kernelmodel.StepTimeOnRound3Host(t, m, reqs) // on round 3's host counts (round3Host)
 			e := got/st.T - 1
 			errs = append(errs, e)
 			worst = math.Max(worst, math.Abs(e))
