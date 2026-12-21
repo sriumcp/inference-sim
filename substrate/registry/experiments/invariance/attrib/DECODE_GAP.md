@@ -372,3 +372,15 @@ bs16: output tput goes from −9.1% to +3.3%. bs1 and bs8 overshoot slightly (�
   rest of the step is short too: TTFT is already −20% at base, in every variant. Round 3's over-priced stand-in hid a
   shortfall outside the experts role. The roles that change are the experts alone.
 - **SGLang Kimi** bs1/bs8 overshoot by about 1 point beyond base after stripes.
+
+**Joint fit, this branch with A9b on.** I ran `r4fit/run_variant.py` with the stripes kernel checkpoint (`a9b_stripes_ckpt.py`:
+524 of 525 rows; Humming has no kernel rows). The amendment-5 rules are unchanged. Results:
+`r4fit/results/fit-r4-joint-moe-full.json`.
+
+- No terms are kept, so the joint θ is r11a.
+- Kernel S2 median is 0.1571; the moe group is 0.1505.
+- e2e CV is 0.0859, with LOFO equal to LOVO at r11a.
+- Dev mean4 is 0.069 for gpt-oss IX, 0.107 for DSV4, 0.148 for MiniMax and 0.156 for gpt-oss CI.
+
+The scoreable set is larger than in §11: DSV4 has 21 cells, up from 12, because its v0.25.1 cells now replay. So 0.0859 is
+not directly comparable to §11's 0.0772.
