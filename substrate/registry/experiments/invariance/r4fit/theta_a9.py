@@ -127,7 +127,7 @@ def cmd_fit(a):
     preds = {}
     f, preds["in"] = fit_rows(D, L, sig, w, allr, allr, log=log)
     m = f.m
-    z = f.theta
+    z = np.clip(f.theta, m.lo, m.hi)   # the fitter prices at the clamped θ (soft wall beyond the bounds)
     for split in ("S1", "S2"):
         p = np.full(len(D), np.nan)
         for k in range(3):
@@ -161,7 +161,6 @@ def write_overlay(theta_full):
         e = copy.deepcopy(e)
         if n in theta_full and e.get("fitted"):
             e["value"] = float(math.exp(theta_full[n]) / unit_si(e["units"]))
-            e["method"] = "measured"
             e["rationale"] = (f"PREREG3 amendment 9 kernel-only refit (r4fit/theta_a9.py, r4fit/results/theta-a9.json): "
                               f"exp(theta) with theta = {theta_full[n]:.4f} (log, SI).")
             src = [s for s in e.get("sources", []) if s.get("role") != "primary"]
@@ -233,6 +232,7 @@ def cmd_diagnose(a):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["fit", "diagnose"])
+    ap.add_argument("cmd", choices=["fit", "diagnose", "overlay"])
     a = ap.parse_args()
-    {"fit": cmd_fit, "diagnose": cmd_diagnose}[a.cmd](a)
+    {"fit": cmd_fit, "diagnose": cmd_diagnose,
+     "overlay": lambda _: write_overlay(json.load(open(OUT))["theta"])}[a.cmd](a)

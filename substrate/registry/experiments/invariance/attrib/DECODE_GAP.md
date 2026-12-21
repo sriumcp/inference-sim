@@ -807,3 +807,72 @@ Tests: `TestNvjetTilesAreInTheCandidateSet`, `TestNvjetSmallMLaws` (20000 random
 16 of 16 mutants are killed. Byte gate, fast path, allmotifs and the §2.9 laws pass. The 4
 `internal/layeredfast` failures are on the base as well: the Qwen3.5 families are not held, and
 DeepSeek-V4 is refused on Humming. R10 holds: today's core is untouched.
+
+## 17. bw_sm and the launch floor made physical: PREREG3 amendment 9 (exp/r4-theta, base r4-cublas 84a69d501 + r4-int)
+
+**Cause, on the r11a kernel rows** (`r4fit/theta_a9.py diagnose`; the amendment gives the details).
+
+- **bw_sm is an unidentified cap, not a confound.** At 0.79 TB/s it binds on 19 of 34,964 rows. Holding it
+  at the L1 port (253 GB/s) costs 0.02% of the loss and moves no other term. One lowering gap pulls it up:
+  FA4 attention, whose rows have fewer active CTAs than they stream with.
+- **t_launch + c_cta = 3.12 µs is a family compromise.**
+  - The loss gradient splits exactly between rep_k = 1 graph rows and rep_k ≥ 4 rows.
+  - Tiny kernels at rep_k 5-10 run in 1.3-1.7 µs.
+  - Module rows need about 3 µs per launch, because 81% of the lowered launches carry dep = 0. Their serial
+    latency path is unlowered.
+  - The eager rows alone fit an 8 µs floor.
+  - A per-replay GPU cost and a separate per-wave cost for simple kernels were tested. Neither lowers the floor.
+
+**Refit** (kernel rows only, r11a sample and procedure, amendment-9 bands as hard bounds):
+
+| term | r11a | A9 |
+|---|---|---|
+| bw_sm | 789 GB/s | 253 GB/s (bound) |
+| t_launch | 2.15 µs | 1.50 µs (bound) |
+| c_cta | 0.97 µs | 1.20 µs (bound) |
+| lat | 0.196 µs | 0.213 µs |
+| link_alpha | 0.33 µs | 0.43 µs |
+| p | 6.55 | 5.39 |
+| eps_cc | 0.79 | 0.89 |
+| sfu_rate | 1.92e12/s | 2.17e12/s |
+| eps_bf16 | 0.906 | 0.872 |
+| comm_bw_sm | 306 GB/s | 336 GB/s |
+
+Every other term moves by less than 0.03 in log. The one-wave floor is 3.12 -> 2.70 µs.
+
+**Kernel S2** (K1, pooled): 0.1571 -> 0.1544, and S1 0.1548 -> 0.1518, so rule 5.3(b) holds. Per group:
+- worse: attention +0.027, linear +0.019;
+- better: comm_misc -0.022, gemm -0.020.
+
+K3 now fails: three terms sit at their band edges. That marks the structure gaps above.
+
+**e2e** (51 like-for-like dev cells; round-4 held-out models excluded; layered core; median |err| for
+TTFT / ITL / TPOT / tput, in %):
+
+| source | family | r11a | A9 |
+|---|---|---|---|
+| inferencex | gpt-oss-120b | 6.3 / 8.8 / 6.6 / 6.3 | 6.9 / 9.8 / 7.9 / 7.7 |
+| inferencex | minimax-m2.5 | 22.0 / 6.8 / 7.9 / 8.7 | 22.7 / 10.0 / 11.0 / 12.7 |
+| vllm-ci-perf | gpt-oss-120b | 47.6 / 6.1 / 5.1 / 3.5 | 47.5 / 4.3 / 3.1 / 1.7 |
+
+The four-metric mean goes from 7.33 to 8.53 (+1.2 points).
+- gpt-oss InferenceX ITL bias is removed: the signed median goes from +6.7% to -0.1%. Its spread widens.
+- MiniMax TP4's existing small-M under-price (RESIDUAL_TRIAGE §0.6) deepens: ITL goes from -6.8% to -10.0%.
+- The rest of the dev cells (DeepSeek-V4, MiniMax-M3, Kimi and the SGLang rows) were not like-for-like or
+  had no measured rows in this scoring set, so they are not scored here.
+
+**Layer 4** (`TestArgminAtOverlayTheta`, 1264 shapes):
+
+| band | measure | rule | argmin at r11a | argmin at A9 |
+|---|---|---|---|---|
+| M ≤ 16 | grid / split / err | 77% / 92% / 0.123 | 13% / 73% / 0.166 | 13% / 73% / 0.146 |
+| M 17-64 | grid / split / err | 45% / 96% / 0.098 | 7% / 79% / 0.154 | 7% / 81% / 0.109 |
+
+The argmin still does not reproduce cuBLAS, so the rule stays (amendment 9 rule 4).
+- At 253 GB/s the HBM cap is still reached at 17 CTAs.
+- cuBLAS fills the SMs because nvjet's achieved rate is 65-78 GB/s per CTA (§16), but the kernel rows refuse a
+  chip-wide bw_sm that low: the loss rises by +2,541 at 80 GB/s.
+- Per-SM bandwidth is a property of each kernel: bytes in flight per SM divided by lat (COEFFICIENTS P7).
+  Principled split-K selection needs that field in the GEMM motif (L3), not a smaller θ.
+- The splitKreduce launch now prices at about 2.7 µs, against 1.6 measured. The rest of the gap is the
+  dep = 0 lowering gap, not θ.
