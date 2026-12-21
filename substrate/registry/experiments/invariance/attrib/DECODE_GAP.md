@@ -452,6 +452,39 @@ Open: the mechanism, from the 0.1.20 mainloop (dequant on the consumer path, the
 kernel rows for the θ fit (owner exp/r4-fit). No FA3-MLA timing at these shapes was found: vLLM's FLASH_ATTN_MLA PR posts
 no table, and the FA3 repository publishes no MLA decode table.
 
+**Conformance at the pin, and what the shapes say.** The Chord rows are a valid kernel-row test of the 0.1.20 motif.
+The diff from 0.1.18 (sdist sha256 be9ec9c6…7b74) to 0.1.20 (40c1fc66…f838b) touches three things on sm90:
+
+- the short-K indexed MoE path (`sm90_policies.py`), which needs `use_packed_k_layout`, and that requires 8-bit
+  activations (`transform.py:483`);
+- skipping padded K (`humming.cuh`, `wgmma.cuh`), which needs PadShape.K > 0, and Kimi's K of 7168 and 256 carry none;
+- register indices, for UMMA only (`scheduler.cuh`).
+
+#155, between 7ec54ed and 0.1.18, changes `tune/sm100.py` only. The bf16 x int4 sm90 indexed path is therefore unchanged.
+
+The shapes discriminate:
+
+- **gate_up** runs at about 450-466 TFLOPS under both TP8 (N 512) and EP8 (N 4096, K 7168), so N does not matter. The
+  layered price is a flat 0.65-0.69 of measured at every size, including 1024 tokens, which is memory-bound (816 MB in
+  307 µs is 2.7 TB/s, against the motif's 4.1). That is a rate miss, in HBM and tensor alike, not a per-tile cost.
+- **down** reaches 458 TFLOPS at EP8's K 2048 but 252 at TP8's K 256, and its ratio worsens with tokens (0.60 to 0.43).
+  So it carries an extra cost per short-K tile: about 3.4 µs per tile per CTA beyond the K-2048 rate, at 8192 tokens.
+
+Ruled out: L2 reuse (m-major raster), and a per-tile chain under occupancy 2 (it moves no price). The serial CUDA-core
+dequant is already summed with tensor work (`waves.go`: ILP 1 gives tc + cc).
+
+Marlin does not share the miss. Its motif is fitted against 525 measured vLLM rows (moe group S2 0.15), and gpt-oss on
+Marlin scores 1.05. So the cause is in the Humming motif or its Layer 4 inputs, not a generic dequant-in-register cost.
+
+Open, in order:
+
+1. Humming's smem estimate and occupancy against the JIT kernel's real smem. Does down really fit 2 CTAs per SM with its
+   epilogue staging?
+2. The epilogue: per-tile fp32-to-bf16 conversion and the scattered row store in the non-WS loop.
+3. The wgmma RS rate at n = block_m (96).
+
+No pricing change yet, so nothing is rescored.
+
 **Earlier reading (superseded above).** At decode, MLA attention reads the replicated latent cache (78 GB per b128
 step) at about 4.0 TB/s. The FA3 dv=512 path's per-block compute (about 1.6-1.8 µs serial, the QK at N=64 being shared-memory-bound) is below its
 per-SM HBM share (about 2.2 µs), so near-floor is what the kernel's structure gives. The motif's ILP credit only overlaps
