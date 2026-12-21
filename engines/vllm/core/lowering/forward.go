@@ -30,6 +30,8 @@ var (
 	rowInductor   = forwardRow{plan.PrimElementwise, "pytorch", "inductor[triton-jit]"}
 	rowKVWrite    = forwardRow{plan.PrimElementwise, "vllm-csrc", "_C.reshape_and_cache_flash"}
 	rowFA3        = forwardRow{plan.PrimAttentionDecode, "vllm-flash-attn", "_vllm_fa3_C.fwd"}
+	// rowXQA is the FlashInfer backend's SM90 decode (forward_arch.go minimaxAttention).
+	rowXQA = forwardRow{plan.PrimAttentionDecode, "flashinfer", "xqa_batch_decode_with_kv_cache"}
 	rowOAIMoE     = forwardRow{plan.PrimMoEGroupedGEMM, "triton_kernels", "matmul_ogs[jit]"}
 	rowMarlinMoE  = forwardRow{plan.PrimMoEGroupedGEMM, "vllm-csrc", "_moe_C.moe_wna16_marlin_gemm[ptx-jit]"}
 	rowARNorm     = forwardRow{plan.PrimAllReduce, "flashinfer", "trtllm_allreduce_fusion"}
@@ -56,7 +58,7 @@ var (
 var allRows = []forwardRow{rowCublas, rowInductor, rowKVWrite, rowFA3, rowOAIMoE, rowMarlinMoE, rowARNorm, rowCustomAR,
 	rowEmbedding, rowGather, rowTritonEW, rowMoERouting, rowActAndMul, rowAten, rowLamportQK, rowFP32Router,
 	rowCuteDSLLinear, rowFISampler, rowTritonMoE, rowTileLang, rowDeepGEMM, rowFlashMLA, rowAttnAux, rowHumming, rowFICutlassMoE,
-	rowTritonRecur, rowFIGDN, rowGemmaNorm}
+	rowTritonRecur, rowFIGDN, rowGemmaNorm, rowXQA}
 
 // Host-action counts of the serve loop at 3b3ffc97, each one framework action (t_pyop), as the pin
 // recipe counts them (step/recipes/vllm-0.35.0.py:1160 HOST_COUNTS; step/shared.py:309
@@ -151,7 +153,8 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		// custom op runs its Python body (cuda_graph.py:230-325 falls through to the runnable).
 		eagerMin = int(p.Graphs.Ceiling) + 1
 	}
-	f := &forwardBuilder{entry: entry, H: H, tp: tp, ep: max(ep, 1), eng: eng, extra: extra, eagerMin: eagerMin, mxfp4: mxfp4Library(p.MoE.Experts), last: func() *plan.LoweredLayer {
+	f := &forwardBuilder{entry: entry, H: H, tp: tp, ep: max(ep, 1), eng: eng, extra: extra, eagerMin: eagerMin, mxfp4: mxfp4Library(p.MoE.Experts),
+		arch: arch, kvBytes: p.Cache.ElementBytes, last: func() *plan.LoweredLayer {
 		if len(p.Forward) == 0 {
 			return nil
 		}

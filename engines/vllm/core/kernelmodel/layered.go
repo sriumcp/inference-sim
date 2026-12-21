@@ -50,6 +50,7 @@ import (
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/cache"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fa3"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fa4"
+	"github.com/inference-sim/inference-sim/engines/vllm/kernels/xqa"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fixed"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fp8linear"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/inductor"
@@ -96,23 +97,34 @@ func layers(p *plan.PoolPlan) (layered.Layers, error) {
 		Facts:    moe.Facts{Next: motifs.FactFree{}},
 		Costs:    motifs.Coster{},
 		Prices:   waves.Pricer{},
-		Dispatch: kgdn.Chooser{Next: kcsa.Chooser{Next: rules.Chooser{mlarules.Set(), fa3.Set(), cache.Set(), allreduce.Set(), moe.Rules(), ncclsel.Set(), cublas.Set(), fp8linear.Rules(), fixed.Set(), fimoe.Set(), fa4.Set(), scaledmm.Set(), inductor.Set(), rules.Streaming}}},
+		Dispatch: kgdn.Chooser{Next: kcsa.Chooser{Next: rules.Chooser{mlarules.Set(), fa3.Set(), cache.Set(), allreduce.Set(), moe.Rules(), ncclsel.Set(), cublas.Set(), fp8linear.Rules(), fixed.Set(), fimoe.Set(), fa4.Set(), xqa.Set(), scaledmm.Set(), inductor.Set(), rules.Streaming}}},
 		Ops:      ops,
 	}, nil
 }
 
 // options are the library options the plan resolves. FA3's ahead-of-time scheduling is on unless
 // the model's attention layers use more than one window configuration (the metadata builder's
-// aot_schedule, vllm/v1/attention/backends/flash_attn.py:871-891@3b3ffc97).
+// aot_schedule, vllm/v1/attention/backends/flash_attn.py:871-891@3b3ffc97). A forward on XQA carries
+// the block table's KV tiles: its max_seq_len is the table's columns times the page
+// (flashinfer/xqa.py:361-363@f0f9df2b), the columns cdiv(max_model_len, block_size)
+// (vllm/v1/core/single_type_kv_cache_manager.py:145-167, kv_cache_interface.py:889-908@3b3ffc97).
 func options(p *plan.PoolPlan) uint64 {
 	windows := map[int]bool{}
+	var o uint64
 	for i := range p.Forward {
-		if p.Forward[i].Role == plan.RoleAttention {
-			windows[p.Forward[i].Shape.Window] = true
+		l := &p.Forward[i]
+		if l.Role != plan.RoleAttention {
+			continue
+		}
+		windows[l.Shape.Window] = true
+		if l.KernelImpl.Library == xqa.Library && l.KernelImpl.Variant == xqa.Variant && p.PageTokens > 0 {
+			page := int64(p.PageTokens)
+			seq := (int64(p.MaxContext) + page - 1) / page * page
+			o |= uint64(min((seq+xqa.Tile-1)/xqa.Tile, int64(xqa.OptionTilesMask))) << xqa.OptionTilesShift
 		}
 	}
 	if len(windows) == 1 {
-		return fa3.OptionAOT
+		o |= fa3.OptionAOT
 	}
-	return 0
+	return o
 }

@@ -73,7 +73,7 @@ func TestTritonExpertsMonotoneInTokens(t *testing.T) {
 	prev := map[string][2]float64{}
 	var prevCfg moe.TunedTile
 	for m := 1; m <= 4096; m = m*5/4 + 1 {
-		o, probs := lower(t, minimaxEntry(4), []plan.KernelImpl{rowRouting, rowAct, rowQuant}, [2]float64{float64(m), 0})
+		o, probs := lower(t, minimaxEntry(4), tritonRows, [2]float64{float64(m), 0})
 		h := r3.NewHarness(t, o.Rows(), rules.Chooser{moe.Rules(), streamSet})
 		ws := tritonWorks(t, h, probs, me)
 		cfg, _ := moe.SelectTritonConfig(int64(m), mmExperts, mmInter/4, 128)

@@ -491,6 +491,26 @@
     },
     {
       "primitive": "attention.decode",
+      "selection": "attention backend FLASHINFER decode on SM90 (XQA: flashinfer_xqa_batch_decode_with_kv_cache, mha_sm90 on an fp8 cache)",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "xqa_batch_decode_with_kv_cache",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/flashinfer_xqa_binding.cu blob 5d187cd98a4d04bc23b9658374e077e0bd5ae4f5",
+        "csrc/xqa/mha_sm90.cu blob 4a70ba8805fab3a4107a2324f4d690343123c635",
+        "csrc/xqa/xqa_wrapper.cu blob 48e017a98b788124d55c7771329d6c3d6b833b86",
+        "flashinfer/xqa.py blob cff19d1331472faa7f828aff9c2dce62e3abd61a"
+      ],
+      "code_hash": "1e5d67a88d5051446e79dd1d17afe6c6e002614ced446c63d6446f2ece9cdebc",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/v1/attention/backends/flashinfer.py:3218@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "attention.decode",
       "selection": "attention backend TOKENSPEED_MLA (tokenspeed-mla, CuTe DSL JIT)",
       "library": "tokenspeed-mla",
       "library_version": "2.0.3",

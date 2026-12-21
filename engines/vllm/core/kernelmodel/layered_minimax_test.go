@@ -28,14 +28,15 @@ var minimaxRoleOps = map[string][]string{
 // Lamport q/k norm; FlashInfer's fused top-k/top-p sampler at a temperature other than 1)
 // WHEN the engine's lowered forward is priced role by role through Layers 5-3 at θ
 // THEN every role's device and host sums equal round 3's to 1e-9, except the stated deviations:
-// the experts' device time (routing at its expectation, round 3 a five-draw mean), the gate's
+// the experts' device time (routing at its expectation, round 3 a five-draw mean; naive block
+// assignment's torch.full, which round 3 did not price, fused_moe.py:1798-1808@3b3ffc97), the gate's
 // (round 3 charged the fp32 weight's read to the split-K reduction too). The rotary is not
 // compared: the catalog graph has no rotary_dim (round 3 read 64 from config.json), so the
 // layered core rotates the full head dim.
 func TestLayeredMiniMaxRolesMatchTheRound3Ops(t *testing.T) {
 	round3Cublas(t)
 	roleParity(t, r3.LoadFile(t, "r3_minimax_m25_fixture.json.gz"), minimaxScenarioDoc, minimaxRoleOps,
-		map[string]float64{plan.RoleExperts + " G": 0.05, plan.RoleGateFP32 + " G": 0.10})
+		map[string]float64{plan.RoleExperts + " G": 0.07, plan.RoleGateFP32 + " G": 0.10})
 }
 
 const minimaxScenarioDoc = `kind: Scenario

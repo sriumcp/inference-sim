@@ -40,6 +40,12 @@ const (
 // tokens·top_k·4 <= experts.
 const naiveFactor = 4
 
+// ActQuantFused, in a Triton experts entry's Shape.HeadDim, states that DeepGEMM's E8M0 scales are not in
+// use (is_deep_gemm_e8m0_used false, utils/deep_gemm.py:196-217@3b3ffc97), so a gated SiLU over 128-edge
+// blocks runs the fused silu_and_mul_per_block_quant (triton_moe.py:661-673); 0 is the default env (E8M0
+// in use: silu_and_mul, then the quantization).
+const ActQuantFused = 1
+
 // edgeOf is the square block edge of a BlockFP8 format, 0 if f is none.
 func edgeOf(f units.QuantFormat) int64 {
 	for _, e := range []int{32, 64, 128} {
@@ -57,12 +63,16 @@ func edgeOf(f units.QuantFormat) int64 {
 //   - the input's per-token-group fp8 quantization, groups of the block's K edge (moe_kernel_quantize_input ->
 //     per_token_group_quant_fp8 -> torch.ops._C.per_token_group_fp8_quant, quantization/utils/fp8_utils.py:
 //     659-740), row vllm-csrc _C.per_token_group_fp8_quant;
-//   - moe_align_block_size on the routing row unless naive block assignment (fused_moe.py:1761-1818);
+//   - moe_align_block_size on the routing row, or under naive block assignment the one-element
+//     torch.full of num_tokens_post_padded on the aten row (fused_moe.py:1798-1808);
 //   - fused_moe_kernel w13 (N 2·intermediate, K hidden), row vllm-csrc triton.moe[jit];
 //   - silu_and_mul over the token-expert rows (row vllm-csrc _C.act_and_mul) then their per-token-group
-//     quantization: the unfused branch, taken when DeepGEMM's E8M0 scales are in use (triton_moe.py:660-722;
+//     quantization: the unfused branch, taken when DeepGEMM's E8M0 scales are in use (triton_moe.py:695-722;
 //     is_deep_gemm_e8m0_used, utils/deep_gemm.py:196-217, VLLM_USE_DEEP_GEMM and _E8M0 default 1, envs.py:
-//     218-220; round 3's assumption, unverified for the measured image);
+//     218-220); when they are not (Shape.HeadDim ActQuantFused, the engine's lowering reads the env) and the
+//     block is 128, the one fused ops.silu_and_mul_per_block_quant (triton_moe.py:661-673,
+//     csrc/quantization/fused_kernels/fused_silu_mul_block_quant.cu, a vllm::silu_and_mul kernel of the
+//     _C.act_and_mul row);
 //   - fused_moe_kernel w2 (N hidden, K intermediate, top_k 1 over the rows);
 //   - ops.moe_sum over top_k (triton_moe.py:824-836, csrc/moe/moe_align_sum_kernels.cu:830), routing row.
 //
@@ -100,6 +110,14 @@ func triton(o *forward.Lowerer, l *plan.LoweredLayer, t, k, n, h, e int64, g uin
 	if err != nil {
 		return dst, err
 	}
+	var fused bool
+	switch l.Shape.HeadDim {
+	case 0:
+	case ActQuantFused:
+		fused = edge == 128
+	default:
+		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): activation-quant mode %d has no lowering", l.Layer, l.Shape.HeadDim)
+	}
 	row := o.Row(l)
 	blk := mm.BlockFlags(edge)
 	naive := t*k*naiveFactor <= e
@@ -119,13 +137,27 @@ func triton(o *forward.Lowerer, l *plan.LoweredLayer, t, k, n, h, e int64, g uin
 	dst = append(dst,
 		problem(rRoute, dispatch.ProblemReduction, motif.Shape{M: t, Batch: k, Groups: e, In: lb, Flags: g | rflag}),
 		quant(t, h))
-	if !naive {
+	if naive {
+		rEw, err := o.RowFor(Elementwise.Library, Elementwise.Variant)
+		if err != nil {
+			return dst, err
+		}
+		// torch.full((1,), numel·BLOCK_SIZE_M, dtype int32): one 4-byte element written
+		dst = append(dst, stream(rEw, 1, 0, 4, 0, 0, g))
+	} else {
 		dst = append(dst, problem(rRoute, dispatch.ProblemScan, motif.Shape{M: t, N: n, Batch: k, Groups: e, Flags: g | blk | mm.FlagTriton}))
 	}
+	dst = append(dst, gemm(2*n, h, 0))
+	if fused {
+		// silu·mul then the group's amax, scale and fp8 conversion, one pass: the gate and up read,
+		// the fp8 payload and one fp32 scale per group written
+		dst = append(dst, stream(rAct, rows*n, rows*2*n*bf16, rows*n+rows*(n/edge)*4, 6+5, 2, g))
+	} else {
+		dst = append(dst,
+			stream(rAct, rows*n, rows*2*n*bf16, rows*n*bf16, 6, 2, g),
+			quant(rows, n))
+	}
 	dst = append(dst,
-		gemm(2*n, h, 0),
-		stream(rAct, rows*n, rows*2*n*bf16, rows*n*bf16, 6, 2, g),
-		quant(rows, n),
 		gemm(h, n, mm.FlagDown),
 		stream(rRoute, t*h, rows*h*bf16, t*h*bf16, k, 0, g))
 	return dst, nil

@@ -22,6 +22,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/experts"
 )
 
@@ -32,6 +33,24 @@ var (
 	rowQuant = plan.KernelImpl{Library: "vllm-csrc", Version: "3b3ffc977c2acdaebfd3b02ac61ad88584266408", Variant: "_C.per_token_group_fp8_quant",
 		Arch: "sm_90a", CodeHash: "0d2236afb60d2141f3cdb89f73ddbf41e266550a2008cdac4f0958764a26db6a", Toolkit: "cuda V13.2.78"}
 )
+
+// tritonRows are the rows the Triton experts sequence names besides its own.
+var tritonRows = []plan.KernelImpl{rowRouting, rowAct, rowQuant, rowAten}
+
+// withoutFill drops naive block assignment's torch.full (the aten launch, fused_moe.py:1798-1808@3b3ffc97),
+// which round 3 did not price, and says how many it dropped.
+func withoutFill(o *forward.Lowerer, probs []op.Problem) ([]op.Problem, int) {
+	var out []op.Problem
+	n := 0
+	for _, p := range probs {
+		if r := o.Rows()[p.Row]; r.Library == rowAten.Library && r.Variant == rowAten.Variant {
+			n++
+			continue
+		}
+		out = append(out, p)
+	}
+	return out, n
+}
 
 // MiniMax-M2.5 (catalog graph): hidden, experts, top_k, intermediate.
 const mmHidden, mmExperts, mmTopK, mmInter = 3072, 256, 8, 1536
@@ -118,7 +137,9 @@ func drawnFields(name string, naive bool) map[string]bool {
 // routing, activation and quantization rows in ForwardRows, is lowered (Layer 5), chosen (Layer 4: the H200
 // tuned file, else get_default_config) and costed with the engine's Layer 2 facts (Layer 3)
 // THEN the launches are round 3's, in order (fused_topk_bias, the input quant, moe_align and count_and_sort
-// unless naive, w13, silu_and_mul, the intermediate quant, w2, moe_sum), and every work field matches to 1e-9
+// unless naive, w13, silu_and_mul, the intermediate quant, w2, moe_sum), and every work field matches to 1e-9;
+// one launch is the layered core's own: naive block assignment's torch.full, priced exactly when naive and
+// left out of the comparison
 // except: the dependent round trips of the streaming kernels (the shared elementwise convention, motifs.Stream,
 // states none; lower_moe.py ew states one), and the fused_moe fields that depend on the routing draw away from
 // one token, which are reported and bounded; at one token the op's (G, H) at the fixture's θ equal round 3's
@@ -137,7 +158,11 @@ func TestTritonExpertsMatchRound3(t *testing.T) {
 	sort.Slice(keys, func(i, j int) bool { return keys[i].key[0] < keys[j].key[0] })
 	nkeys := 0
 	for _, k := range keys {
-		o, probs := lower(t, minimaxEntry(c.TP), []plan.KernelImpl{rowRouting, rowAct, rowQuant}, k.key)
+		o, all := lower(t, minimaxEntry(c.TP), tritonRows, k.key)
+		probs, fills := withoutFill(o, all)
+		if want := k.key[0]*mmTopK*4 <= mmExperts; (fills == 1) != want || fills > 1 {
+			t.Errorf("tp%d %v: %d torch.full launches, naive %v", c.TP, k.key, fills, want)
+		}
 		h := r3.NewHarness(t, o.Rows(), rules.Chooser{moe.Rules(), streamSet})
 		ref := c.Find("L:attn_moe/moe", k.key[:])
 		if ref == nil {
