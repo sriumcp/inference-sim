@@ -24,13 +24,17 @@ import (
 	// The forward roles and motif families register themselves.
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/coll"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gemm"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/mamba2"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/mla"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/norm"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/sampling"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/attention"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/coll"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/csa"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/experts"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/linear"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/mamba2"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/misc"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/mla"
 )

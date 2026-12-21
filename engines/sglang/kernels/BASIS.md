@@ -96,3 +96,28 @@ motif:
   `HostActions` carries one set: the decode set, with result processing folded into the chain
   (one scheduler thread runs both). This leaves a prefill step's chain short by about
   {70 ops, -95 views, 419 frames} per step and {15, 12, 202} per request.
+
+### Nemotron-H (Nemotron-3 Super, bf16, tp 8)
+
+`lower/forward_nemotron_h.go` lowers NemotronH on sm_90 at tensor parallelism alone, with the radix
+cache off, fa3, page size 1, bf16 KV, Triton Mamba over an fp32 state, `flashinfer_cutlass` experts
+and no speculative decoding (the MTP drafter and the Mamba state rollback are not lowered). Every
+other deployment is refused naming Layer 6. Assumptions:
+
+- The chunked scan's kernels (chunk state, bmm, chunk scan, state passing, cumsum) are autotuned on
+  the head dims, so the process keeps the config fastest at its warm-up request; the rule takes the
+  config that spreads one chunk over the most programs (`dispatch/mamba2.go`). Unverified.
+  `selective_state_update` (BLOCK_SIZE_M 8, one warp) is fixed in source and verified.
+- FlashInfer's bf16 `cutlass_fused_moe` tactic is the autotuner's. The rule takes swap-AB with the
+  smallest token tile of {16, 32, 64, 128, 256} holding an active expert's expected rows while they
+  are at most 128, else 128x128 (`dispatch/ficutlass.go`). Unverified.
+- The router's top-k is the JIT Triton `moe_fused_gate` (512 experts, top 22, one group); it is
+  priced on the grouped-top-k motif through the experts role's routing alias.
+- sgl-flash-attn3 `v1` on GQA takes vllm-flash-attn's Hopper decision (`fa3hopper`) at page 1,
+  with no split cap and no ahead-of-time scheduling.
+- The shared expert's main stream and the routed experts' alternate stream overlap perfectly
+  (the compose rule's max over lanes), at every token count, as `_forward_core_shared_routed_overlap`
+  launches them. Contention for SMs between the lanes is not priced.
+- Host actions are Kimi's, plus the hybrid backend's `_replay_metadata` on a graphed decode
+  (`hybrid_linear_attn_backend.py:856-898`): {3 ops, 4 views, 18 frames}, counted from those lines.
+  The prefill runs eager whole, so no piecewise pieces are stated.
