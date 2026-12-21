@@ -175,6 +175,9 @@ layer 0's norm and quant is not modelled for the CUTLASS linear. go test ./... f
 Done: PREREG3 amendment 6 (host θ identification; frozen 065d4acf8, before any host fit). r4fit/triage.py separates
 lowering errors from θ errors (Jacobian by Go overlays, Euler host share, per-family direction fits with a
 median-over-families θ shift; tests plant both kinds of error). Report: attrib/RESIDUAL_TRIAGE_R4.md.
-State: the precondition does not hold. Only DeepSeek-V4 is host-critical, its v0.25.1 high-concurrency rows are
-open, the MiniMax TP8-EP prefill is open, and public host rows have not landed. Re-run triage.py after each
-lowering fix (exp/r4-w4d, exp/r4-qwen host rows); run the host fit only when §7 of the report shows "holds".
+State (r4-int ec17844a2, MarlinStripes off and on; results r4fit/results/triage-r4-{off,on}.json): the
+precondition does not hold in either variant. Only DeepSeek-V4 is host-critical (rule 9(a)); with stripes off,
+DeepSeek-V4 v0.21.0 TPOT +5.1% is also open. Stripes off hides the DeepSeek-V4 side-stream over-credit (low-c ITL
+-18..-35% with stripes on): fix both together (r4-w4d, r4-gptoss). MiniMax TP4 low-c ITL +68..84% is host-stream
+frames class (t_frame or count). Re-run triage.py (--ldflags for stripes) after each lowering fix; run the host
+fit only when §7 of the report shows "holds".

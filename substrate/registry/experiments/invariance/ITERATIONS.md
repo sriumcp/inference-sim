@@ -601,3 +601,11 @@ JSON r4fit/results/triage-r4.json.
   -67% (A10 queue, not step pricing); MiniMax TP8-EP TTFT -29..-37% (EP comm path; exp/r4-w4d); DeepSeek-V4
   v0.25.1 c128 ITL +31% (GPU-critical decode; exp/r4-w4d).
 - SGLang: no layered L2, so it is not triageable against θ.
+
+### r4 residual triage on r4-int (ec17844a2), MarlinStripes off and on — 2026-12-20
+
+- 72 gated dev cells (288 rows) plus 12 MiniMax TP4 diagnostic cells; DeepSeek-V4 DP8-EP now scoreable. SGLang still untriageable (no layered L2).
+- Precondition (amendment 6 rule 9): fails both. Off: one host-critical family (DeepSeek-V4) and v0.21.0 TPOT +5.1% open. On: one family. cw (8562Y+) DeepSeek-V4 host rows +34..38% vs dgxc +3%: excluded by rule 6.
+- Identifiability now numerically fine (host-critical κ 5.3 / 4.1), but every column is one family.
+- Suspects: gpt-oss IX ITL +18..20% (on +11..12%, Marlin MXFP4, r4-gptoss); DeepSeek-V4 side-stream overlap over-credit, masked by the stripes-off Marlin over-price, low-c ITL -18..-35% with stripes on (L6, r4-w4d); gpt-oss CI TTFT -62% (A10 queue); MiniMax TP8-EP TTFT -28..-37% (EP comm); MiniMax TP4 low-c ITL +68..84% host frames class (t_frame 0.6-1.1 µs or over-count); Kimi Humming Marlin stand-in is L2/L4 lowering by construction, not measurable on dev (held out).
+- No host fit run. Report attrib/RESIDUAL_TRIAGE_R4.md.
