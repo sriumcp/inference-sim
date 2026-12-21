@@ -674,6 +674,9 @@ func hmInstance(c hmConfig) facts.Instance {
 	if c.mma {
 		in.Config |= mm.HummingMMASync
 	}
+	if c.ws {
+		in.Config |= mm.HummingWarpSpec
+	}
 	if c.streamK {
 		in.Split |= mm.HummingStreamK
 	}

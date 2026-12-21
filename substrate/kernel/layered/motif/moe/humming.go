@@ -22,6 +22,9 @@ const KernelHumming facts.KernelID = 30
 const (
 	// HummingMMASync: the config's mma_type is "mma" (mma.sync m16n8k16), else wgmma.
 	HummingMMASync facts.ConfigID = 1
+	// HummingWarpSpec: the config is warp-specialized (use_warp_spec): one producer warpgroup of
+	// 128 threads beside the consumers (kernel/humming_ws.cuh), counted in the instance's Warps.
+	HummingWarpSpec facts.ConfigID = 2
 	// HummingStreamK is Split's bit for use_stream_k.
 	HummingStreamK uint16 = 1
 )
@@ -31,6 +34,24 @@ const (
 // per 32-bit word of eight elements (3/2 + 3/8 = 15/8; include/humming/datatype/dequant*.cuh, the int4 to
 // bf16 path of the 0.1.20 sources). A count, no θ.
 const hummingDeqNum, hummingDeqDen = 15, 8
+
+// hummingFragK is the K of one wgmma fragment for 16-bit activations: kPartMmaShapeK = 256 /
+// ElementA::kBits (mma/wgmma.cuh:42), and a consumer warpgroup runs WarpShape::K / kPartMmaShapeK
+// fragments per k-block (kWarpIters, utils/context.cuh:96; WarpShape::K is block_k). A count.
+const hummingFragK = 16
+
+// Per output tile, on a consumer warpgroup's chain: the epilogue's barrier rounds with one output
+// chunk (kOutputRows = block_m when kOutputChunkRows is unset, utils/storage.cuh:157): entry, after
+// the smem write, after the gmem write, and the exit sync of an indexed GEMM (epilogue/pipeline.cuh:
+// 66-106). Without warp specialization the tile also opens with a __syncthreads (humming.cuh:99) and
+// two dependent global trips: the expert and row ids (Scheduler::fetch_moe_index_block), then the
+// stage loads they address, waited for whole (wait_stage<true>(kNumStages), humming.cuh:111-134).
+// With warp specialization the producer runs those ahead (humming_ws.cuh:91-126). Counts, no θ.
+const (
+	hummingTileSyncs     = 4
+	hummingTileSyncsNoWS = 1
+	hummingTileTrips     = 2
+)
 
 // Humming is the Humming MoE GEMM (KernelHumming). Shape: M tokens, N output features, K input
 // features, Batch top_k, Groups experts, In the weight type (int4, scale group 32); FlagDown for w2;
@@ -64,15 +85,40 @@ func Humming(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFac
 	mn := int64(math.Ceil(g.work))
 	busy, active, split := HummingSchedule(mn, kb, int64(env.SMs)*ctas, stages, inst.Split&HummingStreamK != 0)
 	perTile := 1 / (g.work * float64(kb))
+	// wgmma: each consumer warpgroup runs its own serial chain over every fragment of the CTA's
+	// k-blocks: issue, wgmma_wait<0>, then dequantize the next fragment's weights in registers before
+	// the next issue (humming_ws.cuh:180-216, humming.cuh:140-200 through MMA::run and
+	// wait_and_promote, mma/wgmma.cuh:189-224). Only the CTA's other consumer warpgroups and the SM's
+	// other CTAs overlap one warpgroup's drain, so the unit priced is a consumer warpgroup: its share
+	// of the CTA's tensor and dequant work, one dependency per fragment, wgs·CTAs of them resident.
+	wgs := int64(1)
+	if inst.Config&HummingMMASync == 0 {
+		warps := int64(inst.Warps)
+		if inst.Config&HummingWarpSpec != 0 {
+			warps -= 4
+		}
+		wgs = max(warps/4, 1)
+	}
+	share := 1 / float64(wgs)
 	w := motif.NewWork()
-	w.Units, w.Grid = float64(active), float64(active)
-	w.TCBF16 = g.flops * perTile * float64(busy)
-	w.CC = g.deq * perTile * float64(busy)
+	w.Units, w.Grid = float64(active*wgs), float64(active*wgs)
+	w.TCBF16 = g.flops * perTile * float64(busy) * share
+	w.CC = g.deq * perTile * float64(busy) * share
 	w.Dep = 2
 	if split {
 		w.Dep = 4
 	}
-	w.Occ = float64(ctas)
+	w.Occ = float64(ctas * wgs)
+	tiles := (busy + kb - 1) / kb
+	syncs := int64(hummingTileSyncs)
+	if inst.Config&HummingWarpSpec == 0 {
+		syncs += hummingTileSyncsNoWS
+		w.UGdep = float64(tiles * hummingTileTrips)
+	}
+	w.UChain = float64(tiles * syncs)
+	if inst.Config&HummingMMASync == 0 {
+		w.UChain += float64(busy * max(bk/hummingFragK, 1))
+	}
 	w.HBM, w.L2 = g.hbm, max(g.l2, g.hbm)
 	if inst.Config&HummingMMASync != 0 {
 		w.MMAV2 = 1

@@ -94,3 +94,54 @@ func TestHummingMotifFollowsTheInstance(t *testing.T) {
 		t.Error("wgmma priced as mma.sync")
 	}
 }
+
+// GIVEN the Humming motif over Kimi-K2.5's TP8 w13 at a prefill of 8192 tokens (96x256x64, 4 stages)
+// WHEN the same configuration runs as one warp-specialized CTA of two consumer warpgroups, as one
+// without warp specialization, and with mma.sync
+// THEN the unit priced is a consumer warpgroup: the CTA's tensor and dequant work is conserved across
+// its warpgroups (units x per-unit work does not change with their count); each warpgroup's chain is
+// one dependency per 16-wide fragment of every k-block plus the epilogue's barrier rounds per tile;
+// without warp specialization each tile adds its loop-start barrier and two dependent global trips;
+// mma.sync carries no fragment chain.
+func TestHummingPricesEachWarpgroupsFragmentChain(t *testing.T) {
+	s := motif.Shape{M: 8192, N: 512, K: 7168, Batch: 8, Groups: 384, In: plan.DtypeINT4, Flags: moe.FlagScaleG32}
+	env := &motif.Env{SMs: 132}
+	run := func(in facts.Instance) motif.Work {
+		w, err := moe.Humming(in, s, motif.Load{}, facts.KernelFacts{}, env, nil)
+		if err != nil || len(w) != 1 {
+			t.Fatalf("%+v: %v", in, err)
+		}
+		return w[0]
+	}
+	ws := facts.Instance{Kernel: moe.KernelHumming, Tile: [3]uint16{96, 256, 64}, Stages: 4, Warps: 12, Algo: 1,
+		Config: moe.HummingWarpSpec}
+	one := ws
+	one.Config, one.Warps = 0, 4
+	two := ws
+	two.Config, two.Warps = 0, 8
+	a, b, c := run(ws), run(one), run(two)
+	if a.Units != 2*b.Units || c.Units != a.Units || a.Occ != 2 || b.Occ != 1 {
+		t.Fatalf("units %v/%v/%v occ %v/%v: a warp-specialized CTA of 12 warps is 2 consumer warpgroups", a.Units, b.Units, c.Units, a.Occ, b.Occ)
+	}
+	for _, p := range [][2]motif.Work{{a, b}, {c, b}} {
+		if p[0].Units*p[0].TCBF16 != p[1].Units*p[1].TCBF16 || p[0].Units*p[0].CC != p[1].Units*p[1].CC {
+			t.Errorf("tensor or dequant work not conserved across warpgroups: %v vs %v", p[0].Units*p[0].TCBF16, p[1].Units*p[1].TCBF16)
+		}
+	}
+	// The busiest CTA's k-blocks, from the schedule the motif reports through its tensor work.
+	kb := int64(7168 / 64)
+	perKBlock := float64(2 * 96 * 256 * 64)
+	busy := int64(b.TCBF16/perKBlock + 0.5)
+	tiles := (busy + kb - 1) / kb
+	if want := float64(busy*4 + tiles*4); a.UChain != want || a.UGdep != 0 {
+		t.Errorf("warp-specialized chain %v gdep %v, want %v fragments+epilogue rounds and no exposed trips", a.UChain, a.UGdep, want)
+	}
+	if want := float64(busy*4 + tiles*5); b.UChain != want || b.UGdep != float64(2*tiles) {
+		t.Errorf("single-loop chain %v gdep %v, want %v and %d", b.UChain, b.UGdep, want, 2*tiles)
+	}
+	ms := one
+	ms.Config = moe.HummingMMASync
+	if m := run(ms); m.UChain != float64(tiles*5) || m.Units != b.Units {
+		t.Errorf("mma.sync: chain %v units %v, want the tile rounds only (%d) on one unit per CTA", m.UChain, m.Units, tiles*5)
+	}
+}

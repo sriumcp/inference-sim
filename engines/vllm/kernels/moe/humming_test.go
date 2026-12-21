@@ -113,3 +113,25 @@ func TestShapeMSampleRoundsUpMonotonically(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN Humming's sm_90 selection at Kimi-K2.5's TP8 shapes
+// WHEN the instance is read
+// THEN the warp-specialization bit is set exactly when the instance carries the producer warpgroup
+// (a consumer warp count that is a whole number of warpgroups plus four producer warps): w13 at
+// prefill sizes is warp-specialized, w2 at K 256 runs the single loop (the Layer 3 fragment chain
+// reads the bit to count consumer warpgroups).
+func TestHummingInstanceStatesWarpSpecialization(t *testing.T) {
+	for _, c := range []struct {
+		rows, n, k int64
+		ws         bool
+	}{{8192 * 8, 512, 7168, true}, {16384 * 8, 512, 7168, true}, {8192 * 8, 7168, 256, false}, {2048 * 8, 7168, 256, false}} {
+		in, err := HummingSelect(c.rows, c.n, c.k, 384, 132)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := in.Config&mm.HummingWarpSpec != 0
+		if got != c.ws || (got && (in.Warps-4)%4 != 0) || in.Warps%4 != 0 {
+			t.Errorf("rows %d N %d K %d: warp-specialized %v (warps %d), want %v", c.rows, c.n, c.k, got, in.Warps, c.ws)
+		}
+	}
+}

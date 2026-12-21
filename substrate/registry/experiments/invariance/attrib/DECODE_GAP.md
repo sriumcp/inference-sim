@@ -443,3 +443,178 @@ next checks are default-stream launches the lowering may omit and the per-launch
 the shared expert's lane must price as the default stream to the bit; at or below 256, inlining it must slow the step. All 5
 mutants are killed: lane sum, lane minimum, threshold ignored in `forward.Lowerer.lane`, the shared expert's threshold dropped,
 and `lane` a no-op. Byte gate and fast-path gate pass. Every family's dev score is unchanged; there is no price change.
+
+## 14. Kimi-K2.5 vLLM CI after Humming: where the shortfall is (exp/r4-kimi, base r4-int 0c71141a4)
+
+Dev cells only (the 4 `ci-kimi-k2.5-*-tp8-8192x1024-c128`; the InferenceX Kimi cells are held out on vLLM and were not
+opened). Median |err| TTFT / ITL / TPOT / tput: today 11.7 / 3.2 / 15.5 / 3.8, layered 45.3 / 19.6 / 18.9 / 36.0. Every
+layered metric is too fast.
+
+**The attention backend is like-for-like (lead hypothesis refuted).** The CI server states no `attention_backend`
+(perf-eval `workloads/kimi_k2_5_h200.yaml`: `--tensor-parallel-size 8 --mm-encoder-tp-mode data`, parsers only; no server
+log is published). On sm90 the pin's dense-MLA priority list puts FLASH_ATTN_MLA first (`_get_backend_priorities`,
+`platforms/cuda.py:146-151@3b3ffc97`), and the layered core lowers exactly that (`forward_kimi.go`, FA3 absorbed decode,
+tile 64x64 from `hopper/tile_size.h` at vllm-flash-attn 8bfb5666 for hdim 64 / dv 512, `IntraWGOverlap` false). The other
+choices also match the pin: Humming WNA16 experts (`oracle/int_wna16.py`), async scheduling on (mp executor,
+`config/vllm.py:1864-1891`), AR+norm fused only to 0.5 MiB at TP8, then symmetric memory to 64 MiB, then NCCL
+(`kernels/allreduce`). A *stated* `attention_backend: FLASH_ATTN_MLA` is still refused by both cores (#2627), but no dev
+cell states it, so that gap moves no score.
+
+**Per-op differential (same batches, `TestKimiRoleDiffReport`; cell documents from `blis score --work-dir`).**
+
+| batch | today | layered | layered roles that differ most from today's classes |
+|---|---|---|---|
+| decode b128, ctx 8700 | 57.6 ms | 43.4 ms | MLA attention 19.6 vs 28.0; experts 17.5 vs 20.6; today adds 4.1 ms uncovered host |
+| prefill 8192 | 401 ms | 245 ms | experts 88 vs 193; all-reduce 88 vs 128; attention 17 vs 28 |
+| replayed run: decode / mixed step mean | 45.4 / 416 ms | 36.1 / 260 ms | same KV capacity (958,144 tokens) and preemptions (168) |
+
+Today's core is within 4% of measured throughput. The layered core is short in both regimes: about 20% on memory-bound
+decode and about 38% on compute-bound mixed steps. Against the measured median ITL (50.7 ms), the layered decode step is about 10 ms short.
+
+**Not θ: Kimi-specific, and it is Humming.** Layered/measured median ITL: gpt-oss InferenceX 1.05 (40 cells), gpt-oss CI
+1.06 (4), DeepSeek-V4 TP8 0.88-1.63; Kimi CI 0.80. A hardware-θ cause would show up on those families too, so the θ
+reading in the first draft of this section is withdrawn. Roofline at b128 decode, TP8, per GPU, from the catalog graph:
+
+- experts: about 358 of 384 experts touched at 3.10 MB each (int4 + g32 scales) over 60 layers, 66.5 GB;
+- MLA latent KV: 78.2 GB;
+- projections, router, shared expert and dense layer 0: 4.2 GB;
+- lm_head: 0.3 GB.
+
+That is 149 GB, or 31 ms at peak HBM. Layered prices 1.4x that floor.
+
+Public kernel rows decide the experts role: novitalabs/chord `docs/performance.md`, "H200 TP8", raw file sha256
+67c05acaa5733a70cb339f1bf162d78c33b37c8aff2c8db42458e43b03894b40
+(https://github.com/novitalabs/chord/blob/main/docs/performance.md). Those rows are Kimi K2.5 TP8 shapes, 512x7168 and
+7168x256 with 384 experts and top-k 8. They were timed on H200 SXM with `triton.testing.do_bench`, launch included,
+against vllm-project/humming@7ec54ed, the v0.1.18 commit. The pin is 0.1.20; the commits in between touch the sm90 MoE
+heuristics (#155) and the skipping of padded K (#183). The tile configs the port selects match the table's (96x256x64 for
+gate_up). Measured / layered µs per layer (`TestKimiHummingRows`):
+
+| tokens | gate_up | down |
+|---|---|---|
+| 1024 | 307 / 200 (0.65) | 208 / 125 (0.60) |
+| 2048 | 373 / 247 (0.66) | 311 / 157 (0.51) |
+| 4096 | 603 / 399 (0.66) | 520 / 243 (0.47) |
+| 8192 | 1071 / 727 (0.68) | 956 / 415 (0.43) |
+| 16384 | 2064 / 1419 (0.69) | 1842 / 784 (0.43) |
+
+Humming is under-priced 1.5-2.3x at L3/L1, in both the memory-bound and the tensor-bound regime. At the table's rates the
+8192-token prefill gains about 53 ms (245 -> about 298 ms). The table has no TP8 row at decode sizes. Two mechanisms were
+ruled out:
+
+- L2 reuse: the indexed raster is m-major with n inner (`map_mn_block`, scheduler.cuh:238-251), so concurrent CTAs share
+  A rows and expert slices.
+- A per-tile chain (index fetch, then stage loads, in the non-WS loop humming.cuh:97-135): it moves no price, because the
+  down GEMM's second resident CTA hides it and gate_up is warp-specialized (humming_ws.cuh).
+
+Open: the mechanism, from the 0.1.20 mainloop (dequant on the consumer path, the s2r pipe), or these rows as Humming
+kernel rows for the θ fit (owner exp/r4-fit). No FA3-MLA timing at these shapes was found: vLLM's FLASH_ATTN_MLA PR posts
+no table, and the FA3 repository publishes no MLA decode table.
+
+**Conformance at the pin, and what the shapes say.** The Chord rows are a valid kernel-row test of the 0.1.20 motif.
+The diff from 0.1.18 (sdist sha256 be9ec9c6…7b74) to 0.1.20 (40c1fc66…f838b) touches three things on sm90:
+
+- the short-K indexed MoE path (`sm90_policies.py`), which needs `use_packed_k_layout`, and that requires 8-bit
+  activations (`transform.py:483`);
+- skipping padded K (`humming.cuh`, `wgmma.cuh`), which needs PadShape.K > 0, and Kimi's K of 7168 and 256 carry none;
+- register indices, for UMMA only (`scheduler.cuh`).
+
+#155, between 7ec54ed and 0.1.18, changes `tune/sm100.py` only. The bf16 x int4 sm90 indexed path is therefore unchanged.
+
+The shapes discriminate:
+
+- **gate_up** runs at about 450-466 TFLOPS under both TP8 (N 512) and EP8 (N 4096, K 7168), so N does not matter. The
+  layered price is a flat 0.65-0.69 of measured at every size, including 1024 tokens, which is memory-bound (816 MB in
+  307 µs is 2.7 TB/s, against the motif's 4.1). That is a rate miss, in HBM and tensor alike, not a per-tile cost.
+- **down** reaches 458 TFLOPS at EP8's K 2048 but 252 at TP8's K 256, and its ratio worsens with tokens (0.60 to 0.43).
+  So it carries an extra cost per short-K tile: about 3.4 µs per tile per CTA beyond the K-2048 rate, at 8192 tokens.
+
+Ruled out: L2 reuse (m-major raster), and a per-tile chain under occupancy 2 (it moves no price). The serial CUDA-core
+dequant is already summed with tensor work (`waves.go`: ILP 1 gives tc + cc).
+
+Marlin does not share the miss. Its motif is fitted against 525 measured vLLM rows (moe group S2 0.15), and gpt-oss on
+Marlin scores 1.05. So the cause is in the Humming motif or its Layer 4 inputs, not a generic dequant-in-register cost.
+
+Open, in order:
+
+1. Humming's smem estimate and occupancy against the JIT kernel's real smem. Does down really fit 2 CTAs per SM with its
+   epilogue staging?
+2. The epilogue: per-tile fp32-to-bf16 conversion and the scattered row store in the non-WS loop.
+3. The wgmma RS rate at n = block_m (96).
+
+No pricing change yet, so nothing is rescored.
+
+**Fix: each consumer warpgroup's fragment chain (Layer 3, `motif/moe/humming.go`).** Occupancy is as priced:
+`__launch_bounds__(kNumThreads, kNumCtasPerSm)` (humming.cuh:32, humming_ws.cuh:31) caps the registers so that the
+selected CTA count fits, and that count is the selector's smem-checked choice. The wheel ships no GEMM cubin (NVRTC JIT),
+so no compiled facts exist. For bf16 activations the wgmma is RS: weights are dequantized into registers, and partial
+accumulators are promoted only for activations below 16 bits (`final_regs_c_index`, wgmma.cuh:257-261).
+
+Both loops run each 16-wide fragment (kWarpIters = block_k / 16, context.cuh:96) as issue, `wgmma_wait<0>`, then dequant of
+the next fragment (humming_ws.cuh:180-216, `MMA::run`). One warpgroup's drain is overlapped only by its CTA's other
+consumer warpgroups and by the SM's other CTAs. The motif now prices one consumer warpgroup as the unit:
+
+- its share of the tensor and dequant work;
+- one `t_chain` per fragment;
+- the epilogue's 4 barrier rounds per tile (pipeline.cuh:66-106; kOutputRows = block_m, storage.cuh:157);
+- without warp specialization, the loop-start barrier and 2 dependent trips per tile.
+
+L4 states `HummingWarpSpec`. No new constant; θ is untouched.
+
+Chord rows, measured / layered µs per layer:
+
+| tokens | gate_up | down |
+|---|---|---|
+| 1024 | 307 / 231 (0.75) | 208 / 126 (0.60) |
+| 2048 | 373 / 249 (0.67) | 311 / 200 (0.64) |
+| 4096 | 603 / 587 (0.97) | 520 / 386 (0.74) |
+| 8192 | 1071 / 1073 (1.00) | 956 / 593 (0.62) |
+| 16384 | 2064 / 2098 (1.02) | 1842 / 1135 (0.62) |
+
+Before the fix these ratios were 0.43-0.69. Tests: `TestHummingPricesEachWarpgroupsFragmentChain` and
+`TestHummingInstanceStatesWarpSpecialization`, with 8 of 8 mutants killed. The byte gate and the fast-path gate pass.
+
+Rescore, median |err| TTFT / ITL / TPOT / tput:
+
+- Kimi CI: 45.3 / 19.6 / 18.9 / 36.0 -> 38.7 / 19.3 / 14.4 / 28.9 (today's core: 11.7 / 3.2 / 15.5 / 3.8).
+- gpt-oss IX and CI, DeepSeek-V4: 0 cells move (they run Marlin, a separate motif).
+- SGLang Kimi: unaffected by construction (`fused_marlin_moe`).
+
+Still open:
+- down at about 0.62;
+- gate_up at 1024-2048 tokens, about 0.7: memory-bound, 4 consumer warpgroups;
+- decode: w13 runs the mma.sync 8x128 schedule, and the table has no TP8 decode row to test it;
+- Kimi ITL at -19%.
+
+**RESUME (exp/r4-kimi).** Base: r4-int 0c71141a4.
+
+Established:
+- The attention backend is like-for-like (FLASH_ATTN_MLA).
+- The cause is not θ: the gpt-oss and DeepSeek-V4 ITL ratios are near 1, against Kimi's 0.80.
+- The roofline omits no Kimi component.
+- The public Humming rows (Chord) show the layered Humming price at 0.43-0.69 of measured.
+- The version gap does not matter.
+- gate_up is a flat rate miss, and down adds a short-K per-tile cost.
+- Marlin conforms to its own rows.
+- Tools: `TestKimiRoleDiffReport`, `TestKimiHummingRows`. Sources go in /tmp/kimi/dl-* (the 0.1.18 and 0.1.20 sdists,
+  Chord's performance.md); fetch them again by the URLs and sha256s above.
+
+Next, in order:
+1. Occupancy from L2 compiled facts: registers, smem per CTA and stages from the humming kernelfacts. Humming is NVRTC
+   JIT, so first check whether kernelfacts holds anything for it; if not, take the facts from the JIT source's smem
+   layout.
+2. The epilogue of the non-WS down kernel.
+3. gate_up's effective tensor rate: the RS wgmma at n = block_m, bf16 vs fp16 accumulate, dequant interleaved with MMA
+   issue. Use SASS counts if any cubin facts exist.
+4. Fix at L3/L4; rescore Kimi, gpt-oss, DeepSeek-V4 and SGLang Kimi; check against Marlin's rows.
+
+**Earlier reading (superseded above).** At decode, MLA attention reads the replicated latent cache (78 GB per b128
+step) at about 4.0 TB/s. The FA3 dv=512 path's per-block compute (about 1.6-1.8 µs serial, the QK at N=64 being shared-memory-bound) is below its
+per-SM HBM share (about 2.2 µs), so near-floor is what the kernel's structure gives. The motif's ILP credit only overlaps
+CUDA-core with tensor work (`waves.go`), never more than one SM's tensor rate. Humming experts at decode are about 78% of peak HBM. At
+prefill, Humming w13 is tile 96x256x64 (padding 1.15x) at about 77% of per-SM tensor peak, and w2 (K 256) is SM-bound at
+415 µs against a 285 µs HBM floor. Host is hidden legitimately (async on). A uniform 20-38% shortfall across HBM-bound and
+tensor-bound roles is not one role's lowering. It looks like the sustained-load rate that θ (fitted on short kernel
+rows) does not carry: compare `cw` in RESIDUAL_TRIAGE_R4 (1.4x slower than published clocks predict). That is θ's layer
+(exp/r4-hostid), not a lowering fix. Humming has no kernel rows and FA3-MLA has none either. One row of each at these shapes
+would decide it. No pricing change here, so no golden moves.
