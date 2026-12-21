@@ -3,9 +3,10 @@ package moe
 import (
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
-	"github.com/inference-sim/inference-sim/substrate/kernel/kernelfacts"
+	"github.com/inference-sim/inference-sim/engines/vllm/internal/testgz"
 )
 
 // GIVEN the registry's Layer 2 data: every tuned H200 fused_moe config at the pin and the compiled facts of the
@@ -68,7 +69,7 @@ func TestTritonTablesMatchTheRegistry(t *testing.T) {
 
 func read(t *testing.T, path string, v any) {
 	t.Helper()
-	b, err := kernelfacts.ReadData(path)
+	b, err := testgz.ReadFile(strings.TrimSuffix(path, ".gz"))
 	if err != nil {
 		t.Fatal(err)
 	}

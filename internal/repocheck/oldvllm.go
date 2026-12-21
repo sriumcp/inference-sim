@@ -1,7 +1,6 @@
 package repocheck
 
 import (
-	"bufio"
 	"bytes"
 	"compress/gzip"
 	"fmt"
@@ -118,10 +117,16 @@ func ScanOldVLLM(root string, allow []OldVLLMAllow) (findings []OldVLLMFinding, 
 				return nil
 			}
 			isGo := strings.HasSuffix(rel, ".go")
-			sc := bufio.NewScanner(bytes.NewReader(body))
-			sc.Buffer(make([]byte, 1<<20), 1<<24)
-			for n := 1; sc.Scan(); n++ {
-				line := sc.Text()
+			// Lines are cut from the body itself, so no line is too long to scan: a minified
+			// fixture is one line of tens of megabytes, and a scanner buffer would skip or fail it.
+			for n, rest := 1, body; len(rest) > 0; n++ {
+				var raw []byte
+				if i := bytes.IndexByte(rest, '\n'); i >= 0 {
+					raw, rest = rest[:i], rest[i+1:]
+				} else {
+					raw, rest = rest, nil
+				}
+				line := string(raw)
 				if !OldVLLMCommits.MatchString(line) && (!isGo || !OldVLLMNames.MatchString(line)) {
 					continue
 				}
@@ -135,7 +140,7 @@ func ScanOldVLLM(root string, allow []OldVLLMAllow) (findings []OldVLLMFinding, 
 					findings = append(findings, OldVLLMFinding{Path: rel, Line: n, Text: line})
 				}
 			}
-			return sc.Err()
+			return nil
 		})
 		if err != nil {
 			return nil, nil, err
