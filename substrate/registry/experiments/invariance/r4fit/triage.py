@@ -481,6 +481,52 @@ def contrasts(rows):
     return out
 
 
+def host_row_price(counts, t_host, t_pyop, t_frame):
+    """An eager step's host time (ms) from its L6 counts, in waves.go's form (hostOps + (1 - Graph) t_host
+    with Graph 0): launches t_host + (ops + views) t_pyop + frames t_frame. A diagnostic band check of the
+    public host rows; it scores no cell (cells are scored by blis)."""
+    return (counts["launches"] * t_host + (counts["ops"] + counts["views"]) * t_pyop + counts["frames"] * t_frame) / 1e3
+
+
+def host_rows_check(doc, t_host, t_pyop, t_frame=None):
+    """Price each usable public host row at θ (t_frame None = V0, tied to t_pyop) and report what separates
+    a price error from a count error:
+      - err: log(pred/meas) at θ;
+      - need_t_frame: the t_frame that closes the row with t_host and t_pyop held (a frames price);
+      - pairs of rows with equal frames (same model and code, different batch) give a frames-free contrast:
+        Δmeas against Δpred = Δlaunches t_host + Δ(ops+views) t_pyop. It tests t_host/t_pyop alone, so a
+        frames-priced over-prediction that survives a matching contrast is in the frames class.
+      - rows with a clock give ms x GHz (cycles), the 1/clock law."""
+    tf = t_pyop if t_frame is None else t_frame
+    rows, out = [r for r in doc["rows"] if r.get("usable")], {"rows": [], "frames_free": [], "cycles": []}
+    for r in rows:
+        m = r["measured"]
+        meas = m.get("step_ms") or m.get("span_ms") or m.get("prefill_ms_median_of_20")
+        c = r["counts"]
+        pred = host_row_price(c, t_host, t_pyop, tf)
+        rest = host_row_price({**c, "frames": 0}, t_host, t_pyop, 0.0)
+        out["rows"].append({"id": r["id"], "cpu": r.get("host_cpu"), "clock_ghz": r.get("host_clock_ghz"),
+                            "meas_ms": meas, "pred_ms": pred, "err": math.log(pred / meas),
+                            "frame_share": c["frames"] * tf / 1e3 / pred,
+                            "need_t_frame": (meas - rest) * 1e3 / c["frames"] if c["frames"] else None,
+                            "launch_error": (r.get("launch_check") or {}).get("error")})
+        if r.get("host_clock_ghz"):
+            out["cycles"].append({"id": r["id"], "ghz": r["host_clock_ghz"], "mcycles": meas * r["host_clock_ghz"]})
+    for i, a in enumerate(rows):
+        for b in rows[i + 1:]:
+            if (a["model"], a.get("host_cpu"), a["counts"]["frames"]) != (b["model"], b.get("host_cpu"), b["counts"]["frames"]):
+                continue
+            if a.get("host_clock_ghz") or b.get("host_clock_ghz"):
+                continue
+            ma, mb = (x["measured"].get("step_ms") for x in (a, b))
+            if not (ma and mb):
+                continue
+            dp = host_row_price(b["counts"], t_host, t_pyop, 0.0) - host_row_price(a["counts"], t_host, t_pyop, 0.0)
+            out["frames_free"].append({"pair": [a["id"], b["id"]], "d_meas_ms": mb - ma, "d_pred_ms": dp,
+                                       "ratio": (mb - ma) / dp if dp else None})
+    return out
+
+
 def summarize(path):
     res = json.load(open(path))
     rows = res["rows_detail"]

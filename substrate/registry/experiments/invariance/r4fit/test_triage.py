@@ -171,5 +171,28 @@ class Identifiability(unittest.TestCase):
         self.assertAlmostEqual(got[0], 0.5)
 
 
+class HostRows(unittest.TestCase):
+    """A planted frames price error and a planted launch-term error are told apart by the frames-free pair."""
+
+    def doc(self, t_host, t_pyop, t_frame):
+        rows = []
+        for i, (L, ops) in enumerate(((1000, 2000), (1100, 2800))):
+            c = {"launches": L, "ops": ops, "views": 5000, "frames": 9000}
+            rows.append({"id": f"r{i}", "model": "m", "host_cpu": "x", "usable": True, "counts": c,
+                         "measured": {"step_ms": T.host_row_price(c, t_host, t_pyop, t_frame)}})
+        return {"rows": rows}
+
+    def test_frames_price_error(self):
+        out = T.host_rows_check(self.doc(7.0, 3.0, 1.0), 7.0, 3.0)          # θ prices frames at 3.0, truth 1.0
+        for r in out["rows"]:
+            self.assertGreater(r["err"], 0.1)
+            self.assertAlmostEqual(r["need_t_frame"], 1.0, places=6)
+        self.assertAlmostEqual(out["frames_free"][0]["ratio"], 1.0, places=6)  # the contrast clears t_host/t_pyop
+
+    def test_launch_price_error(self):
+        out = T.host_rows_check(self.doc(14.0, 3.0, 3.0), 7.0, 3.0)         # truth has t_host doubled
+        self.assertGreater(out["frames_free"][0]["ratio"], 1.2)               # the contrast flags the non-frame terms
+
+
 if __name__ == "__main__":
     unittest.main()

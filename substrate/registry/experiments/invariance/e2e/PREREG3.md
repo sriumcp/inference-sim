@@ -675,3 +675,68 @@ amendment wins. Everything else stands. Held-out data stay sealed.
     the precondition table are reported in ITERATIONS.md and ROUND4.md whatever the outcome.
 
 Frozen in the commit that adds this amendment. It is not edited afterwards.
+
+## Amendment 7 (2026-12-20): the tokenize host term and the admission rows, before any host fit is run
+
+**Why.** The vLLM CI gpt-oss c128 TTFT residual (-62%) is the admission queue, not step pricing (ATTRIBUTION_R4
+§9, exp/r4-ttft). Each 8k prompt holds one of the API server's render workers for (tokenize price x tokens). The
+price in use, `host_admission_per_token` 1.17 µs/token, was measured on a workstation and is about 2x low on the
+CI x86 host. The MiniMax TP8-EP TTFT residual is a constant 31-45 ms per eager prefill step, i.e. missing L6 host
+work above 512 tokens, not expert-parallel communication. Both are being lowered on exp/r4-hostlow: the render-pool
+structure and the eager-prefill counts (L6), plus, in layered mode only, a tokenize `HostCPU` θ term. This
+amendment adds that term to amendment 6's fit. Amendment 6 stands where this does not change it. No host fit has
+been run. Held-out data stay sealed.
+
+1. **The term.** One tokenize price, θ_tok, layered mode only. Its registry name and units are fixed by the
+   exp/r4-hostlow commit that lands it, and recorded in ITERATIONS.md before the fit. A name is not a rule. R10:
+   today's `host_admission_per_token` entry is not changed.
+   - **Scope:** (host-CPU key, tokenizer). The host-CPU keys are amendment 6 rule 6's. The tokenizer is the
+     model's tokenizer identity, because per-token cost depends on the vocabulary and the pre-tokenizer.
+   - **Units:** cycles per token, if that is how the term lands. The cycles are converted at the key's published
+     base clock, a stated constant of the key. Per amendment 6 rule 6, that conversion never moves θ between keys:
+     effective clocks are unrecorded, and the cluster contrast refutes a clock explanation (RESIDUAL_TRIAGE_R4 §6).
+     Within one key it is a reparameterization and changes nothing that is fitted.
+   - **Band:** 0.5-6 µs per token at the key (workstation 1.17; "1.5-2x on x86 servers" per the entry's
+     rationale; 3x margin). Equivalently, the key's base clock x that range in cycles. A value outside the band is
+     rejected as in amendment 6 rule 7.
+2. **What it may fit.** θ_tok is fitted only on rows whose TTFT is admission-bound. Those are rows where the
+   triage's elasticity of the metric in θ_tok is at least 0.5, by the same central difference as amendment 6
+   rule 4(b), with θ_tok differentiated as a fourth host column. θ_tok never enters a step-time row's fit, and
+   t_host, t_pyop and t_frame never enter an admission row's fit unless that row's step-host share is also at
+   least 0.5. The columns are reported together. Amendment 6 rule 5's ties apply to the three step classes
+   only; θ_tok is never tied to them, because it prices a different code path.
+3. **Rows and the pool structure.**
+   - **The rows:** the vLLM CI gpt-oss-120b TP4 8192x1024 c128 dev rows, split at vLLM 93bb688f48 (#69041),
+     where `renderer_num_workers` goes from 1 to 4.
+   - **The price** is identified from the one-worker rows. One worker has no pool-parallelism question. Fit
+     statistic: the per-row median TTFT (amendment 5's loss and weights, source vLLM CI, weight 0.5 per cell).
+     The mean and p99 are reported, not fitted.
+   - **The four-worker rows** test the pool structure (L6), not the price. They enter the fit only if, at the
+     fit's commit, the triage shows their residual at the one-worker θ_tok within X = 5%. Otherwise they are an
+     open lowering suspect: the render pool's effective parallelism (GIL or event-loop serialization), owned by
+     exp/r4-hostlow. They are excluded and reported.
+4. **Precondition for θ_tok** (a companion to amendment 6 rule 9, which is unchanged for the three step terms).
+   θ_tok is fitted only if all of these hold:
+   - (a) the render-pool lowering of exp/r4-hostlow is merged at the fit's commit;
+   - (b) the one-worker rows carry no open lowering error above X = 5% in their non-tokenize share, i.e. the
+     step and queue parts after the triage's θ-consistent shift;
+   - (c) the one-worker rows are on one host-CPU key (vLLM CI: Xeon 8468 VM, inferred) and one tokenizer.
+
+   One family suffices for θ_tok, unlike rule 9(a). The term is tokenizer-scoped by construction, so no
+   cross-family coefficient is claimed. The pool-worker split is the identifying contrast: price per token
+   against pool structure, at one tokenizer.
+5. **Effect on amendment 6 rule 9(a).** The admission rows inform θ_tok, not t_host, t_pyop or t_frame. They
+   therefore do not count as a second family for the step-term precondition. MiniMax TP8-EP TTFT (eager prefill
+   above 512 tokens) is an open lowering suspect (rule 9(b)) until exp/r4-hostlow's counts land. After they land,
+   the triage re-computes those rows' host share. If they are host-critical and within X, MiniMax becomes the
+   second step-host family that rule 9(a) requires.
+6. **Gates.** Amendment 6 rule 8 applies to θ_tok, with these changes:
+   - (a) LOFO is replaced by a leave-one-regime-out check: θ_tok fitted on the one-worker rows predicts the
+     four-worker rows' median within the floor, once the pool structure is lowered. Until then this is reported,
+     not gated.
+   - (b) Kernel S2 is unaffected, because no kernel row reaches θ_tok. This is checked: the Jacobian over kernel
+     rows must be 0.
+   - (c) and (d) are as in amendment 6 rule 8, over all dev rows.
+   - Rule 7's order constraints do not involve θ_tok.
+
+Frozen in the commit that adds this amendment. It is not edited afterwards.
