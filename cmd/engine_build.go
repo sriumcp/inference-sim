@@ -29,6 +29,7 @@ import (
 	blisvllm "github.com/inference-sim/inference-sim/engines/vllm"
 	"github.com/inference-sim/inference-sim/engines/vllm/core/build"
 	"github.com/inference-sim/inference-sim/engines/vllm/core/kernelmodel"
+	"github.com/inference-sim/inference-sim/engines/vllm/core/lowering"
 	cengine "github.com/inference-sim/inference-sim/engines/vllm/core/runconfig"
 	vllmmoe "github.com/inference-sim/inference-sim/engines/vllm/kernels/moe"
 	coreengine "github.com/inference-sim/inference-sim/engines/vllm/vllmengine"
@@ -2326,4 +2327,11 @@ func vllmTunedMoEConfigs() map[string]bool {
 		out[n] = true
 	}
 	return out
+}
+
+// vllmFP8LinearKernel is the block-FP8 linear kernel the vLLM port selects (its lowering's rule,
+// engines/vllm/core/lowering FP8BlockLinearKernel) for the cell's VLLM_USE_DEEP_GEMM and
+// VLLM_BLOCKSCALE_FP8_GEMM_FLASHINFER, unstated being the default on.
+func vllmFP8LinearKernel(useDeepGEMM, blockScaleFlashInfer string) (string, error) {
+	return lowering.FP8BlockLinearKernel(useDeepGEMM, blockScaleFlashInfer)
 }

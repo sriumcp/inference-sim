@@ -85,12 +85,20 @@ func (c *scoreCell) deepGEMMWarmupIdle() string {
 func (c *scoreCell) classifyStartupFacts(d *score.Diff) {
 	for i := range d.Entries {
 		e := &d.Entries[i]
+		if e.Key == "env.TRITON_PTXAS_PATH" && e.Blocks() && c.Engine == "vllm" {
+			e.Reason = "kept unscorable: it names the ptxas Triton compiles PTX to SASS with (triton third_party/nvidia/backend/compiler.py get_ptxas -> knobs.nvidia.ptxas, " +
+				"python/triton/knobs.py:491), which can change the SASS (register allocation). The run's /usr/local/cuda/bin/ptxas is its image's CUDA toolkit " +
+				"(vLLM docker/Dockerfile CUDA_VERSION=13.2.1 at 3b3ffc97) and no log of the run states its version, while BLIS's compiled Triton facts are Triton 3.7.1's " +
+				"bundled ptxas 12.8.93 (cmake/nvidia-toolchain-version.json): equality with the pinned ptxas cannot be shown"
+			continue
+		}
 		if e.Key != "env.VLLM_DEEP_GEMM_WARMUP" || e.Class != score.ClassUnexpressible || c.Engine != "vllm" {
 			continue
 		}
 		why := c.deepGEMMWarmupIdle()
 		if why == "" {
-			e.Reason += "; the warm-up has targets in this model, so 'skip' can leave a DeepGEMM kernel to JIT-compile inside a timed phase"
+			e.Reason += "; the warm-up has targets in this model, so 'skip' can leave a DeepGEMM kernel to JIT-compile inside a timed phase, " +
+				"and no server log of a CI perf-eval run exists to show whether it did (perf-eval lib/ingest_perf.py ingests benchmark metrics only)"
 			e.Gap = "a first-use JIT compile in the timed phase (BLIS prices compiled kernels only)"
 			continue
 		}

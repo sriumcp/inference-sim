@@ -25,7 +25,18 @@ HF = {  # catalog name -> the HF id the runs label
     "kimi-k2.5": "moonshotai/Kimi-K2.5",
     "glm-4.6": "zai-org/GLM-4.6",
     "longcat-flash-lite-fp8": "meituan-longcat/LongCat-Flash-Lite-FP8",
+    # amendment 3 hardware cells (cells_r4_hw_dev.yaml)
+    "nemotron-3-super-120b-a12b-nvfp4": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4",
+    "laguna-xs-2.1-nvfp4": "poolside/Laguna-XS-2.1-NVFP4",
+    "inkling-nvfp4": "thinkingmachines/Inkling-NVFP4",
 }
+
+
+def gpu_config(c):
+    """The runner's gpu_config label of the cell: the job named in measured.test ("4-gpu-b200 job",
+    "weekly-test-8-gpu-b200 job", "8-gpu-h200 perf job"), else <gpus_per_node>-gpu-<hardware>."""
+    m = re.search(r"(\d+-gpu-[a-z0-9]+)", str(c["measured"].get("test", "")))
+    return m.group(1) if m else f"{c.get('gpus_per_node', 8)}-gpu-{c['hardware']}"
 METRIC = re.compile(r"\[METRIC\] bench_(\w+)=(\S+) test=\S+ labels=(\{.*\})\s*$")
 WEEKLY_KEYS = {"last_ttft": "last_ttft_s", "latency": "latency_s", "output_throughput": "output_throughput",
                "input_throughput": "input_throughput", "acc_length": "acc_length"}
@@ -40,7 +51,7 @@ def nightly_row(c, r, data):
         raise SystemExit(f"{c['id']}: artifact {z} is commit {doc.get('commit_sha')}, the cell says {r['commit']}")
     hits = []
     for res in doc["results"]:
-        if res["gpu_config"] != "8-gpu-h200" or res["model"] != HF[c["model"]] or res["variant"] != c["settings"]["variant"]:
+        if res["gpu_config"] != gpu_config(c) or res["model"] != HF[c["model"]] or res["variant"] != c["settings"]["variant"]:
             continue
         for b in res["benchmarks"]:
             if (b["batch_size"], b["input_len"], b["output_len"]) == (c["batch_size"], c["isl"], c["osl"]):
@@ -55,7 +66,10 @@ def nightly_row(c, r, data):
 
 def weekly_row(c, r, data):
     got = {}
-    for log in sorted(glob.glob(os.path.join(data, "sglang-weekly", str(r["run"]), "job_*.log"))):
+    logs = sorted(glob.glob(os.path.join(data, "sglang-weekly", str(r["run"]), "job_*.log")))
+    # B200/B300 weekly jobs are kept apart, one log per job (the survey's bw-sglang directory)
+    logs += sorted(glob.glob(os.path.join(data, "bw-sglang", "job_%s.log" % r.get("job"))))
+    for log in logs:
         with open(log, errors="replace") as f:
             for line in f:
                 m = METRIC.search(line)
@@ -65,7 +79,7 @@ def weekly_row(c, r, data):
                 # The weekly runner labels a non-speculative variant "<variant>+none" for some tests.
                 run_name = re.sub(r"\+none$", "", str(lab.get("run_name")))
                 if (lab.get("model"), run_name, lab.get("batch_size"), lab.get("input_len"), lab.get("output_len"),
-                        lab.get("gpu_config")) != (HF[c["model"]], c["settings"]["variant"], c["batch_size"], c["isl"], c["osl"], "8-gpu-h200"):
+                        lab.get("gpu_config")) != (HF[c["model"]], c["settings"]["variant"], c["batch_size"], c["isl"], c["osl"], gpu_config(c)):
                     continue
                 k = WEEKLY_KEYS[m.group(1)]
                 if k in got:
@@ -90,7 +104,7 @@ def main():
             if key in seen:  # a row listed twice
                 continue
             seen.add(key)
-            vals = nightly_row(c, r, data) if src == "sglang-nightly" else weekly_row(c, r, data)
+            vals = nightly_row(c, r, data) if src.startswith("sglang-nightly") else weekly_row(c, r, data)
             rows.append({"commit": r["commit"][:12], "date": str(r.get("date", "")), "metrics": vals})
         doc["cells"][c["id"]] = rows
     with open(out, "w") as f:

@@ -83,6 +83,9 @@ func (c *scoreCell) runFacts(logs []serverLog, notes []runFact) []runFact {
 	for _, f := range notes {
 		add(f)
 	}
+	if f, ok := c.rendererWorkersFact(); ok {
+		add(f)
+	}
 	// An env var the engine says it set itself is a fact of the run like one the launch set.
 	for _, l := range logs {
 		for _, k := range scoreSortedKeys(toAnyMapS(l.Log.AutoEnv)) {
@@ -117,6 +120,45 @@ func (c *scoreCell) runFacts(logs []serverLog, notes []runFact) []runFact {
 	return out
 }
 
+// rendererWorkersUntil is the first vLLM release whose renderer_num_workers default is 4
+// (93bb688f48, #69041, first in v0.35.0); every release before it defaults to 1 (vllm/config/model.py:
+// `renderer_num_workers: int = 1` at v0.20.2:304, v0.21.0:309, v0.22.0:332, v0.25.1:333).
+const rendererWorkersUntil = 35
+
+// rendererWorkersFact states the run version's renderer_num_workers default (PREREG3 amendment 10,
+// rule 2) for a vLLM cell run on a release before v0.35.0. A cell on a development build near the
+// pin (0.35.0-dev) has the pin's 4, which the engine resolves unstated. InferenceX's custom
+// minimax-m3 image (0.1.dev17492, between v0.22.1 and v0.25.0) lies between releases that both
+// default to 1, and the default changed only at 93bb688f48 in v0.35.0.
+func (c *scoreCell) rendererWorkersFact() (runFact, bool) {
+	if c.Engine != "vllm" {
+		return runFact{}, false
+	}
+	v := score.Text(c.Version)
+	var maj, min int
+	if n, _ := fmt.Sscanf(v, "%d.%d.", &maj, &min); n == 2 {
+		if maj > 0 || min >= rendererWorkersUntil {
+			return runFact{}, false
+		}
+	} else if c.Measured.Source != "inferencex" {
+		return runFact{}, false
+	}
+	return runFact{Key: "renderer_num_workers", Value: 1,
+		Source: "vLLM " + v + " default (vllm/config/model.py renderer_num_workers: int = 1 before 93bb688f48, v0.35.0)"}, true
+}
+
+// rendererMicrobatchEntry records the one part of the one-worker renderer BLIS does not model.
+func (c *scoreCell) rendererMicrobatchEntry() (score.Entry, bool) {
+	f, ok := c.rendererWorkersFact()
+	if !ok {
+		return score.Entry{}, false
+	}
+	return score.Entry{Key: "frontend.tokenizer_microbatching", Run: "AsyncMicrobatchTokenizer on one worker", Source: f.Source,
+		Class: score.ClassUnverified, Reason: "known version difference: before v0.35.0 the renderer micro-batches tokenization " +
+			"(vllm/renderers/base.py:88-152@v0.22.0); BLIS's frontend queue models single-prompt workers, so the cell is scored with the worker count only",
+		Gap: "a micro-batching tokenizer in the frontend queue"}, true
+}
+
 // noteKnobs map the cells files' descriptive unexpressed notes to the knob that carries each.
 var noteKnobs = []struct {
 	re           *regexp.Regexp
@@ -135,6 +177,10 @@ var noteKnobs = []struct {
 		knob: "trace input_tokens: the client's prompt length in tokens"},
 	{re: regexp.MustCompile(`^static batch \(sglang\.benchmark\.one_batch_server`), class: score.ClassExpressed,
 		knob: "workload: static-batch phases (sglang@c4af57ff python/sglang/bench_one_batch_server.py warm-up L1617-1650, timed batch L1050-1140)"},
+	{re: regexp.MustCompile(`^serve args and env from perf-eval a685abb workloads/`), class: score.ClassExpressed,
+		knob: "the cell's settings and env, stated from the recipe's serve_args and env (perf-eval@a685abb587da workloads/*_b200.yaml)"},
+	{re: regexp.MustCompile(`^same workflow run \(\d+\) as the exposed`), class: score.ClassIrrelevant,
+		reason: "provenance of the measured values (a dev-only cell sharing a workflow run with an exposed row), not a setting of the run"},
 	{re: regexp.MustCompile(`^block_size \d+ is the run's`), class: score.ClassExpressed, knob: "scenario engine.block_size"},
 	{re: noteServerArgs, class: score.ClassUnexpressible,
 		reason: "the run's server args are not yet translated", gap: "translate the SGLang test file's server args at the run's commit (W5)"},
@@ -149,7 +195,7 @@ var noteKnobs = []struct {
 
 var (
 	noteServerArgs = regexp.MustCompile(`^server args from the test file`)
-	noteEAGLE      = regexp.MustCompile(`^EAGLE steps`)
+	noteEAGLE      = regexp.MustCompile(`^(EAGLE steps|EAGLE/MTP draft settings from the test file; acceptance from the cell's own logged acc_length)`)
 )
 
 var noteSetting = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_.]*)=(.+)$`)
@@ -324,6 +370,7 @@ func (c *scoreCell) runEntries(logs []serverLog, missing []string, pin string) [
 			st.Reason = "the log shows the engine starting more than once; the driver runs one engine for the whole cell"
 		}
 		out = append(out, st)
+		out = append(out, c.validRunEntries(l, src)...)
 		if c.protocol() != protoStaticBatch && l.Log.Samples > 0 {
 			in := score.Entry{Key: "run.in_flight", Run: fmt.Sprintf("max %d (KV %.1f%%)", l.Log.MaxInFlight, l.Log.KVAtMax),
 				BLIS: fmt.Sprintf("<= %d", c.Concurrency), Source: src, Class: score.ClassIdentical,
@@ -348,10 +395,67 @@ func (c *scoreCell) runEntries(logs []serverLog, missing []string, pin string) [
 	return out
 }
 
+// validRunEntries judge the measured run by its own log (PREREG3 amendment 10): one entry per way
+// the run is invalid, or one identical entry when it is valid.
+func (c *scoreCell) validRunEntries(l serverLog, src string) []score.Entry {
+	vs := l.Log.Violations(c.Concurrency)
+	if len(vs) == 0 {
+		return []score.Entry{{Key: "run.valid", Run: "valid", BLIS: "valid", Source: src, Class: score.ClassIdentical,
+			Knob: "amendment 10: no rejected request, a start, and no starvation"}}
+	}
+	var out []score.Entry
+	for _, v := range vs {
+		out = append(out, score.Entry{Key: "run.valid", Run: v.Rule, Source: src, Class: score.ClassInvalid,
+			Reason: v.Rule + ": " + v.Evidence})
+	}
+	return out
+}
+
 func toAnyMapS(m map[string]string) map[string]any {
 	out := map[string]any{}
 	for k, v := range m {
 		out[k] = v
+	}
+	return out
+}
+
+// fp8LinearEntries compare the block-FP8 linear kernel each server log names ("Selected <K> for
+// Fp8LinearMethod") with the port's: the first supported kernel of vLLM's list at the pin, given the
+// cell's VLLM_USE_DEEP_GEMM and VLLM_BLOCKSCALE_FP8_GEMM_FLASHINFER (both default on). The list's
+// order is the same at the run's version (the layered lowering's fp8BlockLinearRow cites it); the
+// kernel the lowering prices for DeepSeek-V4 is FlashInfer's alone (forward_dsv4.go), so any other
+// selection there is a mismatch rather than a mispriced match.
+func (c *scoreCell) fp8LinearEntries(logs []serverLog) []score.Entry {
+	var out []score.Entry
+	seen := map[string]bool{}
+	for _, l := range logs {
+		name := l.Log.FP8Linear
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		e := score.Entry{Key: "backend.fp8_linear", Run: name, Source: "server.log " + l.Record + " [" + l.Log.FP8LinearAt + "]"}
+		env := func(k string) string {
+			if v, ok := c.Env[k]; ok {
+				return score.Text(v)
+			}
+			return ""
+		}
+		got, err := vllmFP8LinearKernel(env("VLLM_USE_DEEP_GEMM"), env("VLLM_BLOCKSCALE_FP8_GEMM_FLASHINFER"))
+		switch {
+		case err != nil:
+			e.Class, e.Reason = score.ClassMismatch, err.Error()
+		case got != name:
+			e.Class, e.BLIS = score.ClassMismatch, got
+			e.Reason = "the port's kernel list, with the cell's env, selects another block-FP8 linear kernel than the run logged"
+		case strings.HasPrefix(c.Model, "deepseek-v4") && name != "FlashInferFp8DeepGEMMDynamicBlockScaledKernel":
+			e.Class, e.BLIS = score.ClassMismatch, got
+			e.Reason = "the DeepSeek-V4 lowering prices FlashInfer's block-FP8 linear only"
+		default:
+			e.Class, e.BLIS = score.ClassIdentical, got
+			e.Knob = "the port's own selection (engines/vllm/core/lowering FP8BlockLinearKernel: first supported kernel of kernels/linear/__init__.py:528-540@3b3ffc97), no knob"
+		}
+		out = append(out, e)
 	}
 	return out
 }
@@ -478,9 +582,13 @@ func (c *scoreCell) translateCell(list fields.FieldList, dir, core string) (*tra
 		t.Diff.Add(e)
 	}
 	c.classifyStartupFacts(&t.Diff)
+	if e, ok := c.rendererMicrobatchEntry(); ok {
+		t.Diff.Add(e)
+	}
 	t.Diff.Add(noteEntries...)
 	t.Diff.Add(c.clientEntries()...)
 	t.Diff.Add(c.runEntries(logs, missing, list.Engine.Version)...)
+	t.Diff.Add(c.fp8LinearEntries(logs)...)
 	name, err := c.writeScenario(dir, t, core)
 	if err != nil {
 		return nil, "", nil, err

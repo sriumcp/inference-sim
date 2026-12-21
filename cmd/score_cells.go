@@ -134,6 +134,11 @@ type scoreSplit struct {
 	Rule         string `yaml:"rule"`
 	Note         string `yaml:"note"`
 	ScoredWhen   string `yaml:"scored_when"`
+	// Family is the model family the split holds out or keeps together (PREREG3 section 3 rule 1);
+	// Stratum names a cell's reporting stratum (for example mtp-unknown-acceptance). Both are
+	// amendment 3's hardware cells' split fields (make_cells_r4.py --hw); the scorer reads neither.
+	Family  string `yaml:"family"`
+	Stratum string `yaml:"stratum"`
 }
 
 // Client protocols.
@@ -226,7 +231,7 @@ func (c *scoreCell) protocol() string {
 	switch {
 	case c.Pattern == protoStaticBatch:
 		return protoStaticBatch
-	case c.Measured.Source == "vllm-ci-perf":
+	case score.BaseSource(c.Measured.Source) == score.SourceVLLMCI:
 		return protoRepetitions
 	}
 	return protoClosed

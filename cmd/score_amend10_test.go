@@ -1,0 +1,197 @@
+package cmd
+
+import (
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/inference-sim/inference-sim/sim/score"
+)
+
+const e2eDir = "../substrate/registry/experiments/invariance/e2e/"
+
+func loadCell(t *testing.T, file, id string, deriv bool) *scoreCell {
+	t.Helper()
+	d := ""
+	if deriv {
+		d = e2eDir + "derived_settings.yaml"
+	}
+	cs, err := loadScoreCells(e2eDir+file, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cs {
+		if c.ID == id {
+			return c
+		}
+	}
+	t.Fatalf("no cell %s in %s", id, file)
+	return nil
+}
+
+func statsAt(run, wait int) string {
+	return "INFO 01-01 00:00:02 [loggers.py:1] Engine 000: Avg prompt throughput: 1.0 tokens/s, " +
+		"Running: " + strconv.Itoa(run) + " reqs, Waiting: " + strconv.Itoa(wait) + " reqs, GPU KV cache usage: 1.0%, Prefix cache hit rate: 0.0%\n"
+}
+
+// GIVEN a measured run whose own server log shows a rejected request, no startup, or an engine
+// starved of work WHEN the cell is translated THEN run.valid is invalid, the cell is not scoreable
+// and its reason names amendment 10; a valid log gives an identical run.valid and a scoreable cell.
+// The summary lists the excluded cell with the evidence.
+func TestScore_A10_InvalidRunsAreExcludedWithEvidence(t *testing.T) {
+	c := a1Cell(map[string]any{"VLLM_MXFP4_USE_MARLIN": "1"}) // concurrency 8
+	good := a1Log + statsAt(8, 0)
+	for _, tc := range []struct {
+		name, log, rule string
+		raw             bool
+	}{
+		{"valid", good, "", false},
+		{"rejected", good + "INFO:     1.2.3.4:5 - \"POST /v1/completions HTTP/1.1\" 400 Bad Request\n", "rejected", false},
+		{"no start", good, "no_start", true},
+		{"starved", a1Log + statsAt(2, 0), "starved", false},
+	} {
+		var tr *translation
+		if tc.raw {
+			tr = translateWithRawLog(t, c, tc.log)
+		} else {
+			tr = translateWithLog(t, c, tc.log)
+		}
+		e, ok := entryOf(tr.Diff, "run.valid")
+		if !ok {
+			t.Fatalf("%s: no run.valid entry", tc.name)
+		}
+		if tc.rule == "" {
+			if e.Class != score.ClassIdentical || !tr.Diff.Scoreable() {
+				t.Errorf("%s: %+v scoreable %v", tc.name, e, tr.Diff.Scoreable())
+			}
+			continue
+		}
+		if e.Class != score.ClassInvalid || tr.Diff.Scoreable() || !strings.Contains(tr.Diff.Reason(), "amendment 10") ||
+			!strings.Contains(e.Reason, tc.rule) {
+			t.Errorf("%s: %+v scoreable %v reason %q", tc.name, e, tr.Diff.Scoreable(), tr.Diff.Reason())
+		}
+		sum := score.Summarize(map[string]*score.Diff{c.ID: &tr.Diff}, []string{c.ID})
+		if len(sum.Invalid) != 1 || sum.Invalid[0].Cell != c.ID || !strings.Contains(sum.Invalid[0].Evidence[0], tc.rule) {
+			t.Errorf("%s: summary invalid list %+v", tc.name, sum.Invalid)
+		}
+	}
+}
+
+// GIVEN a cell run on a vLLM release before v0.35.0 WHEN translated THEN renderer_num_workers is
+// that release's default 1, expressed through replay's flag, with the micro-batching difference
+// recorded without blocking; a cell on the pin's own line states nothing and records no difference.
+func TestScore_A10_RendererWorkersFollowTheRunVersion(t *testing.T) {
+	for _, tc := range []struct {
+		version string
+		want    bool
+	}{{"0.20.2", true}, {"0.21.0", true}, {"0.25.1", true}, {"0.35.0-dev+g2ef14f90f01f", false}, {"0.35.0", false}, {"0.36.0rc0", false}} {
+		c := a1Cell(nil)
+		c.Version = tc.version
+		tr := translateWithLog(t, c, a1Log)
+		e, has := entryOf(tr.Diff, "engine.renderer_num_workers")
+		flag := strings.Join(tr.Flags, " ")
+		mb, hasMB := entryOf(tr.Diff, "frontend.tokenizer_microbatching")
+		if has != tc.want || hasMB != tc.want || strings.Contains(flag, "--renderer-num-workers 1") != tc.want {
+			t.Errorf("%s: entry %v flags %q microbatch %v, want %v", tc.version, has, flag, hasMB, tc.want)
+		}
+		if tc.want && (e.Class != score.ClassExpressed || mb.Blocks() || !tr.Diff.Scoreable()) {
+			t.Errorf("%s: %+v / %+v scoreable %v", tc.version, e, mb, tr.Diff.Scoreable())
+		}
+	}
+}
+
+// GIVEN a log naming the block-FP8 linear kernel WHEN compared with the port's selection (its own
+// rule, from the cell's two env switches) THEN the default-on cell matches FlashInfer's kernel, a
+// run with DeepGEMM off matches CUTLASS's, and a log naming the other kernel is a mismatch that
+// blocks. A derived note superseded by backend.fp8_linear blocks without it.
+func TestScore_A10_Fp8LinearKernelIsComparedWithThePort(t *testing.T) {
+	line := func(k string) string { return "INFO 01-01 [__init__.py:600] Selected " + k + " for Fp8LinearMethod\n" }
+	const fi, cut = "FlashInferFp8DeepGEMMDynamicBlockScaledKernel", "CutlassFp8BlockScaledMMKernel"
+	for _, tc := range []struct {
+		env    map[string]any
+		kernel string
+		class  string
+	}{
+		{map[string]any{"VLLM_MXFP4_USE_MARLIN": "1"}, fi, score.ClassIdentical},
+		{map[string]any{"VLLM_MXFP4_USE_MARLIN": "1"}, cut, score.ClassMismatch},
+		{map[string]any{"VLLM_MXFP4_USE_MARLIN": "1", "VLLM_USE_DEEP_GEMM": "0"}, cut, score.ClassIdentical},
+		{map[string]any{"VLLM_MXFP4_USE_MARLIN": "1", "VLLM_USE_DEEP_GEMM": "0"}, fi, score.ClassMismatch},
+	} {
+		tr := translateWithLog(t, a1Cell(tc.env), a1Log+line(tc.kernel))
+		e, ok := entryOf(tr.Diff, "backend.fp8_linear")
+		if !ok || e.Class != score.ClassIdentical && e.Class != score.ClassMismatch || e.Class != tc.class {
+			t.Errorf("env %v kernel %s: %+v (found %v), want %s", tc.env, tc.kernel, e, ok, tc.class)
+		}
+	}
+	c := a1Cell(map[string]any{"VLLM_MXFP4_USE_MARLIN": "1"})
+	c.derivedNotes = []derivedNote{{Note: "FlashInfer FP8 linears", Class: score.ClassUnexpressible, Reason: "r", Translated: []string{"backend.fp8_linear"}}}
+	with := translateWithLog(t, c, a1Log+line(fi))
+	if !with.Diff.Scoreable() {
+		t.Errorf("a run whose log names the kernel the port selects must be scoreable: %v", with.Diff.Blocking())
+	}
+	without := translateWithLog(t, c, a1Log)
+	if without.Diff.Scoreable() {
+		t.Errorf("without the log's kernel the derived note must still block")
+	}
+}
+
+// GIVEN a MiniMax-M2.5 cell whose run states the QK-norm fusion pass and SAFETENSORS_FAST_GPU WHEN
+// derived_settings.yaml's resolved facts apply THEN neither blocks (identical to the pin's own
+// fusion; irrelevant to steps) and the entries cite their sources; GIVEN the same cell with the
+// resolved facts removed THEN the cell is refused naming both. Removing a classification
+// re-refuses the cell.
+func TestScore_A10_ResolvedVLLMFactsClassifyAndRefuseWithout(t *testing.T) {
+	const id = "ix-minimax-m2.5-v0.21.0-tp4-8192x1024-c4"
+	pass, env := "engine.compilation_config.pass_config.fuse_minimax_qk_norm", "env.SAFETENSORS_FAST_GPU"
+	c := loadCell(t, "cells_dev.yaml", id, true)
+	tr := translateWithLog(t, c, "")
+	for key, class := range map[string]string{pass: score.ClassIdentical, env: score.ClassIrrelevant} {
+		e, ok := entryOf(tr.Diff, key)
+		if !ok || e.Class != class || !strings.Contains(e.Reason, "vllm-project/vllm@") {
+			t.Errorf("%s: %+v (found %v), want %s with a cited source", key, e, ok, class)
+		}
+	}
+	d, err := loadDerived(e2eDir + "derived_settings.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.ResolvedFacts = nil
+	c2 := loadCell(t, "cells_dev.yaml", id, false)
+	d.apply(c2)
+	blocked := translateWithLog(t, c2, "").Diff.Blocking()
+	if !strings.Contains(strings.Join(blocked, " "), "fuse_minimax_qk_norm") || !strings.Contains(strings.Join(blocked, " "), "SAFETENSORS_FAST_GPU") {
+		t.Errorf("without the resolved facts the cell must be refused for both, got %v", blocked)
+	}
+}
+
+// GIVEN the amendment-3 hardware cells file WHEN loaded THEN it parses under strict decoding (family
+// and stratum are declared split fields), and its sources map to their measurement protocols.
+func TestScore_A10_HardwareCellsParseAndSourcesMapToProtocols(t *testing.T) {
+	cs, err := loadScoreCells(e2eDir+"cells_r4_hw_dev.yaml", "")
+	if err != nil || len(cs) == 0 {
+		t.Fatalf("hw cells: %d cells, %v", len(cs), err)
+	}
+	for _, c := range cs {
+		base := score.BaseSource(c.Measured.Source)
+		if base == c.Measured.Source || (base != "vllm-ci-perf" && base != "sglang-nightly" && base != "sglang-weekly") {
+			t.Errorf("%s: source %q maps to %q", c.ID, c.Measured.Source, base)
+		}
+		if _, err := score.MetricsOf(c.Measured.Source); err != nil {
+			t.Errorf("%s: %v", c.ID, err)
+		}
+		if (base == "vllm-ci-perf") != (c.protocol() == protoRepetitions) {
+			t.Errorf("%s: protocol %s for source %s", c.ID, c.protocol(), c.Measured.Source)
+		}
+	}
+}
+
+// GIVEN a run that states TRITON_PTXAS_PATH WHEN translated THEN the cell stays unscorable with the
+// recorded reason (the ptxas version can change SASS and the run's is in no log); the knob is not
+// silently called irrelevant.
+func TestScore_A10_TritonPtxasPathStaysUnscorableWithItsReason(t *testing.T) {
+	tr := translateWithLog(t, a1Cell(map[string]any{"VLLM_MXFP4_USE_MARLIN": "1", "TRITON_PTXAS_PATH": "/usr/local/cuda/bin/ptxas"}), a1Log)
+	e, ok := entryOf(tr.Diff, "env.TRITON_PTXAS_PATH")
+	if !ok || !e.Blocks() || tr.Diff.Scoreable() || !strings.Contains(e.Reason, "12.8.93") || !strings.Contains(e.Reason, "SASS") {
+		t.Fatalf("TRITON_PTXAS_PATH: %+v (found %v), scoreable %v", e, ok, tr.Diff.Scoreable())
+	}
+}

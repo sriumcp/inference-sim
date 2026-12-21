@@ -62,7 +62,7 @@ func loadVLLMCIRows(dir string, cells []*scoreCell) (map[string][]score.Row, err
 	out := map[string][]score.Row{}
 	files := map[string][]map[string]any{}
 	for _, c := range cells {
-		if c.Measured.Source != score.SourceVLLMCI {
+		if score.BaseSource(c.Measured.Source) != score.SourceVLLMCI {
 			continue
 		}
 		hf := c.Measured.HFModel
@@ -90,7 +90,7 @@ func loadVLLMCIRows(dir string, cells []*scoreCell) (map[string][]score.Row, err
 			want[ck{short12(c.Measured.VLLMCommit), d}] = true
 		}
 		for _, r := range rows {
-			if r["model"] != hf || r["device"] != "h200" {
+			if r["model"] != hf || r["device"] != strings.ToLower(c.Hardware) {
 				continue
 			}
 			img := fmt.Sprint(r["image"])
