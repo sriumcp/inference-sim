@@ -11,6 +11,7 @@ import (
 	"github.com/inference-sim/inference-sim/engines/vllm/core/kernelmodel"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest/r3"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 )
 
 // layeredScenario is gpt-oss-120b on H200 at tp under the layered core, with the engine settings
@@ -45,6 +46,10 @@ func TestLayeredStepMatchesTheRound3Recipe(t *testing.T) {
 	if s := cublas.NvjetSmallM; s { // round 3's cuBLAS rule at every M (DECODE_GAP §16)
 		cublas.NvjetSmallM = false
 		t.Cleanup(func() { cublas.NvjetSmallM = s })
+	}
+	if s := motifs.TokenWindow; s { // round 3's block-aligned FA3 window walk
+		motifs.TokenWindow = false
+		t.Cleanup(func() { motifs.TokenWindow = s })
 	}
 	fx := r3.Load(t)
 	worst := 0.0
