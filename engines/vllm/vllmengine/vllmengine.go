@@ -964,7 +964,9 @@ func vllmRuns(runs []kernelmodel.KVLayerRun) []vllm.KVLayerRun {
 }
 
 // pricerFor is the kernel's pricing for the spec's pool.
-func pricerFor(s engine.Spec, data *load.Data) (vllm.Pricer, error) { return pricerForExp(s, data, Experiment{}) }
+func pricerFor(s engine.Spec, data *load.Data) (vllm.Pricer, error) {
+	return pricerForExp(s, data, Experiment{})
+}
 
 // pricerForExp is pricerFor with the host's experiment options (exp_stepcost.go).
 func pricerForExp(s engine.Spec, data *load.Data, exp Experiment) (vllm.Pricer, error) {

@@ -23,7 +23,7 @@ type AdmissionStage struct {
 	freeAt [][]int64
 	// lockFreeAt[s] is when queue s's serial resource (its process's interpreter lock) is next free.
 	lockFreeAt []int64
-	next   int
+	next       int
 	// admitted is the number of requests that took a server; waitTicks their summed wait.
 	admitted  int64
 	waitTicks int64
