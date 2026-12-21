@@ -199,7 +199,7 @@ func TestBF16x3SplitLaws(t *testing.T) {
 		}
 		w := run(t, "vllm-csrc", "cute_dsl.linear[jit]", dispatch.ProblemGEMM, motif.Shape{M: m, N: experts, K: hidden, In: plan.DtypeFP32})
 		total := w[0].TCBF16 * w[0].Units
-		want := float64(2 * 3 * hidden * ((m+bm-1)/bm*bm) * ((experts+127)/128*128))
+		want := float64(2 * 3 * hidden * ((m + bm - 1) / bm * bm) * ((experts + 127) / 128 * 128))
 		if math.Abs(total-want) > 1e-6*want {
 			t.Errorf("M %d: tensor work %v, want %v", m, total, want)
 		}
