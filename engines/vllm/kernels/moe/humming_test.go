@@ -1,6 +1,7 @@
 package moe
 
 import (
+	"fmt"
 	"testing"
 
 	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
@@ -85,7 +86,7 @@ func TestHummingSelectionIsResident(t *testing.T) {
 			if int64(in.Warps)*32*c.ctas > hmThreadsSM {
 				t.Errorf("N %d K %d M %d: %d warps x %d CTAs pass 2048 threads", g[0], g[1], m, in.Warps, c.ctas)
 			}
-			p := &hmProblem{n: g[0], k: g[1], e: 384, shapeM: shapeMSample(m * 8), sms: 132, tiles: map[int64]float64{}}
+			p := &hmProblem{lay: hmInt4, n: g[0], k: g[1], e: 384, shapeM: shapeMSample(m * 8), sms: 132, tiles: map[int64]float64{}}
 			tiles := p.mTiles(c.bm) * float64(g[0]/c.bn)
 			if in.Split&mm.HummingStreamK != 0 && !c.mma && tiles >= float64(16*132*c.ctas) {
 				t.Errorf("N %d K %d M %d: stream-K over %v tiles", g[0], g[1], m, tiles)
@@ -133,5 +134,48 @@ func TestHummingInstanceStatesWarpSpecialization(t *testing.T) {
 		if got != c.ws || (got && (in.Warps-4)%4 != 0) || in.Warps%4 != 0 {
 			t.Errorf("rows %d N %d K %d: warp-specialized %v (warps %d), want %v", c.rows, c.n, c.k, got, in.Warps, c.ws)
 		}
+	}
+}
+
+// GIVEN Humming's selection for the block-FP8-activation MXFP4 layer (W4A8, packed-K, fused e8m0
+// scales) at DeepSeek-V4's TP8 expert GEMMs (w13 768x7168, w2 7168x384) and Kimi's shapes, from one
+// token to prefill chunks
+// WHEN each selected config is read
+// THEN it is a wgmma packed-K tile (block_k 128, warp M = block_m) that divides N, resident in
+// threads and shared memory; a short-K GEMM (256 <= K < 512) takes the overlap config with
+// min(4, max(3, K/128)) stages and no stream-K; a long-K GEMM (K > 512) runs 4 stages; a
+// warp-specialised CTA of block_m <= 32 runs two per SM; and an N that is no multiple of 64 is
+// refused.
+func TestHummingA8SelectionFollowsThePackedKLaws(t *testing.T) {
+	for _, g := range [][2]int64{{768, 7168}, {7168, 384}, {512, 7168}, {7168, 256}, {4096, 7168}, {7168, 2048}} {
+		for _, m := range []int64{1, 3, 8, 33, 100, 256, 777, 2048, 8192} {
+			in, err := HummingSelectLayer(hmW4A8, m*8, g[0], g[1], 384, 132)
+			if err != nil {
+				t.Fatalf("N %d K %d M %d: %v", g[0], g[1], m, err)
+			}
+			c := hmConfig{bm: int64(in.Tile[0]), bn: int64(in.Tile[1]), bk: int64(in.Tile[2]), stages: int64(in.Stages),
+				ctas: int64(in.Algo), ws: in.Config&mm.HummingWarpSpec != 0, wm: int64(in.Tile[0]), wk: 128,
+				wn: max(16, int64(in.Tile[1])/8), reuseNone: in.Config&mm.HummingWarpSpec != 0, splitIW: true}
+			at := fmt.Sprintf("N %d K %d M %d: %+v", g[0], g[1], m, in)
+			if in.Config&mm.HummingMMASync != 0 || c.bk != 128 || g[0]%c.bn != 0 || c.bm%8 != 0 {
+				t.Errorf("%s: not a packed-K wgmma tile", at)
+			}
+			if int64(in.Warps)*32*c.ctas > hmThreadsSM || c.smem(hmW4A8)*c.ctas > hmSmem {
+				t.Errorf("%s: not resident", at)
+			}
+			sk := in.Split&mm.HummingStreamK != 0
+			switch short := 256 <= g[1] && g[1] < 512; {
+			case short && (sk || !c.ws || c.stages != min(4, max(3, g[1]/128))):
+				t.Errorf("%s: short K wants the overlap config, %d stages, no stream-K", at, min(4, max(3, g[1]/128)))
+			case g[1] > 512 && c.stages != 4:
+				t.Errorf("%s: long K wants 4 stages", at)
+			}
+			if c.ws && c.bm <= 32 && c.ctas != 2 {
+				t.Errorf("%s: a warp-specialised small tile runs two CTAs per SM", at)
+			}
+		}
+	}
+	if _, err := HummingSelectLayer(hmW4A8, 8, 7168+32, 384, 384, 132); err == nil {
+		t.Error("N 7200 accepted for the packed-K layout")
 	}
 }

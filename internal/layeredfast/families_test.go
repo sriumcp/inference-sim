@@ -52,7 +52,24 @@ pools:
     nodes: 1
     parallel: {tp: 8, pp: 1, dp: 1}
     engine: {max_num_seqs: 1024, max_num_batched_tokens: 8192, enable_prefix_caching: false, max_model_len: 131072, kv_cache_dtype: fp8,
-      moe_backend: marlin, compilation_config: {cudagraph_mode: FULL_DECODE_ONLY}}
+      compilation_config: {cudagraph_mode: FULL_DECODE_ONLY}, moe_backend: marlin}
+`},
+	// DeepSeek-V4 with moe_backend unset: auto selects Humming on sm90 (block-FP8 activations over MXFP4).
+	{"deepseek-v4-pro-auto", "DeepseekV4ForCausalLM", `kind: Scenario
+name: f
+model: deepseek-v4-pro
+engine: {kind: vllm}
+cluster: {hardware: h200, nodes: 1, gpus_per_node: 8}
+` + coeffs + `---
+kind: Deployment
+name: f
+pricing: {core: layered}
+pools:
+  - role: colocated
+    nodes: 1
+    parallel: {tp: 8, pp: 1, dp: 1}
+    engine: {max_num_seqs: 1024, max_num_batched_tokens: 8192, enable_prefix_caching: false, max_model_len: 131072, kv_cache_dtype: fp8,
+      compilation_config: {cudagraph_mode: FULL_DECODE_ONLY}}
 `},
 	{"kimi-k2.5", "KimiK25ForConditionalGeneration", `kind: Scenario
 name: f

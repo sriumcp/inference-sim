@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
@@ -35,10 +36,32 @@ const (
 // bf16 path of the 0.1.20 sources). A count, no θ.
 const hummingDeqNum, hummingDeqDen = 15, 8
 
+// hummingDeqFP4Num/hummingDeqFP4Den is the same count for an e2m1 weight dequantised to bf16 in
+// software (sm_90 has no cvt.rn.bf16x2.e2m1x2, datatype/dequant_native.cuh:35-40): per pair the AND,
+// shift and LOP3 of fp_to_fp and the HMUL2 by the e8m0 group scale, plus three shifts per word
+// (dequant_b1248, datatype/dequant.cuh:10-36, dequant_single.cuh:88-118): 4/2 + 3/8 = 19/8.
+const hummingDeqFP4Num, hummingDeqFP4Den = 19, 8
+
+// hummingDeqFusedNum/hummingDeqFusedDen is the count for an e2m1 weight dequantised to e4m3 with its
+// e8m0 scale fused into the exponent (fused_dequant_for_mxfp4, datatype/dequant_fused.cuh:15-74): per
+// word of eight elements the DP4A that extracts the scale byte, two IMADs for the exponent tables, the
+// AND of the selectors, two PRMTs and a shift, the shift of the high nibbles and two LOP3s: 10/8.
+const hummingDeqFusedNum, hummingDeqFusedDen = 10, 8
+
+// hummingWarpRowsA8: for 8-bit activations a wgmma's K is 32 (kPartMmaShapeK = 256 / 8); with the
+// packed-K layout a consumer warpgroup issues a k-block's every K slab at once and waits once per 16
+// rows of its warp N (kWarpIters = WarpShape::N / 16, utils/context.cuh:96; MMA::issue and
+// wait_and_promote, mma/wgmma.cuh:137-224), promoting its partial accumulators at every input-scale
+// group (final_regs_c_index 1, :257-261): one FFMA per accumulator per group of 128. Counts, no θ.
+const hummingWarpRowsA8 = 16
+
 // hummingFragK is the K of one wgmma fragment for 16-bit activations: kPartMmaShapeK = 256 /
 // ElementA::kBits (mma/wgmma.cuh:42), and a consumer warpgroup runs WarpShape::K / kPartMmaShapeK
 // fragments per k-block (kWarpIters, utils/context.cuh:96; WarpShape::K is block_k). A count.
 const hummingFragK = 16
+
+// hummingInputGroup is the block-FP8 activations' scale group (kFp8Dynamic128Sym).
+const hummingInputGroup = 128
 
 // Per output tile, on a consumer warpgroup's chain: the epilogue's barrier rounds with one output
 // chunk (kOutputRows = block_m when kOutputChunkRows is unset, utils/storage.cuh:157): entry, after
@@ -76,10 +99,24 @@ func Humming(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFac
 	if err != nil {
 		return dst, fmt.Errorf("humming: %w", err)
 	}
+	a8 := s.Flags&FlagActFP8 != 0
+	if a8 && s.In != plan.DtypeMXFP4 {
+		return dst, fmt.Errorf("humming: block-FP8 activations are lowered over MXFP4 weights, not %q", s.In)
+	}
 	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch}
 	g := grouped{tiles: r.Tiles(bm), active: r.Active(), bm: bm, rows: bm, bn: bn, n: s.N, k: s.K,
 		aRows: rowsRead(&s, r), pairs: r.Pairs(), wNum: num, wDen: den, ccNum: hummingDeqNum, ccDen: hummingDeqDen}
+	switch {
+	case a8:
+		g.ccNum, g.ccDen = hummingDeqFusedNum, hummingDeqFusedDen
+		g.aNum, g.aDen = hummingInputGroup+4, hummingInputGroup // e4m3 and its fp32 scale per 128
+	case s.In == plan.DtypeMXFP4:
+		g.ccNum, g.ccDen = hummingDeqFP4Num, hummingDeqFP4Den
+	}
 	g.eval()
+	if a8 {
+		g.deq += g.tiles * float64(g.nTiles*bm*bn*motifs.Cdiv(s.K, hummingInputGroup))
+	}
 	kb := motifs.Cdiv(s.K, bk)
 	// The kernel partitions whole tiles: the expected tiles rounded up, as estimate_num_blocks_m does.
 	mn := int64(math.Ceil(g.work))
@@ -102,7 +139,11 @@ func Humming(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFac
 	share := 1 / float64(wgs)
 	w := motif.NewWork()
 	w.Units, w.Grid = float64(active*wgs), float64(active*wgs)
-	w.TCBF16 = g.flops * perTile * float64(busy) * share
+	if a8 {
+		w.TCFP8 = g.flops * perTile * float64(busy) * share
+	} else {
+		w.TCBF16 = g.flops * perTile * float64(busy) * share
+	}
 	w.CC = g.deq * perTile * float64(busy) * share
 	w.Dep = 2
 	if split {
@@ -114,9 +155,25 @@ func Humming(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFac
 	if inst.Config&HummingWarpSpec == 0 {
 		syncs += hummingTileSyncsNoWS
 		w.UGdep = float64(tiles * hummingTileTrips)
+		// Without warp specialization nothing of a tile is fetched before its index block lands
+		// (get_next_block then fetch_moe_index_block, cp_async_wait_group<0>), and the tile opens
+		// by issuing stages 0..num_stages-2 together and waiting (humming.cuh:96-134): those
+		// k-blocks' loads are serial with the CTA's own compute. Later k-blocks are refilled one
+		// stage ahead of the compute that reads them. The exposed share of the CTA's traffic is
+		// min(k-blocks, stages-1) of every tile's k-blocks.
+		w.MemSerial = min(1, float64(tiles*min(kb, stages-1))/float64(max(busy, 1)))
 	}
 	w.UChain = float64(tiles * syncs)
-	if inst.Config&HummingMMASync == 0 {
+	switch {
+	case inst.Config&HummingMMASync != 0:
+	case a8:
+		// The a8 configs tile warps over N only (warp M = block_m, warp K = block_k).
+		mathWarps := int64(inst.Warps)
+		if inst.Config&HummingWarpSpec != 0 {
+			mathWarps -= 4
+		}
+		w.UChain += float64(busy * max(bn/max(mathWarps, 1)/hummingWarpRowsA8, 1))
+	default:
 		w.UChain += float64(busy * max(bk/hummingFragK, 1))
 	}
 	w.HBM, w.L2 = g.hbm, max(g.l2, g.hbm)

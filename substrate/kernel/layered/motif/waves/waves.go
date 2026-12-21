@@ -140,12 +140,16 @@ func (Pricer) Price(w motif.Work, env *motif.Env, v *theta.View) motif.Priced {
 	if w.UMchain != 0 {
 		mch = w.UMchain * v.At(theta.TChain)
 	}
-	latPath := math.Max(perUnit*S, mch) + ch
-	comp := waves * math.Max(thr, latPath) * w.Skew
 	bw := math.Min(theta.FromTera(c.MemoryBandwidthTBs)*v.At(theta.EtaHBM), active*v.At(theta.BWSM))
 	tHBM := w.HBM / bw
 	l2 := v.At(theta.L2BW)
 	tL2 := w.L2 / math.Min(l2, active*l2/S*l2ActiveFactor)
+	latPath := math.Max(perUnit*S, mch) + ch
+	if w.MemSerial != 0 {
+		// Each unit waits for its share of the launch's traffic, once per wave of units.
+		latPath += w.MemSerial * math.Max(tHBM, tL2) / waves
+	}
+	comp := waves * math.Max(thr, latPath) * w.Skew
 	p := v.At(theta.P)
 	body := smax(smax(comp, tHBM, p), tL2, p)
 	dep := 0.0

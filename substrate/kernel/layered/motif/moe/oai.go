@@ -70,6 +70,7 @@ type grouped struct {
 	aRows, pairs  int64
 	wNum, wDen    int64
 	ccNum, ccDen  int64 // CUDA-core dequantisation operations per weight element per tile
+	aNum, aDen    int64 // bytes per A element with its scales, aNum/aDen (0: bf16)
 	nTiles        int64
 	flops, deq    float64
 	hbm, l2       float64
@@ -82,8 +83,12 @@ func (g *grouped) eval() {
 	g.flops = g.tiles * float64(g.rows*g.nTiles*g.bn*g.k*2)
 	g.deq = g.tiles * float64(g.nTiles*g.bn*g.k*g.ccNum) / float64(g.ccDen)
 	out := float64(g.pairs * g.n * bf16)
-	g.hbm = g.active*float64(g.n*g.k*g.wNum)/float64(g.wDen) + float64(g.aRows*g.k*bf16) + out
-	g.l2 = g.tiles*float64(g.nTiles)*(float64(g.bm*g.k*bf16)+float64(g.bn*g.k*g.wNum)/float64(g.wDen)) + out
+	an, ad := g.aNum, g.aDen
+	if ad == 0 {
+		an, ad = bf16, 1
+	}
+	g.hbm = g.active*float64(g.n*g.k*g.wNum)/float64(g.wDen) + float64(g.aRows*g.k*an)/float64(ad) + out
+	g.l2 = g.tiles*float64(g.nTiles)*(float64(g.bm*g.k*an)/float64(ad)+float64(g.bn*g.k*g.wNum)/float64(g.wDen)) + out
 }
 
 // rowsRead is the A rows a grouped GEMM reads from HBM: the tokens once (w13 gathers them) or every

@@ -46,6 +46,11 @@ type Work struct {
 	// overlapping its device work), HostUpdate (the previous step's output processing, overlapping
 	// this step) or HostSerial (in series with the step).
 	HostViews, HostFrames, Replays, HostChannel float64
+	// MemSerial is the fraction (0..1) of the launch's memory time that lies on each unit's
+	// latency path: operand loads a unit issues only once its previous tile is done and waits for
+	// before computing (a pipeline that drains at every work tile), so its own compute cannot hide
+	// them. 0: the loads are prefetched ahead of the compute that consumes them.
+	MemSerial float64
 }
 
 // The host channels of Work.HostChannel.
