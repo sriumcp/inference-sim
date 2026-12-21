@@ -37,7 +37,9 @@ Notes:
 - **NCCL.** The release image runs NCCL 2.31.2, not torch's 2.30.7. `docker/Dockerfile:23,531-535`
   reinstalls it, and SGLang CI logs near the pin print `using nccl==2.31.2`. NCCL 2.31 rewrote
   its tuner (`src/tuning/*`). `substrate/kernel/libsel/nccl` ports both, and SGLang's layered
-  dispatch selects with `Version2312` (`cmd/sglang_layered.go`, `ncclsel.RuleAt`).
+  dispatch selects with `Version2312` and NVLS disabled (`cmd/sglang_layered.go`, `ncclsel.RuleIn`):
+  SGLang sets `NCCL_NVLS_ENABLE` to `int(enable_nccl_nvls or enable_symm_mem)`, 0 by default, when the
+  variable is unset (`entrypoints/engine.py:1959-1967`), and the image sets none.
 - **FA3.** FA3 comes from the Hugging Face kernel hub at revision `v1`, which is a branch, not a
   commit. Its row names the revision and is estimated.
 - **Marlin MoE and the custom all-reduce.** `moe_runner_backend marlin`, and `auto` on WNA16 experts

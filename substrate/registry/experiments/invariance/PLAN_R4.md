@@ -308,8 +308,18 @@ Done:
   Noise floor 0.3%. Prefill 8192 is 107 ms (experts 41, linear 37, AR 37, Mamba 6); measured is about 150 ms a
   prefill. Kimi's layered TTFT is within +10%, so the gap is Nemotron's own. A profile is needed to place it.
 
+- Nemotron prefill (exp/r4-nemo). Prefill 8192 by kernel: AR 36.7 ms (89 NCCL), experts 40.9 (the two grouped GEMMs
+  26, permute/activation/finalize 15), dense linears 25.4 (Mamba in/out proj 11.9), router 1.7, Mamba2 5.9 (148 us a layer:
+  chunk scan 47, state passing 29, chunk state 24, conv 22, norm 15), attention 1.2. Port fidelity: SGLang runs NCCL with
+  NVLS disabled (`NCCL_NVLS_ENABLE=0`, engine.py:1959-1967@c4af57ff); BLIS chose NVLS (eager: 16 channels; captured: 4).
+  Now Ring. Nemotron prefill 8192: 107 -> 118 ms. Layered TTFT: bs1 −14.4 -> −8.5, bs8 −26.7 -> −20.1, bs16 −27.7 -> −21.0,
+  mtp −15.5/−26.3/−26.9 -> −9.7/−19.6/−20.1. Kimi TP8 TTFT moves +6.5/−1.9/−2.6 -> −3.4/−11.9/−12.6 (its captured
+  4-channel NVLS AR was over-priced, which hid the same under-pricing). DP8 unchanged. Both models now under at large
+  prefill by 12-21%: the residual is shared, not Nemotron's. Public kernel timings checked: vLLM #61718 (H20, Triton 3.7.1,
+  NemotronH-like 128 heads, 8192 tokens: chunk scan 425 us, best 64/64/32 w4 s1) does not contradict the Mamba2 motif
+  (Mamba is 6 ms of the step either way); no public bf16 FlashInfer CUTLASS MoE timing on Hopper was found.
 Open:
-- Nemotron prefill is under by about 27% (above). vLLM: the only Nemotron dev cell is fp8 EP + MTP, which is not
+- Nemotron prefill is under by about 20% (above). vLLM: the only Nemotron dev cell is fp8 EP + MTP, which is not
   like-for-like on either core (spec acceptance does not resolve); the vLLM NemotronH lowering is not written.
 - LongCat-Flash-Lite's standard lowering (see above).
 - The bs1 TTFT of +10% is the prefill at 8192 tokens.
