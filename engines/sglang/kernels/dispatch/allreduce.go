@@ -87,7 +87,9 @@ func AllReduce(fused bool, nccl rules.Rule) rules.Rule {
 		if q.Desc.Kind != dispatch.ProblemCollective {
 			return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (sglang all-reduce): problem kind %d is no collective", q.Desc.Kind)
 		}
-		if s.Flags&coll.FlagAllGather != 0 {
+		if s.Flags&(coll.FlagAllGather|coll.FlagReduceScatter) != 0 {
+			// The attention-DP MAX_LEN gather and combine, all_gather_into_tensor and
+			// reduce_scatter_tensor, run on pynccl (parallel_state.py:1156-1176, 1327-1385).
 			return nccl(q, env)
 		}
 		n, S := int64(s.Coll.Group), s.Coll.Bytes

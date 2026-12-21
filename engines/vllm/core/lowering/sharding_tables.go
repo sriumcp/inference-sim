@@ -445,6 +445,14 @@ var decoderTPByArch = map[string]map[string]plan.TPLayout{
 		"Elementwise/post_attn_norm": "replicated",
 		"GEMM/lm_head":               "column",
 	},
+	// Nemotron-H's latent MoE projects into and out of its latent space with ReplicatedLinear
+	// fc1_latent_proj and fc2_latent_proj (vllm/model_executor/models/nemotron_h.py:201-215@3b3ffc97;
+	// the graph's routed_expert_down_proj and routed_expert_up_proj): every rank runs them whole
+	// (issue #3179).
+	"NemotronHForCausalLM": {
+		"GEMM/routed_expert_down_proj": "replicated",
+		"GEMM/routed_expert_up_proj":   "replicated",
+	},
 	"MuseSparkForConditionalGeneration": {
 		"Elementwise/final_norm":       "replicated",
 		"Elementwise/input_norm":       "replicated",

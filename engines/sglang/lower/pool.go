@@ -376,6 +376,10 @@ func LowerWithDraft(a *config.ServerArgs, g, draft *model.Graph, chip *hardware.
 	// is captured per token count.
 	p.Graphs.Decode = launchOf(decode.Backend)
 	p.Graphs.Other = launchOf(a.CudaGraphConfig.Prefill.Backend)
+	if p.Graphs.Other != plan.LaunchEager && prefillGraphDisabled(g, chip) {
+		p.Graphs.Other = plan.LaunchEager
+		note("prefill_cuda_graph", "disabled", "SGLang disables the prefill CUDA graph at start-up when some decoder layer has no attention or Mamba mixer and the model does not support the hybrid prefill graph on this chip (model_runner_components/cuda_graph_setup.py:700-722; models/nemotron_h.py:853-862@c4af57ff)")
+	}
 	if p.Graphs.Decode == plan.LaunchPiecewise {
 		return nil, &NotLowered{Name: "a piecewise decode CUDA graph", Issue: issueLower}
 	}
@@ -639,6 +643,39 @@ func holdsEngineAttention(g *model.Graph) bool {
 
 // allreduceFusionMaxTokens is FUSE_ALLREDUCE_MAX_BATCH_SIZE (layer_boundary/residual/add_norm.py:141@297e54fd).
 const allreduceFusionMaxTokens = 2048
+
+// prefillGraphDisabled is SGLang's start-up check that turns the prefill CUDA graph off
+// (model_runner_components/cuda_graph_setup.py:700-722@c4af57ff). The breakable prefill graph needs an
+// attention handler at every decoder layer: compute_attention_and_moe_layers (layer_setup.py:25-83)
+// finds one for a layer with self-attention, attention, linear attention, or a Mamba mixer, and none
+// for Nemotron-H's MoE-only layers, so has_standard_gqa_for_all_local_layers fails. The graph then
+// stays on only where the model supports the hybrid prefill graph: NemotronH on SM120, or on SM100
+// with the breakable backend and every layer an attention or MoE handler (nemotron_h.py:853-862;
+// cuda_graph_setup.py:99-117), where it is left as the configuration states. No other architecture
+// this lowering serves has a layer without such a handler.
+func prefillGraphDisabled(g *model.Graph, chip *hardware.Chip) bool {
+	if g.Global.Architecture != "NemotronHForCausalLM" {
+		return false
+	}
+	if chip == nil {
+		return false
+	}
+	if major, ok := chip.CapabilityMajor(); !ok || major >= 10 {
+		return false
+	}
+	for _, k := range mainStackKinds(g) {
+		handled := false
+		for _, n := range k.Nodes {
+			if n.Op == model.Op("Attention") || n.Op == model.Op("RecurrentUpdate") {
+				handled = true
+			}
+		}
+		if !handled {
+			return true
+		}
+	}
+	return false
+}
 
 // launchOf is the plan's launch word for a CUDA-graph backend: a full graph, a breakable graph
 // (attention eager between captured pieces, the plan's piecewise), or none.

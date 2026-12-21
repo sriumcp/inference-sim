@@ -1132,6 +1132,7 @@ var ForwardRoles = []string{
 	RoleMLAAttention, RoleMLANorms, RoleGatedMLP, RoleMLAKVWrite,
 	RoleEagerHost, RoleMLAAttentionQV, RoleGreedySampler, RoleMoEDispatch, RoleMoECombine,
 	RoleGDNCore, RoleGDNStream,
+	RoleDPGather, RoleDPScatter,
 }
 
 // The Forward roles.
@@ -1185,6 +1186,14 @@ const (
 	// The gated-delta-net family (Qwen3.5's linear-attention layers).
 	RoleGDNCore   = "gdn_core"   // the gated-delta-net core: conv, recurrent update or chunked delta rule, state copies
 	RoleGDNStream = "gdn_stream" // a per-token streaming kernel whose SFU work is stated in tenths per element (KVHeads)
+	// RoleDPGather and RoleDPScatter bracket the entries of a layer that run over the attention
+	// data-parallel group's gathered tokens (Batch.GroupTokens): the gather of every rank's hidden
+	// rows into the tensor-parallel group's buffer before them and the combine back to this rank's
+	// rows after them (SGLang's dp_gather and dp_scatter). Shape.N the hidden size,
+	// Collective.Group the ranks gathered; Shape.M 1 when the rows gathered are the sampled rows
+	// (one per request) rather than the step's tokens.
+	RoleDPGather  = "dp_gather"
+	RoleDPScatter = "dp_scatter"
 )
 
 // HostCount is a number of host actions by class (EXPERIMENTAL, DESIGN_R4 Layer 6 and

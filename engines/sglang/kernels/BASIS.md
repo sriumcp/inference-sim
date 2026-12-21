@@ -55,7 +55,9 @@ Notes:
 ## Layered lowering (EXPERIMENTAL, DESIGN_R4 Layer 4-6)
 
 `kernels/dispatch` holds SGLang's Layer 4 rules, and `lower/forward.go` and `lower/host.go` hold
-Layer 6. Only Kimi-K2.5 on sm_9x is lowered (fa3, page size 1, bf16 KV, no PP/CP/attention DP).
+Layer 6. Only Kimi-K2.5 on sm_9x is lowered (fa3, page size 1, bf16 KV, no PP/CP), at tensor
+parallelism alone or with attention data parallelism over every rank (attention TP 1, the MLP
+tensor-parallel over the gathered rows, no all-to-all, no DP lm_head).
 Every other deployment is refused naming Layer 6. Approximations, each priced on the nearest
 motif:
 
@@ -77,6 +79,18 @@ motif:
   - the eager break's zero-fill.
 - The shared expert's side stream is keyed on token count, not on launch mode.
 - Input preparation reuses vLLM's 4-launch form; SGLang runs about 7.
+- Attention data parallelism:
+  - the gather's mode is read from the launch: a piecewise (prefill-graph) step runs MAX_LEN, every
+    other step and the logits SUM_LEN; the decode capture's fallback to MAX_LEN when the summed
+    buffer outgrows the custom all-reduce (`_decode_sum_len_fits_custom_all_reduce`) is not lowered;
+  - the head gathers n x this rank's requests as the sampled rows (SGLang sums each rank's real
+    count);
+  - the group's rows are re-rounded to the decode capture buckets (a no-op where they are n x a
+    bucket);
+  - the scheduler's per-iteration gloo all-gather of the ranks' batch sizes is not counted;
+  - a padded row routes to experts as a real row does; SGLang's dummy rows carry zero hidden
+    states, whose top-k all agree, so a rank whose group is mostly padding loads fewer experts
+    than priced (the bs1 cell's +19% latency).
 - Host actions come from `substrate/registry/experiments/invariance/attrib/host_counts_l6_sglang.json`.
   `HostActions` carries one set: the decode set, with result processing folded into the chain
   (one scheduler thread runs both). This leaves a prefill step's chain short by about

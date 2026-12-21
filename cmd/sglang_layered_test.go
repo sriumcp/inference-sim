@@ -4,6 +4,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,11 +28,17 @@ const sglLayeredKimi = "kimi-k2.5-h200-tp8-sglang.yaml"
 // sglangPool opens the scenario's pool with its plan lowered; core rewrites the pricing core.
 func sglangPool(t *testing.T, core string) (latencykernel.Inputs, *latencykernel.Kernel) {
 	t.Helper()
+	return sglangPoolOf(t, sglLayeredKimi, core)
+}
+
+// sglangPoolOf is sglangPool for the scenario file name of sglLayeredDir.
+func sglangPoolOf(t *testing.T, name, core string) (latencykernel.Inputs, *latencykernel.Kernel) {
+	t.Helper()
 	data, err := runData()
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile(filepath.Join(sglLayeredDir, sglLayeredKimi))
+	b, err := os.ReadFile(filepath.Join(sglLayeredDir, name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +66,12 @@ func sglangPool(t *testing.T, core string) (latencykernel.Inputs, *latencykernel
 
 func sglangLayered(t *testing.T) (latencykernel.Inputs, *latencykernel.Kernel, kernel.Kernel) {
 	t.Helper()
-	in, k := sglangPool(t, "layered")
+	return sglangLayeredOf(t, sglLayeredKimi)
+}
+
+func sglangLayeredOf(t *testing.T, name string) (latencykernel.Inputs, *latencykernel.Kernel, kernel.Kernel) {
+	t.Helper()
+	in, k := sglangPoolOf(t, name, "layered")
 	l, err := sglangLayeredKernel(in, k, sglangLayers{Rules: sgldispatch.Set,
 		Aliases: sglanglower.LayeredAliases(), RoleAliases: sglanglower.LayeredRoleAliases()})
 	if err != nil {
@@ -299,5 +311,122 @@ func TestSGLangGreedySamplerCastsThenArgmaxesEveryRow(t *testing.T) {
 				t.Errorf("%d requests: launch over %d elements, flags %x; want %d, eager", r, p.Desc.Shape.M, p.Desc.Shape.Flags, bv)
 			}
 		}
+	}
+}
+
+const sglLayeredKimiDP8 = "kimi-k2.5-h200-tp8-dp8-sglang.yaml"
+
+// GIVEN Kimi-K2.5 at tp 8 with attention data parallelism 8 on SGLang under the layered core
+// WHEN the pool is lowered
+// THEN every layer runs its attention whole on the rank (all 64 heads, no entry before the MLP
+// collective), the residual norms are local, and its MLP (router, experts and shared expert, or the
+// dense MLP) runs tensor-parallel between one gather and one scatter over the 8 ranks; the head
+// gathers the sampled rows around the lm_head and logits all-gather alone; no all-reduce fusion runs.
+func TestSGLangLayeredKimiDP8RunsTheMLPOverTheGatheredRows(t *testing.T) {
+	in, _, _ := sglangLayeredOf(t, sglLayeredKimiDP8)
+	p := &in.Lowered.Plan
+	if _, err := forward.New(p); err != nil {
+		t.Fatal(err)
+	}
+	inside, regions, layers := false, 0, map[int]bool{}
+	mlp := map[string]bool{plan.RoleRouter: true, plan.RoleExperts: true, plan.RoleGatedMLP: true}
+	head := map[string]bool{plan.RoleLMHead: true, plan.RoleLogitsGather: true}
+	for _, l := range p.Forward {
+		layers[l.Layer] = true
+		switch l.Role {
+		case plan.RoleDPGather:
+			if l.Collective == nil || l.Collective.Group != 8 || inside {
+				t.Fatalf("layer %d: gather %+v", l.Layer, l.Collective)
+			}
+			inside = true
+			regions++
+			continue
+		case plan.RoleDPScatter:
+			inside = false
+			continue
+		}
+		if inside != (mlp[l.Role] || head[l.Role]) {
+			t.Fatalf("layer %d: %s inside a gathered region %v", l.Layer, l.Role, inside)
+		}
+		if l.Collective != nil && l.Role != plan.RoleLogitsGather {
+			t.Fatalf("layer %d: %s carries a collective %+v under attention data parallelism", l.Layer, l.Role, l.Collective)
+		}
+		if l.Role == plan.RoleMLAAttentionQV && l.Shape.Heads != 64 {
+			t.Fatalf("layer %d: the attention runs %d heads, want all 64", l.Layer, l.Shape.Heads)
+		}
+		if l.KernelImpl.Variant == "trtllm_allreduce_fusion[jit]" {
+			t.Fatalf("layer %d: the all-reduce fusion runs under attention data parallelism", l.Layer)
+		}
+	}
+	// The MLP shards as at tp 8 alone: its entries are the tp-8 pool's, but for the shared expert's
+	// side-stream bound, which runs over the group's gathered decode rows.
+	tin, _, _ := sglangLayered(t)
+	mlpOf := func(f []plan.LoweredLayer) []plan.PrimitiveShape {
+		var out []plan.PrimitiveShape
+		for _, l := range f {
+			if mlp[l.Role] {
+				s := l.Shape
+				s.M = 0
+				if l.Role == plan.RoleExperts {
+					s.M = l.Shape.M
+				}
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	if a, b := mlpOf(p.Forward), mlpOf(tin.Lowered.Plan.Forward); fmt.Sprint(a) != fmt.Sprint(b) {
+		t.Fatalf("the gathered MLP shards unlike tp 8's:\n%v\n%v", a, b)
+	}
+	dual := func(f []plan.LoweredLayer) (m []int) {
+		for _, l := range f {
+			if l.Role == plan.RoleGatedMLP && l.Shape.M > 0 {
+				m = append(m, l.Shape.M)
+			}
+		}
+		return m
+	}
+	dm, tm := dual(p.Forward), dual(tin.Lowered.Plan.Forward)
+	if len(dm) == 0 || len(dm) != len(tm) || dm[0] != 8*tm[0] {
+		t.Fatalf("the shared expert's side-stream bound %v, want 8 x tp 8's %v (the group's decode rows)", dm, tm)
+	}
+	if regions != len(layers)+1 {
+		t.Fatalf("%d gathered regions over %d layers, want one a layer and the head's", regions, len(layers))
+	}
+}
+
+// GIVEN the same pool
+// WHEN a rank's decode and prefill steps are priced with the group's rows stated
+// THEN a step is never cheaper when the group gathers more rows for the same rank (the MLP and the
+// collectives run over the group's rows); and the step of a rank stating the group of 8 equal ranks
+// costs what it costs unstated. (A rank's own requests at one group size are not a law: FA3's split
+// heuristic over all 64 heads prices one request at 8704 tokens above two.)
+func TestSGLangLayeredKimiDP8StepLaws(t *testing.T) {
+	_, _, l := sglangLayeredOf(t, sglLayeredKimiDP8)
+	for _, b := range []int{1, 2, 4, 16} {
+		prev := kernel.StepEstimate{}
+		for _, group := range []int{8 * b, 8*b + 8, 16 * b, 64 * b} {
+			x := decodeBatch(b, 8704)
+			x.GroupTokens = group
+			e := l.StepTime(x)
+			if e.Overlap <= 0 || e.Overlap < prev.Overlap {
+				t.Fatalf("decode b %d: group %d rows %v < fewer rows %v", b, group, e.Overlap, prev.Overlap)
+			}
+			prev = e
+		}
+		x, y := decodeBatch(b, 8704), decodeBatch(b, 8704)
+		y.GroupTokens = 8 * b
+		if a, c := l.StepTime(x), l.StepTime(y); a.Overlap != c.Overlap || a.NoOverlap != c.NoOverlap {
+			t.Fatalf("decode b %d: unstated %v, stated 8 x b %v", b, a.Overlap, c.Overlap)
+		}
+	}
+	prev := kernel.StepEstimate{}
+	for _, group := range []int{1024, 4096, 8192} {
+		x := kernel.Batch{Reqs: []kernel.ReqShape{{Scheduled: 1024, Computed: 4096, PromptLen: 8192}}, GroupTokens: group}
+		e := l.StepTime(x)
+		if e.Overlap < prev.Overlap {
+			t.Fatalf("prefill: group %d rows %v < fewer rows %v", group, e.Overlap, prev.Overlap)
+		}
+		prev = e
 	}
 }

@@ -142,3 +142,46 @@ func TestAPDNodeWithDPAttentionIsAGroupBehindOneAddress(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN an attention-DP group whose prefill graph is captured (breakable backend, buckets up to 1024)
+// WHEN a step extends on some ranks while others idle or decode
+// THEN every rank pads to the smallest capture holding the largest rank's tokens, idle ranks
+// included as dummy extends, so the experts gather ranks x bucket tokens (MAX_LEN,
+// forward_batch_info.py:1810-1838@c4af57ff); a step over the largest capture keeps the real counts;
+// and a group without the prefill graph keeps them too.
+func TestAPrefillStepUnderTheDPPrefillGraphPadsEveryRankToOneBucket(t *testing.T) {
+	var seen []kernel.Batch
+	h := newHost()
+	p := &pricer{k: recKernel{fakeKernel: h.k, seen: &seen}, buckets: []int{1, 2, 4, 8}, width: 1, gather: true,
+		prefillBuckets: []int{4, 8, 256, 512, 768, 1024}}
+	chunk := engine.Batch{Reqs: []engine.Scheduled{{Tokens: 700}}}
+	p.StepTimesAcrossDP([]engine.Batch{chunk, {Reqs: []engine.Scheduled{{Tokens: 300}}}, {}, decodes(2)})
+	if len(seen) != 3 {
+		t.Fatalf("priced %d batches, want the 3 ranks that ran requests", len(seen))
+	}
+	for i, want := range []int{68, 468, 766} {
+		if seen[i].PadTokens != want || seen[i].GroupTokens != 4*768 || seen[i].PaddedTokens() != 768 {
+			t.Errorf("rank batch %d: pad %d, padded %d, group %d; want pad %d, padded 768, group %d", i, seen[i].PadTokens,
+				seen[i].PaddedTokens(), seen[i].GroupTokens, want, 4*768)
+		}
+	}
+	// A rank's steady decoders (stated by totals) are rows of its batch too: 800 steady rows on a
+	// rank beside the 700-token chunk set the bucket at 1024.
+	seen = nil
+	totals := []*kernel.DecodeTotals{nil, {Count: 800, Context: 800 * 100, Longest: 100}, nil, nil}
+	p.StepTimesAcrossDPTotals([]engine.Batch{chunk, {}, {}, {}}, totals)
+	if len(seen) != 2 || seen[1].PaddedTokens() != 1024 || seen[1].GroupTokens != 4*1024 {
+		t.Errorf("steady decoders beside a chunk: %+v, want both ranks at 1024 and group %d", seen, 4*1024)
+	}
+	seen = nil
+	p.StepTimesAcrossDP([]engine.Batch{{Reqs: []engine.Scheduled{{Tokens: 1500}}}, {}, {}, {}})
+	if len(seen) != 1 || seen[0].PadTokens != 0 || seen[0].GroupTokens != 1500 {
+		t.Errorf("a chunk over the largest capture: %+v, want its real 1500 tokens", seen)
+	}
+	seen = nil
+	p.prefillBuckets = nil
+	p.StepTimesAcrossDP([]engine.Batch{chunk, {}, {}, {}})
+	if len(seen) != 1 || seen[0].PadTokens != 0 || seen[0].GroupTokens != 700 {
+		t.Errorf("no prefill graph: %+v, want the real 700 tokens", seen)
+	}
+}

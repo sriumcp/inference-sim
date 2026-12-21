@@ -235,11 +235,34 @@ Done:
 - At decode bs16, the layered experts take 9.6 ms against today's 6.2 ms. This is the bs16 ITL residual, from
   Marlin at 256-wide expert shards (L3/L1).
 
+- Port fidelity, after r4-int 8494a1a0a (today's core, goldens moved with `Golden change:` lines):
+  - #3179: NemotronH latent MoE projections are replicated (SGLang and vLLM sharding tables), and SGLang runs the
+    prefill eager on sm90 (`prefillGraphDisabled`). Nemotron bf16 bs1 TTFT −17.7 -> −11.9%.
+  - #3180: under attention DP the prefill-graph step pads every rank, idle ones included, to one prefill bucket.
+    Kimi DP8 bs1 TTFT −49.3 -> +7.8%.
+- Kimi TP8+DP8 (attention DP 8, attention TP 1) is lowered. New plan roles `dp_gather` and `dp_scatter` bracket a
+  gathered region (`forward.Lowerer` runs its entries at Batch.GroupTokens; L5 `op/forward/coll/dp.go`: MAX_LEN
+  all-gather / reduce-scatter on a piecewise step, SUM_LEN zero-fill + copy + all-reduce otherwise). The MLP shards
+  TP8 over the gathered rows; the head gathers the sampled rows. SGLang's L4 sends AG/RS to NCCL. Dev score (TTFT,
+  latency, output throughput, %):
+
+  | Cell | Layered | Today |
+  |---|---|---|
+  | bs1 | −13.1, +19.0, −26.8 | +7.8, +57.3, −45.8 |
+  | bs8 | −19.8, +1.1, −10.2 | −0.6, +33.7, −33.5 |
+  | bs16 | −18.8, −1.3, −11.2 | +0.8, +23.8, −29.6 |
+
+  The decode step is over (bs8 15.5 ms against 14.0; bs16 19.0 against 16.8), mostly the Marlin bs16 gap that
+  exp/r4-moe owns (9.6 against 6.2 ms). The bs1 excess comes from padded rows priced as real expert loads.
+  Prefill is under by about 50–80 ms per 1024-token chunk step. The simulated TP8 to DP8 saving (about 127 ms) is
+  4x the measured one (about 32 ms); this needs a profile.
+
 Open:
-- Kimi TP8+DP8 (attention DP: dp_gather/scatter around the MoE, lockstep padding) is not lowered, and today's
-  core misses latency by +24 to +37%. This is the highest-leverage next family.
-- Nemotron-3 Super (Mamba2 hybrid; no layered roles) is not lowered. Today's TTFT is −18 to −32%.
-- GLM-4.6 and LongCat-Flash-Lite are refused by the port's architecture list under both cores.
+- Nemotron-3 Super (Mamba2 hybrid) is not lowered on the layered core. It needs Mamba2 SSD-scan, conv1d and
+  selective-state-update roles, a latent-MoE role on flashinfer_cutlass bf16, and NemotronH host counts.
+  Today's core after #3179 is TTFT −12 to −25%.
+- GLM-4.6 and LongCat-Flash-Lite are a real port gap (#3178): SGLang serves both, but the port's `archTable` lacks
+  them.
 - The bs1 TTFT of +10% is the prefill at 8192 tokens.
 - HostActions holds one set, so prefill-step host work is short. Listed in `engines/sglang/kernels/BASIS.md`.
 ## W4d RESUME (exp/r4-w4d)

@@ -511,6 +511,9 @@ type pricer struct {
 	// gather is whether the MoE input is gathered across attention-DP groups (require_mlp_tp_gather),
 	// so each group's batch states the tokens of the whole group.
 	gather bool
+	// prefillBuckets are the prefill CUDA graph's captured token counts, ascending, when an
+	// attention-DP group replays it (breakable or full prefill backend); nil otherwise.
+	prefillBuckets []int
 }
 
 // edge is the step time of e a pass takes: its composed Overlap under Pool.Composed, else NoOverlap.

@@ -4,6 +4,7 @@ package sglangengine
 
 import (
 	"fmt"
+	"sort"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
@@ -25,6 +26,10 @@ func newDPGroup(r resolution, cfg sched.Config, pr *pricer, list fields.FieldLis
 		return nil, err
 	}
 	pr.gather = gather
+	if b := a.CudaGraphConfig.Prefill.Backend; (b == "breakable" || b == "full") && len(a.CudaGraphConfig.Prefill.Bs) > 0 {
+		pr.prefillBuckets = append([]int(nil), a.CudaGraphConfig.Prefill.Bs...)
+		sort.Ints(pr.prefillBuckets)
+	}
 	g, err := sglang.NewDP(cfg, a.AttnDpSize, a.LoadBalanceMethod, pr, list)
 	if err != nil {
 		return nil, err
@@ -135,20 +140,45 @@ func (p *pricer) dpEstimatesTotals(ranks []engine.Batch, totals []*kernel.Decode
 	if allDecode && len(p.buckets) > 0 {
 		bucket, graph = lower.PadToBucket(largest, p.buckets)
 	}
+	// A step that extends on any rank replays the prefill graph when every rank's tokens fit its
+	// captures: the ranks then pad to one common bucket, the smallest capture holding the largest
+	// rank's tokens, idle ranks included as dummy extends, and gather and combine at that size
+	// (DpPaddingMode MAX_LEN, issue #3180; forward_batch_info.py:1810-1838, 1896-1938; an idle rank votes for
+	// the graph, managers/scheduler_components/dp_attn.py:421-422@c4af57ff).
+	prefillGraph := false
+	if !allDecode && len(p.prefillBuckets) > 0 {
+		tokens := 0
+		for i, b := range ranks {
+			n := 0
+			for _, r := range b.Reqs {
+				n += r.Tokens
+			}
+			if d := steady(i); d != nil {
+				n += d.Count * width // a steady decoder's rows, as the rank's batch states them
+			}
+			tokens = max(tokens, n)
+		}
+		if tokens > 0 {
+			bucket, prefillGraph = lower.PadToBucket(tokens, p.prefillBuckets)
+		}
+	}
 	kbs := make([]kernelBatch, len(ranks))
 	group := 0
 	for i, b := range ranks {
 		kbs[i].run = size(i) > 0
-		if !kbs[i].run && !graph {
+		if !kbs[i].run && !graph && !prefillGraph {
 			continue
 		}
 		kbs[i].b = p.shapeOf(b)
 		if d := steady(i); d != nil {
 			kbs[i].b.Decodes = *d
 		}
-		if graph {
+		switch {
+		case graph:
 			kbs[i].b.PadTokens = (bucket - size(i)) * width
-		} else {
+		case prefillGraph:
+			kbs[i].b.PadTokens = bucket - kbs[i].b.Tokens()
+		default:
 			kbs[i].b.PadTokens = 0
 		}
 		group += kbs[i].b.PaddedTokens()

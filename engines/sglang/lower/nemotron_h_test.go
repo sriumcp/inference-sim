@@ -122,3 +122,44 @@ func TestStatedModeloptMixedIsTheCheckpointsOwnMethod(t *testing.T) {
 		t.Errorf("modelopt_mixed on a bf16 checkpoint: err %v, want a named refusal", err)
 	}
 }
+
+// GIVEN SGLang's start-up check on the prefill CUDA graph (cuda_graph_setup.py:700-722@c4af57ff): a
+// decoder layer with no attention or Mamba mixer turns it off unless the model supports the hybrid
+// prefill graph, which Nemotron-H does only on SM120 and on SM100 with the breakable backend
+// (nemotron_h.py:853-862)
+// WHEN Nemotron-3-Super (whose MoE-only layers have no such mixer) and a model whose every layer
+// attends are lowered with the breakable prefill backend on the H200 and the B200
+// THEN Nemotron's prefill runs eager on the H200 and the plan notes why; on the B200 it keeps the
+// breakable graph; the all-attention model keeps it on both.
+func TestAMoEOnlyLayerTurnsTheSM90PrefillGraphOff(t *testing.T) {
+	for _, tc := range []struct {
+		model, chip string
+		eager       bool
+	}{
+		{"nemotron-3-super-120b-a12b-bf16", "h200", true},
+		{"nemotron-3-super-120b-a12b-bf16", "b200", false},
+		{"kimi-k2.5", "h200", false},
+		{"kimi-k2.5", "b200", false},
+	} {
+		in := PoolInput{Deployment: pool(t, 8, "mem_fraction_static: 0.85\ndisable_radix_cache: true\ntrust_remote_code: true\n"),
+			Model: catalogGraph(t, tc.model), Chip: chipFile(t, tc.chip)}
+		res, err := Resolve(in)
+		if err != nil {
+			t.Fatalf("%s on %s: %v", tc.model, tc.chip, err)
+		}
+		if res.Args.CudaGraphConfig.Prefill.Backend != "breakable" {
+			t.Fatalf("%s on %s: prefill backend %q resolved, the test needs breakable", tc.model, tc.chip, res.Args.CudaGraphConfig.Prefill.Backend)
+		}
+		low, err := Pool(in)
+		if err != nil {
+			t.Fatalf("%s on %s: %v", tc.model, tc.chip, err)
+		}
+		noted := false
+		for _, n := range low.Notes {
+			noted = noted || n.Name == "prefill_cuda_graph"
+		}
+		if got := low.Plan.Graphs.Other == plan.LaunchEager; got != tc.eager || noted != tc.eager {
+			t.Errorf("%s on %s: prefill launch %q (noted %v), want eager %v", tc.model, tc.chip, low.Plan.Graphs.Other, noted, tc.eager)
+		}
+	}
+}
