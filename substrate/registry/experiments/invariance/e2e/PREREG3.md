@@ -906,3 +906,8 @@ here). It changes no BLIS pricing, no coefficient and no gate threshold.
    pin, and the cell is re-refused when the classification is removed (tested).
 
 Frozen in the commit that adds this amendment. It is not edited afterwards.
+
+**Erratum to amendment 10 rule 1(b) (2026-12-21, before any rescore).** Rule 1(b) as frozen above also named a log with
+no periodic stats line. The dev logs show 13 valid runs that print `Application startup complete` and serve, but
+carry no stats lines (the DP8 runs, records 421561 to 435259), so a missing stats line does not show a failed start.
+Rule 1(b) is: the log never prints `Application startup complete`. Rules 1(a) and 1(c) are as frozen.
