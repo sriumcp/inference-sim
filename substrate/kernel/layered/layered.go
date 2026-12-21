@@ -515,7 +515,7 @@ func (c *Core) read(b kernel.Batch) {
 	if b.TailFrom > 0 || b.TailPadTokens > 0 {
 		uses |= op.FeatureTail
 	}
-	if b.GroupTokens > 0 {
+	if b.GroupTokens > 0 || b.GroupAlikeTokens > 0 {
 		uses |= op.FeatureGroupTokens
 	}
 	if b.ExpertRankTokens > 0 {
@@ -568,7 +568,7 @@ func (c *Core) read(b kernel.Batch) {
 	}
 	c.shape = op.Shape{
 		Counts: op.Counts{Tokens: tokens, Padded: padded, Requests: len(b.Reqs) + b.Decodes.Count,
-			PadTokens: b.PadTokens, GroupTokens: b.GroupTokens, ExpertRankTokens: b.ExpertRankTokens,
+			PadTokens: b.PadTokens, GroupTokens: b.GroupTokens, GroupAlikeTokens: b.GroupAlikeTokens, ExpertRankTokens: b.ExpertRankTokens,
 			DraftPaddedTokens: b.DraftPaddedTokens, SkipDrafts: b.SkipDrafts,
 			TailFrom: b.TailFrom, TailTokens: tail, TailPadTokens: b.TailPadTokens, SMBudget: b.SMBudget,
 			Launch: c.launchOf(b, padded), LaunchDelta: c.launchDelta(padded)},

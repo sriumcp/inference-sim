@@ -185,3 +185,31 @@ func TestAPrefillStepUnderTheDPPrefillGraphPadsEveryRankToOneBucket(t *testing.T
 		t.Errorf("no prefill graph: %+v, want the real 700 tokens", seen)
 	}
 }
+
+// GIVEN attention-DP steps in which some ranks run no request
+// WHEN the group pads them (decode graph, prefill graph) or leaves them out (eager)
+// THEN every priced rank states the idle ranks' padded rows as the group's alike rows (one
+// fabricated input each, routed alike), none when every rank runs or the idle ranks run nothing,
+// and none without the MLP gather.
+func TestTheIdleRanksDummyRowsAreTheGroupsAlikeRows(t *testing.T) {
+	var seen []kernel.Batch
+	h := newHost()
+	p := &pricer{k: recKernel{fakeKernel: h.k, seen: &seen}, buckets: []int{1, 2, 4, 8}, width: 1, gather: true,
+		prefillBuckets: []int{256, 1024}}
+	check := func(name string, ranks []engine.Batch, want int) {
+		t.Helper()
+		seen = nil
+		p.StepTimesAcrossDP(ranks)
+		for i, b := range seen {
+			if b.GroupAlikeTokens != want || b.GroupAlikeTokens > b.GroupTokens {
+				t.Errorf("%s: rank batch %d states %d alike rows of %d, want %d", name, i, b.GroupAlikeTokens, b.GroupTokens, want)
+			}
+		}
+	}
+	check("decode, two idle at bucket 4", []engine.Batch{decodes(3), {}, decodes(1), {}}, 2*4)
+	check("decode, none idle", []engine.Batch{decodes(3), decodes(1), decodes(2), decodes(4)}, 0)
+	check("prefill graph, three idle at 256", []engine.Batch{{Reqs: []engine.Scheduled{{Tokens: 200}}}, {}, {}, {}}, 3*256)
+	check("eager chunk, idle ranks run nothing", []engine.Batch{{Reqs: []engine.Scheduled{{Tokens: 1500}}}, {}, {}, {}}, 0)
+	p.gather = false
+	check("no gather", []engine.Batch{decodes(3), {}, {}, {}}, 0)
+}

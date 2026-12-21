@@ -300,8 +300,8 @@ func kimiLayer(entry func(int, string, forwardRow, plan.PrimitiveShape, bool, bo
 	entry(i, plan.RoleAllReduceNorm, arRow, plan.PrimitiveShape{N: H}, !sh.dp, false)
 	dualMax := decodeMax
 	if sh.dp {
-		entry(i, plan.RoleDPGather, rowJITAR, plan.PrimitiveShape{N: H}, true, false)
-		defer entry(i, plan.RoleDPScatter, rowJITAR, plan.PrimitiveShape{N: H}, true, false)
+		entry(i, plan.RoleDPGather, rowJITAR, plan.PrimitiveShape{N: H, K: customARMaxBytes}, true, false)
+		defer entry(i, plan.RoleDPScatter, rowJITAR, plan.PrimitiveShape{N: H, K: customARMaxBytes}, true, false)
 		// The full decode graph runs the shared expert on the side stream at every captured size
 		// (deepseek_v2.py:1153-1166): over the gathered rows, the group's padded decode buckets.
 		dualMax = decodeMax * sh.mlpTP
@@ -325,6 +325,11 @@ func kimiLayer(entry func(int, string, forwardRow, plan.PrimitiveShape, bool, bo
 	entry(i, plan.RoleGatedMLP, rowCublas, plan.PrimitiveShape{N: gu.N / 2 / tp, K: H, Format: bf16Format}, false, false)
 	return nil
 }
+
+// customARMaxBytes is the custom all-reduce v2's workspace, SGLANG_CUSTOM_ALL_REDUCE_V2_MAX_SIZE_KB
+// at its default 16 MiB (environ.py:1784, 261-266; custom_all_reduce_v2.py:97, 213-244): a graphed
+// decode gathers its summed rows by all-reduce only while they fit it (dp_attention.py:223-249).
+const customARMaxBytes = 16 << 20
 
 // kimiShard is a Kimi layer's sharding: the attention's ranks, the MLP's, and whether the MLP runs
 // over the attention data-parallel group's gathered tokens.

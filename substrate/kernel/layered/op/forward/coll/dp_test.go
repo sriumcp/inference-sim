@@ -116,3 +116,41 @@ func TestTheAttentionDPGatherAndScatterMoveTheGroupsRows(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN a graphed decode step's gather of hidden 7168 over 8 ranks with a SUM_LEN capacity of 16 MiB,
+// for group rows across the capacity (1170 rows fit, 1171 do not), with and without an idle rank
+// (alike rows), and the head's sampled-row gather
+// WHEN Layer 5 lowers it
+// THEN it all-reduces (SUM_LEN: three problems) exactly while no rank is idle and the summed buffer
+// fits the capacity, else all-gathers (MAX_LEN: one problem); the sampled rows gather by all-reduce
+// whatever the ranks; an eager step gathers by all-reduce at every size.
+func TestAGraphedDecodeGathersBySumOnlyWhileNoRankIdlesAndTheBufferFits(t *testing.T) {
+	const n, h, capBytes = 8, 7168, 16 << 20
+	for _, rows := range []int{8, 1168, 1170, 1171, 4096} {
+		for _, alike := range []int{0, 7} {
+			for _, sampled := range []bool{false, true} {
+				for _, launch := range []plan.Launch{plan.LaunchGraph, plan.LaunchEager} {
+					m := 0
+					if sampled {
+						m = 1
+					}
+					p := dpPair(n, h, m)
+					p.Forward[0].Shape.K, p.Forward[1].Shape.K = capBytes, capBytes
+					o, err := forward.New(p)
+					if err != nil {
+						t.Fatal(err)
+					}
+					c := &op.Counts{Tokens: 1, Padded: 1, Requests: 1, Launch: launch, GroupTokens: rows, GroupAlikeTokens: alike}
+					g, err := o.Counts(&p.Forward[0], c, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					sum := sampled || launch == plan.LaunchEager || (alike == 0 && int64(rows)*h*2 <= capBytes)
+					if sum != (len(g) == 3) || !sum && g[0].Desc.Shape.Flags&mcoll.FlagAllGather == 0 {
+						t.Fatalf("%s rows %d alike %d sampled %v: %d problems, want SUM_LEN %v", launch, rows, alike, sampled, len(g), sum)
+					}
+				}
+			}
+		}
+	}
+}

@@ -31,6 +31,9 @@ type Counts struct {
 	// GroupTokens is the tokens the data-parallel group hands the shared experts
 	// (kernel.Batch.GroupTokens; 0: the ranks run alike).
 	GroupTokens int
+	// GroupAlikeTokens are the group's rows that route alike, one pattern
+	// (kernel.Batch.GroupAlikeTokens; 0: none).
+	GroupAlikeTokens int
 	// ExpertRankTokens is the drawn most-loaded expert rank's tokens (kernel.Batch.ExpertRankTokens:
 	// drawn upstream from a named stream, never by the core; 0: evenly loaded).
 	ExpertRankTokens int

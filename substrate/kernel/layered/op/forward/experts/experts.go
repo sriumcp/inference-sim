@@ -136,7 +136,9 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): weight format %+v has no lowering (MXFP4, int4 group 32)", l.Layer, l.Shape.Format)
 	}
 	gemm := func(row facts.RowID, nn, kk int64, down bool) op.Problem {
-		s := motif.Shape{M: t, N: nn, K: kk, Batch: k, Groups: e, In: in, Out: plan.DtypeBF16, Flags: g | wflags}
+		// The group's alike dummy rows route as one pattern (kernel.Batch.GroupAlikeTokens).
+		s := motif.Shape{M: t, N: nn, K: kk, Batch: k, Groups: e, In: in, Out: plan.DtypeBF16, Flags: g | wflags,
+			Alike: min(int64(c.GroupAlikeTokens), t)}
 		if down {
 			s.Flags |= mm.FlagDown
 		}

@@ -15,9 +15,23 @@ import "math"
 // [r·E/ep, (r+1)·E/ep), EPLB off): every expert's count is still Binomial(T, k/E), so a rank's
 // statistics are those of its L experts. L 0 is every expert (one rank). This is the evenly loaded
 // rank (kernel.Batch.ExpertRankTokens 0); a drawn busiest-rank load is not read here.
+//
+// A of the T tokens carry one input (a data-parallel group's dummy rows, motif.Shape.Alike): they
+// pick the same k experts, one pattern of A rows, so the experts see T − A independent tokens and
+// that pattern. A 0 is every token independent.
 type Routing struct {
 	T, E, K int64
 	L       int64
+	A       int64
+}
+
+// alike is the rows of the one pattern, at most T, and the independent tokens beside it.
+func (r Routing) alike() (a, free int64) {
+	a = min(max(r.A, 0), r.T)
+	if a <= 1 {
+		return 0, r.T
+	}
+	return a, r.T - a
 }
 
 // local is the experts this rank holds: L, or E when L is 0.
@@ -43,7 +57,8 @@ func (r Routing) p() (p, lp, lq float64) {
 	return p, math.Log(p), math.Log1p(-p)
 }
 
-// Active is the expected number of this rank's experts with at least one row: L·(1 − (1 − k/E)^T).
+// Active is the expected number of this rank's experts with at least one row: L·(1 − (1 − k/E)^T),
+// the alike rows counting as one token (T − A + 1 patterns).
 func (r Routing) Active() float64 {
 	if r.T <= 0 || r.K <= 0 {
 		return 0
@@ -52,12 +67,19 @@ func (r Routing) Active() float64 {
 		return float64(r.local())
 	}
 	_, _, lq := r.p()
-	return -float64(r.local()) * math.Expm1(float64(r.T)*lq)
+	n := r.T
+	if a, free := r.alike(); a > 0 {
+		n = free + 1
+	}
+	return -float64(r.local()) * math.Expm1(float64(n)*lq)
 }
 
 // Tiles is the expected number of bm-row tiles this rank's experts' rows fill, Σ_e ⌈c_e / bm⌉:
 // L · Σ_c P(c)·⌈c / bm⌉ over the binomial count of one expert. The sum runs from c = 1 and stops
 // once past the mean a term no longer changes it.
+//
+// With A alike rows the independent count is Binomial(T − A, k/E), and the pattern adds A rows to
+// each of its k experts: a fraction k/E of this rank's experts holds c + A rows.
 func (r Routing) Tiles(bm int64) float64 {
 	if r.T <= 0 || r.K <= 0 || bm <= 0 {
 		return 0
@@ -65,19 +87,29 @@ func (r Routing) Tiles(bm int64) float64 {
 	if r.K >= r.E {
 		return float64(r.local() * ((r.T + bm - 1) / bm))
 	}
+	a, free := r.alike()
+	if a == 0 {
+		return float64(r.local()) * r.tiles(r.T, 0, bm)
+	}
+	p, _, _ := r.p()
+	return float64(r.local()) * ((1-p)*r.tiles(free, 0, bm) + p*r.tiles(free, a, bm))
+}
+
+// tiles is E[⌈(c + add)/bm⌉] over c ~ Binomial(n, k/E), the c + add = 0 term contributing none.
+// The sum stops once past the mean a term no longer changes it.
+func (r Routing) tiles(n, add, bm int64) float64 {
 	_, lp, lq := r.p()
-	t := float64(r.T)
-	// log P(c) by the recurrence P(c+1) = P(c)·(T − c)/(c + 1)·p/q, from P(0) = q^T.
-	lpc := t * lq
-	mean := r.T * r.K / r.E
-	s := float64(0)
-	for c := int64(1); c <= r.T; c++ {
-		lpc += math.Log(float64(r.T-c+1)) - math.Log(float64(c)) + lp - lq
-		term := math.Exp(lpc) * float64((c+bm-1)/bm)
+	// log P(c) by the recurrence P(c+1) = P(c)·(n − c)/(c + 1)·p/q, from P(0) = q^n.
+	lpc := float64(n) * lq
+	s := math.Exp(lpc) * float64((add+bm-1)/bm)
+	mean := n * r.K / r.E
+	for c := int64(1); c <= n; c++ {
+		lpc += math.Log(float64(n-c+1)) - math.Log(float64(c)) + lp - lq
+		term := math.Exp(lpc) * float64((c+add+bm-1)/bm)
 		if c > mean && s+term == s {
 			break
 		}
 		s += term
 	}
-	return float64(r.local()) * s
+	return s
 }
