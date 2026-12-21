@@ -873,3 +873,36 @@ The floor of a one-wave trivial kernel is therefore 0.45-2.7 µs.
    Today's core and coefficients, and the embedded r11a set, are untouched.
 
 Frozen in the commit that adds this amendment. It is not edited afterwards.
+
+
+## Amendment 10 (2026-12-21): invalid measured runs, and the run version's frontend defaults, before the rescore
+
+Made before any dev cell is rescored with these rules, and before any held-out cell is opened (none is opened
+here). It changes no BLIS pricing, no coefficient and no gate threshold.
+
+1. **Invalid-run exclusion (general rule, never a list of ids).** A measured run is INVALID when its own vLLM
+   server log objectively shows any of:
+   - (a) **rejected requests:** a `POST /v1/...` answered with an HTTP status of 400 or more (for example a
+     prompt plus output longer than `max_model_len`);
+   - (b) **no start or no steady serving:** the log never prints `Application startup complete`, or it holds no
+     periodic stats line (`Running: N reqs, Waiting: M reqs`);
+   - (c) **engine starvation:** over the stats lines with Running + Waiting > 0 (the timed phase plus its
+     warm-up; idle lines are dropped), the mean Running count, summed over the engines the log names, is below
+     50% of the client's concurrency while every such line shows Waiting = 0.
+   The check is a function of the log and the cell's concurrency alone. It reads no measured metric, and it
+   applies to every cell with a server log, in dev now and in held-out when that set is scored, identically.
+   A cell any of whose records is invalid is left unscored under every core (the measured rows are not
+   attributable to a record), with the triggering evidence recorded in the score's `like_for_like.invalid`
+   list and in the cell's `run.valid` entry. Standard and layered cores are therefore scored on the same cells.
+2. **Frontend defaults of the run's version.** vLLM v0.20.2 through v0.25.1 default `renderer_num_workers` to 1
+   (`vllm/config/model.py:304,309,332,333` at v0.20.2, v0.21.0, v0.22.0, v0.25.1); the default became 4 at
+   93bb688f48 (first release v0.35.0), which the pin and the CI commits have. A cell whose engine version is
+   below 0.35.0 states `--renderer-num-workers 1` (classified expressed, source: the version default). The
+   one-worker renderer also micro-batches tokenization (`AsyncMicrobatchTokenizer`,
+   `vllm/renderers/base.py:88-152@v0.22.0`); BLIS's frontend queue models single-prompt workers, so that part
+   is a **known version difference** recorded on those cells and the cells are still scored.
+3. **Classifications (by code analysis, in `derived_settings.yaml` `resolved_facts`).** A knob the pin has no
+   field for is classified identical or irrelevant only with a cited source line at the run's version and the
+   pin, and the cell is re-refused when the classification is removed (tested).
+
+Frozen in the commit that adds this amendment. It is not edited afterwards.
