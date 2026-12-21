@@ -64,6 +64,7 @@ layer_kinds:
     k: 2688
     experts: 128
     top_k: 6
+    ungated: true
   - op: GEMM
     role: shared_up
     n: 3712

@@ -70,6 +70,7 @@ layer_kinds:
     experts: 512
     top_k: 22
     latent_size: 2048
+    ungated: true
   - op: GEMM
     role: routed_expert_up_proj
     n: 8192

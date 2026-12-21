@@ -1841,6 +1841,11 @@ def moe(cfg: dict[str, Any], model: str, hidden: int) -> dict[str, Any]:
         # expert matmul's K is the latent width rather than the model's hidden size.
         # It changes the expert FLOP count and the dispatch volume together.
         node["latent_size"] = int(latent)
+    # relu2 experts are ungated: an up and a down matrix and no gate, so the node holds two
+    # matrices, not three (Nemotron-H's FusedMoE is built with is_act_and_mul=False,
+    # vllm nemotron_h.py; SGLang's the same). Pricing them gated over-states every expert by half.
+    if str(cfg.get("mlp_hidden_act", "")).lower() == "relu2":
+        node["ungated"] = True
     return node
 
 

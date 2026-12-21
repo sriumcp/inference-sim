@@ -9,9 +9,9 @@ Each cell is one model on one chip, over one fabric, in one serving mode, on one
 | | cells |
 |---|---|
 | cells | 5856 |
-| simulate | 3872 |
+| simulate | 3880 |
 | refused, a limit (capacity or upstream) | 32 |
-| refused, a defect | 1952 |
+| refused, a defect | 1944 |
 
 ## By engine and chip
 
@@ -21,8 +21,8 @@ Each cell is one model on one chip, over one fabric, in one serving mode, on one
 | sglang | b300 | 180 | 0 | 308 |
 | sglang | gb200-nvl72 | 180 | 0 | 308 |
 | sglang | gb300 | 180 | 0 | 308 |
-| sglang | h100 | 152 | 0 | 336 |
-| sglang | h200 | 152 | 0 | 336 |
+| sglang | h100 | 156 | 0 | 332 |
+| sglang | h200 | 156 | 0 | 332 |
 | vllm | b200 | 476 | 4 | 8 |
 | vllm | b300 | 476 | 4 | 8 |
 | vllm | gb200-nvl72 | 474 | 6 | 8 |
@@ -34,9 +34,10 @@ Each cell is one model on one chip, over one fabric, in one serving mode, on one
 
 | issue | cause | cells | models |
 |---|---|---|---|
-| inference-sim/inference-sim#2344 | the SGLang engine does not lower this architecture, chip or setting | 1768 | 80 |
+| inference-sim/inference-sim#2344 | the SGLang engine does not lower this architecture, chip or setting | 1736 | 79 |
 | inference-sim/inference-sim#2650 | the SGLang engine does not lower this architecture, chip or setting | 48 | 4 |
 | inference-sim/inference-sim#2805 | the SGLang engine does not lower this architecture, chip or setting | 136 | 12 |
+| inference-sim/inference-sim#3178 | the SGLang engine does not lower this architecture, chip or setting | 24 | 1 |
 
 The models of each issue are the `model` and `engine` columns of `support-matrix.tsv` for its `issue`.
 
