@@ -590,7 +590,7 @@ TTFT 65%, tput 51% (L5/L6); MiniMax-M2.5 TP4 not like-for-like (DEEP_GEMM / Flas
 Branch exp/r4-hostid; lowering as of 37c904c21. Amendment 6 (host θ identification) was frozen in 065d4acf8
 before any host fit; no host fit was run. Tool r4fit/triage.py: the Jacobian of 63 scoreable layered dev cells
 (252 rows) in 25 L1 terms, by central difference ±0.1 log through Go overlays. Report attrib/RESIDUAL_TRIAGE_R4.md;
-JSON r4fit/results/triage-r4.json.
+JSON r4fit/results/triage-r4.json.gz.
 - Host-critical rows: 27 (DeepSeek-V4 26, MiniMax 1). gpt-oss host share 0 everywhere.
 - No host shift is attributable to θ (one family reaches it). Host classes: κ 129 (t_host/t_frame corr .95);
   after the rule-5 tie t_frame := t_pyop, κ 4.8.

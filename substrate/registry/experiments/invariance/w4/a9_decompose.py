@@ -6,7 +6,7 @@ solves measured = a*experts + rest + c by least squares (and measured = a*expert
 
 python3 w4/a9_decompose.py w4/score-dev-gptoss-layered.json   (run from the invariance directory)
 """
-import json, os, re, subprocess, sys
+import gzip, json, os, re, subprocess, sys
 import numpy as np
 
 root = os.path.abspath(os.path.join(os.path.dirname(__file__), *[".."] * 5))
@@ -19,7 +19,7 @@ def engine_pkg(suffix):
     assert len(hit) == 1, (suffix, hit)
     return hit[0]
 
-score = json.load(open(sys.argv[1]))
+score = json.load(gzip.open(sys.argv[1], "rt") if sys.argv[1].endswith(".gz") else open(sys.argv[1]))
 rows = []
 for tp in (1, 2, 4, 8):
     meas = [c["measured"]["median_itl_ms"] for c in score["cells"]

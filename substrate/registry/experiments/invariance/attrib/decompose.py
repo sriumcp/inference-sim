@@ -12,9 +12,10 @@ prints, per mechanism, the cells it covers and its counterfactual gain on each m
 Also prints the step-kind signatures per family: TTFT ratio at low concurrency (prefill-carrying steps, nothing
 queues), ITL err at low concurrency (decode-only steps) and TPOT - ITL (the decode requests' time in mixed steps).
 
-    decompose.py --before score-dev-r11a.json [--after score-dev-a1fwd.json] [--md out.md]
+    decompose.py --before score-dev-r11a.json [--after score-dev-a1fwd.json.gz] [--md out.md]
 """
 import argparse
+import gzip
 import json
 import re
 import statistics as st
@@ -62,7 +63,7 @@ MECH = [
 
 
 def load(p):
-    d = json.load(open(p))
+    d = json.load(gzip.open(p, "rt") if p.endswith(".gz") else open(p))
     return {c["id"]: c for c in d["cells"] if c.get("hook_err") and c["hook_err"].get("median_ttft_ms") is not None}
 
 

@@ -34,6 +34,7 @@ What it computes (dev cells only; joint.dev_only refuses held-out models before 
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import math
@@ -668,7 +669,7 @@ def main():
         return summarize(sys.argv[2])
     ap = argparse.ArgumentParser()
     ap.add_argument("--h", type=float, default=0.1)
-    ap.add_argument("--json", default=os.path.join(J.INV, "r4fit", "results", "triage-r4.json"))
+    ap.add_argument("--json", default=os.path.join(J.INV, "r4fit", "results", "triage-r4.json.gz"))
     ap.add_argument("--sgl-rows", default="/tmp/w5/sgl-rows.json")
     ap.add_argument("--hardware-map", default=os.path.join(J.INV, "e2e", "hardware_map.json"))
     ap.add_argument("--ldflags", default="", help="go -ldflags for an experiment build (e.g. the MarlinStripes switch)")
@@ -728,7 +729,8 @@ def main():
     res["clock_law"] = law
     res["precondition_clock"] = precondition(clock_adjust(rows, cpu), scoped={(x["family"], x["cluster"]) for x in law if x["holds"]})
     os.makedirs(os.path.dirname(a.json), exist_ok=True)
-    json.dump(res, open(a.json, "w"), indent=1, default=float)
+    with (gzip.GzipFile(a.json, "wb", mtime=0) if a.json.endswith(".gz") else open(a.json, "wb")) as g:
+        g.write(json.dumps(res, indent=1, default=float).encode())
     log("written", a.json)
 
 

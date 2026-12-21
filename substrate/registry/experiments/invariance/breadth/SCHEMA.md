@@ -104,13 +104,13 @@ engine versions of each collection); FLOPs/bytes follow from shapes. When the ti
 kernel set cannot be determined, emit your best structure with guessed=1, never drop rows.
 
 Harness fields (Round 3 c; launch.py `_launch`, `_combine`, `harness_fill`; every form, both evaluator paths).
-How the collector timed the row. `harness_fill` sets tm / rep_k from timing_protocols.json (one entry per
+How the collector timed the row. `harness_fill` sets tm / rep_k from timing_protocols.json.gz (one entry per
 audit entry, read from the collector's timing code at the commit that ran) unless the lowering set tm >= 0.
   tm           float -1 legacy pricing (graph flag; t_host per eager launch; launches summed);
                      0 graph replays back to back; 1 eager calls back to back (no sync per call, or
                      per-call events without sync, or a host timer around the loop); 2 eager with a host-device
                      sync INSIDE the timed interval between ops (explicit sync, D2H copy, CPU spin on a GPU counter;
-                     timing_protocols.json sync_in_timed_region); 3 profiler kernel time only (kineto / CUPTI).
+                     timing_protocols.json.gz sync_in_timed_region); 3 profiler kernel time only (kineto / CUPTI).
                      Rule: a call timed between two CUDA events with the sync after the end event is tm 1 (host
                      and GPU overlap inside the call), not tm 2, even when the stream was drained before it.
   rep_k        float measured ops per graph replay = what the collector divides one replay by (1 where
@@ -120,7 +120,7 @@ audit entry, read from the collector's timing code at the commit that ran) unles
                      (0 = trigger at exit). The predecessor is taken as the launch itself (exact for graphs
                      that repeat one op)
   py_ops       float Python host units (binding calls + library frames, t_pyop's unit) on the launch's issue path (default 1: the
-                     call that issues it; times timing_protocols.json py_issue for module/layer-forward entries;
+                     call that issues it; times timing_protocols.json.gz py_issue for module/layer-forward entries;
                      0 for a launch issued from C/C++ inside another call, and for C harnesses: nccl-tests)
 Pricing (no new coefficient; P3 split t_host = t_pyop + t_drv, t_drv = t_host - t_pyop):
   GPU side per launch = kernel + comm + waves*c_cta + dep*lat + t_launch - pdl*min(t_launch, pdl_tail*own work)

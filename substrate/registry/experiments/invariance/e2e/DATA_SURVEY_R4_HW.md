@@ -118,7 +118,7 @@ Runner map at the pin (`scripts/ci/runner_configs.yml`): `1-gpu-large` = 1×H100
 
 ### 2.1 Op-latency collections (the source of the H200 θ fit)
 
-The H200 θ was fitted on the op-latency tables in the public `ai-dynamo/aisimulate` repository at `8ae6b6580` (2026-10-29), `systems/data/h200_sxm` (see `breadth/BRIEF.md`, `breadth/timing_protocols.json`). Since then the tables moved to the Hugging Face dataset `ai-dynamo/aisim-data` (revision `314ce55a65a9a6ed4a2e08f6d902bd1d31a57b24`, 2026-12-16; the repo HEAD `98a88463` fetches it in CI). Coverage, vLLM and SGLang only:
+The H200 θ was fitted on the op-latency tables in the public `ai-dynamo/aisimulate` repository at `8ae6b6580` (2026-10-29), `systems/data/h200_sxm` (see `breadth/BRIEF.md`, `breadth/timing_protocols.json.gz`). Since then the tables moved to the Hugging Face dataset `ai-dynamo/aisim-data` (revision `314ce55a65a9a6ed4a2e08f6d902bd1d31a57b24`, 2026-12-16; the repo HEAD `98a88463` fetches it in CI). Coverage, vLLM and SGLang only:
 
 | Family | H100 | H200 | B200 | B300 |
 |---|---|---|---|---|
@@ -133,10 +133,10 @@ The H200 θ was fitted on the op-latency tables in the public `ai-dynamo/aisimul
 - 330 vs 328 files. The same 16 op families at the same framework versions.
 - Differences: H100 has NCCL 2.27.3 (H200: 2.26.2), SGLang gemm 0.5.6.post2 and mla 0.5.9; H200 has vLLM 0.18.0 comm and 0.19.0 moe.
 - Table rows (from `collection_meta.yaml`): gemm 681,269 vs 681,309; attention 460,304 vs 460,296; moe 374,921 vs 375,297; sparse_attention 594,361 vs 600,962; mla 55,254 vs 61,554; msa 105,802 vs 106,977.
-- The case-plan hashes match and the collector commits are the same set (`3c6b058f2`, `5c0f54a55`, `cbaf51b64`, `ee219cc60`, …). Those commits are already audited in `breadth/timing_protocols.json` (CUDA-graph capture of `repeat_n` calls, event-timed replays, `latency = elapsed / runs / repeat_n`). **The H200 lowering and timing protocol therefore apply to H100 unchanged.**
+- The case-plan hashes match and the collector commits are the same set (`3c6b058f2`, `5c0f54a55`, `cbaf51b64`, `ee219cc60`, …). Those commits are already audited in `breadth/timing_protocols.json.gz` (CUDA-graph capture of `repeat_n` calls, event-timed replays, `latency = elapsed / runs / repeat_n`). **The H200 lowering and timing protocol therefore apply to H100 unchanged.**
 
 **Newer collections (2026-11 campaign), all four GPUs:** vLLM 0.32.0 (`vllm/vllm-openai:v0.32.0`) and SGLang 0.5.23 (`lmsysorg/sglang:v0.5.23`). These are the versions nearest the pins: vLLM 0.32 is 3 releases before v0.35, and SGLang 0.5.23 is one release before v1.0.0.
-- Collector commits: `4de994111`, `e22b5faed`, `381cc8516` and `7a601bcc2`. **None is in `timing_protocols.json`; audit them before use.**
+- Collector commits: `4de994111`, `e22b5faed`, `381cc8516` and `7a601bcc2`. **None is in `timing_protocols.json.gz`; audit them before use.**
 - gemm rows: H100 110,213 (vLLM) and 111,518 (SGLang); B200 148,558 and 151,182; B300 148,590 and 151,182.
 
 ### 2.2 SGLang kernel-bench nightly (new; at the pin)

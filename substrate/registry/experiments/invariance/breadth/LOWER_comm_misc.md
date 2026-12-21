@@ -591,7 +591,7 @@ The named missing input is the per-replay launch cost.
 
 ### 1. Harness pricing (launch.py; SCHEMA.md "Harness fields")
 The per-replay cost is the collector's, not a coefficient. Every collector's timing code was read at the commit
-that ran (`breadth/timing_protocols.json`, 385 entries = every audit entry; 55 at the nearest named commit,
+that ran (`breadth/timing_protocols.json.gz`, 385 entries = every audit entry; 55 at the nearest named commit,
 `verified: false`). `launch.harness_fill` turns each entry into per-row fields: tm (0 graph replays back to
 back, 1 eager back to back, 2 synced per call, 3 profiler kernel time), rep_k (measured ops per replay, as the
 collector divides), py_ops (0 for C harnesses: nccl-tests). Every sampled row is covered (none left at tm -1).

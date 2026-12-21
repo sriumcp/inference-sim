@@ -382,21 +382,21 @@ def row_time_compact(th, C, chip, form="waves"):
 
 
 # ------------------------------------------------------------------ harness fields per collector (all groups)
-# timing_protocols.json: one entry per audit entry (dir, table, kernel_source, collection), read from the
+# timing_protocols.json.gz: one entry per audit entry (dir, table, kernel_source, collection), read from the
 # collector's timing code at the commit that ran (mode, ops per replay, divisor, syncs, ...). Rows of a table
 # get tm / rep_k from it unless their lowering already set tm >= 0 (lowering knowledge wins); a C harness
 # (nccl-tests) issues its launches with no Python op (py_ops = 0).
 PROTOCOLS = __import__("os").path.join(__import__("os").path.dirname(__import__("os").path.abspath(__file__)),
-                                       "timing_protocols.json")
+                                       "timing_protocols.json.gz")
 _PROT = None
 
 
 def _protocols():
     global _PROT
     if _PROT is None:
-        import json
+        import gzip, json
         _PROT = {(e["dir"], e["table"], e["kernel_source"], e["collection"]): e
-                 for e in json.load(open(PROTOCOLS))["entries"]}
+                 for e in json.load(gzip.open(PROTOCOLS))["entries"]}
     return _PROT
 
 
@@ -416,7 +416,7 @@ def protocol_fields(e, d):
     if mode.startswith("nccl"):
         return np.full(n, TM_EAGER), np.ones(n), np.zeros(n)
     # py_issue: fine units (binding calls + library frames, t_pyop's unit in the step model) per Python-issued
-    # launch of a module/layer forward (timing_protocols.json, counted on the SGLang fp8 linear path); 1 elsewhere
+    # launch of a module/layer forward (timing_protocols.json.gz, counted on the SGLang fp8 linear path); 1 elsewhere
     py = float(e.get("py_issue", 1))
     if mode.startswith("eager"):
         # TM_SYNC only if a host-device sync sits inside the timed interval between ops (sync_in_timed_region);
@@ -439,7 +439,7 @@ def protocol_fields(e, d):
 
 
 def harness_fill(L, d, dname, table):
-    """Fill tm / rep_k on the launches L of the rows d (one loaded table) from timing_protocols.json."""
+    """Fill tm / rep_k on the launches L of the rows d (one loaded table) from timing_protocols.json.gz."""
     P = _protocols()
     if "kernel_source" not in d or "collection" not in d:
         return L

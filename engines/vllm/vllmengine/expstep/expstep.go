@@ -10,12 +10,16 @@ package expstep
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"math"
 	"os"
 	"reflect"
@@ -166,9 +170,28 @@ func coefsFrom(c, chip map[string]float64) (coefs, error) {
 		sms: chip["sms"], bf16: chip["bf16"], fp8: chip["fp8"], tf32: chip["tf32"], fp32: chip["fp32"], hbm: chip["hbm"]}, nil
 }
 
+// readIR returns the step IR's bytes: path, or path+".gz" decompressed when path does not exist (a
+// repository IR of 160000 bytes or more is committed gzipped, SUB-13). The digest is of these bytes.
+func readIR(path string) ([]byte, error) {
+	raw, err := os.ReadFile(path)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return raw, err
+	}
+	z, zerr := os.ReadFile(path + ".gz")
+	if zerr != nil {
+		return nil, err
+	}
+	r, err := gzip.NewReader(bytes.NewReader(z))
+	if err != nil {
+		return nil, fmt.Errorf("%s.gz: %w", path, err)
+	}
+	defer func() { _ = r.Close() }()
+	return io.ReadAll(r)
+}
+
 // Load reads a step IR file.
 func Load(path string) (*Model, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := readIR(path)
 	if err != nil {
 		return nil, fmt.Errorf("expstep: %w", err)
 	}

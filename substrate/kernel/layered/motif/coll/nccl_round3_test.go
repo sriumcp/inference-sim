@@ -1,7 +1,9 @@
 package coll_test
 
 import (
+	"compress/gzip"
 	"encoding/json"
+	"io"
 	"math"
 	"os"
 	"testing"
@@ -20,18 +22,33 @@ func same(a, b float64) bool {
 	return a == b || math.Abs(a-b) <= 1e-12*math.Max(math.Abs(a), math.Abs(b))
 }
 
+func readGz(t *testing.T, path string) []byte {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	z, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := io.ReadAll(z)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
 // GIVEN round 3's NCCL launch pricing (breadth/lower_comm_misc.py nccl_launch at 2.28.9, frozen in
-// testdata/round3_nccl_launch.json by w4/fixtures_nccl_launch.py: all-reduce, all-gather and
+// testdata/round3_nccl_launch.json.gz by w4/fixtures_nccl_launch.py: all-reduce, all-gather and
 // reduce-scatter on 2/4/8 ranks, Ring LL/LL128/Simple and NVLS, 1-24 channels, 1-70 loops, eager
 // and captured)
 // WHEN the NCCL motif costs the same launch
 // THEN grid, DRAM bytes, link and switch bytes, dependent traversals and the sync chain are round
 // 3's in every case.
 func TestNCCLKernelIsRound3sLaunch(t *testing.T) {
-	b, err := os.ReadFile("testdata/round3_nccl_launch.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := readGz(t, "testdata/round3_nccl_launch.json.gz")
 	var f struct{ Cases [][16]float64 }
 	if err := json.Unmarshal(b, &f); err != nil {
 		t.Fatal(err)

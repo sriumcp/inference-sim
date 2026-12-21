@@ -23,10 +23,10 @@ import (
 	"io"
 	"math"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/inference-sim/inference-sim/engines/vllm/internal/testgz"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/compose"
 )
@@ -36,11 +36,11 @@ import (
 // and how many agree within the tolerance.
 func composeFixtures(t *testing.T, perSegmentHost bool) (total, agree int, worst float64) {
 	t.Helper()
-	irs, err := filepath.Glob("testdata/*_ir.json")
+	irs, err := testgz.Glob("testdata/*_ir.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	fr, err := filepath.Glob("testdata/frozen/*_ir.json")
+	fr, err := testgz.Glob("testdata/frozen/*_ir.json")
 	if err != nil {
 		t.Fatal(err)
 	}

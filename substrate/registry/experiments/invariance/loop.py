@@ -202,7 +202,7 @@ def freeze(at):
     extras = sorted({os.path.relpath(p, LIVE_REPO) for g in EXTRA_GLOBS for p in glob.glob(os.path.join(LIVE_EXP, g))})
     extras = [p for p in extras if not refused(p)]
     if at:
-        # a commit lacks the experiment's git-ignored inputs (e.g. breadth/timing_protocols.json): taken
+        # a commit lacks the experiment's git-ignored inputs (e.g. breadth/timing_protocols.json.gz): taken
         # from the working tree, hashed into the id
         ign = subprocess.run(["git", "ls-files", "-oi", "--exclude-standard", "-z", "--", EXP_REL], cwd=LIVE_REPO,
                              capture_output=True, check=True).stdout.decode().split("\0")

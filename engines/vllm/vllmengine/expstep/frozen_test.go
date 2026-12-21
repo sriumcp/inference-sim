@@ -21,11 +21,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/inference-sim/inference-sim/engines/vllm/internal/testgz"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
 )
 
 func TestFrozenPipeReference(t *testing.T) {
-	irs, err := filepath.Glob("testdata/frozen/*_ir.json")
+	irs, err := testgz.Glob("testdata/frozen/*_ir.json")
 	if err != nil || len(irs) == 0 {
 		t.Fatalf("no frozen references (%v)", err)
 	}

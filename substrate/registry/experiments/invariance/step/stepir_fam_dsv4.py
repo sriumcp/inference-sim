@@ -13,6 +13,7 @@ the Go side prices them with theta at load.
 from __future__ import annotations
 
 import base64
+import gzip
 import os
 import sys
 
@@ -116,7 +117,7 @@ def write_fixture(out_dir):
     analysed tags, theta = breadth/launch.py's prior medians (no fitted value), zero count tables. Each reference line
     holds a batch and, per template op, rep * (G, H) as stepmodel prices it (fastpath.price_rows); the Go test
     compares every op's price on its own."""
-    import json
+    import gzip, json
     import random
     import tempfile
     import stepmodel as SM
@@ -183,8 +184,8 @@ def write_fixture(out_dir):
             batches.append(tuple(rows))
     batches = list(dict.fromkeys(batches))
     os.makedirs(out_dir, exist_ok=True)
-    with open(os.path.join(out_dir, "dsv4_ir.json"), "w") as f:
-        json.dump(ir, f, separators=(",", ":"))
+    with gzip.GzipFile(os.path.join(out_dir, "dsv4_ir.json.gz"), "wb", mtime=0) as f:
+        f.write(json.dumps(ir, separators=(",", ":")).encode())
     n = 0
     with open(os.path.join(out_dir, "dsv4_ref.jsonl"), "w") as f:
         for b in batches:

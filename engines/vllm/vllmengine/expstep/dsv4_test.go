@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/inference-sim/inference-sim/engines/vllm/internal/testgz"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
 )
 
@@ -55,7 +56,7 @@ func TestDSV4ParityFixture(t *testing.T) {
 		t.Fatalf("%d ops, %d batches", len(m.ops), len(refs))
 	}
 	names := make([]string, len(m.ops))
-	raw, _ := os.ReadFile("testdata/dsv4_ir.json")
+	raw, _ := testgz.ReadFile("testdata/dsv4_ir.json")
 	var f struct {
 		Templates []TemplateHead `json:"templates"`
 	}
@@ -114,7 +115,7 @@ func TestDSV4Clone(t *testing.T) {
 
 // A template whose constants are not the ported ones is refused at load.
 func TestDSV4Refusals(t *testing.T) {
-	raw, err := os.ReadFile("testdata/dsv4_ir.json")
+	raw, err := testgz.ReadFile("testdata/dsv4_ir.json")
 	if err != nil {
 		t.Fatal(err)
 	}

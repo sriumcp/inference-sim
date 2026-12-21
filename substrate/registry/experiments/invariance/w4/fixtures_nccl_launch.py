@@ -9,9 +9,9 @@ ctas, loops) of a grid and records the launch round 3 adds. Fields per case: op(
 algo(1 ring, 4 nvls), proto(0 LL, 1 LL128, 2 Simple), channels, loops, grid, hbm, link_bytes, nvls_bytes,
 link_steps, u_gdep, u_chain, comm_sms.
 
-    ~/.cache/blis-invariance/venv/bin/python -I w4/fixtures_nccl_launch.py OUT.json
+    ~/.cache/blis-invariance/venv/bin/python -I w4/fixtures_nccl_launch.py OUT.json.gz
 """
-import itertools, json, os, sys
+import gzip, itertools, json, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "breadth"))
@@ -34,12 +34,14 @@ def main(out):
         r = b.rows[-1]
         cases.append([op, n, S, g, a, p, ch, loops, r["grid"], r["hbm_bytes"], r["link_bytes"], r["nvls_bytes"],
                       r["link_steps"], r["u_gdep"], r["u_chain"], r["comm_sms"]])
-    json.dump({"source": "substrate/registry/experiments/invariance/breadth/lower_comm_misc.py nccl_launch(b, 0, op, n, "
+    doc = ({"source": "substrate/registry/experiments/invariance/breadth/lower_comm_misc.py nccl_launch(b, 0, op, n, "
                          "S, graph, ver=\"2.28.9-1\") with nccl_choose/nccl_loops fixed to each (algo, proto, ctas, "
                          "loops), by substrate/registry/experiments/invariance/w4/fixtures_nccl_launch.py; fields op(0 "
                          "AR,1 AG,2 RS), n, S, graph, algo, proto, channels, loops, grid, hbm, link_bytes, nvls_bytes, "
                          "link_steps, u_gdep, u_chain, comm_sms",
-               "cases": cases}, open(out, "w"), separators=(",", ":"))
+               "cases": cases})
+    with gzip.GzipFile(out, "wb", mtime=0) as g:
+        g.write(json.dumps(doc, separators=(",", ":")).encode())
     print("%d launches" % len(cases))
 
 

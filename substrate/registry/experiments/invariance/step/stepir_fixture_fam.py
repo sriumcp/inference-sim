@@ -11,7 +11,7 @@ priced with stepmodel.price_launches_ref, composed as the IR composes (stepir.ir
 """
 from __future__ import annotations
 
-import json
+import gzip, json
 import os
 import random
 import sys
@@ -181,8 +181,8 @@ def main():
                            chain=[[80.0, 20.0]], update=[20.0, 6.0]),
               tables={k: stepir._b64(v) for k, v in tab.items()},
               templates=[o.t for o in OPS])
-    with open(os.path.join(out, "fam_ir.json"), "w") as f:
-        json.dump(ir, f, separators=(",", ":"))
+    with gzip.GzipFile(os.path.join(out, "fam_ir.json.gz"), "wb", mtime=0) as f:
+        f.write(json.dumps(ir, separators=(",", ":")).encode())
     rng = random.Random(11)
     cache = {}
     modes = {}

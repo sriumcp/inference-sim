@@ -5,7 +5,7 @@ round-4 cells (`cells_r4_dev.yaml`) have no hook runs yet; section 4 says which 
 Scripts: `attrib/decompose.py` (per-family signatures, Σ|err| shares, rerun comparison), `attrib/stepmix.py`
 (step-kind decomposition from each Result's `reports.engine.cluster.class_shares`), `attrib/test_forwarding.py`.
 Inputs: `e2e/results/score-dev-r11a.json`, `hook-dev-r11a/`, `baseline-dev-ir2/`, and the counterfactual rerun
-`score-dev-a1fwd.json` (fix A1, snapshot `91ba96bd7`).
+`score-dev-a1fwd.json.gz` (fix A1, snapshot `91ba96bd7`).
 
 ## 1. The suspected driver, tested
 

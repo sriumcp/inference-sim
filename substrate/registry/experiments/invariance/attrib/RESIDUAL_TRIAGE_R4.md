@@ -17,7 +17,7 @@ precondition (rule 9) is evaluated in §0 (current, r4-int b7a0d34cb) and §7 (e
 - Commands:
   - `R4FIT_WORK=/tmp/hostid/fit-{off,on} venv/bin/python -I r4fit/triage.py --hardware-map <e2e/hardware_map.json> --skip-terms net_alpha,net_bw [--ldflags …]`;
   - `triage.py --summarize <json>` prints every table below.
-  - Results: `r4fit/results/triage-r4-{off,on}.json`.
+  - Results: `r4fit/results/triage-r4-{off,on}.json.gz`.
 - Cost per variant: 48 Go `blis score --sims-only` runs (±0.1 in log θ for 23 terms, plus the base). The
   two network terms were skipped: no row reaches them (J = 0 in an earlier full run).
 
@@ -26,7 +26,7 @@ precondition (rule 9) is evaluated in §0 (current, r4-int b7a0d34cb) and §7 (e
 This merge adds three things: the Qwen3.5 lowering with the public host rows (`e2e/host_rows/`), SGLang
 Kimi-K2.5 TP8 on the layered core (W5), and the fast-path coverage gate.
 
-Both variants were re-run. Their results are `r4fit/results/triage-r4int-b7a0-{off,on}.json`, with blis sha256
+Both variants were re-run. Their results are `r4fit/results/triage-r4int-b7a0-{off,on}.json.gz`, with blis sha256
 `cd7ad976…` (off) and `a944159e…` (on). §1–§8 below are the ec17844a2 record. Where this section differs from
 them, this section is current.
 
@@ -234,7 +234,7 @@ frames price stands. MiniMax TP4 contributes only an upper bound, plus a GPU-sid
   credits are removed. About 1.3 ms of DeepSeek-V4 overlap is still open on exp/r4-dsv4b.
 - One build, the default; blis sha256 `739f7950…`. It covers 93 cells and 324 rows, and SGLang Nemotron-3 is
   now layered.
-- Results: `r4fit/results/triage-r4int-b530.json`.
+- Results: `r4fit/results/triage-r4int-b530.json.gz`.
 - The triage holds every `blis score` to the fast-path guard (a clean build of HEAD, `--expect-commit`).
 
 **A further sign bug, found and fixed in the audit.** As first written, `clock_adjust` and `clock_law` moved a
@@ -572,6 +572,6 @@ The TPOT and tput rows are mixed prefill/decode, so the decode-side errors of §
 - `r4fit/triage.py`: the tool. Options: `--ldflags`, `--skip-terms`, `--summarize`.
 - `r4fit/test_triage.py`: synthetic recovery, regime, identifiability, precondition and diagnostic laws.
   Each is mutation-checked.
-- `r4fit/results/triage-r4-off.json` and `triage-r4-on.json`: per-row residual, elasticities, regime and
+- `r4fit/results/triage-r4-off.json.gz` and `triage-r4-on.json.gz`: per-row residual, elasticities, regime and
   cluster; diagnostic rows; decomposition; identifiability; precondition; coverage; binary sha256.
 - `e2e/PREREG3.md` amendment 6.

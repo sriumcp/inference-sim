@@ -292,7 +292,7 @@ B200**, this amendment wins. It changes no H200 cell, split, gate or fit.
      not lowered by analogy.
    - **Excluded until a later dated amendment, declared before their values are opened:** the
      2026-11 `ai-dynamo/aisim-data` collections (vLLM 0.32.0, SGLang 0.5.23; collectors
-     `4de994111`, `e22b5faed`, `381cc8516`, `7a601bcc2` are not in `timing_protocols.json`); the
+     `4de994111`, `e22b5faed`, `381cc8516`, `7a601bcc2` are not in `timing_protocols.json.gz`); the
      SGLang kernel-bench nightly records (timing harness unaudited); and every source in
      TRACE_SURVEY_R4.md (K1–K6). They stay unopened. They are not diagnostics in round 4.
 4. **Fit procedure (same as H200):** the PREREG3 §7 kernel term, i.e. Huber k = 3 on

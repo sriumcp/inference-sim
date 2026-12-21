@@ -330,7 +330,7 @@ def table_sample(a, dname, table, group, fn, d, log):
         log(f"{group}:{table}: {len(bad)} rows without launches, dropped from scoring")
         keep = np.array(sorted(set(range(len(d))) - bad))
         L = subset(L, keep); d = d.iloc[keep].reset_index(drop=True)
-    L = launch.harness_fill(L, d, dname, table)       # collector timing protocol (timing_protocols.json)
+    L = launch.harness_fill(L, d, dname, table)       # collector timing protocol (timing_protocols.json.gz)
     L = L[["row", "alt", "stream"] + launch.USED].copy()
     return d[["group", "table", "family", "collection", "t", "sigma", "sigma_measured"]], L
 
@@ -406,7 +406,7 @@ def table_sample_strat(a, dname, table, group, fn, d, log):
         f"(few-CTA {int(few[keep].sum())}, single-wave {int(single[keep].sum())}; pool shares {few[has_l].mean():.2f}, "
         f"{single[has_l].mean():.2f})")
     L = subset(L, keep); d = d.iloc[keep].reset_index(drop=True)
-    L = launch.harness_fill(L, d, dname, table)       # collector timing protocol (timing_protocols.json)
+    L = launch.harness_fill(L, d, dname, table)       # collector timing protocol (timing_protocols.json.gz)
     L = L[["row", "alt", "stream"] + launch.USED].copy()
     return d[["group", "table", "family", "collection", "t", "sigma", "sigma_measured"]], L
 

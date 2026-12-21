@@ -365,7 +365,7 @@ forward as t_drv + 1 x t_pyop. Graph-replay rows pin t_drv near 3.9 us; eager SG
 launch. So r3x fitted t_pyop = 18.5 us, meaning "the whole Python issue path of one launch", while the step model
 prices t_pyop per binding call or library frame (C2). Same symbol, two units.
 
-**Counting fix (no new coefficient).** `timing_protocols.json` gives the 35 module/layer-forward eager entries
+**Counting fix (no new coefficient).** `timing_protocols.json.gz` gives the 35 module/layer-forward eager entries
 `py_issue = 12` fine units per Python-issued launch. The count is from sglang@v0.5.21 RowParallelLinear.forward ->
 Fp8LinearMethod.apply: about 17 frames + 7 binding calls for 2 launches. It is GUESSED for non-linear launches.
 `launch.protocol_fields` applies it; `_launch`, `launch_time` and the SMEM constants are unchanged.

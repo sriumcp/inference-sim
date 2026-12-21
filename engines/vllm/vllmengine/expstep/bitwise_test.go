@@ -19,6 +19,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/inference-sim/inference-sim/engines/vllm/internal/testgz"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
 )
 
@@ -37,11 +38,11 @@ func TestMovedEvaluatorIsBitwise(t *testing.T) {
 // priceBits writes "<file> <row> <bits>" for every fixture step and launch; it returns the count.
 func priceBits(t *testing.T, w io.Writer) int {
 	total := 0
-	irs, err := filepath.Glob("testdata/*_ir.json")
+	irs, err := testgz.Glob("testdata/*_ir.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	fr, err := filepath.Glob("testdata/frozen/*_ir.json")
+	fr, err := testgz.Glob("testdata/frozen/*_ir.json")
 	if err != nil {
 		t.Fatal(err)
 	}
