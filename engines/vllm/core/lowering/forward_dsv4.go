@@ -48,6 +48,10 @@ const (
 	dsv4CacheBytes = 584
 )
 
+// dsv4HummingActGroup is the experts entry's Shape.HeadDim for Humming's block-FP8 activations
+// (op/forward/experts ActFP8Group).
+const dsv4HummingActGroup = 128
+
 // dsv4Layer: one DeepSeek-V4 decoder layer (nvidia/model.py:866-938): mHC before attention (the
 // attention RMSNorm fused into the big fuse, kernels/mhc/tilelang.py:90-257,326-554); the input GEMMs
 // (attention.py:372-430: fused_wqa_wkv on the default stream, the compressor's and the indexer's
@@ -56,8 +60,8 @@ const (
 // indexer on aux 1, the MLA compressor on aux 2, the indexer's compressor on aux 3, else the MLA
 // compressor on aux 1); FlashMLA sparse attention (nvidia/flashmla.py:145-347); the grouped o_proj
 // (nvidia/ops/o_proj.py:13-70) and wo_b; the attention all-reduce; mHC before the FFN; the MoE
-// (nvidia/model.py:511-752: the bf16 router GEMM, Marlin MXFP4 experts on sm90 by
-// select_deepseek_v4_mxfp4_moe_backend, the fp8 shared expert on aux 1 at <= 256 tokens) and its all-reduce.
+// (nvidia/model.py:511-752: the bf16 router GEMM, the MXFP4 experts on sm90 on Humming at auto or on
+// Marlin by select_deepseek_v4_mxfp4_moe_backend, the fp8 shared expert on aux 1 at <= 256 tokens) and its all-reduce.
 func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	f.base = dsv4Rows
 	f.base = append(f.base, fp8LinearRows[0])
@@ -74,13 +78,28 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		router == nil || sgu == nil || sdn == nil || save == nil {
 		return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4 layer kind %q lacks a node the layered forward reads", kind.ID)
 	}
-	if f.eng.MoEBackend != "" && f.eng.MoEBackend != "marlin" && f.eng.MoEBackend != "auto" {
-		return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's experts are lowered on Marlin (sm90); moe_backend %q is not", f.eng.MoEBackend)
+	if f.eng.MoEBackend != "" && f.eng.MoEBackend != "marlin" && f.eng.MoEBackend != "humming" && f.eng.MoEBackend != "auto" {
+		return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's experts are lowered on Humming or Marlin (sm90); moe_backend %q is not", f.eng.MoEBackend)
 	}
-	if f.mxfp4 != "" && f.mxfp4 != mxfp4Marlin {
-		return fmt.Errorf("layer 6 (engine lowering): at the pin DeepSeek-V4's MXFP4 experts on this part run the %s backend "+
-			"(oracle/mxfp4.py:501-526, humming/priority.py:9,23@3b3ffc97), which the layered forward does not price; it lowers "+
-			"Marlin only: state moe_backend: marlin to price a run that used it", f.mxfp4)
+	// The experts' kernel: the plan's MXFP4 selection (Humming at auto on sm90, oracle/mxfp4.py:501-526,
+	// humming/priority.py:9,23@3b3ffc97), else Marlin. Humming runs the checkpoint's default MXFP8 MoE
+	// activations as block FP8 in groups of 128 on Hopper (_humming_input_schema, oracle/mxfp4.py:644-667;
+	// quant_config.py:230-235), an indexed GEMM without expert parallelism (get_humming_moe_gemm_type,
+	// fused_humming_moe.py:123-137).
+	moe, moeShape := rowMarlinMoE, plan.PrimitiveShape{}
+	switch f.mxfp4 {
+	case "", mxfp4Marlin:
+	case mxfp4Humming:
+		if f.ep > 1 {
+			return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's MXFP4 experts run Humming's grouped_contiguous GEMM under expert " +
+				"parallelism (fused_humming_moe.py:123-137@3b3ffc97), which the layered forward does not lower; it lowers Humming's indexed " +
+				"GEMM and Marlin: state moe_backend: marlin to price a run that used it")
+		}
+		moe, moeShape.HeadDim = rowHumming, dsv4HummingActGroup
+		f.base = append(f.base, rowHumming)
+	default:
+		return fmt.Errorf("layer 6 (engine lowering): at the pin DeepSeek-V4's MXFP4 experts on this part run the %s backend, which the "+
+			"layered forward does not price; it lowers Humming and Marlin", f.mxfp4)
 	}
 	tp, H, entry := f.tp, f.H, f.entry
 	r := att.CompressRatio
@@ -206,7 +225,8 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: H}, false, false)
 		f.last().Collective = &plan.Collective{Group: f.ep}
 	} else {
-		entry(i, plan.RoleExperts, rowMarlinMoE, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Format: mxfp4Format}, false, false)
+		entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Format: mxfp4Format,
+			HeadDim: moeShape.HeadDim}, false, false)
 		f.join()
 	}
 	entry(i, plan.RoleAllReduce, rowCustomAR, plan.PrimitiveShape{N: H}, true, false)

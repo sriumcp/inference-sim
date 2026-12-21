@@ -206,3 +206,42 @@ func TestSMHoldIsTheResidentShareOfTheDeviceTime(t *testing.T) {
 		t.Errorf("zero Work holds %g", p.SM)
 	}
 }
+
+// GIVEN a launch whose latency path binds (one wave, a long chain) and one whose throughput path
+// binds by far (many waves of heavy tensor work at four resident units per SM, little traffic), each with memory traffic
+// WHEN a growing share of its memory time is stated serial with each unit's own work (MemSerial)
+// THEN the latency-bound price rises strictly with the share; the throughput-bound price does not
+// move (the serial traffic hides under the throughput path); and a launch without traffic is
+// priced the same at any share.
+func TestSerialMemoryLiesOnTheLatencyPathOnly(t *testing.T) {
+	th, err := theta.Resolve(layeredtest.Theta(t), theta.Target{Chip: layeredtest.Chip(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := &motif.Env{Chip: layeredtest.Chip(t), SMs: 132}
+	price := func(w motif.Work, f float64) float64 {
+		w.MemSerial = f
+		v := th.Read()
+		return waves.Pricer{}.Price(w, env, &v).Device
+	}
+	lat := motif.NewWork()
+	lat.Grid, lat.Units, lat.TCBF16, lat.UChain, lat.HBM, lat.L2 = 132, 132, 1e3, 200, 2e7, 2e7
+	prev := price(lat, 0)
+	for _, f := range []float64{0.25, 0.5, 1} {
+		if p := price(lat, f); !(p > prev) {
+			t.Errorf("latency-bound: share %v priced %v, not above %v", f, p, prev)
+		} else {
+			prev = p
+		}
+	}
+	thr := motif.NewWork()
+	thr.Grid, thr.Units, thr.Occ, thr.TCBF16, thr.HBM, thr.L2 = 132*64, 132*64, 4, 1e9, 1e5, 1e5
+	if a, b := price(thr, 0), price(thr, 1); a != b {
+		t.Errorf("throughput-bound: share 1 priced %v, share 0 %v", b, a)
+	}
+	none := lat
+	none.HBM, none.L2 = 0, 0
+	if a, b := price(none, 0), price(none, 1); a != b {
+		t.Errorf("no traffic: share 1 priced %v, share 0 %v", b, a)
+	}
+}

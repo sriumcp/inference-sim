@@ -154,14 +154,88 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 			gemm(row, 2*ip, h, false), gemm(row, h, ip, true),
 			problem(row, dispatch.ProblemReduction, motif.Shape{M: t, N: h, Batch: k, Flags: g}))
 		return dst, nil
-	case Marlin, Humming:
-		if in == plan.DtypeMXFP4 && entry == Humming {
-			return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): the Humming row is lowered for WNA16 weights", l.Layer)
+	case Humming:
+		if in == plan.DtypeMXFP4 {
+			return humming(o, l, t, k, n, h, e, g, gemm, dst)
 		}
+		if l.Shape.HeadDim != 0 {
+			return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): block-FP8 activations on Humming are lowered over MXFP4 weights", l.Layer)
+		}
+		return marlin(o, l, t, k, n, h, e, g, gemm, dst)
+	case Marlin:
 		return marlin(o, l, t, k, n, h, e, g, gemm, dst)
 	}
 	return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d) names row %s %s, which no expert lowering runs",
 		l.Layer, l.KernelImpl.Library, l.KernelImpl.Variant)
+}
+
+// ActFP8Group is a Humming entry's Shape.HeadDim for block-FP8 activations: e4m3 in groups of 128
+// elements of a row with an fp32 scale each (W4A8, kFp8Dynamic128Sym; DeepSeek-V4's MXFP8 MoE
+// activations on sm_90, oracle/mxfp4.py:644-667@3b3ffc97). 0: bf16 activations.
+const ActFP8Group = 128
+
+// humming is HummingIndexedExperts over MXFP4 weights (fused_moe/experts/fused_humming_moe.py:902-997
+// @3b3ffc97): the MXFP4 oracle's Humming padding (the intermediate to 64, the hidden size unpadded:
+// oracle/mxfp4.py:1056-1057), the router's top-k and moe_align_block_size (row vllm-csrc
+// _moe_C.routing, prepare_humming_moe_kwargs :801-878), the w13 GEMM, the w2 input pass
+// (process_input with the activation: SiLU-and-mul over the gate-up output), the w2 GEMM and
+// moe_fused_mul_sum over the top-k rows. Under block-FP8 activations (Shape.HeadDim ActFP8Group)
+// Humming quantizes each GEMM's input itself (may_process_input, :320-380): the w13 input pass
+// quantizes the hidden states to e4m3 per 128-element group, and the w2 pass writes e4m3 and its
+// group scales; both GEMMs read FP8 activations.
+func humming(o *forward.Lowerer, l *plan.LoweredLayer, t, k, n, h, e int64, g uint32,
+	gemm func(facts.RowID, int64, int64, bool) op.Problem, dst []op.Problem) ([]op.Problem, error) {
+	a8 := false
+	switch l.Shape.HeadDim {
+	case 0:
+	case ActFP8Group:
+		a8 = true
+	default:
+		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): Humming's activations are bf16 or block FP8 in groups of %d, not %d",
+			l.Layer, ActFP8Group, l.Shape.HeadDim)
+	}
+	ip := roundUp(n, 64)
+	rRoute, err := o.RowIn(l, Routing.Library, Routing.Variant)
+	if err != nil {
+		return dst, err
+	}
+	rAct, err := o.RowIn(l, Activation.Library, Activation.Variant)
+	if err != nil {
+		return dst, err
+	}
+	rEw, err := o.RowIn(l, Elementwise.Library, Elementwise.Variant)
+	if err != nil {
+		return dst, err
+	}
+	row := o.Row(l)
+	route := motif.Shape{M: t, Batch: k, Groups: e, Flags: g}
+	if l.Shape.Heads == RouterGrouped {
+		route.Flags |= mm.FlagGroupedTopk
+	}
+	rows := t * k
+	g13, g2 := gemm(row, 2*ip, h, false), gemm(row, h, ip, true)
+	dst = append(dst, problem(rRoute, dispatch.ProblemReduction, route), problem(rRoute, dispatch.ProblemScan, route))
+	if !a8 {
+		return append(dst, g13,
+			stream(rAct, rows*ip, rows*2*ip*bf16, rows*ip*bf16, 6, 2, g),
+			g2,
+			stream(rEw, t*h, rows*h*bf16, t*h*bf16, k, 0, g)), nil
+	}
+	rQuant, err := o.RowIn(l, Quant.Library, Quant.Variant)
+	if err != nil {
+		return dst, err
+	}
+	g13.Desc.Shape.Flags |= mm.FlagActFP8
+	g2.Desc.Shape.Flags |= mm.FlagActFP8
+	// The group quantization's operations per element, as the block-FP8 Triton path counts them.
+	const quantOps = 5
+	q := func(rows, width int64) int64 { return rows*width + rows*(width/ActFP8Group)*4 }
+	return append(dst,
+		stream(rQuant, t*h, t*h*bf16, q(t, h), quantOps, 0, g),
+		g13,
+		stream(rAct, rows*ip, rows*2*ip*bf16, q(rows, ip), 6+quantOps, 2, g),
+		g2,
+		stream(rEw, t*h, rows*h*bf16, t*h*bf16, k, 0, g)), nil
 }
 
 // marlinEP is MarlinExperts under the naive data-parallel expert dispatch (DeepSeek-V4 DP-EP on sm90:

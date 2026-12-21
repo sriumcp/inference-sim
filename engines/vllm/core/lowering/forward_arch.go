@@ -95,13 +95,18 @@ func gptOssLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	case mxfp4Marlin:
 		moe = rowMarlinMoE
 	case mxfp4Triton:
+	case mxfp4Humming:
+		// A stated humming: HummingIndexedExperts at bf16 activations (gpt-oss's checkpoint states no
+		// MoE activation, so _humming_input_schema keeps Humming's BF16 default, oracle/mxfp4.py:1118-1128).
+		f.base = append(f.base, rowHumming)
+		moe = rowHumming
 	case "":
 		if f.eng.MoEBackend == "marlin" {
 			moe = rowMarlinMoE
 		}
 	default:
 		return fmt.Errorf("layer 6 (engine lowering): gpt-oss's experts run on moe_backend %q at the pin; the layered forward lowers "+
-			"the OAI Triton and Marlin kernels only (state moe_backend: marlin or triton)", f.mxfp4)
+			"the OAI Triton, Marlin and Humming kernels only (state moe_backend: marlin, triton or humming)", f.mxfp4)
 	}
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: (hq + 2*hk) * d, K: H, Format: bf16Format}, false, false)
 	entry(i, plan.RoleRotary, rowInductor, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d}, false, false)

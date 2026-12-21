@@ -35,6 +35,30 @@ const (
 	hmMaxThreads = 256 // Sm90CandidatePolicy.max_indexed_threads_for_{two,three}_ctas (SP:859-861)
 )
 
+// hmLayer is the part of Humming's LayerConfig (humming/config/config.py) the sm_90 policies read for
+// the two layers vLLM 0.35.0 runs on Humming: bf16 activations over 4-bit weights with a group-32
+// scale of bsBytes bytes (int4 with bf16 scales, compressed-tensors WNA16; e2m1 with e8m0 scales,
+// MXFP4 W4A16), or a8: block-FP8 activations (e4m3, one fp32 scale per 128 elements of a row) over
+// MXFP4 weights. The a8 layer is the one DeepSeek-V4 runs on sm_90 (oracle/mxfp4.py:644-667@3b3ffc97:
+// the checkpoint's MXFP8 MoE activations run as kFp8Dynamic128Sym); for it LayerConfig derives
+// use_fused_e8m0_scale (fp8 activations, e2m1 weights, e8m0 group scales: config.py:381-389) and
+// use_packed_k_layout (sm_90, 8-bit activations, even-bit weights, input groups of at least 128 and
+// N a multiple of 64 under the fused scale: config.py:415-428).
+type hmLayer struct {
+	a8      bool
+	bsBytes int64
+}
+
+// hmInt4 and hmMXFP4 are the two bf16-activation layers; hmW4A8 the block-FP8 one.
+var (
+	hmInt4  = hmLayer{bsBytes: 2}
+	hmMXFP4 = hmLayer{bsBytes: 1}
+	hmW4A8  = hmLayer{a8: true, bsBytes: 1}
+)
+
+// hmInputGroup is the a8 layer's input_scale_group_size (kFp8Dynamic128Sym: GroupShape(1, 128)).
+const hmInputGroup = 128
+
 // hmConfig is a Humming tuning config (the keys the sm_90 policies set).
 type hmConfig struct {
 	mma              bool // mma_type "mma" (mma.sync), else "wgmma"
@@ -44,10 +68,12 @@ type hmConfig struct {
 	ctasSet          bool // the config states num_ctas_per_sm (fit_sm90_tile writes it only then, SP:71-72)
 	streamK, ws, tma bool
 	reuseNone        bool // smem_reuse_mode "none", else "all_stages" (SP:102)
+	splitIW          bool // wgmma_split_issue_wait (the a8 configs state it)
 }
 
 // hmProblem is one GEMM's layer: N, K, the experts, the (sampled) routed rows, the SMs.
 type hmProblem struct {
+	lay                  hmLayer
 	n, k, e, shapeM, sms int64
 	tiles                map[int64]float64 // expected Σ_e ⌈c_e/b⌉, uniform routing, by b
 }
@@ -100,11 +126,18 @@ func structSize(fields [][2]int64, align int64) int64 {
 	return ru(o, align)
 }
 
-// smem is estimate_smem_size_layer (SM:31-110, 118-255) for this layer: per stage the bf16 A tile,
-// the int4 B tile and the bf16 group-32 scales; the warp-K reduction or block output (fp32
-// accumulators); the indexed row-index buffers; the TMA and warp-specialised barriers.
-func (c *hmConfig) smem() int64 {
-	stage := structSize([][2]int64{{c.bm * c.bk * 2, 1024}, {c.bn * c.bk / 2, 128}, {(c.bk + 31) / 32 * c.bn * 2, 128}}, 1024)
+// smem is estimate_smem_size_layer (SM:31-110, 118-255) for layer l: per stage the A tile (bf16, or
+// fp8 with its fp32 group-128 input scales, num_groups·block_m/4 int4 words), the 4-bit B tile and
+// its group-32 scales; the warp-K reduction or block output (fp32 accumulators); the indexed
+// row-index buffers; the TMA and warp-specialised barriers.
+func (c *hmConfig) smem(l hmLayer) int64 {
+	fields := [][2]int64{{c.bm * c.bk * 2, 1024}, {c.bn * c.bk / 2, 128}}
+	if l.a8 {
+		fields[0][0] = c.bm * c.bk
+		fields = append(fields, [2]int64{(c.bk + hmInputGroup - 1) / hmInputGroup * c.bm / 4 * 16, 128})
+	}
+	fields = append(fields, [2]int64{(c.bk + 31) / 32 * c.bn * l.bsBytes, 128})
+	stage := structSize(fields, 1024)
 	wr := int64(0)
 	if nwk := c.bk / c.wk; nwk >= 2 {
 		buf := nwk - 1
@@ -179,7 +212,7 @@ func (p *hmProblem) analyze(c *hmConfig) hmAnalysis {
 			ok = ok && c.wm*c.wn+8*(c.wm+c.wn) < 32*(mb-8) // ws0·ws1/32 + (ws0+ws1)/4 < mb − 8, times 32
 		}
 	}
-	a.smem = c.smem()
+	a.smem = c.smem(p.lay)
 	ok = ok && a.smem <= hmSmem && a.threads > 0
 	if a.threads > 0 && a.smem > 0 {
 		a.ctaLimit = min(hmThreadsSM/a.threads, hmSmem/a.smem)
@@ -192,17 +225,28 @@ func (p *hmProblem) analyze(c *hmConfig) hmAnalysis {
 	return a
 }
 
-// fit is fit_sm90_tile (SP:25-158) for a bf16-activation layer (no group accumulator, SP:44-47): the
-// warp M bound by MMA kind, warp N and math threads; the most CTAs per SM and stages (down to 3)
-// that fit 227 KiB; else a halved block_k (over 256 math threads) or a smaller warp M.
+// fit is fit_sm90_tile (SP:25-158): the warp M bound by MMA kind, warp N and math threads; the most
+// CTAs per SM and stages (down to 3) that fit 227 KiB; else a halved block_k (over 256 math threads)
+// or a smaller warp M. A bf16-activation layer has no group accumulator (SP:44-47). The a8 layer has
+// one (its group input scale) with packed input scales and no unpacked RS weights (SP:38-53):
+// warp M bounds of 160 / 96 (80 with a split issue-wait) / 48 by warp N, 128 above one CTA per SM,
+// 32 over 256 math threads, two CTAs per SM at most over 256 math threads (SP:63-64), and its stages
+// capped at the K iterations where K ≤ 512 (SP:99-108).
 func (p *hmProblem) fit(in hmConfig) (hmConfig, error) {
 	c := in
 	req := max(c.ctas, 1)
+	a8 := p.lay.a8
+	if a8 && c.wm <= 16 && c.ws && c.bk > c.wk {
+		c.bk = c.wk // has_small_group_reduction (SP:38-40)
+	}
 	for {
 		mt := c.bm * c.bn * c.bk / (c.wm * c.wn * c.wk) * 32
 		var mwm int64
 		if !c.mma {
-			if c.wn >= 64 && c.wm > 32 && mt >= 256 {
+			if a8 && mt >= 256 {
+				req = min(req, 2)
+			}
+			if !a8 && c.wn >= 64 && c.wm > 32 && mt >= 256 {
 				req = 1
 			}
 			if c.ctasSet {
@@ -216,19 +260,50 @@ func (p *hmProblem) fit(in hmConfig) (hmConfig, error) {
 			default:
 				mwm = 64
 			}
-			if c.ws && c.wn <= 32 {
+			if !a8 && c.ws && c.wn <= 32 {
 				mwm = 192
 			}
+			if a8 {
+				mgwm := int64(96)
+				if c.splitIW {
+					mgwm = 80
+				}
+				switch {
+				case c.wn <= 16:
+					mwm = 160
+				case c.wn <= 32:
+					mwm = mgwm
+				default:
+					mwm = 48
+				}
+				if req > 1 {
+					mwm = min(mwm, 128)
+				}
+			}
 			if mt > 256 {
-				mwm = min(mwm, 64)
+				if a8 {
+					mwm = min(mwm, 32)
+				} else {
+					mwm = min(mwm, 64)
+				}
 			}
 			if req >= 3 {
-				mwm = min(mwm, 64)
+				if a8 && c.ws {
+					mwm = min(mwm, 32)
+				} else {
+					mwm = min(mwm, 64)
+				}
+			}
+			if a8 && c.wk > 128 {
+				mwm = min(mwm, 96)
 			}
 		} else {
 			mwm = 32
 			if c.wn <= 32 {
 				mwm = 64
+			}
+			if a8 {
+				mwm = 32
 			}
 		}
 		if c.wm > mwm {
@@ -238,11 +313,14 @@ func (p *hmProblem) fit(in hmConfig) (hmConfig, error) {
 		}
 		for n := req; n >= 1; n-- {
 			st := c.stages
+			if a8 && !c.mma && p.k <= 512 {
+				st = min(st, max(3, p.k/c.bk)) // has_packed_group_input (SP:99-108)
+			}
 			var s int64
 			for {
 				t := c
 				t.stages = st
-				s = t.smem()
+				s = t.smem(p.lay)
 				if s*n <= hmSmem || st <= 3 {
 					break
 				}
@@ -328,7 +406,7 @@ func (p *hmProblem) seed() hmConfig {
 // fitStages is fit_pipeline_stages (C:592-603).
 func (p *hmProblem) fitStages(c hmConfig) hmConfig {
 	for c.stages > 3 {
-		s := c.smem()
+		s := c.smem(p.lay)
 		if s <= hmSmem && s*max(c.ctas, 1) <= hmSmem {
 			break
 		}
@@ -470,7 +548,7 @@ func (p *hmProblem) overlap() (*hmConfig, error) {
 			if err != nil || f != c {
 				continue
 			}
-			if c.smem() > hmSmem {
+			if c.smem(p.lay) > hmSmem {
 				continue
 			}
 			c.streamK = true
@@ -622,36 +700,224 @@ func (p *hmProblem) finalize(c hmConfig) hmConfig {
 	return c
 }
 
-// HummingSelect is HummingKernel's get_config (S90:290-319) for one indexed GEMM of shape_m routed
-// rows (M·top_k, humming/csrc/launcher/launcher.cpp:142-144), N, K, E experts on sms SMs: the
-// specialised overlap config or select_moe_a16 (S90:175-258), the small-M schedule (S90:260-288),
-// fit_sm90_tile and the compact config.
+// overlapA8 is get_overlap_config (SP:476-656) for the a8 layer, an indexed packed-K MoE on sm_90
+// (not H20; can_overlap_packed): none for K ≤ 512 unless 256 ≤ K < 512 (has_short_k_moe, the
+// TP-sharded down projection), nor where the uniform draw's full 16-row tiles over 128-wide columns
+// are fewer than the SMs (unless short-K); else the warp-specialised TMA wgmma tile of block_k 128,
+// block_n 128 (block_m to 160, warp N 16) or 256 (to 96 short-K, else 48; warp N 32), two CTAs per
+// SM at block_m ≤ 32 (indexed overlap), that fit_sm90_tile leaves unchanged and two CTAs' smem
+// allows, minimising the mean relative cost (block_m + weight_cost)·block_n/128/wide_efficiency per
+// resident wave over the three routings; stream-K unless short-K.
+func (p *hmProblem) overlapA8() (*hmConfig, error) {
+	shortK := 256 <= p.k && p.k < 512
+	if p.k <= 512 && !shortK || p.n%128 != 0 || p.k%128 != 0 {
+		return nil, nil
+	}
+	stages := int64(4)
+	if p.k <= 512 {
+		stages = min(4, max(3, p.k/128))
+	}
+	if !shortK && p.fullTiles16()*float64(p.n/128) < float64(p.sms) {
+		return nil, nil
+	}
+	weightCost := int64(32)
+	if p.k > 4096 {
+		weightCost = 64
+	}
+	var cfgs []hmConfig
+	var costs [][3]float64
+	for _, bn := range []int64{128, 256} {
+		if p.n%bn != 0 {
+			continue
+		}
+		wn := max(16, bn/8)
+		maxM := int64(160)
+		if bn == 256 {
+			maxM = 48
+			if shortK {
+				maxM = 96
+			}
+		}
+		for bm := int64(16); bm <= maxM; bm += 8 {
+			ctas := int64(1)
+			if bm <= 32 {
+				ctas = 2
+			}
+			c := hmConfig{bm: bm, bn: bn, bk: 128, wm: bm, wn: wn, wk: 128, stages: stages, ctas: ctas, ctasSet: true,
+				ws: true, tma: true, reuseNone: true, splitIW: true}
+			f, err := p.fit(c)
+			if err != nil || f != c {
+				continue
+			}
+			if c.smem(p.lay)*ctas > hmSmem {
+				continue
+			}
+			c.streamK = !shortK
+			// tile_cost = (block_m + weight_cost)·block_n/128/wide_efficiency, wide_efficiency 1.1 at
+			// block_n 256 (1.15 short-K): every cost times 20·128 (the score compares costs relative
+			// to the least).
+			eff := int64(20)
+			if bn == 256 {
+				eff = 22
+				if shortK {
+					eff = 23
+				}
+			}
+			tc := float64((bm+weightCost)*bn*20) / float64(eff)
+			nt := float64(p.n / bn)
+			g := float64(p.sms * ctas)
+			uni := math.Ceil(p.mTiles(bm)*nt/g) * float64(ctas)
+			skew := math.Ceil(p.dirichletTiles(bm)*nt/g) * float64(ctas)
+			cfgs = append(cfgs, c)
+			costs = append(costs, [3]float64{uni * tc, uni * tc, skew * tc})
+		}
+	}
+	if len(cfgs) == 0 {
+		return nil, nil
+	}
+	var mins [3]float64
+	for j := range mins {
+		mins[j] = math.Inf(1)
+		for _, w := range costs {
+			mins[j] = min(mins[j], w[j])
+		}
+	}
+	best, bestScore := 0, math.Inf(1)
+	for i, w := range costs {
+		if sc := w[0]/mins[0] + w[1]/mins[1] + w[2]/mins[2]; sc < bestScore {
+			best, bestScore = i, sc
+		}
+	}
+	return &cfgs[best], nil
+}
+
+// packedWNA8 is get_packed_wna8_config (SP:1348-1510) for the a8 layer (indexed, fused e8m0 scales,
+// not H20): over block_m 8..160, block_n 256 at block_m ≤ 32 where N allows (warp N 32) else 128
+// (warp N 16), block_k 128; warp-specialised with two CTAs per SM up to block_m 64 (indexed
+// overlap), else two plain CTAs; stream-K; the config fit_sm90_tile keeps whose smem fits, with the
+// least estimate_work, ⌈tiles / (SMs·CTAs)⌉·CTAs·(block_m + 32)·block_n/128 over the uniform draw;
+// above block_m 128 a narrower config of at most 1.1 times its work that does better under the
+// skewed (cv 1) routing is preferred.
+func (p *hmProblem) packedWNA8() *hmConfig {
+	if p.n%128 != 0 || p.k%128 != 0 {
+		return nil
+	}
+	work := func(c *hmConfig, tiles float64) int64 {
+		w := int64(math.Ceil(tiles * float64(p.n/c.bn) / float64(p.sms*c.ctas)))
+		return w * c.ctas * (c.bm + 32) * c.bn // estimate_work times 128
+	}
+	var best *hmConfig
+	bestScore := int64(math.MaxInt64)
+	type scored struct {
+		c hmConfig
+		w int64
+	}
+	var large []scored
+	for bm := int64(8); bm <= 160; bm += 8 {
+		small := bm <= 32
+		bn, wn := int64(128), int64(16)
+		if small && p.n%256 == 0 {
+			bn, wn = 256, 32
+		}
+		ws := bm <= 64
+		stages := int64(4)
+		if small && !ws {
+			stages = 3
+		}
+		c := hmConfig{bm: bm, bn: bn, bk: 128, wm: bm, wn: wn, wk: 128, stages: stages, ctas: 2, ctasSet: true,
+			ws: ws, tma: ws, reuseNone: ws, streamK: true, splitIW: true}
+		f, err := p.fit(c)
+		if err != nil || f != c || c.smem(p.lay)*c.ctas > hmSmem {
+			continue
+		}
+		sc := work(&c, p.mTiles(bm))
+		if bm >= 128 {
+			large = append(large, scored{c, sc})
+		}
+		if sc < bestScore {
+			bestScore = sc
+			cc := c
+			best = &cc
+		}
+	}
+	if best != nil && best.bm > 128 {
+		skew := work(best, p.dirichletTiles(best.bm))
+		var pick *scored
+		for i := range large {
+			l := &large[i]
+			if l.c.bm < best.bm && 10*l.w <= 11*bestScore && work(&l.c, p.dirichletTiles(l.c.bm)) < skew && (pick == nil || l.w < pick.w) {
+				pick = l
+			}
+		}
+		if pick != nil {
+			c := pick.c
+			best = &c
+		}
+	}
+	return best
+}
+
+// HummingSelect is HummingKernel's get_config (S90:290-319) for one indexed GEMM of the int4
+// bf16-activation layer (HummingSelectLayer).
 func HummingSelect(shapeM, n, k, e, sms int64) (facts.Instance, error) {
-	key := [5]int64{shapeM, n, k, e, sms}
+	return HummingSelectLayer(hmInt4, shapeM, n, k, e, sms)
+}
+
+// HummingSelectLayer is HummingKernel's get_config (S90:290-319) for one indexed GEMM of layer l over
+// shape_m routed rows (M·top_k, humming/csrc/launcher/launcher.cpp:142-144), N, K, E experts on sms
+// SMs. A bf16-activation layer: the specialised overlap config or select_moe_a16 (S90:175-258), the
+// small-M schedule (S90:260-288). The a8 layer: get_sm90_specialized_config (SP:248-346), whose
+// compact-scaled, short-K, block-scaled and scaled-A8 configs all decline a packed-K indexed layer
+// (SP:362-363, 678, 736-739, 1167-1176), so the overlap config, else the packed WNA8 config; its
+// fused e8m0 scale makes it no WNA16 layer, so neither select_moe_a16 nor the small-M schedule
+// applies (S90:174, 279-283). Then fit_sm90_tile and the compact config (a WNA16 layer's only,
+// SP:430-432).
+func HummingSelectLayer(l hmLayer, shapeM, n, k, e, sms int64) (facts.Instance, error) {
+	key := hmKey{l, [5]int64{shapeM, n, k, e, sms}}
 	hmMu.Lock()
 	if v, ok := hmMemo[key]; ok {
 		hmMu.Unlock()
 		return v, nil
 	}
 	hmMu.Unlock()
-	p := &hmProblem{n: n, k: k, e: e, shapeM: shapeMSample(shapeM), sms: sms, tiles: map[int64]float64{}}
+	p := &hmProblem{lay: l, n: n, k: k, e: e, shapeM: shapeMSample(shapeM), sms: sms, tiles: map[int64]float64{}}
 	var c hmConfig
-	ov, err := p.overlap()
+	if l.a8 {
+		if n%64 != 0 {
+			return facts.Instance{}, fmt.Errorf("humming: the block-FP8 layer is ported for the packed-K layout (N a multiple of 64), not N %d", n)
+		}
+		ov, err := p.overlapA8()
+		if err != nil {
+			return facts.Instance{}, err
+		}
+		if ov == nil {
+			ov = p.packedWNA8()
+		}
+		if ov == nil {
+			return facts.Instance{}, fmt.Errorf("humming: no packed-K sm_90 schedule for the block-FP8 layer N %d K %d", n, k)
+		}
+		c = p.finalize(*ov)
+	} else {
+		ov, err := p.overlap()
+		if err != nil {
+			return facts.Instance{}, err
+		}
+		if ov != nil {
+			c = p.finalize(*ov)
+		} else if c, err = p.selectA16(); err != nil {
+			return facts.Instance{}, err
+		}
+		if k >= 4096 && k%128 == 0 && n%128 == 0 {
+			c = p.smallM(c)
+		}
+	}
+	c, err := p.fit(c)
 	if err != nil {
 		return facts.Instance{}, err
 	}
-	if ov != nil {
-		c = p.finalize(*ov)
-	} else if c, err = p.selectA16(); err != nil {
-		return facts.Instance{}, err
+	if !l.a8 {
+		c = p.compact(c)
 	}
-	if k >= 4096 && k%128 == 0 && n%128 == 0 {
-		c = p.smallM(c)
-	}
-	if c, err = p.fit(c); err != nil {
-		return facts.Instance{}, err
-	}
-	c = p.compact(c)
 	in := hmInstance(c)
 	hmMu.Lock()
 	hmMemo[key] = in
@@ -659,9 +925,14 @@ func HummingSelect(shapeM, n, k, e, sms int64) (facts.Instance, error) {
 	return in, nil
 }
 
+type hmKey struct {
+	l hmLayer
+	s [5]int64
+}
+
 var (
 	hmMu   sync.Mutex
-	hmMemo = map[[5]int64]facts.Instance{}
+	hmMemo = map[hmKey]facts.Instance{}
 )
 
 func hmInstance(c hmConfig) facts.Instance {
@@ -693,11 +964,20 @@ func humming(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 	if q.Row.Arch != "sm_90a" {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s: Humming's selection is ported for sm_90 only, not %s", q.Row, q.Row.Arch)
 	}
-	if s.In != plan.DtypeINT4 || s.Flags&mm.FlagScaleG32 == 0 {
-		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s: Humming is lowered for int4 group-32 weights, not %q (flags %#x)", q.Row, s.In, s.Flags)
+	var l hmLayer
+	switch {
+	case s.In == plan.DtypeINT4 && s.Flags&mm.FlagScaleG32 != 0 && s.Flags&mm.FlagActFP8 == 0:
+		l = hmInt4
+	case s.In == plan.DtypeMXFP4 && s.Flags&mm.FlagActFP8 == 0:
+		l = hmMXFP4
+	case s.In == plan.DtypeMXFP4:
+		l = hmW4A8
+	default:
+		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s: Humming is lowered for bf16 activations over int4 group-32 or MXFP4 weights "+
+			"and block-FP8 activations over MXFP4 weights, not %q (flags %#x)", q.Row, s.In, s.Flags)
 	}
 	rows := max(s.M, 1) * s.Batch // valid_shape_m = M · top_k for the indexed GEMM
-	in, err := HummingSelect(rows, s.N, s.K, s.Groups, int64(q.Ctx.SMs))
+	in, err := HummingSelectLayer(l, rows, s.N, s.K, s.Groups, int64(q.Ctx.SMs))
 	if err != nil {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s: %w", q.Row, err)
 	}
