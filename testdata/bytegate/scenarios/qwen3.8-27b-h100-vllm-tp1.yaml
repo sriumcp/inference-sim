@@ -1,0 +1,30 @@
+# qwen3.8-27b (gated-delta-net + attention hybrid) on one H100, tp 1, eager, under vLLM: the deployment of
+# inference-sim#3175 (prefix caching at its default, on; a 16384-token step budget), whose KV budget carries the
+# profile run's gated-delta-net workspace. The memory report in the Result (kv_blocks, engine_buffers_bytes,
+# kv_pool_bytes) holds that budget to the block: without the term the pool is one block larger.
+kind: Scenario
+name: qwen3.8-27b-h100-vllm-tp1
+engine: {kind: vllm}
+
+model: qwen3.8-27b
+coefficients: [cost-model-primitives, cost-model-collectives, cost-model-host-overheads, cost-model-attention, cost-model-recurrent, cost-model-memory]
+
+cluster:
+  hardware: h100
+  nodes: 1
+  gpus_per_node: 8
+---
+kind: Deployment
+name: qwen3.8-27b-h100-vllm-tp1
+
+pools:
+  - role: colocated
+    nodes: 1
+    parallel: {tp: 1, pp: 1, dp: 1, enable_expert_parallel: false}
+    engine:
+      max_num_batched_tokens: 16384
+      max_num_seqs: 256
+      max_model_len: 8192
+      gpu_memory_utilization: 0.92
+      enforce_eager: true
+      language_model_only: true

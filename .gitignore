@@ -64,6 +64,7 @@ data/
 *.txt
 !testdata/bytegate/cases.txt
 !testdata/bytegate/replay-pairs.txt
+!scripts/bench/cases.txt
 !substrate/tools/frontfit/requirements.txt
 
 # binaries

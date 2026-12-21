@@ -1,0 +1,29 @@
+# nemotron-3-super-120b-a12b-fp8 (Mamba-2 + attention hybrid with relu2 routed experts, which have no gate
+# matrix, and replicated latent MoE projections) on one H100 node, tp 8, under vLLM: the cases of
+# inference-sim#3186 (two expert matrices, not three) and #3179 (replicated latent projections).
+kind: Scenario
+name: nemotron-3-super-fp8-h100-vllm-tp8
+engine: {kind: vllm}
+
+model: nemotron-3-super-120b-a12b-fp8
+coefficients: [cost-model-primitives, cost-model-collectives, cost-model-host-overheads, cost-model-attention, cost-model-recurrent, cost-model-memory]
+
+cluster:
+  hardware: h100
+  nodes: 1
+  gpus_per_node: 8
+---
+kind: Deployment
+name: nemotron-3-super-fp8-h100-vllm-tp8
+
+pools:
+  - role: colocated
+    nodes: 1
+    parallel: {tp: 8, pp: 1, dp: 1, enable_expert_parallel: false}
+    engine:
+      kv_cache_dtype: fp8
+      max_num_batched_tokens: 8192
+      max_num_seqs: 256
+      max_model_len: 32768
+      gpu_memory_utilization: 0.9
+      compilation_config: {cudagraph_mode: PIECEWISE}

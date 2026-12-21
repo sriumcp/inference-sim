@@ -1,0 +1,42 @@
+# The cases whose standard-core Result differs from the upstream base (`git merge-base origin/main HEAD`),
+# each with the approved port-fidelity issue(s) that explain it (rule R10). TestStandardCoreMatchesTheUpstreamBase
+# (internal/bytegate/provenance_test.go; BYTEGATE_PROVENANCE=1) passes only if the cases that differ are exactly
+# these. Each was attributed by reverting the fix alone and seeing the base's Result return (the moe cases differ from
+# it only by the fix's moe_experts_kernel assumption). Delete an entry when its fix reaches the base.
+drift:
+  - case: moe-single
+    issues: [3184]
+    why: gpt-oss MXFP4 experts on SM90 at moe_backend auto run the OAI Triton kernels, so the original core pads intermediate to 64 and leaves hidden unpadded (Marlin padded 128/256); the Result also states the moe_experts_kernel assumption.
+  - case: moe-cluster
+    issues: [3184]
+    why: As moe-single, behind the router.
+  - case: moe-closed-loop
+    issues: [3184]
+    why: As moe-single, closed-loop.
+  - case: moe-prefix
+    issues: [3184]
+    why: As moe-single, with a shared prefix.
+  - case: moe-kv-events
+    issues: [3184]
+    why: As moe-single, with the precise prefix-cache producer.
+  - case: moe-conc256
+    issues: [3184]
+    why: As moe-single, at 256 closed-loop users.
+  - case: moe-sessions
+    issues: [3184]
+    why: As moe-single, under open-loop multi-turn sessions.
+  - case: recurrent-tp4
+    issues: [3175]
+    why: With prefix caching on, the Gated DeltaNet prefill checkpoint workspace is charged to the KV budget (engine_buffers_bytes, kv_pool_bytes).
+  - case: hybrid-gdn
+    issues: [3175]
+    why: As recurrent-tp4; the budget falls by one KV block (406 to 405).
+  - case: sglang-dpattn
+    issues: [3180]
+    why: Under attention data parallelism with a captured prefill graph every rank, idle ones included, is padded to one prefill bucket.
+  - case: sglang-dpattn-ep
+    issues: [3180]
+    why: As sglang-dpattn, with expert parallelism.
+  - case: nemotron3-relu2
+    issues: [3186, 3179]
+    why: Nemotron-H routed experts are ungated (two matrices, not three) and the latent MoE projections are replicated across tensor-parallel ranks, not sharded.

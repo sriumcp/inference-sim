@@ -86,7 +86,8 @@ func repoRoot(t *testing.T) string {
 	return filepath.Dir(filepath.Dir(filepath.Dir(self)))
 }
 
-// readCases reads cases.txt: one case per line, its name, a colon, and the blis arguments.
+// readCases reads cases.txt: one case per line, its name, a colon, and the blis arguments, in which
+// @GATE@ stands for the directory of the file (a workload spec kept beside the cases).
 // Lines starting with # are comments.
 func readCases(path string) ([]gateCase, error) {
 	f, err := os.Open(path)
@@ -111,7 +112,7 @@ func readCases(path string) ([]gateCase, error) {
 			return nil, fmt.Errorf("%s:%d: case %q appears twice", path, n, name)
 		}
 		seen[name] = true
-		fields := strings.Fields(args)
+		fields := strings.Fields(strings.ReplaceAll(args, "@GATE@", filepath.Dir(path)))
 		refused := len(fields) > 0 && fields[0] == "!"
 		if refused {
 			fields = fields[1:]

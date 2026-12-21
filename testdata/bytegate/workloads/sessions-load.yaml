@@ -1,0 +1,32 @@
+# Open-loop multi-turn sessions arriving fast enough that a few hundred are live at once (the byte gate's
+# session case): every round carries the context of the rounds before it, so a step mixes long prefills and
+# many decodes. It reaches the MXFP4 expert path of gpt-oss at the batch sizes of a loaded server
+# (inference-sim#3184).
+version: "2"
+seed: 42
+category: reasoning
+aggregate_rate: 400.0
+num_requests: 800
+
+clients:
+  - id: "chat"
+    tenant_id: "chat-users"
+    slo_class: "standard"
+    rate_fraction: 1.0
+    arrival:
+      process: poisson
+    streaming: true
+    input_distribution:
+      type: gaussian
+      params: {mean: 512, std_dev: 100, min: 64, max: 1024}
+    output_distribution:
+      type: gaussian
+      params: {mean: 64, std_dev: 20, min: 16, max: 256}
+    reasoning:
+      reason_ratio_distribution:
+        type: gaussian
+        params: {mean: 0, std_dev: 0, min: 0, max: 0}
+      multi_turn:
+        max_rounds: 4
+        think_time_us: 500000
+        context_growth: accumulate
