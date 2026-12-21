@@ -62,8 +62,7 @@ pre-Blackwell at `bwIntra`); the Ring/Simple plateau also applies to single-node
 AllGather/ReduceScatter; Ring/Simple always gets 512 threads; the POWER latency override is gone;
 PAT takes `min(bwInter, bwIntra)`, counts the NIC latency once and allows Avg ReduceScatter; NVLS
 AllGather/ReduceScatter need ≤ 32 NVLS graph channels; the NVLSTree correction also covers ARM
-hosts with ≥ 96 GB/s NICs and 4 GPUs/node (new input `MinNetBwGBs`); fp8 AllGather is not
-penalised; and the bus→algorithm bandwidth is rounded differently (last ulp). On the sm_90
+hosts with ≥ 96 GB/s NICs and 4 GPUs/node (new input `MinNetBwGBs`); and the bus→algorithm bandwidth is rounded differently (last ulp). On the sm_90
 NVSwitch fixtures (1 and 2 nodes x 8) no choice changes. Kernel facts for both versions are committed.
 
 **Not modelled** (see `nccl/BASIS.md`): tuner plugins; `NCCL_ALGO`/`NCCL_PROTO` and other env
