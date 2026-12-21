@@ -2,6 +2,7 @@ package kernelmodel_test
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/cublas"
 	"math"
 	"os"
 	"path/filepath"
@@ -41,6 +42,10 @@ pools:
 // step, the remaining gap being the MoE routing's expected value (round 3 averaged five random
 // draws).
 func TestLayeredStepMatchesTheRound3Recipe(t *testing.T) {
+	if s := cublas.NvjetSmallM; s { // round 3's cuBLAS rule at every M (DECODE_GAP §16)
+		cublas.NvjetSmallM = false
+		t.Cleanup(func() { cublas.NvjetSmallM = s })
+	}
 	fx := r3.Load(t)
 	worst := 0.0
 	for _, cfg := range fx.Configs {

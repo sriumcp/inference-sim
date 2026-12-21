@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	vmoe "github.com/inference-sim/inference-sim/engines/vllm/kernels/moe"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/cublas"
 	motifmoe "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
 )
 
@@ -12,7 +13,17 @@ import (
 // pricing; the defaults since DECODE_GAP §12 are the kernels' own schedules.
 func round3Attributions(t *testing.T) {
 	t.Helper()
+	round3Cublas(t)
 	s, m := motifmoe.MarlinStripes, vmoe.HummingAsMarlin
 	motifmoe.MarlinStripes, vmoe.HummingAsMarlin = false, true
 	t.Cleanup(func() { motifmoe.MarlinStripes, vmoe.HummingAsMarlin = s, m })
+}
+
+// round3Cublas sets, for one test, round 3's cuBLAS rule at every M (the argmin over its generic
+// space): the default since DECODE_GAP §16 is cuBLAS's recorded nvjet heuristic at small M.
+func round3Cublas(t *testing.T) {
+	t.Helper()
+	s := cublas.NvjetSmallM
+	cublas.NvjetSmallM = false
+	t.Cleanup(func() { cublas.NvjetSmallM = s })
 }

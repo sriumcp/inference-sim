@@ -12,3 +12,7 @@ set read from source and binary; a logged choice wins); open selectors are porte
 - Output: `KernelChoice` (a `facts.Instance`), constructed only here and in
   `engines/<e>/kernels` (architecture test). Choices are memoized by the complete query.
 - Rules: none yet. `dispatchtest` is a stand-in for tests.
+- cuBLAS bf16 (`cublas`): at M <= 64, the pinned cuBLAS's nvjet heuristic as public H200 timelines
+  record it (token tile M rounded to 8, smallest weight tile that fits one wave, clusters up to 4,
+  split-K to fill the SMs at > 20 k-blocks a split; `nvjet.go`, DECODE_GAP §16), because the argmin
+  at θ cannot see why cuBLAS splits; above, the argmin over round 3's generic space.

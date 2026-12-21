@@ -703,3 +703,107 @@ cost. The family median improves.
 - host-bound eager steps are unchanged, within 1.5%.
 
 R10 holds: today's core is untouched.
+
+## 16. cuBLAS at small M: the recorded nvjet choice, and why the argmin at θ misses it (exp/r4-cublas, base r4-int a2ba0807c)
+
+**Evidence.** Every OperatorX H200 `gemm` row with bf16 operands and output, vLLM backend, replayed
+in a CUDA graph, whose kernels are cuBLAS's alone: 1264 shapes at M <= 64 and 2282 above, from 11
+artifacts (images vLLM 8ca76632, the pin's cuBLAS, and the 39983a5e and minimax-m31-flash nightlies,
+which record the same nvjet kernel on 6808 of 6812 shared shapes; the 4 differ only in an
+all-reduce kernel). `substrate/registry/scripts/derive_nvjet_small_m.py` derives, per shape, the
+nvjet name, its CTA count (the product of the recorded grid), whether `splitKreduce` ran, and the
+median gpu time (`dispatch/cublas/testdata/nvjet_small_m.json.gz`, artifact sha256s inside).
+Read as untrusted data. The harness zeroes a 512 MB buffer before each replay (`zero_`,
+`operatorx/runners/common/profiling.py`), so the timed kernel also writes back dirty L2 lines: for
+weights below about 60 MB, the achieved bandwidth is 3.2-3.4 TB/s; above 200 MB, it is 4.3. Absolute
+times at mid sizes are therefore biased slow. CTA counts and kernel names are not affected.
+
+**What cuBLAS runs at M <= 64.** Its nvjet kernels have a token tile of M rounded up to 8. The
+weight tile is 64 to 512, from the pinned candidate set. Each CTA takes a whole SM (168 registers x
+384 threads). Clusters along the weights hold up to 4 CTAs. The kernel splits K as far as the SMs
+hold the split tiles while each split keeps more than 20 k-blocks: the smallest recorded split
+keeps 21.3 k-blocks, and no recorded split keeps 20.0 or fewer. When the tiles exceed the SMs, the
+kernel is persistent (grid 132).
+
+**Why the argmin at θ picks fewer CTAs.** A small-M GEMM streams its weights. At θ, the HBM cap
+`min(hbm·eta_hbm, active·bw_sm)` is already reached at 6 active SMs, because bw_sm is 0.79 TB/s per
+SM, which COEFFICIENTS.md calls physically impossible (P7, open). The waves form is therefore flat in
+the CTA count, and a split adds only its reduction launch. The argmin never splits a memory-bound
+GEMM and runs ceil(N/64) tiles, for example 64 CTAs for 4096x2880, where cuBLAS runs 128. The
+measured achieved bandwidth rises with the CTA count: about 78 GB/s per CTA at 32 CTAs and 65 at 48.
+That is the per-SM cap cuBLAS fills the SMs against. θ does not hold it. So the candidate set was
+also incomplete (no token tile of 8, no split above 4, no persistent or cluster grid), but the
+cause of the choice is the cost model at θ. cuBLAS's heuristic is not the argmin at θ there.
+
+**Fix (Layer 4 plus the GEMM motif's grid).** At M <= 64, `cublas.Choose` runs that heuristic.
+The tiles and stages are exactly the candidate set's sm_90 tst TNT configurations with a token tile
+of 8 to 64 (`TestNvjetTilesAreInTheCandidateSet`). The rule reads the step's SMs. Above M 64, the
+round-3 argmin is unchanged. The motif's grid now rounds the N tiles up to whole clusters, and a
+persistent grid is capped at the SMs. Work units are unpadded, so prices move only through the
+split and the tile. No constant is a time, and θ is untouched. `cublas.NvjetSmallM` (build switch
+`nvjetBuild=0`) gives round 3's rule back, and the round-3 parity tests set it.
+
+| M <= 64, 1264 shapes | grid = recorded CTAs | split-K reduce agrees | median abs log(price / measured) |
+|---|---|---|---|
+| M <= 16 (742): round-3 argmin -> rule | 13% -> 77% | 73% -> 92% | 0.166 -> 0.120 |
+| M 17-64 (522): round-3 argmin -> rule | 7% -> 45% | 79% -> 96% | 0.154 -> 0.125 |
+
+The rule's misses:
+
+- At M > 32, cuBLAS sometimes splits the tokens over a 2- or 4-CTA cluster instead of K.
+- Cluster-4 grids stop at 96-108 CTAs where the rule reaches 128. For example, DeepSeek-V4's C4
+  compressor, 2048x7168, runs 96 CTAs and the rule gives 128. A cap there would be a fitted
+  constant without a source, so the rule has none.
+
+Per family, on that family's own small-M shapes (median abs log error, before -> after):
+
+- DeepSeek-V4-Pro: 0.159 -> 0.091.
+- MiniMax-M2.5: 0.224 -> 0.158.
+- Kimi-K2.5: 0.172 -> 0.172.
+- gpt-oss-120b: 0.098 -> 0.153.
+
+gpt-oss worsens because θ prices the `splitKreduce` launch that cuBLAS really runs at its launch
+floor. That is 3.3-3.6 µs (t_launch + c_cta), against 1.6-2.0 µs measured. For o_proj plus router at
+TP 1, the sum goes from -10% to +5% of measured; at TP 8, from +7% to +14%. That floor is θ's layer
+(t_launch fitted with the kernel floor of large kernels), not the dispatch.
+
+**Large M (asked by the coordinator; rule unchanged there).** Over 1066 unsplit shapes at M > 2048,
+the round-3 argmin's tile prices at 0.967 of the measured kernel (geomean; median abs log 0.053).
+cuBLAS's own recorded tile, priced at θ by the same motif, gives 1.015 (0.058). The argmin takes
+the cheapest candidate at θ, so it carries a 3-5% optimism at large M. cuBLAS's large-M tiles are
+192x192, 256x128 and 320x128 with coopA/coopB, 2-CTA clusters and persistent grids, and the M > 2048
+rows show no simple rule. This explains only part of the 10-20% SGLang Kimi and Nemotron prefill
+TTFT shortfall.
+
+**Rescore** (every dev cell of both cells files, layered core, median abs err TTFT / ITL / TPOT /
+tput):
+
+| source | family | n | before | after |
+|---|---|---|---|---|
+| inferencex | deepseek-v4-pro | 21 | 5.6 / 12.5 / 9.8 / 11.1 | 5.6 / 12.5 / 10.1 / 11.4 |
+| inferencex | gpt-oss-120b | 43 | 7.3 / 8.6 / 6.6 / 6.6 | 6.6 / 10.1 / 7.1 / 6.7 |
+| inferencex | minimax-m2.5 | 18 | 22.0 / 11.6 / 14.3 / 13.9 | unchanged |
+| vllm-ci-perf | gemma-4, gpt-oss, kimi-k2.5, minimax-m2.5, qwen3.5 | 19 | | unchanged (medians equal to 0.1) |
+
+**What worsens, and why.**
+
+- **gpt-oss IX ITL (+1.5 points, above the 0.3% F1 floor).** Every cell moves +1.5 to +2 points.
+  The cause is the two `splitKreduce` launches cuBLAS adds per layer (o_proj and router), priced at
+  θ's launch floor. The family is already over-priced at ITL by Marlin (RESIDUAL_TRIAGE §0.6).
+- **DeepSeek-V4 TPOT and tput (+0.3 points).** This is one cell, tp1dp8ep 1024 c16, where ITL goes
+  from -13.1% to -25.0%. Its decode step prices are unchanged to 0.1% (`TestKimiRoleDiffReport` on
+  its documents, b1: 19807 -> 19805 µs; b32: +0.1%). The move is the DP8 run's dynamics reacting to
+  µs-level price changes, not a price shift.
+- **DeepSeek-V4 C4 at B <= 16 (§15) stays open.** The region's grids are now near the recorded ones:
+  weights_proj 5, index compressor 40, compressor 128 against 96. Its cost is still the lane maximum,
+  because the FIFO residency serialisation is a composer schedule, not a GEMM choice.
+- **MiniMax TP4 c <= 4 (RESIDUAL_TRIAGE §0.6).** With the t_frame 0.05 µs overlay, the GPU floor is
+  identical to the 0.1%: -19.2 / -11.3 / -21.9 / -10.9%. Its small-M device under-price is not cuBLAS
+  dispatch.
+
+Tests: `TestNvjetTilesAreInTheCandidateSet`, `TestNvjetSmallMLaws` (20000 random shapes on 78, 114 and
+132 SMs), `TestNvjetRuleReproducesTheRecordedLaunches` (floors and strict gain over the argmin),
+`TestChooseRoutesSmallMToTheNvjetRule` and `TestCublasGridRoundsToClustersAndCapsPersistentGrids`.
+16 of 16 mutants are killed. Byte gate, fast path, allmotifs and the §2.9 laws pass. The 4
+`internal/layeredfast` failures are on the base as well: the Qwen3.5 families are not held, and
+DeepSeek-V4 is refused on Humming. R10 holds: today's core is untouched.

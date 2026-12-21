@@ -59,6 +59,7 @@ pools:
 // which round 3 did not count); the gdn streams' device time within 2% (the qk-norm-rope-gate
 // rotates the full head: the catalog graph lacks partial_rotary_factor, a graph gap).
 func TestLayeredQwen35RolesMatchTheRound3Ops(t *testing.T) {
+	round3Cublas(t)
 	roleParity(t, r3.LoadFile(t, "r3_qwen35_fp8_ep8_fixture.json.gz"), qwen35ScenarioDoc, qwen35RoleOps,
 		map[string]float64{plan.RoleExperts + " G": 0.18, plan.RoleExperts + " H": 0.10,
 			plan.RoleGDNCore + " H": 10, plan.RoleGDNStream + " G": 0.02})
