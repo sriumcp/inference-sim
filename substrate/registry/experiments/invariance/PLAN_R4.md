@@ -399,11 +399,8 @@ Base fork/exp/r4-int d90751f47 + fork/exp/r4-ttft + fork/exp/r4-ep. Dev data onl
 Done: PREREG3 amendment 6 (host θ identification; frozen 065d4acf8, before any host fit). r4fit/triage.py separates
 lowering errors from θ errors (Jacobian by Go overlays, Euler host share, per-family direction fits with a
 median-over-families θ shift; tests plant both kinds of error). Report: attrib/RESIDUAL_TRIAGE_R4.md.
-State (r4-int b7a0d34cb, merged as 8094b9cd0; results r4fit/results/triage-r4int-b7a0-{off,on}.json): the precondition
-does not hold. Rule 9(a) fails: DeepSeek-V4 is the only host-critical family. Rule 9(b) passes in both variants
-(the off margin is fragile, +4.9%). SGLang Kimi TP8 is layered and GPU-critical (within ±3.5%). The public H2 rows
-plus a blis t_frame sweep classify MiniMax TP4 low-c as a t_frame price (≈0.75-1.0 µs, V0's 2.96 over-prices it),
-not a MiniMax count error. cw is not 1/clock (published clocks predict cw faster; it is 1.4x slower), so it stays
-excluded. Amendment 7 (tokenize term, exp/r4-hostlow) is committed. Waits on exp/r4-moe (stripes + DeepSeek-V4
-overlap) and a second step-host family (MiniMax TP8-EP after exp/r4-hostlow's counts). Re-run triage.py
-(--no-build reuses the sims memo after a docs-only commit) and fit only when §0 of the report shows "holds".
+State (r4-int b5306ae16, merged as 63404c72d; r4fit/results/triage-r4int-b530.json; report §0.6-§0.7): the host fit
+may not run. Rule 9(a) fails (DeepSeek-V4 is the only host-critical family). Amendment 8 admits cw by the clock law
+(0.72 vs 0.75), and then 9(b) fails on single cw high-concurrency cells. Waits on exp/r4-dsv4b (1.3 ms overlap) and a
+second step-host family (MiniMax TP8-EP after exp/r4-hostlow; MiniMax TP4 needs a small-M device fix plus like-for-like).
+The triage needs a clean tree (fast-path guard); fit only when §0.7 shows "holds".

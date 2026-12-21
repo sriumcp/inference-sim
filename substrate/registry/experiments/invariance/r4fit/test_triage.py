@@ -7,6 +7,7 @@ Mutation checks (each makes a test fail; run by hand, recorded in the commit): c
 median; consensus over every family instead of the sensitive ones; no group effects (suspects from the raw
 residual); host share without the throughput sign flip.
 """
+import math
 import os
 import sys
 import unittest
@@ -196,6 +197,66 @@ class HostRows(unittest.TestCase):
     def test_launch_price_error(self):
         out = T.host_rows_check(self.doc(14.0, 3.0, 3.0), 7.0, 3.0)         # truth has t_host doubled
         self.assertGreater(out["frames_free"][0]["ratio"], 1.2)               # the contrast flags the non-frame terms
+
+
+class ClockScope(unittest.TestCase):
+    """Amendment 8: a host-CPU key with a faster base clock runs host-bound rows faster by f_ref/f_key; priced in
+    cycles, its rows rejoin the majority; priced in µs (amendment 6 as written), rule 6 excludes them."""
+
+    def rows(self, scale):
+        out = []
+        for i in range(8):
+            for cl, s in (("dgx", 1.0), ("cw", scale)):
+                h = 0.9
+                e = -h * math.log(s)        # sim at the reference price; measured host faster by s
+                out.append({"cell": f"c{i}-{cl}", "family": "f", "source": "ix", "version": "v", "metric": "median_ttft_ms",
+                            "h": h, "theta_total": 1.0, "e": e, "r": e, "sigma": 0.003, "clusters": [cl]})
+        return out
+
+    def test_cycles_scope_reinstates_a_clock_scaled_key(self):
+        cpu = {"dgx": "Intel Xeon Platinum 8468", "cw": "Intel Xeon Platinum 8562Y+"}
+        rows = self.rows(2.1 / 2.8)
+        self.assertEqual(len(T.precondition(rows)["cluster_excluded"]), 1)
+        law = T.clock_law(rows, cpu)
+        self.assertTrue(law[0]["holds"])
+        self.assertAlmostEqual(law[0]["ratio"], 0.75, places=6)
+        adj = T.precondition(T.clock_adjust(rows, cpu), scoped={("f", "cw")})
+        self.assertEqual(adj["cluster_excluded"], [])
+        self.assertEqual(adj["kept_rows"], 16)
+        self.assertTrue(all(abs(t["size"]) < 1e-9 for t in adj["sets"]))   # adjusted rows sit on the reference
+        # within the clock band but off the reference by more than 2σ (as cw: 0.73 vs 0.75): the scope keeps it
+        near = self.rows(0.73)
+        sc = {(x["family"], x["cluster"]) for x in T.clock_law(near, cpu) if x["holds"]}
+        self.assertEqual(sc, {("f", "cw")})
+        self.assertEqual(T.precondition(T.clock_adjust(near, cpu), scoped=sc)["cluster_excluded"], [])
+        self.assertEqual(len(T.precondition(T.clock_adjust(near, cpu))["cluster_excluded"]), 1)
+
+    def test_cycles_scope_still_excludes_a_key_off_the_law(self):
+        cpu = {"dgx": "Intel Xeon Platinum 8468", "cw": "Intel Xeon Platinum 8562Y+"}
+        rows = self.rows(1.0)          # same speed on a 2.8 vs 2.1 GHz key: off the law by log(1/0.75)
+        law = T.clock_law(rows, cpu)
+        self.assertFalse(law[0]["holds"])
+        self.assertTrue(T.clock_law(self.rows(1.4), cpu)[0]["holds"] is False)    # a slower key fails the law too
+        scoped = {(x["family"], x["cluster"]) for x in law if x["holds"]}
+        self.assertEqual(len(T.precondition(T.clock_adjust(rows, cpu), scoped=scoped)["cluster_excluded"]), 1)
+
+
+class ClockScopeRates(unittest.TestCase):
+    """A faster key raises throughput: a rate row's residual moves the opposite way to a time row's."""
+
+    def test_rates_move_opposite_to_times(self):
+        cpu = {"dgx": "Intel Xeon Platinum 8468", "cw": "Intel Xeon Platinum 8562Y+"}
+        rows = []
+        for i in range(6):
+            for cl, s in (("dgx", 1.0), ("cw", 0.75)):
+                for m, sg in (("median_ttft_ms", 1.0), ("output_tput_per_gpu", -1.0)):
+                    e = sg * (0.03 - 0.9 * math.log(s))   # a common +3% time offset on both keys
+                    rows.append({"cell": f"c{i}", "family": "f", "source": "ix", "version": "v", "metric": m, "h": 0.9,
+                                 "theta_total": 1.0, "e": e, "r": e, "sigma": 0.003, "clusters": [cl]})
+        law = T.clock_law(rows, cpu)
+        self.assertAlmostEqual(law[0]["ratio"], 0.75, places=6)
+        adj = T.clock_adjust(rows, cpu)
+        self.assertTrue(all(abs(T.rate_sign(x["metric"]) * x["e"] - 0.03) < 1e-9 for x in adj))
 
 
 if __name__ == "__main__":
