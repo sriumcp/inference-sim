@@ -876,3 +876,78 @@ The argmin still does not reproduce cuBLAS, so the rule stays (amendment 9 rule 
   Principled split-K selection needs that field in the GEMM motif (L3), not a smaller θ.
 - The splitKreduce launch now prices at about 2.7 µs, against 1.6 measured. The rest of the gap is the
   dep = 0 lowering gap, not θ.
+
+## 18. Large-prefill MoE under-price: the Marlin op's N-independent cost (exp/r4-largem, base r4-int cc541e898)
+
+**Question.** Prefill steps of 8192 tokens are under-priced on the layered core, more at higher TP (SGLang Kimi TP8
+465 vs 406 ms a step, DP8 −79 ms; vLLM gpt-oss TP1 ≈ 0 → TP8 −15..−22%). Ruled out before: chunking, overlap,
+NCCL, attention, host. Is it routing skew, per-expert padding, or the large-M tile config?
+
+**Kernel-level differential** (layered experts of the Kimi SGLang pool, expert shard N overridden to 2048/TP, against
+AISimulate's measured whole-op rows `h200_sxm/moe/sglang/0.5.21/moe_perf.parquet`, sha256 01ad7bf7…fc71, aisimulate
+8ae6b658; per MoE layer, balanced routing):
+
+| TP | T 1024 | 4096 | 8192 | 16384 |
+|---|---|---|---|---|
+| 1 | +2% | +7% | +6% | −2% |
+| 4 | −2% | −4% | −3% | −6% |
+| 8 | −10% | −17% | −18% | −20% |
+
+The e2e TP trend is a kernel-level fact of the Marlin op: at TP8, T 8192 the layer is 3.25 ms priced, 3.99 measured;
+×60 layers ≈ 45 ms of the 60 ms step gap.
+
+**What it is not.**
+- *Routing skew / busiest expert.* Both Marlin partitions (vLLM's DP + two-tile SK, SGLang's classic stripes, below)
+  flatten every (m-block, n-tile) of every expert over one persistent grid, so no CTA waits on the busiest expert;
+  skew enters only through Σ_e ⌈c_e/block_m⌉, which `Routing.Tiles` already prices (binomial). The gap is present
+  under exactly balanced routing. A busiest-expert law would be wrong for these kernels.
+- *Per-expert padding.* Balanced rows put exact counts per expert (T 3072 → one 64-row block each, 6144 → two); the
+  measured steps follow those tile counts and the gap persists at exact tile counts.
+- *L4 config.* block_size_m (fused_marlin_moe.py:265-267@c4af57ff), thread config and blocks per SM
+  (determine_exec_config, ops.cu:181-241@3b3ffc97) match: at T 8192 both GEMMs run block 64, thread tile 64×128×64,
+  128 threads, 2 CTAs per SM.
+
+**What it is.** Fitting the measured rows (balanced, EP 1, T ≥ 1024, all TP) as a·(padded rows × N) + b·T
+(`attrib/marlin_fixed_cost.py`): every Marlin kernel has a large cost that does not scale with the expert shard N,
+b = 0.20-0.26 µs per token, 3.5-4.5 ps per w2 output element (T·top_k·H), rms 9-10%:
+
+| rows | b per token | per w2 output element |
+|---|---|---|
+| SGLang 0.5.14+0.5.21 Marlin int4, Kimi shape | 0.210 µs | 3.66 ps |
+| vLLM 0.30.0 Marlin int4 (MarlinExperts), Kimi shape | 0.204 µs | 3.55 ps |
+| vLLM 0.30.0 Marlin MXFP4, 3584/3072/896/16 | 0.257 µs | 4.48 ps |
+
+The layered motif's N-independent price is the top-k sum (0.034 µs per token at Kimi's shape) and the w2 output
+bytes, which `smax` hides under the compute. Its per-N slope is 13% steeper than the measured one: eps_mma2 (fitted on
+these families) has absorbed part of the missing intercept, which is why TP1 is over and TP8 under.
+
+**Mechanism, from source, and why no count fixes it under today's θ form.** The w2 GEMM has N-independent tiles
+(m-blocks × H/128) whose k-loop is short at high TP (K = N: 4 k-tiles at TP8, 32 at TP1). Per slice (tile) both
+kernels restart the pipeline and drain it: `cp_async_wait<0>`, `thread_block_reduce`, `write_result` (barriers and
+the output through shared memory), `init_slice`, `start_pipes` waiting for its first stage, and on a new m-block the
+block's sorted ids (vLLM marlin_template.h:1508-1690@3b3ffc97; SGLang jit/csrc/gemm/marlin_moe/marlin_template.h:
+537-700, 1742@c4af57ff). Counting these the way Humming's motif does (UChain barriers, UGdep trips per tile) does not move
+the price: the waves pricer takes max(occ·compute, compute + chain), and with 2 CTAs per SM the co-resident CTA hides
+the chain. Persistent CTAs with equal stripes run in phase, so the measured rows say the chain is not hidden.
+Pricing each slice as a wave (round 3's schedule, `MarlinStripes` off, one c_cta per slice) closes TP8 only to
+−9..−12% and over-prices TP1/TP2 by 5-10%.
+
+So the residual is not a lowering count the current terms can carry. Fixing it needs a model-form change at L3
+(a persistent kernel's per-slice serial path, not hidden by phase-locked co-resident CTAs) and a kernel-only refit
+that releases the intercept eps_mma2 absorbed: an amendment-8 case, outside this branch (θ unchanged). No pricing
+change was made; no dev cell moves.
+
+**Port fidelity (layered, price-neutral at these shapes).** SGLang's JIT Marlin MoE partitions work by the classic
+Marlin stripes, `iters = ⌈k_tiles·n_tiles·parallel/grid⌉` per CTA from (iters·blockIdx) (jit marlin_template.h:
+482-505@c4af57ff), not vLLM's DP + two-tile SK (vLLM PR 24722), which `marlinStripes` ports and the SGLang row reuses.
+The busiest CTA's k-tiles agree at the Kimi prefill and decode shapes checked (e.g. 1988 both at T 8192 w13); the
+classic form is never above vLLM's. SGLang also skips an inactive block prefix (`has_inactive_prefix_count`).
+
+**Also found.** AISimulate's SGLang FlashInfer CUTLASS bf16 rows (2048/5120/512/22, 2688/1856/128/6) measure 3-4x the
+layered price at every TP and T (165 TF/s at TP1 T 8192). At Nemotron's step that would over-price prefill by ~80 ms,
+so those rows do not represent the served kernel (tactic or path); not used.
+
+**Measurement that settles it.** Per-launch times (nsys or torch profiler, H200, published) of one MoE layer at
+Kimi TP8, T 8192: the w13 and w2 `moe_wna16_marlin_gemm` launches and the top-k sum separately. If w2 carries the
+intercept (≈1.4 ms beyond its MMA time), the per-slice model form above is confirmed; ncu's "stall barrier/long
+scoreboard" share on w2 would separate the epilogue from the pipeline refill.
