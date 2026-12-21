@@ -3,6 +3,7 @@
 package vllmengine
 
 import (
+	"github.com/inference-sim/inference-sim/engines/vllm/core/kernelmodel"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 )
@@ -56,4 +57,46 @@ func (k kernelPricer) StepFLOPsTotals(b engine.Batch, d *kernel.DecodeTotals) fl
 	in := pooledShapes(b)
 	defer releaseShapes(in)
 	return k.m.StepFLOPsOfTotals(*in, d)
+}
+
+// dpShapes is each rank's listed shapes and the group's skip_drafts, every rank's.
+func dpShapes(ranks []engine.Batch) ([][]kernelmodel.ReqShape, bool) {
+	in := make([][]kernelmodel.ReqShape, len(ranks))
+	for i, b := range ranks {
+		in[i] = shapes(b)
+	}
+	skip := len(ranks) > 0
+	for _, b := range ranks {
+		skip = skip && b.SkipDrafts
+	}
+	return in, skip
+}
+
+// StepTimesAcrossDPTotals implements core/vllm.DPTotalsPricer: StepTimesAcrossDP of ranks whose
+// steady decoders totals states (nil entries for none).
+func (k kernelPricer) StepTimesAcrossDPTotals(ranks []engine.Batch, totals []*kernel.DecodeTotals) []engine.Duration {
+	in, skip := dpShapes(ranks)
+	got := k.m.StepTimesAcrossDPOfTotals(in, totals, skip)
+	out := make([]engine.Duration, len(got))
+	for i, d := range got {
+		out[i] = engine.Duration(d)
+	}
+	return out
+}
+
+// StepTimesClassesAcrossDPTotals implements core/vllm.DPTotalsPricer.
+func (k kernelPricer) StepTimesClassesAcrossDPTotals(ranks []engine.Batch, totals []*kernel.DecodeTotals) ([]engine.Duration, []map[string]int64) {
+	in, skip := dpShapes(ranks)
+	got, classes := k.m.StepTimesClassesAcrossDPOfTotals(in, totals, skip)
+	out := make([]engine.Duration, len(got))
+	for i, d := range got {
+		out[i] = engine.Duration(d)
+	}
+	return out, classes
+}
+
+// StepClassNanosAcrossDPTotals implements core/vllm.DPTotalsPricer.
+func (k kernelPricer) StepClassNanosAcrossDPTotals(ranks []engine.Batch, totals []*kernel.DecodeTotals) []map[string]int64 {
+	in, skip := dpShapes(ranks)
+	return k.m.StepClassNanosAcrossDPOfTotals(in, totals, skip)
 }

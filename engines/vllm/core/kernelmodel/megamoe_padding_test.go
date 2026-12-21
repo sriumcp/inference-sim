@@ -46,7 +46,7 @@ func TestErgoMegaMoERoutesNoPaddingRow(t *testing.T) {
 			light := decodes(1, 4096)
 			own := m.batchOf(light).PaddedTokens()
 			ranks := [][]*sim.Request{light, nil}
-			kbs := m.lockstepBatches(shapesOf(ranks), false)
+			kbs := m.lockstepBatches(shapesOf(ranks), nil, false)
 			padded := own + kbs[1].PaddedTokens()
 			got := acrossDP(m, ranks)[0]
 			routedPad := priceInGroup(m, light, padded)

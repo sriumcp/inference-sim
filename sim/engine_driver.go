@@ -297,7 +297,8 @@ type driverBatch struct {
 // when something reads the request -- an explicit entry of a result, a preemption, an admission,
 // a finish, a drop, the run's end. The writes are the ones apply makes for a one-token decode
 // step, in the same order, so the request's books are those of the full-batch path. Only an engine
-// of its own uses it: a data-parallel group's ranks step in lockstep through the full methods.
+// of its own uses it, or a data-parallel group's leader and members, each driver applying its
+// rank's share of the group's delta (groupDeltas, engine_driver_group.go).
 type deltaDriver struct {
 	decided bool
 	s       engine.DeltaScheduler
@@ -311,6 +312,12 @@ type deltaDriver struct {
 	widths []int32
 	// rule is the acceptance rule every delta batch's outcome states (engine.Outcome.Steady).
 	rule engine.SteadyOutcome
+	// grouped is set on every driver of a data-parallel group whose leader steps the group by
+	// deltas (groupDeltas): each driver's share of a lockstep step is a delta of its own, issued
+	// and applied by sequence number as an engine's. gs and gc are the leader's engine's.
+	grouped bool
+	gs      engine.DeltaScheduler
+	gc      engine.DeltaCompleter
 }
 
 // steadyStint is a run of a request's steady entries: the delta batches from..to-1 (to is
@@ -348,7 +355,7 @@ func (d *EngineDriver) scheduleBatch(now int64) (engine.Batch, error) {
 // issue gives a non-empty batch scheduleBatch returned its sequence number, -1 for a full batch,
 // and starts and ends the steady runs its delta states.
 func (d *EngineDriver) issue(b engine.Batch, now int64) int {
-	if d.delta.s == nil {
+	if d.delta.s == nil && !d.delta.grouped {
 		return -1
 	}
 	seq := d.delta.issued

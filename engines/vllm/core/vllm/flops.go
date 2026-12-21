@@ -33,6 +33,9 @@ func (e *Engine) PeakFLOPsPerGPU() float64 {
 // StepFLOPs implements engine.Flopped for the group: the work is additive over requests, so the
 // merged batch's count is the ranks' sum.
 func (g *DPGroup) StepFLOPs(b engine.Batch) float64 {
+	if _, totals, ok := g.dpTotals(b); ok {
+		return g.dpTotalsPricer().StepFLOPsTotals(b, mergedTotals(totals))
+	}
 	if p, ok := g.pricer.(FLOPsPricer); ok {
 		return p.StepFLOPs(b)
 	}
