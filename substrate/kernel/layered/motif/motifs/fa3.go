@@ -30,6 +30,11 @@ const (
 	FA3AOT
 )
 
+// TokenWindow is the kernel's sliding-window walk (the default): the window starts at the exact
+// token n_offset (vllm-flash-attn 8bfb5666 hopper/block.h:24-35), not at round 3's block boundary
+// with kBlockN extra keys read. Round-3 parity tests turn it off.
+var TokenWindow = true
+
 // Heads unpacks Shape.Groups of an attention problem.
 func Heads(s *motif.Shape) (hq, hkv int64) { return s.Groups >> 16, s.Groups & 0xffff }
 
@@ -115,7 +120,10 @@ func FA3(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, 
 	perSFU := float64((3*BM*BN + 2*BM) / 2)
 	qb := b * sq * hq * d * elem
 	touch := sk
-	if wl >= 0 {
+	switch { // the KV loads start at n_offset (hopper/mainloop_fwd_sm90_tma_gmma_ws.hpp:751,786@8bfb5666)
+	case wl >= 0 && TokenWindow:
+		touch = min(sk, sq+wl)
+	case wl >= 0:
 		touch = min(sk, sq+wl+BN)
 	}
 	kvb := b * hkv * touch * 2 * d * elem
@@ -165,7 +173,10 @@ func tiny(dep int64, graph float64) motif.Work {
 }
 
 // tileIters is lower_attention.tile_iters: the m-blocks and the sum and maximum over them of the
-// KV blocks each visits (causal bottom-right aligned; local window [q+sk-sq-wl, q+sk-sq]).
+// KV blocks each visits (causal bottom-right aligned). A local window is counted as the kernel walks
+// it, not as round 3 did (a block-aligned start): get_n_block_min_max offsets the keys by
+// n_offset = max(0, m_idx_min+sk-sq-wl) and counts ceil((sk-n_offset)/kBlockN) blocks, capped by
+// the tile's last query (vllm-flash-attn 8bfb5666 hopper/block.h:24-50).
 func tileIters(sq, sk, g, BM, BN int64, pack, causal bool, wl int64) (mb, sum, mx int64) {
 	r := sq
 	if pack {
@@ -179,14 +190,18 @@ func tileIters(sq, sk, g, BM, BN int64, pack, causal bool, wl int64) (mb, sum, m
 			qlo, qhi = qlo/g, qhi/g
 		}
 		nmax := nfull
-		if causal || wl >= 0 {
+		switch {
+		case wl >= 0 && !TokenWindow: // round 3: a block-aligned start
+			nmax = min(nfull, floorDiv(qhi+sk-sq, BN)+1) - max(0, floorDiv(qlo+sk-sq-wl, BN))
+		case wl >= 0:
+			// the window starts at the exact token n_offset, not at a block boundary
+			// (vllm-flash-attn 8bfb5666 hopper/block.h:24-35)
+			skl := sk - max(0, qlo+sk-sq-wl)
+			nmax = min(Cdiv(skl, BN), Cdiv(qhi+1+skl-sq, BN))
+		case causal:
 			nmax = min(nfull, floorDiv(qhi+sk-sq, BN)+1)
 		}
-		var nmin int64
-		if wl >= 0 {
-			nmin = max(0, floorDiv(qlo+sk-sq-wl, BN))
-		}
-		it := max(nmax-nmin, 0)
+		it := max(nmax, 0)
 		sum += it
 		mx = max(mx, it)
 	}

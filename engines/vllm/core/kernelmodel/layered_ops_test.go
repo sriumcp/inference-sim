@@ -31,6 +31,7 @@ var roleOps = map[string][]string{
 // 5%: the routing is the exact expectation where round 3 averaged five draws).
 func TestLayeredRolesMatchTheRound3Ops(t *testing.T) {
 	round3Cublas(t)
+	round3Window(t)
 	roleParity(t, r3.Load(t), layeredScenarioDoc, roleOps, map[string]float64{plan.RoleExperts + " G": 0.05})
 }
 
