@@ -1057,3 +1057,47 @@ Tests:
 The round-3 Triton parity now excludes the fill launch. The MiniMax experts-role parity bar is 0.07 (it was
 0.05). That bar bounds the layered experts role's graph-mode device time against round 3's per-op price.
 Round 3 never priced the pin's `torch.full`, about 3.1 µs on a 45-60 µs role, +5.4% at worst.
+
+### 19.1 Exact host counts at the pin (fe61162fd), at θ r11a
+
+The host counts were re-read line by line at vLLM 3b3ffc97, FlashInfer 0.7.6.post1, torch 2.14.0 and CPython 3.14.
+Every frame and binding is cited in `host_counts_l6.json`, in `piecewise.pieces`, `piecewise.piece_glue` and
+`attn.forward_flashinfer_xqa`. Three counts change:
+
+| count | before (round 3's recipe) | at the pin |
+|---|---|---|
+| pieces per step | 2·NL + 1 = 125 | NL + 1 = 63: `split_graph` keeps the KV update and the attention in one split group (backends.py:562-573) |
+| glue per piece | 1 op + 12 frames | 1 op + 10 frames: the stitching graph is codegen'd (codegen.py), so there is no `nn.Module` lookup |
+| eager attention per layer, FlashInfer XQA | the FA pair, 20 + 0 + 21 | 3 ops + 60 views + 61 frames |
+
+The XQA count is larger mainly through Python wrappers:
+- FlashInfer's `@flashinfer_api` returns a 5-frame auto-dump wrapper even at log level 0, and it does so twice.
+- Each Enum `.name` or `.value` read costs 2 frames.
+- `is_strictly_contiguous` is called 4 times.
+- The 18 metadata reads in `xqa()`.
+
+A one-request decode adds 2 views; this is not modelled, since `EagerAttention` is plan-wide.
+
+The table below re-scores the MiniMax TP4 cells (ungated) at r11a. ITL is the log-free percentage residual.
+
+| cell | ITL at e690627e0 | ITL at fe61162fd |
+|---|---|---|
+| v0.22 1k c2 | +78.5 | +233.3 |
+| v0.22 1k c4 | +71.1 | +218.2 |
+| v0.22 8k c2 | +72.6 | +222.1 |
+| v0.21 8k c4 | +63.4 | +203.8 |
+| v0.22 8k c1 | +13.4 | +112.1 |
+
+The decode step now carries 63·11 + 62·124 ≈ 8,380 host units. All 8,380 have to fit under the measured 7.9–8.7 ms, which means a mean
+price of about 0.8 µs per unit, against t_pyop = 2.96 µs. Exact counts therefore make the price residual (frames and views
+priced as dispatches) about 3× larger; they do not close it.
+
+Effect on other families:
+- DeepSeek-V4: moves by at most 3.7 points (mostly TTFT, −1.1). Its triage must be re-run on this commit.
+- gpt-oss CI TTFT: about +2.5 points.
+- bytegate goldens: unchanged.
+
+Tests:
+- `TestMiniMaxXQAChargesFlashInfersHostCount`.
+- The round-3 parity tests now run on round 3's counts (`round3Host`).
+- 6 of 6 mutants are killed.
