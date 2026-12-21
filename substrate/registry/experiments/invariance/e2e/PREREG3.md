@@ -911,3 +911,10 @@ Frozen in the commit that adds this amendment. It is not edited afterwards.
 no periodic stats line. The dev logs show 13 valid runs that print `Application startup complete` and serve, but
 carry no stats lines (the DP8 runs, records 421561 to 435259), so a missing stats line does not show a failed start.
 Rule 1(b) is: the log never prints `Application startup complete`. Rules 1(a) and 1(c) are as frozen.
+
+**Erratum 2 to amendment 10 rule 1(c) (2026-12-21, before any rescore under the rule).** Rule 1(c) as written says
+"every such line shows Waiting = 0". A starved run's first stats line usually catches the warm-up burst with a queue
+(for example Running 6, Waiting 17), so no run would be starved by that wording, and the rule's intent (an engine fed
+too little to need a queue) is lost. Rule 1(c) is: the mean Running count, summed over the engines and taken over the
+lines with Running + Waiting > 0, is below 50% of the client's concurrency, and the **median** Waiting count over those
+lines is zero (at least half of them show no waiting request). Rules 1(a) and 1(b) are as in the first erratum.
