@@ -145,3 +145,22 @@ func TestPadTokensMatchSource(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN a batch stating the group's alike rows
+// THEN Validate refuses a negative count and one above the group's tokens, and accepts any count
+// from none to the group's tokens.
+func TestGroupAlikeTokensAreSomeOfTheGroupsTokens(t *testing.T) {
+	b := Batch{Reqs: []ReqShape{{Scheduled: 1, Computed: 10, PromptLen: 10}}, GroupTokens: 8}
+	for a := 0; a <= 8; a++ {
+		b.GroupAlikeTokens = a
+		if err := b.Validate(); err != nil {
+			t.Fatalf("%d alike rows of 8: %v", a, err)
+		}
+	}
+	for _, a := range []int{-1, 9} {
+		b.GroupAlikeTokens = a
+		if err := b.Validate(); err == nil {
+			t.Fatalf("%d alike rows of 8 accepted", a)
+		}
+	}
+}

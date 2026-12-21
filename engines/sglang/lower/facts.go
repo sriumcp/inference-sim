@@ -211,6 +211,17 @@ var archTable = map[string]archFacts{
 	// compressed-tensors NVFP4 checkpoints serve the routed experts with CompressedTensorsW4A4Nvfp4MoE on SM100 and
 	// FP4 Marlin below it (layers/quantization/compressed_tensors/compressed_tensors.py:1100-1114@c4af57ff), and their
 	// NVFP4 linear layers with CompressedTensorsW4A4Fp4 or W4A16Fp4 (:865-880), which no oracle case covers.
+	// GLM-4.6 (models/glm4_moe.py@c4af57ff, EntryClass :1445): grouped-query attention over routed experts and a
+	// shared expert, bf16 as served; head_dim equals v_head_dim, so its KV is symmetric. Its model override is
+	// model_overrides/glm4_moe.py (TF32 gate GEMMs; the SM100 TRT-LLM runner). Its FP8 sibling is not lowered.
+	"Glm4MoeForCausalLM": {modelType: "glm4_moe"},
+	// LongCat-Flash-Lite: SGLang loads LongcatFlashNgramForCausalLM through the longcat_flash config and rewrites
+	// the architecture to LongcatFlashForCausalLM (hf_transformers/config.py:154-171, 251-256, 324-325), served by
+	// models/longcat_flash.py (n-gram embeddings :582-593). It is MLA: head_dim 256 against v_head_dim 128
+	// (configs/model_config.py:1575-1600), so its KV is asymmetric; block-fp8 [128, 128]; the DSA indexer needs
+	// index_topk, which the Lite checkpoint does not state (model_config.py:199-223).
+	"LongcatFlashNgramForCausalLM": {modelType: "longcat_flash", translatedTo: "LongcatFlashForCausalLM", asymmetricKV: true,
+		fp8Block: []int{128, 128}},
 	"LagunaForCausalLM": {modelType: "laguna",
 		// The refusal keeps the architecture-level wording the agreement ratchets hold for these cases
 		// (internal/ratchetcheck admits no reworded cause); only the bf16 checkpoint lowers.
@@ -296,6 +307,11 @@ func ModelFactsOf(g *model.Graph) (config.ModelFacts, error) {
 	if t.fp8Block == nil && !ctInt4 && !mxfp4 && !modeloptMixed {
 		var mixed model.DType
 		g.EachNode(func(_ string, n model.Node) {
+			// An fp32 router is the gate's own parameter dtype, not a quantization method (GLM-4.6's
+			// Glm4MoeGate holds its weight in float32, models/glm4_moe.py:378-391@c4af57ff).
+			if n.WeightDType == model.DTypeFP32 && n.Role == "router" {
+				return
+			}
 			if n.WeightDType != "" && n.WeightDType != g.Global.WeightDType {
 				mixed = n.WeightDType
 			}

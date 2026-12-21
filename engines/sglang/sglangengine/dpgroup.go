@@ -163,7 +163,10 @@ func (p *pricer) dpEstimatesTotals(ranks []engine.Batch, totals []*kernel.Decode
 		}
 	}
 	kbs := make([]kernelBatch, len(ranks))
-	group := 0
+	// idle is the rows of the ranks that run no request: their dummy batches, padded to the
+	// group's launch size from one fabricated input, route alike (kernel.Batch.GroupAlikeTokens;
+	// a tensor-parallel MoE on CUDA masks no padded row, forward_batch_info.py:1443-1445@c4af57ff).
+	group, idle := 0, 0
 	for i, b := range ranks {
 		kbs[i].run = size(i) > 0
 		if !kbs[i].run && !graph && !prefillGraph {
@@ -182,6 +185,9 @@ func (p *pricer) dpEstimatesTotals(ranks []engine.Batch, totals []*kernel.Decode
 			kbs[i].b.PadTokens = 0
 		}
 		group += kbs[i].b.PaddedTokens()
+		if !kbs[i].run {
+			idle += kbs[i].b.PaddedTokens()
+		}
 	}
 	est := make([]*kernel.StepEstimate, len(ranks))
 	priced := make([]kernel.Batch, len(ranks))
@@ -191,6 +197,7 @@ func (p *pricer) dpEstimatesTotals(ranks []engine.Batch, totals []*kernel.Decode
 		}
 		if p.gather {
 			kbs[i].b.GroupTokens = group
+			kbs[i].b.GroupAlikeTokens = idle
 		}
 		if err := kbs[i].b.Validate(); err != nil {
 			panic(fmt.Sprintf("sglangengine: the attention-DP step's batch on rank %d: %v", i, err))

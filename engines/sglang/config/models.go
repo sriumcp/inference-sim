@@ -49,6 +49,8 @@ func (r *resolver) handleModelSpecificAdjustments() {
 		r.qwen35Overrides()
 	case r.isMiniMaxM2():
 		r.miniMaxM2Overrides()
+	case r.isGlm4Moe():
+		r.glm4MoeOverrides()
 	case r.isGptOss():
 		r.gptOssOverrides()
 		r.validateGptOssAttentionBackend()

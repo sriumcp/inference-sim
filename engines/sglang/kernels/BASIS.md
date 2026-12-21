@@ -80,17 +80,18 @@ motif:
 - The shared expert's side stream is keyed on token count, not on launch mode.
 - Input preparation reuses vLLM's 4-launch form; SGLang runs about 7.
 - Attention data parallelism:
-  - the gather's mode is read from the launch: a piecewise (prefill-graph) step runs MAX_LEN, every
-    other step and the logits SUM_LEN; the decode capture's fallback to MAX_LEN when the summed
-    buffer outgrows the custom all-reduce (`_decode_sum_len_fits_custom_all_reduce`) is not lowered;
+  - the gather's mode: a piecewise (prefill-graph) step runs MAX_LEN; a graphed decode runs SUM_LEN
+    while no rank is idle and the summed buffer fits the custom all-reduce's 16 MiB, else MAX_LEN
+    (`_decode_sum_len_fits_custom_all_reduce`); an eager step and the logits run SUM_LEN (an eager
+    decode's cost rule is not lowered);
   - the head gathers n x this rank's requests as the sampled rows (SGLang sums each rank's real
     count);
   - the group's rows are re-rounded to the decode capture buckets (a no-op where they are n x a
     bucket);
   - the scheduler's per-iteration gloo all-gather of the ranks' batch sizes is not counted;
-  - a padded row routes to experts as a real row does; SGLang's dummy rows carry zero hidden
-    states, whose top-k all agree, so a rank whose group is mostly padding loads fewer experts
-    than priced (the bs1 cell's +19% latency).
+  - an idle rank's dummy rows (one fabricated input, routed unmasked on CUDA) route as one top-k
+    pattern (`Batch.GroupAlikeTokens`, `moe.Routing.A`, read by the Marlin motif); an active rank's
+    own pad rows, which carry stale ids, route as independent tokens.
 - Host actions come from `substrate/registry/experiments/invariance/attrib/host_counts_l6_sglang.json`.
   `HostActions` carries one set: the decode set, with result processing folded into the chain
   (one scheduler thread runs both). This leaves a prefill step's chain short by about

@@ -430,3 +430,23 @@ func TestSGLangLayeredKimiDP8StepLaws(t *testing.T) {
 		prev = e
 	}
 }
+
+// GIVEN the DP8 pool's decode step of one request on this rank, the group's other 7 rows stated
+// alike (idle ranks' dummy rows) or not
+// THEN the alike rows load fewer experts, so the step costs less than with one alike row (the same
+// gather mode) or none.
+func TestSGLangLayeredKimiDP8AlikeRowsLoadFewerExperts(t *testing.T) {
+	_, _, l := sglangLayeredOf(t, sglLayeredKimiDP8)
+	x := decodeBatch(1, 8704)
+	x.GroupTokens = 8
+	free := l.StepTime(x)
+	x.GroupAlikeTokens = 7
+	alike := l.StepTime(x)
+	x.GroupAlikeTokens = 1
+	one := l.StepTime(x)
+	// One alike row routes as one token, so 7 alike rows load fewer experts than 1 (both an idle rank, both
+	// gathered MAX_LEN), and than none.
+	if alike.Overlap >= one.Overlap || alike.Overlap >= free.Overlap {
+		t.Fatalf("7 alike rows %v, 1 alike row %v, none %v", alike.Overlap, one.Overlap, free.Overlap)
+	}
+}

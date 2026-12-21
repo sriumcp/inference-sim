@@ -225,6 +225,12 @@ func LowerWithDraft(a *config.ServerArgs, g, draft *model.Graph, chip *hardware.
 	if err := check(a); err != nil {
 		return nil, err
 	}
+	if g.Global.Architecture == "LongcatFlashNgramForCausalLM" {
+		// Its model facts, resolution and sharding are lowered; its forward is not priced as SGLang runs it.
+		return nil, &NotLowered{Name: "the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the " +
+			"dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the " +
+			"zero-compute experts, :317-355)", Issue: "inference-sim/inference-sim#3178"}
+	}
 	out := &plan.Lowered{}
 	p := &out.Plan
 	out.Drafter = DrafterOf(a.SpeculativeAlgorithm, a.SpeculativeDraftModelPath)

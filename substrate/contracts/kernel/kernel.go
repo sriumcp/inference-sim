@@ -335,6 +335,16 @@ type Batch struct {
 	// or below this rank's own PaddedTokens (Validate).
 	GroupTokens int
 
+	// GroupAlikeTokens are the rows of GroupTokens that carry one fabricated input: the dummy batch
+	// of every rank of an attention data-parallel group that runs no request this step, padded to
+	// the group's launch size, whose rows (one stale input id, zero positions, the fill sequence
+	// length; SGLang's cuda_graph_buffer_registry.py:600-640@c4af57ff) are alike and so route to the
+	// same top-k experts where the engine routes the padding (SGLang masks no such row under a
+	// tensor-parallel MoE on CUDA: forward_batch_info.py:1443-1445, 2338-2344). The experts then
+	// see them as one routing pattern of that many rows, not as independent tokens. Zero: every
+	// row routes on its own. It must not be negative or exceed GroupTokens (Validate).
+	GroupAlikeTokens int
+
 	// DraftPaddedTokens is the token count this rank's drafter launches, after its own graph
 	// bucket and the width its data-parallel group agreed (the drafter coordinates its padding
 	// apart from the target's: vllm/v1/worker/gpu/spec_decode/dflash/speculator.py:642-666@3b3ffc97). The
@@ -697,6 +707,7 @@ func (b Batch) Validate() error {
 		"PadTokens": b.PadTokens, "SMBudget": b.SMBudget, "DecodeThreshold": b.DecodeThreshold,
 		"DraftPaddedTokens": b.DraftPaddedTokens, "TailFrom": b.TailFrom,
 		"TailPadTokens": b.TailPadTokens, "GroupTokens": b.GroupTokens, "ExpertRankTokens": b.ExpertRankTokens,
+		"GroupAlikeTokens": b.GroupAlikeTokens,
 	} {
 		if v < 0 {
 			bad = append(bad, fmt.Sprintf("%s %d", field, v))
@@ -742,6 +753,9 @@ func (b Batch) Validate() error {
 	}
 	if b.GroupTokens > 0 && b.GroupTokens < b.PaddedTokens() {
 		return fmt.Errorf("batch: GroupTokens %d is below this rank's own %d padded tokens", b.GroupTokens, b.PaddedTokens())
+	}
+	if b.GroupAlikeTokens > 0 && b.GroupAlikeTokens > b.GroupTokens {
+		return fmt.Errorf("batch: GroupAlikeTokens %d exceed the group's %d tokens", b.GroupAlikeTokens, b.GroupTokens)
 	}
 	if len(over) > 0 {
 		sort.Strings(over)

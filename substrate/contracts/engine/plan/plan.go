@@ -1191,7 +1191,8 @@ const (
 	// rows into the tensor-parallel group's buffer before them and the combine back to this rank's
 	// rows after them (SGLang's dp_gather and dp_scatter). Shape.N the hidden size,
 	// Collective.Group the ranks gathered; Shape.M 1 when the rows gathered are the sampled rows
-	// (one per request) rather than the step's tokens.
+	// (one per request) rather than the step's tokens; Shape.K the largest summed buffer in bytes a
+	// graphed step gathers by all-reduce rather than all-gather (0: no bound).
 	RoleDPGather  = "dp_gather"
 	RoleDPScatter = "dp_scatter"
 )
