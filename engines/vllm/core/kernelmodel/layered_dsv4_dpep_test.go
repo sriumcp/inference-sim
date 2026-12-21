@@ -19,8 +19,9 @@ func dsv4DPEP(dp int, extra string) string {
 // GIVEN DeepSeek-V4-Pro at TP 1, DP 8 with expert parallelism on H200 (Marlin MXFP4 experts, the naive
 // all-gather/reduce-scatter dispatch: the DP8-EP server logs)
 // WHEN the engine lowers its layered forward
-// THEN every MoE layer is dispatch (group 8, top-k), experts (384 experts over 8 ranks, the intermediate
-// unsharded), combine (group 8), in that order and nowhere else; no tensor-parallel collective has a
+// THEN every MoE layer is dispatch (group 8, top-k), the shared expert's side-stream entries, experts
+// (384 experts over 8 ranks, the intermediate unsharded, opening their own overlap region), combine
+// (group 8), in that order and nowhere else; no tensor-parallel collective has a
 // group; the step prices (the group's tokens: substrate op/forward/coll and experts tests). The same model with expert parallelism but no data parallelism, and with
 // another all2all backend, is refused naming Layer 6.
 func TestDSV4DataParallelExpertsLowerTheNaiveDispatch(t *testing.T) {
@@ -32,9 +33,15 @@ func TestDSV4DataParallelExpertsLowerTheNaiveDispatch(t *testing.T) {
 		switch l.Role {
 		case plan.RoleExperts:
 			moe++
-			if l.Shape.KVHeads != 8 || l.Shape.Experts != 384 || i == 0 || i+1 >= len(f) ||
-				f[i-1].Role != plan.RoleMoEDispatch || f[i+1].Role != plan.RoleMoECombine {
-				t.Fatalf("experts entry %d: %+v (neighbours %s, %s)", i, l.Shape, f[i-1].Role, f[i+1].Role)
+			// The shared expert's aux-stream entries sit between the dispatch and the experts (they
+			// overlap the router and the dispatch, not the Marlin launch: forward_dsv4.go).
+			p := i - 1
+			for p > 0 && f[p].Stream > 0 {
+				p--
+			}
+			if l.Shape.KVHeads != 8 || l.Shape.Experts != 384 || i == 0 || i+1 >= len(f) || !l.Join ||
+				f[p].Role != plan.RoleMoEDispatch || f[i+1].Role != plan.RoleMoECombine {
+				t.Fatalf("experts entry %d: %+v (neighbours %s, %s; join %v)", i, l.Shape, f[p].Role, f[i+1].Role, l.Join)
 			}
 		case plan.RoleMoEDispatch, plan.RoleMoECombine:
 			if l.Collective == nil || l.Collective.Group != 8 {

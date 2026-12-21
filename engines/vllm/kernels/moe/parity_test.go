@@ -19,6 +19,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest/r3"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/waves"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
@@ -294,6 +295,8 @@ func loadMarlin(t *testing.T) *r3.Fixture {
 // round trips are that convention's, where lower_moe.py ew gave them one each; the raw difference
 // is reported.
 func TestMarlinExpertsMatchRound3(t *testing.T) {
+	defer func(v bool) { mm.MarlinStripes = v }(mm.MarlinStripes)
+	mm.MarlinStripes = false // round 3's schedule, the parity this test states
 	fx := loadMarlin(t)
 	c0 := layeredtest.Chip(t)
 	me := &motif.Env{Chip: c0, SMs: c0.SMCount}

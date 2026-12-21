@@ -29,9 +29,9 @@ var (
 	RowMarlin  = rules.RowKey{Library: "vllm-csrc", Variant: "_moe_C.moe_wna16_marlin_gemm[ptx-jit]"}
 	RowRouting = rules.RowKey{Library: "vllm-csrc", Variant: "_moe_C.routing"}
 	// RowHumming is the Humming kernels (HummingIndexedExperts), which a WNA16 MoE runs ahead of Marlin
-	// on compute capability 9.0 (quantization/utils/humming/priority.py:11-49@3b3ffc97). Their source is
-	// an external JIT package outside the pinned tree, so the row is priced with Marlin's launch
-	// configuration and motif as a stand-in (round 3, step/recipes/_arch_kimi.py:20-27; kernels/BASIS.md).
+	// on compute capability 9.0 (quantization/utils/humming/priority.py:11-49@3b3ffc97), from
+	// humming-kernels 0.1.20 (requirements/cuda.txt:33): Humming's own selection (humming.go) and
+	// scheduler (mm.Humming).
 	RowHumming = rules.RowKey{Library: "humming-kernels", Variant: "humming[jit]"}
 )
 
@@ -42,10 +42,26 @@ func Rules() rules.Set {
 	return rules.Set{ByRow: map[rules.RowKey]rules.Rule{
 		RowOAI:     oai,
 		RowMarlin:  marlin,
-		RowHumming: marlin,
+		RowHumming: hummingRow,
 		RowRouting: tritonRouting, // routing, plus the Triton path's kernels (triton.go)
 		RowTriton:  triton,
 	}}
+}
+
+// HummingAsMarlin is round 3's stand-in for the Humming row (step/recipes/_arch_kimi.py:20-27,
+// guessed): Marlin's configuration and motif. Off (the default): Humming's own selection and
+// scheduler (humming.go, mm.Humming). The round-3 parity tests turn it on.
+var HummingAsMarlin = hummingAsMarlinBuild == "1"
+
+// hummingAsMarlinBuild turns HummingAsMarlin on in an experiment build (-ldflags
+// "-X github.com/inference-sim/inference-sim/engines/vllm/kernels/moe.hummingAsMarlinBuild=1").
+var hummingAsMarlinBuild string
+
+func hummingRow(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
+	if HummingAsMarlin {
+		return marlin(q, env)
+	}
+	return humming(q, env)
 }
 
 // smemOptin is cudaDevAttrMaxSharedMemoryPerBlockOptin by architecture: the shared memory a block

@@ -302,5 +302,73 @@ re-lowered, the 1 row with an ambiguous key kept; amendment-5 rules and bands un
 | e2e CV, LOFO = LOVO mean4 at r11a | 0.1253 | 0.0772 |
 | dev mean4: gpt-oss IX / DSV4 / MiniMax / gpt-oss CI | 0.129 / 0.085 / 0.188 / 0.156 | 0.069 / 0.110 / 0.188 / 0.156 |
 
-The default stays off: DeepSeek-V4 and Kimi worsen. Flip it once the DSV4 overlap credit is located and Humming has its own
-schedule.
+The default stayed off here: DeepSeek-V4 and Kimi worsen. §12 lowers both and turns it on.
+
+## 12. DeepSeek-V4 streams, Humming's own schedule, and A9b on by default
+
+The base is fork/exp/r4-int at 8494a1a0a (SGLang W5 merged). Every number below is a dev cell, scored like-for-like with
+`blis score` on both cells files. Each cell shows median |err| in percent: TTFT / ITL / TPOT / output tput for vLLM, and
+TTFT / latency / output tput / input tput for SGLang.
+
+**DeepSeek-V4 stream structure** (`engines/vllm/core/lowering/forward_dsv4.go`, vLLM@3b3ffc97). Two side-stream credits had
+no basis in the pinned source:
+
+- The sparse indexer's scoring was on aux 1, alongside the compressors. At the pin, `indexer_op` runs after the join, on the
+  default stream, ahead of FlashMLA (`_sparse_indexer_and_attn`, `attention.py:699-723`). `execute_in_parallel` has already
+  waited on every aux done event (`multi_stream_utils.py:138-139`). The indexer's aux forward returns only q, its scale and
+  weights (`attention.py:1069-1130`). At v0.21.0, scoring ran inside that aux forward, so the change is a version difference
+  rather than a lowering error for the 1k cells. The lowering follows the pin.
+- The routed experts shared a region with the shared expert. Marlin's grid is SMs × blocks_per_sm, and each CTA takes
+  max_shared_mem/bps − 1024 of the opt-in maximum (`ops.cu:286-288,328-330,365-369`). It therefore holds every SM's shared
+  memory, and no kernel on another stream that uses shared memory can run beside it. The shared expert, launched before the
+  gate (`moe_runner.py:984-1003`, `shared_experts.py:142-161`), now overlaps only the router GEMM.
+
+`TestDSV4MarlinAndIndexerScoringOverlapNoSideStream` checks both the structure and the bounds round 3 ≤ new ≤ serial. All 3
+of its mutants are killed. The credit at B=1 falls from 3.75 ms to 2.67 ms; the measurement allows about 1.4 ms. I tested
+whether one shared HBM explains the rest: a floor making each concurrent region last at least the HBM seconds of all its
+lanes, from θ. It never binds on any dev cell, because at TP8 these side-stream GEMMs are latency-bound, not
+bandwidth-bound. I removed it. The remaining 1.3 ms has no basis in the pinned stream code (FULL decode graphs capture
+`execute_in_parallel`'s streams). It is still open, and it is a Layer 5/6 composition question: concurrent launches in
+graph replay are not modelled.
+
+**Humming** (`engines/vllm/kernels/moe/humming.go`, `substrate/kernel/layered/motif/moe/humming.go`). vLLM 0.35.0 pins
+humming-kernels 0.1.20 (`requirements/cuda.txt:33`; sdist sha256 40c1fc66…5f838b). The wheel compiles no GEMM (NVRTC JIT),
+so it has no L2 facts, and residency is the launch bound (`humming.cuh:32`).
+
+- Layer 4 ports the sm_90 selection for the indexed bf16 × int4-g32 GEMM: `get_overlap_config`, `select_moe_a16`, the
+  small-M schedule, `fit_sm90_tile`, the compact config and the smem estimator. It uses expectations in place of the 16
+  seeded routing draws.
+- Layer 3 prices with the kernel's Scheduler (`scheduler.cuh:99-144`): the stream-K merge at ≤ 1/10 of the grid,
+  kMinSliceIters, and stage alignment.
+- The port matches an independent Python transcription on all 27 points tested: Kimi TP8 w13 and w2, plus other widths.
+  Of 16 mutants, 13 are killed. The 3 that survive change nothing on any shape tested: a third resident CTA never fits in
+  227 KiB for these tiles, and the downstream small-M schedule overrides both the wide-tile threshold and the 64-wide
+  residency seed.
+- `HummingAsMarlin` (ldflag) restores round 3's stand-in, and the round-3 parity tests pin it.
+
+**SGLang Kimi TP8.** SGLang 1.0.0 (c4af57ff, and the measured 291fbfcc / f157ba0e) runs Marlin, not Triton:
+`CompressedTensorsWNA16MoE` → `fused_marlin_moe`, JIT `moe_wna16_marlin`, on sm90 with moe_runner_backend auto
+(`compressed_tensors.py:1079-1080`; Triton only when the backend is triton or on SM100). Its kernel is plain stream-K
+(`marlin_template.h:480-494`), which is algebraically the same partition as vLLM's DP + two-tile stripes. Stripes close
+bs16: output tput goes from −9.1% to +3.3%. bs1 and bs8 overshoot slightly (−1.1 → +3.6% and −2.6 → +5.6%).
+
+**Rescore, A9b off vs on** (on = this branch's default):
+
+| source | family | n | base 8494a1a0a, off | base, on | this branch, off | this branch, on |
+|---|---|---|---|---|---|---|
+| inferencex | deepseek-v4-pro | 21 | 6.4 / 11.2 / 7.4 / 9.2 | 5.5 / 16.3 / 11.6 / 13.0 | 6.4 / 10.4 / 8.0 / 8.5 | 5.6 / 14.4 / 10.6 / 12.3 |
+| inferencex | gpt-oss-120b | 40 | 7.5 / 17.0 / 14.6 / 12.6 | 7.2 / 8.3 / 5.9 / 6.2 | 7.5 / 17.0 / 14.6 / 12.6 | 7.2 / 8.3 / 5.9 / 6.2 |
+| inferencex | minimax-m2.5 | 6 | 29.4 / 6.8 / 10.8 / 12.2 | same | same | same |
+| sglang-weekly | kimi-k2.5 | 3 | 1.8 / 2.3 / 2.6 / 1.7 | 2.6 / 2.9 / 3.6 / 2.7 | 1.8 / 2.3 / 2.6 / 1.7 | 2.6 / 2.9 / 3.6 / 2.7 |
+| vllm-ci-perf | kimi-k2.5 | 4 | 20.4 / 0.4 / 8.2 / 2.0 | 24.0 / 12.2 / 0.8 / 11.1 | 45.3 / 19.6 / 18.9 / 36.0 | 45.3 / 19.6 / 18.9 / 36.0 |
+| vllm-ci-perf | gpt-oss-120b, gemma-4 | 5, 5 | unchanged | unchanged | unchanged | unchanged |
+
+**What worsens, and at which layer.** The noise floors are F1 0.3–1.2% (IX) and F2 0.3–5.6% (CI).
+
+- **DeepSeek-V4** (ITL 11.2 → 14.4) worsens at Layer 5/6, through the side-stream credit described above. The Marlin waves
+  over-price had been cancelling it.
+- **Kimi CI** (ITL 0.4 → 19.6, too fast at every cell) worsens at Layer 3/4. With Humming's own schedule, the experts sit at
+  the HBM floor: 17.5 ms per step at B=128, against 21.4 ms for the Marlin stand-in with stripes and more with waves. The
+  rest of the step is short too: TTFT is already −20% at base, in every variant. Round 3's over-priced stand-in hid a
+  shortfall outside the experts role. The roles that change are the experts alone.
+- **SGLang Kimi** bs1/bs8 overshoot by about 1 point beyond base after stripes.
