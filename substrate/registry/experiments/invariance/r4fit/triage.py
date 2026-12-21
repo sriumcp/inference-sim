@@ -249,7 +249,65 @@ def implied_host_shift(pairs, min_dh=0.1):
     return [(ea - eb) / (ha - hb) for ea, ha, eb, hb in pairs if abs(ha - hb) >= min_dh]
 
 
-def precondition(rows, X=X_PRECONDITION, min_total=0.7):
+# Published base clocks (Intel ARK) of the recorded host CPUs, GHz. PREREG3 amendment 8: host θ is in cycles at
+# the key's base clock; θ of record (r11a) is the Xeon 8468 key, so another key's host prices scale by f_8468 / f_key.
+BASE_GHZ = {"8468": 2.1,     # ark.intel.com/.../231735 (base 2.10, max turbo 3.80)
+            "8562Y+": 2.8}   # ark.intel.com/.../237558 (base 2.80, max turbo 4.10)
+REF_CPU = "8468"
+
+
+def cpu_key(model):
+    """The amendment-8 host-CPU key of a hardware-map CPU string, or None when no base clock is tabled."""
+    for k in sorted(BASE_GHZ, key=len, reverse=True):
+        if model and f"Platinum {k}" in model:
+            return k
+    return None
+
+
+def clock_adjust(rows, cpu_of):
+    """Amendment 8: the residual a row would carry with its host terms priced at its key's base clock. A row's
+    log prediction moves by h * log(f_ref / f_key) (host share h, Euler), so e and r move by that much. Rows on
+    one cluster with a tabled key are adjusted; others are left as they are (and stay subject to rule 6)."""
+    out = []
+    for x in rows:
+        cl = x.get("clusters") or []
+        k = cpu_key(cpu_of.get(cl[0])) if len(cl) == 1 else None
+        if k and k != REF_CPU:
+            d = x["h"] * math.log(BASE_GHZ[REF_CPU] / BASE_GHZ[k])
+            x = {**x, "e": x["e"] + d, "r": x["r"] + d, "clock_key": k}
+        out.append(x)
+    return out
+
+
+CLOCK_BAND = 0.15   # amendment 8: the clock law holds for a key if its host ratio is within ±0.15 log of f_ref/f_key
+
+
+def clock_law(rows, cpu_of, band=CLOCK_BAND):
+    """Amendment 8 rule 2: per (family, cluster with a tabled non-reference key), the median over its host-critical
+    rows of exp(-(r - r̃_ref)/h), where r̃_ref is the median r of the family's host-critical rows on reference-key
+    clusters, against the base-clock ratio f_ref/f_key. Holds if |log(median) - log(f_ref/f_key)| <= band.
+    Uses the raw residual r (not the clock-adjusted one)."""
+    hc = [x for x in rows if x["h"] >= HOST_CRIT and len(x.get("clusters") or []) == 1]
+    out = []
+    for f in sorted({x["family"] for x in hc}):
+        fam = [x for x in hc if x["family"] == f]
+        ref = [x["r"] for x in fam if cpu_key(cpu_of.get(x["clusters"][0])) == REF_CPU]
+        if not ref:
+            continue
+        r0 = float(np.median(ref))
+        for cl in sorted({x["clusters"][0] for x in fam}):
+            k = cpu_key(cpu_of.get(cl))
+            if not k or k == REF_CPU:
+                continue
+            xs = [x for x in fam if x["clusters"][0] == cl]
+            ratio = float(np.median([math.exp(-(x["r"] - r0) / x["h"]) for x in xs]))
+            law = BASE_GHZ[REF_CPU] / BASE_GHZ[k]
+            out.append({"family": f, "cluster": cl, "key": k, "n": len(xs), "ratio": ratio, "law": law,
+                        "holds": bool(abs(math.log(ratio / law)) <= band)})
+    return out
+
+
+def precondition(rows, X=X_PRECONDITION, min_total=0.7, scoped=()):
     """PREREG3 amendment 6, rules 4(b)-(c), 6 and 9, on rows that carry the residual e after the triage's
     θ-consistent shift. Rule 6: within a family, host-critical rows on a minority host-CPU cluster whose
     median e differs from the majority cluster's by more than 2σ of the source floor are excluded (and
@@ -267,7 +325,7 @@ def precondition(rows, X=X_PRECONDITION, min_total=0.7):
         major = max(by, key=lambda c: len(by[c]))
         m0 = float(np.median([x["e"] for x in by[major]]))
         for c, xs in by.items():
-            if c == major:
+            if c == major or (f, c) in scoped:     # amendment 8: a key that passed the clock law is a scope, not an outlier
                 continue
             m1 = float(np.median([x["e"] for x in xs]))
             tol = 2 * max(x["sigma"] for x in xs)
@@ -657,7 +715,10 @@ def main():
         "all": identifiability([x["D"][:3] for x in rows]),
         "public_host_rows": sorted(os.listdir(os.path.join(J.INV, "e2e", "host_rows")))
         if os.path.isdir(os.path.join(J.INV, "e2e", "host_rows")) else None}
-    res["precondition"] = precondition(rows)
+    res["precondition"] = precondition(rows)                                   # amendment 6 rule 6 as written
+    law = clock_law(rows, cpu)                                               # amendment 8: cycles at base clock
+    res["clock_law"] = law
+    res["precondition_clock"] = precondition(clock_adjust(rows, cpu), scoped={(x["family"], x["cluster"]) for x in law if x["holds"]})
     os.makedirs(os.path.dirname(a.json), exist_ok=True)
     json.dump(res, open(a.json, "w"), indent=1, default=float)
     log("written", a.json)

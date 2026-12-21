@@ -740,3 +740,55 @@ been run. Held-out data stay sealed.
    - Rule 7's order constraints do not involve θ_tok.
 
 Frozen in the commit that adds this amendment. It is not edited afterwards.
+
+## Amendment 8 (2026-12-20): host θ in cycles at the published base clock, and the cw key as a second host-CPU scope, before any host fit is run
+
+**Why.** RESIDUAL_TRIAGE_R4 §0.3 read the residual sign backwards; the correction is exp/r4-cw 64b096644.
+The residual is r = log(sim/measured), so the cw host-critical rows run about 1.42x *faster* than predicted,
+not slower.
+- **Host-share-adjusted ratio:** cw/dgxc is 0.72-0.73. The base-to-base clock ratio (2.1/2.8 GHz) predicts
+  0.75.
+- **A blis-free check agrees.** Matched points with the same image, flags and backends give cw/dgxc TTFT of
+  0.79 (DeepSeek-V4) and 0.76 (MiniMax), while CUDA-graph ITL is about 1.0.
+- So the 1/clock law holds across these two keys.
+- Amendment 6 rule 6 as written forbids moving θ between keys by clock, and its 2σ rule excludes the cw rows.
+  Amendment 7 rule 1 repeats that prohibition, giving as its reason the inverted reading. This amendment
+  replaces both for keys with a tabled base clock. Everything else stands.
+
+**Exposure, declared.** The law was observed on these dev rows before this amendment, by exp/r4-cw and by
+this triage. Reinstating the rows is a scope decision. It is not evidence for any θ value. The leave-one-key-out
+fold (rule 5) is what lets those rows still test something.
+
+1. **Units.** t_host, t_pyop and t_frame, and amendment 7's tokenize term, are `HostCPU`-scoped in cycles. A
+   key's price in µs is cycles / f_base(key), at the published base clock (Intel ARK):
+   - Xeon Platinum 8468: 2.1 GHz;
+   - Xeon Platinum 8562Y+: 2.8 GHz.
+
+   The θ of record (r11a) is read as the 8468 key's price. f_base is a fixed constant of the key and is never
+   fitted. Keys without a tabled base clock stay under amendment 6 rule 6: the SGLang runners (unknown), the nv
+   8480C runners, and the unnamed public hosts.
+2. **Admitting a key.** This replaces rule 6's 2σ exclusion for tabled keys. For each family, take the key's
+   host-critical rows (h ≥ 0.5, one recorded cluster). Their median of exp(-(r - r̃_ref)/h) must lie within
+   ±0.15 in log of f_ref/f_key, where r̃_ref is the family's median r on the reference key; ±0.15 is the
+   stability band of rule 8(a).
+   - Pass: the rows enter clock-adjusted, with r and e moved by h·log(f_ref/f_key). They enter every set of
+     rule 9(b) and the fit.
+   - Fail: they are excluded as under rule 6.
+   - `triage.clock_law` and `triage.clock_adjust` compute this.
+3. **Shared-CPU allocations** (cw at TP2/TP4 after 2026-04-27: 20 and 40 torch threads) are the same key. Their
+   rows are checked against rule 2 as their own subset. A subset that fails the band on its own is excluded.
+4. **Precondition.**
+   - **Rule 9(a) is unchanged: two families.** A second key does not satisfy it. A count error in one family's
+     L6 lowering is multiplied by the same 1/f on every key, exactly as a θ error is, so two keys of one family
+     cannot tell the two apart.
+   - **What a second key adds:**
+     - it moves a row's host part and not its GPU part, so it tests each row's host share (the Euler
+       elasticity) and separates host terms from GPU terms inside a family;
+     - it adds rows to the fit.
+   - **Rule 9(b)** is evaluated over the clock-adjusted rows of every admitted key.
+5. **Gate addition.** Rule 8(a) adds a leave-one-key-out fold. Host θ fitted without one key's rows must predict
+   that key's clock-adjusted median within ±0.15 in log, both ways.
+6. **Supersession.** Amendment 7 rule 1's reason ("the cluster contrast refutes a clock explanation") is
+   withdrawn. Its rule (no cross-key move) is replaced, for tabled keys, by rule 1 here.
+
+Frozen in the commit that adds this amendment. It is not edited afterwards.
