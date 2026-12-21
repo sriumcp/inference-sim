@@ -117,7 +117,7 @@ func TestEachHostActionCountMovesTheLayeredPrice(t *testing.T) {
 		{name: "UpdatePerRequest", mut: func(a *plan.HostActions) { scale(&a.UpdatePerRequest, 3000) }, graph: true, perRequest: true},
 		{name: "Pieces", mut: func(a *plan.HostActions) { a.Pieces *= 3 }},
 		// The replays alone: one driver call per piece, with no glue to scale.
-		{name: "Pieces replays", mut: func(a *plan.HostActions) { a.Pieces *= 3; a.PieceGlue = plan.HostCount{} }, base: func(a *plan.HostActions) { a.PieceGlue = plan.HostCount{} }},
+		{name: "Pieces replays", mut: func(a *plan.HostActions) { a.Pieces *= 20; a.PieceGlue = plan.HostCount{} }, base: func(a *plan.HostActions) { a.PieceGlue = plan.HostCount{} }},
 		{name: "PieceGlue", mut: func(a *plan.HostActions) { scale(&a.PieceGlue, 5) }},
 		{name: "EagerAttention", mut: func(a *plan.HostActions) { scale(&a.EagerAttention, 5) }},
 		{name: "HostCount.Ops", mut: func(a *plan.HostActions) { plus(&a.PieceGlue, 20, 0, 0) }},

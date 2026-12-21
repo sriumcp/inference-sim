@@ -85,7 +85,7 @@ func TestLayeredDSV4StepMatchesTheRound3Recipe(t *testing.T) {
 		if graphed {
 			tol = 0.05
 		}
-		got := mustPrice(t, m, round3Streams, reqs)[0]
+		got := mustPrice(t, m, func(p *plan.PoolPlan) { round3Streams(p); round3Host(p) }, reqs)[0]
 		e := got/want - 1
 		t.Logf("%s B %d %v: got %.1f us want %.1f us (%s, %+.2f%%)", st.Mode, len(st.Batch), st.Batch[:min(2, len(st.Batch))], got*1e6, want*1e6, which, 100*e)
 		if math.Abs(e) > tol {

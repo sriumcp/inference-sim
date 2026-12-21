@@ -7,43 +7,49 @@
   {
    "id": "piecewise.pieces",
    "when": "cudagraph_mode PIECEWISE (or FULL_AND_PIECEWISE for a mixed/prefill step within capture), splitting_ops unset, inductor graph partition off",
-   "count": "2*NL + 1 graph replays per step (NL attention layers)",
+   "count": "NL + 1 graph replays per step (NL attention layers): a layer's split ops form one split group",
    "unit": "t_drv per replay",
    "status": "counted",
    "cite": [
     "vllm/config/compilation.py:971-995 (_attention_ops)",
-    "vllm/config/compilation.py:1357,1385 (unified_kv_cache_update appended as a split op)"
-   ]
+    "vllm/config/compilation.py:1357,1385 (unified_kv_cache_update appended as a split op)",
+    "vllm/compilation/backends.py:562-573 (consecutive splitting ops kept in one subgraph; added with the kv-update split, vLLM #33441, 15f40b20aa)",
+    "vllm/compilation/backends.py:423-460 (_merge_empty_only_subgraphs: MLA's torch.empty between its two split ops folds into the piece before)",
+    "vllm/model_executor/layers/attention/attention.py:612-631 (kv update and attention issued back to back)"
+   ],
+   "note": "was 2*NL + 1 (the recipe's count); re-read at the pin: NL + 1. vLLM codegens the stitching graph (compilation/codegen.py:64-89): pieces are called as __vllm_submods__[i] with no nn.Module lookup, and each split group is inlined as one plain function (1 frame per layer, counted in attn.forward_flashinfer_xqa; not in the recipe's FA pair)"
   },
   {
    "id": "piecewise.piece_glue",
    "when": "every piece boundary in PIECEWISE and in eager torch.compile steps",
    "count": {
     "bindings": 1,
-    "frames": "10-12"
+    "frames": 10
    },
    "unit": "per piece",
    "status": "counted",
-   "note": "matches the recipe's 1 binding + 12 frames per piece (shared.EAGER_COUNTS['piece']); no change",
+   "note": "re-read at the pin with torch 2.14.0 and CPython 3.14: 10 frames, not the recipe's 12; the lowering now states 10",
    "detail": {
     "frames": [
      "CUDAGraphWrapper.__call__",
      "is_forward_context_available",
      "get_forward_context",
-     "BatchDescriptor.__hash__ x2 (frozen slots dataclass: dict `in` + getitem)",
-     "BatchDescriptor.__eq__ x<=2",
+     "BatchDescriptor.__hash__ x2 (frozen slots dataclass; dict `in` then getitem)",
+     "BatchDescriptor.__eq__ x2 (the key is the capture-time object, so identity misses)",
      "get_offloader",
-     "Offloader.sync_prev_onload",
-     "torch CUDAGraph.replay (Python method)",
-     "split GraphModule: nn.Module.__getattr__ for the submodule (1-2)"
+     "NoopOffloader.sync_prev_onload (BaseOffloader.sync_prev_onload, pass)",
+     "torch CUDAGraph.replay (Python method, torch/cuda/graphs.py:691-717@v2.14.0)"
     ],
     "bindings": [
      "CUDAGraph.replay (C++)"
-    ]
+    ],
+    "not_frames": "the piece lookup: codegen calls __vllm_submods__[i] directly (codegen.py:88), and backends.py:748 puts the wrapper in the split module's __dict__"
    },
    "cite": [
-    "vllm/compilation/cuda_graph.py:230-325 (replay path; capture branch not taken)",
-    "vllm/forward_context.py:29-30 (BatchDescriptor)"
+    "vllm/compilation/cuda_graph.py:234-370 (replay path; capture branch not taken)",
+    "vllm/forward_context.py:29-45 (BatchDescriptor)",
+    "vllm/model_executor/offloader/base.py:94-96,124-129",
+    "vllm/compilation/codegen.py:64-89"
    ]
   },
   {
@@ -150,28 +156,98 @@
    "id": "attn.forward_flashinfer_xqa",
    "when": "attention forward outside a FULL graph, FLASHINFER backend on sm90 (XQA decode: can_use_trtllm_attention decode and head_dim in [16,256]); MiniMax-M2.5 TP4 states FLASHINFER + PIECEWISE",
    "count": {
-    "bindings": "~30-35 (estimated)",
-    "frames": "~25-28 (estimated)"
+    "ops": 3,
+    "views": 60,
+    "frames": 61
    },
    "detail": {
-    "frames": [
-     "the 8 wrapper/context frames as attn.forward_fa",
-     "FlashInferImpl.forward",
-     "canonicalize x3",
-     "maybe_quant_query",
-     "_get_trtllm_workspace_buffer",
-     "is_strictly_contiguous x4",
-     "get_xqa_bmm1_scale",
-     "get_flashinfer_layout_string",
-     "flashinfer xqa_batch_decode_with_kv_cache Python wrapper (3-6)"
-    ]
+    "split_group": {
+     "frames": 1,
+     "what": "__vllm_inlined_submods__ function (codegen.py:76-86)"
+    },
+    "attention_half": {
+     "frames": 50,
+     "ops": 1,
+     "views": 58,
+     "frames_list": [
+      "OpOverload.__call__ (torch/_ops.py:910)",
+      "eager_break_during_capture wrapper, BreakableCUDAGraphCapture.current, maybe_transfer_kv_layer wrapper, has_kv_transfer_group, unified_attention_with_output, _resolve_layer_name, get_attention_context, get_forward_context (8)",
+      "FlashInferImpl.forward",
+      "KVCacheLayout.layer_view_order: property, Enum.value (enum.property.__get__ + fget, 2), genexpr (4)",
+      "canonicalize_singleton_dim_strides x3",
+      "Tensor.split + torch._VF VFModule.__getattr__ (2)",
+      "maybe_quant_query + nn.Module.__getattr__ for the _q_scale buffer (2)",
+      "_get_trtllm_workspace_buffer",
+      "is_strictly_contiguous x4",
+      "get_xqa_bmm1_scale, is_quantized_kv_cache, get_kv_quant_mode, get_kv_cache_dtype_handler (dict.get, None), get_q_scale (5)",
+      "get_flashinfer_layout_string + Enum.name x2 (5)",
+      "vllm _lazy_import_wrapper.wrapper (_get_impl functools.cache)",
+      "flashinfer @flashinfer_api(trace=...) at log level 0 returns _auto_dump_wrapper: wrapper, _is_trace_dump_enabled, os.environ.get = Mapping.get, _Environ.__getitem__, encode (KeyError) (5)",
+      "xqa_batch_decode_with_kv_cache",
+      "xqa's own _auto_dump_wrapper (5)",
+      "xqa",
+      "get_xqa_module (_get_xqa_module_cached functools.cache)"
+     ],
+     "ops_list": [
+      "torch.ops.vllm.unified_attention_with_output dispatch"
+     ],
+     "views_list": [
+      "kv_cache.dtype, kv_cache.view(fp8) (2)",
+      "query[:n], output[:n] (2)",
+      "kv_cache.permute",
+      "canonicalize shape reads x3",
+      "_VF.split",
+      "output.dtype (FP4 check)",
+      "query_padded[:d], decode_query.shape (2)",
+      "query.dtype (maybe_quant_query)",
+      "decode_query.contiguous()",
+      "is_strictly_contiguous: is_contiguous, shape, stride x4 (12)",
+      "kv stride(), shape (2)",
+      "output_padded[:d]",
+      "xqa_batch_decode: query.device x2, k_cache.shape x2, query.shape, workspace view, 2 slices, 3 unsqueeze (11)",
+      "xqa: q.shape x3, page_table.shape, k/v dtype x2, output.dtype x3 with q.dtype, transpose x2 (HND), k_cache.dtype x2, torch.device x2, get_xqa_module dtypes x3 (18)"
+     ]
+    },
+    "kv_update_half": {
+     "frames": 10,
+     "ops": 2,
+     "views": 2,
+     "frames_list": [
+      "OpOverload.__call__",
+      "unified_kv_cache_update",
+      "_resolve_layer_name",
+      "get_attention_context",
+      "get_forward_context",
+      "do_kv_cache_update",
+      "Tensor.split + VFModule.__getattr__ (2)",
+      "nn.Module.__getattr__ for _k_scale, _v_scale buffers (2)"
+     ],
+     "ops_list": [
+      "torch.ops.vllm.unified_kv_cache_update dispatch",
+      "key.new_empty(0)"
+     ],
+     "views_list": [
+      "kv_cache.transpose(1, 2)",
+      "_VF.split"
+     ]
+    }
    },
-   "status": "estimated",
+   "status": "counted (line by line at vLLM 3b3ffc977c, FlashInfer 0.7.6.post1 f0f9df2bc4, torch 2.14.0, CPython 3.14 per docker/Dockerfile:26; pure decode, bf16 query, fp8 cache stored as uint8, HND layout, no sinks, no DCP, no output quant, FLASHINFER_LOGLEVEL and FLASHINFER_TRACE_DUMP unset)",
    "cite": [
     "vllm/v1/attention/backends/flashinfer.py:1197-1243,1567-1573 (XQA selected on sm90)",
-    "vllm/v1/attention/backends/flashinfer.py:2613-2700,3086-3230 (forward, XQA decode branch)"
+    "vllm/v1/attention/backends/flashinfer.py:2578-2611,2613-2800,3090-3238,3327-3380",
+    "vllm/model_executor/layers/attention/attention.py:159-171 (scales are buffers),805-878",
+    "vllm/utils/torch_utils.py:114-181,988-990; vllm/v1/kv_cache_layout.py:36-39; vllm/v1/attention/backends/utils.py:287-293; vllm/v1/kv_cache_interface.py:116-148; vllm/config/cache.py:162-168; vllm/utils/flashinfer.py:251-269",
+    "flashinfer 0.7.6.post1: api_logging.py:2228-2373,2400+ (flashinfer_api at level 0 -> _attach_fi_trace); trace/template.py:63-65; decode.py:5483-5680; xqa.py:39-63,66-184,186-458; utils.py:411-416,983-988,1010-1012",
+    "torch v2.14.0: _tensor.py:1054-1073; _VF.py; _ops.py:910-916,1338-1350; nn/modules/module.py:1959-1974",
+    "CPython 3.14: enum.py:186-209,1318-1326; os.py:704-710,786-789; _collections_abc.py:792-797"
    ],
-   "note": "the recipe prices FLASHINFER with the FA count and FA lowering (recipes/vllm-0.35.0.py:585); by count the recipe UNDER-counts MM2.5 TP4 attention host, so A2 is not a count over-statement"
+   "note": "lowered as hostEagerAttentionXQA (engines/vllm/core/lowering/forward.go) for a FLASHINFER plan on sm_90a with an fp8 cache; 124 host units per layer vs the FA pair's 41, so the count is not the source of the MM2.5 TP4 over-pricing: at one price per unit it adds ~15 ms per step",
+   "unit": "per attention layer per step, both split ops plus the split group's inlined function, net of the two launches' own frames (the inner xqa closure, reshape_and_cache_flash's OpOverloadPacket.__call__); a one-request decode has 62 views (canonicalize_singleton_dim_strides reads strides and shape of the [1, H, D] query)",
+   "not_counted": [
+    "tvm_ffi Module attribute lookup for xqa_wrapper and the tensor-to-DLPack conversion (no source here; assumed cached and in C)",
+    "the device_support_pdl / get_device_sm_count / get_compute_capability / _get_xqa_module_cached hits (functools.cache, C)"
+   ]
   },
   {
    "id": "eager_prefill.custom_ops_minimax_m2",
@@ -308,5 +384,5 @@
   }
  ],
  "t_frame_identifiability": "Not from kernel rows: in eager-launch-bound rows bindings and frames co-vary at a fixed ratio per op family (round-3 fit: corr(t_frame, t_pyop) = -0.95, t_frame driven to the 1 ns floor). Identifiable from (1) a CPU-only host microbenchmark on the serving CPU class (HostCPU scope): time a chain of k no-op Python frames and a torch binding on meta/CPU tensors, varying k at fixed bindings; or (2) step rows that differ only in frames, e.g. the same model's PIECEWISE vs FULL decode at equal batch (FULL has no glue), once the trace tier gives exact counts. Either keeps theta hardware-only and passes the invariance test (the counts are engine-version facts, the price per frame is a CPU fact).",
- "a2_verdict": "Counts at the pin match the recipe (piece glue 1+12, FA attention pair ~20+21; FlashInfer-XQA more). MM2.5 TP4 PIECEWISE decode carries ~62 x (41 + 2 x 13) = ~4150 host units; measured ITL 7.9-8.7 ms needs a mean unit price <= ~1.9 us vs t_pyop 2.96 us. The residual is the PRICE per unit (theta HostCPU: frames and metadata bindings are each far cheaper than an aten dispatch), not the count. W4: carry counts in three classes {aten op dispatch, tensor metadata/view binding, Python frame} so HostCPU can price them separately once t_frame is identified (CPU microbenchmark or PIECEWISE-vs-FULL step pairs)."
+ "a2_verdict": "Counts at the pin match the recipe (piece glue 1+12, FA attention pair ~20+21; FlashInfer-XQA more). MM2.5 TP4 PIECEWISE decode carries ~62 x (41 + 2 x 13) = ~4150 host units; measured ITL 7.9-8.7 ms needs a mean unit price <= ~1.9 us vs t_pyop 2.96 us. The residual is the PRICE per unit (theta HostCPU: frames and metadata bindings are each far cheaper than an aten dispatch), not the count. W4: carry counts in three classes {aten op dispatch, tensor metadata/view binding, Python frame} so HostCPU can price them separately once t_frame is identified (CPU microbenchmark or PIECEWISE-vs-FULL step pairs). Re-read (exact counts): pieces are NL + 1 (63 for MM2.5), glue 1 + 10 per piece, FlashInfer-XQA 3 + 60 + 61 per layer; MM2.5 TP4 PIECEWISE decode carries 63 x 11 + 62 x 124 = ~8380 host units, so the measured ITL needs a mean unit price below ~1 us vs t_pyop 2.96 us."
 }

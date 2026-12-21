@@ -90,7 +90,7 @@ func TestOfFillsEverySetting(t *testing.T) {
 	// The NCCL variables the lowering states a transfer for are read from the environment map too.
 	e.Env["NCCL_NVLS_ENABLE"], e.Env["NCCL_MNNVL_ENABLE"] = "0", "1"
 	e.Env["VLLM_ENABLE_GEMM_RS"] = "1"
-	e.Env["VLLM_USE_DEEP_GEMM"], e.Env["VLLM_BLOCKSCALE_FP8_GEMM_FLASHINFER"] = "0", "0"
+	e.Env["VLLM_USE_DEEP_GEMM"], e.Env["VLLM_BLOCKSCALE_FP8_GEMM_FLASHINFER"], e.Env["VLLM_USE_DEEP_GEMM_E8M0"] = "0", "0", "0"
 	e.Env["VLLM_USE_FLASHINFER_SAMPLER"] = "0"
 	e.Env["VLLM_USE_BREAKABLE_CUDAGRAPH"] = "1"
 	e.Env[BeamAlwaysConstrainOutputEnv] = "0"

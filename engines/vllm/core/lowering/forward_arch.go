@@ -37,6 +37,12 @@ type forwardBuilder struct {
 	eagerMin int
 	// mxfp4 is the MXFP4 MoE backend the plan states for the routed experts (selectMXFP4Backend), "" if none.
 	mxfp4 string
+	// arch is the rows' target architecture and kvBytes the KV cache's element bytes (plan.Cache).
+	arch    string
+	kvBytes float64
+	// eagerAttention, when a layer sets it, replaces hostEagerAttention (the FA pair) in the plan's
+	// host actions: the backend's own count of an attention layer's split operations.
+	eagerAttention *plan.HostCount
 }
 
 // join marks the last entry as the start of an overlap region (plan.LoweredLayer.Join).
@@ -157,6 +163,10 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	if router.WeightDType != "fp32" || !fp32GateShapes[[2]int{f.H, router.N}] {
 		return fmt.Errorf("layer 6 (engine lowering): MiniMax-M2's gate (hidden %d, experts %d, weight %q) has no fp32_router_gemm instance", f.H, router.N, router.WeightDType)
 	}
+	actQuant, err := f.tritonActQuant(experts)
+	if err != nil {
+		return err
+	}
 	tp, H, entry := f.tp, f.H, f.entry
 	hq, hk, d := att.NumQHeads/tp, max(att.NumKVHeads/tp, 1), att.HeadDim
 	qkvRow, err := f.fp8BlockLinearRow((hq+2*hk)*d, H)
@@ -172,13 +182,17 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	// Partial rotary: the model's rotary_dim (64, config.json) is not in the catalog graph, so the
 	// rotary prices the full head dim (a graph gap: round 3 reads rotary_dim from config.json).
 	entry(i, plan.RoleRotary, rowInductor, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d}, false, false)
-	entry(i, plan.RoleKVWrite, rowKVWrite, plan.PrimitiveShape{KVHeads: hk, HeadDim: d, Format: bf16Format}, false, false)
-	entry(i, plan.RoleAttention, rowFA3, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d, Window: att.Window, Dtype: plan.DtypeBF16}, false, false)
+	attRow, cache, cacheDtype, err := f.minimaxAttention(d)
+	if err != nil {
+		return err
+	}
+	entry(i, plan.RoleKVWrite, rowKVWrite, plan.PrimitiveShape{KVHeads: hk, HeadDim: d, Format: cache}, false, false)
+	entry(i, plan.RoleAttention, attRow, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d, Window: att.Window, Dtype: cacheDtype}, false, false)
 	entry(i, plan.RoleLinear, oRow, plan.PrimitiveShape{N: H, K: hq * d, Format: fp8BlockFormat}, false, false)
 	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
 	entry(i, plan.RoleGateFP32, rowFP32Router, plan.PrimitiveShape{M: fp32GateMaxTokensSM90, N: router.N, K: H, Format: fp32Format}, false, false)
 	entry(i, plan.RoleExperts, experts, plan.PrimitiveShape{M: ex.TopK, N: expertN, K: H, Experts: ex.Experts, Format: fp8BlockMoEFormat,
-		Heads: routerSigmoidBias, KVHeads: f.ep}, false, false)
+		Heads: routerSigmoidBias, KVHeads: f.ep, HeadDim: actQuant}, false, false)
 	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
 	if f.eagerMin > 0 {
 		// The layer's opaque custom ops run their Python bodies only in an eager step (padded tokens above
@@ -307,6 +321,61 @@ func (f *forwardBuilder) fp8BlockLinearRow(n, k int) (forwardRow, error) {
 		}
 	}
 	return r, nil
+}
+
+// minimaxAttention is MiniMax-M2's attention row and the cache format and type its KV write and attention
+// read. With attention_backend FLASHINFER on sm_90a and an fp8 cache, the decode rows run XQA
+// (flashinfer.py:1197-1248: can_use_trtllm_attention holds on SM90 for decode, vllm/utils/flashinfer.py:
+// 884-931, unless attention_config.use_trtllm_attention is false; head dims 16-256 in steps of 16, :946-947;
+// DCP, which reverts it (:1235-1246), is not in this forward's layouts; FlashInfer's cubins assumed present) on mha_sm90 (flashinfer/xqa.py:385-392@f0f9df2b), and the KV
+// write stores fp8 (reshape_and_cache_flash, flashinfer.py:3370). The prefill rows of that call run
+// FlashInfer's native fp8 prefill, priced by the XQA rule's stand-in (engines/vllm/kernels/xqa). Any other
+// backend, cache or device keeps FA3 over a bf16 cache, as before: FA3 is the backend vLLM selects for this
+// layer by default on SM90, and the bf16-cache and non-XQA FlashInfer kernels are not lowered.
+func (f *forwardBuilder) minimaxAttention(d int) (forwardRow, units.QuantFormat, plan.Dtype, error) {
+	b, err := parseAttentionBackend(f.eng.AttentionBackend)
+	if err != nil {
+		return forwardRow{}, units.QuantFormat{}, "", err
+	}
+	if b == "" {
+		if b, err = parseAttentionBackend(f.eng.AttentionConfigBackend); err != nil {
+			return forwardRow{}, units.QuantFormat{}, "", err
+		}
+	}
+	xqa := b == backendFlashInfer && f.arch == "sm_90a" && f.kvBytes == 1 &&
+		(f.eng.UseTRTLLMAttention == nil || *f.eng.UseTRTLLMAttention) && d >= 16 && d <= 256 && d%16 == 0
+	if xqa {
+		f.eagerAttention = &hostEagerAttentionXQA
+		return rowXQA, fp8CacheFormat, plan.DtypeFP8, nil
+	}
+	return rowFA3, bf16Format, plan.DtypeBF16, nil
+}
+
+// tritonActQuantFused is op/forward/experts ActQuantFused (the plan has no field for it).
+const tritonActQuantFused = 1
+
+// tritonActQuant is the Triton experts entry's activation-quant mode (Shape.HeadDim, op/forward/experts
+// ActQuantFused): fused when DeepGEMM's E8M0 scales are not in use. is_deep_gemm_e8m0_used
+// (vllm/utils/deep_gemm.py:196-217@3b3ffc97) needs DeepGEMM supported (VLLM_USE_DEEP_GEMM, envs.py:1730;
+// the arch, the package and nvcc assumed present, as fp8BlockLinearRow assumes) and VLLM_USE_DEEP_GEMM_E8M0
+// (envs.py:218-220, default on); without them TritonExperts runs silu_and_mul_per_block_quant
+// (experts/triton_moe.py:661-673). 0 for any other experts row.
+func (f *forwardBuilder) tritonActQuant(experts forwardRow) (int, error) {
+	if experts != rowTritonMoE {
+		return 0, nil
+	}
+	dg, err := envOn("VLLM_USE_DEEP_GEMM", f.eng.UseDeepGEMM)
+	if err != nil {
+		return 0, err
+	}
+	e8, err := envOn("VLLM_USE_DEEP_GEMM_E8M0", f.eng.UseDeepGEMME8M0)
+	if err != nil {
+		return 0, err
+	}
+	if dg && e8 {
+		return 0, nil
+	}
+	return tritonActQuantFused, nil
 }
 
 // addBase appends r to the architecture's rows once.

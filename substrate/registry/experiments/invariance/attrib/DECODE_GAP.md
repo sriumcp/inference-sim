@@ -938,3 +938,166 @@ Tests:
   InFlight move, and no price falls.
 
 19 of 19 mutants are killed. The byte gate, the fast path, layeredfast and `substrate/kernel/layered/...` pass.
+
+## 19. MiniMax TP4 small batch: the per-step kernel and host inventory against the pin (exp/r4-minimax, base r4-int cc541e898 + r4-mlp 8c5125c71)
+
+**θ.** Every score here is at the layered core's default θ of record, with no overlay. That θ is `h200-r11a`
+(`substrate/registry/coefficients/layered/h200-r11a.yaml`, sha256 ede85c93fa61b6591e1273cf5f24df648eb3ad978d8954ebebacdd69e1b8e502),
+the only layered set in the registry. It has no `t_frame`, so Python frames are priced at `t_pyop`.
+
+**The premise was an overlay artifact.** The MiniMax TP4 "12-26% under-pricing at c ≤ 4" was measured with a
+`t_frame` = 0.05 µs overlay, a conclusion that was withdrawn. At r11a these cells are heavily over-priced: ITL
+is +68 to +84% before this branch and +63 to +79% after.
+
+**Kernel inventory (no missing GPU work).** The step at b=2 has 1129 launches, 19-20 per layer:
+
+- per-token-group quant plus CUTLASS blockwise GEMM, for each of qkv and o;
+- the Lamport q/k norm;
+- rotary and the KV write;
+- attention;
+- two trtllm AR+add-RMSNorm;
+- `fp32_router_gemm`;
+- the Triton MoE, on the default 16x64x128 config: the H200 file has no E=256 N=384 entry.
+
+Checked launch by launch against vLLM 3b3ffc97, three lowering errors were fixed:
+
+1. On SM90, FLASHINFER with an fp8 cache decodes on XQA (`flashinfer.py:1197-1248,3178-3240`;
+   FlashInfer 0.7.6.post1 `mha_sm90`), not FA3 over a bf16 cache, and the KV write stores fp8.
+2. Naive block assignment runs a one-element `torch.full` in place of `moe_align_block_size`
+   (`fused_moe.py:1798-1808`).
+3. With DeepGEMM's E8M0 scales off, TritonExperts runs the fused `silu_and_mul_per_block_quant`
+   (`triton_moe.py:661-673`).
+
+For fix 1:
+
+- `motifs.KernelXQA` ports round 3's `lower_trtllm` xqa branch.
+- `engines/vllm/kernels/xqa` is the launcher's `nbSubSeqPerSeq` (`mha_sm90.cu:2960-2972`), capped by the
+  block-table tiles carried in the library options.
+- Prefill rows of the same call run FlashInfer's SM90 fp8 prefill, which is not ported. They are priced on
+  FA4's native-fp8 motif as a stated stand-in, and the prefill step moves by under 1%.
+
+**Version.** The cells were measured on v0.21.0 and v0.22.0. There, `supports_trtllm_attention` is SM100-only
+(`vllm/utils/flashinfer.py:335-347@v0.22.0`), so those runs decoded with FlashInfer's native tensor-core decode
+(`flashinfer.py:800-810@v0.22.0`). The lowering follows the pin, XQA. The only MiniMax-M2.5 cell measured at
+the pin (`r4-ci-minimax-m2.5-tp4ep-8192x1024-c128`) uses the default backend, FA3, with expert-parallel CUTLASS
+experts. None of the fixes reaches it, so no pin data validates XQA.
+
+**Where the +70% is (b = 1-4, 1500 keys, the v0.22 1k cell doc).** The step is host-bound. The composer takes,
+per stage, the maximum over resources:
+
+| b | host (ms) | SM (ms) | HBM (ms) | step (ms) | measured ITL (ms) |
+|---|---|---|---|---|---|
+| 1 | 14.07 | 3.09 | 1.73 | 14.00 | - |
+| 2 | 14.15 | 3.10 | 1.96 | 14.06 | 7.90 (c2) |
+| 4 | 14.30 | 2.67 | 3.67 | 14.17 | 8.31 (c4) |
+
+The device sum over launches is 5.5 / 5.8 / 7.1 ms. The host, per step, from the L6 counts times r11a:
+
+| host term | count | price at r11a | total (ms) |
+|---|---|---|---|
+| Python frames | 2802 | `t_pyop` 2.957 µs | 8.28 |
+| framework ops and views | 1491-1569 | `t_pyop` 2.957 µs | 4.4-4.6 |
+| eager launches (attention, KV write, sampler, inputs) | 132 | `t_host` 6.81 µs | 0.90 |
+| graph replays | 125 | driver 3.86 µs | 0.48 |
+
+The 2802 frames are 125 pieces x 12 frames of piece glue, plus 62 layers x 21 frames for the eager attention
+pair. These counts match the pin (`attrib/host_counts_l6.json`: `piecewise.piece_glue`, `attn.kv_cache_update`).
+
+So the excess, about 6 ms of a 14 ms step against measured 7.9-8.7 ms, is the price per Python frame. r11a
+prices a frame as an aten dispatch, because kernel rows cannot separate the two; `host_counts_l6.json`
+`a2_verdict` and `t_frame_identifiability` say the same. It is not a count error and not a kernel. θ is not
+changed here. `t_frame` needs the CPU microbenchmark, or the PIECEWISE-vs-FULL step pairs, that
+`t_frame_identifiability` names.
+
+Kernel prices against the public H200 rows (`aisim-src` h200_sxm), per step:
+
+- **MoE.** Layered is 42.4 / 45.9 / 52.7 µs per layer against measured 26.6 / 39.2 / 56.1 at b = 1/2/4. That
+  is +0.98 / +0.42 / -0.21 ms per step.
+- **Blockwise linears.** About +0.16 ms.
+- **AR+norm.** About +0.09 ms.
+
+None of this is on the critical path at b ≤ 4, because the host bounds the step.
+
+One L6 count is known to be low. The FlashInfer XQA forward runs more Python than the FA pair the lowering
+uses (`attn.forward_flashinfer_xqa`: about 30-35 bindings and 25-28 frames, against the FA forward's 12-16 and
+17-20). That count is estimated, not counted, so it is report-only. Correcting it would raise the host further.
+All counts are pin counts; v0.21/v0.22's piece glue and attention Python are not traced.
+
+**e2e at r11a.** Only the 12 MiniMax TP4 cells move, of the 168 in both cells files (layered core). Their
+errors are ungated, because the cells are not like-for-like for `fuse_minimax_qk_norm`. TTFT and ITL error in
+%, before -> after:
+
+| cell | TTFT | ITL |
+|---|---|---|
+| v0.21 8k c4 | -17.7 -> -16.8 | +68.2 -> +63.4 |
+| v0.21 8k c8 | -19.4 -> -18.6 | +43.6 -> +39.5 |
+| v0.21 8k c16 | -14.2 -> -13.8 | +23.9 -> +20.5 |
+| v0.21 8k c256 | -14.2 -> -19.9 | +5.5 -> -23.5 |
+| v0.22 1k c2 | +42.3 -> +39.1 | +83.9 -> +78.5 |
+| v0.22 1k c4 | +42.2 -> +39.5 | +76.2 -> +71.1 |
+| v0.22 1k c64 | +52.1 -> +75.8 | +8.9 -> +3.3 |
+| v0.22 1k c256 | +43.3 -> +41.4 | -4.3 -> -11.6 |
+| v0.22 8k c1 | -30.7 -> -29.3 | +16.8 -> +13.4 |
+| v0.22 8k c2 | -19.7 -> -17.9 | +77.7 -> +72.6 |
+| v0.22 8k c64 | -8.7 -> -9.9 | +28.0 -> +8.2 |
+| v0.22 8k c128 | -23.4 -> -18.8 | +11.5 -> -10.8 |
+
+The fp8 cache halves the KV bytes, which matters where the device bounds the step (c ≥ 64).
+
+Tests:
+- `TestXQASplitsConserveTheTiles`, `TestXQAReadsOneBytePerCachedElement`, `TestXQARefusesWhatMhaSm90DoesNotRun`.
+- `TestSubSeqsIsTheLaunchersExpression` (differential against the C++).
+- `TestRuleSplitsTheDecodeAndHandsPrefillToTheStandIn`.
+- `TestMiniMaxAttentionRunsXQAWhereFlashInferSelectsIt`, `TestTritonActQuantFollowsDeepGEMME8M0`.
+- `TestMiniMaxFlashInferDecodesOnXQA`.
+- `TestNaiveBlockAssignmentFillsInPlaceOfTheAlignment`, `TestTheFusedActivationQuantReplacesTwoLaunches`.
+
+13 of 13 mutants are killed.
+
+The round-3 Triton parity now excludes the fill launch. The MiniMax experts-role parity bar is 0.07 (it was
+0.05). That bar bounds the layered experts role's graph-mode device time against round 3's per-op price.
+Round 3 never priced the pin's `torch.full`, about 3.1 µs on a 45-60 µs role, +5.4% at worst.
+
+### 19.1 Exact host counts at the pin (fe61162fd), at θ r11a
+
+The host counts were re-read line by line at vLLM 3b3ffc97, FlashInfer 0.7.6.post1, torch 2.14.0 and CPython 3.14.
+Every frame and binding is cited in `host_counts_l6.json`, in `piecewise.pieces`, `piecewise.piece_glue` and
+`attn.forward_flashinfer_xqa`. Three counts change:
+
+| count | before (round 3's recipe) | at the pin |
+|---|---|---|
+| pieces per step | 2·NL + 1 = 125 | NL + 1 = 63: `split_graph` keeps the KV update and the attention in one split group (backends.py:562-573) |
+| glue per piece | 1 op + 12 frames | 1 op + 10 frames: the stitching graph is codegen'd (codegen.py), so there is no `nn.Module` lookup |
+| eager attention per layer, FlashInfer XQA | the FA pair, 20 + 0 + 21 | 3 ops + 60 views + 61 frames |
+
+The XQA count is larger mainly through Python wrappers:
+- FlashInfer's `@flashinfer_api` returns a 5-frame auto-dump wrapper even at log level 0, and it does so twice.
+- Each Enum `.name` or `.value` read costs 2 frames.
+- `is_strictly_contiguous` is called 4 times.
+- The 18 metadata reads in `xqa()`.
+
+A one-request decode adds 2 views; this is not modelled, since `EagerAttention` is plan-wide.
+
+The table below re-scores the MiniMax TP4 cells (ungated) at r11a. ITL is the log-free percentage residual.
+
+| cell | ITL at e690627e0 | ITL at fe61162fd |
+|---|---|---|
+| v0.22 1k c2 | +78.5 | +233.3 |
+| v0.22 1k c4 | +71.1 | +218.2 |
+| v0.22 8k c2 | +72.6 | +222.1 |
+| v0.21 8k c4 | +63.4 | +203.8 |
+| v0.22 8k c1 | +13.4 | +112.1 |
+
+The decode step now carries 63·11 + 62·124 ≈ 8,380 host units. All 8,380 have to fit under the measured 7.9–8.7 ms, which means a mean
+price of about 0.8 µs per unit, against t_pyop = 2.96 µs. Exact counts therefore make the price residual (frames and views
+priced as dispatches) about 3× larger; they do not close it.
+
+Effect on other families:
+- DeepSeek-V4: moves by at most 3.7 points (mostly TTFT, −1.1). Its triage must be re-run on this commit.
+- gpt-oss CI TTFT: about +2.5 points.
+- bytegate goldens: unchanged.
+
+Tests:
+- `TestMiniMaxXQAChargesFlashInfersHostCount`.
+- The round-3 parity tests now run on round 3's counts (`round3Host`).
+- 6 of 6 mutants are killed.

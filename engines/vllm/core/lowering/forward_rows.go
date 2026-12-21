@@ -11,11 +11,11 @@ import (
 // them (substrate/kernel/layered/op/forward/linear FP8Block128; op/forward/experts triton.go):
 // the linear's entry names FlashInfer's swap-AB kernel (M < 32) and lists DeepGEMM and the group
 // quant (M >= 32; scaled_mm/flashinfer.py:298-313@3b3ffc97); the experts list the routing and
-// activation rows.
+// activation rows, and aten for the naive block assignment's torch.full.
 var (
 	rowFP8Linear      = forwardRow{plan.PrimGEMM, "flashinfer", "fp8_blockscale_gemm_sm90[jit]"}
 	fp8LinearRows     = []forwardRow{{plan.PrimGEMM, "deep_gemm", "fp8_gemm_nt[jit]"}, {plan.PrimElementwise, "vllm-csrc", "_C.per_token_group_fp8_quant"}}
-	tritonMoERows     = []forwardRow{rowMoERouting, rowActAndMul}
+	tritonMoERows     = []forwardRow{rowMoERouting, rowActAndMul, rowAten}
 	fp8BlockFormat    = units.QuantFormat{PayloadBits: 8, ScaleBits: 32, BlockElements: 128 * 128}
 	fp8BlockMoEFormat = fp8BlockFormat
 )
