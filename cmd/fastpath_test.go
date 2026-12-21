@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -57,6 +58,27 @@ func TestCheckBuildCommit(t *testing.T) {
 	} {
 		if checkBuildCommit(c[0], c[1]) == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// TestCellFastPathJSONIsTheHarnessForm: a --sims-only line states the fast-path report under the
+// names the Result uses (delta_steps, full_steps, refusals), the form r4fit/fastpath_guard.py
+// reads; under Go's field names the harness would read no fallback at all.
+func TestCellFastPathJSONIsTheHarnessForm(t *testing.T) {
+	b, err := json.Marshal(cellSim{ID: "c", Core: "layered", FastPath: &result.FastPath{FullSteps: 2, Refusals: map[string]int64{"r": 1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		FastPath map[string]any `json:"fast_path"`
+	}
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"delta_steps", "full_steps", "refusals", "window_events", "memo_hits"} {
+		if _, ok := got.FastPath[k]; !ok {
+			t.Errorf("the cell's fast_path has no %q: %s", k, b)
 		}
 	}
 }

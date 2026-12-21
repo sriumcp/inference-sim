@@ -74,6 +74,8 @@ def check_cell(cell, reasons, sha=None):
     fp = cell.get("fast_path")
     if fp is None:
         raise FastPathError(f"{name}: the run states no fast-path report (runtime.fast_path): an old binary?")
+    if "delta_steps" not in fp or "full_steps" not in fp:
+        raise FastPathError(f"{name}: the fast-path report is not in the Result's form (delta_steps, full_steps): {sorted(fp)}")
     refusals = fp.get("refusals") or {}
     if fp.get("full_steps", 0) > 0 and not refusals:
         raise FastPathError(f"{name}: {fp['full_steps']} full steps and no stated reason (a silent fallback)")

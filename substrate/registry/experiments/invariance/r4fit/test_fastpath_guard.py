@@ -22,18 +22,19 @@ class Guard(unittest.TestCase):
     def test_passing_cells(self):
         for cell in [
             {"id": "a", "core": "standard", "fast_path": {"delta_steps": 5, "full_steps": 0}, "simulator": "v0-" + SHA[:12]},
-            {"id": "b", "core": "standard", "fast_path": {"full_steps": 5, "refusals": {self.listed: 1}}},
+            {"id": "b", "core": "standard", "fast_path": {"delta_steps": 0, "full_steps": 5, "refusals": {self.listed: 1}}},
             {"id": "c", "core": "standard", "sim": {"error": "refused"}},
         ]:
             G.check_cell(cell, self.reasons, SHA if "simulator" in cell else None)
 
     def test_refused_cells(self):
         for cell, sha in [
-            ({"id": "u", "core": "layered", "fast_path": {"full_steps": 1, "refusals": {"new": 1}}}, None),
-            ({"id": "s", "core": "standard", "fast_path": {"full_steps": 1}}, None),
+            ({"id": "u", "core": "layered", "fast_path": {"delta_steps": 0, "full_steps": 1, "refusals": {"new": 1}}}, None),
+            ({"id": "s", "core": "standard", "fast_path": {"delta_steps": 0, "full_steps": 1}}, None),
+            ({"id": "g", "core": "standard", "fast_path": {"DeltaSteps": 0, "FullSteps": 1}}, None),
             ({"id": "n", "core": "standard", "sim": {"metrics": {}}}, None),
-            ({"id": "d", "core": "standard", "fast_path": {"delta_steps": 1}, "simulator": "v0-" + SHA[:12] + "+dirty"}, SHA),
-            ({"id": "o", "core": "standard", "fast_path": {"delta_steps": 1}, "simulator": "v0-0123456789ab"}, SHA),
+            ({"id": "d", "core": "standard", "fast_path": {"delta_steps": 1, "full_steps": 0}, "simulator": "v0-" + SHA[:12] + "+dirty"}, SHA),
+            ({"id": "o", "core": "standard", "fast_path": {"delta_steps": 1, "full_steps": 0}, "simulator": "v0-0123456789ab"}, SHA),
         ]:
             with self.assertRaises(G.FastPathError, msg=cell["id"]):
                 G.check_cell(cell, self.reasons, sha)
