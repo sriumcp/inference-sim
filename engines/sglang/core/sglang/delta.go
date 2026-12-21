@@ -94,7 +94,7 @@ func (e *Engine) DeltaReady() bool { return e.DeltaRefusal() == "" }
 // The engine's delta refusals (engine.DeltaRefuser), each a fixed sentence.
 const (
 	RefusePD             = "sglang: P/D node: its peer reads its passes request by request"
-	RefusePipeline       = "sglang: pipeline stages (pp > 1): the host reads each stage's requests"
+	RefusePipeline       = "sglang: pipeline stages (pp > 1): micro-batch lanes are not stated by deltas (the engine builds no pp > 1 pool until the scheduler oracle records event_loop_pp, sglangengine.ppAwaitsOracle)"
 	RefuseNoTotals       = "sglang: the cost model prices no steady decoders from totals (TotalsPricer)"
 	RefuseSpecNotOptedIn = "sglang: speculative decoding and the host does not read steady drafters (SetSpeculativeDeltas)"
 	RefuseNoDraftTotals  = "sglang: speculative decoding and the cost model prices no drafter pass from totals (DraftTotalsPricer)"

@@ -17,6 +17,12 @@ type Differ struct {
 	prevAll    map[string]bool             // every request the previous non-empty batch ran
 	prevSteady map[string]engine.Scheduled // its steady decoders
 	steady     map[engine.BatchID][]string // each batch in flight's steady decoders, ascending
+	// Lanes, above one, states the batches in lanes (engine.SteadyDelta.Lane): the nth non-empty
+	// batch is in lane n mod Lanes, and its steady decoders are those the previous non-empty batch
+	// of its lane ran.
+	Lanes int
+	n     int
+	slots []laneState
 	// Width, above one, states verifies of Width-1 drafts as steady drafters
 	// (engine.SteadyDelta.Width): a drafter is steady again when its Computed advanced by what
 	// its previous result committed (committed, read from Result), and a result covers it when it
@@ -30,6 +36,12 @@ type Differ struct {
 	// either way: List keeps an entry that could be steady listed in batch b (it leaves the steady
 	// set), and Except lists a steady decoder's result that could be covered.
 	List, Except func(id string, b engine.BatchID) bool
+}
+
+// laneState is a lane's previous non-empty batch, as prevAll and prevSteady.
+type laneState struct {
+	all    map[string]bool
+	steady map[string]engine.Scheduled
 }
 
 func steadyEntry(s engine.Scheduled, w int) bool {
@@ -61,6 +73,15 @@ func (d *Differ) Batch(b engine.Batch) engine.Batch {
 		b.Steady = &engine.SteadyDelta{}
 		return b
 	}
+	lane := 0
+	if d.Lanes > 1 {
+		if d.slots == nil {
+			d.slots = make([]laneState, d.Lanes)
+		}
+		lane = d.n % d.Lanes
+		d.n++
+		d.prevAll, d.prevSteady = d.slots[lane].all, d.slots[lane].steady
+	}
 	cur := map[string]engine.Scheduled{}
 	all := map[string]bool{}
 	var rest []engine.Scheduled
@@ -72,7 +93,7 @@ func (d *Differ) Batch(b engine.Batch) engine.Batch {
 		}
 		rest = append(rest, s)
 	}
-	delta := &engine.SteadyDelta{Count: len(cur)}
+	delta := &engine.SteadyDelta{Count: len(cur), Lane: lane}
 	if d.Width > 1 {
 		delta.Width = d.Width
 	}
@@ -94,6 +115,9 @@ func (d *Differ) Batch(b engine.Batch) engine.Batch {
 		}
 	}
 	d.prevAll, d.prevSteady = all, cur
+	if d.slots != nil {
+		d.slots[lane] = laneState{all, cur}
+	}
 	if d.steady == nil {
 		d.steady = map[engine.BatchID][]string{}
 	}
@@ -187,23 +211,17 @@ func NewDeltaFIFO(cfg FIFOConfig) (*DeltaFIFO, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &DeltaFIFO{FIFO: f}, nil
+	df := &DeltaFIFO{FIFO: f}
+	df.differ.Lanes = cfg.Stages
+	return df, nil
 }
 
-// DeltaReady implements engine.DeltaGate: a FIFO split into pipeline stages states its batches in
-// full, since a simulator reads each stage's requests.
-func (f *DeltaFIFO) DeltaReady() bool { return f.cfg.Stages <= 1 }
-
-// RefuseStages is the FIFO's one delta refusal (engine.DeltaRefuser).
-const RefuseStages = "enginetest: pipeline stages: the host reads each stage's requests"
+// DeltaReady implements engine.DeltaGate: a FIFO offers deltas whatever its stages (its batches
+// are stated in lanes, one per stage). It is DeltaRefusal's "".
+func (f *DeltaFIFO) DeltaReady() bool { return true }
 
 // DeltaRefusal implements engine.DeltaRefuser.
-func (f *DeltaFIFO) DeltaRefusal() string {
-	if f.DeltaReady() {
-		return ""
-	}
-	return RefuseStages
-}
+func (f *DeltaFIFO) DeltaRefusal() string { return "" }
 
 // ScheduleDelta implements engine.DeltaScheduler.
 func (f *DeltaFIFO) ScheduleDelta(now engine.Time) (engine.Batch, error) {

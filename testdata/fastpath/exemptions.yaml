@@ -21,20 +21,15 @@ exemptions:
     scenarios:
       - testdata/bytegate/scenarios/sglang-llama-pd-2p2d.yaml
       - testdata/bytegate/scenarios/sglang-llama-pd.yaml
-  - reason: "vllm: pipeline stages (pp > 1): the host reads each stage's requests"
-    ref: "PP on the delta path: RFC docs/rfc-delta-engine-contract.md, merge checklist 'PP on the delta path' (substrate/registry/experiments/invariance/PLAN_R4.md)"
+  - reason: "vllm: pipeline stages (pp > 1) with speculative decoding: the verifies' lanes are not stated by deltas"
+    ref: "PP with speculation on the delta path (pipeline stages without speculation are covered: batches are stated in lanes, engine.SteadyDelta.Lane): a verify's steady drafters carry per-request acceptance carries that the lane trackers do not replay across lanes (SteadyTracker.ResultWith reads drafters from one steady set); RFC docs/rfc-delta-engine-contract.md, merge checklist 'PP on the delta path' (substrate/registry/experiments/invariance/PLAN_R4.md)"
     scenarios:
       - testdata/scenarios/muse-spark/muse-gb200-nvl-pp2tp8-dspark.yaml
-      - testdata/scenarios/muse-spark/muse-gb200-nvl-pp2tp8.yaml
-      - testdata/scenarios/muse-spark/muse-h100-roce-armB.yaml
-      - testdata/scenarios/muse-spark/muse-h100-roce-armB1M.yaml
       - testdata/scenarios/muse-spark/muse-h100-roce-armC-routed.yaml
       - testdata/scenarios/muse-spark/muse-h100-roce-armC.yaml
       - testdata/scenarios/muse-spark/muse-h100-roce-armD.yaml
       - testdata/scenarios/muse-spark/muse-h100-roce-pp2tp8-dspark.yaml
-      - testdata/scenarios/muse-spark/muse-h100-roce-pp2tp8.yaml
       - testdata/scenarios/muse-spark/muse-h200-ib-pp2tp8-dspark.yaml
-      - testdata/scenarios/muse-spark/muse-h200-ib-pp2tp8.yaml
   - reason: "macro windows cover less than window_floor of the events"
     ref: "Precise prefix-cache routing with flow control: each step's KV events reach the router as a cluster event, which ends the window (sim/cluster/macro_step.go inlineObservation runs only scrapes). Cover by running KV-event deliveries in place: RFC docs/rfc-delta-engine-contract.md section 6"
     scenarios:

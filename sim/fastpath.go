@@ -55,6 +55,20 @@ const (
 	RefusalGroupNoRankSteady = "sim: data-parallel group engine states no per-rank steady counts (RankSteady)"
 )
 
+// RefusalDeltasOff: the host runs its engines in full steps (tests only, SetDeltasForTest).
+const RefusalDeltasOff = "sim: delta steps are off (test only)"
+
+// deltasEnabled lets a driver drive an engine that states deltas by them. Only tests turn it off.
+var deltasEnabled = true
+
+// SetDeltasForTest sets whether drivers use an engine's deltas and returns the previous setting.
+// Off, every engine is driven by its full Schedule and Complete: the reference the delta path is
+// compared against. It is for tests that compare a run with and without deltas.
+func SetDeltasForTest(on bool) (previous bool) {
+	previous, deltasEnabled = deltasEnabled, on
+	return previous
+}
+
 // driverFastPath is one driver's counters.
 type driverFastPath struct {
 	// deltaSteps and fullSteps count the forward passes the driver issued as deltas and in full.

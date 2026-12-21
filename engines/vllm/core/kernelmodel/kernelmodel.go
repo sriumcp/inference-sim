@@ -1256,8 +1256,16 @@ func (m *Model) StageTimesOfShapes(reqs []ReqShape) []int64 { return m.StageTime
 // StageTimesOfStep is StageTimesOfShapes for a step that states whether its drafter proposes
 // drafts (StepTimeOfStep).
 func (m *Model) StageTimesOfStep(reqs []ReqShape, skipDrafts bool) []int64 {
-	b := m.replay.tail(kernel.Batch{Reqs: reqs, DecodeThreshold: m.decodeThreshold, SMBudget: m.smBudget,
-		SkipDrafts: skipDrafts})
+	return m.stageTimesOf(m.totalsBatch(reqs, nil, skipDrafts))
+}
+
+// StageTimesOfTotals is StageTimesOfStep for a batch of reqs and the decoders d states by totals.
+func (m *Model) StageTimesOfTotals(reqs []ReqShape, d *kernel.DecodeTotals, skipDrafts bool) []int64 {
+	return m.stageTimesOf(m.totalsBatch(reqs, d, skipDrafts))
+}
+
+func (m *Model) stageTimesOf(b kernel.Batch) []int64 {
+	b = m.replay.tail(b)
 	e := m.k.StepTime(b)
 	total := max(1, ticks(m.stepOf(e)))
 	if len(e.Stages) == 0 {

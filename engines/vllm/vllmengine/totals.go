@@ -100,3 +100,16 @@ func (k kernelPricer) StepClassNanosAcrossDPTotals(ranks []engine.Batch, totals 
 	in, skip := dpShapes(ranks)
 	return k.m.StepClassNanosAcrossDPOfTotals(in, totals, skip)
 }
+
+// StageTimesTotals implements core/vllm.StageTotalsPricer: StageTimes of b's listed requests and
+// the steady decoders d states.
+func (k kernelPricer) StageTimesTotals(b engine.Batch, d *kernel.DecodeTotals) []engine.Duration {
+	in := pooledShapes(b)
+	got := k.m.StageTimesOfTotals(*in, d, b.SkipDrafts)
+	releaseShapes(in)
+	out := make([]engine.Duration, len(got))
+	for i, t := range got {
+		out[i] = engine.Duration(t)
+	}
+	return out
+}

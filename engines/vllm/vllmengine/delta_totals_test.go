@@ -50,7 +50,9 @@ func TestDeltaBatchesPriceAsTheirFullForms(t *testing.T) {
 		// DSpark (a parallel-block drafter) and DeepSeek V4.1's decoder replay, alone and in DP
 		// groups: the drafter's pass and heads, and the replay's rows, priced from totals.
 		"../../../testdata/scenarios/*dspark*.yaml", "../../../examplescenarios/*dspark*.yaml",
-		"../../../testdata/scenarios/*/*dspark*.yaml"} {
+		"../../../testdata/scenarios/*/*dspark*.yaml",
+		// Pipeline stages (pp > 1): batches in lanes, each stage priced from totals.
+		"../../../testdata/scenarios/*/*pp*.yaml", "../../../testdata/scenarios/*/*arm*.yaml"} {
 		m, _ := filepath.Glob(g)
 		for _, p := range m {
 			if !slices.Contains(paths, p) {
@@ -129,7 +131,8 @@ func lockstepPrices(t *testing.T, ref, del engine.Engine, ds engine.DeltaSchedul
 		listed []engine.Scheduled
 	}
 	var q []flight
-	now, next, steadySteps, drafterSteps := engine.Time(0), 0, 0, 0
+	now, next, steadySteps, drafterSteps, laned := engine.Time(0), 0, 0, 0, 0
+	_ = laned
 	for step := 0; step < 100000; step++ {
 		for next < len(arr) && arr[next].at <= now {
 			e1, e2 := ref.Add(arr[next].r, now), del.Add(arr[next].r, now)
@@ -170,6 +173,14 @@ func lockstepPrices(t *testing.T, ref, del engine.Engine, ds engine.DeltaSchedul
 			p2, c2 := del.(engine.ClassPriced).StepTimeClasses(raw)
 			if p1 != p2 || !reflect.DeepEqual(c1, c2) || ref.StepTime(b1) != del.StepTime(raw) {
 				t.Fatalf("at %d: priced %d %v in full, %d %v from totals (%d steady)", now, p1, c1, p2, c2, raw.Steady.Count)
+			}
+			if pl, ok := ref.(engine.Pipelined); ok {
+				if s1, s2 := pl.StageTimes(b1), del.(engine.Pipelined).StageTimes(raw); !reflect.DeepEqual(s1, s2) {
+					t.Fatalf("at %d: stages %v in full, %v from totals (%d steady)", now, s1, s2, raw.Steady.Count)
+				}
+				if len(raw.Steady.Joined) > 0 || raw.Steady.Lane != 0 {
+					laned++
+				}
 			}
 			if f1, f2 := ref.(engine.Flopped).StepFLOPs(b1), del.(engine.Flopped).StepFLOPs(raw); f1 != f2 {
 				t.Fatalf("at %d: %v FLOPs in full, %v from totals", now, f1, f2)

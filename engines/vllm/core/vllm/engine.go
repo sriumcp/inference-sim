@@ -195,6 +195,11 @@ type reqState struct {
 	// steadyComputed is its Computed in the batch it was last steady in.
 	inBatch, steadyIn, joinedIn engine.BatchID
 	steadyComputed              int
+	// running is whether a batch ran the request since it was added or last preempted, and
+	// prefillLen the tokens its last admission had to compute (prompt and the outputs so far): a
+	// decoder is steady under pipeline lanes only past it, where its step samples.
+	running    bool
+	prefillLen int
 	// Under steady drafters (deltaState.width above one): carry is the request's acceptance carry
 	// (engine.SteadyOutcome), stepped at each verify it runs, listed or steady, in verify order;
 	// acc is what its steady verify in batch accOf-1 accepted; since is what the results applied
@@ -724,7 +729,7 @@ func (e *Engine) batchOf(cb core.Batch) (engine.Batch, error) {
 	e.noteLookups(cb)
 	var joined []engine.Scheduled
 	if e.delta.on {
-		e.delta.begin(len(cb.Out.Order))
+		e.delta.begin(len(cb.Out.Order), cb.ID%max(e.pp, 1))
 	}
 	for i, id := range cb.Out.Order {
 		r := cb.Out.Reqs[i]
@@ -733,6 +738,9 @@ func (e *Engine) batchOf(cb core.Batch) (engine.Batch, error) {
 		sc := engine.Scheduled{ID: id, Tokens: n, Computed: computed, PromptLen: len(r.Prompt),
 			Drafts: len(cb.Out.SpecDecode[id])}
 		st := e.reqs[id]
+		if st != nil && !st.running {
+			st.running, st.prefillLen = true, len(r.Prompt)+len(r.Output)
+		}
 		if st != nil && st.lookup.set && !st.lookup.reported {
 			// A lookup vLLM's prefix-cache stats count: at the request's admission with no
 			// computed tokens, when prefix caching is on (record_prefix_cache_stats,
@@ -779,6 +787,7 @@ func (e *Engine) batchOf(cb core.Batch) (engine.Batch, error) {
 	}
 	for _, id := range cb.Out.Preempted {
 		e.reqs[id].preemptions++
+		e.reqs[id].running = false
 	}
 	return b, nil
 }
@@ -858,7 +867,16 @@ func (e *Engine) StageTimes(b engine.Batch) []engine.Duration {
 	if !ok || e.pp <= 1 {
 		return []engine.Duration{total}
 	}
-	st := p.StageTimes(b)
+	var st []engine.Duration
+	if t := e.steadyTotals(b); t != nil {
+		sp, ok := e.pricer.(StageTotalsPricer)
+		if !ok {
+			return []engine.Duration{total}
+		}
+		st = sp.StageTimesTotals(b, t)
+	} else {
+		st = p.StageTimes(b)
+	}
 	if len(st) != e.pp {
 		return []engine.Duration{total}
 	}
