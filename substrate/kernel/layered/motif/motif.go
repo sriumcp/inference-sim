@@ -142,9 +142,14 @@ type MultiCoster interface {
 type Priced struct {
 	// Host runs on HostChannel (Work.HostChannel).
 	Device, Host float64
-	HostChannel  uint8
-	Resource     kernel.Resource
-	Class        kernel.Class
+	// SM is the launch's hold on the device's SMs, in seconds of the whole device: its device time
+	// beyond the per-launch floor times the fraction of the SMs its resident CTAs occupy
+	// (min(1, Grid / (Occ x SMs))). Launches on concurrent streams share the SMs, so a region of
+	// lanes costs at least the sum of its launches' SM (the composer's resource bound).
+	SM          float64
+	HostChannel uint8
+	Resource    kernel.Resource
+	Class       kernel.Class
 }
 
 // Pricer is Price(Work, θ) -> seconds: the one place a work vector meets θ. It reads θ through

@@ -152,8 +152,12 @@ func (Pricer) Price(w motif.Work, env *motif.Env, v *theta.View) motif.Priced {
 	if w.Dep != 0 {
 		dep = w.Dep * v.At(theta.Lat)
 	}
-	device := body + dep + waves*v.At(theta.CCTA) + comm + v.At(theta.TLaunch)
+	launch := v.At(theta.TLaunch)
+	device := body + dep + waves*v.At(theta.CCTA) + comm + launch
 	out.Device, out.Host = device, host
+	// The SMs the launch holds: its resident CTAs (the grid over its occupancy, at most every SM)
+	// for its device time beyond the launch floor, which the front end spends before any CTA runs.
+	out.SM = (device - launch) * math.Min(1, w.Grid/(occ*S))
 	switch {
 	case comm > 0 && comm >= body:
 		out.Resource, out.Class = kernel.ResourceNVLink, kernel.ClassCollectives

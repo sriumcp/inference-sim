@@ -151,7 +151,8 @@ type gridKey struct {
 // priced is one problem's price as composer terms, and what it read.
 type priced struct {
 	device, host float64
-	hostChan     uint8 // motif.HostStep, HostUpdate or HostSerial
+	sm           float64 // the launches' SM holds (motif.Priced.SM)
+	hostChan     uint8   // motif.HostStep, HostUpdate or HostSerial
 	res, class   uint8
 	used         theta.Mask
 	surface      kernel.Trust // the surface's trust where one applied
@@ -190,6 +191,7 @@ func (tk *tokens) groupSegments() {
 		pass, micros int
 		lanes        [compose.MaxLanes]uint64
 		used         uint16
+		sm           uint64
 		classes      string
 	}
 	var at map[key]int
@@ -201,7 +203,7 @@ func (tk *tokens) groupSegments() {
 		}
 		b := &tk.blocks[len(tk.blocks)-1]
 		g := &tk.sums.Segs[i]
-		k := key{pass: ss.pass, micros: ss.micros, used: g.Used}
+		k := key{pass: ss.pass, micros: ss.micros, used: g.Used, sm: math.Float64bits(g.SM)}
 		for l := range g.Lanes {
 			k.lanes[l] = math.Float64bits(g.Lanes[l])
 		}
@@ -914,7 +916,7 @@ func (c *Core) terms(p *op.Problem, pr *priced) []compose.Term {
 	}
 	n := 0
 	if pr.device > 0 || pr.host == 0 {
-		c.pair[0] = compose.Term{Chan: compose.Device, Lane: p.Stream, Resource: pr.res, Class: pr.class, Price: pr.device}
+		c.pair[0] = compose.Term{Chan: compose.Device, Lane: p.Stream, Resource: pr.res, Class: pr.class, Price: pr.device, SM: pr.sm}
 		n = 1
 	}
 	if pr.host > 0 {
@@ -965,6 +967,7 @@ func (c *Core) priceContext(p *op.Problem) (priced, error) {
 			}
 			a.device = memo.Lerp(p.Load.Context, lo, hi, a.device, b.device)
 			a.host = memo.Lerp(p.Load.Context, lo, hi, a.host, b.host)
+			a.sm = memo.Lerp(p.Load.Context, lo, hi, a.sm, b.sm)
 			a.used |= b.used
 			a.surface = worse(a.surface, b.surface)
 			return a, nil
@@ -1038,6 +1041,7 @@ func (c *Core) cost(p *op.Problem, inst facts.Instance, f facts.KernelFacts) (pr
 			return priced{}, fmt.Errorf("layer 3 (cost): one problem's launches put host work on two channels")
 		}
 		out.device += pr.Device
+		out.sm += pr.SM
 		if pr.Host > 0 {
 			out.host += pr.Host
 			out.hostChan = pr.HostChannel
@@ -1062,6 +1066,7 @@ func (c *Core) cost(p *op.Problem, inst facts.Instance, f facts.KernelFacts) (pr
 				return priced{}, fmt.Errorf("layer 3 (surface): kernel %s: factor %v", c.rows[p.Row], factor)
 			}
 			out.device *= factor
+			out.sm *= factor
 			out.surface = sf.Trust()
 		}
 	}
@@ -1124,7 +1129,7 @@ func (e *env) Price(inst facts.Instance) (motif.Priced, error) {
 	if err != nil {
 		return motif.Priced{}, err
 	}
-	return motif.Priced{Device: pr.device, Host: pr.host, HostChannel: pr.hostChan, Resource: compose.Resources[pr.res], Class: compose.Classes[pr.class]}, nil
+	return motif.Priced{Device: pr.device, Host: pr.host, SM: pr.sm, HostChannel: pr.hostChan, Resource: compose.Resources[pr.res], Class: compose.Classes[pr.class]}, nil
 }
 
 // worse is the less trusted of a and b (the higher rank; a on a tie).

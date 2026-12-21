@@ -12,7 +12,9 @@
 //   - the device chain is a sequence of segments (one model layer of the plan, with every
 //     primitive and micro-batch the layer runs), each a set of terms on device lanes (streams).
 //     Lanes of one segment overlap, so a segment costs the maximum over its lanes of each lane's
-//     sum, and segments run one after another: the chain is Σ over segments of max over lanes
+//     sum, and at least, when it has more than one lane, the sum of its terms' holds on the SMs
+//     (Term.SM: concurrent kernels share the SMs, so overlap cannot exceed what they leave free);
+//     segments run one after another: the chain is Σ over segments of max over lanes
 //     (never max over lanes of Σ, which would overlap every layer with every other). Shared-expert
 //     overlap, DeepEP's communication beside compute and two-batch overlap are lanes of a segment;
 //   - the host channel and the update channel are asynchronous and step-wide: their terms are
@@ -93,13 +95,15 @@ func ClassIndex(c kernel.Class) (uint8, error) {
 
 // Term is one priced term: its channel, its lane (Device terms), the resource and class it
 // reports under (indices into Resources and Classes) and its price in seconds (non-negative,
-// finite).
+// finite). SM is a device term's hold on the SMs in seconds of the whole device (motif.Priced.SM;
+// non-negative, finite, 0 elsewhere).
 type Term struct {
 	Chan     Channel
 	Lane     uint8
 	Resource uint8
 	Class    uint8
 	Price    float64
+	SM       float64
 }
 
 // Check refuses a term that names no channel, lane, resource or class, or whose price is not
@@ -108,15 +112,16 @@ func (t Term) Check() {
 	if t.Chan >= numChannels || t.Lane >= MaxLanes || int(t.Resource) >= len(Resources) || int(t.Class) >= len(Classes) {
 		panic(fmt.Sprintf("compose: term %+v names no channel, lane, resource or class", t))
 	}
-	if !(t.Price >= 0) || math.IsInf(t.Price, 0) {
+	if !(t.Price >= 0) || math.IsInf(t.Price, 0) || !(t.SM >= 0) || math.IsInf(t.SM, 0) {
 		panic(fmt.Sprintf("compose: term %+v is not a finite non-negative price", t))
 	}
 }
 
-// Segment is one segment's device lane sums, and the lanes used.
+// Segment is one segment's device lane sums, the lanes used, and its device terms' SM holds.
 type Segment struct {
 	Lanes [MaxLanes]float64
 	Used  uint16
+	SM    float64
 }
 
 // Sums are a part of a program summed ahead: per segment its lanes; per stage its channels and
@@ -156,6 +161,7 @@ func (s *Sums) Add(seg, stage int, t Term) {
 	if t.Chan == Device {
 		s.Segs[seg].Lanes[t.Lane] += t.Price
 		s.Segs[seg].Used |= 1 << t.Lane
+		s.Segs[seg].SM += t.SM
 	} else {
 		s.Stage[stage].Chan[t.Chan] += t.Price
 	}
@@ -170,7 +176,8 @@ func (s *Sums) Add(seg, stage int, t Term) {
 type Program struct {
 	lane     [MaxLanes]float64
 	used     uint16
-	open     bool // a segment or stage has terms
+	sm       float64 // the open segment's SM holds
+	open     bool    // a segment or stage has terms
 	device   float64
 	ch       [numChannels]float64
 	no       float64
@@ -199,6 +206,7 @@ func (p *Program) add(t Term) {
 	if t.Chan == Device {
 		p.lane[t.Lane] += t.Price
 		p.used |= 1 << t.Lane
+		p.sm += t.SM
 	} else {
 		p.ch[t.Chan] += t.Price
 	}
@@ -218,6 +226,7 @@ func (p *Program) AddSegment(s *Sums, seg int, first bool) {
 		p.lane[l] += g.Lanes[l]
 	}
 	p.used |= g.Used
+	p.sm += g.SM
 	if first {
 		st := &s.Stage[s.SegStage[seg]]
 		for c := Host; c < numChannels; c++ {
@@ -236,6 +245,7 @@ func (p *Program) AddSegmentLanes(s *Sums, seg int) {
 		p.lane[l] += g.Lanes[l]
 	}
 	p.used |= g.Used
+	p.sm += g.SM
 	p.open = true
 }
 
@@ -256,6 +266,7 @@ func (p *Program) AddTimes(t Term, n float64) {
 	if t.Chan == Device {
 		p.lane[t.Lane] += t.Price
 		p.used |= 1 << t.Lane
+		p.sm += t.SM
 	} else {
 		p.ch[t.Chan] += n * t.Price
 	}
@@ -278,44 +289,47 @@ func (p *Program) AddTotals(s *Sums) {
 	p.hasRes |= s.HasRes
 }
 
-// EndSegment closes the open segment: its cost is the max over its used lanes.
+// EndSegment closes the open segment: its cost is the max over its used lanes, bounded below by
+// its SM holds when more than one lane is used (segmentCost).
 func (p *Program) EndSegment() {
 	if p.used != 0 {
-		m, first := 0.0, true
-		for u := p.used; u != 0; u &= u - 1 {
-			v := p.lane[bits.TrailingZeros16(u)]
-			if first {
-				m, first = v, false
-			} else {
-				m = math.Max(m, v)
-			}
-		}
-		p.device += m
+		p.device += p.segmentCost()
 	}
 	if p.open {
 		p.stageHas = true
 	}
-	p.lane, p.used, p.open = [MaxLanes]float64{}, 0, false
+	p.lane, p.used, p.sm, p.open = [MaxLanes]float64{}, 0, 0, false
 }
 
-// EndSegmentTimes closes the open segment as n identical segments: n times the max over its lanes.
+// EndSegmentTimes closes the open segment as n identical segments: n times its cost.
 func (p *Program) EndSegmentTimes(n float64) {
 	if p.used != 0 {
-		m, first := 0.0, true
-		for u := p.used; u != 0; u &= u - 1 {
-			v := p.lane[bits.TrailingZeros16(u)]
-			if first {
-				m, first = v, false
-			} else {
-				m = math.Max(m, v)
-			}
-		}
-		p.device += n * m
+		p.device += n * p.segmentCost()
 	}
 	if p.open {
 		p.stageHas = true
 	}
-	p.lane, p.used, p.open = [MaxLanes]float64{}, 0, false
+	p.lane, p.used, p.sm, p.open = [MaxLanes]float64{}, 0, 0, false
+}
+
+// segmentCost is the open segment's cost: the max over its used lanes, the streams overlapping;
+// with more than one lane, at least the sum of its terms' SM holds (resource conservation: the
+// kernels share the device's SMs, so no overlap makes the segment shorter than the SM time they
+// need). One lane is its sum, whose terms' holds never exceed it.
+func (p *Program) segmentCost() float64 {
+	m, first := 0.0, true
+	for u := p.used; u != 0; u &= u - 1 {
+		v := p.lane[bits.TrailingZeros16(u)]
+		if first {
+			m, first = v, false
+		} else {
+			m = math.Max(m, v)
+		}
+	}
+	if bits.OnesCount16(p.used) > 1 {
+		m = math.Max(m, p.sm)
+	}
+	return m
 }
 
 // EndStage closes the open segment and the open stage; an empty stage is dropped.
