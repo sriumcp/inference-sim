@@ -314,3 +314,61 @@ func TestDSV4MarlinAndIndexerScoringOverlapNoSideStream(t *testing.T) {
 		}
 	}
 }
+
+// dropSideStreams removes every Forward entry on an auxiliary stream: the step as its default stream
+// alone would run it (the critical stream of each region, with the side work gone).
+func dropSideStreams(p *plan.PoolPlan) {
+	out := p.Forward[:0]
+	for _, l := range p.Forward {
+		if l.Stream == 0 {
+			out = append(out, l)
+		}
+	}
+	p.Forward = out
+}
+
+// GIVEN DeepSeek-V4-Pro at TP 8 on the layered core and uniform decode steps across both stream
+// thresholds of the pin (the shared expert's aux stream at <= 256 padded tokens, the attention input
+// GEMMs' at <= 1024: forward_dsv4.go)
+// WHEN the step is priced as lowered, with its side-stream work dropped (the default stream alone),
+// and with every entry put on the default stream (serial)
+// THEN no step is faster than its default stream alone or slower than its serial sum (overlap only
+// hides side work, never default-stream work, and never costs more than running it in series); below
+// the shared expert's threshold the overlap is strict (a step that hides nothing has lost its side
+// streams); and above it the shared expert's lane prices as the default stream to the bit (vLLM runs
+// it inline, runner/shared_experts.py:130-140@3b3ffc97), while at or below it moving that lane onto the
+// default stream makes the step slower.
+func TestDSV4StepLiesBetweenItsDefaultStreamAndItsSerialSum(t *testing.T) {
+	m := openDSV4(t, dsv4ScenarioDoc)
+	sizes := []int{1, 8, 64, 200, 256, 257, 300, 512}
+	var steps [][]ReqShape
+	for _, b := range sizes {
+		steps = append(steps, uniformDecodes(b, 1500))
+	}
+	now := mustPrice(t, m, nil, steps...)
+	alone := mustPrice(t, m, dropSideStreams, steps...)
+	serial := mustPrice(t, m, func(p *plan.PoolPlan) { eachEntry(p, "", func(l *plan.LoweredLayer) { l.Stream = 0 }) }, steps...)
+	sharedInline := mustPrice(t, m, func(p *plan.PoolPlan) {
+		eachEntry(p, "", func(l *plan.LoweredLayer) {
+			if l.Stream != 0 && l.StreamMaxTokens == 256 {
+				l.Stream = 0
+			}
+		})
+	}, steps...)
+	for i, b := range sizes {
+		t.Logf("B %d: default stream %.1f us, step %.1f us, serial %.1f us", b, alone[i]*1e6, now[i]*1e6, serial[i]*1e6)
+		if now[i] < alone[i]*(1-1e-12) || now[i] > serial[i]*(1+1e-12) {
+			t.Errorf("B %d: %.1f us outside [default stream %.1f, serial %.1f]", b, now[i]*1e6, alone[i]*1e6, serial[i]*1e6)
+		}
+		if b <= 256 {
+			if !(now[i] < serial[i]) {
+				t.Errorf("B %d: %.1f us, no overlap against serial %.1f us", b, now[i]*1e6, serial[i]*1e6)
+			}
+			if !(sharedInline[i] > now[i]) {
+				t.Errorf("B %d: the shared expert inline %.1f us is not slower than on its stream %.1f us", b, sharedInline[i]*1e6, now[i]*1e6)
+			}
+		} else if sharedInline[i] != now[i] {
+			t.Errorf("B %d (above 256): the shared expert's lane moves the step (%.3f vs %.3f us)", b, sharedInline[i]*1e6, now[i]*1e6)
+		}
+	}
+}
