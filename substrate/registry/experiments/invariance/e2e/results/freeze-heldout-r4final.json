@@ -1,0 +1,68 @@
+{
+ "record": "round 4 held-out freeze (PREREG3 amendments 4, 5.5, 10, M; PLAN_R4 Endgame)",
+ "frozen_at": "2026-12-21T23:43:04+00:00",
+ "code_commit": "b751f56c1c8c812c27e504e402009d7c46b4a377",
+ "dev_rescore_head_pushed": "5a3bb4eda0ba10c7af15fc55a888239049917929",
+ "scorer_commit": "same as code_commit (blis score built at that commit, --expect-commit)",
+ "theta_V0": {
+  "file": "substrate/registry/coefficients/layered/h200-r12m.yaml",
+  "sha256": "025b4c1f9951db07ef141ea12067705161b49f276510a4289f505c2ed26f8c94",
+  "note": "layered default; frames priced at t_pyop"
+ },
+ "theta_V1": {
+  "overlay": "substrate/registry/experiments/invariance/theta/v1-tframe",
+  "file": "substrate/registry/experiments/invariance/theta/v1-tframe/coefficients/layered/h200-tframe.yaml",
+  "sha256": "c9354168bea4314420280bcb6acd5e6827c348e92156ffab67f77109ca2731bf",
+  "note": "V0 plus t_frame 0.75 us (amendment 4), selected by --registry-overlay; lowering and every other term identical"
+ },
+ "cells": {
+  "cells_heldout": {
+   "file": "substrate/registry/experiments/invariance/e2e/cells_heldout.yaml",
+   "sha256": "c8e13ddd1d00f994a41e0e1f6ef4c314ed0be8729f9506b3dcb3847fcbb55ce0"
+  },
+  "cells_r4_heldout": {
+   "file": "substrate/registry/experiments/invariance/e2e/cells_r4_heldout.yaml",
+   "sha256": "d202438bd86ea5d4a59cdc9545029b66f3bbd8cf1d669c9f74604f25130e68c6"
+  },
+  "cells_r4_hw_heldout": {
+   "file": "substrate/registry/experiments/invariance/e2e/cells_r4_hw_heldout.yaml",
+   "sha256": "ce765fbdedd304fef617c5945eca6c13d8ae40c3be2d80bd441e38f08dffd304"
+  }
+ },
+ "derived_settings": {
+  "file": "substrate/registry/experiments/invariance/e2e/derived_settings.yaml",
+  "sha256": "795b663e6c2b5562a9a3fa4139b73141bbdd7b9f4ab875c5d244fa67d36dedac"
+ },
+ "measured_inputs": {
+  "inferencex_rows": {
+   "source": "sim/score/testdata/r3-heldout-input.json.gz (source inferencex cells, {cells:{id:rows}})",
+   "file_sha256": "ec349e985d60585b7fbba5ba035e335311a288045f0e621a6196dd755436601d",
+   "input_sha256": "20d07abb5a6e119b7b7c721658960598e292a06e3cec6658684de7392df64388"
+  },
+  "sglang_rows": {
+   "builder": "w5/sgl_rows.py with the dev-role filter changed to heldout* and held-out model labels added (glm-5.2-fp8, minimax-m2.5, laguna-s-2.1-nvfp4); data ~/.cache/blis-invariance/r4data",
+   "file_sha256": "9f5e6ab3f51d7e5bb96c95e96003d70db2bd4384a4366ac5479ec6ef4f02dcdc",
+   "builder_sha256": "aafdf1181a851fb7df57bf008a89dcab0c5768bcd44757535fb236ce4c5fce3a"
+  },
+  "vllm_ci_perf_dir": {
+   "dir": "dev raw perf-eval cache plus perf_zai-org__GLM-5.3-Flash.json fetched 2026-12-21 from ci.vllm.ai/api/perf",
+   "dir_sha256": "37e9250170b9674d89e958e0fc35bd26914534b091b42fb65e8c09f776a5f359"
+  },
+  "inferencex_server_logs": {
+   "dir": "serverlogs_heldout (72 records of cells_heldout, fetched with e2e/diagnostic/fetch_logs.py; logs only, no metrics)",
+   "dir_sha256": "92b3ae77fe03abb4d1c8cbd077e0330841e2007c1ba03d17b5886083cee83780",
+   "n": 72
+  }
+ },
+ "like_for_like_rules_in_force": [
+  "DESIGN_R4 8.5 classification (identical/expressed/irrelevant/unexpressible/mismatch; unexpressible or mismatch cells are unscored)",
+  "PREREG3 amendment 10 rule 1 (a,b,c) with errata 1 and 2: invalid measured runs left unscored under every core",
+  "amendment 10 rule 2: renderer_num_workers 1 below v0.35.0",
+  "amendment 10 rule 3: resolved_facts classifications",
+  "amendment M: Marlin lockstep form on by default (theta h200-r12m)",
+  "amendment 4 rule 3 adoption of V1: mean of four pooled medians lower AND no metric worse by more than its floor"
+ ],
+ "procedure": "blis score --split heldout --freeze <this file> --cores standard,layered on a detached snapshot of code_commit, V0 run then V1 run (overlay) in one session; no re-run",
+ "hw_heldout": "cells_r4_hw_heldout.yaml is not scored: B200 has no theta or freeze (PREREG3 A3: sealed to a later round), H100 cells are ungated diagnostics with no H100 theta in the registry",
+ "note": "Written before any held-out measured value was read."
+}
