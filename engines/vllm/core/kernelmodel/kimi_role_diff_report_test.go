@@ -175,8 +175,8 @@ func TestKimiHummingRows(t *testing.T) {
 					continue
 				}
 				for _, d := range h.Detail(t, []op.Problem{pr}) {
-					fmt.Printf("tokens %5d N %4d K %4d tile %v stages %d ctas %d -> %7.1f us (HBM %.0f MB, L2 %.0f MB, TC/CTA %.2f GF)\n",
-						n, pr.Desc.Shape.N, pr.Desc.Shape.K, d.Instance.Tile, d.Instance.Stages, d.Instance.Algo, d.Price.Device*1e6, d.Work.HBM/1e6, d.Work.L2/1e6, d.Work.TCBF16/1e9)
+					fmt.Printf("tokens %5d N %4d K %4d tile %v stages %d ctas %d cfg %d warps %d units %.0f chain %.0f gdep %.0f -> %7.1f us (HBM %.0f MB, L2 %.0f MB, TC/unit %.2f GF)\n",
+						n, pr.Desc.Shape.N, pr.Desc.Shape.K, d.Instance.Tile, d.Instance.Stages, d.Instance.Algo, d.Instance.Config, d.Instance.Warps, d.Work.Units, d.Work.UChain, d.Work.UGdep, d.Price.Device*1e6, d.Work.HBM/1e6, d.Work.L2/1e6, d.Work.TCBF16/1e9)
 				}
 			}
 			break

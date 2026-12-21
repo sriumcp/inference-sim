@@ -544,6 +544,48 @@ Open, in order:
 
 No pricing change yet, so nothing is rescored.
 
+**Fix: each consumer warpgroup's fragment chain (Layer 3, `motif/moe/humming.go`).** Occupancy is as priced:
+`__launch_bounds__(kNumThreads, kNumCtasPerSm)` (humming.cuh:32, humming_ws.cuh:31) caps the registers so that the
+selected CTA count fits, and that count is the selector's smem-checked choice. The wheel ships no GEMM cubin (NVRTC JIT),
+so no compiled facts exist. For bf16 activations the wgmma is RS: weights are dequantized into registers, and partial
+accumulators are promoted only for activations below 16 bits (`final_regs_c_index`, wgmma.cuh:257-261).
+
+Both loops run each 16-wide fragment (kWarpIters = block_k / 16, context.cuh:96) as issue, `wgmma_wait<0>`, then dequant of
+the next fragment (humming_ws.cuh:180-216, `MMA::run`). One warpgroup's drain is overlapped only by its CTA's other
+consumer warpgroups and by the SM's other CTAs. The motif now prices one consumer warpgroup as the unit:
+
+- its share of the tensor and dequant work;
+- one `t_chain` per fragment;
+- the epilogue's 4 barrier rounds per tile (pipeline.cuh:66-106; kOutputRows = block_m, storage.cuh:157);
+- without warp specialization, the loop-start barrier and 2 dependent trips per tile.
+
+L4 states `HummingWarpSpec`. No new constant; θ is untouched.
+
+Chord rows, measured / layered µs per layer:
+
+| tokens | gate_up | down |
+|---|---|---|
+| 1024 | 307 / 231 (0.75) | 208 / 126 (0.60) |
+| 2048 | 373 / 249 (0.67) | 311 / 200 (0.64) |
+| 4096 | 603 / 587 (0.97) | 520 / 386 (0.74) |
+| 8192 | 1071 / 1073 (1.00) | 956 / 593 (0.62) |
+| 16384 | 2064 / 2098 (1.02) | 1842 / 1135 (0.62) |
+
+Before the fix these ratios were 0.43-0.69. Tests: `TestHummingPricesEachWarpgroupsFragmentChain` and
+`TestHummingInstanceStatesWarpSpecialization`, with 8 of 8 mutants killed. The byte gate and the fast-path gate pass.
+
+Rescore, median |err| TTFT / ITL / TPOT / tput:
+
+- Kimi CI: 45.3 / 19.6 / 18.9 / 36.0 -> 38.7 / 19.3 / 14.4 / 28.9 (today's core: 11.7 / 3.2 / 15.5 / 3.8).
+- gpt-oss IX and CI, DeepSeek-V4: 0 cells move (they run Marlin, a separate motif).
+- SGLang Kimi: unaffected by construction (`fused_marlin_moe`).
+
+Still open:
+- down at about 0.62;
+- gate_up at 1024-2048 tokens, about 0.7: memory-bound, 4 consumer warpgroups;
+- decode: w13 runs the mma.sync 8x128 schedule, and the table has no TP8 decode row to test it;
+- Kimi ITL at -19%.
+
 **RESUME (exp/r4-kimi).** Base: r4-int 0c71141a4.
 
 Established:
