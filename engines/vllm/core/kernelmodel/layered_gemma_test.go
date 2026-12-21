@@ -54,7 +54,10 @@ pools:
 //   - attention: the d 512 fp8-KV dequant path runs compensated fp8 MMAs (the query and the
 //     probabilities each split into a high and a residual e4m3 term, so QK and PV each run twice;
 //     PV as synchronous commit groups folded into O; VFA flash_fwd_sm90.py:3123-3259), where round 3
-//     priced one PV pass (attribution A7, a Layer 3 fix);
+//     priced one pass of each (attribution A7, a Layer 3 fix); both math warp-groups still compute
+//     the whole S, as round 3 priced it, so the QK runs four times per tile and the tensor work is
+//     twice round 3's (6d against 3d per key and row), plus the dequant chains and the split's
+//     conversions: at most 2.75x round 3's attention;
 //   - the q/k/v norm + rotary: the catalog graph has no partial_rotary_factor (round 3 read 0.25 from
 //     config.json for the full layers), so the layered core reads the full head dim's cos/sin there;
 //   - the sampler: at temperature 1 the pin launches no temperature kernel (states.py:108-119@3b3ffc97),
@@ -66,15 +69,16 @@ func TestLayeredGemma4RolesMatchTheRound3Ops(t *testing.T) {
 	round3Cublas(t)
 	roleParity(t, r3.LoadFile(t, "r3_gemma4_fixture.json.gz"), gemmaScenarioDoc, gemmaRoleOps,
 		map[string]float64{plan.RoleQKVNormRope + " G": 0.01, plan.RoleSampler + " G": 0.30, plan.RoleSampler + " H": 0.25,
-			plan.RoleKVWrite + " H": 18, plan.RoleAttention + " G": 1.2})
+			plan.RoleKVWrite + " H": 18, plan.RoleAttention + " G": 1.75})
 }
 
 // GIVEN round 3's frozen step prices of Gemma 4 31B at TP 1 (31 batches: decode, prefill, mixed)
 // WHEN the engine builds the layered core for the same deployment and prices each batch
-// THEN every step is within 1% of round 3's or above it, and at most 12% above: the roles above
-// compose to the recipe's step; the sampler's temperature kernel is the only deviation that removes
-// work, and the others add it (the compensated fp8 attention passes, up to +10% on long-context
-// decodes; the attention split op's host work, which binds a short piecewise prefill).
+// THEN every step is within 1% of round 3's or above it, and a full-graph step at most 25% above:
+// the roles above compose to the recipe's step; the sampler's temperature kernel is the only
+// deviation that removes work, and the others add it (the compensated fp8 attention passes, up to
+// +20% on long-context decodes, where the d 512 layers' attention is most of the step; the
+// attention split op's host work, which binds a short piecewise prefill).
 func TestLayeredGemma4StepMatchesTheRound3Recipe(t *testing.T) {
 	fx := r3.LoadFile(t, "r3_gemma4_fixture.json.gz")
 	dir := t.TempDir()
@@ -104,7 +108,7 @@ func TestLayeredGemma4StepMatchesTheRound3Recipe(t *testing.T) {
 		e := got/st.T - 1
 		t.Logf("%s B %d: got %.1f us want %.1f us (%+.2f%%)", st.Mode, len(st.Batch), got*1e6, st.T*1e6, 100*e)
 		worst = math.Min(worst, e)
-		if e > 0.12 && st.Mode == "FULL" {
+		if e > 0.25 && st.Mode == "FULL" {
 			t.Errorf("%v: %+.2f%% above round 3", st.Batch[:1], 100*e)
 		}
 	}

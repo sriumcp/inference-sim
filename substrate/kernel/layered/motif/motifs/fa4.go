@@ -45,8 +45,8 @@ const (
 // request, N head dim, Groups Hq<<16|Hkv, In the cache type (fp8), Flags FlagGraph and the window}.
 // A head dim above 256 runs two math warp-groups per 64 rows and one dependent round trip per wave
 // per tile (3 per wave); the fp8 MMAs read one byte per K and V element, the query one (native) or
-// two bytes. Round 3 priced the d 512 QK twice (qk_mult 2, "both warp-groups compute S"); at the
-// pin the second pass is the query's residual term of the compensated dequant path, below.
+// two bytes. Both warp-groups compute the whole S there (round 3's qk_mult 2), and on the dequant
+// path each also runs the query's residual term: the QK runs four times per tile (below).
 func FA4(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	b, sq, sk, d := s.Batch, s.M, s.K, s.N
 	hq, hkv := Heads(&s)
@@ -73,9 +73,21 @@ func FA4(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, 
 	causal := sq > 1 && wl < 0
 	big := d > fa4BigHeadDim
 	nwg := BM / fa4WGRows
+	// sWG is how many math warp-groups compute each S tile. Above head dim 256 the QK tiled MMA is
+	// laid out (1, 2, 1) over a tile_n-wide S (flash_fwd_sm90.py:182-193@8bfb566): one fp8 atom
+	// (64 x tile_n x 32, cutlass v4.7.1 hopper_helpers.py make_trivial_tiled_mma) spans the whole
+	// S, so both warp-groups compute all of it. Each needs whole S rows: the softmax reduces
+	// within a warp-group only (softmax.py:184-189,274@8bfb566), and each warp-group's PV reads the
+	// full P from its own registers for its half of O (RS PV, asserted for the dequant path at
+	// :111-114; no sP is allocated). So the QK, the softmax and the probabilities' split run once
+	// per warp-group; round 3 priced the same duplication (qk_mult 2, _arch_gemma4.py:126,
+	// lower_attention.py:991-1002). The O rescale and the PV fold touch each warp-group's half of
+	// O only, so they are not duplicated.
+	sWG := int64(1)
 	qkMult, pvMult := int64(1), int64(1)
 	if big {
-		nwg *= 2 // atom_layout_n 2: two warp-groups split S's columns (flash_fwd_sm90.py:183-191)
+		nwg *= 2
+		sWG = 2
 	}
 	// The fp8-KV dequant path (a bf16 query on the fp8 cache) runs compensated fp8 MMAs: the query
 	// split into an e4m3 high and residual term (both through QK), the probabilities likewise
@@ -87,8 +99,9 @@ func FA4(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, 
 	if dequant {
 		qkMult, pvMult = 2, 2
 		chain = 1 + 2*min(fa4PVHalf, d)/fa4PVCols
-		extraCC = fa4PSplitOps*BM*BN + 2*BM*d
+		extraCC = sWG*fa4PSplitOps*BM*BN + 2*BM*d
 	}
+	qkMult *= sWG
 	hu, pg := hq, int64(1)
 	if pack {
 		hu, pg = hkv, g
@@ -126,9 +139,9 @@ func FA4(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, 
 	m := motif.NewWork()
 	m.Grid, m.Occ, m.Units = float64(units), 1, float64(units)
 	m.TCFP8 = float64(2*BM*BN*(qkMult*d+pvMult*d)) * itMean
-	m.CC = float64(5*BM*BN+BM*d+extraCC) * itMean
+	m.CC = float64(sWG*5*BM*BN+BM*d+extraCC) * itMean
 	m.UChain = float64(chain) * itMean
-	m.SFU = float64(BM*BN) * itMean
+	m.SFU = float64(sWG*BM*BN) * itMean
 	m.Skew = skew
 	m.HBM, m.L2, m.Dep = hbm, l2, float64(dep)
 	m.ILP = float64(max(nwg, 1))
