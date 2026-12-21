@@ -172,3 +172,37 @@ func TestFramesPriceAtTFrameOnlyWhenThetaHasIt(t *testing.T) {
 		t.Errorf("t_frame = t_pyop: %.17g vs V0 %.17g", b, a)
 	}
 }
+
+// GIVEN launches of one shape on more or fewer CTAs WHEN priced THEN each launch's SM hold is its
+// device time beyond the launch floor scaled by the share of the SMs its resident CTAs occupy: a
+// launch filling every SM (grid >= occupancy x SMs) holds them for all of that time; a grid of
+// half the SMs at occupancy 1, or of every SM at occupancy 2, holds half; the hold never exceeds
+// the device time; and the zero Work holds nothing.
+func TestSMHoldIsTheResidentShareOfTheDeviceTime(t *testing.T) {
+	th, err := theta.Resolve(layeredtest.Theta(t), theta.Target{Chip: layeredtest.Chip(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := &motif.Env{Chip: layeredtest.Chip(t), SMs: 132}
+	price := func(w motif.Work) motif.Priced { v := th.Read(); return waves.Pricer{}.Price(w, env, &v) }
+	v := th.Read()
+	floor := v.At(theta.TLaunch)
+	for _, tc := range []struct {
+		grid, occ, share float64
+	}{
+		{264, 1, 1}, {132, 1, 1}, {66, 1, 0.5}, {132, 2, 0.5}, {33, 1, 0.25}, {1, 8, 1.0 / (8 * 132)},
+	} {
+		w := motif.NewWork()
+		w.Grid, w.Units, w.Occ, w.HBM, w.L2, w.UChain = tc.grid, tc.grid, tc.occ, 4e7, 4e7, 3
+		p := price(w)
+		if want := (p.Device - floor) * tc.share; rel(p.SM, want) > 1e-12 {
+			t.Errorf("grid %v occ %v: hold %g, want %g", tc.grid, tc.occ, p.SM, want)
+		}
+		if p.SM > p.Device || p.SM <= 0 {
+			t.Errorf("grid %v occ %v: hold %g outside (0, device %g]", tc.grid, tc.occ, p.SM, p.Device)
+		}
+	}
+	if p := price(motif.Work{}); p.SM != 0 {
+		t.Errorf("zero Work holds %g", p.SM)
+	}
+}

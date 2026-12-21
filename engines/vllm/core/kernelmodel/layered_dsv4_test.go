@@ -52,10 +52,14 @@ func openDSV4(t *testing.T, doc string) *Model {
 // (31 batches: decode, prefill, mixed): v0.25.1's, whose kernels the port lowers, and v0.21.0's,
 // the one branch that counts the eager forward's Python host work (compilation mode NONE)
 // WHEN the engine builds the layered core for the same deployment and prices each batch
-// THEN, on round 3's stream structure (round3Streams), a graph-replayed decode, or an eager step whose
-// device time exceeds v0.21.0's host time, is within 1% of v0.25.1's step (the roles compose to the recipe's step, side streams overlapping
-// within each op as round 3's per-op max); a host-bound eager step is within 1.5% of v0.21.0's,
-// whose two extra RMSNorm calls a layer the pin fuses into mHC (about 1.0% of the step).
+// THEN, on round 3's stream structure (round3Streams), an eager step whose device time exceeds
+// v0.21.0's host time is within 2.5% of v0.25.1's step (1% before DECODE_GAP §15; the composer's
+// SM bound now keeps an 8192-token prefill's aux-stream kernels from overlapping kernels that fill
+// the SMs); a host-bound eager step is within 1.5% of v0.21.0's, whose two extra RMSNorm calls a
+// layer the pin fuses into mHC (about 1.0% of the step); and a graph-replayed decode departs from
+// round 3 by at most 5%, where §15 corrects round 3 against measured timelines: FlashMLA's
+// per-split fixed work, which round 3 omitted, makes every decode of at most 16 requests slower
+// than round 3's, and the combine no longer reads splits of requests the scheduler leaves whole.
 func TestLayeredDSV4StepMatchesTheRound3Recipe(t *testing.T) {
 	round3Attributions(t)
 	v25 := r3.LoadFile(t, "r3_dsv4_pro_fixture.json.gz").Configs[0].Steps
@@ -73,15 +77,22 @@ func TestLayeredDSV4StepMatchesTheRound3Recipe(t *testing.T) {
 			}
 			reqs = append(reqs, kernel.ReqShape{Scheduled: b[0], Computed: b[1], PromptLen: prompt})
 		}
-		want, tol, which := st.T, 0.01, "v0.25.1"
+		want, tol, which := st.T, 0.025, "v0.25.1"
 		if st.Mode == "EAGER" && v21[i].H > st.T {
 			want, tol, which = v21[i].T, 0.015, "v0.21.0"
+		}
+		graphed := st.Mode != "EAGER"
+		if graphed {
+			tol = 0.05
 		}
 		got := mustPrice(t, m, round3Streams, reqs)[0]
 		e := got/want - 1
 		t.Logf("%s B %d %v: got %.1f us want %.1f us (%s, %+.2f%%)", st.Mode, len(st.Batch), st.Batch[:min(2, len(st.Batch))], got*1e6, want*1e6, which, 100*e)
 		if math.Abs(e) > tol {
 			t.Errorf("%s B %d %v: %+.2f%% from round 3's %s step", st.Mode, len(st.Batch), st.Batch[:min(2, len(st.Batch))], 100*e, which)
+		}
+		if graphed && len(st.Batch) <= 16 && !(e > 0) {
+			t.Errorf("%s B %d: %+.2f%% from round 3, yet round 3 omits FlashMLA's per-split fixed work", st.Mode, len(st.Batch), 100*e)
 		}
 	}
 }
@@ -370,5 +381,44 @@ func TestDSV4StepLiesBetweenItsDefaultStreamAndItsSerialSum(t *testing.T) {
 		} else if sharedInline[i] != now[i] {
 			t.Errorf("B %d (above 256): the shared expert's lane moves the step (%.3f vs %.3f us)", b, sharedInline[i]*1e6, now[i]*1e6)
 		}
+	}
+}
+
+// GIVEN DeepSeek-V4-Pro at TP 8 on the layered core, and the same plan with each C4 attention
+// input GEMM on its third stream (indexer weights_proj, cuBLAS) copied once more, onto a stream of
+// its own beside it, or onto the default stream
+// WHEN uniform decode steps are priced
+// THEN at batch 1, where the region's kernels hold few SMs, the copy beside hides under the
+// critical lane and the step does not move, while the copy inline lengthens it; at batch 256,
+// where the region's kernels already hold more SM time than its critical lane lasts, the copy
+// beside lengthens the step as much as inline does (concurrent kernels share the SMs: the
+// composer's resource bound, compose.Program.segmentCost; which stream runs it no longer matters).
+func TestDSV4SideStreamKernelsShareTheSMs(t *testing.T) {
+	m := openDSV4(t, dsv4ScenarioDoc)
+	steps := [][]ReqShape{uniformDecodes(1, 1000), uniformDecodes(256, 1000)}
+	copies := func(stream int) func(*plan.PoolPlan) {
+		return func(p *plan.PoolPlan) {
+			out := make([]plan.LoweredLayer, 0, len(p.Forward)+64)
+			for _, l := range p.Forward {
+				out = append(out, l)
+				if l.Stream == 2 && l.Role == plan.RoleLinear {
+					c := l
+					c.Stream, c.Join = stream, false
+					out = append(out, c)
+				}
+			}
+			p.Forward = out
+		}
+	}
+	now := mustPrice(t, m, nil, steps...)
+	beside := mustPrice(t, m, copies(5), steps...)
+	inline := mustPrice(t, m, copies(0), steps...)
+	t.Logf("step: as lowered %.1f / %.1f us, copy beside %.1f / %.1f us, copy inline %.1f / %.1f us",
+		now[0]*1e6, now[1]*1e6, beside[0]*1e6, beside[1]*1e6, inline[0]*1e6, inline[1]*1e6)
+	if beside[0] != now[0] || !(inline[0] > now[0]) {
+		t.Errorf("batch 1: copy beside %.3f us, inline %.3f us; want the plan's %.3f us and above it", beside[0]*1e6, inline[0]*1e6, now[0]*1e6)
+	}
+	if !(beside[1] > now[1]) || math.Abs(beside[1]-inline[1]) > 1e-12*inline[1] {
+		t.Errorf("batch 256: copy beside %.3f us, want above the plan's %.3f us and equal to inline %.3f us", beside[1]*1e6, now[1]*1e6, inline[1]*1e6)
 	}
 }

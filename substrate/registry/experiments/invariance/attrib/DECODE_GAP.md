@@ -618,3 +618,88 @@ tensor-bound roles is not one role's lowering. It looks like the sustained-load 
 rows) does not carry: compare `cw` in RESIDUAL_TRIAGE_R4 (1.4x slower than published clocks predict). That is θ's layer
 (exp/r4-hostid), not a lowering fix. Humming has no kernel rows and FA3-MLA has none either. One row of each at these shapes
 would decide it. No pricing change here, so no golden moves.
+
+## 15. DeepSeek-V4 decode against measured per-kernel timelines: SM sharing and FlashMLA's split cost (exp/r4-dsv4c, base r4-int 7762be413)
+
+Evidence: OperatorX H200 run 44435746862 (`/api/v1/operatorx/runs/44435746862`, sha256 2c53c645af37d5d3…, as
+TRACE_SURVEY_R4 K1). It covers DeepSeek-V4-Pro `layers.1.attn` (C128) and the C4 layer at TP8 and ctx 1024. Results 1751,
+1756, 1761, 1765 and 1770 are C128 at B 1-256; results 596-615 are C4. The image is v0.33.0, and its kernel names match the
+pin. Read as untrusted data. Two caveats: the harness runs `enforce_eager` (host launch spacing shows in the timeline), and it
+flushes L2 before each replay. Layered prices are graph-mode, per layer, from the r3 harness on the lowered plan.
+
+**1. Side streams (Layer 3, composer).** A segment's lanes overlap, but its kernels share the SMs. A segment with more than
+one lane now costs at least the sum of its launches' SM holds (`compose.Program.segmentCost`). A hold is a launch's device
+time beyond `t_launch` times the share of the SMs its resident CTAs take, min(1, Grid / (Occ x SMs)) (`waves.Price`,
+`motif.Priced.SM`). The rule uses θ and the work vector only. Every multi-lane family gets it: DSV4 attention and shared
+expert, Nemotron's expert streams, DeepEP or TBO lanes. A single lane is unchanged by construction.
+
+The input-GEMM region does not cost its serial sum. Measured / layered before / after, in µs:
+
+| region | B 1 | B 16 | B 256 |
+|---|---|---|---|
+| C128 input GEMMs (layered serial 26.1 at B 1) | 18.8 / 16.1 / 16.1 | 19.1 / 16.2 / 16.2 | 30.7 / 21.5 / 21.8 |
+| C4 input GEMMs (layered serial 45.3 at B 1) | 28.1 / 16.1 / 16.1 | 29.1 / 16.2 / 16.2 | 53.8 / 21.5 / 32.4 |
+
+- **C128 overlaps** as priced. Its kernels run at 1.0-1.3x their isolated rows (OperatorX `gemm_deepseek_v4`). The 2.7 µs
+  left over is the eager gap before the swapAB launch, plus per-kernel price.
+- **C4 at B <= 16 is a residency limit, not an SM-time limit.** Its SM holds add up to only 9 µs. The cuBLAS kernels hold an
+  SM each: 168 registers x 384 threads fills the register file. The measured grids exceed the layered ones (4x24 = 96 CTAs
+  against 64), so the region's CTAs exceed 132. The first-in-first-out (FIFO) CTA dispatcher then serializes the region.
+  At B 16, the second compressor waits for SMs and the quantizer queues behind it, and the region costs 29 µs. That needs
+  L4 cuBLAS tile fidelity and a residency list schedule (§13's `residency_sim.py` on corrected grids). It is open.
+- **C4 at B >= 64** is where the SM-time bound binds, and it closes a third of the gap at B 256.
+
+**2. FlashMLA sparse decode (Layer 3, `motif/csa` `FMLADecode`).** At the pin (FlashMLA b18ed744; `csrc/api/sparse_decode.cpp`
+sha256 4586e4b1…, `get_decoding_sched_meta.cu` 3f148618…), the SM90 kernel is persistent over num_sm_parts = SMs / head
+blocks. Its tile scheduler charges `fixed_overhead_num_blocks = 5` blocks of work to every split (`Decode_Sm90_Impl::get_meta`,
+:167-173). That charge stands for the split's prologue, the scheduler-metadata and Q loads, the per-request length and index
+loads, and the output and LSE store with its `tma_store_wait`.
+
+The old motif spread blocks over CTAs as independent units and charged no split cost. The motif now runs the scheduler's
+greedy partition (`fmlaPartition`). The kernel lasts as its most loaded partition, (blocks + 5 x splits) block works, each
+priced as a block. The combine reads splits only for requests that were split; unsplit requests' CTAs return after reading
+the split count (combine.cu:64-69). Measured / layered before / after, in µs (decode kernel + combine; the per-step planner
+is excluded):
+
+| | B 1 | B 4 | B 16 | B 64 | B 256 |
+|---|---|---|---|---|---|
+| C128 | 19.1 / 8.8 / 16.3 | 19.1 / 8.8 / 16.3 | 19.4 / 9.7 / 17.2 | 21.0 / 17.7 / 18.5 | 40.0 / 28.9 / 32.6 |
+| C4 | 19.0 / 9.5 / 17.0 | 19.1 / 9.5 / 17.0 | 26.4 / 11.2 / 18.7 | 35.9 / 26.6 / 23.1 | 67.7 / 44.1 / 42.4 |
+
+The measured decode kernel is flat at B 1-16 (one block per partition, 16.2-17.0 µs), and the motif is now flat there too.
+At B 64 the old motif's combine read 25 MB of splits that the kernel never writes: no request is split there. Dropping those reads moves C4 B 64 away from measured (26.6 to 23.1 against 35.9), because they had been covering part of the per-block shortfall below.
+
+Large C4 batches remain short, at about 1.6 µs per block priced against about 3.9 measured. The per-block rate is open: the
+DSV4 extra-cache gather and the dequant on the producer warpgroup.
+
+**Whole attention layer, measured / layered before / after, in µs:**
+
+| | B 1 | B 256 |
+|---|---|---|
+| C128 | 79.6 / 68.6 / 76.2 | 173.5 / 140.1 / 144.1 |
+| C4 | 102.8 / 83.6 / 91.1 | 232.4 / 183.1 / 199.3 |
+
+**Rescore** (median |err| TTFT / ITL / TPOT / tput, dev cells, Kimi IX held out):
+
+| family | before | after |
+|---|---|---|
+| IX deepseek-v4-pro (21 cells) | 5.6 / 14.4 / 10.6 / 12.3 | 5.6 / 12.5 / 9.8 / 11.1 |
+| IX gpt-oss-120b (40), minimax-m2.5 (6); CI gemma-4, gpt-oss, kimi-k2.5 | — | unchanged to the printed digit |
+
+DSV4 c1 ITL goes from -11.5 to -7.8 (TP8 1k) and from -14.2 to -10.6 (TP8 8k). Three DSV4 cells move up by 1-5 points: TP8 1k
+c4 (+2.1 to +5.7), 8k c16 (+2.6 to +3.7), and DP8-EP 8k c16 TPOT (+12.0 to +17.0). Each now prices FlashMLA's measured split
+cost. The family median improves.
+
+**Tests** (all mutation-checked: 11 of 11 mutants killed):
+- `TestOverlappingLanesCostAtLeastTheirSMHolds`, plus the SM bound in the composer's reference rule and in the Sums law;
+- `TestSMHoldIsTheResidentShareOfTheDeviceTime`;
+- `TestFlashMLAPartitionIsTheTileSchedulers`;
+- `TestFlashMLADecodeChargesEverySplitsFixedWork`;
+- `TestDSV4SideStreamKernelsShareTheSMs`: a copied aux GEMM hides at B 1 and costs as much as inline at B 256.
+
+`TestLayeredDSV4StepMatchesTheRound3Recipe` is restated with these departures:
+- graph decodes are within 5% of round 3, and above it at B <= 16, because round 3 omitted the split work;
+- device-bound eager steps are within 2.5%: the SM bound adds 2% to the 8192-token prefill;
+- host-bound eager steps are unchanged, within 1.5%.
+
+R10 holds: today's core is untouched.

@@ -380,10 +380,64 @@ func ConvertIndex(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelF
 	return append(dst, w), nil
 }
 
+// fmlaFixedBlocks is FlashMLA's fixed work of one split, in blocks of 64 top-k tokens: the SM90
+// sparse decode's DecodeImplMeta.fixed_overhead_num_blocks (Decode_Sm90_Impl::get_meta,
+// csrc/api/sparse_decode.cpp:167-173 at vllm-project/FlashMLA b18ed744, the pin's
+// cmake/external_projects/flashmla.cmake). The tile scheduler charges it to every split it cuts
+// (get_mla_metadata_kernel, smxx/decode/get_decoding_sched_meta/get_decoding_sched_meta.cu): a
+// split's prologue, Q load, per-request index and length loads, and its output and LSE store.
+const fmlaFixedBlocks = 5
+
+// fmlaPartition is get_mla_metadata_kernel's greedy partition of b requests of nb blocks each over
+// parts SM partitions, each request and split charged fixed blocks: the partitions that receive
+// work, the largest load of one partition (its blocks plus fixed blocks per split it runs), the
+// splits in all and the requests split across partitions, and the most splits of one request.
+func fmlaPartition(b, nb, parts, fixed int64) (working, load, splits, splitReqs, maxSplits int64) {
+	payload := cdiv(b*(nb+fixed), parts) + fixed
+	req, blk, nsplit := int64(0), int64(0), int64(0)
+	for i := int64(0); i < parts && req < b; i++ {
+		rem, segs, blocks := payload, int64(0), int64(0)
+		for req < b {
+			left := nb - blk
+			if rem >= left+fixed { // the rest of the request
+				rem -= left + fixed
+				segs++
+				blocks += left
+				if nsplit+1 > 1 {
+					splitReqs++
+				}
+				maxSplits = max(maxSplits, nsplit+1)
+				req, blk, nsplit = req+1, 0, 0
+				continue
+			}
+			if rem-fixed > 0 { // part of it
+				blk += rem - fixed
+				blocks += rem - fixed
+				segs++
+				nsplit++
+			}
+			break
+		}
+		if blocks > 0 {
+			working++
+			splits += segs
+			load = max(load, blocks+fixed*segs)
+		}
+	}
+	return working, load, splits, splitReqs, maxSplits
+}
+
 // FMLADecode (lower_sparse.fmla_sparse_decode, s_q 1) and its combine. Shape: M decode rows, N the
 // top-k tokens each row attends (window and compressed, each rounded up to 64), K the qk head dim,
 // Groups the padded heads (64 or 128), Batch the cache bytes per token; Load.Context is not read:
 // the unique KV tokens ride in Coll.Bytes (a count). FlagGraph.
+//
+// The kernel is persistent over num_sm_parts partitions (SMs / head blocks); the tile scheduler
+// gives each partition a run of blocks, cutting requests into splits (fmlaPartition). A CTA runs
+// its partition's blocks one after another, so the kernel lasts as its most loaded partition: its
+// blocks and, per split, the fixed work the scheduler charges (fmlaFixedBlocks), each priced as a
+// block's work. The combine reads the splits of the requests that were split; a request in one
+// split is written by the decode kernel, and its combine CTAs return after reading the split count.
 func FMLADecode(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	b, kt, dqk, hp, bpt, kvu := s.M, s.N, s.K, s.Groups, s.Batch, s.Coll.Bytes
 	if b <= 0 || kt <= 0 || dqk <= fmlaRope || (hp != 64 && hp != 128) || bpt <= 0 {
@@ -391,41 +445,36 @@ func FMLADecode(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFac
 	}
 	hb := hp / fmlaBlock
 	nblk := max(cdiv(kt, fmlaBlock), 1)
-	units := b * hb * nblk
 	parts := max(int64(env.SMs)/hb, 1)
-	grid := hb * parts
-	gath := units * fmlaBlock * bpt
+	working, load, splits, splitReqs, maxSplits := fmlaPartition(b, nblk, parts, fmlaFixedBlocks)
+	gath := b * hb * nblk * fmlaBlock * bpt
 	hbm := min(gath, kvu*bpt) + b*hp*(dqk*2+fmlaDV*2)
 	w := motif.NewWork()
-	w.Grid, w.Units = float64(min(grid, units)), float64(units)
-	w.TCBF16 = float64(2 * fmlaBlock * fmlaBlock * (dqk + fmlaDV))
-	w.CC = float64(fmlaBlock*fmlaBlock*fmlaDecodeCC*fmlaDeqDen*hb+fmlaDeqNum*fmlaBlock*(dqk-fmlaRope)) / float64(fmlaDeqDen*hb)
-	w.SFU = fmlaBlock * fmlaBlock
+	w.Grid, w.Units = float64(hb*working), float64(hb*working)
+	ld := float64(load) // block works on the critical CTA
+	w.TCBF16 = ld * float64(2*fmlaBlock*fmlaBlock*(dqk+fmlaDV))
+	w.CC = ld * float64(fmlaBlock*fmlaBlock*fmlaDecodeCC*fmlaDeqDen*hb+fmlaDeqNum*fmlaBlock*(dqk-fmlaRope)) / float64(fmlaDeqDen*hb)
+	w.SFU = ratio(ld, fmlaBlock*fmlaBlock, 1)
 	w.ILP = float64(dqk+fmlaDV) / float64(dqk+fmlaDV/2)
-	w.UChain = 1
-	w.HBM = float64(hbm)
+	w.UChain = ld
+	w.HBM = float64(hbm + splits*hp*fmlaDV*4)
 	w.L2 = float64(max(gath, hbm))
 	w.Graph = motifs.Graph(&s)
 	dst = append(dst, w)
-	// combine: splits per row = the parts sharing it.
-	used := min(parts, nblk*b)
-	split := int64(0)
-	if used > b {
-		split = 1
-	}
-	spr := math.Max(float64(used)/float64(b), 1)
+	// combine: one CTA per request and 8 heads; the split requests' CTAs merge their splits.
 	c := motif.NewWork()
 	cg := b * cdiv(hp, combineHeads)
 	c.Grid, c.Units = float64(cg), float64(cg)
 	c.Occ = 8
-	c.HBM = float64(b*hp*fmlaDV*4*min(parts, nblk)*split + b*hp*fmlaDV*2)
-	c.L2 = c.HBM
-	c.CC = ratio(spr, combineHeads*fmlaDV*2, 1)
-	c.SFU = ratio(spr, combineHeads, 1)
-	if spr > 1 {
+	c.Dep = 1 // the split count
+	if splitReqs > 0 {
+		spr := math.Max(float64(maxSplits), 1)
+		c.HBM = float64((splits-(b-splitReqs))*hp*fmlaDV*4 + splitReqs*hp*fmlaDV*2)
+		c.CC = ratio(spr, combineHeads*fmlaDV*2, 1)
+		c.SFU = ratio(spr, combineHeads, 1)
 		c.UGdep = spr + 1
 	}
-	c.Dep = 1
+	c.L2 = c.HBM
 	c.Graph = motifs.Graph(&s)
 	return append(dst, c), nil
 }

@@ -407,3 +407,16 @@ not a MiniMax count error. cw is not 1/clock (published clocks predict cw faster
 excluded. Amendment 7 (tokenize term, exp/r4-hostlow) is committed. Waits on exp/r4-moe (stripes + DeepSeek-V4
 overlap) and a second step-host family (MiniMax TP8-EP after exp/r4-hostlow's counts). Re-run triage.py
 (--no-build reuses the sims memo after a docs-only commit) and fit only when §0 of the report shows "holds".
+
+## DSV4c RESUME (exp/r4-dsv4c; base fork/exp/r4-int 7762be413)
+
+Done (DECODE_GAP §15). Composer: a segment with more than one lane costs at least its launches' SM holds (`motif.Priced.SM`,
+`compose.Program.segmentCost`). FlashMLA SM90 sparse decode: the tile scheduler's partition, with 5 blocks of fixed work per
+split, and a combine that reads only split requests. DSV4 IX median ITL / TPOT / tput: 14.4 / 10.6 / 12.3 -> 12.5 / 9.8 / 11.1.
+No other family moves.
+
+Open:
+1. C4 input GEMMs at B <= 16 (28 µs measured, 16 priced): CTA residency. cuBLAS's measured grids are 96 CTAs, and L4 picks 64;
+   the CTAs hold an SM each. Next: cuBLAS tile fidelity, then a residency list schedule.
+2. FlashMLA C4 per-block rate at large B (about 1.6 µs priced, 3.9 measured).
+3. OperatorX attention rows are eager; graph-mode rows would remove the host-spacing caveat.

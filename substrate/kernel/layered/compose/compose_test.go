@@ -38,17 +38,20 @@ func (s step) program() *Program {
 }
 
 // ref evaluates the rule as the package documents it, naively: per stage, max(Σ over segments of
-// max over used lanes, Σ host, Σ update) + Σ serial; NoOverlap the sum of every term.
+// max over used lanes (at least the segment's Σ SM holds when it uses more than one lane), Σ host,
+// Σ update) + Σ serial; NoOverlap the sum of every term.
 func ref(s step) (overlap, noOverlap float64) {
 	for _, st := range s {
 		var dev, host, upd, ser float64
 		for _, seg := range st {
 			lanes := map[uint8]float64{}
+			sm := 0.0
 			for _, t := range seg {
 				noOverlap += t.Price
 				switch t.Chan {
 				case Device:
 					lanes[t.Lane] += t.Price
+					sm += t.SM
 				case Host:
 					host += t.Price
 				case Update:
@@ -60,6 +63,9 @@ func ref(s step) (overlap, noOverlap float64) {
 			m := 0.0
 			for _, v := range lanes {
 				m = math.Max(m, v)
+			}
+			if len(lanes) > 1 {
+				m = math.Max(m, sm)
 			}
 			dev += m
 		}
@@ -79,8 +85,13 @@ func randomStep(r *rand.Rand) step {
 				if r.IntN(3) == 0 {
 					ch = Channel(1 + r.IntN(3))
 				}
+				price := r.Float64() * 1e-4
+				var sm float64
+				if ch == Device && r.IntN(2) == 0 { // a launch's hold on the SMs is at most its price
+					sm = price * math.Min(1, 1.5*r.Float64())
+				}
 				s[i][j] = append(s[i][j], Term{Chan: ch, Lane: uint8(r.IntN(4)), Resource: uint8(r.IntN(len(Resources))),
-					Class: uint8(r.IntN(len(Classes))), Price: r.Float64() * 1e-4})
+					Class: uint8(r.IntN(len(Classes))), Price: price, SM: sm})
 			}
 		}
 	}
@@ -205,12 +216,13 @@ func TestEstimateIntoAllocatesNothing(t *testing.T) {
 	}
 }
 
-// GIVEN a term that names no channel, lane, resource or class, or a price that is negative, NaN
-// or infinite WHEN added THEN the composer refuses it.
+// GIVEN a term that names no channel, lane, resource or class, or a price or SM hold that is
+// negative, NaN or infinite WHEN added THEN the composer refuses it.
 func TestRefusesBadTerms(t *testing.T) {
 	for name, term := range map[string]Term{
 		"lane": {Lane: MaxLanes}, "channel": {Chan: numChannels}, "resource": {Resource: uint8(len(Resources))},
 		"class": {Class: uint8(len(Classes))}, "negative": {Price: -1}, "nan": {Price: math.NaN()}, "inf": {Price: math.Inf(1)},
+		"negative sm": {SM: -1}, "nan sm": {SM: math.NaN()}, "inf sm": {SM: math.Inf(1)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			defer func() {
@@ -278,6 +290,50 @@ func TestSumsComposeAsTheirTerms(t *testing.T) {
 		want, wantNo := c.Seconds(&direct)
 		if math.Abs(got-want) > 1e-12*want || math.Abs(gotNo-wantNo) > 1e-12*wantNo {
 			t.Fatalf("trial %d: sums %v/%v, terms %v/%v", trial, got, gotNo, want, wantNo)
+		}
+	}
+}
+
+// GIVEN two kernels on two streams of one segment, each 10 us long WHEN each holds every SM for 8
+// of them THEN they cannot overlap past the SM time they need: the segment costs 16 us, not 10;
+// WHEN each holds half the SMs THEN they overlap fully (10 us); a single lane is its sum whatever
+// its holds; and a segment repeated n times (EndSegmentTimes) costs n times the bounded segment.
+func TestOverlappingLanesCostAtLeastTheirSMHolds(t *testing.T) {
+	var c Composer
+	cost := func(terms []Term, n float64) float64 {
+		var p Program
+		for _, x := range terms {
+			if n == 1 {
+				p.Add(x)
+			} else {
+				p.AddTimes(x, n)
+			}
+		}
+		if n == 1 {
+			p.EndSegment()
+		} else {
+			p.EndSegmentTimes(n)
+		}
+		p.EndStage()
+		o, _ := c.Seconds(&p)
+		return o
+	}
+	full := []Term{{Lane: 0, Price: 10e-6, SM: 8e-6}, {Lane: 1, Price: 10e-6, SM: 8e-6}}
+	half := []Term{{Lane: 0, Price: 10e-6, SM: 4e-6}, {Lane: 1, Price: 10e-6, SM: 4e-6}}
+	one := []Term{{Lane: 0, Price: 10e-6, SM: 8e-6}, {Lane: 0, Price: 10e-6, SM: 8e-6}}
+	for _, tc := range []struct {
+		name  string
+		terms []Term
+		n     float64
+		want  float64
+	}{
+		{"every SM held", full, 1, 16e-6},
+		{"half the SMs", half, 1, 10e-6},
+		{"one lane", one, 1, 20e-6},
+		{"every SM held, 3 layers", full, 3, 48e-6},
+	} {
+		if got := cost(tc.terms, tc.n); math.Abs(got-tc.want) > 1e-9*tc.want {
+			t.Errorf("%s: %.3g s, want %.3g", tc.name, got, tc.want)
 		}
 	}
 }
