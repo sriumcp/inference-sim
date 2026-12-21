@@ -28,6 +28,8 @@ type forwardBuilder struct {
 	head func(last, vocab int)
 	// last is the entry appended last (nil before any).
 	last func() *plan.LoweredLayer
+	// finalNorm, when a layer sets it, emits the head's final norm in place of the Inductor one.
+	finalNorm func(last int)
 }
 
 // join marks the last entry as the start of an overlap region (plan.LoweredLayer.Join).

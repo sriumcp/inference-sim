@@ -181,7 +181,7 @@ func Lower(in Input) (low *plan.Lowered, err error) {
 			switch {
 			case g.Global.Architecture == "GptOssForCausalLM":
 				ep = 1 // gpt-oss's experts entry states no expert parallelism (forward_arch.go gptOssLayer)
-			case g.Global.Architecture != "MiniMaxM2ForCausalLM":
+			case g.Global.Architecture != "MiniMaxM2ForCausalLM" && g.Global.Architecture != "Qwen3_5MoeForConditionalGeneration":
 				return nil, fmt.Errorf("layer 6 (engine lowering): the layered forward of %s is not lowered under expert parallelism (FlashInfer CUTLASS experts)", g.Global.Architecture)
 			case c.pool.Parallel.DP > 1:
 				// data parallelism with expert parallelism dispatches through an all-to-all
