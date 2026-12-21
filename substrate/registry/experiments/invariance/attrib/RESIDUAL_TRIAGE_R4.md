@@ -117,7 +117,7 @@ error**, at the evidence level of two families (MiniMax e2e plus the public H2 r
 - This is **not a fit.** t_frame waits for the precondition, and MiniMax TP4 is not like-for-like. Once it
   is, its c2–c4 rows supply the frames column that rule 9(a) lacks today.
 
-### 0.3 DeepSeek-V4 on cw (Xeon 8562Y+): the 1/clock law does not explain it
+### 0.3 DeepSeek-V4 on cw (Xeon 8562Y+). SUPERSEDED: the sign was read backwards; see the correction below and §0.6
 
 **Published clocks (Intel ARK):**
 - [Xeon Platinum 8468](https://ark.intel.com/content/www/us/en/ark/products/231735/intel-xeon-platinum-8468-processor-105m-cache-2-10-ghz.html):
@@ -169,6 +169,62 @@ The sign is opposite to the law's.
   clock. Not fitted. Rule 6's exclusion reason (sign opposite to the law) no longer holds.
 - **Other families on cw.** gpt-oss-120b (44 rows, all GPU-critical): median r +0.111 vs +0.036 on dgxc
   (off), +0.016 vs 0.000 (on). MiniMax-M2.5 (8 GPU rows): −0.086 vs −0.026. Neither shows the host excess.
+
+### 0.6 Sign audit (after the exp/r4-cw correction)
+
+**Convention.** The residual is r = log(sim/measured), the `"r"` of each row in `triage.py`.
+- For a time metric (TTFT, ITL, TPOT, latency): r > 0 means blis is slower than measured (it over-prices), and
+  r < 0 means blis is faster (it under-prices).
+- For a rate (throughput): r > 0 means blis predicts more throughput than measured, i.e. it under-prices time.
+- The code is sign-consistent:
+  - `diagnose` needs host scale exp(-e/h): below 1 when e > 0;
+  - `need_t_frame` is t_pyop·exp(-e/s_frame);
+  - `clock_law` takes exp(-(r - r̃_ref)/h);
+  - `host_rows_check` takes err = log(pred/meas);
+  - the rule-6 and rule-9 tests use |e|.
+- The one reading error was prose: §0.3 read cw's r ≈ +0.38 as "slower".
+
+Each conclusion, with its sign:
+
+| conclusion | residual (sign) | meaning | holds? |
+|---|---|---|---|
+| gpt-oss IX ITL (Marlin) | r +0.16..+0.20 | blis too slow: Marlin over-priced | yes |
+| DeepSeek-V4 low-c ITL (side-stream overlap) | r −0.17..−0.35 (stripes on) | blis too fast: overlap over-credited | yes |
+| gpt-oss CI TTFT | r −0.65 | blis too fast: admission (tokenize) under-priced | yes (amendment 7) |
+| MiniMax TP8-EP TTFT | r −0.28..−0.37 | blis too fast: eager-prefill host work missing | yes |
+| H2 public rows at V0 | log(pred/meas) +0.24..+0.27 | blis too slow: frames over-priced at 2.96 µs | yes |
+| H2 frames-free contrast | Δmeas 3.98 > Δpred 3.04 ms | t_host/t_pyop, if anything, under-priced on 8481C | yes |
+| H3 public row | −0.004 at V0; < 0 at t_frame 0.9 | its unnamed host is slower than a Sapphire Rapids price | yes |
+| DeepSeek-V4 cw host-critical rows | r +0.38 vs +0.03 on dgxc | **cw faster** than predicted, by 0.73 (law: 0.75) | **corrected**; §0.3 read it backwards |
+| MiniMax TP4 c2–c4 ITL | r +0.44..+0.61 | blis too slow: its host stream is over-priced | sign yes; **classification revised below** |
+
+**MiniMax TP4 c≤4, revised: two errors, one hidden behind the other.**
+1. **The measurement says the real decode step is not host-bound.**
+   - At v0.22.0 1k c2, the cw record has ITL 7.89 ms and the two dgxc records 7.90 ms, while that cell's TTFT
+     is 72.9 vs ~107 ms.
+   - The base-clock law gives cw a host 0.75× as long, yet the ITL is unchanged. The real c2 step is therefore
+     not host-bound: its host sits below a CPU-invariant floor of ≈7.9 ms.
+   - exp/r4-cw's blis-free pairs agree: MiniMax TP4 cw/dgxc ITL 0.99, TTFT 0.76.
+2. **blis puts that floor too low.** Pricing every host term near zero (t_frame 0.05, or all three ×0.1)
+   gives blis's non-host step:
+   - c2: 6.1–6.4 ms against measured 7.9–8.2 (**r −0.21..−0.27**);
+   - c4: 7.4–7.8 ms against 8.3–8.7 (**r −0.11..−0.12**).
+
+   That is a small-M **GPU/device under-price**, hidden under the over-priced host. (Results:
+   `r4fit/results/minimax-tp4-floor.json`.)
+3. **The match in §0.2's sweep was a compensating error.** At t_frame 0.75–1.0 µs, a host-bound blis step met
+   a GPU-bound measurement. That is exactly what amendment 6 forbids a fit to use.
+4. **What MiniMax still says about frames** is an upper bound only: the host must fit under the ≈7.9 ms floor,
+   so t_frame ≲ 0.6 µs if the counts are right (at 0.5 µs blis is still host-bound, at 7.65 ms).
+   - This is consistent with H2's bound of 0.25–1.3 µs.
+   - Whether the counts are right is still not separable from MiniMax alone. The host must shrink by ≥ 1.8×
+     (14.5 → < 7.9 ms), either in price or in count.
+5. **The GPU part is a new lowering suspect.** MiniMax TP4 decode at M ≤ 4 is under-priced by 12–26% on the
+   device side. The coordinator's original hypothesis (tile or wave choice at small M) is back in play. Owner:
+   exp/r4-w4d, the MiniMax TP4 lowering.
+
+**Withdrawn:** §0.2's classification ("a host θ error (t_frame), not a count error"). The H2 evidence for a
+frames price stands. MiniMax TP4 contributes only an upper bound, plus a GPU-side lowering suspect.
 
 ### 0.4 Amendment 7 (committed e6fa8a4c7, before any host fit)
 

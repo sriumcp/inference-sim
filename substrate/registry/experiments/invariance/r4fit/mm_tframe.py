@@ -6,6 +6,8 @@ import joint as J, triage as T
 work = J.WORK
 blis = os.path.join(work, "blis")
 theta = J.load_theta()
+import fastpath_guard
+J.GUARD_SHA = fastpath_guard.check_binary(blis, J.REPO, os.environ.get('BLIS_SHA'))
 ix = J.ix_rows(["gpt-oss-120b", "minimax-m2.5", "deepseek-v4-pro", "minimax-m3-mxfp8"])
 cells, _, _ = T.base(blis, work, ix, "/tmp/w5/sgl-rows.json")
 mm = [c for c in cells if getattr(c, "diag", False)]
