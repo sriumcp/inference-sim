@@ -95,7 +95,7 @@ func fp8Shape(s *motif.Shape) (m, n, k int64, err error) {
 // per k-block (wait<0> before each promotion), HBM all of U2 (cold weights) and L2 the tiles' A and B
 // stage bytes (their multicast share) plus D, at least U2. Round 3 takes the grid as the tile count,
 // not the persistent grid of SMs (lower_gemm.py: grid=units), and occupancy 1.
-func fp8Main(tiles, bm, bn, nk, mcA, mcB, ilp, m, n, u2 int64, s *motif.Shape) motif.Work {
+func fp8Main(tiles, bm, bn, nk, mcA, mcB, ilp, m, n, u2, stages int64, s *motif.Shape) motif.Work {
 	w := motif.NewWork()
 	w.Grid, w.Units, w.ILP = float64(tiles), float64(tiles), float64(ilp)
 	w.TCFP8 = float64(2 * bm * bn * FP8BK * nk)
@@ -105,6 +105,7 @@ func fp8Main(tiles, bm, bn, nk, mcA, mcB, ilp, m, n, u2 int64, s *motif.Shape) m
 	stage := float64(bm)/float64(mcA) + float64(bn)/float64(mcB)
 	w.L2 = max(float64(tiles)*stage*float64(FP8BK*nk*fp8Bytes)+float64(m*n*outBytes), float64(u2))
 	w.Graph = motifs.Graph(s)
+	motifs.Pipelined(&w, stages, (bm/mcA+bn/mcB)*FP8BK*fp8Bytes)
 	return w
 }
 
@@ -123,7 +124,7 @@ func SwapAB(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	}
 	tiles := motifs.Cdiv(n, bm) * motifs.Cdiv(m, bn)
 	mc := int64(max(inst.Algo, 1))
-	return append(dst, fp8Main(tiles, bm, bn, motifs.Cdiv(k, FP8BK), 1, mc, max(bm/64, 1), m, n, fp8U2(m, n, k), &s)), nil
+	return append(dst, fp8Main(tiles, bm, bn, motifs.Cdiv(k, FP8BK), 1, mc, max(bm/64, 1), m, n, fp8U2(m, n, k), int64(inst.Stages), &s)), nil
 }
 
 // DeepGEMM is KernelFP8DeepGEMM for the same Shape: tiles ceil(M/BM) x ceil(N/BN); ilp the math
@@ -150,7 +151,7 @@ func DeepGEMM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFa
 		ilp = 2
 	}
 	tiles := motifs.Cdiv(m, bm) * motifs.Cdiv(n, bn)
-	return append(dst, fp8Main(tiles, bm, bn, motifs.Cdiv(k, FP8BK), mcA, mcB, ilp, m, n, fp8U2(m, n, k), &s)), nil
+	return append(dst, fp8Main(tiles, bm, bn, motifs.Cdiv(k, FP8BK), mcA, mcB, ilp, m, n, fp8U2(m, n, k), int64(inst.Stages), &s)), nil
 }
 
 // Blockwise is KernelFP8Blockwise for Shape {M tokens, N, K, In fp8, Out bf16, Flags FlagGraph |
@@ -177,7 +178,7 @@ func Blockwise(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelF
 		km, kn = n, m
 	}
 	tiles := motifs.Cdiv(km, bm) * motifs.Cdiv(kn, bn)
-	return append(dst, fp8Main(tiles, bm, bn, motifs.Cdiv(k, FP8BK), cn, cm, 1, m, n, fp8U2(m, n, k), &s)), nil
+	return append(dst, fp8Main(tiles, bm, bn, motifs.Cdiv(k, FP8BK), cn, cm, 1, m, n, fp8U2(m, n, k), int64(inst.Stages), &s)), nil
 }
 
 // quantShape is a quant problem's rows and depth: Shape {M rows, K the row's elements, In bf16, Out

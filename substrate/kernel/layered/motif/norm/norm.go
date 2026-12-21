@@ -74,6 +74,10 @@ func RowNorm(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts,
 	wk.CC = float64(s.Batch * s.N)
 	wk.HBM, wk.L2 = float64(s.K), float64(s.K)
 	wk.Graph = motifs.Graph(&s)
+	if motif.SerialPath {
+		// rms_norm_tp.py: the row's sum of squares waits on its load and is a CTA-wide sum.
+		wk.Dep, wk.UChain = 1, motifs.ReduceRounds
+	}
 	return append(dst, wk), nil
 }
 
