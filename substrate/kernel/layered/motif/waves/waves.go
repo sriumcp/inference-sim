@@ -142,6 +142,9 @@ func (Pricer) Price(w motif.Work, env *motif.Env, v *theta.View) motif.Priced {
 	}
 	latPath := math.Max(perUnit*S, mch) + ch
 	comp := waves * math.Max(thr, latPath) * w.Skew
+	if s := serial(&w, v, c.SharedMemoryBytesPerClockPerSM, fp32/(S*fp32FlopsPerClockPerSM)); s != 0 {
+		comp += waves * s
+	}
 	bw := math.Min(theta.FromTera(c.MemoryBandwidthTBs)*v.At(theta.EtaHBM), active*v.At(theta.BWSM))
 	tHBM := w.HBM / bw
 	l2 := v.At(theta.L2BW)
@@ -167,6 +170,23 @@ func (Pricer) Price(w motif.Work, env *motif.Env, v *theta.View) motif.Priced {
 		out.Resource, out.Class = kernel.ResourceSM, kernel.ClassDenseGEMM
 	}
 	return out
+}
+
+// serial is w's lockstep serial path per wave (PREREG3 amendment M): barrier rounds at t_chain,
+// dependent round trips at lat, and shared-memory bytes at the SM's published bytes per clock at the
+// clock the form derives (the Smem path's rate). Zero when w states none, reading no θ term.
+func serial(w *motif.Work, v *theta.View, smemPerClk int, clock float64) float64 {
+	s := 0.0
+	if w.SerialChain != 0 {
+		s += w.SerialChain * v.At(theta.TChain)
+	}
+	if w.SerialTrips != 0 {
+		s += w.SerialTrips * v.At(theta.Lat)
+	}
+	if w.SerialSmem != 0 {
+		s += w.SerialSmem / (float64(smemPerClk) * clock)
+	}
+	return s
 }
 
 // at reads term t only when the work uses its pipe (n != 0), so Trust is over the terms read.

@@ -1,0 +1,149 @@
+{
+ "families": {
+  "go:sglang_marlin_moe/int4_wo": {
+   "S2_before": 0.12560100179513717,
+   "S2_after": 0.09020858237640533,
+   "eps_fold": 0.351,
+   "n": 1296
+  },
+  "go:vllm_compressedtensorsw4a4mxfp4moe_marlin_marlinexperts_situ_as_silu/w4a16_mxfp4": {
+   "S2_before": 0.13047060365911764,
+   "S2_after": 0.10960688009280839,
+   "eps_fold": 0.346,
+   "n": 405
+  },
+  "go:vllm_compressedtensorswna16marlinmoe_marlin_marlinexperts/int4_wo": {
+   "S2_before": 0.2660266089464849,
+   "S2_after": 0.08495297109654062,
+   "eps_fold": 0.351,
+   "n": 324
+  },
+  "go:vllm_compressedtensorswna16moe_marlin_marlinexperts/int4_wo": {
+   "S2_before": 0.22719080452593998,
+   "S2_after": 0.09243261809901782,
+   "eps_fold": 0.347,
+   "n": 162
+  },
+  "py:gdn/chunk_gated_delta_rule": {
+   "S2_before": 0.27442998432117693,
+   "S2_after": 0.27426510516948205,
+   "eps_fold": 0.356,
+   "n": 100
+  },
+  "py:kda/flashkda_fwd": {
+   "S2_before": 0.19276949404866467,
+   "S2_after": 0.18812240355036788,
+   "eps_fold": 0.36,
+   "n": 150
+  },
+  "py:moe/sglang_fused_moe_triton/bfloat16": {
+   "S2_before": 0.2411588400867805,
+   "S2_after": 0.2411588400867805,
+   "eps_fold": 0.356,
+   "n": 225
+  },
+  "py:moe/sglang_fused_moe_triton/w4a16_mxfp4": {
+   "S2_before": 0.34430054742694854,
+   "S2_after": 0.34430054742694854,
+   "eps_fold": 0.356,
+   "n": 150
+  },
+  "py:moe/sglang_marlin_moe_situ_as_silu/w4a16_mxfp4": {
+   "S2_before": 0.08630257305270561,
+   "S2_after": 0.10090423427136441,
+   "eps_fold": 0.363,
+   "n": 75
+  },
+  "py:moe/vllm_fp8moe_triton_tritonexperts/fp8_block": {
+   "S2_before": 0.09875807860923644,
+   "S2_after": 0.09875807860923644,
+   "eps_fold": 0.356,
+   "n": 300
+  },
+  "py:moe/vllm_fused_moe/bfloat16": {
+   "S2_before": 0.1137613051291224,
+   "S2_after": 0.1137613051291224,
+   "eps_fold": 0.356,
+   "n": 75
+  },
+  "py:moe/vllm_fused_moe/fp8": {
+   "S2_before": 0.15043594802929441,
+   "S2_after": 0.15043594802929441,
+   "eps_fold": 0.356,
+   "n": 75
+  },
+  "py:moe/vllm_gptossmxfp4moe_triton_oaitritonmxfp4expertsmonolithic/w4a16_mxfp4": {
+   "S2_before": 0.24352141656959078,
+   "S2_after": 0.23628847923326884,
+   "eps_fold": 0.371,
+   "n": 225
+  },
+  "py:moe/vllm_marlin_int4_moe/int4_wo": {
+   "S2_before": 0.7001811918032712,
+   "S2_after": 0.7001811918032712,
+   "eps_fold": 0.358,
+   "n": 75
+  },
+  "py:moe/vllm_unquantizedfusedmoe_triton_tritonexperts/bfloat16": {
+   "S2_before": 0.09398221363590793,
+   "S2_after": 0.09209099687279361,
+   "eps_fold": 0.357,
+   "n": 225
+  }
+ },
+ "grid": [
+  0.2,
+  1.0,
+  801
+ ],
+ "eps_mma2": 0.356,
+ "in_band_interior": true,
+ "GM1": {
+  "before": 0.1873222547316699,
+  "after": 0.09430026291619303,
+  "pass": true
+ },
+ "GM3": {
+  "go:sglang_marlin_moe/int4_wo": -0.035392419418731835,
+  "go:vllm_compressedtensorsw4a4mxfp4moe_marlin_marlinexperts_situ_as_silu/w4a16_mxfp4": -0.02086372356630925,
+  "go:vllm_compressedtensorswna16marlinmoe_marlin_marlinexperts/int4_wo": -0.18107363784994426,
+  "go:vllm_compressedtensorswna16moe_marlin_marlinexperts/int4_wo": -0.13475818642692217,
+  "py:gdn/chunk_gated_delta_rule": -0.00016487915169488554,
+  "py:kda/flashkda_fwd": -0.004647090498296785,
+  "py:moe/sglang_fused_moe_triton/bfloat16": 0.0,
+  "py:moe/sglang_fused_moe_triton/w4a16_mxfp4": 0.0,
+  "py:moe/sglang_marlin_moe_situ_as_silu/w4a16_mxfp4": 0.014601661218658801,
+  "py:moe/vllm_fp8moe_triton_tritonexperts/fp8_block": 0.0,
+  "py:moe/vllm_fused_moe/bfloat16": 0.0,
+  "py:moe/vllm_fused_moe/fp8": 0.0,
+  "py:moe/vllm_gptossmxfp4moe_triton_oaitritonmxfp4expertsmonolithic/w4a16_mxfp4": -0.007232937336321937,
+  "py:moe/vllm_marlin_int4_moe/int4_wo": 0.0,
+  "py:moe/vllm_unquantizedfusedmoe_triton_tritonexperts/bfloat16": -0.0018912167631143229
+ },
+ "GM3_pass": false,
+ "GM2": {
+  "tp": [
+   1,
+   2,
+   4,
+   8
+  ],
+  "before": [
+   0.04177086516490351,
+   -0.0024687693114921055,
+   -0.08482710695941406,
+   -0.23298465155380002
+  ],
+  "after": [
+   0.14660127040774984,
+   0.1239929482372823,
+   0.07873006661686881,
+   -0.009877326672427222
+  ],
+  "slope_before": -0.09066248878040328,
+  "slope_after": -0.0514698672860945,
+  "tp1_minus_tp8_before": 0.2747555167187035,
+  "tp1_minus_tp8_after": 0.15647859708017706,
+  "pass": true
+ }
+}

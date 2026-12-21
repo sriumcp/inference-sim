@@ -180,11 +180,15 @@ func marlinQuery(tokens, n, k int64) *dispatch.Query {
 // WHEN Kimi-K2.5's w13 (n 512, k 7168) runs at decode sizes and at prefill sizes
 // THEN the tile is always one of SGLang's two configurations for its thread_m_blocks, the resident
 // CTAs are never cut to the work while thread_m_blocks is 1 (vLLM cuts them), and the block size is
-// fused_marlin_moe's (non-decreasing in the tokens, 8..64).
+// fused_marlin_moe's (non-decreasing in the tokens, 8..64); every launch states SGLang's classic
+// stripe partition (jit marlin_template.h:482-505@c4af57ff), not vLLM's DP + two-tile SK.
 func TestMarlinFollowsSGLangsHostCode(t *testing.T) {
 	prevB := int64(0)
 	for _, tok := range []int64{1, 2, 4, 16, 64, 345, 346, 1024, 8192} {
 		in := choose(t, marlin, marlinQuery(tok, 512, 7168))
+		if in.Config&mmoe.MarlinClassicStripes == 0 {
+			t.Fatalf("%d tokens: config %#x does not state the classic stripes", tok, in.Config)
+		}
 		b := int64(in.Tile[0])
 		if b < prevB || b < 8 || b > 64 {
 			t.Fatalf("%d tokens: block %d after %d", tok, b, prevB)

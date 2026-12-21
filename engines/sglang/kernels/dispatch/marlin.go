@@ -13,6 +13,8 @@
 //     {64,256,256},{64,128,128} above (SG :140-151);
 //   - the kernel cache's block metadata is tb_m·4 bytes (SG :219);
 //   - the cut of the resident CTAs to the work applies only when thread_m_blocks > 1 (SG :654-659);
+//   - the kernel partitions its tiles by the classic Marlin stripes, not vLLM's DP + two-tile SK
+//     (SG marlin_template.h:482-505): the template's MarlinClassicStripes bit;
 //   - the rest is vLLM's: the 512 + 1024 reserves (SG :158-159), the 255·1024 register budget, caps 4
 //     and 2, minimum tile 64 and 128 threads, the strict tie rule, 4 pipeline stages
 //     (marlin/marlin.cuh:15-20).
@@ -127,13 +129,13 @@ func MarlinExec(rows, n, k, block, bits, group, sms, smem int64, regs func(Threa
 }
 
 // marlinConfig is the compiled template a launch runs (SG get_marlin_kernel :512-555): the Layer 2
-// key of its facts.
+// key of its facts, with the classic-stripes bit of the SGLang template.
 func marlinConfig(block int64, c ThreadConfig) facts.ConfigID {
 	m8 := uint32(0)
 	if block == 8 {
 		m8 = 1
 	}
-	return facts.ConfigID(m8<<24 | uint32((block+15)/16)<<16 | uint32(c.N/16)<<8 | uint32(c.K/16))
+	return facts.ConfigID(m8<<24|uint32((block+15)/16)<<16|uint32(c.N/16)<<8|uint32(c.K/16)) | mm.MarlinClassicStripes
 }
 
 // marlin answers the JIT row's grouped GEMM: int4 with 32-element scale groups only.

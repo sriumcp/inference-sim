@@ -116,6 +116,16 @@ func Humming(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFac
 		w.UGdep = float64(tiles * hummingTileTrips)
 	}
 	w.UChain = float64(tiles * syncs)
+	if MarlinLockstep && inst.Config&HummingWarpSpec == 0 {
+		// Amendment M: a persistent grid (launcher.cpp:150) with the Scheduler's equal-work partition
+		// (scheduler.cuh:99-144), and without warp specialization each tile's restart is on every
+		// consumer's path at once: __syncthreads (humming.cuh:99), the first stages waited whole
+		// (humming.cuh:111-134), the epilogue's barriers. The lockstep serial path, not a per-unit
+		// chain a co-resident CTA hides. Warp-specialized configs keep the per-unit form: the producer
+		// warpgroup loads the next tile's stages while the consumers drain (humming_ws.cuh:91-126).
+		w.SerialChain, w.SerialTrips = w.UChain, w.UGdep
+		w.UChain, w.UGdep = 0, 0
+	}
 	if inst.Config&HummingMMASync == 0 {
 		w.UChain += float64(busy * max(bk/hummingFragK, 1))
 	}

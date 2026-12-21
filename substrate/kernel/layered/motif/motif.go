@@ -46,6 +46,12 @@ type Work struct {
 	// overlapping its device work), HostUpdate (the previous step's output processing, overlapping
 	// this step) or HostSerial (in series with the step).
 	HostViews, HostFrames, Replays, HostChannel float64
+	// SerialChain, SerialTrips and SerialSmem are a unit's lockstep serial path (PREREG3 amendment M):
+	// barrier rounds, dependent global round trips and shared-memory bytes that every co-resident unit
+	// runs at the same moment, so a second resident unit does not hide them. Only a persistent grid
+	// with an equal-work partition states them (its CTAs start together and reach each pipeline
+	// restart and drain together); they add to each wave instead of entering the latency path.
+	SerialChain, SerialTrips, SerialSmem float64
 }
 
 // The host channels of Work.HostChannel.
