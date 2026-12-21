@@ -16,7 +16,7 @@ import (
 )
 
 // KernelHumming is Humming's indexed grouped GEMM (row humming-kernels humming[jit]).
-const KernelHumming facts.KernelID = 28
+const KernelHumming facts.KernelID = 30
 
 // The Humming instance's Config bits and Split bit (Layer 4 sets them from the selected config).
 const (

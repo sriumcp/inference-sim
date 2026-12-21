@@ -172,6 +172,7 @@ var requiredKeys = map[string][]string{
 	"result.Overlay":                  {"hash"},
 	"result.Override":                 {"setting", "source"},
 	"result.Phases":                   {"drain", "measured", "warmup"},
+	"result.FastPath":                 {"delta_steps", "events", "full_steps", "gc_percent", "instances", "memo_hits", "memo_lookups", "observations_in_windows", "window_events", "windows"},
 	"result.Protocol":                 {"in_flight_at_end", "name", "source", "statistics"},
 	"result.RatesShape":               {"decay_exponent", "method", "set"},
 	"result.Reference":                {"name", "sha256"},
