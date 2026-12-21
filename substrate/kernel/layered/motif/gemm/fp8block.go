@@ -161,7 +161,7 @@ func DeepGEMM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFa
 // along N, B share along M (mcA = cluster N, mcB = cluster M). Occupancy is one CTA per SM, as round 3
 // takes it; the shipped Layer 2 facts of both instances agree (384 threads at 168 registers, 64512 of
 // the SM's 65536: substrate/registry/kernelfacts/vllm-csrc-3b3ffc977c2acdaebfd3b02ac61ad88584266408.json.gz,
-// _C.cutlass_scaled_mm sm_90a; engines/vllm/kernels/scaledmm checks it), so the motif reads no facts.
+// _C.cutlass_scaled_mm sm_90a; the vLLM engine's scaledmm kernel table checks it), so the motif reads no facts.
 func Blockwise(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	m, n, k, err := fp8Shape(&s)
 	if err != nil {

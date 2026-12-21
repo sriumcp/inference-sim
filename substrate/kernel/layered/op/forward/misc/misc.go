@@ -84,7 +84,7 @@ func embedding(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.
 
 // customAR is the row the embedding's tensor-parallel all-reduce is dispatched from
 // (tensor_model_parallel_all_reduce, vocab_parallel_embedding.py:491; vLLM's all-reduce backend
-// choice, engines/vllm/kernels/allreduce, picks the kernel by size).
+// choice, the vLLM engine's allreduce kernel table, picks the kernel by size).
 var customAR = struct{ Library, Variant string }{"vllm-csrc", "_C.custom_all_reduce"}
 
 // FinalNorm: the final fused add+RMSNorm, reading and writing x and the residual. Shape.N is the

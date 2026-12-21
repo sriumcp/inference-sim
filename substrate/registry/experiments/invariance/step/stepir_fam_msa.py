@@ -1,6 +1,6 @@
 """stepir family "msa": MiniMax-M3 sparse attention (recipes/vllm-0.35.0.py layers_minimax_m3 msa_decode /
 msa_prefill, lowered by breadth/lower_sparse.py _triton_decode / _triton_context with fw vllm, bf16 KV, bf16 GEMMs).
-Go side: engines/vllm/vllmengine/expstep/msa.go. Constants only (no theta): the local q heads and the M3 geometry
+Go side: vllm-engine/vllmengine/expstep/msa.go. Constants only (no theta): the local q heads and the M3 geometry
 constants of lower_sparse; the dropped projection names are checked, since the split-K reduce launches of the dropped
 qkv_index_proj / o_proj GEMMs stay in the op (the recipe filters by exact name) and the Go form prices them."""
 from __future__ import annotations

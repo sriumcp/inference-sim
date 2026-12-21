@@ -1,6 +1,6 @@
 // Original to blis. EXPERIMENTAL (DESIGN_R4 §2, Layer 3). Ports round 3's FA3 launches
 // (breadth/lower_attention.py fa3_main_and_tail, fa_core, fa3_combine and tiny; step/recipes/
-// vllm-0.35.0.py fa3_rows_launches; 88021c79a), as engines/vllm/vllmengine/expstep/fa3.go states
+// vllm-0.35.0.py fa3_rows_launches; 88021c79a), as the vLLM engine's step-IR evaluator (expstep fa3.go) states
 // them in closed form, for the bf16 cache. The kernel choice (tile, split, pack, causal or local
 // mask, TMA, overlap, AOT scheduling) is Layer 4's: it arrives in the facts.Instance.
 

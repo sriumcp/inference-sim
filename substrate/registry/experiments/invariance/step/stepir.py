@@ -1,5 +1,5 @@
 """stepir: lower one deployment's step model (stepmodel.py + its recipe) into the step IR that BLIS evaluates in Go
-(engines/vllm/vllmengine/expstep, `blis run --exp-step-ir <file>`). Format: step/IR.md. Prices nothing new: every
+(vllm-engine/vllmengine/expstep, `blis run --exp-step-ir <file>`). Format: step/IR.md. Prices nothing new: every
 number in the IR is either a price stepmodel computes (count-keyed op tables) or a constant of a lowering whose
 closed form the Go evaluator implements (attention families).
 

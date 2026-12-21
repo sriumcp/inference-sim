@@ -10,12 +10,21 @@ import json, os, re, subprocess, sys
 import numpy as np
 
 root = os.path.abspath(os.path.join(os.path.dirname(__file__), *[".."] * 5))
+
+def engine_pkg(suffix):
+    """The import path of the one package of this module whose path ends in suffix (found with
+    go list, so no path of an engine module is named here)."""
+    out = subprocess.run(["go", "list", "./..."], cwd=root, check=True, capture_output=True, text=True).stdout.split()
+    hit = [p for p in out if p.endswith(suffix)]
+    assert len(hit) == 1, (suffix, hit)
+    return hit[0]
+
 score = json.load(open(sys.argv[1]))
 rows = []
 for tp in (1, 2, 4, 8):
     meas = [c["measured"]["median_itl_ms"] for c in score["cells"]
             if re.search(rf"-tp{tp}-1024x1024-c4$", c["id"])]
-    out = subprocess.run(["go", "test", "./engines/vllm/core/kernelmodel/", "-run", "TestLayeredMarlinRoleReport", "-v"],
+    out = subprocess.run(["go", "test", engine_pkg("/core/kernelmodel"), "-run", "TestLayeredMarlinRoleReport", "-v"],
                          cwd=root, env={**os.environ, "BLIS_A9_REPORT": "1", "BLIS_A9_TP": str(tp)},
                          capture_output=True, text=True, check=True).stdout
     m = re.search(r"TP\d+ B4 ctx1500 layered (\d+)us.*?\n\s+device/host us:(.*)", out)

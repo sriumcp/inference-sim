@@ -104,7 +104,7 @@ checked.**
 
 **(a) Hit rule and retention.** The port has the hybrid coordinator and per-group managers with pin citations and
 oracle tests: SWA hit = right-to-left scan for `cdiv(window-1, block)` contiguous cached blocks
-(`engines/vllm/core/kv/manager.go:745-803` = `single_type_kv_cache_manager.py:1152-1236`), mamba align mode
+(`vllm-engine/core/kv/manager.go:745-803` = `single_type_kv_cache_manager.py:1152-1236`), mamba align mode
 (`mamba_manager_align.go`), DFlash. Eviction is the free-queue LRU. No port difference found by reading.
 
 **What the TTFT miss is, per model** (sim per-rep TTFT from the phased runs; measured are H200 medians of 3 reps):
@@ -114,9 +114,9 @@ oracle tests: SWA hit = right-to-left scan for `cdiv(window-1, block)` contiguou
 | Kimi-K2.5 | queue: working set 4.7M tokens >> KV ~0.9-1.0M, LRU scan gives 0 hits in vLLM and in BLIS; mean TTFT 26 s, p99 93 s | 10274 x3, 168 preemptions | 13.4 s | admission-queue time; tput is right (+1%), so the gap is capacity or admission order. Capacity is unlogged for CI | data (server.log) |
 | Gemma-4 31B | queue, 0 hits both | 3212 x3 | 6.4 s | follows the decode under-pricing: hook tput +40% (A7) drains the queue too fast | L3/L4 (A7) |
 | gpt-oss TP4 | mostly hits (working set 5.9M < 9.1M) | 759 / 80 / 80 | 0.14-0.18 s (p99 0.9 s) | reps 2-3 at near-full hits; TTFT is the hit-prefill step plus queueing behind decode; 2x low | open: price of the 1-block recompute and mixed steps at B=128 |
-| Qwen3.5-397B (GDN hybrid) | **whole run queued in vLLM** (median 16 s, mean 14-17 s, p99 24-28 s, steady 330 tok/s/GPU); BLIS never queues (6.0M tokens, 576-token unified blocks, 96-98% hits, tput +60%) | 865 / 343 / 265 | 6.4-17.6 s | an admission cap in vLLM that BLIS lacks: effective capacity must be < ~1.2M tokens (128 x 9.2k) vs BLIS 6.0M. Lead: align-mode mamba state retention at every `mamba_block_size = block_size` boundary under prefix caching (`models/config.py:1361-1367`) consuming the shared pool, and the hybrid page-size unification | **possible port fidelity bug (engines/vllm)**, not confirmed |
+| Qwen3.5-397B (GDN hybrid) | **whole run queued in vLLM** (median 16 s, mean 14-17 s, p99 24-28 s, steady 330 tok/s/GPU); BLIS never queues (6.0M tokens, 576-token unified blocks, 96-98% hits, tput +60%) | 865 / 343 / 265 | 6.4-17.6 s | an admission cap in vLLM that BLIS lacks: effective capacity must be < ~1.2M tokens (128 x 9.2k) vs BLIS 6.0M. Lead: align-mode mamba state retention at every `mamba_block_size = block_size` boundary under prefix caching (`models/config.py:1361-1367`) consuming the shared pool, and the hybrid page-size unification | **possible port fidelity bug (vllm-engine)**, not confirmed |
 
-Proposed check for the engines/vllm owner (not changed here, R10): run the oracle tier on the Qwen3.5 CI deployment
+Proposed check for the vllm-engine owner (not changed here, R10): run the oracle tier on the Qwen3.5 CI deployment
 (TP8 EP, prefix caching, mns 256, mml default) with 128 concurrent 9.2k-token requests and compare the number of running
 requests and free blocks per step with the port. If vLLM caps the running set near 128 x 9.2k / (blocks per request
 including retained mamba states), the port under-counts the per-request mamba footprint in align mode; the fix is in
@@ -127,7 +127,7 @@ same server.log line ("GPU KV cache size", "Maximum concurrency") from one CI ru
 **Update (fidelity rule, maintainer decision).** The Qwen3.5 lead above is **refuted by code**: with prefix caching,
 a request keeps only `2 + decode_hold + spec + prefill-checkpoint` mamba state blocks resident; earlier states are
 nulled by `remove_skipped_blocks` (`single_type_kv_cache_manager.py:1884-1915@3b3ffc97`). Mamba retention cannot cut
-capacity 5x. **No port fidelity bug is confirmed, so no issue was filed and engines/vllm is unchanged.** The remaining
+capacity 5x. **No port fidelity bug is confirmed, so no issue was filed and vllm-engine is unchanged.** The remaining
 lead is scheduling: align mode schedules prefill in block multiples so states can be checkpointed (`vllm.py:3862-3872`,
 `num_prefill_checkpoint_blocks`). If that chunks an 8k prefill into many steps in vLLM but not in the port, it would
 explain a run-long queue and lower throughput. To be settled with the oracle tier on the Qwen3.5 CI deployment
@@ -211,8 +211,8 @@ bounds the mean unit at <= ~1.9 us. So the residual is the unit price, which a C
   M <= 64 (section 5).
 
 ### 8.3 A10: align-mode scheduling and the Qwen3.5 queue
-- Port fidelity: `engines/vllm/core/sched/mamba_split.go` is derived from `scheduler.py:461-499,597-700@3b3ffc97`, and the
-  oracle goldens (`mamba-align-*`, `mamba-ckpt-*`, `mamba-fuzz-*`, nemotron-like and kimi-k3-like) pass (`go test ./engines/vllm/core/sched/`).
+- Port fidelity: `vllm-engine/core/sched/mamba_split.go` is derived from `scheduler.py:461-499,597-700@3b3ffc97`, and the
+  oracle goldens (`mamba-align-*`, `mamba-ckpt-*`, `mamba-fuzz-*`, nemotron-like and kimi-k3-like) pass (`go test ./vllm-engine/core/sched/`).
   The 159 commits from the pin to the CI image touch Mamba only for spec-decode and external hits (#70829, #70743) and a ROCm
   kernel. **No fidelity bug, so no issue was filed** (fidelity rule: a settings or translation cause comes first).
 - Both engines cache the state at the prompt checkpoint 8064 = 14 x 576 (`get_reusable_prefix_length`; internal checkpoint or

@@ -443,7 +443,7 @@ coordinator's line numbers).
   - DESIGN §2.3.3: fix both at their layers together. Owners: exp/r4-w4d (overlap) and exp/r4-gptoss
     (stripes).
 
-**Suspect 2: Kimi-K2.5 Humming priced through the Marlin stand-in** (`engines/vllm/kernels/moe/facts.go`
+**Suspect 2: Kimi-K2.5 Humming priced through the Marlin stand-in** (`vllm-engine/kernels/moe/facts.go`
 `Facts`: the Humming row answers with Marlin's configuration and `marlinRegsEstimated` 201).
 - **Class: lowering (L2 facts plus an L3/L4 stand-in), by construction.** No θ is involved: the kernel's
   own facts and tile rule are missing.

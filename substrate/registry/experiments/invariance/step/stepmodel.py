@@ -25,7 +25,7 @@ breadth/launch.py:launch_time with the 'waves' form, so the evaluator is the bre
 
 CLI:
   stepmodel.py --model glm-5.3 [--theta F] [--recipe vllm-0.35.0] --batch '[[1,8000],[512,0]]'
-  stepmodel.py --serve [--theta F] [--recipe ...]    BLIS hook protocol (engines/vllm/vllmengine/exp_stepcost.go)
+  stepmodel.py --serve [--theta F] [--recipe ...]    BLIS hook protocol (vllm-engine/vllmengine/exp_stepcost.go)
   stepmodel.py --selftest                            synthetic batches for every recipe model
 """
 from __future__ import annotations

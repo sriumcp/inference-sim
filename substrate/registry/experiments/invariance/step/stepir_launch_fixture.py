@@ -1,6 +1,6 @@
 """stepir_launch_fixture.py: the Python side of the Go waves-evaluator parity test (expstep TestEvaluatorFixture).
 
-Writes engines/vllm/vllmengine/expstep/testdata/launch_fixture.json: launch.py's evaluator digest (stepir.
+Writes vllm-engine/vllmengine/expstep/testdata/launch_fixture.json: launch.py's evaluator digest (stepir.
 evaluator_digest, which the Go build pins as expstep.EvaluatorDigest), a theta, the chip, and launches drawn to
 cover every branch of launch_time(form="waves") with the time launch.py gives each. Re-run after any change to
 breadth/launch.py's evaluator; the Go test then fails until waves.go is ported and EvaluatorDigest bumped.

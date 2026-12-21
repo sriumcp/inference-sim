@@ -2,7 +2,7 @@
 
 Experiment-only, dev cells only, θ r11a. No pricing changed; BLIS today untouched (R10).
 Scripts: `attrib/decode_gap.py <score.json>` (joins cells with step prices, regressions, counterfactuals) over
-`TestDecodeGapReport` (`engines/vllm/core/kernelmodel/decode_gap_report_test.go`, skipped unless
+`TestDecodeGapReport` (`vllm-engine/core/kernelmodel/decode_gap_report_test.go`, skipped unless
 `BLIS_DG_REPORT=<file>`): both cores price identical uniform decode batches (B 1-256, context = 0.9 ISL + 0.9 OSL/2)
 with the cells' engine (gpt-oss: Marlin, FLASH_ATTN, block 16; MiniMax: FLASHINFER, PIECEWISE, fp8 KV, block 16, Triton MoE).
 Score input: `w4/score-dev-gptoss-mm25-layered.json` (session 3; untracked).
@@ -284,12 +284,12 @@ and the measured slope from c1 to c8 is 534 us/token against 643 with stripes an
 
 The shortfall does not depend on batch, and it is the size of the aux-stream overlap credit. At B=1 the roles sum to
 13.7 ms and the step is 9.9 ms, so 3.7 ms of role time is credited as concurrent; the measured ITL allows about 1.4 ms. The
-candidate ops are the aux-stream lanes of `engines/vllm/core/lowering/forward_dsv4.go:118-123` (compressor and indexer input
+candidate ops are the aux-stream lanes of `vllm-engine/core/lowering/forward_dsv4.go:118-123` (compressor and indexer input
 GEMMs on aux 1-3 at <= 1024 tokens) and `:174-178` (shared expert on aux 1 at <= 256 tokens), with the per-step stream count at
 `:263-278`. That lowering belongs to exp/r4-w4d and is not touched here.
 
 **Kimi-K2.5 CI** moves because its experts run Humming, which is priced through the Marlin motif as a stand-in
-(`engines/vllm/kernels/moe/facts.go:23-26`). Marlin's stripes have no code basis for Humming.
+(`vllm-engine/kernels/moe/facts.go:23-26`). Marlin's stripes have no code basis for Humming.
 
 **Joint fit with stripes** (`r4fit/run_variant.py`; kernel checkpoint `attrib/a9b_stripes_ckpt.py`: 524 of 525 vLLM Marlin rows
 re-lowered, the 1 row with an ambiguous key kept; amendment-5 rules and bands unchanged). Results are in `r4fit/results/fit-r4-joint-a9b-{base,stripes}.json`:
@@ -310,7 +310,7 @@ The base is fork/exp/r4-int at 8494a1a0a (SGLang W5 merged). Every number below 
 `blis score` on both cells files. Each cell shows median |err| in percent: TTFT / ITL / TPOT / output tput for vLLM, and
 TTFT / latency / output tput / input tput for SGLang.
 
-**DeepSeek-V4 stream structure** (`engines/vllm/core/lowering/forward_dsv4.go`, vLLM@3b3ffc97). Two side-stream credits had
+**DeepSeek-V4 stream structure** (`vllm-engine/core/lowering/forward_dsv4.go`, vLLM@3b3ffc97). Two side-stream credits had
 no basis in the pinned source:
 
 - The sparse indexer's scoring was on aux 1, alongside the compressors. At the pin, `indexer_op` runs after the join, on the
@@ -331,7 +331,7 @@ bandwidth-bound. I removed it. The remaining 1.3 ms has no basis in the pinned s
 `execute_in_parallel`'s streams). It is still open, and it is a Layer 5/6 composition question: concurrent launches in
 graph replay are not modelled.
 
-**Humming** (`engines/vllm/kernels/moe/humming.go`, `substrate/kernel/layered/motif/moe/humming.go`). vLLM 0.35.0 pins
+**Humming** (`vllm-engine/kernels/moe/humming.go`, `substrate/kernel/layered/motif/moe/humming.go`). vLLM 0.35.0 pins
 humming-kernels 0.1.20 (`requirements/cuda.txt:33`; sdist sha256 40c1fc66…5f838b). The wheel compiles no GEMM (NVRTC JIT),
 so it has no L2 facts, and residency is the launch bound (`humming.cuh:32`).
 

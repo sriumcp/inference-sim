@@ -1,6 +1,6 @@
 """stepir family "kimi_mla": the Kimi-K2.5 MLA attention ops of recipes/_arch_kimi.py (layers_kimi_k25 dec and pre:
 the absorbed-MQA decode path and the MHA prefill path, split at FLASH_ATTN_MLA's reorder threshold) -> IR template
-constants for the Go closed form (engines/vllm/vllmengine/expstep/kimi_mla.go). PORTING.md contract: template(sm, op)
+constants for the Go closed form (vllm-engine/vllmengine/expstep/kimi_mla.go). PORTING.md contract: template(sm, op)
 -> dict | None; every constant is a shape, a tile or a lowering constant, never a priced second (theta-free).
 
 Constants read:

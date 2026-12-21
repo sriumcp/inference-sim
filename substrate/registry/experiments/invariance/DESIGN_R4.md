@@ -28,7 +28,7 @@ rule of the design, held by tests, not a property of today's operators.
 BLIS already has the pipeline this design needs:
 
 ```
-scenario ─▶ engine lowering (engines/vllm/core/lower, engines/sglang/lower) ─▶ plan.PoolPlan
+scenario ─▶ engine lowering (vllm-engine/core/lower, sglang-engine/lower) ─▶ plan.PoolPlan
          ─▶ latency kernel (substrate/kernel, contract substrate/contracts/kernel) ─▶ StepEstimate
 ```
 
@@ -69,10 +69,10 @@ in  kernel.Batch, DecodeTotals, DecodeBound, delta.Steady                  // ex
 out kernel.StepEstimate                                                    // existing
 ```
 
-Each layer calls only the layer below. Engine-specific vocabulary stays in `engines/`: the plan
+Each layer calls only the layer below. Engine-specific vocabulary stays in `engine-dir/`: the plan
 carries neutral names (e.g. graph mode = `full | piecewise | none`). Engine-owned kernels (vLLM's
 Triton fused MoE, custom all-reduce; sgl-kernel) have their L2/L4 data and rules under
-`engines/<e>/kernels/`.
+`engine-dir/<e>/kernels/`.
 
 ### 2.2 Growth rules
 
@@ -410,7 +410,7 @@ port-then-refit DEV-12 for today's core, upgrade report, Tier C), plus, for the 
 6. **No layered-θ refit.** An engine upgrade cannot change hardware; invariance (§2.3) checks it.
 
 ### 7.3 SGLang upgrade
-The same as 7.2, in `engines/sglang`. Shared libraries are keyed by source hash, so a fork (e.g.
+The same as 7.2, in `sglang-engine`. Shared libraries are keyed by source hash, so a fork (e.g.
 sgl-kernel's FA3 vs vLLM's) is a different row, not a version of the same one.
 
 ### 7.4 New GPU (H100, B200, B300)
@@ -574,7 +574,7 @@ like-for-like comparison is a gate, not a habit.
 | 13 | θ scope | Hardware, Fabric, HostCPU scopes (§2) |
 | 14 | "No engine work for a GPU" was false | Engine steps listed (§7.4) |
 | 15 | Libraries keyed by name; forks differ | Keyed by source hash (§7.3) |
-| 16 | Engine vocabulary in the substrate | Neutral plan names; engine-owned kernels in engines/ (§2.1) |
+| 16 | Engine vocabulary in the substrate | Neutral plan names; engine-owned kernels in engine-dir/ (§2.1) |
 | 17 | `@` in Go paths | Data directories and a version table (§2) |
 | 18 | P1 scope | Layered pricing-path packages only (§2.3) |
 | 19 | Composer max(Σ) | Σ over stages of max over streams (§2) |

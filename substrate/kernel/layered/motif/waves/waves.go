@@ -1,6 +1,6 @@
 // Original to blis. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2, Layer 3).
 // The waves form of breadth/launch.py (_launch, legacy tm = -1 pricing) at 88021c79a, as the round-3
-// step-IR evaluator ported it (engines/vllm/vllmengine/expstep/waves.go), reading θ through a view.
+// step-IR evaluator ported it (the vLLM engine's expstep waves.go), reading θ through a view.
 
 // Package waves is the layered core's Pricer: Price(Work, θ), the one place a work vector meets θ.
 // It is round 3's waves form: busiest-SM compute over quantised waves, the per-SM bandwidth cap, L2,

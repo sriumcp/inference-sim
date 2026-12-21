@@ -4,7 +4,7 @@
 // and fa3_mha_prefill (:585-603); breadth/lower_sparse.py gemm (:208-238, the coarse batched bf16
 // GEMM step/recipes/vllm-0.35.0.py bmm_bf16 prices torch.bmm with); breadth/lower_attention.py
 // kv_store (:384-391) for the one latent row concat_and_cache_mla writes. Their Go closed form is
-// engines/vllm/vllmengine/expstep/kimi_mla.go. Kernel sources at vLLM 3b3ffc97: vllm-flash-attn
+// the vLLM engine's step-IR evaluator (expstep kimi_mla.go). Kernel sources at vLLM 3b3ffc97: vllm-flash-attn
 // 8bfb5666 hopper (FA3: PackGQA, the q_v latent operand, the persistent tile scheduler, the split
 // combine), csrc/cache_kernels.cu concat_and_cache_mla, vllm/v1/attention/ops/merge_attn_states.py.
 //

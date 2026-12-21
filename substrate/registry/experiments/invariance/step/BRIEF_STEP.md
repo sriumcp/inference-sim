@@ -10,8 +10,8 @@ Data: ~/.cache/blis-invariance/datasets/fpm/data/MiniMaxAI--MiniMax-M2.7/h200-sx
 Python: ~/.cache/blis-invariance/venv/bin/python. AISimulate source (the FPM collector, its model
 templates, and aisimulate's own forward-pass composition): ~/.cache/blis-invariance/aisim-src/repo.
 vLLM source: ~/.cache/blis-invariance/src-vllm (git show v0.25.1:<path>). BLIS's own lowering of
-this model: substrate/catalog/models/minimax-m2.7/graph.yaml and engines/vllm (plan.PoolPlan),
-engines/vllm/kerneltests/cmd/bandprobe (prices FPM-style grids with today's registry).
+this model: substrate/catalog/models/minimax-m2.7/graph.yaml and vllm-engine (plan.PoolPlan),
+vllm-engine/kerneltests/cmd/bandprobe (prices FPM-style grids with today's registry).
 
 Goal: predict every development FPM row's latency_ms from the per-op launch lowerings already in
 ../breadth/lower_*.py and the shared evaluator, with coefficients FROZEN from a kernel-level fit.

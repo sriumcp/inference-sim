@@ -1,5 +1,5 @@
 """stepir family plugin: the DeepSeek-V4 attention ops of recipes/_arch_deepseek_v4.py (layers_deepseek_v4) as step-IR
-templates for the Go evaluator (engines/vllm/vllmengine/expstep/dsv4.go; contract: expstep/PORTING.md).
+templates for the Go evaluator (vllm-engine/vllmengine/expstep/dsv4.go; contract: expstep/PORTING.md).
 
   dsv4_attn_impl   <kind>/attn_impl          (attn_impl: wq_b + fused insert, MLA compressor, C4 indexer, streams)
   dsv4_sparse_mla  <kind>/sparse_mla         (mla: FlashMLA sparse decode / chunked prefill, LS lowerings)

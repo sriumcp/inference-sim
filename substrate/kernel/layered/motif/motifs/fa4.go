@@ -1,7 +1,7 @@
 // Original to blis. EXPERIMENTAL (DESIGN_R4 §2, Layer 3). Ports round 3's FA4 sm90 launches
 // (step/recipes/_arch_gemma4.py fa4_launches over breadth/lower_attention.py fa_core, non-persistent,
-// d_mma = d, qk_mult, tc_fp8 and ilp, and fa3_combine; 88021c79a), as engines/vllm/vllmengine/expstep/
-// fa4.go states them in closed form, for an fp8 KV cache. The kernel choice (tile, splits, packing,
+// d_mma = d, qk_mult, tc_fp8 and ilp, and fa3_combine; 88021c79a), as the vLLM engine's step-IR evaluator (expstep
+// fa4.go) states them in closed form, for an fp8 KV cache. The kernel choice (tile, splits, packing,
 // local mask, native fp8 query) is Layer 4's: it arrives in the facts.Instance.
 
 package motifs

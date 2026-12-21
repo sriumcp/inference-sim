@@ -22,7 +22,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/theta"
 )
 
-// The sm_90a row of engines/vllm/kernel_impls_layered.json for an unquantized linear
+// The sm_90a row of the vLLM engine's kernel_impls_layered.json for an unquantized linear
 // (F.linear -> cuBLASLt precompiled kernel).
 var cublasRow = plan.KernelImpl{Library: cublas.Library, Version: "13.4.0.1", Variant: cublas.Precompiled, Arch: "sm_90a",
 	CodeHash: "a701fa3f194a11a5560c42cc9eff2b66a3628664954972169ce8a7c6712e90f8", Toolkit: "cuda V13.0.47"}

@@ -96,7 +96,7 @@ func gemm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, m int64, dst [
 	// A per-channel format of depth 16384 has the size of FP8Block128. A block-FP8 entry naming
 	// FlashInferRow or DeepGEMMRow is told apart by its row; on ScaledMMRow, which both run, the entry
 	// is read as per-channel, and the engine lowering refuses to state a block-FP8 CUTLASS entry of
-	// that depth (engines/vllm core/lowering fp8BlockLinearRow).
+	// that depth (the vLLM engine's lowering, fp8BlockLinearRow).
 	if l.Shape.Format == FP8PerChannel(l.Shape.K) && row != FlashInferRow && row != DeepGEMMRow {
 		// The activation arrives fp8 with per-token scales (quantized by the producing kernel or an
 		// act_quant entry); the entry's row runs the scaled GEMM.

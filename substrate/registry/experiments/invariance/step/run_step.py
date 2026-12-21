@@ -159,13 +159,22 @@ def theta_from(path, form="waves"):
     return torch.as_tensor([th[n] for n in launch.NAMES])
 
 
+def engine_pkg(suffix):
+    """The import path of the one package of this module whose path ends in suffix (found with
+    go list, so no path of an engine module is named here)."""
+    out = subprocess.run(["go", "list", "./..."], cwd=REPO, check=True, capture_output=True, text=True).stdout.split()
+    hit = [p for p in out if p.endswith(suffix)]
+    assert len(hit) == 1, (suffix, hit)
+    return hit[0]
+
+
 def baseline(d):
     """Today's BLIS kernel (bandprobe, Overlap edge), rebuilt from the current tree, one scenario per
     dev mode (step/scenarios/m27-h200-<mode>-fpm.yaml, engine settings from the cell's resolved
     config). Rows are per-rank coordinates (every DP rank runs the point): bandprobe gets the
     per-rank batch; decode: batch,0,ctx; prefill: batch,new/req,kv/req (balanced partition mean)."""
     exe = os.path.join(tempfile.gettempdir(), "bandprobe-step")
-    subprocess.run(["go", "build", "-buildvcs=false", "-o", exe, "./engines/vllm/kerneltests/cmd/bandprobe"], cwd=REPO, check=True)
+    subprocess.run(["go", "build", "-buildvcs=false", "-o", exe, engine_pkg("/kerneltests/cmd/bandprobe")], cwd=REPO, check=True)
     p = np.full(len(d), np.nan)
     refused = {}
     for m in MODES:

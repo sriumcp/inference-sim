@@ -13,7 +13,7 @@ workload documents, runs BLIS, and writes what BLIS predicts. Scoring is a separ
 Modes
   baseline  BLIS as built: the kernel prices every step.
   hook      the step model prices every step; memory and KV stay BLIS's
-            (engines/vllm/vllmengine/exp_stepcost.go). The step model reaches BLIS as a step IR: the cell's
+            (vllm-engine/vllmengine/exp_stepcost.go). The step model reaches BLIS as a step IR: the cell's
             deployment is lowered once (step/stepir.py, cached under e2e/results/stepir/) and BLIS runs
             `--exp-step-ir <file>`, pure Go, with no Python at simulation time and no fallback to it. A cell
             with an op that has no Go closed form yet (stepir.py exit status 3) is reported "not yet ported"

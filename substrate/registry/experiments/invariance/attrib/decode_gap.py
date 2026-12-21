@@ -1,6 +1,6 @@
 """DECODE_GAP: why the layered core over-predicts decode ITL where BLIS today does not.
 
-1. Runs TestDecodeGapReport (engines/vllm/core/kernelmodel) to price identical uniform decode
+1. Runs TestDecodeGapReport (vllm-engine/core/kernelmodel) to price identical uniform decode
    batches with both cores (StepEstimate PerClass/PerResource; layered per-role device/host).
 2. Joins every dev cell of the score (gpt-oss TP1-8, MiniMax-M2.5 TP4) with the step priced at
    B = concurrency, context = 0.9 ISL + 0.9 OSL / 2 (numpy-legacy lengths, range_ratio 0.8).
@@ -12,11 +12,20 @@ import json, os, re, subprocess, sys
 import numpy as np
 
 root = os.path.abspath(os.path.join(os.path.dirname(__file__), *[".."] * 5))
+
+def engine_pkg(suffix):
+    """The import path of the one package of this module whose path ends in suffix (found with
+    go list, so no path of an engine module is named here)."""
+    out = subprocess.run(["go", "list", "./..."], cwd=root, check=True, capture_output=True, text=True).stdout.split()
+    hit = [p for p in out if p.endswith(suffix)]
+    assert len(hit) == 1, (suffix, hit)
+    return hit[0]
+
 score = json.load(open(sys.argv[1]))
 steps = sys.argv[2] if len(sys.argv) > 2 else "/tmp/dg/steps.jsonl"
 if not os.path.exists(steps):
     os.makedirs(os.path.dirname(steps), exist_ok=True)
-    subprocess.run(["go", "test", "./engines/vllm/core/kernelmodel/", "-run", "TestDecodeGapReport", "-count=1"],
+    subprocess.run(["go", "test", engine_pkg("/core/kernelmodel"), "-run", "TestDecodeGapReport", "-count=1"],
                    cwd=root, env={**os.environ, "BLIS_DG_REPORT": steps}, check=True, capture_output=True)
 R = [json.loads(l) for l in open(steps)]
 idx = {(r["model"], r["tp"], r["core"], r["b"], r["ctx"]): r for r in R}

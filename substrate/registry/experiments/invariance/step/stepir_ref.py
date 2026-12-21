@@ -5,7 +5,7 @@
 Writes one {"b": [[new, ctx], ...], "t": seconds} line per distinct batch: the batches of --batches (lines with a
 "b" field, e.g. a BLIS steplog), plus N synthetic batches spanning the IR's bounds (stepir.synth_batches, seed 7).
 Feed the IR and this file to the Go test: EXPSTEP_PARITY_IR=ir.json EXPSTEP_PARITY_REF=ref.jsonl
-go test ./engines/vllm/vllmengine/expstep/ -run TestParityExternal -v."""
+go test ./vllm-engine/vllmengine/expstep/ -run TestParityExternal -v."""
 import argparse
 import json
 import os

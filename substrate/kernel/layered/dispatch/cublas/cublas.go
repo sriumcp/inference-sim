@@ -22,7 +22,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gemm"
 )
 
-// The rows of engines/vllm/kernel_impls_layered.json that run an unquantized linear (F.linear ->
+// The rows of the vLLM engine's kernel_impls_layered.json that run an unquantized linear (F.linear ->
 // cuBLASLt): the precompiled kernel and the runtime-generated nvjet kernel, one candidate set.
 const (
 	Library     = "cublas"

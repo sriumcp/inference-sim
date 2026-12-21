@@ -1,5 +1,5 @@
 """Write the synthetic step-IR fixture the Go evaluator's checked-in parity test reads
-(engines/vllm/vllmengine/expstep/testdata/). No third-party data: theta = breadth/launch.py's prior medians,
+(vllm-engine/vllmengine/expstep/testdata/). No third-party data: theta = breadth/launch.py's prior medians,
 the default chip, made-up head geometry and made-up count tables. Expected prices come from the Python lowering
 the Go closed forms port (recipes/vllm-0.35.0.py fa3_rows_launches -> breadth/lower_attention.py, the recipes'
 ew/launch.frame builders) priced with stepmodel.price_launches_ref, and the recipe composition rule.

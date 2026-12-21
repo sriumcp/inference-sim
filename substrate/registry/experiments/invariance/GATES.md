@@ -109,7 +109,7 @@ FPM scoring, fixed now:
 - Step floor: robust spread (1.4826 MAD / sqrt 2) of log latency between the current and the
   history/ re-measurement of the same cell and batch composition, where both exist; reported
   next to every error.
-- Baseline: today's BLIS kernel on the same rows (engines/vllm/kerneltests bandprobe, current
+- Baseline: today's BLIS kernel on the same rows (vllm-engine/kerneltests bandprobe, current
   registry coefficients), scored identically.
 - Coefficients for the FPM prediction are the kernel-level fit (frozen); any step-level term
   (host, overlap) is a hardware coefficient fitted on DEVELOPMENT rows only.

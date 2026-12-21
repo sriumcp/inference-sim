@@ -1,5 +1,5 @@
 """stepir family "fa4": Gemma 4 FA4 sm90 attention (recipes/_arch_gemma4.py _attn_ops dec / pre: _fa4_call, fa4_launches,
-breadth/lower_attention.py fa_core and fa3_combine). Go side: engines/vllm/vllmengine/expstep/fa4.go. Constants only
+breadth/lower_attention.py fa_core and fa3_combine). Go side: vllm-engine/vllmengine/expstep/fa4.go. Constants only
 (no theta): head counts and dim, window, the native-fp8 flag and the SM counts the two modules read."""
 from __future__ import annotations
 

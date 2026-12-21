@@ -1,7 +1,7 @@
 """stepir family "gdn": the Qwen3.5 gated-delta-net core (recipes/_arch_qwen_next.py gdn_core_ops low: conv update /
 prefill conv / mixed Triton conv, FLA packed decode and sigmoid-gating update, state copies, FlashInfer chunk via
 breadth/lower_linear.py _g_conv_triton, _g_conv_update_triton, _g_fi_fused, _g_fi18). Go side:
-engines/vllm/vllmengine/expstep/gdn.go. A 2-D count op (key Bd, qd, Bp, sqp, Pp, graph): ctx False, so FULL mode
+vllm-engine/vllmengine/expstep/gdn.go. A 2-D count op (key Bd, qd, Bp, sqp, Pp, graph): ctx False, so FULL mode
 keeps it in the tables. Constants only (no theta). Qwen4Exp wraps the core (layers_qwen4_exp core): not this family."""
 from __future__ import annotations
 

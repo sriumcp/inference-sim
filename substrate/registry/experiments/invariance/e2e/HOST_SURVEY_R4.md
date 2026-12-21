@@ -10,7 +10,7 @@ each source's host CPU is named where it is stated.
 ## 1. Verdict
 
 **No usable host-only row exists for the joint fit today.** No public source gives a host measurement for a
-model, step and version that BLIS's layered core lowers. The layered forward (`engines/vllm/core/lowering/forward.go`
+model, step and version that BLIS's layered core lowers. The layered forward (`vllm-engine/core/lowering/forward.go`
 `lowerForward`) lowers gpt-oss, MiniMax-M2, Gemma-4, DeepSeek-V4 and Kimi. Every clean host-bound measurement
 found is of the Qwen3.5 family (Qwen3.6-35B-A3B, Qwen3.8-27B), which falls into `default: return nil`, or of
 SGLang, which has no layered host counts. A row cannot be formed without counts at the same model, batch and

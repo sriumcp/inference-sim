@@ -106,10 +106,10 @@ that merge.
 ## W4 RESUME (exp/r4-w4)
 
 Done (vertical slice, gpt-oss-120b on H200, TP 1-8, `pricing: {core: layered}`):
-- L6 `engines/vllm/core/lowering/forward.go` (Forward, ForwardRows, HostActions; only for layered pools,
+- L6 `vllm-engine/core/lowering/forward.go` (Forward, ForwardRows, HostActions; only for layered pools,
   R10 holds: r10/check_byte_identical.sh and the byte gate pass). L5 roles `op/forward/{misc,attention,linear,
-  coll,experts}`; L4 `engines/vllm/kernels/{fa3,allreduce,moe,cache}`, `dispatch/{cublas,ncclsel,rules}`; L3
-  `motif/{motifs,gemm,coll,moe,waves}`; assembly `engines/vllm/core/kernelmodel/layered.go`. The engine prices a
+  coll,experts}`; L4 `vllm-engine/kernels/{fa3,allreduce,moe,cache}`, `dispatch/{cublas,ncclsel,rules}`; L3
+  `motif/{motifs,gemm,coll,moe,waves}`; assembly `vllm-engine/core/kernelmodel/layered.go`. The engine prices a
   layered pool by the composer's Overlap (`Model.stepOf`).
 - Parity with round 3 (fixture testdata/r3_gptoss_fixture.json.gz): every role exact (experts within 3.2%:
   routing at its expectation), every step within 2% (`TestLayeredStepMatchesTheRound3Recipe`).
@@ -202,7 +202,7 @@ standard,layered --only <ids>`. `w5/sgl_rows.py` writes the rows (nightly zips, 
 Done:
 - Scorer: SGLang static-batch cells run like-for-like (server_args through the SGLang field list, DPA widths,
   resolved facts, spec acceptance from the rows' acc_length).
-- The L6 lowering for Kimi-K2.5 on sm_9x is in `engines/sglang/lower/forward.go`. Every kernel choice is
+- The L6 lowering for Kimi-K2.5 on sm_9x is in `sglang-engine/lower/forward.go`. Every kernel choice is
   cited at c4af57ff:
   - fa3 absorbed MLA with qv (new role `mla_attention_qv`: no concat, and an eager output copy in BCG);
   - FlashInfer AR+norm fusion at 2048 tokens or fewer, using its own one-shot/two-shot heuristic
@@ -210,7 +210,7 @@ Done:
   - custom AR v2 up to 16 MiB, then NCCL 2.31.2;
   - Marlin JIT MoE with SGLang's host tables;
   - greedy fp32 cast and argmax (new role `greedy_sampler`).
-- SGLang's L4 rules are in `engines/sglang/kernels/dispatch`. L5 aliases (`forward.Lowerer.Aliases` and
+- SGLang's L4 rules are in `sglang-engine/kernels/dispatch`. L5 aliases (`forward.Lowerer.Aliases` and
   `RoleAliases`) map vLLM row names to SGLang's rows.
 - When the pool is layered, the pricer reads the composed edge (`Pool.Composed`).
 - Host counts come from `attrib/host_counts_l6_sglang.json`, counted from scheduler source with cites. The
@@ -283,7 +283,7 @@ Done:
   - L3/L5 bf16 FlashInfer CUTLASS experts (`motif/moe/ficutlass_bf16.go`, `experts.ficutlassBF16`): non-gated
     relu², the strides kernel, the TMA WS grouped GEMMs.
   - L4 `fa3hopper` is shared by vLLM's fa3 rule and SGLang's GQA rule.
-  - L6 `engines/sglang/lower/forward_nemotron_h.go`: 40 Mamba, 8 attention, 40 MoE layers; latent fc1/fc2
+  - L6 `sglang-engine/lower/forward_nemotron_h.go`: 40 Mamba, 8 attention, 40 MoE layers; latent fc1/fc2
     replicated; routed experts, router and fc1 on the alternate stream; host counts plus the Mamba metadata.
   Dev score (TTFT, latency, output throughput, %):
 
@@ -323,12 +323,12 @@ Open:
   like-for-like on either core (spec acceptance does not resolve); the vLLM NemotronH lowering is not written.
 - LongCat-Flash-Lite's standard lowering (see above).
 - The bs1 TTFT of +10% is the prefill at 8192 tokens.
-- HostActions holds one set, so prefill-step host work is short. Listed in `engines/sglang/kernels/BASIS.md`.
+- HostActions holds one set, so prefill-step host work is short. Listed in `sglang-engine/kernels/BASIS.md`.
 ## W4d RESUME (exp/r4-w4d)
 
 Done:
 - SUB-11: every layered-only plan field has a proof test (kernelmodel layered_plan_fields_test.go). The substrate
-  check accepts engine-side proofs without naming engines/ paths (X7).
+  check accepts engine-side proofs without naming engine-dir/ paths (X7).
 - MiniMax TP8-EP: the busiest expert rank (ExpertRankTokens, drawn by today's routing) reaches the layered core.
   Mean |err| gated TTFT/ITL/TPOT/tput 29.6/11.6/15.6/19.0 -> 29.4/6.5/11.4/13.3 (today 24.5/7.9/2.9/2.5).
 - MiniMax TP4: the CUTLASS blockwise FP8 linear, selected by VLLM_USE_DEEP_GEMM=0. It is exact against round 3's
@@ -354,7 +354,7 @@ gated TTFT/ITL/TPOT/tput layered 29.4/6.5/11.4/13.3, today 24.5/7.9/2.9/2.5).
   tokens through its 32 local experts (FlashInferExperts, experts/flashinfer_cutlass_moe.py:282-425, ep_size 8,
   no chunking: VLLM_MOE_DP_CHUNK_SIZE is DP-only). The only collectives are the two hidden all-reduces per
   layer, fused with the next RMSNorm at <= 0.5 MiB, else symm-mem multimem at <= 64 MiB
-  (cuda_communicator.py:399-483), as engines/vllm/kernels/allreduce lowers them. No host sync on this path
+  (cuda_communicator.py:399-483), as vllm-engine/kernels/allreduce lowers them. No host sync on this path
   (fused_moe/ scanned; FlashInfer 0.7.6.post1 runMoe syncs only under LoRA). The measured server logs agree
   (server_407890.log: MoEPrepareAndFinalizeNoDPEPModular, FLASHINFER_CUTLASS, 32/256 local experts).
 - Differential, the cell scenario, 7237-token prefill: layered 97.8 ms vs today 87.0 (AR 36.5 vs 49.6, experts
@@ -368,7 +368,7 @@ gated TTFT/ITL/TPOT/tput layered 29.4/6.5/11.4/13.3, today 24.5/7.9/2.9/2.5).
   wrappers), which would need eager host counts from source; and the per-request part of TTFT (about 30 ms
   more than the stall at c8).
 - Note: CudaCommunicator tries FlashInfer's standalone all-reduce first (<= 0.5 MiB at TP8,
-  flashinfer_all_reduce.py:436-560); engines/vllm/kernels/allreduce omits it, but every lowered hidden
+  flashinfer_all_reduce.py:436-560); vllm-engine/kernels/allreduce omits it, but every lowered hidden
   all-reduce of that size is already fused with its norm, so nothing is mispriced today.
 
 ## HOSTLOW RESUME (exp/r4-hostlow; two host mechanisms lowered)

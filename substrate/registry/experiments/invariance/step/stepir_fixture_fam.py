@@ -1,4 +1,4 @@
-"""Write the synthetic step-IR fixture for the msa, fa4 and gdn families (engines/vllm/vllmengine/expstep/testdata/
+"""Write the synthetic step-IR fixture for the msa, fa4 and gdn families (vllm-engine/vllmengine/expstep/testdata/
 fam_ir.json, fam_ref.jsonl; Go test TestParityFamilies). No third-party data: theta = breadth/launch.py's prior
 medians, the default chip, made-up head geometry and made-up count tables. Expected prices come from the Python
 lowerings the Go closed forms port, called with the recipes' own key functions on the recipe geometry:
