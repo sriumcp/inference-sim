@@ -1,0 +1,122 @@
+{
+ "kind": "blis-exp-l6-counts-qwen35",
+ "experimental": true,
+ "engine": "vllm",
+ "commit": "3b3ffc977c",
+ "about": "Per-layer host action counts of Qwen3.5 at the pin, split as the layered forward (the vLLM engine's Layer 6 lowering, forward_qwen35.go) charges them. Derived from the code-analysis walks behind qwen35_host_rows.json (2eae56c4ba, carried to f905e7007 and the pin by the commit deltas).",
+ "per_layer_at_pin_sm90_fp8_moe": {
+  "gdn": {
+   "ops": 44,
+   "views": 196,
+   "frames": 384
+  },
+  "attention": {
+   "ops": 41,
+   "views": 173,
+   "frames": 343
+  },
+  "check": "30 x gdn + 10 x attention + per-step (200, 150, 900) = (1930, 7760, 15850), the walk's pin totals"
+ },
+ "commit_deltas": {
+  "f905e7007": "per GDN layer ops -2, frames +4 (gather/scatter wrappers); per layer frames +6 (forward_fused/_norm_quant_key/get_input_quant_key on 2 norms)",
+  "3b3ffc977c": "per GDN layer ops -1 frames +1 (gdn_prefill_conv + supported check); SM120 only: per layer ops -1 frames +3 (QuantizedActivation from norm, linear skips its quant)"
+ },
+ "unit_costs": {
+  "module_call": {
+   "frames": 3,
+   "status": "counted (Module.__call__ -> _call_impl -> forward)"
+  },
+  "fp8_block_linear": {
+   "ops": 3,
+   "views": 4,
+   "frames": 10,
+   "status": "estimated +-30%"
+  },
+  "bf16_linear": {
+   "ops": 1,
+   "views": 1,
+   "frames": 5,
+   "status": "estimated +-30%"
+  },
+  "gemma_norm": {
+   "ops": 1,
+   "views": 1,
+   "frames": 5,
+   "status": "estimated +-30%"
+  },
+  "gdn_core_custom_op (dispatch, _forward_core, FI prefill, CuTe-DSL CP host launch x4)": {
+   "ops": 12,
+   "views": 30,
+   "frames": 60,
+   "status": "estimated +-40% (CuTe DSL host path not walked)"
+  },
+  "fused_moe_body": {
+   "ops": 12,
+   "views": 130,
+   "frames": 228,
+   "status": "counted at 3b3ffc977c for MiniMax (host_counts_l6.json eager_prefill.custom_ops_minimax_m2.moe_body), transferred +-15%"
+  },
+  "shared_expert": {
+   "ops": 10,
+   "views": 10,
+   "frames": 32,
+   "status": "estimated +-30%"
+  },
+  "attention_pair (kv update + FA forward)": {
+   "ops": 7,
+   "views": 12,
+   "frames": 24,
+   "status": "counted pair from host_counts_l6.json attn.kv_cache_update/attn.forward_fa"
+  }
+ },
+ "pin_layer_parts": {
+  "gdn_core_op": {
+   "ops": 9,
+   "views": 30,
+   "frames": 65,
+   "derivation": "custom op 12/30/60 at 2eae56c4ba, -2 ops +4 frames (Triton gather/scatter, f905e7007), -1 op +1 frame (gdn_prefill_conv, pin)",
+   "band": 0.4
+  },
+  "moe_ffn": {
+   "ops": 23,
+   "views": 141,
+   "frames": 265,
+   "derivation": "router bf16 linear 1/1/5 + fused MoE body 12/130/228 + shared expert 10/10/32"
+  },
+  "gdn_mixer_rest_fp8": {
+   "ops": 12,
+   "views": 25,
+   "frames": 54,
+   "derivation": "gdn layer (44/196/384) - core op - moe_ffn"
+  },
+  "attention_mixer_rest_fp8": {
+   "ops": 11,
+   "views": 20,
+   "frames": 54,
+   "derivation": "attention layer (41/173/343) - moe_ffn - attention pair (7/12/24, charged by plan.HostActions.EagerAttention)"
+  },
+  "fp8_linear_extra": {
+   "ops": 2,
+   "views": 3,
+   "frames": 5,
+   "derivation": "fp8 block linear 3/4/10 - bf16 linear 1/1/5"
+  },
+  "dense_mlp_bf16": {
+   "ops": 3,
+   "views": 3,
+   "frames": 18,
+   "derivation": "two bf16 linears 1/1/5 + SiluAndMul 1/1/5 + module call 3 frames"
+  }
+ },
+ "v031_h2_walk": {
+  "per_gdn_layer": {
+   "frames": 174,
+   "ops": 42,
+   "views": 134,
+   "launches": 38,
+   "launches_b32": 40,
+   "splitK_reduce_launches": 2
+  },
+  "note": "v0.31.0 runs GemmaRMSNorm natively (13 launches per norm pair), unlike the pin's FlashInfer norm"
+ }
+}
