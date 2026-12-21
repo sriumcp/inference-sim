@@ -25,6 +25,12 @@ func a1Cell(env map[string]any) *scoreCell {
 // translateWithLog translates c with a one-record server log holding lines.
 func translateWithLog(t *testing.T, c *scoreCell, log string) *translation {
 	t.Helper()
+	return translateWithRawLog(t, c, log+"INFO:     Application startup complete.\n")
+}
+
+// translateWithRawLog is translateWithLog with the log exactly as given.
+func translateWithRawLog(t *testing.T, c *scoreCell, log string) *translation {
+	t.Helper()
 	work := t.TempDir()
 	logs := filepath.Join(work, "logs")
 	if err := os.MkdirAll(logs, 0o755); err != nil {

@@ -2327,3 +2327,10 @@ func vllmTunedMoEConfigs() map[string]bool {
 	}
 	return out
 }
+
+// vllmFP8LinearKernel is the block-FP8 linear kernel the vLLM port selects (its lowering's rule,
+// engines/vllm/core/lowering FP8BlockLinearKernel, through kernelmodel) for the cell's VLLM_USE_DEEP_GEMM and
+// VLLM_BLOCKSCALE_FP8_GEMM_FLASHINFER, unstated being the default on.
+func vllmFP8LinearKernel(useDeepGEMM, blockScaleFlashInfer string) (string, error) {
+	return kernelmodel.FP8BlockLinearKernel(useDeepGEMM, blockScaleFlashInfer)
+}

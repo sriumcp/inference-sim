@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 )
 
 // PREREG3 sources.
@@ -15,12 +16,27 @@ const (
 	SourceSGLangWeekly  = "sglang-weekly"
 )
 
+// BaseSource is a source without its hardware suffix: amendment 3's H100/B200/B300 sources are
+// the same measurement protocols as the H200 ones ("vllm-ci-perf-b200" is "vllm-ci-perf" on a
+// B200), reported as their own sources.
+func BaseSource(s string) string {
+	for _, hw := range []string{"-h100", "-b200", "-b300"} {
+		if t, ok := strings.CutSuffix(s, hw); ok {
+			return t
+		}
+	}
+	return s
+}
+
+// hwSuffix is the hardware suffix BaseSource drops ("" for an H200 source).
+func hwSuffix(s string) string { return strings.TrimPrefix(s, BaseSource(s)) }
+
 // E1Max is the held-out median |error| gate (PREREG3 section 5).
 const E1Max = 0.10
 
 // MetricsOf are the metrics a source reports (PREREG3 section 4.1).
 func MetricsOf(source string) ([]Metric, error) {
-	switch source {
+	switch BaseSource(source) {
 	case SourceVLLMCI, SourceInferenceX:
 		return ServingMetrics, nil
 	case SourceSGLangNightly, SourceSGLangWeekly:
@@ -171,9 +187,12 @@ func ScorePrereg3(in *Input, o Options) (*Report3, error) {
 		rep.Cells = append(rep.Cells, rec)
 	}
 	sort.Strings(sources)
-	var nightlyF1 map[string]map[string]FloorStat
-	if idx, ok := bySource[SourceSGLangNightly]; ok {
-		nightlyF1 = f1ByBatch(pick(in.Cells, idx), StaticBatchMetrics)
+	// The weekly source's F1 proxy is the nightly source of the same hardware.
+	nightlyF1 := map[string]map[string]map[string]FloorStat{}
+	for src, idx := range bySource {
+		if BaseSource(src) == SourceSGLangNightly {
+			nightlyF1[hwSuffix(src)] = f1ByBatch(pick(in.Cells, idx), StaticBatchMetrics)
+		}
 	}
 	for _, src := range sources {
 		metrics, _ := MetricsOf(src)
@@ -183,7 +202,7 @@ func ScorePrereg3(in *Input, o Options) (*Report3, error) {
 			cells[i] = rep.Cells[j]
 		}
 		s := Source3{Source: src, Metrics: metrics, Cells: len(cells), Pooled: map[string]map[string]Pooled{}}
-		s.Floors = floors3(src, pick(in.Cells, idx), metrics, nightlyF1)
+		s.Floors = floors3(src, pick(in.Cells, idx), metrics, nightlyF1[hwSuffix(src)])
 		s.FloorErr = map[string]map[string]*float64{}
 		for name, d := range s.Floors {
 			s.FloorErr[name] = map[string]*float64{}
@@ -217,7 +236,7 @@ func pick(cells []Cell, idx []int) []Cell {
 // same-commit executions to their median, then takes the median over commits; the SGLang
 // sources take the median over the cell's rows. Floor-only rows never enter it.
 func measured3(c Cell, metrics []Metric) Values {
-	if c.Source != SourceVLLMCI {
+	if BaseSource(c.Source) != SourceVLLMCI {
 		return cellMedian(c.Rows, metrics)
 	}
 	out := Values{}
@@ -329,7 +348,7 @@ func floors3(src string, cells []Cell, metrics []Metric, nightlyF1 map[string]ma
 	for _, m := range metrics {
 		f2[m.Key] = floorStat(f2Res(cells, m.Key))
 	}
-	switch src {
+	switch BaseSource(src) {
 	case SourceSGLangWeekly:
 		out["F2 (2-commit spread)"] = f2
 		// No weekly F1: nightly F1 for the same metric and batch size is the stated proxy.

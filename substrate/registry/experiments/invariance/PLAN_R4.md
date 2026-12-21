@@ -453,3 +453,23 @@ Open:
    the CTAs hold an SM each. Next: cuBLAS tile fidelity, then a residency list schedule.
 2. FlashMLA C4 per-block rate at large B (about 1.6 µs priced, 3.9 measured).
 3. OperatorX attention rows are eager; graph-mode rows would remove the host-spacing caveat.
+
+## SCORECOV RESUME (exp/r4-scorecov, base fork/exp/r4-int cc541e898; no pricing change)
+
+Goal: raise like-for-like coverage of the dev score without weakening it. Each unscored reason ended as (a) expressed,
+(b) classified no-effect with a cited source line, or (c) unscorable with the reason recorded. PREREG3 amendment 10 (and
+two errata, all before the rescore under the rule) adds the invalid-run exclusion and the run version's renderer default.
+- (a) FP8 linear kernel (DSV4, 45 cells): the server log's "Selected <K> for Fp8LinearMethod" is compared with the lowering's
+  own rule (`lowering.FP8BlockLinearKernel`, the list order of kernels/linear/__init__.py:528-540); entry `backend.fp8_linear`.
+- (a) renderer_num_workers: cells on a release before v0.35.0 state `--renderer-num-workers 1` (default 1 at v0.20.2, v0.21.0,
+  v0.22.0, v0.25.1); the micro-batching tokenizer is a recorded version difference (entry `frontend.tokenizer_microbatching`).
+- (a) hardware cells: `cells_r4_hw_dev.yaml` parses (split.family, split.stratum declared); `w5/sgl_rows.py` reads B200 nightly
+  and weekly rows (gpu_config from the cell's job; weekly logs in r4data/bw-sglang); `w5/sgl_server_args.py` states the B200
+  launches (test files byte-identical at the five nightly commits; weekly `command=` lines of jobs 145882332932 and
+  150858268300); the three CI cells state their perf-eval recipe. Both cores still refuse most B200 cells (layered not lowered
+  on compute capability 10.x, Laguna not in the catalog, GLM-4.6 moe_runner_backend on bf16), so no hardware cell is scored.
+- (b) `fuse_minimax_qk_norm`: the pin always applies the same Lamport kernel (rms_norm_tp.py:209-228); `SAFETENSORS_FAST_GPU`: read
+  by no vLLM, safetensors, fastsafetensors or PyTorch source (`resolved_facts`, tested; removing the rules re-refuses the cells).
+- (c) TRITON_PTXAS_PATH (ptxas 13.x of the image vs Triton's bundled 12.8.93, version in no log), VLLM_DEEP_GEMM_WARMUP=skip
+  with warm-up targets (no CI server log), CI MTP acceptance (not recorded by perf-eval), FLASH_ATTN_MLA (#2627), the
+  off-tree minimax-m3 build, in_flight above concurrency (5 IX cells; the log mixes in another client), Inkling NVFP4 knobs.

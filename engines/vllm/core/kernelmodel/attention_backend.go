@@ -3,6 +3,7 @@
 package kernelmodel
 
 import (
+	"github.com/inference-sim/inference-sim/engines/vllm/core/lowering"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 
 	sim "github.com/inference-sim/inference-sim/engines/vllm/core/runconfig"
@@ -40,4 +41,12 @@ func attentionBackendAssumptions(low *plan.Lowered) []string {
 		}
 	}
 	return out
+}
+
+// FP8BlockLinearKernel is the block-FP8 linear kernel the engine selects on sm90 for a layer whose shape
+// fits, given the run's VLLM_USE_DEEP_GEMM and VLLM_BLOCKSCALE_FP8_GEMM_FLASHINFER (empty is unstated,
+// default on): the lowering's own rule (lowering.FP8BlockLinearKernel), which `blis score` compares with the
+// kernel a measured run's server log names.
+func FP8BlockLinearKernel(useDeepGEMM, blockScaleFlashInfer string) (string, error) {
+	return lowering.FP8BlockLinearKernel(useDeepGEMM, blockScaleFlashInfer)
 }

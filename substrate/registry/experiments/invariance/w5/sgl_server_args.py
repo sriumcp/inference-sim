@@ -44,7 +44,49 @@ LAUNCH = {
 }
 
 
+# Amendment 3's B200 cells (cells_r4_hw_dev.yaml). The test files are byte-identical at the cells'
+# five nightly commits (af80e8ce, 0ebfaa35, c17042d2, 31694664, 7716b0de: git show <c>:<file> | md5);
+# the harness adds --tp N, --enable-multimodal, --device cuda, --host, --port as for the H200 cells.
+NEM_NVFP4 = ["--model-path", "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4"] + NEM[2:9] + [
+    "--model-loader-extra-config", '{"enable_multithread_load": true, "num_threads": 17}']
+NEM_B200_SRC = ("sgl-project/sglang test/registered/e2e/models_large/test_nvidia_nemotron_3_super_nightly.py:17-50,100-115 "
+                "(registered on 8-gpu-b200) + python/sglang/test/test_utils.py:767-784,822-824,2558-2564 @31694664 (identical at the cell's other commits)")
+LAGUNA_SRC = ("sgl-project/sglang test/registered/e2e/models_large/test_laguna_nvfp4_nightly.py:11-65 (registered on 4-gpu-b200; "
+              "ModelLaunchSettings without extra_args) + python/sglang/test/test_utils.py:767-784,822-824,2558-2564 @31694664 (identical at the cell's other commits)")
+INKLING_SRC = ("sgl-project/sglang test/registered/e2e/models_large/test_inkling_nvfp4_nightly.py:12-31,45-60 (registered on 8-gpu-b200) "
+               "+ python/sglang/test/test_utils.py:767-784,822-824,2558-2564 @31694664 (identical at the cell's other commits)")
+INKLING = ["--model-path", "thinkingmachines/Inkling-NVFP4", "--tp=8", "--trust-remote-code", "--quantization=modelopt_fp4",
+           "--attention-backend=fa4", "--page-size=128", "--fp4-gemm-backend=flashinfer_trtllm",
+           "--moe-runner-backend=flashinfer_trtllm_routed", "--enable-torch-symm-mem", "--mamba-radix-cache-strategy=extra_buffer",
+           "--mem-fraction-static=0.85", "--swa-full-tokens-ratio=0.1", "--mamba-full-memory-ratio=0.1", "--reasoning-parser=inkling"]
+W_B200 = "job logs 145882332932 (291fbfcc), 150858268300 (f157ba0e), weekly-test-8-gpu-b200, command= line; env test_utils.py:784"
+ENV_NEM = {"SGLANG_ENABLE_ASYNC_ASSERT": False, "SGLANG_WAIT_PORT_TIMEOUT": 120}
+ENV_W = {"SGLANG_WAIT_PORT_TIMEOUT": 120}
+LAUNCH.update({
+    "b200-nemotron-bf16-tp8": (NEM + TAIL, ENV_NEM, NEM_B200_SRC),
+    "b200-nemotron-bf16-tp8-mtp": (NEM + MTP + TAIL, ENV_NEM, NEM_B200_SRC),
+    "b200-nemotron-nvfp4-tp8": (NEM_NVFP4 + TAIL, ENV_NEM, NEM_B200_SRC),
+    "b200-nemotron-nvfp4-tp8-mtp": (NEM_NVFP4 + MTP + TAIL, ENV_NEM, NEM_B200_SRC),
+    "b200-laguna-xs": (["--model-path", "poolside/Laguna-XS-2.1-NVFP4", "--tp", "1", "--enable-multimodal", "--device", "cuda", "--host",
+                        "127.0.0.1", "--port", "11000"], ENV_W, LAGUNA_SRC),
+    "b200-inkling": (INKLING + TAIL, ENV_W, INKLING_SRC),
+    "b200-kimi-tp8": (KIMI + WTAIL, ENV_W, W_B200),
+    "b200-kimi-tp8-dp8": (KIMI + ["--attn-dp-size=8"] + WTAIL, ENV_W, W_B200),
+    "b200-glm-4.6-tp8": (["--model-path", "zai-org/GLM-4.6", "--tp=8", "--trust-remote-code"] + WTAIL, ENV_W, W_B200),
+})
+
+
 def launch_of(cid):
+    if cid.startswith("r4hw-sgl-b200-"):
+        m = "-mtp-" in cid
+        if "nemotron" in cid:
+            return LAUNCH["b200-nemotron-%s-tp8%s" % ("nvfp4" if "nvfp4" in cid else "bf16", "-mtp" if m else "")]
+        for k, key in (("laguna-xs", "b200-laguna-xs"), ("inkling", "b200-inkling"), ("glm-4.6", "b200-glm-4.6-tp8")):
+            if k in cid:
+                return LAUNCH[key]
+        if "kimi" in cid:
+            return LAUNCH["b200-kimi-tp8-dp8" if "-dp8-" in cid else "b200-kimi-tp8"]
+        raise SystemExit(f"no launch for {cid}")
     if "nemotron" in cid:
         return LAUNCH["nemotron-tp8-mtp" if "-mtp-" in cid else "nemotron-tp8"]
     if "kimi" in cid:
@@ -75,7 +117,7 @@ def main():
     out, cid, i = [], None, 0
     while i < len(lines):
         ln = lines[i]
-        m = re.match(r"^- id: (r4-sgl-\S+)$", ln)
+        m = re.match(r"^- id: (r4(?:hw)?-sgl-\S+)$", ln)
         if m:
             cid = m.group(1)
         elif ln.startswith("- id: "):

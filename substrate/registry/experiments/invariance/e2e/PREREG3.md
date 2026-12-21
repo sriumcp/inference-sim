@@ -873,3 +873,48 @@ The floor of a one-wave trivial kernel is therefore 0.45-2.7 µs.
    Today's core and coefficients, and the embedded r11a set, are untouched.
 
 Frozen in the commit that adds this amendment. It is not edited afterwards.
+
+
+## Amendment 10 (2026-12-21): invalid measured runs, and the run version's frontend defaults, before the rescore
+
+Made before any dev cell is rescored with these rules, and before any held-out cell is opened (none is opened
+here). It changes no BLIS pricing, no coefficient and no gate threshold.
+
+1. **Invalid-run exclusion (general rule, never a list of ids).** A measured run is INVALID when its own vLLM
+   server log objectively shows any of:
+   - (a) **rejected requests:** a `POST /v1/...` answered with an HTTP status of 400 or more (for example a
+     prompt plus output longer than `max_model_len`);
+   - (b) **no start or no steady serving:** the log never prints `Application startup complete`, or it holds no
+     periodic stats line (`Running: N reqs, Waiting: M reqs`);
+   - (c) **engine starvation:** over the stats lines with Running + Waiting > 0 (the timed phase plus its
+     warm-up; idle lines are dropped), the mean Running count, summed over the engines the log names, is below
+     50% of the client's concurrency while every such line shows Waiting = 0.
+   The check is a function of the log and the cell's concurrency alone. It reads no measured metric, and it
+   applies to every cell with a server log, in dev now and in held-out when that set is scored, identically.
+   A cell any of whose records is invalid is left unscored under every core (the measured rows are not
+   attributable to a record), with the triggering evidence recorded in the score's `like_for_like.invalid`
+   list and in the cell's `run.valid` entry. Standard and layered cores are therefore scored on the same cells.
+2. **Frontend defaults of the run's version.** vLLM v0.20.2 through v0.25.1 default `renderer_num_workers` to 1
+   (`vllm/config/model.py:304,309,332,333` at v0.20.2, v0.21.0, v0.22.0, v0.25.1); the default became 4 at
+   93bb688f48 (first release v0.35.0), which the pin and the CI commits have. A cell whose engine version is
+   below 0.35.0 states `--renderer-num-workers 1` (classified expressed, source: the version default). The
+   one-worker renderer also micro-batches tokenization (`AsyncMicrobatchTokenizer`,
+   `vllm/renderers/base.py:88-152@v0.22.0`); BLIS's frontend queue models single-prompt workers, so that part
+   is a **known version difference** recorded on those cells and the cells are still scored.
+3. **Classifications (by code analysis, in `derived_settings.yaml` `resolved_facts`).** A knob the pin has no
+   field for is classified identical or irrelevant only with a cited source line at the run's version and the
+   pin, and the cell is re-refused when the classification is removed (tested).
+
+Frozen in the commit that adds this amendment. It is not edited afterwards.
+
+**Erratum to amendment 10 rule 1(b) (2026-12-21, before any rescore).** Rule 1(b) as frozen above also named a log with
+no periodic stats line. The dev logs show 13 valid runs that print `Application startup complete` and serve, but
+carry no stats lines (the DP8 runs, records 421561 to 435259), so a missing stats line does not show a failed start.
+Rule 1(b) is: the log never prints `Application startup complete`. Rules 1(a) and 1(c) are as frozen.
+
+**Erratum 2 to amendment 10 rule 1(c) (2026-12-21, before any rescore under the rule).** Rule 1(c) as written says
+"every such line shows Waiting = 0". A starved run's first stats line usually catches the warm-up burst with a queue
+(for example Running 6, Waiting 17), so no run would be starved by that wording, and the rule's intent (an engine fed
+too little to need a queue) is lost. Rule 1(c) is: the mean Running count, summed over the engines and taken over the
+lines with Running + Waiting > 0, is below 50% of the client's concurrency, and the **median** Waiting count over those
+lines is zero (at least half of them show no waiting request). Rules 1(a) and 1(b) are as in the first erratum.

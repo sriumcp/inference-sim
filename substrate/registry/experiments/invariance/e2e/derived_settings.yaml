@@ -438,7 +438,8 @@ named_deviations:
     unexpressed:
       - note: "FlashInferFp8DeepGEMMDynamicBlockScaledKernel for FP8 linears"
         class: unexpressible
-        reason: "no knob selects the FP8 linear kernel"
+        reason: "no knob selects the FP8 linear kernel; the port selects it itself, and the scorer compares its selection with the kernel the run's server log names"
+        translated: [backend.fp8_linear]   # server.log "Selected FlashInferFp8DeepGEMMDynamicBlockScaledKernel for Fp8LinearMethod" (kernels/linear/__init__.py:600)
   - id_regex: '^ix-gpt-oss-120b-'
     unexpressed:
       - note: "MoE kernel: Marlin MXFP4 ('Using MARLIN Mxfp4 MoE backend', set by VLLM_MXFP4_USE_MARLIN=1)"
@@ -490,7 +491,7 @@ named_deviations:
 # applies to the cells its id_regex matches; a fact is classified only when the run states exactly
 # the value the rule names.
 resolved_facts:
-  - id_regex: '^r4-sgl-'
+  - id_regex: '^r4(hw)?-sgl-'
     facts:
       - key: engine.device
         value: cuda
@@ -512,3 +513,35 @@ resolved_facts:
         class: irrelevant
         reason: "read only by wait_port_available, how long a launch waits for its port before binding; no step or schedule reads it"
         citations: ["python/sglang/srt/utils/network.py:74-76"]
+
+# amendment 10 (rule 3): vLLM run facts the pin has no field for, classified by code analysis. A rule
+# applies to the cells its id_regex matches, and only when the run states exactly the value named.
+  - id_regex: '^ix-minimax-m2\.5-'
+    facts:
+      - key: engine.compilation_config.pass_config.fuse_minimax_qk_norm
+        value: true
+        class: identical
+        reason: >-
+          v0.21.0 and v0.22.0 fuse MiniMax's QK-norm all-reduce + RMSNorm by a compile pass behind this flag (config/compilation.py:137;
+          passes/pass_manager.py:157@v0.22.0), replacing it with the Lamport kernel minimax_allreduce_rms_qk for batches of at most
+          MAX_TOKEN_NUM = 2048 tokens (passes/fusion/minimax_qk_norm_fusion.py@v0.22.0). The pin has no flag because the model always does it:
+          forward_qkv calls minimax_qk_norm_fusion for tp > 1, which runs the same kernel for at most
+          MINIMAX_QK_NORM_MAX_TOKEN_NUM = 2048 tokens and the eager path above that. The run states the pin's own behaviour
+        citations:
+          - "vllm-project/vllm@v0.22.0:vllm/config/compilation.py:137"
+          - "vllm-project/vllm@v0.22.0:vllm/compilation/passes/fusion/minimax_qk_norm_fusion.py:MAX_TOKEN_NUM"
+          - "vllm-project/vllm@3b3ffc977c2a:vllm/model_executor/layers/minimax_rms_norm/rms_norm_tp.py:20-26,209-228,393-420"
+          - "vllm-project/vllm@3b3ffc977c2a:vllm/model_executor/models/minimax_m2.py:240-242"
+  - id_regex: '^ix-'
+    facts:
+      - key: env.SAFETENSORS_FAST_GPU
+        value: 1
+        class: irrelevant
+        reason: >-
+          no vLLM source reads it: it is absent from vllm/ and csrc/ at v0.20.2, v0.21.0, v0.22.0, v0.25.1 and the pin (git grep), and set
+          only by the ROCm Dockerfiles (docker/Dockerfile.rocm@3b3ffc977c2a). The safetensors library (v0.3.0 to v0.7.0 bindings/python/src/lib.rs
+          and py_src/safetensors/torch.py), fastsafetensors and PyTorch do not read it either (GitHub code search). A weight-loading switch
+          could only act before the server serves
+        citations:
+          - "vllm-project/vllm@3b3ffc977c2a:docker/Dockerfile.rocm"
+          - "git grep SAFETENSORS_FAST_GPU vllm csrc at v0.20.2, v0.21.0, v0.22.0, v0.25.1, 3b3ffc977c2a: no match"

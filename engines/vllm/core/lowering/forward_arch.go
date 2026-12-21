@@ -231,6 +231,41 @@ func minimaxEagerHost(ep bool, eagerMin int) []plan.HostTerm {
 	return []plan.HostTerm{{Count: base, MinTokens: eagerMin}, {Count: wide, MinTokens: max(eagerMin, minimaxQKNormLamportMax+1)}}
 }
 
+// The vLLM kernel classes a block-FP8 linear can select on sm90 (kernels/linear/__init__.py:528-540@3b3ffc97).
+const (
+	FP8LinearFlashInferDeepGEMM = "FlashInferFp8DeepGEMMDynamicBlockScaledKernel"
+	FP8LinearDeepGEMM           = "DeepGemmFp8BlockScaledMMKernel"
+	FP8LinearCutlass            = "CutlassFp8BlockScaledMMKernel"
+)
+
+// fp8BlockLinearKernel is the first supported kernel of vLLM's list given the two env switches and
+// whether the layer's shape fits (see fp8BlockLinearRow).
+func fp8BlockLinearKernel(deepGEMM, flashInferBlockScale, fits bool) string {
+	switch {
+	case deepGEMM && flashInferBlockScale && fits:
+		return FP8LinearFlashInferDeepGEMM
+	case deepGEMM && fits:
+		return FP8LinearDeepGEMM
+	}
+	return FP8LinearCutlass
+}
+
+// FP8BlockLinearKernel is the block-FP8 linear kernel the engine selects on sm90 for a layer whose
+// shape fits (N % 64 == 0, K % 128 == 0), given the run's VLLM_USE_DEEP_GEMM and
+// VLLM_BLOCKSCALE_FP8_GEMM_FLASHINFER (empty is unstated, default on): the lowering's own rule,
+// which `blis score` compares with the kernel a measured run's server log names.
+func FP8BlockLinearKernel(useDeepGEMM, blockScaleFlashInfer string) (string, error) {
+	dg, err := envOn("VLLM_USE_DEEP_GEMM", useDeepGEMM)
+	if err != nil {
+		return "", err
+	}
+	fi, err := envOn("VLLM_BLOCKSCALE_FP8_GEMM_FLASHINFER", blockScaleFlashInfer)
+	if err != nil {
+		return "", err
+	}
+	return fp8BlockLinearKernel(dg, fi, true), nil
+}
+
 // fp8BlockLinearRow is the row of a block-FP8 linear of n output and k input features on sm90: the first
 // supported kernel of vLLM's list (vllm/model_executor/kernels/linear/__init__.py:528-540@3b3ffc97),
 //
@@ -253,12 +288,11 @@ func (f *forwardBuilder) fp8BlockLinearRow(n, k int) (forwardRow, error) {
 	if err != nil {
 		return forwardRow{}, err
 	}
-	fits := n%64 == 0 && k%128 == 0
 	r := rowScaledMM
-	switch {
-	case dg && fi && fits:
+	switch fp8BlockLinearKernel(dg, fi, n%64 == 0 && k%128 == 0) {
+	case FP8LinearFlashInferDeepGEMM:
 		r = rowFP8Linear
-	case dg && fits:
+	case FP8LinearDeepGEMM:
 		r = rowDeepGEMM
 	}
 	if r == rowScaledMM && fp8BlockFormat == (units.QuantFormat{PayloadBits: 8, ScaleBits: 32, BlockElements: k}) {

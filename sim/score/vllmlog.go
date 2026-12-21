@@ -37,6 +37,27 @@ type VLLMLog struct {
 	// ("Using default MoE config ... Config file not found at <path>", fused_moe.py get_moe_configs),
 	// by its file name, and the tag that printed it; "" when no such line.
 	MoEDefaultConfig, MoEDefaultConfigAt string
+	// FP8Linear is the block-FP8 linear kernel the engine selected ("Selected <Kernel> for
+	// Fp8LinearMethod", kernels/linear/__init__.py:393-600@3b3ffc97), and the tag that printed it.
+	FP8Linear, FP8LinearAt string
+	// Started: the log prints "Application startup complete" (uvicorn, after the engine is up).
+	Started bool
+	// Rejected counts the requests the API server answered with a status of 400 or more, and
+	// RejectedExample is the first such line's status text.
+	Rejected        int
+	RejectedExample string
+	// Engines are the per-engine load samples ("Engine 000:" prefix; "" when the line names none),
+	// over the stats lines with Running + Waiting > 0.
+	Engines map[string]*EngineLoad
+}
+
+// EngineLoad is one engine's active stats lines: how many, and the sums of their Running and
+// Waiting counts.
+type EngineLoad struct {
+	N               int
+	SumRun, SumWait int
+	// WaitZero counts the lines that show no waiting request.
+	WaitZero int
 }
 
 var (
@@ -49,6 +70,9 @@ var (
 	vlAutoEnv    = regexp.MustCompile(`Auto-enabling ([A-Z][A-Z0-9_]*)=([^ .]+)\.`)
 	vlMoEDefault = regexp.MustCompile(`Using default MoE config\..*Config file not found at (\S+\.json)`)
 	vlStats      = regexp.MustCompile(`Running: (\d+) reqs, Waiting: (\d+) reqs, GPU KV cache usage: ([0-9.]+)%`)
+	vlEngine     = regexp.MustCompile(`Engine (\d+):`)
+	vlFP8Linear  = regexp.MustCompile(`Selected ([A-Za-z0-9_]+) for Fp8LinearMethod`)
+	vlHTTPFail   = regexp.MustCompile(`"POST /v1/[^"]*" ([45]\d\d)\b`)
 	vlNonDefault = "non-default args: "
 )
 
@@ -56,7 +80,7 @@ var (
 // mostly progress output. A "non-default args" dict that does not parse is an error, since
 // it is the run's own statement of its flags.
 func ParseVLLMLog(text string) (*VLLMLog, error) {
-	l := &VLLMLog{Backends: map[string][]string{}, BackendsAt: map[string]string{}, AutoEnv: map[string]string{}, AutoEnvAt: map[string]string{}}
+	l := &VLLMLog{Engines: map[string]*EngineLoad{}, Backends: map[string][]string{}, BackendsAt: map[string]string{}, AutoEnv: map[string]string{}, AutoEnvAt: map[string]string{}}
 	tag := func(line string) string {
 		if t := vlTag.FindStringSubmatch(line); t != nil {
 			return t[1]
@@ -119,11 +143,39 @@ func ParseVLLMLog(text string) (*VLLMLog, error) {
 		if m := vlMoEDefault.FindStringSubmatch(line); m != nil && l.MoEDefaultConfig == "" {
 			l.MoEDefaultConfig, l.MoEDefaultConfigAt = m[1][strings.LastIndex(m[1], "/")+1:], tag(line)
 		}
+		if strings.Contains(line, "Application startup complete") {
+			l.Started = true
+		}
+		if m := vlHTTPFail.FindStringSubmatch(line); m != nil {
+			l.Rejected++
+			if l.RejectedExample == "" {
+				l.RejectedExample = "POST /v1 " + m[1]
+			}
+		}
+		if m := vlFP8Linear.FindStringSubmatch(line); m != nil && l.FP8Linear == "" {
+			l.FP8Linear, l.FP8LinearAt = m[1], tag(line)
+		}
 		if m := vlStats.FindStringSubmatch(line); m != nil {
 			r, _ := strconv.Atoi(m[1])
 			w, _ := strconv.Atoi(m[2])
 			kv, _ := strconv.ParseFloat(m[3], 64)
 			l.Samples++
+			if r+w > 0 {
+				eng := ""
+				if e := vlEngine.FindStringSubmatch(line); e != nil {
+					eng = e[1]
+				}
+				if l.Engines[eng] == nil {
+					l.Engines[eng] = &EngineLoad{}
+				}
+				x := l.Engines[eng]
+				x.N++
+				x.SumRun += r
+				x.SumWait += w
+				if w == 0 {
+					x.WaitZero++
+				}
+			}
 			if r+w > l.MaxInFlight {
 				l.MaxInFlight, l.KVAtMax = r+w, kv
 			}

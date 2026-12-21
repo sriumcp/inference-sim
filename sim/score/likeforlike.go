@@ -24,6 +24,9 @@ const (
 	// ClassMismatch: BLIS states or resolves a different value than the run used, such as a
 	// backend the server log names that the plan did not select (section 8.5.4).
 	ClassMismatch = "mismatch"
+	// ClassInvalid: the measured run itself is invalid by its own log (PREREG3 amendment 10): the
+	// cell is excluded from scoring under every core.
+	ClassInvalid = "invalid"
 	// ClassUnverified: the run's fact cannot be checked against BLIS (the plan names no
 	// choice to compare with). Reported as a coverage gap; it does not block.
 	ClassUnverified = "unverified"
@@ -49,7 +52,9 @@ type Entry struct {
 }
 
 // Blocks reports whether the entry keeps its cell from being scored.
-func (e Entry) Blocks() bool { return e.Class == ClassUnexpressible || e.Class == ClassMismatch }
+func (e Entry) Blocks() bool {
+	return e.Class == ClassUnexpressible || e.Class == ClassMismatch || e.Class == ClassInvalid
+}
 
 // Diff is a cell's manifest classified against BLIS.
 type Diff struct {
@@ -91,7 +96,21 @@ func (d *Diff) Scoreable() bool { return len(d.Blocking()) == 0 }
 
 // Reason is the text a cell left unscored carries.
 func (d *Diff) Reason() string {
+	if inv := d.InvalidRuns(); len(inv) > 0 {
+		return "invalid measured run (PREREG3 amendment 10): " + strings.Join(inv, "; ")
+	}
 	return "not like-for-like: " + strings.Join(d.Blocking(), ", ")
+}
+
+// InvalidRuns are the "rule: evidence" texts of the entries that mark a measured run invalid.
+func (d *Diff) InvalidRuns() []string {
+	var out []string
+	for _, e := range d.Entries {
+		if e.Class == ClassInvalid {
+			out = append(out, e.Reason+" ["+e.Source+"]")
+		}
+	}
+	return out
 }
 
 // Gap is one knob BLIS lacks, with the cells that need it.
@@ -109,6 +128,15 @@ type LikeForLike struct {
 	Unscored []string         `json:"unscored"`
 	Classes  map[string]int   `json:"classes"`
 	Gaps     []Gap            `json:"gaps"`
+	// Invalid are the cells excluded for an invalid measured run, with the log evidence (PREREG3
+	// amendment 10).
+	Invalid []InvalidCell `json:"invalid,omitempty"`
+}
+
+// InvalidCell is a cell excluded because a measured run of it is invalid.
+type InvalidCell struct {
+	Cell     string   `json:"cell"`
+	Evidence []string `json:"evidence"`
 }
 
 // Summarize builds the like-for-like section of the diffs, in cell order.
@@ -123,6 +151,9 @@ func Summarize(diffs map[string]*Diff, order []string) *LikeForLike {
 		out.Cells[id] = d
 		if !d.Scoreable() {
 			out.Unscored = append(out.Unscored, id)
+		}
+		if inv := d.InvalidRuns(); len(inv) > 0 {
+			out.Invalid = append(out.Invalid, InvalidCell{Cell: id, Evidence: inv})
 		}
 		for _, e := range d.Entries {
 			out.Classes[e.Class]++
