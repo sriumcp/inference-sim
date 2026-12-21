@@ -947,7 +947,7 @@ the only layered set in the registry. It has no `t_frame`, so Python frames are 
 
 **The premise was an overlay artifact.** The MiniMax TP4 "12-26% under-pricing at c ≤ 4" was measured with a
 `t_frame` = 0.05 µs overlay, a conclusion that was withdrawn. At r11a these cells are heavily over-priced: ITL
-is +72 to +84% before this branch and +63 to +79% after.
+is +68 to +84% before this branch and +63 to +79% after.
 
 **Kernel inventory (no missing GPU work).** The step at b=2 has 1129 launches, 19-20 per layer:
 
