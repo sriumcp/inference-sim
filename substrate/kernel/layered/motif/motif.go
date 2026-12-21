@@ -46,7 +46,22 @@ type Work struct {
 	// overlapping its device work), HostUpdate (the previous step's output processing, overlapping
 	// this step) or HostSerial (in series with the step).
 	HostViews, HostFrames, Replays, HostChannel float64
+	// InFlight is the bytes one resident CTA keeps in flight from HBM (its memory-level
+	// parallelism: a TMA kernel's pipeline stages times the stage's tile bytes). 0 states no limit
+	// beyond the per-SM cap; otherwise the launch's HBM rate is at most its resident CTAs x InFlight
+	// over the dependent round-trip latency (Little's law; COEFFICIENTS.md P7, DECODE_GAP §18).
+	InFlight float64
 }
+
+// SerialPath is whether the motifs price each kernel's serial latency path (the dependent global
+// round trips and synchronising reduction rounds its code performs) and its bytes in flight
+// (DECODE_GAP §18). Off by default: the θ of record (r11a) and the amendment-9 θ were both fitted
+// without it, and at either it does not recover the e2e dev score (§18), so it waits for a refit.
+var SerialPath = serialBuild == "1"
+
+// serialBuild turns SerialPath on in an experiment build (-ldflags
+// "-X github.com/inference-sim/inference-sim/substrate/kernel/layered/motif.serialBuild=1").
+var serialBuild string
 
 // The host channels of Work.HostChannel.
 const (

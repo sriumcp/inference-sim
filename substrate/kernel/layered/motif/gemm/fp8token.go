@@ -78,6 +78,7 @@ func ScaledMM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFa
 	w.HBM = u2
 	w.L2 = max(float64(tiles)*stage*float64(bk*nk*fp8Bytes)+float64(out), u2)
 	w.Graph = motifs.Graph(&s)
+	motifs.Pipelined(&w, int64(inst.Stages), (bm/cn+bn/cm)*bk*fp8Bytes)
 	return append(dst, w), nil
 }
 

@@ -876,3 +876,65 @@ The argmin still does not reproduce cuBLAS, so the rule stays (amendment 9 rule 
   Principled split-K selection needs that field in the GEMM motif (L3), not a smaller θ.
 - The splitKreduce launch now prices at about 2.7 µs, against 1.6 measured. The rest of the gap is the
   dep = 0 lowering gap, not θ.
+
+## 18. The serial latency path and bytes in flight in Layer 3 (exp/r4-mlp, base r4-int 58c8a940c + r4-theta 4dd349fe4)
+
+**Change (L3, shared; off by default).** `motif.SerialPath` turns on two lowerings. Select it with the build flag
+`-ldflags "-X github.com/inference-sim/inference-sim/substrate/kernel/layered/motif.serialBuild=1"`. Off, every
+price is unchanged to the bit (R10).
+
+- **`Work.InFlight`.** This is a new work-vector term (amendment 8): the bytes one resident CTA keeps in flight.
+  The waves form caps the HBM rate at `min(grid, occ·SMs) · InFlight / lat` (Little's law; COEFFICIENTS P7).
+- **`motifs.Pipelined`.** A TMA main loop keeps `Stages` stages of its A tile and its share of the B tile in flight.
+  Its first MMA waits on the first stage, so it states `Dep = 1`. It is used by the cuBLAS, DeepGEMM, FlashInfer
+  and CUTLASS fp8, and bf16x3 router GEMMs.
+- **Dependent round trips.** These motifs stated `Dep = 0` although their code waits on loads. They now state 1:
+  streaming kernels, copies, the MLA elementwise kernel and the split-K reductions. The norms and the fp32 router
+  end in a CTA-wide sum, so they also state `UChain = motifs.ReduceRounds` (2 shared-memory rounds).
+
+**Layer 4 at A9** (1264 recorded shapes, M ≤ 16 / M 17-64; grid = recorded CTAs, split agreement, median abs log
+error):
+
+| rule | serial off | serial on |
+|---|---|---|
+| nvjet rule | 77% / 92% / 0.123; 45% / 96% / 0.098 | 77% / 92% / 0.115; 45% / 96% / 0.106 |
+| round-3 argmin | 13% / 73% / 0.146; 7% / 81% / 0.109 | unchanged within 1 point |
+| argmin over the whole nvjet space (`TestArgminOverNvjetSpaceAtOverlayTheta`) | 28% / 70% / 0.167; 18% / 84% / 0.088 | 28% / 69% / 0.129; 18% / 82% / 0.096 |
+
+Bytes in flight do not move the argmin. nvjet's stages hold 144-208 KB per CTA, and at θ's lat (0.213 µs) that
+is 0.7-1.0 TB/s per CTA. That is above bw_sm (253 GB/s), so the cap never binds. A per-CTA cap is also not
+identified in the recorded times: a fit of `a + bytes / min(H, CTAs·b)` ties for every b ≥ 160 GB/s. **The rule
+stays.**
+
+A per-k-block serial step makes the split decision agree (91% / 98%), but it breaks the kernel prices. That step
+is `UChain = nk` at θ's t_chain, the form the fp8 blockwise motif already uses. With it, the rule's priced error
+rises to 0.188 / 0.175, and the 619 split rows with 17-32 k-blocks per CTA are over-priced by +0.25 in log.
+The recorded rows fit about 0.03 µs per k-block, not t_chain's 0.13. So the step is not adopted.
+
+**e2e** (the 51 like-for-like dev cells of §17, with `--server-logs`; median abs error in % for TTFT / ITL /
+TPOT / tput; mean4 is the mean of the four):
+
+| variant | gpt-oss IX | MiniMax IX | gpt-oss CI | mean4 |
+|---|---|---|---|---|
+| r11a | 6.3 / 8.8 / 6.6 / 6.3 | 22.0 / 6.8 / 7.9 / 8.7 | 47.6 / 6.1 / 5.1 / 3.5 | 7.33 |
+| A9 | 6.9 / 9.8 / 7.9 / 7.7 | 22.7 / 10.0 / 11.0 / 12.7 | 47.5 / 4.3 / 3.1 / 1.7 | 8.53 |
+| A9 + serial path | 7.1 / 9.4 / 7.7 / 7.8 | 22.9 / 9.5 / 10.8 / 12.2 | 47.1 / 4.6 / 3.4 / 2.0 | 8.31 |
+| A9 + serial path + k-block chain (not adopted) | 6.8 / 7.2 / 6.2 / 6.5 | unchanged | 46.9 / 6.6 / 5.5 / 3.8 | 7.51 |
+| r11a + serial path | | | | 7.54 |
+
+- **e2e does not recover.** The serial path's dependent round trips are 0.2-0.5 µs per launch. That is too
+  little to stand in for the 0.4 µs the A9 floor removed from every launch, and the source states no larger
+  path.
+- MiniMax TP4's ITL under-price stays at -9.5%. It is not a missing serial path.
+
+**Recommendation: do not make a9-physical the default layered θ.** The serial path stays off until θ is refit
+with it. That refit needs the same lowering in the round-3 kernel-row evaluator (`breadth/launch.py`).
+
+Tests:
+- `TestInFlightIsLittlesLawOnTheHBMRate`: the cap is inert when it does not bind, monotone, limited to resident
+  CTAs, and exactly `HBM·lat/(R·InFlight)`.
+- `TestCublasSerialPathAndBytesInFlight`.
+- `TestSerialPathPricesEachKernelsDependentRoundTrips`: 11 motifs, off equals round 3, only Dep, UChain and
+  InFlight move, and no price falls.
+
+19 of 19 mutants are killed. The byte gate, the fast path, layeredfast and `substrate/kernel/layered/...` pass.
