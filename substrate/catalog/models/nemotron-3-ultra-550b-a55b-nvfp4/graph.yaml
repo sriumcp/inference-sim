@@ -74,6 +74,7 @@ layer_kinds:
     top_k: 22
     weight_dtype: nvfp4
     latent_size: 2048
+    ungated: true
   - op: GEMM
     role: routed_expert_up_proj
     n: 8192
@@ -169,6 +170,7 @@ layer_kinds:
     top_k: 22
     latent_size: 2048
     weight_dtype: bf16
+    ungated: true
   - op: GEMM
     role: routed_expert_up_proj
     n: 8192

@@ -68,6 +68,7 @@ layer_kinds:
     experts: 128
     top_k: 6
     weight_dtype: nvfp4
+    ungated: true
   - op: GEMM
     role: shared_up
     n: 3712
@@ -148,6 +149,7 @@ layer_kinds:
     experts: 128
     top_k: 6
     weight_dtype: bf16
+    ungated: true
   - op: GEMM
     role: shared_up
     n: 3712
