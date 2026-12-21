@@ -21,9 +21,15 @@ type Facts struct{ Next facts.Source }
 // Facts answers k.
 func (f Facts) Facts(k facts.Key) (facts.KernelFacts, error) {
 	if k.Kernel == moe.KernelMarlin && (k.Row.Library == "vllm-csrc" && k.Row.Variant == "_moe_C.moe_wna16_marlin_gemm[ptx-jit]" ||
-		k.Row.Library == RowHumming.Library && k.Row.Variant == RowHumming.Variant) {
-		// The Humming row runs Marlin's configuration as its stand-in (RowHumming), with Marlin's estimate.
+		HummingAsMarlin && k.Row.Library == RowHumming.Library && k.Row.Variant == RowHumming.Variant) {
+		// Under HummingAsMarlin the Humming row runs Marlin's configuration, with Marlin's estimate.
 		return facts.KernelFacts{Regs: marlinRegsEstimated}, nil
+	}
+	if k.Kernel == moe.KernelHumming && k.Row.Library == RowHumming.Library && k.Row.Variant == RowHumming.Variant {
+		// Humming 0.1.20 ships no compiled GEMM (NVRTC JIT at first use), so there are no facts to
+		// read. Its residency is the launch bound __launch_bounds__(kNumThreads, kNumCtasPerSm)
+		// (include/humming/kernel/humming.cuh:32), which the instance's CTAs per SM carry.
+		return facts.KernelFacts{}, nil
 	}
 	if k.Kernel == moe.KernelFusedMoE && k.Row.Library == RowTriton.Library && k.Row.Variant == RowTriton.Variant {
 		return tritonFacts(k), nil

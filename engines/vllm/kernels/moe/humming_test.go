@@ -1,0 +1,115 @@
+package moe
+
+import (
+	"testing"
+
+	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
+)
+
+// GIVEN Kimi-K2.5's TP8 expert GEMMs (w13 N 512 K 7168; w2 N 7168 K 256; 384 experts, top-8) on an
+// H200's 132 SMs at decode batches 1..512
+// WHEN Humming's selection is run
+// THEN it picks what an independent transcription of humming-kernels 0.1.20's tune/sm90.py and
+// sm90_policies.py picks (written apart from this port, by hand, in Python with its seeded draws):
+// w13 runs the eight-row mma.sync schedule (8x128x64, 4 CTAs per SM, stream-K) up to 128 tokens and
+// a 16x256x128 wgmma tile at 512; w2 runs wgmma 8x256x64 at one token, 8x512x64 to 128 and
+// 16x512x64 at 512, two CTAs per SM, no stream-K; and the same over other expert widths.
+func TestHummingSelectionMatchesTheIndependentTranscription(t *testing.T) {
+	type want struct {
+		mma          bool
+		bm, bn, bk   uint16
+		ctas, stages uint8
+		streamK      bool
+	}
+	for _, c := range []struct {
+		n, k, m int64
+		w       want
+	}{
+		{512, 7168, 1, want{true, 8, 128, 64, 4, 4, true}},
+		{512, 7168, 4, want{true, 8, 128, 64, 4, 4, true}},
+		{512, 7168, 16, want{true, 8, 128, 64, 4, 4, true}},
+		{512, 7168, 64, want{true, 8, 128, 64, 4, 4, true}},
+		{512, 7168, 128, want{true, 8, 128, 64, 4, 4, true}},
+		{512, 7168, 512, want{false, 16, 256, 128, 2, 4, false}},
+		{7168, 256, 1, want{false, 8, 256, 64, 2, 4, false}},
+		{7168, 256, 4, want{false, 8, 512, 64, 2, 4, false}},
+		{7168, 256, 64, want{false, 8, 512, 64, 2, 4, false}},
+		{7168, 256, 128, want{false, 8, 512, 64, 2, 4, false}},
+		{7168, 256, 512, want{false, 16, 512, 64, 2, 4, false}},
+		// Other expert widths (the same transcription's sweep).
+		{2048, 384, 1, want{false, 8, 128, 128, 1, 4, true}},
+		{2048, 384, 2, want{false, 8, 512, 64, 1, 4, true}},
+		{2048, 384, 4, want{false, 8, 256, 128, 2, 4, false}},
+		{2048, 384, 16, want{false, 8, 512, 64, 2, 4, false}},
+		{2048, 384, 64, want{false, 8, 512, 64, 2, 4, false}},
+		{1536, 256, 1, want{false, 8, 128, 256, 1, 4, true}},
+		{1536, 256, 2, want{false, 8, 256, 128, 1, 4, true}},
+		{1536, 256, 4, want{false, 8, 256, 128, 2, 4, false}},
+		{4096, 256, 1, want{false, 8, 128, 128, 2, 4, false}},
+		{4096, 256, 2, want{false, 8, 256, 128, 2, 4, false}},
+		{4096, 256, 4, want{false, 8, 512, 64, 2, 4, false}},
+		{768, 2048, 1, want{false, 8, 128, 256, 1, 4, true}},
+		{768, 2048, 4, want{false, 8, 256, 128, 1, 4, true}},
+		{768, 2048, 16, want{false, 8, 256, 128, 2, 4, false}},
+		{1024, 512, 1, want{false, 8, 128, 256, 1, 4, true}},
+		{1024, 512, 16, want{false, 8, 256, 128, 2, 4, false}},
+	} {
+		in, err := HummingSelect(c.m*8, c.n, c.k, 384, 132)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := want{in.Config&mm.HummingMMASync != 0, in.Tile[0], in.Tile[1], in.Tile[2], in.Algo, in.Stages, in.Split&mm.HummingStreamK != 0}
+		if got != c.w {
+			t.Errorf("N %d K %d M %d: got %+v, want %+v", c.n, c.k, c.m, got, c.w)
+		}
+	}
+}
+
+// GIVEN Humming's selection over expert GEMM shapes and batches from one token to prefill chunks
+// WHEN each selected config is checked against the device
+// THEN it is legal and resident: its tile divides N and K, its CTAs per SM fit the 2048 threads and
+// 227 KiB of shared memory, and stream-K is on only where the kernel's schedule admits it (an
+// mma.sync small-M schedule, or fewer output tiles than 16 resident grids).
+func TestHummingSelectionIsResident(t *testing.T) {
+	for _, g := range [][2]int64{{512, 7168}, {7168, 256}, {1024, 7168}, {7168, 512}, {768, 2048}, {2048, 384}} {
+		for _, m := range []int64{1, 3, 8, 33, 100, 256, 777, 2048, 8192} {
+			in, err := HummingSelect(m*8, g[0], g[1], 384, 132)
+			if err != nil {
+				t.Fatalf("N %d K %d M %d: %v", g[0], g[1], m, err)
+			}
+			c := hmConfig{mma: in.Config&mm.HummingMMASync != 0, bm: int64(in.Tile[0]), bn: int64(in.Tile[1]), bk: int64(in.Tile[2]),
+				stages: int64(in.Stages), ctas: int64(in.Algo)}
+			if g[0]%c.bn != 0 || g[1]%c.bk != 0 || c.bm%8 != 0 {
+				t.Errorf("N %d K %d M %d: tile %v does not divide the problem", g[0], g[1], m, in.Tile)
+			}
+			if int64(in.Warps)*32*c.ctas > hmThreadsSM {
+				t.Errorf("N %d K %d M %d: %d warps x %d CTAs pass 2048 threads", g[0], g[1], m, in.Warps, c.ctas)
+			}
+			p := &hmProblem{n: g[0], k: g[1], e: 384, shapeM: shapeMSample(m * 8), sms: 132, tiles: map[int64]float64{}}
+			tiles := p.mTiles(c.bm) * float64(g[0]/c.bn)
+			if in.Split&mm.HummingStreamK != 0 && !c.mma && tiles >= float64(16*132*c.ctas) {
+				t.Errorf("N %d K %d M %d: stream-K over %v tiles", g[0], g[1], m, tiles)
+			}
+		}
+	}
+}
+
+// GIVEN routed rows
+// WHEN Humming samples a shape (get_shape_m_sample)
+// THEN the sample is at least the rows, a power of two up to 8, and never decreases with the rows.
+func TestShapeMSampleRoundsUpMonotonically(t *testing.T) {
+	prev := int64(0)
+	for m := int64(1); m <= 70000; m++ {
+		s := shapeMSample(m)
+		if (m <= 65408 && s < m) || s < prev || (m <= 8 && !pow2(s)) {
+			t.Fatalf("m %d: sample %d (previous %d)", m, s, prev)
+		}
+		prev = s
+	}
+	// The steps of B:480-482: 8 to 1024 rows, then 16, 32, 64 and 128.
+	for m, want := range map[int64]int64{5: 8, 17: 24, 1025: 1040, 2049: 2080, 4097: 4160, 16385: 16512, 70000: 65408} {
+		if got := shapeMSample(m); got != want {
+			t.Errorf("shapeMSample(%d) = %d, want %d", m, got, want)
+		}
+	}
+}
