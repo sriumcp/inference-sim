@@ -447,3 +447,27 @@ Open:
    the CTAs hold an SM each. Next: cuBLAS tile fidelity, then a residency list schedule.
 2. FlashMLA C4 per-block rate at large B (about 1.6 µs priced, 3.9 measured).
 3. OperatorX attention rows are eager; graph-mode rows would remove the host-spacing caveat.
+
+## GPTTTFT RESUME (exp/r4-gptttft, base fork/exp/r4-int cc541e898; no pricing change)
+
+Question: the dev score (`blis score --cells e2e/cells_dev.yaml ... --cores standard,layered`) shows gpt-oss TTFT at
+-98.6 / -91.2 / -80.5% (IX v0.22.0 tp4 1k c16, v0.22.0 tp2 8k c32, v0.21.0 tp4 1k c8) and -47.6% (r4 CI tp4 8k c128).
+Finding: no mechanism error in either core.
+- The three IX cells carry the same error on the standard core (-98.6 / -91.2 / -80.9%). All three are h200-cw
+  partial-node runs (@40t/@20t, HARDWARE.md). Their measured TTFT is non-monotone in concurrency (tp4 1k: c4 40.7,
+  c16 3210, c64 58.9 ms). The server logs show the engine underfed: Running averages 2.5 of 16 (416890) and 8.1 of 32
+  (416863), Waiting 0, against 14.8 of 16 and 57.9 of 64 on dgxc. 416890 also rejects 38 requests (max_model_len
+  2068). 408998 (tp4 1k c8) is a failed engine start (`/psm_*` missing). The time is outside the engine. Excluding
+  the three, IX median |err| TTFT is standard 7.3, layered 6.9 (all 46 cells: 8.6 vs 9.4; the flip is a median artifact).
+- The fast path is exact: macro-stepping on and off give identical metrics, request rows and breakdowns (CI cell both
+  cores, IX c16 layered).
+- Prefill is priced sensibly: TTFT - scheduling delay at IX tp4 8k c4 is 112 / 113 ms (layered / standard), a
+  7323-token Marlin step of 108 / 99 ms; tp1 8k c4 TTFT 349.7 vs 352.6 measured.
+- CI c128: the reported value is the median of 3 reps, and reps 2-3 are prefix hits (64 tokens computed). Its TTFT is
+  about 7 simulated steps on both cores (layered 80 ms at 11.5 ms steps, standard 100 at 13.0). Measured is 136-176 ms,
+  about 14 steps at 10.9. Standard is closer only because its step is +19% over. The gap is the frontend, HOSTLOW
+  mechanism 2, still open.
+- Version fidelity (IX round-3 cells, both cores): v0.20.2-v0.22.0 default renderer_num_workers = 1 with
+  AsyncMicrobatchTokenizer (vllm/config/model.py:332, vllm/renderers/base.py:88-152@v0.22.0). The default became 4 in
+  93bb688f48 (#69041, first in v0.35.0), so the CI commits have it. The scorer runs every cell with the pin's four
+  single-prompt workers. Changing that moves standard scoring, so it was not changed here.
