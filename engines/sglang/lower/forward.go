@@ -52,10 +52,10 @@ var (
 func LayeredAliases() map[[2]string][2]string {
 	jit := [2]string{rowJIT.lib, rowJIT.variant}
 	return map[[2]string][2]string{
-		{"vllm-csrc", "_C.custom_all_reduce"}:                   jit,
-		{"pytorch", "aten"}:                                     {rowAt.lib, rowAt.variant},
-		{"pytorch", "inductor[triton-jit]"}:                     jit,
-		{"vllm-csrc", "_C.attention_aux"}:                       {rowTritonEW.lib, rowTritonEW.variant},
+		{"vllm-csrc", "_C.custom_all_reduce"}:                  jit,
+		{"pytorch", "aten"}:                                    {rowAt.lib, rowAt.variant},
+		{"pytorch", "inductor[triton-jit]"}:                    jit,
+		{"vllm-csrc", "_C.attention_aux"}:                      {rowTritonEW.lib, rowTritonEW.variant},
 		{"vllm-csrc", "_moe_C.moe_wna16_marlin_gemm[ptx-jit]"}: jit,
 	}
 }
@@ -95,9 +95,23 @@ func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *
 	}
 	const sm = "sm_90a"
 	par := ParallelOf(a)
-	tp := par.AttnTPSize
-	if a.PpSize > 1 || par.AttnDPEnabled || a.AttnCpSize > 1 {
-		return &NotLowered{Name: fmt.Sprintf("the layered forward of %s beyond tensor parallelism (pp %d, attention dp %d, cp %d)", arch, a.PpSize, a.AttnDpSize, a.AttnCpSize), Issue: issueLower}
+	// tp is the ranks the MLP shards over; attnTP the attention's. Attention data parallelism is
+	// lowered where every rank is its own attention group (attn_dp_size = tp, attention TP 1) and the
+	// MLP runs tensor-parallel over the gathered tokens (require_mlp_tp_gather), with no all-to-all
+	// backend and the vocabulary-parallel head (enable_dp_lm_head off).
+	tp, attnTP, dp := a.TpSize, par.AttnTPSize, par.AttnDPEnabled
+	if a.PpSize > 1 || a.AttnCpSize > 1 || (!dp && attnTP != tp) {
+		return &NotLowered{Name: fmt.Sprintf("the layered forward of %s beyond tensor and attention data parallelism (pp %d, cp %d)", arch, a.PpSize, a.AttnCpSize), Issue: issueLower}
+	}
+	if dp {
+		gather, gerr := RequireMLPTPGather(a)
+		if gerr != nil {
+			return gerr
+		}
+		if attnTP != 1 || par.NumDPRanks != tp || !gather || a.EnableDpLmHead || a.MoeDenseTpSize != nil {
+			return &NotLowered{Name: fmt.Sprintf("the layered attention data parallelism of %s at attention tp %d over %d ranks (mlp gather %t, dp lm_head %t)",
+				arch, attnTP, par.NumDPRanks, gather, a.EnableDpLmHead), Issue: issueLower}
+		}
 	}
 	if b := a.AttentionBackend; b == nil || *b != "fa3" {
 		return &NotLowered{Name: "the layered latent attention on a backend other than fa3", Issue: issueLower}
@@ -122,6 +136,8 @@ func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *
 	if prefillMax <= 0 || int(p.Batch.Tokens) > prefillMax {
 		return &NotLowered{Name: fmt.Sprintf("the layered latent attention of a %d-token step over the %d-token prefill captures (MHA path)", p.Batch.Tokens, prefillMax), Issue: issueLower}
 	}
+	// FlashInfer's all-reduce fusion: never auto-enabled under attention data parallelism
+	// (overrides.py:1175; config/models.go resolves it).
 	fused := false
 	if b := a.FlashinferAllreduceFusionBackend; b != nil && *b == "auto" && tp > 1 {
 		fused = true
@@ -165,10 +181,13 @@ func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *
 			return fmt.Errorf("layer 6 (engine lowering): layer %d's kind %q is not in the graph", i, id)
 		}
 		if i == 0 {
-			// The Triton vocabulary-parallel embedding and its all-reduce (vocab_parallel_embedding.py:444-529).
-			entry(0, plan.RoleEmbedding, rowTritonGat, plan.PrimitiveShape{N: H}, true, false)
+			// The Triton vocabulary-parallel embedding and its all-reduce (vocab_parallel_embedding.py:444-529);
+			// under attention data parallelism the table is whole on every rank, with no all-reduce
+			// (enable_tp = not is_dp_attention_enabled(), vocab_parallel_embedding.py:250-262).
+			entry(0, plan.RoleEmbedding, rowTritonGat, plan.PrimitiveShape{N: H}, !dp, false)
 		}
-		if e := kimiLayer(entry, i, kind, tp, H, arRow, int(p.Graphs.Ceiling), decodeMax); e != nil {
+		sh := kimiShard{attnTP: attnTP, mlpTP: tp, dp: dp}
+		if e := kimiLayer(entry, i, kind, sh, H, arRow, int(p.Graphs.Ceiling), decodeMax); e != nil {
 			return e
 		}
 	}
@@ -180,10 +199,21 @@ func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *
 	// fp32 cast and the JIT argmax, sampler.py:142-347; tp_worker.py:776), then the step's input
 	// preparation (overlap_utils.py:141-166; fa3 metadata, flashattention_backend.py:3279-3312) and
 	// its host actions.
-	entry(last, plan.RoleAllReduceNorm, rowJITAR, plan.PrimitiveShape{N: H}, true, false)
+	//
+	// Under attention data parallelism the last MLP's output is already combined (dp_scatter), so the
+	// final norm is local; the head gathers the group's sampled rows (SUM_LEN, logits_processor.py:
+	// 478-520), runs the vocabulary-parallel lm_head and logits all-gather over them, and copies this
+	// rank's logits back out (dp_scatter, logits_processor.py:1607-1620); each rank samples its own.
+	entry(last, plan.RoleAllReduceNorm, rowJITAR, plan.PrimitiveShape{N: H}, !dp, false)
+	if dp {
+		entry(last, plan.RoleDPGather, rowJITAR, plan.PrimitiveShape{N: H, M: 1}, true, false)
+	}
 	entry(last, plan.RoleLMHead, rowCublas, plan.PrimitiveShape{N: V / tp, K: H, Format: bf16Format}, false, false)
 	if tp > 1 {
 		entry(last, plan.RoleLogitsGather, rowGather, plan.PrimitiveShape{N: V}, true, false)
+	}
+	if dp {
+		entry(last, plan.RoleDPScatter, rowJITAR, plan.PrimitiveShape{N: V, M: 1}, true, false)
 	}
 	entry(last, plan.RoleGreedySampler, rowJIT, plan.PrimitiveShape{N: V}, false, true)
 	entry(last, plan.RolePrepareInputs, rowTritonEW, plan.PrimitiveShape{}, false, true)
@@ -233,8 +263,16 @@ func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *
 //     shared expert on the auxiliary stream in a full graph (forward_normal_dual_stream,
 //     deepseek_v2.py:1153-1166, 1185-1358; the breakable prefill graph runs it on the main stream);
 //     layer 0's dense MLP.
+//
+// Under attention data parallelism (kimiShard.dp) every rank runs the attention whole (attention TP
+// 1: all heads, the linears replicated, no all-reduce after o_proj); the input and post-attention
+// residual + RMSNorm are local; and the MLP (the router, experts and shared expert, or layer 0's
+// dense MLP) runs tensor-parallel over the group's gathered tokens, between a dp_gather after the
+// post-attention norm and a dp_scatter that also carries the MLP's all-reduce
+// (layer_boundary/{prepare,exit}.py; layers/dp_attention.py).
 func kimiLayer(entry func(int, string, forwardRow, plan.PrimitiveShape, bool, bool) *plan.LoweredLayer, i int, kind *model.LayerKind,
-	tp, H int, arRow forwardRow, window, decodeMax int) error {
+	sh kimiShard, H int, arRow forwardRow, window, decodeMax int) error {
+	tp := sh.attnTP
 	att := nodeOf(kind, model.Op("Attention"), "")
 	qkvA, qB, oP := nodeOf(kind, model.Op("GEMM"), "qkv_a_proj"), nodeOf(kind, model.Op("GEMM"), "q_b_proj"), nodeOf(kind, model.Op("GEMM"), "o_proj")
 	if att == nil || qkvA == nil || qB == nil || oP == nil || att.AttentionKind != model.AttentionMLA || att.NumKVHeads != 1 {
@@ -248,7 +286,7 @@ func kimiLayer(entry func(int, string, forwardRow, plan.PrimitiveShape, bool, bo
 			kind.ID, lat, rope, nope, vd, ql, tp)
 	}
 	hl := att.NumQHeads / tp
-	entry(i, plan.RoleAllReduceNorm, arRow, plan.PrimitiveShape{N: H}, i > 0, false)
+	entry(i, plan.RoleAllReduceNorm, arRow, plan.PrimitiveShape{N: H}, i > 0 && !sh.dp, false)
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: qkvA.N, K: H, Format: bf16Format}, false, false)
 	entry(i, plan.RoleMLANorms, rowRMSNorm, plan.PrimitiveShape{N: ql}, false, false)
 	kv := entry(i, plan.RoleMLANorms, rowRMSNorm, plan.PrimitiveShape{N: lat}, false, false)
@@ -259,7 +297,16 @@ func kimiLayer(entry func(int, string, forwardRow, plan.PrimitiveShape, bool, bo
 	entry(i, plan.RoleMLAAttentionQV, rowFA3, plan.PrimitiveShape{Heads: hl, KVHeads: 1, HeadDim: lat, N: nope, K: rope, M: vd,
 		Window: window, Dtype: plan.DtypeBF16}, false, false)
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: H, K: oP.K / tp, Format: bf16Format}, false, false)
-	entry(i, plan.RoleAllReduceNorm, arRow, plan.PrimitiveShape{N: H}, true, false)
+	entry(i, plan.RoleAllReduceNorm, arRow, plan.PrimitiveShape{N: H}, !sh.dp, false)
+	dualMax := decodeMax
+	if sh.dp {
+		entry(i, plan.RoleDPGather, rowJITAR, plan.PrimitiveShape{N: H}, true, false)
+		defer entry(i, plan.RoleDPScatter, rowJITAR, plan.PrimitiveShape{N: H}, true, false)
+		// The full decode graph runs the shared expert on the side stream at every captured size
+		// (deepseek_v2.py:1153-1166): over the gathered rows, the group's padded decode buckets.
+		dualMax = decodeMax * sh.mlpTP
+	}
+	tp = sh.mlpTP
 	if ex := nodeOf(kind, model.Op("GroupedGEMM"), "experts"); ex != nil {
 		router, sg := nodeOf(kind, model.Op("GEMM"), "router"), nodeOf(kind, model.Op("GEMM"), "shared_gate_up")
 		if router == nil || sg == nil || ex.TopK <= 0 || ex.N%tp != 0 || sg.N%(2*tp) != 0 {
@@ -268,7 +315,7 @@ func kimiLayer(entry func(int, string, forwardRow, plan.PrimitiveShape, bool, bo
 		entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: H, Format: bf16Format}, false, false)
 		entry(i, plan.RoleExperts, rowJITMoE, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Format: int4G32,
 			Heads: routerGroupd}, false, false)
-		entry(i, plan.RoleGatedMLP, rowCublas, plan.PrimitiveShape{N: sg.N / 2 / tp, K: H, M: decodeMax, Format: bf16Format}, false, false)
+		entry(i, plan.RoleGatedMLP, rowCublas, plan.PrimitiveShape{N: sg.N / 2 / tp, K: H, M: dualMax, Format: bf16Format}, false, false)
 		return nil
 	}
 	gu := nodeOf(kind, model.Op("GEMM"), "mlp_gate_up")
@@ -277,6 +324,13 @@ func kimiLayer(entry func(int, string, forwardRow, plan.PrimitiveShape, bool, bo
 	}
 	entry(i, plan.RoleGatedMLP, rowCublas, plan.PrimitiveShape{N: gu.N / 2 / tp, K: H, Format: bf16Format}, false, false)
 	return nil
+}
+
+// kimiShard is a Kimi layer's sharding: the attention's ranks, the MLP's, and whether the MLP runs
+// over the attention data-parallel group's gathered tokens.
+type kimiShard struct {
+	attnTP, mlpTP int
+	dp            bool
 }
 
 func nodeOf(k *model.LayerKind, op model.Op, role string) *model.Node {

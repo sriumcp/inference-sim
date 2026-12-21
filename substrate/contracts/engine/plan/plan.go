@@ -1131,6 +1131,7 @@ var ForwardRoles = []string{
 	RoleSparseIndexer, RoleSparseMLA, RoleGroupedOProj, RoleSparseMetadata,
 	RoleMLAAttention, RoleMLANorms, RoleGatedMLP, RoleMLAKVWrite,
 	RoleEagerHost, RoleMLAAttentionQV, RoleGreedySampler, RoleMoEDispatch, RoleMoECombine,
+	RoleDPGather, RoleDPScatter,
 }
 
 // The Forward roles.
@@ -1179,8 +1180,16 @@ const (
 	// RoleGreedySampler is greedy sampling over the sampled rows: the logits cast to fp32 and an
 	// argmax over the full vocabulary (Shape.N), one row per request.
 	RoleGreedySampler = "greedy_sampler"
-	RoleMoEDispatch   = "moe_dispatch" // the data-parallel expert group's token dispatch before the experts (Collective.Group the ranks)
-	RoleMoECombine    = "moe_combine"  // the data-parallel expert group's combine after the experts (Collective.Group the ranks)
+	// RoleDPGather and RoleDPScatter bracket the entries of a layer that run over the attention
+	// data-parallel group's gathered tokens (Batch.GroupTokens): the gather of every rank's hidden
+	// rows into the tensor-parallel group's buffer before them and the combine back to this rank's
+	// rows after them (SGLang's dp_gather and dp_scatter). Shape.N the hidden size,
+	// Collective.Group the ranks gathered; Shape.M 1 when the rows gathered are the sampled rows
+	// (one per request) rather than the step's tokens.
+	RoleDPGather    = "dp_gather"
+	RoleDPScatter   = "dp_scatter"
+	RoleMoEDispatch = "moe_dispatch" // the data-parallel expert group's token dispatch before the experts (Collective.Group the ranks)
+	RoleMoECombine  = "moe_combine"  // the data-parallel expert group's combine after the experts (Collective.Group the ranks)
 )
 
 // HostCount is a number of host actions by class (EXPERIMENTAL, DESIGN_R4 Layer 6 and

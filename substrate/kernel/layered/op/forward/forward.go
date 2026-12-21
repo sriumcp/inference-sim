@@ -53,9 +53,12 @@ type Lowerer struct {
 	RoleAliases map[string]map[[2]string][2]string
 	// group is whether the forward dispatches to a data-parallel expert group (a RoleMoEDispatch entry).
 	group bool
-	rows  []facts.Row
-	rowOf map[plan.KernelImpl]facts.RowID
-	byLV  map[[2]string]facts.RowID
+	// gathered are the entries that run over the attention data-parallel group's gathered rows, by
+	// the group's ranks: those between a RoleDPGather entry and the RoleDPScatter after it.
+	gathered map[*plan.LoweredLayer]gather
+	rows     []facts.Row
+	rowOf    map[plan.KernelImpl]facts.RowID
+	byLV     map[[2]string]facts.RowID
 }
 
 var _ op.Lowerer = (*Lowerer)(nil)
@@ -80,6 +83,7 @@ func New(p *plan.PoolPlan) (*Lowerer, error) {
 		}
 		return nil
 	}
+	var open *gather
 	for i := range p.Forward {
 		l := &p.Forward[i]
 		if _, ok := roles[l.Role]; !ok {
@@ -89,6 +93,37 @@ func New(p *plan.PoolPlan) (*Lowerer, error) {
 			return nil, err
 		}
 		o.group = o.group || l.Role == plan.RoleMoEDispatch
+		switch {
+		case l.Role == plan.RoleDPGather:
+			if open != nil {
+				return nil, fmt.Errorf("layer 5 (operators): plan forward entry %d (layer %d) gathers inside a gathered region", i, l.Layer)
+			}
+			n := 1
+			if l.Collective != nil {
+				n = l.Collective.Group
+			}
+			if n < 2 {
+				return nil, fmt.Errorf("layer 5 (operators): plan forward entry %d (layer %d) gathers over %d ranks", i, l.Layer, n)
+			}
+			open = &gather{ranks: n, sampled: l.Shape.M == 1, layer: l.Layer}
+			o.group = true
+		case l.Role == plan.RoleDPScatter:
+			if open == nil {
+				return nil, fmt.Errorf("layer 5 (operators): plan forward entry %d (layer %d) scatters with no gather open", i, l.Layer)
+			}
+			open = nil
+		case open != nil:
+			if l.Layer != open.layer {
+				return nil, fmt.Errorf("layer 5 (operators): the gathered region of layer %d is not scattered before layer %d", open.layer, l.Layer)
+			}
+			if o.gathered == nil {
+				o.gathered = map[*plan.LoweredLayer]gather{}
+			}
+			o.gathered[l] = *open
+		}
+	}
+	if open != nil {
+		return nil, fmt.Errorf("layer 5 (operators): the gathered region of layer %d is never scattered", open.layer)
 	}
 	for _, k := range p.ForwardRows {
 		if err := add(k); err != nil {
@@ -105,7 +140,8 @@ func (o *Lowerer) Rows() []facts.Row { return o.rows }
 // any other refuses a drawn load) and no other plan feature beyond a plain forward: drafts,
 // micro-batching, launch changes and trimmed tails are refused by the core. The data-parallel expert
 // group's tokens (Batch.GroupTokens) are read by a forward that dispatches to one (RoleMoEDispatch:
-// the dispatch, the experts and the combine run over them) and refused by any other.
+// the dispatch, the experts and the combine run over them) or gathers the attention data-parallel
+// group's rows (RoleDPGather), and refused by any other.
 func (o *Lowerer) Handles() op.Feature {
 	if o.group {
 		return op.FeatureExpertLoad | op.FeatureGroupTokens
@@ -165,12 +201,45 @@ func (o *Lowerer) Stands(l *plan.LoweredLayer, library, variant string) bool {
 	return ok && a == [2]string{l.KernelImpl.Library, l.KernelImpl.Variant}
 }
 
+// gather is a gathered region's group: its ranks, whether it gathers the sampled rows (one a
+// request) or the step's tokens, and its layer.
+type gather struct {
+	ranks   int
+	sampled bool
+	layer   int
+}
+
+// Gathered is the counts an entry of a gathered region runs at: the group's rows in place of this
+// rank's (GroupTokens of the ranks, or the ranks' sampled rows, n x Requests), with no pad rows of
+// its own; c itself elsewhere.
+func (o *Lowerer) Gathered(l *plan.LoweredLayer, c *op.Counts) *op.Counts {
+	g, ok := o.gathered[l]
+	if !ok {
+		return c
+	}
+	return o.GatheredRows(c, g.ranks, g.sampled)
+}
+
+// GatheredRows is c with the rows of an n-rank gather: the group's tokens (GroupTokens), or n x
+// Requests sampled rows, each also the step's requests.
+func (o *Lowerer) GatheredRows(c *op.Counts, n int, sampled bool) *op.Counts {
+	cc := *c
+	rows := o.GroupTokens(c, n)
+	if sampled {
+		rows = int64(n * c.Requests)
+	}
+	cc.Tokens, cc.Padded, cc.PadTokens, cc.GroupTokens = int(rows), int(rows), 0, 0
+	cc.Requests = n * c.Requests
+	return &cc
+}
+
 // Counts is l's token-count problems.
 func (o *Lowerer) Counts(l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
 	r := roles[l.Role]
 	if r.Counts == nil {
 		return dst, nil
 	}
+	c = o.Gathered(l, c)
 	n := len(dst)
 	dst, err := r.Counts(o, l, c, dst)
 	o.lane(l, o.Padded(c), dst[n:])

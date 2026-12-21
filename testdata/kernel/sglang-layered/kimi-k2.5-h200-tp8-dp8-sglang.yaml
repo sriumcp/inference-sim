@@ -1,0 +1,17 @@
+# Kimi-K2.5 on one H200 node at tp 8 with attention data parallelism 8 on SGLang, priced by the layered core (EXPERIMENTAL, DESIGN_R4 §2):
+# the deployment of SGLang's weekly static-batch cells. cmd/sglang_layered_test.go reads it.
+kind: Scenario
+name: kimi-k2.5-h200-tp8-dp8-sglang
+model: kimi-k2.5
+engine: {kind: sglang}
+cluster: {hardware: h200, nodes: 1, gpus_per_node: 8}
+coefficients: [cost-model-primitives, cost-model-collectives, cost-model-host-overheads, cost-model-attention, cost-model-recurrent, cost-model-memory]
+---
+kind: Deployment
+name: kimi-k2.5-h200-tp8-dp8-sglang
+pricing: {core: layered}
+pools:
+  - role: colocated
+    nodes: 1
+    parallel: {tp: 1, pp: 1, dp: 8}
+    engine: {trust_remote_code: true}

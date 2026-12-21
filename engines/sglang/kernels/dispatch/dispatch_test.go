@@ -88,6 +88,18 @@ func TestAllReduceFollowsSGLangsOrder(t *testing.T) {
 	if k := choose(t, plain, arQuery(3, H+1, 8, false, false)); k.Kernel != coll.KernelNCCL {
 		t.Errorf("a message off the 16-byte grain ran kernel %d, want NCCL", k.Kernel)
 	}
+	// The attention-DP MAX_LEN gather and combine run on pynccl at every size, captured or not.
+	for _, tok := range []int64{8, 1024, 8192} {
+		for _, flag := range []uint32{coll.FlagAllGather, coll.FlagReduceScatter} {
+			for _, r := range []func(*dispatch.Query, dispatch.Env) (dispatch.KernelChoice, error){fused, plain} {
+				q := arQuery(tok, H, 8, false, true)
+				q.Desc.Shape.Flags |= flag
+				if k := choose(t, r, q); k.Kernel != coll.KernelNCCL {
+					t.Errorf("collective flags %x, %d tokens: kernel %d, want NCCL", flag, tok, k.Kernel)
+				}
+			}
+		}
+	}
 }
 
 // GIVEN FlashInfer v0.7.4's own one-shot choice for the fusion SGLang calls with use_oneshot None
