@@ -532,7 +532,7 @@ func replayCommand(cmd *cobra.Command, command string, evaluate func(*replaySess
 
 	logrus.Infof("Starting replay with %d KV blocks, horizon=%dticks", totalKVBlocks, replayHorizon)
 
-	startTime := time.Now()
+	startTime := runStarted()
 
 	// Build cluster config (same as runCmd, using replayHorizon instead of simulationHorizon).
 	// INV-13 SYNC POINT: PD fields below must stay in sync with cmd/root.go (runCmd

@@ -52,6 +52,9 @@ type Layered struct {
 	ok     bool
 	// draftOK is whether both cores price verifies stated by width totals (DraftDecodeBounds).
 	draftOK bool
+	// perClass and stages are StepTimeInto's scratch, reused every step.
+	perClass map[kernel.Class]time.Duration
+	stages   []kernel.StageEstimate
 }
 
 // NewLayered is today's core k with its step time priced by core.
@@ -78,6 +81,7 @@ func (l *Layered) DraftDecodeBounds() ([]kernel.DecodeBound, bool) {
 func (l *Layered) Clone() *Layered {
 	c := *l
 	c.core = l.core.Clone()
+	c.perClass, c.stages = nil, nil // a clone prices into its own scratch
 	return &c
 }
 
@@ -119,10 +123,17 @@ func (l *Layered) StepTime(b kernel.Batch) kernel.StepEstimate {
 }
 
 // StepTimeInto is the layered core's, writing the per-resource breakdown into per as today's
-// StepTimeInto does.
+// StepTimeInto does. It allocates nothing on a memo hit: the estimate's PerClass map and Stages
+// are l's scratch, valid until l's next StepTimeInto (a caller that keeps them copies them).
 func (l *Layered) StepTimeInto(b kernel.Batch, per map[kernel.Resource]time.Duration) kernel.StepEstimate {
-	e := kernel.StepEstimate{PerResource: per}
+	e := kernel.StepEstimate{PerResource: per, PerClass: l.perClass, Stages: l.stages}
 	l.core.StepEstimateInto(l.own(b, false), &e)
+	if e.PerClass != nil {
+		l.perClass = e.PerClass
+	}
+	if e.Stages != nil {
+		l.stages = e.Stages
+	}
 	return e
 }
 

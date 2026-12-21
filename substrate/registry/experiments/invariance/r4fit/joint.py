@@ -30,6 +30,9 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fastpath_guard  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 INV = os.path.dirname(HERE)
 REPO = os.path.abspath(os.path.join(INV, *[".."] * 4))
@@ -136,10 +139,25 @@ SERVER_LOGS = os.path.expanduser("~/.cache/blis-invariance/e2e/inferencex/server
 CI_RAW = os.path.expanduser("~/.cache/blis-invariance/e2e/vllm-perf-eval/raw")
 
 
+# GUARD_SHA is the commit the binary was checked to be a clean build of (blis_binary): every `blis score`
+# below states it (--expect-commit) and every cell's fast-path report is held to the exemption list
+# (fastpath_guard), so no fit or score is computed on a slower path, or a foreign build, unnoticed.
+GUARD_SHA = None
+
+
 def blis_binary():
+    global GUARD_SHA
     out = os.path.join(WORK, "blis")
     subprocess.run(["go", "build", "-o", out, "."], cwd=REPO, check=True)
+    GUARD_SHA = fastpath_guard.check_binary(out, REPO)
     return out
+
+
+def guard_args():
+    """The fast-path guard's arguments to every `blis score`: the commit the binary must be built from."""
+    if GUARD_SHA is None:
+        raise fastpath_guard.FastPathError("blis_binary() checks the binary before any score is run")
+    return fastpath_guard.score_args(REPO, GUARD_SHA)
 
 
 def ix_rows(families):
@@ -186,7 +204,7 @@ def base_score(blis, families):
             continue
         cmd = [blis, "score", "--cells", CELLS[k], "--derived", f"{R}/e2e/derived_settings.yaml",
                "--server-logs", SERVER_LOGS, "--measured", CI_RAW, "--measured", ix_rows(families),
-               "--cores", "standard,layered", "--only", ",".join(ids)]
+               "--cores", "standard,layered", "--only", ",".join(ids)] + guard_args()
         doc = json.loads(subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, check=True).stdout)
         assert doc["split"] == "dev"
         for s in doc["sources"]:
@@ -225,7 +243,7 @@ class E2E:
             if not ids:
                 continue
             cmd = [self.blis, "score", "--cells", CELLS[k], "--derived", f"{R}/e2e/derived_settings.yaml",
-                   "--server-logs", SERVER_LOGS, "--cores", "layered", "--baseline", "layered", "--sims-only", "--only", ",".join(ids)]
+                   "--server-logs", SERVER_LOGS, "--cores", "layered", "--baseline", "layered", "--sims-only", "--only", ",".join(ids)] + guard_args()
             if self.jobs:
                 cmd += ["--jobs", str(self.jobs)]
             if d:
@@ -233,8 +251,7 @@ class E2E:
             p = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True)
             if p.returncode:
                 raise RuntimeError(p.stderr[-3000:])
-            for line in p.stdout.splitlines():
-                x = json.loads(line)
+            for x in fastpath_guard.check_sims(p.stdout, REPO, GUARD_SHA):
                 if x.get("core") == "layered":
                     out[x["id"]] = (x.get("sim") or {}).get("metrics")
         os.makedirs(os.path.dirname(memo), exist_ok=True)

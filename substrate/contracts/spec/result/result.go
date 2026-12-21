@@ -1108,4 +1108,33 @@ type Runtime struct {
 	// StartedUTC is an RFC 3339 timestamp.
 	StartedUTC string            `yaml:"started_utc,omitempty"`
 	Host       map[string]string `yaml:"host,omitempty"`
+	// FastPath is which of the simulator's fast paths the run took, and why it left each one it
+	// left. It is host-side accounting, outside the determinism comparison like the rest of runtime.
+	FastPath *FastPath `yaml:"fast_path,omitempty"`
+}
+
+// FastPath is a run's fast-path accounting: delta steps against full ones, the instance events
+// macro windows covered, why each window ended, the pricing memos' hits and the instances that
+// stepped in full, by the reason they gave.
+type FastPath struct {
+	// DeltaSteps and FullSteps are the forward passes issued as deltas and in full.
+	DeltaSteps int64 `yaml:"delta_steps" json:"delta_steps"`
+	FullSteps  int64 `yaml:"full_steps" json:"full_steps"`
+	// Events are the instance events run; WindowEvents those run inside a macro window.
+	Events       int64 `yaml:"events" json:"events"`
+	WindowEvents int64 `yaml:"window_events" json:"window_events"`
+	// Windows are the windows opened; WindowBreaks why each ended, by reason.
+	Windows      int64            `yaml:"windows" json:"windows"`
+	WindowBreaks map[string]int64 `yaml:"window_breaks,omitempty" json:"window_breaks,omitempty"`
+	// Observations are the router scrapes run in place inside windows.
+	Observations int64 `yaml:"observations_in_windows" json:"observations_in_windows"`
+	// MemoHits and MemoLookups are the layered pricing core's memo lookups and those answered.
+	MemoHits    int64 `yaml:"memo_hits" json:"memo_hits"`
+	MemoLookups int64 `yaml:"memo_lookups" json:"memo_lookups"`
+	// GCPercent and MemoryLimitBytes are the garbage collector's pacing during the run.
+	GCPercent        int   `yaml:"gc_percent" json:"gc_percent"`
+	MemoryLimitBytes int64 `yaml:"memory_limit_bytes,omitempty" json:"memory_limit_bytes,omitempty"`
+	// Instances are the run's instances; Refusals counts those that stepped in full, by reason.
+	Instances int64            `yaml:"instances" json:"instances"`
+	Refusals  map[string]int64 `yaml:"refusals,omitempty" json:"refusals,omitempty"`
 }

@@ -55,7 +55,8 @@ var (
 // allRows orders the rows an architecture adds beyond its base list (forwardBuilder.rows).
 var allRows = []forwardRow{rowCublas, rowInductor, rowKVWrite, rowFA3, rowOAIMoE, rowMarlinMoE, rowARNorm, rowCustomAR,
 	rowEmbedding, rowGather, rowTritonEW, rowMoERouting, rowActAndMul, rowAten, rowLamportQK, rowFP32Router,
-	rowCuteDSLLinear, rowFISampler, rowTritonMoE, rowTileLang, rowDeepGEMM, rowFlashMLA, rowAttnAux, rowHumming, rowFICutlassMoE}
+	rowCuteDSLLinear, rowFISampler, rowTritonMoE, rowTileLang, rowDeepGEMM, rowFlashMLA, rowAttnAux, rowHumming, rowFICutlassMoE,
+	rowTritonRecur, rowFIGDN, rowGemmaNorm}
 
 // Host-action counts of the serve loop at 3b3ffc97, each one framework action (t_pyop), as the pin
 // recipe counts them (step/recipes/vllm-0.35.0.py:1160 HOST_COUNTS; step/shared.py:309
@@ -74,6 +75,7 @@ var (
 // does not lower yet leaves Forward empty, and the layered core refuses the pool naming Layer 6.
 func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, tp, pp, ep int, arch string, sp *SamplerPath) error {
 	var layer layerFunc
+	pieces := 0 // the piecewise graph's pieces; 0: two per layer plus one (attention split ops)
 	switch g.Global.Architecture {
 	case "GptOssForCausalLM":
 		layer = gptOssLayer
@@ -88,6 +90,12 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		layer = dsv4Layer
 	case "KimiK25ForConditionalGeneration":
 		layer = kimiLayer
+	case "Qwen3_5ForConditionalGeneration", "Qwen3_5MoeForConditionalGeneration":
+		var err error
+		if layer, err = qwen35Layer(p, g, len(g.Stack.Expand()), eng.EnablePrefixCaching == nil || *eng.EnablePrefixCaching); err != nil {
+			return err
+		}
+		pieces = len(g.Stack.Expand()) + 1 // one eager break per layer (forward_qwen35.go)
 	default:
 		return nil
 	}
@@ -141,7 +149,11 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 	// The head (step/recipes/vllm-0.35.0.py head_ops): final norm, lm_head over the sampled rows,
 	// the logits all-gather (logits_processor.py:91-96,126-137), the sampler and the input
 	// preparation (model_runner.py:1491-1721,2288-2493; eager), then the step's host actions.
-	entry(last, plan.RoleFinalNorm, rowInductor, plan.PrimitiveShape{N: H}, false, false)
+	if f.finalNorm != nil {
+		f.finalNorm(last)
+	} else {
+		entry(last, plan.RoleFinalNorm, rowInductor, plan.PrimitiveShape{N: H}, false, false)
+	}
 	entry(last, plan.RoleLMHead, rowCublas, plan.PrimitiveShape{N: V / tp, K: H, Format: bf16Format}, false, false)
 	if tp > 1 {
 		entry(last, plan.RoleLogitsGather, rowGather, plan.PrimitiveShape{N: V}, true, false)
@@ -161,6 +173,9 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 	if err != nil {
 		return err
 	}
+	if pieces == 0 {
+		pieces = 2*len(stack) + 1
+	}
 	commit := blisvllm.Upstream.Commit
 	p.Forward = append(p.Forward, plan.LoweredLayer{Layer: last, Role: plan.RoleHost, Eager: true,
 		KernelImpl: plan.KernelImpl{Library: "vllm", Version: blisvllm.Upstream.Version, Variant: "engine-host", Arch: arch, CodeHash: commit, Toolkit: "cpython"}})
@@ -176,7 +191,7 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 	// layered host role refuses it.
 	p.HostActions = plan.HostActions{Async: eng.AsyncScheduling == nil || *eng.AsyncScheduling,
 		Chain: hostChain, ChainPerRequest: hostChainPerRequest, Update: hostUpdate, UpdatePerRequest: hostUpdatePerRequest,
-		Pieces: 2*len(stack) + 1, PieceGlue: hostPieceGlue, EagerAttention: hostEagerAttention}
+		Pieces: pieces, PieceGlue: hostPieceGlue, EagerAttention: hostEagerAttention}
 	return nil
 }
 

@@ -94,7 +94,7 @@ func search(n int64) (graphs, error) {
 		break
 	}
 	nch, bw := bestN, bestBW
-	if bw >= 25 && !(bw < 50 && nch > 4) {
+	if bw >= 25 && (bw >= 50 || nch <= 4) {
 		dup := min(nch*2, maxChannels/2)
 		d := divup(dup, nch)
 		if bw%d != 0 {

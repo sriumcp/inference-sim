@@ -42,6 +42,7 @@ var (
 	scoreSplitFlag     string
 	scoreFreeze        string
 	scoreDerived       string
+	scoreExpectCommit  string
 )
 
 var scoreCmd = &cobra.Command{
@@ -91,6 +92,7 @@ func init() {
 	scoreCmd.Flags().StringVar(&scoreFreeze, "freeze", "", "the held-out freeze record (required with --split heldout)")
 	scoreCmd.Flags().StringVar(&scoreDerived, "derived", "", "derived settings applied to the cells (e2e/derived_settings.yaml)")
 	scoreCmd.Flags().StringVar(&scoreServerLogs, "server-logs", "", "a directory of the measured runs' vLLM server logs (server_<record>.log): their engine args and selected backends enter each cell's manifest")
+	scoreCmd.Flags().StringVar(&scoreExpectCommit, "expect-commit", "", "refuse to run unless this binary was built, clean, from this commit (a hex prefix of 12 or more)")
 	registerDataFlags(scoreCmd)
 	rootCmd.AddCommand(scoreCmd)
 }
@@ -145,6 +147,9 @@ func runScore(w io.Writer) error {
 	}
 	if scoreCellsPath == "" {
 		return fmt.Errorf("score: name --cells (to run and score), --input (to score a document) or --kernel --input")
+	}
+	if err := checkBuildCommit(scoreExpectCommit, resultRevisions().Simulator); err != nil {
+		return err
 	}
 	return runScoreCells(w)
 }
@@ -303,10 +308,15 @@ func runScoreCells(w io.Writer) error {
 				sims = append(sims, s)
 			}
 		}
+		if err := guardFastPath(sims); err != nil {
+			return err
+		}
 		if scoreSimsOnly {
 			return nil
 		}
 	} else if sims, err = runScoreWorkers(cells, o.Cores, jobs, work); err != nil {
+		return err
+	} else if err := guardFastPath(sims); err != nil {
 		return err
 	}
 	if scoreSimsOnly {

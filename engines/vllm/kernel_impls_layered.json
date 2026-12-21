@@ -1010,6 +1010,44 @@
     },
     {
       "primitive": "elementwise",
+      "selection": "Gemma RMSNorm and fused add + Gemma RMSNorm (FlashInfer norm)",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "norm.gemma_rmsnorm[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/flashinfer_norm_binding.cu blob 3163ec5c890485514b4548b473179eb2fa61bfcd",
+        "csrc/norm.cu blob f1b6261bf8fd7ac85b8431cd5db053fcc3a04ea0",
+        "include/flashinfer/norm.cuh blob 204ee5f73afa9de9aa61263801d9bb8c65860d76"
+      ],
+      "code_hash": "4df5949534c30a7f3509feb2fb65559073a130c4f4771d48ea4384c008b3b00b",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/models/qwen3_5/nvidia/model.py:224@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "Gemma RMSNorm and fused add + Gemma RMSNorm (FlashInfer norm)",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "norm.gemma_rmsnorm[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/flashinfer_norm_binding.cu blob 3163ec5c890485514b4548b473179eb2fa61bfcd",
+        "csrc/norm.cu blob f1b6261bf8fd7ac85b8431cd5db053fcc3a04ea0",
+        "include/flashinfer/norm.cuh blob 204ee5f73afa9de9aa61263801d9bb8c65860d76"
+      ],
+      "code_hash": "db8c102d4ff07e367c104384083523506c50ec3a4acce580ef0b2f13a475d25e",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/models/qwen3_5/nvidia/model.py:224@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "elementwise",
       "selection": "KV-cache write (reshape_and_cache_flash, concat_and_cache_mla)",
       "library": "vllm-csrc",
       "library_version": "3b3ffc977c2acdaebfd3b02ac61ad88584266408",
@@ -2221,6 +2259,24 @@
       "toolkit": "cuda 13.2.1",
       "selected_by": [
         "vllm/_custom_ops.py:2319@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "recurrent.update",
+      "selection": "GDN chunked prefill (FlashInfer chunk_gated_delta_rule, CuTe DSL sm90; gdn_prefill_backend auto)",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "gdn_prefill.chunk_gated_delta_rule[cute-dsl]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "flashinfer/gdn_kernels tree adc8e27f86639078b746d56325fbc2679f637e30",
+        "flashinfer/gdn_prefill.py blob ec87cbb59bb3bb8d5699d6ceb92d96981e809e0d"
+      ],
+      "code_hash": "cb089275a9686a9b7e1dc659c01bb2d12901b2c9226120c0172774855e2b5f30",
+      "toolkit": "nvidia-cutlass-dsl==4.8.0",
+      "selected_by": [
+        "vllm/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py:547@3b3ffc97"
       ]
     },
     {

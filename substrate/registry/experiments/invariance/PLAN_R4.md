@@ -59,6 +59,50 @@ W0, W1 and W2 start together; W1 is independent of the rest.
   layers above.
 - Nothing goes to main or upstream without the maintainer's approval.
 
+## Merge checklist into exp/r4-int (local; there is no CI)
+
+Every merge into `exp/r4-int` runs these on the Mac first and records the outputs in the merge commit's body. A
+failing item blocks the merge; none is waived by a note.
+
+1. **Byte gate (R10, INV-6, INV-13).** `go test ./internal/bytegate/ -count=1` — every case byte-identical outside
+   the Result's top-level `runtime` (which the gate cuts out at its byte offsets), at GOMAXPROCS 1 and 4, including
+   the run/replay pairs (`TestByteGateReplayPairs`). Then `sh substrate/registry/experiments/invariance/r10/check_byte_identical.sh`.
+   The fast-path report lives in `runtime.fast_path`, so it moves no compared byte.
+2. **Fast-path coverage gate.** `go test ./internal/fastpath/ -count=1 -v` —
+   `TestEveryScenarioRunsFastOrIsListed` (every testdata and example scenario, run short, with the standard core and
+   again under `pricing: {core: layered}`: delta steps, no refusal, macro windows over `window_floor`, or listed in
+   `testdata/fastpath/exemptions.yaml` with its reason and reference; no layered scenario listed; no stale entry) and
+   `TestKnobCombinationsStateTheirPath` (engine x DP/PP/spec/LoRA/KV connector/offload/Mamba/P-D combinations: every
+   refusal reason tracked, no silent fallback). Paste the coverage table it logs. The list may only shrink.
+3. **Bench against main (G2).** `scripts/bench/cpurss.sh <main-blis> <head-blis> 3` over `scripts/bench/cases.txt`
+   (`prep.sh` first): the median CPU ratio across cases is at least 2x, every case reports SAME, and no case is
+   slower than the base it merges onto beyond noise (min-of-3 CPU within 3%). Merging fast-path accounting or any
+   other bookkeeping must show no measurable cost against the branch it merges onto.
+4. **Lint and tests.** `golangci-lint run ./...` (v2.14.0) and `go test ./...`.
+5. **Harness guard.** Score and fit runs use `blis score --expect-commit <sha>` on a clean build; the r4fit harness
+   checks the binary and every cell with `r4fit/fastpath_guard.py` (a fallback for a reason the exemption list does
+   not name, a full step with no reason, or a foreign or dirty build fails the run).
+
+### PP on the delta path (exempt today; what covering it takes)
+
+`vllm: pipeline stages (pp > 1)` (and SGLang's) are listed exemptions: 11 testdata scenarios and every PP knob
+combination. Covering it is a contract change, not a flag:
+- **Contract (substrate/contracts/engine).** Under PP the batch queue holds pp batches with disjoint requests, so a
+  batch's steady set is its own lane's, pp batches back, not the previous batch's: consecutive deltas would be all
+  leaves and joins. `SteadyDelta` gains a lane (the batch-queue slot) and `SteadyTracker` keeps one steady set per
+  lane; `enginetest.DeltaFIFO` with `Stages > 1` states lanes and its conformance tests cover them. ~1.5 days.
+- **vLLM engine.** `ScheduleDelta` keeps a steady set per in-flight slot (max_concurrent_batches) and drops the
+  `e.pp > 1` refusal. ~1.5 days.
+- **Driver (sim/engine_driver.go).** `noteStaged` and `ppWait` read each step's sampling requests from `b.Reqs`; a
+  steady decoder always samples and is never capped, so the lane's steady members (from the tracker) stand in for
+  the rows, and the T-pp wait reads them, not a per-request map. ~1 day.
+- **Pricing.** `StagePricer.StageTimes` must split a totals batch by stage (`substrate/kernel` pipeline pricing from
+  `DecodeTotals`), shared with the DSpark drafter-totals work on exp/dp-delta. ~1 day.
+- **Evidence.** PP cases in the byte gate and its replay pairs, the macro-step differential test's `pp` case, and the
+  exemption list shrinking by the PP entry. ~1 day.
+About six working days; the contract and the pricing pieces touch code the DSpark work also touches, so it follows
+that merge.
+
 ## W4 RESUME (exp/r4-w4)
 
 Done (vertical slice, gpt-oss-120b on H200, TP 1-8, `pricing: {core: layered}`):

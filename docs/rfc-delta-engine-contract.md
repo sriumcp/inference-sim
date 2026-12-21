@@ -420,3 +420,16 @@ The driver opts in (`engine.SpeculativeDeltas`); today's Results are unchanged.
   scheduler lists its rows; only the totals and outcome are deltas. There is no per-member
   next-crossing heap for page crossings under a varying commit. DP-group speculative deltas are
   not covered.
+
+## 6. Refusals and fast-path accounting
+
+No fallback from a fast path is silent (R1). An engine whose `DeltaGate` declines states why through the optional
+`DeltaRefuser` (`DeltaRefusal() string`, a fixed sentence; `engine.DeltaRefusal` names the host's reason for an
+engine with no capability or no stated reason); every in-repository gate implements it
+(`internal/fastpath` `TestEveryDeltaGateStatesItsRefusals`). The driver counts delta and full steps, the events
+macro windows cover and why each window ended (the driver's bounds and the host's `windowBounds`, by name), and the
+cluster the scrapes run in place; the run adds the layered core's memo hits and the GC pacing. The report is the
+Result's `runtime.fast_path` (outside INV-6's comparison) and one line on standard error, loud (a warning) when an
+instance stepped in full. `testdata/fastpath/exemptions.yaml` lists each known refusal with its scenarios and the
+issue that tracks it; the coverage gate holds every scenario to it and `blis score` refuses any other. The merge
+checklist, and what covering pipeline stages takes, are in `substrate/registry/experiments/invariance/PLAN_R4.md`.

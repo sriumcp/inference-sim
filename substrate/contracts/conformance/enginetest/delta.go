@@ -194,6 +194,17 @@ func NewDeltaFIFO(cfg FIFOConfig) (*DeltaFIFO, error) {
 // full, since a simulator reads each stage's requests.
 func (f *DeltaFIFO) DeltaReady() bool { return f.cfg.Stages <= 1 }
 
+// RefuseStages is the FIFO's one delta refusal (engine.DeltaRefuser).
+const RefuseStages = "enginetest: pipeline stages: the host reads each stage's requests"
+
+// DeltaRefusal implements engine.DeltaRefuser.
+func (f *DeltaFIFO) DeltaRefusal() string {
+	if f.DeltaReady() {
+		return ""
+	}
+	return RefuseStages
+}
+
 // ScheduleDelta implements engine.DeltaScheduler.
 func (f *DeltaFIFO) ScheduleDelta(now engine.Time) (engine.Batch, error) {
 	b, err := f.Schedule(now)

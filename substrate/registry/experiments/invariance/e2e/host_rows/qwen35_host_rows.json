@@ -1,0 +1,318 @@
+{
+ "kind": "blis-exp-host-rows",
+ "experimental": true,
+ "about": "Public host-bound step measurements of the Qwen3.5 family, each with the L6 host counts (launches, framework ops, views, Python frames) of its exact configuration at its own vLLM version, and the check of the predicted launch count against the measured one. Derived values only (no third-party file is reproduced); each row names its source URL with a commit or snapshot sha256. Counts are code analysis (no time); frames exclude the one frame per launch the launch term prices. Bands: per-layer counts +-15-40% by part, per-step +-50%.",
+ "survey": "substrate/registry/experiments/invariance/e2e/HOST_SURVEY_R4.md",
+ "rows": [
+  {
+   "id": "H2-decode-b1",
+   "source": {
+    "url": "https://github.com/tgarg01/h100-vllm-profiling-results/tree/3055905d/runs/2026-10-09_qwen3.8-27b_bf16_initial",
+    "commit": "3055905d",
+    "files_sha256": {
+     "analysis/C6_graphs_vs_eager.csv": "fbea35dafd9e1ecd (first 16 hex; HOST_SURVEY_R4 H2)",
+     "nsys/b1_eager_cuda_gpu_kern_sum.csv": "a5fdc152362cd4037350011210dabc1f7e9ffd4925cf25fb130b0c80f7e3bbf4",
+     "nsys/b32_eager_cuda_gpu_kern_sum.csv": "d06f26119c6d8efe767b30c6f1117fdb2c92b8f01f2cadedf67c948b82b58b97",
+     "nsys/b1_eager_nvtx_sum.csv": "cbaa7ab32bee5437118e322046bd4c4f35461be7e040f3f0e56b08b08a30fcae",
+     "nsys/b32_eager_nvtx_sum.csv": "87a662132202f8847c510f5a8314c1d1ead7e6025d892f3513527f29913f0743"
+    }
+   },
+   "engine": {
+    "kind": "vllm",
+    "version": "v0.31.0",
+    "compile": "NONE",
+    "cudagraph": "NONE (enforce_eager)"
+   },
+   "model": "qwen3.8-27b",
+   "dtype": "bf16",
+   "tp": 1,
+   "gpu": "H100 80GB HBM3",
+   "host_cpu": "Intel Xeon Platinum 8481C (GCP a3-highgpu-1g)",
+   "step": {
+    "kind": "decode",
+    "batch": 1,
+    "context": 512
+   },
+   "measured": {
+    "step_ms": 60.54,
+    "launches_per_step": 2464,
+    "gpu_busy_fraction": 0.384
+   },
+   "counts": {
+    "launches": 2469,
+    "ops": 2876,
+    "views": 7475,
+    "frames": 10705,
+    "method": "code analysis at v0.31.0 (vllm tag), per GDN layer x48 + per attention layer x16 + per step"
+   },
+   "launch_check": {
+    "predicted": 2469,
+    "measured": 2464,
+    "error": 0.002,
+    "census": "every measured kernel family matched to a lowered launch (nsys cuda_gpu_kern_sum); B=32 leaves 27 launches/step unattributed"
+   },
+   "usable": true
+  },
+  {
+   "id": "H2-decode-b32",
+   "source": {
+    "url": "https://github.com/tgarg01/h100-vllm-profiling-results/tree/3055905d/runs/2026-10-09_qwen3.8-27b_bf16_initial",
+    "commit": "3055905d",
+    "files_sha256": {
+     "analysis/C6_graphs_vs_eager.csv": "fbea35dafd9e1ecd (first 16 hex; HOST_SURVEY_R4 H2)",
+     "nsys/b1_eager_cuda_gpu_kern_sum.csv": "a5fdc152362cd4037350011210dabc1f7e9ffd4925cf25fb130b0c80f7e3bbf4",
+     "nsys/b32_eager_cuda_gpu_kern_sum.csv": "d06f26119c6d8efe767b30c6f1117fdb2c92b8f01f2cadedf67c948b82b58b97",
+     "nsys/b1_eager_nvtx_sum.csv": "cbaa7ab32bee5437118e322046bd4c4f35461be7e040f3f0e56b08b08a30fcae",
+     "nsys/b32_eager_nvtx_sum.csv": "87a662132202f8847c510f5a8314c1d1ead7e6025d892f3513527f29913f0743"
+    }
+   },
+   "engine": {
+    "kind": "vllm",
+    "version": "v0.31.0",
+    "compile": "NONE",
+    "cudagraph": "NONE (enforce_eager)"
+   },
+   "model": "qwen3.8-27b",
+   "dtype": "bf16",
+   "tp": 1,
+   "gpu": "H100 80GB HBM3",
+   "host_cpu": "Intel Xeon Platinum 8481C (GCP a3-highgpu-1g)",
+   "step": {
+    "kind": "decode",
+    "batch": 32,
+    "context": 512
+   },
+   "measured": {
+    "step_ms": 64.52,
+    "launches_per_step": 2592,
+    "gpu_busy_fraction": 0.453
+   },
+   "counts": {
+    "launches": 2565,
+    "ops": 3682,
+    "views": 7475,
+    "frames": 10705,
+    "method": "code analysis at v0.31.0 (vllm tag), per GDN layer x48 + per attention layer x16 + per step"
+   },
+   "launch_check": {
+    "predicted": 2565,
+    "measured": 2592,
+    "error": -0.0104,
+    "census": "every measured kernel family matched to a lowered launch (nsys cuda_gpu_kern_sum); B=32 leaves 27 launches/step unattributed"
+   },
+   "usable": true
+  },
+  {
+   "id": "H3-prefill-1k",
+   "source": {
+    "url": "https://github.com/vllm-project/vllm/pull/64825",
+    "thread_sha256": "97508f198ae3e820860d13ab3510dd9d2d287f1507a86c4dc376b3e2e31d3169",
+    "where": "PR description (author's H200 run)"
+   },
+   "engine": {
+    "kind": "vllm",
+    "commit": "2eae56c4ba",
+    "flashinfer": "0.7.2.post1",
+    "compile": "NONE (breakable graphs)",
+    "launch": "eager (1k tokens above the 512-token prefill capture ceiling)"
+   },
+   "model": "Qwen/Qwen3.6-35B-A3B-FP8 (block FP8 128x128)",
+   "tp": 1,
+   "gpu": "H200 NVL",
+   "host_cpu": "not stated (96 cores)",
+   "step": {
+    "kind": "prefill",
+    "batch": 1,
+    "tokens": 1024
+   },
+   "measured": {
+    "span_ms": 85.0,
+    "gpu_busy_ms": 20.6,
+    "launches": 1512
+   },
+   "counts": {
+    "ops": 2020,
+    "views": 7760,
+    "frames": 15460,
+    "launches": 1470,
+    "method": "code analysis at 2eae56c4ba: 30 GDN layers x 38 + 10 attention layers x 29 + 40 per step"
+   },
+   "launch_check": {
+    "predicted": 1470,
+    "measured": 1512,
+    "error": -0.0278,
+    "unresolved": "42 launches (about one per layer: a cuBLAS split-K reduce, a FlashInfer GDN wrapper cast or MoE workspace zeroing)"
+   },
+   "usable": true,
+   "caveat": "host CPU unnamed: a HostCPU-scoped \u03b8 cannot bind it to a CPU model"
+  },
+  {
+   "id": "H4-prefill-1k-5.5ghz",
+   "source": {
+    "url": "https://github.com/vllm-project/vllm/pull/64825",
+    "thread_sha256": "97508f198ae3e820860d13ab3510dd9d2d287f1507a86c4dc376b3e2e31d3169",
+    "where": "comment: SM120 data point (clock-capped host)"
+   },
+   "engine": {
+    "kind": "vllm",
+    "commit": "f905e7007",
+    "flashinfer": "0.7.3",
+    "compile": "NONE (breakable graphs)",
+    "launch": "eager"
+   },
+   "model": "Qwen/Qwen3.6-35B-A3B-FP8 (block FP8 128x128)",
+   "tp": 1,
+   "gpu": "RTX PRO 6000 Blackwell Max-Q (SM120)",
+   "host_cpu": "AMD Threadripper PRO 9975WX (Zen 5)",
+   "host_clock_ghz": 5.5,
+   "step": {
+    "kind": "prefill",
+    "batch": 1,
+    "tokens": 1024
+   },
+   "measured": {
+    "prefill_ms_median_of_20": 38.1,
+    "gpu_bound_floor_ms": 40.0
+   },
+   "counts": {
+    "ops": 1960,
+    "views": 7760,
+    "frames": 15820,
+    "launches": 1370,
+    "method": "code analysis at f905e7007 on SM120 (Cutlass block-FP8 linears; FA2 attention estimated)"
+   },
+   "launch_check": {
+    "measured": null,
+    "note": "no launch count published for this run; the count method is checked by H3 (same model and step, 2eae56c4ba on SM90: -2.8%); SM120 kernel selection (Cutlass can_implement, the attention backend) is not verified"
+   },
+   "usable": false,
+   "caveat": "at 5.5 GHz the step is GPU-bound (host about 29 ms < GPU 38 ms): no host information"
+  },
+  {
+   "id": "H4-prefill-1k-3.0ghz",
+   "source": {
+    "url": "https://github.com/vllm-project/vllm/pull/64825",
+    "thread_sha256": "97508f198ae3e820860d13ab3510dd9d2d287f1507a86c4dc376b3e2e31d3169",
+    "where": "comment: SM120 data point (clock-capped host)"
+   },
+   "engine": {
+    "kind": "vllm",
+    "commit": "f905e7007",
+    "flashinfer": "0.7.3",
+    "compile": "NONE (breakable graphs)",
+    "launch": "eager"
+   },
+   "model": "Qwen/Qwen3.6-35B-A3B-FP8 (block FP8 128x128)",
+   "tp": 1,
+   "gpu": "RTX PRO 6000 Blackwell Max-Q (SM120)",
+   "host_cpu": "AMD Threadripper PRO 9975WX (Zen 5)",
+   "host_clock_ghz": 3.0,
+   "step": {
+    "kind": "prefill",
+    "batch": 1,
+    "tokens": 1024
+   },
+   "measured": {
+    "prefill_ms_median_of_20": 53.2,
+    "gpu_bound_floor_ms": 40.0
+   },
+   "counts": {
+    "ops": 1960,
+    "views": 7760,
+    "frames": 15820,
+    "launches": 1370,
+    "method": "code analysis at f905e7007 on SM120 (Cutlass block-FP8 linears; FA2 attention estimated)"
+   },
+   "launch_check": {
+    "measured": null,
+    "note": "no launch count published for this run; the count method is checked by H3 (same model and step, 2eae56c4ba on SM90: -2.8%); SM120 kernel selection (Cutlass can_implement, the attention backend) is not verified"
+   },
+   "usable": true,
+   "caveat": "at 5.5 GHz the step is GPU-bound (host about 29 ms < GPU 38 ms): no host information"
+  },
+  {
+   "id": "H4-prefill-1k-2.0ghz",
+   "source": {
+    "url": "https://github.com/vllm-project/vllm/pull/64825",
+    "thread_sha256": "97508f198ae3e820860d13ab3510dd9d2d287f1507a86c4dc376b3e2e31d3169",
+    "where": "comment: SM120 data point (clock-capped host)"
+   },
+   "engine": {
+    "kind": "vllm",
+    "commit": "f905e7007",
+    "flashinfer": "0.7.3",
+    "compile": "NONE (breakable graphs)",
+    "launch": "eager"
+   },
+   "model": "Qwen/Qwen3.6-35B-A3B-FP8 (block FP8 128x128)",
+   "tp": 1,
+   "gpu": "RTX PRO 6000 Blackwell Max-Q (SM120)",
+   "host_cpu": "AMD Threadripper PRO 9975WX (Zen 5)",
+   "host_clock_ghz": 2.0,
+   "step": {
+    "kind": "prefill",
+    "batch": 1,
+    "tokens": 1024
+   },
+   "measured": {
+    "prefill_ms_median_of_20": 79.5,
+    "gpu_bound_floor_ms": 40.0
+   },
+   "counts": {
+    "ops": 1960,
+    "views": 7760,
+    "frames": 15820,
+    "launches": 1370,
+    "method": "code analysis at f905e7007 on SM120 (Cutlass block-FP8 linears; FA2 attention estimated)"
+   },
+   "launch_check": {
+    "measured": null,
+    "note": "no launch count published for this run; the count method is checked by H3 (same model and step, 2eae56c4ba on SM90: -2.8%); SM120 kernel selection (Cutlass can_implement, the attention backend) is not verified"
+   },
+   "usable": true,
+   "caveat": "at 5.5 GHz the step is GPU-bound (host about 29 ms < GPU 38 ms): no host information"
+  },
+  {
+   "id": "H4-prefill-1k-1.2ghz",
+   "source": {
+    "url": "https://github.com/vllm-project/vllm/pull/64825",
+    "thread_sha256": "97508f198ae3e820860d13ab3510dd9d2d287f1507a86c4dc376b3e2e31d3169",
+    "where": "comment: SM120 data point (clock-capped host)"
+   },
+   "engine": {
+    "kind": "vllm",
+    "commit": "f905e7007",
+    "flashinfer": "0.7.3",
+    "compile": "NONE (breakable graphs)",
+    "launch": "eager"
+   },
+   "model": "Qwen/Qwen3.6-35B-A3B-FP8 (block FP8 128x128)",
+   "tp": 1,
+   "gpu": "RTX PRO 6000 Blackwell Max-Q (SM120)",
+   "host_cpu": "AMD Threadripper PRO 9975WX (Zen 5)",
+   "host_clock_ghz": 1.2,
+   "step": {
+    "kind": "prefill",
+    "batch": 1,
+    "tokens": 1024
+   },
+   "measured": {
+    "prefill_ms_median_of_20": 125.1,
+    "gpu_bound_floor_ms": 40.0
+   },
+   "counts": {
+    "ops": 1960,
+    "views": 7760,
+    "frames": 15820,
+    "launches": 1370,
+    "method": "code analysis at f905e7007 on SM120 (Cutlass block-FP8 linears; FA2 attention estimated)"
+   },
+   "launch_check": {
+    "measured": null,
+    "note": "no launch count published for this run; the count method is checked by H3 (same model and step, 2eae56c4ba on SM90: -2.8%); SM120 kernel selection (Cutlass can_implement, the attention backend) is not verified"
+   },
+   "usable": true,
+   "caveat": "at 5.5 GHz the step is GPU-bound (host about 29 ms < GPU 38 ms): no host information"
+  }
+ ]
+}

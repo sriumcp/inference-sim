@@ -217,6 +217,7 @@ func (p postRun) conclude(r *result.Result, data *load.Data, rules windowRules, 
 	sort.Slice(r.Input.Resolved, func(i, j int) bool { return r.Input.Resolved[i].Field < r.Input.Resolved[j].Field })
 	markRerun(r)
 	r.Runtime = resultRuntime(p.started)
+	r.Runtime.FastPath = reportFastPath(cs.FastPath())
 }
 
 // inputs are the facts of a Result that are not its metrics: what the command was given, as the

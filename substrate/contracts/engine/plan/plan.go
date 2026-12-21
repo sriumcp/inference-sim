@@ -1131,7 +1131,7 @@ var ForwardRoles = []string{
 	RoleSparseIndexer, RoleSparseMLA, RoleGroupedOProj, RoleSparseMetadata,
 	RoleMLAAttention, RoleMLANorms, RoleGatedMLP, RoleMLAKVWrite,
 	RoleEagerHost, RoleMLAAttentionQV, RoleGreedySampler, RoleMoEDispatch, RoleMoECombine,
-	RoleDPGather, RoleDPScatter,
+	RoleDPGather, RoleDPScatter, RoleGDNCore, RoleGDNStream,
 }
 
 // The Forward roles.
@@ -1190,6 +1190,9 @@ const (
 	RoleDPScatter   = "dp_scatter"
 	RoleMoEDispatch = "moe_dispatch" // the data-parallel expert group's token dispatch before the experts (Collective.Group the ranks)
 	RoleMoECombine  = "moe_combine"  // the data-parallel expert group's combine after the experts (Collective.Group the ranks)
+	// The gated-delta-net family (Qwen3.5's linear-attention layers).
+	RoleGDNCore   = "gdn_core"   // the gated-delta-net core: conv, recurrent update or chunked delta rule, state copies
+	RoleGDNStream = "gdn_stream" // a per-token streaming kernel whose SFU work is stated in tenths per element (KVHeads)
 )
 
 // HostCount is a number of host actions by class (EXPERIMENTAL, DESIGN_R4 Layer 6 and

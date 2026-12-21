@@ -69,6 +69,46 @@ type DeltaGate interface {
 	DeltaReady() bool
 }
 
+// DeltaRefuser is a DeltaGate that states why it declines: DeltaRefusal is "" exactly when
+// DeltaReady is true, and otherwise a fixed sentence naming the cause (pipeline stages, a cost
+// model that cannot price steady decoders from totals, a drafter it cannot state, ...). The text
+// is the same for every engine built alike, so a host can count refusals by reason and hold them
+// against a list of known ones. It is optional, so an engine that predates it still compiles;
+// every gate in this repository implements it (a test requires it), and a host reports a gate
+// that declines without one as declining for an unstated reason (RefusalUnstated), never silently.
+type DeltaRefuser interface {
+	DeltaRefusal() string
+}
+
+// The refusals a host states for an engine that gives no reason of its own.
+const (
+	// RefusalNoCapability: the engine implements neither DeltaScheduler nor DeltaCompleter.
+	RefusalNoCapability = "the engine has no delta capability (no DeltaScheduler/DeltaCompleter)"
+	// RefusalUnstated: the engine's DeltaGate declines and it is no DeltaRefuser.
+	RefusalUnstated = "the engine's DeltaGate declines and states no reason (no DeltaRefuser)"
+)
+
+// DeltaRefusal is why e offers no deltas: "" when Deltas would return its capability, else the
+// engine's own reason (DeltaRefuser) or the host's (RefusalNoCapability, RefusalUnstated). An
+// engine with half the capability is Deltas' error, not a refusal.
+func DeltaRefusal(e Engine) string {
+	_, okS := e.(DeltaScheduler)
+	_, okC := e.(DeltaCompleter)
+	if !okS || !okC {
+		return RefusalNoCapability
+	}
+	g, ok := e.(DeltaGate)
+	if !ok || g.DeltaReady() {
+		return ""
+	}
+	if r, ok := e.(DeltaRefuser); ok {
+		if why := r.DeltaRefusal(); why != "" {
+			return why
+		}
+	}
+	return RefusalUnstated
+}
+
 // SteadyDelta is a batch's steady decoders, stated as the change since the engine's previous
 // non-empty batch (the previous batch ScheduleDelta returned that ran a request). A steady decoder
 // of the previous batch that is steady again runs one token at Computed one past its previous
@@ -128,7 +168,7 @@ type drafterCarry struct {
 	// drafts are the drafts of each verify after carried, in order: a listed verify may verify
 	// fewer than its steady ones.
 	drafts []int
-	carry             float64
+	carry  float64
 }
 
 type pendingSteady struct {

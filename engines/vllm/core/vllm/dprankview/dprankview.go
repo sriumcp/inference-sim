@@ -163,6 +163,9 @@ var (
 // DeltaReady implements engine.DeltaGate: the group's.
 func (v *view) DeltaReady() bool { return v.g.DeltaReady() }
 
+// DeltaRefusal implements engine.DeltaRefuser: the group's.
+func (v *view) DeltaRefusal() string { return v.g.DeltaRefusal() }
+
 // SetSpeculativeDeltas implements engine.SpeculativeDeltas for the group (every view sets it alike).
 func (v *view) SetSpeculativeDeltas(on bool) error { return v.g.SetSpeculativeDeltas(on) }
 
@@ -189,5 +192,6 @@ var (
 	_ engine.DeltaScheduler    = (*view)(nil)
 	_ engine.DeltaCompleter    = (*view)(nil)
 	_ engine.DeltaGate         = (*view)(nil)
+	_ engine.DeltaRefuser      = (*view)(nil)
 	_ engine.SpeculativeDeltas = (*view)(nil)
 )
