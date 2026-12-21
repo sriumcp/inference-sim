@@ -102,3 +102,18 @@ tools/harness/blisrun_test.go	(vllm/config/parallel.py:229@v0.34.0, :220@v0.33.0
 tools/harness/blisrun_test.go	{"0.25.0", ag, ""}, {"0.26.1rc1.dev245+ge2fa28594", ag, ""}, {"0.33.0", ag, ""}, {"0.34.0", ag, ""},	the measured-release all2all restatement test (TestScenarioVariantStatesTheRecordedReleasesAll2AllBackend) names the releases before and after vLLM's auto all2all default on purpose: a comparison, not the modelled engine
 tools/harness/blisrun_test.go	{"0.34.1rc0", nil, oneSided}, {"0.35.0", nil, oneSided}	the measured-release all2all restatement test (TestScenarioVariantStatesTheRecordedReleasesAll2AllBackend) names the releases before and after vLLM's auto all2all default on purpose: a comparison, not the modelled engine
 substrate/kernel/kernelfacts/cubin/crosscheck_test.go	"vllm-0.30.0", "sglang-kernel-0.4.4"	the reader is cross-checked against round 3's facts of these older wheels (DESIGN_R4 2.6 rule 4); it models nothing
+sim/score/testdata/r3-heldout-input.json.gz	4ba787e	measured-data provenance: the held-out rows are keyed by the vLLM image commit the measuring run used
+sim/score/testdata/r3-heldout-input.json.gz	db9527a	measured-data provenance: the held-out rows are keyed by the vLLM image commit the measuring run used
+substrate/registry/experiments/invariance/audit/AUDIT_dense.md	ced6857	audit record: the collector version and image commit each measured table was collected at
+substrate/registry/experiments/invariance/audit/AUDIT_dense.md	db9527a	audit record: the collector version and image commit each measured table was collected at
+substrate/registry/experiments/invariance/audit/AUDIT_moe_sparse_comm.md	db9527a	audit record: the collector version and image commit each measured table was collected at
+substrate/registry/experiments/invariance/lowering/cubin_facts.yaml	ced6857	facts keyed by the source commit of the kernel build the measured data ran; not a model of that release
+substrate/registry/experiments/invariance/lowering/descriptors/quant_kernels.yaml	ced6857	source-reading record: the commits whose code the descriptor was read from; the priced behaviour is the pin's
+substrate/registry/experiments/invariance/lowering/descriptors/quant_kernels.yaml	db9527a	source-reading record: the commits whose code the descriptor was read from; the priced behaviour is the pin's
+substrate/registry/experiments/invariance/lowering/inductor_fp8_quant.py	ced6857	source-reading record: the commits whose code the lowering was read from; the priced behaviour is the pin's
+substrate/registry/experiments/invariance/lowering/inductor_fp8_quant.py	db9527a	source-reading record: the commits whose code the lowering was read from; the priced behaviour is the pin's
+substrate/registry/experiments/invariance/lowering/vllm_fp8_linear.md	ced6857	source-reading record: the commits compared to see what changed between releases; the priced behaviour is the pin's
+substrate/registry/experiments/invariance/lowering/vllm_fp8_linear.md	db9527a	source-reading record: the commits compared to see what changed between releases; the priced behaviour is the pin's
+substrate/registry/experiments/invariance/lowering/vllm_fp8_linear.py	ced6857	source-reading record: the commits compared to see what changed between releases; the priced behaviour is the pin's
+substrate/registry/experiments/invariance/lowering/vllm_fp8_linear.py	db9527a	source-reading record: the commits compared to see what changed between releases; the priced behaviour is the pin's
+substrate/kernel/layered/motif/gemm/gemm.go	collection vllm/0.31.0	provenance: the name of the measured GEMM collection (AISimulate collector at vLLM 0.31.0) the motif ports; the pin's step recipe is vllm-0.35.0
