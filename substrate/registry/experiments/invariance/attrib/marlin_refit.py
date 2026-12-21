@@ -23,6 +23,7 @@ import joint  # noqa: E402
 BAND = (0.2, 1.0)
 # r11a-sample families that are the declared Marlin families (priced here by Go, not the round-3 evaluator).
 DECLARED = {"moe/sglang_marlin_moe/int4_wo", "moe/sglang_marlin_moe/w4a16_mxfp4",
+            "moe/sglang_marlin_moe_situ_as_silu/w4a16_mxfp4",  # the rerun's deviation (marlin_rows.py)
             "moe/vllm_compressedtensorswna16marlinmoe_marlin_marlinexperts/int4_wo",
             "moe/vllm_compressedtensorswna16moe_marlin_marlinexperts/int4_wo",
             "moe/vllm_compressedtensorsw4a4mxfp4moe_marlin_marlinexperts_situ_as_silu/w4a16_mxfp4"}

@@ -17,6 +17,9 @@ FAMILIES = [  # (framework, version, kernel_source, moe_dtype, harness)
     ("sglang", "0.5.14", "sglang_marlin_moe", "int4_wo", "sglang-int4"),
     ("sglang", "0.5.21", "sglang_marlin_moe", "int4_wo", "sglang-int4"),
     ("sglang", "0.5.21", "sglang_marlin_moe", "w4a16_mxfp4", "sglang-mxfp4"),
+    # Deviation (amendment M, rerun): GM3's failing family, unpriceable at declaration (SGLang's L4 lowered
+    # Marlin for int4 only), priced by the Go core like every other Marlin user once lowered.
+    ("sglang", "0.5.14", "sglang_marlin_moe_situ_as_silu", "w4a16_mxfp4", "sglang-mxfp4"),
     ("vllm", "0.24.0", "vllm_compressedtensorswna16marlinmoe_marlin_marlinexperts", "int4_wo", "vllm-int4"),
     ("vllm", "0.25.0", "vllm_compressedtensorswna16marlinmoe_marlin_marlinexperts", "int4_wo", "vllm-int4"),
     ("vllm", "0.30.0", "vllm_compressedtensorswna16moe_marlin_marlinexperts", "int4_wo", "vllm-int4"),

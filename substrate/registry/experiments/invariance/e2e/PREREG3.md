@@ -934,3 +934,12 @@ AISimulate Marlin rows listed below were read in §18; no e2e value was read for
    reported; it is not used to choose anything here.
 
 Frozen in the commit that adds this amendment. It is not edited afterwards.
+
+**Amendment M deviation note (2026-12-21, after the first run; the amendment text above is unchanged).** The GM3
+family was unpriceable at declaration time; lowered, then the gates were rerun unchanged. The first run failed
+GM3 only on `sglang_marlin_moe_situ_as_silu/w4a16_mxfp4` (+0.0146). That family is SGLang's MXFP4 Marlin path,
+which SGLang's Layer 4 did not lower (int4 only), so the round-3 evaluator priced it by the old form. Its Layer 4
+is now lowered from source (mxfp4.py:359, 433-437, 610-635, 1488-1508; moe_wna16_marlin.cuh:162-195, 574-583
+@c4af57ff). Its balanced EP1 dev rows (AISimulate 8ae6b658 sglang 0.5.14, 162 rows) and the declared
+`sglang_marlin_moe/w4a16_mxfp4` rows are priced by the Go core. The old form is the same core with the form off.
+Loss, grid, band and gates are unchanged (attrib/marlin_refit.json).

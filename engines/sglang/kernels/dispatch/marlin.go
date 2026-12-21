@@ -19,6 +19,15 @@
 //     and 2, minimum tile 64 and 128 threads, the strict tie rule, 4 pipeline stages
 //     (marlin/marlin.cuh:15-20).
 //
+// The same JIT kernel runs MXFP4 experts (float4_e2m1f weights, e8m0 scales in groups of 32) when the
+// MXFP4 method selects Marlin: --moe-runner-backend marlin on SM90 or later (Mxfp4MoEMethod.use_marlin,
+// layers/quantization/mxfp4.py:359; the SM90+ check and prepare_moe_mxfp4_layer_for_marlin, :610-635;
+// _apply_marlin -> the MARLIN runner, :1488-1508, 1681-1683), its hidden size padded to 256 and its
+// intermediate to 128 (:433-437, which op/forward/experts applies to an MXFP4 Marlin entry). The host
+// code is the int4 path's: 4 bits, group 32, the scale cache at 2 bytes a scale whatever the type
+// (SG get_scales_cache_size :162-195), the same thread tables and stripes; one shape has its own
+// configuration on sm90 (SG :574-583, DeepSeek-V4.1's TP8 gate-up at one token: 2 CTAs of {128,64,128}).
+//
 // Routing (Kimi-K2.5: sigmoid scores with a correction bias, one expert group, 384 experts): the JIT
 // route_warp kernel (topk.py:2166-2204 biased_grouped_topk_gpu -> kernels/ops/moe/moe_fused_gate.py,
 // moe_route_warp.py:89-119), priced on the fused grouped top-k motif; alignment by the JIT
@@ -128,6 +137,15 @@ func MarlinExec(rows, n, k, block, bits, group, sms, smem int64, regs func(Threa
 	return best, nil
 }
 
+// marlinGroup is the scale group of both weights (int4 group 32, MXFP4's e8m0 block); the
+// fp4OneToken* constants are the shape of SG's sm90 special case (:578: prob_n 640, prob_k 5120, top_k 6).
+const (
+	marlinGroup     = 32
+	fp4OneTokenN    = 640
+	fp4OneTokenK    = 5120
+	fp4OneTokenTopk = 6
+)
+
 // marlinConfig is the compiled template a launch runs (SG get_marlin_kernel :512-555): the Layer 2
 // key of its facts, with the classic-stripes bit of the SGLang template.
 func marlinConfig(block int64, c ThreadConfig) facts.ConfigID {
@@ -138,11 +156,12 @@ func marlinConfig(block int64, c ThreadConfig) facts.ConfigID {
 	return facts.ConfigID(m8<<24|uint32((block+15)/16)<<16|uint32(c.N/16)<<8|uint32(c.K/16)) | mm.MarlinClassicStripes
 }
 
-// marlin answers the JIT row's grouped GEMM: int4 with 32-element scale groups only.
+// marlin answers the JIT row's grouped GEMM: int4 with 32-element scale groups, or MXFP4.
 func marlin(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 	s := &q.Desc.Shape
-	if s.In != plan.DtypeINT4 || s.Flags&mm.FlagScaleG32 == 0 {
-		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (sglang marlin): %s: weight %q (flags %#x) is not lowered (int4 group 32)", q.Row, s.In, s.Flags)
+	int4 := s.In == plan.DtypeINT4 && s.Flags&mm.FlagScaleG32 != 0
+	if !int4 && s.In != plan.DtypeMXFP4 {
+		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (sglang marlin): %s: weight %q (flags %#x) is not lowered (int4 group 32, MXFP4)", q.Row, s.In, s.Flags)
 	}
 	if q.Row.Arch != "sm_90a" {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (sglang marlin): %s: no shared-memory opt-in stated for %s", q.Row, q.Row.Arch)
@@ -151,8 +170,11 @@ func marlin(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (sglang marlin): %s: no SM count in the step context", q.Row)
 	}
 	b := BlockSizeM(s.M, s.Batch, s.Groups)
-	e, err := MarlinExec(s.M*s.Batch, s.N, s.K, b, int64(plan.DtypeINT4.Bits()), 32, int64(q.Ctx.SMs), smemOptinSM90,
+	e, err := MarlinExec(s.M*s.Batch, s.N, s.K, b, int64(s.In.Bits()), marlinGroup, int64(q.Ctx.SMs), smemOptinSM90,
 		func(ThreadConfig) int64 { return marlinRegsEstimated })
+	if s.In == plan.DtypeMXFP4 && s.M == 1 && s.N == fp4OneTokenN && s.K == fp4OneTokenK && s.Batch == fp4OneTokenTopk && b == 8 {
+		e, err = Exec{Config: ThreadConfig{K: 128, N: 64, Threads: 128}, BlocksPerSM: 2}, nil // SG :578-582
+	}
 	if err != nil {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (sglang marlin): %s: %w", q.Row, err)
 	}

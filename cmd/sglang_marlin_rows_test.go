@@ -29,6 +29,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/waves"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/experts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/theta"
 )
 
@@ -77,6 +78,9 @@ func sglMarlinRowPrice(in latencykernel.Inputs, r sglMarlinRow, sets []*coeffici
 	}
 	l.Layer, l.Stream = 0, 0
 	l.Shape.M, l.Shape.N, l.Shape.K, l.Shape.Experts = r.Topk, r.I/r.TP, r.H, r.E
+	if r.Harness == "sglang-mxfp4" {
+		l.Shape.Format = experts.MXFP4 // the MXFP4 Marlin entry; op/forward/experts pads it (mxfp4.py:433-437)
+	}
 	p.Forward = []plan.LoweredLayer{l}
 	ops, err := forward.New(&p)
 	if err != nil {
@@ -118,7 +122,7 @@ func TestSGLangMarlinRowsHarness(t *testing.T) {
 	out := map[string][]float64{}
 	errs := map[string]string{}
 	for _, r := range rows {
-		if r.Harness != "sglang-int4" { // the SGLang L4 states Marlin for int4 weights only
+		if r.Harness != "sglang-int4" && r.Harness != "sglang-mxfp4" {
 			continue
 		}
 		for _, e := range eps {
