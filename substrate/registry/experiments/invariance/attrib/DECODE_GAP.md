@@ -485,6 +485,28 @@ Open, in order:
 
 No pricing change yet, so nothing is rescored.
 
+**RESUME (exp/r4-kimi).** Base: r4-int 0c71141a4.
+
+Established:
+- The attention backend is like-for-like (FLASH_ATTN_MLA).
+- The cause is not θ: the gpt-oss and DeepSeek-V4 ITL ratios are near 1, against Kimi's 0.80.
+- The roofline omits no Kimi component.
+- The public Humming rows (Chord) show the layered Humming price at 0.43-0.69 of measured.
+- The version gap does not matter.
+- gate_up is a flat rate miss, and down adds a short-K per-tile cost.
+- Marlin conforms to its own rows.
+- Tools: `TestKimiRoleDiffReport`, `TestKimiHummingRows`. Sources go in /tmp/kimi/dl-* (the 0.1.18 and 0.1.20 sdists,
+  Chord's performance.md); fetch them again by the URLs and sha256s above.
+
+Next, in order:
+1. Occupancy from L2 compiled facts: registers, smem per CTA and stages from the humming kernelfacts. Humming is NVRTC
+   JIT, so first check whether kernelfacts holds anything for it; if not, take the facts from the JIT source's smem
+   layout.
+2. The epilogue of the non-WS down kernel.
+3. gate_up's effective tensor rate: the RS wgmma at n = block_m, bf16 vs fp16 accumulate, dequant interleaved with MMA
+   issue. Use SASS counts if any cubin facts exist.
+4. Fix at L3/L4; rescore Kimi, gpt-oss, DeepSeek-V4 and SGLang Kimi; check against Marlin's rows.
+
 **Earlier reading (superseded above).** At decode, MLA attention reads the replicated latent cache (78 GB per b128
 step) at about 4.0 TB/s. The FA3 dv=512 path's per-block compute (about 1.6-1.8 µs serial, the QK at N=64 being shared-memory-bound) is below its
 per-SM HBM share (about 2.2 µs), so near-floor is what the kernel's structure gives. The motif's ILP credit only overlaps
