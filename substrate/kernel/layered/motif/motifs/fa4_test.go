@@ -55,3 +55,35 @@ func TestFA4MonotoneInKeys(t *testing.T) {
 		prev = w
 	}
 }
+
+// GIVEN FA4 decode calls at head dim 256 (one math warp-group per 64 rows) and 512 (two, the QK
+// tiled MMA laid out (1, 2, 1) over one 64 x 64 fp8 atom, flash_fwd_sm90.py:182-193@8bfb566)
+// WHEN their tensor and softmax work per tile iteration is read
+// THEN at 512 both warp-groups compute the whole S (each needs whole rows: the softmax reduces
+// within a warp-group and each warp-group's register-sourced PV reads all of P for its half of O):
+// the QK runs once per warp-group and per query term (four times on the dequant path, against
+// the PV's two), and the softmax's exponentials run once per warp-group; at 256 each runs once
+// per term.
+func TestFA4BothWarpGroupsComputeTheWholeS(t *testing.T) {
+	const keys = 8704 // 136 tiles of 64
+	iters := float64(keys / 64)
+	tile := float64(2 * 64 * 64)
+	for _, c := range []struct {
+		algo               uint8
+		d                  int64
+		qkPasses, pvPasses float64
+		softmaxCopies      float64
+	}{
+		{FA4Pack, 512, 4, 2, 2},             // dequant: 2 warp-groups x 2 query terms; P high and residual
+		{FA4Pack | FA4Native, 256, 1, 1, 1}, // native fp8, one warp-group
+		{FA4Pack, 256, 2, 2, 1},             // dequant below 512 (not routed at the pin): terms only
+	} {
+		w := fa4Work(t, c.algo, c.d, keys)[0]
+		if got, want := w.TCFP8, tile*(c.qkPasses+c.pvPasses)*float64(c.d)*iters; got != want {
+			t.Errorf("d %d algo %b: tensor work %g, want %g (QK %g passes, PV %g)", c.d, c.algo, got, want, c.qkPasses, c.pvPasses)
+		}
+		if got, want := w.SFU, c.softmaxCopies*64*64*iters; got != want {
+			t.Errorf("d %d algo %b: exponentials %g, want %g (%g softmax copies)", c.d, c.algo, got, want, c.softmaxCopies)
+		}
+	}
+}
