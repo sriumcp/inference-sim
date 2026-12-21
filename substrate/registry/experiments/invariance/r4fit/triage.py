@@ -376,7 +376,7 @@ def floor_of(floors, source, metric):
     return 0.0, None
 
 
-def jacobian(E, theta, cells, h):
+def jacobian(E, theta, cells, h, skip=()):
     """Central differences of log metric in log θ, every term, at the V0-equivalent point (t_frame = t_pyop
     stated explicitly, so the frames class is its own column)."""
     tp = theta["t_pyop"].value
@@ -384,6 +384,11 @@ def jacobian(E, theta, cells, h):
     base0 = E.sims({"t_frame": tp})
     Jm, kinks = {}, []
     for n in theta:
+        if n in skip:
+            for c in cells:
+                for m in METRICS:
+                    Jm.setdefault((c.id, m), {})[n] = 0.0
+            continue
         sp, sm = E.sims(at(n, +1)), E.sims(at(n, -1))
         for c in cells:
             for m in METRICS:
@@ -550,18 +555,22 @@ def main():
     ap.add_argument("--json", default=os.path.join(J.INV, "r4fit", "results", "triage-r4.json"))
     ap.add_argument("--sgl-rows", default="/tmp/w5/sgl-rows.json")
     ap.add_argument("--hardware-map", default=os.path.join(J.INV, "e2e", "hardware_map.json"))
+    ap.add_argument("--ldflags", default="", help="go -ldflags for an experiment build (e.g. the MarlinStripes switch)")
+    ap.add_argument("--skip-terms", default="", help="terms not differentiated (their J is 0: no row reaches them)")
     a = ap.parse_args()
     log = lambda *x: print(*x, file=sys.stderr, flush=True)
     work = J.WORK
     os.makedirs(work, exist_ok=True)
-    blis = J.blis_binary()
+    blis = os.path.join(work, "blis")
+    subprocess.run(["go", "build", *(["-ldflags", a.ldflags] if a.ldflags else []), "-o", blis, "."], cwd=J.REPO, check=True)
     theta = J.load_theta()
     ix = J.ix_rows(["gpt-oss-120b", "minimax-m2.5", "deepseek-v4-pro", "minimax-m3-mxfp8"])
     cells, floors, coverage = base(blis, work, ix, a.sgl_rows)
     log(f"scoreable layered dev cells: {len(cells)}")
     E = J.E2E(blis, theta, cells)
     v0 = E.sims({})
-    b0, Jm, kinks = jacobian(E, theta, cells, a.h)
+    skip = {t for t in a.skip_terms.split(",") if t}
+    b0, Jm, kinks = jacobian(E, theta, cells, a.h, skip)
     tie = max((abs(math.log(b0[c.id][m] / v0[c.id][m])) for c in cells for m in METRICS
                if (b0.get(c.id) or {}).get(m) and (v0.get(c.id) or {}).get(m)), default=0.0)
     log(f"V0 vs t_frame=t_pyop overlay: max |log diff| {tie:.2e}; kinks {len(kinks)}")
@@ -583,7 +592,7 @@ def main():
     rows = [x for x in rows if not x["diag"]]
     dec = decompose(rows)
     diagnose(diag_rows, dec, theta)
-    res = {"h": a.h, "cells": len(cells), "rows": len(rows), "v0_tie_max_abs_log": tie,
+    res = {"h": a.h, "ldflags": a.ldflags, "skipped_terms": sorted(skip), "cells": len(cells), "rows": len(rows), "v0_tie_max_abs_log": tie,
            "kinks": [list(k) for k in kinks], "floors": floors, "coverage": coverage, "cpu": cpu,
            "decomposition": {k: v for k, v in dec.items()}, "theta": {n: t.value for n, t in theta.items()},
            "binary_sha256": hashlib.sha256(open(blis, "rb").read()).hexdigest(),
