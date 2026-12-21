@@ -246,3 +246,39 @@ families present. The SGLang cells need the SGLang recipe; none of the above was
 - A host-side CPU trace of one PIECEWISE decode and one eager prefill step (A2, A3; identifies `t_frame`).
 - vLLM CI server.log: KV cache size and per-repetition prefix-cache hit rate (A10).
 - The CI trace tier (DESIGN §8.2) for the M3 custom image's op sequence (A4).
+
+## 9. A10 for gpt-oss CI TTFT (exp/r4-ttft): the render-pool price, not like-for-like, port or client
+
+Cells: the four dev `ci-gpt-oss-120b-*-tp4-8192x1024-c128` (measured median TTFT 136-176 ms; BLIS today 102 ms, layered 80 ms).
+
+**Like-for-like (all identical or expressed).** Client `vllm bench serve` (pin `serve.py:846-1200`): request rate inf,
+no ramp, no burstiness, a semaphore of 128 over 512 tasks, so each phase opens with 128 simultaneous sends; TTFT runs from
+the send (inside the semaphore) to the first streamed chunk; 128 salted warm-ups and a salted ready check; the `openai`
+backend sends prompt *text*, so the server tokenizes. Server: workload `gpt_oss_120b_h200.yaml` (TP4, mml 32768, mns 512,
+defaults otherwise: mnbt 8192 on H200, chunked prefill, async scheduling, prefix caching). Metric: per-field median over
+3 reps. BLIS reproduces each: phases `after_drain` at concurrency 128, reps 2-3 hit 8128 of 8192 tokens (64 recomputed,
+SWA alignment), the median over reps picks rep 2/3 (sim rep 1 TTFT 760-1090 ms has no hits).
+
+**Mechanism.** In reps 2-3 the step is ~11 ms; TTFT is the admission queue. Each request holds one of the 4 render workers
+(`renderers/base.py:162-182@3b3ffc97`) for `host_admission_per_token` x 8192 = 9.6 ms (gpt-oss entry 1.17 us/token,
+measured on an M5 Max, rationale: "optimistic, 1.5-2x on x86 servers"), then waits the 16 ms intercept. The 128-request burst
+drains 4 per 9.6 ms (TTFT 36 -> 376 ms), and later waves replicate that spacing. Both cores read the same entry
+(`Kernel.AdmissionDemand`), which is why both miss: "both cores miss" does not exonerate the cost model here.
+
+**Natural experiment (dev rows only).** vLLM 93bb688f48 (#69041, 2026-11-24) raised `renderer_num_workers` 1 -> 4; the CI
+series shows it (median of rows; sim = layered, `a10_admission_sweep.sh`, `--renderer-num-workers`, overlay of the entry):
+
+| regime | measured median / mean / p99 TTFT (ms) | sim at 1.17 us/tok | sim at 2.4 us/tok |
+|---|---|---|---|
+| 1 worker (11-08..11-24, 19 rows) | 81 / 408 / 2542 | 68 / 219 / 1231 | **76 / 383 / 2472** |
+| 4 workers (11-25..12-16, 23 rows) | 142 / 223 / 798 | 80 / 111 / 359 | 79 / 149 / 660 |
+
+One θ value reproduces all three statistics under one worker. Under four the tail fits at ~3 us/token but the median stays
+~45% low and does not rise as measured (81 -> 142): four render threads in one API-server process are less than 4x one
+(tail gain 3.2x measured, 3.7x sim), i.e. CPU/GIL contention that the M/G/c stage does not price.
+
+**Classification.** (1) θ: `host_admission_per_token` for this tokenizer on the CI x86 host is ~2x the workstation value
+(host fit, exp/r4-hostid; R10 keeps today's entry). (2) Open, needs a measurement before any engine change: the effective
+parallelism of the render pool (does `tokenizers` encode release the GIL; does `process_inputs` on the event loop serialize).
+No port fidelity bug and no client gap was found, so no issue was filed and no code or golden changed; outputs are
+byte-identical, so no family's score moves. Data that settles (2): one CI server's per-request render time at c128.
