@@ -47,6 +47,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 os.environ.setdefault("R4FIT_WORK", "/tmp/hostid/fit")
+import fastpath_guard  # noqa: E402
 import joint as J  # noqa: E402
 
 # vLLM (InferenceX, CI) metrics, then SGLang's static-batch metrics (nightly/weekly bench_one_batch).
@@ -396,7 +397,7 @@ def base(blis, work, ix_rows, sgl_rows, diag=DIAG):
         if not os.path.exists(out):
             cmd = [blis, "score", "--cells", f, "--derived", f"{J.R}/e2e/derived_settings.yaml",
                    "--server-logs", J.SERVER_LOGS, "--measured", J.CI_RAW, "--measured", ix_rows,
-                   "--cores", "standard,layered", "--only", ",".join(ids)]
+                   "--cores", "standard,layered", "--only", ",".join(ids)] + J.guard_args()
             if sgl_rows and os.path.exists(sgl_rows):
                 cmd += ["--measured", sgl_rows]
             p = subprocess.run(cmd, cwd=J.REPO, capture_output=True, text=True)
@@ -674,6 +675,7 @@ def main():
     blis = os.path.join(work, "blis")
     if not (a.no_build and os.path.exists(blis)):
         subprocess.run(["go", "build", *(["-ldflags", a.ldflags] if a.ldflags else []), "-o", blis, "."], cwd=J.REPO, check=True)
+    J.GUARD_SHA = fastpath_guard.check_binary(blis, J.REPO)   # a clean build of HEAD, held by every blis score below
     theta = J.load_theta()
     ix = J.ix_rows(["gpt-oss-120b", "minimax-m2.5", "deepseek-v4-pro", "minimax-m3-mxfp8"])
     cells, floors, coverage = base(blis, work, ix, a.sgl_rows)
