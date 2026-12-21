@@ -16,6 +16,9 @@
 //   - vllm-csrc triton.moe[jit] (TritonExperts, moe_backend triton, block-FP8 weights): see triton.go;
 //   - flashinfer cutlass_fused_moe (FlashInferExperts, block-FP8 weights under expert parallelism): see ficutlass.go.
 //
+// Under expert parallelism (Shape.KVHeads the expert-parallel width, at least 2) the Marlin MXFP4
+// entry runs on the data-parallel expert group's tokens (marlinEP); the other rows refuse it.
+//
 // Entry Shape: M top_k, N the per-rank intermediate size (the model's, I / expert tensor-parallel
 // size), K the hidden size, Experts the experts, Format the weight's stored format. The backend's
 // padding of N and K is applied here (vllm/model_executor/layers/fused_moe/oracle/mxfp4.py:974-1058
@@ -109,7 +112,20 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 	case TritonMoE:
 		return triton(o, l, t, k, n, h, e, g, dst)
 	case FICutlass:
-		return ficutlass(o, l, t, k, n, h, e, g, dst)
+		return ficutlass(o, l, c, t, k, n, h, e, g, dst)
+	}
+	ep := int64(max(l.Shape.KVHeads, 1))
+	if ep > 1 && (Row{l.KernelImpl.Library, l.KernelImpl.Variant}) == Marlin && l.Shape.Format == MXFP4 {
+		return marlinEP(o, l, c, t, k, n, h, e, ep, g, dst)
+	}
+	if ep > 1 {
+		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d) on %s %s is not lowered under expert parallelism %d",
+			l.Layer, l.KernelImpl.Library, l.KernelImpl.Variant, ep)
+	}
+	if c.ExpertRankTokens > 0 {
+		// Only an expert-parallel backend has a busiest rank; the others run every expert on every rank.
+		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d) on %s %s runs one rank and does not read "+
+			"the batch's drawn expert load (%d rows)", l.Layer, l.KernelImpl.Library, l.KernelImpl.Variant, c.ExpertRankTokens)
 	}
 	in, wflags := plan.DtypeMXFP4, uint32(0)
 	switch l.Shape.Format {
@@ -144,6 +160,71 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 	}
 	return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d) names row %s %s, which no expert lowering runs",
 		l.Layer, l.KernelImpl.Library, l.KernelImpl.Variant)
+}
+
+// marlinEP is MarlinExperts under the naive data-parallel expert dispatch (DeepSeek-V4 DP-EP on sm90:
+// "Using MarlinExperts" with MoEPrepareAndFinalizeNaiveDPEPModular). The router's top-k runs on this
+// rank's own t tokens before prepare (fused_moe/runner/moe_runner.py: select_experts, then
+// prepare_finalize.prepare), the dispatch gathers the group's tg tokens (coll RoleMoEDispatch), and
+// fused_marlin_moe runs on all tg with the expert map (experts/marlin_moe.py:309-369@v0.25.1):
+// moe_align_block_size over tg x k ids and the global experts (ids outside this rank's e/ep map to -1);
+// the two Marlin GEMMs over the rows routed to this rank's e/ep experts (the busiest rank's drawn
+// assignments, Batch.ExpertRankTokens, else tg·k/ep); the activation over all tg·k rows of its
+// intermediate cache and the top-k sum over tg (both sized by M·top_k, not by the routed rows). The
+// intermediate is not sharded (expert-parallel MoE tensor-parallel size 1, fused_moe/config.py
+// FusedMoEParallelConfig.make).
+func marlinEP(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, e, ep int64, g uint32, dst []op.Problem) ([]op.Problem, error) {
+	if e%ep != 0 {
+		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): %d experts over %d ranks", l.Layer, e, ep)
+	}
+	tg := o.GroupTokens(c, int(ep))
+	el := e / ep
+	rows := (tg*k + ep - 1) / ep
+	if c.ExpertRankTokens > 0 {
+		rows = max(rows, int64(c.ExpertRankTokens))
+	}
+	tl := max((rows+k-1)/k, 1) // the local GEMMs' token count: tl·k rows over el experts
+	gemm := func(row facts.RowID, nn, kk int64, down bool) op.Problem {
+		s := motif.Shape{M: tl, N: nn, K: kk, Batch: k, Groups: el, In: plan.DtypeMXFP4, Out: plan.DtypeBF16, Flags: g}
+		if down {
+			s.Flags |= mm.FlagDown
+		}
+		return problem(row, dispatch.ProblemGroupedGEMM, s)
+	}
+	ip, hp := roundUp(n, 128), roundUp(h, 256)
+	rRoute, err := o.RowFor(Routing.Library, Routing.Variant)
+	if err != nil {
+		return dst, err
+	}
+	rAct, err := o.RowFor(Activation.Library, Activation.Variant)
+	if err != nil {
+		return dst, err
+	}
+	rEw, err := o.RowFor(Elementwise.Library, Elementwise.Variant)
+	if err != nil {
+		return dst, err
+	}
+	row := o.Row(l)
+	if hp != h {
+		dst = append(dst, stream(rEw, tg*hp, tg*h*bf16, tg*hp*bf16, 0, 0, g))
+	}
+	top := motif.Shape{M: t, Batch: k, Groups: e, Flags: g}
+	if l.Shape.Heads == RouterGrouped {
+		top.Flags |= mm.FlagGroupedTopk
+	}
+	align := motif.Shape{M: tg, Batch: k, Groups: e, Flags: g}
+	all := tg * k
+	dst = append(dst,
+		problem(rRoute, dispatch.ProblemReduction, top),
+		problem(rRoute, dispatch.ProblemScan, align),
+		gemm(row, 2*ip, hp, false),
+		stream(rAct, all*ip, all*2*ip*bf16, all*ip*bf16, 6, 2, g),
+		gemm(row, hp, ip, true),
+		stream(rEw, tg*hp, all*hp*bf16, tg*hp*bf16, k, 0, g))
+	if hp != h {
+		dst = append(dst, stream(rEw, tg*h, tg*hp*bf16, tg*h*bf16, 0, 0, g))
+	}
+	return dst, nil
 }
 
 // marlin is MarlinExperts at the pin: MARLIN pads the intermediate to 128 and the hidden to 256 on

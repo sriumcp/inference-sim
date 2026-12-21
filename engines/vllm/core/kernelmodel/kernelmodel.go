@@ -168,6 +168,8 @@ type Model struct {
 	// overlap: the step time is the estimate's Overlap, the layered core's composed step (its
 	// async window; DESIGN_R4 §2 composer), not today's NoOverlap.
 	overlap bool
+	// layered is the layered core's Layer 1 inputs (zero under today's core).
+	layered layeredEnv
 
 	k  kernel.Kernel
 	id identity
@@ -542,8 +544,9 @@ func fromDecoded(in latencykernel.Inputs, engine engineconfig.Engine, data *load
 		k.RecordSelected(data)
 	}
 	var priced kernel.Kernel = k
+	var env layeredEnv
 	if in.Deployment.PricingCore() == deployment.PricingLayered {
-		if priced, err = layeredKernel(in, k); err != nil {
+		if priced, env, err = layeredKernel(in, k); err != nil {
 			return nil, err
 		}
 	}
@@ -553,6 +556,7 @@ func fromDecoded(in latencykernel.Inputs, engine engineconfig.Engine, data *load
 	}
 	m.lowered = *low
 	m.overlap = priced != kernel.Kernel(k)
+	m.layered = env
 	// Every reader below sees the engine as its release resolves it (resolveEngine): the block
 	// size, the memory budget and the batch settings the deployment left unstated.
 	m.resolved = resolveEngine(in, engine)

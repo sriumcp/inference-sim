@@ -412,7 +412,11 @@ func runScoreWorkers(cells []*scoreCell, cores []string, jobs int, work string) 
 			defer wg.Done()
 			args := []string{"score", "--sims-only", "--jobs", "1", "--cells", scoreCellsPath,
 				"--only", strings.Join(shares[k], ","), "--cores", strings.Join(cores, ","),
-				"--work-dir", filepath.Join(work, "w"+strconv.Itoa(k)), "--split", scoreSplitFlag}
+				"--work-dir", filepath.Join(work, "w"+strconv.Itoa(k)), "--split", scoreSplitFlag,
+				"--baseline", scoreBaseline}
+			if scoreCandidate != "" {
+				args = append(args, "--candidate", scoreCandidate)
+			}
 			if scoreStepIRPath != "" {
 				args = append(args, "--step-ir", scoreStepIRPath)
 			}

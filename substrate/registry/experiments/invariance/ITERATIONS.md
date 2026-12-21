@@ -573,3 +573,14 @@ r10a lowering); theta of record is r11a. An (a)-only refit was not obtained: its
 Round-4 drivers (logged in LEVERAGE.md): the in-step EP decode deficit at B > 64 (not the MoE kernel), c_cta per tile round
 in persistent and multi-CTA memory-bound launches (launch form), vLLM 0.19 wna16 Triton k-loop (compiled, not priced),
 the moe_wna16 CUDA path, mamba2 token-major conv SASS, mxfp4 matmul_ogs registers, DSA generation module.
+
+## r4 joint fit (PREREG3 amendment 5), dev only — 2026-12-20
+
+Harness r4fit/ (joint.py, run.py; tests mutation-checked); result r4fit/results/fit-r4-joint.json. Scoreable
+layered dev cells: 57 (gpt-oss-120b 45: IX v0.20.2/v0.21.0/v0.22.0 + CI; DeepSeek-V4-Pro 12: IX v0.21.0/v0.25.1).
+Free-set candidates (FREE_RULE): nvls_bw, t_host, t_pyop, t_frame; all others frozen at r11a. None kept:
+t_host 6.81->8.26 us and t_pyop 2.96->2.52 us leave LOFO/LOVO mean4 unchanged (0.1397) and t_host worsens
+kernel S2 0.157->0.164; nvls_bw (5.36e5 B/us) and t_frame (8.09 us) fall outside their bands, and t_frame
+worsens LOFO (0.140->0.191). Primary θ = kernel-only h200-r11a (sha256 ede85c93fa61b6591e1273cf5f24df648eb3ad978d8954ebebacdd69e1b8e502). Residuals go to their layers:
+gpt-oss ITL/TPOT +15-17% (Marlin MXFP4 experts at E128/K2880, FA3 decode at large B: L3/L4); DeepSeek-V4
+TTFT 65%, tput 51% (L5/L6); MiniMax-M2.5 TP4 not like-for-like (DEEP_GEMM / FlashInfer block-scale env), EP not lowered.

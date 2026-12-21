@@ -5,15 +5,19 @@
 
 // Package coll is the collective motifs (kernels 40-59): the residual add+RMSNorm that follows a
 // hidden-state all-reduce, FlashInfer's fused all-reduce+add+RMSNorm, vLLM's custom all-reduce,
-// torch symmetric-memory all-reduce, and NCCL's ring/tree/NVLS all-reduce and all-gather.
+// torch symmetric-memory all-reduce, and NCCL's ring/tree/NVLS all-reduce, all-gather and
+// reduce-scatter.
 //
 // Shape convention (every motif here):
 //
 //	Coll.Group  ranks n;  Coll.Bytes  the bytes S each rank contributes (all-reduce: the buffer;
-//	            all-gather: the gathered output, n x the per-rank send)
+//	            all-gather: the gathered output, n x the per-rank send; reduce-scatter: the total
+//	            send buffer, n x the per-rank recv, as round 3 step/shared.py dp_comm passes
+//	            dp x T x H x 2 for vLLM's naive DP+EP combine)
 //	M, N        tokens and hidden size of the add+RMSNorm (FlagNorm) and of the fused kernel
 //	Flags       motifs.FlagGraph (captured), FlagNorm (the following add+RMSNorm runs after the
-//	            collective, unfused), FlagAllGather (NCCL: all-gather, else all-reduce)
+//	            collective, unfused), FlagAllGather (NCCL: all-gather), FlagReduceScatter (NCCL:
+//	            reduce-scatter); neither: all-reduce
 //
 // The choice (Layer 4) is carried in facts.Instance: Algo the algorithm (custom AR stages, symm
 // variant, NCCL algorithm), Config the NCCL protocol, Split the CTA count, Tile[0] and Tile[1] the
@@ -52,6 +56,8 @@ const (
 	FlagNorm uint32 = 1 << (8 + iota)
 	// FlagAllGather: an NCCL all-gather (else an all-reduce).
 	FlagAllGather
+	// FlagReduceScatter: an NCCL reduce-scatter (else an all-reduce); exclusive with FlagAllGather.
+	FlagReduceScatter
 )
 
 // Algorithms (facts.Instance.Algo) of the custom and symmetric-memory all-reduces.
@@ -281,7 +287,11 @@ func SymmAR(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 
 // NCCLKernel is KernelNCCL (lower_comm_misc.nccl_launch at round 11): bytes by algorithm, wire
 // factor by protocol (LL 2, LL128 128/120, Simple 1), dependent traversals and per-round sync by
-// the device code's chunk loops and slices.
+// the device code's chunk loops and slices. Reduce-scatter is all-gather's pricing
+// (lower_comm_misc.py:203-211: (n-1)/n S on the ring or the switch, 2S DRAM, n-1 sends in n
+// primitives per loop: send, n-2 recvReduceSend, recvReduceCopy) except the NVLS chunk's critical
+// path, 6 traversals for all-gather's 5 (lower_comm_misc.py:109-117: the multimem.ld_reduce is a
+// load, 2, where all-gather's multimem.st is 1); both hand off twice per NVLS loop (:232).
 func NCCLKernel(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	n, S, err := group(&s)
 	if err != nil {
@@ -305,7 +315,11 @@ func NCCLKernel(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.Kernel
 	nvls := c.Algo == NCCLNVLS
 	w := motif.NewWork()
 	var steps, opsSend, opsAll, nvlsSteps, nvlsHops int64
-	if s.Flags&FlagAllGather == 0 {
+	gather := s.Flags & (FlagAllGather | FlagReduceScatter)
+	if gather == FlagAllGather|FlagReduceScatter {
+		return dst, fmt.Errorf("nccl: all-gather and reduce-scatter flags both set")
+	}
+	if gather == 0 {
 		if nvls {
 			w.NVLSBytes = ratio(n+1, S, n)
 		} else {
@@ -323,6 +337,9 @@ func NCCLKernel(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.Kernel
 		}
 		w.HBM = ratio(n+1+(n-1), S, n)
 		opsSend, opsAll, nvlsSteps, nvlsHops = n-1, n, 5, 2
+		if gather == FlagReduceScatter {
+			nvlsSteps = 6 // lower_comm_misc.py:117 NVLS_STEPS["reduce_scatter"]
+		}
 	}
 	var hops, chain int64
 	switch {

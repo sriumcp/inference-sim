@@ -211,3 +211,96 @@ Experiment `e14e302cc` (EagerLayer lowered, t_frame term, views at t_frame), rev
   0.75 us (objective 0.584 -> 0.031), as in §6.1 and §8.1.
 - **Host counts are V0's.** §8's eager-layer counts (`EagerLayer`) are not lowered in either variant: they change
   V0's eager-step prices, so adopting them is a lowering change that needs its own declaration (open question).
+
+## 10. A9b: why the two vLLM sources disagree on gpt-oss, and Marlin's schedule
+
+Scripts: `a9b_roles.py` (roles, regression), `a9b_rescore.py` (e2e), `a9b_kernel_rows.py` (kernel rows); report rows
+`gpt-oss-120b-oai` added to `TestDecodeGapReport`. Dev cells only; BLIS today untouched.
+
+**Like-for-like across sources (the whole source split).** Same attention backend (FLASH_ATTN), FULL_AND_PIECEWISE,
+async scheduling, stream_interval 1 on both. The difference is the MoE backend: every InferenceX gpt-oss cell sets
+`VLLM_MXFP4_USE_MARLIN=1` (server.log `Using 'MARLIN' Mxfp4 MoE backend`). The vLLM CI cell sets nothing, so the pin's
+gpt-oss priority list picks TRITON (OAI triton_kernels) on SM90 (`oracle/mxfp4.py:460-498@3b3ffc97`; triton_kernels ships in
+the wheel, `CMakeLists.txt:1420-1422`, `setup.py:426-431`). Today's core prices both backends with one weight-format ramp. It
+lands on Marlin's speed, so it is close on InferenceX and +22% on CI. The layered core prices OAI 25-35% below Marlin. It is
++6% on CI (OAI) and +18% on InferenceX (Marlin).
+
+**Roles (both sources, joint regression; IX c<=64 + CI).** Layered: 0.66 experts(Marlin) + 0.96 experts(OAI) +
+0.63 attention + 0.95 rest + const, mean |res| 3.5%. Only the Marlin experts role splits the sources. Attention x0.63 is
+common to both sources (FA3 at large B is still open; at TP1 B64 ctx 7.8k the bf16-KV HBM bound is 3.9 ms against 5.6 ms
+priced, and today's 1.7 ms is below that bound).
+
+**Cause (code analysis, Layer 3).** `moe.Marlin` (a port of round 3's `lower_marlin`/`gemm(persistent=1)`) splits K into
+whole parts until the work fills the grid, then prices launch waves (`ceil(units / (SMs x occ))`). The Marlin MoE kernel
+launches its grid once: data-parallel whole tiles, then stream-K stripes of `ceil(kt*part2/grid)` k-tiles per CTA
+(`csrc/moe/marlin_moe_wna16/marlin_template.h:344-365@3b3ffc97`, "DP + two-tile SK"). It is balanced to one k-tile and has no
+waves. Example, TP4 decode B=4: 180 tiles over 264 CTAs is priced as 2 waves of half-K, which is one full tile per slot. The
+kernel runs 33 of 48 k-tiles, so the price is 1.47x. Fix: `marlinStripes`, behind `moe.MarlinStripes` (build switch). Test
+`TestA9bMarlinStripesBalanceTheKTiles` is behavioural: 7 mutants, 6 killed; the 7th (two-tile threshold) is equivalent for
+the busiest CTA.
+
+| group (median abs err %) | n | core | TTFT | ITL | TPOT | tput |
+|---|---|---|---|---|---|---|
+| gpt-oss InferenceX (Marlin) | 40 | today / layered / layered+stripes | 7.0 / 7.5 / 7.2 | 7.6 / 17.0 / **8.3** | 7.5 / 14.6 / **5.9** | 7.6 / 12.6 / **6.2** |
+| gpt-oss vLLM CI (OAI) | 1 | today / layered / +stripes | 32.9 / 47.6 / 47.6 | 22.7 / 6.1 / 6.1 | 21.4 / 5.2 / 5.2 | 16.4 / 3.5 / 3.5 |
+| DeepSeek-V4 InferenceX (Marlin) | 12 | today / layered / +stripes | 9.1 / 65.4 / 67.9 | 11.2 / 13.1 / **15.3** | 10.4 / 33.0 / **40.0** | 12.1 / 51.0 / **66.1** |
+
+Kernel rows at r11a (vLLM Marlin, moe table): mxfp4 median log(pred/meas) +0.001 -> -0.071 (|e| 0.069 -> 0.115); int4
++0.019/+0.042 -> -0.069/-0.048. r11a was fitted with the wave schedule, so these rows now read ~7% low.
+
+**Not adopted (default off).** The rule "no other family may worsen" fails on DeepSeek-V4. Its TPOT is already −12..−66%
+(too fast) with waves, and stripes make it faster. That is a compensating error inside the DSV4 lowering, which another
+agent owns, and is not tuned here. Large-B gpt-oss stays +20..+40% (TP1/TP2 c>=32): Marlin compute (tensor + dequant summed,
+ILP 1) and attention, both open. Adopting stripes needs: (1) a kernel-row refit of r11a with stripes, since a θ refit on the
+kernel rows is not e2e tuning; (2) DSV4's TPOT residual located by its owner.
+
+## 11. A9b after the DeepSeek-V4 lowering fix (merged fork/exp/r4-w4c 37c904c21)
+
+`attrib/a9b_rescore_all.py`, every dev cell, median |err| TTFT / ITL / TPOT / tput; "moved" = cells whose layered sims change:
+
+| source | family | n | today | layered (waves) | layered (stripes) | moved |
+|---|---|---|---|---|---|---|
+| inferencex | deepseek-v4-pro | 12 | 9.1 / 11.2 / 10.4 / 12.1 | 5.7 / 9.0 / 10.4 / 8.9 | 4.8 / 14.4 / 12.6 / 12.1 | 12 |
+| inferencex | gpt-oss-120b | 40 | 7.0 / 7.6 / 7.5 / 7.6 | 7.5 / 17.0 / 14.6 / 12.6 | 7.2 / 8.3 / 5.9 / 6.2 | 40 |
+| inferencex | minimax-m2.5 | 6 | 23.4 / 8.3 / 2.9 / 2.8 | 29.5 / 11.3 / 15.7 / 18.7 | unchanged | 0 |
+| vllm-ci-perf | gemma-4-31b | 5 | 46.1 / 87.4 / 21.5 / 15.5 | 44.0 / 24.7 / 21.4 / 28.4 | unchanged | 0 |
+| vllm-ci-perf | gpt-oss-120b | 5 | 32.9 / 22.7 / 21.3 / 16.3 | 47.6 / 6.1 / 5.1 / 3.5 | unchanged | 0 |
+| vllm-ci-perf | kimi-k2.5 | 4 | 11.7 / 3.2 / 15.5 / 3.8 | 20.4 / 0.4 / 8.2 / 2.0 | 24.0 / 12.2 / 0.8 / 11.1 | 4 |
+
+**DeepSeek-V4 runs Marlin** at every dev config (server.log `Using 'MARLIN' Mxfp4 MoE backend`, `MarlinExperts`, v0.21.0 and
+v0.25.1 TP8). The change touches only its experts role (`TestRoleReportOfScenario` on the c1 cell: experts 2671 -> 2163 us at
+B=1, 9496 -> 6114 at B=8; every other role unchanged). Against measured ITL (1k, v0.21.0):
+
+| c | measured | waves (err) | stripes (err) |
+|---|---|---|---|
+| 1 | 12492 | 10438 (-2054) | 9931 (-2561) |
+| 4 | 14183 | 13514 (-669) | 11875 (-2308) |
+| 8 | 16227 | 17811 (+1584) | 14429 (-1798) |
+| 64 | 32535 | 41659 (+9124) | 37079 (+4544) |
+
+The worsening is a second error that the fix exposes. With stripes, the step is short by a near-constant 1.8-2.6 ms at c1-c8,
+and the measured slope from c1 to c8 is 534 us/token against 643 with stripes and 1053 with waves. At c1 the step was already
+2.1 ms short with waves. At c4-c8 the waves over-price of Marlin cancelled that shortfall.
+
+The shortfall does not depend on batch, and it is the size of the aux-stream overlap credit. At B=1 the roles sum to
+13.7 ms and the step is 9.9 ms, so 3.7 ms of role time is credited as concurrent; the measured ITL allows about 1.4 ms. The
+candidate ops are the aux-stream lanes of `engines/vllm/core/lowering/forward_dsv4.go:118-123` (compressor and indexer input
+GEMMs on aux 1-3 at <= 1024 tokens) and `:174-178` (shared expert on aux 1 at <= 256 tokens), with the per-step stream count at
+`:263-278`. That lowering belongs to exp/r4-w4d and is not touched here.
+
+**Kimi-K2.5 CI** moves because its experts run Humming, which is priced through the Marlin motif as a stand-in
+(`engines/vllm/kernels/moe/facts.go:23-26`). Marlin's stripes have no code basis for Humming.
+
+**Joint fit with stripes** (`r4fit/run_variant.py`; kernel checkpoint `attrib/a9b_stripes_ckpt.py`: 524 of 525 vLLM Marlin rows
+re-lowered, the 1 row with an ambiguous key kept; amendment-5 rules and bands unchanged). Results are in `r4fit/results/fit-r4-joint-a9b-{base,stripes}.json`:
+
+| | waves | stripes |
+|---|---|---|
+| kept terms (both: none; joint θ = r11a) | [] | [] |
+| kernel S2 median (r11a) | 0.1571 | 0.1571 |
+| kernel S2, moe group | 0.1464 | 0.1505 |
+| e2e CV, LOFO = LOVO mean4 at r11a | 0.1253 | 0.0772 |
+| dev mean4: gpt-oss IX / DSV4 / MiniMax / gpt-oss CI | 0.129 / 0.085 / 0.188 / 0.156 | 0.069 / 0.110 / 0.188 / 0.156 |
+
+The default stays off: DeepSeek-V4 and Kimi worsen. Flip it once the DSV4 overlap credit is located and Humming has its own
+schedule.

@@ -1130,7 +1130,7 @@ var ForwardRoles = []string{
 	RoleHyperConn, RoleHyperHead, RoleAllReduce, RoleTokenStream, RoleCompressor, RoleIndexerQuery,
 	RoleSparseIndexer, RoleSparseMLA, RoleGroupedOProj, RoleSparseMetadata,
 	RoleMLAAttention, RoleMLANorms, RoleGatedMLP, RoleMLAKVWrite,
-	RoleEagerHost, RoleMLAAttentionQV, RoleGreedySampler,
+	RoleEagerHost, RoleMLAAttentionQV, RoleGreedySampler, RoleMoEDispatch, RoleMoECombine,
 }
 
 // The Forward roles.
@@ -1179,6 +1179,8 @@ const (
 	// RoleGreedySampler is greedy sampling over the sampled rows: the logits cast to fp32 and an
 	// argmax over the full vocabulary (Shape.N), one row per request.
 	RoleGreedySampler = "greedy_sampler"
+	RoleMoEDispatch   = "moe_dispatch" // the data-parallel expert group's token dispatch before the experts (Collective.Group the ranks)
+	RoleMoECombine    = "moe_combine"  // the data-parallel expert group's combine after the experts (Collective.Group the ranks)
 )
 
 // HostCount is a number of host actions by class (EXPERIMENTAL, DESIGN_R4 Layer 6 and

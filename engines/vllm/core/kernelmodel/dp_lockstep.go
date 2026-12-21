@@ -94,7 +94,7 @@ func (m *Model) StepTimesAcrossDPOfShapes(ranks [][]ReqShape) []int64 {
 // drafters propose drafts: skipDrafts is the group's agreed skip_drafts, every rank's
 // (dp_utils.py:75-88@3b3ffc97), so each rank's batch carries it (StepTimeOfStep).
 func (m *Model) StepTimesAcrossDPOfStep(ranks [][]ReqShape, skipDrafts bool) []int64 {
-	kbs := m.lockstepBatches(ranks, skipDrafts)
+	kbs := m.lockstepBatches(ranks, nil, skipDrafts)
 	out := make([]int64, len(ranks))
 	for i := range kbs {
 		out[i] = max(1, ticks(m.stepOf(m.k.StepTime(kbs[i]))))
@@ -104,7 +104,7 @@ func (m *Model) StepTimesAcrossDPOfStep(ranks [][]ReqShape, skipDrafts bool) []i
 
 // StepClassNanosAcrossDPOfStep is where each rank's time goes, by kernel class, in the lockstep step StepTimesAcrossDPOfStep prices: the same batches, each rank's estimate's PerClass.
 func (m *Model) StepClassNanosAcrossDPOfStep(ranks [][]ReqShape, skipDrafts bool) []map[string]int64 {
-	kbs := m.lockstepBatches(ranks, skipDrafts)
+	kbs := m.lockstepBatches(ranks, nil, skipDrafts)
 	out := make([]map[string]int64, len(ranks))
 	for i := range kbs {
 		out[i] = ClassNanos(m.k.StepTime(kbs[i]))
@@ -114,7 +114,7 @@ func (m *Model) StepClassNanosAcrossDPOfStep(ranks [][]ReqShape, skipDrafts bool
 
 // StepTimesClassesAcrossDPOfStep is StepTimesAcrossDPOfStep and StepClassNanosAcrossDPOfStep from one estimate of each rank's batch.
 func (m *Model) StepTimesClassesAcrossDPOfStep(ranks [][]ReqShape, skipDrafts bool) ([]int64, []map[string]int64) {
-	kbs := m.lockstepBatches(ranks, skipDrafts)
+	kbs := m.lockstepBatches(ranks, nil, skipDrafts)
 	times := make([]int64, len(ranks))
 	classes := make([]map[string]int64, len(ranks))
 	for i := range kbs {
@@ -126,7 +126,10 @@ func (m *Model) StepTimesClassesAcrossDPOfStep(ranks [][]ReqShape, skipDrafts bo
 }
 
 // lockstepBatches is each rank's batch of one lockstep step, with the group's padding and token total (StepTimesAcrossDPOfStep).
-func (m *Model) lockstepBatches(ranks [][]ReqShape, skipDrafts bool) []kernel.Batch {
+// totals, when not nil, states each rank's one-token decoders (or steady drafters) beside its rows
+// (kernel.Batch.Decodes; nil entries state none): a rank's request count, tokens and uniformity
+// count them as rows, and a decoder replay keeps every row of theirs (decoderReplay.tail).
+func (m *Model) lockstepBatches(ranks [][]ReqShape, totals []*kernel.DecodeTotals, skipDrafts bool) []kernel.Batch {
 	kbs := make([]kernel.Batch, len(ranks))
 	maxTokens := 0
 	allDecode := true
@@ -134,9 +137,12 @@ func (m *Model) lockstepBatches(ranks [][]ReqShape, skipDrafts bool) []kernel.Ba
 		// Each rank trims its own decoder replay tail, exactly as the single-rank path does
 		// (StepTimeOfStep): under DP every rank replays if any does (deepseek_v41/nvidia/model_state.py:539-542,
 		// 614-631@3b3ffc97), and m.replay.tail is nil-safe, so a pool with no replay is unchanged.
-		kbs[i] = m.replay.tail(kernel.Batch{Reqs: reqs, DecodeThreshold: m.decodeThreshold, SMBudget: m.smBudget,
-			SkipDrafts: skipDrafts})
-		dummy := len(reqs) == 0
+		kb := kernel.Batch{Reqs: reqs, DecodeThreshold: m.decodeThreshold, SMBudget: m.smBudget, SkipDrafts: skipDrafts}
+		if i < len(totals) && totals[i] != nil {
+			kb.Decodes = *totals[i] // before the tail, whose replay rows count them (decoderReplay.tail)
+		}
+		kbs[i] = m.replay.tail(kb)
+		dummy := kbs[i].Requests() == 0
 		if dummy {
 			kbs[i].PadTokens = m.pad.dummyWidth
 		}
@@ -193,9 +199,47 @@ func (m *Model) padDrafters(kbs []kernel.Batch) {
 		if b.SkipDrafts {
 			return
 		}
-		groupReqs = max(groupReqs, len(b.Reqs))
+		groupReqs = max(groupReqs, b.Requests())
 	}
 	for i := range kbs {
 		kbs[i].DraftPaddedTokens = groupReqs * rowsPerReq
 	}
+}
+
+// StepTimesAcrossDPOfTotals is StepTimesAcrossDPOfStep for ranks whose steady decoders totals
+// states (RFC delta-engine-contract, vLLM DP): rank i runs ranks[i]'s rows and the decoders
+// totals[i] states. Every term is the rows' arithmetic on integer totals, so a rank prices as it
+// would listed.
+func (m *Model) StepTimesAcrossDPOfTotals(ranks [][]ReqShape, totals []*kernel.DecodeTotals, skipDrafts bool) []int64 {
+	kbs := m.lockstepBatches(ranks, totals, skipDrafts)
+	out := make([]int64, len(ranks))
+	for i := range kbs {
+		out[i] = max(1, ticks(m.stepOf(m.k.StepTime(kbs[i]))))
+	}
+	return out
+}
+
+// StepTimesClassesAcrossDPOfTotals is StepTimesClassesAcrossDPOfStep for ranks whose steady
+// decoders totals states.
+func (m *Model) StepTimesClassesAcrossDPOfTotals(ranks [][]ReqShape, totals []*kernel.DecodeTotals, skipDrafts bool) ([]int64, []map[string]int64) {
+	kbs := m.lockstepBatches(ranks, totals, skipDrafts)
+	times := make([]int64, len(ranks))
+	classes := make([]map[string]int64, len(ranks))
+	for i := range kbs {
+		e := m.k.StepTime(kbs[i])
+		times[i] = max(1, ticks(m.stepOf(e)))
+		classes[i] = ClassNanos(e)
+	}
+	return times, classes
+}
+
+// StepClassNanosAcrossDPOfTotals is StepClassNanosAcrossDPOfStep for ranks whose steady decoders
+// totals states.
+func (m *Model) StepClassNanosAcrossDPOfTotals(ranks [][]ReqShape, totals []*kernel.DecodeTotals, skipDrafts bool) []map[string]int64 {
+	kbs := m.lockstepBatches(ranks, totals, skipDrafts)
+	out := make([]map[string]int64, len(ranks))
+	for i := range kbs {
+		out[i] = ClassNanos(m.k.StepTime(kbs[i]))
+	}
+	return out
 }

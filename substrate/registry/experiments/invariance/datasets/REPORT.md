@@ -156,7 +156,7 @@ Authenticity grades: **A** = primary raw capture from an identifiable producer w
 **P1. PyTorch HUD benchmark data** (hud.pytorch.org; the pytorch/test-infra repo is BSD)
 - **What it covers:** operator microbenchmarks, TorchInductor dashboards, gpt-fast/vLLM and TritonBench results, all on H100.
 - **How it is stored:** the data lives in ClickHouse table `benchmark.oss_ci_benchmark_v3`. Its schema, in `test-infra/clickhouse_db_schema/benchmark.oss_ci_benchmark_v3/schema.sql`, has runners (GPU name and type), dependencies (versions), benchmark/model `extra_info` maps, and `metric.benchmark_values`. There are **no kernel-name fields**; shapes appear only inside `extra_info` or the model name.
-- **Raw uploads:** they go to S3 bucket `ossci-benchmarks` (`.github/scripts/upload_benchmark_results.py`).
+- **Raw uploads:** they go to S3 bucket `ossci-benchmarks` (the upstream benchmark repository's upload_benchmark_results.py script).
 - **Access:**
   - The S3 bucket returns **403 AccessDenied** to anonymous listing.
   - The HUD pages and the `/api/clickhouse/*` and `/api/benchmark/*` endpoints return **HTTP 429 behind a Vercel bot checkpoint**, both to curl and to the fetch tool.
@@ -213,7 +213,7 @@ Authenticity grades: **A** = primary raw capture from an identifiable producer w
 
 Level key: **K** = kernel, **S** = step (one forward pass/iteration), **R** = request/end-to-end. "Here" means this sandbox, using no credentials.
 
-### E0. NVIDIA AISimulate FPM dataset (`nvidia/aisimulate-fpm-dataset` @ ab834fc9, Apache-2.0). Inventory taken from the HF API and `catalog/index.json` only.
+### E0. NVIDIA AISimulate FPM dataset (`nvidia/aisimulate-fpm-dataset` @ ab834fc9, Apache-2.0). Inventory taken from the HF API and the dataset's own catalog index file only.
 
 - **Size and contents:** 1,129 files, 1.50 GB. There are 61 configurations, 322,643 source forward-pass rows and 291 measurement files.
 - **Level: S.** Each record is a forward-pass measurement (`forward-pass-measurement-v1`). It holds the scheduler state (the scheduled and queued requests, with their token counts) and the rank-local wall time for every DP rank, under explicit grouping rules (`docs/measurement-protocols.md`). Request metrics are recovered separately (`audit/request-metrics-*`).

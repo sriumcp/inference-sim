@@ -123,6 +123,11 @@ func pricedFields(t *testing.T) map[string]string {
 			t.Errorf("%s is listed twice", field)
 		}
 		out[field] = proof
+		if engineProofs[pkg] {
+			// The substrate reads no file of an engine module (X7): the engine package's own test
+			// (TestEveryLayeredPlanFieldProofExists) holds each of its proofs to a test it has.
+			continue
+		}
 		dir := map[string]string{"kernel": "../../../kernel", "envtest": "../../conformance/envtest"}[pkg]
 		if dir == "" {
 			t.Errorf("%s: the proof is in package %q, which this check does not know where to find", field, pkg)
@@ -137,6 +142,11 @@ func pricedFields(t *testing.T) map[string]string {
 	}
 	return out
 }
+
+// engineProofs are the engine packages whose tests prove plan fields the layered core reads
+// (DESIGN_R4 Layer 6): kernelmodel prices a lowered vLLM plan end to end. Each such package checks
+// its own lines of testdata/priced_plan_fields.txt.
+var engineProofs = map[string]bool{"kernelmodel": true}
 
 // testExists reports whether dir holds a test function called name.
 func testExists(t *testing.T, dir, name string) bool {

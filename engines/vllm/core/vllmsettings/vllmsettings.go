@@ -117,6 +117,10 @@ type Settings struct {
 	NCCLNVLSEnable, NCCLMNNVLEnable string
 	// GEMMRS is env VLLM_ENABLE_GEMM_RS as stated ("" when unstated).
 	GEMMRS string
+	// UseDeepGEMM and BlockScaleFP8FlashInfer are env VLLM_USE_DEEP_GEMM and
+	// VLLM_BLOCKSCALE_FP8_GEMM_FLASHINFER as stated ("" when unstated: on, vllm/envs.py:1730,1825@3b3ffc97).
+	// Only the layered core's lowering reads them (core/lowering fp8BlockLinearRow).
+	UseDeepGEMM, BlockScaleFP8FlashInfer string
 	// CompilationMode is compilation_config.mode as stated ("" when unstated); BreakableCUDAGraph is
 	// env VLLM_USE_BREAKABLE_CUDAGRAPH as stated ("" when unstated). The lowering resolves both
 	// (core/lowering compileMode).
@@ -309,6 +313,8 @@ func Of(e engineconfig.Engine) Settings {
 		NCCLNVLSEnable:           e.Env["NCCL_NVLS_ENABLE"],
 		NCCLMNNVLEnable:          e.Env["NCCL_MNNVL_ENABLE"],
 		GEMMRS:                   e.Env["VLLM_ENABLE_GEMM_RS"],
+		UseDeepGEMM:              e.Env["VLLM_USE_DEEP_GEMM"],
+		BlockScaleFP8FlashInfer:  e.Env["VLLM_BLOCKSCALE_FP8_GEMM_FLASHINFER"],
 		CompilationMode:          e.CompilationMode,
 		BreakableCUDAGraph:       e.Env["VLLM_USE_BREAKABLE_CUDAGRAPH"],
 		ReasoningParser:          e.ReasoningParser,

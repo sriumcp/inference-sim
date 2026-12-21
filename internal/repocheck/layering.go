@@ -63,7 +63,10 @@ var Table1 = []Component{
 	// The round-3 step-IR evaluator's tests (vllmengine/expstep) hold the layered core's composer
 	// to its prices (substrate/kernel/layered, EXPERIMENTAL) until W4 deletes the evaluator.
 	{"engine module vllm", []string{"engines/vllm/..."}, []string{"substrate/contracts/...", "substrate/kernel", "substrate/kernel/layered/...", "substrate/load/..."}},
-	{"engine module sglang", []string{"engines/sglang/..."}, []string{"substrate/contracts/..."}},
+	// SGLang's layered Layer 4 rules (engines/sglang/kernels/dispatch, EXPERIMENTAL, DESIGN_R4 §2) answer
+	// the layered core's dispatch queries with its motifs' kernel ids; engines/sglang/imports_test.go
+	// holds the exact package list (layer4).
+	{"engine module sglang", []string{"engines/sglang/..."}, []string{"substrate/contracts/...", "substrate/kernel/layered/..."}},
 	// The ledger and the substrate's own tools are substrate code: they may read any substrate
 	// package, and (by having no row for them) nothing of the simulator or an engine.
 	{"ledger", []string{"substrate/ledger/..."}, []string{"substrate/contracts/...", "substrate/catalog/...", "substrate/load/...", "substrate/validate/..."}},
