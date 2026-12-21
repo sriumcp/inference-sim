@@ -284,3 +284,30 @@ Done:
 Open: the DSV4 DP-EP parity fixture against round 3 (fixtures.py --ep) was not generated. The input fusion of
 layer 0's norm and quant is not modelled for the CUTLASS linear. go test ./... failures are all pre-existing at
 37c904c21 (repocheck, stack, schemagen, prcheck, scripts, harness).
+
+## EP RESUME (exp/r4-ep; MiniMax TP8-EP TTFT)
+
+Finding: the residual is not expert-parallel communication. No pricing change was made (score unchanged:
+gated TTFT/ITL/TPOT/tput layered 29.4/6.5/11.4/13.3, today 24.5/7.9/2.9/2.5).
+- What runs at DP 1 (vLLM 3b3ffc97): no all-to-all. `use_all2all_kernels` needs dp, pcp or sp > 1
+  (fused_moe/config.py:1093-1096); sp needs dp > 1 (config/parallel.py:990-1008); `all2all_backend` auto would
+  resolve to allgather_reducescatter on H200 (parallel.py:129-170) but is never used. Every rank routes all
+  tokens through its 32 local experts (FlashInferExperts, experts/flashinfer_cutlass_moe.py:282-425, ep_size 8,
+  no chunking: VLLM_MOE_DP_CHUNK_SIZE is DP-only). The only collectives are the two hidden all-reduces per
+  layer, fused with the next RMSNorm at <= 0.5 MiB, else symm-mem multimem at <= 64 MiB
+  (cuda_communicator.py:399-483), as engines/vllm/kernels/allreduce lowers them. No host sync on this path
+  (fused_moe/ scanned; FlashInfer 0.7.6.post1 runMoe syncs only under LoRA). The measured server logs agree
+  (server_407890.log: MoEPrepareAndFinalizeNoDPEPModular, FLASHINFER_CUTLASS, 32/256 local experts).
+- Differential, the cell scenario, 7237-token prefill: layered 97.8 ms vs today 87.0 (AR 36.5 vs 49.6, experts
+  35.0 vs 27.3, attention 12.1 vs 9.8); 922 tokens: 25.8 vs 28.9 (layered host-bound). The layered step is not
+  short of today's, so today's better TTFT is not a missing term.
+- Where the time is: the prefill stall per request, (TPOT - ITL) x (OSL - 1) / prefills in its lifetime, is
+  sim/measured 0.74 for MiniMax against 0.98 (gpt-oss IX) and 1.05 (DSV4 IX incl. DP8-EP). It is a roughly
+  constant 31-45 ms per prefill step (922 and 7.4k tokens alike), so neither AR bandwidth nor expert compute
+  (both scale with tokens). Next suspects, Layer 6: the host of non-graphed (> 512-token) MiniMax steps
+  (CuTe-DSL bf16x3 gate, FlashInfer MoE Python path with two AutoTuner lookups per call, block-FP8 linear
+  wrappers), which would need eager host counts from source; and the per-request part of TTFT (about 30 ms
+  more than the stall at c8).
+- Note: CudaCommunicator tries FlashInfer's standalone all-reduce first (<= 0.5 MiB at TP8,
+  flashinfer_all_reduce.py:436-560); engines/vllm/kernels/allreduce omits it, but every lowered hidden
+  all-reduce of that size is already fused with its norm, so nothing is mispriced today.
