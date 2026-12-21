@@ -91,6 +91,8 @@ def vllm_cells():
         ep = "ep" if t.get("enable_expert_parallel") else ""
         dpx = f"dp{t['dp']}" if t.get("dp", 1) > 1 else ""
         t["id"] = f"r4-ci-{m}-tp{tp}{dpx}{ep}-8192x1024-c128"
+        # perf-eval a685abb workloads/*_h200.yaml vllm_bench.configs[8k-in-1k-out]: num_warmups 128, repetitions 3
+        t["num_warmups"], t["repetitions"] = 128, 3
         t["version"] = "0.35.0 pin 3b3ffc977c2a window" if m != "glm-5.3-flash" else "0.36.0rc0..rc1"
         held = m in VLLM_HELDOUT or m in VLLM_SUPPLEMENTARY_HELDOUT
         t["measured"] = {

@@ -513,3 +513,43 @@ func TestScore_DeepSeekV4MarlinLogIsStatedLikeForLike(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN a vLLM CI perf-eval cell whose own workload states num_warmups and repetitions WHEN its
+// VLLM_DEEP_GEMM_WARMUP=skip fact is classified on a model with DeepGEMM targets THEN the fact is
+// irrelevant exactly where num_warmups fills every concurrency slot and the reported value is the
+// median of at least 3 repetitions; any workload short of that keeps the fact blocking, and
+// TRITON_PTXAS_PATH keeps blocking either way.
+func TestScore_DeepGEMMWarmupCoveredByBenchWarmupsAndMedian(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		source            string
+		warmups, reps, cc int
+		wantIrrelevant    bool
+	}{
+		{"covered", "vllm-ci-perf", 128, 3, 128, true},
+		{"more warm-ups than slots", "vllm-ci-perf", 256, 5, 128, true},
+		{"warm-ups below concurrency", "vllm-ci-perf", 64, 3, 128, false},
+		{"warm-ups not stated", "vllm-ci-perf", 0, 3, 128, false},
+		{"two repetitions", "vllm-ci-perf", 128, 2, 128, false},
+		{"repetitions not stated", "vllm-ci-perf", 128, 0, 128, false},
+		{"not a CI perf-eval run", "vllm-sweep", 128, 3, 128, false},
+	} {
+		c := &scoreCell{ID: "w", Model: "qwen3.5-397b-a17b-fp8", Engine: "vllm", Concurrency: tc.cc,
+			NumWarmups: tc.warmups, Repetitions: tc.reps, Measured: scoreMeasured{Source: tc.source},
+			Env: map[string]any{"VLLM_DEEP_GEMM_WARMUP": "skip", "TRITON_PTXAS_PATH": "/usr/local/cuda/bin/ptxas"}}
+		d := score.Diff{Entries: []score.Entry{
+			{Key: "env.VLLM_DEEP_GEMM_WARMUP", Run: "skip", Class: score.ClassUnexpressible},
+			{Key: "env.TRITON_PTXAS_PATH", Run: "/usr/local/cuda/bin/ptxas", Class: score.ClassUnexpressible},
+		}}
+		c.classifyStartupFacts(&d)
+		if got := d.Entries[0].Class == score.ClassIrrelevant && !d.Entries[0].Blocks(); got != tc.wantIrrelevant {
+			t.Errorf("%s: warm-up entry irrelevant=%v, want %v (%s)", tc.name, got, tc.wantIrrelevant, d.Entries[0].Reason)
+		}
+		if tc.wantIrrelevant && !strings.Contains(d.Entries[0].Reason, "aggregate_perf.py:47") {
+			t.Errorf("%s: reason lacks its citation: %s", tc.name, d.Entries[0].Reason)
+		}
+		if !d.Entries[1].Blocks() {
+			t.Errorf("%s: TRITON_PTXAS_PATH must stay unscorable: %+v", tc.name, d.Entries[1])
+		}
+	}
+}
