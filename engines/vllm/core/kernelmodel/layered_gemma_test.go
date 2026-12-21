@@ -63,6 +63,7 @@ pools:
 //     it (plan.HostActions.EagerAttention, as for every layered FlashAttention model), which round 3's
 //     Gemma 4 recipe did not count.
 func TestLayeredGemma4RolesMatchTheRound3Ops(t *testing.T) {
+	round3Cublas(t)
 	roleParity(t, r3.LoadFile(t, "r3_gemma4_fixture.json.gz"), gemmaScenarioDoc, gemmaRoleOps,
 		map[string]float64{plan.RoleQKVNormRope + " G": 0.01, plan.RoleSampler + " G": 0.30, plan.RoleSampler + " H": 0.25,
 			plan.RoleKVWrite + " H": 18, plan.RoleAttention + " G": 1.2})

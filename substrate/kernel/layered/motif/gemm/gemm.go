@@ -22,9 +22,28 @@ import (
 
 // KernelCublas is a cuBLAS(Lt) bf16 GEMM configuration of the generic candidate space (range
 // 10-19, motifs). Its Instance: Tile {BM, BN, BK}, Stages, Split (split-K factor; 0 or 1: none),
-// Algo 1 for a persistent schedule (the launch is the same either way); Config is the candidate's
-// index in the dispatch rule's list (round 3's alt).
+// Algo bit 0 for a persistent schedule (the launch is the same either way) and bits 1-3 the log2 of
+// the cluster's CTAs along N (ClusterAlgo; 0: no cluster); Config is the candidate's index in the
+// dispatch rule's list (round 3's alt; nvjet's small-M configurations sit past it).
 const KernelCublas facts.KernelID = 10
+
+// ClusterAlgo is the Algo bits of a cluster of c CTAs along N (c a power of two, 1 to 4): the grid
+// rounds the N tiles up to whole clusters, and the padding CTAs hold SMs but carry no work.
+func ClusterAlgo(c int64) uint8 {
+	b := uint8(0)
+	for c > 1 {
+		c /= 2
+		b++
+	}
+	return b << 1
+}
+
+// AlgoPersistentGrid is the Algo bit of a persistent kernel whose grid is at most the SMs (one
+// CTA each): its CTAs loop over the tiles (nvjet when the tiles exceed the SMs).
+const AlgoPersistentGrid uint8 = 1 << 4
+
+// cluster is the cluster's CTAs along N that Algo states.
+func cluster(algo uint8) int64 { return int64(1) << ((algo >> 1) & 7) }
 
 // Integers of the kernel and of the collector protocol round 3 lowered (lowering/cublas_bf16.md,
 // gemm.py copies, lower_gemm.py).
@@ -50,7 +69,7 @@ func Valid(inst facts.Instance, k int64) bool {
 
 // Cublas is KernelCublas's launches for Shape {M, N, K, In bf16, Out bf16, Flags FlagGraph}: the
 // main loop, and with a split the splitkreduce kernel. M below 1 runs as 1.
-func Cublas(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
+func Cublas(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	if s.In != plan.DtypeBF16 || s.Out != plan.DtypeBF16 {
 		return dst, fmt.Errorf("layer 3 (cost): cuBLAS GEMM motif prices bf16 only, not %q -> %q", s.In, s.Out)
 	}
@@ -82,7 +101,12 @@ func Cublas(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	l2 := max(units*(bm+bn/mcB)*bk*nk*bf16Bytes+out, u)
 
 	w := motif.NewWork()
-	w.Grid, w.Units = float64(units), float64(units)
+	w.Units = float64(units)
+	grid := motifs.Cdiv(motifs.Cdiv(n, bn), cluster(inst.Algo)) * cluster(inst.Algo) * motifs.Cdiv(m, bm) * sp
+	if inst.Algo&AlgoPersistentGrid != 0 && env != nil && env.SMs > 0 {
+		grid = min(grid, int64(env.SMs))
+	}
+	w.Grid = float64(grid)
 	w.TCBF16 = float64(2 * bm * bn * bk * nk)
 	w.HBM = float64(u) // cold weights: every byte from HBM
 	w.L2 = float64(l2)

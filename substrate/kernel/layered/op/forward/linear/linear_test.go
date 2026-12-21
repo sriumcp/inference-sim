@@ -150,7 +150,7 @@ func TestLinearRolesMatchRound3(t *testing.T) {
 					t.Fatalf("tp%d %s: problems %+v, fixture key %v", c.TP, name, probs, ref.Key)
 				}
 				if h == nil { // every entry names the one cuBLAS row
-					h = r3.NewHarness(t, o.Rows(), rules.Chooser{cublas.Set()})
+					h = r3.NewHarness(t, o.Rows(), rules.Chooser{cublas.Round3Set()})
 					e = newEnv(t, h)
 				}
 				G, H := h.Price(t, probs)
@@ -177,7 +177,7 @@ func TestLinearRolesMatchRound3(t *testing.T) {
 						best = a
 					}
 				}
-				ch, err := cublas.Choose(&dispatch.Query{Row: o.Rows()[0], Desc: probs[0].Desc, Ctx: h.Ctx}, e.reuse(&probs[0], false))
+				ch, err := cublas.Round3(&dispatch.Query{Row: o.Rows()[0], Desc: probs[0].Desc, Ctx: h.Ctx}, e.reuse(&probs[0], false))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -271,7 +271,7 @@ func TestChoiceIsTheArgmin(t *testing.T) {
 			for m := int64(1); m <= 8192; m += 1 + m/64 {
 				pr := &op.Problem{Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemGEMM, Shape: motif.Shape{M: m, N: int64(l.Shape.N), K: int64(l.Shape.K),
 					In: plan.DtypeBF16, Out: plan.DtypeBF16, Flags: motifs.FlagGraph}}}
-				ch, err := cublas.Choose(&dispatch.Query{Row: facts.Row{Library: cublas.Library, Variant: cublas.NVJet}, Desc: pr.Desc}, e.reuse(pr, true))
+				ch, err := cublas.Round3(&dispatch.Query{Row: facts.Row{Library: cublas.Library, Variant: cublas.NVJet}, Desc: pr.Desc}, e.reuse(pr, true))
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -792,3 +792,84 @@ fold (rule 5) is what lets those rows still test something.
    withdrawn. Its rule (no cross-key move) is replaced, for tabled keys, by rule 1 here.
 
 Frozen in the commit that adds this amendment. It is not edited afterwards.
+
+## Amendment 9 (2026-12-21): physical bands on bw_sm, t_launch and c_cta, before the kernel-only refit is run
+
+**Why.** Two L1 hardware terms of the kernel-only θ (r11a) are not physical, and they now steer Layer 4
+(DECODE_GAP.md §16):
+- **bw_sm = 0.79 TB/s per SM.** That is 3.1x the SM's L1/LSU port and outside its own registry band
+  [10, 507] GB/s, so it already fails rule 5.4. At this value the HBM cap is reached at 6 CTAs, and the GEMM
+  argmin never splits K.
+- **t_launch + c_cta = 3.12 µs** is the device floor of every one-wave launch. The split-K reduce kernel
+  cuBLAS adds measures 1.6-2.0 µs.
+
+**Diagnosis on the kernel training rows (r11a sample, 34,964 rows, 179 families; no e2e value and no
+held-out value was read).** Script: `r4fit/theta_a9.py diagnose`.
+1. **bw_sm is not identified.** At r11a the cap binds on 19 rows. Holding it at the L1 port (253 GB/s)
+   and refitting everything else raises the loss by 54 out of 276,607 (0.02%), and no other term moves by
+   more than 0.02 in log. Nearly all of the upward pull, -9.9 of the gradient's -6.1 net, comes from one
+   family, generation_attention/vllm_flash_attn_fa4: its lowering gives it fewer active CTAs than it streams
+   with (a Layer 2 gap). The Fisher sd (0.018 log) is a curvature statement about an inactive cap, not
+   identification. The prior (40 GB/s, sd 0.7) is overridden by those rows. The cause is a bad
+   parameterization: an unbounded cap that only a lowering gap reaches.
+2. **The launch floor is a compromise between families, not a dispatch cost.**
+   - The gradient of the loss in log t_launch splits exactly between graph rows with one op per replay
+     (rep_k = 1, which pull up: about -10,900) and rows with rep_k ≥ 4 (which pull down: about +10,900). For c_cta the
+     split is about -5,300 against +5,300.
+   - Single-kernel families timed at rep_k 5-10 run in 1.3-1.7 µs per op: scale_matrix, causal_conv1d_update,
+     fused_recurrent_kda. The model prices them at 3.1-4.0 µs, 2.2x too slow.
+   - Fitting the floor on each subset alone gives 2.6 µs (rep_k ≥ 4), 3.7 (rep_k = 1, one launch), 3.5 (rep_k = 1,
+     2-5 launches), 2.9 (6 or more launches), and 8.0 on eager rows: there it absorbs the host's eager launch cost.
+   - Two structural candidates were tested and do not explain the floor. A GPU-side cost per graph replay
+     gives a floor of 2.88. A separate per-wave cost for kernels without tensor work does not lower it either:
+     that cost rises to 1.21 µs.
+   - Forcing a 1.3 µs floor costs +15.8k to +24.5k in loss, and p goes to its bound.
+   - **Reading.** The floor stands in for the serial latency path of small module kernels: dependent loads,
+     reduction rounds, store drain. 81% of the lowered launches carry dep = 0, so their lowerings price that
+     path at nothing (a Layer 2 gap). It also stands in for eager host cost on eager rows. A constant per-launch
+     dispatch cannot be both 1.3 µs for a trivial kernel and 3+ µs for a module kernel.
+   - The fix is to bound the dispatch terms to what they physically are. The residual they carried is then
+     attributed to Layer 2 (rule 5.4, §8.3) and is not hidden in θ.
+
+**Bands (registry units; replace the three entries' `plausible` for the refit; every other band stands):**
+
+| term | band | source |
+|---|---|---|
+| bw_sm | [30,900, 253,000] bytes/µs = HBM/S × [0.85, 6.96] | Lower: the chip reaches η·HBM with all 132 SMs streaming, so one SM must sustain ≥ η·HBM/S. HBM 4.8 TB/s (NVIDIA H200 datasheet, https://www.nvidia.com/en-us/data-center/h200/); η ≥ 0.85 (Luo et al., arXiv:2402.13499, ~91% achieved global bandwidth on H800; CUDA C++ Best Practices Guide, effective bandwidth). Upper: the SM's L1/LSU port, 128 B/clk/SM (Luo et al. 124-128 B/clk/SM measured; NVIDIA A100 whitepaper, L1 128 B/clk/SM) at 1.98 GHz (FP32 peak 67 TF / (132 × 256)). |
+| t_launch | [0.25, 1.5] µs/launch | NVIDIA, Getting Started with CUDA Graphs (https://developer.nvidia.com/blog/cuda-graphs/): a 2.9 µs kernel takes 3.4 µs per kernel in a graph, so the graph adds 0.5 µs per kernel. Back-to-back stream launches add 0.9 µs. The band is x0.5 to x3 of the graph figure, for chip and driver. The CUDA 12 constant-time launch work (https://developer.nvidia.com/blog/constant-time-launch-for-straight-line-cuda-graphs-and-other-performance-enhancements) lowers the device cost per node further. |
+| c_cta | [0.2, 1.2] µs/wave | CTA dispatch plus one dependent DRAM load (prologue) plus the store drain (epilogue): about 2 DRAM round trips. Luo et al. measure 478.8 clk = 0.24 µs unloaded. The upper end allows 2.5x loaded latency. |
+
+The floor of a one-wave trivial kernel is therefore 0.45-2.7 µs.
+
+**Rules.**
+1. **Fit.** As the r11a kernel-only fit, on the same r11a sample (identical rows, weights and σ):
+   - Student-t likelihood, the launch.py priors, the physical-safe map;
+   - starts: the prior mean, then r11a clipped into the bands, then random draws, 3 in all;
+   - Adam 150 + L-BFGS 150;
+   - in-sample, S1 (3 collection folds) and S2 (3 family folds);
+   - the bands above are hard bounds;
+   - scoring by `blis score --kernel`.
+   Nothing at L2-L7 changes. No e2e row enters (kernel rows only).
+2. **Precedence.** Rule 5.4 binds first. r11a is out of band and cannot be kept. The A9 refit is therefore
+   the kernel-only θ candidate whatever its S2.
+   - Rule 5.3(b) (S2 within 0.01) is still evaluated. If it fails, the worsening is reported per family
+     and attributed to a layer. It is not repaired with a θ term.
+   - A term at its band edge is reported as a structure gap (K3).
+3. **e2e.** Every dev cell of every family the layered core scores (both cells files) is rescored at the A9 θ
+   (registry overlay) and at r11a. The report gives:
+   - the four-metric mean of pooled median errors;
+   - per family, the leave-one-family-out e2e error. With no e2e training term this equals the plain dev score.
+   No held-out cell is scored.
+4. **Layer 4 (cuBLAS, M ≤ 64, the 1264 recorded shapes).** The round-3 argmin is scored at the A9 θ
+   against `nvjet_small_m.json.gz` on three measures: grid = recorded CTAs, split-K agreement and median
+   |log price/measured|.
+   - The empirical rule is retired in favour of the argmin only if all three hold on both M bands (≤ 16 and
+     17-64):
+     - the argmin's grid agreement is within 2 points of the rule's;
+     - its split agreement is within 2 points of the rule's;
+     - its median error is no worse.
+   - Otherwise the rule stays, and the report gives the argmin's figures.
+5. **Storage (R10).** The A9 θ is an overlay: `theta/a9-physical/coefficients/layered/h200-r11a.yaml`.
+   Today's core and coefficients, and the embedded r11a set, are untouched.
+
+Frozen in the commit that adds this amendment. It is not edited afterwards.
