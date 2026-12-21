@@ -252,17 +252,33 @@ Done:
   | bs8 | −19.8, +1.1, −10.2 | −0.6, +33.7, −33.5 |
   | bs16 | −18.8, −1.3, −11.2 | +0.8, +23.8, −29.6 |
 
-  The decode step is over (bs8 15.5 ms against 14.0; bs16 19.0 against 16.8), mostly the Marlin bs16 gap that
-  exp/r4-moe owns (9.6 against 6.2 ms). The bs1 excess comes from padded rows priced as real expert loads.
-  Prefill is under by about 50–80 ms per 1024-token chunk step. The simulated TP8 to DP8 saving (about 127 ms) is
-  4x the measured one (about 32 ms); this needs a profile.
+  Follow-up (#3180 comment): an idle rank's dummy rows route alike (`Batch.GroupAlikeTokens`), and a graphed decode
+  with an idle rank gathers MAX_LEN. bs1 is now −8.2 / +2.3 / −7.5; bs8 and bs16 are unchanged. The bs8/bs16 decode
+  excess is the Marlin gap that exp/r4-moe owns.
+  DP prefill is under by 50–80 ms a step; the simulated TP8 to DP8 saving (about 127 ms) is 4x the measured one.
+  Code analysis at c4af57ff found nothing else that serialises:
+  - the prefill graph captures the gather and scatter (MAX_LEN, one shared bucket);
+  - idle ranks vote for the graph;
+  - the per-iteration gloo sync is sub-ms;
+  - the attention and linear FLOPs match TP8.
+  No public H200 DP-attention Kimi benchmark exists. A profile is needed.
+- GLM-4.6 (#3178) is now served:
+  - an archTable entry, accepted by Resolve, with `_glm4_moe_overrides` ported;
+  - the fp32 router is not read as a quantization.
+  Standard-core score (TTFT / latency / output throughput, %): bs1 −1.4 / −6.0 / +6.7, bs8 −10.4 / +0.8 / −4.2,
+  bs16 −11.3 / +2.6 / −8.5.
+- LongCat-Flash-Lite (#3178) is now resolved but not yet priced:
+  - its facts are in (read as LongcatFlashForCausalLM, MLA, block fp8);
+  - the LongCat branches of `_deepseek_moe_quant_resolution` are ported;
+  - its sharding rules are in, from the graph's markings;
+  - its forward is refused by name. Priced without the ScMoE overlap, the n-gram embeddings and the zero-compute
+    experts, the standard core missed latency by −33 to −49% and bs8 TTFT by −72%.
 
 Open:
 - Nemotron-3 Super (Mamba2 hybrid) is not lowered on the layered core. It needs Mamba2 SSD-scan, conv1d and
   selective-state-update roles, a latent-MoE role on flashinfer_cutlass bf16, and NemotronH host counts.
   Today's core after #3179 is TTFT −12 to −25%.
-- GLM-4.6 and LongCat-Flash-Lite are a real port gap (#3178): SGLang serves both, but the port's `archTable` lacks
-  them.
+- LongCat-Flash-Lite's standard lowering (see above).
 - The bs1 TTFT of +10% is the prefill at 8192 tokens.
 - HostActions holds one set, so prefill-step host work is short. Listed in `engines/sglang/kernels/BASIS.md`.
 ## W4d RESUME (exp/r4-w4d)

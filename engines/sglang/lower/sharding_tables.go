@@ -53,6 +53,14 @@ var decoderTP = map[string]plan.TPLayout{
 // low-rank down-projections, the compressor and the mHC mixing are replicated, and the layouts the
 // graphs state are held by testdata/graph-sharding/pre-strip.tsv.
 var decoderTPByArch = map[string]map[string]plan.TPLayout{
+	// LongCat-Flash (models/longcat_flash.py@c4af57ff): each layer's two MLA blocks take their fused q/kv-a
+	// projection whole on every rank (ReplicatedLinear, deepseek_v2.py:2143-2148), and the n-gram embedding's
+	// output projection is a plain Parameter, whole on every rank (layers/n_gram_embedding.py:65-71).
+	"LongcatFlashNgramForCausalLM": {
+		"GEMM/ngram_post_projs": "replicated",
+		"GEMM/qkv_a_proj_0":     "replicated",
+		"GEMM/qkv_a_proj_1":     "replicated",
+	},
 	// The EAGLE3 head (LlamaForCausalLMEagle3, models/llama_eagle3.py@c4af57ff) drafts over the target's
 	// tensor-parallel group: its decoder layer is Llama's, tensor-parallel (:46-80), its fc that folds the target's
 	// hidden states is a plain torch Linear, whole on every rank (:163-167), and its lm_head is a vocabulary-parallel
@@ -215,6 +223,18 @@ var collectiveEmit = map[string]emitCondition{
 }
 
 var collectiveEmitByArch = map[string]map[string]emitCondition{
+	// LongCat-Flash: the token and n-gram tables are vocabulary-parallel, their rows all-reduced over the
+	// tensor-parallel group (layers/n_gram_embedding.py:42-63); each layer's two attention and two dense-MLP blocks
+	// reduce their row-parallel outputs over it, and the shortcut MoE's output as a MoE layer's does
+	// (models/longcat_flash.py:370-531@c4af57ff).
+	"LongcatFlashNgramForCausalLM": {
+		"embedding|false|true|AllReduce|embed_out":       "tensor_parallel",
+		"embedding|false|true|AllReduce|ngram_embed_out": "tensor_parallel",
+		"layer|true|true|AllReduce|attn_out_0":           "tensor_parallel",
+		"layer|true|true|AllReduce|attn_out_1":           "tensor_parallel",
+		"layer|true|true|AllReduce|mlp_out_0":            "tensor_parallel",
+		"layer|true|true|AllReduce|mlp_out_1":            "tensor_parallel",
+	},
 	// The EAGLE3 head's embedding is a VocabParallelEmbedding (models/llama_eagle3.py:144-148@c4af57ff), its rows
 	// reduced over the tensor-parallel group; as a speculator it reads the target's table.
 	"LlamaForCausalLMEagle3": {
