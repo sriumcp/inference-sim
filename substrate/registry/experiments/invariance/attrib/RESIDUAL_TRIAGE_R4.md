@@ -160,6 +160,67 @@ significant: above twice the floor, and above twice its standard error where n >
 
 Below X (passes): DeepSeek-V4 v0.21.0 host-critical TTFT +4.1% (n 8), TPOT +4.8%, tput -3.9%, ITL at c128 +3.1%.
 
+### 4b. MiniMax-M2.5 TP4 at low concurrency (diagnostic rows, coordinator lead)
+
+**Status of these rows.** The 12 TP4 cells are not like-for-like (fuse_minimax_qk_norm, DeepGEMM and FI
+env), so they are kept out of the decomposition and the precondition (amendment 6 rule 4(a)). They are run
+and differentiated as diagnostic rows (`triage.py` DIAG, `diag_rows` in the JSON) on the merged lowering,
+which includes fork/exp/r4-w4d's CUTLASS blockwise FP8 linear. A targeted Jacobian over the 12 cells
+(12 terms, ±0.1 log) gives:
+
+| cell (IX) | measured ITL ms | sim ITL ms | err | ITL host share (t_host / t_pyop / t_frame) | GPU share | cluster |
+|---|---|---|---|---|---|---|
+| v0.22.0 8k c1 | 12.38 | 14.46 | +17% | 1.03 (.16 / .28 / .59) | 0 | cw + dgxc |
+| v0.22.0 1k c2 | 7.90 | 14.52 | +84% | 1.02 (.16 / .29 / .58) | 0 | dgxc, cw |
+| v0.22.0 8k c2 | 8.17 | 14.52 | +78% | 1.02 | 0 | nb |
+| v0.21.0 8k c4 | 8.70 | 14.64 | +68% | 1.03 | 0 | nb |
+| v0.22.0 1k c4 | 8.31 | 14.64 | +76% | 1.03 | 0 | dgxc |
+| v0.21.0 8k c8 | 10.36 | 14.88 | +44% | 1.03 | 0 | dgxc |
+| v0.21.0 8k c16 | 12.39 | 15.35 | +24% | 1.03 (.15 / .33 / .55) | 0 | cw |
+| v0.22.0 1k / 8k c64 | 18.9 / 20.9 | 20.6 / 26.7 | +9 / +28% | 0.00 | eta_hbm .61-.69 | dgxc / mixed |
+| c128, c256 | 33-53 | 31-56 | -4..+12% | 0.00 | eta_hbm .40-.64 | dgxc |
+
+**Classification:** an over-priced host stream, concentrated in the frames class. It is not GPU lowering
+at small M. A uniform host θ change is refuted. A t_frame error and a frames over-count cannot be told apart
+on today's data.
+
+1. **GPU lowering at small M (tile or wave at M ≤ 4): ruled out as the cause.**
+   - At c ≤ 16 the simulated ITL is host-bound: host share ≈ 1.0 and every GPU direction's share is 0.
+     The step is flat at 14.5–15.4 ms, so the GPU stream is cheaper than the host stream there.
+   - A GPU price error at small M cannot raise a host-bound step. A GPU over-price large enough to
+     matter would have to exceed the host stream, and then the share would move to the GPU.
+   - The measured ITL rises steadily with concurrency (7.9, 8.3–8.7, 10.4, 12.4, 19–21 ms at
+     c2/4/8/16/64). That is GPU-like scaling, which says the real step is already near GPU-bound at c2.
+     The real host is therefore at most 7.9 ms.
+   - The cross-over to GPU-critical at c ≥ 64 (+5..+28%) is where the CUTLASS linear and the rest of the
+     GPU stream are scored. It is outside this item.
+2. **Uniform host θ (t_host, t_pyop, t_frame scaled together): refuted.**
+   - Removing the c ≤ 4 excess needs every host term × ≤ 0.54 (7.9 / 14.5).
+   - DeepSeek-V4's host-critical rows on the same Xeon 8468 hosts (dgxc, nb) sit at +4% at r11a, and its
+     eager-prefill vs graph-decode contrast implies a host shift of -0.01 (§5a).
+   - The same scale would push those rows to about -40%. A coefficient that two families need at 0.54 and
+     1.0 is not a θ error (rule: same coefficient across families).
+3. **Frames class: θ and count are indistinguishable today.**
+   - Frames carry 57% of MiniMax's host price (about 2,850 frames per step: 125 PIECEWISE pieces × 12 glue
+     frames + 62 layers × 21 FA-pair frames, `forward.go` hostPieceGlue and hostEagerAttention). They carry
+     2% of DeepSeek-V4's.
+   - With operations and launches unchanged (about 6.5 ms), a real host ≤ 7.9 ms needs t_frame ≤ ~0.5 µs.
+     That is inside the registry band [0.05, 2] and near amendment 4's V1 value (0.75 µs), and it leaves
+     DeepSeek-V4 untouched.
+   - So a t_frame of about 0.5 µs is the one θ explanation consistent with both families.
+   - Only MiniMax reaches t_frame (attributable families = 1). The same residual is equally a frames
+     over-count in MiniMax's PIECEWISE L6: glue frames per piece, the FA-pair frames, or pieces the
+     fuse_minimax_qk_norm pass changes.
+   - What decides it: a second frames-heavy host-critical family, or the public host rows (H2/H3 decode and
+     prefill, which carry frames in other proportions), or a count of MiniMax's PIECEWISE frames at the pin
+     (`attrib/host_counts_l6.json` lists piece glue at 10–12 frames, so the count itself has a ±17% range).
+   - Owner: exp/r4-w4d (MiniMax L6 counts). The t_frame value waits for amendment 6's precondition.
+4. **Data anomaly.**
+   - Measured c1 8k (12.4 ms) is slower than c2 8k (8.2 ms) at the same simulated host-bound step.
+   - Its two records split across cw (shared CPU, 40 torch threads) and dgxc.
+   - No single host price fits both. The c1 cell is not used to price frames (A6-class run artifact until
+     explained).
+
 ## 5. Host-isolating contrasts
 
 | contrast | what the dev data has | result |
