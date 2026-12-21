@@ -951,3 +951,32 @@ so those rows do not represent the served kernel (tactic or path); not used.
 Kimi TP8, T 8192: the w13 and w2 `moe_wna16_marlin_gemm` launches and the top-k sum separately. If w2 carries the
 intercept (≈1.4 ms beyond its MMA time), the per-slice model form above is confirmed; ncu's "stall barrier/long
 scoreboard" share on w2 would separate the epilogue from the pipeline refill.
+
+## 19. Amendment M carried out: the lockstep form, its refit and gates (exp/r4-largem)
+
+**Form.** `motif.Work` states a lockstep serial path (SerialChain, SerialTrips, SerialSmem), priced per wave
+outside the max(occupancy-hidden, latency) term. Marlin MoE states it for every user (per slice: first-stage
+wait, thread_block_reduce, write_result; per MoE block: expert id and sorted ids). Humming without warp
+specialization states its tile restart. Warp-specialized Humming and DeepGEMM keep the per-unit form,
+because their producer prefetches the next tile. SGLang Marlin uses its own classic stripes (#3189). Both
+partitions give the busiest CTA the same k-tiles, so with the form off no price moves.
+
+**Refit** (`marlin_refit.py`, `marlin_refit.json`; rows from `marlin_rows.py`, AISimulate 8ae6b658, 2349
+dev rows): eps_mma2 0.356 (r11a 0.383), inside the band. GM1 (Marlin LOFO S2) 0.187 -> 0.094, pass. GM2
+(Kimi shape, T >= 1024, TP 1-8) TP1-TP8 0.275 -> 0.156 and slope -0.091 -> -0.051, pass. GM3 fails: the
+undeclared Marlin family `sglang_marlin_moe_situ_as_silu/w4a16_mxfp4`, priced by the round-3 form,
+goes 0.086 -> 0.101 (+0.0146 > 0.01). Every other reached family is within 0.01. Deviation: the declared
+`sglang_marlin_moe/w4a16_mxfp4` rows are not priced, because SGLang's L4 lowers Marlin for int4 only. By
+the amendment the form stays off (`marlinLockstepBuild=1`) and the θ stays the overlay `theta/marlin-lockstep`.
+
+**Per TP** (signed median, T >= 1024, before -> after): SGLang int4 Kimi TP1 +5 -> +16%, TP8 -20 -> -1%,
+TP32 -53 -> -27%. vLLM int4 TP1 +4 -> +16%, TP8 -23 -> +2%. vLLM MXFP4 TP1 -2 -> +9%, TP8 -22 -> -4%.
+The trend halves but does not vanish, and the level moves up at TP 1-4. A cost that does not shrink with
+the shard is still missing at TP 16-32.
+
+**e2e dev (reported, not used).** In the default build no cell moves. In the lockstep build with the
+overlay, SGLang Kimi TP8 prefill improves: median |err| on input throughput 15 -> 4%, TTFT 13 -> 5%.
+Its output throughput gets worse, 3 -> 8%. vLLM gpt-oss decode gets worse on 44 gated cells: ITL 7 -> 15%,
+TPOT 6 -> 15%. This happens even though its Marlin MXFP4 kernel rows at decode sizes move toward the
+measurement (TP8 T <= 16: -33 -> -16%). So the e2e decode price had been leaning on another layer's
+over-price.
