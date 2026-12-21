@@ -265,6 +265,12 @@ def cpu_key(model):
     return None
 
 
+def rate_sign(metric):
+    """+1 for a time metric, -1 for a rate: a host price scaled by s moves log time by +h·log s and log rate by
+    -h·log s (h is the Euler host share, already sign-flipped for rates by time_shares)."""
+    return -1.0 if metric in RATES else 1.0
+
+
 def clock_adjust(rows, cpu_of):
     """Amendment 8: the residual a row would carry with its host terms priced at its key's base clock. A row's
     log prediction moves by h * log(f_ref / f_key) (host share h, Euler), so e and r move by that much. Rows on
@@ -274,7 +280,7 @@ def clock_adjust(rows, cpu_of):
         cl = x.get("clusters") or []
         k = cpu_key(cpu_of.get(cl[0])) if len(cl) == 1 else None
         if k and k != REF_CPU:
-            d = x["h"] * math.log(BASE_GHZ[REF_CPU] / BASE_GHZ[k])
+            d = rate_sign(x["metric"]) * x["h"] * math.log(BASE_GHZ[REF_CPU] / BASE_GHZ[k])
             x = {**x, "e": x["e"] + d, "r": x["r"] + d, "clock_key": k}
         out.append(x)
     return out
@@ -292,7 +298,7 @@ def clock_law(rows, cpu_of, band=CLOCK_BAND):
     out = []
     for f in sorted({x["family"] for x in hc}):
         fam = [x for x in hc if x["family"] == f]
-        ref = [x["r"] for x in fam if cpu_key(cpu_of.get(x["clusters"][0])) == REF_CPU]
+        ref = [rate_sign(x["metric"]) * x["r"] for x in fam if cpu_key(cpu_of.get(x["clusters"][0])) == REF_CPU]
         if not ref:
             continue
         r0 = float(np.median(ref))
@@ -301,7 +307,7 @@ def clock_law(rows, cpu_of, band=CLOCK_BAND):
             if not k or k == REF_CPU:
                 continue
             xs = [x for x in fam if x["clusters"][0] == cl]
-            ratio = float(np.median([math.exp(-(x["r"] - r0) / x["h"]) for x in xs]))
+            ratio = float(np.median([math.exp(-(rate_sign(x["metric"]) * x["r"] - r0) / x["h"]) for x in xs]))
             law = BASE_GHZ[REF_CPU] / BASE_GHZ[k]
             out.append({"family": f, "cluster": cl, "key": k, "n": len(xs), "ratio": ratio, "law": law,
                         "holds": bool(abs(math.log(ratio / law)) <= band)})

@@ -182,7 +182,8 @@ The sign is opposite to the law's.
   - `clock_law` takes exp(-(r - r̃_ref)/h);
   - `host_rows_check` takes err = log(pred/meas);
   - the rule-6 and rule-9 tests use |e|.
-- The one reading error was prose: §0.3 read cw's r ≈ +0.38 as "slower".
+- Two errors were found. The first was prose: §0.3 read cw's r ≈ +0.38 as "slower". The second was code:
+  `clock_adjust` and `clock_law` gave rate rows the wrong sign, fixed with `rate_sign` (§0.7).
 
 Each conclusion, with its sign:
 
@@ -225,6 +226,53 @@ Each conclusion, with its sign:
 
 **Withdrawn:** §0.2's classification ("a host θ error (t_frame), not a count error"). The H2 evidence for a
 frames price stands. MiniMax TP4 contributes only an upper bound, plus a GPU-side lowering suspect.
+
+### 0.7 Precondition at r4-int b5306ae16 (r4-moe fixes; merged as 63404c72d), cw as a second key
+
+**The run.**
+- The r4-moe fixes are in: MarlinStripes is now the default, Humming is lowered, and two DeepSeek-V4 overlap
+  credits are removed. About 1.3 ms of DeepSeek-V4 overlap is still open on exp/r4-dsv4b.
+- One build, the default; blis sha256 `739f7950…`. It covers 93 cells and 324 rows, and SGLang Nemotron-3 is
+  now layered.
+- Results: `r4fit/results/triage-r4int-b530.json`.
+- The triage holds every `blis score` to the fast-path guard (a clean build of HEAD, `--expect-commit`).
+
+**A further sign bug, found and fixed in the audit.** As first written, `clock_adjust` and `clock_law` moved a
+rate row (throughput) the same way as a time row. A faster key *raises* throughput, so a rate's residual moves
+by -h·log(f_ref/f_key). The fix is `rate_sign`, with a test that is mutation-checked.
+
+The figures below are recomputed after that fix, from the same rows; they are pure functions of `rows_detail`.
+
+| reading | 9(a) two families | 9(b) no set above 5% | holds |
+|---|---|---|---|
+| amendment 6 as written (cw excluded by rule 6, 13 rows) | **fails**: DeepSeek-V4 only | passes (all within ±4.0%) | **no** |
+| amendment 8 (cw admitted by the clock law: ratio **0.72** vs 0.75, 14 rows) | **fails**: DeepSeek-V4 only | **fails**: v0.21.0 TTFT +6.2%, TPOT +5.4%; v0.25.1 ITL -6.2% | **no** |
+
+**The open sets under amendment 8 come from single cw cells.** None of them has a dgxc twin. After clock
+adjustment:
+- v0.21.0 TP8 8k c32: TTFT +25.7%, TPOT +11.4%;
+- v0.25.1 TP8 1k c256: ITL +20.3%, TPOT +21.0%;
+- v0.25.1 DP8-EP 1k c16: ITL -36.1%.
+
+The clock law holds for the key's median, but not for these high-concurrency cells. They are open suspects at
+cell level, on decode and mixed steps. The DeepSeek-V4 overlap that is still open (exp/r4-dsv4b) touches exactly
+these steps.
+
+**Answers.**
+- **9(a) still fails at this commit.** No second family has host-critical rows:
+  - gpt-oss, Kimi (SGLang), Nemotron-3 (SGLang) and MiniMax TP8-EP all have host share 0 in every row;
+  - MiniMax TP4 is not like-for-like.
+- **A second key does not satisfy 9(a)** (amendment 8 rule 4). One family's counts are scaled by the same 1/f on
+  both keys, so a count error and a θ error stay indistinguishable. The key adds rows and tests each row's host
+  share; it does not add a family.
+
+**The host fit may not run.** What must land first:
+1. exp/r4-dsv4b (the remaining overlap credit);
+2. a second step-host family. The candidates, in order:
+   - MiniMax TP8-EP after exp/r4-hostlow's eager-prefill counts;
+   - MiniMax TP4 made like-for-like (its device under-price at small M, §0.6, owned by exp/r4-w4d);
+   - H2 counted by blis.
+3. A re-run of this triage.
 
 ### 0.4 Amendment 7 (committed e6fa8a4c7, before any host fit)
 

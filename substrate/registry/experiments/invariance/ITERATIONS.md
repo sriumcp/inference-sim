@@ -616,3 +616,9 @@ JSON r4fit/results/triage-r4.json.
 - Public host rows (band check, not admitted under amendment 6 rule 3(a)/(b)): H2 (Xeon 8481C) is over-predicted by +24..27% at V0. Its frames-free B1/B32 contrast (ratio 1.31) puts the excess in frames, which bounds t_frame to 0.25-1.3 µs. The blis t_frame sweep closes MiniMax TP4 c2-c4 at 0.75-1.0 µs, inside that bound. Classification: a frames price, not a MiniMax count error. Nothing was fitted.
 - cw vs dgxc: published clocks (8468 2.1/3.8 GHz, 8562Y+ 2.8/4.1 GHz) predict cw 0.75-0.93x; observed 1.37-1.42x slower. The 1/clock law is refuted for this contrast; the rows stay excluded.
 - PREREG3 amendment 7 (tokenize HostCPU term, scope (host-CPU key, tokenizer), one-worker CI rows) committed before any fit.
+
+### r4 precondition at r4-int b5306ae16 (r4-moe fixes), cw as a second key — 2026-12-21
+
+- Sign audit: only the cw prose (§0.3) and the rate sign in clock_adjust/clock_law (now fixed with rate_sign, mutation-checked) were wrong. MiniMax TP4 c<=4 is revised: blis over-prices the host, and that hides a 12-26% small-M device under-price. The real decode is not host-bound (cw ITL = dgxc ITL at c2). The t_frame 0.75-1.0 match was a compensating error and is withdrawn.
+- PREREG3 amendment 8: host θ in cycles at each key's published base clock; a key is admitted by the clock law within ±0.15 log; rule 9(a) still needs two families; a leave-one-key-out fold is added.
+- b5306ae16: the clock law holds (cw 0.72 vs 0.75). 9(a) fails under both readings (DeepSeek-V4 only). With cw admitted, 9(b) also fails, on single cw high-concurrency cells. The host fit may not run. Nothing was fitted.

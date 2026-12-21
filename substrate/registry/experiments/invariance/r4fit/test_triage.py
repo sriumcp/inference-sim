@@ -241,5 +241,23 @@ class ClockScope(unittest.TestCase):
         self.assertEqual(len(T.precondition(T.clock_adjust(rows, cpu), scoped=scoped)["cluster_excluded"]), 1)
 
 
+class ClockScopeRates(unittest.TestCase):
+    """A faster key raises throughput: a rate row's residual moves the opposite way to a time row's."""
+
+    def test_rates_move_opposite_to_times(self):
+        cpu = {"dgx": "Intel Xeon Platinum 8468", "cw": "Intel Xeon Platinum 8562Y+"}
+        rows = []
+        for i in range(6):
+            for cl, s in (("dgx", 1.0), ("cw", 0.75)):
+                for m, sg in (("median_ttft_ms", 1.0), ("output_tput_per_gpu", -1.0)):
+                    e = sg * (0.03 - 0.9 * math.log(s))   # a common +3% time offset on both keys
+                    rows.append({"cell": f"c{i}", "family": "f", "source": "ix", "version": "v", "metric": m, "h": 0.9,
+                                 "theta_total": 1.0, "e": e, "r": e, "sigma": 0.003, "clusters": [cl]})
+        law = T.clock_law(rows, cpu)
+        self.assertAlmostEqual(law[0]["ratio"], 0.75, places=6)
+        adj = T.clock_adjust(rows, cpu)
+        self.assertTrue(all(abs(T.rate_sign(x["metric"]) * x["e"] - 0.03) < 1e-9 for x in adj))
+
+
 if __name__ == "__main__":
     unittest.main()
