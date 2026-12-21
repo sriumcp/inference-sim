@@ -40,6 +40,12 @@ type Counts struct {
 	// DraftPaddedTokens and SkipDrafts are the drafter's launch width and whether it proposes.
 	DraftPaddedTokens int
 	SkipDrafts        bool
+	// DraftRequests is the requests the drafter's passes run for this step (the core's count of the
+	// decoders and the listed requests that draft; 0 when the plan does not speculate).
+	DraftRequests int
+	// SampledRows is the rows the head samples when more than one a request: a speculative verify
+	// samples every row it verifies (0: one a request).
+	SampledRows int
 	// TailFrom is the first layer of the trimmed tail (0: none); TailTokens the rows the tail runs
 	// (each request's TailRows, or Scheduled where it states none); TailPadTokens its pad.
 	TailFrom, TailTokens, TailPadTokens int

@@ -56,6 +56,10 @@ var mamba2Instances = map[facts.KernelID]facts.Instance{
 	mm2.KernelConvFwd:     {Kernel: mm2.KernelConvFwd},
 	mm2.KernelConvUpdate:  {Kernel: mm2.KernelConvUpdate},
 	mm2.KernelGatedNorm:   {Kernel: mm2.KernelGatedNorm},
+	// the verify commit's scatters (mamba_state_scatter_triton.py:391-411,727-786: BLOCK_SIZE 1024,
+	// Triton's default of 4 warps)
+	mm2.KernelStateScatter: {Kernel: mm2.KernelStateScatter, Warps: 4},
+	mm2.KernelConvScatter:  {Kernel: mm2.KernelConvScatter, Warps: 4},
 }
 
 // mamba2 answers a problem tagged with one of the Mamba2 kernels.

@@ -57,6 +57,8 @@ func sglangPoolOf(t *testing.T, name, core string) (latencykernel.Inputs, *laten
 			t.Fatal(err)
 		}
 	}
+	// as the engine hands them over (sglang_engine.go)
+	in.DraftFirstPassRows, in.DraftPassRequests = in.Lowered.Plan.Drafts.FirstPassRows, in.Lowered.Plan.Drafts.PassRequests
 	k, err := latencykernel.NewGrouped(in, latencykernel.GroupWith(in.Rules))
 	if err != nil {
 		t.Fatal(err)
@@ -131,6 +133,9 @@ func TestSGLangLayeredKimiPlanIsComplete(t *testing.T) {
 	}
 	o.Aliases, o.RoleAliases = sglanglower.LayeredAliases(), sglanglower.LayeredRoleAliases()
 	for from, to := range o.Aliases {
+		if from == [2]string{"flashinfer", "cutlass_fused_moe"} {
+			continue // the bf16 FlashInfer CUTLASS experts' row: held on Nemotron's plan (TestSGLangLayeredNemotronPlanIsComplete)
+		}
 		if _, err := o.RowFor(from[0], from[1]); err != nil {
 			t.Errorf("alias %v -> %v: %v", from, to, err)
 		}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	mm2 "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/mamba2"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
@@ -36,6 +37,8 @@ func lower(t *testing.T, o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) 
 	}
 	return ps
 }
+
+type mm2Kernel = facts.KernelID
 
 func kernels(ps []op.Problem) map[uint32]op.Problem {
 	m := map[uint32]op.Problem{}
@@ -177,18 +180,117 @@ func TestEqualKeysLowerEqualProblems(t *testing.T) {
 	}
 }
 
-// GIVEN a step stating speculative verifies, or an entry on a library with no layout THEN the core
-// refuses it rather than pricing it as something else.
-func TestVerifiesAndUnknownLayoutsAreRefused(t *testing.T) {
+// GIVEN a step stating speculative verifies beside decodes, or an entry on a library with no layout THEN
+// the core refuses it rather than pricing it as something else.
+func TestMixedVerifiesAndUnknownLayoutsAreRefused(t *testing.T) {
 	o, l := lowerer(t, LibrarySGLang)
 	var v kernel.DecodeTotals
 	v.AddRows(500, 3, nil)
-	if _, err := core(o, l, &op.Shape{Verifies: v}, nil); err == nil {
-		t.Fatal("verifies were priced")
+	if _, err := core(o, l, &op.Shape{Verifies: v, Decodes: kernel.DecodeTotals{Count: 1, Context: 9}}, nil); err == nil {
+		t.Fatal("verifies beside decodes were priced")
 	}
 	l.KernelImpl.Library = "other"
 	if _, err := core(o, l, &op.Shape{Decodes: kernel.DecodeTotals{Count: 1, Context: 5}}, nil); err == nil {
 		t.Fatal("an entry with no layout was priced")
+	}
+}
+
+// GIVEN n verifies of w rows each (stated by width totals) at any contexts WHEN the core lowers them, on
+// both layouts THEN it runs the conv update and the state update once each over the n requests, w tokens a
+// request, writing the intermediate buffers (Groups 1) and nothing else; the problems do not depend on
+// the contexts (a verify's Mamba work is per-request constant work, DESIGN_R4 §2.9); and in a full graph
+// they run the graph's padded requests.
+func TestVerifiesRunTheUpdatesOverEveryRowFromTheCountAlone(t *testing.T) {
+	for _, lib := range []string{LibrarySGLang, LibraryVLLM} {
+		o, l := lowerer(t, lib)
+		o.Plan.Graphs.Buckets = []int{1, 2, 4, 8, 16}
+		for _, n := range []int{1, 3, 8} {
+			for _, w := range []int{2, 4} {
+				var a, b kernel.DecodeTotals
+				for i := range n {
+					a.AddRows(100+i*37, w, nil)
+					b.AddRows(9000+i*991, w, nil)
+				}
+				pa := lower(t, o, l, &op.Shape{Verifies: a})
+				pb := lower(t, o, l, &op.Shape{Verifies: b})
+				if !reflect.DeepEqual(pa, pb) || len(pa) != 2 {
+					t.Fatalf("%s n %d w %d: contexts change the problems: %+v vs %+v", lib, n, w, pa, pb)
+				}
+				k := kernels(pa)
+				for _, id := range []mm2Kernel{mm2.KernelConvUpdate, mm2.KernelSSU} {
+					sh := k[uint32(id)].Desc.Shape
+					if sh.M != int64(n) || sh.Batch != int64(w) || sh.Groups != 1 {
+						t.Fatalf("%s kernel %d: %+v for %d verifies of %d", lib, id, sh, n, w)
+					}
+				}
+				s := &op.Shape{Verifies: a}
+				s.Counts = op.Counts{Tokens: n * w, Padded: n * w, Requests: n, Launch: plan.LaunchGraph}
+				if n == 3 {
+					s.Padded = 4 * w // the engine pads to the 4-request graph
+				}
+				want := int64(n)
+				if n == 3 {
+					want = 4
+				}
+				if got := kernels(lower(t, o, l, s))[uint32(mm2.KernelSSU)].Desc.Shape.M; got != want {
+					t.Fatalf("%s graphed %d verifies of %d: %d requests, want %d", lib, n, w, got, want)
+				}
+			}
+		}
+	}
+}
+
+// GIVEN n verifies of w rows WHEN they are listed (w rows on a finished prompt), stated by width totals,
+// or split between the two THEN the core and the commit lower the same problems (metamorphic); a listed
+// row still prefilling, or of another width, beside them is refused; and the commit scatters every
+// verifying request's state and window over every Mamba layer, nothing on a step with no verify.
+func TestListedVerifiesPriceAsTotalsAndTheCommitScattersEachRequest(t *testing.T) {
+	cm := plan.LoweredLayer{Role: plan.RoleMamba2Commit, Primitive: plan.PrimRecurrentUpdate,
+		Shape: plan.PrimitiveShape{Experts: 40, Heads: 16, HeadDim: 64, M: 128, N: 16*64 + 2*128, K: 4}}
+	for _, lib := range []string{LibrarySGLang, LibraryVLLM} {
+		o, l := lowerer(t, lib)
+		cm.KernelImpl = l.KernelImpl
+		both := func(s *op.Shape) []op.Problem {
+			ps := lower(t, o, l, s)
+			c, err := commit(o, &cm, s, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return append(ps, c...)
+		}
+		for _, n := range []int{1, 5} {
+			for _, w := range []int{2, 4} {
+				var tot kernel.DecodeTotals
+				var listed []kernel.ReqShape
+				for i := range n {
+					tot.AddRows(8192+i, w, nil)
+					listed = append(listed, kernel.ReqShape{Scheduled: w, Computed: 8192 + i, PromptLen: 8192})
+				}
+				a := both(&op.Shape{Verifies: tot})
+				if b := both(&op.Shape{Prefill: listed}); !reflect.DeepEqual(a, b) {
+					t.Fatalf("%s n %d w %d: listed %+v vs totals %+v", lib, n, w, b, a)
+				}
+				var some kernel.DecodeTotals
+				some.AddRows(8192, w, nil)
+				if b := both(&op.Shape{Verifies: some, Prefill: listed[1:]}); !reflect.DeepEqual(a, b) {
+					t.Fatalf("%s n %d w %d: split %+v vs totals %+v", lib, n, w, b, a)
+				}
+				k := kernels(a)
+				for _, id := range []mm2Kernel{mm2.KernelStateScatter, mm2.KernelConvScatter} {
+					if sh := k[uint32(id)].Desc.Shape; sh.M != int64(n) || sh.K != 40 {
+						t.Fatalf("%s commit kernel %d: %+v for %d verifies", lib, id, sh, n)
+					}
+				}
+				for _, other := range []kernel.ReqShape{{Scheduled: 300, Computed: 100, PromptLen: 8192}, {Scheduled: w + 1, Computed: 8192, PromptLen: 8192}} {
+					if _, err := core(o, l, &op.Shape{Prefill: append(append([]kernel.ReqShape(nil), listed...), other)}, nil); err == nil {
+						t.Fatalf("%s: verifies beside %+v were priced", lib, other)
+					}
+				}
+			}
+		}
+		if c, err := commit(o, &cm, &op.Shape{Prefill: []kernel.ReqShape{{Scheduled: 1, Computed: 9000, PromptLen: 8192}}}, nil); err != nil || len(c) != 0 {
+			t.Fatalf("%s: a step with no verify commits %+v (%v)", lib, c, err)
+		}
 	}
 }
 

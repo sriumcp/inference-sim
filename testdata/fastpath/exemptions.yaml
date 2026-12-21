@@ -45,6 +45,8 @@ exemptions:
 not_runnable:
   - scenario: testdata/bytegate/scenarios/sglang-llama-offload.yaml
     because: "scenario \"sglang-llama-offload.yaml\": engine sglang 1.0.0+c4af57ff93f3: sglangengine: a host KV tier (the deployment's offload tiers) is HiCache's host tier, wh"
+  - scenario: testdata/kernel/sglang-layered/nemotron-3-super-bf16-h200-tp8-sglang-mtp.yaml
+    because: "scenario \"nemotron-3-super-bf16-h200-tp8-sglang-mtp.yaml\" drafts 3 \"mtp\" tokens, and its acceptance does not resolve: registry acceptance: no profile for nemotron-3-super-1"
   - scenario: testdata/kernel/aisimulate/glm-5-b200-fp4-sglang-tp4.yaml
     because: "scenario \"glm-5-b200-fp4-sglang-tp4.yaml\": kernelmodel: deployment block_size is not stated, and vLLM v0.35.0+3b3ffc977c2a resolves it from the attention backen"
   - scenario: testdata/kernel/aisimulate/glm-5-b200-fp8-sglang-tp8.yaml
