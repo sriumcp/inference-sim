@@ -260,12 +260,18 @@ func runScoreCells(w io.Writer) error {
 		}
 	}
 	var rows map[string][]score.Row
-	if !scoreSimsOnly {
-		if len(scoreMeasuredPaths) == 0 {
-			return fmt.Errorf("score: --measured names the measured data (or use --sims-only)")
-		}
+	if !scoreSimsOnly && len(scoreMeasuredPaths) == 0 {
+		return fmt.Errorf("score: --measured names the measured data (or use --sims-only)")
+	}
+	if len(scoreMeasuredPaths) > 0 {
 		if rows, err = loadMeasured(scoreMeasuredPaths, cells); err != nil {
 			return err
+		}
+		// A speculative cell's run states its own accept length (PREREG3 4.4): a replay input.
+		for _, c := range cells {
+			if c.mtp() {
+				c.acceptLength = acceptanceOf(rows[c.ID])
+			}
 		}
 	}
 	work := scoreWorkDir
@@ -416,6 +422,9 @@ func runScoreWorkers(cells []*scoreCell, cores []string, jobs int, work string) 
 			}
 			if scoreFreeze != "" {
 				args = append(args, "--freeze", scoreFreeze)
+			}
+			for _, m := range scoreMeasuredPaths { // the rows carry the speculative cells' acceptance
+				args = append(args, "--measured", m)
 			}
 			if scoreDerived != "" {
 				args = append(args, "--derived", scoreDerived)

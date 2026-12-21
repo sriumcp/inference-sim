@@ -78,8 +78,7 @@ func cellFieldList(c *scoreCell, dir string) (fields.FieldList, error) {
 	// (run_e2e.py prepare's two trials). The list is the same for every scenario of the engine.
 	var first error
 	for _, settings := range []map[string]any{c.flatSettings(), nil} {
-		t := &translation{Engine: settings, Parallel: map[string]any{"tp": c.TP, "pp": c.PP, "dp": c.DP,
-			"enable_expert_parallel": c.EnableExpertParallel}}
+		t := &translation{Engine: settings, Parallel: c.poolParallel()}
 		scn, err := c.scenarioDoc(t, "", coreStandard)
 		if err != nil {
 			return fields.FieldList{}, err

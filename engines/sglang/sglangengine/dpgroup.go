@@ -52,7 +52,7 @@ func (p *pricer) StepTimesAcrossDP(ranks []engine.Batch) []engine.Duration {
 	out := make([]engine.Duration, len(ranks))
 	for i, e := range est {
 		if e != nil {
-			out[i] = max(engine.Duration(e.NoOverlap.Microseconds()), 1)
+			out[i] = max(engine.Duration(p.edge(*e).Microseconds()), 1)
 		}
 	}
 	return out
@@ -65,7 +65,7 @@ func (p *pricer) StepTimesAcrossDPTotals(ranks []engine.Batch, totals []*kernel.
 	out := make([]engine.Duration, len(ranks))
 	for i, e := range est {
 		if e != nil {
-			out[i] = max(engine.Duration(e.NoOverlap.Microseconds()), 1)
+			out[i] = max(engine.Duration(p.edge(*e).Microseconds()), 1)
 		}
 	}
 	return out
@@ -78,7 +78,7 @@ func (p *pricer) StepTimesClassesAcrossDPTotals(ranks []engine.Batch, totals []*
 	classes := make([]map[string]int64, len(ranks))
 	for i, e := range est {
 		if e != nil {
-			times[i] = max(engine.Duration(e.NoOverlap.Microseconds()), 1)
+			times[i] = max(engine.Duration(p.edge(*e).Microseconds()), 1)
 			classes[i] = classNanos(*e)
 		}
 	}
@@ -93,7 +93,7 @@ func (p *pricer) StepTimesClassesAcrossDP(ranks []engine.Batch) ([]engine.Durati
 	classes := make([]map[string]int64, len(ranks))
 	for i, e := range est {
 		if e != nil {
-			times[i] = max(engine.Duration(e.NoOverlap.Microseconds()), 1)
+			times[i] = max(engine.Duration(p.edge(*e).Microseconds()), 1)
 			classes[i] = classNanos(*e)
 		}
 	}

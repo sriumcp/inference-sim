@@ -24,6 +24,7 @@ import (
 	sim "github.com/inference-sim/inference-sim/sim"
 
 	blissglang "github.com/inference-sim/inference-sim/engines/sglang"
+	sgldispatch "github.com/inference-sim/inference-sim/engines/sglang/kernels/dispatch"
 	sglanglower "github.com/inference-sim/inference-sim/engines/sglang/lower"
 	sglangrules "github.com/inference-sim/inference-sim/engines/sglang/rules"
 	"github.com/inference-sim/inference-sim/engines/sglang/sglangengine"
@@ -93,6 +94,15 @@ func (h sglangHost) Open(s engine.Spec) (sglangengine.Pool, error) {
 	// The kernel registers the coefficients it priced with the run's Data, so the Result's
 	// selected-entry report covers this pool as it covers every engine's (VAL-6).
 	k.RecordSelected(h.data)
+	// A pool that selects the layered pricing core is priced by it (cmd/sglang_layered.go), and its
+	// passes take the core's composed step.
+	var priced kernel.Kernel = k
+	if in.Deployment.PricingCore() == deployment.PricingLayered {
+		if priced, err = sglangLayeredKernel(in, k, sglangLayers{Rules: sgldispatch.Set,
+			Aliases: sglanglower.LayeredAliases(), RoleAliases: sglanglower.LayeredRoleAliases()}); err != nil {
+			return sglangengine.Pool{}, err
+		}
+	}
 	args, err := sglanglower.Args(pin)
 	if err != nil {
 		return sglangengine.Pool{}, err
@@ -127,7 +137,7 @@ func (h sglangHost) Open(s engine.Spec) (sglangengine.Pool, error) {
 		return sglangengine.Pool{}, fmt.Errorf("sglang engine: the model graph states no context window and the engine block no context_length (inference-sim/inference-sim#2344)")
 	}
 	pool := sglangengine.Pool{
-		Kernel: k, Chip: chip, Model: facts, Args: args,
+		Kernel: priced, Composed: priced != kernel.Kernel(k), Chip: chip, Model: facts, Args: args,
 		PreModelLoadGiB: preLoad,
 		ContextLen:      ctx, VocabSize: in.Model.Global.VocabSize, Graph: in.Model,
 		HostKVTier: hostKVTier(in.Deployment.PoolOffload(in.PoolIndex)),

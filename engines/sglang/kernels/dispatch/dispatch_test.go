@@ -1,0 +1,213 @@
+// Original to blis-sglang.
+
+package dispatch
+
+import (
+	"testing"
+
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/coll"
+	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/mla"
+	mmoe "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
+)
+
+const h200SMs = 132
+
+func choose(t *testing.T, r func(*dispatch.Query, dispatch.Env) (dispatch.KernelChoice, error), q *dispatch.Query) facts.Instance {
+	t.Helper()
+	c, err := r(q, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c.Instance()
+}
+
+var ncclMarker = func(*dispatch.Query, dispatch.Env) (dispatch.KernelChoice, error) {
+	return dispatch.NewKernelChoice(facts.Instance{Kernel: coll.KernelNCCL}), nil
+}
+
+func arQuery(tokens, hidden int64, n int32, norm, graph bool) *dispatch.Query {
+	var q dispatch.Query
+	q.Desc.Kind = dispatch.ProblemCollective
+	s := &q.Desc.Shape
+	s.M, s.N, s.In = tokens, hidden, plan.DtypeBF16
+	s.Coll = motif.Collective{Group: n, Bytes: tokens * hidden * 2}
+	if norm {
+		s.Flags |= coll.FlagNorm
+	}
+	if graph {
+		s.Flags |= motifs.FlagGraph
+	}
+	q.Ctx.SMs = h200SMs
+	return &q
+}
+
+// GIVEN SGLang's all-reduce order (add_norm.py:141-161; parallel_state.py:710-806; the v2 tables)
+// WHEN the step's tokens and the message size sweep across the fusion ceiling, the 1shot bound and
+// the workspace cap
+// THEN the fusion runs exactly for a norm-carrying all-reduce on the fusion row at <= 2048 tokens; else
+// the custom all-reduce runs to 16 MiB in 16-byte multiples, one-stage to 128 KiB at 8 ranks, and NCCL
+// above; one rank runs the norm alone.
+func TestAllReduceFollowsSGLangsOrder(t *testing.T) {
+	const H = 7168
+	fused, plain := AllReduce(true, ncclMarker), AllReduce(false, ncclMarker)
+	for _, tok := range []int64{1, 8, 9, 512, 1024, 1170, 1171, 2048, 2049, 8192} {
+		for _, graph := range []bool{false, true} {
+			S := tok * H * 2
+			want := coll.KernelNCCL
+			algo := uint8(0)
+			if S <= 16<<20 {
+				want, algo = coll.KernelCustomAR, coll.AlgoTwoStage
+				if S <= 128<<10 {
+					algo = coll.AlgoOneStage
+				}
+			}
+			got := choose(t, plain, arQuery(tok, H, 8, true, graph))
+			if got.Kernel != want || got.Algo != algo {
+				t.Errorf("unfused row, %d tokens: kernel %d algo %d, want %d/%d", tok, got.Kernel, got.Algo, want, algo)
+			}
+			f := choose(t, fused, arQuery(tok, H, 8, true, graph))
+			if (f.Kernel == coll.KernelFusedARNorm) != (tok <= 2048) {
+				t.Errorf("fusion row, %d tokens: kernel %d", tok, f.Kernel)
+			}
+			if tok > 2048 && f != got {
+				t.Errorf("fusion row over the ceiling, %d tokens: %+v, the unfused order gives %+v", tok, f, got)
+			}
+			if nf := choose(t, fused, arQuery(tok, H, 8, false, graph)); nf.Kernel == coll.KernelFusedARNorm {
+				t.Errorf("an all-reduce without its norm ran the fusion at %d tokens", tok)
+			}
+		}
+	}
+	if k := choose(t, fused, arQuery(16, H, 1, true, true)); k.Kernel != coll.KernelAddRMSNorm {
+		t.Errorf("one rank: kernel %d, want the add+RMSNorm alone", k.Kernel)
+	}
+	if k := choose(t, plain, arQuery(3, H+1, 8, false, false)); k.Kernel != coll.KernelNCCL {
+		t.Errorf("a message off the 16-byte grain ran kernel %d, want NCCL", k.Kernel)
+	}
+}
+
+// GIVEN FlashInfer v0.7.4's own one-shot choice for the fusion SGLang calls with use_oneshot None
+// (trtllm_ar.py:717-730, 854-872)
+// WHEN the fused step's tokens sweep each named world size's threshold
+// THEN the fusion runs one-shot exactly while 2nS is within the threshold's MiB, two-shot above it;
+// a world size the table does not name is refused, as the dict lookup raises.
+func TestFusedAllReduceTakesFlashInfersOneShotHeuristic(t *testing.T) {
+	const H = 7168
+	fused := AllReduce(true, ncclMarker)
+	for n, mb := range map[int32]int64{2: 512, 4: 64, 8: 42} {
+		edge := mb << 20 / (2 * int64(n) * H * 2) // the most tokens whose 2nS fits
+		for _, tok := range []int64{1, edge - 1, edge, edge + 1, 2048} {
+			if tok < 1 || tok > 2048 {
+				continue
+			}
+			f := choose(t, fused, arQuery(tok, H, n, true, true))
+			want := uint8(0)
+			if 2*int64(n)*tok*H*2 > mb<<20 {
+				want = coll.AlgoTwoShot
+			}
+			if f.Kernel != coll.KernelFusedARNorm || f.Algo != want {
+				t.Errorf("%d ranks, %d tokens: kernel %d algo %d, want the fusion, algo %d", n, tok, f.Kernel, f.Algo, want)
+			}
+		}
+	}
+	if _, err := fused(arQuery(64, H, 6, true, true), nil); err == nil {
+		t.Error("6 ranks: FlashInfer's table names no threshold, want a refusal")
+	}
+}
+
+func absorbedQuery(b, lq, lk int64) *dispatch.Query {
+	var q dispatch.Query
+	q.Desc.Kind = dispatch.ProblemAttention
+	q.Ctx.SMs = h200SMs
+	s := &q.Desc.Shape
+	s.Batch, s.M, s.K, s.Groups = b, lq, lk, 8<<16|1
+	s.Flags = mm.FlagMLA | mm.FlagAbsorbed
+	return &q
+}
+
+// GIVEN SGLang's fa3 latent attention with num_splits 0 (flashattention_backend.py:374-378)
+// WHEN an absorbed decode runs over a long context at batch 1, in or out of a graph
+// THEN it splits the KV (unlike vLLM's eager bound of 1), never past FA3's bound of 128, and the splits
+// never grow with the batch; a batch over the varlen prepare's bound runs one split.
+func TestAbsorbedSplitsFollowFA3sOwnBound(t *testing.T) {
+	r := mlaGuard(mlaAttention, nil)
+	if s := choose(t, r, absorbedQuery(1, 1, 32768)).Split; s <= 1 || s > maxSplits {
+		t.Fatalf("batch 1 over 32768 tokens: %d splits, want 2..%d", s, maxSplits)
+	}
+	for _, lk := range []int64{1024, 8192, 65536} {
+		prev := uint16(1 << 15)
+		for b := int64(1); b <= 2048; b *= 2 {
+			s := choose(t, r, absorbedQuery(b, 1, lk)).Split
+			if s < 1 || s > maxSplits || s > prev {
+				t.Fatalf("lk %d b %d: %d splits (previous %d)", lk, b, s, prev)
+			}
+			prev = s
+		}
+	}
+	if s := choose(t, r, absorbedQuery(993, 1, 65536)).Split; s != 1 {
+		t.Fatalf("993 requests: %d splits, want 1", s)
+	}
+}
+
+func marlinQuery(tokens, n, k int64) *dispatch.Query {
+	var q dispatch.Query
+	q.Desc.Kind = dispatch.ProblemGroupedGEMM
+	q.Ctx.SMs = h200SMs
+	q.Row = facts.Row{Arch: "sm_90a"}
+	s := &q.Desc.Shape
+	s.M, s.N, s.K, s.Batch, s.Groups, s.In = tokens, n, k, 8, 384, plan.DtypeINT4
+	s.Flags = mmoe.FlagScaleG32
+	return &q
+}
+
+// GIVEN SGLang's Marlin host code (moe_wna16_marlin.cuh:140-151, 654-659)
+// WHEN Kimi-K2.5's w13 (n 512, k 7168) runs at decode sizes and at prefill sizes
+// THEN the tile is always one of SGLang's two configurations for its thread_m_blocks, the resident
+// CTAs are never cut to the work while thread_m_blocks is 1 (vLLM cuts them), and the block size is
+// fused_marlin_moe's (non-decreasing in the tokens, 8..64).
+func TestMarlinFollowsSGLangsHostCode(t *testing.T) {
+	prevB := int64(0)
+	for _, tok := range []int64{1, 2, 4, 16, 64, 345, 346, 1024, 8192} {
+		in := choose(t, marlin, marlinQuery(tok, 512, 7168))
+		b := int64(in.Tile[0])
+		if b < prevB || b < 8 || b > 64 {
+			t.Fatalf("%d tokens: block %d after %d", tok, b, prevB)
+		}
+		prevB = b
+		c := ThreadConfig{K: int64(in.Tile[2]), N: int64(in.Tile[1]), Threads: int64(in.Warps) * 32}
+		table := smallBatch
+		if (b+15)/16 > 1 {
+			table = largeBatch
+		}
+		found := false
+		for _, x := range table {
+			found = found || x == c
+		}
+		if !found {
+			t.Fatalf("%d tokens: thread config %+v is not in SGLang's table %v", tok, c, table)
+		}
+	}
+	// At one token w13's work (512/128 · 8 · 4 = 128 CTAs) is under one wave, which vLLM cuts to; SGLang keeps
+	// the register- and shared-memory-limited count.
+	e, err := MarlinExec(8, 512, 7168, 8, 4, 32, h200SMs, smemOptinSM90, func(ThreadConfig) int64 { return marlinRegsEstimated })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.BlocksPerSM <= 1 {
+		t.Fatalf("thread_m_blocks 1 was cut to %d CTAs per SM", e.BlocksPerSM)
+	}
+	// SGLang's tables have no 64-wide N tile: a GEMM whose N only a 64-wide tile divides has no configuration.
+	if _, err := MarlinExec(8, 576, 7168, 8, 4, 32, h200SMs, smemOptinSM90, func(ThreadConfig) int64 { return marlinRegsEstimated }); err == nil {
+		t.Fatal("n 576 found a configuration; SGLang has no 64-wide N tile")
+	}
+	if b := BlockSizeM(345, 8, 384); b != 8 {
+		t.Fatalf("BlockSizeM(345) = %d, want 8 (10·345·8 < 9·384·8)", b)
+	}
+	if b := BlockSizeM(346, 8, 384); b != 16 {
+		t.Fatalf("BlockSizeM(346) = %d, want 16", b)
+	}
+}

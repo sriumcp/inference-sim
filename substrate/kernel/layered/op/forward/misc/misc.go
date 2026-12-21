@@ -132,6 +132,25 @@ func sampler(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pr
 		ew(id, b*postWords, b*postWords, b*postWords, 4, 0, 0)), nil
 }
 
+// greedySampler is plan.RoleGreedySampler: the logits cast to fp32 on the PyTorch row (Aten, or the
+// engine's alias of it) and the argmax on the entry's row, both over B·V elements (Shape.N the full
+// vocabulary, B the requests); eager or graphed as the entry states.
+func greedySampler(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
+	if l.Shape.N <= 0 {
+		return dst, fmt.Errorf("layer 5 (operators): greedy sampler entry states vocabulary %d", l.Shape.N)
+	}
+	r, bv := int64(c.Requests), int64(c.Requests)*int64(l.Shape.N)
+	at, err := o.RowFor(Aten[0], Aten[1])
+	if err != nil {
+		return dst, err
+	}
+	g := forward.GraphFlag(l, c.Launch)
+	return append(dst, ew(at, bv, bv*bf16, bv*fp32, 1, 0, g), ew(o.Row(l), bv, bv*fp32, r*i64, 2, 0, g)), nil
+}
+
+// Aten is PyTorch's eager kernels' row, as the vLLM pin names it.
+var Aten = [2]string{"pytorch", "aten"}
+
 // FISampler is FlashInfer's fused top-k/top-p sampler row; tritonEW the row of the sampler's
 // streaming launches.
 var (
@@ -213,5 +232,6 @@ func init() {
 	forward.RegisterRole(plan.RoleEmbedding, forward.Role{Counts: embedding})
 	forward.RegisterRole(plan.RoleFinalNorm, forward.Role{Counts: finalNorm})
 	forward.RegisterRole(plan.RoleSampler, forward.Role{Counts: sampler})
+	forward.RegisterRole(plan.RoleGreedySampler, forward.Role{Counts: greedySampler})
 	forward.RegisterRole(plan.RolePrepareInputs, forward.Role{Counts: prepareInputs})
 }

@@ -200,7 +200,18 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 	if err != nil {
 		return nil, err
 	}
-	return LowerWithDraft(&res.Args, in.Model, in.Draft, in.Chip)
+	low, err := LowerWithDraft(&res.Args, in.Model, in.Draft, in.Chip)
+	if err != nil {
+		return nil, err
+	}
+	// A pool that selects the layered pricing core states its forward (forward.go); every other
+	// plan is left as it was.
+	if in.Deployment != nil && in.Deployment.PricingCore() == deployment.PricingLayered {
+		if err := lowerForward(&low.Plan, &res.Args, in.Model, in.Chip); err != nil {
+			return nil, err
+		}
+	}
+	return low, nil
 }
 
 // Lower is Pool over arguments already resolved, for a pool with no separate drafter checkpoint.

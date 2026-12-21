@@ -482,3 +482,31 @@ named_deviations:
       - note: "server runs under perf-eval's nsys launcher with --profiler-config.profiler cuda --profiler-config.max_iterations 100 and VLLM_WORKER_MULTIPROC_METHOD=spawn"
         class: irrelevant
         reason: "the measured repetitions run before the profiled pass and are untraced (perf-eval@a685abb587da lib/run.sh:83-87, lib/nsys.sh); the worker start method changes start-up, not steps"
+
+# W5: run facts of the SGLang cells' launches (cells_r4_dev.yaml server_args) that the SGLang port has
+# no knob for, classified by code analysis at the pin (sgl-project/sglang@c4af57ff93f3). A rule
+# applies to the cells its id_regex matches; a fact is classified only when the run states exactly
+# the value the rule names.
+resolved_facts:
+  - id_regex: '^r4-sgl-'
+    facts:
+      - key: engine.device
+        value: cuda
+        class: identical
+        reason: "unstated, ServerArgs.device is None and the serving hook resolves it to get_device(), which is cuda on an NVIDIA GPU: the run states the pin's own resolution"
+        citations: ["python/sglang/srt/arg_groups/fields/device.py:24", "python/sglang/srt/arg_groups/serving_hook.py:560-565"]
+      - key: engine.enable_multimodal
+        value: true
+        class: identical
+        reason: "unstated (None), ModelConfig resolves enable_multimodal to True for every architecture outside its mm-disabled list (Gemma3/Llama4/Step3VL/Inkling ConditionalGeneration, text-only MiMoV2); the cells' architectures (NemotronH, KimiK25, Glm4Moe, LongcatFlashNgram) are not in it, so the run states the pin's resolution"
+        citations: ["python/sglang/srt/configs/model_config.py:834-862"]
+      - key: env.SGLANG_ENABLE_ASYNC_ASSERT
+        value: false
+        class: identical
+        reason: "the test sets the variable to its default, EnvBool(False)"
+        citations: ["python/sglang/srt/environ.py:556"]
+      - key: env.SGLANG_WAIT_PORT_TIMEOUT
+        value: 120
+        class: irrelevant
+        reason: "read only by wait_port_available, how long a launch waits for its port before binding; no step or schedule reads it"
+        citations: ["python/sglang/srt/utils/network.py:74-76"]
