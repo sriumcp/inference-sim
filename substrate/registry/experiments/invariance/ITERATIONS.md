@@ -584,3 +584,35 @@ kernel S2 0.157->0.164; nvls_bw (5.36e5 B/us) and t_frame (8.09 us) fall outside
 worsens LOFO (0.140->0.191). Primary θ = kernel-only h200-r11a (sha256 ede85c93fa61b6591e1273cf5f24df648eb3ad978d8954ebebacdd69e1b8e502). Residuals go to their layers:
 gpt-oss ITL/TPOT +15-17% (Marlin MXFP4 experts at E128/K2880, FA3 decode at large B: L3/L4); DeepSeek-V4
 TTFT 65%, tput 51% (L5/L6); MiniMax-M2.5 TP4 not like-for-like (DEEP_GEMM / FlashInfer block-scale env), EP not lowered.
+
+## r4 residual triage and host-θ design (PREREG3 amendment 6), dev only — 2026-12-20
+
+Branch exp/r4-hostid; lowering as of 37c904c21. Amendment 6 (host θ identification) was frozen in 065d4acf8
+before any host fit; no host fit was run. Tool r4fit/triage.py: the Jacobian of 63 scoreable layered dev cells
+(252 rows) in 25 L1 terms, by central difference ±0.1 log through Go overlays. Report attrib/RESIDUAL_TRIAGE_R4.md;
+JSON r4fit/results/triage-r4.json.
+- Host-critical rows: 27 (DeepSeek-V4 26, MiniMax 1). gpt-oss host share 0 everywhere.
+- No host shift is attributable to θ (one family reaches it). Host classes: κ 129 (t_host/t_frame corr .95);
+  after the rule-5 tie t_frame := t_pyop, κ 4.8.
+- Precondition (rule 9, X 5%): **does not hold.** Open: DeepSeek-V4 v0.25.1 TTFT +8.2%, c128 TPOT +17.4%,
+  tput -17.8%; MiniMax TP8-EP c32 TTFT -54%.
+- Rule 6 excluded DeepSeek-V4 on h200-cw (Xeon 8562Y+): host-critical median +48% vs +4.0% on dgxc (8468).
+- Top lowering suspects: gpt-oss IX ITL +16.5..17.7% (A9 experts, all versions; exp/r4-gptoss); gpt-oss CI TTFT
+  -67% (A10 queue, not step pricing); MiniMax TP8-EP TTFT -29..-37% (EP comm path; exp/r4-w4d); DeepSeek-V4
+  v0.25.1 c128 ITL +31% (GPU-critical decode; exp/r4-w4d).
+- SGLang: no layered L2, so it is not triageable against θ.
+
+### r4 residual triage on r4-int (ec17844a2), MarlinStripes off and on — 2026-12-20
+
+- 72 gated dev cells (288 rows) plus 12 MiniMax TP4 diagnostic cells; DeepSeek-V4 DP8-EP now scoreable. SGLang still untriageable (no layered L2).
+- Precondition (amendment 6 rule 9): fails both. Off: one host-critical family (DeepSeek-V4) and v0.21.0 TPOT +5.1% open. On: one family. cw (8562Y+) DeepSeek-V4 host rows +34..38% vs dgxc +3%: excluded by rule 6.
+- Identifiability now numerically fine (host-critical κ 5.3 / 4.1), but every column is one family.
+- Suspects: gpt-oss IX ITL +18..20% (on +11..12%, Marlin MXFP4, r4-gptoss); DeepSeek-V4 side-stream overlap over-credit, masked by the stripes-off Marlin over-price, low-c ITL -18..-35% with stripes on (L6, r4-w4d); gpt-oss CI TTFT -62% (A10 queue); MiniMax TP8-EP TTFT -28..-37% (EP comm); MiniMax TP4 low-c ITL +68..84% host frames class (t_frame 0.6-1.1 µs or over-count); Kimi Humming Marlin stand-in is L2/L4 lowering by construction, not measurable on dev (held out).
+- No host fit run. Report attrib/RESIDUAL_TRIAGE_R4.md.
+
+### r4 triage at r4-int b7a0d34cb; host rows; cw clock test; amendment 7 — 2026-12-20
+
+- 87 cells (300 rows), with SGLang Kimi TP8 layered (GPU-critical, within ±3.5%; a fourth GPU family). Precondition: (a) fails in both variants (DeepSeek-V4 only); (b) passes in both (off +4.9% margin).
+- Public host rows (band check, not admitted under amendment 6 rule 3(a)/(b)): H2 (Xeon 8481C) is over-predicted by +24..27% at V0. Its frames-free B1/B32 contrast (ratio 1.31) puts the excess in frames, which bounds t_frame to 0.25-1.3 µs. The blis t_frame sweep closes MiniMax TP4 c2-c4 at 0.75-1.0 µs, inside that bound. Classification: a frames price, not a MiniMax count error. Nothing was fitted.
+- cw vs dgxc: published clocks (8468 2.1/3.8 GHz, 8562Y+ 2.8/4.1 GHz) predict cw 0.75-0.93x; observed 1.37-1.42x slower. The 1/clock law is refuted for this contrast; the rows stay excluded.
+- PREREG3 amendment 7 (tokenize HostCPU term, scope (host-CPU key, tokenizer), one-worker CI rows) committed before any fit.

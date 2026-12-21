@@ -240,6 +240,16 @@ var acceptedModels = map[string][]int{
 	"Qwen3MoeForCausalLM":                {8, 9, 10, 12},
 	"NemotronHForCausalLM":               {8, 9, 10, 12},
 	"LagunaForCausalLM":                  {8, 9, 10, 12},
+	"Glm4MoeForCausalLM":                 {8, 9, 10, 12},
+	"LongcatFlashForCausalLM":            {8, 9, 10, 12},
+}
+
+// unloweredDrafters are accepted architectures whose MTP draft model SGLang builds by renaming the
+// target's architecture (configs/model_config.py:1237-1262@c4af57ff), which no lowering here serves:
+// their speculative decoding is refused naming the draft.
+var unloweredDrafters = map[string]string{
+	"Glm4MoeForCausalLM":      "Glm4MoeForCausalLMNextN",
+	"LongcatFlashForCausalLM": "LongcatFlashForCausalLMNextN",
 }
 
 // checkAccepted refuses an input outside the space Resolve models.
@@ -300,6 +310,11 @@ func checkAccepted(args *ServerArgs, in Input) error {
 		return &NotModelled{Name: "speculative_algorithm", Value: *args.SpeculativeAlgorithm,
 			Reason: "Resolve models speculative decoding only for a model whose MTP draft ships in its own checkpoint (a separate draft checkpoint, which EAGLE3 normally names, resolves speculative_draft_model_revision and is not modelled)",
 			Issue:  refusalIssue("speculative_algorithm", *args.SpeculativeAlgorithm)}
+	}
+	if d, ok := unloweredDrafters[in.Model.Architecture]; ok && args.SpeculativeAlgorithm != nil {
+		return &NotModelled{Name: "speculative_algorithm", Value: *args.SpeculativeAlgorithm,
+			Reason: "the draft model " + d + " that SGLang builds for " + in.Model.Architecture + " under speculative decoding is not modelled",
+			Issue:  "inference-sim/inference-sim#2456"}
 	}
 	chips, ok := acceptedModels[in.Model.Architecture]
 	if !ok {

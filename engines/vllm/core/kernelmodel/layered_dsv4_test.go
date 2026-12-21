@@ -52,11 +52,12 @@ func openDSV4(t *testing.T, doc string) *Model {
 // (31 batches: decode, prefill, mixed): v0.25.1's, whose kernels the port lowers, and v0.21.0's,
 // the one branch that counts the eager forward's Python host work (compilation mode NONE)
 // WHEN the engine builds the layered core for the same deployment and prices each batch
-// THEN a graph-replayed decode, or an eager step whose device time exceeds v0.21.0's host time, is
-// within 1% of v0.25.1's step (the roles compose to the recipe's step, side streams overlapping
+// THEN, on round 3's stream structure (round3Streams), a graph-replayed decode, or an eager step whose
+// device time exceeds v0.21.0's host time, is within 1% of v0.25.1's step (the roles compose to the recipe's step, side streams overlapping
 // within each op as round 3's per-op max); a host-bound eager step is within 1.5% of v0.21.0's,
 // whose two extra RMSNorm calls a layer the pin fuses into mHC (about 1.0% of the step).
 func TestLayeredDSV4StepMatchesTheRound3Recipe(t *testing.T) {
+	round3Attributions(t)
 	v25 := r3.LoadFile(t, "r3_dsv4_pro_fixture.json.gz").Configs[0].Steps
 	v21 := r3.LoadFile(t, "r3_dsv4_pro_v21_fixture.json.gz").Configs[0].Steps
 	m := openDSV4(t, dsv4ScenarioDoc)
@@ -76,11 +77,26 @@ func TestLayeredDSV4StepMatchesTheRound3Recipe(t *testing.T) {
 		if st.Mode == "EAGER" && v21[i].H > st.T {
 			want, tol, which = v21[i].T, 0.015, "v0.21.0"
 		}
-		got := float64(m.StepTimeOfShapes(reqs)) * 1e-6
+		got := mustPrice(t, m, round3Streams, reqs)[0]
 		e := got/want - 1
 		t.Logf("%s B %d %v: got %.1f us want %.1f us (%s, %+.2f%%)", st.Mode, len(st.Batch), st.Batch[:min(2, len(st.Batch))], got*1e6, want*1e6, which, 100*e)
 		if math.Abs(e) > tol {
 			t.Errorf("%s B %d %v: %+.2f%% from round 3's %s step", st.Mode, len(st.Batch), st.Batch[:min(2, len(st.Batch))], 100*e, which)
+		}
+	}
+}
+
+// round3Streams puts a DeepSeek-V4 plan back on round 3's stream structure, which the pin's lowering
+// corrects (forward_dsv4.go): the indexer's scoring on the indexer's aux stream (round 3, after
+// v0.21.0's indexer forward, which returned indexer_op's result) and the Marlin experts in the region
+// of the shared expert's aux stream. The step prices nothing else differently.
+func round3Streams(p *plan.PoolPlan) {
+	for i := range p.Forward {
+		switch l := &p.Forward[i]; l.Role {
+		case plan.RoleSparseIndexer:
+			l.Join, l.Stream, l.StreamMaxTokens = false, 1, 0
+		case plan.RoleExperts:
+			l.Join = false
 		}
 	}
 }
@@ -247,5 +263,112 @@ func TestDSV4ContextKeysHoldWhatTheEntriesRead(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("no two steps shared a key")
+	}
+}
+
+// GIVEN DeepSeek-V4-Pro TP8 on the layered core (Marlin MXFP4 experts, the fp8 shared expert on an aux
+// stream, the C4 layers' indexer on aux streams)
+// WHEN the engine lowers its decoder layers and prices uniform decodes
+// THEN every experts entry opens its own overlap region and no side-stream entry shares it (the
+// Marlin MoE launch holds every SM's shared memory, so nothing of another stream is resident beside
+// it); every indexer scoring entry runs on the default stream and opens a region (indexer_op runs
+// after the aux streams' join); and so a decode is priced at least round 3's structure (credit is only
+// taken away) and strictly above it at batches 1 and 8, and never above the all-default-stream price.
+func TestDSV4MarlinAndIndexerScoringOverlapNoSideStream(t *testing.T) {
+	m := openDSV4(t, dsv4ScenarioDoc)
+	f := m.Lowered().Plan.Forward
+	experts, scoring := 0, 0
+	for i := range f {
+		switch f[i].Role {
+		case plan.RoleExperts, plan.RoleSparseIndexer:
+			if f[i].Role == plan.RoleExperts {
+				experts++
+			} else {
+				scoring++
+			}
+			if !f[i].Join || f[i].Stream != 0 {
+				t.Fatalf("%s entry %d (layer %d): join %v, stream %d", f[i].Role, i, f[i].Layer, f[i].Join, f[i].Stream)
+			}
+			for j := i + 1; j < len(f) && !f[j].Join && f[j].Layer == f[i].Layer; j++ {
+				if f[j].Stream != 0 {
+					t.Fatalf("%s entry %d (layer %d) shares its region with %s on stream %d", f[i].Role, i, f[i].Layer, f[j].Role, f[j].Stream)
+				}
+			}
+		}
+	}
+	if experts == 0 || scoring == 0 {
+		t.Fatalf("%d experts entries, %d indexer scoring entries", experts, scoring)
+	}
+	steps := [][]ReqShape{uniformDecodes(1, 1500), uniformDecodes(8, 1500), uniformDecodes(64, 1500)}
+	now := mustPrice(t, m, nil, steps...)
+	r3 := mustPrice(t, m, round3Streams, steps...)
+	serial := mustPrice(t, m, func(p *plan.PoolPlan) { eachEntry(p, "", func(l *plan.LoweredLayer) { l.Stream = 0 }) }, steps...)
+	for i := range steps {
+		if now[i] < r3[i]*(1-1e-12) || now[i] > serial[i]*(1+1e-12) {
+			t.Errorf("decode %d: %.1f us, outside [round 3's %.1f, serial %.1f]", i, now[i]*1e6, r3[i]*1e6, serial[i]*1e6)
+		}
+	}
+	for _, i := range []int{0, 1} {
+		if now[i] <= r3[i] {
+			t.Errorf("decode %d: %.1f us, not above round 3's structure %.1f us", i, now[i]*1e6, r3[i]*1e6)
+		}
+	}
+}
+
+// dropSideStreams removes every Forward entry on an auxiliary stream: the step as its default stream
+// alone would run it (the critical stream of each region, with the side work gone).
+func dropSideStreams(p *plan.PoolPlan) {
+	out := p.Forward[:0]
+	for _, l := range p.Forward {
+		if l.Stream == 0 {
+			out = append(out, l)
+		}
+	}
+	p.Forward = out
+}
+
+// GIVEN DeepSeek-V4-Pro at TP 8 on the layered core and uniform decode steps across both stream
+// thresholds of the pin (the shared expert's aux stream at <= 256 padded tokens, the attention input
+// GEMMs' at <= 1024: forward_dsv4.go)
+// WHEN the step is priced as lowered, with its side-stream work dropped (the default stream alone),
+// and with every entry put on the default stream (serial)
+// THEN no step is faster than its default stream alone or slower than its serial sum (overlap only
+// hides side work, never default-stream work, and never costs more than running it in series); below
+// the shared expert's threshold the overlap is strict (a step that hides nothing has lost its side
+// streams); and above it the shared expert's lane prices as the default stream to the bit (vLLM runs
+// it inline, runner/shared_experts.py:130-140@3b3ffc97), while at or below it moving that lane onto the
+// default stream makes the step slower.
+func TestDSV4StepLiesBetweenItsDefaultStreamAndItsSerialSum(t *testing.T) {
+	m := openDSV4(t, dsv4ScenarioDoc)
+	sizes := []int{1, 8, 64, 200, 256, 257, 300, 512}
+	var steps [][]ReqShape
+	for _, b := range sizes {
+		steps = append(steps, uniformDecodes(b, 1500))
+	}
+	now := mustPrice(t, m, nil, steps...)
+	alone := mustPrice(t, m, dropSideStreams, steps...)
+	serial := mustPrice(t, m, func(p *plan.PoolPlan) { eachEntry(p, "", func(l *plan.LoweredLayer) { l.Stream = 0 }) }, steps...)
+	sharedInline := mustPrice(t, m, func(p *plan.PoolPlan) {
+		eachEntry(p, "", func(l *plan.LoweredLayer) {
+			if l.Stream != 0 && l.StreamMaxTokens == 256 {
+				l.Stream = 0
+			}
+		})
+	}, steps...)
+	for i, b := range sizes {
+		t.Logf("B %d: default stream %.1f us, step %.1f us, serial %.1f us", b, alone[i]*1e6, now[i]*1e6, serial[i]*1e6)
+		if now[i] < alone[i]*(1-1e-12) || now[i] > serial[i]*(1+1e-12) {
+			t.Errorf("B %d: %.1f us outside [default stream %.1f, serial %.1f]", b, now[i]*1e6, alone[i]*1e6, serial[i]*1e6)
+		}
+		if b <= 256 {
+			if !(now[i] < serial[i]) {
+				t.Errorf("B %d: %.1f us, no overlap against serial %.1f us", b, now[i]*1e6, serial[i]*1e6)
+			}
+			if !(sharedInline[i] > now[i]) {
+				t.Errorf("B %d: the shared expert inline %.1f us is not slower than on its stream %.1f us", b, sharedInline[i]*1e6, now[i]*1e6)
+			}
+		} else if sharedInline[i] != now[i] {
+			t.Errorf("B %d (above 256): the shared expert's lane moves the step (%.3f vs %.3f us)", b, sharedInline[i]*1e6, now[i]*1e6)
+		}
 	}
 }

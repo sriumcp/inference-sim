@@ -80,7 +80,7 @@ func Marlin(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	if err != nil {
 		return dst, err
 	}
-	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch}
+	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, A: s.Alike}
 	bm := motifs.Cdiv(bsm, 16) * 16 // thread_m_blocks x 16 rows
 	rows := bm
 	if MarlinBlock8Rows && bsm == 8 {
@@ -123,14 +123,14 @@ func Marlin(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	return append(dst, w), nil
 }
 
-// MarlinStripes is attribution A9b (DECODE_GAP §10): price Marlin by the kernel's own schedule
-// (marlinStripes: one launch of persistent CTAs, data-parallel tiles then stream-K stripes of
-// k-tiles) instead of round 3's (the work split into whole K parts that fill the grid, priced in
-// launch waves). Off: round 3's schedule, which the θ of record (r11a) was fitted with.
-var MarlinStripes = marlinStripesBuild == "1"
+// MarlinStripes is attribution A9b (DECODE_GAP §10, default since §12): price Marlin by the kernel's
+// own schedule (marlinStripes: one launch of persistent CTAs, data-parallel tiles then stream-K
+// stripes of k-tiles) instead of round 3's (the work split into whole K parts that fill the grid,
+// priced in launch waves), which the θ of record (r11a) was fitted with.
+var MarlinStripes = marlinStripesBuild != "0"
 
-// marlinStripesBuild turns MarlinStripes on in an experiment build (-ldflags
-// "-X github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe.marlinStripesBuild=1").
+// marlinStripesBuild turns MarlinStripes off in an experiment build (-ldflags
+// "-X github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe.marlinStripesBuild=0").
 var marlinStripesBuild string
 
 // marlinStripes is the Marlin MoE kernel's work partition (csrc/moe/marlin_moe_wna16/

@@ -252,17 +252,54 @@ Done:
   | bs8 | −19.8, +1.1, −10.2 | −0.6, +33.7, −33.5 |
   | bs16 | −18.8, −1.3, −11.2 | +0.8, +23.8, −29.6 |
 
-  The decode step is over (bs8 15.5 ms against 14.0; bs16 19.0 against 16.8), mostly the Marlin bs16 gap that
-  exp/r4-moe owns (9.6 against 6.2 ms). The bs1 excess comes from padded rows priced as real expert loads.
-  Prefill is under by about 50–80 ms per 1024-token chunk step. The simulated TP8 to DP8 saving (about 127 ms) is
-  4x the measured one (about 32 ms); this needs a profile.
+  Follow-up (#3180 comment): an idle rank's dummy rows route alike (`Batch.GroupAlikeTokens`), and a graphed decode
+  with an idle rank gathers MAX_LEN. bs1 is now −8.2 / +2.3 / −7.5; bs8 and bs16 are unchanged. The bs8/bs16 decode
+  excess is the Marlin gap that exp/r4-moe owns.
+  DP prefill is under by 50–80 ms a step; the simulated TP8 to DP8 saving (about 127 ms) is 4x the measured one.
+  Code analysis at c4af57ff found nothing else that serialises:
+  - the prefill graph captures the gather and scatter (MAX_LEN, one shared bucket);
+  - idle ranks vote for the graph;
+  - the per-iteration gloo sync is sub-ms;
+  - the attention and linear FLOPs match TP8.
+  No public H200 DP-attention Kimi benchmark exists. A profile is needed.
+- GLM-4.6 (#3178) is now served:
+  - an archTable entry, accepted by Resolve, with `_glm4_moe_overrides` ported;
+  - the fp32 router is not read as a quantization.
+  Standard-core score (TTFT / latency / output throughput, %): bs1 −1.4 / −6.0 / +6.7, bs8 −10.4 / +0.8 / −4.2,
+  bs16 −11.3 / +2.6 / −8.5.
+- LongCat-Flash-Lite (#3178) is now resolved but not yet priced:
+  - its facts are in (read as LongcatFlashForCausalLM, MLA, block fp8);
+  - the LongCat branches of `_deepseek_moe_quant_resolution` are ported;
+  - its sharding rules are in, from the graph's markings;
+  - its forward is refused by name. Priced without the ScMoE overlap, the n-gram embeddings and the zero-compute
+    experts, the standard core missed latency by −33 to −49% and bs8 TTFT by −72%.
+
+- Nemotron-3 Super bf16 TP8 (#3179) is lowered on SGLang:
+  - L3 `motif/mamba2` (KernelIDs 150-159): causal conv1d fwd and update, chunk cumsum, chunk state, state passing,
+    bmm, chunk scan, SGLang's varlen final states, selective state update, the fused gated RMSNorm. FactFree.
+  - L5 `op/forward/mamba2`: roles `mamba2_core` (Context, keyed) and `mamba2_norm`. The layout is the row's
+    library: SGLang chunks the concatenated batch (one serial state-passing run), vLLM each sequence on absolute
+    multiples of L. Decode is priced from totals: conv update and state update per request (§2.9).
+  - L3/L5 bf16 FlashInfer CUTLASS experts (`motif/moe/ficutlass_bf16.go`, `experts.ficutlassBF16`): non-gated
+    relu², the strides kernel, the TMA WS grouped GEMMs.
+  - L4 `fa3hopper` is shared by vLLM's fa3 rule and SGLang's GQA rule.
+  - L6 `engines/sglang/lower/forward_nemotron_h.go`: 40 Mamba, 8 attention, 40 MoE layers; latent fc1/fc2
+    replicated; routed experts, router and fc1 on the alternate stream; host counts plus the Mamba metadata.
+  Dev score (TTFT, latency, output throughput, %); MTP cells stay refused:
+
+  | Cell | Layered | Today |
+  |---|---|---|
+  | bs1 | −14.4, −6.3, +6.0 | −11.9, −9.2, +9.8 |
+  | bs8 | −26.7, −3.6, −5.0 | −23.9, +2.4, −11.0 |
+  | bs16 | −27.7, −2.3, −11.8 | −24.9, +6.6, −20.7 |
+
+  Noise floor 0.3%. Prefill 8192 is 107 ms (experts 41, linear 37, AR 37, Mamba 6); measured is about 150 ms a
+  prefill. Kimi's layered TTFT is within +10%, so the gap is Nemotron's own. A profile is needed to place it.
 
 Open:
-- Nemotron-3 Super (Mamba2 hybrid) is not lowered on the layered core. It needs Mamba2 SSD-scan, conv1d and
-  selective-state-update roles, a latent-MoE role on flashinfer_cutlass bf16, and NemotronH host counts.
-  Today's core after #3179 is TTFT −12 to −25%.
-- GLM-4.6 and LongCat-Flash-Lite are a real port gap (#3178): SGLang serves both, but the port's `archTable` lacks
-  them.
+- Nemotron prefill is under by about 27% (above). vLLM: the only Nemotron dev cell is fp8 EP + MTP, which is not
+  like-for-like on either core (spec acceptance does not resolve); the vLLM NemotronH lowering is not written.
+- LongCat-Flash-Lite's standard lowering (see above).
 - The bs1 TTFT of +10% is the prefill at 8192 tokens.
 - HostActions holds one set, so prefill-step host work is short. Listed in `engines/sglang/kernels/BASIS.md`.
 ## W4d RESUME (exp/r4-w4d)
@@ -355,3 +392,18 @@ Base fork/exp/r4-int d90751f47 + fork/exp/r4-ttft + fork/exp/r4-ep. Dev data onl
   is not the GIL-held tail. Open suspects: the event loop's per-output-token load at c128 contending for
   the GIL (CPython hands a contended GIL over at the 5 ms switch interval), and host cores shared with
   the TP workers' busy loops. Data that settles it: one CI server's per-request render time at c128.
+
+
+## Host-ID RESUME (exp/r4-hostid)
+
+Done: PREREG3 amendment 6 (host θ identification; frozen 065d4acf8, before any host fit). r4fit/triage.py separates
+lowering errors from θ errors (Jacobian by Go overlays, Euler host share, per-family direction fits with a
+median-over-families θ shift; tests plant both kinds of error). Report: attrib/RESIDUAL_TRIAGE_R4.md.
+State (r4-int b7a0d34cb, merged as 8094b9cd0; results r4fit/results/triage-r4int-b7a0-{off,on}.json): the precondition
+does not hold. Rule 9(a) fails: DeepSeek-V4 is the only host-critical family. Rule 9(b) passes in both variants
+(the off margin is fragile, +4.9%). SGLang Kimi TP8 is layered and GPU-critical (within ±3.5%). The public H2 rows
+plus a blis t_frame sweep classify MiniMax TP4 low-c as a t_frame price (≈0.75-1.0 µs, V0's 2.96 over-prices it),
+not a MiniMax count error. cw is not 1/clock (published clocks predict cw faster; it is 1.4x slower), so it stays
+excluded. Amendment 7 (tokenize term, exp/r4-hostlow) is committed. Waits on exp/r4-moe (stripes + DeepSeek-V4
+overlap) and a second step-host family (MiniMax TP8-EP after exp/r4-hostlow's counts). Re-run triage.py
+(--no-build reuses the sims memo after a docs-only commit) and fit only when §0 of the report shows "holds".

@@ -5,14 +5,16 @@
 
 package config
 
+import "strings"
+
 // deepseekMoeQuantResolution is _deepseek_moe_quant_resolution (overrides.py:943-1024) for the
 // accepted DeepSeek-family architectures on SM100: the quantization the checkpoint declares (or,
 // for DeepseekV3ForCausalLM with none declared, fp8 when its first expert tensor is float8_e4m3fn,
 // utils/common.py has_fp8_weights_in_checkpoint) becomes the quantization, and the MoE runner is
 // FlashInfer's TRT-LLM kernel unless an all-to-all backend or a runner is stated. A compressed-tensors
 // checkpoint of 4-bit integer groups of 32 (is_kimi_k2_k25_thinking_int4, ModelFacts.IsKimiInt4) takes the
-// TRT-LLM runner too (overrides.py:959-965, 990-1004). The LongCat fp8 GEMM branch belongs to an
-// architecture Resolve does not accept.
+// TRT-LLM runner too (overrides.py:959-965, 990-1004). A LongCat fp8 checkpoint whose scales are not
+// ue8m0 takes FlashInfer's TRT-LLM fp8 GEMM runner when it is on auto (:1013-1022).
 func (r *resolver) deepseekMoeQuantResolution() {
 	const src = "_deepseek_moe_quant_resolution"
 	if !r.chip.isSM100() {
@@ -41,7 +43,15 @@ func (r *resolver) deepseekMoeQuantResolution() {
 			runnerQuant = true
 		}
 	}
-	if r.cfg.MoeA2aBackend == "none" && r.cfg.MoeRunnerBackend == "auto" && runnerQuant {
+	// LongCat's top-k spans the zero-expert logits, which the TRT-LLM runner's fused routing cannot see
+	// (overrides.py:994-996).
+	longcat := strings.HasPrefix(r.model.Architecture, "LongcatFlash")
+	if r.cfg.MoeA2aBackend == "none" && r.cfg.MoeRunnerBackend == "auto" && runnerQuant && !longcat {
 		r.declare(src, "moe_runner_backend", "flashinfer_trtllm")
+	}
+	if a := r.model.Architecture; (a == "LongcatFlashForCausalLM" || a == "LongcatFlashForCausalLMNextN") &&
+		r.cfg.Fp8GemmRunnerBackend == "auto" && quantization != nil && (*quantization == "fp8" || *quantization == "modelopt_fp8") &&
+		!is(r.model.QuantScaleFmt, "ue8m0") {
+		r.declare(src, "fp8_gemm_runner_backend", "flashinfer_trtllm")
 	}
 }

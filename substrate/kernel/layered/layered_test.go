@@ -273,6 +273,10 @@ var batchFields = map[string]batchField{
 	"TailFrom":          {true, func(b *kernel.Batch) { b.TailFrom = 2 }, true, false},
 	"TailPadTokens":     {true, func(b *kernel.Batch) { b.TailFrom, b.TailPadTokens = 2, 5 }, true, false},
 	"ExpertRankTokens":  {true, func(b *kernel.Batch) { b.ExpertRankTokens += 9 }, false, false},
+	"GroupAlikeTokens": {true, func(b *kernel.Batch) {
+		b.GroupTokens = max(b.GroupTokens, 8*(b.Tokens()+b.PadTokens))
+		b.GroupAlikeTokens = b.GroupTokens / 2
+	}, false, false},
 	"Decodes.Count": {true, func(b *kernel.Batch) {
 		b.Decodes.Count++
 		b.Decodes.Context += 100

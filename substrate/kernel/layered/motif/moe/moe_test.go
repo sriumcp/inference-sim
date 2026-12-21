@@ -96,6 +96,8 @@ func TestA9Block8TensorWork(t *testing.T) {
 // THEN the units are the work times the K parts, the grid is capped at SMs x blocks per SM, the
 // per-unit tensor work falls by the K parts, and the split adds two dependent round trips.
 func TestMarlinSplitsKOverThePersistentGrid(t *testing.T) {
+	defer func(v bool) { moe.MarlinStripes = v }(moe.MarlinStripes)
+	moe.MarlinStripes = false // round 3's schedule, which this test states
 	s := motif.Shape{M: 1, N: 2 * 768, K: 3072, Batch: 4, Groups: 128, In: plan.DtypeMXFP4}
 	inst := facts.Instance{Kernel: moe.KernelMarlin, Tile: [3]uint16{8, 128, 128}, Warps: 8, Stages: 4, Algo: 2}
 	w := marlin(t, s, inst)
@@ -120,11 +122,13 @@ func TestMarlinSplitsKOverThePersistentGrid(t *testing.T) {
 // CTA runs within one k-tile of an even share (stream-K: no launch waves, no whole-tile rounding),
 // no unit is idle (the units are the CTAs that get k-tiles), the dequantisation follows the tensor
 // work, the grid never passes SMs x blocks per SM, and a tile whose k-tiles are split across CTAs
-// pays the reduction's round trips. Off (the default) the round-3 schedule is unchanged.
+// pays the reduction's round trips. On is the default; off, the round-3 schedule is unchanged.
 func TestA9bMarlinStripesBalanceTheKTiles(t *testing.T) {
-	if moe.MarlinStripes {
-		t.Fatal("A9b is on by default")
+	if !moe.MarlinStripes {
+		t.Fatal("A9b is off by default")
 	}
+	defer func() { moe.MarlinStripes = true }()
+	moe.MarlinStripes = false
 	const sms, bps = 132, 2
 	grid := float64(sms * bps)
 	cases := []struct {

@@ -48,10 +48,14 @@ var (
 //   - the gated MLP's activation: the JIT silu_and_mul (kernels/ops/activation/activation.py:218,283);
 //   - the MLA auxiliaries: SGLang's Triton kernels (no launch of them is lowered: Kimi's attention
 //     runs the absorbed path alone, mla_attention_qv);
-//   - the Marlin experts: the JIT moe_wna16_marlin_gemm (fused_marlin_moe.py:23,332-426).
+//   - the Marlin experts: the JIT moe_wna16_marlin_gemm (fused_marlin_moe.py:23,332-426);
+//   - FlashInfer's CUTLASS fused MoE: SGLang's JIT build of it (moe_runner/flashinfer_cutlass.py);
+//   - the host's actions outside any launch: SGLang's engine-host row.
 func LayeredAliases() map[[2]string][2]string {
 	jit := [2]string{rowJIT.lib, rowJIT.variant}
 	return map[[2]string][2]string{
+		{"flashinfer", "cutlass_fused_moe"}:                    {rowFICutlass.lib, rowFICutlass.variant},
+		{"vllm", "engine-host"}:                                {"sglang", "engine-host"},
 		{"vllm-csrc", "_C.custom_all_reduce"}:                  jit,
 		{"pytorch", "aten"}:                                    {rowAt.lib, rowAt.variant},
 		{"pytorch", "inductor[triton-jit]"}:                    jit,
@@ -86,6 +90,9 @@ var (
 // lowerForward states the forward of a pool that selects the layered core.
 func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *hardware.Chip) error {
 	arch := g.Global.Architecture
+	if nemotronHArchs[arch] {
+		return lowerNemotronH(p, a, g, chip)
+	}
 	if !kimiArchs[arch] {
 		return &NotLowered{Name: "the layered forward of " + arch, Issue: issueLower}
 	}
@@ -300,8 +307,8 @@ func kimiLayer(entry func(int, string, forwardRow, plan.PrimitiveShape, bool, bo
 	entry(i, plan.RoleAllReduceNorm, arRow, plan.PrimitiveShape{N: H}, !sh.dp, false)
 	dualMax := decodeMax
 	if sh.dp {
-		entry(i, plan.RoleDPGather, rowJITAR, plan.PrimitiveShape{N: H}, true, false)
-		defer entry(i, plan.RoleDPScatter, rowJITAR, plan.PrimitiveShape{N: H}, true, false)
+		entry(i, plan.RoleDPGather, rowJITAR, plan.PrimitiveShape{N: H, K: customARMaxBytes}, true, false)
+		defer entry(i, plan.RoleDPScatter, rowJITAR, plan.PrimitiveShape{N: H, K: customARMaxBytes}, true, false)
 		// The full decode graph runs the shared expert on the side stream at every captured size
 		// (deepseek_v2.py:1153-1166): over the gathered rows, the group's padded decode buckets.
 		dualMax = decodeMax * sh.mlpTP
@@ -325,6 +332,11 @@ func kimiLayer(entry func(int, string, forwardRow, plan.PrimitiveShape, bool, bo
 	entry(i, plan.RoleGatedMLP, rowCublas, plan.PrimitiveShape{N: gu.N / 2 / tp, K: H, Format: bf16Format}, false, false)
 	return nil
 }
+
+// customARMaxBytes is the custom all-reduce v2's workspace, SGLANG_CUSTOM_ALL_REDUCE_V2_MAX_SIZE_KB
+// at its default 16 MiB (environ.py:1784, 261-266; custom_all_reduce_v2.py:97, 213-244): a graphed
+// decode gathers its summed rows by all-reduce only while they fit it (dp_attention.py:223-249).
+const customARMaxBytes = 16 << 20
 
 // kimiShard is a Kimi layer's sharding: the attention's ranks, the MLP's, and whether the MLP runs
 // over the attention data-parallel group's gathered tokens.

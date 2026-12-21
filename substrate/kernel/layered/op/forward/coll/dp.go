@@ -29,13 +29,24 @@ func copyRows(row facts.RowID, elems, rd int64, flags uint32) op.Problem {
 		M: elems, N: rd * actBytes, K: elems * actBytes, Batch: ccCopy, Flags: flags}}}
 }
 
-// sumLen is whether a step gathers in SGLang's SUM_LEN mode: the decode capture's mode while the
-// summed buffer fits the custom all-reduce (DpPaddingMode.get_default_mode_in_cuda_graph and
-// _decode_sum_len_fits_custom_all_reduce, dp_attention.py:208-249), an eager step's, and the logits'
-// (logits_processor.py:478); an extend step replaying the prefill graph runs MAX_LEN
-// (forward_batch_info.py:1810-1838), stated by its piecewise launch.
-func sumLen(l *plan.LoweredLayer, c *op.Counts) bool {
-	return l.Shape.M == 1 || c.Launch != plan.LaunchPiecewise
+// sumLen is whether a step over rows gathered rows gathers in SGLang's SUM_LEN mode: the logits'
+// always (logits_processor.py:478); an extend step replaying the prefill graph never
+// (forward_batch_info.py:1810-1838, stated by its piecewise launch); a graphed decode step while no
+// rank is idle (no alike rows, Batch.GroupAlikeTokens) and the summed buffer fits the entry's
+// SUM_LEN capacity, Shape.K bytes, the custom all-reduce's workspace
+// (DpPaddingMode.get_default_mode_in_cuda_graph, _decode_sum_len_fits_custom_all_reduce,
+// dp_attention.py:208-249); an eager step always (an extend in the batch takes SUM_LEN,
+// :184-193; an eager decode's cost rule is not lowered).
+func sumLen(l *plan.LoweredLayer, c *op.Counts, rows int64) bool {
+	switch {
+	case l.Shape.M == 1:
+		return true
+	case c.Launch == plan.LaunchPiecewise:
+		return false
+	case c.Launch == plan.LaunchGraph:
+		return c.GroupAlikeTokens == 0 && (l.Shape.K <= 0 || rows*int64(l.Shape.N)*actBytes <= int64(l.Shape.K))
+	}
+	return true
 }
 
 // dpEntry checks a gather or scatter entry.
@@ -59,7 +70,7 @@ func dpGather(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.P
 	h, gf := int64(l.Shape.N), forward.GraphFlag(l, c.Launch)
 	g := o.GatheredRows(c, n, l.Shape.M == 1)
 	rows := int64(g.Padded)
-	if !sumLen(l, c) {
+	if !sumLen(l, c, rows) {
 		return append(dst, problem(o.Row(l), uniformRows(rows, n), h, n, gf|mcoll.FlagAllGather, l.Collective.CrossesNodes)), nil
 	}
 	at, err := o.RowFor(Aten[0], Aten[1])
@@ -87,7 +98,7 @@ func dpScatter(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.
 	h, gf := int64(l.Shape.N), forward.GraphFlag(l, c.Launch)
 	g := o.GatheredRows(c, n, l.Shape.M == 1)
 	rows := int64(g.Padded)
-	if !sumLen(l, c) {
+	if !sumLen(l, c, rows) {
 		return append(dst, problem(o.Row(l), uniformRows(rows, n), h, n, gf|mcoll.FlagReduceScatter, l.Collective.CrossesNodes)), nil
 	}
 	at, err := o.RowFor(Aten[0], Aten[1])

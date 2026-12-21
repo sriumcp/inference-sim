@@ -1550,6 +1550,69 @@
       ],
       "type": "object"
     },
+    "result.FastPath": {
+      "additionalProperties": false,
+      "properties": {
+        "delta_steps": {
+          "type": "integer"
+        },
+        "events": {
+          "type": "integer"
+        },
+        "full_steps": {
+          "type": "integer"
+        },
+        "gc_percent": {
+          "type": "integer"
+        },
+        "instances": {
+          "type": "integer"
+        },
+        "memo_hits": {
+          "type": "integer"
+        },
+        "memo_lookups": {
+          "type": "integer"
+        },
+        "memory_limit_bytes": {
+          "type": "integer"
+        },
+        "observations_in_windows": {
+          "type": "integer"
+        },
+        "refusals": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "window_breaks": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "window_events": {
+          "type": "integer"
+        },
+        "windows": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "delta_steps",
+        "events",
+        "full_steps",
+        "gc_percent",
+        "instances",
+        "memo_hits",
+        "memo_lookups",
+        "observations_in_windows",
+        "window_events",
+        "windows"
+      ],
+      "type": "object"
+    },
     "result.Figure": {
       "additionalProperties": false,
       "properties": {
@@ -2631,6 +2694,9 @@
     "result.Runtime": {
       "additionalProperties": false,
       "properties": {
+        "fast_path": {
+          "$ref": "#/$defs/result.FastPath"
+        },
         "host": {
           "additionalProperties": {
             "type": "string"

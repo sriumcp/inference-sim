@@ -53,7 +53,7 @@ var (
 	// Humming is the Humming kernels' row (HummingIndexedExperts: a compressed-tensors WNA16 MoE on
 	// compute capability 9.0, fused_moe/oracle/int_wna16.py:165-187 and quantization/utils/humming/
 	// priority.py:11-49@3b3ffc97); its launch sequence is Marlin's (round 3, step/recipes/_arch_kimi.py:
-	// 20-27: align, w13, activation, w2, sum; Layer 4 prices the GEMMs with Marlin's configuration).
+	// 20-27: align, w13, activation, w2, sum; Layer 4 prices the GEMMs with Humming's own selection).
 	Humming = Row{"humming-kernels", "humming[jit]"}
 )
 
@@ -136,7 +136,9 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): weight format %+v has no lowering (MXFP4, int4 group 32)", l.Layer, l.Shape.Format)
 	}
 	gemm := func(row facts.RowID, nn, kk int64, down bool) op.Problem {
-		s := motif.Shape{M: t, N: nn, K: kk, Batch: k, Groups: e, In: in, Out: plan.DtypeBF16, Flags: g | wflags}
+		// The group's alike dummy rows route as one pattern (kernel.Batch.GroupAlikeTokens).
+		s := motif.Shape{M: t, N: nn, K: kk, Batch: k, Groups: e, In: in, Out: plan.DtypeBF16, Flags: g | wflags,
+			Alike: min(int64(c.GroupAlikeTokens), t)}
 		if down {
 			s.Flags |= mm.FlagDown
 		}
