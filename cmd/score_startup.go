@@ -6,6 +6,7 @@ package cmd
 // way; elsewhere its entry keeps the translator's class.
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/inference-sim/inference-sim/sim/score"
@@ -80,6 +81,37 @@ func (c *scoreCell) deepGEMMWarmupIdle() string {
 		"(deep_gemm_warmup.py:132-168@3b3ffc97), its other targets are the mega-MoE and DeepSeek-V4 einsum layers (:172-195, :255-288)"
 }
 
+// benchWarmupCoversJIT says why a first-use DeepGEMM JIT compile cannot reach the reported
+// value of a vLLM CI perf-eval cell, or "" when the cell's own workload does not show it. The
+// run sets VLLM_DEEP_GEMM_WARMUP=skip for the whole H200 profile (vllm-project/perf-eval
+// a685abb lib/gpu_profiles.yaml:8-11), and its workload YAML states num_warmups and
+// repetitions, which the cell records. A compile is once per kernel key per server process
+// (the key holds the M-dependent tile config, so a new M bucket can compile after start-up):
+//   - `vllm bench serve --num-warmups W` sends W unique-salt requests of the run's shape at
+//     max_concurrency before every repetition (vllm/benchmarks/serve.py:982-1018@3b3ffc97), so
+//     with W >= concurrency every slot fills: the saturated mixed steps, the decode ramp and
+//     the tail run inside the warm-up (decode steps are CUDA-graph captured at start-up);
+//   - what the warm-up cannot show is a partial-chunk M seen first in rep 1's closed-loop
+//     steady state; that compile lands in rep 1, and the reported value is the per-metric
+//     MEDIAN of >= 3 repetitions on one server (lib/run_vllm_bench.sh:202-231,
+//     lib/aggregate_perf.py:47), which one contaminated repetition cannot move outside the
+//     other two. Residual, stated: a key first met in rep 2 as well (a prefix-hit step shape
+//     rep 1 never ran) would contaminate two repetitions; the analysis assumes none does.
+//
+// A cell that does not state W >= concurrency and >= 3 repetitions keeps the fact blocking.
+func (c *scoreCell) benchWarmupCoversJIT() string {
+	if score.BaseSource(c.Measured.Source) != score.SourceVLLMCI || c.protocol() != protoRepetitions {
+		return ""
+	}
+	if c.NumWarmups <= 0 || c.NumWarmups < c.Concurrency || c.Repetitions < 3 {
+		return ""
+	}
+	return "its own workload states num_warmups=" + strconv.Itoa(c.NumWarmups) + " >= concurrency " + strconv.Itoa(c.Concurrency) +
+		" and repetitions=" + strconv.Itoa(c.Repetitions) + " (perf-eval a685abb workloads/*_h200.yaml vllm_bench.configs; `--num-warmups` runs before each " +
+		"repetition: serve.py:982-1018@3b3ffc97), so every warm-up shape compiles before the timed phase and a compile left to rep 1 cannot move " +
+		"the per-metric median of the repetitions (lib/aggregate_perf.py:47)"
+}
+
 // classifyStartupFacts reclassifies the cell's start-up-only facts as irrelevant where the
 // analysis holds. Only an entry the translator left unexpressible is changed.
 func (c *scoreCell) classifyStartupFacts(d *score.Diff) {
@@ -97,6 +129,12 @@ func (c *scoreCell) classifyStartupFacts(d *score.Diff) {
 		}
 		why := c.deepGEMMWarmupIdle()
 		if why == "" {
+			if w := c.benchWarmupCoversJIT(); w != "" {
+				e.Class, e.Gap = score.ClassIrrelevant, ""
+				e.Reason = "'skip' leaves a DeepGEMM kernel to JIT-compile at first use (kernel_warmup.py:373-382, deep_gemm_warmup.py:206-214@3b3ffc97), " +
+					"and " + w
+				continue
+			}
 			e.Reason += "; the warm-up has targets in this model, so 'skip' can leave a DeepGEMM kernel to JIT-compile inside a timed phase, " +
 				"and no server log of a CI perf-eval run exists to show whether it did (perf-eval lib/ingest_perf.py ingests benchmark metrics only)"
 			e.Gap = "a first-use JIT compile in the timed phase (BLIS prices compiled kernels only)"

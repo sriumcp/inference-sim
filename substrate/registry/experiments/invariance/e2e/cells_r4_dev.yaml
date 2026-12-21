@@ -11,6 +11,8 @@
   isl: 8192
   osl: 1024
   concurrency: 128
+  num_warmups: 128
+  repetitions: 3
   num_prompts: 512
   range_ratio: 0.0
   seed: 0
@@ -105,6 +107,8 @@
   isl: 8192
   osl: 1024
   concurrency: 128
+  num_warmups: 128
+  repetitions: 3
   num_prompts: 512
   range_ratio: 0.0
   seed: 0
@@ -173,6 +177,8 @@
   isl: 8192
   osl: 1024
   concurrency: 128
+  num_warmups: 128
+  repetitions: 3
   num_prompts: 512
   range_ratio: 0.0
   seed: 0
@@ -298,6 +304,8 @@
   isl: 8192
   osl: 1024
   concurrency: 128
+  num_warmups: 128
+  repetitions: 3
   num_prompts: 512
   range_ratio: 0.0
   seed: 0
@@ -365,6 +373,8 @@
   isl: 8192
   osl: 1024
   concurrency: 128
+  num_warmups: 128
+  repetitions: 3
   num_prompts: 512
   range_ratio: 0.0
   seed: 0
@@ -436,6 +446,8 @@
   isl: 8192
   osl: 1024
   concurrency: 128
+  num_warmups: 128
+  repetitions: 3
   num_prompts: 512
   range_ratio: 0.0
   seed: 0
@@ -504,6 +516,8 @@
   isl: 8192
   osl: 1024
   concurrency: 128
+  num_warmups: 128
+  repetitions: 3
   num_prompts: 512
   range_ratio: 0.0
   seed: 0
@@ -573,6 +587,8 @@
   isl: 8192
   osl: 1024
   concurrency: 128
+  num_warmups: 128
+  repetitions: 3
   num_prompts: 256
   range_ratio: 0.0
   seed: 0
