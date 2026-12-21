@@ -148,6 +148,28 @@ The sign is opposite to the law's.
 - Cycle-scoped θ does not reinstate the cw rows. They stay excluded under rule 6.
 - No second host scope comes from cw. Amendment 6 is unchanged on this point; no amendment is needed.
 
+**Correction (exp/r4-cw): the sign above is inverted, and the 1/clock law holds.**
+- The residual is r = log(sim/measured) (`triage.py`, the `"r"` of each row). A positive r means blis predicts
+  *slower* than measured. So the cw host-critical rows run about 1.42× **faster** than predicted, not slower.
+- **Host-share-adjusted ratio.** exp(-(r_cw − r̃_dgxc)/h) over the 13 cw DeepSeek-V4 host rows (h ≥ 0.5), with
+  r̃_dgxc the median of the dgxc host rows: median **0.73** (off) / **0.72** (on). The base-to-base law
+  predicts 0.75.
+- **Blis-free check.** Same image, TP/EP/DPA, spec, ISL/OSL and concurrency on both clusters (InferenceX
+  history API joined to `hardware_map.json` recorded runners): DeepSeek-V4 v0.20.1 DEP8-MTP, 4 pairs, cw/dgxc
+  median TTFT 0.79, ITL 1.08. MiniMax-M2.5 v0.22.0 TP4, 8 pairs: TTFT 0.76, ITL 0.99. The eager prefill path is
+  faster on cw; the CUDA-graph decode path is unchanged.
+- **Like-for-like diff (dev cells, server logs and launchers at e5f395ef / 1ce6f5be).** Identical: image, vLLM
+  version, non-default args, compilation config (mode NONE, FULL_DECODE_ONLY), MoE backend (Marlin MXFP4),
+  linear kernel, NCCL 2.28.9, bench script (`dsv4_fp8_h200.sh`), client (`run_benchmark_serving` on localhost,
+  in the server container), num_prompts = 10·conc, warm-up. Different but off the measured path: checkpoint FS
+  (NFS vs VIRTIOFS), TileLang JIT cache (startup only), Slurm `--exclusive` (dgxc only; TP8 takes the node).
+  Not recorded on either: driver on cw, GPU clocks and power limits, NVLink topology.
+- **Classification: (b).** A host-CPU difference blis should model. Scope: the host terms (t_host, t_pyop,
+  t_frame) under a per-host-CPU key (Xeon 8562Y+ bare metal vs Xeon 8468 VM), converted at published base
+  clock. Not fitted. Rule 6's exclusion reason (sign opposite to the law) no longer holds.
+- **Other families on cw.** gpt-oss-120b (44 rows, all GPU-critical): median r +0.111 vs +0.036 on dgxc
+  (off), +0.016 vs 0.000 (on). MiniMax-M2.5 (8 GPU rows): −0.086 vs −0.026. Neither shows the host excess.
+
 ### 0.4 Amendment 7 (committed e6fa8a4c7, before any host fit)
 
 - Amendment 7 adds the layered-only tokenize `HostCPU` term being introduced on exp/r4-hostlow, which follows
