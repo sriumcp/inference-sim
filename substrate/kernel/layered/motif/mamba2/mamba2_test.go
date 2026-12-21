@@ -125,7 +125,7 @@ func TestStatePassingChainsOverItsSerialRun(t *testing.T) {
 // GIVEN the family's tag WHEN it is read back THEN it names the kernel, and a flag word carrying
 // another family's tag on the shared rows (bits 8-15 or 24-31) names none of the family's.
 func TestTheTagNamesOneKernelAndNeverAnotherFamilys(t *testing.T) {
-	for k := KernelConvFwd; k <= KernelGatedNorm; k++ {
+	for k := KernelConvFwd; k <= lastKernel; k++ {
 		if got, ok := KernelOf(Tag(k) | motifs.FlagGraph); !ok || got != k {
 			t.Fatalf("kernel %d read back as %d, %v", k, got, ok)
 		}
@@ -138,7 +138,7 @@ func TestTheTagNamesOneKernelAndNeverAnotherFamilys(t *testing.T) {
 	if _, ok := KernelOf(0); ok {
 		t.Fatal("no tag named a kernel")
 	}
-	if _, ok := KernelOf(uint32(KernelGatedNorm-KernelConvFwd+2) << TagShift); ok {
+	if _, ok := KernelOf(uint32(lastKernel-KernelConvFwd+2) << TagShift); ok {
 		t.Fatal("a tag past the family named a kernel")
 	}
 }
@@ -201,6 +201,46 @@ func TestTheGatedNormPacksRowsPerProgram(t *testing.T) {
 		}
 		if want := float64(c.m*n*g*bf16*3 + c.m*g*f32); !near(w.HBM, want) {
 			t.Errorf("M %d: %v bytes, want %v", c.m, w.HBM, want)
+		}
+	}
+}
+
+// GIVEN a verify of t rows a request (Groups 1: each row's state and conv window written to the
+// intermediate buffers) WHEN it is costed beside the same rows run as one update writing the cache once
+// (Groups 0) THEN it moves exactly t-1 more fp32 states (H·P·S) and t-1 more bf16 windows (C·(W-1)) a
+// request, on the same programs; and the commit's scatters move each (request, layer) entry once read
+// and once written, over ceil(n/1024) programs an entry, linear in requests and layers.
+func TestAVerifyWritesEveryRowsStateAndTheCommitScattersEachOnce(t *testing.T) {
+	const p, st, h, g, c, w = 64, 128, 16, 1, 16*64 + 2*128, 4
+	ssuIn := facts.Instance{Kernel: KernelSSU, Tile: [3]uint16{8}, Warps: 1}
+	convIn := facts.Instance{Kernel: KernelConvUpdate, Warps: 4}
+	for _, b := range []int64{1, 7} {
+		for _, tk := range []int64{1, 2, 4} {
+			s0 := cost(t, ssuIn, motif.Shape{M: b, N: h, K: g, Batch: tk, Wide: [3]int64{p, st}})
+			s1 := cost(t, ssuIn, motif.Shape{M: b, N: h, K: g, Batch: tk, Groups: 1, Wide: [3]int64{p, st}})
+			if d := s1.HBM - s0.HBM; !near(d+1, float64((tk-1)*b*h*p*st*f32)+1) || s1.Grid != s0.Grid {
+				t.Errorf("state update b %d t %d: %v more bytes, want %d; grid %v vs %v", b, tk, d, (tk-1)*b*h*p*st*f32, s1.Grid, s0.Grid)
+			}
+			c0 := cost(t, convIn, motif.Shape{M: b, N: c, K: w, Batch: tk})
+			c1 := cost(t, convIn, motif.Shape{M: b, N: c, K: w, Batch: tk, Groups: 1})
+			if d := c1.HBM - c0.HBM; !near(d+1, float64((tk-1)*b*c*(w-1)*bf16)+1) || c1.Grid != c0.Grid {
+				t.Errorf("conv update b %d t %d: %v more bytes, want %d", b, tk, d, (tk-1)*b*c*(w-1)*bf16)
+			}
+		}
+	}
+	for _, k := range []struct {
+		id facts.KernelID
+		n  int64
+		el float64
+	}{{KernelStateScatter, h * p * st, f32}, {KernelConvScatter, c * (w - 1), bf16}} {
+		in := facts.Instance{Kernel: k.id, Warps: 4}
+		for _, b := range []int64{1, 5} {
+			for _, layers := range []int64{1, 40} {
+				x := cost(t, in, motif.Shape{M: b, N: k.n, K: layers})
+				if !near(x.HBM, 2*float64(b*layers*k.n)*k.el) || x.Grid != float64(b*layers*((k.n+1023)/1024)) {
+					t.Errorf("kernel %d b %d layers %d: %v bytes over %v programs", k.id, b, layers, x.HBM, x.Grid)
+				}
+			}
 		}
 	}
 }

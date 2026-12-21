@@ -799,3 +799,104 @@ func TestVerifiesPriceTheSameListedOrByWidthTotals(t *testing.T) {
 		}
 	}
 }
+
+// contextSeen is the stand-in operators, recording the shape each context call was given.
+type contextSeen struct {
+	*lt.Ops
+	seen []op.Shape
+}
+
+func (o *contextSeen) Context(l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
+	cp := *s
+	cp.Prefill = slices.Clone(s.Prefill)
+	o.seen = append(o.seen, cp)
+	return o.Ops.Context(l, s, dst)
+}
+
+// GIVEN a chain of 3 drafts whose first pass runs over the scheduled tokens, and a step of verifies
+// beside a prefill finishing its prompt and one that does not WHEN the step is priced THEN the target
+// pass and the drafter's first pass read the target's rows, and every later pass reads the drafting
+// requests alone as one-row decoders at their context after the step: under PassRequestsSampling the
+// verifiers and the finished prefill, under PassRequestsAll every request (the standard core's
+// priceDraft); and the core's shape is the target's again after the step.
+func TestTheDraftersLaterPassesReadTheDraftingRequests(t *testing.T) {
+	for _, pr := range []plan.PassRequests{plan.PassRequestsSampling, plan.PassRequestsAll} {
+		p := lt.Model(4, 1)
+		p.Drafts = plan.DraftPolicy{Chain: 3, FirstPassRows: plan.FirstPassScheduled, PassRequests: pr}
+		p.DraftLayers = p.Layers[:3]
+		rec := &contextSeen{Ops: lt.NewOps(p, lt.All)}
+		in := inputsFor(t, p)
+		in.Layers.Ops = rec
+		c, err := New(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reqs := []kernel.ReqShape{
+			{Scheduled: 4, Computed: 5000, PromptLen: 4000}, {Scheduled: 4, Computed: 700, PromptLen: 600},
+			{Scheduled: 100, Computed: 800, PromptLen: 900},  // finishes its prompt
+			{Scheduled: 300, Computed: 200, PromptLen: 9000}, // does not
+		}
+		wantN, wantCtx := 3, int64(5004+1+704+1+900+1)
+		if pr == plan.PassRequestsAll {
+			wantN, wantCtx = 4, wantCtx+500+1
+		}
+		c.StepTime(kernel.Batch{Reqs: reqs, DecodeThreshold: 4})
+		passes := map[int]bool{}
+		for _, s := range rec.seen {
+			passes[s.Pass] = true
+			if s.Pass <= 1 {
+				if len(s.Prefill) != len(reqs) || s.Requests != len(reqs) {
+					t.Fatalf("%s pass %d read %d listed rows for %d requests", pr, s.Pass, len(s.Prefill), s.Requests)
+				}
+				continue
+			}
+			if len(s.Prefill) != 0 || s.Verifies.Count != 0 || s.Decodes.Count != wantN || s.Decodes.Context != wantCtx || s.Requests != wantN {
+				t.Fatalf("%s pass %d read %+v (requests %d), want %d drafting at context %d", pr, s.Pass, s.Decodes, s.Requests, wantN, wantCtx)
+			}
+		}
+		if !passes[0] || !passes[1] || !passes[3] {
+			t.Fatalf("%s: passes seen %v", pr, passes)
+		}
+		if len(c.shape.Prefill) != len(reqs) || c.shape.Requests != len(reqs) {
+			t.Fatalf("%s: the shape after the step is not the target's: %+v", pr, c.shape)
+		}
+	}
+}
+
+// GIVEN a speculating plan WHEN a step verifies (listed, or by width totals with the drafter's pass
+// stated by DecodeTotals.Draft) beside prefills THEN the operators are told every verified row is
+// sampled and one row of every other request, and the drafting requests; a plan that does not
+// speculate is told neither.
+func TestTheOperatorsAreToldTheSampledRowsAndTheDraftingRequests(t *testing.T) {
+	seen := func(p *plan.PoolPlan, b kernel.Batch) op.Counts {
+		rec := &countsSeen{Ops: lt.NewOps(p, lt.All)}
+		in := inputsFor(t, p)
+		in.Layers.Ops = rec // a fresh core: its counts memo is empty
+		c, err := New(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.StepTime(b)
+		return rec.seen[0]
+	}
+	p := lt.Model(4, 1)
+	p.Drafts = plan.DraftPolicy{Chain: 3, FirstPassRows: plan.FirstPassScheduled, PassRequests: plan.PassRequestsSampling}
+	p.DraftLayers = p.Layers[:3]
+	prefill := []kernel.ReqShape{{Scheduled: 100, Computed: 800, PromptLen: 900}, {Scheduled: 300, Computed: 200, PromptLen: 9000}}
+	verify := kernel.ReqShape{Scheduled: 4, Computed: 5000, PromptLen: 4000}
+	var tot kernel.DecodeTotals
+	tot.AddRows(5000, 4, nil)
+	tot.AddRows(5000, 4, nil)
+	tot.Draft = &kernel.DecodeTotals{Count: 2, Context: 2 * 5005, Longest: 5005}
+	for name, b := range map[string]kernel.Batch{
+		"listed": {Reqs: append([]kernel.ReqShape{verify, verify}, prefill...), DecodeThreshold: 4},
+		"totals": {Reqs: prefill, Decodes: tot, DecodeThreshold: 4},
+	} {
+		if got := seen(p, b); got.SampledRows != 10 || got.DraftRequests != 3 {
+			t.Fatalf("%s: sampled %d drafting %d, want 10 and 3", name, got.SampledRows, got.DraftRequests)
+		}
+	}
+	if got := seen(lt.Model(4, 1), kernel.Batch{Reqs: prefill, DecodeThreshold: 4}); got.SampledRows != 0 || got.DraftRequests != 0 {
+		t.Fatalf("no speculation: sampled %d drafting %d", got.SampledRows, got.DraftRequests)
+	}
+}

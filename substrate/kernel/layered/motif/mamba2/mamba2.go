@@ -41,7 +41,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 )
 
-// The family's kernels (KernelIDs 150-159).
+// The family's kernels (KernelIDs 150-161).
 const (
 	KernelConvFwd     facts.KernelID = 150 // _causal_conv1d_fwd_kernel (prefill)
 	KernelConvUpdate  facts.KernelID = 151 // _causal_conv1d_update_kernel (decode)
@@ -53,6 +53,12 @@ const (
 	KernelStateVarlen facts.KernelID = 157 // _chunk_state_varlen_kernel (SGLang's final states)
 	KernelSSU         facts.KernelID = 158 // selective_state_update
 	KernelGatedNorm   facts.KernelID = 159 // _layer_norm_fwd_1pass_kernel, gated RMSNorm
+	// The commit of a verify's accepted states, one launch over every Mamba layer
+	// (kernels/ops/mamba/mamba_state_scatter_triton.py@c4af57ff).
+	KernelStateScatter facts.KernelID = 160 // fused_mamba_state_scatter_with_mask
+	KernelConvScatter  facts.KernelID = 161 // fused_conv_window_scatter_multi
+
+	lastKernel = KernelConvScatter
 )
 
 // TagShift is where Tag puts the kernel in Shape.Flags (bits 16-23).
@@ -68,7 +74,7 @@ func KernelOf(flags uint32) (facts.KernelID, bool) {
 		return 0, false
 	}
 	t := (flags >> TagShift) & 0xff
-	if t == 0 || t > uint32(KernelGatedNorm-KernelConvFwd+1) {
+	if t == 0 || t > uint32(lastKernel-KernelConvFwd+1) {
 		return 0, false
 	}
 	return KernelConvFwd + facts.KernelID(t) - 1, true
@@ -98,8 +104,9 @@ const (
 	maxCTAs          = 32   // resident CTAs per SM
 	warpThreads      = 32
 	bf16, f32        = 2, 4
-	scalarsPerToken  = 2 // dt_out and dA_cumsum, fp32, per (token, head)
-	twoOps           = 2 // a multiply-add is two operations
+	scalarsPerToken  = 2    // dt_out and dA_cumsum, fp32, per (token, head)
+	twoOps           = 2    // a multiply-add is two operations
+	scatterBlock     = 1024 // BLOCK_SIZE of the commit kernels (mamba_state_scatter_triton.py:391,727)
 )
 
 // f64 is x as a float: a count fixed by the launch geometry, converted at run time so no numeric constant
@@ -126,7 +133,8 @@ func unit(grid, warps, tc, cc, sfu, hbm, l2 int64) motif.Work {
 //	ConvFwd     M prefill tokens, N channels C, K conv width W, Batch token blocks launched (programs
 //	            along the tokens), Groups token blocks with work, Wide[0] sequences, Wide[1] sequences
 //	            with a prefix
-//	ConvUpdate  M requests, N channels C, K conv width W
+//	ConvUpdate  M requests, N channels C, K conv width W, Batch tokens a request (0: one), Groups 1 when
+//	            each token's window goes to the intermediate buffer and the state is left (a verify)
 //	Cumsum      M chunks, N heads H, K chunk size L, Batch tokens
 //	ChunkState  M chunks, N heads H, K chunk size L, Batch groups G, Wide P, S
 //	StatePass   M chunks, N heads H, K the longest serial run of chunks, Batch the programs' batch axis,
@@ -134,7 +142,10 @@ func unit(grid, warps, tc, cc, sfu, hbm, l2 int64) motif.Work {
 //	Bmm         M chunks, N groups G, K chunk size L, Wide[1] S
 //	ChunkScan   M chunks, N heads H, K chunk size L, Batch groups G, Wide P, S
 //	StateVarlen M sequences, N heads H, K tail tokens summed over the sequences, Batch groups G, Wide P, S
-//	SSU         M requests, N heads H, K groups G, Wide P, S
+//	SSU         M requests, N heads H, K groups G, Wide P, S, Batch tokens a request (0: one), Groups 1
+//	            when each token's state goes to the intermediate buffer and the state is left (a verify)
+//	StateScatter M requests, N state elements a layer (H·P·S, fp32), K layers
+//	ConvScatter  M requests, N window elements a layer (C·(W-1), bf16), K layers
 //	GatedNorm   M tokens, N the group width, K groups
 //
 // Instances (Layer 4): ChunkState, Bmm and ChunkScan Tile (BLOCK_M, BLOCK_N, BLOCK_K) and Warps;
@@ -158,15 +169,33 @@ func convFwd(s motif.Shape) (motif.Work, error) {
 }
 
 func convUpdate(s motif.Shape) (motif.Work, error) {
-	b, c, w := max(s.M, 1), s.N, s.K
-	if c <= 0 || w < 2 {
+	b, c, w, t := max(s.M, 1), s.N, s.K, max(s.Batch, 1)
+	if c <= 0 || w < 2 || s.Groups < 0 || s.Groups > 1 {
 		return motif.Work{}, fmt.Errorf("mamba2 conv update: shape %+v", s)
 	}
 	grid := b * motifs.Cdiv(c, convChannels)
-	hbm := b*c*bf16*2 + b*c*(w-1)*bf16*2 + c*w*bf16
-	u := unit(grid, normWarps, 0, convChannels*(twoOps*w+convExtra), convChannels*convSFU, hbm, hbm)
+	// each token's input read and output written; the window read once; written back once, or once
+	// per token into the intermediate buffer (a verify)
+	written := b * c * (w - 1) * bf16
+	if s.Groups == 1 {
+		written *= t
+	}
+	hbm := b*t*c*bf16*2 + b*c*(w-1)*bf16 + written + c*w*bf16
+	u := unit(grid, normWarps, 0, t*convChannels*(twoOps*w+convExtra), t*convChannels*convSFU, hbm, hbm)
 	u.UGdep = 2
 	return u, nil
+}
+
+// scatter is a commit kernel: per (request, layer) entry of n elements of el bytes, read from the
+// accepted step's slot and written to the cache, in programs of scatterBlock elements.
+func scatter(s motif.Shape, el int64) (motif.Work, error) {
+	b, n, layers := s.M, s.N, s.K
+	if b <= 0 || n <= 0 || layers <= 0 {
+		return motif.Work{}, fmt.Errorf("mamba2 state commit: shape %+v", s)
+	}
+	grid := b * layers * motifs.Cdiv(n, scatterBlock)
+	hbm := 2 * b * layers * n * el
+	return unit(grid, normWarps, 0, 0, 0, hbm, hbm), nil
 }
 
 func cumsum(inst facts.Instance, s motif.Shape) (motif.Work, error) {
@@ -299,11 +328,20 @@ func ssu(inst facts.Instance, s motif.Shape) (motif.Work, error) {
 	if err != nil || h <= 0 || g <= 0 || h%g != 0 || bm <= 0 || inst.Warps == 0 {
 		return motif.Work{}, fmt.Errorf("mamba2 state update: instance %+v, shape %+v: %v", inst, s, err)
 	}
+	if s.Groups < 0 || s.Groups > 1 {
+		return motif.Work{}, fmt.Errorf("mamba2 state update: shape %+v", s)
+	}
+	t := max(s.Batch, 1)
 	grid := motifs.Cdiv(p, bm) * b * h
 	state := b * h * p * st * f32
-	io := b * (h*p*bf16*2 + g*st*bf16*2 + h*f32*2)
-	l2 := state*2 + io + grid*st*bf16*2
-	u := unit(grid, int64(inst.Warps), 0, bm*st*ssuOps, bm+1, state*2+io, l2)
+	// the state read once; written back once, or once per token into the intermediate buffer (a verify)
+	written := state
+	if s.Groups == 1 {
+		written *= t
+	}
+	io := b * t * (h*p*bf16*2 + g*st*bf16*2 + h*f32*2)
+	l2 := state + written + io + t*grid*st*bf16*2
+	u := unit(grid, int64(inst.Warps), 0, t*bm*st*ssuOps, t*(bm+1), state+written+io, l2)
 	u.Dep = 2
 	return u, nil
 }
@@ -345,6 +383,10 @@ func launches(k facts.KernelID) motifs.Func {
 			w, err = stateVarlen(inst, s)
 		case KernelSSU:
 			w, err = ssu(inst, s)
+		case KernelStateScatter:
+			w, err = scatter(s, f32)
+		case KernelConvScatter:
+			w, err = scatter(s, bf16)
 		case KernelGatedNorm:
 			sms := int64(1)
 			if env != nil && env.SMs > 0 {
@@ -363,7 +405,7 @@ func launches(k facts.KernelID) motifs.Func {
 }
 
 func init() {
-	for k := KernelConvFwd; k <= KernelGatedNorm; k++ {
+	for k := KernelConvFwd; k <= lastKernel; k++ {
 		motifs.Register(k, launches(k))
 	}
 }

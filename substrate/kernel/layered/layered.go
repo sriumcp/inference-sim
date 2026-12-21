@@ -440,6 +440,11 @@ type Core struct {
 	gen        uint64
 	classSlots []classSlot
 	ctxTerms   []compose.Term
+	// drafts is the step's drafting requests as one-row decoders after the step (the drafter's
+	// passes past one over the scheduled tokens read them); target keeps the target's Decodes,
+	// Prefill and Verifies (targetShape) while a drafter pass reads drafts.
+	drafts      kernel.DecodeTotals
+	targetShape op.Shape
 }
 
 // slot is one context problem position's last dispatch choice: a steady run asks the same.
@@ -492,6 +497,7 @@ func (c *Core) StepEstimateInto(b kernel.Batch, e *kernel.StepEstimate) {
 		for _, g := range b.groups {
 			ss := &tk.segs[g.rep]
 			c.prog.AddSegmentLanes(&tk.sums, g.rep)
+			c.passShape(ss.pass)
 			for j, ent := range ss.seg.context {
 				for m := 0; m < max(ss.micros, 1); m++ {
 					c.shape.Pass, c.shape.Microbatch, c.shape.Microbatches = ss.pass, m, ss.micros
@@ -501,6 +507,7 @@ func (c *Core) StepEstimateInto(b kernel.Batch, e *kernel.StepEstimate) {
 			c.prog.EndSegmentTimes(g.n)
 		}
 	}
+	c.passShape(0)
 	c.shape.Pass, c.shape.Microbatch, c.shape.Microbatches = 0, 0, 0
 	c.comp.EstimateInto(&c.prog, worse(c.theta.TrustOf(c.used), c.surface), e)
 }
@@ -561,6 +568,7 @@ func (c *Core) read(b kernel.Batch) {
 	if b.TailFrom == 0 {
 		tail = 0
 	}
+	c.readDrafts(b)
 	padded := tokens + b.PadTokens
 	sms := b.SMBudget
 	if sms <= 0 {
@@ -569,13 +577,70 @@ func (c *Core) read(b kernel.Batch) {
 	c.shape = op.Shape{
 		Counts: op.Counts{Tokens: tokens, Padded: padded, Requests: len(b.Reqs) + b.Decodes.Count,
 			PadTokens: b.PadTokens, GroupTokens: b.GroupTokens, GroupAlikeTokens: b.GroupAlikeTokens, ExpertRankTokens: b.ExpertRankTokens,
-			DraftPaddedTokens: b.DraftPaddedTokens, SkipDrafts: b.SkipDrafts,
+			DraftPaddedTokens: b.DraftPaddedTokens, SkipDrafts: b.SkipDrafts, DraftRequests: c.drafts.Count, SampledRows: c.sampledRows(b),
 			TailFrom: b.TailFrom, TailTokens: tail, TailPadTokens: b.TailPadTokens, SMBudget: b.SMBudget,
 			Launch: c.launchOf(b, padded), LaunchDelta: c.launchDelta(padded)},
 		DecodeThreshold: b.DecodeThreshold, Decodes: d, Prefill: c.prefill, Verifies: v,
 	}
 	c.env = motif.Env{Chip: c.in.Chip, Fabric: c.in.Fabric, SMs: sms}
 	c.ctx = dispatch.Ctx{Launch: c.shape.Launch, SMs: int32(sms), Options: c.in.Options}
+	c.targetShape = c.shape
+}
+
+// readDrafts sets c.drafts to the requests the drafter's passes run for, one row each at its
+// context after the step (the standard core's priceDraft, substrate/kernel/draft.go): the
+// decoders stated by totals through their drafter's pass (DecodeTotals.Draft), and each listed
+// request with context, unless the plan says only sampling requests draft
+// (plan.PassRequestsSampling) and its prompt is unfinished.
+func (c *Core) readDrafts(b kernel.Batch) {
+	c.drafts = kernel.DecodeTotals{}
+	if !c.in.Plan.Drafts.Enabled() {
+		return
+	}
+	if d := b.Decodes.Draft; d != nil {
+		c.drafts = kernel.DecodeTotals{Count: d.Count, Context: d.Context, Longest: d.Longest}
+	} else if b.Decodes.Count > 0 {
+		c.drafts = kernel.DecodeTotals{Count: b.Decodes.Count, Context: b.Decodes.Context + int64(b.Decodes.Count), Longest: b.Decodes.Longest + 1}
+	}
+	all := c.in.Plan.Drafts.PassRequests == plan.PassRequestsAll
+	for _, r := range b.Reqs {
+		ctx := r.Computed + r.Scheduled
+		if ctx <= 0 || (!all && r.PromptLen > 0 && ctx < r.PromptLen) {
+			continue
+		}
+		c.drafts.Add(ctx+1, nil)
+	}
+}
+
+// sampledRows is the rows the target's head samples under speculation: every row of a verify (the
+// verifies stated by width totals, and each listed request scheduling more than one row on a finished
+// prompt), one row for every other request; 0 when the plan does not speculate.
+func (c *Core) sampledRows(b kernel.Batch) int {
+	if !c.in.Plan.Drafts.Enabled() {
+		return 0
+	}
+	n := b.Decodes.Count * b.Decodes.RowWidth()
+	for _, r := range b.Reqs {
+		if r.Scheduled > 1 && r.PromptLen > 0 && r.Computed >= r.PromptLen {
+			n += r.Scheduled
+		} else {
+			n++
+		}
+	}
+	return n
+}
+
+// passShape sets the context shape a pass reads: the target's for the target (pass 0) and for a
+// drafter's first pass over the scheduled tokens (plan.FirstPassScheduled), else the drafting
+// requests as one-row decoders (c.drafts).
+func (c *Core) passShape(pass int) {
+	if pass == 0 || pass == 1 && c.in.Plan.Drafts.FirstPassRows == plan.FirstPassScheduled {
+		c.shape.Decodes, c.shape.Prefill, c.shape.Verifies = c.targetShape.Decodes, c.targetShape.Prefill, c.targetShape.Verifies
+		c.shape.Requests = c.targetShape.Requests
+		return
+	}
+	c.shape.Decodes, c.shape.Prefill, c.shape.Verifies = c.drafts, nil, kernel.DecodeTotals{}
+	c.shape.Requests = c.drafts.Count
 }
 
 // launchOf is how the plan's graph policy launches a step of b (plan.GraphPolicy): a uniform

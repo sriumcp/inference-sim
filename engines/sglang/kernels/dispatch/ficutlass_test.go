@@ -84,7 +84,7 @@ func TestFICutlassRowNamesItsKernelByKind(t *testing.T) {
 // WHEN the rule answers
 // THEN each tagged problem runs the kernel its tag names, and the untagged one is refused.
 func TestMamba2RuleRunsTheTaggedKernel(t *testing.T) {
-	for k := mm2.KernelConvFwd; k <= mm2.KernelGatedNorm; k++ {
+	for k := mm2.KernelConvFwd; k <= mm2.KernelConvScatter; k++ {
 		var q dispatch.Query
 		q.Desc.Shape.Flags = mm2.Tag(k)
 		if got := choose(t, mamba2, &q).Kernel; got != k {

@@ -3,10 +3,13 @@
 package lower
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/inference-sim/inference-sim/engines/sglang/config"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/deployment"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
 )
 
@@ -163,3 +166,119 @@ func TestAMoEOnlyLayerTurnsTheSM90PrefillGraphOff(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN Nemotron-3-Super on the H200 under SGLang's MTP (EAGLE, 3 steps, topk 1, 4 draft tokens) WHEN it is
+// lowered THEN the plan states the drafter's forward (NemotronHForCausalLMMTP: the shared embedding, the
+// two start norms, eh_proj, the speculator's attention and MoE layers, the shared head and a greedy
+// sample, never a Mamba2 mixer) and one commit of the verified Mamba state over every Mamba layer; the
+// same deployment without speculation states neither; and a tree (topk above 1), which the drafter
+// forward does not lower, is refused by name.
+func TestNemotronSuperMTPStatesItsDrafterAndTheStateCommit(t *testing.T) {
+	base := "mem_fraction_static: 0.75\ndisable_radix_cache: true\n"
+	spec := func(topk, tokens int) string {
+		return base + "speculative_algorithm: EAGLE\nspeculative_num_steps: 3\nspeculative_eagle_topk: " +
+			itoa(topk) + "\nspeculative_num_draft_tokens: " + itoa(tokens) + "\n"
+	}
+	lower := func(engine string) (*plan.PoolPlan, error) {
+		d := pool(t, 8, engine)
+		d.Pricing = &deployment.Pricing{Core: deployment.PricingLayered}
+		low, err := Pool(PoolInput{Deployment: d, Model: catalogGraph(t, "nemotron-3-super-120b-a12b-bf16"), Chip: chipFile(t, "h200")})
+		if err != nil {
+			return nil, err
+		}
+		return &low.Plan, nil
+	}
+	commits := func(p *plan.PoolPlan) (n, layers int) {
+		for _, l := range p.Forward {
+			if l.Role == plan.RoleMamba2Commit {
+				n, layers = n+1, l.Shape.Experts
+			}
+		}
+		return n, layers
+	}
+	p, err := lower(spec(1, 4))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Drafts.Chain != 3 || p.Drafts.FirstPassRows != plan.FirstPassScheduled {
+		t.Fatalf("drafts %+v", p.Drafts)
+	}
+	roles := map[string]int{}
+	for _, l := range p.DraftLayers {
+		if l.Role == "" {
+			t.Fatalf("a drafter entry states no role: %+v", l)
+		}
+		roles[l.Role]++
+	}
+	for _, r := range []string{plan.RoleEmbedding, plan.RoleLinear, plan.RoleLMHead, plan.RoleGreedySampler} {
+		if roles[r] == 0 {
+			t.Errorf("the drafter has no %s entry: %v", r, roles)
+		}
+	}
+	if roles[plan.RoleFinalNorm] < 2 || roles[plan.RoleMamba2Core] != 0 {
+		t.Errorf("the drafter's norms %d and Mamba2 mixers %d, want the two start norms and none", roles[plan.RoleFinalNorm], roles[plan.RoleMamba2Core])
+	}
+	if n, layers := commits(p); n != 1 || layers != 40 {
+		t.Errorf("%d commits over %d layers, want one over the 40 Mamba layers", n, layers)
+	}
+	q, err := lower(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := commits(q); n != 0 || len(q.DraftLayers) != 0 {
+		t.Errorf("without speculation: %d commits, %d drafter entries", n, len(q.DraftLayers))
+	}
+	for _, bad := range []string{spec(2, 4)} {
+		if _, err := lower(bad); err == nil {
+			t.Errorf("%q: lowered, want a named refusal", bad)
+		}
+	}
+}
+
+// GIVEN the resolved MTP deployment WHEN any one condition of the drafter forward's chain fails (an
+// algorithm other than EAGLE/NEXTN, draft tokens off steps + 1, a plan chain off the steps or a first pass
+// not over the scheduled rows, a speculator other than the checkpoint's MTP, multi-layer EAGLE) THEN
+// nemotronHDrafts declines it, and it accepts the deployment itself.
+func TestNemotronHDraftsAcceptsTheCheckpointsMTPChainOnly(t *testing.T) {
+	d := pool(t, 8, "mem_fraction_static: 0.75\ndisable_radix_cache: true\nspeculative_algorithm: EAGLE\nspeculative_num_steps: 3\n"+
+		"speculative_eagle_topk: 1\nspeculative_num_draft_tokens: 4\n")
+	d.Pricing = &deployment.Pricing{Core: deployment.PricingLayered}
+	in := PoolInput{Deployment: d, Model: catalogGraph(t, "nemotron-3-super-120b-a12b-bf16"), Chip: chipFile(t, "h200")}
+	low, err := Pool(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := Resolve(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !nemotronHDrafts(&res.Args, in.Model, &low.Plan) {
+		t.Fatal("the checkpoint's MTP chain is declined")
+	}
+	str := func(s string) *string { return &s }
+	num := func(n int) *int { return &n }
+	for name, mut := range map[string]func(a *config.ServerArgs, g *model.Graph, p *plan.PoolPlan){
+		"algorithm": func(a *config.ServerArgs, _ *model.Graph, _ *plan.PoolPlan) {
+			a.SpeculativeAlgorithm = str("STANDALONE")
+		},
+		"draft width": func(a *config.ServerArgs, _ *model.Graph, _ *plan.PoolPlan) { a.SpeculativeNumDraftTokens = num(6) },
+		"plan chain":  func(_ *config.ServerArgs, _ *model.Graph, p *plan.PoolPlan) { p.Drafts.Chain = 2 },
+		"first pass": func(_ *config.ServerArgs, _ *model.Graph, p *plan.PoolPlan) {
+			p.Drafts.FirstPassRows = plan.FirstPassPerRequest
+		},
+		"speculator": func(_ *config.ServerArgs, g *model.Graph, _ *plan.PoolPlan) {
+			sp := *g.Speculator
+			sp.Method = "eagle"
+			g.Speculator = &sp
+		},
+		"multi-layer": func(a *config.ServerArgs, _ *model.Graph, _ *plan.PoolPlan) { a.EnableMultiLayerEagle = true },
+	} {
+		a, g, p := res.Args, *in.Model, low.Plan
+		mut(&a, &g, &p)
+		if nemotronHDrafts(&a, &g, &p) {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }

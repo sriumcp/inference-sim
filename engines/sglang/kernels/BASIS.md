@@ -101,8 +101,9 @@ motif:
 
 `lower/forward_nemotron_h.go` lowers NemotronH on sm_90 at tensor parallelism alone, with the radix
 cache off, fa3, page size 1, bf16 KV, Triton Mamba over an fp32 state, `flashinfer_cutlass` experts
-and no speculative decoding (the MTP drafter and the Mamba state rollback are not lowered). Every
-other deployment is refused naming Layer 6. Assumptions:
+and either no speculative decoding or the checkpoint's own MTP drafter as an EAGLE/NEXTN chain at
+top-k 1 (`num_draft_tokens` = steps + 1, single-layer). Every other deployment is refused naming
+Layer 6. Assumptions:
 
 - The chunked scan's kernels (chunk state, bmm, chunk scan, state passing, cumsum) are autotuned on
   the head dims, so the process keeps the config fastest at its warm-up request; the rule takes the
@@ -121,3 +122,18 @@ other deployment is refused naming Layer 6. Assumptions:
 - Host actions are Kimi's, plus the hybrid backend's `_replay_metadata` on a graphed decode
   (`hybrid_linear_attn_backend.py:856-898`): {3 ops, 4 views, 18 frames}, counted from those lines.
   The prefill runs eager whole, so no piecewise pieces are stated.
+- MTP (EAGLE v2, `speculative/eagle_worker_v2.py`): the drafter (`models/nemotron_h_mtp.py`) is
+  `Plan.DraftLayers`, which the core runs `Drafts.Chain` times a step. The first pass is the draft
+  extend over the scheduled rows: 4 rows per verifying request, or the prompt rows of a prefill
+  step. The later passes run one row per drafting request at its graph bucket.
+  - The verify runs the Mamba conv and state updates over every row, with per-row intermediate
+    writes. One commit then scatters the accepted state and conv window over all 40 layers
+    (`mamba_state_scatter_triton.py`, kernel ids 160 and 161).
+  - The verify's head samples every row. The verify is priced as greedy: it uses the argmax
+    sampler and not the tree-verify kernel.
+  - On a batch-keyed graph, a verify of n requests runs bucket(n) x 4 rows.
+  - The draft passes on a prefill step follow the standard core's convention
+    (`substrate/kernel/draft.go`).
+  - Acceptance comes from the run (`--speculative-acceptance-length`).
+  - SGLang's speculative host actions (draft and verify input prep, the accept-length bookkeeping)
+    are not counted. The host chain is the plain decode's.

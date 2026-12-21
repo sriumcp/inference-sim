@@ -1133,7 +1133,7 @@ var ForwardRoles = []string{
 	RoleEagerHost, RoleMLAAttentionQV, RoleGreedySampler, RoleMoEDispatch, RoleMoECombine,
 	RoleGDNCore, RoleGDNStream,
 	RoleDPGather, RoleDPScatter,
-	RoleMamba2Core, RoleMamba2Norm,
+	RoleMamba2Core, RoleMamba2Norm, RoleMamba2Commit,
 }
 
 // The Forward roles.
@@ -1204,6 +1204,10 @@ const (
 	// output (Shape N the group width, K the groups on this rank).
 	RoleMamba2Core = "mamba2_core"
 	RoleMamba2Norm = "mamba2_norm"
+	// RoleMamba2Commit is the commit of a verify step's accepted Mamba2 states and conv windows into
+	// the cache, one launch each over every Mamba layer (Shape: Experts the Mamba layers, Heads,
+	// HeadDim, M the state size, N the conv channels, K the conv width, per rank).
+	RoleMamba2Commit = "mamba2_commit"
 )
 
 // HostCount is a number of host actions by class (EXPERIMENTAL, DESIGN_R4 Layer 6 and

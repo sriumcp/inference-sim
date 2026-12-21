@@ -285,13 +285,25 @@ Done:
   - L4 `fa3hopper` is shared by vLLM's fa3 rule and SGLang's GQA rule.
   - L6 `engines/sglang/lower/forward_nemotron_h.go`: 40 Mamba, 8 attention, 40 MoE layers; latent fc1/fc2
     replicated; routed experts, router and fc1 on the alternate stream; host counts plus the Mamba metadata.
-  Dev score (TTFT, latency, output throughput, %); MTP cells stay refused:
+  Dev score (TTFT, latency, output throughput, %):
 
   | Cell | Layered | Today |
   |---|---|---|
   | bs1 | −14.4, −6.3, +6.0 | −11.9, −9.2, +9.8 |
   | bs8 | −26.7, −3.6, −5.0 | −23.9, +2.4, −11.0 |
   | bs16 | −27.7, −2.3, −11.8 | −24.9, +6.6, −20.7 |
+  | mtp-bs1 | −15.5, −3.8, +1.7 | −13.4, −4.6, +3.1 |
+  | mtp-bs8 | −26.3, −5.5, −11.7 | −23.9, +1.4, −19.5 |
+  | mtp-bs16 | −26.9, −11.8, −8.5 | −24.4, −6.6, −15.3 |
+
+  The MTP drafter (EAGLE chain, topk 1) is lowered on the layered core:
+  - The drafter's forward is `Plan.DraftLayers`.
+  - The core gives the draft passes the drafting requests (`Counts.DraftRequests`). It also gives
+    the target's head every verified row (`Counts.SampledRows`).
+  - A verify runs the Mamba updates over every row, then commits the state (L3 ids 160-161).
+  - Acceptance comes from the cells' `acc_length`.
+  - GLM-4.6 MTP (#2456) is not covered: GLM is not lowered on the SGLang layered core, and there
+    is no GLM MTP dev cell.
 
   Noise floor 0.3%. Prefill 8192 is 107 ms (experts 41, linear 37, AR 37, Mamba 6); measured is about 150 ms a
   prefill. Kimi's layered TTFT is within +10%, so the gap is Nemotron's own. A profile is needed to place it.

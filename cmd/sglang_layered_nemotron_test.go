@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	latencykernel "github.com/inference-sim/inference-sim/substrate/kernel"
 
@@ -107,6 +108,10 @@ func TestSGLangLayeredNemotronPlanIsComplete(t *testing.T) {
 		if _, err := o.RowIn(ex, from[0], from[1]); err != nil {
 			t.Errorf("experts alias %v: %v", from, err)
 		}
+	}
+	// the bf16 FlashInfer CUTLASS experts' alias resolves on this plan (Kimi's states no such row)
+	if _, err := o.RowFor("flashinfer", "cutlass_fused_moe"); err != nil {
+		t.Errorf("the FlashInfer CUTLASS alias: %v", err)
 	}
 }
 
@@ -228,5 +233,46 @@ func TestSGLangLayeredNemotronHostAddsTheMambaMetadata(t *testing.T) {
 	}
 	if n.Pieces != 0 || n.PieceGlue != (plan.HostCount{}) {
 		t.Errorf("pieces %d, glue %+v", n.Pieces, n.PieceGlue)
+	}
+}
+
+const sglLayeredNemotronMTP = "nemotron-3-super-bf16-h200-tp8-sglang-mtp.yaml"
+
+// GIVEN Nemotron-3-Super under SGLang's MTP (EAGLE chain of 3, 4-row verifies) on the layered core
+// WHEN verify steps of b requests are priced, listed and by width totals, beside the same deployment
+// without speculation
+// THEN each prices, listed and by totals alike (the fast path's spec width totals); a verify step costs
+// more than the plain one-token decode of the same requests (it verifies 4 rows, commits the Mamba state
+// and runs the drafter's 3 passes) and never less with more requests; and a prefill step costs at least
+// the plain one (the drafter's extend over the prompt rides on it).
+func TestSGLangLayeredNemotronMTPStepLaws(t *testing.T) {
+	_, _, l := sglangLayeredOf(t, sglLayeredNemotronMTP)
+	_, _, base := sglangLayeredOf(t, sglLayeredNemotron)
+	const ctx, w = 8400, 4
+	var prev time.Duration
+	for _, b := range []int{1, 2, 3, 8, 16, 32} {
+		var listed kernel.Batch
+		var tot kernel.DecodeTotals
+		for range b {
+			listed.Reqs = append(listed.Reqs, kernel.ReqShape{Scheduled: w, Computed: ctx, PromptLen: 8192})
+			tot.AddRows(ctx, w, nil)
+		}
+		e := l.StepTime(listed)
+		if e.Overlap <= 0 || e.Overlap > e.NoOverlap {
+			t.Fatalf("verify b %d: overlap %v, serial %v", b, e.Overlap, e.NoOverlap)
+		}
+		if got := l.StepTime(kernel.Batch{Decodes: tot}); got.Overlap != e.Overlap {
+			t.Fatalf("verify b %d: totals %v, listed %v", b, got.Overlap, e.Overlap)
+		}
+		if p := base.StepTime(decodeBatch(b, ctx)); e.Overlap <= p.Overlap {
+			t.Fatalf("verify b %d: %v, no more than the plain decode %v", b, e.Overlap, p.Overlap)
+		}
+		if e.Overlap < prev {
+			t.Fatalf("verify b %d: %v < fewer requests %v", b, e.Overlap, prev)
+		}
+		prev = e.Overlap
+	}
+	if s, p := l.StepTime(prefillBatch(8192)), base.StepTime(prefillBatch(8192)); s.Overlap < p.Overlap {
+		t.Fatalf("prefill: %v under the plain %v", s.Overlap, p.Overlap)
 	}
 }

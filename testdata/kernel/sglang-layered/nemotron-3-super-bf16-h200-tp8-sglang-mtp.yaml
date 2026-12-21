@@ -1,0 +1,17 @@
+# Nemotron-3 Super (BF16) with its MTP drafter (EAGLE, 3 steps, top-k 1) on one H200 node at tp 8 on SGLang, priced by the layered core (EXPERIMENTAL,
+# DESIGN_R4 §2): the deployment of SGLang's nightly static-batch cells. cmd/sglang_layered_test.go reads it.
+kind: Scenario
+name: nemotron-3-super-bf16-h200-tp8-sglang-mtp
+model: nemotron-3-super-120b-a12b-bf16
+engine: {kind: sglang}
+cluster: {hardware: h200, nodes: 1, gpus_per_node: 8}
+coefficients: [cost-model-primitives, cost-model-collectives, cost-model-host-overheads, cost-model-attention, cost-model-recurrent, cost-model-memory]
+---
+kind: Deployment
+name: nemotron-3-super-bf16-h200-tp8-sglang-mtp
+pricing: {core: layered}
+pools:
+  - role: colocated
+    nodes: 1
+    parallel: {tp: 8, pp: 1, dp: 1}
+    engine: {trust_remote_code: true, disable_radix_cache: true, speculative_algorithm: EAGLE, speculative_num_steps: 3, speculative_eagle_topk: 1, speculative_num_draft_tokens: 4, max_running_requests: 512, mem_fraction_static: 0.75}

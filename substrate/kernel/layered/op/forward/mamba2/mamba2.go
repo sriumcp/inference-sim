@@ -26,8 +26,14 @@
 //     With a prefix, the initial states are gathered first (torch.where over the cache rows, sg mamba.py:
 //     598-605; vl mamba_mixer2.py:933-940).
 //
-// Speculative verifies are not lowered (the drafter's state rollback is not priced): a step stating them
-// is refused.
+// Speculative verifies (a chain's Width rows a request on a computed context): the conv update and the state
+// update over every row of the request, each row's conv window and state written to the intermediate
+// buffers and the cache left for the commit (sg mamba.py:643-746, disable_state_update with
+// intermediate_states_buffer and cache_steps the draft tokens); in a full graph at the graph's padded
+// requests. A verify step carries no other rows (SGLang does not mix them); one that does is refused.
+// The commit (plan.RoleMamba2Commit) then scatters each request's accepted state and window into the
+// cache, one launch each over every Mamba layer (sg hybrid_linear_attn_backend.py:1644-1790,
+// scatter_mamba_states_after_mtp_verify; kernels/ops/mamba/mamba_state_scatter_triton.py:791-841).
 package mamba2
 
 import (
@@ -63,18 +69,50 @@ const (
 // token blocks launched and busy, and the tail tokens of each sequence's last chunk.
 type geometry struct {
 	Bd, T, B, Pre, Chunks, ScanChunks, Chain, Launched, Busy, Tail int64
+	// Vn verifies of Vw rows each (a verify step has no other rows)
+	Vn, Vw int64
 }
 
 func (g geometry) key() op.ContextKey {
+	if g.Vn > 0 {
+		return op.ContextKey{g.Vn, 0, -g.Vw} // B is never negative otherwise
+	}
 	return op.ContextKey{g.Bd, g.T, g.B, g.Pre, g.Chunks, g.ScanChunks, g.Chain, g.Launched, g.Busy, g.Tail}
 }
 
 type row struct{ n, c int64 }
 
+// verifiesOf counts the step's verifies: those stated by width totals and the listed requests verifying
+// (more than one row on a finished, stated prompt, which only a speculative verify schedules), all of one width
+// (a listed one of another width is left listed, so the step is refused).
+func verifiesOf(s *op.Shape) (n, w int64, listed int) {
+	n, w = int64(s.Verifies.Count), int64(s.Verifies.RowWidth())
+	if n == 0 {
+		w = 0
+	}
+	for _, r := range s.Prefill {
+		if r.Scheduled <= queryWidth || r.PromptLen <= 0 || r.Computed < r.PromptLen || r.CachedTokens != 0 || r.TailRows != 0 {
+			continue
+		}
+		if w == 0 {
+			w = int64(r.Scheduled)
+		}
+		if int64(r.Scheduled) == w {
+			n++
+			listed++
+		}
+	}
+	return n, w, listed
+}
+
 // geometryOf is the step's geometry under layout sglang (true) or vLLM's, chunk size l.
 func geometryOf(s *op.Shape, sglang bool, l int64) (geometry, error) {
-	if s.Verifies.Count > 0 {
-		return geometry{}, fmt.Errorf("layer 5 (operators): mamba2 core: %d speculative verifies are not lowered", s.Verifies.Count)
+	if vn, vw, listed := verifiesOf(s); vn > 0 {
+		if s.Decodes.Count > 0 || len(s.Prefill) > listed {
+			return geometry{}, fmt.Errorf("layer 5 (operators): mamba2 core: %d verifies beside %d decodes and %d other listed rows are not lowered",
+				vn, s.Decodes.Count, len(s.Prefill)-listed)
+		}
+		return geometry{Vn: vn, Vw: vw}, nil
 	}
 	var g geometry
 	g.Bd = int64(s.Decodes.Count)
@@ -196,6 +234,15 @@ func core(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Proble
 	gr := forward.GraphFlag(l, s.Launch)
 	r := o.Row(l)
 	wide := [3]int64{e.p, e.st}
+	if g.Vn > 0 {
+		b := g.Vn
+		if gr != 0 {
+			b = max(b, o.Padded(&s.Counts)/g.Vw) // a graph replays its captured requests
+		}
+		return append(dst,
+			tagged(r, dispatch.ProblemScan, mm2.KernelConvUpdate, motif.Shape{M: b, N: e.c, K: e.w, Batch: g.Vw, Groups: 1, Flags: gr}),
+			tagged(r, dispatch.ProblemScan, mm2.KernelSSU, motif.Shape{M: b, N: e.h, K: e.g, Batch: g.Vw, Groups: 1, Wide: wide, Flags: gr})), nil
+	}
 	if g.Bd > 0 {
 		b := g.Bd
 		if gr != 0 && g.T == 0 {
@@ -248,7 +295,7 @@ func key(_ *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, 
 		return op.ContextKey{}, false
 	}
 	k := g.key()
-	if g.T == 0 && forward.GraphFlag(l, s.Launch) != 0 {
+	if g.T == 0 && forward.GraphFlag(l, s.Launch) != 0 { // a verify's T slot is 0 too
 		k[1] = -1 - int64(s.Padded) // a graphed decode reads the padded rows (T is 0)
 	}
 	return k, true
@@ -284,7 +331,32 @@ func norm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Probl
 		motif.Shape{M: t, N: n, K: g, Flags: forward.GraphFlag(l, c.Launch)})), nil
 }
 
+// commit (plan.RoleMamba2Commit): after a verify step, each verifying request's accepted state and conv
+// window scattered from the intermediate buffers into the cache, one launch each over every Mamba layer.
+// Entry Shape: Experts the Mamba layers, Heads H, HeadDim P, M the state S, N the conv channels C, K the
+// conv width W (all on this rank). A step with no verify runs none.
+func commit(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
+	layers, h, p, st, c, w := int64(l.Shape.Experts), int64(l.Shape.Heads), int64(l.Shape.HeadDim), int64(l.Shape.M), int64(l.Shape.N), int64(l.Shape.K)
+	if layers <= 0 || h <= 0 || p <= 0 || st <= 0 || c <= 0 || w < 2 {
+		return dst, fmt.Errorf("layer 5 (operators): mamba2 commit entry (layer %d): shape %+v", l.Layer, l.Shape)
+	}
+	n, _, _ := verifiesOf(s)
+	if n == 0 {
+		return dst, nil
+	}
+	gr, r := forward.GraphFlag(l, s.Launch), o.Row(l)
+	return append(dst,
+		tagged(r, dispatch.ProblemCopy, mm2.KernelStateScatter, motif.Shape{M: n, N: h * p * st, K: layers, Flags: gr}),
+		tagged(r, dispatch.ProblemCopy, mm2.KernelConvScatter, motif.Shape{M: n, N: c * (w - 1), K: layers, Flags: gr})), nil
+}
+
+func commitKey(_ *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
+	n, _, _ := verifiesOf(s)
+	return op.ContextKey{n}, true
+}
+
 func init() {
 	forward.RegisterRole(plan.RoleMamba2Core, forward.Role{Context: core, Class: class, Key: key})
 	forward.RegisterRole(plan.RoleMamba2Norm, forward.Role{Counts: norm})
+	forward.RegisterRole(plan.RoleMamba2Commit, forward.Role{Context: commit, Class: class, Key: commitKey})
 }

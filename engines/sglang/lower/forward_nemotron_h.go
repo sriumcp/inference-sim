@@ -62,8 +62,9 @@ func lowerNemotronH(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip
 	switch {
 	case a.PpSize > 1 || a.AttnCpSize > 1 || par.AttnDPEnabled || par.AttnTPSize != tp:
 		return refuse(fmt.Sprintf("beyond tensor parallelism (pp %d, cp %d, attention dp %t)", a.PpSize, a.AttnCpSize, par.AttnDPEnabled))
-	case a.SpeculativeAlgorithm != nil:
-		return refuse("under speculative decoding (the drafter and the Mamba state rollback are not lowered)")
+	case a.SpeculativeAlgorithm != nil && !nemotronHDrafts(a, g, p):
+		return refuse(fmt.Sprintf("under speculative decoding %s (the MTP drafter is lowered for an EAGLE/NEXTN chain at top-k 1 on the "+
+			"checkpoint's own speculator only)", *a.SpeculativeAlgorithm))
 	case !a.DisableRadixCache:
 		return refuse("with the radix cache (its Mamba state tracking is not lowered)")
 	case a.AttentionBackend == nil || *a.AttentionBackend != "fa3":
@@ -101,13 +102,14 @@ func lowerNemotronH(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip
 		k, err = blissglang.LayeredImplementation(string(r.prim), r.lib, r.variant, sm)
 		return k
 	}
+	into := &p.Forward // the target's forward, then the drafter's (DraftLayers)
 	entry := func(layer int, role string, r forwardRow, s plan.PrimitiveShape, coll bool) *plan.LoweredLayer {
 		l := plan.LoweredLayer{Layer: layer, Primitive: r.prim, KernelImpl: row(r), Shape: s, Role: role}
 		if coll && tp > 1 {
 			l.Collective = &plan.Collective{Group: tp}
 		}
-		p.Forward = append(p.Forward, l)
-		return &p.Forward[len(p.Forward)-1]
+		*into = append(*into, l)
+		return &(*into)[len(*into)-1]
 	}
 	kinds := map[string]*model.LayerKind{}
 	for i := range g.LayerKinds {
@@ -134,10 +136,24 @@ func lowerNemotronH(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip
 	// The head: the last layer's all-reduce and the final norm, lm_head over the sampled rows, the
 	// logits all-gather, greedy sampling, the step's input preparation and its host actions (as Kimi's,
 	// forward.go).
-	entry(last, plan.RoleAllReduceNorm, rowJITAR, plan.PrimitiveShape{N: n.H}, true)
-	entry(last, plan.RoleLMHead, rowCublas, plan.PrimitiveShape{N: n.V / tp, K: n.H, Format: bf16Format}, false)
-	if tp > 1 {
-		entry(last, plan.RoleLogitsGather, rowGather, plan.PrimitiveShape{N: n.V}, true)
+	head := func(at int) {
+		entry(at, plan.RoleAllReduceNorm, rowJITAR, plan.PrimitiveShape{N: n.H}, true)
+		entry(at, plan.RoleLMHead, rowCublas, plan.PrimitiveShape{N: n.V / tp, K: n.H, Format: bf16Format}, false)
+		if tp > 1 {
+			entry(at, plan.RoleLogitsGather, rowGather, plan.PrimitiveShape{N: n.V}, true)
+		}
+	}
+	head(last)
+	if p.Drafts.Chain > 0 {
+		// a verify's accepted Mamba states and conv windows, committed over every Mamba layer
+		var layers int
+		for _, id := range stack {
+			if nodeOf(kinds[id], model.Op("RecurrentUpdate"), "") != nil {
+				layers++
+			}
+		}
+		entry(last, plan.RoleMamba2Commit, rowRecurrent, plan.PrimitiveShape{Experts: layers, Heads: n.mHeads / tp, HeadDim: n.mHeadDim,
+			M: n.mState, N: n.mInter/tp + 2*(n.mGroups/tp)*n.mState, K: n.mConv}, false)
 	}
 	entry(last, plan.RoleGreedySampler, rowJIT, plan.PrimitiveShape{N: n.V}, false).Eager = true
 	entry(last, plan.RolePrepareInputs, rowTritonEW, plan.PrimitiveShape{}, false).Eager = true
@@ -147,6 +163,15 @@ func lowerNemotronH(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip
 	p.Forward = append(p.Forward, plan.LoweredLayer{Layer: last, Role: plan.RoleHost, Eager: true,
 		KernelImpl: plan.KernelImpl{Library: "sglang", Version: blissglang.Upstream.Version, Variant: "engine-host", Arch: sm,
 			CodeHash: blissglang.Upstream.Commit, Toolkit: "cpython"}})
+	if p.Drafts.Chain > 0 {
+		into = &p.DraftLayers
+		if err := nemotronHDrafter(entry, g, kinds, n, head, arRow); err != nil {
+			return err
+		}
+		if err != nil {
+			return err
+		}
+	}
 	seen := map[plan.KernelImpl]bool{}
 	for _, r := range append(append([]forwardRow(nil), auxRows...), rowJITMoE) {
 		k := row(r)
@@ -160,6 +185,61 @@ func lowerNemotronH(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip
 	}
 	p.HostActions = nemotronHHostActions(a)
 	p.Launches = nil
+	return nil
+}
+
+// nemotronHDrafts is whether the pool's speculation is the drafter nemotronHDrafter lowers: EAGLE (or
+// NEXTN, its alias) over the checkpoint's own MTP module at top-k 1, a chain of speculative_num_steps
+// drafts verified as num_draft_tokens = steps + 1 rows (EAGLEWorkerV2, speculative/eagle_worker_v2.py:
+// 1710-1800@c4af57ff), with the pool's drafter passes stated (pool.go DraftPasses).
+func nemotronHDrafts(a *config.ServerArgs, g *model.Graph, p *plan.PoolPlan) bool {
+	alg := *a.SpeculativeAlgorithm
+	// a chain (Drafts.Chain, never set beside a tree's top-k above 1) of num_steps drafts
+	return (alg == "EAGLE" || alg == "NEXTN") && a.SpeculativeNumSteps != nil && a.SpeculativeNumDraftTokens != nil && *a.SpeculativeNumDraftTokens == *a.SpeculativeNumSteps+1 &&
+		p.Drafts.Chain == *a.SpeculativeNumSteps && p.Drafts.FirstPassRows == plan.FirstPassScheduled &&
+		g.Speculator != nil && g.Speculator.Method == "mtp" && !a.EnableMultiLayerEagle
+}
+
+// nemotronHDrafter states NemotronHForCausalLMMTP's forward, one pass (models/nemotron_h_mtp.py@c4af57ff):
+// the shared embedding (the target's VocabParallelEmbedding, its all-reduce), the first layer's start
+// projections (enorm and hnorm over the embedding and the target's hidden state, their concat, eh_proj
+// column-parallel with its output gathered: gather_output, :45-115), then the speculator's stack of the
+// target's own layer kinds (mtp_hybrid_override_pattern: attention then MoE, :200-307), the last one's end
+// norm, and the shared lm_head over the sampled rows with its logits gather and the greedy argmax
+// (draft_topk1_postprocess / argmax, speculative/eagle_worker_v2.py:960-985,1490-1500). The core runs it
+// Drafts.Chain times a step: once over the target's scheduled rows (the draft extend,
+// _draft_extend_for_decode at num_draft_tokens rows a request, :1367-1500) and the rest one row a
+// drafting request (draft_forward's steps - 1 passes, :912-985).
+func nemotronHDrafter(entry func(int, string, forwardRow, plan.PrimitiveShape, bool) *plan.LoweredLayer, g *model.Graph,
+	kinds map[string]*model.LayerKind, n nemotronH, head func(int), arRow forwardRow) error {
+	tp, H := n.tp, n.H
+	ids := g.Speculator.Stack.Expand()
+	if len(ids) == 0 {
+		return fmt.Errorf("layer 6 (engine lowering): Nemotron-H's speculator states no layers")
+	}
+	entry(0, plan.RoleEmbedding, rowTritonGat, plan.PrimitiveShape{N: H}, true)
+	entry(0, plan.RoleFinalNorm, rowTritonEW, plan.PrimitiveShape{N: H}, false) // enorm
+	entry(0, plan.RoleFinalNorm, rowTritonEW, plan.PrimitiveShape{N: H}, false) // hnorm
+	entry(0, plan.RoleTokenStream, rowAt, plan.PrimitiveShape{N: 2 * H, K: 4 * H, M: 4 * H, Heads: 1}, false)
+	entry(0, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: H / tp, K: 2 * H, Format: bf16Format}, false)
+	if tp > 1 {
+		entry(0, plan.RoleLogitsGather, rowGather, plan.PrimitiveShape{N: H}, true) // eh_proj's gathered output
+	}
+	for i, id := range ids {
+		kind := kinds[id]
+		if kind == nil {
+			return fmt.Errorf("layer 6 (engine lowering): the speculator's layer %d kind %q is not in the graph", i, id)
+		}
+		if nodeOf(kind, model.Op("RecurrentUpdate"), "") != nil {
+			return fmt.Errorf("layer 6 (engine lowering): Nemotron-H's MTP layer %d is a Mamba layer; SGLang's drafter has none", i)
+		}
+		entry(i, plan.RoleAllReduceNorm, arRow, plan.PrimitiveShape{N: H}, i > 0)
+		if err := nemotronHLayer(entry, i, kind, n); err != nil {
+			return err
+		}
+	}
+	head(len(ids) - 1)
+	entry(len(ids)-1, plan.RoleGreedySampler, rowJIT, plan.PrimitiveShape{N: n.V}, false)
 	return nil
 }
 
