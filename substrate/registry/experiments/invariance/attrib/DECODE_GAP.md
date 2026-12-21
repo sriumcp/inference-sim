@@ -443,3 +443,58 @@ next checks are default-stream launches the lowering may omit and the per-launch
 the shared expert's lane must price as the default stream to the bit; at or below 256, inlining it must slow the step. All 5
 mutants are killed: lane sum, lane minimum, threshold ignored in `forward.Lowerer.lane`, the shared expert's threshold dropped,
 and `lane` a no-op. Byte gate and fast-path gate pass. Every family's dev score is unchanged; there is no price change.
+
+## 14. Where the c1 gap sits: DeepSeek-V4-Pro attention measured on H200, kernel by kernel (exp/r4-dsv4b)
+
+Base: fork/exp/r4-int b5306ae16. No price change. Evidence: InferenceX OperatorX run 44435746862 (H200, vLLM v0.33.0,
+`attn_deepseek_v4`, CUDA graph; `/api/v1/operatorx/runs/44435746862`, sha256 `2c53c645…`, as TRACE_SURVEY_R4 lists), results
+596 (C4, TP8, B=1, ctx 1024; sha256 `cec1adfa…`) and 1751 (C128, same; `6cbdb866…`), plus 601-615 and 1756-1770 (B = 4-256).
+Each row times one attention layer, wq_a through the wo_b all-reduce, with a per-kernel timeline
+(`dsv4_streams/opx_attn_timeline.py`, `opx_attn_kernels.py`, run with `python -I`). GEMM and MoE rows of run 49657790266
+(`8ca76632`) give the projections and the FFN alone.
+
+**Per region at B=1 (us; measured = timeline start to the next region's start; layered = the core at ctx 1500):**
+
+| region | C128 measured | C128 layered | C4 measured | C4 layered |
+|---|---|---|---|---|
+| input GEMMs (wq_a+wkv ‖ compressor/indexer cuBLAS) | 20.9 | 16.1 | 30.3 | 16.1 |
+| q/kv norm | 2.2 | 3.2 | 2.0 | 3.2 |
+| wq_b ‖ compressors, insert | 13.2 | 12.4 | 16.1 | 12.4 |
+| indexer (logits, top-k) | - | - | 10.7 | 10.9 |
+| FlashMLA sparse decode + combine | 19.3 | 8.8 | 19.2 | 13.2 |
+| wo_a, wo_b | 18.8 | 23.0 | 19.9 | 23.0 |
+| all-reduce | 5.2 | 5.1 | 4.6 | 5.1 |
+| **layer attention** | **79.6** | **68.6** | **102.8** | **83.9** |
+
+The FFN is not short: measured 69-77 us at t=1 (Humming experts, `8ca76632`), layered 66.8; t=8 133-150 against 133.7.
+The projection GEMMs alone match within about 1 us (n2048 k7168 swap-AB 12.6 us, n8192 k1536 7.7, wo_b 6.9).
+So the about 21 us per layer of §13 is two rows:
+
+1. **FlashMLA sparse decode (L3, `csa.FMLADecode`), about 8 us per layer on average.** The kernel takes 16.6 us at B = 1, 4 and 16 (C128),
+   21.0 at 64 and 39.0 at 256; C4 16.4, 16.1, 23.8, 35.3 and 66.3. At the pin's scheduling (`get_decoding_sched_meta.cu`, SM90
+   `num_sm_parts = 132/(h_q/64)`, fixed overhead 5, `api/sparse_decode.cpp:167-173`, FlashMLA b18ed744) a B=1 CTA does one 64-token
+   block, so the kernel costs about 14 us per CTA plus 2.2-2.6 us per block. The motif's grid and block counts match that scheduling
+   (grid 3 at C128 B=1), but it prices the CTA at about 2.5 us of body. Large B is right (C4 B=64: layered 36.3, measured 37.1).
+   The source (`legacy/sm90/decode/sparse/splitkv_mla.cuh:88-680`) shows no count that gives 14 us: the Q TMA, two dependent gathers
+   per block, two WGMMAs and the output TMA store. Not encoded, because there is no code basis yet.
+2. **Input-GEMM region concurrency (L6/L3), about 8.5 us per layer.** All four kernels slow down together: the swap-AB GEMM
+   12.6 → 22.1 us, the compressor cuBLAS 7.4 → 15.4 and weights_proj 4.2 → 14.3. The aux nvjet on the third stream starts 12 us late.
+   The region costs about its standalone serial sum (C4 29 us, measured 28-30), not its longest lane. Its working CTAs (16 + 96 + 96 + 5)
+   exceed 132 SMs. In the wq_b region (64 + 64) the two GEMMs slow only 1.35×. HBM does not bind (37.6 MB in 25 us).
+   §13's residency simulation (wait, not share) gives 2.3 us. The mechanism (co-resident CTAs sharing an SM, or nvjet's 4×1 cluster
+   placement) is not established, so it is not encoded.
+
+**Per-launch floor (θ).** It is not the cause. In the same timelines the small kernels price within about 1 us of the core
+(QNormRopeKVInsert 2.6-2.75 us measured, 3.2 layered; quant 1.5-2.0 against 3.1 with launch). The two excesses are kernel- and
+region-specific. That is consistent with gpt-oss and Kimi, whose launch counts show no excess.
+
+**Port fidelity, found on the way.** At the pin, `select_deepseek_v4_mxfp4_moe_backend` (`oracle/mxfp4.py:895-972`) takes
+`_get_priority_backends()` (`:501-526`) through `prioritize_humming` (`humming/priority.py:11-49`; Humming outranks Marlin on
+compute capability 90). On H200 the pin therefore runs DeepSeek-V4's experts on HummingIndexedExperts (grouped_contiguous under EP,
+`fused_humming_moe.py:124-138`), as OperatorX shows at `8ca76632`. The lowering says Marlin (`forward_dsv4.go:59-78,199-204`), and
+the Humming row refuses MXFP4 (`op/forward/experts/experts.go:157-159`). The dev cells ran v0.21.0/v0.25.1 with Marlin. This needs
+Humming's MXFP4 path at L3 (e2m1 dequant, `process_input`) and is left to the MoE owner.
+
+The version caveat: the attention rows are v0.33.0. The kernel names at the pin (kernrec `3b3ffc97`, the DSV4-Flash Hopper row)
+are the same: the FlashMLA sm90 sparse decode and combine, swap-AB, nvjet, `fusedDeepseekV4QNormRopeKVRopeQuantInsertKernel`
+and `sm90_fp8_paged_mqa_logits`.
