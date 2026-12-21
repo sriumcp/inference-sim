@@ -139,8 +139,6 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		f.lane(1, 0)
 		entry(i, plan.RoleIndexerQuery, rowTritonEW, plan.PrimitiveShape{Heads: ih, HeadDim: idd}, false, false)
 		f.lane(1, 0)
-		entry(i, plan.RoleSparseIndexer, rowDeepGEMM, plan.PrimitiveShape{Heads: ih, HeadDim: idd, M: att.IndexTopK}, false, false)
-		f.lane(1, 0)
 		mlaLane = 2
 		isave, istore := n("index_compressor_save_state"), n("index_compressor_compress_store")
 		if isave == nil || istore == nil {
@@ -151,11 +149,17 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	}
 	entry(i, plan.RoleCompressor, rowTritonEW, plan.PrimitiveShape{HeadDim: d, N: save.BytesPerToken, K: recBytes, Window: r}, false, false)
 	f.lane(mlaLane, 0)
-	// FlashMLA sparse attention.
+	// The indexer's scoring and top-k (indexer_op) run after the join, on the default stream, ahead of
+	// FlashMLA: _sparse_indexer_and_attn (attention.py:699-723@3b3ffc97) calls indexer.indexer_op then
+	// forward_mqa once execute_in_parallel has waited on every aux done event (multi_stream_utils.py:
+	// 138-139); the indexer's aux-stream forward returns only q, its scale and weights (:1069-1130).
 	topk := 0
 	if c4 {
 		topk = att.IndexTopK
+		entry(i, plan.RoleSparseIndexer, rowDeepGEMM, plan.PrimitiveShape{Heads: idx.NumQHeads, HeadDim: idx.HeadDim, M: att.IndexTopK}, false, false)
+		f.join()
 	}
+	// FlashMLA sparse attention.
 	entry(i, plan.RoleSparseMLA, rowFlashMLA, plan.PrimitiveShape{Heads: hp, HeadDim: d, Window: att.Window, K: r, M: topk, N: dsv4CacheBytes}, false, false)
 	f.join()
 	// The grouped o_proj and wo_b (RowParallel), then the all-reduce.
@@ -175,13 +179,14 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		// (coll RoleMoEDispatch, RoleMoECombine; fused_moe/prepare_finalize/naive_dp_ep.py:112-208).
 		entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: H, M: ex.TopK}, false, false)
 		f.last().Collective = &plan.Collective{Group: f.ep}
-		f.join()
-		entry(i, plan.RoleExperts, rowMarlinMoE, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: H, Experts: ex.Experts, Format: mxfp4Format, KVHeads: f.ep}, false, false)
-		entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: H}, false, false)
-		f.last().Collective = &plan.Collective{Group: f.ep}
-	} else {
-		entry(i, plan.RoleExperts, rowMarlinMoE, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Format: mxfp4Format}, false, false)
 	}
+	// The shared expert, enqueued on the aux stream before the gate GEMM (moe_runner.py:984-1003,
+	// shared_experts.py:142-161@3b3ffc97), overlaps the router and the dispatch only: the Marlin MoE
+	// launch that follows holds every SM's shared memory for its whole run (grid = sms x blocks_per_sm,
+	// each CTA max_shared_mem / blocks_per_sm - 1024 bytes of the opt-in maximum, or all of it at one
+	// block per SM: csrc/moe/marlin_moe_wna16/ops.cu:286-288,328-330,365-369; every CTA gets k-tile
+	// stripes, marlin_template.h:344-365), so no shared-memory kernel of another stream is resident
+	// beside it: its CTAs start once the SMs are free, and the experts open their own region (a join).
 	is := sgu.N / 2
 	isr := (is + 128*tp - 1) / (128 * tp) * 128 // block-fp8 TP pad (nvidia/model.py:100-107)
 	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: 2 * isr, K: H, Format: fp8}, false, false)
@@ -190,6 +195,15 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	f.lane(1, dsv4SharedStreamMax)
 	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: H, K: isr, Format: fp8}, false, false)
 	f.lane(1, dsv4SharedStreamMax)
+	if f.ep > 1 {
+		entry(i, plan.RoleExperts, rowMarlinMoE, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: H, Experts: ex.Experts, Format: mxfp4Format, KVHeads: f.ep}, false, false)
+		f.join()
+		entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: H}, false, false)
+		f.last().Collective = &plan.Collective{Group: f.ep}
+	} else {
+		entry(i, plan.RoleExperts, rowMarlinMoE, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Format: mxfp4Format}, false, false)
+		f.join()
+	}
 	entry(i, plan.RoleAllReduce, rowCustomAR, plan.PrimitiveShape{N: H}, true, false)
 	f.join()
 	// The layer's Python host work in a step outside the decode graph: the eager_host entry carries

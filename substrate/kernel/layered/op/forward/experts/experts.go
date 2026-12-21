@@ -53,7 +53,7 @@ var (
 	// Humming is the Humming kernels' row (HummingIndexedExperts: a compressed-tensors WNA16 MoE on
 	// compute capability 9.0, fused_moe/oracle/int_wna16.py:165-187 and quantization/utils/humming/
 	// priority.py:11-49@3b3ffc97); its launch sequence is Marlin's (round 3, step/recipes/_arch_kimi.py:
-	// 20-27: align, w13, activation, w2, sum; Layer 4 prices the GEMMs with Marlin's configuration).
+	// 20-27: align, w13, activation, w2, sum; Layer 4 prices the GEMMs with Humming's own selection).
 	Humming = Row{"humming-kernels", "humming[jit]"}
 )
 

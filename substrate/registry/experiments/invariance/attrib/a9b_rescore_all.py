@@ -11,14 +11,14 @@ R = "substrate/registry/experiments/invariance"
 sys.path.insert(0, os.path.join(R, "r4fit"))
 import joint as J  # noqa: E402
 H = os.path.expanduser("~/.cache/blis-invariance/e2e")
-LD = "-X github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe.marlinStripesBuild=1"
+LD = "-X github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe.marlinStripesBuild=0"
 M = ["median_ttft_ms", "median_itl_ms", "median_tpot_ms", "output_tput_per_gpu"]
 fams = sorted({l.split(":")[1].strip() for f in J.CELLS.values() for l in open(os.path.join(J.REPO, f)) if l.startswith("  model:")})
 ixf = sorted({l.split("- id: ix-")[1].split("-v0.")[0] for l in open(os.path.join(J.REPO, J.CELLS["cells_dev"]))
               if l.startswith("- id: ix-") and "-v0." in l} - set(J.HELDOUT["vllm"]))
 ix = J.ix_rows(ixf)   # InferenceX dev rows of the non-held-out families (vLLM CI rows come from the raw directory)
 res = {}
-for tag, flags in (("off", []), ("on", ["-ldflags", LD])):
+for tag, flags in (("off", ["-ldflags", LD]), ("on", [])):  # on is the default since DECODE_GAP §12
     subprocess.run(["go", "build", *flags, "-o", f"/tmp/go/blis-{tag}", "."], check=True)
     res[tag] = []
     for k, f in J.CELLS.items():
