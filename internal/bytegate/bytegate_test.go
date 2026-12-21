@@ -22,9 +22,11 @@ package bytegate
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -223,6 +225,7 @@ func TestByteGate(t *testing.T) {
 			want[c.name+".refusal"] = true
 		} else {
 			want[c.name+".json"] = true
+			want[c.name+".json.gz"] = true
 		}
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -257,12 +260,12 @@ func TestByteGate(t *testing.T) {
 			}
 			path := filepath.Join(golden, c.name+".json")
 			if *update {
-				if err := os.WriteFile(path, first, 0o644); err != nil {
+				if err := writeGolden(path, first); err != nil {
 					t.Fatal(err)
 				}
 				return
 			}
-			old, err := os.ReadFile(path)
+			old, path, err := readGolden(path)
 			if err != nil {
 				t.Fatalf("%v (run go test ./internal/bytegate -update to create it)", err)
 			}
@@ -604,4 +607,47 @@ func tail(s string) string {
 		lines = lines[len(lines)-5:]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// gzipGoldenAt is the size at which a golden is committed gzipped (internal/repocheck
+// TestLargeTablesAreGzipped): <case>.json.gz holds the same bytes as <case>.json would.
+const gzipGoldenAt = 160000
+
+// writeGolden writes out as path, or as path.gz when it is gzipGoldenAt bytes or more, and
+// removes the other form so one golden exists per case. The gzip header carries no name or
+// time, so the file is a function of out alone.
+func writeGolden(path string, out []byte) error {
+	if len(out) < gzipGoldenAt {
+		_ = os.Remove(path + ".gz")
+		return os.WriteFile(path, out, 0o644)
+	}
+	_ = os.Remove(path)
+	var b bytes.Buffer
+	zw, err := gzip.NewWriterLevel(&b, gzip.BestCompression)
+	if err != nil {
+		return err
+	}
+	if _, err := zw.Write(out); err != nil {
+		return err
+	}
+	if err := zw.Close(); err != nil {
+		return err
+	}
+	return os.WriteFile(path+".gz", b.Bytes(), 0o644)
+}
+
+// readGolden reads the golden at path, or its decoded path.gz, and names the file it read.
+func readGolden(path string) ([]byte, string, error) {
+	f, err := os.Open(path + ".gz")
+	if err != nil {
+		b, err := os.ReadFile(path)
+		return b, path, err
+	}
+	defer f.Close()
+	zr, err := gzip.NewReader(f)
+	if err != nil {
+		return nil, path + ".gz", err
+	}
+	b, err := io.ReadAll(zr)
+	return b, path + ".gz", err
 }
