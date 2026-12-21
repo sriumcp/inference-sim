@@ -1,0 +1,98 @@
+{
+ "rows": [
+  {
+   "id": "H2-decode-b1",
+   "cpu": "Intel Xeon Platinum 8481C (GCP a3-highgpu-1g)",
+   "clock_ghz": null,
+   "meas_ms": 60.54,
+   "pred_ms": 79.07158429042477,
+   "err": 0.26704926884379854,
+   "frame_share": 0.4002635425573158,
+   "need_t_frame": 1.2253982394469913,
+   "launch_error": 0.002
+  },
+  {
+   "id": "H2-decode-b32",
+   "cpu": "Intel Xeon Platinum 8481C (GCP a3-highgpu-1g)",
+   "clock_ghz": null,
+   "meas_ms": 64.52,
+   "pred_ms": 82.10850204210296,
+   "err": 0.24106631499077416,
+   "frame_share": 0.3854591382933262,
+   "need_t_frame": 1.3134956003364642,
+   "launch_error": -0.0104
+  },
+  {
+   "id": "H3-prefill-1k",
+   "cpu": "not stated (96 cores)",
+   "clock_ghz": null,
+   "meas_ms": 85.0,
+   "pred_ms": 84.63627824893469,
+   "err": -0.004288260886155135,
+   "frame_share": 0.5400484644440176,
+   "need_t_frame": 2.980039706058157,
+   "launch_error": -0.0278
+  },
+  {
+   "id": "H4-prefill-1k-3.0ghz",
+   "cpu": "AMD Threadripper PRO 9975WX (Zen 5)",
+   "clock_ghz": 3.0,
+   "meas_ms": 53.2,
+   "pred_ms": 84.84201528008232,
+   "err": 0.4667324869574087,
+   "frame_share": 0.5512838969745837,
+   "need_t_frame": 0.9563856846206478,
+   "launch_error": null
+  },
+  {
+   "id": "H4-prefill-1k-2.0ghz",
+   "cpu": "AMD Threadripper PRO 9975WX (Zen 5)",
+   "clock_ghz": 2.0,
+   "meas_ms": 79.5,
+   "pred_ms": 84.84201528008232,
+   "err": 0.0650338616447212,
+   "frame_share": 0.5512838969745837,
+   "need_t_frame": 2.618838276276779,
+   "launch_error": null
+  },
+  {
+   "id": "H4-prefill-1k-1.2ghz",
+   "cpu": "AMD Threadripper PRO 9975WX (Zen 5)",
+   "clock_ghz": 1.2,
+   "meas_ms": 125.1,
+   "pred_ms": 84.84201528008232,
+   "err": -0.38832253416785795,
+   "frame_share": 0.5512838969745837,
+   "need_t_frame": 5.501265583482847,
+   "launch_error": null
+  }
+ ],
+ "frames_free": [
+  {
+   "pair": [
+    "H2-decode-b1",
+    "H2-decode-b32"
+   ],
+   "d_meas_ms": 3.979999999999997,
+   "d_pred_ms": 3.036917751678189,
+   "ratio": 1.3105392787804886
+  }
+ ],
+ "cycles": [
+  {
+   "id": "H4-prefill-1k-3.0ghz",
+   "ghz": 3.0,
+   "mcycles": 159.60000000000002
+  },
+  {
+   "id": "H4-prefill-1k-2.0ghz",
+   "ghz": 2.0,
+   "mcycles": 159.0
+  },
+  {
+   "id": "H4-prefill-1k-1.2ghz",
+   "ghz": 1.2,
+   "mcycles": 150.11999999999998
+  }
+ ]
+}

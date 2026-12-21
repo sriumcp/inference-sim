@@ -576,3 +576,167 @@ and judged on e2e held-out, aiming at the e2e noise floor (maintainer, 2026-12-1
 6. **Reported side by side:** the kernel-only θ (r11a lineage), for transparency.
 
 Frozen in the commit that adds this amendment. It is not edited afterwards.
+
+## Amendment 6 (2026-12-20): identifying the HostCPU terms (t_host, t_pyop, t_frame), before any host fit is run
+
+**Why.** Amendment 5's joint fit kept no term because lowering errors dominate the e2e residuals
+(ITERATIONS.md, r4 joint fit). A host θ fitted while a lowering error is open absorbs it, which is
+the compensating error DESIGN §2.3.3 forbids. This amendment fixes how the host terms are identified,
+and the precondition under which that fit may run at all. No host fit has been run under it; the
+residual triage (`r4fit/triage.py`, report `attrib/RESIDUAL_TRIAGE_R4.md`) is a diagnostic that fits
+nothing it keeps. It specializes amendment 5 for the `HostCPU` terms; where they conflict, this
+amendment wins. Everything else stands. Held-out data stay sealed.
+
+1. **What is fitted.** Only t_host, t_pyop and t_frame (scope `HostCPU`). Every other θ term stays at
+   the θ of record at the fit's commit (today r11a). Nothing at L2–L7 is fitted; host counts stay L6
+   code analysis (`plan.HostCount`, `attrib/host_counts_l6.json`).
+2. **Order.** (i) The triage runs at the fit's commit; (ii) the precondition (rule 9) is checked; (iii) only
+   then the fit runs, once; (iv) the gates (rule 8) decide. A lowering change after the fit voids it: the
+   triage and the fit are re-run on the new lowering, with no change to this amendment.
+3. **Host row family.** The public host rows are those the Qwen3.5 agent commits under
+   `e2e/host_rows/` (branch exp/r4-qwen; not landed at this freeze). A row is admitted only if all hold:
+   - (a) its L6 host counts (three classes) are produced by the layered core's own lowering (`blis`), at
+     the row's engine version or with a cited code diff showing the counted path unchanged up to the pin;
+     counts are never taken from the row's author;
+   - (b) its host CPU model is named by the source;
+   - (c) the row's own measurement shows the step host-bound (GPU busy below the step span, or a
+     measured host span), and the timing is not taken under torch.profiler (which inflates host time);
+   - (d) its source is cited by URL plus commit or sha256, and no third-party data is committed.
+
+   The family has weight 1.0, its rows normalized to sum 1, loss on log(pred/meas).
+4. **E2E cell selection (host-critical rule).** A dev (cell, metric) row enters the host fit only if all
+   hold, each computed by the triage at the θ of record before the fit:
+   - (a) it is scoreable like-for-like on the layered core (DESIGN §8.5) and is not an MTP row of unknown
+     acceptance (§4.4);
+   - (b) its host share, Σ over the host terms of the time elasticity (central difference, half-width 0.1
+     in log θ), is at least 0.5 (host-critical);
+   - (c) its total time elasticity Σ_k s_k ∂log pred/∂log θ_k is at least 0.7, so that the metric is
+     mostly θ-priced rather than queue or client time;
+   - (d) its cell set (family, source, version, metric) is not an open lowering suspect (rule 9).
+
+   Rows with host share at most 0.1 (GPU-critical) and mixed rows are not fitted; they are the guard set of
+   rule 8(c). Weights and loss as amendment 5.2: 1.0 per (source, family), spread evenly over the metrics
+   present, Huber cutoff 0.5 on log(pred/meas). Kernel rows enter as in amendment 5 (the 13 kernel
+   families t_host and t_pyop reach), weight 1.0 per family.
+5. **Ties.** Before the fit, the triage computes the column-normalized condition number κ, the pairwise
+   correlations and the VIFs of the host time-share matrix (columns t_host, t_pyop, t_frame) over the
+   selected rows plus the admitted host rows. Ties are applied in this order until κ ≤ 30, every VIF
+   ≤ 10 and every |corr| ≤ 0.95:
+   - (a) t_frame := t_pyop (frames priced as operations, V0);
+   - (b) t_host and t_pyop move by one common factor, their ratio held at the θ of record (kernel rows
+     set it);
+   - (c) with no separable column left (κ undefined: no selected row), nothing is fitted.
+
+   A tie is reported with its κ before and after. Noise is never fitted as a separate class.
+6. **Scope (HostCPU keys).** Host θ is fitted in µs per action and scoped by host-CPU key:
+   - InferenceX dev cells: the recorded runner cluster per record (`e2e/HARDWARE.md`): h200-dgxc-slurm and
+     h200-nb are Xeon Platinum 8468 in a 128-vCPU VM; h200-cw is Xeon Platinum 8562Y+. vLLM CI: Nebius
+     gpu-h200-sxm, Xeon 8468 (inferred). SGLang CI runners: host CPU not recorded, so SGLang rows are out
+     of the host fit until it is named.
+   - The 1/clock law (HOST_SURVEY_R4 §3b: 150–160 M cycles per eager 1k prefill at 1.2–3.0 GHz on one
+     Zen 5 CPU) holds within one microarchitecture. Effective clocks of the serving hosts are not
+     recorded (VMs, turbo state unknown), so cycles × 1/clock is **not** used to move θ between keys. The
+     8468 (Sapphire Rapids) and 8562Y+ (Emerald Rapids, the same Golden Cove-class core) are tied at
+     ratio 1 unless the triage's cluster contrast on host-critical rows differs by more than 2σ of the
+     source floor; then the minority key's rows are excluded and reported. A public host row on another
+     core microarchitecture (e.g. Zen 5) is a band check only, never a fit row; a row on a Sapphire
+     Rapids part enters at ratio 1.
+7. **Plausibility bands and order.** The registry bands written before amendment 5 stand: t_host
+   [2, 30] µs/launch, t_pyop [0.5, 15] µs/action, t_frame [0.05, 2] µs/frame. In addition
+   t_frame ≤ t_pyop < t_host (a frame is cheaper than an operation's dispatch, and a graph replay's
+   driver share t_host − t_pyop must be positive). A fitted value outside a band or the order is
+   rejected (amendment 5.4) and the residual it absorbed is attributed to a layer.
+8. **Gate.** A fitted host term replaces the θ of record only if every item holds:
+   - (a) **LOFO/LOVO stability.** Refit leaving out each e2e family, and each engine version of a family
+     with two or more versions. Every fold's value of every fitted term lies within ±0.15 in log of the
+     all-rows fit, and inside its band. A term that moves with the held-out family marks a lowering error
+     in that family: the term is rejected and the family's residual is routed to its lowering owner.
+   - (b) **Kernel.** Kernel S2 (median over families, folds refitted as amendment 5) worsens by no more
+     than 0.01.
+   - (c) **GPU-critical guard.** For each (source, family, metric) group of GPU-critical rows, the median
+     |log err| worsens by no more than that source's and metric's floor error (0.674 σ_F, §6).
+   - (d) **E2E CV improves.** The LOFO/LOVO pooled mean over the four metrics of the median |err| on the
+     selected rows is lower than at the θ of record, and the all-dev mean of four is not worse.
+   - (e) Rule 7.
+9. **Precondition (X = 5%).** The fit runs only if, at the fit's commit, the triage shows
+   - (a) at least two families with host-critical rows (a θ error is a coefficient shared across
+     families; one family cannot tell it from a lowering error), and
+   - (b) no open lowering error larger than X = 5% in the host-critical rows: no cell set
+     (family, source, version, metric) whose host-critical rows carry a Huber-mean residual, after the
+     triage's θ-consistent shift, above 5% in |log|.
+
+   **Why 5%.** The noise floors (§6, dev) are σ_F1 0.2–0.5% (InferenceX), 0.02–1.6% (vLLM CI) and σ_F2
+   0.3–3.0% (vLLM CI), so a 5% cell-set bias is above 2σ_F1 of every source and metric and is not noise.
+   A residual lowering bias b in rows whose host share is h ≥ 0.5 moves a host term by at most b/h ≤ 10%
+   in log, inside rule 8(a)'s ±15% stability band: an error that passes the precondition cannot by itself
+   decide the stability gate. A tighter X would sit inside the floors of vLLM CI TTFT; a looser one would
+   let a lowering error move host θ by more than the stability band.
+10. **Reporting.** κ and ties, the selected rows, the fitted values with fold values, each gate item, and
+    the precondition table are reported in ITERATIONS.md and ROUND4.md whatever the outcome.
+
+Frozen in the commit that adds this amendment. It is not edited afterwards.
+
+## Amendment 7 (2026-12-20): the tokenize host term and the admission rows, before any host fit is run
+
+**Why.** The vLLM CI gpt-oss c128 TTFT residual (-62%) is the admission queue, not step pricing (ATTRIBUTION_R4
+§9, exp/r4-ttft). Each 8k prompt holds one of the API server's render workers for (tokenize price x tokens). The
+price in use, `host_admission_per_token` 1.17 µs/token, was measured on a workstation and is about 2x low on the
+CI x86 host. The MiniMax TP8-EP TTFT residual is a constant 31-45 ms per eager prefill step, i.e. missing L6 host
+work above 512 tokens, not expert-parallel communication. Both are being lowered on exp/r4-hostlow: the render-pool
+structure and the eager-prefill counts (L6), plus, in layered mode only, a tokenize `HostCPU` θ term. This
+amendment adds that term to amendment 6's fit. Amendment 6 stands where this does not change it. No host fit has
+been run. Held-out data stay sealed.
+
+1. **The term.** One tokenize price, θ_tok, layered mode only. Its registry name and units are fixed by the
+   exp/r4-hostlow commit that lands it, and recorded in ITERATIONS.md before the fit. A name is not a rule. R10:
+   today's `host_admission_per_token` entry is not changed.
+   - **Scope:** (host-CPU key, tokenizer). The host-CPU keys are amendment 6 rule 6's. The tokenizer is the
+     model's tokenizer identity, because per-token cost depends on the vocabulary and the pre-tokenizer.
+   - **Units:** cycles per token, if that is how the term lands. The cycles are converted at the key's published
+     base clock, a stated constant of the key. Per amendment 6 rule 6, that conversion never moves θ between keys:
+     effective clocks are unrecorded, and the cluster contrast refutes a clock explanation (RESIDUAL_TRIAGE_R4 §6).
+     Within one key it is a reparameterization and changes nothing that is fitted.
+   - **Band:** 0.5-6 µs per token at the key (workstation 1.17; "1.5-2x on x86 servers" per the entry's
+     rationale; 3x margin). Equivalently, the key's base clock x that range in cycles. A value outside the band is
+     rejected as in amendment 6 rule 7.
+2. **What it may fit.** θ_tok is fitted only on rows whose TTFT is admission-bound. Those are rows where the
+   triage's elasticity of the metric in θ_tok is at least 0.5, by the same central difference as amendment 6
+   rule 4(b), with θ_tok differentiated as a fourth host column. θ_tok never enters a step-time row's fit, and
+   t_host, t_pyop and t_frame never enter an admission row's fit unless that row's step-host share is also at
+   least 0.5. The columns are reported together. Amendment 6 rule 5's ties apply to the three step classes
+   only; θ_tok is never tied to them, because it prices a different code path.
+3. **Rows and the pool structure.**
+   - **The rows:** the vLLM CI gpt-oss-120b TP4 8192x1024 c128 dev rows, split at vLLM 93bb688f48 (#69041),
+     where `renderer_num_workers` goes from 1 to 4.
+   - **The price** is identified from the one-worker rows. One worker has no pool-parallelism question. Fit
+     statistic: the per-row median TTFT (amendment 5's loss and weights, source vLLM CI, weight 0.5 per cell).
+     The mean and p99 are reported, not fitted.
+   - **The four-worker rows** test the pool structure (L6), not the price. They enter the fit only if, at the
+     fit's commit, the triage shows their residual at the one-worker θ_tok within X = 5%. Otherwise they are an
+     open lowering suspect: the render pool's effective parallelism (GIL or event-loop serialization), owned by
+     exp/r4-hostlow. They are excluded and reported.
+4. **Precondition for θ_tok** (a companion to amendment 6 rule 9, which is unchanged for the three step terms).
+   θ_tok is fitted only if all of these hold:
+   - (a) the render-pool lowering of exp/r4-hostlow is merged at the fit's commit;
+   - (b) the one-worker rows carry no open lowering error above X = 5% in their non-tokenize share, i.e. the
+     step and queue parts after the triage's θ-consistent shift;
+   - (c) the one-worker rows are on one host-CPU key (vLLM CI: Xeon 8468 VM, inferred) and one tokenizer.
+
+   One family suffices for θ_tok, unlike rule 9(a). The term is tokenizer-scoped by construction, so no
+   cross-family coefficient is claimed. The pool-worker split is the identifying contrast: price per token
+   against pool structure, at one tokenizer.
+5. **Effect on amendment 6 rule 9(a).** The admission rows inform θ_tok, not t_host, t_pyop or t_frame. They
+   therefore do not count as a second family for the step-term precondition. MiniMax TP8-EP TTFT (eager prefill
+   above 512 tokens) is an open lowering suspect (rule 9(b)) until exp/r4-hostlow's counts land. After they land,
+   the triage re-computes those rows' host share. If they are host-critical and within X, MiniMax becomes the
+   second step-host family that rule 9(a) requires.
+6. **Gates.** Amendment 6 rule 8 applies to θ_tok, with these changes:
+   - (a) LOFO is replaced by a leave-one-regime-out check: θ_tok fitted on the one-worker rows predicts the
+     four-worker rows' median within the floor, once the pool structure is lowered. Until then this is reported,
+     not gated.
+   - (b) Kernel S2 is unaffected, because no kernel row reaches θ_tok. This is checked: the Jacobian over kernel
+     rows must be 0.
+   - (c) and (d) are as in amendment 6 rule 8, over all dev rows.
+   - Rule 7's order constraints do not involve θ_tok.
+
+Frozen in the commit that adds this amendment. It is not edited afterwards.
