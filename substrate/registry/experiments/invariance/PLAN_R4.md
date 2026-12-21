@@ -148,3 +148,23 @@ exp/r4-gptoss. Gemma ITL -25% needs FA4 d512 fp8-KV rows; Gemma steady step ~3 Â
 decode needs ExpertRankTokens drawn upstream; TP4 CutlassFp8BlockScaledMMKernel not lowered. DSV4 DP8-EP needs
 MXFP4 experts plus all-to-all. TestEveryPlanFieldIsPricedOrListed: the layered-only plan fields need proof tests
 (the check only knows the kernel and envtest packages). Qwen3.5, Nemotron-3 and GLM-5.1 have no scoreable dev cell.
+
+## W4d RESUME (exp/r4-w4d)
+
+Done:
+- SUB-11: every layered-only plan field has a proof test (kernelmodel layered_plan_fields_test.go). The substrate
+  check accepts engine-side proofs without naming engines/ paths (X7).
+- MiniMax TP8-EP: the busiest expert rank (ExpertRankTokens, drawn by today's routing) reaches the layered core.
+  Mean |err| gated TTFT/ITL/TPOT/tput 29.6/11.6/15.6/19.0 -> 29.4/6.5/11.4/13.3 (today 24.5/7.9/2.9/2.5).
+- MiniMax TP4: the CUTLASS blockwise FP8 linear, selected by VLLM_USE_DEEP_GEMM=0. It is exact against round 3's
+  lower_gemm, and the shipped L2 facts are checked. Ungated 28.7/36.5/35.2/23.7 -> 20.5/37.4/34.5/22.4. ITL worsens
+  by 0.9 pt (above the IX F1 floor); the residual is outside the linear (c<=4 ITL is +68..84%, unchanged).
+- DSV4 DP8-EP (9 cells, now gated): naive AG/RS dispatch (NCCL RS ported), Marlin MXFP4 under EP.
+  Layered 19.4/12.3/7.2/7.7 against today's 18.1/14.6/13.7/12.1.
+- Gemma FA4 d512 fp8-KV rows: no authoritative public kernel rows. The only H200 numbers are five timings in a
+  vllm-project/flash-attention PR description (#199). They are from a non-pinned branch, with heads and method not
+  stated, so they are not used.
+
+Open: the DSV4 DP-EP parity fixture against round 3 (fixtures.py --ep) was not generated. The input fusion of
+layer 0's norm and quant is not modelled for the CUTLASS linear. go test ./... failures are all pre-existing at
+37c904c21 (repocheck, stack, schemagen, prcheck, scripts, harness).

@@ -1130,7 +1130,7 @@ var ForwardRoles = []string{
 	RoleHyperConn, RoleHyperHead, RoleAllReduce, RoleTokenStream, RoleCompressor, RoleIndexerQuery,
 	RoleSparseIndexer, RoleSparseMLA, RoleGroupedOProj, RoleSparseMetadata,
 	RoleMLAAttention, RoleMLANorms, RoleGatedMLP, RoleMLAKVWrite,
-	RoleEagerHost,
+	RoleEagerHost, RoleMoEDispatch, RoleMoECombine,
 	RoleGDNCore, RoleGDNStream,
 }
 
@@ -1173,6 +1173,8 @@ const (
 	RoleMLANorms       = "mla_norms"       // MLA's q_a and kv_a RMSNorms over the latent projections
 	RoleGatedMLP       = "gated_mlp"       // a dense gated MLP (gate-up GEMM, act-and-mul, down GEMM), optionally on a side stream
 	RoleMLAKVWrite     = "mla_kv_write"    // the KV-cache write of one latent row per token (concat_and_cache_mla)
+	RoleMoEDispatch    = "moe_dispatch"    // the data-parallel expert group's token dispatch before the experts (Collective.Group the ranks)
+	RoleMoECombine     = "moe_combine"     // the data-parallel expert group's combine after the experts (Collective.Group the ranks)
 	// The gated-delta-net family (Qwen3.5's linear-attention layers).
 	RoleGDNCore   = "gdn_core"   // the gated-delta-net core: conv, recurrent update or chunked delta rule, state copies
 	RoleGDNStream = "gdn_stream" // a per-token streaming kernel whose SFU work is stated in tenths per element (KVHeads)

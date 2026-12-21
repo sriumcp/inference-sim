@@ -85,3 +85,4 @@ AdmissionQueue.Servers # not priced: the simulator's admission queue reads it as
 AdmissionQueue.WorkersPerServer # not priced: the simulator's admission queue reads it as a count of servers; the cost model prices the demand a request makes of one (kernel.HostDemand)
 HostPlan.Admission # not priced: the simulator's admission queue reads the shape; the cost model prices the demand (kernel.HostDemand)
 WeightOffload.Backend # names the offloader the plan describes; WeightOffload.Valid accepts only "uva" and refuses any other, so no value of it moves a price
+KernelImpl.Version # the layered core's row identity only (facts.Row, refused when empty): no Layer 2 fact or Layer 4 rule is keyed by the library version (L2 keys are code hash x arch x toolchain, DESIGN_R4 §2.5.3; §2.5.1 makes the version provenance), so no price can move with it

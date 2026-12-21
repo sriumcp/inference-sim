@@ -12,6 +12,8 @@ import (
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest/r3"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
 )
 
 // qwen35RoleOps maps Qwen3.5's forward roles to round 3's ops (_arch_qwen_next.py layers_qwen3_5,
@@ -65,7 +67,8 @@ func TestLayeredQwen35RolesMatchTheRound3Ops(t *testing.T) {
 // GIVEN round 3's frozen step prices of Qwen3.5-397B-A17B at TP 8, expert parallelism 8
 // WHEN the engine's layered core prices each batch, round 3's aux-stream ops (the shared expert, and
 // in_proj_ba in a graph) taken off at 256 tokens or fewer, where vLLM overlaps them on stream 1
-// THEN every FULL step is within [-8.5%, +1%] (below by the experts' evenly loaded rank); every
+// THEN every FULL step is within [-1%, +6%] (the experts at the pool's busiest expert-parallel rank, the
+// balls-in-bins expectation, against round 3's busiest of five drawn ranks); every
 // piecewise step of at least 512 tokens and the 8192-token eager step within 1%; and no step below
 // round 3's by more than 1% (the rest price the layers' Python at eager breaks, which round 3 omitted).
 func TestLayeredQwen35StepMatchesTheRound3Recipe(t *testing.T) {
@@ -94,8 +97,8 @@ func TestLayeredQwen35StepMatchesTheRound3Recipe(t *testing.T) {
 		t.Logf("%s B %d tokens %d: got %.1f us want %.1f us (%+.2f%%)", st.Mode, len(st.Batch), tokens, got*1e6, want*1e6, 100*e)
 		switch {
 		case st.Mode == "FULL":
-			if e < -0.085 || e > 0.01 {
-				t.Errorf("FULL B %d: %+.2f%% outside [-8.5%%, +1%%]", len(st.Batch), 100*e)
+			if e < -0.01 || e > 0.06 {
+				t.Errorf("FULL B %d: %+.2f%% outside [-1%%, +6%%]", len(st.Batch), 100*e)
 			}
 		case (st.Mode == "PIECEWISE" && tokens >= 512) || tokens >= 8192:
 			if math.Abs(e) > 0.01 {
@@ -230,5 +233,71 @@ func TestLayeredQwen35RefusesBF16Experts(t *testing.T) {
 	r.Scenarios = dir
 	if _, err := Open("s.yaml", r); err == nil || !strings.Contains(err.Error(), "block-FP8 weights only") {
 		t.Fatalf("err = %v, want the Layer 6 bf16-experts refusal", err)
+	}
+}
+
+// roleCost is one role's device and host time at a step shape on a plan, priced as roleParity prices it.
+func roleCost(t *testing.T, p *plan.PoolPlan, s op.Shape, role string) (g, h float64) {
+	t.Helper()
+	ls, err := layers(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := ls.Ops.(*forward.Lowerer)
+	hn := r3.NewHarness(t, o.Rows(), ls.Dispatch)
+	hn.Source = ls.Facts
+	hn.Ctx.Options = options(p)
+	hn.Ctx.Launch = s.Launch
+	for i := range p.Forward {
+		l := &p.Forward[i]
+		if l.Role != role {
+			continue
+		}
+		probs, err := o.Context(l, &s, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dg, dh := hn.Price(t, probs)
+		g, h = g+dg, h+dh
+	}
+	return g, h
+}
+
+// GIVEN Qwen3.8-27B at TP 1, its lowered plan and the same plan without the cores' eager host terms,
+// and one step of 8 decoders launched as a full graph, piecewise and eager
+// WHEN the gated-delta-net cores are priced on both plans
+// THEN in the full graph the two plans price the same (the core runs inside the graph); piecewise
+// and eager the lowered plan's host is larger by the custom op's Python at each eager break
+// (vllm/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py), by the same amount at both
+// launches, and the device time is unchanged.
+func TestLayeredQwen35CoreHostRunsOnlyOutsideAFullGraph(t *testing.T) {
+	low := openEP(t, qwen27("qwen3.8-27b", 1, false, "")).Lowered()
+	with := &low.Plan
+	without := *with
+	without.Forward = append([]plan.LoweredLayer(nil), with.Forward...)
+	for i := range without.Forward {
+		if without.Forward[i].Role == plan.RoleGDNCore {
+			without.Forward[i].EagerHost = nil
+		}
+	}
+	cost := func(p *plan.PoolPlan, launch plan.Launch) (float64, float64) {
+		var s op.Shape
+		for range 8 {
+			s.Decodes.Add(2001, nil)
+		}
+		s.Tokens, s.Requests, s.Padded, s.Launch = 8, 8, 8, launch
+		return roleCost(t, p, s, plan.RoleGDNCore)
+	}
+	var extra []float64
+	for _, launch := range []plan.Launch{plan.LaunchGraph, plan.LaunchPiecewise, plan.LaunchEager} {
+		g1, h1 := cost(with, launch)
+		g0, h0 := cost(&without, launch)
+		if g1 != g0 {
+			t.Errorf("launch %v: device %.4g with the host terms, %.4g without", launch, g1, g0)
+		}
+		extra = append(extra, h1-h0)
+	}
+	if extra[0] != 0 || !(extra[1] > 0) || math.Abs(extra[1]-extra[2]) > 1e-12 {
+		t.Errorf("the core's eager host adds %.4g in a full graph, %.4g piecewise, %.4g eager", extra[0], extra[1], extra[2])
 	}
 }

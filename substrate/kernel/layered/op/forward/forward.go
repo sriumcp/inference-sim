@@ -41,7 +41,9 @@ func RegisterRole(name string, r Role) {
 
 // Lowerer is Layer 5 over one plan's Forward.
 type Lowerer struct {
-	Plan  *plan.PoolPlan
+	Plan *plan.PoolPlan
+	// group is whether the forward dispatches to a data-parallel expert group (a RoleMoEDispatch entry).
+	group bool
 	rows  []facts.Row
 	rowOf map[plan.KernelImpl]facts.RowID
 	byLV  map[[2]string]facts.RowID
@@ -77,6 +79,7 @@ func New(p *plan.PoolPlan) (*Lowerer, error) {
 		if err := add(l.KernelImpl); err != nil {
 			return nil, err
 		}
+		o.group = o.group || l.Role == plan.RoleMoEDispatch
 	}
 	for _, k := range p.ForwardRows {
 		if err := add(k); err != nil {
@@ -89,9 +92,28 @@ func New(p *plan.PoolPlan) (*Lowerer, error) {
 // Rows are the rows the forward names, in first-use order.
 func (o *Lowerer) Rows() []facts.Row { return o.rows }
 
-// Handles is no plan feature beyond a plain forward: drafts, micro-batching, launch changes,
-// trimmed tails, data-parallel groups and drawn expert loads are refused by the core.
-func (o *Lowerer) Handles() op.Feature { return 0 }
+// Handles is the drawn expert load (an expert-parallel experts entry prices its busiest rank, and
+// any other refuses a drawn load) and no other plan feature beyond a plain forward: drafts,
+// micro-batching, launch changes and trimmed tails are refused by the core. The data-parallel expert
+// group's tokens (Batch.GroupTokens) are read by a forward that dispatches to one (RoleMoEDispatch:
+// the dispatch, the experts and the combine run over them) and refused by any other.
+func (o *Lowerer) Handles() op.Feature {
+	if o.group {
+		return op.FeatureExpertLoad | op.FeatureGroupTokens
+	}
+	return op.FeatureExpertLoad
+}
+
+// GroupTokens is the tokens the data-parallel expert group of n ranks hands the experts this step:
+// the batch's GroupTokens, or n times this rank's launch rows when the ranks run alike (0), never
+// below this rank's own (kernel.Batch.GroupTokens).
+func (o *Lowerer) GroupTokens(c *op.Counts, n int) int64 {
+	t := o.Padded(c)
+	if c.GroupTokens <= 0 {
+		return int64(max(n, 1)) * t
+	}
+	return max(int64(c.GroupTokens), t)
+}
 
 // DecodeBounds: the operators read decoders' totals only (count and context sum), no bound.
 func (o *Lowerer) DecodeBounds() ([]kernel.DecodeBound, bool) { return nil, true }

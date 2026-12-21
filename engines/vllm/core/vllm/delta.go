@@ -170,26 +170,32 @@ func (e *Engine) ScheduleDelta(now engine.Time) (engine.Batch, error) {
 		if len(e.pending) > 0 || e.nextID > 0 {
 			return engine.Batch{}, errors.New("vllm: ScheduleDelta after Schedule: an engine is driven by deltas for its whole life or not at all")
 		}
-		e.delta.on = true
-		e.delta.width = 1
-		if dp, bounds, ok := e.draftPricer(); ok {
-			e.delta.bounds, e.delta.priced = bounds, true
-			e.delta.width, e.delta.draftWidth = 1+e.specTokens, dp.DraftWidth()
-		} else if e.specTokens > 0 && e.delta.specOn {
-			// A host that reads steady drafters with a cost model that prices none by totals (a
-			// test's): the engine states them, unpriced.
-			e.delta.width = 1 + e.specTokens
-		} else if tp, ok := e.pricer.(TotalsPricer); ok {
-			e.delta.bounds, e.delta.priced = tp.DecodeBounds()
-		}
-		if e.specTokens == 0 || e.delta.width > 1 {
-			// The event-driven decode path where the scheduler runs it (under speculation, its
-			// verifies: sched.quietVerify): SetFast refuses a KV connector, which keeps the
-			// per-step path. The delta form is stated either way.
-			_ = e.s.SetFast(true)
-		}
+		e.startDeltas()
 	}
 	return e.schedulePublic(now)
+}
+
+// startDeltas turns the delta form on for the engine's life: ScheduleDelta's first call, and a
+// data-parallel group's for each of its ranks (DPGroup.ScheduleDelta).
+func (e *Engine) startDeltas() {
+	e.delta.on = true
+	e.delta.width = 1
+	if dp, bounds, ok := e.draftPricer(); ok {
+		e.delta.bounds, e.delta.priced = bounds, true
+		e.delta.width, e.delta.draftWidth = 1+e.specTokens, dp.DraftWidth()
+	} else if e.specTokens > 0 && e.delta.specOn {
+		// A host that reads steady drafters with a cost model that prices none by totals (a
+		// test's): the engine states them, unpriced.
+		e.delta.width = 1 + e.specTokens
+	} else if tp, ok := e.pricer.(TotalsPricer); ok {
+		e.delta.bounds, e.delta.priced = tp.DecodeBounds()
+	}
+	if e.specTokens == 0 || e.delta.width > 1 {
+		// The event-driven decode path where the scheduler runs it (under speculation, its
+		// verifies: sched.quietVerify): SetFast refuses a KV connector, which keeps the
+		// per-step path. The delta form is stated either way.
+		_ = e.s.SetFast(true)
+	}
 }
 
 // CompleteDelta implements engine.DeltaCompleter.
@@ -366,4 +372,29 @@ func (e *Engine) coverSteady(pb pendingBatch, srs []sampledReq, res *engine.Resu
 	slices.Sort(except)
 	res.Steady = &engine.SteadyResult{Except: except}
 	return keep, covered
+}
+
+// take is the steady marks and totals of the batch batchOf just built, which a data-parallel
+// group keeps with its iteration (DPGroup) as an engine keeps them with its pending batch.
+func (d *deltaState) take() ([]bool, *kernel.DecodeTotals) {
+	s, t := d.steady, d.totals
+	d.steady, d.totals = nil, nil
+	return s, t
+}
+
+// sitOut is a data-parallel group iteration this engine, a rank, did not run (it scheduled
+// nothing, or nothing that ran tokens): its steady decoders were not run by the group's last
+// batch, so they leave the group's steady set there. It returns them and forgets that its last
+// batch ran them: its next batch lists them, and they join from the batch after (as SGLang's
+// attention-DP ranks do, engines/sglang/core/sglang/delta.go, sitOut).
+func (e *Engine) sitOut() []string {
+	d := &e.delta
+	ids := make([]string, 0, len(d.prev))
+	for _, st := range d.prev {
+		ids = append(ids, st.req.ID)
+	}
+	clear(d.prev)
+	d.prev = d.prev[:0]
+	d.prevID = 0
+	return ids
 }

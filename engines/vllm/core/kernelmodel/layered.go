@@ -9,6 +9,8 @@ package kernelmodel
 
 import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/coefficient"
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/hardware"
 	latencykernel "github.com/inference-sim/inference-sim/substrate/kernel"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/cublas"
@@ -59,18 +61,29 @@ import (
 
 // layeredKernel is k with its step time priced by the layered core over in's plan; a pool whose
 // plan states no forward (an architecture Layer 6 does not lower yet) is refused by the core.
-func layeredKernel(in latencykernel.Inputs, k *latencykernel.Kernel) (kernel.Kernel, error) {
-	p := &in.Lowered.Plan
+func layeredKernel(in latencykernel.Inputs, k *latencykernel.Kernel) (kernel.Kernel, layeredEnv, error) {
+	env := layeredEnv{chip: in.Chip, fabric: in.Fabric, theta: in.Layered}
+	core, err := env.core(&in.Lowered.Plan)
+	if err != nil {
+		return nil, env, err
+	}
+	return latencykernel.NewLayered(k, core), env, nil
+}
+
+// layeredEnv is what the layered core reads beside the plan: Layer 1's chip, fabric and θ.
+type layeredEnv struct {
+	chip   *hardware.Chip
+	fabric *hardware.Fabric
+	theta  []*coefficient.Set
+}
+
+// core is the layered core over plan p in this environment.
+func (e layeredEnv) core(p *plan.PoolPlan) (*layered.Core, error) {
 	ls, err := layers(p)
 	if err != nil {
 		return nil, err
 	}
-	core, err := layered.New(layered.Inputs{Plan: p, Chip: in.Chip, Fabric: in.Fabric, Theta: in.Layered,
-		Options: options(p), Layers: ls})
-	if err != nil {
-		return nil, err
-	}
-	return latencykernel.NewLayered(k, core), nil
+	return layered.New(layered.Inputs{Plan: p, Chip: e.chip, Fabric: e.fabric, Theta: e.theta, Options: options(p), Layers: ls})
 }
 
 // layers are Layers 2-5 of plan p's forward.

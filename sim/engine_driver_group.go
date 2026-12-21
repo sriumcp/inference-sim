@@ -172,6 +172,18 @@ func (d *EngineDriver) splitGroupResult(res engine.Result) map[*EngineDriver]eng
 			out[o] = r
 		}
 	}
+	if res.Steady != nil {
+		// A delta result: each driver's Except are its own (sorted, as the group's are).
+		for _, id := range res.Steady.Except {
+			if o, r := get(id); o != nil {
+				if r.Steady == nil {
+					r.Steady = &engine.SteadyResult{}
+				}
+				r.Steady.Except = append(r.Steady.Except, id)
+				out[o] = r
+			}
+		}
+	}
 	return out
 }
 
@@ -191,6 +203,73 @@ type groupBatch struct {
 	b      engine.Batch
 	shares map[*EngineDriver]engine.Batch
 	end    int64
+	// deltas and seqs are, when the group is stepped by deltas (groupDeltas), each driver's own
+	// delta of the step (its share, or an empty batch, with its rank's Steady) and its sequence
+	// number (issue): every driver issues and applies every step, as it applies every step's result.
+	deltas map[*EngineDriver]engine.Batch
+	seqs   map[*EngineDriver]int
+}
+
+// rankSteady is a group engine that states each rank's steady decoders of an iteration in flight
+// (vLLM's DPGroup.RankSteady): the leader splits the group's delta across the ranks' drivers by it.
+type rankSteady interface {
+	RankSteady(id engine.BatchID) []int
+}
+
+// groupDeltas reports whether the leader steps its group by deltas: its engine offers them
+// (engine.Deltas, DeltaGate included) and states each rank's steady decoders. It decides once, at
+// the group's first step, for the leader and every member (RFC delta-engine-contract, vLLM DP).
+func (d *EngineDriver) groupDeltas() bool {
+	if !d.delta.decided {
+		d.delta.decided = true
+		s, c, _ := engine.Deltas(d.eng)
+		if _, split := d.eng.(rankSteady); s != nil && split {
+			d.delta.gs, d.delta.gc = s, c
+			for _, o := range append([]*EngineDriver{d}, d.members...) {
+				o.delta.grouped, o.delta.decided = true, true
+			}
+		}
+	}
+	return d.delta.gs != nil
+}
+
+// splitGroupDelta is each driver's own delta of the group's delta batch b, every driver of the
+// group having one: its share (or an empty batch) with its rank's steady count, joins and leaves.
+// A driver's rank is its index among the leader and its members.
+func (d *EngineDriver) splitGroupDelta(b engine.Batch, shares map[*EngineDriver]engine.Batch, drivers []*EngineDriver) map[*EngineDriver]engine.Batch {
+	counts := d.eng.(rankSteady).RankSteady(b.ID)
+	steady := make(map[*EngineDriver]*engine.SteadyDelta, len(drivers))
+	for k, o := range drivers {
+		sd := &engine.SteadyDelta{Width: b.Steady.Width}
+		if k < len(counts) {
+			sd.Count = counts[k]
+		}
+		steady[o] = sd
+	}
+	for _, sc := range b.Steady.Joined {
+		if o := d.groupOf(sc.ID); o != nil {
+			steady[o].Joined = append(steady[o].Joined, sc)
+		}
+	}
+	for _, id := range b.Steady.Left {
+		if o := d.groupOf(id); o != nil {
+			steady[o].Left = append(steady[o].Left, id)
+		}
+	}
+	out := make(map[*EngineDriver]engine.Batch, len(drivers))
+	for _, o := range drivers {
+		ob, ran := shares[o]
+		if !ran {
+			ob = engine.Batch{ID: b.ID}
+		}
+		ob.Steady = steady[o]
+		if ran || ob.Steady.Count > 0 {
+			// A driver whose rank ran only steady decoders ran the step too.
+			shares[o] = ob
+		}
+		out[o] = ob
+	}
+	return out
 }
 
 // kickGroup is the leader's kick: the group's lockstep steps at now, with every member's
@@ -224,9 +303,16 @@ func (d *EngineDriver) kickGroup(now int64) {
 	}
 	prev := d.preEventClock
 	rank0Active := false
+	grouped := d.groupDeltas()
 	for {
 		before, _ := g.LockstepSteps()
-		b, err := d.eng.Schedule(now)
+		var b engine.Batch
+		var err error
+		if grouped {
+			b, err = d.delta.gs.ScheduleDelta(now)
+		} else {
+			b, err = d.eng.Schedule(now)
+		}
 		if errors.Is(err, engine.ErrNoCapacity) {
 			break
 		}
@@ -271,6 +357,10 @@ func (d *EngineDriver) kickGroup(now int64) {
 		}
 		rank0Active = rank0Active || active[0]
 		shares := d.splitGroupBatch(b)
+		var deltas map[*EngineDriver]engine.Batch
+		if grouped && !b.Empty() {
+			deltas = d.splitGroupDelta(b, shares, drivers)
+		}
 		for _, o := range drivers {
 			if ob, ran := shares[o]; ran {
 				o.notePreempted(ob, now)
@@ -301,6 +391,13 @@ func (d *EngineDriver) kickGroup(now int64) {
 		// driver's timeBatch does over this same engine), admit each driver's share at the step's
 		// start, record each rank busy, and keep the batch in flight to complete at its end.
 		start, end := d.timeBatch(b, now)
+		var seqs map[*EngineDriver]int
+		if deltas != nil {
+			seqs = make(map[*EngineDriver]int, len(drivers))
+			for _, o := range drivers {
+				seqs[o] = o.issue(deltas[o], now)
+			}
+		}
 		// The worker submits a step's offload copies after its forward pass (startTierTransfer).
 		d.startTransfersAfter(copies, now, end)
 		for _, o := range drivers {
@@ -309,7 +406,7 @@ func (d *EngineDriver) kickGroup(now int64) {
 				o.Metrics.Busy.Record(d.eng, ob, start, end)
 			}
 		}
-		d.groupInFlight = append(d.groupInFlight, groupBatch{b: b, shares: shares, end: end})
+		d.groupInFlight = append(d.groupInFlight, groupBatch{b: b, shares: shares, end: end, deltas: deltas, seqs: seqs})
 		d.schedule(&driverGroupStepEnd{at: end})
 	}
 	if !rank0Active {
@@ -348,7 +445,13 @@ func (d *EngineDriver) groupStepEnd(end int64) {
 	}
 	gb := d.groupInFlight[0]
 	d.groupInFlight = d.groupInFlight[1:]
-	res, err := d.eng.Complete(gb.b.ID, d.groupOutcome(gb.shares), end)
+	var res engine.Result
+	var err error
+	if gb.deltas != nil {
+		res, err = d.delta.gc.CompleteDelta(gb.b.ID, d.groupOutcome(gb.shares, gb.seqs), end)
+	} else {
+		res, err = d.eng.Complete(gb.b.ID, d.groupOutcome(gb.shares, nil), end)
+	}
 	if err != nil {
 		panic(fmt.Sprintf("engine driver: the group's Complete(%d) at %d: %v", gb.b.ID, end, err))
 	}
@@ -372,7 +475,11 @@ func (d *EngineDriver) groupStepEnd(end int64) {
 		}
 	}
 	for _, o := range drivers {
-		o.apply(gb.shares[o], results[o], end, -1)
+		if gb.deltas != nil {
+			o.apply(gb.deltas[o], results[o], end, gb.seqs[o])
+		} else {
+			o.apply(gb.shares[o], results[o], end, -1)
+		}
 		for range results[o].Finished {
 			// A finished request leaves its rank's instance when the step ends (the host loop's
 			// RequestLeftEvent), which is the instance's last event if nothing follows it.
@@ -388,10 +495,20 @@ func (d *EngineDriver) groupStepEnd(end int64) {
 // the driver that holds it (its own Acceptance and carry), the per-endpoint form of the normal
 // driver's outcome. Acceptance zero (the common case) yields the empty outcome on every driver, so
 // this leaves a non-speculating run unchanged.
-func (d *EngineDriver) groupOutcome(shares map[*EngineDriver]engine.Batch) engine.Outcome {
+//
+// Under deltas (seqs set) each driver's outcome is its delta's: its listed drafters' counts, and
+// the rule (engine.Outcome.Steady) for the steady drafters, the same Acceptance on every rank.
+func (d *EngineDriver) groupOutcome(shares map[*EngineDriver]engine.Batch, seqs map[*EngineDriver]int) engine.Outcome {
 	var out engine.Outcome
 	for o, ob := range shares {
-		oo := o.outcome(driverBatch{b: ob, seq: -1})
+		seq := -1
+		if seqs != nil {
+			seq = seqs[o]
+		}
+		oo := o.outcome(driverBatch{b: ob, seq: seq})
+		if oo.Steady != nil {
+			out.Steady = oo.Steady
+		}
 		for id, n := range oo.Accepted {
 			if out.Accepted == nil {
 				out.Accepted = map[string]int{}

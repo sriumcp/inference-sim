@@ -155,3 +155,39 @@ var (
 	_ engine.Peered     = (*view)(nil)
 	_ engine.PeerPlaced = (*view)(nil)
 )
+
+// The delta capability (RFC delta-engine-contract, vLLM DP): the leader's view steps the group by
+// its deltas, and a member's, like its Schedule, states nothing. The host splits each iteration's
+// delta across the views' drivers by rank (RankSteady).
+
+// DeltaReady implements engine.DeltaGate: the group's.
+func (v *view) DeltaReady() bool { return v.g.DeltaReady() }
+
+// SetSpeculativeDeltas implements engine.SpeculativeDeltas for the group (every view sets it alike).
+func (v *view) SetSpeculativeDeltas(on bool) error { return v.g.SetSpeculativeDeltas(on) }
+
+// ScheduleDelta implements engine.DeltaScheduler: the group's on the leader's view.
+func (v *view) ScheduleDelta(now engine.Time) (engine.Batch, error) {
+	if v.leads() {
+		return v.g.ScheduleDelta(now)
+	}
+	return engine.Batch{Steady: &engine.SteadyDelta{}}, nil
+}
+
+// CompleteDelta implements engine.DeltaCompleter: the group's on the leader's view.
+func (v *view) CompleteDelta(id engine.BatchID, o engine.Outcome, end engine.Time) (engine.Result, error) {
+	if v.leads() {
+		return v.g.CompleteDelta(id, o, end)
+	}
+	return engine.Result{}, engine.ErrUnknownBatch
+}
+
+// RankSteady is each rank's steady decoders of the group's iteration id (DPGroup.RankSteady).
+func (v *view) RankSteady(id engine.BatchID) []int { return v.g.RankSteady(id) }
+
+var (
+	_ engine.DeltaScheduler    = (*view)(nil)
+	_ engine.DeltaCompleter    = (*view)(nil)
+	_ engine.DeltaGate         = (*view)(nil)
+	_ engine.SpeculativeDeltas = (*view)(nil)
+)

@@ -26,7 +26,9 @@ var (
 	rowTileLang = forwardRow{plan.PrimElementwise, "vllm-csrc", "mhc.tilelang[jit]"}
 	rowDeepGEMM = forwardRow{plan.PrimGEMM, "deep_gemm", "fp8_gemm_nt[jit]"}
 	rowFlashMLA = forwardRow{plan.PrimAttentionDecode, "flashmla", "flash_mla_with_kvcache"}
-	dsv4Rows    = []forwardRow{rowCustomAR, rowTritonEW, rowAten, rowLamportQK, rowDeepGEMM, rowFlashMLA, rowTileLang,
+	// rowReduceScatter is NCCL's reduce-scatter (the naive expert dispatch's combine, all2all.py:125-137).
+	rowReduceScatter = forwardRow{plan.PrimReduceScatter, "nccl", "ncclDevKernel"}
+	dsv4Rows         = []forwardRow{rowCustomAR, rowTritonEW, rowAten, rowLamportQK, rowDeepGEMM, rowFlashMLA, rowTileLang,
 		rowMoERouting, rowActAndMul, fp8LinearRows[1]}
 )
 
@@ -167,7 +169,19 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	f.join()
 	entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: H, Format: bf16Format}, false, false)
 	f.join()
-	entry(i, plan.RoleExperts, rowMarlinMoE, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Format: mxfp4Format}, false, false)
+	if f.ep > 1 {
+		// Data-parallel expert parallelism (lowering.go admits it with dp > 1): prepare's dispatch gathers
+		// the group's tokens, the experts hold e/ep each unsharded, finalize's combine reduce-scatters
+		// (coll RoleMoEDispatch, RoleMoECombine; fused_moe/prepare_finalize/naive_dp_ep.py:112-208).
+		entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: H, M: ex.TopK}, false, false)
+		f.last().Collective = &plan.Collective{Group: f.ep}
+		f.join()
+		entry(i, plan.RoleExperts, rowMarlinMoE, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: H, Experts: ex.Experts, Format: mxfp4Format, KVHeads: f.ep}, false, false)
+		entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: H}, false, false)
+		f.last().Collective = &plan.Collective{Group: f.ep}
+	} else {
+		entry(i, plan.RoleExperts, rowMarlinMoE, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Format: mxfp4Format}, false, false)
+	}
 	is := sgu.N / 2
 	isr := (is + 128*tp - 1) / (128 * tp) * 128 // block-fp8 TP pad (nvidia/model.py:100-107)
 	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: 2 * isr, K: H, Format: fp8}, false, false)
@@ -182,7 +196,7 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	// it (dsv4EagerHost); it has no launch, so it joins no region's device time.
 	entry(i, plan.RoleEagerHost, rowTritonEW, plan.PrimitiveShape{}, false, true)
 	if l := f.last(); l != nil {
-		l.EagerHost = dsv4EagerHost(c4, i == 0)
+		l.EagerHost = dsv4EagerHost(c4, i == 0, f.ep > 1)
 	}
 	if i == 0 {
 		// Once a step (nvidia/model.py:1061-1130): the hc stream's expansion and head; the attention
@@ -237,6 +251,7 @@ const (
 	ehDG   = 7                                                 // a DeepGEMM call through vllm/utils/deep_gemm.py
 	ehCop  = 3                                                 // a torch.ops.vllm custom-op dispatch entry and its frame
 	ehMod  = 3                                                 // nn.Module __call__ and the forward frame
+	ehDP   = 44 + 72                                           // naive DP-EP dispatch + combine: 4 pynccl collectives (step/shared.py EAGER_COUNTS dp)
 	ehAR   = 28                                                // the TP8 symm-mem all-reduce: 15 binds + 13 frames (compose.py _EB ar_symm)
 	ehNorm = 7                                                 // vLLM RMSNorm: module, CustomOp dispatch, wrapper, 2 binds
 	ehMoE  = 219 + 35                                          // FusedMoE runner, routing and modular kernel (compose moe_triton 361 less TritonExperts' 142) + the Marlin experts body
@@ -251,7 +266,7 @@ const (
 // dsv4EagerHost is one DeepSeek-V4 layer's eager host terms (round 3's n_mhc, n_in_gemms, N_QKV,
 // n_attn_impl, n_mla, N_OPROJ, the two all-reduces and n_moe; with first the step's model-level
 // work around the layers).
-func dsv4EagerHost(c4, first bool) []plan.HostTerm {
+func dsv4EagerHost(c4, first, dpEP bool) []plan.HostTerm {
 	b := func(n int) int {
 		if c4 {
 			return n
@@ -270,6 +285,13 @@ func dsv4EagerHost(c4, first bool) []plan.HostTerm {
 		2*ehAR + // the two all-reduces
 		ehMod + 1 + ehMod + 2 + ehMoE + (ehMod + 2*ehLin + ehMod + 1 + 3) + 3 // MoE
 	perChunk := (2 + 2 + 1 + ehTri + 4) + (4 + 1 + ehTri + 4) + 4 + (1 + 1 + 1 + 3 + ehTri) + 1 + 7
+	if dpEP {
+		// At tensor-parallel size 1 neither all-reduce runs (tensor_model_parallel_all_reduce returns its
+		// input for a group of one, distributed/communication_op.py); the naive dispatch and combine are
+		// four pynccl collectives, round 3's EAGER_COUNTS dp (step/shared.py: 44 binds + 72 frames,
+		// all2all.py:85-137).
+		always += ehDP - 2*ehAR
+	}
 	t := []plan.HostTerm{
 		{Count: ops(always)},
 		{Count: ops(2 * ehTL), MaxTokens: dsv4MHCMaxFused},                // mhc_fused_tilelang, twice
