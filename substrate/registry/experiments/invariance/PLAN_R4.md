@@ -59,6 +59,28 @@ W0, W1 and W2 start together; W1 is independent of the rest.
   layers above.
 - Nothing goes to main or upstream without the maintainer's approval.
 
+## Endgame (2026-12-21; the path to finish round 4 at least cost)
+
+Rules: at most 3 Opus agents at once; every Opus pass checkpoints after localization and stops if nothing
+explains half the gap; Sonnet for scoring, merges, gates, inventories; finished branches merge in one batch
+with one gate run; every score at the layered default θ (h200-r11a) with its sha; baseline is
+`git merge-base origin/main HEAD`.
+
+1. Finish in flight (no new hunts): vLLM CI c128 TTFT (exp/r4-cittft); Marlin lockstep form + SGLang MXFP4
+   Marlin lowering, Amendment M gates rerun unchanged (exp/r4-largem); then one pass on the gpt-oss
+   head-dim-64 / window-128 attention over-price (the error the old eps_mma2 hid); MiniMax XQA host counts
+   (exp/r4-minimax); byte-gate hardening (exp/r4-bytegate2); DeepGEMM-warm-up reclassification and B200
+   inventory (exp/r4-pincov).
+2. One batch merge (gemmafp8, minimax, largem, cittft, bytegate2, pincov), one gate run, one full dev
+   rescore on both cells files (timed: G3).
+3. Host fit: only if found data identifies t_frame apart from t_pyop and rule 9 holds; one pre-registered
+   pass. Otherwise report the host gap as a known limitation; no fit.
+4. Freeze, open held-out once (amendment 4), score, write ROUND4.md. No retuning after the held-out opens.
+
+Round 5 (not in round 4 unless it moves a gate at small cost): B200 θ, facts and cc-10 SGLang forwards;
+InferenceX agentic SGLang cells; SGLang PP; vLLM PP+spec on the delta path; Nemotron FlashInfer CUTLASS
+prefill; GLM/LongCat layered; Marlin at TP16-32; Kimi c128 ITL residual; module zip trim (pre-upstream).
+
 ## Pre-upstream checklist
 
 The experiment branch is never published as a module; the upstream PRs carry product code plus a trimmed record.
