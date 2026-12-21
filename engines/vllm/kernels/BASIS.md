@@ -40,10 +40,15 @@ Notable facts behind rows:
 
 - Humming (`humming-kernels`, `humming[jit]`): the int4 group-32 WNA16 MoE kernel vLLM picks
   first on sm90 for compressed-tensors experts (`model_executor/layers/fused_moe/oracle/priority.py:11-49`
-  at 3b3ffc97, `prioritize_humming`). Its kernels are compiled at run time and their source is not
-  in the pinned tree, so the layered core prices the row with the Marlin MoE motif and rule
-  (`kernels/moe/rules.go`), as round 3 did (`step/recipes/_arch_kimi.py:20-27`, marked guessed).
-  The resources are the Marlin sm_80 proxy's: a stand-in until a Humming build is held.
+  at 3b3ffc97, `prioritize_humming`). The pin requires `humming-kernels==0.1.20`
+  (`requirements/cuda.txt:33`; sdist sha256 40c1fc66609bef617dc09ff8b9e32bde08db1c58f85a0e97a604f8995b5f838b).
+  Layer 4 (`kernels/moe/humming.go`) ports its sm_90 selection for the indexed bf16 x int4-g32 GEMM
+  (overlap config, `select_moe_a16`, the small-M schedule, `fit_sm90_tile`, the compact config,
+  the shared-memory estimator), with expectations in place of its 16 seeded routing draws. Layer 3
+  (`motif/moe/humming.go`) prices the instance by the kernel's Scheduler partition
+  (`scheduler.cuh:99-144`). The wheel compiles no GEMM (NVRTC JIT), so there are no compiled facts;
+  residency is the launch bound. The launch sequence (align, w13, activation, w2, sum) is still
+  Marlin's.
 - Dense latent attention (FLASH_ATTN_MLA, `kernels/mla`): the absorbed decode and the MHA prefill
   run vllm-flash-attn's FA3 build on the FA3 row with head dims 576/512 and 192/128; the latent
   KV write runs `_C.reshape_and_cache_flash` and the absorbed `torch.bmm`s run cuBLAS. The split
