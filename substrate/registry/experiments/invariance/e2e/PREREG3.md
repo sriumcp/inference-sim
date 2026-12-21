@@ -873,3 +873,64 @@ The floor of a one-wave trivial kernel is therefore 0.45-2.7 µs.
    Today's core and coefficients, and the embedded r11a set, are untouched.
 
 Frozen in the commit that adds this amendment. It is not edited afterwards.
+
+## Amendment M (2026-12-21): Marlin persistent-schedule form, before the refit or any e2e rescore is run
+
+(Numbered at merge.) **Why.** DECODE_GAP §18: every Marlin MoE kernel carries a cost that does not scale with
+the expert shard (3.5-4.5 ps per w2 output element in AISimulate's H200 rows), so the layered price is +2..+7%
+at TP1 and −10..−20% at TP8. The waves form takes max(occ·compute, compute + chain) per unit: a second resident
+CTA hides one CTA's serial chain. That holds for CTAs out of phase, not for a persistent grid whose CTAs get
+equal work: they start together, run the same slice sequence, and reach every pipeline restart and drain
+together. eps_mma2 (fitted with the chain hidden) absorbed part of the missing intercept. Exposure: the
+AISimulate Marlin rows listed below were read in §18; no e2e value was read for this amendment.
+
+1. **Form change (Layer 3; the pricer reads it, no new θ term).** A launch may state a *lockstep serial path*
+   per unit: barrier rounds, dependent global round trips and shared-memory bytes that lie on every
+   co-resident CTA's critical path at the same time. It is priced additively per wave,
+   comp = waves·(max(thr, latPath)·skew + serial), serial = barriers·t_chain + trips·lat +
+   smem bytes / (the chip's published shared-memory bytes per clock × clock, as the existing Smem path).
+   A launch stating none prices exactly as today (bit for bit).
+2. **Who states it.** A kernel whose source shows a persistent grid (grid = SMs × CTAs per SM, launched once)
+   *and* an equal-work partition of its tiles over the CTAs. Decided per kernel from its code, never per model.
+   Marlin MoE (vLLM marlin_moe_wna16 ops.cu:328 grid = sms·blocks_per_sm, marlin_template.h:344-374 DP + two-tile
+   SK; SGLang JIT marlin_moe the classic stripes, marlin_template.h:482) states it for every user: SGLang int4,
+   vLLM int4, vLLM MXFP4. Other persistent kernels are checked from source and listed in the commit; one whose
+   producer warpgroup prefetches the next tile (TMA warp-specialized) keeps today's form for the restart.
+3. **Counts (code analysis, no θ).** Per slice (tile) on the busiest CTA: the pipeline restart's first-stage
+   wait (1 round trip, 1 barrier), `thread_block_reduce` (2 barriers per m-block of 16 rows), `write_result`
+   (2 barriers), and their shared-memory traffic (fp32 partials written and read once per warp-row pair, the
+   bf16 tile written and read once). Per new MoE block: the expert id then the block's sorted ids (2 round
+   trips) and 3 barriers; vLLM's DP part changes block every slice, SGLang's contiguous stripes every n_tiles
+   slices. Citations in the code.
+4. **Port fidelity (layered only).** SGLang's JIT Marlin is priced by its own classic stripe partition, not
+   vLLM's DP + two-tile SK (filed as a port-fidelity issue).
+5. **Refit (kernel rows only).** Only **eps_mma2** is refit; every other θ term stays at r11a (t_chain and lat
+   are identified by 179 families; the Marlin rows add little). Band: its registry band [0.2, 1.0]; a value at
+   an edge is a structure gap and is not adopted.
+   - **Rows (dev kernel rows; AISimulate 8ae6b658, `h200_sxm/moe`, distribution `balanced`, moe_ep_size 1):**
+     `sglang_marlin_moe` int4_wo (sglang 0.5.10, 0.5.14, 0.5.21) and w4a16_mxfp4 (0.5.21);
+     `vllm_compressedtensorswna16marlinmoe_marlin_marlinexperts` int4_wo (vllm 0.24.0, 0.25.0);
+     `vllm_compressedtensorswna16moe_marlin_marlinexperts` int4_wo (0.30.0);
+     `vllm_compressedtensorsw4a4mxfp4moe_marlin_marlinexperts_situ_as_silu` w4a16_mxfp4 (0.24.0, 0.25.0, 0.30.0).
+     Priced by the Go layered core at the pins' kernels (the release differences of these collections are a
+     named deviation), routing by the motif's own uniform statistic. The other mma.sync rows eps_mma2 reaches
+     (the r11a sample's rows with mma_v2 ≠ 0 outside these families) enter priced by the unchanged form.
+     Excluded: every power-law row, EP rows, the SGLang FlashInfer CUTLASS bf16 rows (§18), and every source
+     A3.1.3 excludes. No held-out kernel or e2e row is read.
+   - **Loss** (amendment 5.2): Huber with cutoff 0.5 on log(pred/meas), each family's rows weighted to sum 1,
+     families equal. Exact 1-D minimisation over log eps_mma2 within the band.
+6. **Gates, declared now.**
+   - **GM1:** Marlin-group kernel S2 (leave one family out of the fit, median |log err| on it, mean over the
+     Marlin families) does not worsen against the old form at r11a.
+   - **GM2:** the per-TP trend flattens: on the Kimi-shape rows (7168/2048/384/8, T ≥ 1024, both engines) the
+     signed median error at TP1 minus at TP8 shrinks in magnitude, and so does the least-squares slope of
+     signed error on log2 TP over TP 1-8.
+   - **GM3:** over every family eps_mma2 reaches, the same S2 measure does not worsen by more than 0.01
+     (amendment 5.3(b)).
+   - If GM1-GM3 hold and the value is in band, the refit θ becomes the layered default (the r11a file's
+     eps_mma2, with provenance); it is first written as the overlay `theta/marlin-lockstep`. Otherwise it stays
+     an overlay and the form change is reported as not adopted. Today's core is untouched (R10).
+7. **e2e.** Every dev cell of both cells files is scored before and after, including decode metrics, and
+   reported; it is not used to choose anything here.
+
+Frozen in the commit that adds this amendment. It is not edited afterwards.
