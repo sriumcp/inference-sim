@@ -5,6 +5,9 @@ Status: revision 2 (2026-12-19). It answers all 37 findings of the independent d
 D1–D4. Revision 2 changes how the design is built, not its direction: it **reuses BLIS's existing
 contracts and data instead of adding parallel ones**, and it leaves today's BLIS scoring untouched.
 
+Revision 2.7 (2026-12-20) adds §2.9, *fast by construction*: the layered core's per-step cost is a
+rule of the design, held by tests, not a property of today's operators.
+
 ## 0. Requirements
 
 | # | Requirement |
@@ -268,6 +271,55 @@ Each amendment states what changed in the design and why. The code and its tests
     parity test also requires the per-segment-host form to fail, so it discriminates.
 11. **Grids (§2.7.3).** A grid is declared per problem kind with its error bound; with the memo
     off, pricing is exact, and the cross-build test asserts the bound, not equality.
+
+### 2.9 Fast by construction (revision 2.7)
+
+The layered core prices every step of a run, so its per-step cost is a design rule, not an
+optimisation left to each operator. Five rules, each held by a test that fails on its violation:
+
+1. **Sufficient statistics.** Every L5 operator prices decoders from their sufficient
+   statistics only: their count, the sum of their contexts, the longest context, and, for a context
+   cost that is nonlinear in a request's context (a window, a top-k over compressed records), the
+   `Bounded` sums over the buckets the operators declare (`kernel.DecodeBound`). Listed one-token
+   decodes are folded into the same totals before any operator sees them, so a decoder prices the
+   same listed or stated as totals, to the bit.
+2. **No per-request rows for decoders.** No operator reads a decoder's row (`op.Shape.Prefill`
+   holds only the requests that are not one-token decodes). A cost that needs more than the totals
+   declares a bucket; it never walks the decoders.
+3. **`op.Lowerer.DecodeBounds` returns ok=true.** Returning false is a design violation, not a
+   fallback: `layered.New` refuses such operators naming Layer 5, and there is no per-request
+   pricing path to fall back to. A batch stating verify-width totals (`DecodeTotals.Width`,
+   `Rows`, `Draft`) is refused naming Layer 5 until the operators lower drafters.
+4. **O(#ops + #buckets) per step.** Pricing a steady step costs time proportional to the
+   operators and the declared buckets, independent of the number of decoders and of their
+   contexts.
+5. **Memoized and allocation-free.** A step's token-count terms are a pure function of `op.Counts`
+   (which carries no context) and are built once per counts (`memo.Shared`, `memo.Last`); context
+   problems are priced from the totals each step into reused scratch. A steady step allocates
+   nothing.
+
+| Rule | Enforcing tests |
+|---|---|
+| 1 | `TestDecodersPriceTheSameListedOrAsTotals` (stand-ins); `TestTotalsPriceAsListedOnEveryLoweredFamily` (`internal/layeredfast`, every family `lowerForward` lowers, random batches) |
+| 2, 4 | `TestSteadyStepCostIsFlatInDecodersAndContext` (stand-ins, 64 layers) and `TestSteadyStepCostIsFlatOnEveryLoweredFamily`: time per steady step at 800 decoders x 100k context within 1.5x of 8 x 1k, contexts fixed and growing, timed as the least of interleaved rounds (ratios, never absolute times) |
+| 3 | `TestEveryLowererPricesDecodersFromTotals` (every type under `substrate/kernel/layered` declaring `DecodeBounds`, found by reading the source), `TestOperatorsThatCannotPriceTotalsAreRefused`, `TestEveryLoweredFamilyPricesDecodersFromTotals`, `TestEveryLoweredFamilyIsHeld` (a newly lowered architecture fails until it is held), `TestEveryBatchFieldReachesExactlyTheKeysThatReadIt` (verify-width fields refused) |
+| 5 | `TestSteadyStepsAreMemoizedAndAllocationFree` (one token-count build over 500 growing steps; zero allocations), `TestASteadyStepAllocatesNothing` |
+
+Each test is mutation-checked: a per-decoder walk in the core, a bypassed step memo, a per-step
+allocation, an off-by-one fold of a listed decode, a Lowerer declaring false, a dropped refusal
+and an unlisted Lowerer type each fail one of them. In the coverage gate
+(`TestEveryScenarioRunsFastOrIsListed`), the exemption list for `pricing: {core: layered}`
+scenarios is empty.
+
+A steady step whose contexts change every step costs more than one whose contexts repeat
+(DeepSeek-V4 on `exp/r4-w4c`: about 2 µs at fixed contexts, 4.5–5 µs growing, at 8 x 1k and
+800 x 100k alike, so rule 4 holds). On that branch the difference is its cross-step context memo
+(`keyedTerms`, keyed by what the class's context problems read): it hits only when contexts repeat;
+when they grow every step it misses each step, and the step pays the exact attention pricing of §3
+once per context class (about a third of the step) plus allocations (a new terms slice per
+miss, and the table remade when full), which breaks rule 5. The fix, when that branch merges, is to
+keep the missed terms in the core's scratch instead of a new slice and to hold the table's storage;
+the memo cannot make growing steps cheaper than one exact pricing per class, which is the floor.
 
 ## 3. Step inputs and exactness
 

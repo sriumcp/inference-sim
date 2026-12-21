@@ -46,37 +46,59 @@ type WindowGate func(t int64) bool
 // driverBounds and gate allow: the window. It returns the first event, as ProcessNextEvent does.
 func (d *EngineDriver) ProcessNextEventWithin(gate WindowGate) Event {
 	ev := d.ProcessNextEvent()
-	if gate == nil || !macroStepping || ev.(*driverShim).Skipped() {
+	d.fp.windows++
+	switch {
+	case gate == nil:
+		d.fp.breaks[WindowBreakNoGate]++
+		return ev
+	case !macroStepping:
+		d.fp.breaks[WindowBreakOff]++
+		return ev
+	case ev.(*driverShim).Skipped():
+		d.fp.breaks[WindowBreakSkippedHead]++
 		return ev
 	}
-	for d.windowHead() && gate(d.PeekNextEventTime()) {
+	for {
+		if why := d.windowHead(); why >= 0 {
+			d.fp.breaks[why]++
+			return ev
+		}
+		if !gate(d.PeekNextEventTime()) {
+			d.fp.breaks[WindowBreakHost]++
+			return ev
+		}
 		d.ProcessNextEvent()
 		d.windowSteps++
 	}
-	return ev
 }
 
 // WindowSteps is how many events the driver ran inside an earlier one (ProcessNextEventWithin).
 func (d *EngineDriver) WindowSteps() int { return d.windowSteps }
 
-// driverBound is the driver's part of a window's bound: whether its next event may run in one.
-type driverBound func(d *EngineDriver) bool
+// driverBound is the driver's part of a window's bound: whether its next event may run in one,
+// and the reason it ends the window when not (a WindowBreak index).
+type driverBound struct {
+	allows func(d *EngineDriver) bool
+	why    int
+}
 
 // driverBounds are the driver's parts of a window's bound (WindowGate is the host's).
 var driverBounds = []driverBound{
 	// An event to run: a dropped one (a superseded wake, a finished request's timeout) leaves
 	// the host's clock where it was, which only the host's loop does.
-	func(d *EngineDriver) bool { return len(d.eventQueue) > 0 && !d.HeadIsNoop() },
+	{func(d *EngineDriver) bool { return len(d.eventQueue) > 0 }, WindowBreakNoEvent},
+	{func(d *EngineDriver) bool { return !d.HeadIsNoop() }, WindowBreakNoop},
 	// An engine that refused ends its run; the host reads the refusal between events.
-	func(d *EngineDriver) bool { return d.refused == nil },
+	{func(d *EngineDriver) bool { return d.refused == nil }, WindowBreakRefused},
 }
 
-// windowHead reports whether every driver bound allows the next event.
-func (d *EngineDriver) windowHead() bool {
+// windowHead is -1 when every driver bound allows the next event, else the first refusing
+// bound's reason.
+func (d *EngineDriver) windowHead() int {
 	for _, b := range driverBounds {
-		if !b(d) {
-			return false
+		if !b.allows(d) {
+			return b.why
 		}
 	}
-	return true
+	return -1
 }

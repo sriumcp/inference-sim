@@ -99,21 +99,54 @@ type TotalsPricer interface {
 
 // DeltaReady implements engine.DeltaGate: the engine offers deltas when its cost model prices
 // steady decoders from totals and its steps are not split into pipeline stages (whose requests a
-// simulator reads one by one).
-func (e *Engine) DeltaReady() bool {
+// simulator reads one by one). It is DeltaRefusal's "".
+func (e *Engine) DeltaReady() bool { return e.DeltaRefusal() == "" }
+
+// The engine's delta refusals (engine.DeltaRefuser), each a fixed sentence.
+const (
+	RefusePipeline       = "vllm: pipeline stages (pp > 1): the host reads each stage's requests"
+	RefuseSpecNotOptedIn = "vllm: speculative decoding and the host does not read steady drafters (SetSpeculativeDeltas)"
+	RefuseNoDraftTotals  = "vllm: speculative decoding and the cost model prices no drafter from width totals (DraftTotalsPricer)"
+	RefuseDraftAsPlain   = "vllm: speculative decoding and the cost model prices verifies as plain decoders, not drafter width totals"
+	RefuseNoDraftBounds  = "vllm: speculative decoding and the cost model's drafter cannot price from totals (DraftDecodeBounds)"
+	RefuseNoTotals       = "vllm: the cost model prices no steady decoders from totals (TotalsPricer)"
+	RefuseNoBounds       = "vllm: the cost model's operators cannot price decoders from totals (DecodeBounds)"
+)
+
+var (
+	_ engine.DeltaGate    = (*Engine)(nil)
+	_ engine.DeltaRefuser = (*Engine)(nil)
+)
+
+// DeltaRefusal implements engine.DeltaRefuser: why the engine offers no deltas, "" when it does.
+func (e *Engine) DeltaRefusal() string {
 	if e.pp > 1 {
-		return false
+		return RefusePipeline
 	}
 	if e.specTokens > 0 {
-		_, _, ok := e.draftPricer()
-		return ok
+		if !e.delta.specOn {
+			return RefuseSpecNotOptedIn
+		}
+		dp, ok := e.pricer.(DraftTotalsPricer)
+		if !ok || dp.DraftWidth() < 1 {
+			return RefuseNoDraftTotals
+		}
+		if _, ok := dp.DecodeBounds(); ok {
+			return RefuseDraftAsPlain
+		}
+		if _, ok := dp.DraftDecodeBounds(); !ok {
+			return RefuseNoDraftBounds
+		}
+		return ""
 	}
 	tp, ok := e.pricer.(TotalsPricer)
 	if !ok {
-		return false
+		return RefuseNoTotals
 	}
-	_, ok = tp.DecodeBounds()
-	return ok
+	if _, ok := tp.DecodeBounds(); !ok {
+		return RefuseNoBounds
+	}
+	return ""
 }
 
 // steadyTotals is the totals of b's steady decoders, nil when b states none. A delta batch with

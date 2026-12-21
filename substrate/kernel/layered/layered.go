@@ -274,6 +274,12 @@ func New(in Inputs) (*Core, error) {
 		s.grids[k] = g
 	}
 	s.bounds, s.boundsOK = in.Layers.Ops.DecodeBounds()
+	if !s.boundsOK {
+		// Fast by construction (DESIGN_R4 §2.9): every operator prices decoders from their
+		// sufficient statistics, so operators that cannot are a design violation, refused here,
+		// never a per-request fallback.
+		return nil, &MissingLayerError{5, "operators that price decoders from their totals (op.Lowerer.DecodeBounds declared it cannot)"}
+	}
 	dense := map[int]int32{}
 	for _, segs := range [][]segment{s.target, s.draft} {
 		for i := range segs {
@@ -415,8 +421,11 @@ type Core struct {
 	env      motif.Env
 	ctx      dispatch.Ctx
 	last     memo.Last[op.Counts, *tokens]
-	shapeful map[choiceKey]priced  // context problems that read no Load, priced in recent steps (shapefulPrice)
-	keyed    map[keyedKey]keyedVal // classes' priced terms by context key (keyedTerms)
+	// shapeful are the context problems that read no Load, priced in recent steps
+	// (shapefulPrice); keyed the classes' priced terms by context key (keyedTerms). Both are
+	// direct-mapped (memo.Direct): a miss prices into the slot it takes, allocating nothing.
+	shapeful *memo.Direct[choiceKey, priced]
+	keyed    *memo.Direct[keyedKey, keyedVal]
 	slots    []slot
 	slot     int
 	used     theta.Mask
@@ -750,7 +759,7 @@ type keyedKey struct {
 }
 
 type keyedVal struct {
-	terms   []compose.Term
+	terms   []compose.Term // the slot's own: a miss rewrites them in place
 	used    theta.Mask
 	surface kernel.Trust
 }
@@ -760,8 +769,14 @@ type keyedVal struct {
 // here and remembered (at most keyedMax keys per pricer, the table emptied when full). Exact: the
 // key fixes the problems, and a problem's price is a pure function of it and the step context.
 func (c *Core) keyedTerms(l *plan.LoweredLayer, k keyedKey, slot *classSlot, n float64) {
-	v, ok := c.keyed[k]
+	if c.keyed == nil {
+		c.keyed = memo.NewDirect[keyedKey, keyedVal](keyedMax)
+	}
+	v, ok := c.keyed.Get(k)
 	if !ok {
+		c.keyed.Invalidate(k)
+		vp := c.keyed.Slot(k)
+		vp.terms, vp.used, vp.surface = vp.terms[:0], 0, kernel.Trust{}
 		var err error
 		c.problems, err = c.in.Layers.Ops.Context(l, &c.shape, c.problems[:0])
 		if err != nil {
@@ -776,14 +791,12 @@ func (c *Core) keyedTerms(l *plan.LoweredLayer, k keyedKey, slot *classSlot, n f
 				}
 				c.seen = append(c.seen, seen{p: *p, pr: pr})
 			}
-			v.terms = append(v.terms, c.terms(p, &pr)...)
-			v.used |= pr.used
-			v.surface = worse(v.surface, pr.surface)
+			vp.terms = append(vp.terms, c.terms(p, &pr)...)
+			vp.used |= pr.used
+			vp.surface = worse(vp.surface, pr.surface)
 		}
-		if c.keyed == nil || len(c.keyed) >= keyedMax {
-			c.keyed = make(map[keyedKey]keyedVal, keyedMax)
-		}
-		c.keyed[k] = v
+		v = *vp
+		c.keyed.Put(k, v)
 	}
 	for _, t := range v.terms {
 		c.prog.AddTimes(t, n)
@@ -905,17 +918,17 @@ const shapefulMax = 256
 // attention memo (DESIGN_R4 §3: a problem that reads Load is priced every step).
 func (c *Core) shapefulPrice(p *op.Problem) (priced, error) {
 	key := choiceKey{p.Row, p.Desc, c.ctx}
-	if pr, ok := c.shapeful[key]; ok {
+	if c.shapeful == nil {
+		c.shapeful = memo.NewDirect[choiceKey, priced](shapefulMax)
+	}
+	if pr, ok := c.shapeful.Get(key); ok {
 		return pr, nil
 	}
 	pr, err := c.price(p)
 	if err != nil {
 		return pr, err
 	}
-	if c.shapeful == nil || len(c.shapeful) >= shapefulMax {
-		c.shapeful = make(map[choiceKey]priced, shapefulMax)
-	}
-	c.shapeful[key] = pr
+	c.shapeful.Put(key, pr)
 	return pr, nil
 }
 

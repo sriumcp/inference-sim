@@ -51,17 +51,23 @@ type dpDelta struct {
 }
 
 // DeltaReady implements engine.DeltaGate: the group's pricer prices a lockstep iteration from
-// totals, and every rank offers deltas.
-func (g *DPGroup) DeltaReady() bool {
+// totals, and every rank offers deltas. It is DeltaRefusal's "".
+func (g *DPGroup) DeltaReady() bool { return g.DeltaRefusal() == "" }
+
+// RefuseNoDPTotals is the group's own refusal (engine.DeltaRefuser).
+const RefuseNoDPTotals = "vllm: data-parallel group whose pricer prices no lockstep iteration from totals (DPTotalsPricer)"
+
+// DeltaRefusal implements engine.DeltaRefuser: the group's own reason, else its first rank's.
+func (g *DPGroup) DeltaRefusal() string {
 	if _, ok := g.pricer.(DPTotalsPricer); !ok {
-		return false
+		return RefuseNoDPTotals
 	}
 	for _, r := range g.ranks {
-		if !r.e.DeltaReady() {
-			return false
+		if why := r.e.DeltaRefusal(); why != "" {
+			return why
 		}
 	}
-	return true
+	return ""
 }
 
 // started reports whether the group has run an iteration, after which its form is fixed.
@@ -255,5 +261,6 @@ var (
 	_ engine.DeltaScheduler    = (*DPGroup)(nil)
 	_ engine.DeltaCompleter    = (*DPGroup)(nil)
 	_ engine.DeltaGate         = (*DPGroup)(nil)
+	_ engine.DeltaRefuser      = (*DPGroup)(nil)
 	_ engine.SpeculativeDeltas = (*DPGroup)(nil)
 )

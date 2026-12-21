@@ -223,11 +223,14 @@ func (d *EngineDriver) groupDeltas() bool {
 	if !d.delta.decided {
 		d.delta.decided = true
 		s, c, _ := engine.Deltas(d.eng)
-		if _, split := d.eng.(rankSteady); s != nil && split {
+		_, split := d.eng.(rankSteady)
+		if s != nil && split {
 			d.delta.gs, d.delta.gc = s, c
-			for _, o := range append([]*EngineDriver{d}, d.members...) {
-				o.delta.grouped, o.delta.decided = true, true
-			}
+		}
+		why := groupRefusal(d.eng, s != nil, split)
+		for _, o := range append([]*EngineDriver{d}, d.members...) {
+			o.delta.grouped, o.delta.decided = s != nil && split, true
+			o.fp.refusal = why
 		}
 	}
 	return d.delta.gs != nil
@@ -391,6 +394,7 @@ func (d *EngineDriver) kickGroup(now int64) {
 		// driver's timeBatch does over this same engine), admit each driver's share at the step's
 		// start, record each rank busy, and keep the batch in flight to complete at its end.
 		start, end := d.timeBatch(b, now)
+		d.fp.countStep(grouped)
 		var seqs map[*EngineDriver]int
 		if deltas != nil {
 			seqs = make(map[*EngineDriver]int, len(drivers))

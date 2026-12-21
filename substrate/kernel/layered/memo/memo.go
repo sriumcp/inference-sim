@@ -115,8 +115,10 @@ func (s *Shared[K, V]) Get(k K, f func(K) (V, error)) (V, error) {
 	v, ok := s.m[k]
 	s.mu.RUnlock()
 	if ok {
+		stats.sharedHits.Add(1)
 		return v, nil
 	}
+	stats.sharedMisses.Add(1)
 	v, err := f(k)
 	if err != nil {
 		return v, err
@@ -152,7 +154,11 @@ type Last[K comparable, V any] struct {
 // Get is the value remembered for k, and whether k is the key remembered (never, memos off).
 func (l *Last[K, V]) Get(k K) (V, bool) {
 	if On && l.ok && l.k == k {
+		stats.lastHits.Add(1)
 		return l.v, true
+	}
+	if On {
+		stats.lastMisses.Add(1)
 	}
 	var zero V
 	return zero, false

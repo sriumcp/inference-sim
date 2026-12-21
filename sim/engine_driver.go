@@ -247,6 +247,8 @@ type EngineDriver struct {
 	groupInFlight []groupBatch
 	// windowSteps counts the step ends run inside an earlier event (ProcessNextEventWithin).
 	windowSteps int
+	// fp is the driver's fast-path accounting (fastpath.go).
+	fp driverFastPath
 }
 
 type driverReq struct {
@@ -337,6 +339,9 @@ func (d *EngineDriver) deltas() bool {
 		if d.leader == nil && len(d.members) == 0 {
 			// NewEngineDriver refused an engine with half the capability.
 			d.delta.s, d.delta.c, _ = engine.Deltas(d.eng)
+			if d.delta.s == nil {
+				d.fp.refusal = engine.DeltaRefusal(d.eng)
+			}
 		}
 	} else if d.delta.s != nil && (d.leader != nil || len(d.members) > 0) {
 		panic("engine driver: an engine driven by deltas joined a data-parallel group")
@@ -708,6 +713,7 @@ func (d *EngineDriver) ProcessNextEvent() Event {
 	}
 	d.preEventClock = d.Clock
 	d.Clock = shim.Timestamp()
+	d.fp.events++
 	shim.ev.run(d)
 	d.drainPeer(d.Clock)
 	return entry.event
@@ -1167,6 +1173,7 @@ func (d *EngineDriver) kick(now int64) {
 			break
 		}
 		seq := d.issue(b, now)
+		d.fp.countStep(seq >= 0)
 		start, end, classes := d.timeBatchClasses(b, now, true)
 		d.Metrics.Busy.Record(d.eng, b, start, end)
 		d.Metrics.Classes.RecordNanos(b, classes, start, end)
