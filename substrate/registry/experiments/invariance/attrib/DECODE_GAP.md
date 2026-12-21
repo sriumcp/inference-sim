@@ -412,7 +412,47 @@ cell states it, so that gap moves no score.
 Today's core is within 4% of measured throughput. The layered core is short in both regimes: about 20% on memory-bound
 decode and about 38% on compute-bound mixed steps. Against the measured median ITL (50.7 ms), the layered decode step is about 10 ms short.
 
-**No role is under-priced by code analysis.** At decode, MLA attention reads the replicated latent cache (78 GB per b128
+**Not θ: Kimi-specific, and it is Humming.** Layered/measured median ITL: gpt-oss InferenceX 1.05 (40 cells), gpt-oss CI
+1.06 (4), DeepSeek-V4 TP8 0.88-1.63; Kimi CI 0.80. A hardware-θ cause would show up on those families too, so the θ
+reading in the first draft of this section is withdrawn. Roofline at b128 decode, TP8, per GPU, from the catalog graph:
+
+- experts: about 358 of 384 experts touched at 3.10 MB each (int4 + g32 scales) over 60 layers, 66.5 GB;
+- MLA latent KV: 78.2 GB;
+- projections, router, shared expert and dense layer 0: 4.2 GB;
+- lm_head: 0.3 GB.
+
+That is 149 GB, or 31 ms at peak HBM. Layered prices 1.4x that floor.
+
+Public kernel rows decide the experts role: novitalabs/chord `docs/performance.md`, "H200 TP8", raw file sha256
+67c05acaa5733a70cb339f1bf162d78c33b37c8aff2c8db42458e43b03894b40
+(https://github.com/novitalabs/chord/blob/main/docs/performance.md). Those rows are Kimi K2.5 TP8 shapes, 512x7168 and
+7168x256 with 384 experts and top-k 8. They were timed on H200 SXM with `triton.testing.do_bench`, launch included,
+against vllm-project/humming@7ec54ed, the v0.1.18 commit. The pin is 0.1.20; the commits in between touch the sm90 MoE
+heuristics (#155) and the skipping of padded K (#183). The tile configs the port selects match the table's (96x256x64 for
+gate_up). Measured / layered µs per layer (`TestKimiHummingRows`):
+
+| tokens | gate_up | down |
+|---|---|---|
+| 1024 | 307 / 200 (0.65) | 208 / 125 (0.60) |
+| 2048 | 373 / 247 (0.66) | 311 / 157 (0.51) |
+| 4096 | 603 / 399 (0.66) | 520 / 243 (0.47) |
+| 8192 | 1071 / 727 (0.68) | 956 / 415 (0.43) |
+| 16384 | 2064 / 1419 (0.69) | 1842 / 784 (0.43) |
+
+Humming is under-priced 1.5-2.3x at L3/L1, in both the memory-bound and the tensor-bound regime. At the table's rates the
+8192-token prefill gains about 53 ms (245 -> about 298 ms). The table has no TP8 row at decode sizes. Two mechanisms were
+ruled out:
+
+- L2 reuse: the indexed raster is m-major with n inner (`map_mn_block`, scheduler.cuh:238-251), so concurrent CTAs share
+  A rows and expert slices.
+- A per-tile chain (index fetch, then stage loads, in the non-WS loop humming.cuh:97-135): it moves no price, because the
+  down GEMM's second resident CTA hides it and gate_up is warp-specialized (humming_ws.cuh).
+
+Open: the mechanism, from the 0.1.20 mainloop (dequant on the consumer path, the s2r pipe), or these rows as Humming
+kernel rows for the θ fit (owner exp/r4-fit). No FA3-MLA timing at these shapes was found: vLLM's FLASH_ATTN_MLA PR posts
+no table, and the FA3 repository publishes no MLA decode table.
+
+**Earlier reading (superseded above).** At decode, MLA attention reads the replicated latent cache (78 GB per b128
 step) at about 4.0 TB/s. The FA3 dv=512 path's per-block compute (about 1.6-1.8 µs serial, the QK at N=64 being shared-memory-bound) is below its
 per-SM HBM share (about 2.2 µs), so near-floor is what the kernel's structure gives. The motif's ILP credit only overlaps
 CUDA-core with tensor work (`waves.go`), never more than one SM's tensor rate. Humming experts at decode are about 78% of peak HBM. At

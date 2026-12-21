@@ -132,3 +132,54 @@ func prefillRoles(t *testing.T, m *Model, n int) (map[string][2]float64, plan.La
 	}
 	return got, launch
 }
+
+// TestKimiHummingRows prints the layered core's Humming w13 and w2 prices for one Kimi-K2.5 TP8 MoE
+// layer at the token counts of a public kernel table ($KIMI_DOC: the layered cell document).
+// Experiment diagnostics (DECODE_GAP §13); prices nothing new.
+func TestKimiHummingRows(t *testing.T) {
+	p := os.Getenv("KIMI_DOC")
+	if p == "" {
+		t.Skip("report: KIMI_DOC=<layered cell doc>")
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := openDoc(t, string(b), true)
+	low := m.Lowered()
+	pl := &low.Plan
+	ls, err := layers(pl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := ls.Ops.(*forward.Lowerer)
+	h := r3.NewHarness(t, o.Rows(), ls.Dispatch)
+	h.Source = moe.Facts{Next: motifs.FactFree{}}
+	h.Ctx.Options = options(pl)
+	h.Ctx.Launch = plan.LaunchEager
+	for _, n := range []int{128, 1024, 2048, 4096, 8192, 16384} {
+		var s op.Shape
+		s.Prefill = []kernel.ReqShape{{Scheduled: n, PromptLen: n}}
+		s.Tokens, s.Requests, s.Padded, s.Launch = n, 1, n, plan.LaunchEager
+		for i := range pl.Forward {
+			l := &pl.Forward[i]
+			if l.Role != "experts" {
+				continue
+			}
+			probs, err := o.Counts(l, &s.Counts, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, pr := range probs {
+				if o.Rows()[pr.Row].Variant != "humming[jit]" {
+					continue
+				}
+				for _, d := range h.Detail(t, []op.Problem{pr}) {
+					fmt.Printf("tokens %5d N %4d K %4d tile %v stages %d ctas %d -> %7.1f us (HBM %.0f MB, L2 %.0f MB, TC/CTA %.2f GF)\n",
+						n, pr.Desc.Shape.N, pr.Desc.Shape.K, d.Instance.Tile, d.Instance.Stages, d.Instance.Algo, d.Price.Device*1e6, d.Work.HBM/1e6, d.Work.L2/1e6, d.Work.TCBF16/1e9)
+				}
+			}
+			break
+		}
+	}
+}
