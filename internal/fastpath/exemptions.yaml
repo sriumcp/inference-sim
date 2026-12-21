@@ -35,44 +35,11 @@ exemptions:
       - testdata/scenarios/muse-spark/muse-h100-roce-pp2tp8.yaml
       - testdata/scenarios/muse-spark/muse-h200-ib-pp2tp8-dspark.yaml
       - testdata/scenarios/muse-spark/muse-h200-ib-pp2tp8.yaml
-  - reason: "vllm: speculative decoding and the cost model's drafter cannot price from totals (DraftDecodeBounds)"
-    ref: "DSpark drafter totals: exp/dp-delta (engines/vllm/core/kernelmodel, substrate/kernel/decodes.go), RFC docs/rfc-delta-engine-contract.md section 5"
+  - reason: "macro windows cover less than window_floor of the events"
+    ref: "Precise prefix-cache routing with flow control: each step's KV events reach the router as a cluster event, which ends the window (sim/cluster/macro_step.go inlineObservation runs only scrapes). Cover by running KV-event deliveries in place: RFC docs/rfc-delta-engine-contract.md section 6"
     scenarios:
-      - examplescenarios/deepseek-v4.1-flash-h100-tp8-dspark5.yaml
-      - testdata/bytegate/scenarios/deepseek-v4.1-flash-h100-tp8-dspark5.yaml
-      - testdata/bytegate/scenarios/muse-h200-ib-tep8-dspark.yaml
-      - testdata/recurrent/recurrent-kimi-k3-b200-dspark.yaml
-      - testdata/scenarios/deepseek-v4.1-flash-h100-1p1d-dspark5-cpu1t.yaml
-      - testdata/scenarios/deepseek-v4.1-flash-h100-1p1d-dspark5.yaml
-      - testdata/scenarios/deepseek-v4.1-flash-h100-2n-dep8-dspark5.yaml
-      - testdata/scenarios/deepseek-v4.1-flash-h100-tp8-dspark5.yaml
-      - testdata/scenarios/deepseek-v4.1-flash-h200-tp8-dspark5-1m.yaml
-      - testdata/scenarios/ergo/ergo-bf16-gb200-dep4-tp4-dspark-pr71223.yaml
-      - testdata/scenarios/ergo/ergo-bf16-gb200-dep4-tp4-dspark.yaml
-      - testdata/scenarios/ergo/ergo-gb200-dep2-tp4-dspark-pr71223.yaml
-      - testdata/scenarios/ergo/ergo-gb200-dep2-tp4-dspark-pr72024.yaml
-      - testdata/scenarios/ergo/ergo-gb200-dep2-tp4-dspark.yaml
-      - testdata/scenarios/ergo/ergo-mxfp8-gb200-dep4-tp4-dspark-pr71223.yaml
-      - testdata/scenarios/ergo/ergo-mxfp8-gb200-dep4-tp4-dspark.yaml
-      - testdata/scenarios/inkling-2-small/inkling-2-small-gb200-tp4-dspark.yaml
-      - testdata/scenarios/muse-spark/muse-gb200-nvl-dep8-dspark.yaml
-      - testdata/scenarios/muse-spark/muse-gb200-nvl-tep16-dspark.yaml
       - testdata/scenarios/muse-spark/muse-gb200-nvl-tep8-dspark-routed.yaml
-      - testdata/scenarios/muse-spark/muse-gb200-nvl-tep8-dspark.yaml
-      - testdata/scenarios/muse-spark/muse-gb200-nvl-tp16-dspark.yaml
-      - testdata/scenarios/muse-spark/muse-gb200-nvl-tp8-dspark.yaml
-      - testdata/scenarios/muse-spark/muse-h100-roce-tep16-dspark.yaml
-      - testdata/scenarios/muse-spark/muse-h100-roce-tp16-dspark.yaml
-      - testdata/scenarios/muse-spark/muse-h200-ib-tep16-dspark.yaml
       - testdata/scenarios/muse-spark/muse-h200-ib-tep8-dspark-routed.yaml
-      - testdata/scenarios/muse-spark/muse-h200-ib-tep8-dspark.yaml
-      - testdata/scenarios/muse-spark/muse-h200-ib-tp16-dspark.yaml
-      - testdata/scenarios/muse-spark/muse-h200-ib-tp8-dspark.yaml
-  - reason: "vllm: the cost model's operators cannot price decoders from totals (DecodeBounds)"
-    ref: "DeepSeek-V4.1 prefill pool with CPU offload under DP: the kernelmodel pricer's DecodeBounds, RFC docs/rfc-delta-engine-contract.md section 2"
-    scenarios:
-      - testdata/scenarios/poolkv/deepseek-v4.1-flash-h200-1p1d-dp8-prefill-cpu1t-extlb.yaml
-      - testdata/scenarios/poolkv/deepseek-v4.1-flash-h200-1p1d-dp8-prefill-cpu1t.yaml
 
 # Scenarios the engine refuses at startup under the gate's load (a refusal, not a fallback).
 not_runnable:
