@@ -274,10 +274,31 @@ Done:
   - its forward is refused by name. Priced without the ScMoE overlap, the n-gram embeddings and the zero-compute
     experts, the standard core missed latency by −33 to −49% and bs8 TTFT by −72%.
 
+- Nemotron-3 Super bf16 TP8 (#3179) is lowered on SGLang:
+  - L3 `motif/mamba2` (KernelIDs 150-159): causal conv1d fwd and update, chunk cumsum, chunk state, state passing,
+    bmm, chunk scan, SGLang's varlen final states, selective state update, the fused gated RMSNorm. FactFree.
+  - L5 `op/forward/mamba2`: roles `mamba2_core` (Context, keyed) and `mamba2_norm`. The layout is the row's
+    library: SGLang chunks the concatenated batch (one serial state-passing run), vLLM each sequence on absolute
+    multiples of L. Decode is priced from totals: conv update and state update per request (§2.9).
+  - L3/L5 bf16 FlashInfer CUTLASS experts (`motif/moe/ficutlass_bf16.go`, `experts.ficutlassBF16`): non-gated
+    relu², the strides kernel, the TMA WS grouped GEMMs.
+  - L4 `fa3hopper` is shared by vLLM's fa3 rule and SGLang's GQA rule.
+  - L6 `engines/sglang/lower/forward_nemotron_h.go`: 40 Mamba, 8 attention, 40 MoE layers; latent fc1/fc2
+    replicated; routed experts, router and fc1 on the alternate stream; host counts plus the Mamba metadata.
+  Dev score (TTFT, latency, output throughput, %); MTP cells stay refused:
+
+  | Cell | Layered | Today |
+  |---|---|---|
+  | bs1 | −14.4, −6.3, +6.0 | −11.9, −9.2, +9.8 |
+  | bs8 | −26.7, −3.6, −5.0 | −23.9, +2.4, −11.0 |
+  | bs16 | −27.7, −2.3, −11.8 | −24.9, +6.6, −20.7 |
+
+  Noise floor 0.3%. Prefill 8192 is 107 ms (experts 41, linear 37, AR 37, Mamba 6); measured is about 150 ms a
+  prefill. Kimi's layered TTFT is within +10%, so the gap is Nemotron's own. A profile is needed to place it.
+
 Open:
-- Nemotron-3 Super (Mamba2 hybrid) is not lowered on the layered core. It needs Mamba2 SSD-scan, conv1d and
-  selective-state-update roles, a latent-MoE role on flashinfer_cutlass bf16, and NemotronH host counts.
-  Today's core after #3179 is TTFT −12 to −25%.
+- Nemotron prefill is under by about 27% (above). vLLM: the only Nemotron dev cell is fp8 EP + MTP, which is not
+  like-for-like on either core (spec acceptance does not resolve); the vLLM NemotronH lowering is not written.
 - LongCat-Flash-Lite's standard lowering (see above).
 - The bs1 TTFT of +10% is the prefill at 8192 tokens.
 - HostActions holds one set, so prefill-step host work is short. Listed in `engines/sglang/kernels/BASIS.md`.

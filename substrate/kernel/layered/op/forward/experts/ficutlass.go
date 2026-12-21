@@ -10,6 +10,7 @@ import (
 	"math"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/units"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
@@ -39,6 +40,13 @@ var FICutlass = Row{"flashinfer", "cutlass_fused_moe"}
 // scale block only (the DeepSeek block-scale runner); hidden and intermediate multiples of 128.
 func ficutlass(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, e int64, g uint32, dst []op.Problem) ([]op.Problem, error) {
 	ep := max(int64(l.Shape.KVHeads), 1)
+	if l.Shape.Format == BF16 {
+		return ficutlassBF16(o, l, c, t, k, n, h, e, ep, g, dst)
+	}
+	if l.Shape.HeadDim != 0 {
+		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): activation %d has no block-FP8 lowering on %s",
+			l.Layer, l.Shape.HeadDim, FICutlass.Variant)
+	}
 	if edgeOf(l.Shape.Format) != 128 {
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d) on %s %s: weight format %+v has no lowering "+
 			"(128x128 block-FP8 only)", l.Layer, FICutlass.Library, FICutlass.Variant, l.Shape.Format)
@@ -90,4 +98,56 @@ func busiestRankTokens(c *op.Counts, t, k, ep int64) int64 {
 	}
 	f := float64(c.ExpertRankTokens) * float64(ep) / (float64(k) * float64(c.Padded))
 	return max(t, int64(math.Round(float64(t)*f)))
+}
+
+// BF16 is the unquantized bf16 weight (no scale).
+var BF16 = units.QuantFormat{PayloadBits: 16}
+
+// ActivationNonGated is the entry's Shape.HeadDim for a non-gated expert activation (relu², Nemotron-H's
+// mlp_hidden_act relu2): w13 is the up projection alone (N the intermediate) and doActivation reads N per row.
+// 0 is gated SiLU (w13 N 2·intermediate).
+const ActivationNonGated = 1
+
+// ficutlassBF16 is FlashInfer's CUTLASS fused MoE over unquantized bf16 weights (SGLang FlashInferCutlassMoE on
+// sm90, moe_runner/flashinfer_cutlass.py, at FlashInfer v0.7.4; motif/moe/ficutlass_bf16.go): the router's top-k,
+// the row sort, expandInputRows, the w13 grouped GEMM (with the strides kernel), doActivation, the w2 grouped
+// GEMM and finalizeMoeRouting, every problem in bf16. Non-gated activations only (the model this lowers,
+// Nemotron-H); the experts are tensor-parallel over the intermediate (N the per-rank intermediate) or
+// expert-parallel at KVHeads.
+func ficutlassBF16(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, e, ep int64, g uint32, dst []op.Problem) ([]op.Problem, error) {
+	if l.Shape.HeadDim != ActivationNonGated {
+		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): bf16 %s with activation %d has no lowering "+
+			"(non-gated only)", l.Layer, FICutlass.Variant, l.Shape.HeadDim)
+	}
+	if n%8 != 0 || h%8 != 0 || e%ep != 0 || !mm.EPWidthOK(ep) {
+		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): intermediate %d, hidden %d, %d experts over %d ranks "+
+			"are not lowered on bf16 %s", l.Layer, n, h, e, ep, FICutlass.Variant)
+	}
+	var lb plan.Dtype
+	var rflag uint32
+	switch l.Shape.Heads {
+	case ScoringSoftmax:
+	case ScoringSigmoidBias:
+		lb, rflag = plan.DtypeFP32, mm.FlagBias
+	default:
+		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): router scoring %d has no lowering", l.Layer, l.Shape.Heads)
+	}
+	rRoute, err := o.RowIn(l, Routing.Library, Routing.Variant)
+	if err != nil {
+		return dst, err
+	}
+	row := o.Row(l)
+	f := g | mm.EPFlags(ep)
+	shAt := func(m, nn, kk int64, flags uint32) motif.Shape {
+		return motif.Shape{M: m, N: nn, K: kk, Batch: k, Groups: e, In: plan.DtypeBF16, Out: plan.DtypeBF16, Flags: f | flags}
+	}
+	tl := busiestRankTokens(c, t, k, ep)
+	return append(dst,
+		problem(rRoute, dispatch.ProblemReduction, motif.Shape{M: t, Batch: k, Groups: e, In: lb, Flags: g | rflag}),
+		problem(row, dispatch.ProblemScan, shAt(t, 0, 0, 0)),
+		problem(row, dispatch.ProblemCopy, shAt(tl, 0, h, 0)),
+		problem(row, dispatch.ProblemGroupedGEMM, shAt(tl, n, h, 0)),
+		problem(row, dispatch.ProblemElementwise, shAt(tl, n, 0, mm.FlagNonGated)),
+		problem(row, dispatch.ProblemGroupedGEMM, shAt(tl, h, n, mm.FlagDown)),
+		problem(row, dispatch.ProblemReduction, shAt(t, h, 0, 0))), nil
 }
