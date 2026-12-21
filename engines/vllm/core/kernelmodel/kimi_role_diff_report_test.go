@@ -19,7 +19,7 @@ import (
 // TestKimiRoleDiffReport prints, for a cell's two documents from `blis score --work-dir` ($KIMI_STD
 // today's core, $KIMI_DOC the layered core), both cores' step and per-class prices on identical decode,
 // prefill and mixed batches, and the layered core's per-role (and per-problem, with instance and work)
-// prices. Experiment diagnostics (invariance/attrib/DECODE_GAP.md §13); prices nothing new.
+// prices. Experiment diagnostics (invariance/attrib/DECODE_GAP.md §14); prices nothing new.
 func TestKimiRoleDiffReport(t *testing.T) {
 	p := os.Getenv("KIMI_DOC")
 	if p == "" || os.Getenv("KIMI_STD") == "" {
@@ -135,7 +135,7 @@ func prefillRoles(t *testing.T, m *Model, n int) (map[string][2]float64, plan.La
 
 // TestKimiHummingRows prints the layered core's Humming w13 and w2 prices for one Kimi-K2.5 TP8 MoE
 // layer at the token counts of a public kernel table ($KIMI_DOC: the layered cell document).
-// Experiment diagnostics (DECODE_GAP §13); prices nothing new.
+// Experiment diagnostics (DECODE_GAP §14); prices nothing new.
 func TestKimiHummingRows(t *testing.T) {
 	p := os.Getenv("KIMI_DOC")
 	if p == "" {

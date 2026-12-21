@@ -1,0 +1,262 @@
+package mamba2
+
+import (
+	"math/rand"
+	"reflect"
+	"testing"
+
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
+	mm2 "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/mamba2"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
+)
+
+func lowerer(t *testing.T, lib string) (*forward.Lowerer, *plan.LoweredLayer) {
+	t.Helper()
+	k := func(l, v string) plan.KernelImpl {
+		return plan.KernelImpl{Library: l, Version: "x", Variant: v, Arch: "sm_90a", CodeHash: "h", Toolkit: "t"}
+	}
+	p := &plan.PoolPlan{Forward: []plan.LoweredLayer{{Role: plan.RoleMamba2Core, Primitive: plan.PrimRecurrentUpdate,
+		KernelImpl: k(lib, "triton.recurrent[jit]"),
+		Shape:      plan.PrimitiveShape{Heads: 16, HeadDim: 64, KVHeads: 1, M: 128, N: 16*64 + 2*128, K: 4, Window: 128}}},
+		ForwardRows: []plan.KernelImpl{k("pytorch", "aten")}}
+	o, err := forward.New(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o, &p.Forward[0]
+}
+
+func lower(t *testing.T, o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) []op.Problem {
+	t.Helper()
+	ps, err := core(o, l, s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ps
+}
+
+func kernels(ps []op.Problem) map[uint32]op.Problem {
+	m := map[uint32]op.Problem{}
+	for _, p := range ps {
+		if k, ok := mm2.KernelOf(p.Desc.Shape.Flags); ok {
+			m[uint32(k)] = p
+		}
+	}
+	return m
+}
+
+// GIVEN decode rows WHEN they are listed (one token on a computed context) or stated as totals, at any
+// contexts THEN the core lowers the same problems: a decode's Mamba work is the conv update and the
+// state update of one request whatever its context (DESIGN_R4 §2.9 rules 1-2), on both layouts.
+func TestDecodesPriceTheSameListedOrAsTotalsAtAnyContext(t *testing.T) {
+	for _, lib := range []string{LibrarySGLang, LibraryVLLM} {
+		o, l := lowerer(t, lib)
+		for _, b := range []int{1, 5, 64} {
+			var listed []kernel.ReqShape
+			var tot kernel.DecodeTotals
+			for i := range b {
+				c := 100 + 977*i
+				listed = append(listed, kernel.ReqShape{Scheduled: 1, Computed: c, PromptLen: c})
+				tot.Add(c, nil)
+			}
+			a := lower(t, o, l, &op.Shape{Prefill: listed})
+			c := lower(t, o, l, &op.Shape{Decodes: tot})
+			tot.Context *= 3
+			d := lower(t, o, l, &op.Shape{Decodes: tot})
+			if !reflect.DeepEqual(a, c) || !reflect.DeepEqual(c, d) || len(a) != 2 {
+				t.Fatalf("%s, %d decodes: listed %+v, totals %+v, longer contexts %+v", lib, b, a, c, d)
+			}
+			if got := kernels(a)[uint32(mm2.KernelSSU)].Desc.Shape.M; got != int64(b) {
+				t.Fatalf("%s: the state update runs %d rows for %d decodes", lib, got, b)
+			}
+		}
+	}
+}
+
+// GIVEN prefill rows WHEN the engines cut them into chunks THEN SGLang's chunks run over the
+// concatenated tokens, ceil(T/L) of them, with one serial run over all (grid batch 1), while vLLM's
+// sit on each sequence's absolute multiples of L, at least SGLang's count, with a serial run of the
+// longest sequence's chunks over a grid batch of the sequences; vLLM's count does not depend on the
+// rows' order; and SGLang alone recomputes and scatters the final states.
+func TestTheEnginesCutTheStepIntoChunksTheirOwnWay(t *testing.T) {
+	sg, lsg := lowerer(t, LibrarySGLang)
+	vl, lvl := lowerer(t, LibraryVLLM)
+	r := rand.New(rand.NewSource(7))
+	for range 200 {
+		var rows []kernel.ReqShape
+		var T, longest, pre int64
+		for range 1 + r.Intn(6) {
+			n, c := 2+r.Intn(3000), 0
+			if r.Intn(2) == 0 {
+				c = r.Intn(5000)
+			}
+			if c > 0 {
+				pre++
+			}
+			rows = append(rows, kernel.ReqShape{Scheduled: n, Computed: c, PromptLen: n + c})
+			T += int64(n)
+			longest = max(longest, int64(n))
+		}
+		a := kernels(lower(t, sg, lsg, &op.Shape{Prefill: rows}))
+		b := kernels(lower(t, vl, lvl, &op.Shape{Prefill: rows}))
+		sp, vp := a[uint32(mm2.KernelStatePass)].Desc.Shape, b[uint32(mm2.KernelStatePass)].Desc.Shape
+		if want := (T + 127) / 128; sp.M != want || sp.K != want || sp.Batch != 1 {
+			t.Fatalf("sglang %v: chunks %d, chain %d, batch %d; want %d, %d, 1", rows, sp.M, sp.K, sp.Batch, want, want)
+		}
+		if vp.M < sp.M || vp.K < (longest+127)/128 || vp.K > vp.M || vp.Batch != int64(len(rows)) {
+			t.Fatalf("vllm %v: chunks %d (sglang %d), chain %d, batch %d", rows, vp.M, sp.M, vp.K, vp.Batch)
+		}
+		if sp.Groups != pre || vp.Groups != pre {
+			t.Fatalf("initial states read %d / %d, want %d", sp.Groups, vp.Groups, pre)
+		}
+		if _, ok := a[uint32(mm2.KernelStateVarlen)]; !ok {
+			t.Fatal("sglang does not recompute the final states")
+		}
+		if _, ok := b[uint32(mm2.KernelStateVarlen)]; ok {
+			t.Fatal("vllm recomputes the final states")
+		}
+		rev := append([]kernel.ReqShape(nil), rows...)
+		for i, j := 0, len(rev)-1; i < j; i, j = i+1, j-1 {
+			rev[i], rev[j] = rev[j], rev[i]
+		}
+		if c := kernels(lower(t, vl, lvl, &op.Shape{Prefill: rev})); !reflect.DeepEqual(c, b) {
+			t.Fatalf("vllm's chunks depend on the rows' order: %v vs %v", rows, rev)
+		}
+	}
+}
+
+// GIVEN SGLang's layout WHEN no sequence carries a prefix THEN the chunk scan runs over the physical
+// chunks; WHEN one does THEN over one more per sequence boundary off a multiple of L.
+func TestSGLangsScanRunsOverLogicalChunksOnlyWithAPrefix(t *testing.T) {
+	o, l := lowerer(t, LibrarySGLang)
+	scan := func(rows ...kernel.ReqShape) (int64, int64) {
+		k := kernels(lower(t, o, l, &op.Shape{Prefill: rows}))
+		return k[uint32(mm2.KernelChunkScan)].Desc.Shape.M, k[uint32(mm2.KernelCumsum)].Desc.Shape.M
+	}
+	if s, c := scan(kernel.ReqShape{Scheduled: 100}, kernel.ReqShape{Scheduled: 100}); s != c || c != 2 {
+		t.Fatalf("no prefix: scan %d, physical %d", s, c)
+	}
+	if s, c := scan(kernel.ReqShape{Scheduled: 100}, kernel.ReqShape{Scheduled: 100, Computed: 5}); s != c+1 {
+		t.Fatalf("a prefix and a boundary at 100: scan %d, physical %d", s, c)
+	}
+	if s, c := scan(kernel.ReqShape{Scheduled: 128}, kernel.ReqShape{Scheduled: 100, Computed: 5}); s != c {
+		t.Fatalf("a prefix and a boundary at 128: scan %d, physical %d", s, c)
+	}
+}
+
+// GIVEN two steps WHEN the role's key is equal THEN the problems are equal (the core's cross-step memo
+// is exact), over random mixed steps on both layouts.
+func TestEqualKeysLowerEqualProblems(t *testing.T) {
+	r := rand.New(rand.NewSource(11))
+	for _, lib := range []string{LibrarySGLang, LibraryVLLM} {
+		o, l := lowerer(t, lib)
+		seen := map[op.ContextKey][]op.Problem{}
+		for range 400 {
+			s := &op.Shape{}
+			for range r.Intn(3) {
+				s.Prefill = append(s.Prefill, kernel.ReqShape{Scheduled: 1 + r.Intn(300), Computed: r.Intn(2) * r.Intn(400)})
+			}
+			for range r.Intn(4) {
+				s.Decodes.Add(1+r.Intn(1000), nil)
+			}
+			if len(s.Prefill) == 0 && s.Decodes.Count == 0 {
+				continue
+			}
+			k, ok := key(o, l, s)
+			if !ok {
+				t.Fatal("no key")
+			}
+			ps := lower(t, o, l, s)
+			if prev, ok := seen[k]; ok && !reflect.DeepEqual(prev, ps) {
+				t.Fatalf("%s: key %v lowers %+v and %+v", lib, k, prev, ps)
+			}
+			seen[k] = ps
+		}
+	}
+}
+
+// GIVEN a step stating speculative verifies, or an entry on a library with no layout THEN the core
+// refuses it rather than pricing it as something else.
+func TestVerifiesAndUnknownLayoutsAreRefused(t *testing.T) {
+	o, l := lowerer(t, LibrarySGLang)
+	var v kernel.DecodeTotals
+	v.AddRows(500, 3, nil)
+	if _, err := core(o, l, &op.Shape{Verifies: v}, nil); err == nil {
+		t.Fatal("verifies were priced")
+	}
+	l.KernelImpl.Library = "other"
+	if _, err := core(o, l, &op.Shape{Decodes: kernel.DecodeTotals{Count: 1, Context: 5}}, nil); err == nil {
+		t.Fatal("an entry with no layout was priced")
+	}
+}
+
+// GIVEN random prefill rows WHEN each engine lowers them THEN (differential, against a walk over every
+// token's position) vLLM's chunks are the distinct absolute chunk indices floor(pos/L) each sequence's
+// tokens touch, summed, and its serial run the most any one sequence touches; SGLang's final-state
+// recompute covers, per sequence, the tokens from the last chunk boundary of the concatenated batch it
+// crosses to its end; and the prefill conv launches every sequence at the longest's programs on SGLang
+// (a 2-D grid of sequences by token blocks) but only the programs with tokens on vLLM, both covering
+// each sequence's ceil(n/8) busy programs.
+func TestTheChunkGeometryMatchesATokenWalk(t *testing.T) {
+	sg, lsg := lowerer(t, LibrarySGLang)
+	vl, lvl := lowerer(t, LibraryVLLM)
+	r := rand.New(rand.NewSource(3))
+	const L, blk = 128, 8
+	for range 300 {
+		var rows []kernel.ReqShape
+		var chunks, chain, tail, busy, longest, at int64
+		for range 1 + r.Intn(5) {
+			n, c := 2+r.Intn(700), r.Intn(2)*r.Intn(900) // a one-token row on a context is a decode
+			rows = append(rows, kernel.ReqShape{Scheduled: n, Computed: c, PromptLen: n + c})
+			seen := map[int]bool{}
+			for p := c; p < c+n; p++ {
+				seen[p/L] = true
+			}
+			chunks += int64(len(seen))
+			chain = max(chain, int64(len(seen)))
+			end := at + int64(n)
+			for p := at; p < end; p++ {
+				if p/L == (end-1)/L {
+					tail++
+				}
+			}
+			at = end
+			busy += (int64(n) + blk - 1) / blk
+			longest = max(longest, int64(n))
+		}
+		v := kernels(lower(t, vl, lvl, &op.Shape{Prefill: rows}))
+		s := kernels(lower(t, sg, lsg, &op.Shape{Prefill: rows}))
+		if vp := v[uint32(mm2.KernelStatePass)].Desc.Shape; vp.M != chunks || vp.K != chain {
+			t.Fatalf("vllm %v: chunks %d, chain %d; want %d, %d", rows, vp.M, vp.K, chunks, chain)
+		}
+		if got := s[uint32(mm2.KernelStateVarlen)].Desc.Shape.K; got != tail {
+			t.Fatalf("sglang %v: final-state tail %d, want %d", rows, got, tail)
+		}
+		sc, vc := s[uint32(mm2.KernelConvFwd)].Desc.Shape, v[uint32(mm2.KernelConvFwd)].Desc.Shape
+		if sc.Groups != busy || vc.Groups != busy || vc.Batch != busy || sc.Batch != int64(len(rows))*((longest+blk-1)/blk) {
+			t.Fatalf("%v: conv sglang launched %d busy %d, vllm launched %d busy %d; busy %d", rows, sc.Batch, sc.Groups, vc.Batch, vc.Groups, busy)
+		}
+	}
+}
+
+// GIVEN a decode-only step of 5 requests captured in an 8-row graph WHEN it replays THEN the conv
+// update and the state update run the graph's 8 rows; eager, they run the 5 requests.
+func TestAGraphedDecodeRunsItsCapturedRows(t *testing.T) {
+	for _, lib := range []string{LibrarySGLang, LibraryVLLM} {
+		o, l := lowerer(t, lib)
+		o.Plan.Graphs.Buckets = []int{1, 2, 4, 8, 16}
+		for _, c := range []struct {
+			launch plan.Launch
+			want   int64
+		}{{plan.LaunchGraph, 8}, {plan.LaunchEager, 5}} {
+			s := &op.Shape{Decodes: kernel.DecodeTotals{Count: 5, Context: 5000}}
+			s.Counts = op.Counts{Tokens: 5, Padded: 5, Requests: 5, Launch: c.launch}
+			k := kernels(lower(t, o, l, s))
+			if a, b := k[uint32(mm2.KernelSSU)].Desc.Shape.M, k[uint32(mm2.KernelConvUpdate)].Desc.Shape.M; a != c.want || b != c.want {
+				t.Fatalf("%s %s: state update %d rows, conv update %d; want %d", lib, c.launch, a, b, c.want)
+			}
+		}
+	}
+}

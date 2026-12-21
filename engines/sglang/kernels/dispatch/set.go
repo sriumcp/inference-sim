@@ -37,9 +37,11 @@ func byKind(row string, m map[dispatch.ProblemKind]rules.Rule) rules.Rule {
 func Set(nccl rules.Rule) rules.Set {
 	kvStore := mlaGuard(rules.Fixed(mm.KernelKVStore), rules.Fixed(motifs.KernelStream))
 	return rules.Set{ByRow: map[rules.RowKey]rules.Rule{
-		RowFA3:      mlaGuard(mlaAttention, nil),
-		RowCublas:   cublasRule(),
-		RowARFusion: AllReduce(true, nccl),
+		RowFA3:       mlaGuard(mlaAttention, fa3GQA),
+		RowRecurrent: mamba2,
+		RowFICutlass: ficutlass,
+		RowCublas:    cublasRule(),
+		RowARFusion:  AllReduce(true, nccl),
 		RowJIT: byKind("jit.csrc[jit]", map[dispatch.ProblemKind]rules.Rule{
 			dispatch.ProblemCollective:  AllReduce(false, nccl),
 			dispatch.ProblemGroupedGEMM: marlin,

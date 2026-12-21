@@ -385,7 +385,66 @@ bs16: output tput goes from −9.1% to +3.3%. bs1 and bs8 overshoot slightly (�
 The scoreable set is larger than in §11: DSV4 has 21 cells, up from 12, because its v0.25.1 cells now replay. So 0.0859 is
 not directly comparable to §11's 0.0772.
 
-## 13. Kimi-K2.5 vLLM CI after Humming: where the shortfall is (exp/r4-kimi, base r4-int 0c71141a4)
+## 13. DeepSeek-V4 side streams at the pin: every aux launch, and whether it can overlap (exp/r4-dsv4b)
+
+Base: fork/exp/r4-int 0c71141a4 (r4-moe merged). Source: vLLM@3b3ffc97 (`models/deepseek_v4/`), FlashInfer f0f9df2bc.
+Dev cells only. No price changes in this section: the analysis finds no code or resource basis for a further credit cut.
+
+**Graph mode.** Uniform decode replays a FULL graph captured with `torch.cuda.graph` (`v1/worker/gpu/cudagraph_utils.py:520-529`),
+not under `BreakableCUDAGraphCapture`, which wraps PIECEWISE only (`:619-623`). So `maybe_execute_in_parallel` keeps its aux
+stream (`utils/multi_stream_utils.py:46-50` disables it only under a breakable capture), `execute_in_parallel` always forks when
+enabled (`:112-139`), and the indexer's short-context return is skipped during capture (`attention.py:1085-1088`).
+
+**Every aux-stream launch in a decode step** (B = padded tokens; order is capture order, which the graph keeps):
+
+| fork | site | aux work (launches) | default work beside it | join | capture order | B=1 credit (C128 / C4) |
+|---|---|---|---|---|---|---|
+| input GEMMs, B <= 1024 | `attention.py:646-695`, streams `nvidia/model.py:880-884` | C128: compressor `fused_wkv_wgate` (cuBLAS bf16). C4: also indexer `weights_proj`, indexer compressor `fused_wkv_wgate` (cuBLAS, + split-K reduce) | `fused_wqa_wkv`: FlashInfer `scale_1x128` quant + swap-AB fp8 GEMM | `:138-139` before the q/kv norm | aux first (`default_first` unset) | 10.0 / 29.3 us |
+| attention_impl, C4 | `attention.py:575-596` | aux0: indexer wq_b (quant + swap-AB GEMM) and q rope/quant; inner fork on aux2 (`:1113-1123`, `:310-315`): indexer compressor (2 Triton); aux1: MLA compressor (2 Triton) | wq_b (quant + GEMM), fused q-norm/RoPE/KV insert | before `_sparse_indexer_and_attn` | aux first; inner fork default (aux0) first | - / 25.4 us |
+| attention_impl, C128 | `attention.py:598-606` | MLA compressor (2 Triton) | wq_b, insert | `:59` | default first (`:53-57`) | 6.5 / - |
+| shared expert, B <= 256 | `runner/moe_runner.py:988-1003`, `runner/shared_experts.py:130-161`, `torch_utils.py:853-862` | gate_up (quant + GEMM), act_and_mul, down (quant + GEMM) | router GEMM (+ reduce) | before the Marlin launch (§12) | aux first | 8.5 / 8.5 us |
+
+Per step at B=1: 31 C128 x 25.0 + 30 C4 x 63.1 = 2.67 ms, as §12 states. The naive DP-EP prepare/finalize is not async, so
+the shared expert stays on the aux stream under DP-EP (`modular_kernel.py:1924-1926`, `runner/shared_experts.py:127-128`).
+v0.21.0 (the 12 TP8 cells) has the same three forks (`layers/deepseek_v4_attention.py:404-411,442-489`), with the indexer's
+scoring on aux; the stream structure is not what separates the versions.
+
+**Resources.** At decode every aux kernel is a small grid: cuBLAS 8-64 CTAs, Triton 1-64, the swap-AB GEMMs 6-64 working tiles.
+The persistent kernels launch `num_sms` CTAs at one per SM (`deep_gemm/fp8_gemm.cuh:250-253`; `__launch_bounds__(...,1)` on `fp8_gemm_kernel_swapAB`,
+`deep_gemm/fp8_gemm_impl.cuh:443-445`), but a CTA without a tile exits at its first `get_next_block` (`deep_gemm/scheduler.cuh:149-158`),
+so they hold only their working tiles' SMs. Marlin holds every SM's shared memory and stays alone (§12). FlashMLA and the indexer's
+DeepGEMM scoring run after the joins, on the default stream. HBM does not bind (§12). The one residency effect is a persistent
+GEMM launched behind aux kernels that cover every SM: its working CTAs wait for free SMs, and later launches queue behind its
+undispatched grid. `dsv4_streams/residency_sim.py` list-schedules each region on the core's own works (grid, occupancy,
+θ-priced time) with those rules:
+
+| B | credit per C128 / C4 layer | residency gives back | per step |
+|---|---|---|---|
+| 1 | 25.0 / 63.1 us | 0.0 / 2.3 us | 0.07 ms of 2.67 |
+| 8 | 25.7 / 64.2 us | 0.0 / 2.2 us | 0.07 ms |
+| 64 | 26.5 / 66.9 us | 3.9 / 13.5 us | 0.53 ms |
+
+So residency removes about 0.07 ms at c1, not 1.3 ms. It adds 0.5 ms at c64, which is already +17% slow. It is not encoded,
+for two reasons: it rests on round 3's occupancy of 1 for cuBLAS, which is a convention rather than a fact from L2, and it would
+move the DSV4 median the wrong way.
+
+**Where the shortfall is not.** Serializing every DeepSeek-V4 side stream (all lanes on the default stream; a bound, not a
+model) turns c1 from short to long: TP8 1k c1 ITL goes from -11.5% to +9.9%, 8k c1 from -14.2% to +6.4%, DP8-EP c1 from -14.4%
+to +3.4%. The family median goes from 5.6 / 14.4 / 10.6 / 12.3 to 6.7 / 12.6 / 7.9 / 7.5. The c1 shortfall is about half of the
+credit, but nothing in the code or the resources withholds half of the credit. The front end is no basis either: NVIDIA's
+measured per-node graph overhead is about 0.5 us (against θ's t_launch + c_cta of 3.1 us), and treating even that as serial
+across streams removes about 0.27 ms. The "about 1.4 ms allowed" of §11-12 assumes every other role is priced exactly. The
+remaining c1 gap (about 1.3 ms, about 21 us per layer, about 7 launch floors) is open. It sits outside the side streams: the
+next checks are default-stream launches the lowering may omit and the per-launch floor, both against a decode trace (CI tier,
+§8.2).
+
+**Test.** `TestDSV4StepLiesBetweenItsDefaultStreamAndItsSerialSum` (kernelmodel) prices B in {1, 8, 64, 200, 256, 257, 300,
+512}. Each step must lie between its default stream alone and its serial sum. Overlap must be strict at B <= 256. Above 256,
+the shared expert's lane must price as the default stream to the bit; at or below 256, inlining it must slow the step. All 5
+mutants are killed: lane sum, lane minimum, threshold ignored in `forward.Lowerer.lane`, the shared expert's threshold dropped,
+and `lane` a no-op. Byte gate and fast-path gate pass. Every family's dev score is unchanged; there is no price change.
+
+## 14. Kimi-K2.5 vLLM CI after Humming: where the shortfall is (exp/r4-kimi, base r4-int 0c71141a4)
 
 Dev cells only (the 4 `ci-kimi-k2.5-*-tp8-8192x1024-c128`; the InferenceX Kimi cells are held out on vLLM and were not
 opened). Median |err| TTFT / ITL / TPOT / tput: today 11.7 / 3.2 / 15.5 / 3.8, layered 45.3 / 19.6 / 18.9 / 36.0. Every
