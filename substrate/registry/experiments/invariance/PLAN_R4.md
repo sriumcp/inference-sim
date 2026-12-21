@@ -59,6 +59,12 @@ W0, W1 and W2 start together; W1 is independent of the rest.
   layers above.
 - Nothing goes to main or upstream without the maintainer's approval.
 
+## Pre-upstream checklist
+
+The experiment branch is never published as a module; the upstream PRs carry product code plus a trimmed record.
+
+- [ ] Module zip 121.3 MB vs the 104.86 MB limit (`TestModuleZipIsUnder100MB`, SUB-13): trim or relocate the invariance experiment record before upstream.
+
 ## Merge checklist into exp/r4-int (local; there is no CI)
 
 Every merge into `exp/r4-int` runs these on the Mac first and records the outputs in the merge commit's body. A
