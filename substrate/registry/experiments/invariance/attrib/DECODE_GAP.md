@@ -384,3 +384,41 @@ bs16: output tput goes from −9.1% to +3.3%. bs1 and bs8 overshoot slightly (�
 
 The scoreable set is larger than in §11: DSV4 has 21 cells, up from 12, because its v0.25.1 cells now replay. So 0.0859 is
 not directly comparable to §11's 0.0772.
+
+## 13. Kimi-K2.5 vLLM CI after Humming: where the shortfall is (exp/r4-kimi, base r4-int 0c71141a4)
+
+Dev cells only (the 4 `ci-kimi-k2.5-*-tp8-8192x1024-c128`; the InferenceX Kimi cells are held out on vLLM and were not
+opened). Median |err| TTFT / ITL / TPOT / tput: today 11.7 / 3.2 / 15.5 / 3.8, layered 45.3 / 19.6 / 18.9 / 36.0. Every
+layered metric is too fast.
+
+**The attention backend is like-for-like (lead hypothesis refuted).** The CI server states no `attention_backend`
+(perf-eval `workloads/kimi_k2_5_h200.yaml`: `--tensor-parallel-size 8 --mm-encoder-tp-mode data`, parsers only; no server
+log is published). On sm90 the pin's dense-MLA priority list puts FLASH_ATTN_MLA first (`_get_backend_priorities`,
+`platforms/cuda.py:146-151@3b3ffc97`), and the layered core lowers exactly that (`forward_kimi.go`, FA3 absorbed decode,
+tile 64x64 from `hopper/tile_size.h` at vllm-flash-attn 8bfb5666 for hdim 64 / dv 512, `IntraWGOverlap` false). The other
+choices also match the pin: Humming WNA16 experts (`oracle/int_wna16.py`), async scheduling on (mp executor,
+`config/vllm.py:1864-1891`), AR+norm fused only to 0.5 MiB at TP8, then symmetric memory to 64 MiB, then NCCL
+(`kernels/allreduce`). A *stated* `attention_backend: FLASH_ATTN_MLA` is still refused by both cores (#2627), but no dev
+cell states it, so that gap moves no score.
+
+**Per-op differential (same batches, `TestKimiRoleDiffReport`; cell documents from `blis score --work-dir`).**
+
+| batch | today | layered | layered roles that differ most from today's classes |
+|---|---|---|---|
+| decode b128, ctx 8700 | 57.6 ms | 43.4 ms | MLA attention 19.6 vs 28.0; experts 17.5 vs 20.6; today adds 4.1 ms uncovered host |
+| prefill 8192 | 401 ms | 245 ms | experts 88 vs 193; all-reduce 88 vs 128; attention 17 vs 28 |
+| replayed run: decode / mixed step mean | 45.4 / 416 ms | 36.1 / 260 ms | same KV capacity (958,144 tokens) and preemptions (168) |
+
+Today's core is within 4% of measured throughput. The layered core is short in both regimes: about 20% on memory-bound
+decode and about 38% on compute-bound mixed steps. Against the measured median ITL (50.7 ms), the layered decode step is about 10 ms short.
+
+**No role is under-priced by code analysis.** At decode, MLA attention reads the replicated latent cache (78 GB per b128
+step) at about 4.0 TB/s. The FA3 dv=512 path's per-block compute (about 1.6-1.8 µs serial, the QK at N=64 being shared-memory-bound) is below its
+per-SM HBM share (about 2.2 µs), so near-floor is what the kernel's structure gives. The motif's ILP credit only overlaps
+CUDA-core with tensor work (`waves.go`), never more than one SM's tensor rate. Humming experts at decode are about 78% of peak HBM. At
+prefill, Humming w13 is tile 96x256x64 (padding 1.15x) at about 77% of per-SM tensor peak, and w2 (K 256) is SM-bound at
+415 µs against a 285 µs HBM floor. Host is hidden legitimately (async on). A uniform 20-38% shortfall across HBM-bound and
+tensor-bound roles is not one role's lowering. It looks like the sustained-load rate that θ (fitted on short kernel
+rows) does not carry: compare `cw` in RESIDUAL_TRIAGE_R4 (1.4x slower than published clocks predict). That is θ's layer
+(exp/r4-hostid), not a lowering fix. Humming has no kernel rows and FA3-MLA has none either. One row of each at these shapes
+would decide it. No pricing change here, so no golden moves.
