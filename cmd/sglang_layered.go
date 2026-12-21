@@ -13,6 +13,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	latencykernel "github.com/inference-sim/inference-sim/substrate/kernel"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/cublas"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/ncclsel"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
@@ -45,10 +46,19 @@ type sglangLayers struct {
 	Rules       func(nccl rules.Rule) rules.Set
 	Aliases     map[[2]string][2]string
 	RoleAliases map[string]map[[2]string][2]string
+	// observe, when set, wraps the core's Layer 4 chooser (tests read the choices through it).
+	observe func(dispatch.Chooser) dispatch.Chooser
 }
 
 // sglangNCCL is the NCCL the SGLang release image installs (docker/Dockerfile:23,531-535@c4af57ff).
 const sglangNCCL = nccl.Version2312
+
+// sglangNCCLEnv is the NCCL SGLang's processes run: the release image's tuner, with NVLS disabled.
+// _set_envs_and_config sets NCCL_NVLS_ENABLE to int(enable_nccl_nvls or enable_symm_mem), both
+// False by default, whenever the variable is unset (python/sglang/srt/entrypoints/engine.py:1959-1967,
+// arg_groups/fields/exec_.py:848-857@c4af57ff), and the release image sets no NCCL_NVLS_ENABLE
+// (docker/Dockerfile@c4af57ff).
+var sglangNCCLEnv = ncclsel.Env{Version: sglangNCCL, NVLS: false}
 
 // sglangLayeredKernel is k with its step time priced by the layered core over in's plan.
 func sglangLayeredKernel(in latencykernel.Inputs, k *latencykernel.Kernel, s sglangLayers) (kernel.Kernel, error) {
@@ -61,11 +71,15 @@ func sglangLayeredKernel(in latencykernel.Inputs, k *latencykernel.Kernel, s sgl
 		return nil, err
 	}
 	ops.Aliases, ops.RoleAliases = s.Aliases, s.RoleAliases
+	var choose dispatch.Chooser = rules.Chooser{s.Rules(ncclsel.RuleIn(sglangNCCLEnv)), ncclsel.SetIn(sglangNCCLEnv), cublas.Set(), rules.Streaming}
+	if s.observe != nil {
+		choose = s.observe(choose)
+	}
 	ls := layered.Layers{
 		Facts:    motifs.FactFree{},
 		Costs:    motifs.Coster{},
 		Prices:   waves.Pricer{},
-		Dispatch: rules.Chooser{s.Rules(ncclsel.RuleAt(sglangNCCL)), ncclsel.SetAt(sglangNCCL), cublas.Set(), rules.Streaming},
+		Dispatch: choose,
 		Ops:      ops,
 	}
 	core, err := layered.New(layered.Inputs{Plan: p, Chip: in.Chip, Fabric: in.Fabric, Theta: in.Layered, Layers: ls})

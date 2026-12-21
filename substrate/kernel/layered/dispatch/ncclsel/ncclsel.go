@@ -154,6 +154,21 @@ func Choose(op Op, n int, S int64, capture bool) (coll.NCCL, error) {
 // 2.31.2, the SGLang release image's, docker/Dockerfile:23,531-535@c4af57ff); the graph search is
 // the same node's.
 func ChooseAt(v string, op Op, n int, S int64, capture bool) (coll.NCCL, error) {
+	return ChooseIn(Env{Version: v, NVLS: true}, op, n, S, capture)
+}
+
+// Env is the NCCL a process runs: the tuner's version and whether NVLS is enabled
+// (NCCL_NVLS_ENABLE; NCCL's default, 2, enables it wherever the node supports it, as on this one).
+type Env struct {
+	Version string
+	NVLS    bool
+}
+
+// ChooseIn is ChooseAt in the process's NCCL environment e. With NVLS disabled the tuner never
+// considers NVLS (nccl@v2.31.2-1:src/transport/nvls.cc ncclNvlsInit: nvlsSupport = 0 when
+// NCCL_NVLS_ENABLE is 0, so tuning.cc leaves NVLS's bandwidth at 0).
+func ChooseIn(e Env, op Op, n int, S int64, capture bool) (coll.NCCL, error) {
+	v := e.Version
 	if n < 2 {
 		return coll.NCCL{}, fmt.Errorf("ncclsel: %d ranks", n)
 	}
@@ -166,8 +181,10 @@ func ChooseAt(v string, op Op, n int, S int64, capture bool) (coll.NCCL, error) 
 	top := nccl.Topology{Version: v, NNodes: 1, RanksPerNode: n, CompCap: 90,
 		CPUArch: nccl.CPUArchX86, CPUVendor: nccl.CPUVendorIntel, CommChannels: int(g.commCh),
 		Ring: graph(g.ringCh, g.ringBW, g.ringBW), Tree: graph(g.treeCh, g.treeBW, g.treeBW),
-		TreePattern: nccl.TreePatternBalanced, NVLSSupport: true,
-		NVLS: graph(g.nvlsCh, g.nvlsIntra, g.nvlsInter), NVLSChannels: nvlsChannels}
+		TreePattern: nccl.TreePatternBalanced, NVLSSupport: e.NVLS}
+	if e.NVLS {
+		top.NVLS, top.NVLSChannels = graph(g.nvlsCh, g.nvlsIntra, g.nvlsInter), nvlsChannels
+	}
 	in := nccl.Input{DataType: nccl.BFloat16, NRanks: n, Topology: top}
 	// _sizes: count, element size, traffic, bytes per element of the busiest channel
 	var count, es, traffic, gbpe, tpb int64
@@ -355,12 +372,17 @@ func Rule(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
 
 // RuleAt is Rule with NCCL's tuner at version v.
 func RuleAt(v string) rules.Rule {
+	return RuleIn(Env{Version: v, NVLS: true})
+}
+
+// RuleIn is Rule in the process's NCCL environment e.
+func RuleIn(e Env) rules.Rule {
 	return func(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
-		return rule(v, q)
+		return rule(e, q)
 	}
 }
 
-func rule(v string, q *dispatch.Query) (dispatch.KernelChoice, error) {
+func rule(e Env, q *dispatch.Query) (dispatch.KernelChoice, error) {
 	s := &q.Desc.Shape
 	if q.Desc.Kind != dispatch.ProblemCollective {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (ncclsel): problem kind %d is no collective", q.Desc.Kind)
@@ -377,7 +399,7 @@ func rule(v string, q *dispatch.Query) (dispatch.KernelChoice, error) {
 	case coll.FlagAllGather | coll.FlagReduceScatter:
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (ncclsel): all-gather and reduce-scatter flags both set")
 	}
-	c, err := ChooseAt(v, op, int(s.Coll.Group), s.Coll.Bytes, s.Flags&motifs.FlagGraph != 0)
+	c, err := ChooseIn(e, op, int(s.Coll.Group), s.Coll.Bytes, s.Flags&motifs.FlagGraph != 0)
 	if err != nil {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4: %w", err)
 	}
@@ -395,5 +417,10 @@ func Set() rules.Set {
 
 // SetAt is Set with NCCL's tuner at version v.
 func SetAt(v string) rules.Set {
-	return rules.Set{ByRow: map[rules.RowKey]rules.Rule{{Library: "nccl", Variant: "ncclDevKernel"}: RuleAt(v)}}
+	return SetIn(Env{Version: v, NVLS: true})
+}
+
+// SetIn is Set in the process's NCCL environment e.
+func SetIn(e Env) rules.Set {
+	return rules.Set{ByRow: map[rules.RowKey]rules.Rule{{Library: "nccl", Variant: "ncclDevKernel"}: RuleIn(e)}}
 }
