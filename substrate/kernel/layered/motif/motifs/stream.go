@@ -20,6 +20,25 @@ const (
 	maxCTAsPerSM  int64 = 32
 )
 
+// Pipelined states a TMA-pipelined main loop's serial path and memory-level parallelism on w
+// (DECODE_GAP §18): the first MMA waits on the first stage's arrival (one dependent round trip),
+// and the producer keeps stages k-blocks of stageBytes (this CTA's A and B shares) in flight. A
+// kernel whose Layer 4 choice states no stage count (stages 0) states no in-flight limit.
+func Pipelined(w *motif.Work, stages, stageBytes int64) {
+	if !motif.SerialPath {
+		return
+	}
+	w.Dep = 1
+	if stages > 0 {
+		w.InFlight = float64(stages * stageBytes)
+	}
+}
+
+// ReduceRounds is the shared-memory rounds of a CTA-wide sum (cub BlockReduce, Triton tl.sum over
+// warps): the warps' partials are written and the CTA synchronises, then one warp's total is
+// written and the CTA synchronises again before every thread reads it.
+const ReduceRounds = 2
+
 // Stream is a streaming elementwise kernel (KernelStream). Shape: M elements, N bytes read, K
 // bytes written, Batch CUDA-core operations and Groups SFU operations per element; FlagGraph.
 // One CTA of 256 threads covers 2048 elements; the CTA count is the grid and the units.
@@ -34,6 +53,9 @@ func Stream(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, 
 	w.HBM = float64(s.N + s.K)
 	w.L2 = w.HBM
 	w.Graph = Graph(&s)
+	if motif.SerialPath && s.N > 0 && s.K > 0 {
+		w.Dep = 1 // each store waits on its load
+	}
 	return append(dst, w), nil
 }
 

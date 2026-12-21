@@ -111,6 +111,7 @@ func Cublas(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	w.HBM = float64(u) // cold weights: every byte from HBM
 	w.L2 = float64(l2)
 	w.Graph = motifs.Graph(&s)
+	motifs.Pipelined(&w, int64(inst.Stages), (bm+bn/mcB)*bk*bf16Bytes) // the multicast pair splits B
 	dst = append(dst, w)
 	if sp > 1 {
 		g := motifs.Cdiv(m*n, reduceElems)
@@ -119,6 +120,9 @@ func Cublas(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 		r.HBM = float64(m * n * (partialBytes*sp + bf16Bytes))
 		r.L2 = r.HBM
 		r.CC = ratio(m*n*sp, g)
+		if motif.SerialPath {
+			r.Dep = 1 // the sum waits on the partials' loads
+		}
 		r.Graph = motifs.Graph(&s)
 		dst = append(dst, r)
 	}

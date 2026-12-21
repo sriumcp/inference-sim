@@ -141,6 +141,10 @@ func (Pricer) Price(w motif.Work, env *motif.Env, v *theta.View) motif.Priced {
 		mch = w.UMchain * v.At(theta.TChain)
 	}
 	bw := math.Min(theta.FromTera(c.MemoryBandwidthTBs)*v.At(theta.EtaHBM), active*v.At(theta.BWSM))
+	if w.InFlight != 0 && w.HBM != 0 {
+		// Little's law: the resident CTAs' bytes in flight over one dependent round trip.
+		bw = math.Min(bw, math.Min(w.Grid, occ*S)*w.InFlight/v.At(theta.Lat))
+	}
 	tHBM := w.HBM / bw
 	l2 := v.At(theta.L2BW)
 	tL2 := w.L2 / math.Min(l2, active*l2/S*l2ActiveFactor)

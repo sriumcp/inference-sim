@@ -146,6 +146,9 @@ func Elementwise(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFa
 	w.Units, w.Occ = w.Grid, ewOcc
 	w.CC, w.SFU = float64(per*s.Batch), float64(per*s.Groups)
 	w.HBM, w.L2, w.Graph = float64(s.N), float64(s.N), motifs.Graph(&s)
+	if motif.SerialPath && s.N > 0 {
+		w.Dep = 1 // each store waits on its load
+	}
 	return append(dst, w), nil
 }
 

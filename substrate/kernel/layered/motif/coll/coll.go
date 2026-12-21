@@ -133,7 +133,13 @@ func ratio(a, b, c int64) float64 { return float64(a*b) / float64(c) }
 
 // norm is the Inductor add+RMSNorm launch: shared.ew("add_rmsnorm_inductor", T*H, 4TH, 4TH, cc=5).
 func norm(s *motif.Shape, graph float64) motif.Work {
-	return ew(s.M*s.N, normRW*s.M*s.N, normRW*s.M*s.N, normCC, graph)
+	w := ew(s.M*s.N, normRW*s.M*s.N, normRW*s.M*s.N, normCC, graph)
+	if motif.SerialPath {
+		// The row's variance waits on its loads, and the block's sum is two shared-memory rounds
+		// (the warps' partials, then the broadcast of the total) before the scaled store.
+		w.Dep, w.UChain = 1, motifs.ReduceRounds
+	}
+	return w
 }
 
 // ew is shared.ew: one 256-thread CTA per 2048 elements, CTAs per SM min(32, 2048/256).
@@ -161,6 +167,9 @@ func copyLaunch(S int64, grid int64, graph float64) motif.Work {
 	w.HBM = float64(2 * S)
 	w.L2 = w.HBM
 	w.Graph = graph
+	if motif.SerialPath {
+		w.Dep = 1 // each store waits on its load
+	}
 	return w
 }
 

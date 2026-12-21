@@ -50,6 +50,10 @@ func FP32Router(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFac
 	w.HBM = float64(e*h*fp32 + m*h*bf16 + m*e*fp32)
 	w.L2 = float64(e*h*fp32 + e*m*h*bf16 + m*e*fp32)
 	w.Graph = motifs.Graph(&s)
+	if motif.SerialPath {
+		// Each expert's dot products wait on their loads and end in a CTA-wide sum.
+		w.Dep, w.UChain = 1, motifs.ReduceRounds
+	}
 	return append(dst, w), nil
 }
 
@@ -82,6 +86,7 @@ func BF16x3(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, 
 	w.L2 = max(float64(units*(bm+tileN)*k*bf16)/float64(split)+float64(m*n*bf16), float64(hbm))
 	w.HBM = float64(hbm + n*k*bf16)
 	w.Graph = g
+	motifs.Pipelined(&w, 0, 0) // the first MMA waits on its tile's load; the stages are not stated
 	dst = append(dst, w)
 	if split > 1 {
 		r := motif.NewWork()
@@ -92,6 +97,9 @@ func BF16x3(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, 
 		r.HBM = float64(m * n * (fp32*split + bf16))
 		r.L2 = r.HBM
 		r.Graph = g
+		if motif.SerialPath {
+			r.Dep = 1 // the sum waits on the partials' loads
+		}
 		dst = append(dst, r)
 	}
 	return dst, nil
