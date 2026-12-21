@@ -971,7 +971,7 @@ Checked launch by launch against vLLM 3b3ffc97, three lowering errors were fixed
 For fix 1:
 
 - `motifs.KernelXQA` ports round 3's `lower_trtllm` xqa branch.
-- `engines/vllm/kernels/xqa` is the launcher's `nbSubSeqPerSeq` (`mha_sm90.cu:2960-2972`), capped by the
+- `vllm-engine/kernels/xqa` is the launcher's `nbSubSeqPerSeq` (`mha_sm90.cu:2960-2972`), capped by the
   block-table tiles carried in the library options.
 - Prefill rows of the same call run FlashInfer's SM90 fp8 prefill, which is not ported. They are priced on
   FA4's native-fp8 motif as a stated stand-in, and the prefill step moves by under 1%.

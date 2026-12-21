@@ -242,7 +242,7 @@
     "torch v2.14.0: _tensor.py:1054-1073; _VF.py; _ops.py:910-916,1338-1350; nn/modules/module.py:1959-1974",
     "CPython 3.14: enum.py:186-209,1318-1326; os.py:704-710,786-789; _collections_abc.py:792-797"
    ],
-   "note": "lowered as hostEagerAttentionXQA (engines/vllm/core/lowering/forward.go) for a FLASHINFER plan on sm_90a with an fp8 cache; 124 host units per layer vs the FA pair's 41, so the count is not the source of the MM2.5 TP4 over-pricing: at one price per unit it adds ~15 ms per step",
+   "note": "lowered as hostEagerAttentionXQA (vllm-engine/core/lowering/forward.go) for a FLASHINFER plan on sm_90a with an fp8 cache; 124 host units per layer vs the FA pair's 41, so the count is not the source of the MM2.5 TP4 over-pricing: at one price per unit it adds ~15 ms per step",
    "unit": "per attention layer per step, both split ops plus the split group's inlined function, net of the two launches' own frames (the inner xqa closure, reshape_and_cache_flash's OpOverloadPacket.__call__); a one-request decode has 62 views (canonicalize_singleton_dim_strides reads strides and shape of the [1, H, D] query)",
    "not_counted": [
     "tvm_ffi Module attribute lookup for xqa_wrapper and the tensor-to-DLPack conversion (no source here; assumed cached and in C)",
