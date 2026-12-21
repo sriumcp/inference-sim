@@ -194,6 +194,40 @@ func TestEngineDriver_QueuesOnTheAdmissionQueueTheEngineStates(t *testing.T) {
 	}
 }
 
+// A demand's serial part holds its queue's one lock (plan.AdmissionQueue): two requests arriving
+// together on two workers of one queue encode in parallel and then take the lock in turn, so the
+// second reaches the engine one serial part later; on two queues neither waits. The serial part is
+// never a delay that queues on nothing.
+func TestEngineDriver_SerialAdmissionWorkTakesTheQueuesLockInTurn(t *testing.T) {
+	const service, serial = 1000, 300
+	run := func(q plan.AdmissionQueue) (a, b *Request) {
+		eng, err := enginetest.NewFIFO(enginetest.FIFOConfig{MaxRunning: 4, TokenBudget: 64, StepBaseUs: 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := testutil.PullEnv{Host: func(int) kernel.HostDemand {
+			return kernel.HostDemand{Service: service * time.Microsecond, Serial: serial * time.Microsecond}
+		}}
+		d := NewEngineDriver(plannedEngine{eng, plan.PoolPlan{Host: plan.HostPlan{Admission: q}}},
+			EngineDriverConfig{Horizon: 1 << 40, Environment: e})
+		a = &Request{ID: "a", InputTokens: tokens(8), OutputTokens: tokens(1), ArrivalTime: 0}
+		b = &Request{ID: "b", InputTokens: tokens(8), OutputTokens: tokens(1), ArrivalTime: 0}
+		d.InjectArrival(a)
+		d.InjectArrival(b)
+		d.Run()
+		return a, b
+	}
+	a, b := run(plan.AdmissionQueue{WorkersPerServer: 2})
+	if a.FirstTokenTime != service+serial+100 || b.FirstTokenTime != service+2*serial+100 {
+		t.Errorf("one queue: first tokens at %d and %d, want %d and %d (b waits for a's lock hold)",
+			a.FirstTokenTime, b.FirstTokenTime, service+serial+100, service+2*serial+100)
+	}
+	a, b = run(plan.AdmissionQueue{Servers: 2, WorkersPerServer: 1})
+	if a.FirstTokenTime != service+serial+100 || b.FirstTokenTime != service+serial+100 {
+		t.Errorf("two queues: first tokens at %d and %d, want both %d", a.FirstTokenTime, b.FirstTokenTime, service+serial+100)
+	}
+}
+
 // With two batches in flight (vLLM's async scheduling), the GPU still runs one at a time: the
 // second batch's step starts when the first ends, so its tokens arrive a step later, not at
 // once.

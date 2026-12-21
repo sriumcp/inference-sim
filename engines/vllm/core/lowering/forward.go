@@ -71,6 +71,24 @@ var (
 	hostEagerAttention   = plan.HostCount{Ops: 20, Frames: 21}
 )
 
+// hostAdmission is one prompt token's render-path work at 3b3ffc97 for a text prompt (a
+// /v1/completions request; no chat template), by code analysis:
+//   - Encode 1: the render pool (_SwappableExecutor over a ThreadPoolExecutor of
+//     renderer_num_workers threads, vllm/renderers/base.py:95-118,162-182) runs only
+//     _tokenize_text_prompt (:839-854); the HF fast tokenizer wraps one text as a batch of one
+//     (transformers v5.25.1 tokenization_utils_tokenizers.py:1057,1099) and tokenizers 0.23.3's
+//     encode_batch releases the interpreter lock for the encode (bindings/python/src/tokenizer.rs:1328,
+//     py.detach); Rayon splits batch items only (tokenizers/src/tokenizer/mod.rs:1339-1342), so one
+//     worker encodes each token once. Each worker has its own tokenizer copy (base.py:241-242,
+//     tokenizers/hf.py:39-112): no lock between workers.
+//   - Serial 4: interpreter-held boxed passes over the ids, under the one lock of the API-server
+//     process: Encoding.ids to a Python list (encoding.rs:134, tokenization_utils_tokenizers.py:816),
+//     max and min over the ids (renderers/base.py:520-521, from v1/engine/input_processor.py:725),
+//     and array("i", ids) for the out-of-band send (v1/engine/core_client.py:93). The two
+//     reference-copy passes (the attention mask of cached small ints, :820; list(token_ids),
+//     base.py:816) cost a tenth of a boxed pass each and are not counted.
+var hostAdmission = plan.AdmissionCounts{Encode: 1, Serial: 4}
+
 // lowerForward states the forward of a pool that selects the layered core. An architecture it
 // does not lower yet leaves Forward empty, and the layered core refuses the pool naming Layer 6.
 func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, tp, pp, ep int, arch string, sp *SamplerPath) error {
@@ -127,7 +145,13 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 	}
 	stack := g.Stack.Expand()
 	extra := map[forwardRow]bool{}
-	f := &forwardBuilder{entry: entry, H: H, tp: tp, ep: max(ep, 1), eng: eng, extra: extra, last: func() *plan.LoweredLayer {
+	eagerMin := 0
+	if p.Graphs.Other == plan.LaunchPiecewise && p.Graphs.Ceiling > 0 {
+		// A step above the capture ceiling runs the split graph without CUDA graphs, and every opaque
+		// custom op runs its Python body (cuda_graph.py:230-325 falls through to the runnable).
+		eagerMin = int(p.Graphs.Ceiling) + 1
+	}
+	f := &forwardBuilder{entry: entry, H: H, tp: tp, ep: max(ep, 1), eng: eng, extra: extra, eagerMin: eagerMin, last: func() *plan.LoweredLayer {
 		if len(p.Forward) == 0 {
 			return nil
 		}
@@ -191,7 +215,7 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 	// layered host role refuses it.
 	p.HostActions = plan.HostActions{Async: eng.AsyncScheduling == nil || *eng.AsyncScheduling,
 		Chain: hostChain, ChainPerRequest: hostChainPerRequest, Update: hostUpdate, UpdatePerRequest: hostUpdatePerRequest,
-		Pieces: pieces, PieceGlue: hostPieceGlue, EagerAttention: hostEagerAttention}
+		Pieces: pieces, PieceGlue: hostPieceGlue, EagerAttention: hostEagerAttention, Admission: hostAdmission}
 	return nil
 }
 

@@ -21,6 +21,8 @@ import (
 type AdmissionStage struct {
 	// freeAt[s][w] is when queue s's server w finishes its last request.
 	freeAt [][]int64
+	// lockFreeAt[s] is when queue s's serial resource (its process's interpreter lock) is next free.
+	lockFreeAt []int64
 	next   int
 	// admitted is the number of requests that took a server; waitTicks their summed wait.
 	admitted  int64
@@ -36,7 +38,7 @@ func NewAdmissionStage(q plan.AdmissionQueue) (*AdmissionStage, error) {
 	if !q.Enabled() {
 		return nil, fmt.Errorf("NewAdmissionStage: %+v has no servers", q)
 	}
-	s := &AdmissionStage{freeAt: make([][]int64, q.Queues())}
+	s := &AdmissionStage{freeAt: make([][]int64, q.Queues()), lockFreeAt: make([]int64, q.Queues())}
 	for i := range s.freeAt {
 		s.freeAt[i] = make([]int64, q.WorkersPerServer)
 	}
@@ -47,7 +49,17 @@ func NewAdmissionStage(q plan.AdmissionQueue) (*AdmissionStage, error) {
 // ticks, and returns when it releases the server: max(arrival, the server's free time) +
 // service. Callers admit in arrival order (the event loop's), which makes each queue FIFO.
 func (s *AdmissionStage) Admit(arrival, service int64) int64 {
-	servers := s.freeAt[s.next]
+	return s.AdmitSerial(arrival, service, 0)
+}
+
+// AdmitSerial is Admit for a demand with a serial part: after its service the request still holds
+// its server and waits for its queue's one serial resource (plan.AdmissionQueue), holds it for
+// serial ticks, and releases both. The resource is taken in admission order, a deterministic
+// stand-in for the interpreter lock's handoff. A demand of no serial ticks is Admit's, to the tick,
+// and leaves the resource as it was.
+func (s *AdmissionStage) AdmitSerial(arrival, service, serial int64) int64 {
+	q := s.next
+	servers := s.freeAt[q]
 	s.next = (s.next + 1) % len(s.freeAt)
 	w := 0
 	for k := 1; k < len(servers); k++ {
@@ -57,6 +69,10 @@ func (s *AdmissionStage) Admit(arrival, service int64) int64 {
 	}
 	start := max(arrival, servers[w])
 	done := start + service
+	if serial > 0 {
+		done = max(done, s.lockFreeAt[q]) + serial
+		s.lockFreeAt[q] = done
+	}
 	servers[w] = done
 	s.admitted++
 	s.waitTicks += start - arrival

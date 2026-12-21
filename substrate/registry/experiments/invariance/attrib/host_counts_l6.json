@@ -99,7 +99,7 @@
    "when": "compile mode NONE / breakable CUDA graphs (DSV4 v0.25.1 prefill and mixed steps): every nn.Module forward runs in Python",
    "count": "per module call: Module.__call__ -> _call_impl -> forward (3 frames) plus the op bindings inside; v0.21's recipe counts 3599 launches for a 512-token DSV4 chunk and prices about 228 ms of host, v0.25.1's counts no module frames (compose skips piece_pyops when breakable)",
    "status": "open",
-   "note": "A3: the v0.25.1 count must include the module-forward frames that v0.21 counts; both versions measure about 230 ms per chunk; for VLLM_COMPILE eager steps (padded tokens above the capture ceiling) the compiled pieces run their Inductor wrappers (one launch each, priced by t_host) and every opaque custom op runs its Python body: counted below (DECODE_GAP \u00a78). Compile-off (mode NONE) module frames stay open."
+   "note": "A3: the v0.25.1 count must include the module-forward frames that v0.21 counts; both versions measure about 230 ms per chunk; for VLLM_COMPILE eager steps (padded tokens above the capture ceiling) the compiled pieces run their Inductor wrappers (one launch each, priced by t_host) and every opaque custom op runs its Python body: counted below (DECODE_GAP §8). Compile-off (mode NONE) module frames stay open."
   },
   {
    "id": "attn.forward_fa",
@@ -216,6 +216,78 @@
    },
    "syncs": "none per layer; flashinfer.py:2012 seq_lens.cpu() only without seq_lens_cpu_upper_bound or with spec decode; flashinfer.py:2706 first call with output-quant fusion only",
    "per_step": "FlashInfer build (flashinfer.py:1835) + prefill_wrapper.plan() (:2230) once per KV group, 4 pin_memory calls (:2178-2189): not counted (estimated internals)"
+  },
+  {
+   "id": "eager_prefill.custom_ops_minimax_m2_ep",
+   "when": "eager step (padded tokens > max_cudagraph_capture_size) under VLLM_COMPILE, MiniMax-M2.5 TP8 with expert parallelism 8 at DP1, FlashInfer CUTLASS block-FP8 experts (FlashInfer 0.7.6.post1), FLASH_ATTN, Hopper",
+   "count": {
+    "ops": 13,
+    "views": 139,
+    "frames": 293
+   },
+   "count_above_2048_tokens": {
+    "ops": 17,
+    "views": 147,
+    "frames": 314
+   },
+   "unit": "per decoder layer, net of one frame per kernel launch",
+   "status": "counted (hand-walked, +-10%); q/k norm above 2048 tokens and FlashInfer's CUDA-version check estimated",
+   "detail": {
+    "moe_common_chain": {
+     "frames": 107,
+     "ops": 4,
+     "views": 51,
+     "cite": "moe_runner.py:126,111,81,960,705,888,622,924; fused_moe_router.py:72; base_router.py:248; fused_topk_bias_router.py:465,144,54; _aiter_ops.py:2658; fp8.py:875; modular_kernel.py:2039,1633,1376,1466,937,1263,1555,652,845; no_dp_ep.py:63,14,86 (no activation quant: flashinfer_cutlass_moe.py:161 expects_unquantized_inputs, no_dp_ep.py:21); workspace.py:355,203,266,132; utils.py:305"
+    },
+    "flashinfer_experts_apply_and_vllm_wrapper": {
+     "frames": 24,
+     "ops": 1,
+     "views": 0,
+     "cite": "experts/flashinfer_cutlass_moe.py:282-426; flashinfer_utils.py:39 (10 Enum.__hash__); vllm/utils/flashinfer.py:263"
+    },
+    "flashinfer_outer_cutlass_fused_moe": {
+     "frames": 30,
+     "ops": 0,
+     "views": 19,
+     "cite": "flashinfer 0.7.6.post1 api_logging.py:2321; fused_moe/core.py:1813-1940; utils.py:412,921,984; cpp_ext.py:100 (CUDA version check, 12+-6 frames, estimated)"
+    },
+    "flashinfer_inner_with_two_choose_one": {
+     "frames": 81,
+     "ops": 3,
+     "views": 15,
+     "cite": "fused_moe/core.py:1265-1361 (MoERunner per call, runner_dict cached); autotuner/autotuner.py:3249,2551,2557-2585,4375,2676,2736,5093,5116,2500,2529,5073,5022 (lru_cache),1559,984,2307: each choose_one a non-tuning cache lookup, 38 frames"
+    },
+    "fp32_router_gemm": {
+     "frames": 18,
+     "ops": 2,
+     "views": 8,
+     "cite": "gate_linear.py:545 (carried from the TP4 walk; no TP or T>24 branch)"
+    },
+    "qk_norm": {
+     "frames": 1,
+     "ops": 1,
+     "views": 2,
+     "cite": "rms_norm_tp.py:209 Lamport (T<=2048, 8 ranks supported); T>2048 22 frames, 5 ops, 10 views via :153,:30 (estimated +-30%)"
+    },
+    "hidden_all_reduce_x2": {
+     "frames": 32,
+     "ops": 2,
+     "views": 44,
+     "cite": "parallel_state.py:199,753; cuda_communicator.py:399-468; flashinfer_all_reduce.py:511 (0.5 MB cap at sm90 TP8, config/compilation.py:233); custom_all_reduce.py:511 (256 KB cap, all_reduce_utils.py:36); symm_mem.py:130,140 (multimem, both 922 and 7400 tokens)"
+    },
+    "attention_beyond_pair": {
+     "frames": 0,
+     "note": "FLASH_ATTN: the attn.kv_cache_update and attn.forward_fa entries cover it"
+    }
+   },
+   "not_counted": [
+    "11 nn.Module.__getattr__ frames (whether the TP4 walk counts them is unknown)",
+    "tvm_ffi run_moe lookup and tensor conversion (0-16 frames, no source)",
+    "torch.ops dispatch frames (as the TP4 entry)"
+   ],
+   "syncs": "none per layer: no .item/.cpu/.tolist/nonzero/synchronize on the Python path; runMoe (flashinfer_cutlass_fused_moe_binding.cu:340-512) has no cudaStreamSynchronize or device-to-host copy; sync_check_cuda_error syncs only under CUDA_LAUNCH_BLOCKING or a debug build (cudaUtils.h:158-180). The workspace is allocated per call (no workspace_buffer passed; :1178) through the caching allocator.",
+   "per_step": "FA3 metadata build (flash_attn.py:948) has no plan() or pinned copies; a new padded T misses the autotuner's nearest-profile cache once (~6 frames)",
+   "lowered": "the vLLM lowering's minimaxEagerHost (RoleEagerHost per layer, from capture ceiling + 1; csa eagerHost prices it)"
   },
   {
    "id": "eager_prefill.custom_ops_gpt_oss",

@@ -177,3 +177,6 @@ LoweredLayer.StreamMaxTokens # kernelmodel: TestTheLayerStreamStructureMovesTheL
 PoolPlan.Forward # kernelmodel: TestEachForwardEntryFieldMovesTheLayeredPrice
 PoolPlan.ForwardRows # kernelmodel: TestEachForwardEntryFieldMovesTheLayeredPrice
 PoolPlan.HostActions # kernelmodel: TestEachHostActionCountMovesTheLayeredPrice
+AdmissionCounts.Encode # kernelmodel: TestEachAdmissionCountMovesTheLayeredAdmissionPrice
+AdmissionCounts.Serial # kernelmodel: TestEachAdmissionCountMovesTheLayeredAdmissionPrice
+HostActions.Admission # kernelmodel: TestEachAdmissionCountMovesTheLayeredAdmissionPrice

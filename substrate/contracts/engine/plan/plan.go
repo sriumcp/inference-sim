@@ -711,7 +711,8 @@ type HostPlan struct {
 
 // AdmissionQueue is Servers independent first-in first-out queues, each served by
 // WorkersPerServer servers. A request joins the queues in turn, takes the server of its queue
-// that frees first, and holds it for its HostDemand.Service. WorkersPerServer 0 is no queue: a
+// that frees first, and holds it for its HostDemand.Service, then for its HostDemand.Serial,
+// which also holds the queue's one serial resource (an API-server process's interpreter lock). WorkersPerServer 0 is no queue: a
 // request waits only its HostDemand.Delay. Servers 0 is one queue.
 type AdmissionQueue struct {
 	Servers          int
@@ -1229,4 +1230,17 @@ type HostActions struct {
 	// EagerAttention is the host work of an attention layer's split operations when they run
 	// outside a graph (piecewise and eager steps), per attention layer.
 	EagerAttention HostCount
+	// Admission is what one prompt token asks of the API server's render path (EXPERIMENTAL,
+	// DESIGN_R4 Layer 6): counts only, priced by θ HostCPU terms where θ has them.
+	Admission AdmissionCounts
+}
+
+// AdmissionCounts is the host work of admitting a request, per prompt token, split by what can run
+// beside other requests (EXPERIMENTAL, DESIGN_R4 Layer 6). Encode is tokenizer encodes, run on one
+// render worker with the interpreter lock released, so the queue's workers do them in parallel;
+// Serial is interpreter-held per-element passes over the token list, which every request of one
+// API-server process does under its one interpreter lock (plan.AdmissionQueue: one lock per
+// queue). The zero value states nothing, and the cost model keeps its own admission price.
+type AdmissionCounts struct {
+	Encode, Serial float64
 }

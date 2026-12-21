@@ -1,0 +1,41 @@
+# The HostCPU tokenizer terms t_tok and t_pyelem at their plausible-band midpoints (EXPERIMENTAL; exp/r4-hostlow).
+#
+# NOT part of the embedded registry and NOT fitted. Without these terms the layered core prices admission with
+# today's host_admission_per_token coefficient (R10). With this overlay,
+#   --registry-overlay substrate/registry/experiments/invariance/theta/tok-prior
+# the layered core prices a request's admission as the vLLM plan's counts (plan.HostActions.Admission: 1 encode and
+# 4 interpreter-held passes per prompt token, the vLLM lowering's hostAdmission) times these terms:
+# the encode on one of the queue's render workers, the passes under the API-server process's one interpreter lock
+# (sim/admission_stage.go AdmitSerial). The values are the bands' geometric midpoints, a prior for the host fit
+# (exp/r4-hostid, PREREG3 amendment 6), which owns any fitted value.
+#
+# Scope: per host CPU in us (HOST_SURVEY_R4 §3b: 1/clock holds within one microarchitecture; the serving hosts'
+# effective clocks are unrecorded, RESIDUAL_TRIAGE_R4 §6), so cycles appear in the band's reasoning only.
+kind: CoefficientSet
+name: h200-tok-prior
+coefficients:
+  - t_tok:
+      value: 2.0
+      units: us_per_token
+      method: assumed
+      fitted: false
+      plausible: [0.5, 8.0]
+      scope: {hardware: [h200], host_cpu: [x86]}
+      sources:
+        - {kind: publication, cite: "HF tokenizers single-thread encode: tokenizers 0.23.3 (the pin's locked version) 2.0 MB/s and transformers 5.23 GPT2TokenizerFast 1.74 MB/s on WikiText-103 (25,156,439 bytes, 5,509,616 tokens: 4.57 B/token), Apple M1 Pro in a 3-CPU container: 2.28-2.63 us/token (https://resources.criodo.com/tested/tiktoken-benchmark/, retrieved 2026-12-20)", role: supporting}
+        - {kind: publication, cite: "HF tokenizers single-thread 6.46 MB/s, Llama 3 vocabulary, English prose, AMD Threadripper 9970X (Zen 5): about 0.67 us/token at 4.3 B/token (https://github.com/actual-computer/toks, README at 245cc5c); 4.7 MB/s on cl100k (shakespeare, 1.12 MB, 301,829 tokens: 3.71 B/token), Apple M-series: 0.79 us/token (https://github.com/Lulzx/blaze-bpe, README)", role: supporting}
+        - {kind: publication, cite: "band: low 0.5 = below the fastest desktop figure (0.67 us/token, Zen 5 at up to 5.4 GHz); high 8.0 = the slowest public figure (2.63 us/token) times the ~3x serving-host vs desktop gap of HOST_SURVEY_R4 §3c. At a 2.0-3.8 GHz serving clock the band is about 1k-30k cycles per token; the workstation entry host_admission_per_token (1.17 us/token, M5 Max) and RESIDUAL A10's ~2.4 us/token for one CI worker lie inside it", role: supporting}
+      rationale: >-
+        tokenizer encode per prompt token on the host, with the interpreter lock released (one render worker).
+  - t_pyelem:
+      value: 0.022
+      units: us_per_host_op
+      method: assumed
+      fitted: false
+      plausible: [0.005, 0.1]
+      scope: {hardware: [h200], host_cpu: [x86]}
+      sources:
+        - {kind: publication, cite: "a CPython per-element pass is below a bare Python call, 30-60 ns (https://pythonspeed.com/articles/python-extension-performance/), and below a list-comprehension element with arithmetic, 75 ns (https://switowski.com/blog/for-loop-vs-list-comprehension/: 1M squares in 75.1 ms)", role: supporting}
+        - {kind: measured_case, cite: "consistency check, not a fit: CPython 3 on this development Mac (Apple Silicon), timeit over 8,192 random ids in [300, 200000): max 16 ns, min 13 ns, array('i') 19 ns, list copy 1.8 ns per element; low 0.005 = a fast desktop's cheapest boxed pass halved, high 0.1 = the comprehension figure at a ~1.3x slower serving clock", role: supporting}
+      rationale: >-
+        one interpreter-held boxed pass over one element of a prompt's token list (build, compare or unbox a Python int).

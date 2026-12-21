@@ -848,25 +848,26 @@ type driverArrivalEvent struct {
 func (e *driverArrivalEvent) Timestamp() int64 { return e.at }
 func (e *driverArrivalEvent) Priority() int    { return PriorityArrival }
 func (e *driverArrivalEvent) run(d *EngineDriver) {
-	service, delay := d.hostDemand(e.req)
-	at := e.at + service + delay
+	service, serial, delay := d.hostDemand(e.req)
+	at := e.at + service + serial + delay
 	if d.stage != nil {
 		// Only the demand on a server queues; the delay is waited out after the server is free.
-		at = d.stage.Admit(e.at, service) + delay
+		at = d.stage.AdmitSerial(e.at, service, serial) + delay
 	}
 	d.schedule(&driverQueuedEvent{at: at, req: e.req})
 }
 
-// hostDemand is what a request asks of the admission queue, in ticks: the time it holds a server
-// and the time it only waits. The cost model answers (env.Environment.HostDemand, for the plan
-// the engine states); a driver with no Environment has the host's QueueingTime, all of it a
-// delay. Service plus delay is the whole admission time, truncated once, as it always was.
-func (d *EngineDriver) hostDemand(r *Request) (service, delay int64) {
+// hostDemand is what a request asks of the admission queue, in ticks: the time it holds a server,
+// the time it then also holds the queue's serial resource, and the time it only waits. The cost
+// model answers (env.Environment.HostDemand, for the plan the engine states); a driver with no
+// Environment has the host's QueueingTime, all of it a delay. The three sum to the whole admission
+// time, truncated once, as it always was.
+func (d *EngineDriver) hostDemand(r *Request) (service, serial, delay int64) {
 	if d.cfg.Environment == nil {
 		if d.cfg.QueueingTime != nil {
 			delay = d.cfg.QueueingTime(r)
 		}
-		return 0, delay
+		return 0, 0, delay
 	}
 	h, err := d.cfg.Environment.HostDemand(d.admissionPlan, int(r.InputLen()))
 	if err != nil {
@@ -874,7 +875,8 @@ func (d *EngineDriver) hostDemand(r *Request) (service, delay int64) {
 	}
 	total := h.Total().Microseconds()
 	service = min(h.Service.Microseconds(), total)
-	return service, total - service
+	serial = min(h.Serial.Microseconds(), total-service)
+	return service, serial, total - service - serial
 }
 
 // driverQueuedEvent hands a request to the engine.

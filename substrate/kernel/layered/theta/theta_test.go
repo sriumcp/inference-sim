@@ -365,3 +365,66 @@ func TestTFrameIsOptionalAndOnlyAnOverlaySuppliesIt(t *testing.T) {
 		t.Error("a t_frame entry with no host_cpu scope resolved")
 	}
 }
+
+// GIVEN the embedded θ and the same θ with the tokenizer-prior overlay
+// WHEN each is resolved for H200
+// THEN t_tok and t_pyelem are optional HostCPU terms: the embedded θ resolves without them, the
+// overlay resolves them in SI (2 us per token, 0.022 us per pass) inside their stated bands, every
+// other term is unchanged, and an entry without a host_cpu scope is refused.
+func TestTokenizerTermsAreOptionalHostTermsOnlyAnOverlaySupplies(t *testing.T) {
+	d, err := load.Open(load.Options{RegistryOverlays: []string{"../../../registry/experiments/invariance/theta/tok-prior"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tok *coefficient.Set
+	for _, s := range d.LayeredSets() {
+		if s.Name == "h200-tok-prior" {
+			tok = s
+		}
+	}
+	if tok == nil {
+		t.Fatal("the tokenizer overlay does not reach the layered sets")
+	}
+	v0, err := Resolve(committed(t), target(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	vt, err := Resolve(append(committed(t), tok), target(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, term := range []Term{TTok, TPyElem} {
+		if !term.Optional() || term.Scope() != ScopeHostCPU {
+			t.Errorf("%s: optional %v scope %v; want an optional host_cpu term", term.Name(), term.Optional(), term.Scope())
+		}
+		if v0.Has(term) || !vt.Has(term) {
+			t.Errorf("%s resolved: embedded %v, overlay %v", term.Name(), v0.Has(term), vt.Has(term))
+		}
+	}
+	r := vt.Read()
+	if got := r.At(TTok); math.Abs(got-2e-6) > 4*ulp(2e-6) {
+		t.Errorf("t_tok = %g s, want 2 us", got)
+	}
+	if got := r.At(TPyElem); math.Abs(got-0.022e-6) > 4*ulp(0.022e-6) {
+		t.Errorf("t_pyelem = %g s, want 0.022 us", got)
+	}
+	for _, e := range tok.Coefficients {
+		if p := e.Plausible; p == nil || e.Value < p.Low || e.Value > p.High {
+			t.Errorf("%s = %v outside its band %v", e.Name, e.Value, p)
+		}
+	}
+	for _, term := range Terms() {
+		if term == TTok || term == TPyElem || !v0.Has(term) {
+			continue
+		}
+		a, b := v0.Read(), vt.Read()
+		if a.At(term) != b.At(term) {
+			t.Errorf("%s differs with the tokenizer overlay", term.Name())
+		}
+	}
+	bad := clone(tok)
+	bad.Coefficients[0].Scope.HostCPU = nil
+	if _, err := Resolve(append(committed(t), bad), target(t, "")); err == nil {
+		t.Error("a t_tok entry with no host_cpu scope resolved")
+	}
+}

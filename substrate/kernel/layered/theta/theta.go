@@ -61,6 +61,13 @@ const (
 	// dispatch (t_pyop). Optional: the kernel-only θ of record has no entry (V0, frames at
 	// t_pyop); the V1 variant of PREREG3 amendment 4 supplies it by a registry overlay.
 	TFrame
+	// TTok is the host's tokenizer encode per prompt token (the Rust BPE encode that runs with the
+	// interpreter lock released, on one render worker). Optional: without it the layered core's
+	// admission reads today's host_admission_per_token coefficient (R10).
+	TTok
+	// TPyElem is one interpreter-held per-element pass over a prompt's token list (a boxed int
+	// built, compared or unboxed by CPython). Optional, read only with TTok.
+	TPyElem
 	numTerms
 )
 
@@ -123,6 +130,8 @@ var specs = [numTerms]spec{
 	TChain:    {name: "t_chain", unit: vocab.UnitMicrosecondsPerDependency, scope: ScopeHardware},
 	P:         {name: "p", unit: vocab.UnitDimensionless, scope: ScopeHardware},
 	TFrame:    {name: "t_frame", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU, optional: true},
+	TTok:      {name: "t_tok", unit: vocab.UnitMicrosecondsPerToken, scope: ScopeHostCPU, optional: true},
+	TPyElem:   {name: "t_pyelem", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU, optional: true},
 }
 
 // Name is the term's registry entry name.
@@ -139,7 +148,7 @@ func (t Term) Unit() vocab.Unit { return specs[t].unit }
 // Scope is what the term is a property of.
 func (t Term) Scope() Scope { return specs[t].scope }
 
-// Optional reports whether θ may lack t (t_frame): Resolve leaves it unresolved, not an error.
+// Optional reports whether θ may lack t (t_frame, t_tok, t_pyelem): Resolve leaves it unresolved, not an error.
 func (t Term) Optional() bool { return specs[t].optional }
 
 // Valid reports whether t names a term.

@@ -57,6 +57,26 @@ type Layered struct {
 	stages   []kernel.StageEstimate
 }
 
+// AdmissionDemand is the layered core's admission price where its θ has the tokenizer terms
+// (layered.Core.Admission): the encode is the Service a render worker holds, the interpreter-held
+// passes the Serial part, and the per-request Delay stays today's (host_admission_per_request,
+// whose origin no count explains). Without the terms it is today's, verbatim (R10).
+func (l *Layered) AdmissionDemand(promptTokens int) kernel.HostDemand {
+	d := l.Kernel.AdmissionDemand(promptTokens)
+	if enc, ser, ok := l.core.Admission(promptTokens); ok {
+		d.Service, d.Serial = enc, ser
+	}
+	return d
+}
+
+// AdmissionOverhead is AdmissionDemand's total, so the two answers agree under either core.
+func (l *Layered) AdmissionOverhead(promptTokens int) time.Duration {
+	if _, _, ok := l.core.Admission(promptTokens); !ok {
+		return l.Kernel.AdmissionOverhead(promptTokens)
+	}
+	return l.AdmissionDemand(promptTokens).Total()
+}
+
 // NewLayered is today's core k with its step time priced by core.
 func NewLayered(k *Kernel, core *layered.Core) *Layered {
 	_, tok := k.DecodeBounds()

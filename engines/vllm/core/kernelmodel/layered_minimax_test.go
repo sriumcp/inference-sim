@@ -56,7 +56,8 @@ pools:
 `
 
 // GIVEN round 3's frozen step prices of MiniMax-M2.5 at TP 4 (31 batches: decode, prefill, mixed)
-// WHEN the engine builds the layered core for the same deployment and prices each batch
+// WHEN the engine builds the layered core for the same deployment, without the eager steps' custom-op
+// Python round 3 never priced (TestMiniMaxEagerStepPaysTheCustomOpsPython), and prices each batch
 // THEN every step is within 3% of round 3's: the roles above compose to the recipe's step.
 func TestLayeredMiniMaxStepMatchesTheRound3Recipe(t *testing.T) {
 	fx := r3.LoadFile(t, "r3_minimax_m25_fixture.json.gz")
@@ -67,6 +68,12 @@ func TestLayeredMiniMaxStepMatchesTheRound3Recipe(t *testing.T) {
 	r := DefaultRepos()
 	r.Scenarios = dir
 	m, err := Open("s.yaml", r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	low := m.Lowered()
+	recipe := withoutEagerHost(low.Plan) // round 3 predates the eager custom ops' Python
+	core, err := m.layered.core(&recipe)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +90,7 @@ func TestLayeredMiniMaxStepMatchesTheRound3Recipe(t *testing.T) {
 			}
 			reqs = append(reqs, kernel.ReqShape{Scheduled: b[0], Computed: b[1], PromptLen: prompt})
 		}
-		got := float64(m.StepTimeOfShapes(reqs)) * 1e-6
+		got := core.StepTime(kernel.Batch{Reqs: reqs}).Overlap.Seconds()
 		e := got/st.T - 1
 		worst = math.Max(worst, math.Abs(e))
 		t.Logf("%s B %d: got %.1f us want %.1f us (%+.2f%%)", st.Mode, len(st.Batch), got*1e6, st.T*1e6, 100*e)

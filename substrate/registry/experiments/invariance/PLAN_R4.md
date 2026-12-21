@@ -311,3 +311,47 @@ gated TTFT/ITL/TPOT/tput layered 29.4/6.5/11.4/13.3, today 24.5/7.9/2.9/2.5).
 - Note: CudaCommunicator tries FlashInfer's standalone all-reduce first (<= 0.5 MiB at TP8,
   flashinfer_all_reduce.py:436-560); engines/vllm/kernels/allreduce omits it, but every lowered hidden
   all-reduce of that size is already fused with its norm, so nothing is mispriced today.
+
+## HOSTLOW RESUME (exp/r4-hostlow; two host mechanisms lowered)
+
+Base fork/exp/r4-int d90751f47 + fork/exp/r4-ttft + fork/exp/r4-ep. Dev data only; nothing fitted.
+
+**Mechanism 1: MiniMax eager-step Python (L6 counts, csa eager-host role).**
+- At the pin MiniMax TP8-EP runs FULL_AND_PIECEWISE, capture sizes 1..512 (server_407890.log agrees:
+  PIECEWISE=51, FULL=51, largest 512; compile ranges (1,85), (86,8192)). A step of more than 512 padded
+  tokens runs the split graph without CUDA graphs, and every opaque custom op runs its Python body.
+- Counts per decoder layer, net of one frame per launch (attrib/host_counts_l6.json
+  eager_prefill.custom_ops_minimax_m2_ep, file:line there): FlashInfer CUTLASS path 293 frames, 13 ops,
+  139 views (MoE chain 107/4/51, FlashInferExperts.apply 24/1/0, FlashInfer outer 30/0/19, inner with
+  two AutoTuner.choose_one cache lookups 81/3/15, fp32 gate 18/2/8, Lamport q/k norm 1/1/2, two
+  symmetric-memory all-reduces 32/2/44); above 2048 tokens the q/k norm adds 21/4/8. TP4 Triton reuses
+  the existing count (279/19/155). No per-layer host sync on either path (runMoe copies nothing back).
+- Lowered: `forward_arch.go minimaxEagerHost` (one RoleEagerHost entry per layer from ceiling+1); csa's
+  eager-host role now carries frames as frames (bit-identical at V0).
+- Dev score (V0 θ, layered; every other family byte-identical): MiniMax TP8-EP gated mean |err|
+  TTFT/ITL/TPOT/tput 29.4/6.5/11.4/13.3 -> 21.6/6.5/8.3/9.3. 1k c32 TTFT -42% -> +32% (host-bound: V0
+  prices frames at t_pyop); 8k cells -31..-21% -> -23..-13% (device-bound at 7.4k tokens). Ungated TP4
+  diagnostics worsen at V0 (TTFT 20.5 -> 27.3, TPOT 34.5 -> 36.4): RESIDUAL_TRIAGE §4b's frames
+  over-price. With the V1 overlay (t_frame 0.75) every MiniMax set improves: gated 29.9/6.5/11.5/13.5 ->
+  24.1/6.5/10.1/11.9, ungated TTFT 22.7 -> 15.4 (ITL 10.0 -> 10.1).
+- Open: the 8k cells' remaining ~45-60 ms is not host by these counts (host < device at 7.4k); next
+  suspect is device or scheduling. gpt-oss's eager count (169/8/70) is TP1-only (TP>1 all-reduce bodies
+  uncounted), so it is not lowered; Kimi, Gemma uncounted.
+
+**Mechanism 2: tokenizer/admission (structure + optional θ terms).**
+- Source at 3b3ffc97: the render pool is a ThreadPoolExecutor of renderer_num_workers (4) threads running
+  only `_tokenize_text_prompt`; each worker has its own tokenizer copy; the HF fast tokenizer calls
+  tokenizers 0.23.3 `encode_batch`, which releases the GIL (`py.detach`, tokenizer.rs:1328); single
+  `encode` does not, but is not called. GIL-held per token: ids to a Python list, max and min, array("i")
+  (4 boxed passes); per output token the event loop also runs DecodeStream.step, process_outputs and the
+  SSE write. api_server_count defaults to the DP size (1 here). Structure: c parallel workers for the
+  encode, one interpreter lock per API-server process for the serial passes.
+- Lowered: `plan.HostActions.Admission {Encode 1, Serial 4}` (vLLM L6), `kernel.HostDemand.Serial`, the
+  admission stage holds the queue's lock for it (`AdmitSerial`), θ terms `t_tok` (us/token) and
+  `t_pyelem` (us/pass), HostCPU scope, optional. Without them the layered core keeps today's coefficient
+  (R10; all scores byte-identical). Band-midpoint prior overlay: `theta/tok-prior` (bands cited there).
+- Finding: by count the serial part is ~5% of the encode, so the structure predicts nearly 4x; gpt-oss CI
+  median TTFT at t_tok 0.5/1.17/2.0/8.0 us (t_pyelem 0.005-0.1): 93/84/77/120 ms (measured 136-176). The 4-worker shortfall
+  is not the GIL-held tail. Open suspects: the event loop's per-output-token load at c128 contending for
+  the GIL (CPython hands a contended GIL over at the 5 ms switch interval), and host cores shared with
+  the TP workers' busy loops. Data that settles it: one CI server's per-request render time at c128.

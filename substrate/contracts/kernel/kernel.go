@@ -758,7 +758,11 @@ type HostDemand struct {
 	Service time.Duration
 	// Delay is time the request waits that holds no server: a latency, not work a server does.
 	Delay time.Duration
+	// Serial is time, after Service, that the request holds its server and its queue's one
+	// serial resource (an API-server process's interpreter lock), which every server of the
+	// queue shares. Zero for a cost model that states no serial work.
+	Serial time.Duration
 }
 
-// Total is the request's whole admission time, Service plus Delay.
-func (d HostDemand) Total() time.Duration { return d.Service + d.Delay }
+// Total is the request's whole admission time, Service plus Serial plus Delay.
+func (d HostDemand) Total() time.Duration { return d.Service + d.Serial + d.Delay }

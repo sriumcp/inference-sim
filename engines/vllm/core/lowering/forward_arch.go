@@ -32,6 +32,9 @@ type forwardBuilder struct {
 	last func() *plan.LoweredLayer
 	// finalNorm, when a layer sets it, emits the head's final norm in place of the Inductor one.
 	finalNorm func(last int)
+	// eagerMin is the fewest padded tokens of an eager step under VLLM_COMPILE (the capture ceiling + 1,
+	// where non-uniform steps up to it run piecewise graphs); 0 where the plan states no such ceiling.
+	eagerMin int
 }
 
 // join marks the last entry as the start of an overlap region (plan.LoweredLayer.Join).
@@ -161,7 +164,55 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	entry(i, plan.RoleExperts, experts, plan.PrimitiveShape{M: ex.TopK, N: expertN, K: H, Experts: ex.Experts, Format: fp8BlockMoEFormat,
 		Heads: routerSigmoidBias, KVHeads: f.ep}, false, false)
 	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
+	if f.eagerMin > 0 {
+		// The layer's opaque custom ops run their Python bodies only in an eager step (padded tokens above
+		// the capture ceiling); csa's eager-host role prices the counts on the step's host channel.
+		entry(i, plan.RoleEagerHost, rowTritonEW, plan.PrimitiveShape{}, false, true)
+		if l := f.last(); l != nil {
+			l.EagerHost = minimaxEagerHost(f.ep > 1, f.eagerMin)
+		}
+	}
 	return nil
+}
+
+// MiniMax-M2's eager-step Python per decoder layer at 3b3ffc977c (Hopper, TP > 1), net of one frame
+// per kernel launch (t_host prices it), by code analysis (attrib/host_counts_l6.json
+// eager_prefill.custom_ops_minimax_m2 and eager_prefill.custom_ops_minimax_m2_ep):
+//   - minimaxEagerTriton (expert parallelism 1, Triton fp8 block MoE): MoE body 228 frames, 12 ops, 130
+//     views (moe_runner.py:126 -> routed_experts.py:292 -> modular_kernel.py:2039 -> triton_moe.py:316 ->
+//     fused_moe.py:877); attention beyond the split pair 3, 0, 3; fp32 router gemm (gate_linear.py:545)
+//     18, 2, 8; q/k norm (rms_norm_tp.py:209, Lamport, T <= 2048) 1, 1, 2; two hidden all-reduces
+//     (custom_all_reduce.py:511) 32, 4, 12.
+//   - minimaxEagerEP (expert parallelism, FlashInfer CUTLASS experts, FlashInfer 0.7.6.post1): the shared
+//     MoE chain (runner, fused_topk_bias router, modular kernel, NoDPEP prepare/finalize, which skips the
+//     activation quant: flashinfer_cutlass_moe.py:161, no_dp_ep.py:21; workspace) 107, 4, 51;
+//     FlashInferExperts.apply and vLLM's wrapper (flashinfer_cutlass_moe.py:282-426,
+//     vllm/utils/flashinfer.py:263) 24, 1, 0; FlashInfer's outer cutlass_fused_moe (fused_moe/core.py:
+//     1813-1940, api_logging.py:2321) 30, 0, 19; the inner one with its two AutoTuner.choose_one cache
+//     lookups (core.py:1265-1361; autotuner/autotuner.py:2676,5073,5022,4375) 81, 3, 15; fp32 router gemm
+//     18, 2, 8; q/k norm 1, 1, 2; two hidden all-reduces on symmetric-memory multimem at TP 8
+//     (cuda_communicator.py:399-468, symm_mem.py:130,140) 32, 2, 44.
+//   - Above 2048 tokens the q/k norm leaves the Lamport kernel (rms_norm_tp.py:153,30): +19 frames, +5 ops,
+//     +8 views with Triton experts' TP, +21, +4, +8 at TP 8 (estimated +-30%).
+//
+// No per-layer host-device synchronisation on either path (no .item/.cpu/.tolist/nonzero/synchronize;
+// FlashInfer's runMoe, flashinfer_cutlass_fused_moe_binding.cu:340-512, copies nothing to the host).
+var (
+	minimaxEagerTriton      = plan.HostCount{Ops: 19, Views: 155, Frames: 279}
+	minimaxEagerTritonWide  = plan.HostCount{Ops: 5, Views: 8, Frames: 19}
+	minimaxEagerEP          = plan.HostCount{Ops: 13, Views: 139, Frames: 293}
+	minimaxEagerEPWide      = plan.HostCount{Ops: 4, Views: 8, Frames: 21}
+	minimaxQKNormLamportMax = 2048 // rms_norm_tp.py:209 (the Lamport kernel's token ceiling)
+)
+
+// minimaxEagerHost is a MiniMax-M2 layer's eager host terms: paid from eagerMin padded tokens, with the
+// q/k norm's non-Lamport path above its ceiling.
+func minimaxEagerHost(ep bool, eagerMin int) []plan.HostTerm {
+	base, wide := minimaxEagerTriton, minimaxEagerTritonWide
+	if ep {
+		base, wide = minimaxEagerEP, minimaxEagerEPWide
+	}
+	return []plan.HostTerm{{Count: base, MinTokens: eagerMin}, {Count: wide, MinTokens: max(eagerMin, minimaxQKNormLamportMax+1)}}
 }
 
 // fp8BlockLinearRow is the row of a block-FP8 linear of n output and k input features on sm90: the first

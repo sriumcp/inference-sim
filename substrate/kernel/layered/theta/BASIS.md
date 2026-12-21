@@ -39,6 +39,17 @@ The round-3 waves form's 24 terms (breadth/launch.py THETA), seeded from
 | hardware | link_alpha, pcie_alpha | us_per_hop |
 | fabric | net_bw (bytes_per_us), net_alpha (us_per_hop) | |
 | host_cpu | t_host (us_per_launch), t_pyop (us_per_host_op) | |
+| host_cpu, optional | t_frame (us_per_host_op; V1 overlay), t_tok (us_per_token), t_pyelem (us_per_host_op) | |
+
+`t_tok` and `t_pyelem` (exp/r4-hostlow) price a request's admission in the layered core: the plan's
+counts (`plan.HostActions.Admission`: tokenizer encodes and interpreter-held passes per prompt
+token, vLLM's L6 `hostAdmission`) times these terms, the encode on a render worker and the passes
+under the API-server process's one interpreter lock. Neither is in the embedded θ and neither is
+fitted: without them the layered core keeps today's `host_admission_per_token` (R10). Their bands
+and band-midpoint prior are the overlay `experiments/invariance/theta/tok-prior` (sources cited
+there); the fit belongs to the host fit (PREREG3 amendment 6). The scope is the host CPU in us, not
+cycles: the 1/clock law holds within a microarchitecture (HOST_SURVEY_R4 §3b), but the serving hosts'
+clocks are unrecorded (RESIDUAL_TRIAGE_R4 §6), so cycles enter only the band's reasoning.
 
 Not yet in the basis: round 3's derived `t_drv` (t_host - t_pyop, floored at 5% of t_host) and
 the clock (round 3 derives it from TFlopsFP32 / (SMs x 256)); W4 decides each with a citation.

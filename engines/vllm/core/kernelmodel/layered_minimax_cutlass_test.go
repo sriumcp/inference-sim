@@ -65,7 +65,7 @@ func listsRow(p *plan.PoolPlan, variant string) bool {
 // fp8BlockLinearRow also refuses a CUTLASS block linear of depth 16384, whose format has the per-channel
 // format's size (TestTheBlockFP8CUTLASSLinearOfThePerChannelSizeIsRefused).
 func TestTheBlockFP8LinearKernelFollowsTheEnv(t *testing.T) {
-	steps := [][]ReqShape{uniformDecodes(5, 2000), uniformDecodes(64, 2000), prefills(1, 4096)}
+	steps := [][]ReqShape{uniformDecodes(5, 2000), uniformDecodes(64, 2000), prefills(1, 8192)} // 8192: an eager step whose device work, not its custom ops' Python, is critical
 	price := func(m *Model) []int64 {
 		var out []int64
 		for _, s := range steps {

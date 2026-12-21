@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"math/rand"
 	"sort"
 	"testing"
 
@@ -119,5 +120,59 @@ func TestNewAdmissionStage_RefusesAnEmptyStage(t *testing.T) {
 		if _, err := newStage(c[0], c[1]); err == nil {
 			t.Errorf("newStage(%d, %d) accepted", c[0], c[1])
 		}
+	}
+}
+
+// GIVEN random arrival-ordered demands with serial parts on a stage of q queues of w workers
+// WHEN they are admitted
+// THEN (laws of the serial resource, one per queue) a demand of no serial ticks is Admit's to the
+// tick on an identical stage; within a queue the serial holds never overlap and follow each
+// request's service; a request releases its server no earlier than arrival + service + serial;
+// and the requests of one queue never wait on another queue's resource.
+func TestAdmissionStage_SerialPartsHoldTheQueuesOneLock(t *testing.T) {
+	r := rand.New(rand.NewSource(7))
+	for trial := 0; trial < 200; trial++ {
+		q := plan.AdmissionQueue{Servers: 1 + r.Intn(3), WorkersPerServer: 1 + r.Intn(5)}
+		a, _ := NewAdmissionStage(q)
+		b, _ := NewAdmissionStage(q)
+		at := int64(0)
+		type hold struct{ start, end int64 }
+		locks := make([][]hold, q.Queues())
+		for i := 0; i < 60; i++ {
+			at += int64(r.Intn(400))
+			svc := int64(r.Intn(1000))
+			if i%3 == 0 { // a demand of no serial ticks is Admit's on an identical stage
+				if x, y := a.AdmitSerial(at, svc, 0), b.Admit(at, svc); x != y {
+					t.Fatalf("trial %d: AdmitSerial(.., 0) %d, Admit %d", trial, x, y)
+				}
+				continue
+			}
+			ser := 1 + int64(r.Intn(300))
+			queue := a.next
+			done := a.AdmitSerial(at, svc, ser)
+			b.AdmitSerial(at, svc, ser)
+			if done < at+svc+ser {
+				t.Fatalf("trial %d: released at %d before arrival+service+serial %d", trial, done, at+svc+ser)
+			}
+			locks[queue] = append(locks[queue], hold{done - ser, done})
+		}
+		for s, hs := range locks {
+			for k := 1; k < len(hs); k++ {
+				if hs[k].start < hs[k-1].end {
+					t.Fatalf("trial %d queue %d: lock holds overlap: %+v then %+v", trial, s, hs[k-1], hs[k])
+				}
+			}
+		}
+	}
+	// Independence: on two queues of many workers, a burst serialises within each queue only.
+	q := plan.AdmissionQueue{Servers: 2, WorkersPerServer: 8}
+	s, _ := NewAdmissionStage(q)
+	var last [2]int64
+	for i := 0; i < 8; i++ {
+		last[i%2] = s.AdmitSerial(0, 100, 50)
+	}
+	// Four requests per queue: the lock holds stack from the end of the parallel service.
+	if want := int64(100 + 4*50); last[0] != want || last[1] != want {
+		t.Errorf("per-queue release of the last request %v, want %d each", last, want)
 	}
 }

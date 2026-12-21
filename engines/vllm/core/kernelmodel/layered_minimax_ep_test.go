@@ -61,7 +61,8 @@ func openEP(t *testing.T, doc string) *Model {
 }
 
 // GIVEN round 3's frozen step prices of MiniMax-M2.5 at TP 8, expert parallelism 8 (31 batches)
-// WHEN the engine's layered core prices each batch with the evenly loaded rank (the bare core, no drawn load:
+// WHEN the engine's layered core prices each batch with the evenly loaded rank, without the eager steps'
+// custom-op Python round 3 never priced (TestMiniMaxEagerStepPaysTheCustomOpsPython) (the bare core, no drawn load:
 // TestTheBusiestExpertRankReachesTheLayeredCore covers the busiest rank the pool prices)
 // THEN every step with one decoder or at least 64 tokens, and every prefill and mixed step, is within 2% of round
 // 3's; the decode steps of 2 to 32 decoders sit below round 3's by its busiest-rank routing statistic (logged, at
@@ -70,7 +71,8 @@ func TestLayeredMiniMaxEPStepMatchesTheRound3Recipe(t *testing.T) {
 	fx := r3.LoadFile(t, "r3_minimax_m25_ep8_fixture.json.gz")
 	m := openEP(t, strings.ReplaceAll(minimaxEPScenarioDoc, "TP", "8"))
 	low := m.Lowered()
-	even, err := m.layered.core(&low.Plan)
+	recipe := withoutEagerHost(low.Plan) // round 3 predates the eager custom ops' Python
+	even, err := m.layered.core(&recipe)
 	if err != nil {
 		t.Fatal(err)
 	}

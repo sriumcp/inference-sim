@@ -1,0 +1,28 @@
+// Original to blis. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2).
+
+package layered
+
+import (
+	"time"
+
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/theta"
+)
+
+// Admission is a request's admission host work at θ: the plan's per-token counts
+// (plan.HostActions.Admission, Layer 6) times the HostCPU terms that price them (Layer 1). Encode
+// is the tokenizer encode a render worker does with the interpreter lock released (t_tok per
+// encoded token), Serial the interpreter-held passes over the token list (t_pyelem per pass and
+// token). ok is false, and both are zero, when the plan states no encode or θ lacks either term:
+// then the caller keeps today's admission price, as R10 requires of a θ without them.
+func (c *Core) Admission(promptTokens int) (encode, serial time.Duration, ok bool) {
+	if c.in.Plan == nil || promptTokens <= 0 {
+		return 0, 0, false
+	}
+	a := c.in.Plan.HostActions.Admission
+	if a.Encode <= 0 || !c.theta.Has(theta.TTok) || !c.theta.Has(theta.TPyElem) {
+		return 0, 0, false
+	}
+	v := c.theta.Read()
+	n := float64(promptTokens)
+	return theta.Duration(a.Encode * n * v.At(theta.TTok)), theta.Duration(a.Serial * n * v.At(theta.TPyElem)), true
+}
