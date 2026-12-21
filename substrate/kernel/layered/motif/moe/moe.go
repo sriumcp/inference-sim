@@ -102,4 +102,5 @@ func init() {
 	motifs.Register(KernelTopkSoftmax, TopkSoftmax)
 	motifs.Register(KernelMoeAlign, MoeAlign)
 	motifs.Register(KernelMarlin, Marlin)
+	motifs.Register(KernelHumming, Humming)
 }

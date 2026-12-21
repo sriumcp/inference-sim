@@ -197,7 +197,7 @@ func TestRoleReportOfScenario(t *testing.T) {
 	}
 	defer f.Close()
 	enc := json.NewEncoder(f)
-	defer func() { motifmoe.MarlinStripes = false }()
+	defer func() { motifmoe.MarlinStripes = true }()
 	for _, on := range []bool{false, true} {
 		motifmoe.MarlinStripes = on
 		m := openDoc(t, string(body), true)

@@ -52,11 +52,12 @@ func openDSV4(t *testing.T, doc string) *Model {
 // (31 batches: decode, prefill, mixed): v0.25.1's, whose kernels the port lowers, and v0.21.0's,
 // the one branch that counts the eager forward's Python host work (compilation mode NONE)
 // WHEN the engine builds the layered core for the same deployment and prices each batch
-// THEN a graph-replayed decode, or an eager step whose device time exceeds v0.21.0's host time, is
-// within 1% of v0.25.1's step (the roles compose to the recipe's step, side streams overlapping
+// THEN, on round 3's stream structure (round3Streams), a graph-replayed decode, or an eager step whose
+// device time exceeds v0.21.0's host time, is within 1% of v0.25.1's step (the roles compose to the recipe's step, side streams overlapping
 // within each op as round 3's per-op max); a host-bound eager step is within 1.5% of v0.21.0's,
 // whose two extra RMSNorm calls a layer the pin fuses into mHC (about 1.0% of the step).
 func TestLayeredDSV4StepMatchesTheRound3Recipe(t *testing.T) {
+	round3Attributions(t)
 	v25 := r3.LoadFile(t, "r3_dsv4_pro_fixture.json.gz").Configs[0].Steps
 	v21 := r3.LoadFile(t, "r3_dsv4_pro_v21_fixture.json.gz").Configs[0].Steps
 	m := openDSV4(t, dsv4ScenarioDoc)
@@ -76,11 +77,26 @@ func TestLayeredDSV4StepMatchesTheRound3Recipe(t *testing.T) {
 		if st.Mode == "EAGER" && v21[i].H > st.T {
 			want, tol, which = v21[i].T, 0.015, "v0.21.0"
 		}
-		got := float64(m.StepTimeOfShapes(reqs)) * 1e-6
+		got := mustPrice(t, m, round3Streams, reqs)[0]
 		e := got/want - 1
 		t.Logf("%s B %d %v: got %.1f us want %.1f us (%s, %+.2f%%)", st.Mode, len(st.Batch), st.Batch[:min(2, len(st.Batch))], got*1e6, want*1e6, which, 100*e)
 		if math.Abs(e) > tol {
 			t.Errorf("%s B %d %v: %+.2f%% from round 3's %s step", st.Mode, len(st.Batch), st.Batch[:min(2, len(st.Batch))], 100*e, which)
+		}
+	}
+}
+
+// round3Streams puts a DeepSeek-V4 plan back on round 3's stream structure, which the pin's lowering
+// corrects (forward_dsv4.go): the indexer's scoring on the indexer's aux stream (round 3, after
+// v0.21.0's indexer forward, which returned indexer_op's result) and the Marlin experts in the region
+// of the shared expert's aux stream. The step prices nothing else differently.
+func round3Streams(p *plan.PoolPlan) {
+	for i := range p.Forward {
+		switch l := &p.Forward[i]; l.Role {
+		case plan.RoleSparseIndexer:
+			l.Join, l.Stream, l.StreamMaxTokens = false, 1, 0
+		case plan.RoleExperts:
+			l.Join = false
 		}
 	}
 }
@@ -247,5 +263,54 @@ func TestDSV4ContextKeysHoldWhatTheEntriesRead(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("no two steps shared a key")
+	}
+}
+
+// GIVEN DeepSeek-V4-Pro TP8 on the layered core (Marlin MXFP4 experts, the fp8 shared expert on an aux
+// stream, the C4 layers' indexer on aux streams)
+// WHEN the engine lowers its decoder layers and prices uniform decodes
+// THEN every experts entry opens its own overlap region and no side-stream entry shares it (the
+// Marlin MoE launch holds every SM's shared memory, so nothing of another stream is resident beside
+// it); every indexer scoring entry runs on the default stream and opens a region (indexer_op runs
+// after the aux streams' join); and so a decode is priced at least round 3's structure (credit is only
+// taken away) and strictly above it at batches 1 and 8, and never above the all-default-stream price.
+func TestDSV4MarlinAndIndexerScoringOverlapNoSideStream(t *testing.T) {
+	m := openDSV4(t, dsv4ScenarioDoc)
+	f := m.Lowered().Plan.Forward
+	experts, scoring := 0, 0
+	for i := range f {
+		switch f[i].Role {
+		case plan.RoleExperts, plan.RoleSparseIndexer:
+			if f[i].Role == plan.RoleExperts {
+				experts++
+			} else {
+				scoring++
+			}
+			if !f[i].Join || f[i].Stream != 0 {
+				t.Fatalf("%s entry %d (layer %d): join %v, stream %d", f[i].Role, i, f[i].Layer, f[i].Join, f[i].Stream)
+			}
+			for j := i + 1; j < len(f) && !f[j].Join && f[j].Layer == f[i].Layer; j++ {
+				if f[j].Stream != 0 {
+					t.Fatalf("%s entry %d (layer %d) shares its region with %s on stream %d", f[i].Role, i, f[i].Layer, f[j].Role, f[j].Stream)
+				}
+			}
+		}
+	}
+	if experts == 0 || scoring == 0 {
+		t.Fatalf("%d experts entries, %d indexer scoring entries", experts, scoring)
+	}
+	steps := [][]ReqShape{uniformDecodes(1, 1500), uniformDecodes(8, 1500), uniformDecodes(64, 1500)}
+	now := mustPrice(t, m, nil, steps...)
+	r3 := mustPrice(t, m, round3Streams, steps...)
+	serial := mustPrice(t, m, func(p *plan.PoolPlan) { eachEntry(p, "", func(l *plan.LoweredLayer) { l.Stream = 0 }) }, steps...)
+	for i := range steps {
+		if now[i] < r3[i]*(1-1e-12) || now[i] > serial[i]*(1+1e-12) {
+			t.Errorf("decode %d: %.1f us, outside [round 3's %.1f, serial %.1f]", i, now[i]*1e6, r3[i]*1e6, serial[i]*1e6)
+		}
+	}
+	for _, i := range []int{0, 1} {
+		if now[i] <= r3[i] {
+			t.Errorf("decode %d: %.1f us, not above round 3's structure %.1f us", i, now[i]*1e6, r3[i]*1e6)
+		}
 	}
 }
