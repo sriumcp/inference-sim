@@ -3,21 +3,24 @@
 ## NCCL collective selection (substrate/kernel/libsel/nccl)
 
 Import `github.com/inference-sim/inference-sim/substrate/kernel/libsel/nccl` (standard library only).
-A port of NCCL `v2.30.7-1`'s default tuner: `ncclTopoTuneModel`/`ncclTopoGetAlgoTime`
-(`src/graph/tuning.cc`) and `updateCollCostTable`/`topoGetAlgoInfo` (`src/enqueue.cc`).
+A port of NCCL's default tuner for two releases: `v2.30.7-1` (`ncclTopoTuneModel`/
+`ncclTopoGetAlgoTime` in `src/graph/tuning.cc`, `updateCollCostTable`/`topoGetAlgoInfo` in
+`src/enqueue.cc`) and `v2.31.2-1` (`src/tuning/*` called from `ncclGetAlgoInfo`,
+`src/enqueue/enqueue.cc`).
 
 ```go
 func Select(in Input) (Choice, error)
 
 type Input struct { Op Op; Bytes int64; DataType DataType; RedOp RedOp; NRanks int; Topology Topology }
 type Topology struct {
-    Version string // "2.30.7" (nccl.Version2307); anything else is an error
+    Version string // "2.30.7" (nccl.Version2307) or "2.31.2" (nccl.Version2312); else an error
     NNodes, RanksPerNode, CompCap int // CompCap e.g. 90, 100
     CPUArch CPUArch; CPUVendor CPUVendor
     CommChannels int          // comm->nChannels
     Ring, Tree, NVLS Graph    // graph-search results (Tree also serves PAT; NVLS also NVLSTree)
     TreePattern TreePattern   // comm->maxTreePattern
     NVLSSupport bool; NVLSChannels int; NetDeviceOffload bool
+    MinNetBwGBs float64       // comm->minNetBw; read by 2.31.2 only (NVLSTree correction on ARM)
 }
 type Graph struct { NChannels int; BwIntra, BwInter float64; TypeIntra, TypeInter PathType; LatencyInterUs float64; SameChannels bool }
 type Choice struct {
@@ -27,7 +30,7 @@ type Choice struct {
     NChannels, NWarps int
     NoOp, OneRank bool        // count == 0 / nRanks == 1: NCCL runs no selection
     Candidates []Candidate    // full cost table: Enabled, estimate, bus bw, latency per cell
-    Citations  []string       // "src/...:line@v2.30.7-1"
+    Citations  []string       // "src/...:line@v2.30.7-1" or "...@v2.31.2-1", per Version
 }
 ```
 
@@ -43,28 +46,37 @@ ported as cited constants: base/hardware latencies, per-arch bandwidth caps, LL/
 NVLS efficiency, tree correction table, thread thresholds, the argmin and channel tuning.
 No presets: graph-search outputs cannot be cited; read them from `NCCL_DEBUG_SUBSYS=GRAPH,TUNING`.
 
-**Version coverage.** NCCL 2.30.7 only: `Topology.Version` must be `"2.30.7"`, and any other
-version is an error, never a fallback. 2.30.7 is the NCCL that pip installs with torch for vLLM
-0.35.0 (torch 2.14.0) and SGLang 1.0.0 (torch 2.14.1). The release images differ:
+**Version coverage.** NCCL 2.30.7 and 2.31.2: `Topology.Version` must be `"2.30.7"` or
+`"2.31.2"`; any other version is an error, never a fallback. 2.30.7 is the NCCL that pip installs
+with torch for vLLM 0.35.0 (torch 2.14.0) and SGLang 1.0.0 (torch 2.14.1). The release images differ:
 
 - **SGLang's image** reinstalls NCCL 2.31.2 (`docker/Dockerfile:23,531-535@c4af57ff`). SGLang CI
   near the pin logs `using nccl==2.31.2`.
 - **vLLM's image** builds DeepEP against 2.31.2 (`docker/Dockerfile:33,529-536@3b3ffc97`). No log
   at the pin shows which NCCL its runtime loads.
 
-NCCL 2.31 moved and rewrote the tuner (`src/tuning/*`, `src/enqueue/task_prep/*`). It also changed
-pre-Blackwell Ring/Tree bandwidth at 2 nodes (d0304f11). So selection under 2.31.2 needs its own
-port, which is not done. Kernel facts for both versions are committed.
+NCCL 2.31 moved and rewrote the tuner (`src/tuning/*`). The selection-relevant changes, each
+cited on both sides in `nccl/BASIS.md`: ties go to the higher (algorithm, protocol) index; Ring
+and Tree use `bwInter` (Tree: `min(bwInter, bwIntra)`) at 2 nodes on sm_100+ (d0304f11 keeps
+pre-Blackwell at `bwIntra`); the Ring/Simple plateau also applies to single-node sm_100+
+AllGather/ReduceScatter; Ring/Simple always gets 512 threads; the POWER latency override is gone;
+PAT takes `min(bwInter, bwIntra)`, counts the NIC latency once and allows Avg ReduceScatter; NVLS
+AllGather/ReduceScatter need ≤ 32 NVLS graph channels; the NVLSTree correction also covers ARM
+hosts with ≥ 96 GB/s NICs and 4 GPUs/node (new input `MinNetBwGBs`); and the bus→algorithm bandwidth is rounded differently (last ulp). On the sm_90
+NVSwitch fixtures (1 and 2 nodes x 8) no choice changes. Kernel facts for both versions are committed.
 
 **Not modelled** (see `nccl/BASIS.md`): tuner plugins; `NCCL_ALGO`/`NCCL_PROTO` and other env
 overrides (all at defaults); CollNet (needs `NCCL_COLLNET_ENABLE` + SHARP), hence no
 multi-node NVLS; symmetric-memory, copy-engine and registered-buffer paths; MNNVL; grouped-call
-aggregation (one collective per call); heterogeneous GPUs; the graph search itself.
+aggregation (one collective per call); heterogeneous GPUs; the graph search itself; 2.31.2
+multi-GPU-per-node PAT (opt-in, estimate `FLT_MAX/2`).
 
 **Behaviour consumers should expect.** The estimate is non-decreasing in bytes for every cell
-except Tree AllReduce and NVLSTree AllReduce (sm_100+, x86), which NCCL corrects per size.
-The chosen protocol can go Simple → LL/LL128 as bytes grow (PAT/NVLS are Simple-only; tree
-correction and ring plateau for AllReduce); for non-AllReduce ops the chosen bandwidth never falls.
+except Tree AllReduce and NVLSTree AllReduce (sm_100+, x86; 2.31.2 also the ARM case), which NCCL
+corrects per size. The chosen protocol can go Simple → LL/LL128 as bytes grow (PAT/NVLS are
+Simple-only; tree correction and ring plateau for AllReduce); for non-AllReduce ops the chosen
+bandwidth never falls, except under 2.31.2 for AllGather/ReduceScatter on one sm_100+ node with an
+NVLink ring (the new plateau).
 
 ## Kernel facts (substrate/kernel/kernelfacts)
 

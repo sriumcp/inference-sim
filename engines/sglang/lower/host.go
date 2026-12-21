@@ -1,0 +1,34 @@
+// Original to blis-sglang. EXPERIMENTAL (DESIGN_R4 §2, Layer 6: host-action counts).
+
+package lower
+
+import (
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+
+	"github.com/inference-sim/inference-sim/engines/sglang/config"
+)
+
+// hostActions are the overlap scheduler's host actions per step, counted from SGLang c4af57ff's
+// source in substrate/registry/experiments/invariance/attrib/host_counts_l6_sglang.json (each
+// action there cites its file:line):
+//
+//   - Chain is event_loop_overlap's decode iteration (loop top, decode scheduling, run_batch's issue,
+//     the decode graph's forward, run_batch's tail): {50 ops, 221 views, 895 frames}. The previous
+//     step's result processing ({3, 0, 120}, {0, 0, 27} a request) runs on the same scheduler
+//     thread in series with that chain, both beside forward k, so it is folded into Chain and
+//     ChainPerRequest and Update stays zero: the compose takes max(device, chain, update), which
+//     would price the two as running beside each other.
+//   - The decode set stands for every step: decodes outnumber prefills by the output length, and
+//     HostActions carries one set (a prefill step's chain is short by about {70, -95, 419} fixed
+//     and {15, 12, 202} a request, listed in kernels/BASIS.md).
+//   - Pieces: a prefill step under the breakable graph replays layers+1 segments around its layers
+//     eager attention breaks; PieceGlue is the replay call alone, {1, 0, 1}.
+//   - EagerAttention: an absorbed-MLA break's host work, {5 ops, 64 views, 98 frames} (KV write,
+//     FA3, the output copy, the zero-fill and one no-op dispatch).
+func hostActions(a *config.ServerArgs, layers int) plan.HostActions {
+	return plan.HostActions{Async: !a.DisableOverlapSchedule,
+		Chain:           plan.HostCount{Ops: 50 + 3, Views: 221, Frames: 895 + 120},
+		ChainPerRequest: plan.HostCount{Frames: 6 + 27},
+		Pieces:          layers + 1, PieceGlue: plan.HostCount{Ops: 1, Frames: 1},
+		EagerAttention: plan.HostCount{Ops: 5, Views: 64, Frames: 98}}
+}

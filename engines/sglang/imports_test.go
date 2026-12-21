@@ -26,6 +26,23 @@ const (
 
 func under(path, dir string) bool { return path == dir || strings.HasPrefix(path, dir+"/") }
 
+// layer4 is the engine's kernels subtree reading the layered core's dispatch, facts and motif
+// vocabulary: Layer 4 rules of engine-owned kernels (sgl-kernel, the in-tree JIT and Triton
+// kernels) live with the engine (DESIGN_R4 §2.1, Layer 4; EXPERIMENTAL), as engines/vllm's do.
+func layer4(path, rel string) bool {
+	const layered = module + "/substrate/kernel/layered"
+	if !strings.HasPrefix(rel, "kernels/") || !under(path, layered) {
+		return false
+	}
+	r := strings.TrimPrefix(path, layered+"/")
+	for _, p := range []string{"dispatch", "facts", "motif"} {
+		if r == p || strings.HasPrefix(r, p+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 // isContracts reports whether an import path is the substrate's contracts package or one under
 // it. A path that merely contains "/contracts", such as .../kernel/contracts, is not.
 func isContracts(path string) bool {
@@ -70,8 +87,8 @@ func forbiddenImports(t *testing.T, root string) []string {
 		}
 		for _, im := range f.Imports {
 			v := strings.Trim(im.Path.Value, `"`)
-			if why := forbidden(v); why != "" {
-				rel, _ := filepath.Rel(root, p)
+			rel, _ := filepath.Rel(root, p)
+			if why := forbidden(v); why != "" && !layer4(v, filepath.ToSlash(rel)) {
 				out = append(out, filepath.ToSlash(rel)+": "+v+": "+why)
 			}
 		}
@@ -93,16 +110,19 @@ func TestImportsAreSubstrateContractsOnly(t *testing.T) {
 func TestAForbiddenImportIsFound(t *testing.T) {
 	dir := t.TempDir()
 	for rel, body := range map[string]string{
-		"a/a.go":      "package a\nimport _ \"github.com/inference-sim/inference-sim/substrate/ledger\"\n",
-		"b/b.go":      "package b\nimport _ \"github.com/inference-sim/inference-sim/substrate/contracts/engine\"\n",
-		"c/c_test.go": "package c\nimport _ \"github.com/inference-sim/inference-sim/engines/vllm/core/sched\"\n",
-		"d/d.go":      "package d\nimport _ \"github.com/inference-sim/inference-sim/substrate/contracts\"\n",
-		"e/e.go":      "package e\nimport _ \"github.com/inference-sim/inference-sim/substrate/kernel/contracts\"\n",
-		"f/f.go":      "package f\nimport _ \"github.com/inference-sim/inference-sim/engines/vllm\"\n",
-		"g/g.go":      "package g\nimport _ \"github.com/inference-sim/inference-sim/engines/sglang/core\"\n",
-		"j/j.go":      "package j\nimport _ \"github.com/inference-sim/inference-sim/substrate/kernel\"\nimport _ \"github.com/spf13/cobra\"\n",
-		"h/h.go":      "package h\nimport _ \"github.com/inference-sim/inference-sim/substrate\"\n",
-		"i/i.go":      "package i\nimport _ \"github.com/inference-sim/inference-sim/sim\"\n",
+		"a/a.go":         "package a\nimport _ \"github.com/inference-sim/inference-sim/substrate/ledger\"\n",
+		"b/b.go":         "package b\nimport _ \"github.com/inference-sim/inference-sim/substrate/contracts/engine\"\n",
+		"c/c_test.go":    "package c\nimport _ \"github.com/inference-sim/inference-sim/engines/vllm/core/sched\"\n",
+		"d/d.go":         "package d\nimport _ \"github.com/inference-sim/inference-sim/substrate/contracts\"\n",
+		"e/e.go":         "package e\nimport _ \"github.com/inference-sim/inference-sim/substrate/kernel/contracts\"\n",
+		"f/f.go":         "package f\nimport _ \"github.com/inference-sim/inference-sim/engines/vllm\"\n",
+		"g/g.go":         "package g\nimport _ \"github.com/inference-sim/inference-sim/engines/sglang/core\"\n",
+		"j/j.go":         "package j\nimport _ \"github.com/inference-sim/inference-sim/substrate/kernel\"\nimport _ \"github.com/spf13/cobra\"\n",
+		"h/h.go":         "package h\nimport _ \"github.com/inference-sim/inference-sim/substrate\"\n",
+		"i/i.go":         "package i\nimport _ \"github.com/inference-sim/inference-sim/sim\"\n",
+		"kernels/k/k.go": "package k\nimport _ \"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules\"\n",
+		"kernels/l/l.go": "package l\nimport _ \"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward\"\n",
+		"lower/m.go":     "package lower\nimport _ \"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch\"\n",
 	} {
 		p := filepath.Join(dir, rel)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -121,6 +141,8 @@ func TestAForbiddenImportIsFound(t *testing.T) {
 		"h/h.go: github.com/inference-sim/inference-sim/substrate: the substrate is imported only through contracts/",
 		"i/i.go: github.com/inference-sim/inference-sim/sim: an engine directory imports nothing from the simulator above it",
 		"j/j.go: github.com/inference-sim/inference-sim/substrate/kernel: the substrate is imported only through contracts/",
+		"kernels/l/l.go: github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward: the substrate is imported only through contracts/",
+		"lower/m.go: github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch: the substrate is imported only through contracts/",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("found\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

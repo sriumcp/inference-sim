@@ -1,0 +1,208 @@
+{
+ "kind": "blis-exp-l6-host-action-counts",
+ "doc": "L6 host-action counts per step, by code analysis at SGLang c4af57ff93f3 (DESIGN_R4 section 2, L6 'host-action counts'; time comes only from theta HostCPU terms, one price per class). Classes: ops = framework operator dispatches / C++ binding calls doing work (torch op dispatches, kernel launches issued from Python incl. Triton/JIT/TVM-FFI launches, stream/event calls, tensor creation, CPU-tensor ops, zmq/gloo calls); views = tensor metadata/view bindings (slicing, .shape/.size/.stride/.dtype/.device/.data_ptr reads, .view/.as_strided); frames = Python function frames entered (functions, methods, properties, decorator wrappers, dataclass __init__/__eq__/__hash__, context-manager __enter__/__exit__, generator-expression frames once each; Python 3.12 list comprehensions are inlined and count no frame; C builtins such as time.monotonic, len, any over a list count nothing). status: counted = read line by line; estimated = bounded but not traced, range given; open = needs the trace tier. Deployment: Kimi-K2.5 (DeepseekV2 text tower, MLA, 61 layers), tp 8, no DP attention, event_loop_overlap, attention_backend fa3 (FlashAttentionBackend, MLA path; absorbed MLA under BCG), page_size 1 (default, overrides.py _page_size_default), bf16 KV, decode in one full CUDA graph (FullCudaGraphBackend), prefill in a breakable CUDA graph (62 segments, 61 eager attention breaks), static batch of B requests, greedy (temperature 0), no streaming, no grammar, no logprobs, no spec decoding, metrics/tracing/profiler off, default env. Counts are for a non-zero TP rank unless stated; rank 0 adds the zmq poll, the detokenizer send and periodic logs (noted per action). Every unset envs.X.get() is about 10-11 Python frames (environ.py:70 EnvField.get -> os.getenv -> Mapping.get -> _Environ.__getitem__ -> encodekey -> is_set -> _resolve_default); env reads are about 40 percent of all chain frames. The graph replay launch itself (CUDAGraph.replay C++ call) is priced by the host role's 'replays' (t_drv) and is NOT in chain counts; piece_glue keeps its Python replay frame and binding, matching the vLLM file's piecewise.piece_glue convention.",
+ "engine": "sglang",
+ "commit": "c4af57ff93f3",
+ "critical_path": {
+  "loop": "event_loop_overlap (scheduler.py:2255-2325) is ONE host thread per TP rank. Iteration k: loop top (ingest_requests incl. a gloo broadcast across the 8 TP ranks) -> get_next_batch_to_run(k) -> run_batch(k) issues forward k on forward_stream (graph replay) -> _apply_war_barrier, batch.copy, result_queue.append -> pop_and_process(k-1): copy_done(k-1).synchronize then process_batch_result(k-1) -> launch_batch_sample_if_needed (no-op) -> invariant_checker.run(BUSY) -> iteration k+1.",
+  "dependency": "Forward k+1 is issued after process(k-1) and chain(k+1), both on the same thread, and both overlap forward k on the GPU. Decode inputs of k+1 come from the device-side future_map relay (overlap_utils.py:127-169), so the chain does not wait on result k. Steady state: step period = max(G, U + C) where G is the device forward, U the previous-result processing and C the issue chain (copy_done.synchronize at batch_result_processor.py:1161/406 waits for forward k-1, which ends before forward k starts, so it adds no wait while the loop keeps up).",
+  "chain": "Chain (must finish before this step's forward issues): loop top + get_next_batch_to_run + run_batch up to and including the forward issue (sampler params, stream fences, resolve_forward_inputs, ForwardBatch.init_new, model_runner.forward host path up to graph replay, sampling launch) + the run_batch tail (publish, relay, D2H copy issue) and the WAR barrier. Everything here precedes the replay of THIS step or is issued right after it and before the next issue; all of it sits on the one thread.",
+  "update": "Update (previous step's results, overlapping this step's GPU work): pop_and_process -> process_batch_result_{decode,prefill} incl. copy_done.synchronize, the per-request loop, stream_output, step counters, launch_batch_sample_if_needed and invariant_checker.run(BUSY).",
+  "composition_note": "The layered compose takes max(device, host step channel, update channel) + serial (compose.go:325). SGLang's update and chain share one thread, so pricing them on separate channels under-prices a host-bound step (max(C, U) instead of C + U). Recommended plan: fold Update into Chain and set Update = 0 (plan.recommended). plan.split gives the two parts for a plan that keeps them apart."
+ },
+ "actions": [
+  {
+   "id": "loop.top",
+   "when": "every iteration (decode and prefill): increment_scheduler_iterations, ingest_requests (timeout-abort poll on rank 0, recv_requests -> _pull_raw_reqs zmq NOBLOCK poll on rank 0, _broadcast_reqs_across_ranks -> broadcast_pyobj over the TP cpu (gloo) group, unwrap/mm/shm finalize, pause_state.take_inputs, process_input_requests with no requests), pause_state.paused, should_process_last_batch_early",
+   "count": {"ops": 6, "views": 0, "frames": "110 (90-125)"},
+   "unit": "per step",
+   "status": "estimated",
+   "detail": {
+    "ops": ["zmq recv NOBLOCK raising ZMQError (rank 0)", "torch.cuda.is_available", "torch.device", "torch.tensor([0])", "dist.broadcast on the gloo cpu group (a cross-rank rendezvous every iteration; work.wait)", "tensor_size.item() on a CPU tensor (non-src ranks; no device sync)"],
+    "frames": ["increment_scheduler_iterations + get_observability (2)", "ingest_requests, holds_inputs, get_parallel x3, _poll_timeout_aborts with 2 env reads (~24, rank 0 only)", "recv_requests stage wrapper + _recv_requests + _recv_and_broadcast + _pull_raw_reqs + recv_limit_reached + sock_recv + get_parallel x4 (~13)", "_broadcast_reqs_across_ranks, get_shm_exchange, envs.SGLANG_OPT_SCHEDULER_SHM_SYNC_MULTIHOST.get() evaluated as an argument every call (~11)", "broadcast_pyobj + torch.cuda.is_available + is_musa + torch.distributed.broadcast Python wrappers (~12)", "unwrap_pickle_wrapper, _apply_mm_receiver + get_parallel + get_disagg, _finalize_shm_features, take_inputs, process_input_requests wrapper + maybe_reap (~10)", "paused property, should_process_last_batch_early + SGLANG_DISABLE_OVERLAP_AFTER_PREFILL env read + is_extend + grammar_needs_sync (~15)"]
+   },
+   "cite": ["python/sglang/srt/managers/scheduler.py:2255-2325@c4af57ff", "python/sglang/srt/managers/scheduler.py:2215-2218,2327-2394,4069-4100@c4af57ff", "python/sglang/srt/managers/scheduler_components/request_receiver.py:100-232@c4af57ff", "python/sglang/srt/utils/process_group.py:54-102@c4af57ff", "python/sglang/srt/environ.py:770,1861-1863@c4af57ff (overlap-after-prefill off, shm sync off by default)"],
+   "note": "The gloo broadcast is a per-iteration CPU collective across all 8 TP ranks: its time is a rendezvous (bounded by the slowest rank's loop), not a dispatch; it is counted as one op here."
+  },
+  {
+   "id": "sched.decode",
+   "when": "decode step: get_next_batch_to_run with an empty waiting queue -> running_batch.filter_batch, get_new_batch_prefill early return, update_running_batch (_reqs_finishing_inflight, filter_batch, check_decode_mem, decay_step, prepare_for_decode -> alloc_for_decode page_size 1), dp/ngram/tracing hooks",
+   "count": {"ops": 8, "views": 5, "frames": "85 (70-100)"},
+   "per_request": {"ops": 0, "views": 0, "frames": "6 (5-8)"},
+   "unit": "per step + per request",
+   "status": "counted (frames of allocator/capacity internals estimated)",
+   "detail": {
+    "ops": ["torch.device in _device_type", "free_pages slice-copy in TokenToKVPoolAllocator.alloc (2 slices counted as views, 1 dispatch)", "seq_lens.clone", "req_to_token[...] = out_cache_loc.to(int32) (to + index_put)", "seq_lens_cpu + 1 (alloc_aux_to_lengths argument)", "seq_lens + 1, seq_lens_cpu + 1, orig_seq_lens + 1"],
+    "views": ["seq_lens.shape", "len(free_pages) x2", "free_pages[:n], free_pages[n:]"],
+    "per_request_frames": ["filter_batch x2 per step: Req.finished + beam_launch_complete each (4)", "_reqs_finishing_inflight: next_output_finishes_by_length (1, inflight_steps>0 under overlap)", "req.kv.allocate_decode (1)"],
+    "fixed_frames": ["stage wrapper + get_next_batch_to_run", "process_pending_chunked_abort, _process_hicache_events + get_memory", "batch_size/is_empty/is_prefill_only (~8)", "filter_batch x2 + strip_beam_tail x2", "_should_defer_prefill, get_new_batch_prefill + _get_new_batch_prefill_raw + has_waiting_grammars, NextBatchPlan x2", "update_running_batch, check_decode_mem (capacity_decision wrapper, new_tokens_required_next_decode + genexpr, num_beam_member_rows + genexpr, check_decode_capacity -> discipline -> allocator.check_decode_capacity -> evict_to_free_tokens, available_size: ~12)", "prepare_for_decode, spec is_none, strip/append_beam_tail, alloc_for_decode -> _device_type -> alloc_for_decode_default, maybe_evict_swa + supports_swa, _alloc_page_size, alloc_token_slots -> _storage -> kv_storage_of -> take_tokens -> make_room lambda -> evict_from_tree_cache -> alloc (~15), req_to_token_pool.write, alloc_aux_to_lengths, get_exec", "maybe_prepare_mlp_sync_batch, maybe_convert_decode_to_extend, _arm_prefill_decode_interval, ngram prepare_for_forward, set_schedule_time_batch + get_global_tracing_enabled"]
+   },
+   "cite": ["python/sglang/srt/managers/scheduler.py:4365-4511,4532-4643,5229-5327@c4af57ff", "python/sglang/srt/managers/schedule_batch.py:2975-3018,3284-3375,3377-3464@c4af57ff", "python/sglang/srt/mem_cache/allocation.py:166-215,681-805@c4af57ff", "python/sglang/srt/mem_cache/allocator/token.py:54-63@c4af57ff", "python/sglang/srt/mem_cache/allocator/base.py:263-277@c4af57ff", "python/sglang/srt/mem_cache/capacity.py:45-57,138-139,291-307@c4af57ff"]
+  },
+  {
+   "id": "sched.prefill",
+   "when": "prefill step of a static batch: get_new_batch_prefill admits B waiting requests (PrefillAdder per request: budget_state, get_num_allocatable_reqs, init_next_round_input -> radix match_prefix, should_defer, add_one_req), ScheduleBatch.init_new, prepare_for_extend (per-request list builds, alloc_for_extend, pinned tensors), SamplingBatchInfo build",
+   "count": {"ops": "30 (20-40)", "views": "30 (20-40)", "frames": "450 (300-600)"},
+   "per_request": {"ops": "2 (1-4)", "views": "4 (2-6)", "frames": "100 (60-150)"},
+   "unit": "per prefill step + per admitted request",
+   "status": "estimated",
+   "detail": ["admission loop per request (scheduler.py ~4809-4900): get_num_allocatable_reqs is called per candidate and sums over can_run_list (O(B^2) bytecode, no extra frames)", "prepare_for_extend: per request get_fill_ids, extend_len property x2-3, compute_extend_logprob_start_len, is_dllm, split_cached_prefix_by_tier, materialized_host_hit_len, get_exec", "fixed ops: torch.tensor(pinned) + .to for seq_lens/orig_seq_lens, flatten_arrays_to_pinned_cpu, req_to_token_pool.alloc, alloc_token_slots, req_to_token write (Triton), sampling-info tensors"],
+   "cite": ["python/sglang/srt/managers/scheduler.py:4532-4900@c4af57ff", "python/sglang/srt/managers/schedule_batch.py:2220-2258,2407-2600@c4af57ff", "python/sglang/srt/managers/schedule_policy.py:2101@c4af57ff"],
+   "note": "Request ingestion (handle_generate_request, unpickling, Req construction) runs once per request in the iteration it arrives and is not counted (open)."
+  },
+  {
+   "id": "run_batch.issue",
+   "when": "run_batch up to the forward call, plus forward_batch_generation shell, ForwardBatch.init_new and sampling: stage decorator, _on_step_launch, sampler_params_pool.gather + set_sampler_params, StepPenalties.build (None), build_watermark_rows, set_plugin_state, set_seeds_and_mask_rows, resolve_seq_lens_cpu (early return), forward_stream_ctx + wait_stream(schedule_stream), resolve_forward_inputs, _forward_isolation, forward_batch_generation, ForwardBatch.init_new, model_runner.sample (greedy argmax)",
+   "count": {"decode": {"ops": 14, "views": 26, "frames": "366 (320-410)"}, "prefill": {"ops": "28 (21-22 torch + 7 numpy)", "views": 36, "frames": "390 (340-440)"}},
+   "per_request": {"ops": 0, "views": 0, "frames": 0, "note": "about 3-4 generator resumes and 8-14 list/attribute steps per request; no new frames"},
+   "unit": "per step",
+   "status": "counted (stream/event internals and Triton launcher estimated)",
+   "detail": {
+    "decode_ops": ["forward_stream_ctx enter/exit: current_stream, set_stream x2, Stream object (4)", "wait_stream: Event create, record, wait (3)", "resolve_forward_inputs: output_tokens_buf[idx] gather (1)", "ForwardBatch.init_new clamp_position: empty_like, JIT kernel, .to(int64) (3)", "sampling: torch.empty + JIT argmax launch (2)", "sampler_params gather cache hit (0)"],
+    "prefill_extra_ops": ["sampler_params_pool.gather cache miss: index_select + 7 numpy ops", "init_new: 2 pinned torch.tensor, 2 .to, 2 torch.empty, Triton compute_position launch", "resolve_forward_inputs: non-blocking H2D .to", "sample: seq_lens - 1"],
+    "frames": ["about 15 env reads (~165 frames): 6 in _trace_e2e_sampler, 5 in NaN-check/sanitize helpers, PROFILE_V2, running-requests check, SGLANG_ENABLE_DELAY_SAMPLE, 2 canary reads in init_new", "_on_step_launch (~31)", "forward_batch_generation shell (~27)", "ForwardBatch.init_new incl. own_plan/bind (~74 decode, ~100 prefill)", "sampling pipeline (~152): sampler, nn.Module.__call__, can_argmax checks", "_forward_isolation (dataclasses.replace; ~14)"]
+   },
+   "cite": ["python/sglang/srt/managers/scheduler.py:5434-5520,5167-5197,5332-5356,1874@c4af57ff", "python/sglang/srt/observability/scheduler_stage_metrics.py:169-195@c4af57ff", "python/sglang/srt/managers/tp_worker.py:624-777@c4af57ff", "python/sglang/srt/model_executor/forward_batch_info.py:937-1295@c4af57ff", "python/sglang/srt/managers/overlap_utils.py:127-169,687@c4af57ff", "python/sglang/srt/model_executor/model_runner.py:2196@c4af57ff"],
+   "syncs": "none (resolve_seq_lens_cpu .cpu()/synchronize only under spec decoding)"
+  },
+  {
+   "id": "forward.decode_graph",
+   "when": "decode, model_runner.forward -> _forward_raw -> DecodeCudaGraphRunner (FullCudaGraphBackend): can_run_graph, execute, load_batch, buffer_registry.fill_from (9 slots, 5 GPU pairs grouped into one small-copy launch), FA3 MLA replay metadata (one fused Triton metadata launch), backend.replay, output slice",
+   "count": {"ops": 3, "views": 182, "frames": "278 (271-285)"},
+   "padded_bucket": {"ops": 9, "views": 190, "frames": "279 (272-286)"},
+   "per_request": {"ops": 0, "views": 0, "frames": 0},
+   "unit": "per decode step (graph.replay excluded: priced as replays=1)",
+   "status": "counted (Triton launcher internals estimated +-10 frames over the two launches)",
+   "detail": {
+    "ops": ["seq_lens_cpu CPU copy_", "_small_copy_kernel launch (5 GPU slot pairs)", "_fused_decode_metadata_kernel launch (normal_decode_set_metadata)", "(graph.replay: excluded, priced as the replay)"],
+    "views": ["try_small_copy validates each of 5 pairs: dtype, device, shape, ndim, numel, requires_grad, is_neg, stride, element_size, data_ptr (~29 per pair, ~145)", "fill_from shape reads, dst slices, .device (~17)", "FA3 metadata seq_lens/req_pool_indices [:bs], cache_seqlens.shape, 8 .stride() (12)", "load_batch replay-view buffer slices (5)", "next_token_logits[:raw] (1)"],
+    "frames": ["forward prologue/epilogue (~39)", "_forward_raw minus execute (~28)", "can_run_graph (9)", "execute shell incl. SGLANG_LOG_DECODE_GRAPH_KEY read and model_context/override (~43)", "load_batch + attention-metadata wrapper (~34)", "fill_from incl. 2 env reads (~75-81)", "FA3 replay metadata (~20-25)", "backend.replay incl. GRAPH_POOL_BORROW read and ShapeKey hash/eq x2 (~26)"]
+   },
+   "cite": ["python/sglang/srt/model_executor/model_runner.py:1901-2010,2086-2167@c4af57ff", "python/sglang/srt/model_executor/runner/decode_cuda_graph_runner.py:979-1066,1612-1814,1856-1946,2146-2233@c4af57ff", "python/sglang/srt/model_executor/cuda_graph_buffer_registry.py:417-525@c4af57ff", "python/sglang/srt/layers/attention/flashattention_backend.py:666-680,712-848,3279-3326@c4af57ff", "python/sglang/kernels/ops/attention/metadata.py:570-657@c4af57ff (normal_decode_set_metadata, outside the sparse set)", "python/sglang/srt/layers/attention/attention_registry.py:292-313@c4af57ff"],
+   "syncs": "none (needs_cpu_seq_lens False: max_seq_len_k = max_context_len, no .item())"
+  },
+  {
+   "id": "forward.prefill_bcg_fixed",
+   "when": "prefill, model_runner.forward -> PrefillCudaGraphRunner (breakable CUDA graph): forward wrapper, _forward_raw, can_run_graph/can_replay_locally, execute shell, load_batch (registry fill_from, ForwardBatch build, 6 static-buffer copy_), FA3 init_forward_metadata for extend, BCG replay wrapper, _execute_body_capture, eager head/tail (embedding all-reduce, logits processor, vocab all-gather)",
+   "count": {"ops": "37 (25-50)", "views": "52 (35-70)", "frames": "300 (240-360)"},
+   "per_request": {"ops": 0, "views": 0, "frames": "0-3 (mm-input generators; 0 with no multimodal input)"},
+   "unit": "per prefill step, excluding the 62 segment replays and 61 breaks",
+   "status": "estimated (F3, F6, F7 counted)",
+   "cite": ["python/sglang/srt/model_executor/runner/prefill_cuda_graph_runner.py:1468-1654,2025-2321,2375-2457,2480-2595@c4af57ff", "python/sglang/srt/layers/attention/flashattention_backend.py:1040-1056,1301-1347,1394-1499@c4af57ff", "python/sglang/srt/model_executor/runner_backend_utils/breakable_cuda_graph/breakable_cuda_graph.py:380-393@c4af57ff", "python/sglang/srt/models/deepseek_v2.py:3566-3587@c4af57ff", "python/sglang/srt/layers/logits_processor.py:680@c4af57ff"],
+   "syncs": "seq_lens_cpu.max().item() on a CPU tensor (host cost only, no device wait)"
+  },
+  {
+   "id": "run_batch.tail",
+   "when": "both: future_map.publish(seq_lens + 1), copy_done = Event(), _relay_forward_payload (RelayPayload, relay -> stash -> output_tokens_buf index_put), _copy_result_to_cpu (copy_stream.wait_stream, copy_stream_ctx, copy_to_cpu -> async_d2h(next_token_ids): pinned empty + copy_ + record_stream, copy_done.record), batch.input_ids = None",
+   "count": {"ops": 18, "views": 8, "frames": "39 (30-50)"},
+   "unit": "per step",
+   "status": "estimated",
+   "detail": ["publish: seq_lens + 1, .to, index_put; indices.shape (3 ops, 1 view, ~3 frames)", "Event() (1 op)", "relay: .to + index_put, shape reads (2 ops, 2 views, ~14 frames)", "wait_stream: event create/record/wait (3 ops)", "copy_stream_ctx enter/exit (~4 ops)", "async_d2h: current_stream, empty(pinned), copy_, record_stream (4 ops, ~4 views); copy_done.record (1 op)"],
+   "cite": ["python/sglang/srt/managers/scheduler.py:5520-5572,5814-5848,5879-5905@c4af57ff", "python/sglang/srt/managers/overlap_utils.py:420-444,749-779,780-802@c4af57ff", "python/sglang/srt/managers/utils.py:237-296@c4af57ff", "python/sglang/srt/utils/device.py:641-650@c4af57ff"]
+  },
+  {
+   "id": "loop.after_issue",
+   "when": "both: _apply_war_barrier (on by default on CUDA: schedule_stream.wait_event on the runner's read-done event, FORCE_COARSE env read), batch.copy(), result_queue.append",
+   "count": {"ops": 1, "views": 0, "frames": 17},
+   "per_request": {"ops": 0, "views": 0, "frames": 0, "note": "reqs[:] copy in batch.copy, no frames"},
+   "unit": "per step",
+   "status": "counted (prefill may fall back to wait_stream: 1-3 ops)",
+   "cite": ["python/sglang/srt/managers/scheduler.py:2196-2207,2302-2304@c4af57ff", "python/sglang/srt/managers/schedule_batch.py:3532@c4af57ff"]
+  },
+  {
+   "id": "update.decode",
+   "when": "previous decode result: result_queue.popleft, process_batch_result stage wrapper, copy_done.synchronize, process_batch_result_decode (next_token_ids.tolist on pinned host memory), per-request loop (still_in_batch, output_ids.extend, update_finish_state, _handle_finish_state_updated_req), stream_output (no streaming: sends only when len(output_ids) % 50 == 0, SGLANG_FORCE_STREAM_INTERVAL), _on_step_processed + invariant_checker.run(RESULT), _record_step_counters, launch_batch_sample_if_needed (no-op), invariant_checker.run(BUSY)",
+   "count": {"ops": 3, "views": 0, "frames": "120 (110-135)"},
+   "per_request": {"ops": 0, "views": 0, "frames": "27 (24-31)"},
+   "unit": "per step + per request (unfinished request)",
+   "status": "counted (update_finish_state tokenizer property chain and env reads estimated)",
+   "detail": ["ops: pop/stage profiler binding, copy_done.synchronize (the only host-device sync per step; waits for forward k-1, which has finished before forward k started), next_token_ids.tolist()", "per request: still_in_batch 2, set_last_decode_finish_time + spec check + _maybe_update_reasoning_tokens 3, update_finish_state 6-11, _handle_finish_state_updated_req 8, stream_output per-request 5, _maybe_clear_mm_inputs 1", "rank 0 extra, amortised: load snapshot every 15 decode steps, log every 40, detokenizer send (pickle + zmq) every 50: about +0.4 ops and +7 frames per step", "no tree-cache call for an unfinished decode request"],
+   "cite": ["python/sglang/srt/managers/scheduler.py:2262-2264,5156,5211,5934-5996,5907-5935@c4af57ff", "python/sglang/srt/managers/scheduler_components/batch_result_processor.py:1161-1257,1333@c4af57ff", "python/sglang/srt/managers/schedule_batch.py:1499,1573@c4af57ff", "python/sglang/srt/managers/scheduler_components/output_streamer.py:233,262,613@c4af57ff", "python/sglang/srt/managers/scheduler_components/invariant_checker.py:151@c4af57ff", "python/sglang/srt/environ.py:753@c4af57ff"]
+  },
+  {
+   "id": "update.prefill",
+   "when": "previous prefill result (processed beside the first decode forward; SGLANG_DISABLE_OVERLAP_AFTER_PREFILL is off): as update.decode plus per-request checkpoint_kv_cache -> UnifiedRadixCache.checkpoint (req_to_token slice, .to(int64), radix insert, lock/unlock), _flush_prefill",
+   "count": {"ops": 3, "views": 0, "frames": "128 (120-140)"},
+   "per_request": {"ops": "13 (6-20)", "views": "8 (4-12)", "frames": "135 (80-190)"},
+   "unit": "per prefill step + per request",
+   "status": "counted (~25 frames per request) / estimated (radix checkpoint)",
+   "detail": ["rank 0 extra every prefill: load snapshot + report_prefill_stats log, about +7 ops and +120-230 frames"],
+   "cite": ["python/sglang/srt/managers/scheduler_components/batch_result_processor.py:392-560,625@c4af57ff", "python/sglang/srt/mem_cache/common.py:231@c4af57ff", "python/sglang/srt/mem_cache/unified_radix_cache.py:1633-1830@c4af57ff"]
+  },
+  {
+   "id": "bcg.pieces",
+   "when": "prefill (extend) step in the breakable CUDA graph",
+   "count": "62 segment replays per step (61 RadixAttention breaks + 1); no other break (DSA, DCP, EP a2a off); segment dedup off by default",
+   "unit": "t_drv per replay",
+   "status": "counted",
+   "cite": ["python/sglang/srt/model_executor/runner_backend_utils/breakable_cuda_graph/breakable_cuda_graph.py:380-393@c4af57ff", "python/sglang/srt/layers/radix_attention.py:208@c4af57ff", "python/sglang/srt/models/deepseek_common/attention_backend_handler.py:110-111@c4af57ff"]
+  },
+  {
+   "id": "bcg.piece_glue",
+   "when": "every segment replay of a breakable-graph step",
+   "count": {"ops": 1, "views": 0, "frames": 1},
+   "detail": {"frames": ["torch.cuda.CUDAGraph.replay (Python method)"], "ops": ["_CUDAGraph.replay (C++)"], "note": "the enumerate/len/index of the replay loop and the functools.partial dispatch to the break are bytecode with no frames; per-step wrapper (current_stream, ContextVar set/reset, graph_pool_replay_scope) is in forward.prefill_bcg_fixed"},
+   "unit": "per segment",
+   "status": "counted (assumes the pinned torch's CUDAGraph.replay is a Python method over the C++ replay)",
+   "cite": ["python/sglang/srt/model_executor/runner_backend_utils/breakable_cuda_graph/breakable_cuda_graph.py:388-391@c4af57ff"],
+   "note": "much thinner than vLLM's piecewise glue (1 binding + 10-12 frames): the BCG loop calls the segment's replay directly"
+  },
+  {
+   "id": "bcg.eager_attention",
+   "when": "every attention break of a breakable-graph prefill step (61 per step), FA3 absorbed MLA (flash_attn_with_kvcache with qv), bf16 KV, page_size 1",
+   "count": {"ops": 5, "views": "64 (61-67)", "frames": "98 (92-104)"},
+   "unit": "per attention layer per prefill step",
+   "status": "counted (sgl_fa3 internals and the KV-write env chain estimated)",
+   "detail": {
+    "E1_wrapper": {"ops": 0, "views": 0, "frames": 2, "calls": ["eager_on_graph run", "_eager_attention"]},
+    "E2_eager_head": {"ops": 0, "views": 8, "frames": 17, "calls": ["get_forward_batch", "attention_query_tokens / token-count helpers (2 each)", "attention_input_scope and nested context managers (6 each)", "get_attn_backend (2)", "slices q_rope, k_rope, output, out_cache_loc, positions, q[:n], k[:kv_n], v[:kv_n]"]},
+    "E3_backend_forward_setup": {"ops": 0, "views": 1, "frames": 14, "calls": ["base forward: is_idle/is_decode/is_mixed", "forward_extend: _ver_for, is_cp_active (3), prepare_paged_mha_query (early return), is_target_verify, _mxfp8_sf_kwargs", "_fa_out.view"]},
+    "E4_kv_write": {"ops": 1, "views": 24, "frames": 35, "calls": ["kv_layers/layer, KVWriteLoc (6)", "store_mla -> set_mla_kv_buffer -> maybe_detect_oob (env read, disabled)", "_write_mla_kv_buffer -> _scatter_mla_rows -> _set_mla_kv_buffer_impl (platform import, paged_layout, 3 cache_once)", "JIT set_mla_kv_buffer launch (TVM-FFI)"]},
+    "E5_kv_read": {"ops": 1, "views": 15, "frames": 8, "calls": ["read, _wait, layer, key, get_key_buffer", "paged_view x2 (5 views each, as_strided)", "q.view x2", "no-op .to dispatch"]},
+    "E6_fa3_call": {"ops": 1, "views": "3 + 4-10 est.", "frames": "5 + 6-12 est.", "calls": ["backend wrapper -> flash_attention_v3 wrapper (debug_kernel_api no-op), cache_once x2, _call_fa3_kernel", "sgl_fa3 maybe_contiguous + fwd op (0-2 internal allocs/memsets)", "o.view"]},
+    "E7_output": {"ops": 2, "views": 6, "frames": 5, "calls": ["result.data_ptr != output.data_ptr (always differs: fa3 absorbed path does not take out=)", "output[:n].view(result.shape).copy_(result)", "get_prefill_raw_num_tokens + attention_output_tokens (3)", "_zero_padded_tokens: output[raw:].zero_() (kernel launch when padded)"]}
+   },
+   "cite": ["python/sglang/srt/layers/radix_attention.py:150-264@c4af57ff", "python/sglang/srt/model_executor/runner_backend_utils/breakable_cuda_graph/breakable_cuda_graph.py:269-393@c4af57ff", "python/sglang/srt/layers/attention/base_attn_backend.py:404-446@c4af57ff", "python/sglang/srt/layers/attention/flashattention_backend.py:456-469,1667-1841,2230-2343@c4af57ff", "python/sglang/srt/models/deepseek_common/forward_mla.py:969-980@c4af57ff", "python/sglang/srt/mem_cache/memory_pool.py:1818-1870,5064-5211@c4af57ff", "python/sglang/srt/mem_cache/layout/paged_view.py:11-24@c4af57ff"],
+   "note": "4 GPU kernels per break (KV write, FA3, output copy, zero-fill) + 1 no-op dispatch. vs vLLM's EagerAttention (20 ops+views, 21 frames): SGLang's break is about 5x the frames, dominated by context managers, views and the KV-write dispatch chain. With an FP8 KV cache each break gains 3 .to ops and a different KV-write kernel."
+  }
+ ],
+ "plan": {
+  "units": "plan.HostCount {ops, views, frames}; ranges in the actions; central values here",
+  "async": true,
+  "split": {
+   "decode": {
+    "chain": {"ops": 50, "views": 221, "frames": 895, "range_frames": "796-991", "sum_of": ["loop.top 6/0/110", "sched.decode 8/5/85", "run_batch.issue decode 14/26/366", "forward.decode_graph 3/182/278", "run_batch.tail 18/8/39", "loop.after_issue 1/0/17"]},
+    "chain_per_request": {"ops": 0, "views": 0, "frames": 6},
+    "update": {"ops": 3, "views": 0, "frames": 120},
+    "update_per_request": {"ops": 0, "views": 0, "frames": 27}
+   },
+   "prefill": {
+    "chain": {"ops": 120, "views": 126, "frames": 1306, "range_frames": "1015-1595", "sum_of": ["loop.top 6/0/110", "sched.prefill 30/30/450", "run_batch.issue prefill 28/36/390", "forward.prefill_bcg_fixed 37/52/300", "run_batch.tail 18/8/39", "loop.after_issue 1/0/17"]},
+    "chain_per_request": {"ops": 2, "views": 4, "frames": 100},
+    "update": {"ops": 3, "views": 0, "frames": 128},
+    "update_per_request": {"ops": 13, "views": 8, "frames": 135}
+   }
+  },
+  "recommended": {
+   "basis": "decode figures (decode steps dominate a run: one prefill per request vs max_new_tokens decodes), with Update folded into Chain because SGLang's result processing and issue chain run serially on the one scheduler thread and the compose would otherwise take max(C, U) instead of C + U",
+   "chain": {"ops": 53, "views": 221, "frames": 1015},
+   "chain_per_request": {"ops": 0, "views": 0, "frames": 33},
+   "update": {"ops": 0, "views": 0, "frames": 0},
+   "update_per_request": {"ops": 0, "views": 0, "frames": 0},
+   "if_update_kept_separate": {"chain": {"ops": 50, "views": 221, "frames": 895}, "chain_per_request": {"ops": 0, "views": 0, "frames": 6}, "update": {"ops": 3, "views": 0, "frames": 120}, "update_per_request": {"ops": 0, "views": 0, "frames": 27}},
+   "prefill_shortfall": "a prefill step priced with the decode set is short by about (ops +70, views -95, frames +419) fixed and (ops +15, views +12, frames +200) per request (prefill chain+update minus decode chain+update); the 61 breaks are carried by eager_attention, not by Chain"
+  },
+  "pieces": 62,
+  "piece_glue": {"ops": 1, "views": 0, "frames": 1},
+  "eager_attention": {"ops": 5, "views": 64, "frames": 98},
+  "replays": "decode 1 (full graph); prefill 62 (= pieces)"
+ },
+ "caveats": [
+  "Env reads (EnvField.get, ~10-11 frames each) are about 40 percent of chain frames; any env var set in a deployment changes branch and count.",
+  "The per-iteration gloo broadcast of the request list (broadcast_pyobj over the TP cpu group) is a cross-rank rendezvous: its time is a collective round trip and the slowest rank's loop, not a dispatch price; counted as 1 op.",
+  "Triton/JIT launcher depth is estimated (5-15 frames per launch); torch Stream/Event/StreamContext internals are counted from torch 2.x source.",
+  "Prefill admission, prepare_for_extend, the radix checkpoint and the eager embedding/logits tail are estimated; request ingestion (handle_generate_request) is open.",
+  "Rank 0 adds the zmq poll, the timeout-abort env reads, periodic load snapshots, logs and the detokenizer send; the plan uses a non-zero rank plus rank 0's amortised decode extra within the ranges.",
+  "Counts assume Python 3.12 (inlined list comprehensions); on 3.11 each comprehension adds one frame (several per-request comprehensions in init_new, filter_batch, set_plugin_state)."
+ ]
+}

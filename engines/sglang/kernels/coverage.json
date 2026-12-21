@@ -435,10 +435,12 @@
   },
   {
    "primitive": [
+    "all_reduce",
     "elementwise",
-    "gemm"
+    "gemm",
+    "moe.grouped_gemm"
    ],
-   "selection": "in-tree JIT CUDA kernels (rope, fused add-RMSNorm, KV-cache store, quantization and the other ops of sglang.kernels.jit)",
+   "selection": "in-tree JIT CUDA kernels: moe_runner_backend marlin, and auto on WNA16 experts on sm90 (the Marlin MoE moe_wna16_marlin_gemm with its routing and alignment), the custom all-reduce v2, rope, fused add-RMSNorm, KV-cache store, quantization and the other ops of sglang.kernels.jit",
    "library": "sglang",
    "variant": "jit.csrc[jit]",
    "basis": "source",
@@ -456,6 +458,14 @@
     [
      "python/sglang/srt/layers/layernorm.py",
      "from sglang\\.kernels\\.ops\\.layernorm\\.norm import"
+    ],
+    [
+     "python/sglang/srt/layers/moe/fused_moe_triton/fused_marlin_moe.py",
+     "^    from sglang\\.kernels\\.ops\\.moe\\.moe_wna16_marlin import moe_wna16_marlin_gemm"
+    ],
+    [
+     "python/sglang/srt/distributed/device_communicators/custom_all_reduce.py",
+     "^        from \\.custom_all_reduce_v2 import \\("
     ]
    ]
   },
@@ -539,6 +549,25 @@
     [
      "python/sglang/srt/layers/moe/topk.py",
      "from sgl_kernel import moe_fused_gate"
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "moe.grouped_gemm"
+   ],
+   "selection": "MoE top-k combine of the Marlin path: sgl_kernel.moe_sum_reduce",
+   "library": "sglang-kernel",
+   "variant": "moe_sum_reduce",
+   "basis": "binary",
+   "hash_inputs": [
+    "@sglang-kernel"
+   ],
+   "toolkit": "prebuilt (sglang-kernel wheel)",
+   "selected_by": [
+    [
+     "python/sglang/srt/layers/moe/fused_moe_triton/fused_marlin_moe.py",
+     "^    from sgl_kernel import moe_sum_reduce"
     ]
    ]
   },
@@ -667,7 +696,7 @@
    "primitive": [
     "all_reduce"
    ],
-   "selection": "custom all-reduce (sgl_kernel.allreduce)",
+   "selection": "custom all-reduce v1 (sgl_kernel.allreduce), SGLANG_OPT_USE_CUSTOM_ALL_REDUCE_V2=0",
    "library": "sglang-kernel",
    "variant": "custom_all_reduce",
    "basis": "binary",
@@ -807,7 +836,7 @@
     "primitive": [
      "moe.grouped_gemm"
     ],
-    "selection": "moe_runner_backend triton, auto, marlin (fused_marlin_moe is Triton) and the other Triton MoE kernels in the SGLang tree",
+    "selection": "moe_runner_backend triton and auto on Triton fused MoE, and the other Triton MoE kernels in the SGLang tree",
     "variant": "triton.moe[jit]",
     "match": "/moe|fused_moe|_moe|eplb|/lora/moe"
    },

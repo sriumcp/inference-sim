@@ -352,7 +352,7 @@
     },
     {
       "primitive": "all_reduce",
-      "selection": "custom all-reduce (sgl_kernel.allreduce)",
+      "selection": "custom all-reduce v1 (sgl_kernel.allreduce), SGLANG_OPT_USE_CUSTOM_ALL_REDUCE_V2=0",
       "library": "sglang-kernel",
       "library_version": "0.4.11",
       "variant": "custom_all_reduce",
@@ -371,7 +371,7 @@
     },
     {
       "primitive": "all_reduce",
-      "selection": "custom all-reduce (sgl_kernel.allreduce)",
+      "selection": "custom all-reduce v1 (sgl_kernel.allreduce), SGLANG_OPT_USE_CUSTOM_ALL_REDUCE_V2=0",
       "library": "sglang-kernel",
       "library_version": "0.4.11",
       "variant": "custom_all_reduce",
@@ -386,6 +386,48 @@
       "toolkit": "cuda V13.0.88",
       "selected_by": [
         "python/sglang/srt/distributed/device_communicators/custom_all_reduce_ops.py:22@c4af57ff"
+      ]
+    },
+    {
+      "primitive": "all_reduce",
+      "selection": "in-tree JIT CUDA kernels: moe_runner_backend marlin, and auto on WNA16 experts on sm90 (the Marlin MoE moe_wna16_marlin_gemm with its routing and alignment), the custom all-reduce v2, rope, fused add-RMSNorm, KV-cache store, quantization and the other ops of sglang.kernels.jit",
+      "library": "sglang",
+      "library_version": "c4af57ff93f301846fa1da4c31f8523c08c7510d",
+      "variant": "jit.csrc[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "python/sglang/kernels/jit/csrc tree 8d2f4490771a4f2468226d201e4804bf23c0531d",
+        "python/sglang/kernels/jit/include tree a3dbae5c0694357a4eef0ac65a05822b45971212"
+      ],
+      "code_hash": "11f0b39241fcbcbe55f0bfe8650ebe49ec509992b2e355c964c7fe0cee6b6cbf",
+      "toolkit": "cuda 13.0.3 (docker/Dockerfile:5 CUDA_VERSION), compiled at run time",
+      "selected_by": [
+        "python/sglang/kernels/ops/attention/rope.py:8@c4af57ff",
+        "python/sglang/srt/distributed/device_communicators/custom_all_reduce.py:405@c4af57ff",
+        "python/sglang/srt/layers/layernorm.py:144@c4af57ff",
+        "python/sglang/srt/layers/moe/fused_moe_triton/fused_marlin_moe.py:23@c4af57ff"
+      ]
+    },
+    {
+      "primitive": "all_reduce",
+      "selection": "in-tree JIT CUDA kernels: moe_runner_backend marlin, and auto on WNA16 experts on sm90 (the Marlin MoE moe_wna16_marlin_gemm with its routing and alignment), the custom all-reduce v2, rope, fused add-RMSNorm, KV-cache store, quantization and the other ops of sglang.kernels.jit",
+      "library": "sglang",
+      "library_version": "c4af57ff93f301846fa1da4c31f8523c08c7510d",
+      "variant": "jit.csrc[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "python/sglang/kernels/jit/csrc tree 8d2f4490771a4f2468226d201e4804bf23c0531d",
+        "python/sglang/kernels/jit/include tree a3dbae5c0694357a4eef0ac65a05822b45971212"
+      ],
+      "code_hash": "428df2e6d1a9de6383d393f75842fe7e8dd269ccc1555a5fc177e3af5137392e",
+      "toolkit": "cuda 13.0.3 (docker/Dockerfile:5 CUDA_VERSION), compiled at run time",
+      "selected_by": [
+        "python/sglang/kernels/ops/attention/rope.py:8@c4af57ff",
+        "python/sglang/srt/distributed/device_communicators/custom_all_reduce.py:405@c4af57ff",
+        "python/sglang/srt/layers/layernorm.py:144@c4af57ff",
+        "python/sglang/srt/layers/moe/fused_moe_triton/fused_marlin_moe.py:23@c4af57ff"
       ]
     },
     {
@@ -944,7 +986,7 @@
     },
     {
       "primitive": "elementwise",
-      "selection": "in-tree JIT CUDA kernels (rope, fused add-RMSNorm, KV-cache store, quantization and the other ops of sglang.kernels.jit)",
+      "selection": "in-tree JIT CUDA kernels: moe_runner_backend marlin, and auto on WNA16 experts on sm90 (the Marlin MoE moe_wna16_marlin_gemm with its routing and alignment), the custom all-reduce v2, rope, fused add-RMSNorm, KV-cache store, quantization and the other ops of sglang.kernels.jit",
       "library": "sglang",
       "library_version": "c4af57ff93f301846fa1da4c31f8523c08c7510d",
       "variant": "jit.csrc[jit]",
@@ -958,12 +1000,14 @@
       "toolkit": "cuda 13.0.3 (docker/Dockerfile:5 CUDA_VERSION), compiled at run time",
       "selected_by": [
         "python/sglang/kernels/ops/attention/rope.py:8@c4af57ff",
-        "python/sglang/srt/layers/layernorm.py:144@c4af57ff"
+        "python/sglang/srt/distributed/device_communicators/custom_all_reduce.py:405@c4af57ff",
+        "python/sglang/srt/layers/layernorm.py:144@c4af57ff",
+        "python/sglang/srt/layers/moe/fused_moe_triton/fused_marlin_moe.py:23@c4af57ff"
       ]
     },
     {
       "primitive": "elementwise",
-      "selection": "in-tree JIT CUDA kernels (rope, fused add-RMSNorm, KV-cache store, quantization and the other ops of sglang.kernels.jit)",
+      "selection": "in-tree JIT CUDA kernels: moe_runner_backend marlin, and auto on WNA16 experts on sm90 (the Marlin MoE moe_wna16_marlin_gemm with its routing and alignment), the custom all-reduce v2, rope, fused add-RMSNorm, KV-cache store, quantization and the other ops of sglang.kernels.jit",
       "library": "sglang",
       "library_version": "c4af57ff93f301846fa1da4c31f8523c08c7510d",
       "variant": "jit.csrc[jit]",
@@ -977,7 +1021,9 @@
       "toolkit": "cuda 13.0.3 (docker/Dockerfile:5 CUDA_VERSION), compiled at run time",
       "selected_by": [
         "python/sglang/kernels/ops/attention/rope.py:8@c4af57ff",
-        "python/sglang/srt/layers/layernorm.py:144@c4af57ff"
+        "python/sglang/srt/distributed/device_communicators/custom_all_reduce.py:405@c4af57ff",
+        "python/sglang/srt/layers/layernorm.py:144@c4af57ff",
+        "python/sglang/srt/layers/moe/fused_moe_triton/fused_marlin_moe.py:23@c4af57ff"
       ]
     },
     {
@@ -1320,7 +1366,7 @@
     },
     {
       "primitive": "gemm",
-      "selection": "in-tree JIT CUDA kernels (rope, fused add-RMSNorm, KV-cache store, quantization and the other ops of sglang.kernels.jit)",
+      "selection": "in-tree JIT CUDA kernels: moe_runner_backend marlin, and auto on WNA16 experts on sm90 (the Marlin MoE moe_wna16_marlin_gemm with its routing and alignment), the custom all-reduce v2, rope, fused add-RMSNorm, KV-cache store, quantization and the other ops of sglang.kernels.jit",
       "library": "sglang",
       "library_version": "c4af57ff93f301846fa1da4c31f8523c08c7510d",
       "variant": "jit.csrc[jit]",
@@ -1334,12 +1380,14 @@
       "toolkit": "cuda 13.0.3 (docker/Dockerfile:5 CUDA_VERSION), compiled at run time",
       "selected_by": [
         "python/sglang/kernels/ops/attention/rope.py:8@c4af57ff",
-        "python/sglang/srt/layers/layernorm.py:144@c4af57ff"
+        "python/sglang/srt/distributed/device_communicators/custom_all_reduce.py:405@c4af57ff",
+        "python/sglang/srt/layers/layernorm.py:144@c4af57ff",
+        "python/sglang/srt/layers/moe/fused_moe_triton/fused_marlin_moe.py:23@c4af57ff"
       ]
     },
     {
       "primitive": "gemm",
-      "selection": "in-tree JIT CUDA kernels (rope, fused add-RMSNorm, KV-cache store, quantization and the other ops of sglang.kernels.jit)",
+      "selection": "in-tree JIT CUDA kernels: moe_runner_backend marlin, and auto on WNA16 experts on sm90 (the Marlin MoE moe_wna16_marlin_gemm with its routing and alignment), the custom all-reduce v2, rope, fused add-RMSNorm, KV-cache store, quantization and the other ops of sglang.kernels.jit",
       "library": "sglang",
       "library_version": "c4af57ff93f301846fa1da4c31f8523c08c7510d",
       "variant": "jit.csrc[jit]",
@@ -1353,7 +1401,9 @@
       "toolkit": "cuda 13.0.3 (docker/Dockerfile:5 CUDA_VERSION), compiled at run time",
       "selected_by": [
         "python/sglang/kernels/ops/attention/rope.py:8@c4af57ff",
-        "python/sglang/srt/layers/layernorm.py:144@c4af57ff"
+        "python/sglang/srt/distributed/device_communicators/custom_all_reduce.py:405@c4af57ff",
+        "python/sglang/srt/layers/layernorm.py:144@c4af57ff",
+        "python/sglang/srt/layers/moe/fused_moe_triton/fused_marlin_moe.py:23@c4af57ff"
       ]
     },
     {
@@ -1428,6 +1478,82 @@
       "toolkit": "cuda V13.0.88",
       "selected_by": [
         "python/sglang/srt/layers/moe/topk.py:1499@c4af57ff"
+      ]
+    },
+    {
+      "primitive": "moe.grouped_gemm",
+      "selection": "MoE top-k combine of the Marlin path: sgl_kernel.moe_sum_reduce",
+      "library": "sglang-kernel",
+      "library_version": "0.4.11",
+      "variant": "moe_sum_reduce",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "wheel sglang_kernel-0.4.11-cp311-abi3-manylinux2014_x86_64.whl sha256:b1ae547c29b94bdf4fb31fcefd2f513d20693c6ec8566620cdf592bf8e463475"
+      ],
+      "code_hash": "5016533b11786a92a27441da89a179819407ff553ba26cd2103947127f8a0a1c",
+      "toolkit": "prebuilt (sglang-kernel wheel)",
+      "selected_by": [
+        "python/sglang/srt/layers/moe/fused_moe_triton/fused_marlin_moe.py:17@c4af57ff"
+      ]
+    },
+    {
+      "primitive": "moe.grouped_gemm",
+      "selection": "MoE top-k combine of the Marlin path: sgl_kernel.moe_sum_reduce",
+      "library": "sglang-kernel",
+      "library_version": "0.4.11",
+      "variant": "moe_sum_reduce",
+      "target_arch": "sm_90a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "wheel sglang_kernel-0.4.11-cp311-abi3-manylinux2014_x86_64.whl sha256:b1ae547c29b94bdf4fb31fcefd2f513d20693c6ec8566620cdf592bf8e463475"
+      ],
+      "code_hash": "788dd81d984720244739166e79145c7d74601b582b612b44f2e273de444f5f51",
+      "toolkit": "prebuilt (sglang-kernel wheel)",
+      "selected_by": [
+        "python/sglang/srt/layers/moe/fused_moe_triton/fused_marlin_moe.py:17@c4af57ff"
+      ]
+    },
+    {
+      "primitive": "moe.grouped_gemm",
+      "selection": "in-tree JIT CUDA kernels: moe_runner_backend marlin, and auto on WNA16 experts on sm90 (the Marlin MoE moe_wna16_marlin_gemm with its routing and alignment), the custom all-reduce v2, rope, fused add-RMSNorm, KV-cache store, quantization and the other ops of sglang.kernels.jit",
+      "library": "sglang",
+      "library_version": "c4af57ff93f301846fa1da4c31f8523c08c7510d",
+      "variant": "jit.csrc[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "python/sglang/kernels/jit/csrc tree 8d2f4490771a4f2468226d201e4804bf23c0531d",
+        "python/sglang/kernels/jit/include tree a3dbae5c0694357a4eef0ac65a05822b45971212"
+      ],
+      "code_hash": "11f0b39241fcbcbe55f0bfe8650ebe49ec509992b2e355c964c7fe0cee6b6cbf",
+      "toolkit": "cuda 13.0.3 (docker/Dockerfile:5 CUDA_VERSION), compiled at run time",
+      "selected_by": [
+        "python/sglang/kernels/ops/attention/rope.py:8@c4af57ff",
+        "python/sglang/srt/distributed/device_communicators/custom_all_reduce.py:405@c4af57ff",
+        "python/sglang/srt/layers/layernorm.py:144@c4af57ff",
+        "python/sglang/srt/layers/moe/fused_moe_triton/fused_marlin_moe.py:23@c4af57ff"
+      ]
+    },
+    {
+      "primitive": "moe.grouped_gemm",
+      "selection": "in-tree JIT CUDA kernels: moe_runner_backend marlin, and auto on WNA16 experts on sm90 (the Marlin MoE moe_wna16_marlin_gemm with its routing and alignment), the custom all-reduce v2, rope, fused add-RMSNorm, KV-cache store, quantization and the other ops of sglang.kernels.jit",
+      "library": "sglang",
+      "library_version": "c4af57ff93f301846fa1da4c31f8523c08c7510d",
+      "variant": "jit.csrc[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "python/sglang/kernels/jit/csrc tree 8d2f4490771a4f2468226d201e4804bf23c0531d",
+        "python/sglang/kernels/jit/include tree a3dbae5c0694357a4eef0ac65a05822b45971212"
+      ],
+      "code_hash": "428df2e6d1a9de6383d393f75842fe7e8dd269ccc1555a5fc177e3af5137392e",
+      "toolkit": "cuda 13.0.3 (docker/Dockerfile:5 CUDA_VERSION), compiled at run time",
+      "selected_by": [
+        "python/sglang/kernels/ops/attention/rope.py:8@c4af57ff",
+        "python/sglang/srt/distributed/device_communicators/custom_all_reduce.py:405@c4af57ff",
+        "python/sglang/srt/layers/layernorm.py:144@c4af57ff",
+        "python/sglang/srt/layers/moe/fused_moe_triton/fused_marlin_moe.py:23@c4af57ff"
       ]
     },
     {
@@ -1521,7 +1647,7 @@
     },
     {
       "primitive": "moe.grouped_gemm",
-      "selection": "moe_runner_backend triton, auto, marlin (fused_marlin_moe is Triton) and the other Triton MoE kernels in the SGLang tree",
+      "selection": "moe_runner_backend triton and auto on Triton fused MoE, and the other Triton MoE kernels in the SGLang tree",
       "library": "sglang",
       "library_version": "c4af57ff93f301846fa1da4c31f8523c08c7510d",
       "variant": "triton.moe[jit]",
@@ -1538,7 +1664,7 @@
     },
     {
       "primitive": "moe.grouped_gemm",
-      "selection": "moe_runner_backend triton, auto, marlin (fused_marlin_moe is Triton) and the other Triton MoE kernels in the SGLang tree",
+      "selection": "moe_runner_backend triton and auto on Triton fused MoE, and the other Triton MoE kernels in the SGLang tree",
       "library": "sglang",
       "library_version": "c4af57ff93f301846fa1da4c31f8523c08c7510d",
       "variant": "triton.moe[jit]",

@@ -45,6 +45,7 @@ func TestLaunchStructureFollowsTheBackend(t *testing.T) {
 		{"symm two-shot", facts.Instance{Kernel: coll.KernelSymmAR, Algo: coll.AlgoTwoShot, Split: 132}, 3, 3},
 		{"nccl", nccl, 1, 1},
 		{"fused", facts.Instance{Kernel: coll.KernelFusedARNorm}, 1, 2},
+		{"fused two-shot", facts.Instance{Kernel: coll.KernelFusedARNorm, Algo: coll.AlgoTwoShot}, 1, 2},
 	}
 	for _, c := range cases {
 		for _, g := range []uint32{motifs.FlagGraph, 0} {
@@ -110,5 +111,40 @@ func TestNCCLInstanceRoundTrips(t *testing.T) {
 	}
 	if _, err := (coll.NCCL{Channels: 0, Loops: 1}).Instance(); err == nil {
 		t.Error("0 channels accepted")
+	}
+}
+
+// GIVEN FlashInfer's fused all-reduce+norm in its one-shot and two-shot forms (AlgoTwoShot)
+// WHEN one message is costed on 2, 4 and 8 ranks
+// THEN the two-shot moves 2(n-1)/n S over the busiest link against the one-shot's (n-1)S (equal at
+// two ranks, fewer above), its DRAM traffic does not grow with the group, it takes more dependent
+// traversals, and an algorithm the kernel has no form for is refused.
+func TestFusedTwoShotMovesTheReduceScatterAllGatherBytes(t *testing.T) {
+	const tok, h = 1024, 7168
+	S := float64(tok * h * 2)
+	var hbm float64
+	for _, n := range []int32{2, 4, 8} {
+		one := cost(t, facts.Instance{Kernel: coll.KernelFusedARNorm}, shape(n, tok, h, motifs.FlagGraph))[0]
+		two := cost(t, facts.Instance{Kernel: coll.KernelFusedARNorm, Algo: coll.AlgoTwoShot}, shape(n, tok, h, motifs.FlagGraph))[0]
+		if want := 2 * float64(n-1) / float64(n) * S; two.LinkBytes != want {
+			t.Errorf("%d ranks: two-shot link bytes %g, want %g", n, two.LinkBytes, want)
+		}
+		if one.LinkBytes != float64(n-1)*S {
+			t.Errorf("%d ranks: one-shot link bytes %g, want %g", n, one.LinkBytes, float64(n-1)*S)
+		}
+		if n > 2 && two.LinkBytes >= one.LinkBytes {
+			t.Errorf("%d ranks: two-shot %g link bytes not under the one-shot's %g", n, two.LinkBytes, one.LinkBytes)
+		}
+		if two.LinkSteps <= one.LinkSteps {
+			t.Errorf("%d ranks: two-shot traversals %g not over the one-shot's %g", n, two.LinkSteps, one.LinkSteps)
+		}
+		if hbm != 0 && two.HBM != hbm {
+			t.Errorf("%d ranks: two-shot DRAM %g changed with the group (was %g)", n, two.HBM, hbm)
+		}
+		hbm = two.HBM
+	}
+	if _, err := (motifs.Coster{}).CostAll(facts.Instance{Kernel: coll.KernelFusedARNorm, Algo: coll.AlgoMultimem},
+		shape(8, tok, h, motifs.FlagGraph), motif.Load{}, facts.KernelFacts{}, env, nil); err == nil {
+		t.Error("the fused kernel took the multimem algorithm")
 	}
 }

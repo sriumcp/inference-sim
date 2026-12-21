@@ -36,14 +36,48 @@ Notes:
 
 - **NCCL.** The release image runs NCCL 2.31.2, not torch's 2.30.7. `docker/Dockerfile:23,531-535`
   reinstalls it, and SGLang CI logs near the pin print `using nccl==2.31.2`. NCCL 2.31 rewrote
-  its tuner (`src/tuning/*`), so the 2.30.7 selector in `substrate/kernel/libsel/nccl` is not
-  SGLang's.
+  its tuner (`src/tuning/*`). `substrate/kernel/libsel/nccl` ports both, and SGLang's layered
+  dispatch selects with `Version2312` (`cmd/sglang_layered.go`, `ncclsel.RuleAt`).
 - **FA3.** FA3 comes from the Hugging Face kernel hub at revision `v1`, which is a branch, not a
   commit. Its row names the revision and is estimated.
-- **Marlin MoE.** `moe_runner_backend marlin` runs `fused_marlin_moe`, a Triton kernel in the
-  tree, so the Triton MoE group covers it.
+- **Marlin MoE and the custom all-reduce.** `moe_runner_backend marlin`, and `auto` on WNA16 experts
+  on sm90, runs `fused_marlin_moe`. Its GEMM is the in-tree JIT CUDA `moe_wna16_marlin_gemm`
+  (`fused_marlin_moe.py:23`) and its top-k sum is sglang-kernel's `moe_sum_reduce` (`:17`). The CUDA
+  custom all-reduce is the JIT v2 (`custom_all_reduce.py:385-410`, on by default). The `jit.csrc`
+  row covers both; issue #3176 records that the table once had them on the Triton and
+  sglang-kernel rows.
 - **Refused builds.** SGLang refuses to build `fa3` off SM8x/SM9x, `trtllm_mha` on an MLA model
   and `trtllm_mla` on a model without MLA (inference-sim/inference-sim#3168). No kernel runs for
   those, and the selection law skips them.
 - **Parsing.** Files that use syntax newer than the interpreter (`match`) are read line by line for
   their Triton decorators.
+
+## Layered lowering (EXPERIMENTAL, DESIGN_R4 Layer 4-6)
+
+`kernels/dispatch` holds SGLang's Layer 4 rules, and `lower/forward.go` and `lower/host.go` hold
+Layer 6. Only Kimi-K2.5 on sm_9x is lowered (fa3, page size 1, bf16 KV, no PP/CP/attention DP).
+Every other deployment is refused naming Layer 6. Approximations, each priced on the nearest
+motif:
+
+- The small-M JIT GEMMs (`dsv3_fused_a_gemm`, `tiny_gemm_bf16` at 16 tokens or fewer) are priced
+  on cuBLAS.
+- `route_warp` (`moe_fused_gate`, 256 threads) is priced on the grouped-top-k motif.
+- The custom all-reduce v2's `1shot_push` and `2shot_pull` are priced as the one-stage and
+  two-stage custom all-reduce. Its multicast form depends on the process's multicast lease, which
+  code cannot read.
+- FlashInfer's fused all-reduce for the embedding is priced as the custom all-reduce.
+- The Triton multimem logits all-gather is priced as NCCL.
+- The fused AR+norm picks one-shot or two-shot by FlashInfer's own heuristic
+  (`trtllm_ar.py:717-730,854-872@v0.7.4`). The two-shot Lamport form is the motif's `AlgoTwoShot`.
+- Marlin's registers per thread are an estimate (201). sgl-flash-attn3 `v1` is assumed to be the
+  FA3 hopper code.
+- Not priced:
+  - the aten add that merges routed and shared outputs;
+  - the prefill logits-row preparation launches;
+  - the eager break's zero-fill.
+- The shared expert's side stream is keyed on token count, not on launch mode.
+- Input preparation reuses vLLM's 4-launch form; SGLang runs about 7.
+- Host actions come from `substrate/registry/experiments/invariance/attrib/host_counts_l6_sglang.json`.
+  `HostActions` carries one set: the decode set, with result processing folded into the chain
+  (one scheduler thread runs both). This leaves a prefill step's chain short by about
+  {70 ops, -95 views, 419 frames} per step and {15, 12, 202} per request.
