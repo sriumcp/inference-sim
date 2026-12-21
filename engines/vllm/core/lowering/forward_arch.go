@@ -35,6 +35,8 @@ type forwardBuilder struct {
 	// eagerMin is the fewest padded tokens of an eager step under VLLM_COMPILE (the capture ceiling + 1,
 	// where non-uniform steps up to it run piecewise graphs); 0 where the plan states no such ceiling.
 	eagerMin int
+	// mxfp4 is the MXFP4 MoE backend the plan states for the routed experts (selectMXFP4Backend), "" if none.
+	mxfp4 string
 }
 
 // join marks the last entry as the start of an overlap region (plan.LoweredLayer.Join).
@@ -89,8 +91,17 @@ func gptOssLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	tp, H, entry := f.tp, f.H, f.entry
 	hq, hk, d := att.NumQHeads/tp, max(att.NumKVHeads/tp, 1), att.HeadDim
 	moe := rowOAIMoE
-	if f.eng.MoEBackend == "marlin" {
+	switch f.mxfp4 {
+	case mxfp4Marlin:
 		moe = rowMarlinMoE
+	case mxfp4Triton:
+	case "":
+		if f.eng.MoEBackend == "marlin" {
+			moe = rowMarlinMoE
+		}
+	default:
+		return fmt.Errorf("layer 6 (engine lowering): gpt-oss's experts run on moe_backend %q at the pin; the layered forward lowers "+
+			"the OAI Triton and Marlin kernels only (state moe_backend: marlin or triton)", f.mxfp4)
 	}
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: (hq + 2*hk) * d, K: H, Format: bf16Format}, false, false)
 	entry(i, plan.RoleRotary, rowInductor, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d}, false, false)

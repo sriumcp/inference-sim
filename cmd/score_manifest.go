@@ -521,13 +521,15 @@ func (c *scoreCell) crossCheckBackends(sf *surface, t *translation, logs []serve
 		name := one[role]
 		e := score.Entry{Key: "backend." + role, Run: name, Source: tags[role]}
 		p, err := scorePlanOf(scn, dir)
-		if err != nil {
-			e.Class, e.Reason = score.ClassUnverified, "the plan did not open: "+err.Error()
-			t.Diff.Add(e)
-			continue
+		// A plan that does not open unstated (the layered core refuses the pin's own MXFP4 selection,
+		// Humming, which it does not price) is not a stop: the log names the backend, so it is stated
+		// like for like and the plan opened again; a refusal then is the port's, reported below.
+		openErr := err
+		got := ""
+		if err == nil {
+			got = planChoice(p, role)
 		}
-		got := planChoice(p, role)
-		if score.SameValue(got, name) {
+		if err == nil && score.SameValue(got, name) {
 			e.Class, e.BLIS, e.Knob = score.ClassIdentical, got, "the plan's selection"
 			t.Diff.Add(e)
 			continue
@@ -564,6 +566,9 @@ func (c *scoreCell) crossCheckBackends(sf *surface, t *translation, logs []serve
 		case score.SameValue(got2, name):
 			e.Class, e.BLIS, e.Knob = score.ClassExpressed, got2, sub.Knob
 			e.Reason = fmt.Sprintf("the plan selected %q unstated", got)
+			if openErr != nil {
+				e.Reason = "the plan did not open unstated: " + openErr.Error()
+			}
 		default:
 			e.Class, e.BLIS = score.ClassMismatch, got2
 			e.Reason = fmt.Sprintf("with %s=%s stated the plan selects %q: same setting, different selection (a port fidelity question)", k.field, k.value(name), got2)

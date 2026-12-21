@@ -151,7 +151,7 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		// custom op runs its Python body (cuda_graph.py:230-325 falls through to the runnable).
 		eagerMin = int(p.Graphs.Ceiling) + 1
 	}
-	f := &forwardBuilder{entry: entry, H: H, tp: tp, ep: max(ep, 1), eng: eng, extra: extra, eagerMin: eagerMin, last: func() *plan.LoweredLayer {
+	f := &forwardBuilder{entry: entry, H: H, tp: tp, ep: max(ep, 1), eng: eng, extra: extra, eagerMin: eagerMin, mxfp4: mxfp4Library(p.MoE.Experts), last: func() *plan.LoweredLayer {
 		if len(p.Forward) == 0 {
 			return nil
 		}

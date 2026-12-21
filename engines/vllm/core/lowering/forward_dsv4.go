@@ -77,6 +77,11 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	if f.eng.MoEBackend != "" && f.eng.MoEBackend != "marlin" && f.eng.MoEBackend != "auto" {
 		return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's experts are lowered on Marlin (sm90); moe_backend %q is not", f.eng.MoEBackend)
 	}
+	if f.mxfp4 != "" && f.mxfp4 != mxfp4Marlin {
+		return fmt.Errorf("layer 6 (engine lowering): at the pin DeepSeek-V4's MXFP4 experts on this part run the %s backend "+
+			"(oracle/mxfp4.py:501-526, humming/priority.py:9,23@3b3ffc97), which the layered forward does not price; it lowers "+
+			"Marlin only: state moe_backend: marlin to price a run that used it", f.mxfp4)
+	}
 	tp, H, entry := f.tp, f.H, f.entry
 	r := att.CompressRatio
 	hq, d := att.NumQHeads, att.HeadDim

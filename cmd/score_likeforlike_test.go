@@ -468,3 +468,42 @@ func TestScore_MoEDefaultConfigIsComparedWithThePinsFiles(t *testing.T) {
 		t.Error("a log with no default-config line gave an entry")
 	}
 }
+
+// GIVEN a DeepSeek-V4 cell on H200 whose server log names the Marlin MXFP4 backend, with moe_backend
+// unstated (the cells' env is empty, the engine's own choice) WHEN translated on each pricing core
+// THEN the plan's unstated selection is Humming (the pin: humming/priority.py:9,23, oracle/mxfp4.py:501-526),
+// the translator states moe_backend=marlin, the plan then agrees with the log and the cell is scoreable.
+func TestScore_DeepSeekV4MarlinLogIsStatedLikeForLike(t *testing.T) {
+	for _, core := range []string{coreStandard, coreLayered} {
+		c := &scoreCell{ID: "dsv4-" + core, Model: "deepseek-v4-pro", Engine: "vllm", Version: "0.35.0", Hardware: "h200", GPUsPerNode: 8,
+			TP: 8, DP: 1, PP: 1, GPUs: 8, ISL: 1024, OSL: 64, Concurrency: 8, NumPrompts: 16,
+			Measured: scoreMeasured{Source: "inferencex", Records: []any{1}}}
+		work := t.TempDir()
+		logs := filepath.Join(work, "logs")
+		if err := os.MkdirAll(logs, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(logs, "server_1.log"), []byte(a1Log), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		prev := scoreServerLogs
+		scoreServerLogs = logs
+		list, err := cellFieldList(c, work)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(work, "cell")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		tr, _, _, err := c.translateCell(list, dir, core)
+		scoreServerLogs = prev
+		if err != nil {
+			t.Fatalf("%s: %v", core, err)
+		}
+		be, ok := entryOf(tr.Diff, "backend.moe")
+		if !ok || be.Class != score.ClassExpressed || tr.Engine["moe_backend"] != "marlin" || !strings.Contains(be.Reason, "humming") {
+			t.Errorf("%s: backend.moe %+v (found %v), engine %v; want expressed over the pin's humming", core, be, ok, tr.Engine)
+		}
+	}
+}

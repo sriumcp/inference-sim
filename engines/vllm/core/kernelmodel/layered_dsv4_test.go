@@ -29,7 +29,7 @@ pools:
   - role: colocated
     nodes: 1
     parallel: {tp: 8, pp: 1, dp: 1}
-    engine: {max_num_seqs: 512, max_num_batched_tokens: 512, enable_prefix_caching: false, max_model_len: 9472, kv_cache_dtype: fp8,
+    engine: {moe_backend: marlin, max_num_seqs: 512, max_num_batched_tokens: 512, enable_prefix_caching: false, max_model_len: 9472, kv_cache_dtype: fp8,
       compilation_config: {cudagraph_mode: FULL_DECODE_ONLY}}
 `
 
