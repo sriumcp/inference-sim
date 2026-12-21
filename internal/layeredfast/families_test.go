@@ -52,7 +52,7 @@ pools:
     nodes: 1
     parallel: {tp: 8, pp: 1, dp: 1}
     engine: {max_num_seqs: 1024, max_num_batched_tokens: 8192, enable_prefix_caching: false, max_model_len: 131072, kv_cache_dtype: fp8,
-      compilation_config: {cudagraph_mode: FULL_DECODE_ONLY}}
+      moe_backend: marlin, compilation_config: {cudagraph_mode: FULL_DECODE_ONLY}}
 `},
 	{"kimi-k2.5", "KimiK25ForConditionalGeneration", `kind: Scenario
 name: f
@@ -84,5 +84,35 @@ pools:
     parallel: {tp: 1, pp: 1, dp: 1}
     engine: {max_num_seqs: 1024, max_num_batched_tokens: 8192, max_cudagraph_capture_size: 512, enable_prefix_caching: false, max_model_len: 131072, block_size: 64, kv_cache_dtype: fp8,
       override_generation_config: {temperature: 1.0, top_k: 64, top_p: 0.95}}
+`},
+	{"qwen3.5-397b-fp8", "Qwen3_5MoeForConditionalGeneration", `kind: Scenario
+name: f
+model: qwen3.5-397b-a17b-fp8
+engine: {kind: vllm}
+cluster: {hardware: h200, nodes: 1, gpus_per_node: 8}
+` + coeffs + `---
+kind: Deployment
+name: f
+pricing: {core: layered}
+pools:
+  - role: colocated
+    nodes: 1
+    parallel: {tp: 8, pp: 1, dp: 1}
+    engine: {max_num_seqs: 1024, max_num_batched_tokens: 8192, max_cudagraph_capture_size: 512, enable_prefix_caching: false, max_model_len: 131072}
+`},
+	{"qwen3.8-27b", "Qwen3_5ForConditionalGeneration", `kind: Scenario
+name: f
+model: qwen3.8-27b
+engine: {kind: vllm}
+cluster: {hardware: h200, nodes: 1, gpus_per_node: 8}
+` + coeffs + `---
+kind: Deployment
+name: f
+pricing: {core: layered}
+pools:
+  - role: colocated
+    nodes: 1
+    parallel: {tp: 1, pp: 1, dp: 1}
+    engine: {max_num_seqs: 1024, max_num_batched_tokens: 8192, max_cudagraph_capture_size: 512, enable_prefix_caching: false, max_model_len: 131072}
 `},
 }
