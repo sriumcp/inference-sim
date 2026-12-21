@@ -10,20 +10,20 @@ import (
 // apart: a set under coefficients/layered/ lands in Registry.Layered and never in Sets, which
 // is what a scenario's coefficient names and today's cost model read.
 func TestLayeredSetsAreKeptApart(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "registry", "coefficients", "layered", "h200-r11a.yaml"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "registry", "coefficients", "layered", "h200-r12m.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, problems := CheckRegistry(map[string][]byte{"coefficients/layered/h200-r11a.yaml": raw})
+	r, problems := CheckRegistry(map[string][]byte{"coefficients/layered/h200-r12m.yaml": raw})
 	if len(problems) > 0 {
 		t.Fatalf("problems: %v", problems)
 	}
-	if len(r.Sets) != 0 || r.Layered["h200-r11a"] == nil {
+	if len(r.Sets) != 0 || r.Layered["h200-r12m"] == nil {
 		t.Fatalf("sets %v, layered %v", r.Sets, r.Layered)
 	}
 	bad := append([]byte(nil), raw...)
 	bad = append(bad, []byte("  - lat2:\n      value: -1\n")...)
-	if _, problems := CheckRegistry(map[string][]byte{"coefficients/layered/h200-r11a.yaml": bad}); len(problems) == 0 {
+	if _, problems := CheckRegistry(map[string][]byte{"coefficients/layered/h200-r12m.yaml": bad}); len(problems) == 0 {
 		t.Error("a malformed layered set was accepted")
 	}
 }

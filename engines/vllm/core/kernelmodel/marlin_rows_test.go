@@ -4,8 +4,8 @@ package kernelmodel
 // AISimulate row of attrib/marlin_rows.py and priced alone by the layered core, its launches' device time
 // summed, at each eps_mma2 of a list. Off unless BLIS_MARLIN_ROWS names the rows file; it writes
 // BLIS_MARLIN_OUT. A harness the refit (attrib/marlin_refit.py) calls; it gates nothing.
-// The lockstep form prices only in a build with -ldflags
-// "-X github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe.marlinLockstepBuild=1".
+// The lockstep form is the default; the old form prices in a build with -ldflags
+// "-X github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe.marlinLockstepBuild=0".
 
 import (
 	"encoding/json"

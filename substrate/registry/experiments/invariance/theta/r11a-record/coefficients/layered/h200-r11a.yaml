@@ -1,3 +1,6 @@
+# PREREG3 amendment M: the prior layered θ of record (h200-r11a), kept as a record when h200-r12m replaced it
+# in the embedded registry. A record, not an overlay: as an overlay it would add every term a second time
+# beside h200-r12m.
 # Layered step-pricing core: θ of record for H200 (DESIGN_R4 Layer 1, R10).
 #
 # This set belongs to the layered core alone (substrate/kernel/layered). It lives in its own

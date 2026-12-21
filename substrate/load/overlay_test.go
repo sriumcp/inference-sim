@@ -330,17 +330,17 @@ func TestARegistryOverlayReachesTheLayeredSets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var r11a *coefficient.Set
+	var r12m *coefficient.Set
 	for _, s := range base.LayeredSets() {
-		if s.Name == "h200-r11a" {
-			r11a = s
+		if s.Name == "h200-r12m" {
+			r12m = s
 		}
 	}
-	if r11a == nil {
-		t.Fatal("no embedded h200-r11a")
+	if r12m == nil {
+		t.Fatal("no embedded h200-r12m")
 	}
-	e := r11a.Coefficients[0]
-	repl := "kind: CoefficientSet\nname: h200-r11a\ncoefficients:\n  - " + e.Name + ":\n      value: 0.5\n      units: " + string(e.Units) +
+	e := r12m.Coefficients[0]
+	repl := "kind: CoefficientSet\nname: h200-r12m\ncoefficients:\n  - " + e.Name + ":\n      value: 0.5\n      units: " + string(e.Units) +
 		"\n      method: assumed\n      fitted: false\n      scope: {hardware: [h200]}\n      rationale: an overlay's replacement\n"
 	ov := t.TempDir()
 	write(t, filepath.Join(ov, "coefficients", "layered", "h200-tframe.yaml"), `kind: CoefficientSet
@@ -354,7 +354,7 @@ coefficients:
       scope: {hardware: [h200], host_cpu: [x86]}
       rationale: an overlay's new layered set
 `)
-	write(t, filepath.Join(ov, "coefficients", "layered", "h200-r11a.yaml"), repl)
+	write(t, filepath.Join(ov, "coefficients", "layered", "h200-r12m.yaml"), repl)
 	d, err := Open(Options{RegistryOverlays: []string{ov}})
 	if err != nil {
 		t.Fatal(err)
@@ -366,23 +366,23 @@ coefficients:
 	if len(got) != len(base.LayeredSets())+1 || got["h200-tframe"] == nil || got["h200-tframe"].Coefficients[0].Value != 0.75 {
 		t.Fatalf("the overlay's new layered set did not arrive: %d sets", len(got))
 	}
-	m := got["h200-r11a"]
-	if m == nil || len(m.Coefficients) != len(r11a.Coefficients)+1 {
+	m := got["h200-r12m"]
+	if m == nil || len(m.Coefficients) != len(r12m.Coefficients)+1 {
 		t.Fatalf("the layered set should gain one entry (another method is another identity)")
 	}
-	if r11a.Coefficients[0].Value == 0.5 {
+	if r12m.Coefficients[0].Value == 0.5 {
 		t.Error("the overlay changed the base data")
 	}
 	// Same identity (name, scope, method): replaced in place.
 	same := strings.Replace(repl, "method: assumed\n      fitted: false", "method: "+string(e.Method)+"\n      fitted: true", 1)
 	same = strings.Replace(same, "      rationale:", "      sources:\n        - {kind: measured_case, cite: test, role: primary}\n      rationale:", 1)
-	write(t, filepath.Join(ov, "coefficients", "layered", "h200-r11a.yaml"), same)
+	write(t, filepath.Join(ov, "coefficients", "layered", "h200-r12m.yaml"), same)
 	d, err = Open(Options{RegistryOverlays: []string{ov}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, s := range d.LayeredSets() {
-		if s.Name == "h200-r11a" && (len(s.Coefficients) != len(r11a.Coefficients) || s.Coefficients[0].Value != 0.5) {
+		if s.Name == "h200-r12m" && (len(s.Coefficients) != len(r12m.Coefficients) || s.Coefficients[0].Value != 0.5) {
 			t.Errorf("a same-identity layered entry was not replaced in place: %d entries, first %v", len(s.Coefficients), s.Coefficients[0].Value)
 		}
 	}

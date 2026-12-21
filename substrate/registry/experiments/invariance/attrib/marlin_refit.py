@@ -3,9 +3,9 @@
     venv/bin/python -I attrib/marlin_refit.py <rows.json> <old.json> <new.json> <out.json>
 
 rows.json: attrib/marlin_rows.py. old.json / new.json: the Go harnesses' prices (TestMarlinRowsHarness of the vLLM
-engine's kernelmodel package, TestSGLangMarlinRowsHarness in cmd; the new form needs a build with
--ldflags "-X .../motif/moe.marlinLockstepBuild=1"), merged {"eps": [...], "pred": {id: [...]}};
-old at r11a under the old form (one column), new at r11a then at every eps of the grid. The other families
+engine's kernelmodel package, TestSGLangMarlinRowsHarness in cmd), merged {"eps": [...], "pred": {id: [...]}};
+old at r11a's eps_mma2 (0.383) under the old form (one column; a build with -ldflags
+"-X .../motif/moe.marlinLockstepBuild=0"), new at 0.383 then at every eps of the grid (the default build). The other families
 eps_mma2 reaches are the r11a sample's (r4fit/joint.py Kernel), priced by the round-3 evaluator (unchanged form).
 Loss: Huber 0.5 on log(pred/meas), rows weighted to sum 1 per family, families equal; the minimum over the grid
 (step 0.001 in the band [0.2, 1.0]) is the exact 1-D minimum to the grid's resolution.

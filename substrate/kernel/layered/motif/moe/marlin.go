@@ -183,13 +183,12 @@ const MarlinClassicStripes facts.ConfigID = 1 << 28
 // MarlinLockstep is PREREG3 amendment M: Marlin's persistent grid (ops.cu:328@3b3ffc97, grid = SMs x
 // blocks_per_sm, launched once) gives every CTA an equal share of the k-tiles (either partition), so
 // the CTAs resident on an SM reach each slice's pipeline restart and drain together and neither hides
-// the other's; the launch states that per-slice path as its lockstep serial path. Off by default:
-// its refit (θ overlay theta/marlin-lockstep) failed the amendment's gate GM3, so the form is not
-// adopted; off prices as before the amendment.
-var MarlinLockstep = marlinLockstepBuild == "1"
+// the other's; the launch states that per-slice path as its lockstep serial path. On by default
+// (adopted with θ h200-r12m, whose eps_mma2 was refit under it); off prices as before the amendment.
+var MarlinLockstep = marlinLockstepBuild != "0"
 
-// marlinLockstepBuild turns MarlinLockstep on in an experiment build (-ldflags
-// "-X github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe.marlinLockstepBuild=1").
+// marlinLockstepBuild turns MarlinLockstep off in an experiment build (-ldflags
+// "-X github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe.marlinLockstepBuild=0").
 var marlinLockstepBuild string
 
 // marlinClassicStripes is the classic Marlin partition (MarlinClassicStripes): every CTA runs

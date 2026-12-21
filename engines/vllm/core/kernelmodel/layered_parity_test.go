@@ -10,7 +10,9 @@ import (
 
 	"github.com/inference-sim/inference-sim/engines/vllm/core/kernelmodel"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest/r3"
+	motifmoe "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
 )
 
 // layeredScenario is gpt-oss-120b on H200 at tp under the layered core, with the engine settings
@@ -46,6 +48,11 @@ func TestLayeredStepMatchesTheRound3Recipe(t *testing.T) {
 		cublas.NvjetSmallM = false
 		t.Cleanup(func() { cublas.NvjetSmallM = s })
 	}
+	// round 3's Marlin form and θ (PREREG3 amendment M): no lockstep path, h200-r11a
+	l := motifmoe.MarlinLockstep
+	motifmoe.MarlinLockstep = false
+	t.Cleanup(func() { motifmoe.MarlinLockstep = l })
+	t.Setenv("BLIS_REGISTRY", layeredtest.Round3Registry(t))
 	fx := r3.Load(t)
 	worst := 0.0
 	for _, cfg := range fx.Configs {

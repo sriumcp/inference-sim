@@ -8,7 +8,7 @@ round-3 waves evaluator (breadth/launch.py) the layered core's L3 is a port of. 
 physical-safe map, prior mean + warm start + random starts, Adam 150 + L-BFGS 150, in / S1 / S2 folds of
 run_breadth.folds_of) with the amendment-9 bands as hard bounds. Scores come from `blis score --kernel` (Go).
 
-`fit` writes r4fit/results/theta-a9.json and the overlay theta/a9-physical/coefficients/layered/h200-r11a.yaml
+`fit` writes r4fit/results/theta-a9.json and the overlay theta/a9-physical/coefficients/layered/h200-r12m.yaml
 (R10: the embedded r11a set is untouched; the overlay replaces entries by identity).
 """
 from __future__ import annotations
@@ -45,8 +45,8 @@ TAG = "r11a-physical-safe"
 CKPT = os.path.expanduser(f"~/.cache/blis-invariance/breadth/ckpt-h200_sxm-{TAG}")
 R11A = os.path.join(INV, "breadth", "results", f"breadth-h200_sxm-{TAG}.json")
 OUT = os.path.join(HERE, "results", "theta-a9.json")
-OVERLAY = os.path.join(INV, "theta", "a9-physical", "coefficients", "layered", "h200-r11a.yaml")
-LAYERED = os.path.join(INV, *[".."] * 2, "coefficients", "layered", "h200-r11a.yaml")
+OVERLAY = os.path.join(INV, "theta", "a9-physical", "coefficients", "layered", "h200-r12m.yaml")
+LAYERED = os.path.join(INV, *[".."] * 2, "coefficients", "layered", "h200-r12m.yaml")
 
 
 def banded(model, bands=BANDS):

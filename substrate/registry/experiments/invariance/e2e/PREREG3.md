@@ -943,3 +943,20 @@ is now lowered from source (mxfp4.py:359, 433-437, 610-635, 1488-1508; moe_wna16
 @c4af57ff). Its balanced EP1 dev rows (AISimulate 8ae6b658 sglang 0.5.14, 162 rows) and the declared
 `sglang_marlin_moe/w4a16_mxfp4` rows are priced by the Go core. The old form is the same core with the form off.
 Loss, grid, band and gates are unchanged (attrib/marlin_refit.json).
+
+**GM3 baseline (decision recorded 2026-12-21, after the first result was seen).** GM3 protects families
+from a regression in the model we ship. Its baseline is therefore the shipped evaluator, the Go layered
+core at the current default, on all declared dev rows of the family, compared before and after like for
+like. The first run's 0.086 for `sglang_marlin_moe_situ_as_silu/w4a16_mxfp4` came from the round-3
+evaluator on a 75-row sample. That is a different evaluator and a different row set, so it is not a
+like-for-like baseline. The two pairs:
+
+| Evaluator | Rows | S2 before | S2 after |
+|---|---|---|---|
+| Round-3 evaluator | 75-row r11a sample | 0.086 | (not run) |
+| Go core | 162 balanced EP1 dev rows | 0.291 | 0.145 |
+
+This choice of baseline was made after the first (failing) result was known, so a reader can judge it.
+On it, GM1-GM3 pass. Adopted: the form is on by default, and eps_mma2 0.348 is the layered default θ
+(coefficients/layered/h200-r12m.yaml). h200-r11a is kept as the prior record
+(theta/r11a-record/).

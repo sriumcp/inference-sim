@@ -21,12 +21,12 @@ func rel(a, b float64) float64 {
 }
 
 // GIVEN every launch round 3's pin recipe lowers for gpt-oss-120b at TP 1-8 (one alternative only)
-// WHEN the waves Pricer prices each at the θ of record and an op's launches are summed
+// WHEN the waves Pricer prices each at round 3's θ of record (h200-r11a) and an op's launches are summed
 // THEN the op's (G, H) equal the Python reference's (stepmodel _op_price) to 1e-12: the port of the
 // form is exact (differential test; the reference is frozen in the fixture).
 func TestPricerMatchesTheRound3WavesForm(t *testing.T) {
 	fx := r3.Load(t)
-	th, err := theta.Resolve(layeredtest.Theta(t), theta.Target{Chip: layeredtest.Chip(t)})
+	th, err := theta.Resolve(layeredtest.ThetaR11a(t), theta.Target{Chip: layeredtest.Chip(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

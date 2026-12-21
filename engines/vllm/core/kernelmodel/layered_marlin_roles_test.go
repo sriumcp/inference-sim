@@ -52,7 +52,7 @@ func roleSums(t *testing.T, m *Model, b, ctx int) map[string][2]float64 {
 		t.Fatal(err)
 	}
 	o := ls.Ops.(*forward.Lowerer)
-	h := r3.NewHarness(t, o.Rows(), ls.Dispatch)
+	h := r3.NewHarnessAt(t, o.Rows(), ls.Dispatch, m.layered.theta) // the core's own θ
 	h.Source = moe.Facts{Next: motifs.FactFree{}}
 	h.Ctx.Options = options(p)
 	h.Ctx.Launch = plan.LaunchGraph
