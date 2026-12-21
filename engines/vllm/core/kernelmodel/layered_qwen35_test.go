@@ -67,10 +67,18 @@ func TestLayeredQwen35RolesMatchTheRound3Ops(t *testing.T) {
 // GIVEN round 3's frozen step prices of Qwen3.5-397B-A17B at TP 8, expert parallelism 8
 // WHEN the engine's layered core prices each batch, round 3's aux-stream ops (the shared expert, and
 // in_proj_ba in a graph) taken off at 256 tokens or fewer, where vLLM overlaps them on stream 1
-// THEN every FULL step is within [-1%, +6%] (the experts at the pool's busiest expert-parallel rank, the
-// balls-in-bins expectation, against round 3's busiest of five drawn ranks); every
+// THEN every FULL step is within [-1%, +6%]; every
 // piecewise step of at least 512 tokens and the 8192-token eager step within 1%; and no step below
 // round 3's by more than 1% (the rest price the layers' Python at eager breaks, which round 3 omitted).
+//
+// Why the FULL bound is [-1%, +6%]: every role but the experts equals round 3's (role parity, above),
+// so a FULL step's deviation is the experts'. Its cause is code: the pool prices the experts at its
+// busiest expert-parallel rank, the balls-in-bins expectation (kernel.Batch.ExpertRankTokens,
+// d19b0a462), where round 3 took the busiest of five drawn ranks, two different statistics of the
+// same routing. Its width is not derived: +6% is the largest deviation measured on this fixture
+// (+5.4% at 64 decoders) with margin, stated after the merge that brought the busiest rank in, and
+// -1% the floor below which a FULL step would undercount a role. A change that moves either
+// statistic must restate it from the experts role alone.
 func TestLayeredQwen35StepMatchesTheRound3Recipe(t *testing.T) {
 	fx := r3.LoadFile(t, "r3_qwen35_fp8_ep8_fixture.json.gz")
 	m := openEP(t, strings.ReplaceAll(qwen35ScenarioDoc, "TP", "8"))

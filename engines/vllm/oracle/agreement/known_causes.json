@@ -290,13 +290,13 @@
   },
   {
    "class": "beyond_oracle_depth",
-   "cause": "kernelmodel: qwen3.8-flash-next does not fit <x> GiB devices at tp=2 (expert-parallel width 4): one rank's weights alone are 61.6 GiB, and its fixed occupancy 63.0 GiB; widen tensor or expert parallelism or use a larger part. No KV budget exists",
+   "cause": "kernelmodel: qwen3.8-flash-next does not fit <x> GiB devices at tp=2 (expert-parallel width 4): one rank's weights alone are 61.6 GiB, and its fixed occupancy 63.4 GiB; widen tensor or expert parallelism or use a larger part. No KV budget exists",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "beyond_oracle_depth",
-   "cause": "kernelmodel: qwen3.8-flash-next-fp8 does not fit <x> GiB devices at tp=1 (expert-parallel width 1): one rank's weights alone are 121.7 GiB, and its fixed occupancy 123.3 GiB; widen tensor or expert parallelism or use a larger part. No KV budget exists",
+   "cause": "kernelmodel: qwen3.8-flash-next-fp8 does not fit <x> GiB devices at tp=1 (expert-parallel width 1): one rank's weights alone are 121.7 GiB, and its fixed occupancy 124.1 GiB; widen tensor or expert parallelism or use a larger part. No KV budget exists",
    "cases": 1,
    "pr_cases": 1
   },
@@ -308,13 +308,7 @@
   },
   {
    "class": "beyond_oracle_depth",
-   "cause": "vllm: kv: To serve at least one request with the model's max seq len (1048576), (14.68 GiB KV cache is needed, which is larger than the available KV cache memory (12.46 GiB). Based on the available memory, the estimated maximum model length is 890112. The extensible ",
-   "cases": 1,
-   "pr_cases": 0
-  },
-  {
-   "class": "beyond_oracle_depth",
-   "cause": "vllm: kv: To serve at least one request with the model's max seq len (262144), (8.22 GiB KV cache is needed, which is larger than the available KV cache memory (2.21 GiB). Based on the available memory, the estimated maximum model length is 57024. The extensible KV c",
+   "cause": "vllm: kv: To serve at least one request with the model's max seq len (262144), (8.2 GiB KV cache is needed, which is larger than the available KV cache memory (4.71 GiB). Based on the available memory, the estimated maximum model length is 143616. The extensible KV c",
    "cases": 1,
    "pr_cases": 0
   },
@@ -6111,6 +6105,7 @@
   "layouts-0353",
   "layouts-0407",
   "layouts-0408",
+  "layouts-0443",
   "layouts-0533",
   "layouts-0565",
   "layouts-0570",
@@ -6199,8 +6194,8 @@
   "layouts-0950"
  ],
  "classes": {
-  "agrees": 672,
-  "beyond_oracle_depth": 54,
+  "agrees": 673,
+  "beyond_oracle_depth": 53,
   "cause_differs": 5303,
   "cause_is_blis_gap": 329,
   "coverage_gap": 3335,

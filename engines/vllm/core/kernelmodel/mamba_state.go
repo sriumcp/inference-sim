@@ -67,6 +67,9 @@ type mambaPlan struct {
 	// short convolution, get_mamba_specs_from_config, qwen4_exp/nvidia/model.py:1006-1026@3b3ffc97).
 	run  KVLayerRun
 	runs map[geometry]KVLayerRun
+	// gdn, when non-nil, is what sizes the Gated DeltaNet prefill checkpoint workspace the profile
+	// run reserves on each rank (checkpointWorkspace): set where the layers export checkpoints.
+	gdn *gdnCheckpoint
 	// assumptions are the facts the plan could not read from the graph, as pricing assumptions.
 	assumptions []string
 }
@@ -332,8 +335,66 @@ func planMamba(g *model.Graph, e engineconfig.Engine, env mambaEnv) (*mambaPlan,
 	// Every Mamba spec, the per-layer embedding's short convolutions too, takes the model-wide
 	// alignment (MambaBase.get_kv_cache_config, abstract.py:103-112@3b3ffc97); a short convolution
 	// exports 1 (qwen4_exp/nvidia/ple_layer.py:196-197@3b3ffc97), so the lcm is the main layer's.
+	if n.RecurrentKind == model.RecurrentGDN && run.PrefillCheckpointAlignment > 0 {
+		plan.gdn = &gdnCheckpoint{node: n, tp: env.tp, grid: grid, alignment: run.PrefillCheckpointAlignment, ssmBytes: ssmBytes}
+	}
 	plan.run, plan.runs = run, runsOf(run, states)
 	return plan, nil
+}
+
+// gdnCheckpoint is what the Gated DeltaNet checkpoint workspace is sized from besides the batch limits.
+type gdnCheckpoint struct {
+	node      model.Node
+	tp        int
+	grid      bool
+	alignment int
+	ssmBytes  int
+}
+
+// checkpointWorkspace is the per-rank bytes of the Gated DeltaNet prefill checkpoint workspace at the
+// engine's batch limits (gdnCheckpointWorkspace), and false where the layers size none.
+func (p *mambaPlan) checkpointWorkspace(maxNumBatchedTokens, maxNumSeqs int) (int64, bool, error) {
+	if p == nil || p.gdn == nil {
+		return 0, false, nil
+	}
+	c := p.gdn
+	b, err := gdnCheckpointWorkspace(c.node, c.tp, c.grid, c.alignment, maxNumBatchedTokens, maxNumSeqs, c.ssmBytes)
+	return b, err == nil, err
+}
+
+// gdnCheckpointWorkspace is the bytes of the workspace a Gated DeltaNet layer sizes during the profile
+// run when it exports prefill checkpoints (prefix caching on, every Mamba layer able to export,
+// _exports_checkpoints, qwen_gdn_linear_attn.py:1146-1150@3b3ffc97): the layer's warm-up on the
+// profile run's metadata-free forward reserves it in the shared workspace manager ("Size the
+// workspace while profiling; it is locked afterwards", _warmup_prefill_kernels,
+// qwen_gdn_linear_attn.py:1828-1833@3b3ffc97), so it is inside the profiled peak and the KV budget
+// does not get it. The spec (_checkpoint_buffer_spec, :1152-1175@3b3ffc97) is one state of
+// (num_v_heads / tp, head_v_dim, head_k_dim) per row:
+//
+//   - FlashInfer prefill (grid): cdiv(max_num_batched_tokens, grid) rows in float32, the grid
+//     get_mamba_prefill_checkpoint_grid's (mamba/abstract.py:162-178@3b3ffc97);
+//   - any other prefill backend: max_num_seqs rows in the ssm cache dtype (get_state_dtype()[1]).
+//
+// One allocation holds it, rounded up to the manager's 256-byte view alignment (get_simultaneous,
+// _ensure_workspace_size, vllm/v1/worker/workspace.py:34,203-233,266-330@3b3ffc97): one lane, and
+// one workspace without dual-batch overlap. Every GDN layer asks for the same spec, so the model holds
+// one. During the profile run the attention layers are skipped (profile_run's skip_attn,
+// vllm/v1/worker/gpu/model_runner.py:1112-1117@3b3ffc97), so no other user grows the workspace first.
+func gdnCheckpointWorkspace(n model.Node, tp int, grid bool, alignment, maxNumBatchedTokens, maxNumSeqs, ssmBytes int) (int64, error) {
+	tp = max(tp, 1)
+	if n.NumHeads%tp != 0 || n.StateSize <= 0 {
+		return 0, fmt.Errorf("the Gated DeltaNet checkpoint workspace: %d value heads over %d ranks, head dim %d", n.NumHeads, tp, n.StateSize)
+	}
+	rows, elem := int64(maxNumSeqs), int64(ssmBytes)
+	if grid {
+		rows, elem = (int64(maxNumBatchedTokens)+int64(alignment)-1)/int64(alignment), 4
+	}
+	if rows <= 0 || elem <= 0 {
+		return 0, fmt.Errorf("the Gated DeltaNet checkpoint workspace needs max_num_batched_tokens (%d) and max_num_seqs (%d) resolved",
+			maxNumBatchedTokens, maxNumSeqs)
+	}
+	bytes := rows * int64(n.NumHeads/tp) * int64(n.StateSize) * int64(n.StateSize) * elem
+	return (bytes + 255) / 256 * 256, nil
 }
 
 // prefillCheckpointAlignment is the prefill checkpoint alignment a recurrent layer exports on CUDA

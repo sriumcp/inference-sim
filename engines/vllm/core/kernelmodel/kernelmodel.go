@@ -74,6 +74,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/acceptance"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/deployment"
+	"github.com/inference-sim/inference-sim/substrate/contracts/units"
 
 	"github.com/inference-sim/inference-sim/engines/vllm/core/rulepack/pack"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/hardware"
@@ -523,6 +524,14 @@ func fromDecoded(in latencykernel.Inputs, engine engineconfig.Engine, data *load
 		Settings: settings})
 	if err != nil {
 		return nil, err
+	}
+	// The Gated DeltaNet prefill checkpoint workspace the profile run sizes is GPU memory of every rank
+	// inside the KV budget (gdnCheckpointWorkspace; #3175).
+	if ws, ok, err := r.mamba.checkpointWorkspace(r.engine.MaxNumBatchedTokens, r.engine.MaxNumSeqs); err != nil {
+		return nil, fmt.Errorf("%s pool: %w", pool.Role, err)
+	} else if ok {
+		low.Plan.Buffers = append(low.Plan.Buffers, plan.Buffer{Name: "gdn_prefill_checkpoint_workspace",
+			Bytes: units.Bytes(ws), Basis: plan.BasisRank})
 	}
 	in.Lowered = low
 	// The kernels the plan states for the layers it names are the implementations the cost model binds
