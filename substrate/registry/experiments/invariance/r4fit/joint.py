@@ -64,11 +64,20 @@ def huber(r, k=HUBER):
 
 
 # ---------------------------------------------------------------------------------------------- θ registry
-UNIT_SI = {"dimensionless": 1.0, "bytes_per_us": 1e6, "ops_per_us": 1e6}
+_UNIT_SI = None
 
 
 def unit_si(u):
-    return 1e-6 if u.startswith("us_per") else UNIT_SI[u]
+    """The factor taking a value in registry unit u to SI. It comes from the Go vocabulary
+    (`prcheck vocab`, vocab.Unit.ToSI), read once, so no unit is restated here."""
+    global _UNIT_SI
+    if _UNIT_SI is None:
+        out = subprocess.run(["go", "run", "./substrate/tools/prcheck", "vocab"], cwd=REPO, check=True,
+                             capture_output=True, text=True).stdout
+        _UNIT_SI = json.loads(out)["unit_si"]
+    if u not in _UNIT_SI:
+        raise ValueError(f"unit {u!r} has no SI conversion in the Go vocabulary")
+    return _UNIT_SI[u]
 
 
 @dataclass

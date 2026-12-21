@@ -66,6 +66,36 @@ var units = map[Unit]bool{
 // Valid reports whether u is a recognized unit.
 func (u Unit) Valid() bool { return units[u] }
 
+// ToSI returns the factor that converts a value in unit u to SI (seconds, bytes, operations
+// and counts): a time per count is in microseconds (1e-6), a rate per microsecond is 1e6, a
+// dimensionless value is 1. A unit with no such conversion (bytes_per_rank, tokens, ...) has
+// none. A fit that works on log-values reads the factor, and its sign (a time is a cost that
+// rises with the value, a rate falls), from here rather than restating the vocabulary.
+func (u Unit) ToSI() (float64, bool) {
+	switch u {
+	case UnitDimensionless:
+		return 1, true
+	case UnitBytesPerMicrosecond, UnitOperationsPerMicrosecond:
+		return 1e6, true
+	case UnitMicrosecondsPerLayer, UnitMicrosecondsPerRequest, UnitMicrosecondsPerStep, UnitMicrosecondsPerHop,
+		UnitMicrosecondsPerLoad, UnitMicrosecondsPerXfer, UnitMicrosecondsPerToken, UnitMicrosecondsPerLaunch,
+		UnitMicrosecondsPerWave, UnitMicrosecondsPerDependency, UnitMicrosecondsPerHostOp:
+		return 1e-6, true
+	}
+	return 0, false
+}
+
+// UnitsToSI is ToSI for every unit that has one, by name.
+func UnitsToSI() map[string]float64 {
+	out := map[string]float64{}
+	for u := range units {
+		if f, ok := u.ToSI(); ok {
+			out[string(u)] = f
+		}
+	}
+	return out
+}
+
 // Method records how a value was obtained. It is the field that keeps an estimate
 // distinguishable from a measurement, so it is never inferred from context. The methods
 // are the list of design §9.2, ranked from most to least trusted by Rank; not_charged

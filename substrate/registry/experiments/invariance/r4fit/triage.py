@@ -86,11 +86,9 @@ DIAG = r"^ix-minimax-m2\.5-v0\.2[12]\.0-tp4-"
 
 
 def sign_of(units):
-    if units.startswith("us_per"):
-        return 1.0
-    if units in ("dimensionless", "bytes_per_us", "ops_per_us"):
-        return -1.0
-    raise ValueError(units)
+    """A time per count (SI factor below 1) rises with the value: +1; a rate or a ratio falls: -1.
+    The factor is the Go vocabulary's (joint.unit_si)."""
+    return 1.0 if J.unit_si(units) < 1.0 else -1.0
 
 
 # ---------------------------------------------------------------------------------------------- pure analysis

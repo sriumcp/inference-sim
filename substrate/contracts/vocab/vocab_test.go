@@ -1,6 +1,9 @@
 package vocab
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestVocabulariesAreClosed pins each vocabulary's membership. A term added
 // upstream should require a deliberate change here, not appear by accident.
@@ -158,5 +161,23 @@ func TestProvenanceAsAFieldSource(t *testing.T) {
 	}
 	if _, err := Provenance("rumour").FieldSource(); err == nil {
 		t.Error("an unrecognized provenance was accepted as a source")
+	}
+}
+
+// Law: a unit with an SI factor is a valid unit, a time per count is 1e-6, a rate per microsecond
+// is 1e6, and an invalid unit has none.
+func TestUnitToSI(t *testing.T) {
+	for name, f := range UnitsToSI() {
+		if !Unit(name).Valid() {
+			t.Errorf("%s has an SI factor but is not a unit", name)
+		}
+		timeLike := strings.HasPrefix(name, "us_per")
+		switch {
+		case timeLike && f != 1e-6, strings.HasSuffix(name, "_per_us") && f != 1e6:
+			t.Errorf("%s: factor %g", name, f)
+		}
+	}
+	if _, ok := Unit("nonsense").ToSI(); ok {
+		t.Error("an unknown unit has an SI factor")
 	}
 }

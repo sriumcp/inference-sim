@@ -422,8 +422,8 @@ func run(args []string, w io.Writer) error {
 		// lint (X15), so the lint compares Python literals with the Go sets, not a copy.
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", " ")
-		return enc.Encode(map[string][]string{
-			"units": vocab.AllUnits(), "methods": vocab.AllMethods(), "scope_keys": vocab.AllScopeKeys(),
+		return enc.Encode(map[string]any{
+			"units": vocab.AllUnits(), "unit_si": vocab.UnitsToSI(), "methods": vocab.AllMethods(), "scope_keys": vocab.AllScopeKeys(),
 			"provenances": vocab.AllProvenances(), "source_kinds": vocab.AllSourceKinds(),
 			"source_roles": vocab.AllSourceRoles(), "licences": vocab.RedistributableLicences(),
 		})
