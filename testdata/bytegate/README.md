@@ -28,3 +28,15 @@ and state the diff, the reason and the price-change report in the pull request. 
 the change must carry a `Golden change:` line saying what moved and why; the `golden-change` workflow
 (`scripts/golden-change-check.sh`) fails a pull request that moves a golden without one. The pull
 request body is not read.
+
+## Provenance guard (rule R10)
+
+Goldens are regenerated on a branch with `-update`, so on their own they compare a branch only with itself.
+`approved_drift.yaml` lists every case whose standard-core Result differs from the upstream base
+(`git merge-base origin/main HEAD`) with the approved issue(s) that explain it. Run
+
+    BYTEGATE_PROVENANCE=1 go test -count=1 -timeout 20m ./internal/bytegate -run TestStandardCoreMatchesTheUpstreamBase
+
+to build the base in a temporary worktree and compare every case with it: a differing case that is not listed fails,
+and so does a listed case that no longer differs. `BYTEGATE_BASE=<commit>` names another base. No network is used.
+A case may use `@GATE@` for this directory (a workload spec in `workloads/`).

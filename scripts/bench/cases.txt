@@ -1,0 +1,27 @@
+single_1k1k|run --scenario llama-3.1-70b-instruct-h200-fp8-vllm-tp4.yaml --scenarios testdata/kernel/aisimulate --rate 20 --num-requests 2000 --prompt-tokens 1024 --prompt-tokens-min 1024 --prompt-tokens-max 1024 --prompt-tokens-stdev 0 --output-tokens 1024 --output-tokens-min 1024 --output-tokens-max 1024 --output-tokens-stdev 0
+single_1k8k|run --scenario llama-3.1-70b-instruct-h200-fp8-vllm-tp4.yaml --scenarios testdata/kernel/aisimulate --rate 5 --num-requests 500 --prompt-tokens 1024 --prompt-tokens-min 1024 --prompt-tokens-max 1024 --prompt-tokens-stdev 0 --output-tokens 8192 --output-tokens-min 8192 --output-tokens-max 8192 --output-tokens-stdev 0 --timeout -1
+conc256|run --scenario gpt-oss-120b-h100-fp4-vllm-tp2.yaml --scenarios examplescenarios --concurrency 256 --num-requests 3000
+cluster8|run --scenario gpt-oss-120b-h100-fp4-vllm-tp2-2node.yaml --scenarios examplescenarios --num-instances 8 --rate 80 --num-requests 4000
+pd_3p1d|run --scenario glm-5-h200-3p1d-ib.yaml --scenarios examplescenarios --rate 10 --num-requests 1000
+sglang|run --scenario qwen3.5-397b-a17b-b200-fp8-sglang-tp4.yaml --scenarios testdata/kernel/aisimulate --rate 10 --num-requests 1500
+mtp|run --scenario deepseek-v4-pro-b300-fp4-vllm-tp4-mtp2.yaml --scenarios examplescenarios --rate 8 --num-requests 1000
+quickstart|run --scenario deepseek-v4.1-flash-h100-tp8-dspark5.yaml --scenarios examplescenarios --rate 10 --num-requests 1000
+replay4|replay --trace-header @B@/traces/replay4.yaml --trace-data @B@/traces/replay4.csv --scenario gpt-oss-120b-h100-fp4-vllm-tp2-2node.yaml --scenarios examplescenarios --num-instances 4 --horizon 100000000000
+offload_hi|run --scenario deepseek-v4.1-flash-h100-tp8-dspark5.yaml --scenarios examplescenarios --concurrency 256 --num-requests 2000 --prompt-tokens 8192 --prompt-tokens-min 8192 --prompt-tokens-max 8192 --prompt-tokens-stdev 0 --output-tokens 512 --output-tokens-min 512 --output-tokens-max 512 --output-tokens-stdev 0
+smallkv|run --scenario smallkv.yaml --scenarios @B@/scen --concurrency 128 --num-requests 1500 --prompt-tokens 2048 --prompt-tokens-min 512 --prompt-tokens-max 4096 --prompt-tokens-stdev 600 --output-tokens 1024 --output-tokens-min 128 --output-tokens-max 2048 --output-tokens-stdev 300
+cluster16poll|run --scenario gpt-oss-4node.yaml --scenarios @B@/scen --num-instances 16 --rate 30 --num-requests 3000 --epp-scrape-jitter 7000
+replay_single_1k1k|replay --trace-header @W@/tr/single_1k1k.yaml --trace-data @W@/tr/single_1k1k.csv --scenario llama-3.1-70b-instruct-h200-fp8-vllm-tp4.yaml --scenarios testdata/kernel/aisimulate
+replay_conc256|replay --trace-header @W@/tr/conc256.yaml --trace-data @W@/tr/conc256.csv --scenario gpt-oss-120b-h100-fp4-vllm-tp2.yaml --scenarios examplescenarios
+replay_smallkv|replay --trace-header @W@/tr/smallkv.yaml --trace-data @W@/tr/smallkv.csv --scenario smallkv.yaml --scenarios @B@/scen
+dp2|run --scenario minimax-m2.5-b200-fp4-vllm-tp2-ep4-dp2.yaml --scenarios testdata/kernel/aisimulate --rate 10 --num-requests 600
+pp2|run --scenario llama70b-pp2.yaml --scenarios @B@/scen --rate 10 --num-requests 600
+hybrid|run --scenario granite-hybrid.yaml --scenarios @B@/scen --rate 20 --num-requests 1500
+lora|run --scenario gpt-oss-120b-h100-fp4-vllm-tp2.yaml --scenarios examplescenarios --rate 20 --num-requests 1500 --lora-config @B@/lora.yaml
+spec_mtp_c128|run --scenario deepseek-v4-pro-b300-fp4-vllm-tp4-mtp2.yaml --scenarios examplescenarios --concurrency 128 --num-requests 1500
+spec_glm_mtp3|run --scenario glm-5-h200-tp8-mtp3.yaml --scenarios testdata/scenarios --rate 10 --num-requests 1500 --speculative-acceptance-rate 0.7
+spec_sglang_eagle|run --scenario sglang-glm-eagle.yaml --scenarios testdata/bytegate/scenarios --speculative-thinking on --speculative-category coding --concurrency 128 --num-requests 1000
+spec_sglang_dpa|run --scenario glm-5.2-fp8-h200-sglang-dpa-eagle.yaml --scenarios testdata/kernel/sglang --speculative-acceptance-rate 0.7 --concurrency 128 --num-requests 1000
+dp2_c256|run --scenario minimax-m2.5-b200-fp4-vllm-tp2-ep4-dp2.yaml --scenarios testdata/kernel/aisimulate --concurrency 256 --num-requests 3000
+dp2_mtp_c128|run --scenario deepseek-v4-pro-b300-fp4-vllm-tp4-ep4-dp2-mtp-cfg1.yaml --scenarios testdata/kernel/direct --concurrency 128 --num-requests 1500 --speculative-acceptance-rate 0.7
+dp8_dspark|run --scenario deepseek-v4.1-flash-h100-2n-dep8-dspark5.yaml --scenarios testdata/scenarios --speculative-thinking on --speculative-category coding --concurrency 256 --num-requests 2000
+dp4_ext_c256|run --scenario ergo-mxfp8-gb200-dep4-tp4.yaml --scenarios testdata/scenarios/ergo --concurrency 256 --num-requests 3000

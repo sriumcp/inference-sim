@@ -58,3 +58,17 @@ sglang-dpattn-ep: run --scenario sglang-dsr1-h200-dpattn-ep.yaml --rate 8 --num-
 # the balls-in-bins estimate and its memos.
 moe-kv-events: run --scenario gpt-oss-120b-h100-fp4-vllm-tp2-kv-events.yaml --num-instances 2 --rate 20 --num-requests 60 --prefix-tokens 2048 --seed 6
 moe-bib: run --scenario minimax-m2.5-b200-fp4-vllm-tp2-ep4-dp2-bib.yaml --rate 4 --num-requests 30 --seed 2
+
+# The cases added with the provenance guard (internal/bytegate TestStandardCoreMatchesTheUpstreamBase), each
+# reaching a port-fidelity fix the cases above missed or only brushed. @GATE@ is this directory.
+# moe-conc256 and moe-sessions load gpt-oss's MXFP4 experts at a few hundred requests in flight, closed-loop
+# (--concurrency 256) and as open-loop multi-turn sessions (inference-sim#3184: backend selection and expert padding).
+# hybrid-gdn runs a gated-delta-net hybrid whose memory report states kv_blocks and the KV pool: a one-block shift
+# in the budget fails it (inference-sim#3175). nemotron3-relu2 prices ungated relu2 routed experts and replicated
+# latent projections (inference-sim#3186, #3179). sglang-dpattn above holds the attention-DP prefill padding
+# (inference-sim#3180). inference-sim#3176 and #3177 change only the layered core's tables, which the standard core
+# does not read, so no standard-core case can hold them.
+moe-conc256: run --scenario gpt-oss-120b-h100-fp4-vllm-tp2.yaml --concurrency 256 --num-requests 600 --prompt-tokens 512 --prompt-tokens-min 512 --prompt-tokens-max 512 --prompt-tokens-stdev 0 --output-tokens 128 --output-tokens-min 128 --output-tokens-max 128 --output-tokens-stdev 0 --seed 3
+moe-sessions: run --scenario gpt-oss-120b-h100-fp4-vllm-tp2.yaml --workload-spec @GATE@/workloads/sessions-load.yaml --seed 3
+hybrid-gdn: run --scenario qwen3.8-27b-h100-vllm-tp1.yaml --rate 8 --num-requests 40 --seed 3
+nemotron3-relu2: run --scenario nemotron-3-super-fp8-h100-vllm-tp8.yaml --rate 8 --num-requests 40 --seed 3
