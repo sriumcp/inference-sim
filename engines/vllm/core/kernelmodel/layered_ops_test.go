@@ -30,6 +30,7 @@ var roleOps = map[string][]string{
 // THEN each role's device and host sums equal round 3's ops' to 1e-9 (the experts' device time to
 // 5%: the routing is the exact expectation where round 3 averaged five draws).
 func TestLayeredRolesMatchTheRound3Ops(t *testing.T) {
+	round3Cublas(t)
 	roleParity(t, r3.Load(t), layeredScenarioDoc, roleOps, map[string]float64{plan.RoleExperts + " G": 0.05})
 }
 

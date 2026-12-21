@@ -52,6 +52,7 @@ pools:
 // a full graph the attention split ops' Python work rides on it (plan.HostActions.EagerAttention, the
 // FA3 path's counts), which round 3's Kimi recipe did not charge (kv_store has no host ops).
 func TestLayeredKimiRolesMatchTheRound3Ops(t *testing.T) {
+	round3Cublas(t)
 	round3Attributions(t)
 	roleParity(t, r3.LoadFile(t, "r3_kimi_k25_fixture.json.gz"), kimiScenarioDoc, kimiRoleOps,
 		map[string]float64{plan.RoleExperts + " G": 0.05, plan.RoleMLAKVWrite + " H": 100})

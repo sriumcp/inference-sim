@@ -1,0 +1,499 @@
+# PREREG3 amendment 9: the kernel-only layered θ refit with physical bands on bw_sm, t_launch and c_cta
+# (EXPERIMENTAL; not part of the embedded registry). Select it with
+#   --registry-overlay substrate/registry/experiments/invariance/theta/a9-physical
+# Written by r4fit/theta_a9.py fit; the embedded h200-r11a set is untouched (R10).
+kind: CoefficientSet
+name: h200-r11a
+coefficients:
+- eps_bf16:
+    value: 0.8716131170488973
+    units: dimensionless
+    method: measured
+    fitted: true
+    plausible:
+    - 0.3
+    - 1.0
+    scope:
+      hardware:
+      - h200
+    sources:
+    - kind: publication
+      cite: 'plausible band [0.3, 1.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA H200 Tensor Core GPU datasheet, https://www.nvidia.com/en-us/data-center/h200/ (HBM3e 4.8 TB/s;
+        dense BF16 989, FP8 1979, TF32 494 TFLOPS; NVLink 900 GB/s; PCIe Gen5); a fraction of peak is <= 1 by definition, >= 0.3 for any tensor GEMM the rows hold'
+      role: supporting
+    - kind: measured_case
+      role: primary
+      cite: 'substrate/registry/experiments/invariance/r4fit/results/theta-a9.json: the amendment-9 refit over the r11a sample (34,964 H200 kernel rows, 179 families)'
+    rationale: 'PREREG3 amendment 9 kernel-only refit (r4fit/theta_a9.py, r4fit/results/theta-a9.json): exp(theta) with theta = -0.1374 (log, SI).'
+- eps_fp8:
+    value: 0.8235604588315604
+    units: dimensionless
+    method: measured
+    fitted: true
+    plausible:
+    - 0.3
+    - 1.0
+    scope:
+      hardware:
+      - h200
+    sources:
+    - kind: publication
+      cite: 'plausible band [0.3, 1.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA H200 Tensor Core GPU datasheet, https://www.nvidia.com/en-us/data-center/h200/ (HBM3e 4.8 TB/s;
+        dense BF16 989, FP8 1979, TF32 494 TFLOPS; NVLink 900 GB/s; PCIe Gen5); <= 1 by definition'
+      role: supporting
+    - kind: measured_case
+      role: primary
+      cite: 'substrate/registry/experiments/invariance/r4fit/results/theta-a9.json: the amendment-9 refit over the r11a sample (34,964 H200 kernel rows, 179 families)'
+    rationale: 'PREREG3 amendment 9 kernel-only refit (r4fit/theta_a9.py, r4fit/results/theta-a9.json): exp(theta) with theta = -0.1941 (log, SI).'
+- eps_tf32:
+    value: 0.29838699533027824
+    units: dimensionless
+    method: measured
+    fitted: true
+    plausible:
+    - 0.15
+    - 1.0
+    scope:
+      hardware:
+      - h200
+    sources:
+    - kind: publication
+      cite: 'plausible band [0.15, 1.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA H200 Tensor Core GPU datasheet, https://www.nvidia.com/en-us/data-center/h200/ (HBM3e 4.8 TB/s;
+        dense BF16 989, FP8 1979, TF32 494 TFLOPS; NVLink 900 GB/s; PCIe Gen5); <= 1 by definition'
+      role: supporting
+    - kind: measured_case
+      role: primary
+      cite: 'substrate/registry/experiments/invariance/r4fit/results/theta-a9.json: the amendment-9 refit over the r11a sample (34,964 H200 kernel rows, 179 families)'
+    rationale: 'PREREG3 amendment 9 kernel-only refit (r4fit/theta_a9.py, r4fit/results/theta-a9.json): exp(theta) with theta = -1.2094 (log, SI).'
+- eps_cc:
+    value: 0.8870074402072402
+    units: dimensionless
+    method: measured
+    fitted: true
+    plausible:
+    - 0.3
+    - 1.0
+    scope:
+      hardware:
+      - h200
+    sources:
+    - kind: publication
+      cite: 'plausible band [0.3, 1.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA H200 Tensor Core GPU datasheet, https://www.nvidia.com/en-us/data-center/h200/ (HBM3e 4.8 TB/s;
+        dense BF16 989, FP8 1979, TF32 494 TFLOPS; NVLink 900 GB/s; PCIe Gen5) (FP32 67 TFLOPS); <= 1 by definition'
+      role: supporting
+    - kind: measured_case
+      role: primary
+      cite: 'substrate/registry/experiments/invariance/r4fit/results/theta-a9.json: the amendment-9 refit over the r11a sample (34,964 H200 kernel rows, 179 families)'
+    rationale: 'PREREG3 amendment 9 kernel-only refit (r4fit/theta_a9.py, r4fit/results/theta-a9.json): exp(theta) with theta = -0.1199 (log, SI).'
+- eps_mma2:
+    value: 0.39200546817358817
+    units: dimensionless
+    method: measured
+    fitted: true
+    plausible:
+    - 0.2
+    - 1.0
+    scope:
+      hardware:
+      - h200
+    sources:
+    - kind: publication
+      cite: 'plausible band [0.2, 1.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): Luo et al., Benchmarking and Dissecting the Nvidia Hopper GPU Architecture, arXiv:2402.13499 (Hopper
+        latency, L2 and DRAM throughput microbenchmarks); mma.sync runs below wgmma on Hopper, <= 1'
+      role: supporting
+    - kind: measured_case
+      role: primary
+      cite: 'substrate/registry/experiments/invariance/r4fit/results/theta-a9.json: the amendment-9 refit over the r11a sample (34,964 H200 kernel rows, 179 families)'
+    rationale: 'PREREG3 amendment 9 kernel-only refit (r4fit/theta_a9.py, r4fit/results/theta-a9.json): exp(theta) with theta = -0.9365 (log, SI).'
+- eta_hbm:
+    value: 0.8811148243083549
+    units: dimensionless
+    method: measured
+    fitted: true
+    plausible:
+    - 0.7
+    - 0.98
+    scope:
+      hardware:
+      - h200
+    sources:
+    - kind: publication
+      cite: 'plausible band [0.7, 0.98] (written before the round-4 joint fit, PREREG3 amendment 5.4): Luo et al., Benchmarking and Dissecting the Nvidia Hopper GPU Architecture, arXiv:2402.13499 (Hopper
+        latency, L2 and DRAM throughput microbenchmarks); NVIDIA H200 Tensor Core GPU datasheet, https://www.nvidia.com/en-us/data-center/h200/ (HBM3e 4.8 TB/s; dense BF16 989, FP8 1979, TF32 494 TFLOPS;
+        NVLink 900 GB/s; PCIe Gen5)'
+      role: supporting
+    - kind: measured_case
+      role: primary
+      cite: 'substrate/registry/experiments/invariance/r4fit/results/theta-a9.json: the amendment-9 refit over the r11a sample (34,964 H200 kernel rows, 179 families)'
+    rationale: 'PREREG3 amendment 9 kernel-only refit (r4fit/theta_a9.py, r4fit/results/theta-a9.json): exp(theta) with theta = -0.1266 (log, SI).'
+- sfu_rate:
+    value: 2171925.37681542
+    units: ops_per_us
+    method: measured
+    fitted: true
+    plausible:
+    - 1000000.0
+    - 4200000.0
+    scope:
+      hardware:
+      - h200
+    sources:
+    - kind: publication
+      cite: 'plausible band [1000000.0, 4200000.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): CUDA C++ Programming Guide, Arithmetic Instructions throughput table, compute capability
+        9.0, https://docs.nvidia.com/cuda/cuda-c-programming-guide/: 16 MUFU results/clk/SM x 132 SMs x 1.98 GHz = 4.18e6 ops/us'
+      role: supporting
+    - kind: measured_case
+      role: primary
+      cite: 'substrate/registry/experiments/invariance/r4fit/results/theta-a9.json: the amendment-9 refit over the r11a sample (34,964 H200 kernel rows, 179 families)'
+    rationale: 'PREREG3 amendment 9 kernel-only refit (r4fit/theta_a9.py, r4fit/results/theta-a9.json): exp(theta) with theta = 28.4066 (log, SI).'
+- bw_sm:
+    value: 253000.0000000003
+    units: bytes_per_us
+    method: measured
+    fitted: true
+    plausible:
+    - 30900.0
+    - 253000.0
+    scope:
+      hardware:
+      - h200
+    sources:
+    - kind: publication
+      role: supporting
+      cite: 'plausible band [30900, 253000] (PREREG3 amendment 9, before the refit): lower = eta*HBM/SMs with eta >= 0.85 (4.8 TB/s, NVIDIA H200 datasheet https://www.nvidia.com/en-us/data-center/h200/;
+        Luo et al. arXiv:2402.13499 ~91% achieved on H800), upper = the SM''s L1/LSU port 128 B/clk/SM (Luo et al. 124-128 B/clk/SM) at 1.98 GHz'
+    - kind: measured_case
+      role: primary
+      cite: 'substrate/registry/experiments/invariance/r4fit/results/theta-a9.json: the amendment-9 refit over the r11a sample (34,964 H200 kernel rows, 179 families)'
+    rationale: 'PREREG3 amendment 9 kernel-only refit (r4fit/theta_a9.py, r4fit/results/theta-a9.json): exp(theta) with theta = 26.2567 (log, SI).'
+- l2bw:
+    value: 10266425.225842034
+    units: bytes_per_us
+    method: assumed
+    fitted: false
+    plausible:
+    - 7000000.0
+    - 13400000.0
+    scope:
+      hardware:
+      - h200
+    rationale: 'L2-to-SM bandwidth, whole chip. Held at its prior median by the round-3 fit (posterior sd 0: no kernel row informs it): exp(theta) = exp(29.9599) in SI; prior and its source in breadth/launch.py
+      THETA.'
+    sources:
+    - kind: publication
+      cite: 'plausible band [7000000.0, 13400000.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): Luo et al., Benchmarking and Dissecting the Nvidia Hopper GPU Architecture, arXiv:2402.13499
+        (Hopper latency, L2 and DRAM throughput microbenchmarks): 4472 B/clk on 114 SMs, scaled to 132 SMs at 1.98 GHz = 10.27 TB/s, +-30%'
+      role: supporting
+    - kind: measured_case
+      cite: 'substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta
+        and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families'
+      role: primary
+- lat:
+    value: 0.21246606840318574
+    units: us_per_dependency
+    method: measured
+    fitted: true
+    plausible:
+    - 0.15
+    - 0.8
+    scope:
+      hardware:
+      - h200
+    sources:
+    - kind: publication
+      cite: 'plausible band [0.15, 0.8] (written before the round-4 joint fit, PREREG3 amendment 5.4): Luo et al., Benchmarking and Dissecting the Nvidia Hopper GPU Architecture, arXiv:2402.13499 (Hopper
+        latency, L2 and DRAM throughput microbenchmarks) (global memory latency ~ 480-600 cycles at 1.98 GHz)'
+      role: supporting
+    - kind: measured_case
+      role: primary
+      cite: 'substrate/registry/experiments/invariance/r4fit/results/theta-a9.json: the amendment-9 refit over the r11a sample (34,964 H200 kernel rows, 179 families)'
+    rationale: 'PREREG3 amendment 9 kernel-only refit (r4fit/theta_a9.py, r4fit/results/theta-a9.json): exp(theta) with theta = -15.3645 (log, SI).'
+- t_chain:
+    value: 0.13074392208891605
+    units: us_per_dependency
+    method: measured
+    fitted: true
+    plausible:
+    - 0.01
+    - 0.3
+    scope:
+      hardware:
+      - h200
+    sources:
+    - kind: publication
+      cite: 'plausible band [0.01, 0.3] (written before the round-4 joint fit, PREREG3 amendment 5.4): Luo et al., Benchmarking and Dissecting the Nvidia Hopper GPU Architecture, arXiv:2402.13499 (Hopper
+        latency, L2 and DRAM throughput microbenchmarks) (shared memory ~ 30 cycles; a barrier round ~ 100-300 cycles)'
+      role: supporting
+    - kind: measured_case
+      role: primary
+      cite: 'substrate/registry/experiments/invariance/r4fit/results/theta-a9.json: the amendment-9 refit over the r11a sample (34,964 H200 kernel rows, 179 families)'
+    rationale: 'PREREG3 amendment 9 kernel-only refit (r4fit/theta_a9.py, r4fit/results/theta-a9.json): exp(theta) with theta = -15.8500 (log, SI).'
+- c_cta:
+    value: 1.2000000000000008
+    units: us_per_wave
+    method: measured
+    fitted: true
+    plausible:
+    - 0.2
+    - 1.2
+    scope:
+      hardware:
+      - h200
+    sources:
+    - kind: publication
+      role: supporting
+      cite: 'plausible band [0.2, 1.2] (PREREG3 amendment 9, before the refit): CTA dispatch + one dependent DRAM load (prologue) + store drain (epilogue), ~2 DRAM round trips; Luo et al. arXiv:2402.13499
+        DRAM latency 478.8 clk = 0.24 us unloaded, up to 2.5x loaded'
+    - kind: measured_case
+      role: primary
+      cite: 'substrate/registry/experiments/invariance/r4fit/results/theta-a9.json: the amendment-9 refit over the r11a sample (34,964 H200 kernel rows, 179 families)'
+    rationale: 'PREREG3 amendment 9 kernel-only refit (r4fit/theta_a9.py, r4fit/results/theta-a9.json): exp(theta) with theta = -13.6332 (log, SI).'
+- t_launch:
+    value: 1.4999999999999998
+    units: us_per_launch
+    method: measured
+    fitted: true
+    plausible:
+    - 0.25
+    - 1.5
+    scope:
+      hardware:
+      - h200
+    sources:
+    - kind: publication
+      role: supporting
+      cite: 'plausible band [0.25, 1.5] (PREREG3 amendment 9, before the refit): NVIDIA, Getting Started with CUDA Graphs (https://developer.nvidia.com/blog/cuda-graphs/): 3.4 us per 2.9 us kernel in a
+        graph = 0.5 us per kernel, x0.5..x3 for chip/driver'
+    - kind: measured_case
+      role: primary
+      cite: 'substrate/registry/experiments/invariance/r4fit/results/theta-a9.json: the amendment-9 refit over the r11a sample (34,964 H200 kernel rows, 179 families)'
+    rationale: 'PREREG3 amendment 9 kernel-only refit (r4fit/theta_a9.py, r4fit/results/theta-a9.json): exp(theta) with theta = -13.4100 (log, SI).'
+- link_bw:
+    value: 337157.1274555295
+    units: bytes_per_us
+    method: measured
+    fitted: true
+    plausible:
+    - 200000.0
+    - 450000.0
+    scope:
+      hardware:
+      - h200
+    sources:
+    - kind: publication
+      cite: 'plausible band [200000.0, 450000.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA H200 Tensor Core GPU datasheet, https://www.nvidia.com/en-us/data-center/h200/ (HBM3e
+        4.8 TB/s; dense BF16 989, FP8 1979, TF32 494 TFLOPS; NVLink 900 GB/s; PCIe Gen5): NVLink 900 GB/s bidirectional = 450 GB/s per direction'
+      role: supporting
+    - kind: measured_case
+      role: primary
+      cite: 'substrate/registry/experiments/invariance/r4fit/results/theta-a9.json: the amendment-9 refit over the r11a sample (34,964 H200 kernel rows, 179 families)'
+    rationale: 'PREREG3 amendment 9 kernel-only refit (r4fit/theta_a9.py, r4fit/results/theta-a9.json): exp(theta) with theta = 26.5438 (log, SI).'
+- link_alpha:
+    value: 0.43483927305874115
+    units: us_per_hop
+    method: measured
+    fitted: true
+    plausible:
+    - 0.1
+    - 2.0
+    scope:
+      hardware:
+      - h200
+    sources:
+    - kind: publication
+      cite: 'plausible band [0.1, 2.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NCCL src/graph/tuning.cc at v2.21 (hwLat: NVLink and network base latencies per protocol), https://github.com/NVIDIA/nccl/blob/v2.21.5-1/src/graph/tuning.cc'
+      role: supporting
+    - kind: measured_case
+      role: primary
+      cite: 'substrate/registry/experiments/invariance/r4fit/results/theta-a9.json: the amendment-9 refit over the r11a sample (34,964 H200 kernel rows, 179 families)'
+    rationale: 'PREREG3 amendment 9 kernel-only refit (r4fit/theta_a9.py, r4fit/results/theta-a9.json): exp(theta) with theta = -14.6483 (log, SI).'
+- nvls_bw:
+    value: 337157.1274555295
+    units: bytes_per_us
+    method: measured
+    fitted: true
+    plausible:
+    - 200000.0
+    - 500000.0
+    scope:
+      hardware:
+      - h200
+    sources:
+    - kind: publication
+      cite: 'plausible band [200000.0, 500000.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA H200 Tensor Core GPU datasheet, https://www.nvidia.com/en-us/data-center/h200/ (HBM3e
+        4.8 TB/s; dense BF16 989, FP8 1979, TF32 494 TFLOPS; NVLink 900 GB/s; PCIe Gen5); NVLS (SHARP) bus bandwidth up to ~ 480 GB/s'
+      role: supporting
+    - kind: measured_case
+      role: primary
+      cite: 'substrate/registry/experiments/invariance/r4fit/results/theta-a9.json: the amendment-9 refit over the r11a sample (34,964 H200 kernel rows, 179 families)'
+    rationale: 'PREREG3 amendment 9 kernel-only refit (r4fit/theta_a9.py, r4fit/results/theta-a9.json): exp(theta) with theta = 26.5438 (log, SI).'
+- comm_bw_sm:
+    value: 335761.62211890786
+    units: bytes_per_us
+    method: measured
+    fitted: true
+    plausible:
+    - 10000.0
+    - 507000.0
+    scope:
+      hardware:
+      - h200
+    sources:
+    - kind: publication
+      cite: 'plausible band [10000.0, 507000.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA A100 Tensor Core GPU Architecture whitepaper (L1 load bandwidth 128 B/clk/SM), https://images.nvidia.com/aem-dam/en-zz/Solutions/data-center/nvidia-ampere-architecture-whitepaper.pdf;
+        as bw_sm'
+      role: supporting
+    - kind: measured_case
+      role: primary
+      cite: 'substrate/registry/experiments/invariance/r4fit/results/theta-a9.json: the amendment-9 refit over the r11a sample (34,964 H200 kernel rows, 179 families)'
+    rationale: 'PREREG3 amendment 9 kernel-only refit (r4fit/theta_a9.py, r4fit/results/theta-a9.json): exp(theta) with theta = 26.5397 (log, SI).'
+- pcie_bw:
+    value: 54398.368524492784
+    units: bytes_per_us
+    method: assumed
+    fitted: false
+    plausible:
+    - 30000.0
+    - 64000.0
+    scope:
+      hardware:
+      - h200
+    rationale: 'PCIe bandwidth per GPU. Held at its prior median by the round-3 fit (posterior sd 0: no kernel row informs it): exp(theta) = exp(24.7196) in SI; prior and its source in breadth/launch.py
+      THETA.'
+    sources:
+    - kind: publication
+      cite: 'plausible band [30000.0, 64000.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA H200 Tensor Core GPU datasheet, https://www.nvidia.com/en-us/data-center/h200/ (HBM3e
+        4.8 TB/s; dense BF16 989, FP8 1979, TF32 494 TFLOPS; NVLink 900 GB/s; PCIe Gen5): PCIe Gen5 x16 64 GB/s per direction'
+      role: supporting
+    - kind: measured_case
+      cite: 'substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta
+        and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families'
+      role: primary
+- pcie_alpha:
+    value: 1.9999267561498544
+    units: us_per_hop
+    method: assumed
+    fitted: false
+    plausible:
+    - 0.5
+    - 10.0
+    scope:
+      hardware:
+      - h200
+    rationale: 'one PCIe transfer step. Held at its prior median by the round-3 fit (posterior sd 0: no kernel row informs it): exp(theta) = exp(-13.1224) in SI; prior and its source in breadth/launch.py
+      THETA.'
+    sources:
+    - kind: publication
+      cite: 'plausible band [0.5, 10.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA H200 Tensor Core GPU datasheet, https://www.nvidia.com/en-us/data-center/h200/ (HBM3e 4.8 TB/s;
+        dense BF16 989, FP8 1979, TF32 494 TFLOPS; NVLink 900 GB/s; PCIe Gen5); PCIe DMA round trip 1-5 us'
+      role: supporting
+    - kind: measured_case
+      cite: 'substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta
+        and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families'
+      role: primary
+- p:
+    value: 5.390927079281557
+    units: dimensionless
+    method: measured
+    fitted: true
+    plausible:
+    - 1.0
+    - 32.0
+    scope:
+      hardware:
+      - h200
+    sources:
+    - kind: publication
+      cite: 'plausible band [1.0, 32.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): the waves form''s p-norm overlap exponent (1 = regimes add, large = max); modelling range, breadth/launch.py'
+      role: supporting
+    - kind: measured_case
+      role: primary
+      cite: 'substrate/registry/experiments/invariance/r4fit/results/theta-a9.json: the amendment-9 refit over the r11a sample (34,964 H200 kernel rows, 179 families)'
+    rationale: 'PREREG3 amendment 9 kernel-only refit (r4fit/theta_a9.py, r4fit/results/theta-a9.json): exp(theta) with theta = 1.6847 (log, SI).'
+- net_bw:
+    value: 49800.21150887966
+    units: bytes_per_us
+    method: measured
+    fitted: true
+    plausible:
+    - 30000.0
+    - 50000.0
+    scope:
+      hardware:
+      - h200
+      fabric:
+      - ib-400g
+    sources:
+    - kind: publication
+      cite: 'plausible band [30000.0, 50000.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA ConnectX-7 / NDR InfiniBand 400 Gb/s per port (50 GB/s per direction), https://www.nvidia.com/en-us/networking/infiniband-adapters/'
+      role: supporting
+    - kind: measured_case
+      role: primary
+      cite: 'substrate/registry/experiments/invariance/r4fit/results/theta-a9.json: the amendment-9 refit over the r11a sample (34,964 H200 kernel rows, 179 families)'
+    rationale: 'PREREG3 amendment 9 kernel-only refit (r4fit/theta_a9.py, r4fit/results/theta-a9.json): exp(theta) with theta = 24.6313 (log, SI).'
+- net_alpha:
+    value: 11.315165924530225
+    units: us_per_hop
+    method: measured
+    fitted: true
+    plausible:
+    - 1.0
+    - 20.0
+    scope:
+      hardware:
+      - h200
+      fabric:
+      - ib-400g
+    sources:
+    - kind: publication
+      cite: 'plausible band [1.0, 20.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NCCL src/graph/tuning.cc at v2.21 (hwLat: NVLink and network base latencies per protocol), https://github.com/NVIDIA/nccl/blob/v2.21.5-1/src/graph/tuning.cc;
+        NVIDIA ConnectX-7 / NDR InfiniBand 400 Gb/s per port (50 GB/s per direction), https://www.nvidia.com/en-us/networking/infiniband-adapters/'
+      role: supporting
+    - kind: measured_case
+      role: primary
+      cite: 'substrate/registry/experiments/invariance/r4fit/results/theta-a9.json: the amendment-9 refit over the r11a sample (34,964 H200 kernel rows, 179 families)'
+    rationale: 'PREREG3 amendment 9 kernel-only refit (r4fit/theta_a9.py, r4fit/results/theta-a9.json): exp(theta) with theta = -11.3894 (log, SI).'
+- t_host:
+    value: 6.908539016590043
+    units: us_per_launch
+    method: measured
+    fitted: true
+    plausible:
+    - 2.0
+    - 30.0
+    scope:
+      hardware:
+      - h200
+      host_cpu:
+      - x86
+    sources:
+    - kind: publication
+      cite: 'plausible band [2.0, 30.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA developer blog, Getting Started with CUDA Graphs, https://developer.nvidia.com/blog/cuda-graphs/
+        (per-kernel launch overhead a few us eager, lower in a graph); PyTorch op dispatch overhead 1-5 us (https://zeroentropy.dev/concepts/pytorch-internals/); bare CPython call 30-60 ns (https://pythonspeed.com/articles/python-extension-performance/)'
+      role: supporting
+    - kind: measured_case
+      role: primary
+      cite: 'substrate/registry/experiments/invariance/r4fit/results/theta-a9.json: the amendment-9 refit over the r11a sample (34,964 H200 kernel rows, 179 families)'
+    rationale: 'PREREG3 amendment 9 kernel-only refit (r4fit/theta_a9.py, r4fit/results/theta-a9.json): exp(theta) with theta = -11.8828 (log, SI).'
+- t_pyop:
+    value: 2.8981047951505636
+    units: us_per_host_op
+    method: measured
+    fitted: true
+    plausible:
+    - 0.5
+    - 15.0
+    scope:
+      hardware:
+      - h200
+      host_cpu:
+      - x86
+    sources:
+    - kind: publication
+      cite: 'plausible band [0.5, 15.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): PyTorch op dispatch overhead 1-5 us (https://zeroentropy.dev/concepts/pytorch-internals/); bare CPython
+        call 30-60 ns (https://pythonspeed.com/articles/python-extension-performance/)'
+      role: supporting
+    - kind: measured_case
+      role: primary
+      cite: 'substrate/registry/experiments/invariance/r4fit/results/theta-a9.json: the amendment-9 refit over the r11a sample (34,964 H200 kernel rows, 179 families)'
+    rationale: 'PREREG3 amendment 9 kernel-only refit (r4fit/theta_a9.py, r4fit/results/theta-a9.json): exp(theta) with theta = -12.7515 (log, SI).'

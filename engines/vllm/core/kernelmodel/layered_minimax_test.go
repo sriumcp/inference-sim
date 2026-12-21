@@ -33,6 +33,7 @@ var minimaxRoleOps = map[string][]string{
 // compared: the catalog graph has no rotary_dim (round 3 read 64 from config.json), so the
 // layered core rotates the full head dim.
 func TestLayeredMiniMaxRolesMatchTheRound3Ops(t *testing.T) {
+	round3Cublas(t)
 	roleParity(t, r3.LoadFile(t, "r3_minimax_m25_fixture.json.gz"), minimaxScenarioDoc, minimaxRoleOps,
 		map[string]float64{plan.RoleExperts + " G": 0.05, plan.RoleGateFP32 + " G": 0.10})
 }

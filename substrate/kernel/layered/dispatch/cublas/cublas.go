@@ -3,8 +3,10 @@
 // candidate order of phi; lowering/cublas_bf16.md) and its resolution, step/stepmodel.py
 // price_alts (the least G+H), at 88021c79a.
 
-// Package cublas is Layer 4 for cuBLAS(Lt)'s dense bf16 GEMM (F.linear): its heuristic is closed,
-// so the rule is the argmin at θ over the generic candidate space, what an autotuner picks.
+// Package cublas is Layer 4 for cuBLAS(Lt)'s dense bf16 GEMM (F.linear): its heuristic is closed.
+// At M <= SmallM the rule is the pinned cuBLAS's nvjet heuristic as its recorded launches show it
+// (nvjet.go: the argmin at θ cannot recover it there); above, the argmin at θ over the generic
+// candidate space, what an autotuner picks.
 //
 // Shape convention (dispatch.ProblemGEMM): M the rows (tokens), N the output features and K the
 // input features on this rank; In and Out plan.DtypeBF16; Flags bit 0 motifs.FlagGraph (the launch
@@ -56,8 +58,32 @@ func Candidates(k int64, dst []facts.Instance) []facts.Instance {
 	return dst
 }
 
-// Choose is the rule: the argmin at θ over Candidates(K).
+// Choose is the rule: at M <= SmallM, nvjet's small-M heuristic on the step's SMs; above, the
+// argmin at θ over Candidates(K) (Round3).
 func Choose(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
+	if q.Desc.Kind != dispatch.ProblemGEMM {
+		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s %s runs GEMMs, not problem kind %d", q.Row.Library, q.Row.Variant, q.Desc.Kind)
+	}
+	if s := &q.Desc.Shape; NvjetSmallM && s.M <= SmallM {
+		if q.Ctx.SMs <= 0 {
+			return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s %s at M %d needs the step's SMs, got %d", q.Row.Library, q.Row.Variant, s.M, q.Ctx.SMs)
+		}
+		return dispatch.NewKernelChoice(nvjetSmallM(s.M, s.N, s.K, int64(q.Ctx.SMs))), nil
+	}
+	return Round3(q, env)
+}
+
+// NvjetSmallM is the small-M rule (DECODE_GAP §16, the default): at M <= SmallM, cuBLAS's recorded
+// nvjet heuristic instead of round 3's argmin, which the θ of record (r11a) was fitted with. Round-3
+// parity tests turn it off.
+var NvjetSmallM = nvjetBuild != "0"
+
+// nvjetBuild turns NvjetSmallM off in an experiment build (-ldflags
+// "-X github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/cublas.nvjetBuild=0").
+var nvjetBuild string
+
+// Round3 is round 3's rule at every M: the argmin at θ over Candidates(K).
+func Round3(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
 	if q.Desc.Kind != dispatch.ProblemGEMM {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s %s runs GEMMs, not problem kind %d", q.Row.Library, q.Row.Variant, q.Desc.Kind)
 	}
@@ -66,9 +92,14 @@ func Choose(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) 
 }
 
 // Set is the rule keyed by both rows.
-func Set() rules.Set {
+func Set() rules.Set { return set(Choose) }
+
+// Round3Set is round 3's rule keyed by both rows: the parity tests' reference.
+func Round3Set() rules.Set { return set(Round3) }
+
+func set(r rules.Rule) rules.Set {
 	return rules.Set{ByRow: map[rules.RowKey]rules.Rule{
-		{Library: Library, Variant: Precompiled}: Choose,
-		{Library: Library, Variant: NVJet}:       Choose,
+		{Library: Library, Variant: Precompiled}: r,
+		{Library: Library, Variant: NVJet}:       r,
 	}}
 }
