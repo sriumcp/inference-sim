@@ -18,6 +18,13 @@ import (
 // its prompt (Computed >= PromptLen > 0), with no drafts, no prefix-cache lookup and no cached
 // tokens, which the engine's previous non-empty batch also ran. Which requests an engine calls
 // steady is its choice within that definition; it may list any of them in Reqs instead.
+//
+// An engine that keeps several batches in flight over disjoint requests (vLLM's batch queue under
+// pipeline parallelism, whose batches rotate through pp slots) states its batches in lanes: a
+// batch's Lane is its slot, and its previous batch is the previous non-empty batch of the same
+// lane, the one a request that decodes every pp steps ran last. An engine with one lane never
+// states one. A steady decoder under lanes also samples: it is past its prefill, so its token is
+// one a pipelined host waits on (a request still recomputing after a preemption is listed).
 
 // DeltaScheduler is an engine that can state a batch as a delta. ScheduleDelta is Schedule, except
 // that the returned Batch's Steady is set: Reqs lists only the batch's requests that are not
@@ -122,6 +129,10 @@ type SteadyDelta struct {
 	// Left are the previous batch's steady decoders that are not steady in this one, ascending.
 	// A request that left may still run in this batch, listed in Reqs.
 	Left []string
+	// Lane is the batch's lane (see above), zero for an engine with one. Joined and Left, and the
+	// steady set Count states, are the lane's: the change since the previous non-empty batch of
+	// the same lane. A lane other than zero states no Width above one.
+	Lane int
 	// Width is, for an engine that verifies drafts, the tokens each steady decoder runs: a verify
 	// of 1 + Width-1 drafts. Zero or one is the one-token decode above. Under a Width above one a
 	// steady decoder runs Width tokens with Width-1 drafts, and its Computed advances by what its
@@ -153,6 +164,9 @@ type SteadyTracker struct {
 	members []Scheduled    // the previous non-empty batch's steady decoders, as that batch ran them
 	index   map[string]int // ID -> position in members
 	width   int            // the members' width (SteadyDelta.Width), one for one-token decoders
+	// lanes are the trackers of the lanes other than zero, each reading its lane's batches as a
+	// tracker of its own reads an engine's.
+	lanes map[int]*SteadyTracker
 	// drafters is each request's verifies of drafts, listed or steady, and its acceptance carry
 	// (SteadyOutcome) after carried of them: replayed when a result first reads it.
 	drafters map[string]*drafterCarry
@@ -207,6 +221,24 @@ func (t *SteadyTracker) Batch(b Batch) (full Batch, steady []string, err error) 
 		return b, nil, nil
 	}
 	d := b.Steady
+	if d.Lane != 0 && (len(b.Reqs) > 0 || d.Count > 0) {
+		if d.Lane < 0 || d.Width > 1 {
+			return Batch{}, nil, fmt.Errorf("steady delta: lane %d states width %d", d.Lane, d.Width)
+		}
+		if t.lanes == nil {
+			t.lanes = map[int]*SteadyTracker{}
+		}
+		lt := t.lanes[d.Lane]
+		if lt == nil {
+			lt = &SteadyTracker{}
+			t.lanes[d.Lane] = lt
+		}
+		d0 := *d
+		d0.Lane = 0
+		b0 := b
+		b0.Steady = &d0
+		return lt.Batch(b0)
+	}
 	if len(b.Reqs) == 0 && d.Count == 0 {
 		// An empty batch: the previous non-empty batch stays the reference.
 		if len(d.Joined) > 0 || len(d.Left) > 0 {

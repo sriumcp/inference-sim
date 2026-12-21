@@ -25,9 +25,14 @@ import (
 type deltaState struct {
 	// on is set by the first ScheduleDelta: the engine is driven by deltas for its life.
 	on bool
-	// prev is the previous non-empty batch's steady decoders; prevID that batch's ID.
+	// prev is the previous non-empty batch's steady decoders; prevID that batch's ID. Under
+	// pipeline stages the batches rotate through pp lanes (engine.SteadyDelta.Lane): prev and
+	// prevID are those of the lane the batch being built is in (lane), and slots keep the other
+	// lanes', swapped in by enter.
 	prev   []*reqState
 	prevID engine.BatchID
+	lane   int
+	slots  []laneSlot
 	// cur collects this batch's steady decoders; next is the batch's sequence number, seq the
 	// last one given (the engine's batch IDs skip batches that run nothing).
 	cur       []*reqState
@@ -47,6 +52,22 @@ type deltaState struct {
 	// their drafter's pass of draftWidth rows (kernel.DraftTotaler); width is one otherwise.
 	specOn            bool
 	width, draftWidth int
+}
+
+// laneSlot is a lane's previous batch and its steady decoders, while another lane's batch is built.
+type laneSlot struct {
+	prev   []*reqState
+	prevID engine.BatchID
+}
+
+// enter makes lane the one the next batch is built in.
+func (d *deltaState) enter(lane int) {
+	if lane == d.lane || len(d.slots) == 0 {
+		return
+	}
+	d.slots[d.lane] = laneSlot{d.prev, d.prevID}
+	d.prev, d.prevID = d.slots[lane].prev, d.slots[lane].prevID
+	d.lane = lane
 }
 
 // DraftTotalsPricer is a TotalsPricer whose cost model prices verifies by width totals with their
@@ -97,14 +118,21 @@ type TotalsPricer interface {
 	StepFLOPsTotals(b engine.Batch, d *kernel.DecodeTotals) float64
 }
 
+// StageTotalsPricer is a Pricer that splits a batch's price by pipeline stage (StagePricer) with
+// its steady decoders stated by totals, as StageTimes splits it with them listed.
+type StageTotalsPricer interface {
+	StageTimesTotals(b engine.Batch, d *kernel.DecodeTotals) []engine.Duration
+}
+
 // DeltaReady implements engine.DeltaGate: the engine offers deltas when its cost model prices
-// steady decoders from totals and its steps are not split into pipeline stages (whose requests a
-// simulator reads one by one). It is DeltaRefusal's "".
+// steady decoders from totals, and under pipeline stages splits them by stage too (their batches
+// are stated in lanes). It is DeltaRefusal's "".
 func (e *Engine) DeltaReady() bool { return e.DeltaRefusal() == "" }
 
 // The engine's delta refusals (engine.DeltaRefuser), each a fixed sentence.
 const (
-	RefusePipeline       = "vllm: pipeline stages (pp > 1): the host reads each stage's requests"
+	RefusePipelineSpec   = "vllm: pipeline stages (pp > 1) with speculative decoding: the verifies' lanes are not stated by deltas"
+	RefuseNoStageTotals  = "vllm: pipeline stages (pp > 1) and the cost model splits no step by stage from totals (StageTotalsPricer)"
 	RefuseSpecNotOptedIn = "vllm: speculative decoding and the host does not read steady drafters (SetSpeculativeDeltas)"
 	RefuseNoDraftTotals  = "vllm: speculative decoding and the cost model prices no drafter from width totals (DraftTotalsPricer)"
 	RefuseDraftAsPlain   = "vllm: speculative decoding and the cost model prices verifies as plain decoders, not drafter width totals"
@@ -121,7 +149,12 @@ var (
 // DeltaRefusal implements engine.DeltaRefuser: why the engine offers no deltas, "" when it does.
 func (e *Engine) DeltaRefusal() string {
 	if e.pp > 1 {
-		return RefusePipeline
+		if e.specTokens > 0 {
+			return RefusePipelineSpec
+		}
+		if _, ok := e.pricer.(StageTotalsPricer); !ok {
+			return RefuseNoStageTotals
+		}
 	}
 	if e.specTokens > 0 {
 		if !e.delta.specOn {
@@ -213,6 +246,9 @@ func (e *Engine) ScheduleDelta(now engine.Time) (engine.Batch, error) {
 func (e *Engine) startDeltas() {
 	e.delta.on = true
 	e.delta.width = 1
+	if e.pp > 1 {
+		e.delta.slots = make([]laneSlot, e.pp)
+	}
 	if dp, bounds, ok := e.draftPricer(); ok {
 		e.delta.bounds, e.delta.priced = bounds, true
 		e.delta.width, e.delta.draftWidth = 1+e.specTokens, dp.DraftWidth()
@@ -262,7 +298,8 @@ var (
 func (d *deltaState) steadyEntry(sc engine.Scheduled, st *reqState, real bool) bool {
 	w := max(d.width, 1)
 	return st != nil && d.prevID != 0 && st.inBatch == d.prevID && sc.Tokens == w && sc.Drafts == w-1 &&
-		(w == 1 || real) && sc.CachedTokens == 0 && !sc.PrefixLookup && sc.PromptLen > 0 && sc.Computed >= sc.PromptLen
+		(w == 1 || real) && sc.CachedTokens == 0 && !sc.PrefixLookup && sc.PromptLen > 0 && sc.Computed >= sc.PromptLen &&
+		(len(d.slots) == 0 || sc.Computed >= st.prefillLen)
 }
 
 // verifies steps the acceptance carry of every verify of completed batch pb, in the batch's
@@ -294,7 +331,8 @@ func (d *deltaState) verifies(pb pendingBatch, o engine.Outcome, reqs map[string
 }
 
 // begin starts a batch of n entries.
-func (d *deltaState) begin(n int) {
+func (d *deltaState) begin(n, lane int) {
+	d.enter(lane)
 	d.seq++
 	d.next = d.seq
 	d.cur = d.cur[:0]
@@ -355,7 +393,7 @@ func (d *deltaState) add(i int, sc engine.Scheduled, st *reqState, real bool, jo
 // finish states the batch's Steady from the decoders add collected, and makes the batch the
 // previous one when it runs anything.
 func (d *deltaState) finish(b *engine.Batch, joined []engine.Scheduled) {
-	delta := &engine.SteadyDelta{Count: len(d.cur), Joined: joined}
+	delta := &engine.SteadyDelta{Count: len(d.cur), Joined: joined, Lane: d.lane}
 	if d.width > 1 {
 		delta.Width = d.width
 	}

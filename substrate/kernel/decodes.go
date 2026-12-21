@@ -50,7 +50,9 @@ func (k *Kernel) DraftDecodeBounds() (bounds []kernel.DecodeBound, ok bool) {
 
 func (k *Kernel) initDecodeBounds() {
 	k.decodes = decodeBoundsState{drafting: k.speculating}
-	if k.layout.DCP > 1 || k.layout.PCP > 1 || k.layout.PP > 1 || k.adaptive != nil {
+	if k.layout.DCP > 1 || k.layout.PCP > 1 || k.adaptive != nil {
+		// Pipeline stages (PP > 1) price from totals: every stage reads the one step shape
+		// (stagedStepTime), and the stages' layers are the plan's, split.
 		return
 	}
 	d := k.plan.Draft

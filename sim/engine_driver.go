@@ -277,7 +277,10 @@ type driverReq struct {
 	// stints are the request's runs as a steady decoder of delta batches not yet written to the
 	// fields above (settle), by the driver's batch sequence number (deltaDriver), oldest first;
 	// settled is the first sequence number not yet written.
-	stints     []steadyStint
+	stints []steadyStint
+	// past are the last two stints that ended and were written, kept for steadyMember: a free
+	// asks whether the request ran as a steady decoder in a batch of the last pp runner steps.
+	past       [2]steadyStint
 	settled    int
 	lookedUp   bool // its first admission's prefix-cache lookup is recorded
 	prefillLeg bool // the prefill leg of a push-model pair: it ends with its transfer, not as a client response
@@ -312,6 +315,11 @@ type deltaDriver struct {
 	// widths[q] is batch q's steady width (engine.SteadyDelta.RowWidth): above one, its steady
 	// decoders verified drafts and each emitted one token plus those its carry accepted.
 	widths []int32
+	// laneOf[q] is batch q's lane (engine.SteadyDelta.Lane), kept once an engine states a lane
+	// other than zero (multi): a pipelined engine's batches rotate through lanes, and a steady
+	// decoder runs the batches of its own lane only.
+	laneOf []uint8
+	multi  bool
 	// rule is the acceptance rule every delta batch's outcome states (engine.Outcome.Steady).
 	rule engine.SteadyOutcome
 	// grouped is set on every driver of a data-parallel group whose leader steps the group by
@@ -324,7 +332,10 @@ type deltaDriver struct {
 
 // steadyStint is a run of a request's steady entries: the delta batches from..to-1 (to is
 // openStint while the run lasts).
-type steadyStint struct{ from, to int }
+type steadyStint struct {
+	from, to int
+	lane     uint8
+}
 
 const openStint = math.MaxInt
 
@@ -339,7 +350,10 @@ func (d *EngineDriver) deltas() bool {
 		if d.leader == nil && len(d.members) == 0 {
 			// NewEngineDriver refused an engine with half the capability.
 			d.delta.s, d.delta.c, _ = engine.Deltas(d.eng)
-			if d.delta.s == nil {
+			if !deltasEnabled {
+				d.delta.s, d.delta.c = nil, nil
+				d.fp.refusal = RefusalDeltasOff
+			} else if d.delta.s == nil {
 				d.fp.refusal = engine.DeltaRefusal(d.eng)
 			}
 		}
@@ -368,28 +382,49 @@ func (d *EngineDriver) issue(b engine.Batch, now int64) int {
 	if b.Steady == nil {
 		panic(fmt.Sprintf("engine driver: ScheduleDelta at %d returned a batch without Steady", now))
 	}
+	lane := uint8(b.Steady.Lane)
+	if b.Steady.Lane < 0 || b.Steady.Lane > math.MaxUint8 {
+		panic(fmt.Sprintf("engine driver: batch %d states lane %d", b.ID, b.Steady.Lane))
+	}
+	if lane != 0 && !d.delta.multi {
+		d.delta.multi = true
+		d.delta.laneOf = make([]uint8, seq)
+	}
+	if d.delta.multi {
+		d.delta.laneOf = append(d.delta.laneOf, lane)
+	}
 	for _, id := range b.Steady.Left {
 		r := d.reqs[id]
 		if r == nil {
 			continue // dropped while steady
 		}
-		n := len(r.stints)
-		if n == 0 || r.stints[n-1].to != openStint {
+		i := openStintOf(r, lane)
+		if i < 0 {
 			panic(fmt.Sprintf("engine driver: batch %d: %s left the steady decoders it was not among", b.ID, id))
 		}
-		r.stints[n-1].to = seq
+		r.stints[i].to = seq
 	}
 	for _, sc := range b.Steady.Joined {
 		r := d.reqs[sc.ID]
 		if r == nil {
 			continue
 		}
-		if n := len(r.stints); n > 0 && r.stints[n-1].to == openStint {
+		if openStintOf(r, lane) >= 0 {
 			panic(fmt.Sprintf("engine driver: batch %d: %s joined the steady decoders it was among", b.ID, sc.ID))
 		}
-		r.stints = append(r.stints, steadyStint{from: seq, to: openStint})
+		r.stints = append(r.stints, steadyStint{from: seq, to: openStint, lane: lane})
 	}
 	return seq
+}
+
+// openStintOf is the index of r's open stint in lane, -1 when it has none.
+func openStintOf(r *driverReq, lane uint8) int {
+	for i := len(r.stints) - 1; i >= 0; i-- {
+		if r.stints[i].to == openStint && r.stints[i].lane == lane {
+			return i
+		}
+	}
+	return -1
 }
 
 // completeBatch is the engine's result for a batch scheduleBatch returned: a delta when the batch
@@ -462,24 +497,44 @@ func (d *EngineDriver) view(r *driverReq) {
 // settle writes r's steady steps in batches before seq: each a one-token decode step, written as
 // apply writes one (a run of one-token steps, flushRun).
 func (d *EngineDriver) settle(r *driverReq, seq int) {
-	for len(r.stints) > 0 {
-		st := r.stints[0]
+	keep := r.stints[:0]
+	for _, st := range r.stints {
 		from, to := max(st.from, r.settled), min(st.to, seq)
 		if to > from {
-			d.cover(r, from, to)
-			r.settled = to
+			d.cover(r, st.lane, from, to)
 		}
 		if st.to > seq {
-			return
+			keep = append(keep, st)
+		} else {
+			r.past[0], r.past[1] = r.past[1], st
 		}
-		r.stints = r.stints[1:]
 	}
-	r.stints = nil
+	clear(r.stints[len(keep):])
+	r.stints = keep
+	if len(keep) == 0 {
+		r.stints = nil
+	}
+	r.settled = max(r.settled, seq)
+}
+
+// steadyMember reports whether r ran as a steady decoder in the delta batch seq, which is in lane.
+func (d *EngineDriver) steadyMember(r *driverReq, seq int, lane uint8) bool {
+	in := func(st steadyStint) bool { return st.lane == lane && st.from <= seq && seq < st.to }
+	for _, st := range r.stints {
+		if in(st) {
+			return true
+		}
+	}
+	return in(r.past[0]) || in(r.past[1])
 }
 
 // cover writes delta batches from..to-1 as r's one-token decode steps. They are applied in order,
 // one endLog entry each, so their entries are consecutive.
-func (d *EngineDriver) cover(r *driverReq, from, to int) {
+func (d *EngineDriver) cover(r *driverReq, lane uint8, from, to int) {
+	if d.delta.multi {
+		d.coverLane(r, lane, from, to)
+		return
+	}
 	e0, k := d.delta.ends[from], to-from
 	if d.delta.ends[to-1] != e0+k-1 {
 		panic("engine driver: delta batches without consecutive step ends")
@@ -526,6 +581,24 @@ func (d *EngineDriver) cover(r *driverReq, from, to int) {
 	r.resumed = false
 	r.lastEnd = d.endLog[e0+k-1]
 	r.emitted += k
+}
+
+// coverLane is cover for an engine whose batches rotate through lanes: r's steady steps are the
+// batches of its lane in from..to-1, which are not consecutive, each written as apply writes a
+// one-token decode step.
+func (d *EngineDriver) coverLane(r *driverReq, lane uint8, from, to int) {
+	if d.cfg.ResumeGapFromLastToken && r.resumed {
+		panic(fmt.Sprintf("engine driver: %s resumed as a steady decoder", r.req.ID))
+	}
+	for q := from; q < to; q++ {
+		if d.delta.laneOf[q] != lane {
+			continue
+		}
+		if d.delta.widths[q] > 1 {
+			panic(fmt.Sprintf("engine driver: batch %d states steady drafters in lane %d", q, lane))
+		}
+		d.decodeStep(r, d.delta.ends[q], 1)
+	}
 }
 
 // wide reports whether any of delta batches from..to-1 ran steady drafters (a width above one).
@@ -581,6 +654,13 @@ func (d *EngineDriver) decodeStep(r *driverReq, cur, k int) {
 type stagedBatch struct {
 	reqs, freed map[string]bool
 	end         int64
+	// A delta batch states its steady decoders by count, not by name (reqs lists the others):
+	// each one samples, so the runner step waits on the batch's token for as long as one of them
+	// is live. steadyN is how many it ran, seq and lane name the batch (steadyMember), and
+	// steadyDead the ones a schedule freed since (freeSteady).
+	steadyN, seq int
+	lane         uint8
+	steadyDead   map[string]bool
 }
 
 // NewEngineDriver wraps an engine for the host's event loop. When the engine is Planned and its
@@ -1299,7 +1379,29 @@ func (d *EngineDriver) ppWait(pp int) int64 {
 			return prev.end
 		}
 	}
+	if prev.steadyN > len(prev.steadyDead) {
+		return prev.end
+	}
 	return 0
+}
+
+// freeSteady records that request id is freed (preempted, or finished since the schedule before):
+// every runner step of the last pp that ran it as a steady decoder no longer waits on its token.
+func (d *EngineDriver) freeSteady(id string) {
+	r := d.reqs[id]
+	if r == nil {
+		return
+	}
+	for i := range d.recentStages {
+		sb := &d.recentStages[i]
+		if sb.steadyN == 0 || sb.steadyDead[id] || !d.steadyMember(r, sb.seq, sb.lane) {
+			continue
+		}
+		if sb.steadyDead == nil {
+			sb.steadyDead = map[string]bool{}
+		}
+		sb.steadyDead[id] = true
+	}
 }
 
 // noteStaged records a runner step scheduled through the pipeline and when it leaves the last
@@ -1333,12 +1435,19 @@ func (d *EngineDriver) noteStaged(b engine.Batch, end int64, pp int) {
 			ids[s.ID] = true
 		}
 	}
-	d.pushStage(stagedBatch{reqs: ids, end: end}, b.Preempted, pp)
+	sb := stagedBatch{reqs: ids, end: end}
+	if b.Steady != nil && b.Steady.Count > 0 {
+		sb.steadyN, sb.seq, sb.lane = b.Steady.Count, d.delta.issued-1, uint8(b.Steady.Lane)
+	}
+	d.pushStage(sb, b.Preempted, pp)
 }
 
 // pushStage appends one runner step, with the requests its schedule preempted and those finished
 // since the schedule before, keeping the last pp.
 func (d *EngineDriver) pushStage(sb stagedBatch, preempted []string, pp int) {
+	for _, id := range preempted {
+		d.freeSteady(id)
+	}
 	if len(preempted) > 0 || len(d.freedPending) > 0 {
 		sb.freed = d.freedPending
 		if sb.freed == nil {
@@ -1387,6 +1496,7 @@ func (d *EngineDriver) noteFreed(id string) {
 	if d.stageFreeAt == nil {
 		return
 	}
+	d.freeSteady(id)
 	if d.freedPending == nil {
 		d.freedPending = map[string]bool{}
 	}

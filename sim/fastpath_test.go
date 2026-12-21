@@ -8,10 +8,11 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
 )
 
-// unstatedGate declines deltas (pipeline stages) and states no reason: a DeltaRefuser whose
-// DeltaRefusal says nothing.
+// unstatedGate declines deltas and states no reason: a DeltaRefuser whose DeltaRefusal says
+// nothing.
 type unstatedGate struct{ *enginetest.DeltaFIFO }
 
+func (unstatedGate) DeltaReady() bool     { return false }
 func (unstatedGate) DeltaRefusal() string { return "" }
 
 func fastPathRun(t *testing.T, eng engine.Engine, within WindowGate) *EngineDriver {
@@ -58,6 +59,19 @@ func TestFastPath_StepsAndRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	staged3, err := enginetest.NewDeltaFIFO(fifoCfg(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A delta engine split into pipeline stages states its batches in lanes: every pass is a delta.
+	stagedFull, err := enginetest.NewFIFO(fifoCfg(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sf, sd := fastPathRun(t, stagedFull, nil).FastPath(), fastPathRun(t, staged, nil).FastPath()
+	if sd.DeltaSteps != sf.FullSteps || sd.FullSteps != 0 || len(sd.Refusals) != 0 {
+		t.Fatalf("staged: %d delta/%d full steps and refusals %v, the full engine %d steps", sd.DeltaSteps, sd.FullSteps, sd.Refusals, sf.FullSteps)
+	}
 	fr := fastPathRun(t, full, nil).FastPath()
 	dr := fastPathRun(t, delta, nil).FastPath()
 	if fr.FullSteps == 0 || fr.DeltaSteps != 0 || dr.DeltaSteps != fr.FullSteps || dr.FullSteps != 0 {
@@ -71,7 +85,7 @@ func TestFastPath_StepsAndRefusals(t *testing.T) {
 		want string
 	}{
 		"no capability": {fr, engine.RefusalNoCapability},
-		"stages":        {fastPathRun(t, staged, nil).FastPath(), enginetest.RefuseStages},
+		"stated":        {fastPathRun(t, statedGate{staged3}, nil).FastPath(), statedGateReason},
 		"unstated":      {fastPathRun(t, unstatedGate{staged2}, nil).FastPath(), engine.RefusalUnstated},
 	} {
 		if c.r.DeltaSteps != 0 || c.r.FullSteps == 0 {
@@ -82,6 +96,14 @@ func TestFastPath_StepsAndRefusals(t *testing.T) {
 		}
 	}
 }
+
+// statedGate is a delta engine that declines for a reason it states.
+type statedGate struct{ *enginetest.DeltaFIFO }
+
+const statedGateReason = "test: a configuration the engine states no deltas for"
+
+func (statedGate) DeltaReady() bool     { return false }
+func (statedGate) DeltaRefusal() string { return statedGateReason }
 
 // TestFastPath_EveryWindowEndsForAReason is the window accounting's conservation law. GIVEN a run
 // stepped by ProcessNextEventWithin under a host gate that allows some events and refuses others,
