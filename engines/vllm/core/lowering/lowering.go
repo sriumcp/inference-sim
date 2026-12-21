@@ -1136,6 +1136,9 @@ func expertsKernel(g *model.Graph, c *lowerContext, stated string) (plan.KernelI
 	if trtllmMXFP4Experts(g, c, stated) {
 		return plan.ExpertsFlashInferTRTLLMMXFP4, nil
 	}
+	if name := mxfp4Experts(g, c, stated); name != "" {
+		return plan.KernelImpl{Library: name}, nil
+	}
 	if name, ok := statedMXExperts(g, c, stated); ok {
 		return plan.KernelImpl{Library: name}, nil
 	}

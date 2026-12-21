@@ -431,12 +431,14 @@ named_deviations:
         reason: "VLLM_USE_BREAKABLE_CUDAGRAPH has no knob (fields.json: not_modelled, write_as none)"
         gap: "optional env VLLM_USE_BREAKABLE_CUDAGRAPH in the vLLM port (default unset: today's behaviour); inference-sim/inference-sim#2611"
         translated: [env.VLLM_USE_BREAKABLE_CUDAGRAPH]   # server.log "Auto-enabling VLLM_USE_BREAKABLE_CUDAGRAPH=1" (vllm.py:1128)
+  # The MXFP4 MoE backend is expressible: at the pin moe_backend 'auto' on SM90 selects Humming for these experts
+  # (oracle/mxfp4.py:501-526, humming/priority.py:9,23@3b3ffc97), the runs (v0.21.0, v0.25.1) logged Marlin, so the
+  # translator states moe_backend=marlin from the server log (cmd/score_manifest.go crossCheckBackends).
   - id_regex: '^ix-deepseek-v4-pro-'
     unexpressed:
-      - note: "MoE kernel: Marlin MXFP4 experts ('Using MARLIN Mxfp4 MoE backend'; v0.25.1 'Using MarlinExperts') and FlashInferFp8DeepGEMMDynamicBlockScaledKernel for FP8 linears"
+      - note: "FlashInferFp8DeepGEMMDynamicBlockScaledKernel for FP8 linears"
         class: unexpressible
-        reason: "without the server log the MoE backend is not translated"
-        translated: [backend.moe]
+        reason: "no knob selects the FP8 linear kernel"
   - id_regex: '^ix-gpt-oss-120b-'
     unexpressed:
       - note: "MoE kernel: Marlin MXFP4 ('Using MARLIN Mxfp4 MoE backend', set by VLLM_MXFP4_USE_MARLIN=1)"

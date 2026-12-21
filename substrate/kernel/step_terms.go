@@ -313,7 +313,8 @@ func (k *Kernel) recurrentSeconds(l *price.PlannedLayer, s *stepShape) float64 {
 // pads to 3,072 and its 1,440 at TP2 to 1,536: 13.8% more expert weight and work a rank holds.
 // COVERAGE LIMIT: the CUTLASS and DeepGEMM MXFP4 backends round the hidden size to 128 rather
 // than 256, and the FlashInfer EP megakernel and b12x do not pad; this kernel does not know
-// which backend the engine picked, and prices the Marlin and TRTLLM rule.
+// which backend the engine picked unless the plan states it (MoE.Experts: humming or triton round to 64
+// with the hidden size unpadded), and prices the Marlin and TRTLLM rule otherwise.
 //
 // NVFP4, on a part without a four-bit peak: Marlin W4A16 pads each tensor-parallel slice's
 // intermediate width up to a multiple of 128 (oracle/mxfp4.py:1002-1007@3b3ffc97): at TP8,
@@ -331,6 +332,12 @@ func (k *Kernel) expertPadding(l *price.PlannedLayer) float64 {
 		hidden := l.ExpertFLOPsPerTokenPerExpert / (2 * float64(max(l.ExpertMatrices, 1)) * float64(l.ExpertInner))
 		if hidden <= 0 {
 			return 1
+		}
+		switch k.low.MoE.Experts.Library {
+		case "humming", "triton":
+			// HUMMING and the OAI TRITON backend take mxfp4_round_up_hidden_size_and_intermediate_size's
+			// final branch: the intermediate to 64, the hidden size as it is (oracle/mxfp4.py:1056-1057@3b3ffc97).
+			return up(slice, 64) / slice
 		}
 		return up(slice, 128) * up(hidden, 256) / (slice * hidden)
 	case model.DTypeNVFP4:
