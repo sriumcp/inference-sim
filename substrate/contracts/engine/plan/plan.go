@@ -1133,6 +1133,7 @@ var ForwardRoles = []string{
 	RoleEagerHost, RoleMLAAttentionQV, RoleGreedySampler, RoleMoEDispatch, RoleMoECombine,
 	RoleGDNCore, RoleGDNStream,
 	RoleDPGather, RoleDPScatter,
+	RoleMamba2Core, RoleMamba2Norm,
 }
 
 // The Forward roles.
@@ -1195,6 +1196,14 @@ const (
 	// graphed step gathers by all-reduce rather than all-gather (0: no bound).
 	RoleDPGather  = "dp_gather"
 	RoleDPScatter = "dp_scatter"
+	// The Mamba2 family (Mamba2 mixer layers: Nemotron-H). RoleMamba2Core is the mixer's core between
+	// in_proj and the gated norm: the causal conv and the selective state space (decode: the conv update
+	// and the state update; prefill: the conv and the chunked scan), with Shape Heads the heads, HeadDim
+	// the head dim, KVHeads the groups, M the state size, N the conv channels, K the conv width and
+	// Window the chunk size, all on this rank. RoleMamba2Norm is the gated RMSNorm over the mixer's
+	// output (Shape N the group width, K the groups on this rank).
+	RoleMamba2Core = "mamba2_core"
+	RoleMamba2Norm = "mamba2_norm"
 )
 
 // HostCount is a number of host actions by class (EXPERIMENTAL, DESIGN_R4 Layer 6 and
