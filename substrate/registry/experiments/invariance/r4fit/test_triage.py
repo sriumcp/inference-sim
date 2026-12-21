@@ -154,6 +154,10 @@ class Regime(unittest.TestCase):
         Jt = {k: -v for k, v in J.items()}
         dt = T.directions_of(T.time_shares(Jt, signs, T.TPUT))
         self.assertAlmostEqual(T.host_share(dt), 0.7)
+        # SGLang's rates flip the same way; its latencies do not
+        for m in ("output_throughput", "input_throughput"):
+            self.assertAlmostEqual(T.host_share(T.directions_of(T.time_shares(Jt, signs, m))), 0.7)
+        self.assertAlmostEqual(T.host_share(T.directions_of(T.time_shares(J, signs, "last_ttft_s"))), 0.7)
 
 
 class Identifiability(unittest.TestCase):

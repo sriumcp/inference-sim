@@ -3,7 +3,7 @@
 Experiment-only. **Dev cells only.** The held-out models (PREREG3 §3: vLLM Gemma-4, Kimi-K2.5 and
 Qwen3.5; SGLang GLM-5.2 and MiniMax-M2.5) are dropped before any run, and `joint.dev_only` refuses them
 again. **No host fit was run.** PREREG3 amendment 6 was frozen in 065d4acf8, before this report. Its
-precondition (rule 9) is evaluated in §7 and **does not hold**.
+precondition (rule 9) is evaluated in §0 (current, r4-int b7a0d34cb) and §7 (ec17844a2), and **does not hold**.
 
 - Lowering: fork/exp/r4-int ec17844a2. It merges w4c, w4d (MiniMax busiest expert rank, the CUTLASS
   blockwise FP8 linear, DeepSeek-V4 DP8-EP) and gptoss (`MarlinStripes`, off by default).
@@ -20,6 +20,158 @@ precondition (rule 9) is evaluated in §7 and **does not hold**.
   - Results: `r4fit/results/triage-r4-{off,on}.json`.
 - Cost per variant: 48 Go `blis score --sims-only` runs (±0.1 in log θ for 23 terms, plus the base). The
   two network terms were skipped: no row reaches them (J = 0 in an earlier full run).
+
+## 0. Update at r4-int b7a0d34cb (merged into exp/r4-hostid as 8094b9cd0)
+
+This merge adds three things: the Qwen3.5 lowering with the public host rows (`e2e/host_rows/`), SGLang
+Kimi-K2.5 TP8 on the layered core (W5), and the fast-path coverage gate.
+
+Both variants were re-run. Their results are `r4fit/results/triage-r4int-b7a0-{off,on}.json`, with blis sha256
+`cd7ad976…` (off) and `a944159e…` (on). §1–§8 below are the ec17844a2 record. Where this section differs from
+them, this section is current.
+
+**Precondition (amendment 6 rule 9): still does not hold, in either variant.**
+- **Rule 9(a) fails.** DeepSeek-V4 is the only family with host-critical rows.
+- **Rule 9(b) now passes in both variants:**
+  - off: every set is within ±4.9%. The v0.21.0 TPOT set moves from +5.1% to +4.9% because Kimi joins the GPU
+    consensus (memory direction -0.132 → -0.068). That margin is fragile.
+  - on: every set is within ±4.4%.
+- **Rule 6** still excludes the cw rows: 11 off and 13 on, median +38% / +35% vs +3.2% on dgxc.
+- **Identifiability is unchanged:** κ 5.3 off and 4.1 on, all from one family.
+- **No host fit was run.** It also waits for exp/r4-moe, which lands the Marlin stripes and the DeepSeek-V4
+  overlap fix together (§4a).
+
+### 0.1 SGLang Kimi-K2.5 TP8 (3 weekly dev cells, now layered)
+
+| metric | median log resid off / on | host share | after the θ-consistent shift |
+|---|---|---|---|
+| TTFT (`last_ttft_s`) | +1.7 / -2.0% | 0.00 | +5.9 / +3.5% |
+| latency (`latency_s`) | +2.3 / -3.0% | 0.00 | +5.4 / -1.7% |
+| output throughput | -2.6 / +3.5% | 0.00 | -2.1 / +4.9% |
+
+- Every Kimi row is GPU-critical (compute share 0.4–0.85). Kimi adds a fourth family to the GPU directions, which
+  lowers the consensus shifts:
+  - off: memory -0.068, latency -0.017, comm +0.031;
+  - on: compute -0.046, memory +0.038.
+- Kimi does not add a host family, and rule 6 keeps it out anyway: the SGLang host CPU is unknown.
+- It does not test the vLLM Humming stand-in either. SGLang runs Kimi's experts on Marlin JIT, which is lowered
+  from SGLang's own source. The Humming classification of §4a stands, and Kimi stays held out on vLLM.
+- Not scoreable: the Kimi TP8+DP8 cells (attention DP not lowered), plus Nemotron-3, GLM-4.6 and LongCat.
+
+### 0.2 MiniMax TP4 at c≤4: frames price vs frames over-count, using the public host rows
+
+**How the rows were checked.**
+- `triage.host_rows_check` (new) prices each usable host row from its L6 counts at r11a, in waves.go's eager form:
+  launches·t_host + (ops+views)·t_pyop + frames·t_frame.
+- This is a band check, not a fit row:
+  - the counts are the Qwen3.5 agent's code-analysis walks, not blis's own plan (amendment 6 rule 3(a));
+  - H2 is at vLLM v0.31.0 (-4948 commits) with no cited diff to the pin;
+  - H3's CPU is unnamed (rule 3(b));
+  - H4 is Zen 5, which is band only under rule 6.
+
+| row | host CPU | measured ms | V0 err | t_frame that closes it | launch check |
+|---|---|---|---|---|---|
+| H2 decode B=1 | Xeon 8481C (Sapphire Rapids) | 60.5 | +26.7% | 1.23 µs | +0.2% |
+| H2 decode B=32 | Xeon 8481C | 64.5 | +24.1% | 1.31 µs | -1.0% |
+| H3 prefill 1k | unnamed, 96-core H200 NVL host | 85.0 | -0.4% | 2.98 µs | -2.8% |
+| H4 prefill 1k at 3.0 / 2.0 / 1.2 GHz | Threadripper 9975WX (Zen 5) | 53.2 / 79.5 / 125.1 | +46.7 / +6.5 / -38.8% | 0.96 / 2.62 / 5.50 µs | none published |
+
+**MiniMax TP4 through blis at overlays of t_frame** (ITL, log residual; ops, views and launches unchanged):
+
+| cell | V0 (2.96) | 1.25 | 1.0 | 0.75 | 0.5 |
+|---|---|---|---|---|---|
+| v0.22.0 1k c2 | +60.9% | +21.0% | +13.5% | +5.5% | -3.3% |
+| v0.22.0 8k c2 | +57.5% | +17.6% | +10.1% | +2.0% | -6.7% |
+| v0.22.0 1k c4 | +56.7% | +17.1% | +9.7% | +1.8% | -6.9% |
+| v0.21.0 8k c4 | +52.0% | +12.5% | +5.1% | -2.9% | -11.5% |
+| v0.21.0 8k c8 / c16 | +36.2 / +21.4% | -2.6 / +9.3% | -7.5 / +9.3% (GPU-bound from here) | | |
+| v0.22.0 8k c1 (anomalous measurement, §4b) | +15.5% | -24.6% | | | |
+| c64 and above | unchanged | | | | |
+
+**What separates a price error from a count error.**
+1. **A MiniMax-specific frames over-count predicts that the other public rows are priced right at V0.** They
+   are not. The H2 rows (Sapphire Rapids, the same core as the Xeon 8468, independently counted, launches
+   checked to +0.2 / -1.0%) are over-predicted by +24–27% at V0.
+2. **The frames-free contrast inside H2 puts that excess in the frames class.** B=1 and B=32 have equal frames.
+   The measured Δ is 3.98 ms against a predicted Δ of 3.04 ms (ratio 1.31). So t_host and t_pyop are, if
+   anything, under-priced on that host, not over-priced, and the V0 over-prediction has to come from frames.
+3. **Bounds.**
+   - With t_host and t_pyop held at r11a, H2 needs t_frame ≈ 1.2–1.3 µs.
+   - Scaling t_host and t_pyop by the contrast (×1.22–1.31) lowers that to ≈ 0.25 µs or less.
+   - H2 therefore bounds the frames price on Sapphire Rapids to about **0.25–1.3 µs**, far below V0's 2.96.
+   - MiniMax's c2–c4 cells close at **t_frame ≈ 0.75–1.0 µs**, which lies inside that interval.
+   - Conclusion: **one common frames price explains both**, and no MiniMax-specific over-count is needed.
+4. **What stays open.**
+   - Frames are never measured by any source; only launches are. So a method-wide frames over-count (one shared
+     by every walk, e.g. frames per module call) is identical to t_frame by definition. That is harmless,
+     because t_frame is the price per *counted* frame.
+   - What the rows exclude is an over-count specific to MiniMax's PIECEWISE glue.
+   - H3, on an unnamed CPU, fits V0. Under a ~0.9 µs frames price, its host would have to be ≈1.5× slower than
+     a Sapphire Rapids part. That is plausible (HOST_SURVEY §3c) but cannot be bound to a CPU.
+5. **The clock sweep (H4) does not separate count from price.** Both scale with 1/f, because a count error
+   multiplies the cycles. What H4 confirms is cycles per step: ms × GHz = 159.6 / 159.0 / 150.1 M.
+
+**Classification.** The MiniMax TP4 low-concurrency ITL excess is **a host θ error (t_frame), not a count
+error**, at the evidence level of two families (MiniMax e2e plus the public H2 rows). V0's t_frame = t_pyop =
+2.96 µs over-prices frames by about 3–4×.
+- This is **not a fit.** t_frame waits for the precondition, and MiniMax TP4 is not like-for-like. Once it
+  is, its c2–c4 rows supply the frames column that rule 9(a) lacks today.
+
+### 0.3 DeepSeek-V4 on cw (Xeon 8562Y+): the 1/clock law does not explain it
+
+**Published clocks (Intel ARK):**
+- [Xeon Platinum 8468](https://ark.intel.com/content/www/us/en/ark/products/231735/intel-xeon-platinum-8468-processor-105m-cache-2-10-ghz.html):
+  base 2.1 GHz, max turbo 3.8 GHz, SST-BF low-priority cores 1.9 GHz;
+- [Xeon Platinum 8562Y+](https://ark.intel.com/content/www/us/en/ark/products/237558/intel-xeon-platinum-8562y-processor-60m-cache-2-80-ghz.html):
+  base 2.8 GHz, max turbo 4.1 GHz, SST-BF low-priority 2.6 GHz.
+
+**The 1/clock law's prediction.** The host time ratio cw / dgxc should be:
+- base to base: 2.1/2.8 = **0.75**;
+- turbo to turbo: 3.8/4.1 = **0.93**.
+
+Emerald Rapids' core is, if anything, faster per clock. So the law predicts cw rows **7–25% faster**.
+
+**What is observed.** cw host-critical rows run e^(0.38−0.03) ≈ **1.42× slower** (off) and 1.37× slower (on).
+The sign is opposite to the law's.
+- The only clock pairing that reaches 1.37–1.42 is a corner case: cw at or below its low-priority clock
+  (≤ 2.6 GHz) while dgxc runs at single-core max turbo (3.8 GHz), a ratio of 1.46.
+- Neither host recorded its effective clock. Choosing that corner to fit the rows would be fitting the clock.
+
+**Other features of the excess:**
+- It is present at c1 (DP8-EP 1k c1 TTFT +24% vs +0.7% for the dgxc 8k c1). Load contention therefore does not
+  explain it.
+- No DeepSeek-V4 cell was measured on both clusters, so cluster and cell are partly confounded.
+- HARDWARE.md records 64 torch threads at TP8 on cw, so the post-04-27 shared-CPU allocation (TP2/TP4 only) does
+  not apply.
+
+**Result.**
+- Cycle-scoped θ does not reinstate the cw rows. They stay excluded under rule 6.
+- No second host scope comes from cw. Amendment 6 is unchanged on this point; no amendment is needed.
+
+### 0.4 Amendment 7 (committed e6fa8a4c7, before any host fit)
+
+- Amendment 7 adds the layered-only tokenize `HostCPU` term being introduced on exp/r4-hostlow, which follows
+  ATTRIBUTION_R4 §9.
+- **Scope:** (host-CPU key, tokenizer). Band 0.5–6 µs/token. Cycles are converted at the key's published base
+  clock, and never moved across keys.
+- **Fit rows:** only admission-bound rows. The price is identified on the vLLM CI one-worker rows (before vLLM
+  #69041). The four-worker rows test the render-pool structure, and are excluded while they are open above
+  X = 5%.
+- **No tie** to the three step classes.
+- **Effect on the step-term precondition:** none. Rule 9(a) still needs a second step-host family. The CI
+  admission rows inform only the tokenize term.
+- **MiniMax TP8-EP TTFT** (a constant 31–45 ms per eager prefill step above 512 tokens) is an open L6 suspect
+  until exp/r4-hostlow's counts land. If its rows then turn host-critical and within X, MiniMax becomes the
+  second family rule 9(a) needs.
+
+### 0.5 What unblocks the step-host fit now
+
+1. exp/r4-moe lands MarlinStripes together with the DeepSeek-V4 overlap fix.
+2. A second step-host family. The candidates, in order:
+   - MiniMax TP8-EP once exp/r4-hostlow's eager-prefill counts land;
+   - MiniMax TP4 made like-for-like (fuse_minimax_qk_norm, SAFETENSORS_FAST_GPU);
+   - H2 admitted through a blis count at v0.31.0 or a cited diff to the pin.
+3. Re-run `triage.py` at that commit.
 
 ## 1. Verdict
 

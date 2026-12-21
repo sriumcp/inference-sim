@@ -224,9 +224,11 @@ layer 0's norm and quant is not modelled for the CUTLASS linear. go test ./... f
 Done: PREREG3 amendment 6 (host θ identification; frozen 065d4acf8, before any host fit). r4fit/triage.py separates
 lowering errors from θ errors (Jacobian by Go overlays, Euler host share, per-family direction fits with a
 median-over-families θ shift; tests plant both kinds of error). Report: attrib/RESIDUAL_TRIAGE_R4.md.
-State (r4-int ec17844a2, MarlinStripes off and on; results r4fit/results/triage-r4-{off,on}.json): the
-precondition does not hold in either variant. Only DeepSeek-V4 is host-critical (rule 9(a)); with stripes off,
-DeepSeek-V4 v0.21.0 TPOT +5.1% is also open. Stripes off hides the DeepSeek-V4 side-stream over-credit (low-c ITL
--18..-35% with stripes on): fix both together (r4-w4d, r4-gptoss). MiniMax TP4 low-c ITL +68..84% is host-stream
-frames class (t_frame or count). Re-run triage.py (--ldflags for stripes) after each lowering fix; run the host
-fit only when §7 of the report shows "holds".
+State (r4-int b7a0d34cb, merged as 8094b9cd0; results r4fit/results/triage-r4int-b7a0-{off,on}.json): the precondition
+does not hold. Rule 9(a) fails: DeepSeek-V4 is the only host-critical family. Rule 9(b) passes in both variants
+(the off margin is fragile, +4.9%). SGLang Kimi TP8 is layered and GPU-critical (within ±3.5%). The public H2 rows
+plus a blis t_frame sweep classify MiniMax TP4 low-c as a t_frame price (≈0.75-1.0 µs, V0's 2.96 over-prices it),
+not a MiniMax count error. cw is not 1/clock (published clocks predict cw faster; it is 1.4x slower), so it stays
+excluded. Amendment 7 (tokenize term, exp/r4-hostlow) is committed. Waits on exp/r4-moe (stripes + DeepSeek-V4
+overlap) and a second step-host family (MiniMax TP8-EP after exp/r4-hostlow's counts). Re-run triage.py
+(--no-build reuses the sims memo after a docs-only commit) and fit only when §0 of the report shows "holds".

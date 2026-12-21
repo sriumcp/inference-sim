@@ -49,8 +49,11 @@ sys.path.insert(0, HERE)
 os.environ.setdefault("R4FIT_WORK", "/tmp/hostid/fit")
 import joint as J  # noqa: E402
 
-METRICS = J.METRICS
+# vLLM (InferenceX, CI) metrics, then SGLang's static-batch metrics (nightly/weekly bench_one_batch).
+SGL_METRICS = ["last_ttft_s", "latency_s", "output_throughput", "input_throughput"]
+METRICS = list(J.METRICS) + SGL_METRICS
 TPUT = "output_tput_per_gpu"
+RATES = {TPUT, "output_throughput", "input_throughput"}   # rates: a longer time lowers them
 HOST = ("t_host", "t_pyop", "t_frame")
 # directions: name -> θ terms; a direction's time share is the sum of its terms' time shares
 DIRECTIONS = {
@@ -91,7 +94,7 @@ def sign_of(units):
 # ---------------------------------------------------------------------------------------------- pure analysis
 def time_shares(Jrow, signs, metric):
     """Per-term time shares of one (cell, metric) row: sign_k * J_k, flipped for throughput."""
-    flip = -1.0 if metric == TPUT else 1.0
+    flip = -1.0 if metric in RATES else 1.0
     return {k: flip * signs[k] * v for k, v in Jrow.items() if signs.get(k)}
 
 
@@ -406,7 +409,8 @@ def jacobian(E, theta, cells, h, skip=()):
 def parse_cell(cid):
     m = re.match(r"(?:r4-)?(ix|ci)-(.+?)-(v\d+\.\d+\.\d+|[0-9a-f]{12})?-?(tp\S+?)-(\d+)x(\d+)-c(\d+)$", cid)
     if not m:
-        return {}
+        g = re.match(r"r4-sgl-\w+-.+?-(tp\S+?)-(?:mtp-)?bs(\d+)-(\d+)x(\d+)$", cid)
+        return {"tp": g.group(1), "isl": int(g.group(3)), "osl": int(g.group(4)), "conc": int(g.group(2))} if g else {}
     return {"tp": m.group(4), "isl": int(m.group(5)), "osl": int(m.group(6)), "conc": int(m.group(7))}
 
 
@@ -421,7 +425,8 @@ def hardware(map_path):
     return {k: sorted(v) for k, v in by.items()}, clusters
 
 
-SHORT = {"median_ttft_ms": "TTFT", "median_itl_ms": "ITL", "median_tpot_ms": "TPOT", TPUT: "tput"}
+SHORT = {"median_ttft_ms": "TTFT", "median_itl_ms": "ITL", "median_tpot_ms": "TPOT", TPUT: "tput",
+         "last_ttft_s": "sglTTFT", "latency_s": "sglLat", "output_throughput": "sglOutTput", "input_throughput": "sglInTput"}
 
 
 def pct(x):
@@ -602,13 +607,15 @@ def main():
     ap.add_argument("--sgl-rows", default="/tmp/w5/sgl-rows.json")
     ap.add_argument("--hardware-map", default=os.path.join(J.INV, "e2e", "hardware_map.json"))
     ap.add_argument("--ldflags", default="", help="go -ldflags for an experiment build (e.g. the MarlinStripes switch)")
+    ap.add_argument("--no-build", action="store_true", help="reuse WORK/blis (keeps the sims memo valid across a docs-only commit)")
     ap.add_argument("--skip-terms", default="", help="terms not differentiated (their J is 0: no row reaches them)")
     a = ap.parse_args()
     log = lambda *x: print(*x, file=sys.stderr, flush=True)
     work = J.WORK
     os.makedirs(work, exist_ok=True)
     blis = os.path.join(work, "blis")
-    subprocess.run(["go", "build", *(["-ldflags", a.ldflags] if a.ldflags else []), "-o", blis, "."], cwd=J.REPO, check=True)
+    if not (a.no_build and os.path.exists(blis)):
+        subprocess.run(["go", "build", *(["-ldflags", a.ldflags] if a.ldflags else []), "-o", blis, "."], cwd=J.REPO, check=True)
     theta = J.load_theta()
     ix = J.ix_rows(["gpt-oss-120b", "minimax-m2.5", "deepseek-v4-pro", "minimax-m3-mxfp8"])
     cells, floors, coverage = base(blis, work, ix, a.sgl_rows)

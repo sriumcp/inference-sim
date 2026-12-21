@@ -609,3 +609,10 @@ JSON r4fit/results/triage-r4.json.
 - Identifiability now numerically fine (host-critical κ 5.3 / 4.1), but every column is one family.
 - Suspects: gpt-oss IX ITL +18..20% (on +11..12%, Marlin MXFP4, r4-gptoss); DeepSeek-V4 side-stream overlap over-credit, masked by the stripes-off Marlin over-price, low-c ITL -18..-35% with stripes on (L6, r4-w4d); gpt-oss CI TTFT -62% (A10 queue); MiniMax TP8-EP TTFT -28..-37% (EP comm); MiniMax TP4 low-c ITL +68..84% host frames class (t_frame 0.6-1.1 µs or over-count); Kimi Humming Marlin stand-in is L2/L4 lowering by construction, not measurable on dev (held out).
 - No host fit run. Report attrib/RESIDUAL_TRIAGE_R4.md.
+
+### r4 triage at r4-int b7a0d34cb; host rows; cw clock test; amendment 7 — 2026-12-20
+
+- 87 cells (300 rows), with SGLang Kimi TP8 layered (GPU-critical, within ±3.5%; a fourth GPU family). Precondition: (a) fails in both variants (DeepSeek-V4 only); (b) passes in both (off +4.9% margin).
+- Public host rows (band check, not admitted under amendment 6 rule 3(a)/(b)): H2 (Xeon 8481C) is over-predicted by +24..27% at V0. Its frames-free B1/B32 contrast (ratio 1.31) puts the excess in frames, which bounds t_frame to 0.25-1.3 µs. The blis t_frame sweep closes MiniMax TP4 c2-c4 at 0.75-1.0 µs, inside that bound. Classification: a frames price, not a MiniMax count error. Nothing was fitted.
+- cw vs dgxc: published clocks (8468 2.1/3.8 GHz, 8562Y+ 2.8/4.1 GHz) predict cw 0.75-0.93x; observed 1.37-1.42x slower. The 1/clock law is refuted for this contrast; the rows stay excluded.
+- PREREG3 amendment 7 (tokenize HostCPU term, scope (host-CPU key, tokenizer), one-worker CI rows) committed before any fit.
