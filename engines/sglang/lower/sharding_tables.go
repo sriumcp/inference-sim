@@ -76,10 +76,15 @@ var decoderTPByArch = map[string]map[string]plan.TPLayout{
 	},
 	// Nemotron-H (models/nemotron_h.py@c4af57ff): the Mamba2 mixer's in_proj is column-parallel
 	// (MergedColumnParallelLinear or ColumnParallelLinear, layers/attention/mamba/mamba.py:283-315) and
-	// the shared expert's up_proj is a ColumnParallelLinear (NemotronHMLP, nemotron_h.py:126-133).
+	// the shared expert's up_proj is a ColumnParallelLinear (NemotronHMLP, nemotron_h.py:126-133). The
+	// latent MoE's projections into and out of the latent space, fc1_latent_proj and fc2_latent_proj
+	// (the graph's routed_expert_down_proj and routed_expert_up_proj), are ReplicatedLinear: every rank
+	// runs them whole (nemotron_h.py:327-341; issue #3179).
 	"NemotronHForCausalLM": {
-		"GEMM/recurrent_in_proj": "column",
-		"GEMM/shared_up":         "column",
+		"GEMM/recurrent_in_proj":       "column",
+		"GEMM/shared_up":               "column",
+		"GEMM/routed_expert_down_proj": "replicated",
+		"GEMM/routed_expert_up_proj":   "replicated",
 	},
 	"DeepseekV4ForCausalLM": {
 		"Elementwise/compressor_compress":             "replicated",
