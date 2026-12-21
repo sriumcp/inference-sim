@@ -12,6 +12,9 @@ import (
 	"hash/fnv"
 	"math"
 	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -26,6 +29,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/theta"
 	"github.com/inference-sim/inference-sim/substrate/load"
+	"github.com/inference-sim/inference-sim/substrate/validate/dataset"
 )
 
 // Stream is a generator seeded from its name (a named stream, DEV-6), so a failure reproduces.
@@ -366,6 +370,61 @@ func Theta(t testing.TB) []*coefficient.Set {
 		t.Fatal(err)
 	}
 	return d.LayeredSets()
+}
+
+// ThetaR11a is the round-3 θ of record (h200-r11a), which h200-r12m replaced in the embedded
+// registry (PREREG3 amendment M, eps_mma2 alone refit): the θ a differential test against a
+// round-3 reference prices at. It is read from its record in the experiments tree.
+func ThetaR11a(t testing.TB) []*coefficient.Set {
+	t.Helper()
+	_, here, _, _ := runtime.Caller(0)
+	p := filepath.Join(filepath.Dir(here), "..", "..", "..", "registry", "experiments", "invariance", "theta",
+		"r11a-record", "coefficients", "layered", "h200-r11a.yaml")
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, problems := dataset.CheckRegistry(map[string][]byte{"coefficients/layered/h200-r11a.yaml": raw})
+	if len(problems) != 0 || r.Layered["h200-r11a"] == nil {
+		t.Fatalf("the r11a record: %v", problems)
+	}
+	return []*coefficient.Set{r.Layered["h200-r11a"]}
+}
+
+// Round3Registry is a registry directory for a differential test against a round-3 reference: the
+// checkout's registry data (substrate.RegistryPatterns) with the layered θ of record h200-r11a in
+// place of h200-r12m (PREREG3 amendment M). A test points BLIS_REGISTRY at it.
+func Round3Registry(t testing.TB) string {
+	t.Helper()
+	_, here, _, _ := runtime.Caller(0)
+	reg := filepath.Join(filepath.Dir(here), "..", "..", "..", "registry")
+	dst := t.TempDir()
+	for _, pat := range []string{"acceptance/*.yaml", "coefficients/*.yaml", "routing/*.yaml"} {
+		files, err := filepath.Glob(filepath.Join(reg, pat))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range files {
+			copyFile(t, f, filepath.Join(dst, filepath.Dir(pat), filepath.Base(f)))
+		}
+	}
+	copyFile(t, filepath.Join(reg, "experiments", "invariance", "theta", "r11a-record", "coefficients", "layered", "h200-r11a.yaml"),
+		filepath.Join(dst, "coefficients", "layered", "h200-r11a.yaml"))
+	return dst
+}
+
+func copyFile(t testing.TB, src, dst string) {
+	t.Helper()
+	b, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // RandomBatch is a batch from r: listed prefills and decodes, steady decoders as totals against

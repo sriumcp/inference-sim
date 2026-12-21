@@ -105,6 +105,10 @@ func Marlin(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 		}
 	} else {
 		busy, active, split := marlinStripes(g.work, float64(kt), float64(sms*bps))
+		classic := inst.Config&MarlinClassicStripes != 0
+		if classic {
+			busy, active, split = marlinClassicStripes(g.work, float64(kt), float64(sms*bps))
+		}
 		// One unit per CTA with work; each runs the busiest CTA's r k-tiles (the k-tile is the
 		// schedule's quantum, so a unit's tensor and dequantisation work is r k-tiles' share).
 		perTile := 1 / (g.work * float64(kt))
@@ -114,6 +118,18 @@ func Marlin(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 		w.Dep = 2
 		if split {
 			w.Dep = 4
+		}
+		if MarlinLockstep {
+			threads := int64(inst.Warps) * 32
+			if threads <= 0 {
+				return dst, fmt.Errorf("marlin: instance %+v states no warps", inst)
+			}
+			slices, blocks := marlinSlices(g.work, float64(kt), float64(sms*bps), float64(g.nTiles), classic)
+			c, tr, sm := marlinSliceSerial(bsm, tn, threads, s.In.Bits())
+			bs, bt := marlinBlockSyncs, marlinBlockTrips // counts per MoE block
+			w.SerialChain = slices*c + blocks*float64(bs)
+			w.SerialTrips = slices*tr + blocks*float64(bt)
+			w.SerialSmem = slices * sm
 		}
 	}
 	w.Occ = float64(bps)
@@ -156,4 +172,122 @@ func marlinStripes(global, kt, grid float64) (busy, active float64, split bool) 
 	busy = part1*kt + iters
 	active = min(grid, math.Ceil(global*kt/busy))
 	return busy, active, math.Mod(iters, kt) != 0
+}
+
+// MarlinClassicStripes is the Instance Config bit of a Marlin launch whose kernel partitions its work by
+// the classic Marlin stripes (SGLang's JIT marlin_moe, python/sglang/kernels/jit/csrc/gemm/marlin_moe/
+// marlin_template.h:482-505@c4af57ff: iters = ⌈k_tiles·n_tiles·parallel/grid⌉ to every CTA, from
+// iters·blockIdx), not vLLM's DP + two-tile SK (marlinStripes). Layer 4 sets it.
+const MarlinClassicStripes facts.ConfigID = 1 << 28
+
+// MarlinLockstep is PREREG3 amendment M: Marlin's persistent grid (ops.cu:328@3b3ffc97, grid = SMs x
+// blocks_per_sm, launched once) gives every CTA an equal share of the k-tiles (either partition), so
+// the CTAs resident on an SM reach each slice's pipeline restart and drain together and neither hides
+// the other's; the launch states that per-slice path as its lockstep serial path. On by default
+// (adopted with θ h200-r12m, whose eps_mma2 was refit under it); off prices as before the amendment.
+var MarlinLockstep = marlinLockstepBuild != "0"
+
+// marlinLockstepBuild turns MarlinLockstep off in an experiment build (-ldflags
+// "-X github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe.marlinLockstepBuild=0").
+var marlinLockstepBuild string
+
+// marlinClassicStripes is the classic Marlin partition (MarlinClassicStripes): every CTA runs
+// iters = ⌈kt·global/grid⌉ k-tiles of the flattened (tile, k) order; the group-alignment rounding
+// (:484-491) applies only where the scale group spans a thread tile's k-blocks, which no lowered
+// weight does (int4 g32 and MXFP4 are 2 k-blocks, every thread_k 4 or 8). It returns the busiest CTA's
+// k-tiles, the CTAs with work and whether a tile is split across CTAs.
+func marlinClassicStripes(global, kt, grid float64) (busy, active float64, split bool) {
+	busy = math.Ceil(kt * global / grid)
+	active = min(grid, math.Ceil(global*kt/busy))
+	return busy, active, math.Mod(busy, kt) != 0
+}
+
+// The per-slice and per-block counts of Marlin's serial path (marlin_template.h@3b3ffc97; the SGLang
+// JIT template has the same structure, jit/csrc/gemm/marlin_moe/marlin_template.h@c4af57ff). Counts,
+// no θ:
+//   - a slice opens with start_pipes, whose wait_for_stage waits for the first stage's global loads and
+//     a __syncthreads (:1508-1527, :897-904): one round trip and one barrier;
+//   - write_result stages the tile through shared memory between two __syncthreads (:1368-1505);
+//   - a new MoE block reads the block's expert id, then its sorted ids by cp.async, waited for, and three
+//     __syncthreads (update_next_moe_block_data and read_moe_block_data, :424-519): two round trips.
+const (
+	marlinSliceTrips  int64 = 1
+	marlinWriteSyncs        = 2
+	marlinPipeSyncs         = 1
+	marlinBlockTrips  int64 = 2
+	marlinBlockSyncs  int64 = 3
+	marlinFragBytes         = 4 * 2 * 16 // a thread's 8 int4 accumulator fragments per m-block (:1176-1192)
+	marlinBlockRows         = 16
+	marlinQuarterBits       = 4 // b_thread_vecs: 1 for 4-bit weights, 2 for 8-bit (:630)
+)
+
+// marlinSliceSerial is one slice's barriers, round trips and shared-memory bytes for a block of bsm rows,
+// a thread_n tile tn and threads threads over weights of bits bits: start_pipes' wait, thread_block_reduce
+// (:1161-1214: red_off = threads/b_sh_stride_threads/2; per 16-row m-block, rounds i = red_off, red_off/2,
+// …, 1 each ending in a barrier, threads with red_idx in [i, 2i) write their fragments and, below red_off,
+// read two; then red_idx 0 reads one and a barrier) and write_result's bf16 tile written and read once.
+// Block size 8 moves half the fragments (j += 2) and writes 8 rows.
+func marlinSliceSerial(bsm, tn, threads int64, bits int) (chain, trips, smem float64) {
+	tmb := motifs.Cdiv(bsm, marlinBlockRows)
+	vecs := int64(1)
+	if bits > marlinQuarterBits {
+		vecs = 2
+	}
+	pack := int64(32 / max(bits, 1))
+	stride := tn * 16 / pack / 4 / vecs // b_sh_stride_threads (:629-631)
+	frag := int64(marlinFragBytes)
+	rows := tmb * marlinBlockRows
+	if bsm == 8 {
+		frag /= 2
+		rows = 8
+	}
+	redOff := threads / max(stride, 1) / 2
+	syncs := int64(marlinPipeSyncs + marlinWriteSyncs)
+	var red int64
+	if redOff >= 1 {
+		per := int64(1) // the barrier after red_idx 0's read
+		bytes := stride * frag
+		for i := redOff; i > 0; i /= 2 {
+			per++
+			bytes += i * stride * frag
+			if i < redOff {
+				bytes += 2 * i * stride * frag
+			}
+		}
+		syncs += tmb * per
+		red = tmb * bytes
+	}
+	return float64(syncs), float64(marlinSliceTrips), float64(red + 2*rows*tn*bf16)
+}
+
+// marlinSlices is the busiest CTA's slices (tiles it opens a pipeline for) and the MoE blocks it loads,
+// for global tiles of kt k-tiles over grid CTAs and n column tiles per block. vLLM's DP part loads a
+// block for every whole tile (init_part1_slice, :576-587); a stripe of iters k-tiles opens ⌈iters/kt⌉
+// slices, one more where it starts inside a tile, and loads a block where its column passes n (:654-657
+// and SGLang :692-696); the classic stripes are one such stripe.
+func marlinSlices(global, kt, grid, n float64, classic bool) (slices, blocks float64) {
+	stripe := func(iters float64) (float64, float64) {
+		if iters <= 0 {
+			return 0, 0
+		}
+		s := math.Ceil(iters / kt)
+		if math.Mod(iters, kt) != 0 {
+			s++
+		}
+		return s, min(s, math.Ceil(s/n)+1)
+	}
+	if classic {
+		busy, _, _ := marlinClassicStripes(global, kt, grid)
+		return stripe(busy)
+	}
+	part2, part1 := global, 0.0
+	if global > grid { // marlinStripes' partition (:353-358)
+		part2 = math.Mod(global, grid)
+		if part2+part2+part2 <= grid {
+			part2 += grid
+		}
+		part1 = (global - part2) / grid
+	}
+	s, b := stripe(math.Ceil(kt * part2 / grid))
+	return part1 + s, part1 + b
 }

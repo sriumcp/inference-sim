@@ -21,12 +21,12 @@ func rel(a, b float64) float64 {
 }
 
 // GIVEN every launch round 3's pin recipe lowers for gpt-oss-120b at TP 1-8 (one alternative only)
-// WHEN the waves Pricer prices each at the θ of record and an op's launches are summed
+// WHEN the waves Pricer prices each at round 3's θ of record (h200-r11a) and an op's launches are summed
 // THEN the op's (G, H) equal the Python reference's (stepmodel _op_price) to 1e-12: the port of the
 // form is exact (differential test; the reference is frozen in the fixture).
 func TestPricerMatchesTheRound3WavesForm(t *testing.T) {
 	fx := r3.Load(t)
-	th, err := theta.Resolve(layeredtest.Theta(t), theta.Target{Chip: layeredtest.Chip(t)})
+	th, err := theta.Resolve(layeredtest.ThetaR11a(t), theta.Target{Chip: layeredtest.Chip(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,5 +243,52 @@ func TestSerialMemoryLiesOnTheLatencyPathOnly(t *testing.T) {
 	none.HBM, none.L2 = 0, 0
 	if a, b := price(none, 0), price(none, 1); a != b {
 		t.Errorf("no traffic: share 1 priced %v, share 0 %v", b, a)
+	}
+}
+
+// GIVEN a launch AND the same launch stating a lockstep serial path (PREREG3 amendment M)
+// WHEN it is priced at one and at two resident CTAs per SM, and with the path doubled
+// THEN the path adds waves x (barriers t_chain + trips lat + smem bytes / smem rate) to the device
+// price at either occupancy — a second resident CTA does not hide it, unlike the per-unit chain —
+// the addition is linear in the path, and a launch stating none prices as before, bit for bit.
+func TestLockstepSerialPathIsNotHiddenByCoResidentCTAs(t *testing.T) {
+	th, err := theta.Resolve(layeredtest.Theta(t), theta.Target{Chip: layeredtest.Chip(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := &motif.Env{Chip: layeredtest.Chip(t), SMs: 132}
+	price := func(w motif.Work) float64 { v := th.Read(); return waves.Pricer{}.Price(w, env, &v).Device }
+	base := motif.NewWork()
+	base.Grid, base.Units, base.TCBF16, base.CC, base.MMAV2 = 528, 528, 2e6, 2e5, 1 // no memory: the compute path alone
+	v := th.Read()
+	perWave := map[float64]float64{}
+	for _, occ := range []float64{1, 2} {
+		w := base
+		w.Occ = occ
+		p0 := price(w)
+		waves := math.Ceil(w.Units / (occ * 132))
+		bt := w
+		bt.SerialChain, bt.SerialTrips = 40, 6
+		if want := waves * (40*v.At(theta.TChain) + 6*v.At(theta.Lat)); rel(price(bt)-p0, want) > 1e-9 {
+			t.Errorf("occ %v: barriers and trips added %g, want waves %v x path = %g", occ, price(bt)-p0, waves, want)
+		}
+		full := bt
+		full.SerialSmem = 3e4
+		perWave[occ] = (price(full) - p0) / waves
+		dbl := full
+		dbl.SerialChain, dbl.SerialTrips, dbl.SerialSmem = 80, 12, 6e4
+		if rel(price(dbl)-p0, 2*(price(full)-p0)) > 1e-9 {
+			t.Errorf("occ %v: the doubled path added %g, want %g", occ, price(dbl)-p0, 2*(price(full)-p0))
+		}
+		if occ == 2 {
+			chained := w
+			chained.UChain = 40 // the per-unit chain: the second CTA overlaps it
+			if price(chained)-p0 >= price(bt)-p0 {
+				t.Errorf("the per-unit chain (%g) is not hidden by a second CTA more than the lockstep path (%g)", price(chained)-p0, price(bt)-p0)
+			}
+		}
+	}
+	if rel(perWave[1], perWave[2]) > 1e-12 || perWave[1] <= 0 {
+		t.Errorf("per-wave serial cost %g at one CTA per SM, %g at two: a co-resident CTA changed it", perWave[1], perWave[2])
 	}
 }

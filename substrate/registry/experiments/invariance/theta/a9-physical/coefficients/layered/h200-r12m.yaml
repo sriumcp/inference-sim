@@ -1,9 +1,9 @@
 # PREREG3 amendment 9: the kernel-only layered θ refit with physical bands on bw_sm, t_launch and c_cta
 # (EXPERIMENTAL; not part of the embedded registry). Select it with
 #   --registry-overlay substrate/registry/experiments/invariance/theta/a9-physical
-# Written by r4fit/theta_a9.py fit; the embedded h200-r11a set is untouched (R10).
+# Written by r4fit/theta_a9.py fit; the embedded set is untouched (R10); renamed h200-r12m when h200-r12m replaced h200-r11a (amendment M), its values unchanged.
 kind: CoefficientSet
-name: h200-r11a
+name: h200-r12m
 coefficients:
 - eps_bf16:
     value: 0.8716131170488973

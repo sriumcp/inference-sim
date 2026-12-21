@@ -1,0 +1,156 @@
+{
+ "families": {
+  "go:sglang_marlin_moe/int4_wo": {
+   "S2_before": 0.12560100179513717,
+   "S2_after": 0.09787199725982926,
+   "eps_fold": 0.342,
+   "n": 1296
+  },
+  "go:sglang_marlin_moe/w4a16_mxfp4": {
+   "S2_before": 0.15884178485011952,
+   "S2_after": 0.09368738492987669,
+   "eps_fold": 0.35,
+   "n": 162
+  },
+  "go:sglang_marlin_moe_situ_as_silu/w4a16_mxfp4": {
+   "S2_before": 0.290993430561312,
+   "S2_after": 0.14488998959308275,
+   "eps_fold": 0.359,
+   "n": 162
+  },
+  "go:vllm_compressedtensorsw4a4mxfp4moe_marlin_marlinexperts_situ_as_silu/w4a16_mxfp4": {
+   "S2_before": 0.13047060365911764,
+   "S2_after": 0.11860605355568027,
+   "eps_fold": 0.338,
+   "n": 405
+  },
+  "go:vllm_compressedtensorswna16marlinmoe_marlin_marlinexperts/int4_wo": {
+   "S2_before": 0.2660266089464849,
+   "S2_after": 0.08772152808664017,
+   "eps_fold": 0.342,
+   "n": 324
+  },
+  "go:vllm_compressedtensorswna16moe_marlin_marlinexperts/int4_wo": {
+   "S2_before": 0.22719080452593998,
+   "S2_after": 0.09840986499826669,
+   "eps_fold": 0.339,
+   "n": 162
+  },
+  "py:gdn/chunk_gated_delta_rule": {
+   "S2_before": 0.27442998432117693,
+   "S2_after": 0.2742114330851889,
+   "eps_fold": 0.348,
+   "n": 100
+  },
+  "py:kda/flashkda_fwd": {
+   "S2_before": 0.19276949404866467,
+   "S2_after": 0.1831968516040292,
+   "eps_fold": 0.35,
+   "n": 150
+  },
+  "py:moe/sglang_fused_moe_triton/bfloat16": {
+   "S2_before": 0.2411588400867805,
+   "S2_after": 0.2411588400867805,
+   "eps_fold": 0.348,
+   "n": 225
+  },
+  "py:moe/sglang_fused_moe_triton/w4a16_mxfp4": {
+   "S2_before": 0.34430054742694854,
+   "S2_after": 0.34430054742694854,
+   "eps_fold": 0.348,
+   "n": 150
+  },
+  "py:moe/vllm_fp8moe_triton_tritonexperts/fp8_block": {
+   "S2_before": 0.09875807860923644,
+   "S2_after": 0.09875807860923644,
+   "eps_fold": 0.348,
+   "n": 300
+  },
+  "py:moe/vllm_fused_moe/bfloat16": {
+   "S2_before": 0.1137613051291224,
+   "S2_after": 0.1137613051291224,
+   "eps_fold": 0.348,
+   "n": 75
+  },
+  "py:moe/vllm_fused_moe/fp8": {
+   "S2_before": 0.15043594802929441,
+   "S2_after": 0.15043594802929441,
+   "eps_fold": 0.348,
+   "n": 75
+  },
+  "py:moe/vllm_gptossmxfp4moe_triton_oaitritonmxfp4expertsmonolithic/w4a16_mxfp4": {
+   "S2_before": 0.24352141656959078,
+   "S2_after": 0.22591725528620007,
+   "eps_fold": 0.36,
+   "n": 225
+  },
+  "py:moe/vllm_marlin_int4_moe/int4_wo": {
+   "S2_before": 0.7001811918032712,
+   "S2_after": 0.6978527226945115,
+   "eps_fold": 0.35,
+   "n": 75
+  },
+  "py:moe/vllm_unquantizedfusedmoe_triton_tritonexperts/bfloat16": {
+   "S2_before": 0.09398221363590793,
+   "S2_after": 0.09120692621565675,
+   "eps_fold": 0.348,
+   "n": 225
+  }
+ },
+ "grid": [
+  0.2,
+  1.0,
+  801
+ ],
+ "eps_mma2": 0.348,
+ "in_band_interior": true,
+ "GM1": {
+  "before": 0.19985403905635188,
+  "after": 0.1068644697372293,
+  "pass": true
+ },
+ "GM3": {
+  "go:sglang_marlin_moe/int4_wo": -0.02772900453530791,
+  "go:sglang_marlin_moe/w4a16_mxfp4": -0.06515439992024283,
+  "go:sglang_marlin_moe_situ_as_silu/w4a16_mxfp4": -0.14610344096822925,
+  "go:vllm_compressedtensorsw4a4mxfp4moe_marlin_marlinexperts_situ_as_silu/w4a16_mxfp4": -0.011864550103437371,
+  "go:vllm_compressedtensorswna16marlinmoe_marlin_marlinexperts/int4_wo": -0.1783050808598447,
+  "go:vllm_compressedtensorswna16moe_marlin_marlinexperts/int4_wo": -0.12878093952767328,
+  "py:gdn/chunk_gated_delta_rule": -0.00021855123598801818,
+  "py:kda/flashkda_fwd": -0.00957264244463546,
+  "py:moe/sglang_fused_moe_triton/bfloat16": 0.0,
+  "py:moe/sglang_fused_moe_triton/w4a16_mxfp4": 0.0,
+  "py:moe/vllm_fp8moe_triton_tritonexperts/fp8_block": 0.0,
+  "py:moe/vllm_fused_moe/bfloat16": 0.0,
+  "py:moe/vllm_fused_moe/fp8": 0.0,
+  "py:moe/vllm_gptossmxfp4moe_triton_oaitritonmxfp4expertsmonolithic/w4a16_mxfp4": -0.017604161283390707,
+  "py:moe/vllm_marlin_int4_moe/int4_wo": -0.002328469108759723,
+  "py:moe/vllm_unquantizedfusedmoe_triton_tritonexperts/bfloat16": -0.0027752874202511824
+ },
+ "GM3_pass": true,
+ "GM2": {
+  "tp": [
+   1,
+   2,
+   4,
+   8
+  ],
+  "before": [
+   0.04177086516490351,
+   -0.0024687693114921055,
+   -0.08482710695941406,
+   -0.23298465155380002
+  ],
+  "after": [
+   0.1650885988854718,
+   0.1406838439989876,
+   0.09417640594319944,
+   0.004644253243840894
+  ],
+  "slope_before": -0.09066248878040328,
+  "slope_after": -0.05278404749806811,
+  "tp1_minus_tp8_before": 0.2747555167187035,
+  "tp1_minus_tp8_after": 0.1604443456416309,
+  "pass": true
+ }
+}

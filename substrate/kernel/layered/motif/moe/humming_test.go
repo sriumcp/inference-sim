@@ -104,6 +104,10 @@ func TestHummingMotifFollowsTheInstance(t *testing.T) {
 // without warp specialization each tile adds its loop-start barrier and two dependent global trips;
 // mma.sync carries no fragment chain.
 func TestHummingPricesEachWarpgroupsFragmentChain(t *testing.T) {
+	// The per-unit counts, before the lockstep form moves a non-warp-specialized tile's restart to the
+	// serial path (TestHummingLockstepOnlyWithoutWarpSpecialization holds that move).
+	defer func(v bool) { moe.MarlinLockstep = v }(moe.MarlinLockstep)
+	moe.MarlinLockstep = false
 	s := motif.Shape{M: 8192, N: 512, K: 7168, Batch: 8, Groups: 384, In: plan.DtypeINT4, Flags: moe.FlagScaleG32}
 	env := &motif.Env{SMs: 132}
 	run := func(in facts.Instance) motif.Work {

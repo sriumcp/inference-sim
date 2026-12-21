@@ -56,6 +56,12 @@ type Work struct {
 	// beyond the per-SM cap; otherwise the launch's HBM rate is at most its resident CTAs x InFlight
 	// over the dependent round-trip latency (Little's law; COEFFICIENTS.md P7, DECODE_GAP §18).
 	InFlight float64
+	// SerialChain, SerialTrips and SerialSmem are a unit's lockstep serial path (PREREG3 amendment M):
+	// barrier rounds, dependent global round trips and shared-memory bytes that every co-resident unit
+	// runs at the same moment, so a second resident unit does not hide them. Only a persistent grid
+	// with an equal-work partition states them (its CTAs start together and reach each pipeline
+	// restart and drain together); they add to each wave instead of entering the latency path.
+	SerialChain, SerialTrips, SerialSmem float64
 }
 
 // SerialPath is whether the motifs price each kernel's serial latency path (the dependent global

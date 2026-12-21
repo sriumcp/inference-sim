@@ -54,8 +54,12 @@ func committed(t *testing.T) []*coefficient.Set {
 	return sets
 }
 
-// The committed θ is the round-3 θ of record, term by term: exp(theta) in SI, to within the
-// rounding of the unit conversion (a few ulp), with each term's scope.
+// The committed θ (h200-r12m) is the round-3 θ of record, term by term: exp(theta) in SI, to within
+// the rounding of the unit conversion (a few ulp), with each term's scope; except eps_mma2, refit
+// under PREREG3 amendment M to 0.348 (attrib/marlin_refit.json), which differs from the record's.
+// amendmentMEpsMMA2 is eps_mma2 of h200-r12m (PREREG3 amendment M, the rerun's refit).
+const amendmentMEpsMMA2 = 0.348
+
 func TestCommittedThetaIsTheRound3Record(t *testing.T) {
 	raw, err := os.ReadFile(record)
 	if err != nil {
@@ -95,6 +99,12 @@ func TestCommittedThetaIsTheRound3Record(t *testing.T) {
 			continue
 		}
 		want := math.Exp(logv)
+		if term.Name() == "eps_mma2" {
+			if math.Abs(want-amendmentMEpsMMA2) < 1e-3 {
+				t.Errorf("eps_mma2's record %v is the amendment-M value: nothing was refit", want)
+			}
+			want = amendmentMEpsMMA2
+		}
 		v := th.Read()
 		if got := v.At(term); math.Abs(got-want) > 4*ulp(want) {
 			t.Errorf("%s = %.17g, the record's exp(%v) = %.17g", term.Name(), got, logv, want)

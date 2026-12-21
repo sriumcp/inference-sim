@@ -1,6 +1,7 @@
 package r3
 
 import (
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/coefficient"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
@@ -26,11 +27,18 @@ type Harness struct {
 	env     motif.Env
 }
 
-// NewHarness is a harness over rows and ch on the catalog's H200.
+// NewHarness is a harness over rows and ch on the catalog's H200, at round 3's θ of record
+// (h200-r11a): the θ a comparison with a round-3 reference prices at.
 func NewHarness(t testing.TB, rows []facts.Row, ch dispatch.Chooser) *Harness {
 	t.Helper()
+	return NewHarnessAt(t, rows, ch, layeredtest.ThetaR11a(t))
+}
+
+// NewHarnessAt is NewHarness at the θ sets given (a model's own, to compare with its core).
+func NewHarnessAt(t testing.TB, rows []facts.Row, ch dispatch.Chooser, sets []*coefficient.Set) *Harness {
+	t.Helper()
 	c := layeredtest.Chip(t)
-	th, err := theta.Resolve(layeredtest.Theta(t), theta.Target{Chip: c})
+	th, err := theta.Resolve(sets, theta.Target{Chip: c})
 	if err != nil {
 		t.Fatal(err)
 	}

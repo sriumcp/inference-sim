@@ -180,11 +180,15 @@ func marlinQuery(tokens, n, k int64) *dispatch.Query {
 // WHEN Kimi-K2.5's w13 (n 512, k 7168) runs at decode sizes and at prefill sizes
 // THEN the tile is always one of SGLang's two configurations for its thread_m_blocks, the resident
 // CTAs are never cut to the work while thread_m_blocks is 1 (vLLM cuts them), and the block size is
-// fused_marlin_moe's (non-decreasing in the tokens, 8..64).
+// fused_marlin_moe's (non-decreasing in the tokens, 8..64); every launch states SGLang's classic
+// stripe partition (jit marlin_template.h:482-505@c4af57ff), not vLLM's DP + two-tile SK.
 func TestMarlinFollowsSGLangsHostCode(t *testing.T) {
 	prevB := int64(0)
 	for _, tok := range []int64{1, 2, 4, 16, 64, 345, 346, 1024, 8192} {
 		in := choose(t, marlin, marlinQuery(tok, 512, 7168))
+		if in.Config&mmoe.MarlinClassicStripes == 0 {
+			t.Fatalf("%d tokens: config %#x does not state the classic stripes", tok, in.Config)
+		}
 		b := int64(in.Tile[0])
 		if b < prevB || b < 8 || b > 64 {
 			t.Fatalf("%d tokens: block %d after %d", tok, b, prevB)
@@ -221,5 +225,36 @@ func TestMarlinFollowsSGLangsHostCode(t *testing.T) {
 	}
 	if b := BlockSizeM(346, 8, 384); b != 16 {
 		t.Fatalf("BlockSizeM(346) = %d, want 16", b)
+	}
+}
+
+// GIVEN SGLang's MXFP4 method on Marlin (mxfp4.py:359, 610-635, 1488-1508@c4af57ff): the same JIT kernel
+// over float4_e2m1f weights with e8m0 scales in groups of 32
+// WHEN an MXFP4 grouped GEMM reaches the JIT row, at a prefill and at SG's sm90 special shape
+// THEN it gets the int4 path's configuration (4 bits, group 32, the same tables, the classic stripes),
+// except DeepSeek-V4.1's TP8 gate-up at one token, which runs 2 CTAs of {128, 64, 128} (SG :578-582);
+// a weight that is neither int4 group 32 nor MXFP4 is refused.
+func TestMarlinRunsSGLangsMXFP4Experts(t *testing.T) {
+	for _, tok := range []int64{1, 64, 8192} {
+		q := marlinQuery(tok, 2*256, 3072)
+		qi := choose(t, marlin, q)
+		q.Desc.Shape.In, q.Desc.Shape.Flags = plan.DtypeMXFP4, 0
+		qm := choose(t, marlin, q)
+		if qm != qi || qm.Config&mmoe.MarlinClassicStripes == 0 {
+			t.Errorf("%d tokens: MXFP4 %+v, int4 %+v", tok, qm, qi)
+		}
+	}
+	q := marlinQuery(1, 640, 5120)
+	q.Desc.Shape.In, q.Desc.Shape.Flags, q.Desc.Shape.Batch = plan.DtypeMXFP4, 0, 6
+	if in := choose(t, marlin, q); in.Tile[1] != 64 || in.Tile[2] != 128 || in.Warps != 4 || in.Algo != 2 {
+		t.Errorf("SG's sm90 one-token shape: %+v, want 2 CTAs of {128, 64, 128}", in)
+	}
+	q.Desc.Shape.M = 2
+	if in := choose(t, marlin, q); in.Tile[1] == 64 && in.Algo == 2 && in.Tile[2] == 128 {
+		t.Errorf("two tokens took the one-token special case: %+v", in)
+	}
+	q.Desc.Shape.In = plan.DtypeFP8
+	if _, err := marlin(q, nil); err == nil {
+		t.Error("an fp8 weight was lowered on Marlin")
 	}
 }

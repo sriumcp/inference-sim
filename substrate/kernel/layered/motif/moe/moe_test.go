@@ -173,6 +173,8 @@ func TestA9bMarlinStripesBalanceTheKTiles(t *testing.T) {
 			t.Errorf("%s: dep %v, want %v (busiest CTA %v of %v k-tiles a tile)", c.name, on.Dep, want, busy, kt)
 		}
 		on.Units, on.Grid, on.TCBF16, on.CC, on.Dep = off.Units, off.Grid, off.TCBF16, off.CC, off.Dep
+		// the stripes' lockstep serial path (amendment M) is the schedule's too; its laws are in lockstep_test.go
+		on.SerialChain, on.SerialTrips, on.SerialSmem = 0, 0, 0
 		if on != off {
 			t.Errorf("%s: A9b changed more than the schedule:\n on  %+v\n off %+v", c.name, on, off)
 		}
