@@ -134,3 +134,27 @@ func cmdConfigiqAssets(args []string, stdout io.Writer) error {
 	}
 	return nil
 }
+
+// cmdConfigiqExcluded prints one line per file the configiq source declares excluded: its path,
+// for export.py's --skip. The excluded files are not downloaded.
+func cmdConfigiqExcluded(args []string, stdout io.Writer) error {
+	fs := flags("configiq-excluded")
+	if err := parse(fs, args, 1, "configiq-excluded DIR"); err != nil {
+		return err
+	}
+	sources, err := ledger.LoadSources(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	src := sources.Lookup(configiq.SourceID)
+	if src == nil {
+		return fmt.Errorf("%s names no %q source", ledger.FileSources, configiq.SourceID)
+	}
+	for _, a := range src.Revision.Excluded {
+		if strings.ContainsAny(a.Name, " \n") || strings.Contains(a.Name, "..") || strings.HasPrefix(a.Name, "/") {
+			return fmt.Errorf("excluded %q is not a plain relative path", a.Name)
+		}
+		_, _ = fmt.Fprintln(stdout, a.Name)
+	}
+	return nil
+}

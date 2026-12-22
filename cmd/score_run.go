@@ -328,6 +328,9 @@ func (c *scoreCell) metricsOf(res *result.Result, scored map[int]scoredReq, gaps
 	sm := &score.SimMetrics{Phases: map[string]score.Values{}}
 	for ph, rows := range byPhase {
 		p := score.Serving(rows, c.GPUs)
+		if score.BaseSource(c.Measured.Source) == score.SourceConfigIQ {
+			p = score.GuideLLMServing(rows, c.GPUs) // the dataset's client is GuideLLM, not vllm bench
+		}
 		phases[ph] = p
 		sm.Phases[ph] = p.Values
 	}

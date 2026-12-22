@@ -28,7 +28,8 @@ func TestWriterFamilyByRequestType(t *testing.T) {
 		{"manual text, prefix caching blank", map[string]any{"request_type": "text_completions"}, configiq.FamilyC, false},
 		{"blank request type", nil, configiq.FamilyD, false},
 		{"blank request type, null", map[string]any{"request_type": nil}, configiq.FamilyD, false},
-		{"a /v1/ type without prefix caching on is no family", map[string]any{"request_type": "/v1/completions", "prefix_caching": "no"}, "", true},
+		{"forge with prefix caching off is family A (9a3f3cc records it)", map[string]any{"request_type": "/v1/completions", "prefix_caching": "no"}, configiq.FamilyA, false},
+		{"a /v1/ type with prefix caching unrecorded is no family", map[string]any{"request_type": "/v1/completions", "prefix_caching": ""}, "", true},
 		{"a /v1/ type with prefix caching blank is no family", map[string]any{"request_type": "/v1/completions"}, "", true},
 		{"an unknown request type is no family", map[string]any{"request_type": "embeddings"}, "", true},
 		{"a non-string request type is refused", map[string]any{"request_type": int64(1)}, "", true},
@@ -132,10 +133,10 @@ func TestSubstitutions(t *testing.T) {
 	}
 }
 
-// On the pinned revision (21cc6eb, 1,702 units) every unit has a family. The counts are those
-// of the committed unit list, which `ledger ingest-configiq -check` reproduces from the
-// downloaded revision; they differ from the 779, 128 and 803 of §3C.1, which count the current
-// revision.
+// On the pinned revision (9a3f3cc, the three H200 development pairs, 682 units) every unit has a
+// family. The counts are those of the committed unit list, which `ledger ingest-configiq -check`
+// reproduces from the downloaded revision; they differ from §3C.1's, which count another
+// revision and every pair.
 func TestFamiliesOfThePinnedRevision(t *testing.T) {
 	l := committed(t)
 	units := l.Units[configiq.SourceID]
@@ -159,22 +160,22 @@ func TestFamiliesOfThePinnedRevision(t *testing.T) {
 			d++
 		}
 	}
-	want := map[configiq.Family]int{configiq.FamilyA: 776, configiq.FamilyC: 128, configiq.FamilyD: 798}
+	want := map[configiq.Family]int{configiq.FamilyA: 356, configiq.FamilyC: 60, configiq.FamilyD: 266}
 	for f, n := range want {
 		if byFamily[f] != n {
 			t.Errorf("family %s: %d units, want %d", f, byFamily[f], n)
 		}
 	}
-	if len(byFamily) != len(want) || len(units) != 1702 {
+	if len(byFamily) != len(want) || len(units) != 682 {
 		t.Errorf("families %v over %d units", byFamily, len(units))
 	}
-	if forgeByChip["H200"] != 205 || forgeByChip["B200"] != 168 || forgeByChip["MI355X"] != 403 {
-		t.Errorf("family A by chip %v, want H200 205, B200 168, MI355X 403", forgeByChip)
+	if len(forgeByChip) != 1 || forgeByChip["H200"] != 356 {
+		t.Errorf("family A by chip %v, want H200 356 alone (the subset is the H200 pairs)", forgeByChip)
 	}
-	if unscored[configiq.FamilyA] != 0 || unscored[configiq.FamilyC] != 48 || unscored[configiq.FamilyD] != 279 {
-		t.Errorf("units unscored at TP 1: %v, want none of A, 48 of C, 279 of D", unscored)
+	if unscored[configiq.FamilyA] != 0 || unscored[configiq.FamilyC] != 15 || unscored[configiq.FamilyD] != 25 {
+		t.Errorf("units unscored at TP 1: %v, want none of A, 15 of C, 25 of D", unscored)
 	}
-	if d != 284 {
-		t.Errorf("%d family D units at the earlier launcher's defaults, want 284", d)
+	if d != 67 {
+		t.Errorf("%d family D units at the earlier launcher's defaults, want 67", d)
 	}
 }

@@ -10,6 +10,7 @@
 //	    ledger/configiq/export.py printed from it; with -check, require the committed files to
 //	    equal them byte for byte (D4).
 //	ledger configiq-assets DIR
+//	ledger configiq-excluded DIR
 //	    Print the configiq revision and each file it pins, one per line, for the nightly job.
 //	ledger ingest-vllm-perf -rows R -recipes C [-check] DIR
 //	    Generate units/vllm-ci-perf.jsonl.gz and its report from the rows and recipes
@@ -114,13 +115,14 @@ func (u usageError) Error() string { return u.msg }
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(stderr, "usage: ledger <ingest-inferencex|ingest-configiq|configiq-assets|ingest-vllm-perf|ingest-sglang-nightly|sglang-nightly-assets|ingest-sglang-traces|supplement-records|pin-supplement|feed|check|check-generated|check-base|generate-aliases|scan-roles|lint-workflows|release|join|partition-prep|check-report|candidate-units|measured-inferencex|aggregate|method-error|transfer-error> ...")
+		_, _ = fmt.Fprintln(stderr, "usage: ledger <ingest-inferencex|ingest-configiq|configiq-assets|configiq-excluded|ingest-vllm-perf|ingest-sglang-nightly|sglang-nightly-assets|ingest-sglang-traces|supplement-records|pin-supplement|feed|check|check-generated|check-base|generate-aliases|scan-roles|lint-workflows|release|join|partition-prep|check-report|candidate-units|measured-inferencex|aggregate|method-error|transfer-error> ...")
 		return 2
 	}
 	cmds := map[string]func([]string, io.Writer) error{
 		"ingest-inferencex":     cmdIngest,
 		"ingest-configiq":       cmdIngestConfigiq,
 		"configiq-assets":       cmdConfigiqAssets,
+		"configiq-excluded":     cmdConfigiqExcluded,
 		"ingest-vllm-perf":      cmdIngestVLLMPerf,
 		"ingest-sglang-nightly": cmdIngestSGLangNightly,
 		"sglang-nightly-assets": cmdSGLangNightlyAssets,

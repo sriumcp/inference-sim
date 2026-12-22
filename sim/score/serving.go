@@ -134,6 +134,54 @@ func Serving(rows []Request, gpus int) PhaseServing {
 	return out
 }
 
+// GuideLLMServing computes ConfigIQ's client metrics over one phase's completed requests. GuideLLM
+// (the client of the configiq dataset, 0.5 to 0.8) defines, per request: ttft from send to first
+// token; tpot = request latency / output tokens, so it includes the first token; itl = (last token
+// - first token) / (output tokens - 1), one value per request with more than one output token (the
+// ingest tool's reading of the dataset's columns, substrate/ledger/configiq MeasuredColumns). Each
+// metric is the median over requests; the output throughput is the output tokens over the window
+// from the first request's start to the last one's end, per GPU. It differs from Serving in tpot
+// (first token included) and in itl (a per-request mean, not the pooled chunk gaps).
+func GuideLLMServing(rows []Request, gpus int) PhaseServing {
+	var ttft, tpot, itl []float64
+	t0, t1 := int64(0), int64(0)
+	out := PhaseServing{Requests: len(rows)}
+	for i, r := range rows {
+		if r.TTFTUs != nil {
+			ttft = append(ttft, float64(*r.TTFTUs)/1e3)
+		}
+		if r.OutputTokens > 0 {
+			tpot = append(tpot, float64(r.E2EUs)/float64(r.OutputTokens)/1e3)
+		}
+		if r.OutputTokens > 1 && r.TTFTUs != nil {
+			itl = append(itl, float64(r.E2EUs-*r.TTFTUs)/float64(r.OutputTokens-1)/1e3)
+		}
+		end := r.ArrivalUs + r.E2EUs
+		if i == 0 || r.ArrivalUs < t0 {
+			t0 = r.ArrivalUs
+		}
+		if i == 0 || end > t1 {
+			t1 = end
+		}
+		out.OutputTokens += r.OutputTokens
+		out.CachedTokens += r.CachedTokens
+		out.PromptTokens += r.PromptTokens
+	}
+	out.ITLGaps = len(itl)
+	out.DurationS = float64(t1-t0) / 1e6
+	med := func(xs []float64) *float64 {
+		if m, ok := Median(xs); ok {
+			return &m
+		}
+		return nil
+	}
+	out.Values = Values{MedianTTFTms: med(ttft), MedianTPOTms: med(tpot), MedianITLms: med(itl)}
+	if len(rows) > 0 && out.DurationS > 0 {
+		out.Values[OutputTputPerGPU] = ptr(float64(out.OutputTokens) / out.DurationS / float64(gpus))
+	}
+	return out
+}
+
 // OverPhases is each metric's median over the phases (vLLM CI's repetitions: aggregate_perf.py
 // takes the median of each field), skipping a phase that has no value for it.
 func OverPhases(phases map[string]PhaseServing, metrics []Metric) Values {

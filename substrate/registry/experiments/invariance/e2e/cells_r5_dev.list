@@ -4,3 +4,4 @@ cells_dev.yaml            # round-4 dev: InferenceX (113) + vLLM CI r3 cells (29
 cells_r4_dev.yaml         # round-4 dev: SGLang nightly/weekly (18) + vLLM CI pin-window (8)
 cells_r5_r4ho_dev.yaml    # round-4 held-out, dev from round 5: SGLang GLM-5.2/MiniMax-M2.5 (15) + vLLM CI (4)
 cells_r5_r4ho_ix_dev.yaml # round-4 held-out, dev from round 5: InferenceX (67) + vLLM CI r3 (17)
+cells_r5_ciq_dev.yaml     # ConfigIQ 9a3f3cc H200 dev pairs (deepseek-v4-pro, gemma-4-31b, nemotron-3-super; vLLM 0.17-0.31)

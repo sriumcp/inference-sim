@@ -44,7 +44,27 @@ var IdentityColumns = []string{
 	"prefix_caching", "request_type", "spec_decoding", "gpu_memory_utilization",
 	"max_num_seqs", "max_seq_len", "chunked_prefill_enabled", "precision",
 	"weight_quantization", "kv_quantization",
+	// Added by revision 9a3f3cc: the recorded launch settings (JSON objects in a string), the
+	// remaining parallelism and scheduler fields, the client's version, and which row of a run
+	// this is.
+	"runtime_args", "env_vars", "guidellm_version", "dp", "pp", "tp_prefill", "tp_decode",
+	"moe_tp_size", "moe_ep_size", "enable_expert_parallel", "max_num_batched_tokens",
+	"vllm_rocm_use_aiter", "vllm_rocm_use_aiter_moe", "vllm_rocm_use_aiter_moe_situv2",
+	"measurement_kind", "turn_index",
 }
+
+// JSONObjectColumns are the identifying columns that hold a JSON object as text: the settings
+// the run recorded (README: reviewed scalar values only). A value that is not a JSON object of
+// scalars is refused, so a change of the dataset's encoding is a new contract.
+var JSONObjectColumns = []string{"runtime_args", "env_vars"}
+
+// Row kinds of the measurement_kind column. A summary (aggregate) row is the whole run; a
+// per_turn row is one turn's detail of a multi-turn run. The dataset's README: compare and
+// training use summary rows only.
+const (
+	KindAggregate = "aggregate"
+	KindPerTurn   = "per_turn"
+)
 
 // MeasuredColumns are the dataset's measured values: aggregates over a run's requests. TTFT,
 // TPOT and ITL are in milliseconds and request latency in seconds. They follow GuideLLM's
@@ -68,6 +88,10 @@ const RoleKeyOmits = "concurrency"
 // LeftOutNoSuccess is the reason a row with no successful request is not a measurement: its
 // latencies are zeros standing in for values, not measured values (design §10.2).
 const LeftOutNoSuccess = "no_successful_requests"
+
+// LeftOutPerTurn is the reason a per_turn row is not a unit: it is one turn of a multi-turn run,
+// not the run, and its rate is one request's.
+const LeftOutPerTurn = "per_turn_row"
 
 // Row is one exported dataset row: its file under the revision, its index in that file, and
 // every column, numbers kept as printed.
@@ -168,7 +192,64 @@ func (r *Row) Identity() (map[string]any, error) {
 		}
 		id[c] = v
 	}
+	for _, c := range JSONObjectColumns {
+		if err := checkJSONObject(id[c]); err != nil {
+			return nil, fmt.Errorf("row %s: column %q: %w", r.Record(), c, err)
+		}
+	}
+	if _, err := r.kind(id); err != nil {
+		return nil, fmt.Errorf("row %s: %w", r.Record(), err)
+	}
 	return id, nil
+}
+
+// checkJSONObject requires v to be null or a string holding a JSON object whose values are
+// strings, numbers, booleans or null.
+func checkJSONObject(v any) error {
+	if v == nil {
+		return nil
+	}
+	s, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("a %T, want a JSON object as text", v)
+	}
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.UseNumber()
+	var m map[string]any
+	if err := dec.Decode(&m); err != nil {
+		return fmt.Errorf("not a JSON object: %w", err)
+	}
+	if dec.More() {
+		return errors.New("text after the JSON object")
+	}
+	for k, x := range m {
+		switch x.(type) {
+		case nil, string, bool, json.Number:
+		default:
+			return fmt.Errorf("key %q holds a %T, want a scalar", k, x)
+		}
+	}
+	return nil
+}
+
+// kind returns the row's measurement kind from its canonical identity, and refuses a kind the
+// ingest does not know, or a turn_index that disagrees with it: a summary row has none and a
+// per_turn row has one.
+func (r *Row) kind(id map[string]any) (string, error) {
+	k, _ := id["measurement_kind"].(string)
+	switch k {
+	case KindAggregate:
+		if id["turn_index"] != nil {
+			return "", fmt.Errorf("an aggregate row has turn_index %v, want none", id["turn_index"])
+		}
+	case KindPerTurn:
+		if id["turn_index"] == nil {
+			return "", errors.New("a per_turn row has no turn_index")
+		}
+	default:
+		return "", fmt.Errorf("measurement_kind %v is neither %q nor %q", id["measurement_kind"], KindAggregate, KindPerTurn)
+	}
+	return k, nil
 }
 
 // RoleKey returns the role key of a configiq identity: every identifying field except the
@@ -276,13 +357,17 @@ func Ingest(rows []Row, revision, input string) ([]ledger.Unit, *Report, error) 
 	var recs []*rec
 	for i := range rows {
 		r := &rows[i]
-		if why := r.notMeasurement(); why != "" {
-			rep.LeftOut[why] = append(rep.LeftOut[why], r.Record())
-			continue
-		}
 		id, err := r.Identity()
 		if err != nil {
 			return nil, nil, err
+		}
+		if id["measurement_kind"] == KindPerTurn {
+			rep.LeftOut[LeftOutPerTurn] = append(rep.LeftOut[LeftOutPerTurn], r.Record())
+			continue
+		}
+		if why := r.notMeasurement(); why != "" {
+			rep.LeftOut[why] = append(rep.LeftOut[why], r.Record())
+			continue
 		}
 		uid, err := ledger.ID(id)
 		if err != nil {
@@ -441,8 +526,10 @@ type Manifest struct {
 
 // CheckRevision checks a downloaded revision and its export against the source's pins (D3):
 // every file sources.yaml pins is in dir with the pinned SHA-256, every Parquet file the
-// manifest lists is pinned with the manifest's SHA-256, and the export holds exactly each
-// file's rows. A file that differs, or an export of another revision, is refused.
+// manifest lists is either pinned with the manifest's SHA-256 or declared excluded with it
+// (a declared subset of pairs: an excluded file is never opened, and the export holds none of
+// its rows), and the export holds exactly each pinned file's rows. A file that differs, or an
+// export of another revision, is refused.
 func CheckRevision(src *ledger.Source, dir string, rows []Row) error {
 	if src == nil || src.ID != SourceID {
 		return fmt.Errorf("not the %s source", SourceID)
@@ -479,14 +566,41 @@ func CheckRevision(src *ledger.Source, dir string, rows []Row) error {
 	for _, r := range rows {
 		count[r.File]++
 	}
+	excluded := map[string]string{}
+	for _, a := range src.Revision.Excluded {
+		excluded[a.Name] = a.SHA256
+	}
 	listed := map[string]bool{}
 	for _, p := range man.Pairs {
 		listed[p.Path] = true
+		if want, ok := excluded[p.Path]; ok {
+			// A declared exclusion is never read: only its hash is compared, with the manifest's.
+			if want != p.FileSHA256 {
+				errs = append(errs, fmt.Errorf("%s: the manifest gives SHA-256 %s, sources.yaml records %s for the excluded pair", p.Path, p.FileSHA256, want))
+			}
+			if _, pinned := pins[p.Path]; pinned {
+				errs = append(errs, fmt.Errorf("%s: both pinned and excluded", p.Path))
+			}
+			if count[p.Path] != 0 {
+				errs = append(errs, fmt.Errorf("%s: excluded by sources.yaml, but the export holds %d of its rows", p.Path, count[p.Path]))
+			}
+			continue
+		}
 		if pins[p.Path] != p.FileSHA256 {
 			errs = append(errs, fmt.Errorf("%s: the manifest gives SHA-256 %s, sources.yaml pins %q", p.Path, p.FileSHA256, pins[p.Path]))
 		}
 		if count[p.Path] != p.Records {
 			errs = append(errs, fmt.Errorf("%s: the export has %d rows, the manifest %d", p.Path, count[p.Path], p.Records))
+		}
+	}
+	for name := range excluded {
+		if !listed[name] {
+			errs = append(errs, fmt.Errorf("%s: sources.yaml excludes a pair the manifest does not list", name))
+		}
+	}
+	for name := range pins {
+		if strings.HasPrefix(name, "pairs/") && !listed[name] {
+			errs = append(errs, fmt.Errorf("%s: pinned but not in the manifest", name))
 		}
 	}
 	files := make([]string, 0, len(count))

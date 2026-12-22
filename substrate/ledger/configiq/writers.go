@@ -78,7 +78,7 @@ var rules = []WriterRule{
 	{
 		Family:    FamilyA,
 		Writer:    "forge's CPT",
-		Signature: "request_type starts /v1/ and prefix_caching is yes",
+		Signature: "request_type starts /v1/ and prefix_caching is recorded (yes or no)",
 		Blank:     BlankNotPassed,
 		Fills: []Fill{
 			{Field: "launch settings", Value: "the CPT matrix and presets at the commit in force on the run's date, matched on model, TP, KV dtype and request type", Source: srcForge},
@@ -164,8 +164,10 @@ func WriterFamily(identity map[string]any) (Family, error) {
 	}
 	switch {
 	case strings.HasPrefix(rt, "/v1/"):
-		if pc != "yes" {
-			return "", fmt.Errorf("request_type %q with prefix_caching %q: forge's rows have prefix caching on, so this row belongs to no family", rt, pc)
+		// Revision 9a3f3cc records forge's prefix-caching setting either way ("no" agrees with the
+		// run's recorded no-enable-prefix-caching flag).
+		if pc != "yes" && pc != "no" {
+			return "", fmt.Errorf("request_type %q with prefix_caching %q: forge's rows record prefix caching, so this row belongs to no family", rt, pc)
 		}
 		return FamilyA, nil
 	case rt == "chat_completions" || rt == "text_completions":

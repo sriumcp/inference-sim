@@ -50,3 +50,36 @@ func TestWorkflowArtifactPinIsExact(t *testing.T) {
 		}
 	}
 }
+
+// A dataset revision may declare files it does not read (a declared subset): each is named with
+// the manifest's SHA-256, none is also pinned, none repeats, and only a dataset revision may do it.
+func TestExcludedFilesAreDeclaredSubset(t *testing.T) {
+	good := func() *Sources {
+		s := goodSources()
+		s.Sources[0].Revision.Kind = "hf_dataset_revision"
+		s.Sources[0].Revision.URL = "https://huggingface.co/datasets/o/r/tree/2f0f4cd8606d580567b253d02f3d699fe36db865"
+		s.Sources[0].Revision.Assets = []Asset{{Name: "pairs/a/x.parquet", SHA256: strings.Repeat("b", 64)}}
+		s.Sources[0].Revision.Excluded = []Asset{{Name: "pairs/b/x.parquet", SHA256: strings.Repeat("c", 64)}}
+		return s
+	}
+	if err := good().Validate(); err != nil {
+		t.Fatalf("a declared subset was refused: %v", err)
+	}
+	for name, c := range map[string]struct {
+		mut  func(r *Revision)
+		want string
+	}{
+		"no digest":      {func(r *Revision) { r.Excluded[0].SHA256 = "" }, "64-digit sha256"},
+		"short digest":   {func(r *Revision) { r.Excluded[0].SHA256 = "abc" }, "64-digit sha256"},
+		"also pinned":    {func(r *Revision) { r.Excluded[0].Name = r.Assets[0].Name }, "also pinned"},
+		"listed twice":   {func(r *Revision) { r.Excluded = append(r.Excluded, r.Excluded[0]) }, "listed twice"},
+		"not a dataset":  {func(r *Revision) { r.Kind = "git_commit"; r.URL = "https://github.com/o/r/tree/" + r.Ref }, "only an hf_dataset_revision"},
+		"nameless entry": {func(r *Revision) { r.Excluded[0].Name = "" }, "needs a name"},
+	} {
+		s := good()
+		c.mut(&s.Sources[0].Revision)
+		if err := s.Validate(); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want an error containing %q", name, err, c.want)
+		}
+	}
+}
