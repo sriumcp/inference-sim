@@ -447,7 +447,32 @@ type Core struct {
 	// Prefill and Verifies (targetShape) while a drafter pass reads drafts.
 	drafts      kernel.DecodeTotals
 	targetShape op.Shape
+	work        Work
 }
+
+// Work counts what a core has done since it was made (a clone starts at zero): the units of
+// per-step pricing work, so a test can state that a steady step's work does not depend on the
+// batch (DESIGN_R4 §2.9, rule 4) without timing it. The counters are read by nothing on the
+// price path.
+type Work struct {
+	Steps int64 // steps priced
+	// TokenBuilds are token-count terms built (a memo miss on both the last and the shared table).
+	TokenBuilds int64
+	// ContextVisits are the (segment group, context entry, micro-batch) visits of a step's context
+	// pass; ContextReplays those answered by an earlier visit of the same class this step.
+	ContextVisits, ContextReplays int64
+	// ContextLowered are Ops.Context calls (a class's context problems lowered) and
+	// ContextProblems the problems they returned.
+	ContextLowered, ContextProblems int64
+	// ProblemsPriced are context problems priced (not found among the step's earlier ones),
+	// BoundedSummed the buckets those problems carried (the bucket evaluations).
+	ProblemsPriced, BoundedSummed int64
+	// TermsAdded are the context terms added to the step's program.
+	TermsAdded int64
+}
+
+// Work is the counters now.
+func (c *Core) Work() Work { return c.work }
 
 // slot is one context problem position's last dispatch choice: a steady run asks the same.
 type slot struct {
@@ -480,6 +505,7 @@ func (c *Core) StepTime(b kernel.Batch) kernel.StepEstimate {
 // step's token-count prices memoized, it allocates nothing.
 func (c *Core) StepEstimateInto(b kernel.Batch, e *kernel.StepEstimate) {
 	c.read(b)
+	c.work.Steps++
 	tk := c.tokens()
 	c.used, c.surface, c.slot = tk.used, tk.trust, 0
 	c.prog.Reset()
@@ -709,6 +735,7 @@ func (c *Core) buildTokens(cc op.Counts) (*tokens, error) {
 	if micros > 1 && !c.in.Plan.Microbatch {
 		return nil, fmt.Errorf("layer 5 (operators): %d micro-batches for a plan that does not micro-batch", micros)
 	}
+	c.work.TokenBuilds++
 	tk := &tokens{}
 	var probs []op.Problem
 	add := func(seg *segment, pass, micros int) error {
@@ -766,6 +793,7 @@ type classSlot struct {
 // every other layer of the class (memos on). stride is the most micro-batches a pass runs.
 func (c *Core) context(l *plan.LoweredLayer, class, stride int, n float64) {
 	var slot *classSlot
+	c.work.ContextVisits++
 	if memo.On {
 		at := (c.shape.Pass*stride+c.shape.Microbatch)*c.classes + class
 		for len(c.classSlots) <= at {
@@ -773,8 +801,10 @@ func (c *Core) context(l *plan.LoweredLayer, class, stride int, n float64) {
 		}
 		slot = &c.classSlots[at]
 		if slot.gen == c.gen {
+			c.work.ContextReplays++
 			for _, t := range c.ctxTerms[slot.lo:slot.hi] {
 				c.prog.AddTimes(t, n)
+				c.work.TermsAdded++
 			}
 			return
 		}
@@ -791,6 +821,8 @@ func (c *Core) context(l *plan.LoweredLayer, class, stride int, n float64) {
 	if err != nil {
 		panic(fmt.Errorf("layer 5 (operators): plan layer %d (%s): %w", l.Layer, l.Primitive, err))
 	}
+	c.work.ContextLowered++
+	c.work.ContextProblems += int64(len(c.problems))
 	for i := range c.problems {
 		p := &c.problems[i]
 		pr, ok := c.again(p)
@@ -804,6 +836,7 @@ func (c *Core) context(l *plan.LoweredLayer, class, stride int, n float64) {
 		}
 		for _, t := range c.terms(p, &pr) {
 			c.prog.AddTimes(t, n)
+			c.work.TermsAdded++
 			if slot != nil {
 				c.ctxTerms = append(c.ctxTerms, t)
 			}
@@ -849,6 +882,8 @@ func (c *Core) keyedTerms(l *plan.LoweredLayer, k keyedKey, slot *classSlot, n f
 		if err != nil {
 			panic(fmt.Errorf("layer 5 (operators): plan layer %d (%s): %w", l.Layer, l.Primitive, err))
 		}
+		c.work.ContextLowered++
+		c.work.ContextProblems += int64(len(c.problems))
 		for i := range c.problems {
 			p := &c.problems[i]
 			pr, ok := c.again(p)
@@ -867,6 +902,7 @@ func (c *Core) keyedTerms(l *plan.LoweredLayer, k keyedKey, slot *classSlot, n f
 	}
 	for _, t := range v.terms {
 		c.prog.AddTimes(t, n)
+		c.work.TermsAdded++
 	}
 	c.ctxTerms = append(c.ctxTerms, v.terms...)
 	slot.hi = int32(len(c.ctxTerms))
@@ -945,6 +981,8 @@ func mustIndex(i uint8, err error) uint8 {
 // priceContext is a context problem's price: exact, or interpolated on its kind's declared grid
 // (memos on only; DESIGN_R4 §2.7.3).
 func (c *Core) priceContext(p *op.Problem) (priced, error) {
+	c.work.ProblemsPriced++
+	c.work.BoundedSummed += int64(len(p.Load.Bounded))
 	if memo.On && p.Load.Context == 0 && p.Load.Longest == 0 && len(p.Load.Bounded) == 0 {
 		return c.shapefulPrice(p)
 	}

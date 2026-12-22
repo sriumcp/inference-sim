@@ -330,6 +330,18 @@ func (k *Kernel) shapeOfInto(b kernel.Batch, decodeContexts, decodeRows []int) s
 	}
 }
 
+// Work kinds a test counts through workHook (nil in production: one nil check per call).
+const (
+	// workLayers is the planned layers a priceLayers call prices.
+	workLayers = iota
+	// workDecodeRows is the per-request decode rows a step's shape lists (decodes stated as
+	// totals list none).
+	workDecodeRows
+)
+
+// workHook, when set by a test, is told the work a step does (see the kinds above).
+var workHook func(kind, n int)
+
 func (k *Kernel) stepTime(b kernel.Batch,
 	into map[kernel.Resource]time.Duration) kernel.StepEstimate {
 	if k.adaptive != nil {
@@ -403,6 +415,9 @@ func (k *Kernel) priceShaped(b, drafted kernel.Batch, into map[kernel.Resource]t
 	//
 	// Per-resource totals are still accumulated, because a caller wants to see where the
 	// work went even though the step time is not their max.
+	if workHook != nil {
+		workHook(workDecodeRows, len(s.decodeContexts))
+	}
 	var perResource acct
 	overlapSeconds := k.priceTarget(b, s, &perResource)
 	if local := s.prefillTokens + s.pcpLocalDecodeTokens; local > 0 && k.layout.PCP > 1 {
@@ -536,6 +551,9 @@ func (k *Kernel) priceShaped(b, drafted kernel.Batch, into map[kernel.Resource]t
 // layers' dense GEMM fits in plan order; kv is each layer's cache view.
 func (k *Kernel) priceLayers(layers []price.PlannedLayer, fits [][]gemmFit, kv []layerKV,
 	s *stepShape, perResource *acct) float64 {
+	if workHook != nil {
+		workHook(workLayers, len(layers))
+	}
 	var overlapSeconds float64
 	tokensF, smDerate := s.tokensF, s.smDerate
 	sp := k.layout.ModelSequenceParallel
