@@ -18,6 +18,9 @@ import (
 const (
 	SourceInferenceX = "inferencex"
 	SourceVLLMCI     = "vllm-ci-perf"
+	// SourceConfigIQ is Red Hat's ConfigIQ dataset (GuideLLM concurrent runs of upstream vLLM
+	// releases, summary rows); its client's metric definitions are GuideLLMServing's.
+	SourceConfigIQ = "configiq"
 )
 
 // FloorStat is one floor: sigma (nil when under two residuals), residual count, group count. It

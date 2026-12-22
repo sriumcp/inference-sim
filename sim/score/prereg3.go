@@ -37,7 +37,7 @@ const E1Max = 0.10
 // MetricsOf are the metrics a source reports (PREREG3 section 4.1).
 func MetricsOf(source string) ([]Metric, error) {
 	switch BaseSource(source) {
-	case SourceVLLMCI, SourceInferenceX:
+	case SourceVLLMCI, SourceInferenceX, SourceConfigIQ:
 		return ServingMetrics, nil
 	case SourceSGLangNightly, SourceSGLangWeekly:
 		return StaticBatchMetrics, nil

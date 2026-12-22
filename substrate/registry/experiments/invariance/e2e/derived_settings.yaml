@@ -169,6 +169,39 @@ not_scoreable:
       - vllm-project/perf-eval@a685abb587da:workloads/glm_5_1_h200.yaml:14-15
       - vllm-project/perf-eval@a685abb587da:workloads/glm_5_3_h200.yaml:19-20
 
+  # Round 5 (PREREG4 section 2): ConfigIQ revision 9a3f3cc, cells_r5_ciq_dev.yaml. Cell ids end in the first
+  # eight digits of the ledger unit; a shape the cell form cannot state is marked in the id by the generator.
+  - id_regex: '^r5ciq-.*-mt\d+-'
+    reason: "not scoreable: multi-turn conversation workload"
+    derivation: >-
+      The row is a multi-turn GuideLLM run (the dataset's turns column is above 1): each request resends the
+      conversation so far, so a request's prompt is the previous turns' prompt and output plus a new user
+      turn, and the prefix cache serves the resent part. The cell form states constant single-turn requests,
+      and the dataset records neither the conversation's content nor its per-turn lengths, so a cell could
+      not state the run's prompt lengths or its cache hits.
+    citations:
+      - "https://huggingface.co/datasets/redhat-performance/configiq-performance-upstream-data/blob/9a3f3cc45d7ae846e4613dabc9dcb9a3784a0106/README.md (summary rows of multi-turn runs; per-turn rows report one request's rate)"
+  - id_regex: '^r5ciq-.*-pfx\d+x\d+-'
+    reason: "not scoreable: shared-prefix workload"
+    derivation: >-
+      The row sets prefix_tokens (a prefix shared by prefix_count prompts) on top of isl and osl. The dataset
+      records the nominal lengths only, and for these profiles the sampled prompt and output lengths are not
+      the nominal ones (the token-count mean and p99 columns differ from isl and osl), so the nominal
+      lengths a cell can state do not determine what the run sent, and the prefix-cache hits follow from the
+      sampled prompts.
+    citations:
+      - "https://huggingface.co/datasets/redhat-performance/configiq-performance-upstream-data/blob/9a3f3cc45d7ae846e4613dabc9dcb9a3784a0106/schema.json (configuration_fields: prefix_tokens, prefix_count)"
+  - id_regex: '^r5ciq-[a-z0-9]+-v0\.1[78]\.'
+    reason: "not scoreable: vLLM before v0.19.0 has no renderer_num_workers"
+    derivation: >-
+      The score states the run version's frontend as renderer_num_workers 1 for a release before v0.35.0
+      (amendment 10 rule 2). The field first appears in vllm/config/model.py at v0.19.0 (line 298) and is
+      absent at v0.17.1 and v0.18.0 (git grep), whose frontend tokenizes through another path, so the fact
+      cannot be stated for them.
+    citations:
+      - "vllm-project/vllm@v0.19.0:vllm/config/model.py:298"
+      - "git grep renderer_num_workers vllm/config/model.py at v0.17.1, v0.18.0: no match"
+
 # ---------------------------------------------------------------- added by the configuration audit
 # (CONFIG_AUDIT.md). The two sections below need e2e/patches/config_fidelity.diff, which teaches
 # run_e2e.apply_derived to read them. Without the patch they are ignored and nothing changes.
@@ -545,3 +578,32 @@ resolved_facts:
         citations:
           - "vllm-project/vllm@3b3ffc977c2a:docker/Dockerfile.rocm"
           - "git grep SAFETENSORS_FAST_GPU vllm csrc at v0.20.2, v0.21.0, v0.22.0, v0.25.1, 3b3ffc977c2a: no match"
+
+# Round 5: vLLM serve arguments of the ConfigIQ runs that the port has no field for. Each is classified for the
+# values the runs state, with the code at the pin and at the releases that ran (v0.19.0, v0.24.0, v0.31.0).
+  - id_regex: '^r5ciq-'
+    facts:
+      - key: engine.enable_log_requests
+        value: false
+        class: identical
+        reason: >-
+          the run passes --no-enable-log-requests, which is EngineArgs.enable_log_requests' own default (False), so the run states
+          what the pin resolves unstated. The flag only decides whether the frontend logs each request's id and parameters
+        citations:
+          - "vllm-project/vllm@3b3ffc977c2a:vllm/engine/arg_utils.py:3331"
+          - "vllm-project/vllm@v0.31.0:vllm/engine/arg_utils.py:3128"
+          - "vllm-project/vllm@v0.24.0:vllm/engine/arg_utils.py:2664"
+          - "vllm-project/vllm@v0.19.0:vllm/engine/arg_utils.py:2253"
+      - key: engine.uvicorn_log_level
+        value: debug
+        class: irrelevant
+        reason: >-
+          read only as uvicorn.Config's log_level when the HTTP server starts (the verbosity of uvicorn's own logger); no engine, scheduler
+          or step code reads it, so it moves no step or schedule. The extra log lines a debug level writes per connection are a
+          frontend cost the port prices only as the pin's default host overhead, which is not modelled per log level
+        citations:
+          - "vllm-project/vllm@3b3ffc977c2a:vllm/entrypoints/launchers/api_server/entry.py:148"
+          - "vllm-project/vllm@3b3ffc977c2a:vllm/entrypoints/launchers/cli_args.py:332"
+          - "vllm-project/vllm@v0.31.0:vllm/entrypoints/launchers/api_server/entry.py:144"
+          - "vllm-project/vllm@v0.24.0:vllm/entrypoints/openai/api_server.py:589,634"
+          - "vllm-project/vllm@v0.19.0:vllm/entrypoints/openai/api_server.py:602,647"
