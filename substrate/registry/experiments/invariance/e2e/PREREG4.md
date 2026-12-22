@@ -66,3 +66,35 @@ tuned after held-out opens.
 
 Once E2′ holds on dev with margin on every covered source, the round starts no new investigation and
 freezes.
+
+## Amendment N (2026-12-21): Marlin block-8 decode form and balanced-routing harness, before any change or rescore
+
+**Why.** Round-5 D1 (gpt-oss decode over-price, LEDGER_R5 #4) localized the error to the experts role. At
+every dev decode cell vLLM picks `block_size_m = 8` (`experts/marlin_moe.py:317-319` @3b3ffc97), which runs
+`mma_trans`, so a tile's tensor work is 8 rows (`csrc/moe/marlin_moe_wna16/marlin_template.h:270,1144-1146`).
+The layered core prices 16. Round-4 A9 rejected the block-8 form only because `TestMarlinRowsHarness`
+routes AISimulate's balanced rows binomially, while AISimulate's `balanced_logits`
+(`collector/helper.py:2780-2796` @8ae6b658) activates exactly min(E, T·k) experts.
+
+**Changes (lowering and harness; no model-name conditionals).**
+1. The harness prices balanced rows with the exact balanced active-expert count. Rows marked as
+   power-law keep their own routing.
+2. L4 counts block-8 tiles as 8 rows of tensor work wherever the lowered `block_size_m` is 8. The rule comes
+   from the vLLM and SGLang selection code; SGLang's own selection is read, not assumed.
+3. eps_mma2 alone is refit by Amendment M's procedure, with the same rows, loss and band.
+
+**Gates (unchanged from Amendment M, fixed now).** GM1, GM2 and GM3 as in PREREG3 Amendment M. The GM3
+baseline is h200-r12m priced on the corrected harness (change 1 only), so the harness fix is not counted as
+a gain. If GM1–GM3 hold and the value is in band, the refit θ becomes the layered default. If not, the
+round keeps r12m, and changes 1–2 land only if GM3 holds at the r12m eps_mma2. The e2e dev score is
+reported afterwards and is not a gate for this amendment.
+
+## Amendment O (2026-12-21): FA4 sm90 head-dim-512 attention motif, lowering only
+
+D2 found that the d512 motif applies no causal saving to prefill (8k causal priced as a 2k chunk on 32k
+context, 1.7× the published rows) and under-prices decode at 128×8.7k by about 17%. The reference is the
+H100 "main" (8dd9eae) timings in the vllm-flash-attn #223 PR body. The pin builds 8bfb5666, which runs the
+same d512 FP8-KV path. The fix is to the motif's work and traffic counts, not to θ. Its test is checked
+against those rows, carried as H100 rows priced at H100 θ-free ratios: the prefill causal/non-causal
+ratio and decode scaling in context. A residual uniform under-price of about 25% in the rest of the
+Gemma step (LEDGER_R5 #3) is not identified from found data and gets no term.
