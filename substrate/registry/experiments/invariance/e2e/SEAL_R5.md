@@ -48,7 +48,7 @@ Metadata endpoints (all fetched in round 4; shas in DATA_SURVEY_R4.md): `benchma
 | schema.json | 87d7242cff29aacc8e2087f88205540c93bf85621773c29f76e4b4f8a949de42 |
 | README.md | a5e1dc0e9d0873e29d204b08fcb2e1dfb36ba944145ccb6c50a580d6998e80c2 |
 
-The manifest has 14 pairs (7 H200, 4 MI355X, 2 B200 with gemma/nemotron/gpt-oss..., 1 MI300X) and states rows and
+The manifest has 14 pairs (7 H200, 3 MI355X, 3 B200, 1 MI300X) and states rows and
 file hashes per pair but **no vLLM versions** (versions are a parquet column; README: plain upstream release labels
 only). Rows are summary plus per-turn rows. CC BY 4.0. GuideLLM measurements, a source no round has used.
 
@@ -68,8 +68,7 @@ pairs are held-out, the rest dev. Required check: held-out has >=1 model family 
 | a59bc8d16fe93a13 | redhatai_gemma_4_26b_a4b_it__h200 | 257 | dev | model no | gemma-4-26B-A4B never used |
 | dd28b962fcc7b6cf | nvidia_nvidia_nemotron_3_super_120b_a12b_fp8__h200 | 517 | dev | yes | r4 dev |
 
-Held-out: 874 rows in 3 pairs; dev: 1,129 rows in 4 pairs. Non-H200 pairs are out of scope for H200 θ.
-
+Held-out: 874 rows in 3 pairs; dev: 1,129 rows in 4 pairs. Non-H200 pairs are out of scope.
 Caveats for the next step (not decided here): (a) kimi and gpt-oss families were held out earlier on other sources,
 so held-out status here means "new source, unopened values", not "new model"; the unseen-model evidence is the
 gemma-4-26B-A4B fp8-dynamic pair only. (b) The dev gemma-4-26B-A4B bf16 pair shares weights-architecture with the
@@ -77,6 +76,4 @@ held-out fp8 pair, so a fit on it is a near-sibling leak by design; either move 
 DATA_SURVEY_R4 split principle 1) or accept and state it. The mechanical rule is pair-level as requested. (c) Versions
 and configs per row are unread; the like-for-like check against the pins (vLLM 3b3ffc97) happens at scoring.
 
-## 3. Not done
-
-No parquet downloaded, no metric column read, no InferenceX value read, no scoring.
+Not done: no parquet downloaded, no metric column read, no InferenceX value read, no scoring.
