@@ -62,7 +62,10 @@ LOGS=$CACHE/e2e/inferencex/serverlogs_dev; [ "$SPLIT" = dev ] || LOGS=$CACHE/e2e
 # (b) measured rows (the tooling is the live checkout's; the cells and data are the snapshot's)
 TOOLS=$HERE/..
 IX=$OUT/ix_rows.json
-"$PY" -I "$TOOLS/e2e/ix_rows.py" "$SNAP" "$IX"
+# InferenceX rows from both round-3 extractions: round 4's held-out cells are round-5 dev (PREREG4 §2)
+"$PY" -I "$TOOLS/e2e/ix_rows.py" "$SNAP/sim/score/testdata/r3-dev-input.json.gz" "$OUT/ix_dev.json" >/dev/null
+"$PY" -I "$TOOLS/e2e/ix_rows.py" "$SNAP/sim/score/testdata/r3-heldout-input.json.gz" "$OUT/ix_r4ho.json" >/dev/null
+"$PY" -I -c 'import json,sys; a=json.load(open(sys.argv[1]))["cells"]; a.update(json.load(open(sys.argv[2]))["cells"]); json.dump({"cells":a},open(sys.argv[3],"w"),sort_keys=True)' "$OUT/ix_dev.json" "$OUT/ix_r4ho.json" "$IX"
 MEAS=(--measured "$CACHE/e2e/vllm-perf-eval/raw" --measured "$IX")
 for c in "${CELLS[@]}"; do
   if grep -q 'engine: sglang' "$SNAP/$c"; then
@@ -79,12 +82,14 @@ SPLITARGS=(--split "$SPLIT"); [ -z "$FREEZE" ] || SPLITARGS+=(--freeze "$FREEZE"
 : > "$OUT/fastpath.jsonl"
 for c in "${CELLS[@]}"; do
   b=$(basename "$c" .yaml); f=$OUT/score-$b.json
-  (cd "$SNAP" && ./blis score --cells "$c" --derived "$REL/e2e/derived_settings.yaml" --server-logs "$LOGS" \
+  # round-4 held-out cells (now dev) read the server logs fetched for them at the round-4 freeze
+  CL=$LOGS; case $b in cells_r5_r4ho_*) CL=$CACHE/e2e/inferencex/serverlogs_heldout;; esac
+  (cd "$SNAP" && ./blis score --cells "$c" --derived "$REL/e2e/derived_settings.yaml" --server-logs "$CL" \
       "${MEAS[@]}" --cores standard,layered --expect-commit "$S12" --jobs "$JOBS" "${SPLITARGS[@]}" \
       --write-input "$OUT/input-$b.json") > "$f"
   SCORES+=("$f")
   # the fast-path report: the layered core's run of every cell (the scoring run above already refused any unlisted reason)
-  (cd "$SNAP" && ./blis score --cells "$c" --derived "$REL/e2e/derived_settings.yaml" --server-logs "$LOGS" \
+  (cd "$SNAP" && ./blis score --cells "$c" --derived "$REL/e2e/derived_settings.yaml" --server-logs "$CL" \
       "${MEAS[@]}" --cores layered --baseline layered --expect-commit "$S12" --jobs "$JOBS" "${SPLITARGS[@]}" --sims-only) >> "$OUT/fastpath.jsonl"
 done
 echo "scored ${#CELLS[@]} cells file(s) x 2 cores in $(( $(date +%s) - t0 ))s -> $OUT"

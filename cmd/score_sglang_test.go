@@ -161,3 +161,53 @@ func TestScore_AcceptanceIsTheRowsMedianAccLength(t *testing.T) {
 		t.Errorf("without a logged acceptance the registry profile is stated: %q", strings.Join(args, " "))
 	}
 }
+
+// GIVEN the committed derived-settings rules and the round-4 held-out GLM-5.2 cells (dev from round 5), which
+// launch with --enable-metrics WHEN their launch is translated THEN no entry blocks the cell, and
+// engine.enable_metrics is classified irrelevant by the rule; the same launch with the flag removed has no such entry
+// (the rule classifies a run's statement, it does not add one), and a run stating another value stays blocking.
+func TestScore_GLM52EnableMetricsIsResolvedByTheCommittedRule(t *testing.T) {
+	const e2e = "../substrate/registry/experiments/invariance/e2e/"
+	cells, err := loadScoreCells(e2e+"cells_r5_r4ho_dev.yaml", e2e+"derived_settings.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var glm []*scoreCell
+	for _, c := range cells {
+		if strings.HasPrefix(c.ID, "r4-sgl-nightly-glm-5.2-") {
+			glm = append(glm, c)
+		}
+	}
+	if len(glm) != 9 {
+		t.Fatalf("%d GLM-5.2 cells, want 9", len(glm))
+	}
+	entry := func(tr *translation) *score.Entry {
+		for i := range tr.Diff.Entries {
+			if tr.Diff.Entries[i].Key == "engine.enable_metrics" {
+				return &tr.Diff.Entries[i]
+			}
+		}
+		return nil
+	}
+	for _, c := range glm {
+		e := entry(translateSGLang(t, c))
+		if e == nil || e.Class != score.ClassIrrelevant {
+			t.Fatalf("%s: engine.enable_metrics entry %+v, want irrelevant", c.ID, e)
+		}
+	}
+	c := glm[0]
+	var argv []string
+	for _, a := range c.ServerArgs.Argv {
+		if a != "--enable-metrics" {
+			argv = append(argv, a)
+		}
+	}
+	c.ServerArgs = &cellServerArgs{Argv: argv, Env: c.ServerArgs.Env, Source: c.ServerArgs.Source}
+	if e := entry(translateSGLang(t, c)); e != nil {
+		t.Errorf("flag removed: entry %+v, want none", e)
+	}
+	c.ServerArgs.Argv = append(c.ServerArgs.Argv, "--enable-metrics=false")
+	if e := entry(translateSGLang(t, c)); e == nil || !e.Blocks() {
+		t.Errorf("another value: entry %+v, want blocking", e)
+	}
+}

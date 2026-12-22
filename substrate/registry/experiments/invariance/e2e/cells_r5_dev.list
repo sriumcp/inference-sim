@@ -1,3 +1,6 @@
-# the dev cells files round 5 scores by default, one per line (relative to e2e/); add new files here
-cells_dev.yaml
-cells_r4_dev.yaml
+# Round-5 dev cells (PREREG4 section 2), H200 only, relative to e2e/; add new files here.
+# Held-out (SEAL_R5.md) cells are never listed here.
+cells_dev.yaml            # round-4 dev: InferenceX (113) + vLLM CI r3 cells (29)
+cells_r4_dev.yaml         # round-4 dev: SGLang nightly/weekly (18) + vLLM CI pin-window (8)
+cells_r5_r4ho_dev.yaml    # round-4 held-out, dev from round 5: SGLang GLM-5.2/MiniMax-M2.5 (15) + vLLM CI (4)
+cells_r5_r4ho_ix_dev.yaml # round-4 held-out, dev from round 5: InferenceX (67) + vLLM CI r3 (17)
