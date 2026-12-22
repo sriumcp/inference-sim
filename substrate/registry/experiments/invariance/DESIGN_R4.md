@@ -301,15 +301,17 @@ optimisation left to each operator. Five rules, each held by a test that fails o
 | Rule | Enforcing tests |
 |---|---|
 | 1 | `TestDecodersPriceTheSameListedOrAsTotals` (stand-ins); `TestTotalsPriceAsListedOnEveryLoweredFamily` (`internal/layeredfast`, every family `lowerForward` lowers, random batches) |
-| 2, 4 | `TestSteadyStepCostIsFlatInDecodersAndContext` (stand-ins, 64 layers) and `TestSteadyStepCostIsFlatOnEveryLoweredFamily`: time per steady step at 800 decoders x 100k context within 1.5x of 8 x 1k, contexts fixed and growing, timed as the least of interleaved rounds (ratios, never absolute times) |
-| 3 | `TestEveryLowererPricesDecodersFromTotals` (every type under `substrate/kernel/layered` declaring `DecodeBounds`, found by reading the source), `TestOperatorsThatCannotPriceTotalsAreRefused`, `TestEveryLoweredFamilyPricesDecodersFromTotals`, `TestEveryLoweredFamilyIsHeld` (a newly lowered architecture fails until it is held), `TestEveryBatchFieldReachesExactlyTheKeysThatReadIt` (verify-width fields refused) |
-| 5 | `TestSteadyStepsAreMemoizedAndAllocationFree` (one token-count build over 500 growing steps; zero allocations), `TestASteadyStepAllocatesNothing` |
+| 2, 4 | `TestSteadyStepCostIsFlatInDecodersAndContext` (stand-ins, 64 layers) and `TestSteadyStepWorkIsFlatOnEveryLoweredFamily` (every catalog model the engine lowers, derived, not listed; SGLang: `TestSGLangSteadyStepLawsOnEveryLoweredFamily`): the work a steady step does (`layered.Work`: context visits, lowerings, problems priced, buckets summed, terms added, token-count builds) is counted at 1 to 1024 decoders and 2 to 130k context, contexts fixed, growing, and new every step, and is bounded by the plan's structure at every batch; `TestSteadyStepWallClockBackstopOnEveryLoweredFamily` times 8 x 1k against 800 x 100k interleaved with a reference workload, bound 4x (a backstop, ratios only) |
+| 3 | `TestEveryLowererPricesDecodersFromTotals` (every type under `substrate/kernel/layered` declaring `DecodeBounds`, found by reading the source), `TestOperatorsThatCannotPriceTotalsAreRefused`, `TestEveryLoweredFamilyPricesDecodersFromTotals`, `TestEveryLoweredArchitectureHasALowerableFamily` (a lowered architecture fails until a catalog model of it opens), `TestEveryCatalogGraphLowersOrIsRefusedWithAReason` (every catalog graph lowers or carries its typed refusal), `TestEveryBatchFieldReachesExactlyTheKeysThatReadIt` (verify-width fields refused) |
+| 5 | `TestSteadyStepsAreMemoizedAndAllocationFree` (one token-count build over 500 growing steps; zero allocations), `TestASteadyStepAllocatesNothing`, `TestSteadyStepAllocatesNothingOnEveryLoweredFamily` |
 
 Each test is mutation-checked: a per-decoder walk in the core, a bypassed step memo, a per-step
 allocation, an off-by-one fold of a listed decode, a Lowerer declaring false, a dropped refusal
 and an unlisted Lowerer type each fail one of them. In the coverage gate
 (`TestEveryScenarioRunsFastOrIsListed`), the exemption list for `pricing: {core: layered}`
 scenarios is empty.
+
+The standard core's per-step laws (substrate/kernel/standard_fast_test.go) hold it to the same two measures as a shrink-only known list: its steady decode step is flat in work on every catalog model (two Llama-4 models cannot state decoders as totals), and allocates 2 times a step (the PerClass map) where the layered core allocates none.
 
 A steady step whose contexts change every step costs more than one whose contexts repeat
 (DeepSeek-V4 on `exp/r4-w4c`: about 2 µs at fixed contexts, 4.5–5 µs growing, at 8 x 1k and

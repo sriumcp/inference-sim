@@ -105,6 +105,9 @@ func (l *Layered) Clone() *Layered {
 	return &c
 }
 
+// Work is the layered core's work counters (layered.Work).
+func (l *Layered) Work() layered.Work { return l.core.Work() }
+
 // DecodeBounds is today's bounds, then the layered core's, and whether both price from totals.
 func (l *Layered) DecodeBounds() ([]kernel.DecodeBound, bool) {
 	return append([]kernel.DecodeBound(nil), l.bounds...), l.ok
