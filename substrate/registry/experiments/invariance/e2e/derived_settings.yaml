@@ -508,6 +508,26 @@ resolved_facts:
         class: identical
         reason: "the test sets the variable to its default, EnvBool(False)"
         citations: ["python/sglang/srt/environ.py:556"]
+      - key: engine.enable_metrics
+        value: true
+        class: irrelevant
+        reason: >-
+          every reader of enable_metrics at the pin feeds a Prometheus collector or a request's time_stats and none gates a scheduling,
+          batching, memory, cache-eviction, cuda-graph or kernel decision: the metrics constants (scheduler.py:1358-1359), the iteration
+          counter (scheduler.py:2215-2217), the per-request collector hook (scheduler.py:3444-3448,3507-3508), the retraction counter
+          (scheduler.py:5287-5288), the metrics reporter's wall/CPU timers (metrics_reporter.py:1336-1405), time_stats copied into the
+          output meta_info (output_streamer.py:195-199), the cuda-graph-pass counter (batch_result_processor.py:1202-1205), the radix
+          cache's collector (radix_cache.py:300-301) and a CPU-monitor thread in the detokenizer (detokenizer_manager.py:150-151). What it
+          adds is host bookkeeping (counter increments, two clock reads per iteration); the port prices no such term, so the cells that
+          state it carry that unpriced host cost, bounded by one clock read pair and a few counter updates per scheduler iteration
+          (microseconds against steps of milliseconds)
+        citations:
+          - "python/sglang/srt/managers/scheduler.py:1358-1359,2215-2217,3444-3448,3507-3508,5287-5288"
+          - "python/sglang/srt/managers/scheduler_components/metrics_reporter.py:239,1336-1405"
+          - "python/sglang/srt/managers/scheduler_components/output_streamer.py:195-199"
+          - "python/sglang/srt/managers/scheduler_components/batch_result_processor.py:1202-1205"
+          - "python/sglang/srt/managers/detokenizer_manager.py:150-151"
+          - "python/sglang/srt/mem_cache/radix_cache.py:300-301"
       - key: env.SGLANG_WAIT_PORT_TIMEOUT
         value: 120
         class: irrelevant

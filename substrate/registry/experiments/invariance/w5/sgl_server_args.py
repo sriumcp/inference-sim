@@ -76,6 +76,26 @@ LAUNCH.update({
 })
 
 
+# Round 5: the round-4 held-out roles (dev from round 5, PREREG4 section 2). Nightly GLM-5.2-FP8: the test file
+# test/registered/e2e/models_large/test_glm52_fp8.py is byte-identical at af80e8ce, 0ebfaa35, c17042d2, 7716b0de,
+# 31694664 and the pin (git show <c>:<file> | shasum), COMMON_ARGS L16-22, MTP_ARGS L24-29, variants L38-57;
+# the harness adds the tail as for the other cells (the nightly job log of run 45630467458 prints these exact
+# command= lines). Weekly MiniMax-M2.5: the command= lines of jobs 145882332872 (291fbfcc) and 150858268262 (f157ba0e).
+GLM52 = ["--model-path", "zai-org/GLM-5.2-FP8", "--trust-remote-code", "--reasoning-parser=glm45", "--tool-call-parser=glm47",
+         "--mem-fraction-static=0.8", "--enable-metrics"]
+GLM52_SRC = ("sgl-project/sglang test/registered/e2e/models_large/test_glm52_fp8.py:16-57 (identical at the cell's five commits and the pin) "
+             "+ python/sglang/test/test_utils.py:767-784,822-824,2558-2564 @31694664; command= line of nightly run 45630467458")
+MINIMAX = ["--model-path", "MiniMaxAI/MiniMax-M2.5", "--trust-remote-code", "--ep=8", "--mem-fraction-static=0.85",
+           "--reasoning-parser=minimax-append-think"]
+LAUNCH.update({
+    "glm52-tp8": (GLM52 + WTAIL, ENV_W, GLM52_SRC),
+    "glm52-tp8-dp8": (GLM52 + ["--attn-dp-size=8"] + WTAIL, ENV_W, GLM52_SRC),
+    "glm52-tp8-dp8-mtp": (GLM52 + ["--attn-dp-size=8"] + MTP[:4] + WTAIL, ENV_W, GLM52_SRC),
+    "minimax-tp8-ep8": (MINIMAX + WTAIL, ENV_W, "job logs 145882332872:12724 (291fbfcc), 150858268262:39617 (f157ba0e), command= line; env test_utils.py:784"),
+    "minimax-tp8-dp8": (MINIMAX + ["--attn-dp-size=8"] + WTAIL, ENV_W, "job logs 145882332872:15424 (291fbfcc), 150858268262:42258 (f157ba0e), command= line; env test_utils.py:784"),
+})
+
+
 def launch_of(cid):
     if cid.startswith("r4hw-sgl-b200-"):
         m = "-mtp-" in cid
@@ -87,6 +107,10 @@ def launch_of(cid):
         if "kimi" in cid:
             return LAUNCH["b200-kimi-tp8-dp8" if "-dp8-" in cid else "b200-kimi-tp8"]
         raise SystemExit(f"no launch for {cid}")
+    if "glm-5.2" in cid:
+        return LAUNCH["glm52-tp8-dp8-mtp" if "-mtp-" in cid else "glm52-tp8-dp8" if "-dp8-" in cid else "glm52-tp8"]
+    if "minimax" in cid:
+        return LAUNCH["minimax-tp8-dp8" if "-dp8-" in cid else "minimax-tp8-ep8"]
     if "nemotron" in cid:
         return LAUNCH["nemotron-tp8-mtp" if "-mtp-" in cid else "nemotron-tp8"]
     if "kimi" in cid:

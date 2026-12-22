@@ -25,6 +25,9 @@ HF = {  # catalog name -> the HF id the runs label
     "kimi-k2.5": "moonshotai/Kimi-K2.5",
     "glm-4.6": "zai-org/GLM-4.6",
     "longcat-flash-lite-fp8": "meituan-longcat/LongCat-Flash-Lite-FP8",
+    # round 5: the round-4 held-out roles, dev from round 5
+    "glm-5.2-fp8": "zai-org/GLM-5.2-FP8",
+    "minimax-m2.5": "MiniMaxAI/MiniMax-M2.5",
     # amendment 3 hardware cells (cells_r4_hw_dev.yaml)
     "nemotron-3-super-120b-a12b-nvfp4": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4",
     "laguna-xs-2.1-nvfp4": "poolside/Laguna-XS-2.1-NVFP4",
