@@ -263,6 +263,14 @@ type Revision struct {
 	// Assets lists each release asset, or each file of a workflow artifact (and the artifact's
 	// zip, by the name <artifact>.zip), by name and SHA-256.
 	Assets []Asset `yaml:"assets,omitempty"`
+	// Excluded names the files of an hf_dataset_revision that the ingest declares it does not
+	// read (a subset of the dataset's pairs, for example because a protocol holds them out),
+	// each with the SHA-256 the dataset's manifest gives. A file here is never downloaded or
+	// opened; its hash is recorded so the subset is a declared one.
+	//
+	// The json tag keeps the field out of every other source's pre-registration pin, which hashes
+	// the revision as JSON (prereg sourcePin): a source with no exclusion hashes as before.
+	Excluded []Asset `yaml:"excluded,omitempty" json:"excluded,omitempty"`
 }
 
 // Asset is one downloaded file, pinned by content hash.
@@ -427,10 +435,29 @@ func (r Revision) check(at string) error {
 	if !strings.HasPrefix(r.URL, "https://") {
 		errs = append(errs, fmt.Errorf("%s.url: %q is not an https URL", at, r.URL))
 	}
+	if len(r.Excluded) > 0 && r.Kind != "hf_dataset_revision" {
+		errs = append(errs, fmt.Errorf("%s.excluded: only an hf_dataset_revision declares excluded files", at))
+	}
 	switch r.Kind {
 	case "git_commit", "hf_dataset_revision":
 		if !gitCommit.MatchString(r.Ref) {
 			errs = append(errs, fmt.Errorf("%s.ref: %q is not a full 40-digit commit", at, r.Ref))
+		}
+		pinned := map[string]bool{}
+		for _, a := range r.Assets {
+			pinned[a.Name] = true
+		}
+		seen := map[string]bool{}
+		for j, a := range r.Excluded {
+			switch {
+			case a.Name == "" || !hex64.MatchString(a.SHA256):
+				errs = append(errs, fmt.Errorf("%s.excluded[%d]: needs a name and a 64-digit sha256", at, j))
+			case pinned[a.Name]:
+				errs = append(errs, fmt.Errorf("%s.excluded[%d]: %q is also pinned in assets", at, j, a.Name))
+			case seen[a.Name]:
+				errs = append(errs, fmt.Errorf("%s.excluded[%d]: %q is listed twice", at, j, a.Name))
+			}
+			seen[a.Name] = true
 		}
 	case "release_assets":
 		if !gitCommit.MatchString(r.Commit) {

@@ -25,6 +25,10 @@ func row(file string, i int64, m float64, set map[string]any) configiq.Row {
 		"prefix_tokens": nil, "prefix_count": nil, "prefix_caching": "yes", "request_type": "/v1/completions",
 		"spec_decoding": "", "gpu_memory_utilization": "0.92", "max_num_seqs": nil, "max_seq_len": nil,
 		"chunked_prefill_enabled": nil, "precision": nil, "weight_quantization": "unknown", "kv_quantization": "unknown",
+		"runtime_args": `{"tensor-parallel-size":"1"}`, "env_vars": "{}", "guidellm_version": "0.8.1", "dp": nil, "pp": nil,
+		"tp_prefill": nil, "tp_decode": nil, "moe_tp_size": nil, "moe_ep_size": nil, "enable_expert_parallel": nil,
+		"max_num_batched_tokens": nil, "vllm_rocm_use_aiter": nil, "vllm_rocm_use_aiter_moe": nil,
+		"vllm_rocm_use_aiter_moe_situv2": nil, "measurement_kind": "aggregate", "turn_index": nil,
 	}
 	for j, c := range configiq.MeasuredColumns {
 		cols[c] = m + float64(j)/8
@@ -149,7 +153,7 @@ func TestRoleKeyRefusesForeignIdentities(t *testing.T) {
 			missing[k] = v
 		}
 	}
-	extra := map[string]any{"pp": 1}
+	extra := map[string]any{"cp": 1}
 	for k, v := range id {
 		extra[k] = v
 	}
@@ -178,7 +182,7 @@ func TestReadRowsIsStrict(t *testing.T) {
 		t.Fatalf("good export: %d rows, err %v", len(rows), err)
 	}
 	unknown := row(f, 0, 1, nil)
-	unknown.Columns["pp"] = json.RawMessage("1")
+	unknown.Columns["cp"] = json.RawMessage("1")
 	missing := row(f, 0, 1, nil)
 	delete(missing.Columns, "tp")
 	for name, text := range map[string]string{
@@ -233,5 +237,113 @@ func TestCheckRevision(t *testing.T) {
 	}
 	if err := configiq.CheckRevision(src, dir, rows); err == nil || !strings.Contains(err.Error(), "sources.yaml pins") {
 		t.Errorf("a changed file: err %v", err)
+	}
+}
+
+// Only summary rows are units: a per_turn row is left out under its own reason, whether or not it
+// has successful requests, and is counted so no record is lost.
+func TestPerTurnRowsAreLeftOut(t *testing.T) {
+	pt := map[string]any{"measurement_kind": "per_turn", "turn_index": 2.0}
+	units, rep := ingest(t, row(f, 0, 10, nil), row(f, 0, 20, pt), row(f, 0, 30, map[string]any{"measurement_kind": "per_turn", "turn_index": 0.0, "successful_requests": 0.0}))
+	if len(units) != 1 || fmt.Sprint(rep.LeftOut[configiq.LeftOutPerTurn]) != "["+f+":1 "+f+":2]" || len(rep.LeftOut[configiq.LeftOutNoSuccess]) != 0 {
+		t.Errorf("%d units, left out %v", len(units), rep.LeftOut)
+	}
+	if units[0].Identity["measurement_kind"] != configiq.KindAggregate {
+		t.Errorf("the unit's kind is %v", units[0].Identity["measurement_kind"])
+	}
+}
+
+// A row whose kind and turn index disagree, or whose kind is unknown, is refused: the summary
+// rows carry no turn index, and a new kind is a new contract.
+func TestMeasurementKindIsStrict(t *testing.T) {
+	for name, set := range map[string]map[string]any{
+		"aggregate with a turn": {"turn_index": 1.0},
+		"per_turn without one":  {"measurement_kind": "per_turn"},
+		"an unknown kind":       {"measurement_kind": "summary"},
+		"a missing kind":        {"measurement_kind": nil},
+	} {
+		r := row(f, 0, 10, set)
+		if _, _, err := configiq.Ingest([]configiq.Row{r}, strings.Repeat("a", 40), ""); err == nil || !strings.Contains(err.Error(), "measurement_kind") && !strings.Contains(err.Error(), "turn_index") {
+			t.Errorf("%s: err %v, want a refusal naming the column", name, err)
+		}
+	}
+}
+
+// The recorded settings are part of a unit's identity: two runs that differ only in a flag or an
+// environment variable are two roles, and a value that is not a JSON object of scalars is refused.
+func TestRecordedSettingsAreIdentity(t *testing.T) {
+	units, rep := ingest(t, row(f, 0, 10, nil),
+		row(f, 0, 20, map[string]any{"runtime_args": `{"tensor-parallel-size":"1","kv-cache-dtype":"fp8"}`}),
+		row(f, 0, 30, map[string]any{"env_vars": `{"VLLM_ATTENTION_BACKEND":"FLASHINFER"}`}))
+	if len(units) != 3 || rep.RoleKeys != 3 {
+		t.Errorf("%d units and %d role keys, want 3 and 3", len(units), rep.RoleKeys)
+	}
+	for name, set := range map[string]map[string]any{
+		"not json":      {"runtime_args": "tensor-parallel-size=1"},
+		"an array":      {"env_vars": `["A"]`},
+		"a nested one":  {"runtime_args": `{"a":{"b":1}}`},
+		"trailing text": {"env_vars": `{} x`},
+		"a number":      {"runtime_args": 3.0},
+	} {
+		r := row(f, 0, 10, set)
+		if _, _, err := configiq.Ingest([]configiq.Row{r}, strings.Repeat("a", 40), ""); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// writeSubset writes a synthetic two-pair revision of which the second pair is declared
+// excluded: its file is absent, and only its manifest hash is recorded.
+func writeSubset(t *testing.T) (string, *ledger.Source, string) {
+	t.Helper()
+	dir, src := writeRevision(t, 2)
+	const ex = "pairs/held__h200/ground_truth.parquet"
+	exSum := strings.Repeat("e", 64)
+	var man map[string]any
+	raw, _ := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	_ = json.Unmarshal(raw, &man)
+	man["pairs"] = append(man["pairs"].([]any), map[string]any{"path": ex, "file_sha256": exSum, "records": 7})
+	b, _ := json.Marshal(man)
+	_ = os.WriteFile(filepath.Join(dir, "manifest.json"), b, 0o644)
+	s := sha256.Sum256(b)
+	for i := range src.Revision.Assets {
+		if src.Revision.Assets[i].Name == "manifest.json" {
+			src.Revision.Assets[i].SHA256 = hex.EncodeToString(s[:])
+		}
+	}
+	src.Revision.Excluded = []ledger.Asset{{Name: ex, SHA256: exSum}}
+	return dir, src, ex
+}
+
+// A revision may be ingested for a declared subset of its pairs: an excluded pair needs no file
+// (it is never opened), but its manifest hash must equal the one recorded, the export may hold
+// none of its rows, and an undeclared missing pair is still refused.
+func TestCheckRevisionDeclaredSubset(t *testing.T) {
+	rows := []configiq.Row{row(f, 0, 1, nil), row(f, 1, 2, nil)}
+	dir, src, ex := writeSubset(t)
+	if err := configiq.CheckRevision(src, dir, rows); err != nil {
+		t.Fatalf("declared subset: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(ex))); err == nil {
+		t.Fatal("the excluded file exists; the test must prove it is never needed")
+	}
+	bad := *src
+	bad.Revision.Excluded = []ledger.Asset{{Name: ex, SHA256: strings.Repeat("d", 64)}}
+	if err := configiq.CheckRevision(&bad, dir, rows); err == nil || !strings.Contains(err.Error(), "excluded pair") {
+		t.Errorf("a wrong recorded hash: err %v", err)
+	}
+	undeclared := *src
+	undeclared.Revision.Excluded = nil
+	if err := configiq.CheckRevision(&undeclared, dir, rows); err == nil || !strings.Contains(err.Error(), ex) {
+		t.Errorf("an undeclared missing pair: err %v", err)
+	}
+	leak := append(append([]configiq.Row{}, rows...), row(ex, 0, 3, nil))
+	if err := configiq.CheckRevision(src, dir, leak); err == nil || !strings.Contains(err.Error(), "excluded by sources.yaml") {
+		t.Errorf("rows of an excluded pair in the export: err %v", err)
+	}
+	ghost := *src
+	ghost.Revision.Excluded = append(append([]ledger.Asset{}, src.Revision.Excluded...), ledger.Asset{Name: "pairs/ghost__h200/ground_truth.parquet", SHA256: strings.Repeat("a", 64)})
+	if err := configiq.CheckRevision(&ghost, dir, rows); err == nil || !strings.Contains(err.Error(), "does not list") {
+		t.Errorf("an excluded pair the manifest does not list: err %v", err)
 	}
 }

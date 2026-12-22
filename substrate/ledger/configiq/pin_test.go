@@ -13,12 +13,12 @@ import (
 // The dataset revision the ledger names for configiq (M3.2 Table W row 17), and the number of
 // units its ingest produces.
 const (
-	pinnedRevision = "21cc6eb06b1934485a83b17a93e634ef38b5799e"
-	pinnedUnits    = 1702
+	pinnedRevision = "9a3f3cc45d7ae846e4613dabc9dcb9a3784a0106"
+	pinnedUnits    = 682
 )
 
-// The ledger names revision 21cc6eb and nothing else: sources.yaml, the ingest report and the
-// unit list agree on it, and the unit list holds the 1,702 units that revision produces. A move
+// The ledger names revision 9a3f3cc (a declared subset of its pairs) and nothing else: sources.yaml, the ingest report and the
+// unit list agree on it, and the unit list holds the 682 units that revision produces. A move
 // to another revision is a deliberate change of this test, in the pull request that moves it.
 func TestConfigiqPinnedRevision(t *testing.T) {
 	l := committed(t)

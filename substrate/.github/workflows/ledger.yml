@@ -292,5 +292,8 @@ jobs:
             curl -fsSL -o "$data/$name" \
               "https://huggingface.co/datasets/redhat-performance/configiq-performance-upstream-data/resolve/$rev/$name"
           done < "$RUNNER_TEMP/assets.txt"
-          python3 -I ledger/configiq/export.py "$data" > "$RUNNER_TEMP/configiq-rows.jsonl"
+          # The pairs sources.yaml declares excluded are neither downloaded nor exported.
+          skips=()
+          while read -r name; do skips+=(--skip "$name"); done < <(go run ./ledger/cmd/ledger configiq-excluded catalog/ledger)
+          python3 -I ledger/configiq/export.py "$data" "${skips[@]}" > "$RUNNER_TEMP/configiq-rows.jsonl"
           go run ./ledger/cmd/ledger ingest-configiq -check -rows "$RUNNER_TEMP/configiq-rows.jsonl" -data "$data" catalog/ledger
