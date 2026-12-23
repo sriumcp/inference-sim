@@ -289,3 +289,38 @@ among kernels depends on a list shipped as binaries, so the group cannot be deri
 priced 20-30% low above 4096 tokens.
 
 The sealed newer-release cells are untouched. H100 results opened under the frozen version are not restated with these changes.
+
+## Amendment AA (2026-12-23): the final opening also scores the one-set-per-family version, declared before any sealed value is read
+
+**What changed since Z, development on opened v0.21 cells.** DeepSeek-V4-Pro's experts on compute capability 10 run TRT-LLM with
+MXFP4 weights and MXFP8 activations, as vLLM selects; they had been priced on Hopper's kernel. B300 reports `sm_103a`, which the
+selection rules did not recognise, so B300 cells had been priced on Hopper kernels too. V4's host counts are split into operations,
+metadata reads and Python frames. The NVFP4 MiniMax-M2.5 checkpoint is refused, not priced as FP8.
+
+**Added predictions.** `fam-final.jsonl`: the layered core with one constant set fitted on B200 kernel rows (`theta/family_bw`), every
+vLLM cell of Amendment W it lowers: gpt-oss-120b, MiniMax-M2.5 (FP8) and DeepSeek-V4-Pro, on B200 and B300. The expert-use values are
+`catalog_bw`: gpt-oss-120b 0.20, measured from the weights; MiniMax-M2.5 0.6, measured on its first 32 of 62 layers. DeepSeek-V4-Pro
+uses even expert use (not measured). Cells it refuses stay on today's core and are counted.
+
+**Claims,** on the cells both cores price, same rules as Amendment W:
+4. AA1: the family version is below today's core on TPOT and on throughput, 95% interval of the difference below zero.
+5. AA2: on B300, whose rows and runs fitted no constant, its TPOT median is within 3 points of its B200 median for the same models.
+6. AA3: it is below AISimulate on TPOT and on throughput over shared cells, interval below zero.
+Seen on opened v0.21 cells before declaring (TTFT, ITL, TPOT, throughput, %): gpt-oss-120b on B200 8.0/4.9/4.3/4.7 against today's
+15.7/8.7/3.8/3.5; MiniMax-M2.5 on B200 10.5/6.2/6.1/8.2 against 10.1/11.1/10.6/7.5; DeepSeek-V4-Pro on both, 35 cells,
+15.2/10.9/11.9/13.4 against 25.4/15.9/19.2/25.2. It prices MiniMax-M2.5 and DeepSeek-V4-Pro about 10% too fast on every metric; no
+cause was found in the source.
+
+**Left out of every score.** Three SGLang DeepSeek-R1 cells (`tp1dp4ep`, 8192x1024) ran one GPU per rank with four data-parallel ranks.
+BLIS's SGLang engine does not take data-parallel attention and simulated four-GPU tensor parallelism, which is not the same run. This
+was found from settings alone. `bw-final.jsonl` holds the other 327 cells.
+
+## Amendment BB (2026-12-23): set N, declared before any metric value of it is read
+
+Cells: `cells_n.yaml` (SEAL_R5_N.md). Predictions: today's core with uniform expert use (`n-final.jsonl`) and AISimulate where it has
+the model and GPU (`n-ais.jsonl`; its 4-bit Qwen3.5 entry serves both 4-bit checkpoints). The layered core does not cover these models
+yet. Same rules as amendment W:
+7. N1: median TPOT and throughput error of today's core over the set are within 3 points of its settings-check medians (8.1 and 7.4%).
+8. N2: today's core is below AISimulate on TPOT and on throughput over shared cells, 95% interval below zero.
+No result of the 330-cell opening may change these predictions: both sets are frozen before either is opened, or set N's hashes are
+committed with the binary and constants that produced the 330-cell file.
