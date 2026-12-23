@@ -148,3 +148,21 @@ AISimulate's H100 rows of the same Marlin families (8ae6b658, `h100_sxm/moe`, ba
 with the refit eps_mma2 and every other term of the H200 set, the mean over families of the median |log error|
 does not exceed the old form's at r12m. Adopted only if GM1, GM3 and GQ hold and the value is in band; a GM2
 failure alone is reported and does not block, because GM2 tested Amendment M's own mechanism.
+
+**Amendment Q result (2026-12-23).** eps_mma2 refit 0.459. GM1 holds (0.0980 → 0.0834). GQ holds on 2,511 H100
+rows with nothing refit (0.0892 → 0.0758; the worst family +0.004). GM2 fails (0.137 → 0.146; not blocking).
+GM3 fails on two families: `vllm_gptossmxfp4moe_triton…monolithic` (+0.054) and SGLang
+`sglang_marlin_moe_situ_as_silu/w4a16_mxfp4` (+0.033). Not adopted as it stands.
+
+## Amendment R (2026-12-23): triton_kernels' MXFP4 matmul_ogs issues wgmma, before any pricing with it
+
+The first GM3 failure is a family that should not read eps_mma2. On Hopper, matmul_ogs multiplies MXFP4 weights
+transposed: `acc = tl.dot(w, x, acc.trans(), …)` (triton_kernels v3.5.1 `matmul_ogs_details/_matmul_ogs.py:334-342`),
+so the dot's M is BLOCK_N (256), not BLOCK_M. Triton's rule (M a multiple of 64) then gives wgmma at every
+BLOCK_M. The motif tests BLOCK_M and prices mma.sync below 64. The compiled k-loop agrees: at BLOCK_M 16, 32,
+64 and 128 it holds 16 HGMMA and no HMMA (`lowering/triton_ogs_kloop.py`, Triton 3.5.0, sm_90).
+
+**Change.** For MXFP4 weights MatmulOGS applies Triton's rule to the transposed dot (M = BLOCK_N, N = BLOCK_M).
+No count or θ changes. The round-3 evaluator's sample rows of this family get the same correction.
+**Gate GR.** At r12m the family's median |log error| does not worsen by more than 0.01. If GR holds the change
+lands, eps_mma2 is refit without this family (it no longer reads the term), and Q's gates are rerun as written.
