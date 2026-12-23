@@ -19,7 +19,7 @@ for s in sims:
 C = [c for c in yaml.safe_load(open(cells)) if "--versions" not in opt or c["version"] in opt["--versions"].split(",")]
 want = {str(r) for c in C for r in c["measured"]["records"]}
 API = "https://inferencex.semianalysis.com/api/v1/benchmarks/history?model=%s&isl=%d&osl=%d"
-NAME = {"gpt-oss": "gpt-oss-120b", "deepseek-v4": "DeepSeek-V4-Pro", "kimi": "Kimi-K2.5", "minimax": "MiniMax-M2.5", "qwen3.5": "Qwen-3.5-397B-A17B", "glm-5": "GLM-5", "deepseek-r1": "DeepSeek-R1-0528"}
+NAME = {"gpt-oss": "gpt-oss-120b", "deepseek-v4": "DeepSeek-V4-Pro", "kimi": "Kimi-K2.5", "minimax-m3": "MiniMax-M3", "minimax": "MiniMax-M2.5", "qwen3.5": "Qwen-3.5-397B-A17B", "glm-5": "GLM-5", "deepseek-r1": "DeepSeek-R1-0528"}
 KEY = {"median_ttft_ms": ("median_ttft", 1e3), "median_itl_ms": ("median_itl", 1e3), "median_tpot_ms": ("median_tpot", 1e3), "output_tput_per_gpu": ("output_tput_per_gpu", 1)}
 M = json.load(open(opt["--cache"])) if "--cache" in opt and os.path.exists(opt["--cache"]) else {}
 for m, i, o in sorted({(next(v for k, v in NAME.items() if c["model"].startswith(k)), c["isl"], c["osl"]) for c in C if any(str(r) not in M for r in c["measured"]["records"])}):

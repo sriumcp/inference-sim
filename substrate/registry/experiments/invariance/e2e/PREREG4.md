@@ -343,3 +343,9 @@ fixed there, never a constant. The other 87 (v0.27.1 everywhere, all H100, B200,
 hash is committed.
 **Claims,** median |error| over the 87: C1 output throughput per GPU below 15%; C2 median interactivity (tokens/s per user) below 15%;
 C3 median TTFT below 30%; C4 no GPU's median throughput error is more than twice that of H200. Each is reported as holding or failing.
+
+**CC, settings check (6 H200 nightly records, opened 2026-12-23, `open_agentic.py ... check`).** Median |error|: output throughput per GPU
+28.3%, interactivity 412%, TTFT 54.0%. The six runs share one engine configuration, which the scenario matches. Predicted time per token stays
+near 4 ms from 1 to 10 sessions; measured time grows from 9 to 30 ms while the GPUs average 203-299 W of 700 W, so the missing time is not
+GPU work. No wrong setting and no source-traceable count was found, so nothing was changed: the predictions of the 87 held-out records are
+frozen and scored as they are. C2 and C3 are expected to fail.
