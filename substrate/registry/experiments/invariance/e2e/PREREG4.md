@@ -325,6 +325,10 @@ yet. Same rules as amendment W:
 No result of the 330-cell opening may change these predictions: both sets are frozen before either is opened, or set N's hashes are
 committed with the binary and constants that produced the 330-cell file.
 
+
+**Openings of the 330 cells and of set N (2026-12-23).** W1, W2, W3, AA1, AA2, AA3 hold; five DeepSeek-V4-Pro cells (tp8 with expert parallelism on
+one data-parallel rank) are refused by the layered core. Set N: N1 holds; N2 holds on TPOT and fails on throughput (10.5 against 11.9%,
+[-4.1, +1.0]). Six AISimulate runs of the 330 and 112 of set N were rerun before the openings because the host had run out of memory.
 ## Amendment CC (2026-12-23): set A, agentic MiniMax-M3, declared before any speed value is read
 
 **Runs.** 93 InferenceX agentic records (`cells_agentic.json`) of MiniMax-M3 with EAGLE3 speculation, aggregated serving, no KV offload, on official vLLM
