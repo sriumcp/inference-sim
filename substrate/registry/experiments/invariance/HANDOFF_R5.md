@@ -13,7 +13,11 @@ Gates and amendments: `e2e/PREREG4.md`. Ledger: `LEDGER_R5.md`.
 - Router: https://github.com/inference-sim/llm-d-router/tree/exp/scrape-speed (bdfe1c03c21e).
 
 ## Not in git
-- `~/.cache/blis-invariance/`: measured traces and server logs. `e2e/score_all.sh` needs it. Copy it over.
+- `~/.cache/blis-invariance/`: measured traces and server logs. `e2e/score_all.sh` needs it. The owner holds
+  a private tarball (`e2e/` and `r4data/`, plus `MANIFEST.sha256` and `requirements-venv.txt`; sha256
+  c95d09789d590a28d825e534901887675da9f000f30c38e41e8290d4f67e318f). Extract it into
+  `~/.cache/blis-invariance`, run `shasum -a 256 -c MANIFEST.sha256`, then rebuild `venv/` from
+  `requirements-venv.txt`. It is third-party data: never commit it.
 - Held-out readiness (`e2e/HO_READINESS_R5.md`) was never written. Rerun it. It uses identities only and
   runs held-out configurations through both cores without reading metric values. Rank the lowering work by
   held-out cells unlocked.
