@@ -49,6 +49,9 @@ func (r *Result) Validate() *validate.Problems {
 	r.Estimate.validate(p)
 	r.Window.validate(p)
 	r.validateMetrics(p)
+	if r.Anchored != nil {
+		r.Anchored.validate(p.At("anchored"), r.Metrics)
+	}
 	r.Requests.validate(p)
 	r.validateRows(p)
 	if r.Goodput != nil {

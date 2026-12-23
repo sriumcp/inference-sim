@@ -69,6 +69,7 @@ var replicationFlags = map[string]bool{
 // replicationRefused are the flags that describe one run and have no meaning across replications.
 var replicationRefused = map[string]string{
 	"from-result":       "reproduces one run",
+	"anchor":            "scales the figures of one run",
 	"trace-output":      "exports the trace of one run",
 	"saturation-report": "writes the verdict of one run",
 }

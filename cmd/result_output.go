@@ -42,6 +42,7 @@ func registerResultFlags(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&resultOutput, "output", "",
 		"File to write the Result document to: the same bytes stdout carries")
 	registerFromResultFlag(cmd)
+	registerAnchorFlag(cmd)
 	cmd.Flags().StringVar(&resultView, "view", "",
 		"Also render the Result for a reader, to stderr: summary (the text sections run and replay printed before the Result document)")
 }
@@ -59,6 +60,9 @@ func checkResultFlags() {
 	default:
 		logrus.Fatalf("--format %q: the Result document is written as %s or %s", resultFormat, result.FormatJSON, result.FormatYAML)
 	}
+	if _, _, err := readAnchor(anchorPath); err != nil {
+		logrus.Fatalf("--anchor %s: %v", anchorPath, err)
+	}
 	switch resultView {
 	case "", viewSummary:
 	default:
@@ -73,6 +77,9 @@ func emitResult(r *result.Result, view *summaryView) {
 	if resultSink != nil { // an in-process run of `blis score` takes the document itself
 		resultSink(r)
 		return
+	}
+	if err := applyAnchor(r, anchorPath); err != nil {
+		logrus.Fatalf("--anchor %s: %v", anchorPath, err)
 	}
 	if err := writeResult(os.Stdout, r); err != nil {
 		logrus.Fatalf("%v", err)

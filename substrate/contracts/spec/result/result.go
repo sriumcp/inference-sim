@@ -91,6 +91,8 @@ type Result struct {
 	// Metrics are the predicted figures, keyed by metric-registry identifier. A run that
 	// fails an acceptance condition of its frame reports none (DEV-7).
 	Metrics map[string]Figure `yaml:"metrics,omitempty"`
+	// Anchored is present when the run was given a measurement of another setup to start from (--anchor).
+	Anchored *Anchored `yaml:"anchored,omitempty"`
 
 	// Requests counts the fate of every request the run generated (DEV-9).
 	Requests Requests `yaml:"requests"`
