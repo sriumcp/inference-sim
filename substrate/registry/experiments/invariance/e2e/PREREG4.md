@@ -166,3 +166,13 @@ BLOCK_M. The motif tests BLOCK_M and prices mma.sync below 64. The compiled k-lo
 No count or θ changes. The round-3 evaluator's sample rows of this family get the same correction.
 **Gate GR.** At r12m the family's median |log error| does not worsen by more than 0.01. If GR holds the change
 lands, eps_mma2 is refit without this family (it no longer reads the term), and Q's gates are rerun as written.
+
+**Amendment R result (2026-12-23).** GR fails: 0.225 → 0.343 (signed −0.225 → −0.343). The instruction type is
+right by source and by compile, so it exposes a cost the wrong type was hiding.
+
+## Amendment S (2026-12-23): the same kernel's decode from its compiled instruction count, before pricing with it
+
+The motif's decode cost for this kernel is "2 operations per weight (round 3, guessed)". The compiled k-loop
+(Amendment R) issues 920, 1001, 1152 and 1455 instructions per 128-deep step at BLOCK_M 16, 32, 64 and 128, for
+128 weights per thread. The change is R's plus these counts at 2 operations per issue slot, the convention of
+Amendment P. **Gate GS**, as GR: the family's median |log error| at r12m does not worsen by more than 0.01 against 0.225.
