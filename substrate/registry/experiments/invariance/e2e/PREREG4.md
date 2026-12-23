@@ -176,3 +176,12 @@ The motif's decode cost for this kernel is "2 operations per weight (round 3, gu
 (Amendment R) issues 920, 1001, 1152 and 1455 instructions per 128-deep step at BLOCK_M 16, 32, 64 and 128, for
 128 weights per thread. The change is R's plus these counts at 2 operations per issue slot, the convention of
 Amendment P. **Gate GS**, as GR: the family's median |log error| at r12m does not worsen by more than 0.01 against 0.225.
+
+**Amendment S result (2026-12-23).** GS fails: 0.225 → 0.354 (signed +0.299).
+
+## Amendment T (2026-12-23): S with asynchronous overlap, last form tried for this kernel, declared before pricing
+
+wgmma is asynchronous: the warps issue the next step's decode while the tensor cores run, unlike Marlin's
+synchronous mma.sync (Amendment P's overlap failed there). Change: S with the unit's tensor and issue time
+overlapped (ILP 2). **Gate GT**, as GR. If GT fails, the kernel keeps its r12m form and the amendment line for it
+ends; it is then a known gap in the paper's table, not a term.
