@@ -39,7 +39,7 @@
  "extra_config": {
   "draft_kv_pool": "--draft-kv-pool, a CacheConfig field of build pr-72024 (vllm/config/cache.py:418, engine/arg_utils.py:863@6cec31a2) that vLLM 3b3ffc97 does not have; the engine block takes it only with vllm_build: pr-72024 and refuses it otherwise (core/engineconfig builds.go, notinvllm.go)",
   "draft_kv_pool_cache_fraction": "--draft-kv-pool-cache-fraction, a CacheConfig field of build pr-72024 (vllm/config/cache.py:427, engine/arg_utils.py:864@6cec31a2) that vLLM 3b3ffc97 does not have; the engine block takes it only with vllm_build: pr-72024 and refuses it otherwise (core/engineconfig builds.go, notinvllm.go)",
-  "vllm_build": "BLIS uses this selector to run a pool on build pr-71223 or pr-72024 (core/engineconfig/builds.go). Unset runs the pin. The selector is absent from vLLM itself."
+  "vllm_build": "BLIS uses this selector to run a pool on build pr-71223 or pr-72024, or with the MiniMax-M2 layer of vLLM up to v0.22.1 or v0.25.0 (minimax-m2-v0.22, minimax-m2-v0.25) (core/engineconfig/builds.go). Unset runs the pin. The selector is absent from vLLM itself."
  },
  "extra_env": [
   "CUDA_LAUNCH_BLOCKING",
@@ -6170,6 +6170,8 @@
      "core/engineconfig/builds_test.go",
      "core/engineconfig/testdata/build-only/pr-71223.yaml",
      "core/engineconfig/testdata/build-only/pr-72024.yaml",
+     "core/engineconfig/testdata/build-only/minimax-m2-v0.22.yaml",
+     "core/engineconfig/testdata/build-only/minimax-m2-v0.25.yaml",
      "core/lowering/ergo_megamoe_test.go",
      "core/vllm/draftpool_oracle_test.go",
      "core/vllm/draftpool_test.go"

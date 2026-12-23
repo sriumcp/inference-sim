@@ -468,3 +468,28 @@ coefficients:
       cite: 'substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families'
       role: primary
     rationale: host cost of one framework (Python/ATen) operation in an eager region. exp(theta) with theta = -12.7315 (log, SI), posterior sd 0.0031 in log space.
+- t_frame:
+    value: 0.75
+    units: us_per_host_op
+    method: calibrated
+    fitted: true
+    plausible: [0.05, 2.0]
+    validated:
+      - "PENDING: PREREG3 amendment 4 rule 3, the vLLM held-out set, scored once at the freeze beside V0"
+    scope: {hardware: [b200], host_cpu: [x86]}
+    sources:
+      - {kind: publication, cite: "plausible band [0.05, 2.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): PyTorch op dispatch overhead 1-5 us (https://zeroentropy.dev/concepts/pytorch-internals/); bare CPython call 30-60 ns (https://pythonspeed.com/articles/python-extension-performance/); a library frame is above a bare call and below an op dispatch (DECODE_GAP.md section 6 band)", role: supporting}
+      - {kind: measured_case, cite: "substrate/registry/experiments/invariance/attrib/DECODE_GAP.md §6, §8 (fit set and procedure); e2e/PREREG3.md amendment 4 (variant V1)", role: primary}
+    rationale: >-
+      one Python call frame of library code on the host (plan.HostCount.Frames), apart from an operation's dispatch (t_pyop).
+- t_view:
+    value: 0.36
+    units: us_per_host_op
+    method: measured
+    fitted: false
+    plausible: [0.05, 2.0]
+    scope: {hardware: [b200], host_cpu: [x86]}
+    sources:
+      - {kind: measured_case, cite: "substrate/registry/experiments/invariance/theta/r14/hostcpu.py (sha256 a47aee4b1e02b4741a7920bff504ff4f12f873c4cac2b9aa74580a925ccd1faf), torch 2.16.0 on an Intel Xeon at 2.10 GHz, CPU only: the mean of the 60 bindings counted in attrib/host_counts_l6.json attn.forward_flashinfer_xqa, 0.35 to 0.37 us", role: primary}
+    rationale: >-
+      one tensor-metadata or view binding on the host (plan.HostCount.Views), apart from an operation's dispatch (t_pyop). Not fitted to any serving run.

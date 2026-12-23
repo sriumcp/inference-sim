@@ -820,12 +820,12 @@
  "vllm_build": {
   "not_at_pin": "status.json extra_config: BLIS's name for the vLLM build a pool runs, not a vLLM setting",
   "kind": "enumerated",
-  "values": ["pr-71223", "pr-72024"],
+  "values": ["minimax-m2-v0.22", "minimax-m2-v0.25", "pr-71223", "pr-72024"],
   "why": "the named builds of core/engineconfig/builds.go; an unknown name is refused, and unset runs the pin",
   "stated": [
    {
     "trace": "core/engineconfig/builds_test.go",
-    "values": ["pr-71223", "pr-72024"],
+    "values": ["minimax-m2-v0.22", "minimax-m2-v0.25", "pr-71223", "pr-72024"],
     "why": "the engine test decodes each named build and refuses an unknown name"
    },
    {

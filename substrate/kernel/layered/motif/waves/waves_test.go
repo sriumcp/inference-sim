@@ -292,3 +292,39 @@ func TestLockstepSerialPathIsNotHiddenByCoResidentCTAs(t *testing.T) {
 		t.Errorf("per-wave serial cost %g at one CTA per SM, %g at two: a co-resident CTA changed it", perWave[1], perWave[2])
 	}
 }
+
+// GIVEN θ with t_view (theta/r14) and θ without it
+// WHEN host work with operations, tensor bindings and Python frames is priced
+// THEN r14 prices the bindings alone at t_view and reads it only when there are any.
+func TestBindingsPriceAtTViewOnlyWhenThetaHasIt(t *testing.T) {
+	chip := layeredtest.Chip(t)
+	env := &motif.Env{Chip: chip, SMs: chip.SMCount}
+	resolve := func(dir string) *theta.Theta {
+		d, err := load.Open(load.Options{RegistryOverlays: []string{"../../../../registry/experiments/invariance/theta/" + dir}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		th, err := theta.Resolve(d.LayeredSets(), theta.Target{Chip: chip})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return th
+	}
+	without, with := resolve("r13"), resolve("r14")
+	r := with.Read()
+	saved := r.At(theta.TPyop) - r.At(theta.TView)
+	if saved <= 0 {
+		t.Fatalf("t_view %g is not below t_pyop %g", r.At(theta.TView), r.At(theta.TPyop))
+	}
+	for _, c := range [][3]float64{{3, 60, 61}, {0, 5, 0}, {80, 0, 12}} {
+		w := motif.Work{HostOps: c[0], HostViews: c[1], HostFrames: c[2], HostChannel: motif.HostStep}
+		a, b := without.Read(), with.Read()
+		h0, h1 := waves.Pricer{}.Price(w, env, &a).Host, waves.Pricer{}.Price(w, env, &b).Host
+		if math.Abs(h0-h1-c[1]*saved) > 1e-15 {
+			t.Errorf("%v: host %g without t_view, %g with it; want %g less", c, h0, h1, c[1]*saved)
+		}
+		if used := b.Used(); used.Has(theta.TView) != (c[1] > 0) {
+			t.Errorf("%v: read t_view %v", c, used.Has(theta.TView))
+		}
+	}
+}

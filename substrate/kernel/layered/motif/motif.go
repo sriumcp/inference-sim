@@ -130,6 +130,8 @@ type Shape struct {
 	// motifs.KVStore), kept apart from its operations and views so that θ can price them apart
 	// (t_frame, an optional HostCPU term; PREREG3 amendment 4).
 	HostFrames int64
+	// HostViews is the tensor-metadata and view bindings of that work, apart for the same reason (t_view).
+	HostViews int64
 	// Alike are the rows of M that carry one input and so route alike, one top-k pattern (a
 	// grouped expert GEMM over a data-parallel group's dummy rows, kernel.Batch.GroupAlikeTokens;
 	// 0 elsewhere): the experts see M − Alike independent tokens and one pattern of Alike rows.

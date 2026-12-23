@@ -13,6 +13,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
 	"github.com/inference-sim/inference-sim/substrate/contracts/units"
 
+	"github.com/inference-sim/inference-sim/engines/vllm/core/engineconfig"
 	"github.com/inference-sim/inference-sim/engines/vllm/core/vllmsettings"
 )
 
@@ -121,7 +122,7 @@ func gptOssLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: (hq + 2*hk) * d, K: H, Format: bf16Format}, false, false)
 	entry(i, plan.RoleRotary, rowInductor, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d}, false, false)
 	entry(i, plan.RoleKVWrite, rowKVWrite, plan.PrimitiveShape{KVHeads: hk, HeadDim: d, Format: bf16Format}, false, false)
-	entry(i, plan.RoleAttention, rowFA3, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d, Window: att.Window, Dtype: plan.DtypeBF16}, false, false)
+	entry(i, plan.RoleAttention, f.defaultAttention(), plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d, Window: att.Window, Dtype: plan.DtypeBF16}, false, false)
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: H, K: hq * d, Format: bf16Format}, false, false)
 	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
 	entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: H, Format: bf16Format}, false, false)
@@ -139,6 +140,10 @@ const fp32GateMaxTokensSM90 = 24
 // (minimax_m2.py: scoring_func sigmoid, e_score_correction_bias; the experts role reads it from
 // Shape.Heads: 0 softmax, 1 sigmoid+bias, as op/forward/experts triton.go states).
 const routerSigmoidBias = 1
+
+// gateAboveLinear states, in the fp32 gate's Shape.Heads, that above its bound the gate runs F.linear over the fp32
+// weight (op/forward/gate AboveLinear).
+const gateAboveLinear = 1
 
 var fp32GateShapes = map[[2]int]bool{{3072, 256}: true, {6144, 128}: true, {5120, 256}: true, {4096, 352}: true, {8192, 256}: true}
 
@@ -182,7 +187,11 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		return err
 	}
 	entry(i, plan.RoleLinear, qkvRow, plan.PrimitiveShape{N: (hq + 2*hk) * d, K: H, Format: fp8BlockFormat}, false, false)
-	entry(i, plan.RoleQKNorm, rowLamportQK, plan.PrimitiveShape{N: (hq + hk) * d}, true, false)
+	qkNorm := rowLamportQK
+	if f.eng.VLLMBuild == engineconfig.BuildMiniMaxM2v022 {
+		qkNorm = rowTritonEW // the variances cross vLLM's own all-reduce between two Inductor kernels
+	}
+	entry(i, plan.RoleQKNorm, qkNorm, plan.PrimitiveShape{N: (hq + hk) * d}, true, false)
 	// Partial rotary: the model's rotary_dim (64, config.json) is not in the catalog graph, so the
 	// rotary prices the full head dim (a graph gap: round 3 reads rotary_dim from config.json).
 	entry(i, plan.RoleRotary, rowInductor, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d}, false, false)
@@ -194,7 +203,14 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	entry(i, plan.RoleAttention, attRow, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d, Window: att.Window, Dtype: cacheDtype}, false, false)
 	entry(i, plan.RoleLinear, oRow, plan.PrimitiveShape{N: H, K: hq * d, Format: fp8BlockFormat}, false, false)
 	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
-	entry(i, plan.RoleGateFP32, rowFP32Router, plan.PrimitiveShape{M: fp32GateMaxTokensSM90, N: router.N, K: H, Format: fp32Format}, false, false)
+	gateMax, gateAbove := fp32GateMaxTokensSM90, 0
+	switch f.eng.VLLMBuild { // F.linear over fp32 weights in place of the bf16x3 kernel (engineconfig/builds.go)
+	case engineconfig.BuildMiniMaxM2v022:
+		gateMax, gateAbove = 0, gateAboveLinear
+	case engineconfig.BuildMiniMaxM2v025:
+		gateMax, gateAbove = 32, gateAboveLinear
+	}
+	entry(i, plan.RoleGateFP32, rowFP32Router, plan.PrimitiveShape{M: gateMax, N: router.N, K: H, Heads: gateAbove, Format: fp32Format}, false, false)
 	entry(i, plan.RoleExperts, experts, plan.PrimitiveShape{M: ex.TopK, N: expertN, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: fp8BlockMoEFormat,
 		Heads: routerSigmoidBias, KVHeads: f.ep, HeadDim: actQuant}, false, false)
 	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
@@ -352,7 +368,27 @@ func (f *forwardBuilder) minimaxAttention(d int) (forwardRow, units.QuantFormat,
 		f.eagerAttention = &hostEagerAttentionXQA
 		return rowXQA, fp8CacheFormat, plan.DtypeFP8, nil
 	}
-	return rowFA3, bf16Format, plan.DtypeBF16, nil
+	// On compute capability 10 the TRT-LLM kernels run both phases on an fp8 cache: the query is fp8 then
+	// (flashinfer.py:643-655), which use_trtllm_attention requires them for (vllm/utils/flashinfer.py:424-427).
+	if r := f.defaultAttention(); r != rowTRTAttn || f.kvBytes != 1 {
+		return r, bf16Format, plan.DtypeBF16, nil
+	}
+	f.eagerAttention = &hostEagerAttentionXQA
+	return rowTRTAttn, fp8CacheFormat, plan.DtypeFP8, nil
+}
+
+// defaultAttention is the row vLLM selects for attention with no backend stated: FLASH_ATTN (FA3), and on compute
+// capability 10 FLASHINFER (vllm/platforms/cuda.py _get_backend_priorities), unless flash attention is stated.
+func (f *forwardBuilder) defaultAttention() forwardRow {
+	if strings.HasPrefix(f.arch, "sm_100") {
+		for _, s := range []string{f.eng.AttentionBackend, f.eng.AttentionConfigBackend} {
+			if b, err := parseAttentionBackend(s); err != nil || b != "" && b != backendFlashInfer {
+				return rowFA3
+			}
+		}
+		return rowTRTAttn
+	}
+	return rowFA3
 }
 
 // tritonActQuantFused is op/forward/experts ActQuantFused (the plan has no field for it).

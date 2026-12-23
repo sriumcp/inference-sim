@@ -15,13 +15,13 @@ import (
 // HostFrames Python frames (priced by Layer 1: t_frame where θ has it, else t_pyop), N CUDA-graph replays (one driver call each) and Groups the host
 // channel the work runs on (motif.HostStep, HostUpdate or HostSerial). Its Work has Grid 0.
 func Host(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
-	if s.M < 0 || s.N < 0 || s.HostFrames < 0 || s.Groups < motif.HostStep || s.Groups > motif.HostSerial {
+	if s.M < 0 || s.N < 0 || s.HostFrames < 0 || s.HostViews < 0 || s.Groups < motif.HostStep || s.Groups > motif.HostSerial {
 		return dst, fmt.Errorf("host: actions %d, frames %d, replays %d, channel %d", s.M, s.HostFrames, s.N, s.Groups)
 	}
-	if s.M == 0 && s.N == 0 && s.HostFrames == 0 {
+	if s.M == 0 && s.N == 0 && s.HostFrames == 0 && s.HostViews == 0 {
 		return dst, nil
 	}
-	return append(dst, motif.Work{HostOps: float64(s.M), HostFrames: float64(s.HostFrames), Replays: float64(s.N), HostChannel: float64(s.Groups)}), nil
+	return append(dst, motif.Work{HostOps: float64(s.M), HostViews: float64(s.HostViews), HostFrames: float64(s.HostFrames), Replays: float64(s.N), HostChannel: float64(s.Groups)}), nil
 }
 
 func init() { Register(KernelHost, Host) }

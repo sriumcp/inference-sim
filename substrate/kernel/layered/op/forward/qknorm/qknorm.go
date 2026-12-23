@@ -11,7 +11,7 @@
 //
 // Entry convention (Layer 6 emits): Shape.N the per-rank q+k width ((Hq+Hk)·D on this rank);
 // Collective.Group the tensor-parallel ranks (nil: one rank); KernelImpl the row of the fused
-// Lamport kernel. The fallback's rows come from the plan's ForwardRows: Triton (vllm-csrc
+// Lamport kernel, or Triton's where the engine has no fused kernel, which then always falls back. The fallback's rows come from the plan's ForwardRows: Triton (vllm-csrc
 // triton.elementwise[jit]) and the custom all-reduce (vllm-csrc _C.custom_all_reduce), whose
 // Layer 4 rule picks vLLM's all-reduce backend for an fp32 message.
 package qknorm
@@ -56,7 +56,8 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 	coll := func() motif.Collective {
 		return motif.Collective{Group: int32(n), Bytes: t * varPair, CrossesNodes: l.Collective != nil && l.Collective.CrossesNodes}
 	}
-	if n > 1 && t <= MaxFusedTokens {
+	fused := l.KernelImpl.Library != Triton[0] || l.KernelImpl.Variant != Triton[1]
+	if n > 1 && t <= MaxFusedTokens && fused {
 		return append(dst, op.Problem{Row: o.Row(l), Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemCollective,
 			Shape: motif.Shape{M: t, N: w, In: plan.DtypeFP32, Out: plan.DtypeBF16, Flags: g, Coll: coll()}}}), nil
 	}

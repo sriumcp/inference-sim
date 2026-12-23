@@ -147,6 +147,24 @@ func (c *scoreCell) rendererWorkersFact() (runFact, bool) {
 		Source: "vLLM " + v + " default (vllm/config/model.py renderer_num_workers: int = 1 before 93bb688f48, v0.35.0)"}, true
 }
 
+// miniMaxM2BuildEntry states the MiniMax-M2 layer of a run's own release, where the pin's kernels differ: the fp32 gate
+// up to v0.25.0, and the q/k norm up to v0.22.1 (engineconfig.BuildMiniMaxM2v022, BuildMiniMaxM2v025).
+func (c *scoreCell) miniMaxM2BuildEntry(t *translation) (score.Entry, bool) {
+	const key = "vllm_build"
+	v := score.Text(c.Version)
+	var maj, min int
+	if n, _ := fmt.Sscanf(v, "%d.%d.", &maj, &min); c.Engine != "vllm" || !strings.HasPrefix(c.Model, "minimax-m2") || n != 2 || maj > 0 || min > 25 {
+		return score.Entry{}, false
+	}
+	build := "minimax-m2-v0.25"
+	if min <= 22 {
+		build = "minimax-m2-v0.22"
+	}
+	t.Engine[key] = build
+	return score.Entry{Key: "engine.minimax_m2_layer", Run: "v" + v, BLIS: build, Knob: "scenario engine." + key, Class: score.ClassExpressed,
+		Source: "vLLM source by release: minimax_m2.py (v0.22.1), minimax_rms_norm/rms_norm_tp.py (v0.23.0), fused_moe/router/gate_linear.py (v0.25.0, v0.26.0)"}, true
+}
+
 // rendererMicrobatchEntry records the one part of the one-worker renderer BLIS does not model.
 func (c *scoreCell) rendererMicrobatchEntry() (score.Entry, bool) {
 	f, ok := c.rendererWorkersFact()
@@ -592,6 +610,9 @@ func (c *scoreCell) translateCell(list fields.FieldList, dir, core string) (*tra
 	}
 	c.classifyStartupFacts(&t.Diff)
 	if e, ok := c.rendererMicrobatchEntry(); ok {
+		t.Diff.Add(e)
+	}
+	if e, ok := c.miniMaxM2BuildEntry(t); ok {
 		t.Diff.Add(e)
 	}
 	t.Diff.Add(noteEntries...)

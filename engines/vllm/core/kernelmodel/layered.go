@@ -56,6 +56,7 @@ import (
 	mlarules "github.com/inference-sim/inference-sim/engines/vllm/kernels/mla"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/moe"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/scaledmm"
+	"github.com/inference-sim/inference-sim/engines/vllm/kernels/trtattn"
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/xqa"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 )
@@ -97,7 +98,7 @@ func layers(p *plan.PoolPlan) (layered.Layers, error) {
 		Facts:    moe.Facts{Next: motifs.FactFree{}},
 		Costs:    motifs.Coster{},
 		Prices:   waves.Pricer{},
-		Dispatch: kgdn.Chooser{Next: kcsa.Chooser{Next: rules.Chooser{mlarules.Set(), fa3.Set(), cache.Set(), allreduce.Set(), moe.Rules(), ncclsel.Set(), cublas.Set(), fp8linear.Rules(), fixed.Set(), fimoe.Set(), fa4.Set(), xqa.Set(), scaledmm.Set(), inductor.Set(), rules.Streaming}}},
+		Dispatch: kgdn.Chooser{Next: kcsa.Chooser{Next: rules.Chooser{mlarules.Set(), fa3.Set(), cache.Set(), allreduce.Set(), moe.Rules(), ncclsel.Set(), cublas.Set(), fp8linear.Rules(), fixed.Set(), fimoe.Set(), fa4.Set(), xqa.Set(), trtattn.Set(), scaledmm.Set(), inductor.Set(), rules.Streaming}}},
 		Ops:      ops,
 	}, nil
 }

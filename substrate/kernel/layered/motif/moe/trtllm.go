@@ -11,27 +11,8 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/trtform"
 )
-
-// trtRate is the generated kernel's step rate for one operand format, in SM clocks: Step for one 128 x n x depth
-// tensor instruction with n at most 32 token rows, Wide the factor at 64 rows, CTA a work tile's fixed cost, Fixed
-// the routing and permutation launches of the layer. Depth is the instruction's depth in elements, which the
-// cubins' names state (m128xNx16 for bf16 activations, m128xNx32 for fp8).
-type trtRate struct {
-	Depth                  int64
-	Step, Wide, CTA, Fixed float64
-}
-
-// The rates are fitted on B200 rows only (AISimulate, vllm 0.25.0 moe_perf, balanced routing, commit 8ae6b658:
-// 324, 3537 and 324 rows); the other Blackwell chips are predicted (h100-zero-refit/trt4.py). fixed is in
-// microseconds there; here in clocks at the 1.965 GHz the fit used.
-var trtRates = map[plan.Dtype]map[plan.Dtype]trtRate{
-	plan.DtypeMXFP4: {
-		plan.DtypeBF16: {Depth: 16, Step: 32.55, Wide: 3.47, CTA: 2172, Fixed: 8901},
-		plan.DtypeFP8:  {Depth: 32, Step: 5.70, Wide: 8.00, CTA: 376, Fixed: 23207},
-	},
-	plan.DtypeFP8: {plan.DtypeFP8: {Depth: 32, Step: 12.24, Wide: 7.18, CTA: 10, Fixed: 12026}},
-}
 
 // TRTTuned, in the instance's Algo, is a launch FlashInfer's autotuner chose. The untuned rows the rates are
 // fitted on run a one-CTA configuration whose 64-row step is Wide times a 32-row one. The tuner times every
@@ -42,7 +23,7 @@ const TRTTuned = 1
 // TRTTunedTile is the tile the tuner's timing prefers among candidates: the least total compute, each tile's step
 // the longer of the fixed Step and its rows at the tensor pipe's peak operations per clock.
 func TRTTunedTile(r Routing, in, out plan.Dtype, opsPerClock float64, candidates []int64) int64 {
-	rate, best, cost := trtRates[in][out], candidates[0], math.Inf(1)
+	rate, best, cost := trtform.Experts[in][out], candidates[0], math.Inf(1)
 	for _, n := range candidates {
 		if c := r.Tiles(n) * max(rate.Step, float64(2*trtTileM*n*16)/opsPerClock); c < cost {
 			best, cost = n, c
@@ -62,7 +43,7 @@ const trtTileM = 128
 // work tile. A tile rereads its expert's weights through L2; HBM is read once per active expert.
 func TRTLLM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	n := int64(inst.Tile[1])
-	rate, ok := trtRates[s.In][s.Out]
+	rate, ok := trtform.Experts[s.In][s.Out]
 	if !ok || n <= 0 || s.N <= 0 || s.K <= 0 || s.Batch <= 0 || s.Groups <= 0 {
 		return dst, fmt.Errorf("trtllm experts: tile %d, weight %q, activation %q, shape %+v", n, s.In, s.Out, s)
 	}

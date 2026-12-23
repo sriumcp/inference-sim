@@ -21277,10 +21277,14 @@
    "value_classes": {
     "type": "enumerated",
     "values": [
+     "minimax-m2-v0.22",
+     "minimax-m2-v0.25",
      "pr-71223",
      "pr-72024"
     ],
     "covered": [
+     "minimax-m2-v0.22",
+     "minimax-m2-v0.25",
      "pr-71223",
      "pr-72024"
     ]
@@ -21290,6 +21294,8 @@
     "classes": [
      {
       "values": [
+       "minimax-m2-v0.22",
+       "minimax-m2-v0.25",
        "pr-71223",
        "pr-72024"
       ],
@@ -21303,6 +21309,8 @@
      }
     ],
     "enumeration": [
+     "minimax-m2-v0.22",
+     "minimax-m2-v0.25",
      "pr-71223",
      "pr-72024"
     ],
@@ -21316,6 +21324,16 @@
      },
      {
       "value": "pr-72024",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
+      "value": "minimax-m2-v0.22",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
+      "value": "minimax-m2-v0.25",
       "trace": "core/engineconfig/builds_test.go",
       "reviewed": true
      },

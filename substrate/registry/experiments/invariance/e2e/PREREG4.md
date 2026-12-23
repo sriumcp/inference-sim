@@ -268,3 +268,24 @@ measurement and is priced at the tensor pipe's datasheet rate, an assumption.
 **Not declared before the data.** The form of (3) was written while looking at B200 rows, and the B300, GB200 and GB300 errors were
 printed during that work. No constant was fitted to them. (4) was adopted after the opened B200 v0.21 cells showed prefill 51% too
 slow at 8192 tokens. All of this is development. The test is the 330 sealed newer-release cells, predicted by a frozen version.
+
+## Amendment Z (2026-12-23): what the engine's own release runs, and the host's cheap actions, development on opened cells
+
+**What changed.** (1) *Attention on compute capability 10* is TRT-LLM's generated kernel over the stated cache (FlashInfer selects
+it for vLLM's FLASHINFER backend), its work per unit fitted on B200 rows of AISimulate only (`motif/trtform`). (2) *MiniMax-M2's
+layer follows the run's release*, read from vLLM's tags: up to v0.22.1 the q/k norm is two Inductor kernels around an all-reduce,
+and up to v0.25.0 the fp32 gate is a full fp32 GEMM (every token count up to v0.22.1, above 32 tokens from v0.23.0). The pin's
+kernels (Lamport norm, bf16x3 gate) came later. No constant was added. (3) *A tensor binding or view on the host costs less than an
+operation*: `t_view` 0.36 us, measured with a microbenchmark on this machine's CPU (`theta/r14/hostcpu.py`), not fitted. Before, both
+were priced as operations. (4) *FP8 experts use FlashInfer's default configuration*; the tuned one stays for MXFP4 weights.
+
+**Not declared before the data.** (1)-(3) were looked for because opened H200 and B200 v0.21 MiniMax-M2.5 cells were off, and (4) was
+chosen from the opened B200 cells: the source gives the autotuner for both formats, so (4) is an empirical choice. A first count of the
+fp32 gate matched the measured prefill by rereading the tokens once per expert column; that is not how a tiled GEMM reads, so it was
+corrected before any scoring run, though the correction fits worse on the one configuration tried.
+
+**Known gap.** FlashInfer's FP8 expert rows on B200 fall in two groups about three times apart in time per tile. Its default choice
+among kernels depends on a list shipped as binaries, so the group cannot be derived; MiniMax-M2.5's shapes are in the slow one and are
+priced 20-30% low above 4096 tokens.
+
+The sealed newer-release cells are untouched. H100 results opened under the frozen version are not restated with these changes.

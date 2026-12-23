@@ -5,10 +5,12 @@ package moe
 import (
 	"fmt"
 
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/trtform"
 )
 
 // RowTRTLLM is FlashInfer's TRT-LLM generated experts on compute capability 10.
@@ -18,11 +20,9 @@ var RowTRTLLM = rules.RowKey{Library: "flashinfer", Variant: "trtllm_gen_bmm"}
 // enable_flashinfer_autotune at optimization levels 1 to 3, v1 warmup/kernel_warmup.py flashinfer_autotune), so a
 // step runs the configuration that timed fastest, not FlashInfer's default. Off is the untuned default, which
 // the public kernel rows measure.
+// It holds for MXFP4 weights alone. With FP8 weights the opened B200 runs of MiniMax-M2.5 need a prefill at least as
+// slow as the default configuration's rows (PREREG4 amendment Z), so no tuned configuration is assumed there.
 var TRTAutotuned = true
-
-// trtPeakOpsPerClock is one B200 SM's bf16 operations per clock at the datasheet rate, 2250 TFLOPS over 148 SMs at
-// 1.98 GHz; fp8 doubles both it and the step's depth. It only ranks tiles.
-const trtPeakOpsPerClock = 7680
 
 // trtTiles is the token rows of the generated kernels' work tiles
 // (csrc/trtllm_fused_moe_kernel_launcher.cu:2023 mSupportedTileNums, flashinfer v0.7.6.post1).
@@ -60,9 +60,9 @@ func trtllm(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 	if local <= 0 {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s: no experts", q.Row)
 	}
-	if TRTAutotuned {
+	if TRTAutotuned && s.In == plan.DtypeMXFP4 {
 		r := mm.Routing{T: max(s.M, 1), E: s.Groups, L: local, K: s.Batch, A: s.Alike, Spread: s.Spread}
-		n := mm.TRTTunedTile(r, s.In, s.Out, trtPeakOpsPerClock, trtCandidates(max(s.M, 1), s.Batch, local))
+		n := mm.TRTTunedTile(r, s.In, s.Out, trtform.TunerOpsPerClock, trtCandidates(max(s.M, 1), s.Batch, local))
 		return dispatch.NewKernelChoice(facts.Instance{Kernel: mm.KernelTRTLLM, Algo: mm.TRTTuned,
 			Tile: [3]uint16{128, uint16(n), 256}, Split: 1}), nil
 	}

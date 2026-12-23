@@ -195,3 +195,21 @@ func TestScore_A10_TritonPtxasPathStaysUnscorableWithItsReason(t *testing.T) {
 		t.Fatalf("TRITON_PTXAS_PATH: %+v (found %v), scoreable %v", e, ok, tr.Diff.Scoreable())
 	}
 }
+
+// GIVEN a MiniMax-M2 cell WHEN its vLLM release is up to v0.22 or up to v0.25 THEN the scenario names the build with that
+// release's layer, and for a later release, or another model, it states no build.
+func TestScore_MiniMaxLayerFollowsTheRunRelease(t *testing.T) {
+	for _, tc := range []struct{ model, version, want string }{
+		{"minimax-m2.5", "0.21.0", "minimax-m2-v0.22"}, {"minimax-m2.5", "0.22.1", "minimax-m2-v0.22"},
+		{"minimax-m2.5", "0.23.0", "minimax-m2-v0.25"}, {"minimax-m2.5", "0.25.0", "minimax-m2-v0.25"},
+		{"minimax-m2.5", "0.26.0", ""}, {"minimax-m2.5", "0.35.0", ""}, {"gpt-oss-120b", "0.21.0", ""},
+	} {
+		c := a1Cell(nil)
+		c.Model, c.Version = tc.model, tc.version
+		tr := &translation{Engine: map[string]any{}}
+		_, ok := c.miniMaxM2BuildEntry(tr)
+		if got, _ := tr.Engine["vllm_build"].(string); got != tc.want || ok != (tc.want != "") {
+			t.Errorf("%s %s: build %q, entry %v; want %q", tc.model, tc.version, got, ok, tc.want)
+		}
+	}
+}

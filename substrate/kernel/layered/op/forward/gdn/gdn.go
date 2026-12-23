@@ -199,7 +199,7 @@ func host(o *forward.Lowerer, l *plan.LoweredLayer, dst []op.Problem) ([]op.Prob
 	}
 	var p op.Problem
 	p.Row = h
-	p.Desc = dispatch.ProblemDesc{Kind: dispatch.ProblemNone, Shape: motif.Shape{M: int64(math.Round(n.Ops + n.Views)),
+	p.Desc = dispatch.ProblemDesc{Kind: dispatch.ProblemNone, Shape: motif.Shape{M: int64(math.Round(n.Ops)), HostViews: int64(math.Round(n.Views)),
 		HostFrames: int64(math.Round(n.Frames)), Groups: motif.HostStep}}
 	return append(dst, p), nil
 }

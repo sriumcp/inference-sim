@@ -46,21 +46,25 @@ func Driver(v *theta.View) float64 {
 // hostOps is the host's framework actions of w at θ. The three classes are priced by one term,
 // t_pyop (V0, the default: DESIGN_R4 §2.3, kernel rows cannot separate them), unless θ holds the
 // optional HostCPU term t_frame (V1 of PREREG3 amendment 4, selected by a registry overlay):
-// then Python frames are priced at t_frame and operations and views at t_pyop. Without t_frame
-// the expression is today's, so V0's prices are unchanged to the bit.
+// then Python frames are priced at t_frame. The optional t_view does the same for tensor-metadata
+// and view bindings. A class without its own term is priced at t_pyop; without both the expression
+// is today's, so V0's prices are unchanged to the bit.
 func hostOps(w *motif.Work, v *theta.View) float64 {
-	n := w.HostOps + w.HostViews + w.HostFrames
-	if n == 0 {
-		return 0
+	atPyop, own := w.HostOps, 0.0
+	if w.HostViews != 0 && v.Has(theta.TView) {
+		own += w.HostViews * v.At(theta.TView)
+	} else {
+		atPyop += w.HostViews
 	}
-	if w.HostFrames == 0 || !v.Has(theta.TFrame) {
-		return n * v.At(theta.TPyop)
+	if w.HostFrames != 0 && v.Has(theta.TFrame) {
+		own += w.HostFrames * v.At(theta.TFrame)
+	} else {
+		atPyop += w.HostFrames
 	}
-	var h float64
-	if ov := w.HostOps + w.HostViews; ov != 0 {
-		h = ov * v.At(theta.TPyop)
+	if atPyop == 0 {
+		return own
 	}
-	return h + w.HostFrames*v.At(theta.TFrame)
+	return atPyop*v.At(theta.TPyop) + own
 }
 
 // Price is w's device and host shares at θ. The zero Work prices to nothing; a Work with Grid 0

@@ -223,8 +223,12 @@ const unitsFile = "substrate/kernel/layered/theta/units.go"
 // guards and per-clock rates of the form θ was fitted under, none a time.
 const formFile = "substrate/kernel/layered/motif/waves/form.go"
 
+// trtformFile is the fitted form of the kernels FlashInfer ships as binaries without source
+// (motif/trtform/form.go): counts of clocks, round trips and bytes, none a time.
+const trtformFile = "substrate/kernel/layered/motif/trtform/form.go"
+
 func allowlisted(name string) bool {
-	return strings.HasSuffix(name, unitsFile) || strings.HasSuffix(name, formFile)
+	return strings.HasSuffix(name, unitsFile) || strings.HasSuffix(name, formFile) || strings.HasSuffix(name, trtformFile)
 }
 
 // checkP1 is rule (c) over one package's files and their type information. Syntactically: no use

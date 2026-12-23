@@ -22,6 +22,8 @@ const (
 	KernelFP32Router facts.KernelID = 63
 	// KernelBF16x3 is the sm90 bf16x3 router GEMM, and its split-K reduction when it splits.
 	KernelBF16x3 facts.KernelID = 64
+	// KernelLinear is torch.nn.functional.linear over fp32 weights: the input's cast to fp32, then cuBLAS's SGEMM.
+	KernelLinear facts.KernelID = 65
 )
 
 const (
@@ -105,7 +107,34 @@ func BF16x3(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, 
 	return dst, nil
 }
 
+// Linear (KernelLinear). Shape: M tokens, N experts, K hidden; FlagGraph. No tensor core multiplies fp32 at torch's
+// default precision, so the products run on the CUDA cores, two operations each. cuBLAS's kernel is closed; the units are FP32Router's
+// (one expert column each), over 64 token rows.
+func Linear(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
+	m, n, k := max(s.M, 1), s.N, s.K
+	if n <= 0 || k <= 0 {
+		return dst, fmt.Errorf("fp32 linear: experts %d, hidden %d", n, k)
+	}
+	dst, err := motifs.Stream(facts.Instance{}, motif.Shape{M: m * k, N: m * k * bf16, K: m * k * fp32, Flags: s.Flags}, motif.Load{}, facts.KernelFacts{}, nil, dst)
+	if err != nil {
+		return dst, err
+	}
+	w := motif.NewWork()
+	units := motifs.Cdiv(m, tileSmallM) * n
+	w.Grid, w.Units, w.Occ = float64(units), float64(units), routerOcc
+	w.CC = float64(2*m*n*k) / float64(units)
+	w.HBM = float64((m*k + n*k + m*n) * fp32)
+	// Each tile of 64 token rows by 128 experts reads its tokens and weights once.
+	w.L2 = float64((m*motifs.Cdiv(n, tileN)*k + n*motifs.Cdiv(m, tileSmallM)*k + m*n) * fp32)
+	w.Graph = motifs.Graph(&s)
+	if motif.SerialPath {
+		w.Dep, w.UChain = 1, motifs.ReduceRounds
+	}
+	return append(dst, w), nil
+}
+
 func init() {
+	motifs.Register(KernelLinear, Linear)
 	motifs.Register(KernelFP32Router, FP32Router)
 	motifs.Register(KernelBF16x3, BF16x3)
 }

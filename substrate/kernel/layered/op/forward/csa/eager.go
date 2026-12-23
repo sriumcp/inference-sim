@@ -36,7 +36,7 @@ func eagerHost(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.P
 	p.Row = h
 	// Frames ride as frames, so a θ holding t_frame prices them there (waves.hostOps); without it the
 	// sum is priced at t_pyop as before, to the bit (the counts are whole numbers).
-	p.Desc = dispatch.ProblemDesc{Kind: dispatch.ProblemNone, Shape: motif.Shape{M: int64(math.Round(n.Ops + n.Views)),
+	p.Desc = dispatch.ProblemDesc{Kind: dispatch.ProblemNone, Shape: motif.Shape{M: int64(math.Round(n.Ops)), HostViews: int64(math.Round(n.Views)),
 		HostFrames: int64(math.Round(n.Frames)), Groups: motif.HostStep}}
 	return append(dst, p), nil
 }

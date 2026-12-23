@@ -13,7 +13,8 @@ import (
 // WHEN the stated backend, the device, the cache, attention_config.use_trtllm_attention and the head dim vary
 // THEN the decode runs XQA over an fp8 cache (fp8 KV write) exactly when vLLM's FlashInfer backend selects
 // it (FLASHINFER, in any case or through attention_config.backend; sm_90a; fp8 cache; TRT-LLM attention not
-// forced off; head dim 16-256 in steps of 16), and FA3 over a bf16 cache otherwise.
+// forced off; head dim 16-256 in steps of 16), TRT-LLM's generated attention over the stated cache on sm_100a, and
+// FA3 over a bf16 cache otherwise.
 func TestMiniMaxAttentionRunsXQAWhereFlashInferSelectsIt(t *testing.T) {
 	off, on := false, true
 	for _, c := range []struct {
@@ -40,7 +41,14 @@ func TestMiniMaxAttentionRunsXQAWhereFlashInferSelectsIt(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%+v: %v", c, err)
 		}
-		if got := r == rowXQA; got != c.xqa || got != (dt == plan.DtypeFP8) || got != (cache == fp8CacheFormat) || !got && (r != rowFA3 || cache != bf16Format) {
+		want, fp8 := rowFA3, c.xqa
+		if c.xqa {
+			want = rowXQA
+		}
+		if c.arch == "sm_100a" {
+			want, fp8 = rowTRTAttn, c.bytes == 1
+		}
+		if r != want || fp8 != (dt == plan.DtypeFP8) || fp8 != (cache == fp8CacheFormat) || !fp8 && cache != bf16Format {
 			t.Errorf("%+v %s %g d%d: row %v, cache %+v, dtype %s", c.eng, c.arch, c.bytes, c.d, r, cache, dt)
 		}
 	}

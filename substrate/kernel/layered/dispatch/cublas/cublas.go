@@ -11,14 +11,17 @@
 // Shape convention (dispatch.ProblemGEMM): M the rows (tokens), N the output features and K the
 // input features on this rank; In and Out plan.DtypeBF16; Flags bit 0 motifs.FlagGraph (the launch
 // is replayed in a CUDA graph). Batch, Groups and Coll are zero.
+// In fp32 (an fp32-weight gate) is cuBLAS's SGEMM, one kernel (motif/gate KernelLinear).
 package cublas
 
 import (
 	"fmt"
 
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gate"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gemm"
 )
 
@@ -63,6 +66,9 @@ func Candidates(k int64, dst []facts.Instance) []facts.Instance {
 func Choose(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
 	if q.Desc.Kind != dispatch.ProblemGEMM {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s %s runs GEMMs, not problem kind %d", q.Row.Library, q.Row.Variant, q.Desc.Kind)
+	}
+	if q.Desc.Shape.In == plan.DtypeFP32 {
+		return dispatch.NewKernelChoice(facts.Instance{Kernel: gate.KernelLinear}), nil
 	}
 	if s := &q.Desc.Shape; NvjetSmallM && s.M <= SmallM {
 		if q.Ctx.SMs <= 0 {

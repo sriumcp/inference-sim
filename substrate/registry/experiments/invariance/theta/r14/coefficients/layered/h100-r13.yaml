@@ -1,0 +1,318 @@
+# θ r13 applied to H100 unchanged: every value is the H200 set's; no H100 row informed any of them.
+kind: CoefficientSet
+name: h100-r13
+coefficients:
+  - eps_bf16:
+      value: 0.9060144715984536
+      units: dimensionless
+      method: measured
+      fitted: true
+      plausible: [0.3, 1.0]
+      scope: {hardware: [h100]}
+      sources:
+        - {kind: publication, cite: "plausible band [0.3, 1.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA H200 Tensor Core GPU datasheet, https://www.nvidia.com/en-us/data-center/h200/ (HBM3e 4.8 TB/s; dense BF16 989, FP8 1979, TF32 494 TFLOPS; NVLink 900 GB/s; PCIe Gen5); a fraction of peak is <= 1 by definition, >= 0.3 for any tensor GEMM the rows hold", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
+      rationale: >-
+        achieved fraction of the dense BF16 tensor peak (TFlopsPeak). exp(theta) with theta = -0.0987 (log, SI), posterior sd 0.0029 in log space.
+  - eps_fp8:
+      value: 0.8193859997441643
+      units: dimensionless
+      method: measured
+      fitted: true
+      plausible: [0.3, 1.0]
+      scope: {hardware: [h100]}
+      sources:
+        - {kind: publication, cite: "plausible band [0.3, 1.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA H200 Tensor Core GPU datasheet, https://www.nvidia.com/en-us/data-center/h200/ (HBM3e 4.8 TB/s; dense BF16 989, FP8 1979, TF32 494 TFLOPS; NVLink 900 GB/s; PCIe Gen5); <= 1 by definition", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
+      rationale: >-
+        achieved fraction of the dense FP8 tensor peak (TFlopsFP8). exp(theta) with theta = -0.1992 (log, SI), posterior sd 0.0038 in log space.
+  - eps_tf32:
+      value: 0.29611718729007014
+      units: dimensionless
+      method: measured
+      fitted: true
+      plausible: [0.15, 1.0]
+      scope: {hardware: [h100]}
+      sources:
+        - {kind: publication, cite: "plausible band [0.15, 1.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA H200 Tensor Core GPU datasheet, https://www.nvidia.com/en-us/data-center/h200/ (HBM3e 4.8 TB/s; dense BF16 989, FP8 1979, TF32 494 TFLOPS; NVLink 900 GB/s; PCIe Gen5); <= 1 by definition", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
+      rationale: >-
+        achieved fraction of the dense TF32 tensor peak (TFlopsTF32). exp(theta) with theta = -1.217 (log, SI), posterior sd 0.0056 in log space.
+  - eps_cc:
+      value: 0.7893858823019689
+      units: dimensionless
+      method: measured
+      fitted: true
+      plausible: [0.3, 1.0]
+      scope: {hardware: [h100]}
+      sources:
+        - {kind: publication, cite: "plausible band [0.3, 1.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA H200 Tensor Core GPU datasheet, https://www.nvidia.com/en-us/data-center/h200/ (HBM3e 4.8 TB/s; dense BF16 989, FP8 1979, TF32 494 TFLOPS; NVLink 900 GB/s; PCIe Gen5) (FP32 67 TFLOPS); <= 1 by definition", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
+      rationale: >-
+        achieved fraction of the non-tensor FP32 peak (TFlopsFP32). exp(theta) with theta = -0.2365 (log, SI), posterior sd 0.0023 in log space.
+  - eps_mma2:
+      value: 0.502
+      units: dimensionless
+      method: measured
+      fitted: true
+      plausible: [0.2, 1.0]
+      scope: {hardware: [h100]}
+      sources:
+        - {kind: publication, cite: "plausible band [0.2, 1.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): Luo et al., Benchmarking and Dissecting the Nvidia Hopper GPU Architecture, arXiv:2402.13499 (Hopper latency, L2 and DRAM throughput microbenchmarks); mma.sync runs below wgmma on Hopper, <= 1", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/attrib/marlin_refit.json: the amendment-M refit (AISimulate https://github.com/ai-dynamo/aisimulate commit 8ae6b65801c4993febb3c827a0e68518b20b379e h200_sxm/moe parquet rows, balanced, EP1)", role: primary}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: supporting}
+      rationale: >-
+        refit of the one constant after the Marlin k-loop's issued instructions replaced hand counts (PREREG4 amendment Q, refit without OGS rows); every other constant is r12m's.
+  - eta_hbm:
+      value: 0.897178894816971
+      units: dimensionless
+      method: measured
+      fitted: true
+      plausible: [0.7, 0.98]
+      scope: {hardware: [h100]}
+      sources:
+        - {kind: publication, cite: "plausible band [0.7, 0.98] (written before the round-4 joint fit, PREREG3 amendment 5.4): Luo et al., Benchmarking and Dissecting the Nvidia Hopper GPU Architecture, arXiv:2402.13499 (Hopper latency, L2 and DRAM throughput microbenchmarks); NVIDIA H200 Tensor Core GPU datasheet, https://www.nvidia.com/en-us/data-center/h200/ (HBM3e 4.8 TB/s; dense BF16 989, FP8 1979, TF32 494 TFLOPS; NVLink 900 GB/s; PCIe Gen5)", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
+      rationale: >-
+        achievable fraction of the HBM peak (BwPeakTBs). exp(theta) with theta = -0.1085 (log, SI), posterior sd 0.0008 in log space.
+  - sfu_rate:
+      value: 1919335.2153357472
+      units: ops_per_us
+      method: measured
+      fitted: true
+      plausible: [1000000.0, 4200000.0]
+      scope: {hardware: [h100]}
+      sources:
+        - {kind: publication, cite: "plausible band [1000000.0, 4200000.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): CUDA C++ Programming Guide, Arithmetic Instructions throughput table, compute capability 9.0, https://docs.nvidia.com/cuda/cuda-c-programming-guide/: 16 MUFU results/clk/SM x 132 SMs x 1.98 GHz = 4.18e6 ops/us", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
+      rationale: >-
+        special-function-unit operations per microsecond, whole chip. exp(theta) with theta = 28.283 (log, SI), posterior sd 0.0026 in log space.
+  - bw_sm:
+      value: 789132.438615972
+      units: bytes_per_us
+      method: measured
+      fitted: true
+      plausible: [10000.0, 507000.0]
+      scope: {hardware: [h100]}
+      sources:
+        - {kind: publication, cite: "plausible band [10000.0, 507000.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA A100 Tensor Core GPU Architecture whitepaper (L1 load bandwidth 128 B/clk/SM), https://images.nvidia.com/aem-dam/en-zz/Solutions/data-center/nvidia-ampere-architecture-whitepaper.pdf; upper = 2 x 128 B/clk x 1.98 GHz for Hopper headroom", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
+      rationale: >-
+        achievable DRAM bandwidth of one SM (Little's-law cap). exp(theta) with theta = 27.3942 (log, SI), posterior sd 0.0249 in log space.
+  - l2bw:
+      value: 10266425.225842034
+      units: bytes_per_us
+      method: assumed
+      fitted: false
+      plausible: [7000000.0, 13400000.0]
+      scope: {hardware: [h100]}
+      rationale: >-
+        L2-to-SM bandwidth, whole chip. Held at its prior median by the round-3 fit (posterior sd 0: no kernel row informs it): exp(theta) = exp(29.9599) in SI; prior and its source in breadth/launch.py THETA.
+      sources:
+        - {kind: publication, cite: "plausible band [7000000.0, 13400000.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): Luo et al., Benchmarking and Dissecting the Nvidia Hopper GPU Architecture, arXiv:2402.13499 (Hopper latency, L2 and DRAM throughput microbenchmarks): 4472 B/clk on 114 SMs, scaled to 132 SMs at 1.98 GHz = 10.27 TB/s, +-30%", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
+  - lat:
+      value: 0.19646137300473837
+      units: us_per_dependency
+      method: measured
+      fitted: true
+      plausible: [0.15, 0.8]
+      scope: {hardware: [h100]}
+      sources:
+        - {kind: publication, cite: "plausible band [0.15, 0.8] (written before the round-4 joint fit, PREREG3 amendment 5.4): Luo et al., Benchmarking and Dissecting the Nvidia Hopper GPU Architecture, arXiv:2402.13499 (Hopper latency, L2 and DRAM throughput microbenchmarks) (global memory latency ~ 480-600 cycles at 1.98 GHz)", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
+      rationale: >-
+        one dependent global-memory round trip. exp(theta) with theta = -15.4428 (log, SI), posterior sd 0.0098 in log space.
+  - t_chain:
+      value: 0.1313894530630236
+      units: us_per_dependency
+      method: measured
+      fitted: true
+      plausible: [0.01, 0.3]
+      scope: {hardware: [h100]}
+      sources:
+        - {kind: publication, cite: "plausible band [0.01, 0.3] (written before the round-4 joint fit, PREREG3 amendment 5.4): Luo et al., Benchmarking and Dissecting the Nvidia Hopper GPU Architecture, arXiv:2402.13499 (Hopper latency, L2 and DRAM throughput microbenchmarks) (shared memory ~ 30 cycles; a barrier round ~ 100-300 cycles)", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
+      rationale: >-
+        one dependent on-chip step (shared-memory or reduction round). exp(theta) with theta = -15.8451 (log, SI), posterior sd 0.0014 in log space.
+  - c_cta:
+      value: 0.971135336394696
+      units: us_per_wave
+      method: measured
+      fitted: true
+      plausible: [0.2, 3.0]
+      scope: {hardware: [h100]}
+      sources:
+        - {kind: publication, cite: "plausible band [0.2, 3.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): Luo et al., Benchmarking and Dissecting the Nvidia Hopper GPU Architecture, arXiv:2402.13499 (Hopper latency, L2 and DRAM throughput microbenchmarks); NVIDIA developer blog, Getting Started with CUDA Graphs, https://developer.nvidia.com/blog/cuda-graphs/ (per-kernel launch overhead a few us eager, lower in a graph)", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
+      rationale: >-
+        one wave of CTAs: scheduling, prologue and epilogue. exp(theta) with theta = -13.8448 (log, SI), posterior sd 0.0021 in log space.
+  - t_launch:
+      value: 2.147728040288279
+      units: us_per_launch
+      method: measured
+      fitted: true
+      plausible: [0.5, 5.0]
+      scope: {hardware: [h100]}
+      sources:
+        - {kind: publication, cite: "plausible band [0.5, 5.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA developer blog, Getting Started with CUDA Graphs, https://developer.nvidia.com/blog/cuda-graphs/ (per-kernel launch overhead a few us eager, lower in a graph)", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
+      rationale: >-
+        one launch replayed from a CUDA graph. exp(theta) with theta = -13.0511 (log, SI), posterior sd 0.0025 in log space.
+  - link_bw:
+      value: 336411.1804245824
+      units: bytes_per_us
+      method: measured
+      fitted: true
+      plausible: [200000.0, 450000.0]
+      scope: {hardware: [h100]}
+      sources:
+        - {kind: publication, cite: "plausible band [200000.0, 450000.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA H200 Tensor Core GPU datasheet, https://www.nvidia.com/en-us/data-center/h200/ (HBM3e 4.8 TB/s; dense BF16 989, FP8 1979, TF32 494 TFLOPS; NVLink 900 GB/s; PCIe Gen5): NVLink 900 GB/s bidirectional = 450 GB/s per direction", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
+      rationale: >-
+        NVLink (via NVSwitch) bandwidth per GPU, busiest direction. exp(theta) with theta = 26.5416 (log, SI), posterior sd 0.0064 in log space.
+  - link_alpha:
+      value: 0.3285095263167701
+      units: us_per_hop
+      method: measured
+      fitted: true
+      plausible: [0.1, 2.0]
+      scope: {hardware: [h100]}
+      sources:
+        - {kind: publication, cite: "plausible band [0.1, 2.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NCCL src/graph/tuning.cc at v2.21 (hwLat: NVLink and network base latencies per protocol), https://github.com/NVIDIA/nccl/blob/v2.21.5-1/src/graph/tuning.cc", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
+      rationale: >-
+        one NVLink algorithm step, flag and fence included. exp(theta) with theta = -14.9287 (log, SI), posterior sd 0.0067 in log space.
+  - nvls_bw:
+      value: 336411.1804245824
+      units: bytes_per_us
+      method: measured
+      fitted: true
+      plausible: [200000.0, 500000.0]
+      scope: {hardware: [h100]}
+      sources:
+        - {kind: publication, cite: "plausible band [200000.0, 500000.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA H200 Tensor Core GPU datasheet, https://www.nvidia.com/en-us/data-center/h200/ (HBM3e 4.8 TB/s; dense BF16 989, FP8 1979, TF32 494 TFLOPS; NVLink 900 GB/s; PCIe Gen5); NVLS (SHARP) bus bandwidth up to ~ 480 GB/s", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
+      rationale: >-
+        NVSwitch multicast and in-switch reduction (NVLS) bandwidth per GPU. exp(theta) with theta = 26.5416 (log, SI), posterior sd 0.0064 in log space. Tied to link_bw by the physical-safe map.
+  - comm_bw_sm:
+      value: 306413.09127700515
+      units: bytes_per_us
+      method: measured
+      fitted: true
+      plausible: [10000.0, 507000.0]
+      scope: {hardware: [h100]}
+      sources:
+        - {kind: publication, cite: "plausible band [10000.0, 507000.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA A100 Tensor Core GPU Architecture whitepaper (L1 load bandwidth 128 B/clk/SM), https://images.nvidia.com/aem-dam/en-zz/Solutions/data-center/nvidia-ampere-architecture-whitepaper.pdf; as bw_sm", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
+      rationale: >-
+        injection rate of one SM in an SM-driven transfer. exp(theta) with theta = 26.4482 (log, SI), posterior sd 0.1154 in log space.
+  - pcie_bw:
+      value: 54398.368524492784
+      units: bytes_per_us
+      method: assumed
+      fitted: false
+      plausible: [30000.0, 64000.0]
+      scope: {hardware: [h100]}
+      rationale: >-
+        PCIe bandwidth per GPU. Held at its prior median by the round-3 fit (posterior sd 0: no kernel row informs it): exp(theta) = exp(24.7196) in SI; prior and its source in breadth/launch.py THETA.
+      sources:
+        - {kind: publication, cite: "plausible band [30000.0, 64000.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA H200 Tensor Core GPU datasheet, https://www.nvidia.com/en-us/data-center/h200/ (HBM3e 4.8 TB/s; dense BF16 989, FP8 1979, TF32 494 TFLOPS; NVLink 900 GB/s; PCIe Gen5): PCIe Gen5 x16 64 GB/s per direction", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
+  - pcie_alpha:
+      value: 1.9999267561498544
+      units: us_per_hop
+      method: assumed
+      fitted: false
+      plausible: [0.5, 10.0]
+      scope: {hardware: [h100]}
+      rationale: >-
+        one PCIe transfer step. Held at its prior median by the round-3 fit (posterior sd 0: no kernel row informs it): exp(theta) = exp(-13.1224) in SI; prior and its source in breadth/launch.py THETA.
+      sources:
+        - {kind: publication, cite: "plausible band [0.5, 10.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA H200 Tensor Core GPU datasheet, https://www.nvidia.com/en-us/data-center/h200/ (HBM3e 4.8 TB/s; dense BF16 989, FP8 1979, TF32 494 TFLOPS; NVLink 900 GB/s; PCIe Gen5); PCIe DMA round trip 1-5 us", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
+  - p:
+      value: 6.5521942922800696
+      units: dimensionless
+      method: measured
+      fitted: true
+      plausible: [1.0, 32.0]
+      scope: {hardware: [h100]}
+      sources:
+        - {kind: publication, cite: "plausible band [1.0, 32.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): the waves form's p-norm overlap exponent (1 = regimes add, large = max); modelling range, breadth/launch.py", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
+      rationale: >-
+        sharpness of the smooth maximum over the compute, HBM and L2 bounds. exp(theta) with theta = 1.8798 (log, SI), posterior sd 0.0133 in log space.
+  - net_bw:
+      value: 49746.20419239998
+      units: bytes_per_us
+      method: measured
+      fitted: true
+      plausible: [30000.0, 50000.0]
+      scope: {hardware: [h100], fabric: [ib-400g]}
+      sources:
+        - {kind: publication, cite: "plausible band [30000.0, 50000.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA ConnectX-7 / NDR InfiniBand 400 Gb/s per port (50 GB/s per direction), https://www.nvidia.com/en-us/networking/infiniband-adapters/", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
+      rationale: >-
+        NIC/RDMA bandwidth per GPU. exp(theta) with theta = 24.6302 (log, SI), posterior sd 0.0073 in log space.
+  - net_alpha:
+      value: 11.643063069246915
+      units: us_per_hop
+      method: measured
+      fitted: true
+      plausible: [1.0, 20.0]
+      scope: {hardware: [h100], fabric: [ib-400g]}
+      sources:
+        - {kind: publication, cite: "plausible band [1.0, 20.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NCCL src/graph/tuning.cc at v2.21 (hwLat: NVLink and network base latencies per protocol), https://github.com/NVIDIA/nccl/blob/v2.21.5-1/src/graph/tuning.cc; NVIDIA ConnectX-7 / NDR InfiniBand 400 Gb/s per port (50 GB/s per direction), https://www.nvidia.com/en-us/networking/infiniband-adapters/", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
+      rationale: >-
+        one inter-node network step. exp(theta) with theta = -11.3608 (log, SI), posterior sd 0.0108 in log space.
+  - t_host:
+      value: 6.812168906750047
+      units: us_per_launch
+      method: measured
+      fitted: true
+      plausible: [2.0, 30.0]
+      scope: {hardware: [h100], host_cpu: [x86]}
+      sources:
+        - {kind: publication, cite: "plausible band [2.0, 30.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): NVIDIA developer blog, Getting Started with CUDA Graphs, https://developer.nvidia.com/blog/cuda-graphs/ (per-kernel launch overhead a few us eager, lower in a graph); PyTorch op dispatch overhead 1-5 us (https://zeroentropy.dev/concepts/pytorch-internals/); bare CPython call 30-60 ns (https://pythonspeed.com/articles/python-extension-performance/)", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
+      rationale: >-
+        host cost of one launch issued eagerly (outside a CUDA graph), beyond t_launch. exp(theta) with theta = -11.8968 (log, SI), posterior sd 0.0027 in log space.
+  - t_pyop:
+      value: 2.9565130727421596
+      units: us_per_host_op
+      method: measured
+      fitted: true
+      plausible: [0.5, 15.0]
+      scope: {hardware: [h100], host_cpu: [x86]}
+      sources:
+        - {kind: publication, cite: "plausible band [0.5, 15.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): PyTorch op dispatch overhead 1-5 us (https://zeroentropy.dev/concepts/pytorch-internals/); bare CPython call 30-60 ns (https://pythonspeed.com/articles/python-extension-performance/)", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
+      rationale: >-
+        host cost of one framework (Python/ATen) operation in an eager region. exp(theta) with theta = -12.7315 (log, SI), posterior sd 0.0031 in log space.
+  - t_frame:
+      value: 0.75
+      units: us_per_host_op
+      method: calibrated
+      fitted: true
+      plausible: [0.05, 2.0]
+      validated:
+        - "PENDING: PREREG3 amendment 4 rule 3, the vLLM held-out set, scored once at the freeze beside V0"
+      scope: {hardware: [h100], host_cpu: [x86]}
+      sources:
+        - {kind: publication, cite: "plausible band [0.05, 2.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): PyTorch op dispatch overhead 1-5 us (https://zeroentropy.dev/concepts/pytorch-internals/); bare CPython call 30-60 ns (https://pythonspeed.com/articles/python-extension-performance/); a library frame is above a bare call and below an op dispatch (DECODE_GAP.md section 6 band)", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/attrib/DECODE_GAP.md §6, §8 (fit set and procedure); e2e/PREREG3.md amendment 4 (variant V1)", role: primary}
+      rationale: >-
+        one Python call frame of library code on the host (plan.HostCount.Frames), apart from an operation's dispatch (t_pyop).
+  - t_view:
+      value: 0.36
+      units: us_per_host_op
+      method: measured
+      fitted: false
+      plausible: [0.05, 2.0]
+      scope: {hardware: [h100], host_cpu: [x86]}
+      sources:
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/theta/r14/hostcpu.py (sha256 a47aee4b1e02b4741a7920bff504ff4f12f873c4cac2b9aa74580a925ccd1faf), torch 2.16.0 on an Intel Xeon at 2.10 GHz, CPU only: the mean of the 60 bindings counted in attrib/host_counts_l6.json attn.forward_flashinfer_xqa, 0.35 to 0.37 us", role: primary}
+      rationale: >-
+        one tensor-metadata or view binding on the host (plan.HostCount.Views), apart from an operation's dispatch (t_pyop). Not fitted to any serving run.

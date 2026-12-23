@@ -9,11 +9,11 @@ import (
 )
 
 // Build is a named vLLM build a deployment may run instead of the pin: the pin
-// 3b3ffc977c2acdaebfd3b02ac61ad88584266408 plus one open vLLM PR's diff (git diff <merge-base>
+// 3b3ffc977c2acdaebfd3b02ac61ad88584266408 plus one open vLLM PR's diff, or with one operator as an older release ran it (git diff <merge-base>
 // <head>, applied cleanly). A deployment names it in the engine block's vllm_build; without it the
 // pool runs the pin, and every setting the build adds is refused as the pin refuses it.
 type Build struct {
-	// PR is the vLLM pull request number.
+	// PR is the vLLM pull request number, 0 for an older release's behaviour (Head is then that release).
 	PR int
 	// Head is the PR head commit the build is modelled at.
 	Head string
@@ -28,12 +28,23 @@ const (
 	// BuildMegaMoESP is `vllm-project/vllm#71223`: Ergo's MegaMoE with the sequence-parallel
 	// residual and the fused GEMM + reduce-scatter of attention's wo.
 	BuildMegaMoESP = "pr-71223"
+	// BuildMiniMaxM2v022 and BuildMiniMaxM2v025 are the pin with the MiniMax-M2 layer of older releases, to compare a
+	// run of those releases like for like. Up to v0.25.0 the fp32 gate is a full fp32 GEMM (F.linear), above 32 tokens
+	// from v0.23.0 (fused_moe/router/gate_linear.py:157-169 at v0.25.0) and at every count before
+	// (models/minimax_m2.py:116-135 at v0.22.1); the bf16x3 kernel came in v0.26.0. Up to v0.22.1 the q/k norm is also
+	// two Inductor kernels around vLLM's all-reduce (forward_qk, layers/mamba/linear_attn.py:102 at v0.22.0): the
+	// Lamport kernel existed behind pass_config.fuse_minimax_qk_norm, which no optimization level set
+	// (vllm/config/vllm.py); from v0.23.0 the model calls it (minimax_rms_norm/rms_norm_tp.py).
+	BuildMiniMaxM2v022 = "minimax-m2-v0.22"
+	BuildMiniMaxM2v025 = "minimax-m2-v0.25"
 )
 
 var builds = map[string]Build{
 	BuildDraftKVPool: {PR: 72024, Head: "6cec31a283237fa7de954aa80f7b370e25aa4c15",
 		Keys: []string{"draft_kv_pool", "draft_kv_pool_cache_fraction"}},
-	BuildMegaMoESP: {PR: 71223, Head: "42df5c5d3588efcce8cd643aa311da26443c223f"},
+	BuildMegaMoESP:     {PR: 71223, Head: "42df5c5d3588efcce8cd643aa311da26443c223f"},
+	BuildMiniMaxM2v022: {Head: "0decac0d96c42b49572498019f0a0e3600f50398"},
+	BuildMiniMaxM2v025: {Head: "702f4814fe54fabff350d43cb753ae3e47c0c276"},
 }
 
 // LookupBuild is the named build, false for an unknown name. The empty name is the pin.
