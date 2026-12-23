@@ -127,3 +127,24 @@ at block 16, of which 4 and 8 are HMMA; at block 64 it issues 177 to 217 (141 to
 
 **Gates.** GM1, GM2, GM3 as in Amendment N, against the same baseline (r12m, old form, corrected harness).
 Adopted only if all hold and the value is inside the band.
+
+**Amendment P result (2026-12-23).** All three gates fail (Marlin S2 0.098 → 0.144, fitted eps_mma2 0.269): with
+overlap, blocks of 8 and 16 rows read 8% to 30% low and blocks of 64 rows 1% to 14% high. The overlap (change 3) is wrong.
+A diagnostic on the same dev rows (`attrib/marlin_cycles.py`) divides each measured time by the instructions a
+scheduler issues. The median over a block size is a line in the HMMA share of the issued instructions, the same
+line for both engines and both weight types: about 1.36 cycles per instruction (1/eps_cc is 1.27) plus about 7.7
+cycles per HMMA.16816.
+
+## Amendment Q (2026-12-23): Amendment P with issue and tensor time added
+
+Written after P's result and the diagnostic were seen, before any pricing with this form. It is the third form
+tried on these rows (N, P, Q), so the gates on them are weaker evidence than a first try; the H100 check below
+is the independent one.
+
+**Changes.** P's changes 1, 2, 4 and 5; change 3 is dropped (ILP 1, the sum, as before P).
+
+**Gates.** GM1, GM2, GM3 as in Amendments N and P, same baseline. In addition **GQ (nothing refit):** on
+AISimulate's H100 rows of the same Marlin families (8ae6b658, `h100_sxm/moe`, balanced, moe_ep_size 1), priced
+with the refit eps_mma2 and every other term of the H200 set, the mean over families of the median |log error|
+does not exceed the old form's at r12m. Adopted only if GM1, GM3 and GQ hold and the value is in band; a GM2
+failure alone is reported and does not block, because GM2 tested Amendment M's own mechanism.
