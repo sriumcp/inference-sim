@@ -109,6 +109,10 @@ func gptOssLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	case "":
 		if f.eng.MoEBackend == "marlin" {
 			moe = rowMarlinMoE
+		} else if strings.HasPrefix(f.arch, "sm_100") {
+			// FLASHINFER_TRTLLM_MXFP4_BF16 leads gpt-oss's list and takes compute capability 10
+			// (oracle/mxfp4.py _get_priority_backends_for_gpt_oss, trtllm_mxfp4_moe.py _supports_current_device).
+			moe = rowTRTLLMMoE
 		}
 	default:
 		return fmt.Errorf("layer 6 (engine lowering): gpt-oss's experts run on moe_backend %q at the pin; the layered forward lowers "+
@@ -409,6 +413,13 @@ func envOn(name, v string) (bool, error) {
 // sharded; the entry's KVHeads carries the width (op/forward/experts ficutlass.go).
 func minimaxExperts(f *forwardBuilder, n int) (forwardRow, int, error) {
 	b := f.eng.MoEBackend
+	if strings.HasPrefix(f.arch, "sm_100") && (b == "" || b == "auto") {
+		// FLASHINFER_TRTLLM leads the FP8 list off compute capability 9 (oracle/fp8.py _get_priority_backends).
+		if f.ep > 1 {
+			return rowTRTLLMMoE, n, nil
+		}
+		return rowTRTLLMMoE, n / f.tp, nil
+	}
 	if f.ep > 1 {
 		if b != "" && b != "auto" && b != "flashinfer_cutlass" {
 			return forwardRow{}, 0, fmt.Errorf("layer 6 (engine lowering): MiniMax-M2's experts under expert parallelism are lowered on "+

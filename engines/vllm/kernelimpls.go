@@ -84,6 +84,16 @@ var layeredImpls = sync.OnceValues(func() (*kernelimpls.Table, error) {
 	return kernelimpls.Parse("kernel_impls_layered.json", KernelImplsLayeredJSON)
 })
 
+// layeredArchs orders the architectures whose rows may stand for a launch on arch. On Blackwell a kernel
+// with no row of its own is priced by the Hopper build's structure, a stand-in the returned row shows by
+// its Arch (sm_90a). The constants are still the Blackwell set's: only the structure is borrowed.
+func layeredArchs(arch string) []string {
+	if arch == "sm_100a" || arch == "sm_103a" {
+		return []string{arch, "sm_100a", "sm_90a"}
+	}
+	return []string{arch}
+}
+
 // LayeredImplementation is the layered table's row of library and variant for primitive on arch,
 // with its full identity (version and arch included): the row a layered-core launch resolves to.
 // A launch with no row is refused (DESIGN_R4 §2.5.2: every launch resolves to a kernel row).
@@ -92,10 +102,12 @@ func LayeredImplementation(primitive, library, variant, arch string) (plan.Kerne
 	if err != nil {
 		return plan.KernelImpl{}, err
 	}
-	for _, r := range t.Implementations {
-		if r.Primitive == primitive && r.Library == library && r.Variant == variant && r.TargetArch == arch {
-			return plan.KernelImpl{Library: r.Library, Version: r.LibraryVersion, Variant: r.Variant, Arch: r.TargetArch,
-				CodeHash: r.CodeHash, Toolkit: r.Toolkit}, nil
+	for _, a := range layeredArchs(arch) {
+		for _, r := range t.Implementations {
+			if r.Primitive == primitive && r.Library == library && r.Variant == variant && r.TargetArch == a {
+				return plan.KernelImpl{Library: r.Library, Version: r.LibraryVersion, Variant: r.Variant, Arch: r.TargetArch,
+					CodeHash: r.CodeHash, Toolkit: r.Toolkit}, nil
+			}
 		}
 	}
 	return plan.KernelImpl{}, fmt.Errorf("vLLM %s: kernel_impls_layered.json has no %s row %s %s on %s",

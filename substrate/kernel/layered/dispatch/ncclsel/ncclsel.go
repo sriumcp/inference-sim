@@ -365,7 +365,8 @@ func chunkLoops(a, p uint8, nBytes, n, heads int64) int64 {
 
 // Rule is the NCCL rule for a collective problem (coll's Shape convention): all-gather when
 // coll.FlagAllGather, reduce-scatter when coll.FlagReduceScatter (both is refused), else all-reduce; captured when motifs.FlagGraph. The graph search is the
-// sm_90 HGX node's, so a row of another architecture or a group across nodes is refused.
+// sm_90 HGX node's, which also stands for an sm_100 one; a row of another architecture or a group across nodes
+// is refused.
 func Rule(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
 	return RuleAt(nccl.Version2307)(q, env)
 }
@@ -387,8 +388,9 @@ func rule(e Env, q *dispatch.Query) (dispatch.KernelChoice, error) {
 	if q.Desc.Kind != dispatch.ProblemCollective {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (ncclsel): problem kind %d is no collective", q.Desc.Kind)
 	}
-	if !strings.HasPrefix(q.Row.Arch, "sm_90") || s.Coll.CrossesNodes {
-		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (ncclsel): only one sm_90 NVSwitch node is modelled (row %s, crosses nodes %v)", q.Row.Arch, s.Coll.CrossesNodes)
+	// An sm_100 row runs the sm_90 node's channel choice as a stand-in: the HGX B200 node has the same eight-GPU NVSwitch form.
+	if !(strings.HasPrefix(q.Row.Arch, "sm_90") || strings.HasPrefix(q.Row.Arch, "sm_100")) || s.Coll.CrossesNodes {
+		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (ncclsel): only one sm_90 or sm_100 NVSwitch node is modelled (row %s, crosses nodes %v)", q.Row.Arch, s.Coll.CrossesNodes)
 	}
 	op := AllReduce
 	switch s.Flags & (coll.FlagAllGather | coll.FlagReduceScatter) {

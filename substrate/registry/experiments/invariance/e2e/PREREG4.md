@@ -255,3 +255,16 @@ against 29.7% (92 cells), where predicting B200/B300 directly gives 8.0 and 6.8%
 through the scenario's existing `routing` block. No constant changes and no result is a gate. H100 cells rerun with it are labelled
 as made after the opening. A serial CPU/GPU prefill step would fit the remaining TTFT gap but has no cause in the engine's source
 (no per-layer synchronization on the Triton path at v0.22.0), so it is not adopted.
+
+## Amendment Y (2026-12-23): the layered core on Blackwell with vLLM, development on opened cells
+
+**What changed.** (1) A kernel with no `sm_100a` row borrows the Hopper build's structure and says so in the row it returns. (2) The
+constants are one set fitted on B200 kernel rows (`theta/family_bw`), used for every Blackwell GPU. (3) The routed experts on
+compute capability 10 are FlashInfer's TRT-LLM kernels, read from FlashInfer v0.7.6.post1: the tile rule, the tile grid and the
+instruction shape come from its source and its cubins' names; four rates per operand format are fitted on the B200 rows of vLLM
+0.25.0 (`theta/family_bw/fit/trt4.py`). (4) vLLM runs FlashInfer's autotuner at start-up; the tuned kernel has no public
+measurement and is priced at the tensor pipe's datasheet rate, an assumption.
+
+**Not declared before the data.** The form of (3) was written while looking at B200 rows, and the B300, GB200 and GB300 errors were
+printed during that work. No constant was fitted to them. (4) was adopted after the opened B200 v0.21 cells showed prefill 51% too
+slow at 8192 tokens. All of this is development. The test is the 330 sealed newer-release cells, predicted by a frozen version.

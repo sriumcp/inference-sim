@@ -62,6 +62,11 @@ type Work struct {
 	// with an equal-work partition states them (its CTAs start together and reach each pipeline
 	// restart and drain together); they add to each wave instead of entering the latency path.
 	SerialChain, SerialTrips, SerialSmem float64
+	// Clocks is SM clocks one unit's compute takes, where the kernel ships as a compiled binary with no
+	// source and its step rate is read from public measurements (DESIGN_R4 §2.7.2: a measured surface
+	// belongs to Layer 3). It is a rate per loop step times the steps the kernel's own launch rule gives,
+	// in clocks, so it carries across the chips of one architecture. 0: the unit's operations are counted.
+	Clocks float64
 }
 
 // SerialPath is whether the motifs price each kernel's serial latency path (the dependent global

@@ -83,7 +83,7 @@ func TestRuleRefusesWhatItDoesNotModel(t *testing.T) {
 	}
 	for name, bad := range map[string]*dispatch.Query{
 		"crosses nodes": q("sm_90a", dispatch.ProblemCollective, true),
-		"sm_100a":       q("sm_100a", dispatch.ProblemCollective, false),
+		"sm_80":         q("sm_80", dispatch.ProblemCollective, false),
 		"gemm":          q("sm_90a", dispatch.ProblemGEMM, false),
 	} {
 		if _, err := ncclsel.Rule(bad, nil); err == nil {

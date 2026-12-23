@@ -33,6 +33,7 @@ var (
 	// rowXQA is the FlashInfer backend's SM90 decode (forward_arch.go minimaxAttention).
 	rowXQA        = forwardRow{plan.PrimAttentionDecode, "flashinfer", "xqa_batch_decode_with_kv_cache"}
 	rowOAIMoE     = forwardRow{plan.PrimMoEGroupedGEMM, "triton_kernels", "matmul_ogs[jit]"}
+	rowTRTLLMMoE  = forwardRow{plan.PrimMoEGroupedGEMM, "flashinfer", "trtllm_gen_bmm"}
 	rowMarlinMoE  = forwardRow{plan.PrimMoEGroupedGEMM, "vllm-csrc", "_moe_C.moe_wna16_marlin_gemm[ptx-jit]"}
 	rowARNorm     = forwardRow{plan.PrimAllReduce, "flashinfer", "trtllm_allreduce_fusion"}
 	rowCustomAR   = forwardRow{plan.PrimAllReduce, "vllm-csrc", "_C.custom_all_reduce"}
@@ -55,7 +56,7 @@ var (
 )
 
 // allRows orders the rows an architecture adds beyond its base list (forwardBuilder.rows).
-var allRows = []forwardRow{rowCublas, rowInductor, rowKVWrite, rowFA3, rowOAIMoE, rowMarlinMoE, rowARNorm, rowCustomAR,
+var allRows = []forwardRow{rowCublas, rowInductor, rowKVWrite, rowFA3, rowOAIMoE, rowTRTLLMMoE, rowMarlinMoE, rowARNorm, rowCustomAR,
 	rowEmbedding, rowGather, rowTritonEW, rowMoERouting, rowActAndMul, rowAten, rowLamportQK, rowFP32Router,
 	rowCuteDSLLinear, rowFISampler, rowTritonMoE, rowTileLang, rowDeepGEMM, rowFlashMLA, rowAttnAux, rowHumming, rowFICutlassMoE,
 	rowTritonRecur, rowFIGDN, rowGemmaNorm, rowXQA}

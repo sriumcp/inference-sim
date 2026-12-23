@@ -1,0 +1,71 @@
+// Original to blis-vllm. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2, Layer 4).
+
+package moe
+
+import (
+	"fmt"
+
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
+	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
+)
+
+// RowTRTLLM is FlashInfer's TRT-LLM generated experts on compute capability 10.
+var RowTRTLLM = rules.RowKey{Library: "flashinfer", Variant: "trtllm_gen_bmm"}
+
+// TRTAutotuned is vLLM's default: the kernel warm-up runs FlashInfer's autotuner (vllm/config/vllm.py:227,248,269
+// enable_flashinfer_autotune at optimization levels 1 to 3, v1 warmup/kernel_warmup.py flashinfer_autotune), so a
+// step runs the configuration that timed fastest, not FlashInfer's default. Off is the untuned default, which
+// the public kernel rows measure.
+var TRTAutotuned = true
+
+// trtPeakOpsPerClock is one B200 SM's bf16 operations per clock at the datasheet rate, 2250 TFLOPS over 148 SMs at
+// 1.98 GHz; fp8 doubles both it and the step's depth. It only ranks tiles.
+const trtPeakOpsPerClock = 7680
+
+// trtTiles is the token rows of the generated kernels' work tiles
+// (csrc/trtllm_fused_moe_kernel_launcher.cu:2023 mSupportedTileNums, flashinfer v0.7.6.post1).
+var trtTiles = [...]int64{8, 16, 32, 64, 128}
+
+// TRTTile is selectDefaultTileN (csrc/trtllm_fused_moe_kernel_launcher.cu:1091-1165, flashinfer v0.7.6.post1),
+// which runs when the autotuner has not run: the smallest tile that covers the mean rows per local expert (the
+// largest if none does), then one tile below it where there is one.
+func TRTTile(tokens, topK, localExperts int64) int64 {
+	i := trtCover(tokens, topK, localExperts)
+	return trtTiles[max(i-1, 0)]
+}
+
+// trtCandidates is computeSelectedTileN, the tiles the autotuner times: the covering tile, two above, two below.
+func trtCandidates(tokens, topK, localExperts int64) []int64 {
+	i := trtCover(tokens, topK, localExperts)
+	return trtTiles[max(i-2, 0):min(i+3, len(trtTiles))]
+}
+
+// trtCover is the index of the smallest tile that covers the mean rows per local expert, else the largest.
+func trtCover(tokens, topK, localExperts int64) int {
+	i := 0
+	for i < len(trtTiles)-1 && trtTiles[i]*localExperts < tokens*topK {
+		i++
+	}
+	return i
+}
+
+func trtllm(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
+	s := &q.Desc.Shape
+	if q.Desc.Kind != dispatch.ProblemGroupedGEMM {
+		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s runs no problem of kind %d", q.Row, q.Desc.Kind)
+	}
+	local := s.Groups / max(mm.EPOf(s.Flags), 1)
+	if local <= 0 {
+		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s: no experts", q.Row)
+	}
+	if TRTAutotuned {
+		r := mm.Routing{T: max(s.M, 1), E: s.Groups, L: local, K: s.Batch, A: s.Alike, Spread: s.Spread}
+		n := mm.TRTTunedTile(r, s.In, s.Out, trtPeakOpsPerClock, trtCandidates(max(s.M, 1), s.Batch, local))
+		return dispatch.NewKernelChoice(facts.Instance{Kernel: mm.KernelTRTLLM, Algo: mm.TRTTuned,
+			Tile: [3]uint16{128, uint16(n), 256}, Split: 1}), nil
+	}
+	return dispatch.NewKernelChoice(facts.Instance{Kernel: mm.KernelTRTLLM,
+		Tile: [3]uint16{128, uint16(TRTTile(max(s.M, 1), s.Batch, local)), 256}, Split: 1}), nil
+}

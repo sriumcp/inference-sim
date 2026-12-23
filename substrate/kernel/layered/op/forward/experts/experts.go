@@ -57,6 +57,32 @@ var (
 	Humming = Row{"humming-kernels", "humming[jit]"}
 )
 
+// TRTLLM is FlashInfer's TRT-LLM generated experts (vLLM's FLASHINFER_TRTLLM backends on compute capability 10).
+var TRTLLM = Row{"flashinfer", "trtllm_gen_bmm"}
+
+// trtllm is TrtLlmMxfp4ExpertsMonolithic and TrtLlmFp8ExpertsMonolithic (fused_moe/experts/trtllm_mxfp4_moe.py,
+// trtllm_fp8_moe.py@3b3ffc97): one FlashInfer call runs the routing, both GEMMs and the reduction. Under expert
+// parallelism the rank's experts run the expert group's tokens. MXFP4 weights take bf16 activations unless the
+// entry's HeadDim states block-FP8 ones (ActFP8Group).
+func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, e int64, g uint32, dst []op.Problem) ([]op.Problem, error) {
+	in, out := plan.DtypeFP8, plan.DtypeFP8
+	if l.Shape.Format == MXFP4 {
+		in = plan.DtypeMXFP4
+		if l.Shape.HeadDim != ActFP8Group {
+			out = plan.DtypeBF16
+		}
+	} else if l.Shape.Format != FP8Block128 {
+		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): weight format %+v has no TRT-LLM lowering", l.Layer, l.Shape.Format)
+	}
+	s := motif.Shape{M: t, N: n, K: h, Batch: k, Groups: e, In: in, Out: out, Flags: g,
+		Alike: min(int64(c.GroupAlikeTokens), t), Spread: int64(l.Shape.Spread)}
+	if ep := int64(l.Shape.KVHeads); ep > 1 {
+		s.M = o.GroupTokens(c, int(ep))
+		s.Flags |= mm.EPFlags(ep)
+	}
+	return append(dst, problem(o.Row(l), dispatch.ProblemGroupedGEMM, s)), nil
+}
+
 // Int4G32 is the compressed-tensors int4 weight with one bf16 scale per 32 elements (Kimi-K2.5's
 // routed experts, quantization_config group_size 32).
 var Int4G32 = units.QuantFormat{PayloadBits: 4, ScaleBits: 16, BlockElements: 32}
@@ -102,13 +128,15 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 	t := max(o.Padded(c), 1)
 	g := forward.GraphFlag(l, c.Launch)
 	entry := Row{l.KernelImpl.Library, l.KernelImpl.Variant}
-	for _, r := range []Row{TritonMoE, FICutlass, OAI, Marlin, Humming} {
+	for _, r := range []Row{TRTLLM, TritonMoE, FICutlass, OAI, Marlin, Humming} {
 		if o.Stands(l, r.Library, r.Variant) {
 			entry = r // an engine's own row for a launch sequence the role names (forward.Lowerer.Aliases)
 			break
 		}
 	}
 	switch entry {
+	case TRTLLM:
+		return trtllm(o, l, c, t, k, n, h, e, g, dst)
 	case TritonMoE:
 		return triton(o, l, t, k, n, h, e, g, dst)
 	case FICutlass:

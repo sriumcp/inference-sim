@@ -45,6 +45,7 @@ func Rules() rules.Set {
 		RowHumming: hummingRow,
 		RowRouting: tritonRouting, // routing, plus the Triton path's kernels (triton.go)
 		RowTriton:  triton,
+		RowTRTLLM:  trtllm,
 	}}
 }
 
@@ -67,7 +68,7 @@ func hummingRow(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, err
 // smemOptin is cudaDevAttrMaxSharedMemoryPerBlockOptin by architecture: the shared memory a block
 // may opt into, which Marlin's determine_exec_config and triton_kernels' compute_num_stages read
 // (227 KB on compute capability 9.0, CUDA C Programming Guide, Compute Capabilities table).
-var smemOptin = map[string]int64{"sm_90a": 232448}
+var smemOptin = map[string]int64{"sm_90a": 232448, "sm_100a": 232448, "sm_103a": 232448}
 
 func optin(q *dispatch.Query) (int64, error) {
 	s, ok := smemOptin[q.Row.Arch]

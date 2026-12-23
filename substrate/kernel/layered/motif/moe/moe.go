@@ -32,6 +32,8 @@ const (
 	KernelMoeAlign facts.KernelID = 24
 	// KernelMarlin is moe_wna16_marlin_gemm (row vllm-csrc _moe_C.moe_wna16_marlin_gemm[ptx-jit]).
 	KernelMarlin facts.KernelID = 25
+	// KernelTRTLLM is FlashInfer's TRT-LLM generated routed experts on compute capability 10 (trtllm.go).
+	KernelTRTLLM facts.KernelID = 97
 )
 
 // FlagDown marks the second (down, w2) grouped GEMM of an expert MLP: it reads the gathered
@@ -108,4 +110,5 @@ func init() {
 	motifs.Register(KernelMoeAlign, MoeAlign)
 	motifs.Register(KernelMarlin, Marlin)
 	motifs.Register(KernelHumming, Humming)
+	motifs.Register(KernelTRTLLM, TRTLLM)
 }

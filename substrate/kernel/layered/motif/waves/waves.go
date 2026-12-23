@@ -135,6 +135,9 @@ func (Pricer) Price(w motif.Work, env *motif.Env, v *theta.View) motif.Priced {
 	if w.Smem != 0 {
 		perUnit = math.Max(perUnit, w.Smem/(float64(c.SharedMemoryBytesPerClockPerSM)*fp32/(S*fp32FlopsPerClockPerSM))/S)
 	}
+	if w.Clocks != 0 {
+		perUnit = math.Max(perUnit, w.Clocks/(fp32/(S*fp32FlopsPerClockPerSM))/S)
+	}
 	thr := occEff * perUnit * S
 	mch := 0.0
 	if w.UMchain != 0 {
