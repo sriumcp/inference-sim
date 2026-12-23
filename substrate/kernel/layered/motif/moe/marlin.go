@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
@@ -132,6 +133,16 @@ func Marlin(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 			w.SerialSmem = slices * sm
 		}
 	}
+	if MarlinIssue {
+		n, err := facts.MarlinSliceIssue(facts.MarlinConfig{MXFP4: s.In == plan.DtypeMXFP4, Threads: int64(inst.Warps) * 32,
+			TN: tn, TK: tk, BlockRows: bsm})
+		if err != nil {
+			return dst, err
+		}
+		// g.deq is ccNum/ccDen operations per weight element per tile; a thread's slice holds
+		// marlinSliceWeights elements and an issue slot is marlinIssueOps operations per lane.
+		w.CC *= float64(ccDen) / float64(ccNum) * n * marlinIssueOps / marlinSliceWeights
+	}
 	w.Occ = float64(bps)
 	w.HBM, w.L2 = g.hbm, max(g.l2, g.hbm)
 	w.MMAV2 = 1
@@ -190,6 +201,23 @@ var MarlinLockstep = marlinLockstepBuild != "0"
 // marlinLockstepBuild turns MarlinLockstep off in an experiment build (-ldflags
 // "-X github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe.marlinLockstepBuild=0").
 var marlinLockstepBuild string
+
+// MarlinIssue is PREREG4 amendment Q: a CTA's non-tensor work is the instructions its warps issue in the
+// compiled k-loop (facts.MarlinSliceIssue), not round 3's hand count of dequantisation operations. It is
+// added to the tensor work, as before; amendment P's overlap of the two was tested and rejected.
+var MarlinIssue = marlinIssueBuild != "0"
+
+// marlinIssueBuild turns MarlinIssue off in an experiment build (-ldflags
+// "-X github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe.marlinIssueBuild=0").
+var marlinIssueBuild string
+
+const (
+	// marlinSliceWeights is the weights a thread dequantises per 16-deep slice: four 32-bit registers of
+	// 4-bit weights (matmul's j loop, marlin_template.h:1095-1112@3b3ffc97).
+	marlinSliceWeights = 32
+	// marlinIssueOps is an issue slot in operations per lane: the FP32 peak counts 2 per lane per cycle.
+	marlinIssueOps = 2
+)
 
 // marlinClassicStripes is the classic Marlin partition (MarlinClassicStripes): every CTA runs
 // iters = ⌈kt·global/grid⌉ k-tiles of the flattened (tile, k) order; the group-alignment rounding

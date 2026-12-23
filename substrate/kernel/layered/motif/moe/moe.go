@@ -41,8 +41,13 @@ const FlagDown uint32 = 1 << 8
 // MarlinBlock8Rows is attribution A9: Marlin with block_size_m 8 runs mma_trans
 // (csrc/moe/marlin_moe_wna16/marlin_template.h:270,1144-1146@3b3ffc97: moe_block_size 8, the
 // transposed m16n8k16 issue), so a tile's tensor work is 8 token rows, not the 16 its thread_m_blocks
-// states. Off: round 3's pricing (16 rows per tile).
-var MarlinBlock8Rows = false
+// states. SGLang's JIT template does the same (jit/csrc/gemm/marlin_moe/marlin_template.h:424,1539-1541:
+// moe_block_size 8 iff m_block_size_8). On since PREREG4 amendment N; off is round 3's pricing (16 rows per tile).
+var MarlinBlock8Rows = marlinBlock8Build != "0"
+
+// marlinBlock8Build turns MarlinBlock8Rows off in an experiment build (-ldflags
+// "-X github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe.marlinBlock8Build=0").
+var marlinBlock8Build string
 
 // SM limits of compute capability 9.0 (round 3's hopper_facts.yaml: occupancy's three limits and the
 // per-CTA shared-memory reserve), integers as the occupancy calculator states them.

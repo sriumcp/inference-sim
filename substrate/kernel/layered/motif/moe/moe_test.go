@@ -66,18 +66,19 @@ func marlin(t *testing.T, s motif.Shape, inst facts.Instance) motif.Work {
 // GIVEN Marlin gate-up GEMMs of gpt-oss at TP 4 at block_size_m 8 (one decoding token) and 16
 // WHEN attribution A9 (MarlinBlock8Rows: block 8 runs mma_trans, 8 token rows per tile) is on
 // THEN the block-8 launch's tensor work per unit halves and nothing else of it changes, and the
-// block-16 launch is unchanged; off (the default), both price as round 3 (16 rows per tile).
+// block-16 launch is unchanged; off, both price as round 3 (16 rows per tile). On is the default (amendment N).
 func TestA9Block8TensorWork(t *testing.T) {
-	if moe.MarlinBlock8Rows {
-		t.Fatal("A9 is on by default")
+	if !moe.MarlinBlock8Rows {
+		t.Fatal("A9 is off by default")
 	}
+	moe.MarlinBlock8Rows = false
+	defer func() { moe.MarlinBlock8Rows = true }()
 	s := motif.Shape{M: 1, N: 2 * 768, K: 3072, Batch: 4, Groups: 128, In: plan.DtypeMXFP4}
 	i8 := facts.Instance{Kernel: moe.KernelMarlin, Tile: [3]uint16{8, 128, 128}, Warps: 8, Stages: 4, Algo: 2}
 	i16 := i8
 	i16.Tile[0] = 16
 	off8, off16 := marlin(t, s, i8), marlin(t, s, i16)
 	moe.MarlinBlock8Rows = true
-	defer func() { moe.MarlinBlock8Rows = false }()
 	on8, on16 := marlin(t, s, i8), marlin(t, s, i16)
 	if rel(on8.TCBF16*2, off8.TCBF16) > 1e-15 {
 		t.Errorf("block 8: tensor work on %v, off %v: want half", on8.TCBF16, off8.TCBF16)
