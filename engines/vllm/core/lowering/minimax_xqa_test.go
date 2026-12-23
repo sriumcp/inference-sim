@@ -13,7 +13,7 @@ import (
 // WHEN the stated backend, the device, the cache, attention_config.use_trtllm_attention and the head dim vary
 // THEN the decode runs XQA over an fp8 cache (fp8 KV write) exactly when vLLM's FlashInfer backend selects
 // it (FLASHINFER, in any case or through attention_config.backend; sm_90a; fp8 cache; TRT-LLM attention not
-// forced off; head dim 16-256 in steps of 16), TRT-LLM's generated attention over the stated cache on sm_100a, and
+// forced off; head dim 16-256 in steps of 16), TRT-LLM's generated attention over the stated cache on sm_100a and sm_103a, and
 // FA3 over a bf16 cache otherwise.
 func TestMiniMaxAttentionRunsXQAWhereFlashInferSelectsIt(t *testing.T) {
 	off, on := false, true
@@ -30,6 +30,7 @@ func TestMiniMaxAttentionRunsXQAWhereFlashInferSelectsIt(t *testing.T) {
 		{vllmsettings.Settings{AttentionBackend: "FLASHINFER", UseTRTLLMAttention: &on}, "sm_90a", 1, 128, true},
 		{vllmsettings.Settings{AttentionBackend: "FLASHINFER", UseTRTLLMAttention: &off}, "sm_90a", 1, 128, false},
 		{vllmsettings.Settings{AttentionBackend: "FLASHINFER"}, "sm_100a", 1, 128, false},
+		{vllmsettings.Settings{AttentionBackend: "FLASHINFER"}, "sm_103a", 1, 128, false},
 		{vllmsettings.Settings{AttentionBackend: "FLASHINFER"}, "sm_90a", 2, 128, false},
 		{vllmsettings.Settings{AttentionBackend: "FLASHINFER"}, "sm_90a", 1, 512, false},
 		{vllmsettings.Settings{AttentionBackend: "FLASHINFER"}, "sm_90a", 1, 72, false},
@@ -45,7 +46,7 @@ func TestMiniMaxAttentionRunsXQAWhereFlashInferSelectsIt(t *testing.T) {
 		if c.xqa {
 			want = rowXQA
 		}
-		if c.arch == "sm_100a" {
+		if computeCapability10(c.arch) {
 			want, fp8 = rowTRTAttn, c.bytes == 1
 		}
 		if r != want || fp8 != (dt == plan.DtypeFP8) || fp8 != (cache == fp8CacheFormat) || !fp8 && cache != bf16Format {

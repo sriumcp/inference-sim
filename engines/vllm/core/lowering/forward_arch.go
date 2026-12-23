@@ -17,6 +17,10 @@ import (
 	"github.com/inference-sim/inference-sim/engines/vllm/core/vllmsettings"
 )
 
+// computeCapability10 is whether arch is a Blackwell datacenter part's: sm_100a (B200, GB200) or sm_103a (B300, GB300).
+// vLLM and FlashInfer test the major capability alone (is_device_capability_family(100)).
+func computeCapability10(arch string) bool { return strings.HasPrefix(arch, "sm_10") }
+
 // forwardBuilder carries what a decoder layer's lowering reads and the rows its launches name
 // beyond its entries (plan.ForwardRows).
 type forwardBuilder struct {
@@ -110,7 +114,7 @@ func gptOssLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	case "":
 		if f.eng.MoEBackend == "marlin" {
 			moe = rowMarlinMoE
-		} else if strings.HasPrefix(f.arch, "sm_100") {
+		} else if computeCapability10(f.arch) {
 			// FLASHINFER_TRTLLM_MXFP4_BF16 leads gpt-oss's list and takes compute capability 10
 			// (oracle/mxfp4.py _get_priority_backends_for_gpt_oss, trtllm_mxfp4_moe.py _supports_current_device).
 			moe = rowTRTLLMMoE
@@ -164,6 +168,9 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	router := nodeOf(kind, model.Op("GEMM"), "router")
 	if att == nil || ex == nil || router == nil {
 		return fmt.Errorf("layer 6 (engine lowering): MiniMax-M2 layer kind %q lacks its attention, router or experts", kind.ID)
+	}
+	if ex.WeightDType == model.DTypeNVFP4 {
+		return fmt.Errorf("layer 6 (engine lowering): MiniMax-M2's NVFP4 experts and bf16 linears are not lowered; the layered forward lowers its block-FP8 checkpoint")
 	}
 	experts, expertN, err := minimaxExperts(f, ex.N)
 	if err != nil {
@@ -380,7 +387,7 @@ func (f *forwardBuilder) minimaxAttention(d int) (forwardRow, units.QuantFormat,
 // defaultAttention is the row vLLM selects for attention with no backend stated: FLASH_ATTN (FA3), and on compute
 // capability 10 FLASHINFER (vllm/platforms/cuda.py _get_backend_priorities), unless flash attention is stated.
 func (f *forwardBuilder) defaultAttention() forwardRow {
-	if strings.HasPrefix(f.arch, "sm_100") {
+	if computeCapability10(f.arch) {
 		for _, s := range []string{f.eng.AttentionBackend, f.eng.AttentionConfigBackend} {
 			if b, err := parseAttentionBackend(s); err != nil || b != "" && b != backendFlashInfer {
 				return rowFA3
@@ -449,7 +456,7 @@ func envOn(name, v string) (bool, error) {
 // sharded; the entry's KVHeads carries the width (op/forward/experts ficutlass.go).
 func minimaxExperts(f *forwardBuilder, n int) (forwardRow, int, error) {
 	b := f.eng.MoEBackend
-	if strings.HasPrefix(f.arch, "sm_100") && (b == "" || b == "auto") {
+	if computeCapability10(f.arch) && (b == "" || b == "auto") {
 		// FLASHINFER_TRTLLM leads the FP8 list off compute capability 9 (oracle/fp8.py _get_priority_backends).
 		if f.ep > 1 {
 			return rowTRTLLMMoE, n, nil

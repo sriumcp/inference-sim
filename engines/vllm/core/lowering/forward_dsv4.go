@@ -48,7 +48,7 @@ const (
 	dsv4CacheBytes = 584
 )
 
-// dsv4HummingActGroup is the experts entry's Shape.HeadDim for Humming's block-FP8 activations
+// dsv4HummingActGroup is the experts entry's Shape.HeadDim for Humming's and TRT-LLM's block-FP8 activations
 // (op/forward/experts ActFP8Group).
 const dsv4HummingActGroup = 128
 
@@ -89,6 +89,11 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	moe, moeShape := rowMarlinMoE, plan.PrimitiveShape{}
 	switch f.mxfp4 {
 	case "", mxfp4Marlin:
+		if computeCapability10(f.arch) && (f.eng.MoEBackend == "" || f.eng.MoEBackend == "auto") {
+			// FLASHINFER_TRTLLM_MXFP4_MXFP8 leads the list on compute capability 10 (oracle/mxfp4.py:292-303,587-655 at
+			// v0.22.0; trtllm_mxfp4_moe.py _supports_current_device), with block-FP8 activations.
+			moe, moeShape.HeadDim = rowTRTLLMMoE, dsv4HummingActGroup
+		}
 	case mxfp4Humming:
 		if f.ep > 1 {
 			return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's MXFP4 experts run Humming's grouped_contiguous GEMM under expert " +
@@ -220,7 +225,8 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: H, K: isr, Format: fp8}, false, false)
 	f.lane(1, dsv4SharedStreamMax)
 	if f.ep > 1 {
-		entry(i, plan.RoleExperts, rowMarlinMoE, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: mxfp4Format, KVHeads: f.ep}, false, false)
+		entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: mxfp4Format,
+			HeadDim: moeShape.HeadDim, KVHeads: f.ep}, false, false)
 		f.join()
 		entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: H}, false, false)
 		f.last().Collective = &plan.Collective{Group: f.ep}
@@ -283,18 +289,35 @@ func attentionNode(k *model.LayerKind) *model.Node {
 // the compressor, indexer and FlashMLA wrappers; nvidia/model.py:742-841) except that it fuses the
 // attention and ffn RMSNorm into the mHC kernels (norm_weight, nvidia/model.py:761-841), so the
 // two per-layer RMSNorm calls v0.21.0 makes are not counted.
+//
+// The counts are split into θ's three host classes (motif.Work HostOps, HostViews, HostFrames), as MiniMax-M2's are: an
+// operation allocates or dispatches (one per launch), a view reads or rebinds tensor metadata, a frame is a Python call.
+// Bind and frame counts are as stated at each call; a bare number in a sum below is metadata reads.
+var (
+	ehLin  = plan.HostCount{Ops: 1, Views: 22, Frames: 11}   // fp8 block linear: 23 binds + 11 frames (compose.py _EB lin)
+	ehTri  = plan.HostCount{Ops: 1, Views: 22, Frames: 13}   // a Python-launched Triton kernel: 23 binds + 13 frames
+	ehTL   = plan.HostCount{Ops: 1, Views: 1, Frames: 3}     // a tilelang JITKernel call: 2 binds + 3 frames
+	ehDG   = plan.HostCount{Ops: 1, Views: 3, Frames: 3}     // a DeepGEMM call through vllm/utils/deep_gemm.py
+	ehCop  = plan.HostCount{Ops: 1, Frames: 2}               // a torch.ops.vllm custom-op dispatch entry and its frame
+	ehMod  = plan.HostCount{Frames: 3}                       // nn.Module __call__ and the forward frame
+	ehDP   = plan.HostCount{Ops: 4, Views: 40, Frames: 72}   // naive DP-EP dispatch + combine: 4 pynccl collectives (step/shared.py EAGER_COUNTS dp)
+	ehAR   = plan.HostCount{Ops: 1, Views: 14, Frames: 13}   // the TP8 symm-mem all-reduce: 15 binds + 13 frames (compose.py _EB ar_symm)
+	ehNorm = plan.HostCount{Ops: 1, Views: 1, Frames: 5}     // vLLM RMSNorm: module, CustomOp dispatch, wrapper, 2 binds
+	ehMoE  = plan.HostCount{Ops: 10, Views: 87, Frames: 157} // FusedMoE runner, routing and modular kernel (219) + the experts body (35), split as MiniMax-M2's counted layer is (forward_arch.go minimaxEagerTriton)
+)
+
+// ehV is n tensor-metadata reads; ehSum adds counts.
+func ehV(n int) plan.HostCount { return plan.HostCount{Views: float64(n)} }
+
+func ehSum(cs ...plan.HostCount) plan.HostCount {
+	var t plan.HostCount
+	for _, c := range cs {
+		t = t.Add(c)
+	}
+	return t
+}
+
 const (
-	ehLin  = 34                                                // fp8 block linear: 23 binds + 11 frames (compose.py _EB lin)
-	ehTri  = 36                                                // a Python-launched Triton kernel: 23 binds + 13 frames
-	ehTL   = 5                                                 // a tilelang JITKernel call: 2 binds + 3 frames
-	ehDG   = 7                                                 // a DeepGEMM call through vllm/utils/deep_gemm.py
-	ehCop  = 3                                                 // a torch.ops.vllm custom-op dispatch entry and its frame
-	ehMod  = 3                                                 // nn.Module __call__ and the forward frame
-	ehDP   = 44 + 72                                           // naive DP-EP dispatch + combine: 4 pynccl collectives (step/shared.py EAGER_COUNTS dp)
-	ehAR   = 28                                                // the TP8 symm-mem all-reduce: 15 binds + 13 frames (compose.py _EB ar_symm)
-	ehNorm = 7                                                 // vLLM RMSNorm: module, CustomOp dispatch, wrapper, 2 binds
-	ehMoE  = 219 + 35                                          // FusedMoE runner, routing and modular kernel (compose moe_triton 361 less TritonExperts' 142) + the Marlin experts body
-	ehCmp  = ehMod + 1 + 1 + 2 + 1 + ehTri + 5 + 1 + ehTri + 5 // one compressor call
 	// dsv4MHCMaxFused is the token count up to which mHC runs the one fused tilelang kernel
 	// (mhc_fused_tilelang) instead of the post kernel, the prenorm GEMM and the big fuse.
 	dsv4MHCMaxFused = 16
@@ -306,45 +329,49 @@ const (
 // n_attn_impl, n_mla, N_OPROJ, the two all-reduces and n_moe; with first the step's model-level
 // work around the layers).
 func dsv4EagerHost(c4, first, dpEP bool) []plan.HostTerm {
-	b := func(n int) int {
+	b := func(c plan.HostCount) plan.HostCount {
 		if c4 {
-			return n
+			return c
 		}
-		return 0
+		return plan.HostCount{}
 	}
-	ops := func(n int) plan.HostCount { return plan.HostCount{Ops: float64(n)} }
-	mhc := ehCop + 19 + 3 + ehTL // custom op, 19 views/shape reads/allocs, 3 frames, big fuse
-	nAux := 1 + 2*b(1)
-	always := 2*mhc + ehMod + // mhc_attn (with the decoder-layer module call) and mhc_ffn
-		ehMod + 2 + ehCop + 1 + 1 + 2 + 1 + 2 + 1 + ehLin + 2 + b(ehMod+3+2) + // attention input GEMMs
-		1 + 2 + 1 + 2 + 3 + ehTri + // fused q/kv RMSNorm
-		1 + 1 + 1 + ehLin + 1 + 5 + 8 + ehCmp + 1 + b(ehMod+ehLin+1+ehCmp+(1+3+ehTri)+(ehMod+1+ehCop+13)) + // attention_impl
-		ehMod + 2 + // sparse MLA module
-		1 + 1 + (1 + 3 + ehTri) + 1 + ehCop + ehDG + 1 + ehLin + // o_proj
-		2*ehAR + // the two all-reduces
-		ehMod + 1 + ehMod + 2 + ehMoE + (ehMod + 2*ehLin + ehMod + 1 + 3) + 3 // MoE
-	perChunk := (2 + 2 + 1 + ehTri + 4) + (4 + 1 + ehTri + 4) + 4 + (1 + 1 + 1 + 3 + ehTri) + 1 + 7
+	nAux := 1
+	if c4 {
+		nAux = 3
+	}
+	mhc := ehSum(ehCop, ehV(19), plan.HostCount{Frames: 3}, ehTL) // custom op, 19 views/shape reads/allocs, 3 frames, big fuse
+	cmp := ehSum(ehMod, ehV(5), ehTri, ehV(6), ehTri, ehV(5))     // one compressor call
+	always := ehSum(mhc, mhc, ehMod,                              // mhc_attn (with the decoder-layer module call) and mhc_ffn
+		ehMod, ehV(2), ehCop, ehV(8), ehLin, ehV(2), b(ehSum(ehMod, ehV(5))), // attention input GEMMs
+		ehV(9), ehTri, // fused q/kv RMSNorm
+		ehV(3), ehLin, ehV(14), cmp, ehV(1), b(ehSum(ehMod, ehLin, ehV(1), cmp, ehV(4), ehTri, ehMod, ehV(1), ehCop, ehV(13))), // attention_impl
+		ehMod, ehV(2), // sparse MLA module
+		ehV(6), ehTri, ehV(1), ehCop, ehDG, ehV(1), ehLin, // o_proj
+		ehMod, ehV(1), ehMod, ehV(2), ehMoE, ehMod, ehLin, ehLin, ehMod, ehV(7)) // MoE
 	if dpEP {
 		// At tensor-parallel size 1 neither all-reduce runs (tensor_model_parallel_all_reduce returns its
 		// input for a group of one, distributed/communication_op.py); the naive dispatch and combine are
 		// four pynccl collectives, round 3's EAGER_COUNTS dp (step/shared.py: 44 binds + 72 frames,
 		// all2all.py:85-137).
-		always += ehDP - 2*ehAR
+		always = ehSum(always, ehDP)
+	} else {
+		always = ehSum(always, ehAR, ehAR)
 	}
+	perChunk := ehSum(ehV(5), ehTri, ehV(4), ehV(5), ehTri, ehV(4), ehV(4), ehV(6), ehTri, ehV(8))
 	t := []plan.HostTerm{
-		{Count: ops(always)},
-		{Count: ops(2 * ehTL), MaxTokens: dsv4MHCMaxFused},                // mhc_fused_tilelang, twice
-		{Count: ops(2 * (2*ehTL + ehDG)), MinTokens: dsv4MHCMaxFused + 1}, // post + prenorm GEMM, twice
-		{Count: ops(1 + 8*nAux), MaxTokens: dsv4GemmStreamMax},            // the input GEMMs' aux streams
-		{Count: ops(8), MaxTokens: dsv4SharedStreamMax},                   // the shared expert's aux stream
-		{Count: ops(b(27)), Prefill: true},                                // the indexer's prefill rows
-		{Count: ops(b(19)), Decode: true},                                 // the indexer's decode rows
-		{Count: ops(12), Prefill: true},                                   // sparse MLA prefill
-		{Count: ops(perChunk), Prefill: true, PerChunk: dsv4ChunkReqs},    // per prefill chunk
-		{Count: ops(1 + 3 + b(1+2+ehTri+3) + 1 + 3 + 4), Decode: true},    // sparse MLA decode
+		{Count: always},
+		{Count: ehSum(ehTL, ehTL), MaxTokens: dsv4MHCMaxFused},                             // mhc_fused_tilelang, twice
+		{Count: ehSum(ehTL, ehTL, ehDG, ehTL, ehTL, ehDG), MinTokens: dsv4MHCMaxFused + 1}, // post + prenorm GEMM, twice
+		{Count: ehV(1 + 8*nAux), MaxTokens: dsv4GemmStreamMax},                             // the input GEMMs' aux streams
+		{Count: ehV(8), MaxTokens: dsv4SharedStreamMax},                                    // the shared expert's aux stream
+		{Count: b(ehV(27)), Prefill: true},                                                 // the indexer's prefill rows
+		{Count: b(ehV(19)), Decode: true},                                                  // the indexer's decode rows
+		{Count: ehV(12), Prefill: true},                                                    // sparse MLA prefill
+		{Count: perChunk, Prefill: true, PerChunk: dsv4ChunkReqs},                          // per prefill chunk
+		{Count: ehSum(ehV(4), b(ehSum(ehV(3), ehTri, ehV(3))), ehV(8)), Decode: true},      // sparse MLA decode
 	}
 	if first {
-		t = append(t, plan.HostTerm{Count: ops(ehMod + (ehMod + 6 + ehAR) + 2 + (ehCop + 5 + ehTL) + 2 + 10 + ehNorm)})
+		t = append(t, plan.HostTerm{Count: ehSum(ehMod, ehMod, ehV(6), ehAR, ehV(2), ehCop, ehV(5), ehTL, ehV(12), ehNorm)})
 	}
 	return t
 }
