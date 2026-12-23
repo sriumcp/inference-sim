@@ -1,0 +1,49 @@
+kind: Scenario
+name: ag439886
+model: minimax-m3-nvfp4
+engine:
+  kind: vllm
+cluster:
+  hardware: gb200-nvl72
+  nodes: 1
+  gpus_per_node: 4
+coefficients:
+- cost-model-primitives
+- cost-model-collectives
+- cost-model-host-overheads
+- cost-model-attention
+- cost-model-recurrent
+- cost-model-memory
+- cost-model-fabric
+---
+kind: Deployment
+name: ag439886
+pools:
+- role: colocated
+  nodes: 1
+  parallel:
+    tp: 1
+    pp: 1
+    dp: 4
+    enable_expert_parallel: true
+  engine:
+    attention_config:
+      backend: FLASHINFER
+      use_trtllm_attention: true
+      indexer_kv_dtype: fp8
+    block_size: 128
+    enable_prefix_caching: true
+    gpu_memory_utilization: 0.95
+    kv_cache_dtype: fp8
+    language_model_only: true
+    max_cudagraph_capture_size: 512
+    max_model_len: 1048576
+    max_num_batched_tokens: 16384
+    speculative_config:
+      method: eagle3
+      model: minimax-m3-eagle3-gqa
+      num_speculative_tokens: 3
+      attention_backend: FLASH_ATTN
+    stream_interval: 20
+    compilation_config:
+      cudagraph_mode: FULL_DECODE_ONLY

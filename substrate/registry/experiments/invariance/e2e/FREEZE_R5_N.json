@@ -1,0 +1,16 @@
+{
+ "bw-final.jsonl": "0a6504795c1e2541465dc1821a36b5835bee56547b5dc7f4297b2b35a7adce14",
+ "n-final.jsonl": "e121df86a41c78625a691a2f8228153dbfa485b77ece16b647b4691e13e3a2de",
+ "n-ais.jsonl": "eae3a20daed78239bf6322a607cafaeccd8039b35b0541d76c37c7728b96410b",
+ "ais-final.jsonl": "7411c5f1eafbd630de28879ae8c11d5a2656d9a3651277edf5b0a582cefb96bb",
+ "chg-final.jsonl": "19fc2ad528edda90e9accb929b637e5ebf2f1187db72971657dabb2f55a8871f",
+ "_running": {
+  "fam-final.jsonl": "gpt-oss-120b and MiniMax-M2.5 done, DeepSeek-V4-Pro at concurrency 1024 and above still computing; no input changes",
+  "blisf": "8ccb20e0d7fd1bad03436eedb7d142a29cbe99fd2141a2b8aad99058419983cb",
+  "blisn": "80c887baf307f6018aceb1170038b28574ee8b47dd7722dcb3823d5e5946c73d",
+  "fam-gm.jsonl": "ee3934d8d6229e99328f42c95fc523127c500a47e069245f5fefdf568f52bf96",
+  "fam-v4.jsonl (first 96)": "7d937d2190abfcbf0cfbfa0d9e7ce72d40e3c288bb2c9dbfe6b14c889e56fb99",
+  "theta/family_bw/coefficients/layered/b200-family.yaml": "1940a72628fbdb0ec4ac182aa33839e51ef8cefb9dcba9ed2b303a0a17478389",
+  "theta/family_bw/coefficients/layered/b300-family.yaml": "c33dc12f0d4da3e82acf7d014db482f23ef64ddb379a070d554a888574101677"
+ }
+}

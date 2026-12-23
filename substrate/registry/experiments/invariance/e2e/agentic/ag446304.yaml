@@ -1,0 +1,137 @@
+kind: Scenario
+name: ag446304
+model: minimax-m3-nvfp4
+engine:
+  kind: vllm
+cluster:
+  hardware: b200
+  nodes: 1
+  gpus_per_node: 8
+coefficients:
+- cost-model-primitives
+- cost-model-collectives
+- cost-model-host-overheads
+- cost-model-attention
+- cost-model-recurrent
+- cost-model-memory
+- cost-model-fabric
+---
+kind: Deployment
+name: ag446304
+pools:
+- role: colocated
+  nodes: 1
+  parallel:
+    tp: 8
+    pp: 1
+    dp: 1
+  engine:
+    attention_config:
+      backend: FLASHINFER
+      use_trtllm_attention: true
+      indexer_kv_dtype: fp8
+    block_size: 128
+    cudagraph_capture_sizes:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 12
+    - 16
+    - 20
+    - 24
+    - 28
+    - 32
+    - 36
+    - 40
+    - 44
+    - 48
+    - 52
+    - 56
+    - 60
+    - 64
+    - 68
+    - 72
+    - 76
+    - 80
+    - 84
+    - 88
+    - 92
+    - 96
+    - 100
+    - 104
+    - 108
+    - 112
+    - 116
+    - 120
+    - 124
+    - 128
+    - 132
+    - 136
+    - 140
+    - 144
+    - 148
+    - 152
+    - 156
+    - 160
+    - 164
+    - 168
+    - 172
+    - 176
+    - 180
+    - 184
+    - 188
+    - 192
+    - 196
+    - 200
+    - 204
+    - 208
+    - 212
+    - 216
+    - 220
+    - 224
+    - 228
+    - 232
+    - 236
+    - 240
+    - 244
+    - 248
+    - 252
+    - 256
+    - 272
+    - 288
+    - 304
+    - 320
+    - 336
+    - 352
+    - 368
+    - 384
+    - 400
+    - 416
+    - 432
+    - 448
+    - 464
+    - 480
+    - 496
+    - 512
+    - 640
+    - 768
+    - 1024
+    - 1536
+    - 2048
+    - 3072
+    - 4096
+    enable_chunked_prefill: true
+    enable_prefix_caching: true
+    gpu_memory_utilization: 0.9
+    kv_cache_dtype: fp8
+    language_model_only: true
+    max_cudagraph_capture_size: 4096
+    max_num_active_seqs: 1
+    max_num_batched_tokens: 16384
+    speculative_config:
+      method: eagle3
+      model: minimax-m3-eagle3-gqa
+      num_speculative_tokens: 5
+      attention_backend: FLASHINFER
+    stream_interval: 20

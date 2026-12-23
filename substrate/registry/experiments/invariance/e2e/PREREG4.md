@@ -324,3 +324,22 @@ yet. Same rules as amendment W:
 8. N2: today's core is below AISimulate on TPOT and on throughput over shared cells, 95% interval below zero.
 No result of the 330-cell opening may change these predictions: both sets are frozen before either is opened, or set N's hashes are
 committed with the binary and constants that produced the 330-cell file.
+
+## Amendment CC (2026-12-23): set A, agentic MiniMax-M3, declared before any speed value is read
+
+**Runs.** 93 InferenceX agentic records (`cells_agentic.json`) of MiniMax-M3 with EAGLE3 speculation, aggregated serving, no KV offload, on official vLLM
+builds (v0.27.1 or a nightly by commit), on H100, H200, B200, B300 and GB200. The client replays the public Weka corpus
+(sha256 29b6a19e...) for 3600 s with aiperf's `inferencex-agentx-mvp` scenario. Each BLIS scenario is generated from the run's logged
+launch command or engine arguments; `blis replay` runs the same corpus, scenario, concurrency and window.
+**Inputs read from the records besides settings:** the forced acceptance length (a launch argument) and the ratio of generated to
+expected output tokens, which is a property of the traffic, not of speed. Nothing else was read.
+**Known differences.** Mono-replica frontends (Dynamo) are simulated as plain vLLM. BLIS runs the vLLM pin, not the run's commit.
+The all-reduce backend variable, `use_local_argmax_reduction`, FlashInfer autotuning and the draft model's attention backend
+have no BLIS setting.
+**Left out, from settings alone:** 42 H200 nightly records that select vLLM's Humming kernels for linear layers (`linear_backend`), a
+setting BLIS refuses.
+**Split.** The 6 remaining H200 nightly records are a settings check, opened first: only a wrong setting, or a count traceable to source, may be
+fixed there, never a constant. The other 87 (v0.27.1 everywhere, all H100, B200, B300 and GB200) stay sealed until their predictions'
+hash is committed.
+**Claims,** median |error| over the 87: C1 output throughput per GPU below 15%; C2 median interactivity (tokens/s per user) below 15%;
+C3 median TTFT below 30%; C4 no GPU's median throughput error is more than twice that of H200. Each is reported as holding or failing.
