@@ -26,6 +26,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/ncclsel"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/waves"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
@@ -36,6 +37,7 @@ import (
 type sglMarlinRow struct {
 	ID, Harness          string
 	H, I, E, Topk, TP, T int
+	Dist                 string // "" or "balanced": AISimulate's balanced_logits; else the row's own routing
 }
 
 type sglDeviceSum struct{ s *float64 }
@@ -68,6 +70,8 @@ func sglMarlinRowPrice(in latencykernel.Inputs, r sglMarlinRow, sets []*coeffici
 			err = fmt.Errorf("%v", x)
 		}
 	}()
+	moe.BalancedRouting = r.Dist == "" || r.Dist == "balanced" // exact balanced counts; other rows keep uniform routing
+	defer func() { moe.BalancedRouting = false }()
 	p := in.Lowered.Plan
 	var l plan.LoweredLayer
 	for i := range p.Forward {

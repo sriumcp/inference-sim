@@ -23,6 +23,21 @@ type Routing struct {
 	T, E, K int64
 	L       int64
 	A       int64
+	// Balanced is AISimulate's balanced routing (collector/helper.py balanced_logits@8ae6b658): the T·k
+	// token-expert rows spread evenly over min(E, T·k) experts, no draw. The exact counts, not the
+	// binomial expectation. Alike is not read.
+	Balanced bool
+}
+
+// BalancedRouting makes Marlin read its routing as Balanced. Off in every run (uniform routing); the
+// kernel-row harnesses (attrib/marlin_refit.py) turn it on for AISimulate's balanced rows.
+var BalancedRouting = false
+
+// balanced is the routing's even split: a active experts, the first rem holding q+1 rows and the rest q.
+func (r Routing) balanced() (a, q, rem int64) {
+	pairs := r.T * r.K
+	a = min(r.E, pairs)
+	return a, pairs / a, pairs % a
 }
 
 // alike is the rows of the one pattern, at most T, and the independent tokens beside it.
@@ -63,6 +78,10 @@ func (r Routing) Active() float64 {
 	if r.T <= 0 || r.K <= 0 {
 		return 0
 	}
+	if r.Balanced {
+		a, _, _ := r.balanced()
+		return float64(a) * float64(r.local()) / float64(r.E)
+	}
 	if r.K >= r.E {
 		return float64(r.local())
 	}
@@ -83,6 +102,11 @@ func (r Routing) Active() float64 {
 func (r Routing) Tiles(bm int64) float64 {
 	if r.T <= 0 || r.K <= 0 || bm <= 0 {
 		return 0
+	}
+	if r.Balanced {
+		_, q, rem := r.balanced()
+		a := min(r.E, r.T*r.K)
+		return float64(rem*((q+bm)/bm)+(a-rem)*((q+bm-1)/bm)) * float64(r.local()) / float64(r.E)
 	}
 	if r.K >= r.E {
 		return float64(r.local() * ((r.T + bm - 1) / bm))
