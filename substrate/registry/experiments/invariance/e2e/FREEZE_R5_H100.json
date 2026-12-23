@@ -1,0 +1,7 @@
+{
+ "h100-anchored.jsonl": "b373d241d00bfcb8a95857d268888ba9b32bc4678576bf8942f3dffa72b30931",
+ "h100-candidate-spread.jsonl": "7bb786a74798235003dd1c66c6febe6e83815f32a79e80e802d13082e1b5fb50",
+ "h100-candidate-uniform.jsonl": "15a4dafee8cb923b204f5166d1918aaf58ec73be8d60f5d155ed4a85e6ce71ba",
+ "h100-default-spread.jsonl": "96da82dba4ab0fa2a2146f60728a43bd2d3ede97d7227fedeb79683e1340b7a6",
+ "h100-default-uniform.jsonl": "861db4015124297ad7333d672fb933df025ee674e31f6276ef2bc878982a5f22"
+}

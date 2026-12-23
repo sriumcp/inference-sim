@@ -60,3 +60,12 @@ Predictions for all 88 cells were computed and hashed (`FREEZE_R5_H100.json`) be
   predicted H100/H200 ratio, against reusing the H200 value unchanged. Claim: the change prediction beats reuse and is
   within 5% median on ITL, TPOT and throughput.
 - Rule 4 compares candidate with layered default, both with spread.
+
+## Correction (2026-12-23, after opening)
+
+The freeze commit a583d412 says it holds the hashes, but `.gitignore` excludes `*.json`, so `FREEZE_R5_H100.json` was not in
+it. It is added in the commit that adds this note. What shows the order is weaker than a commit: the hash file and the
+copies of the predictions in the project's paper archive carry file times before the metrics were downloaded, and the
+scoring script checked the predictions against the hash file. The rules, labels and expected values above were in
+a583d412. The same slip applies to the settings-check part of SEAL_R5_BW.md. The final sealed part is committed with its
+hashes and checked with `git show` before opening.

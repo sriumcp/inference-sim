@@ -17,3 +17,10 @@ other hardware, a second engine and models the H200 development cells do not con
 4. Primary number: median |relative error| of ITL, TTFT, TPOT and output throughput per GPU, by GPU, engine and model.
    A cell the simulator refuses is counted and listed, never dropped silently.
 5. The host CPU of these machines is not stated by the source; host-price differences are a named limit.
+
+## Settings check, opened 2026-12-23 (rule 2)
+
+402 of the 414 vLLM v0.21.0 and SGLang v0.5.12 cells had predictions; the 12 missing ones are at concurrency 512 or more
+and were still running. Current core, uniform expert use, nothing fitted to these cells, first opening: median |error| TTFT
+.148, ITL .103, TPOT .081, throughput per GPU .074. By model and GPU the worst are Qwen3.5 on H200 SGLang (throughput .441),
+GLM-5 (.15 to .34) and DeepSeek-V4-Pro (.21 to .29). These numbers stay in the paper as the first opening.
