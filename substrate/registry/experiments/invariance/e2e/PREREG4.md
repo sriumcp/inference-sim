@@ -98,3 +98,32 @@ same d512 FP8-KV path. The fix is to the motif's work and traffic counts, not to
 against those rows, carried as H100 rows priced at H100 θ-free ratios: the prefill causal/non-causal
 ratio and decode scaling in context. A residual uniform under-price of about 25% in the rest of the
 Gemma step (LEDGER_R5 #3) is not identified from found data and gets no term.
+
+**Amendment N result (2026-12-23).** GM1, GM2 and GM3 all fail (Marlin S2 0.098 → 0.116; fitted eps_mma2 0.309;
+SGLang families +0.03 to +0.11). r12m stays, and the 8-row change does not land by itself. By block size the
+old form reads +4% to +15% at block 8 and the 8-row form −5% to −19%, while blocks of 16 or more rows, which
+the change does not touch, read −7% to +8%. So the tensor count is right and another cost of the small
+block is under-counted.
+
+## Amendment P (2026-12-23): Marlin's k-slice from compiled instruction counts, before any pricing with it
+
+**Why.** The dequantisation cost (11/2 operations per MXFP4 weight, 7/2 per int4) is a round-3 hand count, and
+the motif adds it to the tensor time. The released kernels are now read: the compute_80 PTX of
+`_moe_C_stable_libtorch.abi3.so` in the vllm 0.30.0 wheel (sha256 ef52ee58…66ac4), compiled for sm_90 by
+ptxas 13.0 (what the driver does at load), disassembled by nvdisasm 13.5 (`lowering/marlin_issue.py`). In the
+unrolled k-loop a warp issues about 130 instructions per 16-deep slice for MXFP4 (98 for int4) at block 8 and
+at block 16, of which 4 and 8 are HMMA; at block 64 it issues 177 to 217 (141 to 184), of which 32 are HMMA.
+
+**Changes (lowering only; no model-name conditionals, no new θ).**
+1. Block 8 is 8 rows of tensor work (Amendment N, change 2).
+2. Dequantisation operations are replaced by the warp's issued instructions, keyed by (weight type, thread
+   configuration, thread_m_blocks, block 8 or not). An issue slot is one cycle of 32 lanes, which is 64
+   operations at the FP32 peak (2 per lane per cycle); eps_cc applies as everywhere.
+3. A CTA's issue time and tensor time overlap (the template orders its loops for this,
+   `marlin_template.h` "encourage overlapping dequantization and matmul operations"): the unit takes the larger of the two
+   (ILP 2, the value the other motifs use for overlapped pipes), not the sum.
+4. SGLang's JIT kernel has the same structure and thread configurations; it uses vLLM's counts. Named deviation.
+5. eps_mma2 alone is refit by Amendment M's procedure (same rows, loss, band).
+
+**Gates.** GM1, GM2, GM3 as in Amendment N, against the same baseline (r12m, old form, corrected harness).
+Adopted only if all hold and the value is inside the band.
