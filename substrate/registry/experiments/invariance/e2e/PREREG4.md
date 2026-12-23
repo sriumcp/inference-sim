@@ -349,3 +349,11 @@ C3 median TTFT below 30%; C4 no GPU's median throughput error is more than twice
 near 4 ms from 1 to 10 sessions; measured time grows from 9 to 30 ms while the GPUs average 203-299 W of 700 W, so the missing time is not
 GPU work. No wrong setting and no source-traceable count was found, so nothing was changed: the predictions of the 87 held-out records are
 frozen and scored as they are. C2 and C3 are expected to fail.
+
+**CC, opening (87 records, 2026-12-23, `FREEZE_R5_AG.json`).** Median |error|: throughput per GPU 46.7% (C1 fails), interactivity 14.5% (C2 holds),
+TTFT 46.4% (C3 fails); H200 throughput 29.8% against 61.6% on B200 (C4 fails).
+**Correction after the opening, no longer a sealed result.** Two inputs of the replay were not the run's. (a) The recorded client commands state
+`--trajectory-start-min-ratio 0.25 --trajectory-start-max-ratio 0.75 --warmup-requests-per-lane 10 --trace-idle-gap-cap-seconds 300`; the
+replay used the scenario defaults of aiperf 0.12.0 (0 to 1, synthesized primers, no per-trace cap). (b) The replay shortened every answer by
+the record's actual/expected length ratio, although the scenario locks `ignore_eos`, so the server generates the recorded length. Found from
+request counts and token counts, not from speeds. No constant and no engine setting changes. Reported next to the sealed numbers, never instead.
