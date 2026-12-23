@@ -32,6 +32,7 @@ import (
 type marlinRow struct {
 	ID, Harness          string
 	H, I, E, Topk, TP, T int
+	Dist                 string // "" or "balanced": AISimulate's balanced_logits; else the row's own routing
 	MS                   float64 `json:"ms"`
 }
 
@@ -121,6 +122,8 @@ func marlinRowPrice(m *Model, r marlinRow, sets []*coefficient.Set) (float64, er
 			break
 		}
 	}
+	mmoe.BalancedRouting = r.Dist == "" || r.Dist == "balanced" // exact balanced counts; other rows keep uniform routing
+	defer func() { mmoe.BalancedRouting = false }()
 	l := *ex
 	l.Layer = 0
 	l.Shape.M, l.Shape.N, l.Shape.K, l.Shape.Experts = r.Topk, r.I/r.TP, r.H, r.E
