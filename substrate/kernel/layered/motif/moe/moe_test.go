@@ -108,7 +108,7 @@ func TestMarlinSplitsKOverThePersistentGrid(t *testing.T) {
 		t.Errorf("units %v grid %v dep %v, want %v %v 4", w.Units, w.Grid, w.Dep, work*kp, math.Min(work*kp, 264))
 	}
 	s.M = 8192
-	inst.Tile[0] = 64
+	inst.Tile = [3]uint16{64, 256, 64}
 	w = marlin(t, s, inst)
 	if w.Dep != 2 || w.Grid != 264 {
 		t.Errorf("a large step: dep %v grid %v, want 2 and the full grid", w.Dep, w.Grid)
@@ -144,6 +144,9 @@ func TestA9bMarlinStripesBalanceTheKTiles(t *testing.T) {
 	}
 	for _, c := range cases {
 		inst := facts.Instance{Kernel: moe.KernelMarlin, Tile: c.tile, Warps: 4, Stages: 4, Algo: bps}
+		if c.tile[1] == 256 {
+			inst.Warps = 8 // the 256-column thread tile ships with 256 threads only
+		}
 		off := marlin(t, c.s, inst)
 		moe.MarlinStripes = true
 		on := marlin(t, c.s, inst)
@@ -178,6 +181,49 @@ func TestA9bMarlinStripesBalanceTheKTiles(t *testing.T) {
 		on.SerialChain, on.SerialTrips, on.SerialSmem = 0, 0, 0
 		if on != off {
 			t.Errorf("%s: A9b changed more than the schedule:\n on  %+v\n off %+v", c.name, on, off)
+		}
+	}
+}
+
+// GIVEN gpt-oss's MXFP4 gate-up GEMM on Marlin at one block size
+// WHEN amendment Q (MarlinIssue) prices its non-tensor work from the compiled k-loop
+// THEN blocks of 8 and 16 rows, whose k-loops issue nearly the same instructions, cost nearly the same per
+// tile although their tensor work differs by two; int4, whose decode is shorter, costs less than MXFP4; and
+// a thread configuration that no release compiles is refused.
+func TestMarlinIssueReadsTheCompiledKLoop(t *testing.T) {
+	s := motif.Shape{M: 1, N: 2 * 768, K: 3072, Batch: 4, Groups: 128, In: plan.DtypeMXFP4}
+	i8 := facts.Instance{Kernel: moe.KernelMarlin, Tile: [3]uint16{8, 128, 128}, Warps: 8, Stages: 4, Algo: 2}
+	i16 := i8
+	i16.Tile[0] = 16
+	w8, w16 := marlin(t, s, i8), marlin(t, s, i16)
+	if rel(w8.CC, w16.CC) > 0.05 || rel(2*w8.TCBF16, w16.TCBF16) > 1e-15 {
+		t.Errorf("block 8 cc %v tensor %v, block 16 cc %v tensor %v", w8.CC, w8.TCBF16, w16.CC, w16.TCBF16)
+	}
+	q := s
+	q.In, q.Flags = plan.DtypeINT4, moe.FlagScaleG32
+	if w := marlin(t, q, i8); w.CC >= 0.9*w8.CC {
+		t.Errorf("int4 issues %v, MXFP4 %v: want clearly less", w.CC, w8.CC)
+	}
+	bad := i8
+	bad.Tile = [3]uint16{64, 128, 128}
+	if _, err := moe.Marlin(bad, s, motif.Load{}, facts.KernelFacts{}, &motif.Env{SMs: 132}, nil); err == nil {
+		t.Error("an uncompiled configuration was priced")
+	}
+}
+
+// GIVEN triton_kernels' matmul_ogs on MXFP4 weights
+// WHEN BLOCK_M is 16 or 128
+// THEN both issue wgmma (the dot is transposed, so BLOCK_N decides), with tensor and decode overlapped.
+func TestMatmulOGSMXFP4IssuesWGMMAAtEveryBlockM(t *testing.T) {
+	s := motif.Shape{M: 512, N: 2 * 2944, K: 3072, Batch: 4, Groups: 128, In: plan.DtypeMXFP4}
+	for _, bm := range []uint16{16, 128} {
+		ws, err := moe.MatmulOGS(facts.Instance{Kernel: moe.KernelMatmulOGS, Tile: [3]uint16{bm, 256, 128}, Warps: 8, Stages: 3},
+			s, motif.Load{}, facts.KernelFacts{Regs: 128}, &motif.Env{SMs: 132}, nil)
+		if err != nil || len(ws) != 1 {
+			t.Fatal(err, len(ws))
+		}
+		if ws[0].MMAV2 != 0 || ws[0].ILP != 2 {
+			t.Errorf("BLOCK_M %d: MMAV2 %v ILP %v, want 0 and 2", bm, ws[0].MMAV2, ws[0].ILP)
 		}
 	}
 }

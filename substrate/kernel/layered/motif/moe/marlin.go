@@ -134,14 +134,14 @@ func Marlin(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 		}
 	}
 	if MarlinIssue {
-		n, err := facts.MarlinSliceIssue(facts.MarlinConfig{MXFP4: s.In == plan.DtypeMXFP4, Threads: int64(inst.Warps) * 32,
+		n, slices, err := facts.MarlinSliceIssue(facts.MarlinConfig{MXFP4: s.In == plan.DtypeMXFP4, Threads: int64(inst.Warps) * 32,
 			TN: tn, TK: tk, BlockRows: bsm})
 		if err != nil {
 			return dst, err
 		}
 		// g.deq is ccNum/ccDen operations per weight element per tile; a thread's slice holds
 		// marlinSliceWeights elements and an issue slot is marlinIssueOps operations per lane.
-		w.CC *= float64(ccDen) / float64(ccNum) * n * marlinIssueOps / marlinSliceWeights
+		w.CC *= float64(ccDen*n*marlinIssueOps) / float64(ccNum*slices*marlinSliceWeights)
 	}
 	w.Occ = float64(bps)
 	w.HBM, w.L2 = g.hbm, max(g.l2, g.hbm)
@@ -214,9 +214,9 @@ var marlinIssueBuild string
 const (
 	// marlinSliceWeights is the weights a thread dequantises per 16-deep slice: four 32-bit registers of
 	// 4-bit weights (matmul's j loop, marlin_template.h:1095-1112@3b3ffc97).
-	marlinSliceWeights = 32
+	marlinSliceWeights int64 = 32
 	// marlinIssueOps is an issue slot in operations per lane: the FP32 peak counts 2 per lane per cycle.
-	marlinIssueOps = 2
+	marlinIssueOps int64 = 2
 )
 
 // marlinClassicStripes is the classic Marlin partition (MarlinClassicStripes): every CTA runs
