@@ -737,14 +737,16 @@ func (c *Core) buildTokens(cc op.Counts) (*tokens, error) {
 	}
 	c.work.TokenBuilds++
 	tk := &tokens{}
+	tk.sums.Reserve(len(c.target) + passes*len(c.draft))
 	var probs []op.Problem
+	var k op.Counts // one copy a build: it escapes through the Ops interface, so a copy a layer allocates
 	add := func(seg *segment, pass, micros int) error {
 		at := len(tk.segs)
 		tk.sums.Open(at, seg.stage)
 		for _, ent := range seg.entries {
 			l := c.entries[ent]
 			for m := 0; m < max(micros, 1); m++ {
-				k := cc
+				k = cc
 				k.Pass, k.Microbatch, k.Microbatches = pass, m, micros
 				var err error
 				if probs, err = c.in.Layers.Ops.Counts(l, &k, probs[:0]); err != nil {

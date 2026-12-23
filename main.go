@@ -1,10 +1,22 @@
-// Command blis is the BLIS simulator. Its whole main is blismain.Main, which a binary built in
-// another module (one that adds a plugin) calls too, so both run with the same compiled-in
-// defaults and stack record.
 package main
 
-import "github.com/inference-sim/inference-sim/cmd/blismain"
+import (
+	"os"
+	"runtime"
+	"runtime/pprof"
+
+	"github.com/inference-sim/inference-sim/cmd/blismain"
+)
 
 func main() {
+	if p := os.Getenv("BLIS_CPUPROF"); p != "" {
+		f, _ := os.Create(p)
+		pprof.StartCPUProfile(f)
+		defer pprof.StopCPUProfile()
+	}
+	if p := os.Getenv("BLIS_MEMPROF"); p != "" {
+		runtime.MemProfileRate = 4096
+		defer func() { f, _ := os.Create(p); pprof.Lookup("allocs").WriteTo(f, 0); f.Close() }()
+	}
 	blismain.Main()
 }

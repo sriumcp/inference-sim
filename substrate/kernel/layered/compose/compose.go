@@ -142,6 +142,14 @@ type StagePart struct {
 	NoOverlap float64
 }
 
+// Reserve sizes s for segs segments before they are opened, so Open does not regrow the slices a
+// step at a time. It changes no value.
+func (s *Sums) Reserve(segs int) {
+	if len(s.Segs) == 0 && cap(s.Segs) < segs {
+		s.Segs, s.SegStage = make([]Segment, 0, segs), make([]int32, 0, segs)
+	}
+}
+
 // Open opens segment seg of stage stage, and every segment and stage before it, empty.
 func (s *Sums) Open(seg, stage int) {
 	for len(s.Segs) <= seg {
