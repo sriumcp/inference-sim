@@ -80,6 +80,9 @@ type scoreCell struct {
 	Unexpressed          []string       `yaml:"unexpressed"`
 	Measured             scoreMeasured  `yaml:"measured"`
 	Split                scoreSplit     `yaml:"split"`
+	// Routing is the scenario's routing block (substrate/contracts/spec/routing Pin), passed through:
+	// a cell of a model whose per-rank expert load was measured names that profile set here.
+	Routing map[string]any `yaml:"routing"`
 	// ServerArgs is the server launch of an SGLang cell (score_sglang.go).
 	ServerArgs *cellServerArgs `yaml:"server_args"`
 
@@ -503,6 +506,9 @@ func (c *scoreCell) scenarioDoc(t *translation, router string, core string) ([]b
 	pool := map[string]any{"role": "colocated", "nodes": 1,
 		"parallel": t.Parallel,
 		"engine":   eng}
+	if len(c.Routing) > 0 {
+		scn["routing"] = c.Routing
+	}
 	dep := map[string]any{"kind": "Deployment", "name": c.ID, "pools": []any{pool}}
 	if router != "" {
 		dep["router"] = map[string]any{"endpoint_picker_config": router}

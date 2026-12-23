@@ -230,3 +230,28 @@ input that a user states. Cells with ordinary text use the ordinary-text value.
 
 *Disclosure.* The development cells had been scored with a in {2, 1, 0.5, 0.35, 0.25} before this measurement finished,
 so the development gain is not held-out evidence. The sealed H100 and B200 gpt-oss cells are.
+
+## Amendment W (2026-12-23): the final sealed opening, declared before any metric value of these records is read
+
+Cells: every cell of `cells_bw.yaml` on vLLM v0.22.0, v0.24.0, v0.25.0 and SGLang v0.5.14, v0.5.16 (330). Predictions, hashed
+in `FREEZE_R5_BW_FINAL.json`:
+- `bw-final.jsonl`: today's core, uniform expert use, no constant changed since the settings check. A cell it cannot price is listed.
+- `ais-final.jsonl`: AISimulate `predict` on the same cells, its own B200 and H200 kernel tables. No ITL where the server streams
+  in bursts (it does not model the setting).
+- `chg-final.jsonl`: change prediction across a GPU generation (`change_from_h200.py`): the H200 measurement of the same model,
+  engine, parallelism, lengths and concurrency, times the predicted ratio. Newest-equal release first, else the oldest H200 one.
+
+Claims, each reported as holding or failing (median |error|; intervals resample configurations):
+1. W1: today's core is below AISimulate on TPOT and on throughput over shared cells, 95% interval of the difference below zero.
+2. W2: change prediction is below reuse of the H200 measurement on TPOT and on throughput, interval below zero.
+3. W3: today's core on these cells is within 3 points of its settings-check medians on TPOT and throughput. BLIS prices these
+   releases alike, so a larger gap measures drift between engine releases that its lowering does not have.
+Seen on the opened cells before declaring: W1 8.5 against 13.7% and 7.5 against 14.1% (223 cells); W2 8.4 against 37.6% and 7.7
+against 29.7% (92 cells), where predicting B200/B300 directly gives 8.0 and 6.8%.
+
+## Amendment X (2026-12-23): how unevenly experts load the ranks (MiniMax-M2.5), development only
+
+`routing_rank_profile.py` measures, from the published weights, the busiest expert-parallel rank's share. A cell names the profile
+through the scenario's existing `routing` block. No constant changes and no result is a gate. H100 cells rerun with it are labelled
+as made after the opening. A serial CPU/GPU prefill step would fit the remaining TTFT gap but has no cause in the engine's source
+(no per-layer synchronization on the Triton path at v0.22.0), so it is not adopted.
