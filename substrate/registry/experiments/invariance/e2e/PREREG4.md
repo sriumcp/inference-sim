@@ -185,3 +185,18 @@ wgmma is asynchronous: the warps issue the next step's decode while the tensor c
 synchronous mma.sync (Amendment P's overlap failed there). Change: S with the unit's tensor and issue time
 overlapped (ILP 2). **Gate GT**, as GR. If GT fails, the kernel keeps its r12m form and the amendment line for it
 ends; it is then a known gap in the paper's table, not a term.
+
+**Amendment T result (2026-12-23).** GT holds: 0.225 → 0.230 (limit 0.235), signed −0.225 → +0.090. The kernel's
+inputs are now read, not guessed. eps_mma2 no longer reaches it.
+
+**Refit and Q's gates rerun as written (2026-12-23).** eps_mma2 0.502.
+
+| Gate | Result |
+|---|---|
+| GM1, Marlin leave-one-family-out | holds, 0.0980 → 0.0714 |
+| GM2, TP trend | holds, narrowly (TP1−TP8 0.1368 → 0.1358; slope −0.0449 → −0.0447) |
+| GQ, H100 with nothing refit | holds, 0.0892 → 0.0644 |
+| GM3, no reached family worse by > 0.01 | **fails** on two: SGLang 0.5.14 `sglang_marlin_moe_situ_as_silu` MXFP4 +0.025 (on H100 +0.007), `kda/flashkda_fwd` +0.015 |
+
+By the declared rule r12m stays the default. The refit value is scored end to end as a candidate and reported beside
+it, never in its place. The H100 rows were not used by any fit but share the H200 rows' shapes.
