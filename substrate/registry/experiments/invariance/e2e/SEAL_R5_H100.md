@@ -44,3 +44,19 @@ constant is fitted: the H200 layered set is applied to H100 unchanged, and only 
 | minimaxm2.5 | v0.22.0 | 2026-06-04 | 8 | 8 | 8192 | 4:419540, 8:419589, 16:419590, 32:419571, 64:419621, 128:419516 |
 
 Identity list sha256: e8e1bf6ff2acba5f04ca8eb31891469fcb27fb877a44d094c83ba5f3533333fb.
+
+## Freeze (2026-12-23), written before opening
+
+Predictions for all 88 cells were computed and hashed (`FREEZE_R5_H100.json`) before any measured value was read;
+`open_sealed.py` refuses files with another hash. Labels: *uniform* (expert use as before) and *spread*
+(`catalog_ix`, 0.2, Amendment V); *default* is r12m, *candidate* is r13.
+
+- Primary: candidate, layered core, spread. The current core is primary with uniform expert use, the form its
+  constants were fitted under; its spread form is reported too.
+- Expected from the 62 gpt-oss H200 development cells (median |error| TTFT, ITL, TPOT, throughput per GPU):
+  candidate spread .110 .044 .027 .031; current core uniform .079 .125 .081 .082. The spread's value came from weights,
+  not from these cells, but the lowering was corrected while these cells were visible.
+- Second registered test, change prediction (`h100-anchored.jsonl`, 31 cells with an H200 twin): measured H200 x
+  predicted H100/H200 ratio, against reusing the H200 value unchanged. Claim: the change prediction beats reuse and is
+  within 5% median on ITL, TPOT and throughput.
+- Rule 4 compares candidate with layered default, both with spread.
