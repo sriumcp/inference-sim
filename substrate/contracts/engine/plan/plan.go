@@ -526,6 +526,9 @@ type PrimitiveShape struct {
 	// token count multiplies it), N and K the weight's. A grouped multiply states Experts.
 	M, N, K int
 	Experts int
+	// Spread is how unevenly a grouped multiply's experts are used, in thousandths
+	// (model.Node.RoutingSpread); 0 is uniform.
+	Spread int
 	// Heads, KVHeads and HeadDim are an attention primitive's geometry on this rank.
 	Heads, KVHeads, HeadDim int
 	// Window bounds context-dependent work in tokens; 0 is unbounded.
@@ -541,6 +544,9 @@ type PrimitiveShape struct {
 	// that type, which Format cannot tell.
 	Dtype Dtype
 }
+
+// SpreadOf is the spread a PrimitiveShape.Spread states in thousandths.
+func SpreadOf(milli int64) float64 { return float64(milli) / 1000 }
 
 // Collective is a collective's group, message and whether it leaves its node.
 type Collective struct {

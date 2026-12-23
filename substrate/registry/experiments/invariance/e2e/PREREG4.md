@@ -200,3 +200,33 @@ inputs are now read, not guessed. eps_mma2 no longer reaches it.
 
 By the declared rule r12m stays the default. The refit value is scored end to end as a candidate and reported beside
 it, never in its place. The H100 rows were not used by any fit but share the H200 rows' shapes.
+
+## Amendment U (2026-12-23): T on the end-to-end development cells, and the reported candidate
+
+T passed its kernel comparison and failed end to end: on the gpt-oss cells of vLLM CI its asynchronous overlap makes
+ITL worse than S without it. The OGS MXFP4 pricing therefore stays as it was before R to T. The reported candidate
+("r13", `theta/r13/`) is the r12m set with two changes, the Marlin instruction count of P/Q and the frame price from the
+development traces. **It still fails gate GM3** (no family worse by more than 1 point): two kernel families are worse. It
+is reported as a candidate, beside the default, whatever the sealed tests say; the rule for adopting it is rule 4 of
+SEAL_R5_H100.md. `theta/r13/.../h100-r13.yaml` repeats the H200 values scoped to H100; nothing in it is fitted.
+
+## Amendment V (2026-12-23): how unevenly a model uses its experts, a layer-7 fact measured from the weights
+
+BLIS assumed that each token picks experts uniformly. Published weights say otherwise: a step touches fewer distinct
+experts, and the grouped GEMM's time follows that number. The fact is one number per model and kind of text,
+`routing_spread` in the model's graph: the chance p that a token picks a given expert is Beta(a, a(E/k - 1))
+distributed over experts, so a -> infinity is the old uniform rule. A graph that states none keeps the uniform rule.
+
+*How it is measured.* On a CPU, with no timing: the published weights are run on a batch of token sequences and the
+router's choices recorded; a is the value whose expected number of distinct experts equals the measured mean over layers
+for steps of 16 requests. The script is `routing_spread.py`.
+
+*Which text.* The InferenceX client sends consecutive token ids from a random offset, at temperature 0 with ignore_eos.
+Expert use depends on the text, so the InferenceX cells take the value measured on that workload: positions of the
+continuation, not the prompt. The continuations are written by gpt-oss-20b (same family and tokenizer), because 120b
+cannot generate on the machine we have. This replaces an earlier plan to use ordinary text (a about 0.55 over the layers
+seen then); the switch was made on 2026-12-23, before any sealed cell was opened, on the reasoning that the workload is an
+input that a user states. Cells with ordinary text use the ordinary-text value.
+
+*Disclosure.* The development cells had been scored with a in {2, 1, 0.5, 0.35, 0.25} before this measurement finished,
+so the development gain is not held-out evidence. The sealed H100 and B200 gpt-oss cells are.

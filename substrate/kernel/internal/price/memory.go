@@ -188,7 +188,10 @@ func ExpertsPerRank(experts, ep int) (base, withExtra, ranksWithExtra int, imbal
 // full shard by 128 tokens — so this changes decode pricing at small batch and nothing
 // above it. It is deliberately a continuous expectation rather than a rounded count: a
 // step reads whole experts, but a cost model averaging over steps wants the mean.
-func ExpertsTouched(tokens, totalExperts, topK int, localExperts float64) float64 {
+//
+// spread is the model's expert-use spread (model.Node.RoutingSpread): with a > 0 an expert's hit
+// probability is Beta(a, a(E/k - 1)) across experts, and the miss is its mean over that law.
+func ExpertsTouched(tokens, totalExperts, topK int, localExperts, spread float64) float64 {
 	if localExperts <= 0 || tokens <= 0 {
 		return 0
 	}
@@ -196,9 +199,16 @@ func ExpertsTouched(tokens, totalExperts, topK int, localExperts float64) float6
 		// Every expert is reachable by any token, so the whole shard is read.
 		return localExperts
 	}
+	if spread > 0 {
+		b := spread * float64(totalExperts-topK) / float64(topK)
+		return -localExperts * math.Expm1(lgamma(b+float64(tokens))-lgamma(b)+
+			lgamma(spread+b)-lgamma(spread+b+float64(tokens)))
+	}
 	missOnce := float64(totalExperts-topK) / float64(totalExperts)
 	// math.Pow with a large exponent underflows to zero, which is the right limit: at
 	// many tokens nothing goes untouched.
 	untouched := math.Pow(missOnce, float64(tokens))
 	return localExperts * (1 - untouched)
 }
+
+func lgamma(x float64) float64 { v, _ := math.Lgamma(x); return v }

@@ -103,7 +103,7 @@ func Humming(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFac
 	if a8 && s.In != plan.DtypeMXFP4 {
 		return dst, fmt.Errorf("humming: block-FP8 activations are lowered over MXFP4 weights, not %q", s.In)
 	}
-	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch}
+	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread}
 	g := grouped{tiles: r.Tiles(bm), active: r.Active(), bm: bm, rows: bm, bn: bn, n: s.N, k: s.K,
 		aRows: rowsRead(&s, r), pairs: r.Pairs(), wNum: num, wDen: den, ccNum: hummingDeqNum, ccDen: hummingDeqDen}
 	switch {

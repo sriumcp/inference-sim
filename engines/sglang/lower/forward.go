@@ -320,7 +320,7 @@ func kimiLayer(entry func(int, string, forwardRow, plan.PrimitiveShape, bool, bo
 			return fmt.Errorf("layer 6 (engine lowering): Kimi-K2.5 layer kind %q lacks its router or shared expert, or does not shard over %d ranks", kind.ID, tp)
 		}
 		entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: H, Format: bf16Format}, false, false)
-		entry(i, plan.RoleExperts, rowJITMoE, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Format: int4G32,
+		entry(i, plan.RoleExperts, rowJITMoE, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: int4G32,
 			Heads: routerGroupd}, false, false)
 		entry(i, plan.RoleGatedMLP, rowCublas, plan.PrimitiveShape{N: sg.N / 2 / tp, K: H, M: dualMax, Format: bf16Format}, false, false)
 		return nil

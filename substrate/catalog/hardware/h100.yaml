@@ -16,3 +16,10 @@ _comment_cc: "ComputeCapability is the CUDA compute capability NVIDIA lists for 
 ComputeCapability: "9.0"
 _comment_host_cpu: "HostCPU is the architecture of the CPU that drives the GPUs, the packaging fact an engine-path coefficient (host, scheduler and launch cost) is scoped by (coefficient.Scope.HostCPU). Source: NVIDIA's DGX H100, whose hardware table lists '2 x Intel Xeon 8480C PCIe Gen5 CPUs with 56 cores each' (https://docs.nvidia.com/dgx/dgxh100-user-guide/introduction-to-dgxh100.html). Engine-path coefficients are scoped by it because they are code running on that CPU."
 HostCPU: x86
+_comment_layered: "Micro-architecture facts read only by the layered step-pricing core (DESIGN_R4 Layer 1). TFlopsTF32 and TFlopsFP32 are the NVIDIA H100 datasheet's SXM5 figures (https://resources.nvidia.com/en-us-tensor-core/nvidia-tensor-core-gpu-datasheet): TF32 989 TFLOPS is quoted with sparsity, so the dense peak is half, 494.5; FP32 67 TFLOPS is the non-tensor peak. The rest are the GH100 die's compute-capability 9.0 figures, which H100 SXM5 shares with H200 SXM: see _comment_layered in h200.yaml for their source and conversion."
+TFlopsTF32: 494.5
+TFlopsFP32: 67
+L2CacheMiB: 50
+SharedMemoryKiBPerSM: 228
+RegistersPerSM: 65536
+SharedMemoryBytesPerClockPerSM: 128

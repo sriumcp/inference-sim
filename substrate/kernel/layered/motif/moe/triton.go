@@ -118,7 +118,7 @@ func FusedMoE(inst facts.Instance, s motif.Shape, _ motif.Load, f facts.KernelFa
 	if s.Groups <= 0 || s.Batch <= 0 || s.N <= 0 || s.K <= 0 || g <= 0 || s.In.Bits() != 8 {
 		return dst, fmt.Errorf("fused_moe: shape %+v (block-FP8 weights only)", s)
 	}
-	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch}
+	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread}
 	numel := r.Pairs()
 	naive := s.Flags&FlagNaive != 0
 	tiles := r.Tiles(bm)

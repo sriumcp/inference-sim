@@ -220,12 +220,12 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: H, K: isr, Format: fp8}, false, false)
 	f.lane(1, dsv4SharedStreamMax)
 	if f.ep > 1 {
-		entry(i, plan.RoleExperts, rowMarlinMoE, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: H, Experts: ex.Experts, Format: mxfp4Format, KVHeads: f.ep}, false, false)
+		entry(i, plan.RoleExperts, rowMarlinMoE, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: mxfp4Format, KVHeads: f.ep}, false, false)
 		f.join()
 		entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: H}, false, false)
 		f.last().Collective = &plan.Collective{Group: f.ep}
 	} else {
-		entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Format: mxfp4Format,
+		entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: mxfp4Format,
 			HeadDim: moeShape.HeadDim}, false, false)
 		f.join()
 	}

@@ -2,7 +2,11 @@
 
 package moe
 
-import "math"
+import (
+	"math"
+
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+)
 
 // Routing is what a step's routing does to its experts under uniform routing: each of T tokens
 // picks k distinct experts of E uniformly (round 3's uniform_random, step/compose.py
@@ -27,6 +31,26 @@ type Routing struct {
 	// token-expert rows spread evenly over min(E, T·k) experts, no draw. The exact counts, not the
 	// binomial expectation. Alike is not read.
 	Balanced bool
+	// Spread is how unevenly the experts are used, in thousandths: an expert's pick probability is
+	// Beta(a, a(E/k - 1)) across experts, a = Spread/1000, so its count is beta-binomial. 0 is uniform.
+	Spread int64
+}
+
+// beta is the spread's Beta parameters (a, b); a 0 is uniform routing.
+func (r Routing) beta() (a, b float64) {
+	a = plan.SpreadOf(r.Spread)
+	return a, a * float64(r.E-r.K) / float64(r.K)
+}
+
+// logMiss is log P(an expert receives none of n independent tokens).
+func (r Routing) logMiss(n int64) float64 {
+	a, b := r.beta()
+	if a == 0 {
+		_, _, lq := r.p()
+		return float64(n) * lq
+	}
+	lg := func(x float64) float64 { v, _ := math.Lgamma(x); return v }
+	return lg(b+float64(n)) - lg(b) + lg(a+b) - lg(a+b+float64(n))
 }
 
 // BalancedRouting makes Marlin read its routing as Balanced. Off in every run (uniform routing); the
@@ -85,12 +109,11 @@ func (r Routing) Active() float64 {
 	if r.K >= r.E {
 		return float64(r.local())
 	}
-	_, _, lq := r.p()
 	n := r.T
 	if a, free := r.alike(); a > 0 {
 		n = free + 1
 	}
-	return -float64(r.local()) * math.Expm1(float64(n)*lq)
+	return -float64(r.local()) * math.Expm1(r.logMiss(n))
 }
 
 // Tiles is the expected number of bm-row tiles this rank's experts' rows fill, Σ_e ⌈c_e / bm⌉:
@@ -123,12 +146,17 @@ func (r Routing) Tiles(bm int64) float64 {
 // The sum stops once past the mean a term no longer changes it.
 func (r Routing) tiles(n, add, bm int64) float64 {
 	_, lp, lq := r.p()
+	al, be := r.beta()
 	// log P(c) by the recurrence P(c+1) = P(c)·(n − c)/(c + 1)·p/q, from P(0) = q^n.
-	lpc := float64(n) * lq
+	lpc := r.logMiss(n)
 	s := math.Exp(lpc) * float64((add+bm-1)/bm)
 	mean := n * r.K / r.E
 	for c := int64(1); c <= n; c++ {
-		lpc += math.Log(float64(n-c+1)) - math.Log(float64(c)) + lp - lq
+		odds := lp - lq
+		if al > 0 { // the beta-binomial's: P(c+1)/P(c) = (n − c)/(c + 1) · (c + a)/(n − c − 1 + b)
+			odds = math.Log(float64(c-1)+al) - math.Log(float64(n-c)+be)
+		}
+		lpc += math.Log(float64(n-c+1)) - math.Log(float64(c)) + odds
 		term := math.Exp(lpc) * float64((c+add+bm-1)/bm)
 		if c > mean && s+term == s {
 			break

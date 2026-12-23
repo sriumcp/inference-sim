@@ -751,7 +751,7 @@ func (k *Kernel) priceLayers(layers []price.PlannedLayer, fits [][]gemmFit, kv [
 			// under-reads expert weights exactly where coverage is partial -- at the
 			// batch 1-4 prefill rows that make up FPM's attention-DP cells.
 			routedWeightBytes += l.ExpertWeightBytesPerExpert / k.expertTensorShards * pad *
-				price.ExpertsTouched(int(routedTokens+0.5), eg.total, l.TopK, eg.perRank) *
+				price.ExpertsTouched(int(routedTokens+0.5), eg.total, l.TopK, eg.perRank, l.RoutingSpread) *
 				rankExp
 		}
 		if l.SharedExpertFLOPsPerToken > 0 {

@@ -104,10 +104,7 @@ func rowsRead(s *motif.Shape, r Routing) int64 {
 // weights: one CTA per (row block, column tile) of RoutingData.n_blocks, idle blocks exiting
 // early. Shape: M tokens, N output features, K input features, Batch top_k, Groups experts, In the
 // weight type; FlagDown for w2; FlagGraph. Instance: Tile (block_m, block_n, block_k), Stages, Warps.
-// MXFP4 weights are decoded in registers and multiplied transposed (tl.dot(w, x, acc.trans()),
-// triton_kernels v3.5.1 matmul_ogs_details/_matmul_ogs.py:334-342), so Triton's wgmma rule reads BLOCK_N as
-// the dot's M; the decode is the compiled k-loop's issued instructions, overlapped with the asynchronous
-// tensor work (PREREG4 amendment T).
+// The dequantisation is 2 CUDA-core operations per weight element per tile (round 3, guessed).
 func MatmulOGS(inst facts.Instance, s motif.Shape, _ motif.Load, f facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	bm, bn, bk := int64(inst.Tile[0]), int64(inst.Tile[1]), int64(inst.Tile[2])
 	if bm <= 0 || bn <= 0 || bk <= 0 || inst.Stages == 0 || inst.Warps == 0 {
@@ -120,7 +117,7 @@ func MatmulOGS(inst facts.Instance, s motif.Shape, _ motif.Load, f facts.KernelF
 	if err != nil {
 		return dst, err
 	}
-	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch}
+	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread}
 	g := grouped{tiles: r.Tiles(bm), active: r.Active(), bm: bm, rows: bm, bn: bn, n: s.N, k: s.K,
 		aRows: rowsRead(&s, r), pairs: r.Pairs(), wNum: num, wDen: den, ccNum: 2, ccDen: 1}
 	g.eval()
@@ -145,17 +142,7 @@ func MatmulOGS(inst facts.Instance, s motif.Shape, _ motif.Load, f facts.KernelF
 	w.Graph = motifs.Graph(&s)
 	// Triton lowers tl.dot to wgmma only for block_m % 64 == 0 with a multiple of 4 warps
 	// and block_k >= 256/16 for 16-bit operands (round 3 lowering/triton_mma.py); else mma.sync.
-	dotM, dotN := bm, bn
-	if s.In == plan.DtypeMXFP4 {
-		dotM, dotN = bn, bm
-		issue, weights, err := facts.OGSIssuePerWeight(bm)
-		if err != nil {
-			return dst, err
-		}
-		w.CC = g.deq * float64(g.ccDen*issue*marlinIssueOps) / float64(g.ccNum*weights) / units
-		w.ILP = 2
-	}
-	if dotM%64 != 0 || inst.Warps%4 != 0 || dotN%16 != 0 || bk*bf16*8 < 256 {
+	if bm%64 != 0 || inst.Warps%4 != 0 || bn%16 != 0 || bk*bf16*8 < 256 {
 		w.MMAV2 = 1
 	}
 	return append(dst, w), nil

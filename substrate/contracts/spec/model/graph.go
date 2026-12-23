@@ -1,5 +1,7 @@
 package model
 
+import "math"
+
 // Graph is a model expressed as cost primitives: a set of distinct layer kinds,
 // a repetition pattern over them, and optional head and speculator stacks.
 //
@@ -477,6 +479,11 @@ type Node struct {
 	Shared  *bool `yaml:"shared,omitempty"`
 	Experts int   `yaml:"experts,omitempty"`
 	TopK    int   `yaml:"top_k,omitempty"`
+	// RoutingSpread says how unevenly routed experts are used: an expert's chance of being picked by a
+	// token is Beta(a, a(E/k - 1)), of mean k/E, with a = RoutingSpread. Smaller is more uneven; 0 (not
+	// stated) is every expert equally likely. A fact of the weights and the text, not of a chip or an
+	// engine: it is measured by counting picks, never fitted to a time.
+	RoutingSpread float64 `yaml:"routing_spread,omitempty"`
 	// SharedExperts are experts every token passes through, in addition to the
 	// TopK routed ones. They are a distinct cost: their work is dense rather than
 	// routed, so it neither scales with TopK nor contributes to routing imbalance.
@@ -693,3 +700,6 @@ type RopeBlock struct {
 	// OriginalMaxPositionEmbeddings is the stated original_max_position_embeddings; nil when unstated.
 	OriginalMaxPositionEmbeddings *int `yaml:"original_max_position_embeddings,omitempty"`
 }
+
+// SpreadMilli is RoutingSpread in thousandths, the integer form shapes and cache keys carry (0: uniform).
+func (n *Node) SpreadMilli() int { return int(math.Round(n.RoutingSpread * 1000)) }

@@ -507,6 +507,11 @@ func (n Node) validate(p *validate.Problems, at string) {
 		p.Field(at+".conv_dilation", "only priced by a short_conv recurrent node")
 	}
 
+	if n.RoutingSpread != 0 && (n.Op != OpGroupedGEMM || n.IsSharedExpert() ||
+		!(n.RoutingSpread >= 0.001 && n.RoutingSpread <= 1000)) {
+		p.Field(at+".routing_spread", "a routed grouped_gemm's expert-use spread, in [0.001, 1000]")
+	}
+
 	switch n.Op {
 	case OpGEMM:
 		requirePositive(p, at, "n", n.N)

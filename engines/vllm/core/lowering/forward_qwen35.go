@@ -346,7 +346,7 @@ func (q *qwen35) moeFFN(i int, kind *model.LayerKind) error {
 	}
 	f.entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: f.H, Format: bf16Format}, false, false)
 	f.join()
-	f.entry(i, plan.RoleExperts, experts, plan.PrimitiveShape{M: ex.TopK, N: expertN, K: f.H, Experts: ex.Experts, Format: fp8BlockMoEFormat,
+	f.entry(i, plan.RoleExperts, experts, plan.PrimitiveShape{M: ex.TopK, N: expertN, K: f.H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: fp8BlockMoEFormat,
 		KVHeads: f.ep, HeadDim: actQuant}, false, false)
 	is := sgu.N / 2 / f.tp
 	r, s := q.linear(2*is, f.H, sgu.WeightDType)

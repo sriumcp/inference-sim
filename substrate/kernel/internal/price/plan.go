@@ -228,6 +228,8 @@ type PlannedLayer struct {
 	SharedExpertFLOPsPerToken float64
 	SharedExpertWeightBytes   float64
 	TopK                      int
+	// RoutingSpread is the routed experts' model.Node.RoutingSpread; 0 is uniform.
+	RoutingSpread float64
 
 	// Attention, when the layer has it. Zero heads means it does not.
 	//
@@ -994,6 +996,7 @@ func planNodes(section string, nodes []model.Node, em Emitter, o PlanOptions,
 			pl.ExpertBiasShardedBytesPerExpert += biasBytes(n, float64((matrices-1)*n.N))
 			pl.ExpertBiasReplicatedBytesPerExpert += biasBytes(n, float64(n.K))
 			pl.TopK = max(pl.TopK, n.TopK)
+			pl.RoutingSpread = max(pl.RoutingSpread, n.RoutingSpread)
 			pl.Experts = max(pl.Experts, n.Experts)
 			pl.ExpertInner = max(pl.ExpertInner, n.N)
 			if err := setFormat(&pl.RoutedFormat, &routedSet, o.Format(n),

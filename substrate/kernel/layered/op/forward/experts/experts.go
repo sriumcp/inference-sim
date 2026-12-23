@@ -138,7 +138,7 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 	gemm := func(row facts.RowID, nn, kk int64, down bool) op.Problem {
 		// The group's alike dummy rows route as one pattern (kernel.Batch.GroupAlikeTokens).
 		s := motif.Shape{M: t, N: nn, K: kk, Batch: k, Groups: e, In: in, Out: plan.DtypeBF16, Flags: g | wflags,
-			Alike: min(int64(c.GroupAlikeTokens), t)}
+			Alike: min(int64(c.GroupAlikeTokens), t), Spread: int64(l.Shape.Spread)}
 		if down {
 			s.Flags |= mm.FlagDown
 		}

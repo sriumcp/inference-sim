@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Write the sealed InferenceX B200/B300/H200 cells (SEAL_R5_BW.md) from launch settings only; reads no metric.
+
+usage: python -I make_cells_bw.py <ids.json> <dir of /api/v1/reproduce?id= answers> <out.yaml>
+Repeats of one configuration are one cell. The client is InferenceX's (random dataset, range ratio 0.8, 10 x
+concurrency prompts, seed 0), as for the H200 and H100 cells.
+"""
+import collections, json, sys, yaml
+MODEL = {("gptoss120b", "fp4"): "gpt-oss-120b", ("dsv4", "fp4"): "deepseek-v4-pro", ("kimik2.5", "int4"): "kimi-k2.5",
+         ("kimik2.5", "fp4"): "kimi-k2.5-nvfp4", ("minimaxm2.5", "fp8"): "minimax-m2.5", ("minimaxm2.5", "fp4"): "minimax-m2.5-nvfp4",
+         ("qwen3.5", "fp8"): "qwen3.5-397b-a17b-fp8", ("glm5", "fp8"): "glm-5", ("dsr1", "fp4"): "deepseek-r1-0528-fp4-v2",
+         ("dsr1", "fp8"): "deepseek-r1-0528"}
+VLLM = ("max_num_seqs", "max_num_batched_tokens", "enable_prefix_caching", "gpu_memory_utilization", "max_model_len",
+        "max_cudagraph_capture_size", "kv_cache_dtype", "block_size", "stream_interval", "moe_backend")
+SGL = {"mem_fraction_static": "--mem-fraction-static", "chunked_prefill_size": "--chunked-prefill-size",
+       "max_prefill_tokens": "--max-prefill-tokens", "max_running_requests": "--max-running-requests",
+       "cuda_graph_max_bs": "--cuda-graph-max-bs", "context_length": "--context-length", "quantization": "--quantization",
+       "attention_backend": "--attention-backend", "moe_runner_backend": "--moe-runner-backend", "stream_interval": "--stream-interval",
+       "kv_cache_dtype": "--kv-cache-dtype", "scheduler_recv_interval": "--scheduler-recv-interval", "ep_size": "--ep-size",
+       "disable_radix_cache": "--disable-radix-cache", "enable_flashinfer_allreduce_fusion": "--enable-flashinfer-allreduce-fusion",
+       "disable_piecewise_cuda_graph": "--disable-piecewise-cuda-graph"}
+S = json.load(open(sys.argv[1])); cells = collections.OrderedDict()
+for n in sorted(S, key=int):
+    x = S[n]; d = json.load(open(f"{sys.argv[2]}/{n}.json")); c, t = d["config"], d["config"]["topology"]
+    a = d["logs"]["engine"]["engine_args"]["args"]; m = MODEL[x["model"], x["precision"]]; f = x["framework"]
+    v = x["version"].lstrip("v").replace("-cu130", ""); dp = (a.get("data_parallel_size") or 1) if f == "vllm" else (a.get("dp_size") or 1)
+    tp = (a.get("tensor_parallel_size") or 1) if f == "vllm" else a["tp_size"]
+    if f == "sglang" and a.get("enable_dp_attention"): tp //= dp
+    ep = bool(a.get("enable_expert_parallel")) if f == "vllm" else (a.get("ep_size") or 1) > 1
+    i = f"ix{x['hardware']}-{f}-{m}-v{v}-tp{tp}{f'dp{dp}' if dp > 1 else ''}{'ep' if ep else ''}-{c['isl']}x{c['osl']}-c{c['conc']}"
+    s = {k: a[k] for k in VLLM if a.get(k) is not None} if f == "vllm" else {"variant": f"TP{tp}DP{dp}"}
+    if m == "kimi-k2.5-nvfp4": s.setdefault("block_size", 32)   # FlashInfer MLA, the first choice of vLLM's cuda.py on capability 10.x, accepts 32 only
+    g = (a.get("compilation_config") or {}).get("cudagraph_mode") if f == "vllm" else None
+    if g: s["cudagraph_mode"] = g.split(".")[-1]
+    b = (a.get("attention_config") or {}).get("backend") if f == "vllm" else None
+    if b: s["attention_backend"] = b
+    y = dict(id=i, model=m, engine=f, version=v, hardware=x["hardware"], gpus_per_node=8, tp=tp, dp=dp, enable_expert_parallel=ep,
+             isl=c["isl"], osl=c["osl"], concurrency=c["conc"], num_prompts=10 * c["conc"], range_ratio=0.8, seed=0, lengths="numpy-legacy",
+             warmup="none", gpus=tp * dp, settings=s, env={"VLLM_MXFP4_USE_MARLIN": "1"} if m == "gpt-oss-120b" and x["hardware"] == "h200" else {},
+             unexpressed=["client warm-up: 2*conc concurrent copies of request 0 before t0"],
+             measured=dict(source="inferencex", image=c["image"], records=[], dates=[], runs=[], repeats=0),
+             split=dict(role="heldout", gated=True, rule="B200/B300/H200 end-to-end held-out set (SEAL_R5_BW.md)"))
+    if f == "sglang":
+        av = ["--model-path", m, f"--tp={tp}"] + ([f"--dp={dp}", "--enable-dp-attention"] if dp > 1 else [])
+        for k, w in SGL.items():
+            z = a.get(k)
+            if k == "attention_backend" and z == "nsa": z = "dsa"   # SGLang 1.0 renamed the same backend
+            if z is True: av.append(w)
+            elif z not in (None, False): av.append(f"{w}={z}")
+        y["server_args"] = dict(source="InferenceX logged server_args", argv=av)
+    x0 = cells.setdefault(i, y)
+    if x0["settings"] != s or x0.get("server_args") != y.get("server_args"):   # repeats under other settings: their own cell
+        i += f"-r{n}"; y["id"] = i; x0 = cells.setdefault(i, y)
+    M = x0["measured"]; M["records"].append(int(n)); M["repeats"] += 1
+    for k, w in (("dates", c["date"]), ("runs", c["run_url"])):
+        if w not in M[k]: M[k].append(w)
+with open(sys.argv[3], "w") as o:
+    o.write("# InferenceX B200/B300/H200 end-to-end cells, sealed (SEAL_R5_BW.md). Settings only. Generated by make_cells_bw.py.\n")
+    yaml.safe_dump(list(cells.values()), o, sort_keys=False, width=4096)
+print(len(cells), "cells", sum(c["measured"]["repeats"] for c in cells.values()), "records")

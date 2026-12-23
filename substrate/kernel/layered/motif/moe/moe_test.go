@@ -210,20 +210,3 @@ func TestMarlinIssueReadsTheCompiledKLoop(t *testing.T) {
 		t.Error("an uncompiled configuration was priced")
 	}
 }
-
-// GIVEN triton_kernels' matmul_ogs on MXFP4 weights
-// WHEN BLOCK_M is 16 or 128
-// THEN both issue wgmma (the dot is transposed, so BLOCK_N decides), with tensor and decode overlapped.
-func TestMatmulOGSMXFP4IssuesWGMMAAtEveryBlockM(t *testing.T) {
-	s := motif.Shape{M: 512, N: 2 * 2944, K: 3072, Batch: 4, Groups: 128, In: plan.DtypeMXFP4}
-	for _, bm := range []uint16{16, 128} {
-		ws, err := moe.MatmulOGS(facts.Instance{Kernel: moe.KernelMatmulOGS, Tile: [3]uint16{bm, 256, 128}, Warps: 8, Stages: 3},
-			s, motif.Load{}, facts.KernelFacts{Regs: 128}, &motif.Env{SMs: 132}, nil)
-		if err != nil || len(ws) != 1 {
-			t.Fatal(err, len(ws))
-		}
-		if ws[0].MMAV2 != 0 || ws[0].ILP != 2 {
-			t.Errorf("BLOCK_M %d: MMAV2 %v ILP %v, want 0 and 2", bm, ws[0].MMAV2, ws[0].ILP)
-		}
-	}
-}

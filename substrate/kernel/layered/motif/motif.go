@@ -129,6 +129,9 @@ type Shape struct {
 	// grouped expert GEMM over a data-parallel group's dummy rows, kernel.Batch.GroupAlikeTokens;
 	// 0 elsewhere): the experts see M − Alike independent tokens and one pattern of Alike rows.
 	Alike int64
+	// Spread is how unevenly the experts are used, in thousandths (plan.PrimitiveShape.Spread; a grouped
+	// expert GEMM's, 0 is uniform).
+	Spread int64
 }
 
 // Load is what a context problem (attention) reads of the step's contexts: the exact totals and
