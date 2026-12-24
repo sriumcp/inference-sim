@@ -2,6 +2,7 @@ package kernelmodel
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,6 +97,8 @@ func eachEntry(p *plan.PoolPlan, role string, f func(l *plan.LoweredLayer)) int 
 // by itself. A synchronous scheduler (Async false) runs the chain and the update in series with the
 // device, so no step gets cheaper and a full-graph decode dearer; a plan with no host actions is refused.
 func TestEachHostActionCountMovesTheLayeredPrice(t *testing.T) {
+	t.Setenv("BLIS_CATALOG", layeredtest.UniformCatalog(t))
+	t.Setenv("BLIS_REGISTRY", layeredtest.Round3Registry(t)) // a θ without the optional host terms
 	pw := strings.Replace(minimaxScenarioDoc, "block_size: 64,", "block_size: 64, compilation_config: {cudagraph_mode: PIECEWISE},", 1)
 	mm := openMiniMaxLayered(t, pw, nil)
 	gpt := openDSV4(t, strings.ReplaceAll(layeredScenarioDoc, "TP", "1"))
@@ -183,6 +186,8 @@ func TestEachHostActionCountMovesTheLayeredPrice(t *testing.T) {
 // host-bound decode costs more (Eager); and rows built for another architecture are not priced
 // with sm_90's dispatch rules (KernelImpl.Arch).
 func TestEachForwardEntryFieldMovesTheLayeredPrice(t *testing.T) {
+	t.Setenv("BLIS_CATALOG", layeredtest.UniformCatalog(t))
+	t.Setenv("BLIS_REGISTRY", layeredtest.Round3Registry(t)) // a θ without the optional host terms
 	m := openDSV4(t, strings.ReplaceAll(layeredScenarioDoc, "TP", "2"))
 	steps := [][]ReqShape{uniformDecodes(1, 1000), uniformDecodes(64, 2000), prefills(2, 1024)}
 	base := mustPrice(t, m, nil, steps...)

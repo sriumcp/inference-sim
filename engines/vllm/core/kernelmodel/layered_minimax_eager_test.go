@@ -1,6 +1,7 @@
 package kernelmodel
 
 import (
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest"
 	"strings"
 	"testing"
 
@@ -16,6 +17,7 @@ import (
 // piecewise graph) prices the same as the plan with the terms removed, and a step above it, where the
 // prices more by at most the layers' counts at t_pyop and no less than those counts alone.
 func TestMiniMaxEagerStepPaysTheCustomOpsPython(t *testing.T) {
+	t.Setenv("BLIS_REGISTRY", layeredtest.Round3Registry(t)) // a θ without t_tok, t_pyelem, t_admit and t_frame
 	cases := []struct {
 		name string
 		doc  string

@@ -175,7 +175,13 @@ func (c *scoreCell) tritonKernelsEntry(t *translation) (score.Entry, bool) {
 	if n, _ := fmt.Sscanf(v, "%d.%d.", &maj, &min); c.Engine != "vllm" || !strings.HasPrefix(c.Model, "gpt-oss") || n != 2 || maj > 0 || min < 18 || min > 21 {
 		return score.Entry{}, false
 	}
-	if h := score.Text(c.Hardware); !strings.HasPrefix(h, "h100") && !strings.HasPrefix(h, "h200") || score.Text(c.Env["VLLM_MXFP4_USE_MARLIN"]) == "1" {
+	h := score.Text(c.Hardware)
+	if strings.HasPrefix(h, "b200") || strings.HasPrefix(h, "b300") || strings.HasPrefix(h, "gb") {
+		t.Engine[key] = "flashinfer-0.6.8"
+		return score.Entry{Key: "engine.flashinfer_experts", Run: "v" + v, BLIS: "flashinfer-0.6.8", Knob: "scenario engine." + key, Class: score.ClassExpressed,
+			Source: "vLLM source by release: requirements/cuda.txt flashinfer-python 0.6.8.post1 at v0.21.0, 0.6.11.post2 at v0.22.0"}, true
+	}
+	if !strings.HasPrefix(h, "h100") && !strings.HasPrefix(h, "h200") || score.Text(c.Env["VLLM_MXFP4_USE_MARLIN"]) == "1" {
 		return score.Entry{}, false
 	}
 	if min >= 20 {

@@ -87,6 +87,9 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 	}
 	s := motif.Shape{M: t, N: n, K: h, Batch: k, Groups: e, In: in, Out: out, Flags: g,
 		Alike: min(int64(c.GroupAlikeTokens), t), Spread: int64(l.Shape.Spread)}
+	if in == plan.DtypeMXFP4 && l.Shape.KVHeads <= 1 && l.Shape.Heads == TRTStepRate {
+		s.Flags |= mm.FlagStepRate
+	}
 	if ep := int64(l.Shape.KVHeads); ep > 1 {
 		if l.Shape.Heads != OwnTokens {
 			s.M = o.GroupTokens(c, int(ep))
@@ -146,6 +149,10 @@ const (
 	OAILibrary36        = 1
 	OAILibrary36Rebuild = 2
 )
+
+// TRTStepRate, in the Shape.Heads of an experts entry on the TRTLLM row, says the engine's release runs FlashInfer's tuned
+// configurations at the untuned rows' rate per step (moe.FlagStepRate).
+const TRTStepRate = 1
 
 func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
 	k, n, h, e := int64(l.Shape.M), int64(l.Shape.N), int64(l.Shape.K), int64(l.Shape.Experts)

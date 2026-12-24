@@ -64,6 +64,7 @@ func TestLayeredStepMatchesTheRound3Recipe(t *testing.T) {
 	t.Cleanup(func() { motifmoe.TritonMeasured = m3 })
 	kernelmodel.Round3MarlinIssue(t)
 	t.Setenv("BLIS_REGISTRY", layeredtest.Round3Registry(t))
+	t.Setenv("BLIS_CATALOG", layeredtest.UniformCatalog(t))
 	fx := r3.Load(t)
 	worst := 0.0
 	for _, cfg := range fx.Configs {

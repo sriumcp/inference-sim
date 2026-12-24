@@ -7,6 +7,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/trtform"
 )
 
 // GIVEN one batch through TRT-LLM's fused experts at 4-bit and 8-bit weights and activations
@@ -29,7 +30,36 @@ func TestTRTNVFP4ReadsFourBitWeightsAndIntermediates(t *testing.T) {
 		}
 	}
 	pairs := 1024.0 * 8
-	if saved := (eight[3].HBM - four[3].HBM) / pairs / 1536; saved < 2.8 || saved > 2.9 { // 4 bytes less 2 x 9/16
+	io := func(d plan.Dtype) float64 { return trtform.Experts[d][d].IO }                                                        // the forms' own factors on these bytes
+	if saved := (eight[3].HBM/io(plan.DtypeFP8) - four[3].HBM/io(plan.DtypeNVFP4)) / pairs / 1536; saved < 2.8 || saved > 2.9 { // 4 bytes less 2 x 9/16
 		t.Errorf("an intermediate element moves %g fewer bytes, want 2.875", saved)
+	}
+}
+
+// GIVEN a tuned launch of the MXFP4 experts and the same launch flagged as an older FlashInfer's WHEN both are costed
+// THEN the first pays no clocks per step, only the tensor pipe's work and the cost per work tile, the second the untuned
+// rows' rate, and nothing else differs.
+func TestTRTTunedRunsAtTheTensorPipe(t *testing.T) {
+	cost := func(flags uint32) []motif.Work {
+		s := motif.Shape{M: 16, N: 2880, K: 2880, Batch: 4, Groups: 128, In: plan.DtypeMXFP4, Out: plan.DtypeBF16, Flags: flags}
+		w, err := TRTLLM(facts.Instance{Tile: [3]uint16{128, 8, 256}, Algo: TRTTuned}, s, motif.Load{}, facts.KernelFacts{}, &motif.Env{SMs: 148}, nil)
+		if err != nil || len(w) != 4 {
+			t.Fatalf("%d launches, %v", len(w), err)
+		}
+		return w
+	}
+	form := trtform.Experts[plan.DtypeMXFP4][plan.DtypeBF16]
+	limit, rate := cost(0), cost(FlagStepRate)
+	for i := 1; i <= 2; i++ {
+		if limit[i].Clocks != form.CTA || limit[i].TCBF16 <= 0 {
+			t.Errorf("GEMM %d: %g clocks and %g tensor operations, want %g and some", i, limit[i].Clocks, limit[i].TCBF16, form.CTA)
+		}
+		if want := form.CTA + 2880/16*form.Step; math.Abs(rate[i].Clocks-want) > 1e-9 {
+			t.Errorf("GEMM %d of the older release: %g clocks, want %g", i, rate[i].Clocks, want)
+		}
+		rate[i].Clocks = limit[i].Clocks
+		if rate[i] != limit[i] {
+			t.Errorf("GEMM %d differs in more than its clocks", i)
+		}
 	}
 }

@@ -64,7 +64,10 @@ func TRTLLM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	}
 	tiles, active, sms, graph := r.Tiles(n), r.Active(), float64(env.SMs), motifs.Graph(&s)
 	step := rate.Step
-	if n > 32 && inst.Algo != TRTTuned {
+	switch {
+	case inst.Algo == TRTTuned && s.Flags&FlagStepRate == 0:
+		step = 0 // the tensor pipe bounds it, below
+	case inst.Algo != TRTTuned && n > 32:
 		step *= rate.Wide
 	}
 	head := motif.NewWork()
@@ -92,6 +95,6 @@ func TRTLLM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	// The intermediate rows written and read, the output rows written and gathered.
 	tail := motif.NewWork()
 	tail.Grid, tail.Units, tail.Occ, tail.Graph = sms, sms, 1, graph
-	tail.HBM = r.LocalPairs() * (float64(s.K*3*bf16) + float64(s.N)*inter)
+	tail.HBM = rate.IO * r.LocalPairs() * (float64(s.K*3*bf16) + float64(s.N)*inter)
 	return append(dst, tail), nil
 }

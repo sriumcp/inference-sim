@@ -57,17 +57,19 @@ func committed(t *testing.T) []*coefficient.Set {
 	return nil
 }
 
-// committedV0 is the committed H200 θ without t_frame (PREREG3 amendment 4's variant V0).
+// committedV0 is the committed H200 θ without its optional host terms (PREREG3 amendment 4's variant V0).
 func committedV0(t *testing.T) []*coefficient.Set {
 	t.Helper()
 	s := clone(committed(t)[0])
-	s.Coefficients = slices.DeleteFunc(s.Coefficients, func(e coefficient.Entry) bool { return e.Name == "t_frame" })
+	s.Coefficients = slices.DeleteFunc(s.Coefficients, func(e coefficient.Entry) bool {
+		return slices.Contains([]string{"t_frame", "t_tok", "t_pyelem", "t_admit"}, e.Name)
+	})
 	return []*coefficient.Set{s}
 }
 
 // The committed θ (h200-r12m) is the round-3 θ of record, term by term: exp(theta) in SI, to within
 // the rounding of the unit conversion (a few ulp), with each term's scope; except eps_mma2 (its
-// evidence states the refit) and the two optional host terms t_frame and t_admit, which the record
+// evidence states the refit) and the four optional host terms t_frame, t_tok, t_pyelem and t_admit, which the record
 // does not have.
 const committedEpsMMA2 = 0.502
 
@@ -117,8 +119,8 @@ func TestCommittedThetaIsTheRound3Record(t *testing.T) {
 			t.Errorf("%s = %.17g, the record's exp(%v) = %.17g", term.Name(), got, logv, want)
 		}
 	}
-	if len(th.Origins()) != len(required)+2 {
-		t.Errorf("%d origins for %d required terms and 2 optional ones", len(th.Origins()), len(required))
+	if len(th.Origins()) != len(required)+4 {
+		t.Errorf("%d origins for %d required terms and 4 optional ones", len(th.Origins()), len(required))
 	}
 }
 
@@ -383,9 +385,9 @@ func TestTFrameIsOptionalAndOnlyAnOverlaySuppliesIt(t *testing.T) {
 	}
 }
 
-// GIVEN the embedded θ and the same θ with the tokenizer-prior overlay
+// GIVEN the embedded θ without its optional host terms and the same θ with the tokenizer-prior overlay
 // WHEN each is resolved for H200
-// THEN t_tok and t_pyelem are optional HostCPU terms: the embedded θ resolves without them, the
+// THEN t_tok and t_pyelem are optional HostCPU terms: a θ resolves without them, the
 // overlay resolves them in SI (2 us per token, 0.022 us per pass) inside their stated bands, every
 // other term is unchanged, and an entry without a host_cpu scope is refused.
 func TestTokenizerTermsAreOptionalHostTermsOnlyAnOverlaySupplies(t *testing.T) {

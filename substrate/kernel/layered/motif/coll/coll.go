@@ -30,6 +30,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/trtform"
 )
 
 // The kernels.
@@ -221,6 +222,11 @@ func FusedARNorm(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.Kerne
 		w.LinkBytes, w.LinkSteps = ratio(2*(n-1), S, n), stepsTwoShotPush
 	default:
 		return dst, fmt.Errorf("fused all-reduce+norm: algorithm %d", inst.Algo)
+	}
+	if env.Chip != nil {
+		if major, ok := env.Chip.CapabilityMajor(); ok && major == 10 {
+			w.LinkSteps += trtform.FusedWait
+		}
 	}
 	w.L2 = w.HBM
 	w.CC = float64(fiCC*s.M*s.N) / float64(sms)

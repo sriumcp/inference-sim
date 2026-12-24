@@ -128,6 +128,9 @@ func gptOssLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	if moe == rowOAIMoE {
 		library = oaiLibrary[f.eng.VLLMBuild]
 	}
+	if moe == rowTRTLLMMoE && f.eng.VLLMBuild == engineconfig.BuildFlashInfer068 {
+		library = 1 // op/forward/experts TRTStepRate
+	}
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: (hq + 2*hk) * d, K: H, Format: bf16Format}, false, false)
 	entry(i, plan.RoleRotary, rowInductor, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d}, false, false)
 	entry(i, plan.RoleKVWrite, rowKVWrite, plan.PrimitiveShape{KVHeads: hk, HeadDim: d, Format: bf16Format}, false, false)
@@ -348,7 +351,9 @@ func (f *forwardBuilder) fp8BlockLinearRow(n, k int) (forwardRow, error) {
 		return forwardRow{}, err
 	}
 	r := rowScaledMM
-	switch fp8BlockLinearKernel(dg, fi, n%64 == 0 && k%128 == 0) {
+	// FlashInfer's kernel needs compute capability 9.0 exactly (is_device_capability(90),
+	// vllm/utils/flashinfer.py:915-921, v0.24.0).
+	switch fp8BlockLinearKernel(dg, fi && !computeCapability10(f.arch), n%64 == 0 && k%128 == 0) {
 	case FP8LinearFlashInferDeepGEMM:
 		r = rowFP8Linear
 	case FP8LinearDeepGEMM:

@@ -1,6 +1,7 @@
 package kernelmodel
 
 import (
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +29,7 @@ func usDur(us float64) time.Duration { return time.Duration(us*1e3 + 0.5) }
 // t_pyelem per token, its Delay stays today's, both scale linearly in the prompt, and
 // AdmissionOverhead is the demand's total.
 func TestLayeredAdmissionIsCountsTimesTheTokenizerTerms(t *testing.T) {
+	t.Setenv("BLIS_REGISTRY", layeredtest.Round3Registry(t)) // a θ without t_tok, t_pyelem, t_admit and t_frame
 	std := strings.Replace(minimaxScenarioDoc, "pricing: {core: layered}\n", "", 1)
 	if std == minimaxScenarioDoc {
 		t.Fatal("the standard-core variant did not apply")
@@ -78,6 +80,7 @@ func TestLayeredAdmissionIsCountsTimesTheTokenizerTerms(t *testing.T) {
 // THEN that count alone moves its part in proportion (Encode the worker-held encode, Serial the
 // interpreter-held passes), and a plan stating no encode leaves the price to today's core.
 func TestEachAdmissionCountMovesTheLayeredAdmissionPrice(t *testing.T) {
+	t.Setenv("BLIS_REGISTRY", layeredtest.Round3Registry(t)) // a θ without t_tok, t_pyelem, t_admit and t_frame
 	m := openMiniMaxLayered(t, minimaxScenarioDoc, []string{tokPriorOverlay})
 	low := m.Lowered()
 	priceOf := func(a func(*plan.AdmissionCounts)) (time.Duration, time.Duration, bool) {
@@ -109,6 +112,7 @@ func TestEachAdmissionCountMovesTheLayeredAdmissionPrice(t *testing.T) {
 // THEN its Delay is t_admit at every prompt length, its Service stays today's, the total agrees, and today's core does not
 // move.
 func TestLayeredAdmissionDelayIsThetasWhereItStatesOne(t *testing.T) {
+	t.Setenv("BLIS_REGISTRY", layeredtest.Round3Registry(t)) // a θ without t_tok, t_pyelem, t_admit and t_frame
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "coefficients", "layered"), 0o755); err != nil {
 		t.Fatal(err)

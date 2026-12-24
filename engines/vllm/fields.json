@@ -18245,6 +18245,7 @@
           "core/engineconfig/builds_test.go",
           "core/engineconfig/testdata/build-only/pr-71223.yaml",
           "core/engineconfig/testdata/build-only/pr-72024.yaml",
+          "core/engineconfig/testdata/build-only/flashinfer-0.6.8.yaml",
           "core/engineconfig/testdata/build-only/minimax-m2-v0.22.yaml",
           "core/engineconfig/testdata/build-only/minimax-m2-v0.25.yaml",
           "core/engineconfig/testdata/build-only/triton-kernels-v3.6.0-rebuild.yaml",
@@ -18257,6 +18258,7 @@
       "value_classes": {
         "type": "enumerated",
         "values": [
+          "flashinfer-0.6.8",
           "minimax-m2-v0.22",
           "minimax-m2-v0.25",
           "pr-71223",
@@ -18265,6 +18267,7 @@
           "triton-kernels-v3.6.0-rebuild"
         ],
         "covered": [
+          "flashinfer-0.6.8",
           "minimax-m2-v0.22",
           "minimax-m2-v0.25",
           "pr-71223",

@@ -586,3 +586,46 @@ already open, so the result is labelled after opening, no refit. We expect the I
 | all 116 | 7.2/15.5/8.5/7.8 | 5.6/4.0/4.0/3.9 |
 
 Signed ITL error of the 4-bit setups at 4, 8, 16, 32, 64, 128 users: -2, +6, +14, +24, +37, +29 before; -4, -0, +2, +2, +4, +4 now. **The expectation holds.**
+
+## Amendment NN (2026-12-24): the front end's work per prompt token, declared before it is applied
+
+**State.** At 1,024-token prompts the source-derived core's first-token time is right to a few ms. At 8,192 it is short by about the same time at every load: gpt-oss-120b on H100 4, 10 and 20 ms on 2, 4 and 8 GPUs; on B200 8, 14, 13
+and 30 ms on 1, 2, 4 and 8. The time does not shrink with more GPUs, so it is not GPU work. The core still charged the registry's 0.35 us per prompt token, a guess for ordinary text and one pass.
+
+**What the source says.** vLLM encodes the prompt text once and passes over its ids four times (`hostAdmission`). It also decodes the prompt when the first token goes out: `DecodeStream(ids=prompt_token_ids)`
+(`vllm/v1/engine/detokenizer.py:183-186` at v0.22.0). The benchmark client sends decoded random ids, which cost more per token to encode than ordinary text.
+
+**The price, no benchmark speed used.** `e2e/tokenizer_cost.py` times both passes on one core for four public tokenizers: the client's text costs 1.21, 1.56, 1.19 and 1.53 times ordinary text (median 1.37), the detokenizer 0.25, 0.19,
+0.17 and 0.18 times (median 0.185). The registry's pass over ordinary text on these servers is 1.40 us per token. So `t_tok` = 1.40 x (1.37 + 0.185) = **2.18 us per token**, and `t_pyelem` stays at its prior, 0.022 us. The fixed
+delay `t_admit` was the residual at 1,024 tokens, so it falls by what those prompts now pay, 950 x (2.18 + 0.088 - 0.35) us = 1.8 ms: 7,230 us on B200, 6,980 on H200 and H100, 2,530 on B300 (0.35 x B200's, as before).
+
+**What is declared.** The values are applied as they are to every vLLM setup, whatever they do to the errors. The speeds are open, so: after opening, no refit. We expect the first-token error at 8,192 tokens to fall for gpt-oss-120b and
+MiniMax-M2.5, and to rise for DeepSeek-V4-Pro, whose prefill is already priced too slow.
+
+**Kernel form, same amendment.** The fused experts' traffic over the token rows was fixed at the bytes the source names. Left free on the same B200 kernel rows (`theta/family_bw/fit/trt4.py`) it is 2.68 for MXFP4 weights and 0.35 for
+fp8, and 1.04 (kept at 1) for MXFP4 with fp8 activations. gpt-oss-120b's form falls from 7.2 to 6.4% on B200 and, not fitted, from 8.7, 7.6 and 8.4 to 6.4, 5.9 and 7.3% on B300, GB200 and GB300. No end-to-end speed enters it.
+
+**Result.** gpt-oss-120b, B200, 8,192-token prompts, first-token error on 1, 2, 4 and 8 GPUs: 8.0, 16.6, 17.9 and 45.3% before; 3.5, 3.2, 1.8 and 29.0% now (13 setups). MiniMax-M2.5 on 2 GPUs 20.7 to 16.7, on 4 7.9 to 6.0. DeepSeek-V4-Pro
+rises on 4 GPUs from 6.6 to 11.1, as expected.
+
+## Amendment OO (2026-12-24): two numbers no kernel table can give, a small refit declared before it is fitted
+
+**State.** vLLM v0.22 and later on Blackwell, gpt-oss-120b: decode steps are 6 to 20% too slow on 1 to 4 GPUs, and MiniMax-M2.5 5 to 9% too fast on 4 and 8. Two things in the source have no public timing. (1) FlashInfer's autotuner
+runs at start-up on rank 0 from v0.22.0 and its choice is broadcast; every public kernel row times the untuned kernel. (2) In a fused all-reduce each GPU waits for the slowest; the public rows time GPUs that arrive together.
+
+**What is fitted.** On capability 10, vLLM v0.22 and later: `tuned`, a factor on the experts' clocks per step for MXFP4 weights with bf16 activations, and `wait`, extra link round trips per fused all-reduce. Both are fitted together, by
+least squares on the log error of ITL and TPOT, on the gpt-oss-120b B200 v0.22.0 setups at 4 and 8 users with 1, 2 and 4 GPUs (12 setups). **What is checked.** Every other setup of v0.22 and later on B200 and B300: other loads,
+8 GPUs, MiniMax-M2.5 in fp8 and 4-bit, DeepSeek-V4-Pro. The two numbers are kept only if the median ITL error over the checked setups falls. The result carries the label "small refit".
+
+**Result.** `tuned` came out at zero: the closer the factor to 0, the smaller the error on the 12 setups (ITL/TPOT rms 10.8% at 1, 5.0% at 0.5, 3.6% at 0.3, 2.7% at 0.1 and at 0.01). At zero nothing is left but the tensor pipe's datasheet rate
+and the cost per work tile, so it is a rule, not a number: a tuned configuration runs at the chip's rated limit. With it `wait` is **0.64** round trips (parabola through 0, 0.5 and 1), about 1 us per fused all-reduce. On the 79 checked
+setups the median error on ITL/TPOT/throughput falls from 4.5/4.7/4.8 at `wait` 0 to 4.0/4.0/3.9 at 0.5 and 3.7/3.4/3.1 at 1, so it is kept, at the fitted 0.64. v0.21.0 runs an older FlashInfer (0.6.8.post1, v0.22.0 has 0.6.11.post2);
+its setups on 2 to 8 GPUs agree with the untuned rate and not with the limit, so the build `flashinfer-0.6.8` keeps the rate. That choice was made on the v0.21.0 speeds.
+
+**The same number on Hopper, declared before it is fitted.** `wait` on compute capability 9: parabola through 0, 0.5 and 1 round trips on the log errors of ITL and TPOT, on the H200 gpt-oss-120b v0.22.0 setups at 4 and 8 users with more
+than one GPU. Checked on the other H200 setups and on all of H100, which is not fitted. Kept only if the median ITL error over the checked setups falls.
+
+**Result on Hopper: no wait.** The parabola's minimum is at -0.48, below zero, so `wait` stays 0 on compute capability 9. The six H200 setups are already at 0.7% on ITL and 0.6% on TPOT.
+
+**`t_admit`, refitted by its own rule.** The fixed delay is the median, over the family's gpt-oss-120b setups with 1,024-token prompts at 4 and 8 users, of measured TTFT less the prediction without it. Kernel prices have changed since it was
+fitted, so the rule is run again: 13.5 ms on H200 (14 records, was 8.8), 9.6 ms on B200 (16 records, was 9.05). H100 takes H200's and B300 0.35 of B200's, 3.35 ms, as before; neither is fitted. H100's own median would be 10.2 ms.

@@ -137,6 +137,9 @@ func TestCollectivesMatchRound3(t *testing.T) {
 			T, graph := int(l.Key[0]), l.Key[1] == 1
 			switch {
 			case strings.HasSuffix(l.Op, "/ar_norm"):
+				if c.TP == 2 && int64(T)*int64(hidden)*2 > 32*mib {
+					continue // round 3 priced the one-shot kernel at every size; vLLM runs the two-shot one here
+				}
 				probs, err = f.lo.Counts(f.arNorm, counts(T, 1, graph), nil)
 				mult = 2
 			case l.Op == "head/embedding":

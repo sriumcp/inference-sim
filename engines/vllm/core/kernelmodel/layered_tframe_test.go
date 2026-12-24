@@ -1,6 +1,7 @@
 package kernelmodel
 
 import (
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest"
 	"math"
 	"os"
 	"path/filepath"
@@ -9,7 +10,6 @@ import (
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
-	"github.com/inference-sim/inference-sim/substrate/load"
 )
 
 // v1TFrameOverlay is PREREG3 amendment 4's variant V1: the registry overlay holding t_frame.
@@ -21,7 +21,9 @@ func openMiniMaxLayered(t *testing.T, doc string, overlays []string) *Model {
 	if err := os.WriteFile(filepath.Join(dir, "s.yaml"), []byte(doc), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	d, err := OpenData(load.Options{RegistryOverlays: overlays})
+	o := DataOptions()
+	o.RegistryOverlays = overlays
+	d, err := OpenData(o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,6 +52,7 @@ func hasOrigin(os []kernel.CoefficientOrigin, name, set string) bool {
 // attention split ops' frames, prices lower under V1 by exactly the plan's frames times
 // (t_pyop - t_frame); and only V1's kernel provenance names t_frame from h200-tframe.
 func TestLayeredTFrameVariantIsSelectedByTheOverlay(t *testing.T) {
+	t.Setenv("BLIS_REGISTRY", layeredtest.Round3Registry(t)) // a θ without the optional host terms
 	v0 := openMiniMaxLayered(t, minimaxScenarioDoc, nil)
 	v1 := openMiniMaxLayered(t, minimaxScenarioDoc, []string{v1TFrameOverlay})
 	decode := make([]kernel.ReqShape, 8)

@@ -16,6 +16,7 @@ package allreduce
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
@@ -28,51 +29,58 @@ import (
 
 const mib = 1 << 20
 
-// fusedMax is the FlashInfer AR+RMSNorm fusion's ceiling in bytes on sm90 by group
-// (vllm/config/vllm.py:232-255,3017-3037; compilation/passes/fusion/allreduce_rms_fusion.py:996-1001,
-// 1093-1105 @3b3ffc97). A group it does not name is never fused.
-func fusedMax(n int64) int64 {
-	switch n {
-	case 2:
-		return 64 * mib
-	case 4:
-		return 2 * mib
-	case 8:
-		return mib / 2
-	}
-	return 0
+// limits are vLLM's all-reduce ceilings on one compute capability, in KiB by group; a group a table does not
+// name never takes that path.
+type limits struct {
+	// fused is FlashInfer's all-reduce+RMSNorm fusion, oneShot the part of it that runs the one-shot kernel
+	// (compilation/passes/fusion/allreduce_rms_fusion.py:66-107 at v0.22.0).
+	fused, oneShot map[int64]int64
+	// custom and symm are custom all-reduce's and torch symmetric memory's (device_communicators/
+	// all_reduce_utils.py:31-71 at v0.22.0), multimem the groups torch runs multimem_all_reduce_ for (symm_mem.py:25-30).
+	custom, symm map[int64]int64
+	multimem     map[int64]bool
 }
 
-// customMax is custom AR's ceiling with symmetric memory up: min(table[n], 8 MiB)
-// (device_communicators/custom_all_reduce.py:141,249-263, all_reduce_utils.py:31-37 @3b3ffc97).
-func customMax(n int64) int64 {
-	var t int64
-	switch n {
-	case 2:
-		t = 64 * mib
-	case 4:
-		t = 32 * mib
-	case 6:
-		t = mib / 2
-	case 8:
-		t = mib / 4
+const kib, mibK = 1 << 10, 1 << 10
+
+var (
+	limits90 = limits{
+		fused:    map[int64]int64{2: 64 * mibK, 4: 2 * mibK, 8: mibK / 2},
+		oneShot:  map[int64]int64{2: 32 * mibK, 4: 2 * mibK, 8: mibK / 2},
+		custom:   map[int64]int64{2: 64 * mibK, 4: 32 * mibK, 6: mibK / 2, 8: mibK / 4},
+		symm:     map[int64]int64{2: 64 * mibK, 4: 32 * mibK, 6: 64 * mibK, 8: 64 * mibK},
+		multimem: map[int64]bool{4: true, 6: true, 8: true},
 	}
-	return min(t, 8*mib)
+	limits100 = limits{
+		fused:    map[int64]int64{2: 64 * mibK, 4: 32 * mibK, 8: mibK},
+		oneShot:  map[int64]int64{2: 32 * mibK, 4: 4 * mibK, 8: mibK},
+		custom:   map[int64]int64{2: 2 * mibK, 4: 2 * mibK, 6: mibK, 8: mibK},
+		symm:     map[int64]int64{2: 8 * mibK, 4: 32 * mibK, 6: 128 * mibK, 8: 128 * mibK},
+		multimem: map[int64]bool{6: true, 8: true},
+	}
+	limits103 = limits{
+		fused:    map[int64]int64{2: 64 * mibK, 4: 64 * mibK, 8: 2 * mibK},
+		oneShot:  map[int64]int64{2: 32 * mibK, 4: 4 * mibK, 8: 2 * mibK},
+		custom:   map[int64]int64{2: 4 * mibK, 4: 4 * mibK, 6: 8 * mibK, 8: 4 * mibK},
+		symm:     map[int64]int64{2: 4 * mibK, 4: 32 * mibK, 6: 32 * mibK, 8: 64 * mibK},
+		multimem: map[int64]bool{6: true, 8: true},
+	}
+)
+
+// limitsOf is the ceilings of a row's architecture; one vLLM has no table for takes sm_90's.
+func limitsOf(arch string) *limits {
+	switch {
+	case strings.HasPrefix(arch, "sm_103"):
+		return &limits103
+	case strings.HasPrefix(arch, "sm_100"):
+		return &limits100
+	}
+	return &limits90
 }
 
-// symmMax is torch symmetric memory's ceiling on sm90 (all_reduce_utils.py:58-64 @3b3ffc97).
-func symmMax(n int64) int64 {
-	switch n {
-	case 2, 6, 8:
-		return 64 * mib
-	case 4:
-		return 32 * mib
-	}
-	return 0
-}
-
-// multimem: groups torch runs multimem_all_reduce_ for on sm90 (symm_mem.py:25-29 @3b3ffc97).
-func multimem(n int64) bool { return n == 4 || n == 6 || n == 8 }
+// customMax is custom all-reduce's ceiling with symmetric memory up: min(table[n], 8 MiB)
+// (custom_all_reduce.py:116-133 at v0.22.0).
+func (l *limits) customMax(n int64) int64 { return min(l.custom[n]*kib, 8*mib) }
 
 // Launch constants of the kernels' host code (integers).
 const (
@@ -96,22 +104,23 @@ const (
 	NCCL
 )
 
-// Choose is CudaCommunicator.all_reduce's backend for S bytes of dtype over n ranks
+// Choose is CudaCommunicator.all_reduce's backend on architecture arch for S bytes of dtype over n ranks
 // (cuda_communicator.py:399-483 @3b3ffc97): custom AR below its ceiling and 16-B aligned, torch
 // symmetric memory for bf16 to its ceiling and 4-B aligned, else pynccl.
-func Choose(S, n int64, dtype plan.Dtype) Backend {
-	if S < customMax(n) && S%customAlign == 0 {
+func Choose(arch string, S, n int64, dtype plan.Dtype) Backend {
+	l := limitsOf(arch)
+	if S < l.customMax(n) && S%customAlign == 0 {
 		return Custom
 	}
-	if dtype == plan.DtypeBF16 && S%symmAlign == 0 && S <= symmMax(n) {
+	if dtype == plan.DtypeBF16 && S%symmAlign == 0 && S <= l.symm[n]*kib {
 		return Symm
 	}
 	return NCCL
 }
 
 // Fused is whether the fusion pass folds the all-reduce and the following add+RMSNorm into
-// FlashInfer's kernel.
-func Fused(S, n int64) bool { return n > 1 && S <= fusedMax(n) }
+// FlashInfer's kernel on architecture arch.
+func Fused(arch string, S, n int64) bool { return n > 1 && S <= limitsOf(arch).fused[n]*kib }
 
 // Rule is vLLM's all-reduce rule for a collective problem.
 func Rule(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
@@ -129,10 +138,14 @@ func Rule(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
 		return choice(facts.Instance{Kernel: coll.KernelAddRMSNorm})
 	case n <= 1:
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (vllm all-reduce): an all-reduce over %d ranks runs no kernel", n)
-	case norm && Fused(S, n):
-		return choice(facts.Instance{Kernel: coll.KernelFusedARNorm})
+	case norm && Fused(q.Row.Arch, S, n):
+		f := facts.Instance{Kernel: coll.KernelFusedARNorm}
+		if S > limitsOf(q.Row.Arch).oneShot[n]*kib {
+			f.Algo = coll.AlgoTwoShot
+		}
+		return choice(f)
 	}
-	switch Choose(S, n, s.In) {
+	switch Choose(q.Row.Arch, S, n, s.In) {
 	case Custom: // custom_all_reduce.cuh: 1-stage for 2 ranks or small messages
 		a := coll.AlgoTwoStage
 		if n == 2 || (n <= 4 && S < oneStageSmall4) || (n <= 8 && S < oneStageSmall8) {
@@ -140,7 +153,7 @@ func Rule(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
 		}
 		return choice(facts.Instance{Kernel: coll.KernelCustomAR, Algo: a})
 	case Symm:
-		if multimem(n) {
+		if limitsOf(q.Row.Arch).multimem[n] {
 			ctas := min(multimemMaxCTAs, max(1, (S/bf16ElementBytes+n*multimemPerCTA*multimemPerVec-1)/(n*multimemPerCTA*multimemPerVec)))
 			return choice(facts.Instance{Kernel: coll.KernelSymmAR, Algo: coll.AlgoMultimem, Split: uint16(ctas)})
 		}

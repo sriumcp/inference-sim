@@ -14,7 +14,12 @@ import (
 
 func choose(t *testing.T, n int32, S int64, flags uint32) facts.Instance {
 	t.Helper()
-	q := &dispatch.Query{Row: facts.Row{Library: "flashinfer", Variant: "trtllm_allreduce_fusion", Arch: "sm_90a"},
+	return chooseOn(t, "sm_90a", n, S, flags)
+}
+
+func chooseOn(t *testing.T, arch string, n int32, S int64, flags uint32) facts.Instance {
+	t.Helper()
+	q := &dispatch.Query{Row: facts.Row{Library: "flashinfer", Variant: "trtllm_allreduce_fusion", Arch: arch},
 		Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemCollective, Shape: motif.Shape{In: plan.DtypeBF16, Flags: flags | motifs.FlagGraph,
 			Coll: motif.Collective{Group: n, Bytes: S}}}, Ctx: dispatch.Ctx{SMs: 132}}
 	c, err := allreduce.Rule(q, nil)
@@ -82,6 +87,41 @@ func TestBelowTheBackend(t *testing.T) {
 		in := choose(t, 8, c.S, 0)
 		if in.Kernel != coll.KernelSymmAR || in.Algo != coll.AlgoMultimem || in.Split != c.ctas {
 			t.Errorf("8 ranks %d B: %+v, want multimem with %d CTAs", c.S, in, c.ctas)
+		}
+	}
+}
+
+// GIVEN the same messages on compute capability 10.0 and 10.3, whose ceilings vLLM states apart (allreduce_rms_fusion.py
+// and all_reduce_utils.py at v0.22.0)
+// WHEN the rule chooses
+// THEN the fusion reaches 32 and 64 MiB on 4 ranks and 1 and 2 on 8, two-shot above the one-shot ceilings, custom AR ends
+// at 2 and 4 MiB on 4 ranks, and symmetric memory runs two-shot on 4 ranks and multimem on 8.
+func TestCeilingsFollowTheArchitecture(t *testing.T) {
+	fused, norm := coll.KernelFusedARNorm, coll.FlagNorm
+	for _, c := range []struct {
+		arch  string
+		n     int32
+		S     int64
+		flags uint32
+		want  facts.KernelID
+		algo  uint8
+	}{
+		{"sm_90a", 2, 32 * mib, norm, fused, 0},
+		{"sm_90a", 2, 32*mib + 16, norm, fused, coll.AlgoTwoShot},
+		{"sm_100a", 4, 4 * mib, norm, fused, 0},
+		{"sm_100a", 4, 4*mib + 16, norm, fused, coll.AlgoTwoShot},
+		{"sm_100a", 4, 32*mib + 16, norm, coll.KernelNCCL, 0},
+		{"sm_100a", 8, mib, norm, fused, 0},
+		{"sm_100a", 8, mib + 16, norm, coll.KernelSymmAR, coll.AlgoMultimem},
+		{"sm_100a", 4, 2 * mib, 0, coll.KernelSymmAR, coll.AlgoTwoShot},
+		{"sm_103a", 4, 64 * mib, norm, fused, coll.AlgoTwoShot},
+		{"sm_103a", 8, 2 * mib, norm, fused, 0},
+		{"sm_103a", 4, 4*mib - 16, 0, coll.KernelCustomAR, coll.AlgoTwoStage},
+		{"sm_103a", 8, 64 * mib, 0, coll.KernelSymmAR, coll.AlgoMultimem},
+	} {
+		got := chooseOn(t, c.arch, c.n, c.S, c.flags)
+		if got.Kernel != c.want || c.want != coll.KernelNCCL && uint8(got.Algo) != c.algo {
+			t.Errorf("%s n %d S %d flags %#x: kernel %d algo %d, want %d and %d", c.arch, c.n, c.S, c.flags, got.Kernel, got.Algo, c.want, c.algo)
 		}
 	}
 }

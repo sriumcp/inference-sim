@@ -130,7 +130,10 @@ func SwapAB(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 // DeepGEMM is KernelFP8DeepGEMM for the same Shape: tiles ceil(M/BM) x ceil(N/BN); ilp the math
 // warp-groups (num_math_threads / 128: 1 for BM <= 64, else 2; deepgemm_fp8_block.py, DeepGEMM
 // sm90.hpp:192); a cluster along N multicasts A (kIsTMAMulticastOnA), along M multicasts B.
-func DeepGEMM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
+//
+// On compute capability 10 the kernel reads exponent-only scales, four to a word, so every call first
+// repacks the activation's fp32 scales (packScales); the weight's are packed once, when it is loaded.
+func DeepGEMM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	m, n, k, err := fp8Shape(&s)
 	if err != nil {
 		return dst, err
@@ -150,8 +153,45 @@ func DeepGEMM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFa
 	if bm > 64 {
 		ilp = 2
 	}
+	if env != nil && env.Chip != nil {
+		if major, ok := env.Chip.CapabilityMajor(); ok && major == 10 {
+			dst = packScales(m, motifs.Cdiv(k, FP8BK), &s, dst)
+		}
+	}
 	tiles := motifs.Cdiv(m, bm) * motifs.Cdiv(n, bn)
 	return append(dst, fp8Main(tiles, bm, bn, motifs.Cdiv(k, FP8BK), mcA, mcB, ilp, m, n, fp8U2(m, n, k), int64(inst.Stages), &s)), nil
+}
+
+// The launch of DeepGEMM's pack_fp32_into_ue8m0 (csrc/jit_kernels/impls/smxx_layout.hpp:233-262@891d57b,
+// DeepGEMM): blocks of 128 rows by 16 packed words, 512 threads. Rows that are no multiple of 4 leave the
+// column-major scales unaligned, and PyTorch does the work instead (:155-184: a shift, a cast, a fill
+// and two copies).
+const (
+	packRows, packWords, packThreads = 128, 16, 512
+	packAlign                        = 4
+	packTorchLaunches                = 5
+)
+
+// packScales appends the repacking of m rows of g fp32 scales.
+func packScales(m, g int64, s *motif.Shape, dst []motif.Work) []motif.Work {
+	words := motifs.Cdiv(g, 4)
+	w := motif.NewWork()
+	w.Graph = motifs.Graph(s)
+	if m%packAlign == 0 || m == 1 {
+		grid := motifs.Cdiv(m, packRows) * motifs.Cdiv(words, packWords)
+		w.Grid, w.Units, w.Occ = float64(grid), float64(grid), residentThreads/packThreads
+		w.HBM = float64(scaleBytes * m * (g + words))
+		w.L2, w.Dep = w.HBM, 1
+		return append(dst, w)
+	}
+	w.Grid = float64(max(motifs.Cdiv(m*g, 512), 1)) // one 128-thread, 4-element block per 512 scales
+	w.Units, w.Occ = w.Grid, 16
+	w.HBM = float64(scaleBytes * m * g)
+	w.L2, w.Dep = w.HBM, 1
+	for range packTorchLaunches {
+		dst = append(dst, w)
+	}
+	return dst
 }
 
 // Blockwise is KernelFP8Blockwise for Shape {M tokens, N, K, In fp8, Out bf16, Flags FlagGraph |

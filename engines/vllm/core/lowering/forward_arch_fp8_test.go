@@ -30,3 +30,26 @@ func TestTheBlockFP8CUTLASSLinearOfThePerChannelSizeIsRefused(t *testing.T) {
 		t.Fatalf("DeepGEMM depth 16384: %v, %v", r, err)
 	}
 }
+
+// GIVEN the block-FP8 linear's kernel choice with FlashInfer's block-scale GEMM and DeepGEMM both on
+// WHEN the chip is compute capability 9 or 10
+// THEN capability 9 runs FlashInfer's kernel for some batch sizes and capability 10, where that kernel does not exist
+// (vllm/utils/flashinfer.py is_device_capability(90)), runs DeepGEMM alone.
+func TestBlackwellBlockFP8LinearRunsDeepGEMMAlone(t *testing.T) {
+	row := func(arch string) forwardRow {
+		f := &forwardBuilder{arch: arch}
+		r, err := f.fp8BlockLinearRow(4096, 3072)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	for _, arch := range []string{"sm_100a", "sm_103a"} {
+		if r := row(arch); r != rowDeepGEMM {
+			t.Errorf("%s: %v, want DeepGEMM", arch, r)
+		}
+	}
+	if r := row("sm_90a"); r == rowDeepGEMM {
+		t.Errorf("sm_90a: DeepGEMM alone, want FlashInfer's kernel beside it")
+	}
+}

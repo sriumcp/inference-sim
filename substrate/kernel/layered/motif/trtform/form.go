@@ -41,26 +41,29 @@ var Attention = AttentionForm{
 }
 
 // ExpertsForm is the fused experts of one weight and activation type: the depth of a work tile's step, SM clocks per
-// step, the factor of a step above 32 rows, clocks per CTA and per launch.
+// step, the factor of a step above 32 rows, clocks per CTA and per launch, and the HBM traffic over the bytes of the
+// token rows the launches write and read.
 type ExpertsForm struct {
-	Depth                  int64
-	Step, Wide, CTA, Fixed float64
+	Depth                      int64
+	Step, Wide, CTA, Fixed, IO float64
 }
 
 // Experts is fitted on AISimulate's B200 rows (vllm 0.25.0 moe_perf, balanced routing, commit 8ae6b658: 324, 3537
-// and 324 rows; theta/family_bw/fit/trt4.py). Clocks are at the 1.965 GHz the fit used.
+// and 324 rows; theta/family_bw/fit/trt4.py: median error 6.4, 15.2 and 7.1%; with the same numbers B300 6.4, 14.4 and
+// 7.7%, GB200 5.9, 14.6 and 8.5%, GB300 7.3, 14.2 and 9.0%). Clocks are at the 1.965 GHz the fit used. An IO of 1 was
+// kept where freeing it changed nothing.
 var Experts = map[plan.Dtype]map[plan.Dtype]ExpertsForm{
 	plan.DtypeMXFP4: {
-		plan.DtypeBF16: {Depth: 16, Step: 32.55, Wide: 3.47, CTA: 2172, Fixed: 8901},
-		plan.DtypeFP8:  {Depth: 32, Step: 5.70, Wide: 8.00, CTA: 376, Fixed: 23207},
+		plan.DtypeBF16: {Depth: 16, Step: 37.26, Wide: 2.68, CTA: 1175, Fixed: 11527, IO: 2.68},
+		plan.DtypeFP8:  {Depth: 32, Step: 5.70, Wide: 8.00, CTA: 376, Fixed: 23207, IO: 1},
 	},
-	plan.DtypeFP8: {plan.DtypeFP8: {Depth: 32, Step: 12.24, Wide: 7.18, CTA: 10, Fixed: 12026}},
+	plan.DtypeFP8: {plan.DtypeFP8: {Depth: 32, Step: 20.97, Wide: 5.37, CTA: 10, Fixed: 11969, IO: 0.35}},
 	// NVFP4 weights and activations: 2214 of the same rows (theta/family_bw/fit/trt_nvfp4.py; median error B200 14.3%,
 	// and predicted with these numbers B300 13.5%, GB200 15.6%, GB300 15.9%).
-	plan.DtypeNVFP4: {plan.DtypeNVFP4: {Depth: 64, Step: 7.32, Wide: 8.00, CTA: 0.5, Fixed: 5859}},
+	plan.DtypeNVFP4: {plan.DtypeNVFP4: {Depth: 64, Step: 7.32, Wide: 8.00, CTA: 0.5, Fixed: 5859, IO: 1}},
 	// bf16 weights and activations: 1836 of the same rows (theta/family_bw/fit/trt_bf16.py; median error B200 10.9%,
 	// and predicted with these numbers B300 10.7%, GB200 12.0%, GB300 11.8%).
-	plan.DtypeBF16: {plan.DtypeBF16: {Depth: 32, Step: 24.92, Wide: 4.50, CTA: 0.5, Fixed: 8267}},
+	plan.DtypeBF16: {plan.DtypeBF16: {Depth: 32, Step: 24.92, Wide: 4.50, CTA: 0.5, Fixed: 8267, IO: 1}},
 }
 
 // TunerOpsPerClock is one SM's peak tensor-core operations per clock at compute capability 10, by which the tile
@@ -93,3 +96,9 @@ var TritonExperts = TritonExpertsForm{Step: 1395, Row: 16.78}
 // TritonExperts36 is the form of triton_kernels v3.6.0: v3.5.1's with one factor on both counts and a fixed cost per
 // launch, two numbers fitted on H200 rows of vllm 0.19.0 (216 rows, median error 5.2%, 13.7% with v3.5.1's numbers).
 var TritonExperts36 = TritonExpertsForm{Launch: 20434, Step: 1546, Row: 18.60}
+
+// FusedWait is the link round trips a GPU of compute capability 10 waits for the slowest one in a fused all-reduce. The
+// public rows time GPUs that arrive together; a serving step's do not. It is the one number here fitted on end-to-end
+// runs: 12 gpt-oss-120b B200 setups of vLLM v0.22.0 at 4 and 8 users (experiments/invariance/e2e/PREREG4.md, amendment
+// OO), and kept because the median error of the other 79 fell.
+var FusedWait = 0.64

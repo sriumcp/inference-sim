@@ -495,8 +495,34 @@ coefficients:
       - {kind: measured_case, cite: "substrate/registry/experiments/invariance/theta/r14/hostcpu.py (sha256 a47aee4b1e02b4741a7920bff504ff4f12f873c4cac2b9aa74580a925ccd1faf), torch 2.16.0 on an Intel Xeon at 2.10 GHz, CPU only: the mean of the 60 bindings counted in attrib/host_counts_l6.json attn.forward_flashinfer_xqa, 0.35 to 0.37 us", role: primary}
     rationale: >-
       one tensor-metadata or view binding on the host (plan.HostCount.Views), apart from an operation's dispatch (t_pyop). Not fitted to any serving run.
+- t_tok:
+    value: 2.18
+    units: us_per_token
+    method: measured
+    fitted: false
+    plausible: [0.5, 8.0]
+    scope:
+      hardware: [b200]
+      host_cpu: [x86]
+    sources:
+    - {kind: measured_case, cite: "host_tokenize_per_token + host_admission_per_token (1.40 us, one pass over ordinary text) times 1.555: the benchmark client's text costs 1.37 times ordinary text to encode, and the detokenizer's pass over the prompt 0.185 times (e2e/tokenizer_cost.py, four public tokenizers, one core)", role: primary}
+    rationale: >-
+      One encode of the prompt's text and the detokenizer's decode of the prompt before the first token. No benchmark speed is read (e2e/PREREG4.md, amendment NN).
+- t_pyelem:
+    value: 0.022
+    units: us_per_host_op
+    method: assumed
+    fitted: false
+    plausible: [0.005, 0.1]
+    scope:
+      hardware: [b200]
+      host_cpu: [x86]
+    sources:
+    - {kind: publication, cite: "between a CPython list copy (1.8 ns per element) and a bare Python call, 30-60 ns (https://pythonspeed.com/articles/python-extension-performance/)", role: primary}
+    rationale: >-
+      One interpreter-held pass over one element of a prompt's token list.
 - t_admit:
-    value: 9050.0
+    value: 9560.0
     units: us_per_request
     method: calibrated
     fitted: true
@@ -507,7 +533,8 @@ coefficients:
       hardware: [b200]
       host_cpu: [x86]
     sources:
-    - {kind: measured_case, cite: "the median, over 8 gpt-oss-120b InferenceX vLLM v0.21-v0.25 records on b200 with 1,024-token prompts at concurrency 8 or less, of measured median TTFT less the layered core's with no admission delay", role: primary}
+    - {kind: measured_case, cite: "the median, over 16 gpt-oss-120b InferenceX vLLM v0.21-v0.22 records on b200 with 1,024-token prompts at concurrency 8 or less, of measured median TTFT less the layered core's with no admission delay", role: primary}
     rationale: >-
+      Refitted by the same rule after t_tok and t_pyelem took over the work per prompt token (e2e/PREREG4.md, amendment OO).
       The registry's 16 ms was fitted against the other core's prefill price and holds what that price lacks. Reproduce
       with fit/admission.py.

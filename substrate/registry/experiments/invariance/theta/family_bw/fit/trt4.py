@@ -10,8 +10,8 @@ def feats(d,sku,K,bpw):
     share=(d.num_experts/d.moe_ep_size/d.num_experts).values; Z=d.num_tokens.values*d.topk.values*share*(H*6+I*4)/8e12
     return n,r1/f,r2/f,s1,s2,D1,D2,Z
 TL,CW,ETA,PP=1.9637e-6,.75677e-6,.9802,1.65374
-def pred(p,F):
-    fl,c,q,x=np.exp(p); n,r1,r2,s1,s2,D1,D2,Z=F; f=1.965e9; m=np.where(n>32,q,1.)
+def pred(p,F):  # the fifth number: HBM traffic over the token rows' bytes; 1 for mxfp4_mxfp8, where it fits at 1.04
+    fl,c,q,x,io=np.exp(p); n,r1,r2,s1,s2,D1,D2,Z=F; Z=Z*io; f=1.965e9; m=np.where(n>32,q,1.)
     def g(r,s,D):
         A=r*(s*c*m+x); B=D/ETA; M=np.maximum(np.maximum(A,B),1e-30); w=np.maximum(1,np.ceil(r*f-1e-9))
         return M*((A/M)**PP+(B/M)**PP)**(1/PP)+TL+CW*w
@@ -23,8 +23,8 @@ def load(*a):
 EP1=True
 for pat,K,bpw in [('mxfp4_bf16.*mono',16,.53125),('fp8moe_flashinfer_trtllm.*mono',32,1.0),('mxfp4_mxfp8',32,.53125)]:
     d=load('b200_sxm','0.25.0',pat); d=d[d.latency>0]; F=feats(d,'b200_sxm',K,bpw); y=d.latency.values/1e3
-    r=least_squares(lambda p:np.log(pred(p,F)/y),np.log([8,60,2,1500]),loss='soft_l1',f_scale=.05,bounds=(np.log([1,5,1,10]),np.log([40,300,8,20000]))); P[pat]=r.x
-    print(pat,'floor_us,clk,x64,ctaclk',np.exp(r.x).round(2))
+    r=least_squares(lambda p:np.log(pred(p,F)/y),np.log([8,60,2,1500,1]),loss='soft_l1',f_scale=.05,bounds=(np.log([1,5,1,10,.999 if 'mxfp8' in pat else .01]),np.log([40,300,8,20000,1.001 if 'mxfp8' in pat else 5]))); P[pat]=r.x
+    print(pat,'floor_us,clk,x64,ctaclk,io',np.exp(r.x).round(2))
     for sku in SM:
         for v in ('0.25.0',):
             try: d=load(sku,v,pat)

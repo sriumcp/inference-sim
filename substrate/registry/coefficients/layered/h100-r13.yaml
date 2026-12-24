@@ -305,8 +305,34 @@ coefficients:
         - {kind: measured_case, cite: "substrate/registry/experiments/invariance/attrib/DECODE_GAP.md §6, §8 (fit set and procedure); e2e/PREREG3.md amendment 4 (variant V1)", role: primary}
       rationale: >-
         one Python call frame of library code on the host (plan.HostCount.Frames), apart from an operation's dispatch (t_pyop).
+  - t_tok:
+      value: 2.18
+      units: us_per_token
+      method: measured
+      fitted: false
+      plausible: [0.5, 8.0]
+      scope:
+        hardware: [h100]
+        host_cpu: [x86]
+      sources:
+      - {kind: measured_case, cite: "host_tokenize_per_token + host_admission_per_token (1.40 us, one pass over ordinary text) times 1.555: the benchmark client's text costs 1.37 times ordinary text to encode, and the detokenizer's pass over the prompt 0.185 times (e2e/tokenizer_cost.py, four public tokenizers, one core)", role: primary}
+      rationale: >-
+        One encode of the prompt's text and the detokenizer's decode of the prompt before the first token. No benchmark speed is read (e2e/PREREG4.md, amendment NN).
+  - t_pyelem:
+      value: 0.022
+      units: us_per_host_op
+      method: assumed
+      fitted: false
+      plausible: [0.005, 0.1]
+      scope:
+        hardware: [h100]
+        host_cpu: [x86]
+      sources:
+      - {kind: publication, cite: "between a CPython list copy (1.8 ns per element) and a bare Python call, 30-60 ns (https://pythonspeed.com/articles/python-extension-performance/)", role: primary}
+      rationale: >-
+        One interpreter-held pass over one element of a prompt's token list.
   - t_admit:
-      value: 8800.0
+      value: 13490.0
       units: us_per_request
       method: transferred
       transferred_from: "hardware=h200"
@@ -319,5 +345,6 @@ coefficients:
       sources:
       - {kind: measured_case, cite: "the median, over 14 gpt-oss-120b InferenceX vLLM v0.20-v0.22 records on h200 with 1,024-token prompts at concurrency 8 or less, of measured median TTFT less this set's prediction with no admission delay", role: primary}
       rationale: >-
+        Refitted by the same rule after t_tok and t_pyelem took over the work per prompt token (e2e/PREREG4.md, amendment OO).
         The registry's 16 ms was fitted against the other core's prefill price and holds what that price lacks. Reproduce
         with theta/family_bw/fit/admission.py.

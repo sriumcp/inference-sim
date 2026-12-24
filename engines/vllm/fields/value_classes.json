@@ -21277,6 +21277,7 @@
    "value_classes": {
     "type": "enumerated",
     "values": [
+     "flashinfer-0.6.8",
      "minimax-m2-v0.22",
      "minimax-m2-v0.25",
      "pr-71223",
@@ -21285,6 +21286,7 @@
      "triton-kernels-v3.6.0-rebuild"
     ],
     "covered": [
+     "flashinfer-0.6.8",
      "minimax-m2-v0.22",
      "minimax-m2-v0.25",
      "pr-71223",
@@ -21298,6 +21300,7 @@
     "classes": [
      {
       "values": [
+       "flashinfer-0.6.8",
        "minimax-m2-v0.22",
        "minimax-m2-v0.25",
        "pr-71223",
@@ -21315,6 +21318,7 @@
      }
     ],
     "enumeration": [
+     "flashinfer-0.6.8",
      "minimax-m2-v0.22",
      "minimax-m2-v0.25",
      "pr-71223",
@@ -21325,6 +21329,21 @@
     "relations": [],
     "sites": [],
     "stated": [
+     {
+      "value": "flashinfer-0.6.8",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
+      "value": "minimax-m2-v0.22",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
+      "value": "minimax-m2-v0.25",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
      {
       "value": "pr-71223",
       "trace": "core/engineconfig/builds_test.go",
@@ -21342,16 +21361,6 @@
      },
      {
       "value": "triton-kernels-v3.6.0-rebuild",
-      "trace": "core/engineconfig/builds_test.go",
-      "reviewed": true
-     },
-     {
-      "value": "minimax-m2-v0.22",
-      "trace": "core/engineconfig/builds_test.go",
-      "reviewed": true
-     },
-     {
-      "value": "minimax-m2-v0.25",
       "trace": "core/engineconfig/builds_test.go",
       "reviewed": true
      },

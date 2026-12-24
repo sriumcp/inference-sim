@@ -42,4 +42,5 @@ func round3Cublas(t *testing.T) {
 	cublas.NvjetSmallM, motifmoe.MarlinLockstep, motifmoe.TritonMeasured = false, false, false
 	t.Cleanup(func() { cublas.NvjetSmallM, motifmoe.MarlinLockstep, motifmoe.TritonMeasured = s, l, m })
 	t.Setenv(registryEnv, layeredtest.Round3Registry(t))
+	t.Setenv(catalogEnv, layeredtest.UniformCatalog(t))
 }

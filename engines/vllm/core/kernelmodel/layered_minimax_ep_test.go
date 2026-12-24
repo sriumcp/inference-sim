@@ -1,6 +1,7 @@
 package kernelmodel
 
 import (
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest"
 	"math"
 	"os"
 	"path/filepath"
@@ -69,6 +70,8 @@ func openEP(t *testing.T, doc string) *Model {
 // 3's; the decode steps of 2 to 32 decoders sit below round 3's by its busiest-rank routing statistic (logged, at
 // most 11% below, never above).
 func TestLayeredMiniMaxEPStepMatchesTheRound3Recipe(t *testing.T) {
+	t.Setenv("BLIS_CATALOG", layeredtest.UniformCatalog(t))
+	t.Setenv("BLIS_REGISTRY", layeredtest.Round3Registry(t)) // a θ without the optional host terms
 	fx := r3.LoadFile(t, "r3_minimax_m25_ep8_fixture.json.gz")
 	m := openEP(t, strings.ReplaceAll(minimaxEPScenarioDoc, "TP", "8"))
 	low := m.Lowered()

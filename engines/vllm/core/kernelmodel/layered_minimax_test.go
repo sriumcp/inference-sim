@@ -1,6 +1,7 @@
 package kernelmodel
 
 import (
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest"
 	"math"
 	"os"
 	"path/filepath"
@@ -62,6 +63,8 @@ pools:
 // Python round 3 never priced (TestMiniMaxEagerStepPaysTheCustomOpsPython), and prices each batch
 // THEN every step is within 3% of round 3's: the roles above compose to the recipe's step.
 func TestLayeredMiniMaxStepMatchesTheRound3Recipe(t *testing.T) {
+	t.Setenv("BLIS_CATALOG", layeredtest.UniformCatalog(t))
+	t.Setenv("BLIS_REGISTRY", layeredtest.Round3Registry(t)) // a θ without the optional host terms
 	fx := r3.LoadFile(t, "r3_minimax_m25_fixture.json.gz")
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "s.yaml"), []byte(minimaxScenarioDoc), 0o644); err != nil {
