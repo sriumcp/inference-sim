@@ -1,0 +1,18 @@
+# BLIS bugs found while building round 5
+
+Each is fixed on this branch unless it says open. Text is ready to file as issues. Base: `exp/r5-int`.
+
+| # | Where | What was wrong | Effect | Status |
+|---|---|---|---|---|
+| 1 | SGLang prefix cache | A tree with recurrent state does not use EAGLE bigram keys; BLIS used them, so states were lost between turns | first token of hybrid models (Qwen3.5, GLM-5.3-Flash) far off in agentic runs | fixed, 425c64bc |
+| 2 | SGLang host model | Tokenizer passes differ by release: two serial passes up to v0.5.21, one in v0.5.22, cached per message from v0.5.23; BLIS had one rule | agentic first token | fixed, 425c64bc |
+| 3 | SGLang hybrid cache | Before v1.0.0 state is checkpointed at every chunk; v1.0.0 changed the default level to 2 | prefix hits of hybrid models | fixed, 425c64bc |
+| 4 | SGLang scheduler | Under `extra_buffer_lazy` a request releases its state lock before evicting for a slot; BLIS panicked | crash | fixed, acf7ba5e |
+| 5 | Kernel, expert parallelism | A step must end with its busiest rank | steps too fast under expert parallelism | fixed, 425c64bc |
+| 6 | Catalog, MoE models | Expert use was uniform; measured use is very uneven and depends on the text (gpt-oss-120b: 0.23 greedy, 0.37 sampled) | decode steps up to 40% off | fixed for gpt-oss-120b and MiniMax-M2.5; others uniform |
+| 7 | vLLM MiniMax-M2 | The layer differs by release (up to 0.22.1, 0.23 to 0.25, 0.26 on) and BLIS ran one form | ITL, TPOT | fixed, 26f2521a |
+| 8 | gpt-oss on Hopper without `VLLM_MXFP4_USE_MARLIN` | The `triton_kernels` expert kernel had a guessed price, about 2x too fast | ITL 20 to 40% low | fixed in the source-derived core, 02d9b939 |
+| 9 | `blis score` | No timed client: GuideLLM's stop time, ramp-up and finished-requests-only counting could not be stated | ConfigIQ rows not like for like | fixed, 02d9b939 |
+| 10 | Fitted core, gemma-4 | Batched decode 50 to 90% too slow on published nightly rows | ITL, throughput | open |
+| 11 | Source-derived core | Synchronous scheduler (vLLM up to v0.13) is refused | no prediction | open |
+| 12 | SGLang lowering | An FP8 checkpoint node with no weight type took the wrong type | wrong price; now refused | fixed, c243a644 |
