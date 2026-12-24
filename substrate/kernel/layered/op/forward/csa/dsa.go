@@ -36,16 +36,28 @@ type Spans struct{ Tokens, Pairs, Read, Long, LongPairs, Longest, Rows int64 }
 func SpansOf(s *op.Shape, k int64) Spans {
 	var g Spans
 	tri := func(a, b int64) int64 { return (b*(b+1) - a*(a+1)) / 2 } // the positions after a, through b
-	for _, r := range s.Prefill {
-		c, n := int64(r.Computed), int64(r.Scheduled)
+	add := func(c, n, times int64) {
 		end, cut := c+n, max(c, min(k, c+n))
-		g.Tokens += n
-		g.Pairs += tri(c, end)
-		g.Read += tri(c, cut) + (end-cut)*k
-		g.Long += end - cut
-		g.LongPairs += tri(cut, end)
+		g.Tokens += times * n
+		g.Pairs += times * tri(c, end)
+		g.Read += times * (tri(c, cut) + (end-cut)*k)
+		g.Long += times * (end - cut)
+		g.LongPairs += times * tri(cut, end)
 		g.Longest = max(g.Longest, end)
-		g.Rows += end
+		g.Rows += times * end
+	}
+	for _, r := range s.Prefill {
+		add(int64(r.Computed), int64(r.Scheduled), 1)
+	}
+	// Verifies stated by totals: every sum is linear in a request's context where the contexts lie on one side of k, so
+	// requests at the mean context and one more at the next give the sums of the same requests listed.
+	if n, w := int64(s.Verifies.Count), int64(s.Verifies.RowWidth()); n > 0 {
+		computed := int64(s.Verifies.Context) - n*w
+		add(computed/n, w, n-computed%n)
+		if r := computed % n; r > 0 {
+			add(computed/n+1, w, r)
+		}
+		g.Longest = max(g.Longest, int64(s.Verifies.Longest))
 	}
 	return g
 }

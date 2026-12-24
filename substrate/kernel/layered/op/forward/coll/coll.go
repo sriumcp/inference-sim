@@ -71,7 +71,7 @@ func allReduceNorm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst [
 // (logits_processor.py:126-137): one row per request (no drafts).
 func logitsGather(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
 	n := group(l)
-	if n <= 1 {
+	if n <= 1 || c.Requests == 0 { // a drafter's pass over a prompt's middle samples nothing
 		return dst, nil
 	}
 	if l.Shape.N <= 0 {

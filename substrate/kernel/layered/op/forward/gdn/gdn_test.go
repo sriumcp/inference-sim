@@ -38,8 +38,8 @@ func TestVerifiesFoldIntoThePrefillGeometryAsListedRows(t *testing.T) {
 			ctx += int64(c + v.width)
 			listed = append(listed, kernel.ReqShape{Scheduled: v.width, Computed: c, PromptLen: c + v.width})
 		}
-		byTotals := geometryOf(&op.Shape{Prefill: pre, Verifies: kernel.DecodeTotals{Count: v.count, Width: v.width, Context: ctx, Longest: 1000 + 37*(v.count-1) + v.width}})
-		byRows := geometryOf(&op.Shape{Prefill: listed})
+		byTotals := geometryOf(&plan.LoweredLayer{}, &op.Shape{Prefill: pre, Verifies: kernel.DecodeTotals{Count: v.count, Width: v.width, Context: ctx, Longest: 1000 + 37*(v.count-1) + v.width}})
+		byRows := geometryOf(&plan.LoweredLayer{}, &op.Shape{Prefill: listed})
 		if byTotals != byRows {
 			t.Errorf("%d verifies of width %d: by totals %+v, listed %+v", v.count, v.width, byTotals, byRows)
 		}

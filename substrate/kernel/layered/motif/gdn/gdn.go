@@ -108,7 +108,7 @@ var (
 //	Stream       M elements, N bytes read, K bytes written, Batch CUDA-core ops per element, Groups SFU tenths per element
 //	Chunk        M prefill requests, N mean query length, K prefill tokens, Batch Hk, Groups Hv
 //	TritonChunk  as Chunk
-//	SpecVerify   M requests, N query width q, K channels C, Batch Hk, Groups Hv, Wide[0] W
+//	SpecVerify   M requests, N query width q, K channels C, Batch Hk, Groups Hv, Wide[0] W, In the state type (bf16, else fp32)
 func convUpdate(s motif.Shape) motif.Work {
 	b, c, w := max(s.M, 1), s.N, s.K
 	l := motif.NewWork()
@@ -336,14 +336,18 @@ func cpChunkLen(ml, h, t, b, sms int64) int64 {
 func specVerify(s motif.Shape, dst []motif.Work) []motif.Work {
 	bd, q, c, hk, hv, w := max(s.M, 1), max(s.N, 1), s.K, s.Batch, s.Groups, s.Wide[0]
 	cu := convUpdate(motif.Shape{M: bd, N: c * q, K: w})
+	st := int64(f32)
+	if s.In == "bf16" {
+		st = bf16
+	}
 	k := motif.NewWork()
 	k.Grid = float64(bd * hv)
 	k.Units, k.Occ = k.Grid, 2
 	k.CC = float64(q * headDim * headDim * 8)
 	k.SFU = float64(q * 8)
 	k.UChain = float64(q)
-	k.HBM = float64(bd*hv*headDim*headDim*f32*2 + bd*q*((2*hk+hv)*headDim*bf16+hv*headDim*bf16+hv*f32) +
-		bd*hv*headDim*headDim*f32*(q-1))
+	k.HBM = float64(bd*hv*headDim*headDim*st*2 + bd*q*((2*hk+hv)*headDim*bf16+hv*headDim*bf16+hv*f32) +
+		bd*hv*headDim*headDim*st*(q-1))
 	k.L2 = k.HBM
 	k.Dep = float64(2 + q)
 	return append(dst, cu, k)

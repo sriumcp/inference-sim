@@ -62,7 +62,7 @@ func lowerNemotronH(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip
 	switch {
 	case a.PpSize > 1 || a.AttnCpSize > 1 || par.AttnDPEnabled || par.AttnTPSize != tp:
 		return refuse(fmt.Sprintf("beyond tensor parallelism (pp %d, cp %d, attention dp %t)", a.PpSize, a.AttnCpSize, par.AttnDPEnabled))
-	case a.SpeculativeAlgorithm != nil && !nemotronHDrafts(a, g, p):
+	case a.SpeculativeAlgorithm != nil && !chainDrafts(a, g, p):
 		return refuse(fmt.Sprintf("under speculative decoding %s (the MTP drafter is lowered for an EAGLE/NEXTN chain at top-k 1 on the "+
 			"checkpoint's own speculator only)", *a.SpeculativeAlgorithm))
 	case !a.DisableRadixCache:
@@ -188,11 +188,11 @@ func lowerNemotronH(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip
 	return nil
 }
 
-// nemotronHDrafts is whether the pool's speculation is the drafter nemotronHDrafter lowers: EAGLE (or
+// chainDrafts is whether the pool's speculation is a chain the MTP drafters here lower: EAGLE (or
 // NEXTN, its alias) over the checkpoint's own MTP module at top-k 1, a chain of speculative_num_steps
 // drafts verified as num_draft_tokens = steps + 1 rows (EAGLEWorkerV2, speculative/eagle_worker_v2.py:
 // 1710-1800@c4af57ff), with the pool's drafter passes stated (pool.go DraftPasses).
-func nemotronHDrafts(a *config.ServerArgs, g *model.Graph, p *plan.PoolPlan) bool {
+func chainDrafts(a *config.ServerArgs, g *model.Graph, p *plan.PoolPlan) bool {
 	alg := *a.SpeculativeAlgorithm
 	// a chain (Drafts.Chain, never set beside a tree's top-k above 1) of num_steps drafts
 	return (alg == "EAGLE" || alg == "NEXTN") && a.SpeculativeNumSteps != nil && a.SpeculativeNumDraftTokens != nil && *a.SpeculativeNumDraftTokens == *a.SpeculativeNumSteps+1 &&
@@ -358,8 +358,16 @@ const activationNonGated = 1
 // builds: {3 ops, 4 views, 18 frames} counted from those lines. With no attention layer in a break,
 // EagerAttention is zero: the prefill runs eager whole.
 func nemotronHHostActions(a *config.ServerArgs) plan.HostActions {
-	h := hostActions(a, 0)
+	return hybridHostActions(a, plan.LaunchEager, 0)
+}
+
+// hybridHostActions is a hybrid model's: under breakable prefill graphs each of its mixers breaks the graph
+// (radix_attention.py and radix_linear_attention.py, eager_on_graph).
+func hybridHostActions(a *config.ServerArgs, prefill plan.Launch, mixers int) plan.HostActions {
+	h := hostActions(a, mixers)
 	h.Chain = h.Chain.Add(plan.HostCount{Ops: 3, Views: 4, Frames: 18})
-	h.Pieces, h.PieceGlue, h.EagerAttention = 0, plan.HostCount{}, plan.HostCount{}
+	if prefill != plan.LaunchPiecewise {
+		h.Pieces, h.PieceGlue, h.EagerAttention = 0, plan.HostCount{}, plan.HostCount{}
+	}
 	return h
 }

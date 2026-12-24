@@ -79,23 +79,23 @@ func copyEW(r facts.RowID, elems, rd, wr int64, g uint32) op.Problem {
 }
 
 // geometry is the core's view of the step: decode rows Bd; prefill rows Bp with Pp tokens and mean
-// query length Sqp. A speculative verify (op.Shape.Verifies) is priced as the same request listed
-// as a prefill row (the contract op.Shape states: Width rows on its computed context), so a verify
-// runs the prefill path here; the fused MTP verify kernel (motif/gdn KernelSpecVerify) is the one a
-// drafting plan would name, and the forward refuses drafts (forward.Lowerer.Handles).
+// query length Sqp. A speculative verify (op.Shape.Verifies) is the same request listed as a prefill row
+// (the contract op.Shape states: Width rows on its computed context). On vLLM's entry it runs the prefill
+// path; on SGLang's (PrefillTriton) it runs the verify kernels (Vn, Vw).
 type geometry struct {
 	Bd, Bp, Pp, Sqp int64
+	// Vn verifies of Vw rows each, on a Triton entry (SGLang: a verify step has no other rows)
+	Vn, Vw int64
 }
 
-func geometryOf(s *op.Shape) geometry {
-	g := csa.GeometryOf(s)
-	out := geometry{Bd: g.Bd, Bp: g.Bp, Pp: g.Pp, Sqp: g.Sqp}
-	if v := s.Verifies; v.Count > 0 && v.Width > 1 {
-		out.Bp += int64(v.Count)
-		out.Pp += int64(v.Count) * int64(v.Width)
-		out.Sqp = int64(math.RoundToEven(float64(out.Pp) / float64(out.Bp)))
+func geometryOf(l *plan.LoweredLayer, s *op.Shape) geometry {
+	if l.Shape.M == PrefillTriton {
+		if vn, vw, listed := forward.VerifiesOf(s); vn > 0 {
+			return geometry{Bd: int64(s.Decodes.Count), Bp: int64(len(s.Prefill) - listed), Vn: vn, Vw: vw}
+		}
 	}
-	return out
+	g := csa.GeometryOf(s)
+	return geometry{Bd: g.Bd, Bp: g.Bp, Pp: g.Pp, Sqp: g.Sqp}
 }
 
 // graphed is FlagGraph when the core's launches run in the step's graph: only a full graph captures
@@ -117,13 +117,18 @@ func core(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Proble
 		return dst, fmt.Errorf("layer 5 (operators): gdn core entry (layer %d): heads %d/%d, head dim %d, channels %d, conv width %d, block %d",
 			l.Layer, hv, hk, l.Shape.HeadDim, c, w, l.Shape.Window)
 	}
-	g := geometryOf(s)
-	if g.Bd+g.Bp == 0 {
+	g := geometryOf(l, s)
+	if g.Bd+g.Bp+g.Vn == 0 {
 		return dst, nil
 	}
 	gr := graphed(l, s.Launch)
 	tri := o.Row(l)
 	switch {
+	case g.Vn > 0:
+		if g.Bd+g.Bp > 0 {
+			return dst, fmt.Errorf("layer 5 (operators): gdn core entry (layer %d): %d verifies beside %d decodes and %d prefills are not lowered", l.Layer, g.Vn, g.Bd, g.Bp)
+		}
+		dst = verify(l, g, tri, c, w, hk, hv, gr, dst)
 	case g.Bp == 0 && g.Bd > 0:
 		dst = append(dst,
 			tagged(tri, dispatch.ProblemScan, mgdn.KernelConvUpdate, motif.Shape{M: g.Bd, N: c, K: w, Flags: gr}),
@@ -148,6 +153,22 @@ func core(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Proble
 	return dst, nil
 }
 
+// verify is GDNAttnBackend.forward_extend under target verify (SGLang gdn_backend.py:1042-1172@v0.5.22): the indexed
+// convolution over each request's rows, the fused query/key/value split and L2 norm, and the recurrent walk over the
+// rows, which keeps the state after each of them.
+func verify(l *plan.LoweredLayer, g geometry, tri facts.RowID, c, w, hk, hv int64, gr uint32, dst []op.Problem) []op.Problem {
+	rows := g.Vn * g.Vw
+	return append(dst,
+		tagged(tri, dispatch.ProblemElementwise, mgdn.KernelStream,
+			motif.Shape{M: rows * c, N: rows * c * bf16, K: rows * c * bf16, Batch: prepOps, Groups: prepSFUTenths, Flags: gr}),
+		tagged(tri, dispatch.ProblemScan, mgdn.KernelSpecVerify,
+			motif.Shape{M: g.Vn, N: g.Vw, K: c, Batch: hk, Groups: hv, Wide: [3]int64{w}, In: l.Shape.Dtype, Flags: gr}))
+}
+
+// TrackEach is a Triton entry's Shape.Window when the radix cache keeps recurrent states: a prefill chunk copies each
+// request's state and convolution window out (_track_mamba_state_extend, hybrid_linear_attn_backend.py).
+const TrackEach = 1
+
 // PrefillTriton is a gdn_core entry's Shape.M when its prefill runs flash-linear-attention's Triton kernels, not
 // FlashInfer's.
 const PrefillTriton = 1
@@ -158,6 +179,14 @@ const PrefillTriton = 1
 func tritonPrefill(l *plan.LoweredLayer, g geometry, tri facts.RowID, c, w, hk, hv int64, gr uint32, dst []op.Problem) ([]op.Problem, error) {
 	if g.Bd > 0 {
 		return dst, fmt.Errorf("layer 5 (operators): gdn core entry (layer %d): the Triton prefill beside %d decode rows", l.Layer, g.Bd)
+	}
+	if l.Shape.Window == TrackEach {
+		n := g.Bp * (hv*headDim*headDim + c*(w-1))
+		wide := int64(fp32)
+		if l.Shape.Dtype == plan.DtypeBF16 {
+			wide = bf16
+		}
+		dst = append(dst, tagged(tri, dispatch.ProblemElementwise, mgdn.KernelStream, motif.Shape{M: n, N: n * wide, K: n * wide, Batch: 1, Flags: gr}))
 	}
 	return append(dst,
 		tagged(tri, dispatch.ProblemScan, mgdn.KernelConvMixed, motif.Shape{N: g.Bp, K: g.Sqp, Batch: g.Pp, Groups: c, Wide: [3]int64{w}, Flags: gr}),
@@ -231,9 +260,9 @@ func host(o *forward.Lowerer, l *plan.LoweredLayer, dst []op.Problem) ([]op.Prob
 }
 
 // key: everything core reads of a step (geometryOf) and the padded tokens.
-func key(o *forward.Lowerer, _ *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
-	g := geometryOf(s)
-	return op.ContextKey{g.Bd, g.Bp, g.Pp, g.Sqp}, true
+func key(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
+	g := geometryOf(l, s)
+	return op.ContextKey{g.Bd, g.Bp, g.Pp, g.Sqp, g.Vn, g.Vw}, true
 }
 
 // class: entries with the same Shape and host terms share their context prices.

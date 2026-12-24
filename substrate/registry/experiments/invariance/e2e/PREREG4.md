@@ -687,3 +687,15 @@ result.
 - FP8, 46 setups on B200 and B300, median error (first token, inter-token, per-token, throughput): 10.5/4.4/8.6/10.0%.
   Second NVFP4 checkpoint, 19 setups on v0.5.14: 11.0/8.5/5.8/5.1%. Seven setups on v0.5.19 are refused (prefill graphs).
 - Known gap: the FP8 prefill is priced too fast (first token about 9% low). The cause is not found.
+
+## After opening: expert use of DeepSeek-R1, and speculative decoding on the source-derived path (2026-12-24)
+
+- Amendment PP on DeepSeek-R1 gives a spread of 0.943, close to even use. It is applied to the four DeepSeek-R1-0528 checkpoints
+  and to nothing else. Median error (first token, inter-token, per-token, throughput), even use then measured use:
+  FP8, 32 setups on B200 and B300: 5.4/6.7/6.8/6.7 to 5.0/4.3/3.7/4.4%.
+  4-bit on B200, 35 setups: 9.7/4.7/4.3/4.6 to 10.7/2.7/3.4/4.1%. 4-bit on B300, 29 setups: 7.8/5.0/4.6/4.4 to 8.7/3.1/2.7/2.7%.
+- New on the source-derived path: Qwen3.5's own drafter layer on SGLang with the commit of the verified recurrent state, and the
+  EAGLE-3 drafter of MiniMax-M3 on vLLM with the target's projection of its auxiliary states. A verify's rows run on TRT-LLM's
+  generation kernels, as the engine sends them. SGLang's piecewise prefill graphs of Qwen3.5 are lowered. No constant is fitted.
+- Acceptance rates are the ones the records state, as for the fitted core.
+- An operator now prices verifies stated by totals as the same requests listed, in every attention form (tests in `op/forward`).

@@ -54,31 +54,48 @@ func blockSparse(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op
 		p.N, p.Flags = hk, g|form
 		dst = append(dst, tagged(r, dispatch.ProblemAttention, k, p))
 	}
-	sp, bd := SpansOf(s, top*keyBlock), int64(s.Decodes.Count)
-	ctx := int64(s.Decodes.Context)
+	reqs, rows, ctx, sp, lists := blockRows(s, top)
+	bd := rows // the decode kernels give each row a program of its own; a request's rows share its cached keys
 	if bd > 0 {
-		run(mcsa.KernelBlockScoreDecode, motif.Shape{M: bd, K: ctx, Batch: ctx * key})
+		run(mcsa.KernelBlockScoreDecode, motif.Shape{M: bd, K: ctx * rows / reqs, Batch: ctx * key})
 	}
 	if sp.Tokens > 0 {
 		run(mcsa.KernelBlockScore, motif.Shape{M: sp.Tokens, K: sp.Pairs})
 	}
 	run(mcsa.KernelBlockTopK, motif.Shape{M: bd, K: sp.Tokens})
 	if bd > 0 {
-		mean := (ctx + bd - 1) / bd
+		mean := (ctx + reqs - 1) / reqs
 		run(mcsa.KernelBlockAttendDecode, motif.Shape{M: bd, Groups: hq, K: mcsa.Bits(div(min((mean+keyBlock-1)/keyBlock, top)*keyBlock, 1)),
 			Batch: min(ctx, bd*top*keyBlock) * 2 * hk * d * size})
 	}
 	if sp.Tokens > 0 {
-		run(mcsa.KernelBlockLists, motif.Shape{M: int64(len(s.Prefill))})
+		run(mcsa.KernelBlockLists, motif.Shape{M: lists})
 		run(mcsa.KernelBlockAttend, motif.Shape{M: sp.Tokens, Groups: hq, K: sp.Read})
 	}
 	return dst, nil
 }
 
-// blockSparseKey: the decode rows and their keys, and the prefill's Spans.
+// blockRows is the step as the implementation's forward splits it (sparse_attention_msa.py forward): requests on the
+// decode kernels with their rows and the sum of their contexts, and the others' Spans and count. The verifies of a step
+// with no other rows run on the decode kernels (decode_query_len); beside others they are prefill rows.
+func blockRows(s *op.Shape, top int64) (reqs, rows, ctx int64, sp Spans, lists int64) {
+	reqs, ctx = int64(s.Decodes.Count), int64(s.Decodes.Context)
+	rows = reqs
+	vn, vw, listed := forward.VerifiesOf(s)
+	if vn > 0 && reqs == 0 && listed == len(s.Prefill) {
+		ctx = int64(s.Verifies.Context)
+		for _, r := range s.Prefill {
+			ctx += int64(r.Computed + r.Scheduled)
+		}
+		return vn, vn * vw, ctx, sp, 0
+	}
+	return reqs, rows, ctx, SpansOf(s, top*keyBlock), int64(len(s.Prefill) + s.Verifies.Count)
+}
+
+// blockSparseKey: what blockRows gives.
 func blockSparseKey(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
-	sp := SpansOf(s, int64(l.Shape.Window)*keyBlock)
-	return op.ContextKey{int64(s.Decodes.Count), int64(s.Decodes.Context), sp.Tokens, sp.Pairs, sp.Read, int64(len(s.Prefill))}, true
+	reqs, rows, ctx, sp, lists := blockRows(s, int64(l.Shape.Window))
+	return op.ContextKey{reqs, rows, ctx, sp.Tokens, sp.Pairs, sp.Read, lists}, true
 }
 
 func init() {

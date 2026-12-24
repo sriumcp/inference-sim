@@ -9,6 +9,7 @@ import (
 
 	blisschemas "github.com/inference-sim/inference-sim/substrate/contracts"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
 
 	vllmrules "github.com/inference-sim/inference-sim/engines/vllm/core/rulepack"
 	"github.com/inference-sim/inference-sim/engines/vllm/core/vllmsettings"
@@ -28,6 +29,12 @@ func lowerLayered(t *testing.T, name, hw, parallel, backend string) (*plan.Lower
 	if backend != "" {
 		eng = "{moe_backend: " + backend + "}"
 	}
+	return lowerLayeredWith(t, name, hw, parallel, eng, "")
+}
+
+// lowerLayeredWith states the pool's whole engine block, and the catalog graph of its drafter where it names one.
+func lowerLayeredWith(t *testing.T, name, hw, parallel, eng, drafter string) (*plan.Lowered, error) {
+	t.Helper()
 	body := fmt.Sprintf("kind: Scenario\nname: l\nmodel: %s\ncoefficients: [cost-model-primitives]\n"+
 		"engine: {kind: vllm}\ncluster:\n  hardware: %s\n  fabric: ib-400g\n  nodes: 1\n  gpus_per_node: 8\n---\n"+
 		"kind: Deployment\nname: d\npools:\n  - role: colocated\n    nodes: 1\n    parallel: {%s}\n    engine: %s\npricing:\n  core: layered\n",
@@ -52,7 +59,13 @@ func lowerLayered(t *testing.T, name, hw, parallel, backend string) (*plan.Lower
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Lower(Input{Scenario: sc, Deployment: dep, Model: g, Chip: chip, Rules: vllmrules.Lookup(rulesVersion), Settings: s})
+	var draft *model.Graph
+	if drafter != "" {
+		if draft, err = data.Model(drafter); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return Lower(Input{Scenario: sc, Deployment: dep, Model: g, Draft: draft, Chip: chip, Rules: vllmrules.Lookup(rulesVersion), Settings: s})
 }
 
 // GIVEN DeepSeek-V4-Pro on H200, whose MXFP4 experts run Humming at moe_backend auto on sm90 at the

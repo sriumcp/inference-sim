@@ -15,6 +15,10 @@ import (
 // v0.7.6.post1).
 const KernelTRTAttention facts.KernelID = 116
 
+// generationRows is the most queries a request brings to a generation kernel: a speculative verify's rows run there
+// (trtllm_mha_backend.py forward_extend under target verify, spec_dec_params), sharing one read of the cache.
+const generationRows = 16
+
 // TRTAttention is KernelTRTAttention. Shape {Batch requests, M queries, K keys per request, N head dim, Groups
 // Hq<<16|Hkv, In the cache type, Flags FlagGraph and the window}.
 func TRTAttention(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
@@ -25,7 +29,7 @@ func TRTAttention(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelF
 	f, sms, win := &trtform.Attention, float64(env.SMs), Window(&s)
 	w := motif.NewWork()
 	w.Grid, w.Units, w.Occ, w.Graph = sms, sms, 1, Graph(&s)
-	if s.M == 1 {
+	if s.M == 1 || s.M <= generationRows && s.K > s.M {
 		k, read := s.K, f.ReadBF16
 		if win > 0 {
 			k = min(k, win)
@@ -36,7 +40,7 @@ func TRTAttention(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelF
 		w.HBM = float64(s.Batch*k*2*hkv*s.N*int64(s.In.Bits())/8) * read
 		// The heads' waves run while the cache streams in, so the two overlap as every kernel's compute and memory do.
 		w.Dep = f.DecodeTrips
-		w.Clocks = float64(s.Batch) * (f.DecodeKV*float64(hkv) + f.DecodeQ*float64(hq)) / sms
+		w.Clocks = float64(s.Batch) * (f.DecodeKV*float64(hkv) + f.DecodeQ*float64(s.M*hq)) / sms
 		return append(dst, w), nil
 	}
 	// The scores of the causal triangle over the new keys, the rectangle over the cached ones and the edge.

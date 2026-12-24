@@ -116,7 +116,7 @@ var hostAdmission = plan.AdmissionCounts{Encode: 1, Serial: 4}
 
 // lowerForward states the forward of a pool that selects the layered core. An architecture it
 // does not lower yet leaves Forward empty, and the layered core refuses the pool naming Layer 6.
-func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, tp, pp, ep int, arch string, sp *SamplerPath) error {
+func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, tp, pp, ep int, arch string, sp *SamplerPath, draft *model.Graph) error {
 	var layer layerFunc
 	pieces := 0 // the piecewise graph's pieces; 0: one per layer plus one (attention split ops)
 	switch g.Global.Architecture {
@@ -151,6 +151,7 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		return blisvllm.LayeredImplementation(string(r.prim), r.lib, r.variant, arch)
 	}
 	var err error
+	into := &p.Forward // the target's forward, then the drafter's (DraftLayers)
 	entry := func(layer int, role string, r forwardRow, s plan.PrimitiveShape, coll bool, eager bool) {
 		if err != nil {
 			return
@@ -163,7 +164,7 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		if coll && tp > 1 {
 			l.Collective = &plan.Collective{Group: tp}
 		}
-		p.Forward = append(p.Forward, l)
+		*into = append(*into, l)
 	}
 	H, V := g.Global.HiddenSize, g.Global.VocabSize
 	kinds := map[string]*model.LayerKind{}
@@ -180,10 +181,10 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 	}
 	f := &forwardBuilder{entry: entry, H: H, tp: tp, ep: max(ep, 1), eng: eng, extra: extra, eagerMin: eagerMin, mxfp4: mxfp4Library(p.MoE.Experts),
 		arch: arch, kvBytes: p.Cache.ElementBytes, last: func() *plan.LoweredLayer {
-			if len(p.Forward) == 0 {
+			if len(*into) == 0 {
 				return nil
 			}
-			return &p.Forward[len(p.Forward)-1]
+			return &(*into)[len(*into)-1]
 		}}
 	for i, id := range stack {
 		kind := kinds[id]
@@ -240,6 +241,18 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 	commit := blisvllm.Upstream.Commit
 	p.Forward = append(p.Forward, plan.LoweredLayer{Layer: last, Role: plan.RoleHost, Eager: true,
 		KernelImpl: plan.KernelImpl{Library: "vllm", Version: blisvllm.Upstream.Version, Variant: "engine-host", Arch: arch, CodeHash: commit, Toolkit: "cpython"}})
+	if p.Drafts.Enabled() {
+		if err := eagle3Context(f, p, draft, last); err != nil {
+			return err
+		}
+		into = &p.DraftLayers
+		if err := eagle3Drafter(f, draft); err != nil {
+			return err
+		}
+		if err != nil {
+			return err
+		}
+	}
 	for _, r := range f.rows(extra) {
 		k, err := row(r)
 		if err != nil {

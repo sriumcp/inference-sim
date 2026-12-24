@@ -238,7 +238,7 @@ func TestNemotronSuperMTPStatesItsDrafterAndTheStateCommit(t *testing.T) {
 // GIVEN the resolved MTP deployment WHEN any one condition of the drafter forward's chain fails (an
 // algorithm other than EAGLE/NEXTN, draft tokens off steps + 1, a plan chain off the steps or a first pass
 // not over the scheduled rows, a speculator other than the checkpoint's MTP, multi-layer EAGLE) THEN
-// nemotronHDrafts declines it, and it accepts the deployment itself.
+// chainDrafts declines it, and it accepts the deployment itself.
 func TestNemotronHDraftsAcceptsTheCheckpointsMTPChainOnly(t *testing.T) {
 	d := pool(t, 8, "mem_fraction_static: 0.75\ndisable_radix_cache: true\nspeculative_algorithm: EAGLE\nspeculative_num_steps: 3\n"+
 		"speculative_eagle_topk: 1\nspeculative_num_draft_tokens: 4\n")
@@ -252,7 +252,7 @@ func TestNemotronHDraftsAcceptsTheCheckpointsMTPChainOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !nemotronHDrafts(&res.Args, in.Model, &low.Plan) {
+	if !chainDrafts(&res.Args, in.Model, &low.Plan) {
 		t.Fatal("the checkpoint's MTP chain is declined")
 	}
 	str := func(s string) *string { return &s }
@@ -275,10 +275,53 @@ func TestNemotronHDraftsAcceptsTheCheckpointsMTPChainOnly(t *testing.T) {
 	} {
 		a, g, p := res.Args, *in.Model, low.Plan
 		mut(&a, &g, &p)
-		if nemotronHDrafts(&a, &g, &p) {
+		if chainDrafts(&a, &g, &p) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+// GIVEN Qwen3.5-397B under SGLang's MTP (3 steps, topk 1, 4 draft tokens) with the radix cache on, as InferenceX's
+// agentic runs state it, WHEN it is lowered THEN the plan states the drafter's forward (Qwen3_5ForCausalLMMTP: one
+// attention layer and no gated delta net) and one commit of the verified state over the 45 recurrent layers, and the
+// verify's experts are sized for every drafted row; without speculation it states neither.
+func TestQwen35MTPStatesItsDrafterAndTheStateCommit(t *testing.T) {
+	base := "mem_fraction_static: 0.8\nquantization: fp8\nmoe_runner_backend: flashinfer_trtllm\nattention_backend: trtllm_mha\n"
+	lower := func(engine string) *plan.PoolPlan {
+		d := pool(t, 8, engine)
+		d.Pricing = &deployment.Pricing{Core: deployment.PricingLayered}
+		low, err := Pool(PoolInput{Deployment: d, Model: catalogGraph(t, "qwen3.5-397b-a17b-fp8"), Chip: chipFile(t, "b200")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &low.Plan
+	}
+	commits := func(p *plan.PoolPlan) (layers []int) {
+		for _, l := range p.Forward {
+			if l.Role == plan.RoleMamba2Commit {
+				layers = append(layers, l.Shape.Experts)
+			}
+		}
+		return layers
+	}
+	p := lower(base + "speculative_algorithm: EAGLE\nspeculative_num_steps: 3\nspeculative_eagle_topk: 1\nspeculative_num_draft_tokens: 4\n")
+	if p.Drafts.Chain != 3 {
+		t.Fatalf("drafts %+v", p.Drafts)
+	}
+	roles := map[string]int{}
+	for _, l := range p.DraftLayers {
+		roles[l.Role]++
+	}
+	if roles[plan.RoleAttention] != 1 || roles[plan.RoleExperts] != 1 || roles[plan.RoleLMHead] != 1 || roles[plan.RoleGDNCore] != 0 {
+		t.Errorf("the drafter's entries %v, want one attention, one experts, one head and no delta net", roles)
+	}
+	if c := commits(p); len(c) != 1 || c[0] != 45 {
+		t.Errorf("commits over %v layers, want one over 45", c)
+	}
+	q := lower(base)
+	if c := commits(q); len(c) != 0 || len(q.DraftLayers) != 0 {
+		t.Errorf("without speculation: commits %v, %d drafter entries", c, len(q.DraftLayers))
+	}
+}

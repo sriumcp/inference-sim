@@ -206,7 +206,7 @@ func Lower(in Input) (low *plan.Lowered, err error) {
 				return nil, fmt.Errorf("layer 6 (engine lowering): the layered forward of %s is not lowered for expert parallelism across %d data-parallel ranks (all-to-all dispatch)", g.Global.Architecture, c.pool.Parallel.DP)
 			}
 		}
-		if err := lowerForward(&low.Plan, g, in.Settings, c.pool.Parallel.TP, c.pool.Parallel.PP, ep, blisvllm.ArchOf(major, minor), sp); err != nil {
+		if err := lowerForward(&low.Plan, g, in.Settings, c.pool.Parallel.TP, c.pool.Parallel.PP, ep, blisvllm.ArchOf(major, minor), sp, draftGraph); err != nil {
 			return nil, err
 		}
 	}

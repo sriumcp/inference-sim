@@ -32,6 +32,7 @@ var (
 const (
 	gdnHeadDim     = 128 // linear_key_head_dim == linear_value_head_dim
 	prefillTriton  = 1   // op/forward/gdn PrefillTriton
+	trackEach      = 1   // op/forward/gdn TrackEach
 	perSFUTenth    = 1   // a gdn_stream entry's special-function operations per element, in tenths
 	normOps        = 5   // a Gemma RMSNorm's CUDA-core operations per element (square, sum, scale, weight, add)
 	streamOps      = 4   // a rope's, a gate's or an activation's
@@ -56,15 +57,15 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 		return refuse("on compute capability %d", major)
 	case a.PpSize > 1 || a.AttnCpSize > 1 || par.AttnDPEnabled || par.AttnTPSize != tp || a.EpSize > 1 && a.EpSize != tp:
 		return refuse("beyond tensor parallelism (pp %d, cp %d, ep %d, attention dp %t)", a.PpSize, a.AttnCpSize, a.EpSize, par.AttnDPEnabled)
-	case a.SpeculativeAlgorithm != nil:
-		return refuse("under speculative decoding %s", *a.SpeculativeAlgorithm)
-	case !a.DisableRadixCache:
-		return refuse("with the radix cache (its recurrent-state tracking is not lowered)")
+	case a.SpeculativeAlgorithm != nil && !chainDrafts(a, g, p):
+		return refuse("under speculative decoding %s (the MTP drafter is lowered for an EAGLE/NEXTN chain at top-k 1 on the checkpoint's own speculator only)", *a.SpeculativeAlgorithm)
+	case a.EnableLinearReplayssm || a.EnableLinearReplayssmSpec:
+		return refuse("with ReplaySSM")
 	case a.AttentionBackend == nil || *a.AttentionBackend != "trtllm_mha":
 		return refuse("on an attention backend other than trtllm_mha")
 	case a.MoeRunnerBackend != "flashinfer_trtllm" || a2aBackend(a) != "none":
 		return refuse("with moe_runner_backend %s, a2a %s", a.MoeRunnerBackend, a2aBackend(a))
-	case p.Graphs.Decode != plan.LaunchGraph || p.Graphs.Other != plan.LaunchEager && p.Graphs.Other != "":
+	case p.Graphs.Decode != plan.LaunchGraph || p.Graphs.Other == plan.LaunchGraph:
 		return refuse("with decode graphs %s and prefill graphs %s", p.Graphs.Decode, p.Graphs.Other)
 	}
 	sm := "sm_100a"
@@ -81,6 +82,10 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 	if kvFP8[a.KvCacheDtype] {
 		q.cache = plan.DtypeFP8
 	}
+	q.state, q.tracks = plan.DtypeFP32, !a.DisableRadixCache
+	if d := a.MambaSsmDtype; d != nil && *d == "bfloat16" {
+		q.state = plan.DtypeBF16
+	}
 	if b := a.FlashinferAllreduceFusionBackend; b != nil && *b == "auto" && tp > 1 {
 		q.arRow = rowARFusion
 	}
@@ -91,15 +96,16 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 		return refuse("with fp8_gemm_runner_backend cutlass")
 	}
 	if n := len(p.Graphs.Buckets); n > 0 {
-		q.decodeMax = p.Graphs.Buckets[n-1]
+		q.decodeMax = p.Graphs.Buckets[n-1] * (p.Drafts.Chain + 1) // a verify brings a request's drafts and its last token
 	}
+	into := &p.Forward // the target's forward, then the drafter's (DraftLayers)
 	q.entry = func(layer int, role string, r forwardRow, s plan.PrimitiveShape, coll bool) *plan.LoweredLayer {
 		l := plan.LoweredLayer{Layer: layer, Primitive: r.prim, KernelImpl: row(r), Shape: s, Role: role}
 		if coll && tp > 1 {
 			l.Collective = &plan.Collective{Group: tp}
 		}
-		p.Forward = append(p.Forward, l)
-		return &p.Forward[len(p.Forward)-1]
+		*into = append(*into, l)
+		return &(*into)[len(*into)-1]
 	}
 	kinds := map[string]*model.LayerKind{}
 	for i := range g.LayerKinds {
@@ -107,19 +113,12 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 	}
 	stack := g.Stack.Expand()
 	q.entry(0, plan.RoleEmbedding, rowTritonGat, plan.PrimitiveShape{N: q.H}, true)
-	for i, id := range stack {
-		if kinds[id] == nil {
-			return fmt.Errorf("layer 6 (engine lowering): layer %d's kind %q is not in the graph", i, id)
-		}
-		if e := q.layer(i, kinds[id]); e != nil {
-			return e
-		}
+	if e := q.layers(stack, kinds); e != nil {
+		return e
 	}
 	last := len(stack) - 1
-	q.entry(last, plan.RoleAllReduceNorm, rowJITAR, plan.PrimitiveShape{N: q.H}, true)
-	q.entry(last, plan.RoleLMHead, rowCublas, plan.PrimitiveShape{N: q.V / tp, K: q.H, Format: bf16Format}, false)
-	if tp > 1 {
-		q.entry(last, plan.RoleLogitsGather, rowGather, plan.PrimitiveShape{N: q.V}, true)
+	if p.Drafts.Chain > 0 {
+		q.commit(last, stack, kinds)
 	}
 	q.entry(last, plan.RoleGreedySampler, rowJIT, plan.PrimitiveShape{N: q.V}, false).Eager = true
 	q.entry(last, plan.RolePrepareInputs, rowTritonEW, plan.PrimitiveShape{}, false).Eager = true
@@ -129,6 +128,12 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 	p.Forward = append(p.Forward, plan.LoweredLayer{Layer: last, Role: plan.RoleHost, Eager: true,
 		KernelImpl: plan.KernelImpl{Library: "sglang", Version: blissglang.Upstream.Version, Variant: "engine-host", Arch: sm,
 			CodeHash: blissglang.Upstream.Commit, Toolkit: "cpython"}})
+	if p.Drafts.Chain > 0 {
+		into = &p.DraftLayers
+		if e := q.drafter(g.Speculator.Stack.Expand(), kinds); e != nil {
+			return e
+		}
+	}
 	seen := map[plan.KernelImpl]bool{}
 	aux := auxRows
 	if q.fp8 {
@@ -144,7 +149,7 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 			p.ForwardRows = append(p.ForwardRows, k)
 		}
 	}
-	p.HostActions = nemotronHHostActions(a) // the same scheduler and hybrid-state metadata
+	p.HostActions = hybridHostActions(a, p.Graphs.Other, len(stack)) // the same scheduler and hybrid-state metadata
 	p.Launches = nil
 	return nil
 }
@@ -155,10 +160,12 @@ type qwen35Forward struct {
 	H, V      int
 	stored    model.DType // the checkpoint's weight type
 	cache     plan.Dtype
+	state     plan.Dtype // the recurrent state's (mamba_ssm_dtype)
+	tracks    bool       // the radix cache keeps recurrent states
 	arRow     forwardRow
 	fp8Row    forwardRow // the block-FP8 linears'
 	fp8       bool       // a linear is block-FP8
-	decodeMax int
+	decodeMax int        // the most tokens a decode graph runs
 	entry     func(int, string, forwardRow, plan.PrimitiveShape, bool) *plan.LoweredLayer
 }
 
@@ -186,6 +193,62 @@ func (q *qwen35Forward) linear(i int, role string, n *model.Node, shardN, shardK
 	default:
 		return nil, &NotLowered{Name: "Qwen3.5's " + role + " over " + string(q.dtype(n)) + " weights on the layered core", Issue: issueLower}
 	}
+}
+
+// layers are a stack's decoder layers and what follows them: the last all-reduce with the final norm, lm_head over
+// the sampled rows and the logits all-gather.
+func (q *qwen35Forward) layers(stack []string, kinds map[string]*model.LayerKind) error {
+	for i, id := range stack {
+		if kinds[id] == nil {
+			return fmt.Errorf("layer 6 (engine lowering): layer %d's kind %q is not in the graph", i, id)
+		}
+		if err := q.layer(i, kinds[id]); err != nil {
+			return err
+		}
+	}
+	last := len(stack) - 1
+	q.entry(last, plan.RoleAllReduceNorm, rowJITAR, plan.PrimitiveShape{N: q.H}, true)
+	q.entry(last, plan.RoleLMHead, rowCublas, plan.PrimitiveShape{N: q.V / q.tp, K: q.H, Format: bf16Format}, false)
+	if q.tp > 1 {
+		q.entry(last, plan.RoleLogitsGather, rowGather, plan.PrimitiveShape{N: q.V}, true)
+	}
+	return nil
+}
+
+// commit scatters a verify's accepted recurrent states and convolution windows into the live ones over every delta
+// net (update_mamba_state_after_mtp_verify, hybrid_linear_attn_backend.py:1505@v0.5.22).
+func (q *qwen35Forward) commit(last int, stack []string, kinds map[string]*model.LayerKind) {
+	var layers int
+	var rec *model.Node
+	for _, id := range stack {
+		if n := nodeOf(kinds[id], model.Op("RecurrentUpdate"), ""); n != nil {
+			layers, rec = layers+1, n
+		}
+	}
+	if rec != nil {
+		q.entry(last, plan.RoleMamba2Commit, rowRecurrent, plan.PrimitiveShape{Experts: layers, Heads: rec.NumHeads / q.tp, HeadDim: gdnHeadDim, M: gdnHeadDim,
+			N: rec.IntermediateSize / q.tp, K: rec.ConvKernel, Dtype: q.state}, false)
+	}
+}
+
+// drafter is one pass of Qwen3_5ForCausalLMMTP.forward (models/qwen3_5_mtp.py:165-226@v0.5.22): the shared embedding,
+// the Gemma norms of the embedding and of the target's hidden state, their concatenation, the replicated fc, the
+// speculator's layers with their final norm and the shared head, and the greedy draft.
+func (q *qwen35Forward) drafter(stack []string, kinds map[string]*model.LayerKind) error {
+	if len(stack) == 0 {
+		return fmt.Errorf("layer 6 (engine lowering): Qwen3.5's speculator states no layers")
+	}
+	q.entry(0, plan.RoleEmbedding, rowTritonGat, plan.PrimitiveShape{N: q.H}, true)
+	for range 2 {
+		q.stream(0, rowJIT, q.H, q.H*bf16Bytes, q.H*bf16Bytes, normOps, 0)
+	}
+	q.stream(0, rowAt, 2*q.H, 2*q.H*bf16Bytes, 2*q.H*bf16Bytes, 1, 0)
+	q.entry(0, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: q.H, K: 2 * q.H, Format: bf16Format}, false)
+	if err := q.layers(stack, kinds); err != nil {
+		return err
+	}
+	q.entry(len(stack)-1, plan.RoleGreedySampler, rowJIT, plan.PrimitiveShape{N: q.V}, false)
+	return nil
 }
 
 // layer is one decoder layer: the previous layer's all-reduce with the input norm, the mixer, its all-reduce with
@@ -226,7 +289,10 @@ func (q *qwen35Forward) deltaNet(i int, kind *model.LayerKind, rec *model.Node) 
 	}
 	w := (qkvz.N + ba.N) / q.tp
 	q.stream(i, rowTritonEW, w, w*bf16Bytes, w*bf16Bytes, 1, 0)
-	q.entry(i, plan.RoleGDNCore, rowRecurrent, plan.PrimitiveShape{Heads: hv, KVHeads: hk, HeadDim: d, N: (2*hk + hv) * d, K: rec.ConvKernel, M: prefillTriton}, false)
+	core := q.entry(i, plan.RoleGDNCore, rowRecurrent, plan.PrimitiveShape{Heads: hv, KVHeads: hk, HeadDim: d, N: (2*hk + hv) * d, K: rec.ConvKernel, M: prefillTriton, Dtype: q.state}, false)
+	if q.tracks {
+		core.Shape.Window = trackEach
+	}
 	q.entry(i, plan.RoleGDNStream, rowRecurrent, plan.PrimitiveShape{N: hv * d, K: hv * d * 2 * bf16Bytes, M: hv * d * bf16Bytes, Heads: gatedNormOps, KVHeads: perSFUTenth}, false)
 	_, err := q.linear(i, plan.RoleLinear, out, 1, q.tp)
 	return err

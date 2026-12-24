@@ -82,32 +82,9 @@ func (g geometry) key() op.ContextKey {
 
 type row struct{ n, c int64 }
 
-// verifiesOf counts the step's verifies: those stated by width totals and the listed requests verifying
-// (more than one row on a finished, stated prompt, which only a speculative verify schedules), all of one width
-// (a listed one of another width is left listed, so the step is refused).
-func verifiesOf(s *op.Shape) (n, w int64, listed int) {
-	n, w = int64(s.Verifies.Count), int64(s.Verifies.RowWidth())
-	if n == 0 {
-		w = 0
-	}
-	for _, r := range s.Prefill {
-		if r.Scheduled <= queryWidth || r.PromptLen <= 0 || r.Computed < r.PromptLen || r.CachedTokens != 0 || r.TailRows != 0 {
-			continue
-		}
-		if w == 0 {
-			w = int64(r.Scheduled)
-		}
-		if int64(r.Scheduled) == w {
-			n++
-			listed++
-		}
-	}
-	return n, w, listed
-}
-
 // geometryOf is the step's geometry under layout sglang (true) or vLLM's, chunk size l.
 func geometryOf(s *op.Shape, sglang bool, l int64) (geometry, error) {
-	if vn, vw, listed := verifiesOf(s); vn > 0 {
+	if vn, vw, listed := forward.VerifiesOf(s); vn > 0 {
 		if s.Decodes.Count > 0 || len(s.Prefill) > listed {
 			return geometry{}, fmt.Errorf("layer 5 (operators): mamba2 core: %d verifies beside %d decodes and %d other listed rows are not lowered",
 				vn, s.Decodes.Count, len(s.Prefill)-listed)
@@ -340,18 +317,22 @@ func commit(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Prob
 	if layers <= 0 || h <= 0 || p <= 0 || st <= 0 || c <= 0 || w < 2 {
 		return dst, fmt.Errorf("layer 5 (operators): mamba2 commit entry (layer %d): shape %+v", l.Layer, l.Shape)
 	}
-	n, _, _ := verifiesOf(s)
+	n, _, _ := forward.VerifiesOf(s)
 	if n == 0 {
 		return dst, nil
 	}
 	gr, r := forward.GraphFlag(l, s.Launch), o.Row(l)
+	state := mm2.KernelStateScatter
+	if l.Shape.Dtype == plan.DtypeBF16 {
+		state = mm2.KernelConvScatter // the same scatter over 2-byte elements
+	}
 	return append(dst,
-		tagged(r, dispatch.ProblemCopy, mm2.KernelStateScatter, motif.Shape{M: n, N: h * p * st, K: layers, Flags: gr}),
+		tagged(r, dispatch.ProblemCopy, state, motif.Shape{M: n, N: h * p * st, K: layers, Flags: gr}),
 		tagged(r, dispatch.ProblemCopy, mm2.KernelConvScatter, motif.Shape{M: n, N: c * (w - 1), K: layers, Flags: gr})), nil
 }
 
 func commitKey(_ *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
-	n, _, _ := verifiesOf(s)
+	n, _, _ := forward.VerifiesOf(s)
 	return op.ContextKey{n}, true
 }
 

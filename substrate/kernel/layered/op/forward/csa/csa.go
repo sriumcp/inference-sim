@@ -105,6 +105,11 @@ func GeometryOf(s *op.Shape) Geometry {
 		}
 		g.Bp, qp, kp, cp = g.Bp+1, qp+n, kp+c+n, cp+c
 	}
+	// verifies stated by width totals are the same requests listed (op.Shape.Verifies)
+	if v := &s.Verifies; v.Count > 0 {
+		q := int64(v.Count) * int64(v.RowWidth())
+		g.Bp, qp, kp, cp = g.Bp+int64(v.Count), qp+q, kp+int64(v.Context), cp+int64(v.Context)-q
+	}
 	g.Bd, g.Pp = bd, qp
 	if bd > 0 {
 		g.Ctxd = mean(kd, bd)
