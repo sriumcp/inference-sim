@@ -43,7 +43,7 @@ const (
 )
 
 // lowerQwen35Forward states the forward of a pool on TRT-LLM attention and experts: tensor parallelism over one
-// node, 4-bit (NVFP4) experts with every other weight in bf16 (SGLang drops modelopt_fp4 from the mixers'
+// node, bf16 or block-FP8 weights, or 4-bit (NVFP4) experts beside bf16 or block-FP8 linears (SGLang drops modelopt_fp4 from the mixers'
 // projections, Q35:566-571), the decode in a full graph and the prefill eager.
 func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *hardware.Chip) error {
 	arch, tp, par := g.Global.Architecture, a.TpSize, ParallelOf(a)
@@ -77,12 +77,18 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 		k, err = blissglang.LayeredImplementation(string(r.prim), r.lib, r.variant, sm)
 		return k
 	}
-	q := qwen35Forward{tp: tp, ep: max(a.EpSize, 1), stored: g.Global.WeightDType, H: g.Global.HiddenSize, V: g.Global.VocabSize, cache: plan.DtypeBF16, arRow: rowJITAR}
+	q := qwen35Forward{tp: tp, ep: max(a.EpSize, 1), stored: g.Global.WeightDType, H: g.Global.HiddenSize, V: g.Global.VocabSize, cache: plan.DtypeBF16, arRow: rowJITAR, fp8Row: rowDeepGEMM}
 	if kvFP8[a.KvCacheDtype] {
 		q.cache = plan.DtypeFP8
 	}
 	if b := a.FlashinferAllreduceFusionBackend; b != nil && *b == "auto" && tp > 1 {
 		q.arRow = rowARFusion
+	}
+	switch a.Fp8GemmRunnerBackend {
+	case "flashinfer_trtllm":
+		q.fp8Row = rowTRTLinear
+	case "cutlass":
+		return refuse("with fp8_gemm_runner_backend cutlass")
 	}
 	if n := len(p.Graphs.Buckets); n > 0 {
 		q.decodeMax = p.Graphs.Buckets[n-1]
@@ -124,7 +130,11 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 		KernelImpl: plan.KernelImpl{Library: "sglang", Version: blissglang.Upstream.Version, Variant: "engine-host", Arch: sm,
 			CodeHash: blissglang.Upstream.Commit, Toolkit: "cpython"}})
 	seen := map[plan.KernelImpl]bool{}
-	for _, r := range auxRows {
+	aux := auxRows
+	if q.fp8 {
+		aux = append([]forwardRow{q.fp8Row, rowDeepGEMM}, auxRows...)
+	}
+	for _, r := range aux {
 		k := row(r)
 		if err != nil {
 			return err
@@ -146,6 +156,8 @@ type qwen35Forward struct {
 	stored    model.DType // the checkpoint's weight type
 	cache     plan.Dtype
 	arRow     forwardRow
+	fp8Row    forwardRow // the block-FP8 linears'
+	fp8       bool       // a linear is block-FP8
 	decodeMax int
 	entry     func(int, string, forwardRow, plan.PrimitiveShape, bool) *plan.LoweredLayer
 }
@@ -165,10 +177,15 @@ func (q *qwen35Forward) dtype(n *model.Node) model.DType {
 }
 
 func (q *qwen35Forward) linear(i int, role string, n *model.Node, shardN, shardK int) (*plan.LoweredLayer, error) {
-	if q.dtype(n) != model.DTypeBF16 {
+	switch q.dtype(n) {
+	case model.DTypeBF16:
+		return q.entry(i, role, rowCublas, plan.PrimitiveShape{N: n.N / shardN, K: n.K / shardK, Format: bf16Format}, false), nil
+	case model.DTypeFP8:
+		q.fp8 = true
+		return q.entry(i, role, q.fp8Row, plan.PrimitiveShape{N: n.N / shardN, K: n.K / shardK, Format: fp8Block128}, false), nil
+	default:
 		return nil, &NotLowered{Name: "Qwen3.5's " + role + " over " + string(q.dtype(n)) + " weights on the layered core", Issue: issueLower}
 	}
-	return q.entry(i, role, rowCublas, plan.PrimitiveShape{N: n.N / shardN, K: n.K / shardK, Format: bf16Format}, false), nil
 }
 
 // layer is one decoder layer: the previous layer's all-reduce with the input norm, the mixer, its all-reduce with
@@ -256,6 +273,8 @@ func (q *qwen35Forward) experts(i int, kind *model.LayerKind) error {
 		format = nvfp4Format
 	case model.DTypeBF16:
 		format = bf16Format
+	case model.DTypeFP8:
+		format = fp8Block128
 	default:
 		return &NotLowered{Name: "Qwen3.5's routed experts over " + string(q.dtype(ex)) + " weights on the layered core", Issue: issueLower}
 	}

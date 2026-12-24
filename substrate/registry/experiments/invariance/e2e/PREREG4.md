@@ -679,3 +679,11 @@ result.
 - Known gap: the nightly 93d8f834 is 11 to 14% too fast at one user, about 1 ms a step at every tensor-parallel size. Its script
   sets `VLLM_FLASHINFER_ALLREDUCE_BACKEND=trtllm` and later scripts do not. No public timing separates the two all-reduce backends,
   so nothing was changed for it.
+
+## After opening: Qwen3.5 in block FP8 and in the second NVFP4 checkpoint on SGLang, Blackwell (2026-12-24)
+
+- New on the source-derived path: SGLang's block-FP8 linears and experts of Qwen3.5. No constant is added or refitted.
+- The expert use measured on the bf16 checkpoint (0.37, amendment MM) is taken for the same model's other checkpoints.
+- FP8, 46 setups on B200 and B300, median error (first token, inter-token, per-token, throughput): 10.5/4.4/8.6/10.0%.
+  Second NVFP4 checkpoint, 19 setups on v0.5.14: 11.0/8.5/5.8/5.1%. Seven setups on v0.5.19 are refused (prefill graphs).
+- Known gap: the FP8 prefill is priced too fast (first token about 9% low). The cause is not found.

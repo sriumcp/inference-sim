@@ -63,6 +63,7 @@ layer_kinds:
     k: 4096
     experts: 512
     top_k: 10
+    routing_spread: 0.37
     weight_dtype: nvfp4
   - op: GEMM
     role: shared_gate_up
@@ -159,6 +160,7 @@ layer_kinds:
     k: 4096
     experts: 512
     top_k: 10
+    routing_spread: 0.37
     weight_dtype: nvfp4
   - op: GEMM
     role: shared_gate_up
@@ -266,6 +268,7 @@ layer_kinds:
     k: 4096
     experts: 512
     top_k: 10
+    routing_spread: 0.37
     weight_dtype: bf16
   - op: GEMM
     role: shared_gate_up
