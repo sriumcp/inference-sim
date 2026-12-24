@@ -494,7 +494,7 @@ coefficients:
     rationale: >-
       one tensor-metadata or view binding on the host (plan.HostCount.Views), apart from an operation's dispatch (t_pyop). Not fitted to any serving run.
 - t_admit:
-    value: 8800.0
+    value: 9050.0
     units: us_per_request
     method: calibrated
     fitted: true

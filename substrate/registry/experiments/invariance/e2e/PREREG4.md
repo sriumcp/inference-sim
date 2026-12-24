@@ -438,8 +438,25 @@ checkpoints at every chunk before v1.0.0; no bigram keys in a tree with recurren
 **Busiest GPU:** a step under expert parallelism ends with its busiest rank, for every engine (`substrate/kernel/step.go`).
 **Source-derived core:** (1) MiniMax-M2.5's NVFP4 checkpoint lowers on vLLM; its experts' form is fitted on B200 kernel rows (`theta/family_bw/fit/trt_nvfp4.py`). (2) A TRT-LLM prefill's clocks per score
 split into the exponential unit's and the rest, from B200 and B300 rows together; the exponential unit comes out at 15.6 per clock and SM and twice that on compute capability 10.3
-(`ultra_fit.py`). B300 kernel rows are therefore no longer held out for this kernel; GB200 and GB300 are. (3) `t_admit`, the fixed host time before a request is scheduled: 8.75 ms on B200, from 8 gpt-oss-120b
+(`ultra_fit.py`). B300 kernel rows are therefore no longer held out for this kernel; GB200 and GB300 are. (3) `t_admit`, the fixed host time before a request is scheduled: 9.05 ms on B200, from 8 gpt-oss-120b
 records; B300's is B200's times 0.35, a ratio measured on SGLang (`admission.py`). It replaces, for this core, a 16 ms constant fitted against the other core's prefill price.
 **Expert use:** MiniMax-M2.5's spread is 0.47, computed from its weights over 62 layers on the benchmark's own continuations; no speed was read to choose it. It replaces a preliminary 0.6.
 **A correction to the analysis scripts:** the B300 has 148 SMs, as the catalog says; `att.py`, `trt.py` and `family.py` used 160 (and `family.py` 160 for GB300, which has 152). BLIS itself used the catalog's counts.
 **Known failing check:** `TestFittedEntriesWithoutKernelImplsOnlyGoDown`: the 24 MLA prefill entries state no kernel implementation because no SGLang implementation table exists. The limit was not raised.
+
+## Amendment II (2026-12-24): opening ConfigIQ's gpt-oss-120b and Kimi-K2.5 pairs, a blind test from a second lab
+
+**Set.** ConfigIQ revision 9a3f3cc: `openai_gpt_oss_120b__h200` and `moonshotai_kimi_k2_5__h200` (sealed in SEAL_R5.md) and `openai_gpt_oss_120b__b200` (out of that seal's scope, never
+fetched or read). Measured by Red Hat with GuideLLM on vLLM, a lab, client and release range none of our fits used. The two gemma-4-26B-A4B pairs stay sealed: the open gemma-4-31B pair shows
+BLIS prices that family's batched decode 50-90% too slow, which must be fixed first. DeepSeek-V4.1-Flash stays sealed.
+**Order.** (1) This amendment, the constants and the code are committed. (2) The files are fetched and only their configuration columns are read, plus the client's own counts of prompt and output
+tokens; `successful_requests` and `measured concurrency` are not read, because with a fixed run time they reveal throughput. (3) Every cell is predicted and the predictions' hash committed.
+(4) The four measured columns are read, once.
+**Like for like, fixed before (2).** One cell per summary row. Kept: one turn, no shared prefix, no speculative decoding, constant lengths (the p99 of prompt and of output tokens within 1% of
+their means). Prompt and output lengths are the client's mean token counts, which include the chat template, not the nominal ones. Every recorded launch argument must translate to a BLIS
+setting or be shown irrelevant; a row with one that does not is excluded and counted. Closed loop, ten requests per client. GuideLLM's run time, warm-up and ramp-up are not recorded.
+Rows of one configuration at one concurrency are scored together against their median, and their spread is the noise floor.
+**Versions of BLIS.** Source-derived: the layered core with `theta/r13` on H200, `theta/family_bw` on B200 and expert use 0.20 (`catalog_ix`, `catalog_bw`). Fitted: the standard core. Where the
+source-derived core refuses a cell, the refusal is counted.
+**Claims,** median |error| of the source-derived core on gpt-oss-120b: I1 H200: TPOT, ITL and throughput each below 10%; I2 B200: the same; I3 TTFT below 20% on H200 and on B200, at
+concurrency 64 or less. Kimi-K2.5 is reported for the fitted core without a claim. No claim is made against the fitted core.

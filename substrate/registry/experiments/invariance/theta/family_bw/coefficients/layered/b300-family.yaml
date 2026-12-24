@@ -494,7 +494,7 @@ coefficients:
     rationale: >-
       one tensor-metadata or view binding on the host (plan.HostCount.Views), apart from an operation's dispatch (t_pyop). Not fitted to any serving run.
 - t_admit:
-    value: 3100.0
+    value: 3200.0
     units: us_per_request
     method: transferred
     transferred_from: "hardware=b200"

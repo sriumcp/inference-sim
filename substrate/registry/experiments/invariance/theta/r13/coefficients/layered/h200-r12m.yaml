@@ -36,7 +36,7 @@ coefficients:
       units: us_per_request
       method: calibrated
       validated:
-      - "b200's own fit gives 8,750 us from 8 other records; h100 is not fitted (e2e/PREREG4.md, amendment II)"
+      - "b200's own fit gives 9,050 us from 8 other records; h100 is not fitted (e2e/PREREG4.md, amendment II)"
       fitted: true
       plausible: [1000.0, 20000.0]
       scope:

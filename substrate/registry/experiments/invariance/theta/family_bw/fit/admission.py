@@ -4,14 +4,14 @@ issue cost on SGLang (cost-model-host-overheads.yaml, host_issue_eager_per_kerne
 import statistics
 
 RESIDUAL_MS = {
-    "ixb200-vllm-gpt-oss-120b-v0.22.0-tp1-1024x1024-c4": 8.0,
-    "ixb200-vllm-gpt-oss-120b-v0.22.0-tp1-1024x1024-c8": 8.2,
-    "ixb200-vllm-gpt-oss-120b-v0.22.0-tp2-1024x1024-c4": 8.1,
-    "ixb200-vllm-gpt-oss-120b-v0.22.0-tp2-1024x1024-c8": 8.9,
+    "ixb200-vllm-gpt-oss-120b-v0.22.0-tp1-1024x1024-c4": 8.2,
+    "ixb200-vllm-gpt-oss-120b-v0.22.0-tp1-1024x1024-c8": 9.0,
+    "ixb200-vllm-gpt-oss-120b-v0.22.0-tp2-1024x1024-c4": 7.6,
+    "ixb200-vllm-gpt-oss-120b-v0.22.0-tp2-1024x1024-c8": 9.1,
     "ixb200-vllm-gpt-oss-120b-v0.22.0-tp4-1024x1024-c4": 9.4,
-    "ixb200-vllm-gpt-oss-120b-v0.22.0-tp4-1024x1024-c8": 10.6,
-    "ixb200-vllm-gpt-oss-120b-v0.22.0-tp8-1024x1024-c4": 9.3,
-    "ixb200-vllm-gpt-oss-120b-v0.22.0-tp8-1024x1024-c8": 8.6,
+    "ixb200-vllm-gpt-oss-120b-v0.22.0-tp4-1024x1024-c8": 10.1,
+    "ixb200-vllm-gpt-oss-120b-v0.22.0-tp8-1024x1024-c4": 9.2,
+    "ixb200-vllm-gpt-oss-120b-v0.22.0-tp8-1024x1024-c8": 8.5,
 }
 H200_RESIDUAL_MS = {
     "ix-gpt-oss-120b-v0.20.2-tp1-1024x1024-c4": 8.0,
