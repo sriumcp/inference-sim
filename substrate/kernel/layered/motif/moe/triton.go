@@ -10,6 +10,7 @@ package moe
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
@@ -35,7 +36,9 @@ const (
 	// FlagTriton marks a routing scan that aligns for the Triton fused_moe_kernel: its block size is the
 	// Triton config's BLOCK_SIZE_M (fused_moe.py:1812-1818@3b3ffc97), not Marlin's.
 	FlagTriton uint32 = 1 << 11
-	blockShift        = 16
+	// FlagUntuned marks a launch whose engine has no tuned config file for the device.
+	FlagUntuned uint32 = 1 << 24
+	blockShift         = 16
 )
 
 // BlockFlags states the weight's square scale block edge (block-FP8: 128, or the refined edge) in a shape's
@@ -118,8 +121,16 @@ func FusedMoE(inst facts.Instance, s motif.Shape, _ motif.Load, f facts.KernelFa
 	if s.Groups <= 0 || s.Batch <= 0 || s.N <= 0 || s.K <= 0 || g <= 0 || s.In.Bits() != 8 {
 		return dst, fmt.Errorf("fused_moe: shape %+v (block-FP8 weights only)", s)
 	}
-	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread}
+	// Under expert parallelism (EPFlags) the rank holds Groups / width experts, every token is routed, and the rows of
+	// other ranks' experts are in no block: the grid still covers all of them (the padded size is allocated from the
+	// token-expert rows), the work and the memory traffic are the rank's own rows.
+	ep := EPOf(s.Flags)
+	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread, L: s.Groups / ep, Busy: s.Busy}
 	numel := r.Pairs()
+	own := numel
+	if ep > 1 {
+		own = int64(math.Ceil(r.LocalPairs()))
+	}
 	naive := s.Flags&FlagNaive != 0
 	tiles := r.Tiles(bm)
 	em := numel * bm
@@ -128,8 +139,8 @@ func FusedMoE(inst facts.Instance, s motif.Shape, _ motif.Load, f facts.KernelFa
 		// GEMM's A has fewer rows than BLOCK_SIZE_M (fused_moe.py:950-958: A is the tokens for w13, the T·k
 		// token-expert rows for w2, whose top_k is 1). Round 3 capped both GEMMs on the token count; the cap
 		// binds only where rows < E, where max_num_tokens_padded is already capped, so the two agree.
-		mpad := numel + r.E*(bm-1)
-		if numel < r.E {
+		mpad := numel + r.L*(bm-1)
+		if numel < r.L {
 			mpad = min(numel*bm, mpad)
 		}
 		em = mpad
@@ -148,8 +159,8 @@ func FusedMoE(inst facts.Instance, s motif.Shape, _ motif.Load, f facts.KernelFa
 	units := max(float64(motifs.Cdiv(em, bm)*nTiles), work)
 	// weight bytes per element: (edge² + 4)/edge² (an fp32 scale per edge x edge block)
 	wNum, wDen := g*g+scaleBytes, g*g
-	aRows := rowsRead(&s, r)
-	out := float64(numel * s.N * ewOutBytes)
+	aRows := min(rowsRead(&s, r), own)
+	out := float64(own * s.N * ewOutBytes)
 	hbm := r.Active()*float64(s.N*s.K*wNum)/float64(wDen) + float64(aRows*s.K*fp8) + out
 	l2 := tiles*float64(nTiles)*(float64(bm*s.K*fp8)+float64(bn*s.K*wNum)/float64(wDen)) + out
 	nk := motifs.Cdiv(s.K, bk)

@@ -5,6 +5,7 @@ import (
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/experts"
@@ -117,5 +118,45 @@ func TestTheFusedActivationQuantReplacesTwoLaunches(t *testing.T) {
 	}
 	if _, err := o.Counts(&p.Forward[0], &op.Counts{Tokens: 2, Padded: 2, Requests: 2, Launch: plan.LaunchGraph}, nil); err == nil {
 		t.Error("mode 7: lowered, want a refusal")
+	}
+}
+
+// GIVEN SGLang's sequence (AlwaysAligned) at token counts where vLLM would assign blocks naively
+// WHEN Layer 5 lowers the entry on one rank and over eight
+// THEN the blocks are always aligned, the activation and the quantization are two launches, and over eight ranks the alignment
+// is over the rank's experts and the activation over an eighth of the rows; the two GEMMs state the width.
+func TestSGLangsTritonSequenceAlwaysAligns(t *testing.T) {
+	at := func(tok, ep int) []op.Problem {
+		l := plan.LoweredLayer{Role: plan.RoleExperts, KernelImpl: impl(experts.TritonMoE, plan.PrimMoEGroupedGEMM),
+			Shape: plan.PrimitiveShape{M: 8, N: 384, K: 3072, Experts: 256, Format: experts.FP8Block128, KVHeads: ep, HeadDim: experts.AlwaysAligned}}
+		p := &plan.PoolPlan{Forward: []plan.LoweredLayer{l}}
+		for _, r := range []experts.Row{experts.Routing, experts.Activation, experts.Quant, experts.Elementwise} {
+			p.ForwardRows = append(p.ForwardRows, impl(r, ""))
+		}
+		o, err := forward.New(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		probs, err := o.Counts(&p.Forward[0], &op.Counts{Tokens: tok, Padded: tok, Requests: tok, Launch: plan.LaunchGraph}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return probs
+	}
+	for _, tok := range []int{1, 8, 4096} {
+		one, eight := at(tok, 1), at(tok, 8)
+		if len(one) != 8 || len(eight) != 8 {
+			t.Fatalf("t %d: %d and %d launches, want 8", tok, len(one), len(eight))
+		}
+		a, b := byKind(one, dispatch.ProblemScan), byKind(eight, dispatch.ProblemScan)
+		if len(a) != 1 || len(b) != 1 || a[0].Desc.Shape.Groups != 256 || b[0].Desc.Shape.Groups != 32 {
+			t.Fatalf("t %d: alignments %+v, %+v", tok, a, b)
+		}
+		if g := byKind(eight, dispatch.ProblemGroupedGEMM); len(g) != 2 || moe.EPOf(g[0].Desc.Shape.Flags) != 8 || moe.EPOf(g[1].Desc.Shape.Flags) != 8 {
+			t.Errorf("t %d: GEMMs %+v", tok, g)
+		}
+		if x, y := byKind(one, dispatch.ProblemElementwise)[1].Desc.Shape.M, byKind(eight, dispatch.ProblemElementwise)[1].Desc.Shape.M; x != 8*y {
+			t.Errorf("t %d: the activation runs %d elements on one rank, %d on one of eight", tok, x, y)
+		}
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/cublas"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/ncclsel"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/waves"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
@@ -46,6 +47,7 @@ import (
 // rule at its release's version) and the rows its launches run that the roles name by vLLM's rows.
 type sglangLayers struct {
 	Rules       func(nccl rules.Rule) rules.Set
+	Facts       facts.Source
 	Aliases     map[[2]string][2]string
 	RoleAliases map[string]map[[2]string][2]string
 	// observe, when set, wraps the core's Layer 4 chooser (tests read the choices through it).
@@ -78,7 +80,7 @@ func sglangLayeredKernel(in latencykernel.Inputs, k *latencykernel.Kernel, s sgl
 		choose = s.observe(choose)
 	}
 	ls := layered.Layers{
-		Facts:    motifs.FactFree{},
+		Facts:    s.Facts,
 		Costs:    motifs.Coster{},
 		Prices:   waves.Pricer{},
 		Dispatch: choose,

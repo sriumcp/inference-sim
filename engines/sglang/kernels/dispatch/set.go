@@ -34,7 +34,11 @@ var (
 	RowBlockwise = rules.RowKey{Library: "sglang-kernel", Variant: "fp8_blockwise_scaled_mm"}
 	// RowTritonMM is the Triton GEMM that kernel falls back to.
 	RowTritonMM = rules.RowKey{Library: "sglang", Variant: "triton.gemm[jit]"}
-	RowSampling = rules.RowKey{Library: "flashinfer", Variant: "sampling[jit]"}
+	// RowFIAttention is FlashInfer's paged attention on compute capability 9 (attention_backend flashinfer). Over an fp8 cache
+	// with a bf16 query it is a FlashAttention 2 kernel (determine_attention_backend, flashinfer/utils.py@v0.6.11.post1), for
+	// which there is no public timing: priced as FlashAttention 3's bf16 kernel reading the smaller cache (flashInferAttention).
+	RowFIAttention = rules.RowKey{Library: "flashinfer", Variant: "attention[jit]"}
+	RowSampling    = rules.RowKey{Library: "flashinfer", Variant: "sampling[jit]"}
 )
 
 // byKind is a row whose problem kind names its rule.
@@ -171,13 +175,15 @@ func Set(nccl rules.Rule) rules.Set {
 		RowTRTAttention: tagged(trt.Attention),
 		RowTRTExperts:   trt.Experts,
 		RowFICutlass:    ficutlass,
+		RowTritonMoE:    tritonMoE,
+		RowFIAttention:  mlaGuard(mlaAttention, flashInferAttention),
 		RowCublas:       cublasRule(),
 		RowARFusion:     AllReduce(true, nccl),
 		RowJIT: byKind("jit.csrc[jit]", map[dispatch.ProblemKind]rules.Rule{
 			dispatch.ProblemCollective:  AllReduce(false, nccl),
 			dispatch.ProblemGroupedGEMM: marlin,
 			dispatch.ProblemReduction:   tagged(routing),
-			dispatch.ProblemScan:        routing,
+			dispatch.ProblemScan:        tritonRouting(routing),
 			dispatch.ProblemElementwise: kvStore,
 			dispatch.ProblemCopy:        rules.Fixed(motifs.KernelH2D),
 		}),

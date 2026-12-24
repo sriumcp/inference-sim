@@ -174,7 +174,7 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 	case TRTLLM:
 		return trtllm(o, l, c, t, k, n, h, e, g, dst)
 	case TritonMoE:
-		return triton(o, l, t, k, n, h, e, g, dst)
+		return triton(o, l, c, t, k, n, h, e, g, dst)
 	case FICutlass:
 		return ficutlass(o, l, c, t, k, n, h, e, g, dst)
 	}

@@ -41,6 +41,8 @@ var sglangFlagAliases = map[string]struct{ field, why string }{
 	"model": {"model_path", "declared alias of --model-path (model.py:50@c4af57ff)"},
 }
 
+const sglangMLAPrefillGraph = 2048
+
 // sglangPrefillGraphDisabled is the prefill-graph setting of an SGLang launch whose prefills run
 // without a CUDA graph. The releases to v0.5.15 say so in two ways that later ones do not:
 //   - --disable-piecewise-cuda-graph, which v0.5.14 made a deprecated alias of
@@ -48,20 +50,28 @@ var sglangFlagAliases = map[string]struct{ field, why string }{
 //   - no flag, for a multimodal model: _handle_piecewise_cuda_graph's rule 8 turns the graph off
 //     (server_args.py:1331@v0.5.12, :3021-3025@v0.5.14). v0.5.16 exempts Qwen3.5
 //     (multimodal_breakable_cuda_graph_supported_model_archs, configs/model_config.py:1785-1788@v0.5.16).
+//
+// Where the graph stays on, a latent-attention model captures prefills of at most sglangMLAPrefillGraph tokens in those releases
+// (server_args.py:1514-1521@v0.5.12), where the pin's default follows the chunk.
 func (c *scoreCell) sglangPrefillGraphDisabled(fs []runFact, src string) []runFact {
-	const field = "cuda_graph_backend_prefill"
-	out, stated := fs[:0:0], false
+	const field, size = "cuda_graph_backend_prefill", "cuda_graph_max_bs_prefill"
+	out, stated, sized := fs[:0:0], false, false
 	for _, f := range fs {
 		if f.Key == "disable_piecewise_cuda_graph" && f.Value == true {
 			f.Key, f.Value, f.Source = field, "disabled", f.Source+" (alias --disable-piecewise-cuda-graph, server_args.py:6398-6405@v0.5.14)"
 		}
-		stated = stated || f.Key == field
+		stated, sized = stated || f.Key == field, sized || f.Key == size
 		out = append(out, f)
 	}
 	var major, minor, patch int
 	n, _ := fmt.Sscanf(fmt.Sprint(c.Version), "%d.%d.%d", &major, &minor, &patch)
-	if !stated && n == 3 && major == 0 && minor == 5 && patch < 16 && strings.HasPrefix(c.Model, "qwen3.5") {
-		out = append(out, runFact{Key: field, Value: "disabled", Source: src + " (multimodal model, server_args.py:3021-3025@v0.5.14)"})
+	if early := n == 3 && major == 0 && minor == 5 && patch < 16; early && !stated {
+		switch {
+		case strings.HasPrefix(c.Model, "qwen3.5"):
+			out = append(out, runFact{Key: field, Value: "disabled", Source: src + " (multimodal model, server_args.py:3021-3025@v0.5.14)"})
+		case strings.HasPrefix(c.Model, "deepseek-r1") && !sized:
+			out = append(out, runFact{Key: size, Value: sglangMLAPrefillGraph, Source: src + " (MLA backend, server_args.py:1514-1521@v0.5.12)"})
+		}
 	}
 	return out
 }

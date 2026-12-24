@@ -10,6 +10,7 @@ import (
 
 	sgldispatch "github.com/inference-sim/inference-sim/engines/sglang/kernels/dispatch"
 	sglanglower "github.com/inference-sim/inference-sim/engines/sglang/lower"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 )
 
 // ncclSeen records every NCCL launch the wrapped chooser answers.
@@ -34,7 +35,7 @@ func TestSGLangLayeredNCCLNeverLaunchesNVLS(t *testing.T) {
 	for _, name := range []string{sglLayeredNemotron, sglLayeredKimi} {
 		in, k := sglangPoolOf(t, name, "layered")
 		seen := &ncclSeen{}
-		l, err := sglangLayeredKernel(in, k, sglangLayers{Rules: sgldispatch.Set,
+		l, err := sglangLayeredKernel(in, k, sglangLayers{Rules: sgldispatch.Set, Facts: sgldispatch.Facts{Next: motifs.FactFree{}},
 			Aliases: sglanglower.LayeredAliases(), RoleAliases: sglanglower.LayeredRoleAliases(),
 			observe: func(c dispatch.Chooser) dispatch.Chooser { seen.next = c; return seen }})
 		if err != nil {

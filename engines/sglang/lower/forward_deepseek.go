@@ -1,5 +1,5 @@
 // Original to blis-sglang. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2, Layer 6). The
-// DeepSeek-V3 family's forward on the layered core, on compute capability 10, by code analysis of SGLang v0.5.12
+// DeepSeek-V3 family's forward on the layered core, on compute capabilities 9 and 10, by code analysis of SGLang v0.5.12
 // (python/sglang/srt/models/deepseek_v2.py, DSV2 below; models/deepseek_common/attention_forward_methods, AFM;
 // layers/attention/trtllm_mla_backend.py, TRT; layers/quantization/fp8_utils.py and modelopt_quant.py).
 
@@ -32,6 +32,11 @@ var (
 	fp8Block128   = units.QuantFormat{PayloadBits: 8, ScaleBits: 32, BlockElements: 128 * 128}
 )
 
+// latentAttentionOf is the lowered latent attention backend by compute capability. FlashInfer's own (csrc/batch_mla_run.cu for
+// the absorbed decode, its ragged wrapper on FlashAttention 3 for the prefill) is priced as FlashAttention 3's: on the 1,028
+// shapes AISimulate times for both on H200 (h200_sxm/mla/sglang/0.5.10@8ae6b658) the median ratio is 0.97.
+var latentAttentionOf = map[int]string{9: "flashinfer", 10: "trtllm_mla"}
+
 // trtDecodeRows is trtllm_mla's reorder threshold: a request brings one query token to the absorbed decode, and any
 // prefill runs multi-head over its new tokens (attention_backend_handler.py handle_attention_trtllm_mla).
 const trtDecodeRows = 1
@@ -47,7 +52,7 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 	dsa := is(a.AttentionBackend, "dsa")
 	major, _ := chip.CapabilityMajor()
 	switch {
-	case major != 10:
+	case major != 10 && major != 9:
 		return refuse("on compute capability %d", major)
 	case a.PpSize > 1 || a.AttnCpSize > 1 || par.AttnDPEnabled || par.AttnTPSize != tp || a.EpSize > 1 && a.EpSize != tp:
 		return refuse("beyond tensor parallelism (pp %d, cp %d, ep %d, attention dp %t)", a.PpSize, a.AttnCpSize, a.EpSize, par.AttnDPEnabled)
@@ -55,21 +60,31 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 		return refuse("under speculative decoding %s", *a.SpeculativeAlgorithm)
 	case dsa && (a.KvCacheDtype != "fp8_e4m3" || !is(a.DsaPrefillBackend, "trtllm") || !is(a.DsaDecodeBackend, "trtllm")):
 		return refuse("with sparse attention other than FlashInfer's over an fp8 cache")
-	case !dsa && !is(a.AttentionBackend, "trtllm_mla"):
-		return refuse("on an attention backend other than trtllm_mla")
-	case a.MoeRunnerBackend != "flashinfer_trtllm" || a2aBackend(a) != "none":
+	case dsa && major == 9:
+		return refuse("with sparse attention on compute capability 9")
+	case !dsa && !is(a.AttentionBackend, latentAttentionOf[major]):
+		return refuse("on an attention backend other than %s", latentAttentionOf[major])
+	case major == 10 && a.MoeRunnerBackend != "flashinfer_trtllm" || major == 9 && a.MoeRunnerBackend != "auto" && a.MoeRunnerBackend != "triton" || a2aBackend(a) != "none":
 		return refuse("with moe_runner_backend %s, a2a %s", a.MoeRunnerBackend, a2aBackend(a))
-	case p.Graphs.Decode != plan.LaunchGraph || p.Graphs.Other != plan.LaunchEager && p.Graphs.Other != "":
+	case p.Graphs.Decode != plan.LaunchGraph || p.Graphs.Other != plan.LaunchEager && p.Graphs.Other != "" && !(major == 9 && p.Graphs.Other == plan.LaunchPiecewise):
 		return refuse("with decode graphs %s and prefill graphs %s", p.Graphs.Decode, p.Graphs.Other)
 	}
-	const sm = "sm_100a"
-	list := []forwardRow{rowFP4Linear}
-	f := deepseekForward{p: p, tp: tp, ep: max(a.EpSize, 1), fp8Row: rowDeepGEMM, stored: g.Global.WeightDType, H: g.Global.HiddenSize, arRow: rowJITAR, cache: plan.DtypeBF16}
+	sm, list := "sm_100a", []forwardRow{rowFP4Linear}
+	if major == 9 {
+		sm, list = "sm_90a", nil
+	}
+	f := deepseekForward{mode: ownTokens, expertsRow: rowTRTExperts, attentionRow: rowTRTAttention, p: p, tp: tp, ep: max(a.EpSize, 1), fp8Row: rowDeepGEMM, stored: g.Global.WeightDType, H: g.Global.HiddenSize, arRow: rowJITAR, cache: plan.DtypeBF16}
 	if kvFP8[a.KvCacheDtype] {
 		f.cache = plan.DtypeFP8
 	}
 	if b := a.FlashinferAllreduceFusionBackend; b != nil && *b == "auto" && tp > 1 {
 		f.arRow = rowARFusion
+	}
+	if major == 9 {
+		f.mode, f.aligned, f.expertsRow, f.attentionRow = 0, alignedUntuned, rowTritonMoE, rowFIAttention
+		if chip.Name == "h200" { // the tuned file of 256 experts by 256 (engines/sglang/kernels/dispatch/triton.go)
+			f.aligned = aligned
+		}
 	}
 	switch a.Fp8GemmRunnerBackend {
 	case "flashinfer_trtllm":
@@ -120,8 +135,12 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 			p.ForwardRows = append(p.ForwardRows, k)
 		}
 	}
-	p.HostActions = hostActions(a, 0) // an eager prefill has no graph pieces
-	p.HostActions.Pieces, p.HostActions.PieceGlue = 0, plan.HostCount{}
+	if p.Graphs.Other == plan.LaunchPiecewise {
+		p.HostActions = hostActions(a, len(stack))
+	} else { // an eager prefill has no graph pieces
+		p.HostActions = hostActions(a, 0)
+		p.HostActions.Pieces, p.HostActions.PieceGlue = 0, plan.HostCount{}
+	}
 	p.Launches = nil
 	return f.err
 }
@@ -135,8 +154,11 @@ type deepseekForward struct {
 	arRow     forwardRow
 	fp8Row    forwardRow // the block-FP8 linear's
 	decodeMax int
-	row       func(forwardRow) plan.KernelImpl
-	err       error
+	// the experts' row with its launch sequence, and the attention's (as qwen35Forward's)
+	expertsRow, attentionRow forwardRow
+	mode, aligned            int
+	row                      func(forwardRow) plan.KernelImpl
+	err                      error
 }
 
 func (f *deepseekForward) entry(layer int, role string, r forwardRow, s plan.PrimitiveShape, coll bool) *plan.LoweredLayer {
@@ -209,6 +231,9 @@ func (f *deepseekForward) layer(i int, kind *model.LayerKind) error {
 	}
 	attn := plan.PrimitiveShape{Heads: hl, KVHeads: 1, HeadDim: lat, N: nope, K: rope, M: vd, Window: trtDecodeRows, Dtype: f.cache, Format: expand}
 	role := plan.RoleMLAAttention
+	if f.p.Graphs.Other == plan.LaunchPiecewise { // a captured prefill runs absorbed, an eager one multi-head
+		role, attn.Window = plan.RoleMLAAttentionQV, max(int(f.p.Graphs.Ceiling), 1)
+	}
 	if att.AttentionKind == model.AttentionSparseMLA {
 		wq, ix := gemm("index_wq_b"), nodeOf(kind, model.Op("Attention"), "block_index_scores")
 		if wq == nil || ix == nil || att.IndexTopK <= 0 {
@@ -224,7 +249,7 @@ func (f *deepseekForward) layer(i int, kind *model.LayerKind) error {
 		f.entry(i, plan.RoleDSAIndexer, r, plan.PrimitiveShape{Heads: ix.NumQHeads, HeadDim: ix.HeadDim, M: att.IndexTopK, N: ql, K: f.H, Format: format}, false)
 		role, attn.Window = plan.RoleDSAAttention, att.IndexTopK
 	}
-	f.entry(i, role, rowTRTAttention, attn, false)
+	f.entry(i, role, f.attentionRow, attn, false)
 	if err := linear(o, f.H, o.K/f.tp); err != nil {
 		return err
 	}
@@ -246,7 +271,7 @@ func (f *deepseekForward) layer(i int, kind *model.LayerKind) error {
 			return &NotLowered{Name: fmt.Sprintf("the DeepSeek family's routed experts over %s weights on the layered core", d), Issue: issueLower}
 		}
 		f.entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: f.H, Format: bf16Format}, false)
-		f.entry(i, plan.RoleExperts, rowTRTExperts, plan.PrimitiveShape{M: ex.TopK, N: ex.N * f.ep / f.tp, K: f.H, Heads: ownTokens, KVHeads: f.ep,
+		f.entry(i, plan.RoleExperts, f.expertsRow, plan.PrimitiveShape{M: ex.TopK, N: ex.N * f.ep / f.tp, K: f.H, Heads: f.mode, HeadDim: f.aligned, KVHeads: f.ep,
 			Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: format}, false)
 	}
 	if up == nil || up.N%(2*f.tp) != 0 {

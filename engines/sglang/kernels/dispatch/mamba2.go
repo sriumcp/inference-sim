@@ -26,12 +26,14 @@ package dispatch
 import (
 	"fmt"
 
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/fa3hopper"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gdn"
 	mm2 "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/mamba2"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 )
 
 // RowRecurrent is the Triton recurrent row SGLang's Mamba2 kernels run on.
@@ -43,6 +45,20 @@ const fa3Page = 1
 // fa3GQA is FA3's choice for an attention problem not marked latent.
 func fa3GQA(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 	return fa3hopper.Choose(q, fa3hopper.Config{PagedBlock: fa3Page})
+}
+
+// flashInferAttention is FlashInfer's paged attention on compute capability 9: fa3GQA's choice for the bf16 query, with an
+// fp8 cache converted as it loads.
+func flashInferAttention(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
+	bf := *q
+	bf.Desc.Shape.In = plan.DtypeBF16
+	c, err := fa3GQA(&bf, env)
+	if err != nil || q.Desc.Shape.In.Bits() != 8 {
+		return c, err
+	}
+	i := c.Instance()
+	i.Algo |= motifs.FA3Dequant
+	return dispatch.NewKernelChoice(i), nil
 }
 
 // mamba2Instances are the launch parameters by kernel (the package comment).

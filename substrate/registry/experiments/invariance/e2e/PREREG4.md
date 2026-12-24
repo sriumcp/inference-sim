@@ -699,3 +699,17 @@ result.
   generation kernels, as the engine sends them. SGLang's piecewise prefill graphs of Qwen3.5 are lowered. No constant is fitted.
 - Acceptance rates are the ones the records state, as for the fitted core.
 - An operator now prices verifies stated by totals as the same requests listed, in every attention form (tests in `op/forward`).
+
+## After opening: Qwen3.5 and DeepSeek-R1 on Hopper with SGLang (2026-12-24)
+
+- New on the source-derived path: SGLang's Triton experts over block-FP8 weights on compute capability 9 (its tuned configurations,
+  its always-aligned launch sequence, and experts split over the ranks), and FlashInfer's attention there. No constant is added or
+  refitted, to a kernel timing or to an end-to-end result.
+- Two stand-ins, stated: the compiled facts of the experts' kernel come from vLLM's build of the kernel both engines descend from;
+  FlashInfer's attention is priced as FlashAttention 3's (over an fp8 cache, with half the cache bytes). For latent attention, the
+  1,028 shapes that AISimulate times for both on H200 (commit 8ae6b658, sglang 0.5.10) differ by 3% in the median.
+- Specification correction: SGLang to v0.5.15 captures a latent-attention prefill only up to 2,048 tokens
+  (server_args.py:1514-1521@v0.5.12); the pin's default follows the chunk. Above it the prefill runs multi-head attention.
+- Median error (first token, inter-token, per-token, throughput): Qwen3.5 FP8 on H100 and H200, 64 setups,
+  12.0/5.4/6.9/6.5%. DeepSeek-R1 FP8 on H200, 10 setups,
+  17.1/10.1/10.3/8.7%, all too slow.

@@ -24,6 +24,7 @@ import (
 
 	sgldispatch "github.com/inference-sim/inference-sim/engines/sglang/kernels/dispatch"
 	sglanglower "github.com/inference-sim/inference-sim/engines/sglang/lower"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 )
 
 type sglFamily struct {
@@ -96,7 +97,7 @@ func sglangLayeredOfDoc(doc string) (*latencykernel.Layered, error) {
 	if err != nil {
 		return nil, err
 	}
-	l, err := sglangLayeredKernel(in, k, sglangLayers{Rules: sgldispatch.Set,
+	l, err := sglangLayeredKernel(in, k, sglangLayers{Rules: sgldispatch.Set, Facts: sgldispatch.Facts{Next: motifs.FactFree{}},
 		Aliases: sglanglower.LayeredAliases(), RoleAliases: sglanglower.LayeredRoleAliases()})
 	if err != nil {
 		return nil, err

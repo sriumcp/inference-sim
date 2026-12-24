@@ -22,6 +22,7 @@ func TestScore_SGLangGraphFlagsFollowTheRunsRelease(t *testing.T) {
 		{"alias not set", "0.5.12", "deepseek-r1-0528", []runFact{{Key: "disable_piecewise_cuda_graph", Value: false}}, nil},
 		{"multimodal model before v0.5.16", "0.5.14", "qwen3.5-397b-a17b-fp8", nil, "disabled"},
 		{"multimodal model from v0.5.16", "0.5.19", "qwen3.5-397b-a17b-fp8", nil, nil},
+		{"latent attention keeps the graph", "0.5.12", "deepseek-r1-0528", nil, nil},
 		{"text model", "0.5.14", "glm-5", nil, nil},
 		{"stated by the run", "0.5.14", "qwen3.5-397b-a17b", []runFact{{Key: field, Value: "tc_piecewise"}}, "tc_piecewise"},
 	} {
@@ -29,6 +30,14 @@ func TestScore_SGLangGraphFlagsFollowTheRunsRelease(t *testing.T) {
 		if got := get(cell.sglangPrefillGraphDisabled(c.facts, "run"), field); got != c.want {
 			t.Errorf("%s: %s = %v, want %v", c.name, field, got, c.want)
 		}
+	}
+	r1 := &scoreCell{Version: "0.5.12", Model: "deepseek-r1-0528"}
+	if got := get(r1.sglangPrefillGraphDisabled(nil, "run"), "cuda_graph_max_bs_prefill"); got != sglangMLAPrefillGraph {
+		t.Errorf("latent attention captures prefills to %v tokens, want %d", got, sglangMLAPrefillGraph)
+	}
+	stated := []runFact{{Key: "cuda_graph_max_bs_prefill", Value: 512}}
+	if got := r1.sglangPrefillGraphDisabled(stated, "run"); len(got) != 1 {
+		t.Errorf("a stated size is overridden: %v", got)
 	}
 	fs := sglangDecodeGraphs([]runFact{{Key: "cuda_graph_max_bs", Value: 32}, {Key: "tp_size", Value: 4}})
 	if get(fs, "cuda_graph_max_bs_decode") != 32 || get(fs, "cuda_graph_max_bs") != nil || get(fs, "tp_size") != 4 {

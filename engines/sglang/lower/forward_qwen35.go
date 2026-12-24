@@ -43,8 +43,18 @@ const (
 	ownTokens      = 1 // op/forward/experts OwnTokens: ep_size splits the experts inside the tensor-parallel group
 )
 
+// attentionOf is the lowered attention backend by compute capability, and tritonTuned the devices whose tuned Triton files hold
+// Qwen3.5's expert shapes (engines/sglang/kernels/dispatch/triton.go).
+var (
+	attentionOf = map[int]string{9: "flashinfer", 10: "trtllm_mha"}
+	tritonTuned = map[string]bool{"h100": true}
+)
+
+// op/forward/experts AlwaysAligned and AlwaysAlignedUntuned.
+const aligned, alignedUntuned = 2, 3
+
 // lowerQwen35Forward states the forward of a pool on TRT-LLM attention and experts: tensor parallelism over one
-// node, bf16 or block-FP8 weights, or 4-bit (NVFP4) experts beside bf16 or block-FP8 linears (SGLang drops modelopt_fp4 from the mixers'
+// node; on compute capability 9 FlashInfer attention and Triton experts; bf16 or block-FP8 weights, or 4-bit (NVFP4) experts beside bf16 or block-FP8 linears (SGLang drops modelopt_fp4 from the mixers'
 // projections, Q35:566-571), the decode in a full graph and the prefill eager.
 func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *hardware.Chip) error {
 	arch, tp, par := g.Global.Architecture, a.TpSize, ParallelOf(a)
@@ -53,7 +63,7 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 	}
 	major, _ := chip.CapabilityMajor()
 	switch {
-	case major != 10:
+	case major != 10 && major != 9:
 		return refuse("on compute capability %d", major)
 	case a.PpSize > 1 || a.AttnCpSize > 1 || par.AttnDPEnabled || par.AttnTPSize != tp || a.EpSize > 1 && a.EpSize != tp:
 		return refuse("beyond tensor parallelism (pp %d, cp %d, ep %d, attention dp %t)", a.PpSize, a.AttnCpSize, a.EpSize, par.AttnDPEnabled)
@@ -61,14 +71,14 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 		return refuse("under speculative decoding %s (the MTP drafter is lowered for an EAGLE/NEXTN chain at top-k 1 on the checkpoint's own speculator only)", *a.SpeculativeAlgorithm)
 	case a.EnableLinearReplayssm || a.EnableLinearReplayssmSpec:
 		return refuse("with ReplaySSM")
-	case a.AttentionBackend == nil || *a.AttentionBackend != "trtllm_mha":
-		return refuse("on an attention backend other than trtllm_mha")
-	case a.MoeRunnerBackend != "flashinfer_trtllm" || a2aBackend(a) != "none":
+	case a.AttentionBackend == nil || *a.AttentionBackend != attentionOf[major]:
+		return refuse("on an attention backend other than %s", attentionOf[major])
+	case major == 10 && a.MoeRunnerBackend != "flashinfer_trtllm" || major == 9 && a.MoeRunnerBackend != "auto" && a.MoeRunnerBackend != "triton" || a2aBackend(a) != "none":
 		return refuse("with moe_runner_backend %s, a2a %s", a.MoeRunnerBackend, a2aBackend(a))
 	case p.Graphs.Decode != plan.LaunchGraph || p.Graphs.Other == plan.LaunchGraph:
 		return refuse("with decode graphs %s and prefill graphs %s", p.Graphs.Decode, p.Graphs.Other)
 	}
-	sm := "sm_100a"
+	sm := map[int]string{9: "sm_90a", 10: "sm_100a"}[major]
 	var err error
 	row := func(r forwardRow) plan.KernelImpl {
 		if err != nil {
@@ -78,9 +88,15 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 		k, err = blissglang.LayeredImplementation(string(r.prim), r.lib, r.variant, sm)
 		return k
 	}
-	q := qwen35Forward{tp: tp, ep: max(a.EpSize, 1), stored: g.Global.WeightDType, H: g.Global.HiddenSize, V: g.Global.VocabSize, cache: plan.DtypeBF16, arRow: rowJITAR, fp8Row: rowDeepGEMM}
+	q := qwen35Forward{mode: ownTokens, expertsRow: rowTRTExperts, attentionRow: rowTRTAttention, tp: tp, ep: max(a.EpSize, 1), stored: g.Global.WeightDType, H: g.Global.HiddenSize, V: g.Global.VocabSize, cache: plan.DtypeBF16, arRow: rowJITAR, fp8Row: rowDeepGEMM}
 	if kvFP8[a.KvCacheDtype] {
 		q.cache = plan.DtypeFP8
+	}
+	if major == 9 {
+		q.mode, q.aligned, q.expertsRow, q.attentionRow = 0, alignedUntuned, rowTritonMoE, rowFIAttention
+		if tritonTuned[chip.Name] {
+			q.aligned = aligned
+		}
 	}
 	q.state, q.tracks = plan.DtypeFP32, !a.DisableRadixCache
 	if d := a.MambaSsmDtype; d != nil && *d == "bfloat16" {
@@ -156,17 +172,20 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 
 // qwen35Forward is what the layers of one forward share.
 type qwen35Forward struct {
-	tp, ep    int
-	H, V      int
-	stored    model.DType // the checkpoint's weight type
-	cache     plan.Dtype
-	state     plan.Dtype // the recurrent state's (mamba_ssm_dtype)
-	tracks    bool       // the radix cache keeps recurrent states
-	arRow     forwardRow
-	fp8Row    forwardRow // the block-FP8 linears'
-	fp8       bool       // a linear is block-FP8
-	decodeMax int        // the most tokens a decode graph runs
-	entry     func(int, string, forwardRow, plan.PrimitiveShape, bool) *plan.LoweredLayer
+	tp, ep int
+	H, V   int
+	stored model.DType // the checkpoint's weight type
+	cache  plan.Dtype
+	// the experts' row with its launch sequence (op/forward/experts OwnTokens; AlwaysAligned on Triton), and the attention's
+	expertsRow, attentionRow forwardRow
+	mode, aligned            int
+	state                    plan.Dtype // the recurrent state's (mamba_ssm_dtype)
+	tracks                   bool       // the radix cache keeps recurrent states
+	arRow                    forwardRow
+	fp8Row                   forwardRow // the block-FP8 linears'
+	fp8                      bool       // a linear is block-FP8
+	decodeMax                int        // the most tokens a decode graph runs
+	entry                    func(int, string, forwardRow, plan.PrimitiveShape, bool) *plan.LoweredLayer
 }
 
 // stream is a streaming kernel over n elements a token, rd bytes read and wr written, with ops CUDA-core and
@@ -318,7 +337,7 @@ func (q *qwen35Forward) attention(i int, kind *model.LayerKind) error {
 	q.stream(i, rowTritonEW, (hq+hkv)*d, (hq+hkv)*d*bf16Bytes+d*fp32Bytes, (hq+hkv)*d*bf16Bytes, streamOps, 0)
 	kv := 2 * hkv * d
 	q.stream(i, rowJIT, kv, kv*bf16Bytes, kv*q.cache.Bits()/8, 1, 0)
-	q.entry(i, plan.RoleAttention, rowTRTAttention, plan.PrimitiveShape{Heads: hq, KVHeads: hkv, HeadDim: d, Dtype: q.cache}, false)
+	q.entry(i, plan.RoleAttention, q.attentionRow, plan.PrimitiveShape{Heads: hq, KVHeads: hkv, HeadDim: d, Dtype: q.cache}, false)
 	q.stream(i, rowTritonEW, hq*d, hq*d*2*bf16Bytes, hq*d*bf16Bytes, streamOps, sigmoidPerElem)
 	_, err := q.linear(i, plan.RoleLinear, o, 1, q.tp)
 	return err
@@ -360,7 +379,7 @@ func (q *qwen35Forward) experts(i int, kind *model.LayerKind) error {
 		return err
 	}
 	aux(gate)
-	aux(q.entry(i, plan.RoleExperts, rowTRTExperts, plan.PrimitiveShape{M: ex.TopK, N: ex.N * q.ep / q.tp, K: q.H, Heads: ownTokens, KVHeads: q.ep, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: format}, false))
+	aux(q.entry(i, plan.RoleExperts, q.expertsRow, plan.PrimitiveShape{M: ex.TopK, N: ex.N * q.ep / q.tp, K: q.H, Heads: q.mode, HeadDim: q.aligned, KVHeads: q.ep, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: format}, false))
 	q.stream(i, rowTritonEW, q.H, q.H*4*bf16Bytes, q.H*bf16Bytes, streamOps, 0).Join = true
 	return nil
 }

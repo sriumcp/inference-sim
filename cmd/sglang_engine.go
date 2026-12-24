@@ -29,6 +29,7 @@ import (
 	sglanglower "github.com/inference-sim/inference-sim/engines/sglang/lower"
 	sglangrules "github.com/inference-sim/inference-sim/engines/sglang/rules"
 	"github.com/inference-sim/inference-sim/engines/sglang/sglangengine"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 )
 
 // The SGLang engine kind. the SGLang engine builds the engine from a host's pool (sglangengine.Host); this
@@ -99,7 +100,7 @@ func (h sglangHost) Open(s engine.Spec) (sglangengine.Pool, error) {
 	// passes take the core's composed step.
 	var priced kernel.Kernel = k
 	if in.Deployment.PricingCore() == deployment.PricingLayered {
-		if priced, err = sglangLayeredKernel(in, k, sglangLayers{Rules: sgldispatch.Set,
+		if priced, err = sglangLayeredKernel(in, k, sglangLayers{Rules: sgldispatch.Set, Facts: sgldispatch.Facts{Next: motifs.FactFree{}},
 			Aliases: sglanglower.LayeredAliases(), RoleAliases: sglanglower.LayeredRoleAliases()}); err != nil {
 			return sglangengine.Pool{}, err
 		}

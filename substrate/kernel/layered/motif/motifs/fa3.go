@@ -28,6 +28,9 @@ const (
 	FA3Pack
 	FA3Overlap
 	FA3AOT
+	// FA3Dequant: the cache is fp8 and each tile converts it to the query's bf16 as it loads (FlashInfer's FlashAttention 2
+	// path): half the cache bytes, the bf16 tile's work (a bit the others leave free).
+	FA3Dequant uint8 = 1
 )
 
 // TokenWindow is the kernel's sliding-window walk (the default): the window starts at the exact
@@ -67,6 +70,10 @@ func FA3(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, 
 	b, sq, sk, d := s.Batch, s.M, s.K, s.N
 	hq, hkv := Heads(&s)
 	elem := int64(s.In.Bits() / 8)
+	kvElem := elem
+	if inst.Algo&FA3Dequant != 0 {
+		elem = 2
+	}
 	if b <= 0 || sq <= 0 || sk <= 0 || d <= 0 || hkv <= 0 || hq%hkv != 0 {
 		return dst, fmt.Errorf("fa3: rows %d, queries %d, keys %d, head dim %d, heads %d/%d", b, sq, sk, d, hq, hkv)
 	}
@@ -126,13 +133,13 @@ func FA3(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, 
 	case wl >= 0:
 		touch = min(sk, sq+wl+BN)
 	}
-	kvb := b * hkv * touch * 2 * d * elem
+	kvb := b * hkv * touch * 2 * d * kvElem
 	ob := b * sq * hq * d * 2
 	if splits > 1 {
 		ob = splits * b * sq * hq * (4*d + 4)
 	}
 	hbm := qb + kvb + ob
-	l2 := max(qb*splits+iters*BN*2*d*elem+ob, hbm)
+	l2 := max(qb*splits+iters*BN*2*d*kvElem+ob, hbm)
 	m := motif.NewWork()
 	m.Grid, m.Occ, m.Units = float64(min(units, slots)), 1, float64(units)
 	m.TCBF16 = float64(4*BM*BN*dm) * itMean

@@ -17,6 +17,7 @@ import (
 
 	sgldispatch "github.com/inference-sim/inference-sim/engines/sglang/kernels/dispatch"
 	sglanglower "github.com/inference-sim/inference-sim/engines/sglang/lower"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 )
 
 const sglLayeredNemotron = "nemotron-3-super-bf16-h200-tp8-sglang.yaml"
@@ -34,7 +35,7 @@ func nemotronLayered(t *testing.T, keep func(l *plan.LoweredLayer) bool) (*plan.
 		}
 		in.Lowered.Plan.Forward = f
 	}
-	l, err := sglangLayeredKernel(in, k, sglangLayers{Rules: sgldispatch.Set,
+	l, err := sglangLayeredKernel(in, k, sglangLayers{Rules: sgldispatch.Set, Facts: sgldispatch.Facts{Next: motifs.FactFree{}},
 		Aliases: sglanglower.LayeredAliases(), RoleAliases: sglanglower.LayeredRoleAliases()})
 	if err != nil {
 		t.Fatal(err)

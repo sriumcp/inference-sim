@@ -45,3 +45,16 @@ func TestVerifiesFoldIntoThePrefillGeometryAsListedRows(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN a prompt's one-token last chunk beside another request's chunk
+// WHEN SGLang's entry (no decode shares a prefill step) and vLLM's read the step
+// THEN SGLang's counts two prefills and no decode; vLLM's keeps the row on its decode path.
+func TestAOneTokenChunkBesideAPrefillIsAPrefillOnSGLang(t *testing.T) {
+	s := &op.Shape{Prefill: []kernel.ReqShape{{Scheduled: 1, Computed: 8192}, {Scheduled: 8191}}}
+	if g := geometryOf(&plan.LoweredLayer{Shape: plan.PrimitiveShape{M: PrefillTriton}}, s); g != (geometry{Bp: 2, Pp: 8192, Sqp: 4096}) {
+		t.Errorf("SGLang: %+v", g)
+	}
+	if g := geometryOf(&plan.LoweredLayer{}, s); g.Bd != 1 || g.Bp != 1 {
+		t.Errorf("vLLM: %+v", g)
+	}
+}

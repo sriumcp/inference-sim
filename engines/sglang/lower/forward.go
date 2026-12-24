@@ -26,18 +26,20 @@ type forwardRow struct {
 
 // The rows SGLang's forward launches on (engines/sglang/kernel_impls_layered.json).
 var (
-	rowCublas    = forwardRow{plan.PrimGEMM, "cublas", "cublasLtMatmul[precompiled]"}
-	rowFA3       = forwardRow{plan.PrimAttentionDecode, "sgl-flash-attn3", "flash_attn_varlen_func"}
-	rowARFusion  = forwardRow{plan.PrimAllReduce, "flashinfer", "trtllm_allreduce_fusion[jit]"}
-	rowJITAR     = forwardRow{plan.PrimAllReduce, "sglang", "jit.csrc[jit]"}
-	rowJIT       = forwardRow{plan.PrimElementwise, "sglang", "jit.csrc[jit]"}
-	rowJITMoE    = forwardRow{plan.PrimMoEGroupedGEMM, "sglang", "jit.csrc[jit]"}
-	rowRMSNorm   = forwardRow{plan.PrimElementwise, "sglang-kernel", "rmsnorm"}
-	rowTritonEW  = forwardRow{plan.PrimElementwise, "sglang", "triton.elementwise[jit]"}
-	rowTritonGat = forwardRow{plan.PrimGather, "sglang", "triton.elementwise[jit]"}
-	rowAt        = forwardRow{plan.PrimElementwise, "pytorch", "at"}
-	rowSumReduce = forwardRow{plan.PrimMoEGroupedGEMM, "sglang-kernel", "moe_sum_reduce"}
-	rowGather    = forwardRow{plan.PrimAllGather, "nccl", "ncclDevKernel"}
+	rowCublas      = forwardRow{plan.PrimGEMM, "cublas", "cublasLtMatmul[precompiled]"}
+	rowFA3         = forwardRow{plan.PrimAttentionDecode, "sgl-flash-attn3", "flash_attn_varlen_func"}
+	rowARFusion    = forwardRow{plan.PrimAllReduce, "flashinfer", "trtllm_allreduce_fusion[jit]"}
+	rowJITAR       = forwardRow{plan.PrimAllReduce, "sglang", "jit.csrc[jit]"}
+	rowJIT         = forwardRow{plan.PrimElementwise, "sglang", "jit.csrc[jit]"}
+	rowJITMoE      = forwardRow{plan.PrimMoEGroupedGEMM, "sglang", "jit.csrc[jit]"}
+	rowRMSNorm     = forwardRow{plan.PrimElementwise, "sglang-kernel", "rmsnorm"}
+	rowTritonEW    = forwardRow{plan.PrimElementwise, "sglang", "triton.elementwise[jit]"}
+	rowTritonGat   = forwardRow{plan.PrimGather, "sglang", "triton.elementwise[jit]"}
+	rowAt          = forwardRow{plan.PrimElementwise, "pytorch", "at"}
+	rowSumReduce   = forwardRow{plan.PrimMoEGroupedGEMM, "sglang-kernel", "moe_sum_reduce"}
+	rowTritonMoE   = forwardRow{plan.PrimMoEGroupedGEMM, "sglang", "triton.moe[jit]"}
+	rowFIAttention = forwardRow{plan.PrimAttentionDecode, "flashinfer", "attention[jit]"}
+	rowGather      = forwardRow{plan.PrimAllGather, "nccl", "ncclDevKernel"}
 )
 
 // LayeredAliases are the rows SGLang runs the launches the Layer 5 roles name by vLLM's rows
@@ -60,6 +62,7 @@ func LayeredAliases() map[[2]string][2]string {
 		{"deep_gemm", "fp8_gemm_nt[jit]"}:                          {rowDeepGEMM.lib, rowDeepGEMM.variant},
 		{"vllm-csrc", "_C.per_token_group_fp8_quant"}:              jit,
 		{"vllm-csrc", "_C_stable_libtorch[other]"}:                 jit, // sgl_kernel fast_topk (nsa_backend.py topk_transform)
+		{"vllm-csrc", "triton.moe[jit]"}:                           {rowTritonMoE.lib, rowTritonMoE.variant},
 		{"vllm", "engine-host"}:                                    {"sglang", "engine-host"},
 		{"vllm-csrc", "_C.custom_all_reduce"}:                      jit,
 		{"pytorch", "aten"}:                                        {rowAt.lib, rowAt.variant},

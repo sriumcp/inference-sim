@@ -95,6 +95,11 @@ func geometryOf(l *plan.LoweredLayer, s *op.Shape) geometry {
 		}
 	}
 	g := csa.GeometryOf(s)
+	// SGLang's step mixes no decodes into a prefill: a prompt's last token beside other chunks is a prefill of one token.
+	if l.Shape.M == PrefillTriton && s.Decodes.Count == 0 && g.Bp > 0 && g.Bd > 0 {
+		bp, pp := g.Bp+g.Bd, g.Pp+g.Bd
+		return geometry{Bp: bp, Pp: pp, Sqp: int64(math.RoundToEven(float64(pp) / float64(bp)))}
+	}
 	return geometry{Bd: g.Bd, Bp: g.Bp, Pp: g.Pp, Sqp: g.Sqp}
 }
 

@@ -120,7 +120,9 @@ func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Pro
 // contextQV is plan.RoleMLAAttentionQV: the absorbed path with the query's parts passed apart (no
 // concat). A step outside a full graph runs the attention eagerly between captured pieces, and the
 // eager wrapper copies the output rows into the captured buffer (one streaming copy of the step's
-// tokens' latent outputs).
+// tokens' latent outputs). Where the entry states kv_b_proj's format (Shape.Format), a prefill no captured graph runs takes the
+// MHA path whole (SGLang's _handle_attention_backend, attention_backend_handler.py@v0.5.12: a captured prefill is pinned to the
+// absorbed path, an eager one without a cached prefix is MHA_ONE_SHOT); where it states none, that path is refused.
 func contextQV(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
 	return attention(o, l, s, true, dst)
 }
@@ -132,13 +134,14 @@ func attention(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, qv bool, d
 	}
 	bd, td, sd := int64(s.Decodes.Count), int64(s.Decodes.Count), s.Decodes.Context
 	var bp, pp, cp int64
+	eagerMHA := qv && s.Launch == plan.LaunchEager && l.Shape.Format.PayloadBits > 0
 	for _, r := range s.Prefill {
 		n, c := int64(r.Scheduled), int64(r.Computed)
-		if n <= g.reorder {
+		if n <= g.reorder && !eagerMHA {
 			bd, td, sd = bd+1, td+n, sd+c+n
 			continue
 		}
-		if qv {
+		if qv && !eagerMHA {
 			return dst, fmt.Errorf("layer 5 (operators): mla_attention_qv entry (layer %d): a request scheduling %d tokens is over the absorbed bound %d, and the MHA path is not lowered for this role", l.Layer, n, g.reorder)
 		}
 		bp, pp, cp = bp+1, pp+n, cp+c

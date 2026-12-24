@@ -33,6 +33,9 @@ func TestSGLangLayeredQwen35(t *testing.T) {
 	if _, err := o.RowFor("flashinfer", "trtllm_gen_bmm"); err != nil {
 		t.Errorf("Blackwell's experts' alias names no row of the plan: %v", err)
 	}
+	if _, err := o.RowFor(trtAttentionAlias[0], trtAttentionAlias[1]); err != nil {
+		t.Errorf("Blackwell's attention's alias names no row of the plan: %v", err)
+	}
 	count, joins := map[string]int{}, 0
 	for i := range in.Lowered.Plan.Forward {
 		e := &in.Lowered.Plan.Forward[i]
