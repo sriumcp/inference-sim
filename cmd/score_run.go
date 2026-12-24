@@ -286,6 +286,9 @@ func (c *scoreCell) metricsOf(res *result.Result, scored map[int]scoredReq, gaps
 			done[r.ID] = r
 		}
 	}
+	if c.DurationS > 0 {
+		return c.timedMetrics(res), problems
+	}
 	ids := make([]int, 0, len(scored))
 	for rid := range scored {
 		ids = append(ids, rid)
@@ -339,4 +342,23 @@ func (c *scoreCell) metricsOf(res *result.Result, scored map[int]scoredReq, gaps
 		sm.Phases = nil
 	}
 	return sm, problems
+}
+
+// timedMetrics are GuideLLM's metrics of a run that stops at a time: every request that completed
+// by then counts, whichever stream sent it, and the throughput is their tokens over the whole run.
+// A request in flight at the stop is cancelled and does not count.
+func (c *scoreCell) timedMetrics(res *result.Result) *score.SimMetrics {
+	var rows []score.Request
+	for _, r := range res.RequestRows {
+		if r.Fate != result.FateCompleted || r.E2EUs == nil {
+			continue
+		}
+		rows = append(rows, score.Request{ID: r.ID, Phase: "main", ArrivalUs: r.ArrivalUs, TTFTUs: r.TTFTUs, TPOTUs: r.TPOTUs,
+			E2EUs: *r.E2EUs, PromptTokens: r.PromptTokens, OutputTokens: r.OutputTokens, CachedTokens: r.CachedLocalTokens})
+	}
+	p := score.GuideLLMServing(rows, c.GPUs)
+	p.DurationS = c.DurationS
+	tput := float64(p.OutputTokens) / c.DurationS / float64(c.GPUs)
+	p.Values[score.OutputTputPerGPU] = &tput
+	return &score.SimMetrics{Values: p.Values}
 }

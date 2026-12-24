@@ -2,8 +2,9 @@
 
 // Package trtform is the measured form of the kernels FlashInfer ships for compute capability 10 as compiled
 // binaries, without source (TRT-LLM's generated attention and fused experts). Their work per unit cannot be read, so
-// it is fitted, on B200 rows only; the other Blackwell chips are predicted from the same numbers. TritonChunk is the one
-// form here of kernels with source, whose per-chunk instruction counts Triton's compiler decides at run time.
+// it is fitted, on B200 rows only; the other Blackwell chips are predicted from the same numbers. TritonChunk and
+// TritonExperts are the forms here of kernels with source, whose instruction counts Triton's compiler decides at run
+// time.
 //
 // It is a file on the pricing path where a numeric constant may appear (the P1 test's allowlist,
 // substrate/kernel/layered/architecture_test.go). None is a time: each is a count of SM clocks, of dependent round
@@ -77,3 +78,13 @@ type TritonChunkForm struct{ Launch, Walk, Chunk float64 }
 // TritonChunk is fitted on AISimulate's B200 rows (sglang 0.5.14 gdn_perf, commit 8ae6b658: 4004 rows, median error
 // 9.1%; theta/family_bw/fit/triton_gdn.py, which predicts B300 at 11.7%, GB200 12.2%, GB300 12.9%).
 var TritonChunk = TritonChunkForm{Launch: 44705, Walk: 3363, Chunk: 29426}
+
+// TritonExpertsForm is triton_kernels' matmul_ogs over MXFP4 weights and bf16 activations at compute capability 9, where
+// the kernel expands the weights on the CUDA cores (vLLM's default gpt-oss experts there). A work tile walks its depth in
+// block_k chunks. SM clocks: Step per chunk (256 output rows of weights read and expanded), Row per chunk and token row.
+type TritonExpertsForm struct{ Step, Row float64 }
+
+// TritonExperts is fitted on AISimulate's H200 rows with balanced routing (vllm 0.24.0, 0.25.0 and 0.30.0 moe_perf, commit
+// 8ae6b658: 648 rows, median error 4.0%; theta/r13/fit/triton_ogs.py, which predicts H100 at 3.1% and H200's skewed
+// routing at 5.5%, neither fitted).
+var TritonExperts = TritonExpertsForm{Step: 1395, Row: 16.78}

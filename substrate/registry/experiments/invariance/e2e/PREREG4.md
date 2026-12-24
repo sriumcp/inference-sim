@@ -460,3 +460,10 @@ Rows of one configuration at one concurrency are scored together against their m
 source-derived core refuses a cell, the refusal is counted.
 **Claims,** median |error| of the source-derived core on gpt-oss-120b: I1 H200: TPOT, ITL and throughput each below 10%; I2 B200: the same; I3 TTFT below 20% on H200 and on B200, at
 concurrency 64 or less. Kimi-K2.5 is reported for the fitted core without a claim. No claim is made against the fitted core.
+
+### Result of the ConfigIQ test (opened once, 2026-12-24, frozen in `FREEZE_R5_CIQ.json`)
+
+437 rows, 283 distinct simulations per core. Median |error| of the source-derived core on gpt-oss-120b, TTFT / ITL / TPOT / throughput: H200 (241 rows) 31.3 / 33.1 / 29.9 / 51.6%; B200 (110 rows)
+213.4 / 21.5 / 18.3 / 32.3%. At concurrency 64 or less TTFT is 26.9% (H200) and 195.4% (B200). I1 **fails**, I2 **fails**, I3 **fails**. The source-derived core refused 49 rows (vLLM v0.11 to v0.13,
+synchronous scheduling). Fitted core: H200 119.9 / 25.0 / 19.9 / 32.2, B200 75.5 / 40.4 / 37.7 / 79.9; Kimi-K2.5 on H200 (37 rows) 92.2 / 133.0 / 7.0 / 4.6.
+The errors have a sign: BLIS is too fast (ITL -33% on H200, -21% on B200), and only under load.

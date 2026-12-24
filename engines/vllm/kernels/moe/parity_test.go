@@ -203,6 +203,7 @@ func (p *parity) check(t *testing.T, tag string, h *r3.Harness, me *motif.Env, g
 		t.Fatalf("%s: %d launches, round 3 %d", tag, len(got), len(ref.Launches))
 	}
 	det := ref.Key[0] == 1
+	measured := false
 	adj := make([]motif.Work, len(got))
 	for i, la := range ref.Launches {
 		adj[i] = la.Work()
@@ -211,6 +212,10 @@ func (p *parity) check(t *testing.T, tag string, h *r3.Harness, me *motif.Env, g
 		}
 		if skip[la.Name]["tc"] {
 			adj[i].TCBF16 = got[i].TCBF16
+		}
+		if skip[la.Name]["measured"] { // priced by its measured form since, not by round 3's guess
+			measured, adj[i] = true, got[i]
+			continue
 		}
 		if drawn[la.Name] && !det {
 			continue
@@ -230,7 +235,7 @@ func (p *parity) check(t *testing.T, tag string, h *r3.Harness, me *motif.Env, g
 			t.Errorf("%s: G %.17g H %.17g, round 3 %.17g %.17g (raw %.17g %.17g)", tag, G, H, aG, aH, refG, refH)
 		}
 		p.worst = max(p.worst, e)
-	} else if raw > p.worstAll {
+	} else if !measured && raw > p.worstAll {
 		p.worstAll, p.at = raw, tag
 	}
 }
@@ -240,9 +245,8 @@ func (p *parity) check(t *testing.T, tag string, h *r3.Harness, me *motif.Env, g
 // WHEN the experts entry on the matmul_ogs row is lowered (Layer 5), the engine's rules choose
 // (Layer 4: opt_flags) and the motifs cost the choice (Layer 3)
 // THEN the eight launches match round 3's field by field to 1e-9, the routing and reduction at
-// every key, the two matmul_ogs where the routing is deterministic (one token), and there the op's
-// (G, H) at the fixture's θ equal round 3's to 1e-9; elsewhere the deviation of the expectation
-// from round 3's five draws is reported.
+// every key, and with them the op's (G, H) at the fixture's θ at one token. The two matmul_ogs are not compared:
+// round 3 guessed their dequantisation, and trtform.TritonExperts now measures them (oai_test.go).
 func TestOAIExpertsMatchRound3(t *testing.T) {
 	fx := r3.Load(t)
 	c0 := layeredtest.Chip(t)
@@ -258,7 +262,8 @@ func TestOAIExpertsMatchRound3(t *testing.T) {
 				if ref == nil {
 					t.Fatalf("tp%d %v: no %s lowering", c.TP, k.key, name)
 				}
-				p.check(t, fmt.Sprintf("tp%d %s %v", c.TP, name, k.key), h, me, works(t, h, probs, me), ref, k.G, k.H, nil)
+				p.check(t, fmt.Sprintf("tp%d %s %v", c.TP, name, k.key), h, me, works(t, h, probs, me), ref, k.G, k.H,
+					map[string]map[string]bool{"matmul_ogs_w13": {"measured": true}, "matmul_ogs_w2_scatter": {"measured": true}})
 			}
 		}
 	}

@@ -9,11 +9,13 @@ package moe
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/trtform"
 )
 
 // Launch configuration of the triton_kernels routing kernels (round 3's lowering: threads per CTA,
@@ -106,8 +108,9 @@ func rowsRead(s *motif.Shape, r Routing) int64 {
 // weights: one CTA per (row block, column tile) of RoutingData.n_blocks, idle blocks exiting
 // early. Shape: M tokens, N output features, K input features, Batch top_k, Groups experts, In the
 // weight type; FlagDown for w2; FlagGraph. Instance: Tile (block_m, block_n, block_k), Stages, Warps.
-// The dequantisation is 2 CUDA-core operations per weight element per tile (round 3, guessed).
-func MatmulOGS(inst facts.Instance, s motif.Shape, _ motif.Load, f facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
+// Its clocks per block are the measured form trtform.TritonExperts: the weights' expansion on the CUDA cores dominates,
+// and Triton's compiler decides its instructions.
+func MatmulOGS(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	bm, bn, bk := int64(inst.Tile[0]), int64(inst.Tile[1]), int64(inst.Tile[2])
 	if bm <= 0 || bn <= 0 || bk <= 0 || inst.Stages == 0 || inst.Warps == 0 {
 		return dst, fmt.Errorf("matmul_ogs: instance %+v states no tile, stages or warps", inst)
@@ -121,31 +124,18 @@ func MatmulOGS(inst facts.Instance, s motif.Shape, _ motif.Load, f facts.KernelF
 	}
 	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread}
 	g := grouped{tiles: r.Tiles(bm), active: r.Active(), bm: bm, rows: bm, bn: bn, n: s.N, k: s.K,
-		aRows: rowsRead(&s, r), pairs: r.Pairs(), wNum: num, wDen: den, ccNum: 2, ccDen: 1}
+		aRows: rowsRead(&s, r), pairs: r.Pairs(), wNum: num, wDen: den, ccNum: 0, ccDen: 1}
 	g.eval()
-	// RoutingData.n_blocks (routing.py:81-85): rows <= experts -> one block per row, else every
-	// expert's partial block plus full blocks.
-	mg := r.Pairs()
-	nblk := mg
-	if mg > r.E {
-		nblk = motifs.Cdiv(mg-r.E+1, bm) + r.E - 1
-	}
-	units := max(float64(nblk*g.nTiles), g.work)
-	threads := int64(inst.Warps) * 32
-	// triton_kernels compute_num_stages: the weight's payload bits only (opt_flags_nvidia.py, v3.5.1).
-	stage := bm*bk*bf16 + bk*bn*int64(s.In.Bits())/8
+	// RoutingData.n_blocks (routing.py:81-85) also launches a block for every idle expert; those exit early and hold an
+	// SM for no time worth pricing. 8 warps of bf16 rows and expanded weights fill the register file: one CTA per SM.
+	units, sms := g.work, float64(env.SMs)
 	w := motif.NewWork()
-	w.Grid, w.Units = units, units
-	w.Occ = float64(occ(threads, int64(inst.Stages)*stage, int64(f.Regs)))
-	w.TCBF16 = g.flops / units
-	w.CC = g.deq / units
+	w.Grid, w.Units, w.Occ = units, units, 1
+	f := &trtform.TritonExperts
+	w.Clocks = float64(motifs.Cdiv(s.K, bk)) * (f.Step + f.Row*float64(bm))
+	// The expected block count is an average, so the last wave is charged by its fill.
+	w.Skew = max(units/sms, 1) / math.Ceil(max(units/sms, 1))
 	w.HBM, w.L2 = g.hbm, max(g.l2, g.hbm)
-	w.Dep = 2
 	w.Graph = motifs.Graph(&s)
-	// Triton lowers tl.dot to wgmma only for block_m % 64 == 0 with a multiple of 4 warps
-	// and block_k >= 256/16 for 16-bit operands (round 3 lowering/triton_mma.py); else mma.sync.
-	if bm%64 != 0 || inst.Warps%4 != 0 || bn%16 != 0 || bk*bf16*8 < 256 {
-		w.MMAV2 = 1
-	}
 	return append(dst, w), nil
 }

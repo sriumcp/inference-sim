@@ -75,6 +75,11 @@ type scoreCell struct {
 	NumWarmups           int            `yaml:"num_warmups"`
 	Repetitions          int            `yaml:"repetitions"`
 	GPUs                 int            `yaml:"gpus"`
+	// DurationS and RampUpS are the client's stop time and staggered start (GuideLLM's concurrent
+	// profile: max_duration and rampup_duration). A cell that states a duration is measured over
+	// the requests that completed by then.
+	DurationS float64 `yaml:"duration_s"`
+	RampUpS   float64 `yaml:"ramp_up_s"`
 	Settings             map[string]any `yaml:"settings"`
 	Env                  map[string]any `yaml:"env"`
 	Unexpressed          []string       `yaml:"unexpressed"`
@@ -300,6 +305,27 @@ func traceRow(rid int, session string, in, out int, group string, plen int, phas
 	return row
 }
 
+// timedTrace is the trace of a client that stops at a time: one session per stream, whose first
+// request is sent at ramp_up * i / streams and each later one when the stream's previous one
+// completes (GuideLLM 0.8.1, scheduler/strategies.py ConcurrentStrategy.next_request_time). Each
+// session holds more rounds than the duration can complete; the horizon ends the run.
+func (c *scoreCell) timedTrace(scored map[int]scoredReq) ([][]string, []string) {
+	const fastestTokenS = 0.0015 // no modelled server streams one request faster
+	rounds := int(c.DurationS/(float64(c.OSL)*fastestTokenS)) + 2
+	var rows [][]string
+	for k := 0; k < c.Concurrency; k++ {
+		at := int64(c.RampUpS * 1e6 * float64(k) / float64(c.Concurrency))
+		for r := 0; r < rounds; r++ {
+			rid := len(rows)
+			row := traceRow(rid, fmt.Sprintf("stream-%d", k), c.ISL, c.OSL, "", 0, nil)
+			row[5], row[18] = strconv.Itoa(r), strconv.FormatInt(at, 10)
+			rows = append(rows, row)
+			scored[rid] = scoredReq{"main", rid, c.ISL, c.OSL}
+		}
+	}
+	return rows, []string{"--session-mode", "closed-loop"}
+}
+
 type tracePhase struct {
 	Name        string `yaml:"name"`
 	Start       string `yaml:"start"`
@@ -316,6 +342,10 @@ func (c *scoreCell) writeTrace(header, data string) (map[int]scoredReq, []string
 	var flags []string
 	switch c.protocol() {
 	case protoClosed:
+		if c.DurationS > 0 {
+			rows, flags = c.timedTrace(scored)
+			break
+		}
 		ins, outs := c.clientLengths()
 		w := c.clientWarmups()
 		if w == 0 {
@@ -529,6 +559,9 @@ func (c *scoreCell) scenarioDoc(t *translation, router string, core string) ([]b
 
 // frameDoc is the cell's frame document: its seed and the stop rule (SIM-19).
 func (c *scoreCell) frameDoc() []byte {
+	if c.DurationS > 0 {
+		return []byte(fmt.Sprintf("kind: Frame\nschema_version: 1\nseed: %d\nstop:\n  rule: horizon\n  horizon_s: %g\n", c.Seed, c.DurationS))
+	}
 	return []byte(fmt.Sprintf("kind: Frame\nschema_version: 1\nseed: %d\nstop:\n  rule: workload_end\n", c.Seed))
 }
 
