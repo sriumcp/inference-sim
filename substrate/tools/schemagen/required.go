@@ -147,6 +147,8 @@ var requiredKeys = map[string][]string{
 	"pointrecord.TrajectoryStart":     {},
 	"result.AcceptanceCondition":      {"condition", "met", "observed", "threshold"},
 	"result.AgenticTag":               {"kind", "lane", "stream", "stream_instance", "trace_id", "tree", "turn"},
+	"result.Anchored":                 {"anchor", "figures", "source"},
+	"result.AnchoredFigure":           {"measured", "ratio", "value"},
 	"result.Artifact":                 {"ref", "sha256"},
 	"result.Basis":                    {"scope"},
 	"result.Breakdowns":               {},

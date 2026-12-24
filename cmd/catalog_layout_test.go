@@ -190,7 +190,7 @@ func TestReplayCmd_CatalogCloneRootLayout_ResolvesAndRuns(t *testing.T) {
 // removing a model the registry names (gpt-oss-120b carries a measured tokenizer rate) would test
 // that rule instead of scenario resolution.
 func TestRunCmd_CatalogCloneRootLayout_UncataloguedModelStillRefused(t *testing.T) {
-	const model, scenario = "glm-5", "glm-5-h200-fp8-sglang-tp8.yaml"
+	const model, scenario = "deepseek-v3", "deepseek-v3-h200-fp8-sglang-tp8.yaml"
 	scenarios, _, registry := kernelRepos(t)
 	root := copyKernelCatalog(t)
 	entry := filepath.Join(root, catalogModelsSubdir, model)

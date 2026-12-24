@@ -1118,6 +1118,49 @@
       ],
       "type": "object"
     },
+    "result.Anchored": {
+      "additionalProperties": false,
+      "properties": {
+        "anchor": {
+          "$ref": "#/$defs/result.Reference"
+        },
+        "figures": {
+          "additionalProperties": {
+            "$ref": "#/$defs/result.AnchoredFigure"
+          },
+          "type": "object"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "anchor",
+        "figures",
+        "source"
+      ],
+      "type": "object"
+    },
+    "result.AnchoredFigure": {
+      "additionalProperties": false,
+      "properties": {
+        "measured": {
+          "type": "number"
+        },
+        "ratio": {
+          "type": "number"
+        },
+        "value": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "measured",
+        "ratio",
+        "value"
+      ],
+      "type": "object"
+    },
     "result.Artifact": {
       "additionalProperties": false,
       "properties": {
@@ -2463,6 +2506,9 @@
     "result.Result": {
       "additionalProperties": false,
       "properties": {
+        "anchored": {
+          "$ref": "#/$defs/result.Anchored"
+        },
         "artifacts": {
           "additionalProperties": {
             "$ref": "#/$defs/result.Artifact"
