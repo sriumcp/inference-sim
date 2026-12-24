@@ -206,61 +206,19 @@
   },
   {
    "class": "beyond_oracle_depth",
-   "cause": "kernelmodel: nemotron-3-super-120b-a12b-bf16 does not fit <x> GiB devices at tp=2 (expert-parallel width 4): one rank's weights alone are 86.2 GiB, and its fixed occupancy 87.5 GiB; widen tensor or expert parallelism or use a larger part. No KV budget exists",
+   "cause": "kernelmodel: nemotron-3-super-120b-a12b-bf16 does not fit <x> GiB devices at tp=2 (expert-parallel width 4): one rank's weights alone are 60.3 GiB, and its fixed occupancy 61.6 GiB; widen tensor or expert parallelism or use a larger part. No KV budget exists",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "beyond_oracle_depth",
-   "cause": "kernelmodel: nemotron-3-super-120b-a12b-fp8 does not fit <x> GiB devices at tp=1 (expert-parallel width 1): one rank's weights alone are 83.3 GiB, and its fixed occupancy 85.7 GiB; widen tensor or expert parallelism or use a larger part. No KV budget exists",
+   "cause": "kernelmodel: nemotron-3-ultra-550b-a55b-fp8-block does not fit <x> GiB devices at tp=1 (expert-parallel width 1): one rank's weights alone are 273.8 GiB, and its fixed occupancy 280.3 GiB; widen tensor or expert parallelism or use a larger part. No KV budget exists",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "beyond_oracle_depth",
-   "cause": "kernelmodel: nemotron-3-ultra-550b-a55b-bf16 does not fit <x> GiB devices at tp=2 (expert-parallel width 8): one rank's weights alone are 211.8 GiB, and its fixed occupancy 216.1 GiB; widen tensor or expert parallelism or use a larger part. No KV budget exists",
-   "cases": 1,
-   "pr_cases": 0
-  },
-  {
-   "class": "beyond_oracle_depth",
-   "cause": "kernelmodel: nemotron-3-ultra-550b-a55b-bf16 does not fit <x> GiB devices at tp=4 (expert-parallel width 1): one rank's weights alone are 188.0 GiB, and its fixed occupancy 191.6 GiB; widen tensor or expert parallelism or use a larger part. No KV budget exists",
-   "cases": 1,
-   "pr_cases": 0
-  },
-  {
-   "class": "beyond_oracle_depth",
-   "cause": "kernelmodel: nemotron-3-ultra-550b-a55b-bf16 does not fit <x> GiB devices at tp=8 (expert-parallel width 1): one rank's weights alone are 98.2 GiB, and its fixed occupancy 100.6 GiB; widen tensor or expert parallelism or use a larger part. No KV budget exists",
-   "cases": 1,
-   "pr_cases": 0
-  },
-  {
-   "class": "beyond_oracle_depth",
-   "cause": "kernelmodel: nemotron-3-ultra-550b-a55b-fp8-block does not fit <x> GiB devices at tp=1 (expert-parallel width 1): one rank's weights alone are 393.8 GiB, and its fixed occupancy 400.3 GiB; widen tensor or expert parallelism or use a larger part. No KV budget exists",
-   "cases": 1,
-   "pr_cases": 0
-  },
-  {
-   "class": "beyond_oracle_depth",
-   "cause": "kernelmodel: nemotron-3-ultra-550b-a55b-fp8-block does not fit <x> GiB devices at tp=2 (expert-parallel width 1): one rank's weights alone are 107.1 GiB, and its fixed occupancy 109.8 GiB; widen tensor or expert parallelism or use a larger part. No KV budget exists",
-   "cases": 1,
-   "pr_cases": 0
-  },
-  {
-   "class": "beyond_oracle_depth",
-   "cause": "kernelmodel: nemotron-3-ultra-550b-a55b-nvfp4 does not fit <x> GiB devices at tp=1 (expert-parallel width 2): one rank's weights alone are 239.3 GiB, and its fixed occupancy 243.1 GiB; widen tensor or expert parallelism or use a larger part. No KV budget exists",
-   "cases": 1,
-   "pr_cases": 0
-  },
-  {
-   "class": "beyond_oracle_depth",
-   "cause": "kernelmodel: nemotron-3-ultra-550b-a55b-nvfp4 does not fit <x> GiB devices at tp=2 (expert-parallel width 2): one rank's weights alone are 221.1 GiB, and its fixed occupancy 225.4 GiB; widen tensor or expert parallelism or use a larger part. No KV budget exists",
-   "cases": 1,
-   "pr_cases": 0
-  },
-  {
-   "class": "beyond_oracle_depth",
-   "cause": "kernelmodel: nemotron-3-ultra-550b-a55b-nvfp4 does not fit <x> GiB devices at tp=4 (expert-parallel width 1): one rank's weights alone are 55.4 GiB, and its fixed occupancy 56.8 GiB; widen tensor or expert parallelism or use a larger part. No KV budget exists",
+   "cause": "kernelmodel: nemotron-3-ultra-550b-a55b-nvfp4 does not fit <x> GiB devices at tp=1 (expert-parallel width 2): one rank's weights alone are 171.8 GiB, and its fixed occupancy 175.6 GiB; widen tensor or expert parallelism or use a larger part. No KV budget exists",
    "cases": 1,
    "pr_cases": 0
   },
@@ -302,7 +260,7 @@
   },
   {
    "class": "beyond_oracle_depth",
-   "cause": "kernelmodel: the kernel reports 48.7 GiB of per-rank fixed occupancy on a 48.0 GiB device (nemotron-3-ultra-550b-a55b-fp8-block, tp=8, expert-parallel width 8), of which the weights are 47.3 GiB. The weights fit, so a term other than the weights is larger than the part, and a sharding term in the ke",
+   "cause": "kernelmodel: the kernel reports 80.5 GiB of per-rank fixed occupancy on a 79.2 GiB device (nemotron-3-ultra-550b-a55b-fp8-block, tp=2, expert-parallel width 1), of which the weights are 77.8 GiB. The weights fit, so a term other than the weights is larger than the part, and a sharding term in the ke",
    "cases": 1,
    "pr_cases": 0
   },
@@ -6125,6 +6083,7 @@
   "layouts-0722",
   "layouts-0723",
   "layouts-0726",
+  "layouts-0727",
   "layouts-0728",
   "layouts-0729",
   "layouts-0731",
@@ -6136,14 +6095,20 @@
   "layouts-0738",
   "layouts-0741",
   "layouts-0742",
+  "layouts-0743",
+  "layouts-0745",
+  "layouts-0746",
   "layouts-0747",
   "layouts-0750",
   "layouts-0752",
   "layouts-0753",
+  "layouts-0757",
   "layouts-0760",
   "layouts-0761",
   "layouts-0762",
+  "layouts-0763",
   "layouts-0764",
+  "layouts-0767",
   "layouts-0769",
   "layouts-0770",
   "layouts-0776",
@@ -6194,8 +6159,8 @@
   "layouts-0950"
  ],
  "classes": {
-  "agrees": 673,
-  "beyond_oracle_depth": 53,
+  "agrees": 680,
+  "beyond_oracle_depth": 46,
   "cause_differs": 5303,
   "cause_is_blis_gap": 329,
   "coverage_gap": 3335,
