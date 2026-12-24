@@ -72,8 +72,15 @@ var (
 	hostChainPerRequest  = plan.HostCount{Ops: 20}
 	hostUpdate           = plan.HostCount{Ops: 20}
 	hostUpdatePerRequest = plan.HostCount{Ops: 6}
-	hostPieceGlue        = plan.HostCount{Ops: 1, Frames: 10}
-	hostEagerAttention   = plan.HostCount{Ops: 20, Frames: 21}
+	// A synchronous pool runs the same loops in series with the step, so what one request costs shows. Read at v0.13.0,
+	// the last release that is synchronous by default, one decoded token and one cache group, they are Python frames, not
+	// framework actions: Scheduler.schedule and KVCacheManager.allocate_slots with the coordinator's and the manager's
+	// calls, _make_cached_request_data and the runner's _update_states (29); update_from_output with
+	// _update_request_with_output, the block hasher, check_stop and the request's properties (14).
+	hostSyncChainPerRequest  = plan.HostCount{Frames: 29}
+	hostSyncUpdatePerRequest = plan.HostCount{Frames: 14}
+	hostPieceGlue            = plan.HostCount{Ops: 1, Frames: 10}
+	hostEagerAttention       = plan.HostCount{Ops: 20, Frames: 21}
 	// hostEagerAttentionXQA is one attention layer's split operations on the FlashInfer backend with
 	// XQA decode (sm90, fp8 cache), read line by line at 3b3ffc97 with FlashInfer 0.7.6.post1, torch
 	// 2.14.0 and CPython 3.14 (attrib/host_counts_l6.json attn.forward_flashinfer_xqa, which lists every
@@ -236,11 +243,14 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		}
 		p.ForwardRows = append(p.ForwardRows, k)
 	}
-	// Asynchronous scheduling, unstated, resolves to on at the pin (vllm/config/scheduler.py
-	// async_scheduling; the recipe's _async_of): a synchronous pool keeps Async false and the
-	// layered host role refuses it.
-	p.HostActions = plan.HostActions{Async: eng.AsyncScheduling == nil || *eng.AsyncScheduling,
-		Chain: hostChain, ChainPerRequest: hostChainPerRequest, Update: hostUpdate, UpdatePerRequest: hostUpdatePerRequest,
+	// Asynchronous scheduling, unstated, resolves to on at the pin (vllm/config/scheduler.py async_scheduling; the recipe's
+	// _async_of).
+	async, chain, update := eng.AsyncScheduling == nil || *eng.AsyncScheduling, hostChainPerRequest, hostUpdatePerRequest
+	if !async {
+		chain, update = hostSyncChainPerRequest, hostSyncUpdatePerRequest
+	}
+	p.HostActions = plan.HostActions{Async: async,
+		Chain: hostChain, ChainPerRequest: chain, Update: hostUpdate, UpdatePerRequest: update,
 		Pieces: pieces, PieceGlue: hostPieceGlue, EagerAttention: eagerAttention, Admission: hostAdmission}
 	return nil
 }

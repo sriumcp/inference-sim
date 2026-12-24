@@ -9,10 +9,11 @@ Each is fixed on this branch unless it says open. Text is ready to file as issue
 | 3 | SGLang hybrid cache | Before v1.0.0 state is checkpointed at every chunk; v1.0.0 changed the default level to 2 | prefix hits of hybrid models | fixed, 425c64bc |
 | 4 | SGLang scheduler | Under `extra_buffer_lazy` a request releases its state lock before evicting for a slot; BLIS panicked | crash | fixed, acf7ba5e |
 | 5 | Kernel, expert parallelism | A step must end with its busiest rank | steps too fast under expert parallelism | fixed, 425c64bc |
-| 6 | Catalog, MoE models | Expert use was uniform; measured use is very uneven and depends on the text (gpt-oss-120b: 0.23 greedy, 0.37 sampled) | decode steps up to 40% off | fixed for gpt-oss-120b and MiniMax-M2.5; others uniform |
+| 6 | Catalog, MoE models | Expert use was uniform; measured use is very uneven and depends on the text (gpt-oss-120b: 0.18 greedy, 0.44 sampled) | decode steps up to 40% off | fixed for gpt-oss-120b and MiniMax-M2.5; others uniform |
 | 7 | vLLM MiniMax-M2 | The layer differs by release (up to 0.22.1, 0.23 to 0.25, 0.26 on) and BLIS ran one form | ITL, TPOT | fixed, 26f2521a |
 | 8 | gpt-oss on Hopper without `VLLM_MXFP4_USE_MARLIN` | The `triton_kernels` expert kernel had a guessed price, about 2x too fast | ITL 20 to 40% low | fixed in the source-derived core, 02d9b939 |
 | 9 | `blis score` | No timed client: GuideLLM's stop time, ramp-up and finished-requests-only counting could not be stated | ConfigIQ rows not like for like | fixed, 02d9b939 |
 | 10 | Fitted core, gemma-4 | Batched decode 50 to 90% too slow on published nightly rows | ITL, throughput | open |
-| 11 | Source-derived core | Synchronous scheduler (vLLM up to v0.13) is refused | no prediction | open |
+| 11 | Source-derived core | Synchronous scheduler (vLLM up to v0.13) was refused, and one request's scheduling was counted in framework actions, not Python frames | ITL 34% high once lowered | fixed; the asynchronous scheduler keeps the old unit (it shows only when the host is the slower side) |
 | 12 | SGLang lowering | An FP8 checkpoint node with no weight type took the wrong type | wrong price; now refused | fixed, c243a644 |
+| 13 | gpt-oss on Hopper, vLLM v0.18 to v0.21 | Those releases build triton_kernels v3.6.0, and v0.20 and v0.21 build the routing data twice; BLIS ran the pin's form | ITL 11 to 27% low | fixed by release, 095a7a8c; about 14% left on v0.20 |

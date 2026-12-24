@@ -523,3 +523,10 @@ which there are no public kernel rows, so part of their gap is expected to stay.
 v0.20.0 stays 22% too fast on ITL. Its source differs in one more way: `gpt_oss_triton_kernels_moe.py` at v0.20 and v0.21 takes triton_kernels' top-k and then always builds the routing data again
 (`make_routing_data`: casts, a new bitmatrix, its column sums and sort), nine more launches per layer. vLLM's own fix (pull request 43135, v0.22) names both causes, the library and the routing rewrite. Priced from
 the launch list, no constant fitted: v0.20.0 goes from 21.0/22.3/22.9/25.9 to 18.7/14.3/14.3/14.6 (10 rows). What is left grows with the batch: matmul_ogs compiled by torch 2.11's Triton, no public kernel rows.
+
+### Synchronous scheduler: what one request costs (after KK opened)
+
+vLLM up to v0.13 schedules in series with the step, and with the pin's per-request counts (20 + 6 framework actions, 2.95 us each) BLIS is 34% too slow there. Those counts have the wrong unit. Read at v0.13.0, one
+decoded token with one cache group is **29 + 14 Python frames** (`schedule`, `allocate_slots`, `_make_cached_request_data`, `_update_states`; `update_from_output`, the block hasher, `check_stop`, properties), at
+the frame price fitted long before (0.75 us), and no framework action. The error of the old counts was seen first (about 55 us per request too much), the reading came second, and the count was fixed before its
+first replay. No constant is fitted.
