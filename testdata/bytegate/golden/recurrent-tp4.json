@@ -10,13 +10,13 @@
   "data": {
     "catalog": {
       "source": "path",
-      "hash": "5fe20cd30cd3bebf5b9b5eda0ca31963f0adee3e37a67cb4cbfc5384f1809399",
-      "combined_hash": "5fe20cd30cd3bebf5b9b5eda0ca31963f0adee3e37a67cb4cbfc5384f1809399"
+      "hash": "aaaa7046bf1f5e1174c4c416f1efbe91b7888154b69c64641e2048aa071445e1",
+      "combined_hash": "aaaa7046bf1f5e1174c4c416f1efbe91b7888154b69c64641e2048aa071445e1"
     },
     "registry": {
       "source": "path",
-      "hash": "a1aa7d97f62579f4b0aa48d185a2d808e965ea0c78302ee4942e988458e1b02a",
-      "combined_hash": "a1aa7d97f62579f4b0aa48d185a2d808e965ea0c78302ee4942e988458e1b02a"
+      "hash": "676f13c2858ff20c464b210a3899180fdf0a5840c9000c281c630e108cfb9209",
+      "combined_hash": "676f13c2858ff20c464b210a3899180fdf0a5840c9000c281c630e108cfb9209"
     },
     "released_data": false,
     "build": "unreleased"
@@ -2140,7 +2140,7 @@
           "trtllm_gen_prefill_lane = pooled: the trtllm-gen prefill pair cannot be shown valid for the prefill implementation reported (no implementation reported for attention.prefill): attention_prefill_floor_trtllm_gen_kv_bf16 states no kernel implementation it is valid for (kernel_impls), so it applies to every build of the kernel and nothing shows it was measured on, or moved to, the one the engine runs; attention_prefill_floor_trtllm_gen_kv_fp8 states no kernel implementation it is valid for (kernel_impls), so it applies to every build of the kernel and nothing shows it was measured on, or moved to, the one the engine runs. Needed: the code hash of the trtllm-gen prefill kernel of the engine's FlashInfer pin, which an engine release's kernel_impls.json would publish (inference-sim/inference-sim#2466), stated on the entries and reported by the engine as the implementation of attention.prefill. The part's pooled pair prices the prefill."
         ],
         "evidence_source": "kernel",
-        "evidenced": 124,
+        "evidenced": 128,
         "fallback_or_assumed": [
           {
             "KernelMatch": "unkeyed",
@@ -2612,7 +2612,7 @@
         },
         "method_counts": {
           "assumed": 50,
-          "measured": 110,
+          "measured": 114,
           "not_charged": 1,
           "transferred": 5,
           "vendor_spec": 14
@@ -2657,7 +2657,7 @@
           "qwen4-exp-qsa-backend",
           "sequence-parallel-moe-implied"
         ],
-        "total": 180
+        "total": 184
       }
     }
   },

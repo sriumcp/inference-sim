@@ -10,13 +10,13 @@
   "data": {
     "catalog": {
       "source": "path",
-      "hash": "5fe20cd30cd3bebf5b9b5eda0ca31963f0adee3e37a67cb4cbfc5384f1809399",
-      "combined_hash": "5fe20cd30cd3bebf5b9b5eda0ca31963f0adee3e37a67cb4cbfc5384f1809399"
+      "hash": "aaaa7046bf1f5e1174c4c416f1efbe91b7888154b69c64641e2048aa071445e1",
+      "combined_hash": "aaaa7046bf1f5e1174c4c416f1efbe91b7888154b69c64641e2048aa071445e1"
     },
     "registry": {
       "source": "path",
-      "hash": "a1aa7d97f62579f4b0aa48d185a2d808e965ea0c78302ee4942e988458e1b02a",
-      "combined_hash": "a1aa7d97f62579f4b0aa48d185a2d808e965ea0c78302ee4942e988458e1b02a"
+      "hash": "676f13c2858ff20c464b210a3899180fdf0a5840c9000c281c630e108cfb9209",
+      "combined_hash": "676f13c2858ff20c464b210a3899180fdf0a5840c9000c281c630e108cfb9209"
     },
     "released_data": false,
     "build": "unreleased"
@@ -304,6 +304,7 @@
           "hardware": [
             "a100-80",
             "a100-sxm",
+            "b200",
             "b300",
             "gb200-nvl72",
             "gb300",
@@ -488,6 +489,34 @@
         "code_ids": [
           "898e7d15b852a1781d220106436084edb24fba7a18cc0219174d7dc9bc12be1e",
           "ddea61b29bbff8a0106f156182383a143609b269ca1c4db051b6508b019e6dc4"
+        ],
+        "kernel_match": "unkeyed"
+      },
+      {
+        "set": "cost-model-host-overheads",
+        "name": "host_tokenize_per_token",
+        "method": "assumed",
+        "scope": {
+          "hardware": [
+            "a100-80",
+            "a100-sxm",
+            "b200",
+            "b300",
+            "gb200-nvl72",
+            "gb300",
+            "h100",
+            "h200",
+            "l40s",
+            "rtx6000pro-server"
+          ],
+          "host_cpu": [
+            "x86",
+            "grace"
+          ]
+        },
+        "file": "coefficients/cost-model-host-overheads.yaml",
+        "code_ids": [
+          "633f073b5ee057417583d09b720db20df2545a8ff841c478d713743fc6bbe40a"
         ],
         "kernel_match": "unkeyed"
       },
@@ -1235,33 +1264,33 @@
   },
   "window": {
     "start_us": 250000,
-    "end_us": 9117481,
-    "duration_s": 8.867481,
+    "end_us": 9117968,
+    "duration_s": 8.867968,
     "requests": 10
   },
   "metrics": {
     "e2e_mean_ms": {
-      "value": 4634.6013,
+      "value": 4635.088299999999,
       "samples": 10,
       "scope": "cluster"
     },
     "e2e_p50_ms": {
-      "value": 4698.39,
+      "value": 4698.877,
       "samples": 10,
       "scope": "cluster"
     },
     "e2e_p90_ms": {
-      "value": 6309.637,
+      "value": 6310.124,
       "samples": 10,
       "scope": "cluster"
     },
     "e2e_p95_ms": {
-      "value": 6963.558999999998,
+      "value": 6964.0459999999985,
       "samples": 10,
       "scope": "cluster"
     },
     "e2e_p99_ms": {
-      "value": 7486.6966,
+      "value": 7487.1836,
       "samples": 10,
       "scope": "cluster"
     },
@@ -1336,12 +1365,12 @@
       "scope": "cluster"
     },
     "output_tok_s": {
-      "value": 461.3486062163539,
+      "value": 461.3232704493296,
       "samples": 10,
       "scope": "cluster"
     },
     "output_tok_s_per_gpu": {
-      "value": 230.67430310817696,
+      "value": 230.6616352246648,
       "samples": 10,
       "scope": "cluster"
     },
@@ -1351,7 +1380,7 @@
       "scope": "cluster"
     },
     "request_throughput": {
-      "value": 1.127715977062708,
+      "value": 1.127654046563993,
       "samples": 10,
       "scope": "cluster"
     },
@@ -1381,7 +1410,7 @@
       "scope": "cluster"
     },
     "total_tokens_per_second_per_gpu": {
-      "value": 577.7288950492255,
+      "value": 577.6971680547337,
       "samples": 10,
       "scope": "cluster"
     },
@@ -1406,27 +1435,27 @@
       "scope": "cluster"
     },
     "ttft_mean_ms": {
-      "value": 135.6173,
+      "value": 136.1043,
       "samples": 10,
       "scope": "cluster"
     },
     "ttft_p50_ms": {
-      "value": 134.59750000000003,
+      "value": 135.08450000000002,
       "samples": 10,
       "scope": "cluster"
     },
     "ttft_p90_ms": {
-      "value": 158.0679,
+      "value": 158.5549,
       "samples": 10,
       "scope": "cluster"
     },
     "ttft_p95_ms": {
-      "value": 160.53795,
+      "value": 161.02495,
       "samples": 10,
       "scope": "cluster"
     },
     "ttft_p99_ms": {
-      "value": 162.51399,
+      "value": 163.00099,
       "samples": 10,
       "scope": "cluster"
     }
@@ -1445,11 +1474,11 @@
       "id": "request_0",
       "fate": "completed",
       "arrival_us": 250000,
-      "ttft_us": 96243,
+      "ttft_us": 96730,
       "tpot_us": 6865.2,
-      "e2e_us": 542481,
-      "scheduling_delay_us": 40162,
-      "ended_us": 793258,
+      "e2e_us": 542968,
+      "scheduling_delay_us": 40649,
+      "ended_us": 793745,
       "completion_index": 1,
       "prompt_tokens": 464,
       "computed_tokens": 464,
@@ -1460,11 +1489,11 @@
       "id": "request_1",
       "fate": "completed",
       "arrival_us": 500000,
-      "ttft_us": 117968,
+      "ttft_us": 118455,
       "tpot_us": 11791.10199556541,
-      "e2e_us": 5435755,
-      "scheduling_delay_us": 44128,
-      "ended_us": 5936532,
+      "e2e_us": 5436242,
+      "scheduling_delay_us": 44615,
+      "ended_us": 5937019,
       "completion_index": 5,
       "prompt_tokens": 568,
       "computed_tokens": 568,
@@ -1475,11 +1504,11 @@
       "id": "request_2",
       "fate": "completed",
       "arrival_us": 750000,
-      "ttft_us": 134163,
+      "ttft_us": 134650,
       "tpot_us": 12237.96052631579,
-      "e2e_us": 4784588,
-      "scheduling_delay_us": 54740,
-      "ended_us": 5535365,
+      "e2e_us": 4785075,
+      "scheduling_delay_us": 55227,
+      "ended_us": 5535852,
       "completion_index": 4,
       "prompt_tokens": 786,
       "computed_tokens": 786,
@@ -1490,11 +1519,11 @@
       "id": "request_3",
       "fate": "completed",
       "arrival_us": 1000000,
-      "ttft_us": 131352,
+      "ttft_us": 131839,
       "tpot_us": 12821.027131782947,
-      "e2e_us": 3439177,
-      "scheduling_delay_us": 55787,
-      "ended_us": 4439954,
+      "e2e_us": 3439664,
+      "scheduling_delay_us": 56274,
+      "ended_us": 4440441,
       "completion_index": 2,
       "prompt_tokens": 481,
       "computed_tokens": 481,
@@ -1505,11 +1534,11 @@
       "id": "request_4",
       "fate": "completed",
       "arrival_us": 1250000,
-      "ttft_us": 149402,
+      "ttft_us": 149889,
       "tpot_us": 11600.674846625767,
-      "e2e_us": 5822132,
-      "scheduling_delay_us": 61107,
-      "ended_us": 7072909,
+      "e2e_us": 5822619,
+      "scheduling_delay_us": 61594,
+      "ended_us": 7073396,
       "completion_index": 8,
       "prompt_tokens": 847,
       "computed_tokens": 847,
@@ -1520,11 +1549,11 @@
       "id": "request_5",
       "fate": "completed",
       "arrival_us": 1500000,
-      "ttft_us": 135032,
+      "ttft_us": 135519,
       "tpot_us": 9376.502506265664,
-      "e2e_us": 7617481,
-      "scheduling_delay_us": 52365,
-      "ended_us": 9118258,
+      "e2e_us": 7617968,
+      "scheduling_delay_us": 52852,
+      "ended_us": 9118745,
       "completion_index": 10,
       "prompt_tokens": 509,
       "computed_tokens": 509,
@@ -1535,11 +1564,11 @@
       "id": "request_6",
       "fate": "completed",
       "arrival_us": 1750000,
-      "ttft_us": 133942,
+      "ttft_us": 134429,
       "tpot_us": 13052.325301204819,
-      "e2e_us": 3383971,
-      "scheduling_delay_us": 54059,
-      "ended_us": 5134748,
+      "e2e_us": 3384458,
+      "scheduling_delay_us": 54546,
+      "ended_us": 5135235,
       "completion_index": 3,
       "prompt_tokens": 276,
       "computed_tokens": 276,
@@ -1550,11 +1579,11 @@
       "id": "request_7",
       "fate": "completed",
       "arrival_us": 2000000,
-      "ttft_us": 163008,
+      "ttft_us": 163495,
       "tpot_us": 11928.107238605899,
-      "e2e_us": 4612192,
-      "scheduling_delay_us": 67201,
-      "ended_us": 6612969,
+      "e2e_us": 4612679,
+      "scheduling_delay_us": 67688,
+      "ended_us": 6613456,
       "completion_index": 6,
       "prompt_tokens": 826,
       "computed_tokens": 826,
@@ -1565,11 +1594,11 @@
       "id": "request_8",
       "fate": "completed",
       "arrival_us": 2250000,
-      "ttft_us": 137544,
+      "ttft_us": 138031,
       "tpot_us": 11657.066137566138,
-      "e2e_us": 4543915,
-      "scheduling_delay_us": 43661,
-      "ended_us": 6794692,
+      "e2e_us": 4544402,
+      "scheduling_delay_us": 44148,
+      "ended_us": 6795179,
       "completion_index": 7,
       "prompt_tokens": 671,
       "computed_tokens": 671,
@@ -1580,11 +1609,11 @@
       "id": "request_9",
       "fate": "completed",
       "arrival_us": 2500000,
-      "ttft_us": 157519,
+      "ttft_us": 158006,
       "tpot_us": 9385.628125,
-      "e2e_us": 6164321,
-      "scheduling_delay_us": 60307,
-      "ended_us": 8665098,
+      "e2e_us": 6164808,
+      "scheduling_delay_us": 60794,
+      "ended_us": 8665585,
       "completion_index": 9,
       "prompt_tokens": 727,
       "computed_tokens": 727,
@@ -1618,7 +1647,7 @@
           "rate": 0.6466666666666666,
           "source_layer": "registry"
         },
-        "busy_share": 0.9931358183908147,
+        "busy_share": 0.9930812785973067,
         "cache_hit_rate": 0,
         "cache_hit_rate_whole_run": 0,
         "class_shares": {
@@ -1648,7 +1677,7 @@
           }
         },
         "cpu_tier_hit_rate": 0,
-        "decode_busy_share": 0.9256164180109323,
+        "decode_busy_share": 0.9255655861635946,
         "decode_step_mean_ms": 25.332981481481482,
         "device_tier_hit_rate": 0,
         "disk_tier_hit_rate": 0,
@@ -1658,7 +1687,7 @@
         "gateway_queue_delay_p90_ms": 0,
         "host_tier_hit_rate": 0,
         "in_flight_requests_max": 9,
-        "in_flight_requests_mean": 5.2057532460458615,
+        "in_flight_requests_mean": 5.206016530506199,
         "kv_allocation_failures": 0,
         "kv_capacity_tokens_per_replica": 503680,
         "kv_thrashing_rate": 0,
@@ -1668,7 +1697,7 @@
         "p2p_tier_hit_rate": 0,
         "preemption_rate": 0,
         "preemptions": 0,
-        "prefill_busy_share": 0.06751940037988241,
+        "prefill_busy_share": 0.06751569243371199,
         "prompt_tokens_cached_by_source": {
           "device": 0,
           "disk": 0,
@@ -1676,8 +1705,8 @@
           "host": 0,
           "p2p": 0
         },
-        "scheduling_delay_p99_ms": 66.65254,
-        "simulated_duration_s": 9.096775,
+        "scheduling_delay_p99_ms": 67.13954,
+        "simulated_duration_s": 9.097262,
         "step_interval_mean_ms": 32.29708542713568,
         "step_interval_p50_ms": 32.872,
         "step_interval_p90_ms": 37.805,
@@ -1687,20 +1716,20 @@
         "total_input_tokens": 6155,
         "total_output_tokens": 4091,
         "whole_run": {
-          "e2e_mean_ms": 4635.378299999999,
-          "e2e_p90_ms": 6310.414,
-          "e2e_p95_ms": 6964.335999999998,
-          "e2e_p99_ms": 7487.4736,
-          "responses_per_sec": 1.0992906826869964,
+          "e2e_mean_ms": 4635.8652999999995,
+          "e2e_p90_ms": 6310.901,
+          "e2e_p95_ms": 6964.8229999999985,
+          "e2e_p99_ms": 7487.9606,
+          "responses_per_sec": 1.0992318348091985,
           "step_interval_mean_ms": 32.29708542713568,
           "step_interval_p90_ms": 37.805,
           "step_interval_p95_ms": 37.812,
           "step_interval_p99_ms": 96.03087999999984,
-          "tokens_per_sec": 449.7198182872502,
-          "ttft_mean_ms": 135.6173,
-          "ttft_p90_ms": 158.0679,
-          "ttft_p95_ms": 160.53795,
-          "ttft_p99_ms": 162.51399
+          "tokens_per_sec": 449.6957436204431,
+          "ttft_mean_ms": 136.1043,
+          "ttft_p90_ms": 158.5549,
+          "ttft_p95_ms": 161.02495,
+          "ttft_p99_ms": 163.00099
         }
       }
     },
@@ -1854,7 +1883,7 @@
           }
         ],
         "evidence_source": "kernel",
-        "evidenced": 125,
+        "evidenced": 129,
         "fallback_or_assumed": [
           {
             "KernelMatch": "unkeyed",
@@ -2247,6 +2276,17 @@
             "Running": "",
             "Scope": "hardware: b300",
             "Set": "cost-model-host-overheads"
+          },
+          {
+            "CodeID": "633f073b5ee057417583d09b720db20df2545a8ff841c478d713743fc6bbe40a",
+            "CodeMatch": "exact",
+            "KernelMatch": "unkeyed",
+            "Method": "assumed",
+            "Name": "host_tokenize_per_token",
+            "Primitive": "",
+            "Running": "",
+            "Scope": "hardware: b300",
+            "Set": "cost-model-host-overheads"
           }
         ],
         "memory": {
@@ -2289,9 +2329,9 @@
           }
         },
         "method_counts": {
-          "assumed": 54,
+          "assumed": 55,
           "literature": 1,
-          "measured": 110,
+          "measured": 114,
           "not_charged": 1,
           "vendor_spec": 14
         },
@@ -2311,7 +2351,7 @@
             "stated": "trtllm"
           }
         ],
-        "total": 180
+        "total": 185
       }
     }
   },
