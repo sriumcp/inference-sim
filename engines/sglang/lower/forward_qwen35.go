@@ -77,7 +77,7 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 		k, err = blissglang.LayeredImplementation(string(r.prim), r.lib, r.variant, sm)
 		return k
 	}
-	q := qwen35Forward{tp: tp, ep: max(a.EpSize, 1), H: g.Global.HiddenSize, V: g.Global.VocabSize, cache: plan.DtypeBF16, arRow: rowJITAR}
+	q := qwen35Forward{tp: tp, ep: max(a.EpSize, 1), stored: g.Global.WeightDType, H: g.Global.HiddenSize, V: g.Global.VocabSize, cache: plan.DtypeBF16, arRow: rowJITAR}
 	if kvFP8[a.KvCacheDtype] {
 		q.cache = plan.DtypeFP8
 	}
@@ -143,6 +143,7 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 type qwen35Forward struct {
 	tp, ep    int
 	H, V      int
+	stored    model.DType // the checkpoint's weight type
 	cache     plan.Dtype
 	arRow     forwardRow
 	decodeMax int
@@ -155,12 +156,17 @@ func (q *qwen35Forward) stream(i int, r forwardRow, n, rd, wr, ops, sfu int) *pl
 	return q.entry(i, plan.RoleTokenStream, r, plan.PrimitiveShape{N: n, K: rd, M: wr, Heads: ops, KVHeads: sfu}, false)
 }
 
-// isBF16 is a weight the graph states as bf16, or leaves at the checkpoint's own type, which is bf16.
-func isBF16(d model.DType) bool { return d == model.DTypeBF16 || d == "" }
+// dtype is a node's weight type: its own, or the checkpoint's where it states none.
+func (q *qwen35Forward) dtype(n *model.Node) model.DType {
+	if n.WeightDType != "" {
+		return n.WeightDType
+	}
+	return q.stored
+}
 
 func (q *qwen35Forward) linear(i int, role string, n *model.Node, shardN, shardK int) (*plan.LoweredLayer, error) {
-	if !isBF16(n.WeightDType) {
-		return nil, &NotLowered{Name: "Qwen3.5's " + role + " over " + string(n.WeightDType) + " weights on the layered core", Issue: issueLower}
+	if q.dtype(n) != model.DTypeBF16 {
+		return nil, &NotLowered{Name: "Qwen3.5's " + role + " over " + string(q.dtype(n)) + " weights on the layered core", Issue: issueLower}
 	}
 	return q.entry(i, role, rowCublas, plan.PrimitiveShape{N: n.N / shardN, K: n.K / shardK, Format: bf16Format}, false), nil
 }
@@ -245,13 +251,13 @@ func (q *qwen35Forward) experts(i int, kind *model.LayerKind) error {
 		return fmt.Errorf("layer 6 (engine lowering): Qwen3.5 layer kind %q is not routed experts beside a shared expert over %d ranks", kind.ID, q.tp)
 	}
 	var format units.QuantFormat
-	switch {
-	case ex.WeightDType == "nvfp4":
+	switch q.dtype(ex) {
+	case "nvfp4":
 		format = nvfp4Format
-	case isBF16(ex.WeightDType):
+	case model.DTypeBF16:
 		format = bf16Format
 	default:
-		return &NotLowered{Name: "Qwen3.5's routed experts over " + string(ex.WeightDType) + " weights on the layered core", Issue: issueLower}
+		return &NotLowered{Name: "Qwen3.5's routed experts over " + string(q.dtype(ex)) + " weights on the layered core", Issue: issueLower}
 	}
 	first, err := q.linear(i, plan.RoleLinear, up, q.tp, 1)
 	if err != nil {
