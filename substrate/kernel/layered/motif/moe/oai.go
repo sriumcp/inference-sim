@@ -112,13 +112,48 @@ func rowsRead(s *motif.Shape, r Routing) int64 {
 	return min(r.T, r.Pairs())
 }
 
+// TritonMeasured prices matmul_ogs by the measured form trtform.TritonExperts. Off, it is round 3's operation count with a
+// guessed dequantisation, about twice too fast against the public rows; only the checks against round 3's frozen prices
+// turn it off.
+var TritonMeasured = true
+
+// matmulOGSRound3 is round 3's matmul_ogs: 2 CUDA-core operations per weight element per tile (guessed), and every block of
+// RoutingData.n_blocks (routing.py:81-85) launched: rows <= experts gives one block per row, else every expert's partial
+// block plus full blocks.
+func matmulOGSRound3(inst facts.Instance, s *motif.Shape, r Routing, g grouped, regs int64) motif.Work {
+	bm, bn, bk := int64(inst.Tile[0]), int64(inst.Tile[1]), int64(inst.Tile[2])
+	g.ccNum = 2
+	g.eval()
+	nblk := r.Pairs()
+	if nblk > r.E {
+		nblk = motifs.Cdiv(nblk-r.E+1, bm) + r.E - 1
+	}
+	units := max(float64(nblk*g.nTiles), g.work)
+	// triton_kernels compute_num_stages: the weight's payload bits only (opt_flags_nvidia.py, v3.5.1).
+	stage := bm*bk*bf16 + bk*bn*int64(s.In.Bits())/8
+	w := motif.NewWork()
+	w.Grid, w.Units = units, units
+	w.Occ = float64(occ(int64(inst.Warps)*32, int64(inst.Stages)*stage, regs))
+	w.TCBF16 = g.flops / units
+	w.CC = g.deq / units
+	w.HBM, w.L2 = g.hbm, max(g.l2, g.hbm)
+	w.Dep = 2
+	w.Graph = motifs.Graph(s)
+	// Triton lowers tl.dot to wgmma only for block_m % 64 == 0 with a multiple of 4 warps
+	// and block_k >= 256/16 for 16-bit operands (round 3 lowering/triton_mma.py); else mma.sync.
+	if bm%64 != 0 || inst.Warps%4 != 0 || bn%16 != 0 || bk*bf16*8 < 256 {
+		w.MMAV2 = 1
+	}
+	return w
+}
+
 // MatmulOGS is triton_kernels' matmul_ogs (KernelMatmulOGS), not persistent on sm_90 for 4-bit
 // weights: one CTA per (row block, column tile) of RoutingData.n_blocks, idle blocks exiting
 // early. Shape: M tokens, N output features, K input features, Batch top_k, Groups experts, In the
 // weight type; FlagDown for w2; FlagGraph. Instance: Tile (block_m, block_n, block_k), Stages, Warps.
 // Its clocks per block are the measured form trtform.TritonExperts: the weights' expansion on the CUDA cores dominates,
 // and Triton's compiler decides its instructions.
-func MatmulOGS(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
+func MatmulOGS(inst facts.Instance, s motif.Shape, _ motif.Load, k facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	bm, bn, bk := int64(inst.Tile[0]), int64(inst.Tile[1]), int64(inst.Tile[2])
 	if bm <= 0 || bn <= 0 || bk <= 0 || inst.Stages == 0 || inst.Warps == 0 {
 		return dst, fmt.Errorf("matmul_ogs: instance %+v states no tile, stages or warps", inst)
@@ -133,6 +168,9 @@ func MatmulOGS(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelF
 	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread}
 	g := grouped{tiles: r.Tiles(bm), active: r.Active(), bm: bm, rows: bm, bn: bn, n: s.N, k: s.K,
 		aRows: rowsRead(&s, r), pairs: r.Pairs(), wNum: num, wDen: den, ccNum: 0, ccDen: 1}
+	if !TritonMeasured {
+		return append(dst, matmulOGSRound3(inst, &s, r, g, int64(k.Regs))), nil
+	}
 	g.eval()
 	// RoutingData.n_blocks (routing.py:81-85) also launches a block for every idle expert; those exit early and hold an
 	// SM for no time worth pricing. 8 warps of bf16 rows and expanded weights fill the register file: one CTA per SM.

@@ -85,6 +85,12 @@ type Lookup struct {
 	Clamped         bool
 }
 
+// ExpertUnstated reports a value that states an uneven token load and not the busiest rank's distinct experts; the kernel then
+// estimates those as it does without a resolution, so stating more tokens never reads fewer weights.
+func (r Resolution) ExpertUnstated() bool {
+	return r.Value != nil && r.Value.ExpertImbalance == nil && r.Value.TokenImbalance > 1
+}
+
 // At returns the imbalance for a step of batch tokens in the given phase. A phase with no
 // curve uses the other phase's curve; a resolution with only a decode curve prices a
 // prefill chunk at decode's ratio, which understates it (a chunk's tokens route alike).

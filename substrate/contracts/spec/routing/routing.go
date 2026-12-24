@@ -158,7 +158,8 @@ type Provenance struct {
 // its own, by a scenario that pins one, or by a command line. 1 and 1 mean evenly loaded.
 type Value struct {
 	TokenImbalance float64 `yaml:"token_imbalance"`
-	// ExpertImbalance defaults to 1 (the uniform-routing weight read) when omitted.
+	// ExpertImbalance, omitted beside an uneven token load, is the kernel's estimate of the busiest rank's distinct
+	// experts; omitted beside an even one it is 1.
 	ExpertImbalance *float64 `yaml:"expert_imbalance,omitempty"`
 	Source          string   `yaml:"source,omitempty"`
 }

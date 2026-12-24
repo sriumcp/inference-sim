@@ -755,7 +755,7 @@ func (k *Kernel) priceLayers(layers []price.PlannedLayer, fits [][]gemmFit, kv [
 			// under-reads expert weights exactly where coverage is partial -- at the
 			// batch 1-4 prefill rows that make up FPM's attention-DP cells.
 			touched := price.ExpertsTouched(int(routedTokens+0.5), eg.total, l.TopK, eg.perRank, l.RoutingSpread)
-			if k.routing == nil && k.ballsInBins && k.layout.ExpertWidth > 1 {
+			if (k.routing == nil && k.ballsInBins || k.routing != nil && k.routing.ExpertUnstated()) && k.layout.ExpertWidth > 1 {
 				rankExp = busiestDistinct(touched, eg.perRank, k.layout.ExpertWidth)
 			}
 			routedWeightBytes += l.ExpertWeightBytesPerExpert / k.expertTensorShards * pad * touched * rankExp

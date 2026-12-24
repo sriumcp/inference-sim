@@ -58,6 +58,11 @@ func TestLayeredStepMatchesTheRound3Recipe(t *testing.T) {
 	l := motifmoe.MarlinLockstep
 	motifmoe.MarlinLockstep = false
 	t.Cleanup(func() { motifmoe.MarlinLockstep = l })
+	// round 3's guessed matmul_ogs, before its form was measured (02d9b939)
+	m3 := motifmoe.TritonMeasured
+	motifmoe.TritonMeasured = false
+	t.Cleanup(func() { motifmoe.TritonMeasured = m3 })
+	kernelmodel.Round3MarlinIssue(t)
 	t.Setenv("BLIS_REGISTRY", layeredtest.Round3Registry(t))
 	fx := r3.Load(t)
 	worst := 0.0

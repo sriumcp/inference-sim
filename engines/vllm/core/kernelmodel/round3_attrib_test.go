@@ -38,8 +38,8 @@ func round3Window(t *testing.T) {
 // the θ of record h200-r11a (eps_mma2 0.383) through BLIS_REGISTRY, which DefaultRepos reads.
 func round3Cublas(t *testing.T) {
 	t.Helper()
-	s, l := cublas.NvjetSmallM, motifmoe.MarlinLockstep
-	cublas.NvjetSmallM, motifmoe.MarlinLockstep = false, false
-	t.Cleanup(func() { cublas.NvjetSmallM, motifmoe.MarlinLockstep = s, l })
+	s, l, m := cublas.NvjetSmallM, motifmoe.MarlinLockstep, motifmoe.TritonMeasured
+	cublas.NvjetSmallM, motifmoe.MarlinLockstep, motifmoe.TritonMeasured = false, false, false
+	t.Cleanup(func() { cublas.NvjetSmallM, motifmoe.MarlinLockstep, motifmoe.TritonMeasured = s, l, m })
 	t.Setenv(registryEnv, layeredtest.Round3Registry(t))
 }

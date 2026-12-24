@@ -61,6 +61,7 @@ func openDSV4(t *testing.T, doc string) *Model {
 // per-split fixed work, which round 3 omitted, makes every decode of at most 16 requests slower
 // than round 3's, and the combine no longer reads splits of requests the scheduler leaves whole.
 func TestLayeredDSV4StepMatchesTheRound3Recipe(t *testing.T) {
+	Round3MarlinIssue(t)
 	round3Attributions(t)
 	v25 := r3.LoadFile(t, "r3_dsv4_pro_fixture.json.gz").Configs[0].Steps
 	v21 := r3.LoadFile(t, "r3_dsv4_pro_v21_fixture.json.gz").Configs[0].Steps

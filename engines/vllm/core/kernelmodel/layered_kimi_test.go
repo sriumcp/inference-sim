@@ -52,6 +52,7 @@ pools:
 // a full graph the attention split ops' Python work rides on it (plan.HostActions.EagerAttention, the
 // FA3 path's counts), which round 3's Kimi recipe did not charge (kv_store has no host ops).
 func TestLayeredKimiRolesMatchTheRound3Ops(t *testing.T) {
+	Round3MarlinIssue(t)
 	round3Cublas(t)
 	round3Attributions(t)
 	roleParity(t, r3.LoadFile(t, "r3_kimi_k25_fixture.json.gz"), kimiScenarioDoc, kimiRoleOps,
@@ -65,6 +66,7 @@ func TestLayeredKimiRolesMatchTheRound3Ops(t *testing.T) {
 // round 3 marked it stream 1 but priced streams apart only within one op (stepmodel.price_launches_ref),
 // so its step summed it; the composer overlaps it with the routed experts of the same layer.
 func TestLayeredKimiStepMatchesTheRound3Recipe(t *testing.T) {
+	Round3MarlinIssue(t)
 	round3Attributions(t)
 	fx := r3.LoadFile(t, "r3_kimi_k25_fixture.json.gz")
 	dir := t.TempDir()
