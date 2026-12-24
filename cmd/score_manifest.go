@@ -165,6 +165,23 @@ func (c *scoreCell) miniMaxM2BuildEntry(t *translation) (score.Entry, bool) {
 		Source: "vLLM source by release: minimax_m2.py (v0.22.1), minimax_rms_norm/rms_norm_tp.py (v0.23.0), fused_moe/router/gate_linear.py (v0.25.0, v0.26.0)"}, true
 }
 
+// tritonKernelsEntry states the triton_kernels version of gpt-oss's experts where the run's release built another than the
+// pin's and launches it: compute capability 9 without Marlin (engineconfig.BuildTritonKernels36).
+func (c *scoreCell) tritonKernelsEntry(t *translation) (score.Entry, bool) {
+	const key, build = "vllm_build", "triton-kernels-v3.6.0"
+	v := score.Text(c.Version)
+	var maj, min int
+	if n, _ := fmt.Sscanf(v, "%d.%d.", &maj, &min); c.Engine != "vllm" || !strings.HasPrefix(c.Model, "gpt-oss") || n != 2 || maj > 0 || min < 18 || min > 21 {
+		return score.Entry{}, false
+	}
+	if h := score.Text(c.Hardware); !strings.HasPrefix(h, "h100") && !strings.HasPrefix(h, "h200") || score.Text(c.Env["VLLM_MXFP4_USE_MARLIN"]) == "1" {
+		return score.Entry{}, false
+	}
+	t.Engine[key] = build
+	return score.Entry{Key: "engine.triton_kernels", Run: "v3.6.0", BLIS: build, Knob: "scenario engine." + key, Class: score.ClassExpressed,
+		Source: "vLLM source by release: cmake/external_projects/triton_kernels.cmake DEFAULT_TRITON_KERNELS_TAG, v3.6.0 from v0.18.0 to v0.21.0, v3.5.1 before and after"}, true
+}
+
 // rendererMicrobatchEntry records the one part of the one-worker renderer BLIS does not model.
 func (c *scoreCell) rendererMicrobatchEntry() (score.Entry, bool) {
 	f, ok := c.rendererWorkersFact()
@@ -613,6 +630,9 @@ func (c *scoreCell) translateCell(list fields.FieldList, dir, core string) (*tra
 		t.Diff.Add(e)
 	}
 	if e, ok := c.miniMaxM2BuildEntry(t); ok {
+		t.Diff.Add(e)
+	}
+	if e, ok := c.tritonKernelsEntry(t); ok {
 		t.Diff.Add(e)
 	}
 	t.Diff.Add(noteEntries...)

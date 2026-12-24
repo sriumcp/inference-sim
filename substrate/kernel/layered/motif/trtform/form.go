@@ -81,10 +81,15 @@ var TritonChunk = TritonChunkForm{Launch: 44705, Walk: 3363, Chunk: 29426}
 
 // TritonExpertsForm is triton_kernels' matmul_ogs over MXFP4 weights and bf16 activations at compute capability 9, where
 // the kernel expands the weights on the CUDA cores (vLLM's default gpt-oss experts there). A work tile walks its depth in
-// block_k chunks. SM clocks: Step per chunk (256 output rows of weights read and expanded), Row per chunk and token row.
-type TritonExpertsForm struct{ Step, Row float64 }
+// block_k chunks. SM clocks: Launch once per launch, Step per chunk (256 output rows of weights read and expanded), Row per
+// chunk and token row.
+type TritonExpertsForm struct{ Launch, Step, Row float64 }
 
 // TritonExperts is fitted on AISimulate's H200 rows with balanced routing (vllm 0.24.0, 0.25.0 and 0.30.0 moe_perf, commit
 // 8ae6b658: 648 rows, median error 4.0%; theta/r13/fit/triton_ogs.py, which predicts H100 at 3.1% and H200's skewed
 // routing at 5.5%, neither fitted).
 var TritonExperts = TritonExpertsForm{Step: 1395, Row: 16.78}
+
+// TritonExperts36 is the form of triton_kernels v3.6.0: v3.5.1's with one factor on both counts and a fixed cost per
+// launch, two numbers fitted on H200 rows of vllm 0.19.0 (216 rows, median error 5.2%, 13.7% with v3.5.1's numbers).
+var TritonExperts36 = TritonExpertsForm{Launch: 20434, Step: 1546, Row: 18.60}

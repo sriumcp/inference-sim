@@ -40,6 +40,9 @@ const (
 // token-expert rows, where the first (gate-up, w13) reads the tokens once each.
 const FlagDown uint32 = 1 << 8
 
+// FlagLibrary36 marks a matmul_ogs launch of triton_kernels v3.6.0; without it the launch is v3.5.1's.
+const FlagLibrary36 uint32 = 1 << 15
+
 // MarlinBlock8Rows is attribution A9: Marlin with block_size_m 8 runs mma_trans
 // (csrc/moe/marlin_moe_wna16/marlin_template.h:270,1144-1146@3b3ffc97: moe_block_size 8, the
 // transposed m16n8k16 issue), so a tile's tensor work is 8 token rows, not the 16 its thread_m_blocks

@@ -21280,13 +21280,15 @@
      "minimax-m2-v0.22",
      "minimax-m2-v0.25",
      "pr-71223",
-     "pr-72024"
+     "pr-72024",
+     "triton-kernels-v3.6.0"
     ],
     "covered": [
      "minimax-m2-v0.22",
      "minimax-m2-v0.25",
      "pr-71223",
-     "pr-72024"
+     "pr-72024",
+     "triton-kernels-v3.6.0"
     ]
    },
    "basis": {
@@ -21297,7 +21299,8 @@
        "minimax-m2-v0.22",
        "minimax-m2-v0.25",
        "pr-71223",
-       "pr-72024"
+       "pr-72024",
+       "triton-kernels-v3.6.0"
       ],
       "uncompared": true,
       "compared_at": [],
@@ -21312,7 +21315,8 @@
      "minimax-m2-v0.22",
      "minimax-m2-v0.25",
      "pr-71223",
-     "pr-72024"
+     "pr-72024",
+     "triton-kernels-v3.6.0"
     ],
     "relations": [],
     "sites": [],
@@ -21324,6 +21328,11 @@
      },
      {
       "value": "pr-72024",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
+      "value": "triton-kernels-v3.6.0",
       "trace": "core/engineconfig/builds_test.go",
       "reviewed": true
      },

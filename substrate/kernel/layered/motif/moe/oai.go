@@ -132,10 +132,18 @@ func MatmulOGS(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelF
 	w := motif.NewWork()
 	w.Grid, w.Units, w.Occ = units, units, 1
 	f := &trtform.TritonExperts
+	if s.Flags&FlagLibrary36 != 0 {
+		f = &trtform.TritonExperts36
+	}
 	w.Clocks = float64(motifs.Cdiv(s.K, bk)) * (f.Step + f.Row*float64(bm))
 	// The expected block count is an average, so the last wave is charged by its fill.
 	w.Skew = max(units/sms, 1) / math.Ceil(max(units/sms, 1))
 	w.HBM, w.L2 = g.hbm, max(g.l2, g.hbm)
 	w.Graph = motifs.Graph(&s)
+	if f.Launch > 0 {
+		head := motif.NewWork()
+		head.Grid, head.Units, head.Occ, head.Clocks, head.Graph = 1, 1, 1, f.Launch, w.Graph
+		dst = append(dst, head)
+	}
 	return append(dst, w), nil
 }

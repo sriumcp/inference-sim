@@ -37,14 +37,19 @@ const (
 	// (vllm/config/vllm.py); from v0.23.0 the model calls it (minimax_rms_norm/rms_norm_tp.py).
 	BuildMiniMaxM2v022 = "minimax-m2-v0.22"
 	BuildMiniMaxM2v025 = "minimax-m2-v0.25"
+	// BuildTritonKernels36 is the pin with the gpt-oss experts of v0.18.0 to v0.21.0, which built triton_kernels
+	// v3.6.0 (cmake/external_projects/triton_kernels.cmake DEFAULT_TRITON_KERNELS_TAG); v0.22.0 went back to v3.5.1,
+	// the pin's. It matters where matmul_ogs runs: compute capability 9 without VLLM_MXFP4_USE_MARLIN.
+	BuildTritonKernels36 = "triton-kernels-v3.6.0"
 )
 
 var builds = map[string]Build{
 	BuildDraftKVPool: {PR: 72024, Head: "6cec31a283237fa7de954aa80f7b370e25aa4c15",
 		Keys: []string{"draft_kv_pool", "draft_kv_pool_cache_fraction"}},
-	BuildMegaMoESP:     {PR: 71223, Head: "42df5c5d3588efcce8cd643aa311da26443c223f"},
-	BuildMiniMaxM2v022: {Head: "0decac0d96c42b49572498019f0a0e3600f50398"},
-	BuildMiniMaxM2v025: {Head: "702f4814fe54fabff350d43cb753ae3e47c0c276"},
+	BuildMegaMoESP:       {PR: 71223, Head: "42df5c5d3588efcce8cd643aa311da26443c223f"},
+	BuildMiniMaxM2v022:   {Head: "0decac0d96c42b49572498019f0a0e3600f50398"},
+	BuildMiniMaxM2v025:   {Head: "702f4814fe54fabff350d43cb753ae3e47c0c276"},
+	BuildTritonKernels36: {Head: "2a69949bdadf0e8942b7a1619b229cb475beef20"},
 }
 
 // LookupBuild is the named build, false for an unknown name. The empty name is the pin.

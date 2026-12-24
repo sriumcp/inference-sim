@@ -124,6 +124,10 @@ func gptOssLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		return fmt.Errorf("layer 6 (engine lowering): gpt-oss's experts run on moe_backend %q at the pin; the layered forward lowers "+
 			"the OAI Triton, Marlin and Humming kernels only (state moe_backend: marlin, triton or humming)", f.mxfp4)
 	}
+	library := 0
+	if moe == rowOAIMoE && f.eng.VLLMBuild == engineconfig.BuildTritonKernels36 {
+		library = oaiLibrary36
+	}
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: (hq + 2*hk) * d, K: H, Format: bf16Format}, false, false)
 	entry(i, plan.RoleRotary, rowInductor, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d}, false, false)
 	entry(i, plan.RoleKVWrite, rowKVWrite, plan.PrimitiveShape{KVHeads: hk, HeadDim: d, Format: bf16Format}, false, false)
@@ -131,10 +135,14 @@ func gptOssLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: H, K: hq * d, Format: bf16Format}, false, false)
 	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
 	entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: H, Format: bf16Format}, false, false)
-	entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: mxfp4Format}, false, false)
+	entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: mxfp4Format, Heads: library}, false, false)
 	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
 	return nil
 }
+
+// oaiLibrary36 states, in the matmul_ogs experts' Shape.Heads, triton_kernels v3.6.0 in place of the pin's v3.5.1
+// (engineconfig.BuildTritonKernels36; op/forward/experts OAILibrary36).
+const oaiLibrary36 = 1
 
 // fp32GateMaxTokensSM90 is the most tokens fp32_router_gemm takes on sm90 when the bf16x3 kernel is
 // allowed (gate_linear.py:443-445 _SM90_FP32_ROUTER_GEMM_MAX_TOKENS, :572-587@3b3ffc97); the

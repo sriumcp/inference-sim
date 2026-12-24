@@ -196,6 +196,28 @@ func TestScore_A10_TritonPtxasPathStaysUnscorableWithItsReason(t *testing.T) {
 	}
 }
 
+// GIVEN a gpt-oss cell WHEN its release built triton_kernels v3.6.0 and runs it (Hopper, no Marlin) THEN the scenario names
+// that build, and otherwise it states none.
+func TestScore_TritonKernelsFollowTheRunRelease(t *testing.T) {
+	for _, tc := range []struct {
+		version, hardware, marlin string
+		want                      bool
+	}{
+		{"0.16.0", "h200", "", false}, {"0.18.0", "h200", "", true}, {"0.21.0", "h100", "", true}, {"0.22.0", "h200", "", false},
+		{"0.20.2", "h200", "1", false}, {"0.19.0", "b200", "", false},
+	} {
+		c := a1Cell(nil)
+		c.Model, c.Version, c.Hardware, c.Env = "gpt-oss-120b", tc.version, tc.hardware, map[string]any{}
+		if tc.marlin != "" {
+			c.Env["VLLM_MXFP4_USE_MARLIN"] = tc.marlin
+		}
+		tr := &translation{Engine: map[string]any{}}
+		if _, ok := c.tritonKernelsEntry(tr); ok != tc.want || (tr.Engine["vllm_build"] != nil) != tc.want {
+			t.Errorf("%+v: entry %v, build %v", tc, ok, tr.Engine["vllm_build"])
+		}
+	}
+}
+
 // GIVEN a MiniMax-M2 cell WHEN its vLLM release is up to v0.22 or up to v0.25 THEN the scenario names the build with that
 // release's layer, and for a later release, or another model, it states no build.
 func TestScore_MiniMaxLayerFollowsTheRunRelease(t *testing.T) {

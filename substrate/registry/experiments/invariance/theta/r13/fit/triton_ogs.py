@@ -31,6 +31,10 @@ if __name__=='__main__':
     for n,d in(('H200',B),('H100',(lambda z:z[(z.distribution=='balanced')&(z.moe_tp_size<=8)])(rows('h100_sxm','0.24.0')))):
         e=f(fit.x,d)/(d.latency*1e3)-1; print(n,len(d),'median |e| %.1f%% signed %.1f%%'%(100*e.abs().median(),100*e.median()))
         print((100*e).groupby([d.moe_tp_size,pd.cut(d.num_tokens,[0,2,8,32,128,512,2048,8192,1e6])]).median().unstack().round(0).to_string())
+    # triton_kernels v3.6.0 (vLLM v0.18 to v0.21): the same form with one factor on Step and Row and a fixed cost per launch (two launches)
+    O=rows('h200_sxm','0.19.0'); O=O[(O.distribution=='balanced')&(O.moe_tp_size<=8)]; o=O.latency*1e3; q=fit.x*[1,1,1,1]
+    g=lambda a:f([q[0]+a[0],q[1]*a[1],q[2]*a[1],q[3]],O); a=least_squares(lambda a:np.log(g(a)/o),[0,1.1],loss='soft_l1',f_scale=.1).x
+    print('v3.6.0, H200',len(O),'extra %.2f us, factor %.3f, median |e| %.1f%% (v3.5.1 form %.1f%%)'%(a[0],a[1],100*(g(a)/o-1).abs().median(),100*(g([0,1])/o-1).abs().median()))
     # skewed loads: expected blocks of a power-law routing (weights i^-a over experts, top-4 without replacement ~ independent draws capped at T)
     rng=np.random.default_rng(0)
     def tiles(T,E,a,bm):

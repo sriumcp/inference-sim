@@ -18247,6 +18247,7 @@
           "core/engineconfig/testdata/build-only/pr-72024.yaml",
           "core/engineconfig/testdata/build-only/minimax-m2-v0.22.yaml",
           "core/engineconfig/testdata/build-only/minimax-m2-v0.25.yaml",
+          "core/engineconfig/testdata/build-only/triton-kernels-v3.6.0.yaml",
           "core/lowering/ergo_megamoe_test.go",
           "core/vllm/draftpool_oracle_test.go",
           "core/vllm/draftpool_test.go"
@@ -18258,13 +18259,15 @@
           "minimax-m2-v0.22",
           "minimax-m2-v0.25",
           "pr-71223",
-          "pr-72024"
+          "pr-72024",
+          "triton-kernels-v3.6.0"
         ],
         "covered": [
           "minimax-m2-v0.22",
           "minimax-m2-v0.25",
           "pr-71223",
-          "pr-72024"
+          "pr-72024",
+          "triton-kernels-v3.6.0"
         ]
       },
       "estimation": {

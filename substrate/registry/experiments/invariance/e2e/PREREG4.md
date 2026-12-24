@@ -511,3 +511,10 @@ short window. If the greedy value moves, InferenceX's gpt-oss-120b rows are resc
 
 **Result** (`routing_spread_full.py`). Sampled answers, 1,024 tokens: **0.44** (0.35 over the first 192 tokens, 0.42, then 0.45). InferenceX's greedy text: 0.18 at every position, against the 0.20 in use, so
 nothing changes there. ConfigIQ's rows are rescored with 0.44, after opening.
+
+### triton_kernels by release (declared 2026-12-24, after KK opened, before any row is rescored with it)
+
+KK's slow releases, vLLM v0.18 to v0.21 on H200, share one source fact: `cmake/external_projects/triton_kernels.cmake` pins triton_kernels **v3.6.0** there, v3.5.1 before (v0.17) and after (v0.22 on). The public
+H200 kernel rows of vLLM 0.19.0 (AISimulate, 216 balanced rows) show it: 20.6 us more per expert layer, that is per two launches, and 1.109 times the rest; median error 5.2%, 13.7% with v3.5.1's numbers. BLIS now
+takes the version from the release (`vllm_build: triton-kernels-v3.6.0`); no ConfigIQ value enters the fit. The rule applies where matmul_ogs runs (Hopper, no Marlin). v0.20 and v0.21 also moved to torch 2.11, for
+which there are no public kernel rows, so part of their gap is expected to stay. All rows of those releases are rescored, whatever comes out.
