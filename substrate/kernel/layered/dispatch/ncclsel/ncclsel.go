@@ -389,7 +389,7 @@ func rule(e Env, q *dispatch.Query) (dispatch.KernelChoice, error) {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (ncclsel): problem kind %d is no collective", q.Desc.Kind)
 	}
 	// An sm_100 row runs the sm_90 node's channel choice as a stand-in: the HGX B200 node has the same eight-GPU NVSwitch form.
-	if !(strings.HasPrefix(q.Row.Arch, "sm_90") || strings.HasPrefix(q.Row.Arch, "sm_10")) || s.Coll.CrossesNodes {
+	if !strings.HasPrefix(q.Row.Arch, "sm_90") && !strings.HasPrefix(q.Row.Arch, "sm_10") || s.Coll.CrossesNodes {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (ncclsel): only one sm_90 or sm_10x NVSwitch node is modelled (row %s, crosses nodes %v)", q.Row.Arch, s.Coll.CrossesNodes)
 	}
 	op := AllReduce

@@ -175,10 +175,10 @@ func (l *Layered) StepTimeInto(b kernel.Batch, per map[kernel.Resource]time.Dura
 // issue adds to e the host time that issuing an uncaptured forward costs beyond the device's work (eagerIssueHost), where
 // the registry states what one kernel's issue costs the engine and the engine's forward counts no eager host work itself.
 func (l *Layered) issue(b kernel.Batch, e *kernel.StepEstimate) {
-	if l.Kernel.issueEager == 0 || l.countsEagerHost {
+	if l.issueEager == 0 || l.countsEagerHost {
 		return
 	}
-	issue := l.Kernel.eagerIssueHost(l.own(b, true), e.NoOverlap)
+	issue := l.eagerIssueHost(l.own(b, true), e.NoOverlap)
 	if issue <= 0 {
 		return
 	}

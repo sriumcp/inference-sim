@@ -20,7 +20,8 @@ func TestSpreadMatchesDrawnRouting(t *testing.T) {
 		c := 1 / math.Sqrt(9*d)
 		for {
 			x := rng.NormFloat64()
-			v := math.Pow(1+c*x, 3)
+			u := 1 + c*x
+			v := u * u * u
 			if v > 0 && math.Log(rng.Float64()) < 0.5*x*x+d-d*v+d*math.Log(v) {
 				return boost * d * v
 			}
