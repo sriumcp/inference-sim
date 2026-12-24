@@ -1,0 +1,26 @@
+{
+ "amendment": "KK",
+ "code_commit": "66a176ac926a12ba8ccbcc950eae3b3c4a1a7813",
+ "cells_sha256": "5c662d99f8e0e2e358fdf3474f433933932f831d35e70f9d80fb90cb14d50881",
+ "cells": 123,
+ "theta": {
+  "r13": "d73dc2fbb35cb70e6b67adca9723d271169a5957759457ad910ba5ea4e7608d1",
+  "family_bw": "833f1433a9533d9f5d1a944c22cb096c5b005afcb43e43f04621b76915f5d97f"
+ },
+ "catalog_overlays": {
+  "ix_0.37": "e6393ce56bdb4473c420b39d4cbf8899388e5673238b644936de799d3cbc6f72",
+  "ix_0.29": "88134f54ae14cb70ab8ef5e6f200f63ed6d02e29760a54ca882de64b3c704303",
+  "bw_0.37": "48cae391116ebc03c8817e59c2d5b72689aa7dff74117fe585434166dad004ec",
+  "bw_0.29": "a511d1d0493dd1a810dd1eb935d9ecd1c16c6e028145a0372336455577bfb231"
+ },
+ "overlay_note": "catalog_ix and catalog_bw with routing_spread of gpt-oss-120b set to the number in the name",
+ "drivers": {
+  "predict_kk.py": "77f9641026a3ed1d9b61ea43e4c301e6ab39e9733ca0474da5c329e3537de88a",
+  "predict_one.sh": "88420c4d9848112a427bfe5610783598e4af012b8d38a1ff2e915859ea447d61"
+ },
+ "judged": "source-derived, 0.37",
+ "beside": [
+  "source-derived, 0.29",
+  "fitted, 0.37"
+ ]
+}
