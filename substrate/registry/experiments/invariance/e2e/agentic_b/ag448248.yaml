@@ -1,0 +1,47 @@
+kind: Scenario
+name: ag448248
+model: minimax-m3.1-flash
+engine:
+  kind: vllm
+cluster:
+  hardware: h200
+  nodes: 1
+  gpus_per_node: 8
+coefficients:
+- cost-model-primitives
+- cost-model-collectives
+- cost-model-host-overheads
+- cost-model-attention
+- cost-model-recurrent
+- cost-model-memory
+- cost-model-fabric
+---
+kind: Deployment
+name: ag448248
+pools:
+- role: colocated
+  nodes: 1
+  parallel:
+    tp: 8
+    pp: 1
+    dp: 1
+  engine:
+    block_size: 128
+    disable_hybrid_kv_cache_manager: true
+    enable_prefix_caching: true
+    gpu_memory_utilization: 0.9
+    kv_cache_dtype: fp8
+    language_model_only: true
+    max_cudagraph_capture_size: 16
+    max_model_len: 1048576
+    max_num_batched_tokens: 8192
+    max_num_seqs: 4
+    moe_backend: marlin
+    speculative_config:
+      method: dspark
+      num_speculative_tokens: 3
+      model: minimax-m3.1-flash-dspark
+    compilation_config:
+      cudagraph_mode: FULL_AND_PIECEWISE
+    attention_config:
+      indexer_kv_dtype: fp8

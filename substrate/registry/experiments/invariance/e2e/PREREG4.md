@@ -363,3 +363,13 @@ the record's actual/expected length ratio, although the scenario locks `ignore_e
 request counts and token counts, not from speeds. No constant and no engine setting changes. Reported next to the sealed numbers, never instead.
 After the correction (all 93 records; held-out 87): see `results/e2e_agentic.csv` of the paper archive. Median |error| by GPU, throughput / interactivity / TTFT:
 B200 3.9/11.1/48.4, B300 1.6/14.6/32.0, GB200 9.9/21.5/38.3, H100 17.6/18.3/59.4, H200 (12 runs) 90.4/294/52.2.
+
+## Amendment DD (2026-12-24): set B, agentic MiniMax-M3.1-Flash, declared before any speed value is read
+
+**Runs.** 23 InferenceX records (`cells_agentic_b.json`): 7 on H100, 16 on H200, official nightlies 8ca76632 and 89994346, DSpark speculation, no
+offload. Client inputs as corrected in amendment CC: `agentic/inferencex-client.yaml`, no output-length ratio. Settings from the logged launch command.
+**Left out, from settings alone,** of 45 records on builds whose commit is public: 19 that select vLLM's `latency_specialized` decode backend or
+MiniMax-specific kernel switches, and 3 on B300 with a 4-bit index cache; BLIS has neither. A further 122 single-server records run builds whose commit is not public.
+**Known differences.** BLIS has no setting for the drafter's KV data type (fp8 here) or its attention backend.
+**Claims,** median |error| over the 23: D1 output throughput per GPU below 15%; D2 median interactivity below 20%. D3: H200's median interactivity
+error is below 50%, that is, the unexplained gap of set A on H200 does not recur. Set A gives no reason to expect D3.

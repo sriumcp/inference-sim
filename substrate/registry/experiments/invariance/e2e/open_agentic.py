@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Score the agentic MiniMax-M3 predictions (PREREG4.md, amendment CC).
+"""Score the agentic MiniMax-M3 predictions (PREREG4.md, amendments CC to EE).
 
-usage: python -I open_agentic.py cells_agentic.json PREDICTIONS.jsonl check|heldout CACHE.json [FREEZE.json]
+usage: python -I open_agentic.py CELLS.json PREDICTIONS.jsonl check|heldout CACHE.json [FREEZE.json]
+The cells file may name its InferenceX model in "model"; the default is MiniMax-M3 (set A).
 Fetches measured values only for the records of the role asked for; heldout needs a freeze file whose hash matches.
 """
 import collections, hashlib, json, os, sys, urllib.request
 import numpy as np
 cells, pred, role, cache, *fr = sys.argv[1:]
 if role == "heldout" and json.load(open(fr[0]))[os.path.basename(pred)] != hashlib.sha256(open(pred, "rb").read()).hexdigest(): sys.exit("predictions are not the frozen ones")
-C = {c["id"]: c for c in json.load(open(cells))["cells"] if c["role"] == role}
+J = json.load(open(cells)); C = {c["id"]: c for c in J["cells"] if c["role"] == role}
 M = json.load(open(cache)) if os.path.exists(cache) else {}
 if set(C) - set(M):
-    u = "https://inferencex.semianalysis.com/api/v1/benchmarks/history?model=MiniMax-M3&benchmarkType=agentic_traces"
+    u = "https://inferencex.semianalysis.com/api/v1/benchmarks/history?model=" + J.get("model", "MiniMax-M3") + "&benchmarkType=agentic_traces"
     for x in json.load(urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "python"}), timeout=200)):
         if str(x["id"]) in C: M[str(x["id"])] = x["metrics"]
     json.dump(M, open(cache, "w"))
