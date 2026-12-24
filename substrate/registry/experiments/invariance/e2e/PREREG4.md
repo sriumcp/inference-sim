@@ -361,3 +361,5 @@ TTFT 46.4% (C3 fails); H200 throughput 29.8% against 61.6% on B200 (C4 fails).
 replay used the scenario defaults of aiperf 0.12.0 (0 to 1, synthesized primers, no per-trace cap). (b) The replay shortened every answer by
 the record's actual/expected length ratio, although the scenario locks `ignore_eos`, so the server generates the recorded length. Found from
 request counts and token counts, not from speeds. No constant and no engine setting changes. Reported next to the sealed numbers, never instead.
+After the correction (all 93 records; held-out 87): see `results/e2e_agentic.csv` of the paper archive. Median |error| by GPU, throughput / interactivity / TTFT:
+B200 3.9/11.1/48.4, B300 1.6/14.6/32.0, GB200 9.9/21.5/38.3, H100 17.6/18.3/59.4, H200 (12 runs) 90.4/294/52.2.
