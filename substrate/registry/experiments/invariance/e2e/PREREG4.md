@@ -576,3 +576,13 @@ at once; varying the ramp-up from 15 to 45 s changes nothing. The five measured 
 **What is declared.** `qw/stream.py` runs the published weights through transformers' own layers on the texts of Amendment LL; 27 of 60 layers are done and their picks have not been fitted. The spread will be fitted to the picks at the
 continuation positions, over 4 to 256 tokens, as in `routing_spread_fit.py`, and applied as it comes out to every Qwen3.5 setup of these two engines and GPUs, whatever it does to the errors. No speed enters it. The speeds are
 already open, so the result is labelled after opening, no refit. We expect the ITL error at 16 to 64 users to fall by at least half.
+
+**Result.** `routing_spread_stream.py`, 60 layers, 2,560 continuation tokens: spread **0.37**. Active experts of 512 for 4 to 256 tokens: 35, 62, 103, 157, 219, 280, 332 (uniform: 39, 75, 139, 240, 367, 471, 509). The median loss of the
+16 texts, which gpt-oss-20b wrote, is 0.02 to 0.74 nats per token, so the forward pass is sound. Applied as declared (`catalog_bw`), TTFT/ITL/TPOT/throughput, no refit:
+| | uniform | measured |
+|---|---|---|
+| 4-bit, 76 setups | 6.9/16.8/11.1/9.0 | 5.1/3.8/3.3/3.5 |
+| bf16, 40 setups | 7.7/11.4/6.4/6.7 | 6.5/4.3/5.7/6.1 |
+| all 116 | 7.2/15.5/8.5/7.8 | 5.6/4.0/4.0/3.9 |
+
+Signed ITL error of the 4-bit setups at 4, 8, 16, 32, 64, 128 users: -2, +6, +14, +24, +37, +29 before; -4, -0, +2, +2, +4, +4 now. **The expectation holds.**
