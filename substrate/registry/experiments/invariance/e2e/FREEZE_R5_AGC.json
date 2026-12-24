@@ -1,0 +1,16 @@
+{
+ "pc.jsonl": "a2304dbe4a5d0c00b582a9c295da6e378b1d9730fac2379e8e3edc1563c3ce35",
+ "pct.jsonl": "12ef997016b3749c0445c33dbf3ddf59e9d3aa45bc88f49e8a33a629b44fa44d",
+ "_running": {
+  "blisn": "80c887baf307f6018aceb1170038b28574ee8b47dd7722dcb3823d5e5946c73d",
+  "regtok/scripts/fit_deepseek_v41_host.py": "8679f89e244cec7565a02fbdec9a75a349e5e90b2a50732a6e8b3c10045b9253",
+  "regtok/scripts/emit_host_overheads_scope.py": "74f4746293e62c9cc94222a1c4a2cc29372df4acf3c9bd06ed73235fdfc910af",
+  "regtok/scripts/fit_ergo_admission.py": "45fc469250ae80d0c0bcd9f1fc6c7548c574a47af8a2b2a7e68c3776ea3f590f",
+  "regtok/scripts/code_keys.py": "40ca36da9ad7dbd89b4eda2e5bb967eb6b1826f536786e9579648eb906b354fe",
+  "regtok/validator/test_emit_host_overheads_scope.py": "6fda165e004a646eec476c9e777cc5707749e52e7ea7ba6932244d94df85029d",
+  "regtok/validator/test_coefficient_properties.py": "6aed7ef01f4abf9d66b664c9c403d017ce566932e2a332fad01f31c647ed950a",
+  "regtok/validator/test_host_overheads_code_keys.py": "317288e780da114d7d93933fabf2cd1765a6decd3e72ed941e15878a8b254d36",
+  "regtok/validator/testdata/host_overheads_before_code_keys.json": "43d518a8a21a7cd6839dc5f7cd38896311844a2343d19e4ee26ee96c11efa4a5",
+  "regtok/coefficients/cost-model-host-overheads.yaml": "050b14992f4005ca9657f0e7a9e2c7554945afa76a954ebea41e95df61f27b21"
+ }
+}

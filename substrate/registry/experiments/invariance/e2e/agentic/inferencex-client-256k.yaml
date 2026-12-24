@@ -1,0 +1,32 @@
+_comment: 'InferenceX client settings as recorded in benchmark_command: --random-seed
+  42 --trajectory-start-min-ratio 0.25 --trajectory-start-max-ratio 0.75 --warmup-requests-per-lane
+  10 --trace-idle-gap-cap-seconds 300'
+replay:
+  scenario: inferencex-agentx-mvp
+  harness_version: 0.12.0
+  corpus:
+    loader: semianalysis_cc_traces_weka_062126_256k
+    format: weka-trace-v7
+    encoding: jsonl
+    source:
+      huggingface: semianalysisai/cc-traces-weka-062126-256k
+      revision: 8fecd2fc56694469f758f0afbbb6335ad3043740
+      file: traces.jsonl
+      split: train
+    sha256: e39cd2ff3eba21d4a3664be51da743ac3d2149a1933898cafc7bfeac8147eeef
+  random_seed: 42
+  benchmark_duration_s: 3600
+  grace_period_s: 30
+  max_context_length: max_model_len
+  cache_bust: first_turn_prefix
+  system_idle_gap_cap_s: 10
+  trajectory_start:
+    min_ratio: 0.25
+    max_ratio: 0.75
+  warmup:
+    mode: cache_pressure
+    requests_per_lane: 10
+  split_flattened_agents: true
+  category: coding
+  thinking: 'on'
+  trace_idle_gap_cap_s: 300

@@ -1,0 +1,46 @@
+kind: Scenario
+name: ag447741
+model: qwen3.5-397b-a17b-nvfp4-v2
+engine:
+  kind: sglang
+cluster:
+  hardware: b200
+  nodes: 1
+  gpus_per_node: 8
+coefficients:
+- cost-model-primitives
+- cost-model-collectives
+- cost-model-host-overheads
+- cost-model-attention
+- cost-model-recurrent
+- cost-model-memory
+- cost-model-fabric
+---
+kind: Deployment
+name: ag447741
+pools:
+- role: colocated
+  nodes: 1
+  parallel:
+    tp: 4
+    pp: 1
+    dp: 1
+  engine:
+    attention_backend: trtllm_mha
+    chunked_prefill_size: 16384
+    cuda_graph_max_bs_decode: 1
+    kv_cache_dtype: fp8_e4m3
+    mamba_ssm_dtype: bfloat16
+    max_prefill_tokens: 16384
+    max_running_requests: 2
+    mem_fraction_static: 0.8
+    moe_runner_backend: flashinfer_trtllm
+    quantization: modelopt_fp4
+    scheduler_recv_interval: 10
+    speculative_algorithm: NEXTN
+    speculative_eagle_topk: 1
+    speculative_num_draft_tokens: 4
+    speculative_num_steps: 3
+    stream_interval: 50
+    tokenizer_worker_num: 6
+    trust_remote_code: true

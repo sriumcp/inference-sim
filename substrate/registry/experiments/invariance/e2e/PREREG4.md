@@ -373,3 +373,23 @@ MiniMax-specific kernel switches, and 3 on B300 with a 4-bit index cache; BLIS h
 **Known differences.** BLIS has no setting for the drafter's KV data type (fp8 here) or its attention backend.
 **Claims,** median |error| over the 23: D1 output throughput per GPU below 15%; D2 median interactivity below 20%. D3: H200's median interactivity
 error is below 50%, that is, the unexplained gap of set A on H200 does not recur. Set A gives no reason to expect D3.
+
+**DD, opening (23 records, 2026-12-24, `FREEZE_R5_AGB.json`).** Median |error|: throughput per GPU 5.1% (D1 holds), interactivity 26.8% (D2 fails),
+H200 interactivity 25.7% (D3 holds: the H200 gap of set A does not recur); TTFT 64.6% low, end-to-end latency 6.5%.
+**After the opening.** (a) TTFT. `host_admission_per_token` was an assumed 0.35 us/token for tokenizers without their own entry, and 1.28 (a desktop
+timing) for MiniMax-M3's. The median prompt here is about 300,000 tokens. `tokenizer_rate.py` times the three models' own
+tokenizers on one core of an Intel Xeon at 2.1 GHz: 2.4 to 3.0 us/token at 90,000 to 290,000 tokens. With 2.8 in both entries, nothing else changed and nothing fitted to
+a serving time, the replays' median TTFT moves to within about 15% of the measured one (`agentic_tokenizer.txt`). (b) Time per output token stays 25-40% too high; a decode step without drafts is already
+priced as long as the measured step with drafts. Cause not found. It offset the missing TTFT in (a), so the 6.5% of end-to-end latency was partly luck.
+
+## Amendment EE (2026-12-24): set C, agentic SGLang on Blackwell, declared before any speed value is read
+
+**Runs.** 67 InferenceX records of Qwen3.5-397B-A17B (`cells_agentic_c.json`): B200 fp8 on SGLang v0.5.21 and v0.5.22 (40), B200 fp4 on v0.5.19 (20), B300 fp4 on
+nightly 7224fce1 (7). 47 distinct setups, because BLIS runs one SGLang version. Corpus `semianalysis_cc_traces_weka_062126_256k`, sha256 e39cd2ff..., client inputs of amendment CC.
+**Left out, from settings alone,** of 217 records: 136 that do not state the client command or the forced acceptance length; 8 of GLM-5.2 with decode context
+parallelism; 6 with a FlashInfer linear-attention prefill, a per-path state cap or a replayed recurrent state for drafts. BLIS has none of these.
+**Settings BLIS does not have, left at its default:** `enable_symm_mem`, `fp4_gemm_runner_backend`, `cuda_graph_bs_decode`, `flashinfer_allreduce_fusion_backend`.
+**Two variants, same runs:** `pc` with the registry as it is, `pct` with the measured 2.8 us/token of DD (a).
+**Claims,** median |error| over the 67, for `pct`: E1 output throughput per GPU below 15%; E2 median interactivity below 20%; E3 median TTFT below 30%;
+E4 `pct` has a lower median TTFT error than `pc`. Nothing about SGLang's agentic runs has been compared with BLIS before, and SGLang prefill of this model
+was about 2x too fast on H100 and H200, so E3 is a real risk.
