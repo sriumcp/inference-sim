@@ -6,12 +6,8 @@
 package trtattn
 
 import (
-	"fmt"
-
-	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
-	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
-	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/trt"
 )
 
 // The row of FlashInfer's attention wrappers; the generated kernels (fmhaSm100*) are among its members
@@ -21,16 +17,8 @@ const (
 	Variant = "BatchPrefillWithPagedKVCacheWrapper[fa2]"
 )
 
-// Set is the row's rule.
+// Set is the row's rule: the generated kernel for any attention problem. The native decode FlashInfer runs above 256
+// decode tokens is priced by it too, a stand-in.
 func Set() rules.Set {
-	return rules.Set{ByRow: map[rules.RowKey]rules.Rule{{Library: Library, Variant: Variant}: Rule}}
-}
-
-// Rule is the generated kernel for any attention problem. The native decode FlashInfer runs above 256 decode tokens
-// is priced by it too, a stand-in.
-func Rule(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
-	if q.Desc.Kind != dispatch.ProblemAttention {
-		return dispatch.KernelChoice{}, fmt.Errorf("trtattn: problem kind %d", q.Desc.Kind)
-	}
-	return dispatch.NewKernelChoice(facts.Instance{Kernel: motifs.KernelTRTAttention}), nil
+	return rules.Set{ByRow: map[rules.RowKey]rules.Rule{{Library: Library, Variant: Variant}: trt.Attention}}
 }

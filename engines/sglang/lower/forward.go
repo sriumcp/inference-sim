@@ -55,6 +55,7 @@ func LayeredAliases() map[[2]string][2]string {
 	jit := [2]string{rowJIT.lib, rowJIT.variant}
 	return map[[2]string][2]string{
 		{"flashinfer", "cutlass_fused_moe"}:                    {rowFICutlass.lib, rowFICutlass.variant},
+		{"flashinfer", "trtllm_gen_bmm"}:                       {rowTRTExperts.lib, rowTRTExperts.variant},
 		{"vllm", "engine-host"}:                                {"sglang", "engine-host"},
 		{"vllm-csrc", "_C.custom_all_reduce"}:                  jit,
 		{"pytorch", "aten"}:                                    {rowAt.lib, rowAt.variant},
@@ -92,6 +93,9 @@ func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *
 	arch := g.Global.Architecture
 	if nemotronHArchs[arch] {
 		return lowerNemotronH(p, a, g, chip)
+	}
+	if qwen35Archs[arch] {
+		return lowerQwen35Forward(p, a, g, chip)
 	}
 	if !kimiArchs[arch] {
 		return &NotLowered{Name: "the layered forward of " + arch, Issue: issueLower}

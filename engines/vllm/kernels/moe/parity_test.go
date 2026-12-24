@@ -209,6 +209,9 @@ func (p *parity) check(t *testing.T, tag string, h *r3.Harness, me *motif.Env, g
 		if skip[la.Name]["dep"] {
 			adj[i].Dep = got[i].Dep // the elementwise convention's dependent trips (see the test's doc)
 		}
+		if skip[la.Name]["tc"] {
+			adj[i].TCBF16 = got[i].TCBF16
+		}
 		if drawn[la.Name] && !det {
 			continue
 		}
@@ -295,12 +298,14 @@ func loadMarlin(t *testing.T) *r3.Fixture {
 // round trips are that convention's, where lower_moe.py ew gave them one each; the raw difference
 // is reported.
 func TestMarlinExpertsMatchRound3(t *testing.T) {
-	defer func(v bool) { mm.MarlinStripes = v }(mm.MarlinStripes)
-	mm.MarlinStripes = false // round 3's schedule, the parity this test states
+	defer func(s, i bool) { mm.MarlinStripes, mm.MarlinIssue = s, i }(mm.MarlinStripes, mm.MarlinIssue)
+	mm.MarlinStripes, mm.MarlinIssue = false, false // round 3's schedule and its estimate of the instructions
 	fx := loadMarlin(t)
 	c0 := layeredtest.Chip(t)
 	me := &motif.Env{Chip: c0, SMs: c0.SMCount}
-	skip := map[string]map[string]bool{"silu_and_mul": {"dep": true}, "moe_sum": {"dep": true}}
+	// One token runs the compiled kernels' 8-row block (amendment T), half the tensor work of round 3's 16-row one.
+	rows := map[string]bool{"tc": true}
+	skip := map[string]map[string]bool{"silu_and_mul": {"dep": true}, "moe_sum": {"dep": true}, "marlin_moe_w13": rows, "marlin_moe_w2": rows}
 	var p parity
 	rawDet := 0.0
 	for ci := range fx.Configs {

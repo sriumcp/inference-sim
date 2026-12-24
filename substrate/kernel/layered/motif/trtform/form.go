@@ -2,7 +2,8 @@
 
 // Package trtform is the measured form of the kernels FlashInfer ships for compute capability 10 as compiled
 // binaries, without source (TRT-LLM's generated attention and fused experts). Their work per unit cannot be read, so
-// it is fitted, on B200 rows only; the other Blackwell chips are predicted from the same numbers.
+// it is fitted, on B200 rows only; the other Blackwell chips are predicted from the same numbers. TritonChunk is the one
+// form here of kernels with source, whose per-chunk instruction counts Triton's compiler decides at run time.
 //
 // It is a file on the pricing path where a numeric constant may appear (the P1 test's allowlist,
 // substrate/kernel/layered/architecture_test.go). None is a time: each is a count of SM clocks, of dependent round
@@ -56,9 +57,23 @@ var Experts = map[plan.Dtype]map[plan.Dtype]ExpertsForm{
 	// NVFP4 weights and activations: 2214 of the same rows (theta/family_bw/fit/trt_nvfp4.py; median error B200 14.3%,
 	// and predicted with these numbers B300 13.5%, GB200 15.6%, GB300 15.9%).
 	plan.DtypeNVFP4: {plan.DtypeNVFP4: {Depth: 64, Step: 7.32, Wide: 8.00, CTA: 0.5, Fixed: 5859}},
+	// bf16 weights and activations: 1836 of the same rows (theta/family_bw/fit/trt_bf16.py; median error B200 10.9%,
+	// and predicted with these numbers B300 10.7%, GB200 12.0%, GB300 11.8%).
+	plan.DtypeBF16: {plan.DtypeBF16: {Depth: 32, Step: 24.92, Wide: 4.50, CTA: 0.5, Fixed: 8267}},
 }
 
 // TunerOpsPerClock is one SM's peak tensor-core operations per clock at compute capability 10, by which the tile
 // FlashInfer's autotuner picks is predicted: bf16 at the B200 datasheet rate, 2250 TFLOPS over 148 SMs at 1.98 GHz (fp8
 // doubles both it and the step's depth). It only ranks tiles.
 var TunerOpsPerClock = 7680.0
+
+// TritonChunkForm is the Triton chunk_gated_delta_rule of flash-linear-attention, as SGLang launches it
+// (python/sglang/srt/layers/attention/fla/chunk.py chunk_gated_delta_rule_fwd at v0.5.14): the beta and h, inverse,
+// w and u, s-u-w and output programs, one per (request, value head, 64-token chunk), and the state scan, which walks
+// the longest request's chunks in turn. SM clocks: Launch the seven launches, Walk each chunk of the longest request,
+// Chunk one (request, value head, chunk) on one SM.
+type TritonChunkForm struct{ Launch, Walk, Chunk float64 }
+
+// TritonChunk is fitted on AISimulate's B200 rows (sglang 0.5.14 gdn_perf, commit 8ae6b658: 4004 rows, median error
+// 9.1%; theta/family_bw/fit/triton_gdn.py, which predicts B300 at 11.7%, GB200 12.2%, GB300 12.9%).
+var TritonChunk = TritonChunkForm{Launch: 44705, Walk: 3363, Chunk: 29426}

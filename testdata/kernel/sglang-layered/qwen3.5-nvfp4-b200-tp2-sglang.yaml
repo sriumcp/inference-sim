@@ -1,0 +1,18 @@
+# Qwen3.5-397B-A17B with 4-bit experts on two B200 on SGLang, priced by the layered core (EXPERIMENTAL, DESIGN_R4 §2):
+# InferenceX's single-node deployment. cmd/sglang_layered_qwen35_test.go reads it, with the Blackwell registry overlay.
+kind: Scenario
+name: qwen3.5-nvfp4-b200-tp2-sglang
+model: qwen3.5-397b-a17b-nvfp4
+engine: {kind: sglang}
+cluster: {hardware: b200, nodes: 1, gpus_per_node: 8}
+coefficients: [cost-model-primitives, cost-model-collectives, cost-model-host-overheads, cost-model-attention, cost-model-recurrent, cost-model-memory]
+---
+kind: Deployment
+name: qwen3.5-nvfp4-b200-tp2-sglang
+pricing: {core: layered}
+pools:
+  - role: colocated
+    nodes: 1
+    parallel: {tp: 2, pp: 1, dp: 1}
+    engine: {trust_remote_code: true, disable_radix_cache: true, quantization: modelopt_fp4, attention_backend: trtllm_mha,
+      moe_runner_backend: flashinfer_trtllm, flashinfer_allreduce_fusion_backend: auto, cuda_graph_backend_prefill: disabled}

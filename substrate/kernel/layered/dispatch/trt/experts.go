@@ -1,22 +1,20 @@
-// Original to blis-vllm. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2, Layer 4).
+// Original to blis. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2, Layer 4).
 
-package moe
+// Package trt is Layer 4 for FlashInfer's TRT-LLM generated kernels on compute capability 10, which both engines
+// launch: the routed experts and the attention.
+package trt
 
 import (
 	"fmt"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
-	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/trtform"
 )
 
-// RowTRTLLM is FlashInfer's TRT-LLM generated experts on compute capability 10.
-var RowTRTLLM = rules.RowKey{Library: "flashinfer", Variant: "trtllm_gen_bmm"}
-
-// TRTAutotuned is vLLM's default: the kernel warm-up runs FlashInfer's autotuner (vllm/config/vllm.py:227,248,269
+// TRTAutotuned is the serving default: vLLM's kernel warm-up runs FlashInfer's autotuner (vllm/config/vllm.py:227,248,269
 // enable_flashinfer_autotune at optimization levels 1 to 3, v1 warmup/kernel_warmup.py flashinfer_autotune), so a
 // step runs the configuration that timed fastest, not FlashInfer's default. Off is the untuned default, which
 // the public kernel rows measure.
@@ -51,7 +49,8 @@ func trtCover(tokens, topK, localExperts int64) int {
 	return i
 }
 
-func trtllm(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
+// Experts is the experts row's rule.
+func Experts(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 	s := &q.Desc.Shape
 	if q.Desc.Kind != dispatch.ProblemGroupedGEMM {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s runs no problem of kind %d", q.Row, q.Desc.Kind)

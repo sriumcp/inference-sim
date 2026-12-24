@@ -109,7 +109,8 @@ func graphed(l *plan.LoweredLayer, launch plan.Launch) uint32 {
 
 // core (plan.RoleGDNCore): entry Shape Heads the value heads and KVHeads the key heads on this rank,
 // HeadDim 128, N the conv channels ((2·KVHeads + Heads)·HeadDim), K the conv width, Window the mamba
-// block size under prefix caching (0: off); EagerHost the op's Python work outside a full graph.
+// block size under prefix caching (0: off), M PrefillTriton for a prefill on the Triton kernels alone; EagerHost the
+// op's Python work outside a full graph.
 func core(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
 	hv, hk, c, w := int64(l.Shape.Heads), int64(l.Shape.KVHeads), int64(l.Shape.N), int64(l.Shape.K)
 	if hv <= 0 || hk <= 0 || hv%hk != 0 || l.Shape.HeadDim != headDim || c != (2*hk+hv)*headDim || w < 1 || l.Shape.Window < 0 {
@@ -127,6 +128,11 @@ func core(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Proble
 		dst = append(dst,
 			tagged(tri, dispatch.ProblemScan, mgdn.KernelConvUpdate, motif.Shape{M: g.Bd, N: c, K: w, Flags: gr}),
 			tagged(tri, dispatch.ProblemScan, mgdn.KernelPackedDecode, motif.Shape{M: g.Bd, N: hk, K: hv, Flags: gr}))
+	case l.Shape.M == PrefillTriton:
+		var err error
+		if dst, err = tritonPrefill(l, g, tri, c, w, hk, hv, gr, dst); err != nil {
+			return dst, err
+		}
 	case g.Bp > 0:
 		var err error
 		if dst, err = prefill(o, l, g, c, w, hk, hv, gr, dst); err != nil {
@@ -140,6 +146,26 @@ func core(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Proble
 		}
 	}
 	return dst, nil
+}
+
+// PrefillTriton is a gdn_core entry's Shape.M when its prefill runs flash-linear-attention's Triton kernels, not
+// FlashInfer's.
+const PrefillTriton = 1
+
+// tritonPrefill is GDNAttnBackend.forward_extend with the Triton dispatcher (SGLang python/sglang/srt/layers/attention/
+// linear/gdn_backend.py:378-560 and gdn_flashinfer.py, v0.5.14): causal_conv1d_fn, the fused query/key/value split and
+// L2 norm, the fused gating (sigmoid and softplus, fp32), then the chunked delta rule. A step mixes no decode rows.
+func tritonPrefill(l *plan.LoweredLayer, g geometry, tri facts.RowID, c, w, hk, hv int64, gr uint32, dst []op.Problem) ([]op.Problem, error) {
+	if g.Bd > 0 {
+		return dst, fmt.Errorf("layer 5 (operators): gdn core entry (layer %d): the Triton prefill beside %d decode rows", l.Layer, g.Bd)
+	}
+	return append(dst,
+		tagged(tri, dispatch.ProblemScan, mgdn.KernelConvMixed, motif.Shape{N: g.Bp, K: g.Sqp, Batch: g.Pp, Groups: c, Wide: [3]int64{w}, Flags: gr}),
+		tagged(tri, dispatch.ProblemElementwise, mgdn.KernelStream,
+			motif.Shape{M: g.Pp * c, N: g.Pp * c * bf16, K: g.Pp * c * bf16, Batch: prepOps, Groups: prepSFUTenths, Flags: gr}),
+		tagged(tri, dispatch.ProblemElementwise, mgdn.KernelStream,
+			motif.Shape{M: g.Pp * hv * 2, N: g.Pp * hv * 2 * bf16, K: g.Pp * hv * 2 * fp32, Batch: prepOps, Groups: 10 * prepSFUTenths, Flags: gr}),
+		tagged(tri, dispatch.ProblemScan, mgdn.KernelTritonChunk, motif.Shape{M: g.Bp, N: g.Sqp, K: g.Pp, Batch: hk, Groups: hv, Flags: gr})), nil
 }
 
 // prefill is the core's launches for a step with prefill rows (round 3's launches, bp > 0).

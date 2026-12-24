@@ -1,0 +1,275 @@
+// Original to blis-sglang. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2,
+// Layer 6). Qwen3.5's mixture-of-experts forward on the layered core, on compute capability 10, by code
+// analysis of SGLang v0.5.14 (python/sglang/srt/models/qwen3_5.py, Q35 below; qwen2_moe.py, Q2M;
+// layers/attention/linear/gdn_backend.py, GDN; layers/attention/trtllm_mha_backend.py).
+
+package lower
+
+import (
+	"fmt"
+
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/hardware"
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
+	"github.com/inference-sim/inference-sim/substrate/contracts/units"
+
+	blissglang "github.com/inference-sim/inference-sim/engines/sglang"
+	"github.com/inference-sim/inference-sim/engines/sglang/config"
+)
+
+// The rows Qwen3.5's forward adds: FlashInfer's TRT-LLM generated attention and experts.
+var (
+	rowTRTAttention = forwardRow{plan.PrimAttentionDecode, "flashinfer-cubin", "trtllm_fmha"}
+	rowTRTExperts   = forwardRow{plan.PrimMoEGroupedGEMM, "flashinfer-cubin", "trtllm_fused_moe"}
+)
+
+var (
+	qwen35Archs = map[string]bool{"Qwen3_5MoeForConditionalGeneration": true}
+	nvfp4Format = units.QuantFormat{PayloadBits: 4, ScaleBits: 8, BlockElements: 16}
+	kvFP8       = map[string]bool{"fp8_e4m3": true}
+)
+
+const (
+	gdnHeadDim     = 128 // linear_key_head_dim == linear_value_head_dim
+	prefillTriton  = 1   // op/forward/gdn PrefillTriton
+	perSFUTenth    = 1   // a gdn_stream entry's special-function operations per element, in tenths
+	normOps        = 5   // a Gemma RMSNorm's CUDA-core operations per element (square, sum, scale, weight, add)
+	streamOps      = 4   // a rope's, a gate's or an activation's
+	gatedNormOps   = 8   // fused_norm_gate's: RMSNorm, SiLU, product
+	bf16Bytes      = 2
+	fp32Bytes      = 4
+	sigmoidPerElem = 1
+	ownTokens      = 1 // op/forward/experts OwnTokens: ep_size splits the experts inside the tensor-parallel group
+)
+
+// lowerQwen35Forward states the forward of a pool on TRT-LLM attention and experts: tensor parallelism over one
+// node, 4-bit (NVFP4) experts with every other weight in bf16 (SGLang drops modelopt_fp4 from the mixers'
+// projections, Q35:566-571), the decode in a full graph and the prefill eager.
+func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *hardware.Chip) error {
+	arch, tp, par := g.Global.Architecture, a.TpSize, ParallelOf(a)
+	refuse := func(format string, args ...any) error {
+		return &NotLowered{Name: "the layered forward of " + arch + " " + fmt.Sprintf(format, args...), Issue: issueLower}
+	}
+	major, _ := chip.CapabilityMajor()
+	switch {
+	case major != 10:
+		return refuse("on compute capability %d", major)
+	case a.PpSize > 1 || a.AttnCpSize > 1 || par.AttnDPEnabled || par.AttnTPSize != tp || a.EpSize > 1 && a.EpSize != tp:
+		return refuse("beyond tensor parallelism (pp %d, cp %d, ep %d, attention dp %t)", a.PpSize, a.AttnCpSize, a.EpSize, par.AttnDPEnabled)
+	case a.SpeculativeAlgorithm != nil:
+		return refuse("under speculative decoding %s", *a.SpeculativeAlgorithm)
+	case !a.DisableRadixCache:
+		return refuse("with the radix cache (its recurrent-state tracking is not lowered)")
+	case a.AttentionBackend == nil || *a.AttentionBackend != "trtllm_mha":
+		return refuse("on an attention backend other than trtllm_mha")
+	case a.MoeRunnerBackend != "flashinfer_trtllm" || a2aBackend(a) != "none":
+		return refuse("with moe_runner_backend %s, a2a %s", a.MoeRunnerBackend, a2aBackend(a))
+	case p.Graphs.Decode != plan.LaunchGraph || p.Graphs.Other != plan.LaunchEager && p.Graphs.Other != "":
+		return refuse("with decode graphs %s and prefill graphs %s", p.Graphs.Decode, p.Graphs.Other)
+	}
+	sm := "sm_100a"
+	var err error
+	row := func(r forwardRow) plan.KernelImpl {
+		if err != nil {
+			return plan.KernelImpl{}
+		}
+		var k plan.KernelImpl
+		k, err = blissglang.LayeredImplementation(string(r.prim), r.lib, r.variant, sm)
+		return k
+	}
+	q := qwen35Forward{tp: tp, ep: max(a.EpSize, 1), H: g.Global.HiddenSize, V: g.Global.VocabSize, cache: plan.DtypeBF16, arRow: rowJITAR}
+	if kvFP8[a.KvCacheDtype] {
+		q.cache = plan.DtypeFP8
+	}
+	if b := a.FlashinferAllreduceFusionBackend; b != nil && *b == "auto" && tp > 1 {
+		q.arRow = rowARFusion
+	}
+	if n := len(p.Graphs.Buckets); n > 0 {
+		q.decodeMax = p.Graphs.Buckets[n-1]
+	}
+	q.entry = func(layer int, role string, r forwardRow, s plan.PrimitiveShape, coll bool) *plan.LoweredLayer {
+		l := plan.LoweredLayer{Layer: layer, Primitive: r.prim, KernelImpl: row(r), Shape: s, Role: role}
+		if coll && tp > 1 {
+			l.Collective = &plan.Collective{Group: tp}
+		}
+		p.Forward = append(p.Forward, l)
+		return &p.Forward[len(p.Forward)-1]
+	}
+	kinds := map[string]*model.LayerKind{}
+	for i := range g.LayerKinds {
+		kinds[g.LayerKinds[i].ID] = &g.LayerKinds[i]
+	}
+	stack := g.Stack.Expand()
+	q.entry(0, plan.RoleEmbedding, rowTritonGat, plan.PrimitiveShape{N: q.H}, true)
+	for i, id := range stack {
+		if kinds[id] == nil {
+			return fmt.Errorf("layer 6 (engine lowering): layer %d's kind %q is not in the graph", i, id)
+		}
+		if e := q.layer(i, kinds[id]); e != nil {
+			return e
+		}
+	}
+	last := len(stack) - 1
+	q.entry(last, plan.RoleAllReduceNorm, rowJITAR, plan.PrimitiveShape{N: q.H}, true)
+	q.entry(last, plan.RoleLMHead, rowCublas, plan.PrimitiveShape{N: q.V / tp, K: q.H, Format: bf16Format}, false)
+	if tp > 1 {
+		q.entry(last, plan.RoleLogitsGather, rowGather, plan.PrimitiveShape{N: q.V}, true)
+	}
+	q.entry(last, plan.RoleGreedySampler, rowJIT, plan.PrimitiveShape{N: q.V}, false).Eager = true
+	q.entry(last, plan.RolePrepareInputs, rowTritonEW, plan.PrimitiveShape{}, false).Eager = true
+	if err != nil {
+		return err
+	}
+	p.Forward = append(p.Forward, plan.LoweredLayer{Layer: last, Role: plan.RoleHost, Eager: true,
+		KernelImpl: plan.KernelImpl{Library: "sglang", Version: blissglang.Upstream.Version, Variant: "engine-host", Arch: sm,
+			CodeHash: blissglang.Upstream.Commit, Toolkit: "cpython"}})
+	seen := map[plan.KernelImpl]bool{}
+	for _, r := range auxRows {
+		k := row(r)
+		if err != nil {
+			return err
+		}
+		if !seen[k] {
+			seen[k] = true
+			p.ForwardRows = append(p.ForwardRows, k)
+		}
+	}
+	p.HostActions = nemotronHHostActions(a) // the same scheduler and hybrid-state metadata
+	p.Launches = nil
+	return nil
+}
+
+// qwen35Forward is what the layers of one forward share.
+type qwen35Forward struct {
+	tp, ep    int
+	H, V      int
+	cache     plan.Dtype
+	arRow     forwardRow
+	decodeMax int
+	entry     func(int, string, forwardRow, plan.PrimitiveShape, bool) *plan.LoweredLayer
+}
+
+// stream is a streaming kernel over n elements a token, rd bytes read and wr written, with ops CUDA-core and
+// sfu special-function operations per element.
+func (q *qwen35Forward) stream(i int, r forwardRow, n, rd, wr, ops, sfu int) *plan.LoweredLayer {
+	return q.entry(i, plan.RoleTokenStream, r, plan.PrimitiveShape{N: n, K: rd, M: wr, Heads: ops, KVHeads: sfu}, false)
+}
+
+// isBF16 is a weight the graph states as bf16, or leaves at the checkpoint's own type, which is bf16.
+func isBF16(d model.DType) bool { return d == model.DTypeBF16 || d == "" }
+
+func (q *qwen35Forward) linear(i int, role string, n *model.Node, shardN, shardK int) (*plan.LoweredLayer, error) {
+	if !isBF16(n.WeightDType) {
+		return nil, &NotLowered{Name: "Qwen3.5's " + role + " over " + string(n.WeightDType) + " weights on the layered core", Issue: issueLower}
+	}
+	return q.entry(i, role, rowCublas, plan.PrimitiveShape{N: n.N / shardN, K: n.K / shardK, Format: bf16Format}, false), nil
+}
+
+// layer is one decoder layer: the previous layer's all-reduce with the input norm, the mixer, its all-reduce with
+// the second norm, and the experts beside the shared expert.
+func (q *qwen35Forward) layer(i int, kind *model.LayerKind) error {
+	q.entry(i, plan.RoleAllReduceNorm, q.arRow, plan.PrimitiveShape{N: q.H}, i > 0)
+	var err error
+	if rec := nodeOf(kind, model.Op("RecurrentUpdate"), ""); rec != nil {
+		err = q.deltaNet(i, kind, rec)
+	} else {
+		err = q.attention(i, kind)
+	}
+	if err != nil {
+		return err
+	}
+	q.entry(i, plan.RoleAllReduceNorm, q.arRow, plan.PrimitiveShape{N: q.H}, true)
+	return q.experts(i, kind)
+}
+
+// deltaNet is Qwen3_5GatedDeltaNet.forward (Q35:487-556): the two input projections, the fused split, reshape and
+// concatenation of their outputs, the recurrent core, the gated RMSNorm (fused_norm_gate) and the output projection.
+func (q *qwen35Forward) deltaNet(i int, kind *model.LayerKind, rec *model.Node) error {
+	gemm := func(role string) *model.Node { return nodeOf(kind, model.Op("GEMM"), role) }
+	qkvz, ba, out := gemm("recurrent_in_proj_qkvz"), gemm("recurrent_in_proj_ba"), gemm("mixer_out")
+	if qkvz == nil || ba == nil || out == nil || rec.RecurrentKind != model.RecurrentGDN || rec.NumHeads%q.tp != 0 {
+		return fmt.Errorf("layer 6 (engine lowering): Qwen3.5 layer kind %q is not a gated delta net with its projections over %d ranks", kind.ID, q.tp)
+	}
+	d := gdnHeadDim
+	hv, hk := rec.NumHeads/q.tp, (qkvz.N/d-2*rec.NumHeads)/2/q.tp
+	if hk <= 0 || (2*hk+hv)*d*q.tp != rec.IntermediateSize {
+		return fmt.Errorf("layer 6 (engine lowering): Qwen3.5 layer kind %q: %d key and %d value heads a rank for %d channels", kind.ID, hk, hv, rec.IntermediateSize)
+	}
+	if _, err := q.linear(i, plan.RoleLinear, qkvz, q.tp, 1); err != nil {
+		return err
+	}
+	if _, err := q.linear(i, plan.RoleLinear, ba, q.tp, 1); err != nil {
+		return err
+	}
+	w := (qkvz.N + ba.N) / q.tp
+	q.stream(i, rowTritonEW, w, w*bf16Bytes, w*bf16Bytes, 1, 0)
+	q.entry(i, plan.RoleGDNCore, rowRecurrent, plan.PrimitiveShape{Heads: hv, KVHeads: hk, HeadDim: d, N: (2*hk + hv) * d, K: rec.ConvKernel, M: prefillTriton}, false)
+	q.entry(i, plan.RoleGDNStream, rowRecurrent, plan.PrimitiveShape{N: hv * d, K: hv * d * 2 * bf16Bytes, M: hv * d * bf16Bytes, Heads: gatedNormOps, KVHeads: perSFUTenth}, false)
+	_, err := q.linear(i, plan.RoleLinear, out, 1, q.tp)
+	return err
+}
+
+// attention is Qwen3_5AttentionDecoderLayer.self_attention (Q35:888-975): the projection of query, gate, key and value,
+// the two Gemma RMSNorms over the query and key heads, the rotary embedding, the cache write, the generated attention,
+// the sigmoid output gate and the output projection.
+func (q *qwen35Forward) attention(i int, kind *model.LayerKind) error {
+	att, qkv, o := nodeOf(kind, model.Op("Attention"), ""), nodeOf(kind, model.Op("GEMM"), "qkv_proj"), nodeOf(kind, model.Op("GEMM"), "o_proj")
+	if att == nil || qkv == nil || o == nil || att.NumQHeads%q.tp != 0 || qkv.N != 2*(att.NumQHeads+att.NumKVHeads)*att.HeadDim {
+		return fmt.Errorf("layer 6 (engine lowering): Qwen3.5 layer kind %q is not gated attention with its projections over %d ranks", kind.ID, q.tp)
+	}
+	d, hq, hkv := att.HeadDim, att.NumQHeads/q.tp, max(att.NumKVHeads/q.tp, 1)
+	whole := *qkv
+	whole.N = 2 * (hq + hkv) * d // the key and value heads are replicated where there are fewer than ranks
+	if _, err := q.linear(i, plan.RoleLinear, &whole, 1, 1); err != nil {
+		return err
+	}
+	for _, h := range [2]int{hq, hkv} {
+		q.stream(i, rowJIT, h*d, h*d*bf16Bytes, h*d*bf16Bytes, normOps, 0)
+	}
+	q.stream(i, rowTritonEW, (hq+hkv)*d, (hq+hkv)*d*bf16Bytes+d*fp32Bytes, (hq+hkv)*d*bf16Bytes, streamOps, 0)
+	kv := 2 * hkv * d
+	q.stream(i, rowJIT, kv, kv*bf16Bytes, kv*q.cache.Bits()/8, 1, 0)
+	q.entry(i, plan.RoleAttention, rowTRTAttention, plan.PrimitiveShape{Heads: hq, KVHeads: hkv, HeadDim: d, Dtype: q.cache}, false)
+	q.stream(i, rowTritonEW, hq*d, hq*d*2*bf16Bytes, hq*d*bf16Bytes, streamOps, sigmoidPerElem)
+	_, err := q.linear(i, plan.RoleLinear, o, 1, q.tp)
+	return err
+}
+
+// experts is Qwen2MoeSparseMoeBlock.forward (Q2M:532-591): in the decode graph the shared expert runs on the main
+// stream beside the router and the routed experts on the auxiliary one (forward_normal_dual_stream), and
+// fused_gate_sigmoid_mul_add joins them; an eager prefill runs them in turn.
+func (q *qwen35Forward) experts(i int, kind *model.LayerKind) error {
+	gemm := func(role string) *model.Node { return nodeOf(kind, model.Op("GEMM"), role) }
+	ex, router, up, down := nodeOf(kind, model.Op("GroupedGEMM"), "experts"), gemm("router"), gemm("shared_gate_up"), gemm("shared_down")
+	if ex == nil || router == nil || up == nil || down == nil || ex.TopK <= 0 || ex.N%q.tp != 0 || up.N%(2*q.tp) != 0 {
+		return fmt.Errorf("layer 6 (engine lowering): Qwen3.5 layer kind %q is not routed experts beside a shared expert over %d ranks", kind.ID, q.tp)
+	}
+	var format units.QuantFormat
+	switch {
+	case ex.WeightDType == "nvfp4":
+		format = nvfp4Format
+	case isBF16(ex.WeightDType):
+		format = bf16Format
+	default:
+		return &NotLowered{Name: "Qwen3.5's routed experts over " + string(ex.WeightDType) + " weights on the layered core", Issue: issueLower}
+	}
+	first, err := q.linear(i, plan.RoleLinear, up, q.tp, 1)
+	if err != nil {
+		return err
+	}
+	first.Join = true
+	inter := up.N / 2 / q.tp
+	q.stream(i, rowJIT, inter, 2*inter*bf16Bytes, inter*bf16Bytes, streamOps, sigmoidPerElem)
+	if _, err := q.linear(i, plan.RoleLinear, down, 1, q.tp); err != nil {
+		return err
+	}
+	aux := func(l *plan.LoweredLayer) { l.Stream, l.StreamMaxTokens = 1, q.decodeMax }
+	gate, err := q.linear(i, plan.RoleRouter, router, 1, 1)
+	if err != nil {
+		return err
+	}
+	aux(gate)
+	aux(q.entry(i, plan.RoleExperts, rowTRTExperts, plan.PrimitiveShape{M: ex.TopK, N: ex.N * q.ep / q.tp, K: q.H, Heads: ownTokens, KVHeads: q.ep, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: format}, false))
+	q.stream(i, rowTritonEW, q.H, q.H*4*bf16Bytes, q.H*bf16Bytes, streamOps, 0).Join = true
+	return nil
+}

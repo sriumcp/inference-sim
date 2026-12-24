@@ -22,7 +22,7 @@ func work(t *testing.T, k facts.KernelID, s motif.Shape, sms int) []motif.Work {
 // THEN KernelOf returns the kernel; flags with no tag, a tag past the family, or any of bits
 // 24-31 set (another family's tag on a shared row) name none.
 func TestTagRoundTripsAndForeignTagsAreRefused(t *testing.T) {
-	for k := KernelConvUpdate; k <= KernelSpecVerify; k++ {
+	for k := KernelConvUpdate; k <= KernelTritonChunk; k++ {
 		f := Tag(k) | motifs.FlagGraph
 		if got, ok := KernelOf(f); !ok || got != k {
 			t.Errorf("kernel %d: KernelOf(%#x) = %d, %v", k, f, got, ok)
@@ -31,7 +31,7 @@ func TestTagRoundTripsAndForeignTagsAreRefused(t *testing.T) {
 			t.Errorf("kernel %d: a tag with bits 24-31 set was claimed", k)
 		}
 	}
-	for _, f := range []uint32{0, motifs.FlagGraph, uint32(KernelSpecVerify-KernelConvUpdate+2) << TagShift} {
+	for _, f := range []uint32{0, motifs.FlagGraph, uint32(KernelTritonChunk-KernelConvUpdate+2) << TagShift} {
 		if k, ok := KernelOf(f); ok {
 			t.Errorf("flags %#x name kernel %d", f, k)
 		}
@@ -190,5 +190,29 @@ func TestSpecVerifyWalksTokensSerially(t *testing.T) {
 			t.Errorf("width %d: bytes %v not above width %d's %v", q, w[1].HBM, q-1, prev[1].HBM)
 		}
 		prev = w
+	}
+}
+
+// GIVEN the Triton chunk kernel at 8,192 tokens and 16 value heads
+// WHEN requests are added or the prompt doubles
+// THEN the programs grow with (requests x heads x chunks) while the walk grows with the longest prompt alone.
+func TestTritonChunkSpreadsItsProgramsAndWalksTheLongestPrompt(t *testing.T) {
+	of := func(b, l int64) (walk, programs motif.Work) {
+		w := tritonChunk(motif.Shape{M: b, N: l, K: b * l, Batch: 4, Groups: 16}, nil)
+		if len(w) != 2 {
+			t.Fatalf("%d launches, want the walk and the programs", len(w))
+		}
+		return w[0], w[1]
+	}
+	w1, p1 := of(1, 8192)
+	if p1.Units != 16*128 {
+		t.Errorf("%v programs, want one per head and 64-token chunk (%d)", p1.Units, 16*128)
+	}
+	w4, p4 := of(4, 8192)
+	if p4.Units != 4*p1.Units || w4.Clocks != w1.Clocks {
+		t.Errorf("4 requests: %v programs and a walk of %v; want %v and %v", p4.Units, w4.Clocks, 4*p1.Units, w1.Clocks)
+	}
+	if w2, p2 := of(1, 16384); p2.Units != 2*p1.Units || w2.Clocks <= w1.Clocks {
+		t.Errorf("a doubled prompt: %v programs, walk %v", p2.Units, w2.Clocks)
 	}
 }

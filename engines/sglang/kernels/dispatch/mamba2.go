@@ -30,6 +30,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/fa3hopper"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gdn"
 	mm2 "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/mamba2"
 )
 
@@ -62,9 +63,12 @@ var mamba2Instances = map[facts.KernelID]facts.Instance{
 	mm2.KernelConvScatter:  {Kernel: mm2.KernelConvScatter, Warps: 4},
 }
 
-// mamba2 answers a problem tagged with one of the Mamba2 kernels.
+// mamba2 answers a problem tagged with one of the Mamba2 or gated-delta-net kernels.
 func mamba2(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 	k, ok := mm2.KernelOf(q.Desc.Shape.Flags)
+	if gk, gated := gdn.KernelOf(q.Desc.Shape.Flags); !ok && gated {
+		return dispatch.NewKernelChoice(facts.Instance{Kernel: gk}), nil
+	}
 	if !ok {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (sglang %s): problem names no Mamba2 kernel (flags %#x)", q.Row, q.Desc.Shape.Flags)
 	}

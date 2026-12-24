@@ -1,11 +1,11 @@
-package moe_test
+package trt_test
 
 import (
 	"math"
 	"testing"
 
-	"github.com/inference-sim/inference-sim/engines/vllm/kernels/moe"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/trt"
 	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
 )
 
@@ -15,7 +15,7 @@ func TestTRTTileIsOneBelowTheCoveringTile(t *testing.T) {
 	for _, c := range []struct{ tokens, want int64 }{
 		{1, 8}, {256, 8}, {257, 8}, {512, 8}, {513, 16}, {1024, 16}, {1025, 32}, {2048, 32}, {2049, 64}, {16384, 64},
 	} {
-		if got := moe.TRTTile(c.tokens, 4, 128); got != c.want {
+		if got := trt.TRTTile(c.tokens, 4, 128); got != c.want {
 			t.Errorf("TRTTile(%d tokens) = %d, want %d", c.tokens, got, c.want)
 		}
 	}

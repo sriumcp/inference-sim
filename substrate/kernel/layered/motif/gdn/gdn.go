@@ -35,6 +35,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/trtform"
 )
 
 // The family's kernels.
@@ -47,6 +48,7 @@ const (
 	KernelStream       facts.KernelID = 145 // a streaming kernel whose SFU count is in tenths per element
 	KernelChunk        facts.KernelID = 146 // FlashInfer chunk_gated_delta_rule (fused, or the CP pipeline)
 	KernelSpecVerify   facts.KernelID = 147 // the MTP verify rows: conv update over q tokens + fused decode
+	KernelTritonChunk  facts.KernelID = 148 // the Triton chunk_gated_delta_rule (flash-linear-attention's seven launches)
 )
 
 // TagShift is where Tag puts the kernel in Shape.Flags (bits 8-15, a motif family's own bits).
@@ -62,7 +64,7 @@ func KernelOf(flags uint32) (facts.KernelID, bool) {
 		return 0, false
 	}
 	t := (flags >> TagShift) & 0xff
-	if t == 0 || t > uint32(KernelSpecVerify-KernelConvUpdate+1) {
+	if t == 0 || t > uint32(KernelTritonChunk-KernelConvUpdate+1) {
 		return 0, false
 	}
 	return KernelConvUpdate + facts.KernelID(t) - 1, true
@@ -105,6 +107,7 @@ var (
 //	SigmoidDec   M decode rows, N Hk, K Hv
 //	Stream       M elements, N bytes read, K bytes written, Batch CUDA-core ops per element, Groups SFU tenths per element
 //	Chunk        M prefill requests, N mean query length, K prefill tokens, Batch Hk, Groups Hv
+//	TritonChunk  as Chunk
 //	SpecVerify   M requests, N query width q, K channels C, Batch Hk, Groups Hv, Wide[0] W
 func convUpdate(s motif.Shape) motif.Work {
 	b, c, w := max(s.M, 1), s.N, s.K
@@ -346,6 +349,20 @@ func specVerify(s motif.Shape, dst []motif.Work) []motif.Work {
 	return append(dst, cu, k)
 }
 
+// tritonChunk is the Triton chunk_gated_delta_rule (trtform.TritonChunk): one program per (request, value head, chunk)
+// spread over the SMs, beside the walk over the longest request's chunks.
+func tritonChunk(s motif.Shape, dst []motif.Work) []motif.Work {
+	b, l, hk, hv := max(s.M, 1), max(s.N, 1), s.Batch, s.Groups
+	f, nch := &trtform.TritonChunk, float64(motifs.Cdiv(l, chunk))
+	head := motif.NewWork()
+	head.Grid, head.Units, head.Occ, head.Clocks = 1, 1, 1, f.Launch+nch*f.Walk
+	w := motif.NewWork()
+	w.Units = float64(b*hv) * nch
+	w.Grid, w.Occ, w.Clocks = w.Units, 1, f.Chunk
+	w.HBM, w.L2 = fiIO(b, l, hk, hv)
+	return append(dst, head, w)
+}
+
 func positive(name string, v ...int64) error {
 	for _, x := range v {
 		if x <= 0 {
@@ -400,6 +417,11 @@ func launches(k facts.KernelID) motifs.Func {
 				sms = int64(env.SMs)
 			}
 			return chunkLaunches(s, sms, dst), nil // the chunk kernels never run in a graph
+		case KernelTritonChunk:
+			if err := positive("triton chunk", s.Batch, s.Groups); err != nil {
+				return dst, err
+			}
+			return tritonChunk(s, dst), nil // prefill only, and never in a graph
 		case KernelSpecVerify:
 			if err := positive("spec verify", s.K, s.Batch, s.Groups, s.Wide[0]); err != nil {
 				return dst, err
@@ -416,7 +438,7 @@ func launches(k facts.KernelID) motifs.Func {
 }
 
 func init() {
-	for k := KernelConvUpdate; k <= KernelSpecVerify; k++ {
+	for k := KernelConvUpdate; k <= KernelTritonChunk; k++ {
 		motifs.Register(k, launches(k))
 	}
 }

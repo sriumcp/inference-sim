@@ -49,6 +49,9 @@ func TRTLLM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	}
 	r := Routing{T: max(s.M, 1), E: s.Groups, L: s.Groups / max(EPOf(s.Flags), 1), K: s.Batch, A: s.Alike, Spread: s.Spread}
 	bytes, inter := 1.0, float64(2*plan.DtypeBF16.Bits()/8) // bytes per weight; per intermediate element, written and read
+	if s.In == plan.DtypeBF16 {
+		bytes = float64(s.In.Bits() / 8)
+	}
 	if s.In == plan.DtypeMXFP4 || s.In == plan.DtypeNVFP4 {
 		num, den, err := weightBytes(s.In)
 		if err != nil {

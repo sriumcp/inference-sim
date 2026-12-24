@@ -60,6 +60,13 @@ var (
 // TRTLLM is FlashInfer's TRT-LLM generated experts (vLLM's FLASHINFER_TRTLLM backends on compute capability 10).
 var TRTLLM = Row{"flashinfer", "trtllm_gen_bmm"}
 
+// OwnTokens is a TRT-LLM entry's Shape.Heads where its KVHeads ranks split the experts inside one tensor-parallel
+// group: every rank holds every token already and the layer's all-reduce adds the ranks' shares, so no rank takes
+// another's tokens.
+const OwnTokens = 1
+
+var bf16Weight = units.QuantFormat{PayloadBits: 16}
+
 // trtllm is TrtLlmMxfp4ExpertsMonolithic and TrtLlmFp8ExpertsMonolithic (fused_moe/experts/trtllm_mxfp4_moe.py,
 // trtllm_fp8_moe.py@3b3ffc97): one FlashInfer call runs the routing, both GEMMs and the reduction. Under expert
 // parallelism the rank's experts run the expert group's tokens. MXFP4 weights take bf16 activations unless the
@@ -73,13 +80,17 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 		}
 	} else if l.Shape.Format == NVFP4 {
 		in, out = plan.DtypeNVFP4, plan.DtypeNVFP4 // TrtLlmNvFp4ExpertsMonolithic (trtllm_nvfp4_moe.py@3b3ffc97)
+	} else if l.Shape.Format == bf16Weight {
+		in, out = plan.DtypeBF16, plan.DtypeBF16 // flashinfer trtllm_bf16_moe
 	} else if l.Shape.Format != FP8Block128 {
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): weight format %+v has no TRT-LLM lowering", l.Layer, l.Shape.Format)
 	}
 	s := motif.Shape{M: t, N: n, K: h, Batch: k, Groups: e, In: in, Out: out, Flags: g,
 		Alike: min(int64(c.GroupAlikeTokens), t), Spread: int64(l.Shape.Spread)}
 	if ep := int64(l.Shape.KVHeads); ep > 1 {
-		s.M = o.GroupTokens(c, int(ep))
+		if l.Shape.Heads != OwnTokens {
+			s.M = o.GroupTokens(c, int(ep))
+		}
 		s.Flags |= mm.EPFlags(ep)
 	}
 	return append(dst, problem(o.Row(l), dispatch.ProblemGroupedGEMM, s)), nil

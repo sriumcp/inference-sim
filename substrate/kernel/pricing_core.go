@@ -55,6 +55,8 @@ type Layered struct {
 	// perClass and stages are StepTimeInto's scratch, reused every step.
 	perClass map[kernel.Class]time.Duration
 	stages   []kernel.StageEstimate
+	// countsEagerHost is whether the plan's forward states its own eager host work (LoweredLayer.EagerHost).
+	countsEagerHost bool
 }
 
 // AdmissionDemand is the layered core's admission price where its θ has the tokenizer terms
@@ -91,6 +93,9 @@ func NewLayered(k *Kernel, core *layered.Core) *Layered {
 	lb, lok := core.DecodeBounds()
 	l := &Layered{Kernel: k, core: core, split: len(tb), ok: tok && lok, draftOK: dok && lok}
 	l.bounds = append(append(l.bounds, tb...), lb...)
+	for i := range k.low.Forward {
+		l.countsEagerHost = l.countsEagerHost || len(k.low.Forward[i].EagerHost) > 0
+	}
 	return l
 }
 
@@ -146,7 +151,9 @@ func (l *Layered) own(b kernel.Batch, today bool) kernel.Batch {
 
 // StepTime is the layered core's (DESIGN_R4 §5).
 func (l *Layered) StepTime(b kernel.Batch) kernel.StepEstimate {
-	return l.core.StepTime(l.own(b, false))
+	e := l.core.StepTime(l.own(b, false))
+	l.issue(b, &e)
+	return e
 }
 
 // StepTimeInto is the layered core's, writing the per-resource breakdown into per as today's
@@ -155,6 +162,7 @@ func (l *Layered) StepTime(b kernel.Batch) kernel.StepEstimate {
 func (l *Layered) StepTimeInto(b kernel.Batch, per map[kernel.Resource]time.Duration) kernel.StepEstimate {
 	e := kernel.StepEstimate{PerResource: per, PerClass: l.perClass, Stages: l.stages}
 	l.core.StepEstimateInto(l.own(b, false), &e)
+	l.issue(b, &e)
 	if e.PerClass != nil {
 		l.perClass = e.PerClass
 	}
@@ -162,6 +170,25 @@ func (l *Layered) StepTimeInto(b kernel.Batch, per map[kernel.Resource]time.Dura
 		l.stages = e.Stages
 	}
 	return e
+}
+
+// issue adds to e the host time that issuing an uncaptured forward costs beyond the device's work (eagerIssueHost), where
+// the registry states what one kernel's issue costs the engine and the engine's forward counts no eager host work itself.
+func (l *Layered) issue(b kernel.Batch, e *kernel.StepEstimate) {
+	if l.Kernel.issueEager == 0 || l.countsEagerHost {
+		return
+	}
+	issue := l.Kernel.eagerIssueHost(l.own(b, true), e.NoOverlap)
+	if issue <= 0 {
+		return
+	}
+	e.Overlap, e.NoOverlap = e.Overlap+issue, e.NoOverlap+issue
+	if e.PerResource != nil {
+		e.PerResource[kernel.ResourceHost] += issue
+	}
+	if e.PerClass != nil {
+		e.PerClass[kernel.ClassUncoveredHost] += issue
+	}
 }
 
 // StepFLOPs is today's, over today's bounded sums.

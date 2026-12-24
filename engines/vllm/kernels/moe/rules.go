@@ -18,6 +18,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/trt"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
@@ -45,7 +46,7 @@ func Rules() rules.Set {
 		RowHumming: hummingRow,
 		RowRouting: tritonRouting, // routing, plus the Triton path's kernels (triton.go)
 		RowTriton:  triton,
-		RowTRTLLM:  trtllm,
+		RowTRTLLM:  trt.Experts,
 	}}
 }
 
@@ -340,3 +341,6 @@ func marlin(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) 
 	}
 	return dispatch.NewKernelChoice(inst(e.Config, e.BlocksPerSM)), nil
 }
+
+// RowTRTLLM is FlashInfer's TRT-LLM generated experts on compute capability 10.
+var RowTRTLLM = rules.RowKey{Library: "flashinfer", Variant: "trtllm_gen_bmm"}
