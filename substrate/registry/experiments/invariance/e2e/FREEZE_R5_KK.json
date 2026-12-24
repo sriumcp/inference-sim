@@ -1,0 +1,11 @@
+{
+ "amendment": "KK",
+ "frozen_at": "2026-12-24T06:29:06+00:00",
+ "code": "FREEZE_R5_KK_CODE.json",
+ "judged": "kk_l37.jsonl",
+ "predictions": {
+  "kk_l37.jsonl": "ca6722f337cb57d31988627d1de5828821ceee29d1501fe8e77d046fbd204158",
+  "kk_l29.jsonl": "b0a00d43209cb15319c8a31a835739e197721c9f1529e0c719803292305c2dd4",
+  "kk_s37.jsonl": "4ac46cc1f6739b40b579931256b82ac652c66d6bb4d1d7df4800d8f10cf3a126"
+ }
+}
