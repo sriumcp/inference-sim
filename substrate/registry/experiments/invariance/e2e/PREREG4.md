@@ -530,3 +530,12 @@ vLLM up to v0.13 schedules in series with the step, and with the pin's per-reque
 decoded token with one cache group is **29 + 14 Python frames** (`schedule`, `allocate_slots`, `_make_cached_request_data`, `_update_states`; `update_from_output`, the block hasher, `check_stop`, properties), at
 the frame price fitted long before (0.75 us), and no framework action. The error of the old counts was seen first (about 55 us per request too much), the reading came second, and the count was fixed before its
 first replay. No constant is fitted.
+
+## Amendment JJ (2026-12-24): updated predictions for agentic runs that do not exist yet
+
+Amendment GG's predictions for the two SGLang models were made before the causes of the first-token error were read from source (amendment HH). The files `predictions_jj_d.jsonl` (GLM-5.3-Flash) and
+`predictions_jj_c.jsonl` (Qwen3.5-397B-A17B) replace them for the test's claims; GG's errors are reported beside them. They cover every setup already replayed with the corrected client and host rules; setups still running are
+added before 2026-12-25 00:00 UTC, and none after. MiniMax-M3.1-Flash on vLLM keeps GG's file. The tokenizer price follows the run's SGLang release: `theta/agentic/reg21` up to v0.5.21, `reg22` for v0.5.22, `reg23` after it.
+**Set.** As in GG: every public InferenceX record **dated 2026-12-25 or later** whose launch settings, sessions, corpus and forced acceptance length equal those of a listed setup.
+**Claims,** if at least 20 such records appear: J1 median |error| of throughput per GPU below 10%; J2 of median interactivity below 25%; J3 of median TTFT below 20%; J4 of median end-to-end latency below 20%.
+With fewer than 20 records the errors are listed and no claim is judged. Scored once, on 2027-01-08 or when the paper freezes, whichever is first.
