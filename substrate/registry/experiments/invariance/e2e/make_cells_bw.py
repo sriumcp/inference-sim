@@ -53,7 +53,8 @@ for n in sorted(S, key=int):
     if s.get("attention_backend"): s["attention_backend"] = s["attention_backend"].split(".")[-1]
     y = dict(id=i, model=m, engine=f, version=v, hardware=x["hardware"], gpus_per_node=8, tp=tp, dp=dp, enable_expert_parallel=ep,
              isl=c["isl"], osl=c["osl"], concurrency=c["conc"], num_prompts=10 * c["conc"], range_ratio=0.8, seed=0, lengths="numpy-legacy",
-             warmup="none", gpus=tp * dp, settings=s, env={"VLLM_MXFP4_USE_MARLIN": "1"} if m == "gpt-oss-120b" and x["hardware"] in ("h100", "h200") else {},
+             warmup="none", gpus=tp * dp, settings=s, env={"VLLM_MXFP4_USE_MARLIN": "1"} if m == "gpt-oss-120b" and x["hardware"] in ("h100", "h200") else
+             {"VLLM_USE_DEEP_GEMM": "0", "VLLM_BLOCKSCALE_FP8_GEMM_FLASHINFER": "0"} if m == "minimax-m2.5" and x["hardware"] == "h200" and "2026-05-26" <= c["date"][:10] <= "2026-06-04" else {},   # minimaxm2.5_fp8_h200.sh
              unexpressed=["client warm-up: 2*conc concurrent copies of request 0 before t0"],
              measured=dict(source="inferencex", image=c["image"], records=[], dates=[], runs=[], repeats=0),
              split=dict(role="heldout", gated=True, rule=f"B200/B300/H200 end-to-end held-out set ({SEAL})"))
@@ -68,6 +69,12 @@ for n in sorted(S, key=int):
             if k.startswith("mamba_") and x["model"] != "qwen3.5" or k == "cuda_graph_max_bs_decode" and a.get("cuda_graph_max_bs"): continue
             if z is True: av.append(w)
             elif z not in (None, False): av.append(f"{w}={z}")
+        bw, auto = x["hardware"] in ("b200", "b300"), a.get("fp8_gemm_runner_backend") == "auto"
+        if auto and bw and m == "deepseek-r1-0528" or auto and x["hardware"] == "b200" and m == "qwen3.5-397b-a17b-fp8" and c["date"][:10] < "2026-05-01":
+            # Not in the record: InferenceX's scripts and recipes (dsr1_fp8_b{200,300}.sh, dsr1/sglang/b{200,300}-fp8, and
+            # qwen3.5_fp8_b200.sh from 2026-03-03 to April) export SGLANG_ENABLE_FLASHINFER_GEMM=true, which selects this
+            # runner (fp8_utils.py initialize_fp8_gemm_config@v0.5.9).
+            av.append("--fp8-gemm-runner-backend=flashinfer_trtllm")
         y["server_args"] = dict(source="InferenceX logged server_args", argv=av)
     if f == "vllm" and (a.get("api_server_count") or 1) > 1: y["unexpressed"].append(f"api_server_count={a['api_server_count']}")
     x0 = cells.setdefault(i, y)

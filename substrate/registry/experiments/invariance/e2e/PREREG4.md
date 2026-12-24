@@ -729,7 +729,7 @@ result.
 
 ## Amendment RR (2026-12-24): a blind test on set P, declared before any of its speeds is read
 
-Set P is SEAL_R5_P.md: 2,107 setups. Tripod is the source-derived path (`pricing: {core: layered}`) at the commit that carries
+Set P is SEAL_R5_P.md: 2,107 setups, 16 of which repeat an opened setup and are left out of every claim. Tripod is the source-derived path (`pricing: {core: layered}`) at the commit that carries
 FREEZE_R5_P.json, for every setup, with no fallback to the fitted coefficients. BLIS is the fitted path on the same setups.
 AISimulate (commit 8ae6b658) runs on a third of the setups without speculation, at most 512 users, drawn by the SHA-256 of the setup's
 name (`cells_p_ais.yaml`, 510 setups), because it takes 6 s a setup.

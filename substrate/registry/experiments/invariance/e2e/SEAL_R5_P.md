@@ -10,6 +10,9 @@ three nightlies, SGLang v0.5.9 to v0.5.22, 1 to 8,192 concurrent requests, 564 o
 arguments), 41 whose checkpoint is not stated, 8 labelled speculative but launched without it, 8 named by a coefficient file, 19
 speculative ones whose log states no acceptance length, and runs of private engine builds (`vllm-openai:minimax-m3*`).
 
+**Set aside.** 16 setups (DeepSeek-R1 4-bit v2 on B200, SGLang v0.5.12) repeat setups of cells_bw.yaml that were opened before. Their
+records are new, but the claims count only the other 2,091.
+
 **Rules.** Those of SEAL_R5_BW.md 1, 4 and 5. Every setup is run first; a refusal counts as a refusal and is listed. The code version, the
 predictions' hashes, the claims and the expected errors (PREREG4.md, amendment RR) are pushed before the speeds are read, and the speeds
 are read once. A change made afterwards is reported as "after opening", with whether anything was refitted.
