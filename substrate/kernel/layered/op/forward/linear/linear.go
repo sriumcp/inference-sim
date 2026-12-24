@@ -64,6 +64,20 @@ func FP8PerChannel(k int) units.QuantFormat {
 // quantization inside (motif/gemm KernelFP4Linear).
 var NVFP4 = units.QuantFormat{PayloadBits: 4, ScaleBits: 8, BlockElements: 16}
 
+// MXFP8 is e4m3 with an e8m0 scale per 32 elements, on the same launcher.
+var MXFP8 = units.QuantFormat{PayloadBits: 8, ScaleBits: 8, BlockElements: 32}
+
+// FusedInput is the operand type of a linear whose launch quantizes its own activations, "" for any other format.
+func FusedInput(f units.QuantFormat) plan.Dtype {
+	switch f {
+	case NVFP4:
+		return plan.DtypeNVFP4
+	case MXFP8:
+		return plan.DtypeFP8
+	}
+	return ""
+}
+
 // Row is a kernel row's library and variant.
 type Row struct{ Library, Variant string }
 
@@ -161,9 +175,9 @@ func gemm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, m int64, dst [
 	if l.Shape.Format == FP8Block128 {
 		return fp8Block(o, l, c, m, dst)
 	}
-	if l.Shape.Format == NVFP4 {
+	if in := FusedInput(l.Shape.Format); in != "" {
 		return append(dst, op.Problem{Row: o.Row(l), Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemGEMM, Shape: motif.Shape{M: m,
-			N: int64(l.Shape.N), K: int64(l.Shape.K), In: plan.DtypeNVFP4, Out: plan.DtypeBF16, Flags: forward.GraphFlag(l, c.Launch)}}}), nil
+			N: int64(l.Shape.N), K: int64(l.Shape.K), In: in, Out: plan.DtypeBF16, Flags: forward.GraphFlag(l, c.Launch)}}}), nil
 	}
 	if l.Shape.Format != bf16 {
 		return dst, fmt.Errorf("layer 5 (operators): %s entry (layer %d) stores %+v; the dense linear roles price bf16 and block-FP8 weights", l.Role, l.Layer, l.Shape.Format)

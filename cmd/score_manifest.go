@@ -165,6 +165,19 @@ func (c *scoreCell) miniMaxM2BuildEntry(t *translation) (score.Entry, bool) {
 		Source: "vLLM source by release: minimax_m2.py (v0.22.1), minimax_rms_norm/rms_norm_tp.py (v0.23.0), fused_moe/router/gate_linear.py (v0.25.0, v0.26.0)"}, true
 }
 
+// miniMaxM3BuildEntry states MiniMax-M3's layer where the run's release is older than the pin's (engineconfig.BuildMiniMaxM3v024):
+// v0.24.0 and the nightly of 2026-06-30 InferenceX ran.
+func (c *scoreCell) miniMaxM3BuildEntry(t *translation) (score.Entry, bool) {
+	const key, build = "vllm_build", "minimax-m3-v0.24"
+	v := score.Text(c.Version)
+	if c.Engine != "vllm" || !strings.HasPrefix(c.Model, "minimax-m3") || !strings.HasPrefix(v, "0.24.") && v != "nightly-93d8f83" {
+		return score.Entry{}, false
+	}
+	t.Engine[key] = build
+	return score.Entry{Key: "engine.minimax_m3_layer", Run: v, BLIS: build, Knob: "scenario engine." + key, Class: score.ClassExpressed,
+		Source: "vLLM source at 93d8f834dd and 4080263bb2: vllm/models/minimax_m3/nvidia/indexer_msa.py, model.py"}, true
+}
+
 // int4ExpertsEntry states the backend of gated-SiLU int4 experts by release. On compute capability 10 the class named for Marlin
 // ran FlashInfer's TRT-LLM kernel up to v0.22; the v0.23 oracle's FlashInfer entry refused SiLU, leaving Marlin, until v0.25
 // accepted it. Elsewhere Marlin runs in all of them, and Humming comes ahead of Marlin only in releases after v0.25.
@@ -662,6 +675,9 @@ func (c *scoreCell) translateCell(list fields.FieldList, dir, core string) (*tra
 		t.Diff.Add(e)
 	}
 	if e, ok := c.miniMaxM2BuildEntry(t); ok {
+		t.Diff.Add(e)
+	}
+	if e, ok := c.miniMaxM3BuildEntry(t); ok {
 		t.Diff.Add(e)
 	}
 	if e, ok := c.int4ExpertsEntry(t); ok {

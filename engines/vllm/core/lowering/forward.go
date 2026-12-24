@@ -124,6 +124,8 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		layer = gptOssLayer
 	case "MiniMaxM2ForCausalLM":
 		layer = minimaxM2Layer
+	case "MiniMaxM3SparseForConditionalGeneration":
+		layer = minimaxM3Layer
 	case "Gemma4ForConditionalGeneration":
 		var err error
 		if layer, err = gemma4Layer(tp, p.Cache.ElementBytes); err != nil {

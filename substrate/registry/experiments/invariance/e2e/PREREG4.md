@@ -666,3 +666,16 @@ result.
   DeepSeek-R1 FP8, 32 setups: 20.5/7.9/7.2/8.1 to 5.4/6.7/6.8/6.7%.
   GLM-5 FP8 on B200, 14 setups: 8.4/15.8/13.8/19.7 to 5.7/6.7/6.0/6.1%.
   GLM-5 FP8 on B300, 14 setups: 11.2/8.8/8.2/9.5 to 16.5/5.3/4.8/4.6%.
+
+## After opening: MiniMax-M3 on vLLM, Blackwell (2026-12-24)
+
+- New on the source-derived path: block-sparse attention (index scores, top-k, attention over the chosen blocks) in two forms, for
+  vLLM up to v0.24.0 and for later releases, and the MXFP8 linear on CuTe DSL. Their constants are fitted on public kernel timings
+  of B200 and checked on B300, GB200 and GB300 (`theta/family_bw/fit/msa.py`, `mxfp8_linear.py`). None is fitted to an end-to-end
+  result, and experts are taken as used evenly.
+- Specification correction: 32 setups of the nightly 4080263 set `--attention_config.indexer_kv_dtype fp8` in InferenceX's script
+  (commit 7a428f81), which the records leave out.
+- 62 trial setups, median error (first token, inter-token, per-token, throughput): 9.2/6.1/6.8/7.9%.
+- Known gap: the nightly 93d8f834 is 11 to 14% too fast at one user, about 1 ms a step at every tensor-parallel size. Its script
+  sets `VLLM_FLASHINFER_ALLREDUCE_BACKEND=trtllm` and later scripts do not. No public timing separates the two all-reduce backends,
+  so nothing was changed for it.

@@ -30,14 +30,14 @@ type family struct {
 
 const catalogModels = "../../substrate/catalog/models"
 
-// scenarioDoc is a one-node H200 deployment of model on the layered core at tp, with the engine
+// scenarioDoc is a one-node deployment of model on the layered core at tp on hardware's chips, with the engine
 // block eng.
-func scenarioDoc(model string, tp int, eng string) string {
+func scenarioDoc(model, hardware string, tp int, eng string) string {
 	return fmt.Sprintf(`kind: Scenario
 name: f
 model: %s
 engine: {kind: vllm}
-cluster: {hardware: h200, nodes: 1, gpus_per_node: 8}
+cluster: {hardware: %s, nodes: 1, gpus_per_node: 8}
 `+coeffs+`---
 kind: Deployment
 name: f
@@ -47,19 +47,26 @@ pools:
     nodes: 1
     parallel: {tp: %d, pp: 1, dp: 1}
     engine: {%s}
-`, model, tp, eng)
+`, model, hardware, tp, eng)
 }
 
 // ladder is the deployments tried, in order, for a catalog model with no fixture: one H200 node
-// at tp 1, 2, 4, 8, each with the default cache and with an fp8 KV cache.
+// at tp 1, 2, 4, 8, each with the default cache and with an fp8 KV cache, then one B200 node at tp 4 and 8 (MiniMax-M3).
 func ladder(model string) []string {
 	const base = "max_num_seqs: 1024, max_num_batched_tokens: 8192, enable_prefix_caching: false, max_model_len: 131072"
 	var out []string
 	for _, tp := range []int{1, 2, 4, 8} {
-		out = append(out, scenarioDoc(model, tp, base), scenarioDoc(model, tp, base+", kv_cache_dtype: fp8"))
+		out = append(out, scenarioDoc(model, "h200", tp, base), scenarioDoc(model, "h200", tp, base+", kv_cache_dtype: fp8"))
+	}
+	for _, tp := range []int{4, 8} {
+		out = append(out, scenarioDoc(model, "b200", tp, base+", kv_cache_dtype: fp8"))
 	}
 	return out
 }
+
+// repos is the embedded catalog and registry, opened once: opening checks every file, and no law here reads the report of
+// selected entries a Data carries.
+var repos = sync.OnceValue(kernelmodel.DefaultRepos)
 
 // openDoc opens doc's deployment on the vLLM engine.
 func openDoc(doc string) (*latencykernel.Layered, error) {
@@ -71,7 +78,7 @@ func openDoc(doc string) (*latencykernel.Layered, error) {
 	if err := os.WriteFile(filepath.Join(dir, "s.yaml"), []byte(doc), 0o644); err != nil {
 		return nil, err
 	}
-	r := kernelmodel.DefaultRepos()
+	r := repos()
 	r.Scenarios = dir
 	m, err := kernelmodel.Open("s.yaml", r)
 	if err != nil {

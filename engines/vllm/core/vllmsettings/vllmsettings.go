@@ -112,6 +112,8 @@ type Settings struct {
 	// puts attention_config.backend in AttentionBackend when it is stated alone): vLLM refuses a run
 	// that states both (core/lowering).
 	AttentionConfigBackend string
+	// IndexerKVDType is attention_config.indexer_kv_dtype as stated (engineconfig.EngineConfig).
+	IndexerKVDType string
 	// NCCLNVLSEnable and NCCLMNNVLEnable are env NCCL_NVLS_ENABLE and NCCL_MNNVL_ENABLE as stated
 	// ("" when unstated).
 	NCCLNVLSEnable, NCCLMNNVLEnable string
@@ -314,6 +316,7 @@ func Of(e engineconfig.Engine) Settings {
 		UseTRTLLMAttention:       e.UseTRTLLMAttention,
 		AttentionBackend:         e.AttentionBackend,
 		NCCLNVLSEnable:           e.Env["NCCL_NVLS_ENABLE"],
+		IndexerKVDType:           e.IndexerKVDType,
 		NCCLMNNVLEnable:          e.Env["NCCL_MNNVL_ENABLE"],
 		GEMMRS:                   e.Env["VLLM_ENABLE_GEMM_RS"],
 		UseDeepGEMM:              e.Env["VLLM_USE_DEEP_GEMM"],

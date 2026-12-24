@@ -1141,7 +1141,7 @@ var ForwardRoles = []string{
 	RoleGDNCore, RoleGDNStream,
 	RoleDPGather, RoleDPScatter,
 	RoleMamba2Core, RoleMamba2Norm, RoleMamba2Commit,
-	RoleDSAIndexer, RoleDSAAttention,
+	RoleDSAIndexer, RoleDSAAttention, RoleBlockSparseAttention,
 }
 
 // The Forward roles.
@@ -1194,6 +1194,10 @@ const (
 	// RoleDSAAttention is the latent attention that reads the indexer's keys: every row, a prefill's included, runs the
 	// absorbed path over at most Shape.Window cached rows.
 	RoleDSAAttention = "dsa_attention"
+	// RoleBlockSparseAttention is MiniMax-M3's attention: the scores of the cached index keys, the choice of the
+	// Shape.Window best 128-key blocks of each token, and the grouped-query attention over them. Outside a
+	// full CUDA graph HostActions.EagerAttention is its Python work.
+	RoleBlockSparseAttention = "block_sparse_attention"
 	// RoleGreedySampler is greedy sampling over the sampled rows: the logits cast to fp32 and an
 	// argmax over the full vocabulary (Shape.N), one row per request.
 	RoleGreedySampler = "greedy_sampler"

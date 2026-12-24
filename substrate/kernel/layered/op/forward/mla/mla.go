@@ -283,8 +283,8 @@ func gatedMLP(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.P
 		}
 	} else {
 		up, down := gemm(o.Row(l), t, 2*i, h, gf), gemm(o.Row(l), t, h, i, gf)
-		if l.Shape.Format == linear.NVFP4 {
-			up.Desc.Shape.In, down.Desc.Shape.In = plan.DtypeNVFP4, plan.DtypeNVFP4
+		if in := linear.FusedInput(l.Shape.Format); in != "" {
+			up.Desc.Shape.In, down.Desc.Shape.In = in, in
 		}
 		dst = append(dst, up, act, down)
 	}

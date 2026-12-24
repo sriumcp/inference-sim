@@ -21280,6 +21280,7 @@
      "flashinfer-0.6.8",
      "minimax-m2-v0.22",
      "minimax-m2-v0.25",
+     "minimax-m3-v0.24",
      "pr-71223",
      "pr-72024",
      "triton-kernels-v3.6.0",
@@ -21289,6 +21290,7 @@
      "flashinfer-0.6.8",
      "minimax-m2-v0.22",
      "minimax-m2-v0.25",
+     "minimax-m3-v0.24",
      "pr-71223",
      "pr-72024",
      "triton-kernels-v3.6.0",
@@ -21303,6 +21305,7 @@
        "flashinfer-0.6.8",
        "minimax-m2-v0.22",
        "minimax-m2-v0.25",
+       "minimax-m3-v0.24",
        "pr-71223",
        "pr-72024",
        "triton-kernels-v3.6.0",
@@ -21321,6 +21324,7 @@
      "flashinfer-0.6.8",
      "minimax-m2-v0.22",
      "minimax-m2-v0.25",
+     "minimax-m3-v0.24",
      "pr-71223",
      "pr-72024",
      "triton-kernels-v3.6.0",
@@ -21341,6 +21345,11 @@
      },
      {
       "value": "minimax-m2-v0.25",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
+      "value": "minimax-m3-v0.24",
       "trace": "core/engineconfig/builds_test.go",
       "reviewed": true
      },

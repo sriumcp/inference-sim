@@ -101,6 +101,40 @@ type FP4LinearForm struct {
 // GB300 7.7%.
 var FP4Linear = FP4LinearForm{Rows: 128, Cols: 64, Depth: 128, Trips: 29.9, Step: 143.0, Tile: 592.7, IO: 0.336}
 
+// MXFP8Linear is the same launcher's MXFP8 linear, which no public table times: FP4Linear's tile and trips, with the clocks
+// and traffic of the fp8 tensor-core instruction fitted on 9248 B200 rows of DeepGEMM's block-FP8 GEMM (vllm 0.25.0
+// gemm_perf, commit 8ae6b658; theta/family_bw/fit/mxfp8_linear.py): median error 12.3%, B300 12.6%, GB200 14.3%, GB300 16.6%.
+var MXFP8Linear = FP4LinearForm{Rows: 128, Cols: 64, Depth: 128, Trips: 29.9, Step: 234.9, Tile: 1104, IO: 0.906}
+
+// BlockSparseForm is vLLM's MiniMax-M3 attention: the index scores, the block top-k and the attention over the chosen
+// blocks. SM clocks unless said otherwise; an index head is one key-value head.
+type BlockSparseForm struct {
+	// A decode: HBM traffic over the index keys read, clocks per request and index head of the top-k, clocks per request
+	// of the attention and per query head and chosen key, and the round trips the launches wait beyond their own.
+	DecodeIO, DecodeTopK, DecodeRow, DecodeKey, DecodeTrips float64
+	// A prefill: clocks per index score, per token of the top-k (and per index head), per request of the block lists,
+	// per query head and chosen key, per query head and token, and the round trips.
+	Score, TopK, TopKHead, Lists, Key, Query, Trips float64
+}
+
+// BlockSparseTriton scores and selects a decode's blocks in Triton kernels (vLLM up to v0.24.0), BlockSparseBuffer scores in
+// CuTe DSL and selects over one buffer of 8192 blocks a token (MAX_K_TILES, nvidia/indexer_msa.py, after it). They are fitted
+// on B200 rows of AISimulate's msa_generation_module_perf (1472) and msa_context_module_perf (1360, at most 32768 tokens) of
+// vllm 0.24.0 and 0.30.0 (commit 8ae6b658), less the module's linears (theta/family_bw/fit/msa.py). Median error of the
+// module, decode and prefill: B200 4.7 and 5.3% (0.30.0: 5.4 and 5.6), and not fitted, B300 6.9 and 7.6 (8.3 and 8.2), GB200
+// 5.0 and 6.6 (6.5 and 8.2), GB300 5.0 and 6.9 (7.7 and 9.2). The module's fixed time is that of fewer launches than it
+// makes, since they overlap; the round trips are what is left of it, or 0.
+var (
+	BlockSparseTriton = BlockSparseForm{
+		DecodeIO: 1.126, DecodeTopK: 7308, DecodeKey: 1.836, DecodeTrips: 5.2,
+		Score: 0.2092, TopK: 1450, TopKHead: 758, Lists: 161240, Key: 0.1346, Query: 315, Trips: 195,
+	}
+	BlockSparseBuffer = BlockSparseForm{
+		DecodeIO: 1.109, DecodeTopK: 6711, DecodeRow: 52115, DecodeKey: 2.392,
+		Score: 0.388, TopK: 307, TopKHead: 2636, Lists: 204830, Key: 0.2279, Query: 310.3, Trips: 167,
+	}
+)
+
 // TritonFP8Form is SGLang's Triton block-FP8 linear: its tile, how many tiles share an SM, round trips per launch, SM clocks
 // of a tile's depth step alone, and the bytes per SM clock at which all running tiles load their operands.
 type TritonFP8Form struct {

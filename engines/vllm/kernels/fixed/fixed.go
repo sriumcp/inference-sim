@@ -31,10 +31,10 @@ func byKind(row string, m map[dispatch.ProblemKind]facts.KernelID) rules.Rule {
 }
 
 // bf16x3 is the sm90 bf16x3 router GEMM: the cute_dsl.linear[jit] row runs it for fp32 weights
-// (gate_linear.py:589-590@3b3ffc97), and FlashInfer's CuTe DSL linear for NVFP4 weights on compute capability 10; no
+// (gate_linear.py:589-590@3b3ffc97), and FlashInfer's CuTe DSL linear for NVFP4 and MXFP8 weights on compute capability 10; no
 // other linear on that row is lowered.
 func bf16x3(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
-	if q.Desc.Kind == dispatch.ProblemGEMM && q.Desc.Shape.In == plan.DtypeNVFP4 {
+	if q.Desc.Kind == dispatch.ProblemGEMM && (q.Desc.Shape.In == plan.DtypeNVFP4 || q.Desc.Shape.In == plan.DtypeFP8) {
 		return dispatch.NewKernelChoice(facts.Instance{Kernel: gemm.KernelFP4Linear}), nil
 	}
 	if q.Desc.Kind != dispatch.ProblemGEMM || q.Desc.Shape.In != plan.DtypeFP32 {

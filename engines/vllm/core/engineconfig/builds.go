@@ -42,6 +42,10 @@ const (
 	// the pin's. It matters where matmul_ogs runs: compute capability 9 without VLLM_MXFP4_USE_MARLIN.
 	BuildTritonKernels36     = "triton-kernels-v3.6.0"
 	BuildTritonKernels36v021 = "triton-kernels-v3.6.0-rebuild"
+	// BuildMiniMaxM3v024 is the pin with MiniMax-M3's layer of v0.24.0 (and the nightly 93d8f834 of 2026-06-30): the
+	// indexer's decode is three Triton kernels, and the experts' all-reduce is apart from the next normalization
+	// (vllm/models/minimax_m3/nvidia/indexer_msa.py, model.py).
+	BuildMiniMaxM3v024 = "minimax-m3-v0.24"
 	// BuildFlashInfer068 is the pin with FlashInfer's MXFP4 experts on compute capability 10 as v0.21.0 and before ran them
 	// (flashinfer-python 0.6.8.post1; v0.22.0 took 0.6.11.post2): their tuned configurations run no faster than the default.
 	BuildFlashInfer068 = "flashinfer-0.6.8"
@@ -55,6 +59,7 @@ var builds = map[string]Build{
 	BuildMiniMaxM2v025:       {Head: "702f4814fe54fabff350d43cb753ae3e47c0c276"},
 	BuildTritonKernels36:     {Head: "2a69949bdadf0e8942b7a1619b229cb475beef20"},
 	BuildTritonKernels36v021: {Head: "ad7125a431e176d4161099480a66f0169609a690"},
+	BuildMiniMaxM3v024:       {Head: "93d8f834dd8acf33eb0e2a75b2711b628cb6e226"},
 	BuildFlashInfer068:       {Head: "ad7125a431e176d4161099480a66f0169609a690"},
 }
 

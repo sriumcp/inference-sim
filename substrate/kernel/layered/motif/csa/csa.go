@@ -600,6 +600,8 @@ const tagStream = 0xff
 const (
 	tagTRTSparse = 0xfe
 	tagFastTopK  = 0xfd
+	// The block-sparse kernels (msa.go) take the six tags from here.
+	tagBlockSparse = 0xe0
 )
 
 // Tag is the Shape.Flags bits naming kernel k (one of the family's, or motifs.KernelStream).
@@ -611,6 +613,9 @@ func Tag(k facts.KernelID) uint32 {
 		return tagTRTSparse << TagShift
 	case KernelFastTopK:
 		return tagFastTopK << TagShift
+	}
+	if k >= KernelBlockScoreDecode && k <= KernelBlockAttend {
+		return uint32(tagBlockSparse+k-KernelBlockScoreDecode) << TagShift
 	}
 	return uint32(k-KernelHCPrenorm+1) << TagShift
 }
@@ -627,6 +632,8 @@ func KernelOf(flags uint32) (facts.KernelID, bool) {
 		return KernelTRTSparse, true
 	case t == tagFastTopK:
 		return KernelFastTopK, true
+	case t >= tagBlockSparse && t <= uint32(tagBlockSparse+KernelBlockAttend-KernelBlockScoreDecode):
+		return KernelBlockScoreDecode + facts.KernelID(t-tagBlockSparse), true
 	case t <= uint32(KernelFP8BatchedGEMM-KernelHCPrenorm+1):
 		return KernelHCPrenorm + facts.KernelID(t) - 1, true
 	}
