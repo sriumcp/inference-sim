@@ -2,7 +2,8 @@
 """Write the sealed InferenceX B200/B300/H200 cells (SEAL_R5_BW.md) from launch settings only; reads no metric.
 
 usage: python -I make_cells_bw.py <ids.json> <dir of /api/v1/reproduce?id= answers> <out.yaml> [seal file]
-An identity may name its catalog entry (`catalog`); otherwise MODEL gives it.
+An identity may name its catalog entry (`catalog`); otherwise MODEL gives it. A speculative run's identity names the
+accept length its own server log states (`accept_length`), and its drafter is the one the launch names.
 Repeats of one configuration are one cell. The client is InferenceX's (random dataset, range ratio 0.8, 10 x
 concurrency prompts, seed 0), as for the H200 and H100 cells.
 """
@@ -19,7 +20,16 @@ SGL = {"mem_fraction_static": "--mem-fraction-static", "chunked_prefill_size": "
        "attention_backend": "--attention-backend", "moe_runner_backend": "--moe-runner-backend", "stream_interval": "--stream-interval",
        "kv_cache_dtype": "--kv-cache-dtype", "scheduler_recv_interval": "--scheduler-recv-interval", "ep_size": "--ep-size",
        "disable_radix_cache": "--disable-radix-cache", "enable_flashinfer_allreduce_fusion": "--enable-flashinfer-allreduce-fusion",
-       "disable_piecewise_cuda_graph": "--disable-piecewise-cuda-graph"}
+       "disable_piecewise_cuda_graph": "--disable-piecewise-cuda-graph",
+       "mamba_ssm_dtype": "--mamba-ssm-dtype", "linear_attn_decode_backend": "--linear-attn-decode-backend",
+       "linear_attn_prefill_backend": "--linear-attn-prefill-backend", "disable_overlap_schedule": "--disable-overlap-schedule",
+       "tokenizer_worker_num": "--tokenizer-worker-num", "nsa_prefill_backend": "--dsa-prefill-backend",
+       "nsa_decode_backend": "--dsa-decode-backend", "mamba_full_memory_ratio": "--mamba-full-memory-ratio",
+       "schedule_conservativeness": "--schedule-conservativeness", "enable_prefill_delayer": "--enable-prefill-delayer",
+       "cuda_graph_max_bs_decode": "--cuda-graph-max-bs-decode",
+       "speculative_algorithm": "--speculative-algorithm", "speculative_num_steps": "--speculative-num-steps",
+       "speculative_eagle_topk": "--speculative-eagle-topk", "speculative_num_draft_tokens": "--speculative-num-draft-tokens"}
+DRAFT = {"MiniMax-M3-EAGLE3": "minimax-m3-eagle3", "MiniMax-M3-EAGLE3-GQA": "minimax-m3-eagle3-gqa"}
 SEAL = sys.argv[4] if len(sys.argv) > 4 else "SEAL_R5_BW.md"
 S = json.load(open(sys.argv[1])); cells = collections.OrderedDict()
 for n in sorted(S, key=int):
@@ -31,6 +41,9 @@ for n in sorted(S, key=int):
     ep = bool(a.get("enable_expert_parallel")) if f == "vllm" else (a.get("ep_size") or 1) > 1
     i = f"ix{x['hardware']}-{f}-{m}-v{v}-tp{tp}{f'dp{dp}' if dp > 1 else ''}{'ep' if ep else ''}-{c['isl']}x{c['osl']}-c{c['conc']}"
     s = {k: a[k] for k in VLLM if a.get(k) is not None} if f == "vllm" else {"variant": f"TP{tp}DP{dp}"}
+    q = a.get("speculative_config") if f == "vllm" else None
+    if q: s["speculative_config"] = dict(method=q["method"], model=DRAFT[q["model"].split("/")[-1]], **{k: q[k] for k in ("num_speculative_tokens", "attention_backend") if q.get(k) is not None})
+    spec = bool(q or a.get("speculative_algorithm")); i += "-spec" if spec else ""
     if m == "kimi-k2.5-nvfp4": s.setdefault("block_size", 32)   # FlashInfer MLA, the first choice of vLLM's cuda.py on capability 10.x, accepts 32 only
     g = (a.get("compilation_config") or {}).get("cudagraph_mode") if f == "vllm" else None
     if g: s["cudagraph_mode"] = g.split(".")[-1]
@@ -38,15 +51,19 @@ for n in sorted(S, key=int):
     if b: s["attention_backend"] = b
     y = dict(id=i, model=m, engine=f, version=v, hardware=x["hardware"], gpus_per_node=8, tp=tp, dp=dp, enable_expert_parallel=ep,
              isl=c["isl"], osl=c["osl"], concurrency=c["conc"], num_prompts=10 * c["conc"], range_ratio=0.8, seed=0, lengths="numpy-legacy",
-             warmup="none", gpus=tp * dp, settings=s, env={"VLLM_MXFP4_USE_MARLIN": "1"} if m == "gpt-oss-120b" and x["hardware"] == "h200" else {},
+             warmup="none", gpus=tp * dp, settings=s, env={"VLLM_MXFP4_USE_MARLIN": "1"} if m == "gpt-oss-120b" and x["hardware"] in ("h100", "h200") else {},
              unexpressed=["client warm-up: 2*conc concurrent copies of request 0 before t0"],
              measured=dict(source="inferencex", image=c["image"], records=[], dates=[], runs=[], repeats=0),
              split=dict(role="heldout", gated=True, rule=f"B200/B300/H200 end-to-end held-out set ({SEAL})"))
+    if spec: y["accept_length"] = x["accept_length"]
     if f == "sglang":
         av = ["--model-path", m, f"--tp={tp}"] + ([f"--dp={dp}", "--enable-dp-attention"] if dp > 1 else [])
         for k, w in SGL.items():
             z = a.get(k)
             if k == "attention_backend" and z == "nsa": z = "dsa"   # SGLang 1.0 renamed the same backend
+            if k.startswith("speculative_") and not a.get("speculative_algorithm"): continue
+            if k in ("nsa_prefill_backend", "nsa_decode_backend") and x["model"] != "glm5": continue
+            if k.startswith("mamba_") and x["model"] != "qwen3.5" or k == "cuda_graph_max_bs_decode" and a.get("cuda_graph_max_bs"): continue
             if z is True: av.append(w)
             elif z not in (None, False): av.append(f"{w}={z}")
         y["server_args"] = dict(source="InferenceX logged server_args", argv=av)

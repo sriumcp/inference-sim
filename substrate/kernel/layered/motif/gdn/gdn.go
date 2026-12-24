@@ -101,7 +101,7 @@ var (
 // The shape conventions, per kernel (Shape.Flags carries FlagGraph and the tag):
 //
 //	ConvUpdate   M requests, N channels C, K conv width W
-//	PackedDecode M requests, N key heads Hk, K value heads Hv
+//	PackedDecode M requests, N key heads Hk, K value heads Hv, In the state type (bf16, else fp32)
 //	PrefillConv  M prefill requests, N mean query length, K prefill tokens, Batch C, Groups Hv, Wide[0] W
 //	ConvMixed    M decode rows, N prefill requests, K mean query length, Batch prefill tokens, Groups C, Wide[0] W
 //	SigmoidDec   M decode rows, N Hk, K Hv
@@ -122,10 +122,18 @@ func convUpdate(s motif.Shape) motif.Work {
 	return l
 }
 
-// stateBytes is one request's recurrent state traffic in and out (fp32 [Hv, D, D]) plus the q/k/v
+// stateWidth is the bytes of one element of the recurrent state: bf16 where the shape states it, else fp32.
+func stateWidth(s motif.Shape) int64 {
+	if s.In == "bf16" {
+		return bf16
+	}
+	return f32
+}
+
+// stateBytes is b requests' recurrent state traffic in and out ([Hv, D, D], width bytes an element) plus the q/k/v
 // row, the output row and the gates.
-func stateBytes(b, hk, hv int64) int64 {
-	return b*hv*headDim*headDim*f32*2 + b*(2*hk+hv)*headDim*bf16 + b*hv*headDim*bf16 + b*hv*2*bf16
+func stateBytes(b, hk, hv, width int64) int64 {
+	return b*hv*headDim*headDim*width*2 + b*(2*hk+hv)*headDim*bf16 + b*hv*headDim*bf16 + b*hv*2*bf16
 }
 
 func packedDecode(s motif.Shape) motif.Work {
@@ -135,7 +143,7 @@ func packedDecode(s motif.Shape) motif.Work {
 	l.Units, l.Occ = l.Grid, 16
 	l.CC = f64(decodeBV*headDim*8 + 2*headDim*f32)
 	l.SFU = 6
-	l.HBM = float64(stateBytes(b, hk, hv))
+	l.HBM = float64(stateBytes(b, hk, hv, stateWidth(s)))
 	l.L2 = l.HBM + l.Grid*f64(2*headDim*bf16)
 	l.Dep = 3
 	return l
@@ -148,7 +156,7 @@ func sigmoidDecode(s motif.Shape) motif.Work {
 	l.Units, l.Occ = l.Grid, 4
 	l.CC = f64(sigmoidBV*headDim*8/4 + 2*headDim*f32)
 	l.SFU = 6
-	l.HBM = float64(stateBytes(b, hk, hv))
+	l.HBM = float64(stateBytes(b, hk, hv, f32))
 	l.L2 = l.HBM + l.Grid*f64(2*headDim*bf16)
 	l.Dep = 3
 	return l
@@ -336,10 +344,7 @@ func cpChunkLen(ml, h, t, b, sms int64) int64 {
 func specVerify(s motif.Shape, dst []motif.Work) []motif.Work {
 	bd, q, c, hk, hv, w := max(s.M, 1), max(s.N, 1), s.K, s.Batch, s.Groups, s.Wide[0]
 	cu := convUpdate(motif.Shape{M: bd, N: c * q, K: w})
-	st := int64(f32)
-	if s.In == "bf16" {
-		st = bf16
-	}
+	st := stateWidth(s)
 	k := motif.NewWork()
 	k.Grid = float64(bd * hv)
 	k.Units, k.Occ = k.Grid, 2

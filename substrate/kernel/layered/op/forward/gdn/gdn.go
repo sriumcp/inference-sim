@@ -137,7 +137,7 @@ func core(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Proble
 	case g.Bp == 0 && g.Bd > 0:
 		dst = append(dst,
 			tagged(tri, dispatch.ProblemScan, mgdn.KernelConvUpdate, motif.Shape{M: g.Bd, N: c, K: w, Flags: gr}),
-			tagged(tri, dispatch.ProblemScan, mgdn.KernelPackedDecode, motif.Shape{M: g.Bd, N: hk, K: hv, Flags: gr}))
+			tagged(tri, dispatch.ProblemScan, mgdn.KernelPackedDecode, motif.Shape{M: g.Bd, N: hk, K: hv, In: l.Shape.Dtype, Flags: gr}))
 	case l.Shape.M == PrefillTriton:
 		var err error
 		if dst, err = tritonPrefill(l, g, tri, c, w, hk, hv, gr, dst); err != nil {

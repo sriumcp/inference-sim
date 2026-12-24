@@ -97,6 +97,10 @@ type scoreCell struct {
 	// ServerArgs is the server launch of an SGLang cell (score_sglang.go).
 	ServerArgs *cellServerArgs `yaml:"server_args"`
 
+	// AcceptLength is a speculative cell's own accept length, read from its server log (a setup fact of
+	// the cells whose measured speeds are sealed); 0 when the cell states none.
+	AcceptLength float64 `yaml:"accept_length"`
+
 	// resolvedFacts are derived_settings.yaml's code-analysis classifications of run facts the
 	// port has no knob for (score_sglang.go).
 	resolvedFacts []resolvedFact
@@ -616,8 +620,8 @@ func (c *scoreCell) writeDocs(dir, scnName string, t *translation, core, stepIR 
 		// The run's own accept length (PREREG3 4.4): real verification, so realised naturally.
 		al := strconv.FormatFloat(c.acceptLength, 'g', 6, 64)
 		args = append(args, "--speculative-acceptance-length", al, "--speculative-acceptance-realisation", "natural")
-		t.Diff.Add(score.Entry{Key: "engine.speculative_acceptance", Run: al + " (the rows' median acc_length)", BLIS: al,
-			Knob: "replay --speculative-acceptance-length, realisation natural", Class: score.ClassExpressed, Source: "measured rows"})
+		t.Diff.Add(score.Entry{Key: "engine.speculative_acceptance", Run: al + " (the run's own)", BLIS: al,
+			Knob: "replay --speculative-acceptance-length, realisation natural", Class: score.ClassExpressed, Source: "server log or measured rows"})
 	} else if c.mtp() {
 		// BLIS's existing acceptance default (PREREG3 section 4.4): the registry's coding profile,
 		// thinking off (the clients send raw completions); never fit to these rows.

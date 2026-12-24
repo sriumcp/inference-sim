@@ -264,6 +264,9 @@ func runScoreCells(w io.Writer) error {
 			return fmt.Errorf("--step-ir: %w", err)
 		}
 	}
+	for _, c := range cells {
+		c.acceptLength = c.AcceptLength
+	}
 	var rows map[string][]score.Row
 	if !scoreSimsOnly && len(scoreMeasuredPaths) == 0 {
 		return fmt.Errorf("score: --measured names the measured data (or use --sims-only)")
@@ -274,7 +277,7 @@ func runScoreCells(w io.Writer) error {
 		}
 		// A speculative cell's run states its own accept length (PREREG3 4.4): a replay input.
 		for _, c := range cells {
-			if c.mtp() {
+			if c.mtp() && c.AcceptLength == 0 {
 				c.acceptLength = acceptanceOf(rows[c.ID])
 			}
 		}
