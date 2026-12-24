@@ -5,7 +5,9 @@ package cmd
 import (
 	"testing"
 
+	sglanglower "github.com/inference-sim/inference-sim/engines/sglang/lower"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
 )
 
 const (
@@ -23,6 +25,14 @@ func TestSGLangLayeredQwen35(t *testing.T) {
 	catalogOverlays, registryOverlays = []string{blackwellCatalog}, []string{blackwellTheta}
 	t.Cleanup(func() { catalogOverlays, registryOverlays = nil, nil })
 	in, _, l := sglangLayeredOf(t, sglLayeredQwen35)
+	o, err := forward.New(&in.Lowered.Plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.Aliases, o.RoleAliases = sglanglower.LayeredAliases(), sglanglower.LayeredRoleAliases()
+	if _, err := o.RowFor("flashinfer", "trtllm_gen_bmm"); err != nil {
+		t.Errorf("Blackwell's experts' alias names no row of the plan: %v", err)
+	}
 	count, joins := map[string]int{}, 0
 	for i := range in.Lowered.Plan.Forward {
 		e := &in.Lowered.Plan.Forward[i]

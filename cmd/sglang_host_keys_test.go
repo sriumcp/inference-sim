@@ -80,15 +80,19 @@ func registrySplitAdmission(t *testing.T, vllmUS, sglangUS float64) string {
 
 // sglangTTFTMean runs the SGLang DeepSeek-R1 scenario on chip (h200 or b200) at one request at a time
 // against registry and returns the mean time to first token in ms.
-func sglangTTFTMean(t *testing.T, chip, registry string) float64 {
+func sglangTTFTMean(t *testing.T, chip, registry string, engineLines ...string) float64 {
 	t.Helper()
 	src, err := os.ReadFile(filepath.Join("..", "testdata", "kernel", "sglang", "deepseek-r1-h200-fp8-sglang-tp8.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	scenario := string(src)
+	for _, l := range engineLines {
+		scenario = strings.Replace(scenario, "    engine:\n", "    engine:\n      "+l+"\n", 1)
+	}
 	dir := t.TempDir()
 	name := "deepseek-r1-" + chip + "-fp8-sglang-tp8.yaml"
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(strings.ReplaceAll(string(src), "h200", chip)), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(strings.ReplaceAll(scenario, "h200", chip)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	args := []string{"run", "--scenarios", dir, "--scenario", name,
@@ -128,33 +132,33 @@ func TestSGLangAdmissionReadsSGLangKeyedHostEntries(t *testing.T) {
 	}
 }
 
-// The registry states SGLang's admission delay on a B200 host apart from vLLM's: it was measured at
-// concurrency 1 on fit-role points, and the B200's host adds about 66 ms to the part-wide 40 ms that the
-// same image on a B300 does not. Lowering the entry by 16.5 ms (inside its interval) lowers the time to first
-// token of an SGLang pool on a B200 by the difference, and leaves the same pool on an H200 unchanged.
-func TestSGLangAdmissionOnB200IsItsOwnMeasuredDelay(t *testing.T) {
+// A prefill SGLang runs outside a captured graph is issued by the host kernel by kernel, at a price measured per
+// server. It replaced a B200-only admission delay of 106.5 ms, which had absorbed it. Raising the B200 price raises
+// the time to first token of an SGLang pool on a B200 and leaves the same pool on an H200 unchanged.
+func TestSGLangEagerPrefillIsPricedOnItsOwnServer(t *testing.T) {
 	committed := testRegistryDir()
-	f := filepath.Join(committed, "coefficients", "cost-model-host-overheads.yaml")
-	b, err := os.ReadFile(f)
+	b, err := os.ReadFile(filepath.Join(committed, "coefficients", "cost-model-host-overheads.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), "value: 106500.0") {
-		t.Fatal("the registry no longer states SGLang's B200 admission delay as 106500 us")
+	const entry = "  - host_issue_eager_per_kernel:\n      value: 102.0\n"
+	if strings.Count(string(b), entry) != 1 {
+		t.Fatal("the registry no longer states the B200 price of an eagerly issued kernel as 102 us")
 	}
-	back := t.TempDir()
-	if err := os.CopyFS(back, os.DirFS(committed)); err != nil {
+	dear := t.TempDir()
+	if err := os.CopyFS(dear, os.DirFS(committed)); err != nil {
 		t.Fatal(err)
 	}
-	g := filepath.Join(back, "coefficients", "cost-model-host-overheads.yaml")
-	if err := os.WriteFile(g, []byte(strings.Replace(string(b), "value: 106500.0", "value: 90000.0", 1)), 0o644); err != nil {
+	text := strings.Replace(string(b), entry, "  - host_issue_eager_per_kernel:\n      value: 1000.0\n", 1)
+	if err := os.WriteFile(filepath.Join(dear, "coefficients", "cost-model-host-overheads.yaml"), []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if d := sglangTTFTMean(t, "b200", committed) - sglangTTFTMean(t, "b200", back); d < 16 || d > 17 {
-		t.Errorf("lowering SGLang's B200 entry by 16.5 ms moved TTFT by %.2f ms", d)
+	captureLess := "cuda_graph_max_bs_prefill: 256"
+	if a, c := sglangTTFTMean(t, "b200", committed, captureLess), sglangTTFTMean(t, "b200", dear, captureLess); c <= a {
+		t.Errorf("a dearer issue moved the B200's TTFT from %.3f to %.3f ms", a, c)
 	}
-	if a, c := sglangTTFTMean(t, "h200", committed), sglangTTFTMean(t, "h200", back); a != c {
-		t.Errorf("SGLang's B200 entry moved an H200 pool's TTFT from %.3f to %.3f ms", c, a)
+	if a, c := sglangTTFTMean(t, "h200", committed, captureLess), sglangTTFTMean(t, "h200", dear, captureLess); a != c {
+		t.Errorf("the B200's issue price moved an H200 pool's TTFT from %.3f to %.3f ms", a, c)
 	}
 }
 

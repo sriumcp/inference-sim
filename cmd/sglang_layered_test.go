@@ -136,6 +136,9 @@ func TestSGLangLayeredKimiPlanIsComplete(t *testing.T) {
 		if from == [2]string{"flashinfer", "cutlass_fused_moe"} {
 			continue // the bf16 FlashInfer CUTLASS experts' row: held on Nemotron's plan (TestSGLangLayeredNemotronPlanIsComplete)
 		}
+		if from == [2]string{"flashinfer", "trtllm_gen_bmm"} {
+			continue // Blackwell's experts' row: held on Qwen3.5's B200 plan (TestSGLangLayeredQwen35)
+		}
 		if _, err := o.RowFor(from[0], from[1]); err != nil {
 			t.Errorf("alias %v -> %v: %v", from, to, err)
 		}

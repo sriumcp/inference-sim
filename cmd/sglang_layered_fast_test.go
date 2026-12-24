@@ -65,6 +65,10 @@ func sglLadder(model string) []string {
 
 // sglangLayeredOfDoc opens doc's pool on the layered core as the engine assembles it.
 func sglangLayeredOfDoc(doc string) (*latencykernel.Layered, error) {
+	if strings.Contains(doc, "b200") { // the B200 constants of the layered core are an overlay
+		catalogOverlays, registryOverlays = []string{blackwellCatalog}, []string{blackwellTheta}
+		defer func() { catalogOverlays, registryOverlays = nil, nil }()
+	}
 	data, err := runData()
 	if err != nil {
 		return nil, err
