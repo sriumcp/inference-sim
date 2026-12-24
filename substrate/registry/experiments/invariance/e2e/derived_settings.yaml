@@ -211,7 +211,7 @@ not_scoreable:
 # key through `blis fields`, so a key BLIS cannot state is dropped and named, never approximated.
 settings:
   - model: gpt-oss-120b
-    id_regex: '^ix-gpt-oss-120b-'
+    id_regex: '^(ix-gpt-oss-120b-|r5cih-gpt-oss-120b-h200-)'
     settings: {attention_backend: FLASH_ATTN}
     derivation: >-
       Auto-selected by the run. Every gpt-oss dev server.log reads "Using FLASH_ATTN attention backend
@@ -601,7 +601,7 @@ resolved_facts:
 
 # Round 5: vLLM serve arguments of the ConfigIQ runs that the port has no field for. Each is classified for the
 # values the runs state, with the code at the pin and at the releases that ran (v0.19.0, v0.24.0, v0.31.0).
-  - id_regex: '^r5ciq-'
+  - id_regex: '^r5ci[qh]-'
     facts:
       - key: engine.enable_log_requests
         value: false
