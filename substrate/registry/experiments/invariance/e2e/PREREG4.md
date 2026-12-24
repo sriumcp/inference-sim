@@ -564,3 +564,12 @@ B200 got worse with the right value (54 cells: 12.4/5.2/4.8/4.8 before, 11.2/10.
 
 **Result.** The 54 cells: 11.3/6.9/6.1/6.4. One GPU stays 8 to 24% too slow. One known reason: the records of v0.22.0 say FlashInfer's autotuner ran at start-up, those of v0.21.0 say it was skipped, and v0.22.0 is up to 17% faster on
 the same setup; no public kernel row times a tuned kernel. No constant was fitted to these cells.
+
+## Amendment MM (2026-12-24): Qwen3.5's expert use, declared before it is measured
+
+**State.** Source-derived pricing of Qwen3.5-397B (4-bit, SGLang v0.5.12 and v0.5.14, B200 and B300, 76 opened setups up to 128 users) assumes uniform expert use, 10 of 512. Median errors on TTFT/ITL/TPOT/throughput are
+6.9/16.8/11.1/9.0. The signed ITL error grows with the load, from about -2% at 4 users to about +37% at 64, and falls at 128. That is the shape that concentrated expert use would leave.
+
+**What is declared.** `qw/stream.py` runs the published weights through transformers' own layers on the texts of Amendment LL; 27 of 60 layers are done and their picks have not been fitted. The spread will be fitted to the picks at the
+continuation positions, over 4 to 256 tokens, as in `routing_spread_fit.py`, and applied as it comes out to every Qwen3.5 setup of these two engines and GPUs, whatever it does to the errors. No speed enters it. The speeds are
+already open, so the result is labelled after opening, no refit. We expect the ITL error at 16 to 64 users to fall by at least half.
