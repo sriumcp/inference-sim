@@ -144,24 +144,32 @@ func (r Routing) Tiles(bm int64) float64 {
 
 // tiles is E[⌈(c + add)/bm⌉] over c ~ Binomial(n, k/E), the c + add = 0 term contributing none.
 // The sum stops once past the mean a term no longer changes it.
+//
+// The recurrence runs on P(c)/P(0), a product of ratios, so a term costs no logarithm: P(0) itself
+// underflows for a long prompt, and a term that outgrows the floats moves its size into scale.
 func (r Routing) tiles(n, add, bm int64) float64 {
-	_, lp, lq := r.p()
+	const rescale = 600 // binary orders of magnitude
+	p, _, _ := r.p()
 	al, be := r.beta()
-	// log P(c) by the recurrence P(c+1) = P(c)·(n − c)/(c + 1)·p/q, from P(0) = q^n.
-	lpc := r.logMiss(n)
-	s := math.Exp(lpc) * float64((add+bm-1)/bm)
+	s, term, scale := float64((add+bm-1)/bm), 1.0, 0
 	mean := n * r.K / r.E
+	odds := p / (1 - p)
 	for c := int64(1); c <= n; c++ {
-		odds := lp - lq
+		ratio := float64(n-c+1) / float64(c)
 		if al > 0 { // the beta-binomial's: P(c+1)/P(c) = (n − c)/(c + 1) · (c + a)/(n − c − 1 + b)
-			odds = math.Log(float64(c-1)+al) - math.Log(float64(n-c)+be)
+			ratio *= (float64(c-1) + al) / (float64(n-c) + be)
+		} else {
+			ratio *= odds
 		}
-		lpc += math.Log(float64(n-c+1)) - math.Log(float64(c)) + odds
-		term := math.Exp(lpc) * float64((c+add+bm-1)/bm)
-		if c > mean && s+term == s {
+		term *= ratio
+		t := term * float64((c+add+bm-1)/bm)
+		if c > mean && s+t == s {
 			break
 		}
-		s += term
+		s += t
+		if math.Ilogb(s) > rescale {
+			s, term, scale = math.Ldexp(s, -rescale), math.Ldexp(term, -rescale), scale+rescale
+		}
 	}
-	return s
+	return math.Exp(r.logMiss(n) + math.Log(s) + float64(scale)*math.Log(math.Ldexp(1, 1)))
 }

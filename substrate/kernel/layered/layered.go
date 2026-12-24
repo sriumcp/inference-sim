@@ -426,18 +426,19 @@ type Core struct {
 	// shapeful are the context problems that read no Load, priced in recent steps
 	// (shapefulPrice); keyed the classes' priced terms by context key (keyedTerms). Both are
 	// direct-mapped (memo.Direct): a miss prices into the slot it takes, allocating nothing.
-	shapeful *memo.Direct[choiceKey, priced]
-	keyed    *memo.Direct[keyedKey, keyedVal]
-	slots    []slot
-	slot     int
-	used     theta.Mask
-	surface  kernel.Trust
-	q        dispatch.Query
-	ev       env
-	pair     [2]compose.Term
-	works    []motif.Work
-	view     theta.View
-	seen     []seen
+	shapeful    *memo.Direct[choiceKey, priced]
+	countPrices *memo.Direct[choiceKey, priced]
+	keyed       *memo.Direct[keyedKey, keyedVal]
+	slots       []slot
+	slot        int
+	used        theta.Mask
+	surface     kernel.Trust
+	q           dispatch.Query
+	ev          env
+	pair        [2]compose.Term
+	works       []motif.Work
+	view        theta.View
+	seen        []seen
 	// gen numbers the steps; classSlots and ctxTerms hold this step's context terms by class.
 	gen        uint64
 	classSlots []classSlot
@@ -751,7 +752,7 @@ func (c *Core) buildTokens(cc op.Counts) (*tokens, error) {
 					return fmt.Errorf("layer 5 (operators): plan layer %d (%s): %w", l.Layer, l.Primitive, err)
 				}
 				for _, p := range probs {
-					pr, err := c.price(&p)
+					pr, err := c.countPrice(&p)
 					if err != nil {
 						return fmt.Errorf("plan layer %d (%s): %w", l.Layer, l.Primitive, err)
 					}
@@ -1036,6 +1037,30 @@ func (c *Core) shapefulPrice(p *op.Problem) (priced, error) {
 	}
 	c.shapeful.Put(key, pr)
 	return pr, nil
+}
+
+// countMax bounds the token-count problems one pricer remembers across builds.
+const countMax = 4096
+
+// countPrice is a token-count problem's price, remembered exactly: layers of different kinds ask the
+// same problems of a step, and steps of different counts share most of theirs (a prompt's last chunk
+// changes the sampled rows, not the padded pass).
+func (c *Core) countPrice(p *op.Problem) (priced, error) {
+	if p.Load.Context != 0 || p.Load.Longest != 0 || len(p.Load.Bounded) != 0 {
+		return c.price(p)
+	}
+	key := choiceKey{p.Row, p.Desc, c.ctx}
+	if c.countPrices == nil {
+		c.countPrices = memo.NewDirect[choiceKey, priced](countMax)
+	}
+	if pr, ok := c.countPrices.Get(key); ok {
+		return pr, nil
+	}
+	pr, err := c.price(p)
+	if err == nil {
+		c.countPrices.Put(key, pr)
+	}
+	return pr, err
 }
 
 // price is one problem's price: dispatched (memoized by the complete key), costed, priced at θ,
