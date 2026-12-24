@@ -201,10 +201,10 @@ func TestScore_A10_TritonPtxasPathStaysUnscorableWithItsReason(t *testing.T) {
 func TestScore_TritonKernelsFollowTheRunRelease(t *testing.T) {
 	for _, tc := range []struct {
 		version, hardware, marlin string
-		want                      bool
+		want                      string
 	}{
-		{"0.16.0", "h200", "", false}, {"0.18.0", "h200", "", true}, {"0.21.0", "h100", "", true}, {"0.22.0", "h200", "", false},
-		{"0.20.2", "h200", "1", false}, {"0.19.0", "b200", "", false},
+		{"0.16.0", "h200", "", ""}, {"0.18.0", "h200", "", "triton-kernels-v3.6.0"}, {"0.21.0", "h100", "", "triton-kernels-v3.6.0-rebuild"}, {"0.22.0", "h200", "", ""},
+		{"0.20.2", "h200", "1", ""}, {"0.19.0", "b200", "", ""},
 	} {
 		c := a1Cell(nil)
 		c.Model, c.Version, c.Hardware, c.Env = "gpt-oss-120b", tc.version, tc.hardware, map[string]any{}
@@ -212,7 +212,7 @@ func TestScore_TritonKernelsFollowTheRunRelease(t *testing.T) {
 			c.Env["VLLM_MXFP4_USE_MARLIN"] = tc.marlin
 		}
 		tr := &translation{Engine: map[string]any{}}
-		if _, ok := c.tritonKernelsEntry(tr); ok != tc.want || (tr.Engine["vllm_build"] != nil) != tc.want {
+		if _, ok := c.tritonKernelsEntry(tr); ok != (tc.want != "") || ok && tr.Engine["vllm_build"] != tc.want {
 			t.Errorf("%+v: entry %v, build %v", tc, ok, tr.Engine["vllm_build"])
 		}
 	}

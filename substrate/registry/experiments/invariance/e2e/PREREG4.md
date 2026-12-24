@@ -518,3 +518,8 @@ KK's slow releases, vLLM v0.18 to v0.21 on H200, share one source fact: `cmake/e
 H200 kernel rows of vLLM 0.19.0 (AISimulate, 216 balanced rows) show it: 20.6 us more per expert layer, that is per two launches, and 1.109 times the rest; median error 5.2%, 13.7% with v3.5.1's numbers. BLIS now
 takes the version from the release (`vllm_build: triton-kernels-v3.6.0`); no ConfigIQ value enters the fit. The rule applies where matmul_ogs runs (Hopper, no Marlin). v0.20 and v0.21 also moved to torch 2.11, for
 which there are no public kernel rows, so part of their gap is expected to stay. All rows of those releases are rescored, whatever comes out.
+
+**Result.** KK's 12 rows of v0.18.0 and v0.19.0: 13/11% on ITL before, 2.3/4.2% now (throughput 5.3/7.3%). (This note and the rule above were committed together, after that run; the constants are the fit script's.)
+v0.20.0 stays 22% too fast on ITL. Its source differs in one more way: `gpt_oss_triton_kernels_moe.py` at v0.20 and v0.21 takes triton_kernels' top-k and then always builds the routing data again
+(`make_routing_data`: casts, a new bitmatrix, its column sums and sort), nine more launches per layer. vLLM's own fix (pull request 43135, v0.22) names both causes, the library and the routing rewrite. Priced from
+the launch list, no constant fitted: v0.20.0 goes from 21.0/22.3/22.9/25.9 to 18.7/14.3/14.3/14.6 (10 rows). What is left grows with the batch: matmul_ogs compiled by torch 2.11's Triton, no public kernel rows.

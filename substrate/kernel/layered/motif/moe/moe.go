@@ -43,6 +43,10 @@ const FlagDown uint32 = 1 << 8
 // FlagLibrary36 marks a matmul_ogs launch of triton_kernels v3.6.0; without it the launch is v3.5.1's.
 const FlagLibrary36 uint32 = 1 << 15
 
+// FlagRebuild marks the routing of vLLM v0.20 and v0.21, which takes triton_kernels' top-k and then makes its routing data
+// again: casts of the ids, a new bitmatrix and its column sums and sort (make_routing_data).
+const FlagRebuild uint32 = 1 << 16
+
 // MarlinBlock8Rows is attribution A9: Marlin with block_size_m 8 runs mma_trans
 // (csrc/moe/marlin_moe_wna16/marlin_template.h:270,1144-1146@3b3ffc97: moe_block_size 8, the
 // transposed m16n8k16 issue), so a tile's tensor work is 8 token rows, not the 16 its thread_m_blocks

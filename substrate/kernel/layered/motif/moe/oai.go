@@ -25,6 +25,8 @@ const (
 	tkTopkRows    = 32
 	tkMetaThreads = 1024
 	tkMetaRows    = 1024
+	tkPackRows    = 512 // pack_bitmatrix BLOCK_SIZE_M
+	tkBitsPerWord = 32
 	tkTopkOps     = 3 // CUDA-core operations per logit besides the k comparisons
 )
 
@@ -41,6 +43,12 @@ func TKRouting(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	dst = append(dst, small(motifs.Cdiv(t, tkTopkRows), tkTopkThreads, t*e*(tkTopkOps+k), 0, t*e*bf16+tk*rowBytesTopk, 1, g))
 	meta := small(motifs.Cdiv(tk, tkMetaRows), tkMetaThreads, tk*rowBytesTopk, 0, tk*rowBytesMeta+e*expertRowMeta, 2, g)
 	dst = append(dst, meta, meta, meta)
+	if s.Flags&FlagRebuild != 0 { // two casts, the cleared bitmatrix, pack_bitmatrix, the mask of absent ids and its use, then SparseMatrix
+		bits := t * motifs.Cdiv(e, tkBitsPerWord) * idx
+		dst = append(dst, ew(tk, tk*idx, tk*idx64, 0, 0, g), ew(tk, tk*idx64, tk*idx/2, 0, 0, g), ew(t, 0, bits, 0, 0, g),
+			small(motifs.Cdiv(t, tkPackRows), tkTopkThreads, tk*motifs.Cdiv(e, tkBitsPerWord), 0, tk*idx/2+bits, 1, g),
+			ew(tk, tk*idx/2, tk, 1, 0, g), ew(tk, tk*(bf16+1), tk*bf16, 1, 0, g), meta, meta, meta)
+	}
 	return append(dst, ew(tk, tk*idx64, tk*idx, 0, 0, g)), nil
 }
 

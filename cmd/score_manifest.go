@@ -168,7 +168,8 @@ func (c *scoreCell) miniMaxM2BuildEntry(t *translation) (score.Entry, bool) {
 // tritonKernelsEntry states the triton_kernels version of gpt-oss's experts where the run's release built another than the
 // pin's and launches it: compute capability 9 without Marlin (engineconfig.BuildTritonKernels36).
 func (c *scoreCell) tritonKernelsEntry(t *translation) (score.Entry, bool) {
-	const key, build = "vllm_build", "triton-kernels-v3.6.0"
+	const key = "vllm_build"
+	build := "triton-kernels-v3.6.0"
 	v := score.Text(c.Version)
 	var maj, min int
 	if n, _ := fmt.Sscanf(v, "%d.%d.", &maj, &min); c.Engine != "vllm" || !strings.HasPrefix(c.Model, "gpt-oss") || n != 2 || maj > 0 || min < 18 || min > 21 {
@@ -176,6 +177,9 @@ func (c *scoreCell) tritonKernelsEntry(t *translation) (score.Entry, bool) {
 	}
 	if h := score.Text(c.Hardware); !strings.HasPrefix(h, "h100") && !strings.HasPrefix(h, "h200") || score.Text(c.Env["VLLM_MXFP4_USE_MARLIN"]) == "1" {
 		return score.Entry{}, false
+	}
+	if min >= 20 {
+		build = "triton-kernels-v3.6.0-rebuild"
 	}
 	t.Engine[key] = build
 	return score.Entry{Key: "engine.triton_kernels", Run: "v3.6.0", BLIS: build, Knob: "scenario engine." + key, Class: score.ClassExpressed,

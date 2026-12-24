@@ -32,7 +32,7 @@ import (
 type marlinRow struct {
 	ID, Harness          string
 	H, I, E, Topk, TP, T int
-	Dist                 string // "" or "balanced": AISimulate's balanced_logits; else the row's own routing
+	Dist                 string  // "" or "balanced": AISimulate's balanced_logits; else the row's own routing
 	MS                   float64 `json:"ms"`
 }
 

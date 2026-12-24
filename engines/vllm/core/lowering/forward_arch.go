@@ -125,8 +125,8 @@ func gptOssLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 			"the OAI Triton, Marlin and Humming kernels only (state moe_backend: marlin, triton or humming)", f.mxfp4)
 	}
 	library := 0
-	if moe == rowOAIMoE && f.eng.VLLMBuild == engineconfig.BuildTritonKernels36 {
-		library = oaiLibrary36
+	if moe == rowOAIMoE {
+		library = oaiLibrary[f.eng.VLLMBuild]
 	}
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: (hq + 2*hk) * d, K: H, Format: bf16Format}, false, false)
 	entry(i, plan.RoleRotary, rowInductor, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d}, false, false)
@@ -140,9 +140,9 @@ func gptOssLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	return nil
 }
 
-// oaiLibrary36 states, in the matmul_ogs experts' Shape.Heads, triton_kernels v3.6.0 in place of the pin's v3.5.1
-// (engineconfig.BuildTritonKernels36; op/forward/experts OAILibrary36).
-const oaiLibrary36 = 1
+// oaiLibrary states, in the matmul_ogs experts' Shape.Heads, a build's triton_kernels v3.6.0 in place of the pin's v3.5.1
+// (op/forward/experts OAILibrary36) and with it the second routing of v0.20 and v0.21 (OAILibrary36Rebuild).
+var oaiLibrary = map[string]int{engineconfig.BuildTritonKernels36: 1, engineconfig.BuildTritonKernels36v021: 2}
 
 // fp32GateMaxTokensSM90 is the most tokens fp32_router_gemm takes on sm90 when the bf16x3 kernel is
 // allowed (gate_linear.py:443-445 _SM90_FP32_ROUTER_GEMM_MAX_TOKENS, :572-587@3b3ffc97); the

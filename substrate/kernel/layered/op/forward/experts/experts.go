@@ -137,8 +137,11 @@ func stream(row facts.RowID, elems, rd, wr, cc, sfu int64, flags uint32) op.Prob
 }
 
 // OAILibrary36, in the Shape.Heads of an experts entry on the OAI row, says the engine's release built triton_kernels
-// v3.6.0; 0 is v3.5.1.
-const OAILibrary36 = 1
+// v3.6.0; 0 is v3.5.1. OAILibrary36Rebuild adds the routing data vLLM v0.20 and v0.21 make a second time.
+const (
+	OAILibrary36        = 1
+	OAILibrary36Rebuild = 2
+)
 
 func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
 	k, n, h, e := int64(l.Shape.M), int64(l.Shape.N), int64(l.Shape.K), int64(l.Shape.Experts)
@@ -198,8 +201,11 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 		ip := roundUp(n, 64)
 		row := o.Row(l)
 		route := motif.Shape{M: t, Batch: k, Groups: e, Flags: g}
-		if l.Shape.Heads == OAILibrary36 {
+		if l.Shape.Heads >= OAILibrary36 {
 			wflags |= mm.FlagLibrary36
+		}
+		if l.Shape.Heads == OAILibrary36Rebuild {
+			route.Flags |= mm.FlagRebuild
 		}
 		dst = append(dst, problem(row, dispatch.ProblemScan, route),
 			gemm(row, 2*ip, h, false), gemm(row, h, ip, true),
