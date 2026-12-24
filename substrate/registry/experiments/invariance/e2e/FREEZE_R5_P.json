@@ -1,0 +1,10 @@
+{
+ "p-tripod.jsonl": "36f8ac2238c479ef71b419810507cbd2aefa8fe5a129c4fe407bcba730e03d4e",
+ "_running": {
+  "p-blis.jsonl": "BLIS on the same cells_p.yaml, still computing; its code and coefficients are fixed at 099b03c2, no input changes",
+  "p-ais.jsonl": "AISimulate 8ae6b658 on 510 setups, still computing; no input changes",
+  "AISimulate settings (cells_p_ais.yaml)": "679bfbed6041b403fccb38fe2a2d1ea29863fc9f798abd5b2d36b2b520aade88",
+  "AISimulate driver (ais_job.py)": "c3c3b1c8ce96e9fbacd2958a9dea752ab5bb3e82dad1e4ef465f914e29233fa7",
+  "cells_p.yaml": "97000ad97eeee4aa17d0843e2a60105ff4a96316aed2d04f353151fb527642f1"
+ }
+}
