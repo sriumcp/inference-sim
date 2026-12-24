@@ -179,3 +179,33 @@ func TestChooseRoutesSmallMToTheNvjetRule(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN a GEMM at M <= SmallM on a compute capability 10 row
+// WHEN Choose is asked
+// THEN it is the argmin at θ, not the rule recorded on Hopper, and it needs no SMs.
+func TestTheHopperRuleDoesNotAnswerForBlackwell(t *testing.T) {
+	h := r3.NewHarness(t, nil, nil)
+	c := layeredtest.Chip(t)
+	e := &env{th: h.View(), me: motif.Env{Chip: c, SMs: c.SMCount}}
+	differ := false
+	for _, n := range []int64{128, 2880, 7168} {
+		e.s = motif.Shape{M: 16, N: n, K: 4096, In: plan.DtypeBF16, Out: plan.DtypeBF16, Flags: motifs.FlagGraph}
+		q := &dispatch.Query{Row: facts.Row{Library: cublas.Library, Variant: cublas.Precompiled, Arch: "sm_100a"}, Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemGEMM, Shape: e.s}}
+		got, err := cublas.Choose(q, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ref, err := cublas.Round3(q, e); err != nil || got != ref {
+			t.Errorf("N %d: chose %+v, argmin %+v (%v)", n, got.Instance(), ref.Instance(), err)
+		}
+		q.Row.Arch, q.Ctx.SMs = "sm_90a", int32(c.SMCount)
+		hopper, err := cublas.Choose(q, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		differ = differ || hopper != got
+	}
+	if !differ {
+		t.Error("the Hopper rule and the argmin agree everywhere: the test sees nothing")
+	}
+}

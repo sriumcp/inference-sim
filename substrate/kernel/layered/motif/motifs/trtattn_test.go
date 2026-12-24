@@ -22,7 +22,8 @@ func trtWork(t *testing.T, s motif.Shape) motif.Work {
 
 // GIVEN a TRT-LLM decode
 // WHEN the context, the requests and the cache type vary
-// THEN HBM traffic follows the cache bytes and nothing else, and more requests add dependent trips.
+// THEN HBM traffic follows the cache bytes and nothing else, and more requests add SM clocks, which overlap the read,
+// not dependent trips, which would add to it.
 func TestTRTDecodeFollowsTheCacheBytes(t *testing.T) {
 	s := motif.Shape{Batch: 4, M: 1, K: 8000, N: 128, Groups: 48<<16 | 8, In: plan.DtypeBF16}
 	a := trtWork(t, s)
@@ -31,8 +32,8 @@ func TestTRTDecodeFollowsTheCacheBytes(t *testing.T) {
 	if b := trtWork(t, long); b.HBM != 2*a.HBM || b.Dep != a.Dep {
 		t.Errorf("twice the context: HBM %g vs %g, trips %g vs %g", b.HBM, a.HBM, b.Dep, a.Dep)
 	}
-	if b := trtWork(t, more); b.HBM != 2*a.HBM || b.Dep <= a.Dep {
-		t.Errorf("twice the requests: HBM %g vs %g, trips %g vs %g", b.HBM, a.HBM, b.Dep, a.Dep)
+	if b := trtWork(t, more); b.HBM != 2*a.HBM || b.Clocks != 2*a.Clocks || b.Dep != a.Dep {
+		t.Errorf("twice the requests: HBM %g vs %g, clocks %g vs %g, trips %g vs %g", b.HBM, a.HBM, b.Clocks, a.Clocks, b.Dep, a.Dep)
 	}
 	want := trtform.Attention.ReadFP8 / trtform.Attention.ReadBF16 / 2
 	if b := trtWork(t, fp8); math.Abs(b.HBM/a.HBM-want) > 1e-12 {

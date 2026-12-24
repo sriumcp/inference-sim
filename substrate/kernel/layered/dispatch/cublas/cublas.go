@@ -6,7 +6,11 @@
 // Package cublas is Layer 4 for cuBLAS(Lt)'s dense bf16 GEMM (F.linear): its heuristic is closed.
 // At M <= SmallM the rule is the pinned cuBLAS's nvjet heuristic as its recorded launches show it
 // (nvjet.go: the argmin at θ cannot recover it there); above, the argmin at θ over the generic
-// candidate space, what an autotuner picks.
+// candidate space, what an autotuner picks. The launches were recorded on Hopper, and Blackwell does
+// not split K where they did: over 10,186 bf16 shapes at M <= SmallM (AISimulate gemm_perf, vllm 0.25.0,
+// commit 8ae6b658) the rule's median error is 13.4% on B200 and 14.0% on B300, the argmin's 10.4% on
+// both, and at the shapes the rule splits 15.8% and 15.3% against 10.3% and 9.6%. Compute capability 10
+// therefore takes the argmin at every M.
 //
 // Shape convention (dispatch.ProblemGEMM): M the rows (tokens), N the output features and K the
 // input features on this rank; In and Out plan.DtypeBF16; Flags bit 0 motifs.FlagGraph (the launch
@@ -16,6 +20,7 @@ package cublas
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
@@ -61,7 +66,7 @@ func Candidates(k int64, dst []facts.Instance) []facts.Instance {
 	return dst
 }
 
-// Choose is the rule: at M <= SmallM, nvjet's small-M heuristic on the step's SMs; above, the
+// Choose is the rule: at M <= SmallM off compute capability 10, nvjet's small-M heuristic on the step's SMs; above, the
 // argmin at θ over Candidates(K) (Round3).
 func Choose(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
 	if q.Desc.Kind != dispatch.ProblemGEMM {
@@ -70,7 +75,7 @@ func Choose(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) 
 	if q.Desc.Shape.In == plan.DtypeFP32 {
 		return dispatch.NewKernelChoice(facts.Instance{Kernel: gate.KernelLinear}), nil
 	}
-	if s := &q.Desc.Shape; NvjetSmallM && s.M <= SmallM {
+	if s := &q.Desc.Shape; NvjetSmallM && s.M <= SmallM && !strings.HasPrefix(q.Row.Arch, "sm_10") {
 		if q.Ctx.SMs <= 0 {
 			return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s %s at M %d needs the step's SMs, got %d", q.Row.Library, q.Row.Variant, s.M, q.Ctx.SMs)
 		}

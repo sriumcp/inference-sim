@@ -34,7 +34,9 @@ func TRTAttention(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelF
 			read = f.ReadFP8
 		}
 		w.HBM = float64(s.Batch*k*2*hkv*s.N*int64(s.In.Bits())/8) * read
-		w.Dep = f.DecodeTrips + float64(s.Batch)*(f.DecodeKV*float64(hkv)+f.DecodeQ*float64(hq))/sms
+		// The heads' waves run while the cache streams in, so the two overlap as every kernel's compute and memory do.
+		w.Dep = f.DecodeTrips
+		w.Clocks = float64(s.Batch) * (f.DecodeKV*float64(hkv) + f.DecodeQ*float64(hq)) / sms
 		return append(dst, w), nil
 	}
 	// The scores of the causal triangle over the new keys, the rectangle over the cached ones and the edge.

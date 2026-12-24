@@ -219,7 +219,7 @@ distributed over experts, so a -> infinity is the old uniform rule. A graph that
 
 *How it is measured.* On a CPU, with no timing: the published weights are run on a batch of token sequences and the
 router's choices recorded; a is the value whose expected number of distinct experts equals the measured mean over layers
-for steps of 16 requests. The script is `routing_spread.py`.
+for steps of 16 requests. The script is `routing_spread.py`. **The values measured here for gpt-oss-120b are wrong; see Amendment LL.**
 
 *Which text.* The InferenceX client sends consecutive token ids from a random offset, at temperature 0 with ignore_eos.
 Expert use depends on the text, so the InferenceX cells take the value measured on that workload: positions of the
@@ -539,3 +539,28 @@ added before 2026-12-25 00:00 UTC, and none after. MiniMax-M3.1-Flash on vLLM ke
 **Set.** As in GG: every public InferenceX record **dated 2026-12-25 or later** whose launch settings, sessions, corpus and forced acceptance length equal those of a listed setup.
 **Claims,** if at least 20 such records appear: J1 median |error| of throughput per GPU below 10%; J2 of median interactivity below 25%; J3 of median TTFT below 20%; J4 of median end-to-end latency below 20%.
 With fewer than 20 records the errors are listed and no claim is judged. Scored once, on 2027-01-08 or when the paper freezes, whichever is first.
+
+## Amendment LL (2026-12-24): gpt-oss-120b's expert use was measured with a wrong forward pass
+
+**The error.** `routing_spread.py` (Amendment V) and its later variants wrote gpt-oss's forward pass by hand and left out two things: the factor 1.702 inside the experts' activation, and the extra attention-sink term in every
+head's softmax. Every spread measured for gpt-oss-120b is wrong: 0.20 (InferenceX's text; catalog_ix, catalog_bw), 0.18, and 0.29 to 0.44 (ConfigIQ's). The loss the script printed, 6 to 12 nats, showed it and was not acted on.
+It was found on 2026-12-24 by running real chat text through the script, a check planned for the paper. MiniMax-M2.5's 0.47 comes from another script whose loss is normal; it stands.
+
+**The new measurement.** `routing_spread.py` now runs transformers' own attention, norms, router and activation; only the 4-bit weight decoding is ours. Two checks: on gpt-oss-20b it picks llama.cpp's greedy token at 98.3% of 3,072
+positions; on gpt-oss-120b it reproduces the reference outputs published with transformers. Same texts and positions as before. **0.33** on InferenceX's greedy continuations (34.5 experts for 16 requests, was 29.9), **0.57** over full
+sampled answers (ConfigIQ), 0.50 over their first 192 tokens, 0.25 on greedy answers to ordinary prompts.
+
+**What it touches.** The sealed predictions that used 0.20 (H100, the 330 and 402 Blackwell cells with gpt-oss-120b) and the sealed ConfigIQ predictions stay as they were made and scored, and the paper says they used a wrong input. All
+after-opening results are rescored with the new values. The value comes from the weights and a text; no speed enters it. But it was measured after the speeds were open, so nothing scored with it is blind.
+**Results, no refit.** H100, 88 cells, TTFT/ITL/TPOT/throughput: 9.5/4.8/3.4/3.7 before, 8.5/2.3/2.5/2.7 now. H200 development, 62 cells: 8.8/4.4/2.7/3.1 before, 7.3/2.0/3.5/3.5 now.
+
+### Two Blackwell prices the wrong value was hiding
+
+B200 got worse with the right value (54 cells: 12.4/5.2/4.8/4.8 before, 11.2/10.6/8.2/7.1), always too slow. Kernel rows, not end-to-end times, then showed two errors, both fixed on public kernel rows only:
+1. *cuBLAS at small batch.* The rule that splits a small matrix product along K was recorded on Hopper and was used on Blackwell. Over 10,186 bf16 shapes with at most 64 rows (AISimulate, vLLM 0.25.0) its median error is 13.4% on
+   B200 and 14.0% on B300; the general rule (least predicted time) gives 10.4% on both. Capability 10 now takes the general rule. No constant.
+2. *Decode attention.* The heads' work and the cache read were added; they overlap, as in every other kernel of the cost model. Refitted on the same 21,122 B200 rows with the overlap (`theta/family_bw/fit/att4.py`): B200 8.0 to 6.8%, and,
+   not fitted, B300 7.8 to 6.6, GB200 10.0 to 8.7, GB300 8.9 to 7.9.
+
+**Result.** The 54 cells: 11.3/6.9/6.1/6.4. One GPU stays 8 to 24% too slow. One known reason: the records of v0.22.0 say FlashInfer's autotuner ran at start-up, those of v0.21.0 say it was skipped, and v0.22.0 is up to 17% faster on
+the same setup; no public kernel row times a tuned kernel. No constant was fitted to these cells.

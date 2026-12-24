@@ -16,8 +16,8 @@ import "github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 
 // AttentionForm is a generated attention launch.
 type AttentionForm struct {
-	// A decode: round trips per launch, per wave of (request, KV head) and of (request, query head) pairs over the SMs,
-	// and HBM traffic over the cache bytes read, for a bf16 and an fp8 cache.
+	// A decode: round trips per launch, SM clocks per wave of (request, KV head) and of (request, query head) pairs over
+	// the SMs, and HBM traffic over the cache bytes read, for a bf16 and an fp8 cache. The waves and the read overlap.
 	DecodeTrips, DecodeKV, DecodeQ, ReadBF16, ReadFP8 float64
 	// A prefill is bound by its scores, not by the tensor pipe: at a fixed score count, head dimension 128 costs 11%
 	// more than 64. Round trips per launch, SM clocks per score outside and inside the exponential unit (the second
@@ -32,11 +32,11 @@ type AttentionForm struct {
 var ExpRate = map[string]float64{"10.3": 2}
 
 // Attention is fitted on AISimulate's attention tables (vllm 0.25.0, commit 8ae6b658): the decode on 21122 B200 rows
-// (theta/family_bw/fit/att3.py), the prefill on every fourth of 41680 rows of B200 and of B300, whose difference
+// (theta/family_bw/fit/att4.py; median error 6.8%, and with the same numbers B300 6.6%, GB200 8.7%, GB300 7.9%), the prefill on every fourth of 41680 rows of B200 and of B300, whose difference
 // separates the exponential unit from the rest (ultra_fit.py). ExpClocks comes out at 1/15.6: 16 exponentials per
 // clock and SM. Median prefill error 13.6% on B200 and 15.3% on B300; 14.8% on GB200 and 14.4% on GB300, not fitted.
 var Attention = AttentionForm{
-	DecodeTrips: 40.1, DecodeKV: 5.54, DecodeQ: 0.177, ReadBF16: 1.101, ReadFP8: 1.178,
+	DecodeTrips: 40.1, DecodeKV: 2196, DecodeQ: 56.3, ReadBF16: 1.072, ReadFP8: 1.162,
 	PrefillTrips: 55.1, ScoreClocks: 0.0313, ExpClocks: 0.0639, Causal: 1.048, Tile: 145.2, IO: 3.24,
 }
 
