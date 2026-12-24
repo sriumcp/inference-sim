@@ -760,3 +760,11 @@ Expected errors (first token/inter-token/per-token/throughput, %), from opened r
 | DeepSeek-R1, SGLang, Blackwell | 9/4/4/4 | |
 | DeepSeek-R1, SGLang, Hopper | 17/10/10/9 | too slow on the 10 opened setups |
 | GLM-5, SGLang, Blackwell | 11/9/8/7 | expert use not measured, taken as even |
+
+Before the freeze (2026-12-24, no speed of set P read), tracing an opened agentic run request by request led to an error in the SGLang port that made
+speculative runs at low load ten times too slow. SGLang captures its decode graphs by batch size, in requests, and the kernel compared the largest size with the pass's
+tokens, four per verifying request. The kernel now compares requests (`Kernel.pastCapture`), for both paths; all 403 speculative SGLang setups were run again on both. The same rule
+prices the opposite case, which only agentic runs reach: a decode of more requests than `cuda_graph_max_bs` runs with no graph, its kernels issued one by one at
+the price measured for text models (`host_issue_eager_decode_per_kernel`). The GB200 gets the B200 constants (`gb200-family.yaml`), for the agentic runs of
+MiniMax-M3; set P has no GB200 setup. Refused at the freeze: 18 setups (17 on five servers whose expert dispatch across data-parallel ranks is not lowered, and
+one speculative Qwen3.5 run on SGLang v0.5.9).

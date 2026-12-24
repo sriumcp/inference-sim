@@ -85,4 +85,21 @@ func TestEagerIssueIsPaidOnlyBeyondTheDevice(t *testing.T) {
 	if got := k.eagerIssueHost(b, 0); got != 0 {
 		t.Errorf("a captured forward: %v, want 0", got)
 	}
+
+	// An engine that captures its decode graphs by batch size (plan.GraphByBatch) replays a graph for a decode
+	// of as many requests as the largest, whatever each verifies, and issues a larger one kernel by kernel.
+	k.graphDecode, k.graphOther, k.captureTokens, k.captureRequests, k.uniformDecodeWidth, k.issueEagerDecode = graphModeFull, graphModeEager, 2, 2, 4, k.issueEager/2
+	decode := func(n int) kernel.Batch {
+		b := kernel.Batch{DecodeThreshold: 4}
+		for range n {
+			b.Reqs = append(b.Reqs, kernel.ReqShape{Scheduled: 4, Computed: 512, PromptLen: 512})
+		}
+		return b
+	}
+	if got := k.eagerIssueHost(decode(2), 0); got != 0 {
+		t.Errorf("two requests verifying eight tokens under a graph for two: %v, want 0", got)
+	}
+	if got, want := k.eagerIssueHost(decode(3), 0), time.Duration(k.stepKernels(decode(3)))*(k.issueEager/2); got != want {
+		t.Errorf("three requests past a graph for two: %v, want %v", got, want)
+	}
 }

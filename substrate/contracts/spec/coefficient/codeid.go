@@ -33,7 +33,7 @@ func CodePathOf(name string) string {
 	case strings.HasPrefix(name, "host_admission_"), strings.HasPrefix(name, "host_tokenize_"), name == "host_output_token", name == "host_completion",
 		name == "host_step_per_request", name == "engine_step_device_overhead", name == "engine_step_factor":
 		return CodePathHost
-	case strings.HasPrefix(name, "host_launch_"), name == "host_issue_eager_per_kernel", name == "host_replay_graph_per_step":
+	case strings.HasPrefix(name, "host_launch_"), strings.HasPrefix(name, "host_issue_eager_"), name == "host_replay_graph_per_step":
 		return CodePathGraphs
 	}
 	return ""

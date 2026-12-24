@@ -40,7 +40,7 @@ func steadySteps(bounds []kernel.DecodeBound, n, ctx, count int) []kernel.Batch 
 		for i := range n {
 			d.Add(ctx+i+s, bounds)
 		}
-		out[s] = kernel.Batch{Decodes: d}
+		out[s] = kernel.Batch{Decodes: d, DecodeThreshold: 1}
 	}
 	return out
 }
@@ -77,7 +77,7 @@ func jumpingSteps(bounds []kernel.DecodeBound, n, ctx, count int) []kernel.Batch
 		for i := range n {
 			d.Add(ctx+i+jump, bounds)
 		}
-		out[s] = kernel.Batch{Decodes: d}
+		out[s] = kernel.Batch{Decodes: d, DecodeThreshold: 1}
 	}
 	return out
 }

@@ -530,7 +530,7 @@ func (k *Kernel) stageHost(b kernel.Batch, st *pipelineStage, draftKernels int) 
 		return time.Duration(float64(k.launchEager) * float64(modeKernels))
 	}
 	host := replay(mode) + k.blockingHost(mode, modeKernels)
-	if b.PaddedTokens() > k.captureTokens && mode != graphModeEager {
+	if k.pastCapture(b) && mode != graphModeEager {
 		if eager := replay(graphModeEager) + k.blockingHost(graphModeEager, modeKernels); eager > host {
 			host = eager
 		}

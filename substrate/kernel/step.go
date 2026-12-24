@@ -1380,7 +1380,7 @@ func (k *Kernel) stepGraphed(b kernel.Batch) bool {
 	if k.decodeGraphed(b) {
 		mode = k.graphDecode
 	}
-	return mode != graphModeEager && b.PaddedTokens() <= k.captureTokens
+	return mode != graphModeEager && !k.pastCapture(b)
 }
 
 // decodeStepFactor is the overlay's engine_step_factor for a step whose every request is a

@@ -355,6 +355,9 @@ type Kernel struct {
 	// issueEager is the host's time to issue one kernel of a forward with no graph: the framework
 	// work between two launches. It runs beside the device (eagerIssueHost).
 	issueEager time.Duration
+	// issueEagerDecode is issueEager for a decode pass, which a multimodal model runs without its
+	// multimodal inputs; issueEager where the registry states no value of its own.
+	issueEagerDecode time.Duration
 	// launchEager is one kernel's launch with no graph captured.
 	launchEager     time.Duration
 	launchPerKernel time.Duration
@@ -376,6 +379,9 @@ type Kernel struct {
 	// captureTokens is the largest batch a captured graph covers, decode or not; a step
 	// with more tokens runs with no graph. Zero when nothing is captured.
 	captureTokens int
+	// captureRequests is the largest decode batch, in requests, a graph covers where the engine keys its
+	// decode graphs by batch size (plan.GraphByBatch). Zero where it keys them by tokens.
+	captureRequests int
 	// captureSizes are the captured step sizes, ascending, and maxNumSeqs the resolved
 	// max_num_seqs; together they set the capture memory's decode family (captureMemory).
 	captureSizes []int
@@ -1744,7 +1750,7 @@ func (k *Kernel) targetHost(b kernel.Batch, draftKernels int) time.Duration {
 	kernels := k.stepKernels(b) + draftKernels
 	captured := k.modeHost(mode, kernels) + k.blockingHost(mode, kernels)
 	// The graph is dispatched at the padded count (gpu_model_runner.py:4407-4413).
-	if b.PaddedTokens() > k.captureTokens && mode != graphModeEager {
+	if k.pastCapture(b) && mode != graphModeEager {
 		// Past every captured size: the engine runs this step with no graph.
 		eager := k.modeHost(graphModeEager, kernels) + k.blockingHost(graphModeEager, kernels)
 		if eager < captured {
@@ -1753,6 +1759,18 @@ func (k *Kernel) targetHost(b kernel.Batch, draftKernels int) time.Duration {
 		return eager
 	}
 	return captured
+}
+
+// pastCapture reports whether step b is larger than every captured graph, so that the engine runs it
+// with no graph. Prefill graphs, and every graph of an engine that keys them by token count, are
+// bounded by the padded tokens. An engine that keys its decode graphs by batch size bounds a decode
+// by its requests, whatever each verifies (SGLang's decode runner, can_run_graph,
+// decode_cuda_graph_runner.py:893-897@297e54fd).
+func (k *Kernel) pastCapture(b kernel.Batch) bool {
+	if k.captureRequests > 0 && k.decodeGraphed(b) {
+		return b.Requests() > k.captureRequests
+	}
+	return b.PaddedTokens() > k.captureTokens
 }
 
 // blockingHost is what CUDA_LAUNCH_BLOCKING=1 adds to a step's host time: one synchronisation
@@ -1790,14 +1808,20 @@ func (k *Kernel) eagerIssueHost(b kernel.Batch, elapsed time.Duration) time.Dura
 	if k.issueEager == 0 {
 		return 0
 	}
-	mode := k.graphOther
+	mode, each := k.graphOther, k.issueEager
 	if k.decodeGraphed(b) {
-		mode = k.graphDecode
+		mode, each = k.graphDecode, k.issueEagerDecode
 	}
-	if mode != graphModeEager && b.PaddedTokens() <= k.captureTokens {
+	if mode != graphModeEager && !k.pastCapture(b) {
 		return 0
 	}
-	issue := time.Duration(float64(k.issueEager) * float64(k.stepKernels(b)))
+	kernels := k.stepKernels(b)
+	if d := k.plan.Draft; mode != graphModeEager && k.captureRequests > 0 && d != nil && k.speculating && !b.SkipDrafts {
+		// A decode past the captured batch sizes: the drafter's graphs are captured at the same sizes, so
+		// its passes are issued kernel by kernel too.
+		kernels += k.numSpecTokens() * d.Kernels
+	}
+	issue := time.Duration(float64(each) * float64(kernels))
 	if issue < elapsed {
 		return 0
 	}

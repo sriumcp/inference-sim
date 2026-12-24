@@ -1,0 +1,545 @@
+# Layered core: the Blackwell set. Constants fitted on B200 kernel timings; the exponential unit of
+# prefill attention is fitted on B200 and B300 together. Fits: experiments/invariance/theta/family_bw/fit.
+kind: CoefficientSet
+name: gb200-family
+coefficients:
+- eps_bf16:
+    value: 1.0655582288307832
+    units: dimensionless
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the GB200 carries the same chip'
+    fitted: false
+    plausible:
+    - 0.3
+    - 1.1721140517138617
+    scope:
+      hardware:
+      - gb200-nvl72
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: achieved fraction of the dense BF16 tensor peak (TFlopsPeak).
+- eps_fp8:
+    value: 1.2789082981550104
+    units: dimensionless
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the GB200 carries the same chip'
+    fitted: false
+    plausible:
+    - 0.3
+    - 1.4067991279705117
+    scope:
+      hardware:
+      - gb200-nvl72
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: achieved fraction of the dense FP8 tensor peak (TFlopsFP8).
+- eps_tf32:
+    value: 0.44011401527721655
+    units: dimensionless
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the GB200 carries the same chip'
+    fitted: false
+    plausible:
+    - 0.15
+    - 1.0
+    scope:
+      hardware:
+      - gb200-nvl72
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: achieved fraction of the dense TF32 tensor peak (TFlopsTF32).
+- eps_cc:
+    value: 0.6513803562191637
+    units: dimensionless
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the GB200 carries the same chip'
+    fitted: false
+    plausible:
+    - 0.3
+    - 1.0
+    scope:
+      hardware:
+      - gb200-nvl72
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: achieved fraction of the non-tensor FP32 peak (TFlopsFP32).
+- eps_mma2:
+    value: 0.17329410574447188
+    units: dimensionless
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the GB200 carries the same chip'
+    fitted: false
+    plausible:
+    - 0.1559646951700247
+    - 1.0
+    scope:
+      hardware:
+      - gb200-nvl72
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: rate of warp-level mma.sync (MMAv2) relative to wgmma at the same dtype.
+- eta_hbm:
+    value: 0.980193613105437
+    units: dimensionless
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the GB200 carries the same chip'
+    fitted: false
+    plausible:
+    - 0.7
+    - 1.0782129744159807
+    scope:
+      hardware:
+      - gb200-nvl72
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: achievable fraction of the HBM peak (BwPeakTBs).
+- sfu_rate:
+    value: 2513054.7551688044
+    units: ops_per_us
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the GB200 carries the same chip'
+    fitted: false
+    plausible:
+    - 1000000.0
+    - 4200000.0
+    scope:
+      hardware:
+      - gb200-nvl72
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: special-function-unit operations per microsecond, whole chip.
+- bw_sm:
+    value: 212295.91236534982
+    units: bytes_per_us
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the GB200 carries the same chip'
+    fitted: false
+    plausible:
+    - 10000.0
+    - 507000.0
+    scope:
+      hardware:
+      - gb200-nvl72
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: achievable DRAM bandwidth of one SM (Little's-law cap).
+- l2bw:
+    value: 23556134.239443704
+    units: bytes_per_us
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the GB200 carries the same chip'
+    fitted: false
+    plausible:
+    - 7000000.0
+    - 25911747.663388077
+    scope:
+      hardware:
+      - gb200-nvl72
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: L2-to-SM bandwidth, whole chip.
+- lat:
+    value: 0.15857484876435773
+    units: us_per_dependency
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the GB200 carries the same chip'
+    fitted: false
+    plausible:
+    - 0.14271736388792197
+    - 0.8
+    scope:
+      hardware:
+      - gb200-nvl72
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: one dependent global-memory round trip.
+- t_chain:
+    value: 0.11350177377145806
+    units: us_per_dependency
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the GB200 carries the same chip'
+    fitted: false
+    plausible:
+    - 0.01
+    - 0.3
+    scope:
+      hardware:
+      - gb200-nvl72
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: one dependent on-chip step (shared-memory or reduction round).
+- c_cta:
+    value: 0.7567703835713857
+    units: us_per_wave
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the GB200 carries the same chip'
+    fitted: false
+    plausible:
+    - 0.2
+    - 3.0
+    scope:
+      hardware:
+      - gb200-nvl72
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: 'one wave of CTAs: scheduling, prologue and epilogue.'
+- t_launch:
+    value: 1.9636963034610273
+    units: us_per_launch
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the GB200 carries the same chip'
+    fitted: false
+    plausible:
+    - 0.5
+    - 5.0
+    scope:
+      hardware:
+      - gb200-nvl72
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: one launch replayed from a CUDA graph.
+- link_bw:
+    value: 975676.9340544835
+    units: bytes_per_us
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the GB200 carries the same chip'
+    fitted: false
+    plausible:
+    - 200000.0
+    - 1073244.627459932
+    scope:
+      hardware:
+      - gb200-nvl72
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: NVLink (via NVSwitch) bandwidth per GPU, busiest direction.
+- link_alpha:
+    value: 1.618824355872879
+    units: us_per_hop
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the GB200 carries the same chip'
+    fitted: false
+    plausible:
+    - 0.1
+    - 2.0
+    scope:
+      hardware:
+      - gb200-nvl72
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: one NVLink algorithm step, flag and fence included.
+- nvls_bw:
+    value: 674238.5783986434
+    units: bytes_per_us
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the GB200 carries the same chip'
+    fitted: false
+    plausible:
+    - 200000.0
+    - 741662.4362385079
+    scope:
+      hardware:
+      - gb200-nvl72
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: NVSwitch multicast and in-switch reduction (NVLS) bandwidth per GPU.
+- comm_bw_sm:
+    value: 146085.41715293893
+    units: bytes_per_us
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the GB200 carries the same chip'
+    fitted: false
+    plausible:
+    - 10000.0
+    - 507000.0
+    scope:
+      hardware:
+      - gb200-nvl72
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: injection rate of one SM in an SM-driven transfer.
+- pcie_bw:
+    value: 49999.999999999985
+    units: bytes_per_us
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the GB200 carries the same chip'
+    fitted: false
+    plausible:
+    - 30000.0
+    - 64000.0
+    scope:
+      hardware:
+      - gb200-nvl72
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: PCIe bandwidth per GPU.
+- pcie_alpha:
+    value: 2.0000000000000013
+    units: us_per_hop
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the GB200 carries the same chip'
+    fitted: false
+    plausible:
+    - 0.5
+    - 10.0
+    scope:
+      hardware:
+      - gb200-nvl72
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: one PCIe transfer step.
+- p:
+    value: 1.6537441072392052
+    units: dimensionless
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the GB200 carries the same chip'
+    fitted: false
+    plausible:
+    - 1.0
+    - 32.0
+    scope:
+      hardware:
+      - gb200-nvl72
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: sharpness of the smooth maximum over the compute, HBM and L2 bounds.
+- net_bw:
+    value: 45000.00000000004
+    units: bytes_per_us
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the GB200 carries the same chip'
+    fitted: false
+    plausible:
+    - 30000.0
+    - 50000.0
+    scope:
+      hardware:
+      - gb200-nvl72
+      fabric:
+      - ib-400g
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: NIC/RDMA bandwidth per GPU.
+- net_alpha:
+    value: 4.999999999999998
+    units: us_per_hop
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the GB200 carries the same chip'
+    fitted: false
+    plausible:
+    - 1.0
+    - 20.0
+    scope:
+      hardware:
+      - gb200-nvl72
+      fabric:
+      - ib-400g
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: one inter-node network step.
+- t_host:
+    value: 6.194666728812273
+    units: us_per_launch
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the same Python path; no Grace measurement of this cost is public'
+    fitted: false
+    plausible:
+    - 2.0
+    - 30.0
+    scope:
+      hardware:
+      - gb200-nvl72
+      host_cpu:
+      - grace
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: host cost of one launch issued eagerly (outside a CUDA graph), beyond t_launch.
+- t_pyop:
+    value: 2.4527869235535005
+    units: us_per_host_op
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the same Python path; no Grace measurement of this cost is public'
+    fitted: false
+    plausible:
+    - 0.5
+    - 15.0
+    scope:
+      hardware:
+      - gb200-nvl72
+      host_cpu:
+      - grace
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: host cost of one framework (Python/ATen) operation in an eager region.
+- t_frame:
+    value: 0.75
+    units: us_per_host_op
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the same Python path; no Grace measurement of this cost is public'
+    fitted: false
+    plausible:
+    - 0.05
+    - 2.0
+    scope:
+      hardware:
+      - gb200-nvl72
+      host_cpu:
+      - grace
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: one Python call frame of library code on the host (plan.HostCount.Frames), apart from an operation's dispatch (t_pyop)..
+- t_view:
+    value: 0.36
+    units: us_per_host_op
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the same Python path; no Grace measurement of this cost is public'
+    fitted: false
+    plausible:
+    - 0.05
+    - 2.0
+    scope:
+      hardware:
+      - gb200-nvl72
+      host_cpu:
+      - grace
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: one tensor-metadata or view binding on the host (plan.HostCount.Views), apart from an operation's dispatch (t_pyop).
+- t_tok:
+    value: 2.77
+    units: us_per_token
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: times 1.27, the ratio of the tokenizer's time per token on Grace and on x86 servers (host_admission_per_token)
+    fitted: false
+    plausible:
+    - 0.5
+    - 8.0
+    scope:
+      hardware:
+      - gb200-nvl72
+      host_cpu:
+      - grace
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: One encode of the prompt's text and the detokenizer's decode of the prompt before the first token.
+- t_pyelem:
+    value: 0.022
+    units: us_per_host_op
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the same Python path; no Grace measurement of this cost is public'
+    fitted: false
+    plausible:
+    - 0.005
+    - 0.1
+    scope:
+      hardware:
+      - gb200-nvl72
+      host_cpu:
+      - grace
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: One interpreter-held pass over one element of a prompt's token list..
+- t_admit:
+    value: 9560.0
+    units: us_per_request
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the same Python path; no Grace measurement of this cost is public'
+    fitted: false
+    plausible:
+    - 1000.0
+    - 20000.0
+    scope:
+      hardware:
+      - gb200-nvl72
+      host_cpu:
+      - grace
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: Refitted by the same rule after t_tok and t_pyelem took over the work per prompt token (e2e/PREREG4.md, amendment OO).

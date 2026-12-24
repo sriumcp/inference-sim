@@ -1181,6 +1181,10 @@ func (k *Kernel) lift(c *resolve.Coefficients, g *model.Graph, cacheBytes float6
 	}
 	k.issueEager = time.Duration(k.optional(c, "host_issue_eager_per_kernel", false, "") *
 		float64(time.Microsecond))
+	k.issueEagerDecode = time.Duration(c.ValueOr("host_issue_eager_decode_per_kernel", 0) * float64(time.Microsecond))
+	if k.issueEagerDecode == 0 {
+		k.issueEagerDecode = k.issueEager
+	}
 	// The scheduler's per-request CPU cost (schedulerHost). Not needed: no registry carries
 	// a fitted value yet, and zero is how every deployment was priced before it existed.
 	k.schedPerRequest = time.Duration(k.optional(c, "host_step_per_request", false, "") *
@@ -1248,6 +1252,9 @@ func (k *Kernel) lift(c *resolve.Coefficients, g *model.Graph, cacheBytes float6
 	seqs := k.maxNumSeqs
 	k.captureTokens = int(k.low.Graphs.Ceiling)
 	k.captureSizes = k.low.Graphs.Buckets
+	if n := len(k.captureSizes); n > 0 && k.low.Graphs.Mode == plan.GraphByBatch {
+		k.captureRequests = k.captureSizes[n-1]
+	}
 
 	// The rows one chunk of an MLA prefill's context gather covers:
 	// min(max(8 x max_model_len, 4 x max_num_seqs x block_size), 65536)

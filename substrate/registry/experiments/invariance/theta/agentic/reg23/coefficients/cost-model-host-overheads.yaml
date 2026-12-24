@@ -726,6 +726,96 @@ coefficients:
         numbers fit all 115 setups: a price for text models (102 us on the B200 host), one for multimodal models
         (147.4), one speed per server type (B200 1, B300 0.35, H200 1.35, H100 1.47), and 29.5 ms more per request
         for a multimodal model's processor (host_admission_per_request).
+  - host_issue_eager_decode_per_kernel:
+      value: 102.0
+      units: us_per_layer
+      # engine: sglang
+      method: transferred
+      transferred_from: "hardware=b200, text models (host_issue_eager_per_kernel)"
+      transfer_rule: "unchanged: a decode pass of a multimodal model runs its language model alone, the forward a text model runs"
+      fitted: false
+      scope: {hardware: [b200], model: [qwen3.5-397b-a17b, qwen3.5-397b-a17b-fp8, qwen3.5-397b-a17b-nvfp4, qwen3.5-397b-a17b-nvfp4-v2, glm-5.3-flash, glm-5.3-flash-nvfp4], host_cpu: [x86]}
+      code_ids: [ddea61b29bbff8a0106f156182383a143609b269ca1c4db051b6508b019e6dc4]
+      sources:
+        - {kind: measured_case, cite: "host_issue_eager_per_kernel of the same server type; no decode record is used", role: primary}
+      rationale: >
+        Host time to issue one kernel of a decode pass larger than every captured decode graph (more requests than
+        cuda_graph_max_bs), which SGLang runs with no graph. Absent, host_issue_eager_per_kernel prices it.
+  - host_issue_eager_decode_per_kernel:
+      value: 35.7
+      units: us_per_layer
+      # engine: sglang
+      method: transferred
+      transferred_from: "hardware=b300, text models (host_issue_eager_per_kernel)"
+      transfer_rule: "unchanged: a decode pass of a multimodal model runs its language model alone, the forward a text model runs"
+      fitted: false
+      scope: {hardware: [b300], model: [qwen3.5-397b-a17b, qwen3.5-397b-a17b-fp8, qwen3.5-397b-a17b-nvfp4, qwen3.5-397b-a17b-nvfp4-v2], host_cpu: [x86]}
+      code_ids: [ddea61b29bbff8a0106f156182383a143609b269ca1c4db051b6508b019e6dc4]
+      sources:
+        - {kind: measured_case, cite: "host_issue_eager_per_kernel of the same server type; no decode record is used", role: primary}
+      rationale: >
+        Host time to issue one kernel of a decode pass larger than every captured decode graph (more requests than
+        cuda_graph_max_bs), which SGLang runs with no graph. Absent, host_issue_eager_per_kernel prices it.
+  - host_issue_eager_decode_per_kernel:
+      value: 90.0
+      units: us_per_layer
+      # engine: sglang
+      method: transferred
+      transferred_from: "hardware=b300, glm-5.3-flash prefill (host_issue_eager_per_kernel)"
+      transfer_rule: "times 102.0/147.4, the ratio of the text and multimodal prices: a decode pass of a multimodal model runs its language model alone, the forward a text model runs"
+      fitted: false
+      scope: {hardware: [b300], model: [glm-5.3-flash, glm-5.3-flash-nvfp4], host_cpu: [x86]}
+      code_ids: [ddea61b29bbff8a0106f156182383a143609b269ca1c4db051b6508b019e6dc4]
+      sources:
+        - {kind: measured_case, cite: "host_issue_eager_per_kernel of the same server type; no decode record is used", role: primary}
+      rationale: >
+        Host time to issue one kernel of a decode pass larger than every captured decode graph (more requests than
+        cuda_graph_max_bs), which SGLang runs with no graph. Absent, host_issue_eager_per_kernel prices it.
+  - host_issue_eager_decode_per_kernel:
+      value: 95.5
+      units: us_per_layer
+      # engine: sglang
+      method: transferred
+      transferred_from: "hardware=gb300, glm-5.3-flash prefill (host_issue_eager_per_kernel)"
+      transfer_rule: "times 102.0/147.4, the ratio of the text and multimodal prices: a decode pass of a multimodal model runs its language model alone, the forward a text model runs"
+      fitted: false
+      scope: {hardware: [gb300], model: [glm-5.3-flash, glm-5.3-flash-nvfp4], host_cpu: [grace]}
+      code_ids: [ddea61b29bbff8a0106f156182383a143609b269ca1c4db051b6508b019e6dc4]
+      sources:
+        - {kind: measured_case, cite: "host_issue_eager_per_kernel of the same server type; no decode record is used", role: primary}
+      rationale: >
+        Host time to issue one kernel of a decode pass larger than every captured decode graph (more requests than
+        cuda_graph_max_bs), which SGLang runs with no graph. Absent, host_issue_eager_per_kernel prices it.
+  - host_issue_eager_decode_per_kernel:
+      value: 137.7
+      units: us_per_layer
+      # engine: sglang
+      method: transferred
+      transferred_from: "hardware=h200, text models (host_issue_eager_per_kernel)"
+      transfer_rule: "unchanged: a decode pass of a multimodal model runs its language model alone, the forward a text model runs"
+      fitted: false
+      scope: {hardware: [h200], model: [qwen3.5-397b-a17b, qwen3.5-397b-a17b-fp8, qwen3.5-397b-a17b-nvfp4, qwen3.5-397b-a17b-nvfp4-v2, glm-5.3-flash, glm-5.3-flash-nvfp4], host_cpu: [x86]}
+      code_ids: [ddea61b29bbff8a0106f156182383a143609b269ca1c4db051b6508b019e6dc4]
+      sources:
+        - {kind: measured_case, cite: "host_issue_eager_per_kernel of the same server type; no decode record is used", role: primary}
+      rationale: >
+        Host time to issue one kernel of a decode pass larger than every captured decode graph (more requests than
+        cuda_graph_max_bs), which SGLang runs with no graph. Absent, host_issue_eager_per_kernel prices it.
+  - host_issue_eager_decode_per_kernel:
+      value: 149.9
+      units: us_per_layer
+      # engine: sglang
+      method: transferred
+      transferred_from: "hardware=h100, text models (host_issue_eager_per_kernel)"
+      transfer_rule: "unchanged: a decode pass of a multimodal model runs its language model alone, the forward a text model runs"
+      fitted: false
+      scope: {hardware: [h100], model: [qwen3.5-397b-a17b, qwen3.5-397b-a17b-fp8, qwen3.5-397b-a17b-nvfp4, qwen3.5-397b-a17b-nvfp4-v2, glm-5.3-flash, glm-5.3-flash-nvfp4], host_cpu: [x86]}
+      code_ids: [ddea61b29bbff8a0106f156182383a143609b269ca1c4db051b6508b019e6dc4]
+      sources:
+        - {kind: measured_case, cite: "host_issue_eager_per_kernel of the same server type; no decode record is used", role: primary}
+      rationale: >
+        Host time to issue one kernel of a decode pass larger than every captured decode graph (more requests than
+        cuda_graph_max_bs), which SGLang runs with no graph. Absent, host_issue_eager_per_kernel prices it.
   - host_launch_eager_per_layer:
       value: 7.0
       units: us_per_layer
