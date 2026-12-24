@@ -493,3 +493,9 @@ row (H200, v0.11.2, one GPU, 50 streams) is left out because its measured column
 request) the spread is **0.29**; on InferenceX's greedy text it was 0.20. The curve over more tokens (`routing_spread_curve.py`) shows that convention reads low: layers differ, so the spread that matches rises
 with the batch, to 0.40 (sampled) and 0.25 (greedy) at 128 tokens. One spread fitted to the whole curve, 4 to 256 tokens, is **0.37** (sampled) and 0.23 (greedy), within 10% at every size.
 This change of convention was made after 0.5 was seen to fit three opened cells, so KK is predicted with both: **0.37 is the version its claims are judged on**, 0.29 is reported beside it.
+
+### KK opened (2026-12-24, once, after commit 819119cd)
+
+123 rows: 2 dropped (more than 5% failed), 38 without a source-derived prediction (vLLM up to v0.13, synchronous scheduler), 83 scored. Median |error| TTFT/ITL/TPOT/throughput: **16.0/11.4/11.4/9.9%**
+(B200 14 rows 19.9/13.9/13.8/15.1; H200 69 rows 14.9/11.2/11.3/9.3). **KK1 fails** (ITL and TPOT are above 10%; throughput is not). **KK2 holds.** With spread 0.29: 17.7/15.1/15.0/14.3. Fitted BLIS, 121 rows:
+17.4/24.8/24.9/30.6. One server shape and load varies by 3.5/5.9/5.6/7.4% across releases. Signed errors: about 11% too fast at 50 streams and above; vLLM v0.20.0 is the outlier (27%).
