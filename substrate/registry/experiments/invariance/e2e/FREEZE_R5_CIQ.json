@@ -1,0 +1,13 @@
+{
+ "amendment": "II",
+ "set": "ConfigIQ, single-shape rows",
+ "code_commit": "e2b76a01",
+ "cells": 437,
+ "simulated": 283,
+ "frozen_at": "2026-12-24T05:14:11+00:00",
+ "predictions_sha256": "8a683d13f096a857ddf550b43c2fa7d2330485395964a7475a2317e46597bf43",
+ "binary_sha256": "fefaa4886c41e7e3ea16066bfb9963b1117820d4f47c85a6f17554e35c85c77f",
+ "cells_sha256": "8f5b65ff6dd4b46daf55d81c9124a57afed8331c95283ca2e05481ab6e854a6c",
+ "scorer_sha256": "245233fc2e764857a87a3525554574f2df42d27f0ea6420e91722a8babfd98ec",
+ "rows_reader_sha256": "b3701dd634cd4629141fcbb9e91f9a52b623f06a2a253c3d74b6d0c957a97014"
+}
