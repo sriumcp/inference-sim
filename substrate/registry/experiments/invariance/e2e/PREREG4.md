@@ -713,3 +713,50 @@ result.
 - Median error (first token, inter-token, per-token, throughput): Qwen3.5 FP8 on H100 and H200, 64 setups,
   12.0/5.4/6.9/6.5%. DeepSeek-R1 FP8 on H200, 10 setups,
   17.1/10.1/10.3/8.7%, all too slow.
+
+## After opening: expert use of Kimi-K2.5 and MiniMax-M3, older vLLM releases, and launch flags (2026-12-24)
+
+- Amendment PP gives a spread of 0.51 for Kimi-K2.5 (16 tokens touch 83.6 of 384 experts, 109.8 under even use) and 0.46 for
+  MiniMax-M3. Median error (first token, inter-token, per-token, throughput), even use then measured use:
+  Kimi-K2.5 on vLLM, B200 and B300, 153 setups: 8.4/10.8/8.9/8.4 to 9.0/6.9/6.4/7.6%.
+  MiniMax-M3 on vLLM, B200 and B300: 9.9/7.6/7.0/7.4 (160 setups) to 9.5/5.9/5.6/7.0% (165).
+- Specification corrections, from the engines' source and the servers' own start-up logs: vLLM up to v0.16.0 does not fuse the
+  all-reduce with the normalization; the MiniMax-M2 query-key normalization is fused only behind a launch flag; v0.17.0 runs
+  MiniMax-M2.5's 8-bit experts in Triton on Blackwell; DeepSeek-V4-Pro's run on Marlin on Hopper up to v0.25. The cells now carry
+  launch flags that `make_cells_bw.py` used to drop (the recurrent state's type and backend, among others).
+- Known gaps: the nightly 93d8f834 (above) and Kimi-K2.5's INT4 checkpoint on v0.21 and v0.22, 10 to 17% too fast. The all-reduce
+  backends of FlashInfer (`trtllm`, `mnnvl`) share one price.
+
+## Amendment RR (2026-12-24): a blind test on set P, declared before any of its speeds is read
+
+Set P is SEAL_R5_P.md: 2,107 setups. Tripod is the source-derived path (`pricing: {core: layered}`) at the commit that carries
+FREEZE_R5_P.json, for every setup, with no fallback to the fitted coefficients. BLIS is the fitted path on the same setups.
+AISimulate (commit 8ae6b658) runs on a third of the setups without speculation, at most 512 users, drawn by the SHA-256 of the setup's
+name (`cells_p_ais.yaml`, 510 setups), because it takes 6 s a setup.
+
+Median absolute relative error over the setups Tripod runs. Claims:
+1. All setups: inter-token, per-token and throughput below 8% each, first token below 13%.
+2. Below fitted BLIS on all four, with the 95% interval of the difference excluding zero (bootstrap over server setups).
+3. Below AISimulate on per-token and throughput on the setups both answer, same interval.
+4. Per-token and throughput below 10% on each of H100, H200, B200 and B300.
+5. Per-token and throughput below 10% on each of vLLM and SGLang.
+6. With speculative decoding: per-token and throughput below 12%.
+7. Fewer than 2% of the setups refused.
+
+Expected errors (first token/inter-token/per-token/throughput, %), from opened runs of the same model, engine and GPU family:
+
+| Group | Expected | Weakness known beforehand |
+|---|---|---|
+| gpt-oss-120b, vLLM, Hopper | 9/3/3/3 | releases before v0.18 never scored on this path |
+| gpt-oss-120b, vLLM, Blackwell | 10/6/5/5 | kernels before start-up tuning; v0.15.1 never scored |
+| MiniMax-M2.5, vLLM, Hopper | 10/6/5/5 | |
+| MiniMax-M2.5, 8-bit, vLLM, Blackwell | 9/7/6/7 | v0.17.0's Triton experts have no public timing on Blackwell |
+| MiniMax-M2.5, 4-bit, vLLM, Blackwell | 5/4/4/4 | |
+| MiniMax-M3, vLLM, Blackwell | 10/7/7/8 | nightly 93d8f834 is 10 to 15% too fast at low load |
+| Kimi-K2.5, vLLM | 10/9/8/9 | INT4 on v0.20 to v0.22; H200 never scored on this path |
+| DeepSeek-V4-Pro, vLLM | 12/9/9/10 | |
+| Qwen3.5-397B, SGLang, Blackwell | 9/4/4/4 | v0.5.9 to v0.5.11 never scored |
+| Qwen3.5-397B, SGLang, Hopper | 12/6/7/7 | |
+| DeepSeek-R1, SGLang, Blackwell | 9/4/4/4 | |
+| DeepSeek-R1, SGLang, Hopper | 17/10/10/9 | too slow on the 10 opened setups |
+| GLM-5, SGLang, Blackwell | 11/9/8/7 | expert use not measured, taken as even |

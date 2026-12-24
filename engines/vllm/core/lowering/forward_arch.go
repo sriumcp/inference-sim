@@ -457,6 +457,7 @@ func (f *forwardBuilder) tritonActQuant(experts forwardRow) (int, error) {
 		return 0, nil
 	}
 	if computeCapability10(f.arch) && f.ep > 1 {
+		f.addBase(rowActAndMul)
 		return tritonUntuned, nil
 	}
 	dg, err := envOn("VLLM_USE_DEEP_GEMM", f.eng.UseDeepGEMM)
