@@ -629,3 +629,12 @@ than one GPU. Checked on the other H200 setups and on all of H100, which is not 
 
 **`t_admit`, refitted by its own rule.** The fixed delay is the median, over the family's gpt-oss-120b setups with 1,024-token prompts at 4 and 8 users, of measured TTFT less the prediction without it. Kernel prices have changed since it was
 fitted, so the rule is run again: 13.5 ms on H200 (14 records, was 8.8), 9.6 ms on B200 (16 records, was 9.05). H100 takes H200's and B300 0.35 of B200's, 3.35 ms, as before; neither is fitted. H100's own median would be 10.2 ms.
+
+## Amendment PP (2026-12-24): expert use of Kimi-K2.5, DeepSeek-R1, GLM-5, GLM-5.3-Flash and MiniMax-M3, declared before it is measured
+
+**State.** The source-derived core now runs all 153 opened Kimi-K2.5 setups on vLLM (4-bit integer and NVFP4, B200 and B300). It assumes uniform expert use, 8 of 384. Median errors on TTFT/ITL/TPOT/throughput are 8.4/10.8/8.9/8.4, and the signed ITL error
+grows with the load, from about -3% at 4 users to about +30% at 64 on four B300s: the shape that Amendment MM found for Qwen3.5. The other four models have not been run on this core with these engines.
+
+**What is declared.** `routing_spread_stream.py`, unchanged in method, on each model's published weights (the 4-bit release where there is one), on the same 16 texts; the spread that `routing_spread_stream_fit.py` gives over 4 to 256 tokens is applied as it comes out to
+every setup of the model, whatever it does to the errors. A model whose layers transformers does not carry, or whose weights cannot be streamed here, keeps uniform use and is listed as such. No speed enters. The speeds of these setups are already open, so results are
+labelled after opening, no refit; on unopened setups the same numbers count as fixed beforehand. Expectation for Kimi-K2.5: the ITL error at 16 to 64 users falls by at least half.
