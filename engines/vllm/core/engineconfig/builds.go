@@ -49,6 +49,13 @@ const (
 	// BuildFlashInfer068 is the pin with FlashInfer's MXFP4 experts on compute capability 10 as v0.21.0 and before ran them
 	// (flashinfer-python 0.6.8.post1; v0.22.0 took 0.6.11.post2): their tuned configurations run no faster than the default.
 	BuildFlashInfer068 = "flashinfer-0.6.8"
+	// BuildGptOssV016 and BuildMiniMaxM2v016 are the pin with the layers of v0.16.0 and before, whose optimization levels leave
+	// fuse_allreduce_rms off (vllm/config/vllm.py OPTIMIZATION_LEVEL_02; v0.17.0 turns it on for tensor parallelism on
+	// Hopper and Blackwell): vLLM's own all-reduce, then the RMS norm. MiniMax-M2's also has BuildMiniMaxM2v022's layer.
+	BuildGptOssV016    = "gpt-oss-v0.16"
+	BuildMiniMaxM2v016 = "minimax-m2-v0.16"
+	// BuildMiniMaxM2v022QK is BuildMiniMaxM2v022 launched with pass_config.fuse_minimax_qk_norm: the q/k norm is the Lamport kernel.
+	BuildMiniMaxM2v022QK = "minimax-m2-v0.22-qk"
 )
 
 var builds = map[string]Build{
@@ -60,6 +67,9 @@ var builds = map[string]Build{
 	BuildTritonKernels36:     {Head: "2a69949bdadf0e8942b7a1619b229cb475beef20"},
 	BuildTritonKernels36v021: {Head: "ad7125a431e176d4161099480a66f0169609a690"},
 	BuildMiniMaxM3v024:       {Head: "93d8f834dd8acf33eb0e2a75b2711b628cb6e226"},
+	BuildGptOssV016:          {Head: "89a77b10846fd96273cce78d86d2556ea582d26e"},
+	BuildMiniMaxM2v016:       {Head: "89a77b10846fd96273cce78d86d2556ea582d26e"},
+	BuildMiniMaxM2v022QK:     {Head: "0decac0d96c42b49572498019f0a0e3600f50398"},
 	BuildFlashInfer068:       {Head: "ad7125a431e176d4161099480a66f0169609a690"},
 }
 

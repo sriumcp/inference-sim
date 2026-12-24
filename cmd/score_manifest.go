@@ -157,7 +157,13 @@ func (c *scoreCell) miniMaxM2BuildEntry(t *translation) (score.Entry, bool) {
 		return score.Entry{}, false
 	}
 	build := "minimax-m2-v0.25"
-	if min <= 22 {
+	_, qk := t.Engine[key]
+	switch {
+	case min <= 16:
+		build = "minimax-m2-v0.16"
+	case min <= 22 && qk:
+		return score.Entry{}, false // the cell states the q/k norm its launch turned on
+	case min <= 22:
 		build = "minimax-m2-v0.22"
 	}
 	t.Engine[key] = build
@@ -200,6 +206,33 @@ func (c *scoreCell) int4ExpertsEntry(t *translation) (score.Entry, bool) {
 		Source: "vLLM source by release: vllm/model_executor/layers/quantization/compressed_tensors/compressed_tensors_moe/compressed_tensors_moe_wna16_marlin.py use_flashinfer_mxint4_moe (v0.21.0, v0.22.0), vllm/model_executor/layers/fused_moe/experts/trtllm_mxint4_moe.py _supports_activation (v0.23.0, v0.24.0, v0.25.0)"}, true
 }
 
+// releaseExpertsEntry states the experts' backend where the run's release selected another than the pin does:
+// DeepSeek-V4's MXFP4 experts ran Marlin on Hopper until Humming came ahead of it after v0.25, and v0.17.0 ran
+// MiniMax-M2's block-FP8 experts on Triton on Blackwell. Both are what the servers' logs name.
+func (c *scoreCell) releaseExpertsEntry(t *translation) (score.Entry, bool) {
+	const key = "moe_backend"
+	v, h := score.Text(c.Version), score.Text(c.Hardware)
+	var maj, min int
+	if n, _ := fmt.Sscanf(v, "%d.%d.", &maj, &min); c.Engine != "vllm" || n != 2 || maj > 0 {
+		return score.Entry{}, false
+	}
+	if _, stated := t.Engine[key]; stated {
+		return score.Entry{}, false
+	}
+	hopper, backend := strings.HasPrefix(h, "h100") || strings.HasPrefix(h, "h200"), ""
+	switch {
+	case c.Model == "deepseek-v4-pro" && hopper && min <= 25:
+		backend = "marlin"
+	case c.Model == "minimax-m2.5" && !hopper && min == 17:
+		backend = "triton"
+	default:
+		return score.Entry{}, false
+	}
+	t.Engine[key] = backend
+	return score.Entry{Key: "engine.release_experts", Run: "v" + v, BLIS: backend, Knob: "scenario engine." + key, Class: score.ClassExpressed,
+		Source: "InferenceX server logs: [mxfp4.py] \"Using 'MARLIN' Mxfp4 MoE backend\" (v0.21.0, v0.25.1), [fp8.py] \"Using TRITON Fp8 MoE backend\" (v0.17.0)"}, true
+}
+
 // tritonKernelsEntry states the triton_kernels version of gpt-oss's experts where the run's release built another than the
 // pin's and launches it: compute capability 9 without Marlin (engineconfig.BuildTritonKernels36).
 func (c *scoreCell) tritonKernelsEntry(t *translation) (score.Entry, bool) {
@@ -207,7 +240,7 @@ func (c *scoreCell) tritonKernelsEntry(t *translation) (score.Entry, bool) {
 	build := "triton-kernels-v3.6.0"
 	v := score.Text(c.Version)
 	var maj, min int
-	if n, _ := fmt.Sscanf(v, "%d.%d.", &maj, &min); c.Engine != "vllm" || !strings.HasPrefix(c.Model, "gpt-oss") || n != 2 || maj > 0 || min < 18 || min > 21 {
+	if n, _ := fmt.Sscanf(v, "%d.%d.", &maj, &min); c.Engine != "vllm" || !strings.HasPrefix(c.Model, "gpt-oss") || n != 2 || maj > 0 || min > 21 {
 		return score.Entry{}, false
 	}
 	h := score.Text(c.Hardware)
@@ -216,7 +249,12 @@ func (c *scoreCell) tritonKernelsEntry(t *translation) (score.Entry, bool) {
 		return score.Entry{Key: "engine.flashinfer_experts", Run: "v" + v, BLIS: "flashinfer-0.6.8", Knob: "scenario engine." + key, Class: score.ClassExpressed,
 			Source: "vLLM source by release: requirements/cuda.txt flashinfer-python 0.6.8.post1 at v0.21.0, 0.6.11.post2 at v0.22.0"}, true
 	}
-	if !strings.HasPrefix(h, "h100") && !strings.HasPrefix(h, "h200") || score.Text(c.Env["VLLM_MXFP4_USE_MARLIN"]) == "1" {
+	if min <= 16 {
+		t.Engine[key] = "gpt-oss-v0.16"
+		return score.Entry{Key: "engine.allreduce_norm_fusion", Run: "v" + v, BLIS: "gpt-oss-v0.16", Knob: "scenario engine." + key, Class: score.ClassExpressed,
+			Source: "vLLM source by release: vllm/config/vllm.py OPTIMIZATION_LEVEL_02 fuse_allreduce_rms (False at v0.16.0, enable_allreduce_rms_fusion at v0.17.0)"}, true
+	}
+	if min < 18 || !strings.HasPrefix(h, "h100") && !strings.HasPrefix(h, "h200") || score.Text(c.Env["VLLM_MXFP4_USE_MARLIN"]) == "1" {
 		return score.Entry{}, false
 	}
 	if min >= 20 {
@@ -678,6 +716,9 @@ func (c *scoreCell) translateCell(list fields.FieldList, dir, core string) (*tra
 		t.Diff.Add(e)
 	}
 	if e, ok := c.miniMaxM3BuildEntry(t); ok {
+		t.Diff.Add(e)
+	}
+	if e, ok := c.releaseExpertsEntry(t); ok {
 		t.Diff.Add(e)
 	}
 	if e, ok := c.int4ExpertsEntry(t); ok {

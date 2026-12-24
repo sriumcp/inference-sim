@@ -47,8 +47,10 @@ for n in sorted(S, key=int):
     if m == "kimi-k2.5-nvfp4": s.setdefault("block_size", 32)   # FlashInfer MLA, the first choice of vLLM's cuda.py on capability 10.x, accepts 32 only
     g = (a.get("compilation_config") or {}).get("cudagraph_mode") if f == "vllm" else None
     if g: s["cudagraph_mode"] = g.split(".")[-1]
+    if f == "vllm" and ((a.get("compilation_config") or {}).get("pass_config") or {}).get("fuse_minimax_qk_norm"): s["vllm_build"] = "minimax-m2-v0.22-qk"
     b = (a.get("attention_config") or {}).get("backend") if f == "vllm" else None
-    if b: s["attention_backend"] = b
+    if b: s["attention_backend"] = b.split(".")[-1]
+    if s.get("attention_backend"): s["attention_backend"] = s["attention_backend"].split(".")[-1]
     y = dict(id=i, model=m, engine=f, version=v, hardware=x["hardware"], gpus_per_node=8, tp=tp, dp=dp, enable_expert_parallel=ep,
              isl=c["isl"], osl=c["osl"], concurrency=c["conc"], num_prompts=10 * c["conc"], range_ratio=0.8, seed=0, lengths="numpy-legacy",
              warmup="none", gpus=tp * dp, settings=s, env={"VLLM_MXFP4_USE_MARLIN": "1"} if m == "gpt-oss-120b" and x["hardware"] in ("h100", "h200") else {},

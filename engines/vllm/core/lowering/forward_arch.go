@@ -136,12 +136,29 @@ func gptOssLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	entry(i, plan.RoleKVWrite, rowKVWrite, plan.PrimitiveShape{KVHeads: hk, HeadDim: d, Format: bf16Format}, false, false)
 	entry(i, plan.RoleAttention, f.defaultAttention(), plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d, Window: att.Window, Dtype: plan.DtypeBF16}, false, false)
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: H, K: hq * d, Format: bf16Format}, false, false)
-	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
+	f.allReduceNorm(i, H)
 	entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: H, Format: bf16Format}, false, false)
 	entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: mxfp4Format, Heads: library}, false, false)
-	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
+	f.allReduceNorm(i, H)
 	return nil
 }
+
+// allReduceNorm is a residual all-reduce and the RMS norm after it: one FlashInfer call, or, in a release whose
+// optimization levels leave fuse_allreduce_rms off (engineconfig.BuildGptOssV016), vLLM's own all-reduce, then the norm.
+func (f *forwardBuilder) allReduceNorm(layer, h int) {
+	switch f.eng.VLLMBuild {
+	case engineconfig.BuildGptOssV016, engineconfig.BuildMiniMaxM2v016:
+		f.entry(layer, plan.RoleAllReduce, rowCustomAR, plan.PrimitiveShape{N: h}, true, false)
+		f.entry(layer, plan.RoleTokenStream, rowInductor, plan.PrimitiveShape{N: h, K: 2 * h * bf16Bytes, M: 2 * h * bf16Bytes, Heads: rmsNormOps}, false, false)
+	default:
+		f.entry(layer, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: h}, true, false)
+	}
+}
+
+const (
+	bf16Bytes  = 2
+	rmsNormOps = 5 // an RMS norm's CUDA-core operations per element (square, sum, scale, weight, add)
+)
 
 // oaiLibrary states, in the matmul_ogs experts' Shape.Heads, a build's triton_kernels v3.6.0 in place of the pin's v3.5.1
 // (op/forward/experts OAILibrary36) and with it the second routing of v0.20 and v0.21 (OAILibrary36Rebuild).
@@ -216,7 +233,7 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	}
 	entry(i, plan.RoleLinear, qkvRow, plan.PrimitiveShape{N: (hq + 2*hk) * d, K: H, Format: linearFormat}, false, false)
 	qkNorm := rowLamportQK
-	if f.eng.VLLMBuild == engineconfig.BuildMiniMaxM2v022 {
+	if b := f.eng.VLLMBuild; b == engineconfig.BuildMiniMaxM2v022 || b == engineconfig.BuildMiniMaxM2v016 {
 		qkNorm = rowTritonEW // the variances cross vLLM's own all-reduce between two Inductor kernels
 	}
 	entry(i, plan.RoleQKNorm, qkNorm, plan.PrimitiveShape{N: (hq + hk) * d}, true, false)
@@ -230,10 +247,10 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	entry(i, plan.RoleKVWrite, rowKVWrite, plan.PrimitiveShape{KVHeads: hk, HeadDim: d, Format: cache}, false, false)
 	entry(i, plan.RoleAttention, attRow, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d, Window: att.Window, Dtype: cacheDtype}, false, false)
 	entry(i, plan.RoleLinear, oRow, plan.PrimitiveShape{N: H, K: hq * d, Format: linearFormat}, false, false)
-	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
+	f.allReduceNorm(i, H)
 	gateMax, gateAbove := fp32GateMaxTokensSM90, 0
 	switch f.eng.VLLMBuild { // F.linear over fp32 weights in place of the bf16x3 kernel (engineconfig/builds.go)
-	case engineconfig.BuildMiniMaxM2v022:
+	case engineconfig.BuildMiniMaxM2v022, engineconfig.BuildMiniMaxM2v016, engineconfig.BuildMiniMaxM2v022QK:
 		gateMax, gateAbove = 0, gateAboveLinear
 	case engineconfig.BuildMiniMaxM2v025:
 		gateMax, gateAbove = 32, gateAboveLinear
@@ -241,7 +258,7 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	entry(i, plan.RoleGateFP32, rowFP32Router, plan.PrimitiveShape{M: gateMax, N: router.N, K: H, Heads: gateAbove, Format: fp32Format}, false, false)
 	entry(i, plan.RoleExperts, experts, plan.PrimitiveShape{M: ex.TopK, N: expertN, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: expertFormat,
 		Heads: routerSigmoidBias, KVHeads: f.ep, HeadDim: actQuant}, false, false)
-	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
+	f.allReduceNorm(i, H)
 	if f.eagerMin > 0 {
 		// The layer's opaque custom ops run their Python bodies only in an eager step (padded tokens above
 		// the capture ceiling); csa's eager-host role prices the counts on the step's host channel.
@@ -421,8 +438,13 @@ func (f *forwardBuilder) defaultAttention() forwardRow {
 	return rowFA3
 }
 
-// tritonActQuantFused is op/forward/experts ActQuantFused (the plan has no field for it).
-const tritonActQuantFused = 1
+// tritonActQuantFused and tritonUntuned are op/forward/experts ActQuantFused and AlwaysAlignedUntuned (the plan has no
+// field for them). The second is v0.17.0's Triton experts under expert parallelism on Blackwell: aligned blocks, two
+// launches for the activation, and no tuned configuration file for the device ("Using default MoE config").
+const (
+	tritonActQuantFused = 1
+	tritonUntuned       = 3
+)
 
 // tritonActQuant is the Triton experts entry's activation-quant mode (Shape.HeadDim, op/forward/experts
 // ActQuantFused): fused when DeepGEMM's E8M0 scales are not in use. is_deep_gemm_e8m0_used
@@ -433,6 +455,9 @@ const tritonActQuantFused = 1
 func (f *forwardBuilder) tritonActQuant(experts forwardRow) (int, error) {
 	if experts != rowTritonMoE {
 		return 0, nil
+	}
+	if computeCapability10(f.arch) && f.ep > 1 {
+		return tritonUntuned, nil
 	}
 	dg, err := envOn("VLLM_USE_DEEP_GEMM", f.eng.UseDeepGEMM)
 	if err != nil {
@@ -485,6 +510,9 @@ func minimaxExperts(f *forwardBuilder, n int) (forwardRow, int, error) {
 			return rowTRTLLMMoE, n, nil
 		}
 		return rowTRTLLMMoE, n / f.tp, nil
+	}
+	if computeCapability10(f.arch) && b == "triton" && f.ep > 1 {
+		return rowTritonMoE, n, nil // v0.17.0 on Blackwell
 	}
 	if f.ep > 1 {
 		if b != "" && b != "auto" && b != "flashinfer_cutlass" {

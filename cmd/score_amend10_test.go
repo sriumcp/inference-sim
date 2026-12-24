@@ -203,7 +203,7 @@ func TestScore_TritonKernelsFollowTheRunRelease(t *testing.T) {
 		version, hardware, marlin string
 		want                      string
 	}{
-		{"0.16.0", "h200", "", ""}, {"0.18.0", "h200", "", "triton-kernels-v3.6.0"}, {"0.21.0", "h100", "", "triton-kernels-v3.6.0-rebuild"}, {"0.22.0", "h200", "", ""},
+		{"0.16.0", "h200", "", "gpt-oss-v0.16"}, {"0.15.1", "h100", "1", "gpt-oss-v0.16"}, {"0.15.1", "b200", "", "flashinfer-0.6.8"}, {"0.17.0", "h200", "", ""}, {"0.18.0", "h200", "", "triton-kernels-v3.6.0"}, {"0.21.0", "h100", "", "triton-kernels-v3.6.0-rebuild"}, {"0.22.0", "h200", "", ""},
 		{"0.20.2", "h200", "1", ""}, {"0.21.0", "b200", "", "flashinfer-0.6.8"}, {"0.21.0", "b300", "", "flashinfer-0.6.8"}, {"0.22.0", "b200", "", ""},
 	} {
 		c := a1Cell(nil)
@@ -222,7 +222,7 @@ func TestScore_TritonKernelsFollowTheRunRelease(t *testing.T) {
 // release's layer, and for a later release, or another model, it states no build.
 func TestScore_MiniMaxLayerFollowsTheRunRelease(t *testing.T) {
 	for _, tc := range []struct{ model, version, want string }{
-		{"minimax-m2.5", "0.21.0", "minimax-m2-v0.22"}, {"minimax-m2.5", "0.22.1", "minimax-m2-v0.22"},
+		{"minimax-m2.5", "0.16.0", "minimax-m2-v0.16"}, {"minimax-m2.5", "0.21.0", "minimax-m2-v0.22"}, {"minimax-m2.5", "0.22.1", "minimax-m2-v0.22"},
 		{"minimax-m2.5", "0.23.0", "minimax-m2-v0.25"}, {"minimax-m2.5", "0.25.0", "minimax-m2-v0.25"},
 		{"minimax-m2.5", "0.26.0", ""}, {"minimax-m2.5", "0.35.0", ""}, {"gpt-oss-120b", "0.21.0", ""},
 	} {
