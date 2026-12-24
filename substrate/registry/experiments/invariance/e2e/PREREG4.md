@@ -508,3 +508,6 @@ spread over the curve from 4 to 256 tokens). Whatever value comes out replaces 0
 
 Correction before any result: 8 sampled answers instead of 12 (the generator's memory), and, in the same pass, 8 greedy answers of 1,024 tokens to InferenceX's own prompts, whose 0.20 came from the same
 short window. If the greedy value moves, InferenceX's gpt-oss-120b rows are rescored with it, after opening; the sealed numbers stand as they are.
+
+**Result** (`routing_spread_full.py`). Sampled answers, 1,024 tokens: **0.44** (0.35 over the first 192 tokens, 0.42, then 0.45). InferenceX's greedy text: 0.18 at every position, against the 0.20 in use, so
+nothing changes there. ConfigIQ's rows are rescored with 0.44, after opening.
