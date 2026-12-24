@@ -741,6 +741,14 @@ func expertsKernel(a *config.ServerArgs, g *model.Graph, chip *hardware.Chip, no
 			return plan.KernelImpl{}, "", &NotLowered{Name: "moe_runner_backend=" + a.MoeRunnerBackend + " on " + string(g.Global.WeightDType) + " experts", Issue: issueLower}
 		}
 		return plan.ExpertsTriton, plan.RoutingSeparate, nil
+	case "deep_gemm":
+		// DeepGEMM's masked grouped GEMMs on block-FP8 experts (layers/moe/moe_runner/deep_gemm.py) after SGLang's own
+		// top-k. On SM90 the registry's block-FP8 grouped ramp is measured on DeepGEMM, vLLM's kernel there, so the plan
+		// names no kernel and the experts are priced by their weight format; the substrate has no such ramp elsewhere.
+		if major, _ := chip.CapabilityMajor(); routedExpertsDType(g) == model.DTypeFP8 && major == 9 {
+			return plan.KernelImpl{}, plan.RoutingSeparate, nil
+		}
+		return plan.KernelImpl{}, "", &NotLowered{Name: "moe_runner_backend=deep_gemm on " + string(routedExpertsDType(g)) + " experts on compute capability " + chip.ComputeCapability, Issue: issueLower}
 	case "flashinfer_trtllm":
 		// FlashInfer's TRT-LLM monolithic MoE (layers/moe/moe_runner/flashinfer_trtllm.py): router logits
 		// in, expert selection inside the kernel. The substrate prices it where the plan names no experts
@@ -785,7 +793,9 @@ func expertsKernel(a *config.ServerArgs, g *model.Graph, chip *hardware.Chip, no
 		//     both Nemotron-3-Super checkpoints the oracle reads (revisions 2dc98e2a, ff433f54). ASSUMED for the
 		//     other Nemotron-H checkpoints; were it false, SGLang's own top-k would be a launch of its own.
 		switch textArchitecture(g) {
-		case "DeepseekV3ForCausalLM", "GlmMoeDsaForCausalLM", "NemotronHForCausalLM":
+		//   - Glm5NextForConditionalGeneration: models/glm5_next.py builds DeepseekV2MoE, whose routing method is
+		//     DeepSeekV3 with a grouped top-k, a correction bias and norm_topk_prob true (deepseek_v2.py:780-850).
+		case "DeepseekV3ForCausalLM", "GlmMoeDsaForCausalLM", "NemotronHForCausalLM", "Glm5NextForConditionalGeneration":
 			return plan.KernelImpl{}, plan.RoutingFused, nil
 		case "DeepseekV4ForCausalLM", "DeepseekV41ForCausalLM":
 			return plan.KernelImpl{}, plan.RoutingSeparate, nil

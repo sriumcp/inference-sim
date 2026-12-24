@@ -393,3 +393,21 @@ parallelism; 6 with a FlashInfer linear-attention prefill, a per-path state cap 
 **Claims,** median |error| over the 67, for `pct`: E1 output throughput per GPU below 15%; E2 median interactivity below 20%; E3 median TTFT below 30%;
 E4 `pct` has a lower median TTFT error than `pc`. Nothing about SGLang's agentic runs has been compared with BLIS before, and SGLang prefill of this model
 was about 2x too fast on H100 and H200, so E3 is a real risk.
+
+**After opening set C (sealed result, reported as it stands).** 67 runs, `pct`: throughput 4.7% (E1 holds), interactivity 14.1% (E2 holds), TTFT 49.0% and late
+(E3 fails), and `pc` is better at 17.6% (E4 fails). Source gives the reason: SGLang v0.5.22 added `entrypoints/openai/parallel_prompt_encode.py` (absent in v0.5.21, 404
+at that tag), which cuts a long prompt at message boundaries and encodes the pieces on all cores. The same 20 B200 setups were run on v0.5.21 and on v0.5.22, and measured
+median TTFT drops by 141 ms (103 to 253) between them. So a one-thread price is right only before v0.5.22. By version, `pc` against `pct`: v0.5.22 5.9% against 86.6%; v0.5.21
+26.3% (early) against 29.8% (late); v0.5.19 16.7% against 51.7%. On v0.5.21 the gap is half of our one-thread price, so the B200 hosts' cores encode about twice as fast as the 2.1 GHz core we timed.
+
+## Amendment FF (2026-12-24): set D, agentic SGLang on six GPUs, declared before any speed value is read
+
+**Runs.** 110 InferenceX records of GLM-5.3-Flash (`cells_agentic_d.json`), 7 to 23 December: H100, H200, B200, B300, GB200 NVL72, GB300, fp8 and nvfp4, SGLang v0.5.22 to v1.0.1 and
+nightlies, 1 to 48 sessions. 55 distinct setups. Client inputs of amendment CC. **Left out from settings alone:** 16 B300 records with a cap on recurrent states per path and
+a replayed recurrent state for drafts, neither of which BLIS has.
+**New code, from source alone:** the lowering of `Glm5NextForConditionalGeneration` (Kimi delta attention, pooled sparse MLA, hyper-connections) for SGLang; no speed of this model has been
+read for any engine. No constant is new or refitted.
+**Tokenizer.** Every image is v0.5.22 or later, so prompts are encoded in parallel: the registry's price (0.35 us/token) stands, the one-thread price does not apply.
+**Settings BLIS does not have, left at its default:** as in EE.
+**Claims,** median |error| over the 110: F1 throughput per GPU below 15%; F2 median interactivity below 20%; F3 median TTFT below 30%; F4 throughput below 20% on each of the six GPUs.
+31 setups were run more than once (dates and images differ); the spread among repeats is reported beside the errors as the noise floor.

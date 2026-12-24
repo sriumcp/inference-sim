@@ -1,0 +1,39 @@
+kind: Scenario
+name: ag450092
+model: glm-5.3-flash
+engine:
+  kind: sglang
+cluster:
+  hardware: b200
+  nodes: 1
+  gpus_per_node: 8
+coefficients:
+- cost-model-primitives
+- cost-model-collectives
+- cost-model-host-overheads
+- cost-model-attention
+- cost-model-recurrent
+- cost-model-memory
+- cost-model-fabric
+---
+kind: Deployment
+name: ag450092
+pools:
+- role: colocated
+  nodes: 1
+  parallel:
+    tp: 8
+    pp: 1
+    dp: 1
+  engine:
+    dsa_decode_backend: trtllm
+    dsa_prefill_backend: trtllm
+    hybrid_cache_checkpoints_level: 3
+    kv_cache_dtype: fp8_e4m3
+    mamba_full_memory_ratio: 0.9
+    mamba_radix_cache_strategy: extra_buffer
+    moe_runner_backend: flashinfer_trtllm
+    speculative_algorithm: EAGLE
+    speculative_eagle_topk: 1
+    speculative_num_draft_tokens: 6
+    speculative_num_steps: 5

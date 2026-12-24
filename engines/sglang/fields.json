@@ -18805,7 +18805,8 @@
       "name": "cuda_graph_backend_prefill",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "cuda_graph_backend_prefill"
       },
       "status": "not_modelled",
       "evidence": {

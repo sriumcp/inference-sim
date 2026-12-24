@@ -20,11 +20,15 @@ func (r *resolver) handleCudaGraphConfig() {
 	r.applyCudaGraphDisaggregationRoles()
 }
 
-// parseCudaGraphConfig is parse_cuda_graph_config (cuda_graph_hook.py:32-101). None of the
-// per-phase flags it reads is accepted, so the configuration is the default and nothing is
-// locked.
+// parseCudaGraphConfig is parse_cuda_graph_config (cuda_graph_hook.py:32-101). Of the per-phase flags it
+// reads, cuda_graph_backend_prefill is accepted; a stated one replaces the default and is locked (:70-71).
 func (r *resolver) parseCudaGraphConfig() {
-	r.declare("_parse_cuda_graph_config", "cuda_graph_config", defaultCudaGraphConfig())
+	cg := defaultCudaGraphConfig()
+	if b := r.cfg.CudaGraphBackendPrefill; b != nil {
+		cg = cg.withPhase("prefill", func(p *PhaseConfig) { p.Backend = *b })
+		r.cgLocked[[2]string{"prefill", "backend"}] = true
+	}
+	r.declare("_parse_cuda_graph_config", "cuda_graph_config", cg)
 }
 
 // applyCudaGraphCompatibility is apply_cuda_graph_compatibility (cuda_graph_hook.py:136-167@c4af57ff).

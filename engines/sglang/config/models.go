@@ -42,6 +42,10 @@ func (r *resolver) handleModelSpecificAdjustments() {
 	switch {
 	case deepseekFamily[r.model.Architecture]:
 		r.deepseekFamilyOverrides()
+		if r.model.Architecture == glm5NextArch {
+			r.glm5NextOverrides()
+			r.handleMambaRadixCache()
+		}
 	case r.isDeepseekV4():
 		r.deepseekV4Overrides()
 		r.applyDeepseekV4Defaults()

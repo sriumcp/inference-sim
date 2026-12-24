@@ -105,6 +105,9 @@ func TestTheEnginesShardingRulesAreWhatTheGraphsStated(t *testing.T) {
 		if _, ok := archTable[g.Global.Architecture]; !ok && !drafterArchitectures[g.Global.Architecture] {
 			continue
 		}
+		if g.Global.Architecture == "Glm5NextForConditionalGeneration" {
+			continue // the oracle's rows are vLLM's markings, "" on the KDA and mHC nodes; SGLang's own are in glm5_next_test.go
+		}
 		checks[name] = shardingChecks(name, g)
 		names = append(names, name)
 	}

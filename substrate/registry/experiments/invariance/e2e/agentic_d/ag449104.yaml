@@ -1,0 +1,42 @@
+kind: Scenario
+name: ag449104
+model: glm-5.3-flash
+engine:
+  kind: sglang
+cluster:
+  hardware: h200
+  nodes: 1
+  gpus_per_node: 8
+coefficients:
+- cost-model-primitives
+- cost-model-collectives
+- cost-model-host-overheads
+- cost-model-attention
+- cost-model-recurrent
+- cost-model-memory
+- cost-model-fabric
+---
+kind: Deployment
+name: ag449104
+pools:
+- role: colocated
+  nodes: 1
+  parallel:
+    tp: 8
+    pp: 1
+    dp: 1
+    enable_expert_parallel: true
+  engine:
+    cuda_graph_backend_prefill: disabled
+    dsa_decode_backend: tilelang
+    dsa_prefill_backend: tilelang
+    hybrid_cache_checkpoints_level: 3
+    kv_cache_dtype: bfloat16
+    mamba_full_memory_ratio: 0.9
+    mamba_radix_cache_strategy: extra_buffer
+    mem_fraction_static: 0.75
+    moe_runner_backend: deep_gemm
+    speculative_algorithm: EAGLE
+    speculative_eagle_topk: 1
+    speculative_num_draft_tokens: 6
+    speculative_num_steps: 5

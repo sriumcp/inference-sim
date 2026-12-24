@@ -94,6 +94,30 @@ var decoderTPByArch = map[string]map[string]plan.TPLayout{
 		"GEMM/routed_expert_down_proj": "replicated",
 		"GEMM/routed_expert_up_proj":   "replicated",
 	},
+	// GLM-5.3-Flash (models/glm5_next.py@c4af57ff). Glm5NextLinearAttention (:353-600) shards the Kimi delta
+	// attention's heads: qkv, f_b, b and g_b are column-parallel, the low-rank f_a and g_a whole on every rank, o_proj
+	// row-parallel with its sum reduced after the mixer. The hyper-connection mixing (MHCState), the low-rank query and
+	// latent down-projection and the pooled index's scorer (layers/attention/dsa) run whole on every rank.
+	"Glm5NextForConditionalGeneration": {
+		"Elementwise/hc_attn_mix":          "replicated",
+		"Elementwise/hc_ffn_mix":           "replicated",
+		"Elementwise/index_k_norm":         "replicated",
+		"Elementwise/index_kpool_compress": "replicated",
+		"Elementwise/mtp_shared_head_norm": "replicated",
+		"GEMM/hc_attn_fn":                  "replicated",
+		"GEMM/hc_ffn_fn":                   "replicated",
+		"GEMM/index_head_gate_proj":        "replicated",
+		"GEMM/index_kpool_compress_gate":   "replicated",
+		"GEMM/kda_b_proj":                  "column",
+		"GEMM/kda_f_a_proj":                "replicated",
+		"GEMM/kda_f_b_proj":                "column",
+		"GEMM/kda_g_a_proj":                "replicated",
+		"GEMM/kda_g_b_proj":                "column",
+		"GEMM/kda_k_proj":                  "column",
+		"GEMM/kda_o_proj":                  "row",
+		"GEMM/kda_q_proj":                  "column",
+		"GEMM/kda_v_proj":                  "column",
+	},
 	"DeepseekV4ForCausalLM": {
 		"Elementwise/compressor_compress":             "replicated",
 		"Elementwise/compressor_compress_store":       "replicated",
@@ -254,6 +278,11 @@ var collectiveEmitByArch = map[string]map[string]emitCondition{
 	// partial sums are all-reduced over the tensor-parallel group after the mixer, in a layer without routed
 	// experts of a model with them.
 	"NemotronHForCausalLM": {
+		"layer|false|true|AllReduce|mixer_out": "tensor_parallel",
+	},
+	// GLM-5.3-Flash's first three layers are Kimi delta attention over a dense MLP; the attention output is built
+	// with reduce_results=False and all-reduced after the mixer (models/glm5_next.py:785-850@c4af57ff).
+	"Glm5NextForConditionalGeneration": {
 		"layer|false|true|AllReduce|mixer_out": "tensor_parallel",
 	},
 	"DeepseekV4ForCausalLM": {

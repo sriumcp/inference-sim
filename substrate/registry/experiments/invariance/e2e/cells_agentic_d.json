@@ -1,0 +1,1105 @@
+{
+ "model": "GLM-5.3-Flash",
+ "cells": [
+  {
+   "id": "448981",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v0.5.23-cu130@sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f",
+   "precision": "fp8",
+   "date": "2026-12-07",
+   "concurrency": 16,
+   "replay": "448981"
+  },
+  {
+   "id": "448982",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v0.5.23-cu130@sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f",
+   "precision": "fp8",
+   "date": "2026-12-07",
+   "concurrency": 1,
+   "replay": "448982"
+  },
+  {
+   "id": "448983",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v0.5.23-cu130@sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f",
+   "precision": "fp8",
+   "date": "2026-12-07",
+   "concurrency": 24,
+   "replay": "448983"
+  },
+  {
+   "id": "448984",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v0.5.23-cu130@sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f",
+   "precision": "fp8",
+   "date": "2026-12-07",
+   "concurrency": 32,
+   "replay": "448984"
+  },
+  {
+   "id": "448987",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v0.5.23-cu130@sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f",
+   "precision": "fp8",
+   "date": "2026-12-07",
+   "concurrency": 4,
+   "replay": "448987"
+  },
+  {
+   "id": "448988",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v0.5.23-cu130@sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f",
+   "precision": "fp8",
+   "date": "2026-12-07",
+   "concurrency": 8,
+   "replay": "448988"
+  },
+  {
+   "id": "449071",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97",
+   "precision": "fp8",
+   "date": "2026-12-08",
+   "concurrency": 12,
+   "replay": "449071"
+  },
+  {
+   "id": "449072",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97",
+   "precision": "fp8",
+   "date": "2026-12-08",
+   "concurrency": 16,
+   "replay": "449072"
+  },
+  {
+   "id": "449073",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97",
+   "precision": "fp8",
+   "date": "2026-12-08",
+   "concurrency": 1,
+   "replay": "449073"
+  },
+  {
+   "id": "449076",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97",
+   "precision": "fp8",
+   "date": "2026-12-08",
+   "concurrency": 4,
+   "replay": "449076"
+  },
+  {
+   "id": "449077",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97",
+   "precision": "fp8",
+   "date": "2026-12-08",
+   "concurrency": 8,
+   "replay": "449077"
+  },
+  {
+   "id": "449095",
+   "role": "heldout",
+   "hardware": "h200",
+   "image": "lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97",
+   "precision": "fp8",
+   "date": "2026-12-08",
+   "concurrency": 10,
+   "replay": "449095"
+  },
+  {
+   "id": "449096",
+   "role": "heldout",
+   "hardware": "h200",
+   "image": "lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97",
+   "precision": "fp8",
+   "date": "2026-12-08",
+   "concurrency": 12,
+   "replay": "449096"
+  },
+  {
+   "id": "449097",
+   "role": "heldout",
+   "hardware": "h200",
+   "image": "lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97",
+   "precision": "fp8",
+   "date": "2026-12-08",
+   "concurrency": 14,
+   "replay": "449097"
+  },
+  {
+   "id": "449098",
+   "role": "heldout",
+   "hardware": "h200",
+   "image": "lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97",
+   "precision": "fp8",
+   "date": "2026-12-08",
+   "concurrency": 16,
+   "replay": "449098"
+  },
+  {
+   "id": "449102",
+   "role": "heldout",
+   "hardware": "h200",
+   "image": "lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97",
+   "precision": "fp8",
+   "date": "2026-12-08",
+   "concurrency": 2,
+   "replay": "449102"
+  },
+  {
+   "id": "449104",
+   "role": "heldout",
+   "hardware": "h200",
+   "image": "lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97",
+   "precision": "fp8",
+   "date": "2026-12-08",
+   "concurrency": 4,
+   "replay": "449104"
+  },
+  {
+   "id": "449105",
+   "role": "heldout",
+   "hardware": "h200",
+   "image": "lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97",
+   "precision": "fp8",
+   "date": "2026-12-08",
+   "concurrency": 8,
+   "replay": "449105"
+  },
+  {
+   "id": "449132",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97",
+   "precision": "fp4",
+   "date": "2026-12-08",
+   "concurrency": 12,
+   "replay": "449132"
+  },
+  {
+   "id": "449133",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97",
+   "precision": "fp4",
+   "date": "2026-12-08",
+   "concurrency": 16,
+   "replay": "449133"
+  },
+  {
+   "id": "449134",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97",
+   "precision": "fp4",
+   "date": "2026-12-08",
+   "concurrency": 1,
+   "replay": "449134"
+  },
+  {
+   "id": "449139",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97",
+   "precision": "fp4",
+   "date": "2026-12-08",
+   "concurrency": 4,
+   "replay": "449139"
+  },
+  {
+   "id": "449140",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97",
+   "precision": "fp4",
+   "date": "2026-12-08",
+   "concurrency": 8,
+   "replay": "449140"
+  },
+  {
+   "id": "449206",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261208-51d9f3de@sha256:2aaf49451ca80e4eb8f62a7e94486f65d13b8ccb71b8971e3f08193b669caafe",
+   "precision": "fp8",
+   "date": "2026-12-09",
+   "concurrency": 12,
+   "replay": "449071"
+  },
+  {
+   "id": "449207",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261208-51d9f3de@sha256:2aaf49451ca80e4eb8f62a7e94486f65d13b8ccb71b8971e3f08193b669caafe",
+   "precision": "fp8",
+   "date": "2026-12-09",
+   "concurrency": 16,
+   "replay": "449072"
+  },
+  {
+   "id": "449208",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261208-51d9f3de@sha256:2aaf49451ca80e4eb8f62a7e94486f65d13b8ccb71b8971e3f08193b669caafe",
+   "precision": "fp8",
+   "date": "2026-12-09",
+   "concurrency": 1,
+   "replay": "449073"
+  },
+  {
+   "id": "449211",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261208-51d9f3de@sha256:2aaf49451ca80e4eb8f62a7e94486f65d13b8ccb71b8971e3f08193b669caafe",
+   "precision": "fp8",
+   "date": "2026-12-09",
+   "concurrency": 4,
+   "replay": "449076"
+  },
+  {
+   "id": "449212",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261208-51d9f3de@sha256:2aaf49451ca80e4eb8f62a7e94486f65d13b8ccb71b8971e3f08193b669caafe",
+   "precision": "fp8",
+   "date": "2026-12-09",
+   "concurrency": 8,
+   "replay": "449077"
+  },
+  {
+   "id": "449213",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261208-51d9f3de@sha256:2aaf49451ca80e4eb8f62a7e94486f65d13b8ccb71b8971e3f08193b669caafe",
+   "precision": "fp4",
+   "date": "2026-12-09",
+   "concurrency": 12,
+   "replay": "449132"
+  },
+  {
+   "id": "449214",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261208-51d9f3de@sha256:2aaf49451ca80e4eb8f62a7e94486f65d13b8ccb71b8971e3f08193b669caafe",
+   "precision": "fp4",
+   "date": "2026-12-09",
+   "concurrency": 16,
+   "replay": "449133"
+  },
+  {
+   "id": "449215",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261208-51d9f3de@sha256:2aaf49451ca80e4eb8f62a7e94486f65d13b8ccb71b8971e3f08193b669caafe",
+   "precision": "fp4",
+   "date": "2026-12-09",
+   "concurrency": 1,
+   "replay": "449134"
+  },
+  {
+   "id": "449220",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261208-51d9f3de@sha256:2aaf49451ca80e4eb8f62a7e94486f65d13b8ccb71b8971e3f08193b669caafe",
+   "precision": "fp4",
+   "date": "2026-12-09",
+   "concurrency": 4,
+   "replay": "449139"
+  },
+  {
+   "id": "449221",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261208-51d9f3de@sha256:2aaf49451ca80e4eb8f62a7e94486f65d13b8ccb71b8971e3f08193b669caafe",
+   "precision": "fp4",
+   "date": "2026-12-09",
+   "concurrency": 8,
+   "replay": "449140"
+  },
+  {
+   "id": "449258",
+   "role": "heldout",
+   "hardware": "h100",
+   "image": "lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97",
+   "precision": "fp8",
+   "date": "2026-12-09",
+   "concurrency": 1,
+   "replay": "449258"
+  },
+  {
+   "id": "449259",
+   "role": "heldout",
+   "hardware": "h100",
+   "image": "lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97",
+   "precision": "fp8",
+   "date": "2026-12-09",
+   "concurrency": 2,
+   "replay": "449259"
+  },
+  {
+   "id": "449386",
+   "role": "heldout",
+   "hardware": "h100",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261210-3079fec2@sha256:ac1d812d2a2d39b82344a196f9cdf6bd2502f4a9d0efd641eab59ef50e085709",
+   "precision": "fp8",
+   "date": "2026-12-11",
+   "concurrency": 1,
+   "replay": "449258"
+  },
+  {
+   "id": "449387",
+   "role": "heldout",
+   "hardware": "h100",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261210-3079fec2@sha256:ac1d812d2a2d39b82344a196f9cdf6bd2502f4a9d0efd641eab59ef50e085709",
+   "precision": "fp8",
+   "date": "2026-12-11",
+   "concurrency": 2,
+   "replay": "449259"
+  },
+  {
+   "id": "449835",
+   "role": "heldout",
+   "hardware": "h200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-18",
+   "concurrency": 10,
+   "replay": "449095"
+  },
+  {
+   "id": "449836",
+   "role": "heldout",
+   "hardware": "h200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-18",
+   "concurrency": 12,
+   "replay": "449096"
+  },
+  {
+   "id": "449837",
+   "role": "heldout",
+   "hardware": "h200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-18",
+   "concurrency": 14,
+   "replay": "449097"
+  },
+  {
+   "id": "449838",
+   "role": "heldout",
+   "hardware": "h200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-18",
+   "concurrency": 16,
+   "replay": "449098"
+  },
+  {
+   "id": "449842",
+   "role": "heldout",
+   "hardware": "h200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-18",
+   "concurrency": 2,
+   "replay": "449102"
+  },
+  {
+   "id": "449844",
+   "role": "heldout",
+   "hardware": "h200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-18",
+   "concurrency": 4,
+   "replay": "449104"
+  },
+  {
+   "id": "449845",
+   "role": "heldout",
+   "hardware": "h200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-18",
+   "concurrency": 8,
+   "replay": "449105"
+  },
+  {
+   "id": "449983",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-19",
+   "concurrency": 12,
+   "replay": "449071"
+  },
+  {
+   "id": "449984",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-19",
+   "concurrency": 16,
+   "replay": "449072"
+  },
+  {
+   "id": "449985",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-19",
+   "concurrency": 1,
+   "replay": "449073"
+  },
+  {
+   "id": "449988",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-19",
+   "concurrency": 4,
+   "replay": "449076"
+  },
+  {
+   "id": "449989",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-19",
+   "concurrency": 8,
+   "replay": "449077"
+  },
+  {
+   "id": "450051",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp4",
+   "date": "2026-12-20",
+   "concurrency": 16,
+   "replay": "450051"
+  },
+  {
+   "id": "450052",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp4",
+   "date": "2026-12-20",
+   "concurrency": 1,
+   "replay": "450052"
+  },
+  {
+   "id": "450053",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp4",
+   "date": "2026-12-20",
+   "concurrency": 24,
+   "replay": "450053"
+  },
+  {
+   "id": "450054",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp4",
+   "date": "2026-12-20",
+   "concurrency": 32,
+   "replay": "450054"
+  },
+  {
+   "id": "450057",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp4",
+   "date": "2026-12-20",
+   "concurrency": 4,
+   "replay": "450057"
+  },
+  {
+   "id": "450058",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp4",
+   "date": "2026-12-20",
+   "concurrency": 8,
+   "replay": "450058"
+  },
+  {
+   "id": "450089",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp8",
+   "date": "2026-12-21",
+   "concurrency": 16,
+   "replay": "450089"
+  },
+  {
+   "id": "450090",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp8",
+   "date": "2026-12-21",
+   "concurrency": 1,
+   "replay": "450090"
+  },
+  {
+   "id": "450091",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp8",
+   "date": "2026-12-21",
+   "concurrency": 24,
+   "replay": "450091"
+  },
+  {
+   "id": "450092",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp8",
+   "date": "2026-12-21",
+   "concurrency": 32,
+   "replay": "450092"
+  },
+  {
+   "id": "450095",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp8",
+   "date": "2026-12-21",
+   "concurrency": 4,
+   "replay": "450095"
+  },
+  {
+   "id": "450096",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp8",
+   "date": "2026-12-21",
+   "concurrency": 8,
+   "replay": "450096"
+  },
+  {
+   "id": "450339",
+   "role": "heldout",
+   "hardware": "h200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 10,
+   "replay": "449095"
+  },
+  {
+   "id": "450340",
+   "role": "heldout",
+   "hardware": "h200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 12,
+   "replay": "449096"
+  },
+  {
+   "id": "450341",
+   "role": "heldout",
+   "hardware": "h200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 14,
+   "replay": "449097"
+  },
+  {
+   "id": "450342",
+   "role": "heldout",
+   "hardware": "h200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 16,
+   "replay": "449098"
+  },
+  {
+   "id": "450346",
+   "role": "heldout",
+   "hardware": "h200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 2,
+   "replay": "449102"
+  },
+  {
+   "id": "450348",
+   "role": "heldout",
+   "hardware": "h200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 4,
+   "replay": "449104"
+  },
+  {
+   "id": "450349",
+   "role": "heldout",
+   "hardware": "h200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 8,
+   "replay": "449105"
+  },
+  {
+   "id": "450351",
+   "role": "heldout",
+   "hardware": "h100",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261210-3079fec2@sha256:ac1d812d2a2d39b82344a196f9cdf6bd2502f4a9d0efd641eab59ef50e085709",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 1,
+   "replay": "449258"
+  },
+  {
+   "id": "450352",
+   "role": "heldout",
+   "hardware": "h100",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261210-3079fec2@sha256:ac1d812d2a2d39b82344a196f9cdf6bd2502f4a9d0efd641eab59ef50e085709",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 2,
+   "replay": "449259"
+  },
+  {
+   "id": "450412",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp4",
+   "date": "2026-12-23",
+   "concurrency": 16,
+   "replay": "450051"
+  },
+  {
+   "id": "450413",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 16,
+   "replay": "450089"
+  },
+  {
+   "id": "450414",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp4",
+   "date": "2026-12-23",
+   "concurrency": 1,
+   "replay": "450052"
+  },
+  {
+   "id": "450415",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 1,
+   "replay": "450090"
+  },
+  {
+   "id": "450416",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp4",
+   "date": "2026-12-23",
+   "concurrency": 24,
+   "replay": "450053"
+  },
+  {
+   "id": "450417",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 24,
+   "replay": "450091"
+  },
+  {
+   "id": "450418",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp4",
+   "date": "2026-12-23",
+   "concurrency": 32,
+   "replay": "450054"
+  },
+  {
+   "id": "450419",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 32,
+   "replay": "450092"
+  },
+  {
+   "id": "450424",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp4",
+   "date": "2026-12-23",
+   "concurrency": 4,
+   "replay": "450057"
+  },
+  {
+   "id": "450425",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 4,
+   "replay": "450095"
+  },
+  {
+   "id": "450426",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp4",
+   "date": "2026-12-23",
+   "concurrency": 8,
+   "replay": "450058"
+  },
+  {
+   "id": "450427",
+   "role": "heldout",
+   "hardware": "b200",
+   "image": "lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 8,
+   "replay": "450096"
+  },
+  {
+   "id": "450459",
+   "role": "heldout",
+   "hardware": "b300",
+   "image": "lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae",
+   "precision": "fp4",
+   "date": "2026-12-23",
+   "concurrency": 16,
+   "replay": "450459"
+  },
+  {
+   "id": "450460",
+   "role": "heldout",
+   "hardware": "b300",
+   "image": "lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae",
+   "precision": "fp4",
+   "date": "2026-12-23",
+   "concurrency": 24,
+   "replay": "450460"
+  },
+  {
+   "id": "450461",
+   "role": "heldout",
+   "hardware": "b300",
+   "image": "lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae",
+   "precision": "fp4",
+   "date": "2026-12-23",
+   "concurrency": 32,
+   "replay": "450461"
+  },
+  {
+   "id": "450462",
+   "role": "heldout",
+   "hardware": "b300",
+   "image": "lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae",
+   "precision": "fp4",
+   "date": "2026-12-23",
+   "concurrency": 48,
+   "replay": "450462"
+  },
+  {
+   "id": "450463",
+   "role": "heldout",
+   "hardware": "b300",
+   "image": "lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae",
+   "precision": "fp4",
+   "date": "2026-12-23",
+   "concurrency": 4,
+   "replay": "450463"
+  },
+  {
+   "id": "450466",
+   "role": "heldout",
+   "hardware": "b300",
+   "image": "lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae",
+   "precision": "fp4",
+   "date": "2026-12-23",
+   "concurrency": 8,
+   "replay": "450466"
+  },
+  {
+   "id": "450469",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261208-51d9f3de@sha256:2aaf49451ca80e4eb8f62a7e94486f65d13b8ccb71b8971e3f08193b669caafe",
+   "precision": "fp4",
+   "date": "2026-12-23",
+   "concurrency": 12,
+   "replay": "449132"
+  },
+  {
+   "id": "450470",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 12,
+   "replay": "449071"
+  },
+  {
+   "id": "450471",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261208-51d9f3de@sha256:2aaf49451ca80e4eb8f62a7e94486f65d13b8ccb71b8971e3f08193b669caafe",
+   "precision": "fp4",
+   "date": "2026-12-23",
+   "concurrency": 16,
+   "replay": "449133"
+  },
+  {
+   "id": "450472",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 16,
+   "replay": "449072"
+  },
+  {
+   "id": "450473",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261208-51d9f3de@sha256:2aaf49451ca80e4eb8f62a7e94486f65d13b8ccb71b8971e3f08193b669caafe",
+   "precision": "fp4",
+   "date": "2026-12-23",
+   "concurrency": 1,
+   "replay": "449134"
+  },
+  {
+   "id": "450474",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 1,
+   "replay": "449073"
+  },
+  {
+   "id": "450481",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261208-51d9f3de@sha256:2aaf49451ca80e4eb8f62a7e94486f65d13b8ccb71b8971e3f08193b669caafe",
+   "precision": "fp4",
+   "date": "2026-12-23",
+   "concurrency": 4,
+   "replay": "449139"
+  },
+  {
+   "id": "450482",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 4,
+   "replay": "449076"
+  },
+  {
+   "id": "450483",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261208-51d9f3de@sha256:2aaf49451ca80e4eb8f62a7e94486f65d13b8ccb71b8971e3f08193b669caafe",
+   "precision": "fp4",
+   "date": "2026-12-23",
+   "concurrency": 8,
+   "replay": "449140"
+  },
+  {
+   "id": "450484",
+   "role": "heldout",
+   "hardware": "gb200",
+   "image": "lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 8,
+   "replay": "449077"
+  },
+  {
+   "id": "450485",
+   "role": "heldout",
+   "hardware": "gb300",
+   "image": "lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae",
+   "precision": "fp4",
+   "date": "2026-12-23",
+   "concurrency": 16,
+   "replay": "450485"
+  },
+  {
+   "id": "450486",
+   "role": "heldout",
+   "hardware": "gb300",
+   "image": "lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 16,
+   "replay": "450486"
+  },
+  {
+   "id": "450487",
+   "role": "heldout",
+   "hardware": "gb300",
+   "image": "lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae",
+   "precision": "fp4",
+   "date": "2026-12-23",
+   "concurrency": 1,
+   "replay": "450487"
+  },
+  {
+   "id": "450488",
+   "role": "heldout",
+   "hardware": "gb300",
+   "image": "lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 1,
+   "replay": "450488"
+  },
+  {
+   "id": "450489",
+   "role": "heldout",
+   "hardware": "gb300",
+   "image": "lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae",
+   "precision": "fp4",
+   "date": "2026-12-23",
+   "concurrency": 24,
+   "replay": "450489"
+  },
+  {
+   "id": "450490",
+   "role": "heldout",
+   "hardware": "gb300",
+   "image": "lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 24,
+   "replay": "450490"
+  },
+  {
+   "id": "450491",
+   "role": "heldout",
+   "hardware": "gb300",
+   "image": "lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae",
+   "precision": "fp4",
+   "date": "2026-12-23",
+   "concurrency": 32,
+   "replay": "450491"
+  },
+  {
+   "id": "450492",
+   "role": "heldout",
+   "hardware": "gb300",
+   "image": "lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 32,
+   "replay": "450492"
+  },
+  {
+   "id": "450499",
+   "role": "heldout",
+   "hardware": "gb300",
+   "image": "lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae",
+   "precision": "fp4",
+   "date": "2026-12-23",
+   "concurrency": 4,
+   "replay": "450499"
+  },
+  {
+   "id": "450500",
+   "role": "heldout",
+   "hardware": "gb300",
+   "image": "lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 4,
+   "replay": "450500"
+  },
+  {
+   "id": "450501",
+   "role": "heldout",
+   "hardware": "gb300",
+   "image": "lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae",
+   "precision": "fp4",
+   "date": "2026-12-23",
+   "concurrency": 8,
+   "replay": "450501"
+  },
+  {
+   "id": "450502",
+   "role": "heldout",
+   "hardware": "gb300",
+   "image": "lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae",
+   "precision": "fp8",
+   "date": "2026-12-23",
+   "concurrency": 8,
+   "replay": "450502"
+  }
+ ]
+}

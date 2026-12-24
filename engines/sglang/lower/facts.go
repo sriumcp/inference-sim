@@ -156,6 +156,8 @@ type archFacts struct {
 	compressedKV bool
 	// mlpHiddenAct is hf_config.mlp_hidden_act where SGLang's resolution reads it (_nemotron_h_overrides).
 	mlpHiddenAct string
+	// kda is uses_kda_attention (configs/model_config.py:307): the recurrent layers are Kimi delta attention.
+	kda bool
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -222,6 +224,11 @@ var archTable = map[string]archFacts{
 	// index_topk, which the Lite checkpoint does not state (model_config.py:199-223).
 	"LongcatFlashNgramForCausalLM": {modelType: "longcat_flash", translatedTo: "LongcatFlashForCausalLM", asymmetricKV: true,
 		fp8Block: []int{128, 128}},
+	// GLM-5.3-Flash (models/glm5_next.py@c4af57ff): Kimi delta attention on three layers of four and sparse MLA with
+	// a pooled index (index_kpool 4) on the fourth, hyper-connections, routed experts and a vision tower of 24 layers
+	// of width 1024. Its head width equals v_head_dim (qk_nope 256, qk_rope 0), so its KV is symmetric.
+	"Glm5NextForConditionalGeneration": {modelType: "glm5_next", textModelType: "glm5_next_text", dsa: true, dsaIndexKpool: ptr(4),
+		fp8Block: []int{128, 128}, multimodal: true, visionLayers: 24, visionHidden: 1024, kda: true},
 	"LagunaForCausalLM": {modelType: "laguna",
 		// The refusal keeps the architecture-level wording the agreement ratchets hold for these cases
 		// (internal/ratchetcheck admits no reworded cause); only the bf16 checkpoint lowers.
@@ -256,7 +263,7 @@ func ModelFactsOf(g *model.Graph) (config.ModelFacts, error) {
 	if t.textOnlyMultimodal {
 		f.IsMultimodal = true
 	}
-	f.IsFP4Experts = t.fp4Experts
+	f.IsFP4Experts, f.UsesKDAAttention = t.fp4Experts, t.kda
 	f.IsKimiInt4 = int4Group32(g)
 	f.HasAttentionSinks = t.attentionSinks
 	// An MXFP4 checkpoint declares quantization_config.quant_method mxfp4; its routed experts store the

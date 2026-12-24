@@ -82,9 +82,11 @@ var acceptedFields = map[string][]any{
 	"quantization":              {nil, "fp8", "modelopt_fp4", "modelopt_mixed"},
 	"tokenizer_path":            nil,
 	"model_loader_extra_config": nil,
-	"dsa_prefill_backend":       {nil, "flashmla_sparse", "flashmla_kv", "trtllm", "fa3"},
-	"dsa_decode_backend":        {nil, "flashmla_sparse", "flashmla_kv", "trtllm", "fa3"},
+	"dsa_prefill_backend":       {nil, "flashmla_sparse", "flashmla_kv", "trtllm", "fa3", "tilelang"},
+	"dsa_decode_backend":        {nil, "flashmla_sparse", "flashmla_kv", "trtllm", "fa3", "tilelang"},
 	"cuda_graph_max_bs_decode":  nil,
+	// A stated prefill graph backend is locked (memory.go parseCudaGraphConfig).
+	"cuda_graph_backend_prefill": {nil, "disabled", "breakable"},
 	// dsv4 is the backend SGLang's resolution sets for DeepSeek-V4 whatever the user states
 	// (model_overrides/deepseek_v4.py _deepseek_v4_overrides: overrides["attention_backend"] = "dsv4"),
 	// so stating it changes no resolved value; the InferenceX recipes state it.
@@ -96,7 +98,7 @@ var acceptedFields = map[string][]any{
 	// The MoE runners the lowering prices: auto, and the runners SGLang's resolution selects itself on the
 	// accepted models (flashinfer_trtllm, flashinfer_mxfp4, triton). A stated runner takes the place of auto in
 	// handle_moe_kernel_config (moe_hook.py:68-178@c4af57ff), which config ports; any other runner is refused here.
-	"moe_runner_backend":                  {"auto", "flashinfer_trtllm", "flashinfer_mxfp4", "triton"},
+	"moe_runner_backend":                  {"auto", "flashinfer_trtllm", "flashinfer_mxfp4", "triton", "deep_gemm"},
 	"stream_interval":                     nil,
 	"decode_log_interval":                 nil,
 	"flashinfer_allreduce_fusion_backend": {nil, "auto"},
@@ -121,7 +123,7 @@ var acceptedFields = map[string][]any{
 	"max_mamba_cache_size":           nil,
 	"mamba_full_memory_ratio":        nil,
 	"mamba_track_interval":           nil,
-	"hybrid_cache_checkpoints_level": {2, 3},
+	"hybrid_cache_checkpoints_level": {2.0, 3.0}, // a field's value is read through JSON, whose numbers are float64
 	"mm_attention_backend":           {nil, "sdpa", "fa3", "fa4", "triton_attn", "flashinfer_cudnn"},
 	// The scheduler's queue, priority, truncation and retraction settings: each is read by the
 	// scheduler port (core/sched) and covered by its oracle goldens (fields/status.json cites them);
@@ -242,6 +244,7 @@ var acceptedModels = map[string][]int{
 	"LagunaForCausalLM":                  {8, 9, 10, 12},
 	"Glm4MoeForCausalLM":                 {8, 9, 10, 12},
 	"LongcatFlashForCausalLM":            {8, 9, 10, 12},
+	"Glm5NextForConditionalGeneration":   {8, 9, 10, 12},
 }
 
 // unloweredDrafters are accepted architectures whose MTP draft model SGLang builds by renaming the

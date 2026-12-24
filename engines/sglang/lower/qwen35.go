@@ -100,7 +100,7 @@ func lowerRecurrent(a *config.ServerArgs, g *model.Graph, c *plan.CacheFormat, n
 // dimensions of the whole model; the head and width counts must divide by tp (SGLang pads the key
 // groups when they do not; a graph that states no group count is taken to have the 16 of the catalog's
 // Gated-DeltaNet models, so a width above 16 is refused). A recurrent family other than
-// Gated DeltaNet is refused by name. mambaSsmDtype is --mamba-ssm-dtype, nil when unset.
+// Gated DeltaNet, Mamba2 and Kimi delta attention is refused by name. mambaSsmDtype is --mamba-ssm-dtype, nil when unset.
 func StatePerRequestBytes(g *model.Graph, tp int, mambaSsmDtype *string) (int64, error) {
 	if tp < 1 {
 		return 0, fmt.Errorf("lower: tensor parallel width %d", tp)
@@ -127,6 +127,14 @@ func StatePerRequestBytes(g *model.Graph, tp int, mambaSsmDtype *string) (int64,
 				total += b
 				continue
 			}
+			if n.RecurrentKind == model.RecurrentKDA {
+				b, err := kdaStateBytes(n, tp, mambaSsmDtype)
+				if err != nil {
+					return 0, err
+				}
+				total += b
+				continue
+			}
 			if n.RecurrentKind != model.RecurrentGDN {
 				return 0, &NotLowered{Name: "the state of recurrent family " + string(n.RecurrentKind), Issue: issueHybrid}
 			}
@@ -139,6 +147,19 @@ func StatePerRequestBytes(g *model.Graph, tp int, mambaSsmDtype *string) (int64,
 		}
 	}
 	return total, nil
+}
+
+// kdaStateBytes is one Kimi delta attention layer's part of mamba_cache_per_req on one rank (KimiLinearStateShape.create,
+// configs/mamba_utils.py:323-367): the convolution window is conv_kernel-1 rows of the query, key and value widths,
+// each heads x head_dim over tp, in bfloat16, and the temporal state is heads/tp by head_dim by head_dim in the
+// temporal dtype. state_size is head_dim.
+func kdaStateBytes(n model.Node, tp int, mambaSsmDtype *string) (int64, error) {
+	if n.NumHeads <= 0 || n.NumHeads%tp != 0 || n.StateSize <= 0 || n.ConvKernel < 1 {
+		return 0, &NotLowered{Name: fmt.Sprintf("a KDA state of %d heads at tensor parallel width %d", n.NumHeads, tp), Issue: issueHybrid}
+	}
+	heads := n.NumHeads / tp
+	conv := int64(3*heads*n.StateSize) * int64(n.ConvKernel-1) * 2
+	return conv + int64(float64(heads*n.StateSize*n.StateSize)*temporalDType(n, mambaSsmDtype).Bytes()), nil
 }
 
 // temporalDType is mamba2_state_dtype's temporal element (configs/mamba_utils.py:47-110): --mamba-ssm-dtype,
