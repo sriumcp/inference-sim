@@ -208,7 +208,7 @@ coefficients:
       scope: {hardware: [a100-80, a100-sxm, b200, b300, h100, h200, l40s, rtx6000pro-server], host_cpu: [x86]}
       code_ids: [633f073b5ee057417583d09b720db20df2545a8ff841c478d713743fc6bbe40a]
       sources:
-        - {kind: discussion, cite: "engines/sglang/frontend (parallel_prompt_encode.py@c4af57ff): the frontend tokenizes only the messages its cache does not hold", role: primary}
+        - {kind: discussion, cite: "SGLang parallel_prompt_encode.py@c4af57ff: the frontend tokenizes only the messages its cache does not hold", role: primary}
       rationale: >
         One core's time per token the tokenizer produces, on top of host_admission_per_token, which every prompt
         token pays. Their sum, 1.40, is one pass over the whole prompt, as v0.5.22 makes for every request.
@@ -220,7 +220,7 @@ coefficients:
       scope: {hardware: [gb200-nvl72, gb300], host_cpu: [grace]}
       code_ids: [633f073b5ee057417583d09b720db20df2545a8ff841c478d713743fc6bbe40a]
       sources:
-        - {kind: discussion, cite: "engines/sglang/frontend (parallel_prompt_encode.py@c4af57ff): the frontend tokenizes only the messages its cache does not hold", role: primary}
+        - {kind: discussion, cite: "SGLang parallel_prompt_encode.py@c4af57ff: the frontend tokenizes only the messages its cache does not hold", role: primary}
       rationale: >
         One core's time per token the tokenizer produces, on top of host_admission_per_token, which every prompt
         token pays. Their sum, 1.40, is one pass over the whole prompt, as v0.5.22 makes for every request.

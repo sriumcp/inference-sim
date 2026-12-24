@@ -117,3 +117,7 @@ substrate/registry/experiments/invariance/lowering/vllm_fp8_linear.md	db9527a	so
 substrate/registry/experiments/invariance/lowering/vllm_fp8_linear.py	ced6857	source-reading record: the commits compared to see what changed between releases; the priced behaviour is the pin's
 substrate/registry/experiments/invariance/lowering/vllm_fp8_linear.py	db9527a	source-reading record: the commits compared to see what changed between releases; the priced behaviour is the pin's
 substrate/kernel/layered/motif/gemm/gemm.go	collection vllm/0.31.0	provenance: the name of the measured GEMM collection (AISimulate collector at vLLM 0.31.0) the motif ports; the pin's step recipe is vllm-0.35.0
+substrate/registry/experiments/invariance/theta/agentic/reg21/coefficients/cost-model-host-overheads.yaml	0fda86a35419	a copy of the shipped host-overheads file with the same history note; the priced behaviour is the pin's
+substrate/registry/experiments/invariance/theta/agentic/reg22/coefficients/cost-model-host-overheads.yaml	0fda86a35419	a copy of the shipped host-overheads file with the same history note; the priced behaviour is the pin's
+substrate/registry/experiments/invariance/theta/agentic/reg23/coefficients/cost-model-host-overheads.yaml	0fda86a35419	a copy of the shipped host-overheads file with the same history note; the priced behaviour is the pin's
+substrate/kernel/layered/motif/trtform/form.go	vllm 0.24.0, 0.25.0 and 0.30.0 moe_perf	provenance: the AISimulate collector releases whose measured rows the constants are fitted on
