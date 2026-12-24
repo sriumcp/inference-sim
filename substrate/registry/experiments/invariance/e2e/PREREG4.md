@@ -565,6 +565,9 @@ B200 got worse with the right value (54 cells: 12.4/5.2/4.8/4.8 before, 11.2/10.
 **Result.** The 54 cells: 11.3/6.9/6.1/6.4. One GPU stays 8 to 24% too slow. One known reason: the records of v0.22.0 say FlashInfer's autotuner ran at start-up, those of v0.21.0 say it was skipped, and v0.22.0 is up to 17% faster on
 the same setup; no public kernel row times a tuned kernel. No constant was fitted to these cells.
 
+**ConfigIQ's first set and TTFT.** With equal answer lengths the simulator has two states. B200, vLLM v0.31, 25 to 300 users: median TTFT 52 to 133 ms when users start evenly over the client's 35 s ramp-up, and 486 to 1,250 ms when all start
+at once; varying the ramp-up from 15 to 45 s changes nothing. The five measured releases (v0.28 to v0.33) lie between the two at every load. The simulator has no timing noise that would mix the states, and none was added.
+
 ## Amendment MM (2026-12-24): Qwen3.5's expert use, declared before it is measured
 
 **State.** Source-derived pricing of Qwen3.5-397B (4-bit, SGLang v0.5.12 and v0.5.14, B200 and B300, 76 opened setups up to 128 users) assumes uniform expert use, 10 of 512. Median errors on TTFT/ITL/TPOT/throughput are
