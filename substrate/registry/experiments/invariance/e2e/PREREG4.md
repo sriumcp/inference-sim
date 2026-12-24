@@ -422,3 +422,10 @@ and MiniMax-M3.1-Flash on vLLM (`pbt.jsonl` and `pbt23.jsonl`, 23 setups, measur
 only after a replay with that setting, listed apart.
 **Claims,** if at least 20 such records appear by 2027-01-08: G1 median |error| of throughput per GPU below 10%; G2 of median interactivity below 25%; G3 of median TTFT below 30%.
 With fewer than 20 records the errors are listed and no claim is judged. Scored once, on 2027-01-08 or when the paper freezes, whichever is first.
+
+### Result of set D (opened once, 2026-12-24, frozen in `FREEZE_R5_AGD.json`)
+
+110 scored. Median |error|: throughput per GPU 4.7%, interactivity 13.8%, TTFT 45.2%, end-to-end latency 10.8%. By GPU, throughput: H100 7.2, H200 10.6, B200 4.1, B300 12.4, GB200 4.0, GB300 3.8%.
+F1 **holds**, F2 **holds**, F3 **fails**, F4 **holds**. Repeats of one setup differ by a median of 0.4% (throughput), 1.9% (interactivity) and 3.3% (TTFT).
+**After opening:** measured minus predicted TTFT is nearly one constant per type of server: -71 ms on B200, +55 GB200, +81 H100, +208 B300, +230 H200, +270 GB300. Launch settings
+differ only in GPU count and precision. Taking the constant from the other setups on the same type of server leaves a TTFT error of 10.9%. The constant is not derived from anything; nothing in BLIS changes.
