@@ -638,3 +638,13 @@ grows with the load, from about -3% at 4 users to about +30% at 64 on four B300s
 **What is declared.** `routing_spread_stream.py`, unchanged in method, on each model's published weights (the 4-bit release where there is one), on the same 16 texts; the spread that `routing_spread_stream_fit.py` gives over 4 to 256 tokens is applied as it comes out to
 every setup of the model, whatever it does to the errors. A model whose layers transformers does not carry, or whose weights cannot be streamed here, keeps uniform use and is listed as such. No speed enters. The speeds of these setups are already open, so results are
 labelled after opening, no refit; on unopened setups the same numbers count as fixed beforehand. Expectation for Kimi-K2.5: the ITL error at 16 to 64 users falls by at least half.
+
+## Amendment QQ (2026-12-24): a faster measurement of expert use, declared before any run of it
+
+**Cost today.** Nearly all of it is downloading expert weights, because over 16 texts every expert is picked by some token.
+
+**Rule (short track).** In each layer the router runs first on the current hidden state and its picks are recorded. The experts are sorted by the total router weight they receive over all positions, and the smallest set that holds 90% of that weight is fetched. A token's skipped experts are left out and its remaining router weights are scaled up to their old total; a token with no fetched expert gets zero from the experts. The next layer sees the approximate hidden state. Texts, positions and the fit are those of amendment PP.
+
+**Validation.** The full track (amendment PP) and the short track run side by side on GLM-5 and MiniMax-M3, on the same downloads, and neither touches the other. Values the simulator uses come from the full track only.
+
+**Pass, on both models.** (1) The mean number of distinct experts at 32 tokens is within 3% of the full track's. (2) At most 65% of the expert bytes are fetched. A second share, 95%, is tried only if the first fails, and then counts as after opening. The result is reported whatever it is. Known negatives, from the Qwen3.5 picks: the first 10 or 20 layers alone give 17% too many experts at 32 tokens, and fewer texts bias the fit low.
