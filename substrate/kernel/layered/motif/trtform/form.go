@@ -40,6 +40,87 @@ var Attention = AttentionForm{
 	PrefillTrips: 55.1, ScoreClocks: 0.0313, ExpClocks: 0.0639, Causal: 1.048, Tile: 145.2, IO: 3.24,
 }
 
+// LatentDecodeForm is the generated decode over one shared latent cache row (FlashInfer trtllm_batch_decode_with_kv_cache_mla).
+type LatentDecodeForm struct {
+	// Round trips per launch and per doubling of the keys above 256, SM clocks per query tile and per query head of a
+	// request, HBM traffic over the cache bytes for a bf16 and an fp8 cache, and the share of the cache each further
+	// query tile of a request reads again.
+	Trips, KeyTrips, Tile, Head, ReadBF16, ReadFP8, Again float64
+}
+
+// LatentDecode is fitted on 4706 B200 rows of AISimulate's generation_mla_perf (sglang 0.5.21, commit 8ae6b658;
+// theta/family_bw/fit/mla_decode.py): median error 5.5%, and with the same numbers B300 8.1%, GB200 6.4%, GB300 6.8%.
+var LatentDecode = LatentDecodeForm{Trips: 45.25, KeyTrips: 7.075, Tile: 7370, Head: 157.4, ReadBF16: 1.305, ReadFP8: 1.166, Again: 0.44}
+
+// SparseForm is the latent attention over chosen cache rows with one query token a request, as a sparse prefill runs it
+// (thousands of rows a launch): SM clocks per cache row read by a token, and per query head on such a row.
+type SparseForm struct{ Key, HeadKey float64 }
+
+// Sparse is fitted on 1956 B200 rows of AISimulate's dsa_context_module_perf (sglang 0.5.21, GLM-5.2 with its indexer
+// skipped, commit 8ae6b658; theta/family_bw/fit/dsa.py), less the module's dense projections: median error of the module
+// 2.7%, and with a fit of its own on each chip the first number moves by less than 8% on B300, GB200 and GB300.
+var Sparse = SparseForm{Key: 21.2, HeadKey: 0.127}
+
+// TopKForm is SGLang's fused top-k with its index remap (sgl_kernel fast_topk_transform_fused): SM clocks per row, and per
+// score of the row. A row no longer than k only writes its indices.
+type TopKForm struct{ Row, Score float64 }
+
+// TopK is fitted on 1572 B200 rows of AISimulate's glm5_topk_module_perf (sglang 0.5.14, flat scores, commit 8ae6b658;
+// theta/family_bw/fit/dsa.py): median error 7.3%; a fit of its own on each chip gives 10370 to 10950 and 0.72 to 0.77.
+var TopK = TopKForm{Row: 10950, Score: 0.767}
+
+// LatentPrefillForm is a causal attention launch at query and key head dimension 192 and value dimension 128 (a latent
+// model's prefill).
+type LatentPrefillForm struct {
+	// Round trips per launch and per doubling of the queries above 64, SM clocks per score outside and inside the
+	// exponential unit (as AttentionForm), the key rows the triangle's edge is widened by, SM clocks per head of a request.
+	Trips, QueryTrips, ScoreClocks, ExpClocks, Edge, Head float64
+}
+
+// LatentPrefill is FlashInfer's generated kernel (trtllm_ragged_attention_deepseek), fitted on the bf16 rows of
+// context_mla_perf of B200 and B300, whose difference separates the exponential unit (theta/family_bw/fit/mla_prefill.py): median
+// error 5.9 and 6.1%; GB200 7.3% and GB300 7.5%, not fitted.
+var LatentPrefill = LatentPrefillForm{Trips: 52.97, QueryTrips: 18.88, ScoreClocks: 0.0993, ExpClocks: 0.0367, Edge: 856.5, Head: 5404}
+
+// LatentPrefillFA4 is FlashAttention 4 on the same problem. No table times it alone: it is the difference of vLLM
+// 0.25.0's mla_context_module_perf rows on its two prefill backends, FLASH_ATTN and TRTLLM_RAGGED, at the same shapes on
+// B200 (4068 pairs; residual 1.5% of the module). The exponential unit's share is LatentPrefill's.
+var LatentPrefillFA4 = LatentPrefillForm{Trips: 52.97, QueryTrips: 18.88, ScoreClocks: 0.0635, ExpClocks: 0.0367, Edge: 10.9, Head: 11740}
+
+// FP4LinearForm is FlashInfer's CuTe DSL NVFP4 linear with its activation quantization, whose tile is chosen at start-up
+// by timing.
+type FP4LinearForm struct {
+	// The tile's rows, columns and depth step; round trips per launch, SM clocks per step and per tile, and HBM traffic
+	// over the operand bytes.
+	Rows, Cols, Depth     int64
+	Trips, Step, Tile, IO float64
+}
+
+// FP4Linear is fitted on 20128 B200 rows of AISimulate's gemm_perf (vllm 0.25.0 FlashInferCuteDslNvFp4LinearKernel, commit
+// 8ae6b658, N and K from 256 and 512; theta/family_bw/fit/nvfp4_linear.py): median error 6.4%, B300 7.7%, GB200 7.6%,
+// GB300 7.7%.
+var FP4Linear = FP4LinearForm{Rows: 128, Cols: 64, Depth: 128, Trips: 29.9, Step: 143.0, Tile: 592.7, IO: 0.336}
+
+// TritonFP8Form is SGLang's Triton block-FP8 linear: its tile, how many tiles share an SM, round trips per launch, SM clocks
+// of a tile's depth step alone, and the bytes per SM clock at which all running tiles load their operands.
+type TritonFP8Form struct {
+	Rows, Cols, Depth, Share int64
+	Trips, Step, Load        float64
+}
+
+// TritonFP8 is fitted on 1702 B300 rows of AISimulate's gemm_perf (sglang 0.5.20 sglang_triton_w8a8_block_fp8, commit
+// 8ae6b658, K from 512 to 16384; theta/family_bw/fit/triton_fp8.py): median error 7.9%, GB200 9.8% and GB300 10.0%, not
+// fitted. The tile is the kernel's default (fp8_kernel.py w8a8_block_fp8_matmul_triton@v0.5.12).
+var TritonFP8 = TritonFP8Form{Rows: 64, Cols: 128, Depth: 128, Share: 8, Trips: 10.4, Step: 1337.8, Load: 3864.8}
+
+// L2LoadForm is what the L2 cache delivers, in bytes per SM clock: to one SM, and to the whole chip.
+type L2LoadForm struct{ SM, Chip float64 }
+
+// L2Load is DeepGEMM's own model of a Blackwell or Hopper GPU, which its tile selection uses
+// (https://github.com/deepseek-ai/DeepGEMM csrc/jit_kernels/heuristics/sm90.hpp:212: min(64. * num_sms, 8e6 / 1.3e3)).
+// It is not fitted here.
+var L2Load = L2LoadForm{SM: 64, Chip: 8e6 / 1.3e3}
+
 // ExpertsForm is the fused experts of one weight and activation type: the depth of a work tile's step, SM clocks per
 // step, the factor of a step above 32 rows, clocks per CTA and per launch, and the HBM traffic over the bytes of the
 // token rows the launches write and read.
@@ -58,6 +139,10 @@ var Experts = map[plan.Dtype]map[plan.Dtype]ExpertsForm{
 		plan.DtypeFP8:  {Depth: 32, Step: 5.70, Wide: 8.00, CTA: 376, Fixed: 23207, IO: 1},
 	},
 	plan.DtypeFP8: {plan.DtypeFP8: {Depth: 32, Step: 20.97, Wide: 5.37, CTA: 10, Fixed: 11969, IO: 0.35}},
+	// int4 weights with a bf16 scale per 32 elements, bf16 activations: 108 B200 rows of Kimi-K2.5's shape, sglang 0.5.21
+	// (theta/family_bw/fit/trt_int4.py; median error B200 4.7%, and predicted with these numbers B300 8.9%, GB200 9.5%,
+	// GB300 11.4%).
+	plan.DtypeINT4: {plan.DtypeBF16: {Depth: 64, Step: 237.8, Wide: 1.544, CTA: 0.5, Fixed: 10552, IO: 0.05}},
 	// NVFP4 weights and activations: 2214 of the same rows (theta/family_bw/fit/trt_nvfp4.py; median error B200 14.3%,
 	// and predicted with these numbers B300 13.5%, GB200 15.6%, GB300 15.9%).
 	plan.DtypeNVFP4: {plan.DtypeNVFP4: {Depth: 64, Step: 7.32, Wide: 8.00, CTA: 0.5, Fixed: 5859, IO: 1}},

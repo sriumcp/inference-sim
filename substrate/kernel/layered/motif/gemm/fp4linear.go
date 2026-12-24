@@ -1,0 +1,41 @@
+// Original to blis. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2, Layer 3).
+
+package gemm
+
+import (
+	"fmt"
+
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/trtform"
+)
+
+// KernelFP4Linear is an NVFP4 linear with its activation quantization on compute capability 10 (FlashInfer's CuTe DSL
+// blockscaled GEMM; vLLM FlashInferCuteDslNvFp4LinearKernel, SGLang's ModelOpt FP4 linear).
+const KernelFP4Linear facts.KernelID = 117
+
+// The bits of an NVFP4 element: 4 and its share of an 8-bit scale per 16 elements, as a ratio over a byte.
+const (
+	fp4Num = 9
+	fp4Den = 16
+)
+
+// FP4Linear (KernelFP4Linear). Shape: M tokens, N, K, In nvfp4, Out bf16; FlagGraph. Tiles run in whole waves over the SMs.
+func FP4Linear(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
+	m, n, k := max(s.M, 1), s.N, s.K
+	if s.In != plan.DtypeNVFP4 || n <= 0 || k <= 0 || env == nil || env.SMs <= 0 {
+		return dst, fmt.Errorf("layer 3 (cost): nvfp4 linear N %d, K %d, input %q", n, k, s.In)
+	}
+	f, sms := &trtform.FP4Linear, int64(env.SMs)
+	waves := motifs.Cdiv(motifs.Cdiv(m, f.Rows)*motifs.Cdiv(n, f.Cols), sms)
+	w := motif.NewWork()
+	w.Grid, w.Units, w.Occ, w.Graph = float64(sms), float64(sms), 1, motifs.Graph(&s)
+	w.Clocks = float64(waves) * (float64(motifs.Cdiv(k, f.Depth))*f.Step + f.Tile)
+	w.HBM = float64((m+n)*k*fp4Num/fp4Den+m*n*outBytes) * f.IO
+	w.Dep = f.Trips
+	return append(dst, w), nil
+}
+
+func init() { motifs.Register(KernelFP4Linear, FP4Linear) }

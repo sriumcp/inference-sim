@@ -596,10 +596,21 @@ const TagShift = 24
 // tagStream marks a streaming elementwise problem (motifs.KernelStream) on a row of the family.
 const tagStream = 0xff
 
+// The tags of the kernels outside the family's first range of ids (dsa.go).
+const (
+	tagTRTSparse = 0xfe
+	tagFastTopK  = 0xfd
+)
+
 // Tag is the Shape.Flags bits naming kernel k (one of the family's, or motifs.KernelStream).
 func Tag(k facts.KernelID) uint32 {
-	if k == motifs.KernelStream {
+	switch k {
+	case motifs.KernelStream:
 		return tagStream << TagShift
+	case KernelTRTSparse:
+		return tagTRTSparse << TagShift
+	case KernelFastTopK:
+		return tagFastTopK << TagShift
 	}
 	return uint32(k-KernelHCPrenorm+1) << TagShift
 }
@@ -612,6 +623,10 @@ func KernelOf(flags uint32) (facts.KernelID, bool) {
 		return 0, false
 	case t == tagStream:
 		return motifs.KernelStream, true
+	case t == tagTRTSparse:
+		return KernelTRTSparse, true
+	case t == tagFastTopK:
+		return KernelFastTopK, true
 	case t <= uint32(KernelFP8BatchedGEMM-KernelHCPrenorm+1):
 		return KernelHCPrenorm + facts.KernelID(t) - 1, true
 	}

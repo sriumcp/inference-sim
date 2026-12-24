@@ -23,7 +23,6 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
-	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/deepgemm"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/fiblockscale"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
@@ -41,7 +40,7 @@ var (
 func Rules() rules.Set {
 	return rules.Set{ByRow: map[rules.RowKey]rules.Rule{
 		RowFlashInfer: flashinfer,
-		RowDeepGEMM:   deepGEMM,
+		RowDeepGEMM:   rules.DeepGEMM,
 		RowGroupQuant: groupQuant,
 	}}
 }
@@ -78,30 +77,6 @@ func flashinfer(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error
 			Tile: [3]uint16{uint16(c.BlockM), uint16(c.BlockN), fiblockscale.BlockK}, Stages: uint8(c.Stages), Algo: uint8(c.Multicast)}), nil
 	}
 	return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s runs no problem of kind %d", q.Row, q.Desc.Kind)
-}
-
-func deepGEMM(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
-	if q.Desc.Kind != dispatch.ProblemGEMM {
-		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s runs GEMMs, not problem kind %d", q.Row, q.Desc.Kind)
-	}
-	s := &q.Desc.Shape
-	n, err := sms(q)
-	if err != nil {
-		return dispatch.KernelChoice{}, err
-	}
-	c, err := deepgemm.SM90(max(s.M, 1), s.N, s.K, n)
-	if err != nil {
-		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s: %w", q.Row, err)
-	}
-	var algo uint8
-	switch {
-	case c.ClusterM > 1:
-		algo = gemm.AlgoClusterM
-	case c.ClusterN > 1:
-		algo = gemm.AlgoClusterN
-	}
-	return dispatch.NewKernelChoice(facts.Instance{Kernel: gemm.KernelFP8DeepGEMM,
-		Tile: [3]uint16{uint16(c.BlockM), uint16(c.BlockN), deepgemm.BlockK}, Stages: uint8(c.Stages), Algo: algo}), nil
 }
 
 func groupQuant(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {

@@ -19,6 +19,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/mla"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 )
 
@@ -92,6 +93,9 @@ func Rule(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 	}
 	hq, hkv := motifs.Heads(s)
 	maxq, maxk, b := max(s.Wide[0], 1), max(s.Wide[1], 1), s.Wide[2]
+	if s.Flags&mla.FlagMLA != 0 && s.Flags&mla.FlagAbsorbed == 0 {
+		return dispatch.NewKernelChoice(facts.Instance{Kernel: mla.KernelFA4Prefill}), nil
+	}
 	if b <= 0 || s.N <= 0 || hkv <= 0 || hq%hkv != 0 || q.Ctx.SMs <= 0 {
 		return dispatch.KernelChoice{}, fmt.Errorf("fa4: call of %d requests, head dim %d, heads %d/%d, SMs %d", b, s.N, hq, hkv, q.Ctx.SMs)
 	}

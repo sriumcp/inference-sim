@@ -7,9 +7,11 @@ import (
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/coll"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gemm"
 	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/mla"
 	mmoe "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
@@ -256,5 +258,46 @@ func TestMarlinRunsSGLangsMXFP4Experts(t *testing.T) {
 	q.Desc.Shape.In = plan.DtypeFP8
 	if _, err := marlin(q, nil); err == nil {
 		t.Error("an fp8 weight was lowered on Marlin")
+	}
+}
+
+// GIVEN SGLang's three block-FP8 linears on compute capability 10 (fp8_utils.py dispatch_w8a8_block_fp8_linear)
+// WHEN their rows choose a kernel for a decode batch and a prompt
+// THEN DeepGEMM's scales arrive packed, SGLang's CUTLASS build tiles 64 rows up to 128 tokens and 128 above on one SM, and
+// FlashInfer's tile follows the ratio of N to K; a bf16 problem is refused by all.
+func TestBlockFP8LinearRows(t *testing.T) {
+	set := Set(ncclMarker).ByRow
+	q := func(m, n, k int64) *dispatch.Query {
+		var q dispatch.Query
+		q.Desc.Kind = dispatch.ProblemGEMM
+		q.Desc.Shape = motif.Shape{M: m, N: n, K: k, In: plan.DtypeFP8, Out: plan.DtypeBF16}
+		q.Ctx.SMs = 148
+		return &q
+	}
+	for _, c := range []struct {
+		m    int64
+		rows uint16
+	}{{1, 64}, {128, 64}, {129, 128}, {8192, 128}} {
+		if got := choose(t, set[RowBlockwise], q(c.m, 2048, 6144)); got.Kernel != gemm.KernelFP8Blockwise || got.Tile != [3]uint16{c.rows, 128, 128} {
+			t.Errorf("cutlass at %d tokens: %+v", c.m, got)
+		}
+	}
+	for _, c := range []struct {
+		n, k   int64
+		tokens uint16
+	}{{8192, 256, 8}, {6144, 2048, 16}, {2048, 6144, 32}, {24576, 1024, 32}} {
+		if got := choose(t, set[RowTRTLinear], q(4, c.n, c.k)); got.Kernel != gemm.KernelTRTLinear || got.Tile[1] != c.tokens {
+			t.Errorf("trtllm N %d K %d: %+v", c.n, c.k, got)
+		}
+	}
+	if got := choose(t, set[RowTritonMM], q(4, 576, 6144)); got.Kernel != gemm.KernelTritonFP8 {
+		t.Errorf("triton: %+v", got)
+	}
+	for _, row := range []rules.RowKey{RowBlockwise, RowTRTLinear, RowTritonMM, RowFP4Linear} {
+		p := q(4, 2048, 6144)
+		p.Desc.Shape.In = plan.DtypeBF16
+		if _, err := set[row](p, nil); err == nil {
+			t.Errorf("%v priced bf16", row)
+		}
 	}
 }

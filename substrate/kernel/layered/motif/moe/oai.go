@@ -68,8 +68,10 @@ func weightBytes(d plan.Dtype) (num, den int64, err error) {
 		return int64(d.Bits())*mxBlock + mxScaleBits, bitsPerByte * mxBlock, nil
 	case plan.DtypeNVFP4: // an e4m3 scale per 16 elements
 		return int64(d.Bits())*nvBlock + mxScaleBits, bitsPerByte * nvBlock, nil
+	case plan.DtypeINT4: // a bf16 scale per 32 elements
+		return int64(d.Bits())*mxBlock + int64(plan.DtypeBF16.Bits()), bitsPerByte * mxBlock, nil
 	}
-	return 0, 0, fmt.Errorf("moe: weight type %q has no lowering (MXFP4 and NVFP4 only)", d)
+	return 0, 0, fmt.Errorf("moe: weight type %q has no lowering (MXFP4, NVFP4 and int4 only)", d)
 }
 
 // grouped is one grouped GEMM over the active experts (lower_moe.py gemm): tiles row tiles of bm

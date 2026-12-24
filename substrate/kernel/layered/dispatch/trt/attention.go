@@ -7,6 +7,7 @@ import (
 
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/mla"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 )
 
@@ -15,5 +16,11 @@ func Attention(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error)
 	if q.Desc.Kind != dispatch.ProblemAttention {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (trt attention): problem kind %d", q.Desc.Kind)
 	}
-	return dispatch.NewKernelChoice(facts.Instance{Kernel: motifs.KernelTRTAttention}), nil
+	k := motifs.KernelTRTAttention
+	if f := q.Desc.Shape.Flags; f&mla.FlagMLA != 0 {
+		if k = mla.KernelTRTPrefill; f&mla.FlagAbsorbed != 0 {
+			k = mla.KernelTRTDecode
+		}
+	}
+	return dispatch.NewKernelChoice(facts.Instance{Kernel: k}), nil
 }

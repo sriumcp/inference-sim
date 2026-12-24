@@ -54,14 +54,18 @@ var (
 func LayeredAliases() map[[2]string][2]string {
 	jit := [2]string{rowJIT.lib, rowJIT.variant}
 	return map[[2]string][2]string{
-		{"flashinfer", "cutlass_fused_moe"}:                    {rowFICutlass.lib, rowFICutlass.variant},
-		{"flashinfer", "trtllm_gen_bmm"}:                       {rowTRTExperts.lib, rowTRTExperts.variant},
-		{"vllm", "engine-host"}:                                {"sglang", "engine-host"},
-		{"vllm-csrc", "_C.custom_all_reduce"}:                  jit,
-		{"pytorch", "aten"}:                                    {rowAt.lib, rowAt.variant},
-		{"pytorch", "inductor[triton-jit]"}:                    jit,
-		{"vllm-csrc", "_C.attention_aux"}:                      {rowTritonEW.lib, rowTritonEW.variant},
-		{"vllm-csrc", "_moe_C.moe_wna16_marlin_gemm[ptx-jit]"}: jit,
+		{"flashinfer", "cutlass_fused_moe"}:                        {rowFICutlass.lib, rowFICutlass.variant},
+		{"flashinfer", "trtllm_gen_bmm"}:                           {rowTRTExperts.lib, rowTRTExperts.variant},
+		{"flashinfer", "BatchPrefillWithPagedKVCacheWrapper[fa2]"}: {rowTRTAttention.lib, rowTRTAttention.variant},
+		{"deep_gemm", "fp8_gemm_nt[jit]"}:                          {rowDeepGEMM.lib, rowDeepGEMM.variant},
+		{"vllm-csrc", "_C.per_token_group_fp8_quant"}:              jit,
+		{"vllm-csrc", "_C_stable_libtorch[other]"}:                 jit, // sgl_kernel fast_topk (nsa_backend.py topk_transform)
+		{"vllm", "engine-host"}:                                    {"sglang", "engine-host"},
+		{"vllm-csrc", "_C.custom_all_reduce"}:                      jit,
+		{"pytorch", "aten"}:                                        {rowAt.lib, rowAt.variant},
+		{"pytorch", "inductor[triton-jit]"}:                        jit,
+		{"vllm-csrc", "_C.attention_aux"}:                          {rowTritonEW.lib, rowTritonEW.variant},
+		{"vllm-csrc", "_moe_C.moe_wna16_marlin_gemm[ptx-jit]"}:     jit,
 	}
 }
 
@@ -96,6 +100,9 @@ func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *
 	}
 	if qwen35Archs[arch] {
 		return lowerQwen35Forward(p, a, g, chip)
+	}
+	if deepseekArchs[arch] {
+		return lowerDeepseek(p, a, g, chip)
 	}
 	if !kimiArchs[arch] {
 		return &NotLowered{Name: "the layered forward of " + arch, Issue: issueLower}

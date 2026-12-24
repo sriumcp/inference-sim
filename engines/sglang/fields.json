@@ -22277,7 +22277,8 @@
       "name": "fp8_gemm_runner_backend",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "fp8_gemm_runner_backend"
       },
       "status": "not_modelled",
       "evidence": {

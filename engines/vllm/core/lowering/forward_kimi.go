@@ -40,8 +40,16 @@ var int4G32Format = units.QuantFormat{PayloadBits: 4, ScaleBits: 16, BlockElemen
 // priority.py:11-49) and the bf16 shared expert (deepseek_v2.py:362-375); the dense layer 0's bf16 MLP.
 func kimiLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	f.base = []forwardRow{rowCustomAR, rowMoERouting, rowActAndMul, rowAten, rowAttnAux}
-	if b := f.eng.AttentionBackend; b != "" && b != "FLASH_ATTN_MLA" {
-		return fmt.Errorf("layer 6 (engine lowering): Kimi-K2.5's attention is lowered on FLASH_ATTN_MLA; attention_backend %q is not", b)
+	// On compute capability 10 the first latent backend is FLASHINFER_MLA, whose decode takes one query token a request
+	// (reorder_batch_threshold 1), and the prefill backend is FLASH_ATTN, FlashAttention 4 there (vllm/platforms/cuda.py
+	// _get_backend_priorities, vllm/v1/attention/backends/mla/prefill/selector.py, v0.21.0 to v0.25.0).
+	backend, attention, reorder := "FLASH_ATTN_MLA", rowFA3, flashAttnMLAReorder
+	if computeCapability10(f.arch) {
+		backend, attention, reorder = "FLASHINFER_MLA", rowTRTAttn, 1
+		f.addBase(rowFA4Cute)
+	}
+	if b := f.eng.AttentionBackend; b != "" && b != backend {
+		return fmt.Errorf("layer 6 (engine lowering): Kimi-K2.5's attention is lowered on %s; attention_backend %q is not", backend, b)
 	}
 	if d := f.eng.CacheDType; d != "" && d != "auto" && d != "bfloat16" {
 		return fmt.Errorf("layer 6 (engine lowering): Kimi-K2.5's FLASH_ATTN_MLA is lowered for a bf16 cache; kv_cache_dtype %q is not", d)
@@ -66,8 +74,8 @@ func kimiLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: hl * qk, K: ql, Format: bf16Format}, false, false)
 	entry(i, plan.RoleRotary, rowInductor, plan.PrimitiveShape{Heads: hl, KVHeads: 1, HeadDim: rope}, false, false)
 	entry(i, plan.RoleMLAKVWrite, rowKVWrite, plan.PrimitiveShape{KVHeads: 1, HeadDim: lat + rope, Format: bf16Format}, false, false)
-	entry(i, plan.RoleMLAAttention, rowFA3, plan.PrimitiveShape{Heads: hl, KVHeads: 1, HeadDim: lat, N: nope, K: rope, M: vd,
-		Window: flashAttnMLAReorder, Dtype: plan.DtypeBF16}, false, false)
+	entry(i, plan.RoleMLAAttention, attention, plan.PrimitiveShape{Heads: hl, KVHeads: 1, HeadDim: lat, N: nope, K: rope, M: vd,
+		Window: reorder, Dtype: plan.DtypeBF16}, false, false)
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: H, K: oP.K / tp, Format: bf16Format}, false, false)
 	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
 	if ex := nodeOf(kind, model.Op("GroupedGEMM"), "experts"); ex != nil {
@@ -75,8 +83,22 @@ func kimiLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		if router == nil || sg == nil || ex.TopK <= 0 || ex.N%tp != 0 || sg.N%(2*tp) != 0 {
 			return fmt.Errorf("layer 6 (engine lowering): Kimi-K2.5 layer kind %q lacks its router or shared expert, or does not shard over %d ranks", kind.ID, tp)
 		}
-		moe := rowHumming
+		// The NVFP4 checkpoint quantizes the experts, the shared expert and the dense MLP and keeps the rest in bf16. Its
+		// experts run FlashInfer's TRT-LLM kernels on compute capability 10.
+		moe, format, side, sideFormat := rowHumming, int4G32Format, rowCublas, bf16Format
+		if ex.WeightDType == model.DTypeNVFP4 {
+			if !computeCapability10(f.arch) || f.eng.MoEBackend != "" && f.eng.MoEBackend != "auto" && f.eng.MoEBackend != "flashinfer_trtllm" {
+				return fmt.Errorf("layer 6 (engine lowering): Kimi-K2.5's NVFP4 experts are lowered on FlashInfer's TRT-LLM kernels (compute capability 10) only")
+			}
+			moe, format, side, sideFormat = rowTRTLLMMoE, nvfp4Format, rowCuteDSLLinear, nvfp4Format
+		} else if computeCapability10(f.arch) {
+			moe = rowTRTLLMMoE // TrtLlmMxint4ExpertsMonolithic, first on compute capability 10 (oracle/int_wna16.py, v0.23.0 on)
+		}
 		switch f.eng.MoEBackend {
+		case "flashinfer_trtllm":
+			if moe != rowTRTLLMMoE {
+				return fmt.Errorf("layer 6 (engine lowering): FlashInfer's TRT-LLM experts need compute capability 10")
+			}
 		case "", "auto":
 		case "marlin":
 			moe = rowMarlinMoE
@@ -84,16 +106,20 @@ func kimiLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 			return fmt.Errorf("layer 6 (engine lowering): Kimi-K2.5's experts are lowered on Humming or Marlin; moe_backend %q is not", f.eng.MoEBackend)
 		}
 		entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: H, Format: bf16Format}, false, false)
-		entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: int4G32Format,
+		entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: format,
 			Heads: routerGrouped}, false, false)
-		entry(i, plan.RoleGatedMLP, rowCublas, plan.PrimitiveShape{N: sg.N / 2 / tp, K: H, M: sharedExpertSideStreamTokens, Format: bf16Format}, false, false)
+		entry(i, plan.RoleGatedMLP, side, plan.PrimitiveShape{N: sg.N / 2 / tp, K: H, M: sharedExpertSideStreamTokens, Format: sideFormat}, false, false)
 		return nil
 	}
 	gu := nodeOf(kind, model.Op("GEMM"), "mlp_gate_up")
 	if gu == nil || gu.N%(2*tp) != 0 {
 		return fmt.Errorf("layer 6 (engine lowering): Kimi-K2.5 layer kind %q lacks its dense MLP, or does not shard over %d ranks", kind.ID, tp)
 	}
-	entry(i, plan.RoleGatedMLP, rowCublas, plan.PrimitiveShape{N: gu.N / 2 / tp, K: H, Format: bf16Format}, false, false)
+	dense, denseFormat := rowCublas, bf16Format
+	if gu.WeightDType == model.DTypeNVFP4 {
+		dense, denseFormat = rowCuteDSLLinear, nvfp4Format
+	}
+	entry(i, plan.RoleGatedMLP, dense, plan.PrimitiveShape{N: gu.N / 2 / tp, K: H, Format: denseFormat}, false, false)
 	return nil
 }
 

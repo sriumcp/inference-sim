@@ -1141,6 +1141,7 @@ var ForwardRoles = []string{
 	RoleGDNCore, RoleGDNStream,
 	RoleDPGather, RoleDPScatter,
 	RoleMamba2Core, RoleMamba2Norm, RoleMamba2Commit,
+	RoleDSAIndexer, RoleDSAAttention,
 }
 
 // The Forward roles.
@@ -1186,6 +1187,13 @@ const (
 	// latent and rope parts as separate operands (FlashAttention 3's qv), so no concat precedes it;
 	// a request scheduling more than Shape.Window tokens is refused (its MHA path is not lowered).
 	RoleMLAAttentionQV = "mla_attention_qv"
+	// RoleDSAIndexer is DeepSeek sparse attention's indexer over an uncompressed cache: its query, key and weight
+	// projections, the logits over the indexer's cached keys and the top-k. A prefill whose contexts all fit in the
+	// top-k only projects and stores its keys.
+	RoleDSAIndexer = "dsa_indexer"
+	// RoleDSAAttention is the latent attention that reads the indexer's keys: every row, a prefill's included, runs the
+	// absorbed path over at most Shape.Window cached rows.
+	RoleDSAAttention = "dsa_attention"
 	// RoleGreedySampler is greedy sampling over the sampled rows: the logits cast to fp32 and an
 	// argmax over the full vocabulary (Shape.N), one row per request.
 	RoleGreedySampler = "greedy_sampler"

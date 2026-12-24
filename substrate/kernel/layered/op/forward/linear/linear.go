@@ -60,6 +60,10 @@ func FP8PerChannel(k int) units.QuantFormat {
 	return units.QuantFormat{PayloadBits: 8, ScaleBits: 32, BlockElements: k}
 }
 
+// NVFP4 is the 4-bit format with an e4m3 scale per 16 elements. Its linear is one launch sequence with the activation's
+// quantization inside (motif/gemm KernelFP4Linear).
+var NVFP4 = units.QuantFormat{PayloadBits: 4, ScaleBits: 8, BlockElements: 16}
+
 // Row is a kernel row's library and variant.
 type Row struct{ Library, Variant string }
 
@@ -68,6 +72,12 @@ type Row struct{ Library, Variant string }
 var (
 	FlashInferRow = Row{"flashinfer", "fp8_blockscale_gemm_sm90[jit]"}
 	DeepGEMMRow   = Row{"deep_gemm", "fp8_gemm_nt[jit]"}
+	// TRTRow is FlashInfer's TRT-LLM generated block-FP8 GEMM, which takes the same quantized activations.
+	TRTRow = Row{"flashinfer-cubin", "trtllm_gemm"}
+	// BlockwiseRow is SGLang's CUTLASS build of the same GEMM, and TritonRow what it falls back to where a side of the
+	// weight is not a multiple of 128 (cutlass_w8a8_block_fp8_linear_with_fallback).
+	TritonRow     = Row{"sglang", "triton.gemm[jit]"}
+	BlockwiseRow  = Row{"sglang-kernel", "fp8_blockwise_scaled_mm"}
 	GroupQuantRow = Row{"vllm-csrc", "_C.per_token_group_fp8_quant"}
 	// ScaledMMRow is CUTLASS scaled_mm, which a per-channel fp8 entry and a block-FP8 entry both name.
 	ScaledMMRow = Row{"vllm-csrc", "_C.cutlass_scaled_mm"}
@@ -75,6 +85,50 @@ var (
 
 // swapRows is the dynamic kernel's switch (scaled_mm/flashinfer.py:309@3b3ffc97: input.shape[0] < 32).
 const swapRows = 32
+
+// rowOf is the entry's row, or the row an engine's own stands for (forward.Lowerer.Aliases).
+func rowOf(o *forward.Lowerer, l *plan.LoweredLayer) Row {
+	for _, r := range [...]Row{DeepGEMMRow, TRTRow, BlockwiseRow, ScaledMMRow, FlashInferRow} {
+		if o.Stands(l, r.Library, r.Variant) {
+			return r
+		}
+	}
+	return Row{l.KernelImpl.Library, l.KernelImpl.Variant}
+}
+
+// FP8Row is the row the forward runs a block-FP8 GEMM on where no entry of its own names one: the TRT-LLM kernels or
+// SGLang's CUTLASS build where the plan lists them, DeepGEMM otherwise.
+func FP8Row(o *forward.Lowerer) Row {
+	for _, r := range [...]Row{TRTRow, BlockwiseRow} {
+		if _, err := o.RowFor(r.Library, r.Variant); err == nil {
+			return r
+		}
+	}
+	return DeepGEMMRow
+}
+
+// blockSide is the side of a weight's scale block.
+const blockSide = 128
+
+// FP8GEMM is a block-FP8 GEMM on row: the group quantization of its activations, then the GEMM.
+func FP8GEMM(o *forward.Lowerer, row Row, m, n, k int64, flags uint32, dst []op.Problem) ([]op.Problem, error) {
+	if row == BlockwiseRow && (n%blockSide != 0 || k%blockSide != 0) {
+		row = TritonRow
+	}
+	q, err := o.RowFor(GroupQuantRow.Library, GroupQuantRow.Variant)
+	if err != nil {
+		return dst, err
+	}
+	r, err := o.RowFor(row.Library, row.Variant)
+	if err != nil {
+		return dst, err
+	}
+	return append(dst,
+		op.Problem{Row: q, Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemElementwise,
+			Shape: motif.Shape{M: m, K: k, In: plan.DtypeBF16, Out: plan.DtypeFP8, Flags: flags}}},
+		op.Problem{Row: r, Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemGEMM,
+			Shape: motif.Shape{M: m, N: n, K: k, In: plan.DtypeFP8, Out: plan.DtypeBF16, Flags: flags}}}), nil
+}
 
 // Tokens is a linear or router entry's problem: M the step's padded tokens at its capture bucket
 // (forward.Lowerer.Padded), N and K the entry's per-rank Shape.
@@ -92,12 +146,12 @@ func gemm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, m int64, dst [
 	if l.Shape.N <= 0 || l.Shape.K <= 0 {
 		return dst, fmt.Errorf("layer 5 (operators): %s entry (layer %d) has N %d, K %d", l.Role, l.Layer, l.Shape.N, l.Shape.K)
 	}
-	row := Row{l.KernelImpl.Library, l.KernelImpl.Variant}
+	row := rowOf(o, l)
 	// A per-channel format of depth 16384 has the size of FP8Block128. A block-FP8 entry naming
 	// FlashInferRow or DeepGEMMRow is told apart by its row; on ScaledMMRow, which both run, the entry
 	// is read as per-channel, and the engine lowering refuses to state a block-FP8 CUTLASS entry of
 	// that depth (the vLLM engine's lowering, fp8BlockLinearRow).
-	if l.Shape.Format == FP8PerChannel(l.Shape.K) && row != FlashInferRow && row != DeepGEMMRow {
+	if l.Shape.Format == FP8PerChannel(l.Shape.K) && row != FlashInferRow && row != DeepGEMMRow && row != TRTRow && row != BlockwiseRow {
 		// The activation arrives fp8 with per-token scales (quantized by the producing kernel or an
 		// act_quant entry); the entry's row runs the scaled GEMM.
 		s := motif.Shape{M: m, N: int64(l.Shape.N), K: int64(l.Shape.K), In: plan.DtypeFP8, Out: plan.DtypeBF16,
@@ -106,6 +160,10 @@ func gemm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, m int64, dst [
 	}
 	if l.Shape.Format == FP8Block128 {
 		return fp8Block(o, l, c, m, dst)
+	}
+	if l.Shape.Format == NVFP4 {
+		return append(dst, op.Problem{Row: o.Row(l), Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemGEMM, Shape: motif.Shape{M: m,
+			N: int64(l.Shape.N), K: int64(l.Shape.K), In: plan.DtypeNVFP4, Out: plan.DtypeBF16, Flags: forward.GraphFlag(l, c.Launch)}}}), nil
 	}
 	if l.Shape.Format != bf16 {
 		return dst, fmt.Errorf("layer 5 (operators): %s entry (layer %d) stores %+v; the dense linear roles price bf16 and block-FP8 weights", l.Role, l.Layer, l.Shape.Format)
@@ -118,14 +176,16 @@ func gemm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, m int64, dst [
 // fp8Block is the block-FP8 entry's two problems at m rows (see the package comment).
 func fp8Block(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, m int64, dst []op.Problem) ([]op.Problem, error) {
 	n, k := int64(l.Shape.N), int64(l.Shape.K)
-	switch (Row{l.KernelImpl.Library, l.KernelImpl.Variant}) {
+	switch row := rowOf(o, l); row {
+	case TRTRow, BlockwiseRow:
+		return FP8GEMM(o, row, max(m, 1), n, k, forward.GraphFlag(l, c.Launch), dst)
 	case ScaledMMRow, DeepGEMMRow:
 		return quantThenGEMM(o, l, c, max(m, 1), n, k, dst)
 	}
 	if n%64 != 0 || k%128 != 0 {
 		return dst, fmt.Errorf("layer 5 (operators): %s entry (layer %d): block-FP8 N %d, K %d (N %% 64, K %% 128; vLLM picks another kernel)", l.Role, l.Layer, n, k)
 	}
-	if (Row{l.KernelImpl.Library, l.KernelImpl.Variant}) != FlashInferRow {
+	if rowOf(o, l) != FlashInferRow {
 		return dst, fmt.Errorf("layer 5 (operators): %s entry (layer %d): a block-FP8 entry names %s %s, not %s %s",
 			l.Role, l.Layer, l.KernelImpl.Library, l.KernelImpl.Variant, FlashInferRow.Library, FlashInferRow.Variant)
 	}
@@ -157,7 +217,7 @@ func quantThenGEMM(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, m, n,
 	}
 	g := forward.GraphFlag(l, c.Launch)
 	gf := g
-	if (Row{l.KernelImpl.Library, l.KernelImpl.Variant}) == ScaledMMRow {
+	if rowOf(o, l) == ScaledMMRow {
 		gf |= mgemm.FlagBlockScaled
 	}
 	return append(dst,

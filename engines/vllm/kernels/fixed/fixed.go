@@ -14,6 +14,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gate"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gemm"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/norm"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/sampling"
@@ -30,8 +31,12 @@ func byKind(row string, m map[dispatch.ProblemKind]facts.KernelID) rules.Rule {
 }
 
 // bf16x3 is the sm90 bf16x3 router GEMM: the cute_dsl.linear[jit] row runs it for fp32 weights
-// (gate_linear.py:589-590@3b3ffc97); no other linear on that row is lowered.
+// (gate_linear.py:589-590@3b3ffc97), and FlashInfer's CuTe DSL linear for NVFP4 weights on compute capability 10; no
+// other linear on that row is lowered.
 func bf16x3(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
+	if q.Desc.Kind == dispatch.ProblemGEMM && q.Desc.Shape.In == plan.DtypeNVFP4 {
+		return dispatch.NewKernelChoice(facts.Instance{Kernel: gemm.KernelFP4Linear}), nil
+	}
 	if q.Desc.Kind != dispatch.ProblemGEMM || q.Desc.Shape.In != plan.DtypeFP32 {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (vllm cute_dsl.linear): only the fp32-weight bf16x3 router GEMM is lowered (kind %d, input %q)", q.Desc.Kind, q.Desc.Shape.In)
 	}

@@ -5,9 +5,13 @@ package dispatch
 import (
 	"fmt"
 
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/trt"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/csa"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gemm"
 	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/mla"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/norm"
@@ -23,7 +27,14 @@ var (
 	// flashinfer_trtllm).
 	RowTRTAttention = rules.RowKey{Library: "flashinfer-cubin", Variant: "trtllm_fmha"}
 	RowTRTExperts   = rules.RowKey{Library: "flashinfer-cubin", Variant: "trtllm_fused_moe"}
-	RowSampling     = rules.RowKey{Library: "flashinfer", Variant: "sampling[jit]"}
+	RowDeepGEMM     = rules.RowKey{Library: "sgl-deep-gemm", Variant: "fp8_gemm_nt[jit]"}
+	RowFP4Linear    = rules.RowKey{Library: "flashinfer", Variant: "gemm[jit]"}
+	RowTRTLinear    = rules.RowKey{Library: "flashinfer-cubin", Variant: "trtllm_gemm"}
+	// RowBlockwise is SGLang's own CUTLASS build of the block-FP8 linear (fp8_gemm_runner_backend cutlass).
+	RowBlockwise = rules.RowKey{Library: "sglang-kernel", Variant: "fp8_blockwise_scaled_mm"}
+	// RowTritonMM is the Triton GEMM that kernel falls back to.
+	RowTritonMM = rules.RowKey{Library: "sglang", Variant: "triton.gemm[jit]"}
+	RowSampling = rules.RowKey{Library: "flashinfer", Variant: "sampling[jit]"}
 )
 
 // byKind is a row whose problem kind names its rule.
@@ -37,14 +48,127 @@ func byKind(row string, m map[dispatch.ProblemKind]rules.Rule) rules.Rule {
 	}
 }
 
+// deepGEMM is DeepGEMM's configuration with the scales packed by SGLang's own quantization
+// (deepgemm_w8a8_block_fp8_linear_with_fallback, layers/quantization/fp8_utils.py:645-697@v0.5.12: scale_ue8m0,
+// column-major and TMA-aligned).
+func deepGEMM(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
+	c, err := rules.DeepGEMM(q, env)
+	if err != nil {
+		return c, err
+	}
+	i := c.Instance()
+	i.Algo |= gemm.AlgoPacked
+	return dispatch.NewKernelChoice(i), nil
+}
+
+// fp4Linear is FlashInfer's CuTe DSL linear over NVFP4 weights, the only GEMM its row is lowered for.
+func fp4Linear(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
+	if q.Desc.Kind != dispatch.ProblemGEMM || q.Desc.Shape.In != plan.DtypeNVFP4 {
+		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (sglang flashinfer gemm): only the NVFP4 linear is lowered (kind %d, input %q)", q.Desc.Kind, q.Desc.Shape.In)
+	}
+	return dispatch.NewKernelChoice(facts.Instance{Kernel: gemm.KernelFP4Linear}), nil
+}
+
+// The TRT-LLM linear's work tile (csrc/trtllm_gemm_runner.cu select_kernel_fp8 at flashinfer v0.7.6.post1): 128 output rows by
+// 8, 16 or 32 tokens, chosen by the ratio of N to K and by N (the kernels' names, t128x<tokens>x128).
+const (
+	trtTileN               = 128
+	trtHighNK, trtLowNK    = 32, 2
+	trtLargeN              = 20000
+	trtHigh, trtMid, trtLo = 8, 16, 32
+)
+
+// trtLinear is FlashInfer's rule for a block-FP8 GEMM on its TRT-LLM kernels.
+func trtLinear(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
+	s := &q.Desc.Shape
+	if q.Desc.Kind != dispatch.ProblemGEMM || s.In != plan.DtypeFP8 {
+		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (sglang trtllm gemm): only the block-FP8 linear is lowered (kind %d, input %q)", q.Desc.Kind, s.In)
+	}
+	tokens := uint16(trtMid)
+	switch {
+	case s.N >= trtHighNK*s.K:
+		tokens = trtHigh
+	case s.N <= trtLowNK*s.K, s.N >= trtLargeN:
+		tokens = trtLo
+	}
+	return dispatch.NewKernelChoice(facts.Instance{Kernel: gemm.KernelTRTLinear, Tile: [3]uint16{trtTileN, tokens}}), nil
+}
+
+// The Blackwell configurations of SGLang's block-FP8 CUTLASS kernel (sm100_fp8_blockwise_dispatch_shape,
+// sgl-kernel/csrc/gemm/fp8_blockwise_gemm_kernel.cu@v0.5.12): one SM per tile, 64 token rows up to 128 tokens and 128 above, by
+// 128 output columns. A row count that is not a multiple of 4 is padded, inside the same tiles.
+const (
+	blockwiseRows, blockwiseFewRows, blockwiseFew = 128, 64, 128
+	blockwiseCols                                 = 128
+)
+
+// blockwise is SGLang's rule for that kernel on compute capability 10.
+func blockwise(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
+	s := &q.Desc.Shape
+	if q.Desc.Kind != dispatch.ProblemGEMM || s.In != plan.DtypeFP8 {
+		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (sglang fp8_blockwise_scaled_mm): only the block-FP8 linear is lowered (kind %d, input %q)", q.Desc.Kind, s.In)
+	}
+	rows := uint16(blockwiseRows)
+	if s.M <= blockwiseFew {
+		rows = blockwiseFewRows
+	}
+	return dispatch.NewKernelChoice(facts.Instance{Kernel: gemm.KernelFP8Blockwise,
+		Tile: [3]uint16{rows, blockwiseCols, gemm.FP8BK}, Algo: gemm.ScaledMMAlgo(1, 1, false)}), nil
+}
+
+// tritonFP8 is the block-FP8 GEMM of SGLang's Triton row, the only one lowered there.
+func tritonFP8(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
+	if q.Desc.Kind != dispatch.ProblemGEMM || q.Desc.Shape.In != plan.DtypeFP8 {
+		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (sglang triton.gemm): only the block-FP8 linear is lowered (kind %d, input %q)", q.Desc.Kind, q.Desc.Shape.In)
+	}
+	return dispatch.NewKernelChoice(facts.Instance{Kernel: gemm.KernelTritonFP8}), nil
+}
+
+// tagged answers a problem that names its own kernel (motif/csa Tag: the sparse attention's logits, top-k and attention over
+// chosen rows) and passes any other to next.
+func tagged(next rules.Rule) rules.Rule {
+	return func(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
+		if k, ok := csa.KernelOf(q.Desc.Shape.Flags); ok {
+			return dispatch.NewKernelChoice(facts.Instance{Kernel: k}), nil
+		}
+		return next(q, env)
+	}
+}
+
+// groupQuantOr answers the block-FP8 linears' activation quantization (bf16 in, fp8 out) with its kernel and any other
+// elementwise problem with other.
+func groupQuantOr(other rules.Rule) rules.Rule {
+	return func(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
+		if s := &q.Desc.Shape; s.In == plan.DtypeBF16 && s.Out == plan.DtypeFP8 {
+			return dispatch.NewKernelChoice(facts.Instance{Kernel: gemm.KernelFP8GroupQuant}), nil
+		}
+		return other(q, env)
+	}
+}
+
+// latentElementwise is an elementwise launch of the latent attention: the cache write, whose rows have an element size
+// (Shape.K), or an auxiliary of the chunked prefill (the gather and the merge of states).
+func latentElementwise(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
+	k := mm.KernelKVStore
+	if q.Desc.Shape.K == 0 {
+		k = mm.KernelElementwise
+	}
+	return dispatch.NewKernelChoice(facts.Instance{Kernel: k}), nil
+}
+
 // Set is SGLang's rules. nccl is the rule of what pynccl runs at the release's NCCL (2.31.2); the
 // engine composes Set ahead of the NCCL and cuBLAS sets and the streaming rule.
 func Set(nccl rules.Rule) rules.Set {
-	kvStore := mlaGuard(rules.Fixed(mm.KernelKVStore), rules.Fixed(motifs.KernelStream))
+	kvStore := groupQuantOr(mlaGuard(latentElementwise, rules.Fixed(motifs.KernelStream)))
 	return rules.Set{ByRow: map[rules.RowKey]rules.Rule{
 		RowFA3:          mlaGuard(mlaAttention, fa3GQA),
 		RowRecurrent:    mamba2,
-		RowTRTAttention: trt.Attention,
+		RowDeepGEMM:     tagged(deepGEMM),
+		RowFP4Linear:    fp4Linear,
+		RowTRTLinear:    trtLinear,
+		RowBlockwise:    blockwise,
+		RowTritonMM:     tritonFP8,
+		RowTRTAttention: tagged(trt.Attention),
 		RowTRTExperts:   trt.Experts,
 		RowFICutlass:    ficutlass,
 		RowCublas:       cublasRule(),
@@ -52,7 +176,7 @@ func Set(nccl rules.Rule) rules.Set {
 		RowJIT: byKind("jit.csrc[jit]", map[dispatch.ProblemKind]rules.Rule{
 			dispatch.ProblemCollective:  AllReduce(false, nccl),
 			dispatch.ProblemGroupedGEMM: marlin,
-			dispatch.ProblemReduction:   routing,
+			dispatch.ProblemReduction:   tagged(routing),
 			dispatch.ProblemScan:        routing,
 			dispatch.ProblemElementwise: kvStore,
 			dispatch.ProblemCopy:        rules.Fixed(motifs.KernelH2D),

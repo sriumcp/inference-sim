@@ -648,3 +648,21 @@ labelled after opening, no refit; on unopened setups the same numbers count as f
 **Validation.** The full track (amendment PP) and the short track run side by side on GLM-5 and MiniMax-M3, on the same downloads, and neither touches the other. Values the simulator uses come from the full track only.
 
 **Pass, on both models.** (1) The mean number of distinct experts at 32 tokens is within 3% of the full track's. (2) At most 65% of the expert bytes are fetched. A second share, 95%, is tried only if the first fails, and then counts as after opening. The result is reported whatever it is. Known negatives, from the Qwen3.5 picks: the first 10 or 20 layers alone give 17% too many experts at 32 tokens, and fewer texts bias the fit low.
+
+## After opening: DeepSeek-R1 and GLM-5 on SGLang, Blackwell (2026-12-24)
+
+These setups were opened under amendments W and N. Everything here is after opening; no constant was fitted to an end-to-end
+result.
+
+- New on the source-derived path: latent attention (TRT-LLM, FlashAttention 4), sparse latent attention, the NVFP4, INT4 and
+  block-FP8 linears. Their constants are fitted on public kernel timings of one Blackwell GPU and checked on the others
+  (`theta/family_bw/fit/`).
+- Specification correction. InferenceX's records leave out which kernel runs the block-FP8 linears. Its scripts state it, by
+  environment variable or by flag, and differ by GPU: FlashInfer's TRT-LLM kernel (DeepSeek-R1; GLM-5 on B300) and SGLang's
+  CUTLASS kernel (GLM-5 on B200). `cells_resolved.yaml` now states it for 60 setups, with the script at the commit in force on
+  the day of the run. The vLLM setups were compared with their scripts the same way: 561 setups, no setting missing from them
+  beyond the variables that select the kernels BLIS already resolves to.
+- Median error (first token, inter-token, per-token, throughput) before and after that correction:
+  DeepSeek-R1 FP8, 32 setups: 20.5/7.9/7.2/8.1 to 5.4/6.7/6.8/6.7%.
+  GLM-5 FP8 on B200, 14 setups: 8.4/15.8/13.8/19.7 to 5.7/6.7/6.0/6.1%.
+  GLM-5 FP8 on B300, 14 setups: 11.2/8.8/8.2/9.5 to 16.5/5.3/4.8/4.6%.

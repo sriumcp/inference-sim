@@ -80,6 +80,8 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 		}
 	} else if l.Shape.Format == NVFP4 {
 		in, out = plan.DtypeNVFP4, plan.DtypeNVFP4 // TrtLlmNvFp4ExpertsMonolithic (trtllm_nvfp4_moe.py@3b3ffc97)
+	} else if l.Shape.Format == Int4G32 {
+		in, out = plan.DtypeINT4, plan.DtypeBF16 // TrtLlmMxint4ExpertsMonolithic (trtllm_mxint4_moe.py@3b3ffc97)
 	} else if l.Shape.Format == bf16Weight {
 		in, out = plan.DtypeBF16, plan.DtypeBF16 // flashinfer trtllm_bf16_moe
 	} else if l.Shape.Format != FP8Block128 {

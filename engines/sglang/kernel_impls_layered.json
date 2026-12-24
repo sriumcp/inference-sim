@@ -1348,6 +1348,25 @@
     },
     {
       "primitive": "gemm",
+      "selection": "fp8_gemm_runner_backend cutlass: block-scaled fp8 linear on sgl_kernel.fp8_blockwise_scaled_mm (CUTLASS)",
+      "library": "sglang-kernel",
+      "library_version": "0.4.11",
+      "variant": "fp8_blockwise_scaled_mm",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "member sgl_kernel/sm100/common_ops.abi3.so",
+        "member sgl_kernel/sm90/common_ops.abi3.so",
+        "wheel sglang_kernel-0.4.11-cp311-abi3-manylinux2014_x86_64.whl sha256:b1ae547c29b94bdf4fb31fcefd2f513d20693c6ec8566620cdf592bf8e463475"
+      ],
+      "code_hash": "ef12be29687a639daf91f80fb402593b190b20e80884d2d04ecc706ab7ca1328",
+      "toolkit": "cuda V13.0.88",
+      "selected_by": [
+        "python/sglang/srt/layers/quantization/fp8_utils.py:1338@c4af57ff"
+      ]
+    },
+    {
+      "primitive": "gemm",
       "selection": "fp8_gemm_runner_backend flashinfer_cutedsl, and fp4 linear (FlashInfer CuTe DSL and CUTLASS GEMMs)",
       "library": "flashinfer",
       "library_version": "0.7.4",
@@ -1360,6 +1379,23 @@
       ],
       "code_hash": "ab86c81689c9ecaca023cd6ae4af69b42a08617a93b7d300cc737444c183c68f",
       "toolkit": "nvidia-cutlass-dsl==4.8.0",
+      "selected_by": [
+        "python/sglang/srt/layers/quantization/fp8_utils.py:459@c4af57ff"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "fp8_gemm_runner_backend flashinfer_trtllm: block-scaled fp8 linear on FlashInfer's TRT-LLM-gen GEMM cubins",
+      "library": "flashinfer-cubin",
+      "library_version": "0.7.4",
+      "variant": "trtllm_gemm",
+      "target_arch": "sm_100a",
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "wheel flashinfer_cubin-0.7.4-py3-none-any.whl sha256:8af62986f52e8cd29d1eaef7ecc63c441c1c214bd33175019a8f548a128bc2e2"
+      ],
+      "code_hash": "1ccd0d9d255e781be467f842131253c4ce5d1858c8dbe5f7ed4e6f1a384e1c63",
+      "toolkit": "prebuilt cubins (flashinfer-cubin)",
       "selected_by": [
         "python/sglang/srt/layers/quantization/fp8_utils.py:459@c4af57ff"
       ]

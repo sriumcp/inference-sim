@@ -19,6 +19,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/trtform"
 )
 
 // The family's kernels.
@@ -37,6 +38,11 @@ const (
 	KernelContext facts.KernelID = 94
 	// KernelElementwise is an attention auxiliary streaming kernel (KV gather, merge of states).
 	KernelElementwise facts.KernelID = 95
+	// KernelTRTDecode, KernelTRTPrefill and KernelFA4Prefill are the compute capability 10 kernels of the same problems
+	// (blackwell.go).
+	KernelTRTDecode  facts.KernelID = 96
+	KernelTRTPrefill facts.KernelID = 98
+	KernelFA4Prefill facts.KernelID = 99
 )
 
 // Shape flags of the family (a motif's own flags start at bit 8; DimShift carries a head dim).
@@ -302,4 +308,7 @@ func init() {
 	motifs.Register(KernelPrefill, Prefill)
 	motifs.Register(KernelContext, Context)
 	motifs.Register(KernelElementwise, Elementwise)
+	motifs.Register(KernelTRTDecode, TRTDecode)
+	motifs.Register(KernelTRTPrefill, latentPrefill(&trtform.LatentPrefill))
+	motifs.Register(KernelFA4Prefill, latentPrefill(&trtform.LatentPrefillFA4))
 }

@@ -165,6 +165,28 @@ func (c *scoreCell) miniMaxM2BuildEntry(t *translation) (score.Entry, bool) {
 		Source: "vLLM source by release: minimax_m2.py (v0.22.1), minimax_rms_norm/rms_norm_tp.py (v0.23.0), fused_moe/router/gate_linear.py (v0.25.0, v0.26.0)"}, true
 }
 
+// int4ExpertsEntry states the backend of gated-SiLU int4 experts by release. On compute capability 10 the class named for Marlin
+// ran FlashInfer's TRT-LLM kernel up to v0.22; the v0.23 oracle's FlashInfer entry refused SiLU, leaving Marlin, until v0.25
+// accepted it. Elsewhere Marlin runs in all of them, and Humming comes ahead of Marlin only in releases after v0.25.
+func (c *scoreCell) int4ExpertsEntry(t *translation) (score.Entry, bool) {
+	const key = "moe_backend"
+	v := score.Text(c.Version)
+	var maj, min int
+	if n, _ := fmt.Sscanf(v, "%d.%d.", &maj, &min); c.Engine != "vllm" || c.Model != "kimi-k2.5" || n != 2 || maj > 0 || min > 25 {
+		return score.Entry{}, false
+	}
+	if _, stated := t.Engine[key]; stated {
+		return score.Entry{}, false
+	}
+	backend, h := "marlin", score.Text(c.Hardware)
+	if min != 23 && min != 24 && (strings.HasPrefix(h, "b200") || strings.HasPrefix(h, "b300") || strings.HasPrefix(h, "gb")) {
+		backend = "flashinfer_trtllm"
+	}
+	t.Engine[key] = backend
+	return score.Entry{Key: "engine.int4_experts", Run: "v" + v, BLIS: backend, Knob: "scenario engine." + key, Class: score.ClassExpressed,
+		Source: "vLLM source by release: vllm/model_executor/layers/quantization/compressed_tensors/compressed_tensors_moe/compressed_tensors_moe_wna16_marlin.py use_flashinfer_mxint4_moe (v0.21.0, v0.22.0), vllm/model_executor/layers/fused_moe/experts/trtllm_mxint4_moe.py _supports_activation (v0.23.0, v0.24.0, v0.25.0)"}, true
+}
+
 // tritonKernelsEntry states the triton_kernels version of gpt-oss's experts where the run's release built another than the
 // pin's and launches it: compute capability 9 without Marlin (engineconfig.BuildTritonKernels36).
 func (c *scoreCell) tritonKernelsEntry(t *translation) (score.Entry, bool) {
@@ -640,6 +662,9 @@ func (c *scoreCell) translateCell(list fields.FieldList, dir, core string) (*tra
 		t.Diff.Add(e)
 	}
 	if e, ok := c.miniMaxM2BuildEntry(t); ok {
+		t.Diff.Add(e)
+	}
+	if e, ok := c.int4ExpertsEntry(t); ok {
 		t.Diff.Add(e)
 	}
 	if e, ok := c.tritonKernelsEntry(t); ok {

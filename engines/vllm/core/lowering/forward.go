@@ -32,7 +32,9 @@ var (
 	rowFA3      = forwardRow{plan.PrimAttentionDecode, "vllm-flash-attn", "_vllm_fa3_C.fwd"}
 	// rowXQA is the FlashInfer backend's SM90 decode (forward_arch.go minimaxAttention).
 	// rowTRTAttn is the FlashInfer backend on compute capability 10 (engines/vllm/kernels/trtattn).
-	rowTRTAttn    = forwardRow{plan.PrimAttentionDecode, "flashinfer", "BatchPrefillWithPagedKVCacheWrapper[fa2]"}
+	rowTRTAttn = forwardRow{plan.PrimAttentionDecode, "flashinfer", "BatchPrefillWithPagedKVCacheWrapper[fa2]"}
+	// rowFA4Cute is FlashAttention 4, the latent prefill on compute capability 10 (forward_kimi.go).
+	rowFA4Cute    = forwardRow{plan.PrimAttentionDecode, "vllm-flash-attn", "cute.flash_attn_varlen_func[jit]"}
 	rowXQA        = forwardRow{plan.PrimAttentionDecode, "flashinfer", "xqa_batch_decode_with_kv_cache"}
 	rowOAIMoE     = forwardRow{plan.PrimMoEGroupedGEMM, "triton_kernels", "matmul_ogs[jit]"}
 	rowTRTLLMMoE  = forwardRow{plan.PrimMoEGroupedGEMM, "flashinfer", "trtllm_gen_bmm"}
@@ -61,7 +63,7 @@ var (
 var allRows = []forwardRow{rowCublas, rowInductor, rowKVWrite, rowFA3, rowOAIMoE, rowTRTLLMMoE, rowMarlinMoE, rowARNorm, rowCustomAR,
 	rowEmbedding, rowGather, rowTritonEW, rowMoERouting, rowActAndMul, rowAten, rowLamportQK, rowFP32Router,
 	rowCuteDSLLinear, rowFISampler, rowTritonMoE, rowTileLang, rowDeepGEMM, rowFlashMLA, rowAttnAux, rowHumming, rowFICutlassMoE,
-	rowTritonRecur, rowFIGDN, rowGemmaNorm, rowXQA, rowTRTAttn}
+	rowTritonRecur, rowFIGDN, rowGemmaNorm, rowXQA, rowTRTAttn, rowFA4Cute}
 
 // Host-action counts of the serve loop at 3b3ffc97, each one framework action (t_pyop), as the pin
 // recipe counts them (step/recipes/vllm-0.35.0.py:1160 HOST_COUNTS; step/shared.py:309

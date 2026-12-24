@@ -661,3 +661,303 @@ ixh200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8ep-8192x1024-c64:
 ixh200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8ep-8192x1024-c8:
   argv: [--mamba-ssm-dtype=bfloat16]
   record: '432222'
+ixb200-sglang-deepseek-r1-0528-v0.5.12-tp4-8192x1024-c1:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '415304'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b200.sh
+ixb200-sglang-deepseek-r1-0528-v0.5.12-tp4-8192x1024-c16:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '410006'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b200.sh
+ixb200-sglang-deepseek-r1-0528-v0.5.12-tp4-8192x1024-c2:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '415395'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b200.sh
+ixb200-sglang-deepseek-r1-0528-v0.5.12-tp4-8192x1024-c32:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '409995'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b200.sh
+ixb200-sglang-deepseek-r1-0528-v0.5.12-tp4-8192x1024-c4:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '410000'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b200.sh
+ixb200-sglang-deepseek-r1-0528-v0.5.12-tp4-8192x1024-c8:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '410011'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b200.sh
+ixb200-sglang-deepseek-r1-0528-v0.5.12-tp8-1024x1024-c1:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '415388'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b200.sh
+ixb200-sglang-deepseek-r1-0528-v0.5.12-tp8-1024x1024-c16:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '410017'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b200.sh
+ixb200-sglang-deepseek-r1-0528-v0.5.12-tp8-1024x1024-c2:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '415276'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b200.sh
+ixb200-sglang-deepseek-r1-0528-v0.5.12-tp8-1024x1024-c32:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '409998'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b200.sh
+ixb200-sglang-deepseek-r1-0528-v0.5.12-tp8-1024x1024-c4:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '410007'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b200.sh
+ixb200-sglang-deepseek-r1-0528-v0.5.12-tp8-1024x1024-c64:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '410013'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b200.sh
+ixb200-sglang-deepseek-r1-0528-v0.5.12-tp8-1024x1024-c8:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '409997'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b200.sh
+ixb200-sglang-deepseek-r1-0528-v0.5.12-tp8-8192x1024-c1:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '415394'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b200.sh
+ixb200-sglang-deepseek-r1-0528-v0.5.12-tp8-8192x1024-c2:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '415353'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b200.sh
+ixb200-sglang-deepseek-r1-0528-v0.5.12-tp8-8192x1024-c4:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '409994'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b200.sh
+ixb200-sglang-glm-5-v0.5.12-tp8-1024x1024-c128:
+  argv:
+  - --fp8-gemm-runner-backend=cutlass
+  record: '412386'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/8e0f6588bb6dbcdd0dcd78ef8dcea84a565e37d2/benchmarks/single_node/glm5_fp8_b200.sh
+ixb200-sglang-glm-5-v0.5.12-tp8-1024x1024-c16:
+  argv:
+  - --fp8-gemm-runner-backend=cutlass
+  record: '412396'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/8e0f6588bb6dbcdd0dcd78ef8dcea84a565e37d2/benchmarks/single_node/glm5_fp8_b200.sh
+ixb200-sglang-glm-5-v0.5.12-tp8-1024x1024-c256:
+  argv:
+  - --fp8-gemm-runner-backend=cutlass
+  record: '412407'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/8e0f6588bb6dbcdd0dcd78ef8dcea84a565e37d2/benchmarks/single_node/glm5_fp8_b200.sh
+ixb200-sglang-glm-5-v0.5.12-tp8-1024x1024-c32:
+  argv:
+  - --fp8-gemm-runner-backend=cutlass
+  record: '412411'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/8e0f6588bb6dbcdd0dcd78ef8dcea84a565e37d2/benchmarks/single_node/glm5_fp8_b200.sh
+ixb200-sglang-glm-5-v0.5.12-tp8-1024x1024-c4:
+  argv:
+  - --fp8-gemm-runner-backend=cutlass
+  record: '412389'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/8e0f6588bb6dbcdd0dcd78ef8dcea84a565e37d2/benchmarks/single_node/glm5_fp8_b200.sh
+ixb200-sglang-glm-5-v0.5.12-tp8-1024x1024-c64:
+  argv:
+  - --fp8-gemm-runner-backend=cutlass
+  record: '412384'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/8e0f6588bb6dbcdd0dcd78ef8dcea84a565e37d2/benchmarks/single_node/glm5_fp8_b200.sh
+ixb200-sglang-glm-5-v0.5.12-tp8-1024x1024-c8:
+  argv:
+  - --fp8-gemm-runner-backend=cutlass
+  record: '412397'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/8e0f6588bb6dbcdd0dcd78ef8dcea84a565e37d2/benchmarks/single_node/glm5_fp8_b200.sh
+ixb200-sglang-glm-5-v0.5.12-tp8-8192x1024-c128:
+  argv:
+  - --fp8-gemm-runner-backend=cutlass
+  record: '412391'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/8e0f6588bb6dbcdd0dcd78ef8dcea84a565e37d2/benchmarks/single_node/glm5_fp8_b200.sh
+ixb200-sglang-glm-5-v0.5.12-tp8-8192x1024-c16:
+  argv:
+  - --fp8-gemm-runner-backend=cutlass
+  record: '412390'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/8e0f6588bb6dbcdd0dcd78ef8dcea84a565e37d2/benchmarks/single_node/glm5_fp8_b200.sh
+ixb200-sglang-glm-5-v0.5.12-tp8-8192x1024-c256:
+  argv:
+  - --fp8-gemm-runner-backend=cutlass
+  record: '412393'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/8e0f6588bb6dbcdd0dcd78ef8dcea84a565e37d2/benchmarks/single_node/glm5_fp8_b200.sh
+ixb200-sglang-glm-5-v0.5.12-tp8-8192x1024-c32:
+  argv:
+  - --fp8-gemm-runner-backend=cutlass
+  record: '412409'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/8e0f6588bb6dbcdd0dcd78ef8dcea84a565e37d2/benchmarks/single_node/glm5_fp8_b200.sh
+ixb200-sglang-glm-5-v0.5.12-tp8-8192x1024-c4:
+  argv:
+  - --fp8-gemm-runner-backend=cutlass
+  record: '412400'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/8e0f6588bb6dbcdd0dcd78ef8dcea84a565e37d2/benchmarks/single_node/glm5_fp8_b200.sh
+ixb200-sglang-glm-5-v0.5.12-tp8-8192x1024-c64:
+  argv:
+  - --fp8-gemm-runner-backend=cutlass
+  record: '412405'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/8e0f6588bb6dbcdd0dcd78ef8dcea84a565e37d2/benchmarks/single_node/glm5_fp8_b200.sh
+ixb200-sglang-glm-5-v0.5.12-tp8-8192x1024-c8:
+  argv:
+  - --fp8-gemm-runner-backend=cutlass
+  record: '412401'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/8e0f6588bb6dbcdd0dcd78ef8dcea84a565e37d2/benchmarks/single_node/glm5_fp8_b200.sh
+ixb300-sglang-deepseek-r1-0528-v0.5.12-tp4-8192x1024-c1:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '415378'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b300.sh
+ixb300-sglang-deepseek-r1-0528-v0.5.12-tp4-8192x1024-c16:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '409598'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b300.sh
+ixb300-sglang-deepseek-r1-0528-v0.5.12-tp4-8192x1024-c2:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '415296'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b300.sh
+ixb300-sglang-deepseek-r1-0528-v0.5.12-tp4-8192x1024-c32:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '409592'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b300.sh
+ixb300-sglang-deepseek-r1-0528-v0.5.12-tp4-8192x1024-c4:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '409604'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b300.sh
+ixb300-sglang-deepseek-r1-0528-v0.5.12-tp4-8192x1024-c8:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '409590'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b300.sh
+ixb300-sglang-deepseek-r1-0528-v0.5.12-tp8-1024x1024-c1:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '415344'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b300.sh
+ixb300-sglang-deepseek-r1-0528-v0.5.12-tp8-1024x1024-c16:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '409579'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b300.sh
+ixb300-sglang-deepseek-r1-0528-v0.5.12-tp8-1024x1024-c2:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '415364'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b300.sh
+ixb300-sglang-deepseek-r1-0528-v0.5.12-tp8-1024x1024-c32:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '409593'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b300.sh
+ixb300-sglang-deepseek-r1-0528-v0.5.12-tp8-1024x1024-c4:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '409581'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b300.sh
+ixb300-sglang-deepseek-r1-0528-v0.5.12-tp8-1024x1024-c64:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '409589'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b300.sh
+ixb300-sglang-deepseek-r1-0528-v0.5.12-tp8-1024x1024-c8:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '409601'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b300.sh
+ixb300-sglang-deepseek-r1-0528-v0.5.12-tp8-8192x1024-c1:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '415367'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b300.sh
+ixb300-sglang-deepseek-r1-0528-v0.5.12-tp8-8192x1024-c2:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '415311'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b300.sh
+ixb300-sglang-deepseek-r1-0528-v0.5.12-tp8-8192x1024-c4:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '409603'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/ed5867f9e998648b57b6c8052223027cb7432bd7/benchmarks/single_node/dsr1_fp8_b300.sh
+ixb300-sglang-glm-5-v0.5.12-tp8-1024x1024-c128:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '411120'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/67230af8a3ba876b3bfe8c198313a0fb42ce949b/benchmarks/single_node/glm5_fp8_b300.sh
+ixb300-sglang-glm-5-v0.5.12-tp8-1024x1024-c16:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '411126'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/67230af8a3ba876b3bfe8c198313a0fb42ce949b/benchmarks/single_node/glm5_fp8_b300.sh
+ixb300-sglang-glm-5-v0.5.12-tp8-1024x1024-c256:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '411134'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/67230af8a3ba876b3bfe8c198313a0fb42ce949b/benchmarks/single_node/glm5_fp8_b300.sh
+ixb300-sglang-glm-5-v0.5.12-tp8-1024x1024-c32:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '411124'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/67230af8a3ba876b3bfe8c198313a0fb42ce949b/benchmarks/single_node/glm5_fp8_b300.sh
+ixb300-sglang-glm-5-v0.5.12-tp8-1024x1024-c4:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '411127'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/67230af8a3ba876b3bfe8c198313a0fb42ce949b/benchmarks/single_node/glm5_fp8_b300.sh
+ixb300-sglang-glm-5-v0.5.12-tp8-1024x1024-c64:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '411128'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/67230af8a3ba876b3bfe8c198313a0fb42ce949b/benchmarks/single_node/glm5_fp8_b300.sh
+ixb300-sglang-glm-5-v0.5.12-tp8-1024x1024-c8:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '411125'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/67230af8a3ba876b3bfe8c198313a0fb42ce949b/benchmarks/single_node/glm5_fp8_b300.sh
+ixb300-sglang-glm-5-v0.5.12-tp8-8192x1024-c128:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '411133'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/67230af8a3ba876b3bfe8c198313a0fb42ce949b/benchmarks/single_node/glm5_fp8_b300.sh
+ixb300-sglang-glm-5-v0.5.12-tp8-8192x1024-c16:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '411121'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/67230af8a3ba876b3bfe8c198313a0fb42ce949b/benchmarks/single_node/glm5_fp8_b300.sh
+ixb300-sglang-glm-5-v0.5.12-tp8-8192x1024-c256:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '411145'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/67230af8a3ba876b3bfe8c198313a0fb42ce949b/benchmarks/single_node/glm5_fp8_b300.sh
+ixb300-sglang-glm-5-v0.5.12-tp8-8192x1024-c32:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '411135'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/67230af8a3ba876b3bfe8c198313a0fb42ce949b/benchmarks/single_node/glm5_fp8_b300.sh
+ixb300-sglang-glm-5-v0.5.12-tp8-8192x1024-c4:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '411141'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/67230af8a3ba876b3bfe8c198313a0fb42ce949b/benchmarks/single_node/glm5_fp8_b300.sh
+ixb300-sglang-glm-5-v0.5.12-tp8-8192x1024-c64:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '411132'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/67230af8a3ba876b3bfe8c198313a0fb42ce949b/benchmarks/single_node/glm5_fp8_b300.sh
+ixb300-sglang-glm-5-v0.5.12-tp8-8192x1024-c8:
+  argv:
+  - --fp8-gemm-runner-backend=flashinfer_trtllm
+  record: '411144'
+  source: https://github.com/SemiAnalysisAI/InferenceX/blob/67230af8a3ba876b3bfe8c198313a0fb42ce949b/benchmarks/single_node/glm5_fp8_b300.sh

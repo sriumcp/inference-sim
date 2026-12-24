@@ -29,6 +29,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/linear"
 )
 
 // The rows the roles run beside their entries' own.
@@ -38,7 +39,15 @@ var (
 	Aux    = [2]string{"vllm-csrc", "_C.attention_aux"}
 	// Inductor is the gated MLP's activation row (silu_and_mul compiled by Inductor).
 	Inductor = [2]string{"pytorch", "inductor[triton-jit]"}
+	// FA4 is FlashAttention 4, vLLM's latent prefill on compute capability 10.
+	FA4 = [2]string{"vllm-flash-attn", "cute.flash_attn_varlen_func[jit]"}
 )
+
+// Row is a kernel row's library and variant.
+type Row struct{ Library, Variant string }
+
+// TRTRow is FlashInfer's generated attention.
+var TRTRow = Row{"flashinfer", "BatchPrefillWithPagedKVCacheWrapper[fa2]"}
 
 const bf16 int64 = 2
 
@@ -79,7 +88,10 @@ func bmm(row facts.RowID, m, n, k, heads int64, flags uint32) op.Problem {
 func attn(row facts.RowID, s motif.Shape) op.Problem {
 	var p op.Problem
 	p.Row = row
-	s.In, s.Out = plan.DtypeBF16, plan.DtypeBF16
+	if s.In == "" {
+		s.In = plan.DtypeBF16
+	}
+	s.Out = plan.DtypeBF16
 	s.Flags |= mm.FlagMLA
 	p.Desc = dispatch.ProblemDesc{Kind: dispatch.ProblemAttention, Shape: s}
 	return p
@@ -140,6 +152,14 @@ func attention(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, qv bool, d
 		return dst, err
 	}
 	fa := o.Row(l)
+	// The generated decode's row runs no prefill where the plan names FlashAttention's too: vLLM's prefill backend is its own
+	// choice (vllm/v1/attention/backends/mla/prefill/selector.py, v0.21.0).
+	pre := fa
+	if o.Stands(l, TRTRow.Library, TRTRow.Variant) {
+		if r, err := rowOf(o, FA4); err == nil {
+			pre = r
+		}
+	}
 	if bd > 0 {
 		var gf uint32
 		if !l.Eager && s.Launch == plan.LaunchGraph {
@@ -156,7 +176,7 @@ func attention(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, qv bool, d
 		if !qv {
 			dst = append(dst, ew(at, el, el*bf16, el*bf16, ccCopy, 0, gf))
 		}
-		dst = append(dst, attn(fa, motif.Shape{Batch: bd, M: q, K: ctx, N: g.lat, Groups: g.hl<<16 | 1, Flags: f}))
+		dst = append(dst, attn(fa, motif.Shape{Batch: bd, M: q, K: ctx, N: g.lat, Groups: g.hl<<16 | 1, In: l.Shape.Dtype, Flags: f}))
 		if qv && gf == 0 {
 			ol := tok * g.hl * g.lat
 			dst = append(dst, ew(at, ol, ol*bf16, ol*bf16, ccCopy, 0, 0))
@@ -170,16 +190,20 @@ func attention(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, qv bool, d
 	p, qk := bp*sq, g.nope+g.rope
 	heads := g.hl<<16 | g.hl
 	vflag := uint32(g.vd) << mm.DimShift
+	if dst, err = expand(o, l, cb, p, g, dst); err != nil {
+		return dst, err
+	}
 	dst = append(dst,
-		gemm(cb, p, g.hl*(g.nope+g.vd), g.lat, 0),
 		ew(at, p*g.hl*qk, p*g.hl*qk*bf16, p*g.hl*qk*bf16, ccCopy, 0, 0))
 	if pfx > 0 {
 		ct := bp * pfx
+		if dst, err = expand(o, l, cb, ct, g, dst); err != nil {
+			return dst, err
+		}
 		dst = append(dst,
-			gemm(cb, ct, g.hl*(g.nope+g.vd), g.lat, 0),
 			ew(at, ct*g.hl*qk, ct*g.hl*qk*bf16, ct*g.hl*qk*bf16, ccCopy, 0, 0))
 	}
-	dst = append(dst, attn(fa, motif.Shape{Batch: bp, M: sq, K: sq, N: qk, Groups: heads, Flags: vflag}))
+	dst = append(dst, attn(pre, motif.Shape{Batch: bp, M: sq, K: sq, N: qk, Groups: heads, Flags: vflag}))
 	pv := p * g.hl * g.vd
 	if pfx == 0 {
 		return append(dst, ew(at, pv, pv*bf16, pv*bf16, ccCopy, 0, 0)), nil
@@ -192,8 +216,18 @@ func attention(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, qv bool, d
 	lr := ct * (g.lat + g.rope)
 	return append(dst,
 		auxEw(ax, lr, lr*bf16*2, ccCopy, 0),
-		attn(fa, motif.Shape{Batch: bp, M: sq, K: pfx, N: qk, Groups: heads, Flags: vflag | mm.FlagContext}),
+		attn(pre, motif.Shape{Batch: bp, M: sq, K: pfx, N: qk, Groups: heads, Flags: vflag | mm.FlagContext}),
 		auxEw(ax, pv, p*g.hl*(g.vd*bf16*2+lseF32)+pv*bf16, ccMerge, sfuMrg)), nil
+}
+
+// expand is kv_b_proj, which turns t latent rows into the heads' keys and values: bf16 on cuBLAS, or a block-FP8 weight on
+// linear.FP8Row after the group quantization of its input.
+func expand(o *forward.Lowerer, l *plan.LoweredLayer, cb facts.RowID, t int64, g geom, dst []op.Problem) ([]op.Problem, error) {
+	n := g.hl * (g.nope + g.vd)
+	if l.Shape.Format == linear.FP8Block128 {
+		return linear.FP8GEMM(o, linear.FP8Row(o), t, n, g.lat, 0, dst)
+	}
+	return append(dst, gemm(cb, t, n, g.lat, 0)), nil
 }
 
 // auxEw is an attention auxiliary streaming launch (mla.KernelElementwise): elems, bytes moved, operations.
@@ -220,7 +254,7 @@ func norms(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Prob
 	return append(dst, ew(o.Row(l), n, n*bf16, n*bf16, ccNorm, 0, forward.GraphFlag(l, c.Launch))), nil
 }
 
-// gatedMLP: a bf16 gated MLP on the entry's row (cuBLAS): the gate-up GEMM (2·N), silu-and-mul on the
+// gatedMLP: a gated MLP on the entry's row (cuBLAS for bf16, the 4-bit linear for NVFP4, DeepGEMM for block FP8): the gate-up GEMM (2·N), silu-and-mul on the
 // Inductor row, the down GEMM. Shape: N the per-rank intermediate, K the hidden size, M the most tokens
 // at which it runs on the side stream (the shared expert overlapping the routed experts at most 256
 // tokens, fused_moe/runner/shared_experts.py:74-139@3b3ffc97; 0: never).
@@ -239,15 +273,25 @@ func gatedMLP(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.P
 	if b := int64(l.Shape.M); b > 0 && t <= b {
 		stream = 1
 	}
-	ps := []op.Problem{
-		gemm(o.Row(l), t, 2*i, h, gf),
-		ew(ind, t*i, t*2*i*bf16, t*i*bf16, ccAct, sfuAct, gf),
-		gemm(o.Row(l), t, h, i, gf),
+	act, first := ew(ind, t*i, t*2*i*bf16, t*i*bf16, ccAct, sfuAct, gf), len(dst)
+	if l.Shape.Format == linear.FP8Block128 {
+		if dst, err = linear.FP8GEMM(o, linear.FP8Row(o), t, 2*i, h, gf, dst); err != nil {
+			return dst, err
+		}
+		if dst, err = linear.FP8GEMM(o, linear.FP8Row(o), t, h, i, gf, append(dst, act)); err != nil {
+			return dst, err
+		}
+	} else {
+		up, down := gemm(o.Row(l), t, 2*i, h, gf), gemm(o.Row(l), t, h, i, gf)
+		if l.Shape.Format == linear.NVFP4 {
+			up.Desc.Shape.In, down.Desc.Shape.In = plan.DtypeNVFP4, plan.DtypeNVFP4
+		}
+		dst = append(dst, up, act, down)
 	}
-	for k := range ps {
-		ps[k].Stream = stream
+	for k := first; k < len(dst); k++ {
+		dst[k].Stream = stream
 	}
-	return append(dst, ps...), nil
+	return dst, nil
 }
 
 // kvWrite: concat_and_cache_mla (unified_mla_kv_cache_update, mla_attention.py:916-958@3b3ffc97), the

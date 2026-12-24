@@ -52,7 +52,7 @@ func TRTLLM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	if s.In == plan.DtypeBF16 {
 		bytes = float64(s.In.Bits() / 8)
 	}
-	if s.In == plan.DtypeMXFP4 || s.In == plan.DtypeNVFP4 {
+	if s.In == plan.DtypeMXFP4 || s.In == plan.DtypeNVFP4 || s.In == plan.DtypeINT4 {
 		num, den, err := weightBytes(s.In)
 		if err != nil {
 			return dst, err

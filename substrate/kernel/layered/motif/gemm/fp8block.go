@@ -47,6 +47,9 @@ const FlagBlockScaled uint32 = 1 << 8
 const (
 	AlgoClusterM = 1
 	AlgoClusterN = 2
+	// AlgoPacked is added where the engine's activation quantization writes the kernel's packed exponent-only scales
+	// itself, so that no launch repacks them.
+	AlgoPacked = 1 << 4
 )
 
 // Integers of the block-FP8 kernels.
@@ -131,8 +134,8 @@ func SwapAB(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 // warp-groups (num_math_threads / 128: 1 for BM <= 64, else 2; deepgemm_fp8_block.py, DeepGEMM
 // sm90.hpp:192); a cluster along N multicasts A (kIsTMAMulticastOnA), along M multicasts B.
 //
-// On compute capability 10 the kernel reads exponent-only scales, four to a word, so every call first
-// repacks the activation's fp32 scales (packScales); the weight's are packed once, when it is loaded.
+// On compute capability 10 the kernel reads exponent-only scales, four to a word, so a call given fp32
+// activation scales (no AlgoPacked) first repacks them (packScales); the weight's are packed once, when it is loaded.
 func DeepGEMM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	m, n, k, err := fp8Shape(&s)
 	if err != nil {
@@ -143,7 +146,7 @@ func DeepGEMM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFa
 		return dst, fmt.Errorf("layer 3 (cost): DeepGEMM tile %v", inst.Tile)
 	}
 	mcA, mcB := int64(1), int64(1)
-	switch inst.Algo {
+	switch inst.Algo &^ AlgoPacked {
 	case AlgoClusterM:
 		mcB = 2
 	case AlgoClusterN:
@@ -153,7 +156,7 @@ func DeepGEMM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFa
 	if bm > 64 {
 		ilp = 2
 	}
-	if env != nil && env.Chip != nil {
+	if env != nil && env.Chip != nil && inst.Algo&AlgoPacked == 0 {
 		if major, ok := env.Chip.CapabilityMajor(); ok && major == 10 {
 			dst = packScales(m, motifs.Cdiv(k, FP8BK), &s, dst)
 		}

@@ -49,17 +49,22 @@ func TRTAttention(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelF
 		}
 		scores = min(scores, in)
 	}
-	perScore := f.ScoreClocks + f.ExpClocks
-	if env.Chip != nil {
-		if r, ok := trtform.ExpRate[env.Chip.ComputeCapability]; ok {
-			perScore = f.ScoreClocks + f.ExpClocks/r
-		}
-	}
+	perScore := f.ScoreClocks + f.ExpClocks/ExpRate(env)
 	w.Clocks = float64(s.Batch*hq) * scores * perScore / sms
 	w.HBM = float64(s.Batch*s.M*(hq+hkv)*s.N*2*2) * f.IO
 	w.MemSerial = 1
 	w.Dep = f.PrefillTrips
 	return append(dst, w), nil
+}
+
+// ExpRate is the chip's exponential-unit throughput over compute capability 10.0's (trtform.ExpRate).
+func ExpRate(env *motif.Env) float64 {
+	if env != nil && env.Chip != nil {
+		if r, ok := trtform.ExpRate[env.Chip.ComputeCapability]; ok {
+			return r
+		}
+	}
+	return 1
 }
 
 func init() { Register(KernelTRTAttention, TRTAttention) }
