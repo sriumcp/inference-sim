@@ -77,24 +77,28 @@ func ficutlass(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, 
 	// The rank's own rows (expandInputRows, both grouped GEMMs, doActivation) are the busiest rank's: every rank
 	// routes all t tokens and finalizes them, but the layer's combine waits for the rank holding the most rows.
 	tl := busiestRankTokens(c, t, k, ep)
+	busy := func(p op.Problem) op.Problem {
+		p.Desc.Shape.Busy = tl
+		return p
+	}
 	blk := mm.BlockFlags(128)
 	return append(dst,
 		problem(rRoute, dispatch.ProblemReduction, motif.Shape{M: t, Batch: k, Groups: e, In: lb, Flags: g | rflag}),
 		problem(row, dispatch.ProblemScan, sh(0, 0, 0)),
-		problem(row, dispatch.ProblemCopy, shAt(tl, 0, h, 0)),
-		problem(row, dispatch.ProblemGroupedGEMM, shAt(tl, 2*n, h, blk)),
-		problem(row, dispatch.ProblemElementwise, shAt(tl, n, 0, 0)),
-		problem(row, dispatch.ProblemGroupedGEMM, shAt(tl, h, n, blk|mm.FlagDown)),
+		busy(problem(row, dispatch.ProblemCopy, shAt(t, 0, h, 0))),
+		busy(problem(row, dispatch.ProblemGroupedGEMM, shAt(t, 2*n, h, blk))),
+		busy(problem(row, dispatch.ProblemElementwise, shAt(t, n, 0, 0))),
+		busy(problem(row, dispatch.ProblemGroupedGEMM, shAt(t, h, n, blk|mm.FlagDown))),
 		problem(row, dispatch.ProblemReduction, sh(h, 0, 0))), nil
 }
 
 // busiestRankTokens is the tokens at which the evenly loaded rank receives the rows the busiest expert-parallel
 // rank receives (op.Counts.ExpertRankTokens, kernel.Batch.ExpertRankTokens: R rows over the step's c.Padded
 // routed tokens), at the t tokens the launches run at: t·R·ep / (k·Padded), never below t (the busiest rank holds
-// at least the mean). With no drawn load (0), or one rank, it is t: every rank evenly loaded.
+// at least the mean). With no drawn load (0), or one rank, it is 0: every rank evenly loaded.
 func busiestRankTokens(c *op.Counts, t, k, ep int64) int64 {
 	if c.ExpertRankTokens <= 0 || ep <= 1 || c.Padded <= 0 {
-		return t
+		return 0
 	}
 	f := float64(c.ExpertRankTokens) * float64(ep) / (float64(k) * float64(c.Padded))
 	return max(t, int64(math.Round(float64(t)*f)))
@@ -142,12 +146,16 @@ func ficutlassBF16(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k,
 		return motif.Shape{M: m, N: nn, K: kk, Batch: k, Groups: e, Spread: int64(l.Shape.Spread), In: plan.DtypeBF16, Out: plan.DtypeBF16, Flags: f | flags}
 	}
 	tl := busiestRankTokens(c, t, k, ep)
+	busy := func(p op.Problem) op.Problem {
+		p.Desc.Shape.Busy = tl
+		return p
+	}
 	return append(dst,
 		problem(rRoute, dispatch.ProblemReduction, motif.Shape{M: t, Batch: k, Groups: e, In: lb, Flags: g | rflag}),
 		problem(row, dispatch.ProblemScan, shAt(t, 0, 0, 0)),
-		problem(row, dispatch.ProblemCopy, shAt(tl, 0, h, 0)),
-		problem(row, dispatch.ProblemGroupedGEMM, shAt(tl, n, h, 0)),
-		problem(row, dispatch.ProblemElementwise, shAt(tl, n, 0, mm.FlagNonGated)),
-		problem(row, dispatch.ProblemGroupedGEMM, shAt(tl, h, n, mm.FlagDown)),
+		busy(problem(row, dispatch.ProblemCopy, shAt(t, 0, h, 0))),
+		busy(problem(row, dispatch.ProblemGroupedGEMM, shAt(t, n, h, 0))),
+		busy(problem(row, dispatch.ProblemElementwise, shAt(t, n, 0, mm.FlagNonGated))),
+		busy(problem(row, dispatch.ProblemGroupedGEMM, shAt(t, h, n, mm.FlagDown))),
 		problem(row, dispatch.ProblemReduction, shAt(t, h, 0, 0))), nil
 }

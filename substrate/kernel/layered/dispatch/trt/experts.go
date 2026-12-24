@@ -60,7 +60,7 @@ func Experts(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s: no experts", q.Row)
 	}
 	if TRTAutotuned && s.In == plan.DtypeMXFP4 {
-		r := mm.Routing{T: max(s.M, 1), E: s.Groups, L: local, K: s.Batch, A: s.Alike, Spread: s.Spread}
+		r := mm.Routing{T: max(s.M, 1), E: s.Groups, L: local, K: s.Batch, A: s.Alike, Spread: s.Spread, Busy: s.Busy}
 		n := mm.TRTTunedTile(r, s.In, s.Out, trtform.TunerOpsPerClock, trtCandidates(max(s.M, 1), s.Batch, local))
 		return dispatch.NewKernelChoice(facts.Instance{Kernel: mm.KernelTRTLLM, Algo: mm.TRTTuned,
 			Tile: [3]uint16{128, uint16(n), 256}, Split: 1}), nil

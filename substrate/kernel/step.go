@@ -754,7 +754,10 @@ func (k *Kernel) priceLayers(layers []price.PlannedLayer, fits [][]gemmFit, kv [
 			// FLOPs term uses the funnelled one is an internal inconsistency, and it
 			// under-reads expert weights exactly where coverage is partial -- at the
 			// batch 1-4 prefill rows that make up FPM's attention-DP cells.
-			touched := price.ExpertsTouched(int(routedTokens+0.5), eg.total, l.TopK, eg.perRank, l.RoutingSpread)
+			// Experts are taken as used uniformly here, whatever the catalog's routing_spread says: this
+			// core's coefficients were fitted on whole steps under that assumption and hold its error
+			// (inference-sim/inference-sim#3205). The layered core reads the fact.
+			touched := price.ExpertsTouched(int(routedTokens+0.5), eg.total, l.TopK, eg.perRank, 0)
 			if (k.routing == nil && k.ballsInBins || k.routing != nil && k.routing.ExpertUnstated()) && k.layout.ExpertWidth > 1 {
 				rankExp = busiestDistinct(touched, eg.perRank, k.layout.ExpertWidth)
 			}

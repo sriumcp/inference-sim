@@ -43,6 +43,28 @@ func ballsInBins(n, r int) float64 {
 	return f
 }
 
+// spreadBusiest widens uniform, the busiest rank's load over the mean rank's under uniform routing
+// (ballsInBins), for experts that are not equally popular: a model whose expert-use spread is a
+// (model.Node.RoutingSpread) picks an expert with probability Beta(a, a(E/k - 1)), so a rank holding
+// L = E/r whole experts keeps a load that differs from the mean at any number of tokens. The relative
+// variance of an expert's popularity is (E/k - 1)/(a E/k + 1), a rank's is that over L times (1 - 1/r)
+// (the shares sum to one), and the busiest of r ranks is expectedMaxNormal(r) deviations above the mean.
+// The draw's own scatter is independent of popularity, so the two excesses add in squares.
+//
+// Assumed: normal rank shares (the Beta's skew is left out) and placement independent of popularity
+// (EPLB off, no order in the checkpoint). It fits nothing: MiniMax-M2.5's spread, measured on picks
+// pooled over ranks, gives 1.06, 1.17 and 1.37 for 2, 4 and 8 ranks at 64 tokens; the picks counted by
+// rank give 1.08, 1.21 and 1.45, a little more, which is the skew.
+func spreadBusiest(uniform float64, experts, topK, r int, spread float64) float64 {
+	if spread <= 0 || r <= 1 || topK <= 0 || topK >= experts {
+		return uniform
+	}
+	per := float64(experts) / float64(topK)
+	pop := (per - 1) / (spread*per + 1) * (float64(r) - 1) / float64(experts)
+	ex := math.Hypot(uniform-1, math.Sqrt(pop)*expectedMaxNormal(r))
+	return math.Min(1+ex, float64(r))
+}
+
 const ballsExactMax = 128
 
 var (

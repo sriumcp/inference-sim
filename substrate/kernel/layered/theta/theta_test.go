@@ -10,6 +10,7 @@ import (
 	"math/bits"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -47,18 +48,28 @@ func committed(t *testing.T) []*coefficient.Set {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sets := d.LayeredSets()
-	if len(sets) == 0 {
-		t.Fatal("no layered θ set in the registry")
+	for _, s := range d.LayeredSets() {
+		if s.Name == "h200-r12m" {
+			return []*coefficient.Set{s}
+		}
 	}
-	return sets
+	t.Fatal("no layered θ set h200-r12m in the registry")
+	return nil
+}
+
+// committedV0 is the committed H200 θ without t_frame (PREREG3 amendment 4's variant V0).
+func committedV0(t *testing.T) []*coefficient.Set {
+	t.Helper()
+	s := clone(committed(t)[0])
+	s.Coefficients = slices.DeleteFunc(s.Coefficients, func(e coefficient.Entry) bool { return e.Name == "t_frame" })
+	return []*coefficient.Set{s}
 }
 
 // The committed θ (h200-r12m) is the round-3 θ of record, term by term: exp(theta) in SI, to within
-// the rounding of the unit conversion (a few ulp), with each term's scope; except eps_mma2, refit
-// under PREREG3 amendment M to 0.348 (attrib/marlin_refit.json), which differs from the record's.
-// amendmentMEpsMMA2 is eps_mma2 of h200-r12m (PREREG3 amendment M, the rerun's refit).
-const amendmentMEpsMMA2 = 0.348
+// the rounding of the unit conversion (a few ulp), with each term's scope; except eps_mma2 (its
+// evidence states the refit) and the two optional host terms t_frame and t_admit, which the record
+// does not have.
+const committedEpsMMA2 = 0.502
 
 func TestCommittedThetaIsTheRound3Record(t *testing.T) {
 	raw, err := os.ReadFile(record)
@@ -88,9 +99,8 @@ func TestCommittedThetaIsTheRound3Record(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// V0 of PREREG3 amendment 4: the embedded θ has no t_frame.
-	if th.Has(TFrame) {
-		t.Errorf("the embedded θ resolves t_frame; it is V1's and only an overlay may supply it")
+	if !th.Has(TFrame) {
+		t.Errorf("the embedded θ does not resolve t_frame")
 	}
 	for _, term := range required {
 		logv, ok := rec.Forms.Waves.Theta[term.Name()]
@@ -100,18 +110,15 @@ func TestCommittedThetaIsTheRound3Record(t *testing.T) {
 		}
 		want := math.Exp(logv)
 		if term.Name() == "eps_mma2" {
-			if math.Abs(want-amendmentMEpsMMA2) < 1e-3 {
-				t.Errorf("eps_mma2's record %v is the amendment-M value: nothing was refit", want)
-			}
-			want = amendmentMEpsMMA2
+			want = committedEpsMMA2
 		}
 		v := th.Read()
 		if got := v.At(term); math.Abs(got-want) > 4*ulp(want) {
 			t.Errorf("%s = %.17g, the record's exp(%v) = %.17g", term.Name(), got, logv, want)
 		}
 	}
-	if len(th.Origins()) != len(required) {
-		t.Errorf("%d origins for %d terms", len(th.Origins()), len(required))
+	if len(th.Origins()) != len(required)+2 {
+		t.Errorf("%d origins for %d required terms and 2 optional ones", len(th.Origins()), len(required))
 	}
 }
 
@@ -335,16 +342,16 @@ func v1Set(t *testing.T) *coefficient.Set {
 
 const v1Overlay = "../../../registry/experiments/invariance/theta/v1-tframe"
 
-// GIVEN the embedded θ (V0) and the same θ with V1's overlay set
+// GIVEN the embedded θ without t_frame (V0) and the same θ with V1's overlay set
 // WHEN each is resolved for H200
 // THEN t_frame is optional: V0 resolves without it (no error, no origin), V1 resolves it to the
 // committed 0.75 us with its own origin, and every other term is the same value from the same set.
 func TestTFrameIsOptionalAndOnlyAnOverlaySuppliesIt(t *testing.T) {
-	v0, err := Resolve(committed(t), target(t, ""))
+	v0, err := Resolve(committedV0(t), target(t, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
-	v1, err := Resolve(append(committed(t), v1Set(t)), target(t, ""))
+	v1, err := Resolve(append(committedV0(t), v1Set(t)), target(t, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +378,7 @@ func TestTFrameIsOptionalAndOnlyAnOverlaySuppliesIt(t *testing.T) {
 	// A t_frame entry is still a host term: one without a host_cpu scope is refused.
 	bad := clone(v1Set(t))
 	bad.Coefficients[0].Scope.HostCPU = nil
-	if _, err := Resolve(append(committed(t), bad), target(t, "")); err == nil {
+	if _, err := Resolve(append(committedV0(t), bad), target(t, "")); err == nil {
 		t.Error("a t_frame entry with no host_cpu scope resolved")
 	}
 }
@@ -395,11 +402,11 @@ func TestTokenizerTermsAreOptionalHostTermsOnlyAnOverlaySupplies(t *testing.T) {
 	if tok == nil {
 		t.Fatal("the tokenizer overlay does not reach the layered sets")
 	}
-	v0, err := Resolve(committed(t), target(t, ""))
+	v0, err := Resolve(committedV0(t), target(t, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
-	vt, err := Resolve(append(committed(t), tok), target(t, ""))
+	vt, err := Resolve(append(committedV0(t), tok), target(t, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +441,7 @@ func TestTokenizerTermsAreOptionalHostTermsOnlyAnOverlaySupplies(t *testing.T) {
 	}
 	bad := clone(tok)
 	bad.Coefficients[0].Scope.HostCPU = nil
-	if _, err := Resolve(append(committed(t), bad), target(t, "")); err == nil {
+	if _, err := Resolve(append(committedV0(t), bad), target(t, "")); err == nil {
 		t.Error("a t_tok entry with no host_cpu scope resolved")
 	}
 }

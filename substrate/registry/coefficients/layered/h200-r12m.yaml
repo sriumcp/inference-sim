@@ -3,6 +3,8 @@
 # h200-r12m: h200-r11a (sha256 ede85c93fa61b6591e1273cf5f24df648eb3ad978d8954ebebacdd69e1b8e502, kept as the prior record at
 # substrate/registry/experiments/invariance/theta/r11a-record/) with eps_mma2 refit under PREREG3
 # amendment M (the Marlin lockstep persistent-schedule form); every other term is unchanged.
+# Round 5 (experiments/invariance/theta/r13): eps_mma2 refit once more, against the instructions the
+# compiled Marlin loop issues, and two host terms added: t_frame and t_admit.
 #
 # This set belongs to the layered core alone (substrate/kernel/layered). It lives in its own
 # namespace, coefficients/layered/, which today's cost model never reads. The embedded registry
@@ -80,7 +82,7 @@ coefficients:
       rationale: >-
         achieved fraction of the non-tensor FP32 peak (TFlopsFP32). exp(theta) with theta = -0.2365 (log, SI), posterior sd 0.0023 in log space.
   - eps_mma2:
-      value: 0.348
+      value: 0.502
       units: dimensionless
       method: measured
       fitted: true
@@ -91,7 +93,7 @@ coefficients:
         - {kind: measured_case, cite: "substrate/registry/experiments/invariance/attrib/marlin_refit.json: the amendment-M refit (AISimulate https://github.com/ai-dynamo/aisimulate commit 8ae6b65801c4993febb3c827a0e68518b20b379e h200_sxm/moe parquet rows, balanced, EP1)", role: primary}
         - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: supporting}
       rationale: >-
-        rate of warp-level mma.sync (MMAv2) relative to wgmma at the same dtype. PREREG3 amendment M kernel-only refit under the Marlin lockstep persistent-schedule form (rerun after the deviation note): Huber 0.5 on log(pred/meas) over the AISimulate 8ae6b658 h200_sxm/moe Marlin dev rows (Go layered core) and the r11a sample's other families eps_mma2 reaches (round-3 evaluator), minimum on a 0.001 grid over the band; GM1-GM3 pass (attrib/marlin_refit.json). Every other term is h200-r11a's (sha256 ede85c93fa61b6591e1273cf5f24df648eb3ad978d8954ebebacdd69e1b8e502).
+        refit of the one constant after the Marlin k-loop's issued instructions replaced hand counts (PREREG4 amendment Q, refit without OGS rows); every other constant is r12m's.
   - eta_hbm:
       value: 0.897178894816971
       units: dimensionless
@@ -320,3 +322,33 @@ coefficients:
         - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
       rationale: >-
         host cost of one framework (Python/ATen) operation in an eager region. exp(theta) with theta = -12.7315 (log, SI), posterior sd 0.0031 in log space.
+  - t_frame:
+      value: 0.75
+      units: us_per_host_op
+      method: calibrated
+      fitted: true
+      plausible: [0.05, 2.0]
+      validated:
+        - "PENDING: PREREG3 amendment 4 rule 3, the vLLM held-out set, scored once at the freeze beside V0"
+      scope: {hardware: [h200], host_cpu: [x86]}
+      sources:
+        - {kind: publication, cite: "plausible band [0.05, 2.0] (written before the round-4 joint fit, PREREG3 amendment 5.4): PyTorch op dispatch overhead 1-5 us (https://zeroentropy.dev/concepts/pytorch-internals/); bare CPython call 30-60 ns (https://pythonspeed.com/articles/python-extension-performance/); a library frame is above a bare call and below an op dispatch (DECODE_GAP.md section 6 band)", role: supporting}
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/attrib/DECODE_GAP.md §6, §8 (fit set and procedure); e2e/PREREG3.md amendment 4 (variant V1)", role: primary}
+      rationale: >-
+        one Python call frame of library code on the host (plan.HostCount.Frames), apart from an operation's dispatch (t_pyop).
+  - t_admit:
+      value: 8800.0
+      units: us_per_request
+      method: calibrated
+      validated:
+      - "b200's own fit gives 9,050 us from 8 other records; h100 is not fitted (e2e/PREREG4.md, amendment II)"
+      fitted: true
+      plausible: [1000.0, 20000.0]
+      scope:
+        hardware: [h200]
+        host_cpu: [x86]
+      sources:
+      - {kind: measured_case, cite: "the median, over 14 gpt-oss-120b InferenceX vLLM v0.20-v0.22 records on h200 with 1,024-token prompts at concurrency 8 or less, of measured median TTFT less this set's prediction with no admission delay", role: primary}
+      rationale: >-
+        The registry's 16 ms was fitted against the other core's prefill price and holds what that price lacks. Reproduce
+        with theta/family_bw/fit/admission.py.

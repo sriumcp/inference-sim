@@ -107,15 +107,11 @@ func TestPriceIsMonotoneInWork(t *testing.T) {
 func TestFramesPriceAtTFrameOnlyWhenThetaHasIt(t *testing.T) {
 	chip := layeredtest.Chip(t)
 	env := &motif.Env{Chip: chip, SMs: chip.SMCount}
-	d, err := load.Open(load.Options{RegistryOverlays: []string{"../../../../registry/experiments/invariance/theta/v1-tframe"}})
+	v0, err := theta.Resolve(layeredtest.ThetaWithout(t, "t_frame"), theta.Target{Chip: chip})
 	if err != nil {
 		t.Fatal(err)
 	}
-	v0, err := theta.Resolve(layeredtest.Theta(t), theta.Target{Chip: chip})
-	if err != nil {
-		t.Fatal(err)
-	}
-	v1, err := theta.Resolve(d.LayeredSets(), theta.Target{Chip: chip})
+	v1, err := theta.Resolve(layeredtest.Theta(t), theta.Target{Chip: chip})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,11 +148,15 @@ func TestFramesPriceAtTFrameOnlyWhenThetaHasIt(t *testing.T) {
 	}
 	// Metamorphic: V1's set with t_frame = t_pyop prices as V0 does (to rounding).
 	var eq []*coefficient.Set
-	for _, s := range d.LayeredSets() {
-		if s.Name == "h200-tframe" {
+	for _, s := range layeredtest.Theta(t) {
+		if s.Name == "h200-r12m" {
 			c := *s
 			c.Coefficients = append([]coefficient.Entry(nil), s.Coefficients...)
-			c.Coefficients[0].Value = py * 1e6
+			for i := range c.Coefficients {
+				if c.Coefficients[i].Name == "t_frame" {
+					c.Coefficients[i].Value = py * 1e6
+				}
+			}
 			s = &c
 		}
 		eq = append(eq, s)

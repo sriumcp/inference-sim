@@ -92,6 +92,10 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 			s.M = o.GroupTokens(c, int(ep))
 		}
 		s.Flags |= mm.EPFlags(ep)
+		// The rows of the busiest rank over the group's tokens (Batch.ExpertRankTokens counts them so).
+		if tl := (int64(c.ExpertRankTokens)*ep + k - 1) / k; tl > s.M {
+			s.Busy = tl
+		}
 	}
 	return append(dst, problem(o.Row(l), dispatch.ProblemGroupedGEMM, s)), nil
 }

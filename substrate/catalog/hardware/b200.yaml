@@ -19,3 +19,10 @@ _comment_cc: "ComputeCapability is the CUDA compute capability NVIDIA lists for 
 ComputeCapability: "10.0"
 _comment_host_cpu: "HostCPU is the architecture of the CPU that drives the GPUs, the packaging fact an engine-path coefficient (host, scheduler and launch cost) is scoped by (coefficient.Scope.HostCPU). Source: NVIDIA's DGX B200, whose specification page lists '2 Intel Xeon Platinum 8570 Processors' (https://www.nvidia.com/en-us/data-center/dgx-b200/). Engine-path coefficients are scoped by it because they are code running on that CPU."
 HostCPU: x86
+_comment_layered: "Micro-architecture facts read only by the layered core. TF32 is half the BF16 rate and FP32 75 TFLOPS (NVIDIA HGX platform page, 600 TFLOPS for 8 GPUs); L2 126 MB (NVIDIA Blackwell Tuning Guide). Registers, shared memory and its rate per SM are the Hopper values, assumed."
+TFlopsTF32: 1125
+TFlopsFP32: 75
+L2CacheMiB: 126
+SharedMemoryKiBPerSM: 228
+RegistersPerSM: 65536
+SharedMemoryBytesPerClockPerSM: 128

@@ -15,10 +15,12 @@ import (
 // its count is Binomial(T, k/E). Round 3 averaged five seeded draws; these are the expectations
 // those draws estimate, exact where the draws are deterministic (T = 1: k experts, one row each).
 //
+// The busiest rank of an expert-parallel group is Busy's (below).
+//
 // Under expert parallelism a rank holds L of the E experts (vLLM's linear placement, rank r owning
 // [r·E/ep, (r+1)·E/ep), EPLB off): every expert's count is still Binomial(T, k/E), so a rank's
 // statistics are those of its L experts. L 0 is every expert (one rank). This is the evenly loaded
-// rank (kernel.Batch.ExpertRankTokens 0); a drawn busiest-rank load is not read here.
+// rank (kernel.Batch.ExpertRankTokens 0).
 //
 // A of the T tokens carry one input (a data-parallel group's dummy rows, motif.Shape.Alike): they
 // pick the same k experts, one pattern of A rows, so the experts see T − A independent tokens and
@@ -34,6 +36,31 @@ type Routing struct {
 	// Spread is how unevenly the experts are used, in thousandths: an expert's pick probability is
 	// Beta(a, a(E/k - 1)) across experts, a = Spread/1000, so its count is beta-binomial. 0 is uniform.
 	Spread int64
+	// Busy above T, on a rank of an expert-parallel group (L < E), makes the statistics the busiest rank's: its
+	// rows are an even rank's at Busy tokens, and its experts with a row are busiest's (motif.Shape.Busy).
+	Busy int64
+}
+
+// uneven is whether the statistics are the busiest rank's.
+func (r Routing) uneven() bool { return r.Busy > r.T && r.local() < r.E && !r.Balanced }
+
+// busiest is the expected number of experts with a row on the rank that has the most, of the E/L ranks: each
+// expert has one with the mean rank's chance, independently of the others (its popularity is already averaged in
+// that chance), so a rank's count is binomial and this is the largest of E/L such counts.
+func (r Routing) busiest() float64 {
+	r.Busy = 0
+	mean, m := r.Active(), r.local()
+	p, n := mean/float64(m), float64(r.E/m)
+	if p <= 0 || p >= 1 {
+		return mean
+	}
+	pmf, cdf, most := math.Exp(float64(m)*math.Log1p(-p)), 0.0, 0.0
+	for c := int64(0); c < m; c++ {
+		cdf += pmf
+		most -= math.Expm1(n * math.Log(min(cdf, 1))) // P(max > c)
+		pmf *= float64(m-c) / float64(c+1) * p / (1 - p)
+	}
+	return max(most, mean)
 }
 
 // beta is the spread's Beta parameters (a, b); a 0 is uniform routing.
@@ -84,7 +111,11 @@ func (r Routing) local() int64 {
 // LocalPairs is the token-expert rows this rank's experts receive, in expectation: T·k·L/E (T·k on
 // one rank).
 func (r Routing) LocalPairs() float64 {
-	return float64(r.T*r.K) * float64(r.local()) / float64(r.E)
+	t := r.T
+	if r.uneven() {
+		t = r.Busy
+	}
+	return float64(t*r.K) * float64(r.local()) / float64(r.E)
 }
 
 // Pairs is the token-expert rows the experts run: T·k (one rank, no expert parallelism).
@@ -101,6 +132,9 @@ func (r Routing) p() (p, lp, lq float64) {
 func (r Routing) Active() float64 {
 	if r.T <= 0 || r.K <= 0 {
 		return 0
+	}
+	if r.uneven() {
+		return r.busiest()
 	}
 	if r.Balanced {
 		a, _, _ := r.balanced()
@@ -125,6 +159,13 @@ func (r Routing) Active() float64 {
 func (r Routing) Tiles(bm int64) float64 {
 	if r.T <= 0 || r.K <= 0 || bm <= 0 {
 		return 0
+	}
+	if r.uneven() {
+		// The busiest rank's rows over its own experts: an even rank's tiles at its rows, spread over the more
+		// experts it has a row for. Once every expert has one the second factor is 1.
+		even := r
+		even.T, even.Busy = r.Busy, 0
+		return even.Tiles(bm) * max(r.busiest()/even.Active(), 1)
 	}
 	if r.Balanced {
 		_, q, rem := r.balanced()

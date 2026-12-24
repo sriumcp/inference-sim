@@ -139,6 +139,9 @@ type Shape struct {
 	// Spread is how unevenly the experts are used, in thousandths (plan.PrimitiveShape.Spread; a grouped
 	// expert GEMM's, 0 is uniform).
 	Spread int64
+	// Busy is the busiest expert-parallel rank's load, stated as the tokens at which an evenly loaded rank
+	// would receive its rows (M or less, and 0: every rank evenly loaded). The step waits for that rank.
+	Busy int64
 }
 
 // Load is what a context problem (attention) reads of the step's contexts: the exact totals and

@@ -57,6 +57,7 @@ layer_kinds:
     k: 3072
     experts: 256
     top_k: 8
+    routing_spread: 0.47
   - op: All2All
     role: moe_dispatch_combine
   - op: AllReduce

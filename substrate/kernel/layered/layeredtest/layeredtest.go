@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -370,6 +371,18 @@ func Theta(t testing.TB) []*coefficient.Set {
 		t.Fatal(err)
 	}
 	return d.LayeredSets()
+}
+
+// ThetaWithout is Theta with every entry of one optional term removed.
+func ThetaWithout(t testing.TB, term string) []*coefficient.Set {
+	t.Helper()
+	var out []*coefficient.Set
+	for _, s := range Theta(t) {
+		c := *s
+		c.Coefficients = slices.DeleteFunc(slices.Clone(s.Coefficients), func(e coefficient.Entry) bool { return e.Name == term })
+		out = append(out, &c)
+	}
+	return out
 }
 
 // ThetaR11a is the round-3 θ of record (h200-r11a), which h200-r12m replaced in the embedded

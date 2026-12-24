@@ -227,6 +227,9 @@ func (k *Kernel) expertRankRows(b kernel.Batch) int {
 		s := k.shapeOf(b)
 		routed := s.tokensF * s.funnel
 		tok, _ := k.routingAt(&s, routed, l.TopK)
+		if k.routing == nil {
+			tok = spreadBusiest(tok, k.geom(l).total, l.TopK, k.layout.ExpertWidth, l.RoutingSpread)
+		}
 		return int(math.Round(routed * float64(l.TopK) * k.geom(l).share * tok))
 	}
 	return 0

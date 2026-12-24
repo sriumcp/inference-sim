@@ -47,7 +47,7 @@ func TRTLLM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	if !ok || n <= 0 || s.N <= 0 || s.K <= 0 || s.Batch <= 0 || s.Groups <= 0 {
 		return dst, fmt.Errorf("trtllm experts: tile %d, weight %q, activation %q, shape %+v", n, s.In, s.Out, s)
 	}
-	r := Routing{T: max(s.M, 1), E: s.Groups, L: s.Groups / max(EPOf(s.Flags), 1), K: s.Batch, A: s.Alike, Spread: s.Spread}
+	r := Routing{T: max(s.M, 1), E: s.Groups, L: s.Groups / max(EPOf(s.Flags), 1), K: s.Batch, A: s.Alike, Spread: s.Spread, Busy: s.Busy}
 	bytes, inter := 1.0, float64(2*plan.DtypeBF16.Bits()/8) // bytes per weight; per intermediate element, written and read
 	if s.In == plan.DtypeBF16 {
 		bytes = float64(s.In.Bits() / 8)
