@@ -9,7 +9,7 @@ Gates and amendments: `e2e/PREREG4.md`. Ledger: `LEDGER_R5.md`.
   no refit; gates not run.
 - `exp/r5-prof`: WIP from layered-CPU profiling (composer Sums edits). Not checked for byte identity.
 - `exp/r5-fa4d512`: Amendment O, not started. Holds only the D2 diagnostic test
-  `engines/vllm/core/kernelmodel/zz_attnrows_diag_test.go`, which is not for merging.
+  `zz_attnrows_diag_test.go` (the vLLM kernel model), which is not for merging.
 - Router: https://github.com/inference-sim/llm-d-router/tree/exp/scrape-speed (bdfe1c03c21e).
 
 ## Not in git

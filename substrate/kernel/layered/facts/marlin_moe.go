@@ -17,7 +17,7 @@ type MarlinConfig struct {
 const marlinIssueSlices = 6
 
 // marlinSliceIssue is the instructions a warp issues over marlinIssueSlices k-slices of the k-loop, all pipes:
-// vllm 0.30.0's _moe_C_stable_libtorch.abi3.so (wheel sha256
+// the _moe_C_stable_libtorch.abi3.so of the engine wheel (sha256
 // ef52ee58c410ead0b8afb190838fa4cbcb52075596f67862a03859d984966ac4), its compute_80 PTX compiled for sm_90
 // by ptxas 13.0 and listed by nvdisasm 13.5, counted by
 // substrate/registry/experiments/invariance/lowering/marlin_issue.py. Counts, no θ.
