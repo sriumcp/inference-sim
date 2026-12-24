@@ -505,3 +505,6 @@ This change of convention was made after 0.5 was seen to fit three opened cells,
 KK is about 11% too fast at 50 streams and above. The expert-use measurement read only the first 192 sampled tokens of an answer; the runs sample 1,000 to 2,048 (end-of-text ignored). In the picks at hand
 the spread grows along the answer: 0.25, 0.35, 0.37, 0.41 over successive 48-token windows. It is measured again over 1,024 sampled tokens of 12 answers, positions 256 to 1,280, and fitted the same way (one
 spread over the curve from 4 to 256 tokens). Whatever value comes out replaces 0.37 on ConfigIQ rows; results with it are after opening, no refit.
+
+Correction before any result: 8 sampled answers instead of 12 (the generator's memory), and, in the same pass, 8 greedy answers of 1,024 tokens to InferenceX's own prompts, whose 0.20 came from the same
+short window. If the greedy value moves, InferenceX's gpt-oss-120b rows are rescored with it, after opening; the sealed numbers stand as they are.

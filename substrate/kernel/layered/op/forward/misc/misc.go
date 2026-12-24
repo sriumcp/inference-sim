@@ -192,12 +192,13 @@ const (
 // them (step/recipes/vllm-0.35.0.py compose and host_terms, :1173-1220): one driver call per
 // CUDA-graph replay (a full graph 1, a piecewise one Pieces, eager none), the torch.compile glue
 // of every piece unless the step is one full graph, and the scheduler's chain on the step's host
-// channel; the previous step's output processing on the update channel. Asynchronous scheduling
-// only: a synchronous plan is refused (the serve composition has no serial form at the pin).
+// channel; the previous step's output processing on the update channel. Under a synchronous
+// scheduler the device waits for both (EngineCore.step: schedule, execute, update in one loop), so
+// the chain and the step's own update run in series with it and only the replays overlap the device.
 func host(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
 	a := &o.Plan.HostActions
-	if !a.Async {
-		return dst, fmt.Errorf("layer 5 (operators): host actions of a synchronous scheduler are not lowered")
+	if *a == (plan.HostActions{}) {
+		return dst, fmt.Errorf("layer 5 (operators): the plan states no host actions")
 	}
 	b := float64(c.Requests)
 	step := a.Chain
@@ -214,7 +215,11 @@ func host(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Probl
 	}
 	upd := a.Update
 	upd = upd.Add(a.UpdatePerRequest.Scale(b))
-	return append(dst, hostProblem(o.Row(l), step, replays, motif.HostStep), hostProblem(o.Row(l), upd, 0, motif.HostUpdate)), nil
+	row := o.Row(l)
+	if !a.Async {
+		return append(dst, hostProblem(row, plan.HostCount{}, replays, motif.HostStep), hostProblem(row, step.Add(upd), 0, motif.HostSerial)), nil
+	}
+	return append(dst, hostProblem(row, step, replays, motif.HostStep), hostProblem(row, upd, 0, motif.HostUpdate)), nil
 }
 
 func hostProblem(row facts.RowID, n plan.HostCount, replays, channel int64) op.Problem {

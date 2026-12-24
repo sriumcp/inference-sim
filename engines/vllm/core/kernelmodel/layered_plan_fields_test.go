@@ -93,7 +93,8 @@ func eachEntry(p *plan.PoolPlan, role string, f func(l *plan.LoweredLayer)) int 
 // and update (per step and per request, the per-request terms by more at the larger batch); the
 // pieces' replays and their glue, and the attention split ops' work, in piecewise steps only (a
 // full-graph decode prices them not at all: metamorphic); each host class (ops, views, frames)
-// by itself. A synchronous scheduler (Async false, the zero HostActions) is refused by Layer 5.
+// by itself. A synchronous scheduler (Async false) runs the chain and the update in series with the
+// device, so no step gets cheaper and a full-graph decode dearer; a plan with no host actions is refused.
 func TestEachHostActionCountMovesTheLayeredPrice(t *testing.T) {
 	pw := strings.Replace(minimaxScenarioDoc, "block_size: 64,", "block_size: 64, compilation_config: {cudagraph_mode: PIECEWISE},", 1)
 	mm := openMiniMaxLayered(t, pw, nil)
@@ -149,13 +150,25 @@ func TestEachHostActionCountMovesTheLayeredPrice(t *testing.T) {
 		})
 	}
 	t.Run("Async", func(t *testing.T) {
-		for name, mut := range map[string]func(p *plan.PoolPlan){
-			"Async false":      func(p *plan.PoolPlan) { p.HostActions.Async = false },
-			"zero HostActions": func(p *plan.PoolPlan) { p.HostActions = plan.HostActions{} },
-		} {
-			if _, err := priceWith(t, mm, mut, small); err == nil || !strings.Contains(err.Error(), "layer 5") {
-				t.Errorf("%s: %v; a synchronous scheduler's host actions are not lowered, so Layer 5 refuses", name, err)
+		sync := func(p *plan.PoolPlan) { p.HostActions.Async = false }
+		for name, c := range map[string]struct {
+			m      *Model
+			strict bool
+		}{"host-bound": {mm, false}, "full graph": {gpt, true}} {
+			base, err := priceWith(t, c.m, func(*plan.PoolPlan) {}, small)
+			if err != nil {
+				t.Fatal(err)
 			}
+			got, err := priceWith(t, c.m, sync, small)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got[0] < base[0] || c.strict && got[0] <= base[0] {
+				t.Errorf("%s: %.3f us asynchronous, %.3f us synchronous; the device waits for the scheduler", name, base[0]*1e6, got[0]*1e6)
+			}
+		}
+		if _, err := priceWith(t, mm, func(p *plan.PoolPlan) { p.HostActions = plan.HostActions{} }, small); err == nil || !strings.Contains(err.Error(), "layer 5") {
+			t.Errorf("zero HostActions: %v; Layer 5 refuses a plan that states none", err)
 		}
 	})
 }
