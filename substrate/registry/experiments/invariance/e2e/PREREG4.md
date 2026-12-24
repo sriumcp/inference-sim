@@ -486,3 +486,10 @@ row (H200, v0.11.2, one GPU, 50 streams) is left out because its measured column
 **Version.** The source-derived core with the triton_kernels form and, for expert use, the value measured on sampled text (above). No constant is fitted to a ConfigIQ value.
 **Order.** The predictions' hash is committed; then the four measured columns, `successful_requests` and `errored_requests` are read, once. Rows where more than 5% of requests failed are dropped, as before.
 **Claims,** median |error| over the rows with a prediction, H200 and B200 together: KK1 ITL, TPOT and throughput each below 10%; KK2 TTFT below 25%. Each GPU is reported apart.
+
+### Expert use on sampled text (measured 2026-12-24, after KK's claims and before its predictions)
+
+16 GuideLLM prompts (256 tokens of `faker.text`) continued for 192 tokens at temperature 1 by gpt-oss-20b, run through gpt-oss-120b's published weights. By the convention used so far (16 tokens, one per
+request) the spread is **0.29**; on InferenceX's greedy text it was 0.20. The curve over more tokens (`routing_spread_curve.py`) shows that convention reads low: layers differ, so the spread that matches rises
+with the batch, to 0.40 (sampled) and 0.25 (greedy) at 128 tokens. One spread fitted to the whole curve, 4 to 256 tokens, is **0.37** (sampled) and 0.23 (greedy), within 10% at every size.
+This change of convention was made after 0.5 was seen to fit three opened cells, so KK is predicted with both: **0.37 is the version its claims are judged on**, 0.29 is reported beside it.
