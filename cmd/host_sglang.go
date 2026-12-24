@@ -256,6 +256,7 @@ func expertCountsOf(in latencykernel.Inputs) (experts, topK int) {
 type hostCosts struct {
 	post, perToken time.Duration
 	stream         int
+	streamExact    bool
 }
 
 func (h hostCosts) StepTime(batch []*latencyRequest) int64 { return 1 }
@@ -270,7 +271,7 @@ func (s *adoptedSGLangRun) latency() latencyModel {
 		hc.post, hc.perToken = k.CompletionOverhead(), k.OutputTokenOverhead()
 	}
 	if st, ok := s.adopted.Facts.Stream.Get(); ok {
-		hc.stream = st.Interval
+		hc.stream, hc.streamExact = st.Interval, st.Exact
 	}
 	return hc
 }

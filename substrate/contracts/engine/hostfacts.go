@@ -107,6 +107,9 @@ type Admission struct {
 type Stream struct {
 	// Interval is the tokens held before streaming, at least 1.
 	Interval int
+	// Exact is whether a group is sent only after a step that leaves the request one token past a multiple
+	// of Interval, and not whenever Interval tokens have accumulated.
+	Exact bool
 	// Layer is where the engine applies it.
 	Layer Layer
 	// PerRequest is how a per-request value combines with Interval.

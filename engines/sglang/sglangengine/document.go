@@ -373,7 +373,7 @@ func hostFactsOf(a *config.ServerArgs, cfg sched.Config) engine.HostFacts {
 			OverBound:          over,
 			Layers:             []engine.Layer{engine.LayerTokenizerManager, engine.LayerScheduler},
 		},
-		Stream: engine.Some(engine.Stream{Interval: max(a.StreamInterval, 1), Layer: engine.LayerScheduler, PerRequest: engine.PerRequestIgnore}),
+		Stream: engine.Some(engine.Stream{Interval: max(a.StreamInterval, 1), Exact: true, Layer: engine.LayerScheduler, PerRequest: engine.PerRequestIgnore}),
 		Series: engine.SeriesSet{
 			Queued: sel("sglang:num_queue_reqs"), Running: sel("sglang:num_running_reqs"), KVUsage: sel("sglang:token_usage"),
 			PageSize: engine.Some(sel("sglang:page_size")), BlockCount: engine.Some(sel("sglang:num_pages")),

@@ -203,7 +203,7 @@ func TestScore_TritonKernelsFollowTheRunRelease(t *testing.T) {
 		version, hardware, marlin string
 		want                      string
 	}{
-		{"0.16.0", "h200", "", "gpt-oss-v0.16"}, {"0.15.1", "h100", "1", "gpt-oss-v0.16"}, {"0.15.1", "b200", "", "flashinfer-0.6.8"}, {"0.17.0", "h200", "", ""}, {"0.18.0", "h200", "", "triton-kernels-v3.6.0"}, {"0.21.0", "h100", "", "triton-kernels-v3.6.0-rebuild"}, {"0.22.0", "h200", "", ""},
+		{"0.16.0", "h200", "", "gpt-oss-v0.16"}, {"0.15.1", "h100", "1", "gpt-oss-v0.16"}, {"0.15.1", "b200", "", "gpt-oss-v0.16"}, {"0.20.2", "b200", "", ""}, {"0.17.0", "h200", "", ""}, {"0.18.0", "h200", "", "triton-kernels-v3.6.0"}, {"0.21.0", "h100", "", "triton-kernels-v3.6.0-rebuild"}, {"0.22.0", "h200", "", ""},
 		{"0.20.2", "h200", "1", ""}, {"0.21.0", "b200", "", "flashinfer-0.6.8"}, {"0.21.0", "b300", "", "flashinfer-0.6.8"}, {"0.22.0", "b200", "", ""},
 	} {
 		c := a1Cell(nil)
@@ -222,7 +222,7 @@ func TestScore_TritonKernelsFollowTheRunRelease(t *testing.T) {
 // release's layer, and for a later release, or another model, it states no build.
 func TestScore_MiniMaxLayerFollowsTheRunRelease(t *testing.T) {
 	for _, tc := range []struct{ model, version, want string }{
-		{"minimax-m2.5", "0.16.0", "minimax-m2-v0.16"}, {"minimax-m2.5", "0.21.0", "minimax-m2-v0.22"}, {"minimax-m2.5", "0.22.1", "minimax-m2-v0.22"},
+		{"minimax-m2.5", "0.16.0", "minimax-m2-v0.16"}, {"minimax-m2.5", "0.19.0", "minimax-m2-v0.20"}, {"minimax-m2.5", "0.21.0", "minimax-m2-v0.22"}, {"minimax-m2.5", "0.22.1", "minimax-m2-v0.22"},
 		{"minimax-m2.5", "0.23.0", "minimax-m2-v0.25"}, {"minimax-m2.5", "0.25.0", "minimax-m2-v0.25"},
 		{"minimax-m2.5", "0.26.0", ""}, {"minimax-m2.5", "0.35.0", ""}, {"gpt-oss-120b", "0.21.0", ""},
 	} {
@@ -232,6 +232,25 @@ func TestScore_MiniMaxLayerFollowsTheRunRelease(t *testing.T) {
 		_, ok := c.miniMaxM2BuildEntry(tr)
 		if got, _ := tr.Engine["vllm_build"].(string); got != tc.want || ok != (tc.want != "") {
 			t.Errorf("%s %s: build %q, entry %v; want %q", tc.model, tc.version, got, ok, tc.want)
+		}
+	}
+}
+
+// GIVEN a Kimi-K2.5 cell WHEN its release is v0.16.0 or before THEN the scenario names the layer whose all-reduce is apart from the
+// normalization, and v0.15 runs the INT4 experts on Marlin on Blackwell, where v0.16 to v0.22 run FlashInfer's.
+func TestScore_KimiLayerFollowsTheRunRelease(t *testing.T) {
+	for _, tc := range []struct{ version, hardware, build, backend string }{
+		{"0.15.1", "b200", "kimi-k2-v0.16", "marlin"}, {"0.16.0", "b200", "kimi-k2-v0.16", "flashinfer_trtllm"}, {"0.16.0", "h200", "kimi-k2-v0.16", "marlin"},
+		{"0.17.0", "b200", "", "flashinfer_trtllm"}, {"0.23.0", "b300", "", "marlin"},
+	} {
+		c := a1Cell(nil)
+		c.Model, c.Version, c.Hardware = "kimi-k2.5", tc.version, tc.hardware
+		tr := &translation{Engine: map[string]any{}}
+		c.kimiK2BuildEntry(tr)
+		c.int4ExpertsEntry(tr)
+		build, _ := tr.Engine["vllm_build"].(string)
+		if backend, _ := tr.Engine["moe_backend"].(string); build != tc.build || backend != tc.backend {
+			t.Errorf("v%s on %s: build %q, experts %q; want %q, %q", tc.version, tc.hardware, build, backend, tc.build, tc.backend)
 		}
 	}
 }

@@ -46,16 +46,23 @@ const (
 	// indexer's decode is three Triton kernels, and the experts' all-reduce is apart from the next normalization
 	// (vllm/models/minimax_m3/nvidia/indexer_msa.py, model.py).
 	BuildMiniMaxM3v024 = "minimax-m3-v0.24"
-	// BuildFlashInfer068 is the pin with FlashInfer's MXFP4 experts on compute capability 10 as v0.21.0 and before ran them
-	// (flashinfer-python 0.6.8.post1; v0.22.0 took 0.6.11.post2): their tuned configurations run no faster than the default.
+	// BuildFlashInfer068 is the pin with FlashInfer's MXFP4 experts on compute capability 10 as v0.21.0 ran them, its start-up
+	// tuning off by default (enable_flashinfer_autotune; on in v0.20.2 and v0.22.0): their tuned configurations run no faster
+	// than the default.
 	BuildFlashInfer068 = "flashinfer-0.6.8"
-	// BuildGptOssV016 and BuildMiniMaxM2v016 are the pin with the layers of v0.16.0 and before, whose optimization levels leave
+	// BuildGptOssV016, BuildKimiK2v016 and BuildMiniMaxM2v016 are the pin with the layers of v0.16.0 and before, whose optimization levels leave
 	// fuse_allreduce_rms off (vllm/config/vllm.py OPTIMIZATION_LEVEL_02; v0.17.0 turns it on for tensor parallelism on
 	// Hopper and Blackwell): vLLM's own all-reduce, then the RMS norm. MiniMax-M2's also has BuildMiniMaxM2v022's layer.
 	BuildGptOssV016    = "gpt-oss-v0.16"
+	BuildKimiK2v016    = "kimi-k2-v0.16"
 	BuildMiniMaxM2v016 = "minimax-m2-v0.16"
 	// BuildMiniMaxM2v022QK is BuildMiniMaxM2v022 launched with pass_config.fuse_minimax_qk_norm: the q/k norm is the Lamport kernel.
 	BuildMiniMaxM2v022QK = "minimax-m2-v0.22-qk"
+	// BuildMiniMaxM2v020 is BuildMiniMaxM2v022 with the TRT-LLM experts of v0.20.2 and before, whose monolithic class refuses
+	// MiniMax-M2's routing (_supports_routing_method): vLLM selects the experts itself and packs the selection in torch.
+	BuildMiniMaxM2v020 = "minimax-m2-v0.20"
+	// BuildDeepSeekV4v021 is the pin with that pack for DeepSeek-V4's experts, one Triton kernel from v0.22.0.
+	BuildDeepSeekV4v021 = "deepseek-v4-v0.21"
 )
 
 var builds = map[string]Build{
@@ -68,8 +75,11 @@ var builds = map[string]Build{
 	BuildTritonKernels36v021: {Head: "ad7125a431e176d4161099480a66f0169609a690"},
 	BuildMiniMaxM3v024:       {Head: "93d8f834dd8acf33eb0e2a75b2711b628cb6e226"},
 	BuildGptOssV016:          {Head: "89a77b10846fd96273cce78d86d2556ea582d26e"},
+	BuildKimiK2v016:          {Head: "89a77b10846fd96273cce78d86d2556ea582d26e"},
 	BuildMiniMaxM2v016:       {Head: "89a77b10846fd96273cce78d86d2556ea582d26e"},
 	BuildMiniMaxM2v022QK:     {Head: "0decac0d96c42b49572498019f0a0e3600f50398"},
+	BuildMiniMaxM2v020:       {Head: "bc150f50299199599673614f80d12a196f377655"},
+	BuildDeepSeekV4v021:      {Head: "ad7125a431e176d4161099480a66f0169609a690"},
 	BuildFlashInfer068:       {Head: "ad7125a431e176d4161099480a66f0169609a690"},
 }
 

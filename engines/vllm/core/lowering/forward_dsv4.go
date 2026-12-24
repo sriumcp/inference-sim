@@ -16,6 +16,7 @@ package lowering
 import (
 	"fmt"
 
+	"github.com/inference-sim/inference-sim/engines/vllm/core/engineconfig"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
 )
@@ -93,6 +94,11 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 			// FLASHINFER_TRTLLM_MXFP4_MXFP8 leads the list on compute capability 10 (oracle/mxfp4.py:292-303,587-655 at
 			// v0.22.0; trtllm_mxfp4_moe.py _supports_current_device), with block-FP8 activations.
 			moe, moeShape.HeadDim = rowTRTLLMMoE, dsv4HummingActGroup
+			// No monolithic class takes the checkpoint's sqrtsoftplus scoring (config.json scoring_func).
+			moeShape.Heads = separateSelection
+			if f.eng.VLLMBuild == engineconfig.BuildDeepSeekV4v021 {
+				moeShape.Heads |= packInTorch
+			}
 		}
 	case mxfp4Humming:
 		if f.ep > 1 {
@@ -226,13 +232,13 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	f.lane(1, dsv4SharedStreamMax)
 	if f.ep > 1 {
 		entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: mxfp4Format,
-			HeadDim: moeShape.HeadDim, KVHeads: f.ep}, false, false)
+			Heads: moeShape.Heads, HeadDim: moeShape.HeadDim, KVHeads: f.ep}, false, false)
 		f.join()
 		entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: H}, false, false)
 		f.last().Collective = &plan.Collective{Group: f.ep}
 	} else {
 		entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: mxfp4Format,
-			HeadDim: moeShape.HeadDim}, false, false)
+			Heads: moeShape.Heads, HeadDim: moeShape.HeadDim}, false, false)
 		f.join()
 	}
 	entry(i, plan.RoleAllReduce, rowCustomAR, plan.PrimitiveShape{N: H}, true, false)

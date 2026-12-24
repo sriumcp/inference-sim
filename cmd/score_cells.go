@@ -71,12 +71,15 @@ type scoreCell struct {
 	Rate                 float64  `yaml:"rate"`
 	NumPrompts           int      `yaml:"num_prompts"`
 	RangeRatio           *float64 `yaml:"range_ratio"`
-	Seed                 int64    `yaml:"seed"`
-	Lengths              string   `yaml:"lengths"`
-	Warmup               string   `yaml:"warmup"`
-	NumWarmups           int      `yaml:"num_warmups"`
-	Repetitions          int      `yaml:"repetitions"`
-	GPUs                 int      `yaml:"gpus"`
+	// PromptTokenScale is how many tokens the server's tokenizer made of each token the client drew, read
+	// from the server log (a client that sends text built from token ids does not control it); 0 is 1.
+	PromptTokenScale float64 `yaml:"prompt_token_scale"`
+	Seed             int64   `yaml:"seed"`
+	Lengths          string  `yaml:"lengths"`
+	Warmup           string  `yaml:"warmup"`
+	NumWarmups       int     `yaml:"num_warmups"`
+	Repetitions      int     `yaml:"repetitions"`
+	GPUs             int     `yaml:"gpus"`
 	// DurationS and RampUpS are the client's stop time and staggered start (GuideLLM's concurrent
 	// profile: max_duration and rampup_duration). A cell that states a duration is measured over
 	// the requests that completed by then.
@@ -291,6 +294,11 @@ func (c *scoreCell) clientLengths() ([]int, []int) {
 	}
 	for i := range outs {
 		outs[i] = int(mt.Randint(int64(float64(c.OSL)*r), int64(c.OSL)+1))
+	}
+	if c.PromptTokenScale > 0 {
+		for i := range ins {
+			ins[i] = int(math.Round(float64(ins[i]) * c.PromptTokenScale))
+		}
 	}
 	return ins, outs
 }

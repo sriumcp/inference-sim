@@ -21277,9 +21277,12 @@
    "value_classes": {
     "type": "enumerated",
     "values": [
+     "deepseek-v4-v0.21",
      "flashinfer-0.6.8",
      "gpt-oss-v0.16",
+     "kimi-k2-v0.16",
      "minimax-m2-v0.16",
+     "minimax-m2-v0.20",
      "minimax-m2-v0.22",
      "minimax-m2-v0.22-qk",
      "minimax-m2-v0.25",
@@ -21290,9 +21293,12 @@
      "triton-kernels-v3.6.0-rebuild"
     ],
     "covered": [
+     "deepseek-v4-v0.21",
      "flashinfer-0.6.8",
      "gpt-oss-v0.16",
+     "kimi-k2-v0.16",
      "minimax-m2-v0.16",
+     "minimax-m2-v0.20",
      "minimax-m2-v0.22",
      "minimax-m2-v0.22-qk",
      "minimax-m2-v0.25",
@@ -21308,9 +21314,12 @@
     "classes": [
      {
       "values": [
+       "deepseek-v4-v0.21",
        "flashinfer-0.6.8",
        "gpt-oss-v0.16",
+       "kimi-k2-v0.16",
        "minimax-m2-v0.16",
+       "minimax-m2-v0.20",
        "minimax-m2-v0.22",
        "minimax-m2-v0.22-qk",
        "minimax-m2-v0.25",
@@ -21330,9 +21339,12 @@
      }
     ],
     "enumeration": [
+     "deepseek-v4-v0.21",
      "flashinfer-0.6.8",
      "gpt-oss-v0.16",
+     "kimi-k2-v0.16",
      "minimax-m2-v0.16",
+     "minimax-m2-v0.20",
      "minimax-m2-v0.22",
      "minimax-m2-v0.22-qk",
      "minimax-m2-v0.25",
@@ -21346,6 +21358,11 @@
     "sites": [],
     "stated": [
      {
+      "value": "deepseek-v4-v0.21",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
       "value": "flashinfer-0.6.8",
       "trace": "core/engineconfig/builds_test.go",
       "reviewed": true
@@ -21356,17 +21373,27 @@
       "reviewed": true
      },
      {
+      "value": "kimi-k2-v0.16",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
       "value": "minimax-m2-v0.16",
       "trace": "core/engineconfig/builds_test.go",
       "reviewed": true
      },
      {
-      "value": "minimax-m2-v0.22-qk",
+      "value": "minimax-m2-v0.20",
       "trace": "core/engineconfig/builds_test.go",
       "reviewed": true
      },
      {
       "value": "minimax-m2-v0.22",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
+      "value": "minimax-m2-v0.22-qk",
       "trace": "core/engineconfig/builds_test.go",
       "reviewed": true
      },

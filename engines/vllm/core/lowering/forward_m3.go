@@ -126,6 +126,10 @@ func m3Experts(f *forwardBuilder, i int, kind *model.LayerKind, ex *model.Node) 
 	if across {
 		heads = 0 // the group's tokens, not this rank's own (op/forward/experts OwnTokens)
 	}
+	if f.eng.VLLMBuild != engineconfig.BuildMiniMaxM3v024 {
+		// InferenceX's servers name the monolithic class at 93d8f834 and the modular one at 4080263b and 5e35a6fe.
+		heads |= separateSelection
+	}
 	format := fp8BlockMoEFormat // the TRT-LLM kernels take either fp8 scale layout; the tensor cores run the same instruction
 	if ex.WeightDType == model.DTypeNVFP4 {
 		format = nvfp4Format

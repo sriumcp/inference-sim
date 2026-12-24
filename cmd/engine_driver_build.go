@@ -147,6 +147,9 @@ func engineDriverFactory(ref engineRef, horizon, seed int64, latency latencyMode
 		}
 		cfg := sim.EngineDriverConfig{PriorityOf: priorityOf, Horizon: horizon, Acceptance: accept, StreamInterval: streamInterval,
 			Environment: kernelPDOpened.environmentOf(ic, kernelOpened)}
+		if hc, ok := m.(hostCosts); ok {
+			cfg.StreamExact = hc.streamExact
+		}
 		hostOverheads(&cfg, m)
 		if scenarioEngine.Kind == engineKindSGLang {
 			cfg.Environment = sglangHostEnvironment(cfg.Environment, poolOf(index, ic))

@@ -67,7 +67,7 @@ func TestEngineDriver_DeltaEngineRunsAsItsFullForm(t *testing.T) {
 			ResumeGapFromLastToken:    rapid.Bool().Draw(rt, "resumeGap"),
 			ApplyAtStepStart:          cfg.InFlight == 1 && rapid.Bool().Draw(rt, "applyAtStart"),
 			// 0 and 1 deliver every step; above 1 the client receives groups (vLLM's stream_interval).
-			StreamInterval: rapid.IntRange(0, 12).Draw(rt, "streamInterval")}
+			StreamInterval: rapid.IntRange(0, 12).Draw(rt, "streamInterval"), StreamExact: rapid.Bool().Draw(rt, "streamExact")}
 		if drafts > 0 {
 			dcfg.Acceptance = rapid.SampledFrom([]float64{0, 0.35, 0.5, 0.7, 1, rapid.Float64Range(0, 1).Draw(rt, "alpha")}).Draw(rt, "acceptance")
 		}

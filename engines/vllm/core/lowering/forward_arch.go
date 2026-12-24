@@ -147,7 +147,7 @@ func gptOssLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 // optimization levels leave fuse_allreduce_rms off (engineconfig.BuildGptOssV016), vLLM's own all-reduce, then the norm.
 func (f *forwardBuilder) allReduceNorm(layer, h int) {
 	switch f.eng.VLLMBuild {
-	case engineconfig.BuildGptOssV016, engineconfig.BuildMiniMaxM2v016:
+	case engineconfig.BuildGptOssV016, engineconfig.BuildKimiK2v016, engineconfig.BuildMiniMaxM2v016:
 		f.entry(layer, plan.RoleAllReduce, rowCustomAR, plan.PrimitiveShape{N: h}, true, false)
 		f.entry(layer, plan.RoleTokenStream, rowInductor, plan.PrimitiveShape{N: h, K: 2 * h * bf16Bytes, M: 2 * h * bf16Bytes, Heads: rmsNormOps}, false, false)
 	default:
@@ -173,6 +173,12 @@ const fp32GateMaxTokensSM90 = 24
 // (minimax_m2.py: scoring_func sigmoid, e_score_correction_bias; the experts role reads it from
 // Shape.Heads: 0 softmax, 1 sigmoid+bias, as op/forward/experts triton.go states).
 const routerSigmoidBias = 1
+
+// separateSelection and packInTorch are op/forward/experts SeparateSelection and PackInTorch.
+const (
+	separateSelection = 2
+	packInTorch       = 4
+)
 
 // gateAboveLinear states, in the fp32 gate's Shape.Heads, that above its bound the gate runs F.linear over the fp32
 // weight (op/forward/gate AboveLinear).
@@ -233,7 +239,7 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	}
 	entry(i, plan.RoleLinear, qkvRow, plan.PrimitiveShape{N: (hq + 2*hk) * d, K: H, Format: linearFormat}, false, false)
 	qkNorm := rowLamportQK
-	if b := f.eng.VLLMBuild; b == engineconfig.BuildMiniMaxM2v022 || b == engineconfig.BuildMiniMaxM2v016 {
+	if b := f.eng.VLLMBuild; b == engineconfig.BuildMiniMaxM2v022 || b == engineconfig.BuildMiniMaxM2v020 || b == engineconfig.BuildMiniMaxM2v016 {
 		qkNorm = rowTritonEW // the variances cross vLLM's own all-reduce between two Inductor kernels
 	}
 	entry(i, plan.RoleQKNorm, qkNorm, plan.PrimitiveShape{N: (hq + hk) * d}, true, false)
@@ -250,14 +256,20 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	f.allReduceNorm(i, H)
 	gateMax, gateAbove := fp32GateMaxTokensSM90, 0
 	switch f.eng.VLLMBuild { // F.linear over fp32 weights in place of the bf16x3 kernel (engineconfig/builds.go)
-	case engineconfig.BuildMiniMaxM2v022, engineconfig.BuildMiniMaxM2v016, engineconfig.BuildMiniMaxM2v022QK:
+	case engineconfig.BuildMiniMaxM2v022, engineconfig.BuildMiniMaxM2v020, engineconfig.BuildMiniMaxM2v016, engineconfig.BuildMiniMaxM2v022QK:
 		gateMax, gateAbove = 0, gateAboveLinear
 	case engineconfig.BuildMiniMaxM2v025:
 		gateMax, gateAbove = 32, gateAboveLinear
 	}
 	entry(i, plan.RoleGateFP32, rowFP32Router, plan.PrimitiveShape{M: gateMax, N: router.N, K: H, Heads: gateAbove, Format: fp32Format}, false, false)
+	scoring := routerSigmoidBias
+	if experts == rowTRTLLMMoE && f.eng.VLLMBuild == engineconfig.BuildMiniMaxM2v020 {
+		scoring |= separateSelection | packInTorch
+		f.addBase(rowMoERouting)
+		f.addBase(rowAten)
+	}
 	entry(i, plan.RoleExperts, experts, plan.PrimitiveShape{M: ex.TopK, N: expertN, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: expertFormat,
-		Heads: routerSigmoidBias, KVHeads: f.ep, HeadDim: actQuant}, false, false)
+		Heads: scoring, KVHeads: f.ep, HeadDim: actQuant}, false, false)
 	f.allReduceNorm(i, H)
 	if f.eagerMin > 0 {
 		// The layer's opaque custom ops run their Python bodies only in an eager step (padded tokens above
@@ -502,7 +514,9 @@ func envOn(name, v string) (bool, error) {
 // CUTLASS with it (fused_moe/oracle/fp8.py:128-138@3b3ffc97); moe_backend names one explicitly
 // (oracle/fp8.py:53, map_fp8_backend). Under expert parallelism the MoE tensor-parallel size is 1
 // (fused_moe/config.py FusedMoEParallelConfig.make: use_ep sets tp_size 1, ep_size tp x dp), so no expert is
-// sharded; the entry's KVHeads carries the width (op/forward/experts ficutlass.go).
+// sharded; the entry's KVHeads carries the width (op/forward/experts ficutlass.go). The preference for Triton dates from
+// v0.17.0: before it the list is the same for every part and FlashInfer CUTLASS leads it on Hopper
+// (oracle/fp8.py AVAILABLE_BACKENDS@v0.16.0).
 func minimaxExperts(f *forwardBuilder, n int) (forwardRow, int, error) {
 	b := f.eng.MoEBackend
 	if computeCapability10(f.arch) && (b == "" || b == "auto") {
@@ -521,6 +535,9 @@ func minimaxExperts(f *forwardBuilder, n int) (forwardRow, int, error) {
 				"FlashInfer CUTLASS; moe_backend %q is not", b)
 		}
 		return rowFICutlassMoE, n, nil
+	}
+	if (b == "" || b == "auto") && f.eng.VLLMBuild == engineconfig.BuildMiniMaxM2v016 {
+		return rowFICutlassMoE, n / f.tp, nil
 	}
 	if b != "" && b != "triton" && b != "auto" {
 		return forwardRow{}, 0, fmt.Errorf("layer 6 (engine lowering): MiniMax-M2's experts are lowered on the Triton backend; moe_backend %q is not", b)

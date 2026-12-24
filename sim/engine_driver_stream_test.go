@@ -225,3 +225,30 @@ func TestSummary_ITLSeriesMovesWithStreamInterval(t *testing.T) {
 		t.Errorf("grouping moved TTFT, E2E or TPOT: %v/%v, %v/%v, %v/%v", b.TTFTMeanMs, g.TTFTMeanMs, b.E2EMeanMs, g.E2EMeanMs, b.RequestITLMeanMs, g.RequestITLMeanMs)
 	}
 }
+
+// SGLang's rule (output_streamer.py:328-333@297e54fd) sends only when the count of tokens is one past a multiple of
+// the interval. One token a step meets every multiple, so nothing changes; a verifying step of three passes
+// over two multiples in three, so the client's groups are three intervals long on average.
+func TestEngineDriver_StreamExactSkipsTheCountsAStepPassesOver(t *testing.T) {
+	groups := func(perStep, steps int, exact bool) []int {
+		d := &EngineDriver{cfg: EngineDriverConfig{StreamInterval: 30, StreamExact: exact}}
+		r := &driverReq{req: &Request{ID: "r", OutputTokens: tokens(1 + perStep*steps)}}
+		d.deliver(r, 1, 0, true, 0)
+		r.emitted = 1
+		for i := range steps {
+			d.deliver(r, perStep, int64(i), false, 0)
+			r.emitted += perStep
+		}
+		return r.req.ClientChunk
+	}
+	if got, want := groups(1, 300, true), groups(1, 300, false); !slices.Equal(got, want) || len(got) != 10 {
+		t.Errorf("one token a step: %v, want ten groups as without the rule, %v", got, want)
+	}
+	got, sum := groups(3, 40000, true), 0
+	for _, n := range got {
+		sum += n
+	}
+	if mean := float64(sum) / float64(len(got)); mean < 85 || mean > 95 {
+		t.Errorf("three tokens a step: groups of %.1f tokens on average, want about 90", mean)
+	}
+}

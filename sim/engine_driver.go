@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"math/rand"
 	"sort"
 	"strings"
 
@@ -89,6 +90,12 @@ type EngineDriverConfig struct {
 	// engine's steps, sampling, TTFT, end-to-end latency and per-step ITL entries (Request.ITL)
 	// are as without it.
 	StreamInterval int
+	// StreamExact sends a group only after a step that leaves the request exactly one token past a
+	// multiple of StreamInterval (SGLang, output_streamer.py:328-333@297e54fd), in place of when that many
+	// have accumulated. A step of n tokens passes over that count without stopping on it n-1 times in n, and
+	// the client then waits for the next multiple. The driver knows a step's tokens as a steady mean and
+	// not where each one ends, so it draws whether a step of several stops there (deliver).
+	StreamExact bool
 }
 
 // DefaultStallSteps is the progress watchdog's limit when EngineDriverConfig.StallSteps is
@@ -261,10 +268,11 @@ type driverReq struct {
 	scheduledIdx int
 	lastEnd      int64 // the end of the last step that emitted a token for the request
 	emitted      int
-	sent         int     // tokens delivered to the client (StreamInterval groups them)
-	clientEnd    int64   // the end of the step that delivered the last of them
-	acceptCarry  float64 // the fraction of an accepted draft the request is owed
-	resumed      bool    // preempted after its first token, not yet emitting again
+	sent         int        // tokens delivered to the client (StreamInterval groups them)
+	clientEnd    int64      // the end of the step that delivered the last of them
+	exact        *rand.Rand // the draws of StreamExact, nil before the first
+	acceptCarry  float64    // the fraction of an accepted draft the request is owed
+	resumed      bool       // preempted after its first token, not yet emitting again
 	// A run of one-token decode steps not yet written to the request's ITL, ClientITL and
 	// ClientChunk lists (flushRun): the steps are endLog[runStart:runStart+runLen], the first
 	// one's gap measured from runPrev. Writing a long decode's gaps once, in order, instead of
@@ -1787,7 +1795,19 @@ func (d *EngineDriver) deliver(r *driverReq, emittedNow int, end int64, firstSte
 		r.sent, r.clientEnd = total, end
 		return
 	}
-	if total-r.sent < d.cfg.StreamInterval {
+	if d.cfg.StreamExact {
+		if (total-1)/d.cfg.StreamInterval == (r.emitted-1)/d.cfg.StreamInterval {
+			return
+		}
+		if emittedNow > 1 {
+			if r.exact == nil {
+				r.exact = NewStream(0, StreamName{Component: "delivery", Purpose: "stream_exact", Entity: r.req.ID})
+			}
+			if r.exact.Intn(emittedNow) != 0 {
+				return
+			}
+		}
+	} else if total-r.sent < d.cfg.StreamInterval {
 		return
 	}
 	m := total - r.sent

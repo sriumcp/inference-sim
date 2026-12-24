@@ -163,6 +163,8 @@ func (c *scoreCell) miniMaxM2BuildEntry(t *translation) (score.Entry, bool) {
 		build = "minimax-m2-v0.16"
 	case min <= 22 && qk:
 		return score.Entry{}, false // the cell states the q/k norm its launch turned on
+	case min <= 20:
+		build = "minimax-m2-v0.20"
 	case min <= 22:
 		build = "minimax-m2-v0.22"
 	}
@@ -184,8 +186,34 @@ func (c *scoreCell) miniMaxM3BuildEntry(t *translation) (score.Entry, bool) {
 		Source: "vLLM source at 93d8f834dd and 4080263bb2: vllm/models/minimax_m3/nvidia/indexer_msa.py, model.py"}, true
 }
 
+// kimiK2BuildEntry states Kimi-K2's layer up to v0.16.0, whose all-reduce is apart from the normalization (engineconfig.BuildKimiK2v016).
+func (c *scoreCell) kimiK2BuildEntry(t *translation) (score.Entry, bool) {
+	const key, build = "vllm_build", "kimi-k2-v0.16"
+	v := score.Text(c.Version)
+	var maj, min int
+	if n, _ := fmt.Sscanf(v, "%d.%d.", &maj, &min); c.Engine != "vllm" || !strings.HasPrefix(c.Model, "kimi-k2") || n != 2 || maj > 0 || min > 16 {
+		return score.Entry{}, false
+	}
+	t.Engine[key] = build
+	return score.Entry{Key: "engine.allreduce_norm_fusion", Run: "v" + v, BLIS: build, Knob: "scenario engine." + key, Class: score.ClassExpressed,
+		Source: "vLLM source by release: vllm/config/vllm.py OPTIMIZATION_LEVEL_02 fuse_allreduce_rms (False at v0.16.0, enable_allreduce_rms_fusion at v0.17.0)"}, true
+}
+
+// deepSeekV4BuildEntry states DeepSeek-V4's expert selection where the run's release packs it in torch (engineconfig.BuildDeepSeekV4v021).
+func (c *scoreCell) deepSeekV4BuildEntry(t *translation) (score.Entry, bool) {
+	const key, build = "vllm_build", "deepseek-v4-v0.21"
+	v := score.Text(c.Version)
+	var maj, min int
+	if n, _ := fmt.Sscanf(v, "%d.%d.", &maj, &min); c.Engine != "vllm" || !strings.HasPrefix(c.Model, "deepseek-v4") || n != 2 || maj > 0 || min > 21 {
+		return score.Entry{}, false
+	}
+	t.Engine[key] = build
+	return score.Entry{Key: "engine.deepseek_v4_expert_selection", Run: "v" + v, BLIS: build, Knob: "scenario engine." + key, Class: score.ClassExpressed,
+		Source: "vLLM source by release: vllm/model_executor/layers/fused_moe/utils.py trtllm_moe_pack_topk_ids_weights (v0.21.0, v0.22.0)"}, true
+}
+
 // int4ExpertsEntry states the backend of gated-SiLU int4 experts by release. On compute capability 10 the class named for Marlin
-// ran FlashInfer's TRT-LLM kernel up to v0.22; the v0.23 oracle's FlashInfer entry refused SiLU, leaving Marlin, until v0.25
+// ran FlashInfer's TRT-LLM kernel from v0.16 to v0.22; the v0.23 oracle's FlashInfer entry refused SiLU, leaving Marlin, until v0.25
 // accepted it. Elsewhere Marlin runs in all of them, and Humming comes ahead of Marlin only in releases after v0.25.
 func (c *scoreCell) int4ExpertsEntry(t *translation) (score.Entry, bool) {
 	const key = "moe_backend"
@@ -198,7 +226,7 @@ func (c *scoreCell) int4ExpertsEntry(t *translation) (score.Entry, bool) {
 		return score.Entry{}, false
 	}
 	backend, h := "marlin", score.Text(c.Hardware)
-	if min != 23 && min != 24 && (strings.HasPrefix(h, "b200") || strings.HasPrefix(h, "b300") || strings.HasPrefix(h, "gb")) {
+	if min > 15 && min != 23 && min != 24 && (strings.HasPrefix(h, "b200") || strings.HasPrefix(h, "b300") || strings.HasPrefix(h, "gb")) {
 		backend = "flashinfer_trtllm"
 	}
 	t.Engine[key] = backend
@@ -244,15 +272,15 @@ func (c *scoreCell) tritonKernelsEntry(t *translation) (score.Entry, bool) {
 		return score.Entry{}, false
 	}
 	h := score.Text(c.Hardware)
-	if strings.HasPrefix(h, "b200") || strings.HasPrefix(h, "b300") || strings.HasPrefix(h, "gb") {
-		t.Engine[key] = "flashinfer-0.6.8"
-		return score.Entry{Key: "engine.flashinfer_experts", Run: "v" + v, BLIS: "flashinfer-0.6.8", Knob: "scenario engine." + key, Class: score.ClassExpressed,
-			Source: "vLLM source by release: requirements/cuda.txt flashinfer-python 0.6.8.post1 at v0.21.0, 0.6.11.post2 at v0.22.0"}, true
-	}
 	if min <= 16 {
 		t.Engine[key] = "gpt-oss-v0.16"
 		return score.Entry{Key: "engine.allreduce_norm_fusion", Run: "v" + v, BLIS: "gpt-oss-v0.16", Knob: "scenario engine." + key, Class: score.ClassExpressed,
 			Source: "vLLM source by release: vllm/config/vllm.py OPTIMIZATION_LEVEL_02 fuse_allreduce_rms (False at v0.16.0, enable_allreduce_rms_fusion at v0.17.0)"}, true
+	}
+	if min == 21 && (strings.HasPrefix(h, "b200") || strings.HasPrefix(h, "b300") || strings.HasPrefix(h, "gb")) {
+		t.Engine[key] = "flashinfer-0.6.8"
+		return score.Entry{Key: "engine.flashinfer_experts", Run: "v" + v, BLIS: "flashinfer-0.6.8", Knob: "scenario engine." + key, Class: score.ClassExpressed,
+			Source: "InferenceX server logs: v0.21.0 \"Skipping FlashInfer autotune because it is disabled\"; v0.15.1, v0.20.2 and v0.22.0 run it"}, true
 	}
 	if min < 18 || !strings.HasPrefix(h, "h100") && !strings.HasPrefix(h, "h200") || score.Text(c.Env["VLLM_MXFP4_USE_MARLIN"]) == "1" {
 		return score.Entry{}, false
@@ -418,6 +446,9 @@ func (c *scoreCell) clientEntries() []score.Entry {
 		knob := "trace input/output tokens, constant"
 		if c.Lengths == "numpy-legacy" {
 			lengths += fmt.Sprintf(" range_ratio %v", *c.RangeRatio)
+			if c.PromptTokenScale > 0 {
+				lengths += fmt.Sprintf(" prompt_token_scale %v", c.PromptTokenScale)
+			}
 			knob = "trace input/output tokens: numpy legacy MT19937 randint(len*range_ratio, len+1) seeded by the client seed, inputs then outputs (InferenceX utils/bench_serving/benchmark_serving.py:168-197, :771)"
 		}
 		out = append(out, e("lengths", lengths, knob), e("seed", strconv.FormatInt(c.Seed, 10), "the length generator's seed"),
@@ -713,6 +744,12 @@ func (c *scoreCell) translateCell(list fields.FieldList, dir, core string) (*tra
 		t.Diff.Add(e)
 	}
 	if e, ok := c.miniMaxM2BuildEntry(t); ok {
+		t.Diff.Add(e)
+	}
+	if e, ok := c.kimiK2BuildEntry(t); ok {
+		t.Diff.Add(e)
+	}
+	if e, ok := c.deepSeekV4BuildEntry(t); ok {
 		t.Diff.Add(e)
 	}
 	if e, ok := c.miniMaxM3BuildEntry(t); ok {

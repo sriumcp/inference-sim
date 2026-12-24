@@ -68,7 +68,7 @@ func kimiLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 			kind.ID, lat, rope, nope, vd, ql, tp)
 	}
 	hl := att.NumQHeads / tp
-	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
+	f.allReduceNorm(i, H)
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: qkvA.N, K: H, Format: bf16Format}, false, false)
 	entry(i, plan.RoleMLANorms, rowInductor, plan.PrimitiveShape{N: ql + lat}, false, false)
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: hl * qk, K: ql, Format: bf16Format}, false, false)
@@ -77,7 +77,7 @@ func kimiLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	entry(i, plan.RoleMLAAttention, attention, plan.PrimitiveShape{Heads: hl, KVHeads: 1, HeadDim: lat, N: nope, K: rope, M: vd,
 		Window: reorder, Dtype: plan.DtypeBF16}, false, false)
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: H, K: oP.K / tp, Format: bf16Format}, false, false)
-	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
+	f.allReduceNorm(i, H)
 	if ex := nodeOf(kind, model.Op("GroupedGEMM"), "experts"); ex != nil {
 		router, sg := nodeOf(kind, model.Op("GEMM"), "router"), nodeOf(kind, model.Op("GEMM"), "shared_gate_up")
 		if router == nil || sg == nil || ex.TopK <= 0 || ex.N%tp != 0 || sg.N%(2*tp) != 0 {

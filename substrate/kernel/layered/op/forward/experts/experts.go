@@ -65,6 +65,15 @@ var TRTLLM = Row{"flashinfer", "trtllm_gen_bmm"}
 // another's tokens.
 const OwnTokens = 1
 
+// SeparateSelection, a bit of a TRT-LLM entry's Shape.Heads, says vLLM selects the experts itself and hands FlashInfer the
+// ids and weights (TrtLlm*ExpertsModular, fused_moe/experts/trtllm_*_moe.py): its own top-k launch, then
+// trtllm_moe_pack_topk_ids_weights, one Triton kernel from v0.22.0. PackInTorch says the pack is v0.21.0's and before: a shift,
+// a cast and an or, each a launch.
+const (
+	SeparateSelection = 2
+	PackInTorch       = 4
+)
+
 var bf16Weight = units.QuantFormat{PayloadBits: 16}
 
 // trtllm is TrtLlmMxfp4ExpertsMonolithic and TrtLlmFp8ExpertsMonolithic (fused_moe/experts/trtllm_mxfp4_moe.py,
@@ -89,11 +98,11 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 	}
 	s := motif.Shape{M: t, N: n, K: h, Batch: k, Groups: e, In: in, Out: out, Flags: g,
 		Alike: min(int64(c.GroupAlikeTokens), t), Spread: int64(l.Shape.Spread)}
-	if in == plan.DtypeMXFP4 && l.Shape.KVHeads <= 1 && l.Shape.Heads == TRTStepRate {
+	if in == plan.DtypeMXFP4 && l.Shape.KVHeads <= 1 && l.Shape.Heads&TRTStepRate != 0 {
 		s.Flags |= mm.FlagStepRate
 	}
 	if ep := int64(l.Shape.KVHeads); ep > 1 {
-		if l.Shape.Heads != OwnTokens {
+		if l.Shape.Heads&OwnTokens == 0 {
 			s.M = o.GroupTokens(c, int(ep))
 		}
 		s.Flags |= mm.EPFlags(ep)
@@ -102,7 +111,43 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 			s.Busy = tl
 		}
 	}
-	return append(dst, problem(o.Row(l), dispatch.ProblemGroupedGEMM, s)), nil
+	experts := problem(o.Row(l), dispatch.ProblemGroupedGEMM, s)
+	if l.Shape.Heads&SeparateSelection == 0 {
+		return append(dst, experts), nil
+	}
+	return modular(o, l, t, k, h, e, g, s.M, experts, dst)
+}
+
+// modular is the launches the modular TRT-LLM classes make around FlashInfer's call: the top-k over this rank's t tokens
+// (FusedTopKBiasRouter), the pack of the ids and weights of the m tokens the experts run and, for block FP8, the copy of
+// FlashInfer's result into the caller's output (TrtLlmFp8ExpertsModular.apply, output.copy_).
+func modular(o *forward.Lowerer, l *plan.LoweredLayer, t, k, h, e int64, g uint32, m int64, experts op.Problem, dst []op.Problem) ([]op.Problem, error) {
+	rRoute, err := o.RowIn(l, Routing.Library, Routing.Variant)
+	if err != nil {
+		return dst, err
+	}
+	rEw, err := o.RowIn(l, Elementwise.Library, Elementwise.Variant)
+	if err != nil {
+		return dst, err
+	}
+	route := motif.Shape{M: t, Batch: k, Groups: e, Flags: g}
+	if l.Shape.Format != MXFP4 {
+		route.In, route.Flags = plan.DtypeFP32, g|mm.FlagBias // MiniMax's fp32 gate and sigmoid scores
+	}
+	const id, weight = 4, 4 // int32 ids; fp32 weights, and the packed int32
+	rows := m * k
+	dst = append(dst, problem(rRoute, dispatch.ProblemReduction, route))
+	if l.Shape.Heads&PackInTorch != 0 {
+		dst = append(dst, stream(rEw, rows, rows*id, rows*id, 1, 0, g), stream(rEw, rows, rows*weight, rows*bf16, 1, 0, g),
+			stream(rEw, rows, rows*(id+bf16), rows*id, 1, 0, g))
+	} else {
+		dst = append(dst, stream(rEw, rows, rows*(id+weight), rows*id, 3, 0, g))
+	}
+	dst = append(dst, experts)
+	if l.Shape.Format == FP8Block128 {
+		dst = append(dst, stream(rEw, m*h, m*h*bf16, m*h*bf16, 0, 0, g))
+	}
+	return dst, nil
 }
 
 // Int4G32 is the compressed-tensors int4 weight with one bf16 scale per 32 elements (Kimi-K2.5's

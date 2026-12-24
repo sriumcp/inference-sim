@@ -768,3 +768,40 @@ prices the opposite case, which only agentic runs reach: a decode of more reques
 the price measured for text models (`host_issue_eager_decode_per_kernel`). The GB200 gets the B200 constants (`gb200-family.yaml`), for the agentic runs of
 MiniMax-M3; set P has no GB200 setup. Refused at the freeze: 18 setups (17 on five servers whose expert dispatch across data-parallel ranks is not lowered, and
 one speculative Qwen3.5 run on SGLang v0.5.9).
+
+## Amendment SS (2026-12-24): set P opened once; what held, and the corrections made afterwards
+
+Set P was opened once, at 21:49Z, after the commit that carries FREEZE_R5_P.json was pushed. 2,091 setups count, 18 refused. Median absolute errors
+(first token/inter-token/per-token/throughput, %): Tripod 12.4/11.3/9.2/9.6, fitted BLIS 14.1/15.1/10.5/10.1. Interval of the difference: [-3.3, -0.2],
+[-6.2, -1.7], [-2.7, 0.2], [-2.3, 1.0]. On the 478 setups AISimulate also answers: Tripod 13.2/-/9.3/9.8, AISimulate 30.4/-/9.3/9.7 (its inter-token
+latency ignores the stream interval and is not compared).
+
+| Claim | Outcome |
+|---|---|
+| 1. below 8% on inter-token, per-token, throughput; first token below 13% | failed, but for the first token |
+| 2. below BLIS on all four, intervals excluding zero | failed on per-token and throughput |
+| 3. below AISimulate on per-token and throughput | failed (a tie) |
+| 4. per-token and throughput below 10% on each GPU | failed on B200 (11.2, 11.8) |
+| 5. the same on each engine | failed for SGLang (10.1, 11.1) |
+| 6. below 12% with speculative decoding | held (10.3, 10.3) |
+| 7. fewer than 2% refused | held (0.9%) |
+
+**Corrections after opening.** Each is a fact of the engine's source, the client or the servers' logs. No constant was fitted, to a kernel timing or to a run.
+
+1. SGLang streams only when a request's token count is an exact multiple of the interval (`StreamExact`); speculative runs step over some.
+2. `prompt_token_scale` states that the server counted about five times the client's tokens for DeepSeek-R1 on v0.5.10 and v0.5.11.
+3. GLM-5's expert use, 0.68, measured from its weights on a CPU (amendment PP's rule); the frozen predictions had assumed even use.
+4. TRT-LLM experts of vLLM up to v0.20 (MiniMax-M2), v0.21 (DeepSeek-V4) and in MiniMax-M3 are the modular class: a separate top-k launch, a pack of its result, and
+   for 8-bit block formats a copy of the output. Priced by motifs that existed, with their frozen constants. MiniMax-M3 became 2 to 3 points worse by it; the
+   server logs name the modular class, so it stays.
+5. FlashInfer's start-up tuning runs in every vLLM release whose log was read (v0.15.1, v0.20.2, v0.22.0) but v0.21.0, which logs that it is disabled.
+   The slower experts formerly put down to FlashInfer v0.6.8 were untuned ones.
+6. Kimi-K2.5's 4-bit integer experts: Marlin up to v0.15 and from v0.23, FlashInfer between. All-reduces up to v0.16 are unfused. MiniMax-M2 before v0.17 on Hopper without
+   expert parallelism runs FlashInfer's CUTLASS experts.
+
+**Result, after opening, no refit.** Set P 11.1/7.8/7.7/7.7; fitted BLIS with corrections 1 and 2 13.9/11.9/10.1/9.8, all four intervals excluding zero. All 3,242
+public single-server setups the core prices, set P and those opened before: 10.3/6.6/6.7/6.9.
+
+**Known and unexplained.** Qwen3.5 8-bit on SGLang v0.5.9 to v0.5.12 on H200 and v0.5.9 on B200, 15 to 33% too fast (BLIS too); DeepSeek-V4-Pro on v0.20 and v0.21, 8 to 17% too
+fast; MiniMax-M2.5 on Hopper, about 6 to 9% too fast. Correction 5 makes the ConfigIQ runs of gpt-oss-120b on B200 about 15% too fast where untuned prices were within 5%: that source
+publishes no server log, so nothing was changed for it.
