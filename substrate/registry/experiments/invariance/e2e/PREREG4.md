@@ -499,3 +499,9 @@ This change of convention was made after 0.5 was seen to fit three opened cells,
 123 rows: 2 dropped (more than 5% failed), 38 without a source-derived prediction (vLLM up to v0.13, synchronous scheduler), 83 scored. Median |error| TTFT/ITL/TPOT/throughput: **16.0/11.4/11.4/9.9%**
 (B200 14 rows 19.9/13.9/13.8/15.1; H200 69 rows 14.9/11.2/11.3/9.3). **KK1 fails** (ITL and TPOT are above 10%; throughput is not). **KK2 holds.** With spread 0.29: 17.7/15.1/15.0/14.3. Fitted BLIS, 121 rows:
 17.4/24.8/24.9/30.6. One server shape and load varies by 3.5/5.9/5.6/7.4% across releases. Signed errors: about 11% too fast at 50 streams and above; vLLM v0.20.0 is the outlier (27%).
+
+### Expert use over a full answer (declared 2026-12-24 after KK opened, before the measurement)
+
+KK is about 11% too fast at 50 streams and above. The expert-use measurement read only the first 192 sampled tokens of an answer; the runs sample 1,000 to 2,048 (end-of-text ignored). In the picks at hand
+the spread grows along the answer: 0.25, 0.35, 0.37, 0.41 over successive 48-token windows. It is measured again over 1,024 sampled tokens of 12 answers, positions 256 to 1,280, and fitted the same way (one
+spread over the curve from 4 to 256 tokens). Whatever value comes out replaces 0.37 on ConfigIQ rows; results with it are after opening, no refit.
