@@ -29,6 +29,8 @@ type MambaInsertResult struct{ Exist bool }
 // mamba pool: evict_for_alloc with EvictParams(num_tokens=0, mamba_num=n) (mamba.py:545).
 type MambaEvictor interface {
 	EvictForAlloc(mambaNum int)
+	// ReleaseStateLock drops a request's lock on a node's state and keeps its locks on the KV.
+	ReleaseStateLock(NodeID)
 }
 
 // MambaLifecycle is the request-side half of MambaComponent (components/mamba.py:527-727@297e54fd):
@@ -82,15 +84,16 @@ func NewMambaLifecycle(p MambaLifecycleParams) (*MambaLifecycle, error) {
 }
 
 // tryAllocMambaSlot is _try_alloc_mamba_slot (:842-870@c4af57ff): one slot of the mamba allocator,
-// evicting for it when the allocator is empty; none when every state is locked. The
-// extra_buffer_lazy branch that first drops the request's own COW-source lock needs the tree's
-// locks; a request holding one is refused.
+// evicting for it when the allocator is empty; none when every state is locked. Under
+// extra_buffer_lazy the request first drops its own lock on the state it copied, once: prefill has
+// consumed that copy, and only the KV locks are still needed (:850-868).
 func (m *MambaLifecycle) tryAllocMambaSlot(req *Req) (int64, bool, error) {
 	if s, ok := m.Pool.Mamba.Alloc(1); ok {
 		return s[0], true, nil
 	}
-	if req != nil && m.Pool.lazy && req.Lock != nil {
-		return 0, false, fmt.Errorf("cache: dropping the COW-source lock before a mamba eviction (extra_buffer_lazy) is not modelled; inference-sim/inference-sim#2442")
+	if req != nil && m.Pool.lazy && req.Lock != nil && !req.Lock.Receipt.StateReleased {
+		m.Evictor.ReleaseStateLock(req.Lock.Node)
+		req.Lock.Receipt.StateReleased = true
 	}
 	m.Evictor.EvictForAlloc(1)
 	s, ok := m.Pool.Mamba.Alloc(1)

@@ -663,7 +663,7 @@ func (t *treeCore) DecLockRef(id NodeID, r LockReceipt) {
 		panic(fmt.Sprintf("cache: lock receipt anchored on node %d released on node %d", r.Node, n.id))
 	}
 	// The components release in reverse order (_release_components, unified_tree_core.py:840-868).
-	if t.mamba != nil {
+	if t.mamba != nil && !r.StateReleased {
 		t.mamba.releaseLock(n)
 	}
 	t.full.releaseLock(n)

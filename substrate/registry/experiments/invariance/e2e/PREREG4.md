@@ -407,7 +407,18 @@ nightlies, 1 to 48 sessions. 55 distinct setups. Client inputs of amendment CC. 
 a replayed recurrent state for drafts, neither of which BLIS has.
 **New code, from source alone:** the lowering of `Glm5NextForConditionalGeneration` (Kimi delta attention, pooled sparse MLA, hyper-connections) for SGLang; no speed of this model has been
 read for any engine. No constant is new or refitted.
+Also from source: under `extra_buffer_lazy` a checkpoint that needs a slot first drops the request's lock on the state it copied (components/mamba.py:850-868); BLIS refused this case,
+and 24 of the 55 replays reached it. They were run after the fix; the other 31 never reach that line, so the fix cannot change them.
 **Tokenizer.** Every image is v0.5.22 or later, so prompts are encoded in parallel: the registry's price (0.35 us/token) stands, the one-thread price does not apply.
 **Settings BLIS does not have, left at its default:** as in EE.
 **Claims,** median |error| over the 110: F1 throughput per GPU below 15%; F2 median interactivity below 20%; F3 median TTFT below 30%; F4 throughput below 20% on each of the six GPUs.
 31 setups were run more than once (dates and images differ); the spread among repeats is reported beside the errors as the noise floor.
+
+## Amendment GG (2026-12-24): predictions registered for runs that do not exist yet
+
+InferenceX repeats its agentic recipes every one to three weeks. The frozen files predict **every public record dated 2026-12-25 or later** whose launch settings, session count, corpus and forced
+acceptance length equal those of a setup already replayed: GLM-5.3-Flash on SGLang (`pd.jsonl`, 55 setups, six GPUs), Qwen3.5-397B-A17B on SGLang v0.5.22 or later (`pc.jsonl`, 47 setups)
+and MiniMax-M3.1-Flash on vLLM (`pbt.jsonl` and `pbt23.jsonl`, 23 setups, measured tokenizer price). A new release of the engine is not a new setup; it is what the test is about. A record with a changed setting is scored
+only after a replay with that setting, listed apart.
+**Claims,** if at least 20 such records appear by 2027-01-08: G1 median |error| of throughput per GPU below 10%; G2 of median interactivity below 25%; G3 of median TTFT below 30%.
+With fewer than 20 records the errors are listed and no claim is judged. Scored once, on 2027-01-08 or when the paper freezes, whichever is first.

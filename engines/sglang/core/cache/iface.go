@@ -171,6 +171,9 @@ type LockReceipt struct {
 	// HostUUID is FULL's entry of component_host_lock_uuids: the boundary of the host segment a
 	// host lock took (components/full.py:282-299@297e54fd), or nil when the lock took none.
 	HostUUID *int64 `json:"-"`
+	// StateReleased is the state component in skipped_lock_components: the request dropped the lock on the
+	// state it had copied before a checkpoint evicted for a slot, so its release leaves the state alone.
+	StateReleased bool `json:"-"`
 }
 
 // TreeLock is TreeLock (base_prefix_cache.py:242-250@297e54fd): one holder's lock on a node.

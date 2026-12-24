@@ -18,7 +18,10 @@ type treeSlots struct {
 	pool      *HybridRequestPool
 	slots     []int64
 	evictions []map[string]any
+	released  []NodeID
 }
+
+func (t *treeSlots) ReleaseStateLock(n NodeID) { t.released = append(t.released, n) }
 
 func (t *treeSlots) EvictForAlloc(n int) {
 	t.evictions = append(t.evictions, map[string]any{"m": "evict_for_alloc", "mamba_num": n, "num_tokens": 0})
@@ -269,26 +272,23 @@ func TestMambaLifecycleRefusesWhatItDoesNotPort(t *testing.T) {
 	}
 }
 
-// Under extra_buffer_lazy SGLang drops the request's COW-source tree lock before it evicts for a
-// mamba slot; the port has no tree locks, so an exhausted pool and a request holding one is refused
-// by name rather than evicted for with the lock still held.
-func TestMambaLifecycleRefusesTheLazyLockDrop(t *testing.T) {
+// Under extra_buffer_lazy a request drops its own lock on the state it copied before it evicts for a
+// slot, once, and keeps its receipt from releasing it again (components/mamba.py:850-868@c4af57ff).
+func TestMambaLifecycleDropsTheLazyStateLockOnce(t *testing.T) {
 	pool := NewHybridRequestPool(2, 2, 32, true, true, true)
 	pool.Mamba.Alloc(2) // the pool is empty
-	ev := &treeSlots{pool: pool, slots: []int64{1}}
+	ev := &treeSlots{pool: pool, slots: []int64{1, 0}}
 	life, err := NewMambaLifecycle(MambaLifecycleParams{Pool: pool, ExtraBuffer: true, Evictor: ev})
 	if err != nil {
 		t.Fatal(err)
 	}
-	held := &Req{ID: "r", Lock: &TreeLock{}}
-	if _, _, err := life.tryAllocMambaSlot(held); err == nil || !strings.Contains(err.Error(), "extra_buffer_lazy") {
-		t.Fatalf("got %v, want a refusal naming extra_buffer_lazy", err)
+	held := &Req{ID: "r", Lock: &TreeLock{Node: 7}}
+	for k := 1; k <= 2; k++ {
+		if _, ok, err := life.tryAllocMambaSlot(held); err != nil || !ok || len(ev.evictions) != k {
+			t.Fatalf("take %d: ok %v, error %v, evictions %v", k, ok, err, ev.evictions)
+		}
 	}
-	if len(ev.evictions) != 0 {
-		t.Errorf("the cache was asked to evict %v before the refusal", ev.evictions)
-	}
-	// Without a lock the eviction runs and the freed slot is taken.
-	if slot, ok, err := life.tryAllocMambaSlot(&Req{ID: "r2"}); err != nil || !ok || slot != 1 || len(ev.evictions) != 1 {
-		t.Errorf("without a lock: slot %d, error %v, evictions %v; want slot 1 after one eviction", slot, err, ev.evictions)
+	if len(ev.released) != 1 || ev.released[0] != 7 || !held.Lock.Receipt.StateReleased {
+		t.Errorf("released %v, receipt %+v; want node 7 once", ev.released, held.Lock.Receipt)
 	}
 }

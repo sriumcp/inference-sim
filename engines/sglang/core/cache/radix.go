@@ -55,6 +55,14 @@ type stateEvictor struct{ c *RadixCache }
 
 func (e stateEvictor) EvictForAlloc(n int) { e.c.EvictForAlloc(KVDemand{StateSlots: n}) }
 
+// ReleaseStateLock is dec_lock_ref with every component but the state's skipped (components/mamba.py:850-868@c4af57ff).
+func (e stateEvictor) ReleaseStateLock(n NodeID) {
+	t := e.c.tree
+	x := t.node(n)
+	t.mamba.releaseLock(x)
+	t.updateLeaves(x)
+}
+
 var _ PrefixCache = (*RadixCache)(nil)
 
 // HostTier is the HiCache half of UnifiedRadixCache (unified_radix_cache.py:455-612,
