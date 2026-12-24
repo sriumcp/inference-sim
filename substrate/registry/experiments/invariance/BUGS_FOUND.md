@@ -18,3 +18,12 @@ Each is fixed on this branch unless it says open. Text is ready to file as issue
 | 12 | SGLang lowering | An FP8 checkpoint node with no weight type took the wrong type | wrong price; now refused | fixed, c243a644 |
 | 13 | gpt-oss on Hopper, vLLM v0.18 to v0.21 | Those releases build triton_kernels v3.6.0, and v0.20 and v0.21 build the routing data twice; BLIS ran the pin's form | ITL 11 to 27% low | fixed by release, 095a7a8c; about 14% left on v0.20 |
 | 14 | Fitted core, stated routing imbalance | With entry 5's fix, stating a 1.8x busiest-rank token load was faster than stating nothing: only the default counted the busiest rank's distinct experts | a stated imbalance could speed a step up | fixed: an uneven stated load without its own expert ratio gets the same estimate |
+| 15 | `e2e/routing_spread.py`, gpt-oss-120b on a CPU | The experts' activation left out its factor 1.702 and attention left out its sink term, so every measured spread of gpt-oss-120b (0.18, 0.20, 0.37, 0.44) is wrong. The loss it printed (6 to 12 nats) showed it and was not acted on. MiniMax-M2.5's script is separate and its loss is normal | every gpt-oss result that uses the spread | being measured again with transformers' own modules |
+
+## Tests that fail on this branch and are left failing
+
+Both lists may only shrink, so the new entries are not added to them.
+
+- `TestContract_AHostCostIsKeyedByCodeIdentityAndHostCPUNotByName`: Qwen3.5's 69.5 ms admission on SGLang is scoped to the model, because its multimodal processor runs on every request. It should be keyed by the processor's code.
+- `TestEveryCoefficientFamilyChangesSomePriceOrIsListed`: `host_issue_eager_per_kernel` is read only for prefills with no graph, which the probe does not run; `host_tokenize_per_token` moves first tokens, not step prices; `attention_prefill_rate_mla` and `attention_prefill_per_token_head_mla` are covered by the multi-head form that replaced them.
+- `TestMovedEvaluatorIsBitwise`: fails at the base commit too on x86; the price bits were recorded on another processor architecture.
