@@ -34,6 +34,7 @@ attention_decode_rate_mla a100-80,a100-sxm,l40s
 attention_decode_rate_sparse_gqa a100-80,a100-sxm,b200,b300,h100,h200,l40s
 attention_decode_rate_sparse_mla a100-80,a100-sxm,b200,b300,h100,h200,l40s
 attention_prefill_rate_block_index_scores a100-80,a100-sxm,b200,b300,h100,h200,l40s
+attention_prefill_rate_mla a100-80,a100-sxm,l40s
 attention_prefill_rate_sparse_mla a100-80,a100-sxm,b200,b300,h100,h200,l40s
 compute_rate_fp32 a100-80,a100-sxm,b200,b300,h100,h200,l40s
 gemm_eps_max_nvfp4_grouped b200,b300

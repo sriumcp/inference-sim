@@ -1,0 +1,663 @@
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-1024x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411598'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-1024x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411586'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-1024x1024-c256:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411578'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-1024x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411577'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-1024x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411600'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-1024x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411593'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-1024x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411589'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-8192x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411591'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-8192x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411573'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-8192x1024-c256:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411602'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-8192x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411571'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411581'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-8192x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411597'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-8192x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411582'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8-1024x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411580'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411575'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp4-1024x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432680'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp4-1024x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432697'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp4-1024x1024-c256:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432689'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp4-1024x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432696'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp4-1024x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432700'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp4-1024x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432685'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp4-1024x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432682'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp4-8192x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432676'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp4-8192x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432684'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp4-8192x1024-c256:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432698'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp4-8192x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432699'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp4-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432672'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp4-8192x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432692'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp4-8192x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432686'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8-1024x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432690'
+ixb200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432678'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2-1024x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411372'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2-1024x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411362'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2-1024x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411376'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2-1024x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411370'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2-1024x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411365'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2-1024x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411380'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2-8192x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411371'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2-8192x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411375'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2-8192x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411377'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411381'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2-8192x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411359'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2-8192x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411382'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp4-1024x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411379'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp4-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '411378'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2-1024x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432812'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2-1024x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432810'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2-1024x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432817'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2-1024x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432797'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2-1024x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432801'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2-1024x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432814'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2-8192x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432820'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2-8192x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432806'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2-8192x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432805'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432808'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2-8192x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432811'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2-8192x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432809'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp4-1024x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432807'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp4-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432813'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.14-tp2-8192x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '439350'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.14-tp2-8192x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '439341'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.14-tp2-8192x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '439365'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.14-tp2-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '439346'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.14-tp2-8192x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '439355'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.14-tp2-8192x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '439375'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.14-tp4-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '439348'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.19-tp2-8192x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '441459'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.19-tp2-8192x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '441463'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.19-tp2-8192x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '441464'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.19-tp2-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '441460'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.19-tp2-8192x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '441458'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.19-tp2-8192x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '441462'
+ixb200-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.19-tp4-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '441461'
+ixb200-vllm-deepseek-v4-pro-v0.25.0-tp1dp8ep-1024x1024-c1024:
+  record: '434549'
+  settings: {enable_eplb: true, prefill_schedule_interval: 4}
+ixb200-vllm-deepseek-v4-pro-v0.25.0-tp1dp8ep-1024x1024-c256:
+  record: '434571'
+  settings: {enable_eplb: true, prefill_schedule_interval: 4}
+ixb200-vllm-deepseek-v4-pro-v0.25.0-tp1dp8ep-1024x1024-c4096:
+  record: '434593'
+  settings: {enable_eplb: true, prefill_schedule_interval: 4}
+ixb200-vllm-deepseek-v4-pro-v0.25.0-tp1dp8ep-1024x1024-c512:
+  record: '434586'
+  settings: {enable_eplb: true, prefill_schedule_interval: 4}
+ixb200-vllm-deepseek-v4-pro-v0.25.0-tp1dp8ep-8192x1024-c1024:
+  record: '434532'
+  settings: {enable_eplb: true, prefill_schedule_interval: 4}
+ixb200-vllm-deepseek-v4-pro-v0.25.0-tp1dp8ep-8192x1024-c128:
+  record: '434543'
+  settings: {enable_eplb: true, prefill_schedule_interval: 4}
+ixb200-vllm-deepseek-v4-pro-v0.25.0-tp1dp8ep-8192x1024-c256:
+  record: '434599'
+  settings: {enable_eplb: true, prefill_schedule_interval: 4}
+ixb200-vllm-deepseek-v4-pro-v0.25.0-tp1dp8ep-8192x1024-c512:
+  record: '434553'
+  settings: {enable_eplb: true, prefill_schedule_interval: 4}
+ixb200-vllm-deepseek-v4-pro-v0.25.0-tp1dp8ep-8192x1024-c64:
+  record: '434600'
+  settings: {enable_eplb: true, prefill_schedule_interval: 4}
+ixb300-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-1024x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414738'
+ixb300-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-1024x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414727'
+ixb300-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-1024x1024-c256:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414745'
+ixb300-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-1024x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414720'
+ixb300-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-1024x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414733'
+ixb300-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-1024x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414744'
+ixb300-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-1024x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414741'
+ixb300-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-8192x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414732'
+ixb300-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-8192x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414734'
+ixb300-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-8192x1024-c256:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414723'
+ixb300-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-8192x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414736'
+ixb300-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414722'
+ixb300-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-8192x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414743'
+ixb300-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp4-8192x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414724'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2ep-1024x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414356'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2ep-1024x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414391'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2ep-1024x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414351'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2ep-1024x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414352'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2ep-1024x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414377'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2ep-1024x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414372'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2ep-8192x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414379'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2ep-8192x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414363'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2ep-8192x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414385'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2ep-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414388'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2ep-8192x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414369'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp2ep-8192x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414390'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp4-1024x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414393'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp4-1024x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414350'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp4-1024x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414365'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp4-1024x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414383'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp4-1024x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414380'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp4-1024x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414373'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp4-8192x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414362'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp4-8192x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414376'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp4-8192x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414371'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp4-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414384'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp4-8192x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414364'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.12-tp4-8192x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '414357'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2ep-1024x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432361'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2ep-1024x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432367'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2ep-1024x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432378'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2ep-1024x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432376'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2ep-1024x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432351'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2ep-1024x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432374'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2ep-8192x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432385'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2ep-8192x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432365'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2ep-8192x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432358'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2ep-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432377'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2ep-8192x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432357'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp2ep-8192x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432355'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp4-1024x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432348'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp4-1024x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432344'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp4-1024x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432353'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp4-1024x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432356'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp4-1024x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432352'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp4-1024x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432354'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp4-8192x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432343'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp4-8192x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432372'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp4-8192x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432369'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp4-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432386'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp4-8192x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432342'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v0.5.14-tp4-8192x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432371'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.14-tp2ep-8192x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '439369'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.14-tp2ep-8192x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '439372'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.14-tp2ep-8192x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '439356'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.14-tp2ep-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '439347'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.14-tp2ep-8192x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '439344'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.14-tp2ep-8192x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '439354'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.14-tp4-8192x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '439360'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.14-tp4-8192x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '439349'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.14-tp4-8192x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '439351'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.14-tp4-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '439362'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.14-tp4-8192x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '439358'
+ixb300-sglang-qwen3.5-397b-a17b-nvfp4-v2-v0.5.14-tp4-8192x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '439376'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8-1024x1024-c1:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '419477'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8-1024x1024-c2:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '419469'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8-1024x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '419462'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8-1024x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '419472'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8-8192x1024-c1:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '419470'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8-8192x1024-c2:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '419464'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '419473'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8-8192x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '419478'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-1024x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '419466'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-1024x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '412310'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-1024x1024-c16-r419468:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '419468'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-1024x1024-c256:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '419475'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-1024x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '412308'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-1024x1024-c32-r419463:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '419463'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-1024x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '412306'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-1024x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '419476'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-1024x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '412321'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-8192x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '419467'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-8192x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '412314'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-8192x1024-c16-r419461:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '419461'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-8192x1024-c256:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '419474'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-8192x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '412316'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-8192x1024-c32-r419471:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '419471'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '412320'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-8192x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '419465'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-8192x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '412319'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8-1024x1024-c1:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432613'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8-1024x1024-c2:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432610'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8-1024x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432596'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8-1024x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432594'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8-8192x1024-c1:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432611'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8-8192x1024-c2:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432595'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432598'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8-8192x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432603'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8ep-1024x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432609'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8ep-1024x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432592'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8ep-1024x1024-c256:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432615'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8ep-1024x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432607'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8ep-1024x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432602'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8ep-8192x1024-c128:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432599'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8ep-8192x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432606'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8ep-8192x1024-c256:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432600'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8ep-8192x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432612'
+ixh100-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8ep-8192x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432608'
+ixh200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-1024x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '410340'
+ixh200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-1024x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '410332'
+ixh200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-1024x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '410337'
+ixh200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-1024x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '410335'
+ixh200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-1024x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '410333'
+ixh200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-8192x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '410334'
+ixh200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-8192x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '410336'
+ixh200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '410341'
+ixh200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-8192x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '410339'
+ixh200-sglang-qwen3.5-397b-a17b-fp8-v0.5.12-tp8ep-8192x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '410338'
+ixh200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8ep-1024x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432229'
+ixh200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8ep-1024x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432230'
+ixh200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8ep-1024x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432219'
+ixh200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8ep-1024x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432232'
+ixh200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8ep-1024x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432215'
+ixh200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8ep-8192x1024-c16:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432231'
+ixh200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8ep-8192x1024-c32:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432227'
+ixh200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8ep-8192x1024-c4:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432218'
+ixh200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8ep-8192x1024-c64:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432220'
+ixh200-sglang-qwen3.5-397b-a17b-fp8-v0.5.14-tp8ep-8192x1024-c8:
+  argv: [--mamba-ssm-dtype=bfloat16]
+  record: '432222'

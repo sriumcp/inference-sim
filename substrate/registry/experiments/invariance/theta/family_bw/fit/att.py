@@ -1,7 +1,7 @@
 import os,sys,pandas as pd,numpy as np
 from scipy.optimize import least_squares
 B=os.environ.get('AIS_DATA','/tmp/w/ais/r/python/aisimulate/src/aisimulate_core/systems/data').rstrip('/')+'/'
-SM={'b200_sxm':148,'b300_sxm':160,'gb200':152,'gb300':152}; f=1.965e9
+SM={'b200_sxm':148,'b300_sxm':148,'gb200':152,'gb300':152}; f=1.965e9
 def load(s,v='0.25.0'):
     d=pd.read_parquet(f'{B}{s}/attention/vllm/{v}/generation_attention_perf.parquet'); d=d[d.kernel_source.str.contains('trtllm')].copy()
     d['ctx']=d.isl+d.step; d=d[(d.window_size==0)&(d.num_key_value_heads<=d.num_heads)]; return d

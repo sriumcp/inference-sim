@@ -1,6 +1,8 @@
 package kernelmodel
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -99,5 +101,53 @@ func TestEachAdmissionCountMovesTheLayeredAdmissionPrice(t *testing.T) {
 	}
 	if _, _, ok := priceOf(func(a *plan.AdmissionCounts) { *a = plan.AdmissionCounts{} }); ok {
 		t.Error("a plan stating no admission counts was priced by the layered core")
+	}
+}
+
+// GIVEN MiniMax-M2.5 on the layered core with a θ that states t_admit
+// WHEN a request's admission is priced
+// THEN its Delay is t_admit at every prompt length, its Service stays today's, the total agrees, and today's core does not
+// move.
+func TestLayeredAdmissionDelayIsThetasWhereItStatesOne(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "coefficients", "layered"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const doc = `kind: CoefficientSet
+name: h200-admit
+coefficients:
+  - t_admit:
+      value: 5000.0
+      units: us_per_request
+      method: assumed
+      fitted: false
+      plausible: [1000.0, 20000.0]
+      scope: {hardware: [h200], host_cpu: [x86]}
+      sources:
+        - {kind: discussion, cite: "a test value", role: primary}
+      rationale: a test value.
+`
+	if err := os.WriteFile(filepath.Join(dir, "coefficients", "layered", "h200-admit.yaml"), []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	std := strings.Replace(minimaxScenarioDoc, "pricing: {core: layered}\n", "", 1)
+	today, todayOvl := openMiniMaxLayered(t, std, nil).Kernel(), openMiniMaxLayered(t, std, []string{dir}).Kernel()
+	lay := openMiniMaxLayered(t, minimaxScenarioDoc, []string{dir}).Kernel()
+	for _, n := range []int{1, 8192} {
+		want := today.AdmissionDemand(n)
+		if got := todayOvl.AdmissionDemand(n); got != want {
+			t.Errorf("n %d: today's core moved: %+v vs %+v", n, got, want)
+		}
+		if want.Delay == 5*time.Millisecond {
+			t.Fatal("today's delay equals the test's value")
+		}
+		want.Delay = 5 * time.Millisecond
+		got := lay.AdmissionDemand(n)
+		if d := got.Delay - want.Delay; d < -time.Nanosecond || d > time.Nanosecond || got.Service != want.Service || got.Serial != want.Serial {
+			t.Errorf("n %d: %+v, want %+v", n, got, want)
+		}
+		if lay.AdmissionOverhead(n) != got.Total() {
+			t.Errorf("n %d: overhead %v, demand %v", n, lay.AdmissionOverhead(n), got.Total())
+		}
 	}
 }

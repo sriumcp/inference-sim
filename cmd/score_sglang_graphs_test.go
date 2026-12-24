@@ -1,0 +1,37 @@
+package cmd
+
+import "testing"
+
+// The graph settings of an older SGLang launch reach the port under the names later releases gave them.
+func TestScore_SGLangGraphFlagsFollowTheRunsRelease(t *testing.T) {
+	const field = "cuda_graph_backend_prefill"
+	get := func(fs []runFact, key string) any {
+		for _, f := range fs {
+			if f.Key == key {
+				return f.Value
+			}
+		}
+		return nil
+	}
+	for _, c := range []struct {
+		name, version, model string
+		facts                []runFact
+		want                 any
+	}{
+		{"deprecated alias", "0.5.12", "deepseek-r1-0528", []runFact{{Key: "disable_piecewise_cuda_graph", Value: true}}, "disabled"},
+		{"alias not set", "0.5.12", "deepseek-r1-0528", []runFact{{Key: "disable_piecewise_cuda_graph", Value: false}}, nil},
+		{"multimodal model before v0.5.16", "0.5.14", "qwen3.5-397b-a17b-fp8", nil, "disabled"},
+		{"multimodal model from v0.5.16", "0.5.19", "qwen3.5-397b-a17b-fp8", nil, nil},
+		{"text model", "0.5.14", "glm-5", nil, nil},
+		{"stated by the run", "0.5.14", "qwen3.5-397b-a17b", []runFact{{Key: field, Value: "tc_piecewise"}}, "tc_piecewise"},
+	} {
+		cell := &scoreCell{Version: c.version, Model: c.model}
+		if got := get(cell.sglangPrefillGraphDisabled(c.facts, "run"), field); got != c.want {
+			t.Errorf("%s: %s = %v, want %v", c.name, field, got, c.want)
+		}
+	}
+	fs := sglangDecodeGraphs([]runFact{{Key: "cuda_graph_max_bs", Value: 32}, {Key: "tp_size", Value: 4}})
+	if get(fs, "cuda_graph_max_bs_decode") != 32 || get(fs, "cuda_graph_max_bs") != nil || get(fs, "tp_size") != 4 {
+		t.Errorf("--cuda-graph-max-bs became %v, want the decode graphs' largest batch", fs)
+	}
+}

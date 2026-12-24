@@ -24,6 +24,7 @@ import (
 	sim "github.com/inference-sim/inference-sim/sim"
 
 	blissglang "github.com/inference-sim/inference-sim/engines/sglang"
+	"github.com/inference-sim/inference-sim/engines/sglang/frontend"
 	sgldispatch "github.com/inference-sim/inference-sim/engines/sglang/kernels/dispatch"
 	sglanglower "github.com/inference-sim/inference-sim/engines/sglang/lower"
 	sglangrules "github.com/inference-sim/inference-sim/engines/sglang/rules"
@@ -396,9 +397,24 @@ func hostKVTier(o *deployment.Offload) bool { return o != nil && len(o.Tiers) > 
 type sglangHostDemand struct {
 	k    *latencykernel.Kernel
 	pool int
+	// segments is the frontend's cache of tokenized messages: one per engine, as each server has
+	// its own frontend process.
+	segments *frontend.SegmentCache
 }
 
 var _ env.Environment = sglangHostDemand{}
+var _ env.PromptDemander = sglangHostDemand{}
+
+// PromptHostDemand implements env.PromptDemander: every prompt token's admission work, and the
+// tokenizer's work on the messages its cache does not hold (nothing where the registry states no
+// host_tokenize_per_token, the releases that tokenize the whole prompt each time).
+func (e sglangHostDemand) PromptHostDemand(p plan.PoolPlan, prompt, messageStarts []int32) (kernel.HostDemand, error) {
+	h, err := e.HostDemand(p, len(prompt))
+	if err == nil && e.k.TokenizeDemand(1) > 0 {
+		h.Service += e.k.TokenizeDemand(e.segments.Encode(prompt, messageStarts))
+	}
+	return h, err
+}
 
 // HostDemand implements env.Environment.
 func (e sglangHostDemand) HostDemand(_ plan.PoolPlan, promptTokens int) (kernel.HostDemand, error) {
@@ -442,7 +458,7 @@ func sglangHostEnvironment(_ env.Environment, pool int) env.Environment {
 	if k == nil {
 		return nil
 	}
-	return sglangHostDemand{k: k, pool: pool}
+	return sglangHostDemand{k: k, pool: pool, segments: frontend.NewSegmentCache()}
 }
 
 // engineScenarioPath is the scenario file the engine factory reads: the run's own scenario.

@@ -166,8 +166,10 @@ func NewRadixCache(cfg RadixConfig, alloc Allocator, pool ReqToTokenPool) (*Radi
 	if err != nil {
 		return nil, err
 	}
+	// A tree with a state component keys on tokens even under EAGLE: a state belongs to a token count,
+	// which a bigram key is one short of (unified_tree_core.py:501@v1.0.0, :429@v0.5.22).
 	c := &RadixCache{cfg: cfg, alloc: alloc, pool: pool,
-		tree: newTreeCore(cfg.PageSize, cfg.IsEagle, events, cfg.DynamoFormat)}
+		tree: newTreeCore(cfg.PageSize, cfg.IsEagle && cfg.Mamba == nil, events, cfg.DynamoFormat)}
 	c.tree.full.heap.priority = prio
 	if cfg.Mamba != nil {
 		if cfg.Mamba.Pool == nil {

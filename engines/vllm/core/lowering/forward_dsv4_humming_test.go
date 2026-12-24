@@ -18,14 +18,20 @@ import (
 // layout and moe_backend stated.
 func lowerLayeredDSV4(t *testing.T, parallel, backend string) (*plan.Lowered, error) {
 	t.Helper()
+	return lowerLayered(t, "deepseek-v4-pro", "h200", parallel, backend)
+}
+
+// lowerLayered is lowerLayeredDSV4 for a model and chip of the catalog.
+func lowerLayered(t *testing.T, name, hw, parallel, backend string) (*plan.Lowered, error) {
+	t.Helper()
 	eng := "{}"
 	if backend != "" {
 		eng = "{moe_backend: " + backend + "}"
 	}
-	body := fmt.Sprintf("kind: Scenario\nname: l\nmodel: deepseek-v4-pro\ncoefficients: [cost-model-primitives]\n"+
-		"engine: {kind: vllm}\ncluster:\n  hardware: h200\n  fabric: ib-400g\n  nodes: 1\n  gpus_per_node: 8\n---\n"+
+	body := fmt.Sprintf("kind: Scenario\nname: l\nmodel: %s\ncoefficients: [cost-model-primitives]\n"+
+		"engine: {kind: vllm}\ncluster:\n  hardware: %s\n  fabric: ib-400g\n  nodes: 1\n  gpus_per_node: 8\n---\n"+
 		"kind: Deployment\nname: d\npools:\n  - role: colocated\n    nodes: 1\n    parallel: {%s}\n    engine: %s\npricing:\n  core: layered\n",
-		parallel, eng)
+		name, hw, parallel, eng)
 	path := filepath.Join(t.TempDir(), "s.yaml")
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
@@ -34,11 +40,11 @@ func lowerLayeredDSV4(t *testing.T, parallel, backend string) (*plan.Lowered, er
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := data.Model("deepseek-v4-pro")
+	g, err := data.Model(name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	chip, err := data.Chip("h200")
+	chip, err := data.Chip(hw)
 	if err != nil {
 		t.Fatal(err)
 	}

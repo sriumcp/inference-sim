@@ -41,6 +41,42 @@ var sglangFlagAliases = map[string]struct{ field, why string }{
 	"model": {"model_path", "declared alias of --model-path (model.py:50@c4af57ff)"},
 }
 
+// sglangPrefillGraphDisabled is the prefill-graph setting of an SGLang launch whose prefills run
+// without a CUDA graph. The releases to v0.5.15 say so in two ways that later ones do not:
+//   - --disable-piecewise-cuda-graph, which v0.5.14 made a deprecated alias of
+//     --cuda-graph-backend-prefill=disabled (server_args.py:6398-6405@v0.5.14);
+//   - no flag, for a multimodal model: _handle_piecewise_cuda_graph's rule 8 turns the graph off
+//     (server_args.py:1331@v0.5.12, :3021-3025@v0.5.14). v0.5.16 exempts Qwen3.5
+//     (multimodal_breakable_cuda_graph_supported_model_archs, configs/model_config.py:1785-1788@v0.5.16).
+func (c *scoreCell) sglangPrefillGraphDisabled(fs []runFact, src string) []runFact {
+	const field = "cuda_graph_backend_prefill"
+	out, stated := fs[:0:0], false
+	for _, f := range fs {
+		if f.Key == "disable_piecewise_cuda_graph" && f.Value == true {
+			f.Key, f.Value, f.Source = field, "disabled", f.Source+" (alias --disable-piecewise-cuda-graph, server_args.py:6398-6405@v0.5.14)"
+		}
+		stated = stated || f.Key == field
+		out = append(out, f)
+	}
+	var major, minor, patch int
+	n, _ := fmt.Sscanf(fmt.Sprint(c.Version), "%d.%d.%d", &major, &minor, &patch)
+	if !stated && n == 3 && major == 0 && minor == 5 && patch < 16 && strings.HasPrefix(c.Model, "qwen3.5") {
+		out = append(out, runFact{Key: field, Value: "disabled", Source: src + " (multimodal model, server_args.py:3021-3025@v0.5.14)"})
+	}
+	return out
+}
+
+// sglangDecodeGraphs states --cuda-graph-max-bs as the decode graphs' largest batch, the setting
+// later releases split it into (cuda_graph_hook.py:79@v0.5.22). The sizes under it are the pin's.
+func sglangDecodeGraphs(fs []runFact) []runFact {
+	for i := range fs {
+		if fs[i].Key == "cuda_graph_max_bs" {
+			fs[i].Key = "cuda_graph_max_bs_decode"
+		}
+	}
+	return fs
+}
+
 // sglangServerFacts are the cell's server launch as facts, by the field names of the port.
 func (c *scoreCell) sglangServerFacts() ([]runFact, error) {
 	if c.ServerArgs == nil {
@@ -51,6 +87,7 @@ func (c *scoreCell) sglangServerFacts() ([]runFact, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cell %s: server_args: %w", c.ID, err)
 	}
+	fs = sglangDecodeGraphs(c.sglangPrefillGraphDisabled(fs, src))
 	for _, k := range scoreSortedKeys(c.ServerArgs.Env) {
 		fs = append(fs, runFact{Key: k, Env: true, Value: c.ServerArgs.Env[k], Source: src})
 	}

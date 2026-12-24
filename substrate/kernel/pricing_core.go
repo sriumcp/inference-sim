@@ -59,19 +59,23 @@ type Layered struct {
 
 // AdmissionDemand is the layered core's admission price where its θ has the tokenizer terms
 // (layered.Core.Admission): the encode is the Service a render worker holds, the interpreter-held
-// passes the Serial part, and the per-request Delay stays today's (host_admission_per_request,
-// whose origin no count explains). Without the terms it is today's, verbatim (R10).
+// passes the Serial part. The per-request Delay is θ's t_admit where it has one and today's
+// host_admission_per_request otherwise. Without any of the terms it is today's, verbatim (R10).
 func (l *Layered) AdmissionDemand(promptTokens int) kernel.HostDemand {
 	d := l.Kernel.AdmissionDemand(promptTokens)
 	if enc, ser, ok := l.core.Admission(promptTokens); ok {
 		d.Service, d.Serial = enc, ser
+	}
+	if delay, ok := l.core.AdmissionDelay(); ok {
+		d.Delay = delay
 	}
 	return d
 }
 
 // AdmissionOverhead is AdmissionDemand's total, so the two answers agree under either core.
 func (l *Layered) AdmissionOverhead(promptTokens int) time.Duration {
-	if _, _, ok := l.core.Admission(promptTokens); !ok {
+	_, _, priced := l.core.Admission(promptTokens)
+	if _, delayed := l.core.AdmissionDelay(); !priced && !delayed {
 		return l.Kernel.AdmissionOverhead(promptTokens)
 	}
 	return l.AdmissionDemand(promptTokens).Total()

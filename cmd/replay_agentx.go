@@ -324,6 +324,7 @@ func buildAgentXRun(cmd *cobra.Command) (*agentXRun, []*sim.Request) {
 		GraceUs:               graceUs,
 		IdleCapUs:             int64(math.Round(spec.IdleCap() * 1e6)),
 		TraceIdleCapUs:        agxTraceIdleCapUs(spec),
+		ChildTimersShift:      agxChildTimersShift(spec),
 		WarmupRequestsPerLane: agxWarmupRequestsPerLane(spec),
 		MinRatio:              lo,
 		MaxRatio:              hi,
@@ -372,6 +373,20 @@ func agxTraceIdleCapUs(spec *workload.Replay) int64 {
 		return int64(math.Round(v * 1e6))
 	}
 	return 0
+}
+
+// agxChildTimersShift is whether the client schedules a spawned child's start on its replay scheduler,
+// where the idle caps move it: aiperf 0.13.0 and later. A stated per-trace runtime cap implies it, since
+// that watchdog arrived in 0.14.0.
+func agxChildTimersShift(spec *workload.Replay) bool {
+	if _, ok := spec.TraceIdleCap(); ok {
+		return true
+	}
+	var major, minor int
+	if n, _ := fmt.Sscanf(spec.HarnessVersion, "%d.%d", &major, &minor); n != 2 {
+		return false
+	}
+	return major > 0 || minor >= 13
 }
 
 // agxConstantLoad is the constant-load mode's settings from a validated aiperf-constant-load

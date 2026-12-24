@@ -66,9 +66,12 @@ func (p Phase) Measured() bool { return p != PhaseWarmup }
 type Request struct {
 	ID string // Unique identifier for the request
 
-	InputTokens  []TokenID // Prompt tokens
-	OutputTokens []TokenID // Pre-specified output tokens (already known for the simulation)
-	MaxOutputLen int       // Client output budget (vLLM max_tokens); 0 = no budget (input-only check, runtime stop enforces limit)
+	InputTokens []TokenID // Prompt tokens
+	// MessageStarts is where each chat message of the prompt begins in InputTokens, ascending; nil
+	// when the workload does not say. A frontend that caches tokenized messages reads it.
+	MessageStarts []int32
+	OutputTokens  []TokenID // Pre-specified output tokens (already known for the simulation)
+	MaxOutputLen  int       // Client output budget (vLLM max_tokens); 0 = no budget (input-only check, runtime stop enforces limit)
 
 	State         RequestState // queued, running, completed
 	ProgressIndex int64        // Total number of input tokens processed so far + number of output tokens generated so far

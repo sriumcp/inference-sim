@@ -87,6 +87,7 @@ var (
 	bf16Format  = units.QuantFormat{PayloadBits: 16}
 	fp32Format  = units.QuantFormat{PayloadBits: 32}
 	mxfp4Format = units.QuantFormat{PayloadBits: 4, ScaleBits: 8, BlockElements: 32}
+	nvfp4Format = units.QuantFormat{PayloadBits: 4, ScaleBits: 8, BlockElements: 16}
 )
 
 // gptOssLayer: gpt_oss.py:142-156 (qkv and o projections), :116-131 (YaRN rotary, Inductor);
@@ -169,12 +170,19 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	if att == nil || ex == nil || router == nil {
 		return fmt.Errorf("layer 6 (engine lowering): MiniMax-M2 layer kind %q lacks its attention, router or experts", kind.ID)
 	}
-	if ex.WeightDType == model.DTypeNVFP4 {
-		return fmt.Errorf("layer 6 (engine lowering): MiniMax-M2's NVFP4 experts and bf16 linears are not lowered; the layered forward lowers its block-FP8 checkpoint")
-	}
+	// The NVFP4 checkpoint keeps its attention projections in bf16 (the graph's weight_dtype) and quantizes the
+	// experts alone, weights and activations.
+	nvfp4 := ex.WeightDType == model.DTypeNVFP4
 	experts, expertN, err := minimaxExperts(f, ex.N)
 	if err != nil {
 		return err
+	}
+	expertFormat := fp8BlockMoEFormat
+	if nvfp4 {
+		if experts != rowTRTLLMMoE {
+			return fmt.Errorf("layer 6 (engine lowering): MiniMax-M2's NVFP4 experts are lowered on FlashInfer's TRT-LLM kernels (compute capability 10) only")
+		}
+		expertFormat = nvfp4Format
 	}
 	if router.WeightDType != "fp32" || !fp32GateShapes[[2]int{f.H, router.N}] {
 		return fmt.Errorf("layer 6 (engine lowering): MiniMax-M2's gate (hidden %d, experts %d, weight %q) has no fp32_router_gemm instance", f.H, router.N, router.WeightDType)
@@ -185,15 +193,17 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	}
 	tp, H, entry := f.tp, f.H, f.entry
 	hq, hk, d := att.NumQHeads/tp, max(att.NumKVHeads/tp, 1), att.HeadDim
-	qkvRow, err := f.fp8BlockLinearRow((hq+2*hk)*d, H)
-	if err != nil {
-		return err
+	qkvRow, oRow, linearFormat := rowCublas, rowCublas, bf16Format
+	if !nvfp4 {
+		linearFormat = fp8BlockFormat
+		if qkvRow, err = f.fp8BlockLinearRow((hq+2*hk)*d, H); err != nil {
+			return err
+		}
+		if oRow, err = f.fp8BlockLinearRow(H, hq*d); err != nil {
+			return err
+		}
 	}
-	oRow, err := f.fp8BlockLinearRow(H, hq*d)
-	if err != nil {
-		return err
-	}
-	entry(i, plan.RoleLinear, qkvRow, plan.PrimitiveShape{N: (hq + 2*hk) * d, K: H, Format: fp8BlockFormat}, false, false)
+	entry(i, plan.RoleLinear, qkvRow, plan.PrimitiveShape{N: (hq + 2*hk) * d, K: H, Format: linearFormat}, false, false)
 	qkNorm := rowLamportQK
 	if f.eng.VLLMBuild == engineconfig.BuildMiniMaxM2v022 {
 		qkNorm = rowTritonEW // the variances cross vLLM's own all-reduce between two Inductor kernels
@@ -208,7 +218,7 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	}
 	entry(i, plan.RoleKVWrite, rowKVWrite, plan.PrimitiveShape{KVHeads: hk, HeadDim: d, Format: cache}, false, false)
 	entry(i, plan.RoleAttention, attRow, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d, Window: att.Window, Dtype: cacheDtype}, false, false)
-	entry(i, plan.RoleLinear, oRow, plan.PrimitiveShape{N: H, K: hq * d, Format: fp8BlockFormat}, false, false)
+	entry(i, plan.RoleLinear, oRow, plan.PrimitiveShape{N: H, K: hq * d, Format: linearFormat}, false, false)
 	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
 	gateMax, gateAbove := fp32GateMaxTokensSM90, 0
 	switch f.eng.VLLMBuild { // F.linear over fp32 weights in place of the bf16x3 kernel (engineconfig/builds.go)
@@ -218,7 +228,7 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		gateMax, gateAbove = 32, gateAboveLinear
 	}
 	entry(i, plan.RoleGateFP32, rowFP32Router, plan.PrimitiveShape{M: gateMax, N: router.N, K: H, Heads: gateAbove, Format: fp32Format}, false, false)
-	entry(i, plan.RoleExperts, experts, plan.PrimitiveShape{M: ex.TopK, N: expertN, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: fp8BlockMoEFormat,
+	entry(i, plan.RoleExperts, experts, plan.PrimitiveShape{M: ex.TopK, N: expertN, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: expertFormat,
 		Heads: routerSigmoidBias, KVHeads: f.ep, HeadDim: actQuant}, false, false)
 	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
 	if f.eagerMin > 0 {

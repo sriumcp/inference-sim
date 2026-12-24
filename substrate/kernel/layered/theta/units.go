@@ -30,7 +30,7 @@ func toSI(u vocab.Unit) float64 {
 	case vocab.UnitBytesPerMicrosecond, vocab.UnitOperationsPerMicrosecond:
 		return perMicro
 	case vocab.UnitMicrosecondsPerDependency, vocab.UnitMicrosecondsPerWave, vocab.UnitMicrosecondsPerLaunch,
-		vocab.UnitMicrosecondsPerHop, vocab.UnitMicrosecondsPerHostOp, vocab.UnitMicrosecondsPerToken:
+		vocab.UnitMicrosecondsPerHop, vocab.UnitMicrosecondsPerHostOp, vocab.UnitMicrosecondsPerToken, vocab.UnitMicrosecondsPerRequest:
 		return micro
 	}
 	panic(fmt.Sprintf("theta: no SI factor for unit %q", u))

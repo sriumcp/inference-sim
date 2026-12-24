@@ -1,7 +1,7 @@
 """TRT-LLM routed experts on Blackwell: tile rule and tile grid read from FlashInfer source; learn clocks per MMA step."""
 import pandas as pd,numpy as np,glob,sys
 import os; B=os.environ['AIS_DATA'].rstrip('/')+'/'  # AISimulate 8ae6b658 src/aisimulate_core/systems/data
-SM={'b200_sxm':(148,1.965e9),'b300_sxm':(160,1.92e9),'gb200':(152,1.965e9),'gb300':(152,1.92e9)}
+SM={'b200_sxm':(148,1.965e9),'b300_sxm':(148,1.92e9),'gb200':(152,1.965e9),'gb300':(152,1.92e9)}
 def load(sku,v,pat):
     d=pd.read_parquet(f'{B}{sku}/moe/vllm/{v}/moe_perf.parquet'); d=d[d.kernel_source.str.contains(pat)&(d.distribution=='balanced')].copy()
     d['E']=d.num_experts

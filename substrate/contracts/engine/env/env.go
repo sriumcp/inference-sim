@@ -44,6 +44,15 @@ type Environment interface {
 	Acceptance(modelName, drafter, workload string) (acceptance.Profile, error)
 }
 
+// PromptDemander is an Environment whose admission demand depends on what the prompt says and not
+// only on how long it is: a frontend that caches the messages it has tokenized does no work for one
+// it holds. messageStarts are the first tokens of the prompt's chat messages, nil when unknown. A
+// simulator that finds it on an Environment asks it in place of HostDemand, once per request and in
+// arrival order.
+type PromptDemander interface {
+	PromptHostDemand(p plan.PoolPlan, prompt, messageStarts []int32) (kernel.HostDemand, error)
+}
+
 // DemandFor is the boundary a transfer crosses (design §6.2): a Transfer an engine returned in a
 // Batch's TransfersStarted becomes the demand its Move makes of the fabric. A simulator calls
 // it for each reported transfer, with the plan the engine states (engine.Planned) and the

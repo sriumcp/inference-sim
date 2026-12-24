@@ -589,11 +589,12 @@ func LowerWithDraft(a *config.ServerArgs, g, draft *model.Graph, chip *hardware.
 	}
 	p.Cache.WindowHolds = windowHolds(g, int(p.PageTokens), draftWidth)
 	p.SparsePrefillHeadPad, p.SparsePrefillGather = sparsePrefillForm(g, chip, p.Cache.Record, a.DsaPrefillBackend)
-	// SGLang's MLA prefill form depends on its backend, the cached prefix and graph capture
-	// (attention_backend_handler.py at v0.5.23: MHA one-shot or chunked-KV without a prefix or past
-	// chunked_prefix_cache_threshold, the absorbed method otherwise, and always under a captured
-	// prefill); that choice is not modelled, and the pool is priced in the absorbed form.
-	p.MLAPrefillAbsorbed = true
+	// SGLang's MLA prefill form follows its backend and graph capture (models/deepseek_common/
+	// attention_backend_handler.py, v0.5.12:67-99, 125-139 and v0.5.23): a captured prefill is pinned to the
+	// absorbed method; an eager one runs the multi-head form (one-shot or chunked-KV). LIMIT: under the
+	// fa3, flashinfer and flashmla backends an eager prefill over a cached prefix shorter than
+	// chunked_prefix_cache_threshold runs absorbed, and is priced multi-head here.
+	p.MLAPrefillAbsorbed = p.Graphs.Other != plan.LaunchEager
 	return out, nil
 }
 

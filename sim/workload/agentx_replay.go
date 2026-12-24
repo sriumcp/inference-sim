@@ -98,6 +98,10 @@ type AgentXReplayConfig struct {
 	// TraceIdleCapUs is the per-trace (per-session-tree) idle cap, aiperf's
 	// --trace-idle-gap-cap-seconds. 0 = unset (the scenario default): no per-tree watchdog.
 	TraceIdleCapUs int64
+	// ChildTimersShift puts a spawned child's recorded start offset on the shared replay scheduler,
+	// so the idle caps advance it with every other timer (aiperf 0.13.0 and later,
+	// branch_orchestrator.py _start_delayed_first_turn); before, it was a sleep they never moved.
+	ChildTimersShift bool
 	// WarmupRequestsPerLane is aiperf's --warmup-requests-per-lane: after the snapshot
 	// primers, each lane sends this many extra one-token cache-pressure warmup requests
 	// before profiling starts. 0 = synthesized primers only (the scenario default).
@@ -186,8 +190,9 @@ type agxDispatch struct {
 	turn      int32
 	lane      int // recycle only
 	recycle   bool
-	windowEnd bool // the sending window's duration timeout
-	warmupEnd bool // the constant-load warmup's sending window ends
+	watchdog  *agxInstance // the per-trace idle watchdog of this tree
+	windowEnd bool         // the sending window's duration timeout
+	warmupEnd bool         // the constant-load warmup's sending window ends
 	// refusal, when set, is the client receiving the error response for that send.
 	refusal   *agxDispatch
 	outcome   string
@@ -230,6 +235,8 @@ type agxInstance struct {
 	// idleSinceUs is -1 while the tree is busy.
 	inFlight    int
 	idleSinceUs int64
+	// idleCapExpired is whether this idle interval has used up its cap (idle_cap_expired).
+	idleCapExpired bool
 
 	// handoffTurns are turns deferred at this lane's quota boundary (aiperf
 	// _quota_handoff_turns): the next turn of a stream the accelerated substage stopped short
@@ -645,6 +652,7 @@ func (x *AgentXReplay) startProfiling(now int64) {
 	// pulled in without waiting for a return. A tree with a request dispatched now is in
 	// flight and the cap no-ops on it (idleSinceUs stays -1 until that request returns).
 	for _, in := range x.instances {
+		in.idleSinceUs = -1 // the interval starts with the phase, not at the last warmup return
 		x.enforceTraceIdleCap(in, false)
 	}
 }
@@ -912,6 +920,8 @@ func (x *AgentXReplay) fire(d *agxDispatch) {
 	switch {
 	case d.windowEnd:
 		x.closeWindow(agxClosed)
+	case d.watchdog != nil:
+		x.watchdogFired(d.watchdog)
 	case d.warmupEnd:
 		x.endWarmup()
 	case d.refusal != nil:
@@ -920,8 +930,12 @@ func (x *AgentXReplay) fire(d *agxDispatch) {
 		x.dispatchRecycle(d.lane)
 	default:
 		if x.phase != agxWarmup && !x.canSend() && d.shiftable {
-			// LoopScheduler.cancel_all_pending ran at the window end: this timer never fires.
+			// LoopScheduler.cancel_all_pending ran at the window end: this timer never fires. A
+			// child's first turn is rolled back with it (_abandon_cancelled_child_dispatches).
 			d.state = agxDropped
+			if d.childPath && d.first {
+				x.refused(d)
+			}
 			return
 		}
 		x.submit(d)
@@ -1084,7 +1098,7 @@ func (x *AgentXReplay) spawn(in *agxInstance, branches []int32, originMs float64
 		d := &agxDispatch{inst: in, stream: k.s, turn: 0, childPath: true, first: true}
 		if k.offset > 0 {
 			x.stats.DelayedChildSpawn++
-			x.schedule(d, x.nowUs+msToUs(k.offset), false)
+			x.schedule(d, x.nowUs+msToUs(k.offset), x.cfg.ChildTimersShift)
 		}
 	}
 	immediate := false
@@ -1522,13 +1536,14 @@ func (x *AgentXReplay) enforceIdleCap(afterReturn bool) {
 	}
 }
 
-// enforceTraceIdleCap is aiperf's per-trace idle watchdog (replay_dependencies.py:295-327),
-// the global cap scoped to one session tree: when nothing of this tree is in flight, its own
-// pending scheduler timers move earlier by the same amount so the tree is never idle longer
-// than the per-trace cap, while every other tree's timing is untouched. At concurrency >= 2 a
-// tree can idle while others are busy, which the global cap (keyed on the whole system being
-// idle) never catches; this is what carries the offered concurrency the run saw.
-// afterReturn is true on a credit return (which starts a new idle interval for the tree).
+// enforceTraceIdleCap is aiperf's per-trace idle watchdog (replay_dependencies.py:336-398 at
+// 0.14.0): a tree with nothing in flight arms a timer of the per-trace cap, and only when it
+// expires do the tree's own pending scheduler timers move earlier, by one amount, so that the
+// earliest fires then. Until it expires the timers keep their recorded due times, which is what
+// the global cap and the other trees see. At concurrency >= 2 a tree can idle while others are
+// busy, which the global cap (keyed on the whole system being idle) never catches. A timer that
+// ran without issuing leaves an expired cap in force (_on_root_timer_done). afterReturn is true
+// on a credit return, which starts a new idle interval for the tree.
 func (x *AgentXReplay) enforceTraceIdleCap(in *agxInstance, afterReturn bool) {
 	// Profiling only: aiperf arms the per-trace watchdog after warmup, and never once the
 	// sending window has closed.
@@ -1536,37 +1551,49 @@ func (x *AgentXReplay) enforceTraceIdleCap(in *agxInstance, afterReturn bool) {
 		return
 	}
 	if in.inFlight > 0 {
-		in.idleSinceUs = -1
+		in.idleSinceUs, in.idleCapExpired = -1, false
 		return
 	}
-	now := x.nowUs
 	if afterReturn || in.idleSinceUs < 0 {
-		in.idleSinceUs = now
+		in.idleSinceUs, in.idleCapExpired = x.nowUs, false
+		x.push(&agxDispatch{state: agxTimer, watchdog: in}, x.nowUs+x.cfg.TraceIdleCapUs)
+		return
 	}
-	// This tree's shiftable timers, in schedule order (INV-6: the x.timers slice, never a
-	// map). A recycle timer has no owning instance (t.inst == nil) and belongs to a drained
-	// tree's lane, not this live tree, so t.inst == in excludes it.
-	budget := max(0, x.cfg.TraceIdleCapUs-(now-in.idleSinceUs))
+	if in.idleCapExpired {
+		x.advanceTree(in)
+	}
+}
+
+// watchdogFired is the per-trace watchdog coming due: a no-op when the tree sent something since
+// it was armed (aiperf cancels the handle then).
+func (x *AgentXReplay) watchdogFired(in *agxInstance) {
+	if x.phase != agxProfile || in.inFlight > 0 || in.idleSinceUs < 0 || x.nowUs != in.idleSinceUs+x.cfg.TraceIdleCapUs {
+		return
+	}
+	in.idleCapExpired = true
+	x.advanceTree(in)
+}
+
+// advanceTree moves one tree's shiftable timers earlier by one amount so that its earliest is due
+// now (cap_pending_delay_for_group with no delay). The timers are taken in schedule order (INV-6:
+// the x.timers slice, never a map). A recycle timer has no owning instance (t.inst == nil) and
+// belongs to a drained tree's lane, not this live tree, so t.inst == in excludes it.
+func (x *AgentXReplay) advanceTree(in *agxInstance) {
 	earliest := int64(math.MaxInt64)
-	any := false
 	for _, t := range x.timers {
 		if t.inst == in {
 			earliest = min(earliest, t.dueUs)
-			any = true
 		}
 	}
-	if !any {
+	if earliest == math.MaxInt64 || earliest <= x.nowUs {
 		return
 	}
-	shift := earliest - now - budget
-	if shift <= 0 {
-		return
-	}
+	shift := earliest - x.nowUs
 	x.stats.TraceIdleCapJumps++
 	x.stats.TraceIdleCapSkippedUs += shift
 	for _, t := range x.timers {
 		if t.inst == in {
-			x.push(t, max(now, t.dueUs-shift))
+			x.push(t, t.dueUs-shift)
 		}
 	}
 }
@@ -1678,6 +1705,7 @@ func (x *AgentXReplay) fillRequest(d *agxDispatch, req *sim.Request, now int64) 
 		req.InputTokens = x.placeholder(d.shape.Len())
 	} else {
 		req.InputTokens = x.promptTokens(in, s, d.turn)
+		req.MessageStarts = agxMessageStarts(s.recon.segs)
 	}
 	req.OutputTokens = agxOutputTokens(out)
 	req.MaxOutputLen = capTokens
@@ -1729,6 +1757,23 @@ func (x *AgentXReplay) promptSegs(in *agxInstance, s *agxStream, turn int32) []a
 		s.recon.advance(conv, k)
 	}
 	return s.recon.segs
+}
+
+// agxMessageStarts is where agxRender's template puts each message of the list, and the generation
+// prompt after them.
+func agxMessageStarts(segs []agxSeg) []int32 {
+	starts, at, marker := make([]int32, 0, len(segs)+1), int32(1), false // after the BOS token
+	for i := range segs {
+		starts = append(starts, at)
+		at += 1 + segs[i].tokens()
+		switch {
+		case segs[i].role == 'a':
+			at++ // the EOS token
+		case segs[i].role != 's' && !marker:
+			at, marker = at+agxMarkerTokens, true
+		}
+	}
+	return append(starts, at)
 }
 
 // agxRender renders a message list: with the template, as promptTokens describes; without

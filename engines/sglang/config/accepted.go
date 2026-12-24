@@ -85,6 +85,7 @@ var acceptedFields = map[string][]any{
 	"dsa_prefill_backend":       {nil, "flashmla_sparse", "flashmla_kv", "trtllm", "fa3", "tilelang"},
 	"dsa_decode_backend":        {nil, "flashmla_sparse", "flashmla_kv", "trtllm", "fa3", "tilelang"},
 	"cuda_graph_max_bs_decode":  nil,
+	"cuda_graph_max_bs_prefill": nil,
 	// A stated prefill graph backend is locked (memory.go parseCudaGraphConfig).
 	"cuda_graph_backend_prefill": {nil, "disabled", "breakable"},
 	// dsv4 is the backend SGLang's resolution sets for DeepSeek-V4 whatever the user states

@@ -38,6 +38,8 @@ var FormUnits = []FormUnit{
 	{`^gemm_floor_`, vocab.UnitMicrosecondsPerXfer, "the per-layer floor of a grouped-experts kernel, in microseconds"},
 	{`^hbm_derate$`, vocab.UnitDimensionless, "a fraction of the datasheet bandwidth"},
 	{`^host_admission_per_request$`, vocab.UnitMicrosecondsPerRequest, "microseconds per request"},
+	{`^host_issue_eager_per_kernel$`, vocab.UnitMicrosecondsPerLayer, "microseconds per kernel"},
+	{`^host_tokenize_per_token$`, vocab.UnitMicrosecondsPerToken, "microseconds per tokenized token"},
 	{`^host_admission_per_token(_|$)`, vocab.UnitMicrosecondsPerToken, "microseconds per prompt token"},
 	{`^host_completion$`, vocab.UnitMicrosecondsPerRequest, "microseconds per request"},
 	{`^host_gather_rate_uva$`, vocab.UnitBytesPerMicrosecond, "a byte rate"},

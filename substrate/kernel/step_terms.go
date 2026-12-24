@@ -612,7 +612,7 @@ func (k *Kernel) noteShardedProjections() {
 // of 160. Sparse MLA keeps the cache width: it runs another kernel and has its own measured forms, and so
 // does a plan whose engine prefills in the absorbed form (plan.MLAPrefillAbsorbed).
 func (k *Kernel) prefillHeadWidth(l *price.PlannedLayer) float64 {
-	if k.multiHeadMLAPrefill && l.AttnKind == model.AttentionMLA && l.AttnPrefillQKDim > 0 && l.AttnPrefillVDim > 0 {
+	if k.multiHeadMLA(l) {
 		return float64(l.AttnPrefillQKDim+l.AttnPrefillVDim) / 2
 	}
 	return float64(l.AttnHeadDim)

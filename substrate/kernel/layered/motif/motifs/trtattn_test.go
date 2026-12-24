@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/hardware"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/trtform"
@@ -56,5 +57,33 @@ func TestTRTPrefillIsBoundByItsScores(t *testing.T) {
 	s.Flags = 128 << WindowShift
 	if w := trtWork(t, s); w.Clocks > full.Clocks/10 || w.HBM != full.HBM {
 		t.Errorf("window 128: clocks %g of %g", w.Clocks, full.Clocks)
+	}
+}
+
+// GIVEN a TRT-LLM prefill and a decode on compute capabilities 10.0 and 10.3, whose exponential unit is twice as fast
+// WHEN each is counted
+// THEN the prefill's clocks fall by half the exponentials' share, its memory traffic is unchanged, and the decode, which
+// memory binds, is the same work on both.
+func TestTRTPrefillReadsTheExponentialUnitsRate(t *testing.T) {
+	on := func(cc string, s motif.Shape) motif.Work {
+		w, err := TRTAttention(facts.Instance{Kernel: KernelTRTAttention}, s, motif.Load{}, facts.KernelFacts{},
+			&motif.Env{SMs: 148, Chip: &hardware.Chip{ComputeCapability: cc}}, nil)
+		if err != nil || len(w) != 1 {
+			t.Fatalf("%s %+v: %d launches, %v", cc, s, len(w), err)
+		}
+		return w[0]
+	}
+	s := motif.Shape{Batch: 1, M: 8192, K: 8192, N: 64, Groups: 64<<16 | 8, In: plan.DtypeBF16}
+	base, ultra, f := on("10.0", s), on("10.3", s), trtform.Attention
+	want := (f.ScoreClocks + f.ExpClocks/2) / (f.ScoreClocks + f.ExpClocks)
+	if r := ultra.Clocks / base.Clocks; math.Abs(r-want) > 1e-12 || r > 0.75 || ultra.HBM != base.HBM {
+		t.Errorf("clocks ratio %g, want %g; HBM %g vs %g", r, want, ultra.HBM, base.HBM)
+	}
+	if none := trtWork(t, s); none.Clocks != base.Clocks {
+		t.Errorf("no chip: %g clocks, want 10.0's %g", none.Clocks, base.Clocks)
+	}
+	s.M = 1
+	if a, b := on("10.0", s), on("10.3", s); a != b {
+		t.Errorf("the decode differs: %+v vs %+v", a, b)
 	}
 }

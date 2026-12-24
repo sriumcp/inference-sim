@@ -506,6 +506,10 @@ func (k *Kernel) priceShaped(b, drafted kernel.Batch, into map[kernel.Resource]t
 		host += sched
 		perResource[idxHost] = host.Seconds()
 	}
+	if issue := k.eagerIssueHost(b, noOverlap); issue > 0 {
+		host += issue
+		perResource[idxHost] = host.Seconds()
+	}
 	if f != 1 {
 		host = time.Duration(float64(host) * f)
 		perResource[idxHost] = host.Seconds()
@@ -750,9 +754,11 @@ func (k *Kernel) priceLayers(layers []price.PlannedLayer, fits [][]gemmFit, kv [
 			// FLOPs term uses the funnelled one is an internal inconsistency, and it
 			// under-reads expert weights exactly where coverage is partial -- at the
 			// batch 1-4 prefill rows that make up FPM's attention-DP cells.
-			routedWeightBytes += l.ExpertWeightBytesPerExpert / k.expertTensorShards * pad *
-				price.ExpertsTouched(int(routedTokens+0.5), eg.total, l.TopK, eg.perRank, l.RoutingSpread) *
-				rankExp
+			touched := price.ExpertsTouched(int(routedTokens+0.5), eg.total, l.TopK, eg.perRank, l.RoutingSpread)
+			if k.routing == nil && k.ballsInBins && k.layout.ExpertWidth > 1 {
+				rankExp = busiestDistinct(touched, eg.perRank, k.layout.ExpertWidth)
+			}
+			routedWeightBytes += l.ExpertWeightBytesPerExpert / k.expertTensorShards * pad * touched * rankExp
 		}
 		if l.SharedExpertFLOPsPerToken > 0 {
 			// A shared expert is dense: every token pays it, sharded like any projection --
@@ -884,6 +890,12 @@ func (k *Kernel) priceLayers(layers []price.PlannedLayer, fits [][]gemmFit, kv [
 				// The gather kernel reads the raw fp8 MLA record, 576 bytes.
 				const record = 576
 				attnSeconds += sparsePrefillReadBytes(s.prefillChunks, 0, l.AttnIndexTopK, 1, record, 64) / k.hbmBytesPerSecond
+			} else if pf, ok := k.attentionPrefillByKind[l.AttnKind]; ok && s.prefillRequests > 0 && k.multiHeadMLA(l) {
+				// The multi-head form's own kernel (trtllm_ragged_attention_deepseek on SM100, FlashAttention on
+				// SM90). Its work is the BF16 bytes of the per-head keys and values each query attends, which is
+				// numerically causalFLOPs times the heads and the mean of the two widths.
+				attnSMSeconds += pf.seconds(float64(s.prefillRequests), float64(s.prefillTokens),
+					layerCausalFLOPs*heads*k.prefillHeadWidth(l)) + float64(s.prefillTokens)*heads*pf.perTokenHead
 			} else if s.prefillRequests > 0 {
 				work := layerCausalFLOPs*heads*k.prefillHeadWidth(l) + k.sinkPrefillFLOPs(l, s, heads)
 				sm, fl := k.prefillAttention(work, s, l.AttnKind)

@@ -21,12 +21,19 @@ func (r *resolver) handleCudaGraphConfig() {
 }
 
 // parseCudaGraphConfig is parse_cuda_graph_config (cuda_graph_hook.py:32-101). Of the per-phase flags it
-// reads, cuda_graph_backend_prefill is accepted; a stated one replaces the default and is locked (:70-71).
+// reads, cuda_graph_backend_prefill, cuda_graph_max_bs_prefill and cuda_graph_max_bs_decode are accepted;
+// a stated one replaces the default and is locked (:70-83).
 func (r *resolver) parseCudaGraphConfig() {
 	cg := defaultCudaGraphConfig()
 	if b := r.cfg.CudaGraphBackendPrefill; b != nil {
 		cg = cg.withPhase("prefill", func(p *PhaseConfig) { p.Backend = *b })
 		r.cgLocked[[2]string{"prefill", "backend"}] = true
+	}
+	for phase, bs := range map[string]*int{"decode": r.cfg.CudaGraphMaxBsDecode, "prefill": r.cfg.CudaGraphMaxBsPrefill} {
+		if bs != nil {
+			cg = cg.withPhase(phase, func(p *PhaseConfig) { p.MaxBs = ptr(*bs) })
+			r.cgLocked[[2]string{phase, "max_bs"}] = true
+		}
 	}
 	r.declare("_parse_cuda_graph_config", "cuda_graph_config", cg)
 }

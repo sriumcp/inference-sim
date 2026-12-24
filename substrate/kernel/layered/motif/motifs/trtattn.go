@@ -47,7 +47,13 @@ func TRTAttention(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelF
 		}
 		scores = min(scores, in)
 	}
-	w.Clocks = float64(s.Batch*hq) * scores * f.ScoreClocks / sms
+	perScore := f.ScoreClocks + f.ExpClocks
+	if env.Chip != nil {
+		if r, ok := trtform.ExpRate[env.Chip.ComputeCapability]; ok {
+			perScore = f.ScoreClocks + f.ExpClocks/r
+		}
+	}
+	w.Clocks = float64(s.Batch*hq) * scores * perScore / sms
 	w.HBM = float64(s.Batch*s.M*(hq+hkv)*s.N*2*2) * f.IO
 	w.MemSerial = 1
 	w.Dep = f.PrefillTrips

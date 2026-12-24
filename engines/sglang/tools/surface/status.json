@@ -95,8 +95,7 @@
    "issue": "https://github.com/inference-sim/inference-sim/issues/2456"
   },
   "drafter_arch:Glm5NextForConditionalGenerationNextN": {
-   "status": "refused",
-   "issue": "https://github.com/inference-sim/inference-sim/issues/2456"
+   "status": "modelled"
   },
   "drafter_arch:GlmMoeDsaForCausalLMNextN": {
    "status": "refused",

@@ -52,12 +52,14 @@ func TKReduce(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts
 // weightBytes is a weight format's bytes per element as num/den: the payload bits and the block
 // scale per block (MXFP4: 4-bit E2M1 and one 8-bit E8M0 scale per 32, 0.5 + 1/32 bytes).
 func weightBytes(d plan.Dtype) (num, den int64, err error) {
-	const mxBlock, mxScaleBits, bitsPerByte = 32, 8, 8
+	const mxBlock, nvBlock, mxScaleBits, bitsPerByte = 32, 16, 8, 8
 	switch d {
 	case plan.DtypeMXFP4:
 		return int64(d.Bits())*mxBlock + mxScaleBits, bitsPerByte * mxBlock, nil
+	case plan.DtypeNVFP4: // an e4m3 scale per 16 elements
+		return int64(d.Bits())*nvBlock + mxScaleBits, bitsPerByte * nvBlock, nil
 	}
-	return 0, 0, fmt.Errorf("moe: weight type %q has no lowering (MXFP4 only)", d)
+	return 0, 0, fmt.Errorf("moe: weight type %q has no lowering (MXFP4 and NVFP4 only)", d)
 }
 
 // grouped is one grouped GEMM over the active experts (lower_moe.py gemm): tiles row tiles of bm

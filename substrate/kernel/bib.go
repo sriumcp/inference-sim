@@ -120,3 +120,22 @@ func expectedMaxNormal(r int) float64 {
 	ballsMu.Unlock()
 	return v
 }
+
+// busiestDistinct is the expected number of distinct experts the busiest of r ranks runs over the mean
+// rank's, when each of a rank's held experts is reached independently with the mean rank's probability,
+// touched / held: E[max of r binomial(held, touched/held)] / touched. It is 1 once every expert is
+// reached, and largest for the few tokens of a small decode step.
+func busiestDistinct(touched, held float64, r int) float64 {
+	m := int(math.Round(held))
+	if r <= 1 || m <= 0 || touched <= 0 || touched >= held {
+		return 1
+	}
+	p := touched / held
+	pmf, cdf, emax := math.Pow(1-p, float64(m)), 0.0, 0.0
+	for t := 0; t < m; t++ {
+		cdf += pmf
+		emax += 1 - math.Pow(math.Min(cdf, 1), float64(r)) // P(max > t)
+		pmf *= float64(m-t) / float64(t+1) * p / (1 - p)
+	}
+	return math.Max(emax/touched, 1)
+}

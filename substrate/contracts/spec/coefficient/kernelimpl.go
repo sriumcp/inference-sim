@@ -134,7 +134,8 @@ func ClassOf(name string) string {
 // an operation from the class: the kernel uses a class's terms only when its whole family is
 // present, and otherwise reads the part-wide terms. A per-kind decode pair needs its rate (the
 // floor may be inherited); the sparse-MLA and scorer prefill forms their rate, floor and
-// per-token terms (and the sparse form its per-request term), fitted jointly; the trtllm-gen lane
+// per-token terms (and the sparse form its per-request term), fitted jointly; the multi-head dense
+// MLA prefill form its rate, floor, per-token and per-token-per-head terms; the trtllm-gen lane
 // its floor and work scale; a recurrent mixer its floor and rate; a GEMM ramp its asymptote and
 // half-max. Nil for a class the kernel has no terms for.
 func ClassFamily(primitive, class string) []string {
@@ -151,6 +152,9 @@ func ClassFamily(primitive, class string) []string {
 		case class == "block_index_scores":
 			return []string{"attention_prefill_rate_" + class, "attention_prefill_floor_" + class,
 				"attention_prefill_per_token_" + class}
+		case class == "mla":
+			return []string{"attention_prefill_rate_" + class, "attention_prefill_floor_" + class,
+				"attention_prefill_per_token_" + class, "attention_prefill_per_token_head_" + class}
 		}
 	case "recurrent.update":
 		return []string{"recurrent_decode_floor_" + class, "recurrent_decode_rate_" + class}

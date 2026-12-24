@@ -17,6 +17,8 @@ import (
 //
 //	attention_prefill_{floor,per_request,per_token,rate}_<kind>  a primary attention kind's
 //	                                                               prefill (sparse_mla)
+//	attention_prefill_{floor,per_token,per_token_head,rate}_mla    a dense latent layer's prefill in
+//	                                                               the multi-head form
 //	attention_prefill_{floor,per_token,rate}_<role>              a secondary kernel's prefill
 //	                                                               (block_index_scores)
 //	mhc_{floor,rate}_{pre,post}                                  the hyper-connection kernels
@@ -32,7 +34,7 @@ func (k *Kernel) liftPrefillForms(c *resolve.Coefficients, layers []price.Planne
 	k.attentionPrefillByRole = map[string]prefillForm{}
 	kinds, roles, mhc := map[model.AttentionKind]bool{}, map[string]bool{}, false
 	for _, l := range layers {
-		if l.AttnQHeads > 0 && l.AttnKind == model.AttentionSparseMLA {
+		if l.AttnQHeads > 0 && (l.AttnKind == model.AttentionSparseMLA || k.multiHeadMLA(&l)) {
 			kinds[l.AttnKind] = true
 		}
 		for _, a := range l.Attentions {
@@ -47,7 +49,10 @@ func (k *Kernel) liftPrefillForms(c *resolve.Coefficients, layers []price.Planne
 		if f, ok := k.prefillFamily(c, suffix,
 			"no measured prefill form for "+suffix+" attention, so its prefill is priced "+
 				"with the part-wide prefill pair on the attention FLOPs"); ok {
-			k.attentionPrefillByKind[kind] = k.packedFP8Prefill(c, f, layers, suffix)
+			if kind == model.AttentionSparseMLA {
+				f = k.packedFP8Prefill(c, f, layers, suffix)
+			}
+			k.attentionPrefillByKind[kind] = f
 		}
 	}
 	for role := range roles {
@@ -70,6 +75,12 @@ func (k *Kernel) liftPrefillForms(c *resolve.Coefficients, layers []price.Planne
 			k.mhcPre, k.mhcPost = floorRate{}, floorRate{}
 		}
 	}
+}
+
+// multiHeadMLA reports whether a layer is a dense latent one whose prefill the plan runs in the
+// multi-head form, over the per-head widths the layer states.
+func (k *Kernel) multiHeadMLA(l *price.PlannedLayer) bool {
+	return k.multiHeadMLAPrefill && l.AttnKind == model.AttentionMLA && l.AttnPrefillQKDim > 0 && l.AttnPrefillVDim > 0
 }
 
 // packedFP8Prefill is the sparse-MLA prefill form as it applies to a cache stored in the packed
@@ -151,6 +162,8 @@ func (k *Kernel) prefillFamily(c *resolve.Coefficients, suffix string,
 		perRequest: us("attention_prefill_per_request_" + suffix),
 		perToken:   us("attention_prefill_per_token_" + suffix),
 		rate:       rate * 1e6,
+
+		perTokenHead: us("attention_prefill_per_token_head_" + suffix),
 	}, true
 }
 

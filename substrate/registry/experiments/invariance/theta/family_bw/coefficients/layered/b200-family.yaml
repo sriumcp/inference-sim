@@ -493,3 +493,19 @@ coefficients:
       - {kind: measured_case, cite: "substrate/registry/experiments/invariance/theta/r14/hostcpu.py (sha256 a47aee4b1e02b4741a7920bff504ff4f12f873c4cac2b9aa74580a925ccd1faf), torch 2.16.0 on an Intel Xeon at 2.10 GHz, CPU only: the mean of the 60 bindings counted in attrib/host_counts_l6.json attn.forward_flashinfer_xqa, 0.35 to 0.37 us", role: primary}
     rationale: >-
       one tensor-metadata or view binding on the host (plan.HostCount.Views), apart from an operation's dispatch (t_pyop). Not fitted to any serving run.
+- t_admit:
+    value: 8800.0
+    units: us_per_request
+    method: calibrated
+    fitted: true
+    plausible: [1000.0, 20000.0]
+    validated:
+    - "36 b200 vLLM records at concurrency 4 to 32 of three models not used by the fit (MiniMax-M2.5-NVFP4, MiniMax-M2.5, DeepSeek-V4-Pro), 1,024-token prompts: see e2e/PREREG4.md, amendment HH"
+    scope:
+      hardware: [b200]
+      host_cpu: [x86]
+    sources:
+    - {kind: measured_case, cite: "the median, over 8 gpt-oss-120b InferenceX vLLM v0.21-v0.25 records on b200 with 1,024-token prompts at concurrency 8 or less, of measured median TTFT less the layered core's with no admission delay", role: primary}
+    rationale: >-
+      The registry's 16 ms was fitted against the other core's prefill price and holds what that price lacks. Reproduce
+      with fit/admission.py.

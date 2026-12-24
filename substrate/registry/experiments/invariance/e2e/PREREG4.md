@@ -429,3 +429,17 @@ With fewer than 20 records the errors are listed and no claim is judged. Scored 
 F1 **holds**, F2 **holds**, F3 **fails**, F4 **holds**. Repeats of one setup differ by a median of 0.4% (throughput), 1.9% (interactivity) and 3.3% (TTFT).
 **After opening:** measured minus predicted TTFT is nearly one constant per type of server: -71 ms on B200, +55 GB200, +81 H100, +208 B300, +230 H200, +270 GB300. Launch settings
 differ only in GPU count and precision. Taking the constant from the other setups on the same type of server leaves a TTFT error of 10.9%. The constant is not derived from anything; nothing in BLIS changes.
+
+## Amendment HH (2026-12-24): changes made after every sealed set was opened
+
+Nothing here is a blind result. Every number below is labelled "after opening" wherever it is reported.
+**Causes read from source (SGLang):** tokenizer passes per release; the client's idle-cap timers; host issue of prefills that run outside a captured graph, cost max(host, GPU); recurrent-state
+checkpoints at every chunk before v1.0.0; no bigram keys in a tree with recurrent state; the multi-head form of a dense MLA prefill (`fit_mla_multihead_prefill.py`, `fit_eager_issue.py`).
+**Busiest GPU:** a step under expert parallelism ends with its busiest rank, for every engine (`substrate/kernel/step.go`).
+**Source-derived core:** (1) MiniMax-M2.5's NVFP4 checkpoint lowers on vLLM; its experts' form is fitted on B200 kernel rows (`theta/family_bw/fit/trt_nvfp4.py`). (2) A TRT-LLM prefill's clocks per score
+split into the exponential unit's and the rest, from B200 and B300 rows together; the exponential unit comes out at 15.6 per clock and SM and twice that on compute capability 10.3
+(`ultra_fit.py`). B300 kernel rows are therefore no longer held out for this kernel; GB200 and GB300 are. (3) `t_admit`, the fixed host time before a request is scheduled: 8.75 ms on B200, from 8 gpt-oss-120b
+records; B300's is B200's times 0.35, a ratio measured on SGLang (`admission.py`). It replaces, for this core, a 16 ms constant fitted against the other core's prefill price.
+**Expert use:** MiniMax-M2.5's spread is 0.47, computed from its weights over 62 layers on the benchmark's own continuations; no speed was read to choose it. It replaces a preliminary 0.6.
+**A correction to the analysis scripts:** the B300 has 148 SMs, as the catalog says; `att.py`, `trt.py` and `family.py` used 160 (and `family.py` 160 for GB300, which has 152). BLIS itself used the catalog's counts.
+**Known failing check:** `TestFittedEntriesWithoutKernelImplsOnlyGoDown`: the 24 MLA prefill entries state no kernel implementation because no SGLang implementation table exists. The limit was not raised.

@@ -71,6 +71,8 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 		if l.Shape.HeadDim != ActFP8Group {
 			out = plan.DtypeBF16
 		}
+	} else if l.Shape.Format == NVFP4 {
+		in, out = plan.DtypeNVFP4, plan.DtypeNVFP4 // TrtLlmNvFp4ExpertsMonolithic (trtllm_nvfp4_moe.py@3b3ffc97)
 	} else if l.Shape.Format != FP8Block128 {
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): weight format %+v has no TRT-LLM lowering", l.Layer, l.Shape.Format)
 	}
@@ -97,6 +99,9 @@ type Row struct{ Library, Variant string }
 
 // MXFP4 is the stored format the role lowers: 4-bit payload, an 8-bit scale per 32 elements.
 var MXFP4 = units.QuantFormat{PayloadBits: 4, ScaleBits: 8, BlockElements: 32}
+
+// NVFP4 is the 4-bit format with an e4m3 scale per 16 elements, whose activations are NVFP4 too.
+var NVFP4 = units.QuantFormat{PayloadBits: 4, ScaleBits: 8, BlockElements: 16}
 
 const bf16 = 2
 

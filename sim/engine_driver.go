@@ -949,7 +949,13 @@ func (d *EngineDriver) hostDemand(r *Request) (service, serial, delay int64) {
 		}
 		return 0, 0, delay
 	}
-	h, err := d.cfg.Environment.HostDemand(d.admissionPlan, int(r.InputLen()))
+	var h kernel.HostDemand
+	var err error
+	if e, ok := d.cfg.Environment.(env.PromptDemander); ok {
+		h, err = e.PromptHostDemand(d.admissionPlan, int32s(r.InputTokens), r.MessageStarts)
+	} else {
+		h, err = d.cfg.Environment.HostDemand(d.admissionPlan, int(r.InputLen()))
+	}
 	if err != nil {
 		panic(fmt.Sprintf("engine driver: the admission demand of %q: %v", r.ID, err))
 	}

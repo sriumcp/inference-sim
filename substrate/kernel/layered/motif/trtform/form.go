@@ -18,16 +18,24 @@ type AttentionForm struct {
 	// and HBM traffic over the cache bytes read, for a bf16 and an fp8 cache.
 	DecodeTrips, DecodeKV, DecodeQ, ReadBF16, ReadFP8 float64
 	// A prefill is bound by its scores, not by the tensor pipe: at a fixed score count, head dimension 128 costs 11%
-	// more than 64. Round trips per launch, SM clocks per score, the factor of scores evaluated over a causal triangle,
-	// the key rows a window or a triangle's edge is widened by, HBM traffic over the query, key, value and output bytes.
-	PrefillTrips, ScoreClocks, Causal, Tile, IO float64
+	// more than 64. Round trips per launch, SM clocks per score outside and inside the exponential unit (the second
+	// divided by ExpRate), the factor of scores evaluated over a causal triangle, the key rows a window or a triangle's
+	// edge is widened by, HBM traffic over the query, key, value and output bytes.
+	PrefillTrips, ScoreClocks, ExpClocks, Causal, Tile, IO float64
 }
 
-// Attention is fitted on AISimulate's B200 attention tables (vllm 0.25.0, commit 8ae6b658: 21122 decode rows, and
-// every fourth of 41680 prefill rows; theta/family_bw/fit/att3.py and pf2.py).
+// ExpRate is the exponential unit's throughput over compute capability 10.0's: NVIDIA doubled it on Blackwell Ultra
+// (https://developer.nvidia.com/blog/inside-nvidia-blackwell-ultra-the-chip-powering-the-ai-factory-era). A capability
+// not listed runs at 1.
+var ExpRate = map[string]float64{"10.3": 2}
+
+// Attention is fitted on AISimulate's attention tables (vllm 0.25.0, commit 8ae6b658): the decode on 21122 B200 rows
+// (theta/family_bw/fit/att3.py), the prefill on every fourth of 41680 rows of B200 and of B300, whose difference
+// separates the exponential unit from the rest (ultra_fit.py). ExpClocks comes out at 1/15.6: 16 exponentials per
+// clock and SM. Median prefill error 13.6% on B200 and 15.3% on B300; 14.8% on GB200 and 14.4% on GB300, not fitted.
 var Attention = AttentionForm{
 	DecodeTrips: 40.1, DecodeKV: 5.54, DecodeQ: 0.177, ReadBF16: 1.101, ReadFP8: 1.178,
-	PrefillTrips: 57.2, ScoreClocks: 0.0875, Causal: 1.103, Tile: 110.8, IO: 3.55,
+	PrefillTrips: 55.1, ScoreClocks: 0.0313, ExpClocks: 0.0639, Causal: 1.048, Tile: 145.2, IO: 3.24,
 }
 
 // ExpertsForm is the fused experts of one weight and activation type: the depth of a work tile's step, SM clocks per
@@ -45,6 +53,9 @@ var Experts = map[plan.Dtype]map[plan.Dtype]ExpertsForm{
 		plan.DtypeFP8:  {Depth: 32, Step: 5.70, Wide: 8.00, CTA: 376, Fixed: 23207},
 	},
 	plan.DtypeFP8: {plan.DtypeFP8: {Depth: 32, Step: 12.24, Wide: 7.18, CTA: 10, Fixed: 12026}},
+	// NVFP4 weights and activations: 2214 of the same rows (theta/family_bw/fit/trt_nvfp4.py; median error B200 14.3%,
+	// and predicted with these numbers B300 13.5%, GB200 15.6%, GB300 15.9%).
+	plan.DtypeNVFP4: {plan.DtypeNVFP4: {Depth: 64, Step: 7.32, Wide: 8.00, CTA: 0.5, Fixed: 5859}},
 }
 
 // TunerOpsPerClock is one SM's peak tensor-core operations per clock at compute capability 10, by which the tile

@@ -26,3 +26,13 @@ func (c *Core) Admission(promptTokens int) (encode, serial time.Duration, ok boo
 	n := float64(promptTokens)
 	return theta.Duration(a.Encode * n * v.At(theta.TTok)), theta.Duration(a.Serial * n * v.At(theta.TPyElem)), true
 }
+
+// AdmissionDelay is a request's fixed admission time at θ (t_admit). ok is false where θ lacks it or the plan states no
+// encode (an engine whose admission this core does not describe): the caller keeps today's.
+func (c *Core) AdmissionDelay() (time.Duration, bool) {
+	if c.in.Plan == nil || c.in.Plan.HostActions.Admission.Encode <= 0 || !c.theta.Has(theta.TAdmit) {
+		return 0, false
+	}
+	v := c.theta.Read()
+	return theta.Duration(v.At(theta.TAdmit)), true
+}

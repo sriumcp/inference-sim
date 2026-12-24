@@ -18886,7 +18886,8 @@
       "name": "cuda_graph_max_bs_prefill",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "cuda_graph_max_bs_prefill"
       },
       "status": "not_modelled",
       "evidence": {

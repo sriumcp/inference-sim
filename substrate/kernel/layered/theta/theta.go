@@ -71,6 +71,11 @@ const (
 	// TPyElem is one interpreter-held per-element pass over a prompt's token list (a boxed int
 	// built, compared or unboxed by CPython). Optional, read only with TTok.
 	TPyElem
+	// TAdmit is the time from a request reaching the engine's API server to its engine core scheduling it, with the
+	// client's own HTTP time, for a prompt of any length. Optional: without it the layered core reads
+	// host_admission_per_request, which was fitted against the other core's prefill price and holds what that price
+	// lacks.
+	TAdmit
 	numTerms
 )
 
@@ -136,6 +141,7 @@ var specs = [numTerms]spec{
 	TView:     {name: "t_view", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU, optional: true},
 	TTok:      {name: "t_tok", unit: vocab.UnitMicrosecondsPerToken, scope: ScopeHostCPU, optional: true},
 	TPyElem:   {name: "t_pyelem", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU, optional: true},
+	TAdmit:    {name: "t_admit", unit: vocab.UnitMicrosecondsPerRequest, scope: ScopeHostCPU, optional: true},
 }
 
 // Name is the term's registry entry name.
@@ -152,7 +158,7 @@ func (t Term) Unit() vocab.Unit { return specs[t].unit }
 // Scope is what the term is a property of.
 func (t Term) Scope() Scope { return specs[t].scope }
 
-// Optional reports whether θ may lack t (t_frame, t_view, t_tok, t_pyelem): Resolve leaves it unresolved, not an error.
+// Optional reports whether θ may lack t (t_frame, t_view, t_tok, t_pyelem, t_admit): Resolve leaves it unresolved, not an error.
 func (t Term) Optional() bool { return specs[t].optional }
 
 // Valid reports whether t names a term.

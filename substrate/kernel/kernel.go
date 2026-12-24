@@ -341,6 +341,9 @@ type Kernel struct {
 
 	// Host overheads.
 	admissionPerToken time.Duration
+	// tokenizePerToken is one core's time per token the tokenizer produces, for a frontend that
+	// does not tokenize the whole prompt of every request.
+	tokenizePerToken time.Duration
 	// admissionPerRequest is the length-INDEPENDENT host cost before a request can be
 	// scheduled. Separate from admissionPerToken because the two have different
 	// dimensions: InferenceX's c=1 anchors scale as L^0.575 between 1k and 8k inputs,
@@ -349,6 +352,9 @@ type Kernel struct {
 	admissionPerRequest time.Duration
 	outputTokenCost     time.Duration
 	completionCost      time.Duration
+	// issueEager is the host's time to issue one kernel of a forward with no graph: the framework
+	// work between two launches. It runs beside the device (eagerIssueHost).
+	issueEager time.Duration
 	// launchEager is one kernel's launch with no graph captured.
 	launchEager     time.Duration
 	launchPerKernel time.Duration
@@ -448,6 +454,8 @@ type collKey struct {
 // per-token term of a few nanoseconds (the indexer's is 4.66 ns) would truncate.
 type prefillForm struct {
 	floor, perRequest, perToken, rate float64
+	// perTokenHead is seconds per query token per query head (the dense MLA form only).
+	perTokenHead float64
 }
 
 // seconds is the form's time for a step with requests prefill requests of tokens query
@@ -1774,6 +1782,28 @@ func (k *Kernel) blockingHost(mode graphMode, kernels int) time.Duration {
 	return time.Duration(float64(k.launchBlocking) * float64(n))
 }
 
+// eagerIssueHost is what issuing a forward with no graph adds to a step that takes elapsed without
+// it. Launches are asynchronous: the host issues a kernel while the device runs an earlier one, so a
+// long prompt's kernels hide the issuing and a short prompt's wait for it. The step ends no earlier
+// than the last issue, and pays only the part the device does not cover.
+func (k *Kernel) eagerIssueHost(b kernel.Batch, elapsed time.Duration) time.Duration {
+	if k.issueEager == 0 {
+		return 0
+	}
+	mode := k.graphOther
+	if k.decodeGraphed(b) {
+		mode = k.graphDecode
+	}
+	if mode != graphModeEager && b.PaddedTokens() <= k.captureTokens {
+		return 0
+	}
+	issue := time.Duration(float64(k.issueEager) * float64(k.stepKernels(b)))
+	if issue < elapsed {
+		return 0
+	}
+	return issue - elapsed
+}
+
 // modeHost is one step's launch-and-replay host cost under a graph mode, for a step that
 // launches kernels kernels (stepKernels plus the drafter's).
 func (k *Kernel) modeHost(mode graphMode, kernels int) time.Duration {
@@ -2132,6 +2162,12 @@ func (k *Kernel) AdmissionDemand(promptTokens int) kernel.HostDemand {
 		Service: time.Duration(float64(k.admissionPerToken) * float64(promptTokens)),
 		Delay:   k.admissionPerRequest,
 	}
+}
+
+// TokenizeDemand is the Service of tokenizing the given tokens, beyond what AdmissionDemand
+// charges for every prompt token. Zero unless the registry states host_tokenize_per_token.
+func (k *Kernel) TokenizeDemand(tokens int) time.Duration {
+	return time.Duration(float64(k.tokenizePerToken) * float64(max(tokens, 0)))
 }
 
 // OutputTokenOverhead returns host time per emitted token.

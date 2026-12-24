@@ -493,3 +493,19 @@ coefficients:
       - {kind: measured_case, cite: "substrate/registry/experiments/invariance/theta/r14/hostcpu.py (sha256 a47aee4b1e02b4741a7920bff504ff4f12f873c4cac2b9aa74580a925ccd1faf), torch 2.16.0 on an Intel Xeon at 2.10 GHz, CPU only: the mean of the 60 bindings counted in attrib/host_counts_l6.json attn.forward_flashinfer_xqa, 0.35 to 0.37 us", role: primary}
     rationale: >-
       one tensor-metadata or view binding on the host (plan.HostCount.Views), apart from an operation's dispatch (t_pyop). Not fitted to any serving run.
+- t_admit:
+    value: 3100.0
+    units: us_per_request
+    method: transferred
+    transferred_from: "hardware=b200"
+    transfer_rule: "times 0.35, the ratio of host_issue_eager_per_kernel on the two server types (35.7 over 102 us): the same Python path on a faster host"
+    fitted: false
+    plausible: [1000.0, 20000.0]
+    scope:
+      hardware: [b300]
+      host_cpu: [x86]
+    sources:
+    - {kind: measured_case, cite: "b200's value times 0.35, the ratio of the two server types' eager kernel issue cost on SGLang (host_issue_eager_per_kernel, 35.7 over 102 us); no b300 vLLM record is used", role: primary}
+    rationale: >-
+      The registry's 16 ms was fitted against the other core's prefill price and holds what that price lacks. Reproduce
+      with fit/admission.py.

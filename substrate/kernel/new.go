@@ -1131,6 +1131,9 @@ func (k *Kernel) lift(c *resolve.Coefficients, g *model.Graph, cacheBytes float6
 	}
 	k.admissionPerToken = time.Duration(k.optional(c, "host_admission_per_token", true,
 		hostWithout("admission cost per token")) * float64(time.Microsecond))
+	if name := "host_tokenize_per_token"; c.Has(name) {
+		k.tokenizePerToken = time.Duration(k.optional(c, name, false, "") * float64(time.Microsecond))
+	}
 	// The frontend tokenizes every prompt before the engine admits it, and the Rust one
 	// (engine.frontend: rust, vLLM's VLLM_USE_RUST_FRONTEND=1; vllm/envs.py:187 and
 	// vllm/entrypoints/cli/serve.py:67@3b3ffc97) does it through fastokens at its own
@@ -1176,6 +1179,8 @@ func (k *Kernel) lift(c *resolve.Coefficients, g *model.Graph, cacheBytes float6
 		k.launchEager = time.Duration(k.optional(c, "host_launch_eager_per_layer", true,
 			hostWithout("eager launch cost")) * float64(time.Microsecond))
 	}
+	k.issueEager = time.Duration(k.optional(c, "host_issue_eager_per_kernel", false, "") *
+		float64(time.Microsecond))
 	// The scheduler's per-request CPU cost (schedulerHost). Not needed: no registry carries
 	// a fitted value yet, and zero is how every deployment was priced before it existed.
 	k.schedPerRequest = time.Duration(k.optional(c, "host_step_per_request", false, "") *

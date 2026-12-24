@@ -48,13 +48,16 @@ func TRTLLM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 		return dst, fmt.Errorf("trtllm experts: tile %d, weight %q, activation %q, shape %+v", n, s.In, s.Out, s)
 	}
 	r := Routing{T: max(s.M, 1), E: s.Groups, L: s.Groups / max(EPOf(s.Flags), 1), K: s.Batch, A: s.Alike, Spread: s.Spread}
-	bytes := 1.0
-	if s.In == plan.DtypeMXFP4 {
+	bytes, inter := 1.0, float64(2*plan.DtypeBF16.Bits()/8) // bytes per weight; per intermediate element, written and read
+	if s.In == plan.DtypeMXFP4 || s.In == plan.DtypeNVFP4 {
 		num, den, err := weightBytes(s.In)
 		if err != nil {
 			return dst, err
 		}
 		bytes = float64(num) / float64(den)
+		if s.Out == s.In { // the activation is quantized as it is written
+			inter = bytes + bytes
+		}
 	}
 	tiles, active, sms, graph := r.Tiles(n), r.Active(), float64(env.SMs), motifs.Graph(&s)
 	step := rate.Step
@@ -86,6 +89,6 @@ func TRTLLM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	// The intermediate rows written and read, the output rows written and gathered.
 	tail := motif.NewWork()
 	tail.Grid, tail.Units, tail.Occ, tail.Graph = sms, sms, 1, graph
-	tail.HBM = r.LocalPairs() * float64(s.K*3*bf16+s.N*2*bf16)
+	tail.HBM = r.LocalPairs() * (float64(s.K*3*bf16) + float64(s.N)*inter)
 	return append(dst, tail), nil
 }
