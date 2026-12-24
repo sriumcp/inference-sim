@@ -467,3 +467,22 @@ concurrency 64 or less. Kimi-K2.5 is reported for the fitted core without a clai
 213.4 / 21.5 / 18.3 / 32.3%. At concurrency 64 or less TTFT is 26.9% (H200) and 195.4% (B200). I1 **fails**, I2 **fails**, I3 **fails**. The source-derived core refused 49 rows (vLLM v0.11 to v0.13,
 synchronous scheduling). Fitted core: H200 119.9 / 25.0 / 19.9 / 32.2, B200 75.5 / 40.4 / 37.7 / 79.9; Kimi-K2.5 on H200 (37 rows) 92.2 / 133.0 / 7.0 / 4.6.
 The errors have a sign: BLIS is too fast (ITL -33% on H200, -21% on B200), and only under load.
+
+### After opening the ConfigIQ test: what differed (2026-12-24)
+
+Nothing below is blind, and nothing is fitted to a ConfigIQ value. Each cause was read from a source and applies to every row it names.
+1. **Experts' kernel (H200).** InferenceX sets `VLLM_MXFP4_USE_MARLIN=1`; ConfigIQ's servers run vLLM's default, triton_kernels' `matmul_ogs`. BLIS chose the right kernel, but its price held a guess (2 operations per
+expanded weight). Two constants now come from public H200 kernel rows (`theta/r13/fit/triton_ogs.py`: 4.0%; H100 3.1% and skewed routing 5.5%, not fitted).
+2. **Client.** GuideLLM stops at a time and counts the requests that finished. The stop time is `successful_requests / measured rps` (275, 450 or 600 s); GuideLLM 0.8.1 runs start streams over 35 s
+(openshift-psap/performance-dashboard, `_render_testing_methodology`). Rows where more than 5% of requests failed (49) are left out.
+3. **Sampling.** InferenceX asks for temperature 0. GuideLLM states none, so the server samples at temperature 1 (generation_config.json: `do_sample`). Expert use is therefore measured again, on GuideLLM's own prompts
+(`faker.text`) continued at temperature 1. **Declared before that measurement:** the value it gives is used for every row, whatever error results; on three cells 0.5 was seen to fit best, and it is not to be chosen for that.
+
+## Amendment KK (2026-12-24): a second ConfigIQ test, on rows no speed of which has been scored
+
+**Set.** The gpt-oss-120b rows of the 512 x 2048 profile, H200 and B200, which amendment II left out for their variable lengths: 123 rows, built by `make_cells_r5_cih.py --normal` from settings only. One further
+row (H200, v0.11.2, one GPU, 50 streams) is left out because its measured columns were printed while the client was studied. Same model, servers and releases as the opened rows; what is new is the workload.
+**Client,** from the sources named above: a stop time of 275 s with a 35 s ramp-up on GuideLLM 0.8.1, 450 s otherwise, 600 s up to vLLM v0.13; finished requests only; normal lengths, 512 +- 128 and 2048 +- 512.
+**Version.** The source-derived core with the triton_kernels form and, for expert use, the value measured on sampled text (above). No constant is fitted to a ConfigIQ value.
+**Order.** The predictions' hash is committed; then the four measured columns, `successful_requests` and `errored_requests` are read, once. Rows where more than 5% of requests failed are dropped, as before.
+**Claims,** median |error| over the rows with a prediction, H200 and B200 together: KK1 ITL, TPOT and throughput each below 10%; KK2 TTFT below 25%. Each GPU is reported apart.

@@ -2,7 +2,8 @@
 """ConfigIQ blind-test cells (PREREG4 amendment II). Reads configuration columns and the client's own token
 counts of the three opened pairs, and names no measured column.
 
-Run: python3 -I make_cells_r5_cih.py DATADIR OUT.yaml
+Run: python3 -I make_cells_r5_cih.py DATADIR OUT.yaml [--normal]
+--normal writes amendment KK's cells instead.
 DATADIR holds pairs/<pair>/ground_truth.parquet of redhat-performance/configiq-performance-upstream-data at
 revision 9a3f3cc45d7ae846e4613dabc9dcb9a3784a0106. The cells hold third-party rows: do not commit OUT.yaml.
 
@@ -64,6 +65,34 @@ def excluded(r):
     return None
 
 
+def client(minor, guidellm):
+    """The client's stop time and ramp-up in seconds, from Red Hat's published recipe (openshift-psap/
+    performance-dashboard dashboard.py _render_testing_methodology @39822a0: 275 s with a 35 s ramp-up on GuideLLM 0.8.1,
+    450 s before) and, for vLLM up to v0.13, the 600 s every opened row of those releases ran."""
+    if guidellm == "0.8.1":
+        return 275.0, 35.0
+    return (600.0 if minor <= 13 else 450.0), 0.0
+
+
+def normal_cells(pair, rows):
+    """Amendment KK: the 512x2048 rows of variable length. GuideLLM draws lengths from a normal distribution (utils/
+    random.py IntegerRangeSampler); the deviations are the profile's, 128 and 512, which the counts' p99 confirm."""
+    for i, r in enumerate(rows):
+        if r["measurement_kind"] != "aggregate" or (r["isl"], r["osl"]) != (512, 2048) or excluded(r) != "variable lengths":
+            continue
+        for side, mean, dev in (("prompt", 512, 128), ("output", 2048, 512)):
+            got = (r[side + "_token_count_p99"] - mean) / 2.326 / dev
+            if not .4 < got < 1.3:  # the stop time cuts long requests, so a finished request's length runs short
+                raise SystemExit("row %d of %s: %s deviation is %.2f of the profile's" % (i, pair, side, got))
+        if (r["version"], r["tp"], r["concurrency"]) == ("vLLM-0.11.2", 1, 50):
+            continue  # its measured columns were printed while the client's setup was studied
+        c = cell_for(pair, i, r)
+        c.update(id=c["id"].replace("r5cih-", "r5kk-"), isl=512, osl=2048, isl_stdev=128.0, osl_stdev=512.0)
+        c["duration_s"], c["ramp_up_s"] = client(int(c["version"].split(".")[1]), r["guidellm_version"])
+        c["unexpressed"] = []
+        yield c
+
+
 def cell_for(pair, row, r):
     model, hardware = PAIRS[pair]
     version = re.fullmatch(r"vLLM-(\d+\.\d+\.\d+)", r["version"]).group(1)
@@ -109,6 +138,12 @@ def cell_for(pair, row, r):
 
 def main():
     cells, out = [], collections.Counter()
+    if sys.argv[3:] == ["--normal"]:
+        for pair in list(PAIRS)[:2]:
+            cells += normal_cells(pair, pq.read_table("%s/pairs/%s/ground_truth.parquet" % (sys.argv[1], pair), columns=COLUMNS).to_pylist())
+        with open(sys.argv[2], "w") as f:
+            yaml.safe_dump(cells, f, sort_keys=False, width=120)
+        return print(len(cells), "cells")
     for pair in PAIRS:
         rows = pq.read_table("%s/pairs/%s/ground_truth.parquet" % (sys.argv[1], pair), columns=COLUMNS).to_pylist()
         for i, r in enumerate(rows):

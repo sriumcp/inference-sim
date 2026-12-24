@@ -33,6 +33,7 @@ import (
 	"bytes"
 	"encoding/csv"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -43,48 +44,53 @@ import (
 
 	"github.com/inference-sim/inference-sim/tools/harness/dplb"
 
+	"github.com/inference-sim/inference-sim/sim"
 	"github.com/inference-sim/inference-sim/sim/score"
 )
 
 // scoreCell is one cell of a cells file. Every key the files carry is declared, and an unknown
 // key is refused (strict parsing, R10).
 type scoreCell struct {
-	ID                   string         `yaml:"id"`
-	Model                string         `yaml:"model"`
-	Engine               string         `yaml:"engine"`
-	Version              any            `yaml:"version"`
-	Hardware             string         `yaml:"hardware"`
-	GPUsPerNode          int            `yaml:"gpus_per_node"`
-	TP                   int            `yaml:"tp"`
-	DP                   int            `yaml:"dp"`
-	PP                   int            `yaml:"pp"`
-	EnableExpertParallel bool           `yaml:"enable_expert_parallel"`
-	EnableDPAttention    bool           `yaml:"enable_dp_attention"`
-	Pattern              string         `yaml:"workload"` // the cells file's workload key: static-batch or empty
-	BatchSize            int            `yaml:"batch_size"`
-	Arrivals             string         `yaml:"arrivals"`
-	ISL                  int            `yaml:"isl"`
-	OSL                  int            `yaml:"osl"`
-	Concurrency          int            `yaml:"concurrency"`
-	Rate                 float64        `yaml:"rate"`
-	NumPrompts           int            `yaml:"num_prompts"`
-	RangeRatio           *float64       `yaml:"range_ratio"`
-	Seed                 int64          `yaml:"seed"`
-	Lengths              string         `yaml:"lengths"`
-	Warmup               string         `yaml:"warmup"`
-	NumWarmups           int            `yaml:"num_warmups"`
-	Repetitions          int            `yaml:"repetitions"`
-	GPUs                 int            `yaml:"gpus"`
+	ID                   string   `yaml:"id"`
+	Model                string   `yaml:"model"`
+	Engine               string   `yaml:"engine"`
+	Version              any      `yaml:"version"`
+	Hardware             string   `yaml:"hardware"`
+	GPUsPerNode          int      `yaml:"gpus_per_node"`
+	TP                   int      `yaml:"tp"`
+	DP                   int      `yaml:"dp"`
+	PP                   int      `yaml:"pp"`
+	EnableExpertParallel bool     `yaml:"enable_expert_parallel"`
+	EnableDPAttention    bool     `yaml:"enable_dp_attention"`
+	Pattern              string   `yaml:"workload"` // the cells file's workload key: static-batch or empty
+	BatchSize            int      `yaml:"batch_size"`
+	Arrivals             string   `yaml:"arrivals"`
+	ISL                  int      `yaml:"isl"`
+	OSL                  int      `yaml:"osl"`
+	Concurrency          int      `yaml:"concurrency"`
+	Rate                 float64  `yaml:"rate"`
+	NumPrompts           int      `yaml:"num_prompts"`
+	RangeRatio           *float64 `yaml:"range_ratio"`
+	Seed                 int64    `yaml:"seed"`
+	Lengths              string   `yaml:"lengths"`
+	Warmup               string   `yaml:"warmup"`
+	NumWarmups           int      `yaml:"num_warmups"`
+	Repetitions          int      `yaml:"repetitions"`
+	GPUs                 int      `yaml:"gpus"`
 	// DurationS and RampUpS are the client's stop time and staggered start (GuideLLM's concurrent
 	// profile: max_duration and rampup_duration). A cell that states a duration is measured over
 	// the requests that completed by then.
 	DurationS float64 `yaml:"duration_s"`
 	RampUpS   float64 `yaml:"ramp_up_s"`
-	Settings             map[string]any `yaml:"settings"`
-	Env                  map[string]any `yaml:"env"`
-	Unexpressed          []string       `yaml:"unexpressed"`
-	Measured             scoreMeasured  `yaml:"measured"`
-	Split                scoreSplit     `yaml:"split"`
+	// ISLStdev and OSLStdev are the spread of a timed client's lengths: normal, rounded and held to
+	// five standard deviations and at least one token (GuideLLM utils/random.py IntegerRangeSampler).
+	ISLStdev    float64        `yaml:"isl_stdev"`
+	OSLStdev    float64        `yaml:"osl_stdev"`
+	Settings    map[string]any `yaml:"settings"`
+	Env         map[string]any `yaml:"env"`
+	Unexpressed []string       `yaml:"unexpressed"`
+	Measured    scoreMeasured  `yaml:"measured"`
+	Split       scoreSplit     `yaml:"split"`
 	// Routing is the scenario's routing block (substrate/contracts/spec/routing Pin), passed through:
 	// a cell of a model whose per-rank expert load was measured names that profile set here.
 	Routing map[string]any `yaml:"routing"`
@@ -312,15 +318,24 @@ func traceRow(rid int, session string, in, out int, group string, plen int, phas
 func (c *scoreCell) timedTrace(scored map[int]scoredReq) ([][]string, []string) {
 	const fastestTokenS = 0.0015 // no modelled server streams one request faster
 	rounds := int(c.DurationS/(float64(c.OSL)*fastestTokenS)) + 2
+	draw := sim.NewStream(c.Seed, sim.StreamName{Component: "score", Purpose: "timed-lengths"})
+	length := func(mean int, stdev float64) int {
+		if stdev <= 0 {
+			return mean
+		}
+		m := float64(mean)
+		return int(math.Round(max(1, m-5*stdev, min(m+5*stdev, m+stdev*draw.NormFloat64()))))
+	}
 	var rows [][]string
 	for k := 0; k < c.Concurrency; k++ {
 		at := int64(c.RampUpS * 1e6 * float64(k) / float64(c.Concurrency))
 		for r := 0; r < rounds; r++ {
 			rid := len(rows)
-			row := traceRow(rid, fmt.Sprintf("stream-%d", k), c.ISL, c.OSL, "", 0, nil)
+			in, out := length(c.ISL, c.ISLStdev), length(c.OSL, c.OSLStdev)
+			row := traceRow(rid, fmt.Sprintf("stream-%d", k), in, out, "", 0, nil)
 			row[5], row[18] = strconv.Itoa(r), strconv.FormatInt(at, 10)
 			rows = append(rows, row)
-			scored[rid] = scoredReq{"main", rid, c.ISL, c.OSL}
+			scored[rid] = scoredReq{"main", rid, in, out}
 		}
 	}
 	return rows, []string{"--session-mode", "closed-loop"}
