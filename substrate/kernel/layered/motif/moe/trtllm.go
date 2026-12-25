@@ -60,7 +60,8 @@ func TRTLLM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 		bytes = float64(s.In.Bits() / 8)
 	}
 	if mx {
-		bytes = 33.0 / 32 // e4m3 and an 8-bit scale per 32 elements, activations too
+		num, den := microscaledBytes(s.In)
+		bytes = float64(num) / float64(den) // the activation is quantized as it is written
 		inter = bytes + bytes
 	}
 	if s.In == plan.DtypeMXFP4 || s.In == plan.DtypeNVFP4 || s.In == plan.DtypeINT4 {
