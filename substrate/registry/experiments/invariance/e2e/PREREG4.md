@@ -991,3 +991,10 @@ read from the public images. The image of 2026-06-11 runs the experts on Marlin,
 their own (`minimax-m3-0611`, `minimax-m3-0618`). `blis score` had dropped the stated Marlin backend without a message. Predicted again, the 671 Blackwell setups go from 18.4/15.4/14.6/25.8 to 13.0/14.9/13.9/19.6 and all of set W to
 13.5/10.2/9.8/11.9; BLIS does not move. The second image became worse by about 5 points, and the first is now too slow with one GPU a rank: the repairs follow the code, not the residuals. Both images use a CUTLASS kernel for the 8-bit linears
 that no public table times; it keeps the price of the kernel that replaced it.
+
+**After opening: SGLang's log holds the chunk of a rank (setup repair, both simulators).** Under attention data parallelism SGLang divides `chunked_prefill_size` by the ranks and multiplies `schedule_conservativeness` by 0.3, then logs its
+arguments (`_handle_data_parallelism`, server_args.py:2933-2936@v0.5.11). The cells hold that log and `blis score` gave its values to the engine as launch arguments, so both were applied twice. It now turns a log back into the launch.
+This concerns 29 setups of set W, all DeepSeek-V4-Pro, and 15 of DeepSeek-R1 in earlier sets. On the 29, Tripod goes from 259/26/83/45 to 13/11/11/11.
+
+**The five largest setups** (`cells_w_b.yaml`, all data-parallel DeepSeek-V4-Pro) were not predicted before set W was opened. They are predicted with the repaired chunk, which we learned of from the other 29; their own speeds stay unread
+until `FREEZE_R5_W5.json` is pushed. They are reported apart from set W.

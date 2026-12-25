@@ -1,6 +1,10 @@
 package cmd
 
-import "testing"
+import (
+	"fmt"
+	"maps"
+	"testing"
+)
 
 // The graph settings of an older SGLang launch reach the port under the names later releases gave them.
 func TestScore_SGLangGraphFlagsFollowTheRunsRelease(t *testing.T) {
@@ -44,5 +48,38 @@ func TestScore_SGLangGraphFlagsFollowTheRunsRelease(t *testing.T) {
 	fs := sglangDecodeGraphs([]runFact{{Key: "cuda_graph_max_bs", Value: 32}, {Key: "tp_size", Value: 4}})
 	if get(fs, "cuda_graph_max_bs_decode") != 32 || get(fs, "cuda_graph_max_bs") != nil || get(fs, "tp_size") != 4 {
 		t.Errorf("--cuda-graph-max-bs became %v, want the decode graphs' largest batch", fs)
+	}
+}
+
+// A server's log of its arguments and the launch command that produced it describe one server, whatever the number of ranks.
+func TestScore_SGLangLogAndLaunchDescribeOneServer(t *testing.T) {
+	values := func(dp int, source string, argv ...string) map[string]any {
+		fs, err := (&scoreCell{Version: "0.5.14", Model: "deepseek-v4-pro", DP: dp, ServerArgs: &cellServerArgs{Argv: argv, Source: source}}).sglangServerFacts()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]any{}
+		for _, f := range fs {
+			out[f.Key] = fmt.Sprint(f.Value)
+		}
+		return out
+	}
+	const log, command = "InferenceX logged server_args", "job log, command= line"
+	for _, c := range []struct {
+		name           string
+		dp             int
+		logged, launch []string
+	}{
+		{"eight ranks", 8, []string{"--enable-dp-attention", "--chunked-prefill-size=2048", "--schedule-conservativeness=0.3"},
+			[]string{"--enable-dp-attention", "--chunked-prefill-size=16384", "--schedule-conservativeness=1"}},
+		{"four ranks, own conservativeness", 4, []string{"--enable-dp-attention", "--chunked-prefill-size=8192", "--schedule-conservativeness=0.999"},
+			[]string{"--enable-dp-attention", "--chunked-prefill-size=32768", "--schedule-conservativeness=3.33"}},
+		{"chunking off", 8, []string{"--enable-dp-attention", "--chunked-prefill-size=-1"}, []string{"--enable-dp-attention", "--chunked-prefill-size=-1"}},
+		{"one rank", 1, []string{"--chunked-prefill-size=8192", "--schedule-conservativeness=0.3"}, []string{"--chunked-prefill-size=8192", "--schedule-conservativeness=0.3"}},
+		{"replicas without attention data parallelism", 2, []string{"--chunked-prefill-size=8192"}, []string{"--chunked-prefill-size=8192"}},
+	} {
+		if got, want := values(c.dp, log, c.logged...), values(c.dp, command, c.launch...); !maps.Equal(got, want) {
+			t.Errorf("%s: the log gives %v, the launch command %v", c.name, got, want)
+		}
 	}
 }
