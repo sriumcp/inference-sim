@@ -43,7 +43,7 @@ const trtDecodeRows = 1
 
 // lowerDeepseek states the forward of a tensor-parallel pool on trtllm_mla and the TRT-LLM experts, the decode in a full
 // graph and the prefill eager.
-func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *hardware.Chip) error {
+func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *hardware.Chip, rel config.Release) error {
 	arch, tp, par := g.Global.Architecture, a.TpSize, ParallelOf(a)
 	dp := par.AttnDPEnabled // every rank its own attention group, the MLP over the ranks' gathered tokens (RequireMLPTPGather: no all-to-all runs)
 	refuse := func(format string, args ...any) error {
@@ -76,7 +76,7 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 	if major == 9 {
 		sm, list = "sm_90a", nil
 	}
-	f := deepseekForward{into: &p.Forward, mode: ownTokens, expertsRow: rowTRTExperts, attentionRow: rowTRTAttention, p: p, tp: tp, attnTP: par.AttnTPSize, dp: dp, ep: max(a.EpSize, 1), fp8Row: rowDeepGEMM, stored: g.Global.WeightDType, H: g.Global.HiddenSize, arRow: rowJITAR, cache: plan.DtypeBF16}
+	f := deepseekForward{into: &p.Forward, mode: ownTokens, expertsRow: rowTRTExperts, attentionRow: rowTRTAttention, p: p, tp: tp, attnTP: par.AttnTPSize, dp: dp, ep: max(a.EpSize, 1), fp8Row: rowDeepGEMM, stored: g.Global.WeightDType, H: g.Global.HiddenSize, arRow: rowJITAR, cache: plan.DtypeBF16, rel: rel}
 	if kvFP8[a.KvCacheDtype] {
 		f.cache = plan.DtypeFP8
 	}
@@ -107,6 +107,9 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 		k, err := blissglang.LayeredImplementation(string(r.prim), r.lib, r.variant, sm)
 		if err != nil && f.err == nil {
 			f.err = err
+		}
+		if rel.WideDeepGEMM && major == 10 && r == rowDeepGEMM {
+			k = wideDeepGEMM(k)
 		}
 		return k
 	}
@@ -166,6 +169,7 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 
 // deepseekForward is what the layers of one forward share.
 type deepseekForward struct {
+	rel       config.Release // the release whose layers run
 	p         *plan.PoolPlan
 	tp, ep, H int // tp and ep: the ranks of the MLP
 	attnTP    int // the ranks of one attention group; below tp under attention data parallelism (dp)
@@ -287,7 +291,10 @@ func (f *deepseekForward) layer(i int, kind *model.LayerKind) error {
 		if wq.WeightDType == model.DTypeBF16 || format == nvfp4Format { // the indexer is outside the checkpoint's 4-bit layers
 			r, format = rowDeepGEMM, bf16Format
 		}
-		f.entry(i, plan.RoleDSAIndexer, r, plan.PrimitiveShape{Heads: ix.NumQHeads, HeadDim: ix.HeadDim, KVHeads: ix.CompressRatio, M: att.IndexTopK, N: ql, K: f.H, Format: format}, false)
+		index := f.entry(i, plan.RoleDSAIndexer, r, plan.PrimitiveShape{Heads: ix.NumQHeads, HeadDim: ix.HeadDim, KVHeads: ix.CompressRatio, M: att.IndexTopK, N: ql, K: f.H, Format: format}, false)
+		if f.rel.SplitIndexScale {
+			index.Shape.Window = 1
+		}
 		role, attn.Window = plan.RoleDSAAttention, att.IndexTopK
 	}
 	f.entry(i, role, f.attentionRow, attn, false)

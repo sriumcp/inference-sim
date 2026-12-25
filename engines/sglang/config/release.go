@@ -25,12 +25,20 @@ type Release struct {
 	// SlowMaskedVerify: a speculative verify passes its whole mask to FlashInfer (custom_mask, model_runner's EAGLE verify),
 	// whose kernel for it reads one mask byte a score; FlashInfer 0.6.16 (SGLang v0.5.18) rewrote that kernel.
 	SlowMaskedVerify bool
+	// WideDeepGEMM: on Blackwell the block-FP8 linears run the DeepGEMM bundled in the sglang-kernel wheel, whose tiles have at
+	// least 128 rows (deep_gemm/include/deep_gemm/impls/sm100_fp8_gemm_1d1d.cuh, "Invalid block M"). SGLang v0.5.12 requires
+	// sgl-deep-gemm 0.1.0 instead, which has tiles of 32 rows for steps of at most 32 tokens.
+	WideDeepGEMM bool
+	// SplitIndexScale: the sparse-attention indexer scales its head weights in two launches, an eager product with the
+	// queries' scale and one with the softmax scale (layers/attention/nsa/nsa_indexer.py:1138@v0.5.11); v0.5.12 compiles them
+	// into one (_apply_q_scale_and_softmax_scale).
+	SplitIndexScale bool
 }
 
 var releases = map[string]Release{
-	"v0.5.9":  {SplitDeltaNet: true, NoGemmaFusion: true, SlowMaskedVerify: true},
-	"v0.5.10": {SlowMaskedVerify: true},
-	"v0.5.11": {SlowMaskedVerify: true},
+	"v0.5.9":  {SplitDeltaNet: true, NoGemmaFusion: true, SlowMaskedVerify: true, WideDeepGEMM: true, SplitIndexScale: true},
+	"v0.5.10": {SlowMaskedVerify: true, WideDeepGEMM: true, SplitIndexScale: true},
+	"v0.5.11": {SlowMaskedVerify: true, WideDeepGEMM: true, SplitIndexScale: true},
 	"v0.5.12": {SlowMaskedVerify: true},
 	"v0.5.13": {SlowMaskedVerify: true},
 	"v0.5.14": {SlowMaskedVerify: true},

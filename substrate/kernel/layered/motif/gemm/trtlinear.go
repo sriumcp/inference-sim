@@ -31,7 +31,7 @@ func TRTLinear(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelF
 	perSM := min(f.SM, f.Chip/float64(min(units, int64(env.SMs))))
 	w := motif.NewWork()
 	w.Grid, w.Units, w.Occ, w.Graph = float64(units), float64(units), 1, motifs.Graph(&s)
-	w.Clocks = max(float64(motifs.Cdiv(k, rate.Depth))*rate.Step, float64((min(tn, n)+min(tm, m))*k)/perSM)
+	w.Clocks = max(float64(motifs.Cdiv(k, rate.Depth))*trtform.FP8LinearStep, float64((min(tn, n)+min(tm, m))*k)/perSM)
 	w.HBM = float64((m+n)*k + m*n*outBytes)
 	w.Dep = 1
 	return append(dst, w), nil

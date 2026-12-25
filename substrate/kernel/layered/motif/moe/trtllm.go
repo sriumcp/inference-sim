@@ -67,6 +67,8 @@ func TRTLLM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	switch {
 	case inst.Algo == TRTTuned && s.Flags&FlagStepRate == 0:
 		step = 0 // the tensor pipe bounds it, below
+	case rate.Row > 0:
+		step = rate.Row * float64(n)
 	case inst.Algo != TRTTuned && n > 32:
 		step *= rate.Wide
 	}

@@ -158,22 +158,28 @@ var L2Load = L2LoadForm{SM: 64, Chip: 8e6 / 1.3e3}
 
 // ExpertsForm is the fused experts of one weight and activation type: the depth of a work tile's step, SM clocks per
 // step, the factor of a step above 32 rows, clocks per CTA and per launch, and the HBM traffic over the bytes of the
-// token rows the launches write and read.
+// token rows the launches write and read. Where Row is set, a step takes Row clocks per token row of the tile instead of
+// Step and Wide.
 type ExpertsForm struct {
 	Depth                      int64
 	Step, Wide, CTA, Fixed, IO float64
+	Row                        float64
 }
 
 // Experts is fitted on AISimulate's B200 rows (vllm 0.25.0 moe_perf, balanced routing, commit 8ae6b658: 324, 3537
 // and 324 rows; theta/family_bw/fit/trt4.py: median error 6.4, 15.2 and 7.1%; with the same numbers B300 6.4, 14.4 and
 // 7.7%, GB200 5.9, 14.6 and 8.5%, GB300 7.3, 14.2 and 9.0%). Clocks are at the 1.965 GHz the fit used. An IO of 1 was
 // kept where freeing it changed nothing.
+// The fp8 entry is the kernel for one quantization scale per block, the layout of every fp8 checkpoint lowered here. The
+// 3537 rows above mix it with the kernel for one scale per tensor, which is up to three times faster; it is refitted on its own
+// 1269 rows (theta/family_bw/fit/trt_row.py): median error B200 7.5%, and not fitted, B300 7.7%, GB200 8.1%, GB300 8.2%, and
+// SGLang 0.5.21's rows of the same kernel 8.6, 8.1, 8.3 and 8.6%.
 var Experts = map[plan.Dtype]map[plan.Dtype]ExpertsForm{
 	plan.DtypeMXFP4: {
 		plan.DtypeBF16: {Depth: 16, Step: 37.26, Wide: 2.68, CTA: 1175, Fixed: 11527, IO: 2.68},
 		plan.DtypeFP8:  {Depth: 32, Step: 5.70, Wide: 8.00, CTA: 376, Fixed: 23207, IO: 1},
 	},
-	plan.DtypeFP8: {plan.DtypeFP8: {Depth: 32, Step: 20.97, Wide: 5.37, CTA: 10, Fixed: 11969, IO: 0.35}},
+	plan.DtypeFP8: {plan.DtypeFP8: {Depth: 32, Row: 2.269, Fixed: 21931, IO: 0.492}},
 	// int4 weights with a bf16 scale per 32 elements, bf16 activations: 108 B200 rows of Kimi-K2.5's shape, sglang 0.5.21
 	// (theta/family_bw/fit/trt_int4.py; median error B200 4.7%, and predicted with these numbers B300 8.9%, GB200 9.5%,
 	// GB300 11.4%).
@@ -185,6 +191,10 @@ var Experts = map[plan.Dtype]map[plan.Dtype]ExpertsForm{
 	// and predicted with these numbers B300 10.7%, GB200 12.0%, GB300 11.8%).
 	plan.DtypeBF16: {plan.DtypeBF16: {Depth: 32, Step: 24.92, Wide: 4.50, CTA: 0.5, Fixed: 8267, IO: 1}},
 }
+
+// FP8LinearStep is the SM clocks a depth step of FlashInfer's fp8 linear takes at least, on tiles of at most 32 rows: the
+// experts' step before their two fp8 kernels were told apart. The linear's operand load bounds a long prompt instead.
+const FP8LinearStep = 20.97
 
 // TunerOpsPerClock is one SM's peak tensor-core operations per clock at compute capability 10, by which the tile
 // FlashInfer's autotuner picks is predicted: bf16 at the B200 datasheet rate, 2250 TFLOPS over 148 SMs at 1.98 GHz (fp8

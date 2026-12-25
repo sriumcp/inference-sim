@@ -13,6 +13,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/hardware"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
 	"github.com/inference-sim/inference-sim/substrate/contracts/units"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/deepgemm"
 
 	blissglang "github.com/inference-sim/inference-sim/engines/sglang"
 	"github.com/inference-sim/inference-sim/engines/sglang/config"
@@ -98,6 +99,12 @@ var (
 	routerGroupd = 2 // op/forward/experts RouterGrouped
 )
 
+// wideDeepGEMM is DeepGEMM's row as the wheel sglang-kernel 0.4.2 carried it (config.Release.WideDeepGEMM).
+func wideDeepGEMM(k plan.KernelImpl) plan.KernelImpl {
+	k.Version, k.CodeHash = deepgemm.WavesVersion, "7f271b634f62b70ebe3e580f00299f372a6ded503aaae184cf87ae8044202518" // deep_gemm_cpp.abi3.so
+	return k
+}
+
 // lowerForward states the forward of a pool that selects the layered core.
 func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *hardware.Chip, rel config.Release) error {
 	// The scheduler process receives and prepares a prompt between two steps (run_batch follows recv_requests and
@@ -111,7 +118,7 @@ func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *
 		return lowerQwen35Forward(p, a, g, chip, rel)
 	}
 	if deepseekArchs[arch] {
-		return lowerDeepseek(p, a, g, chip)
+		return lowerDeepseek(p, a, g, chip, rel)
 	}
 	if glm5NextArchs[arch] {
 		return lowerGlm5Next(p, a, g, chip)
