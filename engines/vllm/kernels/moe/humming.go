@@ -602,14 +602,7 @@ func (p *hmProblem) overlap() (*hmConfig, error) {
 }
 
 // fullTiles16 is E[Σ_e ⌊c_e/16⌋] under uniform routing (SP:531-532): each count Binomial(T, 1/E).
-//
-// FIXME: it is 0 where the first count above the mean is under 16, though the expectation is not (the
-// sum this replaced stopped at its first zero term past the mean). The predictions scored so far rest
-// on that value, so correcting it is a change of predictions, to be made and scored as one.
 func (p *hmProblem) fullTiles16() float64 {
-	if p.e > 1 && int64(float64(p.shapeM)*(1/float64(p.e)))+1 < 16 {
-		return 0
-	}
 	above, s := p.evenAbove(), 0.0
 	for c := 16 - 1; c < len(above); c += 16 { // ⌊c/16⌋ is the multiples of 16, from 16, up to c
 		s += above[c]

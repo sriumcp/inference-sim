@@ -70,6 +70,13 @@ func (p *Pack) CheckEngineBlock(at string, b deployment.EngineBlock) *validate.P
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
+		if k == config.BuildKey { // the release whose layers the pool runs, not a setting of SGLang's
+			name, _ := args[k].(string)
+			if _, err := config.ReleaseOf(name); err != nil || name == "" {
+				out.Field(at+".engine."+k, "%q names no release this build models", args[k])
+			}
+			continue
+		}
 		if !known[k] {
 			out.Field(at+".engine."+k, "%q is not a ServerArgs field of SGLang %s; state SGLang's own field name", k, p.Version)
 		}

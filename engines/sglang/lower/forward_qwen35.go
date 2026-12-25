@@ -56,7 +56,7 @@ const aligned, alignedUntuned = 2, 3
 // lowerQwen35Forward states the forward of a pool on TRT-LLM attention and experts: tensor parallelism over one
 // node; on compute capability 9 FlashInfer attention and Triton experts; bf16 or block-FP8 weights, or 4-bit (NVFP4) experts beside bf16 or block-FP8 linears (SGLang drops modelopt_fp4 from the mixers'
 // projections, Q35:566-571), the decode in a full graph and the prefill eager.
-func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *hardware.Chip) error {
+func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *hardware.Chip, rel config.Release) error {
 	arch, tp, par := g.Global.Architecture, a.TpSize, ParallelOf(a)
 	refuse := func(format string, args ...any) error {
 		return &NotLowered{Name: "the layered forward of " + arch + " " + fmt.Sprintf(format, args...), Issue: issueLower}
@@ -88,7 +88,7 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 		k, err = blissglang.LayeredImplementation(string(r.prim), r.lib, r.variant, sm)
 		return k
 	}
-	q := qwen35Forward{mode: ownTokens, expertsRow: rowTRTExperts, attentionRow: rowTRTAttention, tp: tp, ep: max(a.EpSize, 1), stored: g.Global.WeightDType, H: g.Global.HiddenSize, V: g.Global.VocabSize, cache: plan.DtypeBF16, arRow: rowJITAR, fp8Row: rowDeepGEMM}
+	q := qwen35Forward{mode: ownTokens, expertsRow: rowTRTExperts, attentionRow: rowTRTAttention, tp: tp, ep: max(a.EpSize, 1), stored: g.Global.WeightDType, H: g.Global.HiddenSize, V: g.Global.VocabSize, cache: plan.DtypeBF16, arRow: rowJITAR, fp8Row: rowDeepGEMM, rel: rel}
 	if kvFP8[a.KvCacheDtype] {
 		q.cache = plan.DtypeFP8
 	}
@@ -102,7 +102,7 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 	if d := a.MambaSsmDtype; d != nil && *d == "bfloat16" {
 		q.state = plan.DtypeBF16
 	}
-	if b := a.FlashinferAllreduceFusionBackend; b != nil && *b == "auto" && tp > 1 {
+	if b := a.FlashinferAllreduceFusionBackend; b != nil && *b == "auto" && tp > 1 && !rel.NoGemmaFusion {
 		q.arRow = rowARFusion
 	}
 	switch a.Fp8GemmRunnerBackend {
@@ -182,9 +182,10 @@ type qwen35Forward struct {
 	state                    plan.Dtype // the recurrent state's (mamba_ssm_dtype)
 	tracks                   bool       // the radix cache keeps recurrent states
 	arRow                    forwardRow
-	fp8Row                   forwardRow // the block-FP8 linears'
-	fp8                      bool       // a linear is block-FP8
-	decodeMax                int        // the most tokens a decode graph runs
+	rel                      config.Release // the release whose layers run
+	fp8Row                   forwardRow     // the block-FP8 linears'
+	fp8                      bool           // a linear is block-FP8
+	decodeMax                int            // the most tokens a decode graph runs
 	entry                    func(int, string, forwardRow, plan.PrimitiveShape, bool) *plan.LoweredLayer
 }
 
@@ -300,14 +301,21 @@ func (q *qwen35Forward) deltaNet(i int, kind *model.LayerKind, rec *model.Node) 
 	if hk <= 0 || (2*hk+hv)*d*q.tp != rec.IntermediateSize {
 		return fmt.Errorf("layer 6 (engine lowering): Qwen3.5 layer kind %q: %d key and %d value heads a rank for %d channels", kind.ID, hk, hv, rec.IntermediateSize)
 	}
-	if _, err := q.linear(i, plan.RoleLinear, qkvz, q.tp, 1); err != nil {
-		return err
+	inputs := []*model.Node{qkvz, ba}
+	if q.rel.SplitDeltaNet {
+		part := func(of *model.Node, n int) *model.Node { c := *of; c.N = n; return &c }
+		z := rec.NumHeads * d
+		inputs = []*model.Node{part(qkvz, qkvz.N-z), part(qkvz, z), part(ba, ba.N/2), part(ba, ba.N/2)}
 	}
-	if _, err := q.linear(i, plan.RoleLinear, ba, q.tp, 1); err != nil {
-		return err
+	for _, in := range inputs {
+		if _, err := q.linear(i, plan.RoleLinear, in, q.tp, 1); err != nil {
+			return err
+		}
 	}
-	w := (qkvz.N + ba.N) / q.tp
-	q.stream(i, rowTritonEW, w, w*bf16Bytes, w*bf16Bytes, 1, 0)
+	if !q.rel.SplitDeltaNet {
+		w := (qkvz.N + ba.N) / q.tp
+		q.stream(i, rowTritonEW, w, w*bf16Bytes, w*bf16Bytes, 1, 0)
+	}
 	core := q.entry(i, plan.RoleGDNCore, rowRecurrent, plan.PrimitiveShape{Heads: hv, KVHeads: hk, HeadDim: d, N: (2*hk + hv) * d, K: rec.ConvKernel, M: prefillTriton, Dtype: q.state}, false)
 	if q.tracks {
 		core.Shape.Window = trackEach
@@ -338,7 +346,14 @@ func (q *qwen35Forward) attention(i int, kind *model.LayerKind) error {
 	kv := 2 * hkv * d
 	q.stream(i, rowJIT, kv, kv*bf16Bytes, kv*q.cache.Bits()/8, 1, 0)
 	q.entry(i, plan.RoleAttention, q.attentionRow, plan.PrimitiveShape{Heads: hq, KVHeads: hkv, HeadDim: d, Dtype: q.cache}, false)
-	q.stream(i, rowTritonEW, hq*d, hq*d*2*bf16Bytes, hq*d*bf16Bytes, streamOps, sigmoidPerElem)
+	if q.rel.SplitDeltaNet {
+		q.stream(i, rowAt, hq*d, hq*d*bf16Bytes, hq*d*bf16Bytes, 1, 0) // the query's and the gate's halves, reshaped
+		q.stream(i, rowAt, hq*d, hq*d*bf16Bytes, hq*d*bf16Bytes, 1, 0)
+		q.stream(i, rowAt, hq*d, hq*d*bf16Bytes, hq*d*bf16Bytes, 1, sigmoidPerElem)
+		q.stream(i, rowAt, hq*d, hq*d*2*bf16Bytes, hq*d*bf16Bytes, 1, 0)
+	} else {
+		q.stream(i, rowTritonEW, hq*d, hq*d*2*bf16Bytes, hq*d*bf16Bytes, streamOps, sigmoidPerElem)
+	}
 	_, err := q.linear(i, plan.RoleLinear, o, 1, q.tp)
 	return err
 }

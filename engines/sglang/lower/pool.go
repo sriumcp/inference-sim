@@ -40,38 +40,48 @@ type PoolInput struct {
 // pool's, not the block's: a block that states them must agree). A pool with parallelism beyond
 // tensor and data is refused by name.
 func Args(in PoolInput) (map[string]any, error) {
+	args, _, err := argsAndBuild(in)
+	return args, err
+}
+
+// argsAndBuild is Args and the release the block names (BuildKey), "" for the pin.
+func argsAndBuild(in PoolInput) (map[string]any, string, error) {
 	if in.Deployment == nil {
-		return nil, fmt.Errorf("lowering a pool needs its deployment")
+		return nil, "", fmt.Errorf("lowering a pool needs its deployment")
 	}
 	if in.PoolIndex < 0 || in.PoolIndex >= len(in.Deployment.Pools) {
-		return nil, fmt.Errorf("pool index %d is outside the deployment's %d pool(s)", in.PoolIndex, len(in.Deployment.Pools))
+		return nil, "", fmt.Errorf("pool index %d is outside the deployment's %d pool(s)", in.PoolIndex, len(in.Deployment.Pools))
 	}
 	pool := in.Deployment.Pools[in.PoolIndex]
 	args := map[string]any{}
 	if !pool.Engine.IsZero() {
 		if err := pool.Engine.Decode(&args); err != nil {
-			return nil, fmt.Errorf("the pool's engine block: %w", err)
+			return nil, "", fmt.Errorf("the pool's engine block: %w", err)
 		}
 	}
 	if args == nil {
 		args = map[string]any{}
 	}
+	build, err := takeBuild(args)
+	if err != nil {
+		return nil, "", err
+	}
 	// SGLang refuses a removed option before it reads the model or the parallelism.
 	if err := config.CheckRemoved(args); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	// The pool's role is the server's disaggregation_mode: llm-d launches a prefill pool with
 	// --disaggregation-mode prefill and a decode pool with decode. A block that states another mode
 	// disagrees with its pool and is refused.
 	if mode := string(pool.Role); mode == "prefill" || mode == "decode" {
 		if got, ok := args["disaggregation_mode"]; ok && got != mode {
-			return nil, fmt.Errorf("pool %d has the role %s and its engine block states disaggregation_mode %v", in.PoolIndex, mode, got)
+			return nil, "", fmt.Errorf("pool %d has the role %s and its engine block states disaggregation_mode %v", in.PoolIndex, mode, got)
 		}
 		args["disaggregation_mode"] = mode
 	}
 	pl := pool.Parallel
 	if pl.DCP > 1 || pl.PCP > 1 {
-		return nil, &NotLowered{Name: "pool context parallelism (dcp, pcp)", Issue: issueLower}
+		return nil, "", &NotLowered{Name: "pool context parallelism (dcp, pcp)", Issue: issueLower}
 	}
 	// A pool's parallelism is the tensor width of one attention group and the number of groups: with
 	// data parallelism that is SGLang's attention data parallelism, in which tp_size spans every GPU
@@ -88,7 +98,7 @@ func Args(in PoolInput) (map[string]any, error) {
 		// recipes pass (--tp N --ep-size N); with attention groups that group is tp x dp wide.
 		if got, ok := args["ep_size"]; ok {
 			if n, isInt := asInt(got); !isInt || n != world {
-				return nil, fmt.Errorf("the engine block states ep_size %v and the pool's expert parallelism spans tp_size %d: they must agree", got, world)
+				return nil, "", fmt.Errorf("the engine block states ep_size %v and the pool's expert parallelism spans tp_size %d: they must agree", got, world)
 			}
 		}
 		args["ep_size"] = world
@@ -100,7 +110,7 @@ func Args(in PoolInput) (map[string]any, error) {
 		want["pp_size"] = pl.PP
 	} else if got, ok := args["pp_size"]; ok {
 		if n, isInt := asInt(got); !isInt || n != 1 {
-			return nil, fmt.Errorf("the engine block states pp_size %v and the pool's parallelism states pipeline depth 1: state the stages as the pool's pp", got)
+			return nil, "", fmt.Errorf("the engine block states pp_size %v and the pool's parallelism states pipeline depth 1: state the stages as the pool's pp", got)
 		}
 	}
 	if dp > 1 {
@@ -109,14 +119,14 @@ func Args(in PoolInput) (map[string]any, error) {
 		// The pool's data-parallel width is the number of attention groups: a block that states groups the
 		// pool's parallelism does not have would be priced as one group.
 		if n, isInt := asInt(got); !isInt || n > 1 {
-			return nil, fmt.Errorf("the engine block states attn_dp_size %v and the pool's parallelism states data parallel width 1: state the groups as the pool's dp", got)
+			return nil, "", fmt.Errorf("the engine block states attn_dp_size %v and the pool's parallelism states data parallel width 1: state the groups as the pool's dp", got)
 		}
 	}
 	for name, w := range want {
 		if got, ok := args[name]; ok {
 			n, isInt := asInt(got)
 			if !isInt || n != w {
-				return nil, fmt.Errorf("the engine block states %s %v and the pool's parallelism states %d: they must agree", name, got, w)
+				return nil, "", fmt.Errorf("the engine block states %s %v and the pool's parallelism states %d: they must agree", name, got, w)
 			}
 		}
 		args[name] = w
@@ -148,7 +158,7 @@ func Args(in PoolInput) (map[string]any, error) {
 		// only the model's facts, which the graph supplies.
 		args["model_path"] = "<model>"
 	}
-	return args, nil
+	return args, build, nil
 }
 
 // Resolve resolves the pool's engine block as SGLang resolves a ServerArgs (Args, the chip and the
@@ -207,7 +217,15 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 	// A pool that selects the layered pricing core states its forward (forward.go); every other
 	// plan is left as it was.
 	if in.Deployment != nil && in.Deployment.PricingCore() == deployment.PricingLayered {
-		if err := lowerForward(&low.Plan, &res.Args, in.Model, in.Chip); err != nil {
+		_, name, err := argsAndBuild(in)
+		if err != nil {
+			return nil, err
+		}
+		rel, err := config.ReleaseOf(name)
+		if err != nil {
+			return nil, err
+		}
+		if err := lowerForward(&low.Plan, &res.Args, in.Model, in.Chip, rel); err != nil {
 			return nil, err
 		}
 	}

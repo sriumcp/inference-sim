@@ -7,6 +7,7 @@ package cmd
 
 import (
 	"fmt"
+	sglangconfig "github.com/inference-sim/inference-sim/engines/sglang/config"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -197,6 +198,22 @@ func (c *scoreCell) kimiK2BuildEntry(t *translation) (score.Entry, bool) {
 	t.Engine[key] = build
 	return score.Entry{Key: "engine.allreduce_norm_fusion", Run: "v" + v, BLIS: build, Knob: "scenario engine." + key, Class: score.ClassExpressed,
 		Source: "vLLM source by release: vllm/config/vllm.py OPTIMIZATION_LEVEL_02 fuse_allreduce_rms (False at v0.16.0, enable_allreduce_rms_fusion at v0.17.0)"}, true
+}
+
+// sglangBuildEntry states the layers of a run's own SGLang release, where they differ from the pin's (sglangconfig.Release).
+func (c *scoreCell) sglangBuildEntry(t *translation) (score.Entry, bool) {
+	var major, minor, patch int
+	v := strings.TrimPrefix(score.Text(c.Version), "v")
+	if n, _ := fmt.Sscanf(v, "%d.%d.%d", &major, &minor, &patch); c.Engine != "sglang" || n != 3 {
+		return score.Entry{}, false
+	}
+	build := fmt.Sprintf("v%d.%d.%d", major, minor, patch)
+	if _, stated := t.Engine[sglangconfig.BuildKey]; stated || !strings.HasPrefix(c.Model, "qwen3.5") || build != "v0.5.9" {
+		return score.Entry{}, false
+	}
+	t.Engine[sglangconfig.BuildKey] = build
+	return score.Entry{Key: "engine.release_layers", Run: build, BLIS: build, Knob: "scenario engine." + sglangconfig.BuildKey, Class: score.ClassExpressed,
+		Source: "SGLang source by release: models/qwen3_5.py, layers/layernorm.py (v0.5.9, v0.5.10)"}, true
 }
 
 // deepSeekV4BuildEntry states DeepSeek-V4's expert selection where the run's release packs it in torch (engineconfig.BuildDeepSeekV4v021).
@@ -753,6 +770,9 @@ func (c *scoreCell) translateCell(list fields.FieldList, dir, core string) (*tra
 		t.Diff.Add(e)
 	}
 	if e, ok := c.miniMaxM3BuildEntry(t); ok {
+		t.Diff.Add(e)
+	}
+	if e, ok := c.sglangBuildEntry(t); ok {
 		t.Diff.Add(e)
 	}
 	if e, ok := c.releaseExpertsEntry(t); ok {
