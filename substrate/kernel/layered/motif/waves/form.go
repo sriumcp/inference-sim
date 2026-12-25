@@ -4,7 +4,7 @@ package waves
 
 // This file is the waves form's declared dimensionless constants: the second file on the layered
 // core's pricing path where a numeric constant may appear (the P1 test's allowlist,
-// substrate/kernel/layered/architecture_test.go), beside Layer 1's unit conversions. None is a
+// internal/repocheck/layered_rules_test.go), beside Layer 1's unit conversions. None is a
 // time: each is a property of the form round 3 fitted θ under (breadth/launch.py at 88021c79a), so
 // changing one is a θ change (amendment 8).
 // They are variables, not constants, so a use site holds no constant (P1 checks constants by

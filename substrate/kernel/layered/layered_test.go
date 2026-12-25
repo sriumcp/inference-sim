@@ -7,12 +7,9 @@ package layered
 import (
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/token"
 	"math"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -656,29 +653,6 @@ func TestASteadyStepAllocatesNothing(t *testing.T) {
 	c.StepEstimateInto(b, &e)
 	if n := testing.AllocsPerRun(200, func() { c.StepEstimateInto(b, &e) }); n != 0 {
 		t.Errorf("%v allocations per steady step", n)
-	}
-}
-
-// GIVEN the layered packages that run at step time WHEN their imports are read THEN none draws
-// randomness or reaches the simulator's streams: pricing never draws, so a batch priced twice
-// prices the same (finding 11; the draw is an input, kernel.Batch.ExpertRankTokens).
-func TestPricingNeverDraws(t *testing.T) {
-	root := repoRoot(t)
-	n := 0
-	goFiles(t, root, "substrate/kernel/layered", func(rel string, file *ast.File, _ *token.FileSet) {
-		if strings.HasSuffix(rel, "_test.go") || strings.Contains(rel, "layeredtest") {
-			return
-		}
-		n++
-		for _, im := range file.Imports {
-			p, _ := strconv.Unquote(im.Path.Value)
-			if p == "math/rand" || p == "math/rand/v2" || p == "crypto/rand" || strings.HasPrefix(p, module+"/sim") {
-				t.Errorf("%s imports %s: the layered core never draws", rel, p)
-			}
-		}
-	})
-	if n < 8 {
-		t.Fatalf("only %d files read", n)
 	}
 }
 
