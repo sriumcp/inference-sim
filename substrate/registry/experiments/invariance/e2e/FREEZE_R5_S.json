@@ -1,0 +1,12 @@
+{
+ "set": "S",
+ "amendment": "YY",
+ "binary": "8c0dad8d",
+ "frozen": "2026-12-25T20:29Z",
+ "files": {
+  "cells_s.yaml": "eb0b3ccd79674ff4db8e4312be5262e815b9a07478f2e8f9ad86bb9ad6745634",
+  "s-tripod.jsonl": "06bab514e1c1dab3757da4025d1b2c1b1c10729f04190407b85ce652cba684f6",
+  "s-blis.jsonl": "17e687d414ea3e44cf78c1855d184558b6619506d552f4fff15792c9662ef65a",
+  "s-aisimulate.jsonl": "0feb7f5d063ec66cdd6f15e6e214d69839c56ee6ef6ccfd713e4a3e0640b8cfc"
+ }
+}

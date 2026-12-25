@@ -1028,3 +1028,21 @@ holds on throughput (interval -4.6 to -1.1) and not on TPOT (-6.9 to 0.7).
 
 **The models still unopened.** These repairs were made before the speeds of any other agentic record were read. The replays of GLM-5.2, GLM-5.3, GLM-5.3-Flash, Qwen3.5, Muse Spark and MiniMax-M3.1-Flash are rerun with them, then frozen, so they stay blind.
 XX1 to XX4 apply to each unchanged.
+
+## Amendment YY (2026-12-25): SGLang's nightly and weekly benchmarks, third blind test
+
+**Runs.** SGLang's own benchmark of one static batch (1, 8 or 16 requests of 8,192 input and 512 output tokens, sent together) on GLM-5.2, gpt-oss-120b, MiniMax-M2.5 and Qwen3.5 on H200, B200 and GB300, 27 September to 23
+December: 264 setups. A setup is one server configuration, one batch size and one release. A commit of the main branch is predicted as the nearest release; the measured value of a setup is the median over its commits.
+
+**Inputs read.** The test files, the variants' names, the commits and the logged accept lengths (allowed by the owner's rule of 24 December); no latency and no throughput. The accept length of a setup is the median over its commits.
+
+**Simulators.** Tripod and BLIS, build 8c0dad8d. AISimulate with its newest tables (SGLang 0.5.21, the nearest it has), its own policy for the rest. It answers 132 setups and refuses the others: data parallelism for GLM-5.2 and
+Qwen3.5, and draft layers on GB300.
+
+**Outcomes.** The time at which the last request of the batch gets its first token (TTFT), the time per token after it (TPOT), and the time of the whole batch (latency). Median absolute errors; intervals resample servers.
+- YY1: Tripod's error on TPOT is at most 10%. YY2: on latency at most 10%. YY3: on TTFT at most 25%.
+- YY4: Tripod is below BLIS on TPOT and on latency, both intervals below zero. YY5: the same against AISimulate, on the setups that it answers.
+
+**Weak spots stated before reading.** Tripod's prefill is slower than BLIS's by 20 to 40% on H200 for GLM-5.2, and on MiniMax-M2.5 by 25 to 70% on both GPUs. One of the two is wrong there. Few servers (24) make the intervals wide.
+
+**Freeze.** `FREEZE_R5_S.json` holds the hashes of the setups and of the three sets of predictions. `score_s.py` was written before the speeds were read. The files are opened once, after this commit is pushed.
