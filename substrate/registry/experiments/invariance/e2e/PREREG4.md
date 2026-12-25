@@ -808,7 +808,7 @@ publishes no server log, so nothing was changed for it.
 
 ## Amendment TT (2026-12-25): the fp32 router gate, a server setting the records omit, and a refit that was tried and not kept
 
-After opening; nothing here is fitted to a run.
+After opening. Items 1 and 8 are fitted to kernel timings, and items 9 and 13 to opened runs outside set P (small refits); item 15 lists every fit.
 
 1. **The gate's kernel.** MiniMax-M2.5, and MiniMax-M3 above 32 tokens, run the router gate as torch's `F.linear` over fp32 weights in the releases that
    InferenceX served. cuBLAS's fp32 GEMM takes a time that is flat up to about 64 tokens, which the form did not charge. One number (`trtform.SGEMMCall`, SM clocks per
@@ -870,6 +870,12 @@ After opening; nothing here is fitted to a run.
     (`parallel_prompt_encode.py`). The registries of amendment JJ stated this by release; the merged registry had lost it, and first tokens of GLM-5.3-Flash on GB300 under v0.5.22 were 45 to 65% too early.
     The tokenizer's price per token on Grace is again 1.27 times that of the x86 hosts, a ratio estimated from the opened agentic runs of set D (a small refit). No single-turn run changes: none repeats a
     prompt, and none ran on Grace.
+14. **Data-parallel expert groups wait for their busiest rank.** Without a stated routing, the standard core prices a data-parallel expert group as evenly loaded, because its fitted costs were not validated
+    there. The layered core had taken that over; it now prices the expected busiest rank, as it did without data parallelism. No constant is fitted. Found on opened DeepSeek-V4-Pro runs that were 15 to 30% too fast.
+15. **Which results are free of refits.** An audit of every constant between the freeze (01330530) and today found four fits after opening: SGLang's sparse-attention top-k (`trtform.TopK`, two numbers,
+    refitted on 1,572 B200 kernel rows with distinct scores in f25c6be9, whose message did not say so), and items 1, 8 and 9. Build 45d6f246 holds the first two, so results of that build were wrongly called "no
+    refit". Build 45d6f246 with both put back as frozen was run on the 753 MiniMax and GLM-5 setups of set P that they can touch. Set P, analysis corrected, no refit: 10.7/6.9/6.0/6.2%; difference from BLIS
+    [-4.3, -1.0], [-6.5, -3.4], [-5.4, -2.7], [-4.9, -2.3]. The final version, a small refit: 9.7/6.3/5.4/5.5%.
 
 ## Amendment UU (2026-12-25): a second blind test on the corrected version (set U), declared before the freeze
 
