@@ -21,9 +21,9 @@ var FormUnits = []FormUnit{
 	{`^attention_(decode|prefill)_floor(_|$)`, vocab.UnitMicrosecondsPerXfer, "the launch floor of one kernel call, in microseconds"},
 	{`^attention_(decode|prefill)_launch_floor_`, vocab.UnitMicrosecondsPerXfer, "the launch floor of one kernel call, in microseconds"},
 	{`^attention_(decode|prefill)_split_floor_`, vocab.UnitMicrosecondsPerXfer, "the launch floor of one kernel call, in microseconds"},
-	// Before the family of byte rates: the first row that matches is the name's.
+	{`^attention_decode_(throughput_|serial_)?rate(_|$)`, vocab.UnitBytesPerMicrosecond, "a byte rate; the form divides KV bytes by it"},
+	{`^attention_prefill_rate_(sparse_mla|block_index_scores)$`, vocab.UnitBytesPerMicrosecond, "a byte rate; the form divides the bytes its queries read by it"},
 	{`^attention_prefill_rate_mla$`, vocab.UnitOperationsPerMicrosecond, "an operation rate; the form divides the causal attention's floating-point operations by it"},
-	{`^attention_(decode|prefill)_(throughput_|serial_)?rate(_|$)`, vocab.UnitBytesPerMicrosecond, "a byte rate; the form divides KV bytes by it"},
 	{`^attention_(decode|prefill)_per_token_`, vocab.UnitMicrosecondsPerToken, "microseconds per token, times a token count"},
 	{`^attention_prefill_per_request_`, vocab.UnitMicrosecondsPerRequest, "microseconds per request, times a request count"},
 	{`^attention_prefill_work_scale(_trtllm_gen_kv_(bf16|fp8)|_sparse_mla_kv_fp8)?$`, vocab.UnitDimensionless, "a multiplier on the prefill work"},

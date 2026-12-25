@@ -85,12 +85,26 @@ func readLower(t *testing.T) lowerAnswers {
 			modelOf[c.Name] = c.Model
 		}
 	}
+	// The facts the recording predates, by architecture, as the resolution test reads them.
+	eb, err := os.ReadFile("../config/testdata/extra_model_facts.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var extra map[string]json.RawMessage
+	if err := json.Unmarshal(eb, &extra); err != nil {
+		t.Fatal(err)
+	}
 	for i := range a.Cases {
 		k, err := vendorfacts.KimiInt4("../../../substrate/catalog/models", modelOf[a.Cases[i].Name])
 		if err != nil {
 			t.Fatal(err)
 		}
 		a.Cases[i].ModelFacts.IsKimiInt4 = k
+		if raw, ok := extra[a.Cases[i].ModelFacts.Architecture]; ok {
+			if err := json.Unmarshal(raw, &a.Cases[i].ModelFacts); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	return a
 }

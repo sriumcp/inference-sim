@@ -117,7 +117,7 @@ func minimaxM3Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 			prefill = m3BreakPrefillV024
 		}
 		if l := f.last(); l != nil && f.eagerMin > 0 {
-			l.EagerHost = []plan.HostTerm{{Count: all}, {Count: decode, Decode: true}, {Count: prefill, Prefill: true}}
+			l.EagerHost = &[]plan.HostTerm{{Count: all}, {Count: decode, Decode: true}, {Count: prefill, Prefill: true}}
 		}
 	} else {
 		w := (hq + 2*hk) * d
@@ -155,7 +155,7 @@ func minimaxM3Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	if f.eagerMin > 0 {
 		entry(i, plan.RoleEagerHost, rowTritonEW, plan.PrimitiveShape{}, false, true)
 		if l := f.last(); l != nil {
-			l.EagerHost = []plan.HostTerm{{Count: m3EagerHost, MinTokens: f.eagerMin}}
+			l.EagerHost = &[]plan.HostTerm{{Count: m3EagerHost, MinTokens: f.eagerMin}}
 		}
 	}
 	return nil

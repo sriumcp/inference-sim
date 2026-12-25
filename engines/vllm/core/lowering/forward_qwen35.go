@@ -199,7 +199,7 @@ func (q *qwen35) layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	// eager plan.
 	f.entry(i, plan.RoleEagerHost, rowTritonEW, plan.PrimitiveShape{}, false, true)
 	if l := f.last(); l != nil {
-		l.EagerHost = []plan.HostTerm{{Count: host, MinTokens: q.eagerMin}}
+		l.EagerHost = &[]plan.HostTerm{{Count: host, MinTokens: q.eagerMin}}
 	}
 	if i == q.n-1 {
 		if q.block > 0 {
@@ -253,7 +253,7 @@ func (q *qwen35) gdn(i int, kind *model.LayerKind, rec *model.Node) (plan.HostCo
 	f.entry(i, plan.RoleGDNCore, rowTritonRecur, plan.PrimitiveShape{Heads: hv, KVHeads: hk, HeadDim: d, N: (2*hk + hv) * d, K: rec.ConvKernel, Window: q.block}, false, false)
 	f.join()
 	if l := f.last(); l != nil {
-		l.EagerHost = []plan.HostTerm{{Count: qwen35CoreHost}}
+		l.EagerHost = &[]plan.HostTerm{{Count: qwen35CoreHost}}
 	}
 	// fused_gdn_gated_rms_norm: the core output (fp32 accumulate) and z read, bf16 written; 8 CUDA-core
 	// and 0.1 SFU operations per element (round 3's gated_norm).

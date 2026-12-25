@@ -126,39 +126,6 @@ func TestCheckFitsReadsAProfilesDrafterAndArchitecture(t *testing.T) {
 	}
 }
 
-// A graph's routed experts state the expert use model.yaml measured, and only that. Each case is a
-// known-bad catalog but the first two.
-func TestRoutedExpertsStateTheMeasuredExpertUse(t *testing.T) {
-	shared, routed := true, false
-	graph := func(spreads ...float64) *model.Graph {
-		g := &model.Graph{LayerKinds: []model.LayerKind{{ID: "moe", Nodes: []model.Node{
-			{Op: model.OpGroupedGEMM, Shared: &shared, Experts: 1}}}}}
-		for _, s := range spreads {
-			g.LayerKinds[0].Nodes = append(g.LayerKinds[0].Nodes,
-				model.Node{Op: model.OpGroupedGEMM, Shared: &routed, Experts: 8, TopK: 2, RoutingSpread: s})
-		}
-		return g
-	}
-	for name, c := range map[string]struct {
-		stated float64
-		graph  *model.Graph
-		bad    int
-	}{
-		"measured and copied":                {0.4, graph(0.4, 0.4), 0},
-		"not measured":                       {0, graph(0, 0), 0},
-		"one node differs":                   {0.4, graph(0.4, 0.5), 1},
-		"the graph lacks it":                 {0.4, graph(0, 0), 2},
-		"the graph states an unmeasured one": {0, graph(0.4), 1},
-		"no routed expert":                   {0.4, graph(), 1},
-	} {
-		got := checkRoutingSpread(&Catalog{Identities: map[string]*model.Identity{"m": {Name: "m", RoutingSpread: c.stated}},
-			Models: map[string]*model.Graph{"m": c.graph}})
-		if len(got) != c.bad {
-			t.Errorf("%s: %d problems, want %d: %v", name, len(got), c.bad, got)
-		}
-	}
-}
-
 // The catalog's drafter link holds in both directions (design D8): a target lists its drafters,
 // each separate drafter names its targets, and a graph that states a speculator is listed as
 // having one. Each case below is a known-bad catalog.

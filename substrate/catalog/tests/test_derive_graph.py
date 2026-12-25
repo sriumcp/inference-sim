@@ -5626,6 +5626,27 @@ def _as_committed(graph: dict, name: str) -> dict:
     return derive_graph.state_routing_spread(graph, card.get("routing_spread"), name)
 
 
+def test_every_committed_graph_states_the_expert_use_its_entry_measured():
+    """An entry that pins its config by hash is not re-derived offline, so its graph is read here: every
+    routed-expert node states model.yaml's routing_spread, or none where the entry states none."""
+    def routed(value):
+        if isinstance(value, dict):
+            if value.get("op") == "GroupedGEMM" and not value.get("shared"):
+                yield value
+            value = list(value.values())
+        for v in value if isinstance(value, list) else ():
+            yield from routed(v)
+
+    stated = 0
+    for d in sorted(p for p in MODELS.iterdir() if p.is_dir()):
+        spread = yaml.safe_load((d / "model.yaml").read_text()).get("routing_spread")
+        nodes = list(routed(graph_of(d)))
+        assert all(n.get("routing_spread") == spread for n in nodes), d.name
+        assert nodes or spread is None, f"{d.name} routes no experts"
+        stated += spread is not None
+    assert stated >= 22, f"only {stated} entries state their expert use"
+
+
 def test_the_measured_expert_use_reaches_every_routed_expert_and_nothing_else(tmp_path):
     """model.yaml's routing_spread is an input of the graph: a new value moves the routed experts alone,
     without it no node states one, and a model that routes no experts is refused."""

@@ -318,7 +318,7 @@ func prefill(o *forward.Lowerer, l *plan.LoweredLayer, g geometry, c, w, hk, hv 
 // hold (with no token or row conditions here: the op's work is per call), on the step's host channel.
 func host(o *forward.Lowerer, l *plan.LoweredLayer, dst []op.Problem) ([]op.Problem, error) {
 	var n plan.HostCount
-	for _, t := range l.EagerHost {
+	for _, t := range l.EagerHostTerms() {
 		n = n.Add(t.Count)
 	}
 	if n.Ops+n.Views+n.Frames == 0 {
@@ -345,7 +345,7 @@ func key(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, 
 func class(l *plan.LoweredLayer) int {
 	mu.Lock()
 	defer mu.Unlock()
-	k := fmt.Sprint(l.Shape, l.Eager, l.EagerHost)
+	k := fmt.Sprint(l.Shape, l.Eager, l.EagerHostTerms())
 	c, ok := classes[k]
 	if !ok {
 		c = len(classes)

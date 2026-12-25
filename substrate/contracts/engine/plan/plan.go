@@ -440,7 +440,8 @@ type LoweredLayer struct {
 	// EagerHost is the host work the entry's Python runs where the step is not one CUDA graph
 	// (EXPERIMENTAL, read only by the layered core): framework actions as
 	// counts, each term added where its conditions hold. Today's cost model ignores it.
-	EagerHost []HostTerm
+	// A pointer, so that LoweredLayer stays comparable; read it with EagerHostTerms.
+	EagerHost *[]HostTerm
 	// DraftPart is which of a parallel-block drafter's passes a PoolPlan.DraftLayers entry belongs to
 	// (EXPERIMENTAL, read only by the layered core). An autoregressive drafter's entries, which every
 	// pass of its chain runs, state none.
@@ -453,6 +454,14 @@ type LoweredLayer struct {
 	Ranks int
 }
 
+// EagerHostTerms is EagerHost's terms, none where the entry states none.
+func (l *LoweredLayer) EagerHostTerms() []HostTerm {
+	if l.EagerHost == nil {
+		return nil
+	}
+	return *l.EagerHost
+}
+
 // StepWhen names the steps that run an entry: those with prompt tokens (Prompt), those with none
 // (NoPrompt), neither for both, and within them the padded tokens from MinTokens to MaxTokens
 // (0: unbounded), counted before the rows are split.
@@ -463,12 +472,12 @@ type StepWhen struct {
 
 // Valid reports whether some step runs the entry.
 func (w StepWhen) Valid() bool {
-	return !(w.Prompt && w.NoPrompt) && w.MinTokens >= 0 && w.MaxTokens >= 0 && (w.MaxTokens == 0 || w.MinTokens <= w.MaxTokens)
+	return (!w.Prompt || !w.NoPrompt) && w.MinTokens >= 0 && w.MaxTokens >= 0 && (w.MaxTokens == 0 || w.MinTokens <= w.MaxTokens)
 }
 
 // Holds reports whether a step of tokens padded tokens, with or without prompt tokens, runs the entry.
 func (w StepWhen) Holds(prompt bool, tokens int64) bool {
-	return !(w.Prompt && !prompt) && !(w.NoPrompt && prompt) && tokens >= int64(w.MinTokens) && (w.MaxTokens == 0 || tokens <= int64(w.MaxTokens))
+	return (!w.Prompt || prompt) && (!w.NoPrompt || !prompt) && tokens >= int64(w.MinTokens) && (w.MaxTokens == 0 || tokens <= int64(w.MaxTokens))
 }
 
 // DraftPart is one of the passes a parallel-block drafter runs in a step.

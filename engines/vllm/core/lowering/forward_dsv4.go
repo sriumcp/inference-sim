@@ -365,7 +365,7 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 	// it (dsv4EagerHost); it has no launch, so it joins no region's device time.
 	entry(i, plan.RoleEagerHost, rowTritonEW, plan.PrimitiveShape{}, false, true)
 	if l := f.last(); l != nil {
-		l.EagerHost = dsv4EagerHost(c4, i == 0, across, v20, v21, padAfter, f.eagerMin)
+		l.EagerHost = new(dsv4EagerHost(c4, i == 0, across, v20, v21, padAfter, f.eagerMin))
 	}
 	if i == 0 {
 		// Once a step (nvidia/model.py:1061-1130): the hc stream's expansion and head; the attention
