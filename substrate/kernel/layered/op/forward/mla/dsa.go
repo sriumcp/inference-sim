@@ -3,6 +3,8 @@
 package mla
 
 import (
+	"fmt"
+
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
@@ -22,14 +24,19 @@ import (
 // over a bf16 cache (:1741-1746 of server_args.py) a decode runs FlashAttention over the chosen rows (_forward_fa3) and a
 // prefill FlashMLA's sparse kernel (_forward_flashmla_sparse), unless every request's rows are few enough to attend whole,
 // which runs multi-head (set_nsa_prefill_impl, _forward_standard_mha).
+//
+// On SGLang's TileLang kernel (dsa_backend.py _forward_tilelang@c4af57ff) decodes, verifies and prefills all run it, on
+// the queries joined with their empty rotary part, and on an index list filled up to whole blocks: a pooled index adds the
+// pool's unfinished tokens to the chosen rows. An eager prefill whose requests are all few enough attends whole, as above; a
+// captured one never does (set_dsa_prefill_impl forces it off: a replayed graph cannot branch on the lengths).
 func sparse(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
 	g, err := geometry(l)
 	if err != nil {
 		return dst, err
 	}
-	generated := o.Stands(l, TRTRow.Library, TRTRow.Variant)
+	generated, tile := o.Stands(l, TRTRow.Library, TRTRow.Variant), o.Stands(l, TileLang[0], TileLang[1])
 	bd, mean, sp := csa.Paged(s, g.reorder)
-	if !generated && sp.Tokens > 0 && sp.Longest <= g.reorder && l.Shape.Format.PayloadBits > 0 {
+	if !generated && (!tile || bd == 0 && s.Launch == plan.LaunchEager) && sp.Tokens > 0 && sp.Longest <= g.reorder && l.Shape.Format.PayloadBits > 0 {
 		return attention(o, l, s, true, dst)
 	}
 	cb, err := rowOf(o, Cublas)
@@ -42,6 +49,12 @@ func sparse(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Prob
 	}
 	t := bd + sp.Tokens
 	dst = append(dst, bmm(cb, t, g.lat, g.nope, g.hl, gf))
+	if tile {
+		if dst, err = tileLang(o, l, g, bd, mean, &sp, gf, dst); err != nil {
+			return dst, err
+		}
+		return append(dst, bmm(cb, t, g.vd, g.lat, g.hl, gf)), nil
+	}
 	if bd > 0 {
 		ctx := min(mean, g.reorder)
 		dst = append(dst, attn(o.Row(l), motif.Shape{Batch: bd, M: 1, K: ctx, N: g.lat, Groups: g.hl<<16 | 1, In: l.Shape.Dtype,
@@ -73,6 +86,44 @@ func sparse(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Prob
 	return append(dst, bmm(cb, t, g.vd, g.lat, g.hl, gf)), nil
 }
 
+// TileLang is SGLang's own sparse latent attention, and tileLangBlock the columns its index list is filled up to.
+var TileLang = [2]string{"sglang", "dsa.tilelang[jit]"}
+
+const tileLangBlock = 64
+
+// tileLang is the launches between the queries' product and the output's on the TileLang row: the queries' join, the index
+// list's padding and the attention of the step's paged rows and of its prefills. Rows of one request are taken to choose
+// rows of the cache of their own, as many as the cache has.
+func tileLang(o *forward.Lowerer, l *plan.LoweredLayer, g geom, bd, mean int64, sp *csa.Spans, gf uint32, dst []op.Problem) ([]op.Problem, error) {
+	if g.rope != 0 {
+		return dst, fmt.Errorf("layer 5 (operators): sparse attention entry (layer %d): TileLang's kernel is lowered without a rotary part, not with %d", l.Layer, g.rope)
+	}
+	at, err := rowOf(o, Aten)
+	if err != nil {
+		return dst, err
+	}
+	listed := g.reorder + csa.PoolOf(o) - 1
+	cols := (listed + tileLangBlock - 1) / tileLangBlock * tileLangBlock
+	run := func(t int64, distinct float64) {
+		q := t * g.hl * g.lat
+		dst = append(dst, ew(at, q, q*bf16, q*bf16, ccCopy, 0, gf))
+		if cols != listed {
+			dst = append(dst, ew(at, t*cols, t*listed*indexBytes, t*cols*indexBytes, ccCopy, 0, gf))
+		}
+		dst = append(dst, chosen(o.Row(l), dispatch.ProblemAttention, mcsa.KernelTileLangSparse,
+			motif.Shape{M: t, N: g.hl, K: g.lat, Groups: cols, Batch: mcsa.Bits(distinct), Flags: gf}))
+	}
+	if bd > 0 {
+		run(bd, float64(bd*max(min(mean, listed), 1)))
+	}
+	if sp.Tokens > 0 {
+		run(sp.Tokens, float64(max(min(sp.Read, sp.Rows), 1)))
+	}
+	return dst, nil
+}
+
+const indexBytes = 4
+
 // FlashMLA's row, and the multiple of heads its SM90 kernels take.
 var FlashMLA = [2]string{csa.FlashMLA.Library, csa.FlashMLA.Variant}
 
@@ -87,12 +138,15 @@ func chosen(row facts.RowID, kind dispatch.ProblemKind, k facts.KernelID, s moti
 }
 
 // sparseKey is what sparse reads of a step.
-func sparseKey(_ *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
+func sparseKey(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
 	k := int64(l.Shape.Window)
 	bd, ctx, sp := csa.Paged(s, k)
 	key := op.ContextKey{bd, min(ctx, k), sp.Tokens, sp.Read}
 	if sp.Tokens > 0 && sp.Longest <= k { // whole rows: the requests' mean shape, and the padding of the step's tokens
 		key[4], key[5], key[6] = int64(len(s.Prefill)), sp.Rows, 1
+	}
+	if o.Stands(l, TileLang[0], TileLang[1]) { // whose prefill reads no row of the cache twice from memory
+		key[5] = sp.Rows
 	}
 	return key, true
 }

@@ -3,10 +3,14 @@
 package cmd
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	sglanglower "github.com/inference-sim/inference-sim/engines/sglang/lower"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
 )
 
@@ -95,5 +99,113 @@ func TestSGLangSparseAttentionBoundsItsReads(t *testing.T) {
 	whole, sparse := l.StepTime(prefillBatch(2048)).Overlap, l.StepTime(prefillBatch(2049)).Overlap
 	if r := float64(sparse) / float64(whole); r < 0.7 || r > 3 {
 		t.Errorf("the step from whole to sparse attention changes a prefill's price %.2f times (%v to %v)", r, whole, sparse)
+	}
+}
+
+const (
+	glmFlashH200 = "glm-5.3-flash-fp8-h200-tp8-ep8-sglang.yaml"
+	glmFlashH100 = "glm-5.3-flash-fp8-h100-tp8-ep8-sglang.yaml"
+)
+
+// verifyBatch is b requests at context ctx that each verify 5 drafted tokens.
+func verifyBatch(b, ctx int) kernel.Batch {
+	var x kernel.Batch
+	for range b {
+		x.Reqs = append(x.Reqs, kernel.ReqShape{Scheduled: 6, Computed: ctx, PromptLen: ctx})
+	}
+	return x
+}
+
+// GIVEN GLM-5.3-Flash on H200 and H100, its sparse attention on TileLang's kernel and its experts on DeepGEMM's, with its
+// drafter and without
+// WHEN steps of more requests, longer contexts, longer prompts and drafted tokens are priced
+// THEN no captured step is cheaper than the smaller one, and an eager prefill, which waits for its launches until the prompt
+// is long, by a hundredth at most; the attention reads at most the chosen rows, so that a context sixteen times as long
+// costs a decode far less than that; a prompt just past the bound at which it attends whole changes in price, not in
+// kind; and the H100, the same compute behind slower memory, is nowhere the faster one.
+func TestSGLangGLMFlashOnHopper(t *testing.T) {
+	const drafter = ", speculative_algorithm: EAGLE, speculative_eagle_topk: 1, speculative_num_draft_tokens: 6, speculative_num_steps: 5"
+	type pool struct{ plain, drafts func(kernel.Batch) float64 }
+	price := map[string]pool{}
+	for _, f := range []string{glmFlashH200, glmFlashH100} {
+		doc, err := os.ReadFile(filepath.Join(sglLayeredDir, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(doc), drafter) {
+			t.Fatalf("%s states no drafter", f)
+		}
+		open := func(doc string) func(kernel.Batch) float64 {
+			k, err := sglangLayeredOfDoc(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return func(b kernel.Batch) float64 { return float64(k.StepTimeInto(b, nil).Overlap) }
+		}
+		p := pool{open(strings.Replace(string(doc), drafter, "", 1)), open(string(doc))}
+		price[f] = p
+		requests, contexts := []int{1, 2, 4, 16, 64}, []int{100, 1000, 2048, 9000, 60000}
+		for what, c := range map[string]struct {
+			price func(kernel.Batch) float64
+			slack float64
+			step  func(int) kernel.Batch
+		}{
+			"decodes":         {p.plain, 0, func(i int) kernel.Batch { return decodeBatch(requests[i], 8192) }},
+			"decode contexts": {p.plain, 0, func(i int) kernel.Batch { return decodeBatch(16, contexts[i]) }},
+			"verifies":        {p.drafts, 0, func(i int) kernel.Batch { return verifyBatch(requests[i], 8192) }},
+			"verify contexts": {p.drafts, 0, func(i int) kernel.Batch { return verifyBatch(8, contexts[i]) }},
+			"prompts":         {p.plain, 0.01, func(i int) kernel.Batch { return prefillBatch([]int{100, 2048, 4096, 8192, 16384}[i]) }},
+			"drafted prompts": {p.drafts, 0.01, func(i int) kernel.Batch { return prefillBatch([]int{100, 2048, 4096, 8192, 16384}[i]) }},
+		} {
+			for i := 1; i < 5; i++ {
+				if a, b := c.price(c.step(i-1)), c.price(c.step(i)); b < a*(1-c.slack) {
+					t.Errorf("%s: %s: step %d takes %v, the smaller one %v", f, what, i, b, a)
+				}
+			}
+			if a, b := c.price(c.step(0)), c.price(c.step(4)); b <= a {
+				t.Errorf("%s: %s: the largest step takes %v, the smallest %v", f, what, b, a)
+			}
+		}
+		if a, b := p.plain(decodeBatch(16, 4096)), p.plain(decodeBatch(16, 65536)); b > 1.5*a {
+			t.Errorf("%s: decode of 16 at 4k and 64k contexts: %v, %v", f, a, b)
+		}
+		if a, b := p.plain(decodeBatch(8, 9000)), p.drafts(verifyBatch(8, 9000)); b <= a {
+			t.Errorf("%s: a verify of six tokens takes %v, a decode of one %v", f, b, a)
+		}
+		if r := p.plain(prefillBatch(2049)) / p.plain(prefillBatch(2048)); r < 0.7 || r > 3 {
+			t.Errorf("%s: the step from whole to sparse attention changes a prefill's price %.2f times", f, r)
+		}
+	}
+	for _, b := range []kernel.Batch{decodeBatch(16, 8192), verifyBatch(4, 60000), prefillBatch(1000), prefillBatch(16384)} {
+		fast, slow := price[glmFlashH200], price[glmFlashH100]
+		if fast.plain(b) > slow.plain(b) || fast.drafts(b) > slow.drafts(b) {
+			t.Errorf("%d requests of %d tokens are faster on H100", len(b.Reqs), b.Reqs[0].Scheduled)
+		}
+	}
+}
+
+// GIVEN GLM-5.3-Flash on H200 with one backend changed to another SGLang has
+// WHEN the pool is lowered
+// THEN it is refused by name rather than priced as the lowered one.
+func TestSGLangGLMFlashRefusesOtherBackends(t *testing.T) {
+	doc, err := os.ReadFile(filepath.Join(sglLayeredDir, glmFlashH200))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sglangLayeredOfDoc(string(doc)); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range [][2]string{
+		{"dsa_decode_backend: tilelang", "dsa_decode_backend: fa3"},
+		{"dsa_prefill_backend: tilelang", "dsa_prefill_backend: flashmla_sparse"},
+		{"moe_runner_backend: deep_gemm", "moe_runner_backend: triton"},
+	} {
+		changed := strings.Replace(string(doc), c[0], c[1], 1)
+		if changed == string(doc) {
+			t.Fatalf("the scenario does not state %q", c[0])
+		}
+		if _, err := sglangLayeredOfDoc(changed); err == nil || !strings.Contains(err.Error(), "layered forward") {
+			t.Errorf("%s: %v", c[1], err)
+		}
 	}
 }

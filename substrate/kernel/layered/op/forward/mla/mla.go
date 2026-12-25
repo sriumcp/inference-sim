@@ -41,6 +41,8 @@ var (
 	Inductor = [2]string{"pytorch", "inductor[triton-jit]"}
 	// FA4 is FlashAttention 4, vLLM's latent prefill on compute capability 10.
 	FA4 = [2]string{"vllm-flash-attn", "cute.flash_attn_varlen_func[jit]"}
+	// SGLangFA3 is FlashAttention 3 as SGLang runs it, its latent prefill on compute capability 9.
+	SGLangFA3 = [2]string{"sgl-flash-attn3", "flash_attn_varlen_func"}
 )
 
 // Row is a kernel row's library and variant.
@@ -161,6 +163,11 @@ func attention(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, qv bool, d
 	if o.Stands(l, TRTRow.Library, TRTRow.Variant) {
 		if r, ok := o.RowOK(FA4[0], FA4[1]); ok {
 			pre = r
+		}
+	}
+	if o.Stands(l, TileLang[0], TileLang[1]) { // a sparse kernel: a prefill that attends whole is FlashAttention's
+		if pre, err = rowOf(o, SGLangFA3); err != nil {
+			return dst, err
 		}
 	}
 	if bd > 0 {

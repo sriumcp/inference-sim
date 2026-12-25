@@ -200,15 +200,21 @@ func dsaKey(o *forward.Lowerer, _ *plan.LoweredLayer, s *op.Shape) (op.ContextKe
 	return op.ContextKey{o.Padded(&s.Counts), bd, ctx, sp.Tokens, sp.Pairs, sp.Long, sp.LongPairs, sp.Longest, sp.Rows}, true
 }
 
-// dsaTop is the plan's top-k, one for the model.
-func dsaTop(o *forward.Lowerer) int64 {
+// indexer is the plan's first sparse attention index, one shape for the model.
+func indexer(o *forward.Lowerer) plan.PrimitiveShape {
 	for i := range o.Plan.Forward {
 		if o.Plan.Forward[i].Role == plan.RoleDSAIndexer {
-			return int64(o.Plan.Forward[i].Shape.M)
+			return o.Plan.Forward[i].Shape
 		}
 	}
-	return 0
+	return plan.PrimitiveShape{}
 }
+
+// dsaTop is the plan's top-k.
+func dsaTop(o *forward.Lowerer) int64 { return int64(indexer(o).M) }
+
+// PoolOf is the tokens one cached key of the plan's index pools, at least 1.
+func PoolOf(o *forward.Lowerer) int64 { return max(int64(indexer(o).KVHeads), 1) }
 
 func init() {
 	forward.RegisterRole(plan.RoleDSAIndexer, forward.Role{Context: dsaIndexer, Class: classOf, Key: dsaKey})
