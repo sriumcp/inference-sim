@@ -69,11 +69,11 @@ func eagerKey(o *forward.Lowerer, _ *plan.LoweredLayer, s *op.Shape) (op.Context
 	return op.ContextKey{o.Padded(&s.Counts), min(g.Bd, 1), g.Bp}, true
 }
 
-// eagerClass is one class per distinct list of terms.
+// eagerClass is one class per distinct shape and list of terms.
 func eagerClass(l *plan.LoweredLayer) int {
 	eagerMu.Lock()
 	defer eagerMu.Unlock()
-	k := fmt.Sprint(l.Shape.Window, l.EagerHost)
+	k := fmt.Sprint(l.Shape, l.EagerHost)
 	c, ok := eagerClasses[k]
 	if !ok {
 		c = len(eagerClasses)

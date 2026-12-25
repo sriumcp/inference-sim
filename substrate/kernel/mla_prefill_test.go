@@ -2,9 +2,12 @@ package latencykernel
 
 import (
 	"math"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/coefficient"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
 	"github.com/inference-sim/inference-sim/substrate/load"
 )
@@ -34,6 +37,20 @@ func withMLAPrefill(in Inputs, qk, v int, expandable bool) Inputs {
 	return in
 }
 
+// withoutCoefficients is in with no registry entry whose name has the prefix and the suffix, the sparse kind's aside.
+func withoutCoefficients(in Inputs, prefix, suffix string) Inputs {
+	sets := make([]*coefficient.Set, len(in.Coefficients))
+	for i, s := range in.Coefficients {
+		c := *s
+		c.Coefficients = slices.DeleteFunc(slices.Clone(s.Coefficients), func(e coefficient.Entry) bool {
+			return strings.HasPrefix(e.Name, prefix) && strings.HasSuffix(e.Name, suffix) && !strings.HasSuffix(e.Name, "sparse"+suffix)
+		})
+		sets[i] = &c
+	}
+	in.Coefficients = sets
+	return in
+}
+
 func mlaStep(t *testing.T, in Inputs, scheduled, computed int) float64 {
 	t.Helper()
 	e := mustKernel(t, in).StepTime(kernel.Batch{DecodeThreshold: 1, Reqs: []kernel.ReqShape{
@@ -52,7 +69,9 @@ func TestMLAPrefillAttentionIsChargedAtThePrefillWidths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stated := quantCase(t, d, "kimi-k2.5", "h200")
+	// Both sides on the part-wide attention pair: the part's measured multi-head form exists only at the
+	// prefill widths, so with it the two steps would differ in the kernel's price and not only in its width.
+	stated := withoutCoefficients(quantCase(t, d, "kimi-k2.5", "h200"), "attention_prefill_", "_mla")
 	var qk, v int
 	for _, k := range stated.Model.LayerKinds {
 		for _, n := range k.Nodes {
@@ -269,5 +288,40 @@ func TestStepFLOPsOfAnAbsorbedPrefillPlanKeepCacheWidth(t *testing.T) {
 	r := kernel.ReqShape{Scheduled: 512, Computed: 16384, PromptLen: 16896}
 	if a, b := stepFLOPs(t, other, r), stepFLOPs(t, cleared, r); a != b {
 		t.Errorf("absorbed plan: %v FLOPs with the widths, %v without", a, b)
+	}
+}
+
+// Each of the four terms of the dense MLA prefill form is part of the price of a prefill that runs in
+// the multi-head form, on every part that states them: a dearer term makes the step dearer. A prefill
+// that runs in the absorbed form is a different kernel, so none of the four moves it.
+func TestEveryTermOfTheDenseMLAPrefillFormIsCharged(t *testing.T) {
+	d, err := load.Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range []string{"deepseek-r1-0528", "kimi-k2.5"} {
+		for _, chip := range []string{"b200", "h200"} {
+			for _, absorbed := range []bool{false, true} {
+				in := quantCase(t, d, model, chip)
+				low := *in.Lowered
+				low.Plan.MLAPrefillAbsorbed = absorbed
+				in.Lowered = &low
+				base := mlaStep(t, in, 4096, 0)
+				for _, term := range []string{"floor", "per_token", "per_token_head", "rate"} {
+					scaled := in
+					scaled.Coefficients = perturbed(in.Coefficients, "attention_prefill_"+term+"_mla")
+					got := mlaStep(t, scaled, 4096, 0)
+					// perturbed scales by 0.8: a cheaper cost, or a slower rate.
+					moved := got < base
+					if term == "rate" {
+						moved = got > base
+					}
+					if absorbed && got != base || !absorbed && !moved {
+						t.Errorf("%s on %s, absorbed %v: scaling the %s term by 0.8 takes a 4096-token prefill from %v s to %v s",
+							model, chip, absorbed, term, base, got)
+					}
+				}
+			}
+		}
 	}
 }

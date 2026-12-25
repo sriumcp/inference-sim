@@ -115,6 +115,10 @@ func (h sglangHost) Open(s engine.Spec) (sglangengine.Pool, error) {
 			return sglangengine.Pool{}, err
 		}
 	}
+	release, err := sglanglower.ReleaseOf(pin)
+	if err != nil {
+		return sglangengine.Pool{}, err
+	}
 	args, err := sglanglower.Args(pin)
 	if err != nil {
 		return sglangengine.Pool{}, err
@@ -163,6 +167,7 @@ func (h sglangHost) Open(s engine.Spec) (sglangengine.Pool, error) {
 		Nodes:       in.Deployment.Pools[in.PoolIndex].Nodes, Fabric: fabricName(in.Fabric),
 	}
 	sglangKernels.put(s.Pool, k, pool)
+	sglangKernels.setRelease(s.Pool, release)
 	return pool, nil
 }
 
@@ -198,7 +203,7 @@ func sglangEngineModel() engineReport {
 // sglangKernels are the kernels the SGLang engines of the run opened, by pool index. The Result's
 // resolutions and kernel provenance are read from them, so they state what SGLang's rules resolved
 // and what its kernel priced, not what the host's vLLM-form twin resolved.
-var sglangKernels = &sglangKernelSet{byPool: map[int]*latencykernel.Kernel{}, opened: map[int]sglangengine.Pool{}}
+var sglangKernels = &sglangKernelSet{byPool: map[int]*latencykernel.Kernel{}, opened: map[int]sglangengine.Pool{}, release: map[int]sglangconfig.Release{}}
 
 type sglangKernelSet struct {
 	mu     sync.Mutex
@@ -206,6 +211,20 @@ type sglangKernelSet struct {
 	// opened are the host's pools by index: what sized each kernel, kept so a report of the
 	// pool's memory reads the pool the engine was built from instead of opening it again.
 	opened map[int]sglangengine.Pool
+	// release is what each pool's named release runs that the pin does not; a pool without one runs the pin.
+	release map[int]sglangconfig.Release
+}
+
+func (s *sglangKernelSet) setRelease(pool int, r sglangconfig.Release) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.release[pool] = r
+}
+
+func (s *sglangKernelSet) releaseOf(pool int) sglangconfig.Release {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.release[pool]
 }
 
 func (s *sglangKernelSet) put(pool int, k *latencykernel.Kernel, opened sglangengine.Pool) {
@@ -221,6 +240,7 @@ func (s *sglangKernelSet) reset() {
 	defer s.mu.Unlock()
 	s.byPool = map[int]*latencykernel.Kernel{}
 	s.opened = map[int]sglangengine.Pool{}
+	s.release = map[int]sglangconfig.Release{}
 }
 
 // pools are the opened pool indices, ascending.
@@ -412,7 +432,7 @@ type sglangHostDemand struct {
 	k    *latencykernel.Kernel
 	pool int
 	// segments is the frontend's cache of tokenized messages: one per engine, as each server has
-	// its own frontend process.
+	// its own frontend process. Nil for a release that keeps none (config.Release.WholePromptTokenizer).
 	segments *frontend.SegmentCache
 }
 
@@ -420,12 +440,16 @@ var _ env.Environment = sglangHostDemand{}
 var _ env.PromptDemander = sglangHostDemand{}
 
 // PromptHostDemand implements env.PromptDemander: every prompt token's admission work, and the
-// tokenizer's work on the messages its cache does not hold (nothing where the registry states no
-// host_tokenize_per_token, the releases that tokenize the whole prompt each time).
+// tokenizer's work on the messages its cache does not hold, all of them without a cache (nothing
+// where the registry states no host_tokenize_per_token).
 func (e sglangHostDemand) PromptHostDemand(p plan.PoolPlan, prompt, messageStarts []int32) (kernel.HostDemand, error) {
 	h, err := e.HostDemand(p, len(prompt))
 	if err == nil && e.k.TokenizeDemand(1) > 0 {
-		h.Service += e.k.TokenizeDemand(e.segments.Encode(prompt, messageStarts))
+		tokens := len(prompt)
+		if e.segments != nil {
+			tokens = e.segments.Encode(prompt, messageStarts)
+		}
+		h.Service += e.k.TokenizeDemand(tokens)
 	}
 	return h, err
 }
@@ -472,7 +496,11 @@ func sglangHostEnvironment(_ env.Environment, pool int) env.Environment {
 	if k == nil {
 		return nil
 	}
-	return sglangHostDemand{k: k, pool: pool, segments: frontend.NewSegmentCache()}
+	host := sglangHostDemand{k: k, pool: pool}
+	if !sglangKernels.releaseOf(pool).WholePromptTokenizer {
+		host.segments = frontend.NewSegmentCache()
+	}
+	return host
 }
 
 // engineScenarioPath is the scenario file the engine factory reads: the run's own scenario.

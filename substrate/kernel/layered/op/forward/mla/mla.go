@@ -137,7 +137,19 @@ func attention(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, qv bool, d
 	bd, td, sd := int64(s.Decodes.Count), int64(s.Decodes.Count), s.Decodes.Context
 	var bp, pp, cp int64
 	eagerMHA := qv && s.Launch == plan.LaunchEager && l.Shape.Format.PayloadBits > 0
-	for _, r := range s.Prefill {
+	prefill := s.Prefill
+	// A step of speculative verifies, and the drafter's pass over the same rows, runs absorbed whatever the reorder threshold:
+	// SGLang takes the multi-head path for an extend without speculation alone (attention_backend_handler.py
+	// is_extend_without_speculative@v0.5.12) and hands the decode kernel each request's rows as one query of that length
+	// (trtllm_mla_backend.py forward_extend). Verifies beside a prefill are vLLM's, whose threshold decides them.
+	if n, w, listed := forward.VerifiesOf(s); n > 0 && listed == len(prefill) {
+		bd, td, sd = bd+n, td+n*w, sd+int64(s.Verifies.Context)
+		for _, r := range prefill {
+			sd += int64(r.Computed + r.Scheduled)
+		}
+		prefill = nil
+	}
+	for _, r := range prefill {
 		n, c := int64(r.Scheduled), int64(r.Computed)
 		if n <= g.reorder && !eagerMHA {
 			bd, td, sd = bd+1, td+n, sd+c+n

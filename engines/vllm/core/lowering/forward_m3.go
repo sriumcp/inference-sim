@@ -14,11 +14,27 @@ import (
 // mxfp8Format is e4m3 with an e8m0 scale per 32 elements.
 var mxfp8Format = units.QuantFormat{PayloadBits: 8, ScaleBits: 8, BlockElements: 32}
 
-// m3EagerAttention is one MiniMax-M3 layer's Python work at its eager break in a piecewise step (nvidia/model.py
-// _run_attention@4080263b): the indexer module, its CuTe DSL score call and sparse_topk_select, and the implementation's
-// forward with two Triton launches (common/ops/sparse_attn.py minimax_m3_sparse_attn_decode).
-var m3EagerAttention = ehSum(plan.HostCount{Frames: 7}, ehMod, ehV(15), plan.HostCount{Ops: 1, Views: 10, Frames: 12},
-	plan.HostCount{Ops: 1, Views: 8, Frames: 8}, plan.HostCount{Views: 12, Frames: 4}, ehTri, ehTri)
+// m3EagerAttention is one MiniMax-M3 layer's Python work at its eager break in a step of decodes (nvidia/model.py
+// _run_attention@4080263b): m3Break, and m3BreakDecode, the CuTe DSL score call and the implementation's two Triton
+// launches (common/ops/sparse_attn.py minimax_m3_sparse_attn_decode). m3Break runs whatever the rows: the indexer module,
+// sparse_topk_select and the implementation's forward.
+var (
+	m3EagerAttention = m3Break.Add(m3BreakDecode)
+	m3Break          = ehSum(plan.HostCount{Frames: 7}, ehMod, ehV(15), plan.HostCount{Ops: 1, Views: 8, Frames: 8}, plan.HostCount{Views: 12, Frames: 4})
+	m3BreakDecode    = ehSum(plan.HostCount{Ops: 1, Views: 10, Frames: 12}, ehTri, ehTri)
+)
+
+// m3BreakPrefill is what a step with prefill rows runs at the break beyond m3Break (nvidia/indexer_msa.py and
+// sparse_attention_msa.py forward@4080263b, and MSA@890aaa1a python/fmha_sm100): the score call _fmha_sm100, build_k2q_csr,
+// which checks its inputs, allocates 6 tensors and launches 5 kernels, and sparse_atten_func, which checks them again,
+// allocates 3 and launches the attention and the combine. m3BreakPrefillV024 is v0.24.0's (@93d8f834, MSA@fee78315), whose
+// top-k is a Triton kernel. Counted by running that Python on a CPU, the compiled launches replaced: 18 operations, 241
+// metadata reads and views and 172 frames a layer with one prefill, less m3Break; the same for 1, 2 or 4 key-value heads and
+// for 1 or 8 prompts. No line of a layer waits for the device: the step's two device-to-host copies are in the metadata builder.
+var (
+	m3BreakPrefill     = plan.HostCount{Ops: 17, Views: 206, Frames: 150}
+	m3BreakPrefillV024 = plan.HostCount{Ops: 18, Views: 223, Frames: 147}
+)
 
 // m3EagerHost is a layer's other Python work in a step outside its CUDA graphs: the four linears (the shared expert's two
 // among them), the fused normalization, rotary and cache insert, the experts, the activation and the two all-reduces.
@@ -68,6 +84,13 @@ func minimaxM3Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		entry(i, plan.RoleBlockSparseAttention, rowTritonEW, plan.PrimitiveShape{M: buffer, K: key, Heads: hq, KVHeads: hk, HeadDim: d,
 			Window: m3TopKBlocks, Dtype: cacheDtype}, false, false)
 		f.eagerAttention = &m3EagerAttention
+		if l := f.last(); l != nil && f.eagerMin > 0 {
+			prefill := m3BreakPrefill
+			if old {
+				prefill = m3BreakPrefillV024
+			}
+			l.EagerHost = []plan.HostTerm{{Count: m3Break}, {Count: m3BreakDecode, Decode: true}, {Count: prefill, Prefill: true}}
+		}
 	} else {
 		w := (hq + 2*hk) * d
 		entry(i, plan.RoleLinear, rowCuteDSLLinear, plan.PrimitiveShape{N: w, K: H, Format: mxfp8Format}, false, false)
@@ -130,7 +153,7 @@ func m3Experts(f *forwardBuilder, i int, kind *model.LayerKind, ex *model.Node) 
 		// InferenceX's servers name the monolithic class at 93d8f834 and the modular one at 4080263b and 5e35a6fe.
 		heads |= separateSelection
 	}
-	format := fp8BlockMoEFormat // the TRT-LLM kernels take either fp8 scale layout; the tensor cores run the same instruction
+	format := mxfp8Format // the TRT-LLM kernels tell it from fp32 block scales (Fp8QuantizationType.MxFp8)
 	if ex.WeightDType == model.DTypeNVFP4 {
 		format = nvfp4Format
 	}

@@ -7,7 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/env"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	latencykernel "github.com/inference-sim/inference-sim/substrate/kernel"
 )
 
@@ -68,5 +72,65 @@ func TestAnOlderIndexerCostsALaunchMoreALayer(t *testing.T) {
 	}
 	if x := extraDecode(t, file, "v0.5.12")(4); x != 0 {
 		t.Errorf("v0.5.12: %v ms beyond the pin", x)
+	}
+}
+
+// openSGLangRelease opens scenario file's pool in this process as the engine factory does, under release build ("" the pin).
+func openSGLangRelease(t *testing.T, file, build string) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(sglLayeredDir, file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(b)
+	if build != "" {
+		doc = strings.Replace(doc, "engine: {trust", "engine: {"+sglangBuildKey+": "+build+", trust", 1)
+	}
+	path := filepath.Join(t.TempDir(), file)
+	if err := os.WriteFile(path, []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	catalogOverlays, registryOverlays = []string{blackwellCatalog}, []string{blackwellTheta}
+	defer func() { catalogOverlays, registryOverlays = nil, nil }()
+	data, err := runData()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sglangKernels.reset()
+	t.Cleanup(sglangKernels.reset)
+	spec := engine.Spec{Kind: engineKindSGLang, UpstreamVersion: "1.0.0+c4af57ff93f3", Roots: contractRoots(path), Seed: 1}
+	if _, err := (sglangHost{data: data}).Open(spec); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// GIVEN a prompt a server has already seen WHEN its host work is priced again THEN the pin
+// charges it less the second time, because it caches each message's tokens, and releases up to v0.5.22 charge it the same.
+func TestAnOlderFrontendTokenizesAConversationAgain(t *testing.T) {
+	prompt := make([]int32, 4000)
+	for i := range prompt {
+		prompt[i] = int32(i % 997)
+	}
+	starts := []int32{0, 3000}
+	again := func(build string) (first, second time.Duration) {
+		openSGLangRelease(t, "qwen3.5-nvfp4-b200-tp2-sglang.yaml", build)
+		host := sglangHostEnvironment(nil, 0).(env.PromptDemander)
+		ask := func() time.Duration {
+			h, err := host.PromptHostDemand(plan.PoolPlan{}, prompt, starts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return h.Service
+		}
+		return ask(), ask()
+	}
+	first, second := again("")
+	if second >= first {
+		t.Errorf("the pin tokenizes a repeated prompt for %v after %v", second, first)
+	}
+	for _, build := range []string{"v0.5.21", "v0.5.22"} {
+		if a, b := again(build); a != first || b != first {
+			t.Errorf("%s: %v then %v, want %v each time", build, a, b, first)
+		}
 	}
 }

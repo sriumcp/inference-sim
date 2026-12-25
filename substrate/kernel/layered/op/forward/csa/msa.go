@@ -24,7 +24,8 @@ const keyBlock = 128
 const ScoreBuffer = 1
 
 // blockSparse (RoleBlockSparseAttention). Shape: Heads the query heads, KVHeads the key-value heads, HeadDim, Window the
-// blocks a token reads, Dtype the cache's, K the bytes of a cached index key. Outside a full graph its Python work goes on the step's host channel.
+// blocks a token reads, Dtype the cache's, K the bytes of a cached index key. Outside a full graph its Python work goes on the step's host channel: the entry's EagerHost
+// terms, whose prefill and decode rows are those of the kernels below, or the plan's EagerAttention where it states none.
 func blockSparse(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
 	hq, hk, d, top := int64(l.Shape.Heads), int64(l.Shape.KVHeads), int64(l.Shape.HeadDim), int64(l.Shape.Window)
 	size := int64(l.Shape.Dtype.Bits() / 8)
@@ -34,12 +35,21 @@ func blockSparse(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op
 			l.Layer, hq, hk, d, top, l.Shape.Dtype, key)
 	}
 	r, g := o.Row(l), attnGraph(l, s.Launch)
+	reqs, rows, ctx, sp, lists := blockRows(s, top)
 	if g == 0 {
 		h, err := row(o, engineHost)
 		if err != nil {
 			return dst, err
 		}
-		e := &o.Plan.HostActions.EagerAttention
+		e := o.Plan.HostActions.EagerAttention
+		if len(l.EagerHost) > 0 {
+			for _, t := range l.EagerHost {
+				if t.MinTokens != 0 || t.MaxTokens != 0 { // blockSparseKey does not hold the step's padded tokens
+					return dst, fmt.Errorf("layer 5 (operators): block-sparse attention entry (layer %d): a host term bounded by tokens", l.Layer)
+				}
+			}
+			e = eagerCount(l, 0, Geometry{Bd: rows, Bp: lists})
+		}
 		var host op.Problem
 		host.Row = h
 		host.Desc = dispatch.ProblemDesc{Kind: dispatch.ProblemNone, Shape: motif.Shape{M: int64(math.Round(e.Ops)), HostViews: int64(math.Round(e.Views)),
@@ -54,7 +64,6 @@ func blockSparse(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op
 		p.N, p.Flags = hk, g|form
 		dst = append(dst, tagged(r, dispatch.ProblemAttention, k, p))
 	}
-	reqs, rows, ctx, sp, lists := blockRows(s, top)
 	bd := rows // the decode kernels give each row a program of its own; a request's rows share its cached keys
 	if bd > 0 {
 		run(mcsa.KernelBlockScoreDecode, motif.Shape{M: bd, K: ctx * rows / reqs, Batch: ctx * key})
@@ -99,5 +108,5 @@ func blockSparseKey(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.C
 }
 
 func init() {
-	forward.RegisterRole(plan.RoleBlockSparseAttention, forward.Role{Context: blockSparse, Class: classOf, Key: blockSparseKey})
+	forward.RegisterRole(plan.RoleBlockSparseAttention, forward.Role{Context: blockSparse, Class: eagerClass, Key: blockSparseKey})
 }

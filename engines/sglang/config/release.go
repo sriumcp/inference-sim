@@ -33,18 +33,31 @@ type Release struct {
 	// queries' scale and one with the softmax scale (layers/attention/nsa/nsa_indexer.py:1138@v0.5.11); v0.5.12 compiles them
 	// into one (_apply_q_scale_and_softmax_scale).
 	SplitIndexScale bool
+	// WholePromptTokenizer: the frontend tokenizes the whole prompt of every request, a conversation's earlier messages
+	// included. v0.5.23 caches each message's tokens (parallel_prompt_encode.py).
+	WholePromptTokenizer bool
+	// TritonDraftExperts: a drafter whose target runs its experts on FlashInfer's TRT-LLM kernels gets the runner "auto"
+	// (server_args.py _handle_speculative_decoding, "avoid using trtllm_moe for speculative decoding", v0.5.8 to v0.5.11),
+	// which is Triton's without an all-to-all (layers/quantization/fp8.py create_moe_runner); v0.5.12 gives it the target's.
+	TritonDraftExperts bool
 }
 
 var releases = map[string]Release{
-	"v0.5.9":  {SplitDeltaNet: true, NoGemmaFusion: true, SlowMaskedVerify: true, WideDeepGEMM: true, SplitIndexScale: true},
-	"v0.5.10": {SlowMaskedVerify: true, WideDeepGEMM: true, SplitIndexScale: true},
-	"v0.5.11": {SlowMaskedVerify: true, WideDeepGEMM: true, SplitIndexScale: true},
-	"v0.5.12": {SlowMaskedVerify: true},
-	"v0.5.13": {SlowMaskedVerify: true},
-	"v0.5.14": {SlowMaskedVerify: true},
-	"v0.5.15": {SlowMaskedVerify: true},
-	"v0.5.16": {SlowMaskedVerify: true},
-	"v0.5.17": {SlowMaskedVerify: true},
+	"v0.5.8":  {SplitDeltaNet: true, NoGemmaFusion: true, SlowMaskedVerify: true, WideDeepGEMM: true, SplitIndexScale: true, WholePromptTokenizer: true, TritonDraftExperts: true},
+	"v0.5.9":  {SplitDeltaNet: true, NoGemmaFusion: true, SlowMaskedVerify: true, WideDeepGEMM: true, SplitIndexScale: true, WholePromptTokenizer: true, TritonDraftExperts: true},
+	"v0.5.10": {SlowMaskedVerify: true, WideDeepGEMM: true, SplitIndexScale: true, WholePromptTokenizer: true, TritonDraftExperts: true},
+	"v0.5.11": {SlowMaskedVerify: true, WideDeepGEMM: true, SplitIndexScale: true, WholePromptTokenizer: true, TritonDraftExperts: true},
+	"v0.5.12": {SlowMaskedVerify: true, WholePromptTokenizer: true},
+	"v0.5.13": {SlowMaskedVerify: true, WholePromptTokenizer: true},
+	"v0.5.14": {SlowMaskedVerify: true, WholePromptTokenizer: true},
+	"v0.5.15": {SlowMaskedVerify: true, WholePromptTokenizer: true},
+	"v0.5.16": {SlowMaskedVerify: true, WholePromptTokenizer: true},
+	"v0.5.17": {SlowMaskedVerify: true, WholePromptTokenizer: true},
+	"v0.5.18": {WholePromptTokenizer: true},
+	"v0.5.19": {WholePromptTokenizer: true},
+	"v0.5.20": {WholePromptTokenizer: true},
+	"v0.5.21": {WholePromptTokenizer: true},
+	"v0.5.22": {WholePromptTokenizer: true},
 }
 
 // ReleaseOf is the named release's differences.
