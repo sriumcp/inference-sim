@@ -37,6 +37,10 @@ type Release struct {
 	// queries' scale and one with the softmax scale (layers/attention/nsa/nsa_indexer.py:1138@v0.5.11); v0.5.12 compiles them
 	// into one (_apply_q_scale_and_softmax_scale).
 	SplitIndexScale bool
+	// NoWholeGLMPrefill: on Blackwell a GLM-5 prefill reads the chosen cache rows however short its requests are
+	// (SGLANG_NSA_PREFILL_DENSE_ATTN_KV_LEN_THRESHOLD set to 0, server_args.py:1516@v0.5.10, :1796@v0.5.12); v0.5.13 sets the
+	// threshold to the model's index_topk there as elsewhere (server_args.py:1857@v0.5.13).
+	NoWholeGLMPrefill bool
 	// SplitQueryKeyNorm: Qwen3.5's attention normalizes the query, normalizes the key, then rotates both and splits the gate,
 	// in three launches; v0.5.15 does it in one (fused_qk_gemma_rmsnorm_rope_gate, models/qwen3_5.py forward_prepare_cuda_fused).
 	SplitQueryKeyNorm bool
@@ -77,9 +81,9 @@ type Release struct {
 var releases = map[string]Release{
 	"v0.5.8":  beforeV15(Release{SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, IndexedStateCommit: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
 	"v0.5.9":  beforeV15(Release{SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, IndexedStateCommit: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
-	"v0.5.10": beforeV15(Release{SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
-	"v0.5.11": beforeV15(Release{SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
-	"v0.5.12": beforeV15(Release{SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true}),
+	"v0.5.10": beforeV15(Release{SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true, NoWholeGLMPrefill: true}),
+	"v0.5.11": beforeV15(Release{SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true, NoWholeGLMPrefill: true}),
+	"v0.5.12": beforeV15(Release{SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, NoWholeGLMPrefill: true}),
 	"v0.5.13": beforeV15(Release{UncapturedDraftExtend: true}),
 	"v0.5.14": beforeV15(Release{}),
 	"v0.5.15": beforeV19(Release{SlowMaskedVerify: true, NoFlashInferPrefill: true}),

@@ -20,10 +20,11 @@ import (
 // sparse is plan.RoleDSAAttention: the latent attention that reads at most Shape.Window chosen cache rows a token.
 //
 // On FlashInfer's generated kernel (SGLang v0.5.12 nsa_backend.py _forward_trtllm :2052-2176) a prefill hands every token
-// to the kernel as a request of its own, so no row runs multi-head and nothing is concatenated. On compute capability 9
-// over a bf16 cache (:1741-1746 of server_args.py) a decode runs FlashAttention over the chosen rows (_forward_fa3) and a
-// prefill FlashMLA's sparse kernel (_forward_flashmla_sparse), unless every request's rows are few enough to attend whole,
-// which runs multi-head (set_nsa_prefill_impl, _forward_standard_mha).
+// to the kernel as a request of its own, unless it is eager and every request's rows are few enough to attend whole
+// (set_nsa_prefill_impl :2200-2232), which runs multi-head on the generated prefill kernel. On compute capability 9
+// over a bf16 cache (:1741-1746 of server_args.py) a decode runs FlashAttention over the chosen rows (_forward_fa3), on 10
+// where the launch names it the generated kernel, and a
+// prefill FlashMLA's sparse kernel (_forward_flashmla_sparse), unless it attends whole (_forward_standard_mha).
 //
 // On SGLang's TileLang kernel (dsa_backend.py _forward_tilelang@c4af57ff) decodes, verifies and prefills all run it, on
 // the queries joined with their empty rotary part, and on an index list filled up to whole blocks: a pooled index adds the
@@ -36,7 +37,9 @@ func sparse(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Prob
 	}
 	generated, tile := o.Stands(l, TRTRow.Library, TRTRow.Variant), o.Stands(l, TileLang[0], TileLang[1])
 	bd, mean, sp := csa.Paged(s, g.reorder)
-	if !generated && (!tile || bd == 0 && s.Launch == plan.LaunchEager) && sp.Tokens > 0 && sp.Longest <= g.reorder && l.Shape.Format.PayloadBits > 0 {
+	// A captured prefill never attends whole: its graph cannot branch on the lengths.
+	whole := s.Launch != plan.LaunchPiecewise && (!generated && !tile || bd == 0 && s.Launch == plan.LaunchEager)
+	if whole && sp.Tokens > 0 && sp.Longest <= g.reorder && l.Shape.Format.PayloadBits > 0 {
 		return attention(o, l, s, true, dst)
 	}
 	cb, err := rowOf(o, Cublas)
@@ -60,7 +63,8 @@ func sparse(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Prob
 		dst = append(dst, attn(o.Row(l), motif.Shape{Batch: bd, M: 1, K: ctx, N: g.lat, Groups: g.hl<<16 | 1, In: l.Shape.Dtype,
 			Flags: gf | mm.FlagAbsorbed | uint32(g.rope)<<mm.DimShift}))
 	}
-	if read := float64(sp.Read) / float64(max(sp.Tokens, 1)); sp.Tokens > 0 && generated {
+	_, split := o.RowOK(FlashMLA[0], FlashMLA[1])
+	if read := float64(sp.Read) / float64(max(sp.Tokens, 1)); sp.Tokens > 0 && generated && !split {
 		dst = append(dst, chosen(o.Row(l), dispatch.ProblemReduction, mcsa.KernelTRTSparse,
 			motif.Shape{M: sp.Tokens, N: g.hl, Batch: mcsa.Bits(read), Flags: gf}))
 	} else if sp.Tokens > 0 {

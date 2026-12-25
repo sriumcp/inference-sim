@@ -49,7 +49,8 @@ const sglangMLAPrefillGraph = 2048
 //     --cuda-graph-backend-prefill=disabled (server_args.py:6398-6405@v0.5.14);
 //   - no flag, for a multimodal model: _handle_piecewise_cuda_graph's rule 8 turns the graph off
 //     (server_args.py:1331@v0.5.12, :3021-3025@v0.5.14). v0.5.16 exempts Qwen3.5
-//     (multimodal_breakable_cuda_graph_supported_model_archs, configs/model_config.py:1785-1788@v0.5.16).
+//     (multimodal_breakable_cuda_graph_supported_model_archs, configs/model_config.py:1785-1788@v0.5.16);
+//   - no flag, for GLM-5, which v0.5.13 took off the list of models without the graph.
 //
 // Where the graph stays on, a latent-attention model captures prefills of at most sglangMLAPrefillGraph tokens in those releases
 // (server_args.py:1514-1521@v0.5.12), where the pin's default follows the chunk.
@@ -69,7 +70,9 @@ func (c *scoreCell) sglangPrefillGraphDisabled(fs []runFact, src string) []runFa
 		switch {
 		case strings.HasPrefix(c.Model, "qwen3.5"):
 			out = append(out, runFact{Key: field, Value: "disabled", Source: src + " (multimodal model, server_args.py:3021-3025@v0.5.14)"})
-		case strings.HasPrefix(c.Model, "deepseek-r1") && !sized:
+		case strings.HasPrefix(c.Model, "glm-5") && !strings.HasPrefix(c.Model, "glm-5.") && patch < 13:
+			out = append(out, runFact{Key: field, Value: "disabled", Source: src + " (GlmMoeDsaForCausalLM in piecewise_cuda_graph_disabled_model_archs, configs/model_config.py:1558@v0.5.12)"})
+		case (strings.HasPrefix(c.Model, "deepseek-r1") || strings.HasPrefix(c.Model, "glm-5") && !strings.HasPrefix(c.Model, "glm-5.")) && !sized:
 			out = append(out, runFact{Key: size, Value: sglangMLAPrefillGraph, Source: src + " (MLA backend, server_args.py:1514-1521@v0.5.12)"})
 		}
 	}

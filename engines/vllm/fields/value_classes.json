@@ -21282,6 +21282,7 @@
      "flashinfer-0.6.8",
      "gpt-oss-v0.16",
      "kimi-k2-v0.16",
+     "llama-v0.16",
      "minimax-m2-v0.16",
      "minimax-m2-v0.20",
      "minimax-m2-v0.22",
@@ -21299,6 +21300,7 @@
      "flashinfer-0.6.8",
      "gpt-oss-v0.16",
      "kimi-k2-v0.16",
+     "llama-v0.16",
      "minimax-m2-v0.16",
      "minimax-m2-v0.20",
      "minimax-m2-v0.22",
@@ -21321,6 +21323,7 @@
        "flashinfer-0.6.8",
        "gpt-oss-v0.16",
        "kimi-k2-v0.16",
+       "llama-v0.16",
        "minimax-m2-v0.16",
        "minimax-m2-v0.20",
        "minimax-m2-v0.22",
@@ -21347,6 +21350,7 @@
      "flashinfer-0.6.8",
      "gpt-oss-v0.16",
      "kimi-k2-v0.16",
+     "llama-v0.16",
      "minimax-m2-v0.16",
      "minimax-m2-v0.20",
      "minimax-m2-v0.22",
@@ -21383,6 +21387,11 @@
      },
      {
       "value": "kimi-k2-v0.16",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
+      "value": "llama-v0.16",
       "trace": "core/engineconfig/builds_test.go",
       "reviewed": true
      },
