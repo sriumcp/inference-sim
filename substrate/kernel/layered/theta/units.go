@@ -3,7 +3,7 @@
 package theta
 
 // This file is the layered core's one allowlisted units file (the P1 test in
-// substrate/kernel/layered/architecture_test.go): the only place on the pricing path where a
+// internal/repocheck/layered_rules_test.go): the only place on the pricing path where a
 // numeric constant may meet a price, and only as a declared unit conversion. Every other float
 // constant on the pricing path is refused.
 

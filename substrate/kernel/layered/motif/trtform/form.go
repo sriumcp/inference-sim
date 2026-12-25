@@ -7,7 +7,7 @@
 // decides at run time.
 //
 // It is a file on the pricing path where a numeric constant may appear (the P1 test's allowlist,
-// substrate/kernel/layered/architecture_test.go). None is a time: each is a count of SM clocks, of dependent round
+// internal/repocheck/layered_rules_test.go). None is a time: each is a count of SM clocks, of dependent round
 // trips or of bytes per byte, which θ and the chip's clock price. They are variables, so a use site holds no constant;
 // nothing assigns them.
 package trtform
