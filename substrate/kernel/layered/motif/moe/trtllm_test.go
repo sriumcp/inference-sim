@@ -89,3 +89,32 @@ func TestTRTBlockScaledFP8CostsItsTokenRows(t *testing.T) {
 		t.Errorf("one token costs %g clocks, 4096 cost %g", one, full)
 	}
 }
+
+// GIVEN MXFP8 experts, NVFP4 experts and block-scaled fp8 experts on the same batch WHEN each is costed
+// THEN MXFP8 costs more SM clocks than NVFP4, whose elements are half as large, and fewer than fp8 with a scale per block,
+// which the kernel itself applies; and the MXFP8 weights are 33/32 of the block-scaled ones' payload bytes.
+func TestMXFP8ExpertsLieBetweenNVFP4AndBlockScaledFP8(t *testing.T) {
+	cost := func(tokens int64, d plan.Dtype, flags uint32) (clocks, weights float64) {
+		s := motif.Shape{M: tokens, N: 768, K: 6144, Batch: 4, Groups: 128, In: d, Out: d, Flags: flags}
+		w, err := TRTLLM(facts.Instance{Tile: [3]uint16{128, 64, 256}}, s, motif.Load{}, facts.KernelFacts{}, &motif.Env{SMs: 148}, nil)
+		if err != nil || len(w) != 4 {
+			t.Fatalf("%d launches, %v", len(w), err)
+		}
+		for _, g := range w[1:3] {
+			clocks += g.Clocks * g.Units
+			weights += g.HBM
+		}
+		return clocks, weights
+	}
+	for _, tokens := range []int64{16, 256, 8192} {
+		nv, _ := cost(tokens, plan.DtypeNVFP4, 0)
+		mx, mxBytes := cost(tokens, plan.DtypeFP8, FlagMicroscaled)
+		block, blockBytes := cost(tokens, plan.DtypeFP8, 0)
+		if !(nv < mx && mx < block) {
+			t.Errorf("%d tokens: NVFP4 %g, MXFP8 %g, block-scaled fp8 %g clocks", tokens, nv, mx, block)
+		}
+		if math.Abs(mxBytes/blockBytes-33.0/32) > 1e-12 {
+			t.Errorf("%d tokens: MXFP8 reads %g of the block-scaled weights' bytes, want 33/32", tokens, mxBytes/blockBytes)
+		}
+	}
+}

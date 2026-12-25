@@ -47,6 +47,10 @@ const FlagLibrary36 uint32 = 1 << 15
 // step (vLLM before v0.22.0); without it they run at the tensor pipe's.
 const FlagStepRate uint32 = 1 << 17
 
+// FlagMicroscaled marks fp8 weights and activations with an 8-bit scale per 32 elements (MXFP8), which the tensor cores
+// apply themselves. Without it fp8 weights have one fp32 scale per block, which the kernel applies.
+const FlagMicroscaled uint32 = 1 << 18
+
 // FlagRebuild marks the routing of vLLM v0.20 and v0.21, which takes triton_kernels' top-k and then makes its routing data
 // again: casts of the ids, a new bitmatrix and its column sums and sort (make_routing_data).
 const FlagRebuild uint32 = 1 << 16

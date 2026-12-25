@@ -859,6 +859,12 @@ After opening; nothing here is fitted to a run.
    vLLM; B200, B300, H200) BLIS's median TTFT rises by 0 to 1% in 14 and by 1.1 to 23.5% in six, those at 8K prompts or on B300; TPOT rises by at most 5.6%, ITL does not move.
    The layered core is identical on the same 20. The BLIS numbers it touches are those of these two model families computed from that commit on: the 379 such setups of set P (BLIS was fixed at 099b03c2), the
    37 Kimi-K2.5 rows of amendment II, and the results after opening. Sets N, AG to AGD, H100 and the Blackwell sets were frozen before it. The blind BLIS numbers stay as reported; the rerun is reported beside them.
+12. **MiniMax-M3's MXFP8 experts ran on the wrong kernel's price.** MXFP8 has an 8-bit scale per 32 elements. vLLM passes it to FlashInfer as `Fp8QuantizationType.MxFp8`
+   (`trtllm_fp8_moe.py:338@3b3ffc97`), not as the DeepSeek layout with an fp32 scale per block, and the tensor cores apply its scales themselves. The lowering treated both as one kernel, so item 8's refit
+   of the block kernel moved MiniMax-M3's 115 MXFP8 runs too. No public row times MXFP8 experts. They are now priced by NVFP4's form with half the depth per step: a step then moves
+   the same bytes and takes the tensor cores as long. No constant is fitted. A first form, which took the steps of MXFP4 weights under MXFP8 activations, was tried on 22 of
+   the runs and dropped because its weights move half the bytes; both forms were chosen after these runs were opened. Median
+   TTFT/ITL/TPOT/throughput error on the 115 runs: 19.0/10.4/10.3/8.1% before, 13.6/6.6/5.2/4.7% after.
 
 ## Amendment UU (2026-12-25): a second blind test on the corrected version (set U), declared before the freeze
 

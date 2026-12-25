@@ -94,11 +94,14 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 		in, out = plan.DtypeINT4, plan.DtypeBF16 // TrtLlmMxint4ExpertsMonolithic (trtllm_mxint4_moe.py@3b3ffc97)
 	} else if l.Shape.Format == bf16Weight {
 		in, out = plan.DtypeBF16, plan.DtypeBF16 // flashinfer trtllm_bf16_moe
-	} else if l.Shape.Format != FP8Block128 {
+	} else if l.Shape.Format != FP8Block128 && l.Shape.Format != MXFP8 {
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): weight format %+v has no TRT-LLM lowering", l.Layer, l.Shape.Format)
 	}
 	s := motif.Shape{M: t, N: n, K: h, Batch: k, Groups: e, In: in, Out: out, Flags: g,
 		Alike: min(int64(c.GroupAlikeTokens), t), Spread: int64(l.Shape.Spread)}
+	if l.Shape.Format == MXFP8 {
+		s.Flags |= mm.FlagMicroscaled // Fp8QuantizationType.MxFp8 (trtllm_fp8_moe.py@3b3ffc97)
+	}
 	if in == plan.DtypeMXFP4 && l.Shape.KVHeads <= 1 && l.Shape.Heads&TRTStepRate != 0 {
 		s.Flags |= mm.FlagStepRate
 	}
@@ -145,7 +148,7 @@ func modular(o *forward.Lowerer, l *plan.LoweredLayer, t, k, h, e int64, g uint3
 		dst = append(dst, stream(rEw, rows, rows*(id+weight), rows*id, 3, 0, g))
 	}
 	dst = append(dst, experts)
-	if l.Shape.Format == FP8Block128 {
+	if l.Shape.Format == FP8Block128 || l.Shape.Format == MXFP8 {
 		dst = append(dst, stream(rEw, m*h, m*h*bf16, m*h*bf16, 0, 0, g))
 	}
 	return dst, nil
@@ -165,6 +168,9 @@ type Row struct{ Library, Variant string }
 
 // MXFP4 is the stored format the role lowers: 4-bit payload, an 8-bit scale per 32 elements.
 var MXFP4 = units.QuantFormat{PayloadBits: 4, ScaleBits: 8, BlockElements: 32}
+
+// MXFP8 is e4m3 with an 8-bit scale per 32 elements.
+var MXFP8 = units.QuantFormat{PayloadBits: 8, ScaleBits: 8, BlockElements: 32}
 
 // NVFP4 is the 4-bit format with an e4m3 scale per 16 elements, whose activations are NVFP4 too.
 var NVFP4 = units.QuantFormat{PayloadBits: 4, ScaleBits: 8, BlockElements: 16}

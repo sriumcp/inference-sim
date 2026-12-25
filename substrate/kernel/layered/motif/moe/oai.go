@@ -59,13 +59,20 @@ func TKReduce(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts
 	return append(dst, ew(t*h, t*k*h*bf16, t*h*bf16, k, 0, motifs.Graph(&s))), nil
 }
 
+const mxBlock, nvBlock, mxScaleBits, bitsPerByte = 32, 16, 8, 8
+
+// microscaledBytes is the bytes an element of an MX format takes, num/den: its payload d and an 8-bit scale per 32 elements.
+func microscaledBytes(d plan.Dtype) (num, den int64) {
+	return int64(d.Bits())*mxBlock + mxScaleBits, bitsPerByte * mxBlock
+}
+
 // weightBytes is a weight format's bytes per element as num/den: the payload bits and the block
 // scale per block (MXFP4: 4-bit E2M1 and one 8-bit E8M0 scale per 32, 0.5 + 1/32 bytes).
 func weightBytes(d plan.Dtype) (num, den int64, err error) {
-	const mxBlock, nvBlock, mxScaleBits, bitsPerByte = 32, 16, 8, 8
 	switch d {
 	case plan.DtypeMXFP4:
-		return int64(d.Bits())*mxBlock + mxScaleBits, bitsPerByte * mxBlock, nil
+		num, den = microscaledBytes(d)
+		return num, den, nil
 	case plan.DtypeNVFP4: // an e4m3 scale per 16 elements
 		return int64(d.Bits())*nvBlock + mxScaleBits, bitsPerByte * nvBlock, nil
 	case plan.DtypeINT4: // a bf16 scale per 32 elements
