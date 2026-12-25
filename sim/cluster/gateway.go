@@ -116,6 +116,13 @@ type GatewayHost interface {
 	Abort(err error)
 }
 
+// FixedPoolHost is implemented by a GatewayHost that can say whether its pool is fixed.
+type FixedPoolHost interface {
+	// FixedPool is whether no instance can join the run after its start and nothing but the
+	// gateway reads the gateway's state: no autoscaler, no node pools, no hosted plugins.
+	FixedPool() bool
+}
+
 // GatewayHoldHorizon is implemented by a gateway whose held requests can be released by its own
 // timers (client deadlines, queue-wait budgets). HeldUntil is the latest time any of them can
 // still be released that way, given that nothing but those timers has happened since since; until

@@ -341,7 +341,7 @@ func (s *Scheduler) matchKVCache(r *Req, tokenIDs []int64, maxPrefix *int, cowMa
 		toks = toks[:*maxPrefix]
 	}
 	res := s.tree.MatchPrefix(cache.MatchPrefixParams{
-		Key: cache.Key{Tokens: slices.Clone(toks), ExtraKey: r.C.ExtraKey, CacheSalt: r.C.CacheSalt}, CowMamba: cowMamba, Req: &r.C})
+		Key: cache.Key{Tokens: slices.Clip(toks), ExtraKey: r.C.ExtraKey, CacheSalt: r.C.CacheSalt}, CowMamba: cowMamba, Req: &r.C})
 	r.C.PrefixLen = res.DevicePrefixLen
 	last := res.LastDeviceNode
 	r.C.LastNode = &last

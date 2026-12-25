@@ -12,6 +12,7 @@ import (
 	"maps"
 	"math"
 	"math/rand"
+	"slices"
 	"sort"
 	"strings"
 
@@ -1122,7 +1123,7 @@ func (e *driverStepEnd) run(d *EngineDriver) {
 		panic(fmt.Sprintf("engine driver: a step ended at %d with no batch in flight", e.at))
 	}
 	fb := d.inFlight[0]
-	d.inFlight = d.inFlight[1:]
+	d.inFlight = slices.Delete(d.inFlight, 0, 1)
 	res, err := d.completeBatch(fb, d.outcome(fb), e.at)
 	if err != nil {
 		if d.engineRefused(err, e.at) {

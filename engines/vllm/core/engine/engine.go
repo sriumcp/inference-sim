@@ -15,6 +15,7 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/inference-sim/inference-sim/engines/vllm/core/sched"
 )
@@ -283,7 +284,7 @@ func (c *Core) StepBegin() (res StepResult, block bool) {
 // applies its output (update_from_output, engine/core.py:855-871@3b3ffc97).
 func (c *Core) StepEnd(res StepResult) StepResult {
 	b := c.queue[0]
-	c.queue = c.queue[1:]
+	c.queue = slices.Delete(c.queue, 0, 1)
 	res.Processed = &b
 	res.Finished = c.process(b)
 	return res
@@ -331,7 +332,7 @@ func (c *Core) Complete(b Batch) []sched.Finished {
 	if len(c.queue) == 0 || c.queue[0].ID != b.ID {
 		panic(fmt.Sprintf("engine: batch %d completed out of order", b.ID))
 	}
-	c.queue = c.queue[1:]
+	c.queue = slices.Delete(c.queue, 0, 1)
 	return c.process(b)
 }
 
