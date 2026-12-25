@@ -321,7 +321,7 @@ func CheckMixedPriceIsAFunctionOfTheStep(t T, name string, k, apart Priced, m Mi
 		}
 		seen[want[i].Overlap] = true
 	}
-	if len(seen) < len(bs)/2 {
+	if len(seen) < len(bs)/4 { // an engine that pads prompts to capture sizes repeats prices
 		t.Errorf("%s: %d prices over %d mixed steps; the law is vacuous", name, len(seen), len(bs))
 	}
 }
