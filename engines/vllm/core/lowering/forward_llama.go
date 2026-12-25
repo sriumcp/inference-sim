@@ -4,7 +4,8 @@
 //
 //   - linears: ModelOpt FP8 states one weight scale and one static activation scale per layer
 //     (quantization/modelopt.py ModelOptFp8LinearMethod). Fp8LinearOp takes CUTLASS scaled_mm on Hopper and
-//     FlashInfer's generated fp8 GEMM on compute capability 10 (utils/w8a8_utils.py Fp8LinearOp). NVFP4
+//     FlashInfer's CUTLASS fp8 GEMM on compute capability 10 (utils/w8a8_utils.py Fp8LinearOp; bmm_fp8's "auto" is its first
+//     backend where nothing was tuned, flashinfer gemm.py fp8_gemm_sm100 at v0.3.0). NVFP4
 //     takes FlashInfer's scaled_fp4_mm behind a dynamic activation quantization (modelopt.py
 //     ModelOptNvFp4LinearMethod), priced as the CuTe DSL linear with its quantization inside;
 //   - the RMS norms, the SiLU gate and the static fp8 quantization are native under Inductor (no custom op or
@@ -30,9 +31,6 @@ import (
 
 	"github.com/inference-sim/inference-sim/engines/vllm/core/engineconfig"
 )
-
-// rowTRTLinear is FlashInfer's generated fp8 GEMM on compute capability 10 (flashinfer bmm_fp8).
-var rowTRTLinear = forwardRow{plan.PrimGEMM, "flashinfer", "trtllm_gen_bmm"}
 
 // A SiLU gate's CUDA-core and special-function operations per element: two conversions, the product with the
 // input and with the up projection; one exponential.
@@ -69,11 +67,8 @@ func llamaLayer(graphs plan.GraphPolicy) layerFunc {
 			return fmt.Errorf("layer 6 (engine lowering): Llama's NVFP4 linears are lowered on compute capability 10 only")
 		}
 		row, attention := rowScaledMM, rowFA3
-		switch {
-		case !fp8:
+		if !fp8 {
 			row = rowCuteDSLLinear
-		case blackwell:
-			row = rowTRTLinear
 		}
 		if blackwell {
 			attention, f.eagerAttention = rowTRTAttn, &hostEagerAttentionXQA // FlashInfer's split operations
