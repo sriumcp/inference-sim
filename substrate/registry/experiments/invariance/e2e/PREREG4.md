@@ -852,6 +852,13 @@ After opening; nothing here is fitted to a run.
 10. **A count changed without being declared.** Commit f25c6be9 (2026-12-25 00:10Z) cut the dependent waits of one sinkhorn round of the hyper-connection kernel from 4 to 1, and its message
    did not say so. It lowers a DeepSeek-V4-Pro step under vLLM by about 0.5 ms, and it was made after those runs were opened. Re-read from the source for this entry: a round stays inside one warp and
    has no block-wide barrier, only two reductions of four values by warp shuffles and two divisions, some 200 cycles, about one unit of `t_chain`. The count of 1 stays. A frozen-price test found the change.
+11. **The BLIS baseline undercharged DeepSeek-R1 and Kimi-K2.5 prefills.** An error of ours in the standard core, found by its own coverage test and present since commit 425c64bc
+   (2026-12-24 04:05Z), which gave dense latent attention a measured prefill form (`attention_prefill_*_mla`). The branch for sparse latent attention, which comes first, took these layers
+   too and counted the top-k records they do not have, so the terms per query head and per byte attended were never charged: a prefill paid the floor and the term per token only. A prefill in
+   the absorbed form lost its attention work the same way. BLIS's main branch has no such entries and is not affected. The branch now takes sparse layers only. On 20 of these setups (R1 on SGLang, K2.5 on
+   vLLM; B200, B300, H200) BLIS's median TTFT rises by 0 to 1% in 14 and by 1.1 to 23.5% in six, those at 8K prompts or on B300; TPOT rises by at most 5.6%, ITL does not move.
+   The layered core is identical on the same 20. The BLIS numbers it touches are those of these two model families computed from that commit on: the 379 such setups of set P (BLIS was fixed at 099b03c2), the
+   37 Kimi-K2.5 rows of amendment II, and the results after opening. Sets N, AG to AGD, H100 and the Blackwell sets were frozen before it. The blind BLIS numbers stay as reported; the rerun is reported beside them.
 
 ## Amendment UU (2026-12-25): a second blind test on the corrected version (set U), declared before the freeze
 

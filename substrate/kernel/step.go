@@ -880,8 +880,10 @@ func (k *Kernel) priceLayers(layers []price.PlannedLayer, fits [][]gemmFit, kv [
 				}
 			}
 			if pf, ok := k.attentionPrefillByKind[l.AttnKind]; ok && s.prefillRequests > 0 &&
-				sparsePrefillRecord(l, kv[i].perToken) > 0 {
-				// The kind's measured prefill form, over FlashMLA's block reads.
+				l.AttnKind != model.AttentionMLA && sparsePrefillRecord(l, kv[i].perToken) > 0 {
+				// The kind's measured prefill form, over FlashMLA's block reads. A dense latent layer
+				// reads no top-k records: its own form is the multi-head one below, and in the absorbed
+				// form it takes the part-wide pair.
 				read := sparsePrefillReadBytes(s.prefillChunks, l.AttnWindow, l.AttnIndexTopK,
 					l.AttnCompressRatio, sparsePrefillRecord(l, kv[i].perToken), heads)
 				attnSMSeconds += pf.seconds(float64(s.prefillRequests),
