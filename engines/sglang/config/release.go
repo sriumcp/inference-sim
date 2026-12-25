@@ -33,6 +33,21 @@ type Release struct {
 	// queries' scale and one with the softmax scale (layers/attention/nsa/nsa_indexer.py:1138@v0.5.11); v0.5.12 compiles them
 	// into one (_apply_q_scale_and_softmax_scale).
 	SplitIndexScale bool
+	// SplitQueryKeyNorm: Qwen3.5's attention normalizes the query, normalizes the key, then rotates both and splits the gate,
+	// in three launches; v0.5.15 does it in one (fused_qk_gemma_rmsnorm_rope_gate, models/qwen3_5.py forward_prepare_cuda_fused).
+	SplitQueryKeyNorm bool
+	// SplitDecodeConv: a gated delta net's decode splits its projections and then runs the convolution, in two launches;
+	// v0.5.19 does both in one (fused_qkvzba_causal_conv1d_update_contiguous, SGLANG_ENABLE_GDN_DECODE_FUSED_PROJ_CONV).
+	SplitDecodeConv bool
+	// NoFlashInferPrefill: a gated delta net's prefill never defaults to FlashInfer's chunked delta rule; v0.5.16 defaults
+	// to it on Blackwell for chunks of at most 8192 tokens (maybe_set_default_flashinfer_gdn_prefill, linear/gdn_backend.py).
+	NoFlashInferPrefill bool
+	// NoHopperFlashInferPrefill: that default is Blackwell's alone; v0.5.19 adds Hopper's, for an fp32 state and chunks of at
+	// most 32768 tokens (flashinfer_gdn_prefill_default).
+	NoHopperFlashInferPrefill bool
+	// NoBlackwellFlashInferVerify: FlashInfer's walk over a verify's tokens runs on Hopper alone, and Blackwell's verifies stay
+	// on Triton whatever the decode runs; v0.5.13 adds Blackwell's (supports_target_verify, linear/kernels/gdn_flashinfer.py).
+	NoBlackwellFlashInferVerify bool
 	// WholePromptTokenizer: the frontend tokenizes the whole prompt of every request, a conversation's earlier messages
 	// included. v0.5.23 caches each message's tokens (parallel_prompt_encode.py).
 	WholePromptTokenizer bool
@@ -43,21 +58,32 @@ type Release struct {
 }
 
 var releases = map[string]Release{
-	"v0.5.8":  {SplitDeltaNet: true, NoGemmaFusion: true, SlowMaskedVerify: true, WideDeepGEMM: true, SplitIndexScale: true, WholePromptTokenizer: true, TritonDraftExperts: true},
-	"v0.5.9":  {SplitDeltaNet: true, NoGemmaFusion: true, SlowMaskedVerify: true, WideDeepGEMM: true, SplitIndexScale: true, WholePromptTokenizer: true, TritonDraftExperts: true},
-	"v0.5.10": {SlowMaskedVerify: true, WideDeepGEMM: true, SplitIndexScale: true, WholePromptTokenizer: true, TritonDraftExperts: true},
-	"v0.5.11": {SlowMaskedVerify: true, WideDeepGEMM: true, SplitIndexScale: true, WholePromptTokenizer: true, TritonDraftExperts: true},
-	"v0.5.12": {SlowMaskedVerify: true, WholePromptTokenizer: true},
-	"v0.5.13": {SlowMaskedVerify: true, WholePromptTokenizer: true},
-	"v0.5.14": {SlowMaskedVerify: true, WholePromptTokenizer: true},
-	"v0.5.15": {SlowMaskedVerify: true, WholePromptTokenizer: true},
-	"v0.5.16": {SlowMaskedVerify: true, WholePromptTokenizer: true},
-	"v0.5.17": {SlowMaskedVerify: true, WholePromptTokenizer: true},
-	"v0.5.18": {WholePromptTokenizer: true},
+	"v0.5.8":  beforeV15(Release{NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
+	"v0.5.9":  beforeV15(Release{NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
+	"v0.5.10": beforeV15(Release{NoBlackwellFlashInferVerify: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
+	"v0.5.11": beforeV15(Release{NoBlackwellFlashInferVerify: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
+	"v0.5.12": beforeV15(Release{NoBlackwellFlashInferVerify: true}),
+	"v0.5.13": beforeV15(Release{}),
+	"v0.5.14": beforeV15(Release{}),
+	"v0.5.15": beforeV19(Release{SlowMaskedVerify: true, NoFlashInferPrefill: true}),
+	"v0.5.16": beforeV19(Release{SlowMaskedVerify: true}),
+	"v0.5.17": beforeV19(Release{SlowMaskedVerify: true}),
+	"v0.5.18": beforeV19(Release{}),
 	"v0.5.19": {WholePromptTokenizer: true},
 	"v0.5.20": {WholePromptTokenizer: true},
 	"v0.5.21": {WholePromptTokenizer: true},
 	"v0.5.22": {WholePromptTokenizer: true},
+}
+
+// beforeV19 is r with what v0.5.19 and v0.5.23 changed, and beforeV15 with what v0.5.15 to v0.5.18 changed too.
+func beforeV19(r Release) Release {
+	r.SplitDecodeConv, r.NoHopperFlashInferPrefill, r.WholePromptTokenizer = true, true, true
+	return r
+}
+
+func beforeV15(r Release) Release {
+	r.SplitQueryKeyNorm, r.NoFlashInferPrefill, r.SlowMaskedVerify = true, true, true
+	return beforeV19(r)
 }
 
 // ReleaseOf is the named release's differences.

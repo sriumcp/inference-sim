@@ -37,21 +37,21 @@ func rowsBatch(n, width, ctx int) (b kernel.Batch) {
 	return b
 }
 
-// GIVEN a release whose FlashInfer has the slow masked kernel, and the pin
+// GIVEN the last release whose FlashInfer has the slow masked kernel, and the next
 // WHEN both price verifies, plain decodes and a prefill
 // THEN only the verifies differ: the older release is dearer, and by more the more cache its verifies read.
 func TestAnOlderReleaseVerifiesSlowerInProportionToTheCacheRead(t *testing.T) {
-	old, pin := verifyPool(t, "v0.5.14"), verifyPool(t, "")
+	old, next := verifyPool(t, "v0.5.17"), verifyPool(t, "v0.5.18")
 	ms := func(k *latencykernel.Layered, b kernel.Batch) float64 {
 		return k.StepTimeInto(b, nil).Overlap.Seconds() * 1e3
 	}
 	extra := func(n, ctx int) float64 {
 		b := rowsBatch(n, 3, ctx)
-		return ms(old, b) - ms(pin, b)
+		return ms(old, b) - ms(next, b)
 	}
 	for _, b := range []kernel.Batch{decodeBatch(32, 8000), prefillBatch(4096)} {
-		if a, c := ms(old, b), ms(pin, b); a != c {
-			t.Errorf("a step with no verify: %v ms in the older release, %v at the pin", a, c)
+		if a, c := ms(old, b), ms(next, b); a != c {
+			t.Errorf("a step with no verify: %v ms in the older release, %v in the next", a, c)
 		}
 	}
 	few, more, longer := extra(8, 16000), extra(16, 16000), extra(16, 64000)

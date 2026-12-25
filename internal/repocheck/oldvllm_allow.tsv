@@ -123,3 +123,4 @@ substrate/registry/experiments/invariance/theta/agentic/reg23/coefficients/cost-
 substrate/kernel/layered/motif/trtform/form.go	vllm 0.24.0, 0.25.0 and 0.30.0 moe_perf	provenance: the AISimulate collector releases whose measured rows the constants are fitted on
 substrate/kernel/layered/motif/trtform/form.go	// vllm 0.24.0 and 0.30.0 (commit 8ae6b658)	provenance: the AISimulate collector releases whose measured rows the constants are fitted on
 substrate/kernel/layered/motif/trtform/form.go	decode and prefill: B200 4.7 and 5.3% (0.30.0	provenance: the measured releases the stated errors are over
+substrate/kernel/layered/motif/trtform/form.go	vllm 0.30.0 gdn_perf	provenance: the AISimulate collector release whose measured rows the constants are fitted on

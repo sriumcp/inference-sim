@@ -89,7 +89,7 @@ type geometry struct {
 }
 
 func geometryOf(l *plan.LoweredLayer, s *op.Shape) geometry {
-	if l.Shape.M == PrefillTriton {
+	if l.Shape.M&PrefillTriton != 0 {
 		// A step that prefills verifies nothing: a request listed at the verify width there is a prompt's last chunk.
 		if vn, vw, listed := forward.VerifiesOf(s); vn > 0 && (listed == len(s.Prefill) || vn > int64(listed)) {
 			return geometry{Bd: int64(s.Decodes.Count), Bp: int64(len(s.Prefill) - listed), Vn: vn, Vw: vw}
@@ -97,7 +97,7 @@ func geometryOf(l *plan.LoweredLayer, s *op.Shape) geometry {
 	}
 	g := csa.GeometryOf(s)
 	// SGLang's step mixes no decodes into a prefill: a prompt's last token beside other chunks is a prefill of one token.
-	if l.Shape.M == PrefillTriton && s.Decodes.Count == 0 && g.Bp > 0 && g.Bd > 0 {
+	if l.Shape.M&PrefillTriton != 0 && s.Decodes.Count == 0 && g.Bp > 0 && g.Bd > 0 {
 		bp, pp := g.Bp+g.Bd, g.Pp+g.Bd
 		return geometry{Bp: bp, Pp: pp, Sqp: int64(math.RoundToEven(float64(pp) / float64(bp)))}
 	}
@@ -115,7 +115,7 @@ func graphed(l *plan.LoweredLayer, launch plan.Launch) uint32 {
 
 // core (plan.RoleGDNCore): entry Shape Heads the value heads and KVHeads the key heads on this rank,
 // HeadDim 128, N the conv channels ((2·KVHeads + Heads)·HeadDim), K the conv width, Window the mamba
-// block size under prefix caching (0: off), M PrefillTriton for a prefill on the Triton kernels alone; EagerHost the
+// block size under prefix caching (0: off), M SGLang's kernels (PrefillTriton and the bits beside it); EagerHost the
 // op's Python work outside a full graph.
 func core(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
 	hv, hk, c, w := int64(l.Shape.Heads), int64(l.Shape.KVHeads), int64(l.Shape.N), int64(l.Shape.K)
@@ -129,6 +129,12 @@ func core(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Proble
 	}
 	gr := graphed(l, s.Launch)
 	tri := o.Row(l)
+	beside := (hv*headDim + 2*hv) * bf16 // the gate z, b and a a row's projections carry beside the channels
+	if l.Shape.M&FusedProjection != 0 && g.Bd == 0 {
+		t := g.Pp + g.Vn*g.Vw
+		n := t * (c*bf16 + beside)
+		dst = append(dst, tagged(tri, dispatch.ProblemElementwise, mgdn.KernelStream, motif.Shape{M: n / bf16, N: n, K: n, Batch: 1, Flags: gr}))
+	}
 	switch {
 	case g.Vn > 0:
 		if g.Bd+g.Bp > 0 {
@@ -136,10 +142,18 @@ func core(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Proble
 		}
 		dst = verify(l, g, tri, c, w, hk, hv, gr, dst)
 	case g.Bp == 0 && g.Bd > 0:
+		conv := motif.Shape{M: g.Bd, N: c, K: w, Flags: gr}
+		if l.Shape.M&FusedProjection != 0 {
+			conv.Batch = 2 * beside // read and written
+		}
+		step := mgdn.KernelPackedDecode
+		if l.Shape.M&DecodeFlashInfer != 0 {
+			step = mgdn.KernelCuteDecode
+		}
 		dst = append(dst,
-			tagged(tri, dispatch.ProblemScan, mgdn.KernelConvUpdate, motif.Shape{M: g.Bd, N: c, K: w, Flags: gr}),
-			tagged(tri, dispatch.ProblemScan, mgdn.KernelPackedDecode, motif.Shape{M: g.Bd, N: hk, K: hv, In: l.Shape.Dtype, Flags: gr}))
-	case l.Shape.M == PrefillTriton:
+			tagged(tri, dispatch.ProblemScan, mgdn.KernelConvUpdate, conv),
+			tagged(tri, dispatch.ProblemScan, step, motif.Shape{M: g.Bd, N: hk, K: hv, In: l.Shape.Dtype, Flags: gr}))
+	case l.Shape.M&PrefillTriton != 0:
 		var err error
 		if dst, err = tritonPrefill(l, g, tri, c, w, hk, hv, gr, dst); err != nil {
 			return dst, err
@@ -164,9 +178,15 @@ func core(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Proble
 // rows, which keeps the state after each of them.
 func verify(l *plan.LoweredLayer, g geometry, tri facts.RowID, c, w, hk, hv int64, gr uint32, dst []op.Problem) []op.Problem {
 	rows := g.Vn * g.Vw
-	return append(dst,
+	dst = append(dst,
 		tagged(tri, dispatch.ProblemElementwise, mgdn.KernelStream,
-			motif.Shape{M: rows * c, N: rows * c * bf16, K: rows * c * bf16, Batch: prepOps, Groups: prepSFUTenths, Flags: gr}),
+			motif.Shape{M: rows * c, N: rows * c * bf16, K: rows * c * bf16, Batch: prepOps, Groups: prepSFUTenths, Flags: gr}))
+	if l.Shape.M&VerifyFlashInfer != 0 {
+		return append(dst,
+			tagged(tri, dispatch.ProblemScan, mgdn.KernelConvUpdate, motif.Shape{M: g.Vn, N: c * g.Vw, K: w, Flags: gr}),
+			tagged(tri, dispatch.ProblemScan, mgdn.KernelCuteDecode, motif.Shape{M: g.Vn, N: hk, K: hv, Batch: g.Vw, In: l.Shape.Dtype, Flags: gr}))
+	}
+	return append(dst,
 		tagged(tri, dispatch.ProblemScan, mgdn.KernelSpecVerify,
 			motif.Shape{M: g.Vn, N: g.Vw, K: c, Batch: hk, Groups: hv, Wide: [3]int64{w}, In: l.Shape.Dtype, Flags: gr}))
 }
@@ -175,13 +195,22 @@ func verify(l *plan.LoweredLayer, g geometry, tri facts.RowID, c, w, hk, hv int6
 // request's state and convolution window out (_track_mamba_state_extend, hybrid_linear_attn_backend.py).
 const TrackEach = 1
 
-// PrefillTriton is a gdn_core entry's Shape.M when its prefill runs flash-linear-attention's Triton kernels, not
-// FlashInfer's.
-const PrefillTriton = 1
+// A gdn_core entry's Shape.M is bits. PrefillTriton: SGLang's core, whose kernels are flash-linear-attention's in Triton
+// but where another bit says FlashInfer's (--linear-attn-{decode,prefill,verify}-backend): the one-token update, the
+// chunked delta rule, a verify's walk. FusedProjection: the core splits the projections' outputs too, a decode's
+// in the convolution's launch (fused_qkvzba_causal_conv1d_update_contiguous), any other's in one of its own.
+const (
+	PrefillTriton     = 1
+	DecodeFlashInfer  = 2
+	PrefillFlashInfer = 4
+	VerifyFlashInfer  = 8
+	FusedProjection   = 16
+)
 
 // tritonPrefill is GDNAttnBackend.forward_extend with the Triton dispatcher (SGLang python/sglang/srt/layers/attention/
 // linear/gdn_backend.py:378-560 and gdn_flashinfer.py, v0.5.14): causal_conv1d_fn, the fused query/key/value split and
-// L2 norm, the fused gating (sigmoid and softplus, fp32), then the chunked delta rule. A step mixes no decode rows.
+// L2 norm, the fused gating (sigmoid and softplus, fp32), then the chunked delta rule, Triton's or FlashInfer's. A step
+// mixes no decode rows.
 func tritonPrefill(l *plan.LoweredLayer, g geometry, tri facts.RowID, c, w, hk, hv int64, gr uint32, dst []op.Problem) ([]op.Problem, error) {
 	if g.Bd > 0 {
 		return dst, fmt.Errorf("layer 5 (operators): gdn core entry (layer %d): the Triton prefill beside %d decode rows", l.Layer, g.Bd)
@@ -194,13 +223,41 @@ func tritonPrefill(l *plan.LoweredLayer, g geometry, tri facts.RowID, c, w, hk, 
 		}
 		dst = append(dst, tagged(tri, dispatch.ProblemElementwise, mgdn.KernelStream, motif.Shape{M: n, N: n * wide, K: n * wide, Batch: 1, Flags: gr}))
 	}
-	return append(dst,
+	dst = append(dst,
 		tagged(tri, dispatch.ProblemScan, mgdn.KernelConvMixed, motif.Shape{N: g.Bp, K: g.Sqp, Batch: g.Pp, Groups: c, Wide: [3]int64{w}, Flags: gr}),
 		tagged(tri, dispatch.ProblemElementwise, mgdn.KernelStream,
 			motif.Shape{M: g.Pp * c, N: g.Pp * c * bf16, K: g.Pp * c * bf16, Batch: prepOps, Groups: prepSFUTenths, Flags: gr}),
 		tagged(tri, dispatch.ProblemElementwise, mgdn.KernelStream,
-			motif.Shape{M: g.Pp * hv * 2, N: g.Pp * hv * 2 * bf16, K: g.Pp * hv * 2 * fp32, Batch: prepOps, Groups: 10 * prepSFUTenths, Flags: gr}),
-		tagged(tri, dispatch.ProblemScan, mgdn.KernelTritonChunk, motif.Shape{M: g.Bp, N: g.Sqp, K: g.Pp, Batch: hk, Groups: hv, Flags: gr})), nil
+			motif.Shape{M: g.Pp * hv * 2, N: g.Pp * hv * 2 * bf16, K: g.Pp * hv * 2 * fp32, Batch: prepOps, Groups: 10 * prepSFUTenths, Flags: gr}))
+	rule := motif.Shape{M: g.Bp, N: g.Sqp, K: g.Pp, Batch: hk, Groups: hv, In: l.Shape.Dtype, Flags: gr}
+	if l.Shape.M&PrefillFlashInfer != 0 {
+		return flashInferExtend(l, tri, rule, dst), nil
+	}
+	return append(dst, tagged(tri, dispatch.ProblemScan, mgdn.KernelTritonChunk, rule)), nil
+}
+
+// flashInferExtend is FlashInferGDNKernel.extend (linear/kernels/gdn_flashinfer.py@v0.5.19): the norms of q and k
+// (one launch each at v0.5.20 too, whose gdn_prefill_qkv_prepare_fwd merges them for a strided input alone), the decay's exponential, the states gathered from the pool, FlashInfer's chunked delta rule and the states written back.
+func flashInferExtend(l *plan.LoweredLayer, tri facts.RowID, rule motif.Shape, dst []op.Problem) []op.Problem {
+	hk, hv, t := rule.Batch, rule.Groups, rule.K
+	ew := func(elems, rd, wr, ops, sfu int64) {
+		dst = append(dst, tagged(tri, dispatch.ProblemElementwise, mgdn.KernelStream, motif.Shape{M: elems, N: rd, K: wr, Batch: ops, Groups: sfu, Flags: rule.Flags}))
+	}
+	qk := t * hk * headDim
+	ew(qk, qk*bf16, qk*bf16, prepOps, prepSFUTenths)
+	ew(qk, qk*bf16, qk*bf16, prepOps, prepSFUTenths)
+	ew(t*hv, t*hv*fp32, t*hv*fp32, 1, 10*prepSFUTenths)
+	state, wide := rule.M*hv*headDim*headDim, int64(fp32)
+	if l.Shape.Dtype == plan.DtypeBF16 {
+		wide = bf16
+	}
+	ew(state, state*wide, state*wide, 1, 0)
+	if l.Shape.Window == TrackEach {
+		rule.Wide[0] = 1 // the tracked state is a checkpoint of the kernel's
+	}
+	dst = append(dst, tagged(tri, dispatch.ProblemScan, mgdn.KernelChunk, rule))
+	ew(state, state*wide, state*wide, 1, 0)
+	return dst
 }
 
 // prefill is the core's launches for a step with prefill rows (round 3's launches, bp > 0).

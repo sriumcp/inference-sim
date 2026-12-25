@@ -1,9 +1,12 @@
 package gdn
 
 import (
+	"math"
 	"reflect"
 	"testing"
 
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/hardware"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
@@ -22,7 +25,7 @@ func work(t *testing.T, k facts.KernelID, s motif.Shape, sms int) []motif.Work {
 // THEN KernelOf returns the kernel; flags with no tag, a tag past the family, or any of bits
 // 24-31 set (another family's tag on a shared row) name none.
 func TestTagRoundTripsAndForeignTagsAreRefused(t *testing.T) {
-	for k := KernelConvUpdate; k <= KernelTritonChunk; k++ {
+	for k := KernelConvUpdate; k <= KernelCuteDecode; k++ {
 		f := Tag(k) | motifs.FlagGraph
 		if got, ok := KernelOf(f); !ok || got != k {
 			t.Errorf("kernel %d: KernelOf(%#x) = %d, %v", k, f, got, ok)
@@ -31,7 +34,7 @@ func TestTagRoundTripsAndForeignTagsAreRefused(t *testing.T) {
 			t.Errorf("kernel %d: a tag with bits 24-31 set was claimed", k)
 		}
 	}
-	for _, f := range []uint32{0, motifs.FlagGraph, uint32(KernelTritonChunk-KernelConvUpdate+2) << TagShift} {
+	for _, f := range []uint32{0, motifs.FlagGraph, uint32(KernelCuteDecode-KernelConvUpdate+2) << TagShift} {
 		if k, ok := KernelOf(f); ok {
 			t.Errorf("flags %#x name kernel %d", f, k)
 		}
@@ -214,5 +217,65 @@ func TestTritonChunkSpreadsItsProgramsAndWalksTheLongestPrompt(t *testing.T) {
 	}
 	if w2, p2 := of(1, 16384); p2.Units != 2*p1.Units || w2.Clocks <= w1.Clocks {
 		t.Errorf("a doubled prompt: %v programs, walk %v", p2.Units, w2.Clocks)
+	}
+}
+
+// blackwellWork is one launch of kernel k at s on a B200: its clocks and its bytes.
+func blackwellWork(t *testing.T, k facts.KernelID, s motif.Shape) motif.Work {
+	t.Helper()
+	ws, err := motifs.Coster{}.CostAll(facts.Instance{Kernel: k}, s, motif.Load{}, facts.KernelFacts{},
+		&motif.Env{SMs: 148, Chip: &hardware.Chip{ComputeCapability: "10.0"}}, nil)
+	if err != nil || len(ws) != 1 {
+		t.Fatalf("kernel %d at %+v: %d launches, %v", k, s, len(ws), err)
+	}
+	return ws[0]
+}
+
+// GIVEN FlashInfer's chunked delta rule on Blackwell
+// WHEN few programs leave most SMs idle, then as many as fill a quarter of them, and with state checkpoints
+// THEN a long prompt is cut into pieces, and takes less than walking it, only where SMs are idle and no checkpoint is
+// written; a short one never costs less for running in pieces; and past the SMs the walk comes in waves.
+func TestTheBlackwellChunkKernelCutsALongPromptWhereSMsAreIdle(t *testing.T) {
+	clocks := func(b, l, hv, checkpoints int64) float64 {
+		return blackwellWork(t, KernelChunk, motif.Shape{M: b, N: l, K: b * l, Batch: hv / 4, Groups: hv, Wide: [3]int64{checkpoints}}).Clocks
+	}
+	const long = 32768
+	if cut, walked := clocks(1, long, 16, 0), clocks(1, long, 16, 1); cut >= walked/2 {
+		t.Errorf("one request of 16 heads: %.0f clocks in pieces, %.0f walked", cut, walked)
+	}
+	if a, b := clocks(3, long, 16, 0), clocks(3, long, 16, 1); a != b {
+		t.Errorf("48 programs on 148 SMs: %.0f clocks, %.0f walked; they are not cut", a, b)
+	}
+	if a, b := clocks(1, 256, 16, 0), clocks(1, 256, 16, 1); a < b {
+		t.Errorf("256 tokens: %.0f clocks in pieces, %.0f walked", a, b)
+	}
+	if one, four := clocks(8, long, 16, 0), clocks(37, long, 16, 0); four < 3.9*one || four > 4.1*one {
+		t.Errorf("592 programs take %.0f clocks, 128 %.0f; want four waves", four, one)
+	}
+	if a, b := clocks(8, long, 16, 0), clocks(8, 2*long, 16, 0); b <= 1.8*a || b >= 2*a {
+		t.Errorf("a doubled prompt takes %.0f clocks, from %.0f", b, a)
+	}
+}
+
+// GIVEN FlashInfer's one-token update on Blackwell WHEN a verify walks more tokens a request
+// THEN each token adds the same clocks and one written state, while the state is read once; an fp32 state moves twice the
+// bytes a bf16 one does; and Hopper, which runs another kernel, is refused.
+func TestTheBlackwellUpdateReadsAStateOnceAndWritesItEachToken(t *testing.T) {
+	at := func(q int64, in plan.Dtype) motif.Work {
+		return blackwellWork(t, KernelCuteDecode, motif.Shape{M: 32, N: 8, K: 32, Batch: q, In: in})
+	}
+	one, two, four := at(1, "bf16"), at(2, "bf16"), at(4, "bf16")
+	if two.Clocks != 2*one.Clocks || four.Clocks != 4*one.Clocks {
+		t.Errorf("clocks at 1, 2 and 4 tokens: %.0f, %.0f, %.0f", one.Clocks, two.Clocks, four.Clocks)
+	}
+	if step, read := two.HBM-one.HBM, 2*one.HBM-two.HBM; math.Abs(four.HBM-one.HBM-3*step) > 1 || read <= 0 || read >= step {
+		t.Errorf("bytes at 1, 2 and 4 tokens: %.0f, %.0f, %.0f", one.HBM, two.HBM, four.HBM)
+	}
+	if wide := at(1, "fp32"); wide.HBM < 1.9*one.HBM || wide.HBM > 2*one.HBM {
+		t.Errorf("an fp32 state moves %.0f bytes, a bf16 one %.0f", wide.HBM, one.HBM)
+	}
+	if _, err := (motifs.Coster{}).CostAll(facts.Instance{Kernel: KernelCuteDecode}, motif.Shape{M: 1, N: 8, K: 32}, motif.Load{}, facts.KernelFacts{},
+		&motif.Env{SMs: 132, Chip: &hardware.Chip{ComputeCapability: "9.0"}}, nil); err == nil {
+		t.Error("Hopper's update was priced as Blackwell's")
 	}
 }
