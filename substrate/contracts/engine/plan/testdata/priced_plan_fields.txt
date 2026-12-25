@@ -23,6 +23,10 @@ RequestStep.TailRows # kernel: TestARequestsRowsAreItsOwnAndAllOfThemIsNoTail
 PaddedShape.TailTokens # kernel: TestAStepShapeStatesTheTailInTheEnginesWords
 BatchLimits.Requests # kernel: TestEachResolvedPlanSettingMovesAPrice
 BatchLimits.Tokens # kernel: TestEachResolvedPlanSettingMovesAPrice
+CacheEntry.Bytes # kernel: TestAStatedEntryWidthSetsTheBytesOfItsCacheAlone
+CacheEntry.Cache # kernel: TestAStatedEntryWidthSetsTheBytesOfItsCacheAlone
+CacheEntry.Draft # kernel: TestAStatedEntryWidthSetsTheBytesOfItsCacheAlone
+CacheFormat.Entries # kernel: TestAStatedEntryWidthSetsTheBytesOfItsCacheAlone
 CacheFormat.Paging # kernel: TestTheCachePagingTheEngineStatesMovesThePrice
 CachePaging.Cache # kernel: TestTheCachePagingTheEngineStatesMovesThePrice
 CachePaging.BlockSize # kernel: TestTheCachePagingTheEngineStatesMovesThePrice
@@ -172,6 +176,13 @@ KernelImpl.Arch # kernelmodel: TestEachForwardEntryFieldMovesTheLayeredPrice
 LoweredLayer.Eager # kernelmodel: TestEachForwardEntryFieldMovesTheLayeredPrice
 LoweredLayer.EagerHost # kernelmodel: TestEachEagerHostTermFieldMovesTheLayeredPrice
 LoweredLayer.Join # kernelmodel: TestTheLayerStreamStructureMovesTheLayeredPrice
+LoweredLayer.DraftPart # layered: TestTheDraftPartOfAnEntryDecidesThePassThatPricesIt
+LoweredLayer.Ranks # forward: TestAnEntrySplitOverRanksPricesItsShareOfThePrompt
+LoweredLayer.When # forward: TestAnEntryRunsOnlyInTheStepsItStates
+StepWhen.MaxTokens # forward: TestAnEntryRunsOnlyInTheStepsItStates
+StepWhen.MinTokens # forward: TestAnEntryRunsOnlyInTheStepsItStates
+StepWhen.NoPrompt # forward: TestAnEntryRunsOnlyInTheStepsItStates
+StepWhen.Prompt # forward: TestAnEntryRunsOnlyInTheStepsItStates
 LoweredLayer.Role # kernelmodel: TestEachForwardEntryFieldMovesTheLayeredPrice
 LoweredLayer.Stream # kernelmodel: TestTheLayerStreamStructureMovesTheLayeredPrice
 LoweredLayer.StreamMaxTokens # kernelmodel: TestTheLayerStreamStructureMovesTheLayeredPrice

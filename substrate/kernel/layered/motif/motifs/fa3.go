@@ -34,6 +34,10 @@ const (
 	FA3Dequant uint8 = 1
 )
 
+// FlagWindowed marks an attention problem whose bits from WindowShift hold a window: a rule that reads a kernel's
+// name there (motif/csa Tag) passes it by.
+const FlagWindowed uint32 = 1 << 10
+
 // TokenWindow is the kernel's sliding-window walk (the default): the window starts at the exact
 // token n_offset (vllm-flash-attn 8bfb5666 hopper/block.h:24-35), not at round 3's block boundary
 // with kBlockN extra keys read. Round-3 parity tests turn it off.

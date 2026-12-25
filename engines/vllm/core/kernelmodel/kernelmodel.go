@@ -97,7 +97,7 @@ type Repos = latencykernel.Repos
 
 // DraftModelOf is the drafter a pool's engine block names, "" for none: what a caller of the
 // kernel's own Open passes as Repos.DraftModel.
-func DraftModelOf(dep *deployment.Deployment, pool int) (string, error) {
+func DraftModelOf(dep *deployment.Deployment, pool int, _ *model.Graph) (string, error) {
 	e, err := vllmsettings.Decode(dep.Pools[pool])
 	if err != nil || e.Speculative == nil {
 		return "", err

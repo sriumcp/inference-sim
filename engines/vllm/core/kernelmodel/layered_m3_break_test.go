@@ -30,19 +30,29 @@ pools:
     engine: {max_num_seqs: 64, max_num_batched_tokens: 16384, max_model_len: 32768, enable_prefix_caching: false, language_model_only: true, compilation_config: {cudagraph_mode: %s}%s}
 `
 
-// GIVEN MiniMax-M3 on two GPUs and two tensor-parallel sizes, at the pin's layer and v0.24.0's
+// GIVEN MiniMax-M3 on two GPUs and two tensor-parallel sizes, at the pin's layer and v0.24.0's, whose kernels differ on H100 and H200
 // WHEN steps of prefills, of decodes and of both are priced, by the plan and by the plan without its prefill path's host
 // term (bare), and without any term, where every step pays the decode path (decodes)
 // THEN a decode step costs the same under all three; a step with a prefill costs more than bare, by the same host work a
 // layer whatever its tokens, prompts, decodes, tensor-parallel size or graphs; and a prefill alone pays less beyond
-// "decodes" than a prefill beside decodes, since it does not run the decode path.
+// "decodes" than a prefill beside decodes, since it does not run the decode path, and less than "decodes" itself where the
+// decode path is the longer.
 func TestMiniMaxM3PrefillPaysItsOwnAttentionPython(t *testing.T) {
-	for _, build := range []string{"", ", vllm_build: minimax-m3-v0.24"} {
+	type where struct {
+		chip string
+		tp   int
+	}
+	blackwell := []where{{"b200", 2}, {"b200", 8}, {"b300", 4}}
+	const v024 = ", vllm_build: minimax-m3-v0.24"
+	for _, g := range []struct {
+		build string
+		on    []where
+		// triton says the decode path launches five kernels, more Python than the prefill path's three.
+		triton bool
+	}{{"", blackwell, false}, {v024, blackwell, false}, {v024, []where{{"h200", 4}, {"h100", 8}}, true}} {
+		build := g.build
 		var first time.Duration
-		for _, c := range []struct {
-			chip string
-			tp   int
-		}{{"b200", 2}, {"b200", 8}, {"b300", 4}} {
+		for _, c := range g.on {
 			t.Run(fmt.Sprintf("%s tp%d%s", c.chip, c.tp, build), func(t *testing.T) {
 				p := openEP(t, fmt.Sprintf(m3BreakDoc, c.chip, c.tp, "PIECEWISE", build))
 				full := p.Lowered().Plan
@@ -55,12 +65,12 @@ func TestMiniMaxM3PrefillPaysItsOwnAttentionPython(t *testing.T) {
 							continue
 						}
 						var terms []plan.HostTerm
-						for _, h := range l.EagerHost {
+						for _, h := range l.EagerHostTerms() {
 							if keep(h) {
 								terms = append(terms, h)
 							}
 						}
-						l.EagerHost = terms
+						l.EagerHost = &terms
 					}
 					core, err := p.layered.core(&q)
 					if err != nil {
@@ -88,7 +98,7 @@ func TestMiniMaxM3PrefillPaysItsOwnAttentionPython(t *testing.T) {
 					}
 				}
 				alone, beside := m3Step(0, 8192), m3Step(16, 8192)
-				if a, b := all(alone)-decodes(alone), all(beside)-decodes(beside); a <= 0 || a >= b {
+				if a, b := all(alone)-decodes(alone), all(beside)-decodes(beside); (a <= 0) != g.triton || a >= b {
 					t.Errorf("beyond the decode path a prefill alone adds %v, beside decodes %v", a, b)
 				}
 			})
@@ -107,7 +117,7 @@ func TestMiniMaxM3GraphDecodeRunsNoAttentionPython(t *testing.T) {
 	q.HostActions.EagerAttention = plan.HostCount{}
 	for i := range q.Forward {
 		if q.Forward[i].Role == plan.RoleBlockSparseAttention {
-			q.Forward[i].EagerHost = []plan.HostTerm{{Count: plan.HostCount{Ops: 1000}}}
+			q.Forward[i].EagerHost = &[]plan.HostTerm{{Count: plan.HostCount{Ops: 1000}}}
 		}
 	}
 	with, err := m.layered.core(&p)

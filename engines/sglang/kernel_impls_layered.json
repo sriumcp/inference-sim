@@ -653,6 +653,40 @@
       ]
     },
     {
+      "primitive": "attention.decode",
+      "selection": "the pooled index of Qwen4Exp (TileLang JIT)",
+      "library": "sglang",
+      "library_version": "c4af57ff93f301846fa1da4c31f8523c08c7510d",
+      "variant": "qsa.tilelang[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "python/sglang/srt/layers/attention/qsa/mqa.py blob a16de8d17ccc0fdd27eb172c36ee10e4292442c5"
+      ],
+      "code_hash": "629ddbdcdb73b857c6bf2ee797a999ccde33186f95aab815a90c14a02b7d3953",
+      "toolkit": "tilelang==0.1.12 (python/pyproject.toml:91)",
+      "selected_by": [
+        "python/sglang/srt/layers/attention/qsa/qsa_indexer.py:546@c4af57ff"
+      ]
+    },
+    {
+      "primitive": "attention.decode",
+      "selection": "the pooled index of Qwen4Exp (TileLang JIT)",
+      "library": "sglang",
+      "library_version": "c4af57ff93f301846fa1da4c31f8523c08c7510d",
+      "variant": "qsa.tilelang[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "python/sglang/srt/layers/attention/qsa/mqa.py blob a16de8d17ccc0fdd27eb172c36ee10e4292442c5"
+      ],
+      "code_hash": "d72b740ec9c053692fb456d045275acc4e2421fe37e653b6049d268776327f81",
+      "toolkit": "tilelang==0.1.12 (python/pyproject.toml:91)",
+      "selected_by": [
+        "python/sglang/srt/layers/attention/qsa/qsa_indexer.py:546@c4af57ff"
+      ]
+    },
+    {
       "primitive": "attention.prefill",
       "selection": "attention_backend dsa, dsv4 sparse indexer logits (DeepGEMM fp8_mqa_logits, JIT)",
       "library": "sgl-deep-gemm",
@@ -1449,6 +1483,40 @@
       "toolkit": "prebuilt cubins (flashinfer-cubin)",
       "selected_by": [
         "python/sglang/srt/layers/quantization/fp8_utils.py:459@c4af57ff"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "gated hyper-connections at 16 rows or fewer (one persistent Triton kernel)",
+      "library": "sglang",
+      "library_version": "c4af57ff93f301846fa1da4c31f8523c08c7510d",
+      "variant": "hc_mix[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "python/sglang/kernels/ops/gemm/hc_mix.py blob 7ef81f9bdf7677b4eb13d45f9f7ba6aa0e475d36"
+      ],
+      "code_hash": "51125612e83bf4ae09a9217e599d9f382affa46ab72fae17800a756ec1361290",
+      "toolkit": "triton (torch==2.14.1)",
+      "selected_by": [
+        "python/sglang/srt/layers/hyperconnection.py:304@c4af57ff"
+      ]
+    },
+    {
+      "primitive": "gemm",
+      "selection": "gated hyper-connections at 24 rows or fewer (CuTe split-K pair)",
+      "library": "sglang",
+      "library_version": "c4af57ff93f301846fa1da4c31f8523c08c7510d",
+      "variant": "hc_mix[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "python/sglang/kernels/ops/gemm/hc_mix_splitk.py blob 0f2ff807b91b5447ed766c17ebaf588ab4e7e9ff"
+      ],
+      "code_hash": "b1b983b4ab76cc9ac9a88c6634a9ece80ed0b69b294a733c141ef746e47aa123",
+      "toolkit": "nvidia-cutlass-dsl[cu13]==4.8.0 (python/pyproject.toml:57)",
+      "selected_by": [
+        "python/sglang/srt/layers/hyperconnection.py:274@c4af57ff"
       ]
     },
     {

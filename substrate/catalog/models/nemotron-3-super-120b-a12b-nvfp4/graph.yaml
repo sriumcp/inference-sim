@@ -120,8 +120,8 @@ layer_kinds:
     experts: 512
     top_k: 22
     latent_size: 1024
-    weight_dtype: nvfp4
     ungated: true
+    weight_dtype: nvfp4
   - &id013
     op: GEMM
     role: routed_expert_up_proj
@@ -184,8 +184,8 @@ layer_kinds:
     experts: 512
     top_k: 22
     latent_size: 1024
-    weight_dtype: nvfp4
     ungated: true
+    weight_dtype: nvfp4
   - op: GEMM
     role: routed_expert_up_proj
     n: 4096
@@ -222,8 +222,8 @@ layer_kinds:
     experts: 512
     top_k: 22
     latent_size: 1024
-    weight_dtype: nvfp4
     ungated: true
+    weight_dtype: nvfp4
   - *id013
   - op: GEMM
     role: shared_up
@@ -257,8 +257,8 @@ layer_kinds:
     experts: 512
     top_k: 22
     latent_size: 1024
-    weight_dtype: nvfp4
     ungated: true
+    weight_dtype: nvfp4
   - *id013
   - op: GEMM
     role: shared_up
@@ -287,8 +287,8 @@ layer_kinds:
     experts: 512
     top_k: 22
     latent_size: 1024
-    weight_dtype: nvfp4
     ungated: true
+    weight_dtype: nvfp4
   - *id013
   - op: GEMM
     role: shared_up
@@ -317,8 +317,8 @@ layer_kinds:
     experts: 512
     top_k: 22
     latent_size: 1024
-    weight_dtype: nvfp4
     ungated: true
+    weight_dtype: nvfp4
   - *id013
   - op: GEMM
     role: shared_up
@@ -403,8 +403,8 @@ layer_kinds:
     experts: 512
     top_k: 22
     latent_size: 1024
-    weight_dtype: bf16
     ungated: true
+    weight_dtype: bf16
   - op: GEMM
     role: routed_expert_up_proj
     n: 4096

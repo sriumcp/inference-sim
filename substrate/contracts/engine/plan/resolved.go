@@ -75,6 +75,10 @@ type CacheFormat struct {
 	// that they fix the page of, by the cache's name: its tokens and the alignment its page's bytes
 	// round up to (SUB-15). A cache with no entry takes the engine's block size and no padding.
 	Paging []CachePaging
+	// Entries states the bytes of one entry of each cache the engine stores at another width than Record's: a
+	// drafter's KV under a cache format of its own, an index under its own flag. A cache with no entry is stored as
+	// Record says.
+	Entries []CacheEntry
 	// BlockStrideAlignment is the least common multiple of the block-stride alignments the
 	// engine's KV cache specs state, which the graph does not carry: a block-outermost pool's
 	// block rounds up to a multiple of it. 0 or 1 is none.
@@ -88,6 +92,15 @@ type CachePaging struct {
 	// BlockSize is the tokens one page holds, and PageAlignment the byte multiple a page's size
 	// rounds up to; zero is the engine's block size, and no padding.
 	BlockSize, PageAlignment int
+}
+
+// CacheEntry is the width of one owned cache's entries.
+type CacheEntry struct {
+	// Cache is the cache's name in the graph, and Draft whether it is the drafter's layers' or the target's.
+	Cache string
+	Draft bool
+	// Bytes is one entry's.
+	Bytes int
 }
 
 // WindowHold is the pages one request holds in one window ring (a window of Window tokens in
@@ -528,6 +541,16 @@ func (p PoolPlan) ValidateResolved() error {
 		for j := range i {
 			if p.Cache.Paging[j].Cache == c.Cache {
 				bad = append(bad, fmt.Sprintf("Cache.Paging[%d] names cache %q, which Cache.Paging[%d] already does", i, c.Cache, j))
+			}
+		}
+	}
+	for i, c := range p.Cache.Entries {
+		if c.Cache == "" || c.Bytes <= 0 {
+			bad = append(bad, fmt.Sprintf("Cache.Entries[%d] (%q) names no cache or states no bytes", i, c.Cache))
+		}
+		for j := range i {
+			if o := p.Cache.Entries[j]; o.Cache == c.Cache && o.Draft == c.Draft {
+				bad = append(bad, fmt.Sprintf("Cache.Entries[%d] states cache %q, which Cache.Entries[%d] already does", i, c.Cache, j))
 			}
 		}
 	}

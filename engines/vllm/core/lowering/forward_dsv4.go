@@ -19,6 +19,7 @@ import (
 	"github.com/inference-sim/inference-sim/engines/vllm/core/engineconfig"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
+	"github.com/inference-sim/inference-sim/substrate/contracts/units"
 )
 
 // The rows DeepSeek-V4's forward adds (kernel_impls_layered.json; their kernel regexes cover the
@@ -86,23 +87,6 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 		router == nil || sgu == nil || sdn == nil || (cmp == nil || save == nil) != (draft != nil) {
 		return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4 layer kind %q lacks a node the layered forward reads", kind.ID)
 	}
-	// MegaMoE is one DeepGEMM launch of the group's dispatch, both GEMMs and the combine, on MXFP4 weights and block-FP8
-	// activations as FlashInfer's are (deep_gemm csrc/jit_kernels/heuristics/mega_moe.hpp). The launch overlaps the parts; no
-	// public timing says by how much, so the parts are priced one after another, an upper bound.
-	mega := runsMegaMoEBackend(f.eng)
-	if mega && (!computeCapability10(f.arch) || f.ep < 2 || f.tp != 1) {
-		return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's MegaMoE experts are lowered for expert parallelism across " +
-			"data-parallel ranks on compute capability 10")
-	}
-	if !mega && f.eng.MoEBackend != "" && f.eng.MoEBackend != "marlin" && f.eng.MoEBackend != "humming" && f.eng.MoEBackend != "auto" {
-		return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's experts are lowered on Humming or Marlin (sm90); moe_backend %q is not", f.eng.MoEBackend)
-	}
-	// The experts' kernel: the plan's MXFP4 selection (Humming at auto on sm90, oracle/mxfp4.py:501-526,
-	// humming/priority.py:9,23@3b3ffc97), else Marlin. Humming runs the checkpoint's default MXFP8 MoE
-	// activations as block FP8 in groups of 128 on Hopper (_humming_input_schema, oracle/mxfp4.py:644-667;
-	// quant_config.py:230-235), an indexed GEMM without expert parallelism (get_humming_moe_gemm_type,
-	// fused_humming_moe.py:123-137).
-	moe, moeShape := rowMarlinMoE, plan.PrimitiveShape{}
 	// The layer by release: up to v0.21 the attention and FFN RMSNorms are launches of their own (from v0.22 the mHC kernels
 	// take norm_weight), and v0.20 has neither mhc_fused_post_pre nor the parallel input GEMMs (layers/mhc.py,
 	// models/deepseek_v4.py, layers/deepseek_v4_attention.py at v0.20.0 and v0.21.0).
@@ -114,39 +98,9 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 	if v20 {
 		mix = dsv4SeparateMix
 	}
-	switch f.mxfp4 {
-	case "", mxfp4Marlin, megaMoEBackend:
-		if computeCapability10(f.arch) && (mega || f.eng.MoEBackend == "" || f.eng.MoEBackend == "auto") {
-			// FLASHINFER_TRTLLM_MXFP4_MXFP8 leads the list on compute capability 10 (oracle/mxfp4.py:292-303,587-655 at
-			// v0.22.0; trtllm_mxfp4_moe.py _supports_current_device), with block-FP8 activations.
-			moe, moeShape.HeadDim = rowTRTLLMMoE, dsv4HummingActGroup
-			// No monolithic class takes the checkpoint's sqrtsoftplus scoring (config.json scoring_func).
-			moeShape.Heads = separateSelection
-			if (v21 || v20) && !mega {
-				moeShape.Heads |= packInTorch
-			}
-			// v0.21.0 leaves FlashInfer's start-up tuning off (config/vllm.py enable_flashinfer_autotune False at levels 0
-			// to 2, kernel_warmup.py); v0.20's FlashInfer 0.6.8 times the powers of two up to the capture ceiling
-			// (tune_max_num_tokens, trtllm_mxfp4_moe.py) and serves a step at the one below its tokens.
-			if v21 && !mega {
-				moeShape.Heads |= untunedExperts
-			}
-			if v20 && !mega {
-				moeShape.Heads |= tunedBelow
-				moeShape.Window = max(f.eagerMin-1, 0)
-			}
-		}
-	case mxfp4Humming:
-		if f.ep > 1 {
-			return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's MXFP4 experts run Humming's grouped_contiguous GEMM under expert " +
-				"parallelism (fused_humming_moe.py:123-137@3b3ffc97), which the layered forward does not lower; it lowers Humming's indexed " +
-				"GEMM and Marlin: state moe_backend: marlin to price a run that used it")
-		}
-		moe, moeShape.HeadDim = rowHumming, dsv4HummingActGroup
-		f.base = append(f.base, rowHumming)
-	default:
-		return fmt.Errorf("layer 6 (engine lowering): at the pin DeepSeek-V4's MXFP4 experts on this part run the %s backend, which the "+
-			"layered forward does not price; it lowers Humming and Marlin", f.mxfp4)
+	experts, err := f.dsv4Experts(v20, v21)
+	if err != nil {
+		return err
 	}
 	tp, H, entry := f.tp, f.H, f.entry
 	if draft != nil {
@@ -295,20 +249,125 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: wob.N, K: gl * ol, Format: fp8}, false, false)
 	entry(i, plan.RoleAllReduce, rowCustomAR, plan.PrimitiveShape{N: H}, true, false)
 	f.join()
-	// mHC before the FFN, the MoE and its all-reduce.
-	entry(i, plan.RoleHyperConn, rowTileLang, plan.PrimitiveShape{N: H, K: hc, M: dsv4SinkhornIters, Heads: mix, Window: normFused}, false, false)
-	f.join()
-	entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: H, Format: bf16Format}, false, false)
-	f.join()
 	across := f.ep > 1 && tp == 1
 	if across && draft != nil {
 		return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's draft layer is lowered inside one tensor-parallel group; its experts across data-parallel ranks are not")
 	}
+	if err := f.dsv4FFN(entry, i, kind, experts, dsv4Mix{hc: hc, heads: mix, norm: normFused}, nil); err != nil {
+		return err
+	}
+	if draft != nil {
+		return nil // the drafter states its own mixes, head and host work
+	}
+	// The layer's Python host work in a step outside the decode graph: the eager_host entry carries
+	// it (dsv4EagerHost); it has no launch, so it joins no region's device time.
+	entry(i, plan.RoleEagerHost, rowTritonEW, plan.PrimitiveShape{}, false, true)
+	if l := f.last(); l != nil {
+		l.EagerHost = new(dsv4EagerHost(c4, i == 0, across, v20, v21, padAfter, f.eagerMin))
+	}
+	if i == 0 {
+		// Once a step (nvidia/model.py:1061-1130): the hc stream's expansion and head; the attention
+		// metadata built before the forward (sparse_swa.py:391-631, sparse_mla.py:197-300,
+		// nvidia/flashmla.py:195-217), its tile planner once per compressed layer type.
+		entry(i, plan.RoleHyperHead, rowTileLang, plan.PrimitiveShape{N: H, K: hc}, false, false)
+		f.join()
+		entry(i, plan.RoleSparseMetadata, rowTritonEW, plan.PrimitiveShape{Window: att.Window, M: 2}, false, true)
+		f.join()
+	}
+	return nil
+}
+
+// dsv4ExpertsKernel is the kernel a DeepSeek-V4 family layer's routed experts run: its row and what its entry states of it.
+type dsv4ExpertsKernel struct {
+	row   forwardRow
+	shape plan.PrimitiveShape
+	mega  bool // MegaMoE
+}
+
+// dsv4Experts is the experts' kernel of the DeepSeek-V4 family at a release.
+func (f *forwardBuilder) dsv4Experts(v20, v21 bool) (dsv4ExpertsKernel, error) {
+	// MegaMoE is one DeepGEMM launch of the group's dispatch, both GEMMs and the combine, on MXFP4 weights and block-FP8
+	// activations as FlashInfer's are (deep_gemm csrc/jit_kernels/heuristics/mega_moe.hpp). The launch overlaps the parts; no
+	// public timing says by how much, so the parts are priced one after another, an upper bound.
+	mega := runsMegaMoEBackend(f.eng)
+	if mega && (!computeCapability10(f.arch) || f.ep < 2 || f.tp != 1) {
+		return dsv4ExpertsKernel{}, fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's MegaMoE experts are lowered for expert parallelism across " +
+			"data-parallel ranks on compute capability 10")
+	}
+	if !mega && f.eng.MoEBackend != "" && f.eng.MoEBackend != "marlin" && f.eng.MoEBackend != "humming" && f.eng.MoEBackend != "auto" {
+		return dsv4ExpertsKernel{}, fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's experts are lowered on Humming or Marlin (sm90); moe_backend %q is not", f.eng.MoEBackend)
+	}
+	// The experts' kernel: the plan's MXFP4 selection (Humming at auto on sm90, oracle/mxfp4.py:501-526,
+	// humming/priority.py:9,23@3b3ffc97), else Marlin. Humming runs the checkpoint's default MXFP8 MoE
+	// activations as block FP8 in groups of 128 on Hopper (_humming_input_schema, oracle/mxfp4.py:644-667;
+	// quant_config.py:230-235), an indexed GEMM without expert parallelism and a grouped one with it, whose activations are
+	// quantized ahead of the dispatch (get_humming_moe_gemm_type, fused_humming_moe.py:123-137, 524-541).
+	moe, moeShape := rowMarlinMoE, plan.PrimitiveShape{}
+	switch f.mxfp4 {
+	case "", mxfp4Marlin, megaMoEBackend:
+		if computeCapability10(f.arch) && (mega || f.eng.MoEBackend == "" || f.eng.MoEBackend == "auto") {
+			// FLASHINFER_TRTLLM_MXFP4_MXFP8 leads the list on compute capability 10 (oracle/mxfp4.py:292-303,587-655 at
+			// v0.22.0; trtllm_mxfp4_moe.py _supports_current_device), with block-FP8 activations.
+			moe, moeShape.HeadDim = rowTRTLLMMoE, dsv4HummingActGroup
+			// No monolithic class takes the checkpoint's sqrtsoftplus scoring (config.json scoring_func).
+			moeShape.Heads = separateSelection
+			if (v21 || v20) && !mega {
+				moeShape.Heads |= packInTorch
+			}
+			// v0.21.0 leaves FlashInfer's start-up tuning off (config/vllm.py enable_flashinfer_autotune False at levels 0
+			// to 2, kernel_warmup.py); v0.20's FlashInfer 0.6.8 times the powers of two up to the capture ceiling
+			// (tune_max_num_tokens, trtllm_mxfp4_moe.py) and serves a step at the one below its tokens.
+			if v21 && !mega {
+				moeShape.Heads |= untunedExperts
+			}
+			if v20 && !mega {
+				moeShape.Heads |= tunedBelow
+				moeShape.Window = max(f.eagerMin-1, 0)
+			}
+		}
+	case mxfp4Humming:
+		if f.ep > 1 && (v20 || v21) {
+			return dsv4ExpertsKernel{}, fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's experts on Humming's grouped GEMM under expert parallelism are lowered at the pin only")
+		}
+		moe, moeShape.HeadDim = rowHumming, dsv4HummingActGroup
+		f.base = append(f.base, rowHumming)
+	default:
+		return dsv4ExpertsKernel{}, fmt.Errorf("layer 6 (engine lowering): at the pin DeepSeek-V4's MXFP4 experts on this part run the %s backend, which the "+
+			"layered forward does not price; it lowers Humming and Marlin", f.mxfp4)
+	}
+	return dsv4ExpertsKernel{row: moe, shape: moeShape, mega: mega}, nil
+}
+
+// dsv4Mix is a layer's hyper-connection mix: the streams, and an entry's Shape.Heads and Shape.Window (op/forward/csa hyperConn).
+type dsv4Mix struct{ hc, heads, norm int }
+
+// entryFunc appends one launch (lowerForward).
+type entryFunc func(layer int, role string, r forwardRow, s plan.PrimitiveShape, coll, eager bool)
+
+// dsv4FFN is the mixture-of-experts half of a DeepSeek-V4 family layer: the mHC before it, the MoE and its all-reduce. The
+// entries beside states overlap the experts.
+func (f *forwardBuilder) dsv4FFN(entry entryFunc, i int, kind *model.LayerKind, x dsv4ExpertsKernel, mix dsv4Mix, beside func()) error {
+	H, tp := f.H, f.tp
+	ex, router, sgu, sdn := roleNode(kind, "experts"), roleNode(kind, "router"), roleNode(kind, "shared_gate_up"), roleNode(kind, "shared_down")
+	if ex == nil || router == nil || sgu == nil || sdn == nil {
+		return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4 layer kind %q lacks a node of its experts", kind.ID)
+	}
+	fp8 := fp8BlockFormat
+	// mHC before the FFN, the MoE and its all-reduce.
+	entry(i, plan.RoleHyperConn, rowTileLang, plan.PrimitiveShape{N: H, K: mix.hc, M: dsv4SinkhornIters, Heads: mix.heads, Window: mix.norm}, false, false)
+	f.join()
+	entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: H, Format: bf16Format}, false, false)
+	f.join()
+	across := f.ep > 1 && tp == 1
 	if across {
+		dispatched := units.QuantFormat{}
+		if x.row == rowHumming {
+			dispatched = units.QuantFormat{PayloadBits: 8, ScaleBits: 32, BlockElements: dsv4HummingActGroup}
+		}
 		// Expert parallelism across data-parallel ranks: prepare's dispatch gathers
 		// the group's tokens, the experts hold e/ep each unsharded, finalize's combine reduce-scatters
 		// (coll RoleMoEDispatch, RoleMoECombine; fused_moe/prepare_finalize/naive_dp_ep.py:112-208).
-		entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: H, M: ex.TopK}, false, false)
+		entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: H, M: ex.TopK, Format: dispatched}, false, false)
 		f.last().Collective = &plan.Collective{Group: f.ep}
 	}
 	// The shared expert, enqueued on the aux stream before the gate GEMM (moe_runner.py:984-1003,
@@ -320,7 +379,7 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 	// beside it: its CTAs start once the SMs are free, and the experts open their own region (a join).
 	// Under MegaMoE it runs after the launch, on the default stream (nvidia/model.py DeepseekV4MoE.forward).
 	aux := 1
-	if mega {
+	if x.mega {
 		aux = 0
 	}
 	is := sgu.N / 2
@@ -335,44 +394,29 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 		if !across {
 			// Inside one tensor-parallel group every rank holds every token: no dispatch runs
 			// (fused_moe/config.py:1093-1096 use_all2all_kernels) and the layer's all-reduce adds the ranks' shares.
-			if moe != rowTRTLLMMoE {
+			if x.row != rowTRTLLMMoE {
 				return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's experts under expert parallelism inside one tensor-parallel " +
 					"group are lowered on FlashInfer's TRT-LLM kernels only")
 			}
-			moeShape.Heads |= routerSigmoidBias // op/forward/experts OwnTokens
+			x.shape.Heads |= routerSigmoidBias // op/forward/experts OwnTokens
 		}
-		entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: mxfp4Format,
-			Heads: moeShape.Heads, HeadDim: moeShape.HeadDim, KVHeads: f.ep}, false, false)
+		entry(i, plan.RoleExperts, x.row, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: mxfp4Format,
+			Heads: x.shape.Heads, HeadDim: x.shape.HeadDim, KVHeads: f.ep}, false, false)
 		f.join()
 		if across {
 			entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: H}, false, false)
 			f.last().Collective = &plan.Collective{Group: f.ep}
 		}
 	} else {
-		entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: mxfp4Format,
-			Heads: moeShape.Heads, HeadDim: moeShape.HeadDim}, false, false)
+		entry(i, plan.RoleExperts, x.row, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: mxfp4Format,
+			Heads: x.shape.Heads, HeadDim: x.shape.HeadDim}, false, false)
 		f.join()
+	}
+	if beside != nil {
+		beside()
 	}
 	entry(i, plan.RoleAllReduce, rowCustomAR, plan.PrimitiveShape{N: H}, true, false)
 	f.join()
-	if draft != nil {
-		return nil // the drafter states its own mixes, head and host work
-	}
-	// The layer's Python host work in a step outside the decode graph: the eager_host entry carries
-	// it (dsv4EagerHost); it has no launch, so it joins no region's device time.
-	entry(i, plan.RoleEagerHost, rowTritonEW, plan.PrimitiveShape{}, false, true)
-	if l := f.last(); l != nil {
-		l.EagerHost = dsv4EagerHost(c4, i == 0, across, v20, v21, padAfter, f.eagerMin)
-	}
-	if i == 0 {
-		// Once a step (nvidia/model.py:1061-1130): the hc stream's expansion and head; the attention
-		// metadata built before the forward (sparse_swa.py:391-631, sparse_mla.py:197-300,
-		// nvidia/flashmla.py:195-217), its tile planner once per compressed layer type.
-		entry(i, plan.RoleHyperHead, rowTileLang, plan.PrimitiveShape{N: H, K: hc}, false, false)
-		f.join()
-		entry(i, plan.RoleSparseMetadata, rowTritonEW, plan.PrimitiveShape{Window: att.Window, M: 2}, false, true)
-		f.join()
-	}
 	return nil
 }
 

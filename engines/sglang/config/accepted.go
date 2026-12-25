@@ -4,6 +4,7 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -22,7 +23,7 @@ var acceptedFields = map[string][]any{
 	"dp_size":         nil,
 	"attn_dp_size":    nil,
 	"ep_size":         nil,
-	"moe_a2a_backend": {"none", "deepep"},
+	"moe_a2a_backend": {"none", "deepep", "megamoe"},
 	// The DP controller's balancing methods an attention-DP group runs (data_parallel_controller.py:106-157,
 	// 877-917@c4af57ff); follow_bootstrap_room is a prefill node's.
 	"load_balance_method": {"auto", "round_robin", "total_requests", "total_tokens", "follow_bootstrap_room"},
@@ -30,17 +31,23 @@ var acceptedFields = map[string][]any{
 	// rank keeps whole (lower/forward_deepseek.go).
 	"enable_prefill_delayer":           {true, false},
 	"prefill_delayer_max_delay_passes": nil,
+	"prefill_delayer_queue_min_ratio":  nil, // core/sched QueueTrigger
+	"prefill_delayer_max_delay_ms":     nil,
 	"schedule_conservativeness":        nil, // read by the scheduler's new-token estimate (core/sglang plan.go)
 	"enable_dp_lm_head":                {true, false},
-	"chunked_prefill_size":             nil,
-	"max_running_requests":             nil,
-	"page_size":                        nil,
-	"schedule_policy":                  nil,
-	"scheduler_recv_interval":          nil,
-	"disable_radix_cache":              nil,
-	"enable_hierarchical_cache":        nil,
-	"hicache_storage_backend":          {nil, "file"},
-	"hicache_ratio":                    nil,
+	// The decode steps between two prefills while requests are decoding (core/sched shouldDeferPrefill). Under attention
+	// data parallelism the group keeps one cadence, which checkAccepted refuses.
+	"prefill_decode_interval":        nil,
+	"prefill_decode_interval_min_bs": nil,
+	"chunked_prefill_size":           nil,
+	"max_running_requests":           nil,
+	"page_size":                      nil,
+	"schedule_policy":                nil,
+	"scheduler_recv_interval":        nil,
+	"disable_radix_cache":            nil,
+	"enable_hierarchical_cache":      nil,
+	"hicache_storage_backend":        {nil, "file"},
+	"hicache_ratio":                  nil,
 	// The host tier's size, the share of the machine's memory it may take (read only when neither the
 	// ratio nor the size is stated), and how it writes, copies and lays out its pool (hooks.go
 	// handleHicache, core/hicache L2Config).
@@ -78,7 +85,20 @@ var acceptedFields = map[string][]any{
 	// (speculative_spec_info.py:104-118, :255-266@297e54fd); NEXTN is renamed EAGLE first. The flag
 	// enable_multi_layer_eagle is read by no resolution step modelled here (it selects the worker,
 	// speculative_spec_info.py:354, and a DP-coordination check).
-	"speculative_algorithm": {nil, "EAGLE", "NEXTN", "EAGLE3"},
+	// DSPARK resolves by _handle_dspark and DFLASH by _handle_dflash (speculative.go), on the architectures
+	// dsparkTargets and dflashTargets name.
+	"speculative_algorithm": {nil, "EAGLE", "NEXTN", "EAGLE3", "DSPARK", "DFLASH"},
+	// DFlash's verify width by its own name, and the attention kernel of its drafter: the kernels compute the same,
+	// and no public timing tells them apart at a drafter's few rows a request (lower/forward_dflash.go).
+	"speculative_dflash_block_size":       nil,
+	"speculative_draft_attention_backend": {nil, "fa4", "flashinfer", "triton", "trtllm_mha"},
+	// The tokens DSpark drafts in its one pass (gamma), and the KV element of the drafter's own pool, which
+	// lower/swa.go sizes (and lower/qwen4exp.go for Qwen4-Exp's EAGLE chain). Block verification changes which drafts are accepted,
+	// not what a step runs
+	// (speculative/dspark_components/dspark_verify.py): the run's acceptance states its effect.
+	"speculative_dspark_block_size":      nil,
+	"speculative_draft_kv_cache_dtype":   {nil, "auto", "bf16", "bfloat16", "fp8_e4m3"},
+	"speculative_use_block_verification": {true, false},
 	// A separate EAGLE3 draft checkpoint, for the architectures eagleSeparateDraft names (checkAccepted): the
 	// path to it and the revision SGLang resolves it at ("main" when unstated).
 	"speculative_draft_model_path":     nil,
@@ -94,14 +114,19 @@ var acceptedFields = map[string][]any{
 	"max_prefill_tokens":        nil,
 	"tokenizer_worker_num":      nil,
 	"kv_cache_dtype":            {"auto", "bf16", "bfloat16", "fp8_e4m3", "fp8_e5m2"},
-	"quantization":              {nil, "fp8", "modelopt_fp4", "modelopt_mixed"},
+	"quantization":              {nil, "fp8", "modelopt_fp4", "modelopt_mixed", "minimax_m3_nvfp4"},
 	"tokenizer_path":            nil,
 	"model_loader_extra_config": nil,
 	"dsa_prefill_backend":       {nil, "flashmla_sparse", "flashmla_kv", "trtllm", "fa3", "tilelang"},
 	"dsa_decode_backend":        {nil, "flashmla_sparse", "flashmla_kv", "trtllm", "fa3", "tilelang"},
 	"cuda_graph_max_bs_decode":  nil,
+	// The decode graphs' own list of sizes, whose largest is then the most requests a graph holds
+	// (memory.go handleGPUMemorySettings), and the decode backend at its default.
+	"cuda_graph_bs_decode":      nil,
+	"cuda_graph_backend_decode": {nil, "full"},
 	"cuda_graph_max_bs_prefill": nil,
-	// A stated prefill graph backend is locked (memory.go parseCudaGraphConfig).
+	// A stated prefill graph backend, or none at all, is locked (memory.go parseCudaGraphConfig).
+	"disable_prefill_cuda_graph": nil,
 	"cuda_graph_backend_prefill": {nil, "disabled", "breakable"},
 	// dsv4 is the backend SGLang's resolution sets for DeepSeek-V4 whatever the user states
 	// (model_overrides/deepseek_v4.py _deepseek_v4_overrides: overrides["attention_backend"] = "dsv4"),
@@ -112,22 +137,43 @@ var acceptedFields = map[string][]any{
 	"attention_backend": {nil, "flashinfer", "fa3", "dsa", "dsv4", "trtllm_mla", "trtllm_mha", "triton"},
 	// The MoE runners the lowering prices: auto, and the runners SGLang's resolution selects itself on the
 	// accepted models (flashinfer_trtllm, flashinfer_mxfp4, triton). A stated runner takes the place of auto in
-	// handle_moe_kernel_config (moe_hook.py:68-178@c4af57ff), which config ports; any other runner is refused here.
-	"moe_runner_backend": {"auto", "flashinfer_trtllm", "flashinfer_mxfp4", "triton", "deep_gemm"},
+	// handle_moe_kernel_config (moe_hook.py:68-178@c4af57ff), which config ports; any other runner is refused here. A runner
+	// accepted here is refused by the lowering, by name, on experts or a part it is not lowered for.
+	"moe_runner_backend": {"auto", "flashinfer_trtllm", "flashinfer_mxfp4", "triton", "deep_gemm", "marlin", "flashinfer_trtllm_routed"},
 	// The block-FP8 linears' runner (layers/quantization/fp8_utils.py dispatch_w8a8_block_fp8_linear): auto is DeepGEMM;
 	// flashinfer_trtllm is also what auto selects on compute capability 10 where DeepGEMM is switched off; cutlass is
 	// SGLang's own build.
-	"fp8_gemm_runner_backend":             {"auto", "flashinfer_trtllm", "cutlass"},
-	"stream_interval":                     nil,
-	"decode_log_interval":                 nil,
-	"flashinfer_allreduce_fusion_backend": {nil, "auto"},
-	"host":                                nil,
-	"port":                                nil,
-	"trust_remote_code":                   nil,
-	"served_model_name":                   nil,
-	"tool_call_parser":                    nil,
-	"reasoning_parser":                    nil,
-	"context_length":                      nil,
+	"fp8_gemm_runner_backend": {"auto", "flashinfer_trtllm", "cutlass"},
+	// Muse Spark's prefill over a sequence-sharded stream (layernorm_sp.go), whose experts run on DeepGEMM's MegaMoE;
+	// checkAccepted refuses it for any other architecture.
+	"enable_layernorm_sp":             nil,
+	"enable_megamoe_for_layernorm_sp": nil,
+	// The NVFP4 linears' and experts' kernel: auto is marlin below compute capability 10 (the field's help,
+	// arg_groups/fields/exec_.py:327-337@c4af57ff), so stating it there changes nothing; checkAccepted refuses it elsewhere.
+	"fp4_gemm_runner_backend": {"auto", "marlin"},
+	// The FlashInfer ops left at their own heuristic by the start-up tuning; the lowering reads the grouped 4-bit
+	// GEMM's name and checkAccepted refuses any other.
+	"flashinfer_autotune_skip_ops": nil,
+	// The unquantized linears' kernel. auto is cutedsl on compute capability 10 (layers/quantization/unquant.py:493-499
+	// @c4af57ff), so stating it there changes nothing; checkAccepted refuses it on any other chip.
+	"bf16_gemm_backend": {"auto", "cutedsl"},
+	// The window pool's share of a hybrid sliding-window model's tokens (sglangengine hybridSWA, core/cache pools_swa.go).
+	"swa_full_tokens_ratio": nil,
+	"stream_interval":       nil,
+	// Each chunk carries its new tokens alone: the tokenizer process's reply, which no step waits for.
+	"incremental_streaming_output": nil,
+	"decode_log_interval":          nil,
+	// trtllm is what auto resolves to on one node of compute capability 9 (layers/flashinfer_comm_fusion.py _resolve_backend);
+	// lower.Pool refuses it where it would price another kernel.
+	"flashinfer_allreduce_fusion_backend":         {nil, "auto", "trtllm"},
+	"enforce_disable_flashinfer_allreduce_fusion": nil,
+	"host":              nil,
+	"port":              nil,
+	"trust_remote_code": nil,
+	"served_model_name": nil,
+	"tool_call_parser":  nil,
+	"reasoning_parser":  nil,
+	"context_length":    nil,
 	// Pipeline parallelism (core/sched pp.go, lower Plan.Stages); a depth above 0 buffers the last stage's
 	// outputs, which the port does not model.
 	"pp_size":                 nil,
@@ -135,8 +181,9 @@ var acceptedFields = map[string][]any{
 	"pp_async_batch_depth":    {0},
 	// The hybrid (Mamba) pool settings of the Qwen3.5 family (qwen35.go): the strategy of the Mamba
 	// radix cache, the dtype of its SSM states, and the vision tower's attention backend.
-	"mamba_radix_cache_strategy": {"auto", "no_buffer", "extra_buffer", "extra_buffer_lazy"},
-	"mamba_ssm_dtype":            {nil, "float32", "bfloat16", "float16"},
+	"mamba_radix_cache_strategy":   {"auto", "no_buffer", "extra_buffer", "extra_buffer_lazy"},
+	"enable_linear_replayssm_spec": nil, // with the default record of 16 rows (linear_replayssm_cache_len)
+	"mamba_ssm_dtype":              {nil, "float32", "bfloat16", "float16"},
 	// The kernels of a gated delta net by step: a decode, a prefill, a speculative verify (linear/utils.py
 	// resolve_linear_attn_backends@v0.5.19). Qwen3.5's layered forward lowers them; lower.Pool refuses FlashInfer's
 	// anywhere else.
@@ -149,7 +196,15 @@ var acceptedFields = map[string][]any{
 	"mamba_full_memory_ratio":        nil,
 	"mamba_track_interval":           nil,
 	"hybrid_cache_checkpoints_level": {2, 3},
-	"mm_attention_backend":           {nil, "sdpa", "fa3", "fa4", "triton_attn", "flashinfer_cudnn"},
+	// Qwen4-Exp's n-gram table in host memory (qwen4_exp.go). No other architecture reads the field.
+	"ple_offload_embedding": nil,
+	// The width of Qwen4-Exp's pooled keys. lower/qwen4exp.go states it, and the width of its drafter's own cache, and
+	// refuses either for another model.
+	"qsa_indexer_dtype": {"auto", "bfloat16", "fp8_e4m3"},
+	// The Triton experts' sum inside their second GEMM (lower/forward_qwen35.go); no other forward states it.
+	"enable_fused_moe_sum_all_reduce": nil,
+	"mamba_max_states_per_path":       nil, // the cap of core/cache mamba_tree.go evictExcessPathStates
+	"mm_attention_backend":            {nil, "sdpa", "fa3", "fa4", "triton_attn", "flashinfer_cudnn"},
 	// The scheduler's queue, priority, truncation and retraction settings: each is read by the
 	// scheduler port (core/sched) and covered by its oracle goldens (fields/status.json cites them);
 	// no resolution step reads any of them (CheckServerArgs carries the two start-up rules).
@@ -160,9 +215,13 @@ var acceptedFields = map[string][]any{
 	"disable_priority_preemption":              nil,
 	"max_queued_requests":                      nil,
 	"prefill_max_requests":                     nil,
+	"min_free_slots_delay":                     nil, // core/sched awaitsSlots
 	"allow_auto_truncate":                      nil,
 	"retraction_policy":                        {"length", "priority"},
 }
+
+// UntunedFP4Experts is FlashInfer's name for the grouped GEMM of 4-bit experts, as flashinfer_autotune_skip_ops spells it.
+const UntunedFP4Experts = "flashinfer::trtllm_fp4_block_scale_moe"
 
 // refusedFieldIssue names, for a field another open issue covers, that issue instead of the
 // general one. A family is the settings of one feature the engine does not model: the issue that
@@ -250,26 +309,29 @@ func refusalIssue(name string, v any) string {
 // first expert tensor (_deepseek_moe_quant_resolution, overrides.py:763-843@297e54fd); that is the
 // model fact HasFP8WeightsInCheckpoint.
 var acceptedModels = map[string][]int{
-	"Qwen2ForCausalLM":                   {8, 9, 10, 12},
-	"Qwen3ForCausalLM":                   {8, 9, 10, 12},
-	"LlamaForCausalLM":                   {8, 9, 10, 12},
-	"MistralForCausalLM":                 {8, 9, 10, 12},
-	"GraniteForCausalLM":                 {8, 9, 10, 12},
-	"GlmMoeDsaForCausalLM":               {8, 9, 10, 12},
-	"DeepseekV3ForCausalLM":              {8, 9, 10, 12},
-	"DeepseekV4ForCausalLM":              {8, 9, 10, 12},
-	"Qwen3_5MoeForConditionalGeneration": {8, 9, 10, 12},
-	"KimiK25ForConditionalGeneration":    {8, 9, 10, 12},
-	"MiniMaxM2ForCausalLM":               {8, 9, 10, 12},
-	"GptOssForCausalLM":                  {8, 9, 10, 12},
-	"Qwen3_5ForConditionalGeneration":    {8, 9, 10, 12},
-	"MixtralForCausalLM":                 {8, 9, 10, 12},
-	"Qwen3MoeForCausalLM":                {8, 9, 10, 12},
-	"NemotronHForCausalLM":               {8, 9, 10, 12},
-	"LagunaForCausalLM":                  {8, 9, 10, 12},
-	"Glm4MoeForCausalLM":                 {8, 9, 10, 12},
-	"LongcatFlashForCausalLM":            {8, 9, 10, 12},
-	"Glm5NextForConditionalGeneration":   {8, 9, 10, 12},
+	"Qwen2ForCausalLM":                        {8, 9, 10, 12},
+	"Qwen3ForCausalLM":                        {8, 9, 10, 12},
+	"LlamaForCausalLM":                        {8, 9, 10, 12},
+	"MistralForCausalLM":                      {8, 9, 10, 12},
+	"GraniteForCausalLM":                      {8, 9, 10, 12},
+	"GlmMoeDsaForCausalLM":                    {8, 9, 10, 12},
+	"DeepseekV3ForCausalLM":                   {8, 9, 10, 12},
+	"DeepseekV4ForCausalLM":                   {8, 9, 10, 12},
+	"Qwen3_5MoeForConditionalGeneration":      {8, 9, 10, 12},
+	"KimiK25ForConditionalGeneration":         {8, 9, 10, 12},
+	"MiniMaxM2ForCausalLM":                    {8, 9, 10, 12},
+	"GptOssForCausalLM":                       {8, 9, 10, 12},
+	"Qwen3_5ForConditionalGeneration":         {8, 9, 10, 12},
+	"MixtralForCausalLM":                      {8, 9, 10, 12},
+	"Qwen3MoeForCausalLM":                     {8, 9, 10, 12},
+	"NemotronHForCausalLM":                    {8, 9, 10, 12},
+	"LagunaForCausalLM":                       {8, 9, 10, 12},
+	"Glm4MoeForCausalLM":                      {8, 9, 10, 12},
+	"LongcatFlashForCausalLM":                 {8, 9, 10, 12},
+	"Glm5NextForConditionalGeneration":        {8, 9, 10, 12},
+	"MuseSparkForConditionalGeneration":       {9, 10},
+	"Qwen4ExpForConditionalGeneration":        {9, 10},
+	"MiniMaxM3SparseForConditionalGeneration": {9, 10},
 }
 
 // unloweredDrafters are accepted architectures whose MTP draft model SGLang builds by renaming the
@@ -311,11 +373,42 @@ func checkAccepted(args *ServerArgs, in Input) error {
 				Reason: fmt.Sprintf("Resolve models only %v for this field", allowed), Issue: refusalIssue(name, v)}
 		}
 	}
-	if args.SpeculativeAlgorithm != nil &&
+	dspark := args.SpeculativeAlgorithm != nil && upper(*args.SpeculativeAlgorithm) == "DSPARK"
+	dflash := args.SpeculativeAlgorithm != nil && upper(*args.SpeculativeAlgorithm) == "DFLASH"
+	if args.SpeculativeAlgorithm != nil && !dspark && !dflash &&
 		(args.SpeculativeNumSteps == nil || args.SpeculativeEagleTopk == nil || args.SpeculativeNumDraftTokens == nil) {
 		return &NotModelled{Name: "speculative_num_steps", Value: nil,
 			Reason: "Resolve models speculative decoding with speculative_num_steps, speculative_eagle_topk and speculative_num_draft_tokens all stated",
 			Issue:  issueRest}
+	}
+	// The group of an attention data-parallel pool defers prefills together (_should_defer_prefill's require_mlp_sync,
+	// managers/scheduler.py:1506-1524@c4af57ff), which its lockstep schedulers do not.
+	if n := args.PrefillDecodeInterval; n != nil && *n > 0 && args.AttnDpSize > 1 {
+		return &NotModelled{Name: "prefill_decode_interval", Value: *n,
+			Reason: "Resolve models a prefill-decode interval without attention data parallelism only", Issue: refusalIssue("prefill_decode_interval", *n)}
+	}
+	// A stated ratio sizes DeepSeek-V4's window pool from it instead of from the running requests
+	// (_resolve_swa_cap_tokens, model_executor/pool_configurator.py:1500-1504@c4af57ff), and the kernel's plan
+	// sizes that pool from the requests.
+	if r := args.SwaFullTokensRatio; r != nil && strings.HasPrefix(in.Model.ModelType, "deepseek_v4") {
+		return &NotModelled{Name: "swa_full_tokens_ratio", Value: *r,
+			Reason: "a stated ratio sizes DeepSeek-V4's window pool differently from the pool the plan prices", Issue: refusalIssue("swa_full_tokens_ratio", *r)}
+	}
+	if args.EnableLayernormSp && in.Model.Architecture != "MuseSparkForConditionalGeneration" {
+		return &NotModelled{Name: "enable_layernorm_sp", Value: true,
+			Reason: "Resolve models sequence-sharded layer norms for Muse Spark only", Issue: refusalIssue("enable_layernorm_sp", true)}
+	}
+	if args.Bf16GemmBackend != "auto" && in.Chip.Capability[0] != 10 {
+		return &NotModelled{Name: "bf16_gemm_backend", Value: args.Bf16GemmBackend,
+			Reason: "Resolve models this backend on compute capability 10 only, where auto selects it", Issue: refusalIssue("bf16_gemm_backend", args.Bf16GemmBackend)}
+	}
+	if args.Fp4GemmRunnerBackend != "auto" && in.Chip.Capability[0] >= 10 {
+		return &NotModelled{Name: "fp4_gemm_runner_backend", Value: args.Fp4GemmRunnerBackend,
+			Reason: "Resolve models this backend below compute capability 10 only, where auto selects it", Issue: refusalIssue("fp4_gemm_runner_backend", args.Fp4GemmRunnerBackend)}
+	}
+	if args.FlashinferAutotuneSkipOps != nil && !slices.Equal(args.FlashinferAutotuneSkipOps, []string{UntunedFP4Experts}) {
+		return &NotModelled{Name: "flashinfer_autotune_skip_ops", Value: args.FlashinferAutotuneSkipOps,
+			Reason: "Resolve models " + UntunedFP4Experts + " alone left out of FlashInfer's tuning", Issue: refusalIssue("flashinfer_autotune_skip_ops", args.FlashinferAutotuneSkipOps)}
 	}
 	// A prefill or decode node with pp_size above 1 runs event_loop_pp_disagg_prefill or _decode
 	// (_dispatch_event_loop_once, scheduler.py:7111-7135@c4af57ff), which the port does not run yet.
@@ -327,11 +420,42 @@ func checkAccepted(args *ServerArgs, in Input) error {
 		return &NotModelled{Name: "disaggregation_transfer_backend", Value: args.DisaggregationTransferBackend,
 			Reason: "Resolve models P/D disaggregation over nixl", Issue: refusalIssue("disaggregation_transfer_backend", args.DisaggregationTransferBackend)}
 	}
-	separate := args.SpeculativeAlgorithm != nil && upper(*args.SpeculativeAlgorithm) == "EAGLE3" &&
+	if dspark && !dsparkTargets[in.Model.Architecture] {
+		return &NotModelled{Name: "speculative_algorithm", Value: *args.SpeculativeAlgorithm,
+			Reason: "Resolve models DSpark on the architectures speculative.go dsparkTargets names", Issue: refusalIssue("speculative_algorithm", "DSPARK")}
+	}
+	if dspark && args.SpeculativeDsparkBlockSize == nil && in.Model.DSparkGamma == nil && args.SpeculativeNumDraftTokens == nil {
+		return &NotModelled{Name: "speculative_dspark_block_size", Value: nil,
+			Reason: "the block size a separate DSpark drafter's checkpoint states is not a fact of the target: state speculative_dspark_block_size",
+			Issue:  refusalIssue("speculative_algorithm", "DSPARK")}
+	}
+	if dflash && (!dflashTargets[in.Model.Architecture] || args.AttnDpSize > 1) {
+		return &NotModelled{Name: "speculative_algorithm", Value: *args.SpeculativeAlgorithm,
+			Reason: "Resolve models DFlash without attention data parallelism, on the architectures speculative.go dflashTargets names", Issue: refusalIssue("speculative_algorithm", "DFLASH")}
+	}
+	if dflash && args.SpeculativeDflashBlockSize == nil && args.SpeculativeNumDraftTokens == nil {
+		return &NotModelled{Name: "speculative_num_draft_tokens", Value: nil,
+			Reason: "the block size a DFlash drafter's checkpoint states is not a fact of the target: state speculative_num_draft_tokens",
+			Issue:  refusalIssue("speculative_algorithm", "DFLASH")}
+	}
+	if !dflash {
+		for _, name := range []string{"speculative_dflash_block_size", "speculative_draft_attention_backend"} {
+			if v := args.value(name); v != nil {
+				return &NotModelled{Name: name, Value: v, Reason: "Resolve models this field for DFlash only", Issue: refusalIssue(name, v)}
+			}
+		}
+	}
+	if !dspark {
+		if v := args.value("speculative_dspark_block_size"); v != nil {
+			return &NotModelled{Name: "speculative_dspark_block_size", Value: v, Reason: "Resolve models this field for DSpark only",
+				Issue: refusalIssue("speculative_dspark_block_size", v)}
+		}
+	}
+	separate := dspark || dflash || args.SpeculativeAlgorithm != nil && upper(*args.SpeculativeAlgorithm) == "EAGLE3" &&
 		args.SpeculativeDraftModelPath != nil && eagleSeparateDraft[in.Model.Architecture]
 	if args.SpeculativeDraftModelPath != nil && !separate {
 		return &NotModelled{Name: "speculative_draft_model_path", Value: *args.SpeculativeDraftModelPath,
-			Reason: "Resolve models a separate draft checkpoint only for EAGLE3 on the architectures the oracle's cases state one for (speculative.go eagleSeparateDraft)",
+			Reason: "Resolve models a separate draft checkpoint only for DSpark and DFlash, and for EAGLE3 on the architectures the oracle's cases state one for (speculative.go eagleSeparateDraft)",
 			Issue:  refusalIssue("speculative_algorithm", "EAGLE3")}
 	}
 	if args.SpeculativeAlgorithm != nil && !separate && !eagleDraftInTarget[in.Model.Architecture] && !eagleDraftPathless[in.Model.Architecture] {

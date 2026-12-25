@@ -1,6 +1,8 @@
 package gdn
 
 import (
+	"errors"
+	"fmt"
 	"math"
 	"reflect"
 	"testing"
@@ -259,7 +261,7 @@ func TestTheBlackwellChunkKernelCutsALongPromptWhereSMsAreIdle(t *testing.T) {
 
 // GIVEN FlashInfer's one-token update on Blackwell WHEN a verify walks more tokens a request
 // THEN each token adds the same clocks and one written state, while the state is read once; an fp32 state moves twice the
-// bytes a bf16 one does; and Hopper, which runs another kernel, is refused.
+// bytes a bf16 one does; and Hopper, which runs another kernel, refuses a bf16 state.
 func TestTheBlackwellUpdateReadsAStateOnceAndWritesItEachToken(t *testing.T) {
 	at := func(q int64, in plan.Dtype) motif.Work {
 		return blackwellWork(t, KernelCuteDecode, motif.Shape{M: 32, N: 8, K: 32, Batch: q, In: in})
@@ -274,8 +276,75 @@ func TestTheBlackwellUpdateReadsAStateOnceAndWritesItEachToken(t *testing.T) {
 	if wide := at(1, "fp32"); wide.HBM < 1.9*one.HBM || wide.HBM > 2*one.HBM {
 		t.Errorf("an fp32 state moves %.0f bytes, a bf16 one %.0f", wide.HBM, one.HBM)
 	}
-	if _, err := (motifs.Coster{}).CostAll(facts.Instance{Kernel: KernelCuteDecode}, motif.Shape{M: 1, N: 8, K: 32}, motif.Load{}, facts.KernelFacts{},
-		&motif.Env{SMs: 132, Chip: &hardware.Chip{ComputeCapability: "9.0"}}, nil); err == nil {
-		t.Error("Hopper's update was priced as Blackwell's")
+	if _, err := hopperUpdate(1, 1, "bf16"); err == nil {
+		t.Error("Hopper's update of a bf16 state, which no kernel here does, was priced")
+	}
+}
+
+func hopperUpdate(requests, tokens int64, state plan.Dtype) (motif.Work, error) {
+	ws, err := motifs.Coster{}.CostAll(facts.Instance{Kernel: KernelCuteDecode}, motif.Shape{M: requests, N: 8, K: 32, Batch: tokens, In: state},
+		motif.Load{}, facts.KernelFacts{}, &motif.Env{SMs: 132, Chip: &hardware.Chip{ComputeCapability: "9.0"}}, nil)
+	if err != nil || len(ws) != 1 {
+		return motif.Work{}, errors.Join(err, fmt.Errorf("%d launches", len(ws)))
+	}
+	return ws[0], nil
+}
+
+// GIVEN FlashInfer's one-token update on Hopper, whose state is fp32
+// WHEN more requests, or more tokens a request, are updated
+// THEN the bytes and the work follow the requests; a verify reads the state once and writes it after every token, and works
+// through each of them.
+func TestTheHopperUpdateReadsAStateOnceAndWritesItEachToken(t *testing.T) {
+	at := func(requests, tokens int64) motif.Work {
+		w, err := hopperUpdate(requests, tokens, "fp32")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	const state = 32 * 128 * 128 * 4
+	one, two, four := at(32, 1), at(32, 2), at(32, 4)
+	if a, b := at(64, 1).HBM, one.HBM; math.Abs(a-2*b) > 0.01*a {
+		t.Errorf("64 requests move %.0f bytes, 32 move %.0f", a, b)
+	}
+	if one.HBM < 32*2*state || one.HBM > 32*2.2*state {
+		t.Errorf("32 requests move %.0f bytes; reading and writing their states is %d", one.HBM, 32*2*state)
+	}
+	if step := two.HBM - one.HBM; step < 32*state || step > 32*1.2*state || math.Abs(four.HBM-one.HBM-3*step) > 1 {
+		t.Errorf("bytes at 1, 2 and 4 tokens: %.0f, %.0f, %.0f; want a state written for each more", one.HBM, two.HBM, four.HBM)
+	}
+	ops := func(w motif.Work) float64 { return w.Grid * w.CC }
+	if a, b := ops(two), ops(four); a < 1.5*ops(one) || b < 1.5*a {
+		t.Errorf("instructions at 1, 2 and 4 tokens: %.0f, %.0f, %.0f", ops(one), a, b)
+	}
+	if a, b := ops(at(1, 1)), ops(at(1000, 1)); b < 500*a {
+		t.Errorf("a thousand requests take %.0f instructions, one %.0f", b, a)
+	}
+}
+
+// GIVEN verifies of growing width WHEN they keep the state after every token, or record rows for the commit to replay
+// THEN the bytes a further token adds are a whole state in the first case and two orders of magnitude less in the
+// others; reconstructing the outputs from the state reads it once and never writes it, however many rows were recorded.
+func TestARecordingVerifyMovesTheStateOnce(t *testing.T) {
+	const state = 64 * 128 * 128 * 2
+	bytes := func(q, kind, past int64) float64 {
+		w := work(t, KernelSpecVerify, motif.Shape{M: 1, N: q, K: 12288, Batch: 16, Groups: 64, Wide: [3]int64{4, kind, past}, In: "bf16"}, 132)
+		return w[1].HBM
+	}
+	for q := int64(2); q <= 6; q++ {
+		if d := bytes(q, KeepStates, 0) - bytes(q-1, KeepStates, 0); d < state {
+			t.Errorf("width %d: a kept state adds %v bytes, less than the state's %d", q, d, state)
+		}
+		for _, kind := range []int64{RecordInputs, RecordUpdates} {
+			if d := bytes(q, kind, 0) - bytes(q-1, kind, 0); d <= 0 || d > state/20 {
+				t.Errorf("width %d, record %d: a token adds %v bytes against a state of %d", q, kind, d, state)
+			}
+			if b := bytes(q, kind, 0); b < state || b > 1.5*state {
+				t.Errorf("width %d, record %d: %v bytes, want about one state of %d", q, kind, b, state)
+			}
+		}
+	}
+	if bytes(4, RecordUpdates, 6) <= bytes(4, RecordUpdates, 0) {
+		t.Error("rows recorded before the step cost nothing to replay")
 	}
 }

@@ -202,6 +202,8 @@ classify() {
     testdata/trace-v3/*)                  mark workload ;;
     testdata/acceptance/*)                mark cmd ;;
     testdata/recurrent/*)                 mark cmd ;;
+    # The speed guard's limits (internal/speedguard; ci.yml runs it with the cmd group).
+    testdata/speedguard/*)                mark cmd ;;
     testdata/goldendataset.json)          mark cluster llmd root ;;
     testdata/README.md)                   mark other ;;
     # The recorded sharding layouts: the engines' lowering tests (engines/vllm/core/lowering,

@@ -440,8 +440,61 @@ type LoweredLayer struct {
 	// EagerHost is the host work the entry's Python runs where the step is not one CUDA graph
 	// (EXPERIMENTAL, read only by the layered core): framework actions as
 	// counts, each term added where its conditions hold. Today's cost model ignores it.
-	EagerHost []HostTerm
+	// A pointer, so that LoweredLayer stays comparable; read it with EagerHostTerms.
+	EagerHost *[]HostTerm
+	// DraftPart is which of a parallel-block drafter's passes a PoolPlan.DraftLayers entry belongs to
+	// (EXPERIMENTAL, read only by the layered core). An autoregressive drafter's entries, which every
+	// pass of its chain runs, state none.
+	DraftPart DraftPart
+	// When limits the steps that run the entry, and Ranks above 1 splits the rows of those steps over the
+	// tensor-parallel group, so the entry runs on this rank's share (EXPERIMENTAL, read only by the
+	// layered core): layer-norm sequence parallelism holds a prefill's hidden states so and a decode's
+	// whole. Their zero values are every step and every row. Only an entry priced by token counts states them.
+	When  StepWhen
+	Ranks int
 }
+
+// EagerHostTerms is EagerHost's terms, none where the entry states none.
+func (l *LoweredLayer) EagerHostTerms() []HostTerm {
+	if l.EagerHost == nil {
+		return nil
+	}
+	return *l.EagerHost
+}
+
+// StepWhen names the steps that run an entry: those with prompt tokens (Prompt), those with none
+// (NoPrompt), neither for both, and within them the padded tokens from MinTokens to MaxTokens
+// (0: unbounded), counted before the rows are split.
+type StepWhen struct {
+	Prompt, NoPrompt     bool
+	MinTokens, MaxTokens int
+}
+
+// Valid reports whether some step runs the entry.
+func (w StepWhen) Valid() bool {
+	return (!w.Prompt || !w.NoPrompt) && w.MinTokens >= 0 && w.MaxTokens >= 0 && (w.MaxTokens == 0 || w.MinTokens <= w.MaxTokens)
+}
+
+// Holds reports whether a step of tokens padded tokens, with or without prompt tokens, runs the entry.
+func (w StepWhen) Holds(prompt bool, tokens int64) bool {
+	return (!w.Prompt || prompt) && (!w.NoPrompt || !prompt) && tokens >= int64(w.MinTokens) && (w.MaxTokens == 0 || tokens <= int64(w.MaxTokens))
+}
+
+// DraftPart is one of the passes a parallel-block drafter runs in a step.
+type DraftPart string
+
+// The parts. DraftBlock, the zero value, is the one pass of the block: BlockQueries rows for each
+// drafting request, its head over the Chain rows that sample. DraftContext writes the drafter's keys
+// and values for every token the target scheduled, drafting or not. DraftSequential runs Chain times,
+// one row for each drafting request, each choosing a token from the one before.
+const (
+	DraftBlock      DraftPart = ""
+	DraftContext    DraftPart = "context"
+	DraftSequential DraftPart = "sequential"
+)
+
+// Valid reports whether p is a stated part.
+func (p DraftPart) Valid() bool { return p == DraftBlock || p == DraftContext || p == DraftSequential }
 
 // HostTerm is a count of host actions an eager step runs, and when it runs them (EXPERIMENTAL,
 // DESIGN_R4 Layer 6): at padded tokens from MinTokens to MaxTokens (0: unbounded), only with
@@ -688,10 +741,30 @@ const (
 	// PassRequestsAll: the head and the later passes run for every request of the step, a
 	// request still in the middle of its prompt included.
 	PassRequestsAll PassRequests = "all"
+	// PassRequestsVerifying: they run for the requests that had completed their prompt before this
+	// step, whose drafts it verifies. An engine that drafts and verifies in one step, and never in
+	// a prefill, states it.
+	PassRequestsVerifying PassRequests = "verifying"
 )
 
 // Valid reports whether r is a stated word.
-func (r PassRequests) Valid() bool { return r == PassRequestsSampling || r == PassRequestsAll }
+func (r PassRequests) Valid() bool {
+	return r == PassRequestsSampling || r == PassRequestsAll || r == PassRequestsVerifying
+}
+
+// Drafts reports whether the head and the later passes run for a request that had computed tokens
+// before the step, schedules more in it and has a prompt of prompt tokens (0: not stated, so past it).
+func (r PassRequests) Drafts(computed, scheduled, prompt int) bool {
+	switch {
+	case computed+scheduled <= 0:
+		return false
+	case r == PassRequestsAll || prompt <= 0:
+		return true
+	case r == PassRequestsVerifying:
+		return computed >= prompt
+	}
+	return computed+scheduled >= prompt
+}
 
 // Enabled reports whether any speculation is configured.
 func (d DraftPolicy) Enabled() bool { return d.Chain > 0 || d.TreeTopK > 0 || d.TreeSteps > 0 }
@@ -1143,13 +1216,14 @@ var ForwardRoles = []string{
 	RoleQKNorm, RoleGateFP32,
 	RoleNormQuant, RoleQKVNormRope, RoleActMulQuant, RoleActQuant, RoleLogitSoftcap,
 	RoleHyperConn, RoleHyperHead, RoleAllReduce, RoleTokenStream, RoleCompressor, RoleIndexerQuery,
-	RoleSparseIndexer, RoleSparseMLA, RoleGroupedOProj, RoleSparseMetadata,
+	RoleSparseIndexer, RoleCandidateBlocks, RoleSparseMLA, RoleGroupedOProj, RoleSparseMetadata,
 	RoleMLAAttention, RoleMLANorms, RoleGatedMLP, RoleMLAKVWrite,
 	RoleEagerHost, RoleMLAAttentionQV, RoleGreedySampler, RoleMoEDispatch, RoleMoECombine,
 	RoleGDNCore, RoleGDNStream,
-	RoleDPGather, RoleDPScatter,
+	RoleDPGather, RoleDPScatter, RoleAllGather, RoleHostGather,
 	RoleMamba2Core, RoleMamba2Norm, RoleMamba2Commit,
 	RoleDSAIndexer, RoleDSAAttention, RoleBlockSparseAttention,
+	RoleRowGEMM, RoleHostGather, RolePooledIndex, RoleSelectedAttention,
 }
 
 // The Forward roles.
@@ -1176,21 +1250,23 @@ const (
 	RoleActQuant      = "act_quant"      // a standalone per-token fp8 activation quantization (Shape.K the row width)
 	RoleLogitSoftcap  = "logit_softcap"  // the logits' soft cap (div, tanh, mul) over the sampled rows (Shape.N the vocabulary)
 	// The compressed sparse attention and hyper-connection family (DeepSeek-V4's forward).
-	RoleHyperConn      = "hyper_conn"      // a hyper-connection mix before a sub-block (pre or post+pre)
-	RoleHyperHead      = "hyper_head"      // the hyper-connection stream's expansion and final head mix, once a step
-	RoleAllReduce      = "allreduce"       // a hidden-state all-reduce with no fused norm
-	RoleTokenStream    = "token_stream"    // a per-token streaming kernel (norm, rope, quantize, insert, copy)
-	RoleCompressor     = "compressor"      // a KV compressor: partial-state save and the compress/store of ratio boundaries
-	RoleIndexerQuery   = "indexer_query"   // the sparse indexer's query rope and quantization
-	RoleSparseIndexer  = "sparse_indexer"  // the sparse indexer's logits and top-k over the compressed keys
-	RoleSparseMLA      = "sparse_mla"      // sparse MLA attention over the window and compressed caches
-	RoleGroupedOProj   = "grouped_o_proj"  // the grouped output projection's inverse rope, quantization and batched GEMM
-	RoleSparseMetadata = "sparse_metadata" // the sparse attention metadata the step builds eagerly
-	RoleEagerHost      = "eager_host"      // a layer's Python host work in a step outside a CUDA graph (LoweredLayer.EagerHost)
-	RoleMLAAttention   = "mla_attention"   // latent (MLA) attention: absorbed decode path and MHA prefill path
-	RoleMLANorms       = "mla_norms"       // MLA's q_a and kv_a RMSNorms over the latent projections
-	RoleGatedMLP       = "gated_mlp"       // a dense gated MLP (gate-up GEMM, act-and-mul, down GEMM), optionally on a side stream
-	RoleMLAKVWrite     = "mla_kv_write"    // the KV-cache write of one latent row per token (concat_and_cache_mla)
+	RoleHyperConn     = "hyper_conn"     // a hyper-connection mix before a sub-block (pre or post+pre)
+	RoleHyperHead     = "hyper_head"     // the hyper-connection stream's expansion and final head mix, once a step
+	RoleAllReduce     = "allreduce"      // a hidden-state all-reduce with no fused norm
+	RoleTokenStream   = "token_stream"   // a per-token streaming kernel (norm, rope, quantize, insert, copy)
+	RoleCompressor    = "compressor"     // a KV compressor: partial-state save and the compress/store of ratio boundaries
+	RoleIndexerQuery  = "indexer_query"  // the sparse indexer's query rope and quantization
+	RoleSparseIndexer = "sparse_indexer" // the sparse indexer's logits and top-k over the compressed keys
+	// RoleCandidateBlocks is a step of the restriction of later sparse indexers to the best blocks of keys an earlier one found.
+	RoleCandidateBlocks = "candidate_blocks"
+	RoleSparseMLA       = "sparse_mla"      // sparse MLA attention over the window and compressed caches
+	RoleGroupedOProj    = "grouped_o_proj"  // the grouped output projection's inverse rope, quantization and batched GEMM
+	RoleSparseMetadata  = "sparse_metadata" // the sparse attention metadata the step builds eagerly
+	RoleEagerHost       = "eager_host"      // a layer's Python host work in a step outside a CUDA graph (LoweredLayer.EagerHost)
+	RoleMLAAttention    = "mla_attention"   // latent (MLA) attention: absorbed decode path and MHA prefill path
+	RoleMLANorms        = "mla_norms"       // MLA's q_a and kv_a RMSNorms over the latent projections
+	RoleGatedMLP        = "gated_mlp"       // a dense gated MLP (gate-up GEMM, act-and-mul, down GEMM), optionally on a side stream
+	RoleMLAKVWrite      = "mla_kv_write"    // the KV-cache write of one latent row per token (concat_and_cache_mla)
 	// RoleMLAAttentionQV is latent attention on the absorbed path alone, whose kernel takes the query's
 	// latent and rope parts as separate operands (FlashAttention 3's qv), so no concat precedes it;
 	// a request scheduling more than Shape.Window tokens is refused (its MHA path is not lowered).
@@ -1206,6 +1282,15 @@ const (
 	// Shape.Window best 128-key blocks of each token, and the grouped-query attention over them. Outside a
 	// full CUDA graph HostActions.EagerAttention is its Python work.
 	RoleBlockSparseAttention = "block_sparse_attention"
+	// The gated hyper-connection and pooled-index family (Qwen3.8's forward). RoleRowGEMM is a product of the step's few
+	// rows by a wide weight, tiled over the weight (Shape: N and K the weight, Heads and KVHeads the weight's and the
+	// step's rows of a tile, HeadDim the depth of a step, Experts the parts K is split into, Window the pipeline's stages,
+	// M a CTA's threads).
+	RoleRowGEMM = "row_gemm"
+	// RolePooledIndex keeps an index key for every Shape.KVHeads tokens and chooses each token's Shape.M best pools;
+	// RoleSelectedAttention is the grouped-query attention over the tokens of those pools.
+	RolePooledIndex       = "pooled_index"
+	RoleSelectedAttention = "selected_attention"
 	// RoleGreedySampler is greedy sampling over the sampled rows: the logits cast to fp32 and an
 	// argmax over the full vocabulary (Shape.N), one row per request.
 	RoleGreedySampler = "greedy_sampler"
@@ -1223,6 +1308,11 @@ const (
 	// graphed step gathers by all-reduce rather than all-gather (0: no bound).
 	RoleDPGather  = "dp_gather"
 	RoleDPScatter = "dp_scatter"
+	// RoleAllGather is the all-gather of a value every token of the step has, across the Collective's ranks (Shape.N the
+	// gathered width in 16-bit elements), and RoleHostGather a lookup in a table held in host memory, whose rows cross
+	// the host link (Shape.N rows per token on this rank, K the bytes of a row that cross it).
+	RoleAllGather  = "all_gather"
+	RoleHostGather = "host_gather"
 	// The Mamba2 family (Mamba2 mixer layers: Nemotron-H). RoleMamba2Core is the mixer's core between
 	// in_proj and the gated norm: the causal conv and the selective state space (decode: the conv update
 	// and the state update; prefill: the conv and the chunked scan), with Shape Heads the heads, HeadDim

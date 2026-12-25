@@ -42,7 +42,9 @@ func lowerRecurrent(a *config.ServerArgs, g *model.Graph, c *plan.CacheFormat, n
 	var graphDType model.DType
 	mixed := false
 	g.EachNode(func(_ string, n model.Node) {
-		if n.Op != model.OpRecurrentUpdate {
+		if n.Op != model.OpRecurrentUpdate || n.RecurrentKind == model.RecurrentShortConv {
+			// The short convolution of the per-layer embedding is not a mamba-pool state: it lives in the
+			// PLE side-state pool at the convolution width (StatePerRequestBytes).
 			return
 		}
 		if graphDType != "" && n.StateDType != graphDType {
@@ -110,6 +112,7 @@ func StatePerRequestBytes(g *model.Graph, tp int, mambaSsmDtype *string) (int64,
 		kinds[g.LayerKinds[i].ID] = &g.LayerKinds[i]
 	}
 	var total int64
+	ngram := false
 	for _, id := range g.Stack.Expand() {
 		k, ok := kinds[id]
 		if !ok {
@@ -125,6 +128,18 @@ func StatePerRequestBytes(g *model.Graph, tp int, mambaSsmDtype *string) (int64,
 					return 0, err
 				}
 				total += b
+				continue
+			}
+			if n.RecurrentKind == model.RecurrentShortConv {
+				// ShortConvPool (mem_cache/ple_state_pool.py@c4af57ff): per layer a replicated state of
+				// intermediate_size channels by (kernel - 1) x dilation positions in the convolution dtype
+				// (bfloat16), short_conv_state_shape (configs/qwen4_exp.py:102-109); and once per request the
+				// N-gram context of dilation - 1 int64 token ids, the part ngram_context_len states.
+				total += int64(n.IntermediateSize) * int64(n.ConvKernel-1) * int64(max(n.ConvDilation, 1)) * 2
+				if !ngram {
+					ngram = true
+					total += 8 * int64(max(n.ConvDilation-1, 0))
+				}
 				continue
 			}
 			if n.RecurrentKind == model.RecurrentKDA {
@@ -147,6 +162,37 @@ func StatePerRequestBytes(g *model.Graph, tp int, mambaSsmDtype *string) (int64,
 		}
 	}
 	return total, nil
+}
+
+// ReplayRecordBytes is replayssm_ring_bytes_per_req (configs/mamba_utils.py:127-160@c4af57ff) over a graph's delta nets on
+// one rank: what a request records of rows tokens under --enable-linear-replayssm-spec, in bfloat16 with fp32 gates.
+// Gated DeltaNet records updates and keys in two halves and a gate a head; Kimi delta attention its raw inputs, the same
+// updates and keys, and a gate a channel, and every state slot holds its record (perSlot).
+func ReplayRecordBytes(g *model.Graph, tp, rows int) (bytes int64, perSlot bool, err error) {
+	kinds := map[string]*model.LayerKind{}
+	for i := range g.LayerKinds {
+		kinds[g.LayerKinds[i].ID] = &g.LayerKinds[i]
+	}
+	for _, id := range g.Stack.Expand() {
+		k, ok := kinds[id]
+		if !ok {
+			continue
+		}
+		for _, n := range k.Nodes {
+			if n.Op != model.OpRecurrentUpdate || n.RecurrentKind != model.RecurrentGDN && n.RecurrentKind != model.RecurrentKDA {
+				continue
+			}
+			keys, vector := (n.IntermediateSize/n.StateSize-n.NumHeads)/2, 0 // the convolution's channels are q, k and v
+			if n.RecurrentKind == model.RecurrentKDA {
+				keys, vector, perSlot = n.NumHeads, n.NumHeads*n.StateSize*4, true
+			}
+			if keys <= 0 || keys%tp != 0 || n.NumHeads%tp != 0 {
+				return 0, false, &NotLowered{Name: fmt.Sprintf("a replayed state of %d and %d heads at tensor parallel width %d", keys, n.NumHeads, tp), Issue: issueHybrid}
+			}
+			bytes += int64(rows) * int64(2*(keys+n.NumHeads)*n.StateSize*bf16Bytes+n.NumHeads*4+vector) / int64(tp)
+		}
+	}
+	return bytes, perSlot, nil
 }
 
 // kdaStateBytes is one Kimi delta attention layer's part of mamba_cache_per_req on one rank (KimiLinearStateShape.create,

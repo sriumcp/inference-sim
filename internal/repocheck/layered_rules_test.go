@@ -1,4 +1,5 @@
-// Original to blis. EXPERIMENTAL: the layered core's architecture rules (DESIGN_R4 §2.1, §2.3;
+// Original to blis. EXPERIMENTAL: rules on the layered core's source, kept with the repository's other
+// structural checks so that the core's own tests hold only what it does (DESIGN_R4 §2.1, §2.3;
 // PLAN_R4 working rules). Reworked from the provisional v2 architecture tests (743d48076).
 //
 //	(a) dependency direction: no layered package imports engines/, sim/, cmd/, internal/ or
@@ -14,10 +15,13 @@
 //	    time.Duration may appear as a type (the Kernel contract's signatures), never as a
 //	    conversion or a constant. The memo framework and the test stand-ins hold no price.
 //
-// Each rule is a function over parsed source, run on the repository and on violating snippets
+//	(d) no layered package imports a source of randomness, so pricing never draws.
+//	(e) every delta gate states why it declines (engine.DeltaRefuser).
+//
+// Rules (a) to (c) are functions over parsed source, run on the repository and on violating snippets
 // (TestTheRulesFindViolations, the rules' standing mutation check).
 
-package layered
+package repocheck
 
 import (
 	"go/ast"
@@ -38,9 +42,9 @@ import (
 	"golang.org/x/tools/go/packages"
 )
 
-const module = "github.com/inference-sim/inference-sim"
+const blisModule = "github.com/inference-sim/inference-sim"
 
-const corePath = module + "/substrate/kernel/layered"
+const corePath = blisModule + "/substrate/kernel/layered"
 
 // rank orders the layered packages by their top directory ("" is the core): a package imports
 // only packages of lower rank.
@@ -58,18 +62,6 @@ func pkgOf(rel string) string {
 	rel = strings.TrimPrefix(strings.TrimPrefix(rel, corePath), "/")
 	top, _, _ := strings.Cut(rel, "/")
 	return top
-}
-
-func repoRoot(t *testing.T) string {
-	t.Helper()
-	root, err := filepath.Abs("../../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
-		t.Fatalf("repository root %s: %v", root, err)
-	}
-	return root
 }
 
 // goFiles calls f for every Go file below dir (relative to root), skipping testdata, vendor and
@@ -113,10 +105,10 @@ func checkImports(pkg string, file *ast.File) []string {
 	for _, im := range file.Imports {
 		path, _ := strconv.Unquote(im.Path.Value)
 		switch {
-		case strings.HasPrefix(path, module+"/engines/"), strings.HasPrefix(path, module+"/sim"),
-			strings.HasPrefix(path, module+"/cmd"), strings.HasPrefix(path, module+"/internal"):
+		case strings.HasPrefix(path, blisModule+"/engines/"), strings.HasPrefix(path, blisModule+"/sim"),
+			strings.HasPrefix(path, blisModule+"/cmd"), strings.HasPrefix(path, blisModule+"/internal"):
 			bad = append(bad, path+": the substrate imports no engine, simulator or command code")
-		case path == module+"/substrate/kernel", strings.HasPrefix(path, module+"/substrate/kernel/internal"):
+		case path == blisModule+"/substrate/kernel", strings.HasPrefix(path, blisModule+"/substrate/kernel/internal"):
 			bad = append(bad, path+": the layered core reaches today's core only through the Kernel contract")
 		case path == corePath || strings.HasPrefix(path, corePath+"/"):
 			dep := pkgOf(path)
@@ -251,7 +243,7 @@ func checkP1(files []*ast.File, fset *token.FileSet, info *types.Info, root stri
 			continue // the declared conversions; its float constants are exempt below too
 		}
 		timePkg := importName(file, "time")
-		unitsPkg := importName(file, module+"/substrate/contracts/units")
+		unitsPkg := importName(file, blisModule+"/substrate/contracts/units")
 		isType := map[ast.Node]bool{} // time.Duration selectors in type position
 		ast.Inspect(file, func(n ast.Node) bool {
 			mark := func(e ast.Expr) {
@@ -350,7 +342,7 @@ func checkP1(files []*ast.File, fset *token.FileSet, info *types.Info, root stri
 	}
 	for id, sel := range info.Selections {
 		f, ok := sel.Obj().(*types.Var)
-		if !ok || sel.Kind() != types.FieldVal || f.Pkg() == nil || f.Pkg().Path() != module+"/substrate/contracts/engine/plan" {
+		if !ok || sel.Kind() != types.FieldVal || f.Pkg() == nil || f.Pkg().Path() != blisModule+"/substrate/contracts/engine/plan" {
 			continue
 		}
 		if planTimeName.MatchString(f.Name()) || holdsTime(f.Type()) {
@@ -373,7 +365,7 @@ func holdsTime(t types.Type) bool {
 	case *types.Named:
 		o := x.Obj()
 		if o.Pkg() != nil && (o.Pkg().Path() == "time" && o.Name() == "Duration" ||
-			o.Pkg().Path() == module+"/substrate/contracts/units" && (o.Name() == "Seconds" || strings.HasSuffix(o.Name(), "PerSecond"))) {
+			o.Pkg().Path() == blisModule+"/substrate/contracts/units" && (o.Name() == "Seconds" || strings.HasSuffix(o.Name(), "PerSecond"))) {
 			return true
 		}
 		for i := 0; i < x.TypeArgs().Len(); i++ {
@@ -407,7 +399,7 @@ func pricingPackages(t *testing.T, root string) []*packages.Package {
 	}
 	var out []*packages.Package
 	for _, p := range pkgs {
-		rel := strings.TrimPrefix(p.PkgPath, module+"/")
+		rel := strings.TrimPrefix(p.PkgPath, blisModule+"/")
 		inCore := strings.HasPrefix(p.PkgPath, corePath)
 		top := pkgOf(p.PkgPath)
 		held := pricingPath[top] || top == "theta"
@@ -466,9 +458,9 @@ func TestTheRulesFindViolations(t *testing.T) {
 		return f, fset
 	}
 	for _, c := range []struct{ name, pkg, src string }{
-		{"engine import", "op", `package op; import _ "` + module + "/engi" + `nes/vllm/core"`},
-		{"sim import", "compose", `package compose; import _ "` + module + `/sim"`},
-		{"today's core", "motif", `package motif; import _ "` + module + `/substrate/kernel"`},
+		{"engine import", "op", `package op; import _ "` + blisModule + "/engi" + `nes/vllm/core"`},
+		{"sim import", "compose", `package compose; import _ "` + blisModule + `/sim"`},
+		{"today's core", "motif", `package motif; import _ "` + blisModule + `/substrate/kernel"`},
 		{"upward import", "motif", `package motif; import _ "` + corePath + `/dispatch"`},
 		{"layer imports the composer", "op", `package op; import _ "` + corePath + `/compose"`},
 		{"layer imports the core", "dispatch", `package dispatch; import _ "` + corePath + `"`},
@@ -481,7 +473,7 @@ func TestTheRulesFindViolations(t *testing.T) {
 	for _, src := range []string{
 		`package motif; import _ "` + corePath + `/theta"`,
 		`package dispatch; import _ "` + corePath + `/dispatch/dispatchtest"`,
-		`package x; import _ "` + module + `/substrate/contracts/kernel"`,
+		`package x; import _ "` + blisModule + `/substrate/contracts/kernel"`,
 	} {
 		f, _ := parse(src)
 		pkg := f.Name.Name
@@ -516,7 +508,7 @@ func TestTheRulesFindViolations(t *testing.T) {
 		`package op; func f() float64 { x := 8e-6; return x }`,
 		`package op; type Term struct{ Price float64 }; var t = Term{Price: 5e-6}`,
 		`package op; func f(n int) float64 { return float64(n) * 2 }`,
-		`package op; import "` + module + `/substrate/contracts/units"; var d = units.Seconds(1)`,
+		`package op; import "` + blisModule + `/substrate/contracts/units"; var d = units.Seconds(1)`,
 		`package op; func f(s interface{ Duration() int }) int { return s.Duration() }`,
 	} {
 		f, fset, info := typed(t, src)
@@ -549,4 +541,88 @@ func durationType(t *testing.T) types.Type {
 		t.Fatal(err)
 	}
 	return p.Scope().Lookup("Duration").Type()
+}
+
+// GIVEN the layered packages that run at step time WHEN their imports are read THEN none draws
+// randomness or reaches the simulator's streams: pricing never draws, so a batch priced twice
+// prices the same (finding 11; the draw is an input, kernel.Batch.ExpertRankTokens).
+func TestPricingNeverDraws(t *testing.T) {
+	root := repoRoot(t)
+	n := 0
+	goFiles(t, root, "substrate/kernel/layered", func(rel string, file *ast.File, _ *token.FileSet) {
+		if strings.HasSuffix(rel, "_test.go") || strings.Contains(rel, "layeredtest") {
+			return
+		}
+		n++
+		for _, im := range file.Imports {
+			p, _ := strconv.Unquote(im.Path.Value)
+			if p == "math/rand" || p == "math/rand/v2" || p == "crypto/rand" || strings.HasPrefix(p, blisModule+"/sim") {
+				t.Errorf("%s imports %s: the layered core never draws", rel, p)
+			}
+		}
+	})
+	if n < 8 {
+		t.Fatalf("only %d files read", n)
+	}
+}
+
+// TestEveryDeltaGateStatesItsRefusals: every type in the repository with a DeltaReady method
+// (an engine.DeltaGate) has a DeltaRefusal method too (engine.DeltaRefuser), so no gate in the
+// repository declines without a reason. The interface is optional for engines outside it.
+func TestEveryDeltaGateStatesItsRefusals(t *testing.T) {
+	root := repoRoot(t)
+	gates, refusers := map[string]string{}, map[string]bool{}
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if n := d.Name(); n == "testdata" || n == ".git" || n == ".claude" || n == "node_modules" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Recv == nil || len(fn.Recv.List) != 1 {
+				continue
+			}
+			typ := fn.Recv.List[0].Type
+			if s, ok := typ.(*ast.StarExpr); ok {
+				typ = s.X
+			}
+			id, ok := typ.(*ast.Ident)
+			if !ok {
+				continue
+			}
+			key := filepath.Dir(p) + "." + id.Name
+			switch fn.Name.Name {
+			case "DeltaReady":
+				rel, _ := filepath.Rel(root, p)
+				gates[key] = rel
+			case "DeltaRefusal":
+				refusers[key] = true
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gates) < 5 {
+		t.Fatalf("found %d delta gates; the repository has the vLLM and SGLang engines and groups", len(gates))
+	}
+	for k, file := range gates {
+		if !refusers[k] {
+			t.Errorf("%s (%s) implements engine.DeltaGate but not engine.DeltaRefuser: state why it declines", k[strings.LastIndex(k, ".")+1:], file)
+		}
+	}
 }

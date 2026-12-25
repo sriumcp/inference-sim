@@ -11909,6 +11909,39 @@ def derive(config_path: Path, model: str, headers: dict[str, dict[str, Any]] | N
         _HEADERS = None
 
 
+def measured_spread(card: dict[str, Any]) -> float | None:
+    """The spread model.yaml's expert_use states, or None where the use was not measured."""
+    return (card.get("expert_use") or {}).get("routing_spread")
+
+
+def state_routing_spread(graph: dict[str, Any], spread: float | None, model: str) -> dict[str, Any]:
+    """Copy the routing_spread of model.yaml's expert_use, how unevenly the routed experts are used, to
+    every routed-expert node, after its top_k. It is counted by running the checkpoint's router, so no config states it."""
+    if spread is None:
+        return graph
+    found = 0
+
+    def visit(value: Any) -> None:
+        nonlocal found
+        if isinstance(value, list):
+            for v in value:
+                visit(v)
+        elif isinstance(value, dict):
+            for v in value.values():
+                visit(v)
+            if value.get("op") == "GroupedGEMM" and not value.get("shared"):
+                fields = [(k, v) for k, v in value.items() if k != "routing_spread"]
+                at = [k for k, _ in fields].index("top_k") + 1
+                value.clear()
+                value.update(fields[:at] + [("routing_spread", spread)] + fields[at:])
+                found += 1
+
+    visit(graph)
+    if not found:
+        raise DeriveError(f"{model}: model.yaml states expert_use and the graph routes no experts")
+    return graph
+
+
 def state_unquantized_widths(graph: dict[str, Any]) -> dict[str, Any]:
     """Make each weight node of a partially quantized checkpoint state its own stored width.
 
@@ -12500,35 +12533,6 @@ def graph_source_sha256(graph_yaml: Path) -> str | None:
     return (g.get("derived_from") or {}).get("sha256")
 
 
-def state_expert_use(graph: dict[str, Any], card: dict[str, Any]) -> dict[str, Any]:
-    """Copy model.yaml's measured expert use to every routed-expert node, draft layers included.
-
-    How unevenly a model picks its experts is a fact of its weights and the text that no vendor
-    file states, so model.yaml declares it with its evidence and the graph only repeats it."""
-    use = card.get("expert_use")
-    spread = use["routing_spread"] if use else None
-    routed = 0
-
-    def visit(x: Any) -> None:
-        nonlocal routed
-        for v in x if isinstance(x, list) else list(x.values()) if isinstance(x, dict) else ():
-            visit(v)
-        if isinstance(x, dict) and x.get("op") == "GroupedGEMM" and not x.get("shared"):
-            routed += 1
-            # In place and beside top_k: layer kinds may share one node object.
-            fields = [(k, v) for k, v in x.items() if k != "routing_spread"]
-            x.clear()
-            for k, v in fields:
-                x[k] = v
-                if k == "top_k" and spread is not None:
-                    x["routing_spread"] = spread
-
-    visit(graph)
-    if spread is not None and not routed:
-        raise DeriveError(f"{graph.get('name')}: model.yaml states expert_use, but the graph routes no experts")
-    return graph
-
-
 def dump(graph: dict[str, Any]) -> str:
     """Render a graph deterministically, so a re-derivation diffs cleanly."""
     return yaml.safe_dump(graph, sort_keys=False, default_flow_style=False, width=100)
@@ -12649,7 +12653,8 @@ def main() -> int:
             failed.append(f"{entry.name}: no config.json")
             continue
         try:
-            graph = derive(cfg, entry.name, headers=headers)
+            graph = state_routing_spread(derive(cfg, entry.name, headers=headers), measured_spread(card),
+                                         entry.name)
         except DeriveError as exc:
             why = str(exc)
             # Every message in this file starts with the model name; one that does not
@@ -12670,11 +12675,6 @@ def main() -> int:
             if (entry / "model.yaml").is_file() else None
         if card_path:
             graph["derived_from"]["path"] = card_path
-        try:
-            graph = state_expert_use(graph, card)
-        except DeriveError as exc:
-            failed.append(str(exc))
-            continue
         text = dump(graph)
         out = entry / "graph.yaml"
         if args.check:

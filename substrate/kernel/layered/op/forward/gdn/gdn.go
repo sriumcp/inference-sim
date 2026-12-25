@@ -150,9 +150,24 @@ func core(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Proble
 		if l.Shape.M&DecodeFlashInfer != 0 {
 			step = mgdn.KernelCuteDecode
 		}
-		dst = append(dst,
-			tagged(tri, dispatch.ProblemScan, mgdn.KernelConvUpdate, conv),
-			tagged(tri, dispatch.ProblemScan, step, motif.Shape{M: g.Bd, N: hk, K: hv, In: l.Shape.Dtype, Flags: gr}))
+		dst = append(dst, tagged(tri, dispatch.ProblemScan, mgdn.KernelConvUpdate, conv))
+		// FlashInfer's one-token kernel takes the pool's states by index at compute capability 10, where they are bf16;
+		// at 9 the states are gathered and scattered around it, each in an indexed copy and a mask of the padded rows, and
+		// the output is masked too (FlashInferGDNKernel.decode and state_pool_io.py:14-30@c4af57ff).
+		around := step == mgdn.KernelCuteDecode && l.Shape.Dtype != plan.DtypeBF16
+		copies := func(n, elems, wide int64) {
+			for ; n > 0; n-- {
+				dst = append(dst, tagged(tri, dispatch.ProblemElementwise, mgdn.KernelStream, motif.Shape{M: elems, N: elems * wide, K: elems * wide, Batch: 1, Flags: gr}))
+			}
+		}
+		if around {
+			copies(2, g.Bd*hv*headDim*headDim, fp32)
+		}
+		dst = append(dst, tagged(tri, dispatch.ProblemScan, step, motif.Shape{M: g.Bd, N: hk, K: hv, In: l.Shape.Dtype, Flags: gr}))
+		if around {
+			copies(2, g.Bd*hv*headDim*headDim, fp32)
+			copies(1, g.Bd*hv*headDim, bf16)
+		}
 	case l.Shape.M&PrefillTriton != 0:
 		var err error
 		if dst, err = tritonPrefill(l, g, tri, c, w, hk, hv, gr, dst); err != nil {
@@ -181,14 +196,23 @@ func verify(l *plan.LoweredLayer, g geometry, tri facts.RowID, c, w, hk, hv int6
 	dst = append(dst,
 		tagged(tri, dispatch.ProblemElementwise, mgdn.KernelStream,
 			motif.Shape{M: rows * c, N: rows * c * bf16, K: rows * c * bf16, Batch: prepOps, Groups: prepSFUTenths, Flags: gr}))
-	if l.Shape.M&VerifyFlashInfer != 0 {
+	kind, past := int64(mgdn.KeepStates), int64(0)
+	switch {
+	case l.Shape.M&VerifyRecordsUpdates != 0:
+		kind = mgdn.RecordUpdates
+		if l.Shape.Dtype != plan.DtypeBF16 { // folded once the next two verifies might not fit: on average half full
+			past = max(forward.ReplayRing-2*g.Vw, 0) / 2
+		}
+	case l.Shape.M&VerifyRecordsInputs != 0:
+		kind = mgdn.RecordInputs
+	case l.Shape.M&VerifyFlashInfer != 0:
 		return append(dst,
 			tagged(tri, dispatch.ProblemScan, mgdn.KernelConvUpdate, motif.Shape{M: g.Vn, N: c * g.Vw, K: w, Flags: gr}),
 			tagged(tri, dispatch.ProblemScan, mgdn.KernelCuteDecode, motif.Shape{M: g.Vn, N: hk, K: hv, Batch: g.Vw, In: l.Shape.Dtype, Flags: gr}))
 	}
 	return append(dst,
 		tagged(tri, dispatch.ProblemScan, mgdn.KernelSpecVerify,
-			motif.Shape{M: g.Vn, N: g.Vw, K: c, Batch: hk, Groups: hv, Wide: [3]int64{w}, In: l.Shape.Dtype, Flags: gr}))
+			motif.Shape{M: g.Vn, N: g.Vw, K: c, Batch: hk, Groups: hv, Wide: [3]int64{w, kind, past}, In: l.Shape.Dtype, Flags: gr}))
 }
 
 // TrackEach is a Triton entry's Shape.Window when the radix cache keeps recurrent states: a prefill chunk copies each
@@ -205,6 +229,10 @@ const (
 	PrefillFlashInfer = 4
 	VerifyFlashInfer  = 8
 	FusedProjection   = 16
+	// Under --enable-linear-replayssm-spec a verify keeps no state a token: it records what the commit replays, Kimi
+	// delta attention its inputs, Gated DeltaNet its updates, whatever the verify backend (gdn_backend.py:1580@c4af57ff).
+	VerifyRecordsInputs  = 32
+	VerifyRecordsUpdates = 64
 )
 
 // tritonPrefill is GDNAttnBackend.forward_extend with the Triton dispatcher (SGLang python/sglang/srt/layers/attention/
@@ -305,7 +333,7 @@ func prefill(o *forward.Lowerer, l *plan.LoweredLayer, g geometry, c, w, hk, hv 
 // hold (with no token or row conditions here: the op's work is per call), on the step's host channel.
 func host(o *forward.Lowerer, l *plan.LoweredLayer, dst []op.Problem) ([]op.Problem, error) {
 	var n plan.HostCount
-	for _, t := range l.EagerHost {
+	for _, t := range l.EagerHostTerms() {
 		n = n.Add(t.Count)
 	}
 	if n.Ops+n.Views+n.Frames == 0 {
@@ -332,7 +360,7 @@ func key(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, 
 func class(l *plan.LoweredLayer) int {
 	mu.Lock()
 	defer mu.Unlock()
-	k := fmt.Sprint(l.Shape, l.Eager, l.EagerHost)
+	k := fmt.Sprint(l.Shape, l.Eager, l.EagerHostTerms())
 	c, ok := classes[k]
 	if !ok {
 		c = len(classes)

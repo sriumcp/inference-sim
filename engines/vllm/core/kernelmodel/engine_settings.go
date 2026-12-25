@@ -3,6 +3,7 @@
 package kernelmodel
 
 import (
+	"cmp"
 	"fmt"
 	"strconv"
 	"strings"
@@ -220,6 +221,16 @@ var blockSizeResolver = vllm.ResolveBlockSize
 // resolveBlockSize resolves an unstated block_size as the pin does, for the models, GPUs
 // and KV dtypes the block-size oracle resolves (core/vllm.ResolveBlockSize).
 func resolveBlockSize(in latencykernel.Inputs, e engineconfig.Engine, pool deployment.Pool) (vllm.BlockSize, error) {
+	if architectureOf(in.Model) == enginefacts.ArchDeepseekV41 {
+		// The model hands the platform its own backend classes, whose one shared kernel block the
+		// lowering reads from their source; the block-size oracle does not run them.
+		fam, ok := in.Chip.CapabilityMajor()
+		if !ok {
+			return vllm.BlockSize{}, fmt.Errorf("block_size is not stated, and the chip states no ComputeCapability (%s)", vllm.BlockSizeIssue)
+		}
+		return vllm.BlockSize{Size: lowering.V41BlockSize(fam, cmp.Or(e.AttentionBackend, e.AttentionConfigBackend)),
+			Source: "vllm/platforms/interface.py:728-794@3b3ffc97 over DeepSeek-V4.1's own backends (vllm/models/deepseek_v41/sparse_mla.py:115-117@3b3ffc97)"}, nil
+	}
 	return resolveBlockSizeWith(blockSizeResolver, in, e, pool)
 }
 

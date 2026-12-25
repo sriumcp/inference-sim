@@ -11,3 +11,9 @@ drafters: [eagle3-gpt-oss-120b-bf16]
 tokenizer:
   path: tokenizer.json
   sha256: 0614fe83cadab421296e664e1f48f4261fa8fef6e03e63bb75c20f38e37d07d3
+expert_use:
+  routing_spread: 0.33
+  weights: openai/gpt-oss-120b@unrecorded
+  text: 16 continuations of consecutive-token prompts, the benchmark client's kind of prompt, written by gpt-oss-20b
+  tokens: 3072
+  date: 2026-12-24

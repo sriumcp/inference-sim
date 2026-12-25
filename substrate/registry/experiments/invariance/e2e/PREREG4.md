@@ -942,3 +942,32 @@ Not explained: Qwen3.5 on v0.5.9 (B200) and v0.5.10 (H200), and a gap on DeepSee
 
 **The final version (04508e92) on every public run.** Set U with its setup and code repaired, nothing refitted (TTFT/ITL/TPOT/throughput): 10.9/8.8/6.6/8.0%; BLIS with the same setup repairs 18.3/16.7/13.7/16.5%
 (neither code repair moves its predictions). Set P (2,073 runs) with the code repaired and every fitted constant as frozen: 10.4/6.5/5.5/5.5%; with the small refits: 9.3/6.1/5.0/5.0%. All 3,973 runs: 8.6/5.8/5.0/5.0%.
+
+## Amendment WW (2026-12-25): a third blind test (set W), declared before any of its speeds is read
+
+**State.** Set W is SEAL_R5_W.md: 2,211 setups, every public fixed-length InferenceX run on NVIDIA GPUs that no version of this work had scored. No speed has been read. Five of the largest (DeepSeek-V4-Pro under SGLang
+on B300, 20,480 to 81,920 requests) are still being simulated by Tripod; their speeds are not read here. They get their own hash (FREEZE_R5_W5.json) first. This opening covers the other 2,206 setups, 2,314 records.
+
+**Simulators.** Tripod (`pricing: {core: layered}`) and BLIS (the standard core) on all setups; AISimulate on the 1,685 vLLM and SGLang setups its command line can state, of which it answers 1,271 and has no data for 414.
+A setup that a simulator refuses is counted and listed: 16 for both Tripod and BLIS (Qwen3.5 NVFP4 on RTX PRO 6000, a kernel choice neither has).
+
+**Outcomes, all reported whatever they show.** Those of amendment UU, items 1 to 4, computed by `score_w.py`, with AISimulate beside the other two on the setups it answers. The rows stay apart from sets P and U.
+No constant is fitted to set W. A change made after opening is reported as such, in the four slices used for the earlier tests: blind, setup repaired, code repaired, small refit.
+
+**Claims.** Medians of the absolute relative error.
+- WW1: Tripod's TTFT below 15%. WW2: ITL below 11%. WW3: TPOT below 10%. WW4: throughput below 10%.
+- WW5: Tripod below BLIS on ITL, TPOT and throughput, with the paired 95% interval below zero on each. No claim on TTFT.
+- WW6: Tripod below AISimulate on TTFT, TPOT and throughput on the setups both answer, with the paired 95% interval below zero.
+- WW7: Tripod's picks break the TPOT limit less often than BLIS's.
+
+**Expected errors** (TTFT/ITL/TPOT/throughput): 13/9/8/8%. Larger where the image has no release number, because those builds are simulated as the nearest release.
+
+**Weak spots stated before reading.** (1) MiniMax-M3 on vLLM (791 setups) comes mostly from images named by a commit. Tripod is about 20% faster than BLIS there. (2) Older vLLM releases size the KV cache by their own rule; both
+simulators use the pinned release's. (3) Under SGLang on B200, DeepSeek-V4-Pro's first token is 2 to 3 times BLIS's, because the host time per kernel launch fitted on that server is twice B300's. (4) Llama 3.3 70B on H100 and H200:
+Tripod's throughput is 1.3 to 1.4 times BLIS's and near AISimulate's.
+
+**Changed after comparing the predictions with each other, before any speed was read.** Tripod, BLIS and AISimulate disagreed most on Llama 3.3 70B FP8 on B200 under vLLM v0.10.2. Tripod had priced its linear layers on TensorRT-LLM's
+kernel; the release calls FlashInfer's CUTLASS kernel with its default, untuned configuration. The source was read, the kernel corrected (640a8307), and 60 setups predicted again. No other prediction was changed after that comparison.
+
+**Frozen.** The predictions were computed over the day by several builds, as missing kernels were lowered from source: db78ea2b, dd80e7f1 and the two after it, each with its own hash in FREEZE_R5_W.json. The final commit, c053fe547, gives the
+same prediction as the frozen files on all 71 setups of a sample with one setup for each model, GPU, engine, release and drafter. The scripts were tried on random numbers in place of measured speeds.

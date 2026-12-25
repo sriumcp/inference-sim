@@ -7,6 +7,9 @@ package lower
 
 import (
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/hardware"
@@ -15,12 +18,15 @@ import (
 
 	blissglang "github.com/inference-sim/inference-sim/engines/sglang"
 	"github.com/inference-sim/inference-sim/engines/sglang/config"
+	"github.com/inference-sim/inference-sim/engines/sglang/kernels/dispatch"
 )
 
 // The rows Qwen3.5's forward adds: FlashInfer's TRT-LLM generated attention and experts.
 var (
 	rowTRTAttention = forwardRow{plan.PrimAttentionDecode, "flashinfer-cubin", "trtllm_fmha"}
 	rowTRTExperts   = forwardRow{plan.PrimMoEGroupedGEMM, "flashinfer-cubin", "trtllm_fused_moe"}
+	// SGLang's own Triton attention.
+	rowTritonAttention = forwardRow{plan.PrimAttentionDecode, "sglang", "triton.attention[jit]"}
 )
 
 var (
@@ -34,8 +40,11 @@ const (
 	prefillTriton = 1   // op/forward/gdn PrefillTriton
 	trackEach     = 1   // op/forward/gdn TrackEach
 	commitIndexed = 1   // op/forward/mamba2 CommitIndexed
+	// op/forward/mamba2 CommitFoldsRecord
+	commitFoldsRecord = 2
 	// op/forward/gdn's bits beside PrefillTriton
 	decodeFlashInfer, prefillFlashInfer, verifyFlashInfer, fusedProjection = 2, 4, 8, 16
+	verifyRecordsInputs, verifyRecordsUpdates                              = 32, 64
 	perSFUTenth                                                            = 1 // a gdn_stream entry's special-function operations per element, in tenths
 	normOps                                                                = 5 // a Gemma RMSNorm's CUDA-core operations per element (square, sum, scale, weight, add)
 	streamOps                                                              = 4 // a rope's, a gate's or an activation's
@@ -47,15 +56,21 @@ const (
 	ownTokens                                                              = 1 // op/forward/experts OwnTokens: ep_size splits the experts inside the tensor-parallel group
 )
 
-// attentionOf is the lowered attention backend by compute capability, and tritonTuned the devices whose tuned Triton files hold
+// attentionOf are the lowered attention backends by compute capability and tritonTuned the devices whose tuned Triton files hold
 // Qwen3.5's expert shapes (engines/sglang/kernels/dispatch/triton.go).
 var (
-	attentionOf = map[int]string{9: "flashinfer", 10: "trtllm_mha"}
+	attentionOf = map[int]map[string]forwardRow{
+		9:  {"flashinfer": rowFIAttention, "fa3": rowFA3GQA},
+		10: {"trtllm_mha": rowTRTAttention, "triton": rowTritonAttention},
+	}
 	tritonTuned = map[string]bool{"h100": true}
 )
 
-// op/forward/experts AlwaysAligned and AlwaysAlignedUntuned.
-const aligned, alignedUntuned = 2, 3
+// op/forward/experts AlwaysAligned, AlwaysAlignedUntuned and SummedInDown.
+const aligned, alignedUntuned, summedInDown = 2, 3, 4
+
+// untunedExperts is op/forward/experts Untuned: FlashInfer's start-up tuning left the experts' kernel at its own heuristic.
+const untunedExperts = 16
 
 // tritonFiles is the experts' launch sequence of a drafter on Triton beside a FlashInfer target: SGLang ships tuned files for the
 // B200 and none for the other devices of compute capability 10.
@@ -75,17 +90,29 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 		return &NotLowered{Name: "the layered forward of " + arch + " " + fmt.Sprintf(format, args...), Issue: issueLower}
 	}
 	major, _ := chip.CapabilityMajor()
+	// QwenSparseAttnBackend serves every full-attention layer of Qwen4-Exp, a drafter's too, whatever attention_backend says
+	// (arg_groups/kv_shard_hook.py:64-68, speculative/draft_utils.py:173-201@c4af57ff).
+	qsa := qwen4ExpArchs[g.Global.Architecture]
+	dp := par.AttnDPEnabled // every rank its own mixers, the experts over the ranks' gathered tokens (RequireMLPTPGather)
 	switch {
 	case major != 10 && major != 9:
 		return refuse("on compute capability %d", major)
-	case a.PpSize > 1 || a.AttnCpSize > 1 || par.AttnDPEnabled || par.AttnTPSize != tp || a.EpSize > 1 && a.EpSize != tp:
-		return refuse("beyond tensor parallelism (pp %d, cp %d, ep %d, attention dp %t)", a.PpSize, a.AttnCpSize, a.EpSize, par.AttnDPEnabled)
+	case dp && (par.AttnTPSize != 1 || par.NumDPRanks != tp || a.MoeDenseTpSize != nil):
+		return refuse("under attention data parallelism of %d ranks at attention tp %d", par.NumDPRanks, par.AttnTPSize)
+	case a.PpSize > 1 || a.AttnCpSize > 1 || !dp && par.AttnTPSize != tp || a.EpSize > 1 && a.EpSize != tp:
+		return refuse("beyond tensor parallelism (pp %d, cp %d, ep %d, attention dp %t)", a.PpSize, a.AttnCpSize, a.EpSize, dp)
 	case a.SpeculativeAlgorithm != nil && !chainDrafts(a, g, p):
 		return refuse("under speculative decoding %s (the MTP drafter is lowered for an EAGLE/NEXTN chain at top-k 1 on the checkpoint's own speculator only)", *a.SpeculativeAlgorithm)
-	case a.EnableLinearReplayssm || a.EnableLinearReplayssmSpec:
-		return refuse("with ReplaySSM")
-	case a.AttentionBackend == nil || *a.AttentionBackend != attentionOf[major]:
-		return refuse("on an attention backend other than %s", attentionOf[major])
+	case a.EnableLinearReplayssm:
+		return refuse("with ReplaySSM's buffered decode")
+	case qsa && dp:
+		return refuse("under attention data parallelism, for Qwen4-Exp")
+	case !qsa && (a.AttentionBackend == nil || attentionOf[major][*a.AttentionBackend] == (forwardRow{})):
+		return refuse("on an attention backend other than %s", strings.Join(slices.Sorted(maps.Keys(attentionOf[major])), " or "))
+	case !qsa && *a.AttentionBackend != "flashinfer" && *a.AttentionBackend != "trtllm_mha" && kvFP8[a.KvCacheDtype]:
+		return refuse("on attention backend %s over an fp8 cache", *a.AttentionBackend)
+	case !qsa && *a.AttentionBackend == "triton" && (p.Drafts.Chain > 0 || a.TritonAttentionNumKvSplits != dispatch.TritonKVSplits || a.TritonAttentionSplitTileSize != nil):
+		return refuse("on Triton attention with drafts, or with other key splits than %d a request", dispatch.TritonKVSplits)
 	case major == 10 && a.MoeRunnerBackend != "flashinfer_trtllm" || major == 9 && a.MoeRunnerBackend != "auto" && a.MoeRunnerBackend != "triton" || a2aBackend(a) != "none":
 		return refuse("with moe_runner_backend %s, a2a %s", a.MoeRunnerBackend, a2aBackend(a))
 	case p.Graphs.Decode != plan.LaunchGraph || p.Graphs.Other == plan.LaunchGraph:
@@ -104,15 +131,22 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 		}
 		return k
 	}
-	q := qwen35Forward{mode: ownTokens, expertsRow: rowTRTExperts, attentionRow: rowTRTAttention, tp: tp, ep: max(a.EpSize, 1), stored: g.Global.WeightDType, H: g.Global.HiddenSize, V: g.Global.VocabSize, cache: plan.DtypeBF16, arRow: rowJITAR, fp8Row: rowDeepGEMM, rel: rel}
+	attention := rowTRTAttention
+	if !qsa {
+		attention = attentionOf[major][*a.AttentionBackend]
+	}
+	q := qwen35Forward{mode: ownTokens, expertsRow: rowTRTExperts, attentionRow: attention, tp: tp, attnTP: par.AttnTPSize, headTP: tp, dp: dp, ep: max(a.EpSize, 1), summed: a.EnableFusedMoeSumAllReduce, stored: g.Global.WeightDType, H: g.Global.HiddenSize, V: g.Global.VocabSize, cache: plan.DtypeBF16, arRow: rowJITAR, fp8Row: rowDeepGEMM, rel: rel}
 	if kvFP8[a.KvCacheDtype] {
 		q.cache = plan.DtypeFP8
 	}
 	if major == 9 {
-		q.mode, q.aligned, q.expertsRow, q.attentionRow = 0, alignedUntuned, rowTritonMoE, rowFIAttention
+		q.mode, q.aligned, q.expertsRow = 0, alignedUntuned, rowTritonMoE
 		if tritonTuned[chip.Name] {
 			q.aligned = aligned
 		}
+	}
+	if dp && a.EnableDpLmHead {
+		q.headTP = 1
 	}
 	q.state, q.tracks = plan.DtypeFP32, !a.DisableRadixCache
 	if d := a.MambaSsmDtype; d != nil && *d == "bfloat16" {
@@ -122,7 +156,10 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 	if q.kernels, why = deltaNetKernels(a, major, q.state, rel); why != "" {
 		return refuse("%s", why)
 	}
-	if b := a.FlashinferAllreduceFusionBackend; b != nil && *b == "auto" && tp > 1 && !rel.NoGemmaFusion {
+	if q.replays = a.EnableLinearReplayssmSpec && p.Drafts.Chain > 0; q.replays {
+		q.kernels |= verifyRecordsUpdates
+	}
+	if fusesAllReduce(a) && tp > 1 && !rel.NoGemmaFusion {
 		q.arRow = rowARFusion
 	}
 	switch a.Fp8GemmRunnerBackend {
@@ -133,6 +170,9 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 	}
 	if n := len(p.Graphs.Buckets); n > 0 {
 		q.decodeMax = p.Graphs.Buckets[n-1] * (p.Drafts.Chain + 1) // a verify brings a request's drafts and its last token
+		if dp {
+			q.decodeMax *= tp // the ranks' padded decode buckets
+		}
 	}
 	into := &p.Forward // the target's forward, then the drafter's (DraftLayers)
 	q.entry = func(layer int, role string, r forwardRow, s plan.PrimitiveShape, coll bool) *plan.LoweredLayer {
@@ -148,8 +188,16 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 		kinds[g.LayerKinds[i].ID] = &g.LayerKinds[i]
 	}
 	stack := g.Stack.Expand()
-	q.entry(0, plan.RoleEmbedding, rowTritonGat, plan.PrimitiveShape{N: q.H}, true)
-	if e := q.layers(stack, kinds); e != nil {
+	target, drafter, aux := q.layers, q.drafter, auxRows
+	if qwen4ExpArchs[arch] {
+		x, e := newQwen4Exp(&q, a, major, kinds[stack[0]])
+		if e != nil {
+			return e
+		}
+		target, drafter, aux = x.target, x.drafter, append([]forwardRow{rowSelectedPrefill}, auxRows...)
+	}
+	q.entry(0, plan.RoleEmbedding, rowTritonGat, plan.PrimitiveShape{N: q.H}, !q.dp)
+	if e := target(stack, kinds); e != nil {
 		return e
 	}
 	last := len(stack) - 1
@@ -169,14 +217,13 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 		if rel.TritonDraftExperts && q.expertsRow == rowTRTExperts {
 			q.mode, q.aligned, q.expertsRow = 0, tritonFiles(chip), rowTritonMoE
 		}
-		if e := q.drafter(g.Speculator.Stack.Expand(), kinds); e != nil {
+		if e := drafter(g.Speculator.Stack.Expand(), kinds); e != nil {
 			return e
 		}
 	}
 	seen := map[plan.KernelImpl]bool{}
-	aux := auxRows
 	if q.fp8 {
-		aux = append([]forwardRow{q.fp8Row, rowDeepGEMM}, auxRows...)
+		aux = append([]forwardRow{q.fp8Row, rowDeepGEMM}, aux...)
 	}
 	for _, r := range aux {
 		k := row(r)
@@ -196,15 +243,20 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 // qwen35Forward is what the layers of one forward share.
 type qwen35Forward struct {
 	tp, ep int
+	attnTP int  // the ranks of one attention group; 1 under attention data parallelism (dp)
+	headTP int  // the ranks the vocabulary is split over
+	dp     bool // each rank mixes its own requests' tokens
 	H, V   int
 	stored model.DType // the checkpoint's weight type
 	cache  plan.Dtype
 	// the experts' row with its launch sequence (op/forward/experts OwnTokens; AlwaysAligned on Triton), and the attention's
 	expertsRow, attentionRow forwardRow
 	mode, aligned            int
+	summed                   bool       // enable_fused_moe_sum_all_reduce
 	state                    plan.Dtype // the recurrent state's (mamba_ssm_dtype)
 	tracks                   bool       // the radix cache keeps recurrent states
 	kernels                  int        // the delta net's (op/forward/gdn PrefillTriton and the bits beside it)
+	replays                  bool       // a verify records its updates for the commit (--enable-linear-replayssm-spec)
 	arRow                    forwardRow
 	rel                      config.Release // the release whose layers run
 	fp8Row                   forwardRow     // the block-FP8 linears'
@@ -251,10 +303,17 @@ func (q *qwen35Forward) layers(stack []string, kinds map[string]*model.LayerKind
 		}
 	}
 	last := len(stack) - 1
-	q.entry(last, plan.RoleAllReduceNorm, rowJITAR, plan.PrimitiveShape{N: q.H}, true)
-	q.entry(last, plan.RoleLMHead, rowCublas, plan.PrimitiveShape{N: q.V / q.tp, K: q.H, Format: bf16Format}, false)
-	if q.tp > 1 {
+	q.entry(last, plan.RoleAllReduceNorm, rowJITAR, plan.PrimitiveShape{N: q.H}, !q.dp)
+	gathers := q.dp && q.headTP > 1
+	if gathers {
+		q.entry(last, plan.RoleDPGather, rowJITAR, plan.PrimitiveShape{N: q.H, M: 1}, true)
+	}
+	q.entry(last, plan.RoleLMHead, rowCublas, plan.PrimitiveShape{N: q.V / q.headTP, K: q.H, Format: bf16Format}, false)
+	if q.headTP > 1 {
 		q.entry(last, plan.RoleLogitsGather, rowGather, plan.PrimitiveShape{N: q.V}, true)
+	}
+	if gathers {
+		q.entry(last, plan.RoleDPScatter, rowJITAR, plan.PrimitiveShape{N: q.V, M: 1}, true)
 	}
 	return nil
 }
@@ -265,14 +324,18 @@ func (q *qwen35Forward) commit(last int, stack []string, kinds map[string]*model
 	var layers int
 	var rec *model.Node
 	for _, id := range stack {
-		if n := nodeOf(kinds[id], model.Op("RecurrentUpdate"), ""); n != nil {
+		if n := deltaNode(kinds[id]); n != nil {
 			layers, rec = layers+1, n
 		}
 	}
 	if rec != nil {
-		c := q.entry(last, plan.RoleMamba2Commit, rowRecurrent, plan.PrimitiveShape{Experts: layers, Heads: rec.NumHeads / q.tp, HeadDim: gdnHeadDim, M: gdnHeadDim,
-			N: rec.IntermediateSize / q.tp, K: rec.ConvKernel, Dtype: q.state}, false)
-		if q.rel.IndexedStateCommit {
+		c := q.entry(last, plan.RoleMamba2Commit, rowRecurrent, plan.PrimitiveShape{Experts: layers, Heads: rec.NumHeads / q.attnTP, HeadDim: gdnHeadDim, M: gdnHeadDim,
+			N: rec.IntermediateSize / q.attnTP, K: rec.ConvKernel, Dtype: q.state}, false)
+		switch {
+		case q.replays && q.state == plan.DtypeFP32:
+			c.Shape.Window = commitFoldsRecord
+		case q.replays: // folded at every commit, one launch over the layers
+		case q.rel.IndexedStateCommit:
 			c.Shape.Window = commitIndexed
 		}
 	}
@@ -285,7 +348,7 @@ func (q *qwen35Forward) drafter(stack []string, kinds map[string]*model.LayerKin
 	if len(stack) == 0 {
 		return fmt.Errorf("layer 6 (engine lowering): Qwen3.5's speculator states no layers")
 	}
-	q.entry(0, plan.RoleEmbedding, rowTritonGat, plan.PrimitiveShape{N: q.H}, true)
+	q.entry(0, plan.RoleEmbedding, rowTritonGat, plan.PrimitiveShape{N: q.H}, !q.dp)
 	for range 2 {
 		q.stream(0, rowJIT, q.H, q.H*bf16Bytes, q.H*bf16Bytes, normOps, 0)
 	}
@@ -301,7 +364,7 @@ func (q *qwen35Forward) drafter(stack []string, kinds map[string]*model.LayerKin
 // layer is one decoder layer: the previous layer's all-reduce with the input norm, the mixer, its all-reduce with
 // the second norm, and the experts beside the shared expert.
 func (q *qwen35Forward) layer(i int, kind *model.LayerKind) error {
-	q.entry(i, plan.RoleAllReduceNorm, q.arRow, plan.PrimitiveShape{N: q.H}, i > 0)
+	q.entry(i, plan.RoleAllReduceNorm, q.arRow, plan.PrimitiveShape{N: q.H}, i > 0 && !q.dp)
 	var err error
 	if rec := nodeOf(kind, model.Op("RecurrentUpdate"), ""); rec != nil {
 		err = q.deltaNet(i, kind, rec)
@@ -311,8 +374,16 @@ func (q *qwen35Forward) layer(i int, kind *model.LayerKind) error {
 	if err != nil {
 		return err
 	}
-	q.entry(i, plan.RoleAllReduceNorm, q.arRow, plan.PrimitiveShape{N: q.H}, true)
-	return q.experts(i, kind)
+	q.entry(i, plan.RoleAllReduceNorm, q.arRow, plan.PrimitiveShape{N: q.H}, !q.dp)
+	if !q.dp {
+		return q.experts(i, kind)
+	}
+	q.entry(i, plan.RoleDPGather, rowJITAR, plan.PrimitiveShape{N: q.H, K: customARMaxBytes}, true)
+	if err := q.experts(i, kind); err != nil {
+		return err
+	}
+	q.entry(i, plan.RoleDPScatter, rowJITAR, plan.PrimitiveShape{N: q.H, K: customARMaxBytes}, true)
+	return nil
 }
 
 // deltaNet is Qwen3_5GatedDeltaNet.forward (Q35:487-556): the two input projections, the fused split, reshape and
@@ -320,12 +391,12 @@ func (q *qwen35Forward) layer(i int, kind *model.LayerKind) error {
 func (q *qwen35Forward) deltaNet(i int, kind *model.LayerKind, rec *model.Node) error {
 	gemm := func(role string) *model.Node { return nodeOf(kind, model.Op("GEMM"), role) }
 	qkvz, ba, out := gemm("recurrent_in_proj_qkvz"), gemm("recurrent_in_proj_ba"), gemm("mixer_out")
-	if qkvz == nil || ba == nil || out == nil || rec.RecurrentKind != model.RecurrentGDN || rec.NumHeads%q.tp != 0 {
-		return fmt.Errorf("layer 6 (engine lowering): Qwen3.5 layer kind %q is not a gated delta net with its projections over %d ranks", kind.ID, q.tp)
+	if qkvz == nil || ba == nil || out == nil || rec.RecurrentKind != model.RecurrentGDN || rec.NumHeads%q.attnTP != 0 {
+		return fmt.Errorf("layer 6 (engine lowering): Qwen3.5 layer kind %q is not a gated delta net with its projections over %d ranks", kind.ID, q.attnTP)
 	}
 	d := gdnHeadDim
-	hv, hk := rec.NumHeads/q.tp, (qkvz.N/d-2*rec.NumHeads)/2/q.tp
-	if hk <= 0 || (2*hk+hv)*d*q.tp != rec.IntermediateSize {
+	hv, hk := rec.NumHeads/q.attnTP, (qkvz.N/d-2*rec.NumHeads)/2/q.attnTP
+	if hk <= 0 || (2*hk+hv)*d*q.attnTP != rec.IntermediateSize {
 		return fmt.Errorf("layer 6 (engine lowering): Qwen3.5 layer kind %q: %d key and %d value heads a rank for %d channels", kind.ID, hk, hv, rec.IntermediateSize)
 	}
 	inputs := []*model.Node{qkvz, ba}
@@ -335,12 +406,12 @@ func (q *qwen35Forward) deltaNet(i int, kind *model.LayerKind, rec *model.Node) 
 		inputs = []*model.Node{part(qkvz, qkvz.N-z), part(qkvz, z), part(ba, ba.N/2), part(ba, ba.N/2)}
 	}
 	for _, in := range inputs {
-		if _, err := q.linear(i, plan.RoleLinear, in, q.tp, 1); err != nil {
+		if _, err := q.linear(i, plan.RoleLinear, in, q.attnTP, 1); err != nil {
 			return err
 		}
 	}
 	if !q.rel.SplitDeltaNet && q.kernels&fusedProjection == 0 {
-		w := (qkvz.N + ba.N) / q.tp
+		w := (qkvz.N + ba.N) / q.attnTP
 		q.stream(i, rowTritonEW, w, w*bf16Bytes, w*bf16Bytes, 1, 0)
 	}
 	core := q.entry(i, plan.RoleGDNCore, rowRecurrent, plan.PrimitiveShape{Heads: hv, KVHeads: hk, HeadDim: d, N: (2*hk + hv) * d, K: rec.ConvKernel, M: q.kernels, Dtype: q.state}, false)
@@ -348,7 +419,7 @@ func (q *qwen35Forward) deltaNet(i int, kind *model.LayerKind, rec *model.Node) 
 		core.Shape.Window = trackEach
 	}
 	q.entry(i, plan.RoleGDNStream, rowRecurrent, plan.PrimitiveShape{N: hv * d, K: hv * d * 2 * bf16Bytes, M: hv * d * bf16Bytes, Heads: gatedNormOps, KVHeads: perSFUTenth}, false)
-	_, err := q.linear(i, plan.RoleLinear, out, 1, q.tp)
+	_, err := q.linear(i, plan.RoleLinear, out, 1, q.attnTP)
 	return err
 }
 
@@ -389,8 +460,8 @@ func deltaNetKernels(a *config.ServerArgs, major int, state plan.Dtype, rel conf
 		case m.backend == triton:
 		case m.backend != flashinfer:
 			return 0, fmt.Sprintf("with a linear attention %s backend of %s", m.mode, m.backend)
-		case major != 10 && m.bit != prefillFlashInfer:
-			return 0, fmt.Sprintf("with a linear attention %s backend of flashinfer on compute capability %d", m.mode, major)
+		case major != 10 && m.bit != prefillFlashInfer && state == plan.DtypeBF16:
+			return 0, fmt.Sprintf("with a linear attention %s backend of flashinfer on a bf16 state on compute capability %d", m.mode, major)
 		case major == 10 && state != plan.DtypeBF16:
 			return 0, fmt.Sprintf("with a linear attention %s backend of flashinfer on an fp32 state", m.mode)
 		default:
@@ -408,10 +479,10 @@ func deltaNetKernels(a *config.ServerArgs, major int, state plan.Dtype, rel conf
 // the sigmoid output gate and the output projection.
 func (q *qwen35Forward) attention(i int, kind *model.LayerKind) error {
 	att, qkv, o := nodeOf(kind, model.Op("Attention"), ""), nodeOf(kind, model.Op("GEMM"), "qkv_proj"), nodeOf(kind, model.Op("GEMM"), "o_proj")
-	if att == nil || qkv == nil || o == nil || att.NumQHeads%q.tp != 0 || qkv.N != 2*(att.NumQHeads+att.NumKVHeads)*att.HeadDim {
-		return fmt.Errorf("layer 6 (engine lowering): Qwen3.5 layer kind %q is not gated attention with its projections over %d ranks", kind.ID, q.tp)
+	if att == nil || qkv == nil || o == nil || att.NumQHeads%q.attnTP != 0 || qkv.N != 2*(att.NumQHeads+att.NumKVHeads)*att.HeadDim {
+		return fmt.Errorf("layer 6 (engine lowering): Qwen3.5 layer kind %q is not gated attention with its projections over %d ranks", kind.ID, q.attnTP)
 	}
-	d, hq, hkv := att.HeadDim, att.NumQHeads/q.tp, max(att.NumKVHeads/q.tp, 1)
+	d, hq, hkv := att.HeadDim, att.NumQHeads/q.attnTP, max(att.NumKVHeads/q.attnTP, 1)
 	whole := *qkv
 	whole.N = 2 * (hq + hkv) * d // the key and value heads are replicated where there are fewer than ranks
 	if _, err := q.linear(i, plan.RoleLinear, &whole, 1, 1); err != nil {
@@ -439,7 +510,7 @@ func (q *qwen35Forward) attention(i int, kind *model.LayerKind) error {
 	} else {
 		q.stream(i, rowTritonEW, hq*d, hq*d*2*bf16Bytes, hq*d*bf16Bytes, streamOps, sigmoidPerElem)
 	}
-	_, err := q.linear(i, plan.RoleLinear, o, 1, q.tp)
+	_, err := q.linear(i, plan.RoleLinear, o, 1, q.attnTP)
 	return err
 }
 
@@ -479,7 +550,11 @@ func (q *qwen35Forward) experts(i int, kind *model.LayerKind) error {
 		return err
 	}
 	aux(gate)
-	aux(q.entry(i, plan.RoleExperts, q.expertsRow, plan.PrimitiveShape{M: ex.TopK, N: ex.N * q.ep / q.tp, K: q.H, Heads: q.mode, HeadDim: q.aligned, KVHeads: q.ep, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: format}, false))
+	sequence := q.aligned
+	if q.summed && q.expertsRow == rowTritonMoE {
+		sequence += summedInDown
+	}
+	aux(q.entry(i, plan.RoleExperts, q.expertsRow, plan.PrimitiveShape{M: ex.TopK, N: ex.N * q.ep / q.tp, K: q.H, Heads: q.mode, HeadDim: sequence, KVHeads: q.ep, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: format}, false))
 	q.stream(i, rowTritonEW, q.H, q.H*4*bf16Bytes, q.H*bf16Bytes, streamOps, 0).Join = true
 	return nil
 }

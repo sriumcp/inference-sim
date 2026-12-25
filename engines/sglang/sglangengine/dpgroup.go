@@ -37,7 +37,7 @@ func newDPGroup(r resolution, cfg sched.Config, pr *pricer, list fields.FieldLis
 	g.SetHost(lower.HostPlan(&a))
 	g.SetHostFacts(hostFactsOf(&a, cfg))
 	if r.sa.SpeculativeNumDraftTokens > 0 {
-		g.SetDrafting(draftingOf(&a, r.pool.Graph))
+		g.SetDrafting(r.drafting())
 	}
 	return g, nil
 }

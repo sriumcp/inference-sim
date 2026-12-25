@@ -20,6 +20,7 @@ package scaledmm
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
@@ -84,6 +85,12 @@ func SelectBlockwise(m int64) Config {
 	return BlockwiseCooperative
 }
 
+// FlashInferDefault is the configuration of FlashInfer's CUTLASS fp8 GEMM on compute capability 10 where its autotuner has
+// not run: the first of its list (include/flashinfer/gemm/fp8_gemm_cutlass_template.h getConfigs, csrc/fp8_gemm_cutlass.cu
+// fp8_bmm_impl, both at flashinfer v0.3.0). vLLM v0.10.2 calls it for a dense layer with one activation scale and one weight
+// scale (utils/w8a8_utils.py Fp8LinearOp, flashinfer_scaled_fp8_mm) and has no start-up tuning.
+var FlashInferDefault = Config{"flashinfer_fp8_64x64", 64, 64, 128, 1, 1, false}
+
 // Set is the row's rule.
 func Set() rules.Set { return rules.Set{ByRow: map[rules.RowKey]rules.Rule{Row: Rule}} }
 
@@ -102,6 +109,9 @@ func Rule(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 	}
 	pad := func(x int64) int64 { return (x + 15) / 16 * 16 }
 	c := Select(max(s.M, 1), pad(s.N), pad(s.K))
+	if strings.HasPrefix(q.Row.Arch, "sm_100") {
+		c = FlashInferDefault
+	}
 	return dispatch.NewKernelChoice(facts.Instance{Kernel: gemm.KernelFP8ScaledMM,
 		Tile: [3]uint16{uint16(c.BM), uint16(c.BN), uint16(c.BK)}, Algo: gemm.ScaledMMAlgo(c.ClusterM, c.ClusterN, c.Swap)}), nil
 }

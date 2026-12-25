@@ -10,6 +10,7 @@ import (
 	"fmt"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/enginefacts"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
 
 	blisvllm "github.com/inference-sim/inference-sim/engines/vllm"
@@ -34,19 +35,21 @@ var (
 	// rowTRTAttn is the FlashInfer backend on compute capability 10 (engines/vllm/kernels/trtattn).
 	rowTRTAttn = forwardRow{plan.PrimAttentionDecode, "flashinfer", "BatchPrefillWithPagedKVCacheWrapper[fa2]"}
 	// rowFA4Cute is FlashAttention 4, the latent prefill on compute capability 10 (forward_kimi.go).
-	rowFA4Cute    = forwardRow{plan.PrimAttentionDecode, "vllm-flash-attn", "cute.flash_attn_varlen_func[jit]"}
-	rowXQA        = forwardRow{plan.PrimAttentionDecode, "flashinfer", "xqa_batch_decode_with_kv_cache"}
-	rowOAIMoE     = forwardRow{plan.PrimMoEGroupedGEMM, "triton_kernels", "matmul_ogs[jit]"}
-	rowTRTLLMMoE  = forwardRow{plan.PrimMoEGroupedGEMM, "flashinfer", "trtllm_gen_bmm"}
-	rowMarlinMoE  = forwardRow{plan.PrimMoEGroupedGEMM, "vllm-csrc", "_moe_C.moe_wna16_marlin_gemm[ptx-jit]"}
-	rowARNorm     = forwardRow{plan.PrimAllReduce, "flashinfer", "trtllm_allreduce_fusion"}
-	rowCustomAR   = forwardRow{plan.PrimAllReduce, "vllm-csrc", "_C.custom_all_reduce"}
-	rowEmbedding  = forwardRow{plan.PrimGather, "vllm-csrc", "_C.vocab_parallel_embedding"}
-	rowGather     = forwardRow{plan.PrimAllGather, "nccl", "ncclDevKernel"}
-	rowTritonEW   = forwardRow{plan.PrimElementwise, "vllm-csrc", "triton.elementwise[jit]"}
-	rowMoERouting = forwardRow{plan.PrimMoEGroupedGEMM, "vllm-csrc", "_moe_C.routing"}
-	rowActAndMul  = forwardRow{plan.PrimElementwise, "vllm-csrc", "_C.act_and_mul"}
-	rowAten       = forwardRow{plan.PrimElementwise, "pytorch", "aten"}
+	rowFA4Cute   = forwardRow{plan.PrimAttentionDecode, "vllm-flash-attn", "cute.flash_attn_varlen_func[jit]"}
+	rowXQA       = forwardRow{plan.PrimAttentionDecode, "flashinfer", "xqa_batch_decode_with_kv_cache"}
+	rowOAIMoE    = forwardRow{plan.PrimMoEGroupedGEMM, "triton_kernels", "matmul_ogs[jit]"}
+	rowTRTLLMMoE = forwardRow{plan.PrimMoEGroupedGEMM, "flashinfer", "trtllm_gen_bmm"}
+	rowMarlinMoE = forwardRow{plan.PrimMoEGroupedGEMM, "vllm-csrc", "_moe_C.moe_wna16_marlin_gemm[ptx-jit]"}
+	// rowMarlinLinear is the dense Marlin GEMM, which MXFP8 linears run on compute capability 9.0 (forward_m3.go).
+	rowMarlinLinear = forwardRow{plan.PrimGEMM, "vllm-csrc", "_C.gptq_marlin_gemm"}
+	rowARNorm       = forwardRow{plan.PrimAllReduce, "flashinfer", "trtllm_allreduce_fusion"}
+	rowCustomAR     = forwardRow{plan.PrimAllReduce, "vllm-csrc", "_C.custom_all_reduce"}
+	rowEmbedding    = forwardRow{plan.PrimGather, "vllm-csrc", "_C.vocab_parallel_embedding"}
+	rowGather       = forwardRow{plan.PrimAllGather, "nccl", "ncclDevKernel"}
+	rowTritonEW     = forwardRow{plan.PrimElementwise, "vllm-csrc", "triton.elementwise[jit]"}
+	rowMoERouting   = forwardRow{plan.PrimMoEGroupedGEMM, "vllm-csrc", "_moe_C.routing"}
+	rowActAndMul    = forwardRow{plan.PrimElementwise, "vllm-csrc", "_C.act_and_mul"}
+	rowAten         = forwardRow{plan.PrimElementwise, "pytorch", "aten"}
 	// MiniMax-M2's rows (forward_arch.go): the Lamport q/k norm (_C_stable_libtorch, CMakeLists.txt:
 	// 569-574), the fp32 gate (csrc/fp32_router_gemm.cu) and its bf16x3 CuTe DSL kernel, FlashInfer's
 	// fused sampler, the Triton fused MoE.
@@ -63,7 +66,7 @@ var (
 var allRows = []forwardRow{rowCublas, rowInductor, rowKVWrite, rowFA3, rowOAIMoE, rowTRTLLMMoE, rowMarlinMoE, rowARNorm, rowCustomAR,
 	rowEmbedding, rowGather, rowTritonEW, rowMoERouting, rowActAndMul, rowAten, rowLamportQK, rowFP32Router,
 	rowCuteDSLLinear, rowFISampler, rowTritonMoE, rowTileLang, rowDeepGEMM, rowFlashMLA, rowAttnAux, rowHumming, rowFICutlassMoE,
-	rowTritonRecur, rowFIGDN, rowGemmaNorm, rowXQA, rowTRTAttn, rowFA4Cute}
+	rowTritonRecur, rowFIGDN, rowGemmaNorm, rowXQA, rowTRTAttn, rowFA4Cute, rowMarlinLinear}
 
 // Host-action counts of the serve loop at 3b3ffc97, each one framework action (t_pyop), as the pin
 // recipe counts them (step/recipes/vllm-0.35.0.py:1160 HOST_COUNTS; step/shared.py:309
@@ -138,6 +141,11 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		layer = llamaLayer(p.Graphs)
 	case "DeepseekV4ForCausalLM":
 		layer = dsv4Layer
+	case enginefacts.ArchDeepseekV41:
+		var err error
+		if layer, err = dsv41Layer(p, g, eng); err != nil {
+			return err
+		}
 	case "KimiK25ForConditionalGeneration":
 		layer = kimiLayer
 	case "Qwen3_5ForConditionalGeneration", "Qwen3_5MoeForConditionalGeneration":
@@ -250,6 +258,9 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		context, drafter := func() error { return eagle3Context(f, p, draft, last) }, func() error { return eagle3Drafter(f, draft) }
 		if g.Global.Architecture == "DeepseekV4ForCausalLM" && draft == nil {
 			context, drafter = func() error { return dsv4DraftContext(f, p, g) }, func() error { return dsv4Drafter(f, p, g) }
+		}
+		if g.Global.Architecture == enginefacts.ArchDeepseekV41 {
+			context, drafter = func() error { return dsv41DraftContext(f, p, g) }, func() error { return dsv41Drafter(f, p, g) }
 		}
 		if err := context(); err != nil {
 			return err

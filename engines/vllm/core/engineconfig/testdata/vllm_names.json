@@ -16,6 +16,7 @@
   "engram_config": {
    "cpu_offload": true,
    "dp_shared_memory": true,
+   "embedding_across_dp": true,
    "use_thp": true
   },
   "eplb_config": {
@@ -45,6 +46,7 @@
   }
  },
  "top": {
+  "additional_config": true,
   "all2all_backend": true,
   "allreduce_backend": false,
   "async_scheduling": true,
@@ -108,6 +110,7 @@
   "quantization_config": true,
   "reasoning_parser": true,
   "scheduling_policy": true,
+  "sparse_indexer_topk_backend": true,
   "speculative_config": true,
   "stream_interval": true,
   "swa_bounded_replay": true,

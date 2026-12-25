@@ -102,7 +102,9 @@ func (e *MissingLayerError) Error() string {
 // segment is one model layer of a stage: the plan entries (indices into shared.entries) that run
 // it, every primitive of it.
 type segment struct {
+	part    plan.DraftPart // the pass of a parallel-block drafter that runs it
 	stage   int
+	layer   int
 	entries []int32
 	context []int32 // the entries with context problems
 	class   []int32 // each one's context class, dense from 0 (op.Lowerer.ContextClass)
@@ -127,6 +129,7 @@ type shared struct {
 	handles             op.Feature
 	bounds              []kernel.DecodeBound
 	boundsOK            bool
+	asksPrompt          bool // an entry runs only in steps with, or without, prompt tokens
 	hostChan            compose.Channel
 	firstPassIssue      float64 // IssuesFirstPass, in seconds
 	width               int     // the uniform decode width: 1 + the chain's drafts
@@ -146,7 +149,7 @@ type choiceKey struct {
 	ctx  dispatch.Ctx
 }
 
-// hash is the key's slot hash (memo.NewDirectHash): over the fields a run varies.
+// hash is the key's slot hash (memo.Direct): over the fields a run varies.
 func (k *choiceKey) hash() uint64 {
 	s := &k.desc.Shape
 	h := uint64(k.row)<<32 | uint64(k.desc.Kind)<<16 | uint64(len(k.ctx.Launch))
@@ -185,6 +188,7 @@ type tokens struct {
 	used   theta.Mask
 	trust  kernel.Trust // the worst surface trust among the terms
 	stride int          // the micro-batches of the target's pass, at least 1
+	passes int          // the drafter's passes
 	// blocks are the step's runs of segments of one stage, in order, each with its segments
 	// grouped by what a step adds to them; groups holds every block's, in order.
 	blocks []segBlock
@@ -203,6 +207,18 @@ type segGroup struct {
 	seg          *segment
 	pass, micros int
 	n            float64
+}
+
+// tailPass is the pass of the target's layers that run the batch's trimmed tail (op.Counts.TailFrom): the
+// target's pass (0) to the operators, on the tail's own counts and requests.
+const tailPass = -1
+
+// at is where a pass's scratch is among a step's: the target's, the drafter's passes in order, then the tail's.
+func (tk *tokens) at(pass int) int {
+	if pass == tailPass {
+		return tk.passes + 1
+	}
+	return pass
 }
 
 // span is a range of a core's scratch filled by build gen.
@@ -276,6 +292,9 @@ func New(in Inputs) (*Core, error) {
 		// sufficient statistics, so operators that cannot are a design violation, refused here,
 		// never a per-request fallback.
 		return nil, &MissingLayerError{5, "operators that price decoders from their totals (op.Lowerer.DecodeBounds declared it cannot)"}
+	}
+	for _, l := range s.entries {
+		s.asksPrompt = s.asksPrompt || l.When.Prompt || l.When.NoPrompt
 	}
 	s.classifyTokens()
 	dense := map[int]int32{}
@@ -399,14 +418,19 @@ func (s *shared) plan() error {
 	return s.need(uses, "the plan")
 }
 
-// segmentsOf groups entries (indices from base) by model layer and, within one, by overlap region
+// segmentsOf groups entries (indices from base) by model layer (and, in a parallel-block drafter, by the
+// pass that runs them, LoweredLayer.DraftPart) and, within one, by overlap region
 // (an entry with Join opens the layer's next region: its streams joined before it), in order of
 // first appearance.
 // A stage of -1 is each entry's own; any other puts every segment on that stage (the drafter
 // runs on the last).
 func segmentsOf(entries []*plan.LoweredLayer, base int32, last int) []segment {
 	var segs []segment
-	at := map[[3]int]int{}
+	type place struct {
+		stage, layer, region int
+		part                 plan.DraftPart
+	}
+	at := map[place]int{}
 	region := map[[2]int]int{} // a layer's overlap regions: Plan entries with Join open the next
 	for i, l := range entries {
 		st := l.Stage
@@ -416,12 +440,12 @@ func segmentsOf(entries []*plan.LoweredLayer, base int32, last int) []segment {
 		if l.Join {
 			region[[2]int{st, l.Layer}]++
 		}
-		k := [3]int{st, l.Layer, region[[2]int{st, l.Layer}]}
+		k := place{st, l.Layer, region[[2]int{st, l.Layer}], l.DraftPart}
 		j, ok := at[k]
 		if !ok {
 			j = len(segs)
 			at[k] = j
-			segs = append(segs, segment{stage: st})
+			segs = append(segs, segment{stage: st, layer: l.Layer, part: l.DraftPart})
 		}
 		segs[j].entries = append(segs[j].entries, base+int32(i))
 	}
@@ -476,6 +500,7 @@ type Core struct {
 	kindTerms  []compose.Term
 	probs      []op.Problem
 	counts     op.Counts
+	tailCounts op.Counts
 	// wins are the last instance an argmin over prices chose for a weight's geometry: the candidate
 	// the next one there prices first (dispatch.BoundEnv.Hint). A key per geometry of the plan.
 	wins map[winKey]facts.Instance
@@ -509,8 +534,10 @@ type Core struct {
 	// Prefill and Verifies (targetShape) while a drafter pass reads drafts.
 	drafts      kernel.DecodeTotals
 	targetShape op.Shape
-	asked       asked
-	work        Work
+	// tail is the step the layers from Batch.TailFrom run, where the batch states one; its Prefill is its own storage.
+	tail  op.Shape
+	asked asked
+	work  Work
 }
 
 // Work counts what a core has done since it was made (a clone starts at zero): the units of
@@ -595,8 +622,8 @@ func (c *Core) StepEstimateInto(b kernel.Batch, e *kernel.StepEstimate) {
 			c.passShape(g.pass)
 			for j, ent := range g.seg.context {
 				for m := 0; m < max(g.micros, 1); m++ {
-					c.shape.Pass, c.shape.Microbatch, c.shape.Microbatches = g.pass, m, g.micros
-					c.context(c.entries[ent], int(g.seg.class[j]), tk.stride, g.n)
+					c.shape.Pass, c.shape.Microbatch, c.shape.Microbatches = max(g.pass, 0), m, g.micros
+					c.context(c.entries[ent], int(g.seg.class[j]), tk.at(g.pass)*tk.stride+m, g.n)
 				}
 			}
 			before := c.prog.DeviceSeconds()
@@ -697,7 +724,7 @@ func (c *Core) read(b kernel.Batch) {
 	}
 	c.prefill = c.prefill[:0]
 	tokens := b.Decodes.Count * b.Decodes.RowWidth()
-	tail := tokens
+	tail, prompt := tokens, false
 	for _, r := range b.Reqs {
 		tokens += r.Scheduled
 		if r.TailRows > 0 {
@@ -710,6 +737,7 @@ func (c *Core) read(b kernel.Batch) {
 		} else {
 			c.prefill = append(c.prefill, r)
 		}
+		prompt = prompt || c.asksPrompt && (r.Computed < r.PromptLen || r.PromptLen <= 0 && r.Scheduled > 1)
 	}
 	if b.TailFrom == 0 {
 		tail = 0
@@ -723,7 +751,7 @@ func (c *Core) read(b kernel.Batch) {
 	c.shape = op.Shape{
 		Counts: op.Counts{Tokens: tokens, Padded: padded, Requests: len(b.Reqs) + b.Decodes.Count,
 			PadTokens: b.PadTokens, GroupTokens: b.GroupTokens, GroupAlikeTokens: b.GroupAlikeTokens, ExpertRankTokens: b.ExpertRankTokens,
-			DraftPaddedTokens: b.DraftPaddedTokens, SkipDrafts: b.SkipDrafts, DraftRequests: c.drafts.Count, SampledRows: c.sampledRows(b),
+			DraftPaddedTokens: b.DraftPaddedTokens, SkipDrafts: b.SkipDrafts, DraftRequests: c.drafts.Count, SampledRows: c.sampledRows(b), Prompt: prompt,
 			TailFrom: b.TailFrom, TailTokens: tail, TailPadTokens: b.TailPadTokens, SMBudget: b.SMBudget,
 			Launch: c.launchOf(b, padded), LaunchDelta: c.launchDelta(padded)},
 		DecodeThreshold: b.DecodeThreshold, Decodes: d, Prefill: c.prefill, Verifies: v,
@@ -731,27 +759,56 @@ func (c *Core) read(b kernel.Batch) {
 	c.env = motif.Env{Chip: c.in.Chip, Fabric: c.in.Fabric, SMs: sms}
 	c.ctx = dispatch.Ctx{Launch: c.shape.Launch, SMs: int32(sms), Options: c.in.Options}
 	c.targetShape = c.shape
+	c.readTail()
+}
+
+// readTail sets c.tail to the step the trimmed tail runs (the standard core's tailBatchOf, substrate/kernel/tail.go):
+// each request's last TailRows tokens at their own positions, the ones before them computed context, padded by the
+// tail's own pad. The head's rows are the step's: it samples the same requests. The experts are priced as if the group's
+// ranks kept as many rows each and loaded the experts evenly, since the batch states neither for the tail.
+func (c *Core) readTail() {
+	if c.shape.TailFrom <= 0 {
+		return
+	}
+	kept := c.tail.Prefill[:0]
+	for _, r := range c.shape.Prefill {
+		if r.TailRows > 0 && r.TailRows < r.Scheduled {
+			r.Computed, r.Scheduled = r.Computed+r.Scheduled-r.TailRows, r.TailRows
+		}
+		r.TailRows = 0
+		kept = append(kept, r)
+	}
+	c.tail = c.shape
+	c.tail.Prefill, c.tail.Counts = kept, tailCounts(c.shape.Counts)
+}
+
+// tailCounts are the counts of the trimmed tail of a step of these counts.
+func tailCounts(n op.Counts) op.Counts {
+	n.Tokens, n.PadTokens = n.TailTokens, n.TailPadTokens
+	n.Padded = n.Tokens + n.PadTokens
+	n.GroupTokens, n.GroupAlikeTokens, n.ExpertRankTokens = 0, 0, 0
+	n.TailFrom, n.TailTokens, n.TailPadTokens = 0, 0, 0
+	return n
 }
 
 // readDrafts sets c.drafts to the requests the drafter's passes run for, one row each at its
 // context after the step (the standard core's priceDraft, substrate/kernel/draft.go): the
 // decoders stated by totals through their drafter's pass (DecodeTotals.Draft), and each listed
-// request with context, unless the plan says only sampling requests draft
-// (plan.PassRequestsSampling) and its prompt is unfinished.
+// request the plan says drafts (plan.PassRequests.Drafts).
 func (c *Core) readDrafts(b kernel.Batch) {
 	c.drafts = kernel.DecodeTotals{}
 	if !c.in.Plan.Drafts.Enabled() {
 		return
 	}
 	if d := b.Decodes.Draft; d != nil {
-		c.drafts = kernel.DecodeTotals{Count: d.Count, Context: d.Context, Longest: d.Longest}
+		wide := d.RowWidth() - 1 // a parallel-block drafter's pass is stated at its block's width
+		c.drafts = kernel.DecodeTotals{Count: d.Count, Context: d.Context - int64(d.Count*wide), Longest: d.Longest - wide}
 	} else if b.Decodes.Count > 0 {
 		c.drafts = kernel.DecodeTotals{Count: b.Decodes.Count, Context: b.Decodes.Context + int64(b.Decodes.Count), Longest: b.Decodes.Longest + 1}
 	}
-	all := c.in.Plan.Drafts.PassRequests == plan.PassRequestsAll
 	for _, r := range b.Reqs {
 		ctx := r.Computed + r.Scheduled
-		if ctx <= 0 || (!all && r.PromptLen > 0 && ctx < r.PromptLen) {
+		if !c.in.Plan.Drafts.PassRequests.Drafts(r.Computed, r.Scheduled, r.PromptLen) {
 			continue
 		}
 		c.drafts.Add(ctx+1, nil)
@@ -777,16 +834,34 @@ func (c *Core) sampledRows(b kernel.Batch) int {
 }
 
 // passShape sets the context shape a pass reads: the target's for the target (pass 0) and for a
-// drafter's first pass over the scheduled tokens (plan.FirstPassScheduled), else the drafting
-// requests as one-row decoders (c.drafts).
+// drafter's pass over the scheduled tokens (plan.FirstPassScheduled, or a parallel block's context),
+// the drafting requests' queries for a parallel block's pass, as verifies of its width (c.drafts at
+// BlockQueries rows), else the drafting requests as one-row decoders (c.drafts).
 func (c *Core) passShape(pass int) {
-	if pass == 0 || pass == 1 && c.in.Plan.Drafts.FirstPassRows == plan.FirstPassScheduled {
+	block := c.in.Plan.Drafts.BlockQueries
+	if pass == tailPass {
+		c.shape = c.tail
+		return
+	}
+	c.shape.Counts, c.shape.DecodeThreshold = c.targetShape.Counts, c.targetShape.DecodeThreshold
+	if pass == 0 || pass == op.PassContext && (block > 0 || c.in.Plan.Drafts.FirstPassRows == plan.FirstPassScheduled) {
 		c.shape.Decodes, c.shape.Prefill, c.shape.Verifies = c.targetShape.Decodes, c.targetShape.Prefill, c.targetShape.Verifies
 		c.shape.Requests = c.targetShape.Requests
 		return
 	}
 	c.shape.Decodes, c.shape.Prefill, c.shape.Verifies = c.drafts, nil, kernel.DecodeTotals{}
 	c.shape.Requests = c.drafts.Count
+	if block > 0 {
+		c.shape.DecodeThreshold = 1
+		if pass == op.PassBlock {
+			c.shape.DecodeThreshold = block
+			if block > 1 {
+				c.shape.Verifies = kernel.DecodeTotals{Count: c.drafts.Count, Width: block,
+					Context: c.drafts.Context + int64(c.drafts.Count*(block-1)), Longest: c.drafts.Longest + block - 1}
+				c.shape.Decodes = kernel.DecodeTotals{}
+			}
+		}
+	}
 }
 
 // launchOf is how the plan's graph policy launches a step of b (plan.GraphPolicy): a uniform
@@ -836,6 +911,15 @@ func (c *Core) launchDelta(padded int) int {
 // stepsMax bounds the steps' token-count terms one pricer remembers, choicesMax its dispatch choices.
 const stepsMax, choicesMax = 256, 1024
 
+// countsHash is a step's slot hash (memo.Direct): over the counts a run varies.
+func countsHash(n *op.Counts) uint64 {
+	h := uint64(n.Pass)<<32 | uint64(n.Microbatch)<<16 | uint64(len(n.Launch))
+	for _, v := range [...]int{n.Tokens, n.Requests, n.PadTokens, n.GroupTokens, n.GroupAlikeTokens, n.ExpertRankTokens, n.DraftRequests, n.SampledRows, n.TailTokens} {
+		h = memo.Mix(h, uint64(v))
+	}
+	return h
+}
+
 // tokens is the step's token-count terms: remembered from the last step, else from a recent one,
 // else built. They are the core's, valid until its next build.
 func (c *Core) tokens() *tokens {
@@ -845,7 +929,7 @@ func (c *Core) tokens() *tokens {
 	if c.steps == nil {
 		c.steps = memo.NewDirect[op.Counts, tokens](stepsMax)
 	}
-	cell := c.steps.Cell(c.shape.Counts)
+	cell := c.steps.CellAt(countsHash(&c.shape.Counts), &c.shape.Counts)
 	if !cell.OK {
 		if err := c.buildTokens(c.shape.Counts, &cell.V); err != nil {
 			panic(err)
@@ -861,7 +945,7 @@ func (c *Core) tokens() *tokens {
 // pass; the other layers of a kind only add its terms to the step's channel, resource and class
 // totals, in layer order, so the sums are those of pricing every layer, to the bit.
 func (c *Core) buildTokens(counts op.Counts, tk *tokens) error {
-	c.counts = counts
+	c.counts, c.tailCounts = counts, tailCounts(counts)
 	cc := &c.counts
 	passes, micros := c.in.Layers.Ops.Passes(cc)
 	if passes > 0 && c.handles&op.FeatureDrafts == 0 || passes > 0 && len(c.draft) == 0 {
@@ -872,10 +956,12 @@ func (c *Core) buildTokens(counts op.Counts, tk *tokens) error {
 	}
 	c.work.TokenBuilds++
 	c.builds++
-	if n := (passes + 1) * c.tokenClasses; len(c.classAt) < n {
+	tk.passes = passes
+	runs := passes + 2 // the target's pass, the drafter's and the trimmed tail's
+	if n := runs * c.tokenClasses; len(c.classAt) < n {
 		c.classAt = append(c.classAt, make([]span, n-len(c.classAt))...)
 	}
-	if n := (passes + 1) * c.kinds; len(c.kindAt) < n {
+	if n := runs * c.kinds; len(c.kindAt) < n {
 		c.kindAt = append(c.kindAt, make([]kindBuild, n-len(c.kindAt))...)
 	}
 	c.classTerms, c.kindTerms = c.classTerms[:0], c.kindTerms[:0]
@@ -883,23 +969,48 @@ func (c *Core) buildTokens(counts op.Counts, tk *tokens) error {
 	tk.used, tk.trust, tk.stride = 0, kernel.Trust{}, max(micros, 1)
 	tk.blocks, tk.groups = tk.blocks[:0], tk.groups[:0]
 	for i := range c.target {
-		if err := c.addSegment(tk, cc, &c.target[i], 0, micros); err != nil {
+		pass, cc := 0, cc
+		if counts.TailFrom > 0 && c.target[i].layer >= counts.TailFrom {
+			pass, cc = tailPass, &c.tailCounts
+		}
+		if err := c.addSegment(tk, cc, &c.target[i], pass, micros); err != nil {
 			return err
 		}
 	}
+	block := c.in.Plan.Drafts.BlockQueries > 0
 	for p := 1; p <= passes; p++ {
-		for i := range c.draft {
-			if err := c.addSegment(tk, cc, &c.draft[i], p, 1); err != nil {
-				return err
+		times := 1
+		if block && p == op.PassSequential {
+			times = c.in.Plan.Drafts.Chain
+		}
+		for ; times > 0; times-- {
+			for i := range c.draft {
+				if block && partPass(c.draft[i].part) != p {
+					continue
+				}
+				if err := c.addSegment(tk, cc, &c.draft[i], p, 1); err != nil {
+					return err
+				}
 			}
 		}
 	}
 	return nil
 }
 
+// partPass is the pass that runs a part of a parallel-block drafter (op.PassContext and the others).
+func partPass(p plan.DraftPart) int {
+	switch p {
+	case plan.DraftContext:
+		return op.PassContext
+	case plan.DraftSequential:
+		return op.PassSequential
+	}
+	return op.PassBlock
+}
+
 // addSegment adds one segment of a pass to the build tk.
 func (c *Core) addSegment(tk *tokens, cc *op.Counts, seg *segment, pass, micros int) error {
-	k := &c.kindAt[pass*c.kinds+int(seg.kind)]
+	k := &c.kindAt[tk.at(pass)*c.kinds+int(seg.kind)]
 	if k.gen != c.builds {
 		if err := c.buildKind(tk, cc, seg, pass, micros, k); err != nil {
 			return err
@@ -933,7 +1044,7 @@ func (c *Core) addSegment(tk *tokens, cc *op.Counts, seg *segment, pass, micros 
 func (c *Core) buildKind(tk *tokens, cc *op.Counts, seg *segment, pass, micros int, k *kindBuild) error {
 	*k = kindBuild{span: span{gen: c.builds, lo: int32(len(c.kindTerms))}, block: -1}
 	for i, ent := range seg.entries {
-		cl := &c.classAt[pass*c.tokenClasses+int(seg.token[i])]
+		cl := &c.classAt[tk.at(pass)*c.tokenClasses+int(seg.token[i])]
 		if cl.gen != c.builds {
 			if err := c.buildClass(tk, cc, c.entries[ent], pass, micros, cl); err != nil {
 				return err
@@ -951,7 +1062,7 @@ func (c *Core) buildKind(tk *tokens, cc *op.Counts, seg *segment, pass, micros i
 // buildClass lowers and prices token class cl (l is one of its entries) for a pass.
 func (c *Core) buildClass(tk *tokens, cc *op.Counts, l *plan.LoweredLayer, pass, micros int, cl *span) error {
 	*cl = span{gen: c.builds, lo: int32(len(c.classTerms))}
-	cc.Pass, cc.Microbatches = pass, micros
+	cc.Pass, cc.Microbatches = max(pass, 0), micros
 	for m := 0; m < max(micros, 1); m++ {
 		cc.Microbatch = m
 		var err error
@@ -986,12 +1097,12 @@ type classSlot struct {
 
 // context adds the context problems of plan entry l, of context class class, to the program:
 // lowered and priced once a step for the class (and pass and micro-batch), the terms replayed for
-// every other layer of the class (memos on). stride is the most micro-batches a pass runs.
-func (c *Core) context(l *plan.LoweredLayer, class, stride int, n float64) {
+// every other layer of the class (memos on). run numbers the pass and micro-batch among the step's.
+func (c *Core) context(l *plan.LoweredLayer, class, run int, n float64) {
 	var slot *classSlot
 	c.work.ContextVisits++
 	if memo.On {
-		at := (c.shape.Pass*stride+c.shape.Microbatch)*c.classes + class
+		at := run*c.classes + class
 		for len(c.classSlots) <= at {
 			c.classSlots = append(c.classSlots, classSlot{})
 		}
@@ -1395,13 +1506,14 @@ func (c *Core) choose(p *op.Problem) (choiceVal, error) {
 	if c.choices == nil {
 		c.choices = memo.NewDirect[choiceKey, choiceVal](choicesMax)
 	}
-	v, ok := c.choices.Get(key)
+	h := key.hash()
+	v, ok := c.choices.Get(h, &key)
 	if !ok {
 		var err error
 		if v, err = c.decide(&key); err != nil {
 			return choiceVal{}, err
 		}
-		c.choices.Put(key, v)
+		c.choices.Put(h, &key, v)
 	}
 	*s = slot{key: key, val: v, ok: true}
 	return v, nil

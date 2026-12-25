@@ -224,6 +224,11 @@ func TestEveryBackendSGLangResolvesHasARow(t *testing.T) {
 				continue
 			}
 			checked++
+			// SGLang resolves the TRT-LLM runner for MXFP8 experts on SM90, where FlashInfer builds no kernel for it;
+			// the lowering refuses the server (lower/pool.go expertsKernel).
+			if arch == "sm_90a" && arg == "moe_runner_backend" && v == "flashinfer_trtllm" && c.Resolved["quantization"] == "mxfp8" {
+				continue
+			}
 			if !rowSelects(rows, arch, arg, v) {
 				t.Errorf("%s: SGLang resolves %s=%s on %s; no row selects it", c.Name, arg, v, arch)
 			}

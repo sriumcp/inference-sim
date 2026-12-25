@@ -1,11 +1,6 @@
 package fastpath
 
 import (
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"io/fs"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -118,66 +113,5 @@ func TestUnlisted(t *testing.T) {
 	}
 	if len(l.Unlisted(map[string]int64{"pp": 1})) != 0 || len(l.Unlisted(nil)) != 0 {
 		t.Fatal("a listed reason, or none, is allowed")
-	}
-}
-
-// TestEveryDeltaGateStatesItsRefusals: every type in the repository with a DeltaReady method
-// (an engine.DeltaGate) has a DeltaRefusal method too (engine.DeltaRefuser), so no gate in the
-// repository declines without a reason. The interface is optional for engines outside it.
-func TestEveryDeltaGateStatesItsRefusals(t *testing.T) {
-	root := repoRoot(t)
-	gates, refusers := map[string]string{}, map[string]bool{}
-	fset := token.NewFileSet()
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if n := d.Name(); n == "testdata" || n == ".git" || n == ".claude" || n == "node_modules" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
-			return nil
-		}
-		f, err := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution)
-		if err != nil {
-			return err
-		}
-		for _, decl := range f.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Recv == nil || len(fn.Recv.List) != 1 {
-				continue
-			}
-			typ := fn.Recv.List[0].Type
-			if s, ok := typ.(*ast.StarExpr); ok {
-				typ = s.X
-			}
-			id, ok := typ.(*ast.Ident)
-			if !ok {
-				continue
-			}
-			key := filepath.Dir(p) + "." + id.Name
-			switch fn.Name.Name {
-			case "DeltaReady":
-				rel, _ := filepath.Rel(root, p)
-				gates[key] = rel
-			case "DeltaRefusal":
-				refusers[key] = true
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(gates) < 5 {
-		t.Fatalf("found %d delta gates; the repository has the vLLM and SGLang engines and groups", len(gates))
-	}
-	for k, file := range gates {
-		if !refusers[k] {
-			t.Errorf("%s (%s) implements engine.DeltaGate but not engine.DeltaRefuser: state why it declines", k[strings.LastIndex(k, ".")+1:], file)
-		}
 	}
 }

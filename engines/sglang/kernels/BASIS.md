@@ -99,6 +99,32 @@ motif:
   (one scheduler thread runs both). This leaves a prefill step's chain short by about
   {70 ops, -95 views, 419 frames} per step and {15, 12, 202} per request.
 
+### gpt-oss and MiniMax-M2 (grouped-query attention over routed experts, tp 8)
+
+`lower/forward_gqamoe.go` lowers both on sm_90 and sm_100 over a bf16 cache: gpt-oss with MXFP4 experts at tensor
+parallelism, plain or drafting with an EAGLE3 head of its own checkpoint, and MiniMax-M2 with block-FP8 weights, plain or
+with attention data parallelism. Assumptions:
+
+- FlashInfer's mixed-input CUTLASS tactic (MXFP4 weights, bf16 activations, sm_90) is the autotuner's: the rule takes the
+  smallest token tile that holds an active expert's expected rows, a feature tile of 128 and the smallest K tile.
+  Its warp-groups unpack the weights at 15 operations for 8 of them and scale each 32-element group's partial sum once.
+  No public kernel timing covers it. Unverified.
+- The clamped SwiGLU counts 12 operations per element, from its clamps, alpha, beta and conversions. Unverified.
+- The cache write is its own launch: the one fused with the rotary embedding refuses a pool with a sliding window.
+- MiniMax-M2's experts run on Triton's default tiles: SGLang ships no tuned file for 32 local experts by 1536.
+- The drafter's projection of the target's hidden states runs once a step, at the end of the target's forward.
+
+### Triton attention, FA3 and attention data parallelism (Qwen3.5)
+- `attention_backend triton` on compute capability 10 (`dispatch/tritonattn.go`, motif ids 175 and 176): a warp's instructions, barriers,
+  registers and shared memory are compiled (`lowering/sglang_triton_attention.py`, Triton 3.8.0, head widths 128 and 256).
+  Compiled with 16 query heads per key-value head; a group of 4 differs by 3% a step. No public timing of these kernels exists, so
+  the price is not checked against one. Assumed: a prompt step waits for the key's index, the keys and the values in turn;
+  a decode step waits for the index only, its keys being prefetched. `get_num_kv_splits` is evaluated at the batch's mean context.
+  The step's `get_num_kv_splits` and `kv_indices` launches are not priced.
+- Refused on Triton attention: drafts, an fp8 cache, key splits other than the default 8.
+- Under attention data parallelism each rank mixes its own tokens and the experts run over the group's, between a gather and a scatter
+  (as GLM-5.2). FA3 on Hopper is vLLM's decision at page 1.
+
 ### Nemotron-H (Nemotron-3 Super, bf16, tp 8)
 
 `lower/forward_nemotron_h.go` lowers NemotronH on sm_90 at tensor parallelism alone, with the radix
@@ -139,3 +165,23 @@ Layer 6. Assumptions:
   - Acceptance comes from the run (`--speculative-acceptance-length`).
   - SGLang's speculative host actions (draft and verify input prep, the accept-length bookkeeping)
     are not counted. The host chain is the plain decode's.
+
+### MiniMax-M3.1-Flash (NVFP4, Blackwell) and its DSpark drafter
+
+`lower/forward_minimax_m3.go` lowers MiniMax-M3 under quantization `minimax_m3_nvfp4` on sm_100 at tensor parallelism alone, with
+the routed experts on `flashinfer_trtllm_routed` or on MegaMoE, a decode in full graphs, and no drafter or DSpark's. Every other
+deployment is refused naming Layer 6. Assumptions:
+
+- The sparse attention's kernels are priced with the constants fitted on the same library's FP8 kernels
+  (`trtform.BlockSparseBuffer`), reading the packed cache's bytes. No public timing of the NVFP4 forms was found. Each verified
+  row chooses blocks of its own, so it is priced as a decode of its own.
+- A prefill unpacks every cached index key to FP8 before it scores (`_dequantize_prefill_nvfp4`): a streaming pass, 4 operations
+  an element.
+- The all-reduce fused with the residual and the norm (`layers/layer_boundary/fusions/custom_all_reduce_fusion.py`) runs up to 4 MiB
+  of rows, outside prefill graphs. It is priced as TRT-LLM's fused all-reduce. The routed experts' last kernel, which SGLang
+  folds into it, is priced apart.
+- MegaMoE overlaps its dispatch, experts and combine inside one launch. They are priced one after another, an upper bound.
+- The drafter's query rows attend the window and the whole block, and run as one-token decodes
+  (`trtllm_mha_backend.py:2010-2034`). Its acceptance is sampled, so each step's kept logits are gathered whole over the
+  vocabulary (`markov_sample.py:385-399`).
+- The context commit is inside the decode's graph and eager in a prefill; its host time in the prefill is not counted.

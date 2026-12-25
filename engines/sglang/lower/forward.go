@@ -68,7 +68,9 @@ func LayeredAliases() map[[2]string][2]string {
 		{"vllm-csrc", "_C.per_token_group_fp8_quant"}:              jit,
 		{"vllm-csrc", "_C_stable_libtorch[other]"}:                 jit, // sgl_kernel fast_topk (nsa_backend.py topk_transform)
 		{"flashmla", "flash_mla_with_kvcache"}:                     {rowFlashMLA.lib, rowFlashMLA.variant},
+		{"vllm-csrc", "triton.elementwise[jit]"}:                   jit, // DeepSeek-V4's compressors, inverse rotation and output quantization (jit_kernel/deepseek_v4.py)
 		{"vllm-csrc", "triton.moe[jit]"}:                           {rowTritonMoE.lib, rowTritonMoE.variant},
+		{"vllm-csrc", "triton.attention[jit]"}:                     {rowTritonAttention.lib, rowTritonAttention.variant},
 		{"vllm", "engine-host"}:                                    {"sglang", "engine-host"},
 		{"vllm-csrc", "_C.custom_all_reduce"}:                      jit,
 		{"pytorch", "aten"}:                                        {rowAt.lib, rowAt.variant},
@@ -107,8 +109,14 @@ func wideDeepGEMM(k plan.KernelImpl) plan.KernelImpl {
 	return k
 }
 
+// fusesAllReduce is whether FlashInfer fuses an all-reduce with the residual sum and norm after it.
+func fusesAllReduce(a *config.ServerArgs) bool {
+	b := a.FlashinferAllreduceFusionBackend
+	return b != nil && (*b == "auto" || *b == "trtllm")
+}
+
 // lowerForward states the forward of a pool that selects the layered core.
-func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *hardware.Chip, rel config.Release) error {
+func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g, draft *model.Graph, chip *hardware.Chip, rel config.Release) error {
 	// The scheduler process receives and prepares a prompt between two steps (run_batch follows recv_requests and
 	// process_input_requests in one loop, scheduler.py event_loop_overlap).
 	p.Host.AdmitsOnScheduler = true
@@ -116,7 +124,7 @@ func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *
 	if nemotronHArchs[arch] {
 		return lowerNemotronH(p, a, g, chip)
 	}
-	if qwen35Archs[arch] {
+	if qwen35Archs[arch] || qwen4ExpArchs[arch] {
 		return lowerQwen35Forward(p, a, g, chip, rel)
 	}
 	if deepseekArchs[arch] {
@@ -124,6 +132,18 @@ func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *
 	}
 	if glm5NextArchs[arch] {
 		return lowerGlm5Next(p, a, g, chip)
+	}
+	if museSparkArchs[arch] {
+		return lowerMuseSpark(p, a, g, draft, chip, rel)
+	}
+	if deepseekV4Archs[arch] {
+		return lowerDeepseekV4(p, a, g, chip, rel)
+	}
+	if gqaMoEArchs[arch] {
+		return lowerGQAMoE(p, a, g, draft, chip, rel)
+	}
+	if config.IsMiniMaxM3(arch) {
+		return lowerMiniMaxM3(p, a, g, draft, chip, rel)
 	}
 	if !kimiArchs[arch] {
 		return &NotLowered{Name: "the layered forward of " + arch, Issue: issueLower}
@@ -177,10 +197,7 @@ func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *
 	}
 	// FlashInfer's all-reduce fusion: never auto-enabled under attention data parallelism
 	// (overrides.py:1175; config/models.go resolves it).
-	fused := false
-	if b := a.FlashinferAllreduceFusionBackend; b != nil && *b == "auto" && tp > 1 {
-		fused = true
-	}
+	fused := fusesAllReduce(a) && tp > 1
 
 	var err error
 	row := func(r forwardRow) plan.KernelImpl {

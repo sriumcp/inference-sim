@@ -191,8 +191,8 @@ func TestLayeredQwen35LowersTheGatedDeltaNetLayers(t *testing.T) {
 				if !c.eager {
 					want = 513
 				}
-				if len(l.EagerHost) != 1 || l.EagerHost[0].MinTokens != want {
-					t.Errorf("eager %v: eager host terms %+v, want one from %d tokens", c.eager, l.EagerHost, want)
+				if len(l.EagerHostTerms()) != 1 || l.EagerHostTerms()[0].MinTokens != want {
+					t.Errorf("eager %v: eager host terms %+v, want one from %d tokens", c.eager, l.EagerHostTerms(), want)
 				}
 			}
 		}
@@ -242,7 +242,7 @@ func TestLayeredQwen35RefusesBF16Experts(t *testing.T) {
 	}
 	r := DefaultRepos()
 	r.Scenarios = dir
-	if _, err := Open("s.yaml", r); err == nil || !strings.Contains(err.Error(), "block-FP8 weights only") {
+	if _, err := Open("s.yaml", r); err == nil || !strings.Contains(err.Error(), "no bf16 lowering") {
 		t.Fatalf("err = %v, want the Layer 6 bf16-experts refusal", err)
 	}
 }

@@ -305,18 +305,11 @@ func TestAFourBitCheckpointIsServedAsStoredWhateverMethodIsStated(t *testing.T) 
 	}
 }
 
-// GIVEN a drafting pool of the family whose drafter is not lowered: attention data parallelism, or a tree of drafts
+// GIVEN a drafting pool of the family whose drafter is not lowered, a tree of drafts
 // WHEN it is opened THEN it is refused, naming speculation.
-func TestADraftLayerNotLoweredIsRefusedByName(t *testing.T) {
-	for name, c := range map[string]struct {
-		pool     []string
-		settings string
-	}{
-		"data parallel": {[]string{"deepseek-r1-fp4-b200-tp1dp4ep-sglang.yaml"}, mtpThree},
-		"tree":          {mtpPools["deepseek-r1 b200"], strings.NewReplacer("topk: 1", "topk: 2", "tokens: 4", "tokens: 6").Replace(mtpThree)},
-	} {
-		if _, err := sglangLayeredOfDoc(mtpDoc(t, c.pool, c.settings+", ")); err == nil || !strings.Contains(err.Error(), "speculat") {
-			t.Errorf("%s: %v", name, err)
-		}
+func TestADraftTreeIsRefusedByName(t *testing.T) {
+	tree := strings.NewReplacer("topk: 1", "topk: 2", "tokens: 4", "tokens: 6").Replace(mtpThree)
+	if _, err := sglangLayeredOfDoc(mtpDoc(t, mtpPools["deepseek-r1 b200"], tree+", ")); err == nil || !strings.Contains(err.Error(), "speculat") {
+		t.Errorf("%v", err)
 	}
 }

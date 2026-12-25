@@ -58,9 +58,13 @@ func (r *resolver) handleModelSpecificAdjustments() {
 	case r.isGptOss():
 		r.gptOssOverrides()
 		r.validateGptOssAttentionBackend()
+	case miniMaxM3Family[r.model.Architecture]:
+		r.miniMaxM3Overrides()
 	case nemotronHFamily[r.model.Architecture]:
 		r.nemotronHOverrides()
 		r.handleMambaRadixCache()
+	case r.isMuseSpark():
+		r.museSparkOverrides()
 	}
 	if deepseekFamily[r.model.Architecture] && r.model.IsDeepseekDSA {
 		// SGLANG_DSA_PREFILL_DENSE_ATTN_KV_LEN_THRESHOLD is an environment default, not a field.
@@ -166,7 +170,7 @@ func (r *resolver) dsaSplitBackendResolution() {
 }
 
 // flashinferAllreduceFusionAutoEnable is _flashinfer_allreduce_fusion_auto_enable
-// (overrides.py:954-1002), and _enforce_disable_allreduce_fusion after it (its switch is off).
+// (overrides.py:954-1002), and _enforce_disable_allreduce_fusion after it.
 func (r *resolver) flashinferAllreduceFusionAutoEnable() {
 	arch := r.model.Architecture
 	hidden := 0
@@ -179,6 +183,9 @@ func (r *resolver) flashinferAllreduceFusionAutoEnable() {
 		(r.chip.isSM90() || r.chip.isSM100()) && r.cfg.TpSize > 1 && !r.attnDPEnabled() &&
 		(r.cfg.Nnodes == 1 || r.chip.isSM100()) && r.cfg.MoeA2aBackend == "none" {
 		r.declare("_flashinfer_allreduce_fusion_auto_enable", "flashinfer_allreduce_fusion_backend", "auto")
+	}
+	if r.cfg.EnforceDisableFlashinferAllreduceFusion {
+		r.declare("_enforce_disable_allreduce_fusion", "flashinfer_allreduce_fusion_backend", nil)
 	}
 }
 

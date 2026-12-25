@@ -3,8 +3,10 @@ package kernelmodel
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/routing"
 )
 
@@ -91,6 +93,46 @@ func TestDSV4DataParallelExpertsWaitForTheBusiestRank(t *testing.T) {
 	}
 	even, unstated, one := step(load(1)), step(RoutingOverrides{}), step(load(8))
 	if unstated <= even || unstated >= one {
+		t.Errorf("step: evenly loaded %d, unstated %d, all on one rank %d: want them in rising order", even, unstated, one)
+	}
+}
+
+// GIVEN DeepSeek-V4-Pro at TP 1, DP 8 with expert parallelism, its experts on Humming (H200's default) and on Marlin
+// WHEN decodes and prompts of growing size are priced
+// THEN on both a larger step costs more; the two backends, which run the same products over the same weights, stay within a
+// factor of two; other ranks' tokens cost this rank too, whose experts serve them; and on Humming too a step waits for the busiest rank: unstated loads price between an even group's and one
+// whose rows all go to one rank.
+func TestDSV4DataParallelExpertsOnHumming(t *testing.T) {
+	doc := strings.Replace(dsv4DPEP(8, ""), "moe_backend: marlin", "moe_backend: humming", 1)
+	if doc == dsv4DPEP(8, "") {
+		t.Fatal("the scenario states no Marlin backend to replace")
+	}
+	humming, marlin := openEP(t, doc), openEP(t, dsv4DPEP(8, ""))
+	var last time.Duration
+	for _, b := range []kernel.Batch{m3Step(1), m3Step(4), m3Step(16), m3Step(0, 256), m3Step(0, 512)} {
+		h, m := humming.Kernel().StepTime(b).NoOverlap, marlin.Kernel().StepTime(b).NoOverlap
+		if h <= last {
+			t.Errorf("%d requests: %v, a smaller step %v", len(b.Reqs), h, last)
+		}
+		if h > 2*m || m > 2*h {
+			t.Errorf("%d requests: Humming %v, Marlin %v", len(b.Reqs), h, m)
+		}
+		last = h
+	}
+	quiet, busy := m3Step(4), m3Step(4)
+	quiet.GroupTokens, busy.GroupTokens = 32, 512
+	if q, b := humming.Kernel().StepTime(quiet).NoOverlap, humming.Kernel().StepTime(busy).NoOverlap; b <= q {
+		t.Errorf("4 requests of a group's 32 tokens %v, of its 512 %v", q, b)
+	}
+	step := func(o RoutingOverrides) int64 {
+		SetRoutingOverrides(o)
+		t.Cleanup(func() { SetRoutingOverrides(RoutingOverrides{}) })
+		return openEP(t, doc).StepTimeOfShapes(uniformDecodes(1, 1000))
+	}
+	load := func(imbalance float64) RoutingOverrides {
+		return RoutingOverrides{CLI: &routing.Value{TokenImbalance: imbalance, Source: "test"}}
+	}
+	if even, unstated, one := step(load(1)), step(RoutingOverrides{}), step(load(8)); unstated <= even || unstated >= one {
 		t.Errorf("step: evenly loaded %d, unstated %d, all on one rank %d: want them in rising order", even, unstated, one)
 	}
 }

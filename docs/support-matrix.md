@@ -27,4 +27,5 @@ The model does not fit the device, or the upstream engine refuses the setting (r
 |---|---|
 | `heads_not_divisible` | the tensor-parallel size does not divide the head count |
 | `kv_heads_not_divisible` | the tensor-parallel size does not divide the KV head count of a projection that cannot replicate a head |
+| `sglang_upstream_mega_moe_buffer` | SGLang refuses MegaMoE at its default buffer for this model's prefill budget (its own rule, quoted in the refusal, which names the environment variable to raise) |
 | `upstream_experts_backend` | vLLM refuses the MoE experts kernel its moe_backend resolves for this model on this chip (an upstream rule, quoted in the refusal) |

@@ -7,12 +7,7 @@ package layered
 
 import (
 	"errors"
-	"go/ast"
-	"go/token"
-	"path"
 	"reflect"
-	"sort"
-	"strings"
 	"testing"
 	"time"
 
@@ -22,66 +17,16 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
 )
 
-// lowerers are every type of the layered packages that declares DecodeBounds (an op.Lowerer or
-// a stand-in for one), each with a value of it to ask. A new type with the method fails
-// TestEveryLowererPricesDecodersFromTotals until it is listed here and answers ok.
-var lowerers = map[string]func() ([]kernel.DecodeBound, bool){
-	"op/forward.Lowerer": func() ([]kernel.DecodeBound, bool) { return (&forward.Lowerer{}).DecodeBounds() },
-	"layeredtest.Ops":    func() ([]kernel.DecodeBound, bool) { return lt.NewOps(lt.Model(4, 1), lt.All).DecodeBounds() },
-	// The core itself re-states its operators' answer (Core.DecodeBounds).
-	".Core": func() ([]kernel.DecodeBound, bool) { return nil, true },
-}
-
-// GIVEN every type in substrate/kernel/layered that declares DecodeBounds (found by reading the
-// source, so a new operator set cannot slip in) WHEN each is asked THEN it declares that it prices
-// decoders from their totals (ok): a Lowerer that cannot is a design violation (DESIGN_R4 §2.9),
-// not a fallback.
+// GIVEN the operators the core is built with (the engines' and the stand-ins') WHEN they are asked
+// THEN they declare that they price decoders from their totals. Operators that do not are refused
+// when a core is built on them (TestOperatorsThatCannotPriceTotalsAreRefused), so a new set
+// cannot fall back to per-request pricing.
 func TestEveryLowererPricesDecodersFromTotals(t *testing.T) {
-	root := repoRoot(t)
-	found := map[string]bool{}
-	goFiles(t, root, "substrate/kernel/layered", func(rel string, file *ast.File, _ *token.FileSet) {
-		if strings.HasSuffix(rel, "_test.go") {
-			return
-		}
-		for _, d := range file.Decls {
-			fn, ok := d.(*ast.FuncDecl)
-			if !ok || fn.Recv == nil || fn.Name.Name != "DecodeBounds" {
-				continue
-			}
-			typ := fn.Recv.List[0].Type
-			if s, ok := typ.(*ast.StarExpr); ok {
-				typ = s.X
-			}
-			id, _ := typ.(*ast.Ident)
-			if id == nil {
-				t.Errorf("%s: DecodeBounds on a receiver this test cannot name", rel)
-				continue
-			}
-			dir := strings.TrimPrefix(path.Dir(rel), "substrate/kernel/layered")
-			found[strings.TrimPrefix(dir, "/")+"."+id.Name] = true
-		}
-	})
-	var names []string
-	for n := range found {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	if len(names) < 2 {
-		t.Fatalf("found only %v: the scan is broken", names)
-	}
-	for _, n := range names {
-		ask, ok := lowerers[n]
-		if !ok {
-			t.Errorf("%s declares DecodeBounds but is not listed in lowerers: list it and hold it to ok", n)
-			continue
-		}
-		if _, ok := ask(); !ok {
-			t.Errorf("%s.DecodeBounds declares it cannot price decoders from totals (DESIGN_R4 §2.9)", n)
-		}
-	}
-	for n := range lowerers {
-		if !found[n] {
-			t.Errorf("lowerers lists %s, which declares no DecodeBounds any more", n)
+	for name, ops := range map[string]interface {
+		DecodeBounds() ([]kernel.DecodeBound, bool)
+	}{"op/forward.Lowerer": &forward.Lowerer{}, "layeredtest.Ops": lt.NewOps(lt.Model(4, 1), lt.All)} {
+		if _, ok := ops.DecodeBounds(); !ok {
+			t.Errorf("%s declares it cannot price decoders from totals (DESIGN_R4 §2.9)", name)
 		}
 	}
 }

@@ -36,7 +36,7 @@ func llamaStep(t *testing.T, core, model, hw, tp, build string, b kernel.Batch) 
 // GIVEN Llama 3.3 70B with ModelOpt FP8 weights on H100, H200 and B200, and with NVFP4 weights on B200
 // WHEN the layered core prices a decode of 32 requests and an 8,192-token prefill
 // THEN neither step is faster than reading the weights once at the chip's stated memory bandwidth allows, two GPUs are faster than one but
-// less than twice as fast, and on B200 the weights of half the size decode faster.
+// less than twice as fast, on B200 the weights of half the size decode faster, and a B200 keeps up with an H200 on the same weights.
 func TestLayeredLlamaStepsKeepTheMachinesLimits(t *testing.T) {
 	decode, prefill := kernel.Batch{Reqs: uniformDecodes(32, 1500)}, kernel.Batch{Reqs: []kernel.ReqShape{{Scheduled: 4096, PromptLen: 4096}, {Scheduled: 4096, PromptLen: 4096}}}
 	const fp8, fp4 = "llama-3.3-70b-instruct-fp8", "llama-3.3-70b-instruct-fp4"
@@ -58,5 +58,15 @@ func TestLayeredLlamaStepsKeepTheMachinesLimits(t *testing.T) {
 	}
 	if a, b := llamaStep(t, "layered", fp8, "b200", "1", "", decode), llamaStep(t, "layered", fp4, "b200", "1", "", decode); b >= a {
 		t.Errorf("one B200 decodes 4-bit weights in %.0f us, 8-bit weights in %.0f us", b, a)
+	}
+	// A long prefill runs FlashInfer's untuned 64 x 64 tile on a B200, which every tile loads through L2 alone, and vLLM's larger
+	// tiles, shared by two SMs, on an H200: the B200 may lose its lead, not run at half the speed.
+	for name, c := range map[string]struct {
+		b    kernel.Batch
+		most float64
+	}{"decode": {decode, 1}, "prefill": {prefill, 1.5}} {
+		if hopper, blackwell := llamaStep(t, "layered", fp8, "h200", "1", "llama-v0.16", c.b), llamaStep(t, "layered", fp8, "b200", "1", "llama-v0.16", c.b); blackwell >= c.most*hopper {
+			t.Errorf("%s of 8-bit weights: %.0f us on a B200, %.0f us on an H200", name, blackwell, hopper)
+		}
 	}
 }

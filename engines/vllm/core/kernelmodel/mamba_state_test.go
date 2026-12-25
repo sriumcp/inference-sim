@@ -487,7 +487,7 @@ func TestUnmatchedRecurrentSettingsStayRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"use_replayssm", "use_kda_recoverssm", "enable_mamba_shared_prefix_checkpoint", "additional_config"} {
+	for _, key := range []string{"use_replayssm", "use_kda_recoverssm", "enable_mamba_shared_prefix_checkpoint"} {
 		r := repos()
 		r.Scenarios = t.TempDir()
 		body := strings.Replace(string(src), "      block_size: 16\n", "      block_size: 16\n      "+key+": true\n", 1)

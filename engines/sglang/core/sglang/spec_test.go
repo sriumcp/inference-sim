@@ -144,3 +144,58 @@ func TestSchedConfigWidensTheRequestRowsByTheDecodeReserve(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN a drafter that drafts a block in its one step (DSpark: speculative_num_steps 1, a verify of a block plus one)
+// WHEN a prompt runs, then one that shares its first two pages exactly
+// THEN every decode verifies the whole block over the committed context, and the second prompt reuses both shared
+// pages: SGLang keys its radix cache on pairs of tokens, which lose the last page, for EAGLE alone (is_eagle).
+func TestABlockDrafterVerifiesItsBlockAndSharesWholePages(t *testing.T) {
+	const page = 16
+	hit := func(t *testing.T, width int, mutate func(*sched.Config)) int {
+		t.Helper()
+		e := specEngine(t, 1, func(c *sched.Config) { c.PageSize = page; mutate(c) })
+		first, second := outputOf(3*page, 7), outputOf(3*page, 7)
+		for i := 2 * page; i < len(second); i++ {
+			second[i] = first[i] + 100
+		}
+		cached := 0
+		for n, prompt := range [][]int32{first, second} {
+			id := fmt.Sprint(n)
+			if err := e.Add(engine.Request{ID: id, Prompt: prompt, Output: outputOf(9, 9), Tags: map[string]string{"ignore_eos": "true"}}, engine.Time(100*n)); err != nil {
+				t.Fatal(err)
+			}
+			computed := 0
+			for i := 0; i < 40; i++ {
+				now := engine.Time(100*n + 2*i)
+				b, err := e.Schedule(now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if b.Empty() {
+					break
+				}
+				r := b.Reqs[0]
+				out := engine.Outcome{}
+				if r.Computed < len(prompt) {
+					cached, computed = r.CachedTokens, len(prompt)
+				} else {
+					if r.Computed != computed || r.Tokens != width || r.Drafts != width-1 {
+						t.Fatalf("verify pass %+v, want %d rows over %d committed tokens", r, width, computed)
+					}
+					out.Accepted = map[string]int{id: 1}
+					computed += 2
+				}
+				if _, err := e.Complete(b.ID, out, now+1); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		return cached
+	}
+	block := hit(t, 8, func(c *sched.Config) { c.SpecBlock, c.SpecNumDraftTokens = true, 8 })
+	eagle := hit(t, 2, func(*sched.Config) {})
+	if block != 2*page || eagle != page {
+		t.Errorf("a prompt sharing 2 pages of %d tokens reuses %d tokens with a block drafter and %d with EAGLE, want %d and %d",
+			page, block, eagle, 2*page, page)
+	}
+}

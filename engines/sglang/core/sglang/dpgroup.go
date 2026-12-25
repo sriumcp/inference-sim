@@ -111,8 +111,9 @@ func NewDP(cfg sched.Config, dp int, method string, pricer Pricer, list fields.F
 		return nil, fmt.Errorf("sglang: a prefill node with DP attention and load_balance_method %q: the decode node queries the prefill rank of each room, which is not modelled (follow_bootstrap_room is)", method)
 	}
 	g := &DPGroup{pricer: pricer, method: method, rankOf: map[string]int{}, budReqs: make([]int, dp), budToks: make([]int, dp), rankPreempted: make([]int, dp)}
-	if cfg.PrefillDelayerPasses > 0 && !pd {
-		g.delayer = &sched.PrefillDelayer{MaxPasses: cfg.PrefillDelayerPasses, MaxRunning: cfg.MaxRunningRequests}
+	delayer, cfg := sched.NewDelayer(cfg)
+	if !pd {
+		g.delayer = delayer
 	}
 	if pd {
 		g.pd = newDPPD(cfg.DisaggregationMode)
@@ -282,7 +283,7 @@ func (g *DPGroup) schedule(now engine.Time, sch func(*Engine, engine.Time) (engi
 	}
 	// SGLang's idle loop runs on at once, so the passes a held prefill waits take no time while no rank has work.
 	for idle := 0; ; idle++ {
-		hold := g.holdPrefill() && idle <= g.delayerPasses()
+		hold := g.holdPrefill(now) && idle <= g.delayerPasses()
 		for _, r := range g.ranks {
 			r.sc.HoldPrefill(hold)
 		}
@@ -303,7 +304,7 @@ func (g *DPGroup) schedule(now engine.Time, sch func(*Engine, engine.Time) (engi
 }
 
 // holdPrefill is the prefill delayer's answer for the coming pass, over every rank's view.
-func (g *DPGroup) holdPrefill() bool {
+func (g *DPGroup) holdPrefill(now engine.Time) bool {
 	if g.delayer == nil {
 		return false
 	}
@@ -311,7 +312,7 @@ func (g *DPGroup) holdPrefill() bool {
 	for i, r := range g.ranks {
 		views[i] = r.sc.PrefillView()
 	}
-	return !g.delayer.Allow(views)
+	return !g.delayer.Allow(seconds(now), views...)
 }
 
 // delayerPasses is the most passes a prefill waits, 0 without the delayer.

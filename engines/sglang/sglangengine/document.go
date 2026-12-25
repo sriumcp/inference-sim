@@ -33,6 +33,8 @@ type Pool struct {
 	ContextLen      int
 	// Graph is the graph the kernel priced, including any separate draft checkpoint.
 	Graph *model.Graph
+	// Drafter is the catalog name of the separate draft checkpoint, "" for none.
+	Drafter string
 	// HostTier is the host KV tier (offload tiers) the pool's deployment names: HiCache's host tier,
 	// which the engine runs with the host pool the tier's bytes give; nil when it names none.
 	HostTier *HostTier
@@ -163,6 +165,9 @@ func resolveFromPool(pool Pool, s engine.Spec) (resolution, error) {
 	if err := config.CheckServerArgs(&a); err != nil {
 		return resolution{}, err
 	}
+	if err := config.CheckMegaMoEBudget(&a, pool.Model, env.MegaMoETokensPerRank); err != nil {
+		return resolution{}, err
+	}
 	if err := lower.CheckAttentionBackends(&a, pool.Model.AttentionArch, pool.Chip.Capability[0]); err != nil {
 		return resolution{}, err
 	}
@@ -197,14 +202,35 @@ func resolveFromPool(pool Pool, s engine.Spec) (resolution, error) {
 		in.Mamba = &sglang.MambaPoolInput{StatePerReqBytes: perReq, Strategy: cache.MambaStrategy(a.MambaRadixCacheStrategy),
 			DisableOverlap: a.DisableOverlapSchedule, MaxMambaCacheSize: a.MaxMambaCacheSize, FullMemoryRatio: ratio,
 			SpecDraftTokens: sa.SpeculativeNumDraftTokens, DisableRadixCache: a.DisableRadixCache}
+		if a.EnableLinearReplayssmSpec && pool.Graph != nil {
+			if in.Mamba.ReplayRingBytes, in.Mamba.ReplayPerSlot, err = lower.ReplayRecordBytes(pool.Graph, max(a.TpSize, 1), a.LinearReplayssmCacheLen); err != nil {
+				return resolution{}, err
+			}
+		}
 		if a.UsesMambaRadixCache {
 			sa.MambaStrategy = a.MambaRadixCacheStrategy
 		}
 	}
 	if pool.Graph != nil && sa.SpeculativeNumDraftTokens > 0 {
-		in.EagleFullCellBytes, err = lower.EagleFullCellBytes(pool.Graph, lower.ParallelOf(&a).AttnTPSize, a.KvCacheDtype)
+		if sa.SpeculativeBlock {
+			in.DraftCellDelta, err = lower.DSparkCellDelta(pool.Graph, lower.ParallelOf(&a).AttnTPSize, a.KvCacheDtype, a.SpeculativeDraftKvCacheDtype)
+		} else {
+			in.EagleFullCellBytes, err = lower.EagleFullCellBytes(pool.Graph, lower.ParallelOf(&a).AttnTPSize, a.KvCacheDtype)
+		}
 		if err != nil {
 			return resolution{}, err
+		}
+	}
+	if pool.Graph != nil && (sa.SpeculativeNumDraftTokens == 0 || sa.SpeculativeBlock) {
+		if in.CellBytes, err = lower.MiniMaxSparseCellBytes(pool.Graph, &a, pool.Chip); err != nil {
+			return resolution{}, err
+		}
+		if in.CellBytes > 0 && sa.SpeculativeBlock {
+			drafts, err := lower.DraftCellBytes(pool.Graph, lower.ParallelOf(&a).AttnTPSize, a.KvCacheDtype, a.SpeculativeDraftKvCacheDtype)
+			if err != nil {
+				return resolution{}, err
+			}
+			in.CellBytes += drafts
 		}
 	}
 	if pool.Graph != nil && !a.DisableHybridSwaMemory {
@@ -304,7 +330,7 @@ func newFromDocument(h Host, s engine.Spec) (engine.Engine, error) {
 		e.SetHost(lower.HostPlan(&a))
 		e.SetHostFacts(hostFactsOf(&a, cfg))
 		if r.sa.SpeculativeNumDraftTokens > 0 {
-			e.SetDrafting(draftingOf(&a, r.pool.Graph))
+			e.SetDrafting(r.drafting())
 		}
 		eng = e
 	}
@@ -454,6 +480,16 @@ func draftingOf(a *config.ServerArgs, g *model.Graph) engine.DraftSpec {
 	return d
 }
 
+// drafting is draftingOf for the resolved pool. The path DSpark resolves an unstated drafter to is the target
+// checkpoint or its dspark/ subfolder (config handleDSpark), which names no catalog model: the host does.
+func (r resolution) drafting() engine.DraftSpec {
+	d := draftingOf(&r.args, r.pool.Graph)
+	if d.Method == "dspark" {
+		d.Drafter = r.pool.Drafter
+	}
+	return d
+}
+
 // pdNode is what the engine builds for a pool: one scheduler or an attention-DP group, either of which
 // can be a node of a P/D pair.
 type pdNode interface {
@@ -476,8 +512,8 @@ func refuseUnmodelled(a *config.ServerArgs) error {
 		return fmt.Errorf("sglangengine: tree drafting and tree verification (speculative_eagle_topk %d) are not modelled by the engine (inference-sim/inference-sim#2355)", *a.SpeculativeEagleTopk)
 	case a.DpSize > 1:
 		return fmt.Errorf("sglangengine: data-parallel replicas behind the DP controller (dp_size %d) are not modelled by the engine: state the pool's data parallelism as its attention groups", a.DpSize)
-	case a.UsesMambaRadixCache && (a.EnableLinearReplayssm || a.EnableLinearReplayssmSpec):
-		return fmt.Errorf("sglangengine: the replay-SSM state ring (enable_linear_replayssm, enable_linear_replayssm_spec) is not modelled by the engine (inference-sim/inference-sim#2355)")
+	case a.UsesMambaRadixCache && a.EnableLinearReplayssm:
+		return fmt.Errorf("sglangengine: the replay-SSM decode ring (enable_linear_replayssm) is not modelled by the engine (inference-sim/inference-sim#2355)")
 	case a.UsesMambaRadixCache && a.EnableInt8MambaCheckpoint:
 		return fmt.Errorf("sglangengine: int8 mamba checkpoints are not modelled by the engine (inference-sim/inference-sim#2460)")
 	case a.EnableHierarchicalCache:
@@ -496,6 +532,9 @@ func withArg(args map[string]any, name string, v any) map[string]any {
 	return out
 }
 
+// delayerQueueMs is what an unset prefill_delayer_max_delay_ms is (managers/prefill_delayer.py:92-94@c4af57ff).
+const delayerQueueMs = 5000.0
+
 func schedArgs(a *config.ServerArgs, seed int64) (sglang.SchedArgs, error) {
 	if a.PageSize == nil || a.MemFractionStatic == nil {
 		return sglang.SchedArgs{}, fmt.Errorf("sglangengine: page_size and mem_fraction_static must resolve")
@@ -504,13 +543,23 @@ func schedArgs(a *config.ServerArgs, seed int64) (sglang.SchedArgs, error) {
 	if a.RandomSeed != nil {
 		rs = *a.RandomSeed
 	}
-	delayer := 0
+	delayer, slots := 0, 0
+	var queue *sched.QueueTrigger
+	if a.MinFreeSlotsDelay != nil {
+		slots = *a.MinFreeSlotsDelay
+	}
 	if a.EnablePrefillDelayer {
 		delayer = a.PrefillDelayerMaxDelayPasses
+		if r := a.PrefillDelayerQueueMinRatio; r != nil {
+			queue = &sched.QueueTrigger{Ratio: *r, Seconds: delayerQueueMs / 1e3}
+			if ms := a.PrefillDelayerMaxDelayMs; ms != nil {
+				queue.Seconds = *ms / 1e3
+			}
+		}
 	}
 	return sglang.SchedArgs{
-		PrefillDelayerPasses: delayer,
-		PageSize:             *a.PageSize, SchedulePolicy: a.SchedulePolicy, MaxPrefillTokens: a.MaxPrefillTokens,
+		PrefillDelayerPasses: delayer, PrefillDelayerQueue: queue, MinFreeSlots: slots,
+		PageSize: *a.PageSize, SchedulePolicy: a.SchedulePolicy, MaxPrefillTokens: a.MaxPrefillTokens,
 		ChunkedPrefillSize: a.ChunkedPrefillSize, EnableMixedChunk: a.EnableMixedChunk,
 		DisableRadixCache: a.DisableRadixCache, DisableOverlapSchedule: a.DisableOverlapSchedule,
 		ScheduleConservativeness: a.ScheduleConservativeness, PrefillDecodeInterval: a.PrefillDecodeInterval,
@@ -527,6 +576,7 @@ func schedArgs(a *config.ServerArgs, seed int64) (sglang.SchedArgs, error) {
 		MambaMaxStatesPerPath:     a.MambaMaxStatesPerPath,
 		SpeculativeNumSteps:       specValue(a.SpeculativeAlgorithm, a.SpeculativeNumSteps),
 		SpeculativeNumDraftTokens: specValue(a.SpeculativeAlgorithm, a.SpeculativeNumDraftTokens),
+		SpeculativeBlock:          config.DraftsBlock(a.SpeculativeAlgorithm),
 		SchedulerRecvInterval:     a.SchedulerRecvInterval,
 	}, nil
 }

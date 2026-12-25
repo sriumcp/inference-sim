@@ -37,6 +37,7 @@ func TestAUnitThatTheFormulaDoesNotNeedIsRefused(t *testing.T) {
 		// is the wrong unit for them, and a per-token unit is the wrong unit for a size.
 		{"cudagraph_capture_bytes_per_mixed_token_full_and_piecewise", vocab.UnitBytesPerRank},
 		{"cudagraph_capture_bytes_per_decode_token_full_and_piecewise", vocab.UnitBytesPerRank},
+		{"cudagraph_capture_bytes_per_tail_token_full_and_piecewise", vocab.UnitBytesPerRank},
 		{"cudagraph_capture_floor_bytes_full_and_piecewise", vocab.UnitBytesPerToken},
 		{"cudagraph_capture_bytes_full", vocab.UnitBytesPerToken},
 		{"recurrent_decode_rate_kda", vocab.UnitMicrosecondsPerXfer},
@@ -58,6 +59,7 @@ func TestTheRightUnitLoads(t *testing.T) {
 		"cudagraph_capture_bytes_full_decode_only":                    vocab.UnitBytesPerRank,
 		"cudagraph_capture_bytes_per_mixed_token_full_and_piecewise":  vocab.UnitBytesPerToken,
 		"cudagraph_capture_bytes_per_decode_token_full_and_piecewise": vocab.UnitBytesPerToken,
+		"cudagraph_capture_bytes_per_tail_token_full_and_piecewise":   vocab.UnitBytesPerToken,
 	} {
 		if p := entryNamed(name, u).Validate(); !p.OK() {
 			t.Errorf("%s as %s was refused: %v", name, u, p)
@@ -66,7 +68,8 @@ func TestTheRightUnitLoads(t *testing.T) {
 }
 
 // Every family's pattern matches a name of its own, and no name matches two families with
-// different units, so the table has no dead row and no ambiguity.
+// different units, so the table has no dead row and no ambiguity. A row that spells out one
+// whole name is that name's own row, not a family, and it wins over the families after it.
 func TestFormUnitsHaveNoDeadRowAndNoConflict(t *testing.T) {
 	files, err := filepath.Glob("../../../registry/coefficients/*.yaml")
 	if err != nil || len(files) == 0 {
@@ -85,9 +88,13 @@ func TestFormUnitsHaveNoDeadRowAndNoConflict(t *testing.T) {
 		for _, e := range s.Coefficients {
 			var units []vocab.Unit
 			for i, re := range formUnitRes {
-				if re.MatchString(e.Name) {
-					hit[i]++
-					units = append(units, FormUnits[i].Unit)
+				if !re.MatchString(e.Name) {
+					continue
+				}
+				hit[i]++
+				units = append(units, FormUnits[i].Unit)
+				if FormUnits[i].Pattern == "^"+e.Name+"$" {
+					break
 				}
 			}
 			if len(units) == 0 {

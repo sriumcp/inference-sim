@@ -139,7 +139,7 @@ func TestTheSelectedEntryReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := d.Report()
-	if len(r.Selected) != 0 || len(r.Unloaded) != 13 {
+	if len(r.Selected) != 0 || len(r.Unloaded) != 14 {
 		t.Fatalf("a fresh load selects nothing and has loaded no file: %+v", r)
 	}
 	// Every acceptance set is among the files no reader has loaded yet.

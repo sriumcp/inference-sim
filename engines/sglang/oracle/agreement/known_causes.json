@@ -3,194 +3,734 @@
   {
    "class": "beyond_oracle_depth",
    "cause": "loaded weights leave no GPU memory for the KV cache under --mem-fraction-static=<x>. Raise --mem-fraction-static above <x> (minimum viable = 1 - available/pre)",
-   "cases": 54,
+   "cases": 58,
    "pr_cases": 6
   },
   {
-   "class": "cause_is_blis_gap",
-   "cause": "architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 279,
-   "pr_cases": 3
+   "class": "cause_differs",
+   "cause": "draft model: model \"glm-5.2-fp8-dspark\" is not in the data in use (the embedded release); its entry belongs at models/glm-5.2-fp8-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1-0",
+   "cases": 11,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"deepseek-r1-0528-dspark\" is not in the data in use (the embedded release); its entry belongs at models/deepseek-r1-0528-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf dee",
+   "cases": 7,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"glm-5.1-nvfp4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/glm-5.1-nvfp4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-",
+   "cases": 7,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"inkling-dspark\" is not in the data in use (the embedded release); its entry belongs at models/inkling-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1-0528 deep",
+   "cases": 7,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"minimax-m2.7-dspark\" is not in the data in use (the embedded release); its entry belongs at models/minimax-m2.7-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1",
+   "cases": 7,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"qwen3.8-flash-next-dspark\" is not in the data in use (the embedded release); its entry belongs at models/qwen3.8-flash-next-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf",
+   "cases": 7,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"gemma-4-31b-it-fp8-dynamic-dspark\" is not in the data in use (the embedded release); its entry belongs at models/gemma-4-31b-it-fp8-dynamic-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama",
+   "cases": 6,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"glm-5.3-dspark\" is not in the data in use (the embedded release); its entry belongs at models/glm-5.3-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1-0528 deep",
+   "cases": 6,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"glm-5.3-flash-nvfp4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/glm-5.3-flash-nvfp4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-",
+   "cases": 6,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"gpt-oss-20b-dspark\" is not in the data in use (the embedded release); its entry belongs at models/gpt-oss-20b-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1-0",
+   "cases": 6,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"granite-4.2-30b-dspark\" is not in the data in use (the embedded release); its entry belongs at models/granite-4.2-30b-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deeps",
+   "cases": 6,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"llama-3.3-70b-instruct-fp8-dspark\" is not in the data in use (the embedded release); its entry belongs at models/llama-3.3-70b-instruct-fp8-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama",
+   "cases": 6,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"llama-4-scout-17b-16e-instruct-fp8-dynamic-dspark\" is not in the data in use (the embedded release); its entry belongs at models/llama-4-scout-17b-16e-instruct-fp8-dynamic-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 be",
+   "cases": 6,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"nemotron-3-ultra-550b-a55b-fp8-block-dspark\" is not in the data in use (the embedded release); its entry belongs at models/nemotron-3-ultra-550b-a55b-fp8-block-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-",
+   "cases": 6,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"deepseek-v2-lite-dspark\" is not in the data in use (the embedded release); its entry belongs at models/deepseek-v2-lite-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf dee",
+   "cases": 5,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"deepseek-v4-pro-dspark\" is not in the data in use (the embedded release); its entry belongs at models/deepseek-v4-pro-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deeps",
+   "cases": 5,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"gemma-4-26b-a4b-it-dspark\" is not in the data in use (the embedded release); its entry belongs at models/gemma-4-26b-a4b-it-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf",
+   "cases": 5,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"gemma-4-31b-it-dspark\" is not in the data in use (the embedded release); its entry belongs at models/gemma-4-31b-it-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepsee",
+   "cases": 5,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"glm-5-nvfp4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/glm-5-nvfp4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1-0",
+   "cases": 5,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"glm-5.3-mxfp4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/glm-5.3-mxfp4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-",
+   "cases": 5,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"hy3-fp8-dspark\" is not in the data in use (the embedded release); its entry belongs at models/hy3-fp8-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1-0528 deep",
+   "cases": 5,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"llama-2-7b-hf-dspark\" is not in the data in use (the embedded release); its entry belongs at models/llama-2-7b-hf-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-",
+   "cases": 5,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"minimax-m3-mxfp8-dspark\" is not in the data in use (the embedded release); its entry belongs at models/minimax-m3-mxfp8-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf dee",
+   "cases": 5,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"opt-350m-dspark\" is not in the data in use (the embedded release); its entry belongs at models/opt-350m-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1-0528 de",
+   "cases": 5,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"qwen3.5-397b-a17b-nvfp4-v2-dspark\" is not in the data in use (the embedded release); its entry belongs at models/qwen3.5-397b-a17b-nvfp4-v2-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama",
+   "cases": 5,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"yi-34b-dspark\" is not in the data in use (the embedded release); its entry belongs at models/yi-34b-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1-0528 deepse",
+   "cases": 5,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"deepseek-r1-0528-fp4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/deepseek-r1-0528-fp4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruc",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"deepseek-r1-0528-fp4-v2-dspark\" is not in the data in use (the embedded release); its entry belongs at models/deepseek-r1-0528-fp4-v2-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-i",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"deepseek-v3-dspark\" is not in the data in use (the embedded release); its entry belongs at models/deepseek-v3-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1-0",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"deepseek-v4-pro-nvfp4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/deepseek-v4-pro-nvfp4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instr",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"glm-5-dspark\" is not in the data in use (the embedded release); its entry belongs at models/glm-5-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1-0528 deepseek",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"glm-5.1-fp8-dspark\" is not in the data in use (the embedded release); its entry belongs at models/glm-5.1-fp8-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1-0",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"glm-5.2-dspark\" is not in the data in use (the embedded release); its entry belongs at models/glm-5.2-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1-0528 deep",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"gpt-oss-120b-dspark\" is not in the data in use (the embedded release); its entry belongs at models/gpt-oss-120b-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"granite-vision-5.0-4b-dspark\" is not in the data in use (the embedded release); its entry belongs at models/granite-vision-5.0-4b-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instr",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"kimi-k2.6-nvfp4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/kimi-k2.6-nvfp4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deeps",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"llama-3.1-70b-instruct-dspark\" is not in the data in use (the embedded release); its entry belongs at models/llama-3.1-70b-instruct-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-ins",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"minimax-m2.5-nvfp4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/minimax-m2.5-nvfp4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"minimax-m3-nvfp4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/minimax-m3-nvfp4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf dee",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"nemotron-3-super-120b-a12b-bf16-dspark\" is not in the data in use (the embedded release); its entry belongs at models/nemotron-3-super-120b-a12b-bf16-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4",
+   "cases": 4,
+   "pr_cases": 1
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"qwen2.5-7b-instruct-dspark\" is not in the data in use (the embedded release); its entry belongs at models/qwen2.5-7b-instruct-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"qwen3-14b-dspark\" is not in the data in use (the embedded release); its entry belongs at models/qwen3-14b-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1-0528 ",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"qwen3-14b-fp8-dspark\" is not in the data in use (the embedded release); its entry belongs at models/qwen3-14b-fp8-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"qwen3-coder-480b-a35b-instruct-dspark\" is not in the data in use (the embedded release); its entry belongs at models/qwen3-coder-480b-a35b-instruct-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 c",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"qwen3.5-397b-a17b-dspark\" is not in the data in use (the embedded release); its entry belongs at models/qwen3.5-397b-a17b-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf d",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"qwen3.5-397b-a17b-fp8-dspark\" is not in the data in use (the embedded release); its entry belongs at models/qwen3.5-397b-a17b-fp8-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instr",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"qwen3.8-flash-next-nvfp4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/qwen3.8-flash-next-nvfp4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"beam-1.0-501b-a23b-dspark\" is not in the data in use (the embedded release); its entry belongs at models/beam-1.0-501b-a23b-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"beam-1.0-501b-a23b-fp8-dspark\" is not in the data in use (the embedded release); its entry belongs at models/beam-1.0-501b-a23b-fp8-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-ins",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"beam-1.0-501b-a23b-nvfp4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/beam-1.0-501b-a23b-nvfp4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"codellama-34b-instruct-hf-dspark\" is not in the data in use (the embedded release); its entry belongs at models/codellama-34b-instruct-hf-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-3",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"deepseek-r1-0528-nvfp4-v2-dspark\" is not in the data in use (the embedded release); its entry belongs at models/deepseek-r1-0528-nvfp4-v2-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-3",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"glm-4.6-dspark\" is not in the data in use (the embedded release); its entry belongs at models/glm-4.6-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1-0528 deep",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"glm-5.2-nvfp4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/glm-5.2-nvfp4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"glm-5.2-nvfp4-fp8-dspark\" is not in the data in use (the embedded release); its entry belongs at models/glm-5.2-nvfp4-fp8-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf d",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"glm-5.3-nvfp4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/glm-5.3-nvfp4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"granite-guardian-4.1-8b-dspark\" is not in the data in use (the embedded release); its entry belongs at models/granite-guardian-4.1-8b-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-i",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"hy4-flash-dspark\" is not in the data in use (the embedded release); its entry belongs at models/hy4-flash-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1-0528 ",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"inkling-nvfp4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/inkling-nvfp4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"kimi-k2.5-dspark\" is not in the data in use (the embedded release); its entry belongs at models/kimi-k2.5-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1-0528 ",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"kimi-k2.6-dspark\" is not in the data in use (the embedded release); its entry belongs at models/kimi-k2.6-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1-0528 ",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"laguna-xs-2.1-nvfp4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/laguna-xs-2.1-nvfp4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"llama-3.1-8b-instruct-dspark\" is not in the data in use (the embedded release); its entry belongs at models/llama-3.1-8b-instruct-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instr",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"llama-4-maverick-17b-128e-instruct-dspark\" is not in the data in use (the embedded release); its entry belongs at models/llama-4-maverick-17b-128e-instruct-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"minimax-m2.5-dspark\" is not in the data in use (the embedded release); its entry belongs at models/minimax-m2.5-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"minimax-m3-dspark\" is not in the data in use (the embedded release); its entry belongs at models/minimax-m3-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1-052",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"mixtral-8x22b-v0.1-dspark\" is not in the data in use (the embedded release); its entry belongs at models/mixtral-8x22b-v0.1-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"muse-spark-open-816b-a42b-dspark\" is not in the data in use (the embedded release); its entry belongs at models/muse-spark-open-816b-a42b-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-3",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"nemotron-3-super-120b-a12b-fp8-dspark\" is not in the data in use (the embedded release); its entry belongs at models/nemotron-3-super-120b-a12b-fp8-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 c",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"nemotron-3-super-120b-a12b-nvfp4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/nemotron-3-super-120b-a12b-nvfp4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvf",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"nemotron-3.5-lightning-30b-a3b-nvfp4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/nemotron-3.5-lightning-30b-a3b-nvfp4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"qwen3.5-397b-a17b-nvfp4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/qwen3.5-397b-a17b-nvfp4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-i",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"qwen3.8-27b-dspark\" is not in the data in use (the embedded release); its entry belongs at models/qwen3.8-27b-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1-0",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"qwen3.8-27b-int4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/qwen3.8-27b-int4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf dee",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"qwen3.8-flash-next-fp8-dspark\" is not in the data in use (the embedded release); its entry belongs at models/qwen3.8-flash-next-fp8-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-ins",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"gemma-4-26b-a4b-it-fp8-dynamic-dspark\" is not in the data in use (the embedded release); its entry belongs at models/gemma-4-26b-a4b-it-fp8-dynamic-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 c",
+   "cases": 2,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"glm-5.3-flash-dspark\" is not in the data in use (the embedded release); its entry belongs at models/glm-5.3-flash-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-",
+   "cases": 2,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"kimi-k2.5-nvfp4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/kimi-k2.5-nvfp4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deeps",
+   "cases": 2,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"laguna-s-2.1-dspark\" is not in the data in use (the embedded release); its entry belongs at models/laguna-s-2.1-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1",
+   "cases": 2,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"laguna-s-2.1-nvfp4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/laguna-s-2.1-nvfp4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf",
+   "cases": 2,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"mixtral-8x7b-v0.1-dspark\" is not in the data in use (the embedded release); its entry belongs at models/mixtral-8x7b-v0.1-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf d",
+   "cases": 2,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"qwen3.6-35b-a3b-dspark\" is not in the data in use (the embedded release); its entry belongs at models/qwen3.6-35b-a3b-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deeps",
+   "cases": 2,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"qwen3.8-flash-next-nvfp4-radixark-dspark\" is not in the data in use (the embedded release); its entry belongs at models/qwen3.8-flash-next-nvfp4-radixark-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-n",
+   "cases": 2,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "SGLang refuses this configuration: MiniMaxM3SparseForConditionalGeneration with MegaMoE requires SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK to cover each rank's effective prefill token budget, 16384 tokens; it is 8192",
+   "cases": 1,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"ergo-mxfp8-dspark\" is not in the data in use (the embedded release); its entry belongs at models/ergo-mxfp8-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-r1-052",
+   "cases": 1,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"llama-2-70b-hf-dspark\" is not in the data in use (the embedded release); its entry belongs at models/llama-2-70b-hf-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepsee",
+   "cases": 1,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"llama-3.3-70b-instruct-fp4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/llama-3.3-70b-instruct-fp4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama",
+   "cases": 1,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"longcat-flash-lite-fp8-dspark\" is not in the data in use (the embedded release); its entry belongs at models/longcat-flash-lite-fp8-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-ins",
+   "cases": 1,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"mistral-nemo-instruct-2407-dspark\" is not in the data in use (the embedded release); its entry belongs at models/mistral-nemo-instruct-2407-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama",
+   "cases": 1,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"muse-spark-open-816b-a42b-nvfp4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/muse-spark-open-816b-a42b-nvfp4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4",
+   "cases": 1,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"nemotron-3-ultra-550b-a55b-nvfp4-dspark\" is not in the data in use (the embedded release); its entry belongs at models/nemotron-3-ultra-550b-a55b-nvfp4-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvf",
+   "cases": 1,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"nemotron-3.5-lightning-30b-a3b-bf16-dspark\" is not in the data in use (the embedded release); its entry belongs at models/nemotron-3.5-lightning-30b-a3b-bf16-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a2",
+   "cases": 1,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"qwen2.5-0.5b-instruct-dspark\" is not in the data in use (the embedded release); its entry belongs at models/qwen2.5-0.5b-instruct-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instr",
+   "cases": 1,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"qwen3-30b-a3b-dspark\" is not in the data in use (the embedded release); its entry belongs at models/qwen3-30b-a3b-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instruct-hf deepseek-",
+   "cases": 1,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_differs",
+   "cause": "draft model: model \"qwen3-vl-32b-instruct-dspark\" is not in the data in use (the embedded release); its entry belongs at models/qwen3-vl-32b-instruct-dspark/graph.yaml, and the data has [beam-1.0-501b-a23b beam-1.0-501b-a23b-dflash2 beam-1.0-501b-a23b-fp8 beam-1.0-501b-a23b-nvfp4 codellama-34b-instr",
+   "cases": 1,
+   "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
    "cause": "architecture BeamForCausalLM is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 132,
+   "cases": 123,
    "pr_cases": 2
   },
   {
    "class": "cause_is_blis_gap",
    "cause": "architecture Gemma4ForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 130,
-   "pr_cases": 1
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 125,
-   "pr_cases": 1
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 101,
-   "pr_cases": 1
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "a nvfp4 weight_dtype on nodes of a bf16 graph (the checkpoint's quantization method is not read from the graph) is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 90,
+   "cases": 112,
    "pr_cases": 1
   },
   {
    "class": "cause_is_blis_gap",
    "cause": "kv_cache_dtype=nvfp4 is not modelled: Resolve models only [auto bf16 bfloat16 fp8_e4m3 fp8_e5m2] for this field (inference-sim/inference-sim#2344)",
-   "cases": 87,
+   "cases": 86,
    "pr_cases": 2
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "architecture LagunaForCausalLM is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 84,
-   "pr_cases": 1
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "kv_cache_dtype=mxfp8 is not modelled: Resolve models only [auto bf16 bfloat16 fp8_e4m3 fp8_e5m2] for this field (inference-sim/inference-sim#2344)",
-   "cases": 81,
+   "cause": "a nvfp4 weight_dtype on nodes of a bf16 graph (the checkpoint's quantization method is not read from the graph) is not lowered (inference-sim/inference-sim#2344)",
+   "cases": 83,
    "pr_cases": 1
   },
   {
    "class": "cause_is_blis_gap",
    "cause": "attention_backend=ascend is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
-   "cases": 77,
-   "pr_cases": 0
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "attention_backend=cutedsl_mla is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
-   "cases": 75,
-   "pr_cases": 0
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "attention_backend=hpc_ops is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
-   "cases": 75,
+   "cases": 83,
    "pr_cases": 1
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "attention_backend=flashmla is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
-   "cases": 74,
+   "cause": "kv_cache_dtype=mxfp8 is not modelled: Resolve models only [auto bf16 bfloat16 fp8_e4m3 fp8_e5m2] for this field (inference-sim/inference-sim#2344)",
+   "cases": 83,
+   "pr_cases": 1
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "attention_backend=cutedsl_mla is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cases": 81,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "attention_backend=intel_xpu is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
-   "cases": 74,
+   "cause": "architecture LagunaForCausalLM is not lowered (inference-sim/inference-sim#2344)",
+   "cases": 79,
+   "pr_cases": 1
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "attention_backend=intel_amx is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cases": 78,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
    "cause": "attention_backend=qsa is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
-   "cases": 74,
-   "pr_cases": 0
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "attention_backend=aiter is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
-   "cases": 73,
-   "pr_cases": 0
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "attention_backend=intel_amx is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
-   "cases": 73,
+   "cases": 78,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
    "cause": "attention_backend=minicpm_flashattn is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cases": 77,
+   "pr_cases": 1
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "attention_backend=aiter is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cases": 76,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "attention_backend=hpc_ops is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cases": 76,
+   "pr_cases": 1
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "attention_backend=intel_xpu is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cases": 76,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "attention_backend=unlimited_ocr_v2 is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cases": 74,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "attention_backend=llada2_cfg_flashinfer is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
    "cases": 73,
    "pr_cases": 1
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "attention_backend=unlimited_ocr_v2 is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cause": "attention_backend=ernie55 is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cases": 72,
+   "pr_cases": 1
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "attention_backend=flashmla is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
    "cases": 72,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "attention_backend=fa4 is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
-   "cases": 69,
+   "cause": "attention_backend=wave is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cases": 71,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
    "cause": "attention_backend=flex_attention is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
-   "cases": 69,
-   "pr_cases": 1
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "architecture Llama4ForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 68,
-   "pr_cases": 1
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "attention_backend=llada2_cfg_flashinfer is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
-   "cases": 68,
-   "pr_cases": 1
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "attention_backend=wave is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
-   "cases": 68,
-   "pr_cases": 0
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "attention_backend=ernie55 is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
-   "cases": 67,
+   "cases": 70,
    "pr_cases": 1
   },
   {
    "class": "cause_is_blis_gap",
    "cause": "kv_cache_dtype=fp4_mx_block16 is not modelled: Resolve models only [auto bf16 bfloat16 fp8_e4m3 fp8_e5m2] for this field (inference-sim/inference-sim#2344)",
+   "cases": 69,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "attention_backend=fa4 is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
    "cases": 67,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "attention_backend=torch_native is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cause": "attention_backend=minicpm_flashinfer is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
    "cases": 66,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "attention_backend=torch_native is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cases": 62,
    "pr_cases": 2
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "architecture InklingForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 63,
+   "cause": "architecture Llama4ForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)",
+   "cases": 59,
    "pr_cases": 1
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "attention_backend=minicpm_flashinfer is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
-   "cases": 63,
-   "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
    "cause": "weight format fp16 is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 63,
+   "cases": 57,
    "pr_cases": 0
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "a fp8 weight_dtype on nodes of a bf16 graph (the checkpoint's quantization method is not read from the graph) is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 61,
-   "pr_cases": 1
   },
   {
    "class": "cause_is_blis_gap",
@@ -200,33 +740,51 @@
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "architecture HYV4FlashForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)",
+   "cause": "speculative_algorithm=UNO is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3 DSPARK DFLASH] for this field (inference-sim/inference-sim#2460)",
+   "cases": 55,
+   "pr_cases": 1
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "architecture InklingForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)",
+   "cases": 53,
+   "pr_cases": 1
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "a fp8 weight_dtype on nodes of a bf16 graph (the checkpoint's quantization method is not read from the graph) is not lowered (inference-sim/inference-sim#2344)",
+   "cases": 52,
+   "pr_cases": 1
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "speculative_algorithm=NGRAM is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3 DSPARK DFLASH] for this field (inference-sim/inference-sim#2460)",
+   "cases": 48,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "speculative_algorithm=DFLASH is not modelled: Resolve models DFlash without attention data parallelism, on the architectures speculative.go dflashTargets names (inference-sim/inference-sim#2460)",
+   "cases": 46,
+   "pr_cases": 1
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "speculative_algorithm=STANDALONE is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3 DSPARK DFLASH] for this field (inference-sim/inference-sim#2460)",
    "cases": 39,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "architecture HYV4FlashForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)",
+   "cases": 36,
    "pr_cases": 1
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "moe_a2a_backend=megamoe is not modelled: Resolve models only [none deepep] for this field (inference-sim/inference-sim#2357)",
-   "cases": 38,
-   "pr_cases": 0
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "a bf16 weight_dtype on nodes of a fp8 graph (the checkpoint's quantization method is not read from the graph) is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 35,
-   "pr_cases": 0
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "architecture OPTForCausalLM is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 35,
+   "cause": "moe_a2a_backend=flashinfer_megamoe is not modelled: Resolve models only [none deepep megamoe] for this field (inference-sim/inference-sim#2357)",
+   "cases": 34,
    "pr_cases": 1
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "weight format mxfp4 is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 35,
-   "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
@@ -242,169 +800,205 @@
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "moe_a2a_backend=flashinfer_megamoe is not modelled: Resolve models only [none deepep] for this field (inference-sim/inference-sim#2357)",
-   "cases": 33,
-   "pr_cases": 1
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "architecture DeepseekV2ForCausalLM is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 32,
-   "pr_cases": 0
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "architecture Granite4VisionForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 32,
-   "pr_cases": 0
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "weight format nvfp4 is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 32,
-   "pr_cases": 0
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "moe_a2a_backend=pplx is not modelled: Resolve models only [none deepep] for this field (inference-sim/inference-sim#2357)",
+   "cause": "moe_a2a_backend=pplx is not modelled: Resolve models only [none deepep megamoe] for this field (inference-sim/inference-sim#2357)",
    "cases": 31,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "architecture OPTForCausalLM is not lowered (inference-sim/inference-sim#2344)",
+   "cases": 30,
    "pr_cases": 1
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "int4 weights other than compressed-tensors symmetric groups of 32 is not lowered (inference-sim/inference-sim#2344)",
+   "cause": "moe_a2a_backend=flashinfer_nvlink_one_sided is not modelled: Resolve models only [none deepep megamoe] for this field (inference-sim/inference-sim#2357)",
    "cases": 30,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "a ModelOpt FP4 checkpoint of MiniMaxM2ForCausalLM (its routed TRT-LLM NVFP4 experts) is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 29,
-   "pr_cases": 1
+   "cause": "weight format mxfp4 is not lowered (inference-sim/inference-sim#2344)",
+   "cases": 30,
+   "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "architecture HYV3ForCausalLM is not lowered (inference-sim/inference-sim#2344)",
+   "cause": "a bf16 weight_dtype on nodes of a fp8 graph (the checkpoint's quantization method is not read from the graph) is not lowered (inference-sim/inference-sim#2344)",
    "cases": 29,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "weight format nvfp4 is not lowered (inference-sim/inference-sim#2344)",
+   "cases": 29,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "architecture Granite4VisionForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)",
+   "cases": 28,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
    "cause": "architecture Qwen3VLForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 29,
+   "cases": 28,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "moe_a2a_backend=ascend_ops is not modelled: Resolve models only [none deepep] for this field (inference-sim/inference-sim#2357)",
+   "cause": "architecture DeepseekV2ForCausalLM is not lowered (inference-sim/inference-sim#2344)",
+   "cases": 27,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "int4 weights other than compressed-tensors symmetric groups of 32 is not lowered (inference-sim/inference-sim#2344)",
+   "cases": 27,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "moe_a2a_backend=ascend_ops is not modelled: Resolve models only [none deepep megamoe] for this field (inference-sim/inference-sim#2357)",
+   "cases": 27,
+   "pr_cases": 1
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "a ModelOpt FP4 checkpoint of MiniMaxM2ForCausalLM (its routed TRT-LLM NVFP4 experts) is not lowered (inference-sim/inference-sim#2344)",
    "cases": 25,
-   "pr_cases": 0
+   "pr_cases": 1
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "moe_a2a_backend=flashinfer_nvlink_one_sided is not modelled: Resolve models only [none deepep] for this field (inference-sim/inference-sim#2357)",
+   "cause": "architecture HYV3ForCausalLM is not lowered (inference-sim/inference-sim#2344)",
    "cases": 24,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "moe_a2a_backend=mori is not modelled: Resolve models only [none deepep] for this field (inference-sim/inference-sim#2357)",
+   "cause": "moe_a2a_backend=deepep_v2 is not modelled: Resolve models only [none deepep megamoe] for this field (inference-sim/inference-sim#2357)",
+   "cases": 23,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "moe_a2a_backend=mori is not modelled: Resolve models only [none deepep megamoe] for this field (inference-sim/inference-sim#2357)",
+   "cases": 23,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "speculative_dspark_block_size=<nil> is not modelled: the block size a separate DSpark drafter's checkpoint states is not a fact of the target: state speculative_dspark_block_size (inference-sim/inference-sim#2454)",
+   "cases": 23,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "moe_a2a_backend=ascend_fuseep is not modelled: Resolve models only [none deepep megamoe] for this field (inference-sim/inference-sim#2357)",
+   "cases": 22,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "speculative_num_steps=<nil> is not modelled: Resolve models speculative decoding with speculative_num_steps, speculative_eagle_topk and speculative_num_draft_tokens all stated (inference-sim/inference-sim#2344)",
    "cases": 21,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "moe_a2a_backend=ascend_fuseep is not modelled: Resolve models only [none deepep] for this field (inference-sim/inference-sim#2357)",
+   "cause": "moe_a2a_backend=nixl is not modelled: Resolve models only [none deepep megamoe] for this field (inference-sim/inference-sim#2357)",
    "cases": 19,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "moe_a2a_backend=deepep_v2 is not modelled: Resolve models only [none deepep] for this field (inference-sim/inference-sim#2357)",
+   "cause": "speculative_algorithm=DSPARK is not modelled: Resolve models DSpark on the architectures speculative.go dsparkTargets names (inference-sim/inference-sim#2454)",
    "cases": 19,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "moe_a2a_backend=nixl is not modelled: Resolve models only [none deepep] for this field (inference-sim/inference-sim#2357)",
-   "cases": 17,
-   "pr_cases": 0
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "moe_a2a_backend=mooncake is not modelled: Resolve models only [none deepep] for this field (inference-sim/inference-sim#2450)",
+   "cause": "moe_a2a_backend=mooncake is not modelled: Resolve models only [none deepep megamoe] for this field (inference-sim/inference-sim#2450)",
    "cases": 15,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "speculative_algorithm=UNO is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3] for this field (inference-sim/inference-sim#2460)",
-   "cases": 15,
-   "pr_cases": 0
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "speculative_algorithm=DFLASH is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3] for this field (inference-sim/inference-sim#2460)",
-   "cases": 12,
-   "pr_cases": 0
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "speculative_algorithm=DSPARK is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3] for this field (inference-sim/inference-sim#2454)",
-   "cases": 11,
-   "pr_cases": 0
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "speculative_algorithm=NGRAM is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3] for this field (inference-sim/inference-sim#2460)",
+   "cause": "speculative_algorithm=FROZEN_KV_MTP is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3 DSPARK DFLASH] for this field (inference-sim/inference-sim#2460)",
    "cases": 10,
+   "pr_cases": 1
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "moe_runner_backend=experimental_sgl_marlin is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
+   "cases": 9,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "speculative_algorithm=STANDALONE is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3] for this field (inference-sim/inference-sim#2460)",
-   "cases": 10,
+   "cause": "moe_runner_backend=experimental_sgl_trtllm is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
+   "cases": 7,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "moe_runner_backend=hpc_ops is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
+   "cases": 7,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "moe_runner_backend=flashinfer_megamoe is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
+   "cases": 6,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "moe_runner_backend=megamoe is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
+   "cases": 6,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "moe_runner_backend=aiter is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
+   "cases": 5,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "moe_runner_backend=flashinfer_cutlass is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
+   "cases": 5,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
    "cause": "architecture ErgoForCausalLM is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 5,
-   "pr_cases": 0
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "moe_runner_backend=experimental_sgl_marlin is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm] for this field (inference-sim/inference-sim#2344)",
-   "cases": 5,
-   "pr_cases": 0
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "moe_runner_backend=flashinfer_megamoe is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm] for this field (inference-sim/inference-sim#2344)",
-   "cases": 5,
-   "pr_cases": 0
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "moe_runner_backend=experimental_sgl_trtllm is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm] for this field (inference-sim/inference-sim#2344)",
    "cases": 4,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "moe_runner_backend=gluon is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm] for this field (inference-sim/inference-sim#2344)",
+   "cause": "moe_runner_backend=flashinfer_cutedsl is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
    "cases": 4,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "moe_runner_backend=marlin is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm] for this field (inference-sim/inference-sim#2344)",
+   "cause": "moe_runner_backend=gluon is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
    "cases": 4,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "moe_runner_backend=megamoe is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm] for this field (inference-sim/inference-sim#2344)",
+   "cause": "moe_runner_backend=lora_cutedsl is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "moe_runner_backend=lora_marlin is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
    "cases": 4,
    "pr_cases": 0
   },
@@ -428,25 +1022,31 @@
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "moe_runner_backend=flashinfer_cutedsl is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm] for this field (inference-sim/inference-sim#2344)",
+   "cause": "moe_runner_backend=cutlass is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
    "cases": 3,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "moe_runner_backend=flashinfer_trtllm_routed is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm] for this field (inference-sim/inference-sim#2344)",
+   "cause": "moe_runner_backend=intel_xpu is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
    "cases": 3,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "moe_runner_backend=hpc_ops is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm] for this field (inference-sim/inference-sim#2344)",
+   "cause": "quantization=moe_wna16 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
    "cases": 3,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "moe_runner_backend=lora_marlin is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm] for this field (inference-sim/inference-sim#2344)",
+   "cause": "quantization=w8a8_fp8 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "speculative_num_draft_tokens=<nil> is not modelled: the block size a DFlash drafter's checkpoint states is not a fact of the target: state speculative_num_draft_tokens (inference-sim/inference-sim#2460)",
    "cases": 3,
    "pr_cases": 0
   },
@@ -458,104 +1058,128 @@
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "moe_runner_backend=aiter is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm] for this field (inference-sim/inference-sim#2344)",
+   "cause": "moe_runner_backend=humming is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
    "cases": 2,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "moe_runner_backend=flashinfer_cutlass is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm] for this field (inference-sim/inference-sim#2344)",
+   "cause": "quantization=auto-round-int8 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
    "cases": 2,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "moe_runner_backend=lora_cutedsl is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm] for this field (inference-sim/inference-sim#2344)",
+   "cause": "quantization=gptq_marlin is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
    "cases": 2,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "quantization=w8a8_fp8 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed] for this field (inference-sim/inference-sim#2344)",
+   "cause": "quantization=mxfp4 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
    "cases": 2,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "moe_runner_backend=humming is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm] for this field (inference-sim/inference-sim#2344)",
+   "cause": "quantization=quark is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
+   "cases": 2,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "chip=sm120 is not modelled: Resolve does not model MiniMaxM3SparseForConditionalGeneration on this chip (inference-sim/inference-sim#2344)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "quantization=auto-round is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed] for this field (inference-sim/inference-sim#2344)",
+   "cause": "moe_runner_backend=lora_triton is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "quantization=auto-round-int8 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed] for this field (inference-sim/inference-sim#2344)",
+   "cause": "quantization=auto-round is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "quantization=bitsandbytes is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed] for this field (inference-sim/inference-sim#2344)",
+   "cause": "quantization=awq is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "quantization=compressed-tensors is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed] for this field (inference-sim/inference-sim#2344)",
+   "cause": "quantization=compressed-tensors is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "quantization=gptq_marlin is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed] for this field (inference-sim/inference-sim#2344)",
+   "cause": "quantization=gptq is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "quantization=humming is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed] for this field (inference-sim/inference-sim#2344)",
+   "cause": "quantization=humming is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "quantization=moe_wna16 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed] for this field (inference-sim/inference-sim#2344)",
+   "cause": "quantization=mlx_q8 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "quantization=mxfp8 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed] for this field (inference-sim/inference-sim#2344)",
+   "cause": "quantization=modelslim is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "quantization=quark_int4fp8_moe is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed] for this field (inference-sim/inference-sim#2344)",
+   "cause": "quantization=mxfp8 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "quantization=quark_mxfp4 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed] for this field (inference-sim/inference-sim#2344)",
+   "cause": "quantization=nvfp4_online is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
+   "cases": 1,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "quantization=petit_nvfp4 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
+   "cases": 1,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "quantization=quark_int4fp8_moe is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
+   "cases": 1,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "quantization=unquant is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 127,
-   "pr_cases": 4
+   "cause": "speculative_num_steps=<nil> is not modelled: Resolve models speculative decoding with speculative_num_steps, speculative_eagle_topk and speculative_num_draft_tokens all stated (inference-sim/inference-sim#2344)",
+   "cases": 90,
+   "pr_cases": 0
   },
   {
    "class": "coverage_gap",
    "cause": "pipeline parallelism (pp 2) with data parallelism (dp 2) is not priced: each data-parallel rank would be a pipeline of its own, which no stage split here describes",
-   "cases": 81,
+   "cases": 89,
    "pr_cases": 2
   },
   {
@@ -566,33 +1190,27 @@
   },
   {
    "class": "coverage_gap",
-   "cause": "moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 68,
-   "pr_cases": 5
-  },
-  {
-   "class": "coverage_gap",
-   "cause": "architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 66,
-   "pr_cases": 2
-  },
-  {
-   "class": "coverage_gap",
    "cause": "pipeline parallelism (pp 2) with data parallelism (dp 4) is not priced: each data-parallel rank would be a pipeline of its own, which no stage split here describes",
-   "cases": 65,
+   "cases": 74,
    "pr_cases": 7
   },
   {
    "class": "coverage_gap",
-   "cause": "architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 54,
-   "pr_cases": 4
+   "cause": "moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)",
+   "cases": 72,
+   "pr_cases": 6
   },
   {
    "class": "coverage_gap",
    "cause": "architecture LagunaForCausalLM is not lowered (inference-sim/inference-sim#2344)",
    "cases": 47,
    "pr_cases": 2
+  },
+  {
+   "class": "coverage_gap",
+   "cause": "speculative_algorithm=FROZEN_KV_MTP is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3 DSPARK DFLASH] for this field (inference-sim/inference-sim#2460)",
+   "cases": 44,
+   "pr_cases": 3
   },
   {
    "class": "coverage_gap",
@@ -603,7 +1221,7 @@
   {
    "class": "coverage_gap",
    "cause": "sglangengine: pipeline parallelism (pp_size 2, event_loop_pp) runs once the scheduler oracle records its traces (inference-sim/inference-sim#2358)",
-   "cases": 42,
+   "cases": 43,
    "pr_cases": 4
   },
   {
@@ -617,12 +1235,6 @@
    "cause": "architecture InklingForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)",
    "cases": 34,
    "pr_cases": 2
-  },
-  {
-   "class": "coverage_gap",
-   "cause": "speculative_num_steps=<nil> is not modelled: Resolve models speculative decoding with speculative_num_steps, speculative_eagle_topk and speculative_num_draft_tokens all stated (inference-sim/inference-sim#2344)",
-   "cases": 30,
-   "pr_cases": 0
   },
   {
    "class": "coverage_gap",
@@ -656,9 +1268,21 @@
   },
   {
    "class": "coverage_gap",
+   "cause": "sched: pipeline parallelism on a hybrid model's recurrent-state pools (the stages' state pools are sized apart and agreed on the smallest, kv_cache_configurator.py:3646-3721@c4af57ff) is not modelled (inference-sim/inference-sim#2358)",
+   "cases": 22,
+   "pr_cases": 4
+  },
+  {
+   "class": "coverage_gap",
    "cause": "weights in fp8: compute peak resolved to 0, which cannot price anything",
    "cases": 20,
    "pr_cases": 5
+  },
+  {
+   "class": "coverage_gap",
+   "cause": "moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)",
+   "cases": 19,
+   "pr_cases": 1
   },
   {
    "class": "coverage_gap",
@@ -668,9 +1292,9 @@
   },
   {
    "class": "coverage_gap",
-   "cause": "sched: pipeline parallelism on a hybrid model's recurrent-state pools (the stages' state pools are sized apart and agreed on the smallest, kv_cache_configurator.py:3646-3721@c4af57ff) is not modelled (inference-sim/inference-sim#2358)",
+   "cause": "speculative_algorithm=STANDALONE is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3 DSPARK DFLASH] for this field (inference-sim/inference-sim#2460)",
    "cases": 18,
-   "pr_cases": 4
+   "pr_cases": 0
   },
   {
    "class": "coverage_gap",
@@ -710,12 +1334,6 @@
   },
   {
    "class": "coverage_gap",
-   "cause": "speculative_algorithm=FROZEN_KV_MTP is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3] for this field (inference-sim/inference-sim#2460)",
-   "cases": 14,
-   "pr_cases": 2
-  },
-  {
-   "class": "coverage_gap",
    "cause": "a ModelOpt FP4 checkpoint of MiniMaxM2ForCausalLM (its routed TRT-LLM NVFP4 experts) is not lowered (inference-sim/inference-sim#2344)",
    "cases": 13,
    "pr_cases": 1
@@ -740,15 +1358,15 @@
   },
   {
    "class": "coverage_gap",
-   "cause": "moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)",
-   "cases": 12,
-   "pr_cases": 0
-  },
-  {
-   "class": "coverage_gap",
    "cause": "architecture HYV3ForCausalLM is not lowered (inference-sim/inference-sim#2344)",
    "cases": 11,
    "pr_cases": 1
+  },
+  {
+   "class": "coverage_gap",
+   "cause": "attention_backend=torch_native is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cases": 11,
+   "pr_cases": 0
   },
   {
    "class": "coverage_gap",
@@ -771,18 +1389,54 @@
   {
    "class": "coverage_gap",
    "cause": "attention_backend=minicpm_flashinfer is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
-   "cases": 9,
+   "cases": 10,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "attention_backend=torch_native is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cause": "attention_backend=unlimited_ocr_v2 is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cases": 10,
+   "pr_cases": 0
+  },
+  {
+   "class": "coverage_gap",
+   "cause": "speculative_algorithm=NGRAM is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3 DSPARK DFLASH] for this field (inference-sim/inference-sim#2460)",
+   "cases": 10,
+   "pr_cases": 0
+  },
+  {
+   "class": "coverage_gap",
+   "cause": "attention_backend=aiter is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
    "cases": 9,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
    "cause": "attention_backend=intel_xpu is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cases": 9,
+   "pr_cases": 0
+  },
+  {
+   "class": "coverage_gap",
+   "cause": "chip=sm80 is not modelled: Resolve does not model Qwen4ExpForConditionalGeneration on this chip (inference-sim/inference-sim#2344)",
+   "cases": 9,
+   "pr_cases": 2
+  },
+  {
+   "class": "coverage_gap",
+   "cause": "attention_backend=ernie55 is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cases": 8,
+   "pr_cases": 0
+  },
+  {
+   "class": "coverage_gap",
+   "cause": "chip=sm80 is not modelled: Resolve does not model MiniMaxM3SparseForConditionalGeneration on this chip (inference-sim/inference-sim#2344)",
+   "cases": 8,
+   "pr_cases": 1
+  },
+  {
+   "class": "coverage_gap",
+   "cause": "moe_a2a_backend=nixl is not modelled: Resolve models only [none deepep megamoe] for this field (inference-sim/inference-sim#2357)",
    "cases": 8,
    "pr_cases": 0
   },
@@ -794,13 +1448,13 @@
   },
   {
    "class": "coverage_gap",
-   "cause": "attention_backend=aiter is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cause": "attention_backend=fa4 is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
    "cases": 7,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "attention_backend=ernie55 is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cause": "attention_backend=hpc_ops is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
    "cases": 7,
    "pr_cases": 0
   },
@@ -818,19 +1472,31 @@
   },
   {
    "class": "coverage_gap",
-   "cause": "attention_backend=unlimited_ocr_v2 is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cause": "attention_backend=wave is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
    "cases": 7,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "moe_a2a_backend=ascend_fuseep is not modelled: Resolve models only [none deepep] for this field (inference-sim/inference-sim#2357)",
+   "cause": "moe_a2a_backend=ascend_fuseep is not modelled: Resolve models only [none deepep megamoe] for this field (inference-sim/inference-sim#2357)",
    "cases": 7,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "moe_a2a_backend=nixl is not modelled: Resolve models only [none deepep] for this field (inference-sim/inference-sim#2357)",
+   "cause": "moe_a2a_backend=mooncake is not modelled: Resolve models only [none deepep megamoe] for this field (inference-sim/inference-sim#2450)",
+   "cases": 7,
+   "pr_cases": 0
+  },
+  {
+   "class": "coverage_gap",
+   "cause": "moe_a2a_backend=mori is not modelled: Resolve models only [none deepep megamoe] for this field (inference-sim/inference-sim#2357)",
+   "cases": 7,
+   "pr_cases": 0
+  },
+  {
+   "class": "coverage_gap",
+   "cause": "speculative_dspark_block_size=<nil> is not modelled: the block size a separate DSpark drafter's checkpoint states is not a fact of the target: state speculative_dspark_block_size (inference-sim/inference-sim#2454)",
    "cases": 7,
    "pr_cases": 0
   },
@@ -842,37 +1508,13 @@
   },
   {
    "class": "coverage_gap",
-   "cause": "moe_a2a_backend=mooncake is not modelled: Resolve models only [none deepep] for this field (inference-sim/inference-sim#2450)",
-   "cases": 6,
-   "pr_cases": 0
-  },
-  {
-   "class": "coverage_gap",
-   "cause": "moe_a2a_backend=mori is not modelled: Resolve models only [none deepep] for this field (inference-sim/inference-sim#2357)",
-   "cases": 6,
-   "pr_cases": 0
-  },
-  {
-   "class": "coverage_gap",
    "cause": "moe_runner_backend=flashinfer_mxfp4 on compute capability 12.0 is not lowered (inference-sim/inference-sim#2344)",
    "cases": 6,
    "pr_cases": 1
   },
   {
    "class": "coverage_gap",
-   "cause": "speculative_algorithm=NGRAM is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3] for this field (inference-sim/inference-sim#2460)",
-   "cases": 6,
-   "pr_cases": 0
-  },
-  {
-   "class": "coverage_gap",
-   "cause": "speculative_algorithm=STANDALONE is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3] for this field (inference-sim/inference-sim#2460)",
-   "cases": 6,
-   "pr_cases": 0
-  },
-  {
-   "class": "coverage_gap",
-   "cause": "attention_backend=fa4 is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cause": "speculative_algorithm=DSPARK is not modelled: Resolve models DSpark on the architectures speculative.go dsparkTargets names (inference-sim/inference-sim#2454)",
    "cases": 5,
    "pr_cases": 0
   },
@@ -884,7 +1526,7 @@
   },
   {
    "class": "coverage_gap",
-   "cause": "attention_backend=hpc_ops is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cause": "attention_backend=intel_amx is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
    "cases": 4,
    "pr_cases": 0
   },
@@ -896,7 +1538,31 @@
   },
   {
    "class": "coverage_gap",
-   "cause": "attention_backend=wave is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cause": "chip=sm120 is not modelled: Resolve does not model Qwen4ExpForConditionalGeneration on this chip (inference-sim/inference-sim#2344)",
+   "cases": 4,
+   "pr_cases": 1
+  },
+  {
+   "class": "coverage_gap",
+   "cause": "chip=sm80 is not modelled: Resolve does not model MuseSparkForConditionalGeneration on this chip (inference-sim/inference-sim#2344)",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "coverage_gap",
+   "cause": "chip=sm89 is not modelled: Resolve does not model MiniMaxM3SparseForConditionalGeneration on this chip (inference-sim/inference-sim#2344)",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "coverage_gap",
+   "cause": "chip=sm89 is not modelled: Resolve does not model Qwen4ExpForConditionalGeneration on this chip (inference-sim/inference-sim#2344)",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "coverage_gap",
+   "cause": "speculative_algorithm=DFLASH is not modelled: Resolve models DFlash without attention data parallelism, on the architectures speculative.go dflashTargets names (inference-sim/inference-sim#2460)",
    "cases": 4,
    "pr_cases": 0
   },
@@ -908,19 +1574,31 @@
   },
   {
    "class": "coverage_gap",
-   "cause": "attention_backend=intel_amx is not modelled: Resolve models only [<nil> flashinfer fa3 dsa dsv4 trtllm_mla trtllm_mha triton] for this field (inference-sim/inference-sim#2344)",
+   "cause": "chip=sm120 is not modelled: Resolve does not model MiniMaxM3SparseForConditionalGeneration on this chip (inference-sim/inference-sim#2344)",
    "cases": 3,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "moe_runner_backend=aiter is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm] for this field (inference-sim/inference-sim#2344)",
+   "cause": "kv_cache_dtype=fp4_mx_block16 is not modelled: Resolve models only [auto bf16 bfloat16 fp8_e4m3 fp8_e5m2] for this field (inference-sim/inference-sim#2344)",
    "cases": 3,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "moe_runner_backend=humming is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm] for this field (inference-sim/inference-sim#2344)",
+   "cause": "kv_cache_dtype=mxfp8 is not modelled: Resolve models only [auto bf16 bfloat16 fp8_e4m3 fp8_e5m2] for this field (inference-sim/inference-sim#2344)",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "coverage_gap",
+   "cause": "moe_runner_backend=aiter is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "coverage_gap",
+   "cause": "moe_runner_backend=humming is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
    "cases": 3,
    "pr_cases": 0
   },
@@ -932,13 +1610,13 @@
   },
   {
    "class": "coverage_gap",
-   "cause": "speculative_algorithm=DSPARK is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3] for this field (inference-sim/inference-sim#2454)",
-   "cases": 3,
+   "cause": "LagunaForCausalLM layer swa_moe: SGLang asserts total_num_heads % attn_tp_size == 0 (models/laguna.py:264@c4af57ff), and its 72 query heads do not divide over 16 attention ranks",
+   "cases": 2,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "LagunaForCausalLM layer swa_moe: SGLang asserts total_num_heads % attn_tp_size == 0 (models/laguna.py:264@c4af57ff), and its 72 query heads do not divide over 16 attention ranks",
+   "cause": "a state of 10240 channels and 48 heads at tensor parallel width 32 is not lowered (inference-sim/inference-sim#2366)",
    "cases": 2,
    "pr_cases": 0
   },
@@ -950,38 +1628,50 @@
   },
   {
    "class": "coverage_gap",
-   "cause": "kv_cache_dtype=fp4_mx_block16 is not modelled: Resolve models only [auto bf16 bfloat16 fp8_e4m3 fp8_e5m2] for this field (inference-sim/inference-sim#2344)",
+   "cause": "chip=sm120 is not modelled: Resolve does not model MuseSparkForConditionalGeneration on this chip (inference-sim/inference-sim#2344)",
    "cases": 2,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "kv_cache_dtype=mxfp8 is not modelled: Resolve models only [auto bf16 bfloat16 fp8_e4m3 fp8_e5m2] for this field (inference-sim/inference-sim#2344)",
+   "cause": "chip=sm89 is not modelled: Resolve does not model MuseSparkForConditionalGeneration on this chip (inference-sim/inference-sim#2344)",
    "cases": 2,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "moe_runner_backend=flashinfer_megamoe is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm] for this field (inference-sim/inference-sim#2344)",
+   "cause": "moe_runner_backend=flashinfer_megamoe is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
    "cases": 2,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "moe_runner_backend=lora_cutedsl is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm] for this field (inference-sim/inference-sim#2344)",
+   "cause": "moe_runner_backend=flashinfer_trtllm on MXFP8 experts on compute capability 9.0 is not lowered (inference-sim/inference-sim#2344)",
    "cases": 2,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "speculative_algorithm=DFLASH is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3] for this field (inference-sim/inference-sim#2460)",
+   "cause": "moe_runner_backend=hpc_ops is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
    "cases": 2,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "a state of 10240 channels and 48 heads at tensor parallel width 32 is not lowered (inference-sim/inference-sim#2366)",
-   "cases": 1,
+   "cause": "moe_runner_backend=intel_xpu is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
+   "cases": 2,
+   "pr_cases": 0
+  },
+  {
+   "class": "coverage_gap",
+   "cause": "moe_runner_backend=lora_cutedsl is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
+   "cases": 2,
+   "pr_cases": 0
+  },
+  {
+   "class": "coverage_gap",
+   "cause": "moe_runner_backend=marlin on  experts on compute capability 9.0 is not lowered (inference-sim/inference-sim#2344)",
+   "cases": 2,
    "pr_cases": 0
   },
   {
@@ -1004,85 +1694,91 @@
   },
   {
    "class": "coverage_gap",
-   "cause": "moe_a2a_backend=ascend_ops is not modelled: Resolve models only [none deepep] for this field (inference-sim/inference-sim#2357)",
+   "cause": "moe_a2a_backend=ascend_ops is not modelled: Resolve models only [none deepep megamoe] for this field (inference-sim/inference-sim#2357)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "moe_a2a_backend=deepep_v2 is not modelled: Resolve models only [none deepep] for this field (inference-sim/inference-sim#2357)",
+   "cause": "moe_a2a_backend=deepep_v2 is not modelled: Resolve models only [none deepep megamoe] for this field (inference-sim/inference-sim#2357)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "moe_a2a_backend=flashinfer_megamoe is not modelled: Resolve models only [none deepep] for this field (inference-sim/inference-sim#2357)",
+   "cause": "moe_a2a_backend=flashinfer_megamoe is not modelled: Resolve models only [none deepep megamoe] for this field (inference-sim/inference-sim#2357)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "moe_a2a_backend=flashinfer_nvlink_one_sided is not modelled: Resolve models only [none deepep] for this field (inference-sim/inference-sim#2357)",
+   "cause": "moe_a2a_backend=flashinfer_nvlink_one_sided is not modelled: Resolve models only [none deepep megamoe] for this field (inference-sim/inference-sim#2357)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "moe_runner_backend=hpc_ops is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm] for this field (inference-sim/inference-sim#2344)",
+   "cause": "moe_runner_backend=gluon is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "moe_runner_backend=intel_xpu is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm] for this field (inference-sim/inference-sim#2344)",
+   "cause": "moe_runner_backend=lora_marlin is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "moe_runner_backend=lora_triton is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm] for this field (inference-sim/inference-sim#2344)",
+   "cause": "moe_runner_backend=lora_triton is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "moe_runner_backend=megamoe is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm] for this field (inference-sim/inference-sim#2344)",
+   "cause": "moe_runner_backend=megamoe is not modelled: Resolve models only [auto flashinfer_trtllm flashinfer_mxfp4 triton deep_gemm marlin flashinfer_trtllm_routed] for this field (inference-sim/inference-sim#2344)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "quantization=mlx_q4 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed] for this field (inference-sim/inference-sim#2344)",
+   "cause": "quantization=mlx_q4 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "quantization=modelopt_fp8 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed] for this field (inference-sim/inference-sim#2344)",
+   "cause": "quantization=modelopt_fp8 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "quantization=mxfp4 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed] for this field (inference-sim/inference-sim#2344)",
+   "cause": "quantization=mxfp4 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "quantization=mxfp_w4a8 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed] for this field (inference-sim/inference-sim#2344)",
+   "cause": "quantization=mxfp_w4a8 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "quantization=quark_mxfp4 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed] for this field (inference-sim/inference-sim#2344)",
+   "cause": "quantization=quark_mxfp4 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
    "cases": 1,
    "pr_cases": 0
   },
   {
    "class": "coverage_gap",
-   "cause": "quantization=w8a8_fp8 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed] for this field (inference-sim/inference-sim#2344)",
+   "cause": "quantization=w8a8_fp8 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
+   "cases": 1,
+   "pr_cases": 0
+  },
+  {
+   "class": "coverage_gap",
+   "cause": "speculative_num_draft_tokens=<nil> is not modelled: the block size a DFlash drafter's checkpoint states is not a fact of the target: state speculative_num_draft_tokens (inference-sim/inference-sim#2460)",
    "cases": 1,
    "pr_cases": 0
   }
@@ -1096,6 +1792,7 @@
  "started": [
   "layouts-0015",
   "layouts-0017",
+  "layouts-0019",
   "layouts-0022",
   "layouts-0029",
   "layouts-0035",
@@ -1160,12 +1857,24 @@
   "layouts-minimax-m2.5-06",
   "layouts-minimax-m2.7-07",
   "layouts-minimax-m2.7-09",
+  "layouts-minimax-m3-01",
+  "layouts-minimax-m3-06",
+  "layouts-minimax-m3-mxfp8-00",
+  "layouts-minimax-m3-mxfp8-03",
+  "layouts-minimax-m3-mxfp8-07",
+  "layouts-minimax-m3.1-flash-00",
+  "layouts-minimax-m3.1-flash-05",
+  "layouts-minimax-m3.1-flash-08",
   "layouts-mistral-nemo-instruct-2407-03",
   "layouts-mixtral-8x22b-v0.1-03",
   "layouts-mixtral-8x22b-v0.1-04",
   "layouts-mixtral-8x22b-v0.1-05",
   "layouts-mixtral-8x7b-v0.1-00",
   "layouts-mixtral-8x7b-v0.1-05",
+  "layouts-muse-spark-open-816b-a42b-00",
+  "layouts-muse-spark-open-816b-a42b-09",
+  "layouts-muse-spark-open-816b-a42b-nvfp4-00",
+  "layouts-muse-spark-open-816b-a42b-nvfp4-07",
   "layouts-nemotron-3-super-120b-a12b-bf16-00",
   "layouts-nemotron-3-super-120b-a12b-bf16-02",
   "layouts-nemotron-3-super-120b-a12b-bf16-05",
@@ -1217,13 +1926,20 @@
   "layouts-qwen3.6-35b-a3b-03",
   "layouts-qwen3.6-35b-a3b-06",
   "layouts-qwen3.6-35b-a3b-07",
-  "layouts-qwen3.6-35b-a3b-08"
+  "layouts-qwen3.6-35b-a3b-08",
+  "layouts-qwen3.8-flash-next-06",
+  "layouts-qwen3.8-flash-next-fp8-02",
+  "layouts-qwen3.8-flash-next-fp8-05",
+  "layouts-qwen3.8-flash-next-fp8-08",
+  "layouts-qwen3.8-flash-next-nvfp4-05",
+  "layouts-qwen3.8-flash-next-nvfp4-radixark-08"
  ],
  "classes": {
-  "agrees": 933,
-  "beyond_oracle_depth": 54,
-  "cause_is_blis_gap": 3493,
-  "coverage_gap": 1367,
+  "agrees": 952,
+  "beyond_oracle_depth": 58,
+  "cause_differs": 350,
+  "cause_is_blis_gap": 3143,
+  "coverage_gap": 1344,
   "no_recorded_verdict": 726
  },
  "unenrolled_causes": {

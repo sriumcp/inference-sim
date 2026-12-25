@@ -209,8 +209,11 @@ func FIActivation(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelF
 	if err != nil || s.N <= 0 {
 		return dst, fmt.Errorf("flashinfer cutlass moe activation: intermediate %d: %v", s.N, err)
 	}
-	el := c.pairs * float64(s.N)
-	return append(dst, ewF(el, times(el, fiGateUp*bf16), times(el, bf16), times(el, (fiGateUp+1)*bf16), 6, 2, 0, motifs.Graph(&s))), nil
+	el, ops := c.pairs*float64(s.N), int64(6)
+	if s.Flags&FlagClampedGLU != 0 {
+		ops = clampedGLUOps
+	}
+	return append(dst, ewF(el, times(el, fiGateUp*bf16), times(el, bf16), times(el, (fiGateUp+1)*bf16), ops, 2, 0, motifs.Graph(&s))), nil
 }
 
 // FIFinalize (KernelFIFinalize): finalizeMoeRouting, one CTA per token: each of the rank's rows read, scaled and

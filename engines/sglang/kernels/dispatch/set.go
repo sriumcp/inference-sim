@@ -39,11 +39,16 @@ var (
 	// which there is no public timing: priced as FlashAttention 3's bf16 kernel reading the smaller cache (flashInferAttention).
 	// Its masked form, which verifies ran before FlashInfer 0.6.16, is counted from its compiled code (motifs.MaskedVerify).
 	RowFIAttention = rules.RowKey{Library: "flashinfer", Variant: "attention[jit]"}
+	// RowTritonAttention is SGLang's Triton attention (attention_backend triton) on compute capability 10.
+	RowTritonAttention = rules.RowKey{Library: "sglang", Variant: "triton.attention[jit]"}
 	// RowTileLang is the hyper-connections' kernels (kernels/ops/layernorm/mhc.py); every problem on it names its kernel.
 	RowTileLang = rules.RowKey{Library: "sglang", Variant: "mhc.tilelang[jit]"}
 	// RowFlashMLA is FlashMLA on compute capability 9 (dsa_prefill_backend flashmla_sparse); every problem names its kernel.
 	RowFlashMLA = rules.RowKey{Library: "sgl-flash-mla", Variant: "flash_mla"}
-	RowSampling = rules.RowKey{Library: "flashinfer", Variant: "sampling[jit]"}
+	// Qwen3.8's hyper-connection products, pooled-index scores and attention over selected tokens; every problem names its kernel.
+	RowHCMix        = rules.RowKey{Library: "sglang", Variant: "hc_mix[jit]"}
+	RowPooledScores = rules.RowKey{Library: "sglang", Variant: "qsa.tilelang[jit]"}
+	RowSampling     = rules.RowKey{Library: "flashinfer", Variant: "sampling[jit]"}
 )
 
 // byKind is a row whose problem kind names its rule.
@@ -70,10 +75,10 @@ func deepGEMM(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error
 	return dispatch.NewKernelChoice(i), nil
 }
 
-// fp4Linear is FlashInfer's CuTe DSL linear over NVFP4 weights, the only GEMM its row is lowered for.
+// fp4Linear is FlashInfer's CuTe DSL linear over NVFP4 or MXFP8 weights, the only GEMMs its row is lowered for.
 func fp4Linear(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
-	if q.Desc.Kind != dispatch.ProblemGEMM || q.Desc.Shape.In != plan.DtypeNVFP4 {
-		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (sglang flashinfer gemm): only the NVFP4 linear is lowered (kind %d, input %q)", q.Desc.Kind, q.Desc.Shape.In)
+	if q.Desc.Kind != dispatch.ProblemGEMM || q.Desc.Shape.In != plan.DtypeNVFP4 && q.Desc.Shape.In != plan.DtypeFP8 {
+		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (sglang flashinfer gemm): only the NVFP4 and MXFP8 linears are lowered (kind %d, input %q)", q.Desc.Kind, q.Desc.Shape.In)
 	}
 	return dispatch.NewKernelChoice(facts.Instance{Kernel: gemm.KernelFP4Linear}), nil
 }
@@ -109,14 +114,20 @@ func tritonFP8(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error)
 }
 
 // tagged answers a problem that names its own kernel (motif/csa Tag: the sparse attention's logits, top-k and attention over
-// chosen rows) and passes any other to next.
+// chosen rows) and passes any other to next, an attention over a sliding window among them, whose window fills the name's bits.
 func tagged(next rules.Rule) rules.Rule {
 	return func(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
-		if k, ok := csa.KernelOf(q.Desc.Shape.Flags); ok {
+		windowed := q.Desc.Kind == dispatch.ProblemAttention && q.Desc.Shape.Flags&motifs.FlagWindowed != 0
+		if k, ok := csa.KernelOf(q.Desc.Shape.Flags); ok && !windowed {
 			return dispatch.NewKernelChoice(facts.Instance{Kernel: k}), nil
 		}
 		return next(q, env)
 	}
+}
+
+// untagged refuses a problem that names no kernel, on a row whose kernels are all named.
+func untagged(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
+	return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (sglang): problem kind %d names no kernel, and this row's kernels are all named", q.Desc.Kind)
 }
 
 // groupQuantOr answers the block-FP8 linears' activation quantization (bf16 in, fp8 out) with its kernel and any other
@@ -143,37 +154,42 @@ func latentElementwise(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice
 // Set is SGLang's rules. nccl is the rule of what pynccl runs at the release's NCCL (2.31.2); the
 // engine composes Set ahead of the NCCL and cuBLAS sets and the streaming rule.
 func Set(nccl rules.Rule) rules.Set {
-	kvStore := groupQuantOr(mlaGuard(latentElementwise, rules.Fixed(motifs.KernelStream)))
+	// The compressors, the index's queries and the metadata of compressed sparse attention name their kernels.
+	kvStore := tagged(groupQuantOr(mlaGuard(latentElementwise, rules.Fixed(motifs.KernelStream))))
 	return rules.Set{ByRow: map[rules.RowKey]rules.Rule{
-		RowFA3:          mlaGuard(mlaAttention, fa3GQA),
-		RowRecurrent:    mamba2,
-		RowDeepGEMM:     tagged(deepGEMM),
-		RowFP4Linear:    fp4Linear,
-		RowTRTLinear:    trt.Linear,
-		RowBlockwise:    blockwise,
-		RowTritonMM:     tritonFP8,
-		RowTRTAttention: tagged(trt.Attention),
-		RowTRTExperts:   trt.Experts,
-		RowFICutlass:    ficutlass,
-		RowTritonMoE:    tritonMoE,
-		RowFIAttention:  mlaGuard(mlaAttention, flashInferAttention),
-		RowCublas:       cublasRule(),
-		RowARFusion:     AllReduce(true, nccl),
+		RowFA3:             mlaGuard(mlaAttention, fa3GQA),
+		RowRecurrent:       mamba2,
+		RowDeepGEMM:        tagged(deepGEMM),
+		RowFP4Linear:       fp4Linear,
+		RowTRTLinear:       trt.Linear,
+		RowBlockwise:       blockwise,
+		RowTritonMM:        tritonFP8,
+		RowTRTAttention:    tagged(trt.Attention),
+		RowTRTExperts:      trt.Experts,
+		RowFICutlass:       ficutlass,
+		RowTritonMoE:       tritonMoE,
+		RowTritonAttention: tagged(tritonAttention), // the attention over selected tokens names its kernel
+		RowFIAttention:     mlaGuard(mlaAttention, flashInferAttention),
+		RowCublas:          cublasRule(),
+		RowARFusion:        AllReduce(true, nccl),
 		RowJIT: byKind("jit.csrc[jit]", map[dispatch.ProblemKind]rules.Rule{
 			dispatch.ProblemCollective:  AllReduce(false, nccl),
 			dispatch.ProblemGroupedGEMM: marlin,
 			dispatch.ProblemReduction:   tagged(routing),
+			dispatch.ProblemAttention:   tagged(untagged), // MiniMax-M3's block-sparse attention, whose problems name their kernels
 			dispatch.ProblemScan:        tritonRouting(routing),
 			dispatch.ProblemElementwise: kvStore,
 			dispatch.ProblemCopy:        rules.Fixed(motifs.KernelH2D),
 		}),
 		RowTritonEW: byKind("triton.elementwise[jit]", map[dispatch.ProblemKind]rules.Rule{
-			dispatch.ProblemReduction:   rules.Fixed(norm.KernelRowNorm),
+			dispatch.ProblemReduction:   tagged(rules.Fixed(norm.KernelRowNorm)),
 			dispatch.ProblemElementwise: kvStore,
 			dispatch.ProblemCopy:        rules.Fixed(motifs.KernelH2D),
 		}),
-		RowTileLang: tagged(rules.Fixed(motifs.KernelStream)),
-		RowFlashMLA: tagged(rules.Fixed(motifs.KernelStream)),
+		RowTileLang:     tagged(rules.Fixed(motifs.KernelStream)),
+		RowFlashMLA:     tagged(rules.Fixed(motifs.KernelStream)),
+		RowHCMix:        tagged(rules.Fixed(motifs.KernelStream)),
+		RowPooledScores: tagged(rules.Fixed(motifs.KernelStream)),
 		RowGroupedDeepGEMM: byKind("m_grouped_fp8_gemm[jit]", map[dispatch.ProblemKind]rules.Rule{
 			dispatch.ProblemGroupedGEMM: groupedDeepGEMM,
 			dispatch.ProblemElementwise: rules.Fixed(motifs.KernelStream), // the scales' transpose

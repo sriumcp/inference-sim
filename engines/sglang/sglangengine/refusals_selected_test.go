@@ -279,6 +279,12 @@ var runDrafters = map[string]string{
 	// Nemotron-H's MTP layer ships in the target checkpoint and its draft path stays unset
 	// (config/speculative.go eagleDraftPathless).
 	"NemotronHForCausalLMMTP": "NemotronHForCausalLM",
+	// GLM-5.3 Flash and Qwen3.8 Flash Next: the MTP layers ship in the target checkpoint; the oracle's cases
+	// (cov-glm-5-3-flash-*, cov-qwen3-8-flash-next-*) resolve their speculative decoding (config/speculative.go).
+	"Glm5NextForConditionalGenerationNextN": "Glm5NextForConditionalGeneration",
+	"Qwen4ExpForCausalLMMTP":                "Qwen4ExpForConditionalGeneration",
+	// DeepSeek-V4's DSpark drafter ships in the target checkpoint (config/speculative.go handleDSpark).
+	"DeepseekV4ForCausalLMDSpark": "DeepseekV4ForCausalLM",
 }
 
 // deferral records a refused surface item that cannot be refused at start-up by a one-setting
@@ -304,6 +310,9 @@ func deferredBy(it surfaceItem) (deferral, bool) {
 			args := map[string]any{}
 			for k, v := range specAlgo("NEXTN", nil).args {
 				args[k] = v
+			}
+			if strings.HasSuffix(it.Name, "DSpark") {
+				args = map[string]any{"speculative_algorithm": "DSPARK", "speculative_dspark_block_size": 5}
 			}
 			return deferral{"accepted", arch + " is an accepted architecture whose MTP draft ships in its own checkpoint (config/speculative.go eagleDraftInTarget): Resolve models its speculative decoding",
 				&selector{arch: arch, args: args}}, true

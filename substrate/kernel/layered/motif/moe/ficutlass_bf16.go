@@ -1,4 +1,5 @@
 // Original to blis. EXPERIMENTAL (DESIGN_R4 §2, Layer 3). FlashInfer's CUTLASS fused MoE over unquantized bf16
+// or MXFP4
 // weights on sm90, at FlashInfer v0.7.4 (77039051, the release SGLang c4af57ff pins): FCM is csrc/fused_moe/
 // cutlass_backend/cutlass_fused_moe_kernels.cuh, MGD csrc/nv_internal/tensorrt_llm/kernels/cutlass_kernels/
 // moe_gemm/moe_gemm_template_dispatch.h, MTL .../moe_gemm_tma_ws_launcher.inl, CU cutlass@b46b16d0.
@@ -18,6 +19,7 @@ package moe
 import (
 	"fmt"
 
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
@@ -32,6 +34,10 @@ const (
 	KernelFIActNonGated facts.KernelID = 29
 )
 
+// FlagClampedGLU marks an activation problem of the FlashInfer CUTLASS row that is gpt-oss's clamped SwiGLU (bit 9: on this
+// row no other flag holds it; FlagNaive's bit 9 is the Triton row's).
+const FlagClampedGLU uint32 = 1 << 9
+
 // FlagNonGated marks an activation problem of the FlashInfer CUTLASS row whose activation is not gated (bit 11:
 // on this row no other flag holds it; FlagTriton's bit 11 is the Triton row's).
 const FlagNonGated uint32 = 1 << 11
@@ -42,9 +48,21 @@ const (
 	fiStrideBytes  = 64 // per expert per GEMM: the problem shape, strides and pointers written
 	fiTMAWarpGroup = 2  // MMA warp-groups per cooperative CTA (384 threads with the producer)
 	reluSqOps      = 3  // compare, multiply, store per element
+	fiTileKMXFP4   = 128
+	// the mixed-input GEMM's unpacking of eight e2m1 weights to bf16, by the consumer threads ahead of each K tile's MMA
+	// (cutlass_extensions mixed_input_utils.hpp:59-103 psx_cvt_triton_fp4x8_to_bf16x8_interleaved: 15 operations)
+	fiUnpackOps, fiUnpackElems = 15, 8
+	fiWeightGroup              = 32 // weight elements a scale covers: the accumulator is drained and scaled per group (apply_groupwise_scale_smem)
+	// clamp of the gate and of the value (2 each), alpha, the shift by beta, the product, and the conversions the SiLU has
+	clampedGLUOps = 12
 )
 
-// FIGroupedBF16 (KernelFIGroupedBF16): one bf16 grouped GEMM of the rank's local experts. Shape: M tokens, N output
+// mxfp4Bytes is the stored bytes of x MXFP4 weights: 4 bits each and an 8-bit scale per 32.
+func mxfp4Bytes(x float64) float64 { return per(x, 2) + per(x, fiWeightGroup) }
+
+// FIGroupedBF16 (KernelFIGroupedBF16): one grouped GEMM of bf16 activations with bf16 weights, or with MXFP4 ones (In) that
+// the consumer threads unpack to bf16 and scale per 32 (use_w4_group_scaling, moe_gemm_tma_ws_mixed_input_launcher.inl:
+// DeviceGemmGroupGmmaRSWarpSpecializedMixedInput), of the rank's local experts. Shape: M tokens, N output
 // features, K input features, Batch top_k, Groups experts, In bf16, EPFlags, FlagDown for w2; FlagGraph. The token
 // tile is block_m (block_n under swap-AB) over each expert's rows (expected tiles under uniform routing), the
 // feature tile the other; padding rows count as tensor work. The w13 problem first runs the strides kernel.
@@ -54,7 +72,7 @@ func FIGroupedBF16(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.Ker
 		return dst, err
 	}
 	bm, bn := int64(inst.Tile[0]), int64(inst.Tile[1])
-	if bm <= 0 || bn <= 0 || s.N <= 0 || s.K <= 0 || s.In.Bits() != 16 {
+	if bm <= 0 || bn <= 0 || s.N <= 0 || s.K <= 0 || s.In.Bits() != 16 && s.In != plan.DtypeMXFP4 {
 		return dst, fmt.Errorf("flashinfer cutlass moe bf16 gemm: instance %+v, shape %+v", inst, s)
 	}
 	g := motifs.Graph(&s)
@@ -71,15 +89,24 @@ func FIGroupedBF16(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.Ker
 	work := max(tiles*nTiles, 1)
 	sms := f64(int64(max(env.SMs, 1)))
 	n, k := f64(s.N), f64(s.K)
-	hbm := times(c.nAct*n*k, bf16) + times(c.pairs, s.K*bf16+s.N*bf16)
-	l2 := nTiles*times(c.pairs, s.K*bf16) + times(tiles*nTiles*f64(out)*k, bf16) + times(c.pairs, s.N*bf16)
+	packed, tileK := s.In == plan.DtypeMXFP4, int64(fiTileKBF16)
+	weights := func(x float64) float64 { return times(x, bf16) }
+	if packed {
+		tileK, weights = fiTileKMXFP4, mxfp4Bytes
+	}
+	hbm := weights(c.nAct*n*k) + times(c.pairs, s.K*bf16+s.N*bf16)
+	l2 := nTiles*times(c.pairs, s.K*bf16) + weights(tiles*nTiles*f64(out)*k) + times(c.pairs, s.N*bf16)
 	w := motif.NewWork()
 	w.Grid, w.Units, w.Occ = min(work, sms), work, 1
 	w.TCBF16 = tiles * f64(tok) * nTiles * f64(out*fiOpsPerMAC) * k / work
+	if packed {
+		scaled := f64(tok*out*fiPromoteOps) * f64(motifs.Cdiv(s.K, fiWeightGroup))
+		w.CC = tiles * nTiles * (per(times(f64(out)*k, fiUnpackOps), fiUnpackElems) + scaled) / work
+	}
 	w.HBM, w.L2 = hbm, max(l2, hbm)
 	w.Dep = 2
-	w.UChain, w.UMchain, w.UGdep = fiTileSteps, f64(motifs.Cdiv(s.K, fiTileKBF16)), 1
-	w.Smem = f64(fiTileKBF16 * (bm + bn) * bf16 * fiTMAWarpGroup)
+	w.UChain, w.UMchain, w.UGdep = fiTileSteps, f64(motifs.Cdiv(s.K, tileK)), 1
+	w.Smem = f64(tileK * (bm + bn) * bf16 * fiTMAWarpGroup)
 	w.Graph = g
 	return append(dst, w), nil
 }

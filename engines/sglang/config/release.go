@@ -76,15 +76,18 @@ type Release struct {
 	// (server_args.py _handle_speculative_decoding, "avoid using trtllm_moe for speculative decoding", v0.5.8 to v0.5.11),
 	// which is Triton's without an all-to-all (layers/quantization/fp8.py create_moe_runner); v0.5.12 gives it the target's.
 	TritonDraftExperts bool
+	// PadsAllHeads: DeepSeek-V4's attention pads a rank's query heads to FlashMLA's 128 whenever the heads are split over
+	// ranks (layers/attention/deepseek_v4_backend.py@v0.5.12); v0.5.14 pads 64 or fewer to 64.
+	PadsAllHeads bool
 }
 
 var releases = map[string]Release{
 	"v0.5.8":  beforeV15(Release{SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, IndexedStateCommit: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
 	"v0.5.9":  beforeV15(Release{SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, IndexedStateCommit: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
 	"v0.5.10": beforeV15(Release{SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true, NoWholeGLMPrefill: true}),
-	"v0.5.11": beforeV15(Release{SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true, NoWholeGLMPrefill: true}),
-	"v0.5.12": beforeV15(Release{SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, NoWholeGLMPrefill: true}),
-	"v0.5.13": beforeV15(Release{UncapturedDraftExtend: true}),
+	"v0.5.11": beforeV15(Release{PadsAllHeads: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true, NoWholeGLMPrefill: true}),
+	"v0.5.12": beforeV15(Release{PadsAllHeads: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, NoWholeGLMPrefill: true}),
+	"v0.5.13": beforeV15(Release{PadsAllHeads: true, UncapturedDraftExtend: true}),
 	"v0.5.14": beforeV15(Release{}),
 	"v0.5.15": beforeV19(Release{SlowMaskedVerify: true, NoFlashInferPrefill: true}),
 	"v0.5.16": beforeV19(Release{SlowMaskedVerify: true}),

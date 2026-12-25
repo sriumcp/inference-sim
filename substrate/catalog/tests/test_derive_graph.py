@@ -241,8 +241,9 @@ def test_a_hand_edit_of_a_header_pinned_entry_is_detected_once_fetched(tree_copy
                                  capture_output=True, text=True)
     sys.path.insert(0, str(DERIVER.parent))
     import derive_graph  # noqa: E402
-    (d / "graph.yaml").write_text(derive_graph.dump(derive_graph.derive(d / "config.json", "glm-5-nvfp4",
-                                                                        headers=headers)))
+    (d / "graph.yaml").write_text(derive_graph.dump(derive_graph.state_routing_spread(
+        derive_graph.derive(d / "config.json", "glm-5-nvfp4", headers=headers),
+        derive_graph.measured_spread(card), "glm-5-nvfp4")))
     assert run().returncode == 0
     _edit_hidden_size(d / "graph.yaml")
     r = run()
@@ -5618,6 +5619,56 @@ MUSE_NVFP4 = MODELS / "muse-spark-open-816b-a42b-nvfp4"
 MUSE_DSPARK = MODELS / "muse-spark-open-dspark"
 
 
+def _as_committed(graph: dict, name: str) -> dict:
+    """The derived graph with the expert use the entry's model.yaml states, as the deriver writes it."""
+    sys.path.insert(0, str(DERIVER.parent))
+    import derive_graph  # noqa: E402
+    card = yaml.safe_load((MODELS / name / "model.yaml").read_text())
+    return derive_graph.state_routing_spread(graph, derive_graph.measured_spread(card), name)
+
+
+def test_every_committed_graph_states_the_expert_use_its_entry_measured():
+    """An entry that pins its config by hash is not re-derived offline, so its graph is read here: every
+    routed-expert node states model.yaml's routing_spread, or none where the entry states none."""
+    def routed(value):
+        if isinstance(value, dict):
+            if value.get("op") == "GroupedGEMM" and not value.get("shared"):
+                yield value
+            value = list(value.values())
+        for v in value if isinstance(value, list) else ():
+            yield from routed(v)
+
+    stated = 0
+    for d in sorted(p for p in MODELS.iterdir() if p.is_dir()):
+        spread = (yaml.safe_load((d / "model.yaml").read_text()).get("expert_use") or {}).get("routing_spread")
+        nodes = list(routed(graph_of(d)))
+        assert all(n.get("routing_spread") == spread for n in nodes), d.name
+        assert nodes or spread is None, f"{d.name} routes no experts"
+        stated += spread is not None
+    assert stated >= 22, f"only {stated} entries state their expert use"
+
+
+def test_the_measured_expert_use_reaches_every_routed_expert_and_nothing_else(tmp_path):
+    """model.yaml's expert_use is an input of the graph: a new value moves the routed experts alone,
+    without it no node states one, and a model that routes no experts is refused."""
+    name = "qwen3.5-397b-a17b"
+    tree = one_model_catalog(tmp_path, name)
+    card, graph = tree / "models" / name / "model.yaml", tree / "models" / name / "graph.yaml"
+    before, text = graph.read_text(), card.read_text()
+    run = lambda: subprocess.run([sys.executable, str(DERIVER), str(tree)], capture_output=True, text=True)
+    card.write_text(text.replace("routing_spread: 0.37", "routing_spread: 0.5"))
+    assert run().returncode == 0
+    assert graph.read_text() == before.replace("routing_spread: 0.37", "routing_spread: 0.5") != before
+    card.write_text(re.sub(r"(?m)^expert_use:\n(?:[ \t]+.*\n?)*", "", text))
+    assert run().returncode == 0 and "routing_spread" not in graph.read_text()
+
+    dense = one_model_catalog(tmp_path / "dense", HAND_EDIT_MODEL)
+    with (dense / "models" / HAND_EDIT_MODEL / "model.yaml").open("a") as f:
+        f.write("expert_use:\n  routing_spread: 0.5\n")
+    r = subprocess.run([sys.executable, str(DERIVER), str(dense)], capture_output=True, text=True)
+    assert r.returncode != 0 and "routes no experts" in r.stderr
+
+
 def _derive_raw(raw: dict, tmp_path: Path, name: str = "muse-test") -> dict:
     sys.path.insert(0, str(DERIVER.parent))
     import derive_graph  # noqa: E402
@@ -6252,7 +6303,7 @@ def test_gpt_oss_states_its_token_embedding_at_the_base_width(tmp_path):
     if not d.is_dir():
         pytest.skip("gpt-oss-120b is not in the catalog")
     raw = config_of(d)
-    g = _derive_raw(raw, tmp_path, "gpt-oss-120b")
+    g = _as_committed(_derive_raw(raw, tmp_path, "gpt-oss-120b"), "gpt-oss-120b")
     t = text_config(raw)
     vocab, hidden = int(t["vocab_size"]), int(t["hidden_size"])
     emb = g.get("embedding") or []
@@ -6279,7 +6330,7 @@ def test_gpt_oss_states_learned_sinks_on_every_attention(tmp_path):
     d = ROOT / "models" / "gpt-oss-120b"
     if not d.is_dir():
         pytest.skip("gpt-oss-120b is not in the catalog")
-    g = _derive_raw(config_of(d), tmp_path, "gpt-oss-120b")
+    g = _as_committed(_derive_raw(config_of(d), tmp_path, "gpt-oss-120b"), "gpt-oss-120b")
     attn = [n for k in g["layer_kinds"] for n in k["nodes"] if n["op"] == "Attention"]
     assert {n.get("kind") for n in attn} == {"swa", "gqa"}
     assert attn and all(n.get("sinks") is True for n in attn)
@@ -6479,7 +6530,7 @@ def test_kimi_k25_nvfp4_graph_is_what_its_configuration_derives_to(tmp_path):
         "qkv_a_proj": {"bf16"}, "q_b_proj": {"bf16"}, "kv_b_proj": {"bf16"}, "o_proj": {"bf16"},
         "mlp_gate_up": {"nvfp4"}, "mlp_down": {"nvfp4"}, "experts": {"nvfp4"},
         "shared_gate_up": {"nvfp4"}, "shared_down": {"nvfp4"}, "router": {"bf16"}}
-    derived = _derive_raw(_kimi_k25_nvfp4_raw(), tmp_path, "kimi-k2.5-nvfp4")
+    derived = _as_committed(_derive_raw(_kimi_k25_nvfp4_raw(), tmp_path, "kimi-k2.5-nvfp4"), "kimi-k2.5-nvfp4")
     assert _strip_identity(derived) == _strip_identity(g)
 
 
@@ -7235,12 +7286,16 @@ def test_v4_0813_speculator_states_what_the_config_and_the_engine_say():
 def test_v4_0813_target_differs_from_the_pro_target_only_in_the_state_rows_the_block_sets():
     """A decoding request holds 1 + block tokens in flight under DSpark, 1 + 1 under MTP, so
     the compressor state of the ratio-4 layers is five pages and not four; nothing else in
-    the target changes between the two checkpoints."""
+    the target's structure changes between the two checkpoints. How unevenly each uses its
+    experts is measured on its own weights, so it is left out."""
     a, b = v4_0813_graph(), graph_of(DSV4_PRO)
 
     def target_kinds(g):
-        return {k["id"]: json.loads(json.dumps(k)) for k in g["layer_kinds"]
-                if k["id"].startswith("csa")}
+        kinds = {k["id"]: json.loads(json.dumps(k)) for k in g["layer_kinds"]
+                 if k["id"].startswith("csa")}
+        for n in (n for k in kinds.values() for n in k["nodes"]):
+            n.pop("routing_spread", None)
+        return kinds
 
     ka, kb = target_kinds(a), target_kinds(b)
     assert ka.keys() == kb.keys() and a["stack"] == b["stack"]
@@ -8137,7 +8192,8 @@ def test_m3_nvfp4_committed_graph_is_the_derivation_of_the_committed_config(tmp_
     """The committed graph equals what the deriver makes of the committed config, apart from the
     digest, which _derive_raw computes over its own re-serialisation and which the graph records
     for the file as committed."""
-    committed, fresh = graph_of(M3_NVFP4), _derive_raw(config_of(M3_NVFP4), tmp_path, "minimax-m3-nvfp4")
+    committed = graph_of(M3_NVFP4)
+    fresh = _as_committed(_derive_raw(config_of(M3_NVFP4), tmp_path, "minimax-m3-nvfp4"), "minimax-m3-nvfp4")
     sha = hashlib.sha256(config_bytes(M3_NVFP4)).hexdigest()
     assert committed["derived_from"]["sha256"] == sha
     assert sha == "440d22038ffa0bcb93fa01e8d2d555e3840d939167c08eace81b9cce386fb117"

@@ -149,7 +149,7 @@ func TestSGLangEagerPrefillIsPricedOnItsOwnServer(t *testing.T) {
 	if err := os.CopyFS(dear, os.DirFS(committed)); err != nil {
 		t.Fatal(err)
 	}
-	text := strings.Replace(string(b), entry, "  - host_issue_eager_per_kernel:\n      value: 1000.0\n", 1)
+	text := strings.Replace(string(b), entry, "  - host_issue_eager_per_kernel:\n      value: 116.0\n", 1) // inside the interval the entry states
 	if err := os.WriteFile(filepath.Join(dear, "coefficients", "cost-model-host-overheads.yaml"), []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}

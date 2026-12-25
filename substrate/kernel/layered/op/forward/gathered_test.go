@@ -114,3 +114,60 @@ func TestCountsRunAGatheredEntryAtTheGroupsRows(t *testing.T) {
 		t.Fatalf("outside %d rows, inside %d rows; want 20 and 100", out[0].Desc.Shape.M, in[0].Desc.Shape.M)
 	}
 }
+
+// GIVEN a target and a drafter of a three-draft chain that each share linears over 8 data-parallel ranks, one over the
+// step's tokens and one over the sampled rows
+// WHEN a verify step of 3 requests is counted, the group's ranks alike and with the group's tokens stated, and a prompt's
+// chunk that no request samples
+// THEN the target's run over every row the group verifies; the drafter's first pass over the tokens the group schedules and
+// each later pass over one row for each request the group drafts for; every head over the group's sampled rows; and where
+// no request samples, the drafter's head gathers nothing.
+func TestADraftersPassRunsAtTheRowsTheGroupDrafts(t *testing.T) {
+	lin := func(layer int) plan.LoweredLayer {
+		return plan.LoweredLayer{Role: plan.RoleLinear, Layer: layer, KernelImpl: gRow, Primitive: plan.PrimGEMM,
+			Shape: plan.PrimitiveShape{N: 256, K: 128, Format: units.QuantFormat{PayloadBits: 16}}}
+	}
+	head := lin(1)
+	head.Role = plan.RoleLMHead
+	shared := []plan.LoweredLayer{dpEntry(plan.RoleDPGather, 0, 8, 0), lin(0), dpEntry(plan.RoleDPScatter, 0, 8, 0),
+		dpEntry(plan.RoleDPGather, 1, 8, 1), head, dpEntry(plan.RoleDPScatter, 1, 8, 1)}
+	p := &plan.PoolPlan{Forward: shared, DraftLayers: append([]plan.LoweredLayer(nil), shared...),
+		Drafts:      plan.DraftPolicy{Chain: 3, FirstPassRows: plan.FirstPassScheduled, PassRequests: plan.PassRequestsSampling},
+		ForwardRows: []plan.KernelImpl{{Library: "pytorch", Variant: "aten", Version: "1", Arch: "sm_90a", CodeHash: "aa", Toolkit: "cuda"}}}
+	o, err := forward.New(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := func(l *plan.LoweredLayer, c op.Counts) int64 {
+		ps, err := o.Counts(l, &c, nil)
+		if err != nil || len(ps) == 0 {
+			t.Fatalf("%s: %d problems, %v", l.Role, len(ps), err)
+		}
+		return int64(ps[0].Desc.Shape.M)
+	}
+	for _, c := range []struct{ group, drafting int }{{0, 24}, {4 * 10, 10}, {4 * 200, 200}} {
+		v := op.Counts{Tokens: 12, Padded: 12, Requests: 3, DraftRequests: 3, SampledRows: 12, GroupTokens: c.group, Launch: plan.LaunchEager}
+		if got := rows(&p.Forward[1], v); got != int64(4*c.drafting) {
+			t.Errorf("group %d: the target shares %d rows, want %d", c.group, got, 4*c.drafting)
+		}
+		if got := rows(&p.Forward[4], v); got != 8*12 {
+			t.Errorf("group %d: the target's head samples %d rows, want every row 8 ranks verify", c.group, got)
+		}
+		for pass, want := range map[int]int{1: 4 * c.drafting, 2: c.drafting, 3: c.drafting} {
+			d := v
+			d.Pass = pass
+			if got := rows(&p.DraftLayers[1], d); got != int64(want) {
+				t.Errorf("group %d: the drafter's pass %d shares %d rows, want %d", c.group, pass, got, want)
+			}
+			if got := rows(&p.DraftLayers[4], d); got != 8*3 {
+				t.Errorf("group %d: the drafter's head in pass %d samples %d rows, want one for each of 8 ranks' 3 requests", c.group, pass, got)
+			}
+		}
+	}
+	chunk := op.Counts{Tokens: 4096, Padded: 4096, Requests: 1, Pass: 1, Launch: plan.LaunchEager}
+	for _, i := range []int{3, 5} {
+		if ps, err := o.Counts(&p.DraftLayers[i], &chunk, nil); err != nil || len(ps) != 0 {
+			t.Errorf("%s of a chunk no request samples: %d problems, %v", p.DraftLayers[i].Role, len(ps), err)
+		}
+	}
+}

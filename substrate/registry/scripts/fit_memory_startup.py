@@ -173,6 +173,30 @@ def groups(units: list[dict], key) -> dict:
     return out
 
 
+# Above this ceiling a size list thins out: InferenceX's V4.1-Flash launch files list 20
+# sizes to 1,020 tokens and then only 1,536, 2,046, 3,072, 4,092, 6,144 and 8,190, and vLLM's own
+# grid goes from a size every 16 tokens to one every 256 (prefill_cudagraph_capture_grid,
+# vllm/config/compilation.py:102-114@3b3ffc97). It is also where the dense fits end.
+TAIL_FROM = 1024
+TAIL_MODEL = "deepseek-v4.1-flash"
+TAIL_PARTS = ["b200", "b300", "gb200-nvl72", "gb300"]
+
+
+def capture_tail(units: list[dict]) -> dict:
+    """The capture estimate's slope above TAIL_FROM, from the two start-ups of one deployment that
+    differ in the sizes listed above it. Two points and one unknown, so no interval is fitted: the
+    range stated is the logs' rounding."""
+    us = [u for u in units if u["model"] == TAIL_MODEL and u["ceiling"] > TAIL_FROM]
+    by_c = groups(us, lambda u: u["ceiling"])
+    (lo, los), (hi, his) = sorted(by_c.items())
+    e_lo = statistics.median(u["cudagraph_estimate_gib"] for u in los)
+    e_hi = statistics.median(u["cudagraph_estimate_gib"] for u in his)
+    slope = (e_hi - e_lo) * GIB / (hi - lo)
+    return dict(value=slope, ci=(slope - 2 * QUANTUM / (hi - lo), slope + 2 * QUANTUM / (hi - lo)),
+                points=((lo, e_lo), (hi, e_hi)), runs=sorted({u["run"] for u in us}),
+                hw=sorted({u["hardware"] for u in us}), tp=sorted({int(u["tp"]) for u in us}))
+
+
 def fit(table: dict) -> dict:
     units = [u for u in table["units"] if u.get("cudagraph_estimate_gib") is not None
              and u.get("mode") == MODE.upper()]
@@ -202,6 +226,7 @@ def fit(table: dict) -> dict:
                                    seqs=(min(u["max_num_seqs"] or DEFAULT_MAX_NUM_SEQS for u in us),
                                          max(u["max_num_seqs"] or DEFAULT_MAX_NUM_SEQS for u in us)),
                                    runs=sorted({u["run"] for u in us})))
+    res["tail"] = capture_tail(units)
     by_width = groups(units, lambda u: (u["model"], u["hardware"], int(u["tp"])))
     for (m, hw, tp), us in sorted(by_width.items()):
         n = min(tp, 8)
@@ -330,6 +355,23 @@ def entries(res: dict) -> list[list[str]]:
                         f"        Not charged apart: in these runs the uniform-decode FULL ceiling moves with the "
                         f"capture ceiling, so the decode family's bytes are not separable from the mixed slope, "
                         f"which carries both. {tail}"])
+    r = res["tail"]
+    (c0, e0), (c1, e1) = r["points"]
+    out.append(entry(f"cudagraph_capture_bytes_per_tail_token_{MODE}", int(round(r["value"])), "bytes_per_token",
+                     f"{{hardware: [{', '.join(TAIL_PARTS)}], model: [{TAIL_MODEL}]}}",
+                     (int(r["ci"][0]), int(r["ci"][1]) + 1), [("tokens", float(TAIL_FROM), float(c1))],
+                     f"Capture-estimate bytes per rank per token of the capture ceiling above {TAIL_FROM} tokens, "
+                     f"{r['value'] / 2**20:.3f} MiB, where the per_mixed_token slope stops. The estimate is one first "
+                     f"graph plus a second one's bytes for each further graph (_extrapolate_full_graph_memory, "
+                     f"vllm/v1/worker/gpu/cudagraph_utils.py:1133-1141@3b3ffc97), so it follows how many sizes are "
+                     f"captured, and above {TAIL_FROM} tokens the size lists thin out. Two start-ups of {TAIL_MODEL} on "
+                     f"{', '.join(r['hw'])} at tp{r['tp'][0]} (run {r['runs'][0]}) that differ only in the ceiling "
+                     f"and the token budget: {e0:.2f} GiB at {c0} and {e1:.2f} at {c1}. ASSUMED, not measured: the "
+                     f"slope carries to the other Blackwell parts and to other tensor-parallel widths. CHECK: carried "
+                     f"back to {TAIL_FROM} it gives {e0 - r['value'] * (c0 - TAIL_FROM) / GIB:.2f} GiB, against 16.58 "
+                     f"and 16.08 logged there on b200 and gb300 at tp4. Hopper has no start-up above "
+                     f"{TAIL_FROM}, so its form is unchanged. The interval is the logs' 0.01 GiB rounding. "
+                     f"Fitted by scripts/fit_memory_startup.py on fit-role units only (D7)."))
     for r in res["activation"]:
         out.append(entry(f"activation_buffer_count_moe_{r['rank']}rank", round(r["value"], 3), "dimensionless", scope(r),
                          (round(r["ci"][0], 3), round(r["ci"][1], 3)),

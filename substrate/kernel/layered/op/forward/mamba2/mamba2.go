@@ -45,6 +45,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	mm2 "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/mamba2"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
 )
@@ -312,6 +313,11 @@ func norm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Probl
 // put) instead of one fused kernel.
 const CommitIndexed = 1
 
+// CommitFoldsRecord is a commit entry's Shape.Window when the live state takes a request's recorded updates only once its
+// record might not hold two more verifies (_advance_gdn_spec_cursors_kernel without fold_every_commit, SGLang
+// kernels/ops/attention/linear/gdn_replayssm_spec_decode.py:925-940@c4af57ff); the convolution windows still go at once.
+const CommitFoldsRecord = 2
+
 // commit (plan.RoleMamba2Commit): after a verify step, each verifying request's accepted state and conv
 // window scattered from the intermediate buffers into the cache, one launch each over every Mamba layer.
 // Entry Shape: Experts the Mamba layers, Heads H, HeadDim P, M the state S, N the conv channels C, K the
@@ -321,9 +327,13 @@ func commit(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Prob
 	if layers <= 0 || h <= 0 || p <= 0 || st <= 0 || c <= 0 || w < 2 {
 		return dst, fmt.Errorf("layer 5 (operators): mamba2 commit entry (layer %d): shape %+v", l.Layer, l.Shape)
 	}
-	n, _, _ := forward.VerifiesOf(s)
+	n, width, _ := forward.VerifiesOf(s)
 	if n == 0 {
 		return dst, nil
+	}
+	folds := n
+	if room := forward.ReplayRing - 2*width; l.Shape.Window == CommitFoldsRecord && width <= room {
+		folds = motifs.Cdiv(n*width, room+1) // as if every draft were accepted, which fills the record soonest
 	}
 	gr, r := forward.GraphFlag(l, s.Launch), o.Row(l)
 	var indexed int64
@@ -335,13 +345,16 @@ func commit(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Prob
 		state = mm2.KernelConvScatter // the same scatter over 2-byte elements
 	}
 	return append(dst,
-		tagged(r, dispatch.ProblemCopy, state, motif.Shape{M: n, N: h * p * st, K: layers, Groups: indexed, Flags: gr}),
+		tagged(r, dispatch.ProblemCopy, state, motif.Shape{M: folds, N: h * p * st, K: layers, Groups: indexed, Flags: gr}),
 		tagged(r, dispatch.ProblemCopy, mm2.KernelConvScatter, motif.Shape{M: n, N: c * (w - 1), K: layers, Groups: indexed, Flags: gr})), nil
 }
 
 func commitKey(_ *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
-	n, _, _ := forward.VerifiesOf(s)
-	return op.ContextKey{n}, true
+	n, width, _ := forward.VerifiesOf(s)
+	if l.Shape.Window != CommitFoldsRecord {
+		width = 0
+	}
+	return op.ContextKey{n, width}, true
 }
 
 func init() {

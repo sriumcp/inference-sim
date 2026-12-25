@@ -333,7 +333,7 @@ func VLLMKeys() (top []string, nested map[string][]string) {
 		top = append(top, name)
 	}
 	// engram_config is a config object the block holds as it is (no key moves into it), so its
-	// leaves come from EngramConfig's yaml names. embedding_across_dp is not carried (EngramConfig).
+	// leaves come from EngramConfig's yaml names.
 	et := reflect.TypeOf(EngramConfig{})
 	for i := 0; i < et.NumField(); i++ {
 		if leaf, _, _ := strings.Cut(et.Field(i).Tag.Get("yaml"), ","); leaf != "" && leaf != "-" {

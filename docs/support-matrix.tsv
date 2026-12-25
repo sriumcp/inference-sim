@@ -2679,30 +2679,26 @@ minimax-m3-eagle3	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	inferen
 minimax-m3-eagle3	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LlamaForCausalLMEagle3 is not lowered (inference-sim/inference-sim#2344)
 minimax-m3-eagle3	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LlamaForCausalLMEagle3 is not lowered (inference-sim/inference-sim#2344)
 minimax-m3-eagle3	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LlamaForCausalLMEagle3 is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	b200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	b200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	b200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	b200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	b300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	b300	ib-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	b300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	b300	roce-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	gb200-nvl72	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	gb200-nvl72	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	gb300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	gb300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	h100	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	h100	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	h100	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	h100	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-mxfp8	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-mxfp8	sglang	b200	ib-400g	agg	4	0	runs			
+minimax-m3-mxfp8	sglang	b200	ib-400g	pd	4	0	runs			
+minimax-m3-mxfp8	sglang	b200	roce-400g	agg	4	0	runs			
+minimax-m3-mxfp8	sglang	b200	roce-400g	pd	4	0	runs			
+minimax-m3-mxfp8	sglang	b300	ib-800g	agg	2	0	runs			
+minimax-m3-mxfp8	sglang	b300	ib-800g	pd	2	0	runs			
+minimax-m3-mxfp8	sglang	b300	roce-800g	agg	2	0	runs			
+minimax-m3-mxfp8	sglang	b300	roce-800g	pd	2	0	runs			
+minimax-m3-mxfp8	sglang	gb200-nvl72	ib-400g	agg	4	0	runs			
+minimax-m3-mxfp8	sglang	gb200-nvl72	roce-400g	agg	4	0	runs			
+minimax-m3-mxfp8	sglang	gb300	ib-800g	agg	2	0	runs			
+minimax-m3-mxfp8	sglang	gb300	roce-800g	agg	2	0	runs			
+minimax-m3-mxfp8	sglang	h100	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on MXFP8 experts on compute capability 9.0 is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-mxfp8	sglang	h100	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on MXFP8 experts on compute capability 9.0 is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-mxfp8	sglang	h100	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on MXFP8 experts on compute capability 9.0 is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-mxfp8	sglang	h100	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on MXFP8 experts on compute capability 9.0 is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-mxfp8	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on MXFP8 experts on compute capability 9.0 is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-mxfp8	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on MXFP8 experts on compute capability 9.0 is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-mxfp8	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on MXFP8 experts on compute capability 9.0 is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-mxfp8	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on MXFP8 experts on compute capability 9.0 is not lowered (inference-sim/inference-sim#2344)
 minimax-m3-mxfp8	vllm	b200	ib-400g	agg	4	16	runs			
 minimax-m3-mxfp8	vllm	b200	ib-400g	pd	4	16	runs			
 minimax-m3-mxfp8	vllm	b200	roce-400g	agg	4	16	runs			
@@ -2723,30 +2719,30 @@ minimax-m3-mxfp8	vllm	h200	ib-400g	agg	4	16	runs
 minimax-m3-mxfp8	vllm	h200	ib-400g	pd	4	16	runs			
 minimax-m3-mxfp8	vllm	h200	roce-400g	agg	4	16	runs			
 minimax-m3-mxfp8	vllm	h200	roce-400g	pd	4	16	runs			
-minimax-m3-nvfp4	sglang	b200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-nvfp4	sglang	b200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-nvfp4	sglang	b200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-nvfp4	sglang	b200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-nvfp4	sglang	b300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-nvfp4	sglang	b300	ib-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-nvfp4	sglang	b300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-nvfp4	sglang	b300	roce-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-nvfp4	sglang	gb200-nvl72	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-nvfp4	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-nvfp4	sglang	gb200-nvl72	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-nvfp4	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-nvfp4	sglang	gb300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-nvfp4	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-nvfp4	sglang	gb300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-nvfp4	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-nvfp4	sglang	h100	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-nvfp4	sglang	h100	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-nvfp4	sglang	h100	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-nvfp4	sglang	h100	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-nvfp4	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-nvfp4	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-nvfp4	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3-nvfp4	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	b200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	b200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	b200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	b200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	b300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	b300	ib-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	b300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	b300	roce-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	gb200-nvl72	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	gb200-nvl72	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	gb300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	gb300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	h100	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	h100	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	h100	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	h100	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
+minimax-m3-nvfp4	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on fp8 experts is not lowered (inference-sim/inference-sim#2344)
 minimax-m3-nvfp4	vllm	b200	ib-400g	agg	2	16	runs			
 minimax-m3-nvfp4	vllm	b200	ib-400g	pd	2	16	runs			
 minimax-m3-nvfp4	vllm	b200	roce-400g	agg	2	16	runs			
@@ -2785,30 +2781,30 @@ minimax-m3.1-flash-dspark	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered
 minimax-m3.1-flash-dspark	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture DSparkMiniMaxDraftModel is not lowered (inference-sim/inference-sim#2344)
 minimax-m3.1-flash-dspark	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture DSparkMiniMaxDraftModel is not lowered (inference-sim/inference-sim#2344)
 minimax-m3.1-flash-dspark	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture DSparkMiniMaxDraftModel is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	b200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	b200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	b200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	b200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	b300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	b300	ib-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	b300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	b300	roce-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	gb200-nvl72	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	gb200-nvl72	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	gb300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	gb300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	h100	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	h100	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	h100	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	h100	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3.1-flash	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
+minimax-m3.1-flash	sglang	b200	ib-400g	agg	1	0	refused	sglang_upstream_mega_moe_buffer		engine sglang 1.0.0+c4af57ff93f3: SGLang refuses this configuration: MiniMaxM3SparseForConditionalGeneration with MegaMoE requires SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK to cover each rank's effective prefill token budget, 16384 tokens; it is 8192
+minimax-m3.1-flash	sglang	b200	ib-400g	pd	1	0	refused	sglang_upstream_mega_moe_buffer		engine sglang 1.0.0+c4af57ff93f3: SGLang refuses this configuration: MiniMaxM3SparseForConditionalGeneration with MegaMoE requires SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK to cover each rank's effective prefill token budget, 16384 tokens; it is 8192
+minimax-m3.1-flash	sglang	b200	roce-400g	agg	1	0	refused	sglang_upstream_mega_moe_buffer		engine sglang 1.0.0+c4af57ff93f3: SGLang refuses this configuration: MiniMaxM3SparseForConditionalGeneration with MegaMoE requires SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK to cover each rank's effective prefill token budget, 16384 tokens; it is 8192
+minimax-m3.1-flash	sglang	b200	roce-400g	pd	1	0	refused	sglang_upstream_mega_moe_buffer		engine sglang 1.0.0+c4af57ff93f3: SGLang refuses this configuration: MiniMaxM3SparseForConditionalGeneration with MegaMoE requires SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK to cover each rank's effective prefill token budget, 16384 tokens; it is 8192
+minimax-m3.1-flash	sglang	b300	ib-800g	agg	1	0	refused	sglang_upstream_mega_moe_buffer		engine sglang 1.0.0+c4af57ff93f3: SGLang refuses this configuration: MiniMaxM3SparseForConditionalGeneration with MegaMoE requires SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK to cover each rank's effective prefill token budget, 16384 tokens; it is 8192
+minimax-m3.1-flash	sglang	b300	ib-800g	pd	1	0	refused	sglang_upstream_mega_moe_buffer		engine sglang 1.0.0+c4af57ff93f3: SGLang refuses this configuration: MiniMaxM3SparseForConditionalGeneration with MegaMoE requires SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK to cover each rank's effective prefill token budget, 16384 tokens; it is 8192
+minimax-m3.1-flash	sglang	b300	roce-800g	agg	1	0	refused	sglang_upstream_mega_moe_buffer		engine sglang 1.0.0+c4af57ff93f3: SGLang refuses this configuration: MiniMaxM3SparseForConditionalGeneration with MegaMoE requires SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK to cover each rank's effective prefill token budget, 16384 tokens; it is 8192
+minimax-m3.1-flash	sglang	b300	roce-800g	pd	1	0	refused	sglang_upstream_mega_moe_buffer		engine sglang 1.0.0+c4af57ff93f3: SGLang refuses this configuration: MiniMaxM3SparseForConditionalGeneration with MegaMoE requires SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK to cover each rank's effective prefill token budget, 16384 tokens; it is 8192
+minimax-m3.1-flash	sglang	gb200-nvl72	ib-400g	agg	1	0	refused	sglang_upstream_mega_moe_buffer		engine sglang 1.0.0+c4af57ff93f3: SGLang refuses this configuration: MiniMaxM3SparseForConditionalGeneration with MegaMoE requires SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK to cover each rank's effective prefill token budget, 16384 tokens; it is 8192
+minimax-m3.1-flash	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_upstream_mega_moe_buffer		engine sglang 1.0.0+c4af57ff93f3: SGLang refuses this configuration: MiniMaxM3SparseForConditionalGeneration with MegaMoE requires SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK to cover each rank's effective prefill token budget, 16384 tokens; it is 8192
+minimax-m3.1-flash	sglang	gb200-nvl72	roce-400g	agg	1	0	refused	sglang_upstream_mega_moe_buffer		engine sglang 1.0.0+c4af57ff93f3: SGLang refuses this configuration: MiniMaxM3SparseForConditionalGeneration with MegaMoE requires SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK to cover each rank's effective prefill token budget, 16384 tokens; it is 8192
+minimax-m3.1-flash	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_upstream_mega_moe_buffer		engine sglang 1.0.0+c4af57ff93f3: SGLang refuses this configuration: MiniMaxM3SparseForConditionalGeneration with MegaMoE requires SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK to cover each rank's effective prefill token budget, 16384 tokens; it is 8192
+minimax-m3.1-flash	sglang	gb300	ib-800g	agg	1	0	refused	sglang_upstream_mega_moe_buffer		engine sglang 1.0.0+c4af57ff93f3: SGLang refuses this configuration: MiniMaxM3SparseForConditionalGeneration with MegaMoE requires SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK to cover each rank's effective prefill token budget, 16384 tokens; it is 8192
+minimax-m3.1-flash	sglang	gb300	ib-800g	pd	4	0	refused	sglang_upstream_mega_moe_buffer		engine sglang 1.0.0+c4af57ff93f3: SGLang refuses this configuration: MiniMaxM3SparseForConditionalGeneration with MegaMoE requires SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK to cover each rank's effective prefill token budget, 16384 tokens; it is 8192
+minimax-m3.1-flash	sglang	gb300	roce-800g	agg	1	0	refused	sglang_upstream_mega_moe_buffer		engine sglang 1.0.0+c4af57ff93f3: SGLang refuses this configuration: MiniMaxM3SparseForConditionalGeneration with MegaMoE requires SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK to cover each rank's effective prefill token budget, 16384 tokens; it is 8192
+minimax-m3.1-flash	sglang	gb300	roce-800g	pd	4	0	refused	sglang_upstream_mega_moe_buffer		engine sglang 1.0.0+c4af57ff93f3: SGLang refuses this configuration: MiniMaxM3SparseForConditionalGeneration with MegaMoE requires SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK to cover each rank's effective prefill token budget, 16384 tokens; it is 8192
+minimax-m3.1-flash	sglang	h100	ib-400g	agg	4	0	runs			
+minimax-m3.1-flash	sglang	h100	ib-400g	pd	4	0	runs			
+minimax-m3.1-flash	sglang	h100	roce-400g	agg	4	0	runs			
+minimax-m3.1-flash	sglang	h100	roce-400g	pd	4	0	runs			
+minimax-m3.1-flash	sglang	h200	ib-400g	agg	2	0	runs			
+minimax-m3.1-flash	sglang	h200	ib-400g	pd	2	0	runs			
+minimax-m3.1-flash	sglang	h200	roce-400g	agg	2	0	runs			
+minimax-m3.1-flash	sglang	h200	roce-400g	pd	2	0	runs			
 minimax-m3.1-flash	vllm	b200	ib-400g	agg	2	16	runs			
 minimax-m3.1-flash	vllm	b200	ib-400g	pd	2	16	runs			
 minimax-m3.1-flash	vllm	b200	roce-400g	agg	2	16	runs			
@@ -2823,30 +2819,28 @@ minimax-m3.1-flash	vllm	h200	ib-400g	agg	2	16	runs
 minimax-m3.1-flash	vllm	h200	ib-400g	pd	2	16	runs			
 minimax-m3.1-flash	vllm	h200	roce-400g	agg	2	16	runs			
 minimax-m3.1-flash	vllm	h200	roce-400g	pd	2	16	runs			
-minimax-m3	sglang	b200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3	sglang	b200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3	sglang	b200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3	sglang	b200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3	sglang	b300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3	sglang	b300	ib-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3	sglang	b300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3	sglang	b300	roce-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3	sglang	gb200-nvl72	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3	sglang	gb200-nvl72	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3	sglang	gb300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3	sglang	gb300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3	sglang	h100	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3	sglang	h100	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3	sglang	h100	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3	sglang	h100	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-minimax-m3	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MiniMaxM3SparseForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
+minimax-m3	sglang	b200	ib-400g	agg	8	0	runs			
+minimax-m3	sglang	b200	ib-400g	pd	8	0	runs			
+minimax-m3	sglang	b200	roce-400g	agg	8	0	runs			
+minimax-m3	sglang	b200	roce-400g	pd	8	0	runs			
+minimax-m3	sglang	b300	ib-800g	agg	4	0	runs			
+minimax-m3	sglang	b300	ib-800g	pd	4	0	runs			
+minimax-m3	sglang	b300	roce-800g	agg	4	0	runs			
+minimax-m3	sglang	b300	roce-800g	pd	4	0	runs			
+minimax-m3	sglang	gb200-nvl72	ib-400g	agg	8	0	runs			
+minimax-m3	sglang	gb200-nvl72	ib-400g	pd	8	0	runs			
+minimax-m3	sglang	gb200-nvl72	roce-400g	agg	8	0	runs			
+minimax-m3	sglang	gb200-nvl72	roce-400g	pd	8	0	runs			
+minimax-m3	sglang	gb300	ib-800g	agg	4	0	runs			
+minimax-m3	sglang	gb300	roce-800g	agg	4	0	runs			
+minimax-m3	sglang	h100	ib-400g	agg	16	0	runs			
+minimax-m3	sglang	h100	ib-400g	pd	16	0	runs			
+minimax-m3	sglang	h100	roce-400g	agg	16	0	runs			
+minimax-m3	sglang	h100	roce-400g	pd	16	0	runs			
+minimax-m3	sglang	h200	ib-400g	agg	8	0	runs			
+minimax-m3	sglang	h200	ib-400g	pd	8	0	runs			
+minimax-m3	sglang	h200	roce-400g	agg	8	0	runs			
+minimax-m3	sglang	h200	roce-400g	pd	8	0	runs			
 minimax-m3	vllm	b200	ib-400g	agg	8	16	runs			
 minimax-m3	vllm	b200	ib-400g	pd	8	16	runs			
 minimax-m3	vllm	b200	roce-400g	agg	8	16	runs			
@@ -3101,30 +3095,26 @@ mixtral-8x7b-v0.1	vllm	h100	ib-400g	agg	2	16	runs
 mixtral-8x7b-v0.1	vllm	h100	ib-400g	pd	2	16	runs			
 mixtral-8x7b-v0.1	vllm	h100	roce-400g	agg	2	16	runs			
 mixtral-8x7b-v0.1	vllm	h100	roce-400g	pd	2	16	runs			
-muse-spark-open-816b-a42b-nvfp4	sglang	b200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b-nvfp4	sglang	b200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b-nvfp4	sglang	b200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b-nvfp4	sglang	b200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b-nvfp4	sglang	b300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b-nvfp4	sglang	b300	ib-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b-nvfp4	sglang	b300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b-nvfp4	sglang	b300	roce-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b-nvfp4	sglang	gb200-nvl72	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b-nvfp4	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b-nvfp4	sglang	gb200-nvl72	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b-nvfp4	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b-nvfp4	sglang	gb300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b-nvfp4	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b-nvfp4	sglang	gb300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b-nvfp4	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b-nvfp4	sglang	h100	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b-nvfp4	sglang	h100	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b-nvfp4	sglang	h100	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b-nvfp4	sglang	h100	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b-nvfp4	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b-nvfp4	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b-nvfp4	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b-nvfp4	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
+muse-spark-open-816b-a42b-nvfp4	sglang	b200	ib-400g	agg	4	0	runs			
+muse-spark-open-816b-a42b-nvfp4	sglang	b200	ib-400g	pd	4	0	runs			
+muse-spark-open-816b-a42b-nvfp4	sglang	b200	roce-400g	agg	4	0	runs			
+muse-spark-open-816b-a42b-nvfp4	sglang	b200	roce-400g	pd	4	0	runs			
+muse-spark-open-816b-a42b-nvfp4	sglang	b300	ib-800g	agg	4	0	runs			
+muse-spark-open-816b-a42b-nvfp4	sglang	b300	ib-800g	pd	4	0	runs			
+muse-spark-open-816b-a42b-nvfp4	sglang	b300	roce-800g	agg	4	0	runs			
+muse-spark-open-816b-a42b-nvfp4	sglang	b300	roce-800g	pd	4	0	runs			
+muse-spark-open-816b-a42b-nvfp4	sglang	gb200-nvl72	ib-400g	agg	4	0	runs			
+muse-spark-open-816b-a42b-nvfp4	sglang	gb200-nvl72	roce-400g	agg	4	0	runs			
+muse-spark-open-816b-a42b-nvfp4	sglang	gb300	ib-800g	agg	4	0	runs			
+muse-spark-open-816b-a42b-nvfp4	sglang	gb300	roce-800g	agg	4	0	runs			
+muse-spark-open-816b-a42b-nvfp4	sglang	h100	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=marlin on  experts on compute capability 9.0 is not lowered (inference-sim/inference-sim#2344)
+muse-spark-open-816b-a42b-nvfp4	sglang	h100	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=marlin on  experts on compute capability 9.0 is not lowered (inference-sim/inference-sim#2344)
+muse-spark-open-816b-a42b-nvfp4	sglang	h100	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=marlin on  experts on compute capability 9.0 is not lowered (inference-sim/inference-sim#2344)
+muse-spark-open-816b-a42b-nvfp4	sglang	h100	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=marlin on  experts on compute capability 9.0 is not lowered (inference-sim/inference-sim#2344)
+muse-spark-open-816b-a42b-nvfp4	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=marlin on  experts on compute capability 9.0 is not lowered (inference-sim/inference-sim#2344)
+muse-spark-open-816b-a42b-nvfp4	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=marlin on  experts on compute capability 9.0 is not lowered (inference-sim/inference-sim#2344)
+muse-spark-open-816b-a42b-nvfp4	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=marlin on  experts on compute capability 9.0 is not lowered (inference-sim/inference-sim#2344)
+muse-spark-open-816b-a42b-nvfp4	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=marlin on  experts on compute capability 9.0 is not lowered (inference-sim/inference-sim#2344)
 muse-spark-open-816b-a42b-nvfp4	vllm	b200	ib-400g	agg	4	16	runs			
 muse-spark-open-816b-a42b-nvfp4	vllm	b200	ib-400g	pd	4	16	runs			
 muse-spark-open-816b-a42b-nvfp4	vllm	b200	roce-400g	agg	4	16	runs			
@@ -3145,30 +3135,30 @@ muse-spark-open-816b-a42b-nvfp4	vllm	h200	ib-400g	agg	8	16	runs
 muse-spark-open-816b-a42b-nvfp4	vllm	h200	ib-400g	pd	8	16	runs			
 muse-spark-open-816b-a42b-nvfp4	vllm	h200	roce-400g	agg	8	16	runs			
 muse-spark-open-816b-a42b-nvfp4	vllm	h200	roce-400g	pd	8	16	runs			
-muse-spark-open-816b-a42b	sglang	b200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b	sglang	b200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b	sglang	b200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b	sglang	b200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b	sglang	b300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b	sglang	b300	ib-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b	sglang	b300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b	sglang	b300	roce-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b	sglang	gb200-nvl72	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b	sglang	gb200-nvl72	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b	sglang	gb300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b	sglang	gb300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b	sglang	h100	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b	sglang	h100	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b	sglang	h100	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b	sglang	h100	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-muse-spark-open-816b-a42b	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
+muse-spark-open-816b-a42b	sglang	b200	ib-400g	agg	16	0	runs			
+muse-spark-open-816b-a42b	sglang	b200	ib-400g	pd	16	0	runs			
+muse-spark-open-816b-a42b	sglang	b200	roce-400g	agg	16	0	runs			
+muse-spark-open-816b-a42b	sglang	b200	roce-400g	pd	16	0	runs			
+muse-spark-open-816b-a42b	sglang	b300	ib-800g	agg	8	0	runs			
+muse-spark-open-816b-a42b	sglang	b300	ib-800g	pd	8	0	runs			
+muse-spark-open-816b-a42b	sglang	b300	roce-800g	agg	8	0	runs			
+muse-spark-open-816b-a42b	sglang	b300	roce-800g	pd	8	0	runs			
+muse-spark-open-816b-a42b	sglang	gb200-nvl72	ib-400g	agg	16	0	runs			
+muse-spark-open-816b-a42b	sglang	gb200-nvl72	ib-400g	pd	16	0	runs			
+muse-spark-open-816b-a42b	sglang	gb200-nvl72	roce-400g	agg	16	0	runs			
+muse-spark-open-816b-a42b	sglang	gb200-nvl72	roce-400g	pd	16	0	runs			
+muse-spark-open-816b-a42b	sglang	gb300	ib-800g	agg	8	0	runs			
+muse-spark-open-816b-a42b	sglang	gb300	ib-800g	pd	8	0	runs			
+muse-spark-open-816b-a42b	sglang	gb300	roce-800g	agg	8	0	runs			
+muse-spark-open-816b-a42b	sglang	gb300	roce-800g	pd	8	0	runs			
+muse-spark-open-816b-a42b	sglang	h100	ib-400g	agg	64	0	refused	kv_heads_not_divisible		engine sglang 1.0.0+c4af57ff93f3: tensor parallelism 64 does not divide the 16 KV heads of layer_kinds[0].nodes[3], whose projection cannot replicate a head across ranks, so vLLM refuses the layer when it builds it (n_kv % tp == 0)
+muse-spark-open-816b-a42b	sglang	h100	ib-400g	pd	64	0	refused	kv_heads_not_divisible		engine sglang 1.0.0+c4af57ff93f3: tensor parallelism 64 does not divide the 16 KV heads of layer_kinds[0].nodes[3], whose projection cannot replicate a head across ranks, so vLLM refuses the layer when it builds it (n_kv % tp == 0)
+muse-spark-open-816b-a42b	sglang	h100	roce-400g	agg	64	0	refused	kv_heads_not_divisible		engine sglang 1.0.0+c4af57ff93f3: tensor parallelism 64 does not divide the 16 KV heads of layer_kinds[0].nodes[3], whose projection cannot replicate a head across ranks, so vLLM refuses the layer when it builds it (n_kv % tp == 0)
+muse-spark-open-816b-a42b	sglang	h100	roce-400g	pd	64	0	refused	kv_heads_not_divisible		engine sglang 1.0.0+c4af57ff93f3: tensor parallelism 64 does not divide the 16 KV heads of layer_kinds[0].nodes[3], whose projection cannot replicate a head across ranks, so vLLM refuses the layer when it builds it (n_kv % tp == 0)
+muse-spark-open-816b-a42b	sglang	h200	ib-400g	agg	16	0	runs			
+muse-spark-open-816b-a42b	sglang	h200	ib-400g	pd	16	0	runs			
+muse-spark-open-816b-a42b	sglang	h200	roce-400g	agg	16	0	runs			
+muse-spark-open-816b-a42b	sglang	h200	roce-400g	pd	16	0	runs			
 muse-spark-open-816b-a42b	vllm	b200	ib-400g	agg	16	16	runs			
 muse-spark-open-816b-a42b	vllm	b200	ib-400g	pd	16	16	runs			
 muse-spark-open-816b-a42b	vllm	b200	roce-400g	agg	16	16	runs			
@@ -3785,30 +3775,22 @@ qwen3.8-27b	sglang	h100	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/
 qwen3.8-27b	sglang	h100	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
 qwen3.8-27b	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
 qwen3.8-27b	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
-qwen3.8-flash-next-fp8	sglang	b200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-fp8	sglang	b200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-fp8	sglang	b200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-fp8	sglang	b200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-fp8	sglang	b300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-fp8	sglang	b300	ib-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-fp8	sglang	b300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-fp8	sglang	b300	roce-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-fp8	sglang	gb200-nvl72	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-fp8	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-fp8	sglang	gb200-nvl72	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-fp8	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-fp8	sglang	gb300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-fp8	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-fp8	sglang	gb300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-fp8	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-fp8	sglang	h100	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-fp8	sglang	h100	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-fp8	sglang	h100	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-fp8	sglang	h100	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-fp8	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-fp8	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-fp8	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-fp8	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
+qwen3.8-flash-next-fp8	sglang	b200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-fp8	sglang	b200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-fp8	sglang	b300	ib-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-fp8	sglang	b300	roce-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-fp8	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-fp8	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-fp8	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-fp8	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-fp8	sglang	h100	ib-400g	agg	2	0	runs			
+qwen3.8-flash-next-fp8	sglang	h100	ib-400g	pd	2	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-fp8	sglang	h100	roce-400g	agg	2	0	runs			
+qwen3.8-flash-next-fp8	sglang	h100	roce-400g	pd	2	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-fp8	sglang	h200	ib-400g	agg	2	0	runs			
+qwen3.8-flash-next-fp8	sglang	h200	ib-400g	pd	2	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-fp8	sglang	h200	roce-400g	agg	2	0	runs			
+qwen3.8-flash-next-fp8	sglang	h200	roce-400g	pd	2	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
 qwen3.8-flash-next-fp8	vllm	b200	ib-400g	pd	1	16	refused	sglang_not_lowered	inference-sim/inference-sim#2650	the scenario's prefill pool: prefill pool: Qwen4ExpForConditionalGeneration: a KV connector: the QWEN4_EXP_QSA_TRITON backend reports supports_kv_connector False (qsa.py:408-410@3b3ffc97) (inference-sim/inference-sim#2650)
 qwen3.8-flash-next-fp8	vllm	b200	roce-400g	pd	1	16	refused	sglang_not_lowered	inference-sim/inference-sim#2650	the scenario's prefill pool: prefill pool: Qwen4ExpForConditionalGeneration: a KV connector: the QWEN4_EXP_QSA_TRITON backend reports supports_kv_connector False (qsa.py:408-410@3b3ffc97) (inference-sim/inference-sim#2650)
 qwen3.8-flash-next-fp8	vllm	b300	ib-800g	pd	1	16	refused	sglang_not_lowered	inference-sim/inference-sim#2650	the scenario's prefill pool: prefill pool: Qwen4ExpForConditionalGeneration: a KV connector: the QWEN4_EXP_QSA_TRITON backend reports supports_kv_connector False (qsa.py:408-410@3b3ffc97) (inference-sim/inference-sim#2650)
@@ -3825,30 +3807,22 @@ qwen3.8-flash-next-fp8	vllm	h200	ib-400g	agg	2	16	runs
 qwen3.8-flash-next-fp8	vllm	h200	ib-400g	pd	2	16	refused	sglang_not_lowered	inference-sim/inference-sim#2650	the scenario's prefill pool: prefill pool: Qwen4ExpForConditionalGeneration: a KV connector: the QWEN4_EXP_QSA_TRITON backend reports supports_kv_connector False (qsa.py:408-410@3b3ffc97) (inference-sim/inference-sim#2650)
 qwen3.8-flash-next-fp8	vllm	h200	roce-400g	agg	2	16	runs			
 qwen3.8-flash-next-fp8	vllm	h200	roce-400g	pd	2	16	refused	sglang_not_lowered	inference-sim/inference-sim#2650	the scenario's prefill pool: prefill pool: Qwen4ExpForConditionalGeneration: a KV connector: the QWEN4_EXP_QSA_TRITON backend reports supports_kv_connector False (qsa.py:408-410@3b3ffc97) (inference-sim/inference-sim#2650)
-qwen3.8-flash-next-nvfp4-radixark	sglang	b200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4-radixark	sglang	b200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4-radixark	sglang	b200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4-radixark	sglang	b200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4-radixark	sglang	b300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4-radixark	sglang	b300	ib-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4-radixark	sglang	b300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4-radixark	sglang	b300	roce-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4-radixark	sglang	gb200-nvl72	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4-radixark	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4-radixark	sglang	gb200-nvl72	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4-radixark	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4-radixark	sglang	gb300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4-radixark	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4-radixark	sglang	gb300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4-radixark	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4-radixark	sglang	h100	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4-radixark	sglang	h100	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4-radixark	sglang	h100	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4-radixark	sglang	h100	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4-radixark	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4-radixark	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4-radixark	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4-radixark	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
+qwen3.8-flash-next-nvfp4-radixark	sglang	b200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-nvfp4-radixark	sglang	b200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-nvfp4-radixark	sglang	b300	ib-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-nvfp4-radixark	sglang	b300	roce-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-nvfp4-radixark	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-nvfp4-radixark	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-nvfp4-radixark	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-nvfp4-radixark	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-nvfp4-radixark	sglang	h100	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+qwen3.8-flash-next-nvfp4-radixark	sglang	h100	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+qwen3.8-flash-next-nvfp4-radixark	sglang	h100	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+qwen3.8-flash-next-nvfp4-radixark	sglang	h100	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+qwen3.8-flash-next-nvfp4-radixark	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+qwen3.8-flash-next-nvfp4-radixark	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+qwen3.8-flash-next-nvfp4-radixark	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+qwen3.8-flash-next-nvfp4-radixark	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
 qwen3.8-flash-next-nvfp4-radixark	vllm	b200	ib-400g	pd	1	16	refused	sglang_not_lowered	inference-sim/inference-sim#2650	the scenario's prefill pool: prefill pool: Qwen4ExpForConditionalGeneration: a KV connector: the QWEN4_EXP_QSA_TRITON backend reports supports_kv_connector False (qsa.py:408-410@3b3ffc97) (inference-sim/inference-sim#2650)
 qwen3.8-flash-next-nvfp4-radixark	vllm	b200	roce-400g	pd	1	16	refused	sglang_not_lowered	inference-sim/inference-sim#2650	the scenario's prefill pool: prefill pool: Qwen4ExpForConditionalGeneration: a KV connector: the QWEN4_EXP_QSA_TRITON backend reports supports_kv_connector False (qsa.py:408-410@3b3ffc97) (inference-sim/inference-sim#2650)
 qwen3.8-flash-next-nvfp4-radixark	vllm	b300	ib-800g	pd	1	16	refused	sglang_not_lowered	inference-sim/inference-sim#2650	the scenario's prefill pool: prefill pool: Qwen4ExpForConditionalGeneration: a KV connector: the QWEN4_EXP_QSA_TRITON backend reports supports_kv_connector False (qsa.py:408-410@3b3ffc97) (inference-sim/inference-sim#2650)
@@ -3863,30 +3837,22 @@ qwen3.8-flash-next-nvfp4-radixark	vllm	h100	roce-400g	agg	2	16	runs
 qwen3.8-flash-next-nvfp4-radixark	vllm	h100	roce-400g	pd	2	16	refused	sglang_not_lowered	inference-sim/inference-sim#2650	the scenario's prefill pool: prefill pool: Qwen4ExpForConditionalGeneration: a KV connector: the QWEN4_EXP_QSA_TRITON backend reports supports_kv_connector False (qsa.py:408-410@3b3ffc97) (inference-sim/inference-sim#2650)
 qwen3.8-flash-next-nvfp4-radixark	vllm	h200	ib-400g	pd	1	16	refused	sglang_not_lowered	inference-sim/inference-sim#2650	the scenario's prefill pool: prefill pool: Qwen4ExpForConditionalGeneration: a KV connector: the QWEN4_EXP_QSA_TRITON backend reports supports_kv_connector False (qsa.py:408-410@3b3ffc97) (inference-sim/inference-sim#2650)
 qwen3.8-flash-next-nvfp4-radixark	vllm	h200	roce-400g	pd	1	16	refused	sglang_not_lowered	inference-sim/inference-sim#2650	the scenario's prefill pool: prefill pool: Qwen4ExpForConditionalGeneration: a KV connector: the QWEN4_EXP_QSA_TRITON backend reports supports_kv_connector False (qsa.py:408-410@3b3ffc97) (inference-sim/inference-sim#2650)
-qwen3.8-flash-next-nvfp4	sglang	b200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4	sglang	b200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4	sglang	b200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4	sglang	b200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4	sglang	b300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4	sglang	b300	ib-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4	sglang	b300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4	sglang	b300	roce-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4	sglang	gb200-nvl72	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4	sglang	gb200-nvl72	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4	sglang	gb300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4	sglang	gb300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4	sglang	h100	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4	sglang	h100	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4	sglang	h100	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4	sglang	h100	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next-nvfp4	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
+qwen3.8-flash-next-nvfp4	sglang	b200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-nvfp4	sglang	b200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-nvfp4	sglang	b300	ib-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-nvfp4	sglang	b300	roce-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-nvfp4	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-nvfp4	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-nvfp4	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-nvfp4	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next-nvfp4	sglang	h100	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+qwen3.8-flash-next-nvfp4	sglang	h100	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+qwen3.8-flash-next-nvfp4	sglang	h100	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+qwen3.8-flash-next-nvfp4	sglang	h100	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+qwen3.8-flash-next-nvfp4	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+qwen3.8-flash-next-nvfp4	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+qwen3.8-flash-next-nvfp4	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+qwen3.8-flash-next-nvfp4	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
 qwen3.8-flash-next-nvfp4	vllm	b200	ib-400g	pd	1	16	refused	sglang_not_lowered	inference-sim/inference-sim#2650	the scenario's prefill pool: prefill pool: Qwen4ExpForConditionalGeneration: a KV connector: the QWEN4_EXP_QSA_TRITON backend reports supports_kv_connector False (qsa.py:408-410@3b3ffc97) (inference-sim/inference-sim#2650)
 qwen3.8-flash-next-nvfp4	vllm	b200	roce-400g	pd	1	16	refused	sglang_not_lowered	inference-sim/inference-sim#2650	the scenario's prefill pool: prefill pool: Qwen4ExpForConditionalGeneration: a KV connector: the QWEN4_EXP_QSA_TRITON backend reports supports_kv_connector False (qsa.py:408-410@3b3ffc97) (inference-sim/inference-sim#2650)
 qwen3.8-flash-next-nvfp4	vllm	b300	ib-800g	pd	1	16	refused	sglang_not_lowered	inference-sim/inference-sim#2650	the scenario's prefill pool: prefill pool: Qwen4ExpForConditionalGeneration: a KV connector: the QWEN4_EXP_QSA_TRITON backend reports supports_kv_connector False (qsa.py:408-410@3b3ffc97) (inference-sim/inference-sim#2650)
@@ -3901,30 +3867,30 @@ qwen3.8-flash-next-nvfp4	vllm	h100	roce-400g	agg	2	16	runs
 qwen3.8-flash-next-nvfp4	vllm	h100	roce-400g	pd	2	16	refused	sglang_not_lowered	inference-sim/inference-sim#2650	the scenario's prefill pool: prefill pool: Qwen4ExpForConditionalGeneration: a KV connector: the QWEN4_EXP_QSA_TRITON backend reports supports_kv_connector False (qsa.py:408-410@3b3ffc97) (inference-sim/inference-sim#2650)
 qwen3.8-flash-next-nvfp4	vllm	h200	ib-400g	pd	1	16	refused	sglang_not_lowered	inference-sim/inference-sim#2650	the scenario's prefill pool: prefill pool: Qwen4ExpForConditionalGeneration: a KV connector: the QWEN4_EXP_QSA_TRITON backend reports supports_kv_connector False (qsa.py:408-410@3b3ffc97) (inference-sim/inference-sim#2650)
 qwen3.8-flash-next-nvfp4	vllm	h200	roce-400g	pd	1	16	refused	sglang_not_lowered	inference-sim/inference-sim#2650	the scenario's prefill pool: prefill pool: Qwen4ExpForConditionalGeneration: a KV connector: the QWEN4_EXP_QSA_TRITON backend reports supports_kv_connector False (qsa.py:408-410@3b3ffc97) (inference-sim/inference-sim#2650)
-qwen3.8-flash-next	sglang	b200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next	sglang	b200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next	sglang	b200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next	sglang	b200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next	sglang	b300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next	sglang	b300	ib-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next	sglang	b300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next	sglang	b300	roce-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next	sglang	gb200-nvl72	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next	sglang	gb200-nvl72	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next	sglang	gb300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next	sglang	gb300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next	sglang	h100	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next	sglang	h100	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next	sglang	h100	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next	sglang	h100	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-qwen3.8-flash-next	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Qwen4ExpForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
+qwen3.8-flash-next	sglang	b200	ib-400g	agg	2	0	runs			
+qwen3.8-flash-next	sglang	b200	ib-400g	pd	2	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next	sglang	b200	roce-400g	agg	2	0	runs			
+qwen3.8-flash-next	sglang	b200	roce-400g	pd	2	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next	sglang	b300	ib-800g	agg	2	0	runs			
+qwen3.8-flash-next	sglang	b300	ib-800g	pd	2	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next	sglang	b300	roce-800g	agg	2	0	runs			
+qwen3.8-flash-next	sglang	b300	roce-800g	pd	2	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next	sglang	gb200-nvl72	ib-400g	agg	2	0	runs			
+qwen3.8-flash-next	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next	sglang	gb200-nvl72	roce-400g	agg	2	0	runs			
+qwen3.8-flash-next	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next	sglang	gb300	ib-800g	agg	2	0	runs			
+qwen3.8-flash-next	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next	sglang	gb300	roce-800g	agg	2	0	runs			
+qwen3.8-flash-next	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next	sglang	h100	ib-400g	agg	4	0	runs			
+qwen3.8-flash-next	sglang	h100	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next	sglang	h100	roce-400g	agg	4	0	runs			
+qwen3.8-flash-next	sglang	h100	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next	sglang	h200	ib-400g	agg	4	0	runs			
+qwen3.8-flash-next	sglang	h200	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+qwen3.8-flash-next	sglang	h200	roce-400g	agg	4	0	runs			
+qwen3.8-flash-next	sglang	h200	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
 qwen3.8-flash-next	vllm	b200	ib-400g	agg	2	16	runs			
 qwen3.8-flash-next	vllm	b200	ib-400g	pd	2	16	refused	sglang_not_lowered	inference-sim/inference-sim#2650	the scenario's prefill pool: prefill pool: Qwen4ExpForConditionalGeneration: a KV connector: the QWEN4_EXP_QSA_TRITON backend reports supports_kv_connector False (qsa.py:408-410@3b3ffc97) (inference-sim/inference-sim#2650)
 qwen3.8-flash-next	vllm	b200	roce-400g	agg	2	16	runs			

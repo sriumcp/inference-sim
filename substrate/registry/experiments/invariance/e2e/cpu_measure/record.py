@@ -65,7 +65,7 @@ def main(argv):
         for m in models:
             card, graph = (os.path.join(folder(m), n) for n in ('model.yaml', 'graph.yaml'))
             text = with_expert_use(open(card).read(), use)
-            derived = derive_graph.dump(derive_graph.state_expert_use(yaml.safe_load(open(graph)), yaml.safe_load(text)))
+            derived = derive_graph.dump(derive_graph.state_routing_spread(yaml.safe_load(open(graph)), use['routing_spread'], m))
             open(card, 'w').write(text)
             open(graph, 'w').write(derived)
             print(f"{m}: routing_spread {use['routing_spread']}")

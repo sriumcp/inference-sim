@@ -95,10 +95,7 @@ func (k *Kernel) liftDraft(c *resolve.Coefficients, inferred func(price.PlannedL
 			}
 			per := inferred(l)
 			kv[i].inferred = per
-			for _, t := range k.cacheTerms(layerCaches(l), l.Count, -1) {
-				t.draft = true
-				k.caches = append(k.caches, t)
-			}
+			k.caches = append(k.caches, k.cacheTerms(layerCaches(l), l.Count, -1, true)...)
 			if len(l.AttnCaches) > 0 {
 				kv[i].stated = true
 				continue
@@ -149,7 +146,7 @@ func (k *Kernel) liftDraftPasses(d *price.DraftPlan, drafter string) error {
 		words       string
 	}
 	need := []stated{{"DraftPassRequests", string(k.statedPassRequests), k.statedPassRequests.Valid(),
-		string(plan.PassRequestsSampling) + " or " + string(plan.PassRequestsAll)}}
+		string(plan.PassRequestsSampling) + ", " + string(plan.PassRequestsVerifying) + " or " + string(plan.PassRequestsAll)}}
 	// A parallel-block drafter's target-wide work is its context stack, so it has no first pass
 	// over the scheduled tokens to state; for which requests its query pass runs it does.
 	if d.Drafting == model.DraftingAutoregressive {
@@ -168,7 +165,6 @@ func (k *Kernel) liftDraftPasses(d *price.DraftPlan, drafter string) error {
 		}
 	}
 	k.draftFirstPass = d.Drafting == model.DraftingAutoregressive && k.statedFirstPassRows == plan.FirstPassScheduled
-	k.draftAllRequests = k.statedPassRequests == plan.PassRequestsAll
 	return nil
 }
 
@@ -190,11 +186,12 @@ func (k *Kernel) priceDraft(b kernel.Batch, s *stepShape,
 	// The requests the head and the passes after the first run for. Where the engine says they
 	// run for every request (PassRequests all, as vLLM's propose does), a request still in the
 	// middle of its prompt is among them. Where it says only the sampling requests draft, a
-	// chunk that leaves prompt to go samples nothing and is left out.
+	// chunk that leaves prompt to go samples nothing and is left out; where it says only the
+	// verifying ones, so is a chunk that finishes its prompt.
 	var drafting []kernel.ReqShape
 	for _, r := range b.Reqs {
 		ctx := r.Computed + r.Scheduled
-		if ctx <= 0 || (!k.draftAllRequests && r.PromptLen > 0 && ctx < r.PromptLen) {
+		if !k.statedPassRequests.Drafts(r.Computed, r.Scheduled, r.PromptLen) {
 			continue
 		}
 		drafting = append(drafting, kernel.ReqShape{Computed: ctx, PromptLen: ctx})

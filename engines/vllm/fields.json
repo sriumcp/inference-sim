@@ -8149,7 +8149,8 @@
       "name": "additional_config",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "additional_config"
       },
       "status": "not_modelled",
       "evidence": {
@@ -12136,11 +12137,12 @@
       "name": "engram_config.embedding_across_dp",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "engram_config.embedding_across_dp"
       },
-      "status": "inert_unproven",
+      "status": "not_modelled",
       "evidence": {
-        "note": "accuracy-dashboard orchestrator/vllm_arg_policy.yaml marks it inert; no inertness proof yet (VLM-3, due in M2). Policy note: Sizes a process group DeepSeek-V4.1's Engram path doesn't use at v0.31.0 (blis-schemas EngramConfig)."
+        "issue": "inference-sim/inference-sim#2626"
       },
       "estimation": {
         "rule": "leave_unset"
@@ -16657,7 +16659,8 @@
       "name": "sparse_indexer_topk_backend",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "sparse_indexer_topk_backend"
       },
       "status": "not_modelled",
       "evidence": {

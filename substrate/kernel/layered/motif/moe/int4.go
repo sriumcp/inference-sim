@@ -24,8 +24,9 @@ const KernelGroupedTopk facts.KernelID = 39
 const FlagScaleG32 uint32 = 1 << 12
 
 // FlagActFP8 states a grouped GEMM's activations as block FP8: e4m3 with one fp32 scale per 128
-// elements of a row, quantized ahead of the GEMM (Humming's W4A8, kFp8Dynamic128Sym). Unset: bf16.
-const FlagActFP8 uint32 = 1 << 14
+// elements of a row, quantized ahead of the GEMM (Humming's W4A8, kFp8Dynamic128Sym). Unset: bf16. Its bit is
+// none of EPFlags', which a grouped GEMM states beside it.
+const FlagActFP8 uint32 = 1 << 19
 
 // FlagGroupedTopk marks a routing problem whose router is the grouped top-k (DeepSeek-V3 routing:
 // use_grouped_topk), not topk_softmax; Layer 4 reads it.
@@ -34,6 +35,7 @@ const FlagGroupedTopk uint32 = 1 << 13
 const (
 	int4Group32      = 32
 	int4ScaleBits    = 16
+	mxfp8Group       = 32
 	groupedThreads   = 256
 	groupedOpsPerExp = 4 // CUDA-core operations per logit besides the k selection passes
 )
@@ -50,6 +52,11 @@ func marlinWeight(s *motif.Shape) (num, den, ccNum, ccDen int64, err error) {
 			return 0, 0, 0, 0, fmt.Errorf("marlin: an int4 weight states no scale group")
 		}
 		return int64(s.In.Bits())*int4Group32 + int4ScaleBits, 8 * int4Group32, 7, 2, nil
+	case plan.DtypeFP8:
+		if s.Flags&FlagMicroscaled == 0 {
+			return 0, 0, 0, 0, fmt.Errorf("marlin: an fp8 weight is lowered with microscaling scales only")
+		}
+		return mxfp8Group + 1, mxfp8Group, 1, 1, nil // e4m3 and an e8m0 scale per 32; its work is the issued instructions alone
 	}
 	return 0, 0, 0, 0, fmt.Errorf("marlin: weight type %q has no lowering", s.In)
 }

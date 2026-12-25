@@ -618,6 +618,13 @@ jobs:
             packages: "./internal/fastpath ./internal/layeredfast ./sim/score"
             timeout: "30m"
             flag: cmd
+          # The speed guard: representative runs on both pricing cores may do no more work than
+          # testdata/speedguard/limits.yaml says (statements executed, memory asked for; counts,
+          # not times). speed.yml times the same runs against the base revision.
+          - name: "speed guard"
+            packages: "./internal/speedguard/..."
+            timeout: "10m"
+            flag: cmd
           # The checks that read the whole tree (design §3.4): the import graph
           # against Table 1, the X7 path references, no nested go.mod, and the module zip size
           # (SUB-13). Any change runs it. A new entry, so no existing required name moves.
@@ -2277,7 +2284,7 @@ jobs:
         ./engines/vllm ./engines/vllm/internal/substratedata ./engines/vllm/core/vllm ./engines/vllm/core/sched
         ./engines/vllm/core/engine ./engines/vllm/vllmengine ./engines/vllm/core/kvtransfer
         ./engines/vllm/core/connector/... ./engines/vllm/core/kernelmodel ./engines/vllm/core/kv
-        ./engines/vllm/core/lowering
+        ./engines/vllm/core/lowering ./engines/vllm/kernels/moe
       # Import paths of packages with concurrency primitives that run without -race, space
       # separated, each with its reason stated here. None today.
       EXCLUDED: ""
@@ -2310,7 +2317,7 @@ jobs:
           shard=""
           case "$LEG" in
             core)
-              pkgs="./engines/vllm ./engines/vllm/internal/substratedata ./engines/vllm/core/vllm ./engines/vllm/core/sched ./engines/vllm/core/engine ./engines/vllm/core/kvtransfer ./engines/vllm/core/connector/... ./engines/vllm/core/kv ./engines/vllm/core/lowering" ;;
+              pkgs="./engines/vllm ./engines/vllm/internal/substratedata ./engines/vllm/core/vllm ./engines/vllm/core/sched ./engines/vllm/core/engine ./engines/vllm/core/kvtransfer ./engines/vllm/core/connector/... ./engines/vllm/core/kv ./engines/vllm/core/lowering ./engines/vllm/kernels/moe" ;;
             vllmengine-[1-5])
               pkgs="./engines/vllm/vllmengine"
               shard="${LEG#vllmengine-}" ;;

@@ -70,6 +70,9 @@ type ModelFacts struct {
 	HiddenSize                        *int    `json:"hidden_size"`
 	IsFP4Experts                      bool    `json:"is_fp4_experts"`
 	HasNVFP4MoEMeta                   bool    `json:"has_nvfp4_moe_meta"`
+	// MXFP8NamesNVFP4Experts is an mxfp8 quantization_config whose moe_quant_algo and moe_quant_format name packed
+	// NVFP4 experts (_resolve_quant_method, model_overrides/minimax_m3.py:22-38@c4af57ff).
+	MXFP8NamesNVFP4Experts bool `json:"mxfp8_names_nvfp4_experts"`
 	// HasFP8WeightsInCheckpoint is has_fp8_weights_in_checkpoint(model_path): whether the first
 	// expert tensor of the checkpoint's safetensors header is float8_e4m3fn (utils/common.py).
 	HasFP8WeightsInCheckpoint bool `json:"has_fp8_weights_in_checkpoint"`
@@ -91,6 +94,18 @@ type ModelFacts struct {
 	ModelQuantization *string `json:"model_quantization"`
 	QuantAlgo         *string `json:"quant_algo"`
 	MlpHiddenAct      *string `json:"mlp_hidden_act"`
+	// DTypeBF16 is ModelConfig.dtype == torch.bfloat16 (the checkpoint's own dtype with no
+	// --dtype stated); HasQSAProfile is parse_qsa_profile(hf_config) is not None (the checkpoint's
+	// text configuration states the compressed indexer, layers/attention/qsa/config.py). The
+	// oracle's recording of a case predates these two facts: the config tests read them from
+	// testdata/extra_model_facts.json, which the checkpoints' own configurations give.
+	DTypeBF16     bool `json:"model_dtype_bf16"`
+	HasQSAProfile bool `json:"has_qsa_profile"`
+	// BundlesDSpark is checkpoint_bundles_dspark_draft(hf_config) (speculative/dspark_components/dspark_config.py:
+	// 186-204@c4af57ff): the target checkpoint carries a DSpark drafter; DSparkGamma is that drafter's block size,
+	// nil where the checkpoint bundles none.
+	BundlesDSpark bool `json:"bundles_dspark"`
+	DSparkGamma   *int `json:"dspark_gamma"`
 }
 
 func (m ModelFacts) useMLA() bool { return m.AttentionArch == "MLA" }
@@ -331,12 +346,13 @@ func (r *resolver) run() {
 	r.handleHicacheRatioDefault()
 	// handle_offload_compatibility, the validate_* steps, handle_aux_hidden_state_capture,
 	// validate_prefill_cp_platform, handle_hardware_runtime_validation, handle_model_source_paths,
-	// apply_muse_spark_env_defaults, handle_multimodal, handle_ssl_validation and
+	// handle_multimodal, handle_ssl_validation and
 	// handle_asr_validation: no change here.
 	r.handleGrpcArgs()
 	r.handleMissingDefaultValues()
 	// handle_expert_pack: no change here.
 	r.handlePDDisaggregation()
+	r.applyMuseSparkLaunchDefaults()
 	// validate_prefill_only_disable_kv_cache_args: no change here.
 	r.handleDecodeContextParallelism()
 	// apply_inkling_prefill_cuda_graph_default, apply_muse_glimmer_prefill_cuda_graph_max_bs_default
@@ -351,7 +367,8 @@ func (r *resolver) run() {
 	// handle_deterministic_inference, handle_nvfp4_prefill_kv_dequant_dtype: no change here.
 	r.handleAttentionBackendCompatibility()
 	r.disablePrefillCudaGraphForDeepseekTrtllmMla()
-	// handle_mamba_backend, handle_int8_mamba_checkpoint, handle_linear_attn_backend,
+	// handle_mamba_backend, handle_int8_mamba_checkpoint: no change here.
+	r.handleReplaySSMSpec()
 	// handle_kv4_compatibility, handle_mxfp8_kv_cache_compatibility: no change here.
 	r.pageSizeDefault()
 	// handle_amd_specifics, handle_nccl_pre_warm: no change here.
@@ -369,7 +386,8 @@ func (r *resolver) run() {
 	r.pipelineParallelOverlapDisable()
 	r.handleSpeculativeDecoding()
 	r.resolveBoundaryReduction()
-	// handle_layernorm_sp and the token-budget validations: no change here.
+	r.handleLayernormSp()
+	// the token-budget validations of the other architectures: no change here.
 	r.handleLoadFormat()
 	r.handleEncoderDisaggregation()
 	// handle_tokenizer_batching: no change here.

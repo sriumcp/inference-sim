@@ -11826,7 +11826,8 @@
       "name": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK",
       "source": "env",
       "write_as": {
-        "in": "none"
+        "in": "engine.env",
+        "path": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK"
       },
       "status": "not_modelled",
       "evidence": {
@@ -18403,6 +18404,7 @@
           "dsa",
           "dsv4",
           "fa3",
+          "fa4",
           "flashinfer",
           "triton",
           "trtllm_mha",
@@ -18488,7 +18490,8 @@
       "name": "bf16_gemm_backend",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "bf16_gemm_backend"
       },
       "status": "not_modelled",
       "evidence": {
@@ -18791,7 +18794,8 @@
       "name": "cuda_graph_backend_decode",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "cuda_graph_backend_decode"
       },
       "status": "not_modelled",
       "evidence": {
@@ -18820,7 +18824,8 @@
       "name": "cuda_graph_bs_decode",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "cuda_graph_bs_decode"
       },
       "status": "not_modelled",
       "evidence": {
@@ -19552,7 +19557,8 @@
       "name": "disable_prefill_cuda_graph",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "disable_prefill_cuda_graph"
       },
       "status": "not_modelled",
       "evidence": {
@@ -20667,7 +20673,8 @@
       "name": "enable_fused_moe_sum_all_reduce",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "enable_fused_moe_sum_all_reduce"
       },
       "status": "not_modelled",
       "evidence": {
@@ -20780,7 +20787,8 @@
       "name": "enable_layernorm_sp",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "enable_layernorm_sp"
       },
       "status": "not_modelled",
       "evidence": {
@@ -20836,7 +20844,8 @@
       "name": "enable_linear_replayssm_spec",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "enable_linear_replayssm_spec"
       },
       "status": "not_modelled",
       "evidence": {
@@ -20920,7 +20929,8 @@
       "name": "enable_megamoe_for_layernorm_sp",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "enable_megamoe_for_layernorm_sp"
       },
       "status": "not_modelled",
       "evidence": {
@@ -21791,7 +21801,8 @@
       "name": "enforce_disable_flashinfer_allreduce_fusion",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "enforce_disable_flashinfer_allreduce_fusion"
       },
       "status": "not_modelled",
       "evidence": {
@@ -22149,7 +22160,8 @@
       "name": "flashinfer_autotune_skip_ops",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "flashinfer_autotune_skip_ops"
       },
       "status": "not_modelled",
       "evidence": {
@@ -22247,7 +22259,8 @@
       "name": "fp4_gemm_runner_backend",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "fp4_gemm_runner_backend"
       },
       "status": "not_modelled",
       "evidence": {
@@ -22811,7 +22824,8 @@
       "name": "incremental_streaming_output",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "incremental_streaming_output"
       },
       "status": "not_modelled",
       "evidence": {
@@ -23533,7 +23547,8 @@
       "name": "mamba_max_states_per_path",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "mamba_max_states_per_path"
       },
       "status": "not_modelled",
       "evidence": {
@@ -23885,7 +23900,8 @@
       "name": "min_free_slots_delay",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "min_free_slots_delay"
       },
       "status": "not_modelled",
       "evidence": {
@@ -24597,7 +24613,8 @@
       "name": "ple_offload_embedding",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "ple_offload_embedding"
       },
       "status": "not_modelled",
       "evidence": {
@@ -24732,7 +24749,8 @@
       "name": "prefill_decode_interval",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "prefill_decode_interval"
       },
       "status": "not_modelled",
       "evidence": {
@@ -24746,7 +24764,8 @@
       "name": "prefill_decode_interval_min_bs",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "prefill_decode_interval_min_bs"
       },
       "status": "not_modelled",
       "evidence": {
@@ -24774,7 +24793,8 @@
       "name": "prefill_delayer_max_delay_ms",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "prefill_delayer_max_delay_ms"
       },
       "status": "not_modelled",
       "evidence": {
@@ -24803,7 +24823,8 @@
       "name": "prefill_delayer_queue_min_ratio",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "prefill_delayer_queue_min_ratio"
       },
       "status": "not_modelled",
       "evidence": {
@@ -24938,7 +24959,8 @@
       "name": "qsa_indexer_dtype",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "qsa_indexer_dtype"
       },
       "status": "not_modelled",
       "evidence": {
@@ -25001,7 +25023,8 @@
           "compressed-tensors",
           "fp8",
           "modelopt_fp4",
-          "modelopt_mixed"
+          "modelopt_mixed",
+          "mxfp8"
         ]
       },
       "estimation": {
@@ -25790,7 +25813,8 @@
       "name": "speculative_dflash_block_size",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "speculative_dflash_block_size"
       },
       "status": "not_modelled",
       "evidence": {
@@ -25832,7 +25856,8 @@
       "name": "speculative_draft_attention_backend",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "speculative_draft_attention_backend"
       },
       "status": "not_modelled",
       "evidence": {
@@ -25846,7 +25871,8 @@
       "name": "speculative_draft_kv_cache_dtype",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "speculative_draft_kv_cache_dtype"
       },
       "status": "not_modelled",
       "evidence": {
@@ -25974,7 +26000,8 @@
       "name": "speculative_dspark_block_size",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "speculative_dspark_block_size"
       },
       "status": "not_modelled",
       "evidence": {
@@ -26279,7 +26306,8 @@
       "name": "speculative_use_block_verification",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "speculative_use_block_verification"
       },
       "status": "not_modelled",
       "evidence": {
@@ -26440,7 +26468,8 @@
       "name": "swa_full_tokens_ratio",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "swa_full_tokens_ratio"
       },
       "status": "not_modelled",
       "evidence": {

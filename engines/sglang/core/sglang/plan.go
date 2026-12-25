@@ -3,6 +3,7 @@
 package sglang
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 
@@ -28,6 +29,7 @@ type SchedArgs struct {
 	PrefillDecodeIntervalMinBs int
 	// PrefillDelayerPasses is prefill_delayer_max_delay_passes under enable_prefill_delayer, 0 without it.
 	PrefillDelayerPasses      int
+	PrefillDelayerQueue       *sched.QueueTrigger // nil without prefill_delayer_queue_min_ratio
 	EnablePriorityScheduling  bool
 	DisablePriorityPreemption bool
 	// SchedulePriorityThreshold is priority_scheduling_preemption_threshold.
@@ -36,6 +38,7 @@ type SchedArgs struct {
 	AbortOnPriorityWhenDisabled    bool
 	MaxQueuedRequests              *int
 	PrefillMaxRequests             *int
+	MinFreeSlots                   int // min_free_slots_delay; 0 is unset
 	RetractionPolicy               string
 	AllowAutoTruncate              bool
 	RandomSeed                     int
@@ -51,6 +54,8 @@ type SchedArgs struct {
 	// speculative_num_draft_tokens of an EAGLE-family algorithm at top-k 1; zero is no speculation.
 	SpeculativeNumSteps       int
 	SpeculativeNumDraftTokens int
+	// SpeculativeBlock is DSpark, whose one step drafts the whole block.
+	SpeculativeBlock bool
 	// PD is the resolved disaggregation settings of a prefill or decode node; nil on a colocated one.
 	PD *PDArgs
 	// MambaStrategy is the resolved mamba radix cache strategy (no_buffer, extra_buffer or
@@ -90,12 +95,15 @@ type Env struct {
 	// ClipMaxNewTokens is SGLANG_CLIP_MAX_NEW_TOKENS_ESTIMATION (schedule_policy.py:89).
 	ClipMaxNewTokens           int
 	DisableOverlapAfterPrefill bool
+	// MegaMoETokensPerRank is SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK (environ.py:1705@c4af57ff): the tokens
+	// MegaMoE's buffer holds on a rank, which bounds the step the server may run (config.CheckMegaMoEBudget).
+	MegaMoETokensPerRank int
 }
 
 // DefaultEnv is the environment of a process that sets none of them.
 func DefaultEnv() Env {
 	return Env{InitNewTokenRatio: 0.7, MinNewTokenRatioFactor: 0.14, NewTokenRatioDecaySteps: 600,
-		RetractDecodeSteps: 20, ClipMaxNewTokens: 4096}
+		RetractDecodeSteps: 20, ClipMaxNewTokens: 4096, MegaMoETokensPerRank: 8192}
 }
 
 // Runtime is what SGLang's model runner and model config hand the scheduler: the pool sizes the
@@ -227,6 +235,7 @@ func SchedConfig(a SchedArgs, rt Runtime, env Env) (sched.Config, error) {
 		PrefillDecodeInterval:              interval,
 		PrefillDecodeIntervalMinBs:         a.PrefillDecodeIntervalMinBs,
 		PrefillDelayerPasses:               a.PrefillDelayerPasses,
+		PrefillDelayerQueue:                a.PrefillDelayerQueue,
 		Allocator:                          allocator,
 		TreeCache:                          "UnifiedRadixCache",
 		DisaggregationMode:                 mode,
@@ -246,8 +255,10 @@ func SchedConfig(a SchedArgs, rt Runtime, env Env) (sched.Config, error) {
 		AbortOnPriorityWhenDisabled: a.AbortOnPriorityWhenDisabled,
 		MaxQueuedRequests:           a.MaxQueuedRequests,
 		PrefillMaxRequests:          a.PrefillMaxRequests,
+		MinFreeSlots:                a.MinFreeSlots,
 		SpecNumSteps:                a.SpeculativeNumSteps,
 		SpecNumDraftTokens:          a.SpeculativeNumDraftTokens,
+		SpecBlock:                   a.SpeculativeBlock,
 		SchedulerRecvInterval:       a.SchedulerRecvInterval,
 	}, nil
 }
@@ -270,6 +281,12 @@ type PoolInput struct {
 	// EagleFullCellBytes is the full pool's bytes per token when EAGLE charges
 	// the draft layers at the target's width. Zero uses the kernel's cell.
 	EagleFullCellBytes int64
+	// DraftCellDelta is what DSpark's drafter adds to the kernel's bytes per token where its pool's element is not
+	// the target's.
+	DraftCellDelta int64
+	// CellBytes is the whole pool's bytes per token, the drafter's rows included, where the engine sizes the pool by a
+	// layout the kernel does not hold. Zero uses the two above.
+	CellBytes int64
 	// Mamba is a hybrid model whose states live in the radix cache; nil is any other model.
 	Mamba *MambaPoolInput
 	// SWA is a hybrid sliding-window model, whose pools HybridSWAPoolConfigurator splits between its full
@@ -296,6 +313,10 @@ type MambaPoolInput struct {
 	// SpecDraftTokens is speculative_num_draft_tokens, zero without speculation: each slot of the pool
 	// then holds a state per draft token, which the budget reserves (kv_cache_configurator.py:3229-3411).
 	SpecDraftTokens int
+	// ReplayRingBytes is what a request records under --enable-linear-replayssm-spec in place of those states, zero
+	// without it; ReplayPerSlot is whether every slot holds one (Kimi delta attention) or a running request.
+	ReplayRingBytes int64
+	ReplayPerSlot   bool
 }
 
 // PoolPlan sizes the pools as SGLang's KV cache configurator does from the memory the kernel's
@@ -315,9 +336,9 @@ func PoolPlan(k kernel.Kernel, in PoolInput) (Runtime, error) {
 	}
 	// The default and hybrid SWA configurators both size EAGLE's full layers
 	// at the target width (model_executor/pool_configurator.py:314-378,912-919@c4af57ff).
-	cell := in.EagleFullCellBytes
+	cell := cmp.Or(in.CellBytes, in.EagleFullCellBytes)
 	if cell == 0 {
-		cell = KVCellBytes(k)
+		cell = KVCellBytes(k) + in.DraftCellDelta
 	}
 	if m := in.Mamba; m != nil {
 		if in.SWA != nil {
@@ -361,8 +382,11 @@ func mambaConfig(a SchedArgs, rt Runtime) (*sched.MambaConfig, error) {
 	if level >= 3 {
 		cap = -1
 	}
-	if a.MambaMaxStatesPerPath != nil && *a.MambaMaxStatesPerPath != cap {
-		return nil, fmt.Errorf("sglang: mamba_max_states_per_path=%d is not modelled: the tree's cap is checked at 1 (checkpoint level 2) and none (level 3) (inference-sim/inference-sim#2366)", *a.MambaMaxStatesPerPath)
+	if n := a.MambaMaxStatesPerPath; n != nil { // mamba_path_state_cap_of (arg_groups/overrides.py:274-278@c4af57ff)
+		if *n != -1 && *n < 1 {
+			return nil, fmt.Errorf("sglang: mamba_max_states_per_path must be -1 or a positive integer, got %d", *n)
+		}
+		cap = *n
 	}
 	chunk := a.MambaStateChunkSize
 	if chunk == 0 {
@@ -396,7 +420,8 @@ func hybridPoolPlan(k kernel.Kernel, in PoolInput, m MambaPoolInput, budget int6
 	size, restGiB, err := cache.MambaCacheSize(cache.MambaBudget{TotalRestGiB: float64(budget) / gib, PerReqBytes: perReq,
 		MaxRunningRequests: in.MaxRunningRequests, MaxMambaCacheSize: m.MaxMambaCacheSize, AttnDPSize: in.AttnDPSize,
 		FullMemoryRatio: m.FullMemoryRatio, Strategy: m.Strategy, DisableOverlap: m.DisableOverlap,
-		SpecDraftTokens: m.SpecDraftTokens, DisableRadixCache: m.DisableRadixCache})
+		SpecDraftTokens: m.SpecDraftTokens, DisableRadixCache: m.DisableRadixCache,
+		ReplaySpec: m.ReplayRingBytes > 0, ReplayRingBytes: m.ReplayRingBytes, ReplayPerSlot: m.ReplayPerSlot})
 	if err != nil {
 		return Runtime{}, err
 	}

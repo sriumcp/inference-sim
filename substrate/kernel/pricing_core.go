@@ -116,7 +116,7 @@ func NewLayered(k *Kernel, core *layered.Core) *Layered {
 	l := &Layered{Kernel: k, core: core, split: len(tb), ok: tok && lok, draftOK: dok && lok}
 	l.bounds = append(append(l.bounds, tb...), lb...)
 	for i := range k.low.Forward {
-		l.countsEagerHost = l.countsEagerHost || len(k.low.Forward[i].EagerHost) > 0
+		l.countsEagerHost = l.countsEagerHost || len(k.low.Forward[i].EagerHostTerms()) > 0
 	}
 	l.issuePrefill, l.issueDecode = k.issueEager, k.issueEagerDecode
 	if each, before, ok := core.EagerIssue(k.graph.Modality == model.ModalityMultimodal); ok && k.low.Host.AdmitsOnScheduler {

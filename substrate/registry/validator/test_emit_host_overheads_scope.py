@@ -55,6 +55,21 @@ def test_each_entry_is_keyed_by_the_cpus_of_its_chips_and_the_code_ids_of_its_pa
     assert "host_launch_per_kernel:\n      value: 2.0\n      scope: {hardware: [c], host_cpu: [grace]}\n" + graphs in got
 
 
+def test_a_value_per_host_cpu_reaches_the_new_parts_of_its_own_cpu_only():
+    text = """kind: CoefficientSet
+coefficients:
+  - host_admission_per_token:
+      value: 0.35
+      scope: {hardware: [a, e], host_cpu: [x86]}
+  - host_admission_per_token:
+      value: 0.444
+      scope: {hardware: [c, d], host_cpu: [grace]}
+"""
+    got = mod.render(text, ["a", "b", "c", "d", "e"], {**CPUS, "e": "x86"}, IDS)
+    assert "value: 0.35\n      scope: {hardware: [a, b, e], host_cpu: [x86]}" in got
+    assert "value: 0.444\n      scope: {hardware: [c, d], host_cpu: [grace]}" in got
+
+
 def test_keying_is_idempotent_and_follows_a_changed_code_id():
     once = mod.render(TEXT, ["a", "b", "c", "d"], CPUS, IDS)
     assert mod.render(once, ["a", "b", "c", "d"], CPUS, IDS) == once

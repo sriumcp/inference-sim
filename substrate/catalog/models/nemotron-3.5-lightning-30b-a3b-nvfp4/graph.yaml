@@ -148,8 +148,8 @@ layer_kinds:
     k: 2688
     experts: 128
     top_k: 6
-    weight_dtype: bf16
     ungated: true
+    weight_dtype: bf16
   - op: GEMM
     role: shared_up
     n: 3712

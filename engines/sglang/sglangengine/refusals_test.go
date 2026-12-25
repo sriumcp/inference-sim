@@ -64,7 +64,7 @@ func startUpArch(t *testing.T, arch string, args map[string]any, env map[string]
 	h := newHost()
 	h.arch = arch
 	var host Host = h
-	if arch == "Qwen3_5MoeForConditionalGeneration" || arch == "NemotronHForCausalLM" || arch == "Glm5NextForConditionalGeneration" {
+	if config.HoldsMambaStates(arch) {
 		// A hybrid model's cost model states its recurrent state.
 		host = hybridHost{fakeHost: h}
 	}
@@ -157,6 +157,7 @@ var listedRefusedButAccepted = map[string]string{
 	"eviction_policy:lru":                                 "radix_eviction_policy lru is the default",
 	"moe_a2a_backend:none":                                "moe_a2a_backend none is the default",
 	"moe_a2a_backend:deepep":                              "Resolve models deepep",
+	"moe_a2a_backend:megamoe":                             "ported, held by behaviour tests; no trace is recorded at the pin",
 	"transfer_backend:nixl":                               "the pair's transfers run through the peer backend; its staging buffer, chunked push and attention-TP mismatch stay refused with #2353",
 	"hicache_option:hicache_write_policy=write_back":      "ported, held by behaviour tests; no trace is recorded at the pin",
 	"hicache_option:hicache_mem_layout=page_first_direct": "a layout changes a copy's runs and no decision; no trace is recorded at the pin",

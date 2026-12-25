@@ -111,9 +111,10 @@ func qwen35Layer(p *plan.PoolPlan, g *model.Graph, n int, prefixCaching bool) (l
 			return nil, fmt.Errorf("layer 6 (engine lowering): Qwen3.5's fp8 weights are lowered as 128x128 blocks; the graph states %+v", g.Global.WeightScale)
 		}
 		q.fp8 = true
-	case g.Global.WeightDType == "bf16" && g.Global.QuantMethod == "":
+	case g.Global.WeightDType == "bf16" && (g.Global.QuantMethod == "" || g.Global.QuantMethod == "modelopt"):
+		// ModelOpt's NVFP4 checkpoint quantizes the routed experts and keeps every projection in bf16 (the graph's weight_dtype).
 	default:
-		return nil, fmt.Errorf("layer 6 (engine lowering): Qwen3.5 is lowered for bf16 or 128x128 block-FP8 weights, not %s/%q",
+		return nil, fmt.Errorf("layer 6 (engine lowering): Qwen3.5 is lowered for bf16, 128x128 block-FP8 or NVFP4 weights, not %s/%q",
 			g.Global.WeightDType, g.Global.QuantMethod)
 	}
 	switch {
@@ -198,7 +199,7 @@ func (q *qwen35) layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	// eager plan.
 	f.entry(i, plan.RoleEagerHost, rowTritonEW, plan.PrimitiveShape{}, false, true)
 	if l := f.last(); l != nil {
-		l.EagerHost = []plan.HostTerm{{Count: host, MinTokens: q.eagerMin}}
+		l.EagerHost = &[]plan.HostTerm{{Count: host, MinTokens: q.eagerMin}}
 	}
 	if i == q.n-1 {
 		if q.block > 0 {
@@ -252,7 +253,7 @@ func (q *qwen35) gdn(i int, kind *model.LayerKind, rec *model.Node) (plan.HostCo
 	f.entry(i, plan.RoleGDNCore, rowTritonRecur, plan.PrimitiveShape{Heads: hv, KVHeads: hk, HeadDim: d, N: (2*hk + hv) * d, K: rec.ConvKernel, Window: q.block}, false, false)
 	f.join()
 	if l := f.last(); l != nil {
-		l.EagerHost = []plan.HostTerm{{Count: qwen35CoreHost}}
+		l.EagerHost = &[]plan.HostTerm{{Count: qwen35CoreHost}}
 	}
 	// fused_gdn_gated_rms_norm: the core output (fp32 accumulate) and z read, bf16 written; 8 CUDA-core
 	// and 0.1 SFU operations per element (round 3's gated_norm).
@@ -286,13 +287,18 @@ func (q *qwen35) attention(i int, kind *model.LayerKind, att *model.Node) (plan.
 	// partial_rotary_factor is not in the graph).
 	w := (2*hq + hk) * d
 	f.entry(i, plan.RoleGDNStream, rowTritonEW, plan.PrimitiveShape{N: w, K: w*2 + d*4, M: w * 2, Heads: 8, KVHeads: 1}, false, false)
-	f.entry(i, plan.RoleKVWrite, rowKVWrite, plan.PrimitiveShape{KVHeads: hk, HeadDim: d, Format: bf16Format}, false, false)
-	f.entry(i, plan.RoleAttention, rowFA3, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d, Window: att.Window, Dtype: plan.DtypeBF16}, false, false)
+	// FlashAttention 3 over a bf16 cache on compute capability 9, FlashInfer's TRT-LLM kernels on 10 over an fp8 one.
+	row, cache, dtype, err := f.minimaxAttention(d)
+	if err != nil {
+		return plan.HostCount{}, err
+	}
+	f.entry(i, plan.RoleKVWrite, rowKVWrite, plan.PrimitiveShape{KVHeads: hk, HeadDim: d, Format: cache}, false, false)
+	f.entry(i, plan.RoleAttention, row, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d, Window: att.Window, Dtype: dtype}, false, false)
 	// fused_sigmoid_gate_mul: attention output and gate read (fp32 gate), bf16 written.
 	f.entry(i, plan.RoleTokenStream, rowTritonEW, plan.PrimitiveShape{N: hq * d, K: hq * d * 4, M: hq * d * 2, Heads: 4, KVHeads: 1}, false, false)
 	r, s = q.linear(f.H, hq*d, o.WeightDType)
 	f.entry(i, plan.RoleLinear, r, s, false, false)
-	f.extra[rowKVWrite], f.extra[rowFA3] = true, true
+	f.extra[rowKVWrite], f.extra[row] = true, true
 	host := qwen35AttnMixerHost
 	if !q.fp8 {
 		host = host.Add(qwen35FP8LinearExtra.Scale(-2))
@@ -317,8 +323,10 @@ func (q *qwen35) mlp(i int, kind *model.LayerKind) error {
 }
 
 // moeFFN is the MoE: the bf16 router, the routed experts (block-FP8: Triton without expert
-// parallelism, FlashInfer CUTLASS with it, fused_moe/oracle/fp8.py:128-138), the shared expert and its
-// sigmoid gate on the auxiliary stream at most 256 tokens.
+// parallelism, FlashInfer CUTLASS with it, fused_moe/oracle/fp8.py:128-138; NVFP4: FlashInfer's TRT-LLM kernels on compute
+// capability 10, which lead fused_moe/oracle/nvfp4.py select_nvfp4_moe_backend), the shared expert and its sigmoid gate on the
+// auxiliary stream at most 256 tokens. Expert parallelism inside one tensor-parallel group dispatches nothing: each rank runs its
+// own experts over every token, and TrtLlmNvFp4ExpertsMonolithic, which routes too, stands (_supports_parallel_config).
 func (q *qwen35) moeFFN(i int, kind *model.LayerKind) error {
 	f := q.f
 	n := func(role string) *model.Node { return roleNode(kind, role) }
@@ -326,12 +334,23 @@ func (q *qwen35) moeFFN(i int, kind *model.LayerKind) error {
 	if ex == nil || router == nil || sgu == nil || sdn == nil || sg == nil {
 		return fmt.Errorf("layer 6 (engine lowering): Qwen3.5 MoE kind %q lacks its router, experts, shared expert or shared gate", kind.ID)
 	}
-	if !q.fp8 {
-		return fmt.Errorf("layer 6 (engine lowering): Qwen3.5's routed experts are lowered for 128x128 block-FP8 weights only (the experts role has no bf16 lowering)")
+	nvfp4 := ex.WeightDType == model.DTypeNVFP4
+	if !q.fp8 && !nvfp4 {
+		return fmt.Errorf("layer 6 (engine lowering): Qwen3.5's routed experts are lowered for 128x128 block-FP8 and NVFP4 weights only (the experts role has no bf16 lowering)")
 	}
 	experts, expertN, err := minimaxExperts(f, ex.N)
 	if err != nil {
 		return err
+	}
+	format, heads := fp8BlockMoEFormat, 0
+	if nvfp4 {
+		if experts != rowTRTLLMMoE {
+			return fmt.Errorf("layer 6 (engine lowering): Qwen3.5's NVFP4 experts are lowered on FlashInfer's TRT-LLM kernels (compute capability 10) only")
+		}
+		format = nvfp4Format
+	}
+	if experts == rowTRTLLMMoE && f.ep > 1 {
+		heads = routerSigmoidBias // op/forward/experts OwnTokens
 	}
 	actQuant, err := f.tritonActQuant(experts)
 	if err != nil {
@@ -346,8 +365,8 @@ func (q *qwen35) moeFFN(i int, kind *model.LayerKind) error {
 	}
 	f.entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: f.H, Format: bf16Format}, false, false)
 	f.join()
-	f.entry(i, plan.RoleExperts, experts, plan.PrimitiveShape{M: ex.TopK, N: expertN, K: f.H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: fp8BlockMoEFormat,
-		KVHeads: f.ep, HeadDim: actQuant}, false, false)
+	f.entry(i, plan.RoleExperts, experts, plan.PrimitiveShape{M: ex.TopK, N: expertN, K: f.H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: format,
+		Heads: heads, KVHeads: f.ep, HeadDim: actQuant}, false, false)
 	is := sgu.N / 2 / f.tp
 	r, s := q.linear(2*is, f.H, sgu.WeightDType)
 	f.entry(i, plan.RoleLinear, r, s, false, false)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts"
@@ -185,6 +186,8 @@ func TestDeepSeekV4FactsStateItsQuantization(t *testing.T) {
 		t.Fatal(err)
 	}
 	got.HiddenSize, want.HiddenSize = nil, nil
+	// The drafter the checkpoint carries is no field of SGLang's ModelConfig: its resolution is in dspark_test.go.
+	got.BundlesDSpark, got.DSparkGamma = false, nil
 	got.MixedPrecisionMoEQuantAlgos, want.MixedPrecisionMoEQuantAlgos = nil, nil
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("deepseek-v4.1-flash facts %+v, SGLang derives %+v", got, want)
@@ -224,5 +227,26 @@ func TestDeepSeekV4RunsSGLangsCompressedKVPathNotMLA(t *testing.T) {
 		if f.AttentionArch != want {
 			t.Errorf("%s: attention_arch %q, SGLang derives %q", name, f.AttentionArch, want)
 		}
+	}
+}
+
+// GIVEN DeepSeek-V4-Pro's MXFP4 experts asked to run on Marlin
+// WHEN the pool is lowered on a Hopper part and on a Blackwell part
+// THEN Hopper takes them, with a note of how they are priced, and Blackwell refuses the setting by name: Mxfp4MoEMethod
+// builds Marlin's weights only on compute capability 9.
+func TestMarlinTakesMXFP4ExpertsOnHopperAlone(t *testing.T) {
+	on := func(chip string) (*plan.Lowered, error) {
+		return Pool(PoolInput{Deployment: pool(t, 8, "mem_fraction_static: 0.82\ncontext_length: 4096\nattention_backend: dsv4\nmoe_runner_backend: marlin\n"),
+			Model: catalogGraph(t, "deepseek-v4-pro"), Chip: chipFile(t, chip)})
+	}
+	l, err := on("h200")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(l.Notes, func(n plan.Note) bool { return n.Name == "moe_runner_backend" && n.Value == "marlin" }) {
+		t.Errorf("the price of Marlin's experts is not a note on the plan: %+v", l.Notes)
+	}
+	if _, err := on("b200"); err == nil || !strings.Contains(err.Error(), "marlin") {
+		t.Errorf("on b200: %v", err)
 	}
 }

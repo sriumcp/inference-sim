@@ -59,6 +59,8 @@ type Lowerer struct {
 	gathered map[*plan.LoweredLayer]gather
 	// drafter is whether the plan states a drafter's forward (DraftLayers with roles).
 	drafter bool
+	// context is whether a parallel-block drafter states a context pass (plan.DraftContext).
+	context bool
 	// tokenClass is each forward entry's token class (classifyTokens).
 	tokenClass map[*plan.LoweredLayer]int
 	rows       []facts.Row
@@ -90,7 +92,6 @@ func New(p *plan.PoolPlan) (*Lowerer, error) {
 		}
 		return nil
 	}
-	var open *gather
 	for i := range p.Forward {
 		l := &p.Forward[i]
 		if _, ok := roles[l.Role]; !ok {
@@ -100,37 +101,9 @@ func New(p *plan.PoolPlan) (*Lowerer, error) {
 			return nil, err
 		}
 		o.group = o.group || l.Role == plan.RoleMoEDispatch
-		switch {
-		case l.Role == plan.RoleDPGather:
-			if open != nil {
-				return nil, fmt.Errorf("layer 5 (operators): plan forward entry %d (layer %d) gathers inside a gathered region", i, l.Layer)
-			}
-			n := 1
-			if l.Collective != nil {
-				n = l.Collective.Group
-			}
-			if n < 2 {
-				return nil, fmt.Errorf("layer 5 (operators): plan forward entry %d (layer %d) gathers over %d ranks", i, l.Layer, n)
-			}
-			open = &gather{ranks: n, sampled: l.Shape.M == 1, layer: l.Layer}
-			o.group = true
-		case l.Role == plan.RoleDPScatter:
-			if open == nil {
-				return nil, fmt.Errorf("layer 5 (operators): plan forward entry %d (layer %d) scatters with no gather open", i, l.Layer)
-			}
-			open = nil
-		case open != nil:
-			if l.Layer != open.layer {
-				return nil, fmt.Errorf("layer 5 (operators): the gathered region of layer %d is not scattered before layer %d", open.layer, l.Layer)
-			}
-			if o.gathered == nil {
-				o.gathered = map[*plan.LoweredLayer]gather{}
-			}
-			o.gathered[l] = *open
-		}
 	}
-	if open != nil {
-		return nil, fmt.Errorf("layer 5 (operators): the gathered region of layer %d is never scattered", open.layer)
+	if err := o.gatherRegions(p.Forward); err != nil {
+		return nil, err
 	}
 	// The drafter's forward (Plan.DraftLayers stated by role): its entries run once per drafter pass
 	// (Passes) on the rows Padded gives a pass. Draft layers stated by primitive alone (no entry with
@@ -154,11 +127,30 @@ func New(p *plan.PoolPlan) (*Lowerer, error) {
 		}
 		o.drafter = true
 	}
+	if o.drafter {
+		if err := o.gatherRegions(p.DraftLayers); err != nil {
+			return nil, err
+		}
+	}
 	if o.drafter && !p.Drafts.Enabled() {
 		return nil, fmt.Errorf("layer 5 (operators): the plan states a drafter's forward and no speculation (Plan.Drafts)")
 	}
-	if o.drafter && (p.Drafts.Chain <= 0 || p.Drafts.TreeTopK > 0 || p.Drafts.BlockQueries > 0) {
-		return nil, fmt.Errorf("layer 5 (operators): a drafter's forward is lowered for an autoregressive chain only (Plan.Drafts %+v)", p.Drafts)
+	if o.drafter && (p.Drafts.Chain <= 0 || p.Drafts.TreeTopK > 0 || p.Drafts.BlockQueries > 0 && p.Drafts.BlockQueries < p.Drafts.Chain) {
+		return nil, fmt.Errorf("layer 5 (operators): a drafter's forward is lowered for an autoregressive chain or a parallel block (Plan.Drafts %+v)", p.Drafts)
+	}
+	for i := range p.DraftLayers {
+		if d := p.DraftLayers[i].DraftPart; !d.Valid() || d != plan.DraftBlock && p.Drafts.BlockQueries == 0 {
+			return nil, fmt.Errorf("layer 5 (operators): plan draft entry %d runs in pass %q, which a drafter of %d block queries does not have", i, d, p.Drafts.BlockQueries)
+		}
+		o.context = o.context || p.DraftLayers[i].DraftPart == plan.DraftContext
+	}
+	for _, ls := range [][]plan.LoweredLayer{p.Forward, p.DraftLayers} {
+		for i := range ls {
+			l := &ls[i]
+			if stated := l.When != (plan.StepWhen{}) || l.Ranks != 0; stated && (!l.When.Valid() || l.Ranks < 0 || roles[l.Role].Context != nil) {
+				return nil, fmt.Errorf("layer 5 (operators): the %s entry of layer %d runs in steps %+v on 1/%d of the rows, which no operator lowers", l.Role, l.Layer, l.When, l.Ranks)
+			}
+		}
 	}
 	for _, k := range p.ForwardRows {
 		if err := add(k); err != nil {
@@ -175,6 +167,47 @@ func New(p *plan.PoolPlan) (*Lowerer, error) {
 	}
 	o.classifyTokens()
 	return o, nil
+}
+
+// gatherRegions records the gathered regions of one forward, the target's or the drafter's: its entries between a
+// RoleDPGather and the RoleDPScatter after it, in one layer.
+func (o *Lowerer) gatherRegions(layers []plan.LoweredLayer) error {
+	var open *gather
+	for i := range layers {
+		l := &layers[i]
+		switch {
+		case l.Role == plan.RoleDPGather:
+			if open != nil {
+				return fmt.Errorf("layer 5 (operators): plan forward entry %d (layer %d) gathers inside a gathered region", i, l.Layer)
+			}
+			n := 1
+			if l.Collective != nil {
+				n = l.Collective.Group
+			}
+			if n < 2 {
+				return fmt.Errorf("layer 5 (operators): plan forward entry %d (layer %d) gathers over %d ranks", i, l.Layer, n)
+			}
+			open = &gather{ranks: n, sampled: l.Shape.M == 1, layer: l.Layer}
+			o.group = true
+		case l.Role == plan.RoleDPScatter:
+			if open == nil {
+				return fmt.Errorf("layer 5 (operators): plan forward entry %d (layer %d) scatters with no gather open", i, l.Layer)
+			}
+			open = nil
+		case open != nil:
+			if l.Layer != open.layer {
+				return fmt.Errorf("layer 5 (operators): the gathered region of layer %d is not scattered before layer %d", open.layer, l.Layer)
+			}
+			if o.gathered == nil {
+				o.gathered = map[*plan.LoweredLayer]gather{}
+			}
+			o.gathered[l] = *open
+		}
+	}
+	if open != nil {
+		return fmt.Errorf("layer 5 (operators): the gathered region of layer %d is never scattered", open.layer)
+	}
+	return nil
 }
 
 // classifyTokens gives entries that differ only in their place in the model one token class: a role's
@@ -209,13 +242,13 @@ func (o *Lowerer) TokenClass(l *plan.LoweredLayer) int { return o.tokenClass[l] 
 func (o *Lowerer) Rows() []facts.Row { return o.rows }
 
 // Handles is the drawn expert load (an expert-parallel experts entry prices its busiest rank, and
-// any other refuses a drawn load) and no other plan feature beyond a plain forward: drafts,
-// micro-batching, launch changes and trimmed tails are refused by the core. The data-parallel expert
+// any other refuses a drawn load), a trimmed tail, which the core states as a step of its own, and no other plan
+// feature beyond a plain forward: drafts, micro-batching and launch changes are refused by the core. The data-parallel expert
 // group's tokens (Batch.GroupTokens) are read by a forward that dispatches to one (RoleMoEDispatch:
 // the dispatch, the experts and the combine run over them) or gathers the attention data-parallel
 // group's rows (RoleDPGather), and refused by any other.
 func (o *Lowerer) Handles() op.Feature {
-	f := op.FeatureExpertLoad
+	f := op.FeatureExpertLoad | op.FeatureTail
 	if o.group {
 		f |= op.FeatureGroupTokens
 	}
@@ -239,8 +272,19 @@ func (o *Lowerer) GroupTokens(c *op.Counts, n int) int64 {
 // DecodeBounds: the operators read decoders' totals only (count and context sum), no bound.
 func (o *Lowerer) DecodeBounds() ([]kernel.DecodeBound, bool) { return nil, true }
 
-// Passes: one target pass, no micro-batches.
+// Passes: one target pass, no micro-batches; a parallel-block drafter's are its context pass, which
+// runs whether or not a request drafts, then its block and its sequential head (op.PassContext to
+// op.PassSequential).
 func (o *Lowerer) Passes(c *op.Counts) (int, int) {
+	if o.drafter && o.Plan.Drafts.BlockQueries > 0 {
+		switch {
+		case !c.SkipDrafts && (c.DraftRequests > 0 || c.DraftPaddedTokens > 0):
+			return op.PassSequential, 0
+		case o.context:
+			return op.PassContext, 0
+		}
+		return 0, 0
+	}
 	if !o.drafter || c.SkipDrafts {
 		return 0, 0
 	}
@@ -254,9 +298,9 @@ func (o *Lowerer) Passes(c *op.Counts) (int, int) {
 }
 
 // firstScheduled is whether the drafter's first pass runs over the target's scheduled tokens
-// (plan.FirstPassScheduled), on the target's rows and contexts.
+// (plan.FirstPassScheduled, or a parallel block's context pass), on the target's rows and contexts.
 func (o *Lowerer) firstScheduled() bool {
-	return o.Plan.Drafts.FirstPassRows == plan.FirstPassScheduled
+	return o.Plan.Drafts.BlockQueries > 0 || o.Plan.Drafts.FirstPassRows == plan.FirstPassScheduled
 }
 
 // Row is the row of entry l.
@@ -334,6 +378,9 @@ func (o *Lowerer) GatheredRows(c *op.Counts, n int, sampled bool) *op.Counts {
 	}
 	cc.Tokens, cc.Padded, cc.PadTokens, cc.GroupTokens = int(rows), int(rows), 0, 0
 	cc.Requests = n * c.Requests
+	if c.Pass > 0 {
+		cc.DraftRequests, cc.DraftPaddedTokens = int(rows), 0 // Padded reads a drafter's pass's rows here
+	}
 	return &cc
 }
 
@@ -343,16 +390,36 @@ func (o *Lowerer) Counts(l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) (
 	if r.Counts == nil {
 		return dst, nil
 	}
-	c = o.Gathered(l, c)
-	if c.Pass > 0 || c.SampledRows > c.Requests && sampledRoles[l.Role] {
+	if l.When != (plan.StepWhen{}) || l.Ranks > 1 {
+		if !l.When.Holds(c.Prompt, o.Padded(c)) {
+			return dst, nil
+		}
+		if l.Ranks > 1 {
+			cc := *c
+			cc.RowRanks = l.Ranks
+			c = &cc
+		}
+	}
+	block := o.Plan.Drafts.BlockQueries > 0
+	if c.Pass > 0 && (!block || c.Pass != op.PassContext) || c.Pass == 0 && c.SampledRows > c.Requests && samples(l) {
 		cc := *c
 		if c.Pass > 0 {
 			cc.Requests = c.DraftRequests // a drafter's pass runs for its drafting requests
+			if block {
+				if c.Pass == op.PassBlock && sampledRoles[l.Role] {
+					cc.Requests *= o.Plan.Drafts.Chain // the head samples a block's draft rows
+				}
+				cc.GroupTokens, cc.ExpertRankTokens = 0, 0 // the target's rows; the group's ranks draft alike
+			} else if o.shares(l) && (c.Pass > 1 || !o.firstScheduled()) {
+				cc.GroupTokens = o.groupDrafts(c, c.GroupTokens)
+				cc.GroupAlikeTokens = o.groupDrafts(c, c.GroupAlikeTokens)
+			}
 		} else {
 			cc.Requests = c.SampledRows // the head of a verify samples every verified row
 		}
 		c = &cc
 	}
+	c = o.Gathered(l, c)
 	n := len(dst)
 	dst, err := r.Counts(o, l, c, dst)
 	o.lane(l, o.Padded(c), dst[n:])
@@ -361,6 +428,26 @@ func (o *Lowerer) Counts(l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) (
 
 // sampledRoles are the roles whose rows are the step's sampled rows (op.Counts.SampledRows).
 var sampledRoles = map[string]bool{plan.RoleLMHead: true, plan.RoleLogitsGather: true, plan.RoleGreedySampler: true, plan.RoleSampler: true}
+
+// samples is whether l runs over the step's sampled rows: the head's roles, and the gather and scatter of its rows.
+func samples(l *plan.LoweredLayer) bool {
+	return sampledRoles[l.Role] || (l.Role == plan.RoleDPGather || l.Role == plan.RoleDPScatter) && l.Shape.M == 1
+}
+
+// shares is whether l runs over the rows an attention data-parallel group gathers, or gathers or scatters them.
+func (o *Lowerer) shares(l *plan.LoweredLayer) bool {
+	_, ok := o.gathered[l]
+	return ok || l.Role == plan.RoleDPGather || l.Role == plan.RoleDPScatter
+}
+
+// groupDrafts is the rows the group brings to a drafter's pass of one row a request, of the t tokens it brought to the
+// target's: the other ranks' requests schedule as many tokens each as this rank's.
+func (o *Lowerer) groupDrafts(c *op.Counts, t int) int {
+	if t <= 0 || c.Tokens <= 0 {
+		return t
+	}
+	return (t*c.DraftRequests + c.Tokens - 1) / c.Tokens
+}
 
 // lane puts an entry's problems on its plan stream (plan.LoweredLayer.Stream) when the step's
 // padded tokens (at the capture bucket, Padded) are within its StreamMaxTokens; a problem a role already put on a stream keeps it.
@@ -414,13 +501,32 @@ func (o *Lowerer) Context(l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) (
 // tokens.
 //
 // Under speculation the drafter's passes after one over the scheduled tokens run one row per
-// drafting request, or the drafter's agreed width (DraftPaddedTokens) when larger; a target pass
+// drafting request, or the drafter's agreed width (DraftPaddedTokens) when larger, and a parallel
+// block's pass its queries for each; a target pass
 // keyed by batch size (plan.GraphByBatch) that verifies (width rows for every drafting request)
 // runs width rows for each request of the bucket.
+//
+// An entry whose rows are split over ranks (Counts.RowRanks) runs its share of that count, rounded up.
 func (o *Lowerer) Padded(c *op.Counts) int64 {
+	t := o.padded(c)
+	if n := int64(c.RowRanks); n > 1 {
+		t = (t + n - 1) / n
+	}
+	return t
+}
+
+func (o *Lowerer) padded(c *op.Counts) int64 {
 	t, per := int64(c.Padded), int64(1)
 	if c.Pass > 0 && (c.Pass != 1 || !o.firstScheduled()) {
 		t = int64(max(c.DraftPaddedTokens, c.DraftRequests))
+		if q := o.Plan.Drafts.BlockQueries; q > 0 { // the agreed width is the block's, of q rows a request
+			t = int64(max((c.DraftPaddedTokens+q-1)/q, c.DraftRequests))
+			if c.Pass == op.PassBlock && o.Plan.Graphs.Mode == plan.GraphByBatch {
+				per = int64(q)
+			} else if c.Pass == op.PassBlock {
+				t = max(int64(c.DraftPaddedTokens), t*int64(q))
+			}
+		}
 	} else if w := int64(o.Plan.Drafts.Chain + 1); o.drafter && o.Plan.Graphs.Mode == plan.GraphByBatch && w > 1 && c.DraftRequests > 0 &&
 		int64(c.Tokens) == int64(c.DraftRequests)*w && t%w == 0 {
 		t, per = t/w, w

@@ -36,7 +36,7 @@ func UniformCatalog(t testing.TB) string {
 		if err != nil {
 			return err
 		}
-		if d.Name() == "graph.yaml" {
+		if d.Name() == "graph.yaml" || d.Name() == "model.yaml" { // the catalog check holds the two to one value
 			removed += len(spreadLine.FindAll(b, -1))
 			b = spreadLine.ReplaceAll(b, nil)
 		}

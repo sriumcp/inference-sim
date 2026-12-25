@@ -975,5 +975,20 @@ coefficients:
         - {kind: discussion, cite: "vLLM 3b3ffc97 vllm/v1/worker/gpu_worker.py:785-822 (determine_available_memory: the budget, and peak activation holding the CUDA-graph estimate)", role: supporting}
       rationale: >
         vLLM's non-torch memory growth inside the KV budget on minimax-m3-mxfp8 on h200 at 8-rank tensor parallelism, 1.950 GiB per rank: consumed memory minus Model loading took, median of 6 fit units. It is part of non_kv_cache_memory (gpu_worker.py:720-756) and is not the communicator or workspace reservation the kernel holds before the snapshot. A single-model entry, a recorded exception to the single-model ratchet: the term is minimax-m3-mxfp8's own because of its EAGLE3 drafter (method eagle3 in every fitted run), whose forward and graphs share the profile, and its block-sparse attention. The general form is inference-sim/inference-sim#2409. Fitted by scripts/fit_memory_startup.py on fit-role units only (D7); groups below 5 fit units keep the committed value. The logged peak activation holds the CUDA-graph estimate (gpu_worker.py:748-750), so this split charges the estimate once; the estimate is profile_cudagraph_memory's (vllm/v1/worker/gpu_model_runner.py:6268@v0.33.0).
+  - cudagraph_capture_bytes_per_tail_token_full_and_piecewise:
+      value: 917504
+      units: bytes_per_token
+      method: measured
+      fitted: true
+      scope: {hardware: [b200, b300, gb200-nvl72, gb300], model: [deepseek-v4.1-flash]}
+      measures: {time: device, execution: eager, harness: "vLLM's start-up memory profile (gpu_worker.py determine_available_memory) on InferenceX fit-role units"}
+      fit_range:
+        - {dim: tokens, low: 1024.0, high: 8190.0}
+      ci95: [915756, 919252]
+      sources:
+        - {kind: discussion, cite: "InferenceX server logs of fit-role units, derived figures vendored in validator/testdata/anchors/memory_startup_fit_units.json", role: primary}
+        - {kind: discussion, cite: "vLLM 3b3ffc97 vllm/v1/worker/gpu_worker.py:785-822 (determine_available_memory: the budget, and peak activation holding the CUDA-graph estimate)", role: supporting}
+      rationale: >
+        Capture-estimate bytes per rank per token of the capture ceiling above 1024 tokens, 0.875 MiB, where the per_mixed_token slope stops. The estimate is one first graph plus a second one's bytes for each further graph (_extrapolate_full_graph_memory, vllm/v1/worker/gpu/cudagraph_utils.py:1133-1141@3b3ffc97), so it follows how many sizes are captured, and above 1024 tokens the size lists thin out. Two start-ups of deepseek-v4.1-flash on b300 at tp2 (run 34897575633) that differ only in the ceiling and the token budget: 18.30 GiB at 2046 and 23.55 at 8190. ASSUMED, not measured: the slope carries to the other Blackwell parts and to other tensor-parallel widths. CHECK: carried back to 1024 it gives 17.43 GiB, against 16.58 and 16.08 logged there on b200 and gb300 at tp4. Hopper has no start-up above 1024, so its form is unchanged. The interval is the logs' 0.01 GiB rounding. Fitted by scripts/fit_memory_startup.py on fit-role units only (D7).
 
 # 14 entries generated.
