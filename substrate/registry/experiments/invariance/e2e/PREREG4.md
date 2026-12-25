@@ -999,3 +999,6 @@ This concerns 29 setups of set W, all DeepSeek-V4-Pro, and 15 of DeepSeek-R1 in 
 **The five largest setups** (`cells_w_b.yaml`, all data-parallel DeepSeek-V4-Pro) were not predicted before set W was opened. They are predicted with the repaired chunk, which we learned of from the other 29; their own speeds stay unread
 until `FREEZE_R5_W5.json` is pushed. They are reported apart from set W.
 Frozen 2026-12-25 in `FREEZE_R5_W5.json`, with no claims: five setups are too few to test one.
+Opened once, 2026-12-25 19:50Z, after dcf2e014b was pushed. Median errors, TTFT/ITL/TPOT/throughput: Tripod 95/26/45/14, BLIS 94/30/53/22. At 8,192 clients with 1,024-token prompts both make requests queue for minutes before their
+first token, and the servers did not (measured first tokens are 35 times sooner); throughput is 37 to 41% too low. With 8,192-token prompts Tripod's throughput is within 14%. Neither simulator should be used for first-token times
+at such loads on this layout. Nothing was changed.
