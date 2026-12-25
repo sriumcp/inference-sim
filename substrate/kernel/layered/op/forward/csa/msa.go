@@ -24,7 +24,8 @@ const keyBlock = 128
 const ScoreBuffer = 1
 
 // blockSparse (RoleBlockSparseAttention). Shape: Heads the query heads, KVHeads the key-value heads, HeadDim, Window the
-// blocks a token reads, Dtype the cache's, K the bytes of a cached index key. Outside a full graph its Python work goes on the step's host channel: the entry's EagerHost
+// blocks a token reads, Dtype the cache's, K the bytes of a cached index key, M the kernels (0 the MSA library's, ScoreBuffer,
+// TritonBlocks). Outside a full graph its Python work goes on the step's host channel: the entry's EagerHost
 // terms, whose prefill and decode rows are those of the kernels below, or the plan's EagerAttention where it states none.
 func blockSparse(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
 	hq, hk, d, top := int64(l.Shape.Heads), int64(l.Shape.KVHeads), int64(l.Shape.HeadDim), int64(l.Shape.Window)
@@ -55,6 +56,9 @@ func blockSparse(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op
 		host.Desc = dispatch.ProblemDesc{Kind: dispatch.ProblemNone, Shape: motif.Shape{M: int64(math.Round(e.Ops)), HostViews: int64(math.Round(e.Views)),
 			HostFrames: int64(math.Round(e.Frames)), Groups: motif.HostStep}}
 		dst = append(dst, host)
+	}
+	if l.Shape.M == TritonBlocks {
+		return blockTriton(o, l, s, r, g, dst)
 	}
 	form := uint32(0)
 	if l.Shape.M == ScoreBuffer {
@@ -101,9 +105,16 @@ func blockRows(s *op.Shape, top int64) (reqs, rows, ctx int64, sp Spans, lists i
 	return reqs, rows, ctx, SpansOf(s, top*keyBlock), int64(len(s.Prefill) + s.Verifies.Count)
 }
 
-// blockSparseKey: what blockRows gives.
+// halfWord packs two counts of a step, each far below 2^32, in one word of a key.
+const halfWord = 32
+
+// blockSparseKey: what blockRows gives, and for the Triton kernels every span and the query tiles.
 func blockSparseKey(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
 	reqs, rows, ctx, sp, lists := blockRows(s, int64(l.Shape.Window))
+	if l.Shape.M == TritonBlocks {
+		tiles, scored := queryTiles(s)
+		return op.ContextKey{reqs<<halfWord | rows, ctx, sp.Tokens, sp.Pairs, sp.Read, sp.Long, sp.Longest, sp.Rows, tiles<<halfWord | lists, scored}, true
+	}
 	return op.ContextKey{reqs, rows, ctx, sp.Tokens, sp.Pairs, sp.Read, lists}, true
 }
 

@@ -36,6 +36,18 @@ var (
 	m3BreakPrefillV024 = plan.HostCount{Ops: 18, Views: 223, Frames: 147}
 )
 
+// The Triton path of compute capability 9.0 at the break (common/indexer.py and common/sparse_attention.py forward@93d8f834):
+// m3TritonBreak whatever the rows, then what decode rows and what prefill rows add. Counted by running that Python on a CPU
+// with the launches replaced, the same for 1 or 4 key-value heads and for 1 or 4 tokens a request: 38 frames, 5 allocations,
+// 5 launches and 50 metadata reads a layer with decode rows alone, 44, 1, 3 and 45 with prefill rows alone, and 80, 6, 8 and
+// 89 with both; the eager break, the module calls and each launch's own Python are added as the MSA path's are.
+var (
+	m3TritonBreak        = ehSum(plan.HostCount{Frames: 7}, ehMod, ehV(15), plan.HostCount{Views: 6, Frames: 2})
+	m3TritonBreakDecode  = ehSum(plan.HostCount{Ops: 5, Views: 44, Frames: 36}, ehTri, ehTri, ehTri, ehTri, ehTri)
+	m3TritonBreakPrefill = ehSum(plan.HostCount{Ops: 1, Views: 39, Frames: 42}, ehTri, ehTri, ehTri)
+	m3TritonAttention    = m3TritonBreak.Add(m3TritonBreakDecode)
+)
+
 // m3EagerHost is a layer's other Python work in a step outside its CUDA graphs: the four linears (the shared expert's two
 // among them), the fused normalization, rotary and cache insert, the experts, the activation and the two all-reduces.
 var m3EagerHost = ehSum(ehMod, ehLin, ehLin, ehLin, ehLin, ehCop, ehV(22), ehMoE, ehCop, ehV(4), ehAR, ehAR, ehNorm, ehNorm)
@@ -46,11 +58,22 @@ var m3EagerHost = ehSum(ehMod, ehLin, ehLin, ehLin, ehLin, ehCop, ehV(22), ehMoE
 // piecewise graphs and inside the full graph of a uniform decode (compilation/breakable_cudagraph.py eager_break_during_capture); the output projection; the two all-reduces, each fused with the next normalization; an
 // fp32 gate; the routed experts on FlashInfer's TRT-LLM kernels; and the shared expert. The first three layers have
 // ordinary attention and a dense MLP. The linears are MXFP8 in both checkpoints; the experts are MXFP8 or NVFP4.
+//
+// On compute capability 9.0 (read at 93d8f834) the layer is the same but for the kernels: the linears run Marlin's dense GEMM
+// (kernels/linear: the CuTe DSL and FlashInfer MXFP8 kernels need compute capability 10), the block-sparse attention and its index
+// Triton kernels (common/sparse_attention.py select_main_impl_cls, common/indexer.py select_indexer_impl_cls), the first
+// layers' attention FlashAttention 3 (platforms/cuda.py _get_backend_priorities) and the experts Marlin's grouped GEMM.
 func minimaxM3Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
-	if !computeCapability10(f.arch) {
-		return fmt.Errorf("layer 6 (engine lowering): MiniMax-M3 is lowered on compute capability 10, not %s", f.arch)
+	old := f.eng.VLLMBuild == engineconfig.BuildMiniMaxM3v024
+	hopper, dense := !computeCapability10(f.arch), rowCuteDSLLinear
+	if hopper {
+		if f.arch != "sm_90a" || !old {
+			return fmt.Errorf("layer 6 (engine lowering): MiniMax-M3 is lowered on compute capability 10, and on sm_90a in the build %q, not on %s in the build %q",
+				engineconfig.BuildMiniMaxM3v024, f.arch, f.eng.VLLMBuild)
+		}
+		dense = rowMarlinLinear
 	}
-	f.base = []forwardRow{rowCustomAR, rowTritonEW, rowCuteDSLLinear, rowInductor, rowMoERouting, rowActAndMul, rowAten}
+	f.base = []forwardRow{rowCustomAR, rowTritonEW, dense, rowInductor, rowMoERouting, rowActAndMul, rowAten}
 	qkv, out := nodeOf(kind, model.Op("GEMM"), "qkv_proj"), nodeOf(kind, model.Op("GEMM"), "o_proj")
 	var att *model.Node
 	for j := range kind.Nodes {
@@ -67,9 +90,11 @@ func minimaxM3Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	if f.kvBytes == 1 {
 		cache, cacheDtype, cacheBytes = fp8CacheFormat, plan.DtypeFP8, 1
 	}
-	old, buffer := f.eng.VLLMBuild == engineconfig.BuildMiniMaxM3v024, 1 // op/forward/csa ScoreBuffer
-	if old {
-		buffer = 0
+	kernels := m3ScoreBuffer
+	if hopper {
+		kernels = m3Triton
+	} else if old {
+		kernels = m3MSA
 	}
 	if att.Window > 0 { // block-sparse: index heads as many as the key-value heads, one index key head
 		w, key := (hq+2*hk+hk+1)*d, 0
@@ -79,30 +104,38 @@ func minimaxM3Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 				key = ix.HeadDim // common/indexer.py MiniMaxM3IndexerCache: the same values in fp8, no scale
 			}
 		}
-		entry(i, plan.RoleLinear, rowCuteDSLLinear, plan.PrimitiveShape{N: w, K: H, Format: mxfp8Format}, false, false)
+		entry(i, plan.RoleLinear, dense, plan.PrimitiveShape{N: w, K: H, Format: mxfp8Format}, false, false)
 		entry(i, plan.RoleTokenStream, rowLamportQK, plan.PrimitiveShape{N: w, K: 2 * w, M: 2*w + 2*hk*d*cacheBytes + 2*d, Heads: 8, KVHeads: 1}, false, false)
-		entry(i, plan.RoleBlockSparseAttention, rowTritonEW, plan.PrimitiveShape{M: buffer, K: key, Heads: hq, KVHeads: hk, HeadDim: d,
+		entry(i, plan.RoleBlockSparseAttention, rowTritonEW, plan.PrimitiveShape{M: kernels, K: key, Heads: hq, KVHeads: hk, HeadDim: d,
 			Window: m3TopKBlocks, Dtype: cacheDtype}, false, false)
+		all, decode, prefill := m3Break, m3BreakDecode, m3BreakPrefill
 		f.eagerAttention = &m3EagerAttention
+		if hopper {
+			all, decode, prefill = m3TritonBreak, m3TritonBreakDecode, m3TritonBreakPrefill
+			f.eagerAttention = &m3TritonAttention
+		} else if old {
+			prefill = m3BreakPrefillV024
+		}
 		if l := f.last(); l != nil && f.eagerMin > 0 {
-			prefill := m3BreakPrefill
-			if old {
-				prefill = m3BreakPrefillV024
-			}
-			l.EagerHost = []plan.HostTerm{{Count: m3Break}, {Count: m3BreakDecode, Decode: true}, {Count: prefill, Prefill: true}}
+			l.EagerHost = []plan.HostTerm{{Count: all}, {Count: decode, Decode: true}, {Count: prefill, Prefill: true}}
 		}
 	} else {
 		w := (hq + 2*hk) * d
-		entry(i, plan.RoleLinear, rowCuteDSLLinear, plan.PrimitiveShape{N: w, K: H, Format: mxfp8Format}, false, false)
+		entry(i, plan.RoleLinear, dense, plan.PrimitiveShape{N: w, K: H, Format: mxfp8Format}, false, false)
 		entry(i, plan.RoleTokenStream, rowLamportQK, plan.PrimitiveShape{N: w, K: 2 * w, M: 2 * w, Heads: 8, KVHeads: 1}, false, false)
 		entry(i, plan.RoleKVWrite, rowKVWrite, plan.PrimitiveShape{KVHeads: hk, HeadDim: d, Format: cache}, false, false)
-		entry(i, plan.RoleAttention, rowTRTAttn, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d, Dtype: cacheDtype}, false, false)
+		attention := rowTRTAttn
+		if hopper {
+			attention = rowFA3
+		}
+		f.extra[attention] = true
+		entry(i, plan.RoleAttention, attention, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d, Dtype: cacheDtype}, false, false)
 	}
-	entry(i, plan.RoleLinear, rowCuteDSLLinear, plan.PrimitiveShape{N: H, K: hq * d, Format: mxfp8Format}, false, false)
+	entry(i, plan.RoleLinear, dense, plan.PrimitiveShape{N: H, K: hq * d, Format: mxfp8Format}, false, false)
 	entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
 	ex := nodeOf(kind, model.Op("GroupedGEMM"), "experts")
 	if ex != nil {
-		if err := m3Experts(f, i, kind, ex); err != nil {
+		if err := m3Experts(f, i, kind, ex, dense); err != nil {
 			return err
 		}
 	} else {
@@ -110,7 +143,7 @@ func minimaxM3Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		if gu == nil || gu.N%(2*tp) != 0 {
 			return fmt.Errorf("layer 6 (engine lowering): MiniMax-M3 layer kind %q lacks its dense MLP, or does not shard over %d ranks", kind.ID, tp)
 		}
-		entry(i, plan.RoleGatedMLP, rowCuteDSLLinear, plan.PrimitiveShape{N: gu.N / 2 / tp, K: H, Format: mxfp8Format}, false, false)
+		entry(i, plan.RoleGatedMLP, dense, plan.PrimitiveShape{N: gu.N / 2 / tp, K: H, Format: mxfp8Format}, false, false)
 	}
 	if old && ex != nil {
 		entry(i, plan.RoleAllReduce, rowCustomAR, plan.PrimitiveShape{N: H}, true, false)
@@ -131,16 +164,31 @@ func minimaxM3Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 // m3TopKBlocks is sparse_attention_config.sparse_topk_blocks (config.json), blocks of 128 keys.
 const m3TopKBlocks = 16
 
+// The block-sparse entry's Shape.M (op/forward/csa): v0.24.0's MSA library, the later one's score buffer, Triton's kernels.
+const (
+	m3MSA = iota
+	m3ScoreBuffer
+	m3Triton
+)
+
+// ownTokens, a bit of a Marlin entry's Shape.Heads beside routerSigmoidBias, says the expert-parallel ranks share a
+// tensor-parallel group's tokens (op/forward/experts MarlinOwnTokens).
+const ownTokens = 4
+
 // m3Experts is the routed half of a MoE layer: the fp32 gate, the experts and the shared expert beside them. Under expert
 // parallelism inside one tensor-parallel group a rank holds e/ep whole experts; across data-parallel ranks the group's
 // tokens are gathered before the experts and scattered after them (fused_moe/prepare_finalize/naive_dp_ep.py).
-func m3Experts(f *forwardBuilder, i int, kind *model.LayerKind, ex *model.Node) error {
+func m3Experts(f *forwardBuilder, i int, kind *model.LayerKind, ex *model.Node, dense forwardRow) error {
 	router, sg := nodeOf(kind, model.Op("GEMM"), "router"), nodeOf(kind, model.Op("GEMM"), "shared_gate_up")
 	if router == nil || sg == nil || ex.TopK <= 0 || ex.N%f.tp != 0 || sg.N%(2*f.tp) != 0 {
 		return fmt.Errorf("layer 6 (engine lowering): MiniMax-M3 layer kind %q lacks its router or shared expert, or does not shard over %d ranks", kind.ID, f.tp)
 	}
-	if b := f.eng.MoEBackend; b != "" && b != "auto" && b != "flashinfer_trtllm" {
-		return fmt.Errorf("layer 6 (engine lowering): MiniMax-M3's experts are lowered on FlashInfer's TRT-LLM kernels; moe_backend %q is not", b)
+	hopper, row, backend := dense == rowMarlinLinear, rowTRTLLMMoE, "flashinfer_trtllm"
+	if hopper {
+		row, backend = rowMarlinMoE, "marlin" // fused_moe/oracle/mxfp8.py: the TRT-LLM kernels need compute capability 10
+	}
+	if b := f.eng.MoEBackend; b != "" && b != "auto" && b != backend {
+		return fmt.Errorf("layer 6 (engine lowering): MiniMax-M3's experts are lowered on %s for %s; moe_backend %q is not", backend, f.arch, b)
 	}
 	n, heads, across := ex.N/f.tp, routerSigmoidBias, f.ep > 1 && f.tp == 1
 	if f.ep > 1 {
@@ -152,6 +200,14 @@ func m3Experts(f *forwardBuilder, i int, kind *model.LayerKind, ex *model.Node) 
 	if f.eng.VLLMBuild != engineconfig.BuildMiniMaxM3v024 {
 		// InferenceX's servers name the monolithic class at 93d8f834 and the modular one at 4080263b and 5e35a6fe.
 		heads |= separateSelection
+	}
+	if hopper {
+		if heads = routerSigmoidBias; f.ep > 1 && !across {
+			heads |= ownTokens
+		}
+		if ex.WeightDType == model.DTypeNVFP4 {
+			return fmt.Errorf("layer 6 (engine lowering): MiniMax-M3's NVFP4 experts are lowered on compute capability 10, not %s", f.arch)
+		}
 	}
 	format := mxfp8Format // the TRT-LLM kernels tell it from fp32 block scales (Fp8QuantizationType.MxFp8)
 	if ex.WeightDType == model.DTypeNVFP4 {
@@ -168,12 +224,12 @@ func m3Experts(f *forwardBuilder, i int, kind *model.LayerKind, ex *model.Node) 
 		f.entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: f.H, M: ex.TopK}, false, false)
 		f.last().Collective = &plan.Collective{Group: f.ep}
 	}
-	f.entry(i, plan.RoleExperts, rowTRTLLMMoE, plan.PrimitiveShape{M: ex.TopK, N: n, K: f.H, Experts: ex.Experts, Spread: ex.SpreadMilli(),
+	f.entry(i, plan.RoleExperts, row, plan.PrimitiveShape{M: ex.TopK, N: n, K: f.H, Experts: ex.Experts, Spread: ex.SpreadMilli(),
 		Format: format, Heads: heads, KVHeads: f.ep}, false, false)
 	if across {
 		f.entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: f.H}, false, false)
 		f.last().Collective = &plan.Collective{Group: f.ep}
 	}
-	f.entry(i, plan.RoleGatedMLP, rowCuteDSLLinear, plan.PrimitiveShape{N: sg.N / 2 / f.tp, K: f.H, M: sharedExpertSideStreamTokens, Format: mxfp8Format}, false, false)
+	f.entry(i, plan.RoleGatedMLP, dense, plan.PrimitiveShape{N: sg.N / 2 / f.tp, K: f.H, M: sharedExpertSideStreamTokens, Format: mxfp8Format}, false, false)
 	return nil
 }
