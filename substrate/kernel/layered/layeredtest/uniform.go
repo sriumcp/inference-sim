@@ -12,7 +12,7 @@ import (
 var spreadLine = regexp.MustCompile(`(?m)^ *routing_spread: .*\n`)
 
 // UniformCatalog is a catalog directory for a differential test against a round-3 reference: the checkout's catalog with
-// every expert equally used (no graph states routing_spread), as round 3 priced it. A test points BLIS_CATALOG at it.
+// every expert equally used (neither a graph nor its model.yaml states routing_spread), as round 3 priced it. A test points BLIS_CATALOG at it.
 func UniformCatalog(t testing.TB) string {
 	t.Helper()
 	_, here, _, _ := runtime.Caller(0)
@@ -33,7 +33,7 @@ func UniformCatalog(t testing.TB) string {
 		if err != nil {
 			return err
 		}
-		if d.Name() == "graph.yaml" {
+		if d.Name() == "graph.yaml" || d.Name() == "model.yaml" { // the catalog check holds the two to one value
 			removed += len(spreadLine.FindAll(b, -1))
 			b = spreadLine.ReplaceAll(b, nil)
 		}
