@@ -1036,6 +1036,17 @@ out for both simulators. Predictions come from builds 75898405 and 8c0dad8d, whi
 Weak spots stated before reading: Tripod's TPOT is 24 to 41% above BLIS's for GLM-5.2 and GLM-5.3 on B200 and B300, and about 20% below it for Muse Spark; one of the two is wrong. The GB200 runs of Muse Spark and GLM-5.3-Flash may
 pass through a front end that neither simulator models.
 
+**Outcome, the five models (865 records scored; opened once, 25 December, after commit 190d1760d).** TTFT / TPOT / interactivity / end-to-end latency / output throughput: Tripod 18.9 / 27.6 / 24.6 / 18.8 / 6.3%, BLIS 28.4 / 36.4 / 30.7 / 33.7 / 10.9%;
+intervals of the difference -15.6 to -4.1, -12.9 to -3.7, -11.8 to -1.8, -19.0 to -11.3, -6.0 to -3.1. By model (Tripod, then BLIS):
+- GLM-5.2 (117): 40.1 / 33.3 / 25.0 / 20.6 / 5.6; 40.1 / 7.7 / 7.2 / 10.4 / 3.5.
+- GLM-5.3 (20): 54.1 / 58.6 / 36.9 / 44.9 / 8.2; 79.1 / 9.0 / 8.2 / 17.0 / 1.5.
+- GLM-5.3-Flash (116): 7.9 / 6.7 / 6.5 / 10.7 / 4.0; 13.7 / 10.0 / 9.1 / 11.3 / 4.3.
+- Muse Spark (291): 23.6 / 38.6 / 28.2 / 23.6 / 6.3; 57.4 / 73.1 / 42.4 / 65.7 / 15.0.
+- Qwen3.5-397B (321): 14.8 / 19.5 / 20.4 / 17.2 / 9.7; 26.0 / 36.6 / 35.9 / 32.7 / 13.3.
+
+XX1 holds for all five. XX2 holds for GLM-5.3-Flash only. XX3 fails for GLM-5.2 and GLM-5.3. XX4 holds for Qwen3.5 and Muse Spark, on TPOT only for GLM-5.3-Flash, and not for GLM-5.2 or GLM-5.3, where BLIS is closer on TPOT.
+Of the two weak spots stated above, Tripod was the wrong one on GLM-5.2 and GLM-5.3, and BLIS the more wrong one on Muse Spark. The excess of Tripod's decode step on GLM-5.2, GLM-5.3 and Muse Spark grows with the tokens in the step. No cause in the code was found and nothing was changed.
+
 ## Amendment YY (2026-12-25): SGLang's nightly and weekly benchmarks, third blind test
 
 **Runs.** SGLang's own benchmark of one static batch (1, 8 or 16 requests of 8,192 input and 512 output tokens, sent together) on GLM-5.2, gpt-oss-120b, MiniMax-M2.5 and Qwen3.5 on H200, B200 and GB300, 27 September to 23
