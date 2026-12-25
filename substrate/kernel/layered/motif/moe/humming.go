@@ -16,7 +16,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 )
 
-// KernelHumming is Humming's indexed grouped GEMM (row humming-kernels humming[jit]).
+// KernelHumming is Humming's MoE GEMM, indexed or grouped (row humming-kernels humming[jit]).
 const KernelHumming facts.KernelID = 30
 
 // The Humming instance's Config bits and Split bit (Layer 4 sets them from the selected config).
@@ -26,6 +26,8 @@ const (
 	// HummingWarpSpec: the config is warp-specialized (use_warp_spec): one producer warpgroup of
 	// 128 threads beside the consumers (kernel/humming_ws.cuh), counted in the instance's Warps.
 	HummingWarpSpec facts.ConfigID = 2
+	// HummingGrouped: a grouped_contiguous GEMM, over rows already gathered by expert (vLLM's under expert parallelism).
+	HummingGrouped facts.ConfigID = 4
 	// HummingStreamK is Split's bit for use_stream_k.
 	HummingStreamK uint16 = 1
 )
@@ -69,16 +71,20 @@ const hummingInputGroup = 128
 // 66-106). Without warp specialization the tile also opens with a __syncthreads (humming.cuh:99) and
 // two dependent global trips: the expert and row ids (Scheduler::fetch_moe_index_block), then the
 // stage loads they address, waited for whole (wait_stage<true>(kNumStages), humming.cuh:111-134).
-// With warp specialization the producer runs those ahead (humming_ws.cuh:91-126). Counts, no θ.
+// With warp specialization the producer runs those ahead (humming_ws.cuh:91-126). A grouped GEMM finds a tile's rows from
+// offsets it read once, in shared memory (Scheduler::fetch_moe_group_block), so its tile opens with the loads alone; and with
+// warp specialization, whose output has storage of its own, its epilogue leaves the exit sync out. Counts, no θ.
 const (
 	hummingTileSyncs     = 4
 	hummingTileSyncsNoWS = 1
 	hummingTileTrips     = 2
+	hummingGroupedTrips  = 1
+	hummingGroupedSyncs  = 3 // with warp specialization
 )
 
 // Humming is the Humming MoE GEMM (KernelHumming). Shape: M tokens, N output features, K input
 // features, Batch top_k, Groups experts, In the weight type (int4, scale group 32); FlagDown for w2;
-// FlagGraph. Instance: Tile (block_m, block_n, block_k), Stages, Warps, Algo num_ctas_per_sm, Config
+// FlagGraph; EPFlags with Busy for a grouped GEMM, one rank's experts of Groups. Instance: Tile (block_m, block_n, block_k), Stages, Warps, Algo num_ctas_per_sm, Config
 // HummingMMASync, Split HummingStreamK.
 //
 // The indexed GEMM's m_blocks is the padded routed rows over block_m (scheduler.cuh:157-159; the
@@ -103,9 +109,21 @@ func Humming(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFac
 	if a8 && s.In != plan.DtypeMXFP4 {
 		return dst, fmt.Errorf("humming: block-FP8 activations are lowered over MXFP4 weights, not %q", s.In)
 	}
-	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread}
+	ep, contiguous := int64(1), inst.Config&HummingGrouped != 0
+	if contiguous {
+		ep = EPOf(s.Flags) // an indexed GEMM's int4 scale flag has the bits of the width
+	}
+	if s.Groups%ep != 0 {
+		return dst, fmt.Errorf("humming: %d experts over %d ranks on instance %+v", s.Groups, ep, inst)
+	}
+	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread, L: s.Groups / ep, Busy: s.Busy}
+	pairs, reads := r.Pairs(), rowsRead(&s, r)
+	if contiguous {
+		pairs = int64(math.Ceil(r.LocalPairs()))
+		reads = pairs
+	}
 	g := grouped{tiles: r.Tiles(bm), active: r.Active(), bm: bm, rows: bm, bn: bn, n: s.N, k: s.K,
-		aRows: rowsRead(&s, r), pairs: r.Pairs(), wNum: num, wDen: den, ccNum: hummingDeqNum, ccDen: hummingDeqDen}
+		aRows: reads, pairs: pairs, wNum: num, wDen: den, ccNum: hummingDeqNum, ccDen: hummingDeqDen}
 	switch {
 	case a8:
 		g.ccNum, g.ccDen = hummingDeqFusedNum, hummingDeqFusedDen
@@ -151,10 +169,16 @@ func Humming(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFac
 	}
 	w.Occ = float64(ctas * wgs)
 	tiles := (busy + kb - 1) / kb
-	syncs := int64(hummingTileSyncs)
+	syncs, trips := int64(hummingTileSyncs), int64(hummingTileTrips)
+	if contiguous {
+		trips = hummingGroupedTrips
+		if inst.Config&HummingWarpSpec != 0 {
+			syncs = hummingGroupedSyncs
+		}
+	}
 	if inst.Config&HummingWarpSpec == 0 {
 		syncs += hummingTileSyncsNoWS
-		w.UGdep = float64(tiles * hummingTileTrips)
+		w.UGdep = float64(tiles * trips)
 		// Without warp specialization nothing of a tile is fetched before its index block lands
 		// (get_next_block then fetch_moe_index_block, cp_async_wait_group<0>), and the tile opens
 		// by issuing stages 0..num_stages-2 together and waiting (humming.cuh:96-134): those

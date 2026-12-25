@@ -90,3 +90,22 @@ func TestHummingPricesMXFP4AndBlockFP8Activations(t *testing.T) {
 		t.Error("block-FP8 activations over int4 accepted")
 	}
 }
+
+// GIVEN a grouped GEMM of block-FP8 activations over MXFP4 weights, its experts split evenly over 1, 2 or 8 ranks
+// WHEN a group's tokens are routed
+// THEN the ranks together read and write what one rank with every expert would: splitting the experts moves no more bytes.
+func TestHummingRanksShareTheBytes(t *testing.T) {
+	in := facts.Instance{Kernel: moe.KernelHumming, Tile: [3]uint16{32, 128, 128}, Stages: 4, Warps: 12, Algo: 1, Config: moe.HummingWarpSpec | moe.HummingGrouped}
+	for _, down := range []uint32{0, moe.FlagDown} {
+		bytes := func(ranks int64) float64 {
+			s := motif.Shape{M: 512, N: 7168, K: 3072, Batch: 6, Groups: 384, In: plan.DtypeMXFP4, Flags: moe.FlagActFP8 | moe.EPFlags(ranks) | down}
+			return float64(ranks) * hummingRun(t, in, s).HBM
+		}
+		one := bytes(1)
+		for _, ranks := range []int64{2, 8} {
+			if got := bytes(ranks); math.Abs(got/one-1) > 1e-9 {
+				t.Errorf("%d ranks move %v bytes, one %v", ranks, got, one)
+			}
+		}
+	}
+}

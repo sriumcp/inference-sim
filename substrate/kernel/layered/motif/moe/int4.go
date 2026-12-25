@@ -24,8 +24,9 @@ const KernelGroupedTopk facts.KernelID = 39
 const FlagScaleG32 uint32 = 1 << 12
 
 // FlagActFP8 states a grouped GEMM's activations as block FP8: e4m3 with one fp32 scale per 128
-// elements of a row, quantized ahead of the GEMM (Humming's W4A8, kFp8Dynamic128Sym). Unset: bf16.
-const FlagActFP8 uint32 = 1 << 14
+// elements of a row, quantized ahead of the GEMM (Humming's W4A8, kFp8Dynamic128Sym). Unset: bf16. Its bit is
+// none of EPFlags', which a grouped GEMM states beside it.
+const FlagActFP8 uint32 = 1 << 19
 
 // FlagGroupedTopk marks a routing problem whose router is the grouped top-k (DeepSeek-V3 routing:
 // use_grouped_topk), not topk_softmax; Layer 4 reads it.

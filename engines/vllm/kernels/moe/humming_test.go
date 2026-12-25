@@ -4,6 +4,10 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
 )
 
@@ -160,7 +164,7 @@ func TestHummingA8SelectionFollowsThePackedKLaws(t *testing.T) {
 			if in.Config&mm.HummingMMASync != 0 || c.bk != 128 || g[0]%c.bn != 0 || c.bm%8 != 0 {
 				t.Errorf("%s: not a packed-K wgmma tile", at)
 			}
-			if int64(in.Warps)*32*c.ctas > hmThreadsSM || c.smem(hmW4A8)*c.ctas > hmSmem {
+			if int64(in.Warps)*32*c.ctas > hmThreadsSM || c.smem(hmW4A8, 384)*c.ctas > hmSmem {
 				t.Errorf("%s: not resident", at)
 			}
 			sk := in.Split&mm.HummingStreamK != 0
@@ -177,5 +181,47 @@ func TestHummingA8SelectionFollowsThePackedKLaws(t *testing.T) {
 	}
 	if _, err := HummingSelectLayer(hmW4A8, 8, 7168+32, 384, 384, 132); err == nil {
 		t.Error("N 7200 accepted for the packed-K layout")
+	}
+}
+
+// GIVEN the configurations Humming 0.1.20's own Python picks for block-FP8 activations over MXFP4 weights on 132 SMs
+// (Sm90Heuristics.get_config, run with PyTorch stubbed out), at 384 experts on 1, 4 or 8 ranks (one rank: gemm_type indexed,
+// more: grouped_contiguous) and from a few routed rows to a prompt's
+// WHEN each rank's GEMM is dispatched
+// THEN it is the same tile, CTAs per SM, stages, stream-K and warp specialisation.
+func TestHummingBlockFP8SelectionIsHummings(t *testing.T) {
+	for _, c := range []struct {
+		ranks, n, k, rows, bm, bn, ctas, stages int64
+		streamK, ws                             bool
+	}{
+		{8, 6144, 7168, 1, 40, 128, 1, 4, true, true},
+		{8, 6144, 7168, 48, 8, 256, 2, 3, true, false},
+		{8, 6144, 7168, 384, 16, 256, 2, 3, true, false},
+		{8, 6144, 7168, 768, 24, 256, 1, 4, true, true},
+		{8, 6144, 7168, 3072, 80, 128, 1, 4, false, true},
+		{8, 6144, 7168, 8192, 96, 128, 1, 4, false, true},
+		{8, 6144, 7168, 24576, 136, 128, 1, 4, false, true},
+		{8, 7168, 3072, 48, 8, 256, 2, 3, true, false},
+		{8, 7168, 3072, 384, 16, 256, 2, 3, true, false},
+		{8, 7168, 3072, 3072, 80, 128, 1, 4, false, true},
+		{8, 7168, 3072, 24576, 136, 128, 1, 4, false, true},
+		{4, 768, 7168, 200, 8, 256, 2, 3, true, false},
+		{4, 768, 7168, 8192, 96, 128, 1, 4, true, true},
+		{1, 7168, 3072, 6, 8, 256, 2, 4, true, true},
+		{1, 7168, 3072, 768, 8, 256, 2, 4, false, true},
+		{1, 768, 7168, 24, 40, 128, 2, 4, true, true},
+		{1, 768, 7168, 768, 8, 256, 2, 4, true, true},
+		{1, 768, 7168, 24576, 80, 128, 1, 4, false, true},
+	} {
+		ch, err := humming(&dispatch.Query{Row: facts.Row{Arch: "sm_90a"}, Ctx: dispatch.Ctx{SMs: 132}, Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemGroupedGEMM,
+			Shape: motif.Shape{M: c.rows * c.ranks, N: c.n, K: c.k, Batch: 1, Groups: 384, In: plan.DtypeMXFP4, Flags: mm.FlagActFP8 | mm.EPFlags(c.ranks)}}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := ch.Instance()
+		if int64(in.Tile[0]) != c.bm || int64(in.Tile[1]) != c.bn || in.Tile[2] != 128 || int64(in.Algo) != c.ctas || int64(in.Stages) != c.stages ||
+			(in.Split&mm.HummingStreamK != 0) != c.streamK || (in.Config&mm.HummingWarpSpec != 0) != c.ws {
+			t.Errorf("%+v: got %+v", c, in)
+		}
 	}
 }
