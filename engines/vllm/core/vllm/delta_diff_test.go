@@ -8,7 +8,9 @@ import (
 	"math/rand"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/conformance/enginetest"
@@ -303,16 +305,29 @@ func TestDeltaPathDifferential(t *testing.T) {
 	if testing.Short() {
 		seeds = 60
 	}
-	quiet, drafters := 0, 0
+	var quiet, uncached, drafters atomic.Int64
 	alphas := []float64{0, 0.35, 0.7, 1}
-	for seed := int64(1); seed <= int64(seeds); seed++ {
-		q, d := lockstep(t, genDeltaWorkload(seed), alphas[seed%4])
-		quiet, drafters = quiet+q, drafters+d
-	}
-	if quiet == 0 {
+	t.Run("seeds", func(t *testing.T) {
+		for seed := int64(1); seed <= int64(seeds); seed++ {
+			t.Run(strconv.FormatInt(seed, 10), func(t *testing.T) {
+				t.Parallel()
+				w := genDeltaWorkload(seed)
+				q, d := lockstep(t, w, alphas[seed%4])
+				quiet.Add(int64(q))
+				drafters.Add(int64(d))
+				if strings.Contains(w.extra, "enable_prefix_caching: false") {
+					uncached.Add(int64(q))
+				}
+			})
+		}
+	})
+	if quiet.Load() == 0 {
 		t.Fatal("no decode ran on the event-driven path")
 	}
-	if drafters == 0 {
+	if uncached.Load() == 0 {
+		t.Fatal("no decode ran on the event-driven path with prefix caching off")
+	}
+	if drafters.Load() == 0 {
 		t.Fatal("no verify ran as a steady drafter")
 	}
 }
@@ -402,16 +417,23 @@ func TestDeltaPathDifferentialUnderSpeculation(t *testing.T) {
 	if testing.Short() {
 		seeds = 40
 	}
-	drafters, quiet, refused := 0, 0, 0
-	for seed := int64(1); seed <= int64(seeds); seed++ {
-		w := specDeltaWorkload(seed)
-		if _, err := build(t, w.extra)(); err != nil {
-			refused++
-			continue // a configuration the engine refuses
+	var draftersN, quietN, refusedN atomic.Int64
+	t.Run("seeds", func(t *testing.T) {
+		for seed := int64(1); seed <= int64(seeds); seed++ {
+			t.Run(strconv.FormatInt(seed, 10), func(t *testing.T) {
+				t.Parallel()
+				w := specDeltaWorkload(seed)
+				if _, err := build(t, w.extra)(); err != nil {
+					refusedN.Add(1)
+					return // a configuration the engine refuses
+				}
+				q, d := lockstep(t, w, []float64{0, 0.35, 0.7, 1}[(seed/2)%4])
+				draftersN.Add(int64(d))
+				quietN.Add(int64(q))
+			})
 		}
-		q, d := lockstep(t, w, []float64{0, 0.35, 0.7, 1}[(seed/2)%4])
-		drafters, quiet = drafters+d, quiet+q
-	}
+	})
+	drafters, quiet, refused := int(draftersN.Load()), int(quietN.Load()), int(refusedN.Load())
 	if drafters == 0 {
 		t.Fatal("no verify ran as a steady drafter")
 	}

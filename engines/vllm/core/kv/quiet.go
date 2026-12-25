@@ -21,7 +21,10 @@ import "math"
 // decode of a request that holds its table (toAllocateByPool's running branch):
 //   - a new block: slotBlocks(main + lookahead) exceeds the blocks held;
 //   - caching: cacheable(main) reaches a block past the cached count (a bound on main, which
-//     is at least the count Allocate caches up to);
+//     is at least the count Allocate caches up to). With prefix caching off, or in a group that
+//     opts out of it, or before the first full block, nothing is cached and the table alone
+//     decides: the request's need is then counted by get_num_blocks_to_allocate's other branch,
+//     which the blocks held bound the same way;
 //   - removeSkipped: a sliding window's skipped blocks reach past the null prefix it already
 //     freed.
 //
@@ -38,7 +41,7 @@ func (m *Manager) DecodeQuiet(id string, lookahead int) (mainBelow, processedBel
 			return 0, 0
 		}
 		sl := &st.slots[g.id]
-		if !sl.has || !sl.hasCached {
+		if !sl.has {
 			return 0, 0
 		}
 		held := len(sl.blocks)
@@ -48,7 +51,7 @@ func (m *Manager) DecodeQuiet(id string, lookahead int) (mainBelow, processedBel
 			mainBelow = min(mainBelow, (sl.cached+1)*g.blockSize)
 		}
 		if g.spec.window() {
-			nulls := 0
+			nulls := min(sl.freed, held)
 			for nulls < held && sl.blocks[nulls] == g.pool.null {
 				nulls++
 			}
