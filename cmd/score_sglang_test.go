@@ -214,18 +214,26 @@ func TestScore_GLM52EnableMetricsIsResolvedByTheCommittedRule(t *testing.T) {
 }
 
 // TestALoneCellOfATightModelIsScored: a cells file may hold one cell whose model does not fit under
-// the engine's default memory share; its own launch arguments make room, so it runs.
+// the engine's defaults (its share of memory, or a context of the model's full length); its own launch
+// arguments make room, so it runs. A setting the engine does not know must not hide that.
 func TestALoneCellOfATightModelIsScored(t *testing.T) {
-	c := &scoreCell{ID: "tight", Model: "deepseek-r1-0528", Engine: "sglang", Hardware: "b200", GPUs: 4, TP: 4, DP: 1, PP: 1, GPUsPerNode: 8,
-		ISL: 8192, OSL: 1024, Concurrency: 32, NumPrompts: 64, Settings: map[string]any{"variant": "TP4DP1"}}
-	saved := fieldLists
-	fieldLists = map[string]fields.FieldList{}
-	defer func() { fieldLists = saved }()
-	list, err := cellFieldList(c, t.TempDir())
-	if err != nil {
-		t.Fatalf("no field list for a lone tight cell: %v", err)
-	}
-	if len(list.Fields) == 0 {
-		t.Error("the field list is empty")
+	for _, c := range []*scoreCell{
+		{ID: "tight", Model: "deepseek-r1-0528", Engine: "sglang", Hardware: "b200", GPUs: 4, TP: 4, DP: 1, PP: 1, GPUsPerNode: 8,
+			ISL: 8192, OSL: 1024, Concurrency: 32, NumPrompts: 64, Settings: map[string]any{"variant": "TP4DP1"}},
+		{ID: "long", Model: "deepseek-v4-pro", Engine: "vllm", Hardware: "h200", GPUs: 8, TP: 1, DP: 8, PP: 1, GPUsPerNode: 8, EnableExpertParallel: true,
+			ISL: 8192, OSL: 1024, Concurrency: 32, NumPrompts: 64, Settings: map[string]any{"max_model_len": 9472, "enable_flashinfer_autotune": false}},
+	} {
+		t.Run(c.ID, func(t *testing.T) {
+			saved := fieldLists
+			fieldLists = map[string]fields.FieldList{}
+			defer func() { fieldLists = saved }()
+			list, err := cellFieldList(c, t.TempDir())
+			if err != nil {
+				t.Fatalf("no field list for a lone tight cell: %v", err)
+			}
+			if len(list.Fields) == 0 {
+				t.Error("the field list is empty")
+			}
+		})
 	}
 }

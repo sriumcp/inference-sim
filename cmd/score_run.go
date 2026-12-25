@@ -80,12 +80,12 @@ func cellFieldList(c *scoreCell, dir string) (fields.FieldList, error) {
 	}
 	// The engine is built from a scenario: the cell's own deployment with every setting and no
 	// env (an env var the engine does not model is refused at load), else the bare deployment
-	// (run_e2e.py prepare's two trials), else the bare deployment given nearly all the GPU's memory,
-	// for a model the engine's own default leaves no room for. The list is the same for every
+	// (run_e2e.py prepare's two trials), else the bare deployment given nearly all the GPU's memory
+	// and a short context, for a model the engine's own defaults leave no room for. The list is the same for every
 	// scenario of the engine.
 	roomy := map[string]any{"mem_fraction_static": 0.99}
 	if c.Engine == "vllm" {
-		roomy = map[string]any{"gpu_memory_utilization": 0.99}
+		roomy = map[string]any{"gpu_memory_utilization": 0.99, "max_model_len": 4096}
 	}
 	var errs []error
 	for _, settings := range []map[string]any{c.flatSettings(), nil, roomy} {
