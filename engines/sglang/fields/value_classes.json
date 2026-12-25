@@ -2262,6 +2262,26 @@
       "trace": "lower/testdata/sglang_lower.json"
      },
      {
+      "value": "flashinfer",
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": "flashinfer",
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": "trtllm_mha",
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": "trtllm_mha",
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": "trtllm_mha",
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
       "value": "trtllm_mha",
       "trace": "lower/testdata/sglang_lower.json"
      },
@@ -17342,6 +17362,62 @@
       "trace": "lower/testdata/sglang_lower.json"
      },
      {
+      "value": 4,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 4,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 4,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 2,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 4,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 4,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 4,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
       "value": 8,
       "trace": "lower/testdata/sglang_lower.json"
      },
@@ -19605,6 +19681,34 @@
       "trace": "lower/testdata/sglang_lower.json"
      },
      {
+      "value": "auto",
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": "auto",
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": "auto",
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": "auto",
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": "auto",
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": "fp8_e4m3",
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": "fp8_e4m3",
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
       "value": "fp8_e4m3",
       "trace": "lower/testdata/sglang_lower.json"
      },
@@ -19687,7 +19791,8 @@
        "python/sglang/srt/arg_groups/overrides.py:1506"
       ],
       "covered_by": [
-       "config/testdata/serverargs.json"
+       "config/testdata/serverargs.json",
+       "lower/testdata/sglang_lower.json"
       ]
      },
      {
@@ -33913,6 +34018,22 @@
       "trace": "lower/testdata/sglang_lower.json"
      },
      {
+      "value": "modelopt_fp4",
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": "modelopt_fp4",
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": "modelopt_fp4",
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": "modelopt_fp4",
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
       "value": "fp8",
       "trace": "lower/testdata/sglang_lower.json"
      }
@@ -39053,6 +39174,186 @@
      {
       "value": 1,
       "trace": "config/testdata/serverargs.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 4,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 1,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 1,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 1,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 1,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 1,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 1,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 4,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 4,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 2,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 4,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 4,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 4,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 4,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 4,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 4,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 4,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
+     },
+     {
+      "value": 8,
+      "trace": "lower/testdata/sglang_lower.json"
      },
      {
       "value": 8,
