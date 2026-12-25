@@ -94,6 +94,36 @@ func TestHicacheHostMemoryFractionOutsideZeroToOneIsRefused(t *testing.T) {
 	})
 }
 
+// hicache_hook.py resolve_layout_io_compatibility: a host layout and an IO backend that cannot copy together
+// are moved to a pair that can, and only with the hierarchical cache on.
+func TestHicacheLayoutAndIOBackendResolveToAPairThatCopies(t *testing.T) {
+	for _, tc := range []struct {
+		on                          bool
+		layout, io, wantLay, wantIO string
+	}{
+		{true, "page_first", "direct", "page_first_direct", "direct"},
+		{true, "page_first_direct", "kernel", "page_first_direct", "direct"},
+		{true, "page_first", "kernel", "page_first", "kernel"},
+		{true, "layer_first", "direct", "layer_first", "direct"},
+		{true, "page_unified", "kernel", "page_unified", "kernel"},
+		{false, "page_first", "direct", "page_first", "direct"},
+	} {
+		a := Defaults()
+		a.EnableHierarchicalCache, a.HicacheMemLayout, a.HicacheIoBackend = tc.on, tc.layout, tc.io
+		r := resolver{raw: a, cfg: a, by: map[string]string{}}
+		r.handleHicache()
+		if r.cfg.HicacheMemLayout != tc.wantLay || r.cfg.HicacheIoBackend != tc.wantIO {
+			t.Errorf("on=%v %s+%s resolved to %s+%s, want %s+%s", tc.on, tc.layout, tc.io, r.cfg.HicacheMemLayout, r.cfg.HicacheIoBackend, tc.wantLay, tc.wantIO)
+		}
+	}
+	runPairs(t, ModelFacts{}, "hicache_hook.py:resolve_layout_io_compatibility", (*resolver).handleHicache, []pairCase{
+		{name: "page_unified over kernel", set: func(a *ServerArgs) { a.EnableHierarchicalCache, a.HicacheMemLayout = true, "page_unified" }},
+		{name: "page_unified over direct", set: func(a *ServerArgs) {
+			a.EnableHierarchicalCache, a.HicacheMemLayout, a.HicacheIoBackend = true, "page_unified", "direct"
+		}, refused: "--hicache-mem-layout page_unified requires --hicache-io-backend kernel: the direct backend copies a page block verbatim and cannot produce this byte order."},
+	})
+}
+
 // parallel_hook.py handle_data_parallelism: the attention data-parallel size is positive, is not
 // combined with data-parallel replicas, and divides the tensor-parallel size.
 func TestDataParallelismCombinationsAreRefused(t *testing.T) {

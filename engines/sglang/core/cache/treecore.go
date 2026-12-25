@@ -44,12 +44,19 @@ type node struct {
 	hostUUID        *int64
 	writeThroughAck *NodeID
 	loadBackAnchor  *NodeID
+	// writeBackQueued is write_back_queued: a victim of the running eviction walk whose demote waits
+	// for the walk's batch of copies.
+	writeBackQueued bool
 
 	// The state component (components/mamba.py@c4af57ff): the node's state slot, nil where it holds
 	// none; its lock count; and its place in the state LRU list.
 	mamba        []int64
 	mambaLock    int
 	mPrev, mNext *node
+	// The state on host: its host slot, nil where it is not backed up, and its host lock count. A
+	// split leaves both on the child, as it does the device state.
+	mambaHost     []int64
+	mambaHostLock int
 }
 
 func (n *node) evicted() bool { return n.parent != nil && n.value == nil }
@@ -260,8 +267,9 @@ func (t *treeCore) MatchPrefix(p MatchPrefixParams) MatchResult {
 	var actions []CacheAction
 	// FULL's validators (components/full.py:110-121): device only, or device or host.
 	valid := func(n *node) bool {
-		// MambaComponent's validator (:157-169): a node is a match only where a state sits.
-		if t.mamba != nil && n.mamba == nil {
+		// MambaComponent's validator (:157-169): a node is a match only where a state sits, on the
+		// device or, with HiCache on, on the host.
+		if t.mamba != nil && n.mamba == nil && (!sep || n.mambaHost == nil) {
 			return false
 		}
 		return n.value != nil || (sep && n.backuped())
@@ -277,7 +285,7 @@ func (t *treeCore) MatchPrefix(p MatchPrefixParams) MatchResult {
 			}
 			return
 		}
-		if n.value != nil {
+		if n.value != nil && (t.mamba == nil || n.mamba != nil) {
 			bestDev, bestDevLen = n, len(chunks)
 		}
 	}
@@ -336,6 +344,11 @@ func (t *treeCore) MatchPrefix(p MatchPrefixParams) MatchResult {
 		// finalize_match_result_in_tree_core (components/mamba.py:195-218): the last grid point
 		// within the full-KV hit that lies past the state's boundary.
 		r.MambaBranchingSeqlen = branchingDepth(full, devLen+hit, t.mamba.grid)
+		if best.hostStateOnly() {
+			// The state was evicted from the device and has a host copy: at least one, so that the
+			// load-back runs.
+			r.MambaHostHitLength = 1
+		}
 	}
 	if cur != t.root {
 		id := cur.id
@@ -544,8 +557,18 @@ func (t *treeCore) insertCommitStep(w *insertWalk) {
 
 // insertTailStep is _insert_tail_step and _should_backup_after_insert (:1430-1465): a new leaf
 // past what the request inserted before counts a hit, and is backed up once it has enough.
+//
+// A node already on host that has just gained a state, with no backup of it in flight, backs that
+// state up.
 func (t *treeCore) insertTailStep(w *insertWalk) {
-	if t.host.writeBack || !w.newLeaf {
+	if t.host.writeBack {
+		return
+	}
+	if !w.newLeaf {
+		n := w.target
+		if t.host.enabled && n.backuped() && n.writeThroughAck == nil && n.stateNeedsBackup() {
+			w.pending = append(w.pending, t.backupKVAction(n, false))
+		}
 		return
 	}
 	if w.total+w.target.key.Len() > w.p.InsertedLen && t.incHitCount(w.target) {
@@ -684,6 +707,9 @@ func (t *treeCore) EvictDeviceStart(c ComponentType, requestCnt int) {
 }
 
 func (t *treeCore) EvictDeviceEnd(c ComponentType) {
+	if t.host.queued != 0 {
+		panic("cache: a device-eviction walk ended with queued write-back victims not demoted")
+	}
 	if c == MambaComponentType {
 		t.mamba.evictEnd()
 		return
@@ -694,6 +720,10 @@ func (t *treeCore) EvictDeviceEnd(c ComponentType) {
 func (t *treeCore) EvictDeviceNextNode(c ComponentType, tr Tracker) EvictionStep {
 	if c == MambaComponentType {
 		step, n := t.mamba.evictNext(tr)
+		if step.StateBackup != nil {
+			step.MadeProgress = true
+			return step
+		}
 		if n != nil {
 			id := n.id
 			step.Node = &id
@@ -711,15 +741,15 @@ func (t *treeCore) EvictDeviceNextNode(c ComponentType, tr Tracker) EvictionStep
 
 // EvictDeviceLeaf is evict_device_leaf (:1788-1823): a leaf backed up on host is demoted; an
 // unbacked one is deleted under write-through, and under write-back the step carries the backup
-// the cache must run before it demotes the leaf.
+// the cache must run before it demotes the leaf, which a leaf on host whose state is not also needs.
 func (t *treeCore) EvictDeviceLeaf(id NodeID, isWriteBack bool) EvictionStep {
 	n := t.node(id)
-	if !t.isDeviceLeaf(n) {
+	if !t.isDeviceLeaf(n) && !t.evictableAfterQueuedChildren(n) {
 		panic(fmt.Sprintf("cache: node %d is not a device leaf", id))
 	}
 	step := newStep()
 	switch {
-	case !n.backuped() && isWriteBack:
+	case isWriteBack && (!n.backuped() || n.stateNeedsBackup()):
 		step.BackupKV = t.backupKVAction(n, true).NodeIDs
 	case !n.backuped():
 		t.deleteUnbackedDeviceLeaf(n, &step)
@@ -761,6 +791,7 @@ func (t *treeCore) releaseAllLayers(n *node, medium string, step *EvictionStep) 
 	}
 	if t.mamba != nil {
 		t.mamba.evictState(n, step)
+		t.mamba.evictHostState(n, step)
 	}
 	delete(t.leaves, n)
 	delete(t.host.leaves, n)
@@ -768,6 +799,9 @@ func (t *treeCore) releaseAllLayers(n *node, medium string, step *EvictionStep) 
 
 // removeLeafFromParent is _remove_leaf_from_parent (:2212-2221).
 func (t *treeCore) removeLeafFromParent(n *node) {
+	if n.writeBackQueued {
+		panic(fmt.Sprintf("cache: deleting node %d while it is queued for a write-back demote", n.id))
+	}
 	n.parent.popChild(n.key.childKey(0, t.pageSize))
 	t.host.dropDuplicate(n.id)
 	delete(t.nodes, n.id)
@@ -777,7 +811,7 @@ func (t *treeCore) removeLeafFromParent(n *node) {
 // ancestors with FULL on neither tier are deleted, up to a live or locked node.
 func (t *treeCore) deleteTombstoneAncestors(cur *node, step *EvictionStep) {
 	for cur != t.root && len(cur.children) == 0 {
-		if cur.lockRef > 0 || cur.hostLockRef > 0 || cur.mambaLock > 0 {
+		if cur.lockRef > 0 || cur.hostLockRef > 0 || cur.mambaLock > 0 || cur.mambaHostLock > 0 {
 			break
 		}
 		if cur.value != nil {
@@ -791,6 +825,9 @@ func (t *treeCore) deleteTombstoneAncestors(cur *node, step *EvictionStep) {
 		if cur.hostValue != nil {
 			t.updateLeaves(cur)
 			break
+		}
+		if t.mamba != nil {
+			step.Tracker[MambaComponentType] += t.mamba.evictHostState(cur, step)
 		}
 		delete(t.host.leaves, cur)
 		t.removeLeafFromParent(cur)

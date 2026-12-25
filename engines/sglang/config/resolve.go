@@ -356,7 +356,8 @@ func (r *resolver) run() {
 	r.pageSizeDefault()
 	// handle_amd_specifics, handle_nccl_pre_warm: no change here.
 	r.handleGrammarBackend()
-	// handle_multi_item_scoring, handle_prefill_only_disable_kv_cache, handle_hicache: no change here.
+	// handle_multi_item_scoring, handle_prefill_only_disable_kv_cache: no change here.
+	r.handleHicache()
 	r.handleDataParallelism()
 	r.handleLoadBalanceMethod()
 	// handle_context_parallelism, handle_kv_cache_sharding, handle_moe_kernel_config: no change here.

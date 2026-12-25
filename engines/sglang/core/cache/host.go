@@ -25,6 +25,8 @@ type hostState struct {
 	// uuid is the FULL host-lock uuid counter (components/base.py:54-170): FULL's range starts at
 	// 2e14. SGLang's counter is the process's; the port's is the tree's.
 	uuid int64
+	// queued counts the victims of the running eviction walk not demoted yet (_write_back_queued_count).
+	queued int
 }
 
 // fullUUIDBase is FULL's uuid range start, (range index 1 + 1) * 1e14 (components/base.py:54-65).
@@ -46,7 +48,7 @@ func (h *hostState) resetTree() {
 // trackDuplicate is _update_duplicate_tracking (:1604-1622): a node joins when its FULL KV is
 // settled on both tiers, keeping the place it first joined at; it leaves otherwise.
 func (h *hostState) trackDuplicate(t *treeCore, n *node) {
-	settled := n != t.root && n.value != nil && n.hostValue != nil && n.writeThroughAck == nil && n.loadBackAnchor == nil
+	settled := n != t.root && n.value != nil && n.hostValue != nil && n.writeThroughAck == nil && !n.writeBackQueued && n.loadBackAnchor == nil
 	if !settled {
 		h.dropDuplicate(n.id)
 		return
@@ -78,7 +80,8 @@ func (t *treeCore) SetHicacheEnabled() { t.host.enabled = true }
 
 // isHostLeaf is _is_host_leaf (:2366-2387).
 func (t *treeCore) isHostLeaf(n *node) bool {
-	return n != t.root && n.evicted() && n.backuped() && n.hostLockRef == 0 && n.lockRef == 0 && len(n.children) == 0
+	return n != t.root && n.evicted() && n.backuped() && n.hostLockRef == 0 && n.lockRef == 0 &&
+		n.mambaHostLock == 0 && n.mambaLock == 0 && len(n.children) == 0
 }
 
 // IsFullDeviceEvicted is is_full_device_evicted (:1074-1076).
@@ -108,6 +111,9 @@ func (t *treeCore) IncHostLockRef(id NodeID) LockReceipt {
 		n.hostLockRef++
 		t.updateLeaves(n)
 	}
+	if t.mamba != nil {
+		t.mamba.acquireHostLock(n)
+	}
 	t.updateLeaves(n)
 	return r
 }
@@ -119,6 +125,10 @@ func (t *treeCore) DecHostLockRef(id NodeID, r LockReceipt) {
 	anchor := t.node(id)
 	if r.Node != anchor.id {
 		panic(fmt.Sprintf("cache: lock receipt anchored on node %d released on node %d", r.Node, anchor.id))
+	}
+	// The components release in reverse order (_release_components).
+	if t.mamba != nil {
+		t.mamba.releaseHostLock(anchor)
 	}
 	if r.HostUUID != nil {
 		for n := anchor; ; n = n.parent {
@@ -298,6 +308,48 @@ func (t *treeCore) FinishLoadBack(anchor NodeID) {
 	}
 }
 
+// MarkWriteBackQueued is mark_write_back_queued (:2054-2070@c4af57ff): the eviction walk's victim, whose
+// copy is queued, counts as evicted until its demote. It returns the device tokens the demote frees.
+// A backup covers one node here (no window pool's copy spans several), so there is no covered set.
+func (t *treeCore) MarkWriteBackQueued(id NodeID) int {
+	n := t.node(id)
+	if n.writeBackQueued || n.evicted() {
+		panic(fmt.Sprintf("cache: node %d is not a device-resident victim to queue", id))
+	}
+	n.writeBackQueued = true
+	t.host.queued++
+	return len(n.value)
+}
+
+// Backed is is_backuped and needs_incremental_component_backup (unified_tree_core.py@c4af57ff): the
+// node's KV is on host, and so is any state it holds.
+func (t *treeCore) Backed(id NodeID) (kv, all bool) {
+	n := t.node(id)
+	return n.backuped(), n.backuped() && !n.stateNeedsBackup()
+}
+
+// evictableAfterQueuedChildren is _is_evictable_after_queued_children (:2684-2701@c4af57ff): a device
+// leaf once the queued victims below it are demoted.
+func (t *treeCore) evictableAfterQueuedChildren(n *node) bool {
+	if n == t.root || n.evicted() || n.writeBackQueued || n.lockRef > 0 || n.mambaLock > 0 || n.writeThroughAck != nil {
+		return false
+	}
+	for _, c := range n.children {
+		if c.value != nil && !c.writeBackQueued {
+			return false
+		}
+	}
+	return true
+}
+
+// walkCandidate is _is_device_walk_candidate (:2703-2708@c4af57ff): the FULL walk may take the node.
+func (t *treeCore) walkCandidate(n *node) bool {
+	if t.leaves[n] {
+		return !n.writeBackQueued
+	}
+	return t.host.writeBack && t.evictableAfterQueuedChildren(n)
+}
+
 // Demote is demote (:2077-2088).
 func (t *treeCore) Demote(id NodeID) EvictionStep {
 	step := newStep()
@@ -311,10 +363,21 @@ func (t *treeCore) demote(n *node, step *EvictionStep) {
 	if n.evicted() || !n.backuped() {
 		panic(fmt.Sprintf("cache: demote of node %d, which is not on both tiers", n.id))
 	}
+	if n.writeThroughAck != nil {
+		panic(fmt.Sprintf("cache: demoting node %d while write %d still reads its device slots", n.id, *n.writeThroughAck))
+	}
+	if n.writeBackQueued {
+		n.writeBackQueued = false
+		t.host.queued--
+	}
 	step.DeviceFrees[FullComponentType] = append(step.DeviceFrees[FullComponentType], n.value)
 	step.Tracker[FullComponentType] += len(n.value)
 	t.evictable -= len(n.value)
 	n.value = nil
+	if t.mamba != nil {
+		// The state cascades with the leaf's KV (_cascade_evict, :2425-2470), its host copy kept.
+		t.mamba.evictState(n, step)
+	}
 	t.updateLeaves(n)
 	t.recordRemoveMedium(n, "GPU")
 	t.updateLeaves(n.parent)
@@ -330,7 +393,7 @@ func (t *treeCore) DropSubtreeNoHost(id NodeID) EvictionStep {
 		panic(fmt.Sprintf("cache: node %d is not a device leaf", id))
 	}
 	busy := func(x *node) bool {
-		return x.writeThroughAck != nil || x.loadBackAnchor != nil || x.lockRef > 0 || x.hostLockRef > 0
+		return x.writeThroughAck != nil || x.loadBackAnchor != nil || x.lockRef > 0 || x.hostLockRef > 0 || x.mambaLock > 0 || x.mambaHostLock > 0
 	}
 	if n.loadBackAnchor != nil || n.lockRef > 0 || n.hostLockRef > 0 {
 		return step
@@ -361,6 +424,9 @@ func (t *treeCore) DropSubtreeNoHost(id NodeID) EvictionStep {
 func (t *treeCore) DriveHostEviction(c ComponentType, numTokens int) EvictionStep {
 	step := newStep()
 	if c != FullComponentType {
+		if c == MambaComponentType && t.mamba != nil {
+			t.mamba.driveHostEviction(numTokens, &step)
+		}
 		return step
 	}
 	if t.host.writeBack {
@@ -393,6 +459,9 @@ func (t *treeCore) evictHostLeaf(n *node, step *EvictionStep) {
 	step.HostFrees[FullComponentType] = append(step.HostFrees[FullComponentType], n.hostValue)
 	step.Tracker[FullComponentType] += len(n.hostValue)
 	n.hostValue = nil
+	if t.mamba != nil {
+		step.Tracker[MambaComponentType] += t.mamba.evictHostState(n, step)
+	}
 	delete(t.host.leaves, n)
 	t.removeLeafFromParent(n)
 	t.deleteTombstoneAncestors(n.parent, step)
@@ -414,11 +483,11 @@ func (t *treeCore) reclaimHostDuplicates(numTokens int, step *EvictionStep) {
 			if n == nil {
 				continue
 			}
-			if n.value == nil || n.hostValue == nil {
+			if n.value == nil || n.hostValue == nil || n.writeBackQueued {
 				swept = append(swept, id)
 				continue
 			}
-			if spare && t.leaves[n] {
+			if spare && t.walkCandidate(n) {
 				continue
 			}
 			if n == t.root || n.writeThroughAck != nil || n.loadBackAnchor != nil || n.hostLockRef != 0 {

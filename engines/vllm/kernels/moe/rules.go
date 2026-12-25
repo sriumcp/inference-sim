@@ -46,7 +46,7 @@ func Rules() rules.Set {
 		RowHumming: hummingRow,
 		RowRouting: tritonRouting, // routing, plus the Triton path's kernels (triton.go)
 		RowTriton:  triton,
-		RowTRTLLM:  trt.Experts,
+		RowTRTLLM:  trtllm,
 	}}
 }
 
@@ -342,5 +342,13 @@ func marlin(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) 
 	return dispatch.NewKernelChoice(inst(e.Config, e.BlocksPerSM)), nil
 }
 
-// RowTRTLLM is FlashInfer's TRT-LLM generated experts on compute capability 10.
+// trtllm is the generated kernel library's rule: a dense fp8 linear, or the fused experts.
+func trtllm(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
+	if q.Desc.Kind == dispatch.ProblemGEMM {
+		return trt.Linear(q, env)
+	}
+	return trt.Experts(q, env)
+}
+
+// RowTRTLLM is FlashInfer's TRT-LLM generated kernels on compute capability 10.
 var RowTRTLLM = rules.RowKey{Library: "flashinfer", Variant: "trtllm_gen_bmm"}

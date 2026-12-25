@@ -244,8 +244,21 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 			h.Chain, h.ChainPerRequest = h.Chain.Add(serialDraftWorker), h.ChainPerRequest.Add(serialDraftWorkerPerRequest)
 		}
 	}
+	if in.Deployment != nil {
+		if o := in.Deployment.PoolOffload(in.PoolIndex); o != nil && len(o.Tiers) > 0 {
+			// HiCache's host tier is run by the engine; its copies are priced at the registry's tier rates.
+			low.Overrides = append(low.Overrides, plan.Override{Field: "hicache_copy_rate", Requested: "SGLang's HiCache copy (io backend " + res.Args.HicacheIoBackend + ", the pool's page layout)",
+				Resolved: "the registry's " + o.Tiers[0].Device + " tier rates", Reason: hicacheCopyReason})
+		}
+	}
 	return low, nil
 }
+
+// hicacheCopyReason is why a host-tier copy is priced as the registry's tier rate: the rate is a
+// payload rate measured on vLLM's swap_blocks over large contiguous blocks, while SGLang's HiCache
+// copies KV a page at a time per layer, which sustains a lower rate that no measurement here states.
+const hicacheCopyReason = "the registry's cpu_dram rates were measured on vLLM's swap_blocks over contiguous blocks of 1 MiB and more; " +
+	"HiCache copies a page at a time per layer (mem_cache/l2_transfer.py, pool_host/mha.py), whose rate has no measurement in the registry, so a load-back or a backup is priced faster than it runs"
 
 // draftExtendAttention is the attention backend of the drafter's pass over a verify's tokens: the drafter's own, or the
 // one that runs prefills (draft_attn_backend, speculative/draft_utils.py:21@v0.5.12); "" where none is resolved.

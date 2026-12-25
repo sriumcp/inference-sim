@@ -31,6 +31,9 @@ const gib = int64(1 << 30)
 
 func (fakeKernel) FixedBytes() kernel.MemoryBreakdown     { return kernel.MemoryBreakdown{Weights: gib} }
 func (fakeKernel) SequenceVariableBytes(tokens int) int64 { return int64(tokens) * 100 << 10 }
+func (fakeKernel) TierTime(string, kernel.Direction, int64, int) time.Duration {
+	return time.Millisecond
+}
 func (f fakeKernel) StepTime(b kernel.Batch) kernel.StepEstimate {
 	*f.lastPad = b.PadTokens
 	return kernel.StepEstimate{NoOverlap: 5 * time.Millisecond}
@@ -145,9 +148,9 @@ func TestTheFactoryRefusesAnotherReleaseAndWhatTheEngineDoesNotModel(t *testing.
 		t.Errorf("got %v, want a refusal naming the release", err)
 	}
 	for block, issue := range map[string]string{
-		"model_path: m\ntp_size: 8\ndp_size: 2\n":          "data-parallel replicas",
-		"model_path: m\nenable_hierarchical_cache: true\n": "#2719",
-		"model_path: m\nshared_experts_tp_size: 2\n":       "#2344",
+		"model_path: m\ntp_size: 8\ndp_size: 2\n":                                         "data-parallel replicas",
+		"model_path: m\nenable_hierarchical_cache: true\nhicache_storage_backend: file\n": "issues/2342",
+		"model_path: m\nshared_experts_tp_size: 2\n":                                      "#2344",
 	} {
 		_, err := FactoryFor(h).New(specOf(t, block))
 		if err == nil || !strings.Contains(err.Error(), issue) {
@@ -261,7 +264,11 @@ func TestEachUnmodelledSettingIsRefusedOnItsOwn(t *testing.T) {
 	}{
 		{"tree drafting and verification", func(a *config.ServerArgs) { a.SpeculativeAlgorithm = &spec; a.SpeculativeEagleTopk = &topk }, "#2355"},
 		{"a data-parallel size above one", func(a *config.ServerArgs) { a.DpSize = 2 }, "data-parallel replicas"},
-		{"HiCache", func(a *config.ServerArgs) { a.EnableHierarchicalCache = true }, "#2719"},
+		{"HiCache storage", func(a *config.ServerArgs) {
+			a.EnableHierarchicalCache = true
+			b := "file"
+			a.HicacheStorageBackend = &b
+		}, "issues/2342"},
 		{"the replay-SSM ring on a hybrid model", func(a *config.ServerArgs) { a.UsesMambaRadixCache = true; a.EnableLinearReplayssmSpec = true }, "#2355"},
 	} {
 		a := config.Defaults()
@@ -517,31 +524,6 @@ type hybridHost struct{ fakeHost }
 func (h hybridHost) Open(s engine.Spec) (Pool, error) {
 	p, err := h.fakeHost.Open(s)
 	p.Kernel = hybridKernel{fakeKernel: h.k}
-	return p, err
-}
-
-// A pool whose deployment names a host KV tier is HiCache's host tier, refused by name before the
-// engine is built, citing the issue that ports it; the same pool without the tier starts.
-func TestAPoolWithAHostKVTierIsRefusedByName(t *testing.T) {
-	h := tierHost{fakeHost: newHost()}
-	if _, err := FactoryFor(h).New(specOf(t, "model_path: m\n")); err != nil {
-		t.Fatalf("the pool without a tier does not start: %v", err)
-	}
-	h.tier = true
-	_, err := FactoryFor(h).New(specOf(t, "model_path: m\n"))
-	if err == nil || !strings.Contains(err.Error(), "host KV tier") || !strings.Contains(err.Error(), "#2719") {
-		t.Fatalf("got %v, want a refusal naming the host KV tier and #2719", err)
-	}
-}
-
-type tierHost struct {
-	fakeHost
-	tier bool
-}
-
-func (h tierHost) Open(s engine.Spec) (Pool, error) {
-	p, err := h.fakeHost.Open(s)
-	p.HostKVTier = h.tier
 	return p, err
 }
 

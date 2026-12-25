@@ -34,6 +34,9 @@ func (e *Engine) StepTimeClasses(b engine.Batch) (engine.Duration, map[string]in
 	}
 	if p, ok := e.pricer.(ClassStepPricer); ok {
 		t, c := p.StepTimeClasses(b)
+		if e.tier != nil {
+			return max(t, e.StepTime(b)), c
+		}
 		return max(t, 1), c
 	}
 	return e.StepTime(b), e.StepClassNanos(b)

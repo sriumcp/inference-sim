@@ -2,6 +2,8 @@
 
 package cache
 
+import "slices"
+
 // The event-driven decode path of the scheduler (RFC "delta engine contract", SGLang) takes a
 // decode step's KV by count and assigns it to its requests later, when each is next read. The
 // allocator's state moves exactly as Alloc and AllocDecode move it: the same units leave the
@@ -11,8 +13,8 @@ package cache
 // evictions and events read tokens and counts).
 
 // SlotQueue holds taken units, oldest first: slots of a token allocator or pages of a paged one.
-// A segment is a run of consecutive units or a slice of the free list the allocator no longer
-// reads or writes.
+// A segment is a run of consecutive units or a slice of units the allocator no longer reads or
+// writes.
 type SlotQueue struct {
 	segs []slotSeg
 	n    int
@@ -105,7 +107,7 @@ func (a *PagedAllocator) TakeDecode(bs, newPages int, q *SlotQueue) bool {
 	if newPages > len(a.free) {
 		return false
 	}
-	q.pushSlice(a.free[:newPages:newPages])
+	q.pushSlice(slices.Clone(a.free[:newPages])) // a release writes over the front
 	a.free = a.free[newPages:]
 	return true
 }
@@ -132,7 +134,7 @@ func (a *PagedAllocator) TakeExtend(bs, newPages, extendTokens int, q *SlotQueue
 			return false
 		}
 	}
-	q.pushSlice(a.free[:newPages:newPages])
+	q.pushSlice(slices.Clone(a.free[:newPages])) // a release writes over the front
 	a.free = a.free[newPages:]
 	return true
 }

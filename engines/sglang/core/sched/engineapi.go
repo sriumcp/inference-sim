@@ -36,6 +36,12 @@ type Launched struct {
 	// Fast is set for a pass the event-driven path formed (lazy.go): its Forward holds the mode,
 	// size and pool only, and its requests are the running batch's.
 	Fast *FastPass
+	// HostLoad is the layer counter event the pass's forward waits on for KV loaded back from the host
+	// tier (hicache_consumer_index), or nil when the pass loads nothing.
+	HostLoad *int
+	// Prefill is what the prefill adder accounted for the pass (tokens computed, and served by each
+	// cache tier); nil for a decode pass.
+	Prefill *PrefillStats
 }
 
 // Enqueue is the ingest of one arrival (Scheduler.handle_generate_request). A feature the port
@@ -82,6 +88,10 @@ func (s *Scheduler) Launch() (l *Launched, err error) {
 		l = s.fastLaunched(batch)
 	case batch != nil:
 		l = &Launched{Forward: s.runBatch(batch), batch: batch, reqs: slices.Clone(batch.Reqs)}
+		if batch.Mode == Extend || batch.Mode == Mixed {
+			// A batch that decodes later keeps the stats of the extend that formed it.
+			l.Prefill, l.HostLoad = batch.Prefill, batch.HostLoadIndex
+		}
 		if s.cfg.EnableOverlap {
 			s.resultQueue = append(s.resultQueue, batch.snapshot())
 		}
@@ -165,6 +175,8 @@ func (s *Scheduler) Complete(l *Launched, accepted map[string]int) (c Completion
 	} else {
 		s.processBatchResult(b)
 	}
+	// Submit this batch's queued host backups before the next scheduler step (scheduler.py:5982@c4af57ff).
+	s.tree.FlushPendingBackups()
 	c.Emitted = map[string]int{}
 	for _, r := range b.Reqs {
 		if d := len(r.C.OutputIDs) - before[r]; d > 0 {

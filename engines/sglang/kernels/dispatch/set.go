@@ -78,31 +78,6 @@ func fp4Linear(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error)
 	return dispatch.NewKernelChoice(facts.Instance{Kernel: gemm.KernelFP4Linear}), nil
 }
 
-// The TRT-LLM linear's work tile (csrc/trtllm_gemm_runner.cu select_kernel_fp8 at flashinfer v0.7.6.post1): 128 output rows by
-// 8, 16 or 32 tokens, chosen by the ratio of N to K and by N (the kernels' names, t128x<tokens>x128).
-const (
-	trtTileN               = 128
-	trtHighNK, trtLowNK    = 32, 2
-	trtLargeN              = 20000
-	trtHigh, trtMid, trtLo = 8, 16, 32
-)
-
-// trtLinear is FlashInfer's rule for a block-FP8 GEMM on its TRT-LLM kernels.
-func trtLinear(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
-	s := &q.Desc.Shape
-	if q.Desc.Kind != dispatch.ProblemGEMM || s.In != plan.DtypeFP8 {
-		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (sglang trtllm gemm): only the block-FP8 linear is lowered (kind %d, input %q)", q.Desc.Kind, s.In)
-	}
-	tokens := uint16(trtMid)
-	switch {
-	case s.N >= trtHighNK*s.K:
-		tokens = trtHigh
-	case s.N <= trtLowNK*s.K, s.N >= trtLargeN:
-		tokens = trtLo
-	}
-	return dispatch.NewKernelChoice(facts.Instance{Kernel: gemm.KernelTRTLinear, Tile: [3]uint16{trtTileN, tokens}}), nil
-}
-
 // The Blackwell configurations of SGLang's block-FP8 CUTLASS kernel (sm100_fp8_blockwise_dispatch_shape,
 // sgl-kernel/csrc/gemm/fp8_blockwise_gemm_kernel.cu@v0.5.12): one SM per tile, 64 token rows up to 128 tokens and 128 above, by
 // 128 output columns. A row count that is not a multiple of 4 is padded, inside the same tiles.
@@ -174,7 +149,7 @@ func Set(nccl rules.Rule) rules.Set {
 		RowRecurrent:    mamba2,
 		RowDeepGEMM:     tagged(deepGEMM),
 		RowFP4Linear:    fp4Linear,
-		RowTRTLinear:    trtLinear,
+		RowTRTLinear:    trt.Linear,
 		RowBlockwise:    blockwise,
 		RowTritonMM:     tritonFP8,
 		RowTRTAttention: tagged(trt.Attention),

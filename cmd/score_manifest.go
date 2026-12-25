@@ -186,12 +186,18 @@ func (c *scoreCell) miniMaxM3BuildEntry(t *translation) (score.Entry, bool) {
 		Source: "vLLM source at 93d8f834dd and 4080263bb2: vllm/models/minimax_m3/nvidia/indexer_msa.py, model.py"}, true
 }
 
-// kimiK2BuildEntry states Kimi-K2's layer up to v0.16.0, whose all-reduce is apart from the normalization (engineconfig.BuildKimiK2v016).
+// kimiK2BuildEntry states Kimi-K2's layer, or Llama's, up to v0.16.0, whose all-reduce is apart from the normalization
+// (engineconfig.BuildKimiK2v016, BuildLlamaV016).
 func (c *scoreCell) kimiK2BuildEntry(t *translation) (score.Entry, bool) {
-	const key, build = "vllm_build", "kimi-k2-v0.16"
+	const key = "vllm_build"
+	build := "kimi-k2-v0.16"
+	llama := strings.HasPrefix(c.Model, "llama-3")
+	if llama {
+		build = "llama-v0.16"
+	}
 	v := score.Text(c.Version)
 	var maj, min int
-	if n, _ := fmt.Sscanf(v, "%d.%d.", &maj, &min); c.Engine != "vllm" || !strings.HasPrefix(c.Model, "kimi-k2") || n != 2 || maj > 0 || min > 16 {
+	if n, _ := fmt.Sscanf(v, "%d.%d.", &maj, &min); c.Engine != "vllm" || !llama && !strings.HasPrefix(c.Model, "kimi-k2") || n != 2 || maj > 0 || min > 16 {
 		return score.Entry{}, false
 	}
 	t.Engine[key] = build

@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/inference-sim/inference-sim/engines/sglang/core/cache"
+	"github.com/inference-sim/inference-sim/engines/sglang/core/hicache"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
 )
 
@@ -105,6 +106,9 @@ type Config struct {
 	// HiCache is the hierarchical cache (--enable-hierarchical-cache) or a host KV tier of the pool's
 	// deployment being on. Neither is modelled at this pin: the scheduler refuses it.
 	HiCache bool `json:"hicache,omitempty"`
+	// Host is the host tier's settings when HiCache is on and the engine runs it (core/hicache); nil
+	// builds a scheduler over a tree the caller gives, which must itself have a host tier.
+	Host *hicache.TierConfig `json:"host_tier,omitempty"`
 	// Mamba is the recurrent-state settings of a hybrid model; nil is a model with none.
 	Mamba *MambaConfig `json:"mamba,omitempty"`
 	// MambaChunkGrid is mamba_prefill_chunk_grid (schedule_policy.py:1031): the grid a truncated prefill cut
@@ -169,6 +173,8 @@ type Scheduler struct {
 	tree   cache.PrefixCache
 	alloc  cache.Allocator
 	pool   cache.ReqToTokenPool
+	// host is the tree when it has a host tier (HiCache), else nil.
+	host HostCache
 	// hybrid is pool when it is the hybrid model's request pool, which holds the state slots.
 	hybrid *cache.HybridRequestPool
 
@@ -288,7 +294,11 @@ func New(cfg Config, tree cache.PrefixCache, alloc cache.Allocator, pool cache.R
 		return nil, fmt.Errorf("sched: the mamba settings need the hybrid request pool")
 	}
 	if cfg.HiCache {
-		return nil, refusedAt("HiCache (the hierarchical cache or a host KV tier)", HiCacheRefusal)
+		h, ok := tree.(HostCache)
+		if !ok {
+			return nil, refusedAt("HiCache (the hierarchical cache or a host KV tier) on a tree with no host tier", HiCacheRefusal)
+		}
+		s.host = h
 	}
 	if cfg.Mamba != nil && cfg.EnableMetrics {
 		// The reporter's state-pool gauges (mamba_usage, mamba_used_tokens, ...) are not modelled.
@@ -331,14 +341,16 @@ func (s *Scheduler) matchKVCache(r *Req, tokenIDs []int64, maxPrefix *int, cowMa
 		toks = toks[:*maxPrefix]
 	}
 	res := s.tree.MatchPrefix(cache.MatchPrefixParams{
-		Key: cache.Key{Tokens: slices.Clone(toks), ExtraKey: r.C.ExtraKey, CacheSalt: r.C.CacheSalt}, CowMamba: cowMamba, Req: &r.C})
+		Key: cache.Key{Tokens: slices.Clip(toks), ExtraKey: r.C.ExtraKey, CacheSalt: r.C.CacheSalt}, CowMamba: cowMamba, Req: &r.C})
 	r.C.PrefixLen = res.DevicePrefixLen
 	last := res.LastDeviceNode
 	r.C.LastNode = &last
-	if res.HostHitLength != 0 {
+	if res.HostHitLength != 0 && s.host == nil {
 		panic(refused("a host-tier hit"))
 	}
-	r.NumMatchedPrefixTokens = min(r.C.PrefixLen, r.ComputeMaxPrefixLen(len(tokenIDs)))
+	r.HostHitLength, r.HostLoadedLength, r.BestMatchNode = res.HostHitLength, 0, res.BestMatchNode
+	r.StateHostHit = res.MambaHostHitLength
+	r.NumMatchedPrefixTokens = min(r.C.PrefixLen+r.HostHitLength, r.ComputeMaxPrefixLen(len(tokenIDs)))
 	// A probe match keeps what it did not report; a new round resets it (common.py:214-217).
 	if res.MambaBranchingSeqlen != nil {
 		r.C.MambaBranchingSeqlen = res.MambaBranchingSeqlen
@@ -609,6 +621,7 @@ func (s *Scheduler) isFullyIdle() bool {
 
 // getNextBatchToRun is get_next_batch_to_run (:3894-4050).
 func (s *Scheduler) getNextBatchToRun() *Batch {
+	s.checkHicacheEvents()
 	running, last := s.running, s.last
 	exclude := map[*Req]bool{}
 	if s.chunkedReq != nil {
@@ -835,6 +848,7 @@ func (s *Scheduler) getNewBatchPrefill(running *Batch) (*Batch, *Batch) {
 	s.attempts.observe(len(a.canRunList))
 	nb := &Batch{Reqs: a.canRunList, ChunkedReq: s.chunkedReq}
 	nb.ContainsLastPrefillChunk = s.chunkedReq == nil || len(a.canRunList) != 1
+	s.readyToLoadHostCache(nb)
 	nb.PrepareForExtend(s)
 	nb.Prefill = s.prefillStats(a, running)
 

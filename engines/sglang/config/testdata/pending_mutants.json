@@ -229,38 +229,6 @@
    "issue": "inference-sim/inference-sim#2344"
   },
   {
-   "id": "config/hooks.go:handleHicacheRatioDefault:!=->==#1:if f := r.cfg.HicacheHostMemoryFraction; f != nil && !(0 < *f && *f <= 1) {",
-   "needs": {
-    "field": "hicache_host_memory_fraction"
-   },
-   "stage": "S21 (lane C)",
-   "issue": "inference-sim/inference-sim#2341"
-  },
-  {
-   "id": "config/hooks.go:handleHicacheRatioDefault:<-><=#1:if f := r.cfg.HicacheHostMemoryFraction; f != nil && !(0 < *f && *f <= 1) {",
-   "needs": {
-    "field": "hicache_host_memory_fraction"
-   },
-   "stage": "S21 (lane C)",
-   "issue": "inference-sim/inference-sim#2341"
-  },
-  {
-   "id": "config/hooks.go:handleHicacheRatioDefault:&&->||#2:if f := r.cfg.HicacheHostMemoryFraction; f != nil && !(0 < *f && *f <= 1) {",
-   "needs": {
-    "field": "hicache_host_memory_fraction"
-   },
-   "stage": "S21 (lane C)",
-   "issue": "inference-sim/inference-sim#2341"
-  },
-  {
-   "id": "config/hooks.go:handleHicacheRatioDefault:<=-><#1:if f := r.cfg.HicacheHostMemoryFraction; f != nil && !(0 < *f && *f <= 1) {",
-   "needs": {
-    "field": "hicache_host_memory_fraction"
-   },
-   "stage": "S21 (lane C)",
-   "issue": "inference-sim/inference-sim#2341"
-  },
-  {
    "id": "config/hooks.go:handleDecodeContextParallelism:&&->||#1:if r.cfg.DcpCommBackend == nil && r.cfg.DcpSize <= 1 {",
    "needs": {
     "field": "dcp_size"

@@ -109,8 +109,9 @@ type Runtime struct {
 	EOSTokenIDs        []int64
 	VocabSize          int
 	// MambaSize is the state slots of a hybrid model's pool (max_mamba_cache_size after the solve of
-	// _handle_max_mamba_cache); 0 is a model with none.
-	MambaSize int
+	// _handle_max_mamba_cache); 0 is a model with none. StateBytes is what one slot takes on a rank.
+	MambaSize  int
+	StateBytes int64
 	// BudgetBytes is the memory the KV pool may take: _profile_available_bytes, the device's free
 	// memory after the weights less the static memory fraction's slack
 	// (kv_cache_configurator.py:2990-3060@297e54fd). CellBytes is the pool's per-token cost, the
@@ -411,7 +412,8 @@ func hybridPoolPlan(k kernel.Kernel, in PoolInput, m MambaPoolInput, budget int6
 	if err != nil {
 		return Runtime{}, err
 	}
-	return Runtime{MaxTotalNumTokens: tokens, ReqPoolSize: reqs, MaxRunningRequests: reqs, ContextLen: in.ContextLen, MambaSize: size}, nil
+	return Runtime{MaxTotalNumTokens: tokens, ReqPoolSize: reqs, MaxRunningRequests: reqs, ContextLen: in.ContextLen,
+		MambaSize: size, StateBytes: perReq, BudgetBytes: budget, CellBytes: cell}, nil
 }
 
 // KVCellBytes is the KV bytes of one token on a rank: the kernel's variable bytes over a page-aligned

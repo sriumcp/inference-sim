@@ -105,6 +105,9 @@ type MatchResult struct {
 	// MambaBranchingSeqlen is the length at which a hybrid model's state would be published, or nil
 	// (MambaComponent.finalize_match_result_in_tree_core, components/mamba.py:195-218@c4af57ff).
 	MambaBranchingSeqlen *int `json:"mamba_branching_seqlen"`
+	// MambaHostHitLength is mamba_host_hit_length: the state slots a load-back brings from host, 1
+	// when the best match's state is on host alone.
+	MambaHostHitLength int `json:"mamba_host_hit_length,omitempty"`
 	// Actions is the walk's cache actions (a split of a node whose backup is in flight), which
 	// the cache applies before the finalizers (unified_radix_cache.py:619-626@297e54fd).
 	Actions []CacheAction `json:"-"`
@@ -291,6 +294,9 @@ type EvictionStep struct {
 	// BackupKV is the backup a write-back eviction of an unbacked leaf must run before the leaf
 	// is demoted (EvictDeviceLeafResult.backup_kv), or nil.
 	BackupKV []NodeID
+	// StateBackup is the interior node whose state write-back must copy to host before
+	// FinishStateEviction drops it (mamba_backup_node_id), or nil.
+	StateBackup *NodeID
 	// UnbackedTokens is the device tokens the step freed that had no host copy.
 	UnbackedTokens int
 	// IsDropped is DropSubtreeNoHostResult.is_dropped.
@@ -376,6 +382,9 @@ type TreeCore interface {
 	EvictDeviceStart(c ComponentType, requestCnt int)
 	EvictDeviceNextNode(c ComponentType, t Tracker) EvictionStep
 	EvictDeviceLeaf(n NodeID, isWriteBack bool) EvictionStep
+	FinishStateEviction(n NodeID) EvictionStep
+	MarkWriteBackQueued(n NodeID) int
+	Backed(n NodeID) (kv, all bool)
 	EvictDeviceEnd(c ComponentType)
 	EvictableSize() int
 	ProtectedSize() int
