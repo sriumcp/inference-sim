@@ -68,6 +68,7 @@ func LayeredAliases() map[[2]string][2]string {
 		{"vllm-csrc", "_C.per_token_group_fp8_quant"}:              jit,
 		{"vllm-csrc", "_C_stable_libtorch[other]"}:                 jit, // sgl_kernel fast_topk (nsa_backend.py topk_transform)
 		{"flashmla", "flash_mla_with_kvcache"}:                     {rowFlashMLA.lib, rowFlashMLA.variant},
+		{"vllm-csrc", "triton.elementwise[jit]"}:                   jit, // DeepSeek-V4's compressors, inverse rotation and output quantization (jit_kernel/deepseek_v4.py)
 		{"vllm-csrc", "triton.moe[jit]"}:                           {rowTritonMoE.lib, rowTritonMoE.variant},
 		{"vllm", "engine-host"}:                                    {"sglang", "engine-host"},
 		{"vllm-csrc", "_C.custom_all_reduce"}:                      jit,
@@ -124,6 +125,9 @@ func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *
 	}
 	if glm5NextArchs[arch] {
 		return lowerGlm5Next(p, a, g, chip)
+	}
+	if deepseekV4Archs[arch] {
+		return lowerDeepseekV4(p, a, g, chip, rel)
 	}
 	if !kimiArchs[arch] {
 		return &NotLowered{Name: "the layered forward of " + arch, Issue: issueLower}
