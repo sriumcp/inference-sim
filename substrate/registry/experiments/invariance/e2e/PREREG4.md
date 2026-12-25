@@ -1002,3 +1002,18 @@ Frozen 2026-12-25 in `FREEZE_R5_W5.json`, with no claims: five setups are too fe
 Opened once, 2026-12-25 19:50Z, after dcf2e014b was pushed. Median errors, TTFT/ITL/TPOT/throughput: Tripod 95/26/45/14, BLIS 94/30/53/22. At 8,192 clients with 1,024-token prompts both make requests queue for minutes before their
 first token, and the servers did not (measured first tokens are 35 times sooner); throughput is 37 to 41% too low. With 8,192-token prompts Tripod's throughput is within 14%. Neither simulator should be used for first-token times
 at such loads on this layout. Nothing was changed.
+
+## Amendment XX (2026-12-25): the agentic part of the third blind test
+
+**Runs.** Every public InferenceX agentic record on one server that no earlier set had opened and whose settings both simulators can express. Each model is frozen, pushed and opened once, on its own. First: Qwen3.8-Flash-Next under
+SGLang, 212 records predicted by 118 replays, on H100, H200, B200, B300 and GB300, with and without KV offload to the host. DeepSeek-V4.1-Flash is left out while `SEAL_R5.md` holds: its public listing carries the sealed records.
+
+**Inputs read.** Launch command or logged arguments, sessions, corpus and the forced accept length; no speed. Where a record names no corpus, the one InferenceX used that week is replayed.
+
+**Binary.** Tripod and BLIS are two cores of one build, 573a815c. BLIS has no setting for SGLang's choice of recurrent-state kernel, so that line is dropped for it. AISimulate is not run: it has no replay of these sessions.
+
+**Claims for each model** (median absolute error; Tripod less BLIS, 95% interval over server setups):
+- XX1: Tripod's error on output throughput is at most 10%. XX2: on TPOT at most 10%. XX3: on TTFT at most 25%.
+- XX4: Tripod is below BLIS on TPOT and on throughput, both intervals below zero.
+
+**Weak spots stated before reading.** Tripod is slower than BLIS on H200 and H100 (TPOT by 10 to 25%), and with two H200s and 12 to 16 sessions, near the edge of the KV cache, its TTFT is many times higher. One of the two will be wrong there.
