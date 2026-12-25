@@ -19,8 +19,14 @@ func impl(r experts.Row, prim plan.Primitive) plan.KernelImpl {
 // 7168) with e experts over ep ranks at counts c.
 func marlinProblems(t *testing.T, e, ep int, c *op.Counts) []op.Problem {
 	t.Helper()
+	return marlinSpread(t, e, ep, 0, c)
+}
+
+// marlinSpread is marlinProblems for experts used unevenly (spread in thousandths, 0 uniform).
+func marlinSpread(t *testing.T, e, ep, spread int, c *op.Counts) []op.Problem {
+	t.Helper()
 	l := plan.LoweredLayer{Role: plan.RoleExperts, KernelImpl: impl(experts.Marlin, plan.PrimMoEGroupedGEMM),
-		Shape: plan.PrimitiveShape{M: 6, N: 3072, K: 7168, Experts: e, Format: experts.MXFP4, KVHeads: ep}}
+		Shape: plan.PrimitiveShape{M: 6, N: 3072, K: 7168, Experts: e, Spread: spread, Format: experts.MXFP4, KVHeads: ep}}
 	p := &plan.PoolPlan{Forward: []plan.LoweredLayer{l}, ForwardRows: []plan.KernelImpl{
 		impl(experts.Routing, ""), impl(experts.Activation, ""), impl(experts.Elementwise, "")}}
 	if ep > 1 {
@@ -90,6 +96,24 @@ func TestMarlinUnderExpertParallelismRunsTheGroupsTokens(t *testing.T) {
 			if h[0].Desc.Shape.M != int64((3*even+1+5)/6) || l[0].Desc != eg[0].Desc {
 				t.Fatalf("t %d G %d: busiest %d rows -> M %d; below even -> %+v", tok, G, 3*even+1, h[0].Desc.Shape.M, l[0].Desc)
 			}
+		}
+	}
+}
+
+// GIVEN experts used unevenly
+// WHEN they are spread over eight ranks
+// THEN each rank's GEMMs keep the stated use: they are those of one rank holding its share of the experts at the same use,
+// and differ from the GEMMs of evenly used experts.
+func TestMarlinUnderExpertParallelismKeepsTheExpertUse(t *testing.T) {
+	ep := byKind(marlinSpread(t, 384, 8, 300, &op.Counts{Tokens: 24, Padded: 24, Requests: 24, Launch: plan.LaunchEager}), dispatch.ProblemGroupedGEMM)
+	one := byKind(marlinSpread(t, 48, 1, 300, &op.Counts{Tokens: 24, Padded: 24, Requests: 1, Launch: plan.LaunchEager}), dispatch.ProblemGroupedGEMM)
+	even := byKind(marlinProblems(t, 384, 8, &op.Counts{Tokens: 24, Padded: 24, Requests: 24, Launch: plan.LaunchEager}), dispatch.ProblemGroupedGEMM)
+	if len(ep) != 2 || len(one) != 2 || len(even) != 2 {
+		t.Fatalf("%d, %d and %d GEMMs, want 2 each", len(ep), len(one), len(even))
+	}
+	for i := range ep {
+		if ep[i].Desc != one[i].Desc || ep[i].Desc == even[i].Desc {
+			t.Errorf("GEMM %d: %+v; one rank %+v; even use %+v", i, ep[i].Desc.Shape, one[i].Desc.Shape, even[i].Desc.Shape)
 		}
 	}
 }

@@ -805,3 +805,20 @@ public single-server setups the core prices, set P and those opened before: 10.3
 **Known and unexplained.** Qwen3.5 8-bit on SGLang v0.5.9 to v0.5.12 on H200 and v0.5.9 on B200, 15 to 33% too fast (BLIS too); DeepSeek-V4-Pro on v0.20 and v0.21, 8 to 17% too
 fast; MiniMax-M2.5 on Hopper, about 6 to 9% too fast. Correction 5 makes the ConfigIQ runs of gpt-oss-120b on B200 about 15% too fast where untuned prices were within 5%: that source
 publishes no server log, so nothing was changed for it.
+
+## Amendment TT (2026-12-25): the fp32 router gate, a server setting the records omit, and a refit that was tried and not kept
+
+After opening; nothing here is fitted to a run.
+
+1. **The gate's kernel.** MiniMax-M2.5, and MiniMax-M3 above 32 tokens, run the router gate as torch's `F.linear` over fp32 weights in the releases that
+   InferenceX served. cuBLAS's fp32 GEMM takes a time that is flat up to about 64 tokens, which the form did not charge. One number (`trtform.SGEMMCall`, SM clocks per
+   call) is fitted on 60 public H200 timings of six router shapes (vllm-project/vllm issue 63650): median error 5.4%, 51% without it. The same number predicts that
+   issue's ten H100 timings at 4.7%. It is a kernel price fitted on kernel timings, on Hopper only; Blackwell takes it unchanged.
+2. **The setting.** From 2026-04-21 InferenceX's server scripts export `VLLM_FLOAT32_MATMUL_PRECISION=high` for these models, which lets torch round fp32 products to TF32,
+   another kernel. The published records do not carry exported variables. The cells now take them from the script each run used, at its commit. It is a
+   specification correction. Runs of one release a week apart, without and with the variable, differ in the direction and by the amount the two prices do.
+3. **Expert use under expert parallelism.** Marlin's MXFP4 experts lost the model's `routing_spread` when spread over ranks; they now keep it (a coding error).
+4. **Tried and not kept.** TRT-LLM's fp8 and nvfp4 experts were refitted on B200 kernel rows with a step for each tile size (`theta/family_bw/fit/trt_tile.py`). On
+   kernel rows the median error falls from 13.0 to 10.8% (fp8) and from 17.4 to 8.3% (nvfp4), and as much on the three Blackwell chips not fitted. End to end, on
+   a first 230 Blackwell setups, the errors rose: some time a server spends under load is missing elsewhere, and the old prices hid part of it. The frozen
+   constants stay, so the results remain "no refit". The compensation is disclosed.

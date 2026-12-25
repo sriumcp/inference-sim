@@ -281,9 +281,10 @@ type BlockSize struct {
 // prefill rows over TP, ampere/row_shard.py:104@3b3ffc97), VLLM_SPARSE_INDEXER_MAX_LOGITS_MB (a logits budget,
 // mla/indexer.py:1653@3b3ffc97), VLLM_TRITON_USE_TD (tensor-descriptor loads inside the Triton kernel,
 // triton_attn.py:590@3b3ffc97) and VLLM_USE_OINK_OPS (the rms_norm op, platforms/cuda.py:724). None of them
-// enters a backend's validity check or its supported sizes.
+// enters a backend's validity check or its supported sizes. VLLM_BLOCKSCALE_FP8_GEMM_FLASHINFER matches a pattern
+// and is no attention switch: only the block-FP8 linears' kernel choice reads it (utils/flashinfer.py:1419@3b3ffc97).
 func selectorEnv(name string) bool {
-	if !strings.HasPrefix(name, "VLLM_") {
+	if !strings.HasPrefix(name, "VLLM_") || name == "VLLM_BLOCKSCALE_FP8_GEMM_FLASHINFER" {
 		return false
 	}
 	for _, k := range []string{"ATTN", "ATTENTION", "FLASH", "MLA", "TRTLLM", "KV_CACHE", "BATCH_INVARIANT"} {

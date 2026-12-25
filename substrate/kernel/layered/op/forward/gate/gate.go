@@ -18,6 +18,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gate"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
 )
@@ -33,24 +34,31 @@ var Linear = [2]string{"cublas", "cublasLtMatmul[precompiled]"}
 // fp32 GEMM and the cast of its input) instead of the bf16x3 kernel; its bound may be 0 (no other kernel).
 const AboveLinear = 1
 
+// AboveLinearTF32 is AboveLinear on a server that lets torch round fp32 products to TF32.
+const AboveLinearTF32 = 2
+
 func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
 	e, h, bound := int64(l.Shape.N), int64(l.Shape.K), int64(l.Shape.M)
-	if e <= 0 || h <= 0 || bound < 0 || bound == 0 && l.Shape.Heads != AboveLinear {
+	linear := l.Shape.Heads == AboveLinear || l.Shape.Heads == AboveLinearTF32
+	if e <= 0 || h <= 0 || bound < 0 || bound == 0 && !linear {
 		return dst, fmt.Errorf("layer 5 (operators): fp32 gate entry (layer %d): experts %d, hidden %d, token bound %d", l.Layer, e, h, bound)
 	}
 	m := max(o.Padded(c), 1)
-	row := o.Row(l)
+	row, flags := o.Row(l), forward.GraphFlag(l, c.Launch)
 	if m > bound {
 		above := BF16x3
-		if l.Shape.Heads == AboveLinear {
+		if linear {
 			above = Linear
+		}
+		if l.Shape.Heads == AboveLinearTF32 {
+			flags |= gate.FlagTF32
 		}
 		var err error
 		if row, err = o.RowFor(above[0], above[1]); err != nil {
 			return dst, err
 		}
 	}
-	s := motif.Shape{M: m, N: e, K: h, In: plan.DtypeFP32, Out: plan.DtypeFP32, Flags: forward.GraphFlag(l, c.Launch)}
+	s := motif.Shape{M: m, N: e, K: h, In: plan.DtypeFP32, Out: plan.DtypeFP32, Flags: flags}
 	return append(dst, op.Problem{Row: row, Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemGEMM, Shape: s}}), nil
 }
 

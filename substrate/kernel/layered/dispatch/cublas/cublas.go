@@ -15,7 +15,7 @@
 // Shape convention (dispatch.ProblemGEMM): M the rows (tokens), N the output features and K the
 // input features on this rank; In and Out plan.DtypeBF16; Flags bit 0 motifs.FlagGraph (the launch
 // is replayed in a CUDA graph). Batch, Groups and Coll are zero.
-// In fp32 (an fp32-weight gate) is cuBLAS's SGEMM, one kernel (motif/gate KernelLinear).
+// In fp32 (an fp32-weight gate) is cuBLAS's SGEMM, one kernel (motif/gate KernelLinear), or with gate.FlagTF32 its TF32 GEMM (KernelLinearTF32).
 package cublas
 
 import (
@@ -45,6 +45,15 @@ var (
 	splits = [...]uint16{1, 2, 4}
 )
 
+// tf32Kernels are the candidates where TF32 is allowed: the TF32 GEMM by its split (its tile is the motif's), and the
+// fp32 GEMM, which the setting does not forbid; the least at θ runs.
+var tf32Kernels = [...]facts.Instance{
+	{Kernel: gate.KernelLinearTF32, Split: 1},
+	{Kernel: gate.KernelLinearTF32, Split: 2, Config: 1},
+	{Kernel: gate.KernelLinearTF32, Split: 4, Config: 2},
+	{Kernel: gate.KernelLinear},
+}
+
 const stages = 4
 
 // Candidates appends to dst the candidates that can run depth k, in order; each one's Config is
@@ -73,6 +82,9 @@ func Choose(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) 
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s %s runs GEMMs, not problem kind %d", q.Row.Library, q.Row.Variant, q.Desc.Kind)
 	}
 	if q.Desc.Shape.In == plan.DtypeFP32 {
+		if q.Desc.Shape.Flags&gate.FlagTF32 != 0 {
+			return dispatch.Argmin(tf32Kernels[:], env)
+		}
 		return dispatch.NewKernelChoice(facts.Instance{Kernel: gate.KernelLinear}), nil
 	}
 	if s := &q.Desc.Shape; NvjetSmallM && s.M <= SmallM && !strings.HasPrefix(q.Row.Arch, "sm_10") {

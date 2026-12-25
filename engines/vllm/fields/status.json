@@ -9022,12 +9022,12 @@
   },
   "env:VLLM_FLOAT32_MATMUL_PRECISION": {
    "estimation": {
-    "rule": "leave_unset"
+    "rule": "none"
    },
    "evidence": {
-    "note": "accuracy-dashboard orchestrator/vllm_arg_policy.yaml marks it inert; no inertness proof yet (VLM-3, due in M2)"
+    "issue": "inference-sim/inference-sim#2611"
    },
-   "status": "inert_unproven"
+   "status": "not_modelled"
   },
   "env:VLLM_FORCE_AOT_LOAD": {
    "estimation": {

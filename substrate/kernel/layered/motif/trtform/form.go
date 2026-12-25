@@ -217,6 +217,12 @@ var TritonExperts = TritonExpertsForm{Step: 1395, Row: 16.78}
 // launch, two numbers fitted on H200 rows of vllm 0.19.0 (216 rows, median error 5.2%, 13.7% with v3.5.1's numbers).
 var TritonExperts36 = TritonExpertsForm{Launch: 20434, Step: 1546, Row: 18.60}
 
+// SGEMMCall is the SM clocks one cuBLAS fp32 GEMM (torch F.linear at the default matmul precision) takes before its
+// products: its time is flat, about 16 us, up to 64 token rows whatever the operand sizes. One number fitted on 60 H200
+// timings of six router shapes at 8 to 4096 tokens (https://github.com/vllm-project/vllm/issues/63650): median error
+// 5.4%, 51% without it; the same number predicts that issue's ten H100 timings at 4.7%.
+var SGEMMCall = 18000.0
+
 // FusedWait is the link round trips a GPU of compute capability 10 waits for the slowest one in a fused all-reduce. The
 // public rows time GPUs that arrive together; a serving step's do not. It is the one number here fitted on end-to-end
 // runs: 12 gpt-oss-120b B200 setups of vLLM v0.22.0 at 4 and 8 users (experiments/invariance/e2e/PREREG4.md, amendment
