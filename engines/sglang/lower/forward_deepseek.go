@@ -153,7 +153,7 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 	if p.Drafts.Chain > 0 {
 		f.into = &p.DraftLayers
 		if rel.TritonDraftExperts && f.expertsRow == rowTRTExperts {
-			f.mode, f.aligned, f.expertsRow = 0, alignedUntuned, rowTritonMoE
+			f.mode, f.aligned, f.expertsRow = 0, tritonFiles(chip), rowTritonMoE
 		}
 		if err := f.drafter(g.Speculator.Stack.Expand(), kinds, V); err != nil {
 			return err
