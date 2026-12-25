@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	latencykernel "github.com/inference-sim/inference-sim/substrate/kernel"
 )
 
@@ -121,6 +122,26 @@ func TestSGLangCIDataParallelRanksShareTheirExperts(t *testing.T) {
 		}
 		if a, b := step(drafting, 3, 2, 128), step(drafting, 3, 16, 128); a >= b {
 			t.Errorf("%s %s: 2 requests of the group's 128 take %v, 16 of them %v", c.model, c.chip, a, b)
+		}
+		// the drafter runs its own experts over what the group drafts, and none for a prompt's chunk that is not its last
+		drafts := func(b kernel.Batch) float64 {
+			with := drafting.StepTimeInto(b, nil).Overlap.Seconds()
+			b.SkipDrafts = true
+			return with - drafting.StepTimeInto(b, nil).Overlap.Seconds()
+		}
+		verify := func(group int) kernel.Batch {
+			b := draftedBatch(2, 8192)
+			b.GroupTokens = 4 * group
+			return b
+		}
+		if a, b := drafts(verify(16)), drafts(verify(1024)); a <= 0 || a >= b {
+			t.Errorf("%s %s: the drafter takes %v where the group drafts for 16 requests, %v for 1024", c.model, c.chip, a, b)
+		}
+		chunk := kernel.Batch{Reqs: []kernel.ReqShape{{Scheduled: 4096, PromptLen: 65536}}, GroupTokens: 4096 * c.dp}
+		last := chunkBatch(4096, 0)
+		last.GroupTokens = chunk.GroupTokens
+		if a, b := drafts(chunk), drafts(last); a < 0 || a >= b {
+			t.Errorf("%s %s: the drafter takes %v on a chunk in the middle of a prompt, %v on the last", c.model, c.chip, a, b)
 		}
 		single, err := sglangLayeredOfDoc(ciDoc(c.model, c.chip, 1, c.dp, c.engine+chainDraft(1)))
 		if err != nil {

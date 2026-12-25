@@ -92,7 +92,6 @@ func New(p *plan.PoolPlan) (*Lowerer, error) {
 		}
 		return nil
 	}
-	var open *gather
 	for i := range p.Forward {
 		l := &p.Forward[i]
 		if _, ok := roles[l.Role]; !ok {
@@ -102,37 +101,9 @@ func New(p *plan.PoolPlan) (*Lowerer, error) {
 			return nil, err
 		}
 		o.group = o.group || l.Role == plan.RoleMoEDispatch
-		switch {
-		case l.Role == plan.RoleDPGather:
-			if open != nil {
-				return nil, fmt.Errorf("layer 5 (operators): plan forward entry %d (layer %d) gathers inside a gathered region", i, l.Layer)
-			}
-			n := 1
-			if l.Collective != nil {
-				n = l.Collective.Group
-			}
-			if n < 2 {
-				return nil, fmt.Errorf("layer 5 (operators): plan forward entry %d (layer %d) gathers over %d ranks", i, l.Layer, n)
-			}
-			open = &gather{ranks: n, sampled: l.Shape.M == 1, layer: l.Layer}
-			o.group = true
-		case l.Role == plan.RoleDPScatter:
-			if open == nil {
-				return nil, fmt.Errorf("layer 5 (operators): plan forward entry %d (layer %d) scatters with no gather open", i, l.Layer)
-			}
-			open = nil
-		case open != nil:
-			if l.Layer != open.layer {
-				return nil, fmt.Errorf("layer 5 (operators): the gathered region of layer %d is not scattered before layer %d", open.layer, l.Layer)
-			}
-			if o.gathered == nil {
-				o.gathered = map[*plan.LoweredLayer]gather{}
-			}
-			o.gathered[l] = *open
-		}
 	}
-	if open != nil {
-		return nil, fmt.Errorf("layer 5 (operators): the gathered region of layer %d is never scattered", open.layer)
+	if err := o.gatherRegions(p.Forward); err != nil {
+		return nil, err
 	}
 	// The drafter's forward (Plan.DraftLayers stated by role): its entries run once per drafter pass
 	// (Passes) on the rows Padded gives a pass. Draft layers stated by primitive alone (no entry with
@@ -155,6 +126,11 @@ func New(p *plan.PoolPlan) (*Lowerer, error) {
 			return nil, err
 		}
 		o.drafter = true
+	}
+	if o.drafter {
+		if err := o.gatherRegions(p.DraftLayers); err != nil {
+			return nil, err
+		}
 	}
 	if o.drafter && !p.Drafts.Enabled() {
 		return nil, fmt.Errorf("layer 5 (operators): the plan states a drafter's forward and no speculation (Plan.Drafts)")
@@ -183,6 +159,47 @@ func New(p *plan.PoolPlan) (*Lowerer, error) {
 	}
 	o.classifyTokens()
 	return o, nil
+}
+
+// gatherRegions records the gathered regions of one forward, the target's or the drafter's: its entries between a
+// RoleDPGather and the RoleDPScatter after it, in one layer.
+func (o *Lowerer) gatherRegions(layers []plan.LoweredLayer) error {
+	var open *gather
+	for i := range layers {
+		l := &layers[i]
+		switch {
+		case l.Role == plan.RoleDPGather:
+			if open != nil {
+				return fmt.Errorf("layer 5 (operators): plan forward entry %d (layer %d) gathers inside a gathered region", i, l.Layer)
+			}
+			n := 1
+			if l.Collective != nil {
+				n = l.Collective.Group
+			}
+			if n < 2 {
+				return fmt.Errorf("layer 5 (operators): plan forward entry %d (layer %d) gathers over %d ranks", i, l.Layer, n)
+			}
+			open = &gather{ranks: n, sampled: l.Shape.M == 1, layer: l.Layer}
+			o.group = true
+		case l.Role == plan.RoleDPScatter:
+			if open == nil {
+				return fmt.Errorf("layer 5 (operators): plan forward entry %d (layer %d) scatters with no gather open", i, l.Layer)
+			}
+			open = nil
+		case open != nil:
+			if l.Layer != open.layer {
+				return fmt.Errorf("layer 5 (operators): the gathered region of layer %d is not scattered before layer %d", open.layer, l.Layer)
+			}
+			if o.gathered == nil {
+				o.gathered = map[*plan.LoweredLayer]gather{}
+			}
+			o.gathered[l] = *open
+		}
+	}
+	if open != nil {
+		return fmt.Errorf("layer 5 (operators): the gathered region of layer %d is never scattered", open.layer)
+	}
+	return nil
 }
 
 // classifyTokens gives entries that differ only in their place in the model one token class: a role's
@@ -353,6 +370,9 @@ func (o *Lowerer) GatheredRows(c *op.Counts, n int, sampled bool) *op.Counts {
 	}
 	cc.Tokens, cc.Padded, cc.PadTokens, cc.GroupTokens = int(rows), int(rows), 0, 0
 	cc.Requests = n * c.Requests
+	if c.Pass > 0 {
+		cc.DraftRequests, cc.DraftPaddedTokens = int(rows), 0 // Padded reads a drafter's pass's rows here
+	}
 	return &cc
 }
 
@@ -362,9 +382,8 @@ func (o *Lowerer) Counts(l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) (
 	if r.Counts == nil {
 		return dst, nil
 	}
-	c = o.Gathered(l, c)
 	block := o.Plan.Drafts.BlockQueries > 0
-	if c.Pass > 0 && (!block || c.Pass != op.PassContext) || c.Pass == 0 && c.SampledRows > c.Requests && sampledRoles[l.Role] {
+	if c.Pass > 0 && (!block || c.Pass != op.PassContext) || c.Pass == 0 && c.SampledRows > c.Requests && samples(l) {
 		cc := *c
 		if c.Pass > 0 {
 			cc.Requests = c.DraftRequests // a drafter's pass runs for its drafting requests
@@ -373,12 +392,16 @@ func (o *Lowerer) Counts(l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) (
 					cc.Requests *= o.Plan.Drafts.Chain // the head samples a block's draft rows
 				}
 				cc.GroupTokens, cc.ExpertRankTokens = 0, 0 // the target's rows; the group's ranks draft alike
+			} else if o.shares(l) && (c.Pass > 1 || !o.firstScheduled()) {
+				cc.GroupTokens = o.groupDrafts(c, c.GroupTokens)
+				cc.GroupAlikeTokens = o.groupDrafts(c, c.GroupAlikeTokens)
 			}
 		} else {
 			cc.Requests = c.SampledRows // the head of a verify samples every verified row
 		}
 		c = &cc
 	}
+	c = o.Gathered(l, c)
 	n := len(dst)
 	dst, err := r.Counts(o, l, c, dst)
 	o.lane(l, o.Padded(c), dst[n:])
@@ -387,6 +410,26 @@ func (o *Lowerer) Counts(l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) (
 
 // sampledRoles are the roles whose rows are the step's sampled rows (op.Counts.SampledRows).
 var sampledRoles = map[string]bool{plan.RoleLMHead: true, plan.RoleLogitsGather: true, plan.RoleGreedySampler: true, plan.RoleSampler: true}
+
+// samples is whether l runs over the step's sampled rows: the head's roles, and the gather and scatter of its rows.
+func samples(l *plan.LoweredLayer) bool {
+	return sampledRoles[l.Role] || (l.Role == plan.RoleDPGather || l.Role == plan.RoleDPScatter) && l.Shape.M == 1
+}
+
+// shares is whether l runs over the rows an attention data-parallel group gathers, or gathers or scatters them.
+func (o *Lowerer) shares(l *plan.LoweredLayer) bool {
+	_, ok := o.gathered[l]
+	return ok || l.Role == plan.RoleDPGather || l.Role == plan.RoleDPScatter
+}
+
+// groupDrafts is the rows the group brings to a drafter's pass of one row a request, of the t tokens it brought to the
+// target's: the other ranks' requests schedule as many tokens each as this rank's.
+func (o *Lowerer) groupDrafts(c *op.Counts, t int) int {
+	if t <= 0 || c.Tokens <= 0 {
+		return t
+	}
+	return (t*c.DraftRequests + c.Tokens - 1) / c.Tokens
+}
 
 // lane puts an entry's problems on its plan stream (plan.LoweredLayer.Stream) when the step's
 // padded tokens (at the capture bucket, Padded) are within its StreamMaxTokens; a problem a role already put on a stream keeps it.
