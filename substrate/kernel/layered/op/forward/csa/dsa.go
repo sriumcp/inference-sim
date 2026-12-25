@@ -35,8 +35,8 @@ const keyWords = 33
 
 // Spans is what the sparse attention reads of a step's prefill requests: the new tokens, the sums over them of the rows
 // each may read (its position) and of the rows it reads (at most k), the tokens past k with their positions' sum, the
-// longest request, and the requests' cached and new rows together.
-type Spans struct{ Tokens, Pairs, Read, Long, LongPairs, Longest, Rows int64 }
+// longest request, the requests' cached and new rows together, and Cells, the sum over the tokens of their request's whole length.
+type Spans struct{ Tokens, Pairs, Read, Long, LongPairs, Longest, Rows, Cells int64 }
 
 // SpansOf is the step's Spans at top-k k.
 func SpansOf(s *op.Shape, k int64) Spans {
@@ -51,6 +51,7 @@ func SpansOf(s *op.Shape, k int64) Spans {
 		g.LongPairs += times * tri(cut, end)
 		g.Longest = max(g.Longest, end)
 		g.Rows += times * end
+		g.Cells += times * n * end
 	}
 	for _, r := range s.Prefill {
 		add(int64(r.Computed), int64(r.Scheduled), 1)

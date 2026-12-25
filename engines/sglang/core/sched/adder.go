@@ -156,6 +156,7 @@ func (a *adder) addChunkedReqInner(r *Req) *Req {
 		// No progress this pass: wait rather than run an empty chunk.
 		return r
 	}
+	a.delayPrefill() // a chunk goes on whatever the answer (schedule_policy.py:1766-1775@c4af57ff)
 	r.ExtendEnd = r.C.PrefixLen + newLen
 	a.canRunList = append(a.canRunList, r)
 	maxNew := 0
@@ -193,6 +194,9 @@ func (a *adder) addOneReq(r *Req, hasChunkedReq bool) AddResult {
 	// The temporary pin excludes this prefix from the evictable budget (_lock_node, :1225-1239).
 	pin := a.s.tree.Lock(*r.C.LastNode)
 	adm, verdict, ok := a.selectAdmission(r, total, hasChunkedReq, r.HostHitLength)
+	if ok && a.delayPrefill() {
+		verdict, ok = Other, false
+	}
 	if ok && r.NeedsHostLoadBack() {
 		adm, verdict, ok = a.loadBack(r, adm, total, hasChunkedReq)
 	}
@@ -361,6 +365,9 @@ func (a *adder) addOneReqIgnoreEOS(r *Req) AddResult {
 			return NoToken
 		}
 		freed += float64(st.occupied)
+	}
+	if a.delayPrefill() {
+		return Other
 	}
 	if a.remChunkTokens == nil || cand <= *a.remChunkTokens {
 		// Not chunked, or the last chunk: the whole sequence is committed this pass.

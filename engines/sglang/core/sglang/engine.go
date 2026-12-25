@@ -216,11 +216,15 @@ func build(cfg sched.Config, sampled int64, opts ...sched.Option) (*sched.Schedu
 
 func (e *Engine) clock(now engine.Time) {
 	e.now = max(e.now, now)
+	e.sc.SetNow(seconds(e.now))
 	if e.tier != nil {
-		// Simulated microseconds to the host tier's seconds: the copies that finish by now are done.
-		e.tier.SetNow(float64(e.now) / 1e6)
+		// The copies that finish by now are done.
+		e.tier.SetNow(seconds(e.now))
 	}
 }
+
+// seconds is a simulated time, which is in microseconds.
+func seconds(t engine.Time) float64 { return float64(t) / 1e6 }
 
 // Add queues a request. A request the port does not model is refused by name and leaves no trace.
 func (e *Engine) Add(r engine.Request, now engine.Time) error {

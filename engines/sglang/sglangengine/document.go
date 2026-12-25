@@ -532,6 +532,9 @@ func withArg(args map[string]any, name string, v any) map[string]any {
 	return out
 }
 
+// delayerQueueMs is what an unset prefill_delayer_max_delay_ms is (managers/prefill_delayer.py:92-94@c4af57ff).
+const delayerQueueMs = 5000.0
+
 func schedArgs(a *config.ServerArgs, seed int64) (sglang.SchedArgs, error) {
 	if a.PageSize == nil || a.MemFractionStatic == nil {
 		return sglang.SchedArgs{}, fmt.Errorf("sglangengine: page_size and mem_fraction_static must resolve")
@@ -540,13 +543,23 @@ func schedArgs(a *config.ServerArgs, seed int64) (sglang.SchedArgs, error) {
 	if a.RandomSeed != nil {
 		rs = *a.RandomSeed
 	}
-	delayer := 0
+	delayer, slots := 0, 0
+	var queue *sched.QueueTrigger
+	if a.MinFreeSlotsDelay != nil {
+		slots = *a.MinFreeSlotsDelay
+	}
 	if a.EnablePrefillDelayer {
 		delayer = a.PrefillDelayerMaxDelayPasses
+		if r := a.PrefillDelayerQueueMinRatio; r != nil {
+			queue = &sched.QueueTrigger{Ratio: *r, Seconds: delayerQueueMs / 1e3}
+			if ms := a.PrefillDelayerMaxDelayMs; ms != nil {
+				queue.Seconds = *ms / 1e3
+			}
+		}
 	}
 	return sglang.SchedArgs{
-		PrefillDelayerPasses: delayer,
-		PageSize:             *a.PageSize, SchedulePolicy: a.SchedulePolicy, MaxPrefillTokens: a.MaxPrefillTokens,
+		PrefillDelayerPasses: delayer, PrefillDelayerQueue: queue, MinFreeSlots: slots,
+		PageSize: *a.PageSize, SchedulePolicy: a.SchedulePolicy, MaxPrefillTokens: a.MaxPrefillTokens,
 		ChunkedPrefillSize: a.ChunkedPrefillSize, EnableMixedChunk: a.EnableMixedChunk,
 		DisableRadixCache: a.DisableRadixCache, DisableOverlapSchedule: a.DisableOverlapSchedule,
 		ScheduleConservativeness: a.ScheduleConservativeness, PrefillDecodeInterval: a.PrefillDecodeInterval,

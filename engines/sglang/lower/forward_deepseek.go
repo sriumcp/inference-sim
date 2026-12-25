@@ -80,7 +80,7 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 	if kvFP8[a.KvCacheDtype] {
 		f.cache = plan.DtypeFP8
 	}
-	if b := a.FlashinferAllreduceFusionBackend; b != nil && *b == "auto" && tp > 1 {
+	if fusesAllReduce(a) && tp > 1 {
 		f.arRow = rowARFusion
 	}
 	if major == 9 {

@@ -1,0 +1,19 @@
+# Qwen3.8-Flash-Next with 4-bit experts on one B200 on SGLang, priced by the layered core (EXPERIMENTAL, DESIGN_R4 §2).
+# cmd/sglang_layered_qwen38_test.go reads it, with the Blackwell registry overlay.
+kind: Scenario
+name: qwen3.8-nvfp4-b200-tp1-sglang
+model: qwen3.8-flash-next-nvfp4
+engine: {kind: sglang}
+cluster: {hardware: b200, nodes: 1, gpus_per_node: 8}
+coefficients: [cost-model-primitives, cost-model-collectives, cost-model-host-overheads, cost-model-attention, cost-model-recurrent, cost-model-memory]
+---
+kind: Deployment
+name: qwen3.8-nvfp4-b200-tp1-sglang
+pricing: {core: layered}
+pools:
+  - role: colocated
+    nodes: 1
+    parallel: {tp: 1, pp: 1, dp: 1}
+    engine: {trust_remote_code: true, disable_radix_cache: true, kv_cache_dtype: fp8_e4m3, chunked_prefill_size: 16384, mamba_ssm_dtype: bfloat16,
+      cuda_graph_backend_prefill: disabled, attention_backend: trtllm_mha,
+      moe_runner_backend: flashinfer_trtllm}

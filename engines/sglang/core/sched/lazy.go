@@ -983,7 +983,7 @@ func (s *Scheduler) SteadyPasses() int {
 		s.cfg.EnablePriorityPreemption || s.last != lz.batch || s.last.Mode != Decode {
 		return 0
 	}
-	if len(s.waiting) > 0 && !s.running.BatchIsFull {
+	if len(s.waiting) > 0 && !s.running.BatchIsFull && !s.awaitsSlots(len(s.running.Reqs)) {
 		return 0
 	}
 	// A request received but not yet polled, or one ended and not yet reported, reaches the next pass.

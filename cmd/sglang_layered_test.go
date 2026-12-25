@@ -147,6 +147,9 @@ func TestSGLangLayeredKimiPlanIsComplete(t *testing.T) {
 		if from == [2]string{"flashinfer", "trtllm_gen_bmm"} {
 			continue // Blackwell's experts' row: held on Qwen3.5's B200 plan (TestSGLangLayeredQwen35)
 		}
+		if from == [2]string{"vllm-csrc", "triton.attention[jit]"} {
+			continue // the prefill's attention over selected tokens: held on Qwen3.8's plan (TestQwen38PaysForTheTokensItSelectsNotForItsContext)
+		}
 		if from == trtAttentionAlias || from == tritonMoEAlias || from == deepGEMMAlias || from == flashMLAAlias {
 			continue // rows of other models: held on Qwen3.5's B200 plan and TestSGLangLayeredHopperBlockFP8
 		}

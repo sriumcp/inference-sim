@@ -1223,6 +1223,7 @@ var ForwardRoles = []string{
 	RoleDPGather, RoleDPScatter, RoleAllGather, RoleHostGather,
 	RoleMamba2Core, RoleMamba2Norm, RoleMamba2Commit,
 	RoleDSAIndexer, RoleDSAAttention, RoleBlockSparseAttention,
+	RoleRowGEMM, RoleHostGather, RolePooledIndex, RoleSelectedAttention,
 }
 
 // The Forward roles.
@@ -1281,6 +1282,15 @@ const (
 	// Shape.Window best 128-key blocks of each token, and the grouped-query attention over them. Outside a
 	// full CUDA graph HostActions.EagerAttention is its Python work.
 	RoleBlockSparseAttention = "block_sparse_attention"
+	// The gated hyper-connection and pooled-index family (Qwen3.8's forward). RoleRowGEMM is a product of the step's few
+	// rows by a wide weight, tiled over the weight (Shape: N and K the weight, Heads and KVHeads the weight's and the
+	// step's rows of a tile, HeadDim the depth of a step, Experts the parts K is split into, Window the pipeline's stages,
+	// M a CTA's threads).
+	RoleRowGEMM = "row_gemm"
+	// RolePooledIndex keeps an index key for every Shape.KVHeads tokens and chooses each token's Shape.M best pools;
+	// RoleSelectedAttention is the grouped-query attention over the tokens of those pools.
+	RolePooledIndex       = "pooled_index"
+	RoleSelectedAttention = "selected_attention"
 	// RoleGreedySampler is greedy sampling over the sampled rows: the logits cast to fp32 and an
 	// argmax over the full vocabulary (Shape.N), one row per request.
 	RoleGreedySampler = "greedy_sampler"

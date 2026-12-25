@@ -29,6 +29,7 @@ type SchedArgs struct {
 	PrefillDecodeIntervalMinBs int
 	// PrefillDelayerPasses is prefill_delayer_max_delay_passes under enable_prefill_delayer, 0 without it.
 	PrefillDelayerPasses      int
+	PrefillDelayerQueue       *sched.QueueTrigger // nil without prefill_delayer_queue_min_ratio
 	EnablePriorityScheduling  bool
 	DisablePriorityPreemption bool
 	// SchedulePriorityThreshold is priority_scheduling_preemption_threshold.
@@ -37,6 +38,7 @@ type SchedArgs struct {
 	AbortOnPriorityWhenDisabled    bool
 	MaxQueuedRequests              *int
 	PrefillMaxRequests             *int
+	MinFreeSlots                   int // min_free_slots_delay; 0 is unset
 	RetractionPolicy               string
 	AllowAutoTruncate              bool
 	RandomSeed                     int
@@ -233,6 +235,7 @@ func SchedConfig(a SchedArgs, rt Runtime, env Env) (sched.Config, error) {
 		PrefillDecodeInterval:              interval,
 		PrefillDecodeIntervalMinBs:         a.PrefillDecodeIntervalMinBs,
 		PrefillDelayerPasses:               a.PrefillDelayerPasses,
+		PrefillDelayerQueue:                a.PrefillDelayerQueue,
 		Allocator:                          allocator,
 		TreeCache:                          "UnifiedRadixCache",
 		DisaggregationMode:                 mode,
@@ -252,6 +255,7 @@ func SchedConfig(a SchedArgs, rt Runtime, env Env) (sched.Config, error) {
 		AbortOnPriorityWhenDisabled: a.AbortOnPriorityWhenDisabled,
 		MaxQueuedRequests:           a.MaxQueuedRequests,
 		PrefillMaxRequests:          a.PrefillMaxRequests,
+		MinFreeSlots:                a.MinFreeSlots,
 		SpecNumSteps:                a.SpeculativeNumSteps,
 		SpecNumDraftTokens:          a.SpeculativeNumDraftTokens,
 		SpecBlock:                   a.SpeculativeBlock,

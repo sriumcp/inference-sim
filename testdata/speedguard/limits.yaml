@@ -96,3 +96,6 @@ limits:
     muse-spark-sglang-block-drafts/tripod:
         start: {statements: 3781446, objects: 444370, bytes: 62485768}
         serve: {statements: 49830575, objects: 230297, bytes: 47539232}
+    qwen3.8-sglang-mixed/tripod:
+        start: {statements: 4923231, objects: 474244, bytes: 64337600}
+        serve: {statements: 84400858, objects: 125793, bytes: 98908192}

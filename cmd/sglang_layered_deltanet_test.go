@@ -167,7 +167,7 @@ func TestALinearAttentionBackendWithNoLoweringIsRefused(t *testing.T) {
 	}{
 		{false, "linear_attn_prefill_backend: cutedsl, ", "linear_attn_prefill_backend=cutedsl"},
 		{false, decodeFI + "mamba_ssm_dtype: float32, ", "decode backend of flashinfer on an fp32 state"},
-		{true, decodeFI, "decode backend of flashinfer on compute capability 9"},
+		{true, decodeFI + "mamba_ssm_dtype: bfloat16, ", "decode backend of flashinfer on a bf16 state on compute capability 9"},
 	} {
 		if _, err := deltaNet(t, c.hopper, "", c.settings); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("hopper %t, %s: %v, want a refusal with %q", c.hopper, c.settings, err, c.want)
@@ -179,8 +179,28 @@ func TestALinearAttentionBackendWithNoLoweringIsRefused(t *testing.T) {
 	}
 	for _, f := range []string{"decode", "prefill", "verify"} {
 		flag := "engine: {linear_attn_" + f + "_backend: flashinfer, trust"
-		if _, err := sglangLayeredOfDoc(strings.Replace(string(b), "engine: {trust", flag, 1)); err == nil || !strings.Contains(err.Error(), "linear_attn_"+f+"_backend=flashinfer outside Qwen3.5's") {
+		if _, err := sglangLayeredOfDoc(strings.Replace(string(b), "engine: {trust", flag, 1)); err == nil || !strings.Contains(err.Error(), "linear_attn_"+f+"_backend=flashinfer outside") {
 			t.Errorf("GLM-5, which has no delta net, with %s on FlashInfer: %v, want a refusal", f, err)
 		}
+	}
+}
+
+// GIVEN Qwen3.5 on eight H100, whose delta nets keep an fp32 state WHEN its decodes and verifies run FlashInfer's kernels
+// THEN they take another time than on Triton's, more requests and wider verifies cost more, and a verify on Triton's costs as
+// without the decode's flag.
+func TestHopperRunsFlashInfersDeltaRuleOnAnFP32State(t *testing.T) {
+	const verifyTri = "linear_attn_verify_backend: triton, "
+	at := func(settings string, b kernel.Batch) float64 { return us(t, true, "", settings, b) }
+	last := 0.0
+	for _, n := range []int{1, 8, 64} {
+		fi, tri := at(decodeFI, rowsBatch(n, 1, 2000)), at("", rowsBatch(n, 1, 2000))
+		if near(fi, tri) || fi <= last {
+			t.Errorf("%d requests: %.1f us on FlashInfer, %.1f on Triton; fewer took %.1f", n, fi, tri, last)
+		}
+		last = fi
+	}
+	two, four := at(chain2+decodeFI, rowsBatch(8, 2, 2000)), at(chain4+decodeFI, rowsBatch(8, 4, 2000))
+	if tri := at(chain4, rowsBatch(8, 4, 2000)); four <= two || near(four, tri) || !near(tri, at(chain4+decodeFI+verifyTri, rowsBatch(8, 4, 2000))) {
+		t.Errorf("a verify of 2 tokens takes %.1f us, of 4 %.1f, and %.1f on Triton", two, four, tri)
 	}
 }

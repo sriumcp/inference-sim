@@ -150,9 +150,24 @@ func core(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Proble
 		if l.Shape.M&DecodeFlashInfer != 0 {
 			step = mgdn.KernelCuteDecode
 		}
-		dst = append(dst,
-			tagged(tri, dispatch.ProblemScan, mgdn.KernelConvUpdate, conv),
-			tagged(tri, dispatch.ProblemScan, step, motif.Shape{M: g.Bd, N: hk, K: hv, In: l.Shape.Dtype, Flags: gr}))
+		dst = append(dst, tagged(tri, dispatch.ProblemScan, mgdn.KernelConvUpdate, conv))
+		// FlashInfer's one-token kernel takes the pool's states by index at compute capability 10, where they are bf16;
+		// at 9 the states are gathered and scattered around it, each in an indexed copy and a mask of the padded rows, and
+		// the output is masked too (FlashInferGDNKernel.decode and state_pool_io.py:14-30@c4af57ff).
+		around := step == mgdn.KernelCuteDecode && l.Shape.Dtype != plan.DtypeBF16
+		copies := func(n, elems, wide int64) {
+			for ; n > 0; n-- {
+				dst = append(dst, tagged(tri, dispatch.ProblemElementwise, mgdn.KernelStream, motif.Shape{M: elems, N: elems * wide, K: elems * wide, Batch: 1, Flags: gr}))
+			}
+		}
+		if around {
+			copies(2, g.Bd*hv*headDim*headDim, fp32)
+		}
+		dst = append(dst, tagged(tri, dispatch.ProblemScan, step, motif.Shape{M: g.Bd, N: hk, K: hv, In: l.Shape.Dtype, Flags: gr}))
+		if around {
+			copies(2, g.Bd*hv*headDim*headDim, fp32)
+			copies(1, g.Bd*hv*headDim, bf16)
+		}
 	case l.Shape.M&PrefillTriton != 0:
 		var err error
 		if dst, err = tritonPrefill(l, g, tri, c, w, hk, hv, gr, dst); err != nil {

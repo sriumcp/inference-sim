@@ -113,7 +113,8 @@ var (
 //	Stream       M elements, N bytes read, K bytes written, Batch CUDA-core ops per element, Groups SFU tenths per element
 //	Chunk        M prefill requests, N mean query length, K prefill tokens, Batch Hk, Groups Hv, Wide[0] 1 if it writes
 //	             state checkpoints, In the state type (bf16, else fp32; compute capability 10)
-//	CuteDecode   M requests, N Hk, K Hv, Batch tokens a request (a verify's), In the state type
+//	CuteDecode   M requests, N Hk, K Hv, Batch tokens a request (a verify's), In the state type: bf16 is compute
+//	             capability 10's kernel, fp32 compute capability 9's (hopperWalk)
 //	TritonChunk  as Chunk
 //	SpecVerify   M requests, N query width q, K channels C, Batch Hk, Groups Hv, Wide[0] W, Wide[1] what the walk leaves for
 //	             the commit (KeepStates, RecordInputs, RecordUpdates), Wide[2] the committed rows a request's record
@@ -262,6 +263,56 @@ func cuteDecode(s motif.Shape, sms int64) motif.Work {
 	w.Grid, w.Units, w.Occ = over, over, 1
 	w.Clocks = float64(b*hv*q) / over * f.Head
 	w.HBM = float64(b*hv*headDim*headDim*stateWidth(s)*(1+q))*f.Read + float64(b*q*(2*hk+2*hv)*headDim*bf16)
+	return w
+}
+
+// The compute capability 9 kernels of FlashInfer's one-token and multi-token gated delta rule (FI 0.6.18
+// gdn_kernels/gdn_decode_pretranspose.py and gdn_decode_mtp.py), on an fp32 state.
+const (
+	walkThreads = 128 // NUM_THREADS, NUM_THREADS_MTP
+	walkRows    = 16  // the one-token kernel's rows a program: 128 over NUM_BLOCKS_PER_STATE, at every batch
+	walkOps     = 8   // operations a state element: decay, two inner products and the update
+	walkSFU     = 6   // the gates' exponentials and logarithm and the two norms, a token
+)
+
+// walkTiles is get_mtp_config's rows a program by requests times value heads (gdn_decode_mtp.py:66-119): the last
+// row holds past every bound.
+var walkTiles = []struct{ upTo, short, rows int64 }{{64, 8, 8}, {128, 16, 16}, {448, 16, 32}, {1024, 32, 32}}
+
+const (
+	walkMost  = 64 // the rows a program past walkTiles
+	walkShort = 2  // the tokens a request up to which walkTiles' short column holds
+)
+
+func walkTile(heads, q int64) int64 {
+	if q == 1 {
+		return walkRows
+	}
+	for _, t := range walkTiles {
+		if heads <= t.upTo {
+			if q <= walkShort {
+				return t.short
+			}
+			return t.rows
+		}
+	}
+	return walkMost
+}
+
+// hopperWalk is FlashInfer's gated_delta_rule (one token) or gated_delta_rule_mtp (a verify's tokens) at compute
+// capability 9: a program walks its rows of one value head's state over the request's tokens, reading them once and
+// writing them after each token, and reads the request's queries and keys again for itself.
+func hopperWalk(s motif.Shape) motif.Work {
+	b, q, hk, hv := max(s.M, 1), max(s.Batch, 1), s.N, s.K
+	tile := walkTile(b*hv, q)
+	w := motif.NewWork()
+	w.Grid = float64(b * hv * motifs.Cdiv(headDim, tile))
+	w.Units, w.Occ = w.Grid, f64(smThreads/walkThreads)
+	w.CC = float64(q * (tile*headDim*walkOps + 2*headDim*f32))
+	w.SFU = float64(q * walkSFU)
+	w.HBM = float64(b*hv*headDim*headDim*f32*(1+q) + b*q*((2*hk+2*hv)*headDim*bf16+2*hv*bf16))
+	w.L2 = w.HBM + w.Grid*float64(q*2*headDim*bf16)
+	w.UChain, w.Dep = float64(q), 3
 	return w
 }
 
@@ -524,10 +575,14 @@ func launches(k facts.KernelID) motifs.Func {
 			if err := positive("cute decode", s.N, s.K); err != nil {
 				return dst, err
 			}
-			if !blackwell(env) || env.SMs <= 0 {
-				return dst, fmt.Errorf("gdn cute decode: lowered on compute capability 10 only")
+			switch bw, half := blackwell(env), stateWidth(s) == bf16; {
+			case bw && env.SMs > 0:
+				dst = append(dst, cuteDecode(s, int64(env.SMs)))
+			case !bw && !half:
+				dst = append(dst, hopperWalk(s))
+			default:
+				return dst, fmt.Errorf("gdn cute decode: compute capability 9 runs the kernel of an fp32 state alone")
 			}
-			dst = append(dst, cuteDecode(s, int64(env.SMs)))
 		case KernelTritonChunk:
 			if err := positive("triton chunk", s.Batch, s.Groups); err != nil {
 				return dst, err
