@@ -95,7 +95,12 @@
    "issue": "https://github.com/inference-sim/inference-sim/issues/2456"
   },
   "drafter_arch:Glm5NextForConditionalGenerationNextN": {
-   "status": "modelled"
+   "status": "modelled",
+   "evidence": [
+    "core/sched/testdata/golden-sched-spec/glm5-next-basic.trace.json",
+    "core/sched/testdata/golden-sched-spec/glm5-next-lazy.trace.json",
+    "core/sched/testdata/golden-sched-spec/glm5-next-prefix-reuse.trace.json"
+   ]
   },
   "drafter_arch:GlmMoeDsaForCausalLMNextN": {
    "status": "refused",

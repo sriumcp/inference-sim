@@ -7,9 +7,9 @@
  },
  "sites_under": "python/sglang/srt/",
  "counts": {
-  "modelled": 32,
+  "modelled": 33,
   "out_of_scope": 23,
-  "refused": 528
+  "refused": 527
  },
  "items": [
   {
@@ -5416,7 +5416,12 @@
    ],
    "target_arch_lists": [],
    "registered": "native",
-   "status": "modelled"
+   "status": "modelled",
+   "evidence": [
+    "core/sched/testdata/golden-sched-spec/glm5-next-basic.trace.json",
+    "core/sched/testdata/golden-sched-spec/glm5-next-lazy.trace.json",
+    "core/sched/testdata/golden-sched-spec/glm5-next-prefix-reuse.trace.json"
+   ]
   },
   {
    "id": "drafter_arch:GlmOcrForConditionalGenerationNextN",
