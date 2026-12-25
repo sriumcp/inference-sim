@@ -217,11 +217,7 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 	// A pool that selects the layered pricing core states its forward (forward.go); every other
 	// plan is left as it was.
 	if in.Deployment != nil && in.Deployment.PricingCore() == deployment.PricingLayered {
-		_, name, err := argsAndBuild(in)
-		if err != nil {
-			return nil, err
-		}
-		rel, err := config.ReleaseOf(name)
+		rel, err := ReleaseOf(in)
 		if err != nil {
 			return nil, err
 		}
@@ -230,6 +226,15 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 		}
 	}
 	return low, nil
+}
+
+// ReleaseOf is what the release the pool's engine block names runs where the pin runs something else.
+func ReleaseOf(in PoolInput) (config.Release, error) {
+	_, name, err := argsAndBuild(in)
+	if err != nil {
+		return config.Release{}, err
+	}
+	return config.ReleaseOf(name)
 }
 
 // Lower is Pool over arguments already resolved, for a pool with no separate drafter checkpoint.
