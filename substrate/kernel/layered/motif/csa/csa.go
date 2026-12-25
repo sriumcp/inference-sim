@@ -160,8 +160,10 @@ func MHCPost(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts,
 	return append(dst, w), nil
 }
 
-// SinkhornChain is the dependent issue groups one sinkhorn round costs a warp: a round is two warp-wide normalizations, a
-// handful of register operations each. Round 3's hand count was 4; the check against its frozen prices restores it.
+// SinkhornChain is what one sinkhorn round waits for, in barrier rounds (t_chain's unit). A round stays inside one warp and has
+// no block-wide barrier: two reductions of four values, by warp shuffles, and two divisions (vLLM mhc/tilelang_kernels.py,
+// mhc_pre_big_fuse_tilelang), some 200 cycles, about one barrier round. Round 3's hand count was 4; the check against its
+// frozen prices restores it.
 var SinkhornChain int64 = 1
 
 // MHCBigFuse (_mhc_post_pre big_fuse: grid T, 96 threads, `Batch` sinkhorn rounds on the hc x hc

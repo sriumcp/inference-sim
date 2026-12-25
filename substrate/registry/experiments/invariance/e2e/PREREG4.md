@@ -849,3 +849,6 @@ After opening; nothing here is fitted to a run.
    replaced because its error grew with the prompt. (b) The wait holds the scheduler, so running requests stall. The other reading, a delay that only the new request sees, was tried on
    82 Qwen3.5 setups at 16 users or more: TTFT/ITL/TPOT/throughput errors 10.5/12.5/11.2/13.1% against 8.6/7.4/6.3/7.7% when held. BLIS's constants gave 8.2/6.9/5.9/7.1% there, so
    the change helps light load and not these. No line of SGLang's source that explains the wait was found. It is an empirical term, and is absent from v0.5.19 on, whose prefill is captured.
+10. **A count changed without being declared.** Commit f25c6be9 (2026-12-25 00:10Z) cut the dependent waits of one sinkhorn round of the hyper-connection kernel from 4 to 1, and its message
+   did not say so. It lowers a DeepSeek-V4-Pro step under vLLM by about 0.5 ms, and it was made after those runs were opened. Re-read from the source for this entry: a round stays inside one warp and
+   has no block-wide barrier, only two reductions of four values by warp shuffles and two divisions, some 200 cycles, about one unit of `t_chain`. The count of 1 stays. A frozen-price test found the change.
