@@ -245,7 +245,10 @@ func (m *modelServers) metricsText(inst *cluster.InstanceSimulator) []byte {
 	b.Write(appendCoreSeries(make([]byte, 0, 512), ems, model))
 	fmt.Fprintf(&b, "# TYPE vllm:cache_config_info gauge\nvllm:cache_config_info{block_size=\"%d\",num_gpu_blocks=\"%d\"} 1\n",
 		m.g.host.BlockSizeTokens(), inst.TotalKVBlocks())
-	offloadSeries(&b, ems, model)
+	promptSeries(&b, ems, model)
+	if tokens := offloadSeries(&b, ems, model); tokens > 0 {
+		m.g.observeOffloadCapacity(inst.ID(), tokens)
+	}
 	tieringSeries(&b, ems, model)
 	if maxLoRA := inst.AdapterCapacity(); maxLoRA > 0 {
 		// vLLM stamps the series with the time of the update; the extractor keeps the newest.
@@ -306,6 +309,55 @@ var coreSeries = [4][2]string{
 	{"vllm:num_preemptions_total", "counter"},
 }
 
+// promptSeries renders each available rank's counters, including pre-registered
+// sources with no hits (vllm/v1/metrics/loggers.py:675-693,771-810@3b3ffc97). The lookup
+// and first-output counters can advance in different steps.
+func promptSeries(b *bytes.Buffer, ems []sim.EngineMetrics, model string) {
+	type sample struct {
+		source string
+		value  func(*sim.PromptCounters) int64
+	}
+	labels := make([]string, len(ems))
+	for k := range ems {
+		if ems[k].Prompt.Available {
+			labels[k] = metricLabels(k, len(ems), model, nil)
+		}
+	}
+	family := func(name string, samples ...sample) {
+		declared := false
+		for k, label := range labels {
+			if label == "" {
+				continue // this engine does not publish prompt counters
+			}
+			if !declared {
+				fmt.Fprintf(b, "# TYPE %s counter\n", name)
+				declared = true
+			}
+			for _, s := range samples {
+				v := s.value(&ems[k].Prompt)
+				if s.source == "" {
+					fmt.Fprintf(b, "%s{%s} %d\n", name, label, v)
+				} else {
+					fmt.Fprintf(b, "%s{%s,source=%q} %d\n", name, label, s.source, v)
+				}
+			}
+		}
+	}
+	family("vllm:prefix_cache_queries_total", sample{"", func(p *sim.PromptCounters) int64 { return p.PrefixCacheQueries }})
+	family("vllm:prefix_cache_hits_total", sample{"", func(p *sim.PromptCounters) int64 { return p.PrefixCacheHits }})
+	family("vllm:prompt_tokens_cached_total", sample{"", func(p *sim.PromptCounters) int64 { return p.Cached }})
+	family("vllm:prompt_tokens_by_source_total",
+		sample{"local_compute", func(p *sim.PromptCounters) int64 { return p.LocalCompute }},
+		sample{"local_cache_hit", func(p *sim.PromptCounters) int64 { return p.LocalCacheHit }},
+		sample{"external_kv_transfer", func(p *sim.PromptCounters) int64 { return p.ExternalKVTransfer }})
+	family("vllm:prompt_tokens_cached_by_source_total",
+		sample{"device", func(p *sim.PromptCounters) int64 { return p.CachedBySource.Device }},
+		sample{"host", func(p *sim.PromptCounters) int64 { return p.CachedBySource.Host }},
+		sample{"disk", func(p *sim.PromptCounters) int64 { return p.CachedBySource.Disk }},
+		sample{"p2p", func(p *sim.PromptCounters) int64 { return p.CachedBySource.P2P }},
+		sample{"external_unspecified", func(p *sim.PromptCounters) int64 { return p.CachedBySource.ExternalUnspecified }})
+}
+
 // offloadSeries renders the KV offload connector's two series the llm-d router reads, for the
 // engines that run KV offload (OffloadInfoKeys set), as vLLM's OffloadPromMetrics exposes them:
 // the deprecated vllm:kv_offload_total_bytes counter with its transfer_type label, both series
@@ -314,8 +366,9 @@ var coreSeries = [4][2]string{
 // manager series with the spec's declared labels, from the engine's first step (:27-36, 555-579,
 // 596-600@3b3ffc97). The router sizes an approximate prefix index from config_info's
 // cpu_kv_cache_size_tokens and detects offload from the counter above zero (the fork's
-// extractor/metrics/factories.go:129-142 at v1.1.0-blis.1).
-func offloadSeries(b *bytes.Buffer, ems []sim.EngineMetrics, model string) {
+// extractor/metrics/factories.go:129-142 at v1.1.0-blis.1). Return the largest reported
+// token count across series, matching the router's metrics extractor.
+func offloadSeries(b *bytes.Buffer, ems []sim.EngineMetrics, model string) int64 {
 	labels := func(k int, extra string) string {
 		if len(ems) == 1 {
 			return fmt.Sprintf("model_name=%q%s", model, extra)
@@ -338,10 +391,16 @@ func offloadSeries(b *bytes.Buffer, ems []sim.EngineMetrics, model string) {
 			fmt.Fprintf(b, "vllm:kv_offload_total_bytes_total{%s} %d\n", labels(k, `,transfer_type="GPU_to_CPU"`), e.OffloadStoreBytes)
 		}
 	}
+	var tokens int64
 	if info {
 		fmt.Fprintf(b, "# TYPE vllm:kv_offload_config_info gauge\n")
 		for k, e := range ems {
 			for _, series := range e.OffloadInfo {
+				// Match maxValue in the router. Secondary tiers can leave
+				// this label empty and an unknown capacity reads "None".
+				if n, err := strconv.ParseInt(series["cpu_kv_cache_size_tokens"], 10, 64); err == nil {
+					tokens = max(tokens, n)
+				}
 				var extra strings.Builder
 				for _, key := range e.OffloadInfoKeys {
 					fmt.Fprintf(&extra, ",%s=%q", key, series[key])
@@ -350,6 +409,7 @@ func offloadSeries(b *bytes.Buffer, ems []sim.EngineMetrics, model string) {
 			}
 		}
 	}
+	return tokens
 }
 
 // tieringSeries renders the TieringOffloadingManager's own series the engine publishes beside the
@@ -387,16 +447,16 @@ func tieringSeries(b *bytes.Buffer, ems []sim.EngineMetrics, model string) {
 					continue
 				}
 				for _, s := range f.Samples {
-					fmt.Fprintf(b, "%s{%s} %v\n", s.Name, tieringLabels(k, len(ems), model, s.Labels), s.Value)
+					fmt.Fprintf(b, "%s{%s} %v\n", s.Name, metricLabels(k, len(ems), model, s.Labels), s.Value)
 				}
 			}
 		}
 	}
 }
 
-// tieringLabels renders a tiering sample's labels: model_name (and engine for a multi-engine
+// metricLabels renders a sample's labels: model_name (and engine for a multi-engine
 // endpoint) first, then the sample's own labels in sorted order, as a Prometheus label set.
-func tieringLabels(engineIdx, engines int, model string, own map[string]string) string {
+func metricLabels(engineIdx, engines int, model string, own map[string]string) string {
 	var b strings.Builder
 	if engines != 1 {
 		fmt.Fprintf(&b, "engine=\"%d\",", engineIdx)
@@ -419,6 +479,8 @@ func tieringLabels(engineIdx, engines int, model string, own map[string]string) 
 var publishedSeries = []string{
 	"vllm:num_requests_waiting", "vllm:num_requests_running", "vllm:kv_cache_usage_perc",
 	"vllm:num_preemptions_total", "vllm:cache_config_info", "vllm:lora_requests_info",
+	"vllm:prefix_cache_queries_total", "vllm:prefix_cache_hits_total", "vllm:prompt_tokens_cached_total",
+	"vllm:prompt_tokens_by_source_total", "vllm:prompt_tokens_cached_by_source_total",
 	"vllm:kv_offload_config_info", "vllm:kv_offload_total_bytes_total",
 	// The TieringOffloadingManager's own series an engine with a tiering secondary tier exposes
 	// (tieringSeries): counters carry _total, gauges their bare name, the clock histograms their

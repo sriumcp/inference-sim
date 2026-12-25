@@ -154,16 +154,14 @@ func (c *ClusterSimulator) noteRunState(req *sim.Request, running bool) {
 	c.advanceRequest(target, to)
 }
 
-// endRequest writes req's fate at the current site. It is called before the gateway, the
-// session driver or any hook hears of the end (SIM-8).
+// endRequest ends a request whose fate and client-visible end coincide, as for a timeout or drop.
 func (c *ClusterSimulator) endRequest(req *sim.Request, f sim.Fate, reason string, at int64) {
 	c.endRequestSeen(req, f, reason, at, at)
 }
 
-// endRequestSeen is endRequest for a request whose client has the response at seen, before its
-// fate at: a completed response is the client's at its last content chunk, and the completion
-// overhead that follows is the server's (the instant the Result's row states, arrival plus E2E).
-func (c *ClusterSimulator) endRequestSeen(req *sim.Request, f sim.Fate, reason string, at, seen int64) {
+// endRequestSeen writes the fate before notifying any client or gateway (SIM-8).
+// A completed stream frees its worker at clientAt, before the server's completion overhead.
+func (c *ClusterSimulator) endRequestSeen(req *sim.Request, f sim.Fate, reason string, at, clientAt int64) {
 	if req == nil {
 		return
 	}
@@ -172,9 +170,9 @@ func (c *ClusterSimulator) endRequestSeen(req *sim.Request, f sim.Fate, reason s
 	if c.gate != nil && !c.horizonReached {
 		// A benchmark client frees a worker when the request's stream ends (#3169), and a phase drains
 		// when its last stream does (vllm/benchmarks/serve.py L1070-L1082 @3b3ffc97, InferenceX
-		// utils/bench_serving/benchmark_serving.py L561-L568 @29a0b957): the gate hears the end
-		// the client sees. A request cannot arrive before the clock it is sent at.
-		for _, next := range c.gate.Ended(req, seen) {
+		// utils/bench_serving/benchmark_serving.py L561-L568 @29a0b957). A request cannot arrive
+		// before the clock it is sent at.
+		for _, next := range c.gate.Ended(req, clientAt) {
 			c.pushArrival(next, max(next.ArrivalTime, c.clock), &c.workloadSender)
 		}
 	}
@@ -201,15 +199,13 @@ func (c *ClusterSimulator) SetGate(g RequestGate) {
 	c.gate = g
 }
 
-// endByOutcome writes the fate a DoneOutcome names; reason is the drop reason for DoneDropped.
-func (c *ClusterSimulator) endByOutcome(req *sim.Request, o DoneOutcome, reason string, at int64) {
+// endFailedRequest records an engine failure at the instant the client sees it.
+func (c *ClusterSimulator) endFailedRequest(req *sim.Request, o DoneOutcome, at int64) {
 	switch o {
-	case DoneCompleted:
-		c.endRequest(req, sim.FateCompleted, "", at)
 	case DoneTimedOut:
 		c.endRequest(req, sim.FateTimedOut, "", at)
 	case DoneDropped:
-		c.endRequest(req, sim.FateDropped, reason, at)
+		c.endRequest(req, sim.FateDropped, sim.DropUnservable, at)
 	case DoneEvicted:
 		c.endRequest(req, sim.FateDropped, sim.DropGatewayEvicted, at)
 	default:

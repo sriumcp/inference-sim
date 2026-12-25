@@ -62,10 +62,10 @@ type EngineDriverConfig struct {
 	// compatibility engine's executeBatchStep does for a resumed prefill; off, from the end of
 	// the last step that emitted for it. Only the compatibility engine's contract build sets it.
 	ResumeGapFromLastToken bool
-	// ScrapeEngineMetrics answers a scrape of the model server from the engine's own exported
-	// metrics (num_requests_waiting, num_requests_running, kv_cache_usage_perc,
-	// num_preemptions), as the engine published them, rather than from its live state. Only the
-	// compatibility engine's contract build sets it.
+	// ScrapeEngineMetrics reads the engine's exported request counts, KV usage,
+	// preemptions, LoRA adapters and five vLLM prompt and prefix-cache families
+	// at their publication time. In snapshot mode, only engines with a direct
+	// counter reader supply the prompt and prefix-cache counts.
 	ScrapeEngineMetrics bool
 	// ApplyAtStepStart applies a batch's results when its step starts, as the compatibility
 	// engine's own host loop does (Simulator.Step executes a whole step at its start, so its
@@ -1545,7 +1545,7 @@ func (d *EngineDriver) admit(b engine.Batch, now, start int64) {
 				d.OnRunState(r.req, true)
 			}
 			r.scheduledIdx = d.stepIdx
-			d.Metrics.RequestSchedulingDelays[s.ID] = now - r.req.ArrivalTime
+			var lookup PrefixLookup
 			if s.PrefixLookup && !r.lookedUp {
 				// The first admission's prefix-cache lookup, as the engine reports it
 				// (Scheduled.PrefixLookup). Engines with a connector report their own split.
@@ -1560,8 +1560,9 @@ func (d *EngineDriver) admit(b engine.Batch, now, start int64) {
 				}); ok {
 					hits = o.CachedTokensBySource(s.ID)
 				}
-				d.Metrics.recordPrefixLookup(r.req, PrefixLookup{QueryTokens: r.req.InputLen(), Hits: hits})
+				lookup = PrefixLookup{QueryTokens: r.req.InputLen(), Hits: hits}
 			}
+			d.Metrics.RecordScheduled(r.req, now, lookup)
 		}
 	}
 }
@@ -2214,7 +2215,7 @@ func (d *EngineDriver) engineGaugesAt(t int64) EngineMetrics {
 			x, _ := m.Value(name)
 			return x
 		}
-		em := EngineMetrics{PublishedAt: m.At, Waiting: int(v("num_requests_waiting")),
+		em := EngineMetrics{PublishedAt: m.At, Waiting: int(v("num_requests_waiting")), Prompt: scrapedPromptCounters(m),
 			Running: int(v("num_requests_running")), KVUsage: v("kv_cache_usage_perc"),
 			Preemptions: int64(v("num_preemptions"))}
 		if f, ok := m.Family("lora_requests_info"); ok && len(f.Samples) == 1 {
@@ -2230,7 +2231,11 @@ func (d *EngineDriver) engineGaugesAt(t int64) EngineMetrics {
 	if s.KVBlocksTotal > 0 {
 		usage = float64(s.KVBlocksUsed) / float64(s.KVBlocksTotal)
 	}
-	return EngineMetrics{PublishedAt: t, Waiting: s.Waiting, Running: s.Running, KVUsage: usage,
+	var prompt PromptCounters
+	if q, ok := d.eng.(publishedCounter); ok {
+		prompt = readPromptCounters(q.PublishedCounter)
+	}
+	return EngineMetrics{PublishedAt: t, Waiting: s.Waiting, Running: s.Running, KVUsage: usage, Prompt: prompt,
 		Preemptions: d.Metrics.PreemptionCount}
 }
 

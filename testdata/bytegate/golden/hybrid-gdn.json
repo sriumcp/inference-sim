@@ -10,13 +10,13 @@
   "data": {
     "catalog": {
       "source": "path",
-      "hash": "aaaa7046bf1f5e1174c4c416f1efbe91b7888154b69c64641e2048aa071445e1",
-      "combined_hash": "aaaa7046bf1f5e1174c4c416f1efbe91b7888154b69c64641e2048aa071445e1"
+      "hash": "left out by the byte gate (X6)",
+      "combined_hash": "left out by the byte gate (X6)"
     },
     "registry": {
       "source": "path",
-      "hash": "676f13c2858ff20c464b210a3899180fdf0a5840c9000c281c630e108cfb9209",
-      "combined_hash": "676f13c2858ff20c464b210a3899180fdf0a5840c9000c281c630e108cfb9209"
+      "hash": "left out by the byte gate (X6)",
+      "combined_hash": "left out by the byte gate (X6)"
     },
     "released_data": false,
     "build": "unreleased"
@@ -709,15 +709,7 @@
         "kernel_match": "unkeyed"
       }
     ],
-    "unread_files": [
-      "acceptance/inferencex-golden-al.yaml",
-      "acceptance/internal-deployment-measurements.yaml",
-      "acceptance/reflection-beam-dflash2.yaml",
-      "coefficients/cost-model-collectives-inferencex.yaml",
-      "coefficients/cost-model-fabric.yaml",
-      "coefficients/cost-model-offload-tiers.yaml",
-      "routing/servingstudio-dsv41-flash.yaml"
-    ]
+    "unread_files": ["left out by the byte gate (X6)"]
   },
   "input": {
     "scenario": {
