@@ -345,3 +345,4 @@ headers:
     sha256: 82015428792bf88df8e9bce3362ecdde8049391cebae960fd259015514ffedcb
   - path: model-00163-of-000163.safetensors
     sha256: 5b676e2ec741c929504654f86343054aff79b7b1344aeaa807708055b074b6c5
+routing_spread: 0.943

@@ -159,6 +159,8 @@ func TestIdentityValidateChecksDrafterNames(t *testing.T) {
 		"an empty target":           func(i *Identity) { i.Targets = []string{""} },
 		"a target listed twice":     func(i *Identity) { i.Targets = []string{"t", "t"} },
 		"a drafter with drafters":   func(i *Identity) { i.Targets, i.Drafters = []string{"t"}, []string{"a"} },
+		"a negative expert use":     func(i *Identity) { i.RoutingSpread = -0.4 },
+		"an expert use past range":  func(i *Identity) { i.RoutingSpread = 1001 },
 	} {
 		id := base()
 		mut(id)

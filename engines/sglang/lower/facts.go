@@ -356,7 +356,7 @@ func ModelFactsOf(g *model.Graph) (config.ModelFacts, error) {
 	// A compressed-tensors int4 graph states its method (quant_method), so its bf16 attention nodes are the
 	// method's ignore list, not an unread method; the int4 branch below decides whether its layout is one taken.
 	ctInt4 := g.Global.WeightDType == model.DTypeINT4 && g.Global.QuantMethod == "compressed-tensors"
-	if t.fp8Block == nil && !ctInt4 && !mxfp4 && !modeloptMixed && !(t.modelOptRead && g.Global.QuantMethod == "modelopt") {
+	if t.fp8Block == nil && !ctInt4 && !mxfp4 && !modeloptMixed && (!t.modelOptRead || g.Global.QuantMethod != "modelopt") {
 		var mixed model.DType
 		g.EachNode(func(_ string, n model.Node) {
 			// An fp32 router is the gate's own parameter dtype, not a quantization method (GLM-4.6's

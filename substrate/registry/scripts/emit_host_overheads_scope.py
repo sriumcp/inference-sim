@@ -13,7 +13,9 @@ code keys only, and does not touch a part list of an entry that is scoped to a m
 entry of the same name scopes to one chip (host_launch_per_kernel on b200 and b300, which carry their own
 fitted values) lists the catalog's parts without those chips, so no part is scoped twice (VAL-4). A fitted entry, or a transferred
 one, that lists several parts keeps them (they are the parts its fit or its transfer rule covers) and takes them
-from the assumed entry of the same name the same way.
+from the assumed entry of the same name the same way. Assumed part-wide entries of one name and engine that each
+state a different host CPU are one value per CPU architecture (host_tokenize_per_token, host_admission_per_token):
+each lists the catalog's parts of its own CPU.
 
 It also owns the keys every entry of the file carries (code_keys.py; M3.2 Table W row 6): `scope.host_cpu`,
 the host CPUs of the chips the entry names, and `code_ids`, the CodeIDs of the two engines' code-path tables
@@ -34,7 +36,8 @@ HERE = Path(__file__).resolve().parent
 SET = HERE.parent / "coefficients" / "cost-model-host-overheads.yaml"
 CATALOG = HERE.parents[1] / "catalog" / "hardware"
 PART_WIDE = ("host_admission_per_request", "host_admission_per_token", "host_output_token", "host_completion",
-             "host_launch_eager_per_layer", "host_replay_graph_per_step", "host_launch_per_kernel")
+             "host_launch_eager_per_layer", "host_replay_graph_per_step", "host_launch_per_kernel",
+             "host_tokenize_per_token")
 ENTRY = re.compile(r"^  - (\w+):\n(?:(?!  - ).*\n)*", re.M)
 SCOPE = re.compile(r"^(      scope: \{hardware: \[)([^\]]*)(\])((?:, (?:model|tokenizer): \[[^\]]*\])?)((?:, host_cpu: \[[^\]]*\])?)(\})$", re.M)
 ENGINE = re.compile(r"^      # engine: (\w+)$", re.M)
@@ -57,6 +60,11 @@ def _states_its_parts(block: str) -> bool:
     return bool(re.search(r"^      (fitted: true|method: transferred)$", block, re.M))
 
 
+def _cpus_stated(scope: re.Match) -> frozenset[str]:
+    """The host CPUs a scope line states; empty when it states none."""
+    return frozenset(re.findall(r"\w+", scope.group(5).partition(":")[2]))
+
+
 def render(text: str, catalog_parts: list[str], cpus: dict[str, str] | None = None,
            ids: dict[str, dict[str, str]] | None = None) -> str:
     cpus = code_keys.chip_host_cpus() if cpus is None else cpus
@@ -65,6 +73,8 @@ def render(text: str, catalog_parts: list[str], cpus: dict[str, str] | None = No
     # A part with its own entry for an engine's code leaves that engine's part-wide entry; an entry
     # for another engine's code does not take it from this one.
     own: dict[tuple[str, str], set[str]] = {}
+    # The host CPUs the assumed part-wide entries of a name state, for each engine.
+    stated: dict[tuple[str, str], list[frozenset[str]]] = {}
     for name, _, _, block in blocks:
         s = SCOPE.search(block)
         if name in PART_WIDE and s and not s.group(4):
@@ -72,6 +82,9 @@ def render(text: str, catalog_parts: list[str], cpus: dict[str, str] | None = No
             if len(chips) == 1 or _states_its_parts(block):
                 for eng in _engines_of(block, ids):
                     own.setdefault((name, eng), set()).update(chips)
+            else:
+                for eng in _engines_of(block, ids):
+                    stated.setdefault((name, eng), []).append(_cpus_stated(s))
     out, last = [], 0
     for name, start, end, block in blocks:
         out.append(text[last:start])
@@ -81,7 +94,9 @@ def render(text: str, catalog_parts: list[str], cpus: dict[str, str] | None = No
         chips = s.group(2)
         if name in PART_WIDE and not s.group(4) and len(s.group(2).split(",")) > 1 and not _states_its_parts(block):
             taken = set().union(*(own.get((name, eng), set()) for eng in _engines_of(block, ids)))
-            chips = ", ".join(p for p in catalog_parts if p not in taken)
+            mine = _cpus_stated(s)
+            split = any(cs != mine for eng in _engines_of(block, ids) for cs in stated[(name, eng)])
+            chips = ", ".join(p for p in catalog_parts if p not in taken and (not split or cpus[p] in mine))
         cpu = ", ".join(code_keys.host_cpu_of([c.strip() for c in chips.split(",")], cpus))
         scope = s.group(1) + chips + s.group(3) + s.group(4) + ", host_cpu: [" + cpu + "]" + s.group(6)
         eng = ENGINE.search(block)

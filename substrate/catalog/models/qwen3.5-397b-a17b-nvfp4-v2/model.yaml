@@ -17,3 +17,4 @@ tokenizer:
   path: tokenizer.json
   sha256: 06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523
 drafters: [speculator]
+routing_spread: 0.37

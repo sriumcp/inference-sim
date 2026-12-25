@@ -171,6 +171,37 @@ def test_no_memory_rate_exceeds_its_parts_datasheet_peak():
     assert examined >= 36, f"only {examined} memory rate/chip pairs examined; the filter is wrong"
 
 
+def compute_rate_problems(entries, facts_of):
+    """No attention rate over floating-point operations (ops_per_us) above the chip's fastest dense rate at eight bits
+    or more: the kernels these price multiply BF16 or FP8 keys and values. Returns (problems, examined)."""
+    problems, examined = [], 0
+    for setname, name, body in entries:
+        if body.get("units") != "ops_per_us" or not HBM_RATE_FAMILY.match(name):
+            continue
+        for chip in (body.get("scope") or {}).get("hardware", []):
+            facts = facts_of(chip)
+            if not facts or "TFlopsPeak" not in facts:
+                problems.append(f"{setname}: {name} names chip {chip}, which has no datasheet operation rate")
+                continue
+            examined += 1
+            peak = max(facts["TFlopsPeak"], facts.get("TFlopsFP8", 0)) * 1e6
+            if body["value"] > peak:
+                problems.append(f"{setname}: {name} on {chip} is {body['value']:,.0f} operations/us, "
+                                f"{body['value'] / peak:.2f}x the part's datasheet peak {peak:,.0f}")
+    return problems, examined
+
+
+def test_no_compute_rate_exceeds_its_parts_datasheet_peak():
+    problems, examined = compute_rate_problems(ENTRIES, chip_facts)
+    assert not problems, "\n".join(problems)
+    assert examined >= 6, f"only {examined} compute rate/chip pairs examined; the filter is wrong"
+    facts = {"b200": {"TFlopsPeak": 2250.0, "TFlopsFP8": 4500.0}}.get
+    rate = lambda v: [("s.yaml", "attention_prefill_rate_mla", {"units": "ops_per_us", "value": v, "scope": {"hardware": ["b200"]}})]
+    assert compute_rate_problems(rate(4.5e9), facts)[0] == []        # at peak: allowed
+    assert compute_rate_problems(rate(4.51e9), facts)[0]             # above: refused
+    assert compute_rate_problems(rate(1.0), {}.get)[0]               # unknown chip
+
+
 def test_work_rates_are_few_and_only_go_down():
     work = [(s, n, b["scope"]["hardware"]) for s, n, b in ENTRIES
             if b.get("rate_basis") == "work"]
@@ -752,14 +783,20 @@ def test_hardware_independent_sets_cover_every_catalog_part():
         if (name == "host_launch_blocking_per_kernel" and tuple(models) == ("kimi-k3",)
                 and covered == {"h200"}):
             continue
-        # Ergo's tokenizer-scoped host_admission_per_token is measured on GB200 NVL72 only. Where its scope
-        # ends the lookup takes the part-wide host_admission_per_token, which scopes every part, so a part it
-        # does not scope is priced at the generic rate, not zeroed (kernel
-        # TestErgoAdmissionOnGB200IsItsMeasuredRenderRate, its b200 case).
-        if (name == "host_admission_per_token"
-                and tuple(models) == ("tokenizer:c93b11a3d64e1cd925d2264178fce1741f31bf44d20ee1f2259ea2bdd01f8282",)
-                and covered == {"gb200-nvl72"}):
+        # host_issue_eager_* is what SGLang's host adds where it issues kernels slower than the device runs
+        # them, by server and by model family. A deployment it does not scope is priced as it was before the
+        # term existed, with the device's time and host_launch_eager_*; no run gives that server's speed. A
+        # server's value is its own, so it carries the interval its runs gave or names what it is moved from.
+        if name.startswith("host_issue_eager_"):
+            for b in bodies:
+                assert b.get("ci95") or b.get("transferred_from"), f"{name} for {b['scope']}: no interval and no origin"
             continue
+        # Where a tokenizer's or a model's own entry ends, the lookup takes the part-wide entry of the same name
+        # for the same engine (kernel TestErgoAdmissionOnGB200IsItsMeasuredRenderRate, its b200 case), so a part
+        # that one scopes is priced at the generic value, not zeroed.
+        covered |= set.intersection(*(
+            {h for b in part_wide.get((setname, name, eng), []) for h in b["scope"].get("hardware", [])}
+            for b in bodies for eng in _engines_of(b)))
         missing = sorted(cat - covered)
         assert not missing, (
             f"{setname}: {name} for {list(models)} does not scope {missing}, so the term is "
@@ -1146,6 +1183,9 @@ FITTED = [(s, n, b) for s, n, b in ENTRIES if b.get("method") in ("measured", "c
 # that states measures, fit_range and ci95, so the three counts below do not move.
 # Raised by one (1026 to 1027 fitted entries): SGLang's admission delay on B200, a calibrated entry that states
 # measures, fit_range and ci95, so the three counts below do not move.
+# Raised by ten (1029 to 1039 fitted entries): SGLang's host time to issue one eager kernel, ten calibrated entries by
+# server and model family, and Qwen3.5's admission delay in place of B200's. Each states measures, fit_range and ci95,
+# so the three counts below do not move.
 MAX_FITTED_WITHOUT = {"measures": 976, "fit_range": 976, "ci95": 976}
 
 
@@ -1155,7 +1195,7 @@ def test_fitted_entries_without_an_evidence_record_only_go_down(field):
     assert len(missing) <= MAX_FITTED_WITHOUT[field], (
         f"{len(missing)} measured or calibrated entries state no {field}, above the "
         f"{MAX_FITTED_WITHOUT[field]} committed. A new fitted entry records {field}.")
-    assert len(FITTED) == 1029, f"{len(FITTED)} fitted entries; update the ratchets with it"
+    assert len(FITTED) == 1039, f"{len(FITTED)} fitted entries; update the ratchets with it"
 
 
 def fitted_without(field, entries):

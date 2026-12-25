@@ -2277,7 +2277,7 @@ jobs:
         ./engines/vllm ./engines/vllm/internal/substratedata ./engines/vllm/core/vllm ./engines/vllm/core/sched
         ./engines/vllm/core/engine ./engines/vllm/vllmengine ./engines/vllm/core/kvtransfer
         ./engines/vllm/core/connector/... ./engines/vllm/core/kernelmodel ./engines/vllm/core/kv
-        ./engines/vllm/core/lowering
+        ./engines/vllm/core/lowering ./engines/vllm/kernels/moe
       # Import paths of packages with concurrency primitives that run without -race, space
       # separated, each with its reason stated here. None today.
       EXCLUDED: ""
@@ -2310,7 +2310,7 @@ jobs:
           shard=""
           case "$LEG" in
             core)
-              pkgs="./engines/vllm ./engines/vllm/internal/substratedata ./engines/vllm/core/vllm ./engines/vllm/core/sched ./engines/vllm/core/engine ./engines/vllm/core/kvtransfer ./engines/vllm/core/connector/... ./engines/vllm/core/kv ./engines/vllm/core/lowering" ;;
+              pkgs="./engines/vllm ./engines/vllm/internal/substratedata ./engines/vllm/core/vllm ./engines/vllm/core/sched ./engines/vllm/core/engine ./engines/vllm/core/kvtransfer ./engines/vllm/core/connector/... ./engines/vllm/core/kv ./engines/vllm/core/lowering ./engines/vllm/kernels/moe" ;;
             vllmengine-[1-5])
               pkgs="./engines/vllm/vllmengine"
               shard="${LEG#vllmengine-}" ;;

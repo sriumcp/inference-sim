@@ -10,7 +10,8 @@ to show. One shift applies to every setup and one more to the multimodal ones (t
 The input is e2e/eager_issue_inputs.csv: BLIS's simulated medians and the median InferenceX publishes for
 the same setup (cells in e2e/cells_*.yaml).
 
-    fit_eager_issue.py <eager_issue_inputs.csv>
+    fit_eager_issue.py <eager_issue_inputs.csv>              # the fit and its left-out errors
+    fit_eager_issue.py <eager_issue_inputs.csv> --interval   # the 95% intervals the registry's ci95 states
 """
 import csv
 import sys
@@ -48,12 +49,29 @@ def fit(rows):
     return best.x
 
 
+def intervals(rows, draws=200):
+    """The 95% interval of each price and of the multimodal shift: refits over setups drawn with replacement."""
+    start = fit(rows)
+    kept = []
+    for seed in range(draws):
+        pick = np.random.default_rng(seed).integers(0, len(rows), len(rows))
+        z = least_squares(lambda z: [np.log(predict(z, rows[i]) / rows[i][5]) for i in pick], start,
+                          bounds=(LOW, HIGH), loss="soft_l1", f_scale=0.05).x
+        kept.append([speed * z[k] for k in (3, 4) for speed in (1, *z[:3])] + [z[6]])
+    names = [f"{part} {kind}, us" for kind in ("text", "multimodal") for part in PARTS] + ["multimodal shift, ms"]
+    return dict(zip(names, np.percentile(kept, [2.5, 97.5], axis=0).T))
+
+
 def error(z, rows):
     return 100 * np.median([abs(predict(z, d) / d[5] - 1) for d in rows])
 
 
 def main():
     rows = read(sys.argv[1])
+    if "--interval" in sys.argv:
+        for name, (low, high) in intervals(rows).items():
+            print(f"{name}: [{low:.1f}, {high:.1f}]")
+        return
     z = fit(rows)
     print(f"{len(rows)} setups, median error {error(z, rows):.1f}%, shift {z[5]:.1f} ms, multimodal {z[6]:+.1f} ms")
     for part, speed in zip(PARTS, (1, *z[:3])):

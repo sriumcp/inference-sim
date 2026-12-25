@@ -69,6 +69,11 @@ type Identity struct {
 	// tokenization is keyed by it, so every checkpoint that ships the same tokenizer shares the value.
 	// The file is not committed (X12).
 	Tokenizer *HeaderPin `yaml:"tokenizer,omitempty"`
+	// RoutingSpread is how unevenly the checkpoint's routed experts are used (Node.RoutingSpread), measured
+	// by running its router over text and counting picks (registry/experiments/invariance/e2e/cpu_measure).
+	// No config states it, so it is stated here and the deriver copies it to every routed-expert node of
+	// graph.yaml. Zero: not measured, every expert equally likely.
+	RoutingSpread float64 `yaml:"routing_spread,omitempty"`
 	// Drafters lists what can draft tokens for this target (design D8): the word
 	// "speculator" for the in-graph speculator its graph.yaml states (its MTP layers, say), and
 	// the catalog name of each separate drafter checkpoint. The catalog check requires every
@@ -203,6 +208,9 @@ func (id *Identity) validateStructure(p *validate.Problems) {
 		if !validate.IsSHA256(t.SHA256) {
 			p.Field("tokenizer.sha256", "%q is not a lowercase hex SHA-256", t.SHA256)
 		}
+	}
+	if id.RoutingSpread != 0 && !(id.RoutingSpread >= 0.001 && id.RoutingSpread <= 1000) {
+		p.Field("routing_spread", "%v is not in [0.001, 1000]", id.RoutingSpread)
 	}
 	seen := map[string]bool{}
 	for i, d := range id.Drafters {

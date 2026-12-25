@@ -581,3 +581,4 @@ headers:
     sha256: 4a8545b01d1916e57c4cb8444a6f2de0b377599f325fe893a1f479400bad125a
   - path: model-00282-of-00282.safetensors
     sha256: f3d37e4b583d52a58bf13310e7f9671564c29b35808fa4776c6ebbdc63596a2b
+routing_spread: 0.68

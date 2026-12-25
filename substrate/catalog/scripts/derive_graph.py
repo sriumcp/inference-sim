@@ -11909,6 +11909,34 @@ def derive(config_path: Path, model: str, headers: dict[str, dict[str, Any]] | N
         _HEADERS = None
 
 
+def state_routing_spread(graph: dict[str, Any], spread: float | None, model: str) -> dict[str, Any]:
+    """Copy model.yaml's routing_spread, how unevenly the routed experts are used, to every routed-expert
+    node, after its top_k. It is counted by running the checkpoint's router, so no config states it."""
+    if spread is None:
+        return graph
+    found = 0
+
+    def visit(value: Any) -> None:
+        nonlocal found
+        if isinstance(value, list):
+            for v in value:
+                visit(v)
+        elif isinstance(value, dict):
+            for v in value.values():
+                visit(v)
+            if value.get("op") == "GroupedGEMM" and not value.get("shared"):
+                fields = list(value.items())
+                at = list(value).index("top_k") + 1
+                value.clear()
+                value.update(fields[:at] + [("routing_spread", spread)] + fields[at:])
+                found += 1
+
+    visit(graph)
+    if not found:
+        raise DeriveError(f"{model}: model.yaml states routing_spread and the graph routes no experts")
+    return graph
+
+
 def state_unquantized_widths(graph: dict[str, Any]) -> dict[str, Any]:
     """Make each weight node of a partially quantized checkpoint state its own stored width.
 
@@ -12620,7 +12648,8 @@ def main() -> int:
             failed.append(f"{entry.name}: no config.json")
             continue
         try:
-            graph = derive(cfg, entry.name, headers=headers)
+            graph = state_routing_spread(derive(cfg, entry.name, headers=headers), card.get("routing_spread"),
+                                         entry.name)
         except DeriveError as exc:
             why = str(exc)
             # Every message in this file starts with the model name; one that does not
