@@ -311,6 +311,23 @@ func TestTheCompiledFrontendIsPricedAtItsOwnRate(t *testing.T) {
 	}
 }
 
+// A request waits out the per-request admission time only where the plan's engine admits beside the thread that launches
+// its steps. Where that thread admits, the request brings the same work a prompt token and waits for nothing.
+func TestAnEngineThatAdmitsOnItsSchedulerLeavesTheRequestNoWait(t *testing.T) {
+	d, err := load.Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(onScheduler bool) kernel.HostDemand {
+		return mustKernel(t, planCase(t, d, "llama-3.1-70b-instruct", "h100", 1, "tp: 4, pp: 1, dp: 1",
+			func(l *plan.Lowered) { l.Plan.Host.AdmitsOnScheduler = onScheduler })).AdmissionDemand(4096)
+	}
+	beside, on := at(false), at(true)
+	if beside.Delay <= 0 || on.Delay != 0 || on.Service != beside.Service {
+		t.Errorf("a prompt's admission is %+v on the scheduler's thread, %+v beside it", on, beside)
+	}
+}
+
 // An adaptive verifier runs the draft budget it chooses from the expected acceptance, so at low
 // acceptance a decode step verifies fewer drafts, and prices less, than the same plan without it.
 func TestAnAdaptiveVerifierThePlanStatesVerifiesFewerDrafts(t *testing.T) {
