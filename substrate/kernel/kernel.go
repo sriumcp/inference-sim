@@ -1805,12 +1805,17 @@ func (k *Kernel) blockingHost(mode graphMode, kernels int) time.Duration {
 // long prompt's kernels hide the issuing and a short prompt's wait for it. The step ends no earlier
 // than the last issue, and pays only the part the device does not cover.
 func (k *Kernel) eagerIssueHost(b kernel.Batch, elapsed time.Duration) time.Duration {
-	if k.issueEager == 0 {
+	return k.eagerIssueAt(b, elapsed, k.issueEager, k.issueEagerDecode)
+}
+
+// eagerIssueAt is eagerIssueHost at the given host times to issue one kernel, of a prefill and of a decode.
+func (k *Kernel) eagerIssueAt(b kernel.Batch, elapsed, prefill, decode time.Duration) time.Duration {
+	if prefill == 0 {
 		return 0
 	}
-	mode, each := k.graphOther, k.issueEager
+	mode, each := k.graphOther, prefill
 	if k.decodeGraphed(b) {
-		mode, each = k.graphDecode, k.issueEagerDecode
+		mode, each = k.graphDecode, decode
 	}
 	if mode != graphModeEager && !k.pastCapture(b) {
 		return 0

@@ -194,7 +194,7 @@ var Experts = map[plan.Dtype]map[plan.Dtype]ExpertsForm{
 
 // FP8LinearStep is the SM clocks a depth step of FlashInfer's fp8 linear takes at least, on tiles of at most 32 rows: the
 // experts' step before their two fp8 kernels were told apart. The linear's operand load bounds a long prompt instead.
-const FP8LinearStep = 20.97
+var FP8LinearStep = 20.97
 
 // TunerOpsPerClock is one SM's peak tensor-core operations per clock at compute capability 10, by which the tile
 // FlashInfer's autotuner picks is predicted: bf16 at the B200 datasheet rate, 2250 TFLOPS over 148 SMs at 1.98 GHz (fp8

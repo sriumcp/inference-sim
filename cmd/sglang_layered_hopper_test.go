@@ -72,8 +72,10 @@ func TestSGLangLayeredHopperBlockFP8(t *testing.T) {
 		if a, b := l.StepTime(decodeBatch(16, 1024)).Overlap, l.StepTime(decodeBatch(16, 8192)).Overlap; b < a {
 			t.Errorf("%s: a longer context is cheaper: %v < %v", c.file, b, a)
 		}
-		if a, b := l.StepTime(prefillBatch(1024)).Overlap, l.StepTime(prefillBatch(8192)).Overlap; b <= a {
-			t.Errorf("%s: a longer prefill is not dearer: %v, %v", c.file, a, b)
+		// The host issues the same kernels for any prompt, so a short prefill may cost what a longer one does.
+		few, some, many := l.StepTime(prefillBatch(1024)).Overlap, l.StepTime(prefillBatch(8192)).Overlap, l.StepTime(prefillBatch(32768)).Overlap
+		if some < few || many <= some {
+			t.Errorf("%s: prefills of 1024, 8192 and 32768 tokens take %v, %v and %v", c.file, few, some, many)
 		}
 	}
 }

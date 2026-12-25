@@ -62,14 +62,14 @@ func committedV0(t *testing.T) []*coefficient.Set {
 	t.Helper()
 	s := clone(committed(t)[0])
 	s.Coefficients = slices.DeleteFunc(s.Coefficients, func(e coefficient.Entry) bool {
-		return slices.Contains([]string{"t_frame", "t_tok", "t_pyelem", "t_admit"}, e.Name)
+		return slices.Contains([]string{"t_frame", "t_tok", "t_pyelem", "t_admit", "t_issue", "t_issue_multimodal"}, e.Name)
 	})
 	return []*coefficient.Set{s}
 }
 
 // The committed θ (h200-r12m) is the round-3 θ of record, term by term: exp(theta) in SI, to within
 // the rounding of the unit conversion (a few ulp), with each term's scope; except eps_mma2 (its
-// evidence states the refit) and the four optional host terms t_frame, t_tok, t_pyelem and t_admit, which the record
+// evidence states the refit) and the six optional host terms, which the record
 // does not have.
 const committedEpsMMA2 = 0.502
 
@@ -119,8 +119,8 @@ func TestCommittedThetaIsTheRound3Record(t *testing.T) {
 			t.Errorf("%s = %.17g, the record's exp(%v) = %.17g", term.Name(), got, logv, want)
 		}
 	}
-	if len(th.Origins()) != len(required)+4 {
-		t.Errorf("%d origins for %d required terms and 4 optional ones", len(th.Origins()), len(required))
+	if len(th.Origins()) != len(required)+6 {
+		t.Errorf("%d origins for %d required terms and 6 optional ones", len(th.Origins()), len(required))
 	}
 }
 

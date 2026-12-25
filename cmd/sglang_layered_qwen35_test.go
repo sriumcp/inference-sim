@@ -64,7 +64,9 @@ func TestSGLangLayeredQwen35(t *testing.T) {
 	if a, b := l.StepTime(decodeBatch(16, 1024)).Overlap, l.StepTime(decodeBatch(16, 8192)).Overlap; b < a {
 		t.Errorf("a longer context is cheaper: %v < %v", b, a)
 	}
-	if a, b := l.StepTime(prefillBatch(1024)).Overlap, l.StepTime(prefillBatch(8192)).Overlap; b <= a {
-		t.Errorf("a longer prefill is not dearer: %v, %v", a, b)
+	// The host issues the same kernels for any prompt, so a short prefill may cost what a longer one does.
+	few, some, many := l.StepTime(prefillBatch(1024)).Overlap, l.StepTime(prefillBatch(8192)).Overlap, l.StepTime(prefillBatch(32768)).Overlap
+	if some < few || many <= some {
+		t.Errorf("prefills of 1024, 8192 and 32768 tokens take %v, %v and %v", few, some, many)
 	}
 }

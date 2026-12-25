@@ -76,6 +76,13 @@ const (
 	// host_admission_per_request, which was fitted against the other core's prefill price and holds what that price
 	// lacks.
 	TAdmit
+	// TIssue is the host's time to issue one kernel of a forward no CUDA graph captured, in an engine whose lowering
+	// counts no eager host work of its own (LoweredLayer.EagerHost). Optional: without it the layered core reads
+	// host_issue_eager_per_kernel.
+	TIssue
+	// TIssueMultimodal is TIssue for a prefill of a multimodal model, which its processor's Python wraps whether or not
+	// the prompt carries an image. Optional, read only with TIssue.
+	TIssueMultimodal
 	numTerms
 )
 
@@ -142,6 +149,9 @@ var specs = [numTerms]spec{
 	TTok:      {name: "t_tok", unit: vocab.UnitMicrosecondsPerToken, scope: ScopeHostCPU, optional: true},
 	TPyElem:   {name: "t_pyelem", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU, optional: true},
 	TAdmit:    {name: "t_admit", unit: vocab.UnitMicrosecondsPerRequest, scope: ScopeHostCPU, optional: true},
+
+	TIssue:           {name: "t_issue", unit: vocab.UnitMicrosecondsPerLaunch, scope: ScopeHostCPU, optional: true},
+	TIssueMultimodal: {name: "t_issue_multimodal", unit: vocab.UnitMicrosecondsPerLaunch, scope: ScopeHostCPU, optional: true},
 }
 
 // Name is the term's registry entry name.
@@ -158,7 +168,7 @@ func (t Term) Unit() vocab.Unit { return specs[t].unit }
 // Scope is what the term is a property of.
 func (t Term) Scope() Scope { return specs[t].scope }
 
-// Optional reports whether θ may lack t (t_frame, t_view, t_tok, t_pyelem, t_admit): Resolve leaves it unresolved, not an error.
+// Optional reports whether θ may lack t (t_frame, t_view, t_tok, t_pyelem, t_admit, t_issue, t_issue_multimodal): Resolve leaves it unresolved, not an error.
 func (t Term) Optional() bool { return specs[t].optional }
 
 // Valid reports whether t names a term.
