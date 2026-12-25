@@ -231,13 +231,17 @@ func hyperHead(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.
 }
 
 // allReduce: a hidden-state all-reduce with no fused norm (CudaCommunicator's order). Entry Shape N
-// the hidden size, Collective the group; row vLLM's custom all-reduce, whose Layer 4 rule picks the
+// the hidden size, Window the tokens the message is padded to a multiple of (0: none), Collective the group; row vLLM's custom all-reduce, whose Layer 4 rule picks the
 // backend by size.
 func allReduce(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
 	if l.Collective == nil || l.Collective.Group <= 1 {
 		return dst, nil
 	}
-	return fcoll.AppendAllReduce(dst, o.Row(l), o.Padded(c), int64(l.Shape.N), l.Collective.Group, forward.GraphFlag(l, c.Launch)), nil
+	rows := o.Padded(c)
+	if m := int64(l.Shape.Window); m > 1 {
+		rows = (rows + m - 1) / m * m
+	}
+	return fcoll.AppendAllReduce(dst, o.Row(l), rows, int64(l.Shape.N), l.Collective.Group, forward.GraphFlag(l, c.Launch)), nil
 }
 
 // tokenStream: one streaming kernel over the step's padded tokens. Entry Shape N elements, K bytes

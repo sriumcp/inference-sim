@@ -106,3 +106,71 @@ func TestFIActNonGatedIsLinearInTheIntermediate(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN the grouped GEMM of bf16 activations at one tile, with bf16 weights and with MXFP4 ones
+// WHEN either problem runs at any token count
+// THEN both do the same tensor work; the packed weights save what 4 bits and an 8-bit scale per 32 leave of 16 bits, for every
+// active expert, and nothing of the activations; and the CUDA cores unpack them, at least an operation a weight and rows alike.
+func TestFIGroupedMXFP4TradesBytesForUnpacking(t *testing.T) {
+	inst := facts.Instance{Kernel: moe.KernelFIGroupedBF16, Tile: [3]uint16{128, 32, 128}, Algo: moe.AlgoSwapAB}
+	for _, p := range []struct {
+		n, k  int64
+		flags uint32
+	}{{768, 2944, 0}, {2944, 384, moe.FlagDown}} {
+		last := 0.0
+		for _, T := range []int64{1, 64, 512, 8192} {
+			at := func(in plan.Dtype) motif.Work {
+				s := bf16Shape(T, p.n, p.k, p.flags)
+				s.In = in
+				ws, err := moe.FIGroupedBF16(inst, s, motif.Load{}, facts.KernelFacts{}, fiEnv, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return ws[len(ws)-1]
+			}
+			whole, packed := at(plan.DtypeBF16), at(plan.DtypeMXFP4)
+			r := moe.Routing{T: T, E: 512, K: 22, L: 512}
+			weights := r.Active() * float64(p.n*p.k)
+			if saved := weights * (16 - 4 - 8.0/32) / 8; math.Abs(whole.HBM-packed.HBM-saved) > 1e-9*whole.HBM {
+				t.Errorf("N %d T %d: MXFP4 weights save %g bytes, want %g", p.n, T, whole.HBM-packed.HBM, saved)
+			}
+			if a, b := tensorOps(whole), tensorOps(packed); math.Abs(a-b) > 1e-9*a {
+				t.Errorf("N %d T %d: tensor work %g over bf16 weights, %g over MXFP4", p.n, T, a, b)
+			}
+			cc := packed.CC * packed.Units
+			if whole.CC != 0 || cc < weights || cc < last {
+				t.Errorf("N %d T %d: %g CUDA-core operations unpack %g weights, %g at fewer tokens; bf16 ones take %g", p.n, T, cc, weights, last, whole.CC)
+			}
+			last = cc
+		}
+		// A tile unpacks its weights once whatever tokens it takes, and scales a sum a token: half the tokens in a tile
+		// halve the scaling alone, which leaves the unpacking, more than one operation a weight.
+		one := func(tokens uint16) float64 {
+			s, i := bf16Shape(1, p.n, p.k, p.flags), inst
+			s.In, i.Tile[1] = plan.DtypeMXFP4, tokens
+			ws, err := moe.FIGroupedBF16(i, s, motif.Load{}, facts.KernelFacts{}, fiEnv, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ws[len(ws)-1].CC * ws[len(ws)-1].Units
+		}
+		weights := (moe.Routing{T: 1, E: 512, K: 22, L: 512}).Active() * float64(p.n*p.k)
+		if unpack := 2*one(16) - one(32); unpack < weights {
+			t.Errorf("N %d: %g operations unpack %g weights", p.n, unpack, weights)
+		}
+	}
+}
+
+// GIVEN the gated activation WHEN it is gpt-oss's clamped one THEN it moves the same bytes and computes more.
+func TestFIActivationClampsInMoreOperations(t *testing.T) {
+	at := func(flags uint32) motif.Work {
+		ws, err := moe.FIActivation(facts.Instance{}, bf16Shape(64, 384, 0, flags), motif.Load{}, facts.KernelFacts{}, fiEnv, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ws[0]
+	}
+	if silu, glu := at(0), at(moe.FlagClampedGLU); glu.HBM != silu.HBM || glu.CC <= silu.CC {
+		t.Errorf("clamped: %g bytes and %g operations; SiLU: %g and %g", glu.HBM, glu.CC, silu.HBM, silu.CC)
+	}
+}

@@ -53,6 +53,21 @@ func TestFICutlassBF16TileHoldsAnExpertsRows(t *testing.T) {
 	}
 }
 
+// GIVEN the same problems over MXFP4 weights
+// WHEN the rule picks their tile
+// THEN every one swaps A and B, over twice the K tile in elements, with the tile the bf16 weights get where those swap too.
+func TestFICutlassMXFP4AlwaysSwaps(t *testing.T) {
+	for _, T := range []int64{1, 64, 2978, 2979, 65536} {
+		whole := choose(t, ficutlass, fiQuery(dispatch.ProblemGroupedGEMM, T, 336, 1024, 0))
+		q := fiQuery(dispatch.ProblemGroupedGEMM, T, 336, 1024, 0)
+		q.Desc.Shape.In = plan.DtypeMXFP4
+		in := choose(t, ficutlass, q)
+		if in.Algo != mmoe.AlgoSwapAB || in.Tile != [3]uint16{whole.Tile[0], whole.Tile[1], 2 * whole.Tile[2]} {
+			t.Errorf("%d tokens: %+v over MXFP4 weights, %+v over bf16", T, in, whole)
+		}
+	}
+}
+
 // GIVEN the row's problem kinds
 // WHEN the activation is marked non-gated or not, and a grouped GEMM asks for fp8 input
 // THEN the activation picks the non-gated kernel only when marked, and the fp8 GEMM is refused (this row's rule

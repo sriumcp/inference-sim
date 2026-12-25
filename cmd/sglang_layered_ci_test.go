@@ -4,6 +4,8 @@ package cmd
 
 import (
 	"fmt"
+	"maps"
+	"strings"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -35,6 +37,14 @@ func chainDraft(steps int) string {
 	return fmt.Sprintf(", speculative_algorithm: EAGLE, speculative_eagle_topk: 1, speculative_num_steps: %d, speculative_num_draft_tokens: %d", steps, steps+1)
 }
 
+// gptOssDraft is SGLang's nightly draft for gpt-oss: three drafts of an EAGLE3 head in a checkpoint of its own.
+const gptOssDraft = ", speculative_algorithm: EAGLE3, speculative_draft_model_path: lmsys/EAGLE3-gpt-oss-120b-bf16, speculative_eagle_topk: 1, speculative_num_steps: 3, speculative_num_draft_tokens: 4"
+
+// splitExperts is a deployment with the experts split over its ranks (--ep).
+func splitExperts(doc string) string {
+	return strings.Replace(doc, "enable_expert_parallel: false", "enable_expert_parallel: true", 1)
+}
+
 const glm52FP4 = ", quantization: modelopt_fp4, moe_runner_backend: flashinfer_trtllm"
 
 // GIVEN the deployments SGLang tests every night, with and without attention data parallelism and drafts
@@ -45,21 +55,146 @@ func TestSGLangCIDeploymentsStepsGrowWithTheirWork(t *testing.T) {
 		model, chip string
 		tp, dp      int
 		engine      string
-		chain       int
 	}{
-		{"glm-5.2-fp8", "b200", 8, 1, "", 0},
-		{"glm-5.2-fp8", "b200", 1, 8, "", 0},
-		{"glm-5.2-fp8", "b200", 1, 8, "", 3},
-		{"glm-5.2-fp8", "h200", 1, 8, "", 0},
-		{"glm-5.2-fp8", "h200", 1, 8, "", 3},
-		{"glm-5.2-nvfp4", "gb300", 4, 1, glm52FP4, 3},
-		{"glm-5.2-nvfp4", "gb300", 1, 4, glm52FP4, 1},
+		{"glm-5.2-fp8", "b200", 8, 1, ""},
+		{"glm-5.2-fp8", "b200", 1, 8, ""},
+		{"glm-5.2-fp8", "b200", 1, 8, chainDraft(3)},
+		{"glm-5.2-fp8", "h200", 1, 8, ""},
+		{"glm-5.2-fp8", "h200", 1, 8, chainDraft(3)},
+		{"glm-5.2-nvfp4", "gb300", 4, 1, glm52FP4 + chainDraft(3)},
+		{"glm-5.2-nvfp4", "gb300", 1, 4, glm52FP4 + chainDraft(1)},
+		{"gpt-oss-120b", "h200", 8, 1, ""},
+		{"gpt-oss-120b", "b200", 8, 1, ""},
+		{"gpt-oss-120b", "h200", 8, 1, gptOssDraft},
+		{"gpt-oss-120b", "b200", 8, 1, gptOssDraft},
+		{"minimax-m2.5", "h200", 8, 1, ""},
+		{"minimax-m2.5", "b200", 8, 1, ""},
+		{"minimax-m2.5", "h200", 1, 8, ""},
+		{"minimax-m2.5", "b200", 1, 8, ""},
 	} {
-		name, engine := fmt.Sprintf("%s %s tp%d dp%d chain %d", c.model, c.chip, c.tp, c.dp, c.chain), c.engine
-		if c.chain > 0 {
-			engine += chainDraft(c.chain)
+		doc := ciDoc(c.model, c.chip, c.tp, c.dp, c.engine)
+		if c.model == "minimax-m2.5" {
+			doc = splitExperts(doc)
 		}
-		stepsGrow(t, name, dsv4Price(t, ciDoc(c.model, c.chip, c.tp, c.dp, engine), c.dp), c.chain == 3)
+		name := fmt.Sprintf("%s %s tp%d dp%d%s", c.model, c.chip, c.tp, c.dp, c.engine)
+		stepsGrow(t, name, dsv4Price(t, doc, c.dp), strings.Contains(c.engine, "num_draft_tokens: 4"))
+	}
+}
+
+// GIVEN gpt-oss on eight ranks, whose expert kernels take widths padded to 128
+// WHEN its pool is lowered with and without its EAGLE3 drafter
+// THEN the drafter leaves the target's layers as they are but for the projection of the hidden states it reads, which the target
+// runs once a step; each of its products joins to the next one's width; its head covers its own vocabulary, not the target's;
+// and a step that verifies drafts costs more than the same rows without a drafter.
+func TestSGLangCIGptOssDraftsWithAHeadOfItsOwn(t *testing.T) {
+	for _, chip := range []string{"h200", "b200"} {
+		plain, alone, err := sglangOpenDoc(ciDoc("gpt-oss-120b", chip, 8, 1, ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		in, drafting, err := sglangOpenDoc(ciDoc("gpt-oss-120b", chip, 8, 1, gptOssDraft))
+		if err != nil {
+			t.Fatal(err)
+		}
+		roles := func(ls []plan.LoweredLayer) map[string]int {
+			n := map[string]int{}
+			for _, l := range ls {
+				n[l.Role]++
+			}
+			return n
+		}
+		target, drafter := roles(in.Lowered.Plan.Forward), in.Lowered.Plan.DraftLayers
+		target[plan.RoleLinear]--
+		if want := roles(plain.Lowered.Plan.Forward); !maps.Equal(target, want) {
+			t.Errorf("%s: beside its drafter the target states %v, want %v and one projection", chip, target, want)
+		}
+		sums := 0
+		for _, l := range plain.Lowered.Plan.Forward {
+			if l.Role == plan.RoleAllReduceNorm && l.Collective != nil {
+				sums++
+			}
+		}
+		if sums != 2*36 {
+			t.Errorf("%s: 36 layers sum their attention and experts over the ranks %d times", chip, sums)
+		}
+		width, words, weights := 2*2880, 0, 0
+		for _, l := range drafter {
+			switch l.Role {
+			case plan.RoleLinear:
+				weights += l.Shape.N * l.Shape.K * 8
+				if l.Shape.K != width && l.Shape.K*8 != width { // whole on every rank, or this rank's share
+					t.Errorf("%s: a product of the drafter takes %d values where %d reach it", chip, l.Shape.K, width)
+				}
+				if width = 2880; l.Shape.N != 2880 { // the attention's output is 32 heads of 128, the gated product's half as wide
+					width = map[bool]int{true: 32 * 128, false: l.Shape.N * 8 / 2}[l.Shape.K == 2*2880]
+				}
+			case plan.RoleLMHead:
+				words = l.Shape.N * 8
+			}
+		}
+		// The checkpoint's layer: queries, keys and values, the attention's output, the gated product and its way down.
+		if want := 6144*5760 + 2880*4096 + 32768*2880 + 2880*16384; weights != want {
+			t.Errorf("%s: the drafter's products hold %d weights over 8 ranks, its checkpoint's %d", chip, weights, want)
+		}
+		if words != 32000 {
+			t.Errorf("%s: the drafter's head ranks %d words, its checkpoint 32000", chip, words)
+		}
+		b := draftedBatch(16, 8192)
+		if a, d := alone.StepTimeInto(b, nil).Overlap, drafting.StepTimeInto(b, nil).Overlap; a >= d {
+			t.Errorf("%s: the step takes %v with a drafter and %v without", chip, d, a)
+		}
+	}
+}
+
+// GIVEN MiniMax-M2.5, whose layers sum the squares of each token's queries and keys over the ranks
+// WHEN a prompt has an odd number of tokens
+// THEN it costs no more than the prompt one token longer: SGLang pads the sums, so its own all-reduce takes them either way.
+func TestSGLangCIMiniMaxPadsItsSums(t *testing.T) {
+	for _, chip := range []string{"h200", "b200"} {
+		price := dsv4Price(t, splitExperts(ciDoc("minimax-m2.5", chip, 8, 1, "")), 1)
+		for _, n := range []int{1, 7, 101, 1001} {
+			if odd, even := price(chunkBatch(n, 0)), price(chunkBatch(n+1, 0)); odd > even {
+				t.Errorf("%s: a prompt of %d tokens takes %v, of %d %v", chip, n, odd, n+1, even)
+			}
+		}
+	}
+}
+
+// GIVEN one checkpoint served over 4 tensor-parallel ranks
+// WHEN the ranks split every expert among them (--ep 1) and WHEN each holds a quarter of the experts whole (--ep 4)
+// THEN a long prompt, which reaches every expert, costs a rank about the same: it holds a quarter of the weights either way.
+// Over 8 ranks a split expert's 192 rows are no whole number of 128-row scale blocks, which SGLang refuses.
+func TestSGLangCIEitherSplitGivesARankItsShare(t *testing.T) {
+	for _, chip := range []string{"h200", "b200"} {
+		doc, b := ciDoc("minimax-m2.5", chip, 4, 1, ""), chunkBatch(8192, 0)
+		if each, whole := dsv4Price(t, doc, 1)(b), dsv4Price(t, splitExperts(doc), 1)(b); each > 3*whole/2 || whole > 3*each/2 {
+			t.Errorf("%s: 8192 tokens take %v with every expert split, %v with whole experts", chip, each, whole)
+		}
+		if _, _, err := sglangOpenDoc(ciDoc("minimax-m2.5", chip, 8, 1, "")); err == nil {
+			t.Errorf("%s: experts split over 8 ranks open, where their scale blocks do not divide", chip)
+		}
+	}
+}
+
+// GIVEN MiniMax-M2.5 with each data-parallel rank's experts split over the ranks
+// WHEN the other ranks bring more tokens to a step
+// THEN the step costs more.
+func TestSGLangCIMiniMaxRanksShareTheirExperts(t *testing.T) {
+	for _, chip := range []string{"h200", "b200"} {
+		k, err := sglangLayeredOfDoc(splitExperts(ciDoc("minimax-m2.5", chip, 1, 8, "")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		last := 0.0
+		for _, group := range []int{8, 64, 512, 2048} {
+			b := decodeBatch(8, 8192)
+			b.GroupTokens = group
+			d := k.StepTimeInto(b, nil).Overlap.Seconds()
+			if d <= last {
+				t.Errorf("%s: 8 requests take %v where the group runs %d, %v where it runs fewer", chip, d, group, last)
+			}
+			last = d
+		}
 	}
 }
 

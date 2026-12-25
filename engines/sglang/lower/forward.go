@@ -132,6 +132,9 @@ func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g, draft *model.Graph,
 	if deepseekV4Archs[arch] {
 		return lowerDeepseekV4(p, a, g, chip, rel)
 	}
+	if gqaMoEArchs[arch] {
+		return lowerGQAMoE(p, a, g, draft, chip, rel)
+	}
 	if !kimiArchs[arch] {
 		return &NotLowered{Name: "the layered forward of " + arch, Issue: issueLower}
 	}

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/units"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
@@ -15,8 +16,13 @@ import (
 // of 512, 336 per rank, latent 1024) with activation act at t tokens.
 func fiBF16Problems(t *testing.T, n, act, tok int) ([]op.Problem, error) {
 	t.Helper()
+	return fiProblems(t, experts.BF16, n, act, tok)
+}
+
+func fiProblems(t *testing.T, weights units.QuantFormat, n, act, tok int) ([]op.Problem, error) {
+	t.Helper()
 	l := plan.LoweredLayer{Role: plan.RoleExperts, KernelImpl: impl(experts.FICutlass, plan.PrimMoEGroupedGEMM),
-		Shape: plan.PrimitiveShape{M: 22, N: n, K: 1024, Experts: 512, Format: experts.BF16, Heads: experts.ScoringSigmoidBias, HeadDim: act}}
+		Shape: plan.PrimitiveShape{M: 22, N: n, K: 1024, Experts: 512, Format: weights, Heads: experts.ScoringSigmoidBias, HeadDim: act}}
 	p := &plan.PoolPlan{Forward: []plan.LoweredLayer{l}, ForwardRows: []plan.KernelImpl{impl(experts.Routing, "")}}
 	o, err := forward.New(p)
 	if err != nil {
@@ -70,5 +76,45 @@ func TestFICutlassBF16RunsTheNonGatedSequence(t *testing.T) {
 func TestFICutlassBF16RefusesTheGatedActivation(t *testing.T) {
 	if _, err := fiBF16Problems(t, 336, 0, 8); err == nil {
 		t.Fatal("bf16 gated experts lowered")
+	}
+}
+
+// GIVEN the CUTLASS experts over MXFP4 weights with gpt-oss's clamped gated activation
+// WHEN Layer 5 lowers them beside the bf16 non-gated ones of the same widths
+// THEN the launches are the same but for a w13 of both halves, the packed weights and the activation's kind; and either weight
+// with the other's activation is refused.
+func TestFICutlassMXFP4RunsTheClampedGatedSequence(t *testing.T) {
+	for _, tok := range []int{1, 64, 8192} {
+		ps, err := fiProblems(t, experts.MXFP4, 384, experts.ActivationClampedGLU, tok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plain, err := fiBF16Problems(t, 384, experts.ActivationNonGated, tok)
+		if err != nil || len(ps) != len(plain) {
+			t.Fatalf("%d launches, %d over bf16 weights (%v)", len(ps), len(plain), err)
+		}
+		for i := range ps {
+			got, want := ps[i].Desc, plain[i].Desc
+			if want.Shape.In == plan.DtypeBF16 {
+				want.Shape.In = plan.DtypeMXFP4
+			}
+			switch i {
+			case 3:
+				want.Shape.N *= 2
+			case 4:
+				want.Shape.Flags ^= mm.FlagNonGated | mm.FlagClampedGLU
+			}
+			if got != want {
+				t.Errorf("%d tokens, launch %d: %+v, want %+v", tok, i, got, want)
+			}
+		}
+	}
+	for _, act := range []int{0, experts.ActivationNonGated} {
+		if _, err := fiProblems(t, experts.MXFP4, 384, act, 8); err == nil {
+			t.Errorf("MXFP4 experts lowered with activation %d", act)
+		}
+	}
+	if _, err := fiBF16Problems(t, 384, experts.ActivationClampedGLU, 8); err == nil {
+		t.Error("bf16 experts lowered with the clamped activation")
 	}
 }
