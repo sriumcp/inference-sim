@@ -361,8 +361,11 @@ func mambaConfig(a SchedArgs, rt Runtime) (*sched.MambaConfig, error) {
 	if level >= 3 {
 		cap = -1
 	}
-	if a.MambaMaxStatesPerPath != nil && *a.MambaMaxStatesPerPath != cap {
-		return nil, fmt.Errorf("sglang: mamba_max_states_per_path=%d is not modelled: the tree's cap is checked at 1 (checkpoint level 2) and none (level 3) (inference-sim/inference-sim#2366)", *a.MambaMaxStatesPerPath)
+	if n := a.MambaMaxStatesPerPath; n != nil { // mamba_path_state_cap_of (arg_groups/overrides.py:274-278@c4af57ff)
+		if *n != -1 && *n < 1 {
+			return nil, fmt.Errorf("sglang: mamba_max_states_per_path must be -1 or a positive integer, got %d", *n)
+		}
+		cap = *n
 	}
 	chunk := a.MambaStateChunkSize
 	if chunk == 0 {

@@ -32,15 +32,19 @@ var acceptedFields = map[string][]any{
 	"prefill_delayer_max_delay_passes": nil,
 	"schedule_conservativeness":        nil, // read by the scheduler's new-token estimate (core/sglang plan.go)
 	"enable_dp_lm_head":                {true, false},
-	"chunked_prefill_size":             nil,
-	"max_running_requests":             nil,
-	"page_size":                        nil,
-	"schedule_policy":                  nil,
-	"scheduler_recv_interval":          nil,
-	"disable_radix_cache":              nil,
-	"enable_hierarchical_cache":        nil,
-	"hicache_storage_backend":          {nil, "file"},
-	"hicache_ratio":                    nil,
+	// The decode steps between two prefills while requests are decoding (core/sched shouldDeferPrefill). Under attention
+	// data parallelism the group keeps one cadence, which checkAccepted refuses.
+	"prefill_decode_interval":        nil,
+	"prefill_decode_interval_min_bs": nil,
+	"chunked_prefill_size":           nil,
+	"max_running_requests":           nil,
+	"page_size":                      nil,
+	"schedule_policy":                nil,
+	"scheduler_recv_interval":        nil,
+	"disable_radix_cache":            nil,
+	"enable_hierarchical_cache":      nil,
+	"hicache_storage_backend":        {nil, "file"},
+	"hicache_ratio":                  nil,
 	// The host tier's size, the share of the machine's memory it may take (read only when neither the
 	// ratio nor the size is stated), and how it writes, copies and lays out its pool (hooks.go
 	// handleHicache, core/hicache L2Config).
@@ -100,6 +104,10 @@ var acceptedFields = map[string][]any{
 	"dsa_prefill_backend":       {nil, "flashmla_sparse", "flashmla_kv", "trtllm", "fa3", "tilelang"},
 	"dsa_decode_backend":        {nil, "flashmla_sparse", "flashmla_kv", "trtllm", "fa3", "tilelang"},
 	"cuda_graph_max_bs_decode":  nil,
+	// The decode graphs' own list of sizes, whose largest is then the most requests a graph holds
+	// (memory.go handleGPUMemorySettings), and the decode backend at its default.
+	"cuda_graph_bs_decode":      nil,
+	"cuda_graph_backend_decode": {nil, "full"},
 	"cuda_graph_max_bs_prefill": nil,
 	// A stated prefill graph backend is locked (memory.go parseCudaGraphConfig).
 	"cuda_graph_backend_prefill": {nil, "disabled", "breakable"},
@@ -117,7 +125,12 @@ var acceptedFields = map[string][]any{
 	// The block-FP8 linears' runner (layers/quantization/fp8_utils.py dispatch_w8a8_block_fp8_linear): auto is DeepGEMM;
 	// flashinfer_trtllm is also what auto selects on compute capability 10 where DeepGEMM is switched off; cutlass is
 	// SGLang's own build.
-	"fp8_gemm_runner_backend":             {"auto", "flashinfer_trtllm", "cutlass"},
+	"fp8_gemm_runner_backend": {"auto", "flashinfer_trtllm", "cutlass"},
+	// The unquantized linears' kernel. auto is cutedsl on compute capability 10 (layers/quantization/unquant.py:493-499
+	// @c4af57ff), so stating it there changes nothing; checkAccepted refuses it on any other chip.
+	"bf16_gemm_backend": {"auto", "cutedsl"},
+	// The window pool's share of a hybrid sliding-window model's tokens (sglangengine hybridSWA, core/cache pools_swa.go).
+	"swa_full_tokens_ratio":               nil,
 	"stream_interval":                     nil,
 	"decode_log_interval":                 nil,
 	"flashinfer_allreduce_fusion_backend": {nil, "auto"},
@@ -149,6 +162,7 @@ var acceptedFields = map[string][]any{
 	"mamba_full_memory_ratio":        nil,
 	"mamba_track_interval":           nil,
 	"hybrid_cache_checkpoints_level": {2, 3},
+	"mamba_max_states_per_path":      nil, // the cap of core/cache mamba_tree.go evictExcessPathStates
 	"mm_attention_backend":           {nil, "sdpa", "fa3", "fa4", "triton_attn", "flashinfer_cudnn"},
 	// The scheduler's queue, priority, truncation and retraction settings: each is read by the
 	// scheduler port (core/sched) and covered by its oracle goldens (fields/status.json cites them);
@@ -319,6 +333,23 @@ func checkAccepted(args *ServerArgs, in Input) error {
 		return &NotModelled{Name: "speculative_num_steps", Value: nil,
 			Reason: "Resolve models speculative decoding with speculative_num_steps, speculative_eagle_topk and speculative_num_draft_tokens all stated",
 			Issue:  issueRest}
+	}
+	// The group of an attention data-parallel pool defers prefills together (_should_defer_prefill's require_mlp_sync,
+	// managers/scheduler.py:1506-1524@c4af57ff), which its lockstep schedulers do not.
+	if n := args.PrefillDecodeInterval; n != nil && *n > 0 && args.AttnDpSize > 1 {
+		return &NotModelled{Name: "prefill_decode_interval", Value: *n,
+			Reason: "Resolve models a prefill-decode interval without attention data parallelism only", Issue: refusalIssue("prefill_decode_interval", *n)}
+	}
+	// A stated ratio sizes DeepSeek-V4's window pool from it instead of from the running requests
+	// (_resolve_swa_cap_tokens, model_executor/pool_configurator.py:1500-1504@c4af57ff), and the kernel's plan
+	// sizes that pool from the requests.
+	if r := args.SwaFullTokensRatio; r != nil && strings.HasPrefix(in.Model.ModelType, "deepseek_v4") {
+		return &NotModelled{Name: "swa_full_tokens_ratio", Value: *r,
+			Reason: "a stated ratio sizes DeepSeek-V4's window pool differently from the pool the plan prices", Issue: refusalIssue("swa_full_tokens_ratio", *r)}
+	}
+	if args.Bf16GemmBackend != "auto" && in.Chip.Capability[0] != 10 {
+		return &NotModelled{Name: "bf16_gemm_backend", Value: args.Bf16GemmBackend,
+			Reason: "Resolve models this backend on compute capability 10 only, where auto selects it", Issue: refusalIssue("bf16_gemm_backend", args.Bf16GemmBackend)}
 	}
 	// A prefill or decode node with pp_size above 1 runs event_loop_pp_disagg_prefill or _decode
 	// (_dispatch_event_loop_once, scheduler.py:7111-7135@c4af57ff), which the port does not run yet.

@@ -270,6 +270,9 @@ func (r *resolver) handleCacheCompatibility() {
 	if r.internal.SwaFullTokensRatioExplicitlySet == nil {
 		r.internal.SwaFullTokensRatioExplicitlySet = ptr(r.cfg.SwaFullTokensRatio != nil)
 	}
+	if n := r.cfg.SwaFullTokensRatio; n != nil && (*n <= 0 || *n > 1) {
+		r.raise("kv_cache_hook.py:handle_cache_compatibility", "--swa-full-tokens-ratio should be in range (0, 1.0].")
+	}
 	// kv_cache_hook.py:545-551@c4af57ff: read from the input, since a model's default (DeepSeek-V4's)
 	// is declared earlier and leaves it false.
 	if r.internal.MaxRunningRequestsExplicitlySet == nil {
