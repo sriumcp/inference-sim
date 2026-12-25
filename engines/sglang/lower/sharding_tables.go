@@ -82,6 +82,11 @@ var decoderTPByArch = map[string]map[string]plan.TPLayout{
 	"LagunaForCausalLM": {
 		"GEMM/g_proj": "column",
 	},
+	// MiniMax-M3's indexer heads are a QKVParallelLinear over the index group (models/minimax_m3.py:859-870@
+	// c4af57ff), so the block-index attention is split as the main attention is, which the consumer infers.
+	"MiniMaxM3SparseForConditionalGeneration": {
+		"Attention/block_index_scores": "",
+	},
 	// Nemotron-H (models/nemotron_h.py@c4af57ff): the Mamba2 mixer's in_proj is column-parallel
 	// (MergedColumnParallelLinear or ColumnParallelLinear, layers/attention/mamba/mamba.py:283-315) and
 	// the shared expert's up_proj is a ColumnParallelLinear (NemotronHMLP, nemotron_h.py:126-133). The
@@ -91,6 +96,49 @@ var decoderTPByArch = map[string]map[string]plan.TPLayout{
 	"NemotronHForCausalLM": {
 		"GEMM/recurrent_in_proj":       "column",
 		"GEMM/shared_up":               "column",
+		"GEMM/routed_expert_down_proj": "replicated",
+		"GEMM/routed_expert_up_proj":   "replicated",
+	},
+	// Qwen3.8 Flash Next (models/qwen4_exp.py@c4af57ff): the hyper-connection mixing around each
+	// sublayer, the per-layer-embedding projections and the indexer's projection are ReplicatedLinear or plain
+	// parameters; the attention's qkv projection is column-parallel, and the compressed indexer's block scores
+	// state no layout.
+	"Qwen4ExpForConditionalGeneration": {
+		"Attention/block_index_scores":      "",
+		"Elementwise/attn_hc_combine":       "replicated",
+		"Elementwise/attn_hc_norm_mix":      "replicated",
+		"Elementwise/final_hc_norm_mix":     "replicated",
+		"Elementwise/mlp_hc_combine":        "replicated",
+		"Elementwise/mlp_hc_norm_mix":       "replicated",
+		"Elementwise/mtp_final_hc_norm_mix": "replicated",
+		"Elementwise/mtp_pre_fc_norm":       "replicated",
+		"Elementwise/ple_conv_io":           "replicated",
+		"Elementwise/ple_inject":            "replicated",
+		"Elementwise/ple_norms":             "replicated",
+		"GEMM/attn_hc_down":                 "replicated",
+		"GEMM/attn_hc_inject":               "replicated",
+		"GEMM/attn_hc_up":                   "replicated",
+		"GEMM/final_hc_down":                "replicated",
+		"GEMM/final_hc_up":                  "replicated",
+		"GEMM/indexer_qk_proj":              "replicated",
+		"GEMM/mlp_hc_down":                  "replicated",
+		"GEMM/mlp_hc_inject":                "replicated",
+		"GEMM/mlp_hc_up":                    "replicated",
+		"GEMM/mtp_final_hc_down":            "replicated",
+		"GEMM/mtp_final_hc_up":              "replicated",
+		"GEMM/ple_kv_proj":                  "replicated",
+		"GEMM/qkv_proj":                     "column",
+	},
+	// Muse Spark (models/muse_spark.py@c4af57ff): the norms and the expert in/out projections around the routed
+	// experts are replicated (pre_expert_proj and post_expert_proj are ReplicatedLinear, the experts split by
+	// expert, not by width), the lm_head is vocabulary-parallel (ParallelLMHead).
+	"MuseSparkForConditionalGeneration": {
+		"Elementwise/final_norm":       "replicated",
+		"Elementwise/input_norm":       "replicated",
+		"Elementwise/post_attn_norm":   "replicated",
+		"Elementwise/post_expert_norm": "replicated",
+		"Elementwise/pre_expert_norm":  "replicated",
+		"GEMM/lm_head":                 "column",
 		"GEMM/routed_expert_down_proj": "replicated",
 		"GEMM/routed_expert_up_proj":   "replicated",
 	},
@@ -277,8 +325,34 @@ var collectiveEmitByArch = map[string]map[string]emitCondition{
 	// models/nemotron_h.py:624-650@c4af57ff; RowParallelLinear, layers/attention/mamba/mamba.py:424-434): its
 	// partial sums are all-reduced over the tensor-parallel group after the mixer, in a layer without routed
 	// experts of a model with them.
+	// MiniMax-M3 builds a VocabParallelEmbedding over the attention group (models/minimax_m3.py:1905-1910@
+	// c4af57ff): its partial rows are all-reduced as GPT-OSS's are.
+	"MiniMaxM3SparseForConditionalGeneration": {
+		"embedding|false|true|AllReduce|embed_out": "tensor_parallel",
+	},
 	"NemotronHForCausalLM": {
 		"layer|false|true|AllReduce|mixer_out": "tensor_parallel",
+	},
+	// Qwen3.8 Flash Next: prefill sequence parallelism (layers/layernorm_sp.py, enable_layernorm_sp) turns each
+	// sublayer's all-reduce into a reduce-scatter and an all-gather around the norm.
+	"Qwen4ExpForConditionalGeneration": {
+		"layer|true|true|AllGather|attn_in":       "sequence_parallel",
+		"layer|true|true|AllGather|mlp_in":        "sequence_parallel",
+		"layer|true|true|AllReduce|mixer_out":     "tensor_parallel_unless_sequence_parallel",
+		"layer|true|true|AllReduce|mlp_out":       "tensor_parallel_unless_sequence_parallel",
+		"layer|true|true|AllReduce|o_proj":        "tensor_parallel_unless_sequence_parallel",
+		"layer|true|true|ReduceScatter|mixer_out": "sequence_parallel",
+		"layer|true|true|ReduceScatter|mlp_out":   "sequence_parallel",
+		"layer|true|true|ReduceScatter|o_proj":    "sequence_parallel",
+	},
+	// Muse Spark: the embedding is reduced over the tensor-parallel group (VocabParallelEmbedding); the routed
+	// experts' output is reduced by tensor_model_parallel_all_reduce at the end of the layer's MoE
+	// (muse_spark.py:744, :780): over the experts' group without a dispatch, and over the tensor-parallel group
+	// when no expert parallelism splits them.
+	"MuseSparkForConditionalGeneration": {
+		"embedding|false|true|AllReduce|embed_out": "tensor_parallel",
+		"layer|true|true|AllReduce|moe_combine":    "expert_parallel_without_dispatch",
+		"layer|true|true|AllReduce|moe_route_rows": "tensor_parallel_without_expert_parallel",
 	},
 	// GLM-5.3-Flash's first three layers are Kimi delta attention over a dense MLP; the attention output is built
 	// with reduce_results=False and all-reduced after the mixer (models/glm5_next.py:785-850@c4af57ff).

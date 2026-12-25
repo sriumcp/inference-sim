@@ -61,12 +61,26 @@ func readAnswers(t *testing.T) answers {
 	for _, c := range cases.Cases {
 		modelOf[c.Name] = c.Model
 	}
+	// The facts the recording predates (extra_model_facts.json), by architecture.
+	eb, err := os.ReadFile("testdata/extra_model_facts.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var extra map[string]json.RawMessage
+	if err := json.Unmarshal(eb, &extra); err != nil {
+		t.Fatal(err)
+	}
 	for i := range a.Cases {
 		k, err := vendorfacts.KimiInt4("../../../substrate/catalog/models", modelOf[a.Cases[i].Name])
 		if err != nil {
 			t.Fatal(err)
 		}
 		a.Cases[i].ModelFacts.IsKimiInt4 = k
+		if raw, ok := extra[a.Cases[i].ModelFacts.Architecture]; ok {
+			if err := json.Unmarshal(raw, &a.Cases[i].ModelFacts); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	return a
 }

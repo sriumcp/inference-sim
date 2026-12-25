@@ -91,6 +91,13 @@ type ModelFacts struct {
 	ModelQuantization *string `json:"model_quantization"`
 	QuantAlgo         *string `json:"quant_algo"`
 	MlpHiddenAct      *string `json:"mlp_hidden_act"`
+	// DTypeBF16 is ModelConfig.dtype == torch.bfloat16 (the checkpoint's own dtype with no
+	// --dtype stated); HasQSAProfile is parse_qsa_profile(hf_config) is not None (the checkpoint's
+	// text configuration states the compressed indexer, layers/attention/qsa/config.py). The
+	// oracle's recording of a case predates these two facts: the config tests read them from
+	// testdata/extra_model_facts.json, which the checkpoints' own configurations give.
+	DTypeBF16     bool `json:"model_dtype_bf16"`
+	HasQSAProfile bool `json:"has_qsa_profile"`
 }
 
 func (m ModelFacts) useMLA() bool { return m.AttentionArch == "MLA" }
@@ -331,12 +338,13 @@ func (r *resolver) run() {
 	r.handleHicacheRatioDefault()
 	// handle_offload_compatibility, the validate_* steps, handle_aux_hidden_state_capture,
 	// validate_prefill_cp_platform, handle_hardware_runtime_validation, handle_model_source_paths,
-	// apply_muse_spark_env_defaults, handle_multimodal, handle_ssl_validation and
+	// handle_multimodal, handle_ssl_validation and
 	// handle_asr_validation: no change here.
 	r.handleGrpcArgs()
 	r.handleMissingDefaultValues()
 	// handle_expert_pack: no change here.
 	r.handlePDDisaggregation()
+	r.applyMuseSparkLaunchDefaults()
 	// validate_prefill_only_disable_kv_cache_args: no change here.
 	r.handleDecodeContextParallelism()
 	// apply_inkling_prefill_cuda_graph_default, apply_muse_glimmer_prefill_cuda_graph_max_bs_default

@@ -279,6 +279,10 @@ var runDrafters = map[string]string{
 	// Nemotron-H's MTP layer ships in the target checkpoint and its draft path stays unset
 	// (config/speculative.go eagleDraftPathless).
 	"NemotronHForCausalLMMTP": "NemotronHForCausalLM",
+	// GLM-5.3 Flash and Qwen3.8 Flash Next: the MTP layers ship in the target checkpoint; the oracle's cases
+	// (cov-glm-5-3-flash-*, cov-qwen3-8-flash-next-*) resolve their speculative decoding (config/speculative.go).
+	"Glm5NextForConditionalGenerationNextN": "Glm5NextForConditionalGeneration",
+	"Qwen4ExpForCausalLMMTP":                "Qwen4ExpForConditionalGeneration",
 }
 
 // deferral records a refused surface item that cannot be refused at start-up by a one-setting

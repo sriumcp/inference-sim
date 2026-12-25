@@ -156,8 +156,21 @@ type archFacts struct {
 	compressedKV bool
 	// mlpHiddenAct is hf_config.mlp_hidden_act where SGLang's resolution reads it (_nemotron_h_overrides).
 	mlpHiddenAct string
+	// modelOptRead is an architecture with no fp8 block whose ModelOpt checkpoint is lowered: the graph states
+	// the method (modeloptQuant), so its mixed node formats are not an unread one.
+	modelOptRead bool
+	// dtypeBF16 is ModelConfig.dtype == bfloat16 whatever the weights' format; qsaProfile is the
+	// compressed indexer of Qwen4-Exp's sparse attention (get_qsa_profile).
+	dtypeBF16, qsaProfile bool
+	// fp8ExpertAlgo is the quant_algo a mixed-precision ModelOpt checkpoint of the class names for its FP8 expert
+	// layers where it is not FP8 itself: the graph states the stored width and not the scale's granularity
+	// (FP8_PB_WO is FP8 with a scale per block, Qwen3.8 Flash Next's MTP experts).
+	fp8ExpertAlgo string
 	// kda is uses_kda_attention (configs/model_config.py:307): the recurrent layers are Kimi delta attention.
 	kda bool
+	// noTextModelType is a multimodal class whose hf_text_config states no model_type ("", the oracle's
+	// model_facts for MiniMax-M3).
+	noTextModelType bool
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -196,8 +209,23 @@ var archTable = map[string]archFacts{
 	// GPT-OSS: sliding-window and full attention with learned sinks over MXFP4 experts (the oracle's
 	// model_facts, cases gptoss-*).
 	"GptOssForCausalLM": {modelType: "gpt_oss", textModelType: "gpt_oss", attentionSinks: true},
+	// MiniMax-M3: dense and block-sparse attention layers over routed experts behind a vision tower (the
+	// oracle's model_facts, cases minimaxm3-*). Its vision_config names its dimensions otherwise than the
+	// num_hidden_layers and hidden_size adjust_mem_fraction_for_vlm reads, so SGLang reads that function's
+	// defaults, 24 layers of 1024 (arg_groups/memory_hook.py:440-441). The MXFP8 checkpoint is a [1, 32]
+	// block with one scale per 32 weights.
+	"MiniMaxM3SparseForConditionalGeneration": {modelType: "minimax_m3_vl", noTextModelType: true, nestedHidden: true,
+		multimodal: true, visionLayers: 24, visionHidden: 1024, fp8Block: []int{1, 32}, scaleElements: 32},
 	// Nemotron-H: a hybrid of Mamba2 and attention layers over latent routed experts.
 	"NemotronHForCausalLM": {modelType: "nemotron_h", mlpHiddenAct: "relu2"},
+	// Muse Spark: a multimodal MHA decoder with a vision tower (the oracle's model_facts, cases muse-* and
+	// cov-muse-*); its nvfp4 checkpoint is ModelOpt's.
+	"MuseSparkForConditionalGeneration": {modelType: "muse_spark", textModelType: "muse_spark_text", multimodal: true, visionLayers: 50, visionHidden: 1536, modelOptRead: true},
+	// Qwen3.8 Flash Next (Qwen4ExpForConditionalGeneration): Gated DeltaNet and sparse-attention layers over a
+	// compressed indexer, with a vision tower (the oracle's model_facts, cases qwen38next-*); the
+	// checkpoints state a bfloat16 dtype and the compressed QSA indexer (the config's indexer_n_heads).
+	"Qwen4ExpForConditionalGeneration": {modelType: "qwen4_exp", textModelType: "qwen4_exp_text", multimodal: true, visionLayers: 24, visionHidden: 1152,
+		fp8Block: []int{128, 128}, dtypeBF16: true, qsaProfile: true, nestedHidden: true, fp8ExpertAlgo: "FP8_PB_WO"},
 	// Qwen3.5 (qwen35.go): a hybrid of Gated DeltaNet and attention layers with a vision tower.
 	"Qwen3_5MoeForConditionalGeneration": {modelType: "qwen3_5_moe", fp8Block: []int{128, 128}, nestedHidden: true,
 		multimodal: true, textModelType: "qwen3_5_moe_text", visionLayers: 24, visionHidden: 1152},
@@ -277,10 +305,14 @@ func ModelFactsOf(g *model.Graph) (config.ModelFacts, error) {
 	if t.nestedHidden {
 		f.HiddenSize = nil
 	}
+	if t.noTextModelType {
+		f.TextModelType = ""
+	}
 	if t.textOnlyMultimodal {
 		f.IsMultimodal = true
 	}
 	f.IsFP4Experts, f.UsesKDAAttention = t.fp4Experts, t.kda
+	f.DTypeBF16, f.HasQSAProfile = t.dtypeBF16, t.qsaProfile
 	f.IsKimiInt4 = int4Group32(g)
 	f.HasAttentionSinks = t.attentionSinks
 	// An MXFP4 checkpoint declares quantization_config.quant_method mxfp4; its routed experts store the
@@ -324,7 +356,7 @@ func ModelFactsOf(g *model.Graph) (config.ModelFacts, error) {
 	// A compressed-tensors int4 graph states its method (quant_method), so its bf16 attention nodes are the
 	// method's ignore list, not an unread method; the int4 branch below decides whether its layout is one taken.
 	ctInt4 := g.Global.WeightDType == model.DTypeINT4 && g.Global.QuantMethod == "compressed-tensors"
-	if t.fp8Block == nil && !ctInt4 && !mxfp4 && !modeloptMixed {
+	if t.fp8Block == nil && !ctInt4 && !mxfp4 && !modeloptMixed && !(t.modelOptRead && g.Global.QuantMethod == "modelopt") {
 		var mixed model.DType
 		g.EachNode(func(_ string, n model.Node) {
 			// An fp32 router is the gate's own parameter dtype, not a quantization method (GLM-4.6's
@@ -358,12 +390,22 @@ func ModelFactsOf(g *model.Graph) (config.ModelFacts, error) {
 		if s := g.Global.WeightScale; t.fp8Block == nil || s != nil && s.Elements != cmp.Or(t.scaleElements, t.fp8Block[0]*t.fp8Block[1]) {
 			return config.ModelFacts{}, &NotLowered{Name: "fp8 weights of another block scale", Issue: issueLower}
 		}
+		// An MXFP8 checkpoint states quant_method mxfp8 (MiniMax-M3); the others fp8.
 		m := "fp8"
+		if g.Global.QuantMethod == "mxfp8" {
+			m = "mxfp8"
+			f.ModelQuantization = ptr(m)
+		}
 		f.QuantMethod, f.QuantWeightBlockSize = &m, slices.Clone(t.fp8Block)
 	default:
 		return config.ModelFacts{}, &NotLowered{Name: "weight format " + string(g.Global.WeightDType), Issue: issueLower}
 	}
 	if m, algos, ok := modeloptQuant(g); ok {
+		for i := range algos {
+			if algos[i] == "FP8" && t.fp8ExpertAlgo != "" {
+				algos[i] = t.fp8ExpertAlgo
+			}
+		}
 		f.QuantMethod, f.MixedPrecisionMoEQuantAlgos = &m, algos
 		// ModelConfig.quantization is the rewritten method, and quant_algo the block's own
 		// (_nemotron_h_overrides reads both, model_overrides/nemotron_h.py:31-55). No server

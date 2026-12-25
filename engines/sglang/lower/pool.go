@@ -341,6 +341,9 @@ func LowerWithDraft(a *config.ServerArgs, g, draft *model.Graph, chip *hardware.
 		switch {
 		case q == "fp8" && g.Global.WeightDType == model.DTypeFP8:
 			served = "fp8"
+		case q == "mxfp8" && g.Global.QuantMethod == "mxfp8":
+			// The checkpoint's own method (an MXFP8 block MiniMax-M3's override names): each node is served as
+			// the graph stores it.
 		case q == "modelopt_fp4" && storesNVFP4(g):
 		case q == "fp8" && storesNVFP4Only(g):
 			// The parsed method of a ModelOpt NVFP4 checkpoint replaces any stated one, fp8 too (the same two functions as
@@ -609,6 +612,15 @@ func LowerWithDraft(a *config.ServerArgs, g, draft *model.Graph, chip *hardware.
 	})
 	if hasEngram {
 		p.Engram = plan.EngramPlacement{Host: false, Shards: max(a.TpSize, 1)}
+		if g.Global.Architecture == "Qwen4ExpForConditionalGeneration" {
+			// Qwen3.8's per-layer N-gram embedding table is pinned in host memory when ple_offload_embedding
+			// resolves true (CUDA and a bfloat16 checkpoint: config/qwen4_exp.go), one copy read over the
+			// host link (Qwen4ExpPinnedHostEmbedding, models/qwen4_exp.py:974); otherwise it is a vocabulary-parallel
+			// table split over the tensor-parallel group.
+			if a.PleOffloadEmbedding != nil && *a.PleOffloadEmbedding {
+				p.Engram = plan.EngramPlacement{Host: true, Shards: 1}
+			}
+		}
 	}
 
 	// Allreduce: SGLang's CustomAllreduce handles a width in {2, 4, 6, 8} unless disabled
@@ -810,6 +822,12 @@ func expertsKernel(a *config.ServerArgs, g *model.Graph, chip *hardware.Chip, no
 		}
 		return plan.ExpertsTriton, plan.RoutingSeparate, nil
 	case "deep_gemm":
+		// DeepGEMM's grouped GEMM on MXFP8 experts, MiniMax-M3's SM100 runner (model_overrides/minimax_m3.py:
+		// 204-205@c4af57ff), after SGLang's own top-k. The plan names the library; the registry has no grouped ramp
+		// for it, so the routed term is priced by the experts' weight format, which the Result records.
+		if g.Global.QuantMethod == "mxfp8" && routedExpertsDType(g) == model.DTypeFP8 {
+			return plan.KernelImpl{Library: "deep_gemm"}, plan.RoutingSeparate, nil
+		}
 		// DeepGEMM's masked grouped GEMMs on block-FP8 experts (layers/moe/moe_runner/deep_gemm.py) after SGLang's own
 		// top-k. On SM90 the registry's block-FP8 grouped ramp is measured on DeepGEMM, vLLM's kernel there, so the plan
 		// names no kernel and the experts are priced by their weight format; the substrate has no such ramp elsewhere.
@@ -818,10 +836,25 @@ func expertsKernel(a *config.ServerArgs, g *model.Graph, chip *hardware.Chip, no
 		}
 		return plan.KernelImpl{}, "", &NotLowered{Name: "moe_runner_backend=deep_gemm on " + string(routedExpertsDType(g)) + " experts on compute capability " + chip.ComputeCapability, Issue: issueLower}
 	case "flashinfer_trtllm":
+		// SGLang resolves this runner for an MXFP8 checkpoint on SM90 too (_moe_runner_backend_quant_constraints), where
+		// FlashInfer ships no TRT-LLM-gen MoE cubin (its tests/moe/test_trtllm_gen_fused_moe.py runs on SM100 and SM110
+		// alone): such a server resolves and does not run.
+		if major, _ := chip.CapabilityMajor(); g.Global.QuantMethod == "mxfp8" && major != 10 {
+			return plan.KernelImpl{}, "", &NotLowered{Name: "moe_runner_backend=flashinfer_trtllm on MXFP8 experts on compute capability " + chip.ComputeCapability, Issue: issueLower}
+		}
 		// FlashInfer's TRT-LLM monolithic MoE (layers/moe/moe_runner/flashinfer_trtllm.py): router logits
 		// in, expert selection inside the kernel. The substrate prices it where the plan names no experts
 		// kernel, from the routed experts' format and its grouped-GEMM ramp; the block-fp8 form and the
 		// nvfp4 form (trtllm_fp4_block_scale_moe) are priced.
+		if g.Global.Architecture == "MuseSparkForConditionalGeneration" {
+			// Muse Spark routes with its own fused router (sigmoid, biased top-k, renormalise: a launch of its
+			// own, models/muse_spark.py MuseSpark1xMoE._routing_op@c4af57ff) and hands the expert ids to the
+			// TRT-LLM kernel (the routed forms: layers/muse_spark/muse_spark_fp4_moe.py,
+			// muse_spark_bf16_moe.py), so selection is separate. The checkpoint keeps its first and last
+			// layers' experts in bfloat16 and the rest in nvfp4: the plan names no experts kernel and the
+			// substrate prices each layer's experts by their stored format.
+			return plan.KernelImpl{}, plan.RoutingSeparate, nil
+		}
 		switch routedExpertsDType(g) {
 		case model.DTypeFP8, model.DTypeNVFP4:
 		case model.DTypeINT4:
@@ -837,7 +870,7 @@ func expertsKernel(a *config.ServerArgs, g *model.Graph, chip *hardware.Chip, no
 			// forms; the substrate prices it from the routed experts' bf16 format and the grouped-GEMM
 			// ramp the registry holds for the chip. Only an architecture whose routing is stated below
 			// reaches it.
-			if a := g.Global.Architecture; a != "Qwen3_5MoeForConditionalGeneration" && a != "Qwen3MoeForCausalLM" && a != "NemotronHForCausalLM" {
+			if a := g.Global.Architecture; a != "Qwen3_5MoeForConditionalGeneration" && a != "Qwen4ExpForConditionalGeneration" && a != "Qwen3MoeForCausalLM" && a != "NemotronHForCausalLM" {
 				return plan.KernelImpl{}, "", &NotLowered{Name: "moe_runner_backend=flashinfer_trtllm on " + string(routedExpertsDType(g)) + " experts", Issue: issueLower}
 			}
 		default:
@@ -867,6 +900,11 @@ func expertsKernel(a *config.ServerArgs, g *model.Graph, chip *hardware.Chip, no
 			return plan.KernelImpl{}, plan.RoutingFused, nil
 		case "DeepseekV4ForCausalLM", "DeepseekV41ForCausalLM":
 			return plan.KernelImpl{}, plan.RoutingSeparate, nil
+		case "MiniMaxM3SparseForConditionalGeneration":
+			// MiniMaxM3MoE binds its runner with no routing method (topk.bind_runner_backend(runner),
+			// models/minimax_m3.py:451-459@c4af57ff), so the bypass test fails on an unspecified method
+			// (topk.py _can_bypass_trtllm_routing) and SGLang's own top-k is a launch of its own.
+			return plan.KernelImpl{}, plan.RoutingSeparate, nil
 		case "Qwen3MoeForCausalLM":
 			// Qwen3MoeSparseMoeBlock builds TopK(top_k, renormalize=norm_topk_prob, use_grouped_topk=False) with a
 			// plain softmax and binds RoutingMethodType.Renormalize (models/qwen3_moe.py:255-268, 308-315@c4af57ff); it
@@ -876,7 +914,8 @@ func expertsKernel(a *config.ServerArgs, g *model.Graph, chip *hardware.Chip, no
 			// does not set it false; the graph does not carry it (qwen3-30b-a3b's config.json states true). If it were
 			// false SGLang would select the experts in a launch of its own (RoutingSeparate).
 			return plan.KernelImpl{}, plan.RoutingFused, nil
-		case "Qwen3_5MoeForConditionalGeneration":
+		case "Qwen3_5MoeForConditionalGeneration", "Qwen4ExpForConditionalGeneration":
+			// Qwen4-Exp builds the same Qwen2MoeSparseMoeBlock (models/qwen4_exp.py:89@c4af57ff).
 			// Qwen2MoeSparseMoeBlock builds TopK(top_k, renormalize=norm_topk_prob) with a plain softmax
 			// (no grouped top-k, no correction bias) and binds RoutingMethodType.RenormalizeNaive
 			// (models/qwen2_moe.py:307-345@297e54fd); its shared expert is a separate MLP here (fusion is

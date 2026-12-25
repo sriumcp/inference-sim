@@ -16,12 +16,22 @@ func (r *resolver) handleMoeKernelConfig() {
 }
 
 // moeRunnerBackendQuantConstraints is _moe_runner_backend_quant_constraints (overrides.py:1763-1840) for the
-// accepted quantizations (none, fp8, modelopt_fp4): nvfp4_online and mxfp8 are not accepted, so the one rule
-// that applies is that modelopt_fp4 on SM110 or SM120 runs FlashInfer's CUTLASS MoE where the runner is auto,
-// the TRT-LLM-gen MoE kernels being SM100's (:1826-1835). The catalog holds no SM110 part.
+// accepted quantizations (none, fp8, modelopt_fp4, and the MXFP8 a checkpoint states). modelopt_fp4 on SM110 or
+// SM120 runs FlashInfer's CUTLASS MoE where the runner is auto, the TRT-LLM-gen MoE kernels being SM100's
+// (:1826-1835); the catalog holds no SM110 part. An MXFP8 checkpoint runs one of
+// MXFP8_MOE_RUNNER_BACKEND_CHOICES (choices.py:226-232), and an auto or other runner becomes FlashInfer's TRT-LLM
+// one unless the flashinfer_megamoe all-to-all is stated (not an accepted value).
 func (r *resolver) moeRunnerBackendQuantConstraints() {
+	const src = "_moe_runner_backend_quant_constraints"
 	if r.cfg.MoeRunnerBackend == "auto" && is(r.cfg.Quantization, "modelopt_fp4") && r.chip.isSM120() {
-		r.declare("_moe_runner_backend_quant_constraints", "moe_runner_backend", "flashinfer_cutlass")
+		r.declare(src, "moe_runner_backend", "flashinfer_cutlass")
+	}
+	if is(r.cfg.Quantization, "mxfp8") {
+		switch r.cfg.MoeRunnerBackend {
+		case "cutlass", "deep_gemm", "flashinfer_megamoe", "flashinfer_trtllm", "flashinfer_trtllm_routed":
+		default:
+			r.declare(src, "moe_runner_backend", "flashinfer_trtllm")
+		}
 	}
 }
 
