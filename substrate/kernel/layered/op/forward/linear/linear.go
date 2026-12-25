@@ -145,9 +145,10 @@ func FP8GEMM(o *forward.Lowerer, row Row, m, n, k int64, flags uint32, dst []op.
 }
 
 // Tokens is a linear or router entry's problem: M the step's padded tokens at its capture bucket
-// (forward.Lowerer.Padded), N and K the entry's per-rank Shape.
+// (forward.Lowerer.Padded), times the rows a token has where the entry states them (Shape.M; 0 is one),
+// N and K the entry's per-rank Shape.
 func Tokens(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
-	return gemm(o, l, c, o.Padded(c), dst)
+	return gemm(o, l, c, o.Padded(c)*int64(max(l.Shape.M, 1)), dst)
 }
 
 // Rows is lm_head's problem: M the step's requests (one sampled row each), N the vocabulary on

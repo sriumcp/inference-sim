@@ -242,11 +242,15 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 	p.Forward = append(p.Forward, plan.LoweredLayer{Layer: last, Role: plan.RoleHost, Eager: true,
 		KernelImpl: plan.KernelImpl{Library: "vllm", Version: blisvllm.Upstream.Version, Variant: "engine-host", Arch: arch, CodeHash: commit, Toolkit: "cpython"}})
 	if p.Drafts.Enabled() {
-		if err := eagle3Context(f, p, draft, last); err != nil {
+		context, drafter := func() error { return eagle3Context(f, p, draft, last) }, func() error { return eagle3Drafter(f, draft) }
+		if g.Global.Architecture == "DeepseekV4ForCausalLM" && draft == nil {
+			context, drafter = func() error { return dsv4DraftContext(f, p, g) }, func() error { return dsv4Drafter(f, p, g) }
+		}
+		if err := context(); err != nil {
 			return err
 		}
 		into = &p.DraftLayers
-		if err := eagle3Drafter(f, draft); err != nil {
+		if err := drafter(); err != nil {
 			return err
 		}
 		if err != nil {

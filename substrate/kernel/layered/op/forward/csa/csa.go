@@ -87,31 +87,49 @@ func attnGraph(l *plan.LoweredLayer, launch plan.Launch) uint32 {
 }
 
 // Geometry is the step as round 3's geometry states it (step/recipes/vllm-0.35.0.py:248-281): decode
-// rows (at most queryWidth new tokens on a computed context) and their mean keys; prefill rows, their
-// tokens and mean query, key and prefix lengths (rounded half to even).
+// rows (the tokens of the requests with at most a decode width of new tokens on a computed context), their
+// mean keys and the requests they belong to; prefill rows, their tokens and mean query, key and prefix
+// lengths (rounded half to even). Without speculation a decoding request has one row, so Reqs is Bd.
 type Geometry struct {
 	Bd, Ctxd, Bp, Pp, Sqp, Skp, Pfx int64
+	Reqs                            int64
 }
 
-// GeometryOf is s's geometry.
-func GeometryOf(s *op.Shape) Geometry {
+// GeometryOf is s's geometry at a decode width of one token.
+func GeometryOf(s *op.Shape) Geometry { return geometryAt(s, queryWidth) }
+
+// geometryFor is s's geometry under o's plan. Under speculation vLLM counts a request scheduling up to one token more
+// than the draft length as a decode (sparse_swa.py, sparse_attn_indexer.py and flashmla_sparse.py, reorder_batch_to_split_
+// decodes_and_prefills with decode_threshold 1 + num_speculative_tokens), and FlashMLA's sparse decode takes each of its
+// tokens as a query row of its own (flashmla_sparse.py _forward_decode: q.unsqueeze(1)).
+func geometryFor(o *forward.Lowerer, s *op.Shape) Geometry {
+	return geometryAt(s, queryWidth+int64(max(o.Plan.Drafts.Chain, 0)))
+}
+
+// geometryAt is s's geometry where a request of at most width new tokens on a computed context is a decode.
+func geometryAt(s *op.Shape, width int64) Geometry {
 	bd, kd := int64(s.Decodes.Count), s.Decodes.Context
+	reqs := bd
 	var g Geometry
 	var qp, kp, cp int64
 	for _, r := range s.Prefill {
 		n, c := int64(r.Scheduled), int64(r.Computed)
-		if n <= queryWidth && c > 0 {
-			bd, kd = bd+1, kd+c+n
+		if n <= width && c > 0 {
+			rows := max(n, 1) // the j-th token of the request reads c + j keys
+			bd, kd, reqs = bd+rows, kd+rows*c+n*(n+1)/2, reqs+1
 			continue
 		}
 		g.Bp, qp, kp, cp = g.Bp+1, qp+n, kp+c+n, cp+c
 	}
 	// verifies stated by width totals are the same requests listed (op.Shape.Verifies)
-	if v := &s.Verifies; v.Count > 0 {
+	if v := &s.Verifies; v.Count > 0 && int64(v.RowWidth()) <= width {
+		n, w := int64(v.Count), int64(v.RowWidth())
+		bd, kd, reqs = bd+n*w, kd+w*int64(v.Context)-n*w*(w-1)/2, reqs+n
+	} else if v.Count > 0 {
 		q := int64(v.Count) * int64(v.RowWidth())
 		g.Bp, qp, kp, cp = g.Bp+int64(v.Count), qp+q, kp+int64(v.Context), cp+int64(v.Context)-q
 	}
-	g.Bd, g.Pp = bd, qp
+	g.Bd, g.Pp, g.Reqs = bd, qp, reqs
 	if bd > 0 {
 		g.Ctxd = mean(kd, bd)
 	}
@@ -127,7 +145,7 @@ func mean(sum, n int64) int64 { return int64(math.RoundToEven(float64(sum) / flo
 // token crosses a boundary with probability 1/ratio; a prefill chunk of Sqp tokens after Pfx emits
 // floor((Pfx+Sqp)/ratio) - floor(Pfx/ratio) (_arch_deepseek_v4.py n_emit).
 func (g Geometry) EmitTimesRatio(ratio int64) int64 {
-	e := g.Bd * queryWidth
+	e := g.Bd
 	if g.Bp > 0 {
 		e += ratio * g.Bp * ((g.Pfx+g.Sqp)/ratio - g.Pfx/ratio)
 	}
@@ -173,9 +191,18 @@ func hyperConn(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.
 	return dst, nil
 }
 
+// The parts of hyperHead an entry of a drafter runs (its Shape.M).
+const (
+	// HeadFinalPost is the final mhc_post alone, over the pass's tokens.
+	HeadFinalPost = 1
+	// HeadSampled is the hc head mix and the head's RMSNorm over the sampled rows alone: a drafter defers both to
+	// compute_logits, which the proposer calls on one row a request (deepseek_v4_mtp.py compute_logits).
+	HeadSampled = 2
+)
+
 // hyperHead (step_hc_stream_and_head, once a step): the embedding's repeat to hc streams, the final
-// mhc_post, the MTP hidden-buffer copy and the hc head mix. Entry Shape N hidden, K hc; row TileLang;
-// the copies on PyTorch's.
+// mhc_post, the MTP hidden-buffer copy and the hc head mix. Entry Shape N hidden, K hc, M the part a
+// drafter's entry runs (0: all of it); row TileLang; the copies on PyTorch's.
 func hyperHead(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
 	h, m := int64(l.Shape.N), int64(l.Shape.K)
 	if h <= 0 || m <= 0 {
@@ -188,6 +215,14 @@ func hyperHead(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.
 		return dst, err
 	}
 	s := motif.Shape{M: t, N: h, K: m, Flags: g}
+	switch l.Shape.M {
+	case HeadFinalPost:
+		return append(dst, tagged(o.Row(l), dispatch.ProblemElementwise, mcsa.KernelMHCPostFinal, s)), nil
+	case HeadSampled:
+		s.M = max(int64(c.Requests), 1)
+		return append(dst, tagged(o.Row(l), dispatch.ProblemReduction, mcsa.KernelHCHead, s),
+			ew(o.Row(l), s.M*h, s.M*h*bf16, s.M*h*bf16, 5, 0, g)), nil
+	}
 	return append(dst,
 		ew(at, t*m*h, t*h*bf16, t*m*h*bf16, 0, 0, g),
 		tagged(o.Row(l), dispatch.ProblemElementwise, mcsa.KernelMHCPostFinal, s),
@@ -230,7 +265,7 @@ func compressor(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.
 	}
 	t := max(o.Padded(&s.Counts), 1)
 	g := attnGraph(l, s.Launch)
-	geo := GeometryOf(s)
+	geo := geometryFor(o, s)
 	return append(dst,
 		ew(tr, t*hd*2, t*save/2, t*save/2, 4, 0, g),
 		tagged(o.Row(l), dispatch.ProblemElementwise, mcsa.KernelCompressStore,
@@ -252,7 +287,7 @@ func indexerQuery(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []
 // sparseIndexer (SparseAttnIndexer): the top-k buffer's clear; prefill rows: the indexer key gather,
 // DeepGEMM's ragged fp8 logits and top_k_per_row_prefill; decode rows: DeepGEMM's paged fp8 logits and
 // cooperative_topk (<= 32 rows) or persistent_topk. Entry Shape Heads the indexer heads, HeadDim its
-// head dim, M the top-k; row DeepGEMM's.
+// head dim, M the top-k, Window PairedRows where the logits kernel takes a verify's rows in pairs; row DeepGEMM's.
 func sparseIndexer(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
 	nh, hd, k := int64(l.Shape.Heads), int64(l.Shape.HeadDim), int64(l.Shape.M)
 	if nh <= 0 || hd <= 0 || k <= 0 {
@@ -269,7 +304,7 @@ func sparseIndexer(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []
 	dg := o.Row(l)
 	t := max(o.Padded(&s.Counts), 1)
 	g := attnGraph(l, s.Launch)
-	geo := GeometryOf(s)
+	geo := geometryFor(o, s)
 	dst = append(dst, ew(at, t*k, 0, t*k*fp32, 0, 0, g))
 	if geo.Bp > 0 {
 		vis := math.Max(div(2*geo.Skp-geo.Sqp, 2*indexRatio), 1)
@@ -283,7 +318,14 @@ func sparseIndexer(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []
 	}
 	if geo.Bd > 0 {
 		l4 := max(geo.Ctxd/indexRatio, 1)
-		dst = append(dst, tagged(dg, dispatch.ProblemAttention, mcsa.KernelMQAPaged, motif.Shape{M: geo.Bd, N: nh, K: hd, Batch: l4, Flags: g}))
+		paged := motif.Shape{M: geo.Bd, N: nh, K: hd, Batch: l4, Flags: g}
+		if geo.Reqs < geo.Bd { // a verify's rows read one request's keys
+			paged.Groups = geo.Reqs
+			if l.Shape.Window == PairedRows {
+				paged.Flags |= mcsa.FlagPairedRows
+			}
+		}
+		dst = append(dst, tagged(dg, dispatch.ProblemAttention, mcsa.KernelMQAPaged, paged))
 		if geo.Bd <= coopMaxRows {
 			cs := int64(4)
 			if geo.Bd <= 8 {
@@ -308,6 +350,9 @@ func lens(pfx, isl, r, k, w int64) (swa, extra float64) {
 			p += div((2*i+1)*isl, 2*lensSamples)
 		}
 		swa += math.Min(float64(w), p)
+		if r == 0 {
+			continue
+		}
 		c := math.Floor(p / float64(r))
 		if r == indexRatio {
 			c = math.Min(float64(k), c)
@@ -317,13 +362,17 @@ func lens(pfx, isl, r, k, w int64) (swa, extra float64) {
 	return swa / float64(samples), extra / float64(samples)
 }
 
+// PairedRows is a sparseIndexer entry's Shape.Window where the paged-logits kernel scores a request's rows two at a time.
+const PairedRows = 2
+
 // sparseMLA (FlashMLA sparse: decode and prefill). Entry Shape Heads the padded query heads (64 or
-// 128), HeadDim the qk head dim, Window the sliding window, K the compression ratio, M the indexer's
+// 128), HeadDim the qk head dim, Window the sliding window, K the compression ratio (0: a layer that attends
+// its window alone), M the indexer's
 // top-k (0: no indexer, the compressed tokens are attended whole), N the cache bytes per token; row
 // FlashMLA's; the index remap, gathers and index combine run on Triton's.
 func sparseMLA(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
 	hp, d, w, r, k, bpt := int64(l.Shape.Heads), int64(l.Shape.HeadDim), int64(l.Shape.Window), int64(l.Shape.K), int64(l.Shape.M), int64(l.Shape.N)
-	if d <= 0 || w <= 0 || r <= 0 || bpt <= 0 || (hp != 64 && hp != 128) {
+	if d <= 0 || w <= 0 || r < 0 || r == 0 && k > 0 || bpt <= 0 || (hp != 64 && hp != 128) {
 		return dst, fmt.Errorf("layer 5 (operators): sparse MLA entry (layer %d): heads %d, head dim %d, window %d, ratio %d, bytes %d", l.Layer, hp, d, w, r, bpt)
 	}
 	tr, err := row(o, Triton)
@@ -332,12 +381,18 @@ func sparseMLA(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.P
 	}
 	fm := o.Row(l)
 	g := attnGraph(l, s.Launch)
-	geo := GeometryOf(s)
+	geo := geometryFor(o, s)
 	c4 := k > 0
+	whole := func(tokens int64) int64 { // the compressed records of a context
+		if r == 0 {
+			return 0
+		}
+		return tokens / r
+	}
 	if geo.Bd > 0 {
 		lc := geo.Ctxd
 		swa := min(w, lc)
-		ext := lc / r
+		ext := whole(lc)
 		if c4 {
 			ext = min(k, lc/indexRatio)
 			dst = append(dst, tagged(tr, dispatch.ProblemElementwise, mcsa.KernelConvertIndex, motif.Shape{M: geo.Bd, N: k, Flags: g}))
@@ -347,19 +402,22 @@ func sparseMLA(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.P
 			kt += int64(rup64(float64(ext)))
 		}
 		dst = append(dst, tagged(fm, dispatch.ProblemAttention, mcsa.KernelFMLADecode, motif.Shape{M: geo.Bd, N: kt, K: d, Groups: hp, Batch: bpt,
-			Coll: motif.Collective{Bytes: geo.Bd * (swa + lc/r)}, Flags: g}))
+			Coll: motif.Collective{Bytes: min(geo.Reqs*w+geo.Bd-geo.Reqs, geo.Reqs*lc) + geo.Reqs*whole(lc)}, Flags: g}))
 	}
 	if geo.Bp > 0 {
 		swa, extra := lens(geo.Pfx, geo.Sqp, r, k, w)
 		nch := (geo.Bp + chunkReqs - 1) / chunkReqs
 		lt := geo.Pfx + geo.Sqp
-		comp := float64(geo.Bp * (lt / r) * (bpt + recordSlack))
+		comp := float64(geo.Bp * whole(lt) * (bpt + recordSlack))
 		win := float64(geo.Bp * min(lt, geo.Sqp+w) * (bpt + recordSlack))
 		kk := rup64(swa + extra)
 		chunk := func(bytes float64, eb int64) op.Problem {
 			return tagged(tr, dispatch.ProblemElementwise, mcsa.KernelChunkStream, motif.Shape{M: nch, N: mcsa.Bits(bytes), K: eb, Flags: g})
 		}
-		dst = append(dst, chunk(comp, bf16), chunk(win, bf16), chunk(kk*float64(geo.Pp*8), fp32),
+		if r > 0 {
+			dst = append(dst, chunk(comp, bf16))
+		}
+		dst = append(dst, chunk(win, bf16), chunk(kk*float64(geo.Pp*8), fp32),
 			tagged(fm, dispatch.ProblemAttention, mcsa.KernelFMLAPrefill, motif.Shape{M: nch, N: geo.Pp, K: d, Groups: hp,
 				Batch: mcsa.Bits(kk), Coll: motif.Collective{Bytes: mcsa.Bits(swa + extra)}, Flags: g}))
 	}
@@ -391,7 +449,8 @@ func groupedOProj(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []
 // sparseMetadata (step_attn_metadata, once a step, built eagerly): the window indices of decode and
 // prefill rows, DeepGEMM's paged-MQA schedule, FlashMLA's tile planner per compressed layer type
 // (inside the forward: in the graph), the prefill metadata and the C128 top-k metadata. Entry Shape
-// Window the sliding window, M the compressed layer types; row Triton's.
+// Window the sliding window, M the compressed layer types, Heads 1 for a drafter whose layer attends its
+// window alone (the window's indices, the prefill metadata and one planner, outside any graph); row Triton's.
 func sparseMetadata(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
 	w, types := int64(l.Shape.Window), l.Shape.M
 	if w <= 0 {
@@ -406,15 +465,18 @@ func sparseMetadata(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst [
 		return dst, err
 	}
 	tr := o.Row(l)
-	geo := GeometryOf(s)
+	geo := geometryFor(o, s)
+	windowOnly := l.Shape.Heads == 1
 	ag := uint32(0)
-	if s.Launch == plan.LaunchGraph {
+	if s.Launch == plan.LaunchGraph && !windowOnly {
 		ag = motifs.FlagGraph
 	}
-	td, tp := geo.Bd*queryWidth, geo.Pp
+	td, tp := geo.Bd, geo.Pp
 	if td > 0 {
-		dst = append(dst, ew(tr, td*w, td*16, td*w*fp32, 2, 0, 0),
-			tagged(dg, dispatch.ProblemScan, mcsa.KernelPagedMQASched, motif.Shape{M: geo.Bd}))
+		dst = append(dst, ew(tr, td*w, td*16, td*w*fp32, 2, 0, 0))
+		if !windowOnly {
+			dst = append(dst, tagged(dg, dispatch.ProblemScan, mcsa.KernelPagedMQASched, motif.Shape{M: geo.Bd}))
+		}
 		for range types {
 			dst = append(dst, tagged(fm, dispatch.ProblemScan, mcsa.KernelFMLAPlanner, motif.Shape{M: geo.Bd, Flags: ag}))
 		}
@@ -422,6 +484,9 @@ func sparseMetadata(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst [
 	if tp > 0 {
 		dst = append(dst, ew(tr, tp*w, tp*16, tp*w*fp32, 2, 0, 0),
 			tagged(tr, dispatch.ProblemScan, mcsa.KernelPrefillMeta, motif.Shape{M: geo.Bp}))
+	}
+	if windowOnly {
+		return dst, nil
 	}
 	n := td + tp
 	return append(dst, ew(tr, n*topkMetaCols, n*16, n*topkMetaCols*fp32, 2, 0, 0)), nil
@@ -435,25 +500,25 @@ func one(*plan.LoweredLayer) int { return 0 }
 
 // compressorKey: the padded tokens and the records emitted (EmitTimesRatio).
 func compressorKey(o *forward.Lowerer, _ *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
-	g := GeometryOf(s)
+	g := geometryFor(o, s)
 	return op.ContextKey{o.Padded(&s.Counts), g.Bd, g.Bp, g.Sqp, g.Pfx}, true
 }
 
-// indexerKey: the padded tokens, the decode rows and their compressed length, the prefill rows.
+// indexerKey: the padded tokens, the decode rows, their requests and their compressed length, the prefill rows.
 func indexerKey(o *forward.Lowerer, _ *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
-	g := GeometryOf(s)
-	return op.ContextKey{o.Padded(&s.Counts), g.Bd, max(g.Ctxd/indexRatio, 1), g.Bp, g.Pp, g.Sqp, g.Skp}, true
+	g := geometryFor(o, s)
+	return op.ContextKey{o.Padded(&s.Counts), g.Bd, max(g.Ctxd/indexRatio, 1), g.Bp, g.Pp, g.Sqp, g.Skp, g.Reqs}, true
 }
 
 // geometryKey: the whole Geometry.
-func geometryKey(_ *forward.Lowerer, _ *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
-	g := GeometryOf(s)
-	return op.ContextKey{g.Bd, g.Ctxd, g.Bp, g.Pp, g.Sqp, g.Skp, g.Pfx}, true
+func geometryKey(o *forward.Lowerer, _ *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
+	g := geometryFor(o, s)
+	return op.ContextKey{g.Bd, g.Ctxd, g.Bp, g.Pp, g.Sqp, g.Skp, g.Pfx, g.Reqs}, true
 }
 
 // metadataKey: the decode and prefill rows and the prefill tokens.
-func metadataKey(_ *forward.Lowerer, _ *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
-	g := GeometryOf(s)
+func metadataKey(o *forward.Lowerer, _ *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
+	g := geometryFor(o, s)
 	return op.ContextKey{g.Bd, g.Bp, g.Pp}, true
 }
 
@@ -487,5 +552,5 @@ func init() {
 	forward.RegisterRole(plan.RoleIndexerQuery, forward.Role{Counts: indexerQuery})
 	forward.RegisterRole(plan.RoleSparseIndexer, forward.Role{Context: sparseIndexer, Class: one, Key: indexerKey})
 	forward.RegisterRole(plan.RoleSparseMLA, forward.Role{Context: sparseMLA, Class: classOf, Key: geometryKey})
-	forward.RegisterRole(plan.RoleSparseMetadata, forward.Role{Context: sparseMetadata, Class: one, Key: metadataKey})
+	forward.RegisterRole(plan.RoleSparseMetadata, forward.Role{Context: sparseMetadata, Class: classOf, Key: metadataKey})
 }
