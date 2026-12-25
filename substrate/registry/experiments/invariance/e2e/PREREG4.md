@@ -876,6 +876,8 @@ After opening. Items 1 and 8 are fitted to kernel timings, and items 9 and 13 to
     refitted on 1,572 B200 kernel rows with distinct scores in f25c6be9, whose message did not say so), and items 1, 8 and 9. Build 45d6f246 holds the first two, so results of that build were wrongly called "no
     refit". Build 45d6f246 with both put back as frozen was run on the 753 MiniMax and GLM-5 setups of set P that they can touch. Set P (the 2,073 runs the frozen version predicted), analysis corrected, no refit: 10.7/7.0/6.0/6.2%; difference from BLIS
     [-4.3, -0.9], [-6.4, -3.4], [-5.4, -2.7], [-4.9, -2.2]. The final version, a small refit: 9.7/6.4/5.4/5.5%.
+    A second audit at af7ae121 adds two items. FlashInfer's recurrent-state kernels on Blackwell (`trtform.CuteChunk` and `CuteDecode`, eight constants, f8661baf) are new and fitted on 4,756 B200 kernel rows; no
+    result called "no refit" uses them. And t_admit on B300 went from 3.35 to 4.9 ms in 4e5d2d8e, because it is b200's value times the ratio of t_issue, which item 9 refitted.
 
 ## Amendment UU (2026-12-25): a second blind test on the corrected version (set U), declared before the freeze
 
