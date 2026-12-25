@@ -32,11 +32,28 @@ SGL = {"mem_fraction_static": "--mem-fraction-static", "chunked_prefill_size": "
        "speculative_algorithm": "--speculative-algorithm", "speculative_num_steps": "--speculative-num-steps",
        "speculative_eagle_topk": "--speculative-eagle-topk", "speculative_num_draft_tokens": "--speculative-num-draft-tokens"}
 DRAFT = {"MiniMax-M3-EAGLE3": "minimax-m3-eagle3", "MiniMax-M3-EAGLE3-GQA": "minimax-m3-eagle3-gqa"}
+def from_script(t, x):
+    """The engine arguments of InferenceX's launch script at the run's commit, named as the servers log them (records before 2026-02 state none)."""
+    a = {("no_enable_prefix_caching" if k == "no-enable-prefix-caching" else k.replace("-", "_")): v for k, v in t.items()}
+    if a.pop("no_enable_prefix_caching", None): a["enable_prefix_caching"] = False
+    # Not carried: VLLM_USE_FLASHINFER_MOE_MXFP4_MXFP8 (B200), which picks the runner these releases take by default there, and the all-reduce thresholds.
+    if x["framework"] == "vllm":
+        if isinstance(a.get("compilation_config"), str): a["compilation_config"] = json.loads(a["compilation_config"])
+        z = a.pop("cuda_graph_sizes", None)   # one size n is the ladder 1, 2, 4, 8, 16 ... n (vllm/config/__init__.py@v0.10.2 _set_cudagraph_sizes)
+        if z: a["max_cudagraph_capture_size"] = z
+        if x["version"] in ("0.10.2", "0.11.0"): a.setdefault("max_cudagraph_capture_size", 512)
+        if x["version"] == "0.10.2": a["compilation_config"] = dict(a.get("compilation_config") or {}); a["compilation_config"].setdefault("cudagraph_mode", "PIECEWISE")
+        return a
+    a["tp_size"] = a.pop("tensor_parallel_size"); a["dp_size"] = a.pop("data_parallel_size", 1)
+    if a.pop("enable_ep_moe", None): a["ep_size"] = a["tp_size"]   # server_args.py@v0.5.5: the deprecated flags' meaning
+    if a.pop("enable_flashinfer_trtllm_moe", None): a["moe_runner_backend"] = "flashinfer_trtllm"
+    if (x.get("script_env") or {}).get("SGLANG_ENABLE_FLASHINFER_GEMM") == "true": a["fp8_gemm_runner_backend"] = "flashinfer_trtllm"
+    return a
 SEAL = sys.argv[4] if len(sys.argv) > 4 else "SEAL_R5_BW.md"
 S = json.load(open(sys.argv[1])); cells = collections.OrderedDict()
 for n in sorted(S, key=int):
     x = S[n]; d = json.load(open(f"{sys.argv[2]}/{n}.json")); c, t = d["config"], d["config"]["topology"]
-    a = d["logs"]["engine"]["engine_args"]["args"]; m = x.get("catalog") or MODEL[x["model"], x["precision"]]; f = x["framework"]
+    a = from_script(d["script_args"], x) if d.get("script_args") else d["logs"]["engine"]["engine_args"]["args"]; m = x.get("catalog") or MODEL[x["model"], x["precision"]]; f = x["framework"]
     v = x["version"].lstrip("v").replace("-cu130", ""); dp = (a.get("data_parallel_size") or 1) if f == "vllm" else (a.get("dp_size") or 1)
     tp = (a.get("tensor_parallel_size") or 1) if f == "vllm" else a["tp_size"]
     if f == "sglang" and a.get("enable_dp_attention"): tp //= dp
@@ -53,19 +70,19 @@ for n in sorted(S, key=int):
     b = (a.get("attention_config") or {}).get("backend") if f == "vllm" else None
     if b: s["attention_backend"] = b.split(".")[-1]
     if s.get("attention_backend"): s["attention_backend"] = s["attention_backend"].split(".")[-1]
-    y = dict(id=i, model=m, engine=f, version=v, hardware=x["hardware"], gpus_per_node=8, tp=tp, dp=dp, enable_expert_parallel=ep,
+    y = dict(id=i, model=m, engine=f, version=v, hardware={"rtx6000pro": "rtx6000pro-server"}.get(x["hardware"], x["hardware"]), gpus_per_node=8, tp=tp, dp=dp, enable_expert_parallel=ep,
              isl=c["isl"], osl=c["osl"], concurrency=c["conc"], num_prompts=10 * c["conc"], range_ratio=0.8, seed=0, lengths="numpy-legacy",
-             warmup="none", gpus=tp * dp, settings=s, env={"VLLM_MXFP4_USE_MARLIN": "1"} if m == "gpt-oss-120b" and x["hardware"] in ("h100", "h200") else
+             warmup="none", gpus=tp * dp, settings=s, env={k: v for k, v in x["script_env"].items() if k == "VLLM_USE_DEEP_GEMM" or k == "VLLM_MXFP4_USE_MARLIN"} if "script_env" in x else {"VLLM_MXFP4_USE_MARLIN": "1"} if m == "gpt-oss-120b" and x["hardware"] in ("h100", "h200") else
              {"VLLM_USE_DEEP_GEMM": "0", "VLLM_BLOCKSCALE_FP8_GEMM_FLASHINFER": "0"} if m == "minimax-m2.5" and x["hardware"] == "h200" and "2026-05-26" <= c["date"][:10] <= "2026-06-04" else {},   # minimaxm2.5_fp8_h200.sh
              unexpressed=["client warm-up: 2*conc concurrent copies of request 0 before t0"],
-             measured=dict(source="inferencex", image=c["image"], records=[], dates=[], runs=[], repeats=0),
+             measured=dict(source="inferencex", image=c.get("image") or x["image"], records=[], dates=[], runs=[], repeats=0),
              split=dict(role="heldout", gated=True, rule=f"B200/B300/H200 end-to-end held-out set ({SEAL})"))
     if spec: y["accept_length"] = x["accept_length"]
     if f == "sglang":
         av = ["--model-path", m, f"--tp={tp}"] + ([f"--dp={dp}", "--enable-dp-attention"] if dp > 1 else [])
         for k, w in SGL.items():
             z = a.get(k)
-            if k == "attention_backend" and z == "nsa": z = "dsa"   # SGLang 1.0 renamed the same backend
+            if k == "attention_backend": z = {"nsa": "dsa", "compressed": "dsv4"}.get(z, z)   # SGLang 1.0 renamed the same backends
             if k.startswith("speculative_") and not a.get("speculative_algorithm"): continue
             if z == "auto" and k in ("fp8_gemm_runner_backend", "linear_attn_decode_backend", "linear_attn_prefill_backend"): continue
             if k in ("nsa_prefill_backend", "nsa_decode_backend") and x["model"] != "glm5": continue
@@ -84,7 +101,7 @@ for n in sorted(S, key=int):
     if x0["settings"] != s or x0.get("server_args") != y.get("server_args"):   # repeats under other settings: their own cell
         i += f"-r{n}"; y["id"] = i; x0 = cells.setdefault(i, y)
     M = x0["measured"]; M["records"].append(int(n)); M["repeats"] += 1
-    for k, w in (("dates", c["date"]), ("runs", c["run_url"])):
+    for k, w in (("dates", c["date"]), ("runs", c.get("run_url") or (d.get("run") or {}).get("run_url"))):
         if w not in M[k]: M[k].append(w)
 with open(sys.argv[3], "w") as o:
     o.write(f"# InferenceX B200/B300/H200 end-to-end cells, sealed ({SEAL}). Settings only. Generated by make_cells_bw.py.\n")
