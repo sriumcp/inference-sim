@@ -72,6 +72,10 @@ type Release struct {
 	// WholePromptTokenizer: the frontend tokenizes the whole prompt of every request, a conversation's earlier messages
 	// included. v0.5.23 caches each message's tokens (parallel_prompt_encode.py).
 	WholePromptTokenizer bool
+	// SecondTokenizerPass: a chat request to a multimodal model is tokenized by the chat endpoint, which then sends the text,
+	// so the tokenizer manager tokenizes the whole prompt again (_build_prompt_kwargs, entrypoints/openai/serving_chat.py:1127-1155,
+	// managers/tokenizer_manager.py:1098@v0.5.21); v0.5.22 sends the token ids of a text-only prompt (_can_reuse_text_only_prompt_ids).
+	SecondTokenizerPass bool
 	// TritonDraftExperts: a drafter whose target runs its experts on FlashInfer's TRT-LLM kernels gets the runner "auto"
 	// (server_args.py _handle_speculative_decoding, "avoid using trtllm_moe for speculative decoding", v0.5.8 to v0.5.11),
 	// which is Triton's without an all-to-all (layers/quantization/fp8.py create_moe_runner); v0.5.12 gives it the target's.
@@ -93,15 +97,15 @@ var releases = map[string]Release{
 	"v0.5.16": beforeV19(Release{SlowMaskedVerify: true}),
 	"v0.5.17": beforeV19(Release{SlowMaskedVerify: true}),
 	"v0.5.18": beforeV19(Release{}),
-	"v0.5.19": {WholePromptTokenizer: true},
-	"v0.5.20": {WholePromptTokenizer: true},
-	"v0.5.21": {WholePromptTokenizer: true},
+	"v0.5.19": {WholePromptTokenizer: true, SecondTokenizerPass: true},
+	"v0.5.20": {WholePromptTokenizer: true, SecondTokenizerPass: true},
+	"v0.5.21": {WholePromptTokenizer: true, SecondTokenizerPass: true},
 	"v0.5.22": {WholePromptTokenizer: true},
 }
 
-// beforeV19 is r with what v0.5.19 and v0.5.23 changed, and beforeV15 with what v0.5.15 to v0.5.18 changed too.
+// beforeV19 is r with what v0.5.19, v0.5.22 and v0.5.23 changed, and beforeV15 with what v0.5.15 to v0.5.18 changed too.
 func beforeV19(r Release) Release {
-	r.SplitDecodeConv, r.NoHopperFlashInferPrefill, r.WholePromptTokenizer = true, true, true
+	r.SplitDecodeConv, r.NoHopperFlashInferPrefill, r.WholePromptTokenizer, r.SecondTokenizerPass = true, true, true, true
 	return r
 }
 

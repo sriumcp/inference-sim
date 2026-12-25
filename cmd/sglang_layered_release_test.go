@@ -128,9 +128,36 @@ func TestAnOlderFrontendTokenizesAConversationAgain(t *testing.T) {
 	if second >= first {
 		t.Errorf("the pin tokenizes a repeated prompt for %v after %v", second, first)
 	}
-	for _, build := range []string{"v0.5.21", "v0.5.22"} {
-		if a, b := again(build); a != first || b != first {
-			t.Errorf("%s: %v then %v, want %v each time", build, a, b, first)
+	if a, b := again("v0.5.22"); a != first || b != first {
+		t.Errorf("v0.5.22: %v then %v, want %v each time", a, b, first)
+	}
+}
+
+// GIVEN a chat with a multimodal model on a release up to v0.5.21 THEN its frontend works twice as long on the prompt as v0.5.22's
+// does, which stopped tokenizing it a second time. A plain completion, which has no messages, and a text model are tokenized once.
+func TestAnOlderFrontendTokenizesAMultimodalChatTwice(t *testing.T) {
+	prompt := make([]int32, 4000)
+	service := func(file, build string, starts []int32) time.Duration {
+		openSGLangRelease(t, file, build)
+		h, err := sglangHostEnvironment(nil, 0).(env.PromptDemander).PromptHostDemand(plan.PoolPlan{}, prompt, starts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h.Service
+	}
+	const multimodal, text = "qwen3.5-nvfp4-b200-tp2-sglang.yaml", "deepseek-r1-fp8-h200-tp8-sglang.yaml"
+	chat := []int32{0, 3000}
+	for _, c := range []struct {
+		name, file string
+		starts     []int32
+		times      time.Duration
+	}{
+		{"a multimodal chat", multimodal, chat, 2},
+		{"a multimodal completion", multimodal, nil, 1},
+		{"a text chat", text, chat, 1},
+	} {
+		if got, want := service(c.file, "v0.5.21", c.starts), c.times*service(c.file, "v0.5.22", c.starts); got != want {
+			t.Errorf("%s: %v of host work on v0.5.21, want %v", c.name, got, want)
 		}
 	}
 }
