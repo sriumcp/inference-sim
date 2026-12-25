@@ -423,10 +423,10 @@ deepseek-v4-pro-0813	vllm	gb300	ib-800g	agg	4	256	runs
 deepseek-v4-pro-0813	vllm	gb300	ib-800g	pd	4	256	runs			
 deepseek-v4-pro-0813	vllm	gb300	roce-800g	agg	4	256	runs			
 deepseek-v4-pro-0813	vllm	gb300	roce-800g	pd	4	256	runs			
-deepseek-v4-pro-0813	vllm	h100	ib-400g	agg	32	256	runs			
-deepseek-v4-pro-0813	vllm	h100	ib-400g	pd	32	256	runs			
-deepseek-v4-pro-0813	vllm	h100	roce-400g	agg	32	256	runs			
-deepseek-v4-pro-0813	vllm	h100	roce-400g	pd	32	256	runs			
+deepseek-v4-pro-0813	vllm	h100	ib-400g	agg	16	256	runs			
+deepseek-v4-pro-0813	vllm	h100	ib-400g	pd	16	256	runs			
+deepseek-v4-pro-0813	vllm	h100	roce-400g	agg	16	256	runs			
+deepseek-v4-pro-0813	vllm	h100	roce-400g	pd	16	256	runs			
 deepseek-v4-pro-0813	vllm	h200	ib-400g	agg	8	256	runs			
 deepseek-v4-pro-0813	vllm	h200	ib-400g	pd	8	256	runs			
 deepseek-v4-pro-0813	vllm	h200	roce-400g	agg	8	256	runs			
@@ -515,10 +515,10 @@ deepseek-v4-pro	vllm	gb300	ib-800g	agg	4	256	runs
 deepseek-v4-pro	vllm	gb300	ib-800g	pd	4	256	runs			
 deepseek-v4-pro	vllm	gb300	roce-800g	agg	4	256	runs			
 deepseek-v4-pro	vllm	gb300	roce-800g	pd	4	256	runs			
-deepseek-v4-pro	vllm	h100	ib-400g	agg	32	256	runs			
-deepseek-v4-pro	vllm	h100	ib-400g	pd	32	256	runs			
-deepseek-v4-pro	vllm	h100	roce-400g	agg	32	256	runs			
-deepseek-v4-pro	vllm	h100	roce-400g	pd	32	256	runs			
+deepseek-v4-pro	vllm	h100	ib-400g	agg	16	256	runs			
+deepseek-v4-pro	vllm	h100	ib-400g	pd	16	256	runs			
+deepseek-v4-pro	vllm	h100	roce-400g	agg	16	256	runs			
+deepseek-v4-pro	vllm	h100	roce-400g	pd	16	256	runs			
 deepseek-v4-pro	vllm	h200	ib-400g	agg	8	256	runs			
 deepseek-v4-pro	vllm	h200	ib-400g	pd	8	256	runs			
 deepseek-v4-pro	vllm	h200	roce-400g	agg	8	256	runs			
@@ -895,30 +895,30 @@ gemma-4-31b-it	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-
 gemma-4-31b-it	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Gemma4ForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
 gemma-4-31b-it	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Gemma4ForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
 gemma-4-31b-it	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Gemma4ForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	b200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	b200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	b200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	b200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	b300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	b300	ib-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	b300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	b300	roce-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	gb200-nvl72	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	gb200-nvl72	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	gb300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	gb300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	h100	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	h100	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	h100	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	h100	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
-glm-4.6	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm4MoeForCausalLM is not lowered (inference-sim/inference-sim#2344)
+glm-4.6	sglang	b200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+glm-4.6	sglang	b200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+glm-4.6	sglang	b200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+glm-4.6	sglang	b200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+glm-4.6	sglang	b300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+glm-4.6	sglang	b300	ib-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+glm-4.6	sglang	b300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+glm-4.6	sglang	b300	roce-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+glm-4.6	sglang	gb200-nvl72	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+glm-4.6	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+glm-4.6	sglang	gb200-nvl72	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+glm-4.6	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+glm-4.6	sglang	gb300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+glm-4.6	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+glm-4.6	sglang	gb300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+glm-4.6	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=flashinfer_trtllm on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+glm-4.6	sglang	h100	ib-400g	agg	16	0	runs			
+glm-4.6	sglang	h100	ib-400g	pd	16	0	runs			
+glm-4.6	sglang	h100	roce-400g	agg	16	0	runs			
+glm-4.6	sglang	h100	roce-400g	pd	16	0	runs			
+glm-4.6	sglang	h200	ib-400g	agg	8	0	runs			
+glm-4.6	sglang	h200	ib-400g	pd	8	0	runs			
+glm-4.6	sglang	h200	roce-400g	agg	8	0	runs			
+glm-4.6	sglang	h200	roce-400g	pd	8	0	runs			
 glm-4.6	vllm	b200	ib-400g	agg	8	16	runs			
 glm-4.6	vllm	b200	ib-400g	pd	8	16	runs			
 glm-4.6	vllm	b200	roce-400g	agg	8	16	runs			
@@ -1261,30 +1261,26 @@ glm-5.2	vllm	h200	ib-400g	agg	16	64	runs
 glm-5.2	vllm	h200	ib-400g	pd	16	64	runs			
 glm-5.2	vllm	h200	roce-400g	agg	16	64	runs			
 glm-5.2	vllm	h200	roce-400g	pd	16	64	runs			
-glm-5.3-flash-nvfp4	sglang	b200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash-nvfp4	sglang	b200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash-nvfp4	sglang	b200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash-nvfp4	sglang	b200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash-nvfp4	sglang	b300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash-nvfp4	sglang	b300	ib-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash-nvfp4	sglang	b300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash-nvfp4	sglang	b300	roce-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash-nvfp4	sglang	gb200-nvl72	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash-nvfp4	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash-nvfp4	sglang	gb200-nvl72	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash-nvfp4	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash-nvfp4	sglang	gb300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash-nvfp4	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash-nvfp4	sglang	gb300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash-nvfp4	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash-nvfp4	sglang	h100	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash-nvfp4	sglang	h100	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash-nvfp4	sglang	h100	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash-nvfp4	sglang	h100	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash-nvfp4	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash-nvfp4	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash-nvfp4	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash-nvfp4	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
+glm-5.3-flash-nvfp4	sglang	b200	ib-400g	agg	2	0	runs			
+glm-5.3-flash-nvfp4	sglang	b200	ib-400g	pd	2	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+glm-5.3-flash-nvfp4	sglang	b200	roce-400g	agg	2	0	runs			
+glm-5.3-flash-nvfp4	sglang	b200	roce-400g	pd	2	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+glm-5.3-flash-nvfp4	sglang	b300	ib-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+glm-5.3-flash-nvfp4	sglang	b300	roce-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+glm-5.3-flash-nvfp4	sglang	gb200-nvl72	ib-400g	agg	2	0	runs			
+glm-5.3-flash-nvfp4	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+glm-5.3-flash-nvfp4	sglang	gb200-nvl72	roce-400g	agg	2	0	runs			
+glm-5.3-flash-nvfp4	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+glm-5.3-flash-nvfp4	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+glm-5.3-flash-nvfp4	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+glm-5.3-flash-nvfp4	sglang	h100	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+glm-5.3-flash-nvfp4	sglang	h100	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+glm-5.3-flash-nvfp4	sglang	h100	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+glm-5.3-flash-nvfp4	sglang	h100	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+glm-5.3-flash-nvfp4	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+glm-5.3-flash-nvfp4	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+glm-5.3-flash-nvfp4	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
+glm-5.3-flash-nvfp4	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: moe_runner_backend=auto on bf16 experts is not lowered (inference-sim/inference-sim#2344)
 glm-5.3-flash-nvfp4	vllm	b200	ib-400g	agg	2	16	runs			
 glm-5.3-flash-nvfp4	vllm	b200	ib-400g	pd	2	16	runs			
 glm-5.3-flash-nvfp4	vllm	b200	roce-400g	agg	2	16	runs			
@@ -1299,30 +1295,30 @@ glm-5.3-flash-nvfp4	vllm	h200	ib-400g	agg	2	16	runs
 glm-5.3-flash-nvfp4	vllm	h200	ib-400g	pd	2	16	runs			
 glm-5.3-flash-nvfp4	vllm	h200	roce-400g	agg	2	16	runs			
 glm-5.3-flash-nvfp4	vllm	h200	roce-400g	pd	2	16	runs			
-glm-5.3-flash	sglang	b200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash	sglang	b200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash	sglang	b200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash	sglang	b200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash	sglang	b300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash	sglang	b300	ib-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash	sglang	b300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash	sglang	b300	roce-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash	sglang	gb200-nvl72	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash	sglang	gb200-nvl72	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash	sglang	gb300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash	sglang	gb300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash	sglang	h100	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash	sglang	h100	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash	sglang	h100	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash	sglang	h100	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
-glm-5.3-flash	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture Glm5NextForConditionalGeneration is not lowered (inference-sim/inference-sim#2344)
+glm-5.3-flash	sglang	b200	ib-400g	agg	4	0	runs			
+glm-5.3-flash	sglang	b200	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+glm-5.3-flash	sglang	b200	roce-400g	agg	4	0	runs			
+glm-5.3-flash	sglang	b200	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+glm-5.3-flash	sglang	b300	ib-800g	agg	2	0	runs			
+glm-5.3-flash	sglang	b300	ib-800g	pd	2	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+glm-5.3-flash	sglang	b300	roce-800g	agg	2	0	runs			
+glm-5.3-flash	sglang	b300	roce-800g	pd	2	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+glm-5.3-flash	sglang	gb200-nvl72	ib-400g	agg	2	0	runs			
+glm-5.3-flash	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+glm-5.3-flash	sglang	gb200-nvl72	roce-400g	agg	2	0	runs			
+glm-5.3-flash	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+glm-5.3-flash	sglang	gb300	ib-800g	agg	2	0	runs			
+glm-5.3-flash	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+glm-5.3-flash	sglang	gb300	roce-800g	agg	2	0	runs			
+glm-5.3-flash	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+glm-5.3-flash	sglang	h100	ib-400g	agg	8	0	runs			
+glm-5.3-flash	sglang	h100	ib-400g	pd	8	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+glm-5.3-flash	sglang	h100	roce-400g	agg	8	0	runs			
+glm-5.3-flash	sglang	h100	roce-400g	pd	8	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+glm-5.3-flash	sglang	h200	ib-400g	agg	4	0	runs			
+glm-5.3-flash	sglang	h200	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+glm-5.3-flash	sglang	h200	roce-400g	agg	4	0	runs			
+glm-5.3-flash	sglang	h200	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
 glm-5.3-flash	vllm	b200	ib-400g	agg	2	16	runs			
 glm-5.3-flash	vllm	b200	ib-400g	pd	2	16	runs			
 glm-5.3-flash	vllm	b200	roce-400g	agg	2	16	runs			
@@ -2437,30 +2433,30 @@ llama-4-scout-17b-16e-instruct-fp8-dynamic	vllm	h100	ib-400g	agg	2	16	runs
 llama-4-scout-17b-16e-instruct-fp8-dynamic	vllm	h100	ib-400g	pd	2	16	runs			
 llama-4-scout-17b-16e-instruct-fp8-dynamic	vllm	h100	roce-400g	agg	2	16	runs			
 llama-4-scout-17b-16e-instruct-fp8-dynamic	vllm	h100	roce-400g	pd	2	16	runs			
-longcat-flash-lite-fp8	sglang	b200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
-longcat-flash-lite-fp8	sglang	b200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
-longcat-flash-lite-fp8	sglang	b200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
-longcat-flash-lite-fp8	sglang	b200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
-longcat-flash-lite-fp8	sglang	b300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
-longcat-flash-lite-fp8	sglang	b300	ib-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
-longcat-flash-lite-fp8	sglang	b300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
-longcat-flash-lite-fp8	sglang	b300	roce-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
-longcat-flash-lite-fp8	sglang	gb200-nvl72	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
-longcat-flash-lite-fp8	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
-longcat-flash-lite-fp8	sglang	gb200-nvl72	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
-longcat-flash-lite-fp8	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
-longcat-flash-lite-fp8	sglang	gb300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
-longcat-flash-lite-fp8	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
-longcat-flash-lite-fp8	sglang	gb300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
-longcat-flash-lite-fp8	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
-longcat-flash-lite-fp8	sglang	h100	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
-longcat-flash-lite-fp8	sglang	h100	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
-longcat-flash-lite-fp8	sglang	h100	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
-longcat-flash-lite-fp8	sglang	h100	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
-longcat-flash-lite-fp8	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
-longcat-flash-lite-fp8	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
-longcat-flash-lite-fp8	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
-longcat-flash-lite-fp8	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture LongcatFlashNgramForCausalLM is not lowered (inference-sim/inference-sim#2344)
+longcat-flash-lite-fp8	sglang	b200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
+longcat-flash-lite-fp8	sglang	b200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
+longcat-flash-lite-fp8	sglang	b200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
+longcat-flash-lite-fp8	sglang	b200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
+longcat-flash-lite-fp8	sglang	b300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
+longcat-flash-lite-fp8	sglang	b300	ib-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
+longcat-flash-lite-fp8	sglang	b300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
+longcat-flash-lite-fp8	sglang	b300	roce-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
+longcat-flash-lite-fp8	sglang	gb200-nvl72	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
+longcat-flash-lite-fp8	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
+longcat-flash-lite-fp8	sglang	gb200-nvl72	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
+longcat-flash-lite-fp8	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
+longcat-flash-lite-fp8	sglang	gb300	ib-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
+longcat-flash-lite-fp8	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
+longcat-flash-lite-fp8	sglang	gb300	roce-800g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
+longcat-flash-lite-fp8	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
+longcat-flash-lite-fp8	sglang	h100	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
+longcat-flash-lite-fp8	sglang	h100	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
+longcat-flash-lite-fp8	sglang	h100	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
+longcat-flash-lite-fp8	sglang	h100	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
+longcat-flash-lite-fp8	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
+longcat-flash-lite-fp8	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
+longcat-flash-lite-fp8	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
+longcat-flash-lite-fp8	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#3178	pool 0: the forward of LongcatFlashNgramForCausalLM (the shortcut MoE overlapping the dense blocks, models/longcat_flash.py:478-531; the n-gram embeddings, layers/n_gram_embedding.py; the zero-compute experts, :317-355) is not lowered (inference-sim/inference-sim#3178)
 longcat-flash-lite-fp8	vllm	h100	ib-400g	agg	2	16	runs			
 longcat-flash-lite-fp8	vllm	h100	ib-400g	pd	2	16	runs			
 longcat-flash-lite-fp8	vllm	h100	roce-400g	agg	2	16	runs			
@@ -3245,50 +3241,42 @@ muse-spark-open-dspark	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lowered	in
 muse-spark-open-dspark	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkDSparkModel is not lowered (inference-sim/inference-sim#2344)
 muse-spark-open-dspark	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkDSparkModel is not lowered (inference-sim/inference-sim#2344)
 muse-spark-open-dspark	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: architecture MuseSparkDSparkModel is not lowered (inference-sim/inference-sim#2344)
-nemotron-3-super-120b-a12b-bf16	sglang	b200	ib-400g	agg	4	0	runs			
-nemotron-3-super-120b-a12b-bf16	sglang	b200	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
-nemotron-3-super-120b-a12b-bf16	sglang	b200	roce-400g	agg	4	0	runs			
-nemotron-3-super-120b-a12b-bf16	sglang	b200	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+nemotron-3-super-120b-a12b-bf16	sglang	b200	ib-400g	agg	2	0	runs			
+nemotron-3-super-120b-a12b-bf16	sglang	b200	ib-400g	pd	2	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+nemotron-3-super-120b-a12b-bf16	sglang	b200	roce-400g	agg	2	0	runs			
+nemotron-3-super-120b-a12b-bf16	sglang	b200	roce-400g	pd	2	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
 nemotron-3-super-120b-a12b-bf16	sglang	b300	ib-800g	agg	2	0	runs			
 nemotron-3-super-120b-a12b-bf16	sglang	b300	ib-800g	pd	2	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
 nemotron-3-super-120b-a12b-bf16	sglang	b300	roce-800g	agg	2	0	runs			
 nemotron-3-super-120b-a12b-bf16	sglang	b300	roce-800g	pd	2	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
-nemotron-3-super-120b-a12b-bf16	sglang	gb200-nvl72	ib-400g	agg	4	0	runs			
+nemotron-3-super-120b-a12b-bf16	sglang	gb200-nvl72	ib-400g	agg	2	0	runs			
 nemotron-3-super-120b-a12b-bf16	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
-nemotron-3-super-120b-a12b-bf16	sglang	gb200-nvl72	roce-400g	agg	4	0	runs			
+nemotron-3-super-120b-a12b-bf16	sglang	gb200-nvl72	roce-400g	agg	2	0	runs			
 nemotron-3-super-120b-a12b-bf16	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
-nemotron-3-super-120b-a12b-bf16	sglang	gb300	ib-800g	agg	2	0	runs			
 nemotron-3-super-120b-a12b-bf16	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
-nemotron-3-super-120b-a12b-bf16	sglang	gb300	roce-800g	agg	2	0	runs			
 nemotron-3-super-120b-a12b-bf16	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
-nemotron-3-super-120b-a12b-bf16	sglang	h100	ib-400g	agg	8	0	runs			
-nemotron-3-super-120b-a12b-bf16	sglang	h100	ib-400g	pd	8	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
-nemotron-3-super-120b-a12b-bf16	sglang	h100	roce-400g	agg	8	0	runs			
-nemotron-3-super-120b-a12b-bf16	sglang	h100	roce-400g	pd	8	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
-nemotron-3-super-120b-a12b-bf16	sglang	h200	ib-400g	agg	4	0	runs			
-nemotron-3-super-120b-a12b-bf16	sglang	h200	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
-nemotron-3-super-120b-a12b-bf16	sglang	h200	roce-400g	agg	4	0	runs			
-nemotron-3-super-120b-a12b-bf16	sglang	h200	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
-nemotron-3-super-120b-a12b-bf16	vllm	b200	ib-400g	agg	4	16	runs			
-nemotron-3-super-120b-a12b-bf16	vllm	b200	ib-400g	pd	4	16	runs			
-nemotron-3-super-120b-a12b-bf16	vllm	b200	roce-400g	agg	4	16	runs			
-nemotron-3-super-120b-a12b-bf16	vllm	b200	roce-400g	pd	4	16	runs			
-nemotron-3-super-120b-a12b-bf16	vllm	b300	ib-800g	agg	2	16	runs			
-nemotron-3-super-120b-a12b-bf16	vllm	b300	ib-800g	pd	2	16	runs			
-nemotron-3-super-120b-a12b-bf16	vllm	b300	roce-800g	agg	2	16	runs			
-nemotron-3-super-120b-a12b-bf16	vllm	b300	roce-800g	pd	2	16	runs			
-nemotron-3-super-120b-a12b-bf16	vllm	gb200-nvl72	ib-400g	agg	4	16	runs			
-nemotron-3-super-120b-a12b-bf16	vllm	gb200-nvl72	roce-400g	agg	4	16	runs			
-nemotron-3-super-120b-a12b-bf16	vllm	gb300	ib-800g	agg	2	16	runs			
-nemotron-3-super-120b-a12b-bf16	vllm	gb300	roce-800g	agg	2	16	runs			
-nemotron-3-super-120b-a12b-bf16	vllm	h100	ib-400g	agg	8	16	runs			
-nemotron-3-super-120b-a12b-bf16	vllm	h100	ib-400g	pd	8	16	runs			
-nemotron-3-super-120b-a12b-bf16	vllm	h100	roce-400g	agg	8	16	runs			
-nemotron-3-super-120b-a12b-bf16	vllm	h100	roce-400g	pd	8	16	runs			
-nemotron-3-super-120b-a12b-bf16	vllm	h200	ib-400g	agg	4	16	runs			
-nemotron-3-super-120b-a12b-bf16	vllm	h200	ib-400g	pd	4	16	runs			
-nemotron-3-super-120b-a12b-bf16	vllm	h200	roce-400g	agg	4	16	runs			
-nemotron-3-super-120b-a12b-bf16	vllm	h200	roce-400g	pd	4	16	runs			
+nemotron-3-super-120b-a12b-bf16	sglang	h100	ib-400g	agg	4	0	runs			
+nemotron-3-super-120b-a12b-bf16	sglang	h100	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+nemotron-3-super-120b-a12b-bf16	sglang	h100	roce-400g	agg	4	0	runs			
+nemotron-3-super-120b-a12b-bf16	sglang	h100	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+nemotron-3-super-120b-a12b-bf16	sglang	h200	ib-400g	agg	2	0	runs			
+nemotron-3-super-120b-a12b-bf16	sglang	h200	ib-400g	pd	2	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+nemotron-3-super-120b-a12b-bf16	sglang	h200	roce-400g	agg	2	0	runs			
+nemotron-3-super-120b-a12b-bf16	sglang	h200	roce-400g	pd	2	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+nemotron-3-super-120b-a12b-bf16	vllm	b200	ib-400g	agg	2	16	runs			
+nemotron-3-super-120b-a12b-bf16	vllm	b200	ib-400g	pd	2	16	runs			
+nemotron-3-super-120b-a12b-bf16	vllm	b200	roce-400g	agg	2	16	runs			
+nemotron-3-super-120b-a12b-bf16	vllm	b200	roce-400g	pd	2	16	runs			
+nemotron-3-super-120b-a12b-bf16	vllm	gb200-nvl72	ib-400g	agg	2	16	runs			
+nemotron-3-super-120b-a12b-bf16	vllm	gb200-nvl72	roce-400g	agg	2	16	runs			
+nemotron-3-super-120b-a12b-bf16	vllm	h100	ib-400g	agg	4	16	runs			
+nemotron-3-super-120b-a12b-bf16	vllm	h100	ib-400g	pd	4	16	runs			
+nemotron-3-super-120b-a12b-bf16	vllm	h100	roce-400g	agg	4	16	runs			
+nemotron-3-super-120b-a12b-bf16	vllm	h100	roce-400g	pd	4	16	runs			
+nemotron-3-super-120b-a12b-bf16	vllm	h200	ib-400g	agg	2	16	runs			
+nemotron-3-super-120b-a12b-bf16	vllm	h200	ib-400g	pd	2	16	runs			
+nemotron-3-super-120b-a12b-bf16	vllm	h200	roce-400g	agg	2	16	runs			
+nemotron-3-super-120b-a12b-bf16	vllm	h200	roce-400g	pd	2	16	runs			
 nemotron-3-super-120b-a12b-fp8	sglang	b200	ib-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: a fp8 weight_dtype on nodes of a bf16 graph (the checkpoint's quantization method is not read from the graph) is not lowered (inference-sim/inference-sim#2344)
 nemotron-3-super-120b-a12b-fp8	sglang	b200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: a fp8 weight_dtype on nodes of a bf16 graph (the checkpoint's quantization method is not read from the graph) is not lowered (inference-sim/inference-sim#2344)
 nemotron-3-super-120b-a12b-fp8	sglang	b200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: a fp8 weight_dtype on nodes of a bf16 graph (the checkpoint's quantization method is not read from the graph) is not lowered (inference-sim/inference-sim#2344)
@@ -3313,20 +3301,10 @@ nemotron-3-super-120b-a12b-fp8	sglang	h200	ib-400g	agg	1	0	refused	sglang_not_lo
 nemotron-3-super-120b-a12b-fp8	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: a fp8 weight_dtype on nodes of a bf16 graph (the checkpoint's quantization method is not read from the graph) is not lowered (inference-sim/inference-sim#2344)
 nemotron-3-super-120b-a12b-fp8	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: a fp8 weight_dtype on nodes of a bf16 graph (the checkpoint's quantization method is not read from the graph) is not lowered (inference-sim/inference-sim#2344)
 nemotron-3-super-120b-a12b-fp8	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: a fp8 weight_dtype on nodes of a bf16 graph (the checkpoint's quantization method is not read from the graph) is not lowered (inference-sim/inference-sim#2344)
-nemotron-3-super-120b-a12b-fp8	vllm	b200	ib-400g	agg	2	16	runs			
-nemotron-3-super-120b-a12b-fp8	vllm	b200	ib-400g	pd	2	16	runs			
-nemotron-3-super-120b-a12b-fp8	vllm	b200	roce-400g	agg	2	16	runs			
-nemotron-3-super-120b-a12b-fp8	vllm	b200	roce-400g	pd	2	16	runs			
-nemotron-3-super-120b-a12b-fp8	vllm	gb200-nvl72	ib-400g	agg	2	16	runs			
-nemotron-3-super-120b-a12b-fp8	vllm	gb200-nvl72	roce-400g	agg	2	16	runs			
-nemotron-3-super-120b-a12b-fp8	vllm	h100	ib-400g	agg	4	16	runs			
-nemotron-3-super-120b-a12b-fp8	vllm	h100	ib-400g	pd	4	16	runs			
-nemotron-3-super-120b-a12b-fp8	vllm	h100	roce-400g	agg	4	16	runs			
-nemotron-3-super-120b-a12b-fp8	vllm	h100	roce-400g	pd	4	16	runs			
-nemotron-3-super-120b-a12b-fp8	vllm	h200	ib-400g	agg	2	16	runs			
-nemotron-3-super-120b-a12b-fp8	vllm	h200	ib-400g	pd	2	16	runs			
-nemotron-3-super-120b-a12b-fp8	vllm	h200	roce-400g	agg	2	16	runs			
-nemotron-3-super-120b-a12b-fp8	vllm	h200	roce-400g	pd	2	16	runs			
+nemotron-3-super-120b-a12b-fp8	vllm	h100	ib-400g	agg	2	16	runs			
+nemotron-3-super-120b-a12b-fp8	vllm	h100	ib-400g	pd	2	16	runs			
+nemotron-3-super-120b-a12b-fp8	vllm	h100	roce-400g	agg	2	16	runs			
+nemotron-3-super-120b-a12b-fp8	vllm	h100	roce-400g	pd	2	16	runs			
 nemotron-3-super-120b-a12b-nvfp4	sglang	b200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
 nemotron-3-super-120b-a12b-nvfp4	sglang	b200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
 nemotron-3-super-120b-a12b-nvfp4	sglang	b300	ib-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
@@ -3345,18 +3323,18 @@ nemotron-3-super-120b-a12b-nvfp4	vllm	h100	ib-400g	agg	2	16	runs
 nemotron-3-super-120b-a12b-nvfp4	vllm	h100	ib-400g	pd	2	16	runs			
 nemotron-3-super-120b-a12b-nvfp4	vllm	h100	roce-400g	agg	2	16	runs			
 nemotron-3-super-120b-a12b-nvfp4	vllm	h100	roce-400g	pd	2	16	runs			
-nemotron-3-ultra-550b-a55b-bf16	sglang	b200	ib-400g	agg	16	0	runs			
-nemotron-3-ultra-550b-a55b-bf16	sglang	b200	ib-400g	pd	16	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
-nemotron-3-ultra-550b-a55b-bf16	sglang	b200	roce-400g	agg	16	0	runs			
-nemotron-3-ultra-550b-a55b-bf16	sglang	b200	roce-400g	pd	16	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+nemotron-3-ultra-550b-a55b-bf16	sglang	b200	ib-400g	agg	8	0	runs			
+nemotron-3-ultra-550b-a55b-bf16	sglang	b200	ib-400g	pd	8	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+nemotron-3-ultra-550b-a55b-bf16	sglang	b200	roce-400g	agg	8	0	runs			
+nemotron-3-ultra-550b-a55b-bf16	sglang	b200	roce-400g	pd	8	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
 nemotron-3-ultra-550b-a55b-bf16	sglang	b300	ib-800g	agg	8	0	runs			
 nemotron-3-ultra-550b-a55b-bf16	sglang	b300	ib-800g	pd	8	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
 nemotron-3-ultra-550b-a55b-bf16	sglang	b300	roce-800g	agg	8	0	runs			
 nemotron-3-ultra-550b-a55b-bf16	sglang	b300	roce-800g	pd	8	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
-nemotron-3-ultra-550b-a55b-bf16	sglang	gb200-nvl72	ib-400g	agg	16	0	runs			
-nemotron-3-ultra-550b-a55b-bf16	sglang	gb200-nvl72	ib-400g	pd	16	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
-nemotron-3-ultra-550b-a55b-bf16	sglang	gb200-nvl72	roce-400g	agg	16	0	runs			
-nemotron-3-ultra-550b-a55b-bf16	sglang	gb200-nvl72	roce-400g	pd	16	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+nemotron-3-ultra-550b-a55b-bf16	sglang	gb200-nvl72	ib-400g	agg	8	0	runs			
+nemotron-3-ultra-550b-a55b-bf16	sglang	gb200-nvl72	ib-400g	pd	8	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+nemotron-3-ultra-550b-a55b-bf16	sglang	gb200-nvl72	roce-400g	agg	8	0	runs			
+nemotron-3-ultra-550b-a55b-bf16	sglang	gb200-nvl72	roce-400g	pd	8	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
 nemotron-3-ultra-550b-a55b-bf16	sglang	gb300	ib-800g	agg	8	0	runs			
 nemotron-3-ultra-550b-a55b-bf16	sglang	gb300	ib-800g	pd	8	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
 nemotron-3-ultra-550b-a55b-bf16	sglang	gb300	roce-800g	agg	8	0	runs			
@@ -3369,26 +3347,26 @@ nemotron-3-ultra-550b-a55b-bf16	sglang	h200	ib-400g	agg	16	0	runs
 nemotron-3-ultra-550b-a55b-bf16	sglang	h200	ib-400g	pd	16	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
 nemotron-3-ultra-550b-a55b-bf16	sglang	h200	roce-400g	agg	16	0	runs			
 nemotron-3-ultra-550b-a55b-bf16	sglang	h200	roce-400g	pd	16	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
-nemotron-3-ultra-550b-a55b-bf16	vllm	b200	ib-400g	agg	16	16	runs			
-nemotron-3-ultra-550b-a55b-bf16	vllm	b200	ib-400g	pd	16	16	runs			
-nemotron-3-ultra-550b-a55b-bf16	vllm	b200	roce-400g	agg	16	16	runs			
-nemotron-3-ultra-550b-a55b-bf16	vllm	b200	roce-400g	pd	16	16	runs			
+nemotron-3-ultra-550b-a55b-bf16	vllm	b200	ib-400g	agg	8	16	runs			
+nemotron-3-ultra-550b-a55b-bf16	vllm	b200	ib-400g	pd	8	16	runs			
+nemotron-3-ultra-550b-a55b-bf16	vllm	b200	roce-400g	agg	8	16	runs			
+nemotron-3-ultra-550b-a55b-bf16	vllm	b200	roce-400g	pd	8	16	runs			
 nemotron-3-ultra-550b-a55b-bf16	vllm	b300	ib-800g	agg	8	16	runs			
 nemotron-3-ultra-550b-a55b-bf16	vllm	b300	ib-800g	pd	8	16	runs			
 nemotron-3-ultra-550b-a55b-bf16	vllm	b300	roce-800g	agg	8	16	runs			
 nemotron-3-ultra-550b-a55b-bf16	vllm	b300	roce-800g	pd	8	16	runs			
-nemotron-3-ultra-550b-a55b-bf16	vllm	gb200-nvl72	ib-400g	agg	16	16	runs			
-nemotron-3-ultra-550b-a55b-bf16	vllm	gb200-nvl72	ib-400g	pd	16	16	runs			
-nemotron-3-ultra-550b-a55b-bf16	vllm	gb200-nvl72	roce-400g	agg	16	16	runs			
-nemotron-3-ultra-550b-a55b-bf16	vllm	gb200-nvl72	roce-400g	pd	16	16	runs			
+nemotron-3-ultra-550b-a55b-bf16	vllm	gb200-nvl72	ib-400g	agg	8	16	runs			
+nemotron-3-ultra-550b-a55b-bf16	vllm	gb200-nvl72	ib-400g	pd	8	16	runs			
+nemotron-3-ultra-550b-a55b-bf16	vllm	gb200-nvl72	roce-400g	agg	8	16	runs			
+nemotron-3-ultra-550b-a55b-bf16	vllm	gb200-nvl72	roce-400g	pd	8	16	runs			
 nemotron-3-ultra-550b-a55b-bf16	vllm	gb300	ib-800g	agg	8	16	runs			
 nemotron-3-ultra-550b-a55b-bf16	vllm	gb300	ib-800g	pd	8	16	runs			
 nemotron-3-ultra-550b-a55b-bf16	vllm	gb300	roce-800g	agg	8	16	runs			
 nemotron-3-ultra-550b-a55b-bf16	vllm	gb300	roce-800g	pd	8	16	runs			
-nemotron-3-ultra-550b-a55b-bf16	vllm	h100	ib-400g	agg	32	16	runs			
-nemotron-3-ultra-550b-a55b-bf16	vllm	h100	ib-400g	pd	32	16	runs			
-nemotron-3-ultra-550b-a55b-bf16	vllm	h100	roce-400g	agg	32	16	runs			
-nemotron-3-ultra-550b-a55b-bf16	vllm	h100	roce-400g	pd	32	16	runs			
+nemotron-3-ultra-550b-a55b-bf16	vllm	h100	ib-400g	agg	16	16	runs			
+nemotron-3-ultra-550b-a55b-bf16	vllm	h100	ib-400g	pd	16	16	runs			
+nemotron-3-ultra-550b-a55b-bf16	vllm	h100	roce-400g	agg	16	16	runs			
+nemotron-3-ultra-550b-a55b-bf16	vllm	h100	roce-400g	pd	16	16	runs			
 nemotron-3-ultra-550b-a55b-bf16	vllm	h200	ib-400g	agg	16	16	runs			
 nemotron-3-ultra-550b-a55b-bf16	vllm	h200	ib-400g	pd	16	16	runs			
 nemotron-3-ultra-550b-a55b-bf16	vllm	h200	roce-400g	agg	16	16	runs			
@@ -3417,24 +3395,22 @@ nemotron-3-ultra-550b-a55b-fp8-block	sglang	h200	ib-400g	agg	1	0	refused	sglang_
 nemotron-3-ultra-550b-a55b-fp8-block	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: a bf16 weight_dtype on nodes of a fp8 graph (the checkpoint's quantization method is not read from the graph) is not lowered (inference-sim/inference-sim#2344)
 nemotron-3-ultra-550b-a55b-fp8-block	sglang	h200	roce-400g	agg	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: a bf16 weight_dtype on nodes of a fp8 graph (the checkpoint's quantization method is not read from the graph) is not lowered (inference-sim/inference-sim#2344)
 nemotron-3-ultra-550b-a55b-fp8-block	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2344	pool 0: a bf16 weight_dtype on nodes of a fp8 graph (the checkpoint's quantization method is not read from the graph) is not lowered (inference-sim/inference-sim#2344)
-nemotron-3-ultra-550b-a55b-fp8-block	vllm	b200	ib-400g	agg	8	16	runs			
-nemotron-3-ultra-550b-a55b-fp8-block	vllm	b200	ib-400g	pd	8	16	runs			
-nemotron-3-ultra-550b-a55b-fp8-block	vllm	b200	roce-400g	agg	8	16	runs			
-nemotron-3-ultra-550b-a55b-fp8-block	vllm	b200	roce-400g	pd	8	16	runs			
+nemotron-3-ultra-550b-a55b-fp8-block	vllm	b200	ib-400g	agg	4	16	runs			
+nemotron-3-ultra-550b-a55b-fp8-block	vllm	b200	ib-400g	pd	4	16	runs			
+nemotron-3-ultra-550b-a55b-fp8-block	vllm	b200	roce-400g	agg	4	16	runs			
+nemotron-3-ultra-550b-a55b-fp8-block	vllm	b200	roce-400g	pd	4	16	runs			
 nemotron-3-ultra-550b-a55b-fp8-block	vllm	b300	ib-800g	agg	4	16	runs			
 nemotron-3-ultra-550b-a55b-fp8-block	vllm	b300	ib-800g	pd	4	16	runs			
 nemotron-3-ultra-550b-a55b-fp8-block	vllm	b300	roce-800g	agg	4	16	runs			
 nemotron-3-ultra-550b-a55b-fp8-block	vllm	b300	roce-800g	pd	4	16	runs			
-nemotron-3-ultra-550b-a55b-fp8-block	vllm	gb200-nvl72	ib-400g	agg	8	16	runs			
-nemotron-3-ultra-550b-a55b-fp8-block	vllm	gb200-nvl72	ib-400g	pd	8	16	runs			
-nemotron-3-ultra-550b-a55b-fp8-block	vllm	gb200-nvl72	roce-400g	agg	8	16	runs			
-nemotron-3-ultra-550b-a55b-fp8-block	vllm	gb200-nvl72	roce-400g	pd	8	16	runs			
+nemotron-3-ultra-550b-a55b-fp8-block	vllm	gb200-nvl72	ib-400g	agg	4	16	runs			
+nemotron-3-ultra-550b-a55b-fp8-block	vllm	gb200-nvl72	roce-400g	agg	4	16	runs			
 nemotron-3-ultra-550b-a55b-fp8-block	vllm	gb300	ib-800g	agg	4	16	runs			
 nemotron-3-ultra-550b-a55b-fp8-block	vllm	gb300	roce-800g	agg	4	16	runs			
-nemotron-3-ultra-550b-a55b-fp8-block	vllm	h100	ib-400g	agg	16	16	runs			
-nemotron-3-ultra-550b-a55b-fp8-block	vllm	h100	ib-400g	pd	16	16	runs			
-nemotron-3-ultra-550b-a55b-fp8-block	vllm	h100	roce-400g	agg	16	16	runs			
-nemotron-3-ultra-550b-a55b-fp8-block	vllm	h100	roce-400g	pd	16	16	runs			
+nemotron-3-ultra-550b-a55b-fp8-block	vllm	h100	ib-400g	agg	8	16	runs			
+nemotron-3-ultra-550b-a55b-fp8-block	vllm	h100	ib-400g	pd	8	16	runs			
+nemotron-3-ultra-550b-a55b-fp8-block	vllm	h100	roce-400g	agg	8	16	runs			
+nemotron-3-ultra-550b-a55b-fp8-block	vllm	h100	roce-400g	pd	8	16	runs			
 nemotron-3-ultra-550b-a55b-fp8-block	vllm	h200	ib-400g	agg	8	16	runs			
 nemotron-3-ultra-550b-a55b-fp8-block	vllm	h200	ib-400g	pd	8	16	runs			
 nemotron-3-ultra-550b-a55b-fp8-block	vllm	h200	roce-400g	agg	8	16	runs			
@@ -3463,16 +3439,16 @@ nemotron-3-ultra-550b-a55b-nvfp4	sglang	h200	ib-400g	agg	4	0	runs
 nemotron-3-ultra-550b-a55b-nvfp4	sglang	h200	ib-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
 nemotron-3-ultra-550b-a55b-nvfp4	sglang	h200	roce-400g	agg	4	0	runs			
 nemotron-3-ultra-550b-a55b-nvfp4	sglang	h200	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
-nemotron-3-ultra-550b-a55b-nvfp4	vllm	b200	ib-400g	agg	4	16	runs			
-nemotron-3-ultra-550b-a55b-nvfp4	vllm	b200	ib-400g	pd	4	16	runs			
-nemotron-3-ultra-550b-a55b-nvfp4	vllm	b200	roce-400g	agg	4	16	runs			
-nemotron-3-ultra-550b-a55b-nvfp4	vllm	b200	roce-400g	pd	4	16	runs			
+nemotron-3-ultra-550b-a55b-nvfp4	vllm	b200	ib-400g	agg	2	16	runs			
+nemotron-3-ultra-550b-a55b-nvfp4	vllm	b200	ib-400g	pd	2	16	runs			
+nemotron-3-ultra-550b-a55b-nvfp4	vllm	b200	roce-400g	agg	2	16	runs			
+nemotron-3-ultra-550b-a55b-nvfp4	vllm	b200	roce-400g	pd	2	16	runs			
 nemotron-3-ultra-550b-a55b-nvfp4	vllm	b300	ib-800g	agg	2	16	runs			
 nemotron-3-ultra-550b-a55b-nvfp4	vllm	b300	ib-800g	pd	2	16	runs			
 nemotron-3-ultra-550b-a55b-nvfp4	vllm	b300	roce-800g	agg	2	16	runs			
 nemotron-3-ultra-550b-a55b-nvfp4	vllm	b300	roce-800g	pd	2	16	runs			
-nemotron-3-ultra-550b-a55b-nvfp4	vllm	gb200-nvl72	ib-400g	agg	4	16	runs			
-nemotron-3-ultra-550b-a55b-nvfp4	vllm	gb200-nvl72	roce-400g	agg	4	16	runs			
+nemotron-3-ultra-550b-a55b-nvfp4	vllm	gb200-nvl72	ib-400g	agg	2	16	runs			
+nemotron-3-ultra-550b-a55b-nvfp4	vllm	gb200-nvl72	roce-400g	agg	2	16	runs			
 nemotron-3-ultra-550b-a55b-nvfp4	vllm	gb300	ib-800g	agg	2	16	runs			
 nemotron-3-ultra-550b-a55b-nvfp4	vllm	gb300	roce-800g	agg	2	16	runs			
 nemotron-3-ultra-550b-a55b-nvfp4	vllm	h100	ib-400g	agg	8	16	runs			
@@ -3491,16 +3467,10 @@ nemotron-3.5-lightning-30b-a3b-bf16	sglang	gb200-nvl72	ib-400g	pd	4	0	refused	sg
 nemotron-3.5-lightning-30b-a3b-bf16	sglang	gb200-nvl72	roce-400g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
 nemotron-3.5-lightning-30b-a3b-bf16	sglang	gb300	ib-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
 nemotron-3.5-lightning-30b-a3b-bf16	sglang	gb300	roce-800g	pd	4	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
-nemotron-3.5-lightning-30b-a3b-bf16	sglang	h100	ib-400g	agg	2	0	runs			
-nemotron-3.5-lightning-30b-a3b-bf16	sglang	h100	ib-400g	pd	2	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
-nemotron-3.5-lightning-30b-a3b-bf16	sglang	h100	roce-400g	agg	2	0	runs			
-nemotron-3.5-lightning-30b-a3b-bf16	sglang	h100	roce-400g	pd	2	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+nemotron-3.5-lightning-30b-a3b-bf16	sglang	h100	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
+nemotron-3.5-lightning-30b-a3b-bf16	sglang	h100	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
 nemotron-3.5-lightning-30b-a3b-bf16	sglang	h200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
 nemotron-3.5-lightning-30b-a3b-bf16	sglang	h200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
-nemotron-3.5-lightning-30b-a3b-bf16	vllm	h100	ib-400g	agg	2	16	runs			
-nemotron-3.5-lightning-30b-a3b-bf16	vllm	h100	ib-400g	pd	2	16	runs			
-nemotron-3.5-lightning-30b-a3b-bf16	vllm	h100	roce-400g	agg	2	16	runs			
-nemotron-3.5-lightning-30b-a3b-bf16	vllm	h100	roce-400g	pd	2	16	runs			
 nemotron-3.5-lightning-30b-a3b-nvfp4	sglang	b200	ib-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
 nemotron-3.5-lightning-30b-a3b-nvfp4	sglang	b200	roce-400g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
 nemotron-3.5-lightning-30b-a3b-nvfp4	sglang	b300	ib-800g	pd	1	0	refused	sglang_not_lowered	inference-sim/inference-sim#2805	engine sglang 1.0.0+c4af57ff93f3: refused: sched: a hybrid recurrent model on a P/D node is not modelled (inference-sim/inference-sim#2805)
