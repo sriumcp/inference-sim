@@ -13,6 +13,7 @@ package cmd
 // (TestScore_InProcessRunsAreIndependentOfOrder), so the score is byte-identical at any --jobs.
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -79,9 +80,15 @@ func cellFieldList(c *scoreCell, dir string) (fields.FieldList, error) {
 	}
 	// The engine is built from a scenario: the cell's own deployment with every setting and no
 	// env (an env var the engine does not model is refused at load), else the bare deployment
-	// (run_e2e.py prepare's two trials). The list is the same for every scenario of the engine.
-	var first error
-	for _, settings := range []map[string]any{c.flatSettings(), nil} {
+	// (run_e2e.py prepare's two trials), else the bare deployment given nearly all the GPU's memory,
+	// for a model the engine's own default leaves no room for. The list is the same for every
+	// scenario of the engine.
+	roomy := map[string]any{"mem_fraction_static": 0.99}
+	if c.Engine == "vllm" {
+		roomy = map[string]any{"gpu_memory_utilization": 0.99}
+	}
+	var errs []error
+	for _, settings := range []map[string]any{c.flatSettings(), nil, roomy} {
 		t := &translation{Engine: settings, Parallel: c.poolParallel()}
 		scn, err := c.scenarioDoc(t, "", coreStandard)
 		if err != nil {
@@ -96,11 +103,9 @@ func cellFieldList(c *scoreCell, dir string) (fields.FieldList, error) {
 			fieldLists[c.Engine] = l
 			return l, nil
 		}
-		if first == nil {
-			first = err
-		}
+		errs = append(errs, err)
 	}
-	return fields.FieldList{}, first
+	return fields.FieldList{}, errors.Join(errs...)
 }
 
 // primeFieldLists reads each engine's field list from the first cell of the whole cells file
