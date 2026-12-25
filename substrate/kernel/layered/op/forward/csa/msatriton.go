@@ -20,6 +20,17 @@ import (
 // TritonBlocks is the entry's Shape.M where Triton kernels run the attention and its index (compute capability 9.0).
 const TritonBlocks = 2
 
+// TritonScore is the entry's Shape.M where the MSA library attends and a Triton kernel scores a prefill's blocks (compute
+// capability 10.0 before indexer_msa.py).
+const TritonScore = 3
+
+// tritonScore is a prefill's index scores on the Triton kernel, hk index heads of keys of key bytes.
+func tritonScore(s *op.Shape, sp *Spans, r facts.RowID, g uint32, hk, key int64) op.Problem {
+	tiles, scored := queryTiles(s)
+	return tagged(r, dispatch.ProblemAttention, mcsa.KernelTritonScore,
+		motif.Shape{M: tiles * hk, K: scored * hk, Batch: sp.Rows * key, Groups: scoreQueryTile, Flags: g, Wide: [3]int64{cdiv(sp.Longest, keyBlock)}})
+}
+
 // The launchers' grids (common/ops at 93d8f834). A decode launch splits a row's blocks over as many CTAs as keep its grid
 // at the target, a power of two of them.
 const (
@@ -103,14 +114,13 @@ func blockTriton(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, r facts.
 	}
 	if sp.Tokens > 0 {
 		longest := cdiv(sp.Longest, keyBlock)
-		tiles, scored := queryTiles(s)
 		// A row's top-k sorts the blocks up to its own.
 		sorts := sp.Tokens
 		if longest > mcsa.TritonTopKTile {
 			sorts = blocksIn(sp.Pairs, sp.Tokens, keyBlock*mcsa.TritonTopKTile)
 		}
 		selected := sp.Long*top + blocksIn(sp.Read-sp.Long*top*keyBlock, sp.Tokens-sp.Long, keyBlock)
-		run(mcsa.KernelTritonScore, scoreQueryTile, 0, tiles*hk, scored*hk, longest, sp.Rows*key)
+		dst = append(dst, tritonScore(s, &sp, r, g, hk, key))
 		run(mcsa.KernelTritonTopK, mcsa.TritonTopKTile, 0, sp.Tokens*hk, sorts*hk, cdiv(longest, mcsa.TritonTopKTile), 0)
 		run(mcsa.KernelTritonAttend, nextPow2(hq/hk), 0, sp.Tokens*hk, selected*hk, min(longest, top), min(sp.Rows, sp.Read)*entry)
 	}

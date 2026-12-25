@@ -7,11 +7,12 @@
 The simulated TTFT is linear in the price once the host is slower than the device, so three runs of every
 setup (price 0, 500 and 1000 us) give the kernels a prefill issues and the price at which the host starts
 to show. One shift applies to every setup and one more to the multimodal ones (their admission differs).
-The input is e2e/eager_issue_inputs.csv: BLIS's simulated medians and the median InferenceX publishes for
-the same setup (cells in e2e/cells_*.yaml).
+The inputs are e2e/eager_issue_inputs.csv, BLIS's simulated medians, and a table of the median TTFT that InferenceX
+publishes for the same setups (cells in e2e/cells_*.yaml), with the columns cell and measured_ttft_ms. The published
+values are third-party data and are not in this repository.
 
-    fit_eager_issue.py <eager_issue_inputs.csv>              # the fit and its left-out errors
-    fit_eager_issue.py <eager_issue_inputs.csv> --interval   # the 95% intervals the registry's ci95 states
+    fit_eager_issue.py <eager_issue_inputs.csv> <measured.csv>              # the fit and its left-out errors
+    fit_eager_issue.py <eager_issue_inputs.csv> <measured.csv> --interval   # the 95% intervals the registry's ci95 states
 """
 import csv
 import sys
@@ -24,13 +25,14 @@ LOW = np.array([0.2, 0.5, 0.5, 30, 30, -60, -60.0])
 HIGH = np.array([2, 3, 3, 300, 300, 40, 60.0])
 
 
-def read(path):
+def read(path, published):
+    measured = {r["cell"]: float(r["measured_ttft_ms"]) for r in csv.DictReader(open(published))}
     rows = []
     for r in csv.DictReader(open(path)):
         a, b, c = (float(r[f"sim_ttft_ms_price_{p}"]) for p in (0, 500, 1000))
         kernels = (c - b) / 500  # ms per us of price
         if kernels > 0.001:
-            rows.append((r["hardware"], r["model"].startswith("qwen3.5"), a, kernels, 1000 - (c - a) / kernels, float(r["measured_ttft_ms"])))
+            rows.append((r["hardware"], r["model"].startswith("qwen3.5"), a, kernels, 1000 - (c - a) / kernels, measured[r["cell"]]))
     return rows
 
 
@@ -67,7 +69,7 @@ def error(z, rows):
 
 
 def main():
-    rows = read(sys.argv[1])
+    rows = read(sys.argv[1], sys.argv[2])
     if "--interval" in sys.argv:
         for name, (low, high) in intervals(rows).items():
             print(f"{name}: [{low:.1f}, {high:.1f}]")

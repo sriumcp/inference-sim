@@ -971,3 +971,23 @@ kernel; the release calls FlashInfer's CUTLASS kernel with its default, untuned 
 
 **Frozen.** The predictions were computed over the day by several builds, as missing kernels were lowered from source: db78ea2b, dd80e7f1 and the two after it, each with its own hash in FREEZE_R5_W.json. The final commit, c053fe547, gives the
 same prediction as the frozen files on all 71 setups of a sample with one setup for each model, GPU, engine, release and drafter. The scripts were tried on random numbers in place of measured speeds.
+
+**Opened once, 2026-12-25 17:33Z, after `FREEZE_R5_W.json` was pushed (3581a773e).** 2,190 setups scored, 16 refused by Tripod and BLIS as stated above. Medians in percent, TTFT/ITL/TPOT/throughput: Tripod 14.9/10.3/9.8/12.3, BLIS
+14.9/13.0/11.2/12.6, AISimulate on its 1,266 setups 25.1/9.2/9.7/11.6 (its ITL on the 843 where the server does not group tokens; `score_w.py` prints 17.1 because it leaves that rule of the earlier sets out). On the shared setups
+Tripod has 12.3/7.7/8.8/10.0. Differences, 95% intervals in points: Tripod less BLIS [-2.4, 1.8], [-5.0, -0.5], [-3.3, 0.5], [-2.9, 2.6]; Tripod less AISimulate [-20.4, -7.9], [-4.0, 0.2], [-2.8, 0.6], [-4.0, 0.2].
+
+| Claim | Outcome |
+|---|---|
+| WW1, WW2, WW3 | held: 14.9, 10.3, 9.8 |
+| WW4 | failed: 12.3 |
+| WW5 | held on ITL only |
+| WW6 | held on TTFT only |
+| WW7 | failed: Tripod's picks break the limit 116 times in 549, BLIS's 94 |
+
+115 setups carry the name of one that an earlier set had opened; their records, dates and mostly their images differ. Without them the medians move by at most 0.2 and the same intervals exclude zero.
+
+**After opening: MiniMax-M3's preview images (code repair, nothing refitted).** Tripod's throughput was 26% too high on MiniMax-M3 on B200 and B300 and within 5% on H100 and H200. InferenceX ran images built before v0.24.0; their source was
+read from the public images. The image of 2026-06-11 runs the experts on Marlin, scores a prefill's blocks in Triton and reduces across ranks apart from the next norm; that of 2026-06-18 fuses the reduction. Both are now builds of
+their own (`minimax-m3-0611`, `minimax-m3-0618`). `blis score` had dropped the stated Marlin backend without a message. Predicted again, the 671 Blackwell setups go from 18.4/15.4/14.6/25.8 to 13.0/14.9/13.9/19.6 and all of set W to
+13.5/10.2/9.8/11.9; BLIS does not move. The second image became worse by about 5 points, and the first is now too slow with one GPU a rank: the repairs follow the code, not the residuals. Both images use a CUTLASS kernel for the 8-bit linears
+that no public table times; it keeps the price of the kernel that replaced it.
