@@ -61,15 +61,15 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 		return refuse("beyond tensor parallelism (pp %d, cp %d, ep %d, attention dp %t)", a.PpSize, a.AttnCpSize, a.EpSize, par.AttnDPEnabled)
 	case a.SpeculativeAlgorithm != nil && (dp || !chainDrafts(a, g, p)):
 		return refuse("under speculative decoding %s (the MTP drafter is lowered for an EAGLE/NEXTN chain at top-k 1 on the checkpoint's own speculator, without attention data parallelism)", *a.SpeculativeAlgorithm)
-	case dsa && major == 10 && (a.KvCacheDtype != "fp8_e4m3" || !is(a.DsaPrefillBackend, "trtllm") || !is(a.DsaDecodeBackend, "trtllm")):
-		return refuse("with sparse attention other than FlashInfer's over an fp8 cache")
-	case dsa && major == 9 && (kvFP8[a.KvCacheDtype] || !is(a.DsaPrefillBackend, "flashmla_sparse") || !is(a.DsaDecodeBackend, "fa3") || p.Graphs.Other != plan.LaunchEager):
-		return refuse("on compute capability 9 with sparse attention other than FlashMLA's prefill, eager, and FlashAttention's decode over a bf16 cache")
+	case dsa && major == 10 && !(is(a.DsaDecodeBackend, "trtllm") && (kvFP8[a.KvCacheDtype] && is(a.DsaPrefillBackend, "trtllm") || !kvFP8[a.KvCacheDtype] && is(a.DsaPrefillBackend, "flashmla_sparse"))):
+		return refuse("with sparse attention other than FlashInfer's over an fp8 cache, or FlashMLA's prefill and FlashInfer's decode over a bf16 one")
+	case dsa && major == 9 && (kvFP8[a.KvCacheDtype] || !is(a.DsaPrefillBackend, "flashmla_sparse") || !is(a.DsaDecodeBackend, "fa3")):
+		return refuse("on compute capability 9 with sparse attention other than FlashMLA's prefill and FlashAttention's decode over a bf16 cache")
 	case !dsa && !is(a.AttentionBackend, latentAttentionOf[major]):
 		return refuse("on an attention backend other than %s", latentAttentionOf[major])
 	case major == 10 && a.MoeRunnerBackend != "flashinfer_trtllm" || major == 9 && a.MoeRunnerBackend != "auto" && a.MoeRunnerBackend != "triton" || a2aBackend(a) != "none":
 		return refuse("with moe_runner_backend %s, a2a %s", a.MoeRunnerBackend, a2aBackend(a))
-	case p.Graphs.Decode != plan.LaunchGraph || p.Graphs.Other != plan.LaunchEager && p.Graphs.Other != "" && (major != 9 || p.Graphs.Other != plan.LaunchPiecewise):
+	case p.Graphs.Decode != plan.LaunchGraph || p.Graphs.Other != plan.LaunchEager && p.Graphs.Other != "" && (major != 9 && !dsa || p.Graphs.Other != plan.LaunchPiecewise):
 		return refuse("with decode graphs %s and prefill graphs %s", p.Graphs.Decode, p.Graphs.Other)
 	}
 	sm, list := "sm_100a", []forwardRow{rowFP4Linear}
@@ -90,8 +90,10 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 		}
 		if dsa {
 			f.attentionRow = rowFA3
-			list = append(list, rowFlashMLA)
 		}
+	}
+	if dsa && is(a.DsaPrefillBackend, "flashmla_sparse") {
+		list = append(list, rowFlashMLA)
 	}
 	switch a.Fp8GemmRunnerBackend {
 	case "flashinfer_trtllm":
@@ -113,6 +115,7 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 		}
 		return k
 	}
+	f.neverWhole = rel.NoWholeGLMPrefill && major == 10 && arch == "GlmMoeDsaForCausalLM"
 	kinds := map[string]*model.LayerKind{}
 	for i := range g.LayerKinds {
 		kinds[g.LayerKinds[i].ID] = &g.LayerKinds[i]
@@ -191,6 +194,7 @@ type deepseekForward struct {
 	// the experts' row with its launch sequence, and the attention's (as qwen35Forward's)
 	expertsRow, attentionRow forwardRow
 	mode, aligned            int
+	neverWhole               bool // no sparse prefill attends whole (config.Release.NoWholeGLMPrefill)
 	row                      func(forwardRow) plan.KernelImpl
 	err                      error
 	// boundary, where set, states what stands between two sub-blocks in place of the all-reduce with its norm (the
@@ -290,21 +294,26 @@ func (f *deepseekForward) layer(i int, kind *model.LayerKind) error {
 	}
 	if sparse {
 		wq, ix := gemm("index_wq_b"), nodeOf(kind, model.Op("Attention"), "block_index_scores")
-		if wq == nil || ix == nil || att.IndexTopK <= 0 {
+		if (wq == nil) != (ix == nil) || att.IndexTopK <= 0 {
 			return fmt.Errorf("layer 6 (engine lowering): layer kind %q lacks its indexer", kind.ID)
 		}
-		r, format, err := f.linear(wq)
-		if err != nil {
-			return err
-		}
-		if wq.WeightDType == model.DTypeBF16 || format == nvfp4Format { // the indexer is outside the checkpoint's 4-bit layers
-			r, format = rowDeepGEMM, bf16Format
-		}
-		index := f.entry(i, plan.RoleDSAIndexer, r, plan.PrimitiveShape{Heads: ix.NumQHeads, HeadDim: ix.HeadDim, KVHeads: ix.CompressRatio, M: att.IndexTopK, N: ql, K: f.H, Format: format}, false)
-		if f.rel.SplitIndexScale {
-			index.Shape.Window = 1
+		if ix != nil { // a layer without an indexer reads the rows the last one chose (skip_topk, models/deepseek_v2.py)
+			r, format, err := f.linear(wq)
+			if err != nil {
+				return err
+			}
+			if wq.WeightDType == model.DTypeBF16 || format == nvfp4Format { // the indexer is outside the checkpoint's 4-bit layers
+				r, format = rowDeepGEMM, bf16Format
+			}
+			index := f.entry(i, plan.RoleDSAIndexer, r, plan.PrimitiveShape{Heads: ix.NumQHeads, HeadDim: ix.HeadDim, KVHeads: ix.CompressRatio, M: att.IndexTopK, N: ql, K: f.H, Format: format}, false)
+			if f.rel.SplitIndexScale {
+				index.Shape.Window = 1
+			}
 		}
 		role, attn.Window = plan.RoleDSAAttention, att.IndexTopK
+		if f.neverWhole {
+			attn.Format = units.QuantFormat{} // no kv_b_proj stated: no prefill expands the cache and attends whole
+		}
 	}
 	f.entry(i, role, f.attentionRow, attn, false)
 	if err := linear(o, f.H, o.K/f.attnTP); err != nil {

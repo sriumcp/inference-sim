@@ -29,13 +29,21 @@ type kRow struct {
 	t                    float64
 }
 
+// cacheDtype is the measured rows' cache type: bf16, or fp8 with BLIS_FA3_CACHE=fp8.
+func cacheDtype() plan.Dtype {
+	if os.Getenv("BLIS_FA3_CACHE") == "fp8" {
+		return plan.DtypeFP8
+	}
+	return plan.DtypeBF16
+}
+
 // priceFA3Decode is the layered core's device price at θ of one FA3 decode call, as the forward's
 // attention role lowers it (Layer 5), the FA3 rule chooses it (Layer 4) and the motif builds it
 // (Layer 3): main kernel, combine and bookkeeping launches. The measured rows also time the KV
 // write and the collector's launch floor, which this omits, so short-context rows read low.
 func priceFA3Decode(t testing.TB, r kRow, th *theta.Theta, env *motif.Env) (float64, facts.Instance) {
 	l := plan.LoweredLayer{Role: plan.RoleAttention, KernelImpl: row, Shape: plan.PrimitiveShape{
-		Heads: r.hq, KVHeads: r.hkv, HeadDim: r.d, Window: r.w, Dtype: plan.DtypeBF16}}
+		Heads: r.hq, KVHeads: r.hkv, HeadDim: r.d, Window: r.w, Dtype: cacheDtype()}}
 	p := &plan.PoolPlan{Forward: []plan.LoweredLayer{l}, Graphs: plan.GraphPolicy{Ceiling: 1024}}
 	o, err := forward.New(p)
 	if err != nil {

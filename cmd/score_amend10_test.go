@@ -254,3 +254,17 @@ func TestScore_KimiLayerFollowsTheRunRelease(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN a Llama 3 cell WHEN its release is v0.16.0 or before THEN the scenario names the layer whose all-reduce is apart from
+// the normalization, and a later release names none.
+func TestScore_LlamaLayerFollowsTheRunRelease(t *testing.T) {
+	for version, want := range map[string]string{"0.10.2": "llama-v0.16", "0.16.0": "llama-v0.16", "0.17.0": ""} {
+		c := a1Cell(nil)
+		c.Model, c.Version, c.Hardware = "llama-3.3-70b-instruct-fp8", version, "h200"
+		tr := &translation{Engine: map[string]any{}}
+		c.kimiK2BuildEntry(tr)
+		if build, _ := tr.Engine["vllm_build"].(string); build != want {
+			t.Errorf("v%s: build %q, want %q", version, build, want)
+		}
+	}
+}

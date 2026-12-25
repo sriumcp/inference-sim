@@ -1,7 +1,7 @@
 // Original to blis. EXPERIMENTAL (DESIGN_R4 §2, Layer 3). Ports round 3's FA3 launches
 // (breadth/lower_attention.py fa3_main_and_tail, fa_core, fa3_combine and tiny; step/recipes/
 // vllm-0.35.0.py fa3_rows_launches; 88021c79a), as the vLLM engine's step-IR evaluator (expstep fa3.go) states
-// them in closed form, for the bf16 cache. The kernel choice (tile, split, pack, causal or local
+// them in closed form, for a bf16 cache; the fp8 cache's kernel is read from its source. The kernel choice (tile, split, pack, causal or local
 // mask, TMA, overlap, AOT scheduling) is Layer 4's: it arrives in the facts.Instance.
 
 package motifs
@@ -78,8 +78,8 @@ func FA3(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, 
 	if b <= 0 || sq <= 0 || sk <= 0 || d <= 0 || hkv <= 0 || hq%hkv != 0 {
 		return dst, fmt.Errorf("fa3: rows %d, queries %d, keys %d, head dim %d, heads %d/%d", b, sq, sk, d, hq, hkv)
 	}
-	if elem != 2 {
-		return dst, fmt.Errorf("fa3: a %d-byte cache (the fp8 two-level accumulation and its spills are not ported)", elem)
+	if elem != 1 && elem != 2 {
+		return dst, fmt.Errorf("fa3: a %d-byte cache", elem)
 	}
 	BM, BN, splits := int64(inst.Tile[0]), int64(inst.Tile[1]), max(int64(inst.Split), 1)
 	if BM <= 0 || BN <= 0 {
@@ -143,7 +143,16 @@ func FA3(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, 
 	l2 := max(qb*splits+iters*BN*2*d*kvElem+ob, hbm)
 	m := motif.NewWork()
 	m.Grid, m.Occ, m.Units = float64(min(units, slots)), 1, float64(units)
-	m.TCBF16 = float64(4*BM*BN*dm) * itMean
+	if tc := float64(4*BM*BN*dm) * itMean; elem == 1 {
+		// Both products run on fp8 operands. The probabilities are permuted in place after the softmax
+		// (permute_Cregs_fp8, one move per score) and each value tile is transposed as it loads (LDSM.T and STSM over 32-bit
+		// words), because a row-major V does not fit the fp8 instruction (hopper/mainloop_fwd_sm90_tma_gmma_ws.hpp:186-,
+		// 1289,1340@8bfb5666).
+		m.TCFP8 = tc
+		perCC += float64(BM*BN + BN*dm/2)
+	} else {
+		m.TCBF16 = tc
+	}
 	m.CC, m.SFU, m.Skew = perCC*itMean, perSFU*itMean, skew
 	m.HBM, m.L2, m.ILP, m.Graph = float64(hbm), float64(l2), ilp, gr
 	if nontma {

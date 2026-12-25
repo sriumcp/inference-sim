@@ -131,6 +131,11 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		if layer, err = gemma4Layer(tp, p.Cache.ElementBytes); err != nil {
 			return err
 		}
+	case "LlamaForCausalLM":
+		if err := llamaForward(p, g); err != nil {
+			return nil // unquantized weights or a bf16 cache: not lowered yet, and the layered core refuses the pool naming Layer 6
+		}
+		layer = llamaLayer(p.Graphs)
 	case "DeepseekV4ForCausalLM":
 		layer = dsv4Layer
 	case "KimiK25ForConditionalGeneration":

@@ -24,6 +24,8 @@ func TestScore_SGLangGraphFlagsFollowTheRunsRelease(t *testing.T) {
 		{"multimodal model from v0.5.16", "0.5.19", "qwen3.5-397b-a17b-fp8", nil, nil},
 		{"latent attention keeps the graph", "0.5.12", "deepseek-r1-0528", nil, nil},
 		{"text model", "0.5.14", "glm-5", nil, nil},
+		{"text model on the release's list without the graph", "0.5.12", "glm-5-nvfp4", nil, "disabled"},
+		{"a later model of the family", "0.5.12", "glm-5.3-flash", nil, nil},
 		{"stated by the run", "0.5.14", "qwen3.5-397b-a17b", []runFact{{Key: field, Value: "tc_piecewise"}}, "tc_piecewise"},
 	} {
 		cell := &scoreCell{Version: c.version, Model: c.model}

@@ -11,7 +11,8 @@ import (
 // values (a decode step's gap is shared by every request in the batch), so the multiset is kept
 // as counts over [lo, lo+len(counts)) when the values are non-negative, with the few entries at or
 // past lo+1<<20 (a preemption's or a stall's gap) kept apart as a sorted tail, over; negative
-// values take a sorted slice of every entry (the old path, entry for entry). Every tail entry is
+// values, and entries few for their span, take a sorted slice of every entry (the old path, entry
+// for entry). Every tail entry is
 // above every counted one, so counts then over is the ascending order.
 //
 // Mean is exact: CalculateMean adds float64(v) in ascending order; with non-negative integer
@@ -27,6 +28,11 @@ type latencyDist struct {
 }
 
 const latencyDistMaxSpan = 1 << 20
+
+// latencyDistSparse is the span, in microseconds per entry, past which a multiset is sorted instead:
+// a few thousand first-token times spread over seconds take less work to sort than a count for
+// every microsecond between them takes to clear and scan.
+const latencyDistSparse = 64
 
 // latencyDistOf builds the multiset of the entries that pieces yields (it calls pieces twice,
 // with the same pieces both times).
@@ -46,7 +52,7 @@ func latencyDistOf(pieces func(emit func([]int64))) latencyDist {
 	if d.n == 0 {
 		return d
 	}
-	if lo < 0 {
+	if hi-lo >= latencyDistSparse && (hi-lo)/latencyDistSparse > int64(d.n) || lo < 0 {
 		d.sorted = make([]int64, 0, d.n)
 		pieces(func(p []int64) { d.sorted = append(d.sorted, p...) })
 		sortInt64s(d.sorted)

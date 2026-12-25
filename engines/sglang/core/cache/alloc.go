@@ -184,8 +184,11 @@ type PagedAllocator struct {
 	size, pageSize, numPages int
 	needSort                 bool
 	kv                       KVPool
-	// free is page ids, not slots.
+	// free is page ids, not slots: the tail of buf. Pages leave its front and released pages return
+	// there, so a release writes over the pages taken since (releasePages); nothing else holds a
+	// part of buf.
 	free []int64
+	buf  []int64
 	// staged holds freed pages while needSort is set (paged.py:402-404).
 	staged    [][]int64
 	numStaged int
@@ -216,6 +219,7 @@ func (a *PagedAllocator) Clear() {
 	for i := range a.free {
 		a.free[i] = int64(i + 1)
 	}
+	a.buf = a.free
 	a.grouping, a.group, a.pageGroup = false, nil, nil
 	a.staged, a.numStaged = nil, 0
 }
@@ -234,7 +238,7 @@ func (a *PagedAllocator) mergeAndSortFree() {
 	}
 	all := slices.Concat(append([][]int64{a.free}, a.staged...)...)
 	slices.Sort(all)
-	a.free = all
+	a.free, a.buf = all, all
 	a.staged, a.numStaged = nil, 0
 }
 
@@ -434,7 +438,16 @@ func (a *PagedAllocator) releasePages(pages []int64) {
 		a.numStaged += len(pages)
 		return
 	}
-	a.free = slices.Concat(pages, a.free)
+	head := len(a.buf) - len(a.free) - len(pages)
+	if head < 0 {
+		// No room in front: move the list to the end of a larger buffer.
+		head = len(a.free)/4 + len(pages)
+		buf := make([]int64, head+len(pages)+len(a.free))
+		copy(buf[head+len(pages):], a.free)
+		a.buf = buf
+	}
+	copy(a.buf[head:], pages)
+	a.free = a.buf[head:]
 }
 
 // FreeSegments is base.py:283-290@297e54fd.

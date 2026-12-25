@@ -183,14 +183,15 @@ func New(p *plan.PoolPlan) (*Lowerer, error) {
 // two entries apart.
 func (o *Lowerer) classifyTokens() {
 	o.tokenClass = map[*plan.LoweredLayer]int{}
-	var reps []plan.LoweredLayer
+	var reps []*plan.LoweredLayer
 	var gathers []gather
 	for _, ls := range [][]plan.LoweredLayer{o.Plan.Forward, o.Plan.DraftLayers} {
 		for i := range ls {
-			e, g := ls[i], o.gathered[&ls[i]]
+			e, g := new(plan.LoweredLayer), o.gathered[&ls[i]]
+			*e = ls[i]
 			e.Layer, e.Stage, e.Join, g.layer = 0, 0, false, 0
 			at := 0
-			for at < len(reps) && (gathers[at] != g || !reflect.DeepEqual(reps[at], e)) {
+			for at < len(reps) && (gathers[at] != g || reps[at].KernelImpl != e.KernelImpl || !reflect.DeepEqual(reps[at], e)) {
 				at++
 			}
 			if at == len(reps) {

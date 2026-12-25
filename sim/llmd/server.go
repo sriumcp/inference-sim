@@ -33,6 +33,8 @@ type modelServers struct {
 	// rendered caches each instance's Prometheus text by the publication it was rendered from: the
 	// time and the sequence number of every rank's published state (DEV-4).
 	rendered map[cluster.InstanceID]renderedMetrics
+	// pages counts the metrics pages served (tests read it).
+	pages int
 }
 
 type renderedMetrics struct {
@@ -46,6 +48,7 @@ func (m *modelServers) serve(r *http.Request) (*http.Response, error) {
 	}
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/metrics":
+		m.pages++
 		inst := m.g.instanceAt(r.URL.Host)
 		if m.g.observe != nil {
 			m.g.observe("scrape", r.URL.Host)

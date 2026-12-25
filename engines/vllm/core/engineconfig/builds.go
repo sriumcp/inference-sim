@@ -56,6 +56,8 @@ const (
 	BuildGptOssV016    = "gpt-oss-v0.16"
 	BuildKimiK2v016    = "kimi-k2-v0.16"
 	BuildMiniMaxM2v016 = "minimax-m2-v0.16"
+	// BuildLlamaV016 is the pin with Llama's layer of v0.16.0 and before, whose all-reduce is apart from the norm for the same reason.
+	BuildLlamaV016 = "llama-v0.16"
 	// BuildMiniMaxM2v022QK is BuildMiniMaxM2v022 launched with pass_config.fuse_minimax_qk_norm: the q/k norm is the Lamport kernel.
 	BuildMiniMaxM2v022QK = "minimax-m2-v0.22-qk"
 	// BuildMiniMaxM2v020 is BuildMiniMaxM2v022 with the TRT-LLM experts of v0.20.2 and before, whose monolithic class refuses
@@ -78,6 +80,7 @@ var builds = map[string]Build{
 	BuildTritonKernels36v021: {Head: "ad7125a431e176d4161099480a66f0169609a690"},
 	BuildMiniMaxM3v024:       {Head: "93d8f834dd8acf33eb0e2a75b2711b628cb6e226"},
 	BuildGptOssV016:          {Head: "89a77b10846fd96273cce78d86d2556ea582d26e"},
+	BuildLlamaV016:           {Head: "89a77b10846fd96273cce78d86d2556ea582d26e"},
 	BuildKimiK2v016:          {Head: "89a77b10846fd96273cce78d86d2556ea582d26e"},
 	BuildMiniMaxM2v016:       {Head: "89a77b10846fd96273cce78d86d2556ea582d26e"},
 	BuildMiniMaxM2v022QK:     {Head: "0decac0d96c42b49572498019f0a0e3600f50398"},
