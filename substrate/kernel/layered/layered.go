@@ -38,6 +38,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
@@ -678,11 +679,14 @@ func (c *Core) passShape(pass int) {
 // Other, and a step padded past the capture ceiling runs eagerly.
 func (c *Core) launchOf(b kernel.Batch, padded int) plan.Launch {
 	g := &c.in.Plan.Graphs
-	l := g.Other
+	l, ceiling := g.Other, int(g.Ceiling)
 	if c.uniform(b) {
 		l = g.Decode
+		if n := len(g.Buckets); n > 0 && g.Mode == plan.GraphByBatch { // captured by requests, each verifying the decode width
+			ceiling = max(ceiling, slices.Max(g.Buckets)*c.width)
+		}
 	}
-	if l != plan.LaunchEager && padded > int(g.Ceiling) {
+	if l != plan.LaunchEager && padded > ceiling {
 		return plan.LaunchEager
 	}
 	return l

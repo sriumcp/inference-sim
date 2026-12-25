@@ -73,7 +73,7 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 	if major == 9 {
 		sm, list = "sm_90a", nil
 	}
-	f := deepseekForward{mode: ownTokens, expertsRow: rowTRTExperts, attentionRow: rowTRTAttention, p: p, tp: tp, ep: max(a.EpSize, 1), fp8Row: rowDeepGEMM, stored: g.Global.WeightDType, H: g.Global.HiddenSize, arRow: rowJITAR, cache: plan.DtypeBF16}
+	f := deepseekForward{into: &p.Forward, mode: ownTokens, expertsRow: rowTRTExperts, attentionRow: rowTRTAttention, p: p, tp: tp, ep: max(a.EpSize, 1), fp8Row: rowDeepGEMM, stored: g.Global.WeightDType, H: g.Global.HiddenSize, arRow: rowJITAR, cache: plan.DtypeBF16}
 	if kvFP8[a.KvCacheDtype] {
 		f.cache = plan.DtypeFP8
 	}
@@ -159,6 +159,10 @@ type deepseekForward struct {
 	mode, aligned            int
 	row                      func(forwardRow) plan.KernelImpl
 	err                      error
+	// boundary, where set, states what stands between two sub-blocks in place of the all-reduce with its norm (the
+	// hyper-connections of glm5NextForward): before layer i's mixer, or (second) before its MLP
+	boundary func(i int, second bool)
+	into     *[]plan.LoweredLayer // the forward being stated: the target's, or a drafter's
 }
 
 func (f *deepseekForward) entry(layer int, role string, r forwardRow, s plan.PrimitiveShape, coll bool) *plan.LoweredLayer {
@@ -166,8 +170,17 @@ func (f *deepseekForward) entry(layer int, role string, r forwardRow, s plan.Pri
 	if coll && f.tp > 1 {
 		l.Collective = &plan.Collective{Group: f.tp}
 	}
-	f.p.Forward = append(f.p.Forward, l)
-	return &f.p.Forward[len(f.p.Forward)-1]
+	*f.into = append(*f.into, l)
+	return &(*f.into)[len(*f.into)-1]
+}
+
+// join is the boundary before layer i's mixer or MLP.
+func (f *deepseekForward) join(i int, second bool) {
+	if f.boundary != nil {
+		f.boundary(i, second)
+		return
+	}
+	f.entry(i, plan.RoleAllReduceNorm, f.arRow, plan.PrimitiveShape{N: f.H}, second || i > 0)
 }
 
 // linear is the row and format of a dense weight: its own type, or the checkpoint's where the node states none.
@@ -203,7 +216,8 @@ func (f *deepseekForward) layer(i int, kind *model.LayerKind) error {
 		qk, vd = qB.N/att.NumQHeads, o.K/att.NumQHeads // no multi-head prefill to state them for
 	}
 	nope, ql := qk-rope, qkvA.N-lat-rope
-	if lat <= 0 || rope <= 0 || nope <= 0 || vd <= 0 || ql <= 0 || att.NumQHeads%f.tp != 0 {
+	sparse := att.AttentionKind == model.AttentionSparseMLA
+	if lat <= 0 || rope < 0 || rope == 0 && !sparse || nope <= 0 || vd <= 0 || ql <= 0 || att.NumQHeads%f.tp != 0 {
 		return fmt.Errorf("layer 6 (engine lowering): layer kind %q: latent %d, rope %d, nope %d, v %d, q latent %d over %d ranks", kind.ID, lat, rope, nope, vd, ql, f.tp)
 	}
 	hl := att.NumQHeads / f.tp
@@ -214,7 +228,7 @@ func (f *deepseekForward) layer(i int, kind *model.LayerKind) error {
 		}
 		return err
 	}
-	f.entry(i, plan.RoleAllReduceNorm, f.arRow, plan.PrimitiveShape{N: f.H}, i > 0)
+	f.join(i, false)
 	if err := linear(qkvA, qkvA.N, f.H); err != nil {
 		return err
 	}
@@ -223,7 +237,13 @@ func (f *deepseekForward) layer(i int, kind *model.LayerKind) error {
 	if err := linear(qB, hl*qk, ql); err != nil {
 		return err
 	}
-	f.entry(i, plan.RoleRotary, rowJIT, plan.PrimitiveShape{Heads: hl, KVHeads: 1, HeadDim: rope}, false)
+	if sparse && f.p.Drafts.Chain == 0 { // a captured decode projects its queries on the auxiliary stream, under the indexer (AFM forward_absorb_prepare); a verify does not
+		q := &(*f.into)[len(*f.into)-1]
+		q.Stream, q.StreamMaxTokens = 1, f.decodeMax
+	}
+	if rope > 0 {
+		f.entry(i, plan.RoleRotary, rowJIT, plan.PrimitiveShape{Heads: hl, KVHeads: 1, HeadDim: rope}, false)
+	}
 	f.entry(i, plan.RoleMLAKVWrite, rowJIT, plan.PrimitiveShape{KVHeads: 1, HeadDim: lat + rope, Format: units.QuantFormat{PayloadBits: f.cache.Bits()}}, false)
 	_, expand, err := f.linear(kvB)
 	if err != nil {
@@ -234,7 +254,7 @@ func (f *deepseekForward) layer(i int, kind *model.LayerKind) error {
 	if f.p.Graphs.Other == plan.LaunchPiecewise { // a captured prefill runs absorbed, an eager one multi-head
 		role, attn.Window = plan.RoleMLAAttentionQV, max(int(f.p.Graphs.Ceiling), 1)
 	}
-	if att.AttentionKind == model.AttentionSparseMLA {
+	if sparse {
 		wq, ix := gemm("index_wq_b"), nodeOf(kind, model.Op("Attention"), "block_index_scores")
 		if wq == nil || ix == nil || att.IndexTopK <= 0 {
 			return fmt.Errorf("layer 6 (engine lowering): layer kind %q lacks its indexer", kind.ID)
@@ -246,14 +266,20 @@ func (f *deepseekForward) layer(i int, kind *model.LayerKind) error {
 		if wq.WeightDType == model.DTypeBF16 || format == nvfp4Format { // the indexer is outside the checkpoint's 4-bit layers
 			r, format = rowDeepGEMM, bf16Format
 		}
-		f.entry(i, plan.RoleDSAIndexer, r, plan.PrimitiveShape{Heads: ix.NumQHeads, HeadDim: ix.HeadDim, M: att.IndexTopK, N: ql, K: f.H, Format: format}, false)
+		f.entry(i, plan.RoleDSAIndexer, r, plan.PrimitiveShape{Heads: ix.NumQHeads, HeadDim: ix.HeadDim, KVHeads: ix.CompressRatio, M: att.IndexTopK, N: ql, K: f.H, Format: format}, false)
 		role, attn.Window = plan.RoleDSAAttention, att.IndexTopK
 	}
 	f.entry(i, role, f.attentionRow, attn, false)
 	if err := linear(o, f.H, o.K/f.tp); err != nil {
 		return err
 	}
-	f.entry(i, plan.RoleAllReduceNorm, f.arRow, plan.PrimitiveShape{N: f.H}, true)
+	return f.mlp(i, kind)
+}
+
+// mlp is the boundary after layer i's mixer and its MLP: the routed experts beside the shared one, or a dense gated MLP.
+func (f *deepseekForward) mlp(i int, kind *model.LayerKind) error {
+	gemm := func(role string) *model.Node { return nodeOf(kind, model.Op("GEMM"), role) }
+	f.join(i, true)
 	ex := nodeOf(kind, model.Op("GroupedGEMM"), "experts")
 	up, side := gemm("mlp_gate_up"), 0
 	if ex != nil {
@@ -266,7 +292,7 @@ func (f *deepseekForward) layer(i int, kind *model.LayerKind) error {
 		if d == "" {
 			d = f.stored
 		}
-		format, ok := map[model.DType]units.QuantFormat{model.DTypeFP8: fp8Block128, model.DTypeNVFP4: nvfp4Format}[d]
+		format, ok := map[model.DType]units.QuantFormat{model.DTypeBF16: bf16Format, model.DTypeFP8: fp8Block128, model.DTypeNVFP4: nvfp4Format}[d]
 		if !ok {
 			return &NotLowered{Name: fmt.Sprintf("the DeepSeek family's routed experts over %s weights on the layered core", d), Issue: issueLower}
 		}

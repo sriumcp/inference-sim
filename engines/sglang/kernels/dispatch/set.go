@@ -38,7 +38,9 @@ var (
 	// with a bf16 query it is a FlashAttention 2 kernel (determine_attention_backend, flashinfer/utils.py@v0.6.11.post1), for
 	// which there is no public timing: priced as FlashAttention 3's bf16 kernel reading the smaller cache (flashInferAttention).
 	RowFIAttention = rules.RowKey{Library: "flashinfer", Variant: "attention[jit]"}
-	RowSampling    = rules.RowKey{Library: "flashinfer", Variant: "sampling[jit]"}
+	// RowTileLang is the hyper-connections' kernels (kernels/ops/layernorm/mhc.py); every problem on it names its kernel.
+	RowTileLang = rules.RowKey{Library: "sglang", Variant: "mhc.tilelang[jit]"}
+	RowSampling = rules.RowKey{Library: "flashinfer", Variant: "sampling[jit]"}
 )
 
 // byKind is a row whose problem kind names its rule.
@@ -192,6 +194,7 @@ func Set(nccl rules.Rule) rules.Set {
 			dispatch.ProblemElementwise: kvStore,
 			dispatch.ProblemCopy:        rules.Fixed(motifs.KernelH2D),
 		}),
+		RowTileLang: tagged(rules.Fixed(motifs.KernelStream)),
 		RowSampling: byKind("sampling[jit]", map[dispatch.ProblemKind]rules.Rule{
 			dispatch.ProblemReduction: rules.Fixed(sampling.KernelTopKTopP),
 		}),

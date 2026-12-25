@@ -103,7 +103,7 @@ type geom struct{ hl, lat, nope, rope, vd, reorder int64 }
 
 func geometry(l *plan.LoweredLayer) (geom, error) {
 	g := geom{int64(l.Shape.Heads), int64(l.Shape.HeadDim), int64(l.Shape.N), int64(l.Shape.K), int64(l.Shape.M), int64(l.Shape.Window)}
-	if g.hl <= 0 || g.lat <= 0 || g.nope <= 0 || g.rope <= 0 || g.vd <= 0 || g.reorder <= 0 || l.Shape.KVHeads != 1 {
+	if g.hl <= 0 || g.lat <= 0 || g.nope <= 0 || g.rope < 0 || g.rope == 0 && l.Role != plan.RoleDSAAttention || g.vd <= 0 || g.reorder <= 0 || l.Shape.KVHeads != 1 {
 		return g, fmt.Errorf("layer 5 (operators): mla attention entry (layer %d) states heads %d, latent %d, nope %d, rope %d, v %d, reorder %d, kv heads %d",
 			l.Layer, g.hl, g.lat, g.nope, g.rope, g.vd, g.reorder, l.Shape.KVHeads)
 	}

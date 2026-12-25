@@ -42,6 +42,7 @@ var (
 const (
 	queryWidth   = 1  // the decode classifier's query width without speculation (round 3's q)
 	fusedMax     = 16 // mhc_fused_post_pre: T <= 16 runs mhc_fused_tilelang (V25 mhc/tilelang.py:326-554)
+	separateMix  = 2  // hyperConn: Shape.Heads of an engine that never launches the fused post-pre-mix
 	coopMaxRows  = 32 // cooperative_topk for <= 32 decode rows (V25 sparse_attn_indexer.py:496-646)
 	coopWide     = 8  // its cluster: 8 CTAs at <= 8 rows, else 4 (cooperative_topk.cu:94-101)
 	indexRatio   = 4  // the indexer's compressed keys: one per 4 tokens
@@ -136,6 +137,8 @@ func (g Geometry) EmitTimesRatio(ratio int64) int64 {
 // hyperConn (_mhc_post_pre): entry Shape N the hidden size, K the hc multiplier, M the sinkhorn
 // iterations, Heads 1 for the first sub-block (mhc_pre: no post-mapping), Window 1 where the next
 // RMSNorm is fused into the big fuse. Row: the TileLang mHC row; the prenorm GEMM runs on DeepGEMM's.
+//
+// separateMix (its Shape.Heads): the post-mix and the pre-mix stay two launches whatever the tokens.
 func hyperConn(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
 	h, m, it := int64(l.Shape.N), int64(l.Shape.K), int64(l.Shape.M)
 	if h <= 0 || m <= 0 || it <= 0 {
@@ -157,7 +160,7 @@ func hyperConn(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.
 	switch {
 	case l.Shape.Heads == 1:
 		dst = append(dst, prenorm)
-	case t <= fusedMax:
+	case t <= fusedMax && l.Shape.Heads != separateMix:
 		dst = append(dst, tagged(tl, dispatch.ProblemReduction, mcsa.KernelMHCFused, s))
 		fuse.Flags |= mcsa.FlagAfterFused
 	default:

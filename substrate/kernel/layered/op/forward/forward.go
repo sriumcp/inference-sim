@@ -199,7 +199,13 @@ func (o *Lowerer) DecodeBounds() ([]kernel.DecodeBound, bool) { return nil, true
 
 // Passes: one target pass, no micro-batches.
 func (o *Lowerer) Passes(c *op.Counts) (int, int) {
-	if !o.drafter || c.SkipDrafts || c.DraftRequests == 0 && c.DraftPaddedTokens == 0 && !o.firstScheduled() {
+	if !o.drafter || c.SkipDrafts {
+		return 0, 0
+	}
+	if c.DraftRequests == 0 && c.DraftPaddedTokens == 0 { // no request drafts: only a pass over the scheduled tokens runs
+		if o.firstScheduled() {
+			return min(o.Plan.Drafts.Chain, 1), 0
+		}
 		return 0, 0
 	}
 	return o.Plan.Drafts.Chain, 0

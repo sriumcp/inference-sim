@@ -182,7 +182,7 @@ func MHCBigFuse(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFac
 	w.Occ = 16
 	w.CC = float64(cc)
 	w.SFU = float64(it * m * m)
-	w.UChain = float64(it * 4)
+	w.UChain = float64(it) // a round is two warp-wide normalizations, a handful of register operations each
 	w.HBM = float64(t * (m*h*2 + h*2 + ns*(n+1)*4 + n*4))
 	w.L2 = w.HBM
 	w.Graph = motifs.Graph(&s)

@@ -2168,8 +2168,7 @@ func (k *Kernel) AdmissionOverhead(promptTokens int) time.Duration {
 	if promptTokens <= 0 {
 		return 0
 	}
-	return k.admissionPerRequest +
-		time.Duration(float64(k.admissionPerToken)*float64(promptTokens))
+	return k.AdmissionDemand(promptTokens).Total()
 }
 
 // AdmissionDemand splits AdmissionOverhead: the per-token term is the Service a request
@@ -2178,14 +2177,18 @@ func (k *Kernel) AdmissionOverhead(promptTokens int) time.Duration {
 // not tokenisation or templating (those measured 0.0153 and 0.1083 ms in all) but a latency
 // intercept of unknown origin. Treating it as a delay is an assumption: all of it as Service
 // is the bound the model had before, and none of the intercept as Service the bound here.
+//
+// Where the engine admits on the thread that launches its steps (HostPlan.AdmitsOnScheduler), the step that finishes the
+// prompt pays the per-request term (Layered.admissionStep), and the request waits out no Delay of its own.
 func (k *Kernel) AdmissionDemand(promptTokens int) kernel.HostDemand {
 	if promptTokens <= 0 {
 		return kernel.HostDemand{}
 	}
-	return kernel.HostDemand{
-		Service: time.Duration(float64(k.admissionPerToken) * float64(promptTokens)),
-		Delay:   k.admissionPerRequest,
+	d := kernel.HostDemand{Service: time.Duration(float64(k.admissionPerToken) * float64(promptTokens))}
+	if !k.low.Host.AdmitsOnScheduler {
+		d.Delay = k.admissionPerRequest
 	}
+	return d
 }
 
 // TokenizeDemand is the Service of tokenizing the given tokens, beyond what AdmissionDemand

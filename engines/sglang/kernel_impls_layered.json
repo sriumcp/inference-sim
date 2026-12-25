@@ -986,6 +986,40 @@
     },
     {
       "primitive": "elementwise",
+      "selection": "hyper-connection (mHC) pre- and post-mix kernels, TileLang JIT",
+      "library": "sglang",
+      "library_version": "c4af57ff93f301846fa1da4c31f8523c08c7510d",
+      "variant": "mhc.tilelang[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "python/sglang/kernels/ops/layernorm/mhc.py blob 189684206df2756addfc1717eca8025bfe3771f8"
+      ],
+      "code_hash": "991b5fce35c91de27e0b809ae351e6fb6c6d2e9d0561104983ae5a886d7a944e",
+      "toolkit": "tilelang==0.1.12 (python/pyproject.toml:91)",
+      "selected_by": [
+        "python/sglang/kernels/ops/layernorm/mhc.py:160@c4af57ff"
+      ]
+    },
+    {
+      "primitive": "elementwise",
+      "selection": "hyper-connection (mHC) pre- and post-mix kernels, TileLang JIT",
+      "library": "sglang",
+      "library_version": "c4af57ff93f301846fa1da4c31f8523c08c7510d",
+      "variant": "mhc.tilelang[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "python/sglang/kernels/ops/layernorm/mhc.py blob 189684206df2756addfc1717eca8025bfe3771f8"
+      ],
+      "code_hash": "ca70b8b2b7b8f63d87cd6a6fcf8d0415dd25cd4b6a6f522f54544d16635f2ea1",
+      "toolkit": "tilelang==0.1.12 (python/pyproject.toml:91)",
+      "selected_by": [
+        "python/sglang/kernels/ops/layernorm/mhc.py:160@c4af57ff"
+      ]
+    },
+    {
+      "primitive": "elementwise",
       "selection": "in-tree JIT CUDA kernels: moe_runner_backend marlin, and auto on WNA16 experts on sm90 (the Marlin MoE moe_wna16_marlin_gemm with its routing and alignment), the custom all-reduce v2, rope, fused add-RMSNorm, KV-cache store, quantization and the other ops of sglang.kernels.jit",
       "library": "sglang",
       "library_version": "c4af57ff93f301846fa1da4c31f8523c08c7510d",

@@ -97,6 +97,9 @@ var (
 
 // lowerForward states the forward of a pool that selects the layered core.
 func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *hardware.Chip) error {
+	// The scheduler process receives and prepares a prompt between two steps (run_batch follows recv_requests and
+	// process_input_requests in one loop, scheduler.py event_loop_overlap).
+	p.Host.AdmitsOnScheduler = true
 	arch := g.Global.Architecture
 	if nemotronHArchs[arch] {
 		return lowerNemotronH(p, a, g, chip)
@@ -106,6 +109,9 @@ func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *
 	}
 	if deepseekArchs[arch] {
 		return lowerDeepseek(p, a, g, chip)
+	}
+	if glm5NextArchs[arch] {
+		return lowerGlm5Next(p, a, g, chip)
 	}
 	if !kimiArchs[arch] {
 		return &NotLowered{Name: "the layered forward of " + arch, Issue: issueLower}

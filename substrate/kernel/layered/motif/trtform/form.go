@@ -65,9 +65,10 @@ var Sparse = SparseForm{Key: 21.2, HeadKey: 0.127}
 // score of the row. A row no longer than k only writes its indices.
 type TopKForm struct{ Row, Score float64 }
 
-// TopK is fitted on 1572 B200 rows of AISimulate's glm5_topk_module_perf (sglang 0.5.14, flat scores, commit 8ae6b658;
-// theta/family_bw/fit/dsa.py): median error 7.3%; a fit of its own on each chip gives 10370 to 10950 and 0.72 to 0.77.
-var TopK = TopKForm{Row: 10950, Score: 0.767}
+// TopK is fitted on 1572 B200 rows of AISimulate's glm5_topk_module_perf whose scores differ (sglang 0.5.14, score_mode
+// top_last, commit 8ae6b658; theta/family_bw/fit/dsa.py): median error 9.3%; a fit of its own on each chip gives 3250 to
+// 3520 and 0.39 to 0.42. Scores all equal (score_mode flat), which no served token has, cost 10950 and 0.767.
+var TopK = TopKForm{Row: 3440, Score: 0.415}
 
 // LatentPrefillForm is a causal attention launch at query and key head dimension 192 and value dimension 128 (a latent
 // model's prefill).

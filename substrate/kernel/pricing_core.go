@@ -68,10 +68,27 @@ func (l *Layered) AdmissionDemand(promptTokens int) kernel.HostDemand {
 	if enc, ser, ok := l.core.Admission(promptTokens); ok {
 		d.Service, d.Serial = enc, ser
 	}
-	if delay, ok := l.core.AdmissionDelay(); ok {
+	if delay, ok := l.core.AdmissionDelay(); ok && !l.low.Host.AdmitsOnScheduler {
 		d.Delay = delay
 	}
 	return d
+}
+
+// admissionStep is the admission time step b holds the scheduler for: the per-request delay, once for a step that finishes
+// a prompt, however many it finishes. Zero where admission overlaps the steps (HostPlan.AdmitsOnScheduler).
+func (l *Layered) admissionStep(b kernel.Batch) time.Duration {
+	if !l.low.Host.AdmitsOnScheduler {
+		return 0
+	}
+	for _, r := range b.Reqs {
+		if r.PromptLen > 0 && r.Computed < r.PromptLen && r.Computed+r.Scheduled >= r.PromptLen {
+			if delay, ok := l.core.AdmissionDelay(); ok {
+				return delay
+			}
+			return l.admissionPerRequest
+		}
+	}
+	return 0
 }
 
 // AdmissionOverhead is AdmissionDemand's total, so the two answers agree under either core.
@@ -172,13 +189,14 @@ func (l *Layered) StepTimeInto(b kernel.Batch, per map[kernel.Resource]time.Dura
 	return e
 }
 
-// issue adds to e the host time that issuing an uncaptured forward costs beyond the device's work (eagerIssueHost), where
-// the registry states what one kernel's issue costs the engine and the engine's forward counts no eager host work itself.
+// issue adds to e the host time a step waits for beyond the device's work: admitting a prompt on the scheduler
+// (admissionStep), and issuing an uncaptured forward (eagerIssueHost), where the registry states what one kernel's issue
+// costs the engine and the engine's forward counts no eager host work itself.
 func (l *Layered) issue(b kernel.Batch, e *kernel.StepEstimate) {
-	if l.issueEager == 0 || l.countsEagerHost {
-		return
+	issue := l.admissionStep(b)
+	if l.issueEager != 0 && !l.countsEagerHost {
+		issue += l.eagerIssueHost(l.own(b, true), e.NoOverlap)
 	}
-	issue := l.eagerIssueHost(l.own(b, true), e.NoOverlap)
 	if issue <= 0 {
 		return
 	}

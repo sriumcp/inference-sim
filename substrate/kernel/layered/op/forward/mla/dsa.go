@@ -36,11 +36,11 @@ func sparse(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Prob
 	if !l.Eager && s.Launch == plan.LaunchGraph {
 		gf = motifs.FlagGraph
 	}
-	bd, sp := int64(s.Decodes.Count), csa.SpansOf(s, g.reorder)
+	bd, mean, sp := csa.Paged(s, g.reorder)
 	t := bd + sp.Tokens
 	dst = append(dst, bmm(cb, t, g.lat, g.nope, g.hl, gf))
 	if bd > 0 {
-		ctx := min(roundEven(s.Decodes.Context, bd), g.reorder)
+		ctx := min(mean, g.reorder)
 		dst = append(dst, attn(o.Row(l), motif.Shape{Batch: bd, M: 1, K: ctx, N: g.lat, Groups: g.hl<<16 | 1, In: l.Shape.Dtype,
 			Flags: gf | mm.FlagAbsorbed | uint32(g.rope)<<mm.DimShift}))
 	}
@@ -56,12 +56,9 @@ func sparse(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Prob
 
 // sparseKey is what sparse reads of a step.
 func sparseKey(_ *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
-	bd, ctx, k := int64(s.Decodes.Count), int64(0), int64(l.Shape.Window)
-	if bd > 0 {
-		ctx = min(roundEven(s.Decodes.Context, bd), k)
-	}
-	sp := csa.SpansOf(s, k)
-	return op.ContextKey{bd, ctx, sp.Tokens, sp.Read}, true
+	k := int64(l.Shape.Window)
+	bd, ctx, sp := csa.Paged(s, k)
+	return op.ContextKey{bd, min(ctx, k), sp.Tokens, sp.Read}, true
 }
 
 func init() {

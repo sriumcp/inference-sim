@@ -33,7 +33,7 @@ func queryTiles(heads int64) int64 {
 func TRTDecode(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	hq, hk := heads(&s)
 	rope := Dim(&s)
-	if hk != 1 || hq <= 0 || s.N <= 0 || rope <= 0 || s.Batch <= 0 || s.M <= 0 || s.K <= 0 || env == nil || env.SMs <= 0 {
+	if hk != 1 || hq <= 0 || s.N <= 0 || rope < 0 || s.Batch <= 0 || s.M <= 0 || s.K <= 0 || env == nil || env.SMs <= 0 {
 		return dst, fmt.Errorf("mla trt decode: heads %d/%d, latent %d, rope %d, requests %d, queries %d, keys %d", hq, hk, s.N, rope, s.Batch, s.M, s.K)
 	}
 	f, sms := &trtform.LatentDecode, float64(env.SMs)

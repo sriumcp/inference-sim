@@ -695,6 +695,9 @@ func (d DraftPolicy) Enabled() bool { return d.Chain > 0 || d.TreeTopK > 0 || d.
 // detokenizing. The cost model prices it from host-overhead coefficients; the plan says which
 // lane applies. The zero value is the default lane.
 type HostPlan struct {
+	// AdmitsOnScheduler is whether the per-request admission time is spent on the thread that launches the steps, so it
+	// holds the running requests back; without it the wait overlaps their steps.
+	AdmitsOnScheduler bool
 	// NativeFrontend is true when request admission and detokenizing run in a compiled
 	// frontend, whose per-token cost differs from an interpreted one's.
 	NativeFrontend bool
