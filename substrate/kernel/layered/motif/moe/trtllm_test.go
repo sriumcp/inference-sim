@@ -63,3 +63,29 @@ func TestTRTTunedRunsAtTheTensorPipe(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN enough tokens to fill every 64-row tile of the 8-bit block-scaled experts
+// WHEN the same tokens are cut into 32-row tiles and into 64-row tiles
+// THEN the GEMMs' total clocks are the same: a step's time follows the rows of its tile, so the tile only sets how many
+// tokens an expert's last, partly filled tile wastes, and tokens doubled cost the clocks doubled.
+func TestTRTBlockScaledFP8CostsItsTokenRows(t *testing.T) {
+	clocks := func(tokens int64, tile uint16) (sum float64) {
+		s := motif.Shape{M: tokens, N: 1536, K: 3072, Batch: 8, Groups: 8, In: plan.DtypeFP8, Out: plan.DtypeFP8}
+		w, err := TRTLLM(facts.Instance{Tile: [3]uint16{128, tile, 256}}, s, motif.Load{}, facts.KernelFacts{}, &motif.Env{SMs: 148}, nil)
+		if err != nil || len(w) != 4 {
+			t.Fatalf("%d launches, %v", len(w), err)
+		}
+		for _, g := range w[1:3] {
+			sum += g.Clocks * g.Units
+		}
+		return sum
+	}
+	for _, c := range [][2]float64{{clocks(4096, 32), clocks(4096, 64)}, {clocks(8192, 64), 2 * clocks(4096, 64)}} {
+		if math.Abs(c[0]/c[1]-1) > 1e-9 {
+			t.Errorf("%g and %g clocks, want equal", c[0], c[1])
+		}
+	}
+	if one, full := clocks(1, 64), clocks(4096, 64); one >= full {
+		t.Errorf("one token costs %g clocks, 4096 cost %g", one, full)
+	}
+}

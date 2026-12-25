@@ -832,3 +832,9 @@ After opening; nothing here is fitted to a run.
    timing exists. An iteration's clocks and dependent loads are counted in the kernel compiled for sm_90a (`motifs.MaskedVerify`); no constant is fitted. TPOT error of the
    speculative 8-bit Qwen3.5 runs on H200, before and after: v0.5.9 -23/-21, v0.5.10 -31/-28, v0.5.11 -28/-22, v0.5.12 -24/-20, v0.5.14 -13/-11 (percent, median). The rest is unexplained.
 7. **SGLang's prefill delayer** follows the pin's rule in every release. Three DeepSeek-R1 runs at 256 users move; that v0.5.12 to v0.5.19 use the pin's rule is an assumption.
+8. **Two FP8 expert kernels, not one.** Written before any end-to-end run was priced with it. FlashInfer has one TRT-LLM experts kernel for fp8 weights with a scale per block
+   (`trtllm_fp8_block_scale_moe`: the layout of every fp8 checkpoint lowered here) and one for a scale per tensor (`trtllm_fp8_per_tensor_scale_moe`), up to three times faster. The
+   fit pooled the rows of both (their labels are `vllm_fp8moe_...` and `vllm_modeloptfp8moe_...`), and the "known gap" of amendment AA took the two groups for a choice hidden in a binary. The
+   block kernel is refitted on its own 1,269 B200 kernel rows: a step's clocks are proportional to the tile's rows, so three numbers replace five (`theta/family_bw/fit/trt_row.py`).
+   Median kernel error 15.2 -> 7.5% on B200 and, not fitted, 7.7, 8.1 and 8.2% on B300, GB200 and GB300, and 8.1 to 8.6% on SGLang's 5,076 rows of the same kernel. No end-to-end speed enters. The change is
+   kept whatever it does to the runs, since the old number described the wrong kernel. It supersedes item 4 for fp8; nvfp4 keeps the frozen numbers.
