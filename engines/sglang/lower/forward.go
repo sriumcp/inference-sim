@@ -13,10 +13,10 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/hardware"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
 	"github.com/inference-sim/inference-sim/substrate/contracts/units"
-	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/deepgemm"
 
 	blissglang "github.com/inference-sim/inference-sim/engines/sglang"
 	"github.com/inference-sim/inference-sim/engines/sglang/config"
+	"github.com/inference-sim/inference-sim/engines/sglang/kernels/dispatch"
 )
 
 // forwardRow names a launch's kernel_impls row: its primitive, library and variant.
@@ -41,6 +41,8 @@ var (
 	rowTritonMoE   = forwardRow{plan.PrimMoEGroupedGEMM, "sglang", "triton.moe[jit]"}
 	rowFIAttention = forwardRow{plan.PrimAttentionDecode, "flashinfer", "attention[jit]"}
 	rowFlashMLA    = forwardRow{plan.PrimAttentionDecode, "sgl-flash-mla", "flash_mla"}
+	rowGroupedDG   = forwardRow{plan.PrimMoEGroupedGEMM, "sgl-deep-gemm", "m_grouped_fp8_gemm[jit]"}
+	rowSparseTile  = forwardRow{plan.PrimAttentionDecode, "sglang", "dsa.tilelang[jit]"}
 	rowGather      = forwardRow{plan.PrimAllGather, "nccl", "ncclDevKernel"}
 )
 
@@ -101,7 +103,7 @@ var (
 
 // wideDeepGEMM is DeepGEMM's row as the wheel sglang-kernel 0.4.2 carried it (config.Release.WideDeepGEMM).
 func wideDeepGEMM(k plan.KernelImpl) plan.KernelImpl {
-	k.Version, k.CodeHash = deepgemm.WavesVersion, "7f271b634f62b70ebe3e580f00299f372a6ded503aaae184cf87ae8044202518" // deep_gemm_cpp.abi3.so
+	k.Version, k.CodeHash = dispatch.WideDeepGEMM, "7f271b634f62b70ebe3e580f00299f372a6ded503aaae184cf87ae8044202518" // deep_gemm_cpp.abi3.so
 	return k
 }
 

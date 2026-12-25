@@ -1,5 +1,5 @@
 // Original to blis-sglang. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2, Layer 6).
-// GLM-5.3-Flash's forward on the layered core, on compute capability 10, by code analysis of SGLang v0.5.22
+// GLM-5.3-Flash's forward on the layered core, on compute capabilities 9 and 10, by code analysis of SGLang v0.5.22
 // (python/sglang/srt/models/glm5_next.py, G5N below; models/glm5_next_nextn.py and glm4_moe_nextn.py for the drafter;
 // kernels/ops/layernorm/mhc.py; layers/attention/dsa/dsa_indexer_kpool.py; layers/attention/linear/kda_backend.py).
 
@@ -29,7 +29,7 @@ const (
 )
 
 // lowerGlm5Next states the forward of a tensor-parallel pool: Kimi delta attention on its Triton kernels (kda_backend's
-// default), sparse latent attention over the pooled index on FlashInfer's, and the DeepSeek family's MLPs, between
+// default), sparse latent attention over the pooled index on FlashInfer's kernels (on TileLang's on compute capability 9), and the DeepSeek family's MLPs, between
 // hyper-connection boundaries; the decode in a full graph and the prefill eager; an EAGLE chain on the checkpoint's drafter.
 func lowerGlm5Next(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *hardware.Chip) error {
 	arch, tp, par := g.Global.Architecture, a.TpSize, ParallelOf(a)
@@ -39,23 +39,31 @@ func lowerGlm5Next(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 	is := func(s *string, v string) bool { return s != nil && *s == v }
 	major, _ := chip.CapabilityMajor()
 	switch {
-	case major != 10:
+	case major != 10 && major != 9:
 		return refuse("on compute capability %d", major)
 	case a.PpSize > 1 || a.AttnCpSize > 1 || par.AttnDPEnabled || par.AttnTPSize != tp || a.EpSize > 1 && a.EpSize != tp:
 		return refuse("beyond tensor parallelism (pp %d, cp %d, ep %d, attention dp %t)", a.PpSize, a.AttnCpSize, a.EpSize, par.AttnDPEnabled)
 	case a.SpeculativeAlgorithm != nil && !chainDrafts(a, g, p):
 		return refuse("under speculative decoding %s (the MTP drafter is lowered for an EAGLE/NEXTN chain at top-k 1 on the checkpoint's own speculator only)", *a.SpeculativeAlgorithm)
-	case !is(a.AttentionBackend, "dsa") || a.KvCacheDtype != "fp8_e4m3" || !is(a.DsaPrefillBackend, "trtllm") || !is(a.DsaDecodeBackend, "trtllm"):
+	case major == 9 && (!is(a.AttentionBackend, "dsa") || kvFP8[a.KvCacheDtype] || !is(a.DsaPrefillBackend, "tilelang") || !is(a.DsaDecodeBackend, "tilelang")):
+		return refuse("on compute capability 9 with sparse attention other than TileLang's over a bf16 cache")
+	case major == 10 && (!is(a.AttentionBackend, "dsa") || a.KvCacheDtype != "fp8_e4m3" || !is(a.DsaPrefillBackend, "trtllm") || !is(a.DsaDecodeBackend, "trtllm")):
 		return refuse("with sparse attention other than FlashInfer's over an fp8 cache")
-	case a.MoeRunnerBackend != "flashinfer_trtllm" || a2aBackend(a) != "none":
+	case a.MoeRunnerBackend != map[int]string{9: "deep_gemm", 10: "flashinfer_trtllm"}[major] || a2aBackend(a) != "none":
 		return refuse("with moe_runner_backend %s, a2a %s", a.MoeRunnerBackend, a2aBackend(a))
 	case p.Graphs.Decode != plan.LaunchGraph || p.Graphs.Other == plan.LaunchGraph:
 		return refuse("with decode graphs %s and prefill graphs %s", p.Graphs.Decode, p.Graphs.Other)
 	}
-	const sm = "sm_100a"
+	sm, list := "sm_100a", []forwardRow{rowFP4Linear}
+	if major == 9 {
+		sm, list = "sm_90a", []forwardRow{rowFA3} // a prefill short enough attends whole
+	}
 	f := glm5NextForward{V: g.Global.VocabSize, state: plan.DtypeFP32, tracks: !a.DisableRadixCache}
 	f.deepseekForward = deepseekForward{into: &p.Forward, mode: ownTokens, expertsRow: rowTRTExperts, attentionRow: rowTRTAttention, p: p, tp: tp, attnTP: tp, ep: max(a.EpSize, 1),
 		fp8Row: rowDeepGEMM, stored: g.Global.WeightDType, H: g.Global.HiddenSize, arRow: rowJITAR, cache: plan.DtypeFP8}
+	if major == 9 {
+		f.mode, f.expertsRow, f.attentionRow, f.cache = 0, rowGroupedDG, rowSparseTile, plan.DtypeBF16
+	}
 	if b := a.FlashinferAllreduceFusionBackend; b != nil && *b == "auto" && tp > 1 {
 		f.arRow = rowARFusion
 	}
@@ -96,7 +104,7 @@ func lowerGlm5Next(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 		}
 	}
 	seen := map[plan.KernelImpl]bool{}
-	for _, r := range append([]forwardRow{rowFP4Linear, f.fp8Row, rowDeepGEMM}, auxRows...) {
+	for _, r := range append(append(list, f.fp8Row, rowDeepGEMM), auxRows...) {
 		if k := f.row(r); f.err == nil && !seen[k] {
 			seen[k] = true
 			p.ForwardRows = append(p.ForwardRows, k)

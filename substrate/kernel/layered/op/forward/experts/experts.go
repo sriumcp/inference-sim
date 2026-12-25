@@ -14,7 +14,8 @@
 //     _moe_C.routing), Marlin w13, the activation (vllm-csrc _C.act_and_mul), Marlin w2, the top-k
 //     sum and the output slice (pytorch aten);
 //   - vllm-csrc triton.moe[jit] (TritonExperts, moe_backend triton, block-FP8 weights): see triton.go;
-//   - flashinfer cutlass_fused_moe (FlashInferExperts, block-FP8 weights under expert parallelism): see ficutlass.go.
+//   - flashinfer cutlass_fused_moe (FlashInferExperts, block-FP8 weights under expert parallelism): see ficutlass.go;
+//   - sgl-deep-gemm m_grouped_fp8_gemm[jit] (SGLang's DeepGEMM experts): see deepgemm.go.
 //
 // Under expert parallelism (Shape.KVHeads the expert-parallel width, at least 2) the Marlin MXFP4
 // entry runs on the data-parallel expert group's tokens (marlinEP); the other rows refuse it.
@@ -209,7 +210,7 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 	t := max(o.Padded(c), 1)
 	g := forward.GraphFlag(l, c.Launch)
 	entry := Row{l.KernelImpl.Library, l.KernelImpl.Variant}
-	for _, r := range []Row{TRTLLM, TritonMoE, FICutlass, OAI, Marlin, Humming} {
+	for _, r := range []Row{TRTLLM, TritonMoE, FICutlass, DeepGEMM, OAI, Marlin, Humming} {
 		if o.Stands(l, r.Library, r.Variant) {
 			entry = r // an engine's own row for a launch sequence the role names (forward.Lowerer.Aliases)
 			break
@@ -222,6 +223,8 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 		return triton(o, l, c, t, k, n, h, e, g, dst)
 	case FICutlass:
 		return ficutlass(o, l, c, t, k, n, h, e, g, dst)
+	case DeepGEMM:
+		return deepGEMM(o, l, c, t, k, n, h, e, g, dst)
 	}
 	ep := int64(max(l.Shape.KVHeads, 1))
 	if ep > 1 && (Row{l.KernelImpl.Library, l.KernelImpl.Variant}) == Marlin && l.Shape.Format == MXFP4 {

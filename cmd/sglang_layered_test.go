@@ -168,16 +168,18 @@ func TestSGLangLayeredKimiPlanIsComplete(t *testing.T) {
 func TestSGLangStandardPoolStatesNoForward(t *testing.T) {
 	std, _ := sglangPool(t, "standard")
 	lay, _ := sglangPool(t, "layered")
-	if len(std.Lowered.Plan.Forward) != 0 || len(std.Lowered.Plan.ForwardRows) != 0 || std.Lowered.Plan.HostActions.Async {
-		t.Fatal("a standard pool states a layered forward")
+	if len(std.Lowered.Plan.Forward) != 0 || len(std.Lowered.Plan.ForwardRows) != 0 || std.Lowered.Plan.HostActions.Async ||
+		std.Lowered.Plan.Host.AdmitsOnScheduler {
+		t.Fatal("a standard pool states a layered forward, or admission in its steps")
 	}
 	if len(std.Lowered.Plan.Launches) == 0 {
 		t.Fatal("the standard pool lost its fused launch changes")
 	}
 	a, b := std.Lowered.Plan, lay.Lowered.Plan
 	b.Forward, b.ForwardRows, b.HostActions, b.Launches = a.Forward, a.ForwardRows, a.HostActions, a.Launches
+	b.Host.AdmitsOnScheduler = false
 	if !planEqual(a, b) {
-		t.Fatal("the layered lowering changed a plan field other than Forward, ForwardRows, HostActions and Launches")
+		t.Fatal("the layered lowering changed a plan field other than Forward, ForwardRows, HostActions, Launches and where admission runs")
 	}
 }
 

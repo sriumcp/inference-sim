@@ -96,6 +96,7 @@ PoolPlan.MoE # kernel: TestEachResolvedPlanSettingMovesAPrice
 PoolPlan.PageTokens # kernel: TestEachResolvedPlanSettingMovesAPrice
 PoolPlan.WeightFormat # kernel: TestEachResolvedPlanSettingMovesAPrice
 DraftPolicy.Adaptive # kernel: TestAnAdaptiveVerifierThePlanStatesVerifiesFewerDrafts
+HostPlan.AdmitsOnScheduler # kernel: TestAnEngineThatAdmitsOnItsSchedulerLeavesTheRequestNoWait
 HostPlan.CodeID # kernel: TestTheEnginePathCodeIDDecidesWhichHostCoefficientPrices
 HostPlan.NativeFrontend # kernel: TestTheCompiledFrontendIsPricedAtItsOwnRate
 HostPlan.BlockingLaunch # kernel: TestABlockingLaunchIsNeverPricedFasterThanAnAsynchronousOne
