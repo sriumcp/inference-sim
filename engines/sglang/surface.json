@@ -7,9 +7,9 @@
  },
  "sites_under": "python/sglang/srt/",
  "counts": {
-  "modelled": 44,
+  "modelled": 45,
   "out_of_scope": 23,
-  "refused": 516
+  "refused": 515
  },
  "items": [
   {
@@ -5520,9 +5520,12 @@
    ],
    "target_arch_lists": [],
    "registered": "native",
-   "status": "refused",
-   "issue": "https://github.com/inference-sim/inference-sim/issues/2456",
-   "why": "the engine lowers this draft from source; no trace of it is recorded at the pinned commit yet, so it is not listed as modelled"
+   "status": "modelled",
+   "evidence": [
+    "core/sched/testdata/golden-sched-spec/glm5-next-basic.trace.json",
+    "core/sched/testdata/golden-sched-spec/glm5-next-lazy.trace.json",
+    "core/sched/testdata/golden-sched-spec/glm5-next-prefix-reuse.trace.json"
+   ]
   },
   {
    "id": "drafter_arch:GlmOcrForConditionalGenerationNextN",
