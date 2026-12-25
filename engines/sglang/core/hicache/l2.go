@@ -62,18 +62,13 @@ func (c L2Config) Check() error {
 	if c.Layout == "page_first_kv_split" {
 		return fmt.Errorf("hicache: --hicache-mem-layout page_first_kv_split is not modelled (%s)", L2RefusalIssue)
 	}
-	if c.Layout == "page_first_direct" {
-		// The oracle cannot trace its direct copies (transfer_kv_all_layer_direct_lf_pf is a
-		// CUDA kernel no manifest entry replaces yet), so it is refused until it is traced (FID-5).
-		return fmt.Errorf("hicache: --hicache-mem-layout page_first_direct is not modelled until it is traced (%s)", L2RefusalIssue)
-	}
 	if !slices.Contains(Layouts, c.Layout) {
 		return fmt.Errorf("hicache: unsupported layout: %s", c.Layout)
 	}
 	// The direct backend copies layer_first and page_first_direct only
 	// (cache_controller.py:944-984); ResolveLayoutIO has already turned page_first into
-	// page_first_direct, which is refused above.
-	if c.IOBackend == "direct" && c.Layout != "layer_first" {
+	// page_first_direct.
+	if c.IOBackend == "direct" && c.Layout != "layer_first" && c.Layout != "page_first_direct" {
 		return fmt.Errorf("hicache: unsupported layout %q for io backend 'direct'", c.Layout)
 	}
 	return nil
@@ -115,7 +110,7 @@ func (c L2Config) Substitutions() []Substitution {
 		out = append(out, Substitution{Setting: "--hicache-io-backend kernel", Traced: "direct", Reason: reason})
 	}
 	switch c.Layout {
-	case "page_first", "page_head", "page_unified":
+	case "page_first", "page_first_direct", "page_head", "page_unified":
 		out = append(out, Substitution{Setting: "--hicache-mem-layout " + c.Layout, Traced: "layer_first", Reason: transportReason})
 	}
 	return out
@@ -155,6 +150,9 @@ type L2 struct {
 	// states is the host pool of a hybrid model's recurrent states (MambaPoolHost), one slot a
 	// state; nil for a model with none.
 	states *HostPool
+	// writeFence is when the last write-back copies land, in simulated seconds: the forward pass
+	// launched after them waits for it (_fence_write_back_on_streams, :4394-4419@c4af57ff).
+	writeFence float64
 }
 
 var _ cache.HostTier = (*L2)(nil)
@@ -220,7 +218,7 @@ func (l *L2) DecHostLockRef(n cache.NodeID, r cache.LockReceipt) { l.Core().DecH
 // node's device slots are queued for a copy to host slots the controller reserves (host leaves
 // evicted first when the host pool is short), committed to the node, locked under write-through
 // until the ack, and marked pending under the node's ack.
-func (l *L2) ExecuteKVBackup(nodes []cache.NodeID, writeBack bool) int {
+func (l *L2) ExecuteKVBackup(nodes []cache.NodeID, writeBack bool) (int, bool) {
 	core := l.Core()
 	written := 0
 	for _, id := range nodes {
@@ -235,13 +233,13 @@ func (l *L2) ExecuteKVBackup(nodes []cache.NodeID, writeBack bool) int {
 		if avail := l.host.AvailableSize(); avail < len(device) {
 			need := len(device) - avail
 			if l.EvictHost(need) < need {
-				return 0
+				return 0, false
 			}
 		}
 		core.RotationPhaseOf(id)
 		host, stateHost, ok := l.write(id, device, state)
 		if !ok {
-			return 0
+			return 0, false
 		}
 		core.CommitBackup(id, host)
 		if len(stateHost) > 0 {
@@ -256,7 +254,7 @@ func (l *L2) ExecuteKVBackup(nodes []cache.NodeID, writeBack bool) int {
 		l.ongoingWT[id] = &ongoingWriteThrough{node: id, lock: lock, publish: publish}
 		written = len(host)
 	}
-	return written
+	return written, true
 }
 
 // write queues the copy of a node's KV and state to the host slots it reserves
@@ -349,13 +347,15 @@ func readyAcks(q []*Ack) int {
 }
 
 // WritingCheck is writing_check (:3472-3513). Under write-back it blocks: it submits what is
-// queued and waits for every ack. Otherwise it reaps the acks whose copies are done, in order.
+// queued and waits for every ack. The host does not stop for the copies: what the device runs next is
+// ordered behind them (WriteFence). Otherwise it reaps the acks whose copies are done, in order.
 func (l *L2) WritingCheck(writeBack bool) {
 	q := l.queues
 	if writeBack {
 		l.ctrl.StartWriting()
 		for len(l.ongoingWT) > 0 {
 			for _, ack := range q.AckWriteQueue {
+				l.writeFence = max(l.writeFence, ack.Finish.ReadyAt())
 				ack.Finish.Synchronize()
 				for _, id := range ack.NodeIDs {
 					if _, ok := l.ongoingWT[cache.NodeID(id)]; ok {
@@ -364,6 +364,7 @@ func (l *L2) WritingCheck(writeBack bool) {
 				}
 			}
 			q.AckWriteQueue = nil
+			q.holdLoadsUntil(l.writeFence)
 			if len(l.ongoingWT) != 0 {
 				panic("hicache: a write-back backup has no ack")
 			}
@@ -372,6 +373,10 @@ func (l *L2) WritingCheck(writeBack bool) {
 	}
 	l.writingCheck(readyAcks(q.AckWriteQueue))
 }
+
+// WriteFence is the simulated time, in seconds, before which no pass launched from now on starts: the
+// device slots the write-back copies read must not be rewritten first.
+func (l *L2) WriteFence() float64 { return l.writeFence }
 
 func (l *L2) writingCheck(n int) {
 	q := l.queues

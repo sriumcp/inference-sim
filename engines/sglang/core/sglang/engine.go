@@ -49,6 +49,9 @@ type Engine struct {
 	// load-back each launched pass waits on completes.
 	tier    *hicache.Tier
 	loadEnd map[engine.BatchID]engine.Time
+	// writeFence is when the write-back copies made before a pass was launched land: it cannot start
+	// before (hicache L2.WriteFence).
+	writeFence map[engine.BatchID]engine.Time
 	// stepDur is the duration StepTime gave each pass that waits for a load, and deviceFree when the
 	// device is free of the passes priced so far (kept only with a host tier).
 	stepDur    map[engine.BatchID]engine.Duration
@@ -152,7 +155,7 @@ func New(cfg sched.Config, pricer Pricer, list fields.FieldList) (*Engine, error
 		return nil, err
 	}
 	return &Engine{sc: sc, tier: tier, cfg: cfg, pricer: pricer, list: list, col: metrics.New(cfg),
-		seen: map[string]bool{}, scripts: map[string]*scripted{}, pd: pd, loadEnd: map[engine.BatchID]engine.Time{}, stepDur: map[engine.BatchID]engine.Duration{}}, nil
+		seen: map[string]bool{}, scripts: map[string]*scripted{}, pd: pd, loadEnd: map[engine.BatchID]engine.Time{}, writeFence: map[engine.BatchID]engine.Time{}, stepDur: map[engine.BatchID]engine.Duration{}}, nil
 }
 
 // Build is the scheduler a configuration describes, over the cache framework's own allocator,
@@ -388,6 +391,11 @@ func (e *Engine) Schedule(now engine.Time) (engine.Batch, error) {
 		// cannot end before the load does (the layer counter's wait_until, cache_controller.py:102-105).
 		e.loadEnd[b.ID] = engine.Time(math.Ceil(e.tier.Controller().LoadFinishAt(*l.HostLoad) * 1e6))
 	}
+	if e.tier != nil {
+		if t := engine.Time(math.Ceil(e.tier.WriteFence() * 1e6)); t > e.now {
+			e.writeFence[b.ID] = t
+		}
+	}
 	e.inFlight = append(e.inFlight, f)
 	return b, nil
 }
@@ -446,6 +454,9 @@ func (e *Engine) StepTime(b engine.Batch) engine.Duration {
 	if end, waits := e.loadEnd[b.ID]; waits {
 		d = max(base, end-start)
 	}
+	if t, waits := e.writeFence[b.ID]; waits {
+		d = max(d, t-start+base)
+	}
 	e.stepDur[b.ID] = d
 	e.deviceFree = start + d
 	return d
@@ -488,6 +499,7 @@ func (e *Engine) Complete(id engine.BatchID, o engine.Outcome, end engine.Time) 
 	}
 	e.inFlight = e.inFlight[1:]
 	delete(e.loadEnd, f.id)
+	delete(e.writeFence, f.id)
 	delete(e.stepDur, f.id)
 	reports, _ := e.sc.TakeReports()
 	e.col.Observe(reports)

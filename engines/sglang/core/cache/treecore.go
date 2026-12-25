@@ -44,6 +44,9 @@ type node struct {
 	hostUUID        *int64
 	writeThroughAck *NodeID
 	loadBackAnchor  *NodeID
+	// writeBackQueued is write_back_queued: a victim of the running eviction walk whose demote waits
+	// for the walk's batch of copies.
+	writeBackQueued bool
 
 	// The state component (components/mamba.py@c4af57ff): the node's state slot, nil where it holds
 	// none; its lock count; and its place in the state LRU list.
@@ -704,6 +707,9 @@ func (t *treeCore) EvictDeviceStart(c ComponentType, requestCnt int) {
 }
 
 func (t *treeCore) EvictDeviceEnd(c ComponentType) {
+	if t.host.queued != 0 {
+		panic("cache: a device-eviction walk ended with queued write-back victims not demoted")
+	}
 	if c == MambaComponentType {
 		t.mamba.evictEnd()
 		return
@@ -714,6 +720,10 @@ func (t *treeCore) EvictDeviceEnd(c ComponentType) {
 func (t *treeCore) EvictDeviceNextNode(c ComponentType, tr Tracker) EvictionStep {
 	if c == MambaComponentType {
 		step, n := t.mamba.evictNext(tr)
+		if step.StateBackup != nil {
+			step.MadeProgress = true
+			return step
+		}
 		if n != nil {
 			id := n.id
 			step.Node = &id
@@ -731,15 +741,15 @@ func (t *treeCore) EvictDeviceNextNode(c ComponentType, tr Tracker) EvictionStep
 
 // EvictDeviceLeaf is evict_device_leaf (:1788-1823): a leaf backed up on host is demoted; an
 // unbacked one is deleted under write-through, and under write-back the step carries the backup
-// the cache must run before it demotes the leaf.
+// the cache must run before it demotes the leaf, which a leaf on host whose state is not also needs.
 func (t *treeCore) EvictDeviceLeaf(id NodeID, isWriteBack bool) EvictionStep {
 	n := t.node(id)
-	if !t.isDeviceLeaf(n) {
+	if !t.isDeviceLeaf(n) && !t.evictableAfterQueuedChildren(n) {
 		panic(fmt.Sprintf("cache: node %d is not a device leaf", id))
 	}
 	step := newStep()
 	switch {
-	case !n.backuped() && isWriteBack:
+	case isWriteBack && (!n.backuped() || n.stateNeedsBackup()):
 		step.BackupKV = t.backupKVAction(n, true).NodeIDs
 	case !n.backuped():
 		t.deleteUnbackedDeviceLeaf(n, &step)
@@ -789,6 +799,9 @@ func (t *treeCore) releaseAllLayers(n *node, medium string, step *EvictionStep) 
 
 // removeLeafFromParent is _remove_leaf_from_parent (:2212-2221).
 func (t *treeCore) removeLeafFromParent(n *node) {
+	if n.writeBackQueued {
+		panic(fmt.Sprintf("cache: deleting node %d while it is queued for a write-back demote", n.id))
+	}
 	n.parent.popChild(n.key.childKey(0, t.pageSize))
 	t.host.dropDuplicate(n.id)
 	delete(t.nodes, n.id)

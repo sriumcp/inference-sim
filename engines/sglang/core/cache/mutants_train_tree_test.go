@@ -37,10 +37,10 @@ type tcTier struct {
 	replaced []tcReplace
 }
 
-func (h *tcTier) ExecuteKVBackup(nodes []NodeID, writeBack bool) int {
+func (h *tcTier) ExecuteKVBackup(nodes []NodeID, writeBack bool) (int, bool) {
 	h.backups = append(h.backups, slices.Clone(nodes))
 	if h.forced != nil {
-		return *h.forced
+		return *h.forced, *h.forced > 0
 	}
 	core := h.rc.Core()
 	written := 0
@@ -65,7 +65,7 @@ func (h *tcTier) ExecuteKVBackup(nodes []NodeID, writeBack bool) int {
 		h.pending[id] = &tcPending{publish: publish, lock: lock, node: id}
 		written = len(host)
 	}
-	return written
+	return written, true
 }
 
 func (h *tcTier) WritingCheck(writeBack bool) {

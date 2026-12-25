@@ -395,7 +395,9 @@ func TestSelectedSurfaceItemsAreRefusedAtStartUp(t *testing.T) {
 		for _, arch := range s.archList() {
 			err := startUpArch(t, arch, s.args, s.env)
 			if err == nil {
-				accepted = append(accepted, it.ID+"@"+arch)
+				if !selectedButAccepted[it.ID+"@"+arch] {
+					accepted = append(accepted, it.ID+"@"+arch)
+				}
 				continue
 			}
 			if !isRefusal(err) {

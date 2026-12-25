@@ -241,7 +241,7 @@ func TestResolveRefusalsNameTheIssueOfTheFeature(t *testing.T) {
 		{"disaggregation_decode_retraction_backup", "host_pool", "2352"},
 		{"disaggregation_decode_enable_offload_kvcache", true, "2352"},
 		{"disaggregation_ib_device", "mlx5_0", "2353"},
-		{"hicache_write_policy", "write_back", "2341"},
+		{"hicache_io_backend", "kernel_ascend", "2341"},
 		{"hicache_storage_prefetch_policy", "wait_complete", "2342"},
 		{"hicache_storage_backend", "nixl", "2342"},
 		{"hicache_storage_backend", "mooncake", "2443"},

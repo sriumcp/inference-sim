@@ -41,8 +41,17 @@ var acceptedFields = map[string][]any{
 	"enable_hierarchical_cache":        nil,
 	"hicache_storage_backend":          {nil, "file"},
 	"hicache_ratio":                    nil,
-	"disaggregation_mode":              {"null", "prefill", "decode"},
-	"disaggregation_transfer_backend":  {"nixl", "mooncake"},
+	// The host tier's size, the share of the machine's memory it may take (read only when neither the
+	// ratio nor the size is stated), and how it writes, copies and lays out its pool (hooks.go
+	// handleHicache, core/hicache L2Config).
+	"hicache_size":                    nil,
+	"hicache_host_memory_fraction":    nil,
+	"hicache_host_memory_mode":        {"cache"},
+	"hicache_write_policy":            {"write_through", "write_through_selective", "write_back"},
+	"hicache_io_backend":              {"kernel", "direct"},
+	"hicache_mem_layout":              {"layer_first", "page_first", "page_first_direct", "page_head", "page_unified"},
+	"disaggregation_mode":             {"null", "prefill", "decode"},
+	"disaggregation_transfer_backend": {"nixl", "mooncake"},
 	// The settings of the prefill and decode nodes' normal loops, which the scheduler reads
 	// (core/sched/disagg*.go, replayed against oracle/scenarios-pd): the reservation, the poll
 	// cadence, the decode rows beyond the running set, the early allocation policy (the only

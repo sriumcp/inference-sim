@@ -22494,7 +22494,8 @@
       "name": "hicache_host_memory_fraction",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "hicache_host_memory_fraction"
       },
       "status": "not_modelled",
       "evidence": {
@@ -22508,7 +22509,8 @@
       "name": "hicache_host_memory_mode",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "hicache_host_memory_mode"
       },
       "status": "not_modelled",
       "evidence": {
@@ -22522,7 +22524,8 @@
       "name": "hicache_io_backend",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "hicache_io_backend"
       },
       "status": "not_modelled",
       "evidence": {
@@ -22536,7 +22539,8 @@
       "name": "hicache_mem_layout",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "hicache_mem_layout"
       },
       "status": "not_modelled",
       "evidence": {
@@ -22565,7 +22569,8 @@
       "name": "hicache_size",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "hicache_size"
       },
       "status": "not_modelled",
       "evidence": {
@@ -22692,7 +22697,8 @@
       "name": "hicache_write_policy",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "hicache_write_policy"
       },
       "status": "not_modelled",
       "evidence": {

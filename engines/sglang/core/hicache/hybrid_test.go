@@ -27,6 +27,11 @@ const (
 
 func newHybridRig(t *testing.T, tokens, hostTokens, states, hostStates int) *hybridRig {
 	t.Helper()
+	return newPolicyRig(t, "write_through", tokens, hostTokens, states, hostStates)
+}
+
+func newPolicyRig(t *testing.T, policy string, tokens, hostTokens, states, hostStates int) *hybridRig {
+	t.Helper()
 	r := &hybridRig{t: t, alloc: cache.NewTokenAllocator(tokens, nil, false)}
 	r.pool = cache.NewHybridRequestPool(8, states, 256, true, false, false)
 	rc, err := cache.NewRadixCache(cache.RadixConfig{PageSize: 1,
@@ -34,7 +39,7 @@ func newHybridRig(t *testing.T, tokens, hostTokens, states, hostStates int) *hyb
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.tier, err = NewTier(rc, r.alloc, TierConfig{WritePolicy: "write_through", IOBackend: "kernel", Layout: "layer_first",
+	r.tier, err = NewTier(rc, r.alloc, TierConfig{WritePolicy: policy, IOBackend: "kernel", Layout: "layer_first",
 		HostTokens: hostTokens, DeviceTokens: tokens, PageSize: 1, BytesPerToken: 1, Layers: 2, DeviceStates: states, HostStates: hostStates,
 		Price: func(_ bool, n, s int) float64 { return secPerToken*float64(n) + secPerState*float64(s) }})
 	if err != nil {
@@ -179,9 +184,9 @@ func TestALoadBackIsPricedForItsStates(t *testing.T) {
 // Whatever the order of inserts, matches, load-backs and evictions, no slot of any of the four pools is
 // lost or freed twice: once nothing is in flight or held, evicting everything returns every slot.
 func TestNoSlotOfAnyPoolIsLost(t *testing.T) {
-	for seed := uint64(0); seed < 200; seed++ {
+	for seed := uint64(0); seed < 400; seed++ {
 		rng := rand.New(rand.NewPCG(seed, 7))
-		r := newHybridRig(t, 40+rng.IntN(60), 20+rng.IntN(120), 3+rng.IntN(6), 1+rng.IntN(8))
+		r := newPolicyRig(t, []string{"write_through", "write_back"}[seed%2], 40+rng.IntN(60), 20+rng.IntN(120), 3+rng.IntN(6), 1+rng.IntN(8))
 		tokens, states := r.alloc.AvailableSize(), r.pool.Mamba.AvailableSize()
 		for step := 0; step < 120; step++ {
 			// Prefixes of a small alphabet share and split nodes.
@@ -224,5 +229,62 @@ func TestNoSlotOfAnyPoolIsLost(t *testing.T) {
 		if got := r.tier.states.AvailableSize(); got != r.tier.states.Size() {
 			t.Fatalf("seed %d: %d of %d host state slots free at the end", seed, got, r.tier.states.Size())
 		}
+	}
+}
+
+// Write-back copies a prefix to host only when the device gives it up, KV and state both.
+func TestWriteBackKeepsWhatTheDeviceGivesUp(t *testing.T) {
+	r := newPolicyRig(t, "write_back", 64, 256, 8, 16)
+	r.insert(seq(1, 20)...)
+	r.settle()
+	if free := r.tier.host.AvailableSize(); free != r.tier.HostSize() {
+		t.Fatalf("write-back put %d tokens on host before any eviction", r.tier.HostSize()-free)
+	}
+	r.evictDevice()
+	if m := r.match(seq(1, 20)...); m.HostHitLength != 20 || m.MambaHostHitLength != 1 {
+		t.Errorf("after eviction the match found %d host tokens and %d host states, want 20 and 1", m.HostHitLength, m.MambaHostHitLength)
+	}
+}
+
+// A state evicted from the middle of a cached path is copied to host first, so the shorter prefix is
+// still served after its state left the device.
+func TestWriteBackSavesAnInteriorStateBeforeItIsDropped(t *testing.T) {
+	r := newPolicyRig(t, "write_back", 64, 256, 8, 16)
+	r.insert(1, 2, 3)
+	r.insert(1, 2, 3, 4, 5)
+	r.tier.Evict(cache.EvictParams{MambaNum: 1})
+	m := r.match(1, 2, 3)
+	if m.MambaHostHitLength != 1 {
+		t.Fatalf("the dropped state is on host %d times, want once", m.MambaHostHitLength)
+	}
+	if n, _ := r.loadBack(m); n != 3 {
+		t.Errorf("restoring the state exposed %d tokens, want 3", n)
+	}
+}
+
+// A pass launched after a write-back eviction waits for the copies it queued: they read the slots the
+// pass is about to write.
+func TestWriteBackHoldsTheNextPassUntilTheCopiesLand(t *testing.T) {
+	r := newPolicyRig(t, "write_back", 64, 256, 8, 16)
+	r.insert(seq(1, 20)...)
+	if f := r.tier.WriteFence(); f != 0 {
+		t.Fatalf("a fence at %v s before any eviction", f)
+	}
+	r.evictDevice()
+	if got, want := r.tier.WriteFence()-r.now, 20*secPerToken+secPerState; got < want-1e-9 || got > want+1e-9 {
+		t.Errorf("the copies land %v s after the eviction, want %v", got, want)
+	}
+}
+
+// With no room on host, write-back still frees the device: the prefix is lost, not stuck.
+func TestWriteBackDropsAPrefixTheHostCannotHold(t *testing.T) {
+	r := newPolicyRig(t, "write_back", 64, 4, 8, 16)
+	r.insert(seq(1, 20)...)
+	r.evictDevice()
+	if got := r.alloc.AvailableSize(); got != 64 {
+		t.Errorf("%d of 64 device slots free after evicting a prefix the host cannot hold", got)
+	}
+	if m := r.match(seq(1, 20)...); m.HostHitLength != 0 {
+		t.Errorf("a prefix of 20 tokens is found on a host of 4: %d", m.HostHitLength)
 	}
 }

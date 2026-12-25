@@ -291,11 +291,36 @@ func (m *mambaTree) evictNext(tr Tracker) (EvictionStep, *node) {
 	if m.tree.leaves[x] {
 		return step, x
 	}
+	if m.tree.host.enabled && m.tree.host.writeBack && x.stateNeedsBackup() && x.value != nil {
+		// Write-back keeps the state until the cache has tried its backup (InternalStateBackup, :636-647).
+		id := x.id
+		step.StateBackup = &id
+		return step, nil
+	}
 	// An interior state is tombstoned now; nothing cascades (the state ranks lowest on an interior
 	// node, :637-690 of components/base.py).
 	m.evictState(x, &step)
 	m.tree.updateLeaves(x)
 	return step, nil
+}
+
+// FinishStateEviction is finish_mamba_state_eviction (unified_tree_core.py:1968-2039@c4af57ff): the
+// interior state whose backup the cache has tried is dropped from the device. A node the backup's host
+// eviction changed is left alone, and one that became a leaf goes back to the walk.
+func (t *treeCore) FinishStateEviction(id NodeID) EvictionStep {
+	m, step := t.mamba, newStep()
+	step.MadeProgress = true
+	n := t.nodes[id]
+	if n == nil || n.mamba == nil || n.mambaLock > 0 || n.loadBackAnchor != nil || !m.inList[n] {
+		return step
+	}
+	if t.leaves[n] || n.value == nil {
+		m.cursor = n
+		return step
+	}
+	m.evictState(n, &step)
+	t.updateLeaves(n)
+	return step
 }
 
 func (m *mambaTree) evictEnd() {

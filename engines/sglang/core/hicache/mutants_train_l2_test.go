@@ -182,7 +182,7 @@ func TestExecuteKVBackupEvictsHostLeavesOnlyWhenShortAndAcceptsExactRoom(t *test
 	// Exact room: 8 host slots, a host-only leaf X of 4, a new node Y of 4 needing 4 of the 4 free.
 	r := newTierRig(t, 16, 8, "write_back")
 	x := r.insert(1, 2, 3, 4)
-	if got := r.l2.ExecuteKVBackup([]cache.NodeID{x}, true); got != 4 {
+	if got, ok := r.l2.ExecuteKVBackup([]cache.NodeID{x}, true); got != 4 || ok != (4 > 0) {
 		t.Fatalf("backup of X: %d host slots, want 4", got)
 	}
 	r.l2.WritingCheck(true)
@@ -194,7 +194,7 @@ func TestExecuteKVBackupEvictsHostLeavesOnlyWhenShortAndAcceptsExactRoom(t *test
 	if got := r.host.AvailableSize(); got != 4 {
 		t.Fatalf("setup: %d host slots free, want 4", got)
 	}
-	if got := r.l2.ExecuteKVBackup([]cache.NodeID{y}, true); got != 4 {
+	if got, ok := r.l2.ExecuteKVBackup([]cache.NodeID{y}, true); got != 4 || ok != (4 > 0) {
 		t.Errorf("backup of Y into exactly the 4 free host slots: %d, want 4", got)
 	}
 	if m := r.match(1, 2, 3, 4); m.HostHitLength != 4 {
@@ -208,7 +208,7 @@ func TestExecuteKVBackupEvictsHostLeavesOnlyWhenShortAndAcceptsExactRoom(t *test
 	r.l2.WritingCheck(true)
 	r.rc.Evict(cache.EvictParams{NumTokens: 4})
 	y = r.insert(5, 6, 7, 8)
-	if got := r.l2.ExecuteKVBackup([]cache.NodeID{y}, true); got != 4 {
+	if got, ok := r.l2.ExecuteKVBackup([]cache.NodeID{y}, true); got != 4 || ok != (4 > 0) {
 		t.Errorf("backup of Y when evicting X's host copy frees exactly the 4 it is short of: %d, want 4", got)
 	}
 	if m := r.match(1, 2, 3, 4); m.HostHitLength != 0 {
@@ -222,7 +222,7 @@ func TestExecuteKVBackupEvictsHostLeavesOnlyWhenShortAndAcceptsExactRoom(t *test
 	r.l2.WritingCheck(true)
 	r.rc.Evict(cache.EvictParams{NumTokens: 2})
 	y = r.insert(5, 6, 7, 8, 9)
-	if got := r.l2.ExecuteKVBackup([]cache.NodeID{y}, true); got != 0 {
+	if got, ok := r.l2.ExecuteKVBackup([]cache.NodeID{y}, true); got != 0 || ok != (0 > 0) {
 		t.Errorf("backup of 5 tokens into a host of 4: %d, want 0", got)
 	}
 }

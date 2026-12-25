@@ -18,7 +18,7 @@ const storageRefusalIssue = hicache.StorageRefusalIssue
 
 // refuseHiCache names the part of an enabled hierarchical cache the engine does not run: what
 // SGLang's own resolution accepts and the host tier (L2) does not model. The L2 host tier runs; a
-// storage backend (L3), the buffer-only host memory mode and the layouts the oracle cannot trace do not.
+// storage backend (L3) and the buffer-only host memory mode do not.
 func refuseHiCache(a *config.ServerArgs) error {
 	l2 := hicache.L2Config{WritePolicy: a.HicacheWritePolicy, IOBackend: a.HicacheIoBackend, Layout: a.HicacheMemLayout,
 		HostMemoryMode: a.HicacheHostMemoryMode}
@@ -27,12 +27,6 @@ func refuseHiCache(a *config.ServerArgs) error {
 	}
 	if err := l2.Check(); err != nil {
 		return fmt.Errorf("sglangengine: %w", err)
-	}
-	if a.HicacheWritePolicy == "write_back" {
-		// The oracle's write-back replay at this pin evicts 6 tokens where the port evicts 30: SGLang's
-		// eviction walk now queues write-back victims and demotes them in one batch
-		// (unified_radix_cache.py _evict_device_walk, c4af57ff), which the port's walk does not do.
-		return fmt.Errorf("sglangengine: hicache_write_policy write_back is not modelled: the eviction walk's write-back batching is not ported (%s)", sched.HiCacheRefusal)
 	}
 	if a.HicacheStoragePrefetchPolicy != "" && a.HicacheStoragePrefetchPolicy != "timeout" {
 		// The prefetch policy decides what a read from storage waits for; its default, timeout, is inert without a backend
@@ -50,7 +44,8 @@ func refuseHiCache(a *config.ServerArgs) error {
 //
 // The host pool is sized as HostKVCache.__init__ sizes it (pool_host/base.py:204-226@c4af57ff): when the
 // deployment names a tier, its bytes are shared by the ranks, each holding its share of the tokens;
-// otherwise --hicache-ratio times the device pool. A copy's price is the kernel's price of a transfer
+// --hicache-size states a rank's bytes, and otherwise the pool is --hicache-ratio times the device's.
+// A stated size or ratio beside a tier takes what it asks for, as far as the tier holds it. A copy's price is the kernel's price of a transfer
 // between the device and the tier (TierTime): the slower of the tier's rate and the host link.
 //
 // What the engine does not carry: the draft model's host mirror (a drafter's KV is a small share of
@@ -74,17 +69,28 @@ func hostTierConfig(r resolution, k kernel.Kernel, layers int) (*hicache.TierCon
 		}
 		c.DeviceStates = states
 	}
+	// kvBytes and stBytes are the device's cache bytes on a rank.
+	kvBytes, stBytes := float64(rt.MaxTotalNumTokens)*float64(rt.CellBytes), float64(states)*float64(rt.StateBytes)
+	rank := int64(a.HicacheSize) * 1_000_000_000
 	if t := r.pool.HostTier; t != nil {
 		tier = t.Device
 		if t.Ranks < 1 || t.Bytes <= 0 {
 			return nil, fmt.Errorf("sglangengine: the host tier names %d bytes over %d ranks", t.Bytes, t.Ranks)
 		}
-		rank := t.Bytes / int64(t.Ranks)
+		room := t.Bytes / int64(t.Ranks)
+		if rank == 0 && a.HicacheHostMemoryFraction == nil && a.HicacheRatio != nil {
+			// Resolution clears the fraction when the user states a ratio (hicache_hook.py:100-126).
+			rank = int64(*a.HicacheRatio * (kvBytes + stBytes))
+		}
+		if rank == 0 || rank > room {
+			rank = room
+		}
+	}
+	if rank > 0 {
 		kv, state := rank, int64(0)
 		if states > 0 {
 			// _split_hicache_size (hybrid_pool_assembler.py:223-238@c4af57ff): each pool's share of the
 			// tier is its share of the device's cache bytes.
-			kvBytes, stBytes := float64(rt.MaxTotalNumTokens)*float64(rt.CellBytes), float64(states)*float64(rt.StateBytes)
 			kv = int64(float64(rank) * kvBytes / (kvBytes + stBytes))
 			state = rank - kv
 			c.HostStates = int(state / rt.StateBytes)

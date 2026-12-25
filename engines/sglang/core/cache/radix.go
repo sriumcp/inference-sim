@@ -71,8 +71,9 @@ var _ PrefixCache = (*RadixCache)(nil)
 // slots a tree step frees, and the pending backup a split extends. core/hicache implements it.
 type HostTier interface {
 	// ExecuteKVBackup is _execute_and_commit_kv_backup: it backs the nodes up in order, and
-	// returns the host slots the last one took, 0 when one failed.
-	ExecuteKVBackup(nodes []NodeID, writeBack bool) int
+	// returns the host slots the last one took (0 for a node whose state alone was copied), and
+	// false when a copy found no host room.
+	ExecuteKVBackup(nodes []NodeID, writeBack bool) (int, bool)
 	// WritingCheck is writing_check(write_back=True): it submits the queued backups and waits
 	// for every ack.
 	WritingCheck(writeBack bool)
@@ -394,50 +395,106 @@ func (c *RadixCache) evictComponents(cts []ComponentType, request map[ComponentT
 		if toTarget {
 			quota = max(req, tr[ct]+c.core.FullEvictableSize())
 		}
-		c.evictWalk(ct, quota, tr, reached)
+		c.evictWalk(ct, quota, req, tr, demand, reached)
 	}
 }
 
-// evictWalk is _evict_device_walk (:1276-1390) without the write-back batching: the component's
-// walk, a leaf it selects evicted as a leaf, until the walk runs dry or the pool serves the demand.
-func (c *RadixCache) evictWalk(ct ComponentType, quota int, tr Tracker, reached func(ComponentType) bool) {
-	add := func(s EvictionStep) {
+// evictWalk is _evict_device_walk (:1276-1390@c4af57ff): the component's walk, a leaf it selects evicted
+// as a leaf, until the walk runs dry or the pool serves the demand.
+//
+// Under write-back a victim queues its copy and waits for its demote until enough victims are queued
+// to meet the request; one wait then lands the batch. Queued victims count as evicted, so the batch
+// takes the victims a victim-by-victim walk takes, in its order.
+func (c *RadixCache) evictWalk(ct ComponentType, quota, request int, tr Tracker, demand map[ComponentType]int, reached func(ComponentType) bool) {
+	apply := func(s EvictionStep) {
+		c.ApplyEvictionStep(s)
 		for k, v := range s.Tracker {
 			tr[k] += v
 		}
 	}
+	var pending []NodeID
+	pendingTokens := 0
+	queue := func(n NodeID) {
+		pending = append(pending, n)
+		pendingTokens += c.core.MarkWriteBackQueued(n)
+	}
+	// demoteQueued is _demote_backed_up (:1387-1399).
+	demoteQueued := func() {
+		if len(pending) == 0 {
+			return
+		}
+		c.host.WritingCheck(true)
+		for _, n := range pending {
+			apply(c.core.Demote(n))
+		}
+		pending, pendingTokens = nil, 0
+	}
 	c.core.EvictDeviceStart(ct, quota)
 	defer c.core.EvictDeviceEnd(ct)
 	for {
+		tr[ct] += pendingTokens
 		step := c.core.EvictDeviceNextNode(ct, tr)
-		c.ApplyEvictionStep(step)
-		add(step)
+		tr[ct] -= pendingTokens
+		if step.StateBackup != nil {
+			c.backUpState(*step.StateBackup)
+			step = c.core.FinishStateEviction(*step.StateBackup)
+		}
+		apply(step)
 		if step.Node == nil {
 			if !step.MadeProgress {
 				break
 			}
+		} else if _, backed := c.core.Backed(*step.Node); len(pending) > 0 && backed {
+			queue(*step.Node)
 		} else {
 			leaf := c.core.EvictDeviceLeaf(*step.Node, c.IsWriteBack())
-			c.ApplyEvictionStep(leaf)
-			add(leaf)
+			apply(leaf)
 			if leaf.BackupKV != nil {
-				// Deferred demote (:1031-1052): back the leaf up, demote it only once written;
-				// failing that, drop its subtree.
-				if c.host.ExecuteKVBackup(leaf.BackupKV, true) > 0 {
-					c.host.WritingCheck(true)
-					d := c.core.Demote(*step.Node)
-					c.ApplyEvictionStep(d)
-					add(d)
+				_, ok := c.host.ExecuteKVBackup(leaf.BackupKV, true)
+				if !ok && len(pending) > 0 {
+					// The queued victims' host copies can be evicted once they are demoted: retry then.
+					demoteQueued()
+					_, ok = c.host.ExecuteKVBackup(leaf.BackupKV, true)
+				}
+				if ok {
+					queue(*step.Node)
+				} else if kv, _ := c.core.Backed(*step.Node); kv {
+					// The KV is on host already: keep it there, and lose the state.
+					apply(c.core.Demote(*step.Node))
 				} else {
-					d := c.core.DropSubtreeNoHost(*step.Node)
-					c.ApplyEvictionStep(d)
-					add(d)
+					apply(c.core.DropSubtreeNoHost(*step.Node))
 				}
 			}
 		}
-		if reached(ct) {
+		if len(pending) > 0 && pendingTokens >= c.writeBackBatchTokens(ct, request, tr, demand) {
+			demoteQueued()
+		}
+		if len(pending) == 0 && reached(ct) {
 			break
 		}
+	}
+	demoteQueued()
+}
+
+// writeBackBatchTokens is _write_back_batch_tokens (:1259-1274@c4af57ff): the FULL tokens the walk may
+// leave queued before it demotes them, 0 to demote each victim at once.
+func (c *RadixCache) writeBackBatchTokens(ct ComponentType, request int, tr Tracker, demand map[ComponentType]int) int {
+	if ct != FullComponentType {
+		return 0
+	}
+	need := request - tr[ct]
+	if d, ok := demand[ct]; ok {
+		need = min(need, d-c.poolAvailable(ct))
+	}
+	return max(need, 0)
+}
+
+// backUpState is backup_node_for_write_back (:2242-2258@c4af57ff): one node copied to host and waited
+// for, ahead of dropping its state. With no host room the state is lost.
+func (c *RadixCache) backUpState(n NodeID) {
+	c.host.WritingCheck(true)
+	if _, ok := c.host.ExecuteKVBackup([]NodeID{n}, true); ok {
+		c.host.WritingCheck(true)
 	}
 }
 

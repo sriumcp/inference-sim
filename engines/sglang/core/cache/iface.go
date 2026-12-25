@@ -294,6 +294,9 @@ type EvictionStep struct {
 	// BackupKV is the backup a write-back eviction of an unbacked leaf must run before the leaf
 	// is demoted (EvictDeviceLeafResult.backup_kv), or nil.
 	BackupKV []NodeID
+	// StateBackup is the interior node whose state write-back must copy to host before
+	// FinishStateEviction drops it (mamba_backup_node_id), or nil.
+	StateBackup *NodeID
 	// UnbackedTokens is the device tokens the step freed that had no host copy.
 	UnbackedTokens int
 	// IsDropped is DropSubtreeNoHostResult.is_dropped.
@@ -379,6 +382,9 @@ type TreeCore interface {
 	EvictDeviceStart(c ComponentType, requestCnt int)
 	EvictDeviceNextNode(c ComponentType, t Tracker) EvictionStep
 	EvictDeviceLeaf(n NodeID, isWriteBack bool) EvictionStep
+	FinishStateEviction(n NodeID) EvictionStep
+	MarkWriteBackQueued(n NodeID) int
+	Backed(n NodeID) (kv, all bool)
 	EvictDeviceEnd(c ComponentType)
 	EvictableSize() int
 	ProtectedSize() int

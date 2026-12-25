@@ -38,6 +38,24 @@ func (r *resolver) handleHicacheRatioDefault() {
 	}
 }
 
+// handleHicache is handle_hicache as far as a host tier with no storage backend goes
+// (hicache_hook.py:21-97@c4af57ff): resolve_layout_io_compatibility (:270-307) moves a layout and an IO
+// backend that cannot copy together to a pair that can.
+func (r *resolver) handleHicache() {
+	const src = "_resolve_layout_io_compatibility"
+	if !r.cfg.EnableHierarchicalCache {
+		return
+	}
+	switch layout, io := r.cfg.HicacheMemLayout, r.cfg.HicacheIoBackend; {
+	case layout == "page_unified" && io != "kernel":
+		r.raise("hicache_hook.py:resolve_layout_io_compatibility", "--hicache-mem-layout page_unified requires --hicache-io-backend kernel: the direct backend copies a page block verbatim and cannot produce this byte order.")
+	case layout == "page_first_direct" && io == "kernel":
+		r.declare(src, "hicache_io_backend", "direct")
+	case layout == "page_first" && io == "direct":
+		r.declare(src, "hicache_mem_layout", "page_first_direct")
+	}
+}
+
 // handleGrpcArgs is handle_grpc_args (serving_hook.py:268-). Only its unconditional declaration
 // reaches an accepted input: grpc_worker_threads takes SGLANG_GRPC_WORKER_THREADS, whose default
 // is 4 (environ.py:SGLANG_GRPC_WORKER_THREADS). The deprecated-flag renames this step carried at

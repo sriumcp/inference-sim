@@ -252,3 +252,46 @@ func TestAHostTierKeepsAHybridModelsStates(t *testing.T) {
 		t.Errorf("the tiers and the computed tokens add up to %v, want the %d prompt tokens sent", total, len(seq)*promptLen)
 	}
 }
+
+// Each write policy serves the prefix the device evicted, and so does each layout and IO backend: they
+// change when and how KV is copied, not whether it is found.
+func TestEveryWritePolicyServesAnEvictedPrefix(t *testing.T) {
+	seq := [][]int32{promptOf(0, promptLen), promptOf(0, promptLen), promptOf(1, promptLen), promptOf(1, promptLen),
+		promptOf(2, promptLen), promptOf(2, promptLen), promptOf(0, promptLen)}
+	for _, args := range []string{"hicache_write_policy: write_through\n", "hicache_write_policy: write_through_selective\n",
+		"hicache_write_policy: write_back\n", "hicache_write_policy: write_back\nhicache_io_backend: direct\n",
+		"hicache_mem_layout: page_first_direct\nhicache_io_backend: direct\n"} {
+		run := runOn(t, tierHost{fakeHost: newHost(), hostTokens: 10_000}, args, seq, 100_000)
+		if got := run.cached[len(seq)-1]; got < promptLen-1 {
+			t.Errorf("%q: the evicted prefix was served %d tokens from cache, want %d", args, got, promptLen-1)
+		}
+		if run.tokens["host_hit"] == 0 {
+			t.Errorf("%q: no host hit was counted", args)
+		}
+	}
+}
+
+// A stated host size or ratio sizes the pool, and a tier beside a ratio caps it.
+func TestTheHostPoolTakesItsStatedSize(t *testing.T) {
+	var seq [][]int32
+	for n := 0; n < 5; n++ {
+		seq = append(seq, promptOf(n, promptLen))
+	}
+	seq = append(seq, seq[0])
+	hit := func(tier int, args string) bool {
+		run := runOn(t, tierHost{fakeHost: newHost(), hostTokens: tier}, "enable_hierarchical_cache: true\n"+args, seq, 100_000)
+		return run.cached[len(seq)-1] >= promptLen-1
+	}
+	if !hit(0, "hicache_ratio: 4.0\n") || hit(0, "hicache_ratio: 0.5\n") {
+		t.Error("the ratio does not size the host pool")
+	}
+	if !hit(0, "hicache_size: 200\n") || hit(0, "hicache_size: 20\n") {
+		t.Error("the stated gigabytes do not size the host pool")
+	}
+	if hit(1_000, "hicache_ratio: 4.0\n") {
+		t.Error("a ratio took more than the tier holds")
+	}
+	if hit(60_000, "hicache_ratio: 0.5\n") {
+		t.Error("a small ratio took the whole tier")
+	}
+}

@@ -7,9 +7,9 @@
  },
  "sites_under": "python/sglang/srt/",
  "counts": {
-  "modelled": 45,
+  "modelled": 44,
   "out_of_scope": 23,
-  "refused": 515
+  "refused": 516
  },
  "items": [
   {
@@ -1315,7 +1315,8 @@
    "name": "hicache_write_policy=write_back",
    "site": "arg_groups/fields/memory.py:132",
    "status": "refused",
-   "issue": "https://github.com/inference-sim/inference-sim/issues/2341"
+   "issue": "https://github.com/inference-sim/inference-sim/issues/2341",
+   "why": "ported and accepted by the engine; no trace of it is recorded at the pinned commit yet, so it is not listed as modelled"
   },
   {
    "id": "hicache_option:hicache_write_policy=write_through",
@@ -1411,7 +1412,8 @@
    "name": "hicache_mem_layout=page_first_direct",
    "site": "arg_groups/fields/memory.py:146",
    "status": "refused",
-   "issue": "https://github.com/inference-sim/inference-sim/issues/2341"
+   "issue": "https://github.com/inference-sim/inference-sim/issues/2341",
+   "why": "accepted by the engine, which prices its copies by their bytes; its direct copies cannot be traced on the CPU oracle, so it is not listed as modelled"
   },
   {
    "id": "hicache_option:hicache_mem_layout=page_first_kv_split",
@@ -5518,7 +5520,9 @@
    ],
    "target_arch_lists": [],
    "registered": "native",
-   "status": "modelled"
+   "status": "refused",
+   "issue": "https://github.com/inference-sim/inference-sim/issues/2456",
+   "why": "the engine lowers this draft from source; no trace of it is recorded at the pinned commit yet, so it is not listed as modelled"
   },
   {
    "id": "drafter_arch:GlmOcrForConditionalGenerationNextN",

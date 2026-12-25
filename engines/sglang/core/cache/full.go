@@ -101,13 +101,13 @@ func (f *fullComponent) evictDeviceStart(request int) {
 // while the walk has not evicted its request.
 func (f *fullComponent) evictDeviceNextNode(tr Tracker) *node {
 	t := f.tree
-	if lv := f.lastNode; lv != nil && lv.parent != nil && t.leaves[lv.parent] {
+	if lv := f.lastNode; lv != nil && lv.parent != nil && t.walkCandidate(lv.parent) {
 		heap.Push(&f.heap, lv.parent)
 	}
 	f.lastNode = nil
 	for tr[FullComponentType] < f.request && f.heap.Len() > 0 {
 		x := heap.Pop(&f.heap).(*node)
-		if !t.leaves[x] {
+		if !t.walkCandidate(x) {
 			continue
 		}
 		f.lastNode = x

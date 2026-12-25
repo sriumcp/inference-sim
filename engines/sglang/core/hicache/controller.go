@@ -641,6 +641,13 @@ func (e *L2Engine) SubmitHostToDevice(ts []Transfer, transferLayerIDMax int, onL
 	return finish
 }
 
+// holdLoadsUntil keeps the load stream from starting a copy before t.
+func (c *Controller) holdLoadsUntil(t float64) {
+	if e, ok := c.l2.(*L2Engine); ok {
+		e.loadFree = max(e.loadFree, t)
+	}
+}
+
 // LoadFinishAt is the simulated time, in seconds, the load-back on layer counter event index
 // finishes: the forward pass that consumes it cannot end before. Zero on a step-counting clock.
 func (c *Controller) LoadFinishAt(index int) float64 {

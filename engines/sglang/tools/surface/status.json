@@ -95,7 +95,9 @@
    "issue": "https://github.com/inference-sim/inference-sim/issues/2456"
   },
   "drafter_arch:Glm5NextForConditionalGenerationNextN": {
-   "status": "modelled"
+   "status": "refused",
+   "issue": "https://github.com/inference-sim/inference-sim/issues/2456",
+   "why": "the engine lowers this draft from source; no trace of it is recorded at the pinned commit yet, so it is not listed as modelled"
   },
   "drafter_arch:GlmMoeDsaForCausalLMNextN": {
    "status": "refused",
@@ -572,7 +574,8 @@
   },
   "hicache_option:hicache_mem_layout=page_first_direct": {
    "status": "refused",
-   "issue": "https://github.com/inference-sim/inference-sim/issues/2341"
+   "issue": "https://github.com/inference-sim/inference-sim/issues/2341",
+   "why": "accepted by the engine, which prices its copies by their bytes; its direct copies cannot be traced on the CPU oracle, so it is not listed as modelled"
   },
   "hicache_option:hicache_mem_layout=page_first_kv_split": {
    "status": "refused",
@@ -601,7 +604,8 @@
   },
   "hicache_option:hicache_write_policy=write_back": {
    "status": "refused",
-   "issue": "https://github.com/inference-sim/inference-sim/issues/2341"
+   "issue": "https://github.com/inference-sim/inference-sim/issues/2341",
+   "why": "ported and accepted by the engine; no trace of it is recorded at the pinned commit yet, so it is not listed as modelled"
   },
   "hicache_option:hicache_write_policy=write_through": {
    "status": "modelled",
