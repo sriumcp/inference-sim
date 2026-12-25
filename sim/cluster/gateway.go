@@ -136,8 +136,8 @@ const (
 	// PriorityGatewayBackground and above is the router's background work (metrics
 	// collection, timers, housekeeping), after every cluster event at the timestamp.
 	PriorityGatewayBackground = 10
-	// PriorityGatewayScrape is a router's metrics collection. A daemon callback at it only reads
-	// instance state, so a macro-step window runs it in place (inlineObservation).
+	// PriorityGatewayScrape is a router's metrics collection. A macro-step window runs it, as every
+	// daemon callback, in place (inlineObservation).
 	PriorityGatewayScrape = PriorityGatewayBackground + 1
 )
 
@@ -204,6 +204,7 @@ func (cs *ClusterSimulator) SetGateway(gw Gateway) {
 
 // Dispatch implements GatewayHost.
 func (cs *ClusterSimulator) Dispatch(req *sim.Request, p Placement) {
+	cs.gatewayActs++
 	req.GatewayDispatchTime = cs.clock
 	if p.Prefill != "" {
 		cs.dispatchDisaggregated(req, p)
@@ -231,6 +232,7 @@ func (cs *ClusterSimulator) injectOnInstance(inst *InstanceSimulator, req *sim.R
 
 // Reject implements GatewayHost.
 func (cs *ClusterSimulator) Reject(req *sim.Request, why Rejection, reason string) {
+	cs.gatewayActs++
 	switch why {
 	case RejectedAdmission:
 		cs.rejectedRequests++
@@ -267,6 +269,7 @@ func (cs *ClusterSimulator) Abort(err error) {
 
 // Evict implements GatewayHost. A disaggregated request is evicted at the stage it is in.
 func (cs *ClusterSimulator) Evict(req *sim.Request) bool {
+	cs.gatewayActs++
 	if parent := cs.parentRequests[req.ID]; parent != nil && parent.gatewayDone {
 		// It has ended: nothing to evict. (From the next event on, its record holds a copy of req
 		// (releaseParentTokens), so the identity check below would no longer match it.)

@@ -1,0 +1,14 @@
+{
+ "u-blis.jsonl": "0443023ab9023089c47b2e262dac12f27c2502bcd893aaaa35e1a005983039cc",
+ "u-tripod.jsonl": "62f9be9f0f333d6a903919b5fa7c43cdb5a3d7719d6d56dfb1835f5a8cdf7de4",
+ "v1-blis.jsonl": "31c5d2c95c98768a595021e5981ebf10d13bcfe5d70ff92680aa1eefc0272595",
+ "v1-tripod.jsonl": "9bf2f29fae7ca2825bbfc150355c552b7c0c157461ebc690df148c51f68bb246",
+ "_inputs": {
+  "cells_u.yaml": "f53c9649787dc68ad2b3b7c584ebddf6a7a58b5e05a08084c03b84743fa3e171",
+  "uv.yaml (set U and the seven V1 setups as simulated)": "d0dc1e740f0503efb8fbe3ba78e6d64a9b4fd75c700165fdfa4841e0f3d308f1",
+  "binary": "8c2fe6ca0e40172c3fc4a126250088e240d2f5b17c206a9bfa87501dcd23694b",
+  "score_u.py": "e0b9c49ee68fbcb127f57a1f810e94afbfbb4b98e2ab01fe0d962b2bad5a429b",
+  "score_v.py": "4a1aab6a623903adabe6b1b43202ac79ecdb566207d16b423247dea068177496"
+ },
+ "_commit": "b6fb29ef27786608f06db539c81d1c870f9e76fa"
+}

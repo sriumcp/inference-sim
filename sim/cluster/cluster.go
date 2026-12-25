@@ -108,7 +108,10 @@ type ClusterSimulator struct {
 	// inInstanceEvent is true while an instance's own event runs: its terminal counters are compared around
 	// the event (afterInstanceEvent). A push-model leg that ends outside it (a WRITE landing, a peer message)
 	// is not in that comparison, so pushLegDone releases its in-flight slot itself.
-	inInstanceEvent  bool
+	inInstanceEvent bool
+	// gatewayActs counts the gateway's acts on requests (Dispatch, Reject, Evict): an observation that
+	// makes one ends its window (observationsThrough).
+	gatewayActs      int64
 	inFlightRequests map[string]int // instance ID → dispatched-but-not-completed count (#463)
 	// inFlightSamples is the step function of the in-flight total across instances, one
 	// sample per change, and measuredUnserved the measured-phase requests the cluster itself

@@ -30,11 +30,6 @@ exemptions:
       - testdata/scenarios/muse-spark/muse-h100-roce-armD.yaml
       - testdata/scenarios/muse-spark/muse-h100-roce-pp2tp8-dspark.yaml
       - testdata/scenarios/muse-spark/muse-h200-ib-pp2tp8-dspark.yaml
-  - reason: "macro windows cover less than window_floor of the events"
-    ref: "Precise prefix-cache routing with flow control: each step's KV events reach the router as a cluster event, which ends the window (sim/cluster/macro_step.go inlineObservation runs only scrapes). Cover by running KV-event deliveries in place: RFC docs/rfc-delta-engine-contract.md section 6"
-    scenarios:
-      - testdata/scenarios/muse-spark/muse-gb200-nvl-tep8-dspark-routed.yaml
-      - testdata/scenarios/muse-spark/muse-h200-ib-tep8-dspark-routed.yaml
 
 # Scenarios the engine refuses at startup under the gate's load (a refusal, not a fallback).
 not_runnable:

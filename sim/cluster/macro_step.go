@@ -148,8 +148,8 @@ func (c *ClusterSimulator) windowAllows(t int64) bool {
 // it next: every instance has run each event before it and none after it (the bounds before this
 // one), so it reads exactly the per-event state (RFC delta-engine-contract H7, as-of-t
 // observations). Any other cluster event ends the window. After an observation the loop's checks
-// between events run again; a window they stop ends at the observation, where the loop resumes
-// as it would after that event.
+// between events run again; a window they stop, or one whose observation dispatched, rejected or
+// evicted a request, ends at the observation, where the loop resumes as it would after that event.
 func (c *ClusterSimulator) observationsThrough(t int64) bool {
 	for len(c.clusterEvents) > 0 && c.clusterEvents[0].event.Timestamp() <= t {
 		if !c.inlineObservation(c.clusterEvents[0].event) {
@@ -158,24 +158,25 @@ func (c *ClusterSimulator) observationsThrough(t int64) bool {
 		entry := c.popEvent()
 		c.clock = entry.event.Timestamp()
 		c.inInstanceEvent = false
+		acts := c.gatewayActs
 		entry.event.Execute(c)
 		c.inInstanceEvent = true
 		c.win.observed++
-		if !c.noSnapshotDue() || !c.nothingPending() {
+		if c.gatewayActs != acts || !c.noSnapshotDue() || !c.nothingPending() {
 			return false
 		}
 	}
 	return true
 }
 
-// inlineObservation reports whether ev may run inside a window: a router scrape (a daemon
-// callback at PriorityGatewayScrape), which reads instance state and changes none, while
-// nothing it starts can reach an instance: the gateway holds no request a scrape could release
-// and no plugin is hosted (a plugin's wake may read the router's state).
+// inlineObservation reports whether ev may run inside a window: a daemon callback, the router's
+// background work (a scrape, the intake of KV events, a timer), which reads instance state and
+// changes the router's own. One that goes on to act on a request (a scrape or a timer that releases
+// or expires a held one) ends the window (observationsThrough, gatewayActs). None runs in place while
+// a plugin is hosted, whose wake may read the router's state.
 func (c *ClusterSimulator) inlineObservation(ev ClusterEvent) bool {
 	cb, ok := ev.(*CallbackEvent)
-	return ok && cb.daemon && cb.priority == PriorityGatewayScrape && c.plugins == nil &&
-		c.gateway != nil && c.gateway.Pending() == 0
+	return ok && cb.daemon && c.plugins == nil && c.gateway != nil
 }
 
 // FastPath is the run's fast-path accounting (sim.FastPathReport): every instance's, and the
