@@ -1046,3 +1046,6 @@ Qwen3.5, and draft layers on GB300.
 **Weak spots stated before reading.** Tripod's prefill is slower than BLIS's by 20 to 40% on H200 for GLM-5.2, and on MiniMax-M2.5 by 25 to 70% on both GPUs. One of the two is wrong there. Few servers (24) make the intervals wide.
 
 **Freeze.** `FREEZE_R5_S.json` holds the hashes of the setups and of the three sets of predictions. `score_s.py` was written before the speeds were read. The files are opened once, after this commit is pushed.
+
+**Outcome (opened once, 25 December, after commit 15c0b2573).** TTFT / TPOT / latency: Tripod 13.6 / 16.4 / 14.3%, BLIS 17.6 / 18.7 / 14.9%; intervals of the difference -11.0 to 3.5, -9.9 to 3.2, -6.3 to 4.6. On AISimulate's 132 setups:
+Tripod 18.7 / 16.6 / 15.1%, AISimulate 19.7 / 21.4 / 20.4%; intervals -13.3 to 7.0, -10.5 to 3.3, -11.2 to -0.2. YY3 holds. YY1, YY2 and YY4 fail. YY5 fails on TPOT.
