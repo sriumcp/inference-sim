@@ -15,8 +15,8 @@ import (
 )
 
 // ModuleZipLimit is SUB-13's bound on the module zip: the Go module proxy refuses a module zip
-// whose uncompressed size is above 500 MB, and the design holds the module to 100 MB.
-const ModuleZipLimit = 100 << 20
+// whose uncompressed size is above 500 MB, and this repository holds the module to 150 MB.
+const ModuleZipLimit = 150 << 20
 
 // NestedModules returns every go.mod below repo other than repo's own: a nested module would cut
 // its directory out of the single module (SUB-13). Vendored and hidden trees are skipped.

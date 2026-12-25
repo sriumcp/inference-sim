@@ -2,7 +2,7 @@
 """Reading and writing the goldens the repository stores gzip-compressed.
 
 A golden of GZIP_MIN bytes or more is committed as <name>.gz, so the repository's module stays under
-100 MB (internal/repocheck TestModuleZipIsUnder100MB); a smaller one stays plain. The Go tests read
+150 MB (internal/repocheck TestModuleZipIsUnderItsLimit); a smaller one stays plain. The Go tests read
 either form through internal/testgz. Every script that reads a golden names the plain path and
 calls load() or read_bytes(), which find either form; every script that writes one calls store(),
 or pack() once a runner has written a directory:

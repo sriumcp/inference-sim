@@ -183,7 +183,7 @@ def build(rows, previous, models):
             "runs": sorted(runs, key=lambda r: r["row"])}
 
 
-GZIP_MIN = 16000  # a file this size or larger is committed as <name>.gz (the module stays under 100 MB)
+GZIP_MIN = 16000  # a file this size or larger is committed as <name>.gz (the module stays under 150 MB)
 
 
 def load(path):

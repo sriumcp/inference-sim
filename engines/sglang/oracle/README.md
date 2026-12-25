@@ -7,7 +7,7 @@ environment and the platform replaced (design §7.2, §7.3). The release and com
 ## Compressed goldens
 
 A golden of 16000 bytes or more is committed as `<name>.gz` (gzip, mtime 0), so the repository's module stays under
-100 MB (`internal/repocheck` `TestModuleZipIsUnder100MB`); a smaller one stays plain. The Go tests read either form through
+150 MB (`internal/repocheck` `TestModuleZipIsUnderItsLimit`); a smaller one stays plain. The Go tests read either form through
 `engines/sglang/internal/testgz`, and the comparison and provenance scripts through `oracle/goldengz.py`, always by the plain name.
 A runner writes plain files, since a golden records the sha256 of every oracle file its run executed
 (`oracle_inputs`) and a change to a runner would make every golden it produced stale; after a runner or a hand copy has

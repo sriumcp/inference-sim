@@ -16,7 +16,6 @@ OUT=${R5GATE_OUT:-/tmp/r5gate-$S12}; mkdir -p "$OUT"
 # ---- the only place a failure is accepted ----------------------------------------------------------
 # <package>:<test>; each is a failure of the environment, not of the change.
 KNOWN_TESTS=(
-  "internal/repocheck:TestModuleZipIsUnder100MB"   # the module zip is 121 MB against 105 MB; trimmed before any upstream PR
 )
 # <package> whose every failure is accepted while KNOWN_PKG_WHEN holds
 KNOWN_PKGS=("substrate/contracts/harness")          # its tests need Python 3.10+

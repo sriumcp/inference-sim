@@ -1,7 +1,7 @@
 // Original to blis-vllm.
 
 // Package testgz reads test data that the repository stores gzip-compressed (SUB-13: the module
-// zip stays under 100 MB). A data file of 16000 bytes or more is committed as <name>.gz; a smaller
+// zip stays under 150 MB). A data file of 16000 bytes or more is committed as <name>.gz; a smaller
 // one stays plain. Every reader names the plain file, and ReadFile and Glob find either form.
 package testgz
 

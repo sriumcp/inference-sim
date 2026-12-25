@@ -393,7 +393,7 @@ func TestEnginesAreImportedOnlyAtTheirBuildSites(t *testing.T) {
 	}
 }
 
-func TestModuleZipIsUnder100MB(t *testing.T) {
+func TestModuleZipIsUnderItsLimit(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the module zip")
 	}

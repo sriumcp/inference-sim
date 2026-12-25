@@ -48,7 +48,7 @@ const MaxBlockSizeTP = 16
 // valid for a tensor-parallel width up to MaxBlockSizeTP, and ResolveBlockSize refuses a wider one.
 // CI regenerates the table from vLLM's own code and fails if the committed file differs.
 // It is committed gzip-compressed (gzip -n -9), as the recorded table is, so the module stays under
-// 100 MB (SUB-13).
+// 150 MB (SUB-13).
 //
 //go:embed blocksize_table.json.gz
 var blockSizeTableGz []byte
@@ -61,7 +61,7 @@ var blockSizeTableGz []byte
 // runs of the releases whose default was 16 (#2678). The modelled engine sizes its blocks from the
 // pin's table (blockSizeTable).
 // Regenerate it with the command in oracle/README.md; CI does not, since that needs a second checkout.
-// It is committed gzip-compressed (gzip -n -9), so the module stays under 100 MB (SUB-13).
+// It is committed gzip-compressed (gzip -n -9), so the module stays under 150 MB (SUB-13).
 //
 //go:embed blocksize_table_recorded.json.gz
 var blockSizeRecordedTableGz []byte

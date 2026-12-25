@@ -20,7 +20,7 @@ weights; the scenario's fixed `num_blocks` and `block_size` govern every decisio
 ## Compressed goldens
 
 A golden of 16000 bytes or more is committed as `<name>.gz` (gzip, mtime 0), so the repository's module stays under
-100 MB (`internal/repocheck` `TestModuleZipIsUnder100MB`); a smaller one stays plain. The Go tests read either form through
+150 MB (`internal/repocheck` `TestModuleZipIsUnderItsLimit`); a smaller one stays plain. The Go tests read either form through
 `engines/vllm/internal/testgz`, and the comparison and provenance scripts through `oracle/goldengz.py`, always by the plain name.
 A runner writes plain files, since a golden records the sha256 of every oracle file its run executed
 (`oracle_inputs`) and a change to a runner would make every golden it produced stale; after a runner or a hand copy has
@@ -166,7 +166,7 @@ Such a row carries `speculative` in the JSON, keyed by the drafter's shape (its 
 every other drafter is refused.
 `oracle/blocksize/TABLE.tsv.gz` is the table to read (`gunzip -c` it; gzip -n -9, as the JSON is): each combination, its backend,
 its size and the size under each setting of the facts. The committed table is
-`core/vllm/blocksize_table.json.gz` (gzip -n -9, so the module stays under 100 MB), which
+`core/vllm/blocksize_table.json.gz` (gzip -n -9, so the module stays under 150 MB), which
 `core/vllm/blocksize.go` embeds, and CI fails if it differs from what the oracle prints at the pin
 (`Commit` in `engines/vllm/internal/upstream`):
 
