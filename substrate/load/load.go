@@ -107,10 +107,11 @@ func Open(o Options) (*Data, error) {
 		return nil, err
 	}
 
-	// The embedded data with no overlay: the checked snapshot, when it was written from these
-	// very files (snapshot.go). Anything else is read and checked below.
-	if o.Catalog == "" && o.Registry == "" && len(o.CatalogOverlays) == 0 && len(o.RegistryOverlays) == 0 {
-		if c, r, setFile, err := fromSnapshot(embeddedSnapshot, catProv.Hash, regProv.Hash); err == nil && c != nil {
+	// The checked snapshot stands for the base data when it was written from these very files
+	// (snapshot.go), so under an overlay only what the overlay changes is parsed and checked.
+	c, r, setFile, err := fromSnapshot(embeddedSnapshot, catProv.Hash, regProv.Hash)
+	if err == nil && c != nil {
+		if len(o.CatalogOverlays) == 0 && len(o.RegistryOverlays) == 0 {
 			d := &Data{Catalog: catProv, Registry: regProv, catalog: c, registry: r, setFile: setFile,
 				loaded: map[string]bool{}, selected: map[string]Selected{}}
 			d.Catalog.CombinedHash = combinedHash(d.Catalog.Hash, nil)
@@ -121,13 +122,16 @@ func Open(o Options) (*Data, error) {
 
 	// The base data are checked before overlays, so a fault in the released data is
 	// reported as the base's, not as an overlay's.
-	c, problems := dataset.CheckCatalog(cat.files)
-	if err := refuse(cat.label, problems); err != nil {
-		return nil, err
-	}
-	r, problems := dataset.CheckRegistry(reg.files)
-	if err := refuse(reg.label, problems); err != nil {
-		return nil, err
+	if err != nil || c == nil {
+		var problems []dataset.Problem
+		c, problems = dataset.CheckCatalog(cat.files)
+		if err := refuse(cat.label, problems); err != nil {
+			return nil, err
+		}
+		r, problems = dataset.CheckRegistry(reg.files)
+		if err := refuse(reg.label, problems); err != nil {
+			return nil, err
+		}
 	}
 
 	d := &Data{Catalog: catProv, Registry: regProv,
@@ -148,7 +152,8 @@ func Open(o Options) (*Data, error) {
 			}
 			d.Catalog.Overlays = append(d.Catalog.Overlays, Overlay{Path: dir, Hash: Hash(ov.files)})
 		}
-		if c, problems = dataset.CheckCatalog(files); len(problems) > 0 {
+		var problems []dataset.Problem
+		if c, problems = dataset.RecheckCatalog(files, cat.files, c); len(problems) > 0 {
 			return nil, refuse("the catalog with overlays "+strings.Join(o.CatalogOverlays, ", "), problems)
 		}
 	}

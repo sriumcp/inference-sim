@@ -9,6 +9,7 @@
 package dataset
 
 import (
+	"bytes"
 	"fmt"
 	"path"
 	"strings"
@@ -225,6 +226,14 @@ func collect(out *[]Problem, file string, p *validate.Problems, err error) bool 
 // catalog directory. The caller decides which files are data; a path this function does
 // not recognize is reported.
 func CheckCatalog(files map[string][]byte) (*Catalog, []Problem) {
+	return RecheckCatalog(files, nil, nil)
+}
+
+// RecheckCatalog is CheckCatalog(files), given what CheckCatalog returned without a problem for base,
+// files that differ from these in part (a catalog and the same one under an overlay): what a file states
+// is a function of its path and bytes, so an unchanged file is not parsed again. The rules across files
+// are checked in full. The result shares checked's entries. A nil checked reuses nothing.
+func RecheckCatalog(files, base map[string][]byte, checked *Catalog) (*Catalog, []Problem) {
 	c := &Catalog{
 		Models: map[string]*model.Graph{}, Identities: map[string]*model.Identity{},
 		Chips: map[string]*hardware.Chip{}, Fabrics: map[string]*hardware.Fabric{},
@@ -232,10 +241,20 @@ func CheckCatalog(files map[string][]byte) (*Catalog, []Problem) {
 		Routers:   map[string]*routertable.Entry{},
 	}
 	var out []Problem
+	kept := func(string, string) bool { return false }
+	if checked != nil {
+		kept = unchanged(files, base)
+	}
 	for _, rel := range sortedKeys(files) {
 		b := files[rel]
 		dir, _, _ := strings.Cut(rel, "/")
 		switch {
+		case dir == "models" && kept(dir, rel) && path.Base(rel) == "graph.yaml":
+			c.Models[path.Base(path.Dir(rel))] = checked.Models[path.Base(path.Dir(rel))]
+		case dir == "models" && kept(dir, rel) && path.Base(rel) == "model.yaml":
+			c.Identities[path.Base(path.Dir(rel))] = checked.Identities[path.Base(path.Dir(rel))]
+		case dir == "routers" && kept(dir, ""):
+			c.Routers = checked.Routers
 		case dir == "models" && path.Base(rel) == "graph.yaml":
 			g, p, err := CheckModelGraph(rel, b)
 			if collect(&out, rel, p, err) {
@@ -302,6 +321,30 @@ func CheckCatalog(files map[string][]byte) (*Catalog, []Problem) {
 	}
 	sortProblems(out)
 	return c, out
+}
+
+// unchanged tells whether file rel, or with no rel every file of dir, is in files as it is in base.
+func unchanged(files, base map[string][]byte) func(dir, rel string) bool {
+	same := func(rel string) bool {
+		b, ok := base[rel]
+		v, in := files[rel]
+		return ok && in && bytes.Equal(b, v)
+	}
+	changed := map[string]bool{}
+	for _, m := range []map[string][]byte{files, base} {
+		for rel := range m {
+			if !same(rel) {
+				dir, _, _ := strings.Cut(rel, "/")
+				changed[dir] = true
+			}
+		}
+	}
+	return func(dir, rel string) bool {
+		if rel == "" {
+			return !changed[dir]
+		}
+		return same(rel)
+	}
 }
 
 // CheckRegistry parses and checks every file of a registry, and then the rules that span
