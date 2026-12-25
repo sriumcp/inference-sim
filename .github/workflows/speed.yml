@@ -1,0 +1,35 @@
+name: speed
+
+# Times the speed guard's runs, on BLIS and on Tripod, on the pull request and on its base, in turn
+# on one machine, and fails when a run takes over 10% more processor
+# time or all of them together over 5% more. The `speed guard` entry
+# of ci.yml holds the same runs to committed counts of work; this sees what counts cannot, such as
+# a slower library call. Locally: go run ./internal/speedguard/speedab --base origin/main
+on:
+  pull_request:
+    branches: [main, 'feature/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: speed-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  speed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: ./.github/actions/go-toolchain
+
+      - name: Time this change against its base
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: go run ./internal/speedguard/speedab --base "$BASE"

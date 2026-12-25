@@ -126,6 +126,9 @@ func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *
 	if glm5NextArchs[arch] {
 		return lowerGlm5Next(p, a, g, chip)
 	}
+	if museSparkArchs[arch] {
+		return lowerMuseSpark(p, a, g, chip, rel)
+	}
 	if deepseekV4Archs[arch] {
 		return lowerDeepseekV4(p, a, g, chip, rel)
 	}

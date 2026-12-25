@@ -109,7 +109,8 @@ var acceptedFields = map[string][]any{
 	"cuda_graph_bs_decode":      nil,
 	"cuda_graph_backend_decode": {nil, "full"},
 	"cuda_graph_max_bs_prefill": nil,
-	// A stated prefill graph backend is locked (memory.go parseCudaGraphConfig).
+	// A stated prefill graph backend, or none at all, is locked (memory.go parseCudaGraphConfig).
+	"disable_prefill_cuda_graph": nil,
 	"cuda_graph_backend_prefill": {nil, "disabled", "breakable"},
 	// dsv4 is the backend SGLang's resolution sets for DeepSeek-V4 whatever the user states
 	// (model_overrides/deepseek_v4.py _deepseek_v4_overrides: overrides["attention_backend"] = "dsv4"),
@@ -127,6 +128,10 @@ var acceptedFields = map[string][]any{
 	// flashinfer_trtllm is also what auto selects on compute capability 10 where DeepGEMM is switched off; cutlass is
 	// SGLang's own build.
 	"fp8_gemm_runner_backend": {"auto", "flashinfer_trtllm", "cutlass"},
+	// Muse Spark's prefill over a sequence-sharded stream (layernorm_sp.go), whose experts run on DeepGEMM's MegaMoE;
+	// checkAccepted refuses it for any other architecture.
+	"enable_layernorm_sp":             nil,
+	"enable_megamoe_for_layernorm_sp": nil,
 	// The unquantized linears' kernel. auto is cutedsl on compute capability 10 (layers/quantization/unquant.py:493-499
 	// @c4af57ff), so stating it there changes nothing; checkAccepted refuses it on any other chip.
 	"bf16_gemm_backend": {"auto", "cutedsl"},
@@ -348,6 +353,10 @@ func checkAccepted(args *ServerArgs, in Input) error {
 	if r := args.SwaFullTokensRatio; r != nil && strings.HasPrefix(in.Model.ModelType, "deepseek_v4") {
 		return &NotModelled{Name: "swa_full_tokens_ratio", Value: *r,
 			Reason: "a stated ratio sizes DeepSeek-V4's window pool differently from the pool the plan prices", Issue: refusalIssue("swa_full_tokens_ratio", *r)}
+	}
+	if args.EnableLayernormSp && in.Model.Architecture != "MuseSparkForConditionalGeneration" {
+		return &NotModelled{Name: "enable_layernorm_sp", Value: true,
+			Reason: "Resolve models sequence-sharded layer norms for Muse Spark only", Issue: refusalIssue("enable_layernorm_sp", true)}
 	}
 	if args.Bf16GemmBackend != "auto" && in.Chip.Capability[0] != 10 {
 		return &NotModelled{Name: "bf16_gemm_backend", Value: args.Bf16GemmBackend,

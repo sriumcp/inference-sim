@@ -168,6 +168,14 @@ func New(p *plan.PoolPlan) (*Lowerer, error) {
 		}
 		o.context = o.context || p.DraftLayers[i].DraftPart == plan.DraftContext
 	}
+	for _, ls := range [][]plan.LoweredLayer{p.Forward, p.DraftLayers} {
+		for i := range ls {
+			l := &ls[i]
+			if stated := l.When != (plan.StepWhen{}) || l.Ranks != 0; stated && (!l.When.Valid() || l.Ranks < 0 || roles[l.Role].Context != nil) {
+				return nil, fmt.Errorf("layer 5 (operators): the %s entry of layer %d runs in steps %+v on 1/%d of the rows, which no operator lowers", l.Role, l.Layer, l.When, l.Ranks)
+			}
+		}
+	}
 	for _, k := range p.ForwardRows {
 		if err := add(k); err != nil {
 			return nil, err
@@ -362,6 +370,16 @@ func (o *Lowerer) Counts(l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) (
 	if r.Counts == nil {
 		return dst, nil
 	}
+	if l.When != (plan.StepWhen{}) || l.Ranks > 1 {
+		if !l.When.Holds(c.Prompt, o.Padded(c)) {
+			return dst, nil
+		}
+		if l.Ranks > 1 {
+			cc := *c
+			cc.RowRanks = l.Ranks
+			c = &cc
+		}
+	}
 	c = o.Gathered(l, c)
 	block := o.Plan.Drafts.BlockQueries > 0
 	if c.Pass > 0 && (!block || c.Pass != op.PassContext) || c.Pass == 0 && c.SampledRows > c.Requests && sampledRoles[l.Role] {
@@ -444,7 +462,17 @@ func (o *Lowerer) Context(l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) (
 // block's pass its queries for each; a target pass
 // keyed by batch size (plan.GraphByBatch) that verifies (width rows for every drafting request)
 // runs width rows for each request of the bucket.
+//
+// An entry whose rows are split over ranks (Counts.RowRanks) runs its share of that count, rounded up.
 func (o *Lowerer) Padded(c *op.Counts) int64 {
+	t := o.padded(c)
+	if n := int64(c.RowRanks); n > 1 {
+		t = (t + n - 1) / n
+	}
+	return t
+}
+
+func (o *Lowerer) padded(c *op.Counts) int64 {
 	t, per := int64(c.Padded), int64(1)
 	if c.Pass > 0 && (c.Pass != 1 || !o.firstScheduled()) {
 		t = int64(max(c.DraftPaddedTokens, c.DraftRequests))

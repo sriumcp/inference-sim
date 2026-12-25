@@ -10,3 +10,4 @@ licence:
 tokenizer:
   path: tokenizer.json
   sha256: 757622126525aeeb131756849d93298070ff3f0319c455ec8c5bb0f6b1cebbe8
+routing_spread: 0.47

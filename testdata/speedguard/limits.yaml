@@ -1,0 +1,83 @@
+# How much work each representative run may do, on BLIS and on Tripod (internal/speedguard).
+#
+# statements: Go statements of this module the run executes. objects, bytes: what it asks of the
+# memory allocator. start is a run of one request; serve is the full run less that start.
+# The numbers are counts, so they are the same on every machine.
+#
+# Do not edit the limits by hand:
+#   go test ./internal/speedguard                                       # check
+#   go test ./internal/speedguard -update                               # record less work, or a new case
+#   go test ./internal/speedguard -update -reason "why it costs more"   # raise a limit
+# A run that does less work than its limit fails too, so that a gain is recorded and kept.
+
+tolerance:
+    serve:
+        bytes: 0.05
+        objects: 0.03
+        statements: 0.02
+    start:
+        bytes: 0.1
+        objects: 0.1
+        statements: 0.1
+raised: []
+limits:
+    deepseek-r1-sglang-mixed/tripod:
+        start: {statements: 3500244, objects: 443399, bytes: 57868288}
+        serve: {statements: 70940924, objects: 122678, bytes: 124674384}
+    deepseek-v4-pro-vllm-mixed/blis:
+        start: {statements: 8617994, objects: 460701, bytes: 83454424}
+        serve: {statements: 167404825, objects: 581615, bytes: 114517696}
+    deepseek-v4-pro-vllm-mixed/tripod:
+        start: {statements: 6995533, objects: 510268, bytes: 90223952}
+        serve: {statements: 188189411, objects: 573434, bytes: 119119048}
+    deepseek-v4.1-flash-vllm-drafts-offload/blis:
+        start: {statements: 5176552, objects: 424701, bytes: 64074328}
+        serve: {statements: 84975988, objects: 243227, bytes: 42601624}
+    glm-5-sglang-mixed/blis:
+        start: {statements: 2768611, objects: 422644, bytes: 53853152}
+        serve: {statements: 62530524, objects: 306595, bytes: 122627352}
+    glm-5-sglang-mixed/tripod:
+        start: {statements: 5010155, objects: 448406, bytes: 59988928}
+        serve: {statements: 57695296, objects: 309382, bytes: 102612376}
+    glm-5-vllm-split-prefill/blis:
+        start: {statements: 7510431, objects: 771722, bytes: 113699112}
+        serve: {statements: 60120863, objects: 808403, bytes: 87461880}
+    glm-sglang-drafts/blis:
+        start: {statements: 2196659, objects: 416563, bytes: 52599704}
+        serve: {statements: 48534982, objects: 328300, bytes: 70807688}
+    gpt-oss-vllm-4-servers/blis:
+        start: {statements: 4397797, objects: 500448, bytes: 91843688}
+        serve: {statements: 98551340, objects: 863081, bytes: 89745872}
+    gpt-oss-vllm-4-servers/tripod:
+        start: {statements: 4735944, objects: 533245, bytes: 97272720}
+        serve: {statements: 110419746, objects: 803629, bytes: 84464128}
+    gpt-oss-vllm-mixed/blis:
+        start: {statements: 3918360, objects: 344353, bytes: 64719712}
+        serve: {statements: 54223213, objects: 146765, bytes: 40652424}
+    gpt-oss-vllm-mixed/tripod:
+        start: {statements: 3972835, objects: 367908, bytes: 67718320}
+        serve: {statements: 58449102, objects: 134802, bytes: 37951904}
+    gpt-oss-vllm-steady/blis:
+        start: {statements: 9872786, objects: 373548, bytes: 68806808}
+        serve: {statements: 78366515, objects: 176558, bytes: 36182320}
+    gpt-oss-vllm-steady/tripod:
+        start: {statements: 9370063, objects: 386085, bytes: 70118904}
+        serve: {statements: 71072718, objects: 127172, bytes: 27665784}
+    kimi-k2.5-vllm-mixed/blis:
+        start: {statements: 3901278, objects: 340380, bytes: 63438848}
+        serve: {statements: 53022647, objects: 114946, bytes: 37120640}
+    kimi-k2.5-vllm-mixed/tripod:
+        start: {statements: 3956034, objects: 366814, bytes: 67624048}
+        serve: {statements: 70227261, objects: 107603, bytes: 41633112}
+    llama-sglang-offload/blis:
+        start: {statements: 2621415, objects: 415442, bytes: 59863304}
+        serve: {statements: 25297650, objects: 170331, bytes: 92701176}
+    minimax-vllm-data-parallel/blis:
+        start: {statements: 3406837, objects: 357966, bytes: 65013632}
+        serve: {statements: 49222001, objects: 192578, bytes: 50011728}
+    minimax-vllm-mixed/blis:
+        start: {statements: 3420094, objects: 327696, bytes: 53832048}
+        serve: {statements: 52183658, objects: 229576, bytes: 52921128}
+    minimax-vllm-mixed/tripod:
+        start: {statements: 3454793, objects: 361596, bytes: 58991416}
+        serve: {statements: 55666654, objects: 216002, bytes: 51918152}

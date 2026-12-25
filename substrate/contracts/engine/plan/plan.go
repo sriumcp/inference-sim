@@ -445,6 +445,30 @@ type LoweredLayer struct {
 	// (EXPERIMENTAL, read only by the layered core). An autoregressive drafter's entries, which every
 	// pass of its chain runs, state none.
 	DraftPart DraftPart
+	// When limits the steps that run the entry, and Ranks above 1 splits the rows of those steps over the
+	// tensor-parallel group, so the entry runs on this rank's share (EXPERIMENTAL, read only by the
+	// layered core): layer-norm sequence parallelism holds a prefill's hidden states so and a decode's
+	// whole. Their zero values are every step and every row. Only an entry priced by token counts states them.
+	When  StepWhen
+	Ranks int
+}
+
+// StepWhen names the steps that run an entry: those with prompt tokens (Prompt), those with none
+// (NoPrompt), neither for both, and within them the padded tokens from MinTokens to MaxTokens
+// (0: unbounded), counted before the rows are split.
+type StepWhen struct {
+	Prompt, NoPrompt     bool
+	MinTokens, MaxTokens int
+}
+
+// Valid reports whether some step runs the entry.
+func (w StepWhen) Valid() bool {
+	return !(w.Prompt && w.NoPrompt) && w.MinTokens >= 0 && w.MaxTokens >= 0 && (w.MaxTokens == 0 || w.MinTokens <= w.MaxTokens)
+}
+
+// Holds reports whether a step of tokens padded tokens, with or without prompt tokens, runs the entry.
+func (w StepWhen) Holds(prompt bool, tokens int64) bool {
+	return !(w.Prompt && !prompt) && !(w.NoPrompt && prompt) && tokens >= int64(w.MinTokens) && (w.MaxTokens == 0 || tokens <= int64(w.MaxTokens))
 }
 
 // DraftPart is one of the passes a parallel-block drafter runs in a step.

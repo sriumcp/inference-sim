@@ -13,19 +13,20 @@ func TestDirect_HitsOnlyItsOwnKey(t *testing.T) {
 		a, b int
 		s    string
 	}
+	hash := func(k key) uint64 { return Mix(Mix(uint64(k.a), uint64(k.b)), uint64(k.s[0])) }
 	d := NewDirect[key, int](4)
 	ref := map[key]int{}
 	rng := rand.New(rand.NewPCG(1, 2))
 	hits := 0
 	for i := range 20000 {
 		k := key{rng.IntN(9), rng.IntN(3), []string{"x", "y"}[rng.IntN(2)]}
-		if v, ok := d.Get(k); ok {
+		if v, ok := d.Get(hash(k), &k); ok {
 			hits++
 			if want, seen := ref[k]; !seen || v != want {
 				t.Fatalf("step %d: hit for %+v returns %d, last put %d (put %v)", i, k, v, want, seen)
 			}
 		}
-		d.Put(k, i)
+		d.Put(hash(k), &k, i)
 		ref[k] = i
 	}
 	if On && hits == 0 {
@@ -35,7 +36,7 @@ func TestDirect_HitsOnlyItsOwnKey(t *testing.T) {
 		t.Fatal("memos off, and a lookup hit")
 	}
 	k := key{1, 2, "x"}
-	if n := testing.AllocsPerRun(100, func() { d.Put(k, 1); d.Get(k) }); n != 0 {
+	if n := testing.AllocsPerRun(100, func() { d.Put(hash(k), &k, 1); d.Get(hash(k), &k) }); n != 0 {
 		t.Fatalf("Put and Get allocate %v", n)
 	}
 }

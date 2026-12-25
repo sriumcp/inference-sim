@@ -378,7 +378,8 @@ func (r *resolver) run() {
 	r.pipelineParallelOverlapDisable()
 	r.handleSpeculativeDecoding()
 	r.resolveBoundaryReduction()
-	// handle_layernorm_sp and the token-budget validations: no change here.
+	r.handleLayernormSp()
+	// the token-budget validations of the other architectures: no change here.
 	r.handleLoadFormat()
 	r.handleEncoderDisaggregation()
 	// handle_tokenizer_batching: no change here.
