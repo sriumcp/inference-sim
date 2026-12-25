@@ -915,3 +915,14 @@ Tripod's tokenizer price on Grace was estimated from set D.
 
 **Expected errors** (TTFT/ITL/TPOT/throughput). Set U: 12/9/8/8%. Its largest part is DeepSeek-V4-Pro with its draft layer (209 runs), and without it that model is at 13.7/7.6/9.3/9.7% after opening, mostly too
 fast. DeepSeek-R1 and GLM-5 with draft layers under SGLang: 10/8/7/7%. V1: 10/6/5/5%. V2: 10% on TTFT, 8% on interactivity, 4% on throughput.
+
+**Outcome, set U.** 673 runs scored for each simulator (6 refused by each, 667 shared). TTFT/ITL/TPOT/throughput, median: Tripod 16.1/11.0/9.1/11.1%, BLIS 18.6/17.0/13.8/16.7%. Paired 95% intervals of the
+difference: ITL -8.1 to -3.5, TPOT -6.3 to -2.5, throughput -7.8 to -3.7; on TTFT the interval includes zero. UU1 failed (16.1), UU2 held, UU3 held, UU4 failed (11.1), UU5 failed in part (TTFT). UU6 held in
+name only: 125 against 126 of 340 picks break the limit.
+**Outcome, V1.** Seven setups, one value each: TPOT 7.5% held, throughput 11.4% failed. TTFT 45.0%, ITL 9.0%. BLIS: 41.7/19.3/20.0/24.7%.
+**Outcome, V2.** 56 runs: throughput 5.2% held, interactivity 4.7% held, end-to-end latency 7.3% held, TTFT 22.9% failed; every first token is predicted too early. SGLang v0.5.22 encodes and decodes the whole prompt
+of every request. The time per token of that encoding on a server's CPU (host_tokenize_per_token) was assumed, not timed, and runs of set D on the same release show the same gap. An estimation error; not refitted.
+
+**After opening: setup errors.** `make_cells_bw.py` had not carried five logged engine flags into the cells of sets P and U, and had not applied the prompt lengths of set P's correction (2) to set U.
+`setup_repair.py` repairs the cells and leaves the simulator at the frozen commit; `make_cells_bw.py` now carries the flags. The one with a large effect is `--fp8-gemm-runner-backend`: DeepSeek-R1 FP8 with its
+draft layer had been priced on Triton's kernel and not on FlashInfer's.

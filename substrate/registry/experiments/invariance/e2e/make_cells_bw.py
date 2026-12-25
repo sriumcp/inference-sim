@@ -13,7 +13,8 @@ MODEL = {("gptoss120b", "fp4"): "gpt-oss-120b", ("dsv4", "fp4"): "deepseek-v4-pr
          ("qwen3.5", "fp8"): "qwen3.5-397b-a17b-fp8", ("glm5", "fp8"): "glm-5", ("dsr1", "fp4"): "deepseek-r1-0528-fp4-v2",
          ("dsr1", "fp8"): "deepseek-r1-0528"}
 VLLM = ("max_num_seqs", "max_num_batched_tokens", "enable_prefix_caching", "gpu_memory_utilization", "max_model_len",
-        "max_cudagraph_capture_size", "kv_cache_dtype", "block_size", "stream_interval", "moe_backend", "language_model_only")
+        "max_cudagraph_capture_size", "kv_cache_dtype", "block_size", "stream_interval", "moe_backend", "language_model_only",
+        "prefill_schedule_interval", "enable_chunked_prefill", "attention_backend", "enable_flashinfer_autotune", "linear_backend")
 SGL = {"mem_fraction_static": "--mem-fraction-static", "chunked_prefill_size": "--chunked-prefill-size",
        "max_prefill_tokens": "--max-prefill-tokens", "max_running_requests": "--max-running-requests",
        "cuda_graph_max_bs": "--cuda-graph-max-bs", "context_length": "--context-length", "quantization": "--quantization",
@@ -27,6 +28,7 @@ SGL = {"mem_fraction_static": "--mem-fraction-static", "chunked_prefill_size": "
        "nsa_decode_backend": "--dsa-decode-backend", "mamba_full_memory_ratio": "--mamba-full-memory-ratio",
        "schedule_conservativeness": "--schedule-conservativeness", "enable_prefill_delayer": "--enable-prefill-delayer",
        "cuda_graph_max_bs_decode": "--cuda-graph-max-bs-decode",
+       "fp8_gemm_runner_backend": "--fp8-gemm-runner-backend",   # "auto" is resolved below
        "speculative_algorithm": "--speculative-algorithm", "speculative_num_steps": "--speculative-num-steps",
        "speculative_eagle_topk": "--speculative-eagle-topk", "speculative_num_draft_tokens": "--speculative-num-draft-tokens"}
 DRAFT = {"MiniMax-M3-EAGLE3": "minimax-m3-eagle3", "MiniMax-M3-EAGLE3-GQA": "minimax-m3-eagle3-gqa"}
@@ -65,6 +67,7 @@ for n in sorted(S, key=int):
             z = a.get(k)
             if k == "attention_backend" and z == "nsa": z = "dsa"   # SGLang 1.0 renamed the same backend
             if k.startswith("speculative_") and not a.get("speculative_algorithm"): continue
+            if z == "auto" and k in ("fp8_gemm_runner_backend", "linear_attn_decode_backend", "linear_attn_prefill_backend"): continue
             if k in ("nsa_prefill_backend", "nsa_decode_backend") and x["model"] != "glm5": continue
             if k.startswith("mamba_") and x["model"] != "qwen3.5" or k == "cuda_graph_max_bs_decode" and a.get("cuda_graph_max_bs"): continue
             if z is True: av.append(w)
