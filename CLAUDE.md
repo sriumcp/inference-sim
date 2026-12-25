@@ -76,6 +76,15 @@ go test -cover ./...               # with coverage
 golangci-lint run ./...            # lint (v2.14.0); run before pushing
 ```
 
+**Speed is a tested property** of both pricing cores (`internal/speedguard`). Before pushing a Go change under `sim/`, `cmd/`, `engines/` or `substrate/`, run both checks:
+
+```bash
+go test ./internal/speedguard                                    # work done by 20 runs against testdata/speedguard/limits.yaml
+go run ./internal/speedguard/speedab --base origin/main          # processor time against a base revision, on this machine
+```
+
+A limit falls with `-update` and rises only with `-update -reason "..."`, for work the change needs.
+
 ## Development Guidelines
 
 ### Design Principles

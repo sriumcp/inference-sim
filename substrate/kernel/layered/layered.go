@@ -147,7 +147,7 @@ type choiceKey struct {
 	ctx  dispatch.Ctx
 }
 
-// hash is the key's slot hash (memo.NewDirectHash): over the fields a run varies.
+// hash is the key's slot hash (memo.Direct): over the fields a run varies.
 func (k *choiceKey) hash() uint64 {
 	s := &k.desc.Shape
 	h := uint64(k.row)<<32 | uint64(k.desc.Kind)<<16 | uint64(len(k.ctx.Launch))
@@ -855,6 +855,15 @@ func (c *Core) launchDelta(padded int) int {
 // stepsMax bounds the steps' token-count terms one pricer remembers, choicesMax its dispatch choices.
 const stepsMax, choicesMax = 256, 1024
 
+// countsHash is a step's slot hash (memo.Direct): over the counts a run varies.
+func countsHash(n *op.Counts) uint64 {
+	h := uint64(n.Pass)<<32 | uint64(n.Microbatch)<<16 | uint64(len(n.Launch))
+	for _, v := range [...]int{n.Tokens, n.Requests, n.PadTokens, n.GroupTokens, n.GroupAlikeTokens, n.ExpertRankTokens, n.DraftRequests, n.SampledRows, n.TailTokens} {
+		h = memo.Mix(h, uint64(v))
+	}
+	return h
+}
+
 // tokens is the step's token-count terms: remembered from the last step, else from a recent one,
 // else built. They are the core's, valid until its next build.
 func (c *Core) tokens() *tokens {
@@ -864,7 +873,7 @@ func (c *Core) tokens() *tokens {
 	if c.steps == nil {
 		c.steps = memo.NewDirect[op.Counts, tokens](stepsMax)
 	}
-	cell := c.steps.Cell(c.shape.Counts)
+	cell := c.steps.CellAt(countsHash(&c.shape.Counts), &c.shape.Counts)
 	if !cell.OK {
 		if err := c.buildTokens(c.shape.Counts, &cell.V); err != nil {
 			panic(err)
@@ -1435,13 +1444,14 @@ func (c *Core) choose(p *op.Problem) (choiceVal, error) {
 	if c.choices == nil {
 		c.choices = memo.NewDirect[choiceKey, choiceVal](choicesMax)
 	}
-	v, ok := c.choices.Get(key)
+	h := key.hash()
+	v, ok := c.choices.Get(h, &key)
 	if !ok {
 		var err error
 		if v, err = c.decide(&key); err != nil {
 			return choiceVal{}, err
 		}
-		c.choices.Put(key, v)
+		c.choices.Put(h, &key, v)
 	}
 	*s = slot{key: key, val: v, ok: true}
 	return v, nil

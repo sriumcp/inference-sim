@@ -69,7 +69,7 @@ if go build ./... > "$OUT/build.log" 2>&1 && go vet ./... >> "$OUT/build.log" 2>
 else say "1 build + vet" "FAIL (see $OUT/build.log)"; tail -20 "$OUT/build.log" | sed 's/^/    /'; BAD=1; fi
 
 run_tests "2 tests (bytegate..sim)" "$OUT/tests.json" -count=1 -timeout 40m \
-  ./internal/bytegate ./internal/fastpath ./internal/layeredfast ./internal/repocheck ./substrate/... ./engines/... ./sim/...
+  ./internal/bytegate ./internal/fastpath ./internal/layeredfast ./internal/speedguard/... ./internal/repocheck ./substrate/... ./engines/... ./sim/...
 
 t0=$(date +%s)
 if BYTEGATE_PROVENANCE=1 go test -count=1 ./internal/bytegate -run TestStandardCoreMatchesTheUpstreamBase > "$OUT/provenance.log" 2>&1; then
