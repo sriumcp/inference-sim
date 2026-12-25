@@ -66,7 +66,7 @@ func TestDSV4DataParallelExpertsLowerTheNaiveDispatch(t *testing.T) {
 		t.Fatalf("step %d", alike)
 	}
 	for _, c := range []struct{ doc, want string }{
-		{dsv4DPEP(1, ""), "dp 1"},
+		{dsv4DPEP(1, ""), "inside one tensor-parallel group"},
 		{dsv4DPEP(8, " all2all_backend: deepep_low_latency,"), "all2all_backend"},
 	} {
 		if _, err := tryOpen(t, c.doc); err == nil || !strings.Contains(err.Error(), "layer 6") || !strings.Contains(err.Error(), c.want) {
