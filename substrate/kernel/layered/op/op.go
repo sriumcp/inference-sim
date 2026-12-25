@@ -46,6 +46,11 @@ type Counts struct {
 	// SampledRows is the rows the head samples when more than one a request: a speculative verify
 	// samples every row it verifies (0: one a request).
 	SampledRows int
+	// Prompt is whether the step runs prompt tokens, stated only for a plan whose entries ask
+	// (plan.LoweredLayer.When); RowRanks above 1 is the ranks an operator's rows are split over
+	// (plan.LoweredLayer.Ranks), which the lowerer sets for the entry and the core never does.
+	Prompt   bool
+	RowRanks int
 	// TailFrom is the first layer of the trimmed tail (0: none); TailTokens the rows the tail runs
 	// (each request's TailRows, or Scheduled where it states none); TailPadTokens its pad.
 	TailFrom, TailTokens, TailPadTokens int

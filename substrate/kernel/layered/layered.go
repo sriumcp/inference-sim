@@ -128,6 +128,7 @@ type shared struct {
 	handles             op.Feature
 	bounds              []kernel.DecodeBound
 	boundsOK            bool
+	asksPrompt          bool // an entry runs only in steps with, or without, prompt tokens
 	hostChan            compose.Channel
 	firstPassIssue      float64 // IssuesFirstPass, in seconds
 	width               int     // the uniform decode width: 1 + the chain's drafts
@@ -277,6 +278,9 @@ func New(in Inputs) (*Core, error) {
 		// sufficient statistics, so operators that cannot are a design violation, refused here,
 		// never a per-request fallback.
 		return nil, &MissingLayerError{5, "operators that price decoders from their totals (op.Lowerer.DecodeBounds declared it cannot)"}
+	}
+	for _, l := range s.entries {
+		s.asksPrompt = s.asksPrompt || l.When.Prompt || l.When.NoPrompt
 	}
 	s.classifyTokens()
 	dense := map[int]int32{}
@@ -703,7 +707,7 @@ func (c *Core) read(b kernel.Batch) {
 	}
 	c.prefill = c.prefill[:0]
 	tokens := b.Decodes.Count * b.Decodes.RowWidth()
-	tail := tokens
+	tail, prompt := tokens, false
 	for _, r := range b.Reqs {
 		tokens += r.Scheduled
 		if r.TailRows > 0 {
@@ -716,6 +720,7 @@ func (c *Core) read(b kernel.Batch) {
 		} else {
 			c.prefill = append(c.prefill, r)
 		}
+		prompt = prompt || c.asksPrompt && (r.Computed < r.PromptLen || r.PromptLen <= 0 && r.Scheduled > 1)
 	}
 	if b.TailFrom == 0 {
 		tail = 0
@@ -729,7 +734,7 @@ func (c *Core) read(b kernel.Batch) {
 	c.shape = op.Shape{
 		Counts: op.Counts{Tokens: tokens, Padded: padded, Requests: len(b.Reqs) + b.Decodes.Count,
 			PadTokens: b.PadTokens, GroupTokens: b.GroupTokens, GroupAlikeTokens: b.GroupAlikeTokens, ExpertRankTokens: b.ExpertRankTokens,
-			DraftPaddedTokens: b.DraftPaddedTokens, SkipDrafts: b.SkipDrafts, DraftRequests: c.drafts.Count, SampledRows: c.sampledRows(b),
+			DraftPaddedTokens: b.DraftPaddedTokens, SkipDrafts: b.SkipDrafts, DraftRequests: c.drafts.Count, SampledRows: c.sampledRows(b), Prompt: prompt,
 			TailFrom: b.TailFrom, TailTokens: tail, TailPadTokens: b.TailPadTokens, SMBudget: b.SMBudget,
 			Launch: c.launchOf(b, padded), LaunchDelta: c.launchDelta(padded)},
 		DecodeThreshold: b.DecodeThreshold, Decodes: d, Prefill: c.prefill, Verifies: v,
