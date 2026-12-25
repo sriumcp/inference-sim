@@ -31,8 +31,8 @@ func passesOf(in Inputs, rows plan.FirstPassRows, reqs plan.PassRequests) Inputs
 func eagle3Kernel(t *testing.T, d *load.Data, target, drafter, chip string, n int) *Kernel {
 	t.Helper()
 	k := mustKernel(t, withNamedDrafter(t, d, target, drafter, chip, n))
-	if !k.draftFirstPass || !k.draftAllRequests {
-		t.Fatalf("%s with %s: first pass over the scheduled tokens %v, all requests %v", target, drafter, k.draftFirstPass, k.draftAllRequests)
+	if !k.draftFirstPass || k.statedPassRequests != plan.PassRequestsAll {
+		t.Fatalf("%s with %s: first pass over the scheduled tokens %v, requests %q", target, drafter, k.draftFirstPass, k.statedPassRequests)
 	}
 	return k
 }

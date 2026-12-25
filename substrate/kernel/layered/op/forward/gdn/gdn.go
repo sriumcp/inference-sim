@@ -181,14 +181,23 @@ func verify(l *plan.LoweredLayer, g geometry, tri facts.RowID, c, w, hk, hv int6
 	dst = append(dst,
 		tagged(tri, dispatch.ProblemElementwise, mgdn.KernelStream,
 			motif.Shape{M: rows * c, N: rows * c * bf16, K: rows * c * bf16, Batch: prepOps, Groups: prepSFUTenths, Flags: gr}))
-	if l.Shape.M&VerifyFlashInfer != 0 {
+	kind, past := int64(mgdn.KeepStates), int64(0)
+	switch {
+	case l.Shape.M&VerifyRecordsUpdates != 0:
+		kind = mgdn.RecordUpdates
+		if l.Shape.Dtype != plan.DtypeBF16 { // folded once the next two verifies might not fit: on average half full
+			past = max(forward.ReplayRing-2*g.Vw, 0) / 2
+		}
+	case l.Shape.M&VerifyRecordsInputs != 0:
+		kind = mgdn.RecordInputs
+	case l.Shape.M&VerifyFlashInfer != 0:
 		return append(dst,
 			tagged(tri, dispatch.ProblemScan, mgdn.KernelConvUpdate, motif.Shape{M: g.Vn, N: c * g.Vw, K: w, Flags: gr}),
 			tagged(tri, dispatch.ProblemScan, mgdn.KernelCuteDecode, motif.Shape{M: g.Vn, N: hk, K: hv, Batch: g.Vw, In: l.Shape.Dtype, Flags: gr}))
 	}
 	return append(dst,
 		tagged(tri, dispatch.ProblemScan, mgdn.KernelSpecVerify,
-			motif.Shape{M: g.Vn, N: g.Vw, K: c, Batch: hk, Groups: hv, Wide: [3]int64{w}, In: l.Shape.Dtype, Flags: gr}))
+			motif.Shape{M: g.Vn, N: g.Vw, K: c, Batch: hk, Groups: hv, Wide: [3]int64{w, kind, past}, In: l.Shape.Dtype, Flags: gr}))
 }
 
 // TrackEach is a Triton entry's Shape.Window when the radix cache keeps recurrent states: a prefill chunk copies each
@@ -205,6 +214,10 @@ const (
 	PrefillFlashInfer = 4
 	VerifyFlashInfer  = 8
 	FusedProjection   = 16
+	// Under --enable-linear-replayssm-spec a verify keeps no state a token: it records what the commit replays, Kimi
+	// delta attention its inputs, Gated DeltaNet its updates, whatever the verify backend (gdn_backend.py:1580@c4af57ff).
+	VerifyRecordsInputs  = 32
+	VerifyRecordsUpdates = 64
 )
 
 // tritonPrefill is GDNAttnBackend.forward_extend with the Triton dispatcher (SGLang python/sglang/srt/layers/attention/

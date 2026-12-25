@@ -268,7 +268,7 @@ func TestResolveRefusalsNameTheIssueOfTheFeature(t *testing.T) {
 		{"moe_a2a_backend", "mooncake", "2450"},
 		{"moe_a2a_backend", "mori", "2357"},
 		{"pp_async_batch_depth", 2, "2358"},
-		{"swa_full_tokens_ratio", 0.5, "2359"},
+		{"disable_hybrid_swa_memory", true, "2359"},
 		{"mamba_backend", "flashinfer", "2366"},
 		{"speculative_algorithm", "STANDALONE", "2460"},
 		{"speculative_algorithm", "NGRAM", "2460"},

@@ -102,6 +102,7 @@ func (e *MissingLayerError) Error() string {
 // segment is one model layer of a stage: the plan entries (indices into shared.entries) that run
 // it, every primitive of it.
 type segment struct {
+	part    plan.DraftPart // the pass of a parallel-block drafter that runs it
 	stage   int
 	entries []int32
 	context []int32 // the entries with context problems
@@ -399,14 +400,19 @@ func (s *shared) plan() error {
 	return s.need(uses, "the plan")
 }
 
-// segmentsOf groups entries (indices from base) by model layer and, within one, by overlap region
+// segmentsOf groups entries (indices from base) by model layer (and, in a parallel-block drafter, by the
+// pass that runs them, LoweredLayer.DraftPart) and, within one, by overlap region
 // (an entry with Join opens the layer's next region: its streams joined before it), in order of
 // first appearance.
 // A stage of -1 is each entry's own; any other puts every segment on that stage (the drafter
 // runs on the last).
 func segmentsOf(entries []*plan.LoweredLayer, base int32, last int) []segment {
 	var segs []segment
-	at := map[[3]int]int{}
+	type place struct {
+		stage, layer, region int
+		part                 plan.DraftPart
+	}
+	at := map[place]int{}
 	region := map[[2]int]int{} // a layer's overlap regions: Plan entries with Join open the next
 	for i, l := range entries {
 		st := l.Stage
@@ -416,12 +422,12 @@ func segmentsOf(entries []*plan.LoweredLayer, base int32, last int) []segment {
 		if l.Join {
 			region[[2]int{st, l.Layer}]++
 		}
-		k := [3]int{st, l.Layer, region[[2]int{st, l.Layer}]}
+		k := place{st, l.Layer, region[[2]int{st, l.Layer}], l.DraftPart}
 		j, ok := at[k]
 		if !ok {
 			j = len(segs)
 			at[k] = j
-			segs = append(segs, segment{stage: st})
+			segs = append(segs, segment{stage: st, part: l.DraftPart})
 		}
 		segs[j].entries = append(segs[j].entries, base+int32(i))
 	}
@@ -736,22 +742,21 @@ func (c *Core) read(b kernel.Batch) {
 // readDrafts sets c.drafts to the requests the drafter's passes run for, one row each at its
 // context after the step (the standard core's priceDraft, substrate/kernel/draft.go): the
 // decoders stated by totals through their drafter's pass (DecodeTotals.Draft), and each listed
-// request with context, unless the plan says only sampling requests draft
-// (plan.PassRequestsSampling) and its prompt is unfinished.
+// request the plan says drafts (plan.PassRequests.Drafts).
 func (c *Core) readDrafts(b kernel.Batch) {
 	c.drafts = kernel.DecodeTotals{}
 	if !c.in.Plan.Drafts.Enabled() {
 		return
 	}
 	if d := b.Decodes.Draft; d != nil {
-		c.drafts = kernel.DecodeTotals{Count: d.Count, Context: d.Context, Longest: d.Longest}
+		wide := d.RowWidth() - 1 // a parallel-block drafter's pass is stated at its block's width
+		c.drafts = kernel.DecodeTotals{Count: d.Count, Context: d.Context - int64(d.Count*wide), Longest: d.Longest - wide}
 	} else if b.Decodes.Count > 0 {
 		c.drafts = kernel.DecodeTotals{Count: b.Decodes.Count, Context: b.Decodes.Context + int64(b.Decodes.Count), Longest: b.Decodes.Longest + 1}
 	}
-	all := c.in.Plan.Drafts.PassRequests == plan.PassRequestsAll
 	for _, r := range b.Reqs {
 		ctx := r.Computed + r.Scheduled
-		if ctx <= 0 || (!all && r.PromptLen > 0 && ctx < r.PromptLen) {
+		if !c.in.Plan.Drafts.PassRequests.Drafts(r.Computed, r.Scheduled, r.PromptLen) {
 			continue
 		}
 		c.drafts.Add(ctx+1, nil)
@@ -777,16 +782,30 @@ func (c *Core) sampledRows(b kernel.Batch) int {
 }
 
 // passShape sets the context shape a pass reads: the target's for the target (pass 0) and for a
-// drafter's first pass over the scheduled tokens (plan.FirstPassScheduled), else the drafting
-// requests as one-row decoders (c.drafts).
+// drafter's pass over the scheduled tokens (plan.FirstPassScheduled, or a parallel block's context),
+// the drafting requests' queries for a parallel block's pass, as verifies of its width (c.drafts at
+// BlockQueries rows), else the drafting requests as one-row decoders (c.drafts).
 func (c *Core) passShape(pass int) {
-	if pass == 0 || pass == 1 && c.in.Plan.Drafts.FirstPassRows == plan.FirstPassScheduled {
+	block := c.in.Plan.Drafts.BlockQueries
+	c.shape.DecodeThreshold = c.targetShape.DecodeThreshold
+	if pass == 0 || pass == op.PassContext && (block > 0 || c.in.Plan.Drafts.FirstPassRows == plan.FirstPassScheduled) {
 		c.shape.Decodes, c.shape.Prefill, c.shape.Verifies = c.targetShape.Decodes, c.targetShape.Prefill, c.targetShape.Verifies
 		c.shape.Requests = c.targetShape.Requests
 		return
 	}
 	c.shape.Decodes, c.shape.Prefill, c.shape.Verifies = c.drafts, nil, kernel.DecodeTotals{}
 	c.shape.Requests = c.drafts.Count
+	if block > 0 {
+		c.shape.DecodeThreshold = 1
+		if pass == op.PassBlock {
+			c.shape.DecodeThreshold = block
+			if block > 1 {
+				c.shape.Verifies = kernel.DecodeTotals{Count: c.drafts.Count, Width: block,
+					Context: c.drafts.Context + int64(c.drafts.Count*(block-1)), Longest: c.drafts.Longest + block - 1}
+				c.shape.Decodes = kernel.DecodeTotals{}
+			}
+		}
+	}
 }
 
 // launchOf is how the plan's graph policy launches a step of b (plan.GraphPolicy): a uniform
@@ -887,14 +906,35 @@ func (c *Core) buildTokens(counts op.Counts, tk *tokens) error {
 			return err
 		}
 	}
+	block := c.in.Plan.Drafts.BlockQueries > 0
 	for p := 1; p <= passes; p++ {
-		for i := range c.draft {
-			if err := c.addSegment(tk, cc, &c.draft[i], p, 1); err != nil {
-				return err
+		times := 1
+		if block && p == op.PassSequential {
+			times = c.in.Plan.Drafts.Chain
+		}
+		for ; times > 0; times-- {
+			for i := range c.draft {
+				if block && partPass(c.draft[i].part) != p {
+					continue
+				}
+				if err := c.addSegment(tk, cc, &c.draft[i], p, 1); err != nil {
+					return err
+				}
 			}
 		}
 	}
 	return nil
+}
+
+// partPass is the pass that runs a part of a parallel-block drafter (op.PassContext and the others).
+func partPass(p plan.DraftPart) int {
+	switch p {
+	case plan.DraftContext:
+		return op.PassContext
+	case plan.DraftSequential:
+		return op.PassSequential
+	}
+	return op.PassBlock
 }
 
 // addSegment adds one segment of a pass to the build tk.

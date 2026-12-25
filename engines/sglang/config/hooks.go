@@ -270,6 +270,9 @@ func (r *resolver) handleCacheCompatibility() {
 	if r.internal.SwaFullTokensRatioExplicitlySet == nil {
 		r.internal.SwaFullTokensRatioExplicitlySet = ptr(r.cfg.SwaFullTokensRatio != nil)
 	}
+	if n := r.cfg.SwaFullTokensRatio; n != nil && (*n <= 0 || *n > 1) {
+		r.raise("kv_cache_hook.py:handle_cache_compatibility", "--swa-full-tokens-ratio should be in range (0, 1.0].")
+	}
 	// kv_cache_hook.py:545-551@c4af57ff: read from the input, since a model's default (DeepSeek-V4's)
 	// is declared earlier and leaves it false.
 	if r.internal.MaxRunningRequestsExplicitlySet == nil {
@@ -316,4 +319,25 @@ func pyFloorDiv(a, b int) int {
 		q--
 	}
 	return q
+}
+
+// handleReplaySSMSpec is the --enable-linear-replayssm-spec part of handle_linear_attn_backend
+// (attention_hook.py:461-541@c4af57ff), the only part the accepted inputs reach.
+func (r *resolver) handleReplaySSMSpec() {
+	const hook = "attention_hook.py:handle_linear_attn_backend"
+	if !r.cfg.EnableLinearReplayssmSpec {
+		return
+	}
+	if k := r.cfg.SpeculativeEagleTopk; k != nil && *k != 1 {
+		r.raise(hook, "--enable-linear-replayssm-spec requires a linear draft chain (--speculative-eagle-topk in {None, 1}); the chunked verify kernel uses a strictly-lower causal mask and is invalid for EAGLE tree verify. Got --speculative-eagle-topk="+strconv.Itoa(*k)+".")
+	}
+	if r.cfg.DisaggregationMode == "prefill" {
+		r.raise(hook, "--enable-linear-replayssm-spec is not supported on a PD prefill server: the ring is spec-verify-only scratch and the prefill server never runs spec verify.")
+	}
+	if r.cfg.EnableLinearReplayssm {
+		r.raise(hook, "--enable-linear-replayssm-spec and --enable-linear-replayssm are mutually exclusive: they share the ring storage but drive it with incompatible cursor protocols (per-decode-forward vs per-verify-commit advance).")
+	}
+	if r.cfg.MambaSsmDtype == nil {
+		r.declare("_handle_linear_attn_backend", "mamba_ssm_dtype", "float32")
+	}
 }

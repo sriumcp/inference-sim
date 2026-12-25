@@ -59,3 +59,22 @@ func TestAnOlderReleaseVerifiesSlowerInProportionToTheCacheRead(t *testing.T) {
 		t.Errorf("extra ms of 8 verifies at 16,000 tokens %v, of 16 %v, of 16 at 64,000 %v", few, more, longer)
 	}
 }
+
+// GIVEN Qwen3.5 on Hopper with its own drafter
+// WHEN its verifies record their recurrent updates instead of keeping the state after every token
+// THEN steps that verify get cheaper, the more requests verify the more is saved, and every other step costs the same.
+func TestRecordingRecurrentUpdatesMakesOnlyVerifiesCheaper(t *testing.T) {
+	const replay = "enable_linear_replayssm_spec: true, "
+	for _, state := range []string{"", bf16State} {
+		draft := "speculative_algorithm: EAGLE, speculative_num_steps: 2, speculative_eagle_topk: 1, speculative_num_draft_tokens: 3, " + state
+		saved := func(b kernel.Batch) float64 { return us(t, true, "", draft, b) - us(t, true, "", draft+replay, b) }
+		for _, b := range []kernel.Batch{decodeBatch(32, 8000), prefillBatch(4096)} {
+			if d := saved(b); !near(d, 0) {
+				t.Errorf("state %q: a step with no verify costs %v us less", state, d)
+			}
+		}
+		if few, many := saved(rowsBatch(4, 3, 4000)), saved(rowsBatch(16, 3, 4000)); few <= 0 || many < 2*few {
+			t.Errorf("state %q: recording saves %v us over 4 verifies and %v over 16", state, few, many)
+		}
+	}
+}

@@ -37,11 +37,11 @@ func draftLowerer(t *testing.T, drafts plan.DraftPolicy) *Lowerer {
 var chain3 = plan.DraftPolicy{Chain: 3, FirstPassRows: plan.FirstPassScheduled, PassRequests: plan.PassRequestsSampling}
 
 // GIVEN a plan stating a drafter's forward WHEN it is lowered THEN it is refused without speculation,
-// for a tree or a parallel block (only a chain is lowered) and with an entry no role lowers; draft layers
+// for a tree or a parallel block of fewer queries than drafts and with an entry no role lowers; draft layers
 // stated by primitive alone are no drafter forward; a drafter forward handles FeatureDrafts; its passes are the
 // chain's length while any request drafts, and none when the step skips drafting or nothing drafts.
 func TestADrafterForwardRunsTheChainsPassesWhileARequestDrafts(t *testing.T) {
-	for _, bad := range []plan.DraftPolicy{{}, {Chain: 3, TreeTopK: 2, FirstPassRows: plan.FirstPassScheduled}, {Chain: 3, BlockQueries: 4}} {
+	for _, bad := range []plan.DraftPolicy{{}, {Chain: 3, TreeTopK: 2, FirstPassRows: plan.FirstPassScheduled}, {Chain: 3, BlockQueries: 2}} {
 		k := plan.KernelImpl{Library: "l", Version: "x", Variant: "v", Arch: "sm_90a", CodeHash: "h", Toolkit: "t"}
 		if _, err := New(&plan.PoolPlan{Drafts: bad, DraftLayers: []plan.LoweredLayer{{Role: "test_draft_body", KernelImpl: k}}}); err == nil {
 			t.Fatalf("a drafter forward under %+v was lowered", bad)
@@ -131,5 +131,57 @@ func TestOnlyTheHeadReadsTheSampledRowsAndADraftPassItsDraftingRequests(t *testi
 	}
 	if len(requestsSeen) != 2 || requestsSeen[0] != 2 || requestsSeen[1] != 2 {
 		t.Fatalf("a draft pass read %v, want [2 2]", requestsSeen)
+	}
+}
+
+// GIVEN a parallel block of 4 queries drafting 3 tokens, its context, block and sequential entries, over a
+// batch-keyed graph WHEN n requests verify THEN the context pass runs the target's rows, the block 4 rows for each
+// request of n's bucket with its head over the 3 that sample, and the sequential head one row for each; an agreed
+// width of w requests' queries runs w requests; and with nothing drafting only the context pass is left.
+func TestAParallelBlockRunsItsContextItsQueriesAndItsSequentialHead(t *testing.T) {
+	k := plan.KernelImpl{Library: "l", Version: "x", Variant: "v", Arch: "sm_90a", CodeHash: "h", Toolkit: "t"}
+	entry := func(role string, part plan.DraftPart) plan.LoweredLayer {
+		return plan.LoweredLayer{Role: role, KernelImpl: k, DraftPart: part}
+	}
+	p := &plan.PoolPlan{Drafts: plan.DraftPolicy{Chain: 3, BlockQueries: 4, PassRequests: plan.PassRequestsVerifying},
+		Graphs:  plan.GraphPolicy{Mode: plan.GraphByBatch, Buckets: []int{1, 2, 4, 8}},
+		Forward: []plan.LoweredLayer{entry("test_draft_body", "")},
+		DraftLayers: []plan.LoweredLayer{entry("test_draft_body", plan.DraftContext), entry("test_draft_body", plan.DraftBlock),
+			entry("test_draft_head", plan.DraftBlock), entry("test_draft_head", plan.DraftSequential)}}
+	o, err := New(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{1, 3, 5, 8} {
+		c := op.Counts{Tokens: 4 * n, Padded: 4 * n, Requests: n, DraftRequests: n, SampledRows: 4 * n, Launch: plan.LaunchGraph}
+		target, one := o.Padded(&c), o.Padded(&op.Counts{Tokens: n, Padded: n, Requests: n, Launch: plan.LaunchGraph})
+		for pass, want := range map[int]int64{op.PassContext: target, op.PassBlock: 4 * one, op.PassSequential: one} {
+			c.Pass = pass
+			if got := o.Padded(&c); got != want {
+				t.Fatalf("%d requests, pass %d: %d rows, want %d", n, pass, got, want)
+			}
+		}
+		for _, x := range []struct{ pass, entry, want int }{{op.PassContext, 0, n}, {op.PassBlock, 1, n}, {op.PassBlock, 2, 3 * n}, {op.PassSequential, 3, n}} {
+			requestsSeen, c.Pass = nil, x.pass
+			if _, err := o.Counts(&p.DraftLayers[x.entry], &c, nil); err != nil || requestsSeen[0] != x.want {
+				t.Fatalf("%d requests, pass %d entry %d: %v requests (%v), want %d", n, x.pass, x.entry, requestsSeen, err, x.want)
+			}
+		}
+	}
+	wide := op.Counts{Tokens: 4, Padded: 4, Requests: 1, DraftRequests: 1, DraftPaddedTokens: 4 * 7, Pass: op.PassBlock, Launch: plan.LaunchEager}
+	if got := o.Padded(&wide); got != 28 {
+		t.Fatalf("an agreed width of 7 requests: %d block rows, want 28", got)
+	}
+	if n, _ := o.Passes(&op.Counts{DraftRequests: 2}); n != op.PassSequential {
+		t.Fatalf("drafting: passes up to %d", n)
+	}
+	for _, c := range []op.Counts{{Requests: 2}, {DraftRequests: 2, SkipDrafts: true}} {
+		if n, _ := o.Passes(&c); n != op.PassContext {
+			t.Fatalf("nothing drafts %+v: passes up to %d, want the context's alone", c, n)
+		}
+	}
+	p.Drafts.BlockQueries = 0
+	if _, err := New(p); err == nil {
+		t.Fatal("an autoregressive chain with a parallel block's passes was lowered")
 	}
 }

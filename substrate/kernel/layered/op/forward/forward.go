@@ -59,6 +59,8 @@ type Lowerer struct {
 	gathered map[*plan.LoweredLayer]gather
 	// drafter is whether the plan states a drafter's forward (DraftLayers with roles).
 	drafter bool
+	// context is whether a parallel-block drafter states a context pass (plan.DraftContext).
+	context bool
 	// tokenClass is each forward entry's token class (classifyTokens).
 	tokenClass map[*plan.LoweredLayer]int
 	rows       []facts.Row
@@ -157,8 +159,14 @@ func New(p *plan.PoolPlan) (*Lowerer, error) {
 	if o.drafter && !p.Drafts.Enabled() {
 		return nil, fmt.Errorf("layer 5 (operators): the plan states a drafter's forward and no speculation (Plan.Drafts)")
 	}
-	if o.drafter && (p.Drafts.Chain <= 0 || p.Drafts.TreeTopK > 0 || p.Drafts.BlockQueries > 0) {
-		return nil, fmt.Errorf("layer 5 (operators): a drafter's forward is lowered for an autoregressive chain only (Plan.Drafts %+v)", p.Drafts)
+	if o.drafter && (p.Drafts.Chain <= 0 || p.Drafts.TreeTopK > 0 || p.Drafts.BlockQueries > 0 && p.Drafts.BlockQueries < p.Drafts.Chain) {
+		return nil, fmt.Errorf("layer 5 (operators): a drafter's forward is lowered for an autoregressive chain or a parallel block (Plan.Drafts %+v)", p.Drafts)
+	}
+	for i := range p.DraftLayers {
+		if d := p.DraftLayers[i].DraftPart; !d.Valid() || d != plan.DraftBlock && p.Drafts.BlockQueries == 0 {
+			return nil, fmt.Errorf("layer 5 (operators): plan draft entry %d runs in pass %q, which a drafter of %d block queries does not have", i, d, p.Drafts.BlockQueries)
+		}
+		o.context = o.context || p.DraftLayers[i].DraftPart == plan.DraftContext
 	}
 	for _, k := range p.ForwardRows {
 		if err := add(k); err != nil {
@@ -239,8 +247,19 @@ func (o *Lowerer) GroupTokens(c *op.Counts, n int) int64 {
 // DecodeBounds: the operators read decoders' totals only (count and context sum), no bound.
 func (o *Lowerer) DecodeBounds() ([]kernel.DecodeBound, bool) { return nil, true }
 
-// Passes: one target pass, no micro-batches.
+// Passes: one target pass, no micro-batches; a parallel-block drafter's are its context pass, which
+// runs whether or not a request drafts, then its block and its sequential head (op.PassContext to
+// op.PassSequential).
 func (o *Lowerer) Passes(c *op.Counts) (int, int) {
+	if o.drafter && o.Plan.Drafts.BlockQueries > 0 {
+		switch {
+		case !c.SkipDrafts && (c.DraftRequests > 0 || c.DraftPaddedTokens > 0):
+			return op.PassSequential, 0
+		case o.context:
+			return op.PassContext, 0
+		}
+		return 0, 0
+	}
 	if !o.drafter || c.SkipDrafts {
 		return 0, 0
 	}
@@ -254,9 +273,9 @@ func (o *Lowerer) Passes(c *op.Counts) (int, int) {
 }
 
 // firstScheduled is whether the drafter's first pass runs over the target's scheduled tokens
-// (plan.FirstPassScheduled), on the target's rows and contexts.
+// (plan.FirstPassScheduled, or a parallel block's context pass), on the target's rows and contexts.
 func (o *Lowerer) firstScheduled() bool {
-	return o.Plan.Drafts.FirstPassRows == plan.FirstPassScheduled
+	return o.Plan.Drafts.BlockQueries > 0 || o.Plan.Drafts.FirstPassRows == plan.FirstPassScheduled
 }
 
 // Row is the row of entry l.
@@ -344,10 +363,17 @@ func (o *Lowerer) Counts(l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) (
 		return dst, nil
 	}
 	c = o.Gathered(l, c)
-	if c.Pass > 0 || c.SampledRows > c.Requests && sampledRoles[l.Role] {
+	block := o.Plan.Drafts.BlockQueries > 0
+	if c.Pass > 0 && !(block && c.Pass == op.PassContext) || c.Pass == 0 && c.SampledRows > c.Requests && sampledRoles[l.Role] {
 		cc := *c
 		if c.Pass > 0 {
 			cc.Requests = c.DraftRequests // a drafter's pass runs for its drafting requests
+			if block {
+				if c.Pass == op.PassBlock && sampledRoles[l.Role] {
+					cc.Requests *= o.Plan.Drafts.Chain // the head samples a block's draft rows
+				}
+				cc.GroupTokens, cc.ExpertRankTokens = 0, 0 // the target's rows; the group's ranks draft alike
+			}
 		} else {
 			cc.Requests = c.SampledRows // the head of a verify samples every verified row
 		}
@@ -414,13 +440,22 @@ func (o *Lowerer) Context(l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) (
 // tokens.
 //
 // Under speculation the drafter's passes after one over the scheduled tokens run one row per
-// drafting request, or the drafter's agreed width (DraftPaddedTokens) when larger; a target pass
+// drafting request, or the drafter's agreed width (DraftPaddedTokens) when larger, and a parallel
+// block's pass its queries for each; a target pass
 // keyed by batch size (plan.GraphByBatch) that verifies (width rows for every drafting request)
 // runs width rows for each request of the bucket.
 func (o *Lowerer) Padded(c *op.Counts) int64 {
 	t, per := int64(c.Padded), int64(1)
 	if c.Pass > 0 && (c.Pass != 1 || !o.firstScheduled()) {
 		t = int64(max(c.DraftPaddedTokens, c.DraftRequests))
+		if q := o.Plan.Drafts.BlockQueries; q > 0 { // the agreed width is the block's, of q rows a request
+			t = int64(max((c.DraftPaddedTokens+q-1)/q, c.DraftRequests))
+			if c.Pass == op.PassBlock && o.Plan.Graphs.Mode == plan.GraphByBatch {
+				per = int64(q)
+			} else if c.Pass == op.PassBlock {
+				t = max(int64(c.DraftPaddedTokens), t*int64(q))
+			}
+		}
 	} else if w := int64(o.Plan.Drafts.Chain + 1); o.drafter && o.Plan.Graphs.Mode == plan.GraphByBatch && w > 1 && c.DraftRequests > 0 &&
 		int64(c.Tokens) == int64(c.DraftRequests)*w && t%w == 0 {
 		t, per = t/w, w

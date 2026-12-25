@@ -143,7 +143,8 @@ func latentElementwise(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice
 // Set is SGLang's rules. nccl is the rule of what pynccl runs at the release's NCCL (2.31.2); the
 // engine composes Set ahead of the NCCL and cuBLAS sets and the streaming rule.
 func Set(nccl rules.Rule) rules.Set {
-	kvStore := groupQuantOr(mlaGuard(latentElementwise, rules.Fixed(motifs.KernelStream)))
+	// The compressors, the index's queries and the metadata of compressed sparse attention name their kernels.
+	kvStore := tagged(groupQuantOr(mlaGuard(latentElementwise, rules.Fixed(motifs.KernelStream))))
 	return rules.Set{ByRow: map[rules.RowKey]rules.Rule{
 		RowFA3:          mlaGuard(mlaAttention, fa3GQA),
 		RowRecurrent:    mamba2,
@@ -168,7 +169,7 @@ func Set(nccl rules.Rule) rules.Set {
 			dispatch.ProblemCopy:        rules.Fixed(motifs.KernelH2D),
 		}),
 		RowTritonEW: byKind("triton.elementwise[jit]", map[dispatch.ProblemKind]rules.Rule{
-			dispatch.ProblemReduction:   rules.Fixed(norm.KernelRowNorm),
+			dispatch.ProblemReduction:   tagged(rules.Fixed(norm.KernelRowNorm)),
 			dispatch.ProblemElementwise: kvStore,
 			dispatch.ProblemCopy:        rules.Fixed(motifs.KernelH2D),
 		}),

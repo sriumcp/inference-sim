@@ -197,6 +197,11 @@ func resolveFromPool(pool Pool, s engine.Spec) (resolution, error) {
 		in.Mamba = &sglang.MambaPoolInput{StatePerReqBytes: perReq, Strategy: cache.MambaStrategy(a.MambaRadixCacheStrategy),
 			DisableOverlap: a.DisableOverlapSchedule, MaxMambaCacheSize: a.MaxMambaCacheSize, FullMemoryRatio: ratio,
 			SpecDraftTokens: sa.SpeculativeNumDraftTokens, DisableRadixCache: a.DisableRadixCache}
+		if a.EnableLinearReplayssmSpec && pool.Graph != nil {
+			if in.Mamba.ReplayRingBytes, in.Mamba.ReplayPerSlot, err = lower.ReplayRecordBytes(pool.Graph, max(a.TpSize, 1), a.LinearReplayssmCacheLen); err != nil {
+				return resolution{}, err
+			}
+		}
 		if a.UsesMambaRadixCache {
 			sa.MambaStrategy = a.MambaRadixCacheStrategy
 		}
@@ -476,8 +481,8 @@ func refuseUnmodelled(a *config.ServerArgs) error {
 		return fmt.Errorf("sglangengine: tree drafting and tree verification (speculative_eagle_topk %d) are not modelled by the engine (inference-sim/inference-sim#2355)", *a.SpeculativeEagleTopk)
 	case a.DpSize > 1:
 		return fmt.Errorf("sglangengine: data-parallel replicas behind the DP controller (dp_size %d) are not modelled by the engine: state the pool's data parallelism as its attention groups", a.DpSize)
-	case a.UsesMambaRadixCache && (a.EnableLinearReplayssm || a.EnableLinearReplayssmSpec):
-		return fmt.Errorf("sglangengine: the replay-SSM state ring (enable_linear_replayssm, enable_linear_replayssm_spec) is not modelled by the engine (inference-sim/inference-sim#2355)")
+	case a.UsesMambaRadixCache && a.EnableLinearReplayssm:
+		return fmt.Errorf("sglangengine: the replay-SSM decode ring (enable_linear_replayssm) is not modelled by the engine (inference-sim/inference-sim#2355)")
 	case a.UsesMambaRadixCache && a.EnableInt8MambaCheckpoint:
 		return fmt.Errorf("sglangengine: int8 mamba checkpoints are not modelled by the engine (inference-sim/inference-sim#2460)")
 	case a.EnableHierarchicalCache:

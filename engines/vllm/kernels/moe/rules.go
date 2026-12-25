@@ -41,12 +41,13 @@ var (
 // routing row a reduction is topk_softmax and a scan moe_align_block_size.
 func Rules() rules.Set {
 	return rules.Set{ByRow: map[rules.RowKey]rules.Rule{
-		RowOAI:     oai,
-		RowMarlin:  marlin,
-		RowHumming: hummingRow,
-		RowRouting: tritonRouting, // routing, plus the Triton path's kernels (triton.go)
-		RowTriton:  triton,
-		RowTRTLLM:  trtllm,
+		RowOAI:          oai,
+		RowMarlin:       marlin,
+		RowHumming:      hummingRow,
+		RowRouting:      tritonRouting, // routing, plus the Triton path's kernels (triton.go)
+		RowTriton:       triton,
+		RowTRTLLM:       trtllm,
+		RowMarlinLinear: marlinLinear,
 	}}
 }
 
@@ -160,10 +161,18 @@ func routing(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 		}
 		return dispatch.NewKernelChoice(facts.Instance{Kernel: mm.KernelTopkSoftmax}), nil
 	case dispatch.ProblemScan:
-		b := BlockSizeM(s.M, s.Batch, s.Groups, s.Groups)
+		b := BlockSizeM(blockTokens(s), s.Batch, s.Groups, s.Groups)
 		return dispatch.NewKernelChoice(facts.Instance{Kernel: mm.KernelMoeAlign, Tile: [3]uint16{uint16(b), 0, 0}}), nil
 	}
 	return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s runs no problem of kind %d", q.Row, q.Desc.Kind)
+}
+
+// blockTokens is the tokens the block size is picked at where they are not the problem's own (motif.Shape.Wide).
+func blockTokens(s *motif.Shape) int64 {
+	if s.Wide[0] > 0 {
+		return s.Wide[0]
+	}
+	return s.M
 }
 
 // BlockSizeM is fused_marlin_moe's block_size_m (vLLM@3b3ffc97 vllm/model_executor/layers/fused_moe/
@@ -286,7 +295,10 @@ func MarlinConfig(block int64, c ThreadConfig) facts.ConfigID {
 	return facts.ConfigID(m8<<24 | uint32((block+15)/16)<<16 | uint32(c.N/16)<<8 | uint32(c.K/16))
 }
 
-// mxGroup is the MXFP4 scale group (32 elements).
+// configMXFP8 marks the instantiations over MXFP8 weights, whose registers were read (facts.MarlinMXFP8).
+const configMXFP8 facts.ConfigID = 1 << 25
+
+// mxGroup is the MXFP4 and MXFP8 scale group (32 elements).
 const mxGroup = 32
 
 // marlinBits is the num_bits and group_size Marlin's determine_exec_config reads for the weight
@@ -298,8 +310,10 @@ func marlinBits(s *motif.Shape) (int64, int64, error) {
 		return int64(plan.DtypeMXFP4.Bits()), mxGroup, nil
 	case s.In == plan.DtypeINT4 && s.Flags&mm.FlagScaleG32 != 0:
 		return int64(plan.DtypeINT4.Bits()), 32, nil
+	case s.In == plan.DtypeFP8 && s.Flags&mm.FlagMicroscaled != 0:
+		return int64(plan.DtypeFP8.Bits()), mxGroup, nil
 	}
-	return 0, 0, fmt.Errorf("weight %q (flags %#x) not lowered (MXFP4, int4 group 32)", s.In, s.Flags)
+	return 0, 0, fmt.Errorf("weight %q (flags %#x) not lowered (MXFP4, MXFP8, int4 group 32)", s.In, s.Flags)
 }
 
 func marlin(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
@@ -318,9 +332,13 @@ func marlin(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) 
 	if q.Ctx.SMs <= 0 {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s: no SM count in the step context", q.Row)
 	}
-	b := BlockSizeM(s.M, s.Batch, s.Groups, s.Groups)
+	b := BlockSizeM(blockTokens(s), s.Batch, s.Groups, s.Groups)
+	config := facts.ConfigID(0)
+	if s.In == plan.DtypeFP8 {
+		config = configMXFP8
+	}
 	inst := func(c ThreadConfig, bps int64) facts.Instance {
-		return facts.Instance{Kernel: mm.KernelMarlin, Config: MarlinConfig(b, c),
+		return facts.Instance{Kernel: mm.KernelMarlin, Config: config | MarlinConfig(b, c),
 			Tile: [3]uint16{uint16(b), uint16(c.N), uint16(c.K)}, Stages: marlinStages, Warps: uint8(c.Threads / 32),
 			Split: 1, Algo: uint8(bps)}
 	}

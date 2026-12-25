@@ -18489,7 +18489,8 @@
       "name": "bf16_gemm_backend",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "bf16_gemm_backend"
       },
       "status": "not_modelled",
       "evidence": {
@@ -18792,7 +18793,8 @@
       "name": "cuda_graph_backend_decode",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "cuda_graph_backend_decode"
       },
       "status": "not_modelled",
       "evidence": {
@@ -18821,7 +18823,8 @@
       "name": "cuda_graph_bs_decode",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "cuda_graph_bs_decode"
       },
       "status": "not_modelled",
       "evidence": {
@@ -20837,7 +20840,8 @@
       "name": "enable_linear_replayssm_spec",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "enable_linear_replayssm_spec"
       },
       "status": "not_modelled",
       "evidence": {
@@ -23534,7 +23538,8 @@
       "name": "mamba_max_states_per_path",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "mamba_max_states_per_path"
       },
       "status": "not_modelled",
       "evidence": {
@@ -24733,7 +24738,8 @@
       "name": "prefill_decode_interval",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "prefill_decode_interval"
       },
       "status": "not_modelled",
       "evidence": {
@@ -24747,7 +24753,8 @@
       "name": "prefill_decode_interval_min_bs",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "prefill_decode_interval_min_bs"
       },
       "status": "not_modelled",
       "evidence": {
@@ -26442,7 +26449,8 @@
       "name": "swa_full_tokens_ratio",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "swa_full_tokens_ratio"
       },
       "status": "not_modelled",
       "evidence": {

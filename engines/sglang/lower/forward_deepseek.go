@@ -200,11 +200,13 @@ type deepseekForward struct {
 	// boundary, where set, states what stands between two sub-blocks in place of the all-reduce with its norm (the
 	// hyper-connections of glm5NextForward): before layer i's mixer, or (second) before its MLP
 	boundary func(i int, second bool)
+	opens    bool                 // the next entry opens an overlap region: every stream before it has joined
 	into     *[]plan.LoweredLayer // the forward being stated: the target's, or a drafter's
 }
 
 func (f *deepseekForward) entry(layer int, role string, r forwardRow, s plan.PrimitiveShape, coll bool) *plan.LoweredLayer {
-	l := plan.LoweredLayer{Layer: layer, Primitive: r.prim, KernelImpl: f.row(r), Shape: s, Role: role}
+	l := plan.LoweredLayer{Layer: layer, Primitive: r.prim, KernelImpl: f.row(r), Shape: s, Role: role, Join: f.opens}
+	f.opens = false
 	if coll && f.tp > 1 {
 		l.Collective = &plan.Collective{Group: f.tp}
 	}
@@ -344,7 +346,7 @@ func (f *deepseekForward) mlp(i int, kind *model.LayerKind) error {
 		if d == "" {
 			d = f.stored
 		}
-		format, ok := map[model.DType]units.QuantFormat{model.DTypeBF16: bf16Format, model.DTypeFP8: fp8Block128, model.DTypeNVFP4: nvfp4Format}[d]
+		format, ok := map[model.DType]units.QuantFormat{model.DTypeBF16: bf16Format, model.DTypeFP8: fp8Block128, model.DTypeNVFP4: nvfp4Format, model.DTypeMXFP4: mxfp4Format}[d]
 		if !ok {
 			return &NotLowered{Name: fmt.Sprintf("the DeepSeek family's routed experts over %s weights on the layered core", d), Issue: issueLower}
 		}

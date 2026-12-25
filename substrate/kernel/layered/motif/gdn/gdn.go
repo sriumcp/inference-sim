@@ -115,7 +115,9 @@ var (
 //	             state checkpoints, In the state type (bf16, else fp32; compute capability 10)
 //	CuteDecode   M requests, N Hk, K Hv, Batch tokens a request (a verify's), In the state type
 //	TritonChunk  as Chunk
-//	SpecVerify   M requests, N query width q, K channels C, Batch Hk, Groups Hv, Wide[0] W, In the state type (bf16, else fp32)
+//	SpecVerify   M requests, N query width q, K channels C, Batch Hk, Groups Hv, Wide[0] W, Wide[1] what the walk leaves for
+//	             the commit (KeepStates, RecordInputs, RecordUpdates), Wide[2] the committed rows a request's record
+//	             holds beyond its state, In the state type (bf16, else fp32)
 func convUpdate(s motif.Shape) motif.Work {
 	b, c, w := max(s.M, 1), s.N, s.K
 	l := motif.NewWork()
@@ -376,21 +378,72 @@ func cpChunkLen(ml, h, t, b, sms int64) int64 {
 	return lo * cpChunkStep
 }
 
+// What a verify leaves for its commit (a SpecVerify problem's Wide[1]).
+const (
+	KeepStates    = 0 // the state after every token
+	RecordInputs  = 1 // SGLang's raw key, value and gate rows (Kimi delta attention): the walk writes no state
+	RecordUpdates = 2 // SGLang's update vectors and normalized keys (Gated DeltaNet): the outputs come from the state as it stands
+)
+
+// replayTile is the value channels of one program of gdn_replayssm_spec_circular_kernel (block_v 64, one warp).
+const replayTile = 64
+
+// recordBytes is what a verify of t tokens writes for its commit to replay. Gated DeltaNet's keeps a high and a low half
+// of each update and key and an fp32 gate a head; Kimi delta attention's one row of each input and an fp32 gate a
+// channel (replayssm_ring_bytes_per_req, configs/mamba_utils.py@c4af57ff).
+func recordBytes(kind, t, hk, hv int64) int64 {
+	if kind == RecordInputs {
+		return t * ((hk+hv)*headDim*bf16 + hv*headDim*f32 + hv*f32)
+	}
+	return t * (2*(hk+hv)*headDim*bf16 + hv*f32)
+}
+
+// replayVerify is gdn_replayssm_spec_circular_kernel (SGLang kernels/ops/attention/linear/gdn_replayssm_spec_decode.py
+// @c4af57ff): the outputs of all q rows from products of the state, and of the recorded rows, with the queries and the
+// keys, then the triangular solve among the q rows. It reads each state once and writes none.
+func replayVerify(s motif.Shape) motif.Work {
+	b, q, hk, hv, past := max(s.M, 1), max(s.N, 1), s.Batch, s.Groups, s.Wide[2]
+	st := stateWidth(s)
+	k := motif.NewWork()
+	k.Grid = float64(headDim / replayTile * b * hv)
+	k.Units, k.Occ = k.Grid, 8
+	products := float64(4*q*headDim*(replayTile+past) + 4*q*past*replayTile + 4*q*q*headDim)
+	if st == bf16 {
+		k.TCBF16 = products
+	} else {
+		k.TCTF32 = products
+	}
+	k.CC = float64(4*q*q*replayTile + 4*q*headDim)
+	k.SFU = float64(8 * q)
+	k.UChain = float64(q)
+	rows := b * q * ((2*hk+hv)*headDim*bf16 + hv*headDim*bf16 + hv*2*bf16)
+	k.HBM = float64(b*hv*headDim*headDim*st + rows + recordBytes(RecordUpdates, b*(q+past), hk, hv))
+	k.L2 = k.HBM
+	k.Dep = float64(2 + q)
+	return k
+}
+
 // specVerify is gdn_spec_decode: the conv update over the q verify tokens, then the fused MTP decode
 // with one CTA per (request, value head) walking the q tokens serially and keeping each token's
 // state for rollback.
 func specVerify(s motif.Shape, dst []motif.Work) []motif.Work {
 	bd, q, c, hk, hv, w := max(s.M, 1), max(s.N, 1), s.K, s.Batch, s.Groups, s.Wide[0]
 	cu := convUpdate(motif.Shape{M: bd, N: c * q, K: w})
+	if s.Wide[1] == RecordUpdates {
+		return append(dst, cu, replayVerify(s))
+	}
 	st := stateWidth(s)
+	left := bd * hv * headDim * headDim * st * q // the state after each token, the last one's in place
+	if s.Wide[1] == RecordInputs {
+		left = recordBytes(RecordInputs, bd*q, hk, hv)
+	}
 	k := motif.NewWork()
 	k.Grid = float64(bd * hv)
 	k.Units, k.Occ = k.Grid, 2
 	k.CC = float64(q * headDim * headDim * 8)
 	k.SFU = float64(q * 8)
 	k.UChain = float64(q)
-	k.HBM = float64(bd*hv*headDim*headDim*st*2 + bd*q*((2*hk+hv)*headDim*bf16+hv*headDim*bf16+hv*f32) +
-		bd*hv*headDim*headDim*st*(q-1))
+	k.HBM = float64(bd*hv*headDim*headDim*st + bd*q*((2*hk+hv)*headDim*bf16+hv*headDim*bf16+hv*f32) + left)
 	k.L2 = k.HBM
 	k.Dep = float64(2 + q)
 	return append(dst, cu, k)

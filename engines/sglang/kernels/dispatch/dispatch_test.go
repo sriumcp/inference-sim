@@ -11,6 +11,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/coll"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/csa"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gemm"
 	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/mla"
 	mmoe "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
@@ -298,6 +299,33 @@ func TestBlockFP8LinearRows(t *testing.T) {
 		p.Desc.Shape.In = plan.DtypeBF16
 		if _, err := set[row](p, nil); err == nil {
 			t.Errorf("%v priced bf16", row)
+		}
+	}
+}
+
+// GIVEN every kernel of compressed sparse attention, and the rows and problems its launches are stated on
+// WHEN a launch names its kernel
+// THEN that kernel runs, on every row, whatever else the problem's shape says.
+func TestALaunchThatNamesItsKernelRunsIt(t *testing.T) {
+	set := Set(ncclMarker).ByRow
+	for k := csa.KernelHCPrenorm; k <= csa.KernelFP8BatchedGEMM; k++ {
+		for row, kinds := range map[rules.RowKey][]dispatch.ProblemKind{
+			RowJIT:      {dispatch.ProblemReduction, dispatch.ProblemElementwise},
+			RowTritonEW: {dispatch.ProblemReduction, dispatch.ProblemElementwise},
+			RowDeepGEMM: {dispatch.ProblemGEMM, dispatch.ProblemReduction},
+			RowTileLang: {dispatch.ProblemElementwise},
+			RowFlashMLA: {dispatch.ProblemElementwise},
+		} {
+			for _, kind := range kinds {
+				for _, out := range []plan.Dtype{plan.DtypeBF16, plan.DtypeFP8} {
+					var q dispatch.Query
+					q.Desc.Kind = kind
+					q.Desc.Shape = motif.Shape{M: 64, N: 128, K: 2, In: plan.DtypeBF16, Out: out, Flags: csa.Tag(k)}
+					if got, err := set[row](&q, nil); err != nil || got.Instance().Kernel != k {
+						t.Errorf("%v kind %d: a launch of kernel %d ran %d (%v)", row, kind, k, got.Instance().Kernel, err)
+					}
+				}
+			}
 		}
 	}
 }

@@ -303,12 +303,11 @@ func gatedMLP(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.P
 		if dst, err = linear.FP8GEMM(o, linear.FP8Row(o), t, h, i, gf, append(dst, act)); err != nil {
 			return dst, err
 		}
+	} else if in := linear.FusedInput(l.Shape.Format); in != "" {
+		dst = append(linear.Fused(o, l, in, t, 2*i, h, gf, dst), act)
+		dst = linear.Fused(o, l, in, t, h, i, gf, dst)
 	} else {
-		up, down := gemm(o.Row(l), t, 2*i, h, gf), gemm(o.Row(l), t, h, i, gf)
-		if in := linear.FusedInput(l.Shape.Format); in != "" {
-			up.Desc.Shape.In, down.Desc.Shape.In = in, in
-		}
-		dst = append(dst, up, act, down)
+		dst = append(dst, gemm(o.Row(l), t, 2*i, h, gf), act, gemm(o.Row(l), t, h, i, gf))
 	}
 	for k := first; k < len(dst); k++ {
 		dst[k].Stream = stream

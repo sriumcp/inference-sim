@@ -269,7 +269,7 @@ func TestEachUnmodelledSettingIsRefusedOnItsOwn(t *testing.T) {
 			b := "file"
 			a.HicacheStorageBackend = &b
 		}, "issues/2342"},
-		{"the replay-SSM ring on a hybrid model", func(a *config.ServerArgs) { a.UsesMambaRadixCache = true; a.EnableLinearReplayssmSpec = true }, "#2355"},
+		{"the replay-SSM decode ring on a hybrid model", func(a *config.ServerArgs) { a.UsesMambaRadixCache = true; a.EnableLinearReplayssm = true }, "#2355"},
 	} {
 		a := config.Defaults()
 		tc.set(&a)

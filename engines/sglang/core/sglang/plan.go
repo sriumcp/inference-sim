@@ -296,6 +296,10 @@ type MambaPoolInput struct {
 	// SpecDraftTokens is speculative_num_draft_tokens, zero without speculation: each slot of the pool
 	// then holds a state per draft token, which the budget reserves (kv_cache_configurator.py:3229-3411).
 	SpecDraftTokens int
+	// ReplayRingBytes is what a request records under --enable-linear-replayssm-spec in place of those states, zero
+	// without it; ReplayPerSlot is whether every slot holds one (Kimi delta attention) or a running request.
+	ReplayRingBytes int64
+	ReplayPerSlot   bool
 }
 
 // PoolPlan sizes the pools as SGLang's KV cache configurator does from the memory the kernel's
@@ -361,8 +365,11 @@ func mambaConfig(a SchedArgs, rt Runtime) (*sched.MambaConfig, error) {
 	if level >= 3 {
 		cap = -1
 	}
-	if a.MambaMaxStatesPerPath != nil && *a.MambaMaxStatesPerPath != cap {
-		return nil, fmt.Errorf("sglang: mamba_max_states_per_path=%d is not modelled: the tree's cap is checked at 1 (checkpoint level 2) and none (level 3) (inference-sim/inference-sim#2366)", *a.MambaMaxStatesPerPath)
+	if n := a.MambaMaxStatesPerPath; n != nil { // mamba_path_state_cap_of (arg_groups/overrides.py:274-278@c4af57ff)
+		if *n != -1 && *n < 1 {
+			return nil, fmt.Errorf("sglang: mamba_max_states_per_path must be -1 or a positive integer, got %d", *n)
+		}
+		cap = *n
 	}
 	chunk := a.MambaStateChunkSize
 	if chunk == 0 {
@@ -396,7 +403,8 @@ func hybridPoolPlan(k kernel.Kernel, in PoolInput, m MambaPoolInput, budget int6
 	size, restGiB, err := cache.MambaCacheSize(cache.MambaBudget{TotalRestGiB: float64(budget) / gib, PerReqBytes: perReq,
 		MaxRunningRequests: in.MaxRunningRequests, MaxMambaCacheSize: m.MaxMambaCacheSize, AttnDPSize: in.AttnDPSize,
 		FullMemoryRatio: m.FullMemoryRatio, Strategy: m.Strategy, DisableOverlap: m.DisableOverlap,
-		SpecDraftTokens: m.SpecDraftTokens, DisableRadixCache: m.DisableRadixCache})
+		SpecDraftTokens: m.SpecDraftTokens, DisableRadixCache: m.DisableRadixCache,
+		ReplaySpec: m.ReplayRingBytes > 0, ReplayRingBytes: m.ReplayRingBytes, ReplayPerSlot: m.ReplayPerSlot})
 	if err != nil {
 		return Runtime{}, err
 	}

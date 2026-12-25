@@ -105,49 +105,77 @@ func Marlin(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 			w.Dep = 4
 		}
 	} else {
-		busy, active, split := marlinStripes(g.work, float64(kt), float64(sms*bps))
-		classic := inst.Config&MarlinClassicStripes != 0
-		if classic {
-			busy, active, split = marlinClassicStripes(g.work, float64(kt), float64(sms*bps))
-		}
-		// One unit per CTA with work; each runs the busiest CTA's r k-tiles (the k-tile is the
-		// schedule's quantum, so a unit's tensor and dequantisation work is r k-tiles' share).
-		perTile := 1 / (g.work * float64(kt))
-		w.Units, w.Grid = active, active
-		w.TCBF16 = g.flops * perTile * busy
-		w.CC = g.deq * perTile * busy
-		w.Dep = 2
-		if split {
-			w.Dep = 4
-		}
-		if MarlinLockstep {
-			threads := int64(inst.Warps) * 32
-			if threads <= 0 {
-				return dst, fmt.Errorf("marlin: instance %+v states no warps", inst)
-			}
-			slices, blocks := marlinSlices(g.work, float64(kt), float64(sms*bps), float64(g.nTiles), classic)
-			c, tr, sm := marlinSliceSerial(bsm, tn, threads, s.In.Bits())
-			bs, bt := marlinBlockSyncs, marlinBlockTrips // counts per MoE block
-			w.SerialChain = slices*c + blocks*float64(bs)
-			w.SerialTrips = slices*tr + blocks*float64(bt)
-			w.SerialSmem = slices * sm
-		}
-	}
-	if MarlinIssue {
-		n, slices, err := facts.MarlinSliceIssue(facts.MarlinConfig{MXFP4: s.In == plan.DtypeMXFP4, Threads: int64(inst.Warps) * 32,
-			TN: tn, TK: tk, BlockRows: bsm})
+		blocks, err := g.stripes(&w, inst, s.In.Bits(), float64(kt), float64(sms*bps))
 		if err != nil {
 			return dst, err
 		}
-		// g.deq is ccNum/ccDen operations per weight element per tile; a thread's slice holds
-		// marlinSliceWeights elements and an issue slot is marlinIssueOps operations per lane.
-		w.CC *= float64(ccDen*n*marlinIssueOps) / float64(ccNum*slices*marlinSliceWeights)
+		if MarlinLockstep {
+			bs, bt := marlinBlockSyncs, marlinBlockTrips // counts per MoE block
+			w.SerialChain += blocks * float64(bs)
+			w.SerialTrips += blocks * float64(bt)
+		}
+	}
+	if MarlinIssue {
+		f, err := g.issued(inst, s.In, false)
+		if err != nil {
+			return dst, err
+		}
+		w.CC *= f
 	}
 	w.Occ = float64(bps)
 	w.HBM, w.L2 = g.hbm, max(g.l2, g.hbm)
 	w.MMAV2 = 1
 	w.Graph = motifs.Graph(&s)
 	return append(dst, w), nil
+}
+
+// stripes sets w's units and their serial path under Marlin's own partition of g's tiles, kt k-tiles deep, over grid
+// persistent CTAs, for weights of bits bits. It returns the MoE blocks the busiest CTA loads, which a dense GEMM has none of.
+func (g *grouped) stripes(w *motif.Work, inst facts.Instance, bits int, kt, grid float64) (blocks float64, err error) {
+	classic := inst.Config&MarlinClassicStripes != 0
+	busy, active, split := marlinStripes(g.work, kt, grid)
+	if classic {
+		busy, active, split = marlinClassicStripes(g.work, kt, grid)
+	}
+	// One unit per CTA with work; each runs the busiest CTA's r k-tiles (the k-tile is the
+	// schedule's quantum, so a unit's tensor and dequantisation work is r k-tiles' share).
+	perTile := 1 / (g.work * kt)
+	w.Units, w.Grid = active, active
+	w.TCBF16 = g.flops * perTile * busy
+	w.CC = g.deq * perTile * busy
+	w.Dep = 2
+	if split {
+		w.Dep = 4
+	}
+	if !MarlinLockstep {
+		return 0, nil
+	}
+	threads := int64(inst.Warps) * 32
+	if threads <= 0 {
+		return 0, fmt.Errorf("marlin: instance %+v states no warps", inst)
+	}
+	slices, blocks := marlinSlices(g.work, kt, grid, float64(g.nTiles), classic)
+	c, tr, sm := marlinSliceSerial(int64(inst.Tile[0]), g.bn, threads, bits)
+	w.SerialChain, w.SerialTrips, w.SerialSmem = slices*c, slices*tr, slices*sm
+	return blocks, nil
+}
+
+// issued is what turns g's dequantisation operations into those of the instructions the compiled k-loop issues over
+// weights of type in, in the dense marlin_gemm where linear. g.deq is ccNum/ccDen operations per weight element per tile;
+// a thread's slice holds marlinSliceWeights elements and an issue slot is marlinIssueOps operations per lane.
+func (g *grouped) issued(inst facts.Instance, in plan.Dtype, linear bool) (float64, error) {
+	c := facts.MarlinConfig{MXFP4: in == plan.DtypeMXFP4, Threads: int64(inst.Warps) * 32, TN: int64(inst.Tile[1]), TK: int64(inst.Tile[2]), BlockRows: int64(inst.Tile[0])}
+	var n, slices int64
+	var err error
+	if in == plan.DtypeFP8 {
+		n, slices, _, err = facts.MarlinMXFP8(c.Threads, c.TN, c.TK, c.BlockRows, linear)
+	} else {
+		n, slices, err = facts.MarlinSliceIssue(c)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return float64(g.ccDen*n*marlinIssueOps) / float64(g.ccNum*slices*marlinSliceWeights), nil
 }
 
 // MarlinStripes is attribution A9b (DECODE_GAP §10, default since §12): price Marlin by the kernel's
@@ -213,7 +241,7 @@ var marlinIssueBuild string
 
 const (
 	// marlinSliceWeights is the weights a thread dequantises per 16-deep slice: four 32-bit registers of
-	// 4-bit weights (matmul's j loop, marlin_template.h:1095-1112@3b3ffc97).
+	// 4-bit weights (matmul's j loop, marlin_template.h:1095-1112@3b3ffc97), or eight of 8-bit ones.
 	marlinSliceWeights int64 = 32
 	// marlinIssueOps is an issue slot in operations per lane: the FP32 peak counts 2 per lane per cycle.
 	marlinIssueOps int64 = 2

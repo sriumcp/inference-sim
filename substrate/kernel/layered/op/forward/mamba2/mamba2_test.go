@@ -362,3 +362,26 @@ func TestAGraphedDecodeRunsItsCapturedRows(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN a commit that folds a record only once it might overflow WHEN the verify widens THEN more requests fold, and all
+// of them do once two verifies fill the record; their convolution windows always go at once.
+func TestARecordFoldsMoreOftenTheWiderTheVerify(t *testing.T) {
+	cm := plan.LoweredLayer{Role: plan.RoleMamba2Commit, Primitive: plan.PrimRecurrentUpdate,
+		Shape: plan.PrimitiveShape{Experts: 30, Heads: 8, HeadDim: 128, M: 128, N: 1536, K: 4, Dtype: plan.DtypeFP32, Window: CommitFoldsRecord}}
+	const n = 32
+	last := int64(0)
+	for w := 2; w <= 9; w++ {
+		c, err := commit(&forward.Lowerer{}, &cm, &op.Shape{Verifies: kernel.DecodeTotals{Count: n, Width: w}}, nil)
+		if err != nil || len(c) != 2 {
+			t.Fatalf("width %d: %d launches (%v)", w, len(c), err)
+		}
+		folds, windows := c[0].Desc.Shape.M, c[1].Desc.Shape.M
+		if folds < last || folds > n || windows != n {
+			t.Errorf("width %d: %d folds after %d, %d windows of %d", w, folds, last, windows, n)
+		}
+		last = folds
+	}
+	if last != n {
+		t.Errorf("two verifies of 9 rows overflow the record, yet %d of %d fold", last, n)
+	}
+}

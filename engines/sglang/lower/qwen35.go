@@ -164,6 +164,37 @@ func StatePerRequestBytes(g *model.Graph, tp int, mambaSsmDtype *string) (int64,
 	return total, nil
 }
 
+// ReplayRecordBytes is replayssm_ring_bytes_per_req (configs/mamba_utils.py:127-160@c4af57ff) over a graph's delta nets on
+// one rank: what a request records of rows tokens under --enable-linear-replayssm-spec, in bfloat16 with fp32 gates.
+// Gated DeltaNet records updates and keys in two halves and a gate a head; Kimi delta attention its raw inputs, the same
+// updates and keys, and a gate a channel, and every state slot holds its record (perSlot).
+func ReplayRecordBytes(g *model.Graph, tp, rows int) (bytes int64, perSlot bool, err error) {
+	kinds := map[string]*model.LayerKind{}
+	for i := range g.LayerKinds {
+		kinds[g.LayerKinds[i].ID] = &g.LayerKinds[i]
+	}
+	for _, id := range g.Stack.Expand() {
+		k, ok := kinds[id]
+		if !ok {
+			continue
+		}
+		for _, n := range k.Nodes {
+			if n.Op != model.OpRecurrentUpdate || n.RecurrentKind != model.RecurrentGDN && n.RecurrentKind != model.RecurrentKDA {
+				continue
+			}
+			keys, vector := (n.IntermediateSize/n.StateSize-n.NumHeads)/2, 0 // the convolution's channels are q, k and v
+			if n.RecurrentKind == model.RecurrentKDA {
+				keys, vector, perSlot = n.NumHeads, n.NumHeads*n.StateSize*4, true
+			}
+			if keys <= 0 || keys%tp != 0 || n.NumHeads%tp != 0 {
+				return 0, false, &NotLowered{Name: fmt.Sprintf("a replayed state of %d and %d heads at tensor parallel width %d", keys, n.NumHeads, tp), Issue: issueHybrid}
+			}
+			bytes += int64(rows) * int64(2*(keys+n.NumHeads)*n.StateSize*bf16Bytes+n.NumHeads*4+vector) / int64(tp)
+		}
+	}
+	return bytes, perSlot, nil
+}
+
 // kdaStateBytes is one Kimi delta attention layer's part of mamba_cache_per_req on one rank (KimiLinearStateShape.create,
 // configs/mamba_utils.py:323-367): the convolution window is conv_kernel-1 rows of the query, key and value widths,
 // each heads x head_dim over tp, in bfloat16, and the temporal state is heads/tp by head_dim by head_dim in the

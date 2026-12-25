@@ -54,6 +54,45 @@ var marlinSliceIssue = map[MarlinConfig]int64{
 	{true, 256, 256, 64, 64}:   1064,
 }
 
+// marlinTile is a compiled thread configuration: threads, thread_n, thread_k and the block's rows.
+type marlinTile struct{ threads, tn, tk, rows int64 }
+
+// marlinMXFP8 is the same count for e4m3 weights with an e8m0 scale per 32 and bf16 activations, of the grouped GEMM
+// (_moe_C_stable_libtorch.abi3.so) and of the dense marlin_gemm (_C_stable_libtorch.abi3.so) in vLLM 0.24.0's x86_64 wheel
+// (sha256 2d2831aeba311292250df0132dbc4d8e9f42c654536eaec48e6fe58acb1822cf), and the registers of the grouped GEMM's
+// instantiations (EIATTR_REGCOUNT). The compute_80 PTX is compiled for sm_90 by ptxas 13.0, as the driver does on compute
+// capability 9.0, and listed by nvdisasm 13.1. Counts, no θ.
+var marlinMXFP8 = map[marlinTile]struct{ moe, linear, moeRegs int64 }{
+	{128, 64, 128, 8}:   {787, 733, 120},
+	{128, 128, 64, 8}:   {772, 735, 123},
+	{256, 128, 128, 8}:  {774, 737, 120},
+	{128, 64, 128, 16}:  {815, 765, 153},
+	{128, 128, 64, 16}:  {783, 748, 142},
+	{256, 128, 128, 16}: {780, 757, 155},
+	{128, 64, 128, 32}:  {978, 857, 218},
+	{128, 128, 64, 32}:  {914, 824, 208},
+	{256, 256, 64, 32}:  {862, 826, 206},
+	{128, 64, 128, 48}:  {1141, 965, 250},
+	{128, 128, 64, 48}:  {1016, 929, 249},
+	{256, 256, 64, 48}:  {966, 926, 248},
+	{128, 64, 128, 64}:  {1310, 1038, 255},
+	{128, 128, 64, 64}:  {1133, 991, 255},
+	{256, 256, 64, 64}:  {1047, 970, 255},
+}
+
+// MarlinMXFP8 is MarlinSliceIssue for MXFP8 weights, of the dense marlin_gemm where linear, else of the grouped GEMM, with
+// the registers a thread of the grouped GEMM holds.
+func MarlinMXFP8(threads, tn, tk, rows int64, linear bool) (instructions, slices, registers int64, err error) {
+	r, ok := marlinMXFP8[marlinTile{threads, tn, tk, rows}]
+	if !ok {
+		return 0, 0, 0, fmt.Errorf("layer 2 (compiled facts): no MXFP8 Marlin code for %d threads, thread_n %d, thread_k %d, %d rows", threads, tn, tk, rows)
+	}
+	if linear {
+		return r.linear, marlinIssueSlices, 0, nil
+	}
+	return r.moe, marlinIssueSlices, r.moeRegs, nil
+}
+
 // MarlinSliceIssue is a warp's issued instructions per 16-deep k-slice of c, as instructions over slices. An
 // instantiation that was not read is an error, never a default.
 func MarlinSliceIssue(c MarlinConfig) (instructions, slices int64, err error) {

@@ -14,6 +14,9 @@ import (
 // is the next source to read here.
 const marlinRegsEstimated = 201
 
+// blockRows is the rows of one of Marlin's m-blocks and the unit of its tiles (MarlinConfig).
+const blockRows = 16
+
 // Facts is a Layer 2 source for the Marlin row: the estimated register count for every Marlin
 // configuration; every other key goes to next.
 type Facts struct{ Next facts.Source }
@@ -22,6 +25,21 @@ type Facts struct{ Next facts.Source }
 func (f Facts) Facts(k facts.Key) (facts.KernelFacts, error) {
 	if k.Kernel == moe.KernelMarlin && (k.Row.Library == "vllm-csrc" && k.Row.Variant == "_moe_C.moe_wna16_marlin_gemm[ptx-jit]" ||
 		HummingAsMarlin && k.Row.Library == RowHumming.Library && k.Row.Variant == RowHumming.Variant) {
+		if k.Config&configMXFP8 != 0 {
+			tile := func(shift uint) int64 { return int64(k.Config>>shift&0xff) * blockRows }
+			c := ThreadConfig{K: tile(0), N: tile(8), Threads: 128}
+			rows := tile(16)
+			if k.Config>>24&1 != 0 {
+				rows = blockRows / 2
+			}
+			for _, x := range append(smallBatch, largeBatch...) {
+				if x.K == c.K && x.N == c.N {
+					c.Threads = x.Threads
+				}
+			}
+			_, _, r, err := facts.MarlinMXFP8(c.Threads, c.N, c.K, rows, false)
+			return facts.KernelFacts{Regs: uint32(r)}, err
+		}
 		// Under HummingAsMarlin the Humming row runs Marlin's configuration, with Marlin's estimate.
 		return facts.KernelFacts{Regs: marlinRegsEstimated}, nil
 	}

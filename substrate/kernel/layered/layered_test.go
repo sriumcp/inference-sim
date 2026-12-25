@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/conformance/kerneltest"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -869,5 +870,120 @@ func TestTheOperatorsAreToldTheSampledRowsAndTheDraftingRequests(t *testing.T) {
 	}
 	if got := seen(lt.Model(4, 1), kernel.Batch{Reqs: prefill, DecodeThreshold: 4}); got.SampledRows != 0 || got.DraftRequests != 0 {
 		t.Fatalf("no speculation: sampled %d drafting %d", got.SampledRows, got.DraftRequests)
+	}
+}
+
+// GIVEN a parallel block of 4 queries drafting 3 tokens for the requests that verify, with a context pass and a
+// sequential head WHEN a step verifies beside prefills THEN the context pass reads the target's rows, the block's
+// pass the verifying requests alone, each 4 rows past its context after the verify, and the sequential head one row
+// each; a step of prefills runs the context pass alone; the verifies price the same listed or as width totals; and
+// each draft token more costs one more run of the sequential head, the same each time.
+func TestAParallelBlocksPassesReadTheVerifyingRequests(t *testing.T) {
+	build := func(chain int) (*Core, *contextSeen) {
+		p := lt.Model(4, 1)
+		p.Drafts = plan.DraftPolicy{Chain: chain, BlockQueries: 4, PassRequests: plan.PassRequestsVerifying}
+		for i, part := range []plan.DraftPart{plan.DraftContext, plan.DraftBlock, plan.DraftSequential} {
+			for _, l := range p.Layers[:3] {
+				l.DraftPart, l.Layer = part, i
+				p.DraftLayers = append(p.DraftLayers, l)
+			}
+		}
+		rec := &contextSeen{Ops: lt.NewOps(p, lt.All)}
+		in := inputsFor(t, p)
+		in.Layers.Ops = rec
+		c, err := New(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c, rec
+	}
+	c, rec := build(3)
+	prefills := []kernel.ReqShape{{Scheduled: 100, Computed: 800, PromptLen: 900}, {Scheduled: 300, Computed: 200, PromptLen: 9000}}
+	verifies := []kernel.ReqShape{{Scheduled: 4, Computed: 5000, PromptLen: 4000}, {Scheduled: 4, Computed: 700, PromptLen: 600}}
+	c.StepTime(kernel.Batch{Reqs: append(slices.Clone(verifies), prefills...), DecodeThreshold: 4})
+	passes := map[int]bool{}
+	for _, s := range rec.seen {
+		passes[s.Pass] = true
+		switch s.Pass {
+		case 0, op.PassContext:
+			if len(s.Prefill) != 4 || s.Requests != 4 || s.DecodeThreshold != 4 {
+				t.Fatalf("pass %d read %d listed rows for %d requests", s.Pass, len(s.Prefill), s.Requests)
+			}
+		case op.PassBlock:
+			if v := s.Verifies; len(s.Prefill) != 0 || s.Decodes.Count != 0 || v.Count != 2 || v.Width != 4 || v.Context != 5008+708 || v.Longest != 5008 {
+				t.Fatalf("the block read %+v", s)
+			}
+		case op.PassSequential:
+			if len(s.Prefill) != 0 || s.Verifies.Count != 0 || s.Decodes.Count != 2 || s.Decodes.Context != 5005+705 {
+				t.Fatalf("the sequential head read %+v", s)
+			}
+		}
+	}
+	if len(passes) != 4 {
+		t.Fatalf("passes seen %v", passes)
+	}
+	rec.seen = nil
+	c.StepTime(kernel.Batch{Reqs: prefills, DecodeThreshold: 4})
+	for _, s := range rec.seen {
+		if s.Pass > op.PassContext {
+			t.Fatalf("a step of prefills ran pass %d", s.Pass)
+		}
+	}
+	var tot kernel.DecodeTotals
+	bounds, _ := c.DecodeBounds()
+	tot.Draft = &kernel.DecodeTotals{}
+	for _, r := range verifies {
+		tot.AddRows(r.Computed, 4, bounds)
+		tot.Draft.AddRows(r.Computed+4, 4, bounds)
+	}
+	listed := kernel.Batch{Reqs: verifies, DecodeThreshold: 4}
+	if a, b := c.StepTime(listed), c.StepTime(kernel.Batch{Decodes: tot, DecodeThreshold: 4}); a.Overlap != b.Overlap {
+		t.Fatalf("listed %v, as totals %v", a.Overlap, b.Overlap)
+	}
+	// The sequential head's runs alone tell the chains apart: the verify keeps its width of 4.
+	at := func(chain int) (sum time.Duration) {
+		c, _ := build(chain)
+		for _, d := range c.StepTime(listed).PerResource {
+			sum += d
+		}
+		return sum
+	}
+	if d1, d2 := at(2)-at(1), at(3)-at(2); d1 <= 0 || (d2-d1).Abs() > 10 {
+		t.Fatalf("one more draft costs %v, then %v", d1, d2)
+	}
+}
+
+// GIVEN a parallel-block drafter of one entry WHEN the entry's part is the context's, the block's or the sequential
+// head's THEN a step of verifies is priced differently for each, a step of prefills costs the entry only as the
+// context's, and a longer chain costs more only where the entry is the sequential head.
+func TestTheDraftPartOfAnEntryDecidesThePassThatPricesIt(t *testing.T) {
+	price := func(part plan.DraftPart, chain int, b kernel.Batch) time.Duration {
+		p := lt.Model(4, 1)
+		p.Drafts = plan.DraftPolicy{Chain: chain, BlockQueries: 4, PassRequests: plan.PassRequestsVerifying}
+		l := p.Layers[0]
+		l.DraftPart = part
+		p.DraftLayers = []plan.LoweredLayer{l}
+		c, err := New(inputsFor(t, p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.StepTime(b).PerResource[kernel.ResourceSM] + c.StepTime(b).PerResource[kernel.ResourceHBM]
+	}
+	verify := kernel.Batch{DecodeThreshold: 4}
+	for i := 0; i < 64; i++ {
+		verify.Reqs = append(verify.Reqs, kernel.ReqShape{Scheduled: 4, Computed: 5000, PromptLen: 4000})
+	}
+	prefill := kernel.Batch{Reqs: []kernel.ReqShape{{Scheduled: 4000, Computed: 0, PromptLen: 9000}}, DecodeThreshold: 4}
+	ctx, block, seq := price(plan.DraftContext, 3, prefill), price(plan.DraftBlock, 3, prefill), price(plan.DraftSequential, 3, prefill)
+	if ctx <= block || block != seq {
+		t.Fatalf("a prefill step: context %v, block %v, sequential %v", ctx, block, seq)
+	}
+	if b, s := price(plan.DraftBlock, 3, verify), price(plan.DraftSequential, 3, verify); b == s {
+		t.Fatalf("a verify step: the block and the sequential head both cost %v", b)
+	}
+	for part, longer := range map[plan.DraftPart]bool{plan.DraftContext: false, plan.DraftBlock: false, plan.DraftSequential: true} {
+		if a, b := price(part, 2, verify), price(part, 4, verify); (b > a) != longer || !longer && a != b {
+			t.Fatalf("part %q: %v at two drafts, %v at four", part, a, b)
+		}
 	}
 }
