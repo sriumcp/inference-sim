@@ -23,6 +23,10 @@ RequestStep.TailRows # kernel: TestARequestsRowsAreItsOwnAndAllOfThemIsNoTail
 PaddedShape.TailTokens # kernel: TestAStepShapeStatesTheTailInTheEnginesWords
 BatchLimits.Requests # kernel: TestEachResolvedPlanSettingMovesAPrice
 BatchLimits.Tokens # kernel: TestEachResolvedPlanSettingMovesAPrice
+CacheEntry.Bytes # kernel: TestAStatedEntryWidthSetsTheBytesOfItsCacheAlone
+CacheEntry.Cache # kernel: TestAStatedEntryWidthSetsTheBytesOfItsCacheAlone
+CacheEntry.Draft # kernel: TestAStatedEntryWidthSetsTheBytesOfItsCacheAlone
+CacheFormat.Entries # kernel: TestAStatedEntryWidthSetsTheBytesOfItsCacheAlone
 CacheFormat.Paging # kernel: TestTheCachePagingTheEngineStatesMovesThePrice
 CachePaging.Cache # kernel: TestTheCachePagingTheEngineStatesMovesThePrice
 CachePaging.BlockSize # kernel: TestTheCachePagingTheEngineStatesMovesThePrice

@@ -31,6 +31,8 @@ var acceptedFields = map[string][]any{
 	// rank keeps whole (lower/forward_deepseek.go).
 	"enable_prefill_delayer":           {true, false},
 	"prefill_delayer_max_delay_passes": nil,
+	"prefill_delayer_queue_min_ratio":  nil, // core/sched QueueTrigger
+	"prefill_delayer_max_delay_ms":     nil,
 	"schedule_conservativeness":        nil, // read by the scheduler's new-token estimate (core/sglang plan.go)
 	"enable_dp_lm_head":                {true, false},
 	// The decode steps between two prefills while requests are decoding (core/sched shouldDeferPrefill). Under attention
@@ -91,7 +93,8 @@ var acceptedFields = map[string][]any{
 	"speculative_dflash_block_size":       nil,
 	"speculative_draft_attention_backend": {nil, "fa4", "flashinfer", "triton", "trtllm_mha"},
 	// The tokens DSpark drafts in its one pass (gamma), and the KV element of the drafter's own pool, which
-	// lower/swa.go sizes. Block verification changes which drafts are accepted, not what a step runs
+	// lower/swa.go sizes (and lower/qwen4exp.go for Qwen4-Exp's EAGLE chain). Block verification changes which drafts are accepted,
+	// not what a step runs
 	// (speculative/dspark_components/dspark_verify.py): the run's acceptance states its effect.
 	"speculative_dspark_block_size":      nil,
 	"speculative_draft_kv_cache_dtype":   {nil, "auto", "bf16", "bfloat16", "fp8_e4m3"},
@@ -158,16 +161,19 @@ var acceptedFields = map[string][]any{
 	"swa_full_tokens_ratio": nil,
 	"stream_interval":       nil,
 	// Each chunk carries its new tokens alone: the tokenizer process's reply, which no step waits for.
-	"incremental_streaming_output":        nil,
-	"decode_log_interval":                 nil,
-	"flashinfer_allreduce_fusion_backend": {nil, "auto"},
-	"host":                                nil,
-	"port":                                nil,
-	"trust_remote_code":                   nil,
-	"served_model_name":                   nil,
-	"tool_call_parser":                    nil,
-	"reasoning_parser":                    nil,
-	"context_length":                      nil,
+	"incremental_streaming_output": nil,
+	"decode_log_interval":          nil,
+	// trtllm is what auto resolves to on one node of compute capability 9 (layers/flashinfer_comm_fusion.py _resolve_backend);
+	// lower.Pool refuses it where it would price another kernel.
+	"flashinfer_allreduce_fusion_backend":         {nil, "auto", "trtllm"},
+	"enforce_disable_flashinfer_allreduce_fusion": nil,
+	"host":              nil,
+	"port":              nil,
+	"trust_remote_code": nil,
+	"served_model_name": nil,
+	"tool_call_parser":  nil,
+	"reasoning_parser":  nil,
+	"context_length":    nil,
 	// Pipeline parallelism (core/sched pp.go, lower Plan.Stages); a depth above 0 buffers the last stage's
 	// outputs, which the port does not model.
 	"pp_size":                 nil,
@@ -190,8 +196,15 @@ var acceptedFields = map[string][]any{
 	"mamba_full_memory_ratio":        nil,
 	"mamba_track_interval":           nil,
 	"hybrid_cache_checkpoints_level": {2, 3},
-	"mamba_max_states_per_path":      nil, // the cap of core/cache mamba_tree.go evictExcessPathStates
-	"mm_attention_backend":           {nil, "sdpa", "fa3", "fa4", "triton_attn", "flashinfer_cudnn"},
+	// Qwen4-Exp's n-gram table in host memory (qwen4_exp.go). No other architecture reads the field.
+	"ple_offload_embedding": nil,
+	// The width of Qwen4-Exp's pooled keys. lower/qwen4exp.go states it, and the width of its drafter's own cache, and
+	// refuses either for another model.
+	"qsa_indexer_dtype": {"auto", "bfloat16", "fp8_e4m3"},
+	// The Triton experts' sum inside their second GEMM (lower/forward_qwen35.go); no other forward states it.
+	"enable_fused_moe_sum_all_reduce": nil,
+	"mamba_max_states_per_path":       nil, // the cap of core/cache mamba_tree.go evictExcessPathStates
+	"mm_attention_backend":            {nil, "sdpa", "fa3", "fa4", "triton_attn", "flashinfer_cudnn"},
 	// The scheduler's queue, priority, truncation and retraction settings: each is read by the
 	// scheduler port (core/sched) and covered by its oracle goldens (fields/status.json cites them);
 	// no resolution step reads any of them (CheckServerArgs carries the two start-up rules).
@@ -202,6 +215,7 @@ var acceptedFields = map[string][]any{
 	"disable_priority_preemption":              nil,
 	"max_queued_requests":                      nil,
 	"prefill_max_requests":                     nil,
+	"min_free_slots_delay":                     nil, // core/sched awaitsSlots
 	"allow_auto_truncate":                      nil,
 	"retraction_policy":                        {"length", "priority"},
 }
@@ -432,10 +446,9 @@ func checkAccepted(args *ServerArgs, in Input) error {
 		}
 	}
 	if !dspark {
-		for _, name := range []string{"speculative_dspark_block_size", "speculative_draft_kv_cache_dtype"} {
-			if v := args.value(name); v != nil && !(dflash && name == "speculative_draft_kv_cache_dtype") {
-				return &NotModelled{Name: name, Value: v, Reason: "Resolve models this field for a block drafter only", Issue: refusalIssue(name, v)}
-			}
+		if v := args.value("speculative_dspark_block_size"); v != nil {
+			return &NotModelled{Name: "speculative_dspark_block_size", Value: v, Reason: "Resolve models this field for DSpark only",
+				Issue: refusalIssue("speculative_dspark_block_size", v)}
 		}
 	}
 	separate := dspark || dflash || args.SpeculativeAlgorithm != nil && upper(*args.SpeculativeAlgorithm) == "EAGLE3" &&

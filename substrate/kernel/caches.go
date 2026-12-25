@@ -112,7 +112,7 @@ func layerCaches(l price.PlannedLayer) []price.PlannedCache {
 }
 
 // cacheTerms resolves the caches a layer owns, count times over.
-func (k *Kernel) cacheTerms(stated []price.PlannedCache, count, layer int) []cacheTerm {
+func (k *Kernel) cacheTerms(stated []price.PlannedCache, count, layer int, draft bool) []cacheTerm {
 	var out []cacheTerm
 	for _, c := range stated {
 		if !c.Owned {
@@ -126,6 +126,11 @@ func (k *Kernel) cacheTerms(stated []price.PlannedCache, count, layer int) []cac
 				c.BlockSize, c.PageAlignment = g.BlockSize, g.PageAlignment
 			}
 		}
+		for _, e := range k.low.Cache.Entries {
+			if e.Cache == c.Name && e.Draft == draft {
+				c.EntryBytes = e.Bytes
+			}
+		}
 		block := c.BlockSize
 		if block < 1 {
 			block = max(k.blockSize, 1)
@@ -136,7 +141,7 @@ func (k *Kernel) cacheTerms(stated []price.PlannedCache, count, layer int) []cac
 			page = math.Ceil(page/float64(a)) * float64(a)
 		}
 		out = append(out, cacheTerm{cache: c.Cache, entryBytes: c.EntryBytes, block: block,
-			pageBytes: page, count: count, layer: layer})
+			pageBytes: page, count: count, draft: draft, layer: layer})
 	}
 	return out
 }

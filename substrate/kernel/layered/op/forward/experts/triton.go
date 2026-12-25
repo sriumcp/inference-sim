@@ -55,6 +55,14 @@ const AlwaysAligned = 2
 // AlwaysAlignedUntuned is AlwaysAligned on a device the engine has no tuned config file for.
 const AlwaysAlignedUntuned = 3
 
+// SummedInDown, added to either, is --enable-fused-moe-sum-all-reduce above two experts a token: the second GEMM adds
+// its rows into the output, which one launch zeroes before it, and no launch sums over top_k (SGLang
+// moe_runner/triton_utils/fused_moe.py:662-670,952-954,1053-1060 and fused_moe_triton_kernels.py:692-698@c4af57ff).
+const SummedInDown = 4
+
+// summedAbove is the experts a token above which SGLang sums in the second GEMM.
+const summedAbove = 2
+
 // edgeOf is the square block edge of a BlockFP8 format, 0 if f is none.
 func edgeOf(f units.QuantFormat) int64 {
 	for _, e := range []int{32, 64, 128} {
@@ -136,13 +144,17 @@ func triton(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 		blk = 0
 	}
 	naive := t*k*naiveFactor <= e
-	switch l.Shape.HeadDim {
+	mode, summed := l.Shape.HeadDim, false
+	if mode >= SummedInDown {
+		mode, summed = mode-SummedInDown, k > summedAbove
+	}
+	switch mode {
 	case 0:
 	case ActQuantFused:
 		fused = edge == 128
 	case AlwaysAligned, AlwaysAlignedUntuned:
 		naive = false
-		if l.Shape.HeadDim == AlwaysAlignedUntuned {
+		if mode == AlwaysAlignedUntuned {
 			blk |= mm.FlagUntuned
 		}
 	default:
@@ -197,6 +209,9 @@ func triton(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 		if !unquantized {
 			dst = append(dst, quant(rows, n))
 		}
+	}
+	if summed {
+		return append(dst, stream(rRoute, t*h, 0, t*h*bf16, 0, 0, g), gemm(h, n, mm.FlagDown)), nil
 	}
 	dst = append(dst,
 		gemm(h, n, mm.FlagDown),

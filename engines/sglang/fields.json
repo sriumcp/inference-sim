@@ -20673,7 +20673,8 @@
       "name": "enable_fused_moe_sum_all_reduce",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "enable_fused_moe_sum_all_reduce"
       },
       "status": "not_modelled",
       "evidence": {
@@ -21800,7 +21801,8 @@
       "name": "enforce_disable_flashinfer_allreduce_fusion",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "enforce_disable_flashinfer_allreduce_fusion"
       },
       "status": "not_modelled",
       "evidence": {
@@ -23898,7 +23900,8 @@
       "name": "min_free_slots_delay",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "min_free_slots_delay"
       },
       "status": "not_modelled",
       "evidence": {
@@ -24610,7 +24613,8 @@
       "name": "ple_offload_embedding",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "ple_offload_embedding"
       },
       "status": "not_modelled",
       "evidence": {
@@ -24789,7 +24793,8 @@
       "name": "prefill_delayer_max_delay_ms",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "prefill_delayer_max_delay_ms"
       },
       "status": "not_modelled",
       "evidence": {
@@ -24818,7 +24823,8 @@
       "name": "prefill_delayer_queue_min_ratio",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "prefill_delayer_queue_min_ratio"
       },
       "status": "not_modelled",
       "evidence": {
@@ -24953,7 +24959,8 @@
       "name": "qsa_indexer_dtype",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "qsa_indexer_dtype"
       },
       "status": "not_modelled",
       "evidence": {

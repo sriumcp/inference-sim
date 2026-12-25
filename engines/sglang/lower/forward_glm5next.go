@@ -66,7 +66,7 @@ func lowerGlm5Next(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 	if major == 9 {
 		f.mode, f.expertsRow, f.attentionRow, f.cache = 0, rowGroupedDG, rowSparseTile, plan.DtypeBF16
 	}
-	if b := a.FlashinferAllreduceFusionBackend; b != nil && *b == "auto" && tp > 1 {
+	if fusesAllReduce(a) && tp > 1 {
 		f.arRow = rowARFusion
 	}
 	switch a.Fp8GemmRunnerBackend {

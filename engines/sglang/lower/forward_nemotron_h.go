@@ -91,7 +91,7 @@ func lowerNemotronH(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip
 	// FlashInfer's all-reduce fusion (resolution turns it on for Nemotron-H at tp > 1, overrides.py:
 	// 1110-1185); its Layer 4 rule falls back to the plain all-reduce above 2048 tokens.
 	arRow := rowJITAR
-	if b := a.FlashinferAllreduceFusionBackend; b != nil && *b == "auto" && tp > 1 {
+	if fusesAllReduce(a) && tp > 1 {
 		arRow = rowARFusion
 	}
 	row := func(r forwardRow) plan.KernelImpl {

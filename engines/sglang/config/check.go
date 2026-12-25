@@ -39,7 +39,7 @@ func CheckServerArgs(a *ServerArgs) error {
 
 // checkPipelineParallelCompat is check_pipeline_parallel_compat (validation_hook.py:221-285@c4af57ff), which
 // check_server_args runs when pp_size is above 1 (:335-336), with SGLANG_ENABLE_PP_SPEC unset (a scenario
-// states no environment for it) and no min_free_slots_delay (not accepted). Each rule is an assert.
+// states no environment for it). Each rule is an assert.
 func checkPipelineParallelCompat(a *ServerArgs) error {
 	const site = "sglang/srt/arg_groups/validation_hook.py:check_pipeline_parallel_compat"
 	fail := func(msg string) error { return &UpstreamRefusal{Site: site, Message: msg} }
@@ -60,6 +60,9 @@ func checkPipelineParallelCompat(a *ServerArgs) error {
 	}
 	if a.SchedulerRecvInterval > 1 {
 		return fail("--scheduler-recv-interval > 1 is not supported with pipeline parallelism; use --scheduler-recv-interval 1")
+	}
+	if a.MinFreeSlotsDelay != nil {
+		return fail("--min-free-slots-delay is not supported with pipeline parallelism: allocatable slots per microbatch are bounded by pp-max-micro-batch-size, so the threshold may never be reached")
 	}
 	return nil
 }

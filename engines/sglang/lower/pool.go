@@ -224,13 +224,13 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 	// A pool that selects the layered pricing core states its forward (forward.go); every other
 	// plan is left as it was.
 	layered := in.Deployment != nil && in.Deployment.PricingCore() == deployment.PricingLayered
-	if !layered || !qwen35Archs[in.Model.Global.Architecture] {
+	if arch := in.Model.Global.Architecture; !layered || !qwen35Archs[arch] && !qwen4ExpArchs[arch] {
 		for _, f := range []struct {
 			name    string
 			backend *string
 		}{{"decode", res.Args.LinearAttnDecodeBackend}, {"prefill", res.Args.LinearAttnPrefillBackend}, {"verify", res.Args.LinearAttnVerifyBackend}} {
 			if f.backend != nil && *f.backend == "flashinfer" {
-				return nil, &NotLowered{Name: "linear_attn_" + f.name + "_backend=flashinfer outside Qwen3.5's mixture-of-experts forward on the layered core", Issue: issueLower}
+				return nil, &NotLowered{Name: "linear_attn_" + f.name + "_backend=flashinfer outside the mixture-of-experts forwards of Qwen3.5 and Qwen4-Exp on the layered core", Issue: issueLower}
 			}
 		}
 	}
@@ -386,6 +386,9 @@ func LowerWithDraft(a *config.ServerArgs, g, draft *model.Graph, chip *hardware.
 			// The cache is packed NVFP4 and the attention reads it as it is stored (minimax_m3.go).
 			p.Cache.ElementBytes = packedElement
 		}
+	}
+	if err := lowerCacheEntries(a, g, &p.Cache, override); err != nil {
+		return nil, err
 	}
 	// The kernel requires the recurrent state's width stated even for a model with no recurrent
 	// layer (SUB-6); a model with one states it from mamba_ssm_dtype (qwen35.go).
@@ -669,7 +672,8 @@ func LowerWithDraft(a *config.ServerArgs, g, draft *model.Graph, chip *hardware.
 	// before its input norm; the plan states the per-layer figure, so that one launch is counted
 	// as fused.
 	if b := a.FlashinferAllreduceFusionBackend; b != nil && *b != "" {
-		if *b != "auto" {
+		major, _ := chip.CapabilityMajor()
+		if trtllm := *b == "trtllm" && (major == 9 || qwen4ExpArchs[g.Global.Architecture]); *b != "auto" && !trtllm {
 			return nil, &NotLowered{Name: "flashinfer_allreduce_fusion_backend=" + *b, Issue: issueLower}
 		}
 		if a.TpSize > 1 && !ParallelOf(a).AttnDPEnabled {

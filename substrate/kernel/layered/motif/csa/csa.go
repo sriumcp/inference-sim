@@ -626,6 +626,7 @@ const (
 	// The block-sparse kernels (msa.go) take the six tags from here, and Triton's (msatriton.go) the eight from tagBlockTriton.
 	tagBlockSparse = 0xe0
 	tagBlockTriton = 0xe8
+	tagTileLoop    = 0xd0
 )
 
 // Tag is the Shape.Flags bits naming kernel k (one of the family's, or motifs.KernelStream).
@@ -639,6 +640,8 @@ func Tag(k facts.KernelID) uint32 {
 		return tagFastTopK << TagShift
 	case KernelTileLangSparse:
 		return tagTileLang << TagShift
+	case KernelTileLoop:
+		return tagTileLoop << TagShift
 	}
 	if k >= KernelBlockScoreDecode && k <= KernelBlockAttend {
 		return uint32(tagBlockSparse+k-KernelBlockScoreDecode) << TagShift
@@ -663,6 +666,8 @@ func KernelOf(flags uint32) (facts.KernelID, bool) {
 		return KernelFastTopK, true
 	case t == tagTileLang:
 		return KernelTileLangSparse, true
+	case t == tagTileLoop:
+		return KernelTileLoop, true
 	case t >= tagBlockSparse && t <= uint32(tagBlockSparse+KernelBlockAttend-KernelBlockScoreDecode):
 		return KernelBlockScoreDecode + facts.KernelID(t-tagBlockSparse), true
 	case t >= tagBlockTriton && t <= uint32(tagBlockTriton+KernelTritonTopKMerge-KernelTritonAttend):

@@ -45,7 +45,10 @@ var (
 	RowTileLang = rules.RowKey{Library: "sglang", Variant: "mhc.tilelang[jit]"}
 	// RowFlashMLA is FlashMLA on compute capability 9 (dsa_prefill_backend flashmla_sparse); every problem names its kernel.
 	RowFlashMLA = rules.RowKey{Library: "sgl-flash-mla", Variant: "flash_mla"}
-	RowSampling = rules.RowKey{Library: "flashinfer", Variant: "sampling[jit]"}
+	// Qwen3.8's hyper-connection products, pooled-index scores and attention over selected tokens; every problem names its kernel.
+	RowHCMix        = rules.RowKey{Library: "sglang", Variant: "hc_mix[jit]"}
+	RowPooledScores = rules.RowKey{Library: "sglang", Variant: "qsa.tilelang[jit]"}
+	RowSampling     = rules.RowKey{Library: "flashinfer", Variant: "sampling[jit]"}
 )
 
 // byKind is a row whose problem kind names its rule.
@@ -165,7 +168,7 @@ func Set(nccl rules.Rule) rules.Set {
 		RowTRTExperts:      trt.Experts,
 		RowFICutlass:       ficutlass,
 		RowTritonMoE:       tritonMoE,
-		RowTritonAttention: tritonAttention,
+		RowTritonAttention: tagged(tritonAttention), // the attention over selected tokens names its kernel
 		RowFIAttention:     mlaGuard(mlaAttention, flashInferAttention),
 		RowCublas:          cublasRule(),
 		RowARFusion:        AllReduce(true, nccl),
@@ -183,8 +186,10 @@ func Set(nccl rules.Rule) rules.Set {
 			dispatch.ProblemElementwise: kvStore,
 			dispatch.ProblemCopy:        rules.Fixed(motifs.KernelH2D),
 		}),
-		RowTileLang: tagged(rules.Fixed(motifs.KernelStream)),
-		RowFlashMLA: tagged(rules.Fixed(motifs.KernelStream)),
+		RowTileLang:     tagged(rules.Fixed(motifs.KernelStream)),
+		RowFlashMLA:     tagged(rules.Fixed(motifs.KernelStream)),
+		RowHCMix:        tagged(rules.Fixed(motifs.KernelStream)),
+		RowPooledScores: tagged(rules.Fixed(motifs.KernelStream)),
 		RowGroupedDeepGEMM: byKind("m_grouped_fp8_gemm[jit]", map[dispatch.ProblemKind]rules.Rule{
 			dispatch.ProblemGroupedGEMM: groupedDeepGEMM,
 			dispatch.ProblemElementwise: rules.Fixed(motifs.KernelStream), // the scales' transpose

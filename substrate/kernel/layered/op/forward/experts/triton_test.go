@@ -1,6 +1,7 @@
 package experts_test
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -109,7 +110,7 @@ func TestTheFusedActivationQuantReplacesTwoLaunches(t *testing.T) {
 		}
 	}
 	l := plan.LoweredLayer{Role: plan.RoleExperts, KernelImpl: impl(experts.TritonMoE, plan.PrimMoEGroupedGEMM),
-		Shape: plan.PrimitiveShape{M: 8, N: 384, K: 3072, Experts: 256, Format: experts.FP8Block128, KVHeads: 1, HeadDim: 7}}
+		Shape: plan.PrimitiveShape{M: 8, N: 384, K: 3072, Experts: 256, Format: experts.FP8Block128, KVHeads: 1, HeadDim: 9}}
 	p := &plan.PoolPlan{Forward: []plan.LoweredLayer{l}, ForwardRows: []plan.KernelImpl{impl(experts.Routing, ""),
 		impl(experts.Activation, ""), impl(experts.Quant, ""), impl(experts.Elementwise, "")}}
 	o, err := forward.New(p)
@@ -117,7 +118,7 @@ func TestTheFusedActivationQuantReplacesTwoLaunches(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := o.Counts(&p.Forward[0], &op.Counts{Tokens: 2, Padded: 2, Requests: 2, Launch: plan.LaunchGraph}, nil); err == nil {
-		t.Error("mode 7: lowered, want a refusal")
+		t.Error("mode 9: lowered, want a refusal")
 	}
 }
 
@@ -157,6 +158,44 @@ func TestSGLangsTritonSequenceAlwaysAligns(t *testing.T) {
 		}
 		if x, y := byKind(one, dispatch.ProblemElementwise)[1].Desc.Shape.M, byKind(eight, dispatch.ProblemElementwise)[1].Desc.Shape.M; x != 8*y {
 			t.Errorf("t %d: the activation runs %d elements on one rank, %d on one of eight", tok, x, y)
+		}
+	}
+}
+
+// GIVEN SGLang's sequence with the sum over the chosen experts inside the second GEMM (SummedInDown)
+// WHEN Layer 5 lowers it for two chosen experts a token and for eight
+// THEN above two, no launch reads every expert's rows to sum them: one that only writes the output replaces it, before the GEMM;
+// at two the sequence is the plain one; and nothing else moves.
+func TestSummingInTheSecondGEMMDropsTheSum(t *testing.T) {
+	at := func(chosen, mode int) []op.Problem {
+		l := plan.LoweredLayer{Role: plan.RoleExperts, KernelImpl: impl(experts.TritonMoE, plan.PrimMoEGroupedGEMM),
+			Shape: plan.PrimitiveShape{M: chosen, N: 384, K: 3072, Experts: 256, Format: experts.FP8Block128, KVHeads: 1, HeadDim: mode}}
+		p := &plan.PoolPlan{Forward: []plan.LoweredLayer{l}}
+		for _, r := range []experts.Row{experts.Routing, experts.Activation, experts.Quant, experts.Elementwise} {
+			p.ForwardRows = append(p.ForwardRows, impl(r, ""))
+		}
+		o, err := forward.New(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		probs, err := o.Counts(&p.Forward[0], &op.Counts{Tokens: 64, Padded: 64, Requests: 64, Launch: plan.LaunchGraph}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return probs
+	}
+	for _, base := range []int{experts.AlwaysAligned, experts.AlwaysAlignedUntuned} {
+		if a, b := at(2, base), at(2, base+experts.SummedInDown); !reflect.DeepEqual(a, b) {
+			t.Errorf("sequence %d, two experts: %+v, summed %+v", base, a, b)
+		}
+		a, b := at(8, base), at(8, base+experts.SummedInDown)
+		n := len(a)
+		if len(b) != n || !reflect.DeepEqual(a[:n-2], b[:n-2]) || !reflect.DeepEqual(a[n-2], b[n-1]) {
+			t.Fatalf("sequence %d, eight experts: %+v, summed %+v", base, a, b)
+		}
+		sum, zero := a[n-1].Desc.Shape, b[n-2].Desc.Shape
+		if zero.N != 0 || sum.N == 0 || zero.K != sum.K || zero.M != sum.M {
+			t.Errorf("sequence %d: the sum is %+v and the launch in its place %+v", base, sum, zero)
 		}
 	}
 }
