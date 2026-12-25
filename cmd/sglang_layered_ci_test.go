@@ -40,6 +40,12 @@ func chainDraft(steps int) string {
 // gptOssDraft is SGLang's nightly draft for gpt-oss: three drafts of an EAGLE3 head in a checkpoint of its own.
 const gptOssDraft = ", speculative_algorithm: EAGLE3, speculative_draft_model_path: lmsys/EAGLE3-gpt-oss-120b-bf16, speculative_eagle_topk: 1, speculative_num_steps: 3, speculative_num_draft_tokens: 4"
 
+// extraBuffer keeps a second state for the radix cache, which Qwen3.5's drafts need.
+const extraBuffer = ", mamba_radix_cache_strategy: extra_buffer"
+
+// qwen35Draft is SGLang's nightly draft for Qwen3.5: three drafts of the checkpoint's own MTP layer.
+var qwen35Draft = extraBuffer + chainDraft(3)
+
 // splitExperts is a deployment with the experts split over its ranks (--ep).
 func splitExperts(doc string) string {
 	return strings.Replace(doc, "enable_expert_parallel: false", "enable_expert_parallel: true", 1)
@@ -71,6 +77,12 @@ func TestSGLangCIDeploymentsStepsGrowWithTheirWork(t *testing.T) {
 		{"minimax-m2.5", "b200", 8, 1, ""},
 		{"minimax-m2.5", "h200", 1, 8, ""},
 		{"minimax-m2.5", "b200", 1, 8, ""},
+		{"qwen3.5-397b-a17b-fp8", "h200", 8, 1, ""},
+		{"qwen3.5-397b-a17b-fp8", "h200", 1, 8, ""},
+		{"qwen3.5-397b-a17b-fp8", "h200", 1, 8, qwen35Draft},
+		{"qwen3.5-397b-a17b-fp8", "b200", 8, 1, ""},
+		{"qwen3.5-397b-a17b-fp8", "b200", 1, 8, ""},
+		{"qwen3.5-397b-a17b-fp8", "b200", 1, 8, qwen35Draft},
 	} {
 		doc := ciDoc(c.model, c.chip, c.tp, c.dp, c.engine)
 		if c.model == "minimax-m2.5" {
@@ -211,6 +223,8 @@ func TestSGLangCIDataParallelRanksShareTheirExperts(t *testing.T) {
 		{"glm-5.2-fp8", "b200", 8, ""},
 		{"glm-5.2-fp8", "h200", 8, ""},
 		{"glm-5.2-nvfp4", "gb300", 4, glm52FP4},
+		{"qwen3.5-397b-a17b-fp8", "b200", 8, extraBuffer},
+		{"qwen3.5-397b-a17b-fp8", "h200", 8, extraBuffer},
 	} {
 		in, drafting, err := sglangOpenDoc(ciDoc(c.model, c.chip, 1, c.dp, c.engine+chainDraft(3)))
 		if err != nil {

@@ -114,6 +114,17 @@ with attention data parallelism. Assumptions:
 - MiniMax-M2's experts run on Triton's default tiles: SGLang ships no tuned file for 32 local experts by 1536.
 - The drafter's projection of the target's hidden states runs once a step, at the end of the target's forward.
 
+### Triton attention, FA3 and attention data parallelism (Qwen3.5)
+- `attention_backend triton` on compute capability 10 (`dispatch/tritonattn.go`, motif ids 175 and 176): a warp's instructions, barriers,
+  registers and shared memory are compiled (`lowering/sglang_triton_attention.py`, Triton 3.8.0, head widths 128 and 256).
+  Compiled with 16 query heads per key-value head; a group of 4 differs by 3% a step. No public timing of these kernels exists, so
+  the price is not checked against one. Assumed: a prompt step waits for the key's index, the keys and the values in turn;
+  a decode step waits for the index only, its keys being prefetched. `get_num_kv_splits` is evaluated at the batch's mean context.
+  The step's `get_num_kv_splits` and `kv_indices` launches are not priced.
+- Refused on Triton attention: drafts, an fp8 cache, key splits other than the default 8.
+- Under attention data parallelism each rank mixes its own tokens and the experts run over the group's, between a gather and a scatter
+  (as GLM-5.2). FA3 on Hopper is vLLM's decision at page 1.
+
 ### Nemotron-H (Nemotron-3 Super, bf16, tp 8)
 
 `lower/forward_nemotron_h.go` lowers NemotronH on sm_90 at tensor parallelism alone, with the radix
