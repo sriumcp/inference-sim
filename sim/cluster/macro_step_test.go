@@ -46,7 +46,8 @@ func runMacro(t interface {
 	o := &windowOracle{cs: cs}
 	if mc.scrape != nil {
 		o.gw = &fakeGateway{disaggregate: true, scrapeUs: mc.scrape.scrapeUs, scrapePhaseUs: mc.scrape.scrapePhaseUs,
-			byLoad: mc.scrape.byLoad, releaseOnScrape: mc.scrape.releaseOnScrape}
+			byLoad: mc.scrape.byLoad, releaseOnScrape: mc.scrape.releaseOnScrape,
+			intake: mc.scrape.intake, intakeDelayUs: mc.scrape.intakeDelayUs, byIndex: mc.scrape.byIndex}
 		cs.SetGateway(o.gw)
 	}
 	if mc.snapEvery > 0 {
@@ -133,6 +134,9 @@ func sameRun(t interface {
 	if pg != nil && mg != nil && !reflect.DeepEqual(pg.scrapes, mg.scrapes) {
 		t.Fatalf("scrapes read a different state with macro-stepping (%d reads per step, %d)%s",
 			len(pg.scrapes), len(mg.scrapes), firstScrapeDiff(pg.scrapes, mg.scrapes))
+	}
+	if pg != nil && mg != nil && !slices.Equal(pg.intakes, mg.intakes) {
+		t.Fatalf("the gateway took in other KV events with macro-stepping (%d per step, %d)", len(pg.intakes), len(mg.intakes))
 	}
 }
 
@@ -298,5 +302,43 @@ func TestMacroStepping_ScrapesReadThePerStepState(t *testing.T) {
 	})
 	if inline == 0 || released == 0 {
 		t.Fatalf("scrapes ran in windows %d times, in %d runs that release requests: the law was not exercised", inline, released)
+	}
+}
+
+// TestMacroStepping_TheIndexTakesInKVEventsAtTheirTimes is the as-of-t law of the router's prefix index. GIVEN a
+// generated run whose gateway takes in every instance's KV events a drawn delay after each step publishes them (a
+// daemon callback at PriorityGatewayBackground, as the router's intake), routes by what it has indexed or round-robin,
+// and may scrape and hold requests until the next scrape, WHEN it runs with macro-stepping and per step, THEN it takes
+// in the same events in the same order at the same times and every metric is equal; the oracle sees no other event
+// skipped. Intakes must have run inside windows, so the law fails if they end windows again.
+func TestMacroStepping_TheIndexTakesInKVEventsAtTheirTimes(t *testing.T) {
+	inline, taken, released := 0, 0, 0
+	rapid.Check(t, func(t *rapid.T) {
+		mc := genMacroCase(t)
+		mc.scrape = &fakeGateway{intake: true, intakeDelayUs: rapid.Int64Range(0, 100_000).Draw(t, "delay"),
+			byIndex: rapid.Bool().Draw(t, "route by index")}
+		scrapes := rapid.Bool().Draw(t, "scrapes")
+		if scrapes {
+			mc.scrape.scrapeUs = rapid.Int64Range(200, 100_000).Draw(t, "scrape interval")
+			mc.scrape.releaseOnScrape = rapid.Bool().Draw(t, "scrape releases requests")
+		}
+		held := mc.scrape.releaseOnScrape
+		per, _ := runMacro(t, mc, false)
+		macro, o := runMacro(t, mc, true)
+		if len(o.violations) > 0 {
+			t.Fatalf("a window skipped an event: %v", o.violations[0])
+		}
+		sameRun(t, per, macro)
+		again, _ := runMacro(t, mc, true)
+		sameRun(t, macro, again)
+		if !scrapes {
+			inline += o.observed
+		} else if held {
+			released++
+		}
+		taken += len(o.gw.intakes)
+	})
+	if inline == 0 || taken == 0 || released == 0 {
+		t.Fatalf("intakes ran in windows %d times, of %d events taken in, in %d runs that hold requests: the law was not exercised", inline, taken, released)
 	}
 }

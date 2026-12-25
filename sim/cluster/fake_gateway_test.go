@@ -58,6 +58,42 @@ type fakeGateway struct {
 	// each (a flow-control queue the metrics loop releases).
 	releaseOnScrape bool
 	queued          []*sim.Request
+	// intake, when set, takes in every instance's KV events intakeDelayUs after it publishes them, as a
+	// daemon callback at PriorityGatewayBackground (a router's prefix index), appending each to intakes;
+	// byIndex then routes each request of a non-P/D deployment to the instance with the fewest indexed
+	// blocks (the lowest index on a tie), so an intake at the wrong time changes decisions.
+	intake, byIndex bool
+	intakeDelayUs   int64
+	intakes         []intakeRecord
+	indexed         map[InstanceID]int
+}
+
+// intakeRecord is one KV event a gateway took in, at its time.
+type intakeRecord struct {
+	At, Published int64
+	Inst          InstanceID
+	Hash          string
+	Removed       bool
+}
+
+// takeIn makes every instance publish its KV events to the gateway.
+func (g *fakeGateway) takeIn() {
+	g.indexed = map[InstanceID]int{}
+	for _, inst := range g.host.Instances() {
+		id := inst.ID()
+		inst.SetKVEventSink(func(at int64, events []sim.KVEvent) {
+			g.host.Schedule(at+g.intakeDelayUs, PriorityGatewayBackground, true, func() {
+				for _, e := range events {
+					g.intakes = append(g.intakes, intakeRecord{At: g.host.Now(), Published: at, Inst: id, Hash: e.Hash, Removed: e.Removed})
+					if e.Removed {
+						g.indexed[id]--
+					} else {
+						g.indexed[id]++
+					}
+				}
+			})
+		})
+	}
 }
 
 // scrapeRecord is what one scrape read of one instance, at its time.
@@ -93,6 +129,9 @@ func init() {
 func (g *fakeGateway) Start(host GatewayHost) error {
 	g.host = host
 	g.next = map[PoolRole]int{}
+	if g.intake {
+		g.takeIn()
+	}
 	if g.bgTickUs > 0 {
 		var tick func()
 		tick = func() { g.host.Schedule(g.host.Now()+g.bgTickUs, PriorityGatewayBackground, true, tick) }
@@ -156,6 +195,16 @@ func (g *fakeGateway) decide(req *sim.Request) {
 	}
 	if !pooled && g.byLoad {
 		g.host.Dispatch(req, Placement{Decode: g.leastLoaded()})
+		return
+	}
+	if !pooled && g.byIndex {
+		best := g.host.Instances()[0].ID()
+		for _, inst := range g.host.Instances() {
+			if g.indexed[inst.ID()] < g.indexed[best] {
+				best = inst.ID()
+			}
+		}
+		g.host.Dispatch(req, Placement{Decode: best})
 		return
 	}
 	if !pooled {
