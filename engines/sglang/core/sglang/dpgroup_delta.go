@@ -41,15 +41,11 @@ func (g *DPGroup) DeltaReady() bool { return g.DeltaRefusal() == "" }
 
 // The group's own delta refusals (engine.DeltaRefuser).
 const (
-	RefuseGroupPD    = "sglang: data-parallel P/D node: its peer reads its passes request by request"
 	RefuseNoDPTotals = "sglang: data-parallel group whose pricer prices no lock-step iteration from totals (DPTotalsPricer)"
 )
 
 // DeltaRefusal implements engine.DeltaRefuser: the group's own reason, else its first rank's.
 func (g *DPGroup) DeltaRefusal() string {
-	if g.pd != nil {
-		return RefuseGroupPD
-	}
 	if _, ok := g.pricer.(DPTotalsPricer); !ok {
 		return RefuseNoDPTotals
 	}

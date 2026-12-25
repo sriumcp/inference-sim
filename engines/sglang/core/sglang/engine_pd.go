@@ -132,7 +132,7 @@ func (e *Engine) checkLeg(r engine.Request) (*pdLeg, error) {
 
 // forget drops what a P/D node keeps of a request that is done.
 func (e *Engine) forget(id string) {
-	delete(e.scripts, id)
+	e.forgetSteady(id)
 	for room, rid := range e.pd.rooms {
 		if rid == id {
 			delete(e.pd.rooms, room)
@@ -182,8 +182,14 @@ func (e *Engine) schedulePD() (engine.Batch, error) {
 	if step.Launched != nil {
 		e.nextBatch++
 		b.ID = e.nextBatch
-		b.Reqs, _ = e.scheduled(step.Launched.Forward)
-		e.inFlight = append(e.inFlight, &flight{id: b.ID, l: step.Launched, step: step})
+		f := &flight{id: b.ID, l: step.Launched, step: step}
+		var sts []*scripted
+		b.Reqs, sts = e.scheduled(step.Launched.Forward)
+		if e.delta.on {
+			f.steady, f.totals = e.split(&b, sts)
+			f.ordinal, e.delta.ordinal = e.delta.ordinal, nil
+		}
+		e.inFlight = append(e.inFlight, f)
 	}
 	return b, nil
 }
@@ -233,7 +239,11 @@ func (e *Engine) SetKVBytesPerToken(n int64) {
 }
 
 // completePD is Complete of a P/D node: the rest of the iteration, once the pass has ended.
-func (e *Engine) completePD(f *flight, accepted map[string]int) (engine.Result, error) {
+func (e *Engine) completePD(f *flight, o engine.Outcome) (engine.Result, error) {
+	accepted, err := e.steadyAccepted(f, o)
+	if err != nil {
+		return engine.Result{}, err
+	}
 	c, err := e.sc.CompletePD(f.step, accepted)
 	if err != nil {
 		return engine.Result{}, err
@@ -252,6 +262,10 @@ func (e *Engine) completePD(f *flight, accepted map[string]int) (engine.Result, 
 	}
 	for _, fin := range c.Finished {
 		res.Finished = append(res.Finished, e.finishedPD(fin))
+	}
+	if e.delta.on {
+		e.cover(f, &res)
+		e.delta.recycle(f)
 	}
 	e.collect()
 	return res, nil

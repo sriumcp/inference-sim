@@ -16,8 +16,8 @@
 window_floor: 0.3
 
 exemptions:
-  - reason: "sglang: P/D node: its peer reads its passes request by request"
-    ref: "P/D on the delta path: RFC docs/rfc-delta-engine-contract.md section 2 (P/D nodes stated by deltas: open)"
+  - reason: "macro windows cover less than window_floor of the events"
+    ref: "every pass is a delta step; the pools' servers step at interleaved times, so another server's event ends nearly every window: a window over events of independent servers is open, RFC docs/rfc-delta-engine-contract.md H6"
     scenarios:
       - testdata/bytegate/scenarios/sglang-llama-pd-2p2d.yaml
       - testdata/bytegate/scenarios/sglang-llama-pd.yaml

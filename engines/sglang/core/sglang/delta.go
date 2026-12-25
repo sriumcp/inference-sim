@@ -85,15 +85,14 @@ func (e *Engine) SetSpeculativeDeltas(on bool) error {
 func (e *Engine) width() int { return max(e.cfg.SpecNumDraftTokens, 1) }
 
 // DeltaReady implements engine.DeltaGate. The engine offers deltas when its cost model prices
-// steady decoders from totals, and it is a colocated engine whose decode passes run one token per
-// request: a P/D node's passes are read by its peer request by request, a pipeline-parallel
-// engine's by stage, and a verify pass carries drafts, which the contract's steady decoder has
-// none of (engine.SteadyDelta). It is DeltaRefusal's "".
+// steady decoders from totals and, for a verify pass's drafters, the host reads them; a
+// pipeline-parallel engine's passes are read by stage. A P/D node offers them as a colocated engine
+// does: what its peer reads crosses in messages and transfers, never in its passes. Its scheduler
+// keeps the per-step path (sched.Scheduler.SetFast). It is DeltaRefusal's "".
 func (e *Engine) DeltaReady() bool { return e.DeltaRefusal() == "" }
 
 // The engine's delta refusals (engine.DeltaRefuser), each a fixed sentence.
 const (
-	RefusePD             = "sglang: P/D node: its peer reads its passes request by request"
 	RefusePipeline       = "sglang: pipeline stages (pp > 1): micro-batch lanes are not stated by deltas (the engine builds no pp > 1 pool until the scheduler oracle records event_loop_pp, sglangengine.ppAwaitsOracle)"
 	RefuseNoTotals       = "sglang: the cost model prices no steady decoders from totals (TotalsPricer)"
 	RefuseSpecNotOptedIn = "sglang: speculative decoding and the host does not read steady drafters (SetSpeculativeDeltas)"
@@ -103,9 +102,6 @@ const (
 
 // DeltaRefusal implements engine.DeltaRefuser: why the engine offers no deltas, "" when it does.
 func (e *Engine) DeltaRefusal() string {
-	if e.pd != nil {
-		return RefusePD
-	}
 	if e.cfg.PPSize > 1 {
 		return RefusePipeline
 	}

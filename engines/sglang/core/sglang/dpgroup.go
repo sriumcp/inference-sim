@@ -322,13 +322,30 @@ func (g *DPGroup) delayerPasses() int {
 	return g.delayer.MaxPasses
 }
 
+// rankBatches is iteration b split into its ranks' batches: an iteration in flight as its ranks
+// issued it, so a request the host has ended since, which no rank answers for, is still priced.
+func (g *DPGroup) rankBatches(b engine.Batch) []engine.Batch {
+	for _, it := range g.inflight {
+		if it.id != b.ID {
+			continue
+		}
+		per := make([]engine.Batch, len(g.ranks))
+		for i := range per {
+			rb, _ := it.batch(i)
+			per[i] = engine.Batch{Reqs: rb.Reqs, SkipDrafts: b.SkipDrafts}
+		}
+		return per
+	}
+	return engine.SplitByRank(b, len(g.ranks), g.RankOf)
+}
+
 // StepTime prices the iteration: the slowest rank's forward pass (engine.SlowestRank).
 func (g *DPGroup) StepTime(b engine.Batch) engine.Duration {
 	if ranks, totals, ok := g.dpTotals(b); ok {
 		d, _ := engine.Slowest(g.pricer.(DPTotalsPricer).StepTimesAcrossDPTotals(ranks, totals))
 		return d
 	}
-	per := engine.SplitByRank(b, len(g.ranks), g.RankOf)
+	per := g.rankBatches(b)
 	return engine.SlowestRank(per, g.pricer, g.pricer.StepTime)
 }
 
@@ -347,7 +364,7 @@ func (g *DPGroup) StepTimeClasses(b engine.Batch) (engine.Duration, map[string]i
 	if !ok {
 		return g.StepTime(b), nil
 	}
-	times, classes := p.StepTimesClassesAcrossDP(engine.SplitByRank(b, len(g.ranks), g.RankOf))
+	times, classes := p.StepTimesClassesAcrossDP(g.rankBatches(b))
 	worst, slow := engine.Slowest(times)
 	if slow < 0 {
 		return 1, nil
