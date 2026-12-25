@@ -109,10 +109,11 @@ func tritonFP8(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error)
 }
 
 // tagged answers a problem that names its own kernel (motif/csa Tag: the sparse attention's logits, top-k and attention over
-// chosen rows) and passes any other to next.
+// chosen rows) and passes any other to next, an attention over a sliding window among them, whose window fills the name's bits.
 func tagged(next rules.Rule) rules.Rule {
 	return func(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
-		if k, ok := csa.KernelOf(q.Desc.Shape.Flags); ok {
+		windowed := q.Desc.Kind == dispatch.ProblemAttention && q.Desc.Shape.Flags&motifs.FlagWindowed != 0
+		if k, ok := csa.KernelOf(q.Desc.Shape.Flags); ok && !windowed {
 			return dispatch.NewKernelChoice(facts.Instance{Kernel: k}), nil
 		}
 		return next(q, env)
