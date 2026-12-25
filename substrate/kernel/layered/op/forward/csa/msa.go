@@ -29,9 +29,9 @@ const ScoreBuffer = 1
 // terms, whose prefill and decode rows are those of the kernels below, or the plan's EagerAttention where it states none.
 func blockSparse(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
 	hq, hk, d, top := int64(l.Shape.Heads), int64(l.Shape.KVHeads), int64(l.Shape.HeadDim), int64(l.Shape.Window)
-	size := int64(l.Shape.Dtype.Bits() / 8)
+	kv := keysAndValues(l)
 	key := int64(l.Shape.K)
-	if hq <= 0 || hk <= 0 || d <= 0 || top <= 0 || size <= 0 || key <= 0 {
+	if hq <= 0 || hk <= 0 || d <= 0 || top <= 0 || kv <= 0 || key <= 0 {
 		return dst, fmt.Errorf("layer 5 (operators): block-sparse attention entry (layer %d): heads %d/%d, head dim %d, blocks %d, cache %q, index key of %d bytes",
 			l.Layer, hq, hk, d, top, l.Shape.Dtype, key)
 	}
@@ -72,6 +72,9 @@ func blockSparse(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op
 	if bd > 0 {
 		run(mcsa.KernelBlockScoreDecode, motif.Shape{M: bd, K: ctx * rows / reqs, Batch: ctx * key})
 	}
+	if packed(l) && sp.Tokens > 0 { // the prefill's score kernel reads FP8: every cached index key is unpacked first
+		dst = append(dst, ew(r, sp.Rows*d, sp.Rows*key, sp.Rows*d, unpackOps, 0, g))
+	}
 	if sp.Tokens > 0 {
 		run(mcsa.KernelBlockScore, motif.Shape{M: sp.Tokens, K: sp.Pairs})
 	}
@@ -79,13 +82,29 @@ func blockSparse(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op
 	if bd > 0 {
 		mean := (ctx + reqs - 1) / reqs
 		run(mcsa.KernelBlockAttendDecode, motif.Shape{M: bd, Groups: hq, K: mcsa.Bits(div(min((mean+keyBlock-1)/keyBlock, top)*keyBlock, 1)),
-			Batch: min(ctx, bd*top*keyBlock) * 2 * hk * d * size})
+			Batch: min(ctx, bd*top*keyBlock) * kv})
 	}
 	if sp.Tokens > 0 {
 		run(mcsa.KernelBlockLists, motif.Shape{M: lists})
 		run(mcsa.KernelBlockAttend, motif.Shape{M: sp.Tokens, Groups: hq, K: sp.Read})
 	}
 	return dst, nil
+}
+
+// packed is whether the entry's cache is NVFP4: SGLang's MiniMaxM3Nvfp4KVPool, 16 elements in 9 bytes, which the decode's
+// kernels and the prefill's attention read as it is (python/sglang/srt/layers/attention/minimax_sparse_ops/msa_plan.py@c4af57ff).
+func packed(l *plan.LoweredLayer) bool { return l.Shape.Dtype == plan.DtypeNVFP4 }
+
+// unpackOps is the CUDA-core work per element unpacked from NVFP4.
+const unpackOps = 4
+
+// keysAndValues is the bytes of a token's cached keys and values.
+func keysAndValues(l *plan.LoweredLayer) int64 {
+	n := 2 * int64(l.Shape.KVHeads) * int64(l.Shape.HeadDim)
+	if packed(l) {
+		return n * 9 / 16
+	}
+	return n * int64(l.Shape.Dtype.Bits()/8)
 }
 
 // blockRows is the step as the implementation's forward splits it (sparse_attention_msa.py forward): requests on the
@@ -115,7 +134,11 @@ func blockSparseKey(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.C
 		tiles, scored := queryTiles(s)
 		return op.ContextKey{reqs<<halfWord | rows, ctx, sp.Tokens, sp.Pairs, sp.Read, sp.Long, sp.Longest, sp.Rows, tiles<<halfWord | lists, scored}, true
 	}
-	return op.ContextKey{reqs, rows, ctx, sp.Tokens, sp.Pairs, sp.Read, lists}, true
+	k := op.ContextKey{reqs, rows, ctx, sp.Tokens, sp.Pairs, sp.Read, lists}
+	if packed(l) {
+		k[7] = sp.Rows
+	}
+	return k, true
 }
 
 func init() {

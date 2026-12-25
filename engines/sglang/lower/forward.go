@@ -135,6 +135,9 @@ func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g, draft *model.Graph,
 	if gqaMoEArchs[arch] {
 		return lowerGQAMoE(p, a, g, draft, chip, rel)
 	}
+	if config.IsMiniMaxM3(arch) {
+		return lowerMiniMaxM3(p, a, g, draft, chip, rel)
+	}
 	if !kimiArchs[arch] {
 		return &NotLowered{Name: "the layered forward of " + arch, Issue: issueLower}
 	}
