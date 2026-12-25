@@ -199,6 +199,11 @@ func Set(nccl rules.Rule) rules.Set {
 		}),
 		RowTileLang: tagged(rules.Fixed(motifs.KernelStream)),
 		RowFlashMLA: tagged(rules.Fixed(motifs.KernelStream)),
+		RowGroupedDeepGEMM: byKind("m_grouped_fp8_gemm[jit]", map[dispatch.ProblemKind]rules.Rule{
+			dispatch.ProblemGroupedGEMM: groupedDeepGEMM,
+			dispatch.ProblemElementwise: rules.Fixed(motifs.KernelStream), // the scales' transpose
+		}),
+		RowSparseTileLang: sparseTileLang,
 		RowSampling: byKind("sampling[jit]", map[dispatch.ProblemKind]rules.Rule{
 			dispatch.ProblemReduction: rules.Fixed(sampling.KernelTopKTopP),
 		}),

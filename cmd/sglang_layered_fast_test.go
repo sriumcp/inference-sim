@@ -226,7 +226,7 @@ func TestSGLangEveryCatalogGraphLowersOrIsRefusedWithAReason(t *testing.T) {
 // price decoders from totals. The layered core's operators can (DESIGN_R4 §2.9 rule 3); the
 // refusal is the kernel's combined answer, today's core and the layered core's (kernel.Layered.ok):
 // with MTP today's core states per-request verify rows. The steady-step laws still run on it.
-var sglNotFromTotals = map[string]bool{"nemotron-3-super-bf16-h200-tp8-sglang-mtp.yaml": true}
+var sglNotFromTotals = map[string]bool{"nemotron-3-super-bf16-h200-tp8-sglang-mtp.yaml": true, glmFlashH200: true, glmFlashH100: true}
 
 // sglMix is k's steps that process prompts. SGLang runs a prompt batch apart from its decoders. Latent
 // attention is lowered up to its absorbed bound of 1024 tokens a request, and a drafting deployment's

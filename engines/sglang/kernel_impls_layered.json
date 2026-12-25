@@ -432,6 +432,23 @@
     },
     {
       "primitive": "attention.decode",
+      "selection": "attention_backend dsa, dsa_prefill_backend and dsa_decode_backend tilelang (TileLang JIT)",
+      "library": "sglang",
+      "library_version": "c4af57ff93f301846fa1da4c31f8523c08c7510d",
+      "variant": "dsa.tilelang[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "python/sglang/kernels/ops/attention/dsa/tilelang_kernel.py blob c7083ca393915c5d74aa087bbc36808933b3b7d7"
+      ],
+      "code_hash": "fb064664cd40a44692dfff256dc1d39fa122c395051d67c220d4690d1aac736c",
+      "toolkit": "tilelang==0.1.12 (python/pyproject.toml:91)",
+      "selected_by": [
+        "python/sglang/srt/layers/attention/dsa_backend.py:4171@c4af57ff"
+      ]
+    },
+    {
+      "primitive": "attention.decode",
       "selection": "attention_backend dsa, dsv4 sparse indexer logits (DeepGEMM fp8_mqa_logits, JIT)",
       "library": "sgl-deep-gemm",
       "library_version": "0.2.9",

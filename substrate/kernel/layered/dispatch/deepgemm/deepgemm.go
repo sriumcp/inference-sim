@@ -107,8 +107,11 @@ func Stages(bm, bn, k int64) int64 {
 // cycles is get_layout_info's num_cycles (sm90.hpp:202-238), in the C++ arithmetic: the integer
 // byte and cycle counts in int64, the wave efficiency in float32, and the int64 / float division in
 // float32 truncated back to int64. Multicast with one wave scores the int64 maximum.
-func cycles(l layout, m, n, k, sms int64) int64 {
-	blocks := cdiv(m, l.bm) * cdiv(n, l.bn)
+func cycles(l layout, m, n, k, sms int64) int64 { return groupedCycles(l, m, n, k, 1, sms) }
+
+// groupedCycles is cycles over groups problems of m rows each (get_expected_num_groups).
+func groupedCycles(l layout, m, n, k, groups, sms int64) int64 {
+	blocks := cdiv(m, l.bm) * cdiv(n, l.bn) * groups
 	waves := cdiv(blocks, sms)
 	// sm90.hpp:212: int(min(64. * num_sms, 8e6 / 1.3e3)), 8e6 / 1.3e3 = 6153.8 truncated
 	l2bw := min(64*sms, 8000000/1300)

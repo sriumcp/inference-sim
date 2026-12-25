@@ -251,7 +251,6 @@ func FIGroupedGEMM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.Ker
 	g := motifs.Graph(&s)
 	sms := float64(max(env.SMs, 1))
 	nk := float64(motifs.Cdiv(s.K, fiBlockK))
-	n, k := float64(s.N), float64(s.K)
 	l := float64(c.l)
 
 	// scale_1x128_kernel over the rank's rows
@@ -275,8 +274,15 @@ func FIGroupedGEMM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.Ker
 	q.Graph = g
 	dst = append(dst, q)
 
-	// the grouped GEMM
-	swap := inst.Algo == AlgoSwapAB
+	return append(dst, persistentGrouped(&c, &s, bm, bn, inst.Algo == AlgoSwapAB, 1, 1, env)), nil
+}
+
+// persistentGrouped is DeepGEMM's grouped kernel over the rank's rows of block-FP8 weights with 128x128 scales: one CTA per
+// SM looping over bm x bn tiles, the tokens along M (along N under swap-AB). mcA and mcB are the CTAs that share one load of
+// the tile's A and B (a cluster along N, or along M).
+func persistentGrouped(c *fiCounts, s *motif.Shape, bm, bn int64, swap bool, mcA, mcB int64, env *motif.Env) motif.Work {
+	n, k, edge := float64(s.N), float64(s.K), BlockOf(s.Flags)
+	nk := float64(motifs.Cdiv(s.K, fiBlockK))
 	tok, out := bm, bn
 	if swap {
 		tok, out = bn, bm
@@ -284,11 +290,11 @@ func FIGroupedGEMM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.Ker
 	tiles := c.r.Tiles(tok)
 	nTiles := float64(motifs.Cdiv(s.N, out))
 	work := max(tiles*nTiles, 1)
-	grid := min(work, sms)
+	grid := min(work, float64(max(env.SMs, 1)))
 	rowsMMA := tiles * float64(tok)
 	wb := float64(edge*edge+fpScale) / float64(edge*edge)
 	hbm := c.nAct*n*k*wb + times(c.pairs, s.K*fp8+s.N*bf16)
-	l2 := nTiles*times(c.pairs, s.K*fp8) + tiles*nTiles*float64(out)*k*wb + times(c.pairs, s.N*bf16)
+	l2 := nTiles*times(c.pairs, s.K*fp8)/float64(mcA) + tiles*nTiles*float64(out)*k*wb/float64(mcB) + times(c.pairs, s.N*bf16)
 	wgs := max(bm/wgmmaM, 1)
 	var sfa int64
 	if !swap {
@@ -303,8 +309,8 @@ func FIGroupedGEMM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.Ker
 	w.Dep = 2
 	w.UChain, w.UMchain, w.UGdep = fiTileSteps, nk, 1
 	w.Smem = smem
-	w.Graph = g
-	return append(dst, w), nil
+	w.Graph = motifs.Graph(s)
+	return w
 }
 
 func init() {

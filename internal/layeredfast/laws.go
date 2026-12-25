@@ -309,7 +309,7 @@ func CheckMixedPriceIsAFunctionOfTheStep(t T, name string, k, apart Priced, m Mi
 	per := map[kernel.Resource]time.Duration{}
 	var reqs []kernel.ReqShape
 	var bounded []int64
-	seen := map[time.Duration]bool{}
+	seen := map[time.Duration]bool{} // by work: a step the host bounds lasts as long as another whatever its launches do
 	for i, b := range bs {
 		reqs, bounded = append(reqs[:0], b.Reqs...), append(bounded[:0], b.Decodes.Bounded...)
 		b.Reqs, b.Decodes.Bounded = reqs, bounded
@@ -319,9 +319,9 @@ func CheckMixedPriceIsAFunctionOfTheStep(t T, name string, k, apart Priced, m Mi
 				return
 			}
 		}
-		seen[want[i].Overlap] = true
+		seen[want[i].NoOverlap] = true
 	}
-	if len(seen) < len(bs)/4 { // host-bound steps and prompts padded to capture sizes repeat prices
+	if len(seen) < len(bs)/4 { // prompts padded to capture sizes repeat prices
 		t.Errorf("%s: %d prices over %d mixed steps; the law is vacuous", name, len(seen), len(bs))
 	}
 }
