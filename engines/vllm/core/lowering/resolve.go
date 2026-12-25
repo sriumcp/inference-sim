@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/inference-sim/inference-sim/substrate/contracts/enginefacts"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/hardware"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
 )
@@ -402,20 +403,31 @@ func deepseekV4Family(g *model.Graph) bool {
 	return false
 }
 
-// v4BlockSize is the one kernel block a DeepSeek-V4-family model's sparse backends accept.
-// DeepSeek-V4.1's run 64 on SM90 and 128 elsewhere (vllm/models/deepseek_v41/
-// sparse_mla.py:115-117@3b3ffc97, vllm/v1/attention/backends/mla/indexer.py:319-325@3b3ffc97;
-// the SM12x branch there names no part of the catalog); DeepSeek-V4's run 256 on every part,
-// its indexer pages holding 64 rows of a 4:1 stream (vllm/models/deepseek_v4/
-// sparse_mla.py:59-61@3b3ffc97, indexer.py:308-311@3b3ffc97). hopper is consulted only for V4.1.
-func v4BlockSize(architecture string, hopper func() bool) int {
-	if architecture != "DeepseekV41ForCausalLM" {
+// v4BlockSize is the one kernel block a DeepSeek-V4-family model's sparse backends accept, and so what
+// vLLM resolves an unstated block_size to: its other caches take any multiple of 1 (the compressor's) or
+// 32 (the window's), and where every backend accepts the default, 64, their preferences differ and the
+// default stands (Platform._preferred_block_size_for_backends, vllm/platforms/interface.py:728-794@3b3ffc97).
+// DeepSeek-V4.1's run 64 on SM90 and SM12x and 128 elsewhere (vllm/models/deepseek_v41/
+// sparse_mla.py:115-117@3b3ffc97, vllm/v1/attention/backends/mla/indexer.py:319-325@3b3ffc97), but
+// FlashInfer's sparse MLA 128 everywhere but SM12x (vllm/models/deepseek_v41/nvidia/
+// flashinfer_sparse.py:66-71@3b3ffc97), a multiple the 64-token indexer takes; DeepSeek-V4's run 256 on
+// every part, its indexer pages holding 64 rows of a 4:1 stream (vllm/models/deepseek_v4/
+// sparse_mla.py:59-61@3b3ffc97, indexer.py:308-311@3b3ffc97). backend is the stated attention backend.
+func v4BlockSize(architecture string, family int, backend string) int {
+	switch {
+	case architecture != enginefacts.ArchDeepseekV41:
 		return 256
-	}
-	if hopper() {
+	case family == 12:
+		return 64
+	case family == 9 && !strings.HasPrefix(strings.ToUpper(backend), "FLASHINFER_MLA_SPARSE_DSV4"):
 		return 64
 	}
 	return 128
+}
+
+// V41BlockSize is v4BlockSize for DeepSeek-V4.1: the block size vLLM resolves when none is stated.
+func V41BlockSize(family int, backend string) int {
+	return v4BlockSize(enginefacts.ArchDeepseekV41, family, backend)
 }
 
 // The sparse-MLA backends vLLM 3b3ffc97 lists for SM90 and SM100, by AttentionBackendEnum name

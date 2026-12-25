@@ -501,7 +501,12 @@ func resolveAttentionBackends(in Input, eng vllmsettings.Settings, g *model.Grap
 		}
 		gr := group{drafter: true, kinds: kinds, field: field, holder: holder,
 			backend: draftAttentionBackend(s.Method, draft, target, deepseekV4Family(holder))}
-		if s.Method == "dspark" || s.Method == "dflash" {
+		// A DeepSeek-V4-family DSpark drafter is built from the target's own decoder layer
+		// (DSparkDeepseekV4Model, vllm/models/deepseek_v41/nvidia/dspark.py:96-171@3b3ffc97), whose attention
+		// class _select_dsv4_attn_cls picks without reading use_non_causal; only the SM12x top-k width does
+		// (required_sm120_sparse_topk, vllm/models/deepseek_v4/nvidia/flashinfer_sparse.py:90-100@3b3ffc97).
+		native := s.Method == "dspark" && deepseekV4Family(holder) && major != 12
+		if (s.Method == "dspark" || s.Method == "dflash") && !native {
 			c, ok := knownDrafterCausality[holder.Name]
 			gr.causal = "-"
 			if ok {
@@ -648,7 +653,8 @@ func resolveAttentionBackends(in Input, eng vllmsettings.Settings, g *model.Grap
 			"(oracle/attnbackend)")
 	if len(substituted) > 0 {
 		sort.Strings(substituted)
-		if stated <= 0 {
+		// A DeepSeek-V4-family model's block does not wait for the oracle: v4BlockSize reads it from the backends.
+		if stated <= 0 && !deepseekV4Family(g) {
 			return nil, fmt.Errorf("block_size is not stated, and the stated attention_backend is not the one vLLM "+
 				"selects for every layer (%s): vLLM then resolves the block size from the stated backend "+
 				"(Platform.update_block_size_for_backend, vllm/platforms/interface.py:814-828@3b3ffc97), which the "+

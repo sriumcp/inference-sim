@@ -703,6 +703,10 @@ func TestEnumValuesForMambaAndMoE(t *testing.T) {
 		{engineconfig.Engine{MoEBackend: "deep_gemm_mega_moe"}, false},
 		{engineconfig.Engine{MoEBackend: "rdna3"}, false},
 		{engineconfig.Engine{MoEBackend: "megamoe"}, true},
+		{engineconfig.Engine{SparseIndexerTopKBackend: "Deep-Select"}, false},
+		{engineconfig.Engine{SparseIndexerTopKBackend: "triton"}, true},
+		{engineconfig.Engine{AdditionalConfig: &engineconfig.AdditionalConfig{DecodeBackend: "latency_specialized"}}, false},
+		{engineconfig.Engine{AdditionalConfig: &engineconfig.AdditionalConfig{DecodeBackend: "fast"}}, true},
 	} {
 		if got := fired(run(t, dep(colocated(pl, c.e)), moe224Graph()), "enum-values-known"); got != c.want {
 			t.Errorf("%+v: rule fired=%v, want %v", c.e, got, c.want)

@@ -130,6 +130,12 @@ type Engine struct {
 	// LinearBackend is kernel_config.linear_backend, the GEMM backend of linear layers
 	// (vllm/config/kernel.py:512@3b3ffc97). Empty is the engine's "auto".
 	LinearBackend string `yaml:"linear_backend,omitempty"`
+	// SparseIndexerTopKBackend is kernel_config.sparse_indexer_topk_backend, the kernel that ranks a
+	// sparse-attention indexer's scores (vllm/config/kernel.py:473@3b3ffc97). Empty is the engine's
+	// "auto".
+	SparseIndexerTopKBackend string `yaml:"sparse_indexer_topk_backend,omitempty"`
+	// AdditionalConfig is additional_config, a dictionary a model's own code reads.
+	AdditionalConfig *AdditionalConfig `yaml:"additional_config,omitempty"`
 	// Env is the engine environment variables a deployment sets that change what the engine
 	// runs, such as VLLM_FLASHINFER_ALLREDUCE_BACKEND (vllm/envs.py:248@3b3ffc97) or
 	// VLLM_MARLIN_USE_ATOMIC_ADD (vllm/envs.py:208@3b3ffc97), as the launch gave them. This
@@ -537,12 +543,9 @@ var (
 // DeepSeek-V4.1 can share a single TP-sharded host copy on a node. Without sharing,
 // it splits the table over TP x local DP (vllm/models/deepseek_v41/common/engram.py:1154-1157@3b3ffc97).
 //
-// embedding_across_dp is not carried, so its default, false, is what runs
-// (vllm/config/engram.py:56@3b3ffc97). At the pin it does reach DeepSeek-V4.1: with the tables
-// on the GPU at TP 1 it widens the Engram DP group to every DP rank
-// (vllm/distributed/parallel_state.py:2278-2285 and
-// vllm/models/deepseek_v41/common/engram.py:1065-1073@3b3ffc97), a placement a deployment
-// cannot state here.
+// Beside GPU tables at TP 1, embedding_across_dp widens that split from the node's data-parallel
+// ranks to all of them (vllm/distributed/parallel_state.py:2278-2285@3b3ffc97); elsewhere
+// DeepSeek-V4.1 does not read it.
 type EngramConfig struct {
 	// CPUOffload keeps the tables in pinned host memory, read over the host link through
 	// UVA. Nil is the default, true. False allocates them in HBM, split the same way.
@@ -559,6 +562,17 @@ type EngramConfig struct {
 	// because it changes placement, not only page size: the engine refuses it with
 	// dp_shared_memory, and its default resolution leaves sharing off when it is on.
 	UseTHP *bool `yaml:"use_thp,omitempty"`
+	// EmbeddingAcrossDP splits the table over every data-parallel rank. Nil is the default, false
+	// (vllm/config/engram.py:56@3b3ffc97).
+	EmbeddingAcrossDP *bool `yaml:"embedding_across_dp,omitempty"`
+}
+
+// AdditionalConfig holds the keys of additional_config this engine reads.
+type AdditionalConfig struct {
+	// DecodeBackend is decode_backend: "auto" (or empty), a model's stock decode, or
+	// "latency_specialized", the executor of its own that DeepSeek-V4.1 runs full-graph decode steps on
+	// (vllm/models/deepseek_v41/nvidia/specialized_decode/__init__.py@3b3ffc97).
+	DecodeBackend string `yaml:"decode_backend,omitempty"`
 }
 
 // Frontend is the API server process a pool serves through, which renders the chat

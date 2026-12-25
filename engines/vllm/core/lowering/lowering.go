@@ -429,6 +429,10 @@ func lower(in Input, eng vllmsettings.Settings, g *model.Graph, sp *model.Specul
 	if arch == enginefacts.ArchDeepseekV41 {
 		p.Cache.BlockStrideAlignment = lowerV41BlockStride(g, c.family, record, pl, note)
 	}
+	if err := lowerIndexerTopK(g, eng, c.family, note); err != nil {
+		return nil, err
+	}
+	noteDecodeBackend(eng, note)
 	p.SparsePrefillHeadPad, p.SparsePrefillGather = sparsePrefillForm(g, c.chip, record, pl.DCP)
 	p.Cache.StateElementBytes = cacheDTypeBytes(eng.MambaCacheDType, model.DTypeFP32)
 	// The small kernels a decoder layer makes a prefill token, in passes over the hidden state (smallKernelPasses).
@@ -503,13 +507,13 @@ func lower(in Input, eng vllmsettings.Settings, g *model.Graph, sp *model.Specul
 	v4 := deepseekV4Family(g)
 	blockFinal := !hybrid && (block > 0 || dsa || v4)
 	switch {
-	case v4 && block > 0 && block%v4BlockSize(arch, c.hopper) != 0:
+	case v4 && block > 0 && block%v4BlockSize(arch, c.family, eng.AttentionBackend) != 0:
 		return nil, fmt.Errorf("block_size %d on a DeepSeek-V4-family model: its sparse "+
 			"attention and indexer run %d-token kernel blocks on this part, so a stated size "+
 			"must be a multiple of it, and the engine refuses this layout at startup",
-			block, v4BlockSize(arch, c.hopper))
+			block, v4BlockSize(arch, c.family, eng.AttentionBackend))
 	case v4 && block <= 0:
-		block = v4BlockSize(arch, c.hopper)
+		block = v4BlockSize(arch, c.family, eng.AttentionBackend)
 		note("block_size", strconv.Itoa(block),
 			"what vLLM picks for a DeepSeek-V4-family model on this part, the only "+
 				"kernel block its sparse backends accept (vllm/models/deepseek_v41/"+
@@ -1141,7 +1145,10 @@ func lowerEngram(in Input, c *lowerContext, ec *vllmsettings.EngramConfig, heads
 		shared = *ec.DPSharedMemory
 	}
 	local := c.pool.Parallel.DPLocal
-	if local <= 0 {
+	// GPU tables are read from peers' memory, so at TP 1 embedding_across_dp makes every data-parallel
+	// rank a peer (vllm/distributed/parallel_state.py:2278-2285@3b3ffc97).
+	across := ec != nil && ec.EmbeddingAcrossDP != nil && *ec.EmbeddingAcrossDP && !p.Host && p.Shards == 1
+	if local <= 0 || across {
 		local = dp
 	}
 	if !shared && local > 1 {
