@@ -199,8 +199,6 @@ func CheckSteadyStepAllocatesNothing(t T, name string, k Priced) {
 // because the times are noisy.
 const backstopBound = 4.0
 
-var sink float64
-
 // reference is a fixed amount of arithmetic, timed beside the steps so a slow spell of the
 // machine scales it and the steps alike.
 func reference() {
@@ -208,7 +206,7 @@ func reference() {
 	for i := range 20_000 {
 		x = x*1.0000001 + float64(i&7)
 	}
-	sink += x
+	runtime.KeepAlive(x)
 }
 
 // CheckSteadyWallClockBackstop times 8 x 1k and 800 x 100k steady steps and the reference

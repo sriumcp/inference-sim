@@ -66,7 +66,7 @@ func FuzzSelect(f *testing.F) {
 			if k.Enabled != k1.Enabled {
 				t.Fatalf("%s/%s enablement depends on size", k.Algorithm, k.Protocol)
 			}
-			if k.Enabled && !(in.Op == AllReduce && (k.Algorithm == AlgoTree || k.Algorithm == AlgoNVLSTree)) &&
+			if k.Enabled && (in.Op != AllReduce || (k.Algorithm != AlgoTree && k.Algorithm != AlgoNVLSTree)) &&
 				k.NCCLEstimatedTimeUs < k1.NCCLEstimatedTimeUs {
 				t.Fatalf("%s/%s estimate fell %g -> %g", k.Algorithm, k.Protocol, k1.NCCLEstimatedTimeUs, k.NCCLEstimatedTimeUs)
 			}

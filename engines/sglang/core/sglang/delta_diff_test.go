@@ -322,15 +322,10 @@ type stepper interface {
 	InFlightLimit() int
 }
 
-// runPairWindow drives a full engine and a delta engine through the same inputs, step for step,
-// and fails at the first step whose batch, price, result or state differs, or at the first broken
-// window promise (windowLaw). It returns how many passes ran, how many steady decoders the deltas
-// covered, how many fast passes ran and how many passes ran under a promise.
-func runPairWindow(t *testing.T, c deltaCase, newPricer func() Pricer) (passes, covered, fast, promised int) {
-	return runTwins(t, c, engineKit(c, newPricer))
-}
-
-// runTwins is runPairWindow for the engines kit builds.
+// runTwins drives a full engine and a delta engine, both built by kit, through the same inputs, step
+// for step, and fails at the first step whose batch, price, result or state differs, or at the first
+// broken window promise (windowLaw). It returns how many passes ran, how many steady decoders the
+// deltas covered, how many fast passes ran and how many passes ran under a promise.
 func runTwins(t *testing.T, c deltaCase, kit twinKit) (passes, covered, fast, promised int) {
 	t.Helper()
 	defer func() {

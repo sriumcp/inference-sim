@@ -85,7 +85,7 @@ func sglangOpenDoc(doc string) (in latencykernel.Inputs, lk *latencykernel.Layer
 	if err != nil {
 		return in, nil, err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	if err := os.WriteFile(filepath.Join(dir, "s.yaml"), []byte(doc), 0o644); err != nil {
 		return in, nil, err
 	}

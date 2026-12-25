@@ -763,7 +763,7 @@ func readGolden(path string) ([]byte, string, error) {
 		b, err := os.ReadFile(path)
 		return b, path, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	zr, err := gzip.NewReader(f)
 	if err != nil {
 		return nil, path + ".gz", err

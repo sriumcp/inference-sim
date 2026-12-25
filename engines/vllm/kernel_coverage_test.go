@@ -152,7 +152,7 @@ func readGzipJSON(t *testing.T, path string, v any) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	z, err := gzip.NewReader(f)
 	if err != nil {
 		t.Fatalf("%s: %v", path, err)
@@ -262,7 +262,7 @@ func newResolver(t *testing.T) *resolver {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		m := basisLine.FindStringSubmatch(sc.Text())
@@ -326,7 +326,7 @@ func recordedNames(t *testing.T, gpu string) []string {
 	if err != nil {
 		t.Skipf("no cached kernel-recording table (%v)", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	z, err := gzip.NewReader(f)
 	if err != nil {
 		t.Fatal(err)

@@ -24,7 +24,7 @@ func engineBuildRefusal(prefill, decode string, major int, arch string) string {
 	mla := arch == "MLA"
 	build := func(b string) string {
 		switch {
-		case b == "fa3" && !((major == 8 && !mla) || major == 9):
+		case b == "fa3" && (major != 8 || mla) && major != 9:
 			return "FlashAttention v3 Backend requires SM>=80 and SM<=90. Please use `--attention-backend flashinfer`."
 		case b == "trtllm_mla" && !mla:
 			return "trtllm_mla backend can only be used with MLA models."

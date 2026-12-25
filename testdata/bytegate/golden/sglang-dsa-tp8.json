@@ -322,16 +322,13 @@
             "a100-sxm",
             "b200",
             "b300",
-            "gb200-nvl72",
-            "gb300",
             "h100",
             "h200",
             "l40s",
             "rtx6000pro-server"
           ],
           "host_cpu": [
-            "x86",
-            "grace"
+            "x86"
           ]
         },
         "file": "coefficients/cost-model-host-overheads.yaml",
@@ -536,16 +533,13 @@
             "a100-sxm",
             "b200",
             "b300",
-            "gb200-nvl72",
-            "gb300",
             "h100",
             "h200",
             "l40s",
             "rtx6000pro-server"
           ],
           "host_cpu": [
-            "x86",
-            "grace"
+            "x86"
           ]
         },
         "file": "coefficients/cost-model-host-overheads.yaml",
@@ -1861,7 +1855,7 @@
           }
         ],
         "evidence_source": "kernel",
-        "evidenced": 129,
+        "evidenced": 125,
         "fallback_or_assumed": [
           {
             "KernelMatch": "unkeyed",
@@ -1870,6 +1864,42 @@
             "Primitive": "attention.decode",
             "Running": "",
             "Scope": "hardware: h200",
+            "Set": "cost-model-attention"
+          },
+          {
+            "KernelMatch": "unkeyed",
+            "Method": "transferred",
+            "Name": "attention_prefill_floor_mla",
+            "Primitive": "attention.prefill",
+            "Running": "",
+            "Scope": "hardware: h200; transferred from hardware=h200",
+            "Set": "cost-model-attention"
+          },
+          {
+            "KernelMatch": "unkeyed",
+            "Method": "transferred",
+            "Name": "attention_prefill_per_token_head_mla",
+            "Primitive": "attention.prefill",
+            "Running": "",
+            "Scope": "hardware: h200; transferred from hardware=h200",
+            "Set": "cost-model-attention"
+          },
+          {
+            "KernelMatch": "unkeyed",
+            "Method": "transferred",
+            "Name": "attention_prefill_per_token_mla",
+            "Primitive": "attention.prefill",
+            "Running": "",
+            "Scope": "hardware: h200; transferred from hardware=h200",
+            "Set": "cost-model-attention"
+          },
+          {
+            "KernelMatch": "unkeyed",
+            "Method": "transferred",
+            "Name": "attention_prefill_rate_mla",
+            "Primitive": "attention.prefill",
+            "Running": "",
+            "Scope": "hardware: h200; transferred from hardware=h200",
             "Set": "cost-model-attention"
           },
           {
@@ -2282,9 +2312,9 @@
         "method_counts": {
           "assumed": 48,
           "calibrated": 1,
-          "measured": 114,
+          "measured": 110,
           "not_charged": 1,
-          "transferred": 2,
+          "transferred": 6,
           "vendor_spec": 14
         },
         "skipped_rule_findings": [],

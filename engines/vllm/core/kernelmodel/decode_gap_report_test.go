@@ -109,7 +109,7 @@ func TestDecodeGapReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	enc := json.NewEncoder(f)
 	type cfg struct {
 		name string
@@ -195,7 +195,7 @@ func TestRoleReportOfScenario(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	enc := json.NewEncoder(f)
 	defer func() { motifmoe.MarlinStripes = true }()
 	for _, on := range []bool{false, true} {

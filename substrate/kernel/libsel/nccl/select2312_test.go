@@ -400,14 +400,14 @@ func TestSelect2312_Laws(t *testing.T) {
 					if prev != nil && k.Enabled != prev[i].Enabled {
 						t.Fatalf("%s/%s enablement depends on size", k.Algorithm, k.Protocol)
 					}
-					if prev != nil && k.Enabled && !(op == AllReduce && (k.Algorithm == AlgoTree || k.Algorithm == AlgoNVLSTree)) &&
+					if prev != nil && k.Enabled && (op != AllReduce || (k.Algorithm != AlgoTree && k.Algorithm != AlgoNVLSTree)) &&
 						k.NCCLEstimatedTimeUs < prev[i].NCCLEstimatedTimeUs {
 						t.Fatalf("%s %s/%s: estimate fell %g -> %g at %d B", op, k.Algorithm, k.Protocol,
 							prev[i].NCCLEstimatedTimeUs, k.NCCLEstimatedTimeUs, b)
 					}
 				}
 				prev = c.Candidates
-				if op != AllReduce && !(plateau && (op == AllGather || op == ReduceScatter)) {
+				if op != AllReduce && (!plateau || (op != AllGather && op != ReduceScatter)) {
 					bw := cell(c, c.Algorithm, c.Protocol).BusBwGBs
 					if bw < prevBw*(1-1e-6) {
 						t.Fatalf("%s: chosen bandwidth fell %g -> %g at %d B", op, prevBw, bw, b)

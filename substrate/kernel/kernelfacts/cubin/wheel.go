@@ -32,7 +32,7 @@ func ReadWheel(path string, wantSM func(uint32) bool) (WheelResult, error) {
 	if err != nil {
 		return res, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return res, err
@@ -51,7 +51,7 @@ func ReadWheel(path string, wantSM func(uint32) bool) (WheelResult, error) {
 		if m.FileInfo().IsDir() || m.UncompressedSize64 < 64 || m.UncompressedSize64 > maxMember {
 			continue
 		}
-		if !(strings.HasSuffix(m.Name, ".so") || strings.Contains(m.Name, ".so.") || strings.HasSuffix(m.Name, ".cubin")) {
+		if !strings.HasSuffix(m.Name, ".so") && !strings.Contains(m.Name, ".so.") && !strings.HasSuffix(m.Name, ".cubin") {
 			continue
 		}
 		rc, err := m.Open()
@@ -59,7 +59,7 @@ func ReadWheel(path string, wantSM func(uint32) bool) (WheelResult, error) {
 			return res, err
 		}
 		b, err := io.ReadAll(io.LimitReader(rc, maxMember))
-		rc.Close()
+		_ = rc.Close() // read only; a bad checksum is ReadAll's error
 		if err != nil {
 			return res, fmt.Errorf("%s: %w", m.Name, err)
 		}

@@ -78,7 +78,6 @@ func TestLayeredStepMatchesTheRound3Recipe(t *testing.T) {
 		if err != nil {
 			t.Fatalf("tp %d: %v", cfg.TP, err)
 		}
-		var errs []float64
 		for _, st := range cfg.Steps {
 			if oneTokenPrefills(st.Batch) {
 				// Round 3's geometry ran a step of one-token prompts piecewise (a decode needed a
@@ -97,7 +96,6 @@ func TestLayeredStepMatchesTheRound3Recipe(t *testing.T) {
 			}
 			got := kernelmodel.StepTimeOnRound3Host(t, m, reqs) // on round 3's host counts (round3Host)
 			e := got/st.T - 1
-			errs = append(errs, e)
 			worst = math.Max(worst, math.Abs(e))
 			t.Logf("tp %d %s B %d: got %.1f us want %.1f us (%+.2f%%) G %.1f H %.1f", cfg.TP, st.Mode, len(st.Batch), got*1e6, st.T*1e6, 100*e, st.G*1e6, st.H*1e6)
 		}

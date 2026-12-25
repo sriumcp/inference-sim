@@ -1,0 +1,123 @@
+{
+  "rows": "AISimulate sglang/0.5.14 context_mla_perf",
+  "sglang": "49e384ce9d304648e9959666ecb8ce8cd98d0deb",
+  "implementations": [
+    {
+      "library": "flashinfer",
+      "library_version": "0.6.12",
+      "variant": "trtllm_ragged_attention_deepseek",
+      "target_arch": "sm_100a",
+      "hardware": [
+        "b200",
+        "gb200-nvl72"
+      ],
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "3rdparty/cutlass commit b46b16d003484063bca4ed365e44095c4c6ed633",
+        "TRTLLM_GEN_FMHA checksums.txt sha256:c2d9399b2537be785882354a4f9902ed6c03136c0ea341e201eac40c3923e1dc",
+        "csrc/fmhaReduction.cu blob dbe9eda1eb4294ef13c5f9ed9ef598de9f8f2dd2",
+        "csrc/nv_internal/tensorrt_llm/common/sageQuant.cu absent",
+        "csrc/trtllm_fmha_kernel_launcher.cu blob a16ca962c16e008dfa04bff8d751e7a8146774d5",
+        "csrc/trtllm_sage_quant.cu absent",
+        "csrc/tvm_ffi_utils.h blob 2b485175ad380e6c7c9c031cb4ad3c9fe572e1fb",
+        "flashinfer/artifacts.py blob d43a7e6cb6f0e894689fb6efad392b436b013b91",
+        "flashinfer/decode.py blob 4cf22350b68a98a2b7aa0cd69e3c44d055ca0c6a",
+        "flashinfer/jit/attention/modules.py blob 00acfd21a627e514c4ef51f4be087a6c2d86ea31",
+        "flashinfer/jit/attention/utils.py blob 2f2e030b12c57574138632501d2210fdb1309396",
+        "flashinfer/jit/attention/variants.py blob 614813947813752120bb375cd41ebbda40e201a6",
+        "flashinfer/prefill.py blob be0db3d205bcadf0c72b14cb8eda7d2666cbd92b",
+        "flashinfer/utils.py blob b1cfeba1259742d90432ed1f3dc198768326af58",
+        "include/flashinfer/allocator.h blob e4eb767cd75fb320f302d2ee4f99937bf9936710",
+        "include/flashinfer/cubin_loader.h blob 39c2616b7fcf6ac2e2852e234be0877b4e3abddc",
+        "include/flashinfer/exception.h blob aaaa2b5b3e51d6274cb97087c346d69ffa6a8683",
+        "include/flashinfer/math.cuh blob 27c6351e8ff36cec490fe81ef5463699050c7a0e",
+        "include/flashinfer/trtllm/common.h blob ae4b832a8e2310d171cb1995714b5b46d74a101f",
+        "include/flashinfer/trtllm/common/cudaBf16Fallbacks.cuh blob 993038aa7fbd74a8f40645caec68775163f20e7e",
+        "include/flashinfer/trtllm/common/cudaBf16Wrapper.h blob fb2a89af5cd609bc1231ec28bf9f567d6c1e4b7a",
+        "include/flashinfer/trtllm/common/cudaFp8Utils.h blob 02efb1c995a0d905d86aa7a8de85da5f69dd4f1b",
+        "include/flashinfer/trtllm/common/cudaTypeUtils.cuh blob 456af48e01dd96f24860fc065b206bfcc239c7b1",
+        "include/flashinfer/trtllm/common/cudaUtils.h blob bfb7ba7ab0dfd1fb2a3738f7d32b4fcd07d72c2f",
+        "include/flashinfer/trtllm/fmha/decoder_impl_common.h blob 95a0be9c4fcab5a1de03b10e99e19730c8c7645d",
+        "include/flashinfer/trtllm/fmha/decoder_params.h blob 3d9cc7fc29beb94c7537dbeb0af6bdc3f78fe4ba",
+        "include/flashinfer/trtllm/fmha/fmhaKernels.cuh blob 121bc15cf95ad695b19639732f56329a72696505",
+        "include/flashinfer/trtllm/fmha/fmhaReduction.h blob 5ff7dfb755915632c526e383359a5f2324253b45",
+        "include/flashinfer/trtllm/fmha/fmhaRunner.cuh blob ee0e509323550c2a8c6a8aa85543e82b7ad9091e",
+        "include/flashinfer/trtllm/fmha/fmhaRunnerParams.h blob 06385868079285d062a2735ffa3fdbb8538d56c7",
+        "include/flashinfer/trtllm/fmha/kernelParams.h blob 3d63dd5cee3218ca8b0db5dc63d8f63593aa5761",
+        "include/flashinfer/trtllm/fmha/kernelUtils.h blob 64505142dea8464771f500e04578e36387b3729f",
+        "include/flashinfer/trtllm/fmha/lse.cuh blob ad4d68a5d21befe6bc9b30b8fe51cbce5072fc8d",
+        "include/flashinfer/utils.cuh blob 787a6de6d656d9736a2fe0548974c1b20af5f5ad",
+        "sglang:python/sglang/srt/layers/attention/trtllm_mla_backend.py blob 418ed488b7bf74739c118dc380d2192903179941"
+      ],
+      "code_hash": "aa7bfc43a8fd87c17f1fa26d9d57dfbaa46761aa4b5679b0d8b35868e68b6408"
+    },
+    {
+      "library": "flashinfer",
+      "library_version": "0.6.12",
+      "variant": "trtllm_ragged_attention_deepseek",
+      "target_arch": "sm_103a",
+      "hardware": [
+        "b300",
+        "gb300"
+      ],
+      "hash_basis": "binary",
+      "hash_inputs": [
+        "3rdparty/cutlass commit b46b16d003484063bca4ed365e44095c4c6ed633",
+        "TRTLLM_GEN_FMHA checksums.txt sha256:c2d9399b2537be785882354a4f9902ed6c03136c0ea341e201eac40c3923e1dc",
+        "csrc/fmhaReduction.cu blob dbe9eda1eb4294ef13c5f9ed9ef598de9f8f2dd2",
+        "csrc/nv_internal/tensorrt_llm/common/sageQuant.cu absent",
+        "csrc/trtllm_fmha_kernel_launcher.cu blob a16ca962c16e008dfa04bff8d751e7a8146774d5",
+        "csrc/trtllm_sage_quant.cu absent",
+        "csrc/tvm_ffi_utils.h blob 2b485175ad380e6c7c9c031cb4ad3c9fe572e1fb",
+        "flashinfer/artifacts.py blob d43a7e6cb6f0e894689fb6efad392b436b013b91",
+        "flashinfer/decode.py blob 4cf22350b68a98a2b7aa0cd69e3c44d055ca0c6a",
+        "flashinfer/jit/attention/modules.py blob 00acfd21a627e514c4ef51f4be087a6c2d86ea31",
+        "flashinfer/jit/attention/utils.py blob 2f2e030b12c57574138632501d2210fdb1309396",
+        "flashinfer/jit/attention/variants.py blob 614813947813752120bb375cd41ebbda40e201a6",
+        "flashinfer/prefill.py blob be0db3d205bcadf0c72b14cb8eda7d2666cbd92b",
+        "flashinfer/utils.py blob b1cfeba1259742d90432ed1f3dc198768326af58",
+        "include/flashinfer/allocator.h blob e4eb767cd75fb320f302d2ee4f99937bf9936710",
+        "include/flashinfer/cubin_loader.h blob 39c2616b7fcf6ac2e2852e234be0877b4e3abddc",
+        "include/flashinfer/exception.h blob aaaa2b5b3e51d6274cb97087c346d69ffa6a8683",
+        "include/flashinfer/math.cuh blob 27c6351e8ff36cec490fe81ef5463699050c7a0e",
+        "include/flashinfer/trtllm/common.h blob ae4b832a8e2310d171cb1995714b5b46d74a101f",
+        "include/flashinfer/trtllm/common/cudaBf16Fallbacks.cuh blob 993038aa7fbd74a8f40645caec68775163f20e7e",
+        "include/flashinfer/trtllm/common/cudaBf16Wrapper.h blob fb2a89af5cd609bc1231ec28bf9f567d6c1e4b7a",
+        "include/flashinfer/trtllm/common/cudaFp8Utils.h blob 02efb1c995a0d905d86aa7a8de85da5f69dd4f1b",
+        "include/flashinfer/trtllm/common/cudaTypeUtils.cuh blob 456af48e01dd96f24860fc065b206bfcc239c7b1",
+        "include/flashinfer/trtllm/common/cudaUtils.h blob bfb7ba7ab0dfd1fb2a3738f7d32b4fcd07d72c2f",
+        "include/flashinfer/trtllm/fmha/decoder_impl_common.h blob 95a0be9c4fcab5a1de03b10e99e19730c8c7645d",
+        "include/flashinfer/trtllm/fmha/decoder_params.h blob 3d9cc7fc29beb94c7537dbeb0af6bdc3f78fe4ba",
+        "include/flashinfer/trtllm/fmha/fmhaKernels.cuh blob 121bc15cf95ad695b19639732f56329a72696505",
+        "include/flashinfer/trtllm/fmha/fmhaReduction.h blob 5ff7dfb755915632c526e383359a5f2324253b45",
+        "include/flashinfer/trtllm/fmha/fmhaRunner.cuh blob ee0e509323550c2a8c6a8aa85543e82b7ad9091e",
+        "include/flashinfer/trtllm/fmha/fmhaRunnerParams.h blob 06385868079285d062a2735ffa3fdbb8538d56c7",
+        "include/flashinfer/trtllm/fmha/kernelParams.h blob 3d63dd5cee3218ca8b0db5dc63d8f63593aa5761",
+        "include/flashinfer/trtllm/fmha/kernelUtils.h blob 64505142dea8464771f500e04578e36387b3729f",
+        "include/flashinfer/trtllm/fmha/lse.cuh blob ad4d68a5d21befe6bc9b30b8fe51cbce5072fc8d",
+        "include/flashinfer/utils.cuh blob 787a6de6d656d9736a2fe0548974c1b20af5f5ad",
+        "sglang:python/sglang/srt/layers/attention/trtllm_mla_backend.py blob 418ed488b7bf74739c118dc380d2192903179941"
+      ],
+      "code_hash": "e852a18f25d4597ef883240bae9b8da98d57f55575573408911292ab4fe4d88f"
+    },
+    {
+      "library": "sgl-attn",
+      "library_version": "65c54cc5a6d2",
+      "variant": "flash_ops.fwd",
+      "target_arch": "sm_90a",
+      "hardware": [
+        "h100",
+        "h200"
+      ],
+      "hash_basis": "source",
+      "hash_inputs": [
+        "hopper tree 53199d1a3cb36ec4120070c1017f29da922a18ed",
+        "sglang:python/sglang/srt/layers/attention/flashattention_backend.py blob 0a50f0d60d048af6a6066693ab72d464d6118efe",
+        "sglang:sgl-kernel/CMakeLists.txt blob 99015ff18ea9c67a5594bfbb003e28b7d1fe0c50",
+        "sglang:sgl-kernel/csrc/flash_extension.cc blob d466d936d9896ab116175e989358f626c037a957",
+        "sglang:sgl-kernel/python/sgl_kernel/flash_attn.py blob 635171b6c6357b9aa6b5830487d11d80a588558d"
+      ],
+      "code_hash": "8867e8e158d7841df97e684567232d8b80bcdb0038f35c5bb0b9f9013a965dbb"
+    }
+  ]
+}
