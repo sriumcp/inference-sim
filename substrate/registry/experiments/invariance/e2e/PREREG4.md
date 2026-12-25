@@ -939,3 +939,6 @@ prepares the next pass (`ScheduleBatch.maybe_wait_verify_done`, managers/schedul
 (speculative/eagle_worker_v2.py `supports_cuda_draft_extend_graph`), so the host issues it kernel by kernel after the verify. (3) v0.5.8 and v0.5.9 copy Qwen3.5's accepted recurrent states element by element
 (hybrid_linear_attn_backend.py). (4) Up to v0.5.12 a server without the overlap scheduler runs `EAGLEWorker`, whose host work beyond a forward pass was missing; its count per step is made by hand.
 Not explained: Qwen3.5 on v0.5.9 (B200) and v0.5.10 (H200), and a gap on DeepSeek-R1 that grows with the number of requests.
+
+**The final version (04508e92) on every public run.** Set U with its setup and code repaired, nothing refitted (TTFT/ITL/TPOT/throughput): 10.9/8.8/6.6/8.0%; BLIS with the same setup repairs 18.3/16.7/13.7/16.5%
+(neither code repair moves its predictions). Set P (2,073 runs) with the code repaired and every fitted constant as frozen: 10.4/6.5/5.5/5.5%; with the small refits: 9.3/6.1/5.0/5.0%. All 3,973 runs: 8.6/5.8/5.0/5.0%.
