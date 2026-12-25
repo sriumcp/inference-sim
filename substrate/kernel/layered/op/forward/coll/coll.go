@@ -14,6 +14,8 @@
 //	                   alone); KernelImpl the row the all-reduce runs (FlashInfer's fusion row).
 //	RoleLogitsGather   Shape.N the full vocabulary; Collective.Group the ranks (nil or 1: no
 //	                   problem); KernelImpl NCCL's ncclDevKernel all_gather row.
+//	RoleAllGather      Shape.N the gathered width in bf16 elements; Collective.Group the ranks;
+//	                   KernelImpl NCCL's all_gather row.
 //
 // Activations are bf16 (2 bytes per element), as round 3 lowers them.
 package coll
@@ -81,7 +83,22 @@ func logitsGather(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []
 	return append(dst, problem(o.Row(l), int64(c.Requests), int64(l.Shape.N), n, f, l.Collective.CrossesNodes)), nil
 }
 
+// allGather is the all-gather of every token's row of Shape.N bf16-wide elements across the entry's group: the step's padded
+// tokens, whatever it samples (a group of one: no problem).
+func allGather(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
+	n := group(l)
+	if l.Shape.N <= 0 {
+		return dst, fmt.Errorf("layer 5 (operators): all-gather entry (layer %d) states width %d", l.Layer, l.Shape.N)
+	}
+	if n <= 1 {
+		return dst, nil
+	}
+	f := forward.GraphFlag(l, c.Launch) | mcoll.FlagAllGather
+	return append(dst, problem(o.Row(l), o.Padded(c), int64(l.Shape.N), n, f, l.Collective.CrossesNodes)), nil
+}
+
 func init() {
+	forward.RegisterRole(plan.RoleAllGather, forward.Role{Counts: allGather})
 	forward.RegisterRole(plan.RoleAllReduceNorm, forward.Role{Counts: allReduceNorm})
 	forward.RegisterRole(plan.RoleLogitsGather, forward.Role{Counts: logitsGather})
 }

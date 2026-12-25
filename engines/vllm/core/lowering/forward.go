@@ -10,6 +10,7 @@ import (
 	"fmt"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/enginefacts"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
 
 	blisvllm "github.com/inference-sim/inference-sim/engines/vllm"
@@ -140,6 +141,11 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		layer = llamaLayer(p.Graphs)
 	case "DeepseekV4ForCausalLM":
 		layer = dsv4Layer
+	case enginefacts.ArchDeepseekV41:
+		var err error
+		if layer, err = dsv41Layer(p, g, eng); err != nil {
+			return err
+		}
 	case "KimiK25ForConditionalGeneration":
 		layer = kimiLayer
 	case "Qwen3_5ForConditionalGeneration", "Qwen3_5MoeForConditionalGeneration":
@@ -252,6 +258,9 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		context, drafter := func() error { return eagle3Context(f, p, draft, last) }, func() error { return eagle3Drafter(f, draft) }
 		if g.Global.Architecture == "DeepseekV4ForCausalLM" && draft == nil {
 			context, drafter = func() error { return dsv4DraftContext(f, p, g) }, func() error { return dsv4Drafter(f, p, g) }
+		}
+		if g.Global.Architecture == enginefacts.ArchDeepseekV41 {
+			context, drafter = func() error { return dsv41DraftContext(f, p, g) }, func() error { return dsv41Drafter(f, p, g) }
 		}
 		if err := context(); err != nil {
 			return err

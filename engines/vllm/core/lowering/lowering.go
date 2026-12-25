@@ -184,7 +184,7 @@ func Lower(in Input) (low *plan.Lowered, err error) {
 				return nil, fmt.Errorf("layer 6 (engine lowering): the layered forward of %s is not lowered for expert parallelism over %d data-parallel ranks of %d tensor-parallel GPUs each", g.Global.Architecture, c.pool.Parallel.DP, c.pool.Parallel.TP)
 			case g.Global.Architecture == "GptOssForCausalLM":
 				ep = 1 // gpt-oss's experts entry states no expert parallelism (forward_arch.go gptOssLayer)
-			case g.Global.Architecture == "DeepseekV4ForCausalLM":
+			case deepseekV4Family(g):
 				// DeepSeek-V4's Marlin MXFP4 experts are lowered under data-parallel expert parallelism over the
 				// naive all-gather/reduce-scatter dispatch (forward_dsv4.go), the all2all backend unstated or
 				// allgather_reducescatter, the default (config/parallel.py all2all_backend; the InferenceX DP8-EP
