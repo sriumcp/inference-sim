@@ -27,6 +27,7 @@ var (
 	trtAttentionAlias = [2]string{"flashinfer", "BatchPrefillWithPagedKVCacheWrapper[fa2]"}
 	tritonMoEAlias    = [2]string{"vllm-csrc", "triton.moe[jit]"}
 	deepGEMMAlias     = [2]string{"deep_gemm", "fp8_gemm_nt[jit]"}
+	flashMLAAlias     = [2]string{"flashmla", "flash_mla_with_kvcache"}
 )
 
 const sglLayeredDir = "../testdata/kernel/sglang-layered"
@@ -146,7 +147,7 @@ func TestSGLangLayeredKimiPlanIsComplete(t *testing.T) {
 		if from == [2]string{"flashinfer", "trtllm_gen_bmm"} {
 			continue // Blackwell's experts' row: held on Qwen3.5's B200 plan (TestSGLangLayeredQwen35)
 		}
-		if from == trtAttentionAlias || from == tritonMoEAlias || from == deepGEMMAlias {
+		if from == trtAttentionAlias || from == tritonMoEAlias || from == deepGEMMAlias || from == flashMLAAlias {
 			continue // rows of other models: held on Qwen3.5's B200 plan and TestSGLangLayeredHopperBlockFP8
 		}
 		if _, err := o.RowFor(from[0], from[1]); err != nil {
