@@ -142,6 +142,21 @@ a 1,500-token prompt adds 1,700 + 1.5 × 1,850 = 4,475 µs. BLIS rounds the tota
 nearest microsecond, with a minimum of 1 µs for a positive delay. Each turn includes
 the prompt tokens shared with earlier turns. A trace records both settings for replay.
 
+### Choose how steps are priced
+
+A deployment's `pricing` block selects the core that prices its steps. Without the block, the
+standard core prices each kernel with coefficients fitted to timings of that kernel.
+
+```yaml
+pricing: {core: layered}
+```
+
+The layered core lists the kernels that the engine launches, from the engine's source, counts each
+one's work, and prices the work with one set of constants for each GPU family. It fits only the
+kernels that ship as binaries. A model, engine setting or GPU that it does not cover is refused by
+name; it never falls back to the standard core. It supports vLLM and SGLang on the H100, H200, B200,
+B300, GB200 and GB300. `scripts/bench/scen/gpt-oss-tp2-layered.yaml` is a complete example.
+
 ### Check inputs without simulating with `blis run --check` and `blis replay --check`
 
 `blis run --check` and `blis replay --check` take the same flags as the full command. They apply every start-up rule (the scenario load, the catalog resolve, the deployment adoption and lowering, the capacity gates, the engine build and the router) and stop before the first simulated step.

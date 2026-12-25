@@ -866,6 +866,11 @@ After opening; nothing here is fitted to a run.
    the runs and dropped because its weights move half the bytes; both forms were chosen after these runs were opened. Median
    TTFT/ITL/TPOT/throughput error on the 115 runs: 19.0/10.4/10.3/8.1% before, 13.6/6.6/5.2/4.7% after.
 
+13. **SGLang's tokenizer before v0.5.23, and on Grace.** Tripod now charges a pool that names a release up to v0.5.22 for tokenizing the whole prompt of every request; v0.5.23 caches each message
+    (`parallel_prompt_encode.py`). The registries of amendment JJ stated this by release; the merged registry had lost it, and first tokens of GLM-5.3-Flash on GB300 under v0.5.22 were 45 to 65% too early.
+    The tokenizer's price per token on Grace is again 1.27 times that of the x86 hosts, a ratio estimated from the opened agentic runs of set D (a small refit). No single-turn run changes: none repeats a
+    prompt, and none ran on Grace.
+
 ## Amendment UU (2026-12-25): a second blind test on the corrected version (set U), declared before the freeze
 
 **State.** Set U is SEAL_R5_U.md: 679 setups, no speed read. This part fixes what will be reported. The commit, the predictions' hashes, the numeric claims and the expected errors are added at
