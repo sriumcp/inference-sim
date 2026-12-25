@@ -63,34 +63,76 @@ func TestLayeredSGLangReadsNoHostTimeOfTheStandardCore(t *testing.T) {
 	}
 }
 
-// GIVEN a multimodal model (Qwen3.5) and a text model (Nemotron-3-Super) on SGLang, each with prefill graphs and without
-// WHEN short steps are priced
-// THEN the multimodal model alone waits before a prefill no graph captured: once a step however many prompts it holds,
-// and never before a captured prefill or a decode.
+// longerWaits is a registry overlay in which a multimodal model's wait before an uncaptured prefill is 50 ms longer on
+// every server.
+func longerWaits(t *testing.T) string {
+	t.Helper()
+	dir, layered := t.TempDir(), "coefficients/layered"
+	files, err := filepath.Glob(filepath.Join("../substrate/registry", layered, "h?00-*.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, layered), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	entry, changed := regexp.MustCompile(`(- t_eager_multimodal:\n\s+value: )([\d.]+)`), 0
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		longer := entry.ReplaceAllFunc(b, func(m []byte) []byte {
+			p := entry.FindSubmatch(m)
+			v, err := strconv.ParseFloat(string(p[2]), 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed++
+			return strconv.AppendFloat(p[1], v+50_000, 'f', -1, 64)
+		})
+		if err := os.WriteFile(filepath.Join(dir, layered, filepath.Base(f)), longer, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if changed < 2 {
+		t.Fatalf("the overlay lengthens %d waits, want H100's and H200's", changed)
+	}
+	return dir
+}
+
+// GIVEN a registry whose wait before a multimodal model's uncaptured prefill is 50 ms longer
+// WHEN steps of a multimodal model (Qwen3.5) and of a text model (Nemotron-3-Super) are priced
+// THEN a multimodal prefill that no graph captured takes 50 ms more, once however many prompts it holds, and no other step
+// moves: not a captured prefill, a decode, or a step of the text model.
 func TestAMultimodalModelWaitsBeforeAnUncapturedPrefill(t *testing.T) {
 	const multimodal, text = "qwen3.5-fp8-h100-tp8-ep8-sglang.yaml", "nemotron-3-super-bf16-h200-tp8-sglang.yaml"
-	// The engine's default captures prefills; Qwen3.5's scenario turns that off.
-	ms := func(file string, b kernel.Batch, graphs bool) float64 {
-		var replace []string
-		switch {
-		case graphs && file == multimodal:
-			replace = []string{", cuda_graph_backend_prefill: disabled", ""}
-		case !graphs && file == text:
-			replace = []string{"engine: {trust", "engine: {cuda_graph_backend_prefill: disabled, trust"}
-		}
-		return releasePool(t, file, "", replace...).StepTimeInto(b, nil).Overlap.Seconds() * 1e3
-	}
-	one := prefillBatch(64)
+	captured := []string{", cuda_graph_backend_prefill: disabled", ""} // the engine's default captures prefills
 	two := kernel.Batch{Reqs: append(prefillBatch(32).Reqs, prefillBatch(32).Reqs...)}
-
-	extra := ms(multimodal, one, false) - ms(multimodal, one, true)
-	if other := ms(text, one, false) - ms(text, one, true); extra < 80 || other > extra/2 {
-		t.Errorf("an uncaptured prefill costs the multimodal model %.1f ms more and the text model %.1f", extra, other)
+	cases := []struct {
+		name, file string
+		replace    []string
+		batch      kernel.Batch
+		want       time.Duration
+	}{
+		{"uncaptured prefill", multimodal, nil, prefillBatch(64), 50 * time.Millisecond},
+		{"two prompts in one uncaptured step", multimodal, nil, two, 50 * time.Millisecond},
+		{"captured prefill", multimodal, captured, prefillBatch(64), 0},
+		{"decode", multimodal, nil, decodeBatch(8, 2000), 0},
+		{"text model's prefill", text, nil, prefillBatch(64), 0},
 	}
-	if a, b := ms(multimodal, one, false), ms(multimodal, two, false); b > 1.2*a {
-		t.Errorf("two prompts in a step take %.1f ms, one %.1f: the wait is once a step", b, a)
+	price := func() []time.Duration {
+		var d []time.Duration
+		for _, c := range cases {
+			d = append(d, releasePool(t, c.file, "", c.replace...).StepTimeInto(c.batch, nil).Overlap)
+		}
+		return d
 	}
-	if a, b := ms(multimodal, decodeBatch(8, 2000), false), ms(multimodal, decodeBatch(8, 2000), true); a != b {
-		t.Errorf("a decode step takes %.2f ms without prefill graphs, %.2f with", a, b)
+	before := price()
+	registryOverlays = []string{longerWaits(t)}
+	t.Cleanup(func() { registryOverlays = nil })
+	for i, after := range price() {
+		if got := (after - before[i]).Round(time.Microsecond); got != cases[i].want {
+			t.Errorf("%s: %v longer, want %v", cases[i].name, got, cases[i].want)
+		}
 	}
 }
