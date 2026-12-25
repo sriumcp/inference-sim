@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -58,6 +59,9 @@ type desRuntime struct {
 	warm bool
 	// periodics are the router's repeating loops (Every and tickers), in creation order.
 	periodics []*periodic
+	// resting is whether the collectors' ticks are left out, each held at the tick it is due next,
+	// because no one reads what they collect (Gateway.restCollectors); wake runs them again.
+	resting bool
 }
 
 var (
@@ -162,6 +166,7 @@ type periodic struct {
 	fire   func() bool // runs one tick; false ends the loop
 	cancel func()
 	done   bool
+	asleep bool // its tick at due, and those since, were left out (desRuntime.resting)
 }
 
 func (rt *desRuntime) startPeriodic(first, step int64, prio int, fire func() bool) *periodic {
@@ -176,6 +181,10 @@ func (rt *desRuntime) armPeriodic(p *periodic) {
 		if p.done {
 			return
 		}
+		if rt.resting && p.prio == PriorityScrape {
+			p.cancel, p.asleep = nil, true
+			return
+		}
 		if !p.fire() {
 			p.stop()
 			return
@@ -183,6 +192,23 @@ func (rt *desRuntime) armPeriodic(p *periodic) {
 		p.due += p.step
 		rt.armPeriodic(p)
 	})
+}
+
+// wake runs one tick of every sleeping loop now and schedules its next at the loop's own phase.
+func (rt *desRuntime) wake() {
+	now := rt.host.Now()
+	for _, p := range slices.Clone(rt.periodics) {
+		if p.done || !p.asleep {
+			continue
+		}
+		p.asleep = false
+		if !p.fire() {
+			p.stop()
+			continue
+		}
+		p.due += ((now-p.due)/p.step + 1) * p.step
+		rt.armPeriodic(p)
+	}
 }
 
 func (p *periodic) stop() {
@@ -205,6 +231,9 @@ func (rt *desRuntime) fastForward(target int64) {
 			continue
 		}
 		live = append(live, p)
+		if p.asleep {
+			continue
+		}
 		if last := p.due + (target-1-p.due)/p.step*p.step; p.due < target && last-p.step > p.due {
 			p.cancel()
 			p.due = last - p.step

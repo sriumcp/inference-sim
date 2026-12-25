@@ -133,6 +133,11 @@ func (cs *ClusterSimulator) endpointReplica(inst *InstanceSimulator) *dpReplica 
 	return cs.replicaOf[string(inst.ID())]
 }
 
+// FixedPool implements FixedPoolHost.
+func (cs *ClusterSimulator) FixedPool() bool {
+	return cs.autoscaler == nil && cs.placement == nil && cs.plugins == nil
+}
+
 // EndpointRanks implements GatewayHost: the engines behind the router endpoint id. An instance
 // that is its own endpoint is one engine. A data-parallel replica behind vLLM's internal (or
 // hybrid) balancer is one endpoint, rank 0's pod, serving every rank's engine: vLLM labels each

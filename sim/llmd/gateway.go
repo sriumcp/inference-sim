@@ -102,7 +102,8 @@ const (
 
 // Gateway is the embedded llm-d router. It implements cluster.Gateway.
 type Gateway struct {
-	// defaultRouter is whether the router runs on its defaults: no flags, no manifests, no adapters (New).
+	// defaultRouter is whether the router's configuration only chooses between endpoints
+	// (onlyChoosesBetweenEndpoints) and it runs with no manifests and no adapters (New).
 	defaultRouter bool
 	// bypassed counts the requests sent straight to the only endpoint (tests read it).
 	bypassed int
@@ -211,7 +212,7 @@ func (g *Gateway) Requirements() embed.Requirements { return g.req }
 // New builds an embedded router. The router itself is assembled in Start, when the instances
 // exist.
 func New(opts Options) *Gateway {
-	defaultRouter := (len(opts.EPPFlags) == 0 || slices.Equal(opts.EPPFlags, DefaultEPPFlags())) && len(opts.Manifests) == 0 && len(opts.Adapters) == 0
+	defaultRouter := onlyChoosesBetweenEndpoints(opts.EPPFlags) && len(opts.Manifests) == 0 && len(opts.Adapters) == 0
 	if len(opts.EPPFlags) == 0 {
 		opts.EPPFlags = DefaultEPPFlags()
 	}
@@ -294,6 +295,7 @@ func (g *Gateway) Start(host cluster.GatewayHost) (err error) {
 	}
 	g.rt.warm = false
 	g.rt.co.settle()
+	g.restCollectors()
 	return nil
 }
 
@@ -392,6 +394,9 @@ func (g *Gateway) OnInstanceChange(inst *cluster.InstanceSimulator) {
 	}
 	if ep.registered && ready == ep.ready {
 		return
+	}
+	if !g.rt.warm {
+		g.wakeCollectors()
 	}
 	ep.registered, ep.ready = true, ready
 	if err := g.router.SetEndpoint(ep.ep, ready); err != nil {
@@ -654,6 +659,7 @@ func (g *Gateway) handleRequest(f *flight) {
 		g.rt.co.settle()
 		return
 	}
+	g.wakeCollectors()
 	// A stdlib cancel context over the gateway's own (itself over Background): the router derives
 	// the request's context from it, and cancellation propagates synchronously only through stdlib
 	// cancel contexts, so a client deadline reaches the router at its simulated instant (INV-6).
@@ -684,20 +690,17 @@ func (g *Gateway) soleEndpoint() *endpoint {
 }
 
 // bypass reports whether f can go straight to the pool's only endpoint, which is what the router would decide. It is true only when
-// every input of the router's decision is the default and constant: the default router configuration (no flags, manifests or
-// adapters), flow control and KV events off, no test observer, one endpoint that is ready, and a request that carries no
-// objective, tenant, adapter, latency target or multimodal content (a client deadline is the gateway's own event, and is moot once the decision is made). Anything else takes the router.
+// nothing in the router's inputs could change that: a configuration that only chooses between endpoints and no manifests or
+// adapters (defaultRouter), flow control and KV events off, no test observer, one ready endpoint that no other can join (a
+// router choosing between two would read what the first one's requests left), and a request with no adapter, latency target or multimodal content. A request's objective and tenant do not matter there: an objective without an
+// InferenceObjective object has the default priority, which admission never sheds, and only flow control reads the tenant. (A client
+// deadline is the gateway's own event, and is moot once the decision is made.) Anything else takes the router.
 func (g *Gateway) bypass(f *flight) bool {
 	if g.router == nil {
 		return false
 	}
-	ep := g.soleEndpoint()
-	in := bypassInputs{
-		Enabled: g.opts.SkipRouterForOneEndpoint, DefaultRouter: g.defaultRouter, Observed: g.observe != nil,
-		OneEndpoint: ep != nil, EndpointReady: ep != nil && ep.ready && !ep.cleared && !ep.kvCleared,
-		Objective: f.req.SLOClass != "", Tenant: f.req.TenantID != "", Adapter: f.req.Adapter != "", LatencyTarget: f.req.SLOTargetUs != 0,
-		Multimodal: f.req.IsMultimodal(), FlowControl: g.router.FlowControl().Enabled, KVEvents: g.router.WantsKVEvents(),
-	}
+	in := g.poolBypass()
+	in.Adapter, in.LatencyTarget, in.Multimodal = f.req.Adapter != "", f.req.SLOTargetUs != 0, f.req.IsMultimodal()
 	if in.canBypass() {
 		g.bypassed++
 		return true
@@ -705,15 +708,42 @@ func (g *Gateway) bypass(f *flight) bool {
 	return false
 }
 
+// poolBypass is the part of a request's bypassInputs that no request states.
+func (g *Gateway) poolBypass() bypassInputs {
+	ep := g.soleEndpoint()
+	fixed, ok := g.host.(cluster.FixedPoolHost)
+	return bypassInputs{
+		Enabled: g.opts.SkipRouterForOneEndpoint, DefaultRouter: g.defaultRouter, Observed: g.observe != nil,
+		OneEndpoint: ep != nil, EndpointReady: ep != nil && ep.ready && !ep.cleared && !ep.kvCleared,
+		FixedPool: ok && fixed.FixedPool(), FlowControl: g.router.FlowControl().Enabled, KVEvents: g.router.WantsKVEvents(),
+	}
+}
+
 // bypassInputs are the facts bypass reads. The router's decision is certain only if every one of them is at its default value.
 type bypassInputs struct {
-	Enabled, DefaultRouter, OneEndpoint, EndpointReady                                     bool
-	Observed, Objective, Tenant, Adapter, LatencyTarget, Multimodal, FlowControl, KVEvents bool
+	Enabled, DefaultRouter, OneEndpoint, EndpointReady, FixedPool       bool
+	Observed, Adapter, LatencyTarget, Multimodal, FlowControl, KVEvents bool
 }
 
 func (in bypassInputs) canBypass() bool {
-	return in.Enabled && in.DefaultRouter && in.OneEndpoint && in.EndpointReady &&
-		!in.Observed && !in.Objective && !in.Tenant && !in.Adapter && !in.LatencyTarget && !in.Multimodal && !in.FlowControl && !in.KVEvents
+	return in.Enabled && in.DefaultRouter && in.OneEndpoint && in.EndpointReady && in.FixedPool &&
+		!in.Observed && !in.Adapter && !in.LatencyTarget && !in.Multimodal && !in.FlowControl && !in.KVEvents
+}
+
+// restCollectors puts the router's metrics collection to rest while no request needs it: the pool is one ready endpoint that no
+// other can join, so every plain request goes straight to it (poolBypass) and nothing reads what a scrape would collect.
+// wakeCollectors ends the rest.
+func (g *Gateway) restCollectors() {
+	g.rt.resting = g.poolBypass().canBypass()
+}
+
+// wakeCollectors resumes metrics collection before the router acts: every collector samples now and then keeps its phase. The one
+// endpoint is the router's only choice whatever its metrics say, so the samples not taken cannot show in a decision.
+func (g *Gateway) wakeCollectors() {
+	if g.rt.resting {
+		g.rt.resting = false
+		g.rt.wake()
+	}
 }
 
 // routeRequest is the request a client sends for f.
