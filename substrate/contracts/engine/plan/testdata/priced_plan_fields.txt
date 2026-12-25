@@ -172,6 +172,7 @@ KernelImpl.Arch # kernelmodel: TestEachForwardEntryFieldMovesTheLayeredPrice
 LoweredLayer.Eager # kernelmodel: TestEachForwardEntryFieldMovesTheLayeredPrice
 LoweredLayer.EagerHost # kernelmodel: TestEachEagerHostTermFieldMovesTheLayeredPrice
 LoweredLayer.Join # kernelmodel: TestTheLayerStreamStructureMovesTheLayeredPrice
+LoweredLayer.DraftPart # layered: TestTheDraftPartOfAnEntryDecidesThePassThatPricesIt
 LoweredLayer.Role # kernelmodel: TestEachForwardEntryFieldMovesTheLayeredPrice
 LoweredLayer.Stream # kernelmodel: TestTheLayerStreamStructureMovesTheLayeredPrice
 LoweredLayer.StreamMaxTokens # kernelmodel: TestTheLayerStreamStructureMovesTheLayeredPrice

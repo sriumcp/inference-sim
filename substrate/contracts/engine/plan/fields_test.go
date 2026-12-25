@@ -128,7 +128,7 @@ func pricedFields(t *testing.T) map[string]string {
 			// (TestEveryLayeredPlanFieldProofExists) holds each of its proofs to a test it has.
 			continue
 		}
-		dir := map[string]string{"kernel": "../../../kernel", "envtest": "../../conformance/envtest"}[pkg]
+		dir := map[string]string{"kernel": "../../../kernel", "layered": "../../../kernel/layered", "envtest": "../../conformance/envtest"}[pkg]
 		if dir == "" {
 			t.Errorf("%s: the proof is in package %q, which this check does not know where to find", field, pkg)
 			continue

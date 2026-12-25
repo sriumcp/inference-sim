@@ -97,6 +97,12 @@ func (o *Ops) Passes(c *op.Counts) (int, int) {
 	d, m := 0, 1
 	if o.p.Drafts.Chain > 0 && !c.SkipDrafts {
 		d = o.p.Drafts.Chain
+		if o.p.Drafts.BlockQueries > 0 {
+			d = op.PassSequential
+			if c.DraftRequests == 0 {
+				d = op.PassContext
+			}
+		}
 	}
 	if o.p.Microbatch && c.Padded >= 64 {
 		m = 2
