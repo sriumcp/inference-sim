@@ -200,10 +200,10 @@ type Scheduler struct {
 	// prefillDecodeIntervalRemaining is _prefill_decode_interval_remaining (scheduler.py:1354@297e54fd):
 	// the rounds in which prefill is still held back.
 	prefillDecodeIntervalRemaining int
-	// prefillHeld is the prefill delayer's answer for the coming iteration, and maxPrefillBS the largest prefill
-	// batch so far (scheduler.py:1046,3059@v0.5.16).
-	prefillHeld  bool
-	maxPrefillBS int
+	// prefillHeld is the prefill delayer's answer for the coming iteration, and attempts the recent prefills it
+	// weighs the free seats against (scheduler.py:1591,4549-4555@c4af57ff).
+	prefillHeld bool
+	attempts    recentAttempts
 
 	// resultQueue is Scheduler.result_queue (scheduler.py:2064@297e54fd): the launched batches
 	// whose results the overlap loop has not processed. At scheduling time it holds at most one.
@@ -757,6 +757,7 @@ func (s *Scheduler) getNewBatchPrefill(running *Batch) (*Batch, *Batch) {
 		// Take the state slots the matches will need ahead, one pass over the queue (scheduler.py:4784-4786).
 		s.hybrid.Mamba.AllocGroupBegin(len(s.waiting))
 	}
+	refused := false
 	for _, r := range candidates {
 		// A spent pass budget admits no one, even before the first candidate: the resumed chunk or
 		// the mixed decode rows can spend it.
@@ -777,8 +778,8 @@ func (s *Scheduler) getNewBatchPrefill(running *Batch) (*Batch, *Batch) {
 			break
 		}
 		s.initNextRoundInput(r, true)
-		res := Other // the prefill delayer's refusal (schedule_policy.py:1004-1013@v0.5.16)
-		if !s.prefillHeld {
+		res := Other // the prefill delayer's refusal (schedule_policy.py:1984-1994@c4af57ff)
+		if refused = s.prefillHeld; !refused {
 			res = a.addOneReq(r, s.chunkedReq != nil)
 		}
 		if res != Continue {
@@ -798,6 +799,9 @@ func (s *Scheduler) getNewBatchPrefill(running *Batch) (*Batch, *Batch) {
 	}
 	// Update waiting queue.
 	if len(a.canRunList) == 0 {
+		if refused {
+			s.attempts.observe(s.refusedAttempt(len(s.waiting), running.Size()))
+		}
 		for _, r := range a.preemptList {
 			s.preemptedSinceTake = append(s.preemptedSinceTake, r.RID())
 			s.addRequestToQueue(r)
@@ -828,7 +832,7 @@ func (s *Scheduler) getNewBatchPrefill(running *Batch) (*Batch, *Batch) {
 	if s.chunkedReq != nil {
 		s.chunkedReq.InflightMiddleChunks++
 	}
-	s.maxPrefillBS = max(s.maxPrefillBS, len(a.canRunList))
+	s.attempts.observe(len(a.canRunList))
 	nb := &Batch{Reqs: a.canRunList, ChunkedReq: s.chunkedReq}
 	nb.ContainsLastPrefillChunk = s.chunkedReq == nil || len(a.canRunList) != 1
 	nb.PrepareForExtend(s)
