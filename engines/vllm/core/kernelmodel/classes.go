@@ -19,12 +19,12 @@ func ClassNanos(e kernel.StepEstimate) map[string]int64 {
 // StepTimeClassesOfStep is the batch's price (StepTimeOfStep) and where it goes by kernel class (StepClassNanosOfStep), from the one estimate.
 func (m *Model) StepTimeClassesOfStep(reqs []ReqShape, skipDrafts bool) (int64, map[string]int64) {
 	b := m.replay.tail(kernel.Batch{Reqs: reqs, DecodeThreshold: m.decodeThreshold, SMBudget: m.smBudget, SkipDrafts: skipDrafts})
-	e := m.k.StepTime(b)
+	e := m.price(b)
 	return max(1, ticks(m.stepOf(e))), ClassNanos(e)
 }
 
 // StepClassNanosOfStep is where the time of the batch goes, by kernel class: the same batch StepTimeOfStep prices, its estimate's PerClass (design section 9.5). A pure function of the batch.
 func (m *Model) StepClassNanosOfStep(reqs []ReqShape, skipDrafts bool) map[string]int64 {
 	b := m.replay.tail(kernel.Batch{Reqs: reqs, DecodeThreshold: m.decodeThreshold, SMBudget: m.smBudget, SkipDrafts: skipDrafts})
-	return ClassNanos(m.k.StepTime(b))
+	return ClassNanos(m.price(b))
 }

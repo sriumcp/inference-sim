@@ -25,4 +25,8 @@ var (
 	// l2ActiveFactor is launch.py's L2 cap for a partly occupied chip: active SMs reach twice their
 	// share of the chip's L2 bandwidth (l2 / min(l2bw, active * l2bw / S * 2)).
 	l2ActiveFactor = 2.0
+	// boundSlack is what a lower bound on a price is scaled by before it rules a candidate out
+	// (PriceUnder): far more than the few rounding errors of the powers the bound leaves out, so no
+	// price below the limit is ever ruled out. It changes no price.
+	boundSlack = 1 - 1e-9
 )

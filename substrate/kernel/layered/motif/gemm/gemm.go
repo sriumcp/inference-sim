@@ -129,6 +129,27 @@ func Cublas(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	return dst, nil
 }
 
+// CublasRange is KernelCublas's launches at every M from s.M to hi (dispatch.RangeFunc): each launch's
+// fields lie between the two returned. Every field of Cublas grows with M or does not read it, but
+// the reduction's elements per CTA, m·n over ⌈m·n/reduceElems⌉ CTAs: never above reduceElems, and
+// never below what they are with one CTA more than full ones.
+func CublasRange(inst facts.Instance, s motif.Shape, hi int64, env *motif.Env, loDst, hiDst []motif.Work) (los, his []motif.Work, err error) {
+	if los, err = Cublas(inst, s, motif.Load{}, facts.KernelFacts{}, env, loDst); err != nil {
+		return nil, nil, err
+	}
+	n := max(s.M, 1) * s.N
+	s.M = hi
+	if his, err = Cublas(inst, s, motif.Load{}, facts.KernelFacts{}, env, hiDst); err != nil {
+		return nil, nil, err
+	}
+	if len(los) > 1 {
+		sp := int64(inst.Split)
+		los[1].CC = ratio(n*reduceElems*sp, n+reduceElems)
+		his[1].CC = float64(reduceElems * sp)
+	}
+	return los, his, nil
+}
+
 func ratio(a, b int64) float64 { return float64(a) / float64(b) }
 
 func init() { motifs.Register(KernelCublas, Cublas) }

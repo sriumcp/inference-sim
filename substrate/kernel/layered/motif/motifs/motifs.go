@@ -42,7 +42,14 @@ func Register(id facts.KernelID, fn Func) {
 		panic(fmt.Sprintf("motifs: kernel %d registered twice", id))
 	}
 	registry[id] = fn
+	for len(byID) <= int(id) {
+		byID = append(byID, nil)
+	}
+	byID[id] = fn
 }
+
+// byID is registry as a slice, by id: CostAll reads it once a price.
+var byID []Func
 
 // Coster is the registry as a motif.Coster and motif.MultiCoster.
 type Coster struct{}
@@ -54,8 +61,11 @@ var (
 
 // CostAll is the motif's launches.
 func (Coster) CostAll(inst facts.Instance, s motif.Shape, ld motif.Load, f facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
-	fn, ok := registry[inst.Kernel]
-	if !ok {
+	var fn Func
+	if int(inst.Kernel) < len(byID) {
+		fn = byID[inst.Kernel]
+	}
+	if fn == nil {
 		return dst, fmt.Errorf("layer 3 (cost): no motif for kernel %d", inst.Kernel)
 	}
 	return fn(inst, s, ld, f, env, dst)

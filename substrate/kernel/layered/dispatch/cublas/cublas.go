@@ -98,8 +98,17 @@ func Round3(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) 
 	if q.Desc.Kind != dispatch.ProblemGEMM {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s %s runs GEMMs, not problem kind %d", q.Row.Library, q.Row.Variant, q.Desc.Kind)
 	}
-	var buf [len(tiles) * len(splits) * 2]facts.Instance
-	return dispatch.Argmin(Candidates(q.Desc.Shape.K, buf[:0]), env)
+	if b, ok := env.(dispatch.BoundEnv); ok {
+		k := q.Desc.Shape.K
+		in, ok, err := b.Contenders(dispatch.RangeOf(q.Desc.Shape.M), func() []facts.Instance { return Candidates(k, nil) }, gemm.CublasRange)
+		if err != nil {
+			return dispatch.KernelChoice{}, err
+		}
+		if ok {
+			return dispatch.Argmin(in, env)
+		}
+	}
+	return dispatch.Argmin(Candidates(q.Desc.Shape.K, nil), env)
 }
 
 // Set is the rule keyed by both rows.

@@ -168,6 +168,18 @@ type Coster interface {
 	Cost(inst facts.Instance, s Shape, ld Load, f facts.KernelFacts, env *Env) (Work, error)
 }
 
+// BoundPricer is an optional Pricer: PriceUnder is Price, or false where the price (device plus host)
+// and before, the prices summed ahead of it, certainly total more than limit, found without pricing
+// it in full. A price it returns is Price's to the bit; one that is not a number is returned, never
+// bounded away.
+type BoundPricer interface {
+	PriceUnder(w *Work, env *Env, th *theta.View, before, limit float64) (Priced, bool)
+	// PriceRange is a lower and an upper bound on the price (device plus host) of every launch whose
+	// fields each lie between lo's and hi's, or false where before and the lower bound total more than
+	// limit.
+	PriceRange(lo, hi *Work, env *Env, th *theta.View, before, limit float64) (least, most float64, under bool)
+}
+
 // MultiCoster is a Coster whose motif runs several launches for one problem (a split and its
 // combine, a GEMM and its split-K reduction, a routing sequence): CostAll appends each launch's work
 // to dst in launch order. The core prices each and sums them (launches in series on one stream).

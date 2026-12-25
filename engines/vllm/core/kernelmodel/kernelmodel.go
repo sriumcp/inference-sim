@@ -174,6 +174,9 @@ type Model struct {
 
 	k  kernel.Kernel
 	id identity
+	// into is k where k prices a step into a caller's map (the layered core); per is that map (price).
+	into stepIntoer
+	per  map[kernel.Resource]time.Duration
 	// engine is the pool's engine block as this package decodes it, once at open: the kernel
 	// prices the settings converted from it (Inputs.Engine), and the simulator's settings and
 	// sizing read the rest (Engine).
@@ -565,6 +568,9 @@ func fromDecoded(in latencykernel.Inputs, engine engineconfig.Engine, data *load
 	}
 	m.lowered = *low
 	m.overlap = priced != kernel.Kernel(k)
+	if into, ok := priced.(stepIntoer); ok && m.overlap {
+		m.into, m.per = into, map[kernel.Resource]time.Duration{}
+	}
 	m.layered = env
 	// Every reader below sees the engine as its release resolves it (resolveEngine): the block
 	// size, the memory budget and the batch settings the deployment left unstated.
@@ -1107,7 +1113,7 @@ func (m *Model) StepTime(batch []*sim.Request) int64 {
 	b := m.batchOf(batch)
 	// max(1) upholds BLIS's postcondition without depending on a registry value staying
 	// non-zero. See the package comment.
-	return max(1, ticks(m.stepOf(m.k.StepTime(b))))
+	return max(1, ticks(m.stepOf(m.price(b))))
 }
 
 // V032Pieces names the parts of the pool's deployment that blis-vllm's engine for the pinned vLLM
@@ -1222,7 +1228,7 @@ func (m *Model) StepTimeOfShapes(reqs []ReqShape) int64 { return m.StepTimeOfSte
 func (m *Model) StepTimeOfStep(reqs []ReqShape, skipDrafts bool) int64 {
 	b := m.replay.tail(kernel.Batch{Reqs: reqs, DecodeThreshold: m.decodeThreshold, SMBudget: m.smBudget,
 		SkipDrafts: skipDrafts})
-	return max(1, ticks(m.stepOf(m.k.StepTime(b))))
+	return max(1, ticks(m.stepOf(m.price(b))))
 }
 
 // verifiedDrafter is the latency kernel's adaptive-verification answer (blis-substrate kernel/adaptive.go):
@@ -1266,7 +1272,7 @@ func (m *Model) StageTimesOfTotals(reqs []ReqShape, d *kernel.DecodeTotals, skip
 
 func (m *Model) stageTimesOf(b kernel.Batch) []int64 {
 	b = m.replay.tail(b)
-	e := m.k.StepTime(b)
+	e := m.price(b)
 	total := max(1, ticks(m.stepOf(e)))
 	if len(e.Stages) == 0 {
 		return []int64{total}
@@ -1815,6 +1821,20 @@ func (m *Model) stepOf(e kernel.StepEstimate) time.Duration {
 		return e.Overlap
 	}
 	return e.NoOverlap
+}
+
+// stepIntoer is a kernel that prices a step into its own and the caller's scratch.
+type stepIntoer interface {
+	StepTimeInto(b kernel.Batch, per map[kernel.Resource]time.Duration) kernel.StepEstimate
+}
+
+// price is the estimate of b for a caller that only reads it: its maps and stages are scratch, valid
+// until m's next price.
+func (m *Model) price(b kernel.Batch) kernel.StepEstimate {
+	if m.into == nil {
+		return m.k.StepTime(b)
+	}
+	return m.into.StepTimeInto(b, m.per)
 }
 
 // stageOf is stepOf for one pipeline stage.

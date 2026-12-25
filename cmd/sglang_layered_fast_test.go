@@ -19,6 +19,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/inference-sim/inference-sim/internal/layeredfast"
+	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	latencykernel "github.com/inference-sim/inference-sim/substrate/kernel"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered"
 
@@ -227,8 +228,32 @@ func TestSGLangEveryCatalogGraphLowersOrIsRefusedWithAReason(t *testing.T) {
 // with MTP today's core states per-request verify rows. The steady-step laws still run on it.
 var sglNotFromTotals = map[string]bool{"nemotron-3-super-bf16-h200-tp8-sglang-mtp.yaml": true}
 
+// sglMix is k's steps that process prompts. SGLang runs a prompt batch apart from its decoders. Latent
+// attention is lowered up to its absorbed bound of 1024 tokens a request, and a drafting deployment's
+// passes gather its verifying rows, so it is held with decoders beside.
+func sglMix(t *testing.T, k *latencykernel.Layered) layeredfast.Mix {
+	t.Helper()
+	prices := func(m layeredfast.Mix) (ok bool) {
+		defer func() { ok = recover() == nil }()
+		b := kernel.Batch{Reqs: []kernel.ReqShape{{Scheduled: m.Chunk, PromptLen: 2 * m.Chunk}}}
+		if m.Decoders {
+			b.Reqs = append(b.Reqs, kernel.ReqShape{Scheduled: 1, Computed: 99, PromptLen: 50})
+		}
+		k.StepTime(b)
+		return true
+	}
+	for _, m := range []layeredfast.Mix{{Chunk: 8192}, {Chunk: 1024}, {Chunk: 8192, Decoders: true}} {
+		if prices(m) {
+			return m
+		}
+	}
+	t.Fatal("no step that processes a prompt prices")
+	return layeredfast.Mix{}
+}
+
 // GIVEN each lowerable SGLang family WHEN steady decode steps are priced THEN the work a step does is
-// flat in batch and context, a step allocates nothing, and (not -short) the wall-clock backstop holds.
+// flat in batch and context, a step allocates nothing, and (not -short) the wall-clock backstop holds;
+// WHEN prompt steps are THEN each price is a function of its step alone and its cost is bounded.
 func TestSGLangSteadyStepLawsOnEveryLoweredFamily(t *testing.T) {
 	for _, f := range lowerableSGLang(t) {
 		k, err := sglangLayeredOfDoc(f.doc)
@@ -244,6 +269,13 @@ func TestSGLangSteadyStepLawsOnEveryLoweredFamily(t *testing.T) {
 		}
 		layeredfast.CheckSteadyWorkIsFlat(t, "sglang/"+f.model, k)
 		layeredfast.CheckSteadyStepAllocatesNothing(t, "sglang/"+f.model, k)
+		apart, err := sglangLayeredOfDoc(f.doc)
+		if err != nil {
+			t.Fatalf("%s: %v", f.model, err)
+		}
+		mix := sglMix(t, k)
+		layeredfast.CheckMixedPriceIsAFunctionOfTheStep(t, "sglang/"+f.model, k, apart, mix)
+		layeredfast.CheckMixedStepCost(t, "sglang/"+f.model, k, mix)
 		if !testing.Short() {
 			layeredfast.CheckSteadyWallClockBackstop(t, "sglang/"+f.model, k)
 		}

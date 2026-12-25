@@ -1,9 +1,12 @@
 package layeredfast
 
 import (
+	"maps"
 	"math"
 	"math/rand/v2"
 	"reflect"
+	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -45,9 +48,9 @@ func steadySteps(bounds []kernel.DecodeBound, n, ctx, count int) []kernel.Batch 
 	return out
 }
 
-// measured is the work one steady step costs, as the counters' growth over measure steps after
-// warm steps (the Steps counter aside).
-func measured(k Priced, bs []kernel.Batch, warm, measure int) layered.Work {
+// measured is the work the measure steps after warm steps cost, as the counters' growth, and how many
+// of them are not the step before them again: a step asked again is answered without work.
+func measured(k Priced, bs []kernel.Batch, warm, measure int) (work layered.Work, fresh int64) {
 	per := map[kernel.Resource]time.Duration{}
 	for i := range warm {
 		k.StepTimeInto(bs[i%len(bs)], per)
@@ -55,6 +58,9 @@ func measured(k Priced, bs []kernel.Batch, warm, measure int) layered.Work {
 	before := k.Work()
 	for i := warm; i < warm+measure; i++ {
 		k.StepTimeInto(bs[i%len(bs)], per)
+		if i == 0 || !reflect.DeepEqual(bs[i%len(bs)], bs[(i-1)%len(bs)]) {
+			fresh++
+		}
 	}
 	after := k.Work()
 	var d layered.Work
@@ -62,7 +68,7 @@ func measured(k Priced, bs []kernel.Batch, warm, measure int) layered.Work {
 	for i := range dv.NumField() {
 		dv.Field(i).SetInt(av.Field(i).Int() - bv.Field(i).Int())
 	}
-	return d
+	return d, fresh
 }
 
 // jumpingSteps are count steps of n decoders whose contexts move by a new random amount every
@@ -91,8 +97,8 @@ const maxProblemsPerLowering = 16
 // every step's contexts new (the context memos keyed by what a class reads hit only by chance, so
 // this is nearly the most work a step does), fixed, and growing a token a step. Then:
 //
-//   - a step visits the same (segment group, class) positions at every batch: the plan's
-//     structure, not the batch, sets it;
+//   - a step visits the same (segment group, class) positions at every batch, and none where it is
+//     the step just asked: the plan's structure, not the batch, sets it;
 //
 //   - a visit lowers at most once and a lowering returns at most maxProblemsPerLowering problems
 //     (a problem per decoder would return a thousand);
@@ -112,20 +118,21 @@ func CheckSteadyWorkIsFlat(t T, name string, k Priced) {
 	bounds, _ := k.DecodeBounds()
 	const warm, measure = 8, 40
 	var ref layered.Work
+	var refFresh int64
 	minTerms := int64(math.MaxInt64)
 	large := map[int]layered.Work{}
 	for i, sh := range shapes {
-		worst := measured(k, jumpingSteps(bounds, sh.n, sh.ctx, warm+measure), warm, measure)
+		worst, fresh := measured(k, jumpingSteps(bounds, sh.n, sh.ctx, warm+measure), warm, measure)
 		if i == 0 {
-			ref = worst
+			ref, refFresh = worst, fresh
 			t.Logf("%s per %d steady steps at %dx%d, every step's contexts new: %+v", name, measure, sh.n, sh.ctx, worst)
 		}
 		if worst.ContextVisits == 0 || worst.ContextProblems == 0 || worst.ContextLowered == 0 {
 			t.Errorf("%s %dx%d: no context problem lowered in the worst case; the law is vacuous", name, sh.n, sh.ctx)
 			continue
 		}
-		if worst.ContextVisits != ref.ContextVisits {
-			t.Errorf("%s: %d steady steps visit %d context positions at %dx%d but %d at %dx%d", name, measure, ref.ContextVisits, shapes[0].n, shapes[0].ctx, worst.ContextVisits, sh.n, sh.ctx)
+		if worst.ContextVisits*refFresh != ref.ContextVisits*fresh {
+			t.Errorf("%s: %d steady steps visit %d context positions at %dx%d but %d visit %d at %dx%d", name, refFresh, ref.ContextVisits, shapes[0].n, shapes[0].ctx, fresh, worst.ContextVisits, sh.n, sh.ctx)
 		}
 		if worst.ContextProblems > maxProblemsPerLowering*worst.ContextLowered {
 			t.Errorf("%s %dx%d: %d context problems from %d lowerings, more than %d each: the problems grow with the batch", name, sh.n, sh.ctx, worst.ContextProblems, worst.ContextLowered, maxProblemsPerLowering)
@@ -141,14 +148,14 @@ func CheckSteadyWorkIsFlat(t T, name string, k Priced) {
 			name  string
 			steps []kernel.Batch
 		}{{"worst", nil}, {"fixed", steadySteps(bounds, sh.n, sh.ctx, 1)}, {"growing", steadySteps(bounds, sh.n, sh.ctx, warm+measure)}} {
-			w := worst
+			w, n := worst, fresh
 			if form.steps != nil {
-				w = measured(k, form.steps, warm, measure)
+				w, n = measured(k, form.steps, warm, measure)
 			}
 			switch {
 			case w.TokenBuilds != 0:
 				t.Errorf("%s %s %dx%d: %d token-count builds over %d steady steps", name, form.name, sh.n, sh.ctx, w.TokenBuilds, measure)
-			case w.ContextVisits != worst.ContextVisits, w.ContextLowered > w.ContextVisits-w.ContextReplays, w.ProblemsPriced > w.ContextProblems:
+			case w.ContextVisits*refFresh != ref.ContextVisits*n, w.ContextLowered > w.ContextVisits-w.ContextReplays, w.ProblemsPriced > w.ContextProblems:
 				t.Errorf("%s %s %dx%d: a step's work exceeds what its %d context visits allow: %+v", name, form.name, sh.n, sh.ctx, w.ContextVisits, w)
 			}
 		}
@@ -248,3 +255,140 @@ func CheckSteadyWallClockBackstop(t T, name string, k Priced) {
 		}
 	}
 }
+
+// Mix is what an engine's steps that process prompts hold: chunks of up to Chunk tokens, beside
+// decoders where the engine schedules the two together (vLLM) and alone where it does not (SGLang).
+type Mix struct {
+	Chunk    int
+	Decoders bool
+}
+
+// mixedSteps are count random steps of m: one to three prompt chunks, beside 1 to 700 decoders on
+// contexts of 2 to 120k, stated as totals, so nearly every step's token counts are new.
+func mixedSteps(bounds []kernel.DecodeBound, seed uint64, count int, m Mix) []kernel.Batch {
+	r := rand.New(rand.NewPCG(2_9, seed))
+	out := make([]kernel.Batch, count)
+	for s := range out {
+		b := kernel.Batch{DecodeThreshold: []int{1, 8}[r.IntN(2)]}
+		reach := []int{500, 9000, 120_000}[r.IntN(3)]
+		if m.Decoders {
+			for range 1 + r.IntN([]int{8, 64, 700}[r.IntN(3)]) {
+				b.Decodes.Add(2+r.IntN(reach), bounds)
+			}
+		}
+		for range 1 + r.IntN(3) {
+			done := r.IntN(20_000)
+			b.Reqs = append(b.Reqs, kernel.ReqShape{Scheduled: 1 + r.IntN([]int{64, 700, m.Chunk}[r.IntN(3)]), Computed: done, PromptLen: done + 9000})
+		}
+		out[s] = b
+	}
+	return out
+}
+
+// taken is e with maps and stages of its own: StepTimeInto's are scratch.
+func taken(e kernel.StepEstimate) kernel.StepEstimate {
+	e.PerResource, e.PerClass, e.Stages = maps.Clone(e.PerResource), maps.Clone(e.PerClass), slices.Clone(e.Stages)
+	return e
+}
+
+// CheckMixedPriceIsAFunctionOfTheStep holds a mixed step's price to the step alone. A kernel asks
+// random mixed steps in order, each twice and each written into the slices the last one used, as an
+// engine does; the reference, a kernel opened apart, meets them in the opposite order with steady
+// steps between. Every estimate is equal to the bit, so nothing the core remembers (a price, a kernel
+// chosen, the candidates a range keeps) shows in a prediction.
+func CheckMixedPriceIsAFunctionOfTheStep(t T, name string, k, apart Priced, m Mix) {
+	t.Helper()
+	bounds, _ := k.DecodeBounds()
+	bs := mixedSteps(bounds, uint64(len(name)), 200, m)
+	between := steadySteps(bounds, 40, 3000, len(bs))
+	want := make([]kernel.StepEstimate, len(bs))
+	for i := len(bs) - 1; i >= 0; i-- {
+		apart.StepTimeInto(between[i], nil)
+		want[i] = taken(apart.StepTimeInto(bs[i], nil))
+	}
+	per := map[kernel.Resource]time.Duration{}
+	var reqs []kernel.ReqShape
+	var bounded []int64
+	seen := map[time.Duration]bool{}
+	for i, b := range bs {
+		reqs, bounded = append(reqs[:0], b.Reqs...), append(bounded[:0], b.Decodes.Bounded...)
+		b.Reqs, b.Decodes.Bounded = reqs, bounded
+		for ask := range 2 {
+			if got := k.StepTimeInto(b, per); !reflect.DeepEqual(got, want[i]) {
+				t.Errorf("%s mixed step %d, ask %d: %+v, a kernel with another history %+v", name, i, ask, got, want[i])
+				return
+			}
+		}
+		seen[want[i].Overlap] = true
+	}
+	if len(seen) < len(bs)/2 {
+		t.Errorf("%s: %d prices over %d mixed steps; the law is vacuous", name, len(seen), len(bs))
+	}
+}
+
+// maxMixedAllocs and maxMixedGrowth bound a mixed step's allocations and the memory thousands of
+// them leave held: a table that keeps every step's counts grows by about a kilobyte a step.
+const (
+	maxMixedAllocs = 120
+	maxMixedGrowth = 300 // bytes a step
+)
+
+// CheckMixedStepCost holds what a mixed step of new token counts costs, by counting: a step lowers
+// each class of the plan at most once a pass, whatever the batch; asked again it does no work; and
+// its allocations and the memory it leaves behind are bounded.
+func CheckMixedStepCost(t T, name string, k Priced, m Mix) {
+	t.Helper()
+	bounds, _ := k.DecodeBounds()
+	per := map[kernel.Resource]time.Duration{}
+	const warm, steps = 1500, 3000
+	bs := mixedSteps(bounds, 77, warm+steps, m)
+	most := int64(0)
+	for _, b := range bs[:warm] {
+		before := k.Work()
+		k.StepTimeInto(b, per)
+		w := k.Work()
+		most = max(most, w.TokenLowered-before.TokenLowered)
+		before = w
+		k.StepTimeInto(b, per)
+		if before.Steps++; k.Work() != before {
+			t.Errorf("%s: a mixed step asked again did work: %+v, want %+v", name, k.Work(), before)
+			return
+		}
+	}
+	held := func() int64 {
+		runtime.GC()
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return int64(m.HeapAlloc)
+	}
+	var before, after runtime.MemStats
+	h0 := held()
+	runtime.ReadMemStats(&before)
+	for _, b := range bs[warm:] {
+		k.StepTimeInto(b, per)
+	}
+	runtime.ReadMemStats(&after)
+	growth := float64(held()-h0) / steps
+	allocs := float64(after.Mallocs-before.Mallocs) / steps
+	t.Logf("%s: a new mixed step lowers at most %d classes, allocates %.1f times, leaves %.0f bytes", name, most, allocs, growth)
+	if most == 0 {
+		t.Errorf("%s: no mixed step lowered a token class; the law is vacuous", name)
+	}
+	if most > maxClasses {
+		t.Errorf("%s: a mixed step lowers %d token classes, more than %d: the work grows with the layers", name, most, maxClasses)
+	}
+	if allocs > maxMixedAllocs {
+		t.Errorf("%s: a mixed step allocates %.1f times (bound %d)", name, allocs, maxMixedAllocs)
+	}
+	if growth > maxMixedGrowth {
+		t.Errorf("%s: a mixed step leaves %.0f bytes held (bound %d)", name, growth, maxMixedGrowth)
+	}
+	runtime.KeepAlive(bs)
+	runtime.KeepAlive(k)
+}
+
+// maxClasses is the most token classes a step lowers today (the drafting passes of Nemotron's MTP, 94)
+// with room; a model has 30 to 90 layers of several entries each, so a core that lowers every entry
+// passes it.
+const maxClasses = 128

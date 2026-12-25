@@ -86,7 +86,7 @@ func TestHummingSelectionIsResident(t *testing.T) {
 			if int64(in.Warps)*32*c.ctas > hmThreadsSM {
 				t.Errorf("N %d K %d M %d: %d warps x %d CTAs pass 2048 threads", g[0], g[1], m, in.Warps, c.ctas)
 			}
-			p := &hmProblem{lay: hmInt4, n: g[0], k: g[1], e: 384, shapeM: shapeMSample(m * 8), sms: 132, tiles: map[int64]float64{}}
+			p := &hmProblem{lay: hmInt4, n: g[0], k: g[1], e: 384, shapeM: shapeMSample(m * 8), sms: 132}
 			tiles := p.mTiles(c.bm) * float64(g[0]/c.bn)
 			if in.Split&mm.HummingStreamK != 0 && !c.mma && tiles >= float64(16*132*c.ctas) {
 				t.Errorf("N %d K %d M %d: stream-K over %v tiles", g[0], g[1], m, tiles)

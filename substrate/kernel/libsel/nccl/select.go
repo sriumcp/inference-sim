@@ -27,38 +27,11 @@ func invalid(format string, args ...any) error {
 // the source lines used. The short-circuits below are the same in both
 // releases (taskAppend, src/enqueue/enqueue.cc:3259,3269-3275,3282-3284@v2.31.2-1).
 func Select(in Input) (Choice, error) {
-	if err := validateCall(in); err != nil {
-		return Choice{}, err
+	ch, m, table, err := pick(in, nil)
+	if err != nil || m == nil {
+		return ch, err
 	}
-	// taskAppend: empty collectives are discarded, src/enqueue.cc:3024@v2.30.7-1.
-	if in.Bytes == 0 {
-		return Choice{Algorithm: AlgoNone, Protocol: ProtoNone, NoOp: true,
-			Citations: []string{cite("src/enqueue.cc:3023-3024")}}, nil
-	}
-	// FP8 reductions need sm_90, src/enqueue.cc:3026-3031@v2.30.7-1.
-	if in.DataType.isFP8() && in.Topology.CompCap < 90 && in.Op != AllGather && in.Op != Broadcast {
-		return Choice{}, invalid("FP8 reduction support begins with sm90 (enqueue.cc:3026-3031)")
-	}
-	// One rank: ncclLaunchOneRank, no selection, src/enqueue.cc:3039-3041@v2.30.7-1.
-	if in.NRanks == 1 {
-		return Choice{Algorithm: AlgoNone, Protocol: ProtoNone, OneRank: true,
-			Citations: []string{cite("src/enqueue.cc:3039-3041")}}, nil
-	}
-	if err := validateTopology(in.Topology); err != nil {
-		return Choice{}, err
-	}
-
-	m := tuneModel(in.Topology)
 	coll := in.Op.ncclFunc()
-	// nBytes = elementSize * ncclFuncMaxSendRecvCount, src/enqueue.cc:2126-2127,
-	// src/include/enqueue.h:39-41@v2.30.7-1.
-	nBytes := in.Bytes
-	if in.Op == AllGather || in.Op == ReduceScatter {
-		nBytes = in.Bytes * int64(in.NRanks)
-	}
-	table := m.costTable(in, coll, nBytes)
-
-	ch := Choice{Algorithm: AlgoNone, Protocol: ProtoNone}
 	for a := Algorithm(0); a < numAlgos; a++ {
 		for p := Protocol(0); p < numProtos; p++ {
 			v := table[a][p]
@@ -75,7 +48,73 @@ func Select(in Input) (Choice, error) {
 			})
 		}
 	}
+	if m.v2312 {
+		ch.Citations = citationsFor2312(ch.Algorithm, ch.Protocol, in)
+	} else {
+		ch.Citations = citationsFor(ch.Algorithm, ch.Protocol, in)
+	}
+	return ch, nil
+}
 
+// Tuner is NCCL's tuning model of one communicator (ncclTopoTuneModel), built once: Pick answers a call
+// on it as Select does, without the candidates and citations.
+type Tuner struct{ m *model }
+
+// NewTuner builds t's tuning model.
+func NewTuner(t Topology) (*Tuner, error) {
+	if err := validateTopology(t); err != nil {
+		return nil, err
+	}
+	return &Tuner{tuneModel(t)}, nil
+}
+
+// Pick is Select's choice for in, whose Topology is the tuner's, less Candidates and Citations.
+func (t *Tuner) Pick(in Input) (Choice, error) {
+	if in.Topology != t.m.t {
+		return Choice{}, invalid("a call on another communicator's tuner")
+	}
+	ch, _, _, err := pick(in, t.m)
+	ch.Citations = nil
+	return ch, err
+}
+
+// pick is Select's choice, the model (tuned, or built where nil) and the cost table it is the least of;
+// a nil model is a call NCCL makes no selection for.
+func pick(in Input, tuned *model) (ch Choice, m *model, table [numAlgos][numProtos]float32, err error) {
+	if err := validateCall(in); err != nil {
+		return Choice{}, nil, table, err
+	}
+	// taskAppend: empty collectives are discarded, src/enqueue.cc:3024@v2.30.7-1.
+	if in.Bytes == 0 {
+		return Choice{Algorithm: AlgoNone, Protocol: ProtoNone, NoOp: true,
+			Citations: []string{cite("src/enqueue.cc:3023-3024")}}, nil, table, nil
+	}
+	// FP8 reductions need sm_90, src/enqueue.cc:3026-3031@v2.30.7-1.
+	if in.DataType.isFP8() && in.Topology.CompCap < 90 && in.Op != AllGather && in.Op != Broadcast {
+		return Choice{}, nil, table, invalid("FP8 reduction support begins with sm90 (enqueue.cc:3026-3031)")
+	}
+	// One rank: ncclLaunchOneRank, no selection, src/enqueue.cc:3039-3041@v2.30.7-1.
+	if in.NRanks == 1 {
+		return Choice{Algorithm: AlgoNone, Protocol: ProtoNone, OneRank: true,
+			Citations: []string{cite("src/enqueue.cc:3039-3041")}}, nil, table, nil
+	}
+	if err := validateTopology(in.Topology); err != nil {
+		return Choice{}, nil, table, err
+	}
+
+	if m = tuned; m == nil {
+		m = tuneModel(in.Topology)
+	}
+	coll := in.Op.ncclFunc()
+	// nBytes = elementSize * ncclFuncMaxSendRecvCount, src/enqueue.cc:2126-2127,
+	// src/include/enqueue.h:39-41@v2.30.7-1.
+	nBytes := in.Bytes
+	if in.Op == AllGather || in.Op == ReduceScatter {
+		nBytes = in.Bytes * int64(in.NRanks)
+	}
+	table = m.costTable(in, coll, nBytes)
+
+	ch = Choice{Algorithm: AlgoNone, Protocol: ProtoNone}
 	var minTime float32
 	if m.v2312 {
 		ch.Algorithm, ch.Protocol, minTime = argmin2312(&table)
@@ -83,16 +122,11 @@ func Select(in Input) (Choice, error) {
 		ch.Algorithm, ch.Protocol, minTime = argmin(&table)
 	}
 	if ch.Algorithm == AlgoNone || ch.Protocol == ProtoNone { // enqueue.cc:2052-2065
-		return Choice{}, fmt.Errorf("%w for %s", ErrNoAlgorithm, in.Op)
+		return Choice{}, nil, table, fmt.Errorf("%w for %s", ErrNoAlgorithm, in.Op)
 	}
 	ch.NCCLEstimatedTimeUs = float64(minTime) // enqueue.cc:2048,2067
 	ch.NChannels, ch.NWarps = m.channelsAndWarps(ch.Algorithm, ch.Protocol, nBytes)
-	if m.v2312 {
-		ch.Citations = citationsFor2312(ch.Algorithm, ch.Protocol, in)
-	} else {
-		ch.Citations = citationsFor(ch.Algorithm, ch.Protocol, in)
-	}
-	return ch, nil
+	return ch, m, table, nil
 }
 
 // argmin ports the selection loop of topoGetAlgoInfo,

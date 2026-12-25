@@ -12,6 +12,8 @@ package deepgemm
 import (
 	"fmt"
 	"math"
+
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/memo"
 )
 
 // Config is the layout get_best_config picks: the block (BK is always 128 for fp8), the cluster
@@ -134,6 +136,23 @@ func SM90(m, n, k, sms int64) (Config, error) {
 	if m <= 0 || n <= 0 || k <= 0 || n%64 != 0 || k%BlockK != 0 || sms <= 0 || sms%2 != 0 {
 		return Config{}, fmt.Errorf("deepgemm sm90: m %d, n %d, k %d on %d SMs (n %% 64, k %% 128, even SMs)", m, n, k, sms)
 	}
+	if m > smallestM {
+		m = align(m, smallestM)
+	}
+	return choices.Get([4]int64{m, n, k, sms}, best)
+}
+
+// smallestM is the least block_m past the small-M candidates (m <= 32 adds 16 and 32). Above it every
+// candidate's block_m is a multiple, and the heuristic reads m only as ⌈m / block_m⌉, so every m of
+// one multiple of it has one configuration.
+const smallestM = 64
+
+// choices remembers SM90 by (m, n, k, sms), m rounded up as above: a weight's choices are at most a
+// step's tokens over smallestM.
+var choices memo.Shared[[4]int64, Config]
+
+func best(q [4]int64) (Config, error) {
+	m, n, k, sms := q[0], q[1], q[2], q[3]
 	var buf [3 * 5 * 12]layout
 	cs := candidates(m, k, sms, buf[:0])
 	if len(cs) == 0 {

@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 )
@@ -135,5 +137,53 @@ func TestSteadyStepWallClockBackstopOnEveryLoweredFamily(t *testing.T) {
 	}
 	for _, f := range lowerable(t) {
 		CheckSteadyWallClockBackstop(t, f.name, open(t, f))
+	}
+}
+
+// vllmMix is vLLM's steps: chunks up to the fixtures' max_num_batched_tokens beside running decoders.
+var vllmMix = Mix{Chunk: 8192, Decoders: true}
+
+// GIVEN each lowerable family WHEN random mixed steps are priced THEN each price is a function of the
+// step alone: the order, the steps between, asking twice and writing over the last step's slices
+// change no bit of it.
+func TestMixedPriceIsAFunctionOfTheStepOnEveryLoweredFamily(t *testing.T) {
+	for _, f := range lowerable(t) {
+		CheckMixedPriceIsAFunctionOfTheStep(t, f.name, open(t, f), open(t, f), vllmMix)
+	}
+}
+
+// GIVEN each lowerable family WHEN mixed steps of new token counts are priced THEN the classes
+// lowered, the allocations and the memory left behind are bounded, and asking again costs nothing.
+func TestMixedStepCostOnEveryLoweredFamily(t *testing.T) {
+	for _, f := range lowerable(t) {
+		CheckMixedStepCost(t, f.name, open(t, f), vllmMix)
+	}
+}
+
+// GIVEN clones of one kernel, which share its tables WHEN they price the same mixed steps at once
+// THEN each prices them as the kernel alone does (run under -race too).
+func TestClonesPriceMixedStepsConcurrently(t *testing.T) {
+	for _, f := range lowerable(t)[:4] {
+		k := open(t, f)
+		bounds, _ := k.DecodeBounds()
+		bs := mixedSteps(bounds, 5, 150, vllmMix)
+		got := make([][]time.Duration, 4)
+		var wg sync.WaitGroup
+		for i := range got {
+			c := k.Clone()
+			wg.Go(func() {
+				for j := range bs {
+					got[i] = append(got[i], c.StepTime(bs[(i*37+j)%len(bs)]).Overlap)
+				}
+			})
+		}
+		wg.Wait()
+		for i := range got {
+			for j := range bs {
+				if want := k.StepTime(bs[(i*37+j)%len(bs)]).Overlap; got[i][j] != want {
+					t.Fatalf("%s clone %d step %d: %v, alone %v", f.name, i, j, got[i][j], want)
+				}
+			}
+		}
 	}
 }

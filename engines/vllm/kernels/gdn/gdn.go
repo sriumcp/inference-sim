@@ -20,7 +20,7 @@ import (
 // Chooser answers the family's tagged problems and passes every other to Next.
 type Chooser struct{ Next dispatch.Chooser }
 
-var _ dispatch.Chooser = Chooser{}
+var _ dispatch.RowChooser = Chooser{}
 
 // rows are the rows the family's kernels run on.
 var rows = map[[2]string]bool{
@@ -36,11 +36,24 @@ var rows = map[[2]string]bool{
 // sets bits 8-15 (motif/csa FlagNormFused runs on the TileLang row, motifs.FlagSplitCap on FA3's,
 // motif/coll FlagNorm on the collectives', motif/moe FlagDown on the MoE rows).
 func (c Chooser) Choose(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
-	if !rows[[2]string{q.Row.Library, q.Row.Variant}] {
-		return c.Next.Choose(q, env)
+	return c.ForRow(&q.Row).Choose(q, env)
+}
+
+// ForRow is Next's chooser for a row that is not the family's (dispatch.RowChooser).
+func (c Chooser) ForRow(row *facts.Row) dispatch.Chooser {
+	next := dispatch.ForRow(c.Next, row)
+	if !rows[[2]string{row.Library, row.Variant}] {
+		return next
 	}
+	return tagged{next}
+}
+
+// tagged is the family's chooser on one of its rows.
+type tagged struct{ next dispatch.Chooser }
+
+func (c tagged) Choose(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
 	if k, ok := mgdn.KernelOf(q.Desc.Shape.Flags); ok {
 		return dispatch.NewKernelChoice(facts.Instance{Kernel: k}), nil
 	}
-	return c.Next.Choose(q, env)
+	return c.next.Choose(q, env)
 }

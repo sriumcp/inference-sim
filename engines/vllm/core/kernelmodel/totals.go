@@ -70,18 +70,18 @@ func (m *Model) totalsBatch(reqs []ReqShape, d *kernel.DecodeTotals, skipDrafts 
 
 // StepTimeOfTotals is StepTimeOfStep for a batch of reqs and the decoders d states.
 func (m *Model) StepTimeOfTotals(reqs []ReqShape, d *kernel.DecodeTotals, skipDrafts bool) int64 {
-	return max(1, ticks(m.stepOf(m.k.StepTime(m.replay.tail(m.totalsBatch(reqs, d, skipDrafts))))))
+	return max(1, ticks(m.stepOf(m.price(m.replay.tail(m.totalsBatch(reqs, d, skipDrafts))))))
 }
 
 // StepTimeClassesOfTotals is StepTimeClassesOfStep for a batch of reqs and the decoders d states.
 func (m *Model) StepTimeClassesOfTotals(reqs []ReqShape, d *kernel.DecodeTotals, skipDrafts bool) (int64, map[string]int64) {
-	e := m.k.StepTime(m.replay.tail(m.totalsBatch(reqs, d, skipDrafts)))
+	e := m.price(m.replay.tail(m.totalsBatch(reqs, d, skipDrafts)))
 	return max(1, ticks(m.stepOf(e))), ClassNanos(e)
 }
 
 // StepClassNanosOfTotals is StepClassNanosOfStep for a batch of reqs and the decoders d states.
 func (m *Model) StepClassNanosOfTotals(reqs []ReqShape, d *kernel.DecodeTotals, skipDrafts bool) map[string]int64 {
-	return ClassNanos(m.k.StepTime(m.replay.tail(m.totalsBatch(reqs, d, skipDrafts))))
+	return ClassNanos(m.price(m.replay.tail(m.totalsBatch(reqs, d, skipDrafts))))
 }
 
 // StepFLOPsOfTotals is StepFLOPsOfShapes for a batch of reqs and the decoders d states.

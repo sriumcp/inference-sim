@@ -275,7 +275,7 @@ Each amendment states what changed in the design and why. The code and its tests
 ### 2.9 Fast by construction (revision 2.7)
 
 The layered core prices every step of a run, so its per-step cost is a design rule, not an
-optimisation left to each operator. Five rules, each held by a test that fails on its violation:
+optimisation left to each operator. Six rules, each held by a test that fails on its violation:
 
 1. **Sufficient statistics.** Every L5 operator prices decoders from their sufficient
    statistics only: their count, the sum of their contexts, the longest context, and, for a context
@@ -294,16 +294,25 @@ optimisation left to each operator. Five rules, each held by a test that fails o
    operators and the declared buckets, independent of the number of decoders and of their
    contexts.
 5. **Memoized and allocation-free.** A step's token-count terms are a pure function of `op.Counts`
-   (which carries no context) and are built once per counts (`memo.Shared`, `memo.Last`); context
+   (which carries no context) and are built once per counts (a bounded table and `memo.Last`); context
    problems are priced from the totals each step into reused scratch. A steady step allocates
-   nothing.
+   nothing. A step asked again (its time, then its classes, then its stages) is answered without work.
+6. **A mixed step costs the plan's distinct problems, and each question once.** A step that processes
+   a prompt has token counts of its own, so its token terms are built anew. Four things bound that:
+   entries whose counts are always equal (`op.TokenClasser`) are lowered and priced once a step,
+   whatever the model's depth; what a row fixes (its rule, its configurations' facts, a communicator's
+   tuning model) is asked once a core; an argmin prices in full only the candidates that may win
+   (`dispatch.BoundEnv`: those a lower bound shows dearer, at this M or over its whole range of M, are
+   passed over, with ties and errors as before); and every table is bounded. None changes a
+   prediction: a bound only skips what cannot win, and sums are replayed in the plan's order.
 
 | Rule | Enforcing tests |
 |---|---|
 | 1 | `TestDecodersPriceTheSameListedOrAsTotals` (stand-ins); `TestTotalsPriceAsListedOnEveryLoweredFamily` (`internal/layeredfast`, every family `lowerForward` lowers, random batches) |
 | 2, 4 | `TestSteadyStepCostIsFlatInDecodersAndContext` (stand-ins, 64 layers) and `TestSteadyStepWorkIsFlatOnEveryLoweredFamily` (every catalog model the engine lowers, derived, not listed; SGLang: `TestSGLangSteadyStepLawsOnEveryLoweredFamily`): the work a steady step does (`layered.Work`: context visits, lowerings, problems priced, buckets summed, terms added, token-count builds) is counted at 1 to 1024 decoders and 2 to 130k context, contexts fixed, growing, and new every step, and is bounded by the plan's structure at every batch; `TestSteadyStepWallClockBackstopOnEveryLoweredFamily` times 8 x 1k against 800 x 100k interleaved with a reference workload, bound 4x (a backstop, ratios only) |
 | 3 | `TestEveryLowererPricesDecodersFromTotals` (every type under `substrate/kernel/layered` declaring `DecodeBounds`, found by reading the source), `TestOperatorsThatCannotPriceTotalsAreRefused`, `TestEveryLoweredFamilyPricesDecodersFromTotals`, `TestEveryLoweredArchitectureHasALowerableFamily` (a lowered architecture fails until a catalog model of it opens), `TestEveryCatalogGraphLowersOrIsRefusedWithAReason` (every catalog graph lowers or carries its typed refusal), `TestEveryBatchFieldReachesExactlyTheKeysThatReadIt` (verify-width fields refused) |
-| 5 | `TestSteadyStepsAreMemoizedAndAllocationFree` (one token-count build over 500 growing steps; zero allocations), `TestASteadyStepAllocatesNothing`, `TestSteadyStepAllocatesNothingOnEveryLoweredFamily` |
+| 5 | `TestSteadyStepsAreMemoizedAndAllocationFree` (one token-count build over 500 growing steps; zero allocations), `TestASteadyStepAllocatesNothing`, `TestSteadyStepAllocatesNothingOnEveryLoweredFamily`, `TestAStepAskedAgainCostsNothingAndNeverAnswersForAnother` |
+| 6 | `TestMixedPriceIsAFunctionOfTheStepOnEveryLoweredFamily` (random mixed steps priced to the bit whatever came before, asked twice, slices reused), `TestMixedStepCostOnEveryLoweredFamily` (classes lowered, allocations and memory held, bounded), `TestClonesPriceMixedStepsConcurrently`, the same laws in `TestSGLangSteadyStepLawsOnEveryLoweredFamily`; `TestMixedStepWorkIsFlatInDecoders`; for the bounds, `TestABoundedArgminChoosesAsAFullOne`, `TestPriceBoundsHoldAtEveryMOfARange` |
 
 Each test is mutation-checked: a per-decoder walk in the core, a bypassed step memo, a per-step
 allocation, an off-by-one fold of a listed decode, a Lowerer declaring false, a dropped refusal

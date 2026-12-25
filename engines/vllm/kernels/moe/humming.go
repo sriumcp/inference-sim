@@ -75,7 +75,8 @@ type hmConfig struct {
 type hmProblem struct {
 	lay                  hmLayer
 	n, k, e, shapeM, sms int64
-	tiles                map[int64]float64 // expected Σ_e ⌈c_e/b⌉, uniform routing, by b
+	tiles                []float64 // expected Σ_e ⌈c_e/b⌉, uniform routing, by b/8 (0: not asked)
+	above                []float64 // dirichletAbove, once asked
 }
 
 // blocksM is estimate_num_blocks_m (B:458-471): ⌈E[Σ_e ⌈c_e/b⌉]⌉.
@@ -83,12 +84,17 @@ func (p *hmProblem) blocksM(b int64) int64 { return int64(math.Ceil(p.mTiles(b))
 
 // mTiles is E[Σ_e ⌈c_e/b⌉] under uniform routing of shapeM rows over e experts.
 func (p *hmProblem) mTiles(b int64) float64 {
-	if v, ok := p.tiles[b]; ok {
-		return v
+	for int64(len(p.tiles)) <= b/8 {
+		p.tiles = append(p.tiles, 0)
 	}
-	v := mm.Routing{T: p.shapeM, E: p.e, K: 1}.Tiles(b)
-	p.tiles[b] = v
-	return v
+	if b%8 != 0 {
+		return mm.Routing{T: p.shapeM, E: p.e, K: 1}.Tiles(b)
+	}
+	v := &p.tiles[b/8]
+	if *v == 0 {
+		*v = mm.Routing{T: p.shapeM, E: p.e, K: 1}.Tiles(b)
+	}
+	return *v
 }
 
 // shapeMSample is get_shape_m_sample (B:473-483) on sm_90 with experts.
@@ -596,39 +602,84 @@ func (p *hmProblem) overlap() (*hmConfig, error) {
 }
 
 // fullTiles16 is E[Σ_e ⌊c_e/16⌋] under uniform routing (SP:531-532): each count Binomial(T, 1/E).
+//
+// FIXME: it is 0 where the first count above the mean is under 16, though the expectation is not (the
+// sum this replaced stopped at its first zero term past the mean). The predictions scored so far rest
+// on that value, so correcting it is a change of predictions, to be made and scored as one.
 func (p *hmProblem) fullTiles16() float64 {
-	pr := 1 / float64(p.e)
-	lp, lq := math.Log(pr), math.Log1p(-pr)
-	t := p.shapeM
-	l, s, mean := float64(t)*lq, 0.0, float64(t)*pr
-	for c := int64(1); c <= t; c++ {
-		l += math.Log(float64(t-c+1)) - math.Log(float64(c)) + lp - lq
-		v := math.Exp(l) * float64(c/16)
-		if float64(c) > mean && s+v == s {
-			break
-		}
-		s += v
+	if p.e > 1 && int64(float64(p.shapeM)*(1/float64(p.e)))+1 < 16 {
+		return 0
+	}
+	above, s := p.evenAbove(), 0.0
+	for c := 16 - 1; c < len(above); c += 16 { // ⌊c/16⌋ is the multiples of 16, from 16, up to c
+		s += above[c]
 	}
 	return float64(p.e) * s
 }
 
+// evenAbove is P(c_e > c), c from 0, for a count Binomial(T, 1/E), to where it changes no sum: the
+// chances run by their ratios outwards from the likeliest count, so none starts from one too small for
+// a float.
+func (p *hmProblem) evenAbove() []float64 {
+	t := p.shapeM
+	if p.e <= 1 {
+		above := make([]float64, t) // every row is the one expert's
+		for i := range above {
+			above[i] = 1
+		}
+		return above
+	}
+	pr := 1 / float64(p.e)
+	odds := pr / (1 - pr)
+	mode := min(int64(float64(t+1)*pr), t)
+	at := func(c int64) float64 { return float64(t-c) / float64(c+1) * odds } // P(c+1)/P(c)
+	chance := make([]float64, mode+1, 2*mode+64)
+	chance[mode] = 1
+	for c := mode; c > 0; c-- {
+		chance[c-1] = chance[c] / at(c-1)
+	}
+	for c := mode; c < t && 1+float64(t-c)*chance[c] != 1; c++ {
+		chance = append(chance, chance[c]*at(c))
+	}
+	// chance[c] becomes the sum of those above c, from the smallest up.
+	sum := 0.0
+	for c := len(chance) - 1; c >= 0; c-- {
+		chance[c], sum = sum, sum+chance[c]
+	}
+	for c := range chance {
+		chance[c] /= sum
+	}
+	return chance
+}
+
 // dirichletTiles is E[Σ_e ⌈c_e/b⌉] where expert probabilities are Dirichlet(1,…,1) (gamma shape
-// 1/cv² with cv 1, B:428-438): each count is beta-binomial(T, 1, E−1), P(0) = (E−1)/(T+E−1),
-// P(c+1)/P(c) = (T−c)/(T−c+E−2).
+// 1/cv² with cv 1, B:428-438): each count is beta-binomial(T, 1, E−1). ⌈c/b⌉ is the multiples of b
+// (0 among them) below c, so the sum is E·Σ_j P(c > j·b).
 func (p *hmProblem) dirichletTiles(b int64) float64 {
-	t, e1, e2 := float64(p.shapeM), float64(p.e-1), float64(p.e-2)
-	pc := e1 / (t + e1)
-	e := float64(p.e)
+	if p.above == nil {
+		p.above = p.dirichletAbove()
+	}
 	s := 0.0
+	for c := int64(0); c < int64(len(p.above)); c += b {
+		s += p.above[c]
+	}
+	return float64(p.e) * s
+}
+
+// dirichletAbove is P(c_e > c) for c from 0 until it changes no sum of dirichletTiles: P(c_e > 0) is
+// T/(T+E−1), and each next row's factor (T−c)/(T−c+E−1).
+func (p *hmProblem) dirichletAbove() []float64 {
+	t, e1 := float64(p.shapeM), float64(p.e-1)
+	above := make([]float64, 0, min(p.shapeM, 48*(p.shapeM/p.e+1))) // each T/E rows divide what is left by e
+	pc := 1.0
 	for c := int64(0); c < p.shapeM; c++ {
-		pc *= (t - float64(c)) / (t - float64(c) + e2)
-		v := pc * float64((c+b)/b) // ⌈(c+1)/b⌉
-		if float64(c) > t/e && s+v == s {
+		pc *= (t - float64(c)) / (t - float64(c) + e1)
+		above = append(above, pc)
+		if above[0]+float64(p.shapeM-c)*pc == above[0] {
 			break
 		}
-		s += v
 	}
-	return e * s
+	return above
 }
 
 // smallM is select_sm90_small_m_schedule (SP:159-247) for an indexed layer, applied where
@@ -873,6 +924,7 @@ func HummingSelect(shapeM, n, k, e, sms int64) (facts.Instance, error) {
 // applies (S90:174, 279-283). Then fit_sm90_tile and the compact config (a WNA16 layer's only,
 // SP:430-432).
 func HummingSelectLayer(l hmLayer, shapeM, n, k, e, sms int64) (facts.Instance, error) {
+	shapeM = shapeMSample(shapeM) // all the selection reads of the rows, so all the memo is keyed by
 	key := hmKey{l, [5]int64{shapeM, n, k, e, sms}}
 	hmMu.Lock()
 	if v, ok := hmMemo[key]; ok {
@@ -880,7 +932,7 @@ func HummingSelectLayer(l hmLayer, shapeM, n, k, e, sms int64) (facts.Instance, 
 		return v, nil
 	}
 	hmMu.Unlock()
-	p := &hmProblem{lay: l, n: n, k: k, e: e, shapeM: shapeMSample(shapeM), sms: sms, tiles: map[int64]float64{}}
+	p := &hmProblem{lay: l, n: n, k: k, e: e, shapeM: shapeM, sms: sms}
 	var c hmConfig
 	if l.a8 {
 		if n%64 != 0 {

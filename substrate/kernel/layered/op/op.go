@@ -93,6 +93,13 @@ type ContextKeyer interface {
 	ContextKey(l *plan.LoweredLayer, s *Shape) (ContextKey, bool)
 }
 
+// TokenClasser is an optional Lowerer: two entries of equal TokenClass have equal Counts at every
+// step, problem for problem, so the core lowers and prices a class once a step whatever the plan's
+// depth. Without it every entry is a class of its own.
+type TokenClasser interface {
+	TokenClass(l *plan.LoweredLayer) int
+}
+
 // Problem is one problem a layer runs: its kernel_impls row (an index into Lowerer.Rows), its
 // descriptor (the dispatch and token-price key), what it reads of the contexts (context problems
 // only), and the device stream it runs on (streams of one model layer overlap: the composer's

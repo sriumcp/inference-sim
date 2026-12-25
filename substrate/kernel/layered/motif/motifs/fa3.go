@@ -8,6 +8,7 @@ package motifs
 
 import (
 	"fmt"
+	"math/bits"
 
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
@@ -190,23 +191,30 @@ func tileIters(sq, sk, g, BM, BN int64, pack, causal bool, wl int64) (mb, sum, m
 		r = sq * g
 	}
 	mb = Cdiv(r, BM)
-	nfull := Cdiv(sk, BN)
+	n, q := divisorOf(BN), divisorOf(g)
+	nfull := n.ceil(sk)
+	if !causal && wl < 0 { // every m-block reads every KV block
+		if mb <= 0 {
+			return mb, 0, 0
+		}
+		return mb, mb * max(nfull, 0), max(nfull, 0)
+	}
 	for i := int64(0); i < mb; i++ {
 		qlo, qhi := i*BM, min((i+1)*BM, r)-1
 		if pack {
-			qlo, qhi = qlo/g, qhi/g
+			qlo, qhi = q.floor(qlo), q.floor(qhi)
 		}
 		nmax := nfull
 		switch {
 		case wl >= 0 && !TokenWindow: // round 3: a block-aligned start
-			nmax = min(nfull, floorDiv(qhi+sk-sq, BN)+1) - max(0, floorDiv(qlo+sk-sq-wl, BN))
+			nmax = min(nfull, n.floor(qhi+sk-sq)+1) - max(0, n.floor(qlo+sk-sq-wl))
 		case wl >= 0:
 			// the window starts at the exact token n_offset, not at a block boundary
 			// (vllm-flash-attn 8bfb5666 hopper/block.h:24-35)
 			skl := sk - max(0, qlo+sk-sq-wl)
-			nmax = min(Cdiv(skl, BN), Cdiv(qhi+1+skl-sq, BN))
+			nmax = min(n.ceil(skl), n.ceil(qhi+1+skl-sq))
 		case causal:
-			nmax = min(nfull, floorDiv(qhi+sk-sq, BN)+1)
+			nmax = min(nfull, n.floor(qhi+sk-sq)+1)
 		}
 		it := max(nmax, 0)
 		sum += it
@@ -214,6 +222,27 @@ func tileIters(sq, sk, g, BM, BN int64, pack, causal bool, wl int64) (mb, sum, m
 	}
 	return mb, sum, mx
 }
+
+// divisor divides by d, by a shift where d is a power of two (a kernel's block sizes are).
+type divisor struct {
+	d     int64
+	shift uint8
+	pow2  bool
+}
+
+func divisorOf(d int64) divisor {
+	return divisor{d: d, shift: uint8(bits.TrailingZeros64(uint64(d))), pow2: d > 0 && d&(d-1) == 0}
+}
+
+// floor is the floor of a / d, ceil its ceiling.
+func (v divisor) floor(a int64) int64 {
+	if v.pow2 {
+		return a >> (v.shift & 63)
+	}
+	return floorDiv(a, v.d)
+}
+
+func (v divisor) ceil(a int64) int64 { return v.floor(a + v.d - 1) }
 
 func floorDiv(a, b int64) int64 {
 	q := a / b

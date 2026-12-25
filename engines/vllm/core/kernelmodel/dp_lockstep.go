@@ -97,7 +97,7 @@ func (m *Model) StepTimesAcrossDPOfStep(ranks [][]ReqShape, skipDrafts bool) []i
 	kbs := m.lockstepBatches(ranks, nil, skipDrafts)
 	out := make([]int64, len(ranks))
 	for i := range kbs {
-		out[i] = max(1, ticks(m.stepOf(m.k.StepTime(kbs[i]))))
+		out[i] = max(1, ticks(m.stepOf(m.price(kbs[i]))))
 	}
 	return out
 }
@@ -107,7 +107,7 @@ func (m *Model) StepClassNanosAcrossDPOfStep(ranks [][]ReqShape, skipDrafts bool
 	kbs := m.lockstepBatches(ranks, nil, skipDrafts)
 	out := make([]map[string]int64, len(ranks))
 	for i := range kbs {
-		out[i] = ClassNanos(m.k.StepTime(kbs[i]))
+		out[i] = ClassNanos(m.price(kbs[i]))
 	}
 	return out
 }
@@ -118,7 +118,7 @@ func (m *Model) StepTimesClassesAcrossDPOfStep(ranks [][]ReqShape, skipDrafts bo
 	times := make([]int64, len(ranks))
 	classes := make([]map[string]int64, len(ranks))
 	for i := range kbs {
-		e := m.k.StepTime(kbs[i])
+		e := m.price(kbs[i])
 		times[i] = max(1, ticks(m.stepOf(e)))
 		classes[i] = ClassNanos(e)
 	}
@@ -214,7 +214,7 @@ func (m *Model) StepTimesAcrossDPOfTotals(ranks [][]ReqShape, totals []*kernel.D
 	kbs := m.lockstepBatches(ranks, totals, skipDrafts)
 	out := make([]int64, len(ranks))
 	for i := range kbs {
-		out[i] = max(1, ticks(m.stepOf(m.k.StepTime(kbs[i]))))
+		out[i] = max(1, ticks(m.stepOf(m.price(kbs[i]))))
 	}
 	return out
 }
@@ -226,7 +226,7 @@ func (m *Model) StepTimesClassesAcrossDPOfTotals(ranks [][]ReqShape, totals []*k
 	times := make([]int64, len(ranks))
 	classes := make([]map[string]int64, len(ranks))
 	for i := range kbs {
-		e := m.k.StepTime(kbs[i])
+		e := m.price(kbs[i])
 		times[i] = max(1, ticks(m.stepOf(e)))
 		classes[i] = ClassNanos(e)
 	}
@@ -239,7 +239,7 @@ func (m *Model) StepClassNanosAcrossDPOfTotals(ranks [][]ReqShape, totals []*ker
 	kbs := m.lockstepBatches(ranks, totals, skipDrafts)
 	out := make([]map[string]int64, len(ranks))
 	for i := range kbs {
-		out[i] = ClassNanos(m.k.StepTime(kbs[i]))
+		out[i] = ClassNanos(m.price(kbs[i]))
 	}
 	return out
 }
