@@ -21,6 +21,10 @@ var engineResolution = map[string]bool{
 	"max_cudagraph_capture_size": true, "modality": true,
 }
 
+// leftOut names the assumptions that record a catalog value this core does not read, on purpose:
+// nothing is missing from the registry.
+var leftOut = map[string]bool{"expert_use": true}
+
 // pricedEverywhere builds every catalog model on every catalog chip at one standard layout and
 // returns, for each value the kernel supplied itself because the registry carries no entry for
 // it, the chips it did so on (design SUB-7, VAL-2, VAL-8). A name is the coefficient or
@@ -67,7 +71,7 @@ func pricedEverywhere(t *testing.T) (built int, coefficient, engine map[string]m
 			}
 			built++
 			for _, o := range k.Provenance() {
-				if o.Set != KernelAssumptionSet {
+				if o.Set != KernelAssumptionSet || leftOut[o.Name] {
 					continue
 				}
 				into := coefficient

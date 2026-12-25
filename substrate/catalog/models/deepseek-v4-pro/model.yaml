@@ -8,3 +8,9 @@ licence:
   id: MIT
   evidence: https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro/raw/b5968e9190ef611bbf34a7229255be88a0e937c1/README.md
 drafters: [speculator]
+expert_use:
+  routing_spread: 0.327
+  weights: deepseek-ai/DeepSeek-V4-Pro@unrecorded
+  text: 16 continuations of consecutive-token prompts, the benchmark client's kind of prompt, written by gpt-oss-20b
+  tokens: 2560
+  date: 2026-12-24

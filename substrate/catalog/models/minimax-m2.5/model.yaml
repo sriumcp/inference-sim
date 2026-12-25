@@ -10,3 +10,9 @@ licence:
 tokenizer:
   path: tokenizer.json
   sha256: 757622126525aeeb131756849d93298070ff3f0319c455ec8c5bb0f6b1cebbe8
+expert_use:
+  routing_spread: 0.47
+  weights: MiniMaxAI/MiniMax-M2.5@unrecorded
+  text: 16 continuations of consecutive-token prompts, the benchmark client's kind of prompt, written by gpt-oss-20b
+  tokens: 2560
+  date: 2026-12-24

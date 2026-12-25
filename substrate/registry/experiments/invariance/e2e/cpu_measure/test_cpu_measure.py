@@ -2,16 +2,21 @@
 Needs torch, transformers, safetensors, tokenizers. Run: python -m pytest test_cpu_measure.py"""
 import json
 import os
+import shutil
 
 import numpy as np
 import pytest
+import yaml
 
 torch = pytest.importorskip('torch')
 pytest.importorskip('transformers')
 save_file = pytest.importorskip('safetensors.torch').save_file
 
 import accept_rate
+import draft_curve
+import eagle3
 import expert_use
+import record
 from linear8 import Linear8, library
 from weights import Source
 
@@ -35,7 +40,7 @@ def write_model(folder, tensors, config):
 VOCABULARY = 96
 
 
-def dense_model(folder, seed=0):
+def dense_model(folder, seed=0, own=.4, mix=.15):
     """A small decoder with a draft layer that mostly passes its token on, as the decoder does, so that some drafts are accepted and
     some are not. The draft layer's attention is strong enough for its guesses to depend on what its cache holds."""
     c = dict(hidden_size=64, num_attention_heads=4, num_key_value_heads=2, head_dim=16, num_hidden_layers=2, intermediate_size=128, rms_norm_eps=1e-5,
@@ -46,11 +51,11 @@ def dense_model(folder, seed=0):
     for p, small in (('model.layers.0.', .1), ('model.layers.1.', .1), ('model.mtp_layers.0.', .1)):
         t |= {p + f'self_attn.{n}_proj.weight': r(64 if n == 'q' else 32, 64, scale=small) for n in 'qkv'}
         t |= {p + f'self_attn.{n}_proj.bias': r(64 if n == 'q' else 32, scale=small) for n in 'qkv'}
-        t |= {p + 'self_attn.o_proj.weight': r(64, 64, scale=.4 if 'mtp' in p else small), p + 'mlp.down_proj.weight': r(64, 128, scale=small)}
+        t |= {p + 'self_attn.o_proj.weight': r(64, 64, scale=own if 'mtp' in p else small), p + 'mlp.down_proj.weight': r(64, 128, scale=small)}
         t |= {p + f'mlp.{n}_proj.weight': r(128, 64, scale=small) for n in ('gate', 'up')}
         t |= {p + n + '.weight': torch.ones(64) for n in ('input_layernorm', 'post_attention_layernorm')}
     t |= {f'model.mtp_layers.0.{n}_layernorm.weight': torch.ones(64) for n in ('hidden', 'token', 'final')}
-    t['model.mtp_layers.0.input_proj.weight'] = torch.cat([torch.zeros(64, 64), torch.eye(64)], 1) + r(64, 128, scale=.15)
+    t['model.mtp_layers.0.input_proj.weight'] = torch.cat([torch.zeros(64, 64), torch.eye(64)], 1) + r(64, 128, scale=mix)
     return write_model(folder, t, c)
 
 
@@ -136,6 +141,100 @@ def test_eight_bit_kernel_is_close_to_the_exact_product(rows):
     assert (Linear8(weight)(x) - exact).norm() < .02 * exact.norm()
 
 
+# --- accept rate at every draft length ------------------------------------------------------------------------------------------------
+
+
+def speculate(model, prompt, tokens, draft):
+    """A server in slow motion: drafts one token at a time from scratch, checks them one by one, and returns the text and the tokens that
+    each step advanced by. The draft layer sees the states of verified tokens and its own earlier steps."""
+    text, moved = list(prompt), []
+    whole = lambda t: model.main(torch.tensor(t), torch.arange(len(t)), torch.zeros(len(t), dtype=torch.long))[1]
+    model.allocate(1, len(prompt) + tokens + draft + 2)
+    text.append(int(model.top(whole(text)[-1:])[0]))
+    while len(text) < len(prompt) + tokens:
+        state = whole(text[:-1])
+        read, states = list(text), torch.cat([torch.zeros(1, 64), state])
+        for _ in range(draft):
+            where, zero = torch.arange(len(read)), torch.zeros(len(read), dtype=torch.long)
+            out = model.draft(torch.tensor(read), states, where, zero)
+            read.append(int(model.top(out[-1:])[0]))
+            states = torch.cat([states, out[-1:]])
+        kept = 0
+        while kept < draft and int(model.top(whole(text)[-1:])[0]) == read[len(text)]:
+            text.append(read[len(text)])
+            kept += 1
+        text.append(int(model.top(whole(text)[-1:])[0]))
+        moved.append(kept + 1)
+    return text[len(prompt):], moved
+
+
+@pytest.mark.parametrize('draft', [1, 3])
+def test_replay_counts_the_steps_of_a_real_run(tmp_path, draft):
+    model = accept_rate.Model(dense_model(tmp_path, own=.1, mix=.05), exact=True)
+    moves = []
+    for prompt in prompts():
+        answer, moved = speculate(model, prompt, 40, draft)
+        ids = torch.tensor(prompt + answer)
+        model.allocate(1, len(ids) + 8)
+        state = model.main(ids, torch.arange(len(ids)), torch.zeros(len(ids), dtype=torch.long))[1]
+        accept, _, own = draft_curve.replay(model.draft_steps(state), state[None], model.scores, ids[None], [len(prompt)], draft)
+        assert own['share_of_text_the_model_would_write'] == 1
+        at, replayed = len(prompt), []
+        while at + draft < len(ids):
+            kept = int(np.cumprod(accept[0, at]).sum())
+            replayed.append(kept + 1)
+            at += kept + 1
+        assert replayed == moved[:len(replayed)] and len(replayed) >= len(moved) - draft - 1
+        tokens, steps = draft_curve.walk(accept[0], len(prompt), draft)
+        assert (tokens, steps) == (sum(replayed), len(replayed))
+        moves += moved
+    assert min(moves) == 1 and max(moves) == draft + 1, 'the test needs drafts that fail at once and drafts that succeed'
+
+
+def test_expected_walk_is_the_mean_of_drawn_walks():
+    rng = np.random.default_rng(0)
+    accept = rng.random((60, 4))
+    tokens = steps = 0
+    for _ in range(4000):
+        at = 5
+        while at <= 60 - 4 - 1:
+            kept = 0
+            while kept < 4 and rng.random() < accept[at, kept]:
+                kept += 1
+            tokens, steps, at = tokens + kept + 1, steps + 1, at + kept + 1
+    want = draft_curve.walk(accept, 5, 4)
+    assert (tokens / 4000, steps / 4000) == pytest.approx(want, rel=.01)
+
+
+@pytest.mark.parametrize('chance', [0., 1.])
+def test_tokens_per_step_at_the_limits(chance):
+    found = draft_curve.curve([np.full((100, 8), chance)] * 3, [10] * 3)
+    assert [p['tokens_per_step'] for p in found] == pytest.approx([1 + chance * k for k in range(1, 9)])
+
+
+def test_a_longer_draft_never_advances_less():
+    rng = np.random.default_rng(1)
+    chain = [np.repeat(rng.random((400, 1)) * .3 + .6, 8, 1) for _ in range(6)]
+    found = [p['tokens_per_step'] for p in draft_curve.curve(chain, [0] * 6)]
+    assert all(b >= a - .02 for a, b in zip(found, found[1:]))
+
+
+def test_sampled_drafts_are_accepted_at_the_overlap_of_the_two_distributions():
+    """The chance min(1, q/p) of a text drawn from p averages to the sum of min(p, q)."""
+    g = torch.Generator().manual_seed(0)
+    unembed, state, other = torch.randn(12, 8, generator=g), torch.randn(1, 1, 8, generator=g), torch.randn(1, 1, 8, generator=g)
+    unembed = unembed.bfloat16()
+    p, q = [(z[0, 0] @ unembed.float().T).softmax(-1) for z in (state, other)]
+    n = 40000
+    ids = torch.cat([torch.zeros(n, 2, dtype=torch.long), torch.multinomial(p, n, True, generator=g)[:, None]], 1)
+    step = lambda tokens, depth: other.expand(n, 3, 8)
+    greedy, sampled, _ = draft_curve.replay(step, state.expand(n, 3, 8), unembed, ids, [1] * n, 1)
+    assert sampled[:, 1, 0].mean() == pytest.approx(float(torch.minimum(p, q).sum()), abs=.01)
+    assert greedy[:, 1, 0].mean() == pytest.approx(float(p[q.argmax()]), abs=.01)
+
+
+
+
 # --- expert use ------------------------------------------------------------------------------------------------------------------
 
 EXPERTS, PICKED = 32, 4
@@ -202,7 +301,7 @@ def test_expert_use_takes_the_shortcut_and_the_accept_rate_uses_every_expert(tmp
     assert [t['keep'] for t in result['tracks']] == [.9]
     result, _ = expert_use.measure(Source(None, folder), texts(), [24] * 6, accept_rate=True)
     assert [t['keep'] for t in result['tracks']] == [1]
-    assert 0 <= result['accept_rate']['rate'] <= 1 and result['accept_rate']['tokens'] == 6 * 24
+    assert result['accept_rate']['built-in']['tokens'] == 6 * 24
 
 
 def test_a_stopped_run_resumes_to_the_same_result(tmp_path):
@@ -221,6 +320,58 @@ def test_a_stopped_run_resumes_to_the_same_result(tmp_path):
     layers = []
     got, _ = expert_use.measure(Source(None, folder), texts(), [24] * 6, save=save, report=lambda n, _: layers.append(n))
     assert layers == [3, 4] and got == want
+
+
+def test_every_start_at_once_equals_one_start_alone(tmp_path):
+    """The draft from start s must not notice the rest of the text: cutting the text after what it reads changes nothing."""
+    folder, _ = expert_model(tmp_path)
+    ids = texts(2, 24)
+
+    def drafts(ids, depth):
+        run = expert_use.Pass(Source(None, folder), ids, [None], half_precision=False)
+        run.run()
+        step = run.draft_steps(run.final_state())
+        return [step(draft_curve.ahead(ids, d - 1), d) for d in range(1, depth + 1)]
+    whole = drafts(ids, 4)
+    for s in (3, 9, 15):
+        short = drafts(ids[:, :s + 4], 4)
+        for d in range(4):
+            assert torch.allclose(short[d][:, s], whole[d][:, s], atol=1e-4)
+    other = ids.clone()
+    other[:, 12] = (other[:, 12] + 1) % 128
+    changed = drafts(other, 4)
+    for d in range(4):  # start s has read the tokens up to s + d
+        assert torch.allclose(changed[d][:, :12 - d], whole[d][:, :12 - d], atol=1e-4) and not torch.allclose(changed[d][:, 12 - d], whole[d][:, 12 - d], atol=1e-4)
+
+
+def test_a_separate_drafter_reads_the_asked_states_and_only_the_past(tmp_path):
+    folder, model = expert_model(tmp_path / 'model')
+    g = torch.Generator().manual_seed(4)
+    r = lambda *s: torch.randn(*s, generator=g) * .3
+    t = {'fc.weight': r(32, 96), 'norm.weight': torch.ones(32), 'lm_head.weight': r(128, 32), 'embed_tokens.weight': r(128, 32)}
+    t |= {f'fc_norm.{i}.weight': torch.ones(32) for i in range(3)} | {f'layers.0.{n}.weight': torch.ones(32) for n in ('hidden_norm', 'input_layernorm', 'post_attention_layernorm')}
+    t |= {f'layers.0.self_attn.{n}_proj.weight': r(32 if n == 'q' else 16, 64) for n in 'qkv'} | {'layers.0.self_attn.o_proj.weight': r(32, 32)}
+    t |= {f'layers.0.mlp.{n}_proj.weight': r(64, 32) for n in ('gate', 'up')} | {'layers.0.mlp.down_proj.weight': r(32, 64)}
+    c = dict(hidden_size=32, num_attention_heads=4, num_key_value_heads=2, num_hidden_layers=1, rms_norm_eps=1e-6, rope_theta=10000., fc_norm=True, norm_output=True,
+             eagle_aux_hidden_state_layer_ids=[1, 2, 3])
+    drafter = Source(None, write_model(tmp_path / 'drafter', t, c))
+    ids = texts(2, 24)
+    result, run = expert_use.measure(Source(None, folder), ids, [6] * 2, accept_rate=True, half_precision=False, drafters=[drafter])
+    assert set(result['accept_rate']) == {'built-in', 'drafter'}
+    inner = model(ids, output_hidden_states=True).hidden_states
+    for i in (1, 2, 3):
+        assert torch.allclose(run.kept[i], inner[i], atol=1e-2 * inner[i].abs().max().item())
+    states = [run.kept[i] for i in (1, 2, 3)]
+
+    def drafts(ids, states):
+        step = eagle3.steps(eagle3.Drafter(drafter, exact=True), None, states, ids)
+        return [step(draft_curve.ahead(ids, d - 1), d) for d in range(1, 5)]
+    whole = drafts(ids, states)
+    for s in (3, 9, 15):
+        short = drafts(ids[:, :s + 4], [z[:, :s + 4] for z in states])
+        for d in range(4):
+            assert torch.allclose(short[d][:, s], whole[d][:, s], atol=1e-4)
+    assert not torch.allclose(drafts(ids, states[::-1])[0], whole[0], atol=1e-2)
 
 
 def test_heaviest_experts_hold_the_asked_share():
@@ -283,15 +434,109 @@ def test_one_command_measures_both_kinds_of_model(tmp_path):
         rng = np.random.default_rng(3)
         line = lambda k: ' '.join(f'w{i}' for i in rng.integers(1, n, k))
         path = os.path.join(folder, 'texts.jsonl')
-        open(path, 'w').write(''.join(json.dumps(dict(prompt=line(k), answer=line(180))) + '\n' for k in (200, 220, 240)))
+        open(path, 'w').write(''.join(json.dumps(dict(prompt=line(k), answer=line(300 if n == 128 else 5))) + '\n' for k in (100, 120, 140)))
         return path
     small, large = str(tmp_path / 'small'), expert_model(tmp_path / 'large')[0]
     dense_model(small)
-    ask = lambda what, folder, n: measure.run(Namespace(what=what, repo=None, folder=folder, texts=words(folder, n), full_precision=False), what)
+    ask = lambda what, folder, n: measure.run(Namespace(what=what, repo=None, folder=folder, texts=words(folder, n), full_precision=False, drafter=[], length=360 if what == 'accept-rate' else 240), what)
     alone = ask('accept-rate', small, VOCABULARY)
     assert 1 <= alone['tokens_per_step'] <= 2 and alone['answers'] == 3
     assert set(ask('expert-use', large, 128)) >= {'tracks', 'gigabytes_read'}
     both = ask('accept-rate', large, 128)
-    assert 0 <= both['accept_rate']['rate'] <= 1 and both['tracks'][0]['spread'] > 0
+    assert len(both['accept_rate']['built-in']['greedy_drafts']) == 8 and both['tracks'][0]['spread'] > 0
     with pytest.raises(AssertionError):
         ask('expert-use', small, VOCABULARY)
+
+
+# --- record.py: a measurement goes into the catalog and the registry
+
+
+@pytest.fixture
+def small_substrate(tmp_path):
+    """The parts of the repository that record.py reads, with three real models."""
+    real, copy = record.SUBSTRATE, str(tmp_path / 'substrate')
+    for part in ('catalog/scripts', 'registry/scripts', *(f'catalog/models/{m}' for m in ('glm-5', 'glm-5-nvfp4', 'gpt-oss-120b'))):
+        shutil.copytree(os.path.join(real, part), os.path.join(copy, part))
+    os.makedirs(os.path.join(copy, 'registry/acceptance'))
+    return copy
+
+
+def measured(folder, own_text=True, spread=.5):
+    curve = [dict(draft_tokens=k, tokens_per_step=1 + sum(.8 ** i for i in range(1, k + 1)), interval_95=[1., 2.], accepted_up_to=[.8 ** i for i in range(1, k + 1)])
+             for k in range(1, 9)]
+    path = os.path.join(folder, 'result.json')
+    json.dump(dict(tracks=[dict(spread=spread)], answer_tokens=1234, texts_sha256='0' * 64, weights=dict(model=dict(repo='nvidia/GLM-5-NVFP4', revision='a' * 40)),
+                   accept_rate={'built-in': dict(greedy_drafts=curve, sampled_drafts=curve, texts=3, tokens=1234, median_loss=.1,
+                                                 share_of_text_the_model_would_write=.9, own_text=own_text)}), open(path, 'w'))
+    return path
+
+
+def record_glm(substrate, result, *more):
+    record.main(['--result', result, '--model', 'glm-5-nvfp4', '--also', 'glm-5', '--text-source', 'some/texts', '--thinking', 'on', '--category', 'coding',
+                 '--date', '2026-12-25', '--substrate', substrate, *more])
+
+
+def tree(folder):
+    return {os.path.join(d, f): open(os.path.join(d, f), 'rb').read() for d, _, files in os.walk(folder) for f in files if '__pycache__' not in d}
+
+
+def spreads(graph):
+    if isinstance(graph, list):
+        return [s for g in graph for s in spreads(g)]
+    if not isinstance(graph, dict):
+        return []
+    return ([graph.get('routing_spread')] if graph.get('op') == 'GroupedGEMM' and not graph.get('shared') else []) + [s for g in graph.values() for s in spreads(g)]
+
+
+def test_a_recorded_measurement_reaches_every_entry_of_the_model_and_no_other(small_substrate, tmp_path):
+    before = tree(small_substrate)
+    record_glm(small_substrate, measured(tmp_path))
+    after = tree(small_substrate)
+    changed = {os.path.relpath(p, small_substrate) for p in after if after[p] != before.get(p)}
+    assert changed == {'registry/acceptance/cpu-replay.yaml', 'registry/inputs/cpu_measured/glm-5-nvfp4.json',
+                       *(f'catalog/models/{m}/{f}.yaml' for m in ('glm-5', 'glm-5-nvfp4') for f in ('graph', 'model'))}
+    for m in ('glm-5', 'glm-5-nvfp4'):
+        folder = os.path.join(small_substrate, 'catalog/models', m)
+        card = yaml.safe_load(open(folder + '/model.yaml'))
+        assert set(spreads(yaml.safe_load(open(folder + '/graph.yaml')))) == {card['expert_use']['routing_spread']} == {.5}
+        old = yaml.safe_load(before[folder + '/model.yaml'])
+        assert {k: v for k, v in card.items() if k != 'expert_use'} == {k: v for k, v in old.items() if k != 'expert_use'}
+    profiles = yaml.safe_load(open(os.path.join(small_substrate, 'registry/acceptance/cpu-replay.yaml')))['profiles']
+    assert [(p['model'], p['num_spec_tokens'], p['method']) for p in profiles] == [(m, k, how) for m, how in (('glm-5-nvfp4', 'measured'), ('glm-5', 'transferred')) for k in range(1, 9)]
+    assert all(abs(1 + sum(p['per_position_rates']) - p['acceptance_length']) < 1e-9 for p in profiles)
+
+
+def test_recording_twice_changes_nothing(small_substrate, tmp_path):
+    record_glm(small_substrate, measured(tmp_path))
+    once = tree(small_substrate)
+    record_glm(small_substrate, measured(tmp_path))
+    assert tree(small_substrate) == once
+
+
+def test_text_of_another_model_is_refused_and_nothing_is_written(small_substrate, tmp_path):
+    before = tree(small_substrate)
+    with pytest.raises(AssertionError, match="not the model's own"):
+        record_glm(small_substrate, measured(tmp_path, own_text=False))
+    assert tree(small_substrate) == before
+
+
+def test_a_published_accept_rate_wins(small_substrate, tmp_path):
+    published = os.path.join(small_substrate, 'registry/acceptance/published.yaml')
+    yaml.safe_dump(dict(profiles=[dict(model='glm-5')]), open(published, 'w'))
+    record_glm(small_substrate, measured(tmp_path))
+    made = yaml.safe_load(open(os.path.join(small_substrate, 'registry/acceptance/cpu-replay.yaml')))
+    assert {p['model'] for p in made['profiles']} == {'glm-5-nvfp4'} and any('glm-5.' in c for c in made['caveats'])
+
+
+def test_sampled_drafts_are_recorded_only_for_text_known_to_be_sampled(small_substrate, tmp_path):
+    samplers = lambda: {p['draft_sampler'] for p in yaml.safe_load(open(os.path.join(small_substrate, 'registry/acceptance/cpu-replay.yaml')))['profiles']}
+    for more, want in (([], {'greedy'}), (['--temperature', '0'], {'greedy'}), (['--temperature', '0.6'], {'greedy', 'probabilistic'})):
+        record_glm(small_substrate, measured(tmp_path), *more)
+        assert samplers() == want
+
+
+def test_a_curve_sums_its_accepted_shares():
+    rng = np.random.default_rng(0)
+    accept, start = [rng.random((60, 8)) for _ in range(3)], [5, 9, 14]
+    for p in draft_curve.curve(accept, start, draws=10):
+        assert p['tokens_per_step'] == pytest.approx(1 + sum(p['accepted_up_to'])) and p['accepted_up_to'] == sorted(p['accepted_up_to'], reverse=True)

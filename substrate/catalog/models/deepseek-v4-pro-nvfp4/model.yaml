@@ -10,3 +10,9 @@ licence:
 config:
   sha256: 05e9f7d612bb89a9eef2e973af50d5d99e747668a76f398a13eed0d9b155ce09
 drafters: [speculator]
+expert_use:
+  routing_spread: 0.327
+  weights: deepseek-ai/DeepSeek-V4-Pro@unrecorded
+  text: 16 continuations of consecutive-token prompts, the benchmark client's kind of prompt, written by gpt-oss-20b
+  tokens: 2560
+  date: 2026-12-24

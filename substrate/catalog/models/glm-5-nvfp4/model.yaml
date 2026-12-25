@@ -581,3 +581,9 @@ headers:
     sha256: 4a8545b01d1916e57c4cb8444a6f2de0b377599f325fe893a1f479400bad125a
   - path: model-00282-of-00282.safetensors
     sha256: f3d37e4b583d52a58bf13310e7f9671564c29b35808fa4776c6ebbdc63596a2b
+expert_use:
+  routing_spread: 0.68
+  weights: nvidia/GLM-5-NVFP4@unrecorded
+  text: 16 continuations of consecutive-token prompts, the benchmark client's kind of prompt, written by gpt-oss-20b
+  tokens: 2560
+  date: 2026-12-24

@@ -14,6 +14,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/routertable"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/routing"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/workload"
+	"github.com/inference-sim/inference-sim/substrate/validate/dataset"
 )
 
 // The readers below return documents shared by every caller of one Data. They are read
@@ -273,4 +274,10 @@ func (d *Data) LayeredSets() []*coefficient.Set {
 		out = append(out, d.registry.Layered[name])
 	}
 	return out
+}
+
+// Unmeasured lists the models of this data that lack a measurement of onboarding: how unevenly
+// they use their experts, or how many drafted tokens they accept.
+func (d *Data) Unmeasured() []dataset.Unmeasured {
+	return dataset.FindUnmeasured(d.catalog, d.registry)
 }

@@ -12500,6 +12500,35 @@ def graph_source_sha256(graph_yaml: Path) -> str | None:
     return (g.get("derived_from") or {}).get("sha256")
 
 
+def state_expert_use(graph: dict[str, Any], card: dict[str, Any]) -> dict[str, Any]:
+    """Copy model.yaml's measured expert use to every routed-expert node, draft layers included.
+
+    How unevenly a model picks its experts is a fact of its weights and the text that no vendor
+    file states, so model.yaml declares it with its evidence and the graph only repeats it."""
+    use = card.get("expert_use")
+    spread = use["routing_spread"] if use else None
+    routed = 0
+
+    def visit(x: Any) -> None:
+        nonlocal routed
+        for v in x if isinstance(x, list) else list(x.values()) if isinstance(x, dict) else ():
+            visit(v)
+        if isinstance(x, dict) and x.get("op") == "GroupedGEMM" and not x.get("shared"):
+            routed += 1
+            # In place and beside top_k: layer kinds may share one node object.
+            fields = [(k, v) for k, v in x.items() if k != "routing_spread"]
+            x.clear()
+            for k, v in fields:
+                x[k] = v
+                if k == "top_k" and spread is not None:
+                    x["routing_spread"] = spread
+
+    visit(graph)
+    if spread is not None and not routed:
+        raise DeriveError(f"{graph.get('name')}: model.yaml states expert_use, but the graph routes no experts")
+    return graph
+
+
 def dump(graph: dict[str, Any]) -> str:
     """Render a graph deterministically, so a re-derivation diffs cleanly."""
     return yaml.safe_dump(graph, sort_keys=False, default_flow_style=False, width=100)
@@ -12641,6 +12670,11 @@ def main() -> int:
             if (entry / "model.yaml").is_file() else None
         if card_path:
             graph["derived_from"]["path"] = card_path
+        try:
+            graph = state_expert_use(graph, card)
+        except DeriveError as exc:
+            failed.append(str(exc))
+            continue
         text = dump(graph)
         out = entry / "graph.yaml"
         if args.check:

@@ -15,21 +15,53 @@ import urllib3
 from linear8 import nvfp4_to_half
 
 HUB = 'https://huggingface.co/'
-TYPES = {'BF16': torch.bfloat16, 'F32': torch.float32, 'F16': torch.float16, 'F8_E4M3': torch.float8_e4m3fn, 'U8': torch.uint8, 'I64': torch.int64}
+TYPES = {'BF16': torch.bfloat16, 'F32': torch.float32, 'F16': torch.float16, 'F8_E4M3': torch.float8_e4m3fn, 'U8': torch.uint8, 'I64': torch.int64,
+         'I8': torch.uint8, 'F8_E8M0': torch.uint8}
 NEAR = 1 << 18  # tensors closer than this in a file share one request
 PART = 1 << 25  # longer requests are split into parts of this size
 PATIENCE = 2.5  # seconds before a slow request is sent a second time
 
 
+def prepare_folder(repository, folder, files=('config.json', 'tokenizer.json', 'tokenizer_config.json', 'model.safetensors.index.json')):
+    """Fetches what Source needs beside the weights, at the repository's current revision, and returns that revision. A folder that already
+    holds a model keeps its revision."""
+    os.makedirs(folder, exist_ok=True)
+    note = os.path.join(folder, 'revision.json')
+    if os.path.exists(note):
+        kept = json.load(open(note))
+        assert kept['repository'] == repository, f'{folder} holds {kept["repository"]}'
+        return kept['revision']
+    answer = requests.get(f'{HUB}api/models/{repository}', timeout=60)
+    answer.raise_for_status()
+    about = answer.json()
+    there = {f['rfilename'] for f in about['siblings']}
+    for name in files:
+        if name in there:
+            got = requests.get(f'{HUB}{repository}/resolve/{about["sha"]}/{name}', timeout=600)
+            got.raise_for_status()
+            with open(os.path.join(folder, name), 'wb') as f:
+                f.write(got.content)
+    if 'model.safetensors.index.json' not in there:  # one file, no index: its header names the tensors
+        url = f'{HUB}{repository}/resolve/{about["sha"]}/model.safetensors'
+        size = struct.unpack('<Q', requests.get(url, headers={'Range': 'bytes=0-7'}, timeout=60).content)[0]
+        header = json.loads(requests.get(url, headers={'Range': f'bytes=8-{7 + size}'}, timeout=60).content)
+        with open(os.path.join(folder, 'model.safetensors.index.json'), 'w') as f:
+            json.dump(dict(weight_map={k: 'model.safetensors' for k in header if k != '__metadata__'}), f)
+    with open(note, 'w') as f:
+        json.dump(dict(repository=repository, revision=about['sha']), f)
+    return about['sha']
+
+
 class Source:
     """Byte ranges of the files of a repository (or of a local folder). Counts the bytes it hands out."""
 
-    def __init__(self, repository, folder):
+    def __init__(self, repository, folder, revision=None):
         """repository: a hub name, or None to read local files. folder: holds config.json, tokenizer.json and the index."""
-        self.repository, self.folder, self.bytes = repository, folder, 0
+        self.repository, self.folder, self.revision, self.bytes = repository, folder, revision, 0
         self.lock, self.locks, self.address = threading.Lock(), {}, {}
         self.parts, self.local = cf.ThreadPoolExecutor(64), threading.local()
         self.where = json.load(open(os.path.join(folder, 'model.safetensors.index.json')))['weight_map']
+        self.settings = json.load(open(os.path.join(folder, 'config.json')))
         self.headers = {}
         with cf.ThreadPoolExecutor(8) as pool:
             for name, value in zip(files := sorted(set(self.where.values())), pool.map(self.read_header, files)):
@@ -52,7 +84,7 @@ class Source:
             lock = self.locks.setdefault(name, threading.Lock())
         with lock:
             if renew or name not in self.address or time.time() - self.address[name][1] > 1800:
-                url = f'{HUB}{self.repository}/resolve/main/{name}'
+                url = f'{HUB}{self.repository}/resolve/{self.revision or 'main'}/{name}'
                 answer = self.session().get(url, headers={'Range': 'bytes=0-0'}, timeout=60, allow_redirects=False)
                 answer.raise_for_status()
                 self.address[name] = urllib.parse.urljoin(url, answer.headers.get('Location', url)), time.time()
@@ -133,11 +165,14 @@ PAIRS = torch.stack([torch.stack([FP4[b & 15], FP4[b >> 4]]) for b in range(256)
 def dense(tensors, name):
     """A published matrix, quantized or not, as 32-bit values."""
     w = tensors[name + '.weight']
+    if name + '.scale' in tensors and w.dtype == torch.uint8:  # DeepSeek's 4-bit format: one exponent per 32 values
+        rows, columns = w.shape
+        return (PAIRS[w.int()].view(rows, -1, 32) * torch.exp2(tensors[name + '.scale'].float() - 127)[:, :, None]).view(rows, 2 * columns)
     if w.dtype == torch.uint8:  # NVFP4: 4-bit values, one scale per 16 of them, one per matrix
         rows, columns = w.shape
         scale = tensors[name + '.weight_scale'].float() * tensors[name + '.weight_scale_2'].float()
         return (PAIRS[w.int()].view(rows, -1, 16) * scale[:, :, None]).view(rows, 2 * columns)
-    scale = tensors.get(name + '.weight_scale_inv', tensors.get(name + '.weight_scale'))
+    scale = next((tensors[name + n] for n in ('.weight_scale_inv', '.weight_scale', '.scale') if name + n in tensors), None)
     if scale is None:
         return w.float()
     scale = torch.exp2(scale.float() - 127) if scale.dtype == torch.uint8 else scale.float()  # MXFP8 stores the exponent only
@@ -149,6 +184,8 @@ def dense(tensors, name):
 def half(tensors, name):
     """The same matrix as 16-bit values and one factor kept apart; much faster than dense() on 4-bit weights."""
     w = tensors[name + '.weight']
+    if name + '.scale' in tensors and w.dtype == torch.uint8:
+        return nvfp4_to_half(w, torch.exp2(tensors[name + '.scale'].float() - 127).bfloat16().repeat_interleave(2, 1)), 1.0
     if w.dtype != torch.uint8 or tensors[name + '.weight_scale_2'].numel() > 1:
         return dense(tensors, name).bfloat16(), 1.0
     return nvfp4_to_half(w, tensors[name + '.weight_scale'].bfloat16()), tensors[name + '.weight_scale_2'].item()

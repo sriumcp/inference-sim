@@ -216,6 +216,10 @@ type Provenance struct {
 	Benchmark string `yaml:"benchmark,omitempty"`
 	// Prompts is how many prompts the measurement covered. Zero means unstated.
 	Prompts int `yaml:"prompts,omitempty"`
+	// Weights is the checkpoint, as repository@revision, for a value measured by replaying the
+	// model's own text through the published weights on a CPU. No engine and no chip took part, so
+	// such a value states neither Hardware nor EngineImage, and Sampling only if the text's is known.
+	Weights string `yaml:"weights,omitempty"`
 	// Hardware is the catalog chip the value was measured on.
 	Hardware string `yaml:"hardware,omitempty"`
 	// Date is the day the source was published or measured, YYYY-MM-DD. A lookup that borrows

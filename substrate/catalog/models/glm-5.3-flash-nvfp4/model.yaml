@@ -8,3 +8,9 @@ licence:
   id: MIT
   evidence: https://huggingface.co/nvidia/GLM-5.3-Flash-NVFP4/raw/1d00738646cbb0c6d0a9eb403dac5f366f1473a7/README.md
 drafters: [speculator]
+expert_use:
+  routing_spread: 0.663
+  weights: zai-org/GLM-5.3-Flash@unrecorded
+  text: 16 continuations of consecutive-token prompts, the benchmark client's kind of prompt, written by gpt-oss-20b
+  tokens: 2560
+  date: 2026-12-24

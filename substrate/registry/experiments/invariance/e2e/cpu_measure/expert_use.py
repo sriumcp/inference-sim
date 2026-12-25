@@ -17,8 +17,11 @@ from math import lgamma
 
 import numpy as np
 import torch
-from transformers import AutoConfig
+from transformers import AutoConfig, DynamicCache
 
+import draft_curve
+import eagle3
+from draft_curve import depth_mask
 from weights import Source, dense, half
 
 SIDE = ('_proj.k_scale', '_proj.v_scale', 'input_scale')  # scales of the cache and of activations, not of weights
@@ -63,8 +66,10 @@ def keep_heaviest(picked, weight, experts, share):
 class Pass:
     """One pass over the layers. shares: one track per entry, None for all experts; tracks run side by side on shared downloads."""
 
-    def __init__(self, source, ids, shares, half_precision=True):
+    def __init__(self, source, ids, shares, half_precision=True, keep_states=()):
+        """keep_states: layers whose incoming state is kept, for a drafter that reads inner states."""
         self.source, self.ids, self.shares, self.half_precision = source, ids, shares, half_precision
+        self.kept, self.on_disk = {i: None for i in keep_states}, None
         config = AutoConfig.from_pretrained(source.folder)
         self.config = c = getattr(config, 'text_config', config)
         c._attn_implementation = 'sdpa'
@@ -85,9 +90,9 @@ class Pass:
         self.positions = torch.arange(self.length)[None].expand(self.rows, -1)
         self.rotary = None
         if not self.streams:
-            multimodal = own('TextRotaryEmbedding')
-            rotary = (multimodal or own('RotaryEmbedding'))[0](config=c)
-            self.rotary = rotary(self.state, self.positions[None].expand(3, -1, -1) if multimodal else self.positions)
+            self.multimodal = own('TextRotaryEmbedding')
+            self.make_rotary = (self.multimodal or own('RotaryEmbedding'))[0](config=c)
+            self.rotary = self.make_rotary(self.state, self.positions[None].expand(3, -1, -1) if self.multimodal else self.positions)
         self.mask = torch.full((self.length, self.length), float('-inf')).triu(1)[None, None]
         self.index_mask = None
         if getattr(c, 'index_topk', 0) or getattr(c, 'index_topk_blocks', 0):  # indexed attention has its own mask
@@ -102,11 +107,21 @@ class Pass:
 
     def activation(self, gate, up):
         limit, kind = getattr(self.config, 'swiglu_limit', None), self.config.model_type
-        if limit and kind.startswith(('minimax_m3', 'glm5_next')):
+        if limit and kind.startswith(('minimax_m3', 'glm5_next', 'deepseek_v4')):
             gate, up = gate.clamp(max=limit), up.clamp(-limit, limit)
         if limit and kind.startswith('minimax_m3'):
             return (up + 1.0) * gate * torch.sigmoid(gate * self.config.swiglu_alpha)
         return torch.nn.functional.silu(gate) * up
+
+    def expert(self, e, names):
+        if self.on_disk is None:
+            return self.source.get(names)
+        path = os.path.join(self.on_disk, f'{e}.pt')
+        if not os.path.exists(path):
+            os.makedirs(self.on_disk, exist_ok=True)
+            torch.save(self.source.get(names), path + '.new')
+            os.replace(path + '.new', path)
+        return torch.load(path)
 
     def run_experts(self, index, prefix, h, picked, weight):
         """Stands in for a layer's experts: records the picks, chooses each track's experts, then fetches and applies them."""
@@ -142,7 +157,7 @@ class Pass:
         while todo or waiting:
             while todo and len(waiting) < IN_MEMORY:
                 e = todo.pop(0)
-                f = self.fetching.submit(self.source.get, keys[e])
+                f = self.fetching.submit(self.expert, e, keys[e])
                 expert_of[f] = e
                 waiting.add(f)
             finished, waiting = cf.wait(waiting, return_when=cf.FIRST_COMPLETED)
@@ -154,22 +169,23 @@ class Pass:
         torch.set_num_threads(threads)
         return out.to(h.dtype)
 
-    def read_ahead(self, index):
+    def read_ahead(self, prefix):
         """Starts to fetch what a layer needs beside its experts."""
-        prefix = f'{self.prefix}layers.{index}.'
         names = [k for k in self.source.where if k.startswith(prefix) and '.experts.' not in k and not k.endswith(SIDE) and not any(d in k for d in DRAFT)]
         return names, [self.fetching.submit(self.source.get, [k]) for k in names]
 
-    def layer(self, index, state):
-        """Runs one published layer on a state. A draft layer (index == number of layers) is a decoder layer of the last kind."""
-        c, prefix = self.config, f'{self.prefix}layers.{index}.'
-        kind = min(index, c.num_hidden_layers - 1)
-        names, parts = self.ahead.pop(index, None) or self.read_ahead(index)
+    def load(self, index, prefix=None):
+        """One published layer, ready to run. A draft layer has its own prefix and is a decoder layer of the last kind with attention."""
+        c, draft = self.config, prefix is not None
+        prefix = prefix or f'{self.prefix}layers.{index}.'
+        kinds = getattr(c, 'layer_types', None) or ['']
+        kind = max(i for i, k in enumerate(kinds) if k != 'linear_attention') if draft and len(kinds) > 1 else min(index, c.num_hidden_layers - 1)
+        names, parts = self.ahead.pop(index, None) or self.read_ahead(prefix)
         raw = {}
         for part in parts:
             raw |= part.result()
-        if f'{self.prefix}layers.{index + 1}.input_layernorm.weight' in self.source.where:
-            self.ahead[index + 1] = self.read_ahead(index + 1)  # arrives while this layer runs
+        if not draft and index + 1 < c.num_hidden_layers:
+            self.ahead[index + 1] = self.read_ahead(f'{self.prefix}layers.{index + 1}.')  # arrives while this layer runs
         with torch.device('meta'):
             layer = self.layer_class(c, kind)
         stems = {k[:-len('.weight')] for k in names if k.endswith('.weight')}
@@ -190,17 +206,22 @@ class Pass:
         assert not result.missing_keys and not result.unexpected_keys, result
         left = [n for n, b in layer.named_buffers() if b.is_meta]
         assert not left, left
-        del tensors
-        layer.eval()
+        return layer.eval(), kind
+
+    def layer(self, index, state):
+        c = self.config
+        layer, kind = self.load(index)
         linear = getattr(layer, 'block_type', '') == 'linear_attention'
         if linear:  # the reference recurrence keeps a state per chunk; only a few texts at a time fit in memory
-            whole = layer.self_attn.forward
+            mixer = layer.linear_attn if hasattr(layer, 'linear_attn') else layer.self_attn
+            whole = mixer.forward
+            chunk = dict(chunk_size=8) if 'chunk_size' in whole.__code__.co_varnames else {}
 
             def few(hidden_states, **k):
                 part = lambda v, i: v[i:i + 4] if torch.is_tensor(v) and v.dim() and len(v) == self.rows else v
-                out = [whole(hidden_states=hidden_states[i:i + 4], chunk_size=8, **{n: part(v, i) for n, v in k.items()}) for i in range(0, self.rows, 4)]
+                out = [whole(hidden_states=hidden_states[i:i + 4], **chunk, **{n: part(v, i) for n, v in k.items()}) for i in range(0, self.rows, 4)]
                 return (torch.cat([v[0] for v in out]), *[None] * (len(out[0]) - 1)) if isinstance(out[0], tuple) else torch.cat(out)
-            layer.self_attn.forward = few
+            mixer.forward = few
         extra = dict(prev_topk_indices=self.previous) if 'prev_topk_indices' in layer.forward.__code__.co_varnames else {}
         indexed = self.index_mask is not None and c.layer_types[kind] == 'indexed_attention'
         mask = None if linear else self.index_mask if indexed else self.mask
@@ -216,7 +237,12 @@ class Pass:
             old = torch.load(save)
             assert old['shares'] == self.shares and torch.equal(old['ids'], self.ids), 'the saved state belongs to another run'
             self.state, self.picks, self.done, self.previous, self.fetched = old['state'], old['picks'].numpy(), old['done'], old['previous'], old['fetched']
+            self.kept = {i: torch.load(f'{save}.enters{i}') if i < self.done else None for i in self.kept}
         while self.done < self.config.num_hidden_layers:
+            if self.done in self.kept:
+                self.kept[self.done] = self.state
+                if save:
+                    torch.save(self.state, f'{save}.enters{self.done}')
             self.state = self.layer(self.done, self.state)
             self.done += 1
             if save:
@@ -229,6 +255,13 @@ class Pass:
     def norm(self, x, name):
         return x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.config.rms_norm_eps) * self.source.get([name])[name].float()
 
+    def embedding(self):
+        name = self.prefix + 'embed_tokens.weight'
+        return self.source.get([name])[name]
+
+    def has_draft_layer(self):
+        return any(k.startswith(('mtp.fc', f'{self.prefix}layers.{self.config.num_hidden_layers}.')) for k in self.source.where)
+
     def final_state(self):
         return self.norm(self.state.mean(2) if self.streams else self.state, self.prefix + 'norm.weight')
 
@@ -236,15 +269,48 @@ class Pass:
         name = next((k for k in self.source.where if k.endswith('lm_head.weight')), self.prefix + 'embed_tokens.weight')
         return self.source.get([name])[name].bfloat16()
 
-    def draft_state(self, final):
-        """The draft layer at position i reads token i and the model's state at i-1; its output guesses token i+1."""
-        q, embed = f'{self.prefix}layers.{self.config.num_hidden_layers}.', self.prefix + 'embed_tokens.weight'
-        token = self.source.get([embed])[embed][self.ids].float().repeat(len(self.shares), 1, 1)
-        token[:, 0] = 0
+    def draft_steps(self, final):
+        """step(tokens, depth) for draft_curve.replay, with the model's built-in draft layer. At depth 1 the layer reads a token and the
+        model's state before it; at depth d, the d-1 further tokens and its own last output (vLLM c1d9eef4: deepseek_mtp.py, qwen3_5_mtp.py)."""
+        assert self.shares == [None] and not self.streams, 'the accept rate needs every expert'
+        c, embed = self.config, self.prefix + 'embed_tokens.weight'
+        if any(k.startswith('mtp.fc') for k in self.source.where):
+            prefix, embed_norm, state_norm, join, last_norm = 'mtp.layers.0.', 'mtp.pre_fc_norm_embedding', 'mtp.pre_fc_norm_hidden', 'mtp.fc', 'mtp.norm'
+        else:
+            prefix = f'{self.prefix}layers.{c.num_hidden_layers}.'
+            embed_norm, state_norm, join, last_norm = prefix + 'enorm', prefix + 'hnorm', prefix + 'eh_proj', prefix + 'shared_head.norm'
+        self.on_disk = os.path.join(self.source.folder, 'draft_experts')  # every step uses the same experts
+        layer, _ = self.load(c.num_hidden_layers, prefix)
+        table = self.source.get([embed])[embed]
+        project = dense(self.source.get([k for k in self.source.where if k.startswith(join + '.')]), join).T
+        cache, module = DynamicCache(), importlib.import_module(type(layer).__module__)
         before = torch.cat([torch.zeros_like(final[:, :1]), final[:, :-1]], 1)
-        joined = torch.cat([self.norm(token, q + 'enorm.weight'), self.norm(before, q + 'hnorm.weight')], -1)
-        project = self.source.get([k for k in self.source.where if k.startswith(q + 'eh_proj')])
-        return self.norm(self.layer(self.config.num_hidden_layers, joined @ dense(project, q + 'eh_proj').T), q + 'shared_head.norm.weight')
+        memory = dict(state=before)
+        indexed = hasattr(getattr(layer, 'self_attn', None), 'indexer')
+
+        def step(tokens, depth):
+            token = table[tokens].float()
+            if depth == 1:
+                token[:, 0] = 0
+            x = torch.cat([self.norm(token, embed_norm + '.weight'), self.norm(memory['state'], state_norm + '.weight')], -1) @ project
+            positions = self.positions + depth - 1
+            mask = torch.zeros(self.length, self.length * depth).masked_fill(~depth_mask(self.length, depth), float('-inf'))[None, None]
+            if indexed:  # these texts are shorter than the number of tokens the index keeps, so attention sees them all
+                assert self.length + depth <= c.index_topk
+                layer.self_attn.indexer = NoIndex()
+                module.build_attention_mask_from_topk = lambda *_, **__: mask
+            rotary = self.make_rotary(self.state, positions[None].expand(3, -1, -1) if self.multimodal else positions)
+            with torch.autocast('cpu', torch.bfloat16, enabled=self.half_precision):
+                out = layer(x, position_embeddings=rotary, attention_mask=mask, position_ids=positions, cache=cache)
+            out = self.norm((out[0] if isinstance(out, tuple) else out).float(), last_norm + '.weight')
+            memory['state'] = out
+            return out
+        return step
+
+
+class NoIndex(torch.nn.Module):
+    def forward(self, *_, **__):
+        return None
 
 
 def release_memory():
@@ -252,15 +318,6 @@ def release_memory():
         ctypes.CDLL('libc.so.6').malloc_trim(0)
     except (OSError, AttributeError):
         pass
-
-
-def best_token(state, unembed, step=16384):
-    """The token with the largest score and that score; the scores are computed in 32 bits, a block of tokens at a time."""
-    best = None
-    for i in range(0, len(unembed), step):
-        value, token = (state @ unembed[i:i + step].float().T).max(-1)
-        best = (value, token + i) if best is None else (torch.maximum(best[0], value), torch.where(value > best[0], token + i, best[1]))
-    return best[1]
 
 
 SIZES = [4, 8, 16, 32, 64, 128, 256]  # tokens in a step
@@ -286,12 +343,19 @@ def fit_spread(distinct, experts, k):
     return float(min(grid, key=lambda a: sum(abs(np.log(expected_experts(a, n, experts, k) / v)) for n, v in distinct.items())))
 
 
-def read_texts(path, tokenizer, length=320, answer=160):
-    """The last `length` tokens of prompt + answer for each text, with at most `answer` tokens of answer, and where the answer starts."""
+def read_texts(path, tokenizer, length=320, answer=160, whole_prompt=False):
+    """Token ids of prompt + answer, all of one length, and where each answer starts. Expert use takes the last `length` tokens with at most
+    `answer` tokens of answer. The accept rate needs the model's own words in their own context: the whole prompt, then the answer from its
+    first token on, cut at `length`."""
     ids, start = [], []
     for line in open(path):
         text = json.loads(line)
         p, a = (tokenizer.encode(text[n], add_special_tokens=False).ids for n in ('prompt', 'answer'))
+        if whole_prompt:
+            assert len(p) + len(a) >= length and len(p) <= length // 2, 'a prompt is longer than half the length, or a text is shorter than it'
+            ids.append((p + a)[:length])
+            start.append(len(p))
+            continue
         a = a[:answer]
         assert len(p) + len(a) >= length and len(a) > 1, 'a text is shorter than --length'
         ids.append((p + a)[-length:])
@@ -299,32 +363,44 @@ def read_texts(path, tokenizer, length=320, answer=160):
     return torch.tensor(ids), start
 
 
-def measure(source, ids, start, accept_rate=False, shares=None, half_precision=True, save=None, report=lambda *_: None):
-    """shares is for validation only: it runs several tracks side by side, None standing for every expert."""
+def measure(source, ids, start, accept_rate=False, shares=None, half_precision=True, save=None, report=lambda *_: None, drafters=()):
+    """drafters: Sources of separate draft models; the built-in draft layer is used if the model has one. shares is for validation only: it
+    runs several tracks side by side, None standing for every expert."""
     shares = shares or [None if accept_rate else KEEP]
-    run = Pass(source, ids, shares, half_precision)
+    kind = Pass
+    if json.load(open(os.path.join(source.folder, 'config.json'))).get('model_type') == 'deepseek_v4':
+        from deepseek_v4 import Pass as kind
+    drafters = {os.path.basename(d.folder): eagle3.Drafter(d) for d in drafters}
+    layers = AutoConfig.from_pretrained(source.folder)
+    layers = getattr(layers, 'text_config', layers).num_hidden_layers
+    reads = {n: eagle3.layers_read(d.config, layers) for n, d in drafters.items()}
+    run = kind(source, ids, shares, half_precision, sorted({i for r in reads.values() for i in r}))
     run.run(save, report)
     experts = getattr(run.config, 'num_local_experts', None) or getattr(run.config, 'num_experts', None) or run.config.n_routed_experts
     k, tracks = run.config.num_experts_per_tok, []
     used = [layer for layer in range(run.config.num_hidden_layers) if run.picks[layer].min() >= 0]
+    fetched = np.array(run.fetched)
     for t, share in enumerate(shares):
         distinct = distinct_experts(run.picks[used][:, t * run.texts:(t + 1) * run.texts], start)
         tracks.append(dict(keep=share or 1.0, spread=fit_spread(distinct, experts, k), distinct_experts={n: float(v) for n, v in distinct.items()},
-                           even_use={n: experts * (1 - (1 - k / experts) ** n) for n in distinct}, share_of_experts_fetched=float(np.mean(run.fetched, 0)[t] / experts)))
-    result = dict(tracks=tracks)
+                           even_use={n: experts * (1 - (1 - k / experts) ** n) for n in distinct}, share_of_experts_fetched=float(fetched.mean(0)[t] / experts)))
+    result = dict(tracks=tracks, answer_tokens=int(run.texts * run.length - sum(start)))
     final, unembed = run.final_state(), run.unembed()
-    answers = [slice(s - 1, run.length - 1) for s in start] * len(shares)
-    ids = ids.repeat(len(shares), 1)
-    loss = [torch.nn.functional.cross_entropy((final[i, s] @ unembed.float().T), ids[i, s.start + 1:], reduction='none') for i, s in enumerate(answers)]
+    where = torch.arange(run.length - 1)[None] >= torch.as_tensor(start)[:, None] - 1
     for t, track in enumerate(tracks):  # near zero where the model would write the text itself: the check of the whole forward pass
-        track['median_loss'] = float(torch.cat(loss[t * run.texts:(t + 1) * run.texts]).median())
+        _, chance = draft_curve.score(final[t * run.texts:(t + 1) * run.texts, :-1][where], unembed, ids[:, 1:][where])
+        track['median_loss'] = float(-chance.median())
     if accept_rate:
-        choice = best_token(final[:run.texts], unembed)
-        guess = best_token(run.draft_state(final)[:run.texts], unembed)
-        accepted = [(choice[i, s] == guess[i, s]).float() for i, s in enumerate(answers[:run.texts])]
-        by_text = np.array([a.mean().item() for a in accepted])
-        own = torch.cat([choice[i, s] == ids[i, s.start + 1:] for i, s in enumerate(answers[:run.texts])]).float().mean()
-        result['accept_rate'] = dict(rate=float(torch.cat(accepted).mean()), standard_error=float(by_text.std() / len(by_text) ** .5), tokens=sum(map(len, accepted)),
-                                     share_of_text_the_model_would_write=float(own))
+        result['accept_rate'], ways = {}, {n: lambda d=d: (eagle3.steps(d, run.embedding(), [run.kept[i] for i in reads[n]], ids),
+                                                          unembed if d.unembed is None else d.unembed) for n, d in drafters.items()}
+        if run.has_draft_layer():
+            ways['built-in'] = lambda: (run.draft_steps(final), unembed)
+        assert ways, 'the model has no draft layer of its own and no drafter was given'
+        for name, way in ways.items():
+            step, scores = way()
+            greedy, sampled, own = draft_curve.replay(step, final, unembed, ids, start, draft_unembed=scores)
+            result['accept_rate'][name] = draft_curve.summary(greedy, sampled, own, start)
+            report(name, None)
+            if save:
+                np.savez_compressed(f'{save}.{name}.npz', greedy=greedy, sampled=sampled, start=start)
     return result, run
-

@@ -575,6 +575,7 @@ func construct(in Inputs) (*Kernel, error) {
 	k.noteWorldSharded()
 	k.noteRowShardedSampling()
 	k.adoptRouting(in.Routing, k.totalExperts > 0)
+	k.noteUniformExperts(in)
 	if err := k.liftTiers(coeffs, in); err != nil {
 		return nil, err
 	}
@@ -2979,6 +2980,24 @@ func refusalOf(c *resolve.Coefficients, name string) string {
 
 // routingImbalance names the assumption adoptRouting records where it fills in the busiest rank's load.
 const routingImbalance = "routing_imbalance"
+
+// noteUniformExperts records that this core takes every routed expert as equally likely although the
+// catalog holds the model's measured expert use (model.Identity.ExpertUse). The layered core reads
+// it; this core's coefficients were fitted on whole steps under uniform use and hold its error
+// (inference-sim#3205), so it states the value it leaves out rather than dropping it in silence.
+func (k *Kernel) noteUniformExperts(in Inputs) {
+	if in.Deployment != nil && in.Deployment.PricingCore() == deployment.PricingLayered {
+		return
+	}
+	spread := 0.0
+	for i := range k.plan.Layers {
+		spread = math.Max(spread, k.plan.Layers[i].RoutingSpread)
+	}
+	if spread > 0 {
+		k.assume("expert_use", "uniform", fmt.Sprintf("the catalog's measured expert use (routing_spread %g) is not used: "+
+			"this core's coefficients were fitted with every expert equally likely (inference-sim#3205)", spread))
+	}
+}
 
 // adoptRouting takes the run's cross-rank routing imbalance. moe_routing_imbalance_median
 // above is a different quantity: one rank's grouped-GEMM slowdown when ITS OWN experts are

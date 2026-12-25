@@ -154,6 +154,9 @@ func (pr Profile) validateEvidence(p *validate.Problems, at string) {
 	pr.Provenance.validate(p, at+".provenance", pr.Method == vocab.MethodMeasured)
 }
 
+// weightsPattern is a checkpoint at a pinned revision, such as org/name@<40 hex digits>.
+var weightsPattern = regexp.MustCompile(`^[^@\s]+/[^@\s]+@[0-9a-f]{40}$`)
+
 // sha256Pattern is a SHA-256 digest as hex.
 var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
@@ -176,7 +179,15 @@ func (v Provenance) validate(p *validate.Problems, at string, measured bool) {
 		}
 	}
 	// A measurement is reusable only as far as what it was measured under is known.
-	if measured {
+	switch {
+	case v.Weights != "":
+		if !weightsPattern.MatchString(v.Weights) {
+			p.Field(at+".weights", "%q is not repository@revision with a 40-digit revision", v.Weights)
+		}
+		if v.Hardware != "" || v.EngineImage != "" {
+			p.Field(at+".weights", "a replay of the weights ran on no chip and no engine; leave out hardware and engine_image")
+		}
+	case measured:
 		if v.Hardware == "" {
 			p.Field(at+".hardware", "required for a measured profile: reuse on other hardware is recorded against it")
 		}
