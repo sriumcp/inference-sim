@@ -120,8 +120,9 @@ var acceptedFields = map[string][]any{
 	"attention_backend": {nil, "flashinfer", "fa3", "dsa", "dsv4", "trtllm_mla", "trtllm_mha", "triton"},
 	// The MoE runners the lowering prices: auto, and the runners SGLang's resolution selects itself on the
 	// accepted models (flashinfer_trtllm, flashinfer_mxfp4, triton). A stated runner takes the place of auto in
-	// handle_moe_kernel_config (moe_hook.py:68-178@c4af57ff), which config ports; any other runner is refused here.
-	"moe_runner_backend": {"auto", "flashinfer_trtllm", "flashinfer_mxfp4", "triton", "deep_gemm"},
+	// handle_moe_kernel_config (moe_hook.py:68-178@c4af57ff), which config ports; any other runner is refused here. A runner
+	// accepted here is refused by the lowering, by name, on experts or a part it is not lowered for.
+	"moe_runner_backend": {"auto", "flashinfer_trtllm", "flashinfer_mxfp4", "triton", "deep_gemm", "marlin"},
 	// The block-FP8 linears' runner (layers/quantization/fp8_utils.py dispatch_w8a8_block_fp8_linear): auto is DeepGEMM;
 	// flashinfer_trtllm is also what auto selects on compute capability 10 where DeepGEMM is switched off; cutlass is
 	// SGLang's own build.

@@ -952,6 +952,13 @@ func expertsKernel(a *config.ServerArgs, g *model.Graph, chip *hardware.Chip, no
 		if major, _ := chip.CapabilityMajor(); routedExpertsDType(g) == model.DTypeNVFP4 && major >= 8 && major < 10 {
 			return plan.KernelImpl{}, plan.RoutingSeparate, nil
 		}
+		// Marlin on MXFP4 experts on SM90 (Mxfp4MarlinMoEMethod, layers/quantization/mxfp4.py): the same weights-dequantizing
+		// kernel after SGLang's own top-k, priced by the MXFP4 weight format, as flashinfer_mxfp4 is there.
+		if major, _ := chip.CapabilityMajor(); routedExpertsDType(g) == model.DTypeMXFP4 && major == 9 && a2aBackend(a) == "none" {
+			note("moe_runner_backend", "marlin",
+				"on SM90 the routed experts run Marlin's MXFP4 grouped GEMM (W4A16); the plan names no experts kernel and the substrate prices them by the MXFP4 weight format")
+			return plan.KernelImpl{}, plan.RoutingSeparate, nil
+		}
 		return plan.KernelImpl{}, "", &NotLowered{Name: "moe_runner_backend=marlin on " + string(routedExpertsDType(g)) + " experts on compute capability " + chip.ComputeCapability, Issue: issueLower}
 	}
 	return plan.KernelImpl{}, "", &NotLowered{Name: "moe_runner_backend=" + a.MoeRunnerBackend, Issue: issueLower}
