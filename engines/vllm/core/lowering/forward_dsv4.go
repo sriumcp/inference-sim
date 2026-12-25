@@ -309,9 +309,6 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 					"group are lowered on FlashInfer's TRT-LLM kernels only")
 			}
 			moeShape.Heads |= routerSigmoidBias // op/forward/experts OwnTokens
-			if draft != nil {
-				moeShape.Heads |= passLoad
-			}
 		}
 		entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: mxfp4Format,
 			Heads: moeShape.Heads, HeadDim: moeShape.HeadDim, KVHeads: f.ep}, false, false)
@@ -357,9 +354,6 @@ func (f *forwardBuilder) pairedRows() int {
 	}
 	return csaPairedRows
 }
-
-// passLoad is op/forward/experts PassLoad.
-const passLoad = 16
 
 // csaPairedRows is op/forward/csa PairedRows.
 const csaPairedRows = 2

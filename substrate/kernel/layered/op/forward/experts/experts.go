@@ -71,12 +71,10 @@ const OwnTokens = 1
 // trtllm_moe_pack_topk_ids_weights, one Triton kernel from v0.22.0. PackInTorch says the pack is v0.21.0's and before: a shift,
 // a cast and an or, each a launch.
 // GroupedSelection says that top-k is the grouped router's over the gate's bf16 scores (_moe_C.grouped_topk).
-// PassLoad is a drafter's entry whose passes load the busiest rank by their own rows, not by the target step's.
 const (
 	SeparateSelection = 2
 	PackInTorch       = 4
 	GroupedSelection  = 8
-	PassLoad          = 16
 )
 
 var bf16Weight = units.QuantFormat{PayloadBits: 16}
@@ -116,7 +114,7 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 		s.Flags |= mm.EPFlags(ep)
 		// The rows of the busiest rank over the group's tokens (Batch.ExpertRankTokens counts them so).
 		tl := (int64(c.ExpertRankTokens)*ep + k - 1) / k
-		if own := int64(c.Padded); l.Shape.Heads&PassLoad != 0 && c.Pass > 0 && t < own {
+		if own := int64(c.Padded); c.Pass > 0 && t < own {
 			// The rows were drawn over the target's step; a drafter's pass over fewer of them loads its busiest rank alike.
 			tl = (tl*t + own - 1) / own
 		}

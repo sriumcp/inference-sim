@@ -61,7 +61,7 @@ func TestTheModularTRTLLMClassLaunchesItsOwnSelection(t *testing.T) {
 func TestADraftersLaterPassLoadsTheBusiestRankInProportion(t *testing.T) {
 	const ep, topK, tokens, reqs = 8, 6, 2400, 12
 	l := plan.LoweredLayer{Role: plan.RoleExperts, KernelImpl: impl(experts.TRTLLM, plan.PrimMoEGroupedGEMM),
-		Shape: plan.PrimitiveShape{M: topK, N: 3072, K: 7168, Experts: 384, Format: experts.MXFP4, Heads: experts.OwnTokens | experts.PassLoad, KVHeads: ep}}
+		Shape: plan.PrimitiveShape{M: topK, N: 3072, K: 7168, Experts: 384, Format: experts.MXFP4, Heads: experts.OwnTokens, KVHeads: ep}}
 	p := &plan.PoolPlan{Forward: []plan.LoweredLayer{l}, DraftLayers: []plan.LoweredLayer{l},
 		Drafts: plan.DraftPolicy{Chain: 2, FirstPassRows: plan.FirstPassScheduled, PassRequests: plan.PassRequestsAll}}
 	o, err := forward.New(p)
