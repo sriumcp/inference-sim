@@ -48,8 +48,6 @@ not_runnable:
     because: "scenario \"minimax-m3-b300-fp4-vllm-tp2.yaml\": kernelmodel: deployment block_size is not stated, and vLLM v0.35.0+3b3ffc977c2a resolves it from the attention bac"
   - scenario: testdata/kernel/aisimulate/minimax-m3-b300-fp4-vllm-tp4.yaml
     because: "scenario \"minimax-m3-b300-fp4-vllm-tp4.yaml\": kernelmodel: deployment block_size is not stated, and vLLM v0.35.0+3b3ffc977c2a resolves it from the attention bac"
-  - scenario: testdata/kernel/deepseek-v41-flash-h200-tp8.yaml
-    because: "scenario \"deepseek-v41-flash-h200-tp8.yaml\": kernelmodel: deployment block_size is not stated, and vLLM v0.35.0+3b3ffc977c2a resolves it from the attention back"
   - scenario: testdata/kernel/kimi-k3-h100-nospec.yaml
     because: "scenario \"kimi-k3-h100-nospec.yaml\": kernelmodel: kimi-k3 does not fit 79.2 GiB devices at tp=8 (expert-parallel width 1): one rank's weights alone are 184.0 Gi"
   - scenario: testdata/kernel/nemotron3-ultra-h100-agg.yaml
