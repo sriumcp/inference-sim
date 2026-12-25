@@ -868,8 +868,8 @@ After opening. Items 1 and 8 are fitted to kernel timings, and items 9 and 13 to
 
 13. **SGLang's tokenizer before v0.5.23, and on Grace.** Tripod now charges a pool that names a release up to v0.5.22 for tokenizing the whole prompt of every request; v0.5.23 caches each message
     (`parallel_prompt_encode.py`). The registries of amendment JJ stated this by release; the merged registry had lost it, and first tokens of GLM-5.3-Flash on GB300 under v0.5.22 were 45 to 65% too early.
-    The tokenizer's price per token on Grace is again 1.27 times that of the x86 hosts, a ratio estimated from the opened agentic runs of set D (a small refit). No single-turn run changes: none repeats a
-    prompt, and none ran on Grace.
+    The tokenizer's price per token on Grace is again 1.27 times that of the x86 hosts, a ratio estimated from the opened agentic runs of set D (a small refit). No single-turn run was expected to change: none repeats a
+    prompt, and none ran on Grace. Rechecked on 25 December: in four full-length single-turn runs, throughput or TTFT moved by up to 0.06%.
 14. **Data-parallel expert groups wait for their busiest rank.** Without a stated routing, the standard core prices a data-parallel expert group as evenly loaded, because its fitted costs were not validated
     there. The layered core had taken that over; it now prices the expected busiest rank, as it did without data parallelism. No constant is fitted. Found on opened DeepSeek-V4-Pro runs that were 15 to 30% too fast.
 15. **Which results are free of refits.** An audit of every constant between the freeze (01330530) and today found four fits after opening: SGLang's sparse-attention top-k (`trtform.TopK`, two numbers,
