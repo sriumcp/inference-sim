@@ -1029,6 +1029,13 @@ holds on throughput (interval -4.6 to -1.1) and not on TPOT (-6.9 to 0.7).
 **The models still unopened.** These repairs were made before the speeds of any other agentic record were read. The replays of GLM-5.2, GLM-5.3, GLM-5.3-Flash, Qwen3.5, Muse Spark and MiniMax-M3.1-Flash are rerun with them, then frozen, so they stay blind.
 XX1 to XX4 apply to each unchanged.
 
+**After the repairs, Qwen3.8 (211 records; one BLIS replay did not fit in memory).** Tripod 17.1 / 9.0 / 8.8 / 11.4 / 4.6%, BLIS 23.4 / 12.5 / 13.1 / 14.8 / 7.3%. The lead on TTFT is now significant (-9.4 to -3.9).
+
+**Freeze of the five models (GLM-5.2, GLM-5.3, GLM-5.3-Flash, Qwen3.5-397B, Muse Spark; 869 records on six GPUs).** `FREEZE_R5_A1.json`. Every replay states the release that its image names. Two replays, of records 450028, 450029, 450465, 450468, did not fit in memory and are left
+out for both simulators. Predictions come from builds 75898405 and 8c0dad8d, which differ only in repair 3 and were run where it matters with the later one. The five are opened together, once, with `score_a.py`.
+Weak spots stated before reading: Tripod's TPOT is 24 to 41% above BLIS's for GLM-5.2 and GLM-5.3 on B200 and B300, and about 20% below it for Muse Spark; one of the two is wrong. The GB200 runs of Muse Spark and GLM-5.3-Flash may
+pass through a front end that neither simulator models.
+
 ## Amendment YY (2026-12-25): SGLang's nightly and weekly benchmarks, third blind test
 
 **Runs.** SGLang's own benchmark of one static batch (1, 8 or 16 requests of 8,192 input and 512 output tokens, sent together) on GLM-5.2, gpt-oss-120b, MiniMax-M2.5 and Qwen3.5 on H200, B200 and GB300, 27 September to 23
