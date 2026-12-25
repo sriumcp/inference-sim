@@ -236,6 +236,29 @@ func TestScore_MiniMaxLayerFollowsTheRunRelease(t *testing.T) {
 	}
 }
 
+// GIVEN a MiniMax-M3 cell WHEN its release is v0.24 or the nightly before the pin's THEN the scenario names that build, and on H100 and
+// H200 sizes the KV cache from the engine's profile, as the release does, unless the run says otherwise.
+func TestScore_MiniMaxM3FollowsTheRunRelease(t *testing.T) {
+	for _, tc := range []struct {
+		version, hardware, build string
+		stated, extensible       any
+	}{
+		{"nightly-93d8f83", "h100", "minimax-m3-v0.24", nil, false}, {"0.24.0", "h200", "minimax-m3-v0.24", nil, false},
+		{"0.24.0", "h200", "minimax-m3-v0.24", true, true}, {"0.24.0", "b200", "minimax-m3-v0.24", nil, nil}, {"0.35.0", "h200", "", nil, nil},
+	} {
+		c := a1Cell(nil)
+		c.Model, c.Version, c.Hardware = "minimax-m3-mxfp8", tc.version, tc.hardware
+		tr := &translation{Engine: map[string]any{}}
+		if tc.stated != nil {
+			tr.Engine["enable_extensible_kv_cache"] = tc.stated
+		}
+		c.miniMaxM3BuildEntry(tr)
+		if build, _ := tr.Engine["vllm_build"].(string); build != tc.build || tr.Engine["enable_extensible_kv_cache"] != tc.extensible {
+			t.Errorf("%s on %s: %v, want build %q, extensible KV cache %v", tc.version, tc.hardware, tr.Engine, tc.build, tc.extensible)
+		}
+	}
+}
+
 // GIVEN a Kimi-K2.5 cell WHEN its release is v0.16.0 or before THEN the scenario names the layer whose all-reduce is apart from the
 // normalization, and v0.15 runs the INT4 experts on Marlin on Blackwell, where v0.16 to v0.22 run FlashInfer's.
 func TestScore_KimiLayerFollowsTheRunRelease(t *testing.T) {

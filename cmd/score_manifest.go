@@ -182,6 +182,11 @@ func (c *scoreCell) miniMaxM3BuildEntry(t *translation) (score.Entry, bool) {
 		return score.Entry{}, false
 	}
 	t.Engine[key] = build
+	if _, stated := t.Engine["enable_extensible_kv_cache"]; !stated && (c.Hardware == "h100" || c.Hardware == "h200") {
+		// The release sizes the KV cache from its profile (build.PredatesExtensibleKVCache). Stated where the layer's
+		// kernels are compute capability 9.0's; the Blackwell cells' frozen predictions were made without it.
+		t.Engine["enable_extensible_kv_cache"] = false
+	}
 	return score.Entry{Key: "engine.minimax_m3_layer", Run: v, BLIS: build, Knob: "scenario engine." + key, Class: score.ClassExpressed,
 		Source: "vLLM source at 93d8f834dd and 4080263bb2: vllm/models/minimax_m3/nvidia/indexer_msa.py, model.py"}, true
 }
