@@ -998,3 +998,4 @@ This concerns 29 setups of set W, all DeepSeek-V4-Pro, and 15 of DeepSeek-R1 in 
 
 **The five largest setups** (`cells_w_b.yaml`, all data-parallel DeepSeek-V4-Pro) were not predicted before set W was opened. They are predicted with the repaired chunk, which we learned of from the other 29; their own speeds stay unread
 until `FREEZE_R5_W5.json` is pushed. They are reported apart from set W.
+Frozen 2026-12-25 in `FREEZE_R5_W5.json`, with no claims: five setups are too few to test one.
