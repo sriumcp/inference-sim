@@ -11,6 +11,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest/r3"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/csa"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
 )
@@ -62,6 +63,9 @@ func openDSV4(t *testing.T, doc string) *Model {
 // than round 3's, and the combine no longer reads splits of requests the scheduler leaves whole.
 func TestLayeredDSV4StepMatchesTheRound3Recipe(t *testing.T) {
 	Round3MarlinIssue(t)
+	chain := csa.SinkhornChain
+	csa.SinkhornChain = 4 // round 3's hand count of a hyper-connection round
+	t.Cleanup(func() { csa.SinkhornChain = chain })
 	round3Attributions(t)
 	v25 := r3.LoadFile(t, "r3_dsv4_pro_fixture.json.gz").Configs[0].Steps
 	v21 := r3.LoadFile(t, "r3_dsv4_pro_v21_fixture.json.gz").Configs[0].Steps

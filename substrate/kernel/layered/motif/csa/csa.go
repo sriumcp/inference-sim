@@ -160,6 +160,10 @@ func MHCPost(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts,
 	return append(dst, w), nil
 }
 
+// SinkhornChain is the dependent issue groups one sinkhorn round costs a warp: a round is two warp-wide normalizations, a
+// handful of register operations each. Round 3's hand count was 4; the check against its frozen prices restores it.
+var SinkhornChain int64 = 1
+
 // MHCBigFuse (_mhc_post_pre big_fuse: grid T, 96 threads, `Batch` sinkhorn rounds on the hc x hc
 // mix). Shape: M tokens, N hidden, K hc, Batch the sinkhorn iterations; FlagNormFused,
 // FlagAfterFused, FlagGraph. It reads the partial mixes of the splits before it.
@@ -182,7 +186,7 @@ func MHCBigFuse(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFac
 	w.Occ = 16
 	w.CC = float64(cc)
 	w.SFU = float64(it * m * m)
-	w.UChain = float64(it) // a round is two warp-wide normalizations, a handful of register operations each
+	w.UChain = float64(it * SinkhornChain)
 	w.HBM = float64(t * (m*h*2 + h*2 + ns*(n+1)*4 + n*4))
 	w.L2 = w.HBM
 	w.Graph = motifs.Graph(&s)
