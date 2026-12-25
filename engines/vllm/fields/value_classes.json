@@ -21429,6 +21429,16 @@
       "reviewed": true
      },
      {
+      "value": "minimax-m3-0611",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
+      "value": "minimax-m3-0618",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
       "value": "minimax-m3-v0.24",
       "trace": "core/engineconfig/builds_test.go",
       "reviewed": true
