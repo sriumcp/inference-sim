@@ -7,4 +7,7 @@ source:
 licence:
   id: Apache-2.0
   evidence: https://huggingface.co/Qwen/Qwen3.5-397B-A17B-FP8/raw/ea5b4f81096f3901c91dea97f81324302495781d/README.md
+tokenizer:
+  path: tokenizer.json
+  sha256: 5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42
 drafters: [speculator]

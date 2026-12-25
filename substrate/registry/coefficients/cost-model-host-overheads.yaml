@@ -159,17 +159,26 @@ coefficients:
       value: 69500.0
       units: us_per_request
       # engine: sglang
-      method: assumed
-      fitted: false
-      scope: {hardware: [b200, b300, h100, h200], model: [qwen3.5-397b-a17b, qwen3.5-397b-a17b-fp8, qwen3.5-397b-a17b-nvfp4, qwen3.5-397b-a17b-nvfp4-v2], host_cpu: [x86]}
+      method: calibrated
+      fitted: true
+      scope: {hardware: [b200, b300, h100, h200], tokenizer: [5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42, 06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523], host_cpu: [x86]}
       code_ids: [633f073b5ee057417583d09b720db20df2545a8ff841c478d713743fc6bbe40a]
+      fit_range:
+        - {dim: requests, low: 1.0, high: 4.0}
+        - {dim: context_tokens, low: 1024.0, high: 8192.0}
       validated:
         - "fitted on 9 short-prompt setups only (one per server and model family), the other 106 setups: median TTFT error 26.1% to 11.5%"
       sources:
         - {kind: measured_case, cite: "InferenceX SGLang v0.5.12-v0.5.16 runs at 1 to 4 clients, 115 setups; fitted by scripts/fit_eager_issue.py", role: primary}
       rationale: >
-        The 40 ms every SGLang request waits, and 29.5 ms more that a Qwen3.5 request spends in the multimodal
-        processor whether or not it carries an image. Fitted together with host_issue_eager_per_kernel.
+        CALIBRATED on 2026-12-24 on the 9 short-prompt setups, together with host_issue_eager_per_kernel: the 40 ms every
+        SGLang request waits, and 29.5 ms more that Qwen3.5's requests take. The cause of the 29.5 ms is unknown. It is not
+        the multimodal processor, as this entry said before: SGLang calls that only for a request that carries media
+        (tokenizer_manager.py, line 828 at v0.5.14), and these requests carry none.
+        SCOPE: a guess. The value was seen on Qwen3.5-397B alone, and nothing shows which of its properties brings it. It
+        is keyed by the tokenizer file of those checkpoints (the catalog's model.yaml), so it does not depend on a
+        model's name. Two other checkpoints ship one of these files, Qwen3.6-35B-A3B and Qwen3.8-27B-INT4. Their catalog
+        entries pin no tokenizer, so they keep the 40 ms; no run says which value is theirs.
   - host_admission_per_request:
       value: 40000.0
       units: us_per_request
@@ -490,8 +499,8 @@ coefficients:
         Host time to issue one kernel of a prefill that runs without a CUDA graph. The host issues while the device
         runs the kernel before, so the step pays only what the device does not cover (Kernel.eagerIssueHost). Six
         numbers fit all 115 setups: a price for text models (102 us on the B200 host), one for multimodal models
-        (147.4), one speed per server type (B200 1, B300 0.35, H200 1.35, H100 1.47), and 29.5 ms more per request
-        for a multimodal model's processor (host_admission_per_request).
+        (147.4), one speed per server type (B200 1, B300 0.35, H200 1.35, H100 1.47), and 29.5 ms more per Qwen3.5
+        request, cause unknown (host_admission_per_request).
   - host_issue_eager_per_kernel:
       value: 147.4
       units: us_per_layer
@@ -515,8 +524,8 @@ coefficients:
         Host time to issue one kernel of a prefill that runs without a CUDA graph. The host issues while the device
         runs the kernel before, so the step pays only what the device does not cover (Kernel.eagerIssueHost). Six
         numbers fit all 115 setups: a price for text models (102 us on the B200 host), one for multimodal models
-        (147.4), one speed per server type (B200 1, B300 0.35, H200 1.35, H100 1.47), and 29.5 ms more per request
-        for a multimodal model's processor (host_admission_per_request).
+        (147.4), one speed per server type (B200 1, B300 0.35, H200 1.35, H100 1.47), and 29.5 ms more per Qwen3.5
+        request, cause unknown (host_admission_per_request).
   - host_issue_eager_per_kernel:
       value: 35.7
       units: us_per_layer
@@ -540,8 +549,8 @@ coefficients:
         Host time to issue one kernel of a prefill that runs without a CUDA graph. The host issues while the device
         runs the kernel before, so the step pays only what the device does not cover (Kernel.eagerIssueHost). Six
         numbers fit all 115 setups: a price for text models (102 us on the B200 host), one for multimodal models
-        (147.4), one speed per server type (B200 1, B300 0.35, H200 1.35, H100 1.47), and 29.5 ms more per request
-        for a multimodal model's processor (host_admission_per_request).
+        (147.4), one speed per server type (B200 1, B300 0.35, H200 1.35, H100 1.47), and 29.5 ms more per Qwen3.5
+        request, cause unknown (host_admission_per_request).
   - host_issue_eager_per_kernel:
       value: 51.6
       units: us_per_layer
@@ -565,8 +574,8 @@ coefficients:
         Host time to issue one kernel of a prefill that runs without a CUDA graph. The host issues while the device
         runs the kernel before, so the step pays only what the device does not cover (Kernel.eagerIssueHost). Six
         numbers fit all 115 setups: a price for text models (102 us on the B200 host), one for multimodal models
-        (147.4), one speed per server type (B200 1, B300 0.35, H200 1.35, H100 1.47), and 29.5 ms more per request
-        for a multimodal model's processor (host_admission_per_request).
+        (147.4), one speed per server type (B200 1, B300 0.35, H200 1.35, H100 1.47), and 29.5 ms more per Qwen3.5
+        request, cause unknown (host_admission_per_request).
   - host_issue_eager_per_kernel:
       value: 130.0
       units: us_per_layer
@@ -636,8 +645,8 @@ coefficients:
         Host time to issue one kernel of a prefill that runs without a CUDA graph. The host issues while the device
         runs the kernel before, so the step pays only what the device does not cover (Kernel.eagerIssueHost). Six
         numbers fit all 115 setups: a price for text models (102 us on the B200 host), one for multimodal models
-        (147.4), one speed per server type (B200 1, B300 0.35, H200 1.35, H100 1.47), and 29.5 ms more per request
-        for a multimodal model's processor (host_admission_per_request).
+        (147.4), one speed per server type (B200 1, B300 0.35, H200 1.35, H100 1.47), and 29.5 ms more per Qwen3.5
+        request, cause unknown (host_admission_per_request).
   - host_issue_eager_per_kernel:
       value: 199.0
       units: us_per_layer
@@ -661,8 +670,8 @@ coefficients:
         Host time to issue one kernel of a prefill that runs without a CUDA graph. The host issues while the device
         runs the kernel before, so the step pays only what the device does not cover (Kernel.eagerIssueHost). Six
         numbers fit all 115 setups: a price for text models (102 us on the B200 host), one for multimodal models
-        (147.4), one speed per server type (B200 1, B300 0.35, H200 1.35, H100 1.47), and 29.5 ms more per request
-        for a multimodal model's processor (host_admission_per_request).
+        (147.4), one speed per server type (B200 1, B300 0.35, H200 1.35, H100 1.47), and 29.5 ms more per Qwen3.5
+        request, cause unknown (host_admission_per_request).
   - host_issue_eager_per_kernel:
       value: 149.9
       units: us_per_layer
@@ -686,8 +695,8 @@ coefficients:
         Host time to issue one kernel of a prefill that runs without a CUDA graph. The host issues while the device
         runs the kernel before, so the step pays only what the device does not cover (Kernel.eagerIssueHost). Six
         numbers fit all 115 setups: a price for text models (102 us on the B200 host), one for multimodal models
-        (147.4), one speed per server type (B200 1, B300 0.35, H200 1.35, H100 1.47), and 29.5 ms more per request
-        for a multimodal model's processor (host_admission_per_request).
+        (147.4), one speed per server type (B200 1, B300 0.35, H200 1.35, H100 1.47), and 29.5 ms more per Qwen3.5
+        request, cause unknown (host_admission_per_request).
   - host_issue_eager_per_kernel:
       value: 216.7
       units: us_per_layer
@@ -711,8 +720,8 @@ coefficients:
         Host time to issue one kernel of a prefill that runs without a CUDA graph. The host issues while the device
         runs the kernel before, so the step pays only what the device does not cover (Kernel.eagerIssueHost). Six
         numbers fit all 115 setups: a price for text models (102 us on the B200 host), one for multimodal models
-        (147.4), one speed per server type (B200 1, B300 0.35, H200 1.35, H100 1.47), and 29.5 ms more per request
-        for a multimodal model's processor (host_admission_per_request).
+        (147.4), one speed per server type (B200 1, B300 0.35, H200 1.35, H100 1.47), and 29.5 ms more per Qwen3.5
+        request, cause unknown (host_admission_per_request).
   - host_issue_eager_decode_per_kernel:
       value: 102.0
       units: us_per_layer

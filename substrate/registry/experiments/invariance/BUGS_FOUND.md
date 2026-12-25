@@ -26,6 +26,9 @@ Each is fixed on this branch unless it says open. Text is ready to file as issue
 
 Both lists may only shrink, so the new entries are not added to them.
 
-- `TestContract_AHostCostIsKeyedByCodeIdentityAndHostCPUNotByName`: Qwen3.5's 69.5 ms admission on SGLang is scoped to the model, because its multimodal processor runs on every request. It should be keyed by the processor's code.
 - `TestEveryCoefficientFamilyChangesSomePriceOrIsListed`: `host_issue_eager_per_kernel` is read only for prefills with no graph, which the probe does not run; `host_tokenize_per_token` moves first tokens, not step prices; `attention_prefill_rate_mla` and `attention_prefill_per_token_head_mla` are covered by the multi-head form that replaced them.
 - `TestMovedEvaluatorIsBitwise`: fails at the base commit too on x86; the price bits were recorded on another processor architecture.
+
+## Passing again
+
+- `TestContract_AHostCostIsKeyedByCodeIdentityAndHostCPUNotByName`: Qwen3.5's 69.5 ms admission on SGLang (standard core only) is keyed by its tokenizer file, a guess, and no longer by the model's name. The reason given here before, a multimodal processor that runs on every request, was wrong: SGLang calls it only for requests with media. The cause of the 29.5 ms above the 40 ms of every request is unknown.

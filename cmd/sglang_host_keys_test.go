@@ -58,7 +58,7 @@ func registrySplitAdmission(t *testing.T, vllmUS, sglangUS float64) string {
 				end = m[1] + k
 			}
 			block := text[m[0]:end]
-			if !strings.Contains(block, "code_ids: ["+e.id+"]") || strings.Contains(block, "scope: {hardware: [b200]") || strings.Contains(block, "model: [") {
+			if !strings.Contains(block, "code_ids: ["+e.id+"]") || strings.Contains(block, "scope: {hardware: [b200]") || strings.Contains(block, "model: [") || strings.Contains(block, "tokenizer: [") {
 				continue
 			}
 			// A value moved outside the measured interval is a probe, not a measurement: drop the interval.
@@ -211,7 +211,7 @@ func registryAdmissionUS(t *testing.T, codeID string) float64 {
 			end = m[1] + k
 		}
 		block := text[m[0]:end]
-		if strings.Contains(block, "code_ids: ["+codeID+"]") && !strings.Contains(block, "scope: {hardware: [b200]") && !strings.Contains(block, "model: [") {
+		if strings.Contains(block, "code_ids: ["+codeID+"]") && !strings.Contains(block, "scope: {hardware: [b200]") && !strings.Contains(block, "model: [") && !strings.Contains(block, "tokenizer: [") {
 			v, err := strconv.ParseFloat(text[m[2]:m[3]], 64)
 			if err != nil {
 				t.Fatal(err)
