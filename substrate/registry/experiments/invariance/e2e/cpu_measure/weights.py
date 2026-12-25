@@ -94,13 +94,18 @@ class Source:
         with self.lock:
             self.bytes += end - start
         if self.repository is None:
+            data = bytearray(end - start)
             with open(os.path.join(self.folder, name), 'rb') as f:
                 f.seek(start)
-                return f.read(end - start)
+                assert f.readinto(data) == end - start, f'{name} is too short'
+            return data
         if end - start <= 2 * PART:
-            return self.first(name, start, end)
-        asked = [self.parts.submit(self.fetch, name, a, min(a + PART, end)) for a in range(start, end, PART)]
-        return b''.join(self.first(name, a, min(a + PART, end), f) for a, f in zip(range(start, end, PART), asked))
+            return bytearray(self.first(name, start, end))
+        starts, data = range(start, end, PART), bytearray(end - start)
+        asked = [self.parts.submit(self.fetch, name, a, min(a + PART, end)) for a in starts]
+        for a in starts:  # a part is dropped once it is copied, so a large table is never in memory twice
+            data[a - start:min(a + PART, end) - start] = self.first(name, a, min(a + PART, end), asked.pop(0))
+        return data
 
     def first(self, name, start, end, asked=None):
         """Now and then one connection stalls for many seconds and a whole layer waits for it. After PATIENCE seconds the same bytes are
@@ -151,11 +156,36 @@ class Source:
                     runs.append([span])
             for run in runs:
                 start = run[0][0]
-                data = bytearray(self.range(f, base + start, base + run[-1][1]))
+                data = self.range(f, base + start, base + run[-1][1])
                 for a, _, k in run:
                     shape = header[k]['shape']
-                    out[k] = torch.frombuffer(data, dtype=TYPES[header[k]['dtype']], count=int(np.prod(shape)), offset=a - start).reshape(shape).clone()
+                    one = torch.frombuffer(data, dtype=TYPES[header[k]['dtype']], count=int(np.prod(shape)), offset=a - start).reshape(shape)
+                    out[k] = one if len(run) == 1 else one.clone()
         return out
+
+    def rows(self, key, wanted, block=1 << 14):
+        """The wanted rows of a table, in rising order, without holding the whole table."""
+        name = self.where[key]
+        base, header = self.headers[name]
+        (start, end), (count, _), kind = header[key]['data_offsets'], header[key]['shape'], TYPES[header[key]['dtype']]
+        width, out = (end - start) // count, []
+        for first in range(0, count, block):
+            inside = wanted[(wanted >= first) & (wanted < first + block)]
+            if len(inside):
+                data = self.range(name, base + start + first * width, base + start + min(first + block, count) * width)
+                out.append(torch.frombuffer(data, dtype=kind).reshape(-1, header[key]['shape'][1])[inside - first])
+        return torch.cat(out)
+
+
+class Table:
+    """An embedding table that holds only the rows of the tokens in ids. table[tokens] works for every token among them."""
+
+    def __init__(self, source, key, ids):
+        self.tokens = ids.unique()
+        self.rows = source.rows(key, self.tokens)
+
+    def __getitem__(self, tokens):
+        return self.rows[torch.searchsorted(self.tokens, tokens.contiguous())]
 
 
 FP4 = torch.tensor([0, .5, 1, 1.5, 2, 3, 4, 6, -0., -.5, -1, -1.5, -2, -3, -4, -6])

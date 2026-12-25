@@ -22,7 +22,7 @@ from transformers import AutoConfig, DynamicCache
 import draft_curve
 import eagle3
 from draft_curve import depth_mask
-from weights import Source, dense, half
+from weights import Source, Table, dense, half
 
 SIDE = ('_proj.k_scale', '_proj.v_scale', 'input_scale')  # scales of the cache and of activations, not of weights
 DRAFT = ('eh_proj', 'enorm', 'hnorm', 'shared_head', 'embed_tokens')  # what a draft layer has beside a decoder layer
@@ -77,14 +77,15 @@ class Pass:
         module = importlib.import_module(f'transformers.models.{name}.modeling_{name}')
         own = lambda suffix: [getattr(module, n) for n in dir(module) if n.endswith(suffix) and getattr(module, n).__module__ == module.__name__]
         self.layer_class = own('DecoderLayer')[0]
+        with torch.device('meta'):
+            self.norm_class = type(self.layer_class(c, 0).input_layernorm)
         self.prefix = next(k for k in source.where if k.endswith('layers.0.input_layernorm.weight'))[:-len('layers.0.input_layernorm.weight')]
         self.streams = getattr(c, 'hc_mult', 0)  # hyper-connections keep several copies of the state
         self.texts, self.length = ids.shape
         self.rows = self.texts * len(shares)
         self.picks = np.full((c.num_hidden_layers + 1, self.rows, self.length, c.num_experts_per_tok), -1, np.int16)
         self.fetched, self.previous, self.done, self.ahead = [], None, 0, {}
-        embed = self.prefix + 'embed_tokens.weight'
-        self.state = source.get([embed])[embed][ids].float().repeat(len(shares), 1, 1)
+        self.state = self.embedding()[ids].float().repeat(len(shares), 1, 1)
         if self.streams:
             self.state = self.state.unsqueeze(2).expand(-1, -1, self.streams, -1).contiguous()
         self.positions = torch.arange(self.length)[None].expand(self.rows, -1)
@@ -253,11 +254,13 @@ class Pass:
             report(self.done, self.fetched[-1] if self.fetched else None)
 
     def norm(self, x, name):
-        return x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.config.rms_norm_eps) * self.source.get([name])[name].float()
+        """By the model's own class: some models store the scale and some, such as Qwen3.5, the scale minus one."""
+        layer = self.norm_class(x.shape[-1], eps=self.config.rms_norm_eps)
+        layer.weight = torch.nn.Parameter(self.source.get([name])[name].float(), requires_grad=False)
+        return layer(x)
 
     def embedding(self):
-        name = self.prefix + 'embed_tokens.weight'
-        return self.source.get([name])[name]
+        return Table(self.source, self.prefix + 'embed_tokens.weight', self.ids)
 
     def has_draft_layer(self):
         return any(k.startswith(('mtp.fc', f'{self.prefix}layers.{self.config.num_hidden_layers}.')) for k in self.source.where)
@@ -273,7 +276,7 @@ class Pass:
         """step(tokens, depth) for draft_curve.replay, with the model's built-in draft layer. At depth 1 the layer reads a token and the
         model's state before it; at depth d, the d-1 further tokens and its own last output (vLLM c1d9eef4: deepseek_mtp.py, qwen3_5_mtp.py)."""
         assert self.shares == [None] and not self.streams, 'the accept rate needs every expert'
-        c, embed = self.config, self.prefix + 'embed_tokens.weight'
+        c = self.config
         if any(k.startswith('mtp.fc') for k in self.source.where):
             prefix, embed_norm, state_norm, join, last_norm = 'mtp.layers.0.', 'mtp.pre_fc_norm_embedding', 'mtp.pre_fc_norm_hidden', 'mtp.fc', 'mtp.norm'
         else:
@@ -281,9 +284,10 @@ class Pass:
             embed_norm, state_norm, join, last_norm = prefix + 'enorm', prefix + 'hnorm', prefix + 'eh_proj', prefix + 'shared_head.norm'
         self.on_disk = os.path.join(self.source.folder, 'draft_experts')  # every step uses the same experts
         layer, _ = self.load(c.num_hidden_layers, prefix)
-        table = self.source.get([embed])[embed]
+        table = self.embedding()
         project = dense(self.source.get([k for k in self.source.where if k.startswith(join + '.')]), join).T
-        cache, module = DynamicCache(), importlib.import_module(type(layer).__module__)
+        module = importlib.import_module(type(layer).__module__)
+        layer.self_attn.forward = by_parts(layer.self_attn.forward, self.rows)
         before = torch.cat([torch.zeros_like(final[:, :1]), final[:, :-1]], 1)
         memory = dict(state=before)
         indexed = hasattr(getattr(layer, 'self_attn', None), 'indexer')
@@ -301,11 +305,33 @@ class Pass:
                 module.build_attention_mask_from_topk = lambda *_, **__: mask
             rotary = self.make_rotary(self.state, positions[None].expand(3, -1, -1) if self.multimodal else positions)
             with torch.autocast('cpu', torch.bfloat16, enabled=self.half_precision):
-                out = layer(x, position_embeddings=rotary, attention_mask=mask, position_ids=positions, cache=cache)
+                out = layer(x, position_embeddings=rotary, attention_mask=mask, position_ids=positions, cache=DynamicCache())
             out = self.norm((out[0] if isinstance(out, tuple) else out).float(), last_norm + '.weight')
             memory['state'] = out
             return out
         return step
+
+
+def by_parts(attention, texts, at_once=4):
+    """A draft step attends to every step before it. The keys of all steps, heads and texts do not fit in memory, so only the inputs of the
+    earlier steps are kept, and the keys are made again for a few texts at a time."""
+    steps = []
+
+    def forward(hidden_states, **rest):
+        steps.append((hidden_states.bfloat16() if torch.is_autocast_enabled('cpu') else hidden_states, rest))
+        out = []
+        for i in range(0, texts, at_once):
+            def part(v):
+                if isinstance(v, (tuple, list)):
+                    return type(v)(map(part, v))
+                return cache if isinstance(v, DynamicCache) else v[i:i + at_once] if torch.is_tensor(v) and v.dim() and len(v) == texts else v
+            cache = DynamicCache()
+            for hidden, k in steps:
+                last = attention(hidden_states=part(hidden), **{n: part(v) for n, v in k.items()})
+            out.append(last[0] if isinstance(last, tuple) else last)
+            others = len(last) - 1 if isinstance(last, tuple) else None
+        return torch.cat(out) if others is None else (torch.cat(out), *[None] * others)
+    return forward
 
 
 class NoIndex(torch.nn.Module):
@@ -370,10 +396,10 @@ def measure(source, ids, start, accept_rate=False, shares=None, half_precision=T
     kind = Pass
     if json.load(open(os.path.join(source.folder, 'config.json'))).get('model_type') == 'deepseek_v4':
         from deepseek_v4 import Pass as kind
-    drafters = {os.path.basename(d.folder): eagle3.Drafter(d) for d in drafters}
+    drafters = {os.path.basename(d.folder): d for d in drafters}
     layers = AutoConfig.from_pretrained(source.folder)
     layers = getattr(layers, 'text_config', layers).num_hidden_layers
-    reads = {n: eagle3.layers_read(d.config, layers) for n, d in drafters.items()}
+    reads = {n: eagle3.layers_read(json.load(open(os.path.join(d.folder, 'config.json'))), layers) for n, d in drafters.items()}
     run = kind(source, ids, shares, half_precision, sorted({i for r in reads.values() for i in r}))
     run.run(save, report)
     experts = getattr(run.config, 'num_local_experts', None) or getattr(run.config, 'num_experts', None) or run.config.n_routed_experts
@@ -391,14 +417,17 @@ def measure(source, ids, start, accept_rate=False, shares=None, half_precision=T
         _, chance = draft_curve.score(final[t * run.texts:(t + 1) * run.texts, :-1][where], unembed, ids[:, 1:][where])
         track['median_loss'] = float(-chance.median())
     if accept_rate:
-        result['accept_rate'], ways = {}, {n: lambda d=d: (eagle3.steps(d, run.embedding(), [run.kept[i] for i in reads[n]], ids),
-                                                          unembed if d.unembed is None else d.unembed) for n, d in drafters.items()}
+        def separate(name):  # read only now: its score table is as large as the model's
+            d = eagle3.Drafter(drafters[name])
+            return eagle3.steps(d, run.embedding(), [run.kept[i] for i in reads[name]], ids), unembed if d.unembed is None else d.unembed
+        result['accept_rate'], ways = {}, {n: lambda n=n: separate(n) for n in drafters}
         if run.has_draft_layer():
             ways['built-in'] = lambda: (run.draft_steps(final), unembed)
         assert ways, 'the model has no draft layer of its own and no drafter was given'
         for name, way in ways.items():
             step, scores = way()
             greedy, sampled, own = draft_curve.replay(step, final, unembed, ids, start, draft_unembed=scores)
+            del step, scores
             result['accept_rate'][name] = draft_curve.summary(greedy, sampled, own, start)
             report(name, None)
             if save:

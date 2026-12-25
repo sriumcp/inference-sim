@@ -11,7 +11,7 @@ from transformers import AutoConfig
 
 import expert_use
 from draft_curve import depth_mask
-from weights import dense
+from weights import Table, dense
 
 F = torch.nn.functional
 AT_ONCE = 4  # texts in one attention product
@@ -62,7 +62,7 @@ class Pass(expert_use.Pass):
         self.fetching, self.computing = cf.ThreadPoolExecutor(expert_use.FETCHES), cf.ThreadPoolExecutor(expert_use.COMPUTES)
 
     def embedding(self):
-        return self.source.get(['embed.weight'])['embed.weight']
+        return Table(self.source, 'embed.weight', self.ids)
 
     def unembed(self):
         return self.source.get(['head.weight'])['head.weight'].bfloat16()

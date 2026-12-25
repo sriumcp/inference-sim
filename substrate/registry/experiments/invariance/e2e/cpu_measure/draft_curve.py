@@ -35,8 +35,11 @@ class Attention:
         """q, k, v: texts x heads x tokens x values, rotated. Several heads may share a key."""
         self.keys.append(k)
         self.values.append(v)
-        keys, values = [torch.cat(z, 2).repeat_interleave(q.shape[1] // k.shape[1], 1) for z in (self.keys, self.values)]
-        return torch.nn.functional.scaled_dot_product_attention(q, keys, values, attn_mask=depth_mask(q.shape[2], depth))
+        mask, out = depth_mask(q.shape[2], depth), []
+        for text in range(len(q)):  # one at a time: the keys of all texts, repeated for every head, would not fit in memory
+            keys, values = [torch.cat([y[text] for y in z], 1).repeat_interleave(q.shape[1] // k.shape[1], 0) for z in (self.keys, self.values)]
+            out.append(torch.nn.functional.scaled_dot_product_attention(q[text], keys, values, attn_mask=mask))
+        return torch.stack(out)
 
 
 def ahead(ids, steps):
@@ -44,7 +47,7 @@ def ahead(ids, steps):
     return ids[:, (torch.arange(ids.shape[1]) + steps).clamp(max=ids.shape[1] - 1)]
 
 
-def score(state, unembed, token, block=2048):
+def score(state, unembed, token, block=256):
     """For each row of state: the best token, and the log probability of the given token. Products are taken in 16 bits, which is fast but
     makes ties, so the best few are scored again in 32."""
     best, chance = [], []

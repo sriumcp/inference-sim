@@ -8,6 +8,7 @@ import torch
 
 from draft_curve import Attention
 from linear8 import linear
+from weights import Table
 
 F = torch.nn.functional
 
@@ -23,13 +24,13 @@ class Drafter:
         self.config = c = json.load(open(os.path.join(source.folder, 'config.json')))
         assert c['num_hidden_layers'] == 1 and not c.get('rope_scaling') and not c.get('attention_bias'), 'an EAGLE-3 drafter of a kind not covered here'
         assert not c.get('norm_before_fc') and not c.get('norm_before_residual'), 'an EAGLE-3 drafter of a kind not covered here'
-        t = source.get([k for k in source.where if not k.startswith(('t2d', 'mask_hidden'))])
+        t = source.get([k for k in source.where if not k.startswith(('t2d', 'mask_hidden', 'embed_tokens'))])
         assert 'd2t' not in t, 'a drafter with a vocabulary of its own is not covered here'
         self.eps, self.head_dim = c['rms_norm_eps'], c.get('head_dim') or c['hidden_size'] // c['num_attention_heads']
-        self.embedding, self.unembed = t.get('embed_tokens.weight'), t.get('lm_head.weight')  # None: the model's own
+        self.source, self.unembed = source, t.get('lm_head.weight')  # None: the model's own
         self.unembed = None if self.unembed is None else self.unembed.bfloat16()
         self.scale = {k[:-len('.weight')]: v.float() for k, v in t.items() if v.dim() == 1}
-        self.matrix = {k[:-len('.weight')]: linear(v, exact) for k, v in t.items() if v.dim() == 2 and k not in ('embed_tokens.weight', 'lm_head.weight')}
+        self.matrix = {k[:-len('.weight')]: linear(v, exact) for k, v in t.items() if v.dim() == 2 and k != 'lm_head.weight'}
 
     def multiply(self, name, x):
         return self.matrix[name](x.reshape(-1, x.shape[-1])).view(*x.shape[:-1], -1)
@@ -69,7 +70,7 @@ class Drafter:
 
 def steps(drafter, embed, states, ids):
     """step(tokens, depth) for draft_curve.replay. embed: the model's embedding table, used if the drafter has none of its own."""
-    table = embed if drafter.embedding is None else drafter.embedding
+    table = Table(drafter.source, 'embed_tokens.weight', ids) if 'embed_tokens.weight' in drafter.source.where else embed
     joined = drafter.read_states(states)
     memory = dict(state=torch.cat([torch.zeros_like(joined[:, :1]), joined[:, :-1]], 1))  # the state before the token it reads
 

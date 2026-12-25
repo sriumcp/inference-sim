@@ -281,6 +281,37 @@ def test_layer_by_layer_pass_equals_the_whole_model(tmp_path):
     assert result['tracks'][0]['keep'] == 1
 
 
+def test_a_scale_stored_minus_one_is_read_as_the_model_reads_it(tmp_path):
+    """Qwen3.5 stores the scale of every norm minus one. The norms outside the layers, the draft layer's too, must follow."""
+    from safetensors.torch import load_file
+    from transformers import Qwen3_5MoeForCausalLM, Qwen3_5MoeTextConfig
+    torch.manual_seed(0)
+    c = Qwen3_5MoeTextConfig(vocab_size=128, hidden_size=32, num_hidden_layers=3, num_attention_heads=4, num_key_value_heads=2, head_dim=8, moe_intermediate_size=16,
+                             shared_expert_intermediate_size=16, num_experts=8, num_experts_per_tok=2, layer_types=['full_attention'] * 3, attn_implementation='sdpa')
+    model = Qwen3_5MoeForCausalLM(c).eval()
+    model.model.norm.weight.normal_(0, .5)
+    model.save_pretrained(tmp_path)
+    tensors = load_file(tmp_path / 'model.safetensors')
+    last = 'model.layers.2.'
+    tensors |= {'mtp.layers.0.' + k[len(last):]: v.clone() for k, v in tensors.items() if k.startswith(last)}
+    scale = {n: torch.randn(32) * .3 for n in ('pre_fc_norm_embedding', 'pre_fc_norm_hidden', 'norm')}
+    tensors |= {f'mtp.{n}.weight': v for n, v in scale.items()} | {'mtp.fc.weight': torch.randn(32, 64)}
+    folder, ids = write_model(tmp_path / 'published', tensors, c.to_dict()), texts()
+    result, run = expert_use.measure(Source(None, folder), ids, [24] * 6, shares=[None], half_precision=False)
+    want = model(ids).logits
+    final = run.final_state()
+    assert torch.allclose(final @ run.unembed().float().T, want, atol=2e-2 * want.abs().max().item())
+
+    unit = lambda x: x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + c.rms_norm_eps)
+    token, state = tensors['model.embed_tokens.weight'][ids].clone(), torch.cat([torch.zeros(6, 1, 32), final[:, :-1]], 1)
+    token[:, 0] = 0
+    joined = torch.cat([unit(token) * (1 + scale['pre_fc_norm_embedding']), unit(state) * (1 + scale['pre_fc_norm_hidden'])], -1) @ tensors['mtp.fc.weight'].T
+    out = model.model.layers[2](joined, position_embeddings=model.model.rotary_emb(joined, torch.arange(48)[None].expand(3, 6, -1)),
+                                attention_mask=torch.full((48, 48), float('-inf')).triu(1)[None, None])
+    want = unit(out[0] if isinstance(out, tuple) else out) * (1 + scale['norm'])
+    assert torch.allclose(run.draft_steps(final)(ids, 1), want, atol=2e-2 * want.abs().max().item())
+
+
 def test_shortcut_fetches_less_and_stays_close_to_the_full_pass(tmp_path):
     folder, _ = expert_model(tmp_path)
     result, run = expert_use.measure(Source(None, folder), texts(), [24] * 6, shares=[None, expert_use.KEEP])
