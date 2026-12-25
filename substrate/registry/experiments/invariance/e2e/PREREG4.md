@@ -1010,10 +1010,21 @@ SGLang, 212 records predicted by 118 replays, on H100, H200, B200, B300 and GB30
 
 **Inputs read.** Launch command or logged arguments, sessions, corpus and the forced accept length; no speed. Where a record names no corpus, the one InferenceX used that week is replayed.
 
-**Binary.** Tripod and BLIS are two cores of one build, 573a815c. BLIS has no setting for SGLang's choice of recurrent-state kernel, so that line is dropped for it. AISimulate is not run: it has no replay of these sessions.
+**Binary.** Tripod and BLIS are two cores of one build. (Corrected after opening: the text first named 573a815c; the 236 Qwen3.8 replays ran on c053fe54, the first build that starts this model.) BLIS has no setting for SGLang's choice of recurrent-state kernel, so that line is dropped for it. AISimulate is not run: it has no replay of these sessions.
 
 **Claims for each model** (median absolute error; Tripod less BLIS, 95% interval over server setups):
 - XX1: Tripod's error on output throughput is at most 10%. XX2: on TPOT at most 10%. XX3: on TTFT at most 25%.
 - XX4: Tripod is below BLIS on TPOT and on throughput, both intervals below zero.
 
 **Weak spots stated before reading.** Tripod is slower than BLIS on H200 and H100 (TPOT by 10 to 25%), and with two H200s and 12 to 16 sessions, near the edge of the KV cache, its TTFT is many times higher. One of the two will be wrong there.
+
+**Outcome, Qwen3.8-Flash-Next (212 records, opened once).** TTFT / TPOT / interactivity / end-to-end latency / output throughput: Tripod 47.0 / 9.3 / 8.9 / 12.7 / 5.0%, BLIS 50.2 / 12.8 / 13.0 / 19.1 / 7.9%. XX1 and XX2 hold. XX3 fails. XX4
+holds on throughput (interval -4.6 to -1.1) and not on TPOT (-6.9 to 0.7).
+
+**Repairs after opening, no refit.** All three concern the tokenizer in SGLang's frontend, and both simulators get them.
+1. Our replays did not state the SGLang release, so every server ran as the pin. The release is now read from the image each record names.
+2. Releases up to v0.5.21 tokenize a chat to a multimodal model twice: once in the chat endpoint and once in the engine's tokenizer manager.
+3. From v0.5.23 on, the per-message token cache serves only checkpoints with a Python chat template (GLM-5.3 and GLM-5.3-Flash). A Jinja template's prompt is tokenized whole on every request. We had given the cache to every model.
+
+**The models still unopened.** These repairs were made before the speeds of any other agentic record were read. The replays of GLM-5.2, GLM-5.3, GLM-5.3-Flash, Qwen3.5, Muse Spark and MiniMax-M3.1-Flash are rerun with them, then frozen, so they stay blind.
+XX1 to XX4 apply to each unchanged.
