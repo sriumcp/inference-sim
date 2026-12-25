@@ -115,6 +115,9 @@ type Config struct {
 	// lands on, 1 to leave the cut alone. Only 1 is modelled.
 	MambaChunkGrid     int `json:"mamba_chunk_grid,omitempty"`
 	SpecNumDraftTokens int `json:"speculative_num_draft_tokens,omitempty"`
+	// SpecBlock is DSpark: one drafter pass drafts the whole block (speculative_num_steps is 1), and the radix cache
+	// keys on tokens, not on EAGLE's bigrams (is_eagle, speculative/spec_info.py:101-108@c4af57ff).
+	SpecBlock bool `json:"spec_block,omitempty"`
 	// PD is the disaggregation settings ("pd" of the oracle's configuration); a node of mode
 	// prefill or decode needs it.
 	PD *PDConfig `json:"pd,omitempty"`
@@ -318,11 +321,13 @@ func New(cfg Config, tree cache.PrefixCache, alloc cache.Allocator, pool cache.R
 
 // validateSpec refuses the speculation the port does not model. The chain the port models is the
 // EAGLE family at top-k 1: a verify pass of SpecNumSteps+1 tokens whose accepted prefix is the
-// scenario's. A wider verify is tree verification, and a mixed chunked-prefill batch would decode
+// scenario's, or DSpark's block (SpecBlock): one step that drafts SpecNumDraftTokens-1 tokens. A wider verify is tree verification, and a mixed chunked-prefill batch would decode
 // speculating requests inside an extend.
 func validateSpec(cfg Config) error {
 	switch {
 	case cfg.SpecNumSteps == 0 && cfg.SpecNumDraftTokens == 0:
+		return nil
+	case cfg.SpecBlock && cfg.SpecNumSteps == 1 && cfg.SpecNumDraftTokens >= 2 && !cfg.IsMixedChunk:
 		return nil
 	case cfg.SpecNumSteps < 1 || cfg.SpecNumDraftTokens != cfg.SpecNumSteps+1:
 		return fmt.Errorf("sched: speculative_num_steps %d with speculative_num_draft_tokens %d is not a top-k 1 chain (num_draft_tokens = num_steps + 1): tree verification is not modelled (%s)",

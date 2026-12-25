@@ -98,6 +98,11 @@ type ModelFacts struct {
 	// testdata/extra_model_facts.json, which the checkpoints' own configurations give.
 	DTypeBF16     bool `json:"model_dtype_bf16"`
 	HasQSAProfile bool `json:"has_qsa_profile"`
+	// BundlesDSpark is checkpoint_bundles_dspark_draft(hf_config) (speculative/dspark_components/dspark_config.py:
+	// 186-204@c4af57ff): the target checkpoint carries a DSpark drafter; DSparkGamma is that drafter's block size,
+	// nil where the checkpoint bundles none.
+	BundlesDSpark bool `json:"bundles_dspark"`
+	DSparkGamma   *int `json:"dspark_gamma"`
 }
 
 func (m ModelFacts) useMLA() bool { return m.AttentionArch == "MLA" }

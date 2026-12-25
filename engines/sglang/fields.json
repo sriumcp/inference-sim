@@ -25858,7 +25858,8 @@
       "name": "speculative_draft_kv_cache_dtype",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "speculative_draft_kv_cache_dtype"
       },
       "status": "not_modelled",
       "evidence": {
@@ -25986,7 +25987,8 @@
       "name": "speculative_dspark_block_size",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "speculative_dspark_block_size"
       },
       "status": "not_modelled",
       "evidence": {
@@ -26291,7 +26293,8 @@
       "name": "speculative_use_block_verification",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "speculative_use_block_verification"
       },
       "status": "not_modelled",
       "evidence": {

@@ -82,7 +82,14 @@ var acceptedFields = map[string][]any{
 	// (speculative_spec_info.py:104-118, :255-266@297e54fd); NEXTN is renamed EAGLE first. The flag
 	// enable_multi_layer_eagle is read by no resolution step modelled here (it selects the worker,
 	// speculative_spec_info.py:354, and a DP-coordination check).
-	"speculative_algorithm": {nil, "EAGLE", "NEXTN", "EAGLE3"},
+	// DSPARK resolves by _handle_dspark (speculative.go) on the architectures dsparkTargets names.
+	"speculative_algorithm": {nil, "EAGLE", "NEXTN", "EAGLE3", "DSPARK"},
+	// The tokens DSpark drafts in its one pass (gamma), and the KV element of the drafter's own pool, which
+	// lower/swa.go sizes. Block verification changes which drafts are accepted, not what a step runs
+	// (speculative/dspark_components/dspark_verify.py): the run's acceptance states its effect.
+	"speculative_dspark_block_size":      nil,
+	"speculative_draft_kv_cache_dtype":   {nil, "auto", "bf16", "bfloat16", "fp8_e4m3"},
+	"speculative_use_block_verification": {true, false},
 	// A separate EAGLE3 draft checkpoint, for the architectures eagleSeparateDraft names (checkAccepted): the
 	// path to it and the revision SGLang resolves it at ("main" when unstated).
 	"speculative_draft_model_path":     nil,
@@ -123,7 +130,7 @@ var acceptedFields = map[string][]any{
 	// accepted models (flashinfer_trtllm, flashinfer_mxfp4, triton). A stated runner takes the place of auto in
 	// handle_moe_kernel_config (moe_hook.py:68-178@c4af57ff), which config ports; any other runner is refused here. A runner
 	// accepted here is refused by the lowering, by name, on experts or a part it is not lowered for.
-	"moe_runner_backend": {"auto", "flashinfer_trtllm", "flashinfer_mxfp4", "triton", "deep_gemm", "marlin"},
+	"moe_runner_backend": {"auto", "flashinfer_trtllm", "flashinfer_mxfp4", "triton", "deep_gemm", "marlin", "flashinfer_trtllm_routed"},
 	// The block-FP8 linears' runner (layers/quantization/fp8_utils.py dispatch_w8a8_block_fp8_linear): auto is DeepGEMM;
 	// flashinfer_trtllm is also what auto selects on compute capability 10 where DeepGEMM is switched off; cutlass is
 	// SGLang's own build.
@@ -335,7 +342,8 @@ func checkAccepted(args *ServerArgs, in Input) error {
 				Reason: fmt.Sprintf("Resolve models only %v for this field", allowed), Issue: refusalIssue(name, v)}
 		}
 	}
-	if args.SpeculativeAlgorithm != nil &&
+	dspark := args.SpeculativeAlgorithm != nil && upper(*args.SpeculativeAlgorithm) == "DSPARK"
+	if args.SpeculativeAlgorithm != nil && !dspark &&
 		(args.SpeculativeNumSteps == nil || args.SpeculativeEagleTopk == nil || args.SpeculativeNumDraftTokens == nil) {
 		return &NotModelled{Name: "speculative_num_steps", Value: nil,
 			Reason: "Resolve models speculative decoding with speculative_num_steps, speculative_eagle_topk and speculative_num_draft_tokens all stated",
@@ -372,11 +380,27 @@ func checkAccepted(args *ServerArgs, in Input) error {
 		return &NotModelled{Name: "disaggregation_transfer_backend", Value: args.DisaggregationTransferBackend,
 			Reason: "Resolve models P/D disaggregation over nixl", Issue: refusalIssue("disaggregation_transfer_backend", args.DisaggregationTransferBackend)}
 	}
-	separate := args.SpeculativeAlgorithm != nil && upper(*args.SpeculativeAlgorithm) == "EAGLE3" &&
+	if dspark && !dsparkTargets[in.Model.Architecture] {
+		return &NotModelled{Name: "speculative_algorithm", Value: *args.SpeculativeAlgorithm,
+			Reason: "Resolve models DSpark on the architectures speculative.go dsparkTargets names", Issue: refusalIssue("speculative_algorithm", "DSPARK")}
+	}
+	if dspark && args.SpeculativeDsparkBlockSize == nil && in.Model.DSparkGamma == nil && args.SpeculativeNumDraftTokens == nil {
+		return &NotModelled{Name: "speculative_dspark_block_size", Value: nil,
+			Reason: "the block size a separate DSpark drafter's checkpoint states is not a fact of the target: state speculative_dspark_block_size",
+			Issue:  refusalIssue("speculative_algorithm", "DSPARK")}
+	}
+	if !dspark {
+		for _, name := range []string{"speculative_dspark_block_size", "speculative_draft_kv_cache_dtype"} {
+			if v := args.value(name); v != nil {
+				return &NotModelled{Name: name, Value: v, Reason: "Resolve models this field for DSpark only", Issue: refusalIssue(name, v)}
+			}
+		}
+	}
+	separate := dspark || args.SpeculativeAlgorithm != nil && upper(*args.SpeculativeAlgorithm) == "EAGLE3" &&
 		args.SpeculativeDraftModelPath != nil && eagleSeparateDraft[in.Model.Architecture]
 	if args.SpeculativeDraftModelPath != nil && !separate {
 		return &NotModelled{Name: "speculative_draft_model_path", Value: *args.SpeculativeDraftModelPath,
-			Reason: "Resolve models a separate draft checkpoint only for EAGLE3 on the architectures the oracle's cases state one for (speculative.go eagleSeparateDraft)",
+			Reason: "Resolve models a separate draft checkpoint only for DSpark, and for EAGLE3 on the architectures the oracle's cases state one for (speculative.go eagleSeparateDraft)",
 			Issue:  refusalIssue("speculative_algorithm", "EAGLE3")}
 	}
 	if args.SpeculativeAlgorithm != nil && !separate && !eagleDraftInTarget[in.Model.Architecture] && !eagleDraftPathless[in.Model.Architecture] {

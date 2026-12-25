@@ -140,9 +140,9 @@ func moeGroup(a *config.ServerArgs) (width int, dispatches bool) {
 // sliding-window slots, which the scheduler evicts periodically (blissglang.SWAPagesPerRequest). The
 // pool is sized in the engine with its own SWA allocator, which this lowering prices as bounded rings
 // held beside the token pool (the allocator itself is not ported).
-func windowHolds(g *model.Graph, page, draft int) []plan.WindowHold {
+func windowHolds(page, draft int, graphs ...*model.Graph) []plan.WindowHold {
 	var out []plan.WindowHold
-	for _, r := range model.WindowRings(g) {
+	for _, r := range model.WindowRings(graphs...) {
 		pages := blissglang.SWAPagesPerRequest(r.Window, page, draft)
 		out = append(out, plan.WindowHold{Window: r.Window, Block: r.Block, Steady: pages, Admission: pages, AdmissionRetained: pages})
 	}

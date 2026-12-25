@@ -60,10 +60,10 @@ func sglangRepos(dir string, data *load.Data) latencykernel.Repos {
 		Rules:         latencykernel.RulesFrom(sglangrules.Lookup),
 		RulesKind:     sglangrules.Kind,
 		RulesVersions: sglangrules.Versions,
-		// A separate EAGLE3 draft checkpoint is a catalog model of its own, which the kernel grafts onto the
-		// target as its speculator; the engine names it from the pool's stated engine block.
-		DraftModel: func(dep *deployment.Deployment, pool int) (string, error) {
-			return sglanglower.DrafterOfBlock(sglanglower.PoolInput{Deployment: dep, PoolIndex: pool})
+		// A separate EAGLE3 or DSpark draft checkpoint is a catalog model of its own, which the kernel grafts onto
+		// the target as its speculator; the engine names it from the pool's stated engine block and its target.
+		DraftModel: func(dep *deployment.Deployment, pool int, target *specmodel.Graph) (string, error) {
+			return sglanglower.DrafterOfBlock(sglanglower.PoolInput{Deployment: dep, PoolIndex: pool, Model: target})
 		},
 		Lower: func(in latencykernel.Inputs) (*plan.Lowered, error) {
 			return sglanglower.Pool(sglanglower.PoolInput{Deployment: in.Deployment, PoolIndex: in.PoolIndex, Model: in.Model, Draft: in.Draft, Chip: in.Chip})
@@ -162,7 +162,7 @@ func (h sglangHost) Open(s engine.Spec) (sglangengine.Pool, error) {
 	pool := sglangengine.Pool{
 		Kernel: priced, Composed: priced != kernel.Kernel(k), Chip: chip, Model: facts, Args: args,
 		PreModelLoadGiB: preLoad,
-		ContextLen:      ctx, VocabSize: in.Model.Global.VocabSize, Graph: &graph,
+		ContextLen:      ctx, VocabSize: in.Model.Global.VocabSize, Graph: &graph, Drafter: low.Drafter,
 		HostTier: hostTier,
 		// The catalog carries no tokenizer. The simulator assigns each request its output and ends
 		// it at the script's end (engine.Request.Output), so the end-of-sequence id is one no script

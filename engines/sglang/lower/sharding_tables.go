@@ -76,6 +76,20 @@ var decoderTPByArch = map[string]map[string]plan.TPLayout{
 		"GEMM/eagle3_lm_head":           "column",
 		"GEMM/lm_head":                  "column",
 	},
+	// MiniMax-M3.1's DSpark drafter (models/dspark_minimax.py@c4af57ff): its layers are the target's decoder layers;
+	// fc is a ColumnParallelLinear whose output is gathered (:148-160, gatherDraftContext); the context's keys and
+	// values are the k and v columns of each layer's sharded qkv_proj (:209-296); and markov_w2 biases this rank's
+	// vocabulary slice alone (configure_tp_shard, models/dspark.py:206-241, on by default).
+	"DSparkMiniMaxDraftModel": {
+		"Elementwise/dspark_final_norm":  "replicated",
+		"Elementwise/dspark_hidden_norm": "replicated",
+		"Elementwise/final_norm":         "replicated",
+		"GEMM/dspark_context_kv":         "column",
+		"GEMM/dspark_fc":                 "column",
+		"GEMM/dspark_lm_head":            "column",
+		"GEMM/lm_head":                   "column",
+		"GEMM/markov_w2":                 "column",
+	},
 	// Laguna's attention output gate g_proj is a ColumnParallelLinear over the attention-TP group with
 	// gather_output=False (LagunaAttention, models/laguna.py:296-310@c4af57ff): each rank computes the gates of
 	// its own heads, num_heads or num_heads x head_dim wide by gating mode, beside its shard of qkv_proj.
@@ -278,7 +292,7 @@ var decoderTPByArch = map[string]map[string]plan.TPLayout{
 // and the model run routed experts, op and role; collectiveEmitByArch lists the architectures that differ.
 // drafterArchitectures are the architectures of separate drafter checkpoints this lowering shards (their rules are
 // in decoderTPByArch and collectiveEmitByArch); a drafter of another architecture is refused by name.
-var drafterArchitectures = map[string]bool{"LlamaForCausalLMEagle3": true}
+var drafterArchitectures = map[string]bool{"LlamaForCausalLMEagle3": true, "DSparkMiniMaxDraftModel": true}
 
 var collectiveEmit = map[string]emitCondition{
 	"layer|false|false|AllReduce|attn_out":         "tensor_parallel",

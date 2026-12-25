@@ -51,7 +51,7 @@ type Repos struct {
 	// DraftModel names the catalog model a pool's engine block names as its drafter, "" for
 	// none: the engine model's reading of a block the kernel does not open itself. Open loads
 	// that model's graph as Inputs.Draft. Required, as Rules is.
-	DraftModel func(dep *deployment.Deployment, pool int) (string, error)
+	DraftModel func(dep *deployment.Deployment, pool int, target *model.Graph) (string, error)
 	// Lower is the engine's lowering of one pool: from the loaded documents, the pool's plan
 	// with every setting the engine resolved (Inputs.Lowered). Open sets Inputs.Lowered from
 	// it; a caller of OpenInputs that lowers the pool itself leaves it nil.
@@ -348,7 +348,7 @@ func OpenInputsIn(scenario string, r Repos, poolIndex int, nodePool string) (Inp
 			"opens no engine block itself. Pass the engine model's reading of the block (for "+
 			"vLLM, the engine's kernel adapter)", scenario)
 	}
-	name, err := r.DraftModel(dep, poolIndex)
+	name, err := r.DraftModel(dep, poolIndex, graph)
 	if err != nil {
 		return Inputs{}, fmt.Errorf("%s: pool %d's engine block: %w", scenario, poolIndex, err)
 	}

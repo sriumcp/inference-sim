@@ -15,6 +15,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/acceptance"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/coefficient"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/deployment"
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
 	"github.com/inference-sim/inference-sim/substrate/contracts/units"
 	"github.com/inference-sim/inference-sim/substrate/load"
 )
@@ -49,7 +50,7 @@ func wideCapture(l *plan.Lowered) {
 }
 
 // noDrafter is a Repos.DraftModel for a pool that names no drafter.
-func noDrafter(*deployment.Deployment, int) (string, error) { return "", nil }
+func noDrafter(*deployment.Deployment, int, *model.Graph) (string, error) { return "", nil }
 
 // lowerTo is a Repos.Lower that hands every pool fixtureLowered with the context bound, the page
 // size and the memory share a test states, edited further by f.

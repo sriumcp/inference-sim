@@ -186,6 +186,8 @@ func TestDeepSeekV4FactsStateItsQuantization(t *testing.T) {
 		t.Fatal(err)
 	}
 	got.HiddenSize, want.HiddenSize = nil, nil
+	// The drafter the checkpoint carries is no field of SGLang's ModelConfig: its resolution is in dspark_test.go.
+	got.BundlesDSpark, got.DSparkGamma = false, nil
 	got.MixedPrecisionMoEQuantAlgos, want.MixedPrecisionMoEQuantAlgos = nil, nil
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("deepseek-v4.1-flash facts %+v, SGLang derives %+v", got, want)

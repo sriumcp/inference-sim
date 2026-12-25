@@ -51,6 +51,8 @@ type SchedArgs struct {
 	// speculative_num_draft_tokens of an EAGLE-family algorithm at top-k 1; zero is no speculation.
 	SpeculativeNumSteps       int
 	SpeculativeNumDraftTokens int
+	// SpeculativeBlock is DSpark, whose one step drafts the whole block.
+	SpeculativeBlock bool
 	// PD is the resolved disaggregation settings of a prefill or decode node; nil on a colocated one.
 	PD *PDArgs
 	// MambaStrategy is the resolved mamba radix cache strategy (no_buffer, extra_buffer or
@@ -248,6 +250,7 @@ func SchedConfig(a SchedArgs, rt Runtime, env Env) (sched.Config, error) {
 		PrefillMaxRequests:          a.PrefillMaxRequests,
 		SpecNumSteps:                a.SpeculativeNumSteps,
 		SpecNumDraftTokens:          a.SpeculativeNumDraftTokens,
+		SpecBlock:                   a.SpeculativeBlock,
 		SchedulerRecvInterval:       a.SchedulerRecvInterval,
 	}, nil
 }
@@ -270,6 +273,9 @@ type PoolInput struct {
 	// EagleFullCellBytes is the full pool's bytes per token when EAGLE charges
 	// the draft layers at the target's width. Zero uses the kernel's cell.
 	EagleFullCellBytes int64
+	// DraftCellDelta is what DSpark's drafter adds to the kernel's bytes per token where its pool's element is not
+	// the target's.
+	DraftCellDelta int64
 	// Mamba is a hybrid model whose states live in the radix cache; nil is any other model.
 	Mamba *MambaPoolInput
 	// SWA is a hybrid sliding-window model, whose pools HybridSWAPoolConfigurator splits between its full
@@ -321,7 +327,7 @@ func PoolPlan(k kernel.Kernel, in PoolInput) (Runtime, error) {
 	// at the target width (model_executor/pool_configurator.py:314-378,912-919@c4af57ff).
 	cell := in.EagleFullCellBytes
 	if cell == 0 {
-		cell = KVCellBytes(k)
+		cell = KVCellBytes(k) + in.DraftCellDelta
 	}
 	if m := in.Mamba; m != nil {
 		if in.SWA != nil {

@@ -56,6 +56,52 @@ func EagleFullCellBytes(g *model.Graph, attnTP int, kvCacheDtype string) (int64,
 	return targetBytes + targetBytes*draftLayers/targetLayers, nil
 }
 
+// DSparkCellDelta is what DSpark's drafter adds to a token's KV bytes beyond the kernel's count, which holds the
+// drafter's layers at the target's element: SGLang charges the drafter's own heads and layers at the element the
+// drafter's pool resolves (dflash_draft_cell_size_per_token, speculative/dflash_utils.py:122-158; resolve_dflash_
+// draft_cell_size, mem_cache/draft_kv_budget.py:14-55; configure_kv_cache_dtype, mem_cache/kv_cache_dtype.py:
+// 38-120@c4af57ff). An unstated draftKV is the target's. The kernel holds a windowed layer as a bounded ring and counts
+// no byte of it per token, while the drafter's pool keeps a row for every token of the target's
+// (dflash_draft_cell_size_per_token reads no window), so such a layer is charged whole.
+func DSparkCellDelta(g *model.Graph, attnTP int, kvCacheDtype string, draftKV *string) (int64, error) {
+	if g.Speculator == nil {
+		return 0, nil
+	}
+	drafts := kvCacheDtype
+	if draftKV != nil {
+		drafts = *draftKV
+	}
+	target, err := poolElementBytes(attnTP, kvCacheDtype)
+	if err != nil {
+		return 0, err
+	}
+	own, err := poolElementBytes(attnTP, drafts)
+	if err != nil {
+		return 0, err
+	}
+	var delta int64
+	for _, id := range g.Speculator.Stack.Expand() {
+		for _, k := range g.LayerKinds {
+			for _, n := range k.Nodes {
+				if k.ID != id || !n.ReadsEngineKV() {
+					continue
+				}
+				if n.AttentionKind.LatentKV() {
+					if draftKV == nil {
+						continue
+					}
+					return 0, &NotLowered{Name: "speculative_draft_kv_cache_dtype=" + *draftKV + " on a drafter with latent attention", Issue: issueLower}
+				}
+				delta += layerKVBytes(n, attnTP, own)
+				if n.Window <= 0 {
+					delta -= layerKVBytes(n, attnTP, target)
+				}
+			}
+		}
+	}
+	return delta, nil
+}
+
 // SWACellBytes is HybridSWAPoolConfigurator._swa_cell_bytes on one attention rank: the bytes one token
 // takes in the SWA pool, swa_per_token = max(1, kv_heads // attn_tp_size) x (head_dim + v_head_dim) x the
 // KV element, times the main stack's sliding-window attention layers (pool_configurator.py:790-793,
