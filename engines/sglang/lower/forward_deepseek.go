@@ -59,8 +59,8 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 		return refuse("under attention data parallelism of %d ranks at attention tp %d", par.NumDPRanks, par.AttnTPSize)
 	case a.PpSize > 1 || a.AttnCpSize > 1 || !dp && par.AttnTPSize != tp || a.EpSize > 1 && a.EpSize != tp:
 		return refuse("beyond tensor parallelism (pp %d, cp %d, ep %d, attention dp %t)", a.PpSize, a.AttnCpSize, a.EpSize, par.AttnDPEnabled)
-	case a.SpeculativeAlgorithm != nil:
-		return refuse("under speculative decoding %s", *a.SpeculativeAlgorithm)
+	case a.SpeculativeAlgorithm != nil && (dp || !chainDrafts(a, g, p)):
+		return refuse("under speculative decoding %s (the MTP drafter is lowered for an EAGLE/NEXTN chain at top-k 1 on the checkpoint's own speculator, without attention data parallelism)", *a.SpeculativeAlgorithm)
 	case dsa && major == 10 && (a.KvCacheDtype != "fp8_e4m3" || !is(a.DsaPrefillBackend, "trtllm") || !is(a.DsaDecodeBackend, "trtllm")):
 		return refuse("with sparse attention other than FlashInfer's over an fp8 cache")
 	case dsa && major == 9 && (kvFP8[a.KvCacheDtype] || !is(a.DsaPrefillBackend, "flashmla_sparse") || !is(a.DsaDecodeBackend, "fa3") || p.Graphs.Other != plan.LaunchEager):
@@ -101,7 +101,7 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 		list = append(list, rowTritonMM)
 	}
 	if n := len(p.Graphs.Buckets); n > 0 {
-		f.decodeMax = p.Graphs.Buckets[n-1]
+		f.decodeMax = p.Graphs.Buckets[n-1] * (p.Drafts.Chain + 1) // a verify brings a request's drafts and its last token
 	}
 	f.row = func(r forwardRow) plan.KernelImpl {
 		k, err := blissglang.LayeredImplementation(string(r.prim), r.lib, r.variant, sm)
@@ -150,6 +150,15 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 	p.Forward = append(p.Forward, plan.LoweredLayer{Layer: last, Role: plan.RoleHost, Eager: true,
 		KernelImpl: plan.KernelImpl{Library: "sglang", Version: blissglang.Upstream.Version, Variant: "engine-host", Arch: sm,
 			CodeHash: blissglang.Upstream.Commit, Toolkit: "cpython"}})
+	if p.Drafts.Chain > 0 {
+		f.into = &p.DraftLayers
+		if rel.TritonDraftExperts && f.expertsRow == rowTRTExperts {
+			f.mode, f.aligned, f.expertsRow = 0, alignedUntuned, rowTritonMoE
+		}
+		if err := f.drafter(g.Speculator.Stack.Expand(), kinds, V); err != nil {
+			return err
+		}
+	}
 	seen := map[plan.KernelImpl]bool{}
 	for _, r := range append(append(list, f.fp8Row, rowDeepGEMM), auxRows...) {
 		if k := f.row(r); f.err == nil && !seen[k] {
@@ -342,6 +351,37 @@ func (f *deepseekForward) mlp(i int, kind *model.LayerKind) error {
 		return err
 	}
 	f.entry(i, plan.RoleGatedMLP, r, plan.PrimitiveShape{N: up.N / 2 / f.tp, K: f.H, M: side, Format: format}, false)
+	return nil
+}
+
+// drafter is one pass of the checkpoint's MTP layer (models/deepseek_nextn.py DeepseekModelNextN.forward@v0.5.12): the shared
+// embedding, the norms of the embedding and of the target's hidden state, their concatenation, the bf16 projection every rank
+// runs whole, one decoder layer, the norm and the target's head. The graph states the layer's weights: bf16 throughout beside
+// a target quantized to 4 bits, whose method the drafter drops (quant_config None).
+func (f *deepseekForward) drafter(stack []string, kinds map[string]*model.LayerKind, V int) error {
+	stream := func(r forwardRow, n, ops int) {
+		f.entry(0, plan.RoleTokenStream, r, plan.PrimitiveShape{N: n, K: n * bf16Bytes, M: n * bf16Bytes, Heads: ops}, false)
+	}
+	f.entry(0, plan.RoleEmbedding, rowTritonGat, plan.PrimitiveShape{N: f.H}, true)
+	stream(rowJIT, f.H, normOps)
+	stream(rowJIT, f.H, normOps)
+	stream(rowAt, 2*f.H, 1)
+	f.entry(0, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: f.H, K: 2 * f.H, Format: bf16Format}, false)
+	for i, id := range stack {
+		if kinds[id] == nil {
+			return fmt.Errorf("layer 6 (engine lowering): the drafter's layer %d kind %q is not in the graph", i, id)
+		}
+		if err := f.layer(i, kinds[id]); err != nil {
+			return err
+		}
+	}
+	last := len(stack) - 1
+	f.entry(last, plan.RoleAllReduceNorm, rowJITAR, plan.PrimitiveShape{N: f.H}, true)
+	f.entry(last, plan.RoleLMHead, rowCublas, plan.PrimitiveShape{N: V / f.tp, K: f.H, Format: bf16Format}, false)
+	if f.tp > 1 {
+		f.entry(last, plan.RoleLogitsGather, rowGather, plan.PrimitiveShape{N: V}, true)
+	}
+	f.entry(last, plan.RoleGreedySampler, rowJIT, plan.PrimitiveShape{N: V}, false)
 	return nil
 }
 

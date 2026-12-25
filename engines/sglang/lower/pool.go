@@ -217,11 +217,7 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 	// A pool that selects the layered pricing core states its forward (forward.go); every other
 	// plan is left as it was.
 	if in.Deployment != nil && in.Deployment.PricingCore() == deployment.PricingLayered {
-		_, name, err := argsAndBuild(in)
-		if err != nil {
-			return nil, err
-		}
-		rel, err := config.ReleaseOf(name)
+		rel, err := ReleaseOf(in)
 		if err != nil {
 			return nil, err
 		}
@@ -230,6 +226,15 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 		}
 	}
 	return low, nil
+}
+
+// ReleaseOf is what the release the pool's engine block names runs where the pin runs something else.
+func ReleaseOf(in PoolInput) (config.Release, error) {
+	_, name, err := argsAndBuild(in)
+	if err != nil {
+		return config.Release{}, err
+	}
+	return config.ReleaseOf(name)
 }
 
 // Lower is Pool over arguments already resolved, for a pool with no separate drafter checkpoint.
@@ -294,6 +299,9 @@ func LowerWithDraft(a *config.ServerArgs, g, draft *model.Graph, chip *hardware.
 		case q == "fp8" && g.Global.WeightDType == model.DTypeFP8:
 			served = "fp8"
 		case q == "modelopt_fp4" && storesNVFP4(g):
+		case q == "fp8" && storesNVFP4Only(g):
+			// The parsed method of a ModelOpt NVFP4 checkpoint replaces any stated one, fp8 too (the same two functions as
+			// below; layers/quantization/base_config.py:178-202@v0.5.12): served as the graph stores it.
 		case modeloptServesItsOwn(g, q):
 			// A ModelOpt checkpoint's parsed method replaces the stated one (ModelConfig._verify_quantization,
 			// configs/model_config.py:2371-2381, with _modelopt_override_quantization_method, layers/quantization/

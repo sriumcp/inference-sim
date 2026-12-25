@@ -207,7 +207,9 @@ func (c *scoreCell) sglangBuildEntry(t *translation) (score.Entry, bool) {
 		return score.Entry{}, false
 	}
 	build := fmt.Sprintf("v%d.%d.%d", major, minor, patch)
-	if _, stated := t.Engine[sglangBuildKey]; stated || (!strings.HasPrefix(c.Model, "qwen3.5") && !strings.HasPrefix(c.Model, "glm-5")) || !namedSGLangBuild(build) {
+	differs := strings.HasPrefix(c.Model, "qwen3.5") || strings.HasPrefix(c.Model, "glm-5") ||
+		strings.HasPrefix(c.Model, "deepseek-r1") && t.Engine["speculative_algorithm"] != nil // its drafter's experts
+	if _, stated := t.Engine[sglangBuildKey]; stated || !differs || !namedSGLangBuild(build) {
 		return score.Entry{}, false
 	}
 	t.Engine[sglangBuildKey] = build

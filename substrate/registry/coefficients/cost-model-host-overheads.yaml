@@ -205,19 +205,32 @@ coefficients:
       units: us_per_token
       method: assumed
       fitted: false
-      scope: {hardware: [a100-80, a100-sxm, b200, b300, gb200-nvl72, gb300, h100, h200, l40s, rtx6000pro-server], host_cpu: [x86, grace]}
+      scope: {hardware: [a100-80, a100-sxm, b200, b300, h100, h200, l40s, rtx6000pro-server], host_cpu: [x86]}
       code_ids: [633f073b5ee057417583d09b720db20df2545a8ff841c478d713743fc6bbe40a]
       sources:
         - {kind: discussion, cite: "sgl-project/sglang parallel_prompt_encode.py@c4af57ff: the frontend tokenizes only the messages its cache does not hold", role: primary}
       rationale: >
         One core's time per token the tokenizer produces, on top of host_admission_per_token, which every prompt
         token pays. Their sum, 1.40, is one pass over the whole prompt, as v0.5.22 makes for every request.
+  - host_tokenize_per_token:
+      value: 1.334
+      units: us_per_token
+      method: assumed
+      fitted: false
+      scope: {hardware: [gb200-nvl72, gb300], host_cpu: [grace]}
+      code_ids: [633f073b5ee057417583d09b720db20df2545a8ff841c478d713743fc6bbe40a]
+      sources:
+        - {kind: discussion, cite: "sgl-project/sglang parallel_prompt_encode.py@c4af57ff: the frontend tokenizes only the messages its cache does not hold", role: primary}
+      rationale: >
+        Grace takes 1.27 times as long per token as the x86 hosts. The ratio is estimated from public agentic runs of
+        GLM-5.3-Flash on GB300 and GB200 (InferenceX, set D, read before this value was set), whose prompts of about 300,000
+        tokens make the tokenizer most of the first-token time. To replace it: time the tokenizer on a Grace core.
   - host_admission_per_token:
       value: 0.35
       units: us_per_token
       method: assumed
       fitted: false
-      scope: {hardware: [a100-80, a100-sxm, b200, b300, gb200-nvl72, gb300, h100, h200, l40s, rtx6000pro-server], host_cpu: [x86, grace]}
+      scope: {hardware: [a100-80, a100-sxm, b200, b300, h100, h200, l40s, rtx6000pro-server], host_cpu: [x86]}
       code_ids: [633f073b5ee057417583d09b720db20df2545a8ff841c478d713743fc6bbe40a, c8c35a81ddb3f773886ae571ba101e2e66235ae8ef70994edc07aa7a01bd94d7]
       sources:
         - kind: discussion
@@ -241,6 +254,21 @@ coefficients:
         To replace this with a measurement: time AutoTokenizer.encode over a prompt corpus
         of the target model's tokenizer, take the per-token slope rather than the
         intercept, and record the tokenizer revision in scope.
+  - host_admission_per_token:
+      value: 0.444
+      units: us_per_token
+      method: assumed
+      fitted: false
+      scope: {hardware: [gb200-nvl72, gb300], host_cpu: [grace]}
+      code_ids: [633f073b5ee057417583d09b720db20df2545a8ff841c478d713743fc6bbe40a, c8c35a81ddb3f773886ae571ba101e2e66235ae8ef70994edc07aa7a01bd94d7]
+      sources:
+        - kind: discussion
+          cite: "BLIS trained-physics (removed; git 2dcf24014edd) queueing (alpha_1 = a per-input-token term in a fitted queueing form), used as an order-of-magnitude anchor only"
+          role: supporting
+      rationale: >
+        Grace takes 1.27 times as long per token as the x86 hosts. The ratio is estimated from public agentic runs of
+        GLM-5.3-Flash on GB300 and GB200 (InferenceX, set D, read before this value was set), whose prompts of about 300,000
+        tokens make the tokenizer most of the first-token time. To replace it: time the tokenizer on a Grace core.
   - host_admission_per_token:
       value: 2.67
       units: us_per_token
