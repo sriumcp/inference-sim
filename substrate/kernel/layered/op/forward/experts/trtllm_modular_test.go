@@ -80,3 +80,36 @@ func TestADraftersLaterPassLoadsTheBusiestRankInProportion(t *testing.T) {
 		t.Errorf("the busiest rank takes %g of an even share in the first pass and %g in the second", a, b)
 	}
 }
+
+// GIVEN an experts entry of a FlashInfer that tunes at powers of two and rounds a step down to one
+// WHEN steps of every size are lowered
+// THEN each states the largest power of two its tokens and the tuner's cap hold, runs its own tokens and is otherwise the
+// call of a server that tunes at the step's tokens.
+func TestAStepRoundsDownToATunedPowerOfTwo(t *testing.T) {
+	const limit = 512
+	at := func(heads, tok int) op.Problem {
+		l := plan.LoweredLayer{Role: plan.RoleExperts, KernelImpl: impl(experts.TRTLLM, plan.PrimMoEGroupedGEMM),
+			Shape: plan.PrimitiveShape{M: 6, N: 3072, K: 7168, Experts: 384, Format: experts.MXFP4, Heads: 1 | heads, KVHeads: 1, Window: limit}}
+		p := &plan.PoolPlan{Forward: []plan.LoweredLayer{l}}
+		o, err := forward.New(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ps, err := o.Counts(&p.Forward[0], &op.Counts{Tokens: tok, Padded: tok, Requests: tok, Launch: plan.LaunchGraph}, nil)
+		if err != nil || len(ps) != 1 {
+			t.Fatalf("%d problems, %v", len(ps), err)
+		}
+		return ps[0]
+	}
+	for tok := 1; tok <= 2*limit+1; tok++ {
+		own, below := at(0, tok), at(experts.TunedBelow, tok)
+		m := below.Desc.Shape.Wide[0]
+		if m <= 0 || m&(m-1) != 0 || m > int64(min(tok, limit)) || 2*m <= int64(min(tok, limit)) {
+			t.Fatalf("%d tokens run the configuration tuned at %d", tok, m)
+		}
+		below.Desc.Shape.Wide[0] = 0
+		if below.Desc != own.Desc {
+			t.Fatalf("%d tokens: %+v differs from %+v in more than its tuning", tok, below.Desc, own.Desc)
+		}
+	}
+}

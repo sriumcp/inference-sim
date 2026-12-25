@@ -36,7 +36,8 @@ const (
 	// FlagTriton marks a routing scan that aligns for the Triton fused_moe_kernel: its block size is the
 	// Triton config's BLOCK_SIZE_M (fused_moe.py:1812-1818@3b3ffc97), not Marlin's.
 	FlagTriton uint32 = 1 << 11
-	// FlagUntuned marks a launch whose engine has no tuned config file for the device.
+	// FlagUntuned marks a launch whose engine has no tuned config file for the device or, for TRT-LLM's experts, did not run
+	// FlashInfer's tuner.
 	FlagUntuned uint32 = 1 << 24
 	blockShift         = 16
 )

@@ -1,0 +1,124 @@
+// Original to blis. EXPERIMENTAL (DESIGN_R4 §2, Layer 6): what DeepSeek-V4 pays on vLLM v0.20 and v0.21 and not later.
+
+package kernelmodel
+
+import (
+	"testing"
+
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+)
+
+const (
+	dsv4V21 = ", vllm_build: deepseek-v4-v0.21"
+	dsv4V20 = ", vllm_build: deepseek-v4-v0.20"
+)
+
+// startUpTuned makes every experts entry's configuration the one a tuner picks at the step's own tokens.
+func startUpTuned(p *plan.PoolPlan) {
+	eachEntry(p, plan.RoleExperts, func(l *plan.LoweredLayer) { l.Shape.Heads &^= 16 | 32 })
+}
+
+func samePrice(a, b float64) bool { return a-b < 1e-9*b && b-a < 1e-9*b }
+
+// GIVEN DeepSeek-V4-Pro on each release's layer, on two Blackwell parts
+// WHEN steps up to the 2,048 tokens FlashInfer tunes for are priced, and priced again as if its tuner had picked each one's
+// configuration at the step's own tokens
+// THEN v0.21, which leaves the tuner off, never gains by that and loses at a full step; v0.20, which tunes at powers of two
+// and rounds down, pays the same at a power of two and more at some size between two; a later release pays the same everywhere.
+func TestDSV4PaysForTheExpertConfigurationItsReleaseServes(t *testing.T) {
+	sizes := []int{1, 16, 64, 100, 256, 511, 512, 700, 900, 1023, 1024, 2047, 2048}
+	var steps [][]ReqShape
+	for _, n := range sizes {
+		steps = append(steps, prefills(1, n))
+	}
+	for _, hw := range []string{"b200", "b300"} {
+		for _, build := range []string{"", dsv4V21, dsv4V20} {
+			m := openDSV4(t, draftDoc("deepseek-v4-pro", hw, tp8, build))
+			now, tuned := mustPrice(t, m, nil, steps...), mustPrice(t, m, startUpTuned, steps...)
+			more := 0
+			for i, n := range sizes {
+				same := samePrice(now[i], tuned[i])
+				if !same && now[i] > tuned[i] {
+					more++
+				}
+				if !same && now[i] < tuned[i] {
+					t.Errorf("%s %q, %d tokens: %g s, faster than the tuned %g", hw, build, n, now[i], tuned[i])
+				}
+				if power := n&(n-1) == 0; !same && (build == "" || build == dsv4V20 && power) {
+					t.Errorf("%s %q, %d tokens: %g s, want the tuned %g", hw, build, n, now[i], tuned[i])
+				}
+			}
+			if (more > 0) != (build != "") {
+				t.Errorf("%s %q: %d steps cost more than tuned", hw, build, more)
+			}
+		}
+	}
+}
+
+// GIVEN DeepSeek-V4-Pro whose rank holds fewer heads than FlashMLA takes (TP 8: 16 of 64), and one that holds as many (TP 2)
+// WHEN a step is priced as lowered and without the copy of its query into the padded one
+// THEN up to v0.21, which pads in a call of its own, the first pays for that copy unless other streams hide it; a later release, whose
+// insert writes the padded query, and a rank with enough heads have no such copy.
+func TestDSV4PadsItsQueryApartUpToV021(t *testing.T) {
+	const headDim = 512
+	for _, build := range []string{"", dsv4V21, dsv4V20} {
+		for _, c := range []struct {
+			parallel string
+			heads    int
+		}{{tp8, 16}, {"tp: 2, pp: 1, dp: 1", 64}} {
+			m := openDSV4(t, draftDoc("deepseek-v4-pro", "b200", c.parallel, build))
+			found := 0
+			unpadded := func(p *plan.PoolPlan) {
+				found = 0
+				out := p.Forward[:0]
+				for _, l := range p.Forward {
+					if l.Role == plan.RoleTokenStream && l.Shape.N == c.heads*headDim && l.Shape.K == l.Shape.M && l.Shape.K == c.heads*headDim*2 {
+						found++
+						continue
+					}
+					out = append(out, l)
+				}
+				p.Forward = out
+			}
+			few, many := prefills(1, 64), prefills(1, 2048)
+			with, without := mustPrice(t, m, nil, few, many), mustPrice(t, m, unpadded, few, many)
+			pays := build != "" && c.heads < 64
+			if (found > 0) != pays {
+				t.Errorf("%q, %s: %d copies of the query, want some: %v", build, c.parallel, found, pays)
+			}
+			if a, b := with[0]-without[0], with[1]-without[1]; pays && (a < 0 || b < 0 || a+b <= 0) {
+				t.Errorf("%q, %s: the copy adds %g s at 64 tokens and %g at 2048", build, c.parallel, a, b)
+			}
+		}
+	}
+}
+
+// GIVEN DeepSeek-V4-Pro at v0.21, whose attention inputs run on the default stream and one auxiliary stream
+// WHEN steps are priced as lowered, without their side streams, and with every launch in series
+// THEN each lies between the other two, below the series; and with few requests, whose kernels leave SMs free, scoring the
+// index in line costs more, since the whole indexer is beside the MLA compressor.
+func TestDSV4V021RunsTheIndexerBesideTheCompressor(t *testing.T) {
+	m := openDSV4(t, draftDoc("deepseek-v4-pro", "b200", tp8, dsv4V21))
+	var steps [][]ReqShape
+	sizes := []int{1, 8, 32, 128}
+	for _, b := range sizes {
+		steps = append(steps, listedVerifies(b, 1, 1500))
+	}
+	inline := func(roles ...string) func(*plan.PoolPlan) {
+		return func(p *plan.PoolPlan) {
+			for _, r := range roles {
+				eachEntry(p, r, func(l *plan.LoweredLayer) { l.Stream = 0 })
+			}
+		}
+	}
+	now, alone := mustPrice(t, m, nil, steps...), mustPrice(t, m, dropSideStreams, steps...)
+	serial, scored := mustPrice(t, m, inline(""), steps...), mustPrice(t, m, inline(plan.RoleSparseIndexer), steps...)
+	for i, b := range sizes {
+		if now[i] < alone[i]*(1-1e-12) || now[i] >= serial[i] {
+			t.Errorf("%d requests: %g s outside [%g, %g)", b, now[i], alone[i], serial[i])
+		}
+		if b <= 8 && scored[i] <= now[i] {
+			t.Errorf("%d requests: scoring in line takes %g s, not above %g beside the compressor", b, scored[i], now[i])
+		}
+	}
+}
