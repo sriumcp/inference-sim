@@ -840,8 +840,12 @@ After opening; nothing here is fitted to a run.
    kept whatever it does to the runs, since the old number described the wrong kernel. It supersedes item 4 for fp8; nvfp4 keeps the frozen numbers.
 9. **SGLang's host time was BLIS's.** Under the layered core, SGLang's fixed admission time (40 ms; 69.5 ms for Qwen3.5) and its time to issue one kernel outside a captured
    graph still came from the standard core's registry entries, fitted against that core's kernel prices. The layered core now reads its own. Admission is `t_admit`, the value
-   of vLLM's runs on the same server type: it is time of the server and its client, and SGLang's newest releases, whose prefill is captured, need no more. The issue time is
-   refitted by the same rule on the same 117 light setups (v0.5.12 to v0.5.16, at most 4 users, median TTFT) with no fixed wait beside it: 103.7 us a kernel on B200, 2.01 times that for a
-   multimodal model, and a processor speed for each other server type (B300 0.49, H200 1.10, H100 1.20). Five numbers replace seven. An uncaptured step now lasts as long as the longer of
-   the host's issue and the GPU's work; before, it could fall short of the issue. TTFT error: 7.4% on the 117, 8.4% on 236 other light setups that took no part. This is a small
-   refit, on development runs, after opening. `t_admit` on B300 follows the new speed ratio (3.35 to 4.70 ms). GB300 takes B300's prices times 1.06, by two agentic runs.
+   of vLLM's runs on the same server type. The rest is refitted by the same rule on the same 117 light setups (v0.5.12 to v0.5.16, at most 4 users, median TTFT): `t_issue`, 101.9 us
+   a kernel on B200 for every model; `t_eager_multimodal`, one wait of 107 ms before an uncaptured prefill of a multimodal model; and a processor speed for each other
+   server type (B300 0.511, H200 1.114, H100 1.186). Five numbers replace seven. An uncaptured step now lasts as long as the longer of the host's issue and the GPU's work;
+   before, it could fall short of the issue. TTFT error: 4.4% on the 117, 6.5% on 236 other light setups that took no part. This is a small refit, on development runs, after opening.
+   `t_admit` on B300 follows the new speed ratio (3.35 to 4.90 ms). GB300 takes B300's prices times 1.06, by two agentic runs.
+   Two choices were made by looking at these runs. (a) A first form (commit 02f25f74) charged a multimodal model twice the issue time a kernel and no wait: 7.4% and 8.4%. It was
+   replaced because its error grew with the prompt. (b) The wait holds the scheduler, so running requests stall. The other reading, a delay that only the new request sees, was tried on
+   82 Qwen3.5 setups at 16 users or more: TTFT/ITL/TPOT/throughput errors 10.5/12.5/11.2/13.1% against 8.6/7.4/6.3/7.7% when held. BLIS's constants gave 8.2/6.9/5.9/7.1% there, so
+   the change helps light load and not these. No line of SGLang's source that explains the wait was found. It is an empirical term, and is absent from v0.5.19 on, whose prefill is captured.

@@ -62,7 +62,7 @@ func committedV0(t *testing.T) []*coefficient.Set {
 	t.Helper()
 	s := clone(committed(t)[0])
 	s.Coefficients = slices.DeleteFunc(s.Coefficients, func(e coefficient.Entry) bool {
-		return slices.Contains([]string{"t_frame", "t_tok", "t_pyelem", "t_admit", "t_issue", "t_issue_multimodal"}, e.Name)
+		return slices.Contains([]string{"t_frame", "t_tok", "t_pyelem", "t_admit", "t_issue", "t_eager_multimodal"}, e.Name)
 	})
 	return []*coefficient.Set{s}
 }

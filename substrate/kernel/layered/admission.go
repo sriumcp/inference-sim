@@ -37,16 +37,15 @@ func (c *Core) AdmissionDelay() (time.Duration, bool) {
 	return theta.Duration(v.At(theta.TAdmit)), true
 }
 
-// EagerIssue is θ's host time to issue one uncaptured kernel: of a prefill (multimodal: of a multimodal model) and
-// of a decode past the captured batch sizes. ok is false where θ lacks t_issue: the caller keeps today's.
-func (c *Core) EagerIssue(multimodal bool) (prefill, decode time.Duration, ok bool) {
+// EagerIssue is θ's host time to issue one kernel no graph captured, and the host's time before such a prefill issues its
+// first kernel (multimodal: of a multimodal model). ok is false where θ lacks t_issue: the caller keeps today's.
+func (c *Core) EagerIssue(multimodal bool) (kernel, before time.Duration, ok bool) {
 	if !c.theta.Has(theta.TIssue) {
 		return 0, 0, false
 	}
 	v := c.theta.Read()
-	decode = theta.Duration(v.At(theta.TIssue))
-	if multimodal && c.theta.Has(theta.TIssueMultimodal) {
-		return theta.Duration(v.At(theta.TIssueMultimodal)), decode, true
+	if multimodal && c.theta.Has(theta.TEagerMultimodal) {
+		before = theta.Duration(v.At(theta.TEagerMultimodal))
 	}
-	return decode, decode, true
+	return theta.Duration(v.At(theta.TIssue)), before, true
 }

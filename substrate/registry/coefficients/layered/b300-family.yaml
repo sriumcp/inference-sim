@@ -522,30 +522,30 @@ coefficients:
     rationale: >-
       One interpreter-held pass over one element of a prompt's token list.
 - t_admit:
-    value: 4700.0
+    value: 4900.0
     units: us_per_request
     method: transferred
     transferred_from: "hardware=b200"
-    transfer_rule: "times 0.49, the ratio of t_issue on the two server types: the same Python path on a faster host"
+    transfer_rule: "times 0.51, the ratio of t_issue on the two server types: the same Python path on a faster host"
     fitted: false
     plausible: [1000.0, 20000.0]
     scope:
       hardware: [b300]
       host_cpu: [x86]
     sources:
-    - {kind: measured_case, cite: "b200's value times 0.49, the ratio of the two server types' eager kernel issue cost on SGLang (t_issue); no b300 vLLM record is used", role: primary}
+    - {kind: measured_case, cite: "b200's value times 0.51, the ratio of the two server types' eager kernel issue cost on SGLang (t_issue); no b300 vLLM record is used", role: primary}
     rationale: >-
       Refitted by the same rule after t_tok and t_pyelem took over the work per prompt token (e2e/PREREG4.md, amendment OO).
       The registry's 16 ms was fitted against the other core's prefill price and holds what that price lacks. Reproduce
       with fit/admission.py.
 - t_issue:
-    value: 51.0
+    value: 52.1
     units: us_per_launch
     method: calibrated
     fitted: true
     plausible: [30.0, 500.0]
     validated:
-    - "the 236 other InferenceX SGLang setups at 8 clients or fewer: median TTFT error 8.4% (e2e/PREREG4.md, amendment TT, item 9)"
+    - "the 236 other InferenceX SGLang setups at 8 clients or fewer: median TTFT error 6.5% (e2e/PREREG4.md, amendment TT, item 9)"
     scope:
       hardware: [b300]
       host_cpu: [x86]
@@ -553,22 +553,24 @@ coefficients:
     - {kind: measured_case, cite: "InferenceX SGLang v0.5.12-v0.5.16 runs at 1 to 4 clients, 117 setups on four server types, median TTFT; the rule of scripts/fit_eager_issue.py with no fixed wait (e2e/PREREG4.md, amendment TT, item 9)", role: primary}
     rationale: >-
       Host time to issue one kernel of a forward with no CUDA graph, on an engine that runs its forward on its
-      scheduler thread. Five numbers serve all four server types: one price, one for a multimodal model (2.01
-      times), and the speed of each server's processor against B200's (B300 0.49, H200 1.10, H100 1.20). No fixed wait is
-      fitted beside them: the fixed admission time is t_admit, the value of vLLM's runs on the same server type.
-- t_issue_multimodal:
-    value: 102.7
-    units: us_per_launch
+      scheduler thread. Five numbers serve all four server types: one price, one wait of a multimodal model (107
+      ms), and the speed of each server's processor against B200's (B300 0.51, H200 1.11, H100 1.19). The fixed
+      admission time is not among them: it is t_admit, the value of vLLM's runs on the same server type.
+- t_eager_multimodal:
+    value: 54900.0
+    units: us_per_request
     method: calibrated
     fitted: true
-    plausible: [30.0, 500.0]
+    plausible: [10000.0, 300000.0]
     validated:
-    - "the 236 other InferenceX SGLang setups at 8 clients or fewer: median TTFT error 8.4% (e2e/PREREG4.md, amendment TT, item 9)"
+    - "the 236 other InferenceX SGLang setups at 8 clients or fewer: median TTFT error 6.5% (e2e/PREREG4.md, amendment TT, item 9)"
     scope:
       hardware: [b300]
       host_cpu: [x86]
     sources:
     - {kind: measured_case, cite: "InferenceX SGLang v0.5.12-v0.5.16 runs at 1 to 4 clients, 117 setups on four server types, median TTFT; the rule of scripts/fit_eager_issue.py with no fixed wait (e2e/PREREG4.md, amendment TT, item 9)", role: primary}
     rationale: >-
-      t_issue for a prefill of a multimodal model. Fitted together with t_issue. GLM-5.3-Flash, not in the fit, gives
-      130 us on b300 (103 here) by its own agentic runs.
+      Host time before a multimodal model's uncaptured prefill issues its first kernel, once a step. Measured from outside:
+      Qwen3.5's first token under SGLang v0.5.9 to v0.5.14 takes this much more than the longer of host and GPU, the same at 1,024
+      and 8,192 tokens, and none of it from v0.5.19 on, where a graph captures the prefill. The source line is not identified.
+      Fitted together with t_issue.

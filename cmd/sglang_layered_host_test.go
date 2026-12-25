@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 )
 
 // hostTimesTimes is a registry overlay whose SGLang host times of the standard core (a request's fixed admission and an
@@ -58,5 +60,37 @@ func TestLayeredSGLangReadsNoHostTimeOfTheStandardCore(t *testing.T) {
 	}
 	if slowLayered != layered {
 		t.Errorf("layered core: %v with the standard core's host times tenfold, %v without", slowLayered, layered)
+	}
+}
+
+// GIVEN a multimodal model (Qwen3.5) and a text model (Nemotron-3-Super) on SGLang, each with prefill graphs and without
+// WHEN short steps are priced
+// THEN the multimodal model alone waits before a prefill no graph captured: once a step however many prompts it holds,
+// and never before a captured prefill or a decode.
+func TestAMultimodalModelWaitsBeforeAnUncapturedPrefill(t *testing.T) {
+	const multimodal, text = "qwen3.5-fp8-h100-tp8-ep8-sglang.yaml", "nemotron-3-super-bf16-h200-tp8-sglang.yaml"
+	// The engine's default captures prefills; Qwen3.5's scenario turns that off.
+	ms := func(file string, b kernel.Batch, graphs bool) float64 {
+		var replace []string
+		switch {
+		case graphs && file == multimodal:
+			replace = []string{", cuda_graph_backend_prefill: disabled", ""}
+		case !graphs && file == text:
+			replace = []string{"engine: {trust", "engine: {cuda_graph_backend_prefill: disabled, trust"}
+		}
+		return releasePool(t, file, "", replace...).StepTimeInto(b, nil).Overlap.Seconds() * 1e3
+	}
+	one := prefillBatch(64)
+	two := kernel.Batch{Reqs: append(prefillBatch(32).Reqs, prefillBatch(32).Reqs...)}
+
+	extra := ms(multimodal, one, false) - ms(multimodal, one, true)
+	if other := ms(text, one, false) - ms(text, one, true); extra < 80 || other > extra/2 {
+		t.Errorf("an uncaptured prefill costs the multimodal model %.1f ms more and the text model %.1f", extra, other)
+	}
+	if a, b := ms(multimodal, one, false), ms(multimodal, two, false); b > 1.2*a {
+		t.Errorf("two prompts in a step take %.1f ms, one %.1f: the wait is once a step", b, a)
+	}
+	if a, b := ms(multimodal, decodeBatch(8, 2000), false), ms(multimodal, decodeBatch(8, 2000), true); a != b {
+		t.Errorf("a decode step takes %.2f ms without prefill graphs, %.2f with", a, b)
 	}
 }

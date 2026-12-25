@@ -59,8 +59,9 @@ type Layered struct {
 	// countsEagerHost is whether the plan's forward states its own eager host work (LoweredLayer.EagerHost).
 	countsEagerHost bool
 	// issuePrefill and issueDecode are the host's times to issue one uncaptured kernel: θ's (layered.Core.EagerIssue) for
-	// an engine that issues its forward on its scheduler thread, else today's.
-	issuePrefill, issueDecode time.Duration
+	// an engine that issues its forward on its scheduler thread, else today's. beforePrefill is the host's time before an
+	// uncaptured prefill issues its first.
+	issuePrefill, issueDecode, beforePrefill time.Duration
 }
 
 // AdmissionDemand is the layered core's admission price where its θ has the tokenizer terms
@@ -118,8 +119,8 @@ func NewLayered(k *Kernel, core *layered.Core) *Layered {
 		l.countsEagerHost = l.countsEagerHost || len(k.low.Forward[i].EagerHost) > 0
 	}
 	l.issuePrefill, l.issueDecode = k.issueEager, k.issueEagerDecode
-	if pre, dec, ok := core.EagerIssue(k.graph.Modality == model.ModalityMultimodal); ok && k.low.Host.AdmitsOnScheduler {
-		l.issuePrefill, l.issueDecode = pre, dec
+	if each, before, ok := core.EagerIssue(k.graph.Modality == model.ModalityMultimodal); ok && k.low.Host.AdmitsOnScheduler {
+		l.issuePrefill, l.issueDecode, l.beforePrefill = each, each, before
 	}
 	return l
 }
@@ -203,7 +204,11 @@ func (l *Layered) StepTimeInto(b kernel.Batch, per map[kernel.Resource]time.Dura
 func (l *Layered) issue(b kernel.Batch, e *kernel.StepEstimate) {
 	issue := l.admissionStep(b)
 	if !l.countsEagerHost {
-		issue += l.eagerIssueAt(l.own(b, true), e.Overlap, l.issuePrefill, l.issueDecode)
+		own := l.own(b, true)
+		issue += l.eagerIssueAt(own, e.Overlap, l.issuePrefill, l.issueDecode)
+		if l.beforePrefill > 0 && l.prefillsEagerly(own) {
+			issue += l.beforePrefill
+		}
 	}
 	if issue <= 0 {
 		return
@@ -215,6 +220,11 @@ func (l *Layered) issue(b kernel.Batch, e *kernel.StepEstimate) {
 	if e.PerClass != nil {
 		e.PerClass[kernel.ClassUncoveredHost] += issue
 	}
+}
+
+// prefillsEagerly is whether b runs a prefill outside every captured graph.
+func (l *Layered) prefillsEagerly(b kernel.Batch) bool {
+	return !l.decodeGraphed(b) && (l.graphOther == graphModeEager || l.pastCapture(b))
 }
 
 // StepFLOPs is today's, over today's bounded sums.
