@@ -10,20 +10,21 @@ import (
 // The variables a pool's env map sets reach the scheduler's environment as environ.py parses them.
 func TestEnvFromSetsTheVariablesTheSchedulerReads(t *testing.T) {
 	got, err := EnvFrom(DefaultEnv(), map[string]any{
-		"SGLANG_INIT_NEW_TOKEN_RATIO":           "0.5",
-		"SGLANG_MIN_NEW_TOKEN_RATIO_FACTOR":     0.2,
-		"SGLANG_NEW_TOKEN_RATIO_DECAY_STEPS":    "300",
-		"SGLANG_RETRACT_DECODE_STEPS":           7,
-		"SGLANG_CLIP_MAX_NEW_TOKENS_ESTIMATION": "100",
-		"SGLANG_DISABLE_OVERLAP_AFTER_PREFILL":  "Yes",
-		"SGLANG_ENABLE_JIT_DEEPGEMM":            true,
-		"SGLANG_RADIX_FORCE_MISS":               "no",
+		"SGLANG_INIT_NEW_TOKEN_RATIO":                          "0.5",
+		"SGLANG_MIN_NEW_TOKEN_RATIO_FACTOR":                    0.2,
+		"SGLANG_NEW_TOKEN_RATIO_DECAY_STEPS":                   "300",
+		"SGLANG_RETRACT_DECODE_STEPS":                          7,
+		"SGLANG_CLIP_MAX_NEW_TOKENS_ESTIMATION":                "100",
+		"SGLANG_DISABLE_OVERLAP_AFTER_PREFILL":                 "Yes",
+		"SGLANG_ENABLE_JIT_DEEPGEMM":                           true,
+		"SGLANG_RADIX_FORCE_MISS":                              "no",
+		"SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK": "32768",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := Env{InitNewTokenRatio: 0.5, MinNewTokenRatioFactor: 0.2, NewTokenRatioDecaySteps: 300, RetractDecodeSteps: 7,
-		ClipMaxNewTokens: 100, DisableOverlapAfterPrefill: true}
+		ClipMaxNewTokens: 100, DisableOverlapAfterPrefill: true, MegaMoETokensPerRank: 32768}
 	if got != want {
 		t.Errorf("got %+v, want %+v", got, want)
 	}

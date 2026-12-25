@@ -16,11 +16,17 @@ type dsparkRun struct{ tpot, weights, kvPerToken, blocks float64 }
 // runDSpark runs the MiniMax-M3.1-Flash DSpark scenario after the given line edits ("" removes a line).
 func runDSpark(t *testing.T, edits map[string]string, args ...string) (dsparkRun, string, error) {
 	t.Helper()
+	return runDSparkOn(t, "b300", edits, args...)
+}
+
+// runDSparkOn is runDSpark on another part.
+func runDSparkOn(t *testing.T, hardware string, edits map[string]string, args ...string) (dsparkRun, string, error) {
+	t.Helper()
 	src, err := os.ReadFile(filepath.Join("..", "testdata", "kernel", "sglang", sglangDSparkScenario))
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := string(src)
+	body := strings.Replace(string(src), "hardware: b300", "hardware: "+hardware, 1)
 	for from, to := range edits {
 		if !strings.Contains(body, "      "+from+"\n") {
 			t.Fatalf("the scenario has no line %q", from)

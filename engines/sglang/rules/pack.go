@@ -20,6 +20,7 @@ import (
 
 	blissglang "github.com/inference-sim/inference-sim/engines/sglang"
 	"github.com/inference-sim/inference-sim/engines/sglang/config"
+	"github.com/inference-sim/inference-sim/engines/sglang/core/sglang"
 )
 
 // Kind is the engine kind these rules are for, as a scenario's engine block names it.
@@ -48,7 +49,7 @@ var _ enginefacts.EngineRules = (*Pack)(nil)
 func (p *Pack) EngineVersion() string { return p.Version }
 
 // CheckEngineBlock implements enginefacts.EngineRules: the block decodes as a mapping, and every key in
-// it is a ServerArgs field of v0.5.23 by SGLang's own name (X1). A name that is not one is a
+// it is a ServerArgs field of v0.5.23 by SGLang's own name (X1), or env, the variables of its environment. A name that is not one is a
 // finding that names it.
 func (p *Pack) CheckEngineBlock(at string, b deployment.EngineBlock) *validate.Problems {
 	out := &validate.Problems{}
@@ -74,6 +75,15 @@ func (p *Pack) CheckEngineBlock(at string, b deployment.EngineBlock) *validate.P
 			name, _ := args[k].(string)
 			if _, err := config.ReleaseOf(name); err != nil || name == "" {
 				out.Field(at+".engine."+k, "%q names no release this build models", args[k])
+			}
+			continue
+		}
+		if k == "env" { // the server's environment, which the engine reads where it is built
+			vars, isMap := args[k].(map[string]any)
+			if !isMap {
+				out.Field(at+".engine.env", "want a map of variable names to values, got %T", args[k])
+			} else if _, err := sglang.EnvFrom(sglang.DefaultEnv(), vars); err != nil {
+				out.Field(at+".engine.env", "%v", err)
 			}
 			continue
 		}
