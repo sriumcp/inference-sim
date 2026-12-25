@@ -155,6 +155,9 @@ type slot struct {
 	// nullPrefix is a DFlash window's _num_null_prefix_blocks: the length of the block-table
 	// prefix known to be all null (dflash.go).
 	nullPrefix int
+	// freed is a sliding window's block-table prefix removeSkipped has already freed: DecodeQuiet
+	// looks for the first block still held from there.
+	freed int
 }
 
 // reqState holds a request's slot in every group, indexed by group.id.
@@ -411,6 +414,9 @@ func (m *Manager) BlockSize() int { return m.blockSize }
 
 // HashBlockSize is the block size request block hashes are computed at.
 func (m *Manager) HashBlockSize() int { return m.hashBlockSize }
+
+// Caching reports whether prefix caching is on (enable_prefix_caching).
+func (m *Manager) Caching() bool { return m.caching }
 
 // SpecDecodeStepBlocks is _spec_decode_step_blocks (vllm/v1/core/sched/scheduler.py:404-415@3b3ffc97
 // @3b3ffc97): the blocks one spec-decode step's tokens take in every group, at each group's
@@ -1098,20 +1104,25 @@ func (m *Manager) removeSkipped(id string, processed, numPrompt int) {
 		if st == nil || !st.slots[g.id].has {
 			continue
 		}
-		bs := st.slots[g.id].blocks
+		sl := &st.slots[g.id]
+		bs := sl.blocks
 		last := min(n/g.blockSize, len(bs))
 		if g.spec.DFlash.On {
-			m.dflashRemove(g, &st.slots[g.id], last)
+			m.dflashRemove(g, sl, last)
 			continue
 		}
+		if last <= sl.freed {
+			continue // the window's start has not left another block since the last call
+		}
 		freed := m.skipped[:0]
-		for i := last - 1; i >= 0; i-- {
+		for i := last - 1; i >= sl.freed; i-- {
 			if bs[i] == g.pool.null {
 				break
 			}
 			freed = append(freed, bs[i])
 			bs[i] = g.pool.null
 		}
+		sl.freed = last
 		if len(freed) > 0 {
 			g.pool.Free(freed)
 		}

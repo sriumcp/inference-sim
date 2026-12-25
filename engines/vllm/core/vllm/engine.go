@@ -181,15 +181,11 @@ type Engine struct {
 
 // reqState is what the engine keeps of a request beside the scheduler's own record.
 type reqState struct {
-	req       engine.Request
-	maxTokens int
-	sampled   int  // assigned output tokens sampled so far
-	finished  bool // the scheduler or Finish ended it
-	// preemptions and emitted are what the finish record reports.
-	preemptions int
-	emitted     int
-	// lookup is the request's last admission lookup, which its batch reports once it runs.
-	lookup lookupInfo
+	// The fields every step reads come first (sched.Request).
+	sampled  int     // assigned output tokens sampled so far
+	tokens   []int64 // the assigned output as the GPU samples it (sample), nil before the first
+	emitted  int     // what the finish record reports, with preemptions
+	finished bool    // the scheduler or Finish ended it
 	// inBatch, steadyIn and joinedIn are the delta sequence numbers (deltaState) of the last
 	// batch that ran the request, in which it was steady, and in which it joined the steady set;
 	// steadyComputed is its Computed in the batch it was last steady in.
@@ -208,6 +204,31 @@ type reqState struct {
 	carry      float64
 	acc, accOf int
 	since      int
+	// lookup is the request's last admission lookup, which its batch reports once it runs.
+	lookup lookupInfo
+
+	req         engine.Request
+	maxTokens   int
+	preemptions int
+}
+
+// sample is the request's next n assigned tokens as the GPU samples them, the last assigned one as
+// EOS; fewer when fewer are left. The tokens lie in one array the request keeps, with room for its
+// max_tokens, which the scheduler's own output then shares (sched.Scheduler).
+func (st *reqState) sample(n int) []int64 {
+	if st.tokens == nil {
+		out := st.req.Output
+		st.tokens = make([]int64, len(out), max(len(out), min(st.maxTokens, 1<<14)))
+		for i, t := range out {
+			st.tokens[i] = int64(t)
+		}
+		if len(out) > 0 {
+			st.tokens[len(out)-1] = eosToken
+		}
+	}
+	from := st.sampled
+	st.sampled = min(from+n, len(st.tokens))
+	return st.tokens[from:st.sampled]
 }
 
 // pendingBatch is one in-flight batch: the contract's ID and core/engine's batch.
@@ -475,7 +496,9 @@ func (e *Engine) Add(r engine.Request, now engine.Time) error {
 		e.off.setParams(r.ID, nil)
 		return fmt.Errorf("vllm: %w", err)
 	}
-	e.reqs[r.ID] = &reqState{req: r, maxTokens: maxTokens}
+	st := &reqState{req: r, maxTokens: maxTokens}
+	sr.Host = st
+	e.reqs[r.ID] = st
 	return nil
 }
 
@@ -724,6 +747,12 @@ func (e *Engine) takeEmptyFinished() []engine.Finished {
 	return out
 }
 
+// hostOf is the engine's record of a scheduled request.
+func hostOf(r *sched.Request) *reqState {
+	st, _ := r.Host.(*reqState)
+	return st
+}
+
 // batchOf is a scheduled batch in the contract's terms.
 func (e *Engine) batchOf(cb core.Batch) (engine.Batch, error) {
 	var b engine.Batch
@@ -741,7 +770,7 @@ func (e *Engine) batchOf(cb core.Batch) (engine.Batch, error) {
 		computed := r.NumComputed - n
 		sc := engine.Scheduled{ID: id, Tokens: n, Computed: computed, PromptLen: len(r.Prompt),
 			Drafts: len(cb.Out.SpecDecode[id])}
-		st := e.reqs[id]
+		st := hostOf(r)
 		if st != nil && !st.running {
 			st.running, st.prefillLen = true, len(r.Prompt)+len(r.Output)
 		}
@@ -1028,7 +1057,6 @@ type sampledReq struct {
 type applyScratch struct {
 	ordered [][]int64
 	sampled []sampledReq
-	arena   []int64
 }
 
 // orderedFor is a cleared slice of n token slices, reusing the last step's array.
@@ -1060,17 +1088,21 @@ func (e *Engine) apply(b core.Batch, steady []bool, outcome engine.Outcome, end 
 	next := 0 // the batch Order index the next sample is looked for from; Samples is a subsequence of Order
 	firsts := []string{}
 	// sampledReqs lists each request that sampled, with the length of its scheduler-side output
-	// before this step's update, in the batch's order; arena holds every request's sampled tokens
-	// in one array (a request's slice is capped at its own end), instead of one array per request.
+	// before this step's update, in the batch's order.
 	sampledReqs := sc.sampled[:0]
-	arena := sc.arena[:0]
 	verified, trimmed := e.verified[b.ID]
 	delete(e.verified, b.ID)
 	if e.delta.width > 1 && pb.steady != nil {
 		e.delta.verifies(pb, outcome, e.reqs)
 	}
 	for _, rid := range pb.b.Samples {
-		st := e.reqs[rid]
+		for next < len(pb.b.Out.Order) && pb.b.Out.Order[next] != rid {
+			next++
+		}
+		if next == len(pb.b.Out.Order) || ordered[next] != nil {
+			panic("vllm: a request sampled twice in one batch, or not in it: " + rid)
+		}
+		st := hostOf(pb.b.Out.Reqs[next])
 		if st == nil || st.finished {
 			continue
 		}
@@ -1100,24 +1132,8 @@ func (e *Engine) apply(b core.Batch, steady []bool, outcome engine.Outcome, end 
 			}
 			n += min(max(acc, 0), real)
 		}
-		out := st.req.Output
-		start := len(arena)
-		for j := 0; j < n && st.sampled < len(out); j++ {
-			if st.sampled == len(out)-1 {
-				arena = append(arena, eosToken)
-			} else {
-				arena = append(arena, int64(out[st.sampled]))
-			}
-			st.sampled++
-		}
-		if len(arena) > start {
-			for next < len(pb.b.Out.Order) && pb.b.Out.Order[next] != rid {
-				next++
-			}
-			if next == len(pb.b.Out.Order) || ordered[next] != nil {
-				panic("vllm: a request sampled twice in one batch, or not in it: " + rid)
-			}
-			ordered[next] = arena[start:len(arena):len(arena)]
+		if toks := st.sample(n); len(toks) > 0 {
+			ordered[next] = toks
 			sampledReqs = append(sampledReqs, sampledReq{rid, len(pb.b.Out.Reqs[next].Output), pb.b.Out.Reqs[next], st, next})
 		}
 	}
@@ -1139,10 +1155,6 @@ func (e *Engine) apply(b core.Batch, steady []bool, outcome engine.Outcome, end 
 	}
 	fins := take()
 	e.gpu.ordered = nil
-	// take consumed the sampled tokens (the scheduler copies them into its requests' outputs):
-	// the buffers are free for the next step. A batch whose tokens outgrew the arena's capacity
-	// left the arena's last array behind; the next step reuses the larger one.
-	sc.arena = arena[:0]
 	defer func() { clear(sampledReqs); sc.sampled = sampledReqs[:0] }()
 	var res engine.Result
 	covered := 0

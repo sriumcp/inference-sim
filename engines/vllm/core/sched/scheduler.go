@@ -123,34 +123,63 @@ const (
 
 // Request is vLLM's Request (vllm/v1/request.py:63@3b3ffc97) for a token-only prompt.
 type Request struct {
-	ID          string
-	Priority    int
-	ArrivalTime float64
-	Prompt      []int64
+	// The fields a decode step reads come first and together, so a step over many requests loads
+	// few cache lines of each.
+	NumComputed int
+	numInFlight int
+	// Placeholders is num_output_placeholders: tokens scheduled to be sampled whose output
+	// has not returned yet (async scheduling only).
+	Placeholders int
+	// placeholderSteps is num_output_placeholder_steps (vllm/v1/request.py:176@3b3ffc97): the
+	// in-flight steps that added placeholders.
+	placeholderSteps int
+	// numStale is num_stale_output_tokens: the in-flight tokens a preemption made stale,
+	// whose outputs still return but must not move the reset counters (sched/scheduler.py:1982-1993@3b3ffc97).
+	numStale int
+	// quietMain and quietProcessed bound the steps over which the request's one-token decode
+	// Allocate is a no-op (kv.Manager.DecodeQuiet), valid from the last Allocate that set them
+	// until the request leaves the running set. Zero is no bound. Not in vLLM: the event-driven
+	// decode path's (SetFast) record of when the request next has an allocation event.
+	quietMain, quietProcessed int
+	// nextDecodeStep is next_decode_eligible_step.
+	nextDecodeStep int
+	// schedNew is the tokens the step being scheduled gives the request (num_new_tokens), set
+	// wherever it is scheduled and read back into Output.Tokens.
+	schedNew int
+	// gone is set when the scheduler drops the request from its table (freeBlocks).
+	gone           bool
+	IsPrefillChunk bool
+	// dropStale is drop_stale_output: the in-flight output a preemption made stale is dropped
+	// rather than delivered (sched/scheduler.py:1989-1991@3b3ffc97), as a connector requiring KV delivery asks.
+	dropStale bool
+	Status    Status
 	// MaxTokens is sampling_params.max_tokens.
 	MaxTokens int
 	// EOS is the token that stops the request (sampling_params.eos_token_id).
-	EOS  int64
-	Keys kv.BlockKeys
+	EOS    int64
+	Output []int64
+	Prompt []int64
+	// Host is the caller's own record of the request, kept here so that a reader of a step's
+	// requests (Output.Reqs) does not look it up by ID; the scheduler never reads it.
+	Host any
+	ID   string
+	// SpecTokens are spec_token_ids: the drafts proposed for the next step.
+	SpecTokens []int64
+
+	Priority    int
+	ArrivalTime float64
+	Keys        kv.BlockKeys
 	// LoRA is the adapter's lora_int_id, 0 for the base model.
 	LoRA int
 	// LoRAName is the adapter's lora_name, reported in KV events.
-	LoRAName string
-
-	Status         Status
-	Output         []int64
-	NumComputed    int
+	LoRAName       string
 	NumPreemptions int
-	IsPrefillChunk bool
-	// SpecTokens are spec_token_ids: the drafts proposed for the next step.
-	SpecTokens []int64
 	// Transfer is the request's KV-transfer parameters, which a connector reads and updates
 	// (Request.kv_transfer_params); nil for a request no connector moves.
-	Transfer    *TransferParams
-	fetchStage  FetchStage
-	hashes      []kv.BlockHash
-	root        kv.BlockHash // the chain's NONE_HASH under Keys.Seed, set with the first hash
-	numInFlight int
+	Transfer   *TransferParams
+	fetchStage FetchStage
+	hashes     []kv.BlockHash
+	root       kv.BlockHash // the chain's NONE_HASH under Keys.Seed, set with the first hash
 	// prefillProbe is the waiting-prefill estimator's memo of this request's prefix-cache probe.
 	prefillProbe prefillProbe
 	// sharedPrefixBoundary is request.shared_prefix_boundary (vllm/v1/request.py:223@3b3ffc97):
@@ -158,37 +187,12 @@ type Request struct {
 	// lookup of a fresh admission and read by the aligned split.
 	sharedPrefixBoundary int
 	seq                  int // FIFO tie-break within a priority queue
-	// Placeholders is num_output_placeholders: tokens scheduled to be sampled whose output
-	// has not returned yet (async scheduling only).
-	Placeholders int
-	// placeholderSteps is num_output_placeholder_steps (vllm/v1/request.py:176@3b3ffc97): the
-	// in-flight steps that added placeholders.
-	placeholderSteps int
-	// gone is set when the scheduler drops the request from its table (freeBlocks).
-	gone bool
-	// numStale is num_stale_output_tokens: the in-flight tokens a preemption made stale,
-	// whose outputs still return but must not move the reset counters (sched/scheduler.py:1982-1993@3b3ffc97).
-	numStale int
-	// nextDecodeStep is next_decode_eligible_step.
-	nextDecodeStep int
 	// lastSchedSeq is last_sched_seq: the step sequence that last scheduled the request, kept
 	// with defer_block_free (sched/scheduler.py:2019-2021@3b3ffc97).
 	lastSchedSeq int
-	// dropStale is drop_stale_output: the in-flight output a preemption made stale is dropped
-	// rather than delivered (sched/scheduler.py:1989-1991@3b3ffc97), as a connector requiring KV delivery asks.
-	dropStale bool
 	// ReplayStart is replay_start (vllm/v1/request.py:226@3b3ffc97): where a bounded-replay
 	// prefix hit's recomputed window begins, 0 when nothing is replayed (markPrefixReplay).
 	ReplayStart int
-
-	// schedNew is the tokens the step being scheduled gives the request (num_new_tokens), set
-	// wherever it is scheduled and read back into Output.Tokens.
-	schedNew int
-	// quietMain and quietProcessed bound the steps over which the request's one-token decode
-	// Allocate is a no-op (kv.Manager.DecodeQuiet), valid from the last Allocate that set them
-	// until the request leaves the running set. Zero is no bound. Not in vLLM: the event-driven
-	// decode path's (SetFast) record of when the request next has an allocation event.
-	quietMain, quietProcessed int
 }
 
 // Live reports whether the scheduler still holds the request: it has not been freed by a finish or
@@ -452,6 +456,17 @@ func (s *Scheduler) TakeKVEvents() []kv.Event { return s.KV.Pool.TakeEvents() }
 // HashLookahead is num_hash_lookahead_tokens: the tokens after each block its hash covers.
 func (s *Scheduler) HashLookahead() int { return s.hashLookahead }
 
+// hashes reports whether requests carry block hashes: vLLM gives a request a block hasher only
+// under prefix caching or a KV connector, the two readers of its hashes.
+func (s *Scheduler) hashes() bool { return s.KV.Caching() || s.connector != nil }
+
+// hash extends r's block hashes over its tokens, where anything reads them.
+func (s *Scheduler) hash(r *Request) {
+	if s.hashes() {
+		r.updateHashes(s.KV.HashBlockSize(), s.hashLookahead)
+	}
+}
+
 // Add is add_request.
 func (s *Scheduler) Add(r *Request) error {
 	s.idleStep = 0 // add_request (scheduler.py:3367@3b3ffc97)
@@ -461,8 +476,10 @@ func (s *Scheduler) Add(r *Request) error {
 	r.Status = Waiting
 	s.seq++
 	r.seq = s.seq
-	s.reuse.seed(r, s.KV.HashBlockSize(), s.hashLookahead)
-	r.updateHashes(s.KV.HashBlockSize(), s.hashLookahead)
+	if s.hashes() {
+		s.reuse.seed(r, s.KV.HashBlockSize(), s.hashLookahead)
+	}
+	s.hash(r)
 	// The connector's on_new_request runs before the request is queued and recorded ("Before
 	// enqueueing: may_load_async can use what this records", sched/scheduler.py:3384-3388@3b3ffc97).
 	if s.connector != nil {
@@ -1414,12 +1431,17 @@ func (s *Scheduler) update(out Output, tokensOf func(i int, id string) []int64, 
 		emitted := 0
 		if r.Output == nil && len(toks) > 0 {
 			// Sized once for the request's budget instead of grown by doubling (the tokens are
-			// the same either way).
-			r.Output = make([]int64, 0, min(max(r.MaxTokens, len(toks)), 1<<14))
+			// the same either way). A worker that hands its tokens out of one array that large,
+			// in order, shares it: each token is then appended where it already lies.
+			if budget := min(max(r.MaxTokens, len(toks)), 1<<14); cap(toks) >= budget {
+				r.Output = toks[:0]
+			} else {
+				r.Output = make([]int64, 0, budget)
+			}
 		}
 		for _, tok := range toks {
 			r.Output = append(r.Output, tok)
-			r.updateHashes(s.KV.HashBlockSize(), s.hashLookahead)
+			s.hash(r)
 			emitted++
 			switch {
 			case tok == r.EOS:
@@ -1450,8 +1472,10 @@ func (s *Scheduler) update(out Output, tokensOf func(i int, id string) []int64, 
 		// output finalizes (vLLM commit 750cad1973, vLLM PR 55688), up to what is computed and no
 		// longer in flight (vllm/v1/core/sched/scheduler.py:2711-2734@3b3ffc97).
 		syncMamba := s.mamba.Needed() && !s.cfg.Async
-		if !stale && running && (hadPlaceholders || s.cfg.Spec.NumTokens > 0 || syncMamba) {
-			s.KV.CacheUpTo(r.ID, r.hashes, r.NumComputed-r.numInFlight, s.run(r))
+		// Below quietMain no group has a new full block to cache (kv.Manager.DecodeQuiet).
+		if n := r.NumComputed - r.numInFlight; !stale && running && n >= r.quietMain && s.KV.Caching() &&
+			(hadPlaceholders || s.cfg.Spec.NumTokens > 0 || syncMamba) {
+			s.KV.CacheUpTo(r.ID, r.hashes, n, s.run(r))
 		}
 		if !stop {
 			continue
