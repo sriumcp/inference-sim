@@ -84,28 +84,11 @@ func TestSGLangDeepSeekV4StepsGrowWithTheirWork(t *testing.T) {
 		{"h200", dsv4Doc("h200", 8, 1, false, ", moe_runner_backend: marlin"), 1, false},
 		{"h200 drafting", dsv4Doc("h200", 8, 1, false, ", moe_runner_backend: marlin"+dsv4Drafter), 1, true},
 	} {
-		price, step := dsv4Price(t, c.doc, c.ranks), decodeBatch
+		price := dsv4Price(t, c.doc, c.ranks)
+		stepsGrow(t, c.name, price, c.drafts)
+		step := decodeBatch
 		if c.drafts {
 			step = draftedBatch
-		}
-		requests, contexts, prompts, depths := []int{1, 2, 4, 16, 64}, []int{100, 1000, 4096, 9000, 60000}, []int{100, 1024, 2048, 4096, 8192}, []int{0, 1000, 8192, 16384, 60000}
-		for what, s := range map[string]struct {
-			slack float64
-			step  func(int) kernel.Batch
-		}{
-			"requests": {0, func(i int) kernel.Batch { return step(requests[i], 8192) }},
-			"contexts": {0, func(i int) kernel.Batch { return step(16, contexts[i]) }},
-			"prompts":  {0.01, func(i int) kernel.Batch { return chunkBatch(prompts[i], 0) }},
-			"depths":   {0.01, func(i int) kernel.Batch { return chunkBatch(4096, depths[i]) }},
-		} {
-			for i := 1; i < 5; i++ {
-				if a, b := price(s.step(i-1)), price(s.step(i)); b < a*(1-s.slack) {
-					t.Errorf("%s: %s: step %d takes %v, the smaller one %v", c.name, what, i, b, a)
-				}
-			}
-			if a, b := price(s.step(0)), price(s.step(4)); b <= a {
-				t.Errorf("%s: %s: the largest step takes %v, the smallest %v", c.name, what, b, a)
-			}
 		}
 		if a, b := price(step(16, 4096)), price(step(16, 65536)); b > 1.5*a {
 			t.Errorf("%s: 16 requests at 4k and 64k contexts: %v, %v", c.name, a, b)
@@ -200,5 +183,34 @@ func TestSGLangDeepSeekV4SplitExpertsReturnWhatTheySend(t *testing.T) {
 	b := decodeBatch(64, 8192)
 	if x, y := dsv4Price(t, split, 8)(b), dsv4Price(t, dsv4Doc("b200", 1, 8, false, ""), 8)(b); x >= y {
 		t.Errorf("split experts take %v, shared ones %v", x, y)
+	}
+}
+
+// stepsGrow checks that a step of more requests, longer contexts, longer prompts or prompts further into a request is never
+// cheaper than the smaller one beyond the host's floor, and that the largest costs more.
+func stepsGrow(t *testing.T, name string, price func(kernel.Batch) float64, drafts bool) {
+	t.Helper()
+	step := decodeBatch
+	if drafts {
+		step = draftedBatch
+	}
+	requests, contexts, prompts, depths := []int{1, 2, 4, 16, 64}, []int{100, 1000, 4096, 9000, 60000}, []int{100, 1024, 2048, 4096, 8192}, []int{0, 1000, 8192, 16384, 60000}
+	for what, s := range map[string]struct {
+		slack float64
+		step  func(int) kernel.Batch
+	}{
+		"requests": {0, func(i int) kernel.Batch { return step(requests[i], 8192) }},
+		"contexts": {0, func(i int) kernel.Batch { return step(16, contexts[i]) }},
+		"prompts":  {0.01, func(i int) kernel.Batch { return chunkBatch(prompts[i], 0) }},
+		"depths":   {0.01, func(i int) kernel.Batch { return chunkBatch(4096, depths[i]) }},
+	} {
+		for i := 1; i < 5; i++ {
+			if a, b := price(s.step(i-1)), price(s.step(i)); b < a*(1-s.slack) {
+				t.Errorf("%s: %s: step %d takes %v, the smaller one %v", name, what, i, b, a)
+			}
+		}
+		if a, b := price(s.step(0)), price(s.step(4)); b <= a {
+			t.Errorf("%s: %s: the largest step takes %v, the smallest %v", name, what, b, a)
+		}
 	}
 }
