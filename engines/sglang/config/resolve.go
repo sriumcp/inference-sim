@@ -70,6 +70,9 @@ type ModelFacts struct {
 	HiddenSize                        *int    `json:"hidden_size"`
 	IsFP4Experts                      bool    `json:"is_fp4_experts"`
 	HasNVFP4MoEMeta                   bool    `json:"has_nvfp4_moe_meta"`
+	// MXFP8NamesNVFP4Experts is an mxfp8 quantization_config whose moe_quant_algo and moe_quant_format name packed
+	// NVFP4 experts (_resolve_quant_method, model_overrides/minimax_m3.py:22-38@c4af57ff).
+	MXFP8NamesNVFP4Experts bool `json:"mxfp8_names_nvfp4_experts"`
 	// HasFP8WeightsInCheckpoint is has_fp8_weights_in_checkpoint(model_path): whether the first
 	// expert tensor of the checkpoint's safetensors header is float8_e4m3fn (utils/common.py).
 	HasFP8WeightsInCheckpoint bool `json:"has_fp8_weights_in_checkpoint"`

@@ -52,6 +52,8 @@ func EnvFrom(base Env, raw map[string]any) (Env, error) {
 			out.RetractDecodeSteps, err = envInt(name, text)
 		case "SGLANG_CLIP_MAX_NEW_TOKENS_ESTIMATION":
 			out.ClipMaxNewTokens, err = envInt(name, text)
+		case "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK":
+			out.MegaMoETokensPerRank, err = envInt(name, text)
 		case "SGLANG_DISABLE_OVERLAP_AFTER_PREFILL":
 			out.DisableOverlapAfterPrefill, err = envBool(name, text)
 		case "SGLANG_ENABLE_JIT_DEEPGEMM":

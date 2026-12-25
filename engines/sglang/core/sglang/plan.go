@@ -3,6 +3,7 @@
 package sglang
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 
@@ -92,12 +93,15 @@ type Env struct {
 	// ClipMaxNewTokens is SGLANG_CLIP_MAX_NEW_TOKENS_ESTIMATION (schedule_policy.py:89).
 	ClipMaxNewTokens           int
 	DisableOverlapAfterPrefill bool
+	// MegaMoETokensPerRank is SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK (environ.py:1705@c4af57ff): the tokens
+	// MegaMoE's buffer holds on a rank, which bounds the step the server may run (config.CheckMegaMoEBudget).
+	MegaMoETokensPerRank int
 }
 
 // DefaultEnv is the environment of a process that sets none of them.
 func DefaultEnv() Env {
 	return Env{InitNewTokenRatio: 0.7, MinNewTokenRatioFactor: 0.14, NewTokenRatioDecaySteps: 600,
-		RetractDecodeSteps: 20, ClipMaxNewTokens: 4096}
+		RetractDecodeSteps: 20, ClipMaxNewTokens: 4096, MegaMoETokensPerRank: 8192}
 }
 
 // Runtime is what SGLang's model runner and model config hand the scheduler: the pool sizes the
@@ -276,6 +280,9 @@ type PoolInput struct {
 	// DraftCellDelta is what DSpark's drafter adds to the kernel's bytes per token where its pool's element is not
 	// the target's.
 	DraftCellDelta int64
+	// CellBytes is the whole pool's bytes per token, the drafter's rows included, where the engine sizes the pool by a
+	// layout the kernel does not hold. Zero uses the two above.
+	CellBytes int64
 	// Mamba is a hybrid model whose states live in the radix cache; nil is any other model.
 	Mamba *MambaPoolInput
 	// SWA is a hybrid sliding-window model, whose pools HybridSWAPoolConfigurator splits between its full
@@ -325,7 +332,7 @@ func PoolPlan(k kernel.Kernel, in PoolInput) (Runtime, error) {
 	}
 	// The default and hybrid SWA configurators both size EAGLE's full layers
 	// at the target width (model_executor/pool_configurator.py:314-378,912-919@c4af57ff).
-	cell := in.EagleFullCellBytes
+	cell := cmp.Or(in.CellBytes, in.EagleFullCellBytes)
 	if cell == 0 {
 		cell = KVCellBytes(k) + in.DraftCellDelta
 	}
