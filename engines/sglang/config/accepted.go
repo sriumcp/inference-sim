@@ -433,7 +433,7 @@ func checkAccepted(args *ServerArgs, in Input) error {
 	}
 	if !dspark {
 		for _, name := range []string{"speculative_dspark_block_size", "speculative_draft_kv_cache_dtype"} {
-			if v := args.value(name); v != nil && !(dflash && name == "speculative_draft_kv_cache_dtype") {
+			if v := args.value(name); v != nil && (!dflash || name != "speculative_draft_kv_cache_dtype") {
 				return &NotModelled{Name: name, Value: v, Reason: "Resolve models this field for a block drafter only", Issue: refusalIssue(name, v)}
 			}
 		}
