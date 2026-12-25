@@ -5,13 +5,18 @@ package lowering
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
@@ -213,7 +218,7 @@ func TestAttentionBackendTableCoversTheCatalog(t *testing.T) {
 		t.Fatalf("attention_backends.json.gz answers the domain of sha256 %s, and domain.json is %s: re-run the oracle",
 			tab.DomainSHA256, got)
 	}
-	rows, err := attentionBackends()
+	rows, err := allAttentionRows()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,6 +229,65 @@ func TestAttentionBackendTableCoversTheCatalog(t *testing.T) {
 	}
 	if len(rows) != len(qs) {
 		t.Errorf("the table holds %d rows for %d queries", len(rows), len(qs))
+	}
+}
+
+// allAttentionRows is every capability's rows together.
+func allAttentionRows() (map[string]attnAnswer, error) {
+	t, err := attentionAnswers()
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]attnAnswer{}
+	for _, c := range t.domain.Capabilities {
+		rows, err := attentionBackends(c)
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(out, rows)
+	}
+	return out, nil
+}
+
+// The oracle writes one answer per query of the whole domain, in key order. Every lookup, which reads one
+// capability's rows, returns the answer at the query's own position, whichever capability it asks for.
+func TestAttentionLookupReadsTheOraclesAnswerForEveryQuery(t *testing.T) {
+	tab, err := readAttentionTable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := base64.StdEncoding.DecodeString(tab.Index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	qs := attentionQueries(tab.Domain)
+	if len(index) != 2*len(qs) {
+		t.Fatalf("%d index bytes for %d queries", len(index), len(qs))
+	}
+	for i, q := range qs {
+		if i > 0 && qs[i-1].key() >= q.key() {
+			t.Fatalf("query %s follows %s: the oracle writes them in key order", q.key(), qs[i-1].key())
+		}
+		raw := tab.Answers[binary.LittleEndian.Uint16(index[2*i:])]
+		want, _, _ := strings.Cut(raw, "@")
+		a, err := lookupAttention(q)
+		var got string
+		switch {
+		case err != nil && strings.HasPrefix(want, "?"):
+			continue // refused, as the recorded answer rests on a fact this build does not know
+		case err != nil:
+			t.Fatalf("%s: %v, and the oracle recorded %s", q.key(), err, raw)
+		case a.Refusal != "":
+			got = "!" + strconv.Itoa(slices.Index(tab.Messages, a.Refusal))
+		default:
+			got = "=" + a.Selected
+		}
+		if got != want {
+			t.Fatalf("%s: looked up %s, and the oracle recorded %s", q.key(), got, want)
+		}
+	}
+	if _, err := lookupAttention(attnQuery{Capability: "7.0", HeadSize: 128, NumHeads: 8, NumKVHeads: 8, KVCacheDType: "auto"}); err == nil {
+		t.Error("a capability the oracle never ran has an answer")
 	}
 }
 
@@ -240,7 +304,7 @@ func mustJSON(t *testing.T, v any) []byte {
 // a recorded row, under the model its config is recorded under, which shares its config.
 func TestEveryModelKeyedLayerReadsARecordedRow(t *testing.T) {
 	d, _ := attentionQueryDomain(t)
-	rows, err := attentionBackends()
+	rows, err := allAttentionRows()
 	if err != nil {
 		t.Fatal(err)
 	}
