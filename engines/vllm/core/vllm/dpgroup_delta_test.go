@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/conformance/enginetest"
@@ -244,18 +245,26 @@ func TestDPDeltaPathDifferential(t *testing.T) {
 	}
 	steady, sitOuts, quiet, refused, specSteady := 0, 0, 0, 0, 0
 	alphas := []float64{0, 0.35, 0.7, 1}
-	for seed := int64(1); seed <= int64(seeds); seed++ {
-		spec := seed%2 == 0
-		s, so, q, ok := dpLockstep(t, dpWorkload(seed, spec), alphas[(seed/2)%4])
-		if !ok {
-			refused++
-			continue
+	var mu sync.Mutex
+	t.Run("seeds", func(t *testing.T) { // returns when every parallel seed has ended
+		for seed := int64(1); seed <= int64(seeds); seed++ {
+			t.Run(fmt.Sprint(seed), func(t *testing.T) {
+				t.Parallel()
+				spec := seed%2 == 0
+				s, so, q, ok := dpLockstep(t, dpWorkload(seed, spec), alphas[(seed/2)%4])
+				mu.Lock()
+				defer mu.Unlock()
+				if !ok {
+					refused++
+					return
+				}
+				steady, sitOuts, quiet = steady+s, sitOuts+so, quiet+q
+				if spec {
+					specSteady += s
+				}
+			})
 		}
-		steady, sitOuts, quiet = steady+s, sitOuts+so, quiet+q
-		if spec {
-			specSteady += s
-		}
-	}
+	})
 	if steady == 0 || specSteady == 0 {
 		t.Fatalf("steady decoders %d (speculative %d): the deltas cover nothing", steady, specSteady)
 	}
