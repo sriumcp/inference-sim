@@ -73,3 +73,76 @@ func TestArgminIsTheCheapestCandidate(t *testing.T) {
 		t.Error("a NaN price was chosen")
 	}
 }
+
+// boundedEnv prices as priceEnv does and refuses to where the price is over the limit; it hints and
+// counts the prices it gives in full.
+type boundedEnv struct {
+	priceEnv
+	hint facts.Instance
+	full *int
+}
+
+func (e boundedEnv) Hint() facts.Instance { return e.hint }
+func (e boundedEnv) PriceUnder(i facts.Instance, limit float64) (motif.Priced, bool, error) {
+	p, err := e.Price(i)
+	if err != nil || p.Device+p.Host > limit {
+		return motif.Priced{}, false, err
+	}
+	*e.full++
+	return p, true, nil
+}
+func (e boundedEnv) Contenders(Range, func() []facts.Instance, RangeFunc) ([]facts.Instance, bool, error) {
+	return nil, false, nil
+}
+
+// GIVEN the same candidates and prices, ties common WHEN one environment prices every candidate and
+// another refuses those over the limit it is given, whatever instance it hints (a candidate or not)
+// THEN the argmin chooses the same one, or refuses alike; and it prices fewer candidates in full.
+func TestABoundedArgminChoosesAsAFullOne(t *testing.T) {
+	r := stream("bounded argmin")
+	full, all := 0, 0
+	for trial := range 3000 {
+		n := 1 + r.IntN(9)
+		plain := priceEnv{price: make([]float64, n)}
+		cands := make([]facts.Instance, n)
+		for i := range cands {
+			plain.price[i] = float64(1 + r.IntN(6))
+			cands[i] = facts.Instance{Kernel: facts.KernelID(i)}
+		}
+		if r.IntN(20) == 0 {
+			plain.price[r.IntN(n)] = math.NaN()
+		}
+		r.Shuffle(n, func(i, j int) { cands[i], cands[j] = cands[j], cands[i] })
+		want, wantErr := Argmin(cands, plain)
+		got, err := Argmin(cands, boundedEnv{plain, facts.Instance{Kernel: facts.KernelID(r.IntN(n + 1))}, &full})
+		if (err != nil) != (wantErr != nil) {
+			t.Fatalf("trial %d: bounded error %v, full %v", trial, err, wantErr)
+		}
+		if err == nil && got.Instance() != want.Instance() {
+			t.Fatalf("trial %d: bounded chose %v, full %v of %v", trial, got.Instance(), want.Instance(), plain.price)
+		}
+		all += n
+	}
+	if full >= all*3/4 {
+		t.Errorf("a bounded argmin priced %d of %d candidates in full: it bounds nothing", full, all)
+	}
+}
+
+// GIVEN every M to 100,000 WHEN its range is asked THEN the range holds it, is the same for every M
+// in it and shares its index with no other; and there are few of them.
+func TestRangesPartitionM(t *testing.T) {
+	seen := map[int]Range{}
+	for m := int64(1); m <= 100_000; m++ {
+		r := RangeOf(m)
+		if m < r.Lo || m > r.Hi {
+			t.Fatalf("M %d is outside its range %+v", m, r)
+		}
+		if p, ok := seen[r.Index]; ok && p != r {
+			t.Fatalf("M %d: ranges %+v and %+v share an index", m, p, r)
+		}
+		seen[r.Index] = r
+	}
+	if len(seen) > 100 {
+		t.Errorf("%d ranges to M 100,000", len(seen))
+	}
+}

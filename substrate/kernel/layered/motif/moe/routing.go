@@ -183,18 +183,31 @@ func (r Routing) Tiles(bm int64) float64 {
 	return float64(r.local()) * ((1-p)*r.tiles(free, 0, bm) + p*r.tiles(free, a, bm))
 }
 
+// rescale is the binary orders of magnitude a sum of tiles moves into its scale, and rescaleAt the
+// least sum that does.
+const rescale = 600
+
+var rescaleAt = math.Ldexp(1, rescale+1)
+
 // tiles is E[⌈(c + add)/bm⌉] over c ~ Binomial(n, k/E), the c + add = 0 term contributing none.
 // The sum stops once past the mean a term no longer changes it.
 //
 // The recurrence runs on P(c)/P(0), a product of ratios, so a term costs no logarithm: P(0) itself
 // underflows for a long prompt, and a term that outgrows the floats moves its size into scale.
 func (r Routing) tiles(n, add, bm int64) float64 {
-	const rescale = 600 // binary orders of magnitude
 	p, _, _ := r.p()
 	al, be := r.beta()
+	if al > 0 {
+		if v, ok := spreadTiles(al, be, n, add, bm); ok {
+			return math.Exp(r.logMiss(n) + math.Log(v))
+		}
+	}
 	s, term, scale := float64((add+bm-1)/bm), 1.0, 0
 	mean := n * r.K / r.E
 	odds := p / (1 - p)
+	// fill is ⌈(c + add)/bm⌉ and left the rows until it grows.
+	fill := (add + bm - 1) / bm
+	left := fill*bm - add + 1
 	for c := int64(1); c <= n; c++ {
 		ratio := float64(n-c+1) / float64(c)
 		if al > 0 { // the beta-binomial's: P(c+1)/P(c) = (n − c)/(c + 1) · (c + a)/(n − c − 1 + b)
@@ -203,12 +216,15 @@ func (r Routing) tiles(n, add, bm int64) float64 {
 			ratio *= odds
 		}
 		term *= ratio
-		t := term * float64((c+add+bm-1)/bm)
+		if left--; left == 0 {
+			fill, left = fill+1, bm
+		}
+		t := term * float64(fill)
 		if c > mean && s+t == s {
 			break
 		}
 		s += t
-		if math.Ilogb(s) > rescale {
+		if s >= rescaleAt { // math.Ilogb(s) > rescale
 			s, term, scale = math.Ldexp(s, -rescale), math.Ldexp(term, -rescale), scale+rescale
 		}
 	}

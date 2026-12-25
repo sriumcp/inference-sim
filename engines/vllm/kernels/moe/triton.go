@@ -10,6 +10,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
@@ -111,11 +112,11 @@ func gcd(a, b int64) int64 {
 // same config runs both GEMMs (triton_moe.py:729-736: the down config only with the sorted-A TMA path).
 // BLOCK_SIZE_K is capped at the block edge for block-FP8 (round 3: min(BK, 128)).
 func SelectTritonConfig(tokens, experts, intermediate, edge int64) (TunedTile, string) {
-	name := ConfigFileName(experts, intermediate, "fp8_w8a8", [2]int64{edge, edge})
-	if tiles, ok := tunedH200[name]; ok {
-		c := Nearest(tiles, tokens)
+	t := tunedFor(experts, intermediate, edge)
+	if t.tiles != nil {
+		c := Nearest(t.tiles, tokens)
 		c.BK = min(c.BK, edge)
-		return c, name
+		return c, t.name
 	}
 	return DefaultConfigFP8Block(tokens, [2]int64{edge, edge}), "default"
 }
@@ -123,9 +124,30 @@ func SelectTritonConfig(tokens, experts, intermediate, edge int64) (TunedTile, s
 // sortedTMADownApplies is whether the sorted-A TMA down path (triton_moe.py:470-500@3b3ffc97) could run: a
 // _down.json exists for the (E, N) and the hidden size is at least 4096. It is not lowered, so the rule refuses.
 func sortedTMADownApplies(experts, intermediate, hidden, edge int64) bool {
-	down := strings.TrimSuffix(ConfigFileName(experts, intermediate, "fp8_w8a8", [2]int64{edge, edge}), ".json") + "_down.json"
-	_, ok := tunedH200[down]
-	return ok && edge == 128 && hidden >= 4096
+	return tunedFor(experts, intermediate, edge).down && edge == 128 && hidden >= 4096
+}
+
+// tuned is what the config directory holds for one (E, N, block): the file's name, its tiles (nil: no
+// file) and whether its _down.json exists.
+type tuned struct {
+	name  string
+	tiles []TunedTile
+	down  bool
+}
+
+// tunedFiles remembers tunedFor ([3]int64 to tuned): a model asks a few keys.
+var tunedFiles sync.Map
+
+func tunedFor(experts, intermediate, edge int64) tuned {
+	k := [3]int64{experts, intermediate, edge}
+	if t, ok := tunedFiles.Load(k); ok {
+		return t.(tuned)
+	}
+	t := tuned{name: ConfigFileName(experts, intermediate, "fp8_w8a8", [2]int64{edge, edge})}
+	t.tiles = tunedH200[t.name]
+	_, t.down = tunedH200[strings.TrimSuffix(t.name, ".json")+"_down.json"]
+	tunedFiles.Store(k, t)
+	return t
 }
 
 // TritonConfigID is the Layer 2 key of a fused_moe_kernel configuration.

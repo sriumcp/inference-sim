@@ -171,6 +171,54 @@ func (s *Sums) Add(seg, stage int, t Term) {
 	s.HasRes |= 1 << t.Resource
 }
 
+// Reset empties s and keeps its storage.
+func (s *Sums) Reset() {
+	*s = Sums{Segs: s.Segs[:0], SegStage: s.SegStage[:0], Stage: s.Stage[:0]}
+}
+
+// Add adds t's device lane and SM hold to g, as Sums.Add adds them to its segment.
+func (g *Segment) Add(t Term) {
+	if t.Chan == Device {
+		g.Lanes[t.Lane] += t.Price
+		g.Used |= 1 << t.Lane
+		g.SM += t.SM
+	}
+}
+
+// Same is whether g and h are the same to the bit.
+func (g *Segment) Same(h *Segment) bool {
+	if g.Used != h.Used || math.Float64bits(g.SM) != math.Float64bits(h.SM) {
+		return false
+	}
+	for u := g.Used; u != 0; u &= u - 1 {
+		if l := bits.TrailingZeros16(u); math.Float64bits(g.Lanes[l]) != math.Float64bits(h.Lanes[l]) {
+			return false
+		}
+	}
+	return true
+}
+
+// AddTotals adds checked terms ts, in order, to every sum of stage stage but the segments' (Add
+// less its segment): a segment that repeats an earlier one's terms adds them here alone.
+func (s *Sums) AddTotals(stage int, ts []Term) {
+	for len(s.Stage) <= stage {
+		s.Stage = append(s.Stage, StagePart{})
+	}
+	st := &s.Stage[stage]
+	no, res := st.NoOverlap, s.HasRes
+	for i := range ts {
+		t := &ts[i]
+		if t.Chan != Device {
+			st.Chan[t.Chan] += t.Price
+		}
+		no += t.Price
+		s.PerRes[t.Resource] += t.Price
+		s.PerClass[t.Class] += t.Price
+		res |= 1 << t.Resource
+	}
+	st.NoOverlap, s.HasRes = no, res
+}
+
 // Program is a step being composed: it sums terms as they are added. Its zero value is an empty
 // program; Reset empties it and keeps its storage, so a pricer reuses one.
 type Program struct {

@@ -17,6 +17,7 @@ import (
 
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/memo"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/coll"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 	"github.com/inference-sim/inference-sim/substrate/kernel/libsel/nccl"
@@ -164,27 +165,55 @@ type Env struct {
 	NVLS    bool
 }
 
-// ChooseIn is ChooseAt in the process's NCCL environment e. With NVLS disabled the tuner never
-// considers NVLS (nccl@v2.31.2-1:src/transport/nvls.cc ncclNvlsInit: nvlsSupport = 0 when
-// NCCL_NVLS_ENABLE is 0, so tuning.cc leaves NVLS's bandwidth at 0).
-func ChooseIn(e Env, op Op, n int, S int64, capture bool) (coll.NCCL, error) {
-	v := e.Version
-	if n < 2 {
-		return coll.NCCL{}, fmt.Errorf("ncclsel: %d ranks", n)
-	}
-	S = max(S, 2)
-	N := int64(n)
-	g, err := search(N)
+// comm is one communicator: the graph search's channels and the tuner on them.
+type comm struct {
+	g     graphs
+	top   nccl.Topology
+	tuner *nccl.Tuner
+}
+
+type commKey struct {
+	e Env
+	n int
+}
+
+// comms are the communicators asked for, a few a process: each is a pure function of its key.
+var comms memo.Shared[commKey, *comm]
+
+func newComm(k commKey) (*comm, error) {
+	e, n := k.e, k.n
+	g, err := search(int64(n))
 	if err != nil {
-		return coll.NCCL{}, err
+		return nil, err
 	}
-	top := nccl.Topology{Version: v, NNodes: 1, RanksPerNode: n, CompCap: 90,
+	top := nccl.Topology{Version: e.Version, NNodes: 1, RanksPerNode: n, CompCap: 90,
 		CPUArch: nccl.CPUArchX86, CPUVendor: nccl.CPUVendorIntel, CommChannels: int(g.commCh),
 		Ring: graph(g.ringCh, g.ringBW, g.ringBW), Tree: graph(g.treeCh, g.treeBW, g.treeBW),
 		TreePattern: nccl.TreePatternBalanced, NVLSSupport: e.NVLS}
 	if e.NVLS {
 		top.NVLS, top.NVLSChannels = graph(g.nvlsCh, g.nvlsIntra, g.nvlsInter), nvlsChannels
 	}
+	tuner, err := nccl.NewTuner(top)
+	if err != nil {
+		return nil, err
+	}
+	return &comm{g: g, top: top, tuner: tuner}, nil
+}
+
+// ChooseIn is ChooseAt in the process's NCCL environment e. With NVLS disabled the tuner never
+// considers NVLS (nccl@v2.31.2-1:src/transport/nvls.cc ncclNvlsInit: nvlsSupport = 0 when
+// NCCL_NVLS_ENABLE is 0, so tuning.cc leaves NVLS's bandwidth at 0).
+func ChooseIn(e Env, op Op, n int, S int64, capture bool) (coll.NCCL, error) {
+	if n < 2 {
+		return coll.NCCL{}, fmt.Errorf("ncclsel: %d ranks", n)
+	}
+	S = max(S, 2)
+	N := int64(n)
+	comm, err := comms.Get(commKey{e, n}, newComm)
+	if err != nil {
+		return coll.NCCL{}, err
+	}
+	g, top := comm.g, comm.top
 	in := nccl.Input{DataType: nccl.BFloat16, NRanks: n, Topology: top}
 	// _sizes: count, element size, traffic, bytes per element of the busiest channel
 	var count, es, traffic, gbpe, tpb int64
@@ -212,7 +241,7 @@ func ChooseIn(e Env, op Op, n int, S int64, capture bool) (coll.NCCL, error) {
 	default:
 		return coll.NCCL{}, fmt.Errorf("ncclsel: op %d", op)
 	}
-	c, err := nccl.Select(in)
+	c, err := comm.tuner.Pick(in)
 	if err != nil {
 		return coll.NCCL{}, err
 	}

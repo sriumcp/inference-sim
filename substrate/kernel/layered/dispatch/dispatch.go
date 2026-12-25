@@ -24,6 +24,8 @@ package dispatch
 import (
 	"fmt"
 	"math"
+	"math/bits"
+	"slices"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
@@ -80,6 +82,41 @@ type Env interface {
 	Price(inst facts.Instance) (motif.Priced, error)
 }
 
+// BoundEnv is an optional Env: PriceUnder is Price, or false where the price is known to be more than
+// limit (device plus host) before it is fully priced, so an argmin prices in full only the candidates
+// that may win or tie. Hint is an instance likely to win (the zero Instance: none), which an argmin
+// prices first for a close limit; it changes no choice.
+type BoundEnv interface {
+	Hint() facts.Instance
+	PriceUnder(inst facts.Instance, limit float64) (motif.Priced, bool, error)
+	// Contenders are the candidates of a problem like the query's that can win at any M of r:
+	// cands less those that range (a motif's works at every M between, as field bounds) and the prices
+	// θ gives show dearer than another at every such M. They keep cands' order and are remembered, so
+	// cands is called once for each geometry and range. False where prices cannot be bounded.
+	Contenders(r Range, cands func() []facts.Instance, bound RangeFunc) ([]facts.Instance, bool, error)
+}
+
+// Range is the values of M from Lo to Hi, the Index-th of the ranges that part them.
+type Range struct {
+	Index  int
+	Lo, Hi int64
+}
+
+// rangeBits is the leading bits a range's values of M share: 4 ranges an octave.
+const rangeBits = 3
+
+// RangeOf is the range m is in: every m whose leading rangeBits bits, and length, are its own.
+func RangeOf(m int64) Range {
+	m = max(m, 1)
+	low := max(bits.Len64(uint64(m))-rangeBits, 0)
+	top := m >> low
+	return Range{Index: low<<(rangeBits-1) + int(top), Lo: top << low, Hi: (top+1)<<low - 1}
+}
+
+// RangeFunc is a motif's launches at shape s for every M from s.M to hi: each launch's fields lie
+// between those of the same launch of los and his, which it appends to the two slices given.
+type RangeFunc func(inst facts.Instance, s motif.Shape, hi int64, env *motif.Env, loDst, hiDst []motif.Work) (los, his []motif.Work, err error)
+
 // KernelChoice is Layer 4's answer. Its content is unexported so that a choice is made only by
 // NewKernelChoice, which only dispatch rules call. It is comparable (a memo key).
 type KernelChoice struct{ inst facts.Instance }
@@ -103,6 +140,22 @@ type Chooser interface {
 	Choose(q *Query, env Env) (KernelChoice, error)
 }
 
+// RowChooser is an optional Chooser: ForRow is the chooser of row's problems alone, with every
+// question the row answers settled (which rule is the row's), so a core asks it once a row and not
+// once a problem. It chooses as the whole chooser does for that row.
+type RowChooser interface {
+	Chooser
+	ForRow(row *facts.Row) Chooser
+}
+
+// ForRow is c's chooser for row: c itself where it states none.
+func ForRow(c Chooser, row *facts.Row) Chooser {
+	if r, ok := c.(RowChooser); ok {
+		return r.ForRow(row)
+	}
+	return c
+}
+
 // Argmin is the closed-library rule of DESIGN_R4 §2.4: of the candidates, the one whose price at
 // θ (device plus host) is least, what an autotuner picks by construction. Ties go to the earlier
 // candidate, so the choice is deterministic in the candidate list's order (the order read from
@@ -112,16 +165,38 @@ func Argmin(cands []facts.Instance, env Env) (KernelChoice, error) {
 		return KernelChoice{}, fmt.Errorf("layer 4 (dispatch): an argmin over no candidates")
 	}
 	best, bestAt := math.Inf(1), -1
-	for i, c := range cands {
-		p, err := env.Price(c)
+	bounded, _ := env.(BoundEnv)
+	first := 0
+	if bounded != nil {
+		first = max(slices.Index(cands, bounded.Hint()), 0)
+	}
+	for n := range cands {
+		i := n // the hinted candidate, then the others in order
+		if n == 0 {
+			i = first
+		} else if n <= first {
+			i = n - 1
+		}
+		c := cands[i]
+		var p motif.Priced
+		var err error
+		under := true
+		if bounded != nil {
+			p, under, err = bounded.PriceUnder(c, best)
+		} else {
+			p, err = env.Price(c)
+		}
 		if err != nil {
 			return KernelChoice{}, fmt.Errorf("layer 4 (dispatch): candidate %d: %w", i, err)
+		}
+		if !under {
+			continue
 		}
 		v := p.Device + p.Host
 		if math.IsNaN(v) {
 			return KernelChoice{}, fmt.Errorf("layer 4 (dispatch): candidate %d prices to NaN", i)
 		}
-		if v < best {
+		if v < best || v == best && i < bestAt {
 			best, bestAt = v, i
 		}
 	}

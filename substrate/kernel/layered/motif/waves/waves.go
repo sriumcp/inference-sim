@@ -70,14 +70,41 @@ func hostOps(w *motif.Work, v *theta.View) float64 {
 // Price is w's device and host shares at θ. The zero Work prices to nothing; a Work with Grid 0
 // is host work only (framework actions and graph replays).
 func (Pricer) Price(w motif.Work, env *motif.Env, v *theta.View) motif.Priced {
+	out, _ := price(&w, &w, env, v, 0, math.Inf(1))
+	return out
+}
+
+// PriceUnder is Price, or false where before and the price total more than limit (motif.BoundPricer): the form's
+// p-norms are no less than the largest path they join, so that path bounds the price from below
+// before any power is taken (boundSlack covers the powers' rounding).
+func (Pricer) PriceUnder(w *motif.Work, env *motif.Env, v *theta.View, before, limit float64) (motif.Priced, bool) {
+	return price(w, w, env, v, before, limit)
+}
+
+// PriceRange bounds the price of every launch whose fields lie between lo's and hi's
+// (motif.BoundPricer): each path at its least traffic and CTAs on the most bandwidth they reach, and
+// the reverse. The form is non-decreasing in every field but the CTAs a bandwidth is capped by.
+func (Pricer) PriceRange(lo, hi *motif.Work, env *motif.Env, v *theta.View, before, limit float64) (least, most float64, under bool) {
+	a, under := price(lo, hi, env, v, before, limit)
+	if !under {
+		return 0, 0, false
+	}
+	b, _ := price(hi, lo, env, v, 0, math.Inf(1))
+	return (a.Device + a.Host) * boundSlack, (b.Device + b.Host) / boundSlack, true
+}
+
+var _ motif.BoundPricer = Pricer{}
+
+// price is the form over w. Its bandwidth caps read the CTAs of r, which is w but in PriceRange.
+func price(w, r *motif.Work, env *motif.Env, v *theta.View, before, limit float64) (motif.Priced, bool) {
 	out := motif.Priced{HostChannel: uint8(w.HostChannel), Resource: kernel.ResourceHost, Class: kernel.ClassUncoveredHost}
 	if !w.Runs() {
-		h := hostOps(&w, v)
+		h := hostOps(w, v)
 		if w.Replays > 0 {
 			h += w.Replays * Driver(v)
 		}
 		out.Host = h
-		return out
+		return out, true
 	}
 	c := env.Chip
 	S := float64(env.SMs)
@@ -116,7 +143,7 @@ func (Pricer) Price(w motif.Work, env *motif.Env, v *theta.View) motif.Priced {
 	if w.PCIeSteps != 0 || w.PCIeBytes != 0 {
 		comm += w.PCIeSteps*v.At(theta.PCIeAlpha) + w.PCIeBytes/v.At(theta.PCIeBW)
 	}
-	host := hostOps(&w, v)
+	host := hostOps(w, v)
 	if w.Graph != 1 {
 		host += (1 - w.Graph) * v.At(theta.THost)
 	}
@@ -125,7 +152,7 @@ func (Pricer) Price(w motif.Work, env *motif.Env, v *theta.View) motif.Priced {
 	}
 	occ := math.Max(w.Occ, 1)
 	waves := math.Ceil(units / (S * occ))
-	active := math.Max(math.Min(units, S), 1)
+	active := math.Max(math.Min(math.Max(r.Units, 1), S), 1)
 	occEff := math.Min(occ, math.Ceil(units/S))
 	ilp := math.Max(w.ILP, 1)
 	ch := 0.0
@@ -150,7 +177,7 @@ func (Pricer) Price(w motif.Work, env *motif.Env, v *theta.View) motif.Priced {
 	bw := math.Min(theta.FromTera(c.MemoryBandwidthTBs)*v.At(theta.EtaHBM), active*v.At(theta.BWSM))
 	if w.InFlight != 0 && w.HBM != 0 {
 		// Little's law: the resident CTAs' bytes in flight over one dependent round trip.
-		bw = math.Min(bw, math.Min(w.Grid, occ*S)*w.InFlight/v.At(theta.Lat))
+		bw = math.Min(bw, math.Min(r.Grid, occ*S)*w.InFlight/v.At(theta.Lat))
 	}
 	tHBM := w.HBM / bw
 	l2 := v.At(theta.L2BW)
@@ -161,16 +188,19 @@ func (Pricer) Price(w motif.Work, env *motif.Env, v *theta.View) motif.Priced {
 		latPath += w.MemSerial * math.Max(tHBM, tL2) / waves
 	}
 	comp := waves * math.Max(thr, latPath) * w.Skew
-	if s := serial(&w, v, c.SharedMemoryBytesPerClockPerSM, fp32/(S*fp32FlopsPerClockPerSM)); s != 0 {
+	if s := serial(w, v, c.SharedMemoryBytesPerClockPerSM, fp32/(S*fp32FlopsPerClockPerSM)); s != 0 {
 		comp += waves * s
 	}
-	p := v.At(theta.P)
-	body := smax(smax(comp, tHBM, p), tL2, p)
 	dep := 0.0
 	if w.Dep != 0 {
 		dep = w.Dep * v.At(theta.Lat)
 	}
 	launch := v.At(theta.TLaunch)
+	p := v.At(theta.P)
+	if p > 0 && (math.Max(math.Max(comp, tHBM), tL2)+dep+waves*v.At(theta.CCTA)+comm+launch+host+before)*boundSlack > limit {
+		return out, false
+	}
+	body := smax(smax(comp, tHBM, p), tL2, p)
 	device := body + dep + waves*v.At(theta.CCTA) + comm + launch
 	out.Device, out.Host = device, host
 	// The SMs the launch holds: its resident CTAs (the grid over its occupancy, at most every SM)
@@ -184,7 +214,7 @@ func (Pricer) Price(w motif.Work, env *motif.Env, v *theta.View) motif.Priced {
 	default:
 		out.Resource, out.Class = kernel.ResourceSM, kernel.ClassDenseGEMM
 	}
-	return out
+	return out, true
 }
 
 // serial is w's lockstep serial path per wave (PREREG3 amendment M): barrier rounds at t_chain,

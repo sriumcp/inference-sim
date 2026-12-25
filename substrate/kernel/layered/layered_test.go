@@ -185,9 +185,6 @@ func TestPricesAreDeterministicAcrossClonesAndOrders(t *testing.T) {
 			t.Fatalf("second core, batch %d: %+v, want %+v", i, got, want[i])
 		}
 	}
-	if a.steps.Len() == 0 && memo.On || b.steps.Len() != a.steps.Len() {
-		t.Errorf("a clone shares the step table: core %d entries, clone %d", a.steps.Len(), b.steps.Len())
-	}
 }
 
 // GIVEN a set of one-token decoders WHEN they are listed (in any order, in any split between the

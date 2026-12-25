@@ -7,6 +7,7 @@ package forward
 
 import (
 	"fmt"
+	"reflect"
 	"sort"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -58,9 +59,11 @@ type Lowerer struct {
 	gathered map[*plan.LoweredLayer]gather
 	// drafter is whether the plan states a drafter's forward (DraftLayers with roles).
 	drafter bool
-	rows    []facts.Row
-	rowOf   map[plan.KernelImpl]facts.RowID
-	byLV    map[[2]string]facts.RowID
+	// tokenClass is each forward entry's token class (classifyTokens).
+	tokenClass map[*plan.LoweredLayer]int
+	rows       []facts.Row
+	rowOf      map[plan.KernelImpl]facts.RowID
+	byLV       map[[2]string]facts.RowID
 }
 
 var _ op.Lowerer = (*Lowerer)(nil)
@@ -160,8 +163,36 @@ func New(p *plan.PoolPlan) (*Lowerer, error) {
 			return nil, err
 		}
 	}
+	o.classifyTokens()
 	return o, nil
 }
+
+// classifyTokens gives entries that differ only in their place in the model one token class: a role's
+// Counts read the entry, the plan and the step's counts, and of the entry's place (Layer, Stage) only
+// whether it is in a gathered region (gathered). Every other field, one added later included, tells
+// two entries apart.
+func (o *Lowerer) classifyTokens() {
+	o.tokenClass = map[*plan.LoweredLayer]int{}
+	var reps []plan.LoweredLayer
+	var gathers []gather
+	for _, ls := range [][]plan.LoweredLayer{o.Plan.Forward, o.Plan.DraftLayers} {
+		for i := range ls {
+			e, g := ls[i], o.gathered[&ls[i]]
+			e.Layer, e.Stage, e.Join, g.layer = 0, 0, false, 0
+			at := 0
+			for at < len(reps) && (gathers[at] != g || !reflect.DeepEqual(reps[at], e)) {
+				at++
+			}
+			if at == len(reps) {
+				reps, gathers = append(reps, e), append(gathers, g)
+			}
+			o.tokenClass[&ls[i]] = at
+		}
+	}
+}
+
+// TokenClass is l's token class (op.TokenClasser).
+func (o *Lowerer) TokenClass(l *plan.LoweredLayer) int { return o.tokenClass[l] }
 
 // Rows are the rows the forward names, in first-use order.
 func (o *Lowerer) Rows() []facts.Row { return o.rows }

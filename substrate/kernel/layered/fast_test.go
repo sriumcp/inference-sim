@@ -10,6 +10,7 @@ import (
 	"go/ast"
 	"go/token"
 	"path"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -125,7 +126,7 @@ func TestSteadyStepsAreMemoizedAndAllocationFree(t *testing.T) {
 	for _, b := range bs {
 		c.StepEstimateInto(b, &e)
 	}
-	if n := c.steps.Len(); n != 1 {
+	if n := c.Work().TokenBuilds; n != 1 {
 		t.Errorf("%d token-count builds over 500 steps of one batch shape, want 1", n)
 	}
 	i := 0
@@ -195,5 +196,87 @@ func TestSteadyStepCostIsFlatInDecodersAndContext(t *testing.T) {
 		if allocs[0] != 0 || allocs[1] != 0 {
 			t.Errorf("%s: %v allocations per steady step", form, allocs)
 		}
+	}
+}
+
+// mixed is a step of n decoders at ctx beside one prompt chunk of scheduled tokens.
+func mixed(c *Core, n, ctx, scheduled int) kernel.Batch {
+	return kernel.Batch{Decodes: decodes(c, n, ctx), Reqs: []kernel.ReqShape{{Scheduled: scheduled, PromptLen: 9000}}}
+}
+
+// GIVEN mixed steps, every one of a new token count WHEN they are priced for 10 times the decoders
+// THEN a step does the same work: what a mixed step costs is the plan's, not the batch's (DESIGN_R4
+// §2.9). The chunk's own tokens change every step, so no step's price is remembered whole.
+func TestMixedStepWorkIsFlatInDecoders(t *testing.T) {
+	work := func(n int) Work {
+		c := coreFor(t, lt.Model(16, 2))
+		for s := range 100 {
+			c.StepTime(mixed(c, n, 2000, 300+s))
+		}
+		return c.Work()
+	}
+	few, many := work(50), work(500)
+	if few.TokenBuilds < 100 && memo.On {
+		t.Fatalf("%d token-count builds over 100 mixed steps of new counts: the law is vacuous", few.TokenBuilds)
+	}
+	if few.TokenLowered != many.TokenLowered || few.TokenProblems != many.TokenProblems || few.ContextLowered != many.ContextLowered || few.ContextProblems != many.ContextProblems {
+		t.Errorf("100 mixed steps: %+v at 50 decoders, %+v at 500", few, many)
+	}
+}
+
+// GIVEN a step just priced WHEN it is asked again THEN it answers the same and does no work, and a
+// step that differs in one figure, or that the caller writes over the first one's slices, is priced
+// as a core that never saw the first prices it.
+func TestAStepAskedAgainCostsNothingAndNeverAnswersForAnother(t *testing.T) {
+	c := coreFor(t, lt.Model(6, 2))
+	reqs := []kernel.ReqShape{{Scheduled: 512, PromptLen: 4000, Computed: 700}, {Scheduled: 90, PromptLen: 300}}
+	base := func() kernel.Batch {
+		return kernel.Batch{Reqs: append([]kernel.ReqShape(nil), reqs...), Decodes: decodes(c, 40, 3000), DecodeThreshold: 1}
+	}
+	first := c.StepTime(base())
+	before := c.Work()
+	again := c.StepTime(base())
+	after := c.Work()
+	if !reflect.DeepEqual(first, again) {
+		t.Errorf("asked again: %+v, first %+v", again, first)
+	}
+	if before.Steps++; memo.On && after != before {
+		t.Errorf("asking a step again did work: %+v, want %+v", after, before)
+	}
+	for name, change := range map[string]func(*kernel.Batch){
+		"scheduled":       func(b *kernel.Batch) { b.Reqs[0].Scheduled++ },
+		"computed":        func(b *kernel.Batch) { b.Reqs[0].Computed += 4000 },
+		"prompt":          func(b *kernel.Batch) { b.Reqs[1].PromptLen, b.Reqs[1].Scheduled = 90, 90 },
+		"one fewer chunk": func(b *kernel.Batch) { b.Reqs = b.Reqs[:1] },
+		"decoder context": func(b *kernel.Batch) { b.Decodes = decodes(c, 40, 9000) },
+		"decoders":        func(b *kernel.Batch) { b.Decodes = decodes(c, 41, 3000) },
+		"threshold":       func(b *kernel.Batch) { b.DecodeThreshold = 100 },
+		"SMs":             func(b *kernel.Batch) { b.SMBudget = 66 },
+		"no decoders":     func(b *kernel.Batch) { b.Decodes = kernel.DecodeTotals{} },
+	} {
+		b := base()
+		c.StepTime(b) // the step remembered shares b's slices, which change now writes over
+		change(&b)
+		want := coreFor(t, lt.Model(6, 2)).StepTime(b)
+		if got := c.StepTime(b); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s changed after the step was priced: %+v, a new core %+v", name, got, want)
+		}
+	}
+	// Two sets of decoders with one count, total and longest context, told apart by their capped sums.
+	set := func(xs ...int) (b kernel.Batch) {
+		for range 300 {
+			for _, x := range xs {
+				b.Decodes.Add(x, c.bounds)
+			}
+		}
+		return b
+	}
+	even, uneven := set(5000, 5000, 10_000), set(1000, 9000, 10_000)
+	if reflect.DeepEqual(c.StepTime(even), c.StepTime(uneven)) {
+		t.Error("the capped sums move no price; the case is vacuous")
+	}
+	c.StepTime(even)
+	if got, want := c.StepTime(uneven), coreFor(t, lt.Model(6, 2)).StepTime(uneven); !reflect.DeepEqual(got, want) {
+		t.Errorf("uneven decoders after even ones: %+v, a new core %+v", got, want)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"fmt"
 
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 )
 
 // Rule chooses within one row.
@@ -29,16 +30,33 @@ type Set struct {
 // answers.
 type Chooser []Set
 
-var _ dispatch.Chooser = Chooser(nil)
+var _ dispatch.RowChooser = Chooser(nil)
 
 // Choose is the first rule's choice.
 func (c Chooser) Choose(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
-	k := RowKey{q.Row.Library, q.Row.Variant}
+	return c.ForRow(&q.Row).Choose(q, env)
+}
+
+// ForRow is the row's rule, or the kinds' rules where it has none (dispatch.RowChooser).
+func (c Chooser) ForRow(row *facts.Row) dispatch.Chooser {
+	k := RowKey{row.Library, row.Variant}
 	for _, s := range c {
 		if r, ok := s.ByRow[k]; ok {
-			return r(q, env)
+			return r
 		}
 	}
+	return byKind(c)
+}
+
+// Choose is the rule's choice.
+func (r Rule) Choose(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
+	return r(q, env)
+}
+
+// byKind is a Chooser's rules for a row with none of its own.
+type byKind Chooser
+
+func (c byKind) Choose(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
 	for _, s := range c {
 		if r, ok := s.ByKind[q.Desc.Kind]; ok {
 			return r(q, env)
