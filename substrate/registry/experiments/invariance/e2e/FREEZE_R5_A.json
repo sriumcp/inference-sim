@@ -1,0 +1,9 @@
+{
+ "agentic-qwen38.json": "c7a3251d8f7cfd6003237982d41ec08375709a751927a089deedf24269a70d9b",
+ "agentic-qwen38-tripod.jsonl": "6ed3e9087de340f1307290eaaee0a482b21e8e11fa7ea27bfbb5f75b48667d36",
+ "agentic-qwen38-blis.jsonl": "38da03a7d5938826d8ac8b382fa069bc51331bdcb64d997663a305a2e1b7bea7",
+ "_binary": {
+  "tripod-bin-573a815c": "3631bc085f2f5f8c6b44cf713dbf4c3488788080f2a8a16a8fd2a2f0bf3d0beb"
+ },
+ "score_a.py": "af6b5db9004307f295dd7b0179c51735a6cf97187a2572465ae2800ab53060a0"
+}
