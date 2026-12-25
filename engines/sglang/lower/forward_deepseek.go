@@ -55,12 +55,12 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 	switch {
 	case major != 10 && major != 9:
 		return refuse("on compute capability %d", major)
-	case dp && (par.AttnTPSize != 1 || par.NumDPRanks != tp || a.MoeDenseTpSize != nil || major != 10 || dsa):
+	case dp && (par.AttnTPSize != 1 || par.NumDPRanks != tp || a.MoeDenseTpSize != nil || major != 10 && !dsa):
 		return refuse("under attention data parallelism of %d ranks at attention tp %d", par.NumDPRanks, par.AttnTPSize)
 	case a.PpSize > 1 || a.AttnCpSize > 1 || !dp && par.AttnTPSize != tp || a.EpSize > 1 && a.EpSize != tp:
 		return refuse("beyond tensor parallelism (pp %d, cp %d, ep %d, attention dp %t)", a.PpSize, a.AttnCpSize, a.EpSize, par.AttnDPEnabled)
-	case a.SpeculativeAlgorithm != nil && (dp || !chainDrafts(a, g, p)):
-		return refuse("under speculative decoding %s (the MTP drafter is lowered for an EAGLE/NEXTN chain at top-k 1 on the checkpoint's own speculator, without attention data parallelism)", *a.SpeculativeAlgorithm)
+	case a.SpeculativeAlgorithm != nil && !chainDrafts(a, g, p):
+		return refuse("under speculative decoding %s (the MTP drafter is lowered for an EAGLE/NEXTN chain at top-k 1 on the checkpoint's own speculator)", *a.SpeculativeAlgorithm)
 	case dsa && major == 10 && (!is(a.DsaDecodeBackend, "trtllm") || kvFP8[a.KvCacheDtype] && !is(a.DsaPrefillBackend, "trtllm") || !kvFP8[a.KvCacheDtype] && !is(a.DsaPrefillBackend, "flashmla_sparse")):
 		return refuse("with sparse attention other than FlashInfer's over an fp8 cache, or FlashMLA's prefill and FlashInfer's decode over a bf16 one")
 	case dsa && major == 9 && (kvFP8[a.KvCacheDtype] || !is(a.DsaPrefillBackend, "flashmla_sparse") || !is(a.DsaDecodeBackend, "fa3")):
@@ -131,23 +131,11 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 		}
 	}
 	last := len(stack) - 1
-	// Under attention data parallelism the head gathers the ranks' sampled rows and copies this rank's logits back out
-	// (logits_processor.py:478-520,1607-1620), unless enable_dp_lm_head keeps the whole vocabulary on every rank.
-	headTP, headDP := tp, dp && !a.EnableDpLmHead
+	f.headTP = tp
 	if dp && a.EnableDpLmHead {
-		headTP = 1
+		f.headTP = 1
 	}
-	f.entry(last, plan.RoleAllReduceNorm, rowJITAR, plan.PrimitiveShape{N: f.H}, !dp)
-	if headDP {
-		f.entry(last, plan.RoleDPGather, rowJITAR, plan.PrimitiveShape{N: f.H, M: 1}, true)
-	}
-	f.entry(last, plan.RoleLMHead, rowCublas, plan.PrimitiveShape{N: V / headTP, K: f.H, Format: bf16Format}, false)
-	if headTP > 1 {
-		f.entry(last, plan.RoleLogitsGather, rowGather, plan.PrimitiveShape{N: V}, true)
-	}
-	if headDP {
-		f.entry(last, plan.RoleDPScatter, rowJITAR, plan.PrimitiveShape{N: V, M: 1}, true)
-	}
+	f.head(last, V)
 	f.entry(last, plan.RoleGreedySampler, rowJIT, plan.PrimitiveShape{N: V}, false).Eager = true
 	f.entry(last, plan.RolePrepareInputs, rowTritonEW, plan.PrimitiveShape{}, false).Eager = true
 	p.Forward = append(p.Forward, plan.LoweredLayer{Layer: last, Role: plan.RoleHost, Eager: true,
@@ -185,6 +173,7 @@ type deepseekForward struct {
 	p         *plan.PoolPlan
 	tp, ep, H int // tp and ep: the ranks of the MLP
 	attnTP    int // the ranks of one attention group; below tp under attention data parallelism (dp)
+	headTP    int // the ranks the vocabulary is split over
 	dp        bool
 	stored    model.DType // the checkpoint's weight type
 	cache     plan.Dtype
@@ -373,7 +362,7 @@ func (f *deepseekForward) drafter(stack []string, kinds map[string]*model.LayerK
 	stream := func(r forwardRow, n, ops int) {
 		f.entry(0, plan.RoleTokenStream, r, plan.PrimitiveShape{N: n, K: n * bf16Bytes, M: n * bf16Bytes, Heads: ops}, false)
 	}
-	f.entry(0, plan.RoleEmbedding, rowTritonGat, plan.PrimitiveShape{N: f.H}, true)
+	f.entry(0, plan.RoleEmbedding, rowTritonGat, plan.PrimitiveShape{N: f.H}, !f.dp)
 	stream(rowJIT, f.H, normOps)
 	stream(rowJIT, f.H, normOps)
 	stream(rowAt, 2*f.H, 1)
@@ -387,13 +376,27 @@ func (f *deepseekForward) drafter(stack []string, kinds map[string]*model.LayerK
 		}
 	}
 	last := len(stack) - 1
-	f.entry(last, plan.RoleAllReduceNorm, rowJITAR, plan.PrimitiveShape{N: f.H}, true)
-	f.entry(last, plan.RoleLMHead, rowCublas, plan.PrimitiveShape{N: V / f.tp, K: f.H, Format: bf16Format}, false)
-	if f.tp > 1 {
-		f.entry(last, plan.RoleLogitsGather, rowGather, plan.PrimitiveShape{N: V}, true)
-	}
+	f.head(last, V)
 	f.entry(last, plan.RoleGreedySampler, rowJIT, plan.PrimitiveShape{N: V}, false)
 	return nil
+}
+
+// head is the norm after the last layer and the logits, of the target or the drafter: under attention data parallelism the
+// head gathers the ranks' sampled rows and copies this rank's logits back out (logits_processor.py:478-520,1607-1620), unless
+// enable_dp_lm_head keeps the whole vocabulary on every rank.
+func (f *deepseekForward) head(last, V int) {
+	f.entry(last, plan.RoleAllReduceNorm, rowJITAR, plan.PrimitiveShape{N: f.H}, !f.dp)
+	gathers := f.dp && f.headTP > 1
+	if gathers {
+		f.entry(last, plan.RoleDPGather, rowJITAR, plan.PrimitiveShape{N: f.H, M: 1}, true)
+	}
+	f.entry(last, plan.RoleLMHead, rowCublas, plan.PrimitiveShape{N: V / f.headTP, K: f.H, Format: bf16Format}, false)
+	if f.headTP > 1 {
+		f.entry(last, plan.RoleLogitsGather, rowGather, plan.PrimitiveShape{N: V}, true)
+	}
+	if gathers {
+		f.entry(last, plan.RoleDPScatter, rowJITAR, plan.PrimitiveShape{N: V, M: 1}, true)
+	}
 }
 
 // cacheAttention is the layer's attention over the engine's cache (a sparse layer's indexer scores are an attention node too).
