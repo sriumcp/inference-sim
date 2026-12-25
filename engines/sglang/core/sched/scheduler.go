@@ -57,11 +57,13 @@ type Config struct {
 	PrefillDecodeInterval              int  `json:"prefill_decode_interval"`
 	PrefillDecodeIntervalMinBs         int  `json:"prefill_decode_interval_min_bs"`
 	// PrefillDelayerPasses is prefill_delayer_max_delay_passes under enable_prefill_delayer (delayer.go), 0 without it.
-	PrefillDelayerPasses int    `json:"prefill_delayer_passes,omitempty"`
-	Allocator            string `json:"allocator"`
-	TreeCache            string `json:"tree_cache"`
-	DisaggregationMode   string `json:"disaggregation_mode"`
-	EnableOverlap        bool   `json:"enable_overlap"`
+	PrefillDelayerPasses int `json:"prefill_delayer_passes,omitempty"`
+	// PrefillDelayerQueue is the delayer's queue trigger; nil is none.
+	PrefillDelayerQueue *QueueTrigger `json:"prefill_delayer_queue,omitempty"`
+	Allocator           string        `json:"allocator"`
+	TreeCache           string        `json:"tree_cache"`
+	DisaggregationMode  string        `json:"disaggregation_mode"`
+	EnableOverlap       bool          `json:"enable_overlap"`
 	// DisableOverlapAfterPrefill is SGLANG_DISABLE_OVERLAP_AFTER_PREFILL
 	// (environ.py:770@c4af57ff, default off; it replaces SGLANG_DISABLE_CONSECUTIVE_PREFILL_OVERLAP):
 	// the result of an extend batch is processed before the next batch is formed.
@@ -98,6 +100,9 @@ type Config struct {
 	MaxQueuedRequests *int `json:"max_queued_requests"`
 	// PrefillMaxRequests bounds the requests one prefill batch admits; nil is unbounded.
 	PrefillMaxRequests *int `json:"prefill_max_requests"`
+	// MinFreeSlots is min_free_slots_delay: a running batch admits no one until this many request slots are free. It
+	// is capped at MaxRunningRequests, and 1 or less is off (resolve_min_free_slots, min_free_slots_delayer.py:4-24@c4af57ff).
+	MinFreeSlots int `json:"min_free_slots_delay,omitempty"`
 	// SpecNumSteps and SpecNumDraftTokens are speculative_num_steps and speculative_num_draft_tokens
 	// of the EAGLE family at top-k 1 (a chain: num_draft_tokens is steps+1). Zero draft tokens is
 	// no speculation. A verify pass feeds the request's pending token and SpecNumDraftTokens-1
@@ -212,7 +217,11 @@ type Scheduler struct {
 	// prefillHeld is the prefill delayer's answer for the coming iteration, and attempts the recent prefills it
 	// weighs the free seats against (scheduler.py:1591,4549-4555@c4af57ff).
 	prefillHeld bool
-	attempts    recentAttempts
+	delayer     *PrefillDelayer // a lone scheduler's own (delayPrefill); a group's ranks share the group's
+	// asked and delayed are the pass's one question to the delayer and its answer.
+	asked, delayed bool
+	now            float64
+	attempts       recentAttempts
 
 	// resultQueue is Scheduler.result_queue (scheduler.py:2064@297e54fd): the launched batches
 	// whose results the overlap loop has not processed. At scheduling time it holds at most one.
@@ -285,6 +294,10 @@ func New(cfg Config, tree cache.PrefixCache, alloc cache.Allocator, pool cache.R
 	s := &Scheduler{cfg: cfg, policy: p, tree: tree, alloc: alloc, pool: pool, sampledToken: sampledToken,
 		running: &Batch{}}
 	s.newTokenRatio.current = cfg.NewTokenRatio.Init
+	// Without the queue trigger a lone scheduler's delayer is not modelled, and the flag moves nothing.
+	if cfg.PrefillDelayerQueue != nil && cfg.DisaggregationMode != "decode" { // which has no prefill to delay (scheduler.py:1596-1600@c4af57ff)
+		s.delayer = newDelayer(cfg)
+	}
 	if cfg.PPSize > 1 {
 		s.pp = newPPState(cfg)
 	}
@@ -729,14 +742,31 @@ func (s *Scheduler) allocatableReqs(runningBS, heldRows int) int {
 	return min(ppBudget, rowBudget)
 }
 
+// awaitsSlots is MinFreeSlotsDelayer.should_delay (min_free_slots_delayer.py:37-38@c4af57ff, scheduler.py:4638-4650):
+// admission waits until enough of the running batch's slots are free to fill together. A prompt cut into chunks goes on.
+func (s *Scheduler) awaitsSlots(running int) bool {
+	want := min(s.cfg.MinFreeSlots, s.cfg.MaxRunningRequests)
+	return want > 1 && s.chunkedReq == nil && s.allocatableReqs(running, 0) < want
+}
+
 // getNewBatchPrefill is get_new_batch_prefill and _get_new_batch_prefill_raw (:4052-4457).
 func (s *Scheduler) getNewBatchPrefill(running *Batch) (*Batch, *Batch) {
+	if s.asked, s.delayed = false, false; s.delayer != nil {
+		defer func() {
+			if !s.asked { // a pass with nothing to admit ends a wait (PrefillDelayerSinglePassExecutor.finalize)
+				s.delayer.Allow(s.now, PrefillView{})
+			}
+		}()
+	}
 	if s.cfg.EnablePriorityPreemption || running.IsEmpty() {
 		// Preemption can make room, so a full batch is not final; an empty batch has no request
 		// left to leave, and admission would stay shut.
 		running.BatchIsFull = false
 	}
 	if (running.BatchIsFull || len(s.waiting) == 0) && s.chunkedReq == nil {
+		return nil, running
+	}
+	if s.awaitsSlots(len(running.Reqs)) {
 		return nil, running
 	}
 	runningBS := len(running.Reqs)
@@ -799,6 +829,7 @@ func (s *Scheduler) getNewBatchPrefill(running *Batch) (*Batch, *Batch) {
 		res := Other // the prefill delayer's refusal (schedule_policy.py:1984-1994@c4af57ff)
 		if refused = s.prefillHeld; !refused {
 			res = a.addOneReq(r, s.chunkedReq != nil)
+			refused = s.delayed && res == Other
 		}
 		if res != Continue {
 			if res == NoToken {
