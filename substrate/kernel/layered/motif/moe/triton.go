@@ -93,13 +93,19 @@ func occTriton(threads, regsThr2, smemNum, smemDen int64) int64 {
 // warps, an MMA M side that is a multiple of 64, an N side that is a multiple of 16 and K at least 256 / 8 bits
 // for fp8 (round 3 lowering/triton_mma.py, Triton AccelerateMatmul.cpp / Utility.cpp supportMMA). With SWAP_AB
 // the dot is tl.dot(b, a): the MMA's M side is BLOCK_SIZE_N.
-func tensorCoreV2(bm, bn, bk, warps int64) bool {
+// Without the swap (AlgoUnswapped) the M side is BLOCK_SIZE_M. The rule for tcgen05 on sm_100 is the same (supportMMA
+// version 5, lib/Analysis/Utility.cpp@triton v3.5.0), and its fallback is mma.sync too.
+func tensorCoreV2(bm, bn, bk, warps, bits int64, swaps bool) bool {
 	mm, mn := bm, bn
-	if bm < 64 && bn >= 64 { // enable_swap_ab (utils.py:874-879): sm_90, the row's arch
+	if swaps && bm < 64 && bn >= 64 { // enable_swap_ab (utils.py:874-879): sm_90, the row's arch
 		mm, mn = bn, bm
 	}
-	return warps%4 != 0 || mm%wgmmaM != 0 || mn%wgmmaN != 0 || bk*8 < wgmmaKBits
+	return warps%4 != 0 || mm%wgmmaM != 0 || mn%wgmmaN != 0 || bk*bits < wgmmaKBits
 }
+
+// AlgoUnswapped marks a fused_moe_kernel build that never computes tl.dot(b, a): bf16 weights, and block-FP8 ones off sm_90
+// (SGLang's should_enable_swap_ab, fused_moe_triton_kernels.py:61-69@v0.5.11).
+const AlgoUnswapped uint8 = 1
 
 // FusedMoE is vLLM's Triton fused_moe_kernel over block-FP8 weights (KernelFusedMoE), one launch per GEMM, not
 // persistent: cdiv(EM, BLOCK_SIZE_M) x cdiv(N, BLOCK_SIZE_N) CTAs, the blocks past the routed rows returning
@@ -111,6 +117,11 @@ func tensorCoreV2(bm, bn, bk, warps int64) bool {
 // states none (Regs 0), round 3's estimates: registers min(255, 64 + 1.5·BM·BN/threads), shared memory
 // stages·(BM·BK + BK·BN·weight bytes), the MMA kind by Triton's rule and promotion 4 operations per accumulator
 // element per k-block. With them, every non-MMA k-loop instruction takes one issue slot of 64 operations.
+//
+// Over bf16 weights (In bf16, no scale block) nothing is scaled: two bytes an element of A and B, tensor work in bf16, and the
+// product accumulates inside the matrix instruction (Triton folds acc + dot(a, b) into the dot). A block-FP8 mma.sync build that
+// swaps nothing runs in fp16, to which Triton promotes both operands off sm_89 (AccelerateMatmul.cpp decomposeMixedModeDotOp
+// @v3.5.0); the promotion itself is not counted.
 func FusedMoE(inst facts.Instance, s motif.Shape, _ motif.Load, f facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	bm, bn, bk := int64(inst.Tile[0]), int64(inst.Tile[1]), int64(inst.Tile[2])
 	warps, stages := int64(inst.Warps), int64(inst.Stages)
@@ -118,8 +129,10 @@ func FusedMoE(inst facts.Instance, s motif.Shape, _ motif.Load, f facts.KernelFa
 	if bm <= 0 || bn <= 0 || bk <= 0 || warps <= 0 || stages <= 0 {
 		return dst, fmt.Errorf("fused_moe: instance %+v states no tile, warps or stages", inst)
 	}
-	if s.Groups <= 0 || s.Batch <= 0 || s.N <= 0 || s.K <= 0 || g <= 0 || s.In.Bits() != 8 {
-		return dst, fmt.Errorf("fused_moe: shape %+v (block-FP8 weights only)", s)
+	bytes := int64(s.In.Bits()) / 8
+	scaled := bytes == fp8 && g > 0
+	if s.Groups <= 0 || s.Batch <= 0 || s.N <= 0 || s.K <= 0 || !scaled && (bytes != bf16 || g != 0) {
+		return dst, fmt.Errorf("fused_moe: shape %+v (block-FP8 or bf16 weights only)", s)
 	}
 	// Under expert parallelism (EPFlags) the rank holds Groups / width experts, every token is routed, and the rows of
 	// other ranks' experts are in no block: the grid still covers all of them (the padded size is allocated from the
@@ -159,17 +172,23 @@ func FusedMoE(inst facts.Instance, s motif.Shape, _ motif.Load, f facts.KernelFa
 	units := max(float64(motifs.Cdiv(em, bm)*nTiles), work)
 	// weight bytes per element: (edge² + 4)/edge² (an fp32 scale per edge x edge block)
 	wNum, wDen := g*g+scaleBytes, g*g
+	if !scaled {
+		wNum, wDen = bytes, 1
+	}
 	aRows := min(rowsRead(&s, r), own)
 	out := float64(own * s.N * ewOutBytes)
-	hbm := r.Active()*float64(s.N*s.K*wNum)/float64(wDen) + float64(aRows*s.K*fp8) + out
-	l2 := tiles*float64(nTiles)*(float64(bm*s.K*fp8)+float64(bn*s.K*wNum)/float64(wDen)) + out
+	hbm := r.Active()*float64(s.N*s.K*wNum)/float64(wDen) + float64(aRows*s.K*bytes) + out
+	l2 := tiles*float64(nTiles)*(float64(bm*s.K*bytes)+float64(bn*s.K*wNum)/float64(wDen)) + out
 	nk := motifs.Cdiv(s.K, bk)
 	threads := warps * 32
-	v2 := tensorCoreV2(bm, bn, bk, warps)
+	v2 := tensorCoreV2(bm, bn, bk, warps, 8*bytes, inst.Algo != AlgoUnswapped)
 	// round 3's estimates: 2·threads·min(255, 64 + 1.5·BM·BN/threads); stages·(BM·BK + BK·BN·wNum/wDen)
 	regsThr2 := min(2*threads*maxRegs, 2*threads*baseRegs+3*bm*bn)
-	smemNum, smemDen := stages*(bm*bk*fp8*wDen+bk*bn*wNum), wDen
+	smemNum, smemDen := stages*(bm*bk*bytes*wDen+bk*bn*wNum), wDen
 	promNum, promDen := int64(promoteOps), int64(1)
+	if !scaled {
+		promNum = 0
+	}
 	if f.Regs > 0 {
 		regsThr2, smemNum, smemDen = 2*threads*int64(f.Regs), int64(f.Smem), 1
 		v2 = f.MMA == facts.MMAMMASync
@@ -192,7 +211,12 @@ func FusedMoE(inst facts.Instance, s motif.Shape, _ motif.Load, f facts.KernelFa
 	}
 	w.Grid, w.Units = units, units
 	w.Occ = float64(occTriton(threads, regsThr2, smemNum, smemDen))
-	w.TCFP8 = rowsMMA * float64(nTiles*bn*s.K*2) / units
+	tc := rowsMMA * float64(nTiles*bn*s.K*2) / units
+	if !scaled || v2 && inst.Algo == AlgoUnswapped {
+		w.TCBF16 = tc
+	} else {
+		w.TCFP8 = tc
+	}
 	w.CC = rowsMMA * float64(nTiles*bn*nk*promNum) / float64(promDen) / units
 	w.HBM, w.L2 = hbm, max(l2, hbm)
 	w.Dep = 2

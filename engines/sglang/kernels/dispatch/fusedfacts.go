@@ -24,6 +24,9 @@ func fusedConfigID(t fusedTile) facts.ConfigID {
 	return facts.ConfigID(t.bm<<20 | t.bn<<8 | t.bk>>4<<4 | int64(t.stages))
 }
 
+// unswappedConfig marks the key of a build that has no compiled facts: bf16, or a block-FP8 one that swaps nothing.
+const unswappedConfig facts.ConfigID = 1 << 30
+
 // compiledFused is read from the build of the kernel both engines share an ancestor of (vllm-0.30, triton 3.7.1, sm_90a:
 // substrate/registry/kernelfacts/compiled/vllm-0.30-triton-3.7.1-fused-moe-fp8block-sm90a.json.gz), the gate-up GEMM's, a proxy
 // of SGLang's. Every stage count takes the three-stage build's registers and instructions; shared memory is the stages'

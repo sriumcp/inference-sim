@@ -54,6 +54,15 @@ var (
 // op/forward/experts AlwaysAligned and AlwaysAlignedUntuned.
 const aligned, alignedUntuned = 2, 3
 
+// tritonFiles is the experts' launch sequence of a drafter on Triton beside a FlashInfer target: SGLang ships tuned files for the
+// B200 and none for the other devices of compute capability 10.
+func tritonFiles(chip *hardware.Chip) int {
+	if chip.Name == "b200" {
+		return aligned
+	}
+	return alignedUntuned
+}
+
 // lowerQwen35Forward states the forward of a pool on TRT-LLM attention and experts: tensor parallelism over one
 // node; on compute capability 9 FlashInfer attention and Triton experts; bf16 or block-FP8 weights, or 4-bit (NVFP4) experts beside bf16 or block-FP8 linears (SGLang drops modelopt_fp4 from the mixers'
 // projections, Q35:566-571), the decode in a full graph and the prefill eager.
@@ -150,6 +159,9 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 			CodeHash: blissglang.Upstream.Commit, Toolkit: "cpython"}})
 	if p.Drafts.Chain > 0 {
 		into = &p.DraftLayers
+		if rel.TritonDraftExperts && q.expertsRow == rowTRTExperts {
+			q.mode, q.aligned, q.expertsRow = 0, tritonFiles(chip), rowTritonMoE
+		}
 		if e := q.drafter(g.Speculator.Stack.Expand(), kinds); e != nil {
 			return e
 		}

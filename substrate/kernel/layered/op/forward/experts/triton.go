@@ -89,14 +89,21 @@ func edgeOf(f units.QuantFormat) int64 {
 // AlwaysAligned), every rank routes and quantizes every token and runs its own experts' rows; the engine's activation
 // skips the rows of other ranks' experts, and the second quantization and the top-k sum run over all rows.
 //
+// Over bf16 weights (SGLang's sequence only, _fused_moe_kernel_sequence@v0.5.11 with use_fp8_w8a8 false) nothing is quantized:
+// the routing, the alignment, the two GEMMs with the activation between them, and the sum.
+//
 // The streaming kernels (the quantizations, the activation, moe_sum) are elementwise problems priced by the
 // shared elementwise convention. Gated SiLU only; the intermediate and hidden sizes must be multiples of the
 // block edge (no TP-shard padding, oracle/fp8.py pad_tp_shard_to_weight_blocks, is lowered).
 func triton(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, e int64, g uint32, dst []op.Problem) ([]op.Problem, error) {
-	edge := edgeOf(l.Shape.Format)
+	edge, in := edgeOf(l.Shape.Format), plan.DtypeFP8
+	unquantized := l.Shape.Format == bf16Weight && l.Shape.HeadDim >= AlwaysAligned
+	if unquantized {
+		edge, in = 1, plan.DtypeBF16
+	}
 	if edge == 0 {
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d) on %s %s: weight format %+v has no lowering "+
-			"(block-FP8 with a 32, 64 or 128 edge only)", l.Layer, TritonMoE.Library, TritonMoE.Variant, l.Shape.Format)
+			"(block-FP8 with a 32, 64 or 128 edge, and bf16 on SGLang's sequence)", l.Layer, TritonMoE.Library, TritonMoE.Variant, l.Shape.Format)
 	}
 	if n%edge != 0 || h%edge != 0 {
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): intermediate %d or hidden %d is not a multiple "+
@@ -125,6 +132,9 @@ func triton(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 	}
 	var fused bool
 	blk := mm.BlockFlags(edge)
+	if unquantized {
+		blk = 0
+	}
 	naive := t*k*naiveFactor <= e
 	switch l.Shape.HeadDim {
 	case 0:
@@ -150,7 +160,7 @@ func triton(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 			f |= mm.FlagNaive
 		}
 		return problem(row, dispatch.ProblemGroupedGEMM, motif.Shape{M: t, N: nn, K: kk, Batch: k, Groups: e, Spread: int64(l.Shape.Spread), Busy: tl,
-			In: plan.DtypeFP8, Out: plan.DtypeBF16, Flags: f})
+			In: in, Out: plan.DtypeBF16, Flags: f})
 	}
 	// fp8 payload and one fp32 scale per group of edge elements
 	quant := func(rows, width int64) op.Problem {
@@ -159,8 +169,10 @@ func triton(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 	rows := t * k
 	own := max(max(t, tl)*k/ep, 1) // the rank's own rows
 	dst = append(dst,
-		problem(rRoute, dispatch.ProblemReduction, motif.Shape{M: t, Batch: k, Groups: e, In: lb, Flags: g | rflag}),
-		quant(t, h))
+		problem(rRoute, dispatch.ProblemReduction, motif.Shape{M: t, Batch: k, Groups: e, In: lb, Flags: g | rflag}))
+	if !unquantized {
+		dst = append(dst, quant(t, h))
+	}
 	if naive {
 		rEw, err := o.RowIn(l, Elementwise.Library, Elementwise.Variant)
 		if err != nil {
@@ -169,7 +181,11 @@ func triton(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 		// torch.full((1,), numel·BLOCK_SIZE_M, dtype int32): one 4-byte element written
 		dst = append(dst, stream(rEw, 1, 0, 4, 0, 0, g))
 	} else {
-		dst = append(dst, problem(rRoute, dispatch.ProblemScan, motif.Shape{M: t, N: n, Batch: k, Groups: e / ep, Flags: g | blk | mm.FlagTriton}))
+		scan := motif.Shape{M: t, N: n, Batch: k, Groups: e / ep, Flags: g | blk | mm.FlagTriton}
+		if unquantized {
+			scan.In = in
+		}
+		dst = append(dst, problem(rRoute, dispatch.ProblemScan, scan))
 	}
 	dst = append(dst, gemm(2*n, h, 0))
 	if fused {
@@ -177,9 +193,10 @@ func triton(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 		// the fp8 payload and one fp32 scale per group written
 		dst = append(dst, stream(rAct, rows*n, rows*2*n*bf16, rows*n+rows*(n/edge)*4, 6+5, 2, g))
 	} else {
-		dst = append(dst,
-			stream(rAct, own*n, own*2*n*bf16, own*n*bf16, 6, 2, g),
-			quant(rows, n))
+		dst = append(dst, stream(rAct, own*n, own*2*n*bf16, own*n*bf16, 6, 2, g))
+		if !unquantized {
+			dst = append(dst, quant(rows, n))
+		}
 	}
 	dst = append(dst,
 		gemm(h, n, mm.FlagDown),
