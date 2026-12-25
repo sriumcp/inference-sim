@@ -457,8 +457,9 @@ type collKey struct {
 // floorRate is a primitive's two-parameter measured form: a fixed setup cost plus a rate.
 // prefillForm is a measured prefill form for one attention kernel, per layer, rank and step
 // that holds a prefill: floor + perRequest x prefill requests + perToken x prefill query
-// tokens + bytes / rate, the bytes counted as the form was fitted (see the callers). The
-// terms are in seconds and rate in bytes per second: float, not time.Duration, because a
+// tokens + bytes / rate, the bytes counted as the form was fitted (see the callers; the
+// dense MLA form counts floating-point operations, and its rate is of those). The terms
+// are in seconds and rate in bytes per second: float, not time.Duration, because a
 // per-token term of a few nanoseconds (the indexer's is 4.66 ns) would truncate.
 type prefillForm struct {
 	floor, perRequest, perToken, rate float64

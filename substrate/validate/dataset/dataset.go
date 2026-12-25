@@ -312,6 +312,7 @@ func RecheckCatalog(files, base map[string][]byte, checked *Catalog) (*Catalog, 
 		}
 	}
 	out = append(out, checkDrafters(c)...)
+	out = append(out, checkRoutingSpread(c)...)
 	seen := map[string]bool{}
 	for _, d := range c.Devices {
 		if seen[d.Name] {
@@ -437,6 +438,35 @@ func checkDrafters(c *Catalog) []Problem {
 			case g.Speculator == nil && listsSpeculator:
 				out = append(out, Problem{file(name), fmt.Sprintf("lists %q, but its graph states no speculator", model.InGraphSpeculator)})
 			}
+		}
+	}
+	return out
+}
+
+// checkRoutingSpread holds every routed-expert node of a graph to the expert use its model.yaml states, in
+// both directions. The deriver copies the one to the other, but an entry that pins its config by hash is
+// not re-derived offline, so a hand edit of either is caught here.
+func checkRoutingSpread(c *Catalog) []Problem {
+	var out []Problem
+	for _, name := range sortedKeys(c.Identities) {
+		g := c.Models[name]
+		if g == nil {
+			continue
+		}
+		want := c.Identities[name].RoutingSpread
+		routed := false
+		g.EachNode(func(at string, n model.Node) {
+			if n.Op != model.OpGroupedGEMM || n.IsSharedExpert() {
+				return
+			}
+			routed = true
+			if n.RoutingSpread != want {
+				out = append(out, Problem{"models/" + name + "/graph.yaml",
+					fmt.Sprintf("%s states routing_spread %v, and model.yaml states %v; run derive_graph.py", at, n.RoutingSpread, want)})
+			}
+		})
+		if want != 0 && !routed {
+			out = append(out, Problem{"models/" + name + "/model.yaml", "states routing_spread, and its graph routes no experts"})
 		}
 	}
 	return out

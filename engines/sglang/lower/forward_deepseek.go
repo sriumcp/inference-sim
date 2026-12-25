@@ -61,7 +61,7 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 		return refuse("beyond tensor parallelism (pp %d, cp %d, ep %d, attention dp %t)", a.PpSize, a.AttnCpSize, a.EpSize, par.AttnDPEnabled)
 	case a.SpeculativeAlgorithm != nil && (dp || !chainDrafts(a, g, p)):
 		return refuse("under speculative decoding %s (the MTP drafter is lowered for an EAGLE/NEXTN chain at top-k 1 on the checkpoint's own speculator, without attention data parallelism)", *a.SpeculativeAlgorithm)
-	case dsa && major == 10 && !(is(a.DsaDecodeBackend, "trtllm") && (kvFP8[a.KvCacheDtype] && is(a.DsaPrefillBackend, "trtllm") || !kvFP8[a.KvCacheDtype] && is(a.DsaPrefillBackend, "flashmla_sparse"))):
+	case dsa && major == 10 && (!is(a.DsaDecodeBackend, "trtllm") || kvFP8[a.KvCacheDtype] && !is(a.DsaPrefillBackend, "trtllm") || !kvFP8[a.KvCacheDtype] && !is(a.DsaPrefillBackend, "flashmla_sparse")):
 		return refuse("with sparse attention other than FlashInfer's over an fp8 cache, or FlashMLA's prefill and FlashInfer's decode over a bf16 one")
 	case dsa && major == 9 && (kvFP8[a.KvCacheDtype] || !is(a.DsaPrefillBackend, "flashmla_sparse") || !is(a.DsaDecodeBackend, "fa3")):
 		return refuse("on compute capability 9 with sparse attention other than FlashMLA's prefill and FlashAttention's decode over a bf16 cache")

@@ -10,3 +10,4 @@ licence:
 config:
   sha256: 05e9f7d612bb89a9eef2e973af50d5d99e747668a76f398a13eed0d9b155ce09
 drafters: [speculator]
+routing_spread: 0.327

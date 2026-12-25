@@ -897,8 +897,8 @@ func (k *Kernel) priceLayers(layers []price.PlannedLayer, fits [][]gemmFit, kv [
 				attnSeconds += sparsePrefillReadBytes(s.prefillChunks, 0, l.AttnIndexTopK, 1, record, 64) / k.hbmBytesPerSecond
 			} else if pf, ok := k.attentionPrefillByKind[l.AttnKind]; ok && s.prefillRequests > 0 && k.multiHeadMLA(l) {
 				// The multi-head form's own kernel (trtllm_ragged_attention_deepseek on SM100, FlashAttention on
-				// SM90). Its work is the BF16 bytes of the per-head keys and values each query attends, which is
-				// numerically causalFLOPs times the heads and the mean of the two widths.
+				// SM90). Its work is the floating-point operations of the causal attention: causalFLOPs times the
+				// heads and the mean of the per-head key and value widths.
 				attnSMSeconds += pf.seconds(float64(s.prefillRequests), float64(s.prefillTokens),
 					layerCausalFLOPs*heads*k.prefillHeadWidth(l)) + float64(s.prefillTokens)*heads*pf.perTokenHead
 			} else if s.prefillRequests > 0 {
