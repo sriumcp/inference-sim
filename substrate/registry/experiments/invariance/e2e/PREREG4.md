@@ -899,7 +899,7 @@ No constant is fitted to set U. A change made after opening is reported as such.
 **Frozen.** Tripod and BLIS at commit b6fb29ef27786608f06db539c81d1c870f9e76fa, one binary. The hashes of the predictions for sets U and V1, of their inputs and of the scoring scripts are in FREEZE_R5_U.json; V2's are added in FREEZE_R5_V2.json before that part is read. The scripts were written and tried on random numbers in place of measured speeds. Of the 679 setups of set U, Tripod refuses 6 (DeepSeek-R1 FP4 v2 with attention data parallelism and its draft layer, 8,192-token prompts), and BLIS refuses 6.
 
 **Set V, added before the freeze.** The prospective set (SEAL_R5_V.md) has three parts, reported apart from set U and from each other: (V1) 164 rows of vLLM's nightly benchmark of 11 to 24 December, 111 cells
-of seven setups; (V2) 56 public agentic InferenceX runs of GLM-5.3-Flash under SGLang v0.5.22; (V3) every run found by `tools/refresh.sh` and made after the frozen commit's date, added daily until the
+of seven setups; (V2) 56 public agentic InferenceX runs of GLM-5.3-Flash under SGLang v0.5.22; (V3) every run found by the daily listing script and made after the frozen commit's date, added daily until the
 paper is submitted, each day's batch predicted and pushed before it is read, and read once. Runs made before the frozen commit and runs made after it are never pooled.
 All seven setups of V1 were opened in round 4 on older builds, and 24 setups of V2 repeat one of set D on another day or release. V1 therefore has seven distinct predictions; it tests whether accuracy
 holds on newer builds, not on new setups.
