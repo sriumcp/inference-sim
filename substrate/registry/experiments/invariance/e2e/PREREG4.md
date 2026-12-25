@@ -852,3 +852,20 @@ After opening; nothing here is fitted to a run.
 10. **A count changed without being declared.** Commit f25c6be9 (2026-12-25 00:10Z) cut the dependent waits of one sinkhorn round of the hyper-connection kernel from 4 to 1, and its message
    did not say so. It lowers a DeepSeek-V4-Pro step under vLLM by about 0.5 ms, and it was made after those runs were opened. Re-read from the source for this entry: a round stays inside one warp and
    has no block-wide barrier, only two reductions of four values by warp shuffles and two divisions, some 200 cycles, about one unit of `t_chain`. The count of 1 stays. A frozen-price test found the change.
+
+## Amendment UU (2026-12-25): a second blind test on the corrected version (set U), declared before the freeze
+
+**State.** Set U is SEAL_R5_U.md: 679 setups, no speed read. This part fixes what will be reported. The commit, the predictions' hashes, the numeric claims and the expected errors are added at
+the freeze, before the speeds are read.
+
+**Simulators.** Tripod (`pricing: {core: layered}`) with no fallback; BLIS (the standard core) on the same setups. A setup that either refuses is counted and listed.
+
+**Outcomes, all reported whatever they show.**
+1. Median absolute relative error of TTFT, ITL, TPOT and throughput per GPU, over runs and as the median of model-architecture medians, with 95% bootstrap intervals over groups that share model, GPU,
+   engine release and layout, and paired intervals of Tripod minus BLIS.
+2. The signed tail: how many throughput errors above 20% are too high and how many too low. On set P they were almost all too high (427 of 441).
+3. Choosing a configuration, by the rule of `choose_all.py`: one question for each model, GPU, engine release, prompt and output length and TPOT limit (10, 15, 20, 30, 50 ms) with at least four measured
+   candidates; the pick is the highest predicted throughput among those predicted within the limit. Reported: how often the pick breaks the limit, and how often it is feasible and within 5% of the best.
+4. The same numbers for the speculative runs and for the others. The acceptance length is read from the run's own log, so the speculative predictions are conditional on it.
+
+No constant is fitted to set U. A change made after opening is reported as such.

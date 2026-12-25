@@ -42,7 +42,7 @@ for n in sorted(S, key=int):
     i = f"ix{x['hardware']}-{f}-{m}-v{v}-tp{tp}{f'dp{dp}' if dp > 1 else ''}{'ep' if ep else ''}-{c['isl']}x{c['osl']}-c{c['conc']}"
     s = {k: a[k] for k in VLLM if a.get(k) is not None} if f == "vllm" else {"variant": f"TP{tp}DP{dp}"}
     q = a.get("speculative_config") if f == "vllm" else None
-    if q: s["speculative_config"] = dict(method=q["method"], model=DRAFT[q["model"].split("/")[-1]], **{k: q[k] for k in ("num_speculative_tokens", "attention_backend") if q.get(k) is not None})
+    if q: s["speculative_config"] = dict(method=q["method"], **({"model": DRAFT[q["model"].split("/")[-1]]} if q.get("model") else {}), **{k: q[k] for k in ("num_speculative_tokens", "attention_backend") if q.get(k) is not None})
     spec = bool(q or a.get("speculative_algorithm")); i += "-spec" if spec else ""
     if m == "kimi-k2.5-nvfp4": s.setdefault("block_size", 32)   # FlashInfer MLA, the first choice of vLLM's cuda.py on capability 10.x, accepts 32 only
     g = (a.get("compilation_config") or {}).get("cudagraph_mode") if f == "vllm" else None
