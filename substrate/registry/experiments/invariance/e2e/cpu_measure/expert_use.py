@@ -213,16 +213,9 @@ class Pass:
         c = self.config
         layer, kind = self.load(index)
         linear = getattr(layer, 'block_type', '') == 'linear_attention'
-        if linear:  # the reference recurrence keeps a state per chunk; only a few texts at a time fit in memory
-            mixer = layer.linear_attn if hasattr(layer, 'linear_attn') else layer.self_attn
-            whole = mixer.forward
-            chunk = dict(chunk_size=8) if 'chunk_size' in whole.__code__.co_varnames else {}
-
-            def few(hidden_states, **k):
-                part = lambda v, i: v[i:i + 4] if torch.is_tensor(v) and v.dim() and len(v) == self.rows else v
-                out = [whole(hidden_states=hidden_states[i:i + 4], **chunk, **{n: part(v, i) for n, v in k.items()}) for i in range(0, self.rows, 4)]
-                return (torch.cat([v[0] for v in out]), *[None] * (len(out[0]) - 1)) if isinstance(out[0], tuple) else torch.cat(out)
-            mixer.forward = few
+        mixer = layer.linear_attn if hasattr(layer, 'linear_attn') and linear else layer.self_attn
+        chunk = dict(chunk_size=8) if linear and 'chunk_size' in mixer.forward.__code__.co_varnames else {}
+        mixer.forward = few_at_a_time(mixer.forward, self.rows, 4 if linear else 8, chunk)
         extra = dict(prev_topk_indices=self.previous) if 'prev_topk_indices' in layer.forward.__code__.co_varnames else {}
         indexed = self.index_mask is not None and c.layer_types[kind] == 'indexed_attention'
         mask = None if linear else self.index_mask if indexed else self.mask
@@ -238,12 +231,13 @@ class Pass:
             old = torch.load(save)
             assert old['shares'] == self.shares and torch.equal(old['ids'], self.ids), 'the saved state belongs to another run'
             self.state, self.picks, self.done, self.previous, self.fetched = old['state'], old['picks'].numpy(), old['done'], old['previous'], old['fetched']
-            self.kept = {i: torch.load(f'{save}.enters{i}') if i < self.done else None for i in self.kept}
+            self.kept = {i: f'{save}.enters{i}' if i < self.done else None for i in self.kept}
         while self.done < self.config.num_hidden_layers:
             if self.done in self.kept:
                 self.kept[self.done] = self.state
                 if save:
-                    torch.save(self.state, f'{save}.enters{self.done}')
+                    self.kept[self.done] = f'{save}.enters{self.done}'  # read back when a drafter needs it
+                    torch.save(self.state, self.kept[self.done])
             self.state = self.layer(self.done, self.state)
             self.done += 1
             if save:
@@ -312,7 +306,26 @@ class Pass:
         return step
 
 
-def by_parts(attention, texts, at_once=4):
+def part(v, i, size, texts, cache=None):
+    """Texts i to i + size of an argument that has a value for each text; any other argument as it is."""
+    if isinstance(v, (tuple, list)):
+        return type(v)(part(x, i, size, texts, cache) for x in v)
+    if isinstance(v, DynamicCache):
+        return cache
+    return v[i:i + size] if torch.is_tensor(v) and v.dim() and len(v) == texts else v
+
+
+def few_at_a_time(attention, texts, size, fixed):
+    """The attention weights, or the recurrence's states, of all texts together would not fit in memory."""
+    def forward(hidden_states, **rest):
+        out = [attention(hidden_states=hidden_states[i:i + size], **fixed, **{n: part(v, i, size, texts) for n, v in rest.items()}) for i in range(0, texts, size)]
+        if not isinstance(out[0], tuple):
+            return torch.cat(out)
+        return tuple(torch.cat(v) if torch.is_tensor(v[0]) and len(v[0]) == min(size, texts) else None for v in zip(*out))
+    return forward
+
+
+def by_parts(attention, texts, size=4):
     """A draft step attends to every step before it. The keys of all steps, heads and texts do not fit in memory, so only the inputs of the
     earlier steps are kept, and the keys are made again for a few texts at a time."""
     steps = []
@@ -320,17 +333,12 @@ def by_parts(attention, texts, at_once=4):
     def forward(hidden_states, **rest):
         steps.append((hidden_states.bfloat16() if torch.is_autocast_enabled('cpu') else hidden_states, rest))
         out = []
-        for i in range(0, texts, at_once):
-            def part(v):
-                if isinstance(v, (tuple, list)):
-                    return type(v)(map(part, v))
-                return cache if isinstance(v, DynamicCache) else v[i:i + at_once] if torch.is_tensor(v) and v.dim() and len(v) == texts else v
+        for i in range(0, texts, size):
             cache = DynamicCache()
             for hidden, k in steps:
-                last = attention(hidden_states=part(hidden), **{n: part(v) for n, v in k.items()})
+                last = attention(hidden_states=hidden[i:i + size], **{n: part(v, i, size, texts, cache) for n, v in k.items()})
             out.append(last[0] if isinstance(last, tuple) else last)
-            others = len(last) - 1 if isinstance(last, tuple) else None
-        return torch.cat(out) if others is None else (torch.cat(out), *[None] * others)
+        return (torch.cat(out), *[None] * (len(last) - 1)) if isinstance(last, tuple) else torch.cat(out)
     return forward
 
 
@@ -419,7 +427,7 @@ def measure(source, ids, start, accept_rate=False, shares=None, half_precision=T
     if accept_rate:
         def separate(name):  # read only now: its score table is as large as the model's
             d = eagle3.Drafter(drafters[name])
-            return eagle3.steps(d, run.embedding(), [run.kept[i] for i in reads[name]], ids), unembed if d.unembed is None else d.unembed
+            return eagle3.steps(d, run.embedding(), [torch.load(z) if isinstance(z, str) else z for z in (run.kept[i] for i in reads[name])], ids), unembed if d.unembed is None else d.unembed
         result['accept_rate'], ways = {}, {n: lambda n=n: separate(n) for n in drafters}
         if run.has_draft_layer():
             ways['built-in'] = lambda: (run.draft_steps(final), unembed)
