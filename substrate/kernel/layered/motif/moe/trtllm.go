@@ -47,10 +47,21 @@ func TRTLLM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	if !ok || n <= 0 || s.N <= 0 || s.K <= 0 || s.Batch <= 0 || s.Groups <= 0 {
 		return dst, fmt.Errorf("trtllm experts: tile %d, weight %q, activation %q, shape %+v", n, s.In, s.Out, s)
 	}
+	mx := s.In == plan.DtypeFP8 && s.Flags&FlagMicroscaled != 0
+	if mx {
+		// No public row times MXFP8 experts. NVFP4's kernel is the same one at half the element size: the tensor cores apply
+		// both formats' scales, and a step of half its depth moves the same bytes and takes them as long.
+		rate = trtform.Experts[plan.DtypeNVFP4][plan.DtypeNVFP4]
+		rate.Depth /= 2
+	}
 	r := Routing{T: max(s.M, 1), E: s.Groups, L: s.Groups / max(EPOf(s.Flags), 1), K: s.Batch, A: s.Alike, Spread: s.Spread, Busy: s.Busy}
 	bytes, inter := 1.0, float64(2*plan.DtypeBF16.Bits()/8) // bytes per weight; per intermediate element, written and read
 	if s.In == plan.DtypeBF16 {
 		bytes = float64(s.In.Bits() / 8)
+	}
+	if mx {
+		bytes = 33.0 / 32 // e4m3 and an 8-bit scale per 32 elements, activations too
+		inter = bytes + bytes
 	}
 	if s.In == plan.DtypeMXFP4 || s.In == plan.DtypeNVFP4 || s.In == plan.DtypeINT4 {
 		num, den, err := weightBytes(s.In)
