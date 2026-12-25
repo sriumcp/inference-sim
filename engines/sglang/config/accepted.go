@@ -128,6 +128,12 @@ var acceptedFields = map[string][]any{
 	// radix cache, the dtype of its SSM states, and the vision tower's attention backend.
 	"mamba_radix_cache_strategy": {"auto", "no_buffer", "extra_buffer", "extra_buffer_lazy"},
 	"mamba_ssm_dtype":            {nil, "float32", "bfloat16", "float16"},
+	// The kernels of a gated delta net by step: a decode, a prefill, a speculative verify (linear/utils.py
+	// resolve_linear_attn_backends@v0.5.19). Qwen3.5's layered forward lowers them; lower.Pool refuses FlashInfer's
+	// anywhere else.
+	"linear_attn_decode_backend":  {nil, "triton", "flashinfer"},
+	"linear_attn_prefill_backend": {nil, "triton", "flashinfer"},
+	"linear_attn_verify_backend":  {nil, "triton", "flashinfer"},
 	// The sizes and cadence of the hybrid model's state pool and checkpoints, which the scheduler
 	// reads (core/sglang plan.go mambaConfig, PoolPlan) and its oracle covers (oracle/scenarios-sched-mamba).
 	"max_mamba_cache_size":           nil,
