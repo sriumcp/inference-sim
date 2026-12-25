@@ -1028,6 +1028,16 @@ type keyedKey struct {
 	ctx                dispatch.Ctx
 }
 
+// hash places k in the table; the table compares the whole key, so what the hash leaves out
+// (SMs, options) costs at most a miss.
+func (k *keyedKey) hash() uint64 {
+	h := uint64(k.class)<<32 | uint64(k.pass)<<16 | uint64(k.micro)<<8 | uint64(len(k.ctx.Launch))
+	for _, v := range k.key {
+		h = memo.Mix(h, uint64(v))
+	}
+	return h
+}
+
 type keyedVal struct {
 	terms   []compose.Term // the slot's own: a miss rewrites them in place
 	used    theta.Mask
@@ -1042,7 +1052,7 @@ func (c *Core) keyedTerms(l *plan.LoweredLayer, k keyedKey, slot *classSlot, n f
 	if c.keyed == nil {
 		c.keyed = memo.NewDirect[keyedKey, keyedVal](keyedMax)
 	}
-	cell := c.keyed.Cell(k)
+	cell := c.keyed.CellAt(k.hash(), &k)
 	v := &cell.V
 	if !cell.OK {
 		v.terms, v.used, v.surface = v.terms[:0], 0, kernel.Trust{}

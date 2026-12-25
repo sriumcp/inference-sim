@@ -26,3 +26,10 @@ _comment_host_memory: "HostMemoryGiBPerNode is the host memory of one compute tr
 HostMemoryGiBPerNode: 960
 _comment_nvlink_multicast: "NVLinkMulticast is whether the GPUs share NVLink multicast memory: the CUDA device attribute CU_DEVICE_ATTRIBUTE_MULTICAST_SUPPORTED, which FlashInfer's is_multicast_supported returns (flashinfer 0.7.6.post1, the release vLLM 3b3ffc97 pins in requirements/cuda.txt:13, https://github.com/flashinfer-ai/flashinfer/blob/f0f9df2bc4f0f8115cc128a6ea15891b2cd152bd/flashinfer/comm/mnnvl.py#L554-L565) and NCCL's NVLink SHARP (NVLS) transport reads (https://github.com/NVIDIA/nccl/blob/72d2432094d6ae36abd6e511c3a16a2d052dbf94/src/transport/nvls.cc#L168-L172). NVIDIA's NCCL user guide states where it holds: 'NVLink SHARP is available in third-generation NVSwitch systems (NVLink4) with Hopper and later GPU architectures' (https://github.com/NVIDIA/nccl/blob/351f33fd087e0c4d0cfb99f1c61dc13da7996c28/docs/userguide/source/env.rst#L1971). GB300 NVL72 keeps GB200's rack-scale NVLink switch fabric (cited under _comment_interconnect) on a Blackwell Ultra GPU, so it holds for every TP group inside the rack."
 NVLinkMulticast: true
+_comment_layered: "Micro-architecture facts read only by the layered core. TF32 is half the BF16 rate (TFlopsBF16 here); FP32 80 TFLOPS is GB200's (hardware/gb200-nvl72.yaml), assumed because the two parts state the same BF16 rate; L2 126 MB (NVIDIA Blackwell Tuning Guide). Registers, shared memory and its rate per SM are the Hopper values, assumed."
+TFlopsTF32: 1250
+TFlopsFP32: 80
+L2CacheMiB: 126
+SharedMemoryKiBPerSM: 228
+RegistersPerSM: 65536
+SharedMemoryBytesPerClockPerSM: 128

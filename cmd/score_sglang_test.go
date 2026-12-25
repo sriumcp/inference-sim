@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/inference-sim/inference-sim/sim/score"
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/fields"
 )
 
 // kimiDPACell is the SGLang weekly Kimi-K2.5 TP8+DP8 static-batch cell as the cells file states it:
@@ -209,5 +210,22 @@ func TestScore_GLM52EnableMetricsIsResolvedByTheCommittedRule(t *testing.T) {
 	c.ServerArgs.Argv = append(c.ServerArgs.Argv, "--enable-metrics=false")
 	if e := entry(translateSGLang(t, c)); e == nil || !e.Blocks() {
 		t.Errorf("another value: entry %+v, want blocking", e)
+	}
+}
+
+// TestALoneCellOfATightModelIsScored: a cells file may hold one cell whose model does not fit under
+// the engine's default memory share; its own launch arguments make room, so it runs.
+func TestALoneCellOfATightModelIsScored(t *testing.T) {
+	c := &scoreCell{ID: "tight", Model: "deepseek-r1-0528", Engine: "sglang", Hardware: "b200", GPUs: 4, TP: 4, DP: 1, PP: 1, GPUsPerNode: 8,
+		ISL: 8192, OSL: 1024, Concurrency: 32, NumPrompts: 64, Settings: map[string]any{"variant": "TP4DP1"}}
+	saved := fieldLists
+	fieldLists = map[string]fields.FieldList{}
+	defer func() { fieldLists = saved }()
+	list, err := cellFieldList(c, t.TempDir())
+	if err != nil {
+		t.Fatalf("no field list for a lone tight cell: %v", err)
+	}
+	if len(list.Fields) == 0 {
+		t.Error("the field list is empty")
 	}
 }

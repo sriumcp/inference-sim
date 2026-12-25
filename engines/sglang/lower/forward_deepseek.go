@@ -61,10 +61,10 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 		return refuse("beyond tensor parallelism (pp %d, cp %d, ep %d, attention dp %t)", a.PpSize, a.AttnCpSize, a.EpSize, par.AttnDPEnabled)
 	case a.SpeculativeAlgorithm != nil:
 		return refuse("under speculative decoding %s", *a.SpeculativeAlgorithm)
-	case dsa && (a.KvCacheDtype != "fp8_e4m3" || !is(a.DsaPrefillBackend, "trtllm") || !is(a.DsaDecodeBackend, "trtllm")):
+	case dsa && major == 10 && (a.KvCacheDtype != "fp8_e4m3" || !is(a.DsaPrefillBackend, "trtllm") || !is(a.DsaDecodeBackend, "trtllm")):
 		return refuse("with sparse attention other than FlashInfer's over an fp8 cache")
-	case dsa && major == 9:
-		return refuse("with sparse attention on compute capability 9")
+	case dsa && major == 9 && (kvFP8[a.KvCacheDtype] || !is(a.DsaPrefillBackend, "flashmla_sparse") || !is(a.DsaDecodeBackend, "fa3") || p.Graphs.Other != plan.LaunchEager):
+		return refuse("on compute capability 9 with sparse attention other than FlashMLA's prefill, eager, and FlashAttention's decode over a bf16 cache")
 	case !dsa && !is(a.AttentionBackend, latentAttentionOf[major]):
 		return refuse("on an attention backend other than %s", latentAttentionOf[major])
 	case major == 10 && a.MoeRunnerBackend != "flashinfer_trtllm" || major == 9 && a.MoeRunnerBackend != "auto" && a.MoeRunnerBackend != "triton" || a2aBackend(a) != "none":
@@ -87,6 +87,10 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 		f.mode, f.aligned, f.expertsRow, f.attentionRow = 0, alignedUntuned, rowTritonMoE, rowFIAttention
 		if chip.Name == "h200" { // the tuned file of 256 experts by 256 (engines/sglang/kernels/dispatch/triton.go)
 			f.aligned = aligned
+		}
+		if dsa {
+			f.attentionRow = rowFA3
+			list = append(list, rowFlashMLA)
 		}
 	}
 	switch a.Fp8GemmRunnerBackend {

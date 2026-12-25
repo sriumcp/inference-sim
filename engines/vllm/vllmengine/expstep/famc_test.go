@@ -28,7 +28,7 @@ func loadFam(t testing.TB) *Model {
 // checkpoints).
 func TestParityFamilies(t *testing.T) {
 	m := loadFam(t)
-	refs := readRefs(t, "testdata/fam_ref.jsonl")
+	refs := readRefs(t, "testdata/fam_ref.jsonl.gz")
 	if len(refs) < 600 {
 		t.Fatalf("%d fixture steps", len(refs))
 	}

@@ -6,7 +6,9 @@ package expstep
 
 import (
 	"bufio"
+	"compress/gzip"
 	"encoding/json"
+	"io"
 	"math"
 	"os"
 	"strings"
@@ -20,15 +22,25 @@ type refStep struct {
 	T float64  `json:"t"`
 }
 
-func readRefs(t testing.TB, path string) []refStep {
+// openRef opens a gzipped reference file for reading.
+func openRef(t testing.TB, path string) io.Reader {
 	t.Helper()
 	f, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = f.Close() }()
+	t.Cleanup(func() { _ = f.Close() })
+	r, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func readRefs(t testing.TB, path string) []refStep {
+	t.Helper()
 	var out []refStep
-	sc := bufio.NewScanner(f)
+	sc := bufio.NewScanner(openRef(t, path))
 	sc.Buffer(make([]byte, 1<<20), 1<<24)
 	for sc.Scan() {
 		var r refStep
@@ -63,7 +75,7 @@ func loadFixture(t testing.TB) *Model {
 // window, fp8 KV) and the prepare_inputs template.
 func TestParityFixture(t *testing.T) {
 	m := loadFixture(t)
-	refs := readRefs(t, "testdata/fixture_ref.jsonl")
+	refs := readRefs(t, "testdata/fixture_ref.jsonl.gz")
 	if len(refs) < 300 {
 		t.Fatalf("%d fixture steps", len(refs))
 	}
@@ -92,7 +104,7 @@ func TestParityFixture(t *testing.T) {
 // model it was cloned from.
 func TestMemoAndClone(t *testing.T) {
 	m := loadFixture(t)
-	refs := readRefs(t, "testdata/fixture_ref.jsonl")
+	refs := readRefs(t, "testdata/fixture_ref.jsonl.gz")
 	c := m.Clone()
 	for i, r := range refs[:50] {
 		a := m.Seconds(reqsOf(r.B))

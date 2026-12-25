@@ -10,9 +10,9 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
 )
 
-// GIVEN Qwen3.5 (H100, experts split over the ranks) and DeepSeek-R1 (H200) in block FP8 at tp 8 under the layered core
+// GIVEN Qwen3.5 (H100, experts split over the ranks), DeepSeek-R1 and GLM-5 (H200) in block FP8 at tp 8 under the layered core
 // WHEN the pool is lowered and stepped
-// THEN the experts run on SGLang's Triton row and the attention on FlashInfer's, at the width the deployment states, and a step
+// THEN the experts run on SGLang's Triton row and the attention on FlashInfer's (GLM-5's sparse decode on FlashAttention's), at the width the deployment states, and a step
 // never gets cheaper with more requests, a longer context or a longer prefill, across the prefill graphs' bound too.
 func TestSGLangLayeredHopperBlockFP8(t *testing.T) {
 	catalogOverlays = []string{blackwellCatalog}
@@ -23,6 +23,7 @@ func TestSGLangLayeredHopperBlockFP8(t *testing.T) {
 	}{
 		{"qwen3.5-fp8-h100-tp8-ep8-sglang.yaml", plan.RoleAttention, 60, 8},
 		{"deepseek-r1-fp8-h200-tp8-sglang.yaml", plan.RoleMLAAttentionQV, 58, 1},
+		{"glm-5-fp8-h200-tp8-sglang.yaml", plan.RoleDSAAttention, 75, 1},
 	} {
 		in, _, l := sglangLayeredOf(t, c.file)
 		o, err := forward.New(&in.Lowered.Plan)
@@ -46,7 +47,7 @@ func TestSGLangLayeredHopperBlockFP8(t *testing.T) {
 				}
 			case c.attention:
 				attentions++
-				if e.KernelImpl.Library != "flashinfer" {
+				if want := map[bool]string{false: "flashinfer", true: "sgl-flash-attn3"}[c.attention == plan.RoleDSAAttention]; e.KernelImpl.Library != want {
 					t.Fatalf("%s: attention on %s", c.file, e.KernelImpl.Library)
 				}
 			}
@@ -70,5 +71,23 @@ func TestSGLangLayeredHopperBlockFP8(t *testing.T) {
 		if a, b := l.StepTime(prefillBatch(1024)).Overlap, l.StepTime(prefillBatch(8192)).Overlap; b <= a {
 			t.Errorf("%s: a longer prefill is not dearer: %v, %v", c.file, a, b)
 		}
+	}
+}
+
+// GIVEN GLM-5 on H200, whose sparse attention reads at most 2,048 cache rows a token
+// WHEN a request's context grows past that bound
+// THEN a decode costs the same attention but a longer index search, so its price grows far slower than the context; and a
+// prefill of requests short enough to attend whole costs what its tokens cost, however they split into requests of one size.
+func TestSGLangSparseAttentionBoundsItsReads(t *testing.T) {
+	catalogOverlays = []string{blackwellCatalog}
+	t.Cleanup(func() { catalogOverlays = nil })
+	_, _, l := sglangLayeredOf(t, "glm-5-fp8-h200-tp8-sglang.yaml")
+	short, long := l.StepTime(decodeBatch(16, 4096)).Overlap, l.StepTime(decodeBatch(16, 65536)).Overlap
+	if long < short || float64(long) > 1.5*float64(short) {
+		t.Errorf("decode of 16 at 4k and 64k contexts: %v, %v", short, long)
+	}
+	whole, sparse := l.StepTime(prefillBatch(2048)).Overlap, l.StepTime(prefillBatch(2049)).Overlap
+	if r := float64(sparse) / float64(whole); r < 0.7 || r > 3 {
+		t.Errorf("the step from whole to sparse attention changes a prefill's price %.2f times (%v to %v)", r, whole, sparse)
 	}
 }

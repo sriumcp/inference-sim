@@ -1,3 +1,5 @@
+// Derived from python/sglang/srt/managers/prefill_delayer.py at SGLang v0.5.16 (fdebc938f7f4d16fe6b9f55dcd9a767cf0899ea1).
+
 package sched
 
 // PrefillDelayer is SGLang's PrefillDelayer (managers/prefill_delayer.py@v0.5.16) with its default settings (no token
