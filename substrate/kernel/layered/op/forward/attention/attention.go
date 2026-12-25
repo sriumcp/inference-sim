@@ -21,6 +21,10 @@ import (
 // queryWidth is the decode classifier's query width without speculation (round 3's q, 1 + k).
 const queryWidth = 1
 
+// MaskedVerify, in an attention entry's Shape.M, says that the engine runs a speculative verify under a full custom mask,
+// on a kernel of its own (motifs.FlagMaskedVerify).
+const MaskedVerify = 1
+
 // context lowers a layer's attention over the step's requests: a request is a decode iff it
 // schedules at most queryWidth tokens on a context it has computed (round 3's geometry, which
 // also counts a last prefill chunk that short as a decode). Each group runs at its mean query and
@@ -67,7 +71,13 @@ func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Pro
 		flags |= motifs.FlagSplitCap
 	}
 	flags |= uint32(l.Shape.Window) << motifs.WindowShift
-	add := func(b, q, k int64) {
+	verify := uint32(0)
+	if l.Shape.M == MaskedVerify {
+		if n, _, _ := forward.VerifiesOf(s); n > 0 && n == bp {
+			verify = motifs.FlagMaskedVerify
+		}
+	}
+	add := func(b, q, k int64, flags uint32) {
 		if b == 0 {
 			return
 		}
@@ -78,8 +88,8 @@ func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Pro
 			Groups: int64(l.Shape.Heads)<<16 | int64(l.Shape.KVHeads), In: l.Shape.Dtype, Out: l.Shape.Dtype, Flags: flags, Wide: wide}}
 		dst = append(dst, p)
 	}
-	add(bd, qd, kd)
-	add(bp, qp, kp)
+	add(bd, qd, kd, flags)
+	add(bp, qp, kp, flags|verify)
 	return dst, nil
 }
 

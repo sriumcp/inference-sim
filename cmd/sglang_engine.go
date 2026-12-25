@@ -41,6 +41,12 @@ import (
 // sglangBuildKey is the engine block's key that names the SGLang release whose layers a pool runs.
 const sglangBuildKey = sglangconfig.BuildKey
 
+// namedSGLangBuild reports whether the engine models release name's layers beside its pin's.
+func namedSGLangBuild(name string) bool {
+	_, err := sglangconfig.ReleaseOf(name)
+	return err == nil && name != ""
+}
+
 // engineKindSGLang is the SGLang engine kind.
 const engineKindSGLang = "sglang"
 

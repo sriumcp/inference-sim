@@ -207,12 +207,12 @@ func (c *scoreCell) sglangBuildEntry(t *translation) (score.Entry, bool) {
 		return score.Entry{}, false
 	}
 	build := fmt.Sprintf("v%d.%d.%d", major, minor, patch)
-	if _, stated := t.Engine[sglangBuildKey]; stated || !strings.HasPrefix(c.Model, "qwen3.5") || build != "v0.5.9" {
+	if _, stated := t.Engine[sglangBuildKey]; stated || !strings.HasPrefix(c.Model, "qwen3.5") || !namedSGLangBuild(build) {
 		return score.Entry{}, false
 	}
 	t.Engine[sglangBuildKey] = build
 	return score.Entry{Key: "engine.release_layers", Run: build, BLIS: build, Knob: "scenario engine." + sglangBuildKey, Class: score.ClassExpressed,
-		Source: "SGLang source by release: models/qwen3_5.py, layers/layernorm.py (v0.5.9, v0.5.10)"}, true
+		Source: "SGLang source by release: models/qwen3_5.py, layers/layernorm.py (v0.5.9, v0.5.10); python/pyproject.toml flashinfer_python (v0.5.9 to v0.5.18)"}, true
 }
 
 // deepSeekV4BuildEntry states DeepSeek-V4's layer by release up to v0.21 (engineconfig.BuildDeepSeekV4v020, BuildDeepSeekV4v021).

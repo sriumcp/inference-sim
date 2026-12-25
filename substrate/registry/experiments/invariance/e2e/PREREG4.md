@@ -822,3 +822,13 @@ After opening; nothing here is fitted to a run.
    kernel rows the median error falls from 13.0 to 10.8% (fp8) and from 17.4 to 8.3% (nvfp4), and as much on the three Blackwell chips not fitted. End to end, on
    a first 230 Blackwell setups, the errors rose: some time a server spends under load is missing elsewhere, and the old prices hid part of it. The frozen
    constants stay, so the results remain "no refit". The compensation is disclosed.
+
+5. **DeepSeek-V4-Pro's expert use.** Measured on a CPU by the rule of amendment MM, from the published weights, on the same 16 texts (prompt 256, last 320 tokens,
+   checkpoint revision b5968e91), over all 61 layers: 0.327 (score-routed layers alone 0.315). One value fits this model less well than the others: 236 distinct experts
+   at 256 tokens against 221 fitted. The early-stopping rule was never met, so every layer was run. The value is applied as it came out, before any
+   run was priced with it; `deepseek-v4-pro-0813` is another checkpoint and keeps none.
+6. **The masked verify of older SGLang releases.** Qwen3.5's speculative verify passes its whole attention mask to FlashInfer. FlashAttention 3 takes no such mask, so on Hopper
+   FlashInfer up to 0.6.15 (SGLang up to v0.5.17) runs a FlashAttention 2 kernel that converts the fp8 cache in registers and reads the mask one byte a score. No public
+   timing exists. An iteration's clocks and dependent loads are counted in the kernel compiled for sm_90a (`motifs.MaskedVerify`); no constant is fitted. TPOT error of the
+   speculative 8-bit Qwen3.5 runs on H200, before and after: v0.5.9 -23/-21, v0.5.10 -31/-28, v0.5.11 -28/-22, v0.5.12 -24/-20, v0.5.14 -13/-11 (percent, median). The rest is unexplained.
+7. **SGLang's prefill delayer** follows the pin's rule in every release. Three DeepSeek-R1 runs at 256 users move; that v0.5.12 to v0.5.19 use the pin's rule is an assumption.

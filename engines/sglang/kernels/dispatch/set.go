@@ -37,6 +37,7 @@ var (
 	// RowFIAttention is FlashInfer's paged attention on compute capability 9 (attention_backend flashinfer). Over an fp8 cache
 	// with a bf16 query it is a FlashAttention 2 kernel (determine_attention_backend, flashinfer/utils.py@v0.6.11.post1), for
 	// which there is no public timing: priced as FlashAttention 3's bf16 kernel reading the smaller cache (flashInferAttention).
+	// Its masked form, which verifies ran before FlashInfer 0.6.16, is counted from its compiled code (motifs.MaskedVerify).
 	RowFIAttention = rules.RowKey{Library: "flashinfer", Variant: "attention[jit]"}
 	// RowTileLang is the hyper-connections' kernels (kernels/ops/layernorm/mhc.py); every problem on it names its kernel.
 	RowTileLang = rules.RowKey{Library: "sglang", Variant: "mhc.tilelang[jit]"}

@@ -40,6 +40,7 @@ const (
 	bf16Bytes      = 2
 	fp32Bytes      = 4
 	sigmoidPerElem = 1
+	maskedVerify   = 1 // op/forward/attention MaskedVerify
 	ownTokens      = 1 // op/forward/experts OwnTokens: ep_size splits the experts inside the tensor-parallel group
 )
 
@@ -345,7 +346,10 @@ func (q *qwen35Forward) attention(i int, kind *model.LayerKind) error {
 	q.stream(i, rowTritonEW, (hq+hkv)*d, (hq+hkv)*d*bf16Bytes+d*fp32Bytes, (hq+hkv)*d*bf16Bytes, streamOps, 0)
 	kv := 2 * hkv * d
 	q.stream(i, rowJIT, kv, kv*bf16Bytes, kv*q.cache.Bits()/8, 1, 0)
-	q.entry(i, plan.RoleAttention, q.attentionRow, plan.PrimitiveShape{Heads: hq, KVHeads: hkv, HeadDim: d, Dtype: q.cache}, false)
+	call := q.entry(i, plan.RoleAttention, q.attentionRow, plan.PrimitiveShape{Heads: hq, KVHeads: hkv, HeadDim: d, Dtype: q.cache}, false)
+	if q.rel.SlowMaskedVerify && q.attentionRow == rowFIAttention && q.cache == plan.DtypeFP8 {
+		call.Shape.M = maskedVerify
+	}
 	if q.rel.SplitDeltaNet {
 		q.stream(i, rowAt, hq*d, hq*d*bf16Bytes, hq*d*bf16Bytes, 1, 0) // the query's and the gate's halves, reshaped
 		q.stream(i, rowAt, hq*d, hq*d*bf16Bytes, hq*d*bf16Bytes, 1, 0)
