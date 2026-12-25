@@ -468,8 +468,13 @@ func schedArgs(a *config.ServerArgs, seed int64) (sglang.SchedArgs, error) {
 	if a.RandomSeed != nil {
 		rs = *a.RandomSeed
 	}
+	delayer := 0
+	if a.EnablePrefillDelayer {
+		delayer = a.PrefillDelayerMaxDelayPasses
+	}
 	return sglang.SchedArgs{
-		PageSize: *a.PageSize, SchedulePolicy: a.SchedulePolicy, MaxPrefillTokens: a.MaxPrefillTokens,
+		PrefillDelayerPasses: delayer,
+		PageSize:             *a.PageSize, SchedulePolicy: a.SchedulePolicy, MaxPrefillTokens: a.MaxPrefillTokens,
 		ChunkedPrefillSize: a.ChunkedPrefillSize, EnableMixedChunk: a.EnableMixedChunk,
 		DisableRadixCache: a.DisableRadixCache, DisableOverlapSchedule: a.DisableOverlapSchedule,
 		ScheduleConservativeness: a.ScheduleConservativeness, PrefillDecodeInterval: a.PrefillDecodeInterval,

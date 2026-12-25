@@ -218,8 +218,6 @@ func selectedBy(it surfaceItem) (selector, bool) {
 		}
 	case "engine_setting":
 		switch it.Name {
-		case "schedule_conservativeness":
-			return setting("environ/schedule: the setting itself", it.Name, 0.5), true
 		case "disable_overlap_schedule":
 			return setting("the setting itself", it.Name, true), true
 		case "kv_events_config":
@@ -321,6 +319,8 @@ func deferredBy(it surfaceItem) (deferral, bool) {
 	case "engine_setting":
 		var sel *selector
 		switch it.Name {
+		case "schedule_conservativeness":
+			sel = &selector{args: map[string]any{it.Name: 0.5}}
 		case "context_length":
 			sel = &selector{args: map[string]any{"context_length": 4096}}
 		case "mem_fraction_static":

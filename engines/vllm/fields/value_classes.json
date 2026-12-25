@@ -21277,6 +21277,7 @@
    "value_classes": {
     "type": "enumerated",
     "values": [
+     "deepseek-v4-v0.20",
      "deepseek-v4-v0.21",
      "flashinfer-0.6.8",
      "gpt-oss-v0.16",
@@ -21293,6 +21294,7 @@
      "triton-kernels-v3.6.0-rebuild"
     ],
     "covered": [
+     "deepseek-v4-v0.20",
      "deepseek-v4-v0.21",
      "flashinfer-0.6.8",
      "gpt-oss-v0.16",
@@ -21314,6 +21316,7 @@
     "classes": [
      {
       "values": [
+       "deepseek-v4-v0.20",
        "deepseek-v4-v0.21",
        "flashinfer-0.6.8",
        "gpt-oss-v0.16",
@@ -21339,6 +21342,7 @@
      }
     ],
     "enumeration": [
+     "deepseek-v4-v0.20",
      "deepseek-v4-v0.21",
      "flashinfer-0.6.8",
      "gpt-oss-v0.16",
@@ -21357,6 +21361,11 @@
     "relations": [],
     "sites": [],
     "stated": [
+     {
+      "value": "deepseek-v4-v0.20",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
      {
       "value": "deepseek-v4-v0.21",
       "trace": "core/engineconfig/builds_test.go",

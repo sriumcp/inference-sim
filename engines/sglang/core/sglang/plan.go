@@ -26,8 +26,10 @@ type SchedArgs struct {
 	ScheduleConservativeness   float64
 	PrefillDecodeInterval      *int
 	PrefillDecodeIntervalMinBs int
-	EnablePriorityScheduling   bool
-	DisablePriorityPreemption  bool
+	// PrefillDelayerPasses is prefill_delayer_max_delay_passes under enable_prefill_delayer, 0 without it.
+	PrefillDelayerPasses      int
+	EnablePriorityScheduling  bool
+	DisablePriorityPreemption bool
 	// SchedulePriorityThreshold is priority_scheduling_preemption_threshold.
 	PriorityPreemptionThreshold    int
 	ScheduleLowPriorityValuesFirst bool
@@ -223,6 +225,7 @@ func SchedConfig(a SchedArgs, rt Runtime, env Env) (sched.Config, error) {
 		EnablePriorityScheduling:           a.EnablePriorityScheduling,
 		PrefillDecodeInterval:              interval,
 		PrefillDecodeIntervalMinBs:         a.PrefillDecodeIntervalMinBs,
+		PrefillDelayerPasses:               a.PrefillDelayerPasses,
 		Allocator:                          allocator,
 		TreeCache:                          "UnifiedRadixCache",
 		DisaggregationMode:                 mode,

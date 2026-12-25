@@ -114,7 +114,7 @@ func rowOf(o *forward.Lowerer, l *plan.LoweredLayer) Row {
 // SGLang's CUTLASS build where the plan lists them, DeepGEMM otherwise.
 func FP8Row(o *forward.Lowerer) Row {
 	for _, r := range [...]Row{TRTRow, BlockwiseRow} {
-		if _, err := o.RowFor(r.Library, r.Variant); err == nil {
+		if _, ok := o.RowOK(r.Library, r.Variant); ok {
 			return r
 		}
 	}

@@ -45,6 +45,7 @@ const trtDecodeRows = 1
 // graph and the prefill eager.
 func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *hardware.Chip) error {
 	arch, tp, par := g.Global.Architecture, a.TpSize, ParallelOf(a)
+	dp := par.AttnDPEnabled // every rank its own attention group, the MLP over the ranks' gathered tokens (RequireMLPTPGather: no all-to-all runs)
 	refuse := func(format string, args ...any) error {
 		return &NotLowered{Name: "the layered forward of " + arch + " " + fmt.Sprintf(format, args...), Issue: issueLower}
 	}
@@ -54,7 +55,9 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 	switch {
 	case major != 10 && major != 9:
 		return refuse("on compute capability %d", major)
-	case a.PpSize > 1 || a.AttnCpSize > 1 || par.AttnDPEnabled || par.AttnTPSize != tp || a.EpSize > 1 && a.EpSize != tp:
+	case dp && (par.AttnTPSize != 1 || par.NumDPRanks != tp || a.MoeDenseTpSize != nil || major != 10 || dsa):
+		return refuse("under attention data parallelism of %d ranks at attention tp %d", par.NumDPRanks, par.AttnTPSize)
+	case a.PpSize > 1 || a.AttnCpSize > 1 || !dp && par.AttnTPSize != tp || a.EpSize > 1 && a.EpSize != tp:
 		return refuse("beyond tensor parallelism (pp %d, cp %d, ep %d, attention dp %t)", a.PpSize, a.AttnCpSize, a.EpSize, par.AttnDPEnabled)
 	case a.SpeculativeAlgorithm != nil:
 		return refuse("under speculative decoding %s", *a.SpeculativeAlgorithm)
@@ -73,7 +76,7 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 	if major == 9 {
 		sm, list = "sm_90a", nil
 	}
-	f := deepseekForward{into: &p.Forward, mode: ownTokens, expertsRow: rowTRTExperts, attentionRow: rowTRTAttention, p: p, tp: tp, ep: max(a.EpSize, 1), fp8Row: rowDeepGEMM, stored: g.Global.WeightDType, H: g.Global.HiddenSize, arRow: rowJITAR, cache: plan.DtypeBF16}
+	f := deepseekForward{into: &p.Forward, mode: ownTokens, expertsRow: rowTRTExperts, attentionRow: rowTRTAttention, p: p, tp: tp, attnTP: par.AttnTPSize, dp: dp, ep: max(a.EpSize, 1), fp8Row: rowDeepGEMM, stored: g.Global.WeightDType, H: g.Global.HiddenSize, arRow: rowJITAR, cache: plan.DtypeBF16}
 	if kvFP8[a.KvCacheDtype] {
 		f.cache = plan.DtypeFP8
 	}
@@ -118,10 +121,22 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 		}
 	}
 	last := len(stack) - 1
-	f.entry(last, plan.RoleAllReduceNorm, rowJITAR, plan.PrimitiveShape{N: f.H}, true)
-	f.entry(last, plan.RoleLMHead, rowCublas, plan.PrimitiveShape{N: V / tp, K: f.H, Format: bf16Format}, false)
-	if tp > 1 {
+	// Under attention data parallelism the head gathers the ranks' sampled rows and copies this rank's logits back out
+	// (logits_processor.py:478-520,1607-1620), unless enable_dp_lm_head keeps the whole vocabulary on every rank.
+	headTP, headDP := tp, dp && !a.EnableDpLmHead
+	if dp && a.EnableDpLmHead {
+		headTP = 1
+	}
+	f.entry(last, plan.RoleAllReduceNorm, rowJITAR, plan.PrimitiveShape{N: f.H}, !dp)
+	if headDP {
+		f.entry(last, plan.RoleDPGather, rowJITAR, plan.PrimitiveShape{N: f.H, M: 1}, true)
+	}
+	f.entry(last, plan.RoleLMHead, rowCublas, plan.PrimitiveShape{N: V / headTP, K: f.H, Format: bf16Format}, false)
+	if headTP > 1 {
 		f.entry(last, plan.RoleLogitsGather, rowGather, plan.PrimitiveShape{N: V}, true)
+	}
+	if headDP {
+		f.entry(last, plan.RoleDPScatter, rowJITAR, plan.PrimitiveShape{N: V, M: 1}, true)
 	}
 	f.entry(last, plan.RoleGreedySampler, rowJIT, plan.PrimitiveShape{N: V}, false).Eager = true
 	f.entry(last, plan.RolePrepareInputs, rowTritonEW, plan.PrimitiveShape{}, false).Eager = true
@@ -148,7 +163,9 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 // deepseekForward is what the layers of one forward share.
 type deepseekForward struct {
 	p         *plan.PoolPlan
-	tp, ep, H int
+	tp, ep, H int // tp and ep: the ranks of the MLP
+	attnTP    int // the ranks of one attention group; below tp under attention data parallelism (dp)
+	dp        bool
 	stored    model.DType // the checkpoint's weight type
 	cache     plan.Dtype
 	arRow     forwardRow
@@ -180,7 +197,7 @@ func (f *deepseekForward) join(i int, second bool) {
 		f.boundary(i, second)
 		return
 	}
-	f.entry(i, plan.RoleAllReduceNorm, f.arRow, plan.PrimitiveShape{N: f.H}, second || i > 0)
+	f.entry(i, plan.RoleAllReduceNorm, f.arRow, plan.PrimitiveShape{N: f.H}, (second || i > 0) && !f.dp)
 }
 
 // linear is the row and format of a dense weight: its own type, or the checkpoint's where the node states none.
@@ -217,10 +234,10 @@ func (f *deepseekForward) layer(i int, kind *model.LayerKind) error {
 	}
 	nope, ql := qk-rope, qkvA.N-lat-rope
 	sparse := att.AttentionKind == model.AttentionSparseMLA
-	if lat <= 0 || rope < 0 || rope == 0 && !sparse || nope <= 0 || vd <= 0 || ql <= 0 || att.NumQHeads%f.tp != 0 {
-		return fmt.Errorf("layer 6 (engine lowering): layer kind %q: latent %d, rope %d, nope %d, v %d, q latent %d over %d ranks", kind.ID, lat, rope, nope, vd, ql, f.tp)
+	if lat <= 0 || rope < 0 || rope == 0 && !sparse || nope <= 0 || vd <= 0 || ql <= 0 || att.NumQHeads%f.attnTP != 0 {
+		return fmt.Errorf("layer 6 (engine lowering): layer kind %q: latent %d, rope %d, nope %d, v %d, q latent %d over %d ranks", kind.ID, lat, rope, nope, vd, ql, f.attnTP)
 	}
-	hl := att.NumQHeads / f.tp
+	hl := att.NumQHeads / f.attnTP
 	linear := func(n *model.Node, N, K int) error {
 		r, format, err := f.linear(n)
 		if err == nil {
@@ -270,7 +287,7 @@ func (f *deepseekForward) layer(i int, kind *model.LayerKind) error {
 		role, attn.Window = plan.RoleDSAAttention, att.IndexTopK
 	}
 	f.entry(i, role, f.attentionRow, attn, false)
-	if err := linear(o, f.H, o.K/f.tp); err != nil {
+	if err := linear(o, f.H, o.K/f.attnTP); err != nil {
 		return err
 	}
 	return f.mlp(i, kind)
@@ -280,10 +297,16 @@ func (f *deepseekForward) layer(i int, kind *model.LayerKind) error {
 func (f *deepseekForward) mlp(i int, kind *model.LayerKind) error {
 	gemm := func(role string) *model.Node { return nodeOf(kind, model.Op("GEMM"), role) }
 	f.join(i, true)
+	decodeMax := f.decodeMax
+	if f.dp {
+		decodeMax *= f.tp // the ranks' padded decode buckets
+		f.entry(i, plan.RoleDPGather, rowJITAR, plan.PrimitiveShape{N: f.H, K: customARMaxBytes}, true)
+		defer f.entry(i, plan.RoleDPScatter, rowJITAR, plan.PrimitiveShape{N: f.H, K: customARMaxBytes}, true)
+	}
 	ex := nodeOf(kind, model.Op("GroupedGEMM"), "experts")
 	up, side := gemm("mlp_gate_up"), 0
 	if ex != nil {
-		up, side = gemm("shared_gate_up"), f.decodeMax
+		up, side = gemm("shared_gate_up"), decodeMax
 		router := gemm("router")
 		if router == nil || ex.TopK <= 0 || ex.N%f.tp != 0 {
 			return fmt.Errorf("layer 6 (engine lowering): layer kind %q lacks its router, or does not shard over %d ranks", kind.ID, f.tp)

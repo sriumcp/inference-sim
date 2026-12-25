@@ -269,22 +269,6 @@
    "issue": "inference-sim/inference-sim#2448"
   },
   {
-   "id": "config/hooks.go:handleDataParallelism:==->!=#1:if r.numDPRanks() == 1 && (r.cfg.EpJoinMode == nil || *r.cfg.EpJoinMode != \"scale\") {",
-   "needs": {
-    "field": "enable_dp_lm_head"
-   },
-   "stage": "T1 rest",
-   "issue": "inference-sim/inference-sim#2344"
-  },
-  {
-   "id": "config/hooks.go:handleDataParallelism:&&->||#1:if r.numDPRanks() == 1 && (r.cfg.EpJoinMode == nil || *r.cfg.EpJoinMode != \"scale\") {",
-   "needs": {
-    "field": "enable_dp_lm_head"
-   },
-   "stage": "T1 rest",
-   "issue": "inference-sim/inference-sim#2344"
-  },
-  {
    "id": "config/hooks.go:handleDataParallelism:!=->==#1:if r.numDPRanks() == 1 && (r.cfg.EpJoinMode == nil || *r.cfg.EpJoinMode != \"scale\") {",
    "needs": {
     "field": "ep_join_mode"

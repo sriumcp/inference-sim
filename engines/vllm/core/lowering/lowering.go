@@ -179,26 +179,24 @@ func Lower(in Input) (low *plan.Lowered, err error) {
 		if c.pool.Parallel.EnableExpertParallel && c.pool.Parallel.ExpertParallelWidth() > 1 {
 			ep = c.pool.Parallel.ExpertParallelWidth()
 			switch {
+			case c.pool.Parallel.TP > 1 && c.pool.Parallel.DP > 1 && g.Global.Architecture != "GptOssForCausalLM":
+				return nil, fmt.Errorf("layer 6 (engine lowering): the layered forward of %s is not lowered for expert parallelism over %d data-parallel ranks of %d tensor-parallel GPUs each", g.Global.Architecture, c.pool.Parallel.DP, c.pool.Parallel.TP)
 			case g.Global.Architecture == "GptOssForCausalLM":
 				ep = 1 // gpt-oss's experts entry states no expert parallelism (forward_arch.go gptOssLayer)
 			case g.Global.Architecture == "DeepseekV4ForCausalLM":
 				// DeepSeek-V4's Marlin MXFP4 experts are lowered under data-parallel expert parallelism over the
 				// naive all-gather/reduce-scatter dispatch (forward_dsv4.go), the all2all backend unstated or
 				// allgather_reducescatter, the default (config/parallel.py all2all_backend; the InferenceX DP8-EP
-				// server logs: "Using AgRsAll2AllManager"). Without data parallelism no dispatch runs
-				// (fused_moe/config.py:1093-1096 use_all2all_kernels), which is not lowered.
-				if c.pool.Parallel.DP <= 1 {
-					return nil, fmt.Errorf("layer 6 (engine lowering): the layered forward of %s is lowered for expert parallelism across data-parallel ranks, not dp %d", g.Global.Architecture, c.pool.Parallel.DP)
-				}
+				// server logs: "Using AgRsAll2AllManager").
 				if b := in.Settings.All2AllBackend; b != "" && b != "allgather_reducescatter" {
 					return nil, fmt.Errorf("layer 6 (engine lowering): the layered forward of %s lowers the allgather_reducescatter dispatch, not all2all_backend %q", g.Global.Architecture, b)
 				}
-			case g.Global.Architecture == minimaxM3Architecture:
+			case g.Global.Architecture == minimaxM3Architecture || g.Global.Architecture == "MiniMaxM2ForCausalLM":
 				// Across data-parallel ranks the default all2all backend is allgather_reducescatter, as for DeepSeek-V4.
 				if b := in.Settings.All2AllBackend; b != "" && b != "allgather_reducescatter" {
 					return nil, fmt.Errorf("layer 6 (engine lowering): the layered forward of %s lowers the allgather_reducescatter dispatch, not all2all_backend %q", g.Global.Architecture, b)
 				}
-			case g.Global.Architecture != "MiniMaxM2ForCausalLM" && g.Global.Architecture != "Qwen3_5MoeForConditionalGeneration":
+			case g.Global.Architecture != "Qwen3_5MoeForConditionalGeneration":
 				return nil, fmt.Errorf("layer 6 (engine lowering): the layered forward of %s is not lowered under expert parallelism (FlashInfer CUTLASS experts)", g.Global.Architecture)
 			case c.pool.Parallel.DP > 1:
 				// data parallelism with expert parallelism dispatches through an all-to-all

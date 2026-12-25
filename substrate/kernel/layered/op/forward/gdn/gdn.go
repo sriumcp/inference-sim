@@ -90,7 +90,8 @@ type geometry struct {
 
 func geometryOf(l *plan.LoweredLayer, s *op.Shape) geometry {
 	if l.Shape.M == PrefillTriton {
-		if vn, vw, listed := forward.VerifiesOf(s); vn > 0 {
+		// A step that prefills verifies nothing: a request listed at the verify width there is a prompt's last chunk.
+		if vn, vw, listed := forward.VerifiesOf(s); vn > 0 && (listed == len(s.Prefill) || vn > int64(listed)) {
 			return geometry{Bd: int64(s.Decodes.Count), Bp: int64(len(s.Prefill) - listed), Vn: vn, Vw: vw}
 		}
 	}

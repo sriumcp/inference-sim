@@ -251,12 +251,18 @@ func (o *Lowerer) firstScheduled() bool {
 // Row is the row of entry l.
 func (o *Lowerer) Row(l *plan.LoweredLayer) facts.RowID { return o.rowOf[l.KernelImpl] }
 
-// RowFor is the row of library and variant among the forward's rows.
-func (o *Lowerer) RowFor(library, variant string) (facts.RowID, error) {
+// RowOK is the row of library and variant among the forward's rows, false where the plan names none.
+func (o *Lowerer) RowOK(library, variant string) (facts.RowID, bool) {
 	id, ok := o.byLV[[2]string{library, variant}]
 	if a, aliased := o.Aliases[[2]string{library, variant}]; !ok && aliased {
 		id, ok = o.byLV[a]
 	}
+	return id, ok
+}
+
+// RowFor is RowOK with an error for a row the plan does not name.
+func (o *Lowerer) RowFor(library, variant string) (facts.RowID, error) {
+	id, ok := o.RowOK(library, variant)
 	if !ok {
 		return 0, fmt.Errorf("layer 5 (operators): the plan's forward names no row %s %s", library, variant)
 	}

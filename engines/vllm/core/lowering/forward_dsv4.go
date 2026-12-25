@@ -79,7 +79,15 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		router == nil || sgu == nil || sdn == nil || save == nil {
 		return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4 layer kind %q lacks a node the layered forward reads", kind.ID)
 	}
-	if f.eng.MoEBackend != "" && f.eng.MoEBackend != "marlin" && f.eng.MoEBackend != "humming" && f.eng.MoEBackend != "auto" {
+	// MegaMoE is one DeepGEMM launch of the group's dispatch, both GEMMs and the combine, on MXFP4 weights and block-FP8
+	// activations as FlashInfer's are (deep_gemm csrc/jit_kernels/heuristics/mega_moe.hpp). The launch overlaps the parts; no
+	// public timing says by how much, so the parts are priced one after another, an upper bound.
+	mega := runsMegaMoEBackend(f.eng)
+	if mega && (!computeCapability10(f.arch) || f.ep < 2 || f.tp != 1) {
+		return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's MegaMoE experts are lowered for expert parallelism across " +
+			"data-parallel ranks on compute capability 10")
+	}
+	if !mega && f.eng.MoEBackend != "" && f.eng.MoEBackend != "marlin" && f.eng.MoEBackend != "humming" && f.eng.MoEBackend != "auto" {
 		return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's experts are lowered on Humming or Marlin (sm90); moe_backend %q is not", f.eng.MoEBackend)
 	}
 	// The experts' kernel: the plan's MXFP4 selection (Humming at auto on sm90, oracle/mxfp4.py:501-526,
@@ -88,15 +96,26 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	// quant_config.py:230-235), an indexed GEMM without expert parallelism (get_humming_moe_gemm_type,
 	// fused_humming_moe.py:123-137).
 	moe, moeShape := rowMarlinMoE, plan.PrimitiveShape{}
+	// The layer by release: up to v0.21 the attention and FFN RMSNorms are launches of their own (from v0.22 the mHC kernels
+	// take norm_weight), and v0.20 has neither mhc_fused_post_pre nor the parallel input GEMMs (layers/mhc.py,
+	// models/deepseek_v4.py, layers/deepseek_v4_attention.py at v0.20.0 and v0.21.0).
+	v20, v21 := f.eng.VLLMBuild == engineconfig.BuildDeepSeekV4v020, f.eng.VLLMBuild == engineconfig.BuildDeepSeekV4v021
+	normFused, mix := 1, 0
+	if v20 || v21 {
+		normFused = 0
+	}
+	if v20 {
+		mix = dsv4SeparateMix
+	}
 	switch f.mxfp4 {
-	case "", mxfp4Marlin:
-		if computeCapability10(f.arch) && (f.eng.MoEBackend == "" || f.eng.MoEBackend == "auto") {
+	case "", mxfp4Marlin, megaMoEBackend:
+		if computeCapability10(f.arch) && (mega || f.eng.MoEBackend == "" || f.eng.MoEBackend == "auto") {
 			// FLASHINFER_TRTLLM_MXFP4_MXFP8 leads the list on compute capability 10 (oracle/mxfp4.py:292-303,587-655 at
 			// v0.22.0; trtllm_mxfp4_moe.py _supports_current_device), with block-FP8 activations.
 			moe, moeShape.HeadDim = rowTRTLLMMoE, dsv4HummingActGroup
 			// No monolithic class takes the checkpoint's sqrtsoftplus scoring (config.json scoring_func).
 			moeShape.Heads = separateSelection
-			if f.eng.VLLMBuild == engineconfig.BuildDeepSeekV4v021 {
+			if (v21 || v20) && !mega {
 				moeShape.Heads |= packInTorch
 			}
 		}
@@ -142,48 +161,71 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	}
 	fp8 := fp8BlockFormat
 	// mHC before attention; the first layer runs mhc_pre (no post-mapping).
-	first := 0
+	first := mix
 	if i == 0 {
 		first = 1
 	}
-	entry(i, plan.RoleHyperConn, rowTileLang, plan.PrimitiveShape{N: H, K: hc, M: dsv4SinkhornIters, Heads: first, Window: 1}, false, false)
+	entry(i, plan.RoleHyperConn, rowTileLang, plan.PrimitiveShape{N: H, K: hc, M: dsv4SinkhornIters, Heads: first, Window: normFused}, false, false)
 	f.join()
 	// The input GEMMs.
 	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: wqa.N, K: H, Format: fp8}, false, false)
 	f.join()
-	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: cmp.N, K: H, Format: bf16Format}, false, false)
-	f.lane(1, dsv4GemmStreamMax)
-	if c4 {
-		entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: iwp.N, K: H, Format: bf16Format}, false, false)
-		f.lane(2, dsv4GemmStreamMax)
-		entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: icmp.N, K: H, Format: bf16Format}, false, false)
-		f.lane(3, dsv4GemmStreamMax)
+	// linear puts one bf16 projection of the hidden states on stream lane at most max tokens (0: always).
+	linear := func(w, lane, max int) {
+		entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: w, K: H, Format: bf16Format}, false, false)
+		f.lane(lane, max)
+	}
+	if !v20 {
+		linear(cmp.N, 1, dsv4GemmStreamMax)
+		if c4 {
+			linear(iwp.N, 2, dsv4GemmStreamMax)
+			linear(icmp.N, 3, dsv4GemmStreamMax)
+		}
 	}
 	// The fused q/kv RMSNorm (Triton).
 	qkv := wqa.N
 	entry(i, plan.RoleTokenStream, rowTritonEW, plan.PrimitiveShape{N: qkv, K: qkv * 2, M: qkv * 2, Heads: 5}, false, false)
 	f.join()
-	// attention_impl: wq_b and the fused insert on the default stream.
+	// attention_impl: wq_b and the fused insert on the default stream, the compressors and the indexer beside them. At v0.20
+	// wq_b runs first; then the indexer, its own GEMMs and scoring included, holds the default stream and the insert and the MLA
+	// compressor the auxiliary one (without an indexer, the compressor and the insert).
+	insertLane, cmpLane, idxLane, idxCmpLane := 0, 1, 1, 3
+	if c4 {
+		cmpLane = 2
+	}
+	if v20 {
+		insertLane, cmpLane, idxLane, idxCmpLane = 1, 0, 0, 0
+		if c4 {
+			cmpLane = 1
+		}
+	}
 	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: hl * d, K: ql, Format: fp8}, false, false)
 	f.join()
 	entry(i, plan.RoleTokenStream, rowLamportQK, plan.PrimitiveShape{N: hl*d + d, K: hl*d*2 + d*2, M: hp*d*2 + dsv4CacheBytes, Heads: 8}, false, false)
-	mlaLane := 1
+	f.lane(insertLane, 0)
+	if v20 {
+		f.join() // the region starts after wq_b
+		linear(cmp.N, cmpLane, 0)
+	}
 	if c4 {
 		ih, idd := idx.NumQHeads, idx.HeadDim
 		entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: iwq.N, K: ql, Format: fp8}, false, false)
-		f.lane(1, 0)
+		f.lane(idxLane, 0)
+		if v20 {
+			linear(icmp.N, idxCmpLane, 0)
+			linear(iwp.N, idxLane, 0)
+		}
 		entry(i, plan.RoleIndexerQuery, rowTritonEW, plan.PrimitiveShape{Heads: ih, HeadDim: idd}, false, false)
-		f.lane(1, 0)
-		mlaLane = 2
+		f.lane(idxLane, 0)
 		isave, istore := n("index_compressor_save_state"), n("index_compressor_compress_store")
 		if isave == nil || istore == nil {
 			return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4 layer kind %q lacks the indexer compressor's state or store", kind.ID)
 		}
 		entry(i, plan.RoleCompressor, rowTritonEW, plan.PrimitiveShape{HeadDim: idd, N: isave.BytesPerToken, K: istore.BytesPerToken, Window: idx.CompressRatio}, false, false)
-		f.lane(3, 0)
+		f.lane(idxCmpLane, 0)
 	}
 	entry(i, plan.RoleCompressor, rowTritonEW, plan.PrimitiveShape{HeadDim: d, N: save.BytesPerToken, K: recBytes, Window: r}, false, false)
-	f.lane(mlaLane, 0)
+	f.lane(cmpLane, 0)
 	// The indexer's scoring and top-k (indexer_op) run after the join, on the default stream, ahead of
 	// FlashMLA: _sparse_indexer_and_attn (attention.py:699-723@3b3ffc97) calls indexer.indexer_op then
 	// forward_mqa once execute_in_parallel has waited on every aux done event (multi_stream_utils.py:
@@ -192,7 +234,9 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	if c4 {
 		topk = att.IndexTopK
 		entry(i, plan.RoleSparseIndexer, rowDeepGEMM, plan.PrimitiveShape{Heads: idx.NumQHeads, HeadDim: idx.HeadDim, M: att.IndexTopK}, false, false)
-		f.join()
+		if !v20 { // v0.20 scores inside the indexer's own call, beside the auxiliary stream
+			f.join()
+		}
 	}
 	// FlashMLA sparse attention.
 	entry(i, plan.RoleSparseMLA, rowFlashMLA, plan.PrimitiveShape{Heads: hp, HeadDim: d, Window: att.Window, K: r, M: topk, N: dsv4CacheBytes}, false, false)
@@ -204,12 +248,13 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	entry(i, plan.RoleAllReduce, rowCustomAR, plan.PrimitiveShape{N: H}, true, false)
 	f.join()
 	// mHC before the FFN, the MoE and its all-reduce.
-	entry(i, plan.RoleHyperConn, rowTileLang, plan.PrimitiveShape{N: H, K: hc, M: dsv4SinkhornIters, Window: 1}, false, false)
+	entry(i, plan.RoleHyperConn, rowTileLang, plan.PrimitiveShape{N: H, K: hc, M: dsv4SinkhornIters, Heads: mix, Window: normFused}, false, false)
 	f.join()
 	entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: H, Format: bf16Format}, false, false)
 	f.join()
-	if f.ep > 1 {
-		// Data-parallel expert parallelism (lowering.go admits it with dp > 1): prepare's dispatch gathers
+	across := f.ep > 1 && tp == 1
+	if across {
+		// Expert parallelism across data-parallel ranks: prepare's dispatch gathers
 		// the group's tokens, the experts hold e/ep each unsharded, finalize's combine reduce-scatters
 		// (coll RoleMoEDispatch, RoleMoECombine; fused_moe/prepare_finalize/naive_dp_ep.py:112-208).
 		entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: H, M: ex.TopK}, false, false)
@@ -222,20 +267,36 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	// block per SM: csrc/moe/marlin_moe_wna16/ops.cu:286-288,328-330,365-369; every CTA gets k-tile
 	// stripes, marlin_template.h:344-365), so no shared-memory kernel of another stream is resident
 	// beside it: its CTAs start once the SMs are free, and the experts open their own region (a join).
+	// Under MegaMoE it runs after the launch, on the default stream (nvidia/model.py DeepseekV4MoE.forward).
+	aux := 1
+	if mega {
+		aux = 0
+	}
 	is := sgu.N / 2
 	isr := (is + 128*tp - 1) / (128 * tp) * 128 // block-fp8 TP pad (nvidia/model.py:100-107)
 	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: 2 * isr, K: H, Format: fp8}, false, false)
-	f.lane(1, dsv4SharedStreamMax)
+	f.lane(aux, dsv4SharedStreamMax)
 	entry(i, plan.RoleTokenStream, rowActAndMul, plan.PrimitiveShape{N: isr, K: 2 * isr * 2, M: isr * 2, Heads: 6, KVHeads: 1}, false, false)
-	f.lane(1, dsv4SharedStreamMax)
+	f.lane(aux, dsv4SharedStreamMax)
 	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: H, K: isr, Format: fp8}, false, false)
-	f.lane(1, dsv4SharedStreamMax)
+	f.lane(aux, dsv4SharedStreamMax)
 	if f.ep > 1 {
+		if !across {
+			// Inside one tensor-parallel group every rank holds every token: no dispatch runs
+			// (fused_moe/config.py:1093-1096 use_all2all_kernels) and the layer's all-reduce adds the ranks' shares.
+			if moe != rowTRTLLMMoE {
+				return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's experts under expert parallelism inside one tensor-parallel " +
+					"group are lowered on FlashInfer's TRT-LLM kernels only")
+			}
+			moeShape.Heads |= routerSigmoidBias // op/forward/experts OwnTokens
+		}
 		entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: mxfp4Format,
 			Heads: moeShape.Heads, HeadDim: moeShape.HeadDim, KVHeads: f.ep}, false, false)
 		f.join()
-		entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: H}, false, false)
-		f.last().Collective = &plan.Collective{Group: f.ep}
+		if across {
+			entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: H}, false, false)
+			f.last().Collective = &plan.Collective{Group: f.ep}
+		}
 	} else {
 		entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: mxfp4Format,
 			Heads: moeShape.Heads, HeadDim: moeShape.HeadDim}, false, false)
@@ -247,7 +308,7 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	// it (dsv4EagerHost); it has no launch, so it joins no region's device time.
 	entry(i, plan.RoleEagerHost, rowTritonEW, plan.PrimitiveShape{}, false, true)
 	if l := f.last(); l != nil {
-		l.EagerHost = dsv4EagerHost(c4, i == 0, f.ep > 1)
+		l.EagerHost = dsv4EagerHost(c4, i == 0, across, normFused == 0)
 	}
 	if i == 0 {
 		// Once a step (nvidia/model.py:1061-1130): the hc stream's expansion and head; the attention
@@ -294,7 +355,7 @@ func attentionNode(k *model.LayerKind) *model.Node {
 // (models/deepseek_v4/attention.py:475-700 execute_in_parallel / maybe_execute_in_parallel streams,
 // the compressor, indexer and FlashMLA wrappers; nvidia/model.py:742-841) except that it fuses the
 // attention and ffn RMSNorm into the mHC kernels (norm_weight, nvidia/model.py:761-841), so the
-// two per-layer RMSNorm calls v0.21.0 makes are not counted.
+// two per-layer RMSNorm calls are counted for the builds up to v0.21.0 only.
 //
 // The counts are split into θ's three host classes (motif.Work HostOps, HostViews, HostFrames), as MiniMax-M2's are: an
 // operation allocates or dispatches (one per launch), a view reads or rebinds tensor metadata, a frame is a Python call.
@@ -327,6 +388,8 @@ const (
 	// dsv4MHCMaxFused is the token count up to which mHC runs the one fused tilelang kernel
 	// (mhc_fused_tilelang) instead of the post kernel, the prenorm GEMM and the big fuse.
 	dsv4MHCMaxFused = 16
+	// dsv4SeparateMix is op/forward/csa separateMix: the post kernel and the pre kernels never fuse.
+	dsv4SeparateMix = 2
 	// dsv4ChunkReqs is the sparse-MLA prefill chunk (PREFILL_CHUNK_SIZE 4 requests).
 	dsv4ChunkReqs = 4
 )
@@ -334,7 +397,7 @@ const (
 // dsv4EagerHost is one DeepSeek-V4 layer's eager host terms (round 3's n_mhc, n_in_gemms, N_QKV,
 // n_attn_impl, n_mla, N_OPROJ, the two all-reduces and n_moe; with first the step's model-level
 // work around the layers).
-func dsv4EagerHost(c4, first, dpEP bool) []plan.HostTerm {
+func dsv4EagerHost(c4, first, dpEP, norms bool) []plan.HostTerm {
 	b := func(c plan.HostCount) plan.HostCount {
 		if c4 {
 			return c
@@ -362,6 +425,9 @@ func dsv4EagerHost(c4, first, dpEP bool) []plan.HostTerm {
 		always = ehSum(always, ehDP)
 	} else {
 		always = ehSum(always, ehAR, ehAR)
+	}
+	if norms {
+		always = ehSum(always, ehNorm, ehNorm) // attn_norm and ffn_norm, up to v0.21
 	}
 	perChunk := ehSum(ehV(5), ehTri, ehV(4), ehV(5), ehTri, ehV(4), ehV(4), ehV(6), ehTri, ehV(8))
 	t := []plan.HostTerm{

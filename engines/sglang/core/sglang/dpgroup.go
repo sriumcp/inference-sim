@@ -69,6 +69,7 @@ type DPGroup struct {
 	refreshed     bool
 
 	inflight []*dpIter
+	delayer  *sched.PrefillDelayer // nil without enable_prefill_delayer
 	nextID   engine.BatchID
 
 	// pd is the P/D state of a group whose ranks are P/D nodes (dpgroup_pd.go); nil when colocated.
@@ -110,6 +111,9 @@ func NewDP(cfg sched.Config, dp int, method string, pricer Pricer, list fields.F
 		return nil, fmt.Errorf("sglang: a prefill node with DP attention and load_balance_method %q: the decode node queries the prefill rank of each room, which is not modelled (follow_bootstrap_room is)", method)
 	}
 	g := &DPGroup{pricer: pricer, method: method, rankOf: map[string]int{}, budReqs: make([]int, dp), budToks: make([]int, dp), rankPreempted: make([]int, dp)}
+	if cfg.PrefillDelayerPasses > 0 && !pd {
+		g.delayer = &sched.PrefillDelayer{MaxPasses: cfg.PrefillDelayerPasses, MaxRunning: cfg.MaxRunningRequests}
+	}
 	if pd {
 		g.pd = newDPPD(cfg.DisaggregationMode)
 	}
@@ -251,26 +255,42 @@ func (g *DPGroup) schedule(now engine.Time, sch func(*Engine, engine.Time) (engi
 	}
 	it := &dpIter{rank: map[int]engine.BatchID{}, batches: map[int]engine.Batch{}}
 	var out engine.Batch
-	for i, r := range g.ranks {
-		rb, err := sch(r, now)
-		if errors.Is(err, engine.ErrNoCapacity) {
-			continue
+	pass := func() error {
+		for i, r := range g.ranks {
+			rb, err := sch(r, now)
+			if errors.Is(err, engine.ErrNoCapacity) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			out.Preempted = append(out.Preempted, rb.Preempted...)
+			g.rankPreempted[i] += len(rb.Preempted)
+			out.Finished = append(out.Finished, rb.Finished...)
+			for _, f := range rb.Finished {
+				g.gone(f.ID)
+			}
+			if g.pd != nil {
+				out.TransfersStarted = append(out.TransfersStarted, g.renumber(i, rb.TransfersStarted)...)
+			}
+			if rb.ID != 0 {
+				it.rank[i], it.batches[i] = rb.ID, rb
+				out.Reqs = append(out.Reqs, rb.Reqs...)
+			}
 		}
-		if err != nil {
+		return nil
+	}
+	// SGLang's idle loop runs on at once, so the passes a held prefill waits take no time while no rank has work.
+	for idle := 0; ; idle++ {
+		hold := g.holdPrefill() && idle <= g.delayerPasses()
+		for _, r := range g.ranks {
+			r.sc.HoldPrefill(hold)
+		}
+		if err := pass(); err != nil {
 			return engine.Batch{}, err
 		}
-		out.Preempted = append(out.Preempted, rb.Preempted...)
-		g.rankPreempted[i] += len(rb.Preempted)
-		out.Finished = append(out.Finished, rb.Finished...)
-		for _, f := range rb.Finished {
-			g.gone(f.ID)
-		}
-		if g.pd != nil {
-			out.TransfersStarted = append(out.TransfersStarted, g.renumber(i, rb.TransfersStarted)...)
-		}
-		if rb.ID != 0 {
-			it.rank[i], it.batches[i] = rb.ID, rb
-			out.Reqs = append(out.Reqs, rb.Reqs...)
+		if !hold || len(it.rank) > 0 || len(g.inflight) > 0 {
+			break
 		}
 	}
 	if len(it.rank) == 0 {
@@ -280,6 +300,26 @@ func (g *DPGroup) schedule(now engine.Time, sch func(*Engine, engine.Time) (engi
 	it.id, out.ID = g.nextID, g.nextID
 	g.inflight = append(g.inflight, it)
 	return out, nil
+}
+
+// holdPrefill is the prefill delayer's answer for the coming pass, over every rank's view.
+func (g *DPGroup) holdPrefill() bool {
+	if g.delayer == nil {
+		return false
+	}
+	views := make([]sched.PrefillView, len(g.ranks))
+	for i, r := range g.ranks {
+		views[i] = r.sc.PrefillView()
+	}
+	return !g.delayer.Allow(views)
+}
+
+// delayerPasses is the most passes a prefill waits, 0 without the delayer.
+func (g *DPGroup) delayerPasses() int {
+	if g.delayer == nil {
+		return 0
+	}
+	return g.delayer.MaxPasses
 }
 
 // StepTime prices the iteration: the slowest rank's forward pass (engine.SlowestRank).

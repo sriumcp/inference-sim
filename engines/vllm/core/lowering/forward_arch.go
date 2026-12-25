@@ -268,8 +268,25 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		f.addBase(rowMoERouting)
 		f.addBase(rowAten)
 	}
+	// Across data-parallel ranks the group's tokens are gathered before the experts and scattered after them
+	// (fused_moe/prepare_finalize/naive_dp_ep.py:112-208), as MiniMax-M3's are (m3Experts).
+	across := f.ep > 1 && tp == 1
+	if across {
+		if experts != rowTRTLLMMoE {
+			return fmt.Errorf("layer 6 (engine lowering): MiniMax-M2's experts across data-parallel ranks are lowered on FlashInfer's TRT-LLM kernels only")
+		}
+		scoring &^= routerSigmoidBias // the group's tokens, not this rank's own (op/forward/experts OwnTokens)
+		f.addBase(rowGather)
+		f.addBase(rowReduceScatter)
+		entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: H, M: ex.TopK}, false, false)
+		f.last().Collective = &plan.Collective{Group: f.ep}
+	}
 	entry(i, plan.RoleExperts, experts, plan.PrimitiveShape{M: ex.TopK, N: expertN, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: expertFormat,
 		Heads: scoring, KVHeads: f.ep, HeadDim: actQuant}, false, false)
+	if across {
+		entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: H}, false, false)
+		f.last().Collective = &plan.Collective{Group: f.ep}
+	}
 	f.allReduceNorm(i, H)
 	if f.eagerMin > 0 {
 		// The layer's opaque custom ops run their Python bodies only in an eager step (padded tokens above

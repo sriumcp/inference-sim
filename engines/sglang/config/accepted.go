@@ -25,18 +25,24 @@ var acceptedFields = map[string][]any{
 	"moe_a2a_backend": {"none", "deepep"},
 	// The DP controller's balancing methods an attention-DP group runs (data_parallel_controller.py:106-157,
 	// 877-917@c4af57ff); follow_bootstrap_room is a prefill node's.
-	"load_balance_method":             {"auto", "round_robin", "total_requests", "total_tokens", "follow_bootstrap_room"},
-	"chunked_prefill_size":            nil,
-	"max_running_requests":            nil,
-	"page_size":                       nil,
-	"schedule_policy":                 nil,
-	"scheduler_recv_interval":         nil,
-	"disable_radix_cache":             nil,
-	"enable_hierarchical_cache":       nil,
-	"hicache_storage_backend":         {nil, "file"},
-	"hicache_ratio":                   nil,
-	"disaggregation_mode":             {"null", "prefill", "decode"},
-	"disaggregation_transfer_backend": {"nixl", "mooncake"},
+	"load_balance_method": {"auto", "round_robin", "total_requests", "total_tokens", "follow_bootstrap_room"},
+	// The prefill delayer of an attention-DP group (core/sched delayer.go) under its default triggers, and the head each
+	// rank keeps whole (lower/forward_deepseek.go).
+	"enable_prefill_delayer":           {true, false},
+	"prefill_delayer_max_delay_passes": nil,
+	"schedule_conservativeness":        nil, // read by the scheduler's new-token estimate (core/sglang plan.go)
+	"enable_dp_lm_head":                {true, false},
+	"chunked_prefill_size":             nil,
+	"max_running_requests":             nil,
+	"page_size":                        nil,
+	"schedule_policy":                  nil,
+	"scheduler_recv_interval":          nil,
+	"disable_radix_cache":              nil,
+	"enable_hierarchical_cache":        nil,
+	"hicache_storage_backend":          {nil, "file"},
+	"hicache_ratio":                    nil,
+	"disaggregation_mode":              {"null", "prefill", "decode"},
+	"disaggregation_transfer_backend":  {"nixl", "mooncake"},
 	// The settings of the prefill and decode nodes' normal loops, which the scheduler reads
 	// (core/sched/disagg*.go, replayed against oracle/scenarios-pd): the reservation, the poll
 	// cadence, the decode rows beyond the running set, the early allocation policy (the only
@@ -166,7 +172,7 @@ var refusedFieldIssue = func() map[string]string {
 	put("2342", "hicache_storage_backend", "hicache_storage_prefetch_policy", "hicache_storage_prefetch_retry_max_attempts",
 		"hicache_storage_prefetch_retry_poll_interval", "file_storage_path")
 	put("2459", "hicache_storage_backend_extra_config")
-	put("2356", "load_balance_method", "moe_dp_size", "enable_dp_lm_head", "enable_dp_attention_local_control_broadcast")
+	put("2356", "load_balance_method", "moe_dp_size", "enable_dp_attention_local_control_broadcast")
 	put("2357", "deepep_config", "deepep_dispatcher_output_dtype", "deepep_mode", "deepep_v2_mode", "fuseep_mode",
 		"enable_eplb", "eplb_algorithm", "eplb_min_rebalancing_utilization_threshold", "eplb_rebalance_layers_per_chunk",
 		"eplb_rebalance_num_iterations", "ep_dispatch_algorithm", "ep_num_redundant_experts", "init_expert_location",

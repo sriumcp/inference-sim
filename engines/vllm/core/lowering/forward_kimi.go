@@ -51,8 +51,16 @@ func kimiLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	if b := f.eng.AttentionBackend; b != "" && b != backend {
 		return fmt.Errorf("layer 6 (engine lowering): Kimi-K2.5's attention is lowered on %s; attention_backend %q is not", backend, b)
 	}
-	if d := f.eng.CacheDType; d != "" && d != "auto" && d != "bfloat16" {
-		return fmt.Errorf("layer 6 (engine lowering): Kimi-K2.5's FLASH_ATTN_MLA is lowered for a bf16 cache; kv_cache_dtype %q is not", d)
+	cache, cacheFormat := plan.DtypeBF16, bf16Format
+	switch d := f.eng.CacheDType; d {
+	case "", "auto", "bfloat16":
+	case "fp8", "fp8_e4m3":
+		if backend != "FLASHINFER_MLA" { // flashinfer_mla.py:193-202 takes an fp8 latent cache, flashattn_mla.py none
+			return fmt.Errorf("layer 6 (engine lowering): Kimi-K2.5's %s is lowered for a bf16 cache; kv_cache_dtype %q is not", backend, d)
+		}
+		cache, cacheFormat = plan.DtypeFP8, units.QuantFormat{PayloadBits: 8}
+	default:
+		return fmt.Errorf("layer 6 (engine lowering): Kimi-K2.5's %s is lowered for a bf16 or fp8 cache; kv_cache_dtype %q is not", backend, d)
 	}
 	att := nodeOf(kind, model.Op("Attention"), "")
 	qkvA, qB, oP := nodeOf(kind, model.Op("GEMM"), "qkv_a_proj"), nodeOf(kind, model.Op("GEMM"), "q_b_proj"), nodeOf(kind, model.Op("GEMM"), "o_proj")
@@ -73,9 +81,9 @@ func kimiLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	entry(i, plan.RoleMLANorms, rowInductor, plan.PrimitiveShape{N: ql + lat}, false, false)
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: hl * qk, K: ql, Format: bf16Format}, false, false)
 	entry(i, plan.RoleRotary, rowInductor, plan.PrimitiveShape{Heads: hl, KVHeads: 1, HeadDim: rope}, false, false)
-	entry(i, plan.RoleMLAKVWrite, rowKVWrite, plan.PrimitiveShape{KVHeads: 1, HeadDim: lat + rope, Format: bf16Format}, false, false)
+	entry(i, plan.RoleMLAKVWrite, rowKVWrite, plan.PrimitiveShape{KVHeads: 1, HeadDim: lat + rope, Format: cacheFormat}, false, false)
 	entry(i, plan.RoleMLAAttention, attention, plan.PrimitiveShape{Heads: hl, KVHeads: 1, HeadDim: lat, N: nope, K: rope, M: vd,
-		Window: reorder, Dtype: plan.DtypeBF16}, false, false)
+		Window: reorder, Dtype: cache}, false, false)
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: H, K: oP.K / tp, Format: bf16Format}, false, false)
 	f.allReduceNorm(i, H)
 	if ex := nodeOf(kind, model.Op("GroupedGEMM"), "experts"); ex != nil {

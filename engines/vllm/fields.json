@@ -18248,6 +18248,7 @@
           "core/engineconfig/testdata/build-only/flashinfer-0.6.8.yaml",
           "core/engineconfig/testdata/build-only/gpt-oss-v0.16.yaml",
           "core/engineconfig/testdata/build-only/minimax-m2-v0.16.yaml",
+          "core/engineconfig/testdata/build-only/deepseek-v4-v0.20.yaml",
           "core/engineconfig/testdata/build-only/deepseek-v4-v0.21.yaml",
           "core/engineconfig/testdata/build-only/minimax-m2-v0.20.yaml",
           "core/engineconfig/testdata/build-only/kimi-k2-v0.16.yaml",
@@ -18265,6 +18266,7 @@
       "value_classes": {
         "type": "enumerated",
         "values": [
+          "deepseek-v4-v0.20",
           "deepseek-v4-v0.21",
           "flashinfer-0.6.8",
           "gpt-oss-v0.16",
@@ -18281,6 +18283,7 @@
           "triton-kernels-v3.6.0-rebuild"
         ],
         "covered": [
+          "deepseek-v4-v0.20",
           "deepseek-v4-v0.21",
           "flashinfer-0.6.8",
           "gpt-oss-v0.16",

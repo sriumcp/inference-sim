@@ -159,7 +159,7 @@ func attention(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, qv bool, d
 	// choice (vllm/v1/attention/backends/mla/prefill/selector.py, v0.21.0).
 	pre := fa
 	if o.Stands(l, TRTRow.Library, TRTRow.Variant) {
-		if r, err := rowOf(o, FA4); err == nil {
+		if r, ok := o.RowOK(FA4[0], FA4[1]); ok {
 			pre = r
 		}
 	}

@@ -88,11 +88,11 @@ func TestTotalsPriceAsListedOnEveryLoweredFamily(t *testing.T) {
 			if r.IntN(2) == 0 {
 				prefill = []kernel.ReqShape{{Scheduled: 1 + r.IntN(2000), PromptLen: 4000, Computed: r.IntN(1000)}}
 			}
-			want := k.StepTime(kernel.Batch{Reqs: prefill, Decodes: totals(ctx)})
+			want := k.StepTime(kernel.Batch{DecodeThreshold: 1, Reqs: prefill, Decodes: totals(ctx)})
 			split := r.IntN(len(ctx) + 1)
 			for name, b := range map[string]kernel.Batch{
-				"listed": {Reqs: append(append([]kernel.ReqShape(nil), prefill...), listed(ctx)...)},
-				"split":  {Reqs: append(listed(ctx[:split]), prefill...), Decodes: totals(ctx[split:])},
+				"listed": {DecodeThreshold: 1, Reqs: append(append([]kernel.ReqShape(nil), prefill...), listed(ctx)...)},
+				"split":  {DecodeThreshold: 1, Reqs: append(listed(ctx[:split]), prefill...), Decodes: totals(ctx[split:])},
 			} {
 				if got := k.StepTime(b); !reflect.DeepEqual(got, want) {
 					t.Fatalf("%s trial %d, %s:\n got %+v\nwant %+v", f.name, trial, name, got, want)
@@ -100,7 +100,7 @@ func TestTotalsPriceAsListedOnEveryLoweredFamily(t *testing.T) {
 			}
 			far := append([]int(nil), ctx...)
 			far[r.IntN(len(far))] += 30_000
-			if k.StepTime(kernel.Batch{Reqs: prefill, Decodes: totals(far)}).NoOverlap != want.NoOverlap {
+			if k.StepTime(kernel.Batch{DecodeThreshold: 1, Reqs: prefill, Decodes: totals(far)}).NoOverlap != want.NoOverlap {
 				moved++
 			}
 		}

@@ -216,17 +216,21 @@ func (c *scoreCell) sglangBuildEntry(t *translation) (score.Entry, bool) {
 		Source: "SGLang source by release: models/qwen3_5.py, layers/layernorm.py (v0.5.9, v0.5.10)"}, true
 }
 
-// deepSeekV4BuildEntry states DeepSeek-V4's expert selection where the run's release packs it in torch (engineconfig.BuildDeepSeekV4v021).
+// deepSeekV4BuildEntry states DeepSeek-V4's layer by release up to v0.21 (engineconfig.BuildDeepSeekV4v020, BuildDeepSeekV4v021).
 func (c *scoreCell) deepSeekV4BuildEntry(t *translation) (score.Entry, bool) {
-	const key, build = "vllm_build", "deepseek-v4-v0.21"
+	const key = "vllm_build"
 	v := score.Text(c.Version)
 	var maj, min int
 	if n, _ := fmt.Sscanf(v, "%d.%d.", &maj, &min); c.Engine != "vllm" || !strings.HasPrefix(c.Model, "deepseek-v4") || n != 2 || maj > 0 || min > 21 {
 		return score.Entry{}, false
 	}
+	build := "deepseek-v4-v0.21"
+	if min < 21 {
+		build = "deepseek-v4-v0.20"
+	}
 	t.Engine[key] = build
-	return score.Entry{Key: "engine.deepseek_v4_expert_selection", Run: "v" + v, BLIS: build, Knob: "scenario engine." + key, Class: score.ClassExpressed,
-		Source: "vLLM source by release: vllm/model_executor/layers/fused_moe/utils.py trtllm_moe_pack_topk_ids_weights (v0.21.0, v0.22.0)"}, true
+	return score.Entry{Key: "engine.deepseek_v4_layer", Run: "v" + v, BLIS: build, Knob: "scenario engine." + key, Class: score.ClassExpressed,
+		Source: "vLLM source by release: model_executor/models/deepseek_v4.py, layers/mhc.py, layers/deepseek_v4_attention.py, layers/fused_moe/utils.py (v0.20.0, v0.21.0, v0.22.0)"}, true
 }
 
 // int4ExpertsEntry states the backend of gated-SiLU int4 experts by release. On compute capability 10 the class named for Marlin

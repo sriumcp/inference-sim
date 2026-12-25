@@ -1,0 +1,19 @@
+# DeepSeek-R1-0528 in 4-bit on four B200 with attention data parallelism (one attention rank a GPU, the experts spread over
+# all four) on SGLang, priced by the layered core (EXPERIMENTAL, DESIGN_R4 §2): InferenceX's high-throughput deployment.
+kind: Scenario
+name: deepseek-r1-fp4-b200-tp1dp4ep-sglang
+model: deepseek-r1-0528-fp4-v2
+engine: {kind: sglang}
+cluster: {hardware: b200, nodes: 1, gpus_per_node: 8}
+coefficients: [cost-model-primitives, cost-model-collectives, cost-model-host-overheads, cost-model-attention, cost-model-recurrent, cost-model-memory]
+---
+kind: Deployment
+name: deepseek-r1-fp4-b200-tp1dp4ep-sglang
+pricing: {core: layered}
+pools:
+  - role: colocated
+    nodes: 1
+    parallel: {tp: 1, pp: 1, dp: 4, enable_expert_parallel: true}
+    engine: {trust_remote_code: true, disable_radix_cache: true, quantization: modelopt_fp4, attention_backend: trtllm_mla,
+      moe_runner_backend: flashinfer_trtllm, kv_cache_dtype: fp8_e4m3, chunked_prefill_size: 32768, max_prefill_tokens: 16384,
+      max_running_requests: 256, enable_dp_lm_head: true, enable_prefill_delayer: true, schedule_conservativeness: 3.33}

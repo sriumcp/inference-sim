@@ -134,4 +134,9 @@ pools:
     parallel: {tp: 1, pp: 1, dp: 1}
     engine: {max_num_seqs: 1024, max_num_batched_tokens: 8192, max_cudagraph_capture_size: 512, enable_prefix_caching: false, max_model_len: 131072}
 `},
+	// Expert parallelism, inside a tensor-parallel group and across data-parallel ranks, and an older release's layer.
+	{"deepseek-v4-pro-ep", "DeepseekV4ForCausalLM", blackwellDoc("deepseek-v4-pro", 8, 1, true, "")},
+	{"deepseek-v4-pro-dp8", "DeepseekV4ForCausalLM", blackwellDoc("deepseek-v4-pro", 1, 8, true, ", moe_backend: deep_gemm_mega_moe")},
+	{"deepseek-v4-pro-v0.20", "DeepseekV4ForCausalLM", blackwellDoc("deepseek-v4-pro", 8, 1, false, ", vllm_build: deepseek-v4-v0.20")},
+	{"minimax-m2.5-nvfp4-dp2", "MiniMaxM2ForCausalLM", blackwellDoc("minimax-m2.5-nvfp4", 1, 2, true, "")},
 }

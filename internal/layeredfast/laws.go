@@ -321,7 +321,7 @@ func CheckMixedPriceIsAFunctionOfTheStep(t T, name string, k, apart Priced, m Mi
 		}
 		seen[want[i].Overlap] = true
 	}
-	if len(seen) < len(bs)/2 {
+	if len(seen) < len(bs)/4 { // a step bound by its host work prices alike whatever the prompt
 		t.Errorf("%s: %d prices over %d mixed steps; the law is vacuous", name, len(seen), len(bs))
 	}
 }

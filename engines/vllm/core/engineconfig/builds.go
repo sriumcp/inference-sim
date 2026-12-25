@@ -61,8 +61,11 @@ const (
 	// BuildMiniMaxM2v020 is BuildMiniMaxM2v022 with the TRT-LLM experts of v0.20.2 and before, whose monolithic class refuses
 	// MiniMax-M2's routing (_supports_routing_method): vLLM selects the experts itself and packs the selection in torch.
 	BuildMiniMaxM2v020 = "minimax-m2-v0.20"
-	// BuildDeepSeekV4v021 is the pin with that pack for DeepSeek-V4's experts, one Triton kernel from v0.22.0.
+	// BuildDeepSeekV4v021 is the pin with DeepSeek-V4's layer of v0.21.0: that pack for the experts (one Triton kernel from
+	// v0.22.0), and the attention and FFN RMS norms apart from the hyper-connection kernels. BuildDeepSeekV4v020 is v0.20.0's:
+	// also no fused post-and-pre mix, and the attention's input projections one after another.
 	BuildDeepSeekV4v021 = "deepseek-v4-v0.21"
+	BuildDeepSeekV4v020 = "deepseek-v4-v0.20"
 )
 
 var builds = map[string]Build{
@@ -80,6 +83,7 @@ var builds = map[string]Build{
 	BuildMiniMaxM2v022QK:     {Head: "0decac0d96c42b49572498019f0a0e3600f50398"},
 	BuildMiniMaxM2v020:       {Head: "bc150f50299199599673614f80d12a196f377655"},
 	BuildDeepSeekV4v021:      {Head: "ad7125a431e176d4161099480a66f0169609a690"},
+	BuildDeepSeekV4v020:      {Head: "88d34c6409e9fb3c7b8ca0c04756f061d2099eb1"},
 	BuildFlashInfer068:       {Head: "ad7125a431e176d4161099480a66f0169609a690"},
 }
 

@@ -50,15 +50,17 @@ type Config struct {
 	ClipMaxNewTokens   int                 `json:"clip_max_new_tokens"`
 	// InBatchPrefixCheckThreshold and InBatchPrefixDeprioritizeThreshold are the module constants
 	// of schedule_policy.py:106-117@297e54fd.
-	InBatchPrefixCheckThreshold        int    `json:"in_batch_prefix_check_threshold"`
-	InBatchPrefixDeprioritizeThreshold int    `json:"in_batch_prefix_deprioritize_threshold"`
-	EnablePriorityScheduling           bool   `json:"enable_priority_scheduling"`
-	PrefillDecodeInterval              int    `json:"prefill_decode_interval"`
-	PrefillDecodeIntervalMinBs         int    `json:"prefill_decode_interval_min_bs"`
-	Allocator                          string `json:"allocator"`
-	TreeCache                          string `json:"tree_cache"`
-	DisaggregationMode                 string `json:"disaggregation_mode"`
-	EnableOverlap                      bool   `json:"enable_overlap"`
+	InBatchPrefixCheckThreshold        int  `json:"in_batch_prefix_check_threshold"`
+	InBatchPrefixDeprioritizeThreshold int  `json:"in_batch_prefix_deprioritize_threshold"`
+	EnablePriorityScheduling           bool `json:"enable_priority_scheduling"`
+	PrefillDecodeInterval              int  `json:"prefill_decode_interval"`
+	PrefillDecodeIntervalMinBs         int  `json:"prefill_decode_interval_min_bs"`
+	// PrefillDelayerPasses is prefill_delayer_max_delay_passes under enable_prefill_delayer (delayer.go), 0 without it.
+	PrefillDelayerPasses int    `json:"prefill_delayer_passes,omitempty"`
+	Allocator            string `json:"allocator"`
+	TreeCache            string `json:"tree_cache"`
+	DisaggregationMode   string `json:"disaggregation_mode"`
+	EnableOverlap        bool   `json:"enable_overlap"`
 	// DisableOverlapAfterPrefill is SGLANG_DISABLE_OVERLAP_AFTER_PREFILL
 	// (environ.py:770@c4af57ff, default off; it replaces SGLANG_DISABLE_CONSECUTIVE_PREFILL_OVERLAP):
 	// the result of an extend batch is processed before the next batch is formed.
@@ -198,6 +200,10 @@ type Scheduler struct {
 	// prefillDecodeIntervalRemaining is _prefill_decode_interval_remaining (scheduler.py:1354@297e54fd):
 	// the rounds in which prefill is still held back.
 	prefillDecodeIntervalRemaining int
+	// prefillHeld is the prefill delayer's answer for the coming iteration, and maxPrefillBS the largest prefill
+	// batch so far (scheduler.py:1046,3059@v0.5.16).
+	prefillHeld  bool
+	maxPrefillBS int
 
 	// resultQueue is Scheduler.result_queue (scheduler.py:2064@297e54fd): the launched batches
 	// whose results the overlap loop has not processed. At scheduling time it holds at most one.
@@ -771,7 +777,10 @@ func (s *Scheduler) getNewBatchPrefill(running *Batch) (*Batch, *Batch) {
 			break
 		}
 		s.initNextRoundInput(r, true)
-		res := a.addOneReq(r, s.chunkedReq != nil)
+		res := Other // the prefill delayer's refusal (schedule_policy.py:1004-1013@v0.5.16)
+		if !s.prefillHeld {
+			res = a.addOneReq(r, s.chunkedReq != nil)
+		}
 		if res != Continue {
 			if res == NoToken {
 				// Set batch_is_full after making sure there are requests that can be served.
@@ -819,6 +828,7 @@ func (s *Scheduler) getNewBatchPrefill(running *Batch) (*Batch, *Batch) {
 	if s.chunkedReq != nil {
 		s.chunkedReq.InflightMiddleChunks++
 	}
+	s.maxPrefillBS = max(s.maxPrefillBS, len(a.canRunList))
 	nb := &Batch{Reqs: a.canRunList, ChunkedReq: s.chunkedReq}
 	nb.ContainsLastPrefillChunk = s.chunkedReq == nil || len(a.canRunList) != 1
 	nb.PrepareForExtend(s)

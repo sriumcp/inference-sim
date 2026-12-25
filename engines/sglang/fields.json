@@ -20424,7 +20424,8 @@
       "name": "enable_dp_lm_head",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "enable_dp_lm_head"
       },
       "status": "not_modelled",
       "evidence": {
@@ -21186,7 +21187,8 @@
       "name": "enable_prefill_delayer",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "enable_prefill_delayer"
       },
       "status": "not_modelled",
       "evidence": {
@@ -24777,7 +24779,8 @@
       "name": "prefill_delayer_max_delay_passes",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "prefill_delayer_max_delay_passes"
       },
       "status": "not_modelled",
       "evidence": {
@@ -25352,7 +25355,8 @@
       "name": "schedule_conservativeness",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "schedule_conservativeness"
       },
       "status": "not_modelled",
       "evidence": {
