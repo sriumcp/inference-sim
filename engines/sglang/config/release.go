@@ -22,10 +22,21 @@ type Release struct {
 	// NoGemmaFusion: GemmaRMSNorm has no forward_with_allreduce_fusion, so every all-reduce of a model normalized with
 	// it stands apart from the norm (layers/layernorm.py:402@v0.5.9, :584@v0.5.10).
 	NoGemmaFusion bool
+	// SlowMaskedVerify: a speculative verify passes its whole mask to FlashInfer (custom_mask, model_runner's EAGLE verify),
+	// whose kernel for it reads one mask byte a score; FlashInfer 0.6.16 (SGLang v0.5.18) rewrote that kernel.
+	SlowMaskedVerify bool
 }
 
 var releases = map[string]Release{
-	"v0.5.9": {SplitDeltaNet: true, NoGemmaFusion: true},
+	"v0.5.9":  {SplitDeltaNet: true, NoGemmaFusion: true, SlowMaskedVerify: true},
+	"v0.5.10": {SlowMaskedVerify: true},
+	"v0.5.11": {SlowMaskedVerify: true},
+	"v0.5.12": {SlowMaskedVerify: true},
+	"v0.5.13": {SlowMaskedVerify: true},
+	"v0.5.14": {SlowMaskedVerify: true},
+	"v0.5.15": {SlowMaskedVerify: true},
+	"v0.5.16": {SlowMaskedVerify: true},
+	"v0.5.17": {SlowMaskedVerify: true},
 }
 
 // ReleaseOf is the named release's differences.

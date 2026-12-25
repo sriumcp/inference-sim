@@ -99,7 +99,7 @@ func TestEveryAttentionBackendTheEngineSelectsHasALayeredRow(t *testing.T) {
 	}
 	archOf := map[string]string{"9.0": "sm_90a", "10.0": "sm_100a"}
 	_, qs := attentionQueryDomain(t)
-	rows, err := attentionBackends()
+	rows, err := allAttentionRows()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -48,8 +48,12 @@ func fa3GQA(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 }
 
 // flashInferAttention is FlashInfer's paged attention on compute capability 9: fa3GQA's choice for the bf16 query, with an
-// fp8 cache converted as it loads.
+// fp8 cache converted as it loads. A verify under a full custom mask, which FlashAttention 3 does not take, runs the
+// FlashAttention 2 kernel's masked form.
 func flashInferAttention(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
+	if q.Desc.Shape.Flags&motifs.FlagMaskedVerify != 0 {
+		return dispatch.NewKernelChoice(facts.Instance{Kernel: motifs.KernelMaskedVerify}), nil
+	}
 	bf := *q
 	bf.Desc.Shape.In = plan.DtypeBF16
 	c, err := fa3GQA(&bf, env)
