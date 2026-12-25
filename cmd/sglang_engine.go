@@ -24,6 +24,7 @@ import (
 	sim "github.com/inference-sim/inference-sim/sim"
 
 	blissglang "github.com/inference-sim/inference-sim/engines/sglang"
+	sglangconfig "github.com/inference-sim/inference-sim/engines/sglang/config"
 	"github.com/inference-sim/inference-sim/engines/sglang/frontend"
 	sgldispatch "github.com/inference-sim/inference-sim/engines/sglang/kernels/dispatch"
 	sglanglower "github.com/inference-sim/inference-sim/engines/sglang/lower"
@@ -36,6 +37,9 @@ import (
 // file is the host. It opens the scenario's pool through the latency kernel, with SGLang's rules
 // (engines/sglang/rules) and its lowering of the pool (engines/sglang/lower), and hands the engine the
 // kernel and the facts SGLang's resolution reads of the chip and the model.
+
+// sglangBuildKey is the engine block's key that names the SGLang release whose layers a pool runs.
+const sglangBuildKey = sglangconfig.BuildKey
 
 // engineKindSGLang is the SGLang engine kind.
 const engineKindSGLang = "sglang"

@@ -163,3 +163,4 @@ docs/plans/
 
 # experiment step-IR Go test fixtures (synthetic)
 !engines/vllm/vllmengine/expstep/testdata/*.json
+/prcheck
