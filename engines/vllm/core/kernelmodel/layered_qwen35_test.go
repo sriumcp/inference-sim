@@ -11,6 +11,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest/r3"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
@@ -81,6 +82,7 @@ func TestLayeredQwen35RolesMatchTheRound3Ops(t *testing.T) {
 // -1% the floor below which a FULL step would undercount a role. A change that moves either
 // statistic must restate it from the experts role alone.
 func TestLayeredQwen35StepMatchesTheRound3Recipe(t *testing.T) {
+	t.Setenv("BLIS_CATALOG", layeredtest.UniformCatalog(t)) // round 3 took every expert as equally used
 	fx := r3.LoadFile(t, "r3_qwen35_fp8_ep8_fixture.json.gz")
 	m := openEP(t, strings.ReplaceAll(qwen35ScenarioDoc, "TP", "8"))
 	for _, st := range fx.Configs[0].Steps {
