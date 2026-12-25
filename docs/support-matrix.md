@@ -17,6 +17,7 @@ BLIS refuses the cell for lack of a modeled feature; the issue holds it. The cel
 | inference-sim/inference-sim#2344 | the SGLang engine does not lower this architecture, chip or setting |
 | inference-sim/inference-sim#2650 | the SGLang engine does not lower this architecture, chip or setting |
 | inference-sim/inference-sim#2805 | the SGLang engine does not lower this architecture, chip or setting |
+| inference-sim/inference-sim#3178 | the SGLang engine does not lower this architecture, chip or setting |
 
 ## Limits
 
