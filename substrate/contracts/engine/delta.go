@@ -131,7 +131,7 @@ type SteadyDelta struct {
 	Left []string
 	// Lane is the batch's lane (see above), zero for an engine with one. Joined and Left, and the
 	// steady set Count states, are the lane's: the change since the previous non-empty batch of
-	// the same lane. A lane other than zero states no Width above one.
+	// the same lane. A request's acceptance carry is its own, whatever lanes its verifies ran in.
 	Lane int
 	// Width is, for an engine that verifies drafts, the tokens each steady decoder runs: a verify
 	// of 1 + Width-1 drafts. Zero or one is the one-token decode above. Under a Width above one a
@@ -165,8 +165,11 @@ type SteadyTracker struct {
 	index   map[string]int // ID -> position in members
 	width   int            // the members' width (SteadyDelta.Width), one for one-token decoders
 	// lanes are the trackers of the lanes other than zero, each reading its lane's batches as a
-	// tracker of its own reads an engine's.
-	lanes map[int]*SteadyTracker
+	// tracker of its own reads an engine's, but for the drafters' carries, which they share: a
+	// request keeps its carry when it changes lanes. inLane is the lane tracker each pending
+	// batch of drafters was read in.
+	lanes  map[int]*SteadyTracker
+	inLane map[BatchID]*SteadyTracker
 	// drafters is each request's verifies of drafts, listed or steady, and its acceptance carry
 	// (SteadyOutcome) after carried of them: replayed when a result first reads it.
 	drafters map[string]*drafterCarry
@@ -222,22 +225,29 @@ func (t *SteadyTracker) Batch(b Batch) (full Batch, steady []string, err error) 
 	}
 	d := b.Steady
 	if d.Lane != 0 && (len(b.Reqs) > 0 || d.Count > 0) {
-		if d.Lane < 0 || d.Width > 1 {
-			return Batch{}, nil, fmt.Errorf("steady delta: lane %d states width %d", d.Lane, d.Width)
+		if d.Lane < 0 {
+			return Batch{}, nil, fmt.Errorf("steady delta: lane %d", d.Lane)
 		}
 		if t.lanes == nil {
-			t.lanes = map[int]*SteadyTracker{}
+			t.lanes, t.inLane = map[int]*SteadyTracker{}, map[BatchID]*SteadyTracker{}
 		}
 		lt := t.lanes[d.Lane]
 		if lt == nil {
-			lt = &SteadyTracker{}
+			if t.drafters == nil {
+				t.drafters = map[string]*drafterCarry{}
+			}
+			lt = &SteadyTracker{drafters: t.drafters}
 			t.lanes[d.Lane] = lt
 		}
 		d0 := *d
 		d0.Lane = 0
 		b0 := b
 		b0.Steady = &d0
-		return lt.Batch(b0)
+		full, steady, err = lt.Batch(b0)
+		if _, ok := lt.pending[b.ID]; ok {
+			t.inLane[b.ID] = lt
+		}
+		return full, steady, err
 	}
 	if len(b.Reqs) == 0 && d.Count == 0 {
 		// An empty batch: the previous non-empty batch stays the reference.
@@ -351,6 +361,10 @@ func (t *SteadyTracker) Result(steady []string, r Result) (Result, error) {
 // steady or listed (one token plus those accepted). A tracker that reads drafters counts every
 // batch's verifies from Batch, so the batches must be read in order, each before its result.
 func (t *SteadyTracker) ResultWith(id BatchID, steady []string, o Outcome, r Result) (Result, error) {
+	if lt := t.inLane[id]; lt != nil {
+		delete(t.inLane, id)
+		return lt.ResultWith(id, steady, o, r)
+	}
 	p, ok := t.pending[id]
 	delete(t.pending, id)
 	if t.width > 1 {

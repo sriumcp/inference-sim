@@ -131,7 +131,6 @@ func (e *Engine) DeltaReady() bool { return e.DeltaRefusal() == "" }
 
 // The engine's delta refusals (engine.DeltaRefuser), each a fixed sentence.
 const (
-	RefusePipelineSpec   = "vllm: pipeline stages (pp > 1) with speculative decoding: the verifies' lanes are not stated by deltas"
 	RefuseNoStageTotals  = "vllm: pipeline stages (pp > 1) and the cost model splits no step by stage from totals (StageTotalsPricer)"
 	RefuseSpecNotOptedIn = "vllm: speculative decoding and the host does not read steady drafters (SetSpeculativeDeltas)"
 	RefuseNoDraftTotals  = "vllm: speculative decoding and the cost model prices no drafter from width totals (DraftTotalsPricer)"
@@ -149,9 +148,6 @@ var (
 // DeltaRefusal implements engine.DeltaRefuser: why the engine offers no deltas, "" when it does.
 func (e *Engine) DeltaRefusal() string {
 	if e.pp > 1 {
-		if e.specTokens > 0 {
-			return RefusePipelineSpec
-		}
 		if _, ok := e.pricer.(StageTotalsPricer); !ok {
 			return RefuseNoStageTotals
 		}

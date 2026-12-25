@@ -91,7 +91,8 @@ type FastPathReport struct {
 	// Windows are the windows opened; WindowBreaks counts why each ended, by reason.
 	Windows      int64
 	WindowBreaks map[string]int64
-	// Observations are the cluster observations (router scrapes) run in place inside windows.
+	// Observations are the cluster observations (router scrapes, timers and KV-event intakes) run
+	// in place inside windows.
 	Observations int64
 	// Refusals counts the instances that step in full, by reason; Instances all instances.
 	Refusals  map[string]int64
@@ -169,7 +170,7 @@ func (r FastPathReport) WindowShare() float64 {
 // Summary is the report as one line, for standard error.
 func (r FastPathReport) Summary() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "fast path: delta %d/%d steps (%.1f%%), windows cover %d/%d events (%.1f%%), %d scrapes in place",
+	fmt.Fprintf(&b, "fast path: delta %d/%d steps (%.1f%%), windows cover %d/%d events (%.1f%%), %d observations in place",
 		r.DeltaSteps, r.DeltaSteps+r.FullSteps, 100*r.DeltaShare(), r.WindowEvents, r.Events, 100*r.WindowShare(), r.Observations)
 	if len(r.Refusals) > 0 {
 		keys := make([]string, 0, len(r.Refusals))

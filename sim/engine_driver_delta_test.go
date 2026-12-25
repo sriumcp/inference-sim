@@ -40,7 +40,7 @@ func TestEngineDriver_RefusesHalfTheDeltaCapability(t *testing.T) {
 // drafter's verify as one token plus the drafts its own carry accepts. Steady drafters must have
 // run, or the law was not exercised.
 func TestEngineDriver_DeltaEngineRunsAsItsFullForm(t *testing.T) {
-	drafters, laned := 0, 0
+	drafters, laned, lanedDrafters := 0, 0, 0
 	rapid.Check(t, func(rt *rapid.T) {
 		drafts := 0
 		if rapid.Bool().Draw(rt, "speculative") {
@@ -50,12 +50,10 @@ func TestEngineDriver_DeltaEngineRunsAsItsFullForm(t *testing.T) {
 			TokenBudget: rapid.IntRange(1+drafts, 64).Draw(rt, "budget"), InFlight: rapid.IntRange(1, 2).Draw(rt, "inFlight"),
 			StepBaseUs: int64(rapid.IntRange(1, 50).Draw(rt, "base")), StepPerTokenUs: int64(rapid.IntRange(0, 3).Draw(rt, "perToken")),
 			Drafts: drafts}
-		if drafts == 0 {
-			// Pipeline stages: the engine keeps one batch in flight per stage and states its
-			// batches in lanes (SteadyDelta.Lane), each decoder steady against its lane's last.
-			if stages := rapid.SampledFrom([]int{0, 0, 2, 3, 4}).Draw(rt, "stages"); stages > 1 {
-				cfg.Stages, cfg.InFlight = stages, stages
-			}
+		// Pipeline stages: the engine keeps one batch in flight per stage and states its batches in
+		// lanes (SteadyDelta.Lane), each decoder, or drafter, steady against its lane's last.
+		if stages := rapid.SampledFrom([]int{0, 0, 2, 3, 4}).Draw(rt, "stages"); stages > 1 {
+			cfg.Stages, cfg.InFlight = stages, stages
 		}
 		// A horizon inside the run ends it with steady decoders mid-run and batches in flight.
 		horizon := int64(1 << 40)
@@ -128,6 +126,7 @@ func TestEngineDriver_DeltaEngineRunsAsItsFullForm(t *testing.T) {
 		drafters += delta.drafters
 		if cfg.Stages > 1 && dd.delta.multi {
 			laned++
+			lanedDrafters += delta.drafters
 		}
 		if !dd.deltas() || df.deltas() {
 			rt.Fatalf("the driver drove the delta engine by deltas: %v, the full engine: %v", dd.deltas(), df.deltas())
@@ -146,6 +145,9 @@ func TestEngineDriver_DeltaEngineRunsAsItsFullForm(t *testing.T) {
 	}
 	if laned == 0 {
 		t.Fatal("no run stated its batches in lanes: the pipeline half of the law was not exercised")
+	}
+	if lanedDrafters == 0 {
+		t.Fatal("no steady drafter ran under pipeline stages: their product was not exercised")
 	}
 }
 

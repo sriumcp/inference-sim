@@ -554,13 +554,7 @@ func (d *EngineDriver) cover(r *driverReq, lane uint8, from, to int) {
 		// Steady drafters: each verify emits one token plus the drafts its carry accepts, in
 		// verify order (RFC delta-engine-contract, section 5, A4, step 4).
 		for q := from; q < to; q++ {
-			k := 1
-			if w := int(d.delta.widths[q]); w > 1 {
-				var n int
-				r.acceptCarry, n = d.delta.rule.AcceptStep(r.acceptCarry, w-1)
-				k += n
-			}
-			d.decodeStep(r, e0+q-from, k)
+			d.decodeStep(r, e0+q-from, d.steadyTokens(r, q))
 		}
 		return
 	}
@@ -591,9 +585,21 @@ func (d *EngineDriver) cover(r *driverReq, lane uint8, from, to int) {
 	r.emitted += k
 }
 
+// steadyTokens is what r emitted as a steady decoder of delta batch q: one token, and under steady
+// drafters those its carry, stepped here, accepts beside it.
+func (d *EngineDriver) steadyTokens(r *driverReq, q int) int {
+	k := 1
+	if w := int(d.delta.widths[q]); w > 1 {
+		var n int
+		r.acceptCarry, n = d.delta.rule.AcceptStep(r.acceptCarry, w-1)
+		k += n
+	}
+	return k
+}
+
 // coverLane is cover for an engine whose batches rotate through lanes: r's steady steps are the
 // batches of its lane in from..to-1, which are not consecutive, each written as apply writes a
-// one-token decode step.
+// decode step of its tokens.
 func (d *EngineDriver) coverLane(r *driverReq, lane uint8, from, to int) {
 	if d.cfg.ResumeGapFromLastToken && r.resumed {
 		panic(fmt.Sprintf("engine driver: %s resumed as a steady decoder", r.req.ID))
@@ -602,10 +608,7 @@ func (d *EngineDriver) coverLane(r *driverReq, lane uint8, from, to int) {
 		if d.delta.laneOf[q] != lane {
 			continue
 		}
-		if d.delta.widths[q] > 1 {
-			panic(fmt.Sprintf("engine driver: batch %d states steady drafters in lane %d", q, lane))
-		}
-		d.decodeStep(r, d.delta.ends[q], 1)
+		d.decodeStep(r, d.delta.ends[q], d.steadyTokens(r, q))
 	}
 }
 
