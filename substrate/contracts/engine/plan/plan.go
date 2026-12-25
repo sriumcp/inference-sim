@@ -441,7 +441,27 @@ type LoweredLayer struct {
 	// (EXPERIMENTAL, read only by the layered core): framework actions as
 	// counts, each term added where its conditions hold. Today's cost model ignores it.
 	EagerHost []HostTerm
+	// DraftPart is which of a parallel-block drafter's passes a PoolPlan.DraftLayers entry belongs to
+	// (EXPERIMENTAL, read only by the layered core). An autoregressive drafter's entries, which every
+	// pass of its chain runs, state none.
+	DraftPart DraftPart
 }
+
+// DraftPart is one of the passes a parallel-block drafter runs in a step.
+type DraftPart string
+
+// The parts. DraftBlock, the zero value, is the one pass of the block: BlockQueries rows for each
+// drafting request, its head over the Chain rows that sample. DraftContext writes the drafter's keys
+// and values for every token the target scheduled, drafting or not. DraftSequential runs Chain times,
+// one row for each drafting request, each choosing a token from the one before.
+const (
+	DraftBlock      DraftPart = ""
+	DraftContext    DraftPart = "context"
+	DraftSequential DraftPart = "sequential"
+)
+
+// Valid reports whether p is a stated part.
+func (p DraftPart) Valid() bool { return p == DraftBlock || p == DraftContext || p == DraftSequential }
 
 // HostTerm is a count of host actions an eager step runs, and when it runs them (EXPERIMENTAL,
 // DESIGN_R4 Layer 6): at padded tokens from MinTokens to MaxTokens (0: unbounded), only with
@@ -688,10 +708,30 @@ const (
 	// PassRequestsAll: the head and the later passes run for every request of the step, a
 	// request still in the middle of its prompt included.
 	PassRequestsAll PassRequests = "all"
+	// PassRequestsVerifying: they run for the requests that had completed their prompt before this
+	// step, whose drafts it verifies. An engine that drafts and verifies in one step, and never in
+	// a prefill, states it.
+	PassRequestsVerifying PassRequests = "verifying"
 )
 
 // Valid reports whether r is a stated word.
-func (r PassRequests) Valid() bool { return r == PassRequestsSampling || r == PassRequestsAll }
+func (r PassRequests) Valid() bool {
+	return r == PassRequestsSampling || r == PassRequestsAll || r == PassRequestsVerifying
+}
+
+// Drafts reports whether the head and the later passes run for a request that had computed tokens
+// before the step, schedules more in it and has a prompt of prompt tokens (0: not stated, so past it).
+func (r PassRequests) Drafts(computed, scheduled, prompt int) bool {
+	switch {
+	case computed+scheduled <= 0:
+		return false
+	case r == PassRequestsAll || prompt <= 0:
+		return true
+	case r == PassRequestsVerifying:
+		return computed >= prompt
+	}
+	return computed+scheduled >= prompt
+}
 
 // Enabled reports whether any speculation is configured.
 func (d DraftPolicy) Enabled() bool { return d.Chain > 0 || d.TreeTopK > 0 || d.TreeSteps > 0 }

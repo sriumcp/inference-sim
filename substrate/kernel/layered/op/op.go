@@ -61,6 +61,15 @@ type Counts struct {
 	Pass, Microbatch, Microbatches int
 }
 
+// The passes (Counts.Pass) of a drafter that drafts a block in parallel (plan.DraftPolicy.BlockQueries):
+// PassContext runs its plan.DraftContext entries over the target's scheduled tokens, PassBlock its
+// block's, and PassSequential its plan.DraftSequential ones, Chain times.
+const (
+	PassContext = 1 + iota
+	PassBlock
+	PassSequential
+)
+
 // Shape is the step as a context operator (attention) sees it: its counts, the decode
 // classifier, and the contexts as exact totals. Decodes holds the batch's steady decoders and
 // every listed one-token decode, folded in by the core, so a decoder prices the same listed or

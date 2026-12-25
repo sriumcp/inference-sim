@@ -160,6 +160,19 @@ func TestAParallelBlockDrafterProposesForTheRequestsTheEngineStates(t *testing.T
 		t.Errorf("a chunk mid-prompt beside a decode: %.9g s proposing for every request, %.9g s for the sampling ones; "+
 			"the chunk's query pass must be charged", all, sampling)
 	}
+	// An engine that drafts in the step that verifies runs no query pass for a prompt's last chunk either
+	// (SGLang's DSpark, dspark_worker_v2.py:812-860@c4af57ff), whose context stack is still charged.
+	last := kernel.ReqShape{Scheduled: 2048, Computed: 6144, PromptLen: 8192}
+	if s, v := price(plan.PassRequestsSampling, last), price(plan.PassRequestsVerifying, last); s <= v {
+		t.Errorf("a prompt's last chunk: %.9g s proposing for the sampling requests, %.9g s for the verifying ones", s, v)
+	}
+	if s, v := price(plan.PassRequestsSampling, chunk), price(plan.PassRequestsVerifying, chunk); s != v {
+		t.Errorf("a chunk mid-prompt: %.9g s and %.9g s; neither proposes for it", s, v)
+	}
+	verify := kernel.ReqShape{Scheduled: 8, Computed: 4200, PromptLen: 4096}
+	if s, v := price(plan.PassRequestsSampling, verify, verify), price(plan.PassRequestsVerifying, verify, verify); s != v {
+		t.Errorf("two verifies: %.9g s and %.9g s; both propose for them", s, v)
+	}
 	if all, sampling := price(plan.PassRequestsAll, decode, decode), price(plan.PassRequestsSampling, decode, decode); all != sampling {
 		t.Errorf("two decodes: %.9g s proposing for every request, %.9g s for the sampling ones; they must match", all, sampling)
 	}

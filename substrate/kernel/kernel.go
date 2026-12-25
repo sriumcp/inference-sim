@@ -126,10 +126,8 @@ type Kernel struct {
 	statedFirstPassRows plan.FirstPassRows
 	statedPassRequests  plan.PassRequests
 	// draftFirstPass is a drafter whose first pass the engine says runs over every token the
-	// target scheduled, and is charged so; draftAllRequests one whose head and later passes the
-	// engine says run for every request, a request mid-prompt included (liftDraftPasses).
-	draftFirstPass   bool
-	draftAllRequests bool
+	// target scheduled, and is charged so (liftDraftPasses).
+	draftFirstPass bool
 	// adaptive is adaptive verification's resolved state, nil when the engine does not enable
 	// it (adaptive.go).
 	adaptive *adaptiveVerify
