@@ -294,19 +294,21 @@ func (f *deepseekForward) layer(i int, kind *model.LayerKind) error {
 	}
 	if sparse {
 		wq, ix := gemm("index_wq_b"), nodeOf(kind, model.Op("Attention"), "block_index_scores")
-		if wq == nil || ix == nil || att.IndexTopK <= 0 {
+		if (wq == nil) != (ix == nil) || att.IndexTopK <= 0 {
 			return fmt.Errorf("layer 6 (engine lowering): layer kind %q lacks its indexer", kind.ID)
 		}
-		r, format, err := f.linear(wq)
-		if err != nil {
-			return err
-		}
-		if wq.WeightDType == model.DTypeBF16 || format == nvfp4Format { // the indexer is outside the checkpoint's 4-bit layers
-			r, format = rowDeepGEMM, bf16Format
-		}
-		index := f.entry(i, plan.RoleDSAIndexer, r, plan.PrimitiveShape{Heads: ix.NumQHeads, HeadDim: ix.HeadDim, KVHeads: ix.CompressRatio, M: att.IndexTopK, N: ql, K: f.H, Format: format}, false)
-		if f.rel.SplitIndexScale {
-			index.Shape.Window = 1
+		if ix != nil { // a layer without an indexer reads the rows the last one chose (skip_topk, models/deepseek_v2.py)
+			r, format, err := f.linear(wq)
+			if err != nil {
+				return err
+			}
+			if wq.WeightDType == model.DTypeBF16 || format == nvfp4Format { // the indexer is outside the checkpoint's 4-bit layers
+				r, format = rowDeepGEMM, bf16Format
+			}
+			index := f.entry(i, plan.RoleDSAIndexer, r, plan.PrimitiveShape{Heads: ix.NumQHeads, HeadDim: ix.HeadDim, KVHeads: ix.CompressRatio, M: att.IndexTopK, N: ql, K: f.H, Format: format}, false)
+			if f.rel.SplitIndexScale {
+				index.Shape.Window = 1
+			}
 		}
 		role, attn.Window = plan.RoleDSAAttention, att.IndexTopK
 		if f.neverWhole {

@@ -12,7 +12,12 @@ import (
 // glmBlackwell prices GLM-5 at tp 8 on B200 under the engine settings eng.
 func glmBlackwell(t *testing.T, eng string) func(kernel.Batch) float64 {
 	t.Helper()
-	doc := strings.Replace(sglDoc("glm-5", 8, "trust_remote_code: true, attention_backend: dsa, moe_runner_backend: flashinfer_trtllm, "+
+	return sparseOnBlackwell(t, "glm-5", eng)
+}
+
+func sparseOnBlackwell(t *testing.T, model, eng string) func(kernel.Batch) float64 {
+	t.Helper()
+	doc := strings.Replace(sglDoc(model, 8, "trust_remote_code: true, attention_backend: dsa, moe_runner_backend: flashinfer_trtllm, "+
 		"mem_fraction_static: 0.85, chunked_prefill_size: 32768, "+eng), "h200", "b200", 1)
 	l, err := sglangLayeredOfDoc(doc)
 	if err != nil {
@@ -71,5 +76,21 @@ func TestSGLangGLMSplitSparseBackendsOnBlackwell(t *testing.T) {
 			t.Errorf("%d decodes cost %v s, fewer cost %v", b, d, last)
 		}
 		last = d
+	}
+}
+
+// GIVEN GLM-5.2, of whose layers three in four read the cache rows an earlier layer chose, beside GLM-5, where each layer
+// chooses its own
+// WHEN both decode over a long context, where the choice is what grows
+// THEN the shared choice saves time, and a longer context adds less to it.
+func TestSGLangSharedSparseIndexIsCheaper(t *testing.T) {
+	const eng = "kv_cache_dtype: fp8_e4m3, dsa_prefill_backend: trtllm, dsa_decode_backend: trtllm, cuda_graph_backend_prefill: disabled"
+	own, shared := sparseOnBlackwell(t, "glm-5", eng), sparseOnBlackwell(t, "glm-5.2-fp8", eng)
+	short, long := decodeBatch(32, 4096), decodeBatch(32, 131072)
+	if own(long) <= shared(long) {
+		t.Errorf("a decode at 131072 tokens: %v s with shared choices, %v with a choice a layer", shared(long), own(long))
+	}
+	if a, b := own(long)-own(short), shared(long)-shared(short); a <= b {
+		t.Errorf("a longer context adds %v s with shared choices and %v with a choice a layer", b, a)
 	}
 }
