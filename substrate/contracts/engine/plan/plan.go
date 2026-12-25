@@ -438,7 +438,7 @@ type LoweredLayer struct {
 	Stream          int
 	StreamMaxTokens int
 	// EagerHost is the host work the entry's Python runs where the step is not one CUDA graph
-	// (EXPERIMENTAL, read only by the layered core's eager_host role): framework actions as
+	// (EXPERIMENTAL, read only by the layered core): framework actions as
 	// counts, each term added where its conditions hold. Today's cost model ignores it.
 	EagerHost []HostTerm
 }
