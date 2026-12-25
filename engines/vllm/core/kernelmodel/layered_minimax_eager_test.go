@@ -38,9 +38,9 @@ func TestMiniMaxEagerStepPaysTheCustomOpsPython(t *testing.T) {
 					layers++
 				case plan.RoleEagerHost:
 					eager++
-					if len(l.EagerHost) != 2 || l.EagerHost[0].Count != tc.base || l.EagerHost[0].MinTokens != 513 ||
-						l.EagerHost[1].MinTokens != 2049 {
-						t.Fatalf("layer %d's eager terms %+v", l.Layer, l.EagerHost)
+					if len(l.EagerHostTerms()) != 2 || l.EagerHostTerms()[0].Count != tc.base || l.EagerHostTerms()[0].MinTokens != 513 ||
+						l.EagerHostTerms()[1].MinTokens != 2049 {
+						t.Fatalf("layer %d's eager terms %+v", l.Layer, l.EagerHostTerms())
 					}
 				}
 			}

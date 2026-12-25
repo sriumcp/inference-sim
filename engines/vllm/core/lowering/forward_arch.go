@@ -314,7 +314,7 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		// the capture ceiling); csa's eager-host role prices the counts on the step's host channel.
 		entry(i, plan.RoleEagerHost, rowTritonEW, plan.PrimitiveShape{}, false, true)
 		if l := f.last(); l != nil {
-			l.EagerHost = minimaxEagerHost(f.ep > 1, f.eagerMin)
+			l.EagerHost = new(minimaxEagerHost(f.ep > 1, f.eagerMin))
 		}
 	}
 	return nil

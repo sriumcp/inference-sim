@@ -48,7 +48,7 @@ func eagerHost(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.P
 // eagerCount is the sum of l's EagerHost terms that hold at padded tokens t and geometry g.
 func eagerCount(l *plan.LoweredLayer, t int64, g Geometry) plan.HostCount {
 	var n plan.HostCount
-	for _, h := range l.EagerHost {
+	for _, h := range l.EagerHostTerms() {
 		switch {
 		case h.MinTokens > 0 && t < int64(h.MinTokens), h.MaxTokens > 0 && t > int64(h.MaxTokens),
 			h.Prefill && g.Bp == 0, h.Decode && g.Bd == 0:
@@ -73,7 +73,7 @@ func eagerKey(o *forward.Lowerer, _ *plan.LoweredLayer, s *op.Shape) (op.Context
 func eagerClass(l *plan.LoweredLayer) int {
 	eagerMu.Lock()
 	defer eagerMu.Unlock()
-	k := fmt.Sprint(l.Shape, l.EagerHost)
+	k := fmt.Sprint(l.Shape, l.EagerHostTerms())
 	c, ok := eagerClasses[k]
 	if !ok {
 		c = len(eagerClasses)

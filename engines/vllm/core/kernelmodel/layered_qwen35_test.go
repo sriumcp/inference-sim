@@ -191,8 +191,8 @@ func TestLayeredQwen35LowersTheGatedDeltaNetLayers(t *testing.T) {
 				if !c.eager {
 					want = 513
 				}
-				if len(l.EagerHost) != 1 || l.EagerHost[0].MinTokens != want {
-					t.Errorf("eager %v: eager host terms %+v, want one from %d tokens", c.eager, l.EagerHost, want)
+				if len(l.EagerHostTerms()) != 1 || l.EagerHostTerms()[0].MinTokens != want {
+					t.Errorf("eager %v: eager host terms %+v, want one from %d tokens", c.eager, l.EagerHostTerms(), want)
 				}
 			}
 		}

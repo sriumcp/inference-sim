@@ -12,7 +12,7 @@ import (
 // THEN a term counts exactly where its condition holds, and a per-chunk term once per started chunk.
 func TestEagerHostTermsCountWhereTheirConditionsHold(t *testing.T) {
 	ops := func(n float64) plan.HostCount { return plan.HostCount{Ops: n} }
-	l := &plan.LoweredLayer{EagerHost: []plan.HostTerm{
+	l := &plan.LoweredLayer{EagerHost: &[]plan.HostTerm{
 		{Count: ops(1)},
 		{Count: ops(10), MaxTokens: 16},
 		{Count: ops(100), MinTokens: 17},

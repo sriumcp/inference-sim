@@ -65,12 +65,12 @@ func TestMiniMaxM3PrefillPaysItsOwnAttentionPython(t *testing.T) {
 							continue
 						}
 						var terms []plan.HostTerm
-						for _, h := range l.EagerHost {
+						for _, h := range l.EagerHostTerms() {
 							if keep(h) {
 								terms = append(terms, h)
 							}
 						}
-						l.EagerHost = terms
+						l.EagerHost = &terms
 					}
 					core, err := p.layered.core(&q)
 					if err != nil {
@@ -117,7 +117,7 @@ func TestMiniMaxM3GraphDecodeRunsNoAttentionPython(t *testing.T) {
 	q.HostActions.EagerAttention = plan.HostCount{}
 	for i := range q.Forward {
 		if q.Forward[i].Role == plan.RoleBlockSparseAttention {
-			q.Forward[i].EagerHost = []plan.HostTerm{{Count: plan.HostCount{Ops: 1000}}}
+			q.Forward[i].EagerHost = &[]plan.HostTerm{{Count: plan.HostCount{Ops: 1000}}}
 		}
 	}
 	with, err := m.layered.core(&p)

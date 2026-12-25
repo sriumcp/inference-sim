@@ -99,7 +99,7 @@ func dsv4Drafter(f *forwardBuilder, p *plan.PoolPlan, g *model.Graph) error {
 	f.join()
 	d.entry(0, plan.RoleEagerHost, rowTritonEW, plan.PrimitiveShape{Window: csaOwnLaunches}, false, true)
 	if l := f.last(); l != nil {
-		l.EagerHost = d.host(f.eng.VLLMBuild == engineconfig.BuildDeepSeekV4v020, f.eng.VLLMBuild == engineconfig.BuildDeepSeekV4v021, tp)
+		l.EagerHost = new(d.host(f.eng.VLLMBuild == engineconfig.BuildDeepSeekV4v020, f.eng.VLLMBuild == engineconfig.BuildDeepSeekV4v021, tp))
 	}
 	// compute_logits and the greedy token: outside the graphs, over the sampled rows.
 	d.entry(0, plan.RoleHyperHead, rowTileLang, plan.PrimitiveShape{N: H, K: hc, M: csaHeadSampled}, false, true)

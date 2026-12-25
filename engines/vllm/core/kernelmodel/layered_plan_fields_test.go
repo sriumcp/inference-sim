@@ -24,7 +24,7 @@ func clonePlan(p *plan.PoolPlan) *plan.PoolPlan {
 	q := *p
 	q.Forward = append([]plan.LoweredLayer(nil), p.Forward...)
 	for i := range q.Forward {
-		q.Forward[i].EagerHost = append([]plan.HostTerm(nil), q.Forward[i].EagerHost...)
+		q.Forward[i].EagerHost = new(append([]plan.HostTerm(nil), q.Forward[i].EagerHostTerms()...))
 	}
 	q.ForwardRows = append([]plan.KernelImpl(nil), p.ForwardRows...)
 	return &q
@@ -338,8 +338,8 @@ func TestEachEagerHostTermFieldMovesTheLayeredPrice(t *testing.T) {
 	terms := func(f func(h *plan.HostTerm)) func(p *plan.PoolPlan) {
 		return func(p *plan.PoolPlan) {
 			eachEntry(p, plan.RoleEagerHost, func(l *plan.LoweredLayer) {
-				for i := range l.EagerHost {
-					f(&l.EagerHost[i])
+				for i := range l.EagerHostTerms() {
+					f(&l.EagerHostTerms()[i])
 				}
 			})
 		}
@@ -379,7 +379,7 @@ func TestEachEagerHostTermFieldMovesTheLayeredPrice(t *testing.T) {
 	var chunked bool
 	low := m.Lowered()
 	for _, l := range low.Plan.Forward {
-		for _, h := range l.EagerHost {
+		for _, h := range l.EagerHostTerms() {
 			chunked = chunked || h.PerChunk > 1
 		}
 	}

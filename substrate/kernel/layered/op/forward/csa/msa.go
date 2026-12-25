@@ -43,8 +43,8 @@ func blockSparse(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op
 			return dst, err
 		}
 		e := o.Plan.HostActions.EagerAttention
-		if len(l.EagerHost) > 0 {
-			for _, t := range l.EagerHost {
+		if len(l.EagerHostTerms()) > 0 {
+			for _, t := range l.EagerHostTerms() {
 				if t.MinTokens != 0 || t.MaxTokens != 0 { // blockSparseKey does not hold the step's padded tokens
 					return dst, fmt.Errorf("layer 5 (operators): block-sparse attention entry (layer %d): a host term bounded by tokens", l.Layer)
 				}

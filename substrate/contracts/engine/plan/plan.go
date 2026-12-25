@@ -440,7 +440,8 @@ type LoweredLayer struct {
 	// EagerHost is the host work the entry's Python runs where the step is not one CUDA graph
 	// (EXPERIMENTAL, read only by the layered core): framework actions as
 	// counts, each term added where its conditions hold. Today's cost model ignores it.
-	EagerHost []HostTerm
+	// A pointer, so that LoweredLayer stays comparable; read it with EagerHostTerms.
+	EagerHost *[]HostTerm
 	// DraftPart is which of a parallel-block drafter's passes a PoolPlan.DraftLayers entry belongs to
 	// (EXPERIMENTAL, read only by the layered core). An autoregressive drafter's entries, which every
 	// pass of its chain runs, state none.
@@ -451,6 +452,14 @@ type LoweredLayer struct {
 	// whole. Their zero values are every step and every row. Only an entry priced by token counts states them.
 	When  StepWhen
 	Ranks int
+}
+
+// EagerHostTerms is EagerHost's terms, none where the entry states none.
+func (l *LoweredLayer) EagerHostTerms() []HostTerm {
+	if l.EagerHost == nil {
+		return nil
+	}
+	return *l.EagerHost
 }
 
 // StepWhen names the steps that run an entry: those with prompt tokens (Prompt), those with none
