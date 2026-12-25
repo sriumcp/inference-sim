@@ -8,6 +8,9 @@ import (
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
 )
 
 const draftScenarioDoc = `kind: Scenario
@@ -182,5 +185,68 @@ func TestKimiExpertsAcrossRanksRunTheGroupsTokens(t *testing.T) {
 	}, prefills(1, 4096))[0]
 	if with := mustPrice(t, m, nil, prefills(1, 4096))[0]; with <= without {
 		t.Errorf("the dispatch of the whole hidden states costs %g s, of half %g", with, without)
+	}
+}
+
+// GIVEN Kimi-K2.5 on Blackwell, int4 and NVFP4, its experts cut across the ranks of one tensor-parallel group
+// WHEN its layers are lowered to kernels, inside a graph of either kind
+// THEN the experts are one FlashInfer call a layer, which routes the tokens itself: no top-k of vLLM's runs and nothing packs its choice.
+func TestKimiOnFlashInferRoutesInsideTheExpertsCall(t *testing.T) {
+	for _, name := range []string{"kimi-k2.5", "kimi-k2.5-nvfp4"} {
+		m := openDSV4(t, strings.Replace(draftDoc(name, "b200", tp8, ""), ", kv_cache_dtype: fp8", "", 1))
+		low := m.Lowered()
+		ls, err := layers(&low.Plan)
+		if err != nil {
+			t.Fatal(err)
+		}
+		o := ls.Ops.(*forward.Lowerer)
+		for _, launch := range []plan.Launch{plan.LaunchGraph, plan.LaunchPiecewise} {
+			calls, c := 0, op.Counts{Tokens: 1024, Requests: 8, Padded: 1024, Launch: launch}
+			for i := range low.Plan.Forward {
+				l := &low.Plan.Forward[i]
+				if l.Role != plan.RoleExperts {
+					continue
+				}
+				calls++
+				problems, err := o.Counts(l, &c, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(problems) != 1 || problems[0].Desc.Kind != dispatch.ProblemGroupedGEMM {
+					t.Fatalf("%s, layer %d: the experts launch %+v", name, l.Layer, problems)
+				}
+			}
+			if calls == 0 {
+				t.Errorf("%s: no experts were lowered", name)
+			}
+		}
+	}
+}
+
+// GIVEN DeepSeek-V4-Pro servers of each release on Blackwell that differ in one setting: graphs for decode steps alone, or
+// piecewise graphs too, which reach 2,048 tokens
+// WHEN a step that mixes a decode with a short prompt is priced, and one whose prompt chunk is past the graphs' reach
+// THEN in the short one the layers' Python costs time with piecewise graphs, the attention op's, but under a fifth of what it
+// costs without them; the long one runs that Python on both servers and costs the same.
+func TestDSV4PaysInPiecewiseGraphsForTheAttentionOpAlone(t *testing.T) {
+	for _, build := range []string{"", ", vllm_build: deepseek-v4-v0.21", ", vllm_build: deepseek-v4-v0.20"} {
+		open := func(mode string) *Model {
+			return openDSV4(t, draftDoc("deepseek-v4-pro", "b200", tp8, build+", compilation_config: {cudagraph_mode: "+mode+"}"))
+		}
+		eager, pieces := open("FULL_DECODE_ONLY"), open("FULL_AND_PIECEWISE")
+		short, long := append(listedVerifies(1, 1, 2000), prefills(1, 32)...), prefills(1, 4096)
+		a, b := mustPrice(t, eager, nil, short, long), mustPrice(t, pieces, nil, short, long)
+		// python is what the layers' Python adds to the short step.
+		python := func(m *Model, with float64) float64 {
+			return with - mustPrice(t, m, func(p *plan.PoolPlan) {
+				eachEntry(p, plan.RoleEagerHost, func(l *plan.LoweredLayer) { l.EagerHost = nil })
+			}, short)[0]
+		}
+		if whole, op := python(eager, a[0]), python(pieces, b[0]); op <= 0 || op >= whole/5 {
+			t.Errorf("%q: the layers' Python adds %g s to a short mixed step without piecewise graphs and %g with them", build, whole, op)
+		}
+		if d := b[1]/a[1] - 1; d < -1e-9 || d > 1e-9 {
+			t.Errorf("%q: a chunk past the graphs costs %g s on one server and %g on the other", build, a[1], b[1])
+		}
 	}
 }

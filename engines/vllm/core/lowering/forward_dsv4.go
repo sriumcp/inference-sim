@@ -177,8 +177,8 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 	}
 	entry(i, plan.RoleHyperConn, rowTileLang, plan.PrimitiveShape{N: H, K: hc, M: dsv4SinkhornIters, Heads: first, Window: normFused}, false, false)
 	f.join()
-	// The input GEMMs. Up to v0.21 the attention op holds them; from v0.22 it starts at wq_b.
-	if v20 || v21 {
+	// The input GEMMs. The attention op holds them at v0.21, starts at the q/kv RMSNorm at v0.20 and at wq_b from v0.22.
+	if v21 {
 		draft.attention(true)
 	}
 	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: wqa.N, K: H, Format: fp8}, false, false)
@@ -196,6 +196,9 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 		}
 	}
 	// The fused q/kv RMSNorm (Triton).
+	if v20 {
+		draft.attention(true)
+	}
 	qkv := wqa.N
 	entry(i, plan.RoleTokenStream, rowTritonEW, plan.PrimitiveShape{N: qkv, K: qkv * 2, M: qkv * 2, Heads: 5}, false, false)
 	f.join()
@@ -309,9 +312,6 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 					"group are lowered on FlashInfer's TRT-LLM kernels only")
 			}
 			moeShape.Heads |= routerSigmoidBias // op/forward/experts OwnTokens
-			if draft != nil {
-				moeShape.Heads |= passLoad
-			}
 		}
 		entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: mxfp4Format,
 			Heads: moeShape.Heads, HeadDim: moeShape.HeadDim, KVHeads: f.ep}, false, false)
@@ -334,7 +334,7 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 	// it (dsv4EagerHost); it has no launch, so it joins no region's device time.
 	entry(i, plan.RoleEagerHost, rowTritonEW, plan.PrimitiveShape{}, false, true)
 	if l := f.last(); l != nil {
-		l.EagerHost = dsv4EagerHost(c4, i == 0, across, normFused == 0)
+		l.EagerHost = dsv4EagerHost(c4, i == 0, across, v20, v21, f.eagerMin)
 	}
 	if i == 0 {
 		// Once a step (nvidia/model.py:1061-1130): the hc stream's expansion and head; the attention
@@ -357,9 +357,6 @@ func (f *forwardBuilder) pairedRows() int {
 	}
 	return csaPairedRows
 }
-
-// passLoad is op/forward/experts PassLoad.
-const passLoad = 16
 
 // csaPairedRows is op/forward/csa PairedRows.
 const csaPairedRows = 2
@@ -438,8 +435,11 @@ const (
 
 // dsv4EagerHost is one DeepSeek-V4 layer's eager host terms (round 3's n_mhc, n_in_gemms, N_QKV,
 // n_attn_impl, n_mla, N_OPROJ, the two all-reduces and n_moe; with first the step's model-level
-// work around the layers).
-func dsv4EagerHost(c4, first, dpEP, norms bool) []plan.HostTerm {
+// work around the layers). Where non-uniform steps have piecewise graphs, a step below eagerMin padded tokens (the capture
+// ceiling + 1; 0 without such graphs) runs in Python only what the attention op holds and replays the rest: attention_impl
+// (attention.py@v0.25.0, @eager_break_during_capture; layers/deepseek_v4_attention.py@v0.20.0 and @v0.21.0, the
+// deepseek_v4_attention op the graph is split at), with the q/kv RMSNorm up to v0.21 and the input GEMMs at v0.21 alone.
+func dsv4EagerHost(c4, first, dpEP, v20, v21 bool, eagerMin int) []plan.HostTerm {
 	b := func(c plan.HostCount) plan.HostCount {
 		if c4 {
 			return c
@@ -450,42 +450,54 @@ func dsv4EagerHost(c4, first, dpEP, norms bool) []plan.HostTerm {
 	if c4 {
 		nAux = 3
 	}
-	mhc := ehSum(ehCop, ehV(19), plan.HostCount{Frames: 3}, ehTL) // custom op, 19 views/shape reads/allocs, 3 frames, big fuse
-	cmp := ehSum(ehMod, ehV(5), ehTri, ehV(6), ehTri, ehV(5))     // one compressor call
-	always := ehSum(mhc, mhc, ehMod,                              // mhc_attn (with the decoder-layer module call) and mhc_ffn
-		ehMod, ehV(2), ehCop, ehV(8), ehLin, ehV(2), b(ehSum(ehMod, ehV(5))), // attention input GEMMs
-		ehV(9), ehTri, // fused q/kv RMSNorm
+	mhc := ehSum(ehCop, ehV(19), plan.HostCount{Frames: 3}, ehTL)  // custom op, 19 views/shape reads/allocs, 3 frames, big fuse
+	cmp := ehSum(ehMod, ehV(5), ehTri, ehV(6), ehTri, ehV(5))      // one compressor call
+	gemms := ehSum(ehV(8), ehLin, ehV(2), b(ehSum(ehMod, ehV(5)))) // attention input GEMMs
+	norm := ehSum(ehV(9), ehTri)                                   // fused q/kv RMSNorm
+	attention := ehSum(
 		ehV(3), ehLin, ehV(14), cmp, ehV(1), b(ehSum(ehMod, ehLin, ehV(1), cmp, ehV(4), ehTri, ehMod, ehV(1), ehCop, ehV(13))), // attention_impl
-		ehMod, ehV(2), // sparse MLA module
+		ehMod, ehV(2)) // sparse MLA module
+	rest := ehSum(mhc, mhc, ehMod, // mhc_attn (with the decoder-layer module call) and mhc_ffn
+		ehMod, ehV(2), ehCop,
 		ehV(6), ehTri, ehV(1), ehCop, ehDG, ehV(1), ehLin, // o_proj
 		ehMod, ehV(1), ehMod, ehV(2), ehMoE, ehMod, ehLin, ehLin, ehMod, ehV(7)) // MoE
+	gemmStreams := eagerMin // the fewest tokens at which the input GEMMs' streams are opened in Python
+	switch {
+	case v21:
+		attention, gemmStreams = ehSum(attention, gemms, norm), 0
+	case v20:
+		attention, rest = attention.Add(norm), rest.Add(gemms)
+	default:
+		rest = ehSum(rest, gemms, norm)
+	}
 	if dpEP {
 		// At tensor-parallel size 1 neither all-reduce runs (tensor_model_parallel_all_reduce returns its
 		// input for a group of one, distributed/communication_op.py); the naive dispatch and combine are
 		// four pynccl collectives, round 3's EAGER_COUNTS dp (step/shared.py: 44 binds + 72 frames,
 		// all2all.py:85-137).
-		always = ehSum(always, ehDP)
+		rest = ehSum(rest, ehDP)
 	} else {
-		always = ehSum(always, ehAR, ehAR)
+		rest = ehSum(rest, ehAR, ehAR)
 	}
-	if norms {
-		always = ehSum(always, ehNorm, ehNorm) // attn_norm and ffn_norm, up to v0.21
+	if v20 || v21 {
+		rest = ehSum(rest, ehNorm, ehNorm) // attn_norm and ffn_norm, up to v0.21
 	}
 	perChunk := ehSum(ehV(5), ehTri, ehV(4), ehV(5), ehTri, ehV(4), ehV(4), ehV(6), ehTri, ehV(8))
 	t := []plan.HostTerm{
-		{Count: always},
-		{Count: ehSum(ehTL, ehTL), MaxTokens: dsv4MHCMaxFused},                             // mhc_fused_tilelang, twice
-		{Count: ehSum(ehTL, ehTL, ehDG, ehTL, ehTL, ehDG), MinTokens: dsv4MHCMaxFused + 1}, // post + prenorm GEMM, twice
-		{Count: ehV(1 + 8*nAux), MaxTokens: dsv4GemmStreamMax},                             // the input GEMMs' aux streams
-		{Count: ehV(8), MaxTokens: dsv4SharedStreamMax},                                    // the shared expert's aux stream
-		{Count: b(ehV(27)), Prefill: true},                                                 // the indexer's prefill rows
-		{Count: b(ehV(19)), Decode: true},                                                  // the indexer's decode rows
-		{Count: ehV(12), Prefill: true},                                                    // sparse MLA prefill
-		{Count: perChunk, Prefill: true, PerChunk: dsv4ChunkReqs},                          // per prefill chunk
-		{Count: ehSum(ehV(4), b(ehSum(ehV(3), ehTri, ehV(3))), ehV(8)), Decode: true},      // sparse MLA decode
+		{Count: attention},
+		{Count: rest, MinTokens: eagerMin},
+		{Count: ehSum(ehTL, ehTL), MinTokens: eagerMin, MaxTokens: dsv4MHCMaxFused},                     // mhc_fused_tilelang, twice
+		{Count: ehSum(ehTL, ehTL, ehDG, ehTL, ehTL, ehDG), MinTokens: max(eagerMin, dsv4MHCMaxFused+1)}, // post + prenorm GEMM, twice
+		{Count: ehV(1 + 8*nAux), MinTokens: gemmStreams, MaxTokens: dsv4GemmStreamMax},                  // the input GEMMs' aux streams
+		{Count: ehV(8), MinTokens: eagerMin, MaxTokens: dsv4SharedStreamMax},                            // the shared expert's aux stream
+		{Count: b(ehV(27)), Prefill: true},                                                              // the indexer's prefill rows
+		{Count: b(ehV(19)), Decode: true},                                                               // the indexer's decode rows
+		{Count: ehV(12), Prefill: true},                                                                 // sparse MLA prefill
+		{Count: perChunk, Prefill: true, PerChunk: dsv4ChunkReqs},                                       // per prefill chunk
+		{Count: ehSum(ehV(4), b(ehSum(ehV(3), ehTri, ehV(3))), ehV(8)), Decode: true},                   // sparse MLA decode
 	}
 	if first {
-		t = append(t, plan.HostTerm{Count: ehSum(ehMod, ehMod, ehV(6), ehAR, ehV(2), ehCop, ehV(5), ehTL, ehV(12), ehNorm)})
+		t = append(t, plan.HostTerm{Count: ehSum(ehMod, ehMod, ehV(6), ehAR, ehV(2), ehCop, ehV(5), ehTL, ehV(12), ehNorm), MinTokens: eagerMin})
 	}
 	return t
 }

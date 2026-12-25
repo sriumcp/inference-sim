@@ -99,7 +99,7 @@ func dsv4Drafter(f *forwardBuilder, p *plan.PoolPlan, g *model.Graph) error {
 	f.join()
 	d.entry(0, plan.RoleEagerHost, rowTritonEW, plan.PrimitiveShape{Window: csaOwnLaunches}, false, true)
 	if l := f.last(); l != nil {
-		l.EagerHost = d.host(old, f.eng.VLLMBuild == engineconfig.BuildDeepSeekV4v020, tp)
+		l.EagerHost = d.host(f.eng.VLLMBuild == engineconfig.BuildDeepSeekV4v020, f.eng.VLLMBuild == engineconfig.BuildDeepSeekV4v021, tp)
 	}
 	// compute_logits and the greedy token: outside the graphs, over the sampled rows.
 	d.entry(0, plan.RoleHyperHead, rowTileLang, plan.PrimitiveShape{N: H, K: hc, M: csaHeadSampled}, false, true)
@@ -122,13 +122,19 @@ const (
 // host is the draft layer's Python host work a pass, from the same per-call counts as dsv4EagerHost, less what a
 // window-only layer does not call (the compressor, the indexer, the auxiliary streams, the compressed gather of a prefill
 // chunk). Where the layer has graphs, only its attention op runs Python up to the capture ceiling.
-func (d *dsv4Draft) host(old, separateMix bool, tp int) []plan.HostTerm {
+func (d *dsv4Draft) host(v20, v21 bool, tp int) []plan.HostTerm {
 	mhc := ehSum(ehCop, ehV(19), plan.HostCount{Frames: 3}, ehTL)
-	gemms := ehSum(ehV(8), ehLin, ehV(2), ehV(9), ehTri) // the input GEMM and the q/kv norm
+	gemm, qkNorm := ehSum(ehV(8), ehLin, ehV(2)), ehSum(ehV(9), ehTri)
+	gemms := gemm.Add(qkNorm) // the input GEMM and the q/kv norm; where the attention op starts: dsv4EagerHost
 	attention := ehSum(ehV(3), ehLin, ehV(15), ehMod, ehV(2))
 	norms, inputs := plan.HostCount{}, ehSum(ehTri, ehLin, ehLin, plan.HostCount{Ops: 1}, ehV(3)) // the fused norm, two projections, the sum
-	if old {
+	switch {
+	case v21:
 		attention, gemms = attention.Add(gemms), plan.HostCount{}
+	case v20:
+		attention, gemms = attention.Add(qkNorm), gemm
+	}
+	if v20 || v21 {
 		norms = ehSum(ehNorm, ehNorm)
 		inputs = ehSum(ehNorm, ehNorm, ehLin, ehLin, plan.HostCount{Ops: 3}, ehV(5)) // the mask, two norms, two projections, the sum
 	}
@@ -152,7 +158,7 @@ func (d *dsv4Draft) host(old, separateMix bool, tp int) []plan.HostTerm {
 	switch {
 	case d.graphs:
 		return append(t, plan.HostTerm{Count: ehSum(rest, split), MinTokens: d.ceiling + 1})
-	case separateMix:
+	case v20:
 		return append(t, plan.HostTerm{Count: ehSum(rest, split)}, plan.HostTerm{Count: ehV(8), MaxTokens: dsv4SharedStreamMax})
 	}
 	return append(t, plan.HostTerm{Count: rest},

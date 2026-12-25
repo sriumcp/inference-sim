@@ -120,8 +120,15 @@ func kimiLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 			}
 			f.kimiExpertParallel(i, ex, H)
 		} else {
+			// vLLM's own grouped top-k selects the experts for Humming and Marlin. FlashInfer's TRT-LLM kernels route inside their
+			// one call: the monolithic classes (fused_moe/experts/trtllm_nvfp4_moe.py, trtllm_mxint4_moe.py), which lead the modular
+			// ones wherever one tensor-parallel group holds every expert.
+			heads := routerGrouped
+			if moe == rowTRTLLMMoE {
+				heads = 0
+			}
 			entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: format,
-				Heads: routerGrouped}, false, false)
+				Heads: heads}, false, false)
 		}
 		entry(i, plan.RoleGatedMLP, side, plan.PrimitiveShape{N: sg.N / 2 / tp, K: H, M: sharedExpertSideStreamTokens, Format: sideFormat}, false, false)
 		return nil
