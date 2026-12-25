@@ -3,6 +3,7 @@ package load
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -152,14 +153,17 @@ func TestTheSelectedEntryReport(t *testing.T) {
 	}
 	d.RecordCoefficient("cost-model-fabric", "fabric_bandwidth_efficiency", coefficient.Scope{Fabric: []string{"ib-400g"}}, "literature")
 	acc := d.AcceptanceSets()
-	// Three acceptance sets are committed: InferenceX's golden curves, the internal deployment
-	// measurements and the published Beam DFlash2 values. The acceptance reader loads every set it
-	// returns, so all three leave the list.
-	if len(acc) != 3 || acc[0].Name != "inferencex-golden-al" || acc[1].Name != "internal-deployment-measurements" ||
-		acc[2].Name != "reflection-beam-dflash2" {
-		t.Fatalf("acceptance sets: %d", len(acc))
+	// The acceptance sets are InferenceX's golden curves, the internal deployment measurements, the
+	// published Beam DFlash2 values and the curves measured on a CPU at onboarding. The acceptance
+	// reader loads every set it returns, so all of them leave the list.
+	names := []string{}
+	for _, a := range acc {
+		names = append(names, a.Name)
 	}
-	p := acc[0].Profiles[0]
+	if want := []string{"cpu-replay", "inferencex-golden-al", "internal-deployment-measurements", "reflection-beam-dflash2"}; !slices.Equal(names, want) {
+		t.Fatalf("acceptance sets: %v, want %v", names, want)
+	}
+	p := acc[1].Profiles[0]
 	d.RecordAcceptance(&acceptance.Resolution{Set: acc[0].Name, Profile: &p})
 	d.RecordAcceptance(nil)
 	r = d.Report()
