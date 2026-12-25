@@ -15,6 +15,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/experts"
 )
 
 const mtpThree = "speculative_algorithm: EAGLE, speculative_num_steps: 3, speculative_eagle_topk: 1, speculative_num_draft_tokens: 4"
@@ -152,26 +153,144 @@ func TestAVerifysAttentionCoversEveryDraftedRow(t *testing.T) {
 	}
 }
 
-// GIVEN a release that runs the draft layer's experts on Triton where the target's run on FlashInfer (up to v0.5.11), and v0.5.12
-// WHEN a pool speculates and when it does not
-// THEN on the same linear layers only the speculating pool's steps change with the release, and only by a small part.
+// GIVEN a release that runs the draft layer's experts on Triton where the target's run on FlashInfer (up to v0.5.11), and v0.5.12,
+// over block-FP8 and unquantized draft layers
+// WHEN a pool speculates and when it does not, on kernels that otherwise do not change between the two
+// THEN only the speculating pool's steps change with the release, and only by a small part; and a request more is never
+// cheaper on Triton either.
 func TestAnOlderReleaseRunsTheDraftExpertsOnTriton(t *testing.T) {
-	const flashinfer = "fp8_gemm_runner_backend: flashinfer_trtllm, "
-	pool := mtpPools["deepseek-r1 b200"]
-	price := func(build, s string) func(kernel.Batch) float64 {
-		return mtpPrice(t, pool, flashinfer+s+sglangBuildKey+": "+build+", ")
+	pools := map[string][]string{
+		"deepseek-r1":    mtpPools["deepseek-r1 b200"],
+		"glm-5-nvfp4":    mtpPools["glm-5-nvfp4 b200"],
+		"qwen3.5-nvfp4":  {"qwen3.5-nvfp4-b200-tp2-sglang.yaml"},
+		"glm-5-nvfp4 x4": append(glm5OnB200("glm-5-nvfp4", "quantization: modelopt_fp4, "), "tp: 8", "tp: 4"),
 	}
-	oldPlain, newPlain := price("v0.5.11", ""), price("v0.5.12", "")
-	old, now, first := price("v0.5.11", mtpThree+", "), price("v0.5.12", mtpThree+", "), price("v0.5.8", mtpThree+", ")
-	if a, b := oldPlain(decodeBatch(8, 8000)), newPlain(decodeBatch(8, 8000)); a != b {
-		t.Errorf("a decode without drafts takes %.4f ms at v0.5.11, %.4f at v0.5.12", a, b)
+	for name, pool := range pools {
+		t.Run(name, func(t *testing.T) {
+			price := func(build, s string) func(kernel.Batch) float64 {
+				return mtpPrice(t, pool, "fp8_gemm_runner_backend: flashinfer_trtllm, "+s+sglangBuildKey+": "+build+", ")
+			}
+
+			oldPlain, newPlain := price("v0.5.11", ""), price("v0.5.12", "")
+			old, now, first := price("v0.5.11", mtpThree+", "), price("v0.5.12", mtpThree+", "), price("v0.5.8", mtpThree+", ")
+			if a, b := oldPlain(decodeBatch(8, 8000)), newPlain(decodeBatch(8, 8000)); name == "deepseek-r1" && a != b {
+				t.Errorf("a decode without drafts takes %.4f ms at v0.5.11, %.4f at v0.5.12", a, b)
+			}
+			v := rowsBatch(8, 4, 8000)
+			if a, b := old(v), now(v); a == b || a < 0.9*b || a > 1.15*b {
+				t.Errorf("a verify takes %.4f ms at v0.5.11, %.4f at v0.5.12", a, b)
+			}
+			if a, b := first(v), old(v); name == "deepseek-r1" && a != b {
+				t.Errorf("a verify takes %.4f ms at v0.5.8, %.4f at v0.5.11", a, b)
+			}
+			last := 0.0
+			for _, n := range []int{1, 2, 8, 32, 64} {
+				x := old(rowsBatch(n, 4, 8000))
+				if x < last {
+					t.Errorf("a verify of %d requests takes %.4f ms, of fewer %.4f", n, x, last)
+				}
+				last = x
+			}
+		})
 	}
-	v := rowsBatch(8, 4, 8000)
-	if a, b := old(v), now(v); a == b || a < 0.9*b || a > 1.1*b {
-		t.Errorf("a verify takes %.4f ms at v0.5.11, %.4f at v0.5.12", a, b)
+}
+
+// GIVEN the family's pools and Qwen3.5's with a draft layer, by release, on the B200, for which SGLang ships tuned Triton files, and
+// on the B300, for which it ships none
+// WHEN they are lowered
+// THEN every expert launch of the target names FlashInfer's kernel; the drafter's names Triton up to v0.5.11, on the tuned files on
+// the B200 alone, and the target's kernel from v0.5.12.
+func TestTheDraftersExpertRunnerFollowsTheRelease(t *testing.T) {
+	const triton, flashinfer = "sglang triton.moe[jit]", "flashinfer-cubin trtllm_fused_moe"
+	for name, pool := range map[string][]string{
+		"deepseek-r1":   mtpPools["deepseek-r1 b200"],
+		"glm-5-nvfp4":   mtpPools["glm-5-nvfp4 b200"],
+		"qwen3.5-nvfp4": {"qwen3.5-nvfp4-b200-tp2-sglang.yaml"},
+	} {
+		for build, runner := range map[string]string{"v0.5.9": triton, "v0.5.11": triton, "v0.5.12": flashinfer} {
+			for _, gpu := range []string{"b200", "b300"} {
+				in, _, err := sglangOpenDoc(strings.ReplaceAll(mtpDoc(t, pool, mtpThree+", "+sglangBuildKey+": "+build+", "), "b200", gpu))
+				if err != nil {
+					t.Fatal(name, build, gpu, err)
+				}
+				pl := &in.Lowered.Plan
+				check := func(who, want string, layers []plan.LoweredLayer) {
+					n := 0
+					for i := range layers {
+						l := &layers[i]
+						if l.Role != plan.RoleExperts {
+							continue
+						}
+						n++
+						if got := l.KernelImpl.Library + " " + l.KernelImpl.Variant; got != want {
+							t.Errorf("%s %s %s: the %s's experts run on %s", name, build, gpu, who, got)
+						}
+						if untuned := l.Shape.HeadDim == experts.AlwaysAlignedUntuned; want == triton && untuned != (gpu == "b300") {
+							t.Errorf("%s %s %s: the drafter's experts state no tuned files: %t", name, build, gpu, untuned)
+						}
+					}
+					if n == 0 {
+						t.Errorf("%s %s %s: the %s launches no experts", name, build, gpu, who)
+					}
+				}
+				check("target", flashinfer, pl.Forward)
+				check("drafter", runner, pl.DraftLayers)
+			}
+		}
 	}
-	if a, b := first(v), old(v); a != b {
-		t.Errorf("a verify takes %.4f ms at v0.5.8, %.4f at v0.5.11", a, b)
+}
+
+// GIVEN drafters whose experts run on Triton, DeepSeek-R1's in block FP8 and GLM-5's unquantized
+// WHEN one pass over the same rows is lowered
+// THEN both align the rows once and run two products, all three on the drafter's own weight type, which picks one config; and the
+// unquantized one leaves out what only quantized weights need, the two quantizations of the products' inputs.
+func TestUnquantizedDraftExpertsQuantizeNothing(t *testing.T) {
+	launches := map[string]int{}
+	for name, in := range map[string]plan.Dtype{"deepseek-r1 b200": plan.DtypeFP8, "glm-5-nvfp4 b200": plan.DtypeBF16} {
+		k, _, err := sglangOpenDoc(mtpDoc(t, mtpPools[name], mtpThree+", "+sglangBuildKey+": v0.5.11, "))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pl := k.Lowered.Plan
+		pl.Forward = pl.DraftLayers
+		o, err := forward.New(&pl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		o.Aliases, o.RoleAliases = sglanglower.LayeredAliases(), sglanglower.LayeredRoleAliases()
+		for i := range pl.Forward {
+			l := &pl.Forward[i]
+			if l.Role != plan.RoleExperts {
+				continue
+			}
+			ps, err := o.Counts(l, &op.Counts{Tokens: 32, Padded: 32, Requests: 8, Launch: plan.LaunchGraph}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			aligned, products := 0, 0
+			for _, p := range ps {
+				s := p.Desc.Shape
+				switch p.Desc.Kind {
+				case dispatch.ProblemScan:
+					aligned++
+					if (s.In == plan.DtypeBF16) != (in == plan.DtypeBF16) {
+						t.Errorf("%s: aligned for %q weights", name, s.In)
+					}
+				case dispatch.ProblemGroupedGEMM:
+					products++
+					if s.In != in {
+						t.Errorf("%s: a product over %q weights", name, s.In)
+					}
+				}
+			}
+			if aligned != 1 || products != 2 {
+				t.Errorf("%s: %d alignments and %d products", name, aligned, products)
+			}
+			launches[name] = len(ps)
+		}
+	}
+	if a, b := launches["deepseek-r1 b200"], launches["glm-5-nvfp4 b200"]; b == 0 || a != b+2 {
+		t.Errorf("block-FP8 experts take %d launches, unquantized ones %d", a, b)
 	}
 }
 

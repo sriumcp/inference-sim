@@ -83,3 +83,51 @@ func TestFusedMoEMMAKind(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN fused_moe_kernel over bf16 weights, one expert and rows that fill the tiles
+// WHEN it runs, and when the same product runs over block-FP8 weights
+// THEN it does two operations a multiply-accumulate in bf16, reads each weight and input element once in two bytes and writes the
+// rows, nothing is rescaled outside the matrix instruction, and it moves nearly twice the bytes; a tile of fewer than 64 rows runs
+// on mma.sync, as a block-FP8 one does on a GPU that swaps nothing, there in fp16; and a shape with both formats is refused.
+func TestFusedMoEOverUnquantizedWeights(t *testing.T) {
+	const m, n, k = 128, 512, 6144
+	run := func(tile [3]uint16, algo uint8, in plan.Dtype, blk int64) (motif.Work, error) {
+		s := motif.Shape{M: m, N: n, K: k, Batch: 1, Groups: 1, In: in, Flags: moe.BlockFlags(blk)}
+		ws, err := moe.FusedMoE(facts.Instance{Kernel: moe.KernelFusedMoE, Tile: tile, Warps: 4, Stages: 3, Algo: algo}, s, motif.Load{}, facts.KernelFacts{}, nil, nil)
+		if err != nil {
+			return motif.Work{}, err
+		}
+		return ws[0], nil
+	}
+	big, small := [3]uint16{64, 64, 32}, [3]uint16{16, 64, 64}
+	for _, c := range []struct {
+		tile [3]uint16
+		sync float64
+	}{{big, 0}, {small, 1}} {
+		w, err := run(c.tile, moe.AlgoUnswapped, plan.DtypeBF16, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q, err := run(c.tile, 0, plan.DtypeFP8, 128)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w.TCBF16*w.Units != 2*m*n*k || w.TCFP8 != 0 || w.CC != 0 || w.MMAV2 != c.sync {
+			t.Errorf("tile %v: %v bf16 and %v fp8 tensor operations, %v others, mma.sync %v", c.tile, w.TCBF16*w.Units, w.TCFP8, w.CC, w.MMAV2)
+		}
+		if w.HBM != 2*(n*k+m*k+m*n) || w.HBM < 1.8*q.HBM || w.HBM > 2*q.HBM {
+			t.Errorf("tile %v: %v bytes, block-FP8 %v", c.tile, w.HBM, q.HBM)
+		}
+	}
+	if w, err := run(small, moe.AlgoUnswapped, plan.DtypeFP8, 128); err != nil || w.TCBF16*w.Units != 2*m*n*k || w.TCFP8 != 0 || w.MMAV2 != 1 {
+		t.Errorf("block-FP8 unswapped: %+v, %v", w, err)
+	}
+	if w, err := run(small, 0, plan.DtypeFP8, 128); err != nil || w.TCFP8*w.Units != 2*m*n*k || w.TCBF16 != 0 || w.MMAV2 != 0 {
+		t.Errorf("block-FP8 swapped: %+v, %v", w, err)
+	}
+	for in, blk := range map[plan.Dtype]int64{plan.DtypeBF16: 128, plan.DtypeFP8: 0} {
+		if _, err := run(big, 0, in, blk); err == nil {
+			t.Errorf("%q weights with a scale block of %d run", in, blk)
+		}
+	}
+}
