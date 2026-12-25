@@ -364,7 +364,7 @@ func (o *Lowerer) Counts(l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) (
 	}
 	c = o.Gathered(l, c)
 	block := o.Plan.Drafts.BlockQueries > 0
-	if c.Pass > 0 && !(block && c.Pass == op.PassContext) || c.Pass == 0 && c.SampledRows > c.Requests && sampledRoles[l.Role] {
+	if c.Pass > 0 && (!block || c.Pass != op.PassContext) || c.Pass == 0 && c.SampledRows > c.Requests && sampledRoles[l.Role] {
 		cc := *c
 		if c.Pass > 0 {
 			cc.Requests = c.DraftRequests // a drafter's pass runs for its drafting requests
