@@ -472,12 +472,12 @@ type StepWhen struct {
 
 // Valid reports whether some step runs the entry.
 func (w StepWhen) Valid() bool {
-	return !(w.Prompt && w.NoPrompt) && w.MinTokens >= 0 && w.MaxTokens >= 0 && (w.MaxTokens == 0 || w.MinTokens <= w.MaxTokens)
+	return (!w.Prompt || !w.NoPrompt) && w.MinTokens >= 0 && w.MaxTokens >= 0 && (w.MaxTokens == 0 || w.MinTokens <= w.MaxTokens)
 }
 
 // Holds reports whether a step of tokens padded tokens, with or without prompt tokens, runs the entry.
 func (w StepWhen) Holds(prompt bool, tokens int64) bool {
-	return !(w.Prompt && !prompt) && !(w.NoPrompt && prompt) && tokens >= int64(w.MinTokens) && (w.MaxTokens == 0 || tokens <= int64(w.MaxTokens))
+	return (!w.Prompt || prompt) && (!w.NoPrompt || !prompt) && tokens >= int64(w.MinTokens) && (w.MaxTokens == 0 || tokens <= int64(w.MaxTokens))
 }
 
 // DraftPart is one of the passes a parallel-block drafter runs in a step.

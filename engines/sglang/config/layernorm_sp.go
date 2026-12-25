@@ -33,7 +33,7 @@ func (r *resolver) handleLayernormSp() {
 	switch {
 	case tp != ep || tp != 4 && tp != 8:
 		fail("Muse Spark --enable-layernorm-sp requires TP4/EP4 or TP8/EP8; got TP%d/EP%d.", tp, ep)
-	case quant != "modelopt_fp4" && !(quant == "" && mega):
+	case quant != "modelopt_fp4" && (quant != "" || !mega):
 		fail("Muse Spark --enable-layernorm-sp requires serialized NVFP4 weights with --quantization modelopt_fp4, or BF16 weights with --enable-megamoe-for-layernorm-sp.")
 	case mega && a2a != "none" && a2a != "flashinfer_nvlink_one_sided":
 		fail("Muse MegaMoE prefill requires --moe-a2a-backend none or flashinfer_nvlink_one_sided; MegaMoE performs its own dispatch/combine and decode uses all-reduce.")
