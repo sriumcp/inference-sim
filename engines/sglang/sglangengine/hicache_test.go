@@ -63,10 +63,15 @@ const (
 // zero), and drives the engine through the contract.
 func runSequence(t *testing.T, hostTokens int, prompts [][]int32, gap engine.Duration) hicacheRun {
 	t.Helper()
-	h := tierHost{fakeHost: newHost(), hostTokens: hostTokens}
-	e, err := FactoryFor(h).New(specOf(t, "model_path: m\npage_size: 1\nmax_running_requests: 8\ndisable_overlap_schedule: true\n"))
+	return runOn(t, tierHost{fakeHost: newHost(), hostTokens: hostTokens}, "", prompts, gap)
+}
+
+// runOn is runSequence on the pool h opens, with args added to the server's arguments.
+func runOn(t *testing.T, h Host, args string, prompts [][]int32, gap engine.Duration) hicacheRun {
+	t.Helper()
+	e, err := FactoryFor(h).New(specOf(t, "model_path: m\npage_size: 1\nmax_running_requests: 8\ndisable_overlap_schedule: true\n"+args))
 	if err != nil {
-		t.Fatalf("an engine with %d host tokens does not start: %v", hostTokens, err)
+		t.Fatalf("the engine does not start: %v", err)
 	}
 	var run hicacheRun
 	var now engine.Time
@@ -200,5 +205,50 @@ func TestALoadBackTakesTheTimeTheHostLinkTakes(t *testing.T) {
 	}
 	if !strings.Contains(fmt.Sprint(fast.tokens), "host_hit") {
 		t.Errorf("no host-hit counter: %v", fast.tokens)
+	}
+}
+
+// hybridTierHost is tierHost for a hybrid model: a state of stateBytes per state slot.
+type hybridTierHost struct{ tierHost }
+
+type hybridTierKernel struct{ tierKernel }
+
+func (hybridTierKernel) SequenceFixedBytes() int64 { return 64 << 20 }
+
+func (h hybridTierHost) Open(s engine.Spec) (Pool, error) {
+	p, err := h.tierHost.Open(s)
+	p.Kernel = hybridTierKernel{tierKernel{fakeKernel: h.k}}
+	return p, err
+}
+
+// A hybrid model's prefix is reusable only where a recurrent state is kept. With a host tier the states
+// outlive the device's few slots: a prompt asked again after others took them is served from cache, the
+// part up to its last state; without one it is computed again. The tiers account for every prompt token.
+func TestAHostTierKeepsAHybridModelsStates(t *testing.T) {
+	var seq [][]int32
+	for n := 0; n < 12; n++ {
+		seq = append(seq, promptOf(n, promptLen))
+	}
+	seq = append(seq, seq[0])
+	const args = "max_mamba_cache_size: 24\nmamba_radix_cache_strategy: extra_buffer\n"
+	host := func(tokens int) hybridTierHost {
+		f := newHost()
+		f.arch = "Qwen3_5MoeForConditionalGeneration"
+		return hybridTierHost{tierHost{fakeHost: f, hostTokens: tokens}}
+	}
+	without := runOn(t, host(0), args, seq, 100_000)
+	with := runOn(t, host(60_000), args, seq, 100_000)
+	last := len(seq) - 1
+	if without.cached[last] != 0 {
+		t.Fatalf("without a host tier the evicted prefix cannot be found, yet %d tokens were cached", without.cached[last])
+	}
+	if got := with.cached[last]; got < promptLen/2 || got >= promptLen {
+		t.Errorf("with a host tier %d of the repeated prompt's %d tokens were cached; want most of them, up to its last state", got, promptLen)
+	}
+	if with.tokens["host_hit"] == 0 {
+		t.Errorf("the prefix came from host and no host hit was counted: %v", with.tokens)
+	}
+	if total := with.tokens["input"] + with.tokens["device_hit"] + with.tokens["host_hit"]; total != float64(len(seq)*promptLen) {
+		t.Errorf("the tiers and the computed tokens add up to %v, want the %d prompt tokens sent", total, len(seq)*promptLen)
 	}
 }

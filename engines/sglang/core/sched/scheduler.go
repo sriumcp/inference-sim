@@ -349,6 +349,7 @@ func (s *Scheduler) matchKVCache(r *Req, tokenIDs []int64, maxPrefix *int, cowMa
 		panic(refused("a host-tier hit"))
 	}
 	r.HostHitLength, r.HostLoadedLength, r.BestMatchNode = res.HostHitLength, 0, res.BestMatchNode
+	r.StateHostHit = res.MambaHostHitLength
 	r.NumMatchedPrefixTokens = min(r.C.PrefixLen+r.HostHitLength, r.ComputeMaxPrefixLen(len(tokenIDs)))
 	// A probe match keeps what it did not report; a new round resets it (common.py:214-217).
 	if res.MambaBranchingSeqlen != nil {

@@ -1794,7 +1794,7 @@ func (r *l2Replay) entry(e seqEntry, span []cache.Call, bound map[string]cache.M
 			if !ok {
 				return fmt.Errorf("no match bound as %q", e.Node)
 			}
-			l.LoadBack(m.BestMatchNode, e.MemQuota)
+			l.LoadBack(m.BestMatchNode, e.MemQuota, nil)
 		case "evict_host":
 			l.EvictHost(e.NumTokens)
 		case "writing_check":

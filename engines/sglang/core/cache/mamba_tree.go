@@ -5,7 +5,10 @@
 
 package cache
 
-import "fmt"
+import (
+	"container/list"
+	"fmt"
+)
 
 // MambaTreeConfig is what the tree's state component reads of its configuration: the grid its
 // checkpoints land on (the checkpoint interval, aligned to the page: math.lcm, mamba.py:101-103) and
@@ -40,6 +43,10 @@ type mambaTree struct {
 
 	evictable, protected int
 
+	// hostLRU orders the nodes whose state is on host alone, the most recent first.
+	hostLRU *list.List
+	hostPos map[*node]*list.Element
+
 	walking bool
 	request int
 	cursor  *node
@@ -64,6 +71,7 @@ func (m *mambaTree) reset() {
 	m.head.mNext, m.tail.mPrev = m.tail, m.head
 	m.inList = map[*node]bool{}
 	m.evictable, m.protected = 0, 0
+	m.hostLRU, m.hostPos = list.New(), map[*node]*list.Element{}
 	m.walking, m.cursor = false, nil
 }
 
@@ -188,15 +196,7 @@ func (m *mambaTree) commitInsert(n *node, isNewLeaf bool, p InsertParams, res *I
 		m.evictable += len(n.mamba)
 		m.emitExcess(n, pending)
 	case n.mamba == nil:
-		// set_component_device_value (unified_tree_core.py:3331-3351): a state materialized under a
-		// lock is protected, and the last release makes it evictable.
-		n.mamba = append([]int64{}, p.MambaValue...)
-		m.insertMRU(n)
-		if n.mambaLock > 0 {
-			m.protected += len(n.mamba)
-		} else {
-			m.evictable += len(n.mamba)
-		}
+		m.setDeviceState(n, p.MambaValue)
 		n.lastAccess = m.tree.tick()
 		m.emitExcess(n, pending)
 	default:
@@ -214,7 +214,8 @@ func (m *mambaTree) emitExcess(tail *node, pending *[]CacheAction) {
 }
 
 // evictState is evict_component on the device (:519-550) and the detach of _evict_component_and_detach_lru
-// (unified_tree_core.py:2528-2575): the state is freed to the caller and leaves the LRU list.
+// (unified_tree_core.py:2528-2575): the state is freed to the caller and leaves the LRU list. A copy
+// left on host becomes the node's only state, and joins the host LRU list.
 func (m *mambaTree) evictState(n *node, step *EvictionStep) {
 	if n.mamba != nil {
 		step.DeviceFrees[MambaComponentType] = append(step.DeviceFrees[MambaComponentType], n.mamba)
@@ -225,6 +226,9 @@ func (m *mambaTree) evictState(n *node, step *EvictionStep) {
 	}
 	if m.inList[n] {
 		m.remove(n)
+	}
+	if n.mambaHost != nil {
+		m.hostInsertMRU(n)
 	}
 }
 

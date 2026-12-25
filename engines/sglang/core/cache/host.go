@@ -78,7 +78,8 @@ func (t *treeCore) SetHicacheEnabled() { t.host.enabled = true }
 
 // isHostLeaf is _is_host_leaf (:2366-2387).
 func (t *treeCore) isHostLeaf(n *node) bool {
-	return n != t.root && n.evicted() && n.backuped() && n.hostLockRef == 0 && n.lockRef == 0 && len(n.children) == 0
+	return n != t.root && n.evicted() && n.backuped() && n.hostLockRef == 0 && n.lockRef == 0 &&
+		n.mambaHostLock == 0 && n.mambaLock == 0 && len(n.children) == 0
 }
 
 // IsFullDeviceEvicted is is_full_device_evicted (:1074-1076).
@@ -108,6 +109,9 @@ func (t *treeCore) IncHostLockRef(id NodeID) LockReceipt {
 		n.hostLockRef++
 		t.updateLeaves(n)
 	}
+	if t.mamba != nil {
+		t.mamba.acquireHostLock(n)
+	}
 	t.updateLeaves(n)
 	return r
 }
@@ -119,6 +123,10 @@ func (t *treeCore) DecHostLockRef(id NodeID, r LockReceipt) {
 	anchor := t.node(id)
 	if r.Node != anchor.id {
 		panic(fmt.Sprintf("cache: lock receipt anchored on node %d released on node %d", r.Node, anchor.id))
+	}
+	// The components release in reverse order (_release_components).
+	if t.mamba != nil {
+		t.mamba.releaseHostLock(anchor)
 	}
 	if r.HostUUID != nil {
 		for n := anchor; ; n = n.parent {
@@ -315,6 +323,10 @@ func (t *treeCore) demote(n *node, step *EvictionStep) {
 	step.Tracker[FullComponentType] += len(n.value)
 	t.evictable -= len(n.value)
 	n.value = nil
+	if t.mamba != nil {
+		// The state cascades with the leaf's KV (_cascade_evict, :2425-2470), its host copy kept.
+		t.mamba.evictState(n, step)
+	}
 	t.updateLeaves(n)
 	t.recordRemoveMedium(n, "GPU")
 	t.updateLeaves(n.parent)
@@ -330,7 +342,7 @@ func (t *treeCore) DropSubtreeNoHost(id NodeID) EvictionStep {
 		panic(fmt.Sprintf("cache: node %d is not a device leaf", id))
 	}
 	busy := func(x *node) bool {
-		return x.writeThroughAck != nil || x.loadBackAnchor != nil || x.lockRef > 0 || x.hostLockRef > 0
+		return x.writeThroughAck != nil || x.loadBackAnchor != nil || x.lockRef > 0 || x.hostLockRef > 0 || x.mambaLock > 0 || x.mambaHostLock > 0
 	}
 	if n.loadBackAnchor != nil || n.lockRef > 0 || n.hostLockRef > 0 {
 		return step
@@ -361,6 +373,9 @@ func (t *treeCore) DropSubtreeNoHost(id NodeID) EvictionStep {
 func (t *treeCore) DriveHostEviction(c ComponentType, numTokens int) EvictionStep {
 	step := newStep()
 	if c != FullComponentType {
+		if c == MambaComponentType && t.mamba != nil {
+			t.mamba.driveHostEviction(numTokens, &step)
+		}
 		return step
 	}
 	if t.host.writeBack {
@@ -393,6 +408,9 @@ func (t *treeCore) evictHostLeaf(n *node, step *EvictionStep) {
 	step.HostFrees[FullComponentType] = append(step.HostFrees[FullComponentType], n.hostValue)
 	step.Tracker[FullComponentType] += len(n.hostValue)
 	n.hostValue = nil
+	if t.mamba != nil {
+		step.Tracker[MambaComponentType] += t.mamba.evictHostState(n, step)
+	}
 	delete(t.host.leaves, n)
 	t.removeLeafFromParent(n)
 	t.deleteTombstoneAncestors(n.parent, step)

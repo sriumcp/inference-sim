@@ -92,6 +92,9 @@ func (h *tcTier) settle() {
 
 func (h *tcTier) FreeHostValues(values [][]int64) { h.freed = append(h.freed, values...) }
 
+// FreeHostStates has nothing to free: the tier here backs up no states.
+func (h *tcTier) FreeHostStates([][]int64) {}
+
 func (h *tcTier) ReplacePendingWriteThroughNode(ack, old NodeID, replacement []NodeID) {
 	h.replaced = append(h.replaced, tcReplace{ack, old, slices.Clone(replacement)})
 }

@@ -78,6 +78,8 @@ type HostTier interface {
 	WritingCheck(writeBack bool)
 	// FreeHostValues is FullComponent.free_host_values (components/full.py:519-523).
 	FreeHostValues(values [][]int64)
+	// FreeHostStates is MambaComponent.free_host_values (components/mamba.py:1480-1484@c4af57ff).
+	FreeHostStates(values [][]int64)
 	// ReplacePendingWriteThroughNode is _replace_pending_write_through_node.
 	ReplacePendingWriteThroughNode(ack, old NodeID, replacement []NodeID)
 }
@@ -145,6 +147,9 @@ func (c *RadixCache) ApplyEvictionStep(s EvictionStep) {
 			panic("cache: host slots freed with no host tier")
 		}
 		c.host.FreeHostValues(hv)
+	}
+	if hv := s.HostFrees[MambaComponentType]; len(hv) > 0 {
+		c.host.FreeHostStates(hv)
 	}
 	c.ApplyActions(s.Actions)
 }

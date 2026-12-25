@@ -24,7 +24,7 @@ import (
 type HostCache interface {
 	CheckHicacheEvents()
 	ReadyToLoadHostCache() (int, error)
-	InitLoadBackFor(bestMatch cache.NodeID, hostHit int, req *cache.Req) (loaded int, anchor cache.NodeID)
+	InitLoadBackFor(bestMatch cache.NodeID, hostHit, stateHit int, req *cache.Req) (loaded int, anchor cache.NodeID)
 }
 
 // hostCache is the scheduler's host tier, or nil for a device-only tree.

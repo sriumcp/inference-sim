@@ -199,6 +199,17 @@ func (s *Scheduler) ensureMambaCapacity(reqs []*Req) {
 	}
 }
 
+// stateSlotsFor is the state part of prepare_load_back's budget (schedule_policy.py:2187-2216@c4af57ff):
+// whether the free and evictable state slots serve what r still needs and extra more, the states a
+// load-back restores to the tree.
+func (s *Scheduler) stateSlotsFor(r *Req, extra int) bool {
+	need := extra
+	if !r.C.KV.Mamba.HoldsMamba() {
+		need += 1 + s.hybrid.InitialTrackingSlots()
+	}
+	return s.hybrid.Mamba.AvailableSize()+s.tree.(mambaLedger).MambaEvictableSize() >= need
+}
+
 // allocTrackingSlots is alloc_tracking_slots (allocation.py:294-312@c4af57ff): a tracking slot for
 // each candidate position, after one eviction of cached states if the free slots fall short; false
 // for a candidate that still gets none.

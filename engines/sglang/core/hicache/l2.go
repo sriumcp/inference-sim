@@ -152,6 +152,9 @@ type L2 struct {
 	// loadBackThreshold is load_back_threshold (unified_radix_cache.py:575): a load-back of
 	// fewer tokens is not worth the copy.
 	loadBackThreshold int
+	// states is the host pool of a hybrid model's recurrent states (MambaPoolHost), one slot a
+	// state; nil for a model with none.
+	states *HostPool
 }
 
 var _ cache.HostTier = (*L2)(nil)
@@ -197,6 +200,9 @@ func (l *L2) Reset() {
 	q.WriteQueue, q.LoadQueue, q.AckWriteQueue, q.AckLoadQueue = nil, nil, nil, nil
 	q.counter.Reset()
 	l.host.Clear()
+	if l.states != nil {
+		l.states.Clear()
+	}
 }
 
 // receipt is IncLockRefResult.to_dec_params: the anchor and the host boundary, no delta.
@@ -219,7 +225,11 @@ func (l *L2) ExecuteKVBackup(nodes []cache.NodeID, writeBack bool) int {
 	written := 0
 	for _, id := range nodes {
 		device := core.BuildBackupSpec(id)
-		if len(device) == 0 {
+		var state []int64
+		if l.states != nil {
+			state = l.StateToBackUp(id)
+		}
+		if len(device) == 0 && len(state) == 0 {
 			continue
 		}
 		if avail := l.host.AvailableSize(); avail < len(device) {
@@ -229,11 +239,14 @@ func (l *L2) ExecuteKVBackup(nodes []cache.NodeID, writeBack bool) int {
 			}
 		}
 		core.RotationPhaseOf(id)
-		host, ok := l.ctrl.Write(device, nil, int64(id), false)
+		host, stateHost, ok := l.write(id, device, state)
 		if !ok {
 			return 0
 		}
 		core.CommitBackup(id, host)
+		if len(stateHost) > 0 {
+			l.CommitStateBackup(id, stateHost)
+		}
 		var lock *cache.LockReceipt
 		if !writeBack {
 			r := receipt(l.IncLockRef(id))
@@ -244,6 +257,28 @@ func (l *L2) ExecuteKVBackup(nodes []cache.NodeID, writeBack bool) int {
 		written = len(host)
 	}
 	return written
+}
+
+// write queues the copy of a node's KV and state to the host slots it reserves
+// (allocate_host_transfers, hybrid_cache_controller.py:709-755@c4af57ff): the state's slot evicts a
+// host state when the pool is empty, and gives the KV's back when there is still none.
+func (l *L2) write(id cache.NodeID, device, state []int64) (host, stateHost []int64, ok bool) {
+	if len(state) == 0 {
+		host, ok = l.ctrl.Write(device, nil, int64(id), false)
+		return host, nil, ok
+	}
+	if host, ok = l.host.Alloc(len(device)); !ok {
+		return nil, nil, false
+	}
+	if stateHost, ok = l.states.Alloc(len(state)); !ok {
+		l.evictHost(cache.MambaComponentType, len(state))
+		if stateHost, ok = l.states.Alloc(len(state)); !ok {
+			l.FreeHostValues([][]int64{host})
+			return nil, nil, false
+		}
+	}
+	l.queues.queueWrite(host, device, stateHost, state, int64(id))
+	return host, stateHost, true
 }
 
 // ReplacePendingWriteThroughNode is _replace_pending_write_through_node (:1777-1801): a split
@@ -285,10 +320,21 @@ func (l *L2) FreeHostValues(values [][]int64) {
 }
 
 // EvictHost is evict_host (:1433-1445): host leaves evicted until num host slots are free.
-func (l *L2) EvictHost(num int) int {
-	s := l.Core().DriveHostEviction(cache.FullComponentType, num)
+func (l *L2) EvictHost(num int) int { return l.evictHost(cache.FullComponentType, num) }
+
+func (l *L2) evictHost(c cache.ComponentType, num int) int {
+	s := l.Core().DriveHostEviction(c, num)
 	l.ApplyEvictionStep(s)
-	return s.Tracker[cache.FullComponentType]
+	return s.Tracker[c]
+}
+
+// FreeHostStates is MambaComponent.free_host_values (components/mamba.py:1480-1484@c4af57ff).
+func (l *L2) FreeHostStates(values [][]int64) {
+	for _, v := range values {
+		if _, err := l.states.Free(v); err != nil {
+			panic(err)
+		}
+	}
 }
 
 func readyAcks(q []*Ack) int {
@@ -387,23 +433,36 @@ func (l *L2) ReleaseHostResources() { l.host.Destroy() }
 // copied back to device slots the controller reserves, the device evicted first when it is
 // short. The path stays locked on both tiers until loading_check reaps its ack. False when the
 // path is too short to be worth it, does not fit memQuota, or finds no device room.
-func (l *L2) LoadBack(node cache.NodeID, memQuota *int) bool {
+//
+// A state on host alone comes back too, twice: onto the node, and into req's own state slot, which
+// is taken here (MambaComponent.prepare_load_back and finalize_load_back,
+// components/mamba.py:1191-1226@c4af57ff). A state to load is worth a copy whatever the KV's length.
+func (l *L2) LoadBack(node cache.NodeID, memQuota *int, req *cache.Req) bool {
 	core := l.Core()
 	hostLock := receipt(l.IncHostLockRef(node))
 	res := l.IncLockRef(node)
 	lock := receipt(res)
+	reqSlot := l.prepareStateLoadBack(node, req)
 	fail := func() bool {
 		l.DecLockRef(node, lock)
 		l.DecHostLockRef(node, hostLock)
+		if reqSlot != nil {
+			l.FreeStateSlot(reqSlot)
+			req.KV.Mamba.PoolIdx = nil
+		}
 		return false
 	}
 	spec := core.BuildLoadBackSpec(node)
+	var state []int64
+	if l.states != nil {
+		state = l.HostOnlyState(node)
+	}
 	kv := len(spec.Host)
 	delta := 0
 	if res.Delta != nil {
 		delta = *res.Delta
 	}
-	if kv < max(1, l.loadBackThreshold) || (memQuota != nil && kv+delta > *memQuota) {
+	if (kv < max(1, l.loadBackThreshold) && len(state) == 0) || (memQuota != nil && kv+delta > *memQuota) {
 		return fail()
 	}
 	alloc := l.Allocator()
@@ -413,23 +472,72 @@ func (l *L2) LoadBack(node cache.NodeID, memQuota *int) bool {
 			return fail()
 		}
 	}
-	device, ok := l.ctrl.Load(spec.Host, nil, int64(node))
-	l.DecLockRef(node, lock)
+	device, nodeSlot, ok := l.load(node, spec.Host, state, req)
 	if !ok {
-		l.DecHostLockRef(node, hostLock)
-		return false
+		return fail()
 	}
+	l.DecLockRef(node, lock)
 	l.ApplyActions(core.CommitLoadBack(node, device, spec))
+	if nodeSlot != nil {
+		l.CommitStateLoadBack(node, nodeSlot)
+	}
 	l.ongoingLB[node] = ongoingLoadBack{node: node, lock: receipt(l.IncLockRef(node)), host: hostLock}
 	return true
+}
+
+// prepareStateLoadBack is prepare_load_back: the state slot req loads its copy into, taken unless it
+// holds one already or the node's state is not on host alone.
+func (l *L2) prepareStateLoadBack(node cache.NodeID, req *cache.Req) []int64 {
+	if l.states == nil || req == nil || req.KV.Mamba.HoldsMamba() || l.HostOnlyState(node) == nil {
+		return nil
+	}
+	slot, ok := l.TakeStateSlot()
+	if !ok {
+		panic("hicache: Cannot alloc mamba for load_back")
+	}
+	if req.KV.Mamba == nil {
+		req.KV.Mamba = &cache.MambaKV{}
+	}
+	req.KV.Mamba.PoolIdx = &slot[0]
+	return slot
+}
+
+// load queues the copy of the KV at host slots host, and of the state at state, to the device
+// (hybrid_cache_controller.py:1246-1319@c4af57ff): the KV takes device slots of its own, and the state
+// one for the node besides req's.
+func (l *L2) load(node cache.NodeID, host, state []int64, req *cache.Req) (device, nodeSlot []int64, ok bool) {
+	if len(state) == 0 {
+		device, ok = l.ctrl.Load(host, nil, int64(node))
+		return device, nil, ok
+	}
+	device = []int64{}
+	if len(host) > 0 {
+		if device, ok = l.Allocator().Alloc(len(host)); !ok {
+			return nil, nil, false
+		}
+	}
+	if nodeSlot, ok = l.TakeStateSlot(); !ok {
+		if len(device) > 0 {
+			l.Allocator().Free(device)
+		}
+		return nil, nil, false
+	}
+	from, to := append([]int64{}, state...), append([]int64{}, nodeSlot...)
+	if req != nil && req.KV.Mamba.HoldsMamba() {
+		from, to = append(from, state...), append(to, *req.KV.Mamba.PoolIdx)
+	}
+	l.queues.queueLoad(host, device, from, to, int64(node))
+	return device, nodeSlot, true
 }
 
 // InitLoadBackParams is InitLoadBackParams (base_prefix_cache.py@297e54fd).
 type InitLoadBackParams struct {
 	BestMatchNode cache.NodeID
 	HostHitLength int
-	MemQuota      *int
-	Req           *cache.Req
+	// StateHitLength is mamba_host_hit_length: the match's state is on host alone.
+	StateHitLength int
+	MemQuota       *int
+	Req            *cache.Req
 }
 
 // InitLoadBack is init_load_back (:3586-3624): when the best match is on host, it is loaded
@@ -438,8 +546,8 @@ type InitLoadBackParams struct {
 func (l *L2) InitLoadBack(p InitLoadBackParams) (int, cache.NodeID) {
 	last := *p.Req.LastNode
 	core := l.Core()
-	if core.IsFullDeviceEvicted(p.BestMatchNode) || p.HostHitLength > 0 {
-		if l.LoadBack(p.BestMatchNode, p.MemQuota) {
+	if core.IsFullDeviceEvicted(p.BestMatchNode) || p.HostHitLength > 0 || p.StateHitLength > 0 {
+		if l.LoadBack(p.BestMatchNode, p.MemQuota, p.Req) {
 			idx := core.CollectFullDeviceIndices(p.BestMatchNode, last)
 			if len(idx) == 0 {
 				return 0, last
@@ -452,6 +560,6 @@ func (l *L2) InitLoadBack(p InitLoadBackParams) (int, cache.NodeID) {
 
 // InitLoadBackFor is InitLoadBack as the scheduler calls it (sched.HostCache): the match's anchor
 // and host hit, and the request whose device anchor the load-back moves.
-func (l *L2) InitLoadBackFor(best cache.NodeID, hostHit int, req *cache.Req) (int, cache.NodeID) {
-	return l.InitLoadBack(InitLoadBackParams{BestMatchNode: best, HostHitLength: hostHit, Req: req})
+func (l *L2) InitLoadBackFor(best cache.NodeID, hostHit, stateHit int, req *cache.Req) (int, cache.NodeID) {
+	return l.InitLoadBack(InitLoadBackParams{BestMatchNode: best, HostHitLength: hostHit, StateHitLength: stateHit, Req: req})
 }

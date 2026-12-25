@@ -42,7 +42,9 @@ type Req struct {
 	// HostLoadedLength the tokens init_load_back brought to the device at admission
 	// (req.host_loaded_length, schedule_batch.py:646-666@c4af57ff). All are zero without a host tier.
 	HostHitLength, HostLoadedLength int
-	BestMatchNode                   cache.NodeID
+	// StateHostHit is mamba_host_hit_length: 1 when the matched recurrent state is on host alone.
+	StateHostHit  int
+	BestMatchNode cache.NodeID
 	// NumMatchedPrefixTokens is the prefix the last match found, capped to leave one token to
 	// compute (num_matched_prefix_tokens).
 	NumMatchedPrefixTokens int
@@ -153,7 +155,7 @@ func (r *Req) UpdateFinishState(eos []int64) {
 
 // NeedsHostLoadBack is needs_host_load_back (schedule_batch.py:973-980@c4af57ff) on the FULL path:
 // the match found KV on the host that a load-back would bring to the device.
-func (r *Req) NeedsHostLoadBack() bool { return r.HostHitLength > 0 }
+func (r *Req) NeedsHostLoadBack() bool { return r.HostHitLength > 0 || r.StateHostHit > 0 }
 
 // MaterializedHostHitLen is materialized_host_hit_len (schedule_batch.py:985@c4af57ff): the host
 // hit the load-back actually brought to the device.
@@ -176,7 +178,7 @@ func (r *Req) ResetForRetract() {
 	r.C.KV.CacheProtectedLen = 0
 	r.C.KV.CacheInsertedLen = 0
 	r.NumMatchedPrefixTokens = 0
-	r.HostHitLength, r.HostLoadedLength = 0, 0
+	r.HostHitLength, r.HostLoadedLength, r.StateHostHit = 0, 0, 0
 	r.C.Lock = nil
 	r.ExtendEnd = 0
 	r.IsRetracted = true

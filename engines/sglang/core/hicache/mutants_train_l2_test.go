@@ -86,7 +86,7 @@ func TestLoadBackLoadsAPathOfExactlyTheThreshold(t *testing.T) {
 			t.Fatalf("setup: host hit %d, device prefix %d, want a host-only path of 4", m.HostHitLength, m.DevicePrefixLen)
 		}
 		r.l2.loadBackThreshold = tc.threshold
-		if got := r.l2.LoadBack(m.BestMatchNode, nil); got != tc.want {
+		if got := r.l2.LoadBack(m.BestMatchNode, nil, nil); got != tc.want {
 			t.Errorf("threshold %d, path of 4 tokens: LoadBack = %v, want %v", tc.threshold, got, tc.want)
 		}
 		if tc.want && r.alloc.AvailableSize() != 12 {
@@ -122,7 +122,7 @@ func TestLoadBackCountsTheProtectedAncestorsAgainstTheQuota(t *testing.T) {
 		r, node := setup()
 		before := r.rc.EvictableSize()
 		q := tc.quota
-		if got := r.l2.LoadBack(node, &q); got != tc.want {
+		if got := r.l2.LoadBack(node, &q, nil); got != tc.want {
 			t.Errorf("quota %d (2 loaded + 2 protected): LoadBack = %v, want %v", tc.quota, got, tc.want)
 		}
 		if !tc.want && (r.rc.EvictableSize() != before || r.rc.ProtectedSize() != 0) {
@@ -131,7 +131,7 @@ func TestLoadBackCountsTheProtectedAncestorsAgainstTheQuota(t *testing.T) {
 	}
 	// No quota admits it whatever it would protect.
 	r, node := setup()
-	if !r.l2.LoadBack(node, nil) {
+	if !r.l2.LoadBack(node, nil, nil) {
 		t.Error("no quota: LoadBack refused")
 	}
 }
@@ -158,7 +158,7 @@ func TestLoadBackTakesExactlyTheRoomEvictionFrees(t *testing.T) {
 		return r, r.match(1, 2, 3, 4).BestMatchNode
 	}
 	r, a := setup(false)
-	if !r.l2.LoadBack(a, nil) {
+	if !r.l2.LoadBack(a, nil, nil) {
 		t.Error("evicting C frees the 2 slots the 4-token load is short of: LoadBack refused")
 	}
 	if got := r.alloc.AvailableSize(); got != 0 {
@@ -168,7 +168,7 @@ func TestLoadBackTakesExactlyTheRoomEvictionFrees(t *testing.T) {
 		t.Errorf("C is still on the device after the load needed its room: prefix %d", m.DevicePrefixLen)
 	}
 	r, a = setup(true)
-	if r.l2.LoadBack(a, nil) {
+	if r.l2.LoadBack(a, nil, nil) {
 		t.Error("nothing is evictable and 2 slots are free: LoadBack admitted a load of 4")
 	}
 	if got := r.alloc.AvailableSize(); got != 2 {

@@ -167,4 +167,6 @@ type PrefetchSubmission struct {
 // device pool: host and device slots, in the order they are copied.
 type Transfer struct {
 	Host, Device []int64
+	// State marks a copy of recurrent states: the indices are slots of the state pools, not tokens.
+	State bool
 }

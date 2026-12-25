@@ -42,6 +42,9 @@ type CacheOperation struct {
 	Host, Device []int64
 	NodeIDs      []int64
 	ID, Priority int
+	// StateHost and StateDevice are the operation's recurrent-state copies (its MAMBA pool
+	// transfers): slots of the state's host and device pools.
+	StateHost, StateDevice []int64
 }
 
 // Ack is HiCacheAck (cache_controller.py:185-197@297e54fd): a submitted copy, done when its
@@ -167,16 +170,19 @@ func (c *Controller) mergeOps(ops []*CacheOperation) *CacheOperation {
 		return ops[0]
 	}
 	var host, device []int64
-	var nodes []int64
+	var nodes, stateHost, stateDevice []int64
 	prio := ops[0].Priority
 	for _, op := range ops {
 		host = append(host, op.Host...)
 		device = append(device, op.Device...)
 		nodes = append(nodes, op.NodeIDs...)
+		stateHost = append(stateHost, op.StateHost...)
+		stateDevice = append(stateDevice, op.StateDevice...)
 		prio = min(prio, op.Priority)
 	}
 	merged := c.newOp(host, device, -1, &prio)
 	merged.NodeIDs = nodes
+	merged.StateHost, merged.StateDevice = stateHost, stateDevice
 	return merged
 }
 
@@ -222,6 +228,20 @@ func (c *Controller) Write(device []int64, priority *int, nodeID int64, flush bo
 	return host, true
 }
 
+// queueWrite queues a copy to host whose slots, KV's and the recurrent state's, are already reserved.
+func (c *Controller) queueWrite(host, device, stateHost, stateDevice []int64, nodeID int64) {
+	op := c.newOp(host, device, nodeID, nil)
+	op.StateHost, op.StateDevice = stateHost, stateDevice
+	c.WriteQueue = append(c.WriteQueue, op)
+}
+
+// queueLoad is queueWrite toward the device.
+func (c *Controller) queueLoad(host, device, stateHost, stateDevice []int64, nodeID int64) {
+	op := c.newOp(host, device, nodeID, nil)
+	op.StateHost, op.StateDevice = stateHost, stateDevice
+	c.LoadQueue = append(c.LoadQueue, op)
+}
+
 // StartWriting submits every queued write as one device-to-host transfer and keeps its ack
 // (cache_controller.py:882-921).
 func (c *Controller) StartWriting() {
@@ -234,18 +254,22 @@ func (c *Controller) StartWriting() {
 		panic(err)
 	}
 	c.WriteQueue = nil
-	finish := c.l2.SubmitDeviceToHost(l2Transfers(host, device))
+	finish := c.l2.SubmitDeviceToHost(l2Transfers(host, device, op))
 	c.AckWriteQueue = append(c.AckWriteQueue, &Ack{Finish: finish, NodeIDs: op.NodeIDs, NumTokens: len(op.Device),
 		NumBytes: int64(len(op.Device)) * c.sizePerToken()})
 }
 
-// l2Transfers is _l2_transfers (hybrid_cache_controller.py:865-883@297e54fd) with no sidecar
-// pools: the KV transfer, only when it moves any slot.
-func l2Transfers(host, device []int64) []Transfer {
-	if len(host) == 0 {
-		return []Transfer{}
+// l2Transfers is _l2_transfers (hybrid_cache_controller.py:1099-1149@c4af57ff): the KV transfer over
+// the moved indices, then op's state transfer, each only when it moves any slot.
+func l2Transfers(host, device []int64, op *CacheOperation) []Transfer {
+	ts := []Transfer{}
+	if len(host) > 0 {
+		ts = append(ts, Transfer{Host: host, Device: device})
 	}
-	return []Transfer{{Host: host, Device: device}}
+	if len(op.StateHost) > 0 {
+		ts = append(ts, Transfer{Host: op.StateHost, Device: op.StateDevice, State: true})
+	}
+	return ts
 }
 
 func (c *Controller) sizePerToken() int64 {
@@ -291,7 +315,7 @@ func (c *Controller) StartLoading() (int, error) {
 	c.LoadQueue = nil
 	ev := c.counter.Events[producer]
 	ev.Start.Record()
-	finish := c.l2.SubmitHostToDevice(l2Transfers(host, device), c.cfg.TransferLayerIDMax, ev.Complete)
+	finish := c.l2.SubmitHostToDevice(l2Transfers(host, device, op), c.cfg.TransferLayerIDMax, ev.Complete)
 	c.AckLoadQueue = append(c.AckLoadQueue, &Ack{Finish: finish, NodeIDs: op.NodeIDs, NumTokens: len(op.Device),
 		NumBytes: int64(len(op.Device)) * c.sizePerToken()})
 	return producer, nil
@@ -520,9 +544,9 @@ type L2Engine struct {
 	Host      HostPoolPort
 	IOBackend string
 	Clock     *Clock
-	// Price is the seconds a copy of tokens takes; write is the device-to-host direction. Nil on a
-	// step-counting clock.
-	Price func(write bool, tokens int) float64
+	// Price is the seconds a copy of tokens and of states recurrent states takes; write is the
+	// device-to-host direction. Nil on a step-counting clock.
+	Price CopyPrice
 
 	writeFree, loadFree float64
 }
@@ -531,29 +555,40 @@ type L2Engine struct {
 func (e *L2Engine) prepare(ts []Transfer) []Transfer {
 	out := make([]Transfer, len(ts))
 	for i, t := range ts {
+		if t.State {
+			out[i] = t
+			continue
+		}
 		host, device := e.Host.PrepareTransferIndices(t.Host, t.Device, e.IOBackend)
 		out[i] = Transfer{Host: host, Device: device}
 	}
 	return out
 }
 
-func tokensOf(ts []Transfer) int {
-	n := 0
+// CopyPrice is the seconds one copy over the host link takes: of the KV of tokens tokens and of states
+// recurrent states, to host when write is set, else to the device.
+type CopyPrice func(write bool, tokens, states int) float64
+
+func sizeOf(ts []Transfer) (tokens, states int) {
 	for _, t := range ts {
-		n += len(t.Device)
+		if t.State {
+			states += len(t.Device)
+		} else {
+			tokens += len(t.Device)
+		}
 	}
-	return n
+	return tokens, states
 }
 
-// schedule is when a copy of tokens starts and ends on a stream free at *free, and moves the stream.
-func (e *L2Engine) schedule(free *float64, write bool, tokens int) (start, end float64) {
+// schedule is when a copy of ts starts and ends on a stream free at *free, and moves the stream.
+func (e *L2Engine) schedule(free *float64, write bool, ts []Transfer) (start, end float64) {
 	if !e.Clock.timed || e.Price == nil {
 		return 0, 0
 	}
 	start = max(e.Clock.now, *free)
 	end = start
-	if tokens > 0 {
-		end = start + e.Price(write, tokens)
+	if tokens, states := sizeOf(ts); tokens > 0 || states > 0 {
+		end = start + e.Price(write, tokens, states)
 	}
 	*free = end
 	return start, end
@@ -570,9 +605,12 @@ func (e *L2Engine) record(ev *Event, t float64) {
 // transfer makes no copy, and its finish event is recorded all the same.
 func (e *L2Engine) SubmitDeviceToHost(ts []Transfer) *Event {
 	for _, t := range e.prepare(ts) {
+		if t.State {
+			continue // the port's pools hold no bytes; the state pool is not the traced KV pool
+		}
 		e.Host.BackupFromDeviceAllLayerPhysical(t.Host, t.Device, e.IOBackend)
 	}
-	_, end := e.schedule(&e.writeFree, true, tokensOf(ts))
+	_, end := e.schedule(&e.writeFree, true, ts)
 	finish := NewEvent(e.Clock)
 	e.record(finish, end)
 	return finish
@@ -582,9 +620,12 @@ func (e *L2Engine) SubmitDeviceToHost(ts []Transfer) *Event {
 // submitted, whether or not a transfer copied anything at it (l2_transfer.py:145-183).
 func (e *L2Engine) SubmitHostToDevice(ts []Transfer, transferLayerIDMax int, onLayerDone func(layer int)) *Event {
 	prepared := e.prepare(ts)
-	start, end := e.schedule(&e.loadFree, false, tokensOf(ts))
+	start, end := e.schedule(&e.loadFree, false, ts)
 	for layer := range transferLayerIDMax {
 		for _, t := range prepared {
+			if t.State {
+				continue
+			}
 			e.Host.LoadToDevicePerLayerPhysical(t.Host, t.Device, layer, e.IOBackend)
 		}
 		if onLayerDone != nil {

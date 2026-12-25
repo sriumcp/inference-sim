@@ -58,21 +58,38 @@ func refuseHiCache(a *config.ServerArgs) error {
 // directions and between ranks (each rank copies over its own link).
 func hostTierConfig(r resolution, k kernel.Kernel, layers int) (*hicache.TierConfig, error) {
 	a, rt := r.args, r.rt
-	if r.sa.MambaStrategy != "" || rt.MambaSize > 0 {
-		return nil, fmt.Errorf("sglangengine: HiCache with a hybrid model's recurrent-state pool is not modelled by the engine: the state's host pool is not ported (%s)", sched.HiCacheRefusal)
-	}
 	if rt.CellBytes <= 0 {
 		return nil, fmt.Errorf("sglangengine: HiCache needs the bytes one token of KV takes on a rank, which the pool's sizing did not state")
 	}
 	tier := "cpu_dram"
 	c := hicache.TierConfig{WritePolicy: a.HicacheWritePolicy, IOBackend: a.HicacheIoBackend, Layout: a.HicacheMemLayout,
 		DeviceTokens: rt.MaxTotalNumTokens, PageSize: r.sa.PageSize, BytesPerToken: rt.CellBytes, Layers: layers}
+	states := 0
+	if r.sa.MambaStrategy != "" {
+		// A hybrid model's radix cache keeps recurrent states, which the host tier backs up in a pool of
+		// their own (build_hybrid_mamba_stack, hybrid_pool_assembler.py:1189-1262@c4af57ff).
+		states = rt.MambaSize
+		if states <= 0 || rt.StateBytes <= 0 {
+			return nil, fmt.Errorf("sglangengine: HiCache beside a recurrent-state cache needs the state pool's slots (%d) and bytes a slot (%d)", states, rt.StateBytes)
+		}
+		c.DeviceStates = states
+	}
 	if t := r.pool.HostTier; t != nil {
 		tier = t.Device
 		if t.Ranks < 1 || t.Bytes <= 0 {
 			return nil, fmt.Errorf("sglangengine: the host tier names %d bytes over %d ranks", t.Bytes, t.Ranks)
 		}
-		c.HostTokens = int(t.Bytes / int64(t.Ranks) / rt.CellBytes)
+		rank := t.Bytes / int64(t.Ranks)
+		kv, state := rank, int64(0)
+		if states > 0 {
+			// _split_hicache_size (hybrid_pool_assembler.py:223-238@c4af57ff): each pool's share of the
+			// tier is its share of the device's cache bytes.
+			kvBytes, stBytes := float64(rt.MaxTotalNumTokens)*float64(rt.CellBytes), float64(states)*float64(rt.StateBytes)
+			kv = int64(float64(rank) * kvBytes / (kvBytes + stBytes))
+			state = rank - kv
+			c.HostStates = int(state / rt.StateBytes)
+		}
+		c.HostTokens = int(kv / rt.CellBytes)
 	} else {
 		if a.HicacheRatio == nil {
 			return nil, fmt.Errorf("sglangengine: hicache_ratio did not resolve")
@@ -83,13 +100,13 @@ func hostTierConfig(r resolution, k kernel.Kernel, layers int) (*hicache.TierCon
 	if k.TierTime(tier, kernel.DirectionFromTier, rt.CellBytes, 1) == time.Duration(1<<63-1) {
 		return nil, fmt.Errorf("sglangengine: the registry prices no transfer between the device and the host tier %q for this chip", tier)
 	}
-	bpt := rt.CellBytes
-	c.Price = func(write bool, tokens int) float64 {
+	bpt, bps := rt.CellBytes, rt.StateBytes
+	c.Price = func(write bool, tokens, copied int) float64 {
 		dir := kernel.DirectionFromTier
 		if write {
 			dir = kernel.DirectionToTier
 		}
-		return k.TierTime(tier, dir, int64(tokens)*bpt, 1).Seconds()
+		return k.TierTime(tier, dir, int64(tokens)*bpt+int64(copied)*bps, 1).Seconds()
 	}
 	return &c, nil
 }

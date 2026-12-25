@@ -29,9 +29,12 @@ type TierConfig struct {
 	BytesPerToken int64 `json:"bytes_per_token"`
 	// Layers is the device pool's layers a load-back copies one at a time.
 	Layers int `json:"layers"`
-	// Price is the seconds a copy of tokens takes over the host link, in the write
-	// (device-to-host) or the load (host-to-device) direction.
-	Price func(write bool, tokens int) float64 `json:"-"`
+	// DeviceStates is the device pool of a hybrid model's recurrent states, in slots; 0 for a model
+	// with none. HostStates is the host pool's, or 0 to size it by Ratio, as HostTokens.
+	DeviceStates int `json:"device_states,omitempty"`
+	HostStates   int `json:"host_states,omitempty"`
+	// Price is the seconds a copy takes over the host link.
+	Price CopyPrice `json:"-"`
 }
 
 // Tier is a radix cache with its host tier attached: the cache the scheduler drives, and the
@@ -87,7 +90,23 @@ func NewTier(rc *cache.RadixCache, alloc cache.Allocator, c TierConfig) (*Tier, 
 	if err != nil {
 		return nil, err
 	}
+	if c.DeviceStates > 0 {
+		if l2.states, err = newStatePool(c); err != nil {
+			return nil, err
+		}
+	}
 	return &Tier{L2: l2, clock: clock}, nil
+}
+
+// newStatePool is MambaPoolHost.__init__ (pool_host/mamba.py:181-189@c4af57ff): one slot a page, the
+// tier's share or the ratio of the device's slots, and one padding slot.
+func newStatePool(c TierConfig) (*HostPool, error) {
+	n := c.HostStates
+	if n <= 0 {
+		n = int(float64(c.DeviceStates) * c.Ratio)
+	}
+	n++
+	return NewHostPool(HostSizing{DeviceCapacityTokens: c.DeviceStates, SizePerToken: 1, HostTokenCapacity: &n, PageSize: 1, Layout: c.Layout})
 }
 
 // deviceAlloc is the device allocator as the controller calls it.

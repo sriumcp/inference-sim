@@ -212,16 +212,26 @@ func (a *adder) addOneReq(r *Req, hasChunkedReq bool) AddResult {
 // the shape follows what was loaded. SGLang loads all of what it promised or none of it; with none
 // loaded the shape is selected again with no host hit.
 func (a *adder) loadBack(r *Req, adm admission, total int, hasChunkedReq bool) (admission, AddResult, bool) {
+	if r.StateHostHit > 0 && !a.s.stateSlotsFor(r, r.StateHostHit) {
+		return admission{}, NoToken, false
+	}
 	promised := r.HostHitLength
-	loaded, anchor := a.s.host.InitLoadBackFor(r.BestMatchNode, r.HostHitLength, &r.C)
+	loaded, anchor := a.s.host.InitLoadBackFor(r.BestMatchNode, r.HostHitLength, r.StateHostHit, &r.C)
 	r.HostLoadedLength = loaded
 	r.C.LastNode = &anchor
 	if loaded > 0 && loaded < promised {
 		panic(fmt.Sprintf("sched: HiCache load-back must commit all promised FULL tokens or none: req=%s promised=%d loaded=%d", r.RID(), promised, loaded))
 	}
 	if loaded > promised {
-		// A load can expose resident FULL behind host-only auxiliary state; the port has no such state.
-		panic(refused("a load-back past its promised host hit"))
+		// A load can expose resident FULL behind a host-only state: the shape shrinks to what is left
+		// (schedule_policy.py:2224-2251).
+		prefix, all := r.C.PrefixLen+loaded, r.InputLen()
+		extend := min(adm.extendLen, all-prefix)
+		chunked := adm.isChunked && prefix+extend < all
+		if adm.isChunked && !chunked {
+			adm.maxNewTokens = min(r.MaxNewTokens, a.s.cfg.ClipMaxNewTokens)
+		}
+		adm.prefixLen, adm.extendLen, adm.isChunked = prefix, extend, chunked
 	}
 	if loaded < promised {
 		// No FULL was loaded; recomputation may no longer fit.
