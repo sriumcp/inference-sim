@@ -52,19 +52,8 @@ func Marshal(r *Result, f Format) ([]byte, error) {
 		}
 		return buf.Bytes(), nil
 	case FormatJSON:
-		var n yaml.Node
-		if err := n.Encode(r); err != nil {
-			return nil, err
-		}
-		// JSON has no infinity: a field that opts in to +infinity is written as the string
-		// "inf", which the reader reads back as .inf for that field and no other.
-		for _, s := range validate.InfinityNodes(&n, reflect.TypeOf(r)) {
-			if s.ShortTag() == "!!float" && strings.EqualFold(strings.TrimLeft(s.Value, "+"), ".inf") {
-				*s = *str(JSONInfinity)
-			}
-		}
 		var buf bytes.Buffer
-		if err := writeJSON(&buf, &n, ""); err != nil {
+		if err := directJSON(&buf, reflect.ValueOf(r), ""); err != nil {
 			return nil, err
 		}
 		buf.WriteByte('\n')
