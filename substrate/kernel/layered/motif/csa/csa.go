@@ -60,6 +60,8 @@ const (
 	FlagAfterFused
 	// FlagPairedRows: the paged logits kernel scores a request's rows two at a time (MQAPaged).
 	FlagPairedRows
+	// FlagFP4Keys: the indexer's cached keys hold 4-bit values (MQARagged, MQAPaged).
+	FlagFP4Keys
 )
 
 // Launch geometry, as round 3 states it from the kernels' sources (counts and integers).
@@ -82,6 +84,15 @@ const (
 	gemmTileN, gemmTileMSmall, gemmTileMLarge   = 128, 64, 128
 	scaleBlock                                  = 128 // block-fp8 scale granularity
 )
+
+// indexKeys is an indexer's key record in bytes, its payload and an fp32 scale, and the fp8 tensor operations one of its
+// multiplications counts, in halves: a 4-bit product runs at twice the fp8 rate.
+func indexKeys(hd int64, flags uint32) (record, halves int64) {
+	if flags&FlagFP4Keys != 0 {
+		return hd/2 + 4, 1
+	}
+	return hd + 4, 2
+}
 
 func cdiv(a, b int64) int64 { return (a + b - 1) / b }
 
@@ -281,12 +292,13 @@ func MQARagged(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	rq, kvu := Float(s.Batch), Float(s.Groups) // pairs / Mq; out elements = pairs
 	bq := mqaBlockQH / nh
 	units := max(cdiv(mq, bq), 1)
-	kvReads := float64(units) * rq * float64(hd+4)
-	uk := math.Min(kvReads, kvu*float64(hd+4))
+	record, halves := indexKeys(hd, s.Flags)
+	kvReads := float64(units) * rq * float64(record)
+	uk := math.Min(kvReads, kvu*float64(record))
 	hbm := float64(mq*nh*(hd+5)) + rq*float64(mq*4) + uk
 	w := motif.NewWork()
 	w.Grid, w.Units = float64(min(units, int64(env.SMs))), float64(units)
-	w.TCFP8 = rq * float64(2*nh*hd*bq)
+	w.TCFP8 = rq * float64(halves*nh*hd*bq)
 	w.CC = rq * float64(4*nh*bq)
 	w.HBM = hbm
 	w.L2 = math.Max(kvReads+hbm-uk, hbm)
@@ -323,13 +335,14 @@ func MQAPaged(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts
 	if nt > sms {
 		skew = float64(cdiv(nt, sms)) / per
 	}
-	kvTask := mqaBlockKV * (hd + 4)
+	record, halves := indexKeys(hd, s.Flags)
+	kvTask := mqaBlockKV * record
 	scores := b * blocks * mqaBlockKV * 4 // the logits stored, one per row and key
 	l2 := nt*kvTask + b*nh*(hd+4) + scores
-	hbm := min(nt*kvTask, reqs*ctx*(hd+4)) + scores + b*nh*(hd+4)
+	hbm := min(nt*kvTask, reqs*ctx*record) + scores + b*nh*(hd+4)
 	w := motif.NewWork()
 	w.Grid, w.Units = float64(units), float64(units)
-	w.TCFP8 = per * float64(2*wide*nh*hd*mqaBlockKV)
+	w.TCFP8 = per * float64(halves*wide*nh*hd*mqaBlockKV)
 	w.CC = per * float64(mqaBlockKV*wide*nh*3+4*128*12)
 	w.ILP = 4
 	w.UChain = ratio(per, 3, 1)

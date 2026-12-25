@@ -242,13 +242,13 @@ func (o *Lowerer) TokenClass(l *plan.LoweredLayer) int { return o.tokenClass[l] 
 func (o *Lowerer) Rows() []facts.Row { return o.rows }
 
 // Handles is the drawn expert load (an expert-parallel experts entry prices its busiest rank, and
-// any other refuses a drawn load) and no other plan feature beyond a plain forward: drafts,
-// micro-batching, launch changes and trimmed tails are refused by the core. The data-parallel expert
+// any other refuses a drawn load), a trimmed tail, which the core states as a step of its own, and no other plan
+// feature beyond a plain forward: drafts, micro-batching and launch changes are refused by the core. The data-parallel expert
 // group's tokens (Batch.GroupTokens) are read by a forward that dispatches to one (RoleMoEDispatch:
 // the dispatch, the experts and the combine run over them) or gathers the attention data-parallel
 // group's rows (RoleDPGather), and refused by any other.
 func (o *Lowerer) Handles() op.Feature {
-	f := op.FeatureExpertLoad
+	f := op.FeatureExpertLoad | op.FeatureTail
 	if o.group {
 		f |= op.FeatureGroupTokens
 	}

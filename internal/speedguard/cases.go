@@ -53,6 +53,7 @@ func Cases() []Case {
 	both("minimax-vllm-mixed", "testdata/kernel/minimax-m25-gb300-tp4.yaml", 300, mixedLoad...)
 	blis("minimax-vllm-data-parallel", ais+"minimax-m2.5-b200-fp4-vllm-tp2-ep4-dp2.yaml", 300, mixedLoad...)
 	blis("deepseek-v4.1-flash-vllm-drafts-offload", ex+"deepseek-v4.1-flash-h100-tp8-dspark5.yaml", 200, slices.Concat(arrivalLoad, draftLoad)...)
+	both("deepseek-v4.1-flash-vllm-drafts-mixed", "testdata/kernel/deepseek-v41-flash-h200-tp8.yaml", 300, slices.Concat(mixedLoad, []string{"--speculative-acceptance-length", "3"})...)
 	blis("glm-5-vllm-split-prefill", ex+"glm-5-h200-3p1d-ib.yaml", 200, arrivalLoad...)
 	blis("glm-5-sglang-mixed", sg+"glm-5-h200-fp8-sglang-tp8.yaml", 300, mixedLoad...)
 	tripod("glm-5-sglang-mixed", sgl+"glm-5-fp8-h200-tp8-sglang.yaml", 300, mixedLoad...)

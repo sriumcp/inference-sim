@@ -2044,7 +2044,7 @@
           }
         ],
         "evidence_source": "kernel",
-        "evidenced": 125,
+        "evidenced": 126,
         "fallback_or_assumed": [
           {
             "KernelMatch": "unkeyed",
@@ -2575,14 +2575,14 @@
         "method_counts": {
           "assumed": 57,
           "literature": 1,
-          "measured": 110,
+          "measured": 111,
           "not_charged": 2,
           "transferred": 9,
           "vendor_spec": 14
         },
         "skipped_rule_findings": [],
         "skipped_rules": [],
-        "total": 193
+        "total": 194
       }
     }
   },

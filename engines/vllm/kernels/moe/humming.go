@@ -430,6 +430,40 @@ func (p *hmProblem) seed() hmConfig {
 	return c
 }
 
+// seedA8 is build_sm90_seed_config (SP:920-1046) for the indexed packed-K a8 layer, the config left when
+// every specialised policy declines, as they do for a K that is no multiple of 128 (S90:195-243): a
+// packed-K warp takes 128 of K whatever K divides by, and the stages drop until one CTA's smem fits.
+func (p *hmProblem) seedA8() hmConfig {
+	bm, best := int64(8), math.Inf(1)
+	for b := int64(8); b <= 128; b += 8 {
+		if v := p.mTiles(b) * float64(b+32); v < best {
+			bm, best = b, v
+		}
+	}
+	bn, bk := int64(256), int64(128)
+	if p.n <= 4096 && bm <= 64 {
+		bn, bk = 128, 256
+	} else if bm <= 32 {
+		bk = 256 // int4 weights: b_dtype bits ≤ 6
+	}
+	for p.n%bn != 0 {
+		bn /= 2
+	}
+	wn := min(32, bn/4)
+	for p.k%bk != 0 {
+		bk /= 2
+	}
+	bk = max(bk, 128)
+	for bn/wn*(bk/128) > 8 {
+		bk /= 2
+	}
+	c := hmConfig{bm: bm, bn: bn, bk: bk, wm: bm, wn: wn, wk: 128, streamK: true, stages: 4, ctas: 1}
+	for c.stages > 3 && c.smem(p.lay, p.e) > hmSmem {
+		c.stages--
+	}
+	return c
+}
+
 // fitStages is fit_pipeline_stages (C:592-603).
 func (p *hmProblem) fitStages(c hmConfig) hmConfig {
 	for c.stages > 3 {
@@ -943,7 +977,7 @@ func HummingSelect(shapeM, n, k, e, sms int64) (facts.Instance, error) {
 // SMs. A bf16-activation layer: the specialised overlap config or select_moe_a16 (S90:175-258), the
 // small-M schedule (S90:260-288). The a8 layer: get_sm90_specialized_config (SP:248-346), whose
 // compact-scaled, short-K, block-scaled and scaled-A8 configs all decline a packed-K indexed layer
-// (SP:362-363, 678, 736-739, 1167-1176), so the overlap config, else the packed WNA8 config; its
+// (SP:362-363, 678, 736-739, 1167-1176), so the overlap config, else the packed WNA8 config, else the seed; its
 // fused e8m0 scale makes it no WNA16 layer, so neither select_moe_a16 nor the small-M schedule
 // applies (S90:174, 279-283). Then fit_sm90_tile and the compact config (a WNA16 layer's only,
 // SP:430-432).
@@ -969,10 +1003,14 @@ func HummingSelectLayer(l hmLayer, shapeM, n, k, e, sms int64) (facts.Instance, 
 		if ov == nil {
 			ov = p.packedWNA8()
 		}
-		if ov == nil {
-			return facts.Instance{}, fmt.Errorf("humming: no packed-K sm_90 schedule for the block-FP8 layer N %d K %d", n, k)
+		switch {
+		case ov != nil:
+			c = p.finalize(*ov)
+		case l.grouped:
+			return facts.Instance{}, fmt.Errorf("humming: no packed-K sm_90 schedule for the grouped block-FP8 layer N %d K %d", n, k)
+		default:
+			c = p.seedA8()
 		}
-		c = p.finalize(*ov)
 	} else {
 		ov, err := p.overlap()
 		if err != nil {

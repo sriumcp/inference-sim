@@ -761,7 +761,8 @@ def test_hardware_independent_sets_cover_every_catalog_part():
         # captureMemory), so a part it does not scope is priced, not zeroed.
         if name.startswith(("cudagraph_capture_floor_bytes_",
                             "cudagraph_capture_bytes_per_mixed_token_",
-                            "cudagraph_capture_bytes_per_decode_token_")):
+                            "cudagraph_capture_bytes_per_decode_token_",
+                            "cudagraph_capture_bytes_per_tail_token_")):
             continue
         # A model-scoped activation multiple falls back to the part-wide entry of the same name
         # where its scope ends, and a part with no nontorch_in_budget_bytes entry is charged nothing
@@ -1108,7 +1109,11 @@ def test_the_h100_host_link_is_the_cpu_tier_fit_not_a_second_number():
 # per-launch blocking rate that one deployment cannot identify (it also carries that run's eager dispatch cost);
 # a second deployment that states the variable lowers this back.
 # Lowered by one, 76 -> 75: gpt-oss-120b's frontend tokenizer rate is keyed by its tokenizer, not its model.
-MAX_SINGLE_MODEL_ENTRIES = 72
+# Raised by one, 72 -> 73, pending a maintainer's approval on the pull request that carries it:
+# cudagraph_capture_bytes_per_tail_token_full_and_piecewise for DeepSeek-V4.1-Flash on Blackwell, the fourth term of the
+# per-model capture estimate whose other three are counted above. Without it a deployment that captures more than 1,024
+# tokens is charged for memory vLLM does not reserve, and is refused. #2409's general form lowers this back.
+MAX_SINGLE_MODEL_ENTRIES = 73
 
 
 def single_model_entries(entries):
@@ -1186,6 +1191,8 @@ FITTED = [(s, n, b) for s, n, b in ENTRIES if b.get("method") in ("measured", "c
 # Raised by ten (1029 to 1039 fitted entries): SGLang's host time to issue one eager kernel, ten calibrated entries by
 # server and model family, and Qwen3.5's admission delay in place of B200's. Each states measures, fit_range and ci95,
 # so the three counts below do not move.
+# Raised by one (1039 to 1040 fitted entries): the capture estimate's slope above 1,024 tokens, a measured entry that
+# states measures, fit_range and ci95, so the three counts below do not move.
 MAX_FITTED_WITHOUT = {"measures": 976, "fit_range": 976, "ci95": 976}
 
 
@@ -1195,7 +1202,7 @@ def test_fitted_entries_without_an_evidence_record_only_go_down(field):
     assert len(missing) <= MAX_FITTED_WITHOUT[field], (
         f"{len(missing)} measured or calibrated entries state no {field}, above the "
         f"{MAX_FITTED_WITHOUT[field]} committed. A new fitted entry records {field}.")
-    assert len(FITTED) == 1039, f"{len(FITTED)} fitted entries; update the ratchets with it"
+    assert len(FITTED) == 1040, f"{len(FITTED)} fitted entries; update the ratchets with it"
 
 
 def fitted_without(field, entries):

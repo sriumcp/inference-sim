@@ -153,6 +153,10 @@ var matrixClasses = []matrixClass{
 	// the model cannot be served that way on the pinned SGLang, so it is a limit, not a BLIS defect.
 	{id: "sglang_upstream_refuses_pp", re: regexp.MustCompile(`DeepSeek-V4\.1 does not support pipeline parallelism yet; disable it to serve this model`),
 		why: "SGLang refuses pipeline parallelism for DeepSeek-V4.1 (its own rule, quoted in the refusal)"},
+	// SGLang's own check of MegaMoE's buffer (ported in engines/sglang/config/mega_moe.go); the search states no
+	// environment variable, and serving the model needs this one raised to the prefill budget.
+	{id: "sglang_upstream_mega_moe_buffer", re: regexp.MustCompile(`with MegaMoE requires SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK to cover each rank's effective prefill token budget`),
+		why: "SGLang refuses MegaMoE at its default buffer for this model's prefill budget (its own rule, quoted in the refusal, which names the environment variable to raise)"},
 	{id: "recurrent_sparse_mla", re: regexp.MustCompile(`sparse_mla attention beside recurrent layers is not mapped`), defect: true,
 		issue: "inference-sim/inference-sim#2489", why: "sparse MLA attention beside recurrent layers is not mapped"},
 	{id: "recurrent_head_size_256", re: regexp.MustCompile(`an attention head size 256 beside recurrent layers`), defect: true,

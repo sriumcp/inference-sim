@@ -30,6 +30,12 @@ limits:
     deepseek-v4-pro-vllm-mixed/tripod:
         start: {statements: 6995533, objects: 510268, bytes: 90223952}
         serve: {statements: 188189411, objects: 573434, bytes: 119119048}
+    deepseek-v4.1-flash-vllm-drafts-mixed/blis:
+        start: {statements: 6788438, objects: 422796, bytes: 68196152}
+        serve: {statements: 124262339, objects: 361772, bytes: 77143208}
+    deepseek-v4.1-flash-vllm-drafts-mixed/tripod:
+        start: {statements: 6866580, objects: 469403, bytes: 74858144}
+        serve: {statements: 153269493, objects: 374377, bytes: 75411744}
     deepseek-v4.1-flash-vllm-drafts-offload/blis:
         start: {statements: 5176552, objects: 424701, bytes: 64074328}
         serve: {statements: 84975988, objects: 243227, bytes: 42601624}

@@ -1216,11 +1216,11 @@ var ForwardRoles = []string{
 	RoleQKNorm, RoleGateFP32,
 	RoleNormQuant, RoleQKVNormRope, RoleActMulQuant, RoleActQuant, RoleLogitSoftcap,
 	RoleHyperConn, RoleHyperHead, RoleAllReduce, RoleTokenStream, RoleCompressor, RoleIndexerQuery,
-	RoleSparseIndexer, RoleSparseMLA, RoleGroupedOProj, RoleSparseMetadata,
+	RoleSparseIndexer, RoleCandidateBlocks, RoleSparseMLA, RoleGroupedOProj, RoleSparseMetadata,
 	RoleMLAAttention, RoleMLANorms, RoleGatedMLP, RoleMLAKVWrite,
 	RoleEagerHost, RoleMLAAttentionQV, RoleGreedySampler, RoleMoEDispatch, RoleMoECombine,
 	RoleGDNCore, RoleGDNStream,
-	RoleDPGather, RoleDPScatter,
+	RoleDPGather, RoleDPScatter, RoleAllGather, RoleHostGather,
 	RoleMamba2Core, RoleMamba2Norm, RoleMamba2Commit,
 	RoleDSAIndexer, RoleDSAAttention, RoleBlockSparseAttention,
 }
@@ -1249,21 +1249,23 @@ const (
 	RoleActQuant      = "act_quant"      // a standalone per-token fp8 activation quantization (Shape.K the row width)
 	RoleLogitSoftcap  = "logit_softcap"  // the logits' soft cap (div, tanh, mul) over the sampled rows (Shape.N the vocabulary)
 	// The compressed sparse attention and hyper-connection family (DeepSeek-V4's forward).
-	RoleHyperConn      = "hyper_conn"      // a hyper-connection mix before a sub-block (pre or post+pre)
-	RoleHyperHead      = "hyper_head"      // the hyper-connection stream's expansion and final head mix, once a step
-	RoleAllReduce      = "allreduce"       // a hidden-state all-reduce with no fused norm
-	RoleTokenStream    = "token_stream"    // a per-token streaming kernel (norm, rope, quantize, insert, copy)
-	RoleCompressor     = "compressor"      // a KV compressor: partial-state save and the compress/store of ratio boundaries
-	RoleIndexerQuery   = "indexer_query"   // the sparse indexer's query rope and quantization
-	RoleSparseIndexer  = "sparse_indexer"  // the sparse indexer's logits and top-k over the compressed keys
-	RoleSparseMLA      = "sparse_mla"      // sparse MLA attention over the window and compressed caches
-	RoleGroupedOProj   = "grouped_o_proj"  // the grouped output projection's inverse rope, quantization and batched GEMM
-	RoleSparseMetadata = "sparse_metadata" // the sparse attention metadata the step builds eagerly
-	RoleEagerHost      = "eager_host"      // a layer's Python host work in a step outside a CUDA graph (LoweredLayer.EagerHost)
-	RoleMLAAttention   = "mla_attention"   // latent (MLA) attention: absorbed decode path and MHA prefill path
-	RoleMLANorms       = "mla_norms"       // MLA's q_a and kv_a RMSNorms over the latent projections
-	RoleGatedMLP       = "gated_mlp"       // a dense gated MLP (gate-up GEMM, act-and-mul, down GEMM), optionally on a side stream
-	RoleMLAKVWrite     = "mla_kv_write"    // the KV-cache write of one latent row per token (concat_and_cache_mla)
+	RoleHyperConn     = "hyper_conn"     // a hyper-connection mix before a sub-block (pre or post+pre)
+	RoleHyperHead     = "hyper_head"     // the hyper-connection stream's expansion and final head mix, once a step
+	RoleAllReduce     = "allreduce"      // a hidden-state all-reduce with no fused norm
+	RoleTokenStream   = "token_stream"   // a per-token streaming kernel (norm, rope, quantize, insert, copy)
+	RoleCompressor    = "compressor"     // a KV compressor: partial-state save and the compress/store of ratio boundaries
+	RoleIndexerQuery  = "indexer_query"  // the sparse indexer's query rope and quantization
+	RoleSparseIndexer = "sparse_indexer" // the sparse indexer's logits and top-k over the compressed keys
+	// RoleCandidateBlocks is a step of the restriction of later sparse indexers to the best blocks of keys an earlier one found.
+	RoleCandidateBlocks = "candidate_blocks"
+	RoleSparseMLA       = "sparse_mla"      // sparse MLA attention over the window and compressed caches
+	RoleGroupedOProj    = "grouped_o_proj"  // the grouped output projection's inverse rope, quantization and batched GEMM
+	RoleSparseMetadata  = "sparse_metadata" // the sparse attention metadata the step builds eagerly
+	RoleEagerHost       = "eager_host"      // a layer's Python host work in a step outside a CUDA graph (LoweredLayer.EagerHost)
+	RoleMLAAttention    = "mla_attention"   // latent (MLA) attention: absorbed decode path and MHA prefill path
+	RoleMLANorms        = "mla_norms"       // MLA's q_a and kv_a RMSNorms over the latent projections
+	RoleGatedMLP        = "gated_mlp"       // a dense gated MLP (gate-up GEMM, act-and-mul, down GEMM), optionally on a side stream
+	RoleMLAKVWrite      = "mla_kv_write"    // the KV-cache write of one latent row per token (concat_and_cache_mla)
 	// RoleMLAAttentionQV is latent attention on the absorbed path alone, whose kernel takes the query's
 	// latent and rope parts as separate operands (FlashAttention 3's qv), so no concat precedes it;
 	// a request scheduling more than Shape.Window tokens is refused (its MHA path is not lowered).
@@ -1296,6 +1298,11 @@ const (
 	// graphed step gathers by all-reduce rather than all-gather (0: no bound).
 	RoleDPGather  = "dp_gather"
 	RoleDPScatter = "dp_scatter"
+	// RoleAllGather is the all-gather of a value every token of the step has, across the Collective's ranks (Shape.N the
+	// gathered width in 16-bit elements), and RoleHostGather a lookup in a table held in host memory, whose rows cross
+	// the host link (Shape.N rows per token on this rank, K the bytes of a row that cross it).
+	RoleAllGather  = "all_gather"
+	RoleHostGather = "host_gather"
 	// The Mamba2 family (Mamba2 mixer layers: Nemotron-H). RoleMamba2Core is the mixer's core between
 	// in_proj and the gated norm: the causal conv and the selective state space (decode: the conv update
 	// and the state update; prefill: the conv and the chunked scan), with Shape Heads the heads, HeadDim

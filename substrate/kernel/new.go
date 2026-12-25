@@ -1542,7 +1542,17 @@ func (k *Kernel) liftMemory(c *resolve.Coefficients, g *model.Graph) error {
 //	    + cudagraph_capture_bytes_per_mixed_token_<mode>  x mixed ceiling
 //	    + cudagraph_capture_bytes_per_decode_token_<mode> x decode ceiling
 //
-// with a family's term present only where the mode captures it. It is all or none: with
+// and, past the ceiling an entry's fit range opens at, a slope of its own:
+//
+//   - cudagraph_capture_bytes_per_tail_token_<mode>   x (mixed ceiling - that ceiling)
+//
+// The estimate is one first graph and a second one's bytes for each further graph
+// (_extrapolate_full_graph_memory, vllm/v1/worker/gpu/cudagraph_utils.py:1133-1141@3b3ffc97), so it
+// follows how many sizes are captured. Up to 1,024 tokens the sizes are dense and their count
+// follows the ceiling; above it they thin out, and the dense slope would charge graphs that no
+// size list holds.
+//
+// A family's term is present only where the mode captures it. The form is all or none: with
 // any needed entry absent the flat cudagraph_capture_bytes_<mode> stands, as before, and a
 // partial set is recorded as a fallback.
 func (k *Kernel) captureMemory(c *resolve.Coefficients, flat float64) int64 {
@@ -1552,8 +1562,13 @@ func (k *Kernel) captureMemory(c *resolve.Coefficients, flat float64) int64 {
 	mode := k.graphModeName
 	floorName := "cudagraph_capture_floor_bytes_" + mode
 	terms := map[string]float64{}
+	tailName := "cudagraph_capture_bytes_per_tail_token_" + mode
+	dense, tail := float64(k.captureTokens), 0.0
 	if k.graphOther != graphModeEager {
-		terms["cudagraph_capture_bytes_per_mixed_token_"+mode] = float64(k.captureTokens)
+		if r, ok := c.Entry(tailName); ok {
+			dense, tail = splitAtRange(dense, r.Entry)
+		}
+		terms["cudagraph_capture_bytes_per_mixed_token_"+mode] = dense
 	}
 	if k.graphDecode == graphModeFull && k.graphOther != graphModeFull {
 		terms["cudagraph_capture_bytes_per_decode_token_"+mode] =
@@ -1586,13 +1601,20 @@ func (k *Kernel) captureMemory(c *resolve.Coefficients, flat float64) int64 {
 			bytes += c.ValueOr(n, 0) * terms[n]
 		}
 	}
+	if tail > 0 {
+		bytes += c.ValueOr(tailName, 0) * tail
+	}
 	// The form's fit range is over the ceiling each term multiplies (the floor's and the mixed
 	// term's is the capture ceiling, the decode term's the decode ceiling). A ceiling outside it is
 	// an extrapolated lookup, which ranks with transferred and is named (VAL-10); the step-time
 	// check cannot see it, since a step's tokens are not the ceiling.
-	ceiling := map[string]float64{floorName: float64(k.captureTokens)}
+	ceiling := map[string]float64{floorName: dense}
 	for n, v := range terms {
 		ceiling[n] = v
+	}
+	if tail > 0 {
+		names = append(names, tailName)
+		ceiling[tailName] = float64(k.captureTokens)
 	}
 	for _, n := range names {
 		if r, ok := c.Entry(n); ok && r.Entry.Extrapolated(map[string]float64{string(vocab.FitTokens): ceiling[n]}) {
@@ -1603,6 +1625,18 @@ func (k *Kernel) captureMemory(c *resolve.Coefficients, flat float64) int64 {
 		}
 	}
 	return int64(bytes)
+}
+
+// splitAtRange cuts a capture ceiling where the tail entry's token range opens: the tokens the
+// dense slope charges, and those above, which the tail entry's own slope does. An entry that
+// states no token range has no ceiling to open at, and takes no tokens.
+func splitAtRange(ceiling float64, tail coefficient.Entry) (dense, above float64) {
+	for _, b := range tail.FitRange {
+		if b.Dim == string(vocab.FitTokens) && ceiling > b.Low {
+			return b.Low, ceiling - b.Low
+		}
+	}
+	return ceiling, 0
 }
 
 // decodeCaptureTokens is the largest uniform-decode FULL graph vLLM captures: n requests of q

@@ -114,6 +114,10 @@ type Settings struct {
 	AttentionConfigBackend string
 	// IndexerKVDType is attention_config.indexer_kv_dtype as stated (engineconfig.EngineConfig).
 	IndexerKVDType string
+	// SparseIndexerTopKBackend is sparse_indexer_topk_backend as stated; DecodeBackend
+	// additional_config.decode_backend.
+	SparseIndexerTopKBackend string
+	DecodeBackend            string
 	// NCCLNVLSEnable and NCCLMNNVLEnable are env NCCL_NVLS_ENABLE and NCCL_MNNVL_ENABLE as stated
 	// ("" when unstated).
 	NCCLNVLSEnable, NCCLMNNVLEnable string
@@ -200,6 +204,8 @@ type EngramConfig struct {
 	CPUOffload     *bool
 	DPSharedMemory *bool
 	UseTHP         *bool
+	// EmbeddingAcrossDP splits the table over every data-parallel rank and not the node's alone.
+	EmbeddingAcrossDP *bool
 }
 
 // MaxModelLen is a context bound as an engine block states it: a positive count, auto
@@ -266,7 +272,7 @@ func (s Settings) Clone() Settings {
 	}
 	if s.EngramConfig != nil {
 		v := *s.EngramConfig
-		for _, b := range []**bool{&v.CPUOffload, &v.DPSharedMemory, &v.UseTHP} {
+		for _, b := range []**bool{&v.CPUOffload, &v.DPSharedMemory, &v.UseTHP, &v.EmbeddingAcrossDP} {
 			if *b != nil {
 				c := **b
 				*b = &c
@@ -320,6 +326,7 @@ func Of(e engineconfig.Engine) Settings {
 		AttentionBackend:         e.AttentionBackend,
 		NCCLNVLSEnable:           e.Env["NCCL_NVLS_ENABLE"],
 		IndexerKVDType:           e.IndexerKVDType,
+		SparseIndexerTopKBackend: e.SparseIndexerTopKBackend,
 		NCCLMNNVLEnable:          e.Env["NCCL_MNNVL_ENABLE"],
 		GEMMRS:                   e.Env["VLLM_ENABLE_GEMM_RS"],
 		UseDeepGEMM:              e.Env["VLLM_USE_DEEP_GEMM"],
@@ -362,9 +369,13 @@ func Of(e engineconfig.Engine) Settings {
 				*e.Speculative.EnableAdaptiveVerification,
 			AttentionBackend: e.Speculative.AttentionBackend}
 	}
+	if e.AdditionalConfig != nil {
+		s.DecodeBackend = e.AdditionalConfig.DecodeBackend
+	}
 	if e.EngramConfig != nil {
 		s.EngramConfig = &EngramConfig{CPUOffload: e.EngramConfig.CPUOffload,
-			DPSharedMemory: e.EngramConfig.DPSharedMemory, UseTHP: e.EngramConfig.UseTHP}
+			DPSharedMemory: e.EngramConfig.DPSharedMemory, UseTHP: e.EngramConfig.UseTHP,
+			EmbeddingAcrossDP: e.EngramConfig.EmbeddingAcrossDP}
 	}
 	return s.Clone()
 }

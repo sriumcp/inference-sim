@@ -2589,9 +2589,9 @@
     "rule": "leave_unset"
    },
    "evidence": {
-    "note": "accuracy-dashboard orchestrator/vllm_arg_policy.yaml marks it inert; no inertness proof yet (VLM-3, due in M2). Policy note: Sizes a process group DeepSeek-V4.1's Engram path doesn't use at v0.31.0 (blis-schemas EngramConfig)."
+    "issue": "inference-sim/inference-sim#2626"
    },
-   "status": "inert_unproven"
+   "status": "not_modelled"
   },
   "config:engram_config.peer_group_fetch": {
    "estimation": {

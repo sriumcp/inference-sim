@@ -359,6 +359,11 @@ func TestMeasuredAttentionBackendsAreVLLMs(t *testing.T) {
 			"", "mega attention needs the local head count (4) to be a multiple of 8."},
 		{"mega attention on SM90", v41h200, 64, vllmsettings.Settings{AttentionBackend: "FLASHMLA_MEGA_ATTN_DSV41"}, nil,
 			"", "runs on SM100 only"},
+		// The model's own drafter is built from its own decoder layer and takes the same backends.
+		{"V4.1's own drafter beside a stated target backend", v41, 128, vllmsettings.Settings{
+			AttentionBackend: "FLASHINFER_MLA_SPARSE_DSV41", Speculative: &vllmsettings.Speculative{Method: "dspark", NumSpecTokens: 5}},
+			nil, v4FlashInferMLA, ""},
+		{"V4.1's block size unstated", v41, 0, vllmsettings.Settings{AttentionBackend: "FLASHINFER_MLA_SPARSE_DSV41"}, nil, v4FlashInferMLA, ""},
 		{"a name not in vLLM", gb200, 64, vllmsettings.Settings{Speculative: &vllmsettings.Speculative{Method: "dspark",
 			NumSpecTokens: 8, DraftModel: "ergo-dspark", AttentionBackend: "KIMI_K3_FLYDSL_SWA_GQA"}}, []*model.Graph{target, draft},
 			"", "Unknown attention backend: 'KIMI_K3_FLYDSL_SWA_GQA'"},
@@ -374,7 +379,11 @@ func TestMeasuredAttentionBackendsAreVLLMs(t *testing.T) {
 	} {
 		s := c.s
 		s.BlockSize = c.block
-		l, err := tryLowerEngine(t, c.at, fmt.Sprintf("block_size: %d", c.block), s, c.graphs...)
+		block := ""
+		if c.block > 0 {
+			block = fmt.Sprintf("block_size: %d", c.block)
+		}
+		l, err := tryLowerEngine(t, c.at, block, s, c.graphs...)
 		if c.refusal != "" {
 			if err == nil || !strings.Contains(err.Error(), c.refusal) {
 				t.Errorf("%s: %v, want a refusal containing %q", c.name, err, c.refusal)

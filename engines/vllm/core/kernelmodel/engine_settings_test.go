@@ -163,6 +163,30 @@ func openWithoutBlockSize(t *testing.T, fixture string) (*Model, error) {
 	return Open("v.yaml", r)
 }
 
+// DeepSeek-V4.1's own attention backends take one block size each, so an unstated one follows the backend a
+// pool states: the same H200 pool runs 64-token blocks on FlashMLA and 128-token blocks on FlashInfer.
+func TestV41ResolvesAnUnstatedBlockSizeFromItsBackend(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "kerneltests", "testdata", "deepseek-v41-flash-h200-tp8.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for backend, want := range map[string]int{"auto": 64, "FLASHMLA_SPARSE_DSV41": 64, "FLASHINFER_MLA_SPARSE_DSV41": 128} {
+		r := repos()
+		r.Scenarios = t.TempDir()
+		body := strings.Replace(string(raw), "      kv_cache_dtype: fp8\n", "      kv_cache_dtype: fp8\n      attention_backend: "+backend+"\n", 1)
+		if err := os.WriteFile(filepath.Join(r.Scenarios, "v.yaml"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		m, err := Open("v.yaml", r)
+		if err != nil {
+			t.Fatalf("%q: %v", backend, err)
+		}
+		if e, err := m.Engine(); err != nil || e.BlockSize != want {
+			t.Errorf("attention_backend %q: block_size %d, %v; want %d", backend, e.BlockSize, err, want)
+		}
+	}
+}
+
 // An unstated block_size resolves at the pin as vLLM's own selection does from the pin's default
 // block size of 64 (vllm/config/cache.py:185@3b3ffc97), with the source citing the pin's
 // update_block_size_for_backend lines, not the as-recorded table (default 16). The sizes are

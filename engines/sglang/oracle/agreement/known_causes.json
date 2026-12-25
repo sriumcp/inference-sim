@@ -740,7 +740,7 @@
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "speculative_algorithm=UNO is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3 DSPARK] for this field (inference-sim/inference-sim#2460)",
+   "cause": "speculative_algorithm=UNO is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3 DSPARK DFLASH] for this field (inference-sim/inference-sim#2460)",
    "cases": 55,
    "pr_cases": 1
   },
@@ -758,19 +758,19 @@
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "speculative_algorithm=DFLASH is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3 DSPARK] for this field (inference-sim/inference-sim#2460)",
-   "cases": 49,
-   "pr_cases": 1
-  },
-  {
-   "class": "cause_is_blis_gap",
-   "cause": "speculative_algorithm=NGRAM is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3 DSPARK] for this field (inference-sim/inference-sim#2460)",
+   "cause": "speculative_algorithm=NGRAM is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3 DSPARK DFLASH] for this field (inference-sim/inference-sim#2460)",
    "cases": 48,
    "pr_cases": 0
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "speculative_algorithm=STANDALONE is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3 DSPARK] for this field (inference-sim/inference-sim#2460)",
+   "cause": "speculative_algorithm=DFLASH is not modelled: Resolve models DFlash without attention data parallelism, on the architectures speculative.go dflashTargets names (inference-sim/inference-sim#2460)",
+   "cases": 46,
+   "pr_cases": 1
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "speculative_algorithm=STANDALONE is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3 DSPARK DFLASH] for this field (inference-sim/inference-sim#2460)",
    "cases": 39,
    "pr_cases": 0
   },
@@ -926,7 +926,7 @@
   },
   {
    "class": "cause_is_blis_gap",
-   "cause": "speculative_algorithm=FROZEN_KV_MTP is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3 DSPARK] for this field (inference-sim/inference-sim#2460)",
+   "cause": "speculative_algorithm=FROZEN_KV_MTP is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3 DSPARK DFLASH] for this field (inference-sim/inference-sim#2460)",
    "cases": 10,
    "pr_cases": 1
   },
@@ -1041,6 +1041,12 @@
   {
    "class": "cause_is_blis_gap",
    "cause": "quantization=w8a8_fp8 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
+   "cases": 3,
+   "pr_cases": 0
+  },
+  {
+   "class": "cause_is_blis_gap",
+   "cause": "speculative_num_draft_tokens=<nil> is not modelled: the block size a DFlash drafter's checkpoint states is not a fact of the target: state speculative_num_draft_tokens (inference-sim/inference-sim#2460)",
    "cases": 3,
    "pr_cases": 0
   },
@@ -1202,7 +1208,7 @@
   },
   {
    "class": "coverage_gap",
-   "cause": "speculative_algorithm=FROZEN_KV_MTP is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3 DSPARK] for this field (inference-sim/inference-sim#2460)",
+   "cause": "speculative_algorithm=FROZEN_KV_MTP is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3 DSPARK DFLASH] for this field (inference-sim/inference-sim#2460)",
    "cases": 44,
    "pr_cases": 3
   },
@@ -1286,7 +1292,7 @@
   },
   {
    "class": "coverage_gap",
-   "cause": "speculative_algorithm=STANDALONE is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3 DSPARK] for this field (inference-sim/inference-sim#2460)",
+   "cause": "speculative_algorithm=STANDALONE is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3 DSPARK DFLASH] for this field (inference-sim/inference-sim#2460)",
    "cases": 18,
    "pr_cases": 0
   },
@@ -1394,7 +1400,7 @@
   },
   {
    "class": "coverage_gap",
-   "cause": "speculative_algorithm=NGRAM is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3 DSPARK] for this field (inference-sim/inference-sim#2460)",
+   "cause": "speculative_algorithm=NGRAM is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3 DSPARK DFLASH] for this field (inference-sim/inference-sim#2460)",
    "cases": 10,
    "pr_cases": 0
   },
@@ -1508,12 +1514,6 @@
   },
   {
    "class": "coverage_gap",
-   "cause": "speculative_algorithm=DFLASH is not modelled: Resolve models only [<nil> EAGLE NEXTN EAGLE3 DSPARK] for this field (inference-sim/inference-sim#2460)",
-   "cases": 5,
-   "pr_cases": 0
-  },
-  {
-   "class": "coverage_gap",
    "cause": "speculative_algorithm=DSPARK is not modelled: Resolve models DSpark on the architectures speculative.go dsparkTargets names (inference-sim/inference-sim#2454)",
    "cases": 5,
    "pr_cases": 0
@@ -1557,6 +1557,12 @@
   {
    "class": "coverage_gap",
    "cause": "chip=sm89 is not modelled: Resolve does not model Qwen4ExpForConditionalGeneration on this chip (inference-sim/inference-sim#2344)",
+   "cases": 4,
+   "pr_cases": 0
+  },
+  {
+   "class": "coverage_gap",
+   "cause": "speculative_algorithm=DFLASH is not modelled: Resolve models DFlash without attention data parallelism, on the architectures speculative.go dflashTargets names (inference-sim/inference-sim#2460)",
    "cases": 4,
    "pr_cases": 0
   },
@@ -1767,6 +1773,12 @@
   {
    "class": "coverage_gap",
    "cause": "quantization=w8a8_fp8 is not modelled: Resolve models only [<nil> fp8 modelopt_fp4 modelopt_mixed minimax_m3_nvfp4] for this field (inference-sim/inference-sim#2344)",
+   "cases": 1,
+   "pr_cases": 0
+  },
+  {
+   "class": "coverage_gap",
+   "cause": "speculative_num_draft_tokens=<nil> is not modelled: the block size a DFlash drafter's checkpoint states is not a fact of the target: state speculative_num_draft_tokens (inference-sim/inference-sim#2460)",
    "cases": 1,
    "pr_cases": 0
   }

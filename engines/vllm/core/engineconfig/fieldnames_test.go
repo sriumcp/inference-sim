@@ -55,7 +55,7 @@ func TestEngineFieldNames(t *testing.T) {
 		"dbo":                           "--enable-dbo and its thresholds",
 		"eplb":                          "--enable-eplb and --eplb-config",
 		"speculative":                   "--speculative-config",
-		"engram_config":                 "--engram-config (cpu_offload, dp_shared_memory, use_thp)",
+		"engram_config":                 "--engram-config (cpu_offload, dp_shared_memory, use_thp, embedding_across_dp)",
 		"moe_backend":                   "--moe-backend",
 		"dcp_comm_backend":              "--dcp-comm-backend",
 		"dcp_q_replicate":               "--dcp-q-replicate / --no-dcp-q-replicate",
@@ -98,6 +98,8 @@ func TestEngineFieldNames(t *testing.T) {
 		"mla_prefill_backend":                    "--attention-config mla_prefill_backend",
 		"indexer_kv_dtype":                       "--attention-config indexer_kv_dtype",
 		"linear_backend":                         "--kernel-config linear_backend",
+		"sparse_indexer_topk_backend":            "--sparse-indexer-topk-backend",
+		"additional_config":                      "--additional-config (decode_backend)",
 		"env":                                    "the launch environment (VLLM_* variables), not a flag",
 	}
 	got := yamlNames(reflect.TypeOf(Engine{}))

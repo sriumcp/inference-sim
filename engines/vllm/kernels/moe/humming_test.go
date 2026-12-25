@@ -225,3 +225,50 @@ func TestHummingBlockFP8SelectionIsHummings(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN a block-FP8 expert layer whose K is a multiple of 64 and not of 128, which every specialised policy of
+// Humming's sm_90 selection declines (DeepSeek-V4.1-Flash's experts over 4 and 8 GPUs)
+// WHEN its schedule is chosen over row counts
+// THEN it is a resident stream-K wgmma schedule of whole packed-K warps, and its tiles never shrink as
+// rows grow.
+func TestHummingA8SelectionTakesAnyPackedK(t *testing.T) {
+	for _, g := range [][2]int64{{5120, 320}, {5120, 576}, {2560, 320}, {2560, 576}} {
+		last := uint16(0)
+		for _, m := range []int64{1, 8, 100, 777, 2048, 8192, 100000} {
+			in, err := HummingSelectLayer(hmW4A8, m*6, g[0], g[1], 384, 132)
+			if err != nil {
+				t.Fatalf("N %d K %d M %d: %v", g[0], g[1], m, err)
+			}
+			c := hmConfig{bm: int64(in.Tile[0]), bn: int64(in.Tile[1]), bk: int64(in.Tile[2]), stages: int64(in.Stages),
+				ctas: int64(in.Algo), wm: int64(in.Tile[0]), wk: 128, wn: min(32, int64(in.Tile[1])/4)}
+			if in.Config&(mm.HummingWarpSpec|mm.HummingMMASync) != 0 || in.Split&mm.HummingStreamK == 0 || c.bk%128 != 0 || g[0]%c.bn != 0 ||
+				int64(in.Warps)*32*c.ctas > hmThreadsSM || c.smem(hmW4A8, 384)*c.ctas > hmSmem {
+				t.Errorf("N %d K %d M %d: %+v is not a resident packed-K stream-K schedule", g[0], g[1], m, in)
+			}
+			if in.Tile[0] < last {
+				t.Errorf("N %d K %d M %d: rows a tile fall from %d to %d", g[0], g[1], m, last, in.Tile[0])
+			}
+			last = in.Tile[0]
+		}
+	}
+}
+
+// GIVEN the configurations Humming 0.1.20's own Python picks (Sm90Heuristics.get_config, run with PyTorch stubbed out) for
+// block-FP8 layers whose K is no multiple of 128, at 384 experts on 132 SMs
+// WHEN the layer's schedule is chosen
+// THEN it is the same tile and stages, one plain CTA per SM.
+func TestHummingSeedSelectionIsHummings(t *testing.T) {
+	for _, c := range []struct{ n, k, rows, bm, bn, stages int64 }{
+		{5120, 320, 768, 8, 256, 3}, {5120, 320, 8192, 32, 256, 3}, {5120, 320, 48000, 72, 256, 3},
+		{5120, 576, 768, 8, 256, 4}, {5120, 576, 8192, 32, 256, 4}, {5120, 576, 48000, 72, 256, 4},
+		{2560, 320, 48, 8, 128, 3}, {2560, 320, 8192, 32, 128, 3}, {2560, 320, 48000, 72, 256, 3},
+	} {
+		in, err := HummingSelectLayer(hmW4A8, c.rows, c.n, c.k, 384, 132)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if int64(in.Tile[0]) != c.bm || int64(in.Tile[1]) != c.bn || in.Tile[2] != 128 || int64(in.Stages) != c.stages || in.Algo != 1 {
+			t.Errorf("%+v: got %+v", c, in)
+		}
+	}
+}

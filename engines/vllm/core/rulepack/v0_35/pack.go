@@ -67,6 +67,15 @@ func CheckEngramSharing(arch string, shared *bool) error {
 	return nil
 }
 
+// indexerTopKBackends is the SparseIndexerTopkBackend literal (vllm/config/kernel.py:198-208@3b3ffc97),
+// which is normalised as moe_backend is (:590-595), and decodeBackends the values a model takes for
+// additional_config.decode_backend (vllm/models/deepseek_v41/nvidia/specialized_decode/__init__.py:139-147@3b3ffc97).
+var (
+	indexerTopKBackends = set("auto", "deep_select", "cooperative", "persistent", "per_row", "flashinfer",
+		"flashinfer_gvr2", "torch", "aiter")
+	decodeBackends = set("auto", "latency_specialized")
+)
+
 func set[T comparable](vs ...T) map[T]bool {
 	m := make(map[T]bool, len(vs))
 	for _, v := range vs {
@@ -466,6 +475,10 @@ func ruleList(p *pack.Pack) []pack.Rule {
 					check("mamba_ssm_cache_dtype", e.MambaSSMCacheDType, p.MambaDTypes)
 					check("moe_backend", pack.NormalizeMoEBackend(e.MoEBackend), p.MoEBackends)
 					check("scheduling_policy", e.SchedulingPolicy, p.SchedulerPolicies)
+					check("sparse_indexer_topk_backend", pack.NormalizeMoEBackend(e.SparseIndexerTopKBackend), indexerTopKBackends)
+					if a := e.AdditionalConfig; a != nil {
+						check("additional_config.decode_backend", a.DecodeBackend, decodeBackends)
+					}
 				})
 			},
 		},
@@ -1063,6 +1076,10 @@ func ruleList(p *pack.Pack) []pack.Rule {
 						}
 						if err := CheckEngramSharing(arch, ec.DPSharedMemory); err != nil {
 							out.RuleErrorf("engram-config-valid", "%s.engine.%v", at, err)
+						}
+						if ec.EmbeddingAcrossDP != nil && *ec.EmbeddingAcrossDP && IsFlashEngram(arch) {
+							out.RuleErrorf("engram-config-valid",
+								"%s.engine.engram_config: Flash Engram does not support embedding_across_dp; engine %s refuses it", at, p.Version)
 						}
 					}
 					offloadOff := ec.CPUOffload != nil && !*ec.CPUOffload

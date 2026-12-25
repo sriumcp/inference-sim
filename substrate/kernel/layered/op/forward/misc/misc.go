@@ -230,7 +230,21 @@ func hostProblem(row facts.RowID, n plan.HostCount, replays, channel int64) op.P
 	return p
 }
 
+// hostGather is a lookup in a table held in host memory: one kernel that reads the rows of every token over the host link
+// and writes them to GPU memory.
+func hostGather(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
+	rows, bytes := int64(l.Shape.N), int64(l.Shape.K)
+	if rows <= 0 || bytes <= 0 {
+		return dst, fmt.Errorf("layer 5 (operators): host gather entry (layer %d): %d rows a token of %d bytes", l.Layer, rows, bytes)
+	}
+	var p op.Problem
+	p.Row = o.Row(l)
+	p.Desc = dispatch.ProblemDesc{Kind: dispatch.ProblemCopy, Shape: motif.Shape{M: o.Padded(c) * rows * bytes, Flags: forward.GraphFlag(l, c.Launch)}}
+	return append(dst, p), nil
+}
+
 func init() {
+	forward.RegisterRole(plan.RoleHostGather, forward.Role{Counts: hostGather})
 	forward.RegisterRole(plan.RoleHost, forward.Role{Counts: host})
 	forward.RegisterRole(plan.RoleRotary, forward.Role{Counts: rotary})
 	forward.RegisterRole(plan.RoleKVWrite, forward.Role{Counts: kvWrite})
