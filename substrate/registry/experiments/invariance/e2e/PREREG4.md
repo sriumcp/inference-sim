@@ -1050,6 +1050,11 @@ Of the two weak spots stated above, Tripod was the wrong one on GLM-5.2 and GLM-
 **Freeze of the last model, MiniMax-M3.1-Flash (255 records on B200, B300, GB200 and GB300, all with DSpark drafts and the server told to accept 4.04 tokens a step; 144 replays).** `FREEZE_R5_A2.json`, build 8c0dad8d for both simulators. The replay of records 447156 and 450308
 did not fit in memory for BLIS, so 253 are scored. XX1 to XX4 apply unchanged. Weak spots stated before reading: the two simulators agree closely here (Tripod is 2% above BLIS on TPOT and 2% below on throughput, in the median), so XX4 is unlikely to hold; and forced acceptance gave steps that were too long on three earlier models.
 
+**Outcome, MiniMax-M3.1-Flash (253 records; opened once, 25 December, after commit b00a27a53).** Tripod 10.4 / 74.5 / 42.4 / 59.5 / 10.3%, BLIS 9.4 / 68.2 / 40.2 / 50.6 / 8.7%. XX1 (10.3%), XX2 and XX4 fail, XX3 holds. BLIS is closer on end-to-end latency (interval 4.6 to 17.1); the other intervals include zero.
+Both simulators price its decode steps 1.3 times too long with one session and about twice too long with 16 to 32. The benchmark commits draft tokens whether or not the model agrees (`SGLANG_SIMULATE_ACC_TOKEN_MODE` real-draft-token), and such text may use fewer distinct experts than assumed; this is a guess, not tested, and nothing was changed.
+
+**All seven models (1,330 records, pooled after opening).** Tripod 20.5 / 30.5 / 25.7 / 22.8 / 6.6%, BLIS 26.1 / 37.6 / 31.4 / 34.9 / 9.5%; every interval of the difference is below zero.
+
 ## Amendment YY (2026-12-25): SGLang's nightly and weekly benchmarks, third blind test
 
 **Runs.** SGLang's own benchmark of one static batch (1, 8 or 16 requests of 8,192 input and 512 output tokens, sent together) on GLM-5.2, gpt-oss-120b, MiniMax-M2.5 and Qwen3.5 on H200, B200 and GB300, 27 September to 23
