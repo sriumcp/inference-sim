@@ -893,3 +893,25 @@ the freeze, before the speeds are read.
 4. The same numbers for the speculative runs and for the others. The acceptance length is read from the run's own log, so the speculative predictions are conditional on it.
 
 No constant is fitted to set U. A change made after opening is reported as such.
+
+**Frozen.** Tripod and BLIS at commit b6fb29ef27786608f06db539c81d1c870f9e76fa, one binary. The hashes of the predictions for sets U and V1, of their inputs and of the scoring scripts are in FREEZE_R5_U.json; V2's are added in FREEZE_R5_V2.json before that part is read. The scripts were written and tried on random numbers in place of measured speeds. Of the 679 setups of set U, Tripod refuses 6 (DeepSeek-R1 FP4 v2 with attention data parallelism and its draft layer, 8,192-token prompts), and BLIS refuses 6.
+
+**Set V, added before the freeze.** The prospective set (SEAL_R5_V.md) has three parts, reported apart from set U and from each other: (V1) 164 rows of vLLM's nightly benchmark of 11 to 24 December, 111 cells
+of seven setups; (V2) 56 public agentic InferenceX runs of GLM-5.3-Flash under SGLang v0.5.22; (V3) every run found by `tools/refresh.sh` and made after the frozen commit's date, added daily until the
+paper is submitted, each day's batch predicted and pushed before it is read, and read once. Runs made before the frozen commit and runs made after it are never pooled.
+All seven setups of V1 were opened in round 4 on older builds, and 24 setups of V2 repeat one of set D on another day or release. V1 therefore has seven distinct predictions; it tests whether accuracy
+holds on newer builds, not on new setups.
+
+**Known differences of set V, stated before reading.** B200 rows of V1 are one run of 512 prompts on a server that has just started, so MiniMax-M3's may include the compilation of kernels; no term prices it.
+Set D's scenarios for GB300, B300 and GB200 did not state checkpoint level 3 for v0.5.22; set V states it, as the source requires. V2's servers tokenize every prompt whole (amendment TT, item 13), and
+Tripod's tokenizer price on Grace was estimated from set D.
+
+**Claims.** Medians of the absolute relative error, over the runs that both simulators express for UU5 and over all that Tripod expresses for the others.
+- UU1: TTFT below 15% on set U. UU2: ITL below 12%. UU3: TPOT below 10%. UU4: throughput below 10%.
+- UU5: Tripod below BLIS on all four metrics on set U, with the paired 95% interval below zero on TTFT and ITL.
+- UU6: Tripod's picks break the TPOT limit less often than BLIS's on set U.
+- VV1: on V1, TPOT and throughput below 8% over the seven setups (one value a setup, the median over its builds).
+- VV2: on V2, throughput below 6%, interactivity below 12%, TTFT below 20%, end-to-end latency below 15%.
+
+**Expected errors** (TTFT/ITL/TPOT/throughput). Set U: 12/9/8/8%. Its largest part is DeepSeek-V4-Pro with its draft layer (209 runs), and without it that model is at 13.7/7.6/9.3/9.7% after opening, mostly too
+fast. DeepSeek-R1 and GLM-5 with draft layers under SGLang: 10/8/7/7%. V1: 10/6/5/5%. V2: 10% on TTFT, 8% on interactivity, 4% on throughput.
