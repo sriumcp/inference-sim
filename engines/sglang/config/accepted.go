@@ -133,7 +133,7 @@ var acceptedFields = map[string][]any{
 	"max_mamba_cache_size":           nil,
 	"mamba_full_memory_ratio":        nil,
 	"mamba_track_interval":           nil,
-	"hybrid_cache_checkpoints_level": {2.0, 3.0}, // a field's value is read through JSON, whose numbers are float64
+	"hybrid_cache_checkpoints_level": {2, 3},
 	"mm_attention_backend":           {nil, "sdpa", "fa3", "fa4", "triton_attn", "flashinfer_cudnn"},
 	// The scheduler's queue, priority, truncation and retraction settings: each is read by the
 	// scheduler port (core/sched) and covered by its oracle goldens (fields/status.json cites them);
