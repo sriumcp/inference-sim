@@ -12,7 +12,7 @@ import (
 )
 
 // DeepGEMM is the rule of a DeepGEMM block-FP8 GEMM row, on any engine: the open selector's configuration of
-// sm90_fp8_gemm_1d2d.
+// sm90_fp8_gemm_1d2d, or of the older Blackwell kernel where the row is a build that has it (deepgemm.WavesVersion).
 func DeepGEMM(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 	if q.Desc.Kind != dispatch.ProblemGEMM {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s runs GEMMs, not problem kind %d", q.Row, q.Desc.Kind)
@@ -21,7 +21,11 @@ func DeepGEMM(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) 
 	if q.Ctx.SMs <= 0 {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s: no SM count", q.Row)
 	}
-	c, err := deepgemm.SM90(max(s.M, 1), s.N, s.K, int64(q.Ctx.SMs))
+	choose := deepgemm.SM90
+	if q.Row.Version == deepgemm.WavesVersion {
+		choose = deepgemm.SM100Waves
+	}
+	c, err := choose(max(s.M, 1), s.N, s.K, int64(q.Ctx.SMs))
 	if err != nil {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s: %w", q.Row, err)
 	}

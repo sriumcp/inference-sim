@@ -87,6 +87,9 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 		}
 		var k plan.KernelImpl
 		k, err = blissglang.LayeredImplementation(string(r.prim), r.lib, r.variant, sm)
+		if rel.WideDeepGEMM && major == 10 && r == rowDeepGEMM {
+			k = wideDeepGEMM(k)
+		}
 		return k
 	}
 	q := qwen35Forward{mode: ownTokens, expertsRow: rowTRTExperts, attentionRow: rowTRTAttention, tp: tp, ep: max(a.EpSize, 1), stored: g.Global.WeightDType, H: g.Global.HiddenSize, V: g.Global.VocabSize, cache: plan.DtypeBF16, arRow: rowJITAR, fp8Row: rowDeepGEMM, rel: rel}
