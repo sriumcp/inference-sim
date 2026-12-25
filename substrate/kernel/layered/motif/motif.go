@@ -125,7 +125,8 @@ type Shape struct {
 	// Wide are a varlen call's call-wide extents, which a kernel that chooses its launch once per
 	// call reads beside the problem's own group: the longest query and key rows and the requests of
 	// the whole call (an attention problem). On a TRT-LLM expert GEMM the first is the tokens its configuration was
-	// tuned at, where that is not M. 0 elsewhere.
+	// tuned at, on Marlin's experts and their alignment the tokens the block size is picked at, where that is not M; on a
+	// block-sparse Triton kernel it is the longest CTA's steps. 0 elsewhere.
 	Wide [3]int64
 	// HostFrames is the Python frames of the host work riding on the problem (motifs.Host,
 	// motifs.KVStore), kept apart from its operations and views so that θ can price them apart

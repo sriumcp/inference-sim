@@ -34,6 +34,7 @@ const FlagGroupedTopk uint32 = 1 << 13
 const (
 	int4Group32      = 32
 	int4ScaleBits    = 16
+	mxfp8Group       = 32
 	groupedThreads   = 256
 	groupedOpsPerExp = 4 // CUDA-core operations per logit besides the k selection passes
 )
@@ -50,6 +51,11 @@ func marlinWeight(s *motif.Shape) (num, den, ccNum, ccDen int64, err error) {
 			return 0, 0, 0, 0, fmt.Errorf("marlin: an int4 weight states no scale group")
 		}
 		return int64(s.In.Bits())*int4Group32 + int4ScaleBits, 8 * int4Group32, 7, 2, nil
+	case plan.DtypeFP8:
+		if s.Flags&FlagMicroscaled == 0 {
+			return 0, 0, 0, 0, fmt.Errorf("marlin: an fp8 weight is lowered with microscaling scales only")
+		}
+		return mxfp8Group + 1, mxfp8Group, 1, 1, nil // e4m3 and an e8m0 scale per 32; its work is the issued instructions alone
 	}
 	return 0, 0, 0, 0, fmt.Errorf("marlin: weight type %q has no lowering", s.In)
 }
