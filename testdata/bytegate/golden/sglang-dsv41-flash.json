@@ -540,16 +540,13 @@
             "a100-sxm",
             "b200",
             "b300",
-            "gb200-nvl72",
-            "gb300",
             "h100",
             "h200",
             "l40s",
             "rtx6000pro-server"
           ],
           "host_cpu": [
-            "x86",
-            "grace"
+            "x86"
           ]
         },
         "file": "coefficients/cost-model-host-overheads.yaml",
