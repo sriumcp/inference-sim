@@ -13,7 +13,6 @@ deepseek-v2-lite: expert use is not measured, so every expert is taken as equall
 deepseek-v3: expert use is not measured, so every expert is taken as equally likely
 deepseek-v3: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
 deepseek-v4-pro-0813: expert use is not measured, so every expert is taken as equally likely
-deepseek-v4-pro-nvfp4: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
 deepseek-v4.1-flash: expert use is not measured, so every expert is taken as equally likely
 deepseek-v4.1-flash-1017: expert use is not measured, so every expert is taken as equally likely
 deepseek-v4.1-flash-1017: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own

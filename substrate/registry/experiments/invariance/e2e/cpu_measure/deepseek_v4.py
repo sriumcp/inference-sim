@@ -14,7 +14,7 @@ from draft_curve import depth_mask
 from weights import Table, dense
 
 F = torch.nn.functional
-AT_ONCE = 4  # texts in one attention product
+AT_ONCE, QUERIES = 4, 128  # texts and tokens in one attention product
 
 
 def unit(x, eps):
@@ -114,11 +114,13 @@ class Pass(expert_use.Pass):
             k = (k * g.softmax(2)).sum(2)
             keys = torch.cat([keys, rotate(unit(k, eps) * w['compressor.norm.weight'].float(), turn[:cut:ratio], d)], 1)
             near = torch.cat([near, torch.arange(blocks)[None] < (i + 1) // ratio], 1)
-        a = (q.transpose(1, 2) @ keys[:, None].transpose(-1, -2)) * c.head_dim ** -.5
-        a = a.masked_fill(~near, float('-inf'))
-        sink = w['attn_sink'].float()[None, :, None, None].expand(*a.shape[:3], 1)
-        a = torch.cat([a, sink], -1).softmax(-1)[..., :-1]
-        o = rotate((a @ keys[:, None]).transpose(1, 2), turn, d, back=True)
+        sink, out = w['attn_sink'].float()[None, :, None, None], []
+        for some in torch.arange(tokens).split(QUERIES):  # the weights of all heads take gigabytes in the later draft steps
+            a = (q[:, some].transpose(1, 2) @ keys[:, None].transpose(-1, -2)) * c.head_dim ** -.5
+            a = a.masked_fill_(~near[some], float('-inf'))
+            a = torch.cat([a, sink.expand(*a.shape[:3], 1)], -1).softmax(-1)[..., :-1]
+            out.append((a @ keys[:, None]).transpose(1, 2))
+        o = rotate(torch.cat(out, 1), turn, d, back=True)
         groups = self.source.settings['o_groups']
         o = torch.einsum('bsgd,grd->bsgr', o.reshape(len(x), tokens, groups, -1).bfloat16(), w['wo_a.weight'].bfloat16().view(groups, self.source.settings['o_lora_rank'], -1))
         return multiply(o.float().flatten(2), w['wo_b.weight'])
@@ -146,8 +148,9 @@ class Pass(expert_use.Pass):
 
         def attend(h):
             out = []
-            for i in range(0, len(h), AT_ONCE):
-                out.append(self.attention(h[i:i + AT_ONCE], parts, ratio, positions, None if pasts is None else pasts.setdefault(i, []), mask))
+            size = AT_ONCE if pasts is None else 1  # a draft step also sees the keys of every step before it
+            for i in range(0, len(h), size):
+                out.append(self.attention(h[i:i + size], parts, ratio, positions, None if pasts is None else pasts.setdefault(i, []), mask))
             return torch.cat(out)
 
         def feed(h):
@@ -157,8 +160,10 @@ class Pass(expert_use.Pass):
             weight = score.gather(1, picked)
             weight = weight / weight.sum(-1, keepdim=True) * c.routed_scaling_factor
             a, b, down = [w[f'ffn.shared_experts.w{n}.weight'] for n in (1, 3, 2)]
-            y = multiply(self.activation(multiply(flat, a), multiply(flat, b)), down)
-            return (y + self.run_experts(index, prefix, flat, picked, weight)).view_as(h)
+            y = self.run_experts(index, prefix, flat, picked, weight)
+            for some in torch.arange(len(flat)).split(4096):
+                y[some] += multiply(self.activation(multiply(flat[some], a), multiply(flat[some], b)), down)
+            return y.view_as(h)
         return self.around(self.around(x, w, 'attn', attend), w, 'ffn', feed)
 
     def layer(self, index, state):
@@ -167,27 +172,44 @@ class Pass(expert_use.Pass):
 
     def joined(self, x, w):
         """The streams joined into one normed state, ready to be scored."""
-        before = torch.sigmoid(unit(x.flatten(2), self.config.rms_norm_eps) @ w['hc_head_fn'].T * w['hc_head_scale'] + w['hc_head_base']) + self.config.hc_eps
-        return unit((before[..., None] * x).sum(2), self.config.rms_norm_eps) * w['norm.weight'].float()
+        eps, out = self.config.rms_norm_eps, []
+        for one in x:  # one text at a time: the streams of all texts take gigabytes
+            before = torch.sigmoid(unit(one.flatten(1), eps) @ w['hc_head_fn'].T * w['hc_head_scale'] + w['hc_head_base']) + self.config.hc_eps
+            out.append(unit((before[..., None] * one).sum(1), eps) * w['norm.weight'].float())
+        return torch.stack(out)
 
     def final_state(self):
         return self.joined(self.state, self.source.get(['hc_head_fn', 'hc_head_scale', 'hc_head_base', 'norm.weight']))
+
+    drafts_at_once = 14  # texts
+
+    def draft_steps_of(self, texts):
+        """draft_steps for some of the texts. The streams of the others wait on disk."""
+        path = self.source.folder + '/streams.pt'
+        if texts.start == 0:
+            torch.save(self.state, path)
+        self.state = torch.load(path, mmap=True)[texts].clone()
+        self.texts = self.rows = len(self.state)
+        self.picks = np.full((self.config.num_hidden_layers + 1, self.rows, *self.picks.shape[2:]), -1, np.int16)
+        return self.draft_steps(None)
 
     def draft_steps(self, final):
         """As in the parent. The draft layer reads all streams, before they are joined (vLLM c1d9eef4: deepseek_v4/nvidia/mtp.py)."""
         assert self.shares == [None], 'the accept rate needs every expert'
         c, prefix = self.config, 'mtp.0.'
         w, table = self.read(prefix), self.embedding()
-        self.on_disk = self.source.folder + '/draft_experts'
-        memory = dict(state=torch.cat([torch.zeros_like(self.state[:, :1]), self.state[:, :-1]], 1))
-        pasts = {}
+        self.on_disk, self.at_once = self.source.folder + '/draft_experts', 8
+        x, pasts, self.state = self.state, {}, None  # the streams of all texts take gigabytes: one copy, changed in place, a text at a time
+        for one in x:
+            one.copy_(torch.cat([torch.zeros_like(one[:1]), one[:-1]]))
 
         def step(tokens, depth):
             token = table[tokens].float()
             if depth == 1:
                 token[:, 0] = 0
             normed = lambda x, name: unit(x, c.rms_norm_eps) * w[name + '.weight'].float()
-            x = multiply(normed(token, 'enorm'), w['e_proj.weight'])[:, :, None] + multiply(normed(memory['state'], 'hnorm'), w['h_proj.weight'])
-            memory['state'] = self.apply(c.num_hidden_layers, prefix, w, x, tokens, 0, torch.arange(self.length) + depth - 1, pasts, depth_mask(self.length, depth))
-            return self.joined(memory['state'], w)
+            for one, t in zip(x, token):
+                one.copy_(multiply(normed(t, 'enorm'), w['e_proj.weight'])[:, None] + multiply(normed(one, 'hnorm'), w['h_proj.weight']))
+            self.apply(c.num_hidden_layers, prefix, w, x, tokens, 0, torch.arange(self.length) + depth - 1, pasts, depth_mask(self.length, depth))
+            return self.joined(x, w)
         return step

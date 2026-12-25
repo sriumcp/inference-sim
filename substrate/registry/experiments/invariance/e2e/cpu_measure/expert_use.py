@@ -65,6 +65,7 @@ def keep_heaviest(picked, weight, experts, share):
 
 class Pass:
     """One pass over the layers. shares: one track per entry, None for all experts; tracks run side by side on shared downloads."""
+    at_once = IN_MEMORY  # experts held at once
 
     def __init__(self, source, ids, shares, half_precision=True, keep_states=()):
         """keep_states: layers whose incoming state is kept, for a drafter that reads inner states."""
@@ -156,7 +157,7 @@ class Pass:
         threads = torch.get_num_threads()
         torch.set_num_threads(1)  # each expert runs on one thread
         while todo or waiting:
-            while todo and len(waiting) < IN_MEMORY:
+            while todo and len(waiting) < self.at_once:
                 e = todo.pop(0)
                 f = self.fetching.submit(self.expert, e, keys[e])
                 expert_of[f] = e
@@ -426,18 +427,20 @@ def measure(source, ids, start, accept_rate=False, shares=None, half_precision=T
         track['median_loss'] = float(-chance.median())
     if accept_rate:
         def separate(name):  # read only now: its score table is as large as the model's
-            d, states, parts, size = eagle3.Drafter(drafters[name]), [torch.load(z) if isinstance(z, str) else z for z in (run.kept[i] for i in reads[name])], [], 5
+            d, states = eagle3.Drafter(drafters[name]), [torch.load(z) if isinstance(z, str) else z for z in (run.kept[i] for i in reads[name])]
             table = eagle3.own_table(d, ids) or run.embedding()
-            for i in range(0, run.texts, size):  # the keys of all draft steps of all texts would not fit in memory
-                t = slice(i, i + size)
-                step = eagle3.steps(d, table, [z[t] for z in states])
-                parts.append(draft_curve.replay(step, final[t], unembed, ids[t], start[t], draft_unembed=d.unembed))
-            weight = [sum(run.length - s for s in start[i:i + size]) for i in range(0, run.texts, size)]
-            share = np.average([o['share_of_text_the_model_would_write'] for _, _, o in parts], weights=weight)
-            return *[np.concatenate(z) for z in list(zip(*parts))[:2]], dict(median_loss=tracks[0]['median_loss'], share_of_text_the_model_would_write=float(share))
+            return in_parts(5, lambda t: eagle3.steps(d, table, [z[t] for z in states]), d.unembed)
+
+        def in_parts(size, steps, draft_unembed=None):  # what all draft steps of all texts need would not fit in memory
+            parts = [slice(i, i + size) for i in range(0, run.texts, size)]
+            weight = [sum(run.length - s for s in start[t]) for t in parts]
+            greedy, sampled, own = zip(*[draft_curve.replay(steps(t), final[t], unembed, ids[t], start[t], draft_unembed=draft_unembed) for t in parts])
+            share = np.average([o['share_of_text_the_model_would_write'] for o in own], weights=weight)
+            return np.concatenate(greedy), np.concatenate(sampled), dict(median_loss=tracks[0]['median_loss'], share_of_text_the_model_would_write=float(share))
         result['accept_rate'], ways = {}, {n: lambda n=n: separate(n) for n in drafters}
         if run.has_draft_layer():
-            ways['built-in'] = lambda: draft_curve.replay(run.draft_steps(final), final, unembed, ids, start)
+            ways['built-in'] = (lambda: in_parts(run.drafts_at_once, run.draft_steps_of)) if hasattr(run, 'draft_steps_of') else \
+                lambda: draft_curve.replay(run.draft_steps(final), final, unembed, ids, start)
         assert ways, 'the model has no draft layer of its own and no drafter was given'
         for name, way in ways.items():
             greedy, sampled, own = way()

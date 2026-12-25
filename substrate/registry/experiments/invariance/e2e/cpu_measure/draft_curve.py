@@ -83,6 +83,7 @@ def replay(step, final, unembed, ids, start, longest=LONGEST, draft_unembed=None
         greedy[..., depth - 1][where.numpy()] = (guess == next_token[where]).float().numpy()
         ratio = (chance - ahead(own_chance, depth)[where]).clamp(max=0).exp()
         sampled[..., depth - 1][where.numpy()] = ratio.float().numpy()
+        del state  # as large as a layer's input; the next step needs the room
     match = (own_best == ids)[counted].float().mean()
     return greedy, sampled, dict(median_loss=float(-own_chance[counted].nanmedian()), share_of_text_the_model_would_write=float(match))
 

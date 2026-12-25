@@ -12,9 +12,245 @@ caveats:
 - Accept rates depend on the text. Each profile names its source and its category; no profile stands for
   another category.
 - A run that forces or records its accept length states it in the scenario, which wins over every profile.
-- 'Measured, but left out because a published measurement exists: minimax-m3+minimax-m3-eagle3, minimax-m3+minimax-m3-eagle3-gqa,
-  qwen3.5-397b-a17b-nvfp4.'
+- 'Measured, but left out because a published measurement exists: deepseek-v4-pro, minimax-m3+minimax-m3-eagle3,
+  minimax-m3+minimax-m3-eagle3-gqa, qwen3.5-397b-a17b-nvfp4.'
 profiles:
+- model: deepseek-v4-pro-nvfp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV4ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 1
+  thinking: 'on'
+  category: coding
+  acceptance_length: 1.6967
+  per_position_rates:
+  - 0.6967
+  method: transferred
+  transferred_from: deepseek-v4-pro/mtp/k1/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-v4-pro, 95% interval 1.68 to 1.71.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Tachibana4-DeepSeek-V4-Pro
+    prompts: 40
+    weights: deepseek-ai/DeepSeek-V4-Pro@b5968e9190ef611bbf34a7229255be88a0e937c1
+    date: '2026-12-25'
+    settings:
+      tokens: '22629'
+      interval_95: 1.683 to 1.712
+      texts_sha256: b6d3415d71cc0848c182b3df98139f60f0d2c0d6687d968c2d8bf08d7779de4e
+- model: deepseek-v4-pro-nvfp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV4ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 2
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.0342
+  per_position_rates:
+  - 0.6836
+  - 0.3506
+  method: transferred
+  transferred_from: deepseek-v4-pro/mtp/k2/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-v4-pro, 95% interval 2.00 to 2.07.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Tachibana4-DeepSeek-V4-Pro
+    prompts: 40
+    weights: deepseek-ai/DeepSeek-V4-Pro@b5968e9190ef611bbf34a7229255be88a0e937c1
+    date: '2026-12-25'
+    settings:
+      tokens: '22629'
+      interval_95: 2.005 to 2.068
+      texts_sha256: b6d3415d71cc0848c182b3df98139f60f0d2c0d6687d968c2d8bf08d7779de4e
+- model: deepseek-v4-pro-nvfp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV4ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 3
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.1334
+  per_position_rates:
+  - 0.6789
+  - 0.3421
+  - 0.1124
+  method: transferred
+  transferred_from: deepseek-v4-pro/mtp/k3/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-v4-pro, 95% interval 2.10 to 2.18.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Tachibana4-DeepSeek-V4-Pro
+    prompts: 40
+    weights: deepseek-ai/DeepSeek-V4-Pro@b5968e9190ef611bbf34a7229255be88a0e937c1
+    date: '2026-12-25'
+    settings:
+      tokens: '22629'
+      interval_95: 2.097 to 2.176
+      texts_sha256: b6d3415d71cc0848c182b3df98139f60f0d2c0d6687d968c2d8bf08d7779de4e
+- model: deepseek-v4-pro-nvfp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV4ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 4
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.1557
+  per_position_rates:
+  - 0.6776
+  - 0.3405
+  - 0.1134
+  - 0.0242
+  method: transferred
+  transferred_from: deepseek-v4-pro/mtp/k4/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-v4-pro, 95% interval 2.12 to 2.20.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Tachibana4-DeepSeek-V4-Pro
+    prompts: 40
+    weights: deepseek-ai/DeepSeek-V4-Pro@b5968e9190ef611bbf34a7229255be88a0e937c1
+    date: '2026-12-25'
+    settings:
+      tokens: '22629'
+      interval_95: 2.117 to 2.200
+      texts_sha256: b6d3415d71cc0848c182b3df98139f60f0d2c0d6687d968c2d8bf08d7779de4e
+- model: deepseek-v4-pro-nvfp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV4ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 5
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.1599
+  per_position_rates:
+  - 0.6774
+  - 0.3408
+  - 0.1132
+  - 0.0242
+  - 0.0043
+  method: transferred
+  transferred_from: deepseek-v4-pro/mtp/k5/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-v4-pro, 95% interval 2.12 to 2.21.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Tachibana4-DeepSeek-V4-Pro
+    prompts: 40
+    weights: deepseek-ai/DeepSeek-V4-Pro@b5968e9190ef611bbf34a7229255be88a0e937c1
+    date: '2026-12-25'
+    settings:
+      tokens: '22629'
+      interval_95: 2.121 to 2.205
+      texts_sha256: b6d3415d71cc0848c182b3df98139f60f0d2c0d6687d968c2d8bf08d7779de4e
+- model: deepseek-v4-pro-nvfp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV4ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 6
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.1608
+  per_position_rates:
+  - 0.6776
+  - 0.3408
+  - 0.1133
+  - 0.0242
+  - 0.0043
+  - 0.0006
+  method: transferred
+  transferred_from: deepseek-v4-pro/mtp/k6/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-v4-pro, 95% interval 2.12 to 2.21.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Tachibana4-DeepSeek-V4-Pro
+    prompts: 40
+    weights: deepseek-ai/DeepSeek-V4-Pro@b5968e9190ef611bbf34a7229255be88a0e937c1
+    date: '2026-12-25'
+    settings:
+      tokens: '22629'
+      interval_95: 2.122 to 2.206
+      texts_sha256: b6d3415d71cc0848c182b3df98139f60f0d2c0d6687d968c2d8bf08d7779de4e
+- model: deepseek-v4-pro-nvfp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV4ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 7
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.1611
+  per_position_rates:
+  - 0.6774
+  - 0.3411
+  - 0.1134
+  - 0.0242
+  - 0.0043
+  - 0.0006
+  - 0.0001
+  method: transferred
+  transferred_from: deepseek-v4-pro/mtp/k7/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-v4-pro, 95% interval 2.12 to 2.21.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Tachibana4-DeepSeek-V4-Pro
+    prompts: 40
+    weights: deepseek-ai/DeepSeek-V4-Pro@b5968e9190ef611bbf34a7229255be88a0e937c1
+    date: '2026-12-25'
+    settings:
+      tokens: '22629'
+      interval_95: 2.122 to 2.207
+      texts_sha256: b6d3415d71cc0848c182b3df98139f60f0d2c0d6687d968c2d8bf08d7779de4e
+- model: deepseek-v4-pro-nvfp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV4ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 8
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.161
+  per_position_rates:
+  - 0.6774
+  - 0.3408
+  - 0.1133
+  - 0.0243
+  - 0.0044
+  - 0.0006
+  - 0.0001
+  - 0.0001
+  method: transferred
+  transferred_from: deepseek-v4-pro/mtp/k8/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-v4-pro, 95% interval 2.12 to 2.21.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Tachibana4-DeepSeek-V4-Pro
+    prompts: 40
+    weights: deepseek-ai/DeepSeek-V4-Pro@b5968e9190ef611bbf34a7229255be88a0e937c1
+    date: '2026-12-25'
+    settings:
+      tokens: '22629'
+      interval_95: 2.122 to 2.206
+      texts_sha256: b6d3415d71cc0848c182b3df98139f60f0d2c0d6687d968c2d8bf08d7779de4e
 - model: minimax-m3-nvfp4
   drafter: minimax-m3-eagle3
   draft_sampler: greedy
