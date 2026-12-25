@@ -933,3 +933,9 @@ draft layer had been priced on Triton's kernel and not on FlashInfer's.
 experts on Blackwell run the default configuration; v0.20's FlashInfer 0.6.8 tunes powers of two and rounds a step down; v0.21's indexer layers use two streams; both pad FlashMLA's query in launches of their own.
 Over 147 opened runs (TTFT/ITL/TPOT/throughput): v0.20 from 16.4/14.6/12.3/21.3% to 12.9/12.8/9.5/16.2%, v0.21 from 23.9/16.6/15.9/23.2% to 20.5/13.9/12.8/18.5%; 366 other setups did not move. The rest of
 the gap is not explained: on Blackwell, steps above about 64 tokens cost more than simulated.
+
+**After opening: code repaired, SGLang up to v0.5.13 with draft layers (04508e92).** Four causes read from the releases' sources, no constant fitted. (1) Up to v0.5.12 the overlap scheduler waits for the verify before it
+prepares the next pass (`ScheduleBatch.maybe_wait_verify_done`, managers/schedule_batch.py). (2) Up to v0.5.13 FlashInfer's attention has no captured graph for the pass that extends the drafter
+(speculative/eagle_worker_v2.py `supports_cuda_draft_extend_graph`), so the host issues it kernel by kernel after the verify. (3) v0.5.8 and v0.5.9 copy Qwen3.5's accepted recurrent states element by element
+(hybrid_linear_attn_backend.py). (4) Up to v0.5.12 a server without the overlap scheduler runs `EAGLEWorker`, whose host work beyond a forward pass was missing; its count per step is made by hand.
+Not explained: Qwen3.5 on v0.5.9 (B200) and v0.5.10 (H200), and a gap on DeepSeek-R1 that grows with the number of requests.
