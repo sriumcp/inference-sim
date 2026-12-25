@@ -28,13 +28,8 @@ func loadDSV4(t testing.TB) (*Model, []dsv4Ref) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := os.Open("testdata/dsv4_ref.jsonl")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = f.Close() }()
 	var refs []dsv4Ref
-	sc := bufio.NewScanner(f)
+	sc := bufio.NewScanner(openRef(t, "testdata/dsv4_ref.jsonl.gz"))
 	sc.Buffer(make([]byte, 1<<20), 1<<24)
 	for sc.Scan() {
 		var r dsv4Ref

@@ -18,11 +18,8 @@ package expstep
 
 import (
 	"bufio"
-	"compress/gzip"
 	"encoding/json"
-	"io"
 	"math"
-	"os"
 	"strings"
 	"testing"
 
@@ -102,24 +99,10 @@ func TestComposerParityDiscriminates(t *testing.T) {
 	}
 }
 
-// fixtureBatches reads base_ref.jsonl (or .jsonl.gz): each row's batch.
+// fixtureBatches reads base_ref.jsonl.gz: each row's batch.
 func fixtureBatches(t *testing.T, base string) [][]engine.Scheduled {
 	t.Helper()
-	var r io.Reader
-	if f, err := os.Open(base + "_ref.jsonl"); err == nil {
-		defer func() { _ = f.Close() }()
-		r = f
-	} else {
-		f, err := os.Open(base + "_ref.jsonl.gz")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = f.Close() }()
-		if r, err = gzip.NewReader(f); err != nil {
-			t.Fatal(err)
-		}
-	}
-	sc := bufio.NewScanner(r)
+	sc := bufio.NewScanner(openRef(t, base+"_ref.jsonl.gz"))
 	sc.Buffer(make([]byte, 1<<20), 1<<26)
 	var out [][]engine.Scheduled
 	for sc.Scan() {

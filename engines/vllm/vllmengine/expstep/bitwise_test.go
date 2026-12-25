@@ -7,7 +7,6 @@ package expstep
 
 import (
 	"bufio"
-	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -16,6 +15,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -23,14 +23,23 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
 )
 
-// movedBitsSHA256 is sha256 of the price bits listed by priceBits before the move.
-const movedBitsSHA256 = "fa4a8293a589cb258170ed0fd92ef5568a941595193ada3a45559bc73b66503a"
+// movedBitsSHA256 is sha256 of the price bits listed by priceBits before the move (the parent of
+// 91d8b44c), by architecture: Go fuses a multiply and an add on arm64 and not on amd64, so the last
+// bits differ between the two and each evaluator is compared with the old one built the same way.
+var movedBitsSHA256 = map[string]string{
+	"amd64": "a68db46416170c16c0dd4ab4b021d1931b03ec2a80a1d01a0d66a5211a969e37",
+	"arm64": "fa4a8293a589cb258170ed0fd92ef5568a941595193ada3a45559bc73b66503a",
+}
 
 func TestMovedEvaluatorIsBitwise(t *testing.T) {
+	want, ok := movedBitsSHA256[runtime.GOARCH]
+	if !ok {
+		t.Skipf("the pre-move evaluator was not run on %s", runtime.GOARCH)
+	}
 	w := sha256.New()
 	n := priceBits(t, w)
-	if got := hex.EncodeToString(w.Sum(nil)); got != movedBitsSHA256 {
-		t.Fatalf("the %d fixture prices hash to %s, not the pre-move evaluator's %s: a bit of some price moved", n, got, movedBitsSHA256)
+	if got := hex.EncodeToString(w.Sum(nil)); got != want {
+		t.Fatalf("the %d fixture prices hash to %s, not the pre-move evaluator's %s: a bit of some price moved", n, got, want)
 	}
 	t.Logf("%d prices bitwise equal to the pre-move evaluator", n)
 }
@@ -53,21 +62,7 @@ func priceBits(t *testing.T, w io.Writer) int {
 			t.Fatal(err)
 		}
 		base := strings.TrimSuffix(ir, "_ir.json")
-		var r io.Reader
-		if f, err := os.Open(base + "_ref.jsonl"); err == nil {
-			defer func() { _ = f.Close() }()
-			r = f
-		} else {
-			f, err := os.Open(base + "_ref.jsonl.gz")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = f.Close() }()
-			if r, err = gzip.NewReader(f); err != nil {
-				t.Fatal(err)
-			}
-		}
-		sc := bufio.NewScanner(r)
+		sc := bufio.NewScanner(openRef(t, base+"_ref.jsonl.gz"))
 		sc.Buffer(make([]byte, 1<<20), 1<<26)
 		n := 0
 		for sc.Scan() {

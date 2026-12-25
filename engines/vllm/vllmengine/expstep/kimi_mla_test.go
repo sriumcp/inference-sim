@@ -19,7 +19,7 @@ func TestKimiMLAParityFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	refs := readRefs(t, "testdata/kimi_mla_ref.jsonl")
+	refs := readRefs(t, "testdata/kimi_mla_ref.jsonl.gz")
 	if len(refs) < 200 {
 		t.Fatalf("%d fixture steps", len(refs))
 	}
@@ -75,7 +75,7 @@ func TestKimiMLAClone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	refs := readRefs(t, "testdata/kimi_mla_ref.jsonl")
+	refs := readRefs(t, "testdata/kimi_mla_ref.jsonl.gz")
 	c := m.Clone()
 	for i := range refs {
 		a := m.price(reqsOf(refs[i].B))
