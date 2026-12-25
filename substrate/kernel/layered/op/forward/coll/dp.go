@@ -70,6 +70,9 @@ func dpGather(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.P
 	h, gf := int64(l.Shape.N), forward.GraphFlag(l, c.Launch)
 	g := o.GatheredRows(c, n, l.Shape.M == 1)
 	rows := int64(g.Padded)
+	if rows == 0 { // no rank samples: a drafter's pass over a prompt's chunk that is not its last
+		return dst, nil
+	}
 	if !sumLen(l, c, rows) {
 		return append(dst, problem(o.Row(l), uniformRows(rows, n), h, n, gf|mcoll.FlagAllGather, l.Collective.CrossesNodes)), nil
 	}
@@ -98,6 +101,9 @@ func dpScatter(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.
 	h, gf := int64(l.Shape.N), forward.GraphFlag(l, c.Launch)
 	g := o.GatheredRows(c, n, l.Shape.M == 1)
 	rows := int64(g.Padded)
+	if rows == 0 { // no rank samples: a drafter's pass over a prompt's chunk that is not its last
+		return dst, nil
+	}
 	if !sumLen(l, c, rows) {
 		return append(dst, problem(o.Row(l), uniformRows(rows, n), h, n, gf|mcoll.FlagReduceScatter, l.Collective.CrossesNodes)), nil
 	}

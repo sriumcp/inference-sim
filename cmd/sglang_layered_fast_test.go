@@ -73,7 +73,7 @@ func sglangLayeredOfDoc(doc string) (*latencykernel.Layered, error) {
 
 // sglangOpenDoc is sglangLayeredOfDoc with the inputs the kernel was opened from.
 func sglangOpenDoc(doc string) (in latencykernel.Inputs, lk *latencykernel.Layered, err error) {
-	if strings.Contains(doc, "b200") { // the B200 constants of the layered core are an overlay
+	if strings.Contains(doc, "b200") || strings.Contains(doc, "gb300") { // the B200 constants of the layered core are an overlay
 		catalogOverlays, registryOverlays = []string{blackwellCatalog}, []string{blackwellTheta}
 		defer func() { catalogOverlays, registryOverlays = nil, nil }()
 	}
