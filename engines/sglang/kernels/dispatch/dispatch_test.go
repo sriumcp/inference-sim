@@ -329,3 +329,19 @@ func TestALaunchThatNamesItsKernelRunsIt(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN TRT-LLM attention over the whole cache and over sliding windows, whose widths fill the bits another problem names
+// its kernel in
+// WHEN the kernel is chosen
+// THEN the window changes what the kernel reads, never which kernel runs.
+func TestWindowedAttentionRunsTheAttentionKernel(t *testing.T) {
+	rule := Set(ncclMarker).ByRow[RowTRTAttention]
+	q := dispatch.Query{Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemAttention, Shape: motif.Shape{Batch: 1, M: 4096, K: 4096, N: 64, Groups: 16<<16 | 2}}}
+	whole := choose(t, rule, &q).Kernel
+	for w := uint32(128); w <= 1<<15; w *= 2 {
+		q.Desc.Shape.Flags = motifs.FlagWindowed | w<<motifs.WindowShift
+		if k := choose(t, rule, &q).Kernel; k != whole {
+			t.Errorf("a window of %d tokens runs kernel %d, the whole cache %d", w, k, whole)
+		}
+	}
+}

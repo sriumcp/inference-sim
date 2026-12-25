@@ -70,7 +70,9 @@ func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Pro
 	if c := o.Plan.Graphs.Ceiling; c > 0 && int64(s.Tokens) <= int64(c) {
 		flags |= motifs.FlagSplitCap
 	}
-	flags |= uint32(l.Shape.Window) << motifs.WindowShift
+	if l.Shape.Window > 0 {
+		flags |= motifs.FlagWindowed | uint32(l.Shape.Window)<<motifs.WindowShift
+	}
 	verify := uint32(0)
 	if l.Shape.M == MaskedVerify {
 		if n, _, _ := forward.VerifiesOf(s); n > 0 && n == bp {
