@@ -60,6 +60,9 @@ var (
 // op/forward/experts AlwaysAligned and AlwaysAlignedUntuned.
 const aligned, alignedUntuned = 2, 3
 
+// untunedExperts is op/forward/experts Untuned: FlashInfer's start-up tuning left the experts' kernel at its own heuristic.
+const untunedExperts = 16
+
 // tritonFiles is the experts' launch sequence of a drafter on Triton beside a FlashInfer target: SGLang ships tuned files for the
 // B200 and none for the other devices of compute capability 10.
 func tritonFiles(chip *hardware.Chip) int {

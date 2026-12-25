@@ -30,6 +30,12 @@ func runDSpark(t *testing.T, edits map[string]string, args ...string) (dsparkRun
 		}
 		body = strings.Replace(body, "      "+from+"\n", to, 1)
 	}
+	return runBlockDrafter(t, body, args...)
+}
+
+// runBlockDrafter runs a scenario whose pool may draft in blocks.
+func runBlockDrafter(t *testing.T, body string, args ...string) (dsparkRun, string, error) {
+	t.Helper()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "s.yaml"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)

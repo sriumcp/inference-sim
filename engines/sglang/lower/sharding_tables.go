@@ -90,6 +90,27 @@ var decoderTPByArch = map[string]map[string]plan.TPLayout{
 		"GEMM/lm_head":                   "column",
 		"GEMM/markov_w2":                 "column",
 	},
+	// The DFlash2 drafter (models/dflash.py@c4af57ff): its attention and MLP are tensor-parallel as Llama's; its fc, its
+	// convolutions' kernel projections and its candidate selector are plain Linears, whole on every rank; the context's
+	// keys and values are the k and v columns of each layer's sharded qkv_proj; and it reads the target's head.
+	"DFlash2DraftModel": {
+		"Elementwise/attention_conv_finish":     "replicated",
+		"Elementwise/attention_conv_prepare":    "replicated",
+		"Elementwise/dflash_final_norm":         "replicated",
+		"Elementwise/dflash_hidden_norm":        "replicated",
+		"Elementwise/final_norm":                "replicated",
+		"Elementwise/input_norm":                "replicated",
+		"Elementwise/mlp_conv_finish":           "replicated",
+		"Elementwise/mlp_conv_prepare":          "replicated",
+		"Elementwise/post_attn_norm":            "replicated",
+		"GEMM/attention_conv_kernel_projection": "replicated",
+		"GEMM/dflash_context_kv":                "column",
+		"GEMM/dflash_fc":                        "replicated",
+		"GEMM/dflash_lm_head":                   "column",
+		"GEMM/lm_head":                          "column",
+		"GEMM/mlp_conv_kernel_projection":       "replicated",
+		"GEMM/selector_hidden_projection":       "replicated",
+	},
 	// Laguna's attention output gate g_proj is a ColumnParallelLinear over the attention-TP group with
 	// gather_output=False (LagunaAttention, models/laguna.py:296-310@c4af57ff): each rank computes the gates of
 	// its own heads, num_heads or num_heads x head_dim wide by gating mode, beside its shard of qkv_proj.
@@ -292,7 +313,7 @@ var decoderTPByArch = map[string]map[string]plan.TPLayout{
 // and the model run routed experts, op and role; collectiveEmitByArch lists the architectures that differ.
 // drafterArchitectures are the architectures of separate drafter checkpoints this lowering shards (their rules are
 // in decoderTPByArch and collectiveEmitByArch); a drafter of another architecture is refused by name.
-var drafterArchitectures = map[string]bool{"LlamaForCausalLMEagle3": true, "DSparkMiniMaxDraftModel": true}
+var drafterArchitectures = map[string]bool{"LlamaForCausalLMEagle3": true, "DSparkMiniMaxDraftModel": true, "DFlash2DraftModel": true}
 
 var collectiveEmit = map[string]emitCondition{
 	"layer|false|false|AllReduce|attn_out":         "tensor_parallel",

@@ -4,6 +4,7 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -82,8 +83,13 @@ var acceptedFields = map[string][]any{
 	// (speculative_spec_info.py:104-118, :255-266@297e54fd); NEXTN is renamed EAGLE first. The flag
 	// enable_multi_layer_eagle is read by no resolution step modelled here (it selects the worker,
 	// speculative_spec_info.py:354, and a DP-coordination check).
-	// DSPARK resolves by _handle_dspark (speculative.go) on the architectures dsparkTargets names.
-	"speculative_algorithm": {nil, "EAGLE", "NEXTN", "EAGLE3", "DSPARK"},
+	// DSPARK resolves by _handle_dspark and DFLASH by _handle_dflash (speculative.go), on the architectures
+	// dsparkTargets and dflashTargets name.
+	"speculative_algorithm": {nil, "EAGLE", "NEXTN", "EAGLE3", "DSPARK", "DFLASH"},
+	// DFlash's verify width by its own name, and the attention kernel of its drafter: the kernels compute the same,
+	// and no public timing tells them apart at a drafter's few rows a request (lower/forward_dflash.go).
+	"speculative_dflash_block_size":       nil,
+	"speculative_draft_attention_backend": {nil, "fa4", "flashinfer", "triton", "trtllm_mha"},
 	// The tokens DSpark drafts in its one pass (gamma), and the KV element of the drafter's own pool, which
 	// lower/swa.go sizes. Block verification changes which drafts are accepted, not what a step runs
 	// (speculative/dspark_components/dspark_verify.py): the run's acceptance states its effect.
@@ -139,12 +145,20 @@ var acceptedFields = map[string][]any{
 	// checkAccepted refuses it for any other architecture.
 	"enable_layernorm_sp":             nil,
 	"enable_megamoe_for_layernorm_sp": nil,
+	// The NVFP4 linears' and experts' kernel: auto is marlin below compute capability 10 (the field's help,
+	// arg_groups/fields/exec_.py:327-337@c4af57ff), so stating it there changes nothing; checkAccepted refuses it elsewhere.
+	"fp4_gemm_runner_backend": {"auto", "marlin"},
+	// The FlashInfer ops left at their own heuristic by the start-up tuning; the lowering reads the grouped 4-bit
+	// GEMM's name and checkAccepted refuses any other.
+	"flashinfer_autotune_skip_ops": nil,
 	// The unquantized linears' kernel. auto is cutedsl on compute capability 10 (layers/quantization/unquant.py:493-499
 	// @c4af57ff), so stating it there changes nothing; checkAccepted refuses it on any other chip.
 	"bf16_gemm_backend": {"auto", "cutedsl"},
 	// The window pool's share of a hybrid sliding-window model's tokens (sglangengine hybridSWA, core/cache pools_swa.go).
-	"swa_full_tokens_ratio":               nil,
-	"stream_interval":                     nil,
+	"swa_full_tokens_ratio": nil,
+	"stream_interval":       nil,
+	// Each chunk carries its new tokens alone: the tokenizer process's reply, which no step waits for.
+	"incremental_streaming_output":        nil,
 	"decode_log_interval":                 nil,
 	"flashinfer_allreduce_fusion_backend": {nil, "auto"},
 	"host":                                nil,
@@ -191,6 +205,9 @@ var acceptedFields = map[string][]any{
 	"allow_auto_truncate":                      nil,
 	"retraction_policy":                        {"length", "priority"},
 }
+
+// UntunedFP4Experts is FlashInfer's name for the grouped GEMM of 4-bit experts, as flashinfer_autotune_skip_ops spells it.
+const UntunedFP4Experts = "flashinfer::trtllm_fp4_block_scale_moe"
 
 // refusedFieldIssue names, for a field another open issue covers, that issue instead of the
 // general one. A family is the settings of one feature the engine does not model: the issue that
@@ -343,7 +360,8 @@ func checkAccepted(args *ServerArgs, in Input) error {
 		}
 	}
 	dspark := args.SpeculativeAlgorithm != nil && upper(*args.SpeculativeAlgorithm) == "DSPARK"
-	if args.SpeculativeAlgorithm != nil && !dspark &&
+	dflash := args.SpeculativeAlgorithm != nil && upper(*args.SpeculativeAlgorithm) == "DFLASH"
+	if args.SpeculativeAlgorithm != nil && !dspark && !dflash &&
 		(args.SpeculativeNumSteps == nil || args.SpeculativeEagleTopk == nil || args.SpeculativeNumDraftTokens == nil) {
 		return &NotModelled{Name: "speculative_num_steps", Value: nil,
 			Reason: "Resolve models speculative decoding with speculative_num_steps, speculative_eagle_topk and speculative_num_draft_tokens all stated",
@@ -370,6 +388,14 @@ func checkAccepted(args *ServerArgs, in Input) error {
 		return &NotModelled{Name: "bf16_gemm_backend", Value: args.Bf16GemmBackend,
 			Reason: "Resolve models this backend on compute capability 10 only, where auto selects it", Issue: refusalIssue("bf16_gemm_backend", args.Bf16GemmBackend)}
 	}
+	if args.Fp4GemmRunnerBackend != "auto" && in.Chip.Capability[0] >= 10 {
+		return &NotModelled{Name: "fp4_gemm_runner_backend", Value: args.Fp4GemmRunnerBackend,
+			Reason: "Resolve models this backend below compute capability 10 only, where auto selects it", Issue: refusalIssue("fp4_gemm_runner_backend", args.Fp4GemmRunnerBackend)}
+	}
+	if args.FlashinferAutotuneSkipOps != nil && !slices.Equal(args.FlashinferAutotuneSkipOps, []string{UntunedFP4Experts}) {
+		return &NotModelled{Name: "flashinfer_autotune_skip_ops", Value: args.FlashinferAutotuneSkipOps,
+			Reason: "Resolve models " + UntunedFP4Experts + " alone left out of FlashInfer's tuning", Issue: refusalIssue("flashinfer_autotune_skip_ops", args.FlashinferAutotuneSkipOps)}
+	}
 	// A prefill or decode node with pp_size above 1 runs event_loop_pp_disagg_prefill or _decode
 	// (_dispatch_event_loop_once, scheduler.py:7111-7135@c4af57ff), which the port does not run yet.
 	if args.PpSize > 1 && (args.DisaggregationMode == "prefill" || args.DisaggregationMode == "decode") {
@@ -389,18 +415,34 @@ func checkAccepted(args *ServerArgs, in Input) error {
 			Reason: "the block size a separate DSpark drafter's checkpoint states is not a fact of the target: state speculative_dspark_block_size",
 			Issue:  refusalIssue("speculative_algorithm", "DSPARK")}
 	}
-	if !dspark {
-		for _, name := range []string{"speculative_dspark_block_size", "speculative_draft_kv_cache_dtype"} {
+	if dflash && (!dflashTargets[in.Model.Architecture] || args.AttnDpSize > 1) {
+		return &NotModelled{Name: "speculative_algorithm", Value: *args.SpeculativeAlgorithm,
+			Reason: "Resolve models DFlash without attention data parallelism, on the architectures speculative.go dflashTargets names", Issue: refusalIssue("speculative_algorithm", "DFLASH")}
+	}
+	if dflash && args.SpeculativeDflashBlockSize == nil && args.SpeculativeNumDraftTokens == nil {
+		return &NotModelled{Name: "speculative_num_draft_tokens", Value: nil,
+			Reason: "the block size a DFlash drafter's checkpoint states is not a fact of the target: state speculative_num_draft_tokens",
+			Issue:  refusalIssue("speculative_algorithm", "DFLASH")}
+	}
+	if !dflash {
+		for _, name := range []string{"speculative_dflash_block_size", "speculative_draft_attention_backend"} {
 			if v := args.value(name); v != nil {
-				return &NotModelled{Name: name, Value: v, Reason: "Resolve models this field for DSpark only", Issue: refusalIssue(name, v)}
+				return &NotModelled{Name: name, Value: v, Reason: "Resolve models this field for DFlash only", Issue: refusalIssue(name, v)}
 			}
 		}
 	}
-	separate := dspark || args.SpeculativeAlgorithm != nil && upper(*args.SpeculativeAlgorithm) == "EAGLE3" &&
+	if !dspark {
+		for _, name := range []string{"speculative_dspark_block_size", "speculative_draft_kv_cache_dtype"} {
+			if v := args.value(name); v != nil && !(dflash && name == "speculative_draft_kv_cache_dtype") {
+				return &NotModelled{Name: name, Value: v, Reason: "Resolve models this field for a block drafter only", Issue: refusalIssue(name, v)}
+			}
+		}
+	}
+	separate := dspark || dflash || args.SpeculativeAlgorithm != nil && upper(*args.SpeculativeAlgorithm) == "EAGLE3" &&
 		args.SpeculativeDraftModelPath != nil && eagleSeparateDraft[in.Model.Architecture]
 	if args.SpeculativeDraftModelPath != nil && !separate {
 		return &NotModelled{Name: "speculative_draft_model_path", Value: *args.SpeculativeDraftModelPath,
-			Reason: "Resolve models a separate draft checkpoint only for DSpark, and for EAGLE3 on the architectures the oracle's cases state one for (speculative.go eagleSeparateDraft)",
+			Reason: "Resolve models a separate draft checkpoint only for DSpark and DFlash, and for EAGLE3 on the architectures the oracle's cases state one for (speculative.go eagleSeparateDraft)",
 			Issue:  refusalIssue("speculative_algorithm", "EAGLE3")}
 	}
 	if args.SpeculativeAlgorithm != nil && !separate && !eagleDraftInTarget[in.Model.Architecture] && !eagleDraftPathless[in.Model.Architecture] {

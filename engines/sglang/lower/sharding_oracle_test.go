@@ -108,8 +108,8 @@ func TestTheEnginesShardingRulesAreWhatTheGraphsStated(t *testing.T) {
 		if g.Global.Architecture == "Glm5NextForConditionalGeneration" {
 			continue // the oracle's rows are vLLM's markings, "" on the KDA and mHC nodes; SGLang's own are in glm5_next_test.go
 		}
-		if g.Global.Architecture == "DSparkMiniMaxDraftModel" {
-			continue // the oracle's rows are vLLM's layouts of the drafter; SGLang's own are in dspark_test.go
+		if g.Global.Architecture == "DSparkMiniMaxDraftModel" || g.Global.Architecture == "DFlash2DraftModel" {
+			continue // the oracle's rows are vLLM's layouts of the drafter; SGLang's own are in dspark_test.go and cmd/sglang_dflash_test.go
 		}
 		checks[name] = shardingChecks(name, g)
 		names = append(names, name)

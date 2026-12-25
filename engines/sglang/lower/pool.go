@@ -232,7 +232,7 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := lowerForward(&low.Plan, &res.Args, in.Model, in.Chip, rel); err != nil {
+		if err := lowerForward(&low.Plan, &res.Args, in.Model, in.Draft, in.Chip, rel); err != nil {
 			return nil, err
 		}
 		switch d, h := &low.Plan.Drafts, &low.Plan.HostActions; {
@@ -523,6 +523,11 @@ func LowerWithDraft(a *config.ServerArgs, g, draft *model.Graph, chip *hardware.
 			// that samples no anchor runs one more (sample_from_anchor, dspark_config.py:47-49); none lowered here
 			// states it.
 			p.Drafts.BlockQueries = p.Drafts.Chain
+			if *a.SpeculativeAlgorithm == "DFLASH" {
+				// DFlash's block is as wide as its verify: the last token and a mask for every token drafted
+				// (_propose_draft_tokens reads the rows after the first, speculative/dflash_worker_v2.py@c4af57ff).
+				p.Drafts.BlockQueries++
+			}
 		}
 		p.Drafts.FirstPassRows, p.Drafts.PassRequests = first, passes
 		if a.EnableMultiLayerEagle && !draftsBlock(a) {
@@ -1117,7 +1122,7 @@ func checkDrafter(g, draft *model.Graph, name string) error {
 	return nil
 }
 
-// DrafterOf names the catalog model whose graph is the pool's drafter: the repository a separate EAGLE3 or DSpark
+// DrafterOf names the catalog model whose graph is the pool's drafter: the repository a separate EAGLE3, DFlash or DSpark
 // draft checkpoint's speculative_draft_model_path ends in, lower-cased, which the host hands back to the environment
 // to fetch the graph (the kernel grafts it onto the target as its speculator). SGLang loads that checkpoint as the
 // draft model of its worker (speculative_hook.py:131-141, models/llama_eagle3.py@c4af57ff). A DSpark drafter in the
@@ -1130,6 +1135,7 @@ func DrafterOf(g *model.Graph, algorithm, draftPath *string) string {
 	}
 	switch strings.ToUpper(*algorithm) {
 	case "EAGLE3":
+	case "DFLASH": // always a checkpoint of its own (_handle_dflash refuses a pool that names none)
 	case "DSPARK":
 		bundled := g != nil && g.Speculator != nil && g.Speculator.Method == "dspark"
 		if bundled {
@@ -1163,13 +1169,13 @@ func DrafterOfBlock(in PoolInput) (string, error) {
 	return DrafterOf(in.Model, &alg, &dp), nil
 }
 
-// draftsBlock reports whether the drafter drafts all its tokens in one pass (DSpark).
+// draftsBlock reports whether the drafter drafts all its tokens in one pass (DSpark, DFlash).
 func draftsBlock(a *config.ServerArgs) bool {
 	return config.DraftsBlock(a.SpeculativeAlgorithm)
 }
 
-// DraftTokens is the tokens a request drafts a step: speculative_num_steps for a chain at top-k 1, and for DSpark
-// its block, one less than the verify width speculative_num_draft_tokens (speculative_hook.py:832-852@c4af57ff).
+// DraftTokens is the tokens a request drafts a step: speculative_num_steps for a chain at top-k 1, and for a block
+// drafter its block, one less than the verify width speculative_num_draft_tokens (speculative_hook.py:832-852@c4af57ff).
 func DraftTokens(a *config.ServerArgs) int {
 	switch {
 	case a.SpeculativeAlgorithm == nil || a.SpeculativeNumSteps == nil:

@@ -22157,7 +22157,8 @@
       "name": "flashinfer_autotune_skip_ops",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "flashinfer_autotune_skip_ops"
       },
       "status": "not_modelled",
       "evidence": {
@@ -22255,7 +22256,8 @@
       "name": "fp4_gemm_runner_backend",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "fp4_gemm_runner_backend"
       },
       "status": "not_modelled",
       "evidence": {
@@ -22819,7 +22821,8 @@
       "name": "incremental_streaming_output",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "incremental_streaming_output"
       },
       "status": "not_modelled",
       "evidence": {
@@ -25802,7 +25805,8 @@
       "name": "speculative_dflash_block_size",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "speculative_dflash_block_size"
       },
       "status": "not_modelled",
       "evidence": {
@@ -25844,7 +25848,8 @@
       "name": "speculative_draft_attention_backend",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "speculative_draft_attention_backend"
       },
       "status": "not_modelled",
       "evidence": {

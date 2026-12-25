@@ -44,7 +44,7 @@ func projectionGather(tp int, capability string) int {
 // and the prefill eager or in pieces. Under --enable-layernorm-sp with MegaMoE a prefill holds its hidden states split over
 // the ranks: the norms, the router and the experts' projections run on a rank's share of the rows, and DeepGEMM's MegaMoE
 // takes the experts in place of TRT-LLM's kernel and its all-reduce.
-func lowerMuseSpark(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *hardware.Chip, rel config.Release) error {
+func lowerMuseSpark(p *plan.PoolPlan, a *config.ServerArgs, g, draft *model.Graph, chip *hardware.Chip, rel config.Release) error {
 	arch, tp, par := g.Global.Architecture, a.TpSize, ParallelOf(a)
 	refuse := func(format string, args ...any) error {
 		return &NotLowered{Name: "the layered forward of " + arch + " " + fmt.Sprintf(format, args...), Issue: issueLower}
@@ -56,7 +56,7 @@ func lowerMuseSpark(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip
 		return refuse("on compute capability %d", major)
 	case a.PpSize > 1 || a.AttnCpSize > 1 || par.AttnDPEnabled || par.AttnTPSize != tp || a.EpSize != tp:
 		return refuse("beyond tensor parallelism with the experts split over its ranks (pp %d, cp %d, tp %d, ep %d, attention dp %t)", a.PpSize, a.AttnCpSize, tp, a.EpSize, par.AttnDPEnabled)
-	case a.SpeculativeAlgorithm != nil:
+	case a.SpeculativeAlgorithm != nil && (*a.SpeculativeAlgorithm != "DFLASH" || draft == nil || draft.Speculator == nil):
 		return refuse("under speculative decoding %s", *a.SpeculativeAlgorithm)
 	case a.AttentionBackend == nil || *a.AttentionBackend != "trtllm_mha":
 		return refuse("on an attention backend other than trtllm_mha")
@@ -68,8 +68,12 @@ func lowerMuseSpark(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip
 		return refuse("with decode graphs %s and prefill graphs %s", p.Graphs.Decode, p.Graphs.Other)
 	}
 	const sm = "sm_100a"
+	mode := ownTokens | separateSelection
+	if a.FlashinferAutotuneSkipOps != nil { // config accepts the 4-bit experts' kernel alone
+		mode |= untunedExperts
+	}
 	f := museSparkForward{sharded: a.EnableLayernormSp, gather: projectionGather(tp, chip.ComputeCapability)}
-	f.deepseekForward = deepseekForward{into: &p.Forward, p: p, tp: tp, attnTP: tp, ep: tp, rel: rel, stored: g.Global.WeightDType,
+	f.deepseekForward = deepseekForward{into: &p.Forward, mode: mode, p: p, tp: tp, attnTP: tp, ep: tp, rel: rel, stored: g.Global.WeightDType,
 		H: g.Global.HiddenSize, arRow: rowJITAR, cache: plan.DtypeBF16}
 	if kvFP8[a.KvCacheDtype] {
 		f.cache = plan.DtypeFP8
@@ -102,6 +106,13 @@ func lowerMuseSpark(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip
 	if f.sharded {                                                           // the exit gather, before the last rows are picked
 		f.entry(last, plan.RoleAllReduce, rowJITAR, plan.PrimitiveShape{N: H / tp}, true).When = plan.StepWhen{Prompt: true}
 	}
+	if p.Drafts.BlockQueries > 0 { // the drafter reads the layers it names, whole on every rank (sp_exit_gather)
+		taps := len(draft.Speculator.AuxHiddenStateLayers)
+		f.split(func() { f.stream(last, taps*H, taps*H*fp32Bytes, taps*H*bf16Bytes, 1) })
+		if f.sharded {
+			f.entry(last, plan.RoleAllReduce, rowJITAR, plan.PrimitiveShape{N: taps * H / tp}, true).When = plan.StepWhen{Prompt: true}
+		}
+	}
 	f.entry(last, plan.RoleLMHead, rowCublas, plan.PrimitiveShape{N: V / tp, K: H, Format: bf16Format}, false)
 	if tp > 1 {
 		f.entry(last, plan.RoleLogitsGather, rowGather, plan.PrimitiveShape{N: V}, true)
@@ -111,6 +122,18 @@ func lowerMuseSpark(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip
 	p.Forward = append(p.Forward, plan.LoweredLayer{Layer: last, Role: plan.RoleHost, Eager: true,
 		KernelImpl: plan.KernelImpl{Library: "sglang", Version: blissglang.Upstream.Version, Variant: "engine-host", Arch: sm,
 			CodeHash: blissglang.Upstream.Commit, Toolkit: "cpython"}})
+	if p.Drafts.BlockQueries > 0 {
+		cache := f.cache
+		if d := a.SpeculativeDraftKvCacheDtype; d != nil && *d != "auto" { // else the target's
+			if cache = plan.DtypeBF16; kvFP8[*d] {
+				cache = plan.DtypeFP8
+			}
+		}
+		f.into = &p.DraftLayers
+		if err := f.dflash(draft, cache); err != nil {
+			return err
+		}
+	}
 	seen := map[plan.KernelImpl]bool{}
 	for _, r := range auxRows {
 		if k := f.row(r); f.err == nil && !seen[k] {
@@ -224,13 +247,13 @@ func (f *museSparkForward) layer(i int, kind *model.LayerKind) error {
 	f.split(func() { f.stream(i, L, L*bf16Bytes, stored, fp4QuantOps) })
 	f.opens = true
 	decode, prefill := plan.StepWhen{NoPrompt: f.sharded}, plan.StepWhen{Prompt: true}
-	shape := plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: L, Heads: ownTokens | separateSelection, KVHeads: f.ep, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: format}
+	shape := plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: L, Heads: f.mode, KVHeads: f.ep, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: format}
 	f.entry(i, plan.RoleExperts, rowTRTExperts, shape, false).When = decode
 	f.entry(i, plan.RoleAllReduce, f.arRow, plan.PrimitiveShape{N: L}, true).When = decode // before the norm: the ranks hold different experts
 	if f.sharded {
 		on := func(l *plan.LoweredLayer) { l.When, l.Ranks = prefill, f.tp }
 		on(f.entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: L, M: ex.TopK, Format: format}, true))
-		shape.Heads = separateSelection
+		shape.Heads = separateSelection // DeepGEMM's MegaMoE, which FlashInfer does not tune
 		on(f.entry(i, plan.RoleExperts, rowTRTExperts, shape, false))
 		on(f.entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: L}, true))
 	}

@@ -38,8 +38,11 @@ var eagleSeparateDraft = map[string]bool{"GptOssForCausalLM": true}
 // DraftsBlock says whether an algorithm drafts a block in one pass of a drafter that reads the target's hidden
 // states (is_dflash_family, speculative/spec_info.py@c4af57ff), of the algorithms Resolve takes.
 func DraftsBlock(algorithm *string) bool {
-	return algorithm != nil && upper(*algorithm) == "DSPARK"
+	return algorithm != nil && (upper(*algorithm) == "DSPARK" || upper(*algorithm) == "DFLASH")
 }
+
+// dflashTargets are the target architectures whose DFlash drafter the lowering prices, a separate checkpoint.
+var dflashTargets = map[string]bool{"MuseSparkForConditionalGeneration": true}
 
 // dsparkTargets are the target architectures whose DSpark drafter the lowering prices: the one the
 // checkpoint carries (DeepSeek-V4 and V4.1) or ships in its dspark/ subfolder (MiniMax-M3.1).
@@ -78,11 +81,48 @@ func (r *resolver) handleSpeculativeDecoding() {
 		algo = "EAGLE"
 	}
 	r.declare(src, "speculative_algorithm", algo)
-	if algo == "DSPARK" {
+	switch algo {
+	case "DSPARK":
 		r.handleDSpark()
+		return
+	case "DFLASH":
+		r.handleDFlash()
 		return
 	}
 	r.handleEagleFamily()
+}
+
+// handleDFlash is _handle_dflash (speculative_hook.py:298-450@c4af57ff) on CUDA without attention data parallelism,
+// for a pool that states its drafter and its verify width, which the drafter's checkpoint states otherwise.
+func (r *resolver) handleDFlash() {
+	const src, site = "_handle_dflash", "speculative_hook.py:_handle_dflash"
+	if r.cfg.PpSize != 1 && r.cfg.DisaggregationMode != "prefill" {
+		r.raise(site, "DFLASH pipeline parallelism requires PD prefill; decode and non-disaggregated serving require pp_size == 1.")
+	}
+	if r.cfg.SpeculativeDraftModelPath == nil {
+		r.raise(site, "DFLASH speculative decoding requires setting --speculative-draft-model-path.")
+	}
+	switch n := r.cfg.SpeculativeNumSteps; {
+	case n == nil:
+		r.declare(src, "speculative_num_steps", 1)
+	case *n != 1:
+		r.raise(site, fmt.Sprintf("DFLASH only supports --speculative-num-steps 1, got %d.", *n))
+	}
+	if k := r.cfg.SpeculativeEagleTopk; k == nil || *k != 1 {
+		r.declare(src, "speculative_eagle_topk", 1)
+	}
+	if b := r.cfg.SpeculativeDflashBlockSize; b != nil {
+		if *b <= 0 {
+			r.raise(site, fmt.Sprintf("DFLASH requires --speculative-dflash-block-size to be positive, got %d.", *b))
+		}
+		if n := r.cfg.SpeculativeNumDraftTokens; n != nil && *n != *b {
+			r.raise(site, fmt.Sprintf("Both --speculative-num-draft-tokens and --speculative-dflash-block-size are set but they differ. For DFLASH they must match. speculative_num_draft_tokens=%d, speculative_dflash_block_size=%d.", *n, *b))
+		}
+		r.declare(src, "speculative_num_draft_tokens", *b)
+	}
+	if r.cfg.MaxRunningRequests == nil {
+		r.declare(src, "max_running_requests", 48)
+	}
 }
 
 // handleDSpark is _handle_dspark (speculative_hook.py:680-898) on CUDA, with SGLANG_RAGGED_VERIFY_MODE at its

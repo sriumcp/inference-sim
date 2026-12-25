@@ -1,0 +1,35 @@
+# Muse Spark (NVFP4 experts) on eight b200 GPUs under SGLang, its prefill sharded over the sequence, drafting with
+# DFlash2: a separate checkpoint proposes a block of 7 tokens in one pass.
+kind: Scenario
+name: muse-spark-b200-sglang-dflash
+engine:
+  kind: sglang
+
+model: muse-spark-open-816b-a42b-nvfp4
+coefficients: [cost-model-primitives, cost-model-collectives, cost-model-host-overheads, cost-model-attention, cost-model-recurrent, cost-model-memory]
+
+cluster:
+  hardware: b200
+  nodes: 1
+  gpus_per_node: 8
+---
+kind: Deployment
+name: muse-spark-b200-sglang-dflash
+
+pools:
+  - role: colocated
+    nodes: 1
+    parallel:
+      tp: 8
+      pp: 1
+      dp: 1
+      enable_expert_parallel: true
+    engine:
+      trust_remote_code: true
+      mem_fraction_static: 0.85
+      max_running_requests: 64
+      cuda_graph_backend_prefill: breakable
+      enable_layernorm_sp: true
+      speculative_algorithm: DFLASH
+      speculative_draft_model_path: RadixArk/Muse-Spark-Open-DFlash2
+      speculative_num_draft_tokens: 8
