@@ -6,10 +6,13 @@ package llmd
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/cespare/xxhash/v2"
 
 	"github.com/inference-sim/inference-sim/sim"
 )
@@ -30,6 +33,26 @@ func hashBlock(prevHash string, tokens []sim.TokenID) string {
 	}
 	sum := sha256.Sum256(buf)
 	return hex.EncodeToString(sum[:])
+}
+
+// blockKey names the same chains as hashBlock by a 128-bit key of its own, at a small part of the cost: two XXH64 digests
+// under different seeds, over the previous key and the tokens' binary values. The key is good where nothing but this table
+// reads it, that is, where no engine publishes its blocks to the router under hashBlock's names.
+func blockKey(prev string, tokens []sim.TokenID) string {
+	buf := make([]byte, 0, 512)
+	buf = append(buf, prev...)
+	for _, t := range tokens {
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(t))
+	}
+	buf = binary.LittleEndian.AppendUint64(buf, uint64(len(prev))) // where the previous key ends
+	var key [16]byte
+	for i := range 2 {
+		var d xxhash.Digest
+		d.ResetWithSeed(uint64(i))
+		_, _ = d.Write(buf)
+		binary.LittleEndian.PutUint64(key[8*i:], d.Sum64())
+	}
+	return string(key[:])
 }
 
 // identityRoot is the start of the prefix chain of blocks an engine keys with an adapter and extra

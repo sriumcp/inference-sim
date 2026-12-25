@@ -1,6 +1,7 @@
 package llmd
 
 import (
+	"fmt"
 	"math/rand"
 	"slices"
 	"testing"
@@ -93,5 +94,39 @@ func TestPromptCanon_PinnedChainsSurviveChurn(t *testing.T) {
 	}
 	if c.lru.Len() > 2 {
 		t.Fatalf("%d unpinned chains kept, capacity 2", c.lru.Len())
+	}
+}
+
+// GIVEN conversations that extend, cut, restart and repeat each other's prompts, under two adapters and none, in a table so
+// small that chains are forgotten
+// WHEN the router is shown them with their chains named by either key
+// THEN it is shown the same tokens: which chains are the same, and which is forgotten, does not depend on their names.
+func TestTheRouterSeesTheSamePromptsWhicheverKeyNamesTheirChains(t *testing.T) {
+	for seed := range int64(20) {
+		r := rand.New(rand.NewSource(seed))
+		page := []int{1, 4, 64}[r.Intn(3)]
+		capacity := 2 + r.Intn(60)
+		slow, fast := newPromptCanon(3, page, capacity), newPromptCanon(3, page, capacity)
+		fast.key = blockKey
+		seen := [][]sim.TokenID{nil}
+		shown := map[string]bool{}
+		for i := range 300 {
+			p := slices.Clone(seen[r.Intn(len(seen))])
+			p = p[:r.Intn(len(p)+1)]
+			for range r.Intn(3 * page) {
+				p = append(p, sim.TokenID(r.Intn(3)))
+			}
+			root := identityRoot([]string{"", "", "sql", "chat"}[r.Intn(4)], nil)
+			session := []string{"", "a", "b"}[r.Intn(3)]
+			got, want := fast.canonicalSession(root, session, p), slow.canonicalSession(root, session, p)
+			if !slices.Equal(got, want) {
+				t.Fatalf("seed %d, prompt %d of %d tokens in pages of %d: the router is shown other tokens", seed, i, len(p), page)
+			}
+			shown[fmt.Sprint(got)] = true
+			seen = append(seen, p)
+		}
+		if len(shown) < 50 {
+			t.Fatalf("seed %d: only %d different prompts", seed, len(shown))
+		}
 	}
 }

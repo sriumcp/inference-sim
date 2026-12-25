@@ -27,7 +27,8 @@ type promptCanon struct {
 	pageSize  int // tokens per hash in a BlockStored event
 	blockSize int // tokens per canonical chain
 	capacity  int
-	next      uint64 // canonical id of the next new chain
+	next      uint64                                         // canonical id of the next new chain
+	key       func(prev string, tokens []sim.TokenID) string // names a block's chain: hashBlock, or blockKey without KV events
 	chains    map[string]*chain
 	lru       *list.List             // the unpinned chains, most recent first
 	pages     map[string]*pinnedPage // only when a page spans several canonical blocks
@@ -65,7 +66,7 @@ func newPromptCanon(seed int64, pageSize, capacity int, indexes ...embed.PrefixI
 		}
 	}
 	c := &promptCanon{
-		seed: uint64(seed), pageSize: pageSize, blockSize: blockSize, capacity: max(capacity, 1),
+		seed: uint64(seed), pageSize: pageSize, blockSize: blockSize, capacity: max(capacity, 1), key: hashBlock,
 		chains: map[string]*chain{}, lru: list.New(),
 		memos: map[string]*canonMemo{}, memoLRU: list.New(), memoCap: defaultMemoCap,
 	}
@@ -87,7 +88,7 @@ func (c *promptCanon) canonicalUnder(root string, prompt []sim.TokenID) []uint32
 	chain := root
 	for start := 0; start < len(prompt); start += c.blockSize {
 		end := min(start+c.blockSize, len(prompt))
-		chain = hashBlock(chain, prompt[start:end])
+		chain = c.key(chain, prompt[start:end])
 		c.writeBlock(out[start:end], chain)
 	}
 	return out
@@ -125,7 +126,7 @@ func (c *promptCanon) pinBlock(e sim.KVEvent) error {
 		}
 		page.keys = make([]string, 0, len(e.Tokens)/c.blockSize)
 		for block := range slices.Chunk(e.Tokens, c.blockSize) {
-			key = hashBlock(key, block)
+			key = c.key(key, block)
 			page.keys = append(page.keys, key)
 			c.pin(key)
 		}

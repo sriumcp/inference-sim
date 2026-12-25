@@ -263,6 +263,9 @@ func (g *Gateway) Start(host cluster.GatewayHost) (err error) {
 	}
 	page := promptPageSize(router.WantsKVEvents(), int(host.BlockSizeTokens()))
 	g.canon = newPromptCanon(g.rt.seed, page, 1, g.req.PrefixIndexes...)
+	if !router.WantsKVEvents() {
+		g.canon.key = blockKey
+	}
 	g.growCanonCapacity(capacities)
 	g.kvHeld = map[cluster.InstanceID]map[string]int{}
 	g.kvChains = map[cluster.InstanceID]map[string]*engineChain{}

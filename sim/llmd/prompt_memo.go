@@ -55,7 +55,7 @@ func (c *promptCanon) canonicalSession(root, session string, prompt []sim.TokenI
 				ch = c.lookup(key)
 			}
 		} else {
-			key = hashBlock(key, prompt[start:end])
+			key = c.key(key, prompt[start:end])
 			ch = c.lookup(key)
 		}
 		if b >= reuse || ch != m.chains[b] {
