@@ -27,8 +27,8 @@ and returned `t` were logged. Each request's prefill chunks were matched to step
 TTFT = scheduling delay (arrival to first schedule: admission QueueingTime, plus waiting for the step that is
 running) + the durations of the steps carrying its prefill chunks + residual (async start lag plus
 OutputTokenProcessingTime). The "isolated" column re-prices each chunk alone through the same StepModel, so
-isolated − steps is the cost of decode rows sharing the step. Scripts: `scripts/ttft_decomp.py`,
-`scripts/two_point.py`. Data: `ttft_decomp.json` and `two_point.json` in /tmp/blis-exp/diag. vLLM CI development
+isolated − steps is the cost of decode rows sharing the step. Scripts: ttft_decomp,
+two_point (neither is kept). Data: `ttft_decomp.json` and `two_point.json` in /tmp/blis-exp/diag. vLLM CI development
 cells are all c128, so none qualifies.
 
 ### Per cell (median over requests, ms)

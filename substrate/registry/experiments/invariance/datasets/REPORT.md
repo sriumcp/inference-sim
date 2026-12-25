@@ -216,7 +216,7 @@ Level key: **K** = kernel, **S** = step (one forward pass/iteration), **R** = re
 ### E0. NVIDIA AISimulate FPM dataset (`nvidia/aisimulate-fpm-dataset` @ ab834fc9, Apache-2.0). Inventory taken from the HF API and the dataset's own catalog index file only.
 
 - **Size and contents:** 1,129 files, 1.50 GB. There are 61 configurations, 322,643 source forward-pass rows and 291 measurement files.
-- **Level: S.** Each record is a forward-pass measurement (`forward-pass-measurement-v1`). It holds the scheduler state (the scheduled and queued requests, with their token counts) and the rank-local wall time for every DP rank, under explicit grouping rules (`docs/measurement-protocols.md`). Request metrics are recovered separately (`audit/request-metrics-*`).
+- **Level: S.** Each record is a forward-pass measurement (`forward-pass-measurement-v1`). It holds the scheduler state (the scheduled and queued requests, with their token counts) and the rank-local wall time for every DP rank, under explicit grouping rules (docs/measurement-protocols.md in that repository). Request metrics are recovered separately (`audit/request-metrics-*`).
 - **Provenance:** NVIDIA, produced from the internal AISimPlayground at a named revision plus public ai-dynamo/aisimulate and dynamo revisions.
 - **Grade: A.** This is the only public source with per-step batch composition.
 
@@ -311,7 +311,7 @@ There is no Llama/Qwen dense coverage and no TRT-LLM.
 
 ### E5. TRT-LLM
 
-- **`docs/source/developer-guide/perf-overview.md`:**
+- **docs/source/developer-guide/perf-overview.md, in that repository:**
   - **Level: R.** It reports `trtllm-bench` output throughput per GPU under max load, at fixed ISL/OSL.
   - GPUs: H100 SXM (DGX H100), H200 SXM (DGX H200), B200, GB200.
   - Models: Llama-3.3-70B FP8 TP2 (e.g. H200 2,587 and H100 2,209 tok/s/GPU at 1000/1000), GPT-OSS-20B/120B, DSR1 (H200 DEP8 FP8), Llama-4 Maverick and Qwen3-235B.

@@ -245,7 +245,7 @@ only together do they pay.
   Samples over materialized requests only, with a steady count.
 ## 3. Trade-offs
 
-- **Interfaces at the coarse boundary, concrete slices inside.** I measured on Go 1.27,
+- **Interfaces at the coarse boundary, concrete slices inside.** I measured on the pinned Go release,
   darwin/arm64 (`go test -bench`, the minimum of 3, with `-gcflags=-m` for escapes):
 
   | Call form | Cost |

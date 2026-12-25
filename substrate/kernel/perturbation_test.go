@@ -451,6 +451,39 @@ func perturbed(sets []*coefficient.Set, name string) []*coefficient.Set {
 	return out
 }
 
+// movers calls moved with each of names whose entry, scaled by 0.8 alone, changes the prices want of
+// in. It scales a group of names together first and splits only a group that moves a price, because
+// in most scenarios nearly every name still open moves none. Two names of one group whose changes
+// cancelled in every price to the nanosecond would hide each other in that scenario, not in others.
+func movers(in Inputs, want string, names []string, moved func(string)) error {
+	if len(names) == 0 {
+		return nil
+	}
+	sets := in.Coefficients
+	for _, n := range names {
+		sets = perturbed(sets, n)
+	}
+	scaled := in
+	scaled.Coefficients = sets
+	k, err := New(scaled)
+	if len(names) == 1 {
+		if err != nil {
+			return fmt.Errorf("scaling %s by 0.8 makes the kernel refuse: %v", names[0], err)
+		}
+		if pricesOf(k) != want {
+			moved(names[0])
+		}
+		return nil
+	}
+	if err == nil && pricesOf(k) == want {
+		return nil
+	}
+	if err := movers(in, want, names[:len(names)/2], moved); err != nil {
+		return err
+	}
+	return movers(in, want, names[len(names)/2:], moved)
+}
+
 // SUB-11: every coefficient family changes some price when it is changed, or is listed as not
 // yet priced. Each scenario is built, then each coefficient its lookups returned is scaled by
 // 0.8 and the scenario priced again. A family is priced when any scenario's prices move. A
@@ -491,6 +524,7 @@ func TestEveryCoefficientFamilyChangesSomePriceOrIsListed(t *testing.T) {
 			// A name is perturbed once per scenario: lookups return the same entry for many
 			// layers, and scaling the same entry again prices the same scenario again.
 			tried := map[string]bool{}
+			var names []string
 			for _, sel := range base.selected {
 				name := sel.Entry.Name
 				fam := family(name)
@@ -499,16 +533,11 @@ func TestEveryCoefficientFamilyChangesSomePriceOrIsListed(t *testing.T) {
 					continue
 				}
 				tried[name] = true
-				in := s.in
-				in.Coefficients = perturbed(s.in.Coefficients, name)
-				k, err := New(in)
-				if err != nil {
-					errAt[pi] = fmt.Errorf("%s: scaling %s by 0.8 makes the kernel refuse: %v", s.label, name, err)
-					return
-				}
-				if pricesOf(k) != want {
-					pricedSet.Store(fam, true)
-				}
+				names = append(names, name)
+			}
+			if err := movers(s.in, want, names, func(name string) { pricedSet.Store(family(name), true) }); err != nil {
+				errAt[pi] = fmt.Errorf("%s: %v", s.label, err)
+				return
 			}
 		}
 	})

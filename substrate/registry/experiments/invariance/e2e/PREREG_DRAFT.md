@@ -17,7 +17,7 @@ The data is InferenceX, the H200 single-node vLLM nightlies of the **v0.10.2 epo
 
 - A cell is (model, TP ∈ {1,2,4,8}, ISL/OSL ∈ {1k/1k, 1k/8k, 8k/1k}, conc ∈ {4,8,16,32,64}). That gives 120 cells.
 - Each cell has 23-27 nightlies.
-- A nightly belongs to the epoch only if its run's head_sha holds the two script blobs above. That list is fixed by `scripts/infx_epochs.py` before any value is read.
+- A nightly belongs to the epoch only if its run's head_sha holds the two script blobs above. That list is fixed by scripts/infx_epochs.py before any value is read.
 
 Why this epoch:
 - It is the only public H200 set with a concurrency sweep and more than 5 repeats of an identical configuration (image, script and client), on both a MoE and a dense model in the catalog.

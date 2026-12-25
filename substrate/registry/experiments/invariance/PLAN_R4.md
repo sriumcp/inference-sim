@@ -34,7 +34,7 @@ tests (R8).
 | W0 | Data and pre-registration | DATA_SURVEY_R4, cell lists, PREREG3 (gates, split, floors) | — |
 | W0b | Onboarding for like-for-like cells | Catalog graphs (and, if needed, operators or kernels) for models that have good data at the pins but are not yet onboarded, ranked by validation value | W0 |
 | W1 | Quick speed wins, BLIS core (`exp/sim-speed`) | Skip prompt canonicalization when no plugin reads prompt content; a fast non-crypto chain hash otherwise; lazy router metrics snapshots (BLIS side first; fork only if needed); startup trims. Each byte-identical, with tests. | — |
-| W2 | Layered Go core | `substrate/kernel/v2`: interfaces, composer (the expstep evaluator moved), memo framework, the scenario field selecting the pricing model (D4) | — |
+| W2 | Layered Go core | `substrate/kernel/layered` (first named kernel/v2): interfaces, composer (the expstep evaluator moved), memo framework, the scenario field selecting the pricing model (D4) | — |
 | W3 | `blis lower` / `blis score` | Kernel, step and e2e scoring in Go; the Python fitter switched to `blis lower` output; Go e2e driver replacing run_e2e.py | W2 |
 | W4 | vLLM 0.35.0 on the Go layers | Vertical slice (dense GEMM, FA3, gpt-oss) byte-identical with the Python reference; then MoE, collectives, MLA/sparse, linear attention; L6a config resolution incl. KV capacity; DP > 1. Each family's Python deleted on parity. | W2, W3 |
 | W5 | SGLang 1.0.0 on the Go layers | L6 for SGLang (config resolution, overlap scheduler, CUDA graphs, DP attention); sgl-kernel as an engine-owned library; shared library dispatch reused. Static-batch workloads in the driver. | W4's shared layers |

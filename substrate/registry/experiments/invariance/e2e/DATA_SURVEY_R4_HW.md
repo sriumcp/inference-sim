@@ -58,7 +58,7 @@ Survey date: 2026-12-19. Companion to `DATA_SURVEY_R4.md` (H200), which it reuse
 
 ### 1.3 SGLang CI
 
-Runner map at the pin (`scripts/ci/runner_configs.yml`): `1-gpu-large` = 1×H100, `2-gpu-large` = 2×H100, `4-gpu-h100`, `1-gpu-b200`/`4-gpu-b200` = B200, `8-gpu-b200`, `8-gpu-b300`, `4-gpu-gb300`; `1-gpu-small` = RTX 5090.
+Runner map at the pin (SGLang's scripts/ci/runner_configs.yml): `1-gpu-large` = 1×H100, `2-gpu-large` = 2×H100, `4-gpu-h100`, `1-gpu-b200`/`4-gpu-b200` = B200, `8-gpu-b200`, `8-gpu-b300`, `4-gpu-gb300`; `1-gpu-small` = RTX 5090.
 
 **B200: nightly `consolidated-metrics`** (the 23 artifacts already saved for the H200 survey; re-read for B200 labels only). Static batch `bench_one_batch_server`, bs 1/8/16 × 8192/512:
 
@@ -219,7 +219,7 @@ A B200 or B300 θ cannot reuse the Hopper motifs for these families:
   - baseline 17279934099: `23f850c4…`
   - 11-24 `1-gpu-large`: `1c4e2e33…`
   - 11-24 `1-gpu-b200`: `f2c48191…`
-- Test sources: SGLang at the pin, `test/registered/basic_perf/*.py`, `test/registered/perf/models/test_text_models_perf.py`, `python/sglang/test/test_utils.py` (default models and `bench_serving` defaults) and `scripts/ci/runner_configs.yml`.
+- Test sources: SGLang at the pin, `test/registered/basic_perf/*.py`, `test/registered/perf/models/test_text_models_perf.py`, `python/sglang/test/test_utils.py` (default models and `bench_serving` defaults) and SGLang's scripts/ci/runner_configs.yml.
 
 **Op-latency data:**
 - `https://huggingface.co/api/datasets/ai-dynamo/aisim-data`, in `r4data/h100-aisimdata/info.json`, sha256 `a265607031ac8c1bc9ce423bf379fed765370a4011e12a182716209ff99334c7`. It is the file listing only; no table was downloaded.

@@ -482,7 +482,7 @@ reading in the first draft of this section is withdrawn. Roofline at b128 decode
 
 That is 149 GB, or 31 ms at peak HBM. Layered prices 1.4x that floor.
 
-Public kernel rows decide the experts role: novitalabs/chord `docs/performance.md`, "H200 TP8", raw file sha256
+Public kernel rows decide the experts role: the performance document of novitalabs/chord (docs/performance.md there), "H200 TP8", raw file sha256
 67c05acaa5733a70cb339f1bf162d78c33b37c8aff2c8db42458e43b03894b40
 (https://github.com/novitalabs/chord/blob/main/docs/performance.md). Those rows are Kimi K2.5 TP8 shapes, 512x7168 and
 7168x256 with 384 experts and top-k 8. They were timed on H200 SXM with `triton.testing.do_bench`, launch included,
@@ -937,12 +937,12 @@ Tests:
 - `TestSerialPathPricesEachKernelsDependentRoundTrips`: 11 motifs, off equals round 3, only Dep, UChain and
   InFlight move, and no price falls.
 
-19 of 19 mutants are killed. The byte gate, the fast path, layeredfast and `substrate/kernel/layered/...` pass.
+19 of 19 mutants are killed. The byte gate, the fast path, layeredfast and every package under `substrate/kernel/layered` pass.
 
 ## 19. MiniMax TP4 small batch: the per-step kernel and host inventory against the pin (exp/r4-minimax, base r4-int cc541e898 + r4-mlp 8c5125c71)
 
 **θ.** Every score here is at the layered core's default θ of record, with no overlay. That θ is `h200-r11a`
-(`substrate/registry/coefficients/layered/h200-r11a.yaml`, sha256 ede85c93fa61b6591e1273cf5f24df648eb3ad978d8954ebebacdd69e1b8e502),
+(the set h200-r11a, since replaced, sha256 ede85c93fa61b6591e1273cf5f24df648eb3ad978d8954ebebacdd69e1b8e502),
 the only layered set in the registry. It has no `t_frame`, so Python frames are priced at `t_pyop`.
 
 **The premise was an overlay artifact.** The MiniMax TP4 "12-26% under-pricing at c ≤ 4" was measured with a

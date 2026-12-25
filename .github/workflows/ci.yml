@@ -1520,7 +1520,7 @@ jobs:
 
       # A kernel is safe to call from many goroutines: the one place the cost model starts any.
       - name: Race test of the cost model's concurrency property
-        run: go test -race -count=1 -run TestStepTimeIsPureAndSafeUnderConcurrency ./substrate/kernel/
+        run: go test -race -count=1 -run TestStepTimeIsPureAndSafeUnderConcurrency ./engines/vllm/kerneltests/
 
       - name: Python script tests that need no corpus
         run: |
