@@ -3,6 +3,7 @@ package latencykernel
 import (
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts"
@@ -138,8 +139,8 @@ func TestTheEnginePathCodeIDDecidesWhichHostCoefficientPrices(t *testing.T) {
 // registryCodeIDs is the host and graph CodeIDs the committed engine-path coefficients are keyed
 // to: a fixture plan that states them is priced by the registry's values, as an engine whose code
 // is the code those values were carried to would be. The registry lists one CodeID per engine; a
-// fixture is no engine, so it states the first.
-func registryCodeIDs() (host, graphs string) {
+// fixture is no engine, so it states the first. The file is read once: every fixture plan asks.
+var registryCodeIDs = sync.OnceValues(func() (host, graphs string) {
 	s, err := contracts.LoadCoefficientSet("../registry/coefficients/cost-model-host-overheads.yaml")
 	if err != nil {
 		panic(err)
@@ -159,4 +160,4 @@ func registryCodeIDs() (host, graphs string) {
 		panic("the registry's engine-path coefficients list no CodeID")
 	}
 	return host, graphs
-}
+})
