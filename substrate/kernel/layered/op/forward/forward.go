@@ -63,7 +63,9 @@ type Lowerer struct {
 	tokenClass map[*plan.LoweredLayer]int
 	rows       []facts.Row
 	rowOf      map[plan.KernelImpl]facts.RowID
-	byLV       map[[2]string]facts.RowID
+	// entryRow is rowOf by the plan's own entries: a step asks it for every problem.
+	entryRow map[*plan.LoweredLayer]facts.RowID
+	byLV     map[[2]string]facts.RowID
 }
 
 var _ op.Lowerer = (*Lowerer)(nil)
@@ -163,6 +165,14 @@ func New(p *plan.PoolPlan) (*Lowerer, error) {
 			return nil, err
 		}
 	}
+	o.entryRow = map[*plan.LoweredLayer]facts.RowID{}
+	for _, ls := range [][]plan.LoweredLayer{p.Forward, p.DraftLayers} {
+		for i := range ls {
+			if id, ok := o.rowOf[ls[i].KernelImpl]; ok {
+				o.entryRow[&ls[i]] = id
+			}
+		}
+	}
 	o.classifyTokens()
 	return o, nil
 }
@@ -249,7 +259,12 @@ func (o *Lowerer) firstScheduled() bool {
 }
 
 // Row is the row of entry l.
-func (o *Lowerer) Row(l *plan.LoweredLayer) facts.RowID { return o.rowOf[l.KernelImpl] }
+func (o *Lowerer) Row(l *plan.LoweredLayer) facts.RowID {
+	if id, ok := o.entryRow[l]; ok {
+		return id
+	}
+	return o.rowOf[l.KernelImpl] // an entry the plan does not hold: a caller's own copy
+}
 
 // RowOK is the row of library and variant among the forward's rows, false where the plan names none.
 func (o *Lowerer) RowOK(library, variant string) (facts.RowID, bool) {
