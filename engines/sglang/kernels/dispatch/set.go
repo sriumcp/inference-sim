@@ -39,6 +39,8 @@ var (
 	// which there is no public timing: priced as FlashAttention 3's bf16 kernel reading the smaller cache (flashInferAttention).
 	// Its masked form, which verifies ran before FlashInfer 0.6.16, is counted from its compiled code (motifs.MaskedVerify).
 	RowFIAttention = rules.RowKey{Library: "flashinfer", Variant: "attention[jit]"}
+	// RowTritonAttention is SGLang's Triton attention (attention_backend triton) on compute capability 10.
+	RowTritonAttention = rules.RowKey{Library: "sglang", Variant: "triton.attention[jit]"}
 	// RowTileLang is the hyper-connections' kernels (kernels/ops/layernorm/mhc.py); every problem on it names its kernel.
 	RowTileLang = rules.RowKey{Library: "sglang", Variant: "mhc.tilelang[jit]"}
 	// RowFlashMLA is FlashMLA on compute capability 9 (dsa_prefill_backend flashmla_sparse); every problem names its kernel.
@@ -152,20 +154,21 @@ func Set(nccl rules.Rule) rules.Set {
 	// The compressors, the index's queries and the metadata of compressed sparse attention name their kernels.
 	kvStore := tagged(groupQuantOr(mlaGuard(latentElementwise, rules.Fixed(motifs.KernelStream))))
 	return rules.Set{ByRow: map[rules.RowKey]rules.Rule{
-		RowFA3:          mlaGuard(mlaAttention, fa3GQA),
-		RowRecurrent:    mamba2,
-		RowDeepGEMM:     tagged(deepGEMM),
-		RowFP4Linear:    fp4Linear,
-		RowTRTLinear:    trt.Linear,
-		RowBlockwise:    blockwise,
-		RowTritonMM:     tritonFP8,
-		RowTRTAttention: tagged(trt.Attention),
-		RowTRTExperts:   trt.Experts,
-		RowFICutlass:    ficutlass,
-		RowTritonMoE:    tritonMoE,
-		RowFIAttention:  mlaGuard(mlaAttention, flashInferAttention),
-		RowCublas:       cublasRule(),
-		RowARFusion:     AllReduce(true, nccl),
+		RowFA3:             mlaGuard(mlaAttention, fa3GQA),
+		RowRecurrent:       mamba2,
+		RowDeepGEMM:        tagged(deepGEMM),
+		RowFP4Linear:       fp4Linear,
+		RowTRTLinear:       trt.Linear,
+		RowBlockwise:       blockwise,
+		RowTritonMM:        tritonFP8,
+		RowTRTAttention:    tagged(trt.Attention),
+		RowTRTExperts:      trt.Experts,
+		RowFICutlass:       ficutlass,
+		RowTritonMoE:       tritonMoE,
+		RowTritonAttention: tritonAttention,
+		RowFIAttention:     mlaGuard(mlaAttention, flashInferAttention),
+		RowCublas:          cublasRule(),
+		RowARFusion:        AllReduce(true, nccl),
 		RowJIT: byKind("jit.csrc[jit]", map[dispatch.ProblemKind]rules.Rule{
 			dispatch.ProblemCollective:  AllReduce(false, nccl),
 			dispatch.ProblemGroupedGEMM: marlin,
