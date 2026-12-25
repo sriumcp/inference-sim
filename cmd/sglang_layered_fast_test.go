@@ -228,12 +228,6 @@ func TestSGLangEveryCatalogGraphLowersOrIsRefusedWithAReason(t *testing.T) {
 	}
 }
 
-// sglNotFromTotals is the shrink-only list of SGLang deployments whose kernel declares it cannot
-// price decoders from totals. The layered core's operators can (DESIGN_R4 §2.9 rule 3); the
-// refusal is the kernel's combined answer, today's core and the layered core's (kernel.Layered.ok):
-// with MTP today's core states per-request verify rows. The steady-step laws still run on it.
-var sglNotFromTotals = map[string]bool{"nemotron-3-super-bf16-h200-tp8-sglang-mtp.yaml": true, glmFlashH200: true, glmFlashH100: true}
-
 // sglMix is k's steps that process prompts. SGLang runs a prompt batch apart from its decoders. Latent
 // attention is lowered up to its absorbed bound of 1024 tokens a request, and a drafting deployment's
 // passes gather its verifying rows, so it is held with decoders beside.
@@ -266,12 +260,9 @@ func TestSGLangSteadyStepLawsOnEveryLoweredFamily(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", f.model, err)
 		}
-		_, ok := k.DecodeBounds()
-		switch {
-		case !ok && !sglNotFromTotals[f.model]:
-			t.Errorf("%s: DecodeBounds declares the layered kernel cannot price decoders from totals", f.model)
-		case ok && sglNotFromTotals[f.model]:
-			t.Errorf("%s now prices decoders from totals: remove it from sglNotFromTotals (the list only shrinks)", f.model)
+		// DecodeBounds for a kernel that does not draft; a drafting one is told its verifies' width totals.
+		if _, ok := k.DraftDecodeBounds(); !ok {
+			t.Errorf("%s: DraftDecodeBounds declares the layered kernel cannot price decoders from totals", f.model)
 		}
 		layeredfast.CheckSteadyWorkIsFlat(t, "sglang/"+f.model, k)
 		layeredfast.CheckSteadyStepAllocatesNothing(t, "sglang/"+f.model, k)

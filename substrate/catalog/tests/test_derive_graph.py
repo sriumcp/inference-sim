@@ -241,8 +241,9 @@ def test_a_hand_edit_of_a_header_pinned_entry_is_detected_once_fetched(tree_copy
                                  capture_output=True, text=True)
     sys.path.insert(0, str(DERIVER.parent))
     import derive_graph  # noqa: E402
-    (d / "graph.yaml").write_text(derive_graph.dump(derive_graph.derive(d / "config.json", "glm-5-nvfp4",
-                                                                        headers=headers)))
+    (d / "graph.yaml").write_text(derive_graph.dump(derive_graph.state_routing_spread(
+        derive_graph.derive(d / "config.json", "glm-5-nvfp4", headers=headers),
+        card.get("routing_spread"), "glm-5-nvfp4")))
     assert run().returncode == 0
     _edit_hidden_size(d / "graph.yaml")
     r = run()
