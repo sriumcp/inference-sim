@@ -153,27 +153,38 @@ type attnQuery struct {
 	Adaptive  bool `json:"use_adaptive_verification,omitempty"`
 }
 
-func (q attnQuery) key() string {
-	b := func(v bool) string {
+func (q attnQuery) key() string { return string(q.appendKey(nil)) }
+
+// appendKey appends q's key to k: the table's queries are many, and each key is built once.
+func (q attnQuery) appendKey(k []byte) []byte {
+	num := func(v int) { k = append(strconv.AppendInt(k, int64(v), 10), '|') }
+	flag := func(v bool) {
 		if v {
-			return "1"
+			k = append(k, "|1"...)
+		} else {
+			k = append(k, "|0"...)
 		}
-		return "0"
 	}
-	k := strings.Join([]string{q.Backend, q.Capability, strconv.Itoa(q.HeadSize), strconv.Itoa(q.NumHeads),
-		strconv.Itoa(q.NumKVHeads), q.KVCacheDType, strconv.Itoa(q.BlockSize), b(q.HasSink), b(q.SlidingWindow),
-		b(q.UseMLA)}, "|")
+	k = append(append(append(append(k, q.Backend...), '|'), q.Capability...), '|')
+	num(q.HeadSize)
+	num(q.NumHeads)
+	num(q.NumKVHeads)
+	k = append(append(k, q.KVCacheDType...), '|')
+	k = strconv.AppendInt(k, int64(q.BlockSize), 10)
+	flag(q.HasSink)
+	flag(q.SlidingWindow)
+	flag(q.UseMLA)
 	switch {
 	case q.Sparse:
-		k += "|S|" + q.Model
+		k = append(append(k, "|S|"...), q.Model...)
 	case q.Model != "":
-		k += "|M|" + q.Model
+		k = append(append(k, "|M|"...), q.Model...)
 	}
 	if q.NonCausal {
-		k += "|N"
+		k = append(k, "|N"...)
 	}
 	if q.Adaptive {
-		k += "|A"
+		k = append(k, "|A"...)
 	}
 	return k
 }
@@ -235,7 +246,16 @@ func readAttentionTable() (attnTable, error) {
 	return t, nil
 }
 
-var attentionBackends = sync.OnceValues(func() (map[string]attnAnswer, error) {
+// attnAnswers is the table with its answers parsed and its rows not yet named.
+type attnAnswers struct {
+	domain  attnDomain
+	answers []attnAnswer
+	// index is each query's answer, as attnTable.Index holds it.
+	index []byte
+}
+
+// attentionAnswers parses the table once.
+var attentionAnswers = sync.OnceValues(func() (*attnAnswers, error) {
 	t, err := readAttentionTable()
 	if err != nil {
 		return nil, err
@@ -244,7 +264,7 @@ var attentionBackends = sync.OnceValues(func() (map[string]attnAnswer, error) {
 		return nil, fmt.Errorf("attention_backends.json.gz was recorded at vLLM %s, and this build models %s; "+
 			"re-run oracle/attnbackend at the pin", t.VLLM, upstream.Commit)
 	}
-	answers := make([]attnAnswer, len(t.Answers))
+	out := &attnAnswers{domain: t.Domain, answers: make([]attnAnswer, len(t.Answers))}
 	for i, raw := range t.Answers {
 		v, assumed, _ := strings.Cut(raw, "@")
 		a := attnAnswer{}
@@ -265,26 +285,68 @@ var attentionBackends = sync.OnceValues(func() (map[string]attnAnswer, error) {
 		default:
 			return nil, fmt.Errorf("attention_backends.json.gz: answer %q is not one", raw)
 		}
-		answers[i] = a
+		out.answers[i] = a
 	}
-	index, err := base64.StdEncoding.DecodeString(t.Index)
-	if err != nil {
+	if out.index, err = base64.StdEncoding.DecodeString(t.Index); err != nil {
 		return nil, fmt.Errorf("attention_backends.json.gz: index: %w", err)
-	}
-	qs := attentionQueries(t.Domain)
-	if len(index) != 2*len(qs) {
-		return nil, fmt.Errorf("attention_backends.json.gz: %d index bytes for %d queries", len(index), len(qs))
-	}
-	out := make(map[string]attnAnswer, len(qs))
-	for i, q := range qs {
-		n := int(binary.LittleEndian.Uint16(index[2*i:]))
-		if n >= len(answers) {
-			return nil, fmt.Errorf("attention_backends.json.gz: query %s names answer %d of %d", q.key(), n, len(answers))
-		}
-		out[q.key()] = answers[n]
 	}
 	return out, nil
 })
+
+// rows is the table's rows for one compute capability, by query key; none for a capability outside the
+// domain. The domain crosses every shape with every capability, and a key begins with its backend and then
+// its capability, so each backend's rows are one block of equal size per capability: the rows of one
+// capability are found without expanding the others, which a run would never read.
+func (t *attnAnswers) rows(capability string) (map[string]attnAnswer, error) {
+	caps := slices.Clone(t.domain.Capabilities)
+	slices.SortFunc(caps, func(a, b string) int { return strings.Compare(a+"|", b+"|") })
+	rank := slices.Index(caps, capability)
+	if rank < 0 {
+		return nil, nil
+	}
+	d := t.domain
+	d.Capabilities = []string{capability}
+	ks := keyedAttentionQueries(d)
+	if len(t.index) != 2*len(caps)*len(ks) {
+		return nil, fmt.Errorf("attention_backends.json.gz: %d index bytes for %d queries", len(t.index), len(caps)*len(ks))
+	}
+	out := make(map[string]attnAnswer, len(ks))
+	for start := 0; start < len(ks); {
+		size := 1
+		for start+size < len(ks) && ks[start+size].q.Backend == ks[start].q.Backend {
+			size++
+		}
+		for i, k := range ks[start : start+size] {
+			n := int(binary.LittleEndian.Uint16(t.index[2*(start*len(caps)+rank*size+i):]))
+			if n >= len(t.answers) {
+				return nil, fmt.Errorf("attention_backends.json.gz: query %s names answer %d of %d", k.k, n, len(t.answers))
+			}
+			out[k.k] = t.answers[n]
+		}
+		start += size
+	}
+	return out, nil
+}
+
+// attentionRows holds each capability's rows once built, by capability.
+var attentionRows sync.Map
+
+// attentionBackends is the table's rows for one compute capability, built once.
+func attentionBackends(capability string) (map[string]attnAnswer, error) {
+	if r, ok := attentionRows.Load(capability); ok {
+		return r.(map[string]attnAnswer), nil
+	}
+	t, err := attentionAnswers()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := t.rows(capability)
+	if err != nil {
+		return nil, err
+	}
+	r, _ := attentionRows.LoadOrStore(capability, rows)
+	return r.(map[string]attnAnswer), nil
+}
 
 // attnLayerKind is the selection for one layer kind: who builds it (the target, or the drafter), the
 // backend stated for it, the backend vLLM builds it with, and the one it selects when none is stated
@@ -642,7 +704,7 @@ func attnQueryFor(n model.Node, cap string, tp int, kv string, blockSize int, ba
 
 // lookupAttention is the table's answer to q, or why there is none.
 func lookupAttention(q attnQuery) (attnAnswer, error) {
-	t, err := attentionBackends()
+	t, err := attentionBackends(q.Capability)
 	if err != nil {
 		return attnAnswer{}, err
 	}
@@ -668,12 +730,12 @@ func lookupAttention(q attnQuery) (attnAnswer, error) {
 // attentionConfigModels maps the digest of each model-keyed config of the table's domain to the model
 // its rows are recorded under (attnShape).
 var attentionConfigModels = sync.OnceValues(func() (map[string]string, error) {
-	t, err := readAttentionTable()
+	t, err := attentionAnswers()
 	if err != nil {
 		return nil, err
 	}
 	out := map[string]string{}
-	for _, s := range append(append([]attnShape{}, t.Domain.SparseShapes...), t.Domain.MLAShapes...) {
+	for _, s := range append(append([]attnShape{}, t.domain.SparseShapes...), t.domain.MLAShapes...) {
 		if s.ConfigSHA256 != "" {
 			out[s.ConfigSHA256] = s.Model
 		}
@@ -748,12 +810,32 @@ type attnDomain struct {
 // (sparse-MLA layers, and latent layers for the backends whose answer reads the model's config), crossed
 // with the capabilities, tensor-parallel widths, cache dtypes, block sizes and backends listed for it.
 func attentionQueries(d attnDomain) []attnQuery {
+	ks := keyedAttentionQueries(d)
+	out := make([]attnQuery, len(ks))
+	for i := range ks {
+		out[i] = ks[i].q
+	}
+	return out
+}
+
+// keyedAttnQuery is a query and its key.
+type keyedAttnQuery struct {
+	k string
+	q attnQuery
+}
+
+// keyedAttentionQueries is attentionQueries with each query's key, which the sort compares and a
+// reader of the table indexes by: a run that states a drafter or a backend waits for it at its start.
+func keyedAttentionQueries(d attnDomain) []keyedAttnQuery {
 	seen := map[string]bool{}
-	var out []attnQuery
+	var out []keyedAttnQuery
+	var buf []byte
 	add := func(q attnQuery) {
-		if k := q.key(); !seen[k] {
+		buf = q.appendKey(buf[:0])
+		if !seen[string(buf)] {
+			k := string(buf)
 			seen[k] = true
-			out = append(out, q)
+			out = append(out, keyedAttnQuery{k, q})
 		}
 	}
 	cross := func(s attnShape, kind model.AttentionKind, kvs []string, backends []string, keyed bool) {
@@ -795,6 +877,6 @@ func attentionQueries(d attnDomain) []attnQuery {
 	for _, s := range d.MLAShapes {
 		cross(s, model.AttentionMLA, d.SparseKVCacheDTypes, d.MLABackends, true)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].key() < out[j].key() })
+	slices.SortFunc(out, func(a, b keyedAttnQuery) int { return strings.Compare(a.k, b.k) })
 	return out
 }
