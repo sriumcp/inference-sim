@@ -18,7 +18,8 @@
 //   - sgl-deep-gemm m_grouped_fp8_gemm[jit] (SGLang's DeepGEMM experts): see deepgemm.go.
 //
 // Under expert parallelism (Shape.KVHeads the expert-parallel width, at least 2) the Marlin MXFP4 or MXFP8
-// entry runs on the data-parallel expert group's tokens (marlinEP); the other rows refuse it.
+// entry runs on the data-parallel expert group's tokens (marlinEP), as Humming's MXFP4 one with block-FP8
+// activations does (hummingEP); the other rows refuse it.
 //
 // Entry Shape: M top_k, N the per-rank intermediate size (the model's, I / expert tensor-parallel
 // size), K the hidden size, Experts the experts, Format the weight's stored format. The backend's
@@ -266,6 +267,9 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 	if ep > 1 && (Row{l.KernelImpl.Library, l.KernelImpl.Variant}) == Marlin && (l.Shape.Format == MXFP4 || l.Shape.Format == MXFP8) {
 		return marlinEP(o, l, c, t, k, n, h, e, ep, g, dst)
 	}
+	if ep > 1 && entry == Humming && l.Shape.Format == MXFP4 && l.Shape.HeadDim == ActFP8Group {
+		return hummingEP(o, l, c, t, k, n, h, e, ep, g, dst)
+	}
 	if ep > 1 {
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d) on %s %s is not lowered under expert parallelism %d",
 			l.Layer, l.KernelImpl.Library, l.KernelImpl.Variant, ep)
@@ -392,6 +396,85 @@ func humming(o *forward.Lowerer, l *plan.LoweredLayer, t, k, n, h, e int64, g ui
 		stream(rAct, rows*ip, rows*2*ip*bf16, q(rows, ip), 6+quantOps, 2, g),
 		g2,
 		stream(rEw, t*h, rows*h*bf16, t*h*bf16, k, 0, g)), nil
+}
+
+// The routing sort's keys are the expert ids and a sentinel per expert held elsewhere, below 2·e (CubKeyValueSorter,
+// csrc/moe/permute_unpermute_kernels/moe_permute_unpermute_kernel.cu@3b3ffc97). CUB sorts up to radixTile pairs of int32 in
+// one block, one launch (Policy900's SingleTilePolicy, 256 threads of 19 items); above, a histogram and a scan ahead of one
+// pass per radixDigit bits of the key (InvokeOnesweep; cub/device/dispatch/dispatch_radix_sort.cuh, NVIDIA/cccl v2.7.0).
+const (
+	radixTile  = 256 * 19
+	radixDigit = 8
+)
+
+// sortPairs is cub::DeviceRadixSort::SortPairs over n int32 keys and values below limit, as streams on row.
+func sortPairs(row facts.RowID, n, limit int64, g uint32, dst []op.Problem) []op.Problem {
+	const word = 4
+	pass := stream(row, n, 2*n*word, 2*n*word, 1, 0, g)
+	if n <= radixTile {
+		return append(dst, pass)
+	}
+	passes := roundUp(int64(bits.Len64(uint64(limit-1))), radixDigit) / radixDigit
+	bins := passes << radixDigit
+	dst = append(dst, stream(row, n, n*word, bins*word, 1, 0, g), stream(row, bins, bins*word, bins*word, 1, 0, g))
+	for ; passes > 0; passes-- {
+		dst = append(dst, pass)
+	}
+	return dst
+}
+
+// hummingEP is HummingGroupedExperts over MXFP4 weights with block-FP8 activations, across data-parallel ranks
+// (fused_humming_moe.py:1011-1128, moe_permute_unpermute.py:145-322, csrc/moe/moe_permute_unpermute_op.cu@3b3ffc97):
+//
+//   - the router's top-k and the hidden states' group quantization, both over this rank's t tokens: block-FP8 activations are
+//     quantized ahead of the dispatch (_prequantizes_dispatch_activation; get_humming_moe_quant_config states the group), which
+//     gathers them so (coll RoleMoEDispatch, the entry's Format);
+//   - moe_permute over the group's tg tokens: two fills and copies of the ids, their mapping to this rank's experts, the
+//     sort, the experts' offsets, and the copy of each row routed here into its expert's place; then, in PyTorch, the scales
+//     gathered by the same order (a clamp, a division and an index over all tg·k rows);
+//   - the w13 GEMM, the activation with its quantization, bounded to the rows routed here, and the w2 GEMM;
+//   - moe_unpermute, the weighted sum of a token's rows held here.
+//
+// Rows routed here are the busiest rank's (Batch.ExpertRankTokens). The rank holds e/ep experts unsharded, as marlinEP's.
+func hummingEP(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, e, ep int64, g uint32, dst []op.Problem) ([]op.Problem, error) {
+	if e%ep != 0 || !mm.EPWidthOK(ep) || h%ActFP8Group != 0 {
+		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): %d experts over %d ranks, hidden %d", l.Layer, e, ep, h)
+	}
+	var rows [4]facts.RowID
+	for i, r := range []Row{Routing, Activation, Elementwise, Quant} {
+		var err error
+		if rows[i], err = o.RowIn(l, r.Library, r.Variant); err != nil {
+			return dst, err
+		}
+	}
+	rRoute, rAct, rEw, rQuant := rows[0], rows[1], rows[2], rows[3]
+	const (
+		word     = 4 // an int32 or an fp32 scale
+		quantOps = 5 // the group quantization's operations per element, as humming's
+	)
+	tg, ip := o.GroupTokens(c, int(ep)), roundUp(n, 64)
+	busy := busiestRankTokens(c, tg, k, ep)
+	all, own := tg*k, max((max(tg, busy)*k+ep-1)/ep, 1)
+	scales := h / ActFP8Group * word
+	quantized := func(rows, width int64) int64 { return rows * (width + width/ActFP8Group*word) }
+	gemm := func(nn, kk int64, flags uint32) op.Problem {
+		return problem(o.Row(l), dispatch.ProblemGroupedGEMM, motif.Shape{M: tg, N: nn, K: kk, Batch: k, Groups: e,
+			Spread: int64(l.Shape.Spread), Busy: busy, In: plan.DtypeMXFP4, Out: plan.DtypeBF16, Flags: g | flags | mm.FlagActFP8 | mm.EPFlags(ep)})
+	}
+	index := stream(rEw, all, all*word, all*word, 1, 0, g)
+	dst = append(dst,
+		problem(rRoute, dispatch.ProblemReduction, motif.Shape{M: t, Batch: k, Groups: e, Flags: g}),
+		stream(rQuant, t*h, t*h*bf16, quantized(t, h), quantOps, 0, g),
+		index, index, index, index)
+	dst = sortPairs(rEw, all, 2*e, g, dst)
+	return append(dst,
+		index,
+		stream(rEw, own*h, own*h, own*h, 0, 0, g),
+		index, index, stream(rEw, all*(h/ActFP8Group), all*scales, all*scales, 0, 0, g),
+		gemm(2*ip, h, 0),
+		stream(rAct, own*ip, own*2*ip*bf16, quantized(own, ip), 6+quantOps, 2, g),
+		gemm(h, ip, mm.FlagDown),
+		stream(rEw, tg*h, own*h*bf16, tg*h*bf16, k, 0, g)), nil
 }
 
 // marlinEP is MarlinExperts under the naive data-parallel expert dispatch (DeepSeek-V4 DP-EP on sm90:

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	blisschemas "github.com/inference-sim/inference-sim/substrate/contracts"
@@ -75,8 +74,7 @@ func lowerLayeredWith(t *testing.T, name, hw, parallel, eng, drafter string) (*p
 // under expert parallelism with moe_backend unset and marlin
 // THEN unset, auto and humming lower every layer's experts on Humming's row with block-FP8
 // activations in groups of 128 (Shape.HeadDim); marlin lowers them on Marlin's MoE row with none;
-// expert parallelism on Humming is refused naming Layer 6 and grouped_contiguous, and on Marlin
-// lowers.
+// expert parallelism lowers on both, and Humming's activations are gathered in fp8, quantized ahead of the dispatch.
 func TestDeepSeekV4ExpertsLowerOnTheBackendThePinSelects(t *testing.T) {
 	tp8 := "tp: 8, pp: 1, dp: 1"
 	for _, c := range []struct {
@@ -104,11 +102,16 @@ func TestDeepSeekV4ExpertsLowerOnTheBackendThePinSelects(t *testing.T) {
 		}
 	}
 	ep := "tp: 1, pp: 1, dp: 8, enable_expert_parallel: true"
-	if _, err := lowerLayeredDSV4(t, ep, ""); err == nil || !strings.Contains(err.Error(), "layer 6") ||
-		!strings.Contains(err.Error(), "grouped_contiguous") {
-		t.Errorf("EP on Humming: %v, want a Layer 6 refusal naming grouped_contiguous", err)
-	}
-	if _, err := lowerLayeredDSV4(t, ep, "marlin"); err != nil {
-		t.Errorf("EP on Marlin: %v", err)
+	for backend, bits := range map[string]int{"": 8, "marlin": 0} {
+		l, err := lowerLayeredDSV4(t, ep, backend)
+		if err != nil {
+			t.Errorf("EP on %q: %v", backend, err)
+			continue
+		}
+		for _, e := range l.Plan.Forward {
+			if e.Role == plan.RoleMoEDispatch && int(e.Shape.Format.PayloadBits) != bits {
+				t.Fatalf("EP on %q dispatches activations of %d bits, want %d (0: bf16)", backend, e.Shape.Format.PayloadBits, bits)
+			}
+		}
 	}
 }

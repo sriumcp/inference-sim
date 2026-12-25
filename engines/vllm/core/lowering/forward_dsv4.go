@@ -19,6 +19,7 @@ import (
 	"github.com/inference-sim/inference-sim/engines/vllm/core/engineconfig"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
+	"github.com/inference-sim/inference-sim/substrate/contracts/units"
 )
 
 // The rows DeepSeek-V4's forward adds (kernel_impls_layered.json; their kernel regexes cover the
@@ -100,8 +101,8 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 	// The experts' kernel: the plan's MXFP4 selection (Humming at auto on sm90, oracle/mxfp4.py:501-526,
 	// humming/priority.py:9,23@3b3ffc97), else Marlin. Humming runs the checkpoint's default MXFP8 MoE
 	// activations as block FP8 in groups of 128 on Hopper (_humming_input_schema, oracle/mxfp4.py:644-667;
-	// quant_config.py:230-235), an indexed GEMM without expert parallelism (get_humming_moe_gemm_type,
-	// fused_humming_moe.py:123-137).
+	// quant_config.py:230-235), an indexed GEMM without expert parallelism and a grouped one with it, whose activations are
+	// quantized ahead of the dispatch (get_humming_moe_gemm_type, fused_humming_moe.py:123-137, 524-541).
 	moe, moeShape := rowMarlinMoE, plan.PrimitiveShape{}
 	// The layer by release: up to v0.21 the attention and FFN RMSNorms are launches of their own (from v0.22 the mHC kernels
 	// take norm_weight), and v0.20 has neither mhc_fused_post_pre nor the parallel input GEMMs (layers/mhc.py,
@@ -137,10 +138,8 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 			}
 		}
 	case mxfp4Humming:
-		if f.ep > 1 {
-			return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's MXFP4 experts run Humming's grouped_contiguous GEMM under expert " +
-				"parallelism (fused_humming_moe.py:123-137@3b3ffc97), which the layered forward does not lower; it lowers Humming's indexed " +
-				"GEMM and Marlin: state moe_backend: marlin to price a run that used it")
+		if f.ep > 1 && (v20 || v21) {
+			return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's experts on Humming's grouped GEMM under expert parallelism are lowered at the pin only")
 		}
 		moe, moeShape.HeadDim = rowHumming, dsv4HummingActGroup
 		f.base = append(f.base, rowHumming)
@@ -305,10 +304,14 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 		return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's draft layer is lowered inside one tensor-parallel group; its experts across data-parallel ranks are not")
 	}
 	if across {
+		dispatched := units.QuantFormat{}
+		if moe == rowHumming {
+			dispatched = units.QuantFormat{PayloadBits: 8, ScaleBits: 32, BlockElements: dsv4HummingActGroup}
+		}
 		// Expert parallelism across data-parallel ranks: prepare's dispatch gathers
 		// the group's tokens, the experts hold e/ep each unsharded, finalize's combine reduce-scatters
 		// (coll RoleMoEDispatch, RoleMoECombine; fused_moe/prepare_finalize/naive_dp_ep.py:112-208).
-		entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: H, M: ex.TopK}, false, false)
+		entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: H, M: ex.TopK, Format: dispatched}, false, false)
 		f.last().Collective = &plan.Collective{Group: f.ep}
 	}
 	// The shared expert, enqueued on the aux stream before the gate GEMM (moe_runner.py:984-1003,
