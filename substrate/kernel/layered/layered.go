@@ -40,6 +40,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"time"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
@@ -127,8 +128,9 @@ type shared struct {
 	bounds              []kernel.DecodeBound
 	boundsOK            bool
 	hostChan            compose.Channel
-	width               int // the uniform decode width: 1 + the chain's drafts
-	classes             int // the context classes
+	firstPassIssue      float64 // IssuesFirstPass, in seconds
+	width               int     // the uniform decode width: 1 + the chain's drafts
+	classes             int     // the context classes
 	tokenClasses, kinds int
 
 	gridAt memo.Shared[gridKey, priced]
@@ -580,6 +582,7 @@ func (c *Core) StepEstimateInto(b kernel.Batch, e *kernel.StepEstimate) {
 	c.prog.AddTotals(&tk.sums)
 	c.seen, c.ctxTerms = c.seen[:0], c.ctxTerms[:0]
 	c.gen++
+	var first float64 // the device time of the drafter's first pass
 	for bi := range tk.blocks {
 		b := &tk.blocks[bi]
 		if bi > 0 {
@@ -596,14 +599,37 @@ func (c *Core) StepEstimateInto(b kernel.Batch, e *kernel.StepEstimate) {
 					c.context(c.entries[ent], int(g.seg.class[j]), tk.stride, g.n)
 				}
 			}
+			before := c.prog.DeviceSeconds()
 			c.prog.EndSegmentTimes(g.n)
+			if g.pass == 1 {
+				first += c.prog.DeviceSeconds() - before
+			}
 		}
 	}
 	c.passShape(0)
 	c.shape.Pass, c.shape.Microbatch, c.shape.Microbatches = 0, 0, 0
+	c.awaitVerify(first)
 	c.asked.trust, c.asked.ok = worse(c.theta.TrustOf(c.used), c.surface), memo.On
 	c.comp.EstimateInto(&c.prog, c.asked.trust, e)
 }
+
+// awaitVerify places the host's work of a captured step that verified drafts, where the engine's host waits for that
+// verify (plan.DraftPolicy.HostAwaitsVerify): it runs beside the drafter's first pass, of first seconds, and nothing
+// else, after issuing that pass's kernels where no graph holds them.
+func (c *Core) awaitVerify(first float64) {
+	d := &c.in.Plan.Drafts
+	if !d.HostAwaitsVerify || first == 0 || c.shape.Launch != plan.LaunchGraph {
+		return
+	}
+	if d.FirstPassUncaptured {
+		c.prog.Add(compose.Term{Chan: compose.Host, Resource: hostRes, Class: hostClass, Price: c.firstPassIssue})
+	}
+	c.prog.HostAwaits(c.prog.DeviceSeconds() - first)
+}
+
+// IssuesFirstPass states the host's time to issue the drafter's first pass kernel by kernel, which the core charges
+// where the plan leaves that pass uncaptured (plan.DraftPolicy.FirstPassUncaptured). It is stated before the core prices.
+func (c *Core) IssuesFirstPass(d time.Duration) { c.firstPassIssue = d.Seconds() }
 
 // asked is the last step priced: everything its price reads, and the trust of its estimate, whose
 // program Core.prog still holds. An engine asks one step's price more than once (its time, its time by

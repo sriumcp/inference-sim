@@ -181,3 +181,5 @@ PoolPlan.HostActions # kernelmodel: TestEachHostActionCountMovesTheLayeredPrice
 AdmissionCounts.Encode # kernelmodel: TestEachAdmissionCountMovesTheLayeredAdmissionPrice
 AdmissionCounts.Serial # kernelmodel: TestEachAdmissionCountMovesTheLayeredAdmissionPrice
 HostActions.Admission # kernelmodel: TestEachAdmissionCountMovesTheLayeredAdmissionPrice
+DraftPolicy.HostAwaitsVerify # kernelmodel: TestAHostThatAwaitsTheVerifyDelaysTheNextStep
+DraftPolicy.FirstPassUncaptured # kernelmodel: TestAHostThatAwaitsTheVerifyDelaysTheNextStep

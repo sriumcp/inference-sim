@@ -235,8 +235,27 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 		if err := lowerForward(&low.Plan, &res.Args, in.Model, in.Chip, rel); err != nil {
 			return nil, err
 		}
+		switch d, h := &low.Plan.Drafts, &low.Plan.HostActions; {
+		case d.Chain == 0:
+		case !res.Args.DisableOverlapSchedule:
+			d.FirstPassUncaptured = rel.UncapturedDraftExtend && draftExtendAttention(&res.Args) == "flashinfer"
+			d.HostAwaitsVerify = rel.AwaitsVerify || d.FirstPassUncaptured
+		case rel.SerialDraftWorker:
+			h.Chain, h.ChainPerRequest = h.Chain.Add(serialDraftWorker), h.ChainPerRequest.Add(serialDraftWorkerPerRequest)
+		}
 	}
 	return low, nil
+}
+
+// draftExtendAttention is the attention backend of the drafter's pass over a verify's tokens: the drafter's own, or the
+// one that runs prefills (draft_attn_backend, speculative/draft_utils.py:21@v0.5.12); "" where none is resolved.
+func draftExtendAttention(a *config.ServerArgs) string {
+	for _, b := range []*string{a.SpeculativeDraftAttentionBackend, a.PrefillAttentionBackend, a.AttentionBackend} {
+		if b != nil {
+			return *b
+		}
+	}
+	return ""
 }
 
 // ReleaseOf is what the release the pool's engine block names runs where the pin runs something else.

@@ -77,6 +77,8 @@ func TestAPlanThatNoPoolCanHaveIsRefused(t *testing.T) {
 		{"an unknown first-pass word", func(p *PoolPlan) { p.Drafts = DraftPolicy{Chain: 3, FirstPassRows: "everything"} }, "Drafts.FirstPassRows"},
 		{"an unknown pass-requests word", func(p *PoolPlan) { p.Drafts = DraftPolicy{Chain: 3, PassRequests: "none"} }, "Drafts.PassRequests"},
 		{"block queries below the chain", func(p *PoolPlan) { p.Drafts = DraftPolicy{Chain: 3, BlockQueries: 2} }, "Drafts.BlockQueries"},
+		{"an awaited verify with no chain", func(p *PoolPlan) { p.Drafts = DraftPolicy{HostAwaitsVerify: true} }, "there is no verify to await"},
+		{"an uncaptured first pass that awaits nothing", func(p *PoolPlan) { p.Drafts = DraftPolicy{Chain: 3, FirstPassUncaptured: true} }, "without HostAwaitsVerify"},
 		{"negative block queries", func(p *PoolPlan) { p.Drafts = DraftPolicy{BlockQueries: -1} }, "Drafts.BlockQueries"},
 		{"block queries with no chain", func(p *PoolPlan) { p.Drafts = DraftPolicy{BlockQueries: 8} }, "Drafts.BlockQueries is 8 with no chain"},
 		{"block queries beside a tree", func(p *PoolPlan) { p.Drafts = DraftPolicy{TreeTopK: 2, TreeSteps: 3, BlockQueries: 8} }, "with no chain"},

@@ -131,6 +131,12 @@ func (p PoolPlan) Validate() error {
 	if p.Drafts.Chain > 0 && p.Drafts.TreeTopK > 0 {
 		add("Drafts is both a chain of %d and a tree; it is one", p.Drafts.Chain)
 	}
+	if p.Drafts.FirstPassUncaptured && !p.Drafts.HostAwaitsVerify {
+		add("Drafts.FirstPassUncaptured without HostAwaitsVerify; that pass is issued once the verify has finished")
+	}
+	if p.Drafts.HostAwaitsVerify && p.Drafts.Chain == 0 {
+		add("Drafts.HostAwaitsVerify with no chain; there is no verify to await")
+	}
 	switch q := p.Drafts.BlockQueries; {
 	case q != 0 && p.Drafts.Chain == 0:
 		add("Drafts.BlockQueries is %d with no chain; a parallel-block drafter's query rows are stated with the chain it drafts", q)

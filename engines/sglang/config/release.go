@@ -19,6 +19,10 @@ type Release struct {
 	// and its attention gates the output with a chunk, a sigmoid and a product; the pin projects them in two and fuses
 	// the rest (models/qwen3_5.py:252-299, 606-640@v0.5.9; _forward_input_proj@v0.5.10).
 	SplitDeltaNet bool
+	// IndexedStateCommit: a verify's accepted recurrent states are copied into the live ones with PyTorch's advanced indexing,
+	// a gather and a put that address every element on their own; v0.5.10 fuses them into one Triton kernel a buffer
+	// (update_mamba_state_after_mtp_verify, layers/attention/hybrid_linear_attn_backend.py:1695-1759@v0.5.9, :931@v0.5.10).
+	IndexedStateCommit bool
 	// NoGemmaFusion: GemmaRMSNorm has no forward_with_allreduce_fusion, so every all-reduce of a model normalized with
 	// it stands apart from the norm (layers/layernorm.py:402@v0.5.9, :584@v0.5.10).
 	NoGemmaFusion bool
@@ -48,6 +52,19 @@ type Release struct {
 	// NoBlackwellFlashInferVerify: FlashInfer's walk over a verify's tokens runs on Hopper alone, and Blackwell's verifies stay
 	// on Triton whatever the decode runs; v0.5.13 adds Blackwell's (supports_target_verify, linear/kernels/gdn_flashinfer.py).
 	NoBlackwellFlashInferVerify bool
+	// AwaitsVerify: the overlap scheduler of a speculating server blocks on the GPU before it prepares the next pass, until
+	// the last verify has finished (ScheduleBatch.maybe_wait_verify_done, managers/schedule_batch.py:2175-2270@v0.5.10,
+	// :2400-2495@v0.5.12); v0.5.13 has no such wait.
+	AwaitsVerify bool
+	// UncapturedDraftExtend: FlashInfer's attention has no CUDA graph for the pass that extends the drafter over a verify's
+	// tokens (supports_cuda_draft_extend_graph, speculative/eagle_worker_v2.py:296@v0.5.10, :313@v0.5.12, :369@v0.5.13), and
+	// its eager plan copies the lengths from the GPU, which waits for the verify; v0.5.14 captures the pass (:427-439) and
+	// no longer copies (fast_prefill_plan, layers/attention/flashinfer_backend.py:178).
+	UncapturedDraftExtend bool
+	// SerialDraftWorker: without the overlap scheduler a drafting server runs EAGLEWorker, whose host works between the passes
+	// of one step and walks every request's accepted tokens (speculative/eagle_worker.py:278-337, spec_info.py:59@v0.5.9);
+	// v0.5.13 drops that worker and runs EAGLEWorkerV2 with and without overlap.
+	SerialDraftWorker bool
 	// WholePromptTokenizer: the frontend tokenizes the whole prompt of every request, a conversation's earlier messages
 	// included. v0.5.23 caches each message's tokens (parallel_prompt_encode.py).
 	WholePromptTokenizer bool
@@ -58,12 +75,12 @@ type Release struct {
 }
 
 var releases = map[string]Release{
-	"v0.5.8":  beforeV15(Release{NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
-	"v0.5.9":  beforeV15(Release{NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
-	"v0.5.10": beforeV15(Release{NoBlackwellFlashInferVerify: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
-	"v0.5.11": beforeV15(Release{NoBlackwellFlashInferVerify: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
-	"v0.5.12": beforeV15(Release{NoBlackwellFlashInferVerify: true}),
-	"v0.5.13": beforeV15(Release{}),
+	"v0.5.8":  beforeV15(Release{SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, IndexedStateCommit: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
+	"v0.5.9":  beforeV15(Release{SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, IndexedStateCommit: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
+	"v0.5.10": beforeV15(Release{SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
+	"v0.5.11": beforeV15(Release{SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
+	"v0.5.12": beforeV15(Release{SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true}),
+	"v0.5.13": beforeV15(Release{UncapturedDraftExtend: true}),
 	"v0.5.14": beforeV15(Release{}),
 	"v0.5.15": beforeV19(Release{SlowMaskedVerify: true, NoFlashInferPrefill: true}),
 	"v0.5.16": beforeV19(Release{SlowMaskedVerify: true}),

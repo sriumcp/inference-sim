@@ -32,3 +32,20 @@ func hostActions(a *config.ServerArgs, layers int) plan.HostActions {
 		Pieces:          layers + 1, PieceGlue: plan.HostCount{Ops: 1, Frames: 1},
 		EagerAttention: plan.HostCount{Ops: 5, Views: 64, Frames: 98}}
 }
+
+// serialDraftWorker is what EAGLEWorker's host does in a step beyond one forward's work, counted in v0.5.9's source:
+//
+//   - draft (speculative/eagle_worker.py:532-613, eagle_draft_cuda_graph_runner.py:319-396): 5 operators to allocate the slots,
+//     9 to fill and replay the graph, 1 metadata launch, 4 to build the tree; 10 slices; 40 frames.
+//   - verify (eagle_worker.py:691-781, eagle_info.py:215-540): 20 operators to pick, read back and place the accepted tokens; 5
+//     slices; 40 frames.
+//   - draft extend (eagle_worker.py:902-985, eagle_info.py:693-723): 7 operators to prepare it, 10 to fill and replay; 10
+//     slices; 40 frames.
+//
+// serialDraftWorkerPerRequest is verify's walk over the requests (eagle_info.py:396-431): 3 frames each and 7 per accepted
+// token, of which every verify has at least one, and a slice of the accepted rows, which are 2 views. The plan does not know
+// how many tokens a verify accepts, so the walk over the rest is not counted.
+var (
+	serialDraftWorker           = plan.HostCount{Ops: 19 + 20 + 17, Views: 10 + 5 + 10, Frames: 40 + 40 + 40}
+	serialDraftWorkerPerRequest = plan.HostCount{Views: 2, Frames: 3 + 7}
+)

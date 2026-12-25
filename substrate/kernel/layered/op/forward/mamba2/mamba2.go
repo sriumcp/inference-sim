@@ -308,6 +308,10 @@ func norm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Probl
 		motif.Shape{M: t, N: n, K: g, Flags: forward.GraphFlag(l, c.Launch)})), nil
 }
 
+// CommitIndexed is a commit entry's Shape.Window when the engine copies with PyTorch's advanced indexing (a gather, then a
+// put) instead of one fused kernel.
+const CommitIndexed = 1
+
 // commit (plan.RoleMamba2Commit): after a verify step, each verifying request's accepted state and conv
 // window scattered from the intermediate buffers into the cache, one launch each over every Mamba layer.
 // Entry Shape: Experts the Mamba layers, Heads H, HeadDim P, M the state S, N the conv channels C, K the
@@ -322,13 +326,17 @@ func commit(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Prob
 		return dst, nil
 	}
 	gr, r := forward.GraphFlag(l, s.Launch), o.Row(l)
+	var indexed int64
+	if l.Shape.Window == CommitIndexed {
+		indexed = 1
+	}
 	state := mm2.KernelStateScatter
 	if l.Shape.Dtype == plan.DtypeBF16 {
 		state = mm2.KernelConvScatter // the same scatter over 2-byte elements
 	}
 	return append(dst,
-		tagged(r, dispatch.ProblemCopy, state, motif.Shape{M: n, N: h * p * st, K: layers, Flags: gr}),
-		tagged(r, dispatch.ProblemCopy, mm2.KernelConvScatter, motif.Shape{M: n, N: c * (w - 1), K: layers, Flags: gr})), nil
+		tagged(r, dispatch.ProblemCopy, state, motif.Shape{M: n, N: h * p * st, K: layers, Groups: indexed, Flags: gr}),
+		tagged(r, dispatch.ProblemCopy, mm2.KernelConvScatter, motif.Shape{M: n, N: c * (w - 1), K: layers, Groups: indexed, Flags: gr})), nil
 }
 
 func commitKey(_ *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {

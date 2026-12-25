@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
@@ -248,5 +249,47 @@ func TestDSV4PaysInPiecewiseGraphsForTheAttentionOpAlone(t *testing.T) {
 		if d := b[1]/a[1] - 1; d < -1e-9 || d > 1e-9 {
 			t.Errorf("%q: a chunk past the graphs costs %g s on one server and %g on the other", build, a[1], b[1])
 		}
+	}
+}
+
+// GIVEN DeepSeek-V4-Pro verifying one draft a request, all passes captured
+// WHEN the plan states that the host starts on the next step only after the verify, and that it then also issues the
+// drafter's first pass kernel by kernel
+// THEN a steady step costs more with the wait, by less than the step itself, more again with the launches, by at most
+// their time; host work shorter than that first pass stays hidden beside it; and a prompt chunk, which no graph holds, costs the same.
+func TestAHostThatAwaitsTheVerifyDelaysTheNextStep(t *testing.T) {
+	const issue, brief = 5 * time.Millisecond, time.Microsecond
+	m := openDSV4(t, draftDoc("deepseek-v4-pro", "b200", tp8, spec("1")))
+	price := func(awaits, uncaptured, idle bool, issue time.Duration) (steady, chunk float64) {
+		low := m.Lowered()
+		p := clonePlan(&low.Plan)
+		if idle {
+			p.HostActions.Chain, p.HostActions.ChainPerRequest = plan.HostCount{}, plan.HostCount{}
+			p.HostActions.Update, p.HostActions.UpdatePerRequest = plan.HostCount{}, plan.HostCount{}
+		}
+		p.Drafts.HostAwaitsVerify, p.Drafts.FirstPassUncaptured = awaits, uncaptured
+		c, err := m.layered.core(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.IssuesFirstPass(issue)
+		at := func(reqs []ReqShape) float64 { return c.StepTime(kernel.Batch{Reqs: reqs}).Overlap.Seconds() }
+		return at(listedVerifies(8, 2, 4000)), at(prefills(1, 2048))
+	}
+	base, chunk := price(false, false, false, issue)
+	waits, waitsChunk := price(true, false, false, issue)
+	issues, issuesChunk := price(true, true, false, issue)
+	if waits <= base || waits >= 2*base {
+		t.Errorf("a steady step: %g s, %g where the host awaits its verify", base, waits)
+	}
+	if issues <= waits || issues-waits > issue.Seconds()*1.001 {
+		t.Errorf("a steady step: %g s, %g where the host also issues the first pass in %v", waits, issues, issue)
+	}
+	idle, _ := price(false, false, true, brief)
+	if hidden, _ := price(true, true, true, brief); hidden != idle {
+		t.Errorf("a host with a microsecond of work, which the drafter's first pass hides: %g s, %g where it awaits the verify", idle, hidden)
+	}
+	if chunk != waitsChunk || chunk != issuesChunk {
+		t.Errorf("a prompt chunk: %g s, then %g and %g", chunk, waitsChunk, issuesChunk)
 	}
 }

@@ -107,7 +107,27 @@ const (
 	scalarsPerToken  = 2    // dt_out and dA_cumsum, fp32, per (token, head)
 	twoOps           = 2    // a multiply-add is two operations
 	scatterBlock     = 1024 // BLOCK_SIZE of the commit kernels (mamba_state_scatter_triton.py:391,727)
+	// PyTorch's index kernel: 128 threads a program, 4 elements a thread, one after the other
+	// (launch_size_nd, launch_bound2; aten/src/ATen/native/cuda/IndexKernel.cu:20-59@v2.9.1).
+	indexThreads, indexElements = 128, 4
+	// Its dependent global reads per element: each index, then the element.
+	gatherTrips, putTrips = 3, 2
 )
+
+// indexOps are the instructions a thread of PyTorch's index kernel issues for its four elements, over three coalesced
+// dimensions (layers, requests, a state): the gather through two index tensors and the put through one. They are read
+// off the sm_90 and sm_100 code of index_elementwise_kernel over 2-byte elements in the torch 2.9.1 wheel
+// (torch-2.9.1-cp312-cp312-manylinux_2_28_x86_64.whl, libtorch_cuda.so), along the path of valid indices.
+type indexOps struct{ gather, put int64 }
+
+func indexCode(env *motif.Env) indexOps {
+	if env != nil && env.Chip != nil {
+		if major, ok := env.Chip.CapabilityMajor(); ok && major == 10 {
+			return indexOps{gather: 568, put: 444}
+		}
+	}
+	return indexOps{gather: 576, put: 459}
+}
 
 // f64 is x as a float: a count fixed by the launch geometry, converted at run time so no numeric constant
 // meets the pricing path (P1).
@@ -146,6 +166,7 @@ func unit(grid, warps, tc, cc, sfu, hbm, l2 int64) motif.Work {
 //	            when each token's state goes to the intermediate buffer and the state is left (a verify)
 //	StateScatter M requests, N state elements a layer (H·P·S, fp32), K layers
 //	ConvScatter  M requests, N window elements a layer (C·(W-1), bf16), K layers
+//	             either with Groups 1 when PyTorch's index kernel copies instead: cache[:, slots] = buffer[:, rows, steps]
 //	GatedNorm   M tokens, N the group width, K groups
 //
 // Instances (Layer 4): ChunkState, Bmm and ChunkScan Tile (BLOCK_M, BLOCK_N, BLOCK_K) and Warps;
@@ -196,6 +217,21 @@ func scatter(s motif.Shape, el int64) (motif.Work, error) {
 	grid := b * layers * motifs.Cdiv(n, scatterBlock)
 	hbm := 2 * b * layers * n * el
 	return unit(grid, normWarps, 0, 0, 0, hbm, hbm), nil
+}
+
+// indexed is a commit written with PyTorch's advanced indexing: a gather of the accepted entries into a new tensor, then a
+// put of that tensor into the cache, each computing every element's address on its own.
+func indexed(s motif.Shape, el int64, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
+	if s.M <= 0 || s.N <= 0 || s.K <= 0 {
+		return dst, fmt.Errorf("mamba2 indexed commit: shape %+v", s)
+	}
+	n, code := s.M*s.N*s.K, indexCode(env)
+	for _, k := range [2][2]int64{{code.gather, gatherTrips}, {code.put, putTrips}} {
+		w := unit(motifs.Cdiv(n, indexThreads*indexElements), normWarps, 0, k[0]*indexThreads, 0, twoOps*n*el, 0)
+		w.UGdep, w.Graph = f64(k[1]*indexElements), motifs.Graph(&s)
+		dst = append(dst, w)
+	}
+	return dst, nil
 }
 
 func cumsum(inst facts.Instance, s motif.Shape) (motif.Work, error) {
@@ -383,10 +419,15 @@ func launches(k facts.KernelID) motifs.Func {
 			w, err = stateVarlen(inst, s)
 		case KernelSSU:
 			w, err = ssu(inst, s)
-		case KernelStateScatter:
-			w, err = scatter(s, f32)
-		case KernelConvScatter:
-			w, err = scatter(s, bf16)
+		case KernelStateScatter, KernelConvScatter:
+			el := int64(f32)
+			if k == KernelConvScatter {
+				el = bf16
+			}
+			if s.Groups == 1 {
+				return indexed(s, el, env, dst)
+			}
+			w, err = scatter(s, el)
 		case KernelGatedNorm:
 			sms := int64(1)
 			if env != nil && env.SMs > 0 {

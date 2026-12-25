@@ -1,6 +1,7 @@
 package mamba2
 
 import (
+	"math"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
@@ -241,6 +242,33 @@ func TestAVerifyWritesEveryRowsStateAndTheCommitScattersEachOnce(t *testing.T) {
 					t.Errorf("kernel %d b %d layers %d: %v bytes over %v programs", k.id, b, layers, x.HBM, x.Grid)
 				}
 			}
+		}
+	}
+}
+
+// GIVEN the commit of accepted states with one fused kernel, and with a gather and a put that index every element
+// WHEN the requests grow THEN both grow in proportion, and the indexed commit moves at least the fused one's bytes in two
+// launches and costs more instructions for the same state.
+func TestAnIndexedCommitMovesTheSameStateInTwoDearerLaunches(t *testing.T) {
+	commit := func(k facts.KernelID, requests, indexed int64) (launches int, bytes, cycles float64) {
+		s := motif.Shape{M: requests, N: 16, K: 60, Groups: indexed, Wide: [3]int64{64, 128}, Flags: Tag(k)}
+		ws, err := motifs.Coster{}.CostAll(facts.Instance{Kernel: k, Warps: 1}, s, motif.Load{}, facts.KernelFacts{}, &motif.Env{SMs: 132}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range ws {
+			bytes, cycles = bytes+w.HBM, cycles+w.CC*w.Grid
+		}
+		return len(ws), bytes, cycles
+	}
+	for _, k := range []facts.KernelID{KernelStateScatter, KernelConvScatter} {
+		_, fusedBytes, fusedCycles := commit(k, 8, 0)
+		n, bytes, cycles := commit(k, 8, 1)
+		if n != 2 || bytes < fusedBytes || cycles <= fusedCycles {
+			t.Errorf("kernel %d indexed: %d launches, %v bytes, %v cycles; fused %v bytes, %v cycles", k, n, bytes, cycles, fusedBytes, fusedCycles)
+		}
+		if _, b, c := commit(k, 32, 1); !near(b, 4*bytes) || math.Abs(c/cycles-4) > 0.05 {
+			t.Errorf("kernel %d indexed: 4 times the requests move %v times the bytes in %v times the cycles", k, b/bytes, c/cycles)
 		}
 	}
 }

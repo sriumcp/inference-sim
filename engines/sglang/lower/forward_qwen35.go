@@ -33,6 +33,7 @@ const (
 	gdnHeadDim    = 128 // linear_key_head_dim == linear_value_head_dim
 	prefillTriton = 1   // op/forward/gdn PrefillTriton
 	trackEach     = 1   // op/forward/gdn TrackEach
+	commitIndexed = 1   // op/forward/mamba2 CommitIndexed
 	// op/forward/gdn's bits beside PrefillTriton
 	decodeFlashInfer, prefillFlashInfer, verifyFlashInfer, fusedProjection = 2, 4, 8, 16
 	perSFUTenth                                                            = 1 // a gdn_stream entry's special-function operations per element, in tenths
@@ -269,8 +270,11 @@ func (q *qwen35Forward) commit(last int, stack []string, kinds map[string]*model
 		}
 	}
 	if rec != nil {
-		q.entry(last, plan.RoleMamba2Commit, rowRecurrent, plan.PrimitiveShape{Experts: layers, Heads: rec.NumHeads / q.tp, HeadDim: gdnHeadDim, M: gdnHeadDim,
+		c := q.entry(last, plan.RoleMamba2Commit, rowRecurrent, plan.PrimitiveShape{Experts: layers, Heads: rec.NumHeads / q.tp, HeadDim: gdnHeadDim, M: gdnHeadDim,
 			N: rec.IntermediateSize / q.tp, K: rec.ConvKernel, Dtype: q.state}, false)
+		if q.rel.IndexedStateCommit {
+			c.Shape.Window = commitIndexed
+		}
 	}
 }
 

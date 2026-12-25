@@ -636,6 +636,11 @@ type DraftPolicy struct {
 	// Adaptive is true when the verifier runs a draft budget chosen each step from the expected
 	// acceptance, rather than every drafted token.
 	Adaptive bool
+	// HostAwaitsVerify is true when the engine's host starts on the next step only after the device has finished the
+	// target's verify, and the drafts that preceded it: of a captured verify step's device work, the host's then runs
+	// beside the drafter's first pass alone. FirstPassUncaptured is true when, besides, the host issues that first pass
+	// kernel by kernel, and only once the verify has finished, though the step's other passes replay captured graphs.
+	HostAwaitsVerify, FirstPassUncaptured bool
 	// BlockQueries is the query rows a parallel-block drafter's pass runs for each request: its
 	// Chain draft positions, plus any query that predicts no draft token of its own, such as a
 	// bonus query ahead of the mask queries. The pass's head runs over the Chain rows that
@@ -1228,7 +1233,8 @@ const (
 	RoleMamba2Norm = "mamba2_norm"
 	// RoleMamba2Commit is the commit of a verify step's accepted Mamba2 states and conv windows into
 	// the cache, one launch each over every Mamba layer (Shape: Experts the Mamba layers, Heads,
-	// HeadDim, M the state size, N the conv channels, K the conv width, per rank).
+	// HeadDim, M the state size, N the conv channels, K the conv width, per rank; Window 1 when the
+	// engine copies element by element, a gather and a put, instead of with one fused kernel).
 	RoleMamba2Commit = "mamba2_commit"
 )
 

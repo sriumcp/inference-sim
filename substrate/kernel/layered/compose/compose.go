@@ -222,11 +222,13 @@ func (s *Sums) AddTotals(stage int, ts []Term) {
 // Program is a step being composed: it sums terms as they are added. Its zero value is an empty
 // program; Reset empties it and keeps its storage, so a pricer reuses one.
 type Program struct {
-	lane     [MaxLanes]float64
-	used     uint16
-	sm       float64 // the open segment's SM holds
-	open     bool    // a segment or stage has terms
-	device   float64
+	lane   [MaxLanes]float64
+	used   uint16
+	sm     float64 // the open segment's SM holds
+	open   bool    // a segment or stage has terms
+	device float64
+	// awaited is the open stage's device time that ends before the host's work starts (HostAwaits).
+	awaited  float64
 	ch       [numChannels]float64
 	no       float64
 	stageHas bool
@@ -384,10 +386,17 @@ func (p *Program) segmentCost() float64 {
 func (p *Program) EndStage() {
 	p.EndSegment()
 	if p.stageHas {
-		p.stages = append(p.stages, stageSum{overlap: math.Max(math.Max(p.device, p.ch[Host]), p.ch[Update]) + p.ch[Serial], noOverlap: p.no})
+		p.stages = append(p.stages, stageSum{overlap: math.Max(math.Max(p.device, p.awaited+p.ch[Host]), p.ch[Update]) + p.ch[Serial], noOverlap: p.no})
 	}
-	p.device, p.ch, p.no, p.stageHas = 0, [numChannels]float64{}, 0, false
+	p.device, p.awaited, p.ch, p.no, p.stageHas = 0, 0, [numChannels]float64{}, 0, false
 }
+
+// DeviceSeconds is the device time of the open stage's closed segments.
+func (p *Program) DeviceSeconds() float64 { return p.device }
+
+// HostAwaits states that the open stage's host work starts only after seconds of its device time have passed: it runs
+// beside the rest alone.
+func (p *Program) HostAwaits(seconds float64) { p.awaited = seconds }
 
 // Composer evaluates programs. It is stateless; it remains a type so a pricer holds one.
 type Composer struct{}

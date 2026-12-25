@@ -122,6 +122,9 @@ func NewLayered(k *Kernel, core *layered.Core) *Layered {
 	if each, before, ok := core.EagerIssue(k.graph.Modality == model.ModalityMultimodal); ok && k.low.Host.AdmitsOnScheduler {
 		l.issuePrefill, l.issueDecode, l.beforePrefill = each, each, before
 	}
+	if d := k.plan.Draft; d != nil {
+		core.IssuesFirstPass(l.issueDecode * time.Duration(d.Kernels))
+	}
 	return l
 }
 
