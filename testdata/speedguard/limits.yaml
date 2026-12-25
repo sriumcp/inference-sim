@@ -81,3 +81,9 @@ limits:
     minimax-vllm-mixed/tripod:
         start: {statements: 3454793, objects: 361596, bytes: 58991416}
         serve: {statements: 55666654, objects: 216002, bytes: 51918152}
+    muse-spark-sglang-block-drafts/blis:
+        start: {statements: 2687389, objects: 416780, bytes: 53213240}
+        serve: {statements: 41290856, objects: 213409, bytes: 53885536}
+    muse-spark-sglang-block-drafts/tripod:
+        start: {statements: 3781446, objects: 444370, bytes: 62485768}
+        serve: {statements: 49830575, objects: 230297, bytes: 47539232}
