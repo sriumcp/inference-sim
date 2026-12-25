@@ -219,8 +219,10 @@ only together do they pay.
   the per-step state, whatever families it reads, and needs no log and no second heap (the
   planned design; the in-place run is exact by construction and simpler). Any other cluster event
   at or before the next event ends the window; after each scrape the loop's between-event checks
-  (progress snapshot, aborts, plugin errors, drains) run again. Guards: the gateway holds no
-  request (a scrape may release one) and no plugin is hosted. Measured gain alone: x1.00-1.04
+  (progress snapshot, aborts, plugin errors, drains) run again. The router's other daemon
+  callbacks (its timers, and its intake of KV events) run in place too, and with requests held:
+  one that dispatches, rejects or evicts a request ends the window there. Guard: no plugin is
+  hosted. Measured gain alone: x1.00-1.04
   CPU (the windows it lengthens still pay the engine's per-request work per step).
 - **Evidence (planned):** the step-3 lockstep differential (`TestDeltaPathDifferential`) with the
   lazy path on, comparing every batch, result, block ID and running order at every step; a rapid
@@ -415,7 +417,8 @@ The driver opts in (`engine.SpeculativeDeltas`); today's Results are unchanged.
   replays each listed verify at its own drafts. Evidence: `TestDeltaPathDifferentialUnderSpeculation`
   (budgets of a few verifies, async and sync, acceptance 0..1, every batch, result, block and
   metric per step) and `TestDeltaBatchesPriceAsTheirFullForms` on the repository's MTP scenarios.
-  Data-parallel vLLM groups state no deltas, speculative or not.
+  Under pipeline stages the verifies are stated in lanes as one-token decoders are; a request's
+  carry is its own whatever lanes its verifies ran in (`TestDeltaPathDifferentialUnderPipelineStages`).
 - **SGLang (exp/spec-delta-sg, merged).** Attention-DP groups state steady drafters; the fast scheduler path runs verifies, with per-member page-crossing events. Formerly not done: the fast scheduler path (`sched/lazy.go`) still refuses speculation, so the
   scheduler lists its rows; only the totals and outcome are deltas. There is no per-member
   next-crossing heap for page crossings under a varying commit. DP-group speculative deltas are

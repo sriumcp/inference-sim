@@ -25,10 +25,10 @@ type fullOfDelta struct {
 	// joined in one batch (a Computed that did not advance by the commits read since); lazy the
 	// results that listed a steady drafter they could have covered (Except, live, emitting).
 	drafters, rejoins, lazy int
-	// joinedPrev are the drafters the previous non-empty batch joined: under async scheduling a
+	// joinedPrev are the drafters each lane's previous non-empty batch joined: under async scheduling a
 	// drafter's first stay re-joins, its Computed advanced by its join's whole width with no
 	// commit read between (the result read was its prefill's).
-	joinedPrev map[string]bool
+	joinedPrev map[int]map[string]bool
 }
 
 func (f *fullOfDelta) Schedule(now engine.Time) (engine.Batch, error) {
@@ -45,13 +45,16 @@ func (c countDrafters) ScheduleDelta(now engine.Time) (engine.Batch, error) {
 		joined := map[string]bool{}
 		for _, j := range b.Steady.Joined {
 			joined[j.ID] = true
-			if _, ok := slices.BinarySearch(b.Steady.Left, j.ID); ok && !c.f.joinedPrev[j.ID] {
+			if _, ok := slices.BinarySearch(b.Steady.Left, j.ID); ok && !c.f.joinedPrev[b.Steady.Lane][j.ID] {
 				c.f.rejoins++
 			}
 		}
-		c.f.joinedPrev = joined
+		if c.f.joinedPrev == nil {
+			c.f.joinedPrev = map[int]map[string]bool{}
+		}
+		c.f.joinedPrev[b.Steady.Lane] = joined
 	} else if err == nil && !b.Empty() {
-		c.f.joinedPrev = nil
+		delete(c.f.joinedPrev, b.Steady.Lane)
 	}
 	return b, err
 }
@@ -247,9 +250,16 @@ func lockstep(t *testing.T, w diffWorkload, alpha float64) (quiet, drafters int)
 	if next < len(w.arrivals) || len(refQ) > 0 {
 		t.Fatalf("%s: lockstep run did not finish", w.name)
 	}
-	if del.rejoins > 0 || del.lazy > 0 {
+	rejoins := 0
+	if dEng.pp > 1 {
+		// Under pipeline stages the batches in flight vary with the queue, and a drafter's
+		// Computed runs ahead of its commits by those of its own in flight: it re-joins when that
+		// number changes, which is rare.
+		rejoins = del.drafters / 20
+	}
+	if del.rejoins > rejoins || del.lazy > 0 {
 		// The contract allows both; an engine that reads its commits right needs neither.
-		t.Fatalf("%s: %d steady drafters re-joined, %d coverable ones were listed\n%s", w.name, del.rejoins, del.lazy, w.extra)
+		t.Fatalf("%s: %d of %d steady drafters re-joined, %d coverable ones were listed\n%s", w.name, del.rejoins, del.drafters, del.lazy, w.extra)
 	}
 	return dEng.s.QuietDecodes(), del.drafters
 }
@@ -292,6 +302,44 @@ func genDeltaWorkload(seed int64) diffWorkload {
 		more(3)
 	}
 	return w
+}
+
+// TestDeltaPathDifferentialUnderPipelineStages is the same law under pipeline stages, whose batches
+// rotate through lanes (engine.SteadyDelta.Lane): one-token decoders and drafters alike, each
+// drafter's acceptance carry its own whatever lanes its verifies ran in. Steady drafters must
+// have run in a pipeline, and decodes without the per-request body.
+func TestDeltaPathDifferentialUnderPipelineStages(t *testing.T) {
+	seeds := 96
+	if testing.Short() {
+		seeds = 24
+	}
+	var quiet, drafters atomic.Int64
+	alphas := []float64{0, 0.35, 0.7, 1}
+	t.Run("seeds", func(t *testing.T) {
+		for seed := int64(1); seed <= int64(seeds); seed++ {
+			t.Run(strconv.FormatInt(seed, 10), func(t *testing.T) {
+				t.Parallel()
+				w := genDeltaWorkload(seed)
+				stages := 2 + seed%3
+				w.name += fmt.Sprintf("-pp%d", stages)
+				if strings.Contains(w.extra, "enable_chunked_prefill: false") {
+					return // the engine refuses pipeline stages with chunked prefill off
+				}
+				// A pipeline runs under async scheduling only (the engine refuses it off).
+				w.extra = strings.Replace(w.extra, "async_scheduling: false", "async_scheduling: true", 1) +
+					fmt.Sprintf("pipeline_parallel_size: %d\n", stages)
+				q, d := lockstep(t, w, alphas[(seed/3)%4])
+				quiet.Add(int64(q))
+				drafters.Add(int64(d))
+			})
+		}
+	})
+	if quiet.Load() == 0 {
+		t.Fatal("no decode of a pipelined engine ran on the event-driven path")
+	}
+	if drafters.Load() == 0 {
+		t.Fatal("no steady drafter ran under pipeline stages")
+	}
 }
 
 // TestDeltaPathDifferential is the event-driven decode path's evidence (RFC H3): randomized
