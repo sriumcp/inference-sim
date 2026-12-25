@@ -23,7 +23,7 @@ var acceptedFields = map[string][]any{
 	"dp_size":         nil,
 	"attn_dp_size":    nil,
 	"ep_size":         nil,
-	"moe_a2a_backend": {"none", "deepep"},
+	"moe_a2a_backend": {"none", "deepep", "megamoe"},
 	// The DP controller's balancing methods an attention-DP group runs (data_parallel_controller.py:106-157,
 	// 877-917@c4af57ff); follow_bootstrap_room is a prefill node's.
 	"load_balance_method": {"auto", "round_robin", "total_requests", "total_tokens", "follow_bootstrap_room"},
@@ -111,7 +111,7 @@ var acceptedFields = map[string][]any{
 	"max_prefill_tokens":        nil,
 	"tokenizer_worker_num":      nil,
 	"kv_cache_dtype":            {"auto", "bf16", "bfloat16", "fp8_e4m3", "fp8_e5m2"},
-	"quantization":              {nil, "fp8", "modelopt_fp4", "modelopt_mixed"},
+	"quantization":              {nil, "fp8", "modelopt_fp4", "modelopt_mixed", "minimax_m3_nvfp4"},
 	"tokenizer_path":            nil,
 	"model_loader_extra_config": nil,
 	"dsa_prefill_backend":       {nil, "flashmla_sparse", "flashmla_kv", "trtllm", "fa3", "tilelang"},

@@ -8,6 +8,7 @@ package lower
 
 import (
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -170,6 +171,12 @@ func Resolve(in PoolInput) (*config.Resolved, error) {
 	args, err := Args(in)
 	if err != nil {
 		return nil, err
+	}
+	// The block's env map is the server's process environment, not a ServerArgs field: the engine reads it when it is
+	// built (sglangengine.resolveFromPool), and refuses there a variable it does not read.
+	if _, ok := args["env"]; ok {
+		args = maps.Clone(args)
+		delete(args, "env")
 	}
 	chip, err := ChipOf(in.Chip)
 	if err != nil {
@@ -341,7 +348,7 @@ func LowerWithDraft(a *config.ServerArgs, g, draft *model.Graph, chip *hardware.
 		switch {
 		case q == "fp8" && g.Global.WeightDType == model.DTypeFP8:
 			served = "fp8"
-		case q == "mxfp8" && g.Global.QuantMethod == "mxfp8":
+		case (q == "mxfp8" || q == "minimax_m3_nvfp4") && g.Global.QuantMethod == "mxfp8":
 			// The checkpoint's own method (an MXFP8 block MiniMax-M3's override names): each node is served as
 			// the graph stores it.
 		case q == "modelopt_fp4" && storesNVFP4(g):
@@ -373,6 +380,12 @@ func LowerWithDraft(a *config.ServerArgs, g, draft *model.Graph, chip *hardware.
 	p.Cache.Record, p.Cache.ElementBytes = "", float64(elem)
 	if elem == 1 {
 		p.Cache.Record = "fp8"
+	}
+	if chip != nil && a.Quantization != nil && *a.Quantization == "minimax_m3_nvfp4" {
+		if major, _ := chip.CapabilityMajor(); major >= 10 {
+			// The cache is packed NVFP4 and the attention reads it as it is stored (minimax_m3.go).
+			p.Cache.ElementBytes = packedElement
+		}
 	}
 	// The kernel requires the recurrent state's width stated even for a model with no recurrent
 	// layer (SUB-6); a model with one states it from mamba_ssm_dtype (qwen35.go).
@@ -801,6 +814,9 @@ func maxInt(l []int) int {
 // checkpoint under the resolved moe_runner_backend. Every backend this does not name is refused
 // by name until its kernel is lowered.
 func expertsKernel(a *config.ServerArgs, g *model.Graph, chip *hardware.Chip, note func(name, value, reason string)) (plan.KernelImpl, plan.MoERouting, error) {
+	if a2aBackend(a) == "megamoe" && a.MoeRunnerBackend != "flashinfer_trtllm_routed" {
+		return megaMoEExperts(g, chip, note)
+	}
 	if a2aBackend(a) != "none" {
 		return plan.KernelImpl{}, "", &NotLowered{Name: "moe_a2a_backend=" + a2aBackend(a), Issue: issueLower}
 	}
@@ -1212,3 +1228,17 @@ const mooncakeReason = "mooncake-transfer-engine: the external transfer engine's
 
 // pdDraftKVReason names the substitution of a speculating P/D node's transfer.
 const pdDraftKVReason = "pd-draft-kv: SGLang moves the drafter's KV rows (draft_token_to_kv_pool) in the same writes as the target's (disaggregation/prefill.py:380-449@c4af57ff); each write is priced at the pool's KV bytes per token, which holds the drafter's rows only where the pool's plan counts its layers; the first draft's seed (hidden state, top-k, DSA indices; build_eagle_disagg_draft_input, speculative/eagle_disaggregation.py:50-162@c4af57ff) travels in the metadata row, priced as the control message that carries it"
+
+// megaMoEExperts is --moe-a2a-backend megamoe: DeepGEMM's MegaMoE, one launch that sends each rank's tokens to the ranks
+// that hold their experts, multiplies and combines (run_mega_routed_experts, layers/moe/mega_moe.py:549-740@c4af57ff),
+// after SGLang's own top-k. On SM100 it takes 4-bit experts.
+func megaMoEExperts(g *model.Graph, chip *hardware.Chip, note func(name, value, reason string)) (plan.KernelImpl, plan.MoERouting, error) {
+	d := routedExpertsDType(g)
+	if major, _ := chip.CapabilityMajor(); major != 10 || d != model.DTypeNVFP4 && d != model.DTypeMXFP4 {
+		return plan.KernelImpl{}, "", &NotLowered{Name: "moe_a2a_backend=megamoe on " + string(d) + " experts on compute capability " + chip.ComputeCapability, Issue: issueLower}
+	}
+	note("moe_a2a_backend", "megamoe",
+		"the routed experts run DeepGEMM's MegaMoE, whose launch overlaps the exchange with the products (layers/moe/mega_moe.py); "+
+			"the registry holds no rate for it, so the substrate prices the products by the experts' weight format and the exchange on its own")
+	return plan.KernelImpl{Library: "deep_gemm", Variant: "mega_moe"}, plan.RoutingSeparate, nil
+}

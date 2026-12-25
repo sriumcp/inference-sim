@@ -398,6 +398,7 @@ func ModelFactsOf(g *model.Graph) (config.ModelFacts, error) {
 		if g.Global.QuantMethod == "mxfp8" {
 			m = "mxfp8"
 			f.ModelQuantization = ptr(m)
+			f.MXFP8NamesNVFP4Experts = routedExpertsDType(g) == model.DTypeNVFP4
 		}
 		f.QuantMethod, f.QuantWeightBlockSize = &m, slices.Clone(t.fp8Block)
 	default:

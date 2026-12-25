@@ -214,7 +214,7 @@ func (r *resolver) handleLoadBalanceMethod() {
 // handleA2AMoE is handle_a2a_moe (moe_hook.py:284-621) as far as the accepted all-to-all
 // backends reach it: _a2a_ep_size (overrides.py:1610-1620) spans the experts over the TP group.
 func (r *resolver) handleA2AMoE() {
-	if r.cfg.MoeA2aBackend == "deepep" {
+	if b := r.cfg.MoeA2aBackend; b == "deepep" || b == "megamoe" {
 		r.declare("_a2a_ep_size", "ep_size", r.cfg.TpSize)
 	}
 }

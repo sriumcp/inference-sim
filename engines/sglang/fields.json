@@ -11826,7 +11826,8 @@
       "name": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK",
       "source": "env",
       "write_as": {
-        "in": "none"
+        "in": "engine.env",
+        "path": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK"
       },
       "status": "not_modelled",
       "evidence": {

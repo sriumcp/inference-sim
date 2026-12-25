@@ -8,6 +8,7 @@ package lower
 import (
 	"fmt"
 
+	"github.com/inference-sim/inference-sim/engines/sglang/config"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
 )
 
@@ -140,7 +141,9 @@ func SWACellBytes(g *model.Graph, attnTP int, kvCacheDtype string) (int64, error
 			total += layerKVBytes(n, attnTP, elem)
 		}
 	}
-	if !full || archTable[g.Global.Architecture].compressedKV {
+	// MiniMax-M3's window is the blocks a query chooses anywhere in its context, not a sliding window: the model is
+	// none of the listed ones and its pool keeps every token (MiniMaxSparseCellBytes).
+	if !full || archTable[g.Global.Architecture].compressedKV || config.IsMiniMaxM3(g.Global.Architecture) {
 		return 0, nil
 	}
 	return total, nil
@@ -182,7 +185,7 @@ func SlidingWindowSize(g *model.Graph) int {
 // dtype the lowering does not take.
 func kvElementBytes(kvCacheDtype string) (int, bool) {
 	switch kvCacheDtype {
-	case "auto", "bfloat16", "float16", "half":
+	case "auto", "bf16", "bfloat16", "float16", "half":
 		return 2, true
 	case "fp8_e4m3", "fp8_e5m2":
 		return 1, true

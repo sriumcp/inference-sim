@@ -165,6 +165,9 @@ func resolveFromPool(pool Pool, s engine.Spec) (resolution, error) {
 	if err := config.CheckServerArgs(&a); err != nil {
 		return resolution{}, err
 	}
+	if err := config.CheckMegaMoEBudget(&a, pool.Model, env.MegaMoETokensPerRank); err != nil {
+		return resolution{}, err
+	}
 	if err := lower.CheckAttentionBackends(&a, pool.Model.AttentionArch, pool.Chip.Capability[0]); err != nil {
 		return resolution{}, err
 	}
@@ -216,6 +219,18 @@ func resolveFromPool(pool Pool, s engine.Spec) (resolution, error) {
 		}
 		if err != nil {
 			return resolution{}, err
+		}
+	}
+	if pool.Graph != nil && (sa.SpeculativeNumDraftTokens == 0 || sa.SpeculativeBlock) {
+		if in.CellBytes, err = lower.MiniMaxSparseCellBytes(pool.Graph, &a, pool.Chip); err != nil {
+			return resolution{}, err
+		}
+		if in.CellBytes > 0 && sa.SpeculativeBlock {
+			drafts, err := lower.DraftCellBytes(pool.Graph, lower.ParallelOf(&a).AttnTPSize, a.KvCacheDtype, a.SpeculativeDraftKvCacheDtype)
+			if err != nil {
+				return resolution{}, err
+			}
+			in.CellBytes += drafts
 		}
 	}
 	if pool.Graph != nil && !a.DisableHybridSwaMemory {
