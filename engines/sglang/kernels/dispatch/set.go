@@ -70,10 +70,10 @@ func deepGEMM(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error
 	return dispatch.NewKernelChoice(i), nil
 }
 
-// fp4Linear is FlashInfer's CuTe DSL linear over NVFP4 weights, the only GEMM its row is lowered for.
+// fp4Linear is FlashInfer's CuTe DSL linear over NVFP4 or MXFP8 weights, the only GEMMs its row is lowered for.
 func fp4Linear(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
-	if q.Desc.Kind != dispatch.ProblemGEMM || q.Desc.Shape.In != plan.DtypeNVFP4 {
-		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (sglang flashinfer gemm): only the NVFP4 linear is lowered (kind %d, input %q)", q.Desc.Kind, q.Desc.Shape.In)
+	if q.Desc.Kind != dispatch.ProblemGEMM || q.Desc.Shape.In != plan.DtypeNVFP4 && q.Desc.Shape.In != plan.DtypeFP8 {
+		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (sglang flashinfer gemm): only the NVFP4 and MXFP8 linears are lowered (kind %d, input %q)", q.Desc.Kind, q.Desc.Shape.In)
 	}
 	return dispatch.NewKernelChoice(facts.Instance{Kernel: gemm.KernelFP4Linear}), nil
 }
@@ -118,6 +118,11 @@ func tagged(next rules.Rule) rules.Rule {
 		}
 		return next(q, env)
 	}
+}
+
+// untagged refuses a problem that names no kernel, on a row whose kernels are all named.
+func untagged(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
+	return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (sglang): problem kind %d names no kernel, and this row's kernels are all named", q.Desc.Kind)
 }
 
 // groupQuantOr answers the block-FP8 linears' activation quantization (bf16 in, fp8 out) with its kernel and any other
@@ -165,6 +170,7 @@ func Set(nccl rules.Rule) rules.Set {
 			dispatch.ProblemCollective:  AllReduce(false, nccl),
 			dispatch.ProblemGroupedGEMM: marlin,
 			dispatch.ProblemReduction:   tagged(routing),
+			dispatch.ProblemAttention:   tagged(untagged), // MiniMax-M3's block-sparse attention, whose problems name their kernels
 			dispatch.ProblemScan:        tritonRouting(routing),
 			dispatch.ProblemElementwise: kvStore,
 			dispatch.ProblemCopy:        rules.Fixed(motifs.KernelH2D),

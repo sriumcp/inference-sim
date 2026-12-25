@@ -25,6 +25,10 @@ const queryWidth = 1
 // on a kernel of its own (motifs.FlagMaskedVerify).
 const MaskedVerify = 1
 
+// RowsAlone is an entry's Shape.M where each row of a verify, a block drafter's among them, runs as a one-token decode over
+// all of its request's keys (SGLang's TRT-LLM backend for a layer whose block attends itself both ways).
+const RowsAlone = 2
+
 // context lowers a layer's attention over the step's requests: a request is a decode iff it
 // schedules at most queryWidth tokens on a context it has computed (round 3's geometry, which
 // also counts a last prefill chunk that short as a decode). Each group runs at its mean query and
@@ -33,8 +37,13 @@ func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Pro
 	bd, kd := int64(s.Decodes.Count), s.Decodes.Context
 	qd := int64(s.Decodes.Count)
 	var bp, qp, kp, kpMax int64
+	alone := l.Shape.M == RowsAlone
 	for _, r := range s.Prefill {
 		n, c := int64(r.Scheduled), int64(r.Computed)
+		if alone && c > 0 {
+			bd, qd, kd = bd+n, qd+n, kd+n*(c+n)
+			continue
+		}
 		if n <= queryWidth && c > 0 {
 			bd, qd, kd = bd+1, qd+n, kd+c+n
 			continue
@@ -44,7 +53,10 @@ func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Pro
 	}
 	// Verifies by width totals: each is a listed request of Width rows on a computed context, so
 	// a prefill-group member (Width is above queryWidth); its context sum is Context.
-	if v := &s.Verifies; v.Count > 0 {
+	if v := &s.Verifies; v.Count > 0 && alone {
+		n := int64(v.RowWidth())
+		bd, qd, kd = bd+int64(v.Count)*n, qd+int64(v.Count)*n, kd+n*v.Context
+	} else if v.Count > 0 {
 		n := int64(v.RowWidth())
 		if n <= queryWidth {
 			return dst, fmt.Errorf("layer 5 (operators): verifies of width %d stated as wide rows", n)
@@ -97,8 +109,8 @@ func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Pro
 
 func mean(sum, n int64) int64 { return int64(math.RoundToEven(float64(sum) / float64(n))) }
 
-// class: layers of one window and head dim share their context prices.
-func class(l *plan.LoweredLayer) int { return l.Shape.Window<<12 | l.Shape.HeadDim }
+// class: layers of one window, head dim and verify form share their context prices.
+func class(l *plan.LoweredLayer) int { return l.Shape.M<<36 | l.Shape.Window<<12 | l.Shape.HeadDim }
 
 func init() {
 	forward.RegisterRole(plan.RoleAttention, forward.Role{Context: context, Class: class})

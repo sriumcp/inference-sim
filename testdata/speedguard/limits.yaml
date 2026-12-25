@@ -72,6 +72,9 @@ limits:
     llama-sglang-offload/blis:
         start: {statements: 2621415, objects: 415442, bytes: 59863304}
         serve: {statements: 25297650, objects: 170331, bytes: 92701176}
+    minimax-m3.1-sglang-drafts/tripod:
+        start: {statements: 2609035, objects: 455249, bytes: 59747416}
+        serve: {statements: 37215912, objects: 311775, bytes: 45749984}
     minimax-vllm-data-parallel/blis:
         start: {statements: 3406837, objects: 357966, bytes: 65013632}
         serve: {statements: 49222001, objects: 192578, bytes: 50011728}

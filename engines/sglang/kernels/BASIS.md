@@ -154,3 +154,23 @@ Layer 6. Assumptions:
   - Acceptance comes from the run (`--speculative-acceptance-length`).
   - SGLang's speculative host actions (draft and verify input prep, the accept-length bookkeeping)
     are not counted. The host chain is the plain decode's.
+
+### MiniMax-M3.1-Flash (NVFP4, Blackwell) and its DSpark drafter
+
+`lower/forward_minimax_m3.go` lowers MiniMax-M3 under quantization `minimax_m3_nvfp4` on sm_100 at tensor parallelism alone, with
+the routed experts on `flashinfer_trtllm_routed` or on MegaMoE, a decode in full graphs, and no drafter or DSpark's. Every other
+deployment is refused naming Layer 6. Assumptions:
+
+- The sparse attention's kernels are priced with the constants fitted on the same library's FP8 kernels
+  (`trtform.BlockSparseBuffer`), reading the packed cache's bytes. No public timing of the NVFP4 forms was found. Each verified
+  row chooses blocks of its own, so it is priced as a decode of its own.
+- A prefill unpacks every cached index key to FP8 before it scores (`_dequantize_prefill_nvfp4`): a streaming pass, 4 operations
+  an element.
+- The all-reduce fused with the residual and the norm (`layers/layer_boundary/fusions/custom_all_reduce_fusion.py`) runs up to 4 MiB
+  of rows, outside prefill graphs. It is priced as TRT-LLM's fused all-reduce. The routed experts' last kernel, which SGLang
+  folds into it, is priced apart.
+- MegaMoE overlaps its dispatch, experts and combine inside one launch. They are priced one after another, an upper bound.
+- The drafter's query rows attend the window and the whole block, and run as one-token decodes
+  (`trtllm_mha_backend.py:2010-2034`). Its acceptance is sampled, so each step's kept logits are gathered whole over the
+  vocabulary (`markov_sample.py:385-399`).
+- The context commit is inside the decode's graph and eager in a prefill; its host time in the prefill is not counted.

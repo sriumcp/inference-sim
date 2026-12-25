@@ -57,6 +57,7 @@ func Cases() []Case {
 	blis("glm-5-sglang-mixed", sg+"glm-5-h200-fp8-sglang-tp8.yaml", 300, mixedLoad...)
 	tripod("glm-5-sglang-mixed", sgl+"glm-5-fp8-h200-tp8-sglang.yaml", 300, mixedLoad...)
 	tripod("deepseek-r1-sglang-mixed", sgl+"deepseek-r1-fp8-h200-tp8-sglang.yaml", 300, mixedLoad...)
+	tripod("minimax-m3.1-sglang-drafts", sgl+"minimax-m3.1-flash-b300-tp4-sglang-dspark.yaml", 200, slices.Concat(arrivalLoad, draftLoad)...)
 	blis("glm-sglang-drafts", by+"sglang-glm-eagle.yaml", 200, slices.Concat(arrivalLoad, draftLoad)...)
 	both("muse-spark-sglang-block-drafts", sg+"muse-spark-b200-sglang-dflash.yaml", 200, slices.Concat(arrivalLoad, []string{"--speculative-acceptance-length", "4.05"})...)
 	blis("llama-sglang-offload", by+"sglang-llama-offload.yaml", 200, arrivalLoad...)

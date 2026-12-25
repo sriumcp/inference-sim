@@ -245,7 +245,7 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 		switch d, h := &low.Plan.Drafts, &low.Plan.HostActions; {
 		case d.Chain == 0:
 		case !res.Args.DisableOverlapSchedule:
-			d.FirstPassUncaptured = rel.UncapturedDraftExtend && draftExtendAttention(&res.Args) == "flashinfer"
+			d.FirstPassUncaptured = rel.UncapturedDraftExtend && !draftsBlock(&res.Args) && draftExtendAttention(&res.Args) == "flashinfer"
 			d.HostAwaitsVerify = rel.AwaitsVerify || d.FirstPassUncaptured
 		case rel.SerialDraftWorker:
 			h.Chain, h.ChainPerRequest = h.Chain.Add(serialDraftWorker), h.ChainPerRequest.Add(serialDraftWorkerPerRequest)
