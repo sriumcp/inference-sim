@@ -20,6 +20,9 @@
 //     delta_rule_dsl): one fused CTA per (request, value head) below 8192 prefill tokens, the
 //     context-parallel pipeline (T-precompute, M/N-precompute, fix-up, prefill) at and above it
 //     (V qwen_gdn_linear_attn.py:255-257,2752-2756 use_cp);
+//   - the same kernel and the one-token gated_delta_rule at compute capability 10, two CuTe DSL kernels whose clocks are
+//     fitted (trtform.CuteChunk, trtform.CuteDecode), with the choice of path read from FlashInfer 0.6.18
+//     (gdn_kernels/delta_rule_dsl/varlen_helper.py);
 //   - the fused MTP verify (CUDA fused_gdn_decode_post_conv_mtp, V csrc/gdn/fused_gdn_decode_kernel.cu)
 //     for speculative rows.
 //
@@ -49,6 +52,7 @@ const (
 	KernelChunk        facts.KernelID = 146 // FlashInfer chunk_gated_delta_rule (fused, or the CP pipeline)
 	KernelSpecVerify   facts.KernelID = 147 // the MTP verify rows: conv update over q tokens + fused decode
 	KernelTritonChunk  facts.KernelID = 148 // the Triton chunk_gated_delta_rule (flash-linear-attention's seven launches)
+	KernelCuteDecode   facts.KernelID = 149 // FlashInfer's gated_delta_rule on a bf16 state pool (compute capability 10)
 )
 
 // TagShift is where Tag puts the kernel in Shape.Flags (bits 8-15, a motif family's own bits).
@@ -64,7 +68,7 @@ func KernelOf(flags uint32) (facts.KernelID, bool) {
 		return 0, false
 	}
 	t := (flags >> TagShift) & 0xff
-	if t == 0 || t > uint32(KernelTritonChunk-KernelConvUpdate+1) {
+	if t == 0 || t > uint32(KernelCuteDecode-KernelConvUpdate+1) {
 		return 0, false
 	}
 	return KernelConvUpdate + facts.KernelID(t) - 1, true
@@ -79,6 +83,7 @@ const (
 	sigmoidBV     = 32  // sigmoid-gating update BV
 	chunk         = 64  // FlashInfer's 64-token chunk (gdn_attn.py:46 checkpoint alignment)
 	cpTokens      = 8192
+	cutePieces    = 4 // the programs an SM must be short of for the context-parallel path at compute capability 10
 	cpChunkStep   = 512
 	streamThreads = 256
 	streamVec     = 8
@@ -100,13 +105,15 @@ var (
 
 // The shape conventions, per kernel (Shape.Flags carries FlagGraph and the tag):
 //
-//	ConvUpdate   M requests, N channels C, K conv width W
+//	ConvUpdate   M requests, N channels C, K conv width W, Batch bytes a request's other rows take (a fused split's)
 //	PackedDecode M requests, N key heads Hk, K value heads Hv, In the state type (bf16, else fp32)
 //	PrefillConv  M prefill requests, N mean query length, K prefill tokens, Batch C, Groups Hv, Wide[0] W
 //	ConvMixed    M decode rows, N prefill requests, K mean query length, Batch prefill tokens, Groups C, Wide[0] W
 //	SigmoidDec   M decode rows, N Hk, K Hv
 //	Stream       M elements, N bytes read, K bytes written, Batch CUDA-core ops per element, Groups SFU tenths per element
-//	Chunk        M prefill requests, N mean query length, K prefill tokens, Batch Hk, Groups Hv
+//	Chunk        M prefill requests, N mean query length, K prefill tokens, Batch Hk, Groups Hv, Wide[0] 1 if it writes
+//	             state checkpoints, In the state type (bf16, else fp32; compute capability 10)
+//	CuteDecode   M requests, N Hk, K Hv, Batch tokens a request (a verify's), In the state type
 //	TritonChunk  as Chunk
 //	SpecVerify   M requests, N query width q, K channels C, Batch Hk, Groups Hv, Wide[0] W, In the state type (bf16, else fp32)
 func convUpdate(s motif.Shape) motif.Work {
@@ -116,7 +123,7 @@ func convUpdate(s motif.Shape) motif.Work {
 	l.Units, l.Occ = l.Grid, 8
 	l.CC = float64(convChannels * (2*w + 4))
 	l.SFU = f64(convChannels * 2)
-	l.HBM = float64(b*c*bf16*2 + b*c*(w-1)*bf16*2 + c*w*bf16)
+	l.HBM = float64(b*c*bf16*2 + b*c*(w-1)*bf16*2 + c*w*bf16 + b*s.Batch)
 	l.L2 = l.HBM
 	l.UGdep = 4
 	return l
@@ -223,6 +230,37 @@ func fiIO(b, l, hk, hv int64) (hbm, l2 float64) {
 	hbm = float64(t*(2*hk+2*hv)*headDim*bf16 + t*hv*f32*2 + b*hv*headDim*headDim*f32*2)
 	l2 = hbm + float64(t*2*hk*headDim*bf16*max(hv/hk-1, 0))
 	return hbm, l2
+}
+
+// cuteChunk is FlashInfer's chunk_gated_delta_rule at compute capability 10 (trtform.CuteChunk): one program per (request,
+// value head) walking its chunks, or, where those leave three SMs in four idle and no state checkpoint is written, the
+// context-parallel path, which cuts a prompt into pieces and joins their states.
+func cuteChunk(s motif.Shape, sms int64) motif.Work {
+	b, l, hk, hv := max(s.M, 1), max(s.N, 1), s.Batch, s.Groups
+	f, n := &trtform.CuteChunk, motifs.Cdiv(l, chunk)
+	heads, over := float64(b*hv), float64(sms)
+	w := motif.NewWork()
+	w.Grid, w.Units, w.Occ, w.Graph = over, over, 1, 0
+	w.Clocks = (f.Start + float64(n)*f.Step) * max(1, heads/over)
+	if b*hv*cutePieces < sms && s.Wide[0] == 0 {
+		piece := cpChunkLen(l, hv, b*l, b, sms)
+		w.Clocks = f.CPStart + float64(min(n, piece/chunk))*f.CPStep + float64(motifs.Cdiv(l, piece))*f.Fix + heads*float64(n)/over*f.Share
+	}
+	t := b * l
+	w.HBM = float64(t*(2*hk+2*hv)*headDim*bf16 + t*hv*f32*2 + b*hv*headDim*headDim*stateWidth(s)*2)
+	return w
+}
+
+// cuteDecode is FlashInfer's gated_delta_rule at compute capability 10 over a request's tokens (trtform.CuteDecode): the
+// state is read once and written after each token, in place or, for a verify, into the buffer of intermediate states.
+func cuteDecode(s motif.Shape, sms int64) motif.Work {
+	b, q, hk, hv := max(s.M, 1), max(s.Batch, 1), s.N, s.K
+	f, over := &trtform.CuteDecode, float64(sms)
+	w := motif.NewWork()
+	w.Grid, w.Units, w.Occ = over, over, 1
+	w.Clocks = float64(b*hv*q) / over * f.Head
+	w.HBM = float64(b*hv*headDim*headDim*stateWidth(s)*(1+q))*f.Read + float64(b*q*(2*hk+2*hv)*headDim*bf16)
+	return w
 }
 
 // chunkLaunches is _fi_chunk: the fused kernel, or the CP pipeline at >= 8192 prefill tokens when
@@ -425,7 +463,18 @@ func launches(k facts.KernelID) motifs.Func {
 			if env != nil && env.SMs > 0 {
 				sms = int64(env.SMs)
 			}
+			if blackwell(env) {
+				return append(dst, cuteChunk(s, sms)), nil
+			}
 			return chunkLaunches(s, sms, dst), nil // the chunk kernels never run in a graph
+		case KernelCuteDecode:
+			if err := positive("cute decode", s.N, s.K); err != nil {
+				return dst, err
+			}
+			if !blackwell(env) || env.SMs <= 0 {
+				return dst, fmt.Errorf("gdn cute decode: lowered on compute capability 10 only")
+			}
+			dst = append(dst, cuteDecode(s, int64(env.SMs)))
 		case KernelTritonChunk:
 			if err := positive("triton chunk", s.Batch, s.Groups); err != nil {
 				return dst, err
@@ -446,8 +495,17 @@ func launches(k facts.KernelID) motifs.Func {
 	}
 }
 
+// blackwell is whether the chip is of compute capability 10.
+func blackwell(env *motif.Env) bool {
+	if env == nil || env.Chip == nil {
+		return false
+	}
+	major, ok := env.Chip.CapabilityMajor()
+	return ok && major == 10
+}
+
 func init() {
-	for k := KernelConvUpdate; k <= KernelTritonChunk; k++ {
+	for k := KernelConvUpdate; k <= KernelCuteDecode; k++ {
 		motifs.Register(k, launches(k))
 	}
 }

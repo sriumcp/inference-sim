@@ -23150,7 +23150,8 @@
       "name": "linear_attn_decode_backend",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "linear_attn_decode_backend"
       },
       "status": "not_modelled",
       "evidence": {
@@ -23164,7 +23165,8 @@
       "name": "linear_attn_prefill_backend",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "linear_attn_prefill_backend"
       },
       "status": "not_modelled",
       "evidence": {
@@ -23178,7 +23180,8 @@
       "name": "linear_attn_verify_backend",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "linear_attn_verify_backend"
       },
       "status": "not_modelled",
       "evidence": {

@@ -874,8 +874,8 @@ After opening. Items 1 and 8 are fitted to kernel timings, and items 9 and 13 to
     there. The layered core had taken that over; it now prices the expected busiest rank, as it did without data parallelism. No constant is fitted. Found on opened DeepSeek-V4-Pro runs that were 15 to 30% too fast.
 15. **Which results are free of refits.** An audit of every constant between the freeze (01330530) and today found four fits after opening: SGLang's sparse-attention top-k (`trtform.TopK`, two numbers,
     refitted on 1,572 B200 kernel rows with distinct scores in f25c6be9, whose message did not say so), and items 1, 8 and 9. Build 45d6f246 holds the first two, so results of that build were wrongly called "no
-    refit". Build 45d6f246 with both put back as frozen was run on the 753 MiniMax and GLM-5 setups of set P that they can touch. Set P, analysis corrected, no refit: 10.7/6.9/6.0/6.2%; difference from BLIS
-    [-4.3, -1.0], [-6.5, -3.4], [-5.4, -2.7], [-4.9, -2.3]. The final version, a small refit: 9.7/6.3/5.4/5.5%.
+    refit". Build 45d6f246 with both put back as frozen was run on the 753 MiniMax and GLM-5 setups of set P that they can touch. Set P (the 2,073 runs the frozen version predicted), analysis corrected, no refit: 10.7/7.0/6.0/6.2%; difference from BLIS
+    [-4.3, -0.9], [-6.4, -3.4], [-5.4, -2.7], [-4.9, -2.2]. The final version, a small refit: 9.7/6.4/5.4/5.5%.
 
 ## Amendment UU (2026-12-25): a second blind test on the corrected version (set U), declared before the freeze
 

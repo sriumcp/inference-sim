@@ -216,7 +216,18 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 	}
 	// A pool that selects the layered pricing core states its forward (forward.go); every other
 	// plan is left as it was.
-	if in.Deployment != nil && in.Deployment.PricingCore() == deployment.PricingLayered {
+	layered := in.Deployment != nil && in.Deployment.PricingCore() == deployment.PricingLayered
+	if !layered || !qwen35Archs[in.Model.Global.Architecture] {
+		for _, f := range []struct {
+			name    string
+			backend *string
+		}{{"decode", res.Args.LinearAttnDecodeBackend}, {"prefill", res.Args.LinearAttnPrefillBackend}, {"verify", res.Args.LinearAttnVerifyBackend}} {
+			if f.backend != nil && *f.backend == "flashinfer" {
+				return nil, &NotLowered{Name: "linear_attn_" + f.name + "_backend=flashinfer outside Qwen3.5's mixture-of-experts forward on the layered core", Issue: issueLower}
+			}
+		}
+	}
+	if layered {
 		rel, err := ReleaseOf(in)
 		if err != nil {
 			return nil, err

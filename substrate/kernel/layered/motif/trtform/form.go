@@ -2,9 +2,9 @@
 
 // Package trtform is the measured form of the kernels FlashInfer ships for compute capability 10 as compiled
 // binaries, without source (TRT-LLM's generated attention and fused experts). Their work per unit cannot be read, so
-// it is fitted, on B200 rows only; the other Blackwell chips are predicted from the same numbers. TritonChunk and
-// TritonExperts are the forms here of kernels with source, whose instruction counts Triton's compiler decides at run
-// time.
+// it is fitted, on B200 rows only; the other Blackwell chips are predicted from the same numbers. TritonChunk,
+// TritonExperts, CuteChunk and CuteDecode are the forms here of kernels with source, whose instruction counts a compiler
+// decides at run time.
 //
 // It is a file on the pricing path where a numeric constant may appear (the P1 test's allowlist,
 // substrate/kernel/layered/architecture_test.go). None is a time: each is a count of SM clocks, of dependent round
@@ -211,6 +211,26 @@ type TritonChunkForm struct{ Launch, Walk, Chunk float64 }
 // TritonChunk is fitted on AISimulate's B200 rows (sglang 0.5.14 gdn_perf, commit 8ae6b658: 4004 rows, median error
 // 9.1%; theta/family_bw/fit/triton_gdn.py, which predicts B300 at 11.7%, GB200 12.2%, GB300 12.9%).
 var TritonChunk = TritonChunkForm{Launch: 44705, Walk: 3363, Chunk: 29426}
+
+// CuteChunkForm is FlashInfer's chunk_gated_delta_rule at compute capability 10 (flashinfer 0.6.18 gdn_prefill.py, its two
+// CuTe DSL paths). SM clocks. Fused: Start once and Step a 64-token chunk of the longest request, in as many waves as the
+// (request, value head) programs take over the SMs. Context-parallel: CPStart once, CPStep a chunk of one piece of the
+// prompt, Fix a piece in the walk that joins them, Share a (request, value head, chunk) on one SM.
+type CuteChunkForm struct{ Start, Step, CPStart, CPStep, Fix, Share float64 }
+
+// CuteChunk is fitted on AISimulate's B200 rows (vllm 0.30.0 gdn_perf, kernel source chunk_gated_delta_rule_flashinfer,
+// commit 8ae6b658: 4704 rows, median error 5.6%; theta/family_bw/fit/fi_gdn.py, which predicts B300 at 5.8%, GB200 5.4%,
+// GB300 6.5%).
+var CuteChunk = CuteChunkForm{Start: 33220, Step: 3749, CPStart: 59650, CPStep: 8040, Fix: 5760, Share: 3687}
+
+// CuteDecodeForm is FlashInfer's one-token gated_delta_rule on a bf16 state pool at compute capability 10
+// (gdn_kernels/gdn_decode_bf16_state.py): SM clocks a (request, value head, token) on one SM, and HBM traffic over the state's bytes.
+type CuteDecodeForm struct{ Head, Read float64 }
+
+// CuteDecode is fitted on AISimulate's B200 rows (sglang 0.5.17 gdn_perf, flashinfer_gated_delta_rule_decode, commit
+// 8ae6b658: 52 rows, median error 13.9%, most of it at few requests; the same script predicts B300 at 16.2%, GB200 13.8%,
+// GB300 15.8%).
+var CuteDecode = CuteDecodeForm{Head: 688, Read: 1.018}
 
 // TritonExpertsForm is triton_kernels' matmul_ogs over MXFP4 weights and bf16 activations at compute capability 9, where
 // the kernel expands the weights on the CUDA cores (vLLM's default gpt-oss experts there). A work tile walks its depth in

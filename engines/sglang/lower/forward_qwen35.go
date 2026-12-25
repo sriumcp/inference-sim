@@ -30,18 +30,20 @@ var (
 )
 
 const (
-	gdnHeadDim     = 128 // linear_key_head_dim == linear_value_head_dim
-	prefillTriton  = 1   // op/forward/gdn PrefillTriton
-	trackEach      = 1   // op/forward/gdn TrackEach
-	perSFUTenth    = 1   // a gdn_stream entry's special-function operations per element, in tenths
-	normOps        = 5   // a Gemma RMSNorm's CUDA-core operations per element (square, sum, scale, weight, add)
-	streamOps      = 4   // a rope's, a gate's or an activation's
-	gatedNormOps   = 8   // fused_norm_gate's: RMSNorm, SiLU, product
-	bf16Bytes      = 2
-	fp32Bytes      = 4
-	sigmoidPerElem = 1
-	maskedVerify   = 1 // op/forward/attention MaskedVerify
-	ownTokens      = 1 // op/forward/experts OwnTokens: ep_size splits the experts inside the tensor-parallel group
+	gdnHeadDim    = 128 // linear_key_head_dim == linear_value_head_dim
+	prefillTriton = 1   // op/forward/gdn PrefillTriton
+	trackEach     = 1   // op/forward/gdn TrackEach
+	// op/forward/gdn's bits beside PrefillTriton
+	decodeFlashInfer, prefillFlashInfer, verifyFlashInfer, fusedProjection = 2, 4, 8, 16
+	perSFUTenth                                                            = 1 // a gdn_stream entry's special-function operations per element, in tenths
+	normOps                                                                = 5 // a Gemma RMSNorm's CUDA-core operations per element (square, sum, scale, weight, add)
+	streamOps                                                              = 4 // a rope's, a gate's or an activation's
+	gatedNormOps                                                           = 8 // fused_norm_gate's: RMSNorm, SiLU, product
+	bf16Bytes                                                              = 2
+	fp32Bytes                                                              = 4
+	sigmoidPerElem                                                         = 1
+	maskedVerify                                                           = 1 // op/forward/attention MaskedVerify
+	ownTokens                                                              = 1 // op/forward/experts OwnTokens: ep_size splits the experts inside the tensor-parallel group
 )
 
 // attentionOf is the lowered attention backend by compute capability, and tritonTuned the devices whose tuned Triton files hold
@@ -114,6 +116,10 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 	q.state, q.tracks = plan.DtypeFP32, !a.DisableRadixCache
 	if d := a.MambaSsmDtype; d != nil && *d == "bfloat16" {
 		q.state = plan.DtypeBF16
+	}
+	var why string
+	if q.kernels, why = deltaNetKernels(a, major, q.state, rel); why != "" {
+		return refuse("%s", why)
 	}
 	if b := a.FlashinferAllreduceFusionBackend; b != nil && *b == "auto" && tp > 1 && !rel.NoGemmaFusion {
 		q.arRow = rowARFusion
@@ -197,6 +203,7 @@ type qwen35Forward struct {
 	mode, aligned            int
 	state                    plan.Dtype // the recurrent state's (mamba_ssm_dtype)
 	tracks                   bool       // the radix cache keeps recurrent states
+	kernels                  int        // the delta net's (op/forward/gdn PrefillTriton and the bits beside it)
 	arRow                    forwardRow
 	rel                      config.Release // the release whose layers run
 	fp8Row                   forwardRow     // the block-FP8 linears'
@@ -328,11 +335,11 @@ func (q *qwen35Forward) deltaNet(i int, kind *model.LayerKind, rec *model.Node) 
 			return err
 		}
 	}
-	if !q.rel.SplitDeltaNet {
+	if !q.rel.SplitDeltaNet && q.kernels&fusedProjection == 0 {
 		w := (qkvz.N + ba.N) / q.tp
 		q.stream(i, rowTritonEW, w, w*bf16Bytes, w*bf16Bytes, 1, 0)
 	}
-	core := q.entry(i, plan.RoleGDNCore, rowRecurrent, plan.PrimitiveShape{Heads: hv, KVHeads: hk, HeadDim: d, N: (2*hk + hv) * d, K: rec.ConvKernel, M: prefillTriton, Dtype: q.state}, false)
+	core := q.entry(i, plan.RoleGDNCore, rowRecurrent, plan.PrimitiveShape{Heads: hv, KVHeads: hk, HeadDim: d, N: (2*hk + hv) * d, K: rec.ConvKernel, M: q.kernels, Dtype: q.state}, false)
 	if q.tracks {
 		core.Shape.Window = trackEach
 	}
@@ -341,8 +348,59 @@ func (q *qwen35Forward) deltaNet(i int, kind *model.LayerKind, rec *model.Node) 
 	return err
 }
 
+// deltaNetKernels are the kernels the linear-attention flags give a delta net's core, or why they are not lowered:
+// resolve_linear_attn_backends (linear/utils.py@v0.5.19) reads a mode's own flag, then --linear-attn-backend; a prefill
+// with neither defaults to FlashInfer in the domain flashinfer_gdn_prefill_default checks (linear/gdn_backend.py:76-120),
+// and a verify with neither follows the decode.
+func deltaNetKernels(a *config.ServerArgs, major int, state plan.Dtype, rel config.Release) (int, string) {
+	const triton, flashinfer = "triton", "flashinfer"
+	or := func(flag *string, otherwise string) string {
+		if flag != nil {
+			return *flag
+		}
+		return otherwise
+	}
+	byDefault := a.LinearAttnBackend
+	if c := a.ChunkedPrefillSize; byDefault == triton && !rel.NoFlashInferPrefill && !a.EnableDynamicChunking &&
+		!a.EnableDeterministicInference && !a.EnablePageMajorKvLayout && c != nil && *c >= 1 &&
+		(major == 10 && *c <= 8192 && state == plan.DtypeBF16 ||
+			major == 9 && *c <= 32768 && state == plan.DtypeFP32 && !rel.NoHopperFlashInferPrefill) {
+		byDefault = flashinfer
+	}
+	decode, prefill := or(a.LinearAttnDecodeBackend, a.LinearAttnBackend), or(a.LinearAttnPrefillBackend, byDefault)
+	verify := triton
+	if decode == flashinfer {
+		verify = flashinfer
+	}
+	verify = or(a.LinearAttnVerifyBackend, verify)
+	if major == 10 && rel.NoBlackwellFlashInferVerify {
+		verify = triton
+	}
+	kernels := prefillTriton
+	for _, m := range []struct {
+		mode, backend string
+		bit           int
+	}{{"decode", decode, decodeFlashInfer}, {"prefill", prefill, prefillFlashInfer}, {"verify", verify, verifyFlashInfer}} {
+		switch {
+		case m.backend == triton:
+		case m.backend != flashinfer:
+			return 0, fmt.Sprintf("with a linear attention %s backend of %s", m.mode, m.backend)
+		case major != 10 && m.bit != prefillFlashInfer:
+			return 0, fmt.Sprintf("with a linear attention %s backend of flashinfer on compute capability %d", m.mode, major)
+		case major == 10 && state != plan.DtypeBF16:
+			return 0, fmt.Sprintf("with a linear attention %s backend of flashinfer on an fp32 state", m.mode)
+		default:
+			kernels |= m.bit
+		}
+	}
+	if !rel.SplitDeltaNet && !rel.SplitDecodeConv {
+		kernels |= fusedProjection
+	}
+	return kernels, ""
+}
+
 // attention is Qwen3_5AttentionDecoderLayer.self_attention (Q35:888-975): the projection of query, gate, key and value,
-// the two Gemma RMSNorms over the query and key heads, the rotary embedding, the cache write, the generated attention,
+// the Gemma RMSNorms over the query and key heads and the rotary embedding, the cache write, the generated attention,
 // the sigmoid output gate and the output projection.
 func (q *qwen35Forward) attention(i int, kind *model.LayerKind) error {
 	att, qkv, o := nodeOf(kind, model.Op("Attention"), ""), nodeOf(kind, model.Op("GEMM"), "qkv_proj"), nodeOf(kind, model.Op("GEMM"), "o_proj")
@@ -355,10 +413,14 @@ func (q *qwen35Forward) attention(i int, kind *model.LayerKind) error {
 	if _, err := q.linear(i, plan.RoleLinear, &whole, 1, 1); err != nil {
 		return err
 	}
-	for _, h := range [2]int{hq, hkv} {
-		q.stream(i, rowJIT, h*d, h*d*bf16Bytes, h*d*bf16Bytes, normOps, 0)
+	if q.rel.SplitQueryKeyNorm {
+		for _, h := range [2]int{hq, hkv} {
+			q.stream(i, rowJIT, h*d, h*d*bf16Bytes, h*d*bf16Bytes, normOps, 0)
+		}
+		q.stream(i, rowTritonEW, (hq+hkv)*d, (hq+hkv)*d*bf16Bytes+d*fp32Bytes, (hq+hkv)*d*bf16Bytes, streamOps, 0)
+	} else {
+		q.stream(i, rowTritonEW, (2*hq+hkv)*d, (2*hq+hkv)*d*bf16Bytes+d*fp32Bytes, (2*hq+hkv)*d*bf16Bytes, normOps+streamOps, 0) // the gate's half passes through
 	}
-	q.stream(i, rowTritonEW, (hq+hkv)*d, (hq+hkv)*d*bf16Bytes+d*fp32Bytes, (hq+hkv)*d*bf16Bytes, streamOps, 0)
 	kv := 2 * hkv * d
 	q.stream(i, rowJIT, kv, kv*bf16Bytes, kv*q.cache.Bits()/8, 1, 0)
 	call := q.entry(i, plan.RoleAttention, q.attentionRow, plan.PrimitiveShape{Heads: hq, KVHeads: hkv, HeadDim: d, Dtype: q.cache}, false)
