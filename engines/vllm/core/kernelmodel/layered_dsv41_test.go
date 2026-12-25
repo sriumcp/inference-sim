@@ -103,7 +103,7 @@ func TestATrimmedTailCostsWhatItKeeps(t *testing.T) {
 	}
 	// 128 rows cost next to nothing beside 8,192, so the step keeps at least the share of the layers before the cut.
 	if share := last / whole; share < 0.4 || share > 0.7 {
-		t.Errorf("a step trimmed at layer 20 of 43 costs %.2f of the whole", share)
+		t.Errorf("a step trimmed at layer 20 of 40 costs %.2f of the whole", share)
 	}
 }
 
