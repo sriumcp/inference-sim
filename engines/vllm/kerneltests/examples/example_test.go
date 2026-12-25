@@ -147,11 +147,11 @@ func ExampleKernel_Evidence() {
 	// --8<-- [end:evidence]
 
 	// Output:
-	// 128 of 174 values rest on evidence; 39 were assumed
+	// 124 of 174 values rest on evidence; 39 were assumed
 	//   assumed       39
-	//   measured     114
+	//   measured     110
 	//   not_charged    1
-	//   transferred    6
+	//   transferred   10
 	//   vendor_spec   14
 	// the kernel assumed max_cudagraph_capture_size
 	// the kernel assumed all_reduce_message_limit
