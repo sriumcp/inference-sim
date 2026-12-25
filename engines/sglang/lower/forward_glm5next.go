@@ -51,6 +51,8 @@ func lowerGlm5Next(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 		return refuse("with sparse attention other than FlashInfer's over an fp8 cache")
 	case a.MoeRunnerBackend != map[int]string{9: "deep_gemm", 10: "flashinfer_trtllm"}[major] || a2aBackend(a) != "none":
 		return refuse("with moe_runner_backend %s, a2a %s", a.MoeRunnerBackend, a2aBackend(a))
+	case a.EnableLinearReplayssm:
+		return refuse("with ReplaySSM's buffered decode")
 	case p.Graphs.Decode != plan.LaunchGraph || p.Graphs.Other == plan.LaunchGraph:
 		return refuse("with decode graphs %s and prefill graphs %s", p.Graphs.Decode, p.Graphs.Other)
 	}
@@ -58,7 +60,7 @@ func lowerGlm5Next(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 	if major == 9 {
 		sm, list = "sm_90a", []forwardRow{rowFA3} // a prefill short enough attends whole
 	}
-	f := glm5NextForward{V: g.Global.VocabSize, state: plan.DtypeFP32, tracks: !a.DisableRadixCache}
+	f := glm5NextForward{V: g.Global.VocabSize, state: plan.DtypeFP32, tracks: !a.DisableRadixCache, records: a.EnableLinearReplayssmSpec && p.Drafts.Chain > 0}
 	f.deepseekForward = deepseekForward{into: &p.Forward, mode: ownTokens, expertsRow: rowTRTExperts, attentionRow: rowTRTAttention, p: p, tp: tp, attnTP: tp, ep: max(a.EpSize, 1),
 		fp8Row: rowDeepGEMM, stored: g.Global.WeightDType, H: g.Global.HiddenSize, arRow: rowJITAR, cache: plan.DtypeFP8}
 	if major == 9 {
@@ -118,10 +120,11 @@ func lowerGlm5Next(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 // glm5NextForward is the DeepSeek family's layers with Kimi delta attention and hyper-connections.
 type glm5NextForward struct {
 	deepseekForward
-	V      int
-	hc     int        // hyper-connection streams
-	state  plan.Dtype // the recurrent state's
-	tracks bool       // the radix cache keeps recurrent states
+	V       int
+	hc      int        // hyper-connection streams
+	state   plan.Dtype // the recurrent state's
+	tracks  bool       // the radix cache keeps recurrent states
+	records bool       // a verify records its inputs for the commit (--enable-linear-replayssm-spec)
 }
 
 // stream is a streaming kernel over n elements a token, rd bytes read and wr written.
@@ -214,6 +217,9 @@ func (f *glm5NextForward) deltaAttention(i int, kind *model.LayerKind, rec *mode
 	dense((q.N+k.N+v.N+b.N)/f.tp+fa.N+ga.N, f.H)
 	dense((fb.N+gb.N)/f.tp, fb.K) // the batch of two has the work of one product twice as wide
 	core := f.entry(i, plan.RoleGDNCore, rowRecurrent, plan.PrimitiveShape{Heads: hv, KVHeads: hv, HeadDim: d, N: 3 * hv * d, K: rec.ConvKernel, M: prefillTriton, Dtype: f.state}, false)
+	if f.records {
+		core.Shape.M |= verifyRecordsInputs // and the commit replays them into every state at once
+	}
 	if f.tracks {
 		core.Shape.Window = trackEach
 	}

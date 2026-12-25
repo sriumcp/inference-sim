@@ -44,6 +44,10 @@ type MambaBudget struct {
 	SpecDraftTokens    int // 0: no speculation
 	ReplaySpec         bool
 	ReplayCacheLen     int
+	// ReplayRingBytes, when positive, is a request's record under ReplaySpec in place of State's (as PerReqBytes);
+	// ReplayPerSlot is Kimi delta attention's, which every state slot holds (replayssm_ring_memory_charge).
+	ReplayRingBytes int64
+	ReplayPerSlot   bool
 }
 
 // MambaRatio is _calculate_mamba_ratio (kv_cache_configurator.py:3062-3088@297e54fd): the state
@@ -98,10 +102,12 @@ func MambaCacheSize(b MambaBudget) (size int, restGiB float64, err error) {
 	}
 	var ring int64
 	if b.ReplaySpec {
-		ring = b.State.ReplayRingBytesPerReq(b.ReplayCacheLen)
+		if ring = b.ReplayRingBytes; ring <= 0 {
+			ring = b.State.ReplayRingBytesPerReq(b.ReplayCacheLen)
+		}
 	}
 	var fixed int64
-	if b.ReplaySpec { // Gated DeltaNet: fixed request scratch, sized by active requests plus one
+	if b.ReplaySpec && !b.ReplayPerSlot { // Gated DeltaNet: fixed request scratch, sized by active requests plus one
 		fixed = ring * int64(max(1, *b.MaxRunningRequests/b.AttnDPSize)+1)
 		ring = 0
 	}

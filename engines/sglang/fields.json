@@ -20839,7 +20839,8 @@
       "name": "enable_linear_replayssm_spec",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "enable_linear_replayssm_spec"
       },
       "status": "not_modelled",
       "evidence": {

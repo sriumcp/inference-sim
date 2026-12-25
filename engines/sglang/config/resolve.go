@@ -359,7 +359,8 @@ func (r *resolver) run() {
 	// handle_deterministic_inference, handle_nvfp4_prefill_kv_dequant_dtype: no change here.
 	r.handleAttentionBackendCompatibility()
 	r.disablePrefillCudaGraphForDeepseekTrtllmMla()
-	// handle_mamba_backend, handle_int8_mamba_checkpoint, handle_linear_attn_backend,
+	// handle_mamba_backend, handle_int8_mamba_checkpoint: no change here.
+	r.handleReplaySSMSpec()
 	// handle_kv4_compatibility, handle_mxfp8_kv_cache_compatibility: no change here.
 	r.pageSizeDefault()
 	// handle_amd_specifics, handle_nccl_pre_warm: no change here.

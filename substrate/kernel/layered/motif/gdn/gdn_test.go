@@ -279,3 +279,30 @@ func TestTheBlackwellUpdateReadsAStateOnceAndWritesItEachToken(t *testing.T) {
 		t.Error("Hopper's update was priced as Blackwell's")
 	}
 }
+
+// GIVEN verifies of growing width WHEN they keep the state after every token, or record rows for the commit to replay
+// THEN the bytes a further token adds are a whole state in the first case and two orders of magnitude less in the
+// others; reconstructing the outputs from the state reads it once and never writes it, however many rows were recorded.
+func TestARecordingVerifyMovesTheStateOnce(t *testing.T) {
+	const state = 64 * 128 * 128 * 2
+	bytes := func(q, kind, past int64) float64 {
+		w := work(t, KernelSpecVerify, motif.Shape{M: 1, N: q, K: 12288, Batch: 16, Groups: 64, Wide: [3]int64{4, kind, past}, In: "bf16"}, 132)
+		return w[1].HBM
+	}
+	for q := int64(2); q <= 6; q++ {
+		if d := bytes(q, KeepStates, 0) - bytes(q-1, KeepStates, 0); d < state {
+			t.Errorf("width %d: a kept state adds %v bytes, less than the state's %d", q, d, state)
+		}
+		for _, kind := range []int64{RecordInputs, RecordUpdates} {
+			if d := bytes(q, kind, 0) - bytes(q-1, kind, 0); d <= 0 || d > state/20 {
+				t.Errorf("width %d, record %d: a token adds %v bytes against a state of %d", q, kind, d, state)
+			}
+			if b := bytes(q, kind, 0); b < state || b > 1.5*state {
+				t.Errorf("width %d, record %d: %v bytes, want about one state of %d", q, kind, b, state)
+			}
+		}
+	}
+	if bytes(4, RecordUpdates, 6) <= bytes(4, RecordUpdates, 0) {
+		t.Error("rows recorded before the step cost nothing to replay")
+	}
+}

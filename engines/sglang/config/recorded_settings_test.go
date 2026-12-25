@@ -76,3 +76,26 @@ func TestTheWindowPoolShareIsAFraction(t *testing.T) {
 		t.Errorf("the refusal names %s", f)
 	}
 }
+
+// The recorded recurrent state resolves to an fp32 checkpoint when none is named, keeps a named one, and is refused with
+// what SGLang refuses beside it.
+func TestTheRecordedRecurrentStateResolvesAsSGLangDoes(t *testing.T) {
+	on := map[string]any{"enable_linear_replayssm_spec": true}
+	for named, want := range map[string]string{"": "float32", "bfloat16": "bfloat16"} {
+		in := caseInput(t, "qwen35-bf16-h100-tp4", on, nil)
+		if named != "" {
+			in.Args["mamba_ssm_dtype"] = named
+		}
+		got, err := Resolve(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := got.Args.MambaSsmDtype; d == nil || *d != want {
+			t.Errorf("named %q: resolved to %v, want %s", named, d, want)
+		}
+	}
+	on["disaggregation_mode"] = "prefill"
+	if _, err := Resolve(caseInput(t, "qwen35-bf16-h100-tp4", on, nil)); err == nil || !strings.Contains(err.Error(), "enable-linear-replayssm-spec") {
+		t.Errorf("on a prefill node: %v", err)
+	}
+}

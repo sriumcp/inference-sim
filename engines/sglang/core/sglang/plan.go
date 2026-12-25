@@ -296,6 +296,10 @@ type MambaPoolInput struct {
 	// SpecDraftTokens is speculative_num_draft_tokens, zero without speculation: each slot of the pool
 	// then holds a state per draft token, which the budget reserves (kv_cache_configurator.py:3229-3411).
 	SpecDraftTokens int
+	// ReplayRingBytes is what a request records under --enable-linear-replayssm-spec in place of those states, zero
+	// without it; ReplayPerSlot is whether every slot holds one (Kimi delta attention) or a running request.
+	ReplayRingBytes int64
+	ReplayPerSlot   bool
 }
 
 // PoolPlan sizes the pools as SGLang's KV cache configurator does from the memory the kernel's
@@ -399,7 +403,8 @@ func hybridPoolPlan(k kernel.Kernel, in PoolInput, m MambaPoolInput, budget int6
 	size, restGiB, err := cache.MambaCacheSize(cache.MambaBudget{TotalRestGiB: float64(budget) / gib, PerReqBytes: perReq,
 		MaxRunningRequests: in.MaxRunningRequests, MaxMambaCacheSize: m.MaxMambaCacheSize, AttnDPSize: in.AttnDPSize,
 		FullMemoryRatio: m.FullMemoryRatio, Strategy: m.Strategy, DisableOverlap: m.DisableOverlap,
-		SpecDraftTokens: m.SpecDraftTokens, DisableRadixCache: m.DisableRadixCache})
+		SpecDraftTokens: m.SpecDraftTokens, DisableRadixCache: m.DisableRadixCache,
+		ReplaySpec: m.ReplayRingBytes > 0, ReplayRingBytes: m.ReplayRingBytes, ReplayPerSlot: m.ReplayPerSlot})
 	if err != nil {
 		return Runtime{}, err
 	}

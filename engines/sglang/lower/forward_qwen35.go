@@ -34,8 +34,11 @@ const (
 	prefillTriton = 1   // op/forward/gdn PrefillTriton
 	trackEach     = 1   // op/forward/gdn TrackEach
 	commitIndexed = 1   // op/forward/mamba2 CommitIndexed
+	// op/forward/mamba2 CommitFoldsRecord
+	commitFoldsRecord = 2
 	// op/forward/gdn's bits beside PrefillTriton
 	decodeFlashInfer, prefillFlashInfer, verifyFlashInfer, fusedProjection = 2, 4, 8, 16
+	verifyRecordsInputs, verifyRecordsUpdates                              = 32, 64
 	perSFUTenth                                                            = 1 // a gdn_stream entry's special-function operations per element, in tenths
 	normOps                                                                = 5 // a Gemma RMSNorm's CUDA-core operations per element (square, sum, scale, weight, add)
 	streamOps                                                              = 4 // a rope's, a gate's or an activation's
@@ -82,8 +85,8 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 		return refuse("beyond tensor parallelism (pp %d, cp %d, ep %d, attention dp %t)", a.PpSize, a.AttnCpSize, a.EpSize, par.AttnDPEnabled)
 	case a.SpeculativeAlgorithm != nil && !chainDrafts(a, g, p):
 		return refuse("under speculative decoding %s (the MTP drafter is lowered for an EAGLE/NEXTN chain at top-k 1 on the checkpoint's own speculator only)", *a.SpeculativeAlgorithm)
-	case a.EnableLinearReplayssm || a.EnableLinearReplayssmSpec:
-		return refuse("with ReplaySSM")
+	case a.EnableLinearReplayssm:
+		return refuse("with ReplaySSM's buffered decode")
 	case a.AttentionBackend == nil || *a.AttentionBackend != attentionOf[major]:
 		return refuse("on an attention backend other than %s", attentionOf[major])
 	case major == 10 && a.MoeRunnerBackend != "flashinfer_trtllm" || major == 9 && a.MoeRunnerBackend != "auto" && a.MoeRunnerBackend != "triton" || a2aBackend(a) != "none":
@@ -121,6 +124,9 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 	var why string
 	if q.kernels, why = deltaNetKernels(a, major, q.state, rel); why != "" {
 		return refuse("%s", why)
+	}
+	if q.replays = a.EnableLinearReplayssmSpec && p.Drafts.Chain > 0; q.replays {
+		q.kernels |= verifyRecordsUpdates
 	}
 	if b := a.FlashinferAllreduceFusionBackend; b != nil && *b == "auto" && tp > 1 && !rel.NoGemmaFusion {
 		q.arRow = rowARFusion
@@ -205,6 +211,7 @@ type qwen35Forward struct {
 	state                    plan.Dtype // the recurrent state's (mamba_ssm_dtype)
 	tracks                   bool       // the radix cache keeps recurrent states
 	kernels                  int        // the delta net's (op/forward/gdn PrefillTriton and the bits beside it)
+	replays                  bool       // a verify records its updates for the commit (--enable-linear-replayssm-spec)
 	arRow                    forwardRow
 	rel                      config.Release // the release whose layers run
 	fp8Row                   forwardRow     // the block-FP8 linears'
@@ -272,7 +279,11 @@ func (q *qwen35Forward) commit(last int, stack []string, kinds map[string]*model
 	if rec != nil {
 		c := q.entry(last, plan.RoleMamba2Commit, rowRecurrent, plan.PrimitiveShape{Experts: layers, Heads: rec.NumHeads / q.tp, HeadDim: gdnHeadDim, M: gdnHeadDim,
 			N: rec.IntermediateSize / q.tp, K: rec.ConvKernel, Dtype: q.state}, false)
-		if q.rel.IndexedStateCommit {
+		switch {
+		case q.replays && q.state == plan.DtypeFP32:
+			c.Shape.Window = commitFoldsRecord
+		case q.replays: // folded at every commit, one launch over the layers
+		case q.rel.IndexedStateCommit:
 			c.Shape.Window = commitIndexed
 		}
 	}

@@ -26,3 +26,7 @@ func VerifiesOf(s *op.Shape) (n, w int64, listed int) {
 	}
 	return n, w, listed
 }
+
+// ReplayRing is the committed and drafted rows SGLang's record of a request holds under --enable-linear-replayssm-spec
+// (--linear-replayssm-cache-len's default, arg_groups/fields/exec_.py:703@c4af57ff).
+const ReplayRing int64 = 16
