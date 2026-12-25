@@ -395,7 +395,7 @@ def test_a_separate_drafter_reads_the_asked_states_and_only_the_past(tmp_path):
     states = [run.kept[i] for i in (1, 2, 3)]
 
     def drafts(ids, states):
-        step = eagle3.steps(eagle3.Drafter(drafter, exact=True), None, states, ids)
+        step = eagle3.steps(d := eagle3.Drafter(drafter, exact=True), eagle3.own_table(d, ids), states)
         return [step(draft_curve.ahead(ids, d - 1), d) for d in range(1, 5)]
     whole = drafts(ids, states)
     for s in (3, 9, 15):

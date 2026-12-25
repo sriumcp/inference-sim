@@ -68,9 +68,13 @@ class Drafter:
         return out, out if self.config.get('norm_output') else x
 
 
-def steps(drafter, embed, states, ids):
-    """step(tokens, depth) for draft_curve.replay. embed: the model's embedding table, used if the drafter has none of its own."""
-    table = Table(drafter.source, 'embed_tokens.weight', ids) if 'embed_tokens.weight' in drafter.source.where else embed
+def own_table(drafter, ids):
+    """The drafter's own embedding table, or None if it reads the model's."""
+    return Table(drafter.source, 'embed_tokens.weight', ids) if 'embed_tokens.weight' in drafter.source.where else None
+
+
+def steps(drafter, table, states):
+    """step(tokens, depth) for draft_curve.replay. table: the embedding table the drafter reads (own_table)."""
     joined = drafter.read_states(states)
     memory = dict(state=torch.cat([torch.zeros_like(joined[:, :1]), joined[:, :-1]], 1))  # the state before the token it reads
 

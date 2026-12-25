@@ -127,7 +127,8 @@ class Pass(expert_use.Pass):
         """The hyper-connection around one half of a layer: a weighted sum of the streams goes in, and what comes out is mixed back."""
         n, eps = self.streams, self.config.hc_eps
         scale, base = w[f'hc_{part}_scale'], w[f'hc_{part}_base']
-        m = unit(x.flatten(2), self.config.rms_norm_eps) @ w[f'hc_{part}_fn'].T
+        few = [slice(i, i + AT_ONCE) for i in range(0, len(x), AT_ONCE)]  # the streams of all texts take gigabytes, so x is changed in place
+        m = torch.cat([unit(x[t].flatten(2), self.config.rms_norm_eps) @ w[f'hc_{part}_fn'].T for t in few])
         before = torch.sigmoid(m[..., :n] * scale[0] + base[:n]) + eps
         after = 2 * torch.sigmoid(m[..., n:2 * n] * scale[1] + base[n:2 * n])
         k = (m[..., 2 * n:] * scale[2] + base[2 * n:]).unflatten(-1, (n, n)).softmax(-1) + eps
@@ -135,8 +136,10 @@ class Pass(expert_use.Pass):
         for _ in range(self.source.settings['hc_sinkhorn_iters'] - 1):
             k = k / (k.sum(-1, keepdim=True) + eps)
             k = k / (k.sum(-2, keepdim=True) + eps)
-        y = inner(unit((before[..., None] * x).sum(2), self.config.rms_norm_eps) * w[f'{part}_norm.weight'].float())
-        return after[..., None] * y[..., None, :] + torch.einsum('bsjk,bsjd->bskd', k, x)
+        y = inner(unit(torch.cat([(before[t][..., None] * x[t]).sum(2) for t in few]), self.config.rms_norm_eps) * w[f'{part}_norm.weight'].float())
+        for t in few:
+            x[t] = after[t][..., None] * y[t][..., None, :] + torch.einsum('bsjk,bsjd->bskd', k[t], x[t])
+        return x
 
     def apply(self, index, prefix, w, x, tokens, ratio, positions, pasts=None, mask=None):
         parts = {k[len('attn.'):]: v for k, v in w.items() if k.startswith('attn.')}

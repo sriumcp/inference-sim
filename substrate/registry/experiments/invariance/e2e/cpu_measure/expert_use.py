@@ -426,16 +426,21 @@ def measure(source, ids, start, accept_rate=False, shares=None, half_precision=T
         track['median_loss'] = float(-chance.median())
     if accept_rate:
         def separate(name):  # read only now: its score table is as large as the model's
-            d = eagle3.Drafter(drafters[name])
-            return eagle3.steps(d, run.embedding(), [torch.load(z) if isinstance(z, str) else z for z in (run.kept[i] for i in reads[name])], ids), unembed if d.unembed is None else d.unembed
+            d, states, parts, size = eagle3.Drafter(drafters[name]), [torch.load(z) if isinstance(z, str) else z for z in (run.kept[i] for i in reads[name])], [], 5
+            table = eagle3.own_table(d, ids) or run.embedding()
+            for i in range(0, run.texts, size):  # the keys of all draft steps of all texts would not fit in memory
+                t = slice(i, i + size)
+                step = eagle3.steps(d, table, [z[t] for z in states])
+                parts.append(draft_curve.replay(step, final[t], unembed, ids[t], start[t], draft_unembed=d.unembed))
+            weight = [sum(run.length - s for s in start[i:i + size]) for i in range(0, run.texts, size)]
+            share = np.average([o['share_of_text_the_model_would_write'] for _, _, o in parts], weights=weight)
+            return *[np.concatenate(z) for z in list(zip(*parts))[:2]], dict(median_loss=tracks[0]['median_loss'], share_of_text_the_model_would_write=float(share))
         result['accept_rate'], ways = {}, {n: lambda n=n: separate(n) for n in drafters}
         if run.has_draft_layer():
-            ways['built-in'] = lambda: (run.draft_steps(final), unembed)
+            ways['built-in'] = lambda: draft_curve.replay(run.draft_steps(final), final, unembed, ids, start)
         assert ways, 'the model has no draft layer of its own and no drafter was given'
         for name, way in ways.items():
-            step, scores = way()
-            greedy, sampled, own = draft_curve.replay(step, final, unembed, ids, start, draft_unembed=scores)
-            del step, scores
+            greedy, sampled, own = way()
             result['accept_rate'][name] = draft_curve.summary(greedy, sampled, own, start)
             report(name, None)
             if save:

@@ -71,11 +71,7 @@ mimo-v2.5: expert use is not measured, so every expert is taken as equally likel
 minimax-m2.7: expert use is not measured, so every expert is taken as equally likely
 minimax-m3: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
 minimax-m3-mxfp8: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
-minimax-m3-mxfp8: accept rate with minimax-m3-eagle3 is not measured, so a run borrows one and records it, or states its own
-minimax-m3-mxfp8: accept rate with minimax-m3-eagle3-gqa is not measured, so a run borrows one and records it, or states its own
 minimax-m3-nvfp4: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
-minimax-m3-nvfp4: accept rate with minimax-m3-eagle3 is not measured, so a run borrows one and records it, or states its own
-minimax-m3-nvfp4: accept rate with minimax-m3-eagle3-gqa is not measured, so a run borrows one and records it, or states its own
 minimax-m3.1-flash: expert use is not measured, so every expert is taken as equally likely
 mistral-large-3-675b-instruct-2512: expert use is not measured, so every expert is taken as equally likely
 mistral-large-3-675b-instruct-2512-nvfp4: expert use is not measured, so every expert is taken as equally likely
@@ -105,9 +101,6 @@ nemotron-3.5-lightning-30b-a3b-nvfp4: expert use is not measured, so every exper
 nemotron-3.5-lightning-30b-a3b-nvfp4: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
 qwen3-30b-a3b: expert use is not measured, so every expert is taken as equally likely
 qwen3-coder-480b-a35b-instruct: expert use is not measured, so every expert is taken as equally likely
-qwen3.5-397b-a17b: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
-qwen3.5-397b-a17b-fp8: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
-qwen3.5-397b-a17b-nvfp4-v2: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
 qwen3.6-35b-a3b: expert use is not measured, so every expert is taken as equally likely
 qwen3.6-35b-a3b: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
 qwen3.8-27b: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
