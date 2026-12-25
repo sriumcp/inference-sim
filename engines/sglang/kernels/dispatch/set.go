@@ -40,6 +40,8 @@ var (
 	RowFIAttention = rules.RowKey{Library: "flashinfer", Variant: "attention[jit]"}
 	// RowTileLang is the hyper-connections' kernels (kernels/ops/layernorm/mhc.py); every problem on it names its kernel.
 	RowTileLang = rules.RowKey{Library: "sglang", Variant: "mhc.tilelang[jit]"}
+	// RowFlashMLA is FlashMLA on compute capability 9 (dsa_prefill_backend flashmla_sparse); every problem names its kernel.
+	RowFlashMLA = rules.RowKey{Library: "sgl-flash-mla", Variant: "flash_mla"}
 	RowSampling = rules.RowKey{Library: "flashinfer", Variant: "sampling[jit]"}
 )
 
@@ -195,6 +197,7 @@ func Set(nccl rules.Rule) rules.Set {
 			dispatch.ProblemCopy:        rules.Fixed(motifs.KernelH2D),
 		}),
 		RowTileLang: tagged(rules.Fixed(motifs.KernelStream)),
+		RowFlashMLA: tagged(rules.Fixed(motifs.KernelStream)),
 		RowSampling: byKind("sampling[jit]", map[dispatch.ProblemKind]rules.Rule{
 			dispatch.ProblemReduction: rules.Fixed(sampling.KernelTopKTopP),
 		}),

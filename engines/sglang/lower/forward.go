@@ -39,6 +39,7 @@ var (
 	rowSumReduce   = forwardRow{plan.PrimMoEGroupedGEMM, "sglang-kernel", "moe_sum_reduce"}
 	rowTritonMoE   = forwardRow{plan.PrimMoEGroupedGEMM, "sglang", "triton.moe[jit]"}
 	rowFIAttention = forwardRow{plan.PrimAttentionDecode, "flashinfer", "attention[jit]"}
+	rowFlashMLA    = forwardRow{plan.PrimAttentionDecode, "sgl-flash-mla", "flash_mla"}
 	rowGather      = forwardRow{plan.PrimAllGather, "nccl", "ncclDevKernel"}
 )
 
@@ -52,6 +53,7 @@ var (
 //     runs the absorbed path alone, mla_attention_qv);
 //   - the Marlin experts: the JIT moe_wna16_marlin_gemm (fused_marlin_moe.py:23,332-426);
 //   - FlashInfer's CUTLASS fused MoE: SGLang's JIT build of it (moe_runner/flashinfer_cutlass.py);
+//   - FlashMLA: SGLang's build of it (sgl-kernel/cmake/flashmla.cmake);
 //   - the host's actions outside any launch: SGLang's engine-host row.
 func LayeredAliases() map[[2]string][2]string {
 	jit := [2]string{rowJIT.lib, rowJIT.variant}
@@ -62,6 +64,7 @@ func LayeredAliases() map[[2]string][2]string {
 		{"deep_gemm", "fp8_gemm_nt[jit]"}:                          {rowDeepGEMM.lib, rowDeepGEMM.variant},
 		{"vllm-csrc", "_C.per_token_group_fp8_quant"}:              jit,
 		{"vllm-csrc", "_C_stable_libtorch[other]"}:                 jit, // sgl_kernel fast_topk (nsa_backend.py topk_transform)
+		{"flashmla", "flash_mla_with_kvcache"}:                     {rowFlashMLA.lib, rowFlashMLA.variant},
 		{"vllm-csrc", "triton.moe[jit]"}:                           {rowTritonMoE.lib, rowTritonMoE.variant},
 		{"vllm", "engine-host"}:                                    {"sglang", "engine-host"},
 		{"vllm-csrc", "_C.custom_all_reduce"}:                      jit,
