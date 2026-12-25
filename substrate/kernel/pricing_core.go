@@ -239,8 +239,16 @@ func (l *Layered) VerifiedDrafts(b kernel.Batch) []int {
 // slice (today's is shared by every clone and must not be appended to).
 func (l *Layered) Provenance() []kernel.CoefficientOrigin {
 	base, th := l.Kernel.Provenance(), l.core.Origins()
-	out := make([]kernel.CoefficientOrigin, 0, len(base)+len(th))
-	return append(append(out, base...), th...)
+	out := append(make([]kernel.CoefficientOrigin, 0, len(base)+len(th)), base...)
+	if l.evenByDefault {
+		for i := range out {
+			if out[i].Set == KernelAssumptionSet && out[i].Name == routingImbalance {
+				out[i].Scope = "balls-in-bins expectation: no routing resolution was supplied: the busiest expert-parallel rank is " +
+					"priced by the expected maximum of independent routing of a step's tokens x top-k over the ranks: assumed, not measured"
+			}
+		}
+	}
+	return append(out, th...)
 }
 
 var _ kernel.Kernel = (*Layered)(nil)
@@ -252,7 +260,7 @@ var _ kernel.Kernel = (*Layered)(nil)
 // second model of it. 0 (evenly loaded) without expert parallelism or routed experts. It reads
 // the step and never draws (INV-6).
 func (k *Kernel) expertRankRows(b kernel.Batch) int {
-	if k.layout.ExpertWidth <= 1 || (k.routing == nil && !k.ballsInBins) {
+	if k.layout.ExpertWidth <= 1 || (k.routing == nil && !k.ballsInBins && !k.evenByDefault) {
 		return 0
 	}
 	for i := range k.plan.Layers {
@@ -263,6 +271,9 @@ func (k *Kernel) expertRankRows(b kernel.Batch) int {
 		s := k.shapeOf(b)
 		routed := s.tokensF * s.funnel
 		tok, _ := k.routingAt(&s, routed, l.TopK)
+		if k.evenByDefault {
+			tok = ballsInBins(int(routed+0.5)*l.TopK, k.layout.ExpertWidth)
+		}
 		if k.routing == nil {
 			tok = spreadBusiest(tok, k.geom(l).total, l.TopK, k.layout.ExpertWidth, l.RoutingSpread)
 		}
