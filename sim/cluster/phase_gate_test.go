@@ -2,11 +2,13 @@ package cluster
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/trace"
 
 	"github.com/inference-sim/inference-sim/sim"
+	"github.com/inference-sim/inference-sim/sim/internal/testutil"
 	"github.com/inference-sim/inference-sim/sim/workload"
 )
 
@@ -33,32 +35,24 @@ func phasedRequests(n, m, prompt, out int) []*sim.Request {
 
 func phasedCluster(t *testing.T, reqs []*sim.Request, phases []trace.Phase, horizon int64) *ClusterSimulator {
 	t.Helper()
-	gate, initial, err := workload.NewPhaseGate(phases, reqs)
-	if err != nil {
-		t.Fatal(err)
-	}
 	cfg := newTestDeploymentConfig(1)
 	if horizon > 0 {
 		cfg.Horizon = horizon
 		editEngine(&cfg, func(c *simConfig) { c.Horizon = horizon })
 	}
+	return phasedClusterWithConfig(t, reqs, phases, cfg)
+}
+
+func phasedClusterWithConfig(t *testing.T, reqs []*sim.Request, phases []trace.Phase, cfg DeploymentConfig) *ClusterSimulator {
+	t.Helper()
+	gate, initial, err := workload.NewPhaseGate(phases, reqs)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cs := newTestCluster(cfg, NewSliceRequestSource(initial), nil)
 	cs.SetGate(gate)
 	mustRun(t, cs)
 	return cs
-}
-
-// clientEnd is when the client has request id's whole response: its arrival plus the E2E its
-// Result row states (the benchmark client's latency, which stops at the stream's last chunk,
-// before the server's completion overhead: cmd/result_rows.go fillCompleted).
-func clientEnd(cs *ClusterSimulator, id string) int64 {
-	m := cs.AggregatedMetrics()
-	for _, rm := range m.RequestRows() {
-		if rm.ID == id {
-			return cs.RequestFacts()[id].ArrivalUs + int64(rm.ClientLatencyTicks(m.RequestE2Es[id]))
-		}
-	}
-	panic("no row for " + id)
 }
 
 // GIVEN a warm-up phase and a measured phase with an offset WHEN the warm-up's last stream ends
@@ -72,7 +66,15 @@ func TestPhaseGate_MeasuredPhaseStartsAfterWarmupDrainsWithCacheCarried(t *testi
 	if tally.ByFate[sim.FateCompleted] != 4 || tally.Created != 4 {
 		t.Fatalf("tally = %+v, want 4 created and completed", tally)
 	}
-	lastWarmEnd := max(clientEnd(cs, "warm_0"), clientEnd(cs, "warm_1"))
+	m := cs.AggregatedMetrics()
+	var lastWarmEnd int64
+	for _, id := range []string{"warm_0", "warm_1"} {
+		end, ok := m.ClientCompletionTime(id)
+		if !ok {
+			t.Fatalf("%s has no client completion", id)
+		}
+		lastWarmEnd = max(lastWarmEnd, end)
+	}
 	for _, id := range []string{"meas_0", "meas_1"} {
 		f := cs.RequestFacts()[id]
 		if f.ArrivalUs != lastWarmEnd+1000 {
@@ -80,7 +82,7 @@ func TestPhaseGate_MeasuredPhaseStartsAfterWarmupDrainsWithCacheCarried(t *testi
 		}
 	}
 	hits := 0
-	for _, rm := range cs.AggregatedMetrics().RequestRows() {
+	for _, rm := range m.RequestRows() {
 		if rm.ID[:4] == "meas" {
 			hits += int(rm.CacheHits.Device)
 		}
@@ -90,49 +92,50 @@ func TestPhaseGate_MeasuredPhaseStartsAfterWarmupDrainsWithCacheCarried(t *testi
 	}
 }
 
-// GIVEN a phase with concurrency c WHEN it runs THEN, counting a request in flight from its send
-// to its last token (a benchmark client's worker, vllm/benchmarks/serve.py L1070-L1082
-// @3b3ffc97), at most c are in flight at any instant and exactly c are reached; and every
-// request after the first c is sent at the instant another one's stream ended, so the worker
-// is never idle (the client does not wait for the server's completion overhead).
+// Each worker sends again as soon as its response stream ends (#3169). A peak count
+// alone would also pass if every worker waited through the server's completion overhead.
 func TestPhaseGate_ConcurrencyLimitsTheRequestsInFlight(t *testing.T) {
-	for _, c := range []int{1, 2, 3} {
-		phases := []trace.Phase{{Name: "warmup"}, {Name: "measured", Concurrency: c}}
-		cs := phasedCluster(t, phasedRequests(1, 7, 128, 16), phases, 0)
-		type span struct{ from, to int64 }
-		var spans []span
-		ends := map[int64]int{}
-		for i := 0; i < 7; i++ {
-			id := fmt.Sprintf("meas_%d", i)
-			if f, ok := cs.Fates().Fate(id); !ok || f.Fate != sim.FateCompleted {
-				t.Fatalf("c=%d: %s did not complete", c, id)
-			}
-			sp := span{cs.RequestFacts()[id].ArrivalUs, clientEnd(cs, id)}
-			spans = append(spans, sp)
-			ends[sp.to]++
-		}
-		maxIn := 0
-		for _, s := range spans {
-			n := 0
-			for _, o := range spans {
-				if o.from <= s.from && s.from < o.to {
-					n++
+	for _, tc := range []struct {
+		name string
+		cfg  func() DeploymentConfig
+	}{
+		{"colocated", func() DeploymentConfig { return newTestDeploymentConfig(1) }},
+		{"pd", func() DeploymentConfig { return newTestDisaggDeploymentConfig(2, 1, 1) }},
+	} {
+		for _, limit := range []int{1, 2, 3} {
+			t.Run(fmt.Sprintf("%s/c=%d", tc.name, limit), func(t *testing.T) {
+				phases := []trace.Phase{{Name: "warmup"}, {Name: "measured", Concurrency: limit}}
+				reqs := phasedRequests(1, 3*limit, 128, 16)
+				// The second measured request can finish before the first.
+				reqs[2].OutputTokens = reqs[2].OutputTokens[:8]
+				cs := phasedClusterWithConfig(t, reqs, phases, tc.cfg())
+				m := cs.AggregatedMetrics()
+				start, ok := m.ClientCompletionTime("warm_0")
+				if !ok {
+					t.Fatal("warm-up did not complete")
 				}
-			}
-			maxIn = max(maxIn, n)
-		}
-		if maxIn != c {
-			t.Errorf("c=%d: at most %d measured requests were in flight at once, want exactly %d", c, maxIn, c)
-		}
-		start := spans[0].from
-		for i, s := range spans {
-			if s.from == start {
-				continue
-			}
-			if ends[s.from] == 0 {
-				t.Errorf("c=%d: meas_%d sent at %d, when no stream ended", c, i, s.from)
-			}
-			ends[s.from]--
+				var arrivals, ends []int64
+				for _, req := range reqs[1:] {
+					end, ok := m.ClientCompletionTime(req.ID)
+					if !ok {
+						t.Fatalf("%s did not complete", req.ID)
+					}
+					fate, ok := cs.Fates().Fate(req.ID)
+					if !ok || fate.Fate != sim.FateCompleted || fate.At != end+testutil.DefaultFakePostDecodeOverheadTicks {
+						t.Errorf("%s fate %v must include completion overhead after client end %d", req.ID, fate, end)
+					}
+					arrivals = append(arrivals, cs.RequestFacts()[req.ID].ArrivalUs)
+					ends = append(ends, end)
+				}
+				// Once all slots are filled, the nth stream ending must coincide
+				// with the nth replacement, including ties.
+				slices.Sort(arrivals)
+				slices.Sort(ends)
+				want := append(slices.Repeat([]int64{start}, limit), ends[:len(ends)-limit]...)
+				if !slices.Equal(arrivals, want) {
+					t.Errorf("arrivals %v, want %v as client slots open", arrivals, want)
+				}
+			})
 		}
 	}
 }

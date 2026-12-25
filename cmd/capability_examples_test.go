@@ -11,6 +11,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -202,6 +203,36 @@ func TestCapabilityExample_CPUTierKeepsEvictedPrefixes(t *testing.T) {
 	}
 }
 
+// Two TP4 engines fill the first eight-GPU node. With four GPUs per node the same
+// engines run on separate nodes, so their overlapping stores use separate links (#2996).
+func TestCapabilityExample_ColocatedCPUTierLinksFollowPlacement(t *testing.T) {
+	t.Parallel()
+	const scenario = "cpu-tier.yaml"
+	const link = "link_peak_concurrent_transfers_tier-cpu_dram-to-node-"
+	for _, tc := range []struct {
+		name, dir string
+		want      map[string]float64
+	}{
+		{"same node", capExamplesDir, map[string]float64{link + "0": 2}},
+		{"different nodes", exampleVariant(t, scenario, "gpus_per_node: 8", "gpus_per_node: 4"),
+			map[string]float64{link + "0": 1, link + "1": 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			trace := filepath.Join(t.TempDir(), "spill")
+			common := []string{"--scenario", scenario, "--num-instances", "2", "--horizon", "25000000"}
+			for _, args := range [][]string{
+				{"run", "--workload-spec", filepath.Join(capExamplesDir, "spill-workload.yaml"), "--trace-output", trace},
+				{"replay", "--trace-header", trace + ".yaml", "--trace-data", trace + ".csv"},
+			} {
+				d := capExampleRun(t, tc.dir, append(args, common...)...)
+				if got := tierLinks(t, d.stdout); !maps.Equal(got, tc.want) {
+					t.Errorf("%s: CPU tier peaks %v, want %v", args[0], got, tc.want)
+				}
+			}
+		})
+	}
+}
+
 // Prefill/decode with pools of unequal width: four TP4 prefill engines and one TP8 decode engine.
 // Every request is disaggregated and handed off once, the decode engine is priced for its own
 // layout (a TP8 decode steps faster than a TP4 one on the same model), and the handoff is
@@ -317,8 +348,8 @@ func TestCapabilityExample_SessionAffinityPinsASessionToItsEndpoint(t *testing.T
 	}
 }
 
-// Drain-gated phases: the measured phase starts when every warm-up request has its fate, not at a
-// clock time, and the measured window holds the measured requests alone.
+// The measured phase starts as soon as the last warm-up stream ends. The measured
+// window holds the measured requests alone.
 func TestCapabilityExample_PhasesStartWhenThePreviousPhaseHasDrained(t *testing.T) {
 	t.Parallel()
 	d := capExampleRun(t, capExamplesDir, "run", "--scenario", "cpu-tier.yaml", "--num-instances", "1",
@@ -340,8 +371,8 @@ func TestCapabilityExample_PhasesStartWhenThePreviousPhaseHasDrained(t *testing.
 	if counts["warmup"] != 12 || counts["measured"] != 24 {
 		t.Fatalf("rows per phase %v, want 12 warmup and 24 measured", counts)
 	}
-	if measuredStart < warmDone {
-		t.Errorf("the first measured request arrived at %.0f us, before the last warm-up request ended at %.0f us", measuredStart, warmDone)
+	if measuredStart != warmDone {
+		t.Errorf("the first measured request arrived at %.0f us, want the last warm-up chunk at %.0f us", measuredStart, warmDone)
 	}
 	if got := d.num("window.requests"); got != 24 {
 		t.Errorf("the measured window holds %v requests, want the 24 measured ones", got)

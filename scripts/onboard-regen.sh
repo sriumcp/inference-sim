@@ -8,7 +8,8 @@
 #   scripts/onboard-regen.sh --linux     first record the Linux-only tables on CI (below), then as above
 #
 # BASE (default origin/main) is the ref the ratchet check compares against. ORACLE_TABLES (default
-# every table) is what --linux asks the oracle-regen workflow for, comma-separated.
+# every table) is what --linux asks the oracle-regen workflow for, comma-separated; ORACLE_RUN=<id>
+# makes --linux resume on that run of HEAD instead of dispatching another.
 #
 # The regenerations run in dependency order: the embedded snapshot first (every later step reads
 # the catalog through it), then the attention-backend domain, the agreement causes, the support
@@ -20,7 +21,8 @@
 # adds a shape or a config the domain does not hold) and the blocksize table
 # (engines/vllm/core/vllm/blocksize_table.json.gz, with oracle/blocksize/TABLE.tsv.gz). Agreement
 # enrolment (gen_cases.py and record.py under engines/*/oracle/agreement) needs the engine checkout
-# too. When a gate that reads one of them fails, the script says so. --linux records them: it needs
+# too; it records only the new model's cases (about 90 for vLLM, 55 for SGLang), reusing every other
+# verdict (record.py --reuse). When a gate that reads one of them fails, the script says so. --linux records them: it needs
 # the branch pushed at HEAD with a clean tree, dispatches .github/workflows/oracle-regen.yml on it
 # (gh), waits, and unpacks the artifacts into the tree, before the local regenerations that read them
 # (the agreement causes read the verdicts). Review the diff and commit it. It needs write access to
@@ -110,24 +112,54 @@ linux_ready() {
 
 # linux_record: dispatch oracle-regen on the pushed HEAD, wait for it, unpack what it recorded.
 linux_record() {
-	local branch head start id="" tmp
+	local branch head start id="${ORACLE_RUN:-}" tmp
 	branch=$(git rev-parse --abbrev-ref HEAD)
 	head=$(git rev-parse HEAD)
-	start=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-	gh workflow run oracle-regen.yml -R "$repo" --ref "$branch" -f tables="$tables" -f sha="$head" || return 1
-	for _ in $(seq 1 36); do
-		id=$(gh run list -R "$repo" --workflow oracle-regen.yml --branch "$branch" --event workflow_dispatch -L 10 \
-			--json databaseId,headSha,createdAt \
-			--jq "[.[] | select(.headSha == \"$head\" and .createdAt >= \"$start\")][0].databaseId // empty")
-		[ -n "$id" ] && break
-		sleep 5
+	if [ -n "$id" ]; then
+		# Resume on a run already dispatched (a wait cut short), rather than record again; it must be
+		# of this HEAD, or what it unpacks would not describe the tree.
+		local of
+		of=$(gh run view -R "$repo" "$id" --json headSha,workflowName --jq '"\(.workflowName) \(.headSha)"') || return 1
+		[ "$of" = "oracle-regen $head" ] || {
+			echo "onboard-regen --linux: run $id is \"$of\", not oracle-regen of HEAD $head" >&2
+			return 1
+		}
+	else
+		start=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+		gh workflow run oracle-regen.yml -R "$repo" --ref "$branch" -f tables="$tables" -f sha="$head" || return 1
+		for _ in $(seq 1 36); do
+			id=$(gh run list -R "$repo" --workflow oracle-regen.yml --branch "$branch" --event workflow_dispatch -L 10 \
+				--json databaseId,headSha,createdAt \
+				--jq "[.[] | select(.headSha == \"$head\" and .createdAt >= \"$start\")][0].databaseId // empty") || id=""
+			[ -n "$id" ] && break
+			sleep 5
+		done
+		[ -n "$id" ] || {
+			echo "onboard-regen --linux: the dispatched run did not appear" >&2
+			return 1
+		}
+	fi
+	echo "onboard-regen --linux: waiting for run $id (ORACLE_RUN=$id resumes this wait)"
+	# Poll rather than gh run watch: the run takes up to three hours, and one transient API error
+	# (an HTTP 5xx) must not end the wait. Ten failed polls in a row do.
+	local status="" conclusion="" misses=0 r
+	while [ "$status" != completed ]; do
+		sleep 30
+		if r=$(gh run view -R "$repo" "$id" --json status,conclusion --jq '"\(.status) \(.conclusion)"' 2>/dev/null); then
+			misses=0
+			read -r status conclusion <<<"$r"
+		else
+			misses=$((misses + 1))
+			[ "$misses" -lt 10 ] || {
+				echo "onboard-regen --linux: run $id could not be read 10 times in a row; ORACLE_RUN=$id resumes" >&2
+				return 1
+			}
+		fi
 	done
-	[ -n "$id" ] || {
-		echo "onboard-regen --linux: the dispatched run did not appear" >&2
+	[ "$conclusion" = success ] || {
+		echo "onboard-regen --linux: run $id ended $conclusion: https://github.com/$repo/actions/runs/$id" >&2
 		return 1
 	}
-	echo "onboard-regen --linux: waiting for run $id"
-	gh run watch -R "$repo" "$id" --exit-status || return 1
 	# A run that found every table current uploads nothing, and gh run download refuses a run with
 	# no artifact, so count them first.
 	local count
