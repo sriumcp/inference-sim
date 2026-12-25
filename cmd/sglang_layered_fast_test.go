@@ -67,47 +67,53 @@ func sglLadder(model string) []string {
 
 // sglangLayeredOfDoc opens doc's pool on the layered core as the engine assembles it.
 func sglangLayeredOfDoc(doc string) (*latencykernel.Layered, error) {
+	_, k, err := sglangOpenDoc(doc)
+	return k, err
+}
+
+// sglangOpenDoc is sglangLayeredOfDoc with the inputs the kernel was opened from.
+func sglangOpenDoc(doc string) (in latencykernel.Inputs, lk *latencykernel.Layered, err error) {
 	if strings.Contains(doc, "b200") { // the B200 constants of the layered core are an overlay
 		catalogOverlays, registryOverlays = []string{blackwellCatalog}, []string{blackwellTheta}
 		defer func() { catalogOverlays, registryOverlays = nil, nil }()
 	}
 	data, err := runData()
 	if err != nil {
-		return nil, err
+		return in, nil, err
 	}
 	dir, err := os.MkdirTemp("", "sglfast")
 	if err != nil {
-		return nil, err
+		return in, nil, err
 	}
 	defer os.RemoveAll(dir)
 	if err := os.WriteFile(filepath.Join(dir, "s.yaml"), []byte(doc), 0o644); err != nil {
-		return nil, err
+		return in, nil, err
 	}
 	r := sglangRepos(dir, data)
-	in, err := latencykernel.OpenInputs("s.yaml", r, 0)
+	in, err = latencykernel.OpenInputs("s.yaml", r, 0)
 	if err != nil {
-		return nil, err
+		return in, nil, err
 	}
 	if in.Lowered == nil {
 		if in.Lowered, err = r.Lower(in); err != nil {
-			return nil, err
+			return in, nil, err
 		}
 	}
 	in.DraftFirstPassRows, in.DraftPassRequests = in.Lowered.Plan.Drafts.FirstPassRows, in.Lowered.Plan.Drafts.PassRequests
 	k, err := latencykernel.NewGrouped(in, latencykernel.GroupWith(in.Rules))
 	if err != nil {
-		return nil, err
+		return in, nil, err
 	}
 	l, err := sglangLayeredKernel(in, k, sglangLayers{Rules: sgldispatch.Set, Facts: sgldispatch.Facts{Next: motifs.FactFree{}},
 		Aliases: sglanglower.LayeredAliases(), RoleAliases: sglanglower.LayeredRoleAliases()})
 	if err != nil {
-		return nil, err
+		return in, nil, err
 	}
 	lk, ok := l.(*latencykernel.Layered)
 	if !ok {
-		return nil, fmt.Errorf("the kernel is %T, not the layered core", l)
+		return in, nil, fmt.Errorf("the kernel is %T, not the layered core", l)
 	}
-	return lk, nil
+	return in, lk, nil
 }
 
 var sglLayerRefusal = regexp.MustCompile(`^layer [1-6] \(|is not lowered \(inference-sim/inference-sim#[0-9]+\)`)
