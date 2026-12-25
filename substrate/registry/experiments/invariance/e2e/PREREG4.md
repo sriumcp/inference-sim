@@ -1047,6 +1047,9 @@ intervals of the difference -15.6 to -4.1, -12.9 to -3.7, -11.8 to -1.8, -19.0 t
 XX1 holds for all five. XX2 holds for GLM-5.3-Flash only. XX3 fails for GLM-5.2 and GLM-5.3. XX4 holds for Qwen3.5 and Muse Spark, on TPOT only for GLM-5.3-Flash, and not for GLM-5.2 or GLM-5.3, where BLIS is closer on TPOT.
 Of the two weak spots stated above, Tripod was the wrong one on GLM-5.2 and GLM-5.3, and BLIS the more wrong one on Muse Spark. The excess of Tripod's decode step on GLM-5.2, GLM-5.3 and Muse Spark grows with the tokens in the step. No cause in the code was found and nothing was changed.
 
+**Freeze of the last model, MiniMax-M3.1-Flash (255 records on B200, B300, GB200 and GB300, all with DSpark drafts and the server told to accept 4.04 tokens a step; 144 replays).** `FREEZE_R5_A2.json`, build 8c0dad8d for both simulators. The replay of records 447156 and 450308
+did not fit in memory for BLIS, so 253 are scored. XX1 to XX4 apply unchanged. Weak spots stated before reading: the two simulators agree closely here (Tripod is 2% above BLIS on TPOT and 2% below on throughput, in the median), so XX4 is unlikely to hold; and forced acceptance gave steps that were too long on three earlier models.
+
 ## Amendment YY (2026-12-25): SGLang's nightly and weekly benchmarks, third blind test
 
 **Runs.** SGLang's own benchmark of one static batch (1, 8 or 16 requests of 8,192 input and 512 output tokens, sent together) on GLM-5.2, gpt-oss-120b, MiniMax-M2.5 and Qwen3.5 on H200, B200 and GB300, 27 September to 23
