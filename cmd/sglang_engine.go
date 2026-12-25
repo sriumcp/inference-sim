@@ -448,6 +448,8 @@ type sglangHostDemand struct {
 	// segments is the frontend's cache of tokenized messages: one per engine, as each server has
 	// its own frontend process. Nil for a release that keeps none (config.Release.WholePromptTokenizer).
 	segments *frontend.SegmentCache
+	// secondPass: the frontend tokenizes a chat prompt once more, whole (config.Release.SecondTokenizerPass).
+	secondPass bool
 }
 
 var _ env.Environment = sglangHostDemand{}
@@ -464,6 +466,9 @@ func (e sglangHostDemand) PromptHostDemand(p plan.PoolPlan, prompt, messageStart
 			tokens = e.segments.Encode(prompt, messageStarts)
 		}
 		h.Service += e.k.TokenizeDemand(tokens)
+		if e.secondPass && len(messageStarts) > 0 {
+			h.Service += e.k.AdmissionDemand(len(prompt)).Service + e.k.TokenizeDemand(len(prompt))
+		}
 	}
 	return h, err
 }
@@ -510,8 +515,14 @@ func sglangHostEnvironment(_ env.Environment, pool int) env.Environment {
 	if k == nil {
 		return nil
 	}
+	release := sglangKernels.releaseOf(pool)
 	host := sglangHostDemand{k: k, pool: pool}
-	if !sglangKernels.releaseOf(pool).WholePromptTokenizer {
+	// Multimodal by its class, whether or not the graph describes the tower.
+	switch k.Graph().Modality {
+	case specmodel.ModalityMultimodal, specmodel.ModalityTextDecoderOfMultimodal:
+		host.secondPass = release.SecondTokenizerPass
+	}
+	if !release.WholePromptTokenizer {
 		host.segments = frontend.NewSegmentCache()
 	}
 	return host
