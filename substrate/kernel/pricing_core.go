@@ -7,6 +7,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/deployment"
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered"
 )
 
@@ -57,6 +58,9 @@ type Layered struct {
 	stages   []kernel.StageEstimate
 	// countsEagerHost is whether the plan's forward states its own eager host work (LoweredLayer.EagerHost).
 	countsEagerHost bool
+	// issuePrefill and issueDecode are the host's times to issue one uncaptured kernel: θ's (layered.Core.EagerIssue) for
+	// an engine that issues its forward on its scheduler thread, else today's.
+	issuePrefill, issueDecode time.Duration
 }
 
 // AdmissionDemand is the layered core's admission price where its θ has the tokenizer terms
@@ -112,6 +116,10 @@ func NewLayered(k *Kernel, core *layered.Core) *Layered {
 	l.bounds = append(append(l.bounds, tb...), lb...)
 	for i := range k.low.Forward {
 		l.countsEagerHost = l.countsEagerHost || len(k.low.Forward[i].EagerHost) > 0
+	}
+	l.issuePrefill, l.issueDecode = k.issueEager, k.issueEagerDecode
+	if pre, dec, ok := core.EagerIssue(k.graph.Modality == model.ModalityMultimodal); ok && k.low.Host.AdmitsOnScheduler {
+		l.issuePrefill, l.issueDecode = pre, dec
 	}
 	return l
 }
@@ -194,8 +202,8 @@ func (l *Layered) StepTimeInto(b kernel.Batch, per map[kernel.Resource]time.Dura
 // costs the engine and the engine's forward counts no eager host work itself.
 func (l *Layered) issue(b kernel.Batch, e *kernel.StepEstimate) {
 	issue := l.admissionStep(b)
-	if l.issueEager != 0 && !l.countsEagerHost {
-		issue += l.eagerIssueHost(l.own(b, true), e.NoOverlap)
+	if !l.countsEagerHost {
+		issue += l.eagerIssueAt(l.own(b, true), e.Overlap, l.issuePrefill, l.issueDecode)
 	}
 	if issue <= 0 {
 		return

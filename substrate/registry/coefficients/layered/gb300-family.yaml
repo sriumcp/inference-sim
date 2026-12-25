@@ -543,3 +543,33 @@ coefficients:
       cite: the b200 entry of the same name (layered/b200-family.yaml); no GB300 record is used
       role: primary
     rationale: Refitted by the same rule after t_tok and t_pyelem took over the work per prompt token (e2e/PREREG4.md, amendment OO).
+- t_issue:
+    value: 54.1
+    units: us_per_launch
+    method: transferred
+    transferred_from: hardware=b300
+    transfer_rule: "times 1.06, the ratio of the two servers' prices in GLM-5.3-Flash agentic runs"
+    fitted: false
+    plausible: [30.0, 500.0]
+    scope:
+      hardware: [gb300]
+      host_cpu: [grace]
+    sources:
+    - {kind: measured_case, cite: "InferenceX SGLang v0.5.22 GLM-5.3-Flash agentic records 450463 (B300, 130 us) and 450487, 450488 (GB300, 138 us)", role: primary}
+    rationale: >-
+      Host time to issue one kernel of a forward with no CUDA graph (b200-family.yaml).
+- t_issue_multimodal:
+    value: 108.9
+    units: us_per_launch
+    method: transferred
+    transferred_from: hardware=b300
+    transfer_rule: "times 1.06, the ratio of the two servers' prices in GLM-5.3-Flash agentic runs"
+    fitted: false
+    plausible: [30.0, 500.0]
+    scope:
+      hardware: [gb300]
+      host_cpu: [grace]
+    sources:
+    - {kind: measured_case, cite: "InferenceX SGLang v0.5.22 GLM-5.3-Flash agentic records 450463 (B300, 130 us) and 450487, 450488 (GB300, 138 us)", role: primary}
+    rationale: >-
+      Host time to issue one kernel of a forward with no CUDA graph (b200-family.yaml).

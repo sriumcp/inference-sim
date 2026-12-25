@@ -27,12 +27,26 @@ func (c *Core) Admission(promptTokens int) (encode, serial time.Duration, ok boo
 	return theta.Duration(a.Encode * n * v.At(theta.TTok)), theta.Duration(a.Serial * n * v.At(theta.TPyElem)), true
 }
 
-// AdmissionDelay is a request's fixed admission time at θ (t_admit). ok is false where θ lacks it or the plan states no
-// encode (an engine whose admission this core does not describe): the caller keeps today's.
+// AdmissionDelay is a request's fixed admission time at θ (t_admit). ok is false where θ lacks it: the caller keeps
+// today's. It is the time of the server and its client, so every engine on the server type reads the same value.
 func (c *Core) AdmissionDelay() (time.Duration, bool) {
-	if c.in.Plan == nil || c.in.Plan.HostActions.Admission.Encode <= 0 || !c.theta.Has(theta.TAdmit) {
+	if c.in.Plan == nil || !c.theta.Has(theta.TAdmit) {
 		return 0, false
 	}
 	v := c.theta.Read()
 	return theta.Duration(v.At(theta.TAdmit)), true
+}
+
+// EagerIssue is θ's host time to issue one uncaptured kernel: of a prefill (multimodal: of a multimodal model) and
+// of a decode past the captured batch sizes. ok is false where θ lacks t_issue: the caller keeps today's.
+func (c *Core) EagerIssue(multimodal bool) (prefill, decode time.Duration, ok bool) {
+	if !c.theta.Has(theta.TIssue) {
+		return 0, 0, false
+	}
+	v := c.theta.Read()
+	decode = theta.Duration(v.At(theta.TIssue))
+	if multimodal && c.theta.Has(theta.TIssueMultimodal) {
+		return theta.Duration(v.At(theta.TIssueMultimodal)), decode, true
+	}
+	return decode, decode, true
 }
