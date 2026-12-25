@@ -141,7 +141,7 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		layer = llamaLayer(p.Graphs)
 	case "DeepseekV4ForCausalLM":
 		layer = dsv4Layer
-	case enginefacts.ArchDeepseekV41:
+	case "DeepseekV41ForCausalLM":
 		var err error
 		if layer, err = dsv41Layer(p, g, eng); err != nil {
 			return err

@@ -258,6 +258,17 @@ func perturbationScenariosFor(t *testing.T, d *load.Data, m, c, offload, sets st
 					out = append(out, perturbationCase{label + "/eager-issue", ei})
 				}
 			}
+			// And with graphs captured up to 8,192 tokens, past the ceiling where the capture estimate's
+			// tail slope opens (captureMemory), on the model whose start-ups measured it.
+			if m == "deepseek-v4.1-flash" && in.Lowered.Plan.Graphs.Ceiling < 8192 {
+				cl := *in.Lowered
+				cl.Plan.Graphs.Ceiling = 8192
+				clIn := in
+				clIn.Lowered = &cl
+				if _, err := New(clIn); err == nil {
+					out = append(out, perturbationCase{label + "/capture-8192", clIn})
+				}
+			}
 			// And a DSA model at a packed fp8_ds_mla cache (dsa_prefill_fp8_test.go).
 			if pk, ok := packedSparseVariant(in); ok {
 				out = append(out, perturbationCase{label + "/packed", pk})
