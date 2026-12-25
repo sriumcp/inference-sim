@@ -33,6 +33,8 @@ type Pool struct {
 	ContextLen      int
 	// Graph is the graph the kernel priced, including any separate draft checkpoint.
 	Graph *model.Graph
+	// Drafter is the catalog name of the separate draft checkpoint, "" for none.
+	Drafter string
 	// HostTier is the host KV tier (offload tiers) the pool's deployment names: HiCache's host tier,
 	// which the engine runs with the host pool the tier's bytes give; nil when it names none.
 	HostTier *HostTier
@@ -207,7 +209,11 @@ func resolveFromPool(pool Pool, s engine.Spec) (resolution, error) {
 		}
 	}
 	if pool.Graph != nil && sa.SpeculativeNumDraftTokens > 0 {
-		in.EagleFullCellBytes, err = lower.EagleFullCellBytes(pool.Graph, lower.ParallelOf(&a).AttnTPSize, a.KvCacheDtype)
+		if sa.SpeculativeBlock {
+			in.DraftCellDelta, err = lower.DSparkCellDelta(pool.Graph, lower.ParallelOf(&a).AttnTPSize, a.KvCacheDtype, a.SpeculativeDraftKvCacheDtype)
+		} else {
+			in.EagleFullCellBytes, err = lower.EagleFullCellBytes(pool.Graph, lower.ParallelOf(&a).AttnTPSize, a.KvCacheDtype)
+		}
 		if err != nil {
 			return resolution{}, err
 		}
@@ -309,7 +315,7 @@ func newFromDocument(h Host, s engine.Spec) (engine.Engine, error) {
 		e.SetHost(lower.HostPlan(&a))
 		e.SetHostFacts(hostFactsOf(&a, cfg))
 		if r.sa.SpeculativeNumDraftTokens > 0 {
-			e.SetDrafting(draftingOf(&a, r.pool.Graph))
+			e.SetDrafting(r.drafting())
 		}
 		eng = e
 	}
@@ -459,6 +465,16 @@ func draftingOf(a *config.ServerArgs, g *model.Graph) engine.DraftSpec {
 	return d
 }
 
+// drafting is draftingOf for the resolved pool. The path DSpark resolves an unstated drafter to is the target
+// checkpoint or its dspark/ subfolder (config handleDSpark), which names no catalog model: the host does.
+func (r resolution) drafting() engine.DraftSpec {
+	d := draftingOf(&r.args, r.pool.Graph)
+	if d.Method == "dspark" {
+		d.Drafter = r.pool.Drafter
+	}
+	return d
+}
+
 // pdNode is what the engine builds for a pool: one scheduler or an attention-DP group, either of which
 // can be a node of a P/D pair.
 type pdNode interface {
@@ -532,6 +548,7 @@ func schedArgs(a *config.ServerArgs, seed int64) (sglang.SchedArgs, error) {
 		MambaMaxStatesPerPath:     a.MambaMaxStatesPerPath,
 		SpeculativeNumSteps:       specValue(a.SpeculativeAlgorithm, a.SpeculativeNumSteps),
 		SpeculativeNumDraftTokens: specValue(a.SpeculativeAlgorithm, a.SpeculativeNumDraftTokens),
+		SpeculativeBlock:          config.DraftsBlock(a.SpeculativeAlgorithm),
 		SchedulerRecvInterval:     a.SchedulerRecvInterval,
 	}, nil
 }

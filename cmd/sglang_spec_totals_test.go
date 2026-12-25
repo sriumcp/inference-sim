@@ -30,6 +30,7 @@ type specTotalsKernel interface {
 func TestSGLangSpeculativeStepsPriceByWidthTotalsAsListed(t *testing.T) {
 	scenarios := []string{
 		"testdata/kernel/sglang/gpt-oss-120b-b200-sglang-eagle3.yaml",
+		"testdata/kernel/sglang/minimax-m3.1-flash-b300-sglang-dspark.yaml",
 		"testdata/kernel/sglang/glm-5.2-fp8-b200-sglang-draftpath.yaml",
 		"testdata/kernel/sglang/glm-5.2-fp8-h200-sglang-dpa-eagle.yaml",
 		"testdata/bytegate/scenarios/sglang-glm-eagle.yaml",

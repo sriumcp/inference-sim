@@ -185,7 +185,7 @@ func build(cfg sched.Config, sampled int64, opts ...sched.Option) (*sched.Schedu
 	if policy == "" {
 		policy = "lru"
 	}
-	rc := cache.RadixConfig{PageSize: cfg.PageSize, Disable: cfg.Disable, EvictionPolicy: policy, IsEagle: cfg.SpecNumDraftTokens > 0,
+	rc := cache.RadixConfig{PageSize: cfg.PageSize, Disable: cfg.Disable, EvictionPolicy: policy, IsEagle: cfg.SpecNumDraftTokens > 0 && !cfg.SpecBlock,
 		KVCacheEvents: cfg.EnableKVEvents, DynamoFormat: cfg.KVEventsDynamo}
 	treePool := pool
 	if m := cfg.Mamba; m != nil {

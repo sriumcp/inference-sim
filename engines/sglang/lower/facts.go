@@ -315,6 +315,9 @@ func ModelFactsOf(g *model.Graph) (config.ModelFacts, error) {
 	f.DTypeBF16, f.HasQSAProfile = t.dtypeBF16, t.qsaProfile
 	f.IsKimiInt4 = int4Group32(g)
 	f.HasAttentionSinks = t.attentionSinks
+	if sp := g.Speculator; sp != nil && sp.Method == "dspark" {
+		f.BundlesDSpark, f.DSparkGamma = true, ptr(sp.NumSpec)
+	}
 	// An MXFP4 checkpoint declares quantization_config.quant_method mxfp4; its routed experts store the
 	// 4-bit format the graph states per node.
 	mxfp4 := g.Global.QuantMethod == "mxfp4"

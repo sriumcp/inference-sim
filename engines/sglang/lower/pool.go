@@ -299,7 +299,7 @@ func LowerWithDraft(a *config.ServerArgs, g, draft *model.Graph, chip *hardware.
 	}
 	out := &plan.Lowered{}
 	p := &out.Plan
-	out.Drafter = DrafterOf(a.SpeculativeAlgorithm, a.SpeculativeDraftModelPath)
+	out.Drafter = DrafterOf(g, a.SpeculativeAlgorithm, a.SpeculativeDraftModelPath)
 	if err := checkDrafter(g, draft, out.Drafter); err != nil {
 		return nil, err
 	}
@@ -516,18 +516,27 @@ func LowerWithDraft(a *config.ServerArgs, g, draft *model.Graph, chip *hardware.
 	// drafts, verified in one target pass. The draft passes are the engine's execution decisions and are
 	// stated here, so the cost model prices what it is told and guesses none (SUB-6).
 	if first, passes, ok := DraftPasses(a); ok {
-		p.Drafts.Chain = *a.SpeculativeNumSteps
+		p.Drafts.Chain = DraftTokens(a)
+		if draftsBlock(a) {
+			// DSpark's one drafter pass runs gamma query rows a request: the anchor token and gamma-1 masks
+			// (get_num_tokens_per_req_for_target_verify, speculative/spec_info.py:298-300@c4af57ff). A checkpoint
+			// that samples no anchor runs one more (sample_from_anchor, dspark_config.py:47-49); none lowered here
+			// states it.
+			p.Drafts.BlockQueries = p.Drafts.Chain
+		}
 		p.Drafts.FirstPassRows, p.Drafts.PassRequests = first, passes
-		if a.EnableMultiLayerEagle {
+		if a.EnableMultiLayerEagle && !draftsBlock(a) {
 			note("enable_multi_layer_eagle", "true",
 				"the multi-layer drafter runs its passes in _draft_extend_for_decode (speculative/multi_layer_eagle_worker_v2.py:814@297e54fd), a path "+
 					"DraftPolicy cannot state; its draft passes are priced as a single-layer chain's, which "+
 					"under-prices them (inference-sim/inference-sim#2355)")
 		}
-		note("speculative_first_draft_chain", "prefill_step",
-			"the first draft chain of a request runs after its prefill in SGLang's draft-extend pass; it is priced "+
-				"inside the prefill step, one step before the first verify, and the draft pass of a verify step "+
-				"is priced inside that step")
+		if !draftsBlock(a) {
+			note("speculative_first_draft_chain", "prefill_step",
+				"the first draft chain of a request runs after its prefill in SGLang's draft-extend pass; it is priced "+
+					"inside the prefill step, one step before the first verify, and the draft pass of a verify step "+
+					"is priced inside that step")
+		}
 	}
 
 	// A multimodal class builds its vision tower beside the language model whatever the requests carry
@@ -581,7 +590,7 @@ func LowerWithDraft(a *config.ServerArgs, g, draft *model.Graph, chip *hardware.
 				note("moe_runner_backend", a.MoeRunnerBackend, tritonExpertsReason)
 			}
 		}
-		if a.MoeRunnerBackend == "flashinfer_trtllm" {
+		if a.MoeRunnerBackend == "flashinfer_trtllm" || a.MoeRunnerBackend == "flashinfer_trtllm_routed" {
 			if routedExpertsDType(g) == model.DTypeINT4 {
 				note("int4_experts_ramp", "flashinfer_trtllm",
 					"the routed experts run FlashInfer's TRT-LLM MXINT4 MoE (CompressedTensorsMxInt4MoE, compressed_tensors.py:1043-1048@c4af57ff); "+
@@ -594,7 +603,7 @@ func LowerWithDraft(a *config.ServerArgs, g, draft *model.Graph, chip *hardware.
 						"linear ramp (measured on FlashInfer's CuTe-DSL kernel), a ramp whose signed median TPOT error on a vLLM NVFP4 model is "+
 						"+10.4 percent on the B200 and +19.8 percent on the B300 (inference-sim/blis-registry#51); the price is borrowed and not corrected")
 			} else {
-				note("moe_runner_backend", "flashinfer_trtllm",
+				note("moe_runner_backend", a.MoeRunnerBackend,
 					"the plan names no experts kernel: the substrate prices FlashInfer's TRT-LLM grouped GEMM on block-FP8 experts by its "+
 						"assumed ramp (graded assumed: the engine release lists no sm_100a build to name a code hash); expert selection "+
 						"runs inside the kernel only for a DeepSeek-V3-method router")
@@ -665,7 +674,7 @@ func LowerWithDraft(a *config.ServerArgs, g, draft *model.Graph, chip *hardware.
 		return nil, err
 	}
 	p.Collectives.Runs = runs
-	p.Collectives.Added = wholeWidthQKNormReductions(g, ParallelOf(a).AttnTPSize)
+	p.Collectives.Added = append(wholeWidthQKNormReductions(g, ParallelOf(a).AttnTPSize), draftContextGather(draft, ParallelOf(a).AttnTPSize)...)
 	// Under attention data parallelism the language-model head is still vocabulary-parallel over the whole
 	// tensor-parallel group, not one attention group, unless enable_dp_lm_head moves it onto the groups
 	// (glm4_moe.py:996, deepseek_v2.py:3453@c4af57ff: use_attn_tp_group=get_parallel().enable_dp_lm_head).
@@ -675,7 +684,7 @@ func LowerWithDraft(a *config.ServerArgs, g, draft *model.Graph, chip *hardware.
 	if p.Drafts.Chain > 0 {
 		draftWidth = p.Drafts.Chain + 1
 	}
-	p.Cache.WindowHolds = windowHolds(g, int(p.PageTokens), draftWidth)
+	p.Cache.WindowHolds = windowHolds(int(p.PageTokens), draftWidth, g, draft)
 	p.SparsePrefillHeadPad, p.SparsePrefillGather = sparsePrefillForm(g, chip, p.Cache.Record, a.DsaPrefillBackend)
 	// SGLang's MLA prefill form follows its backend and graph capture (models/deepseek_common/
 	// attention_backend_handler.py, v0.5.12:67-99, 125-139 and v0.5.23): a captured prefill is pinned to the
@@ -791,6 +800,19 @@ func expertsKernel(a *config.ServerArgs, g *model.Graph, chip *hardware.Chip, no
 		return plan.KernelImpl{}, "", &NotLowered{Name: "moe_a2a_backend=" + a2aBackend(a), Issue: issueLower}
 	}
 	switch a.MoeRunnerBackend {
+	case "flashinfer_trtllm_routed":
+		// The same TRT-LLM experts kernel given expert ids: SGLang's own top-k always runs, a launch of its own
+		// (fused_experts_none_to_flashinfer_trtllm_routed, layers/moe/moe_runner/flashinfer_trtllm.py:2416-2445,
+		// layers/moe/topk.py:3018-3024@c4af57ff). FlashInfer ships the kernel for compute capability 10.
+		if major, _ := chip.CapabilityMajor(); major != 10 {
+			return plan.KernelImpl{}, "", &NotLowered{Name: "moe_runner_backend=flashinfer_trtllm_routed on compute capability " + chip.ComputeCapability, Issue: issueLower}
+		}
+		switch d := routedExpertsDType(g); d {
+		case model.DTypeFP8, model.DTypeNVFP4, model.DTypeBF16:
+			return plan.KernelImpl{}, plan.RoutingSeparate, nil
+		default:
+			return plan.KernelImpl{}, "", &NotLowered{Name: "moe_runner_backend=flashinfer_trtllm_routed on " + string(d) + " experts", Issue: issueLower}
+		}
 	case "auto", "triton":
 		if routedExpertsDType(g) == model.DTypeINT4 && int4Group32(g) {
 			// CompressedTensorsWNA16 on symmetric int4 groups of 32 (compressed_tensors.py:1041-1080@c4af57ff).
@@ -1095,14 +1117,31 @@ func checkDrafter(g, draft *model.Graph, name string) error {
 	return nil
 }
 
-// DrafterOf names the catalog model whose graph is the pool's drafter: the repository a separate EAGLE3 draft
-// checkpoint's speculative_draft_model_path ends in, lower-cased, which the host hands back to the environment to
-// fetch the graph (the kernel grafts it onto the target as its speculator). SGLang loads that checkpoint as the
-// draft model of its EAGLE3 worker (speculative_hook.py:131-141, models/llama_eagle3.py@c4af57ff). "" is no
-// separate drafter: the pool does not speculate, or its draft ships inside the target (EAGLE, NEXTN), whose graph
-// states it as its own speculator.
-func DrafterOf(algorithm, draftPath *string) string {
-	if algorithm == nil || draftPath == nil || *draftPath == "" || !strings.EqualFold(*algorithm, "EAGLE3") {
+// DrafterOf names the catalog model whose graph is the pool's drafter: the repository a separate EAGLE3 or DSpark
+// draft checkpoint's speculative_draft_model_path ends in, lower-cased, which the host hands back to the environment
+// to fetch the graph (the kernel grafts it onto the target as its speculator). SGLang loads that checkpoint as the
+// draft model of its worker (speculative_hook.py:131-141, models/llama_eagle3.py@c4af57ff). A DSpark drafter in the
+// target checkpoint's dspark/ subfolder (speculative_hook.py:613-659) is the catalog entry named for the target with
+// -dspark after it. "" is no separate drafter: the pool does not speculate, or its draft ships inside the target
+// (EAGLE, NEXTN, a bundled DSpark), whose graph g states it as its own speculator.
+func DrafterOf(g *model.Graph, algorithm, draftPath *string) string {
+	if algorithm == nil {
+		return ""
+	}
+	switch strings.ToUpper(*algorithm) {
+	case "EAGLE3":
+	case "DSPARK":
+		bundled := g != nil && g.Speculator != nil && g.Speculator.Method == "dspark"
+		if bundled {
+			return ""
+		}
+		if g != nil && (draftPath == nil || *draftPath == "" || path.Base(*draftPath) == config.DSparkSubfolder) {
+			return g.Name + "-" + config.DSparkSubfolder
+		}
+	default:
+		return ""
+	}
+	if draftPath == nil || *draftPath == "" {
 		return ""
 	}
 	return DrafterName(*draftPath)
@@ -1112,7 +1151,8 @@ func DrafterOf(algorithm, draftPath *string) string {
 func DrafterName(draftPath string) string { return strings.ToLower(path.Base(draftPath)) }
 
 // DrafterOfBlock is DrafterOf over a pool's stated engine block, before any resolution: the draft path is
-// never defaulted to a separate checkpoint, so the stated block names the drafter the resolved one does.
+// never defaulted to a separate checkpoint but DSpark's subfolder, which DrafterOf reads an absent path as, so the
+// stated block names the drafter the resolved one does.
 func DrafterOfBlock(in PoolInput) (string, error) {
 	args, err := Args(in)
 	if err != nil {
@@ -1120,7 +1160,24 @@ func DrafterOfBlock(in PoolInput) (string, error) {
 	}
 	alg, _ := args["speculative_algorithm"].(string)
 	dp, _ := args["speculative_draft_model_path"].(string)
-	return DrafterOf(&alg, &dp), nil
+	return DrafterOf(in.Model, &alg, &dp), nil
+}
+
+// draftsBlock reports whether the drafter drafts all its tokens in one pass (DSpark).
+func draftsBlock(a *config.ServerArgs) bool {
+	return config.DraftsBlock(a.SpeculativeAlgorithm)
+}
+
+// DraftTokens is the tokens a request drafts a step: speculative_num_steps for a chain at top-k 1, and for DSpark
+// its block, one less than the verify width speculative_num_draft_tokens (speculative_hook.py:832-852@c4af57ff).
+func DraftTokens(a *config.ServerArgs) int {
+	switch {
+	case a.SpeculativeAlgorithm == nil || a.SpeculativeNumSteps == nil:
+		return 0
+	case draftsBlock(a):
+		return max(*a.SpeculativeNumDraftTokens-1, 0)
+	}
+	return *a.SpeculativeNumSteps
 }
 
 // DraftPasses states how the drafter's passes run when the resolved arguments speculate, and
@@ -1134,6 +1191,12 @@ func DrafterOfBlock(in PoolInput) (string, error) {
 func DraftPasses(a *config.ServerArgs) (first plan.FirstPassRows, passes plan.PassRequests, ok bool) {
 	if a.SpeculativeAlgorithm == nil || a.SpeculativeNumSteps == nil {
 		return "", "", false
+	}
+	if draftsBlock(a) {
+		// DSpark drafts and verifies in one decode step (_forward_decode, dspark_components/dspark_worker_v2.py:
+		// 980@c4af57ff); a prefill step runs the target and then writes the drafter's context rows alone
+		// (_forward_prefill, inject_prefill, :823-900), with no query pass. A block states no first pass.
+		return "", plan.PassRequestsVerifying, true
 	}
 	return plan.FirstPassScheduled, plan.PassRequestsSampling, true
 }

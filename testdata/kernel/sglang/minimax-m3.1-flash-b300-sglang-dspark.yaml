@@ -1,0 +1,33 @@
+# MiniMax-M3.1-Flash (sparse attention, NVFP4 experts) on four b300 GPUs under SGLang, drafting with DSpark: the
+# drafter in the checkpoint's dspark/ subfolder proposes a block of 7 tokens in one pass.
+kind: Scenario
+name: minimax-m3.1-flash-b300-sglang-dspark
+engine:
+  kind: sglang
+
+model: minimax-m3.1-flash
+coefficients: [cost-model-primitives, cost-model-collectives, cost-model-host-overheads, cost-model-attention, cost-model-recurrent, cost-model-memory]
+
+cluster:
+  hardware: b300
+  nodes: 1
+  gpus_per_node: 8
+---
+kind: Deployment
+name: minimax-m3.1-flash-b300-sglang-dspark
+
+pools:
+  - role: colocated
+    nodes: 1
+    parallel:
+      tp: 4
+      pp: 1
+      dp: 1
+      enable_expert_parallel: false
+    engine:
+      mem_fraction_static: 0.8
+      max_running_requests: 64
+      moe_runner_backend: flashinfer_trtllm_routed
+      cuda_graph_backend_prefill: breakable
+      speculative_algorithm: DSPARK
+      speculative_dspark_block_size: 7
