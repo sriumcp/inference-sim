@@ -11,3 +11,4 @@ drafters: [eagle3-gpt-oss-120b-bf16]
 tokenizer:
   path: tokenizer.json
   sha256: 0614fe83cadab421296e664e1f48f4261fa8fef6e03e63bb75c20f38e37d07d3
+routing_spread: 0.33

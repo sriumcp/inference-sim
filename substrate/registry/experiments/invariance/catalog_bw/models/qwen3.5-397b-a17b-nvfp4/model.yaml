@@ -8,3 +8,4 @@ licence:
   id: Apache-2.0
   evidence: https://huggingface.co/nvidia/Qwen3.5-397B-A17B-NVFP4/raw/12b28061efd8145b11226e4fab2528ee4f39ef09/README.md
 drafters: [speculator]
+routing_spread: 0.37

@@ -19556,7 +19556,8 @@
       "name": "disable_prefill_cuda_graph",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "disable_prefill_cuda_graph"
       },
       "status": "not_modelled",
       "evidence": {
@@ -20784,7 +20785,8 @@
       "name": "enable_layernorm_sp",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "enable_layernorm_sp"
       },
       "status": "not_modelled",
       "evidence": {
@@ -20925,7 +20927,8 @@
       "name": "enable_megamoe_for_layernorm_sp",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "enable_megamoe_for_layernorm_sp"
       },
       "status": "not_modelled",
       "evidence": {
