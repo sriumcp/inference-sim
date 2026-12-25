@@ -951,3 +951,52 @@ func TestThePublishedV41CaptureFormReproducesItsStartUps(t *testing.T) {
 		t.Errorf("max_num_seqs 8, capture 512: %d B, want %d (decode ceiling 48)", few, want)
 	}
 }
+
+// ABOVE 1,024 TOKENS A CAPTURE LIST THINS OUT, and vLLM's estimate, one first graph and a second one's bytes
+// for each further graph, grows with the list and not with the ceiling. Where the registry states a tail slope
+// the kernel charges it to the tokens above the ceiling the tail opens at, and to those alone.
+func TestACeilingAboveTheDenseSizesIsChargedTheTailsSlope(t *testing.T) {
+	const tail = "cudagraph_capture_bytes_per_tail_token_full_and_piecewise"
+	with := append(captureContract(), coefficient.Entry{Name: tail, Value: 1 << 10, Units: captureUnits(tail),
+		Method: "measured", Fitted: true, Rationale: "test",
+		Scope:    coefficient.Scope{Hardware: []string{"h200"}, Model: []string{"deepseek-v4.1-flash"}},
+		FitRange: []coefficient.Bound{{Dim: "tokens", Low: 1024, High: 8192}}})
+	// 8 requests hold the decode graphs' ceiling still while the mixed one moves.
+	graphs := func(entries []coefficient.Entry, capture int) int64 {
+		return v41Engine(t, entries, 8, 8192, capture).FixedBytes().CUDAGraph
+	}
+	for _, c := range []int{64, 512, 1024} {
+		if got, want := graphs(with, c), graphs(captureContract(), c); got != want {
+			t.Errorf("capture %d, where the sizes are dense: the tail entry moves %d B to %d", c, want, got)
+		}
+	}
+	dense := graphs(with, 1024)
+	for _, c := range []int{2048, 4096, 8192} {
+		if got, want := graphs(with, c)-dense, int64(c-1024)<<10; got != want {
+			t.Errorf("capture %d holds %d B more than 1,024 does, want %d", c, got, want)
+		}
+	}
+}
+
+// THE PUBLISHED TAIL REPRODUCES THE START-UPS IT WAS READ FROM: 18.30 GiB at a ceiling of 2,046 and 23.55 at
+// 8,190 (V4.1-Flash on B300, run 34897575633), within a tenth on the parts it is carried to, whose dense
+// forms are their own. Without it the dense slope charges 128 GiB at 8,190.
+func TestThePublishedV41TailGivesTheLoggedEstimatesAtLongCeilings(t *testing.T) {
+	for _, chip := range []string{"b200", "gb300"} {
+		for capture, logged := range map[int]float64{2046: 18.30, 8190: 23.55} {
+			in := fixtureInputs(t, v41)
+			in.Chip, in.Scenario.Cluster.Hardware = chipInputs(t, chip), chip
+			if in.Chip.GPUsPerNode > 0 {
+				in.Scenario.Cluster.GPUsPerNode = in.Chip.GPUsPerNode
+			}
+			in.Deployment.Pools[0].Parallel.TP = 4
+			e := mustDecode(t, in.Deployment.Pools[0])
+			e.BlockSize, e.MaxNumBatchedTokens, e.MaxCUDAGraphCaptureSize = 128, capture+2, &capture
+			setEngine(t, &in.Deployment.Pools[0], e)
+			k := build(t, in)
+			if got := float64(k.FixedBytes().CUDAGraph) / (1 << 30); math.Abs(got/logged-1) > 0.1 {
+				t.Errorf("%s, capture %d: %.2f GiB, vLLM estimated %.2f", chip, capture, got, logged)
+			}
+		}
+	}
+}

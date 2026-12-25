@@ -29,7 +29,7 @@ var FormUnits = []FormUnit{
 	{`^attention_prefill_work_scale(_trtllm_gen_kv_(bf16|fp8)|_sparse_mla_kv_fp8)?$`, vocab.UnitDimensionless, "a multiplier on the prefill work"},
 	{`^collective_floor_`, vocab.UnitMicrosecondsPerXfer, "the floor of one collective call, in microseconds"},
 	{`^collective_(peak|transition)_rate_`, vocab.UnitBytesPerMicrosecond, "a byte rate; the form divides message bytes by it"},
-	{`^cudagraph_capture_bytes_per_(mixed|decode)_token_`, vocab.UnitBytesPerToken, "graph-pool bytes on one rank per token of a capture ceiling; the form multiplies it by a token count"},
+	{`^cudagraph_capture_bytes_per_(mixed|decode|tail)_token_`, vocab.UnitBytesPerToken, "graph-pool bytes on one rank per token of a capture ceiling; the form multiplies it by a token count"},
 	{`^cudagraph_capture_(floor_bytes_[a-z_]+|bytes_(none|full|piecewise|full_and_piecewise|full_decode_only))$`, vocab.UnitBytesPerRank, "graph-pool bytes on one rank"},
 	{`^engine_workspace_bytes$`, vocab.UnitBytesPerRank, "bytes on one rank"},
 	{`^nccl_communicator_bytes_`, vocab.UnitBytesPerRank, "bytes on one rank"},
