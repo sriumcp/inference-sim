@@ -928,3 +928,8 @@ of every request. The time per token of that encoding on a server's CPU (host_to
 **After opening: setup errors.** `make_cells_bw.py` had not carried five logged engine flags into the cells of sets P and U, and had not applied the prompt lengths of set P's correction (2) to set U.
 `setup_repair.py` repairs the cells and leaves the simulator at the frozen commit; `make_cells_bw.py` now carries the flags. The one with a large effect is `--fp8-gemm-runner-backend`: DeepSeek-R1 FP8 with its
 draft layer had been priced on Triton's kernel and not on FlashInfer's.
+
+**After opening: code repaired, DeepSeek-V4-Pro on vLLM v0.20 and v0.21 (a0971a7f).** Four differences stated by the releases' sources, no constant fitted: v0.21 leaves FlashInfer's start-up tuning off, so its
+experts on Blackwell run the default configuration; v0.20's FlashInfer 0.6.8 tunes powers of two and rounds a step down; v0.21's indexer layers use two streams; both pad FlashMLA's query in launches of their own.
+Over 147 opened runs (TTFT/ITL/TPOT/throughput): v0.20 from 16.4/14.6/12.3/21.3% to 12.9/12.8/9.5/16.2%, v0.21 from 23.9/16.6/15.9/23.2% to 20.5/13.9/12.8/18.5%; 366 other setups did not move. The rest of
+the gap is not explained: on Blackwell, steps above about 64 tokens cost more than simulated.
