@@ -55,7 +55,7 @@ type cellSim struct {
 	Diff     *score.Diff `json:"diff,omitempty"`
 	WallS    float64     `json:"wall_s"`
 	// FastPath is the cell's run's fast-path report (the Result's runtime.fast_path), and
-	// Simulator the build that ran it (revisions.simulator): a harness holds both (guardFastPath).
+	// Simulator the build that ran it (revisions.simulator): a harness reads both (slowerRuns).
 	FastPath  *result.FastPath `json:"fast_path,omitempty"`
 	Simulator string           `json:"simulator,omitempty"`
 }

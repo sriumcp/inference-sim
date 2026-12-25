@@ -4191,14 +4191,15 @@
       "name": "VLLM_FLOAT32_MATMUL_PRECISION",
       "source": "env",
       "write_as": {
-        "in": "none"
+        "in": "engine.env",
+        "path": "VLLM_FLOAT32_MATMUL_PRECISION"
       },
-      "status": "inert_unproven",
+      "status": "not_modelled",
       "evidence": {
-        "note": "accuracy-dashboard orchestrator/vllm_arg_policy.yaml marks it inert; no inertness proof yet (VLM-3, due in M2)"
+        "issue": "inference-sim/inference-sim#2611"
       },
       "estimation": {
-        "rule": "leave_unset"
+        "rule": "none"
       }
     },
     {

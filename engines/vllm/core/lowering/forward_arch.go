@@ -184,6 +184,20 @@ const (
 // weight (op/forward/gate AboveLinear).
 const gateAboveLinear = 1
 
+// fp32LinearGate is gateAboveLinear, or op/forward/gate's AboveLinearTF32 where VLLM_FLOAT32_MATMUL_PRECISION lets
+// torch round fp32 products to TF32: the worker passes it to torch.set_float32_matmul_precision
+// (vllm/v1/worker/gpu_worker.py:122-124@v0.20.0). A value vLLM does not list stops its startup and is refused.
+func (f *forwardBuilder) fp32LinearGate() (int, error) {
+	switch p := f.eng.Float32MatmulPrecision; p {
+	case "", "highest":
+		return gateAboveLinear, nil
+	case "high", "medium":
+		return gateAboveLinear + 1, nil
+	default:
+		return 0, fmt.Errorf("layer 6 (engine lowering): env VLLM_FLOAT32_MATMUL_PRECISION=%q is not highest, high or medium (vllm/envs.py)", p)
+	}
+}
+
 var fp32GateShapes = map[[2]int]bool{{3072, 256}: true, {6144, 128}: true, {5120, 256}: true, {4096, 352}: true, {8192, 256}: true}
 
 // minimaxM2Layer: minimax_m2.py:301-313 (fp8 block qkv and o projections), the TP q/k RMSNorm
@@ -255,11 +269,15 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	entry(i, plan.RoleLinear, oRow, plan.PrimitiveShape{N: H, K: hq * d, Format: linearFormat}, false, false)
 	f.allReduceNorm(i, H)
 	gateMax, gateAbove := fp32GateMaxTokensSM90, 0
+	linearGate, err := f.fp32LinearGate()
+	if err != nil {
+		return err
+	}
 	switch f.eng.VLLMBuild { // F.linear over fp32 weights in place of the bf16x3 kernel (engineconfig/builds.go)
 	case engineconfig.BuildMiniMaxM2v022, engineconfig.BuildMiniMaxM2v020, engineconfig.BuildMiniMaxM2v016, engineconfig.BuildMiniMaxM2v022QK:
-		gateMax, gateAbove = 0, gateAboveLinear
+		gateMax, gateAbove = 0, linearGate
 	case engineconfig.BuildMiniMaxM2v025:
-		gateMax, gateAbove = 32, gateAboveLinear
+		gateMax, gateAbove = 32, linearGate
 	}
 	entry(i, plan.RoleGateFP32, rowFP32Router, plan.PrimitiveShape{M: gateMax, N: router.N, K: H, Heads: gateAbove, Format: fp32Format}, false, false)
 	scoring := routerSigmoidBias

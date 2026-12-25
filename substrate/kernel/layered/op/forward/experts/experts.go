@@ -376,7 +376,8 @@ func marlinEP(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h
 	}
 	tl := max((rows+k-1)/k, 1) // the local GEMMs' token count: tl·k rows over el experts
 	gemm := func(row facts.RowID, nn, kk int64, down bool) op.Problem {
-		s := motif.Shape{M: tl, N: nn, K: kk, Batch: k, Groups: el, In: plan.DtypeMXFP4, Out: plan.DtypeBF16, Flags: g}
+		// tl tokens over el experts leave an expert idle nearly as often as the group's tokens over all e do, at any spread.
+		s := motif.Shape{M: tl, N: nn, K: kk, Batch: k, Groups: el, Spread: int64(l.Shape.Spread), In: plan.DtypeMXFP4, Out: plan.DtypeBF16, Flags: g}
 		if down {
 			s.Flags |= mm.FlagDown
 		}

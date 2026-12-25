@@ -929,10 +929,11 @@ func refuseUnreadSettings(e engineconfig.Engine) error {
 // is the lowering's, core/lowering gemmRS; VLLM_BEAM_ALWAYS_CONSTRAIN_OUTPUT is the lowering's,
 // core/lowering beamConstrainedParser; VLLM_USE_BREAKABLE_CUDAGRAPH is the lowering's, core/lowering compileMode;
 // VLLM_USE_DEEP_GEMM and VLLM_BLOCKSCALE_FP8_GEMM_FLASHINFER are the layered forward's, core/lowering
-// fp8BlockLinearRow: today's cost model prices a block-FP8 linear from its coefficients whichever kernel runs).
+// fp8BlockLinearRow: today's cost model prices a block-FP8 linear from its coefficients whichever kernel runs;
+// VLLM_FLOAT32_MATMUL_PRECISION is its fp32LinearGate).
 var readEnv = append([]string{"PYTHONHASHSEED", "VLLM_USE_V2_MODEL_RUNNER", "UCX_CUDA_IPC_ENABLE_MNNVL", "VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS",
 	"PYTORCH_CUDA_ALLOC_CONF", "CUDA_LAUNCH_BLOCKING", "VLLM_ENABLE_GEMM_RS", "VLLM_BEAM_ALWAYS_CONSTRAIN_OUTPUT",
-	"VLLM_USE_BREAKABLE_CUDAGRAPH", "VLLM_USE_DEEP_GEMM", "VLLM_BLOCKSCALE_FP8_GEMM_FLASHINFER"}, p2pEnvNames...)
+	"VLLM_USE_BREAKABLE_CUDAGRAPH", "VLLM_USE_DEEP_GEMM", "VLLM_BLOCKSCALE_FP8_GEMM_FLASHINFER", "VLLM_FLOAT32_MATMUL_PRECISION"}, p2pEnvNames...)
 
 // checkAllocatorWithConnector refuses PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True beside a KV
 // connector, as VllmConfig._verify_kv_transfer_compat does (vllm/config/vllm.py:1373-1425@3b3ffc97):

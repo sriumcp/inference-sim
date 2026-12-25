@@ -4,8 +4,8 @@
 # takes the fast path -- every forward pass a delta step, no refusal, macro windows covering at
 # least window_floor of its instance events -- or is listed here under the exact reason its run
 # reports (the Result's runtime.fast_path.refusals), with the issue or RFC that tracks covering
-# it. `blis score` and the r4fit harnesses fail any run that leaves the fast path for a reason
-# not listed here.
+# it. No run is refused for it: `blis score` keeps every result and warns of a run that leaves the
+# fast path for a reason not listed here.
 #
 # The list may only shrink. A new reason fails the gate; so does an entry whose scenario no
 # longer refuses for it (stale). No scenario under the layered pricing core (<path>@layered) may

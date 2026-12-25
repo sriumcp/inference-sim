@@ -134,7 +134,11 @@ func m3Experts(f *forwardBuilder, i int, kind *model.LayerKind, ex *model.Node) 
 	if ex.WeightDType == model.DTypeNVFP4 {
 		format = nvfp4Format
 	}
-	f.entry(i, plan.RoleGateFP32, rowFP32Router, plan.PrimitiveShape{M: 32, N: router.N, K: f.H, Heads: gateAboveLinear, Format: fp32Format}, false, false)
+	linearGate, err := f.fp32LinearGate()
+	if err != nil {
+		return err
+	}
+	f.entry(i, plan.RoleGateFP32, rowFP32Router, plan.PrimitiveShape{M: 32, N: router.N, K: f.H, Heads: linearGate, Format: fp32Format}, false, false)
 	if across {
 		f.addBase(rowGather)
 		f.addBase(rowReduceScatter)

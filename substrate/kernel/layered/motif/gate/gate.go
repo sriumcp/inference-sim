@@ -5,7 +5,7 @@
 // vllm/model_executor/layers/fused_moe/router/bf16x3_router_gemm_sm90.py (CuTe DSL wgmma, three
 // bf16 MMAs per fp32 product, split-K over a cluster).
 
-// Package gate is the fp32-weight gate GEMM motif family (KernelIDs 63-64). Counts only, no θ.
+// Package gate is the fp32-weight gate GEMM motif family (KernelIDs 63-65 and 162). Counts only, no θ.
 package gate
 
 import (
@@ -14,6 +14,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/trtform"
 )
 
 // The family's kernels.
@@ -24,7 +25,13 @@ const (
 	KernelBF16x3 facts.KernelID = 64
 	// KernelLinear is torch.nn.functional.linear over fp32 weights: the input's cast to fp32, then cuBLAS's SGEMM.
 	KernelLinear facts.KernelID = 65
+	// KernelLinearTF32 is the same operation where the server lets torch round fp32 products to TF32.
+	KernelLinearTF32 facts.KernelID = 162
 )
+
+// FlagTF32 marks an fp32 GEMM whose products may run on the tensor cores in TF32
+// (torch.set_float32_matmul_precision "high" or "medium").
+const FlagTF32 uint32 = 1 << 8
 
 const (
 	fp32, bf16 int64 = 4, 2
@@ -36,6 +43,7 @@ const (
 	mmasPerProduct           int64 = 3 // hi*hi, hi*lo, lo*hi
 	reduceElems              int64 = 4096
 	reduceOcc                      = 8
+	tileTF32                 int64 = 16 // the least of cuBLAS's token tiles
 )
 
 // FP32Router (KernelFP32Router). Shape: M tokens, N experts, K hidden; FlagGraph. One CTA per
@@ -91,34 +99,22 @@ func BF16x3(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, 
 	motifs.Pipelined(&w, 0, 0) // the first MMA waits on its tile's load; the stages are not stated
 	dst = append(dst, w)
 	if split > 1 {
-		r := motif.NewWork()
-		grid := motifs.Cdiv(m*n, reduceElems)
-		r.Grid, r.Units = float64(grid), float64(grid)
-		r.Occ = reduceOcc
-		r.CC = float64(reduceElems * split)
-		r.HBM = float64(m * n * (fp32*split + bf16))
-		r.L2 = r.HBM
-		r.Graph = g
-		if motif.SerialPath {
-			r.Dep = 1 // the sum waits on the partials' loads
-		}
-		dst = append(dst, r)
+		dst = append(dst, reduction(&s, m, n, split, bf16))
 	}
 	return dst, nil
 }
 
 // Linear (KernelLinear). Shape: M tokens, N experts, K hidden; FlagGraph. No tensor core multiplies fp32 at torch's
 // default precision, so the products run on the CUDA cores, two operations each. cuBLAS's kernel is closed; the units are FP32Router's
-// (one expert column each), over 64 token rows.
+// (one expert column each), over 64 token rows, after a fixed cost per call that public timings show (trtform.SGEMMCall).
 func Linear(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
-	m, n, k := max(s.M, 1), s.N, s.K
-	if n <= 0 || k <= 0 {
-		return dst, fmt.Errorf("fp32 linear: experts %d, hidden %d", n, k)
-	}
-	dst, err := motifs.Stream(facts.Instance{}, motif.Shape{M: m * k, N: m * k * bf16, K: m * k * fp32, Flags: s.Flags}, motif.Load{}, facts.KernelFacts{}, nil, dst)
+	m, n, k, dst, err := linearCast(&s, dst)
 	if err != nil {
 		return dst, err
 	}
+	call := motif.NewWork()
+	call.Grid, call.Units, call.Clocks, call.Graph = 1, 1, trtform.SGEMMCall, motifs.Graph(&s)
+	dst = append(dst, call)
 	w := motif.NewWork()
 	units := motifs.Cdiv(m, tileSmallM) * n
 	w.Grid, w.Units, w.Occ = float64(units), float64(units), routerOcc
@@ -133,7 +129,62 @@ func Linear(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, 
 	return append(dst, w), nil
 }
 
+// LinearTF32 (KernelLinearTF32). Shape: Linear's; Instance: Split. The products run on the tensor cores in TF32, one
+// per element, on the smallest of cuBLAS's token tiles that holds the rows (dispatch/cublas tiles) by 128 experts; the
+// operands stay fp32 in memory. No public timing of this GEMM is known, so no call cost is charged.
+func LinearTF32(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
+	m, n, k, dst, err := linearCast(&s, dst)
+	if err != nil {
+		return dst, err
+	}
+	bm := tileTF32
+	for bm < min(m, tileM) {
+		bm *= 2
+	}
+	tiles, split := motifs.Cdiv(m, bm)*motifs.Cdiv(n, tileN), max(int64(inst.Split), 1)
+	units := tiles * split
+	w := motif.NewWork()
+	w.Grid, w.Units = float64(units), float64(units)
+	w.TCTF32 = float64(2*bm*tileN*k) / float64(split)
+	w.HBM = float64((m*k + n*k + m*n) * fp32)
+	w.L2 = max(float64(tiles*(bm+tileN)*k*fp32)+float64(m*n*fp32), w.HBM)
+	w.Graph = motifs.Graph(&s)
+	motifs.Pipelined(&w, 0, 0)
+	dst = append(dst, w)
+	if split > 1 {
+		dst = append(dst, reduction(&s, m, n, split, fp32))
+	}
+	return dst, nil
+}
+
+// linearCast checks an fp32 linear's shape and appends the cast of its bf16 input.
+func linearCast(s *motif.Shape, dst []motif.Work) (m, n, k int64, out []motif.Work, err error) {
+	m, n, k = max(s.M, 1), s.N, s.K
+	if n <= 0 || k <= 0 {
+		return m, n, k, dst, fmt.Errorf("fp32 linear: experts %d, hidden %d", n, k)
+	}
+	out, err = motifs.Stream(facts.Instance{}, motif.Shape{M: m * k, N: m * k * bf16, K: m * k * fp32, Flags: s.Flags & motifs.FlagGraph}, motif.Load{}, facts.KernelFacts{}, nil, dst)
+	return m, n, k, out, err
+}
+
+// reduction sums the split fp32 partials of m x n logits and writes them at out bytes each.
+func reduction(s *motif.Shape, m, n, split, out int64) motif.Work {
+	r := motif.NewWork()
+	grid := motifs.Cdiv(m*n, reduceElems)
+	r.Grid, r.Units = float64(grid), float64(grid)
+	r.Occ = reduceOcc
+	r.CC = float64(reduceElems * split)
+	r.HBM = float64(m * n * (fp32*split + out))
+	r.L2 = r.HBM
+	r.Graph = motifs.Graph(s)
+	if motif.SerialPath {
+		r.Dep = 1 // the sum waits on the partials' loads
+	}
+	return r
+}
+
 func init() {
+	motifs.Register(KernelLinearTF32, LinearTF32)
 	motifs.Register(KernelLinear, Linear)
 	motifs.Register(KernelFP32Router, FP32Router)
 	motifs.Register(KernelBF16x3, BF16x3)

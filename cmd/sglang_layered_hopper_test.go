@@ -31,7 +31,11 @@ func TestSGLangLayeredHopperBlockFP8(t *testing.T) {
 			t.Fatal(err)
 		}
 		o.Aliases, o.RoleAliases = sglanglower.LayeredAliases(), sglanglower.LayeredRoleAliases()
-		for _, a := range [][2]string{tritonMoEAlias, deepGEMMAlias} {
+		aliases := [][2]string{tritonMoEAlias, deepGEMMAlias}
+		if c.attention == plan.RoleDSAAttention {
+			aliases = append(aliases, flashMLAAlias)
+		}
+		for _, a := range aliases {
 			if _, err := o.RowFor(a[0], a[1]); err != nil {
 				t.Errorf("%s: alias %v names no row of the plan: %v", c.file, a, err)
 			}
