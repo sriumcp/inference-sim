@@ -114,8 +114,15 @@ func kimiLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 			return fmt.Errorf("layer 6 (engine lowering): Kimi-K2.5's experts are lowered on Humming or Marlin; moe_backend %q is not", f.eng.MoEBackend)
 		}
 		entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: H, Format: bf16Format}, false, false)
-		entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: format,
-			Heads: routerGrouped}, false, false)
+		if f.ep > 1 {
+			if moe != rowTRTLLMMoE || format != nvfp4Format {
+				return fmt.Errorf("layer 6 (engine lowering): Kimi-K2.5's experts under expert parallelism are lowered for NVFP4 weights on FlashInfer's TRT-LLM kernels only")
+			}
+			f.kimiExpertParallel(i, ex, H)
+		} else {
+			entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: format,
+				Heads: routerGrouped}, false, false)
+		}
 		entry(i, plan.RoleGatedMLP, side, plan.PrimitiveShape{N: sg.N / 2 / tp, K: H, M: sharedExpertSideStreamTokens, Format: sideFormat}, false, false)
 		return nil
 	}
@@ -130,6 +137,37 @@ func kimiLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	entry(i, plan.RoleGatedMLP, dense, plan.PrimitiveShape{N: gu.N / 2 / tp, K: H, Format: denseFormat}, false, false)
 	return nil
 }
+
+// kimiExpertParallel is the routed NVFP4 experts where f.ep ranks hold Experts/ep of them each, unsharded (read at nightly
+// e2fa2859, fused_moe/oracle/nvfp4.py select_nvfp4_moe_backend: FLASHINFER_TRTLLM first, its monolithic class before its
+// modular one).
+//
+//   - Inside one tensor-parallel group no dispatch runs (config.py use_all2all_kernels needs data parallelism), so the
+//     monolithic class stands: one FlashInfer call routes and runs this rank's experts over every token, and the layer's
+//     all-reduce adds the ranks' shares.
+//   - Across data-parallel ranks the monolithic class refuses (trtllm_nvfp4_moe.py _supports_parallel_config) and the modular
+//     one runs: vLLM's grouped top-k, the all-gather of the quantized hidden states, their block scales and the routes
+//     (prepare_finalize/naive_dp_ep.py), the pack of the ids and weights, FlashInfer's call and the reduce-scatter.
+func (f *forwardBuilder) kimiExpertParallel(i int, ex *model.Node, H int) {
+	across := f.tp == 1
+	heads := routerSigmoidBias // op/forward/experts OwnTokens
+	if across {
+		heads = separateSelection | groupedSelection
+		f.addBase(rowGather)
+		f.addBase(rowReduceScatter)
+		f.entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: H, M: ex.TopK, Format: nvfp4Format}, false, false)
+		f.last().Collective = &plan.Collective{Group: f.ep}
+	}
+	f.entry(i, plan.RoleExperts, rowTRTLLMMoE, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(),
+		Format: nvfp4Format, Heads: heads, KVHeads: f.ep}, false, false)
+	if across {
+		f.entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: H}, false, false)
+		f.last().Collective = &plan.Collective{Group: f.ep}
+	}
+}
+
+// groupedSelection is op/forward/experts GroupedSelection.
+const groupedSelection = 8
 
 // routerGrouped is the experts entry's Shape.Heads for the grouped top-k router (op/forward/experts
 // RouterGrouped).

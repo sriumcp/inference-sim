@@ -17,18 +17,22 @@ import (
 // engineHost is the row the host's actions outside any launch run on (the engine's host row).
 var engineHost = Row{"vllm", "engine-host"}
 
+// OwnLaunches is the Shape.Window of an eager-host entry whose layer launches the same way in every step.
+const OwnLaunches = 1
+
 // eagerHost (plan.RoleEagerHost) is a layer's Python host work in a step that is not one CUDA graph:
 // the sum of the entry's EagerHost terms whose conditions hold at the step, as one host problem on
-// the step's launch channel (motifs.Host); nothing inside a graph.
+// the step's launch channel (motifs.Host); nothing inside a graph. A drafter's entry states Shape.Window
+// OwnLaunches: the drafter never replays the target's full graph, so its host work runs beside one too.
 func eagerHost(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
-	if s.Launch == plan.LaunchGraph {
+	if s.Launch == plan.LaunchGraph && l.Shape.Window != OwnLaunches {
 		return dst, nil
 	}
 	h, err := row(o, engineHost)
 	if err != nil {
 		return dst, err
 	}
-	n := eagerCount(l, max(o.Padded(&s.Counts), 1), GeometryOf(s))
+	n := eagerCount(l, max(o.Padded(&s.Counts), 1), geometryFor(o, s))
 	if n.Ops+n.Views+n.Frames == 0 {
 		return dst, nil
 	}
@@ -61,7 +65,7 @@ func eagerCount(l *plan.LoweredLayer, t int64, g Geometry) plan.HostCount {
 
 // eagerKey: the padded tokens and whether the step has decode rows and its prefill rows.
 func eagerKey(o *forward.Lowerer, _ *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
-	g := GeometryOf(s)
+	g := geometryFor(o, s)
 	return op.ContextKey{o.Padded(&s.Counts), min(g.Bd, 1), g.Bp}, true
 }
 

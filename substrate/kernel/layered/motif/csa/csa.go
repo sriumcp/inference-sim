@@ -58,6 +58,8 @@ const (
 	// FlagAfterFused: the big fuse follows mhc_fused_tilelang (its fixed split count), not the
 	// DeepGEMM prenorm GEMM (whose split count it reads).
 	FlagAfterFused
+	// FlagPairedRows: the paged logits kernel scores a request's rows two at a time (MQAPaged).
+	FlagPairedRows
 )
 
 // Launch geometry, as round 3 states it from the kernels' sources (counts and integers).
@@ -292,8 +294,13 @@ func MQARagged(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	return append(dst, w), nil
 }
 
-// MQAPaged (lower_sparse.mqa_logits_paged, next_n 1). Shape: M decode rows, N heads, K head dim,
-// Batch each row's context in compressed tokens; FlagGraph. One launch unit per resident CTA walking
+// MQAPaged (lower_sparse.mqa_logits_paged). Shape: M decode rows, N heads, K head dim,
+// Batch each row's context in compressed tokens, Groups the requests the rows belong to where a request
+// verifies more than one (0: one row a request); FlagGraph, FlagPairedRows. A verify's rows walk the
+// request's keys one row at a time (DeepGEMM on Hopper, which the engine hands flattened rows), or two at a
+// time in one task, an odd last row padded to a pair (DeepGEMM's Blackwell kernel for next_n > 1,
+// csrc/jit_kernels/impls/sm100_fp8_paged_mqa_logits.cuh). Either way the keys of one request are in GPU
+// memory once. One launch unit per resident CTA walking
 // balanced task ranges (persistent_per_cta), 4 math warpgroups.
 func MQAPaged(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	b, nh, hd, ctx := s.M, s.N, s.K, s.Batch
@@ -301,7 +308,15 @@ func MQAPaged(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts
 		return dst, fmt.Errorf("paged mqa logits: rows %d, heads %d, head dim %d, context %d", b, nh, hd, ctx)
 	}
 	sms := int64(env.SMs)
-	nt := b * max(cdiv(ctx, mqaBlockKV), 1)
+	reqs, tasks, wide := b, b, int64(1) // tasks per block of keys, rows a task multiplies
+	if s.Groups > 0 {
+		reqs = s.Groups
+		if s.Flags&FlagPairedRows != 0 {
+			tasks, wide = reqs*cdiv(cdiv(b, reqs), 2), 2
+		}
+	}
+	blocks := max(cdiv(ctx, mqaBlockKV), 1)
+	nt := tasks * blocks
 	units := min(nt, sms)
 	per := float64(nt) / float64(units)
 	skew := 1.0
@@ -309,12 +324,13 @@ func MQAPaged(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts
 		skew = float64(cdiv(nt, sms)) / per
 	}
 	kvTask := mqaBlockKV * (hd + 4)
-	l2 := nt*kvTask + b*nh*(hd+4) + nt*mqaBlockKV*4
-	hbm := min(nt*kvTask, b*ctx*(hd+4)) + nt*mqaBlockKV*4 + b*nh*(hd+4)
+	scores := b * blocks * mqaBlockKV * 4 // the logits stored, one per row and key
+	l2 := nt*kvTask + b*nh*(hd+4) + scores
+	hbm := min(nt*kvTask, reqs*ctx*(hd+4)) + scores + b*nh*(hd+4)
 	w := motif.NewWork()
 	w.Grid, w.Units = float64(units), float64(units)
-	w.TCFP8 = per * float64(2*nh*hd*mqaBlockKV)
-	w.CC = per * float64(mqaBlockKV*nh*3+4*128*12)
+	w.TCFP8 = per * float64(2*wide*nh*hd*mqaBlockKV)
+	w.CC = per * float64(mqaBlockKV*wide*nh*3+4*128*12)
 	w.ILP = 4
 	w.UChain = ratio(per, 3, 1)
 	w.Skew = skew

@@ -54,3 +54,29 @@ func TestTheModularTRTLLMClassLaunchesItsOwnSelection(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN a drafter whose layer has expert-parallel experts, and a step whose drawn busiest rank takes more than its share
+// WHEN the drafter runs its first pass over the step's tokens and its second over one token a request
+// THEN the busiest rank is loaded in the same proportion in both, never with the whole step's rows in the second.
+func TestADraftersLaterPassLoadsTheBusiestRankInProportion(t *testing.T) {
+	const ep, topK, tokens, reqs = 8, 6, 2400, 12
+	l := plan.LoweredLayer{Role: plan.RoleExperts, KernelImpl: impl(experts.TRTLLM, plan.PrimMoEGroupedGEMM),
+		Shape: plan.PrimitiveShape{M: topK, N: 3072, K: 7168, Experts: 384, Format: experts.MXFP4, Heads: experts.OwnTokens | experts.PassLoad, KVHeads: ep}}
+	p := &plan.PoolPlan{Forward: []plan.LoweredLayer{l}, DraftLayers: []plan.LoweredLayer{l},
+		Drafts: plan.DraftPolicy{Chain: 2, FirstPassRows: plan.FirstPassScheduled, PassRequests: plan.PassRequestsAll}}
+	o, err := forward.New(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	share := func(pass int) float64 {
+		c := &op.Counts{Tokens: tokens, Padded: tokens, Requests: reqs, DraftRequests: reqs, Pass: pass, ExpertRankTokens: tokens * topK / ep * 3 / 2}
+		ps, err := o.Counts(&p.DraftLayers[0], c, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return float64(ps[0].Desc.Shape.Busy) / float64(ps[0].Desc.Shape.M)
+	}
+	if a, b := share(1), share(2); a != 1.5 || b != a {
+		t.Errorf("the busiest rank takes %g of an even share in the first pass and %g in the second", a, b)
+	}
+}
