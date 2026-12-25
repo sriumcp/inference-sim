@@ -1,8 +1,8 @@
 """Fast-path guard for the r4fit harnesses (RFC docs/rfc-delta-engine-contract.md; internal/fastpath).
 
-Every scoring run must take the fastest path the simulator has. `blis score` already refuses a
+Every scoring run must take the fastest path the simulator has. `blis score` warns of a
 cell that leaves the fast path for a reason testdata/fastpath/exemptions.yaml does not list, and
-(with --expect-commit) a binary not built cleanly from the expected commit. A harness holds the
+(with --expect-commit) refuses a binary not built cleanly from the expected commit. A harness holds the
 same rules on its side, so a binary built without the guard, or output read from a file, cannot
 slip through:
 

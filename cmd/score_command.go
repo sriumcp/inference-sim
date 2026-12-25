@@ -311,7 +311,7 @@ func runScoreCells(w io.Writer) error {
 				sims = append(sims, s)
 			}
 		}
-		if err := guardFastPath(sims); err != nil {
+		if err := warnSlowerRuns(sims); err != nil {
 			return err
 		}
 		if scoreSimsOnly {
@@ -319,7 +319,7 @@ func runScoreCells(w io.Writer) error {
 		}
 	} else if sims, err = runScoreWorkers(cells, o.Cores, jobs, work); err != nil {
 		return err
-	} else if err := guardFastPath(sims); err != nil {
+	} else if err := warnSlowerRuns(sims); err != nil {
 		return err
 	}
 	if scoreSimsOnly {

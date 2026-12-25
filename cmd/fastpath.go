@@ -57,34 +57,44 @@ func reportFastPath(fp sim.FastPathReport) *result.FastPath {
 	return out
 }
 
-// guardFastPath refuses a scoring run any of whose cells left the fast path for a reason the
-// exemption list (testdata/fastpath/exemptions.yaml, embedded) does not name, or took full steps
-// without stating a reason: a fit or score must not be computed on a silently slower path. A
-// cell that did not run (skipped or failed) has no report and is not held.
-func guardFastPath(sims []cellSim) error {
+// slowerRuns names the scoring runs that left the fast path for a reason the exemption list
+// (testdata/fastpath/exemptions.yaml, embedded) does not name, or took full steps without stating
+// a reason. Both paths give the same Result, so no result is lost for it: `blis score` reports
+// them (warnSlowerRuns) as paths still to be made fast, and the gate of internal/fastpath holds
+// the repository's own scenarios. A cell that did not run (skipped or failed) has no report.
+func slowerRuns(sims []cellSim) ([]string, error) {
 	list, err := fastpath.Embedded()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	var bad []string
+	var slow []string
 	for _, s := range sims {
 		fp := s.FastPath
 		if fp == nil {
 			if s.Sim.Error == "" && s.Sim.Skipped == "" {
-				bad = append(bad, fmt.Sprintf("%s (%s): the run states no fast-path report", s.ID, s.Core))
+				slow = append(slow, fmt.Sprintf("%s (%s): the run states no fast-path report", s.ID, s.Core))
 			}
 			continue
 		}
 		if fp.FullSteps > 0 && len(fp.Refusals) == 0 {
-			bad = append(bad, fmt.Sprintf("%s (%s): %d full steps and no stated reason", s.ID, s.Core, fp.FullSteps))
+			slow = append(slow, fmt.Sprintf("%s (%s): %d full steps and no stated reason", s.ID, s.Core, fp.FullSteps))
 		}
 		for _, why := range list.Unlisted(fp.Refusals) {
-			bad = append(bad, fmt.Sprintf("%s (%s): falls back for an unlisted reason: %q", s.ID, s.Core, why))
+			slow = append(slow, fmt.Sprintf("%s (%s): falls back for an unlisted reason: %q", s.ID, s.Core, why))
 		}
 	}
-	if len(bad) > 0 {
-		return fmt.Errorf("score: %d cell run(s) left the fast path for a reason testdata/fastpath/exemptions.yaml does not list "+
-			"(cover the path, or list the reason with its issue):\n  %s", len(bad), strings.Join(bad, "\n  "))
+	return slow, nil
+}
+
+// warnSlowerRuns states slowerRuns on standard error.
+func warnSlowerRuns(sims []cellSim) error {
+	slow, err := slowerRuns(sims)
+	if err != nil {
+		return err
+	}
+	if len(slow) > 0 {
+		logrus.Warnf("score: %d cell run(s) took a slower path, with the same results; report it so that the path is made fast:\n  %s",
+			len(slow), strings.Join(slow, "\n  "))
 	}
 	return nil
 }

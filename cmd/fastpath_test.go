@@ -10,32 +10,37 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/result"
 )
 
-// TestGuardFastPath is `blis score`'s guard: a cell on the fast path, one falling back for a
-// listed reason, and one that did not run pass; a cell falling back for an unlisted reason, one
-// with full steps and no reason, and one that ran with no report fail, each named.
-func TestGuardFastPath(t *testing.T) {
+// TestSlowerRunsAreNamedAndKept: `blis score` names a cell that fell back for an unlisted reason,
+// one with full steps and no reason, and one that ran with no report; a cell on the fast path, one
+// falling back for a listed reason, and one that did not run are not named. None of them is an
+// error, which would lose the results of every other cell.
+func TestSlowerRunsAreNamedAndKept(t *testing.T) {
 	list, err := fastpath.Embedded()
 	if err != nil {
 		t.Fatal(err)
 	}
 	listed := list.Reasons()[0]
-	ok := []cellSim{
+	fine := []cellSim{
 		{ID: "fast", Core: "standard", FastPath: &result.FastPath{DeltaSteps: 9}},
 		{ID: "listed", Core: "standard", FastPath: &result.FastPath{FullSteps: 9, Refusals: map[string]int64{listed: 1}}},
 		{ID: "failed", Core: "standard", Sim: score.Sim{Error: "refused"}},
 		{ID: "skipped", Core: "standard", Sim: score.Sim{Skipped: "not scoreable"}},
 	}
-	if err := guardFastPath(ok); err != nil {
-		t.Fatalf("the guard refused passing cells: %v", err)
+	if slow, err := slowerRuns(fine); err != nil || len(slow) > 0 {
+		t.Fatalf("cells that are not slower are named: %v, %v", slow, err)
 	}
 	for name, c := range map[string]cellSim{
 		"unlisted":  {ID: "u", Core: "layered", FastPath: &result.FastPath{FullSteps: 3, Refusals: map[string]int64{"new reason": 1}}},
 		"silent":    {ID: "s", Core: "standard", FastPath: &result.FastPath{FullSteps: 3}},
 		"no report": {ID: "n", Core: "standard"},
 	} {
-		err := guardFastPath(append(append([]cellSim(nil), ok...), c))
-		if err == nil || !strings.Contains(err.Error(), c.ID+" ("+c.Core+")") {
-			t.Errorf("%s: the guard let it pass or did not name it: %v", name, err)
+		sims := append(append([]cellSim(nil), fine...), c)
+		slow, err := slowerRuns(sims)
+		if err != nil || len(slow) != 1 || !strings.Contains(slow[0], c.ID+" ("+c.Core+")") {
+			t.Errorf("%s: want it alone named: %v, %v", name, slow, err)
+		}
+		if err := warnSlowerRuns(sims); err != nil {
+			t.Errorf("%s: a slower run failed the score: %v", name, err)
 		}
 	}
 }
