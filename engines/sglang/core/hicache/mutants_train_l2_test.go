@@ -222,8 +222,8 @@ func TestExecuteKVBackupEvictsHostLeavesOnlyWhenShortAndAcceptsExactRoom(t *test
 	r.l2.WritingCheck(true)
 	r.rc.Evict(cache.EvictParams{NumTokens: 2})
 	y = r.insert(5, 6, 7, 8, 9)
-	if got, ok := r.l2.ExecuteKVBackup([]cache.NodeID{y}, true); got != 0 || ok != (0 > 0) {
-		t.Errorf("backup of 5 tokens into a host of 4: %d, want 0", got)
+	if got, ok := r.l2.ExecuteKVBackup([]cache.NodeID{y}, true); got != 0 || ok {
+		t.Errorf("backup of 5 tokens into a host of 4: %d, %v, want 0, false", got, ok)
 	}
 }
 
