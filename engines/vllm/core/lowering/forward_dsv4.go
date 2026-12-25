@@ -125,6 +125,16 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 			if (v21 || v20) && !mega {
 				moeShape.Heads |= packInTorch
 			}
+			// v0.21.0 leaves FlashInfer's start-up tuning off (config/vllm.py enable_flashinfer_autotune False at levels 0
+			// to 2, kernel_warmup.py); v0.20's FlashInfer 0.6.8 times the powers of two up to the capture ceiling
+			// (tune_max_num_tokens, trtllm_mxfp4_moe.py) and serves a step at the one below its tokens.
+			if v21 && !mega {
+				moeShape.Heads |= untunedExperts
+			}
+			if v20 && !mega {
+				moeShape.Heads |= tunedBelow
+				moeShape.Window = max(f.eagerMin-1, 0)
+			}
 		}
 	case mxfp4Humming:
 		if f.ep > 1 {
@@ -215,10 +225,20 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 			cmpLane = 1
 		}
 	}
+	// At v0.21 an indexer layer has two streams (layers/deepseek_v4_attention.py wq_b_kv_insert_and_compress): the default
+	// one runs wq_b, the insert and the MLA compressor, the auxiliary one the whole indexer, its scoring included.
+	if v21 && c4 {
+		cmpLane, idxLane, idxCmpLane = 0, 1, 1
+	}
 	draft.attention(true)
 	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: hl * d, K: ql, Format: fp8}, false, false)
 	f.join()
-	entry(i, plan.RoleTokenStream, rowLamportQK, plan.PrimitiveShape{N: hl*d + d, K: hl*d*2 + d*2, M: hp*d*2 + dsv4CacheBytes, Heads: 8}, false, false)
+	// From v0.22 the insert writes the query padded to FlashMLA's heads; before, in place, and F.pad follows it.
+	insertHeads, padAfter := hp, (v20 || v21) && hl < hp
+	if v20 || v21 {
+		insertHeads = hl
+	}
+	entry(i, plan.RoleTokenStream, rowLamportQK, plan.PrimitiveShape{N: hl*d + d, K: hl*d*2 + d*2, M: insertHeads*d*2 + dsv4CacheBytes, Heads: 8}, false, false)
 	f.lane(insertLane, 0)
 	if v20 && draft == nil {
 		f.join() // the region starts after wq_b
@@ -253,9 +273,17 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 	if c4 {
 		topk = att.IndexTopK
 		entry(i, plan.RoleSparseIndexer, rowDeepGEMM, plan.PrimitiveShape{Heads: idx.NumQHeads, HeadDim: idx.HeadDim, M: att.IndexTopK, Window: f.pairedRows()}, false, false)
-		if !v20 { // v0.20 scores inside the indexer's own call, beside the auxiliary stream
+		switch { // up to v0.21 the indexer scores inside its own call, beside the other stream
+		case v21:
+			f.lane(idxLane, 0)
+		case !v20:
 			f.join()
 		}
+	}
+	if padAfter { // F.pad(q, value=0.0): a fill of the padded query, then a copy of the ranks' heads into it
+		entry(i, plan.RoleTokenStream, rowTritonEW, plan.PrimitiveShape{N: hp * d, M: hp * d * 2}, false, false)
+		f.join()
+		entry(i, plan.RoleTokenStream, rowTritonEW, plan.PrimitiveShape{N: hl * d, K: hl * d * 2, M: hl * d * 2}, false, false)
 	}
 	// FlashMLA sparse attention.
 	entry(i, plan.RoleSparseMLA, rowFlashMLA, plan.PrimitiveShape{Heads: hp, HeadDim: d, Window: att.Window, K: r, M: topk, N: dsv4CacheBytes}, false, false)
@@ -334,7 +362,7 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 	// it (dsv4EagerHost); it has no launch, so it joins no region's device time.
 	entry(i, plan.RoleEagerHost, rowTritonEW, plan.PrimitiveShape{}, false, true)
 	if l := f.last(); l != nil {
-		l.EagerHost = dsv4EagerHost(c4, i == 0, across, v20, v21, f.eagerMin)
+		l.EagerHost = dsv4EagerHost(c4, i == 0, across, v20, v21, padAfter, f.eagerMin)
 	}
 	if i == 0 {
 		// Once a step (nvidia/model.py:1061-1130): the hc stream's expansion and head; the attention
@@ -408,6 +436,7 @@ var (
 	ehMod  = plan.HostCount{Frames: 3}                       // nn.Module __call__ and the forward frame
 	ehDP   = plan.HostCount{Ops: 4, Views: 40, Frames: 72}   // naive DP-EP dispatch + combine: 4 pynccl collectives (step/shared.py EAGER_COUNTS dp)
 	ehAR   = plan.HostCount{Ops: 1, Views: 14, Frames: 13}   // the TP8 symm-mem all-reduce: 15 binds + 13 frames (compose.py _EB ar_symm)
+	ehPad  = plan.HostCount{Ops: 3, Views: 3, Frames: 2}     // F.pad: its frame and handler; the output's allocation, the fill, a view of it and the copy
 	ehNorm = plan.HostCount{Ops: 1, Views: 1, Frames: 5}     // vLLM RMSNorm: module, CustomOp dispatch, wrapper, 2 binds
 	ehMoE  = plan.HostCount{Ops: 10, Views: 87, Frames: 157} // FusedMoE runner, routing and modular kernel (219) + the experts body (35), split as MiniMax-M2's counted layer is (forward_arch.go minimaxEagerTriton)
 )
@@ -439,7 +468,7 @@ const (
 // ceiling + 1; 0 without such graphs) runs in Python only what the attention op holds and replays the rest: attention_impl
 // (attention.py@v0.25.0, @eager_break_during_capture; layers/deepseek_v4_attention.py@v0.20.0 and @v0.21.0, the
 // deepseek_v4_attention op the graph is split at), with the q/kv RMSNorm up to v0.21 and the input GEMMs at v0.21 alone.
-func dsv4EagerHost(c4, first, dpEP, v20, v21 bool, eagerMin int) []plan.HostTerm {
+func dsv4EagerHost(c4, first, dpEP, v20, v21, pad bool, eagerMin int) []plan.HostTerm {
 	b := func(c plan.HostCount) plan.HostCount {
 		if c4 {
 			return c
@@ -461,6 +490,9 @@ func dsv4EagerHost(c4, first, dpEP, v20, v21 bool, eagerMin int) []plan.HostTerm
 		ehMod, ehV(2), ehCop,
 		ehV(6), ehTri, ehV(1), ehCop, ehDG, ehV(1), ehLin, // o_proj
 		ehMod, ehV(1), ehMod, ehV(2), ehMoE, ehMod, ehLin, ehLin, ehMod, ehV(7)) // MoE
+	if pad {
+		attention = attention.Add(ehPad)
+	}
 	gemmStreams := eagerMin // the fewest tokens at which the input GEMMs' streams are opened in Python
 	switch {
 	case v21:

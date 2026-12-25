@@ -28,6 +28,7 @@ package experts
 
 import (
 	"fmt"
+	"math/bits"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/units"
@@ -71,10 +72,16 @@ const OwnTokens = 1
 // trtllm_moe_pack_topk_ids_weights, one Triton kernel from v0.22.0. PackInTorch says the pack is v0.21.0's and before: a shift,
 // a cast and an or, each a launch.
 // GroupedSelection says that top-k is the grouped router's over the gate's bf16 scores (_moe_C.grouped_topk).
+// Untuned says FlashInfer's autotuner did not run at start-up, so its default configuration serves. TunedBelow says the
+// tuner timed powers of two of the tokens up to the entry's Window (0: no bound) and a step runs the configuration of the
+// largest it holds (flashinfer/fused_moe/core.py get_last_power_of_2_num_tokens_buckets and last_positive_power_of_2 at
+// 0.6.8.post1; from 0.6.11 the buckets are finer and a step rounds up).
 const (
 	SeparateSelection = 2
 	PackInTorch       = 4
 	GroupedSelection  = 8
+	Untuned           = 16
+	TunedBelow        = 32
 )
 
 var bf16Weight = units.QuantFormat{PayloadBits: 16}
@@ -107,6 +114,9 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 	if in == plan.DtypeMXFP4 && l.Shape.KVHeads <= 1 && l.Shape.Heads&TRTStepRate != 0 {
 		s.Flags |= mm.FlagStepRate
 	}
+	if l.Shape.Heads&Untuned != 0 {
+		s.Flags |= mm.FlagUntuned
+	}
 	if ep := int64(l.Shape.KVHeads); ep > 1 {
 		if l.Shape.Heads&OwnTokens == 0 {
 			s.M = o.GroupTokens(c, int(ep))
@@ -122,11 +132,22 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 			s.Busy = tl
 		}
 	}
+	if l.Shape.Heads&TunedBelow != 0 {
+		s.Wide[0] = tunedAt(s.M, int64(l.Shape.Window))
+	}
 	experts := problem(o.Row(l), dispatch.ProblemGroupedGEMM, s)
 	if l.Shape.Heads&SeparateSelection == 0 {
 		return append(dst, experts), nil
 	}
 	return modular(o, l, t, k, h, e, g, s.M, experts, dst)
+}
+
+// tunedAt is the largest power of two of at most tokens and, where bound is positive, at most bound.
+func tunedAt(tokens, bound int64) int64 {
+	if bound > 0 {
+		tokens = min(tokens, bound)
+	}
+	return 1 << (bits.Len64(uint64(max(tokens, 1))) - 1)
 }
 
 // modular is the launches the modular TRT-LLM classes make around FlashInfer's call: the top-k over this rank's t tokens

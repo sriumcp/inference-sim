@@ -5,7 +5,9 @@ import (
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/trt"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/trtform"
 )
@@ -41,5 +43,37 @@ func TestTRTTunedTileIsTheCheapestCandidate(t *testing.T) {
 		if tokens == 1 && got != 8 {
 			t.Errorf("one token: tile %d, want 8", got)
 		}
+	}
+}
+
+// GIVEN FlashInfer's MXFP4 experts of a server that tuned at start-up, one that tuned at other tokens than the step's, and one
+// that did not tune
+// WHEN Layer 4 picks their configurations
+// THEN a step whose configuration was tuned at m tokens runs the one a step of m tokens runs, whatever its own tokens, and
+// the untuned server runs FlashInfer's default.
+func TestTheExpertsRunTheConfigurationTheirServerTuned(t *testing.T) {
+	pick := func(tokens, tunedAt int64, flags uint32) uint16 {
+		q := &dispatch.Query{Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemGroupedGEMM, Shape: motif.Shape{M: tokens, N: 3072,
+			K: 7168, Batch: 6, Groups: 384, Spread: 200, In: plan.DtypeMXFP4, Out: plan.DtypeFP8, Flags: flags, Wide: [3]int64{tunedAt}}}}
+		c, err := trt.Experts(q, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Instance().Tile[1]
+	}
+	differ := false
+	for _, tokens := range []int64{1, 100, 511, 1023, 2047, 8192} {
+		for m := int64(1); m <= 2048; m *= 2 {
+			if got, want := pick(tokens, m, 0), pick(m, 0, 0); got != want {
+				t.Errorf("%d tokens tuned at %d: tile %d, want %d", tokens, m, got, want)
+			}
+			differ = differ || pick(tokens, m, 0) != pick(tokens, 0, 0)
+		}
+		if got, want := int64(pick(tokens, 0, mm.FlagUntuned)), trt.TRTTile(tokens, 6, 384); got != want {
+			t.Errorf("%d tokens untuned: tile %d, want the default %d", tokens, got, want)
+		}
+	}
+	if !differ {
+		t.Error("no step runs another configuration than its own tokens'")
 	}
 }

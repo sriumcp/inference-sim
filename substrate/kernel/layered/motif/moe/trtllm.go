@@ -92,8 +92,10 @@ func TRTLLM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 		w := motif.NewWork()
 		w.Grid, w.Units, w.Occ, w.Graph = max(units, 1), max(units, 1), 1, graph
 		w.Clocks = float64(motifs.Cdiv(g[1], rate.Depth))*step + rate.CTA
-		if inst.Algo == TRTTuned {
-			// The tuned configuration is bounded by the tensor pipe at its datasheet rate (θ's efficiency).
+		if inst.Algo == TRTTuned || s.Flags&FlagUntuned != 0 {
+			// Every configuration is bounded by the tensor pipe at its datasheet rate (θ's efficiency). The untuned rows'
+			// step on 16 and 32 rows with quantized activations is shorter than that, which no kernel can be; the bound is
+			// charged where an engine says its default configuration serves, and leaves the fitted rows' own price as it was.
 			ops := float64(2 * trtTileM * n * roundUpTo(g[1], rate.Depth))
 			if s.Out == plan.DtypeFP8 {
 				w.TCFP8 = ops

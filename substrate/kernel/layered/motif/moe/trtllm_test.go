@@ -118,3 +118,25 @@ func TestMXFP8ExpertsLieBetweenNVFP4AndBlockScaledFP8(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN the MXFP4 experts on a server that never tuned WHEN they run any tile THEN no GEMM does its tensor work faster than
+// the tensor pipe's peak: that work is counted, as it is for the tuned configuration of the same tile.
+func TestTheUntunedExpertsStayUnderTheTensorPipe(t *testing.T) {
+	for _, tile := range []uint16{8, 16, 32, 64, 128} {
+		cost := func(algo uint8, flags uint32) []motif.Work {
+			s := motif.Shape{M: 2048, N: 3072, K: 7168, Batch: 6, Groups: 384, In: plan.DtypeMXFP4, Out: plan.DtypeFP8, Flags: flags}
+			w, err := TRTLLM(facts.Instance{Tile: [3]uint16{128, tile, 256}, Algo: algo}, s, motif.Load{}, facts.KernelFacts{}, &motif.Env{SMs: 148}, nil)
+			if err != nil || len(w) != 4 {
+				t.Fatalf("%d launches, %v", len(w), err)
+			}
+			return w
+		}
+		tuned, untuned := cost(TRTTuned, 0), cost(0, FlagUntuned)
+		for i := 1; i <= 2; i++ {
+			if untuned[i].TCFP8 <= 0 || untuned[i].TCFP8 != tuned[i].TCFP8 || untuned[i].Clocks <= tuned[i].Clocks {
+				t.Errorf("tile %d, GEMM %d: %g operations and %g clocks untuned, %g and %g tuned", tile, i, untuned[i].TCFP8,
+					untuned[i].Clocks, tuned[i].TCFP8, tuned[i].Clocks)
+			}
+		}
+	}
+}

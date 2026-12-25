@@ -174,10 +174,13 @@ const fp32GateMaxTokensSM90 = 24
 // Shape.Heads: 0 softmax, 1 sigmoid+bias, as op/forward/experts triton.go states).
 const routerSigmoidBias = 1
 
-// separateSelection and packInTorch are op/forward/experts SeparateSelection and PackInTorch.
+// separateSelection, packInTorch, untunedExperts and tunedBelow are op/forward/experts SeparateSelection, PackInTorch,
+// Untuned and TunedBelow.
 const (
 	separateSelection = 2
 	packInTorch       = 4
+	untunedExperts    = 16
+	tunedBelow        = 32
 )
 
 // gateAboveLinear states, in the fp32 gate's Shape.Heads, that above its bound the gate runs F.linear over the fp32
