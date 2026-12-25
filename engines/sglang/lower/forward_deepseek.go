@@ -121,7 +121,7 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 		kinds[g.LayerKinds[i].ID] = &g.LayerKinds[i]
 	}
 	stack, V := g.Stack.Expand(), g.Global.VocabSize
-	f.entry(0, plan.RoleEmbedding, rowTritonGat, plan.PrimitiveShape{N: f.H}, true)
+	f.entry(0, plan.RoleEmbedding, rowTritonGat, plan.PrimitiveShape{N: f.H}, !dp)
 	for i, id := range stack {
 		if kinds[id] == nil {
 			return fmt.Errorf("layer 6 (engine lowering): layer %d's kind %q is not in the graph", i, id)

@@ -81,7 +81,7 @@ func TestSGLangCIDataParallelRanksShareTheirExperts(t *testing.T) {
 			t.Fatal(err)
 		}
 		for what, layers := range map[string][]plan.LoweredLayer{"target": in.Lowered.Plan.Forward, "drafter": in.Lowered.Plan.DraftLayers} {
-			out, trips := 0, 0
+			out, trips, slice := 0, 0, 0
 			for i := range layers {
 				switch layers[i].Role {
 				case plan.RoleDPGather:
@@ -91,6 +91,14 @@ func TestSGLangCIDataParallelRanksShareTheirExperts(t *testing.T) {
 				}
 				if l := &layers[i]; l.Collective != nil && out == 0 && l.Role != plan.RoleDPScatter {
 					t.Errorf("%s %s: the %s's %s is over %d ranks, outside what they share", c.model, c.chip, what, l.Role, l.Collective.Group)
+				}
+				switch layers[i].Role {
+				case plan.RoleLMHead:
+					slice = layers[i].Shape.N
+				case plan.RoleGreedySampler:
+					if slice*c.dp != layers[i].Shape.N {
+						t.Errorf("%s %s: the %s's %d ranks hold %d of %d words each", c.model, c.chip, what, c.dp, slice, layers[i].Shape.N)
+					}
 				}
 				if out < 0 || out > 1 {
 					t.Fatalf("%s %s: entry %d of the %s leaves %d gathers open", c.model, c.chip, i, what, out)
