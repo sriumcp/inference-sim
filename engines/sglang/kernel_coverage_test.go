@@ -128,7 +128,7 @@ func TestSGLangBinaryRowsHaveTheirKernelFacts(t *testing.T) {
 			} `json:"groups"`
 		}
 		err = json.NewDecoder(z).Decode(&ff)
-		raw.Close()
+		_ = raw.Close() // read only
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -188,7 +188,7 @@ func TestEveryBackendSGLangResolvesHasARow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer raw.Close()
+	defer func() { _ = raw.Close() }()
 	z, err := gzip.NewReader(raw)
 	if err != nil {
 		t.Fatal(err)

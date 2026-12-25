@@ -42,7 +42,7 @@ func pricesOf(k *Kernel) string {
 		e := k.StepTime(kernel.Batch{DecodeThreshold: 1, Reqs: reqs})
 		fmt.Fprintf(&b, "step %d %d|", e.Overlap, e.NoOverlap)
 	}
-	fmt.Fprintf(&b, "host %d %d %d|", k.AdmissionOverhead(1024), k.OutputTokenOverhead(), k.CompletionOverhead())
+	fmt.Fprintf(&b, "host %d %d %d %d|", k.AdmissionOverhead(1024), k.TokenizeDemand(1024), k.OutputTokenOverhead(), k.CompletionOverhead())
 	// A transfer to and from each tier, at a small and a large size and at two queue depths.
 	tiers := make([]string, 0, len(k.tiers))
 	for name := range k.tiers {
@@ -251,6 +251,13 @@ func perturbationScenariosFor(t *testing.T, d *load.Data, m, c, offload, sets st
 					out = append(out, perturbationCase{label + "/sparse-decode", sdIn})
 				}
 			}
+			// The host's time to issue a kernel of a forward with no graph is keyed to the engine code it was
+			// measured on; this case states that code and runs every step without a graph (eagerIssue).
+			if ei, ok := eagerIssue(in); ok {
+				if _, err := New(ei); err == nil {
+					out = append(out, perturbationCase{label + "/eager-issue", ei})
+				}
+			}
 			// And a DSA model at a packed fp8_ds_mla cache (dsa_prefill_fp8_test.go).
 			if pk, ok := packedSparseVariant(in); ok {
 				out = append(out, perturbationCase{label + "/packed", pk})
@@ -287,6 +294,28 @@ func perturbationScenariosFor(t *testing.T, d *load.Data, m, c, offload, sets st
 		_ = built
 	}
 	return out, nil
+}
+
+// eagerIssue is in with every step run without a graph, on the engine code the registry's
+// host_issue_eager_* entries for the scenario's model and chip are keyed to; false where it has none.
+func eagerIssue(in Inputs) (Inputs, bool) {
+	if in.Model == nil || in.Chip == nil {
+		return in, false
+	}
+	for _, s := range in.Coefficients {
+		for _, e := range s.Coefficients {
+			if !strings.HasPrefix(e.Name, "host_issue_eager_") || len(e.CodeIDs) == 0 ||
+				!slices.Contains(e.Scope.Hardware, in.Chip.Name) || !slices.Contains(e.Scope.Model, in.Model.Name) {
+				continue
+			}
+			low := *in.Lowered
+			low.Plan.Graphs.CodeID = e.CodeIDs[0]
+			low.Plan.Graphs.Decode, low.Plan.Graphs.Other = plan.LaunchEager, plan.LaunchEager
+			in.Lowered = &low
+			return in, true
+		}
+	}
+	return in, false
 }
 
 // perturbationLayouts are the parallel layouts the perturbation prices: tensor parallel alone,

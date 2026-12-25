@@ -162,7 +162,7 @@ func (l *Layered) own(b kernel.Batch, today bool) kernel.Batch {
 	if !today && b.ExpertRankTokens == 0 {
 		// The busiest expert-parallel rank today's core prices reaches the layered core as the
 		// batch's drawn load (DESIGN_R4 §2.8.8): one busiest rank, two cores.
-		b.ExpertRankTokens = l.Kernel.expertRankRows(l.own(b, true))
+		b.ExpertRankTokens = l.expertRankRows(l.own(b, true))
 	}
 	b.Decodes.Bounded, b.Decodes.Rows = cut(b.Decodes.Bounded), cut(b.Decodes.Rows)
 	if d := b.Decodes.Draft; d != nil && today {

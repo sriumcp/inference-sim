@@ -171,9 +171,10 @@ func tuneModel(t Topology) *model {
 	for coll := 0; coll < numFuncs; coll++ {
 		// nsteps, tuning.cc:289-291.
 		nsteps := nRanks
-		if coll == funcAllReduce {
+		switch coll {
+		case funcAllReduce:
 			nsteps = 2 * (nRanks - 1)
-		} else if coll == funcReduceScatter || coll == funcAllGather {
+		case funcReduceScatter, funcAllGather:
 			nsteps = nRanks - 1
 		}
 		for a := Algorithm(0); a < numAlgos; a++ {
@@ -277,7 +278,7 @@ func tuneModel(t Topology) *model {
 					} else if a == AlgoTree {
 						busBw = float32(float64(busBw) * 0.5)
 					}
-				} else if !(a != AlgoRing && (coll == funcAllGather || coll == funcReduceScatter)) {
+				} else if a == AlgoRing || (coll != funcAllGather && coll != funcReduceScatter) {
 					ratio := float32(1.0)
 					if a == AlgoRing || a == AlgoNVLS || a == AlgoNVLSTree {
 						ratio = float32(float64(ratio) * (1.0 * float64(nRanks)) / float64(nsteps))
@@ -385,7 +386,7 @@ func tuneModel(t Topology) *model {
 					pOn = pOn && g.TypeIntra <= PathNVB // tuning.cc:531
 					// tuning.cc:533: minCompCap == maxCompCap (homogeneous) -> true.
 					// tuning.cc:534-535: CUDART_VERSION is 13.x for the cu13 wheel, so only cc < 70 disables.
-					pOn = pOn && !(cc < 70)
+					pOn = pOn && cc >= 70
 				}
 				if !pOn || !algoOn { // tuning.cc:537-538
 					m.bandwidths[c][a][p] = 0

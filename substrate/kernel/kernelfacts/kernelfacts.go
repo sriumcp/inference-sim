@@ -238,7 +238,7 @@ func ReadData(path string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	defer z.Close()
+	defer func() { _ = z.Close() }()
 	out, err := io.ReadAll(io.LimitReader(z, maxFactsBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)

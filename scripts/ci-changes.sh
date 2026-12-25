@@ -116,6 +116,9 @@ classify() {
   any_of dep sim/cluster/controlloophost    && mark bytegate
   any_of dep sim/llmd                       && mark cmd root other bytegate
   any_of dep sim/saturation                 && mark cmd root other bytegate
+  # Linked into the binary through cmd: the slow-path counters, blis score and the DP load
+  # balancer's config (with the file it embeds, vllm-dp-lb.epp.yaml).
+  any_of dep internal/fastpath sim/score tools/harness/dplb && mark root other bytegate selected
   any_of dep sim/fpmath                     && mark cluster kernel workload cmd root llmd other bytegate
   any_of dep sim/internal/testutil          && mark core cluster llmd
   any_of dep internal/kernelfixtures        && mark cluster kernel

@@ -131,7 +131,11 @@ func TestLayeredMarlinRoleReport(t *testing.T) {
 		t.Skip("report: BLIS_A9_REPORT=1")
 	}
 	tp := 1
-	fmt.Sscan(os.Getenv("BLIS_A9_TP"), &tp)
+	if s := os.Getenv("BLIS_A9_TP"); s != "" {
+		if _, err := fmt.Sscan(s, &tp); err != nil {
+			t.Fatalf("BLIS_A9_TP %q: %v", s, err)
+		}
+	}
 	lm, sm := marlinModel(t, tp, true), marlinModel(t, tp, false)
 	for _, b := range []int{1, 4, 16, 64} {
 		for _, ctx := range []int{1500, 8700} {

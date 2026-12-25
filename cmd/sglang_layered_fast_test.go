@@ -79,7 +79,7 @@ func sglangLayeredOfDoc(doc string) (*latencykernel.Layered, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	if err := os.WriteFile(filepath.Join(dir, "s.yaml"), []byte(doc), 0o644); err != nil {
 		return nil, err
 	}

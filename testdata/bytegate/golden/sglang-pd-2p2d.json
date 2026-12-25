@@ -2349,7 +2349,7 @@
           }
         ],
         "evidence_source": "kernel",
-        "evidenced": 133,
+        "evidenced": 129,
         "fallback_or_assumed": [
           {
             "KernelMatch": "unkeyed",
@@ -2358,6 +2358,42 @@
             "Primitive": "attention.decode",
             "Running": "",
             "Scope": "hardware: h100",
+            "Set": "cost-model-attention"
+          },
+          {
+            "KernelMatch": "unkeyed",
+            "Method": "transferred",
+            "Name": "attention_prefill_floor_mla",
+            "Primitive": "attention.prefill",
+            "Running": "",
+            "Scope": "hardware: h100; transferred from hardware=h100",
+            "Set": "cost-model-attention"
+          },
+          {
+            "KernelMatch": "unkeyed",
+            "Method": "transferred",
+            "Name": "attention_prefill_per_token_head_mla",
+            "Primitive": "attention.prefill",
+            "Running": "",
+            "Scope": "hardware: h100; transferred from hardware=h100",
+            "Set": "cost-model-attention"
+          },
+          {
+            "KernelMatch": "unkeyed",
+            "Method": "transferred",
+            "Name": "attention_prefill_per_token_mla",
+            "Primitive": "attention.prefill",
+            "Running": "",
+            "Scope": "hardware: h100; transferred from hardware=h100",
+            "Set": "cost-model-attention"
+          },
+          {
+            "KernelMatch": "unkeyed",
+            "Method": "transferred",
+            "Name": "attention_prefill_rate_mla",
+            "Primitive": "attention.prefill",
+            "Running": "",
+            "Scope": "hardware: h100; transferred from hardware=h100",
             "Set": "cost-model-attention"
           },
           {
@@ -2756,8 +2792,9 @@
         "method_counts": {
           "assumed": 43,
           "literature": 1,
-          "measured": 118,
+          "measured": 114,
           "not_charged": 1,
+          "transferred": 4,
           "vendor_spec": 14
         },
         "skipped_rule_findings": [],
@@ -2804,7 +2841,7 @@
           }
         ],
         "evidence_source": "kernel",
-        "evidenced": 133,
+        "evidenced": 129,
         "fallback_or_assumed": [
           {
             "KernelMatch": "unkeyed",
@@ -2813,6 +2850,42 @@
             "Primitive": "attention.decode",
             "Running": "",
             "Scope": "hardware: h100",
+            "Set": "cost-model-attention"
+          },
+          {
+            "KernelMatch": "unkeyed",
+            "Method": "transferred",
+            "Name": "attention_prefill_floor_mla",
+            "Primitive": "attention.prefill",
+            "Running": "",
+            "Scope": "hardware: h100; transferred from hardware=h100",
+            "Set": "cost-model-attention"
+          },
+          {
+            "KernelMatch": "unkeyed",
+            "Method": "transferred",
+            "Name": "attention_prefill_per_token_head_mla",
+            "Primitive": "attention.prefill",
+            "Running": "",
+            "Scope": "hardware: h100; transferred from hardware=h100",
+            "Set": "cost-model-attention"
+          },
+          {
+            "KernelMatch": "unkeyed",
+            "Method": "transferred",
+            "Name": "attention_prefill_per_token_mla",
+            "Primitive": "attention.prefill",
+            "Running": "",
+            "Scope": "hardware: h100; transferred from hardware=h100",
+            "Set": "cost-model-attention"
+          },
+          {
+            "KernelMatch": "unkeyed",
+            "Method": "transferred",
+            "Name": "attention_prefill_rate_mla",
+            "Primitive": "attention.prefill",
+            "Running": "",
+            "Scope": "hardware: h100; transferred from hardware=h100",
             "Set": "cost-model-attention"
           },
           {
@@ -3211,8 +3284,9 @@
         "method_counts": {
           "assumed": 44,
           "literature": 1,
-          "measured": 118,
+          "measured": 114,
           "not_charged": 1,
+          "transferred": 4,
           "vendor_spec": 14
         },
         "skipped_rule_findings": [],

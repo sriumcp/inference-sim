@@ -2156,7 +2156,7 @@
           "recurrent_prefill_rate_gdn = chunked-scan FLOPs: no measured prefill form for the gdn mixer, so its prefill tokens are priced as the chunked scan the engine runs for them, from its FLOPs on the BF16 ramp, and not at the decode scan's rate, which is a different kernel"
         ],
         "evidence_source": "kernel",
-        "evidenced": 132,
+        "evidenced": 128,
         "fallback_or_assumed": [
           {
             "KernelMatch": "unkeyed",
@@ -2165,6 +2165,42 @@
             "Primitive": "attention.decode",
             "Running": "",
             "Scope": "hardware: h100",
+            "Set": "cost-model-attention"
+          },
+          {
+            "KernelMatch": "unkeyed",
+            "Method": "transferred",
+            "Name": "attention_prefill_floor_mla",
+            "Primitive": "attention.prefill",
+            "Running": "",
+            "Scope": "hardware: h100; transferred from hardware=h100",
+            "Set": "cost-model-attention"
+          },
+          {
+            "KernelMatch": "unkeyed",
+            "Method": "transferred",
+            "Name": "attention_prefill_per_token_head_mla",
+            "Primitive": "attention.prefill",
+            "Running": "",
+            "Scope": "hardware: h100; transferred from hardware=h100",
+            "Set": "cost-model-attention"
+          },
+          {
+            "KernelMatch": "unkeyed",
+            "Method": "transferred",
+            "Name": "attention_prefill_per_token_mla",
+            "Primitive": "attention.prefill",
+            "Running": "",
+            "Scope": "hardware: h100; transferred from hardware=h100",
+            "Set": "cost-model-attention"
+          },
+          {
+            "KernelMatch": "unkeyed",
+            "Method": "transferred",
+            "Name": "attention_prefill_rate_mla",
+            "Primitive": "attention.prefill",
+            "Running": "",
+            "Scope": "hardware: h100; transferred from hardware=h100",
             "Set": "cost-model-attention"
           },
           {
@@ -2565,9 +2601,9 @@
         },
         "method_counts": {
           "assumed": 43,
-          "measured": 118,
+          "measured": 114,
           "not_charged": 1,
-          "transferred": 1,
+          "transferred": 5,
           "vendor_spec": 14
         },
         "routing": {

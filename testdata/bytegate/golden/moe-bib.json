@@ -2085,7 +2085,7 @@
           "trtllm_gen_prefill_lane = pooled: the trtllm-gen prefill pair cannot be shown valid for the prefill implementation reported (no implementation reported for attention.prefill): attention_prefill_floor_trtllm_gen_kv_bf16 states no kernel implementation it is valid for (kernel_impls), so it applies to every build of the kernel and nothing shows it was measured on, or moved to, the one the engine runs; attention_prefill_floor_trtllm_gen_kv_fp8 states no kernel implementation it is valid for (kernel_impls), so it applies to every build of the kernel and nothing shows it was measured on, or moved to, the one the engine runs. Needed: the code hash of the trtllm-gen prefill kernel of the engine's FlashInfer pin, which an engine release's kernel_impls.json would publish (inference-sim/inference-sim#2466), stated on the entries and reported by the engine as the implementation of attention.prefill. The part's pooled pair prices the prefill."
         ],
         "evidence_source": "kernel",
-        "evidenced": 128,
+        "evidenced": 124,
         "fallback_or_assumed": [
           {
             "KernelMatch": "unkeyed",
@@ -2094,6 +2094,15 @@
             "Primitive": "attention.decode",
             "Running": "",
             "Scope": "hardware: b200",
+            "Set": "cost-model-attention"
+          },
+          {
+            "KernelMatch": "unkeyed",
+            "Method": "transferred",
+            "Name": "attention_prefill_floor_mla",
+            "Primitive": "attention.prefill",
+            "Running": "",
+            "Scope": "hardware: b200; transferred from hardware=b200",
             "Set": "cost-model-attention"
           },
           {
@@ -2109,6 +2118,33 @@
             "KernelMatch": "unkeyed",
             "Method": "transferred",
             "Name": "attention_prefill_floor_trtllm_gen_kv_fp8",
+            "Primitive": "attention.prefill",
+            "Running": "",
+            "Scope": "hardware: b200; transferred from hardware=b200",
+            "Set": "cost-model-attention"
+          },
+          {
+            "KernelMatch": "unkeyed",
+            "Method": "transferred",
+            "Name": "attention_prefill_per_token_head_mla",
+            "Primitive": "attention.prefill",
+            "Running": "",
+            "Scope": "hardware: b200; transferred from hardware=b200",
+            "Set": "cost-model-attention"
+          },
+          {
+            "KernelMatch": "unkeyed",
+            "Method": "transferred",
+            "Name": "attention_prefill_per_token_mla",
+            "Primitive": "attention.prefill",
+            "Running": "",
+            "Scope": "hardware: b200; transferred from hardware=b200",
+            "Set": "cost-model-attention"
+          },
+          {
+            "KernelMatch": "unkeyed",
+            "Method": "transferred",
+            "Name": "attention_prefill_rate_mla",
             "Primitive": "attention.prefill",
             "Running": "",
             "Scope": "hardware: b200; transferred from hardware=b200",
@@ -2557,9 +2593,9 @@
         },
         "method_counts": {
           "assumed": 52,
-          "measured": 114,
+          "measured": 110,
           "not_charged": 1,
-          "transferred": 5,
+          "transferred": 9,
           "vendor_spec": 14
         },
         "routing": {

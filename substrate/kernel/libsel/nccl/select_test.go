@@ -93,7 +93,7 @@ func TestSelect_CellTimeNonDecreasingInBytes(t *testing.T) {
 				c := mustSelect(t, call(op, b, topo))
 				for i, k := range c.Candidates {
 					if prev != nil && k.Enabled && prev[i].Enabled &&
-						!(op == AllReduce && (k.Algorithm == AlgoTree || k.Algorithm == AlgoNVLSTree)) &&
+						(op != AllReduce || (k.Algorithm != AlgoTree && k.Algorithm != AlgoNVLSTree)) &&
 						k.NCCLEstimatedTimeUs < prev[i].NCCLEstimatedTimeUs {
 						t.Fatalf("%s %s/%s: estimate fell %g -> %g at %d B", op, k.Algorithm, k.Protocol,
 							prev[i].NCCLEstimatedTimeUs, k.NCCLEstimatedTimeUs, b)
@@ -698,16 +698,16 @@ func TestChannelsThreads_AreMaximal(t *testing.T) {
 				thr := m.threadThresholds[a][p]
 				for _, b := range sweep() {
 					nc, nt := m.channelsThreads(a, p, b)
-					if !(nc == 1 || b >= nc*nt0*thr) {
+					if nc != 1 && b < nc*nt0*thr {
 						t.Fatalf("%s/%s %d B: nc %d underfed", a, p, b, nc)
 					}
-					if !(nc == int64(topo.CommChannels) || b < (nc+1)*nt0*thr) {
+					if nc != int64(topo.CommChannels) && b >= (nc+1)*nt0*thr {
 						t.Fatalf("%s/%s %d B: nc %d not maximal", a, p, b, nc)
 					}
-					if !(nt == nt0 || b < nc*(2*nt)*thr) {
+					if nt != nt0 && b >= nc*(2*nt)*thr {
 						t.Fatalf("%s/%s %d B: nt %d not maximal (max %d)", a, p, b, nt, nt0)
 					}
-					if !(b >= nc*nt*thr || nt%128 != 0) {
+					if b < nc*nt*thr && nt%128 == 0 {
 						t.Fatalf("%s/%s %d B: nt %d underfed", a, p, b, nt)
 					}
 				}

@@ -97,7 +97,7 @@ func CheckAttentionBackendBuild(prefill, decode string, chip Chip, m ModelFacts)
 	for _, b := range backends {
 		switch major := chip.Capability[0]; b {
 		case "fa3":
-			if !(major == 8 && !m.useMLA() || major == 9) {
+			if (major != 8 || m.useMLA()) && major != 9 {
 				return &UpstreamRefusal{Site: site + ":create_flashattention_v3_backend",
 					Message: "FlashAttention v3 Backend requires SM>=80 and SM<=90. Please use `--attention-backend flashinfer`."}
 			}

@@ -14,6 +14,7 @@ package kernelmodel
 import (
 	"bufio"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -52,7 +53,7 @@ func TestKernelRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	rows, err := csv.NewReader(f).ReadAll()
 	if err != nil {
 		t.Fatal(err)
@@ -61,9 +62,12 @@ func TestKernelRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer o.Close()
 	w := bufio.NewWriter(o)
-	defer w.Flush()
+	defer func() {
+		if err := errors.Join(w.Flush(), o.Close()); err != nil {
+			t.Error(err)
+		}
+	}()
 	models, cores, bad := map[string]*Model{}, map[string]*layered.Core{}, map[string]bool{}
 	for _, r := range rows {
 		var x [8]int
@@ -72,9 +76,10 @@ func TestKernelRows(t *testing.T) {
 		}
 		kind, tp := r[0], 1
 		role := map[string]string{"linear": plan.RoleLinear, "allreduce": plan.RoleAllReduceNorm, "decode": plan.RoleAttention, "prefill": plan.RoleAttention, "experts": plan.RoleExperts}[kind]
-		if kind == "allreduce" {
+		switch kind {
+		case "allreduce":
 			tp = x[1]
-		} else if kind == "linear" {
+		case "linear":
 			tp = 4
 		}
 		mk := fmt.Sprint(r[1], r[2], tp)
@@ -125,7 +130,7 @@ func TestKernelRows(t *testing.T) {
 		if core != nil {
 			us = kernelRowPrice(core, m, kind, x)
 		}
-		fmt.Fprintf(w, "%.4f\n", us)
+		_, _ = fmt.Fprintf(w, "%.4f\n", us) // a write error is kept for Flush
 	}
 }
 

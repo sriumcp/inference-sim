@@ -593,7 +593,7 @@ jobs:
             packages: "./substrate/kernel/layered/..."
             timeout: "10m"
             goflags: "-tags=blis_nomemo"
-            flag: kernel
+            flag: substrate
           # The same gate on arm64: the outputs must be identical across platforms (design X6),
           # and arm64 is where Go fuses a multiply and an add that amd64 does not.
           - name: "byte gate arm64"
@@ -610,6 +610,14 @@ jobs:
             packages: "./internal/substratedata ./internal/kernelfixtures ./internal/stack/... ./sim/saturation ./sim/check ./sim/fpmath ./internal/invariantscan ./internal/val8 ./internal/protocol ./internal/ratchetcheck/..."
             timeout: "5m"
             flag: other
+          # The laws that keep pricing fast by construction, on the engines' lowering
+          # (internal/layeredfast) and on whole runs (internal/fastpath), and `blis score`'s
+          # package. Any Go file outside the substrate's and engines' tests can move them, which is
+          # the cmd group's rule. A new entry, so no existing required name moves.
+          - name: "fast paths"
+            packages: "./internal/fastpath ./internal/layeredfast ./sim/score"
+            timeout: "30m"
+            flag: cmd
           # The checks that read the whole tree (design §3.4): the import graph
           # against Table 1, the X7 path references, no nested go.mod, and the module zip size
           # (SUB-13). Any change runs it. A new entry, so no existing required name moves.
