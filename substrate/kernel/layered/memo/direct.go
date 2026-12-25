@@ -1,7 +1,5 @@
 package memo
 
-import "hash/maphash"
-
 // Direct is one pricer's bounded memo of keys that arrive at run time and may not repeat (a
 // step's context key, a shapeful problem): a direct-mapped table of a fixed number of slots,
 // each holding the last key that hashed to it. A lookup of a key in its slot hits; any other
@@ -9,6 +7,11 @@ import "hash/maphash"
 // key's size, so a run whose keys change every step (contexts that grow) prices each miss into
 // the slot it already owns. Owned, not shared: a clone has its own. With memos off it remembers
 // nothing.
+//
+// The caller hashes its keys (Mix), over the few fields that decide a slot well, and reads one table
+// with one hash. The whole key is still compared, so a hash that leaves a field out costs hits, never
+// a wrong value. A hash of the key alone, with no random seed, makes the hits, and so the work, of
+// two equal runs equal.
 type Direct[K comparable, V any] struct {
 	slots []Cell[K, V]
 	mask  uint64
@@ -20,9 +23,6 @@ type Cell[K comparable, V any] struct {
 	V  V
 	OK bool
 }
-
-// directSeed is the process's hash seed; which slot a key takes changes no value (Direct is exact).
-var directSeed = maphash.MakeSeed()
 
 // NewDirect is a table of n slots, n rounded up to a power of two.
 func NewDirect[K comparable, V any](n int) *Direct[K, V] {
@@ -41,11 +41,11 @@ func Mix(h, v uint64) uint64 {
 
 const mixer = 0x9e3779b97f4a7c15
 
-// Get is the value remembered for k, and whether it is remembered.
-func (d *Direct[K, V]) Get(k K) (V, bool) {
+// Get is the value remembered for k, whose hash is given, and whether it is remembered.
+func (d *Direct[K, V]) Get(hash uint64, k *K) (V, bool) {
 	if On {
-		s := &d.slots[maphash.Comparable(directSeed, k)&d.mask]
-		if s.OK && s.k == k {
+		s := &d.slots[hash&d.mask]
+		if s.OK && s.k == *k {
 			stats.lastHits.Add(1)
 			return s.V, true
 		}
@@ -55,15 +55,8 @@ func (d *Direct[K, V]) Get(k K) (V, bool) {
 	return zero, false
 }
 
-// Cell is the slot k takes, holding k: OK where its value is remembered, else the storage of the key
-// it evicts, for a caller that builds a large value in place and then sets OK (never, memos off).
-func (d *Direct[K, V]) Cell(k K) *Cell[K, V] {
-	return d.CellAt(maphash.Comparable(directSeed, k), &k)
-}
-
-// CellAt is Cell with k's hash given, for a large key whose slot a few of its fields decide well. The
-// whole key is still compared, so a hash that leaves a field out costs hits, never a wrong value. One
-// table is read with one hash.
+// CellAt is the slot k takes, holding k: OK where its value is remembered, else the storage of the
+// key it evicts, for a caller that builds a large value in place and then sets OK (never, memos off).
 func (d *Direct[K, V]) CellAt(hash uint64, k *K) *Cell[K, V] {
 	s := &d.slots[hash&d.mask]
 	if On && s.OK && s.k == *k {
@@ -77,21 +70,10 @@ func (d *Direct[K, V]) CellAt(hash uint64, k *K) *Cell[K, V] {
 	return s
 }
 
-// Slot is the slot k takes, for a caller that writes its value in place (a value holding scratch
-// the slot keeps); Put marks it.
-func (d *Direct[K, V]) Slot(k K) *V {
-	return &d.slots[maphash.Comparable(directSeed, k)&d.mask].V
-}
-
-// Put remembers v for k (nothing, memos off), evicting the slot's earlier key.
-func (d *Direct[K, V]) Put(k K, v V) {
+// Put remembers v for k, whose hash is given (nothing, memos off), evicting the slot's earlier key.
+func (d *Direct[K, V]) Put(hash uint64, k *K, v V) {
 	if On {
-		s := &d.slots[maphash.Comparable(directSeed, k)&d.mask]
-		s.k, s.V, s.OK = k, v, true
+		s := &d.slots[hash&d.mask]
+		s.k, s.V, s.OK = *k, v, true
 	}
-}
-
-// Invalidate forgets the slot k takes (before its value is rewritten in place).
-func (d *Direct[K, V]) Invalidate(k K) {
-	d.slots[maphash.Comparable(directSeed, k)&d.mask].OK = false
 }
