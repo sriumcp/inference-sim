@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/routing"
 )
 
 // dsv4DPEP is DeepSeek-V4-Pro at TP 1, DP 8 with expert parallelism (the InferenceX DP8-EP recipe's
@@ -72,5 +73,24 @@ func TestDSV4DataParallelExpertsLowerTheNaiveDispatch(t *testing.T) {
 		if _, err := tryOpen(t, c.doc); err == nil || !strings.Contains(err.Error(), "layer 6") || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%q: %v", c.want, err)
 		}
+	}
+}
+
+// GIVEN DeepSeek-V4-Pro at TP 1, DP 8 with expert parallelism, one request decoding per rank
+// WHEN nothing states how tokens spread over the ranks' experts
+// THEN the layered core prices the step above that of an evenly loaded group and below that of a group whose tokens
+// all go to one rank: every layer's combine waits for the rank with the most routed work.
+func TestDSV4DataParallelExpertsWaitForTheBusiestRank(t *testing.T) {
+	step := func(o RoutingOverrides) int64 {
+		SetRoutingOverrides(o)
+		t.Cleanup(func() { SetRoutingOverrides(RoutingOverrides{}) })
+		return openEP(t, dsv4DPEP(8, "")).StepTimeOfShapes(uniformDecodes(1, 1000))
+	}
+	load := func(imbalance float64) RoutingOverrides {
+		return RoutingOverrides{CLI: &routing.Value{TokenImbalance: imbalance, Source: "test"}}
+	}
+	even, unstated, one := step(load(1)), step(RoutingOverrides{}), step(load(8))
+	if unstated <= even || unstated >= one {
+		t.Errorf("step: evenly loaded %d, unstated %d, all on one rank %d: want them in rising order", even, unstated, one)
 	}
 }

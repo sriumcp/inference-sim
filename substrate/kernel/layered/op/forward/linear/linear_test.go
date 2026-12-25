@@ -321,3 +321,27 @@ func TestRefusals(t *testing.T) {
 		t.Errorf("K 256: %d candidates, want 52 (split 2 valid, split 4 not)", n)
 	}
 }
+
+// GIVEN a linear whose input has several rows a token (a projection of every hyper-connection stream)
+// WHEN Layer 5 lowers it at t tokens
+// THEN it is the launch of a one-row linear at as many times the tokens.
+func TestALinearOfSeveralRowsATokenIsTheLaunchAtThatManyTokens(t *testing.T) {
+	one, four := entry("o_proj", 1), entry("o_proj", 1)
+	four.Shape.M = 4
+	o, err := forward.New(&plan.PoolPlan{Forward: []plan.LoweredLayer{one, four}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tokens := range []int{1, 7, 300} {
+		at := func(i, n int) []op.Problem {
+			ps, err := o.Counts(&o.Plan.Forward[i], &op.Counts{Tokens: n, Padded: n, Requests: 1}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ps
+		}
+		if a, b := at(1, tokens), at(0, 4*tokens); len(a) != 1 || a[0].Desc != b[0].Desc {
+			t.Errorf("%d tokens of four rows: %+v, %d of one: %+v", tokens, a, 4*tokens, b)
+		}
+	}
+}

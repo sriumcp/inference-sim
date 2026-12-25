@@ -231,6 +231,10 @@ type Kernel struct {
 	// ballsInBins prices an expert-parallel group with no routing resolution at the balls-in-bins
 	// expectation (bib.go); set when the scenario pins routing.estimate: balls_in_bins.
 	ballsInBins bool
+	// evenByDefault: no routing resolution, and today's core prices the group as evenly loaded because its
+	// balls-in-bins default is not validated for data-parallel attention (adoptRouting). That is a limit of its
+	// fitted costs, not of the engine: a step still waits for the busiest rank, which the layered core prices.
+	evenByDefault bool
 
 	// Per-operation collective floors and peak rates, resolved once. Keyed by op
 	// because an all-reduce floor and an all-to-all floor differ by more than 2x on

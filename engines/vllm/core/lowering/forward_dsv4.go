@@ -64,6 +64,13 @@ const dsv4HummingActGroup = 128
 // (nvidia/model.py:511-752: the bf16 router GEMM, the MXFP4 experts on sm90 on Humming at auto or on
 // Marlin by select_deepseek_v4_mxfp4_moe_backend, the fp8 shared expert on aux 1 at <= 256 tokens) and its all-reduce.
 func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
+	return dsv4Block(f, i, kind, nil)
+}
+
+// dsv4Block is a decoder layer of the target (draft nil) or the one inside the draft layer (forward_dsv4_mtp.go). The draft
+// layer's attends its sliding window alone: it has no compressor and no indexer, so its input GEMM, its cache write
+// and its attention stay on the default stream (SWA-only branch, attention.py attention_impl).
+func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft) error {
 	f.base = dsv4Rows
 	f.base = append(f.base, fp8LinearRows[0])
 	n := func(role string) *model.Node { return roleNode(kind, role) }
@@ -75,8 +82,8 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	}
 	ex, router, sgu, sdn := n("experts"), n("router"), n("shared_gate_up"), n("shared_down")
 	save := n("compressor_save_state")
-	if att == nil || wqa == nil || wqb == nil || cmp == nil || woa == nil || wob == nil || hcAttn == nil || ex == nil ||
-		router == nil || sgu == nil || sdn == nil || save == nil {
+	if att == nil || wqa == nil || wqb == nil || woa == nil || wob == nil || hcAttn == nil || ex == nil ||
+		router == nil || sgu == nil || sdn == nil || (cmp == nil || save == nil) != (draft != nil) {
 		return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4 layer kind %q lacks a node the layered forward reads", kind.ID)
 	}
 	// MegaMoE is one DeepGEMM launch of the group's dispatch, both GEMMs and the combine, on MXFP4 weights and block-FP8
@@ -132,6 +139,9 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 			"layered forward does not price; it lowers Humming and Marlin", f.mxfp4)
 	}
 	tp, H, entry := f.tp, f.H, f.entry
+	if draft != nil {
+		entry = draft.entry
+	}
 	r := att.CompressRatio
 	hq, d := att.NumQHeads, att.HeadDim
 	hl := hq / tp
@@ -141,13 +151,13 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	}
 	ql := wqb.K
 	groups := hq * d / woa.K // wo_a: [groups x o_lora] x [heads per group x head dim]
-	if r <= 0 || hl <= 0 || groups <= 0 || groups%tp != 0 || woa.N%groups != 0 || hcAttn.K%H != 0 {
+	if r <= 0 != (draft != nil) || hl <= 0 || groups <= 0 || groups%tp != 0 || woa.N%groups != 0 || hcAttn.K%H != 0 {
 		return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4 layer kind %q: ratio %d, heads %d/%d, o groups %d", kind.ID, r, hl, tp, groups)
 	}
 	ol, gl, hc := woa.N/groups, groups/tp, hcAttn.K/H
 	idx, iwq, iwp, icmp := n("block_index_scores"), n("index_wq_b"), n("index_weights_proj"), n("index_compressor_fused_wkv_wgate")
 	c4 := idx != nil
-	if c4 && (iwq == nil || iwp == nil || icmp == nil || att.IndexTopK <= 0) {
+	if c4 && (draft != nil || iwq == nil || iwp == nil || icmp == nil || att.IndexTopK <= 0) {
 		return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4 layer kind %q has an indexer without its projections or top-k", kind.ID)
 	}
 	recBytes := 0
@@ -156,18 +166,21 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	} else if a, b := n("compressor_compress"), n("compressor_store"); a != nil && b != nil {
 		recBytes = a.BytesPerToken + b.BytesPerToken
 	}
-	if recBytes <= 0 {
+	if recBytes <= 0 && draft == nil {
 		return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4 layer kind %q states no compressor record bytes", kind.ID)
 	}
 	fp8 := fp8BlockFormat
 	// mHC before attention; the first layer runs mhc_pre (no post-mapping).
 	first := mix
-	if i == 0 {
+	if i == 0 { // the draft layer's block too: its pre-mix has nothing to fuse with
 		first = 1
 	}
 	entry(i, plan.RoleHyperConn, rowTileLang, plan.PrimitiveShape{N: H, K: hc, M: dsv4SinkhornIters, Heads: first, Window: normFused}, false, false)
 	f.join()
-	// The input GEMMs.
+	// The input GEMMs. Up to v0.21 the attention op holds them; from v0.22 it starts at wq_b.
+	if v20 || v21 {
+		draft.attention(true)
+	}
 	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: wqa.N, K: H, Format: fp8}, false, false)
 	f.join()
 	// linear puts one bf16 projection of the hidden states on stream lane at most max tokens (0: always).
@@ -175,7 +188,7 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: w, K: H, Format: bf16Format}, false, false)
 		f.lane(lane, max)
 	}
-	if !v20 {
+	if !v20 && draft == nil {
 		linear(cmp.N, 1, dsv4GemmStreamMax)
 		if c4 {
 			linear(iwp.N, 2, dsv4GemmStreamMax)
@@ -193,17 +206,18 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	if c4 {
 		cmpLane = 2
 	}
-	if v20 {
+	if v20 && draft == nil {
 		insertLane, cmpLane, idxLane, idxCmpLane = 1, 0, 0, 0
 		if c4 {
 			cmpLane = 1
 		}
 	}
+	draft.attention(true)
 	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: hl * d, K: ql, Format: fp8}, false, false)
 	f.join()
 	entry(i, plan.RoleTokenStream, rowLamportQK, plan.PrimitiveShape{N: hl*d + d, K: hl*d*2 + d*2, M: hp*d*2 + dsv4CacheBytes, Heads: 8}, false, false)
 	f.lane(insertLane, 0)
-	if v20 {
+	if v20 && draft == nil {
 		f.join() // the region starts after wq_b
 		linear(cmp.N, cmpLane, 0)
 	}
@@ -224,8 +238,10 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		entry(i, plan.RoleCompressor, rowTritonEW, plan.PrimitiveShape{HeadDim: idd, N: isave.BytesPerToken, K: istore.BytesPerToken, Window: idx.CompressRatio}, false, false)
 		f.lane(idxCmpLane, 0)
 	}
-	entry(i, plan.RoleCompressor, rowTritonEW, plan.PrimitiveShape{HeadDim: d, N: save.BytesPerToken, K: recBytes, Window: r}, false, false)
-	f.lane(cmpLane, 0)
+	if draft == nil {
+		entry(i, plan.RoleCompressor, rowTritonEW, plan.PrimitiveShape{HeadDim: d, N: save.BytesPerToken, K: recBytes, Window: r}, false, false)
+		f.lane(cmpLane, 0)
+	}
 	// The indexer's scoring and top-k (indexer_op) run after the join, on the default stream, ahead of
 	// FlashMLA: _sparse_indexer_and_attn (attention.py:699-723@3b3ffc97) calls indexer.indexer_op then
 	// forward_mqa once execute_in_parallel has waited on every aux done event (multi_stream_utils.py:
@@ -233,7 +249,7 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	topk := 0
 	if c4 {
 		topk = att.IndexTopK
-		entry(i, plan.RoleSparseIndexer, rowDeepGEMM, plan.PrimitiveShape{Heads: idx.NumQHeads, HeadDim: idx.HeadDim, M: att.IndexTopK}, false, false)
+		entry(i, plan.RoleSparseIndexer, rowDeepGEMM, plan.PrimitiveShape{Heads: idx.NumQHeads, HeadDim: idx.HeadDim, M: att.IndexTopK, Window: f.pairedRows()}, false, false)
 		if !v20 { // v0.20 scores inside the indexer's own call, beside the auxiliary stream
 			f.join()
 		}
@@ -241,6 +257,7 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	// FlashMLA sparse attention.
 	entry(i, plan.RoleSparseMLA, rowFlashMLA, plan.PrimitiveShape{Heads: hp, HeadDim: d, Window: att.Window, K: r, M: topk, N: dsv4CacheBytes}, false, false)
 	f.join()
+	draft.attention(false)
 	// The grouped o_proj and wo_b (RowParallel), then the all-reduce.
 	entry(i, plan.RoleGroupedOProj, rowDeepGEMM, plan.PrimitiveShape{Heads: hl, HeadDim: d, Experts: gl, N: ol}, false, false)
 	f.join()
@@ -253,6 +270,9 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: H, Format: bf16Format}, false, false)
 	f.join()
 	across := f.ep > 1 && tp == 1
+	if across && draft != nil {
+		return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's draft layer is lowered inside one tensor-parallel group; its experts across data-parallel ranks are not")
+	}
 	if across {
 		// Expert parallelism across data-parallel ranks: prepare's dispatch gathers
 		// the group's tokens, the experts hold e/ep each unsharded, finalize's combine reduce-scatters
@@ -289,6 +309,9 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 					"group are lowered on FlashInfer's TRT-LLM kernels only")
 			}
 			moeShape.Heads |= routerSigmoidBias // op/forward/experts OwnTokens
+			if draft != nil {
+				moeShape.Heads |= passLoad
+			}
 		}
 		entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: mxfp4Format,
 			Heads: moeShape.Heads, HeadDim: moeShape.HeadDim, KVHeads: f.ep}, false, false)
@@ -304,6 +327,9 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	}
 	entry(i, plan.RoleAllReduce, rowCustomAR, plan.PrimitiveShape{N: H}, true, false)
 	f.join()
+	if draft != nil {
+		return nil // the drafter states its own mixes, head and host work
+	}
 	// The layer's Python host work in a step outside the decode graph: the eager_host entry carries
 	// it (dsv4EagerHost); it has no launch, so it joins no region's device time.
 	entry(i, plan.RoleEagerHost, rowTritonEW, plan.PrimitiveShape{}, false, true)
@@ -321,6 +347,22 @@ func dsv4Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	}
 	return nil
 }
+
+// pairedRows is the indexer entry's Shape.Window: how DeepGEMM's paged logits score a verify's rows. vLLM hands Hopper one
+// row at a time (v1/attention/backends/mla/indexer.py use_flattening) except for a verify of two; Blackwell's kernel takes them in pairs.
+func (f *forwardBuilder) pairedRows() int {
+	s := f.eng.Speculative
+	if s == nil || s.NumSpecTokens <= 0 || !computeCapability10(f.arch) && s.NumSpecTokens != 1 {
+		return 0
+	}
+	return csaPairedRows
+}
+
+// passLoad is op/forward/experts PassLoad.
+const passLoad = 16
+
+// csaPairedRows is op/forward/csa PairedRows.
+const csaPairedRows = 2
 
 // roleNode is the layer's node of role.
 func roleNode(k *model.LayerKind, role string) *model.Node {

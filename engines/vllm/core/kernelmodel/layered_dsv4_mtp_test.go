@@ -1,0 +1,186 @@
+package kernelmodel
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
+)
+
+const draftScenarioDoc = `kind: Scenario
+name: parity
+model: MODEL
+engine: {kind: vllm}
+cluster: {hardware: HARDWARE, nodes: 1, gpus_per_node: 8}
+coefficients: [cost-model-primitives, cost-model-collectives, cost-model-host-overheads, cost-model-attention, cost-model-recurrent, cost-model-memory]
+---
+kind: Deployment
+name: parity
+pricing: {core: layered}
+pools:
+  - role: colocated
+    nodes: 1
+    parallel: {PARALLEL}
+    engine: {max_num_seqs: 512, max_num_batched_tokens: 8192, max_cudagraph_capture_size: 2048, enable_prefix_caching: false, max_model_len: 9472, kv_cache_dtype: fp8ENGINE}
+`
+
+func draftDoc(model, hardware, parallel, engine string) string {
+	return strings.NewReplacer("MODEL", model, "HARDWARE", hardware, "PARALLEL", parallel, "ENGINE", engine).Replace(draftScenarioDoc)
+}
+
+func openErr(t *testing.T, doc string) error {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "s.yaml"), []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := DefaultRepos()
+	r.Scenarios = dir
+	_, err := Open("s.yaml", r)
+	return err
+}
+
+func listedVerifies(n, width, computed int) []ReqShape {
+	reqs := make([]ReqShape, n)
+	for i := range reqs {
+		reqs[i] = kernel.ReqShape{Scheduled: width, Computed: computed, PromptLen: computed}
+	}
+	return reqs
+}
+
+const tp8 = "tp: 8, pp: 1, dp: 1"
+
+func spec(k string) string { return ", speculative_config: {method: mtp, num_spec_tokens: " + k + "}" }
+
+// GIVEN DeepSeek-V4-Pro drafting with its own layer on each release's layer and both GPU families
+// WHEN a prompt chunk and a steady step are priced with no drafts, one and two
+// THEN each drafted token costs time; on a prompt chunk the first pass, which runs every scheduled token, costs more than the
+// second, which runs one token a request; and the whole of drafting stays below the target's own pass, one layer against 61.
+func TestDSV4DraftingAddsAPassPerToken(t *testing.T) {
+	for _, hw := range []string{"h200", "b200"} {
+		for _, build := range []string{"", ", vllm_build: deepseek-v4-v0.21", ", vllm_build: deepseek-v4-v0.20"} {
+			if hw == "h200" {
+				build += ", moe_backend: marlin"
+			}
+			price := func(engine string, steps ...[]ReqShape) []float64 {
+				return mustPrice(t, openDSV4(t, draftDoc("deepseek-v4-pro", hw, tp8, build+engine)), nil, steps...)
+			}
+			chunk := prefills(1, 2048)
+			none, one, two := price("", chunk, listedVerifies(8, 1, 4000)), price(spec("1"), chunk, listedVerifies(8, 2, 4000)), price(spec("2"), chunk, listedVerifies(8, 3, 4000))
+			for i, what := range []string{"prompt chunk", "steady step"} {
+				if !(none[i] < one[i] && one[i] < two[i] && two[i] < 2*none[i]) {
+					t.Errorf("%s%s, %s: %g s undrafted, %g with one draft, %g with two", hw, build, what, none[i], one[i], two[i])
+				}
+			}
+			if first, second := one[0]-none[0], two[0]-one[0]; second >= first {
+				t.Errorf("%s%s: the pass over the chunk costs %g s, the pass over its last token %g", hw, build, first, second)
+			}
+		}
+	}
+}
+
+// GIVEN a pool that drafts two tokens
+// WHEN 1, 8 and 64 requests verify three tokens each
+// THEN the step costs more than the same requests decoding one token in a pool that drafts nothing, and less than three such
+// steps: a verify is one pass on the decode path.
+func TestADSV4VerifyIsCheaperThanTheStepsItReplaces(t *testing.T) {
+	for _, hw := range []string{"b200", "b300"} {
+		drafting, plain := openDSV4(t, draftDoc("deepseek-v4-pro", hw, tp8, spec("2"))), openDSV4(t, draftDoc("deepseek-v4-pro", hw, tp8, ""))
+		for _, n := range []int{1, 8, 64} {
+			verify, decode := mustPrice(t, drafting, nil, listedVerifies(n, 3, 8000))[0], mustPrice(t, plain, nil, listedVerifies(n, 1, 8000))[0]
+			if !(decode < verify && verify < 3*decode) {
+				t.Errorf("%s, %d requests: a verify of three costs %g s, one token %g", hw, n, verify, decode)
+			}
+		}
+	}
+}
+
+// GIVEN one deployment with graphs for its decode steps alone and one with piecewise graphs beside them
+// WHEN the same verify is priced
+// THEN it is dearer in the first: the target replays the same full graph in both, but the draft layer has no graph in the
+// first and launches every kernel from Python.
+func TestTheDSV4DraftLayerIsEagerWithoutPiecewiseGraphs(t *testing.T) {
+	step := listedVerifies(4, 3, 2000)
+	price := func(mode, k string) float64 {
+		return mustPrice(t, openDSV4(t, draftDoc("deepseek-v4-pro", "b200", tp8, k+", compilation_config: {cudagraph_mode: "+mode+"}")), nil, step)[0]
+	}
+	if a, b := price("FULL_DECODE_ONLY", spec("2")), price("FULL_AND_PIECEWISE", spec("2")); a <= b {
+		t.Errorf("the drafted verify costs %g s with decode graphs alone, %g with piecewise graphs too", a, b)
+	}
+	decode := listedVerifies(4, 1, 2000)
+	undrafted := func(mode string) float64 {
+		return mustPrice(t, openDSV4(t, draftDoc("deepseek-v4-pro", "b200", tp8, ", compilation_config: {cudagraph_mode: "+mode+"}")), nil, decode)[0]
+	}
+	if a, b := undrafted("FULL_DECODE_ONLY"), undrafted("FULL_AND_PIECEWISE"); a != b {
+		t.Errorf("an undrafted decode costs %g s and %g; the comparison above measures more than the drafter", a, b)
+	}
+}
+
+// GIVEN what the draft layer is not lowered for
+// WHEN the layered core opens the scenario
+// THEN it is refused by name, never priced as something else.
+func TestDSV4DraftingRefusesWhatItDoesNotLower(t *testing.T) {
+	doc := draftDoc("deepseek-v4-pro", "b200", "tp: 1, pp: 1, dp: 8, enable_expert_parallel: true", spec("2"))
+	if err := openErr(t, doc); err == nil || !strings.Contains(err.Error(), "draft layer") {
+		t.Errorf("drafting across data-parallel ranks: %v", err)
+	}
+}
+
+// GIVEN Kimi-K2.5's NVFP4 checkpoint on four and eight GPUs of one tensor-parallel group
+// WHEN its experts are split among the ranks whole (expert parallelism) or each cut across them
+// THEN each rank holds the same share of the experts' weights either way, a prompt chunk is no slower with whole experts,
+// whose multiplies are fewer and larger, and every other entry of the forward is the same launch.
+func TestKimiExpertParallelismChangesTheExpertsAlone(t *testing.T) {
+	for _, hw := range []string{"b200", "b300"} {
+		for _, tp := range []string{"4", "8"} {
+			cut := openDSV4(t, draftDoc("kimi-k2.5-nvfp4", hw, "tp: "+tp+", pp: 1, dp: 1", ""))
+			whole := openDSV4(t, draftDoc("kimi-k2.5-nvfp4", hw, "tp: "+tp+", pp: 1, dp: 1, enable_expert_parallel: true", ""))
+			step := prefills(1, 8000)
+			if a, b := mustPrice(t, whole, nil, step)[0], mustPrice(t, cut, nil, step)[0]; a >= b {
+				t.Errorf("%s, %s GPUs: whole experts %g s, cut experts %g", hw, tp, a, b)
+			}
+			a, b := whole.Lowered().Plan.Forward, cut.Lowered().Plan.Forward
+			if len(a) != len(b) {
+				t.Fatalf("%s, %s GPUs: %d entries with whole experts, %d with cut ones", hw, tp, len(a), len(b))
+			}
+			for i := range a {
+				held := func(l *plan.LoweredLayer) int { return l.Shape.N * l.Shape.Experts / max(l.Shape.KVHeads, 1) }
+				if a[i].Role == plan.RoleExperts && held(&a[i]) != held(&b[i]) {
+					t.Errorf("%s, %s GPUs: a rank holds %d rows of whole experts and %d of cut ones", hw, tp, held(&a[i]), held(&b[i]))
+				}
+				if a[i].Role != plan.RoleExperts && (a[i].Role != b[i].Role || a[i].Shape != b[i].Shape) {
+					t.Errorf("%s, %s GPUs: entry %d is %s %+v, and %s %+v", hw, tp, i, a[i].Role, a[i].Shape, b[i].Role, b[i].Shape)
+				}
+			}
+		}
+	}
+}
+
+// GIVEN Kimi-K2.5's NVFP4 checkpoint with its experts spread over eight data-parallel ranks
+// WHEN one rank's step is priced as its group hands the experts more tokens
+// THEN the step grows with the group's tokens, and unlike the tensor-parallel group's it cannot be priced without them moving.
+func TestKimiExpertsAcrossRanksRunTheGroupsTokens(t *testing.T) {
+	m := openDSV4(t, draftDoc("kimi-k2.5-nvfp4", "b200", "tp: 1, pp: 1, dp: 8, enable_expert_parallel: true", ""))
+	low := m.Lowered()
+	c, err := m.layered.core(clonePlan(&low.Plan))
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := 0.0
+	for _, group := range []int{512, 2048, 8192, 32768} {
+		got := c.StepTime(kernel.Batch{Reqs: prefills(1, 512), GroupTokens: group}).Overlap.Seconds()
+		if got <= last {
+			t.Errorf("a group of %d tokens costs %g s, a smaller one %g", group, got, last)
+		}
+		last = got
+	}
+	without := mustPrice(t, m, func(p *plan.PoolPlan) {
+		eachEntry(p, plan.RoleMoEDispatch, func(l *plan.LoweredLayer) { l.Shape.N /= 2 })
+	}, prefills(1, 4096))[0]
+	if with := mustPrice(t, m, nil, prefills(1, 4096))[0]; with <= without {
+		t.Errorf("the dispatch of the whole hidden states costs %g s, of half %g", with, without)
+	}
+}

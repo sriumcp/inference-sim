@@ -2977,6 +2977,9 @@ func refusalOf(c *resolve.Coefficients, name string) string {
 	return "the scenario's coefficient sets carry it, refused for what runs: " + strings.Join(out, "; ")
 }
 
+// routingImbalance names the assumption adoptRouting records where it fills in the busiest rank's load.
+const routingImbalance = "routing_imbalance"
+
 // adoptRouting takes the run's cross-rank routing imbalance. moe_routing_imbalance_median
 // above is a different quantity: one rank's grouped-GEMM slowdown when ITS OWN experts are
 // unevenly loaded, measured on one GPU. Cross-rank imbalance is which rank holds the most
@@ -2989,7 +2992,7 @@ func (k *Kernel) adoptRouting(r *routing.Resolution, moe bool) {
 	if !moe || k.layout.ExpertWidth <= 1 {
 		return
 	}
-	const name = "routing_imbalance"
+	const name = routingImbalance
 	// The default is not validated for data-parallel attention, so it applies only without it. It was
 	// validated on tensor-parallel plus expert-parallel units (235 fit-role points). BLIS already prices
 	// data-parallel-attention expert-parallel groups with errors of both signs (7 of 30 sample points
@@ -3021,6 +3024,7 @@ func (k *Kernel) adoptRouting(r *routing.Resolution, moe bool) {
 		if r != nil && r.Reason != "" {
 			reason = r.Reason
 		}
+		k.evenByDefault = true
 		k.assume(name, "1 (evenly loaded)", reason+": every expert-parallel rank is priced "+
 			"at the mean rank's routed tokens and experts; the balls-in-bins default is not validated "+
 			"for data-parallel attention, where BLIS's pricing error is tracked in inference-sim#2786")

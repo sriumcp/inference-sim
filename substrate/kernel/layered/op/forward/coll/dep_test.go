@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/units"
 	mcoll "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/coll"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
@@ -77,6 +78,33 @@ func TestTheExpertDispatchAndCombineMoveTheGroupsRows(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// GIVEN a dispatch entry whose activations are quantized before it (NVFP4: 4 bits and an 8-bit scale per 16 elements)
+// WHEN Layer 5 lowers it beside the bf16 one
+// THEN it moves the packed hidden states and their scales, 9/32 of the bf16 bytes, and the same routes.
+func TestAQuantizedDispatchMovesThePackedActivations(t *testing.T) {
+	plain, packed := dep(plan.RoleMoEDispatch, 8), dep(plan.RoleMoEDispatch, 8)
+	packed.Shape.Format = units.QuantFormat{PayloadBits: 4, ScaleBits: 8, BlockElements: 16}
+	p := &plan.PoolPlan{Forward: []plan.LoweredLayer{plain, packed}}
+	o, err := forward.New(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := func(i int) (b int64) {
+		ps, err := o.Counts(&p.Forward[i], &op.Counts{Tokens: 64, Padded: 64, Requests: 1}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range ps {
+			b += x.Desc.Shape.Coll.Bytes
+		}
+		return b
+	}
+	routes := int64(8 * 64 * 2 * 4 * 6)
+	if a, b := moved(0)-routes, moved(1)-routes; b*32 != a*9 {
+		t.Errorf("bf16 activations move %d bytes, packed ones %d", a, b)
 	}
 }
 

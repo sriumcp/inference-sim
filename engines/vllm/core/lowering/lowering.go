@@ -192,7 +192,8 @@ func Lower(in Input) (low *plan.Lowered, err error) {
 				if b := in.Settings.All2AllBackend; b != "" && b != "allgather_reducescatter" {
 					return nil, fmt.Errorf("layer 6 (engine lowering): the layered forward of %s lowers the allgather_reducescatter dispatch, not all2all_backend %q", g.Global.Architecture, b)
 				}
-			case g.Global.Architecture == minimaxM3Architecture || g.Global.Architecture == "MiniMaxM2ForCausalLM":
+			case g.Global.Architecture == minimaxM3Architecture || g.Global.Architecture == "MiniMaxM2ForCausalLM" ||
+				g.Global.Architecture == "KimiK25ForConditionalGeneration":
 				// Across data-parallel ranks the default all2all backend is allgather_reducescatter, as for DeepSeek-V4.
 				if b := in.Settings.All2AllBackend; b != "" && b != "allgather_reducescatter" {
 					return nil, fmt.Errorf("layer 6 (engine lowering): the layered forward of %s lowers the allgather_reducescatter dispatch, not all2all_backend %q", g.Global.Architecture, b)

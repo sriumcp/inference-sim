@@ -35,7 +35,8 @@ func depEntry(l *plan.LoweredLayer) (n int, err error) {
 // Symmetric memory is off (VLLM_USE_NCCL_SYMM_MEM default 0), so pynccl issues three ncclAllGather calls
 // in one group (pynccl.py:199-221), each its own collective; their overlap inside the group is not
 // modelled (round 3: guessed). Each gathers the group's tokens (Batch.GroupTokens), the all-gather's
-// output (motif/coll's Bytes convention).
+// output (motif/coll's Bytes convention). An entry that states a Format gathers activations quantized to it before the
+// dispatch (naive_dp_ep.py _quantize_and_setup_dispatch): the packed payload, and the block scales as a collective of their own.
 func moeDispatch(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
 	n, err := depEntry(l)
 	if err != nil {
@@ -49,8 +50,16 @@ func moeDispatch(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []o
 	crosses := l.Collective.CrossesNodes
 	// Widths in bf16 elements (coll's problem prices 2 bytes each): k fp32 or int32 values are 2k.
 	k := int64(l.Shape.M) * routeBytes / actBytes
+	hidden := int64(l.Shape.N)
+	if q := l.Shape.Format; q.PayloadBits > 0 {
+		hidden = hidden * int64(q.PayloadBits) / (8 * actBytes)
+		if q.BlockElements > 0 && q.ScaleBits > 0 {
+			scales := int64(l.Shape.N) / int64(q.BlockElements) * int64(q.ScaleBits) / (8 * actBytes)
+			dst = append(dst, problem(o.Row(l), tg, scales, n, f, crosses))
+		}
+	}
 	return append(dst,
-		problem(o.Row(l), tg, int64(l.Shape.N), n, f, crosses),
+		problem(o.Row(l), tg, hidden, n, f, crosses),
 		problem(o.Row(l), tg, k, n, f, crosses),
 		problem(o.Row(l), tg, k, n, f, crosses)), nil
 }
