@@ -99,6 +99,21 @@ motif:
   (one scheduler thread runs both). This leaves a prefill step's chain short by about
   {70 ops, -95 views, 419 frames} per step and {15, 12, 202} per request.
 
+### gpt-oss and MiniMax-M2 (grouped-query attention over routed experts, tp 8)
+
+`lower/forward_gqamoe.go` lowers both on sm_90 and sm_100 over a bf16 cache: gpt-oss with MXFP4 experts at tensor
+parallelism, plain or drafting with an EAGLE3 head of its own checkpoint, and MiniMax-M2 with block-FP8 weights, plain or
+with attention data parallelism. Assumptions:
+
+- FlashInfer's mixed-input CUTLASS tactic (MXFP4 weights, bf16 activations, sm_90) is the autotuner's: the rule takes the
+  smallest token tile that holds an active expert's expected rows, a feature tile of 128 and the smallest K tile.
+  Its warp-groups unpack the weights at 15 operations for 8 of them and scale each 32-element group's partial sum once.
+  No public kernel timing covers it. Unverified.
+- The clamped SwiGLU counts 12 operations per element, from its clamps, alpha, beta and conversions. Unverified.
+- The cache write is its own launch: the one fused with the rotary embedding refuses a pool with a sliding window.
+- MiniMax-M2's experts run on Triton's default tiles: SGLang ships no tuned file for 32 local experts by 1536.
+- The drafter's projection of the target's hidden states runs once a step, at the end of the target's forward.
+
 ### Nemotron-H (Nemotron-3 Super, bf16, tp 8)
 
 `lower/forward_nemotron_h.go` lowers NemotronH on sm_90 at tensor parallelism alone, with the radix

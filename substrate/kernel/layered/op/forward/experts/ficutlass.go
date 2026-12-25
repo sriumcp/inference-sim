@@ -40,7 +40,7 @@ var FICutlass = Row{"flashinfer", "cutlass_fused_moe"}
 // scale block only (the DeepSeek block-scale runner); hidden and intermediate multiples of 128.
 func ficutlass(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, e int64, g uint32, dst []op.Problem) ([]op.Problem, error) {
 	ep := max(int64(l.Shape.KVHeads), 1)
-	if l.Shape.Format == BF16 {
+	if l.Shape.Format == BF16 || l.Shape.Format == MXFP4 {
 		return ficutlassBF16(o, l, c, t, k, n, h, e, ep, g, dst)
 	}
 	if l.Shape.HeadDim != 0 {
@@ -112,16 +112,24 @@ var BF16 = units.QuantFormat{PayloadBits: 16}
 // 0 is gated SiLU (w13 N 2·intermediate).
 const ActivationNonGated = 1
 
-// ficutlassBF16 is FlashInfer's CUTLASS fused MoE over unquantized bf16 weights (SGLang FlashInferCutlassMoE on
+// ActivationClampedGLU is the entry's Shape.HeadDim for gpt-oss's clamped SwiGLU (swiglu_limit, alpha and beta).
+const ActivationClampedGLU = 2
+
+// ficutlassBF16 is FlashInfer's CUTLASS fused MoE over unquantized bf16 or MXFP4 weights (SGLang FlashInferCutlassMoE on
 // sm90, moe_runner/flashinfer_cutlass.py, at FlashInfer v0.7.4; motif/moe/ficutlass_bf16.go): the router's top-k,
 // the row sort, expandInputRows, the w13 grouped GEMM (with the strides kernel), doActivation, the w2 grouped
-// GEMM and finalizeMoeRouting, every problem in bf16. Non-gated activations only (the model this lowers,
-// Nemotron-H); the experts are tensor-parallel over the intermediate (N the per-rank intermediate) or
+// GEMM and finalizeMoeRouting, over bf16 activations. Two pairs of weight and activation are lowered: bf16
+// with a non-gated activation (Nemotron-H) and MXFP4 with the clamped SwiGLU (gpt-oss, _fused_experts_flashinfer_mxfp4_cutlass,
+// whose pad and trim of the hidden width are entries of their own); the experts are tensor-parallel over the intermediate (N the per-rank intermediate) or
 // expert-parallel at KVHeads.
 func ficutlassBF16(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, e, ep int64, g uint32, dst []op.Problem) ([]op.Problem, error) {
-	if l.Shape.HeadDim != ActivationNonGated {
-		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): bf16 %s with activation %d has no lowering "+
-			"(non-gated only)", l.Layer, FICutlass.Variant, l.Shape.HeadDim)
+	weights, up, act := plan.DtypeBF16, n, mm.FlagNonGated
+	if l.Shape.Format == MXFP4 {
+		weights, up, act = plan.DtypeMXFP4, 2*n, mm.FlagClampedGLU
+	}
+	if gated := weights == plan.DtypeMXFP4; gated && l.Shape.HeadDim != ActivationClampedGLU || !gated && l.Shape.HeadDim != ActivationNonGated {
+		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): %s over %s weights with activation %d has no lowering",
+			l.Layer, FICutlass.Variant, weights, l.Shape.HeadDim)
 	}
 	if n%8 != 0 || h%8 != 0 || e%ep != 0 || !mm.EPWidthOK(ep) {
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): intermediate %d, hidden %d, %d experts over %d ranks "+
@@ -143,7 +151,7 @@ func ficutlassBF16(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k,
 	row := o.Row(l)
 	f := g | mm.EPFlags(ep)
 	shAt := func(m, nn, kk int64, flags uint32) motif.Shape {
-		return motif.Shape{M: m, N: nn, K: kk, Batch: k, Groups: e, Spread: int64(l.Shape.Spread), In: plan.DtypeBF16, Out: plan.DtypeBF16, Flags: f | flags}
+		return motif.Shape{M: m, N: nn, K: kk, Batch: k, Groups: e, Spread: int64(l.Shape.Spread), In: weights, Out: plan.DtypeBF16, Flags: f | flags}
 	}
 	tl := busiestRankTokens(c, t, k, ep)
 	busy := func(p op.Problem) op.Problem {
@@ -154,8 +162,8 @@ func ficutlassBF16(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k,
 		problem(rRoute, dispatch.ProblemReduction, motif.Shape{M: t, Batch: k, Groups: e, In: lb, Flags: g | rflag}),
 		problem(row, dispatch.ProblemScan, shAt(t, 0, 0, 0)),
 		busy(problem(row, dispatch.ProblemCopy, shAt(t, 0, h, 0))),
-		busy(problem(row, dispatch.ProblemGroupedGEMM, shAt(t, n, h, 0))),
-		busy(problem(row, dispatch.ProblemElementwise, shAt(t, n, 0, mm.FlagNonGated))),
+		busy(problem(row, dispatch.ProblemGroupedGEMM, shAt(t, up, h, 0))),
+		busy(problem(row, dispatch.ProblemElementwise, shAt(t, n, 0, act))),
 		busy(problem(row, dispatch.ProblemGroupedGEMM, shAt(t, h, n, mm.FlagDown))),
 		problem(row, dispatch.ProblemReduction, shAt(t, h, 0, 0))), nil
 }

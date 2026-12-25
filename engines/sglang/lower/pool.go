@@ -232,7 +232,7 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := lowerForward(&low.Plan, &res.Args, in.Model, in.Chip, rel); err != nil {
+		if err := lowerForward(&low.Plan, &res.Args, in.Model, in.Draft, in.Chip, rel); err != nil {
 			return nil, err
 		}
 		switch d, h := &low.Plan.Drafts, &low.Plan.HostActions; {

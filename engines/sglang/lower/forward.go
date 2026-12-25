@@ -109,7 +109,7 @@ func wideDeepGEMM(k plan.KernelImpl) plan.KernelImpl {
 }
 
 // lowerForward states the forward of a pool that selects the layered core.
-func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *hardware.Chip, rel config.Release) error {
+func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g, draft *model.Graph, chip *hardware.Chip, rel config.Release) error {
 	// The scheduler process receives and prepares a prompt between two steps (run_batch follows recv_requests and
 	// process_input_requests in one loop, scheduler.py event_loop_overlap).
 	p.Host.AdmitsOnScheduler = true
@@ -131,6 +131,9 @@ func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *
 	}
 	if deepseekV4Archs[arch] {
 		return lowerDeepseekV4(p, a, g, chip, rel)
+	}
+	if gqaMoEArchs[arch] {
+		return lowerGQAMoE(p, a, g, draft, chip, rel)
 	}
 	if !kimiArchs[arch] {
 		return &NotLowered{Name: "the layered forward of " + arch, Issue: issueLower}
