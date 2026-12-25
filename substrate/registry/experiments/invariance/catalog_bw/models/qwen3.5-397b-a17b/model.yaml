@@ -8,4 +8,9 @@ licence:
   id: Apache-2.0
   evidence: https://huggingface.co/Qwen/Qwen3.5-397B-A17B/raw/8472618112abcbd45acbcdc58436aff4233c23f7/README.md
 drafters: [speculator]
-routing_spread: 0.37
+expert_use:
+  routing_spread: 0.37
+  weights: nvidia/Qwen3.5-397B-A17B-NVFP4@unrecorded
+  text: 16 continuations of consecutive-token prompts, the benchmark client's kind of prompt, written by gpt-oss-20b
+  tokens: 2560
+  date: 2026-12-24

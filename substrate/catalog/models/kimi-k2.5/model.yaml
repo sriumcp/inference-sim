@@ -10,4 +10,9 @@ licence:
 tokenizer:
   path: tiktoken.model
   sha256: b6c497a7469b33ced9c38afb1ad6e47f03f5e5dc05f15930799210ec050c5103
-routing_spread: 0.51
+expert_use:
+  routing_spread: 0.51
+  weights: nvidia/Kimi-K2.5-NVFP4@unrecorded
+  text: 16 continuations of consecutive-token prompts, the benchmark client's kind of prompt, written by gpt-oss-20b
+  tokens: 2560
+  date: 2026-12-24

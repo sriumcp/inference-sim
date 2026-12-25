@@ -2109,6 +2109,15 @@
             "Running": "",
             "Scope": "not priced: a head whose columns split over every rank of the pool computes them for the tokens of all attention groups; the all-gather of those tokens and of the logits is not priced",
             "Set": "blis-latency-kernel"
+          },
+          {
+            "KernelMatch": "",
+            "Method": "assumed",
+            "Name": "expert_use",
+            "Primitive": "",
+            "Running": "",
+            "Scope": "uniform: the catalog's measured expert use (routing_spread 0.943) is not used: this core's coefficients were fitted with every expert equally likely (inference-sim#3205)",
+            "Set": "blis-latency-kernel"
           }
         ],
         "evidence_source": "kernel",
@@ -2567,7 +2576,7 @@
           }
         },
         "method_counts": {
-          "assumed": 44,
+          "assumed": 45,
           "calibrated": 1,
           "measured": 110,
           "not_charged": 1,
@@ -2576,7 +2585,7 @@
         },
         "skipped_rule_findings": [],
         "skipped_rules": [],
-        "total": 176
+        "total": 177
       }
     }
   },

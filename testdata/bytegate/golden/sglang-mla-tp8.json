@@ -1809,6 +1809,15 @@
             "Running": "",
             "Scope": "0: no fit-unit group measures the non-torch memory vLLM grows inside the KV budget for this model and part (non_kv_cache_memory, gpu_worker.py:784-823@3b3ffc97), so none is charged and the KV budget is overstated by it",
             "Set": "blis-latency-kernel"
+          },
+          {
+            "KernelMatch": "",
+            "Method": "assumed",
+            "Name": "expert_use",
+            "Primitive": "",
+            "Running": "",
+            "Scope": "uniform: the catalog's measured expert use (routing_spread 0.943) is not used: this core's coefficients were fitted with every expert equally likely (inference-sim#3205)",
+            "Set": "blis-latency-kernel"
           }
         ],
         "evidence_source": "kernel",
@@ -2267,7 +2276,7 @@
           }
         },
         "method_counts": {
-          "assumed": 44,
+          "assumed": 45,
           "calibrated": 1,
           "measured": 110,
           "not_charged": 1,
@@ -2276,7 +2285,7 @@
         },
         "skipped_rule_findings": [],
         "skipped_rules": [],
-        "total": 176
+        "total": 177
       }
     }
   },

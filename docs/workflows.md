@@ -284,7 +284,23 @@ go run ./validate/cmd/validate-catalog catalog
 go test ./...
 ```
 
-4. Check lowering coverage: which cells of the support matrix run for the model, and which refuse
+4. Measure what code does not show. For a mixture-of-experts model that is how unevenly it uses its
+   experts; for a model with a draft layer, or with a separate draft model in the catalog, it is the
+   accept rate at every draft length. One command measures both on a CPU from the published weights, on
+   text the model wrote itself, and a second records them with their source. From
+   `substrate/registry/experiments/invariance/e2e/cpu_measure/`, whose README states the method, the
+   texts to use and when to refuse a result:
+
+```sh
+python measure.py accept-rate --repo <hub name> --folder <folder> --texts <texts.jsonl>
+python record.py --result <folder>/accept-rate.json --model <name> --text-source '<data set>' --thinking on --category coding
+```
+
+   Then, from `substrate/`, `go run ./validate/cmd/unmeasured-models <name>` must name nothing.
+   `TestNoNewModelIsLeftUnmeasured` fails on a new model without these values, and names it. The
+   measured accept rate is a default: a value that the scenario states, or a published measurement,
+   is used instead.
+5. Check lowering coverage: which cells of the support matrix run for the model, and which refuse
    and why.
 
 ```sh
@@ -299,12 +315,12 @@ go test ./cmd -run ClusterMatrix
    model that runs everywhere at the default sizes adds no row. A refusal is either a limit (the model does not fit, or
    upstream refuses it) or a defect, which cites an open issue (X28). A defect means an engine does
    not lower the architecture: fix it in the engine (SUB-15), never in the catalog.
-5. Run the documentation check (below) and `blis catalog resolve --model <name> --chip <chip>`.
-6. Price it. For every primitive family and catalog chip some registry entry has a value, and a missing
+6. Run the documentation check (below) and `blis catalog resolve --model <name> --chip <chip>`.
+7. Price it. For every primitive family and catalog chip some registry entry has a value, and a missing
    measured value never causes a refusal (VAL-2). A missing measurement is priced from a roofline or
    assumed entry, and each Result lists the method of every entry it used (`selected_entries`). New
    entries follow §3.
-7. The decision stage answers the new model without a refit: it reads the simulator's results and the
+8. The decision stage answers the new model without a refit: it reads the simulator's results and the
    configuration's features; the model's size and the chip's figures come from the artifact's
    `case_context` for a model and chip in its training data, and otherwise from `--context` (`blis front`
    refuses a point whose figures it cannot fill, and names them). The artifact's grades are those of the models it

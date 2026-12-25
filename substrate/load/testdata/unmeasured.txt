@@ -1,0 +1,114 @@
+# Measurements of onboarding that were missing on 2026-12-25, one per line, as unmeasured-models prints them.
+# Take a line out when its model is measured; do not add one (TestNoNewModelIsLeftUnmeasured).
+beam-1.0-501b-a23b: expert use is not measured, so every expert is taken as equally likely
+beam-1.0-501b-a23b: accept rate with beam-1.0-501b-a23b-dflash2 is not measured, so a run borrows one and records it, or states its own
+beam-1.0-501b-a23b-fp8: expert use is not measured, so every expert is taken as equally likely
+beam-1.0-501b-a23b-fp8: accept rate with beam-1.0-501b-a23b-dflash2 is not measured, so a run borrows one and records it, or states its own
+beam-1.0-501b-a23b-nvfp4: expert use is not measured, so every expert is taken as equally likely
+deepseek-r1-0528: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+deepseek-r1-0528-fp4: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+deepseek-r1-0528-fp4-v2: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+deepseek-r1-0528-nvfp4-v2: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+deepseek-v2-lite: expert use is not measured, so every expert is taken as equally likely
+deepseek-v3: expert use is not measured, so every expert is taken as equally likely
+deepseek-v3: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+deepseek-v4-pro-0813: expert use is not measured, so every expert is taken as equally likely
+deepseek-v4.1-flash: expert use is not measured, so every expert is taken as equally likely
+deepseek-v4.1-flash-1017: expert use is not measured, so every expert is taken as equally likely
+deepseek-v4.1-flash-1017: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+ergo: expert use is not measured, so every expert is taken as equally likely
+ergo-bf16: expert use is not measured, so every expert is taken as equally likely
+ergo-mxfp8: expert use is not measured, so every expert is taken as equally likely
+gemma-4-26b-a4b-it: expert use is not measured, so every expert is taken as equally likely
+gemma-4-26b-a4b-it-fp8-dynamic: expert use is not measured, so every expert is taken as equally likely
+glm-4.6: expert use is not measured, so every expert is taken as equally likely
+glm-4.6: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+glm-5: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+glm-5-nvfp4: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+glm-5.1-fp8: expert use is not measured, so every expert is taken as equally likely
+glm-5.1-fp8: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+glm-5.1-nvfp4: expert use is not measured, so every expert is taken as equally likely
+glm-5.1-nvfp4: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+glm-5.2: expert use is not measured, so every expert is taken as equally likely
+glm-5.2: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+glm-5.2-fp8: expert use is not measured, so every expert is taken as equally likely
+glm-5.2-nvfp4: expert use is not measured, so every expert is taken as equally likely
+glm-5.2-nvfp4: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+glm-5.2-nvfp4-fp8: expert use is not measured, so every expert is taken as equally likely
+glm-5.2-nvfp4-fp8: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+glm-5.3: expert use is not measured, so every expert is taken as equally likely
+glm-5.3-flash-nvfp4: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+glm-5.3-mxfp4: expert use is not measured, so every expert is taken as equally likely
+glm-5.3-mxfp4: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+glm-5.3-nvfp4: expert use is not measured, so every expert is taken as equally likely
+gpt-oss-120b: accept rate with eagle3-gpt-oss-120b-bf16 is not measured, so a run borrows one and records it, or states its own
+gpt-oss-20b: expert use is not measured, so every expert is taken as equally likely
+hy3-fp8: expert use is not measured, so every expert is taken as equally likely
+hy3-fp8: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+hy4-flash: expert use is not measured, so every expert is taken as equally likely
+inkling: expert use is not measured, so every expert is taken as equally likely
+inkling-2-small: expert use is not measured, so every expert is taken as equally likely
+inkling-2-small: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+inkling-2-small-mxfp8: expert use is not measured, so every expert is taken as equally likely
+inkling-2-small-mxfp8: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+inkling-nvfp4: expert use is not measured, so every expert is taken as equally likely
+kimi-k2.6: expert use is not measured, so every expert is taken as equally likely
+kimi-k2.6-nvfp4: expert use is not measured, so every expert is taken as equally likely
+kimi-k3: expert use is not measured, so every expert is taken as equally likely
+kimi-k3.1: expert use is not measured, so every expert is taken as equally likely
+laguna-s-2.1: expert use is not measured, so every expert is taken as equally likely
+laguna-s-2.1: accept rate with laguna-s-2.1-dflash is not measured, so a run borrows one and records it, or states its own
+laguna-s-2.1-nvfp4: expert use is not measured, so every expert is taken as equally likely
+laguna-s-2.1-nvfp4: accept rate with laguna-s-2.1-dflash is not measured, so a run borrows one and records it, or states its own
+laguna-xs-2.1-nvfp4: expert use is not measured, so every expert is taken as equally likely
+llama-4-maverick-17b-128e-instruct: expert use is not measured, so every expert is taken as equally likely
+llama-4-scout-17b-16e-instruct-fp8-dynamic: expert use is not measured, so every expert is taken as equally likely
+longcat-flash-lite-fp8: expert use is not measured, so every expert is taken as equally likely
+mimo-v2-flash: expert use is not measured, so every expert is taken as equally likely
+mimo-v2-flash: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+mimo-v2.5: expert use is not measured, so every expert is taken as equally likely
+minimax-m2.7: expert use is not measured, so every expert is taken as equally likely
+minimax-m3: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+minimax-m3-mxfp8: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+minimax-m3-nvfp4: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+minimax-m3.1-flash: expert use is not measured, so every expert is taken as equally likely
+mistral-large-3-675b-instruct-2512: expert use is not measured, so every expert is taken as equally likely
+mistral-large-3-675b-instruct-2512-nvfp4: expert use is not measured, so every expert is taken as equally likely
+mistral-large-4-1t-a52b: expert use is not measured, so every expert is taken as equally likely
+mistral-large-4-1t-a52b: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+mistral-large-4-1t-a52b-nvfp4: expert use is not measured, so every expert is taken as equally likely
+mistral-large-4-1t-a52b-nvfp4: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+mixtral-8x22b-v0.1: expert use is not measured, so every expert is taken as equally likely
+mixtral-8x7b-v0.1: expert use is not measured, so every expert is taken as equally likely
+muse-spark-open-816b-a42b: expert use is not measured, so every expert is taken as equally likely
+muse-spark-open-816b-a42b-nvfp4: expert use is not measured, so every expert is taken as equally likely
+nemotron-3-super-120b-a12b-bf16: expert use is not measured, so every expert is taken as equally likely
+nemotron-3-super-120b-a12b-bf16: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+nemotron-3-super-120b-a12b-fp8: expert use is not measured, so every expert is taken as equally likely
+nemotron-3-super-120b-a12b-fp8: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+nemotron-3-super-120b-a12b-nvfp4: expert use is not measured, so every expert is taken as equally likely
+nemotron-3-super-120b-a12b-nvfp4: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+nemotron-3-ultra-550b-a55b-bf16: expert use is not measured, so every expert is taken as equally likely
+nemotron-3-ultra-550b-a55b-bf16: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+nemotron-3-ultra-550b-a55b-fp8-block: expert use is not measured, so every expert is taken as equally likely
+nemotron-3-ultra-550b-a55b-fp8-block: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+nemotron-3-ultra-550b-a55b-nvfp4: expert use is not measured, so every expert is taken as equally likely
+nemotron-3-ultra-550b-a55b-nvfp4: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+nemotron-3.5-lightning-30b-a3b-bf16: expert use is not measured, so every expert is taken as equally likely
+nemotron-3.5-lightning-30b-a3b-bf16: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+nemotron-3.5-lightning-30b-a3b-nvfp4: expert use is not measured, so every expert is taken as equally likely
+nemotron-3.5-lightning-30b-a3b-nvfp4: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+qwen3-30b-a3b: expert use is not measured, so every expert is taken as equally likely
+qwen3-coder-480b-a35b-instruct: expert use is not measured, so every expert is taken as equally likely
+qwen3.6-35b-a3b: expert use is not measured, so every expert is taken as equally likely
+qwen3.6-35b-a3b: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+qwen3.8-27b: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+qwen3.8-27b-int4: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+qwen3.8-flash-next: expert use is not measured, so every expert is taken as equally likely
+qwen3.8-flash-next: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+qwen3.8-flash-next-fp8: expert use is not measured, so every expert is taken as equally likely
+qwen3.8-flash-next-nvfp4: expert use is not measured, so every expert is taken as equally likely
+qwen3.8-flash-next-nvfp4: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+qwen3.8-flash-next-nvfp4-radixark: expert use is not measured, so every expert is taken as equally likely
+qwen3.8-flash-next-nvfp4-radixark: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
+sarvam-105b: expert use is not measured, so every expert is taken as equally likely

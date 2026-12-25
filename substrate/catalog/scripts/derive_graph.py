@@ -11909,9 +11909,14 @@ def derive(config_path: Path, model: str, headers: dict[str, dict[str, Any]] | N
         _HEADERS = None
 
 
+def measured_spread(card: dict[str, Any]) -> float | None:
+    """The spread model.yaml's expert_use states, or None where the use was not measured."""
+    return (card.get("expert_use") or {}).get("routing_spread")
+
+
 def state_routing_spread(graph: dict[str, Any], spread: float | None, model: str) -> dict[str, Any]:
-    """Copy model.yaml's routing_spread, how unevenly the routed experts are used, to every routed-expert
-    node, after its top_k. It is counted by running the checkpoint's router, so no config states it."""
+    """Copy the routing_spread of model.yaml's expert_use, how unevenly the routed experts are used, to
+    every routed-expert node, after its top_k. It is counted by running the checkpoint's router, so no config states it."""
     if spread is None:
         return graph
     found = 0
@@ -11925,15 +11930,15 @@ def state_routing_spread(graph: dict[str, Any], spread: float | None, model: str
             for v in value.values():
                 visit(v)
             if value.get("op") == "GroupedGEMM" and not value.get("shared"):
-                fields = list(value.items())
-                at = list(value).index("top_k") + 1
+                fields = [(k, v) for k, v in value.items() if k != "routing_spread"]
+                at = [k for k, _ in fields].index("top_k") + 1
                 value.clear()
                 value.update(fields[:at] + [("routing_spread", spread)] + fields[at:])
                 found += 1
 
     visit(graph)
     if not found:
-        raise DeriveError(f"{model}: model.yaml states routing_spread and the graph routes no experts")
+        raise DeriveError(f"{model}: model.yaml states expert_use and the graph routes no experts")
     return graph
 
 
@@ -12648,7 +12653,7 @@ def main() -> int:
             failed.append(f"{entry.name}: no config.json")
             continue
         try:
-            graph = state_routing_spread(derive(cfg, entry.name, headers=headers), card.get("routing_spread"),
+            graph = state_routing_spread(derive(cfg, entry.name, headers=headers), measured_spread(card),
                                          entry.name)
         except DeriveError as exc:
             why = str(exc)

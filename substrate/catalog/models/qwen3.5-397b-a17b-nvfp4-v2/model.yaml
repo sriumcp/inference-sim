@@ -17,4 +17,9 @@ tokenizer:
   path: tokenizer.json
   sha256: 06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523
 drafters: [speculator]
-routing_spread: 0.37
+expert_use:
+  routing_spread: 0.37
+  weights: nvidia/Qwen3.5-397B-A17B-NVFP4@unrecorded
+  text: 16 continuations of consecutive-token prompts, the benchmark client's kind of prompt, written by gpt-oss-20b
+  tokens: 2560
+  date: 2026-12-24

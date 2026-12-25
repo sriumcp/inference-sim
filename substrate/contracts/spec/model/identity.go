@@ -69,11 +69,6 @@ type Identity struct {
 	// tokenization is keyed by it, so every checkpoint that ships the same tokenizer shares the value.
 	// The file is not committed (X12).
 	Tokenizer *HeaderPin `yaml:"tokenizer,omitempty"`
-	// RoutingSpread is how unevenly the checkpoint's routed experts are used (Node.RoutingSpread), measured
-	// by running its router over text and counting picks (registry/experiments/invariance/e2e/cpu_measure).
-	// No config states it, so it is stated here and the deriver copies it to every routed-expert node of
-	// graph.yaml. Zero: not measured, every expert equally likely.
-	RoutingSpread float64 `yaml:"routing_spread,omitempty"`
 	// Drafters lists what can draft tokens for this target (design D8): the word
 	// "speculator" for the in-graph speculator its graph.yaml states (its MTP layers, say), and
 	// the catalog name of each separate drafter checkpoint. The catalog check requires every
@@ -87,6 +82,49 @@ type Identity struct {
 	// acceptance is keyed by the (target, drafter) pair (design D8), so each pair is its own
 	// key.
 	Targets []string `yaml:"targets,omitempty"`
+	// ExpertUse is how unevenly the model uses its routed experts, measured on its weights. No
+	// configuration file states it, so it is declared here and the deriver copies it to the graph's
+	// routed nodes (Node.RoutingSpread).
+	ExpertUse *ExpertUse `yaml:"expert_use,omitempty"`
+}
+
+// ExpertUse is a measurement of expert use, and what it was measured on.
+type ExpertUse struct {
+	// RoutingSpread is Node.RoutingSpread of every routed node.
+	RoutingSpread float64 `yaml:"routing_spread"`
+	// Weights is the checkpoint the text ran through, as repository@revision. It may be another
+	// precision of this model: rounding the weights hardly moves the routers. A measurement that
+	// did not keep the revision says so with the word unrecorded.
+	Weights string `yaml:"weights"`
+	// Text says which text it was: its source and how it was made.
+	Text string `yaml:"text"`
+	// Tokens is how many tokens were counted.
+	Tokens int `yaml:"tokens"`
+	// Date is the day of the measurement, YYYY-MM-DD.
+	Date string `yaml:"date"`
+}
+
+var (
+	checkpointPattern = regexp.MustCompile(`^[^@\s]+/[^@\s]+@([0-9a-f]{40}|unrecorded)$`)
+	datePattern       = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+)
+
+func (e *ExpertUse) validate(p *validate.Problems) {
+	if !(e.RoutingSpread >= 0.001 && e.RoutingSpread <= 1000) {
+		p.Field("expert_use.routing_spread", "%v is not in [0.001, 1000]", e.RoutingSpread)
+	}
+	if !checkpointPattern.MatchString(e.Weights) {
+		p.Field("expert_use.weights", "%q is not repository@revision, with a 40-digit revision or the word unrecorded", e.Weights)
+	}
+	if strings.TrimSpace(e.Text) == "" {
+		p.Field("expert_use.text", "required: expert use depends on the text")
+	}
+	if e.Tokens <= 0 {
+		p.Field("expert_use.tokens", "must be positive, got %d", e.Tokens)
+	}
+	if !datePattern.MatchString(e.Date) {
+		p.Field("expert_use.date", "%q is not a date YYYY-MM-DD", e.Date)
+	}
 }
 
 // InGraphSpeculator is the word a target's Drafters list uses for the speculator its own
@@ -209,8 +247,8 @@ func (id *Identity) validateStructure(p *validate.Problems) {
 			p.Field("tokenizer.sha256", "%q is not a lowercase hex SHA-256", t.SHA256)
 		}
 	}
-	if id.RoutingSpread != 0 && !(id.RoutingSpread >= 0.001 && id.RoutingSpread <= 1000) {
-		p.Field("routing_spread", "%v is not in [0.001, 1000]", id.RoutingSpread)
+	if id.ExpertUse != nil {
+		id.ExpertUse.validate(p)
 	}
 	seen := map[string]bool{}
 	for i, d := range id.Drafters {

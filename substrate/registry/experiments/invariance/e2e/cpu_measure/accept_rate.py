@@ -12,6 +12,7 @@ import numpy as np
 import torch
 from safetensors import safe_open
 
+import draft_curve
 from linear8 import linear
 
 F = torch.nn.functional
@@ -35,7 +36,8 @@ class Model:
         files = {f: safe_open(os.path.join(folder, f), 'pt') for f in set(index.values())}
         get = lambda name: files[index[name]].get_tensor(name)
         self.embedding = get('model.embed_tokens.weight').clone()
-        self.unembed = linear(get('lm_head.weight'), exact)
+        self.scores = get('lm_head.weight').bfloat16()
+        self.unembed = linear(self.scores, exact)
         self.norm = get('model.norm.weight').float()
         draft = 'model.mtp_layers.0.'
         self.blocks = [self.read_block(get, f'model.layers.{i}.') for i in range(self.layers)] + [self.read_block(get, draft)]
@@ -110,6 +112,27 @@ class Model:
         x = self.block(self.layers, self.draft_project(torch.cat([a, b], -1)), position, text)
         return scaled_norm(x, final, self.eps)
 
+    def draft_steps(self, state):
+        """step(tokens, depth) for draft_curve.replay over one text. state: what the draft layer reads, after each token."""
+        w, d, attention = self.blocks[self.layers], self.head_dim, draft_curve.Attention()
+        hidden, embedded, final = self.draft_norms
+        memory = dict(state=torch.cat([torch.zeros(1, self.hidden), state[:-1]]))
+
+        def step(tokens, depth):
+            a, b = scaled_norm(memory['state'], hidden, self.eps), scaled_norm(self.embedding[tokens[0]].float(), embedded, self.eps)
+            if depth == 1:
+                a[0] = b[0] = 0
+            x, position = self.draft_project(torch.cat([a, b], -1)), torch.arange(len(a)) + depth - 1
+            h = scaled_norm(x, w['before_attention'], self.eps)
+            q, k, v = [(w[n](h) + w[n + '_bias']).view(len(x), -1, d) for n in 'qkv']
+            q, k, v = [z.to(self.dtype).transpose(0, 1)[None] for z in (self.rotate(q, position), self.rotate(k, position), v)]
+            x = x + w['o'](attention(q, k, v, depth)[0].float().transpose(0, 1).reshape(len(x), -1))
+            h = scaled_norm(x, w['before_mlp'], self.eps)
+            x = x + w['down'](F.silu(w['gate'](h)) * w['up'](h))
+            memory['state'] = scaled_norm(x, final, self.eps)
+            return memory['state'][None]
+        return step
+
     def top(self, state):
         return self.unembed(state).argmax(-1)
 
@@ -153,6 +176,21 @@ def decode(model, prompts, answer_tokens, stop=(), before_norm=False, report=lam
     return answers, steps
 
 
+def replay(model, prompts, answers, before_norm=False, longest=draft_curve.LONGEST):
+    """The accept rate at every draft length on the model's own answers, without writing them again."""
+    greedy, sampled, start, own = [], [], [], []
+    for p, a in zip(prompts, answers):
+        if len(a) <= longest + 1:
+            continue
+        ids = torch.as_tensor(p + a)
+        model.allocate(1, len(ids) + longest)
+        both = model.main(ids, torch.arange(len(ids)), torch.zeros(len(ids), dtype=torch.long))
+        g, s, o = draft_curve.replay(model.draft_steps(both[0] if before_norm else both[1]), both[1][None], model.scores, ids[None], [len(p)], longest)
+        for z, one in ((greedy, g[0]), (sampled, s[0]), (start, len(p)), (own, o)):
+            z.append(one)
+    return draft_curve.summary(greedy, sampled, {k: float(np.median([o[k] for o in own])) for k in own[0]}, start)
+
+
 def tokens_per_step(steps, unfinished, measured, limit):
     """Tokens per step over answers of up to `limit` tokens, from answers cut at `measured`. steps: per answer, (length, accepted) pairs.
     unfinished: which answers were cut. What was cut advances at the rate of the second half of the measured part."""
@@ -187,4 +225,6 @@ def measure(folder, questions, measured=MEASURED, limit=LIMIT, exact=False, befo
     model = Model(folder, exact)
     stop = {model.config['eos_token_id'], model.config.get('bos_token_id')} - {None}
     answers, steps = decode(model, prompts, measured, stop, before_norm, report)
-    return summarize(answers, steps, measured, limit, stop), answers, steps
+    result = summarize(answers, steps, measured, limit, stop)
+    result['accept_rate'] = {'built-in': replay(model, prompts, answers, before_norm)}
+    return result, answers, steps

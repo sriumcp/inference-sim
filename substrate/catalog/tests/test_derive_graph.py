@@ -243,7 +243,7 @@ def test_a_hand_edit_of_a_header_pinned_entry_is_detected_once_fetched(tree_copy
     import derive_graph  # noqa: E402
     (d / "graph.yaml").write_text(derive_graph.dump(derive_graph.state_routing_spread(
         derive_graph.derive(d / "config.json", "glm-5-nvfp4", headers=headers),
-        card.get("routing_spread"), "glm-5-nvfp4")))
+        derive_graph.measured_spread(card), "glm-5-nvfp4")))
     assert run().returncode == 0
     _edit_hidden_size(d / "graph.yaml")
     r = run()
@@ -5624,7 +5624,7 @@ def _as_committed(graph: dict, name: str) -> dict:
     sys.path.insert(0, str(DERIVER.parent))
     import derive_graph  # noqa: E402
     card = yaml.safe_load((MODELS / name / "model.yaml").read_text())
-    return derive_graph.state_routing_spread(graph, card.get("routing_spread"), name)
+    return derive_graph.state_routing_spread(graph, derive_graph.measured_spread(card), name)
 
 
 def test_every_committed_graph_states_the_expert_use_its_entry_measured():
@@ -5640,7 +5640,7 @@ def test_every_committed_graph_states_the_expert_use_its_entry_measured():
 
     stated = 0
     for d in sorted(p for p in MODELS.iterdir() if p.is_dir()):
-        spread = yaml.safe_load((d / "model.yaml").read_text()).get("routing_spread")
+        spread = (yaml.safe_load((d / "model.yaml").read_text()).get("expert_use") or {}).get("routing_spread")
         nodes = list(routed(graph_of(d)))
         assert all(n.get("routing_spread") == spread for n in nodes), d.name
         assert nodes or spread is None, f"{d.name} routes no experts"
@@ -5649,7 +5649,7 @@ def test_every_committed_graph_states_the_expert_use_its_entry_measured():
 
 
 def test_the_measured_expert_use_reaches_every_routed_expert_and_nothing_else(tmp_path):
-    """model.yaml's routing_spread is an input of the graph: a new value moves the routed experts alone,
+    """model.yaml's expert_use is an input of the graph: a new value moves the routed experts alone,
     without it no node states one, and a model that routes no experts is refused."""
     name = "qwen3.5-397b-a17b"
     tree = one_model_catalog(tmp_path, name)
@@ -5659,12 +5659,12 @@ def test_the_measured_expert_use_reaches_every_routed_expert_and_nothing_else(tm
     card.write_text(text.replace("routing_spread: 0.37", "routing_spread: 0.5"))
     assert run().returncode == 0
     assert graph.read_text() == before.replace("routing_spread: 0.37", "routing_spread: 0.5") != before
-    card.write_text(text.replace("routing_spread: 0.37\n", ""))
+    card.write_text(re.sub(r"(?m)^expert_use:\n(?:[ \t]+.*\n?)*", "", text))
     assert run().returncode == 0 and "routing_spread" not in graph.read_text()
 
     dense = one_model_catalog(tmp_path / "dense", HAND_EDIT_MODEL)
     with (dense / "models" / HAND_EDIT_MODEL / "model.yaml").open("a") as f:
-        f.write("routing_spread: 0.5\n")
+        f.write("expert_use:\n  routing_spread: 0.5\n")
     r = subprocess.run([sys.executable, str(DERIVER), str(dense)], capture_output=True, text=True)
     assert r.returncode != 0 and "routes no experts" in r.stderr
 

@@ -312,6 +312,7 @@ func RecheckCatalog(files, base map[string][]byte, checked *Catalog) (*Catalog, 
 		}
 	}
 	out = append(out, checkDrafters(c)...)
+	out = append(out, checkExpertUse(c)...)
 	seen := map[string]bool{}
 	for _, d := range c.Devices {
 		if seen[d.Name] {

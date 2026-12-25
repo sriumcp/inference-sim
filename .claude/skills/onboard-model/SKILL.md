@@ -59,6 +59,7 @@ branch on hardware.
 |---|---|---|
 | 1. Engine support & engine gap | is it supported, what's new for the cost model — per hardware target and per engine from Step 0 (both vLLM and SGLang by default) | `stack.json`; vLLM: `engines/vllm/internal/upstream/upstream.go`, `engines/vllm/surface.json`, `engines/vllm/tools/surface/status.json`, `engines/vllm/oracle/`, `engines/vllm/code_paths/spec.json`; SGLang: `engines/sglang/provenance.go`, `engines/sglang/surface.json`, `engines/sglang/tools/surface/status.json`, `engines/sglang/oracle/`, `engines/sglang/code_paths.json` |
 | 2. Catalog entry | config.json → graph.yaml/model.yaml (engine-neutral) | `substrate/catalog/scripts/derive_graph.py` |
+| 2b. CPU measurements | expert use, and the accept rate at every draft length, from the published weights | `substrate/registry/experiments/invariance/e2e/cpu_measure/` (README there), `substrate/validate/cmd/unmeasured-models` |
 | 3. Registry/pricing | confirm existing coefficients cover it; never refit without the user's explicit go-ahead | `substrate/registry/coefficients/` (shared physics); `substrate/registry/gates/preregistrations/refit-engine-path-{vllm,sglang}.yaml` (engine-specific host/launch overhead) |
 | 4. Hardware/scenario | build the Step 0 targets into scenarios | `substrate/catalog/hardware/`, `substrate/catalog/networks/`, `blis schema` |
 | 5. Oracle validation | prove engine-side decisions match the real engine's own decisions | vLLM: `.github/workflows/oracle-vllm.yml`, `engines/vllm/oracle/README.md`; SGLang: `.github/workflows/oracle-sglang.yml`, `engines/sglang/oracle/README.md` |
@@ -367,6 +368,29 @@ records. Agreement enrolment records only the new model's own cases and the shar
 (about 90 for vLLM, 55 for SGLang) and reuses every other verdict (`record.py --reuse`), so it takes
 minutes, not the hour per engine a full re-record takes. A model whose config.json equals a catalog sibling's reuses that sibling's
 attention-backend rows and needs no such recording.
+
+## Phase 2b — the two CPU measurements
+
+Required for a mixture-of-experts model (how unevenly it uses its experts) and for a model that can
+run speculative decoding (the accept rate at every draft length). Neither can be read from code, and
+neither needs a GPU. The method, the commands and the conditions for refusing a result are in
+`substrate/registry/experiments/invariance/e2e/cpu_measure/README.md`; read it, then:
+
+1. Find published text **written by this model**, of the kind of request to be simulated. Never use
+   another model's answers, or a data set that only prompted this model. If none can be found and
+   the model does not fit in memory, record no accept rate, and say so.
+2. Run `measure.py accept-rate` (with `--drafter` for each draft model the recipe names), or
+   `measure.py expert-use` for a mixture-of-experts model without a draft layer. It resumes where it
+   stopped. It runs for one to two hours on a large model, so start it as soon as the graph exists.
+3. Look at the result before recording it: `own_text` is true; tokens per step rises with the draft
+   length and levels off; if anyone has published an accept rate for the model, it agrees with the
+   curve. State any disagreement in the PR; do not adjust the measurement.
+4. Run `record.py`, with `--also` for other precisions of the same model.
+
+Never copy a sibling model's values, and never type either value into the catalog by hand. A recorded
+accept rate in a scenario still wins over the measurement. **Done when:** `go run
+./validate/cmd/unmeasured-models <name>` (from `substrate/`) names nothing, or names only an accept
+rate for which no text by the model exists, and the PR says so.
 
 ## Phase 3 — registry/pricing
 

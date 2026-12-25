@@ -11,4 +11,9 @@ drafters: [speculator, minimax-m3-eagle3, minimax-m3-eagle3-gqa]
 tokenizer:
   path: tokenizer.json
   sha256: bb1f1626cf01448f1e3b6036d0a061ffc66c91d9046aada14ea23a5441b5ad6e
-routing_spread: 0.46
+expert_use:
+  routing_spread: 0.46
+  weights: nvidia/MiniMax-M3-NVFP4@unrecorded
+  text: 16 continuations of consecutive-token prompts, the benchmark client's kind of prompt, written by gpt-oss-20b
+  tokens: 2560
+  date: 2026-12-24
