@@ -46,6 +46,15 @@ const (
 	// indexer's decode is three Triton kernels, and the experts' all-reduce is apart from the next normalization
 	// (vllm/models/minimax_m3/nvidia/indexer_msa.py, model.py).
 	BuildMiniMaxM3v024 = "minimax-m3-v0.24"
+	// BuildMiniMaxM3June11 and BuildMiniMaxM3June18 are the pin with MiniMax-M3's layer of the preview images
+	// vllm/vllm-openai:minimax-m3 (built 2026-06-11, vllm 0.1.dev17492+g454b47db8) and minimax-m3-0618-x86_64-cu130 (0.17.2rc1.dev2746+g20bafcab5; the
+	// image vllm-minimax-m3-perf of 2026-06-25, 0.23.1rc1.dev231+g8b00f4123, has the same layer), read from the Python the images hold.
+	// Their MXFP8 linears run FlashInfer's CUTLASS GEMM on compute capability 10: the CuTe DSL one came later. In the first, the
+	// experts run Marlin on every GPU, since the TRT-LLM class refuses M3's activation (experts/trtllm_fp8_moe.py
+	// _supports_activation); the index scores of a prefill are a Triton kernel (common/indexer.py select_indexer_impl_cls); and the experts' all-reduce is apart from the next normalization, as in
+	// v0.24.0. In the second it is fused with it.
+	BuildMiniMaxM3June11 = "minimax-m3-0611"
+	BuildMiniMaxM3June18 = "minimax-m3-0618"
 	// BuildFlashInfer068 is the pin with FlashInfer's MXFP4 experts on compute capability 10 as v0.21.0 ran them, its start-up
 	// tuning off by default (enable_flashinfer_autotune; on in v0.20.2 and v0.22.0): their tuned configurations run no faster
 	// than the default.
@@ -79,6 +88,8 @@ var builds = map[string]Build{
 	BuildTritonKernels36:     {Head: "2a69949bdadf0e8942b7a1619b229cb475beef20"},
 	BuildTritonKernels36v021: {Head: "ad7125a431e176d4161099480a66f0169609a690"},
 	BuildMiniMaxM3v024:       {Head: "93d8f834dd8acf33eb0e2a75b2711b628cb6e226"},
+	BuildMiniMaxM3June11:     {Head: "454b47db8"},
+	BuildMiniMaxM3June18:     {Head: "8b00f4123"},
 	BuildGptOssV016:          {Head: "89a77b10846fd96273cce78d86d2556ea582d26e"},
 	BuildLlamaV016:           {Head: "89a77b10846fd96273cce78d86d2556ea582d26e"},
 	BuildKimiK2v016:          {Head: "89a77b10846fd96273cce78d86d2556ea582d26e"},

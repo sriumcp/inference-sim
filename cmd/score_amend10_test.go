@@ -237,7 +237,7 @@ func TestScore_MiniMaxLayerFollowsTheRunRelease(t *testing.T) {
 }
 
 // GIVEN a MiniMax-M3 cell WHEN its release is v0.24 or the nightly before the pin's THEN the scenario names that build, and on H100 and
-// H200 sizes the KV cache from the engine's profile, as the release does, unless the run says otherwise.
+// H200 sizes the KV cache from the engine's profile, as the release does, unless the run says otherwise. A build the cell states stays.
 func TestScore_MiniMaxM3FollowsTheRunRelease(t *testing.T) {
 	for _, tc := range []struct {
 		version, hardware, build string
@@ -256,6 +256,11 @@ func TestScore_MiniMaxM3FollowsTheRunRelease(t *testing.T) {
 		if build, _ := tr.Engine["vllm_build"].(string); build != tc.build || tr.Engine["enable_extensible_kv_cache"] != tc.extensible {
 			t.Errorf("%s on %s: %v, want build %q, extensible KV cache %v", tc.version, tc.hardware, tr.Engine, tc.build, tc.extensible)
 		}
+	}
+	c, tr := a1Cell(nil), &translation{Engine: map[string]any{"vllm_build": "minimax-m3-0611"}}
+	c.Model, c.Version, c.Hardware = "minimax-m3-mxfp8", "0.24.0", "b200"
+	if _, ok := c.miniMaxM3BuildEntry(tr); ok || tr.Engine["vllm_build"] != "minimax-m3-0611" {
+		t.Errorf("a cell that states its build runs %v", tr.Engine["vllm_build"])
 	}
 }
 

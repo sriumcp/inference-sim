@@ -181,6 +181,9 @@ func (c *scoreCell) miniMaxM3BuildEntry(t *translation) (score.Entry, bool) {
 	if c.Engine != "vllm" || !strings.HasPrefix(c.Model, "minimax-m3") || !strings.HasPrefix(v, "0.24.") && v != "nightly-93d8f83" {
 		return score.Entry{}, false
 	}
+	if _, stated := t.Engine[key]; stated { // a preview image's own layer (engineconfig.BuildMiniMaxM3June11)
+		return score.Entry{}, false
+	}
 	t.Engine[key] = build
 	if _, stated := t.Engine["enable_extensible_kv_cache"]; !stated && (c.Hardware == "h100" || c.Hardware == "h200") {
 		// The release sizes the KV cache from its profile (build.PredatesExtensibleKVCache). Stated where the layer's

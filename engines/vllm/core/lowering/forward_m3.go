@@ -64,10 +64,14 @@ var m3EagerHost = ehSum(ehMod, ehLin, ehLin, ehLin, ehLin, ehCop, ehV(22), ehMoE
 // Triton kernels (common/sparse_attention.py select_main_impl_cls, common/indexer.py select_indexer_impl_cls), the first
 // layers' attention FlashAttention 3 (platforms/cuda.py _get_backend_priorities) and the experts Marlin's grouped GEMM.
 func minimaxM3Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
-	old := f.eng.VLLMBuild == engineconfig.BuildMiniMaxM3v024
+	june11, june18 := f.eng.VLLMBuild == engineconfig.BuildMiniMaxM3June11, f.eng.VLLMBuild == engineconfig.BuildMiniMaxM3June18
+	v024 := june11 || f.eng.VLLMBuild == engineconfig.BuildMiniMaxM3v024
+	old := v024 || june18
+	// The June images run FlashInfer's CUTLASS GEMM for the MXFP8 linears. No public table times it, so it takes the price
+	// of the CuTe DSL one.
 	hopper, dense := !computeCapability10(f.arch), rowCuteDSLLinear
 	if hopper {
-		if f.arch != "sm_90a" || !old {
+		if f.arch != "sm_90a" || !v024 {
 			return fmt.Errorf("layer 6 (engine lowering): MiniMax-M3 is lowered on compute capability 10, and on sm_90a in the build %q, not on %s in the build %q",
 				engineconfig.BuildMiniMaxM3v024, f.arch, f.eng.VLLMBuild)
 		}
@@ -93,6 +97,8 @@ func minimaxM3Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	kernels := m3ScoreBuffer
 	if hopper {
 		kernels = m3Triton
+	} else if june11 {
+		kernels = m3MSATritonScore
 	} else if old {
 		kernels = m3MSA
 	}
@@ -145,7 +151,7 @@ func minimaxM3Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		}
 		entry(i, plan.RoleGatedMLP, dense, plan.PrimitiveShape{N: gu.N / 2 / tp, K: H, Format: mxfp8Format}, false, false)
 	}
-	if old && ex != nil {
+	if v024 && ex != nil {
 		entry(i, plan.RoleAllReduce, rowCustomAR, plan.PrimitiveShape{N: H}, true, false)
 		f.extra[rowGemmaNorm] = true
 		entry(i, plan.RoleTokenStream, rowGemmaNorm, plan.PrimitiveShape{N: H, K: 4 * H, M: 4 * H, Heads: 5}, false, false)
@@ -169,6 +175,7 @@ const (
 	m3MSA = iota
 	m3ScoreBuffer
 	m3Triton
+	m3MSATritonScore
 )
 
 // ownTokens, a bit of a Marlin entry's Shape.Heads beside routerSigmoidBias, says the expert-parallel ranks share a
@@ -183,8 +190,8 @@ func m3Experts(f *forwardBuilder, i int, kind *model.LayerKind, ex *model.Node, 
 	if router == nil || sg == nil || ex.TopK <= 0 || ex.N%f.tp != 0 || sg.N%(2*f.tp) != 0 {
 		return fmt.Errorf("layer 6 (engine lowering): MiniMax-M3 layer kind %q lacks its router or shared expert, or does not shard over %d ranks", kind.ID, f.tp)
 	}
-	hopper, row, backend := dense == rowMarlinLinear, rowTRTLLMMoE, "flashinfer_trtllm"
-	if hopper {
+	marlin, row, backend := dense == rowMarlinLinear || f.eng.VLLMBuild == engineconfig.BuildMiniMaxM3June11, rowTRTLLMMoE, "flashinfer_trtllm"
+	if marlin {
 		row, backend = rowMarlinMoE, "marlin" // fused_moe/oracle/mxfp8.py: the TRT-LLM kernels need compute capability 10
 	}
 	if b := f.eng.MoEBackend; b != "" && b != "auto" && b != backend {
@@ -197,16 +204,16 @@ func m3Experts(f *forwardBuilder, i int, kind *model.LayerKind, ex *model.Node, 
 	if across {
 		heads = 0 // the group's tokens, not this rank's own (op/forward/experts OwnTokens)
 	}
-	if f.eng.VLLMBuild != engineconfig.BuildMiniMaxM3v024 {
+	if f.eng.VLLMBuild == "" {
 		// InferenceX's servers name the monolithic class at 93d8f834 and the modular one at 4080263b and 5e35a6fe.
 		heads |= separateSelection
 	}
-	if hopper {
+	if marlin {
 		if heads = routerSigmoidBias; f.ep > 1 && !across {
 			heads |= ownTokens
 		}
 		if ex.WeightDType == model.DTypeNVFP4 {
-			return fmt.Errorf("layer 6 (engine lowering): MiniMax-M3's NVFP4 experts are lowered on compute capability 10, not %s", f.arch)
+			return fmt.Errorf("layer 6 (engine lowering): MiniMax-M3's NVFP4 experts are lowered on the TRT-LLM kernels, not Marlin's (%s, build %q)", f.arch, f.eng.VLLMBuild)
 		}
 	}
 	format := mxfp8Format // the TRT-LLM kernels tell it from fp32 block scales (Fp8QuantizationType.MxFp8)

@@ -49,7 +49,7 @@ func TestMiniMaxM3PrefillPaysItsOwnAttentionPython(t *testing.T) {
 		on    []where
 		// triton says the decode path launches five kernels, more Python than the prefill path's three.
 		triton bool
-	}{{"", blackwell, false}, {v024, blackwell, false}, {v024, []where{{"h200", 4}, {"h100", 8}}, true}} {
+	}{{"", blackwell, false}, {v024, blackwell, false}, {", vllm_build: minimax-m3-0611", blackwell, false}, {", vllm_build: minimax-m3-0618", blackwell, false}, {v024, []where{{"h200", 4}, {"h100", 8}}, true}} {
 		build := g.build
 		var first time.Duration
 		for _, c := range g.on {

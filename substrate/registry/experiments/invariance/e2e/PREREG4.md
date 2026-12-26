@@ -971,3 +971,107 @@ kernel; the release calls FlashInfer's CUTLASS kernel with its default, untuned 
 
 **Frozen.** The predictions were computed over the day by several builds, as missing kernels were lowered from source: db78ea2b, dd80e7f1 and the two after it, each with its own hash in FREEZE_R5_W.json. The final commit, c053fe547, gives the
 same prediction as the frozen files on all 71 setups of a sample with one setup for each model, GPU, engine, release and drafter. The scripts were tried on random numbers in place of measured speeds.
+
+**Opened once, 2026-12-25 17:33Z, after `FREEZE_R5_W.json` was pushed (3581a773e).** 2,190 setups scored, 16 refused by Tripod and BLIS as stated above. Medians in percent, TTFT/ITL/TPOT/throughput: Tripod 14.9/10.3/9.8/12.3, BLIS
+14.9/13.0/11.2/12.6, AISimulate on its 1,266 setups 25.1/9.2/9.7/11.6 (its ITL on the 843 where the server does not group tokens; `score_w.py` prints 17.1 because it leaves that rule of the earlier sets out). On the shared setups
+Tripod has 12.3/7.7/8.8/10.0. Differences, 95% intervals in points: Tripod less BLIS [-2.4, 1.8], [-5.0, -0.5], [-3.3, 0.5], [-2.9, 2.6]; Tripod less AISimulate [-20.4, -7.9], [-4.0, 0.2], [-2.8, 0.6], [-4.0, 0.2].
+
+| Claim | Outcome |
+|---|---|
+| WW1, WW2, WW3 | held: 14.9, 10.3, 9.8 |
+| WW4 | failed: 12.3 |
+| WW5 | held on ITL only |
+| WW6 | held on TTFT only |
+| WW7 | failed: Tripod's picks break the limit 116 times in 549, BLIS's 94 |
+
+115 setups carry the name of one that an earlier set had opened; their records, dates and mostly their images differ. Without them the medians move by at most 0.2 and the same intervals exclude zero.
+
+**After opening: MiniMax-M3's preview images (code repair, nothing refitted).** Tripod's throughput was 26% too high on MiniMax-M3 on B200 and B300 and within 5% on H100 and H200. InferenceX ran images built before v0.24.0; their source was
+read from the public images. The image of 2026-06-11 runs the experts on Marlin, scores a prefill's blocks in Triton and reduces across ranks apart from the next norm; that of 2026-06-18 fuses the reduction. Both are now builds of
+their own (`minimax-m3-0611`, `minimax-m3-0618`). `blis score` had dropped the stated Marlin backend without a message. Predicted again, the 671 Blackwell setups go from 18.4/15.4/14.6/25.8 to 13.0/14.9/13.9/19.6 and all of set W to
+13.5/10.2/9.8/11.9; BLIS does not move. The second image became worse by about 5 points, and the first is now too slow with one GPU a rank: the repairs follow the code, not the residuals. Both images use a CUTLASS kernel for the 8-bit linears
+that no public table times; it keeps the price of the kernel that replaced it.
+
+**After opening: SGLang's log holds the chunk of a rank (setup repair, both simulators).** Under attention data parallelism SGLang divides `chunked_prefill_size` by the ranks and multiplies `schedule_conservativeness` by 0.3, then logs its
+arguments (`_handle_data_parallelism`, server_args.py:2933-2936@v0.5.11). The cells hold that log and `blis score` gave its values to the engine as launch arguments, so both were applied twice. It now turns a log back into the launch.
+This concerns 29 setups of set W, all DeepSeek-V4-Pro, and 15 of DeepSeek-R1 in earlier sets. On the 29, Tripod goes from 259/26/83/45 to 13/11/11/11.
+
+**The five largest setups** (`cells_w_b.yaml`, all data-parallel DeepSeek-V4-Pro) were not predicted before set W was opened. They are predicted with the repaired chunk, which we learned of from the other 29; their own speeds stay unread
+until `FREEZE_R5_W5.json` is pushed. They are reported apart from set W.
+Frozen 2026-12-25 in `FREEZE_R5_W5.json`, with no claims: five setups are too few to test one.
+Opened once, 2026-12-25 19:50Z, after dcf2e014b was pushed. Median errors, TTFT/ITL/TPOT/throughput: Tripod 95/26/45/14, BLIS 94/30/53/22. At 8,192 clients with 1,024-token prompts both make requests queue for minutes before their
+first token, and the servers did not (measured first tokens are 35 times sooner); throughput is 37 to 41% too low. With 8,192-token prompts Tripod's throughput is within 14%. Neither simulator should be used for first-token times
+at such loads on this layout. Nothing was changed.
+
+## Amendment XX (2026-12-25): the agentic part of the third blind test
+
+**Runs.** Every public InferenceX agentic record on one server that no earlier set had opened and whose settings both simulators can express. Each model is frozen, pushed and opened once, on its own. First: Qwen3.8-Flash-Next under
+SGLang, 212 records predicted by 118 replays, on H100, H200, B200, B300 and GB300, with and without KV offload to the host. DeepSeek-V4.1-Flash is left out while `SEAL_R5.md` holds: its public listing carries the sealed records.
+
+**Inputs read.** Launch command or logged arguments, sessions, corpus and the forced accept length; no speed. Where a record names no corpus, the one InferenceX used that week is replayed.
+
+**Binary.** Tripod and BLIS are two cores of one build. (Corrected after opening: the text first named 573a815c; the 236 Qwen3.8 replays ran on c053fe54, the first build that starts this model.) BLIS has no setting for SGLang's choice of recurrent-state kernel, so that line is dropped for it. AISimulate is not run: it has no replay of these sessions.
+
+**Claims for each model** (median absolute error; Tripod less BLIS, 95% interval over server setups):
+- XX1: Tripod's error on output throughput is at most 10%. XX2: on TPOT at most 10%. XX3: on TTFT at most 25%.
+- XX4: Tripod is below BLIS on TPOT and on throughput, both intervals below zero.
+
+**Weak spots stated before reading.** Tripod is slower than BLIS on H200 and H100 (TPOT by 10 to 25%), and with two H200s and 12 to 16 sessions, near the edge of the KV cache, its TTFT is many times higher. One of the two will be wrong there.
+
+**Outcome, Qwen3.8-Flash-Next (212 records, opened once).** TTFT / TPOT / interactivity / end-to-end latency / output throughput: Tripod 47.0 / 9.3 / 8.9 / 12.7 / 5.0%, BLIS 50.2 / 12.8 / 13.0 / 19.1 / 7.9%. XX1 and XX2 hold. XX3 fails. XX4
+holds on throughput (interval -4.6 to -1.1) and not on TPOT (-6.9 to 0.7).
+
+**Repairs after opening, no refit.** All three concern the tokenizer in SGLang's frontend, and both simulators get them.
+1. Our replays did not state the SGLang release, so every server ran as the pin. The release is now read from the image each record names.
+2. Releases up to v0.5.21 tokenize a chat to a multimodal model twice: once in the chat endpoint and once in the engine's tokenizer manager.
+3. From v0.5.23 on, the per-message token cache serves only checkpoints with a Python chat template (GLM-5.3 and GLM-5.3-Flash). A Jinja template's prompt is tokenized whole on every request. We had given the cache to every model.
+
+**The models still unopened.** These repairs were made before the speeds of any other agentic record were read. The replays of GLM-5.2, GLM-5.3, GLM-5.3-Flash, Qwen3.5, Muse Spark and MiniMax-M3.1-Flash are rerun with them, then frozen, so they stay blind.
+XX1 to XX4 apply to each unchanged.
+
+**After the repairs, Qwen3.8 (211 records; one BLIS replay did not fit in memory).** Tripod 17.1 / 9.0 / 8.8 / 11.4 / 4.6%, BLIS 23.4 / 12.5 / 13.1 / 14.8 / 7.3%. The lead on TTFT is now significant (-9.4 to -3.9).
+
+**Freeze of the five models (GLM-5.2, GLM-5.3, GLM-5.3-Flash, Qwen3.5-397B, Muse Spark; 869 records on six GPUs).** `FREEZE_R5_A1.json`. Every replay states the release that its image names. Two replays, of records 450028, 450029, 450465, 450468, did not fit in memory and are left
+out for both simulators. Predictions come from builds 75898405 and 8c0dad8d, which differ only in repair 3 and were run where it matters with the later one. The five are opened together, once, with `score_a.py`.
+Weak spots stated before reading: Tripod's TPOT is 24 to 41% above BLIS's for GLM-5.2 and GLM-5.3 on B200 and B300, and about 20% below it for Muse Spark; one of the two is wrong. The GB200 runs of Muse Spark and GLM-5.3-Flash may
+pass through a front end that neither simulator models.
+
+**Outcome, the five models (865 records scored; opened once, 25 December, after commit 190d1760d).** TTFT / TPOT / interactivity / end-to-end latency / output throughput: Tripod 18.9 / 27.6 / 24.6 / 18.8 / 6.3%, BLIS 28.4 / 36.4 / 30.7 / 33.7 / 10.9%;
+intervals of the difference -15.6 to -4.1, -12.9 to -3.7, -11.8 to -1.8, -19.0 to -11.3, -6.0 to -3.1. By model (Tripod, then BLIS):
+- GLM-5.2 (117): 40.1 / 33.3 / 25.0 / 20.6 / 5.6; 40.1 / 7.7 / 7.2 / 10.4 / 3.5.
+- GLM-5.3 (20): 54.1 / 58.6 / 36.9 / 44.9 / 8.2; 79.1 / 9.0 / 8.2 / 17.0 / 1.5.
+- GLM-5.3-Flash (116): 7.9 / 6.7 / 6.5 / 10.7 / 4.0; 13.7 / 10.0 / 9.1 / 11.3 / 4.3.
+- Muse Spark (291): 23.6 / 38.6 / 28.2 / 23.6 / 6.3; 57.4 / 73.1 / 42.4 / 65.7 / 15.0.
+- Qwen3.5-397B (321): 14.8 / 19.5 / 20.4 / 17.2 / 9.7; 26.0 / 36.6 / 35.9 / 32.7 / 13.3.
+
+XX1 holds for all five. XX2 holds for GLM-5.3-Flash only. XX3 fails for GLM-5.2 and GLM-5.3. XX4 holds for Qwen3.5 and Muse Spark, on TPOT only for GLM-5.3-Flash, and not for GLM-5.2 or GLM-5.3, where BLIS is closer on TPOT.
+Of the two weak spots stated above, Tripod was the wrong one on GLM-5.2 and GLM-5.3, and BLIS the more wrong one on Muse Spark. The excess of Tripod's decode step on GLM-5.2, GLM-5.3 and Muse Spark grows with the tokens in the step. No cause in the code was found and nothing was changed.
+
+**Freeze of the last model, MiniMax-M3.1-Flash (255 records on B200, B300, GB200 and GB300, all with DSpark drafts and the server told to accept 4.04 tokens a step; 144 replays).** `FREEZE_R5_A2.json`, build 8c0dad8d for both simulators. The replay of records 447156 and 450308
+did not fit in memory for BLIS, so 253 are scored. XX1 to XX4 apply unchanged. Weak spots stated before reading: the two simulators agree closely here (Tripod is 2% above BLIS on TPOT and 2% below on throughput, in the median), so XX4 is unlikely to hold; and forced acceptance gave steps that were too long on three earlier models.
+
+**Outcome, MiniMax-M3.1-Flash (253 records; opened once, 25 December, after commit b00a27a53).** Tripod 10.4 / 74.5 / 42.4 / 59.5 / 10.3%, BLIS 9.4 / 68.2 / 40.2 / 50.6 / 8.7%. XX1 (10.3%), XX2 and XX4 fail, XX3 holds. BLIS is closer on end-to-end latency (interval 4.6 to 17.1); the other intervals include zero.
+Both simulators price its decode steps 1.3 times too long with one session and about twice too long with 16 to 32. The benchmark commits draft tokens whether or not the model agrees (`SGLANG_SIMULATE_ACC_TOKEN_MODE` real-draft-token), and such text may use fewer distinct experts than assumed; this is a guess, not tested, and nothing was changed.
+
+**All seven models (1,330 records, pooled after opening).** Tripod 20.5 / 30.5 / 25.7 / 22.8 / 6.6%, BLIS 26.1 / 37.6 / 31.4 / 34.9 / 9.5%; every interval of the difference is below zero.
+
+## Amendment YY (2026-12-25): SGLang's nightly and weekly benchmarks, third blind test
+
+**Runs.** SGLang's own benchmark of one static batch (1, 8 or 16 requests of 8,192 input and 512 output tokens, sent together) on GLM-5.2, gpt-oss-120b, MiniMax-M2.5 and Qwen3.5 on H200, B200 and GB300, 27 September to 23
+December: 264 setups. A setup is one server configuration, one batch size and one release. A commit of the main branch is predicted as the nearest release; the measured value of a setup is the median over its commits.
+
+**Inputs read.** The test files, the variants' names, the commits and the logged accept lengths (allowed by the owner's rule of 24 December); no latency and no throughput. The accept length of a setup is the median over its commits.
+
+**Simulators.** Tripod and BLIS, build 8c0dad8d. AISimulate with its newest tables (SGLang 0.5.21, the nearest it has), its own policy for the rest. It answers 132 setups and refuses the others: data parallelism for GLM-5.2 and
+Qwen3.5, and draft layers on GB300.
+
+**Outcomes.** The time at which the last request of the batch gets its first token (TTFT), the time per token after it (TPOT), and the time of the whole batch (latency). Median absolute errors; intervals resample servers.
+- YY1: Tripod's error on TPOT is at most 10%. YY2: on latency at most 10%. YY3: on TTFT at most 25%.
+- YY4: Tripod is below BLIS on TPOT and on latency, both intervals below zero. YY5: the same against AISimulate, on the setups that it answers.
+
+**Weak spots stated before reading.** Tripod's prefill is slower than BLIS's by 20 to 40% on H200 for GLM-5.2, and on MiniMax-M2.5 by 25 to 70% on both GPUs. One of the two is wrong there. Few servers (24) make the intervals wide.
+
+**Freeze.** `FREEZE_R5_S.json` holds the hashes of the setups and of the three sets of predictions. `score_s.py` was written before the speeds were read. The files are opened once, after this commit is pushed.
+
+**Outcome (opened once, 25 December, after commit 15c0b2573).** TTFT / TPOT / latency: Tripod 13.6 / 16.4 / 14.3%, BLIS 17.6 / 18.7 / 14.9%; intervals of the difference -11.0 to 3.5, -9.9 to 3.2, -6.3 to 4.6. On AISimulate's 132 setups:
+Tripod 18.7 / 16.6 / 15.1%, AISimulate 19.7 / 21.4 / 20.4%; intervals -13.3 to 7.0, -10.5 to 3.3, -11.2 to -0.2. YY3 holds. YY1, YY2 and YY4 fail. YY5 fails on TPOT.

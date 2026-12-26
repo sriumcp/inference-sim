@@ -25,7 +25,7 @@ const ScoreBuffer = 1
 
 // blockSparse (RoleBlockSparseAttention). Shape: Heads the query heads, KVHeads the key-value heads, HeadDim, Window the
 // blocks a token reads, Dtype the cache's, K the bytes of a cached index key, M the kernels (0 the MSA library's, ScoreBuffer,
-// TritonBlocks). Outside a full graph its Python work goes on the step's host channel: the entry's EagerHost
+// TritonBlocks, TritonScore). Outside a full graph its Python work goes on the step's host channel: the entry's EagerHost
 // terms, whose prefill and decode rows are those of the kernels below, or the plan's EagerAttention where it states none.
 func blockSparse(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
 	hq, hk, d, top := int64(l.Shape.Heads), int64(l.Shape.KVHeads), int64(l.Shape.HeadDim), int64(l.Shape.Window)
@@ -76,7 +76,11 @@ func blockSparse(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op
 		dst = append(dst, ew(r, sp.Rows*d, sp.Rows*key, sp.Rows*d, unpackOps, 0, g))
 	}
 	if sp.Tokens > 0 {
-		run(mcsa.KernelBlockScore, motif.Shape{M: sp.Tokens, K: sp.Pairs})
+		if l.Shape.M == TritonScore {
+			dst = append(dst, tritonScore(s, &sp, r, g, hk, key))
+		} else {
+			run(mcsa.KernelBlockScore, motif.Shape{M: sp.Tokens, K: sp.Pairs})
+		}
 	}
 	run(mcsa.KernelBlockTopK, motif.Shape{M: bd, K: sp.Tokens})
 	if bd > 0 {
@@ -130,7 +134,7 @@ const halfWord = 32
 // blockSparseKey: what blockRows gives, and for the Triton kernels every span and the query tiles.
 func blockSparseKey(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
 	reqs, rows, ctx, sp, lists := blockRows(s, int64(l.Shape.Window))
-	if l.Shape.M == TritonBlocks {
+	if l.Shape.M == TritonBlocks || l.Shape.M == TritonScore {
 		tiles, scored := queryTiles(s)
 		return op.ContextKey{reqs<<halfWord | rows, ctx, sp.Tokens, sp.Pairs, sp.Read, sp.Long, sp.Longest, sp.Rows, tiles<<halfWord | lists, scored}, true
 	}

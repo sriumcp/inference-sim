@@ -8,6 +8,7 @@ import (
 	"container/list"
 	"encoding/binary"
 	"hash/maphash"
+	"strings"
 )
 
 // Limits of the prompt-segment cache (entrypoints/openai/parallel_prompt_encode.py:57-58@v0.5.23,
@@ -16,6 +17,21 @@ const (
 	MaxCachedTokens  = 1 << 20
 	MaxSegmentTokens = MaxCachedTokens / 8
 )
+
+// RendersSegments reports whether SGLang renders the checkpoint's chats with a Python template, the only renderer that hands
+// a prompt over message by message and so the only one whose tokens are cached; a Jinja template's prompt is one text, and is
+// tokenized whole (_apply_jinja_template, serving_chat.py:2307-2333@v0.5.23, and the same lines of v1.0.0). The Python templates
+// are GLM-5.3's and GLM-5.3-Flash's (resolve_python_chat_template, parser/python_chat_template.py:75-112). GLM-5 to GLM-5.2 share
+// GLM-5.3's class and differ in their template file, which the catalog does not hold, so the checkpoint's name tells them apart.
+func RendersSegments(architecture, checkpoint string) bool {
+	switch architecture {
+	case "Glm5NextForConditionalGeneration":
+		return true
+	case "GlmMoeDsaForCausalLM":
+		return strings.HasPrefix(checkpoint, "glm-5.3")
+	}
+	return false
+}
 
 // SegmentCache is _SegmentEncoder's cache: least recently used, keyed by a chat message's text
 // (here its tokens), bounded by the tokens it holds.

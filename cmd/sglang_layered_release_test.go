@@ -84,7 +84,7 @@ func openSGLangRelease(t *testing.T, file, build string) {
 	}
 	doc := string(b)
 	if build != "" {
-		doc = strings.Replace(doc, "engine: {trust", "engine: {"+sglangBuildKey+": "+build+", trust", 1)
+		doc = strings.Replace(doc, "    engine: {", "    engine: {"+sglangBuildKey+": "+build+", ", 1)
 	}
 	path := filepath.Join(t.TempDir(), file)
 	if err := os.WriteFile(path, []byte(doc), 0o644); err != nil {
@@ -104,16 +104,18 @@ func openSGLangRelease(t *testing.T, file, build string) {
 	}
 }
 
-// GIVEN a prompt a server has already seen WHEN its host work is priced again THEN the pin
-// charges it less the second time, because it caches each message's tokens, and releases up to v0.5.22 charge it the same.
+// GIVEN a prompt a server has already seen WHEN its host work is priced again THEN the pin charges it less the second time for
+// GLM-5.3-Flash, whose messages it tokenizes one by one and caches, and as much as before for a model with a Jinja template;
+// releases up to v0.5.22 charge every model the same again.
 func TestAnOlderFrontendTokenizesAConversationAgain(t *testing.T) {
 	prompt := make([]int32, 4000)
 	for i := range prompt {
 		prompt[i] = int32(i % 997)
 	}
 	starts := []int32{0, 3000}
-	again := func(build string) (first, second time.Duration) {
-		openSGLangRelease(t, "qwen3.5-nvfp4-b200-tp2-sglang.yaml", build)
+	const cached, whole = "glm-5.3-flash-fp8-h200-tp8-ep8-sglang.yaml", "qwen3.5-nvfp4-b200-tp2-sglang.yaml"
+	again := func(file, build string) (first, second time.Duration) {
+		openSGLangRelease(t, file, build)
 		host := sglangHostEnvironment(nil, 0).(env.PromptDemander)
 		ask := func() time.Duration {
 			h, err := host.PromptHostDemand(plan.PoolPlan{}, prompt, starts)
@@ -124,13 +126,43 @@ func TestAnOlderFrontendTokenizesAConversationAgain(t *testing.T) {
 		}
 		return ask(), ask()
 	}
-	first, second := again("")
+	first, second := again(cached, "")
 	if second >= first {
 		t.Errorf("the pin tokenizes a repeated prompt for %v after %v", second, first)
 	}
-	for _, build := range []string{"v0.5.21", "v0.5.22"} {
-		if a, b := again(build); a != first || b != first {
-			t.Errorf("%s: %v then %v, want %v each time", build, a, b, first)
+	if a, b := again(whole, ""); a != b {
+		t.Errorf("the pin tokenizes a repeated prompt of a Jinja template for %v after %v", b, a)
+	}
+	if a, b := again(cached, "v0.5.22"); a != first || b != first {
+		t.Errorf("v0.5.22: %v then %v, want %v each time", a, b, first)
+	}
+}
+
+// GIVEN a chat with a multimodal model on a release up to v0.5.21 THEN its frontend works twice as long on the prompt as v0.5.22's
+// does, which stopped tokenizing it a second time. A plain completion, which has no messages, and a text model are tokenized once.
+func TestAnOlderFrontendTokenizesAMultimodalChatTwice(t *testing.T) {
+	prompt := make([]int32, 4000)
+	service := func(file, build string, starts []int32) time.Duration {
+		openSGLangRelease(t, file, build)
+		h, err := sglangHostEnvironment(nil, 0).(env.PromptDemander).PromptHostDemand(plan.PoolPlan{}, prompt, starts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h.Service
+	}
+	const multimodal, text = "qwen3.5-nvfp4-b200-tp2-sglang.yaml", "deepseek-r1-fp8-h200-tp8-sglang.yaml"
+	chat := []int32{0, 3000}
+	for _, c := range []struct {
+		name, file string
+		starts     []int32
+		times      time.Duration
+	}{
+		{"a multimodal chat", multimodal, chat, 2},
+		{"a multimodal completion", multimodal, nil, 1},
+		{"a text chat", text, chat, 1},
+	} {
+		if got, want := service(c.file, "v0.5.21", c.starts), c.times*service(c.file, "v0.5.22", c.starts); got != want {
+			t.Errorf("%s: %v of host work on v0.5.21, want %v", c.name, got, want)
 		}
 	}
 }

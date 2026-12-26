@@ -18,6 +18,8 @@ package cmd
 
 import (
 	"fmt"
+	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,6 +44,9 @@ var sglangFlagAliases = map[string]struct{ field, why string }{
 }
 
 const sglangMLAPrefillGraph = 2048
+
+// sglangResolvedLog ends the source of server_args that are the server's log of its resolved arguments, not a launch command.
+const sglangResolvedLog = "logged server_args"
 
 // sglangPrefillGraphDisabled is the prefill-graph setting of an SGLang launch whose prefills run
 // without a CUDA graph. The releases to v0.5.15 say so in two ways that later ones do not:
@@ -90,6 +95,31 @@ func sglangDecodeGraphs(fs []runFact) []runFact {
 	return fs
 }
 
+// sglangLaunchValues turns the two arguments that SGLang rescales under attention data parallelism back into the values it was
+// launched with, where the cell holds the server's log of its arguments. SGLang writes that log after it has divided the prefill
+// chunk by the ranks and multiplied the schedule conservativeness by 0.3 (_handle_data_parallelism, server_args.py:2933-2936@v0.5.11,
+// :5605-5609@v0.5.16), and the engine does both again to a launch.
+func (c *scoreCell) sglangLaunchValues(fs []runFact) []runFact {
+	attentionDP := func(f runFact) bool { return f.Key == "enable_dp_attention" && f.Value == true }
+	if c.DP < 2 || !strings.HasSuffix(c.ServerArgs.Source, sglangResolvedLog) || !slices.ContainsFunc(fs, attentionDP) {
+		return fs
+	}
+	for i := range fs {
+		switch chunk, whole := asIntAny(fs[i].Value); {
+		case fs[i].Key == "chunked_prefill_size" && whole && chunk > 0:
+			fs[i].Value = chunk * c.DP
+		case fs[i].Key == "schedule_conservativeness":
+			if v, err := strconv.ParseFloat(fmt.Sprint(fs[i].Value), 64); err == nil {
+				fs[i].Value = math.Round(v/0.3*1e6) / 1e6
+			}
+		default:
+			continue
+		}
+		fs[i].Source += " (as launched; the log holds the value a rank uses)"
+	}
+	return fs
+}
+
 // sglangServerFacts are the cell's server launch as facts, by the field names of the port.
 func (c *scoreCell) sglangServerFacts() ([]runFact, error) {
 	if c.ServerArgs == nil {
@@ -100,7 +130,7 @@ func (c *scoreCell) sglangServerFacts() ([]runFact, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cell %s: server_args: %w", c.ID, err)
 	}
-	fs = sglangDecodeGraphs(c.sglangPrefillGraphDisabled(fs, src))
+	fs = c.sglangLaunchValues(sglangDecodeGraphs(c.sglangPrefillGraphDisabled(fs, src)))
 	for _, k := range scoreSortedKeys(c.ServerArgs.Env) {
 		fs = append(fs, runFact{Key: k, Env: true, Value: c.ServerArgs.Env[k], Source: src})
 	}
