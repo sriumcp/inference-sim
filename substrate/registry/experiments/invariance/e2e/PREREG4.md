@@ -1128,3 +1128,6 @@ Ruled out: host caching (as large without it), the accepted length (runs that fo
 
 **Known and left alone.** 79 MiniMax-M3 runs on the vLLM nightly 93d8f834 miss 0.7 to 1.0 ms a step, as they would with repair 2, but that nightly's source puts the later kernel first. DeepSeek-V4-Pro on vLLM v0.20 and v0.21 stalls for about
 90 ms once per request while decoding; the scheduler, cache, core and model-runner changes up to v0.22.0 do not explain it. Kimi-K2.5 INT4 on vLLM v0.16 to v0.22 runs FlashInfer's MXINT4 kernel, which costs about 1.3 times our price there, though the same price agrees with SGLang's public timings of it.
+
+**Code repair 9, no refit: gpt-oss on vLLM v0.10 and v0.11 on H100 and H200 runs Marlin's experts.** The image installs `triton_kernels` only from v0.12.0 (`setup.py`), and without it `quantization/mxfp4.py` turns to Marlin. We had priced Triton's experts there. On the 214 public runs it touches, the median error of the
+time per token goes from 11.2% to 5.6% and of the throughput from 11.8% to 5.6%; the time to the first token goes from 11.7% to 14.6% (it was too short on 8,192-token prompts, and is now too long by about the same share as on v0.13 to v0.18, where Marlin was already priced).

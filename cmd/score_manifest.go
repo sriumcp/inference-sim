@@ -278,7 +278,9 @@ func (c *scoreCell) int4ExpertsEntry(t *translation) (score.Entry, bool) {
 
 // releaseExpertsEntry states the experts' backend where the run's release selected another than the pin does:
 // DeepSeek-V4's MXFP4 experts ran Marlin on Hopper until Humming came ahead of it after v0.25, and v0.17.0 ran
-// MiniMax-M2's block-FP8 experts on Triton on Blackwell. Both are what the servers' logs name.
+// MiniMax-M2's block-FP8 experts on Triton on Blackwell. Both are what the servers' logs name. Up to v0.11.2 a build held no
+// triton_kernels (setup.py packs it from v0.12.0), so gpt-oss's MXFP4 experts ran Marlin on Hopper with no setting
+// (quantization/mxfp4.py get_mxfp4_backend: "or not has_triton_kernels()").
 func (c *scoreCell) releaseExpertsEntry(t *translation) (score.Entry, bool) {
 	const key = "moe_backend"
 	v, h := score.Text(c.Version), score.Text(c.Hardware)
@@ -291,6 +293,10 @@ func (c *scoreCell) releaseExpertsEntry(t *translation) (score.Entry, bool) {
 	}
 	hopper, backend := strings.HasPrefix(h, "h100") || strings.HasPrefix(h, "h200"), ""
 	switch {
+	case strings.HasPrefix(c.Model, "gpt-oss") && hopper && min <= 11:
+		t.Engine[key] = "marlin"
+		return score.Entry{Key: "engine.release_experts", Run: "v" + v, BLIS: "marlin", Knob: "scenario engine." + key, Class: score.ClassExpressed,
+			Source: "vLLM source by release: vllm/model_executor/layers/quantization/mxfp4.py get_mxfp4_backend and setup.py, which packs triton_kernels from v0.12.0 (read at v0.11.0, v0.11.2, v0.12.0)"}, true
 	case c.Model == "deepseek-v4-pro" && hopper && min <= 25:
 		backend = "marlin"
 	case c.Model == "minimax-m2.5" && !hopper && min == 17:

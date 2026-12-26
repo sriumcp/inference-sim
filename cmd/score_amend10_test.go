@@ -218,6 +218,25 @@ func TestScore_TritonKernelsFollowTheRunRelease(t *testing.T) {
 	}
 }
 
+// GIVEN a gpt-oss cell that names no expert kernel WHEN its release holds no triton_kernels (up to v0.11) and it runs on Hopper THEN its
+// experts run Marlin's; on a later release, or on Blackwell, or where the cell states one, the choice is left as it is.
+func TestScore_GptOssRunsMarlinWhereItsReleaseHoldsNoTritonKernels(t *testing.T) {
+	for _, tc := range []struct{ version, hardware, stated, want string }{
+		{"0.10.2", "h100", "", "marlin"}, {"0.11.0", "h200", "", "marlin"}, {"0.11.2", "h100", "", "marlin"},
+		{"0.12.0", "h200", "", ""}, {"0.18.0", "h100", "", ""}, {"0.11.2", "b200", "", ""}, {"0.11.2", "h200", "triton", "triton"},
+	} {
+		c, tr := a1Cell(nil), &translation{Engine: map[string]any{}}
+		c.Model, c.Version, c.Hardware, c.Env = "gpt-oss-120b", tc.version, tc.hardware, map[string]any{}
+		if tc.stated != "" {
+			tr.Engine["moe_backend"] = tc.stated
+		}
+		c.releaseExpertsEntry(tr)
+		if got, _ := tr.Engine["moe_backend"].(string); got != tc.want {
+			t.Errorf("v%s on %s: experts %q, want %q", tc.version, tc.hardware, got, tc.want)
+		}
+	}
+}
+
 // GIVEN a MiniMax-M2 cell WHEN its vLLM release is up to v0.22 or up to v0.25 THEN the scenario names the build with that
 // release's layer, and for a later release, or another model, it states no build.
 func TestScore_MiniMaxLayerFollowsTheRunRelease(t *testing.T) {
