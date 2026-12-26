@@ -286,6 +286,10 @@ func (c *recCore) SupportsFastMatchPrefix() bool {
 	c.add(figure{m: "supports_fast_match_prefix"})
 	return c.TreeCore.SupportsFastMatchPrefix()
 }
+func (c *recCore) DeviceIndicesFrom(from, until cache.NodeID, skip int) ([]int64, int) {
+	s := c.CollectFullDeviceIndices(from, until)
+	return s[min(skip, len(s)):], len(s)
+}
 func (c *recCore) CollectFullDeviceIndices(from, until cache.NodeID) []int64 {
 	s := c.TreeCore.CollectFullDeviceIndices(from, until)
 	c.add(figure{m: "collect_full_device_indices", slots: [][]int64{s}})

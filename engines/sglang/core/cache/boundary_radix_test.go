@@ -21,7 +21,7 @@ func newRig(t *testing.T, size int, cfg RadixConfig) *radixRig {
 	t.Helper()
 	cfg.PageSize = max(cfg.PageSize, 1)
 	alloc := NewTokenAllocator(size, nil, false)
-	pool := NewRequestPool(8, 64)
+	pool := NewRequestPool(8, max(64, size))
 	c, err := NewRadixCache(cfg, alloc, pool)
 	if err != nil {
 		t.Fatal(err)

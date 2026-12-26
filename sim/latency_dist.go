@@ -25,7 +25,15 @@ type latencyDist struct {
 	counts []int32
 	over   []int64 // the entries at or past lo+len(counts), ascending (counts path only)
 	sorted []int64 // the fallback: every entry, ascending; nil when counts holds the multiset
+	// blocks holds the entries of each latencyDistBlock counts, so a percentile passes over a whole
+	// block at a time; total is the sum of all the entries, or -1 when it exceeds 2^53. One pass
+	// over the counts yields both.
+	blocks []int
+	total  int64
 }
+
+// latencyDistBlock is the counts one entry of latencyDist.blocks covers.
+const latencyDistBlock = 1024
 
 const latencyDistMaxSpan = 1 << 20
 
@@ -71,7 +79,36 @@ func latencyDistOf(pieces func(emit func([]int64))) latencyDist {
 		}
 	})
 	sortInt64s(d.over)
+	d.summarize()
 	return d
+}
+
+// summarize fills blocks and total from the counts and the tail.
+func (d *latencyDist) summarize() {
+	const exact = int64(1) << 53
+	d.blocks = make([]int, 0, (len(d.counts)+latencyDistBlock-1)/latencyDistBlock)
+	add := func(v, c int64) {
+		if d.total < 0 || v > 0 && c > (exact-d.total)/v {
+			d.total = -1
+			return
+		}
+		d.total += v * c
+	}
+	v := d.lo
+	for block := range slices.Chunk(d.counts, latencyDistBlock) {
+		n := 0
+		for k, c := range block {
+			if c != 0 {
+				n += int(c)
+				add(v+int64(k), int64(c))
+			}
+		}
+		d.blocks = append(d.blocks, n)
+		v += int64(len(block))
+	}
+	for _, x := range d.over {
+		add(x, 1)
+	}
 }
 
 // Len is the number of entries.
@@ -82,11 +119,18 @@ func (d latencyDist) at(i int) int64 {
 	if d.counts == nil {
 		return d.sorted[i]
 	}
-	for k, c := range d.counts {
-		if i < int(c) {
-			return d.lo + int64(k)
+	for b, n := range d.blocks {
+		if i >= n {
+			i -= n
+			continue
 		}
-		i -= int(c)
+		for k := b * latencyDistBlock; ; k++ {
+			if c := int(d.counts[k]); i < c {
+				return d.lo + int64(k)
+			} else {
+				i -= c
+			}
+		}
 	}
 	if i < len(d.over) {
 		return d.over[i]
@@ -102,25 +146,10 @@ func (d latencyDist) Mean() float64 {
 	if d.counts == nil {
 		return CalculateMean(d.sorted)
 	}
-	const exact = int64(1) << 53
-	var total int64
-	for k, c := range d.counts {
-		v := d.lo + int64(k)
-		if c == 0 {
-			continue
-		}
-		if v > 0 && int64(c) > (exact-total)/v {
-			return d.floatMean()
-		}
-		total += v * int64(c)
+	if d.total < 0 {
+		return d.floatMean()
 	}
-	for _, v := range d.over {
-		if v > exact-total {
-			return d.floatMean()
-		}
-		total += v
-	}
-	return (float64(total) / float64(d.n)) / 1000
+	return (float64(d.total) / float64(d.n)) / 1000
 }
 
 // floatMean is CalculateMean's loop over the counts: the same additions in the same order.
