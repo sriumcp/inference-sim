@@ -481,3 +481,7 @@ func gates3(split string, cells []Cell3, o Options, metrics []Metric, fe map[str
 	}
 	return out, pass
 }
+
+// Measured is a cell's measured value of each metric: the median over its rows, with the rows of
+// one vLLM commit collapsed to one first (measured3). A metric no row states is nil.
+func (c Cell) Measured(metrics []Metric) Values { return measured3(c, metrics) }

@@ -113,49 +113,85 @@ func (s Scope) String() string {
 	return fmt.Sprintf("scope(%d)", uint8(s))
 }
 
-// spec is a term's registry name, the unit its entry states and its scope.
+// Cost is the kind of cost a term prices. An error traced to one kind of cost (sim/diagnose) is
+// repaired where that kind is analyzed or measured.
+type Cost uint8
+
+// The kinds. A shape term prices no cost of its own (p, how far parallel times overlap).
+const (
+	CostShape Cost = iota + 1
+	CostCompute
+	CostMemory
+	CostLaunch
+	CostLink
+	CostHost
+)
+
+// Costs are the kinds an error can be traced to, in order.
+func Costs() []Cost { return []Cost{CostHost, CostMemory, CostCompute, CostLaunch, CostLink} }
+
+func (c Cost) String() string {
+	switch c {
+	case CostShape:
+		return "shape"
+	case CostCompute:
+		return "compute"
+	case CostMemory:
+		return "memory"
+	case CostLaunch:
+		return "launch"
+	case CostLink:
+		return "link"
+	case CostHost:
+		return "host"
+	}
+	return fmt.Sprintf("cost(%d)", uint8(c))
+}
+
+// spec is a term's registry name, the unit its entry states, its scope and the kind of cost it prices.
 type spec struct {
 	name  string
 	unit  vocab.Unit
 	scope Scope
+	cost  Cost
 	// optional is a term θ may lack: a price that would read it reads its fallback instead.
 	optional bool
 }
 
 var specs = [numTerms]spec{
-	EpsBF16:   {name: "eps_bf16", unit: vocab.UnitDimensionless, scope: ScopeHardware},
-	EpsFP8:    {name: "eps_fp8", unit: vocab.UnitDimensionless, scope: ScopeHardware},
-	EpsTF32:   {name: "eps_tf32", unit: vocab.UnitDimensionless, scope: ScopeHardware},
-	EpsCC:     {name: "eps_cc", unit: vocab.UnitDimensionless, scope: ScopeHardware},
-	SFURate:   {name: "sfu_rate", unit: vocab.UnitOperationsPerMicrosecond, scope: ScopeHardware},
-	EtaHBM:    {name: "eta_hbm", unit: vocab.UnitDimensionless, scope: ScopeHardware},
-	BWSM:      {name: "bw_sm", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware},
-	L2BW:      {name: "l2bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware},
-	Lat:       {name: "lat", unit: vocab.UnitMicrosecondsPerDependency, scope: ScopeHardware},
-	CCTA:      {name: "c_cta", unit: vocab.UnitMicrosecondsPerWave, scope: ScopeHardware},
-	TLaunch:   {name: "t_launch", unit: vocab.UnitMicrosecondsPerLaunch, scope: ScopeHardware},
-	THost:     {name: "t_host", unit: vocab.UnitMicrosecondsPerLaunch, scope: ScopeHostCPU},
-	LinkBW:    {name: "link_bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware},
-	LinkAlpha: {name: "link_alpha", unit: vocab.UnitMicrosecondsPerHop, scope: ScopeHardware},
-	NVLSBW:    {name: "nvls_bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware},
-	NetBW:     {name: "net_bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeFabric},
-	NetAlpha:  {name: "net_alpha", unit: vocab.UnitMicrosecondsPerHop, scope: ScopeFabric},
-	PCIeBW:    {name: "pcie_bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware},
-	PCIeAlpha: {name: "pcie_alpha", unit: vocab.UnitMicrosecondsPerHop, scope: ScopeHardware},
-	CommBWSM:  {name: "comm_bw_sm", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware},
-	EpsMMA2:   {name: "eps_mma2", unit: vocab.UnitDimensionless, scope: ScopeHardware},
-	TPyop:     {name: "t_pyop", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU},
-	TChain:    {name: "t_chain", unit: vocab.UnitMicrosecondsPerDependency, scope: ScopeHardware},
-	P:         {name: "p", unit: vocab.UnitDimensionless, scope: ScopeHardware},
-	TFrame:    {name: "t_frame", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU, optional: true},
-	TView:     {name: "t_view", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU, optional: true},
-	TTok:      {name: "t_tok", unit: vocab.UnitMicrosecondsPerToken, scope: ScopeHostCPU, optional: true},
-	TPyElem:   {name: "t_pyelem", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU, optional: true},
-	TAdmit:    {name: "t_admit", unit: vocab.UnitMicrosecondsPerRequest, scope: ScopeHostCPU, optional: true},
+	EpsBF16:   {name: "eps_bf16", unit: vocab.UnitDimensionless, scope: ScopeHardware, cost: CostCompute},
+	EpsFP8:    {name: "eps_fp8", unit: vocab.UnitDimensionless, scope: ScopeHardware, cost: CostCompute},
+	EpsTF32:   {name: "eps_tf32", unit: vocab.UnitDimensionless, scope: ScopeHardware, cost: CostCompute},
+	EpsCC:     {name: "eps_cc", unit: vocab.UnitDimensionless, scope: ScopeHardware, cost: CostCompute},
+	SFURate:   {name: "sfu_rate", unit: vocab.UnitOperationsPerMicrosecond, scope: ScopeHardware, cost: CostCompute},
+	EtaHBM:    {name: "eta_hbm", unit: vocab.UnitDimensionless, scope: ScopeHardware, cost: CostMemory},
+	BWSM:      {name: "bw_sm", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware, cost: CostMemory},
+	L2BW:      {name: "l2bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware, cost: CostMemory},
+	Lat:       {name: "lat", unit: vocab.UnitMicrosecondsPerDependency, scope: ScopeHardware, cost: CostLaunch},
+	CCTA:      {name: "c_cta", unit: vocab.UnitMicrosecondsPerWave, scope: ScopeHardware, cost: CostLaunch},
+	TLaunch:   {name: "t_launch", unit: vocab.UnitMicrosecondsPerLaunch, scope: ScopeHardware, cost: CostLaunch},
+	THost:     {name: "t_host", unit: vocab.UnitMicrosecondsPerLaunch, scope: ScopeHostCPU, cost: CostHost},
+	LinkBW:    {name: "link_bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware, cost: CostLink},
+	LinkAlpha: {name: "link_alpha", unit: vocab.UnitMicrosecondsPerHop, scope: ScopeHardware, cost: CostLink},
+	NVLSBW:    {name: "nvls_bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware, cost: CostLink},
+	NetBW:     {name: "net_bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeFabric, cost: CostLink},
+	NetAlpha:  {name: "net_alpha", unit: vocab.UnitMicrosecondsPerHop, scope: ScopeFabric, cost: CostLink},
+	PCIeBW:    {name: "pcie_bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware, cost: CostLink},
+	PCIeAlpha: {name: "pcie_alpha", unit: vocab.UnitMicrosecondsPerHop, scope: ScopeHardware, cost: CostLink},
+	CommBWSM:  {name: "comm_bw_sm", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware, cost: CostLink},
+	EpsMMA2:   {name: "eps_mma2", unit: vocab.UnitDimensionless, scope: ScopeHardware, cost: CostCompute},
+	TPyop:     {name: "t_pyop", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU, cost: CostHost},
+	TChain:    {name: "t_chain", unit: vocab.UnitMicrosecondsPerDependency, scope: ScopeHardware, cost: CostLaunch},
+	P:         {name: "p", unit: vocab.UnitDimensionless, scope: ScopeHardware, cost: CostShape},
+	TFrame:    {name: "t_frame", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU, cost: CostHost, optional: true},
+	TView:     {name: "t_view", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU, cost: CostHost, optional: true},
+	TTok:      {name: "t_tok", unit: vocab.UnitMicrosecondsPerToken, scope: ScopeHostCPU, cost: CostHost, optional: true},
+	TPyElem:   {name: "t_pyelem", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU, cost: CostHost, optional: true},
+	TAdmit:    {name: "t_admit", unit: vocab.UnitMicrosecondsPerRequest, scope: ScopeHostCPU, cost: CostHost, optional: true},
 
-	TIssue:           {name: "t_issue", unit: vocab.UnitMicrosecondsPerLaunch, scope: ScopeHostCPU, optional: true},
-	TEagerMultimodal: {name: "t_eager_multimodal", unit: vocab.UnitMicrosecondsPerRequest, scope: ScopeHostCPU, optional: true},
-	TSettle:          {name: "t_settle", unit: vocab.UnitMicrosecondsPerStep, scope: ScopeHostCPU, optional: true},
+	TIssue:           {name: "t_issue", unit: vocab.UnitMicrosecondsPerLaunch, scope: ScopeHostCPU, cost: CostHost, optional: true},
+	TEagerMultimodal: {name: "t_eager_multimodal", unit: vocab.UnitMicrosecondsPerRequest, scope: ScopeHostCPU, cost: CostHost, optional: true},
+	TSettle:          {name: "t_settle", unit: vocab.UnitMicrosecondsPerStep, scope: ScopeHostCPU, cost: CostHost, optional: true},
 }
 
 // Name is the term's registry entry name.
@@ -171,6 +207,19 @@ func (t Term) Unit() vocab.Unit { return specs[t].unit }
 
 // Scope is what the term is a property of.
 func (t Term) Scope() Scope { return specs[t].scope }
+
+// Cost is the kind of cost the term prices.
+func (t Term) Cost() Cost { return specs[t].cost }
+
+// Slower is the factor that makes the term's cost higher by the factor f: f itself for a time, its
+// inverse for a rate or an efficiency.
+func (t Term) Slower(f float64) float64 {
+	switch specs[t].unit {
+	case vocab.UnitBytesPerMicrosecond, vocab.UnitOperationsPerMicrosecond, vocab.UnitDimensionless:
+		return 1 / f
+	}
+	return f
+}
 
 // Optional reports whether θ may lack t (t_frame, t_view, t_tok, t_pyelem, t_admit, t_issue, t_eager_multimodal, t_settle): Resolve leaves it unresolved, not an error.
 func (t Term) Optional() bool { return specs[t].optional }

@@ -441,3 +441,42 @@ func (m *MetricList) UnmarshalYAML(node *yaml.Node) error {
 		return fmt.Errorf("expected a metric name or a list of them")
 	}
 }
+
+// MarshalYAML writes the registry's nested entry form, which UnmarshalYAML reads back.
+func (s Set) MarshalYAML() (any, error) {
+	entries := make([]*yaml.Node, 0, len(s.Coefficients))
+	for _, e := range s.Coefficients {
+		var body yaml.Node
+		if err := body.Encode(e); err != nil {
+			return nil, fmt.Errorf("coefficient %s: %w", e.Name, err)
+		}
+		// The name is the entry's key, not a field of it.
+		for i := 0; i+1 < len(body.Content); i += 2 {
+			if body.Content[i].Value == "name" {
+				body.Content = append(body.Content[:i], body.Content[i+2:]...)
+				break
+			}
+		}
+		entries = append(entries, &yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{
+			{Kind: yaml.ScalarNode, Value: e.Name}, &body}})
+	}
+	return struct {
+		Kind         string       `yaml:"kind"`
+		Name         string       `yaml:"name"`
+		Coefficients []*yaml.Node `yaml:"coefficients"`
+	}{s.Kind, s.Name, entries}, nil
+}
+
+// Scaled is the entry with its value multiplied by f, and its intervals widened where they no
+// longer hold the value: a what-if of the entry, not a measurement.
+func (e Entry) Scaled(f float64) Entry {
+	e.Value *= f
+	widen := func(iv *Interval) *Interval {
+		if iv == nil {
+			return nil
+		}
+		return &Interval{Low: min(iv.Low, e.Value), High: max(iv.High, e.Value)}
+	}
+	e.CI95, e.Plausible = widen(e.CI95), widen(e.Plausible)
+	return e
+}
