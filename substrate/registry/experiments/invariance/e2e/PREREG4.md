@@ -1119,5 +1119,9 @@ without speculation 3.5% to 3.6% (201). Worse: Qwen3.5 speculative on H100 and H
 **Open: Qwen3.5 agentic sessions.** Its decode steps are 0.5 to 1 ms too short on B200 and B300 and 2 to 3.7 ms on H100 and H200, only in agentic runs (contexts near 100,000 tokens); single-turn runs on the same servers are within 3 to 9%. Long answers show it as much as short ones, so it is paid per step.
 Ruled out: the accepted length (runs that force it take as long), FlashInfer's kernel choice for an 8-bit cache (FlashAttention 2, which splits the cache, in v0.6.11 to v0.7.6), the 4-bit cache's dequantized workspace, the multimodal positions.
 
+**Tested and rejected: t_settle for models with recurrent state only.** SGLang rolls recurrent state back after a verify and other models have none to roll back, so the constant, fitted on Qwen3.5, might have been Qwen3.5's own. On 226 speculative runs of DeepSeek-R1 and GLM-5 on Blackwell (concurrency up to 64, none in the fit), removing it takes the median error of the time per token from 4.9% to 5.8%, and at concurrency up to 8 from 3.4% to 4.9%. It stays for every drafter of one pass a token.
+
+**Open: GLM-5.2 and GLM-5.3 agentic steps.** At one to four sessions they are priced about 0.5 ms too long (GLM-5.2) and 1.2 to 1.6 ms (GLM-5.3). DeepSeek-R1 and GLM-5 show no such excess; sparse attention is what sets these two apart.
+
 **Known and left alone.** 79 MiniMax-M3 runs on the vLLM nightly 93d8f834 miss 0.7 to 1.0 ms a step, as they would with repair 2, but that nightly's source puts the later kernel first. DeepSeek-V4-Pro on vLLM v0.20 and v0.21 stalls for about
 90 ms once per request while decoding; the scheduler, cache, core and model-runner changes up to v0.22.0 do not explain it. Kimi-K2.5 INT4 on vLLM v0.16 to v0.22 runs FlashInfer's MXINT4 kernel, which costs about 1.3 times our price there, though the same price agrees with SGLang's public timings of it.
