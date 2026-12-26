@@ -111,12 +111,7 @@ func (r *Req) InputLen() int { return len(r.C.FillIDs) }
 
 // RefreshFillIDs is refresh_fill_ids (:1672-1690): the fill ids are the prompt then the output.
 func (r *Req) RefreshFillIDs() {
-	if n := len(r.C.OriginInputIDs); len(r.C.OutputIDs) == 0 {
-		r.C.FillIDs = r.C.OriginInputIDs[:n:n] // token ids are never written in place
-		return
-	}
-	f := make([]int64, 0, len(r.C.OriginInputIDs)+len(r.C.OutputIDs))
-	r.C.FillIDs = append(append(f, r.C.OriginInputIDs...), r.C.OutputIDs...)
+	r.C.FillIDs = r.C.Tokens()
 }
 
 // ComputeMaxPrefixLen is _compute_max_prefix_len (:1766-1790) without logprobs or diffusion

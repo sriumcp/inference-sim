@@ -82,6 +82,10 @@ func (l *mtCore) RootNodeHandle(k *string) NodeID {
 	l.add(mtCall{m: "root_node_handle", nodes: []NodeID{n}})
 	return n
 }
+func (l *mtCore) DeviceIndicesFrom(from, until NodeID, skip int) ([]int64, int) {
+	s := l.CollectFullDeviceIndices(from, until)
+	return s[min(skip, len(s)):], len(s)
+}
 func (l *mtCore) CollectFullDeviceIndices(from, until NodeID) []int64 {
 	s := l.TreeCore.CollectFullDeviceIndices(from, until)
 	l.add(mtCall{m: "collect_full_device_indices", slots: [][]int64{s}})

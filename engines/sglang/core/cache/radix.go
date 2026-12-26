@@ -560,7 +560,9 @@ func (c *RadixCache) Checkpoint(req *Req, upTo int) {
 	row := c.pool.Row(*req.KV.ReqPoolIdx)
 	key = key.pageAligned(c.cfg.PageSize)
 	aligned := key.Len()
-	values := append([]int64{}, row[:aligned]...)
+	// The insert reads the row's slots and keeps none of them (a node copies the slots it takes),
+	// and the row is rewritten only once the insert is done.
+	values := row[:aligned:aligned]
 	p.Key, p.Value = key, values
 	p.MambaValue, p.MambaKeepIdx, p.MambaCheckpointDeferred = ins.Value, ins.KeepIdx, ins.CheckpointDeferred
 	res := c.Insert(p)
@@ -581,14 +583,15 @@ func (c *RadixCache) Checkpoint(req *Req, upTo int) {
 
 	last := res.LastDeviceNode
 	// path_device_indices (:3965-3966).
-	indices := c.core.CollectFullDeviceIndices(last, c.core.RootNodeHandle(nil))
-	if req.KV.CacheProtectedLen > len(indices)+c.cfg.PageSize-1 || res.PrefixLen > len(indices) || len(indices) != aligned {
+	held := req.KV.CacheProtectedLen
+	fresh, covered := c.core.DeviceIndicesFrom(last, c.core.RootNodeHandle(nil), held)
+	if held > covered || res.PrefixLen > covered || covered != aligned {
 		panic("cache: a checkpoint's insert does not cover the request's protected prefix")
 	}
-	c.pool.Write(*req.KV.ReqPoolIdx, req.KV.CacheProtectedLen, indices[req.KV.CacheProtectedLen:])
+	c.pool.Write(*req.KV.ReqPoolIdx, held, fresh)
 	c.Unlock(req.Lock)
 	req.Lock = c.Lock(last)
-	req.KV.CacheProtectedLen = len(indices)
+	req.KV.CacheProtectedLen = covered
 	req.LastNode = &last
 	c.cleanup(req, finished, &MambaInsertResult{Exist: res.MambaExist}, &ins)
 }

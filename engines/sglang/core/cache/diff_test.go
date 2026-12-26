@@ -794,6 +794,10 @@ func (l *loggingCore) SupportsFastMatchPrefix() bool {
 	l.add(coreCall{m: "supports_fast_match_prefix"})
 	return l.TreeCore.SupportsFastMatchPrefix()
 }
+func (l *loggingCore) DeviceIndicesFrom(from, until NodeID, skip int) ([]int64, int) {
+	s := l.CollectFullDeviceIndices(from, until)
+	return s[min(skip, len(s)):], len(s)
+}
 func (l *loggingCore) CollectFullDeviceIndices(from, until NodeID) []int64 {
 	s := l.TreeCore.CollectFullDeviceIndices(from, until)
 	l.add(coreCall{m: "collect_full_device_indices", slots: [][]int64{s}})

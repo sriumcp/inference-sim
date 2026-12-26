@@ -412,7 +412,7 @@ func (s *Scheduler) handleGenerateRequest(a Arrival) {
 		r.Priority = *a.Priority
 		r.HasPriority = true
 	}
-	r.C = cache.Req{ID: a.RID, OriginInputIDs: slices.Clone(a.Prompt)}
+	r.C = cache.Req{ID: a.RID, OriginInputIDs: a.Prompt[:len(a.Prompt):len(a.Prompt)]}
 	if a.CacheSalt != "" {
 		salt := a.CacheSalt
 		r.C.CacheSalt = &salt
