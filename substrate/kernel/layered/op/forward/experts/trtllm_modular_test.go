@@ -1,6 +1,7 @@
 package experts_test
 
 import (
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -41,7 +42,7 @@ func TestTheModularTRTLLMClassLaunchesItsOwnSelection(t *testing.T) {
 			if len(fused) != 1 {
 				t.Fatalf("%s: the monolithic class makes %d launches, want FlashInfer's call alone", tc.name, len(fused))
 			}
-			for _, pack := range []struct{ heads, launches int }{{1 | experts.SeparateSelection, 1}, {1 | experts.SeparateSelection | experts.PackInTorch, 3}} {
+			for _, pack := range []struct{ heads, launches int }{{1 | shapeflag.SeparateSelection, 1}, {1 | shapeflag.SeparateSelection | shapeflag.PackInTorch, 3}} {
 				ps := trtllmProblems(t, tc.format, pack.heads, tok)
 				g := byKind(ps, dispatch.ProblemGroupedGEMM)
 				if len(g) != 1 || g[0].Desc != fused[0].Desc {
@@ -61,7 +62,7 @@ func TestTheModularTRTLLMClassLaunchesItsOwnSelection(t *testing.T) {
 func TestADraftersLaterPassLoadsTheBusiestRankInProportion(t *testing.T) {
 	const ep, topK, tokens, reqs = 8, 6, 2400, 12
 	l := plan.LoweredLayer{Role: plan.RoleExperts, KernelImpl: impl(experts.TRTLLM, plan.PrimMoEGroupedGEMM),
-		Shape: plan.PrimitiveShape{M: topK, N: 3072, K: 7168, Experts: 384, Format: experts.MXFP4, Heads: experts.OwnTokens, KVHeads: ep}}
+		Shape: plan.PrimitiveShape{M: topK, N: 3072, K: 7168, Experts: 384, Format: experts.MXFP4, Heads: shapeflag.OwnTokens, KVHeads: ep}}
 	p := &plan.PoolPlan{Forward: []plan.LoweredLayer{l}, DraftLayers: []plan.LoweredLayer{l},
 		Drafts: plan.DraftPolicy{Chain: 2, FirstPassRows: plan.FirstPassScheduled, PassRequests: plan.PassRequestsAll}}
 	o, err := forward.New(p)
@@ -102,7 +103,7 @@ func TestAStepRoundsDownToATunedPowerOfTwo(t *testing.T) {
 		return ps[0]
 	}
 	for tok := 1; tok <= 2*limit+1; tok++ {
-		own, below := at(0, tok), at(experts.TunedBelow, tok)
+		own, below := at(0, tok), at(shapeflag.TunedBelow, tok)
 		m := below.Desc.Shape.Wide[0]
 		if m <= 0 || m&(m-1) != 0 || m > int64(min(tok, limit)) || 2*m <= int64(min(tok, limit)) {
 			t.Fatalf("%d tokens run the configuration tuned at %d", tok, m)

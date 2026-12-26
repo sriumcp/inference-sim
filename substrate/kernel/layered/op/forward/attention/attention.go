@@ -8,6 +8,7 @@ package attention
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"math"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -21,14 +22,6 @@ import (
 // queryWidth is the decode classifier's query width without speculation (round 3's q, 1 + k).
 const queryWidth = 1
 
-// MaskedVerify, in an attention entry's Shape.M, says that the engine runs a speculative verify under a full custom mask,
-// on a kernel of its own (motifs.FlagMaskedVerify).
-const MaskedVerify = 1
-
-// RowsAlone is an entry's Shape.M where each row of a verify, a block drafter's among them, runs as a one-token decode over
-// all of its request's keys (SGLang's TRT-LLM backend for a layer whose block attends itself both ways).
-const RowsAlone = 2
-
 // context lowers a layer's attention over the step's requests: a request is a decode iff it
 // schedules at most queryWidth tokens on a context it has computed (round 3's geometry, which
 // also counts a last prefill chunk that short as a decode). Each group runs at its mean query and
@@ -37,7 +30,7 @@ func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Pro
 	bd, kd := int64(s.Decodes.Count), s.Decodes.Context
 	qd := int64(s.Decodes.Count)
 	var bp, qp, kp, kpMax int64
-	alone := l.Shape.M == RowsAlone
+	alone := l.Shape.M == shapeflag.RowsAlone
 	for _, r := range s.Prefill {
 		n, c := int64(r.Scheduled), int64(r.Computed)
 		if alone && c > 0 {
@@ -86,7 +79,7 @@ func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Pro
 		flags |= motifs.FlagWindowed | uint32(l.Shape.Window)<<motifs.WindowShift
 	}
 	verify := uint32(0)
-	if l.Shape.M == MaskedVerify {
+	if l.Shape.M == shapeflag.MaskedVerify {
 		if n, _, _ := forward.VerifiesOf(s); n > 0 && n == bp {
 			verify = motifs.FlagMaskedVerify
 		}

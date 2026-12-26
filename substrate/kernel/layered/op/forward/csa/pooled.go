@@ -7,6 +7,7 @@ package csa
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"math"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -21,19 +22,6 @@ import (
 
 // SelectedTriton is the row of the attention over selected tokens that a prefill runs.
 var SelectedTriton = Row{"vllm-csrc", "triton.attention[jit]"}
-
-// The variants of a selectedAttention entry (its Shape.Window) for the rows that attend pages.
-const (
-	// SelectFused: one kernel stores the new keys and values and gathers each row's selected ones, which a paged kernel reads.
-	SelectFused = 0
-	// SelectApart: the store, the count of each row's tokens and the gather are launches of their own.
-	SelectApart = 1
-	// SelectVarlen: as SelectApart, with the rows' offsets summed for a kernel over rows of varying length.
-	SelectVarlen = 2
-)
-
-// ReusedSelection is a pooledIndex entry's Shape.Window where a drafter's passes after its first read the first one's selection.
-const ReusedSelection = 1
 
 // The launchers of the scores (mqa.py) and of the prefill's attention (sparse_attn.py _get_best_config).
 const (
@@ -79,7 +67,7 @@ func loopOn(r facts.RowID, l mcsa.TileLoop) op.Problem {
 
 // reused is whether the step's pass reads a selection made before it.
 func reused(l *plan.LoweredLayer, s *op.Shape) bool {
-	return l.Shape.Window == ReusedSelection && s.Pass > 1
+	return l.Shape.Window == shapeflag.ReusedSelection && s.Pass > 1
 }
 
 // pooledIndex (RolePooledIndex): the projection of the index's queries and keys, their norms and rotary embedding, the pooled
@@ -182,7 +170,7 @@ func pooledKey(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.Contex
 func selectedAttention(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
 	hq, hkv, d, k := int64(l.Shape.Heads), int64(l.Shape.KVHeads), int64(l.Shape.HeadDim), int64(l.Shape.M)
 	size := int64(l.Shape.Dtype.Bits() / 8)
-	if hq <= 0 || hkv <= 0 || d <= 0 || k <= 0 || size <= 0 || l.Shape.Window < SelectFused || l.Shape.Window > SelectVarlen {
+	if hq <= 0 || hkv <= 0 || d <= 0 || k <= 0 || size <= 0 || l.Shape.Window < shapeflag.SelectFused || l.Shape.Window > shapeflag.SelectVarlen {
 		return dst, fmt.Errorf("layer 5 (operators): selected attention entry (layer %d): %d/%d heads x %d over %d tokens of %q, variant %d", l.Layer, hq, hkv, d, k, l.Shape.Dtype, l.Shape.Window)
 	}
 	tr, err := row(o, Triton)
@@ -198,11 +186,11 @@ func selectedAttention(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, ds
 		take := bd * read * kv
 		cache := l.Shape.Dtype
 		switch l.Shape.Window {
-		case SelectFused:
+		case shapeflag.SelectFused:
 			dst = append(dst, ew(tr, take+bd*kv, take*size+bd*kv*bf16, take*size+bd*kv*size, 1, 0, g))
 		default:
 			dst = append(dst, store(bd), ew(tr, bd*k, bd*k*fp32, bd*fp32, 1, 0, g))
-			if l.Shape.Window == SelectVarlen {
+			if l.Shape.Window == shapeflag.SelectVarlen {
 				dst = append(dst, ew(tr, bd, bd*fp32, bd*fp32, 1, 0, g))
 				cache = plan.DtypeBF16
 			}

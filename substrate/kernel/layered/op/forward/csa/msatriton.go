@@ -17,13 +17,6 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
 )
 
-// TritonBlocks is the entry's Shape.M where Triton kernels run the attention and its index (compute capability 9.0).
-const TritonBlocks = 2
-
-// TritonScore is the entry's Shape.M where the MSA library attends and a Triton kernel scores a prefill's blocks (compute
-// capability 10.0 before indexer_msa.py).
-const TritonScore = 3
-
 // tritonScore is a prefill's index scores on the Triton kernel, hk index heads of keys of key bytes.
 func tritonScore(s *op.Shape, sp *Spans, r facts.RowID, g uint32, hk, key int64) op.Problem {
 	tiles, scored := queryTiles(s)

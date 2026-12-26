@@ -4,6 +4,7 @@ package lowering
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 
 	"github.com/inference-sim/inference-sim/engines/vllm/core/engineconfig"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -95,14 +96,14 @@ func dsv4Drafter(f *forwardBuilder, p *plan.PoolPlan, g *model.Graph) error {
 	if err := dsv4Block(f, 0, kind, d); err != nil {
 		return err
 	}
-	d.entry(0, plan.RoleHyperHead, rowTileLang, plan.PrimitiveShape{N: H, K: hc, M: csaHeadFinalPost}, false, false)
+	d.entry(0, plan.RoleHyperHead, rowTileLang, plan.PrimitiveShape{N: H, K: hc, M: shapeflag.HeadFinalPost}, false, false)
 	f.join()
-	d.entry(0, plan.RoleEagerHost, rowTritonEW, plan.PrimitiveShape{Window: csaOwnLaunches}, false, true)
+	d.entry(0, plan.RoleEagerHost, rowTritonEW, plan.PrimitiveShape{Window: shapeflag.OwnLaunches}, false, true)
 	if l := f.last(); l != nil {
 		l.EagerHost = new(d.host(f.eng.VLLMBuild == engineconfig.BuildDeepSeekV4v020, f.eng.VLLMBuild == engineconfig.BuildDeepSeekV4v021, tp))
 	}
 	// compute_logits and the greedy token: outside the graphs, over the sampled rows.
-	d.entry(0, plan.RoleHyperHead, rowTileLang, plan.PrimitiveShape{N: H, K: hc, M: csaHeadSampled}, false, true)
+	d.entry(0, plan.RoleHyperHead, rowTileLang, plan.PrimitiveShape{N: H, K: hc, M: shapeflag.HeadSampled}, false, true)
 	d.entry(0, plan.RoleLMHead, rowCublas, plan.PrimitiveShape{N: V / tp, K: H, Format: bf16Format}, false, true)
 	if tp > 1 {
 		f.addBase(rowGather)
@@ -111,13 +112,6 @@ func dsv4Drafter(f *forwardBuilder, p *plan.PoolPlan, g *model.Graph) error {
 	d.entry(0, plan.RoleGreedySampler, rowAten, plan.PrimitiveShape{N: V}, false, true)
 	return nil
 }
-
-// op/forward/csa HeadFinalPost, HeadSampled and OwnLaunches.
-const (
-	csaHeadFinalPost = 1
-	csaHeadSampled   = 2
-	csaOwnLaunches   = 1
-)
 
 // host is the draft layer's Python host work a pass, from the same per-call counts as dsv4EagerHost, less what a
 // window-only layer does not call (the compressor, the indexer, the auxiliary streams, the compressed gather of a prefill

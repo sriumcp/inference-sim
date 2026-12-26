@@ -28,8 +28,6 @@ import (
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
-
-	"github.com/inference-sim/inference-sim/engines/vllm/core/engineconfig"
 )
 
 // A SiLU gate's CUDA-core and special-function operations per element: two conversions, the product with the
@@ -84,7 +82,7 @@ func llamaLayer(graphs plan.GraphPolicy) layerFunc {
 			}
 			entry(i, plan.RoleLinear, row, plan.PrimitiveShape{N: n, K: k, Format: format}, false, false)
 		}
-		fused := tp > 1 && f.eng.VLLMBuild != engineconfig.BuildLlamaV016
+		fused := tp > 1 && !f.build.AllReduceApart
 		// norm is the residual add and the RMS norm, with the fp8 quantization that reads it.
 		norm := func() {
 			switch {

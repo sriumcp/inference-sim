@@ -7,6 +7,7 @@ package lower
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/hardware"
@@ -21,12 +22,8 @@ var rowTileLang = forwardRow{plan.PrimElementwise, "sglang", "mhc.tilelang[jit]"
 
 var glm5NextArchs = map[string]bool{"Glm5NextForConditionalGeneration": true}
 
-const (
-	sinkhornIters = 20 // hc_sinkhorn_iters (configs/glm5_next.py)
-	firstBlock    = 1  // op/forward/csa hyperConn's Heads: no sub-block before it to post
-	separateMix   = 2  // its Heads: hc_post and hc_pre launch apart on NVIDIA GPUs (hc_ffn_post_pre fuses them on AMD's alone)
-	normFused     = 1  // its Window: the RMSNorm runs inside the pre-norm kernel (mhc_pre_big_fuse_with_norm)
-)
+// sinkhornIters is hc_sinkhorn_iters (configs/glm5_next.py).
+const sinkhornIters = 20
 
 // lowerGlm5Next states the forward of a tensor-parallel pool: Kimi delta attention on its Triton kernels (kda_backend's
 // default), sparse latent attention over the pooled index on FlashInfer's kernels (on TileLang's on compute capability 9), and the DeepSeek family's MLPs, between
@@ -61,7 +58,7 @@ func lowerGlm5Next(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 		sm, list = "sm_90a", []forwardRow{rowFA3} // a prefill short enough attends whole
 	}
 	f := glm5NextForward{V: g.Global.VocabSize, state: plan.DtypeFP32, tracks: !a.DisableRadixCache, records: a.EnableLinearReplayssmSpec && p.Drafts.Chain > 0}
-	f.deepseekForward = deepseekForward{into: &p.Forward, mode: ownTokens, expertsRow: rowTRTExperts, attentionRow: rowTRTAttention, p: p, tp: tp, attnTP: tp, ep: max(a.EpSize, 1),
+	f.deepseekForward = deepseekForward{into: &p.Forward, mode: shapeflag.OwnTokens, expertsRow: rowTRTExperts, attentionRow: rowTRTAttention, p: p, tp: tp, attnTP: tp, ep: max(a.EpSize, 1),
 		fp8Row: rowDeepGEMM, stored: g.Global.WeightDType, H: g.Global.HiddenSize, arRow: rowJITAR, cache: plan.DtypeFP8}
 	if major == 9 {
 		f.mode, f.expertsRow, f.attentionRow, f.cache = 0, rowGroupedDG, rowSparseTile, plan.DtypeBF16
@@ -135,9 +132,9 @@ func (f *glm5NextForward) stream(i int, r forwardRow, n, rd, wr, ops, sfu int) {
 // reduceMix is the all-reduce of the sub-block before (all but the first), then the hyper-connections' post-mix of its
 // output, and the pre-mix with the next one's norm (Glm5NextDecoderLayer.hc_post, hc_attn_pre, hc_ffn_pre, G5N:858-945).
 func (f *glm5NextForward) reduceMix(i int, second bool) {
-	s := plan.PrimitiveShape{N: f.H, K: f.hc, M: sinkhornIters, Window: normFused, Heads: separateMix}
+	s := plan.PrimitiveShape{N: f.H, K: f.hc, M: sinkhornIters, Window: shapeflag.NormFused, Heads: shapeflag.SeparateMix}
 	if i == 0 && !second {
-		s.Heads = firstBlock
+		s.Heads = shapeflag.FirstBlock
 	} else {
 		f.entry(i, plan.RoleAllReduce, rowJITAR, plan.PrimitiveShape{N: f.H}, true)
 	}
@@ -216,12 +213,12 @@ func (f *glm5NextForward) deltaAttention(i int, kind *model.LayerKind, rec *mode
 	}
 	dense((q.N+k.N+v.N+b.N)/f.tp+fa.N+ga.N, f.H)
 	dense((fb.N+gb.N)/f.tp, fb.K) // the batch of two has the work of one product twice as wide
-	core := f.entry(i, plan.RoleGDNCore, rowRecurrent, plan.PrimitiveShape{Heads: hv, KVHeads: hv, HeadDim: d, N: 3 * hv * d, K: rec.ConvKernel, M: prefillTriton, Dtype: f.state}, false)
+	core := f.entry(i, plan.RoleGDNCore, rowRecurrent, plan.PrimitiveShape{Heads: hv, KVHeads: hv, HeadDim: d, N: 3 * hv * d, K: rec.ConvKernel, M: shapeflag.PrefillTriton, Dtype: f.state}, false)
 	if f.records {
-		core.Shape.M |= verifyRecordsInputs // and the commit replays them into every state at once
+		core.Shape.M |= shapeflag.VerifyRecordsInputs // and the commit replays them into every state at once
 	}
 	if f.tracks {
-		core.Shape.Window = trackEach
+		core.Shape.Window = shapeflag.TrackEach
 	}
 	f.entry(i, plan.RoleGDNStream, rowRecurrent, plan.PrimitiveShape{N: hv * d, K: hv * d * 2 * bf16Bytes, M: hv * d * bf16Bytes, Heads: gatedNormOps, KVHeads: perSFUTenth}, false)
 	dense(o.N, o.K/f.tp)

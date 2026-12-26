@@ -27,6 +27,7 @@ package gdn
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"math"
 	"sync"
 
@@ -89,7 +90,7 @@ type geometry struct {
 }
 
 func geometryOf(l *plan.LoweredLayer, s *op.Shape) geometry {
-	if l.Shape.M&PrefillTriton != 0 {
+	if l.Shape.M&shapeflag.PrefillTriton != 0 {
 		// A step that prefills verifies nothing: a request listed at the verify width there is a prompt's last chunk.
 		if vn, vw, listed := forward.VerifiesOf(s); vn > 0 && (listed == len(s.Prefill) || vn > int64(listed)) {
 			return geometry{Bd: int64(s.Decodes.Count), Bp: int64(len(s.Prefill) - listed), Vn: vn, Vw: vw}
@@ -97,7 +98,7 @@ func geometryOf(l *plan.LoweredLayer, s *op.Shape) geometry {
 	}
 	g := csa.GeometryOf(s)
 	// SGLang's step mixes no decodes into a prefill: a prompt's last token beside other chunks is a prefill of one token.
-	if l.Shape.M&PrefillTriton != 0 && s.Decodes.Count == 0 && g.Bp > 0 && g.Bd > 0 {
+	if l.Shape.M&shapeflag.PrefillTriton != 0 && s.Decodes.Count == 0 && g.Bp > 0 && g.Bd > 0 {
 		bp, pp := g.Bp+g.Bd, g.Pp+g.Bd
 		return geometry{Bp: bp, Pp: pp, Sqp: int64(math.RoundToEven(float64(pp) / float64(bp)))}
 	}
@@ -130,7 +131,7 @@ func core(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Proble
 	gr := graphed(l, s.Launch)
 	tri := o.Row(l)
 	beside := (hv*headDim + 2*hv) * bf16 // the gate z, b and a a row's projections carry beside the channels
-	if l.Shape.M&FusedProjection != 0 && g.Bd == 0 {
+	if l.Shape.M&shapeflag.FusedProjection != 0 && g.Bd == 0 {
 		t := g.Pp + g.Vn*g.Vw
 		n := t * (c*bf16 + beside)
 		dst = append(dst, tagged(tri, dispatch.ProblemElementwise, mgdn.KernelStream, motif.Shape{M: n / bf16, N: n, K: n, Batch: 1, Flags: gr}))
@@ -143,11 +144,11 @@ func core(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Proble
 		dst = verify(l, g, tri, c, w, hk, hv, gr, dst)
 	case g.Bp == 0 && g.Bd > 0:
 		conv := motif.Shape{M: g.Bd, N: c, K: w, Flags: gr}
-		if l.Shape.M&FusedProjection != 0 {
+		if l.Shape.M&shapeflag.FusedProjection != 0 {
 			conv.Batch = 2 * beside // read and written
 		}
 		step := mgdn.KernelPackedDecode
-		if l.Shape.M&DecodeFlashInfer != 0 {
+		if l.Shape.M&shapeflag.DecodeFlashInfer != 0 {
 			step = mgdn.KernelCuteDecode
 		}
 		dst = append(dst, tagged(tri, dispatch.ProblemScan, mgdn.KernelConvUpdate, conv))
@@ -168,7 +169,7 @@ func core(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Proble
 			copies(2, g.Bd*hv*headDim*headDim, fp32)
 			copies(1, g.Bd*hv*headDim, bf16)
 		}
-	case l.Shape.M&PrefillTriton != 0:
+	case l.Shape.M&shapeflag.PrefillTriton != 0:
 		var err error
 		if dst, err = tritonPrefill(l, g, tri, c, w, hk, hv, gr, dst); err != nil {
 			return dst, err
@@ -198,14 +199,14 @@ func verify(l *plan.LoweredLayer, g geometry, tri facts.RowID, c, w, hk, hv int6
 			motif.Shape{M: rows * c, N: rows * c * bf16, K: rows * c * bf16, Batch: prepOps, Groups: prepSFUTenths, Flags: gr}))
 	kind, past := int64(mgdn.KeepStates), int64(0)
 	switch {
-	case l.Shape.M&VerifyRecordsUpdates != 0:
+	case l.Shape.M&shapeflag.VerifyRecordsUpdates != 0:
 		kind = mgdn.RecordUpdates
 		if l.Shape.Dtype != plan.DtypeBF16 { // folded once the next two verifies might not fit: on average half full
 			past = max(forward.ReplayRing-2*g.Vw, 0) / 2
 		}
-	case l.Shape.M&VerifyRecordsInputs != 0:
+	case l.Shape.M&shapeflag.VerifyRecordsInputs != 0:
 		kind = mgdn.RecordInputs
-	case l.Shape.M&VerifyFlashInfer != 0:
+	case l.Shape.M&shapeflag.VerifyFlashInfer != 0:
 		return append(dst,
 			tagged(tri, dispatch.ProblemScan, mgdn.KernelConvUpdate, motif.Shape{M: g.Vn, N: c * g.Vw, K: w, Flags: gr}),
 			tagged(tri, dispatch.ProblemScan, mgdn.KernelCuteDecode, motif.Shape{M: g.Vn, N: hk, K: hv, Batch: g.Vw, In: l.Shape.Dtype, Flags: gr}))
@@ -215,26 +216,6 @@ func verify(l *plan.LoweredLayer, g geometry, tri facts.RowID, c, w, hk, hv int6
 			motif.Shape{M: g.Vn, N: g.Vw, K: c, Batch: hk, Groups: hv, Wide: [3]int64{w, kind, past}, In: l.Shape.Dtype, Flags: gr}))
 }
 
-// TrackEach is a Triton entry's Shape.Window when the radix cache keeps recurrent states: a prefill chunk copies each
-// request's state and convolution window out (_track_mamba_state_extend, hybrid_linear_attn_backend.py).
-const TrackEach = 1
-
-// A gdn_core entry's Shape.M is bits. PrefillTriton: SGLang's core, whose kernels are flash-linear-attention's in Triton
-// but where another bit says FlashInfer's (--linear-attn-{decode,prefill,verify}-backend): the one-token update, the
-// chunked delta rule, a verify's walk. FusedProjection: the core splits the projections' outputs too, a decode's
-// in the convolution's launch (fused_qkvzba_causal_conv1d_update_contiguous), any other's in one of its own.
-const (
-	PrefillTriton     = 1
-	DecodeFlashInfer  = 2
-	PrefillFlashInfer = 4
-	VerifyFlashInfer  = 8
-	FusedProjection   = 16
-	// Under --enable-linear-replayssm-spec a verify keeps no state a token: it records what the commit replays, Kimi
-	// delta attention its inputs, Gated DeltaNet its updates, whatever the verify backend (gdn_backend.py:1580@c4af57ff).
-	VerifyRecordsInputs  = 32
-	VerifyRecordsUpdates = 64
-)
-
 // tritonPrefill is GDNAttnBackend.forward_extend with the Triton dispatcher (SGLang python/sglang/srt/layers/attention/
 // linear/gdn_backend.py:378-560 and gdn_flashinfer.py, v0.5.14): causal_conv1d_fn, the fused query/key/value split and
 // L2 norm, the fused gating (sigmoid and softplus, fp32), then the chunked delta rule, Triton's or FlashInfer's. A step
@@ -243,7 +224,7 @@ func tritonPrefill(l *plan.LoweredLayer, g geometry, tri facts.RowID, c, w, hk, 
 	if g.Bd > 0 {
 		return dst, fmt.Errorf("layer 5 (operators): gdn core entry (layer %d): the Triton prefill beside %d decode rows", l.Layer, g.Bd)
 	}
-	if l.Shape.Window == TrackEach {
+	if l.Shape.Window == shapeflag.TrackEach {
 		n := g.Bp * (hv*headDim*headDim + c*(w-1))
 		wide := int64(fp32)
 		if l.Shape.Dtype == plan.DtypeBF16 {
@@ -258,7 +239,7 @@ func tritonPrefill(l *plan.LoweredLayer, g geometry, tri facts.RowID, c, w, hk, 
 		tagged(tri, dispatch.ProblemElementwise, mgdn.KernelStream,
 			motif.Shape{M: g.Pp * hv * 2, N: g.Pp * hv * 2 * bf16, K: g.Pp * hv * 2 * fp32, Batch: prepOps, Groups: 10 * prepSFUTenths, Flags: gr}))
 	rule := motif.Shape{M: g.Bp, N: g.Sqp, K: g.Pp, Batch: hk, Groups: hv, In: l.Shape.Dtype, Flags: gr}
-	if l.Shape.M&PrefillFlashInfer != 0 {
+	if l.Shape.M&shapeflag.PrefillFlashInfer != 0 {
 		return flashInferExtend(l, tri, rule, dst), nil
 	}
 	return append(dst, tagged(tri, dispatch.ProblemScan, mgdn.KernelTritonChunk, rule)), nil
@@ -280,7 +261,7 @@ func flashInferExtend(l *plan.LoweredLayer, tri facts.RowID, rule motif.Shape, d
 		wide = bf16
 	}
 	ew(state, state*wide, state*wide, 1, 0)
-	if l.Shape.Window == TrackEach {
+	if l.Shape.Window == shapeflag.TrackEach {
 		rule.Wide[0] = 1 // the tracked state is a checkpoint of the kernel's
 	}
 	dst = append(dst, tagged(tri, dispatch.ProblemScan, mgdn.KernelChunk, rule))

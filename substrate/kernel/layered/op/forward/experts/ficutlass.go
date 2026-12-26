@@ -7,6 +7,7 @@ package experts
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"math"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -58,8 +59,8 @@ func ficutlass(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, 
 	var lb plan.Dtype
 	var rflag uint32
 	switch l.Shape.Heads {
-	case ScoringSoftmax:
-	case ScoringSigmoidBias:
+	case shapeflag.ScoringSoftmax:
+	case shapeflag.ScoringSigmoidBias:
 		lb, rflag = plan.DtypeFP32, mm.FlagBias
 	default:
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): router scoring %d has no lowering", l.Layer, l.Shape.Heads)
@@ -107,14 +108,6 @@ func busiestRankTokens(c *op.Counts, t, k, ep int64) int64 {
 // BF16 is the unquantized bf16 weight (no scale).
 var BF16 = units.QuantFormat{PayloadBits: 16}
 
-// ActivationNonGated is the entry's Shape.HeadDim for a non-gated expert activation (relu², Nemotron-H's
-// mlp_hidden_act relu2): w13 is the up projection alone (N the intermediate) and doActivation reads N per row.
-// 0 is gated SiLU (w13 N 2·intermediate).
-const ActivationNonGated = 1
-
-// ActivationClampedGLU is the entry's Shape.HeadDim for gpt-oss's clamped SwiGLU (swiglu_limit, alpha and beta).
-const ActivationClampedGLU = 2
-
 // ficutlassBF16 is FlashInfer's CUTLASS fused MoE over unquantized bf16 or MXFP4 weights (SGLang FlashInferCutlassMoE on
 // sm90, moe_runner/flashinfer_cutlass.py, at FlashInfer v0.7.4; motif/moe/ficutlass_bf16.go): the router's top-k,
 // the row sort, expandInputRows, the w13 grouped GEMM (with the strides kernel), doActivation, the w2 grouped
@@ -127,7 +120,7 @@ func ficutlassBF16(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k,
 	if l.Shape.Format == MXFP4 {
 		weights, up, act = plan.DtypeMXFP4, 2*n, mm.FlagClampedGLU
 	}
-	if gated := weights == plan.DtypeMXFP4; gated && l.Shape.HeadDim != ActivationClampedGLU || !gated && l.Shape.HeadDim != ActivationNonGated {
+	if gated := weights == plan.DtypeMXFP4; gated && l.Shape.HeadDim != shapeflag.ActivationClampedGLU || !gated && l.Shape.HeadDim != shapeflag.ActivationNonGated {
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): %s over %s weights with activation %d has no lowering",
 			l.Layer, FICutlass.Variant, weights, l.Shape.HeadDim)
 	}
@@ -138,8 +131,8 @@ func ficutlassBF16(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k,
 	var lb plan.Dtype
 	var rflag uint32
 	switch l.Shape.Heads {
-	case ScoringSoftmax:
-	case ScoringSigmoidBias:
+	case shapeflag.ScoringSoftmax:
+	case shapeflag.ScoringSigmoidBias:
 		lb, rflag = plan.DtypeFP32, mm.FlagBias
 	default:
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): router scoring %d has no lowering", l.Layer, l.Shape.Heads)

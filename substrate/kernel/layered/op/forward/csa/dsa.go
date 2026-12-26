@@ -7,6 +7,7 @@ package csa
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"math"
 	"math/bits"
 
@@ -90,17 +91,6 @@ func Paged(s *op.Shape, k int64) (rows, ctx int64, sp Spans) {
 
 func meanOf(sum, n int64) int64 { return mcsa.Bits(div(sum, n)) }
 
-// Bits of an index entry's Shape.Window.
-const (
-	// IndexSplitScale: the head weights are scaled in two launches.
-	IndexSplitScale = 1
-	// IndexPagedTopK: the paged rows' top-k is DeepSeek-V4's (kernels/ops/attention/dsv4/topk.py topk_transform_paged_v2),
-	// a cluster of CTAs a row up to topkClusters rows; without it, fast_topk_transform_fused, one CTA a row.
-	IndexPagedTopK = 2
-	// IndexRaggedTopK: a prefill's too (topk_transform_ragged_v2), always one CTA a row.
-	IndexRaggedTopK = 4
-)
-
 // dsaIndexer (RoleDSAIndexer). Shape: Heads and HeadDim the indexer's, M the top-k, N the query latent width its query
 // projection reads, K the hidden size, Format the query projection's weights, KVHeads the tokens one cached key pools
 // (SGLang's kpool indexer, layers/attention/dsa/dsa_indexer_kpool.py@v0.5.22; at most 1: every token has a key), Window what the engine's release does (IndexSplitScale,
@@ -181,7 +171,7 @@ func dsaIndexer(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.
 		ew(at, t*nh*hd, t*nh*hd*bf16, t*nh*hd*bf16, hadamard, 0, g), // the queries' rotation
 		ew(at, t*nh*hd, t*nh*hd*bf16, t*nh*keyWords*fp32, 1, 0, g),  // their quantization (act_quant)
 		ew(at, t*nh, 2*t*nh*fp32, t*nh*fp32, 1, 0, g))               // _apply_q_scale_and_softmax_scale
-	if l.Shape.Window&IndexSplitScale != 0 {
+	if l.Shape.Window&shapeflag.IndexSplitScale != 0 {
 		dst = append(dst, ew(at, t*nh, t*nh*fp32, t*nh*fp32, 1, 0, g))
 	}
 	if bd > 0 {
@@ -189,7 +179,7 @@ func dsaIndexer(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.
 		dst = append(dst, tagged(dg, dispatch.ProblemAttention, mcsa.KernelMQAPaged, motif.Shape{M: bd, N: nh, K: hd, Batch: length, Flags: g}))
 		if ctx > k {
 			switch {
-			case l.Shape.Window&IndexPagedTopK == 0:
+			case l.Shape.Window&shapeflag.IndexPagedTopK == 0:
 				dst = append(dst, tagged(tk, dispatch.ProblemReduction, mcsa.KernelFastTopK, motif.Shape{M: bd, N: k / pool, Batch: mcsa.Bits(div(length, 1)), Flags: g}))
 			case bd <= topkClusters:
 				dst = append(dst, tagged(tk, dispatch.ProblemReduction, mcsa.KernelTopKCoop, motif.Shape{M: bd, N: k / pool, K: length, Batch: coopWide, Flags: g}))
@@ -206,7 +196,7 @@ func dsaIndexer(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.
 				Batch: meanOf(sp.Pairs, sp.Tokens*pool), Groups: mcsa.Bits(div(sp.Rows, pool)), Flags: g}))
 		if sp.Long > 0 {
 			pick := mcsa.KernelFastTopK
-			if l.Shape.Window&IndexRaggedTopK != 0 {
+			if l.Shape.Window&shapeflag.IndexRaggedTopK != 0 {
 				pick = mcsa.KernelTopKPerRow
 			}
 			dst = append(dst, tagged(tk, dispatch.ProblemReduction, pick, motif.Shape{M: sp.Long, N: k / pool, Batch: meanOf(sp.LongPairs, sp.Long*pool), Flags: g}))

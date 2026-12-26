@@ -4,6 +4,7 @@ package lowering
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 
 	"github.com/inference-sim/inference-sim/engines/vllm/core/vllmsettings"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -141,12 +142,12 @@ func (d *dsv41) layer(f *forwardBuilder, entry entryFunc, i int, kind *model.Lay
 		entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: nd.N, K: nd.K, Format: bf16Format}, false, false)
 		f.lane(lane, dsv4GemmStreamMax)
 	}
-	hyper := plan.PrimitiveShape{N: H, K: hc, M: dsv4SinkhornIters, Window: 1}
+	hyper := plan.PrimitiveShape{N: H, K: hc, M: dsv4SinkhornIters, Window: shapeflag.NormFused}
 
 	engram := n("engram_wkv") != nil
 	if engram {
 		// The lookup sits between the mix after the last sub-block and the one before this layer's attention.
-		entry(i, plan.RoleHyperHead, rowTileLang, plan.PrimitiveShape{N: H, K: hc, M: csaHeadFinalPost}, false, false)
+		entry(i, plan.RoleHyperHead, rowTileLang, plan.PrimitiveShape{N: H, K: hc, M: shapeflag.HeadFinalPost}, false, false)
 		f.join()
 		if err := d.engram(f, entry, i, kind, hc); err != nil {
 			return err
@@ -211,9 +212,9 @@ func (d *dsv41) layer(f *forwardBuilder, entry entryFunc, i int, kind *model.Lay
 		f.join()
 		switch {
 		case n("candidate_mask") != nil:
-			blocks.Heads = csaCandidateMask
+			blocks.Heads = shapeflag.CandidateMask
 		case n("candidate_block_scores") != nil:
-			blocks.Heads = csaCandidateScores
+			blocks.Heads = shapeflag.CandidateScores
 		}
 		if blocks.Heads != 0 {
 			entry(i, plan.RoleCandidateBlocks, rowTritonEW, blocks, false, false)
@@ -258,12 +259,6 @@ func (d *dsv41) layer(f *forwardBuilder, entry entryFunc, i int, kind *model.Lay
 // dsv41CompressedTypes is how many kinds of compressed cache the stack reads, one attention schedule each: keys of 2 tokens
 // and keys of 1.
 const dsv41CompressedTypes = 2
-
-// op/forward/csa CandidateScores and CandidateMask.
-const (
-	csaCandidateScores = 1
-	csaCandidateMask   = 2
-)
 
 // indexerInputs is the indexer's query and, where the layer writes the compressed cache, its keys (prepare_indexer).
 func (d *dsv41) indexerInputs(f *forwardBuilder, entry entryFunc, i int, kind *model.LayerKind, scorer *model.Node, stream func(elems, read, write, ops int)) error {
@@ -460,7 +455,7 @@ func dsv41Drafter(f *forwardBuilder, p *plan.PoolPlan, g *model.Graph) error {
 	}
 	last, mix := len(layers)-1, roleNode(layers[0], "hc_ffn_fn")
 	hc := mix.K / H
-	entry(last, plan.RoleHyperHead, rowTileLang, plan.PrimitiveShape{N: H, K: hc, M: csaHeadFinalPost}, false, false)
+	entry(last, plan.RoleHyperHead, rowTileLang, plan.PrimitiveShape{N: H, K: hc, M: shapeflag.HeadFinalPost}, false, false)
 	f.join()
 	stream(last, hc*H, 2*hc*H, 2*H, 2)
 	stream(last, H, 2*H, 2*H, dsv4NormOps)

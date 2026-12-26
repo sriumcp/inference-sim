@@ -4,6 +4,7 @@ package experts
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
@@ -39,7 +40,7 @@ const maskedRows = 256
 func deepGEMM(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, e int64, g uint32, dst []op.Problem) ([]op.Problem, error) {
 	ep := max(int64(l.Shape.KVHeads), 1)
 	const group = 128
-	if edgeOf(l.Shape.Format) != group || n%group != 0 || h%group != 0 || e%ep != 0 || !mm.EPWidthOK(ep) || l.Shape.Heads != ScoringSoftmax {
+	if edgeOf(l.Shape.Format) != group || n%group != 0 || h%group != 0 || e%ep != 0 || !mm.EPWidthOK(ep) || l.Shape.Heads != shapeflag.ScoringSoftmax {
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d) on %s: format %+v, intermediate %d, hidden %d, %d experts over %d ranks, router scoring %d are not lowered",
 			l.Layer, DeepGEMM.Variant, l.Shape.Format, n, h, e, ep, l.Shape.Heads)
 	}

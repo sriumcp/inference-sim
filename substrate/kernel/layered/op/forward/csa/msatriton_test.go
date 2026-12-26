@@ -1,6 +1,7 @@
 package csa_test
 
 import (
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"math"
 	"testing"
 
@@ -12,7 +13,6 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
-	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/csa"
 )
 
 const hopperSMs = 132
@@ -21,7 +21,7 @@ const hopperSMs = 132
 // chain tokens.
 func m3Entry(t *testing.T, hq, hk, chain int, change func(*plan.PrimitiveShape)) (*forward.Lowerer, *plan.LoweredLayer) {
 	t.Helper()
-	s := plan.PrimitiveShape{M: csa.TritonBlocks, K: 256, Heads: hq, KVHeads: hk, HeadDim: 128, Window: 16, Dtype: plan.DtypeBF16}
+	s := plan.PrimitiveShape{M: shapeflag.TritonBlocks, K: 256, Heads: hq, KVHeads: hk, HeadDim: 128, Window: 16, Dtype: plan.DtypeBF16}
 	if change != nil {
 		change(&s)
 	}

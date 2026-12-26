@@ -6,6 +6,7 @@ package lower
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/hardware"
@@ -337,19 +338,11 @@ func nemotronHLayer(entry func(int, string, forwardRow, plan.PrimitiveShape, boo
 	alt(entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: H, Format: bf16Format}, false))
 	alt(entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: ex.LatentSize, K: H, Format: bf16Format}, false))
 	alt(entry(i, plan.RoleExperts, rowFICutlass, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: ex.LatentSize, Experts: ex.Experts, Spread: ex.SpreadMilli(),
-		Format: bf16Format, Heads: scoringSigmoidBias, HeadDim: activationNonGated}, false))
+		Format: bf16Format, Heads: shapeflag.ScoringSigmoidBias, HeadDim: shapeflag.ActivationNonGated}, false))
 	alt(entry(i, plan.RoleTokenStream, rowAt, plan.PrimitiveShape{N: ex.LatentSize, K: ex.LatentSize * 2, M: ex.LatentSize * 2, Heads: 1}, false))
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: H, K: ex.LatentSize, Format: bf16Format}, false).Join = true
 	return nil
 }
-
-// scoringSigmoidBias is the experts entry's router scoring: sigmoid with the fp32 correction bias
-// (op/forward/experts ScoringSigmoidBias).
-const scoringSigmoidBias = 1
-
-// activationNonGated is the experts entry's relu² (mlp_hidden_act relu2): w13 is the up projection alone
-// (op/forward/experts ActivationNonGated).
-const activationNonGated = 1
 
 // nemotronHHostActions are Kimi's overlap-scheduler host actions (hostActions; the scheduler, the
 // worker and the decode graph's replay are the same code) plus the hybrid backend's Mamba metadata on a

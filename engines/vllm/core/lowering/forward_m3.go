@@ -4,6 +4,7 @@ package lowering
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 
 	"github.com/inference-sim/inference-sim/engines/vllm/core/engineconfig"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -92,13 +93,13 @@ func minimaxM3Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	if f.kvBytes == 1 {
 		cache, cacheDtype, cacheBytes = fp8CacheFormat, plan.DtypeFP8, 1
 	}
-	kernels := m3ScoreBuffer
+	kernels := shapeflag.ScoreBuffer
 	if hopper {
-		kernels = m3Triton
+		kernels = shapeflag.TritonBlocks
 	} else if june11 {
-		kernels = m3MSATritonScore
+		kernels = shapeflag.TritonScore
 	} else if old {
-		kernels = m3MSA
+		kernels = shapeflag.LibraryBlocks
 	}
 	if att.Window > 0 { // block-sparse: index heads as many as the key-value heads, one index key head
 		w, key := (hq+2*hk+hk+1)*d, 0
@@ -168,18 +169,6 @@ func minimaxM3Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 // m3TopKBlocks is sparse_attention_config.sparse_topk_blocks (config.json), blocks of 128 keys.
 const m3TopKBlocks = 16
 
-// The block-sparse entry's Shape.M (op/forward/csa): v0.24.0's MSA library, the later one's score buffer, Triton's kernels.
-const (
-	m3MSA = iota
-	m3ScoreBuffer
-	m3Triton
-	m3MSATritonScore
-)
-
-// ownTokens, a bit of a Marlin entry's Shape.Heads beside routerSigmoidBias, says the expert-parallel ranks share a
-// tensor-parallel group's tokens (op/forward/experts MarlinOwnTokens).
-const ownTokens = 4
-
 // m3Experts is the routed half of a MoE layer: the fp32 gate, the experts and the shared expert beside them. Under expert
 // parallelism inside one tensor-parallel group a rank holds e/ep whole experts; across data-parallel ranks the group's
 // tokens are gathered before the experts and scattered after them (fused_moe/prepare_finalize/naive_dp_ep.py).
@@ -195,20 +184,20 @@ func m3Experts(f *forwardBuilder, i int, kind *model.LayerKind, ex *model.Node, 
 	if b := f.eng.MoEBackend; b != "" && b != "auto" && b != backend {
 		return fmt.Errorf("layer 6 (engine lowering): MiniMax-M3's experts are lowered on %s for %s; moe_backend %q is not", backend, f.arch, b)
 	}
-	n, heads, across := ex.N/f.tp, routerSigmoidBias, f.ep > 1 && f.tp == 1
+	n, heads, across := ex.N/f.tp, shapeflag.OwnTokens, f.ep > 1 && f.tp == 1
 	if f.ep > 1 {
 		n = ex.N
 	}
 	if across {
-		heads = 0 // the group's tokens, not this rank's own (op/forward/experts OwnTokens)
+		heads = 0 // the group's tokens, not this rank's own
 	}
 	if f.eng.VLLMBuild == "" {
 		// InferenceX's servers name the monolithic class at 93d8f834 and the modular one at 4080263b and 5e35a6fe.
-		heads |= separateSelection
+		heads |= shapeflag.SeparateSelection
 	}
 	if marlin {
-		if heads = routerSigmoidBias; f.ep > 1 && !across {
-			heads |= ownTokens
+		if heads = shapeflag.MarlinSigmoid; f.ep > 1 && !across {
+			heads |= shapeflag.MarlinOwnTokens
 		}
 		if ex.WeightDType == model.DTypeNVFP4 {
 			return fmt.Errorf("layer 6 (engine lowering): MiniMax-M3's NVFP4 experts are lowered on the TRT-LLM kernels, not Marlin's (%s, build %q)", f.arch, f.eng.VLLMBuild)

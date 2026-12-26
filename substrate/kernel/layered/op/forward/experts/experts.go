@@ -29,6 +29,7 @@ package experts
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"math/bits"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -63,28 +64,6 @@ var (
 // TRTLLM is FlashInfer's TRT-LLM generated experts (vLLM's FLASHINFER_TRTLLM backends on compute capability 10).
 var TRTLLM = Row{"flashinfer", "trtllm_gen_bmm"}
 
-// OwnTokens is a TRT-LLM entry's Shape.Heads where its KVHeads ranks split the experts inside one tensor-parallel
-// group: every rank holds every token already and the layer's all-reduce adds the ranks' shares, so no rank takes
-// another's tokens.
-const OwnTokens = 1
-
-// SeparateSelection, a bit of a TRT-LLM entry's Shape.Heads, says vLLM selects the experts itself and hands FlashInfer the
-// ids and weights (TrtLlm*ExpertsModular, fused_moe/experts/trtllm_*_moe.py): its own top-k launch, then
-// trtllm_moe_pack_topk_ids_weights, one Triton kernel from v0.22.0. PackInTorch says the pack is v0.21.0's and before: a shift,
-// a cast and an or, each a launch.
-// GroupedSelection says that top-k is the grouped router's over the gate's bf16 scores (_moe_C.grouped_topk).
-// Untuned says FlashInfer's autotuner did not run at start-up, so its default configuration serves. TunedBelow says the
-// tuner timed powers of two of the tokens up to the entry's Window (0: no bound) and a step runs the configuration of the
-// largest it holds (flashinfer/fused_moe/core.py get_last_power_of_2_num_tokens_buckets and last_positive_power_of_2 at
-// 0.6.8.post1; from 0.6.11 the buckets are finer and a step rounds up).
-const (
-	SeparateSelection = 2
-	PackInTorch       = 4
-	GroupedSelection  = 8
-	Untuned           = 16
-	TunedBelow        = 32
-)
-
 var bf16Weight = units.QuantFormat{PayloadBits: 16}
 
 // trtllm is TrtLlmMxfp4ExpertsMonolithic and TrtLlmFp8ExpertsMonolithic (fused_moe/experts/trtllm_mxfp4_moe.py,
@@ -95,7 +74,7 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 	in, out := plan.DtypeFP8, plan.DtypeFP8
 	if l.Shape.Format == MXFP4 {
 		in = plan.DtypeMXFP4
-		if l.Shape.HeadDim != ActFP8Group {
+		if l.Shape.HeadDim != shapeflag.ActFP8Group {
 			out = plan.DtypeBF16
 		}
 	} else if l.Shape.Format == NVFP4 {
@@ -112,14 +91,14 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 	if l.Shape.Format == MXFP8 {
 		s.Flags |= mm.FlagMicroscaled // Fp8QuantizationType.MxFp8 (trtllm_fp8_moe.py@3b3ffc97)
 	}
-	if in == plan.DtypeMXFP4 && l.Shape.KVHeads <= 1 && l.Shape.Heads&TRTStepRate != 0 {
+	if in == plan.DtypeMXFP4 && l.Shape.KVHeads <= 1 && l.Shape.Heads&shapeflag.TRTStepRate != 0 {
 		s.Flags |= mm.FlagStepRate
 	}
-	if l.Shape.Heads&Untuned != 0 {
+	if l.Shape.Heads&shapeflag.Untuned != 0 {
 		s.Flags |= mm.FlagUntuned
 	}
 	if ep := int64(l.Shape.KVHeads); ep > 1 {
-		if l.Shape.Heads&OwnTokens == 0 {
+		if l.Shape.Heads&shapeflag.OwnTokens == 0 {
 			s.M = o.GroupTokens(c, int(ep))
 		}
 		s.Flags |= mm.EPFlags(ep)
@@ -133,11 +112,11 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 			s.Busy = tl
 		}
 	}
-	if l.Shape.Heads&TunedBelow != 0 {
+	if l.Shape.Heads&shapeflag.TunedBelow != 0 {
 		s.Wide[0] = tunedAt(s.M, int64(l.Shape.Window))
 	}
 	experts := problem(o.Row(l), dispatch.ProblemGroupedGEMM, s)
-	if l.Shape.Heads&SeparateSelection == 0 {
+	if l.Shape.Heads&shapeflag.SeparateSelection == 0 {
 		return append(dst, experts), nil
 	}
 	return modular(o, l, t, k, h, e, g, s.M, experts, dst)
@@ -164,7 +143,7 @@ func modular(o *forward.Lowerer, l *plan.LoweredLayer, t, k, h, e int64, g uint3
 		return dst, err
 	}
 	route := motif.Shape{M: t, Batch: k, Groups: e, Flags: g}
-	if l.Shape.Heads&GroupedSelection != 0 {
+	if l.Shape.Heads&shapeflag.GroupedSelection != 0 {
 		route.Flags = g | mm.FlagGroupedTopk
 	} else if l.Shape.Format != MXFP4 {
 		route.In, route.Flags = plan.DtypeFP32, g|mm.FlagBias // MiniMax's fp32 gate and sigmoid scores
@@ -172,7 +151,7 @@ func modular(o *forward.Lowerer, l *plan.LoweredLayer, t, k, h, e int64, g uint3
 	const id, weight = 4, 4 // int32 ids; fp32 weights, and the packed int32
 	rows := m * k
 	dst = append(dst, problem(rRoute, dispatch.ProblemReduction, route))
-	if l.Shape.Heads&PackInTorch != 0 {
+	if l.Shape.Heads&shapeflag.PackInTorch != 0 {
 		dst = append(dst, stream(rEw, rows, rows*id, rows*id, 1, 0, g), stream(rEw, rows, rows*weight, rows*bf16, 1, 0, g),
 			stream(rEw, rows, rows*(id+bf16), rows*id, 1, 0, g))
 	} else {
@@ -188,11 +167,6 @@ func modular(o *forward.Lowerer, l *plan.LoweredLayer, t, k, h, e int64, g uint3
 // Int4G32 is the compressed-tensors int4 weight with one bf16 scale per 32 elements (Kimi-K2.5's
 // routed experts, quantization_config group_size 32).
 var Int4G32 = units.QuantFormat{PayloadBits: 4, ScaleBits: 16, BlockElements: 32}
-
-// RouterGrouped is the entry's Shape.Heads for the grouped top-k router (use_grouped_topk,
-// GroupedTopKRouter, fused_moe/router/router_factory.py:172-215@3b3ffc97); 0 is topk_softmax and 1
-// sigmoid with a correction bias (triton.go).
-const RouterGrouped = 2
 
 // Row is a kernel row's library and variant.
 type Row struct{ Library, Variant string }
@@ -227,17 +201,6 @@ func problem(row facts.RowID, kind dispatch.ProblemKind, s motif.Shape) op.Probl
 func stream(row facts.RowID, elems, rd, wr, cc, sfu int64, flags uint32) op.Problem {
 	return problem(row, dispatch.ProblemElementwise, motif.Shape{M: elems, N: rd, K: wr, Batch: cc, Groups: sfu, Flags: flags})
 }
-
-// OAILibrary36, in the Shape.Heads of an experts entry on the OAI row, says the engine's release built triton_kernels
-// v3.6.0; 0 is v3.5.1. OAILibrary36Rebuild adds the routing data vLLM v0.20 and v0.21 make a second time.
-const (
-	OAILibrary36        = 1
-	OAILibrary36Rebuild = 2
-)
-
-// TRTStepRate, in the Shape.Heads of an experts entry on the TRTLLM row, says the engine's release runs FlashInfer's tuned
-// configurations at the untuned rows' rate per step (moe.FlagStepRate).
-const TRTStepRate = 1
 
 // counts is the entry's problems. A verify's rows come in runs, one a request, and the tokens of a run pick alike, which every
 // kernel's experts see.
@@ -283,7 +246,7 @@ func problems(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.P
 	if ep > 1 && (Row{l.KernelImpl.Library, l.KernelImpl.Variant}) == Marlin && (l.Shape.Format == MXFP4 || l.Shape.Format == MXFP8) {
 		return marlinEP(o, l, c, t, k, n, h, e, ep, g, dst)
 	}
-	if ep > 1 && entry == Humming && l.Shape.Format == MXFP4 && l.Shape.HeadDim == ActFP8Group {
+	if ep > 1 && entry == Humming && l.Shape.Format == MXFP4 && l.Shape.HeadDim == shapeflag.ActFP8Group {
 		return hummingEP(o, l, c, t, k, n, h, e, ep, g, dst)
 	}
 	if ep > 1 {
@@ -320,10 +283,10 @@ func problems(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.P
 		ip := roundUp(n, 64)
 		row := o.Row(l)
 		route := motif.Shape{M: t, Batch: k, Groups: e, Flags: g}
-		if l.Shape.Heads >= OAILibrary36 {
+		if l.Shape.Heads >= shapeflag.OAILibrary36 {
 			wflags |= mm.FlagLibrary36
 		}
-		if l.Shape.Heads == OAILibrary36Rebuild {
+		if l.Shape.Heads == shapeflag.OAILibrary36Rebuild {
 			route.Flags |= mm.FlagRebuild
 		}
 		dst = append(dst, problem(row, dispatch.ProblemScan, route),
@@ -345,11 +308,6 @@ func problems(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.P
 		l.Layer, l.KernelImpl.Library, l.KernelImpl.Variant)
 }
 
-// ActFP8Group is a Humming entry's Shape.HeadDim for block-FP8 activations: e4m3 in groups of 128
-// elements of a row with an fp32 scale each (W4A8, kFp8Dynamic128Sym; DeepSeek-V4's MXFP8 MoE
-// activations on sm_90, oracle/mxfp4.py:644-667@3b3ffc97). 0: bf16 activations.
-const ActFP8Group = 128
-
 // humming is HummingIndexedExperts over MXFP4 weights (fused_moe/experts/fused_humming_moe.py:902-997
 // @3b3ffc97): the MXFP4 oracle's Humming padding (the intermediate to 64, the hidden size unpadded:
 // oracle/mxfp4.py:1056-1057), the router's top-k and moe_align_block_size (row vllm-csrc
@@ -364,11 +322,11 @@ func humming(o *forward.Lowerer, l *plan.LoweredLayer, t, k, n, h, e int64, g ui
 	a8 := false
 	switch l.Shape.HeadDim {
 	case 0:
-	case ActFP8Group:
+	case shapeflag.ActFP8Group:
 		a8 = true
 	default:
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): Humming's activations are bf16 or block FP8 in groups of %d, not %d",
-			l.Layer, ActFP8Group, l.Shape.HeadDim)
+			l.Layer, shapeflag.ActFP8Group, l.Shape.HeadDim)
 	}
 	ip := roundUp(n, 64)
 	rRoute, err := o.RowIn(l, Routing.Library, Routing.Variant)
@@ -385,7 +343,7 @@ func humming(o *forward.Lowerer, l *plan.LoweredLayer, t, k, n, h, e int64, g ui
 	}
 	row := o.Row(l)
 	route := motif.Shape{M: t, Batch: k, Groups: e, Flags: g}
-	if l.Shape.Heads == RouterGrouped {
+	if l.Shape.Heads == shapeflag.RouterGrouped {
 		route.Flags |= mm.FlagGroupedTopk
 	}
 	rows := t * k
@@ -405,7 +363,7 @@ func humming(o *forward.Lowerer, l *plan.LoweredLayer, t, k, n, h, e int64, g ui
 	g2.Desc.Shape.Flags |= mm.FlagActFP8
 	// The group quantization's operations per element, as the block-FP8 Triton path counts them.
 	const quantOps = 5
-	q := func(rows, width int64) int64 { return rows*width + rows*(width/ActFP8Group)*4 }
+	q := func(rows, width int64) int64 { return rows*width + rows*(width/shapeflag.ActFP8Group)*4 }
 	return append(dst,
 		stream(rQuant, t*h, t*h*bf16, q(t, h), quantOps, 0, g),
 		g13,
@@ -453,7 +411,7 @@ func sortPairs(row facts.RowID, n, limit int64, g uint32, dst []op.Problem) []op
 //
 // Rows routed here are the busiest rank's (Batch.ExpertRankTokens). The rank holds e/ep experts unsharded, as marlinEP's.
 func hummingEP(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, e, ep int64, g uint32, dst []op.Problem) ([]op.Problem, error) {
-	if e%ep != 0 || !mm.EPWidthOK(ep) || h%ActFP8Group != 0 {
+	if e%ep != 0 || !mm.EPWidthOK(ep) || h%shapeflag.ActFP8Group != 0 {
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): %d experts over %d ranks, hidden %d", l.Layer, e, ep, h)
 	}
 	var rows [4]facts.RowID
@@ -471,8 +429,8 @@ func hummingEP(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, 
 	tg, ip := o.GroupTokens(c, int(ep)), roundUp(n, 64)
 	busy := busiestRankTokens(c, tg, k, ep)
 	all, own := tg*k, max((max(tg, busy)*k+ep-1)/ep, 1)
-	scales := h / ActFP8Group * word
-	quantized := func(rows, width int64) int64 { return rows * (width + width/ActFP8Group*word) }
+	scales := h / shapeflag.ActFP8Group * word
+	quantized := func(rows, width int64) int64 { return rows * (width + width/shapeflag.ActFP8Group*word) }
 	gemm := func(nn, kk int64, flags uint32) op.Problem {
 		return problem(o.Row(l), dispatch.ProblemGroupedGEMM, motif.Shape{M: tg, N: nn, K: kk, Batch: k, Groups: e,
 			Spread: int64(l.Shape.Spread), Busy: busy, In: plan.DtypeMXFP4, Out: plan.DtypeBF16, Flags: g | flags | mm.FlagActFP8 | mm.EPFlags(ep)})
@@ -486,7 +444,7 @@ func hummingEP(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, 
 	return append(dst,
 		index,
 		stream(rEw, own*h, own*h, own*h, 0, 0, g),
-		index, index, stream(rEw, all*(h/ActFP8Group), all*scales, all*scales, 0, 0, g),
+		index, index, stream(rEw, all*(h/shapeflag.ActFP8Group), all*scales, all*scales, 0, 0, g),
 		gemm(2*ip, h, 0),
 		stream(rAct, own*ip, own*2*ip*bf16, quantized(own, ip), 6+quantOps, 2, g),
 		gemm(h, ip, mm.FlagDown),
@@ -511,7 +469,7 @@ func marlinEP(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): %d experts over %d ranks", l.Layer, e, ep)
 	}
 	tg := t
-	if l.Shape.Format != MXFP8 || l.Shape.Heads&MarlinOwnTokens == 0 {
+	if l.Shape.Format != MXFP8 || l.Shape.Heads&shapeflag.MarlinOwnTokens == 0 {
 		tg = o.GroupTokens(c, int(ep))
 	}
 	el := e / ep
@@ -567,20 +525,12 @@ func marlinEP(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h
 	return dst, nil
 }
 
-// MarlinSigmoid and MarlinOwnTokens are bits of the Shape.Heads of an MXFP8 entry on the Marlin row: the router scores with
-// a sigmoid and a correction bias over fp32 logits, and the expert-parallel ranks (Shape.KVHeads) split the experts inside
-// one tensor-parallel group, as OwnTokens on the TRT-LLM row.
-const (
-	MarlinSigmoid   = 1
-	MarlinOwnTokens = 4
-)
-
 // marlinRouter is route, the router's top-k ahead of the Marlin experts, as the entry's Shape.Heads states it.
 func marlinRouter(l *plan.LoweredLayer, route motif.Shape) motif.Shape {
 	switch {
-	case l.Shape.Heads == RouterGrouped:
+	case l.Shape.Heads == shapeflag.RouterGrouped:
 		route.Flags |= mm.FlagGroupedTopk
-	case l.Shape.Format == MXFP8 && l.Shape.Heads&MarlinSigmoid != 0:
+	case l.Shape.Format == MXFP8 && l.Shape.Heads&shapeflag.MarlinSigmoid != 0:
 		route.In = plan.DtypeFP32
 		route.Flags |= mm.FlagBias
 	}
@@ -615,7 +565,7 @@ func marlin(o *forward.Lowerer, l *plan.LoweredLayer, t, k, n, h, e int64, g uin
 		dst = append(dst, stream(rEw, t*hp, t*h*bf16, t*hp*bf16, 0, 0, g))
 	}
 	route := motif.Shape{M: t, Batch: k, Groups: e, Flags: g}
-	if l.Shape.Heads == RouterGrouped {
+	if l.Shape.Heads == shapeflag.RouterGrouped {
 		route.Flags |= mm.FlagGroupedTopk
 	}
 	rows := t * k

@@ -6,6 +6,7 @@ package csa
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"math"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -19,9 +20,6 @@ import (
 
 // keyBlock is the keys of one block (PAGE_SIZE, indexer_msa.py).
 const keyBlock = 128
-
-// ScoreBuffer is the entry's Shape.M where one buffer holds every token's scores (motif/csa FlagScoreBuffer).
-const ScoreBuffer = 1
 
 // blockSparse (RoleBlockSparseAttention). Shape: Heads the query heads, KVHeads the key-value heads, HeadDim, Window the
 // blocks a token reads, Dtype the cache's, K the bytes of a cached index key, M the kernels (0 the MSA library's, ScoreBuffer,
@@ -57,11 +55,11 @@ func blockSparse(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op
 			HostFrames: int64(math.Round(e.Frames)), Groups: motif.HostStep}}
 		dst = append(dst, host)
 	}
-	if l.Shape.M == TritonBlocks {
+	if l.Shape.M == shapeflag.TritonBlocks {
 		return blockTriton(o, l, s, r, g, dst)
 	}
 	form := uint32(0)
-	if l.Shape.M == ScoreBuffer {
+	if l.Shape.M == shapeflag.ScoreBuffer {
 		form = mcsa.FlagScoreBuffer
 	}
 	run := func(k facts.KernelID, p motif.Shape) {
@@ -76,7 +74,7 @@ func blockSparse(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op
 		dst = append(dst, ew(r, sp.Rows*d, sp.Rows*key, sp.Rows*d, unpackOps, 0, g))
 	}
 	if sp.Tokens > 0 {
-		if l.Shape.M == TritonScore {
+		if l.Shape.M == shapeflag.TritonScore {
 			dst = append(dst, tritonScore(s, &sp, r, g, hk, key))
 		} else {
 			run(mcsa.KernelBlockScore, motif.Shape{M: sp.Tokens, K: sp.Pairs})
@@ -134,7 +132,7 @@ const halfWord = 32
 // blockSparseKey: what blockRows gives, and for the Triton kernels every span and the query tiles.
 func blockSparseKey(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
 	reqs, rows, ctx, sp, lists := blockRows(s, int64(l.Shape.Window))
-	if l.Shape.M == TritonBlocks || l.Shape.M == TritonScore {
+	if l.Shape.M == shapeflag.TritonBlocks || l.Shape.M == shapeflag.TritonScore {
 		tiles, scored := queryTiles(s)
 		return op.ContextKey{reqs<<halfWord | rows, ctx, sp.Tokens, sp.Pairs, sp.Read, sp.Long, sp.Longest, sp.Rows, tiles<<halfWord | lists, scored}, true
 	}

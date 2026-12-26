@@ -1,6 +1,7 @@
 package gate_test
 
 import (
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -24,8 +25,8 @@ func TestGateRunsItsReleasesKernelAboveTheBound(t *testing.T) {
 		want                 [2]string
 	}{
 		{24, 0, 24, router}, {24, 0, 25, gate.BF16x3},
-		{32, gate.AboveLinear, 32, router}, {32, gate.AboveLinear, 33, gate.Linear},
-		{0, gate.AboveLinear, 1, gate.Linear}, {0, 0, 1, [2]string{}},
+		{32, shapeflag.AboveLinear, 32, router}, {32, shapeflag.AboveLinear, 33, gate.Linear},
+		{0, shapeflag.AboveLinear, 1, gate.Linear}, {0, 0, 1, [2]string{}},
 	} {
 		l := plan.LoweredLayer{Role: plan.RoleGateFP32, KernelImpl: impl(router), Shape: plan.PrimitiveShape{M: tc.bound, N: 256, K: 3072, Heads: tc.above}}
 		o, err := forward.New(&plan.PoolPlan{Forward: []plan.LoweredLayer{l}, ForwardRows: []plan.KernelImpl{impl(gate.BF16x3), impl(gate.Linear)}})

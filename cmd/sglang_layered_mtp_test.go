@@ -3,6 +3,7 @@
 package cmd
 
 import (
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"math"
 	"os"
 	"path/filepath"
@@ -16,7 +17,6 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
-	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/experts"
 )
 
 const mtpThree = "speculative_algorithm: EAGLE, speculative_num_steps: 3, speculative_eagle_topk: 1, speculative_num_draft_tokens: 4"
@@ -232,7 +232,7 @@ func TestTheDraftersExpertRunnerFollowsTheRelease(t *testing.T) {
 						if got := l.KernelImpl.Library + " " + l.KernelImpl.Variant; got != want {
 							t.Errorf("%s %s %s: the %s's experts run on %s", name, build, gpu, who, got)
 						}
-						if untuned := l.Shape.HeadDim == experts.AlwaysAlignedUntuned; want == triton && untuned != (gpu == "b300") {
+						if untuned := l.Shape.HeadDim == shapeflag.AlwaysAlignedUntuned; want == triton && untuned != (gpu == "b300") {
 							t.Errorf("%s %s %s: the drafter's experts state no tuned files: %t", name, build, gpu, untuned)
 						}
 					}

@@ -1,13 +1,13 @@
 package csa_test
 
 import (
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
-	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/csa"
 )
 
 func impl(lib, variant string) plan.KernelImpl {
@@ -141,9 +141,9 @@ func TestAWindowOnlyLayerNeverReadsBeyondItsWindow(t *testing.T) {
 // WHEN the step's tokens grow at fixed requests, then its requests at fixed tokens
 // THEN the head follows the requests alone and the post-mix the tokens alone.
 func TestTheDraftersHeadRunsOverTheSampledRows(t *testing.T) {
-	head := plan.LoweredLayer{Role: plan.RoleHyperHead, KernelImpl: rows[0], Shape: plan.PrimitiveShape{N: 7168, K: 4, M: csa.HeadSampled}}
+	head := plan.LoweredLayer{Role: plan.RoleHyperHead, KernelImpl: rows[0], Shape: plan.PrimitiveShape{N: 7168, K: 4, M: shapeflag.HeadSampled}}
 	post := head
-	post.Shape.M = csa.HeadFinalPost
+	post.Shape.M = shapeflag.HeadFinalPost
 	p := &plan.PoolPlan{ForwardRows: rows, Forward: []plan.LoweredLayer{head, post}}
 	o, err := forward.New(p)
 	if err != nil {

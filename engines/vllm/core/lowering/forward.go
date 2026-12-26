@@ -162,9 +162,10 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 	if pp > 1 {
 		return fmt.Errorf("layer 6 (engine lowering): the layered forward of %s is lowered for one pipeline stage, not %d", g.Global.Architecture, pp)
 	}
+	build := engineconfig.RunsOf(eng.VLLMBuild)
 	row := func(r forwardRow) (plan.KernelImpl, error) {
 		k, err := blisvllm.LayeredImplementation(string(r.prim), r.lib, r.variant, arch)
-		if b := eng.VLLMBuild; r == rowCuteDSLLinear && (b == engineconfig.BuildMiniMaxM3June11 || b == engineconfig.BuildMiniMaxM3June18) {
+		if r == rowCuteDSLLinear && build.CutlassLinears {
 			k.Version = fixed.CutlassLinear
 		}
 		return k, err
@@ -198,7 +199,7 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		// custom op runs its Python body (cuda_graph.py:230-325 falls through to the runnable).
 		eagerMin = int(p.Graphs.Ceiling) + 1
 	}
-	f := &forwardBuilder{entry: entry, H: H, tp: tp, ep: max(ep, 1), eng: eng, extra: extra, eagerMin: eagerMin, mxfp4: mxfp4Library(p.MoE.Experts),
+	f := &forwardBuilder{entry: entry, H: H, tp: tp, ep: max(ep, 1), eng: eng, build: build, extra: extra, eagerMin: eagerMin, mxfp4: mxfp4Library(p.MoE.Experts),
 		arch: arch, kvBytes: p.Cache.ElementBytes, last: func() *plan.LoweredLayer {
 			if len(*into) == 0 {
 				return nil

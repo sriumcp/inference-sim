@@ -1,13 +1,13 @@
 package csa_test
 
 import (
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
-	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/csa"
 )
 
 // byToken is sparse's attention entries (the index, the two attentions and the metadata) with every new token a row of its own.
@@ -16,7 +16,7 @@ func byToken(t *testing.T) (*forward.Lowerer, []plan.LoweredLayer) {
 	_, ls := sparse(t, 0, 0)
 	p := &plan.PoolPlan{ForwardRows: rows, Forward: []plan.LoweredLayer{ls[0], ls[1], ls[2], ls[4]}}
 	for i := range p.Forward {
-		p.Forward[i].Shape.KVHeads = csa.TokenRows
+		p.Forward[i].Shape.KVHeads = shapeflag.TokenRows
 	}
 	o, err := forward.New(p)
 	if err != nil {

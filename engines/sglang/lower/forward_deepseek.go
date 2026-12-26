@@ -7,6 +7,7 @@ package lower
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/hardware"
@@ -77,7 +78,7 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 	if major == 9 {
 		sm, list = "sm_90a", nil
 	}
-	f := deepseekForward{into: &p.Forward, mode: ownTokens, expertsRow: rowTRTExperts, attentionRow: rowTRTAttention, p: p, tp: tp, attnTP: par.AttnTPSize, dp: dp, ep: max(a.EpSize, 1), fp8Row: rowDeepGEMM, stored: g.Global.WeightDType, H: g.Global.HiddenSize, arRow: rowJITAR, cache: plan.DtypeBF16, rel: rel}
+	f := deepseekForward{into: &p.Forward, mode: shapeflag.OwnTokens, expertsRow: rowTRTExperts, attentionRow: rowTRTAttention, p: p, tp: tp, attnTP: par.AttnTPSize, dp: dp, ep: max(a.EpSize, 1), fp8Row: rowDeepGEMM, stored: g.Global.WeightDType, H: g.Global.HiddenSize, arRow: rowJITAR, cache: plan.DtypeBF16, rel: rel}
 	if kvFP8[a.KvCacheDtype] {
 		f.cache = plan.DtypeFP8
 	}
@@ -85,9 +86,9 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 		f.arRow = rowARFusion
 	}
 	if major == 9 {
-		f.mode, f.aligned, f.expertsRow, f.attentionRow = 0, alignedUntuned, rowTritonMoE, rowFIAttention
+		f.mode, f.aligned, f.expertsRow, f.attentionRow = 0, shapeflag.AlwaysAlignedUntuned, rowTritonMoE, rowFIAttention
 		if chip.Name == "h200" { // the tuned file of 256 experts by 256 (engines/sglang/kernels/dispatch/triton.go)
-			f.aligned = aligned
+			f.aligned = shapeflag.AlwaysAligned
 		}
 		if dsa {
 			f.attentionRow = rowFA3
@@ -315,23 +316,16 @@ func (f *deepseekForward) layer(i int, kind *model.LayerKind) error {
 	return f.mlp(i, kind)
 }
 
-// Bits of an index entry's Window (op/forward/csa IndexSplitScale and its siblings).
-const (
-	indexSplitScale = 1 << iota
-	indexPagedTopK
-	indexRaggedTopK
-)
-
 // indexBuild is what the release does in the sparse attention's index.
 func (f *deepseekForward) indexBuild() int {
-	b := indexPagedTopK | indexRaggedTopK
+	b := shapeflag.IndexPagedTopK | shapeflag.IndexRaggedTopK
 	if f.rel.OneCTATopK {
 		b = 0
 	} else if f.rel.OneCTAPrefillTopK {
-		b = indexPagedTopK
+		b = shapeflag.IndexPagedTopK
 	}
 	if f.rel.SplitIndexScale {
-		b |= indexSplitScale
+		b |= shapeflag.IndexSplitScale
 	}
 	return b
 }

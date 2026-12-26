@@ -1,6 +1,7 @@
 package gdn
 
 import (
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -51,7 +52,7 @@ func TestVerifiesFoldIntoThePrefillGeometryAsListedRows(t *testing.T) {
 // THEN SGLang's counts two prefills and no decode; vLLM's keeps the row on its decode path.
 func TestAOneTokenChunkBesideAPrefillIsAPrefillOnSGLang(t *testing.T) {
 	s := &op.Shape{Prefill: []kernel.ReqShape{{Scheduled: 1, Computed: 8192}, {Scheduled: 8191}}}
-	if g := geometryOf(&plan.LoweredLayer{Shape: plan.PrimitiveShape{M: PrefillTriton}}, s); g != (geometry{Bp: 2, Pp: 8192, Sqp: 4096}) {
+	if g := geometryOf(&plan.LoweredLayer{Shape: plan.PrimitiveShape{M: shapeflag.PrefillTriton}}, s); g != (geometry{Bp: 2, Pp: 8192, Sqp: 4096}) {
 		t.Errorf("SGLang: %+v", g)
 	}
 	if g := geometryOf(&plan.LoweredLayer{}, s); g.Bd != 1 || g.Bp != 1 {
