@@ -132,6 +132,7 @@ func kimiLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 				Heads: heads}, false, false)
 		}
 		entry(i, plan.RoleGatedMLP, side, plan.PrimitiveShape{N: sg.N / 2 / tp, K: H, M: sharedExpertSideStreamTokens, Format: sideFormat}, false, false)
+		f.kimiEagerHost(i, true, side == rowCuteDSLLinear)
 		return nil
 	}
 	gu := nodeOf(kind, model.Op("GEMM"), "mlp_gate_up")
@@ -143,7 +144,37 @@ func kimiLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		dense, denseFormat = rowCuteDSLLinear, nvfp4Format
 	}
 	entry(i, plan.RoleGatedMLP, dense, plan.PrimitiveShape{N: gu.N / 2 / tp, K: H, Format: denseFormat}, false, false)
+	f.kimiEagerHost(i, false, dense == rowCuteDSLLinear)
 	return nil
+}
+
+// kimiTorchLinear is one bf16 linear called from Python: the module, its quantization method's apply, and F.linear.
+var kimiTorchLinear = plan.HostCount{Ops: 1, Views: 2, Frames: 6}
+
+// kimiEagerHost states the Python a layer runs in a pass above the capture ceiling: the bodies of its opaque custom ops, by
+// code analysis at v0.17.0 and v0.25.0. The latent cache write is unified_mla_kv_cache_update around a Triton launch
+// (layers/attention/mla_attention.py); the two all-reduces are vLLM's symmetric-memory call or FlashInfer's; moe_forward_shared
+// holds the gate, the routed experts and the shared expert's two linears around its activation (fused_moe/runner). The latent
+// projections, norms and rotary run inside the compiled graph, and the attention op runs in Python in every pass.
+func (f *forwardBuilder) kimiEagerHost(i int, moe, flashInferLinears bool) {
+	if f.eagerMin <= 0 {
+		return
+	}
+	n := ehSum(ehCop, ehTri)
+	if f.tp > 1 {
+		n = ehSum(n, ehAR, ehAR)
+	}
+	if moe {
+		linear := kimiTorchLinear
+		if flashInferLinears {
+			linear = ehLin
+		}
+		n = ehSum(n, ehMod, ehMoE, kimiTorchLinear, ehMod, linear, ehCop, linear)
+	}
+	f.entry(i, plan.RoleEagerHost, rowTritonEW, plan.PrimitiveShape{}, false, true)
+	if l := f.last(); l != nil {
+		l.EagerHost = &[]plan.HostTerm{{Count: n, MinTokens: f.eagerMin}}
+	}
 }
 
 // kimiExpertParallel is the routed NVFP4 experts where f.ep ranks hold Experts/ep of them each, unsharded (read at nightly

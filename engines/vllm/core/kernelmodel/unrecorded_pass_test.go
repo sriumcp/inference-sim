@@ -4,6 +4,7 @@ package kernelmodel
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,13 +12,23 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 )
 
-// GIVEN MiniMax-M3 with graphs recorded up to 2,048 tokens
+// GIVEN MiniMax-M3 or Kimi-K2.5 with graphs recorded up to 2,048 tokens
 // WHEN steps are priced with what an unrecorded pass costs the host and without it
 // THEN a step that replays a graph costs the same under both; a prompt just past the largest graph costs more, by the
 // same amount whether its tokens come in one prompt or in several; and the longer the prompt, the less it adds, since
 // the GPU works while the host issues.
 func TestPassWithoutARecordedGraphWaitsForTheHost(t *testing.T) {
-	m := openEP(t, fmt.Sprintf(m3BreakDoc, "b200", 4, "FULL_AND_PIECEWISE", ", max_cudagraph_capture_size: 2048"))
+	for _, tc := range []struct {
+		model string
+		tp    int
+	}{{"minimax-m3-mxfp8", 4}, {"kimi-k2.5", 8}, {"kimi-k2.5-nvfp4", 8}} {
+		t.Run(tc.model, func(t *testing.T) { unrecordedPassWaits(t, tc.model, tc.tp) })
+	}
+}
+
+func unrecordedPassWaits(t *testing.T, model string, tp int) {
+	doc := strings.Replace(m3BreakDoc, "minimax-m3-mxfp8", model, 1)
+	m := openEP(t, fmt.Sprintf(doc, "b200", tp, "FULL_AND_PIECEWISE", ", max_cudagraph_capture_size: 2048"))
 	p := m.Lowered().Plan
 	q := p
 	q.Forward = append([]plan.LoweredLayer(nil), p.Forward...)

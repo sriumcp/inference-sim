@@ -341,6 +341,39 @@ func (c *scoreCell) tritonKernelsEntry(t *translation) (score.Entry, bool) {
 		Source: "vLLM source by release: cmake/external_projects/triton_kernels.cmake DEFAULT_TRITON_KERNELS_TAG, v3.6.0 from v0.18.0 to v0.21.0, v3.5.1 before and after"}, true
 }
 
+// captureDefaultEntry states the largest recorded graph of a run that states none, where its release resolves another than the
+// pin: on Blackwell, min(max_num_seqs * decode width * 2, 512) tokens up to v0.27 and 1,024 up to v0.33, in place of the
+// pin's 8,192-token prefill grid. A pass above it replays no graph.
+func (c *scoreCell) captureDefaultEntry(t *translation) (score.Entry, bool) {
+	const key = "max_cudagraph_capture_size"
+	v, h := score.Text(c.Version), score.Text(c.Hardware)
+	var major, minor int
+	n, _ := fmt.Sscanf(v, "%d.%d.", &major, &minor)
+	if c.Engine != "vllm" || n != 2 || major > 0 || minor > 33 || strings.HasPrefix(h, "h100") || strings.HasPrefix(h, "h200") {
+		return score.Entry{}, false
+	}
+	if t.Engine[key] != nil || t.Engine["cudagraph_capture_sizes"] != nil {
+		return score.Entry{}, false
+	}
+	flat, size := c.flatSettings(), 512
+	if minor > 27 {
+		size = 1024
+	}
+	count := func(key string) (k int) {
+		_, _ = fmt.Sscan(score.Text(flat[key]), &k)
+		return k
+	}
+	if seqs := count("max_num_seqs"); seqs > 0 {
+		size = min(size, 2*seqs*(1+count("speculative_config.num_speculative_tokens")))
+	}
+	if budget := count("max_num_batched_tokens"); budget > 0 {
+		size = min(size, budget)
+	}
+	t.Engine[key] = size
+	return score.Entry{Key: "engine.default_capture", Run: "v" + v, BLIS: strconv.Itoa(size), Knob: "scenario engine." + key, Class: score.ClassExpressed,
+		Source: "vLLM source by release: vllm/config/vllm.py _set_cudagraph_sizes (v0.16.0, v0.27.0, v0.28.0, v0.29.0); InferenceX server logs name the size"}, true
+}
+
 // rendererMicrobatchEntry records the one part of the one-worker renderer BLIS does not model.
 func (c *scoreCell) rendererMicrobatchEntry() (score.Entry, bool) {
 	f, ok := c.rendererWorkersFact()
@@ -813,6 +846,9 @@ func (c *scoreCell) translateCell(list fields.FieldList, dir, core string) (*tra
 		t.Diff.Add(e)
 	}
 	if e, ok := c.tritonKernelsEntry(t); ok {
+		t.Diff.Add(e)
+	}
+	if e, ok := c.captureDefaultEntry(t); ok {
 		t.Diff.Add(e)
 	}
 	t.Diff.Add(noteEntries...)

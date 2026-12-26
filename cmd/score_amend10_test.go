@@ -322,6 +322,33 @@ func TestScore_KimiLayerFollowsTheRunRelease(t *testing.T) {
 	}
 }
 
+// GIVEN a vLLM cell that states no capture size WHEN its release resolves another default than the pin THEN the scenario states
+// the size that release's servers log, and a stated size stays.
+func TestScore_DefaultCaptureFollowsTheRunRelease(t *testing.T) {
+	for _, tc := range []struct {
+		version, hardware string
+		settings          map[string]any
+		want              any
+	}{
+		{"0.17.0", "b200", map[string]any{"max_num_seqs": 4}, 8}, {"0.17.0", "b200", nil, 512}, {"0.22.0", "b300", map[string]any{"max_num_seqs": 512}, 512},
+		{"0.27.0", "b200", map[string]any{"max_num_seqs": 16, "speculative": map[string]any{"num_spec_tokens": 3}}, 128},
+		{"0.28.0", "b200", nil, 1024}, {"0.29.0", "b200", map[string]any{"max_num_batched_tokens": 256}, 256}, {"0.35.0", "b200", nil, nil}, {"0.17.0", "h200", nil, nil},
+	} {
+		c := a1Cell(nil)
+		c.Version, c.Hardware, c.Settings = tc.version, tc.hardware, tc.settings
+		tr := &translation{Engine: map[string]any{}}
+		c.captureDefaultEntry(tr)
+		if got := tr.Engine["max_cudagraph_capture_size"]; got != tc.want {
+			t.Errorf("v%s on %s with %v captures up to %v, want %v", tc.version, tc.hardware, tc.settings, got, tc.want)
+		}
+	}
+	c, tr := a1Cell(nil), &translation{Engine: map[string]any{"max_cudagraph_capture_size": 2048}}
+	c.Version, c.Hardware = "0.17.0", "b200"
+	if c.captureDefaultEntry(tr); tr.Engine["max_cudagraph_capture_size"] != 2048 {
+		t.Errorf("a cell that states its size captures up to %v", tr.Engine["max_cudagraph_capture_size"])
+	}
+}
+
 // GIVEN a Llama 3 cell WHEN its release is v0.16.0 or before THEN the scenario names the layer whose all-reduce is apart from
 // the normalization, and a later release names none.
 func TestScore_LlamaLayerFollowsTheRunRelease(t *testing.T) {
