@@ -239,7 +239,23 @@ const (
 // configurations at the untuned rows' rate per step (moe.FlagStepRate).
 const TRTStepRate = 1
 
+// counts is the entry's problems. A verify's rows come in runs, one a request, and the tokens of a run pick alike, which every
+// kernel's experts see.
 func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
+	from := len(dst)
+	dst, err := problems(o, l, c, dst)
+	if fresh := mm.FreshOfRuns(int64(max(c.Tokens, 1)), int64(c.SampledRows), int64(c.Requests)); err == nil && fresh > 0 && c.Pass == 0 {
+		for i := from; i < len(dst); i++ {
+			if dst[i].Desc.Kind == dispatch.ProblemGroupedGEMM {
+				dst[i].Desc.Shape.Fresh = fresh
+			}
+		}
+	}
+	return dst, err
+}
+
+// problems is the entry's kernels at the step's token counts.
+func problems(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
 	k, n, h, e := int64(l.Shape.M), int64(l.Shape.N), int64(l.Shape.K), int64(l.Shape.Experts)
 	if k <= 0 || n <= 0 || h <= 0 || e <= 0 {
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): top_k %d, intermediate %d, hidden %d, experts %d", l.Layer, k, n, h, e)

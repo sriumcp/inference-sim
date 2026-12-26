@@ -3,6 +3,7 @@
 package cmd
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,18 +42,17 @@ func extraDecode(t *testing.T, file, build, than string, replace ...string) func
 	}
 }
 
-// GIVEN Qwen3.5 on a Blackwell GPU under a release that bundles the older DeepGEMM, and under the first that does not
-// WHEN decode steps are priced THEN in 8 bits the older release is dearer for a few tokens, whose tiles it pads to 128 rows,
-// the release after it costs the same, and in 4 bits, where DeepGEMM does not run, no release differs.
+// GIVEN Qwen3.5 on a Blackwell GPU under the releases that bundle the older DeepGEMM, and under the first that does not
+// WHEN decode steps are priced THEN in 8 bits the older release is dearer for a few tokens, whose tiles it pads to 128 rows, by more
+// than in 4 bits, where DeepGEMM does not run and v0.5.11, whose launches cost v0.5.12's, stays within a tenth of that; the
+// release after costs the same.
 func TestAnOlderDeepGEMMPadsAShortStep(t *testing.T) {
 	const file = "qwen3.5-nvfp4-b200-tp2-sglang.yaml"
 	fp8 := []string{"-nvfp4", "-fp8", "quantization: modelopt_fp4, ", "", "tp: 2", "tp: 4", "moe_runner_backend: flashinfer_trtllm", "moe_runner_backend: auto"}
 	for _, build := range []string{"v0.5.10", "v0.5.11"} {
-		if x := extraDecode(t, file, build, "v0.5.12", fp8...)(4); x <= 0 {
-			t.Errorf("%s in 8 bits: %v ms beyond v0.5.12 at 4 tokens", build, x)
-		}
-		if x := extraDecode(t, file, build, "v0.5.12")(4); x != 0 {
-			t.Errorf("%s in 4 bits: %v ms beyond v0.5.12", build, x)
+		padded, other := extraDecode(t, file, build, "v0.5.12", fp8...)(4), extraDecode(t, file, build, "v0.5.12")(4)
+		if padded <= max(other, 0) || build == "v0.5.11" && math.Abs(other) > 0.1*padded {
+			t.Errorf("%s at 4 tokens: %v ms beyond v0.5.12 in 8 bits, %v in 4 bits", build, padded, other)
 		}
 	}
 	if x := extraDecode(t, file, "v0.5.12", "v0.5.13", fp8...)(4); x != 0 {
@@ -61,17 +61,13 @@ func TestAnOlderDeepGEMMPadsAShortStep(t *testing.T) {
 }
 
 // GIVEN GLM-5, whose indexer scales its weights in two launches up to v0.5.11 WHEN its decode steps are priced on Hopper,
-// where the older DeepGEMM lays tiles out as the pin's does THEN the older release costs more by launches: the same at every
-// number of requests to within a tenth.
+// where the older DeepGEMM lays tiles out as the next release's does THEN the older release costs more by launches than the
+// next: the same at every number of requests to within a tenth.
 func TestAnOlderIndexerCostsALaunchMoreALayer(t *testing.T) {
-	const file = "glm-5-fp8-h200-tp8-sglang.yaml"
-	extra := extraDecode(t, file, "v0.5.11", "")
+	extra := extraDecode(t, "glm-5-fp8-h200-tp8-sglang.yaml", "v0.5.11", "v0.5.12")
 	few, many := extra(4), extra(64)
 	if few <= 0 || many < 0.9*few || many > 1.1*few {
-		t.Errorf("%v ms beyond the pin at 4 requests, %v at 64", few, many)
-	}
-	if x := extraDecode(t, file, "v0.5.12", "")(4); x != 0 {
-		t.Errorf("v0.5.12: %v ms beyond the pin", x)
+		t.Errorf("%v ms beyond v0.5.12 at 4 requests, %v at 64", few, many)
 	}
 }
 

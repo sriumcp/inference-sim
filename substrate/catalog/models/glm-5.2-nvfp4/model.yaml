@@ -8,3 +8,9 @@ licence:
   id: MIT
   evidence: https://huggingface.co/nvidia/GLM-5.2-NVFP4/raw/53e0691e21895a3863a606dfd12910c69eba94ab/README.md
 drafters: [speculator]
+expert_use:
+  routing_spread: 0.717
+  weights: nvidia/GLM-5.2-NVFP4@53e0691e21895a3863a606dfd12910c69eba94ab
+  text: 16 continuations of consecutive-token prompts, the benchmark client's kind of prompt, written by gpt-oss-20b
+  tokens: 2560
+  date: 2026-12-26

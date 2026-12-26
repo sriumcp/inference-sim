@@ -18254,6 +18254,7 @@
           "core/engineconfig/testdata/build-only/minimax-m2-v0.16.yaml",
           "core/engineconfig/testdata/build-only/deepseek-v4-v0.20.yaml",
           "core/engineconfig/testdata/build-only/deepseek-v4-v0.21.yaml",
+          "core/engineconfig/testdata/build-only/deepseek-v4-v0.26.yaml",
           "core/engineconfig/testdata/build-only/minimax-m2-v0.20.yaml",
           "core/engineconfig/testdata/build-only/kimi-k2-v0.16.yaml",
           "core/engineconfig/testdata/build-only/llama-v0.16.yaml",
@@ -18275,6 +18276,7 @@
         "values": [
           "deepseek-v4-v0.20",
           "deepseek-v4-v0.21",
+          "deepseek-v4-v0.26",
           "flashinfer-0.6.8",
           "gpt-oss-v0.16",
           "kimi-k2-v0.16",
@@ -18295,6 +18297,7 @@
         "covered": [
           "deepseek-v4-v0.20",
           "deepseek-v4-v0.21",
+          "deepseek-v4-v0.26",
           "flashinfer-0.6.8",
           "gpt-oss-v0.16",
           "kimi-k2-v0.16",

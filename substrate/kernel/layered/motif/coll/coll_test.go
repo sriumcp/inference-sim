@@ -27,7 +27,7 @@ func shape(n int32, tokens, hidden int64, flags uint32) motif.Shape {
 // GIVEN an all-reduce on each backend, captured and eager, with and without the following norm
 // WHEN its launches are costed
 // THEN an eager custom AR adds the copy into the IPC buffer (and a captured one does not), symmetric
-// memory always copies in and out, FlagNorm appends exactly one launch (the add+RMSNorm, whose
+// memory always copies in and out, a push reads its input in place, FlagNorm appends exactly one launch (the add+RMSNorm, whose
 // DRAM traffic is 8 bytes per element), and an eager fused kernel adds the Lamport norm pass.
 func TestLaunchStructureFollowsTheBackend(t *testing.T) {
 	nccl, err := coll.NCCL{Algo: coll.NCCLRing, Proto: coll.NCCLSimple, Channels: 24, Loops: 1}.Instance()
@@ -41,6 +41,9 @@ func TestLaunchStructureFollowsTheBackend(t *testing.T) {
 	}{
 		{"custom 1-stage", facts.Instance{Kernel: coll.KernelCustomAR, Algo: coll.AlgoOneStage}, 1, 2},
 		{"custom 2-stage", facts.Instance{Kernel: coll.KernelCustomAR, Algo: coll.AlgoTwoStage}, 1, 2},
+		{"push one-shot", facts.Instance{Kernel: coll.KernelCustomAR, Algo: coll.AlgoPushOneShot}, 1, 1},
+		{"push two-shot", facts.Instance{Kernel: coll.KernelCustomAR, Algo: coll.AlgoPushTwoShot}, 1, 1},
+		{"pull two-shot", facts.Instance{Kernel: coll.KernelCustomAR, Algo: coll.AlgoPullTwoShot}, 1, 2},
 		{"symm multimem", facts.Instance{Kernel: coll.KernelSymmAR, Algo: coll.AlgoMultimem, Split: 4}, 3, 3},
 		{"symm two-shot", facts.Instance{Kernel: coll.KernelSymmAR, Algo: coll.AlgoTwoShot, Split: 132}, 3, 3},
 		{"nccl", nccl, 1, 1},
@@ -146,5 +149,30 @@ func TestFusedTwoShotMovesTheReduceScatterAllGatherBytes(t *testing.T) {
 	if _, err := (motifs.Coster{}).CostAll(facts.Instance{Kernel: coll.KernelFusedARNorm, Algo: coll.AlgoMultimem},
 		shape(8, tok, h, motifs.FlagGraph), motif.Load{}, facts.KernelFacts{}, env, nil); err == nil {
 		t.Error("the fused kernel took the multimem algorithm")
+	}
+}
+
+// GIVEN SGLang's pushed and pulled all-reduces on 2, 4 and 8 ranks
+// WHEN their messages are costed
+// THEN the one-shot push sends all of a message to every peer and the two-shot forms 2(n-1)/n of it, bytes scale with the
+// message, and a push waits for fewer link traversals than a pull.
+func TestPushedAndPulledAllReduceBytes(t *testing.T) {
+	for _, n := range []int32{2, 4, 8} {
+		at := func(algo uint8, tokens int64) motif.Work {
+			return cost(t, facts.Instance{Kernel: coll.KernelCustomAR, Algo: algo}, shape(n, tokens, 4096, motifs.FlagGraph))[0]
+		}
+		S := float64(64 * 4096 * 2)
+		one, two, pull := at(coll.AlgoPushOneShot, 64), at(coll.AlgoPushTwoShot, 64), at(coll.AlgoPullTwoShot, 64)
+		if one.LinkBytes != float64(n-1)*S || two.LinkBytes != 2*float64(n-1)*S/float64(n) || pull.LinkBytes != two.LinkBytes {
+			t.Errorf("%d ranks: link bytes %v, %v, %v of a message of %v", n, one.LinkBytes, two.LinkBytes, pull.LinkBytes, S)
+		}
+		if one.LinkSteps >= two.LinkSteps || two.LinkSteps >= pull.LinkSteps {
+			t.Errorf("%d ranks: %v, %v, %v link traversals", n, one.LinkSteps, two.LinkSteps, pull.LinkSteps)
+		}
+		for _, a := range []uint8{coll.AlgoPushOneShot, coll.AlgoPushTwoShot, coll.AlgoPullTwoShot} {
+			if x, y := at(a, 64), at(a, 128); y.LinkBytes != 2*x.LinkBytes || y.HBM != 2*x.HBM {
+				t.Errorf("%d ranks, algorithm %d: twice the message moves %v and %v bytes, not twice %v and %v", n, a, y.LinkBytes, y.HBM, x.LinkBytes, x.HBM)
+			}
+		}
 	}
 }

@@ -15,6 +15,7 @@ import (
 
 	blissglang "github.com/inference-sim/inference-sim/engines/sglang"
 	"github.com/inference-sim/inference-sim/engines/sglang/config"
+	"github.com/inference-sim/inference-sim/engines/sglang/kernels/dispatch"
 )
 
 // The rows the family adds: the block-FP8 linear on DeepGEMM, or on FlashInfer's TRT-LLM kernels where the deployment states
@@ -112,6 +113,9 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 		}
 		if rel.WideDeepGEMM && major == 10 && r == rowDeepGEMM {
 			k = wideDeepGEMM(k)
+		}
+		if rel.CutlassFP4Linears && r == rowFP4Linear {
+			k.Version = dispatch.CutlassFP4
 		}
 		return k
 	}
@@ -297,9 +301,7 @@ func (f *deepseekForward) layer(i int, kind *model.LayerKind) error {
 				r, format = rowDeepGEMM, bf16Format
 			}
 			index := f.entry(i, plan.RoleDSAIndexer, r, plan.PrimitiveShape{Heads: ix.NumQHeads, HeadDim: ix.HeadDim, KVHeads: ix.CompressRatio, M: att.IndexTopK, N: ql, K: f.H, Format: format}, false)
-			if f.rel.SplitIndexScale {
-				index.Shape.Window = 1
-			}
+			index.Shape.Window = f.indexBuild()
 		}
 		role, attn.Window = plan.RoleDSAAttention, att.IndexTopK
 		if f.neverWhole {
@@ -311,6 +313,27 @@ func (f *deepseekForward) layer(i int, kind *model.LayerKind) error {
 		return err
 	}
 	return f.mlp(i, kind)
+}
+
+// Bits of an index entry's Window (op/forward/csa IndexSplitScale and its siblings).
+const (
+	indexSplitScale = 1 << iota
+	indexPagedTopK
+	indexRaggedTopK
+)
+
+// indexBuild is what the release does in the sparse attention's index.
+func (f *deepseekForward) indexBuild() int {
+	b := indexPagedTopK | indexRaggedTopK
+	if f.rel.OneCTATopK {
+		b = 0
+	} else if f.rel.OneCTAPrefillTopK {
+		b = indexPagedTopK
+	}
+	if f.rel.SplitIndexScale {
+		b |= indexSplitScale
+	}
+	return b
 }
 
 // mlp is the boundary after layer i's mixer and its MLP: the routed experts beside the shared one, or a dense gated MLP.

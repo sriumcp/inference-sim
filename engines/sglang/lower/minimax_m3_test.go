@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/deployment"
 )
 
 // SGLang c4af57ff serves MiniMax-M3 (MiniMaxM3SparseForConditionalGeneration) in bf16 and MXFP8 on the H200
@@ -48,5 +49,32 @@ func TestMiniMaxM3MXFP8OnHopperIsRefusedByName(t *testing.T) {
 		Model: catalogGraph(t, "minimax-m3-mxfp8"), Chip: chipFile(t, "h200")})
 	if !isNotLowered(err) {
 		t.Fatalf("MiniMax-M3 MXFP8 on an H200: %v, want a refusal by name", err)
+	}
+}
+
+// GIVEN MiniMax-M3.1-Flash, whose gate SGLang keeps in bf16 (minimax_m3.py _compute_router_logits, SGLANG_OPT_USE_BF16_ROUTER_GEMM)
+// WHEN it is lowered for the layered core
+// THEN every layer with routed experts routes once, on weights of 16 bits, half of what a 32-bit gate reads.
+func TestMiniMaxM3RoutesOnSixteenBitWeights(t *testing.T) {
+	d := pool(t, 4, "moe_runner_backend: flashinfer_trtllm_routed\n")
+	d.Pricing = &deployment.Pricing{Core: deployment.PricingLayered}
+	low, err := Pool(PoolInput{Deployment: d, Model: catalogGraph(t, "minimax-m3.1-flash"), Chip: chipFile(t, "b200")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gates, experts := 0, 0
+	for _, l := range low.Plan.Forward {
+		switch {
+		case l.Role == plan.RoleExperts:
+			experts++
+		case l.Shape.N == 128 && l.Shape.K == 6144:
+			gates++
+			if l.Shape.Format.PayloadBits != 16 {
+				t.Errorf("layer %d routes on weights of %v bits, SGLang keeps 16", l.Layer, l.Shape.Format.PayloadBits)
+			}
+		}
+	}
+	if gates == 0 || gates != experts {
+		t.Errorf("%d gates for %d layers of routed experts", gates, experts)
 	}
 }

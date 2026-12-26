@@ -14,7 +14,9 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
 
 	blisvllm "github.com/inference-sim/inference-sim/engines/vllm"
+	"github.com/inference-sim/inference-sim/engines/vllm/core/engineconfig"
 	"github.com/inference-sim/inference-sim/engines/vllm/core/vllmsettings"
+	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fixed"
 )
 
 // forwardRow names a launch's kernel_impls row: its primitive, library and variant.
@@ -161,7 +163,11 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		return fmt.Errorf("layer 6 (engine lowering): the layered forward of %s is lowered for one pipeline stage, not %d", g.Global.Architecture, pp)
 	}
 	row := func(r forwardRow) (plan.KernelImpl, error) {
-		return blisvllm.LayeredImplementation(string(r.prim), r.lib, r.variant, arch)
+		k, err := blisvllm.LayeredImplementation(string(r.prim), r.lib, r.variant, arch)
+		if b := eng.VLLMBuild; r == rowCuteDSLLinear && (b == engineconfig.BuildMiniMaxM3June11 || b == engineconfig.BuildMiniMaxM3June18) {
+			k.Version = fixed.CutlassLinear
+		}
+		return k, err
 	}
 	var err error
 	into := &p.Forward // the target's forward, then the drafter's (DraftLayers)

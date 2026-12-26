@@ -83,13 +83,26 @@ type Release struct {
 	// PadsAllHeads: DeepSeek-V4's attention pads a rank's query heads to FlashMLA's 128 whenever the heads are split over
 	// ranks (layers/attention/deepseek_v4_backend.py@v0.5.12); v0.5.14 pads 64 or fewer to 64.
 	PadsAllHeads bool
+	// CutlassFP4Linears: the 4-bit linears run FlashInfer's CUTLASS build; v0.5.12 puts the CuTe DSL one first on Blackwell
+	// (layers/quantization/fp4_utils.py, backend "auto").
+	CutlassFP4Linears bool
+	// OneCTATopK: DeepSeek sparse attention picks a row's 2,048 cache rows in one CTA (fast_topk_transform_fused), whose time
+	// grows with the context; v0.5.15 runs DeepSeek-V4's top-k on decodes and verifies, a cluster of CTAs a row, and v0.5.19 on
+	// prefills (OneCTAPrefillTopK; layers/attention/dsa/dsa_topk_backend.py topk_transform).
+	OneCTATopK, OneCTAPrefillTopK bool
+	// AllReduceBuild names the custom all-reduce of a release that runs another than the pin's (kernels/dispatch
+	// customAR): the wheel's to v0.5.11, then the JIT one with the thresholds of v0.5.12 and of v0.5.16.
+	AllReduceBuild string
+	// LaunchShare is the time the device takes to start one launch under the release's image, as a share of the kernel
+	// timings' (plan.HostPlan.LaunchShare). It is fitted, not read from source (launchShare).
+	LaunchShare float64
 }
 
 var releases = map[string]Release{
-	"v0.5.8":  beforeV15(Release{SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, IndexedStateCommit: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
-	"v0.5.9":  beforeV15(Release{SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, IndexedStateCommit: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
-	"v0.5.10": beforeV15(Release{SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true, NoWholeGLMPrefill: true}),
-	"v0.5.11": beforeV15(Release{PadsAllHeads: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true, NoWholeGLMPrefill: true}),
+	"v0.5.8":  beforeV15(Release{CutlassFP4Linears: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, IndexedStateCommit: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
+	"v0.5.9":  beforeV15(Release{CutlassFP4Linears: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, IndexedStateCommit: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
+	"v0.5.10": beforeV15(Release{CutlassFP4Linears: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true, NoWholeGLMPrefill: true}),
+	"v0.5.11": beforeV15(Release{CutlassFP4Linears: true, PadsAllHeads: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true, NoWholeGLMPrefill: true}),
 	"v0.5.12": beforeV15(Release{PadsAllHeads: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, NoWholeGLMPrefill: true}),
 	"v0.5.13": beforeV15(Release{PadsAllHeads: true, UncapturedDraftExtend: true}),
 	"v0.5.14": beforeV15(Release{}),
@@ -103,23 +116,57 @@ var releases = map[string]Release{
 	"v0.5.22": {WholePromptTokenizer: true},
 }
 
+// The all-reduce builds a release's rows name.
+const (
+	AllReduceWheel = "sgl-kernel-custom-ar"
+	AllReduceV12   = "jit-ar-v0.5.12"
+	AllReduceV16   = "jit-ar-v0.5.16"
+)
+
+// allReduceBuilds is each release's all-reduce where it is not the pin's (dispatch_custom_allreduce,
+// distributed/device_communicators/custom_all_reduce.py; v0.5.12 turns SGLANG_OPT_USE_CUSTOM_ALL_REDUCE_V2 on).
+var allReduceBuilds = map[string]string{
+	"v0.5.8": AllReduceWheel, "v0.5.9": AllReduceWheel, "v0.5.10": AllReduceWheel, "v0.5.11": AllReduceWheel,
+	"v0.5.12": AllReduceV12, "v0.5.13": AllReduceV12, "v0.5.14": AllReduceV12, "v0.5.15": AllReduceV12,
+	"v0.5.16": AllReduceV16, "v0.5.17": AllReduceV16, "v0.5.18": AllReduceV16, "v0.5.19": AllReduceV16,
+	"v0.5.20": AllReduceV16, "v0.5.21": AllReduceV16, "v0.5.22": AllReduceV16,
+}
+
+// launchShare is each release's launch time as a share of the kernel timings', which were taken on images of CUDA 13.0 and
+// PyTorch 2.11. The images to v0.5.10 hold CUDA 12.9 and PyTorch 2.9. A SMALL REFIT: one number for each of four groups of
+// releases, the median that closes the time per token of 161 light runs of Qwen3.5 (at most 8 clients, no speculation);
+// DeepSeek-R1's and GLM-5's runs took no part (e2e/PREREG4.md, amendment ZZ).
+func launchShare(name string) float64 {
+	switch name {
+	case "v0.5.8", "v0.5.9", "v0.5.10":
+		return 1.27
+	case "v0.5.11", "v0.5.12", "v0.5.13":
+		return 1
+	case "v0.5.14", "v0.5.15":
+		return 0.89
+	}
+	return 0.68
+}
+
 // beforeV19 is r with what v0.5.19, v0.5.22 and v0.5.23 changed, and beforeV15 with what v0.5.15 to v0.5.18 changed too.
 func beforeV19(r Release) Release {
 	r.SplitDecodeConv, r.NoHopperFlashInferPrefill, r.WholePromptTokenizer, r.SecondTokenizerPass = true, true, true, true
+	r.OneCTAPrefillTopK = true
 	return r
 }
 
 func beforeV15(r Release) Release {
-	r.SplitQueryKeyNorm, r.NoFlashInferPrefill, r.SlowMaskedVerify = true, true, true
+	r.SplitQueryKeyNorm, r.NoFlashInferPrefill, r.SlowMaskedVerify, r.OneCTATopK = true, true, true, true
 	return beforeV19(r)
 }
 
 // ReleaseOf is the named release's differences.
 func ReleaseOf(name string) (Release, error) {
 	if name == "" {
-		return Release{}, nil
+		return Release{LaunchShare: launchShare(name)}, nil
 	}
 	r, ok := releases[name]
+	r.AllReduceBuild, r.LaunchShare = allReduceBuilds[name], launchShare(name)
 	if !ok {
 		known := make([]string, 0, len(releases))
 		for k := range releases {

@@ -83,6 +83,9 @@ const (
 	// TEagerMultimodal is the host's time before a multimodal model's forward that no CUDA graph captured issues its first
 	// kernel, once a prefill step, whether or not a prompt carries an image. Optional, read only with TIssue.
 	TEagerMultimodal
+	// TSettle is the time a speculative step takes, beside its passes, to accept a verify's tokens and hand them to the
+	// next pass, in an engine that does so outside its graphs (plan.DraftPolicy.SettlesOnDevice). Optional.
+	TSettle
 	numTerms
 )
 
@@ -152,6 +155,7 @@ var specs = [numTerms]spec{
 
 	TIssue:           {name: "t_issue", unit: vocab.UnitMicrosecondsPerLaunch, scope: ScopeHostCPU, optional: true},
 	TEagerMultimodal: {name: "t_eager_multimodal", unit: vocab.UnitMicrosecondsPerRequest, scope: ScopeHostCPU, optional: true},
+	TSettle:          {name: "t_settle", unit: vocab.UnitMicrosecondsPerStep, scope: ScopeHostCPU, optional: true},
 }
 
 // Name is the term's registry entry name.
@@ -168,7 +172,7 @@ func (t Term) Unit() vocab.Unit { return specs[t].unit }
 // Scope is what the term is a property of.
 func (t Term) Scope() Scope { return specs[t].scope }
 
-// Optional reports whether θ may lack t (t_frame, t_view, t_tok, t_pyelem, t_admit, t_issue, t_eager_multimodal): Resolve leaves it unresolved, not an error.
+// Optional reports whether θ may lack t (t_frame, t_view, t_tok, t_pyelem, t_admit, t_issue, t_eager_multimodal, t_settle): Resolve leaves it unresolved, not an error.
 func (t Term) Optional() bool { return specs[t].optional }
 
 // Valid reports whether t names a term.
@@ -198,6 +202,8 @@ func ByName(name string) (Term, bool) {
 type Target struct {
 	Chip   *hardware.Chip
 	Fabric *hardware.Fabric
+	// LaunchShare scales t_launch to the engine build's runtime (plan.HostPlan.LaunchShare); 0 is 1.
+	LaunchShare float64
 }
 
 func (t Target) String() string {
@@ -209,7 +215,7 @@ func (t Target) String() string {
 }
 
 // Mask is a set of terms, one bit a term: the terms a price read.
-type Mask uint32
+type Mask uint64
 
 // Has reports whether m holds t.
 func (m Mask) Has(t Term) bool { return t.Valid() && m&(1<<t) != 0 }
@@ -332,6 +338,9 @@ func Resolve(sets []*coefficient.Set, target Target) (*Theta, error) {
 		if r, ranked := c.Entry.Method.Rank(); ranked {
 			th.trust[t] = kernel.Trust{Rank: r, Method: string(c.Entry.Method), Entry: c.Entry.Name}
 		}
+	}
+	if target.LaunchShare > 0 {
+		th.v[TLaunch] *= target.LaunchShare
 	}
 	if len(problems) > 0 {
 		sort.Strings(problems)

@@ -109,6 +109,27 @@ func wideDeepGEMM(k plan.KernelImpl) plan.KernelImpl {
 	return k
 }
 
+// stateAllReduceBuild names a release's own custom all-reduce on every row that may run it: the all-reduce's and
+// FlashInfer's fusion, which leaves larger steps to it.
+func stateAllReduceBuild(p *plan.PoolPlan, build string) {
+	if build == "" {
+		return
+	}
+	name := func(k *plan.KernelImpl) {
+		if k.Library == rowJITAR.lib && k.Variant == rowJITAR.variant || k.Library == rowARFusion.lib && k.Variant == rowARFusion.variant {
+			k.Version = build
+		}
+	}
+	for _, ls := range [][]plan.LoweredLayer{p.Forward, p.DraftLayers} {
+		for i := range ls {
+			name(&ls[i].KernelImpl)
+		}
+	}
+	for i := range p.ForwardRows {
+		name(&p.ForwardRows[i])
+	}
+}
+
 // fusesAllReduce is whether FlashInfer fuses an all-reduce with the residual sum and norm after it.
 func fusesAllReduce(a *config.ServerArgs) bool {
 	b := a.FlashinferAllreduceFusionBackend

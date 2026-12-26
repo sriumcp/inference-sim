@@ -1,6 +1,7 @@
 package kernelmodel
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -292,4 +293,50 @@ func TestAHostThatAwaitsTheVerifyDelaysTheNextStep(t *testing.T) {
 	if chunk != waitsChunk || chunk != issuesChunk {
 		t.Errorf("a prompt chunk: %g s, then %g and %g", chunk, waitsChunk, issuesChunk)
 	}
+}
+
+// GIVEN a speculating pool WHEN its engine settles each verify outside its graphs THEN a step that verifies costs the same
+// amount more for one request as for many, and a prompt chunk, which verifies nothing, costs the same.
+func TestSettlingAVerifyIsChargedToTheStepsThatVerify(t *testing.T) {
+	m := openDSV4(t, draftDoc("deepseek-v4-pro", "b200", tp8, spec("1")))
+	price := func(settles bool, reqs []ReqShape) float64 {
+		low := m.Lowered()
+		p := clonePlan(&low.Plan)
+		p.Drafts.SettlesOnDevice = settles
+		return corePrice(t, m, p, reqs)
+	}
+	extra := func(reqs []ReqShape) float64 { return price(true, reqs) - price(false, reqs) }
+	few, many := extra(listedVerifies(1, 2, 4000)), extra(listedVerifies(32, 2, 4000))
+	if few <= 0 || math.Abs(many-few) > 2e-9 {
+		t.Errorf("settling a verify adds %g s to a step of 1 request, %g to one of 32", few, many)
+	}
+	if x := extra(prefills(1, 2048)); x != 0 {
+		t.Errorf("settling a verify adds %g s to a prompt chunk", x)
+	}
+}
+
+// GIVEN an engine build whose runtime starts a launch in a share of the timed launches' time WHEN a decode step is priced
+// THEN the step is cheaper the smaller the share, in proportion to it, and a share of 1 is what a plan that states none gets.
+func TestTheStepFollowsTheLaunchTimeOfTheEngineBuild(t *testing.T) {
+	m := openDSV4(t, dsv4ScenarioDoc)
+	price := func(share float64) float64 {
+		low := m.Lowered()
+		p := clonePlan(&low.Plan)
+		p.Host.LaunchShare = share
+		return corePrice(t, m, p, uniformDecodes(8, 4000))
+	}
+	base, half, tenth := price(0), price(0.5), price(0.1)
+	if base != price(1) || half >= base || math.Abs((base-tenth)/(base-half)-1.8) > 0.01 {
+		t.Errorf("a decode step takes %g s, %g at half the launch time, %g at a tenth, %g at 1", base, half, tenth, price(1))
+	}
+}
+
+// corePrice is the layered core's step time for reqs under plan p of m, in seconds.
+func corePrice(t *testing.T, m *Model, p *plan.PoolPlan, reqs []ReqShape) float64 {
+	t.Helper()
+	c, err := m.layered.core(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c.StepTime(kernel.Batch{Reqs: reqs}).Overlap.Seconds()
 }

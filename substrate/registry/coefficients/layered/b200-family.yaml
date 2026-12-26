@@ -574,3 +574,19 @@ coefficients:
       Qwen3.5's first token under SGLang v0.5.9 to v0.5.14 takes this much more than the longer of host and GPU, the same at 1,024
       and 8,192 tokens, and none of it from v0.5.19 on, where a graph captures the prefill. The source line is not identified.
       Fitted together with t_issue.
+- t_settle:
+    value: 550.0
+    units: us_per_step
+    method: calibrated
+    fitted: true
+    plausible: [50.0, 3000.0]
+    validated:
+    - "108 light speculative runs of DeepSeek-R1 and GLM-5 on b200 and b300, no part in the fit: median time-per-token error 4.4% to 2.7% and 7.3% to 4.6% (e2e/PREREG4.md, amendment ZZ)"
+    scope:
+      hardware: [b200]
+      host_cpu: [x86]
+    sources:
+    - {kind: measured_case, cite: "InferenceX SGLang v0.5.9-v0.5.21 speculative Qwen3.5-397B runs at 1 to 8 clients on b200 and b300, 117 setups, median time per token (e2e/PREREG4.md, amendment ZZ)", role: primary}
+    rationale: >-
+      Time a speculative step takes beside its passes, to accept a verify's tokens and hand them to the next pass, which
+      SGLang does outside its CUDA graphs. One number for B200 and B300, the median of what a step of Qwen3.5 misses.

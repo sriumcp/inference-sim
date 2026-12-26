@@ -17,6 +17,7 @@ import draft_curve
 import eagle3
 import expert_use
 import record
+import runs
 from linear8 import Linear8, library
 from weights import Source
 
@@ -442,6 +443,15 @@ def test_four_bit_weights_decode_to_their_published_values():
     assert torch.allclose(matrix.float() * factor, torch.tensor(want), rtol=.02)
 
 
+def test_the_two_published_names_of_a_four_bit_matrix_read_alike():
+    from weights import dense, unpacked
+    rng = torch.Generator().manual_seed(1)
+    w, scale = torch.randint(0, 256, (6, 32), dtype=torch.uint8, generator=rng), torch.rand(6, 4, generator=rng)
+    nvidia = {'w.weight': w, 'w.weight_scale': scale, 'w.weight_scale_2': torch.tensor(.125)}
+    compressed = {'w.weight_packed': w, 'w.weight_scale': scale, 'w.weight_global_scale': torch.tensor(8.)}
+    assert torch.equal(dense(unpacked(compressed), 'w'), dense(nvidia, 'w'))
+
+
 def test_a_stalled_request_does_not_hold_up_a_read(tmp_path, monkeypatch):
     import threading
     import weights
@@ -579,3 +589,14 @@ def test_a_curve_sums_its_accepted_shares():
     accept, start = [rng.random((60, 8)) for _ in range(3)], [5, 9, 14]
     for p in draft_curve.curve(accept, start, draws=10):
         assert p['tokens_per_step'] == pytest.approx(1 + sum(p['accepted_up_to'])) and p['accepted_up_to'] == sorted(p['accepted_up_to'], reverse=True)
+
+
+def test_runs_of_like_tokens_reach_fewer_experts():
+    """Tokens that pick at random are worth one each; neighbours that pick the same experts are worth one together."""
+    rng = np.random.default_rng(1)
+    alone = np.argsort(rng.random((6, 8, 64, 48)), -1)[..., :4]
+    pairs = np.repeat(alone[:, :, ::2], 2, axis=2)
+    apart, alike = (runs.equivalent_tokens(p, draws=200) for p in (alone, pairs))
+    assert all(n == pytest.approx(g, rel=.12) for g, n in apart.items())
+    assert all(1 <= alike[g] < .85 * apart[g] for g in alike)
+    assert runs.exponent(alike) < runs.exponent(apart) < 1.1

@@ -543,3 +543,19 @@ coefficients:
       cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
       role: primary
     rationale: Refitted by the same rule after t_tok and t_pyelem took over the work per prompt token (e2e/PREREG4.md, amendment OO).
+- t_settle:
+    value: 550.0
+    units: us_per_step
+    method: transferred
+    transferred_from: "hardware=b200"
+    transfer_rule: "unchanged: the same engine code on the same GPU generation"
+    fitted: false
+    plausible: [50.0, 3000.0]
+    scope:
+      hardware: [gb200-nvl72]
+      host_cpu: [grace]
+    sources:
+    - {kind: measured_case, cite: "b200's value, unchanged; no Grace record is used", role: primary}
+    rationale: >-
+      Time a speculative step takes beside its passes, to accept a verify's tokens and hand them to the next pass, which
+      SGLang does outside its CUDA graphs. One number for B200 and B300, the median of what a step of Qwen3.5 misses.

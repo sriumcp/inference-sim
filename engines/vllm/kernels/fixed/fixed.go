@@ -30,12 +30,20 @@ func byKind(row string, m map[dispatch.ProblemKind]facts.KernelID) rules.Rule {
 	}
 }
 
+// CutlassLinear is the version the cute_dsl.linear[jit] row states in a build whose NVFP4 and MXFP8 linears ran FlashInfer's
+// CUTLASS GEMM: vLLM puts the CuTe DSL one first from v0.24.0 (kernels/linear/__init__.py _POSSIBLE_MXFP8_KERNELS@93d8f834).
+const CutlassLinear = "flashinfer-cutlass"
+
 // bf16x3 is the sm90 bf16x3 router GEMM: the cute_dsl.linear[jit] row runs it for fp32 weights
 // (gate_linear.py:589-590@3b3ffc97), and FlashInfer's CuTe DSL linear for NVFP4 and MXFP8 weights on compute capability 10; no
 // other linear on that row is lowered.
 func bf16x3(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 	if q.Desc.Kind == dispatch.ProblemGEMM && (q.Desc.Shape.In == plan.DtypeNVFP4 || q.Desc.Shape.In == plan.DtypeFP8) {
-		return dispatch.NewKernelChoice(facts.Instance{Kernel: gemm.KernelFP4Linear}), nil
+		i := facts.Instance{Kernel: gemm.KernelFP4Linear}
+		if q.Row.Version == CutlassLinear {
+			i.Algo = gemm.AlgoCUTLASS
+		}
+		return dispatch.NewKernelChoice(i), nil
 	}
 	if q.Desc.Kind != dispatch.ProblemGEMM || q.Desc.Shape.In != plan.DtypeFP32 {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (vllm cute_dsl.linear): only the fp32-weight bf16x3 router GEMM is lowered (kind %d, input %q)", q.Desc.Kind, q.Desc.Shape.In)

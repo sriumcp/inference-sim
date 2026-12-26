@@ -54,7 +54,7 @@ func TRTLLM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 		rate = trtform.Experts[plan.DtypeNVFP4][plan.DtypeNVFP4]
 		rate.Depth /= 2
 	}
-	r := Routing{T: max(s.M, 1), E: s.Groups, L: s.Groups / max(EPOf(s.Flags), 1), K: s.Batch, A: s.Alike, Spread: s.Spread, Busy: s.Busy}
+	r := Routing{T: max(s.M, 1), E: s.Groups, L: s.Groups / max(EPOf(s.Flags), 1), K: s.Batch, A: s.Alike, Spread: s.Spread, Fresh: s.Fresh, Busy: s.Busy}
 	bytes, inter := 1.0, float64(2*plan.DtypeBF16.Bits()/8) // bytes per weight; per intermediate element, written and read
 	if s.In == plan.DtypeBF16 {
 		bytes = float64(s.In.Bits() / 8)

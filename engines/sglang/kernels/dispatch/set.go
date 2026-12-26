@@ -75,12 +75,20 @@ func deepGEMM(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error
 	return dispatch.NewKernelChoice(i), nil
 }
 
-// fp4Linear is FlashInfer's CuTe DSL linear over NVFP4 or MXFP8 weights, the only GEMMs its row is lowered for.
+// CutlassFP4 is the version a row states where FlashInfer's CUTLASS build ran the 4-bit linear, not its CuTe DSL one
+// (config.Release.CutlassFP4Linears).
+const CutlassFP4 = "cutlass"
+
+// fp4Linear is FlashInfer's linear over NVFP4 or MXFP8 weights, the only GEMMs its row is lowered for.
 func fp4Linear(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 	if q.Desc.Kind != dispatch.ProblemGEMM || q.Desc.Shape.In != plan.DtypeNVFP4 && q.Desc.Shape.In != plan.DtypeFP8 {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (sglang flashinfer gemm): only the NVFP4 and MXFP8 linears are lowered (kind %d, input %q)", q.Desc.Kind, q.Desc.Shape.In)
 	}
-	return dispatch.NewKernelChoice(facts.Instance{Kernel: gemm.KernelFP4Linear}), nil
+	i := facts.Instance{Kernel: gemm.KernelFP4Linear}
+	if q.Row.Version == CutlassFP4 {
+		i.Algo = gemm.AlgoCUTLASS
+	}
+	return dispatch.NewKernelChoice(i), nil
 }
 
 // The Blackwell configurations of SGLang's block-FP8 CUTLASS kernel (sm100_fp8_blockwise_dispatch_shape,

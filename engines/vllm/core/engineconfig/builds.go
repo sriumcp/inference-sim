@@ -77,6 +77,10 @@ const (
 	// also no fused post-and-pre mix, and the attention's input projections one after another.
 	BuildDeepSeekV4v021 = "deepseek-v4-v0.21"
 	BuildDeepSeekV4v020 = "deepseek-v4-v0.20"
+	// BuildDeepSeekV4v026 is the pin with the padding of v0.22.0 to v0.26.0: a data-parallel rank's padding rows go through the
+	// experts. vllm/envs.py has no VLLM_MOE_SKIP_PADDING before v0.25.0, leaves it off in v0.25.0 and v0.26.0, and turns it on
+	// from v0.27.0.
+	BuildDeepSeekV4v026 = "deepseek-v4-v0.26"
 )
 
 var builds = map[string]Build{
@@ -98,8 +102,12 @@ var builds = map[string]Build{
 	BuildMiniMaxM2v020:       {Head: "bc150f50299199599673614f80d12a196f377655"},
 	BuildDeepSeekV4v021:      {Head: "ad7125a431e176d4161099480a66f0169609a690"},
 	BuildDeepSeekV4v020:      {Head: "88d34c6409e9fb3c7b8ca0c04756f061d2099eb1"},
+	BuildDeepSeekV4v026:      {Head: "568afb3a13806beb53bb2e6bd518269357b237c0"},
 	BuildFlashInfer068:       {Head: "ad7125a431e176d4161099480a66f0169609a690"},
 }
+
+// RunsPinMegaMoE is whether the named build launches DeepGEMM's MegaMoE as the pin does.
+func RunsPinMegaMoE(name string) bool { return name == "" || name == BuildDeepSeekV4v026 }
 
 // LookupBuild is the named build, false for an unknown name. The empty name is the pin.
 func LookupBuild(name string) (Build, bool) {

@@ -139,7 +139,7 @@ func FusedMoE(inst facts.Instance, s motif.Shape, _ motif.Load, f facts.KernelFa
 	// other ranks' experts are in no block: the grid still covers all of them (the padded size is allocated from the
 	// token-expert rows), the work and the memory traffic are the rank's own rows.
 	ep := EPOf(s.Flags)
-	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread, L: s.Groups / ep, Busy: s.Busy}
+	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread, Fresh: s.Fresh, L: s.Groups / ep, Busy: s.Busy}
 	numel := r.Pairs()
 	own := numel
 	if ep > 1 {

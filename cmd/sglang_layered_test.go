@@ -180,9 +180,9 @@ func TestSGLangStandardPoolStatesNoForward(t *testing.T) {
 	}
 	a, b := std.Lowered.Plan, lay.Lowered.Plan
 	b.Forward, b.ForwardRows, b.HostActions, b.Launches = a.Forward, a.ForwardRows, a.HostActions, a.Launches
-	b.Host.AdmitsOnScheduler = false
+	b.Host.AdmitsOnScheduler, b.Host.LaunchShare = false, a.Host.LaunchShare
 	if !planEqual(a, b) {
-		t.Fatal("the layered lowering changed a plan field other than Forward, ForwardRows, HostActions, Launches and where admission runs")
+		t.Fatal("the layered lowering changed a plan field other than Forward, ForwardRows, HostActions, Launches, the launch time and where admission runs")
 	}
 }
 

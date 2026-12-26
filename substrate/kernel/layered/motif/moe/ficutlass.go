@@ -109,7 +109,7 @@ func fiRouting(s *motif.Shape) (fiCounts, error) {
 	if k <= 0 || e <= 0 || e%ep != 0 || k > e {
 		return fiCounts{}, fmt.Errorf("flashinfer cutlass moe: top_k %d of %d experts over %d ranks", k, e, ep)
 	}
-	r := Routing{T: t, E: e, K: k, L: e / ep, Spread: s.Spread, Busy: s.Busy}
+	r := Routing{T: t, E: e, K: k, L: e / ep, Spread: s.Spread, Fresh: s.Fresh, Busy: s.Busy}
 	return fiCounts{r: r, t: t, k: k, e: e, l: e / ep, pairs: r.LocalPairs(), nAct: r.Active()}, nil
 }
 

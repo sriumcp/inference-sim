@@ -51,11 +51,11 @@ def run(a, name, **validation):
     """Measures and writes <folder>/<name>.json. validation is empty except in validate.py."""
     begin, out = time.time(), os.path.join(a.folder, name)
     say = lambda *words: print(f'{time.time() - begin:.0f}s', *words, flush=True)
+    from weights import Source, prepare_folder
+    revision = a.repo and prepare_folder(a.repo, a.folder)
     if has_experts(a.folder):
         import expert_use
         from tokenizers import Tokenizer
-        from weights import Source, prepare_folder
-        revision = a.repo and prepare_folder(a.repo, a.folder)
         source, drafters = Source(a.repo, a.folder, revision), []
         for d in a.drafter:
             folder = d if os.path.isdir(d) else os.path.join(a.folder, os.path.basename(d))

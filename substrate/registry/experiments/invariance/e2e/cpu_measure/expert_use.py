@@ -10,6 +10,7 @@ import concurrent.futures as cf
 import ctypes
 import contextlib
 import importlib
+import inspect
 import json
 import os
 import re
@@ -218,9 +219,9 @@ class Pass:
         layer, kind = self.load(index)
         linear = getattr(layer, 'block_type', '') == 'linear_attention'
         mixer = layer.linear_attn if hasattr(layer, 'linear_attn') and linear else layer.self_attn
-        chunk = dict(chunk_size=8) if linear and 'chunk_size' in mixer.forward.__code__.co_varnames else {}
+        chunk = dict(chunk_size=8) if linear and 'chunk_size' in inspect.signature(mixer.forward).parameters else {}
         mixer.forward = few_at_a_time(mixer.forward, self.rows, 4 if linear else max(1, 512 // self.config.num_attention_heads), chunk)
-        extra = dict(prev_topk_indices=self.previous) if 'prev_topk_indices' in layer.forward.__code__.co_varnames else {}
+        extra = dict(prev_topk_indices=self.previous) if 'prev_topk_indices' in inspect.signature(layer.forward).parameters else {}
         indexed = self.index_mask is not None and c.layer_types[kind] == 'indexed_attention'
         mask = None if linear else self.index_mask if indexed else self.mask
         with torch.autocast('cpu', torch.bfloat16, enabled=self.half_precision):

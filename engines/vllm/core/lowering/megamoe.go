@@ -69,7 +69,7 @@ func megaMoEOf(g *model.Graph, eng vllmsettings.Settings, family int) *megaMoE {
 	if ergoMegaMoE(g, eng) {
 		return &ergoMegaMoERule
 	}
-	if eng.VLLMBuild != "" || family != 10 || !runsMegaMoEBackend(eng) || stackRoutedExperts(g) == 0 {
+	if !engineconfig.RunsPinMegaMoE(eng.VLLMBuild) || family != 10 || !runsMegaMoEBackend(eng) || stackRoutedExperts(g) == 0 {
 		return nil
 	}
 	r, ok := megaMoERules[strings.TrimSpace(g.Global.Architecture)]
@@ -83,7 +83,7 @@ func megaMoEOf(g *model.Graph, eng vllmsettings.Settings, family int) *megaMoE {
 // generic MoE price although vLLM builds a MegaMoE launch for its architecture, so the Result says the
 // launch is not priced; "" where megaMoEOf answers the pool or vLLM builds no MegaMoE for it.
 func megaMoENotModelled(g *model.Graph, eng vllmsettings.Settings, family int) string {
-	if g == nil || eng.VLLMBuild != "" || !runsMegaMoEBackend(eng) || stackRoutedExperts(g) == 0 {
+	if g == nil || !engineconfig.RunsPinMegaMoE(eng.VLLMBuild) || !runsMegaMoEBackend(eng) || stackRoutedExperts(g) == 0 {
 		return ""
 	}
 	arch := strings.TrimSpace(g.Global.Architecture)
@@ -289,7 +289,7 @@ func sharedExpertFormat(g *model.Graph) string {
 // startup, with vLLM's message. DeepSeek-V4's refusals are refuseV4Layouts', and Ergo's build
 // pr-71223 ones ergoMegaMoERouting's; an architecture with no MegaMoE path is not refused here.
 func refuseMegaMoE(g *model.Graph, eng vllmsettings.Settings, pl deployment.Parallelism, family int) error {
-	if eng.VLLMBuild != "" || !runsMegaMoEBackend(eng) || stackRoutedExperts(g) == 0 {
+	if !engineconfig.RunsPinMegaMoE(eng.VLLMBuild) || !runsMegaMoEBackend(eng) || stackRoutedExperts(g) == 0 {
 		return nil
 	}
 	arch := strings.TrimSpace(g.Global.Architecture)
@@ -502,7 +502,11 @@ const megaMoEActivationBytes = 2
 //   - Under the model's own sequence parallelism, the last hidden state's all-gather before the head,
 //     one a step, is not priced.
 func pinMegaMoENotes(arch, at string) func(vllmsettings.Settings, bool, func(name, value, reason string)) {
-	return func(_ vllmsettings.Settings, sp bool, note func(name, value, reason string)) {
+	return func(eng vllmsettings.Settings, sp bool, note func(name, value, reason string)) {
+		padding := "are not routed (prepare_megamoe.py:110-158@3b3ffc97)"
+		if eng.VLLMBuild == engineconfig.BuildDeepSeekV4v026 {
+			padding = "are routed like the others (VLLM_MOE_SKIP_PADDING, vllm/envs.py at v0.22.0 to v0.26.0)"
+		}
 		note("mega_moe", "priced as its parts",
 			"no coefficient measures DeepGEMM MegaMoE; the routed experts are priced by their weight format's grouped "+
 				"GEMM, a shared expert the launch fuses at the longer of its compute and its weight read, and the in-kernel "+
@@ -510,7 +514,7 @@ func pinMegaMoENotes(arch, at string) func(vllmsettings.Settings, bool, func(nam
 				"at the expert group's link rates with no NCCL launch floor, as the kernel moves them itself over a "+
 				"symmetric buffer (vllm/model_executor/layers/fused_moe/deep_gemm_mega_moe.py:989-1108@3b3ffc97), with no "+
 				"overlap credit; a stated routed all2all backend is not run, as the launch never uses it; padding rows "+
-				"are not routed (prepare_megamoe.py:110-158@3b3ffc97) ("+at+"@3b3ffc97, "+arch+")")
+				padding+" ("+at+"@3b3ffc97, "+arch+")")
 		if sp {
 			note("sequence_parallel_final_gather", "not priced",
 				"the residual's last all-gather before the head runs once a step under "+arch+"'s MegaMoE sequence "+
@@ -557,7 +561,7 @@ var ergoMegaMoERule = megaMoE{
 //
 // The pad rows still run the dense layers and the replicated shared expert, which see every row. A
 // stated VLLM_MOE_SKIP_PADDING is refused as not modelled (fields.json), so the default is the only
-// value a pool can run. family is the part's compute capability major.
+// value a pool can run; an older release, whose default was 0, is its named build. family is the part's compute capability major.
 func MoESkipsPadding(g *model.Graph, e engineconfig.Engine, family int) bool {
-	return g != nil && stackRoutedExperts(g) > 0 && megaMoEOf(g, vllmsettings.Of(e), family) != nil
+	return e.VLLMBuild != engineconfig.BuildDeepSeekV4v026 && g != nil && stackRoutedExperts(g) > 0 && megaMoEOf(g, vllmsettings.Of(e), family) != nil
 }

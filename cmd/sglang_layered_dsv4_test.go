@@ -99,8 +99,8 @@ func TestSGLangDeepSeekV4StepsGrowWithTheirWork(t *testing.T) {
 // GIVEN the same deployments in pairs that differ in one thing
 // WHEN one step is priced on both
 // THEN a verify of four tokens costs more than a decode of one but less than four times it; four ranks are slower than
-// eight; and v0.5.14, which pads a rank's 16 heads to 64 where v0.5.12 pads them to 128, is faster than it, but not on a
-// rank that holds all 128.
+// eight; and v0.5.14, which pads a rank's 16 heads to 64 where v0.5.13 pads them to 128, is faster than it by over 2%, but by
+// less, its launches alone, on a rank that holds all 128.
 func TestSGLangDeepSeekV4ComparesDeployments(t *testing.T) {
 	eight, four := dsv4Price(t, dsv4Doc("b200", 8, 1, false, ""), 1), dsv4Price(t, dsv4Doc("b200", 4, 1, false, ""), 1)
 	drafting := dsv4Price(t, dsv4Doc("b200", 8, 1, false, dsv4Drafter), 1)
@@ -118,7 +118,8 @@ func TestSGLangDeepSeekV4ComparesDeployments(t *testing.T) {
 	}{{8, 1, true}, {1, 4, false}} {
 		older := dsv4Price(t, dsv4Doc("b200", c.tp, c.dp, false, ", sglang_build: v0.5.13"), c.dp)
 		newer := dsv4Price(t, dsv4Doc("b200", c.tp, c.dp, false, ", sglang_build: v0.5.14"), c.dp)
-		if x, y := older(decodeBatch(64, 8192)), newer(decodeBatch(64, 8192)); y > x || (y < x) != c.faster {
+		x, y := older(decodeBatch(64, 8192)), newer(decodeBatch(64, 8192))
+		if gain := 1 - float64(y)/float64(x); gain < 0 || (gain > 0.02) != c.faster {
 			t.Errorf("tp %d dp %d: v0.5.13 takes %v, v0.5.14 %v", c.tp, c.dp, x, y)
 		}
 	}

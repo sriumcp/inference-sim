@@ -254,7 +254,7 @@ func New(in Inputs) (*Core, error) {
 	case in.Layers.Ops == nil:
 		return nil, &MissingLayerError{5, "operators, op.Lowerer"}
 	}
-	th, err := theta.Resolve(in.Theta, theta.Target{Chip: in.Chip, Fabric: in.Fabric})
+	th, err := theta.Resolve(in.Theta, theta.Target{Chip: in.Chip, Fabric: in.Fabric, LaunchShare: in.Plan.Host.LaunchShare})
 	if err != nil {
 		return nil, err
 	}
@@ -636,6 +636,7 @@ func (c *Core) StepEstimateInto(b kernel.Batch, e *kernel.StepEstimate) {
 	c.passShape(0)
 	c.shape.Pass, c.shape.Microbatch, c.shape.Microbatches = 0, 0, 0
 	c.awaitVerify(first)
+	c.settleVerify()
 	c.asked.trust, c.asked.ok = worse(c.theta.TrustOf(c.used), c.surface), memo.On
 	c.comp.EstimateInto(&c.prog, c.asked.trust, e)
 }
@@ -652,6 +653,17 @@ func (c *Core) awaitVerify(first float64) {
 		c.prog.Add(compose.Term{Chan: compose.Host, Resource: hostRes, Class: hostClass, Price: c.firstPassIssue})
 	}
 	c.prog.HostAwaits(c.prog.DeviceSeconds() - first)
+}
+
+// settleVerify charges a step that verified drafts, in an engine that settles the verify outside its graphs
+// (plan.DraftPolicy.SettlesOnDevice), the time that takes, where θ prices it. Nothing else runs beside it.
+func (c *Core) settleVerify() {
+	if !c.in.Plan.Drafts.SettlesOnDevice || c.shape.SampledRows <= c.shape.Requests || !c.theta.Has(theta.TSettle) {
+		return
+	}
+	v := c.theta.Read()
+	c.prog.Add(compose.Term{Chan: compose.Serial, Resource: hostRes, Class: hostClass, Price: v.At(theta.TSettle)})
+	c.used |= 1 << theta.TSettle
 }
 
 // IssuesFirstPass states the host's time to issue the drafter's first pass kernel by kernel, which the core charges

@@ -10,3 +10,9 @@ licence:
 config:
   sha256: b0b6b9ab922a82e3688bc39a4117bc443e106fcf88969ef48b3627778f4bdf7b
 drafters: [speculator]
+expert_use:
+  routing_spread: 0.637
+  weights: nvidia/GLM-5.3-NVFP4@e3b8f9f2fad29727dfa95e766c5cac18ea1414bf
+  text: 16 continuations of consecutive-token prompts, the benchmark client's kind of prompt, written by gpt-oss-20b
+  tokens: 2560
+  date: 2026-12-26

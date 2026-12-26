@@ -576,3 +576,19 @@ coefficients:
       Qwen3.5's first token under SGLang v0.5.9 to v0.5.14 takes this much more than the longer of host and GPU, the same at 1,024
       and 8,192 tokens, and none of it from v0.5.19 on, where a graph captures the prefill. The source line is not identified.
       Fitted together with t_issue.
+- t_settle:
+    value: 550.0
+    units: us_per_step
+    method: transferred
+    transferred_from: "hardware=b200"
+    transfer_rule: "unchanged: the same engine code on the same GPU generation"
+    fitted: false
+    plausible: [50.0, 3000.0]
+    scope:
+      hardware: [gb300]
+      host_cpu: [grace]
+    sources:
+    - {kind: measured_case, cite: "b200's value, unchanged; no Grace record is used", role: primary}
+    rationale: >-
+      Time a speculative step takes beside its passes, to accept a verify's tokens and hand them to the next pass, which
+      SGLang does outside its CUDA graphs. One number for B200 and B300, the median of what a step of Qwen3.5 misses.

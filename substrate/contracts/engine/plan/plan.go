@@ -694,6 +694,9 @@ type DraftPolicy struct {
 	// beside the drafter's first pass alone. FirstPassUncaptured is true when, besides, the host issues that first pass
 	// kernel by kernel, and only once the verify has finished, though the step's other passes replay captured graphs.
 	HostAwaitsVerify, FirstPassUncaptured bool
+	// SettlesOnDevice is true when the engine accepts and commits a verify's tokens between the passes of a step, outside
+	// every captured graph, so that no other work overlaps it; the cost model prices it once a speculative step.
+	SettlesOnDevice bool
 	// BlockQueries is the query rows a parallel-block drafter's pass runs for each request: its
 	// Chain draft positions, plus any query that predicts no draft token of its own, such as a
 	// bonus query ahead of the mask queries. The pass's head runs over the Chain rows that
@@ -784,6 +787,9 @@ type HostPlan struct {
 	// its work to finish before it returns, so the host cannot run ahead of the device and each
 	// launch pays a synchronisation round trip the asynchronous run hides.
 	BlockingLaunch bool
+	// LaunchShare is how long the device's front end takes to start one launch under the engine build's runtime (its CUDA
+	// and PyTorch), as a share of the cost model's own launch time. 0 means not stated, and is 1.
+	LaunchShare float64
 	// Admission is the shape of the queue a request waits in before the engine admits it: the
 	// host work of tokenizing it, which only so many requests do at once. The engine states it
 	// from its own settings; what a request asks of it is the cost model's answer

@@ -62,14 +62,14 @@ func committedV0(t *testing.T) []*coefficient.Set {
 	t.Helper()
 	s := clone(committed(t)[0])
 	s.Coefficients = slices.DeleteFunc(s.Coefficients, func(e coefficient.Entry) bool {
-		return slices.Contains([]string{"t_frame", "t_tok", "t_pyelem", "t_admit", "t_issue", "t_eager_multimodal"}, e.Name)
+		return slices.Contains([]string{"t_frame", "t_tok", "t_pyelem", "t_admit", "t_issue", "t_eager_multimodal", "t_settle"}, e.Name)
 	})
 	return []*coefficient.Set{s}
 }
 
 // The committed θ (h200-r12m) is the round-3 θ of record, term by term: exp(theta) in SI, to within
 // the rounding of the unit conversion (a few ulp), with each term's scope; except eps_mma2 (its
-// evidence states the refit) and the six optional host terms, which the record
+// evidence states the refit) and the optional host terms, which the record
 // does not have.
 const committedEpsMMA2 = 0.502
 

@@ -174,7 +174,7 @@ func MatmulOGS(inst facts.Instance, s motif.Shape, _ motif.Load, k facts.KernelF
 	if err != nil {
 		return dst, err
 	}
-	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread}
+	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread, Fresh: s.Fresh}
 	g := grouped{tiles: r.Tiles(bm), active: r.Active(), bm: bm, rows: bm, bn: bn, n: s.N, k: s.K,
 		aRows: rowsRead(&s, r), pairs: r.Pairs(), wNum: num, wDen: den, ccNum: 0, ccDen: 1}
 	if !TritonMeasured {

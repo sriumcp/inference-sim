@@ -8,3 +8,9 @@ licence:
   id: LicenseRef-glm-5.3
   evidence: https://huggingface.co/zai-org/GLM-5.3/raw/aca966e4e02791568aa6a4ced368624b3d897f42/README.md
 drafters: [speculator]
+expert_use:
+  routing_spread: 0.637
+  weights: nvidia/GLM-5.3-NVFP4@e3b8f9f2fad29727dfa95e766c5cac18ea1414bf
+  text: 16 continuations of consecutive-token prompts, the benchmark client's kind of prompt, written by gpt-oss-20b
+  tokens: 2560
+  date: 2026-12-26

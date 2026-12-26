@@ -35,7 +35,7 @@ var ncclMarker = func(*dispatch.Query, dispatch.Env) (dispatch.KernelChoice, err
 
 func arQuery(tokens, hidden int64, n int32, norm, graph bool) *dispatch.Query {
 	var q dispatch.Query
-	q.Desc.Kind = dispatch.ProblemCollective
+	q.Desc.Kind, q.Row.Arch = dispatch.ProblemCollective, "sm_90a"
 	s := &q.Desc.Shape
 	s.M, s.N, s.In = tokens, hidden, plan.DtypeBF16
 	s.Coll = motif.Collective{Group: n, Bytes: tokens * hidden * 2}
@@ -53,8 +53,8 @@ func arQuery(tokens, hidden int64, n int32, norm, graph bool) *dispatch.Query {
 // WHEN the step's tokens and the message size sweep across the fusion ceiling, the 1shot bound and
 // the workspace cap
 // THEN the fusion runs exactly for a norm-carrying all-reduce on the fusion row at <= 2048 tokens; else
-// the custom all-reduce runs to 16 MiB in 16-byte multiples, one-stage to 128 KiB at 8 ranks, and NCCL
-// above; one rank runs the norm alone.
+// the custom all-reduce runs to 16 MiB in 16-byte multiples, pushed in one shot to 128 KiB at 8 ranks and pulled above, and
+// NCCL past that; one rank runs the norm alone.
 func TestAllReduceFollowsSGLangsOrder(t *testing.T) {
 	const H = 7168
 	fused, plain := AllReduce(true, ncclMarker), AllReduce(false, ncclMarker)
@@ -64,9 +64,9 @@ func TestAllReduceFollowsSGLangsOrder(t *testing.T) {
 			want := coll.KernelNCCL
 			algo := uint8(0)
 			if S <= 16<<20 {
-				want, algo = coll.KernelCustomAR, coll.AlgoTwoStage
+				want, algo = coll.KernelCustomAR, coll.AlgoPullTwoShot
 				if S <= 128<<10 {
-					algo = coll.AlgoOneStage
+					algo = coll.AlgoPushOneShot
 				}
 			}
 			got := choose(t, plain, arQuery(tok, H, 8, true, graph))
@@ -101,6 +101,61 @@ func TestAllReduceFollowsSGLangsOrder(t *testing.T) {
 					t.Errorf("collective flags %x, %d tokens: kernel %d, want NCCL", flag, tok, k.Kernel)
 				}
 			}
+		}
+	}
+}
+
+// GIVEN every build of SGLang's custom all-reduce, on Hopper and on Blackwell
+// WHEN a message grows from 16 bytes past the cap
+// THEN a build that pushes small messages never returns to a push after it pulls, and NCCL runs from the cap on: 8 MiB for the
+// wheel's kernel, above 16 MiB for the later ones; the wheel's never pushes, and a later build states its own bounds.
+func TestEachReleaseRunsItsOwnCustomAllReduce(t *testing.T) {
+	plain := AllReduce(false, ncclMarker)
+	order := map[uint8]int{coll.AlgoPushOneShot: 0, coll.AlgoPushTwoShot: 1, coll.AlgoPullTwoShot: 2, coll.AlgoOneStage: 0, coll.AlgoTwoStage: 1}
+	for _, arch := range []string{"sm_90a", "sm_100a"} {
+		choices := map[string]string{}
+		for _, version := range []string{"", ARWheel, ARTuned12, ARTuned16} {
+			for _, n := range []int32{2, 4, 8} {
+				last := -1
+				for S := int64(16); S <= 32<<20; S *= 2 {
+					q := arQuery(S/16, 8, n, false, true)
+					q.Row.Arch, q.Row.Version = arch, version
+					got := choose(t, plain, q)
+					over := S > 16<<20 || version == ARWheel && S >= 8<<20
+					if (got.Kernel == coll.KernelNCCL) != over {
+						t.Errorf("%s %q, %d ranks, %d bytes: kernel %d", arch, version, n, S, got.Kernel)
+					}
+					if over {
+						continue
+					}
+					if wheel := got.Algo == coll.AlgoOneStage || got.Algo == coll.AlgoTwoStage; wheel != (version == ARWheel) {
+						t.Errorf("%s %q, %d ranks, %d bytes: algorithm %d", arch, version, n, S, got.Algo)
+					}
+					if order[got.Algo] < last {
+						t.Errorf("%s %q, %d ranks, %d bytes: algorithm %d after a later one", arch, version, n, S, got.Algo)
+					}
+					last = order[got.Algo]
+					choices[version] += string(rune('0' + got.Algo))
+				}
+			}
+		}
+		if choices[""] == choices[ARTuned12] || choices[ARWheel] == choices[ARTuned12] || arch == "sm_100a" && choices[ARTuned16] == choices[""] {
+			t.Errorf("%s: two builds choose alike: %v", arch, choices)
+		}
+	}
+}
+
+// GIVEN the 4-bit linear's row as the pin states it and as a release up to v0.5.11 does
+// WHEN the same linear is dispatched
+// THEN they run different builds of the kernel, for NVFP4 and MXFP8 weights alike.
+func TestTheFP4LinearRunsTheBuildItsRowStates(t *testing.T) {
+	r := Set(ncclMarker).ByRow[RowFP4Linear]
+	for _, in := range []plan.Dtype{plan.DtypeNVFP4, plan.DtypeFP8} {
+		q := &dispatch.Query{Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemGEMM, Shape: motif.Shape{M: 1, N: 1536, K: 6144, In: in, Out: plan.DtypeBF16}}}
+		pin := choose(t, r, q)
+		q.Row.Version = CutlassFP4
+		if old := choose(t, r, q); old.Kernel != gemm.KernelFP4Linear || old == pin {
+			t.Errorf("%s: %+v, the pin %+v", in, old, pin)
 		}
 	}
 }

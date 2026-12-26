@@ -134,6 +134,12 @@ func (p PoolPlan) Validate() error {
 	if p.Drafts.FirstPassUncaptured && !p.Drafts.HostAwaitsVerify {
 		add("Drafts.FirstPassUncaptured without HostAwaitsVerify; that pass is issued once the verify has finished")
 	}
+	if p.Host.LaunchShare < 0 {
+		add("Host.LaunchShare is %g; it is a share of the launch time, at least 0", p.Host.LaunchShare)
+	}
+	if p.Drafts.SettlesOnDevice && p.Drafts.Chain == 0 {
+		add("Drafts.SettlesOnDevice with no chain; there is no verify to settle")
+	}
 	if p.Drafts.HostAwaitsVerify && p.Drafts.Chain == 0 {
 		add("Drafts.HostAwaitsVerify with no chain; there is no verify to await")
 	}

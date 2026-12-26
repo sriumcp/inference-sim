@@ -36,6 +36,9 @@ type Routing struct {
 	// Spread is how unevenly the experts are used, in thousandths: an expert's pick probability is
 	// Beta(a, a(E/k - 1)) across experts, a = Spread/1000, so its count is beta-binomial. 0 is uniform.
 	Spread int64
+	// Fresh is how many of the tokens pick their experts independently of the others, in thousandths of T; 0 is all of them.
+	// The tokens of one request that a step runs in a row pick alike (FreshOfRuns).
+	Fresh int64
 	// Busy above T, on a rank of an expert-parallel group (L < E), makes the statistics the busiest rank's: its
 	// rows are an even rank's at Busy tokens, and its experts with a row are busiest's (motif.Shape.Busy).
 	Busy int64
@@ -69,15 +72,40 @@ func (r Routing) beta() (a, b float64) {
 	return a, a * float64(r.E-r.K) / float64(r.K)
 }
 
+// runExponent says how far a run of consecutive tokens spreads over the experts: g tokens in a row of one answer reach as
+// many experts as g^runExponent tokens taken at random. Counted on a CPU over the picks of six models (DeepSeek-R1 0.86,
+// GLM-5 0.82, GLM-5.2 0.82, GLM-5.3-Flash 0.82, Kimi-K2.5 0.84, MiniMax-M3 0.86, for runs of 4 to 8; GLM-5.3, counted after, 0.82),
+// with no serving run read: substrate/registry/experiments/invariance/e2e/cpu_measure/runs.py.
+const runExponent = 0.84
+
+// FreshOfRuns is Routing.Fresh of a step of tokens rows, of which verified rows come in runs, one a request.
+func FreshOfRuns(tokens, verified, requests int64) int64 {
+	verified = min(verified, tokens)
+	if requests <= 0 || verified <= requests {
+		return 0
+	}
+	run := float64(verified) / float64(requests)
+	fresh := float64(tokens-verified) + float64(verified)*math.Pow(run, runExponent-1)
+	return max(int64(math.Round(1000*fresh/float64(tokens))), 1)
+}
+
+// independent is how many independent tokens reach as many experts as n of the step's do.
+func (r Routing) independent(n int64) float64 {
+	if r.Fresh <= 0 || r.Fresh >= 1000 {
+		return float64(n)
+	}
+	return max(float64(n)*float64(r.Fresh)/1000, min(float64(n), 1))
+}
+
 // logMiss is log P(an expert receives none of n independent tokens).
-func (r Routing) logMiss(n int64) float64 {
+func (r Routing) logMiss(n float64) float64 {
 	a, b := r.beta()
 	if a == 0 {
 		_, _, lq := r.p()
-		return float64(n) * lq
+		return n * lq
 	}
 	lg := func(x float64) float64 { v, _ := math.Lgamma(x); return v }
-	return lg(b+float64(n)) - lg(b) + lg(a+b) - lg(a+b+float64(n))
+	return lg(b+n) - lg(b) + lg(a+b) - lg(a+b+n)
 }
 
 // BalancedRouting makes Marlin read its routing as Balanced. Off in every run (uniform routing); the
@@ -143,9 +171,9 @@ func (r Routing) Active() float64 {
 	if r.K >= r.E {
 		return float64(r.local())
 	}
-	n := r.T
+	n := r.independent(r.T)
 	if a, free := r.alike(); a > 0 {
-		n = free + 1
+		n = r.independent(free) + 1
 	}
 	return -float64(r.local()) * math.Expm1(r.logMiss(n))
 }
@@ -175,6 +203,13 @@ func (r Routing) Tiles(bm int64) float64 {
 	if r.K >= r.E {
 		return float64(r.local() * ((r.T + bm - 1) / bm))
 	}
+	if r.Fresh > 0 && r.Fresh < 1000 {
+		// The same rows on fewer experts: an expert that has any has more of them, so the tiles fall with the experts, and to
+		// no less than the rows fill.
+		apart := r
+		apart.Fresh = 0
+		return max(apart.Tiles(bm)*r.Active()/apart.Active(), r.LocalPairs()/float64(bm))
+	}
 	a, free := r.alike()
 	if a == 0 {
 		return float64(r.local()) * r.tiles(r.T, 0, bm)
@@ -199,7 +234,7 @@ func (r Routing) tiles(n, add, bm int64) float64 {
 	al, be := r.beta()
 	if al > 0 {
 		if v, ok := spreadTiles(al, be, n, add, bm); ok {
-			return math.Exp(r.logMiss(n) + math.Log(v))
+			return math.Exp(r.logMiss(float64(n)) + math.Log(v))
 		}
 	}
 	s, term, scale := float64((add+bm-1)/bm), 1.0, 0
@@ -228,5 +263,5 @@ func (r Routing) tiles(n, add, bm int64) float64 {
 			s, term, scale = math.Ldexp(s, -rescale), math.Ldexp(term, -rescale), scale+rescale
 		}
 	}
-	return math.Exp(r.logMiss(n) + math.Log(s) + float64(scale)*math.Log(math.Ldexp(1, 1)))
+	return math.Exp(r.logMiss(float64(n)) + math.Log(s) + float64(scale)*math.Log(math.Ldexp(1, 1)))
 }

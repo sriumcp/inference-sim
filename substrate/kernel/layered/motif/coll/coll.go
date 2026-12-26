@@ -67,6 +67,10 @@ const (
 	AlgoTwoStage uint8 = 2 // vLLM custom AR cross_device_reduce_2stage
 	AlgoMultimem uint8 = 3 // torch multimem_all_reduce_ (NVLink SHARP ld_reduce + st)
 	AlgoTwoShot  uint8 = 4 // torch two_shot_all_reduce_
+	// SGLang's JIT all-reduce (jit_kernel/csrc/distributed/custom_all_reduce.cuh).
+	AlgoPushOneShot uint8 = 5 // 1shot_push: each rank writes its data to every peer, which polls its own memory
+	AlgoPushTwoShot uint8 = 6 // 2shot_push: each chunk goes to the rank that sums it, and its sum to every peer
+	AlgoPullTwoShot uint8 = 7 // 2shot_pull: each rank reads its chunk from every peer and writes the sum back
 )
 
 // NCCL algorithms and protocols (NCCL's own numbering, src/include/device.h).
@@ -115,6 +119,8 @@ const (
 	copyOcc    = 16   // torch elementwise copy CTAs per SM
 	caCTAs     = 36   // custom AR max blocks (custom_all_reduce.cuh)
 	caPerCTA   = 4096 // custom AR bf16 elements per block: 8 per pack x 512 threads
+	pullCTAs90 = 64   // SGLang's JIT all-reduce, num_pull_blocks on compute capability 9.0
+	pullCTAs   = 96   // and on 10
 	elemBytes  = 2    // bf16
 )
 
@@ -127,6 +133,9 @@ const (
 	stepsPush     = 1
 	// stepsTwoShotPush: the two-shot Lamport form's two push rounds.
 	stepsTwoShotPush = 2
+	// stepsPullTwoShot: SGLang's 2shot_pull signals once, reads (a round trip), then writes the sum with the closing signal
+	// behind it (sync_enter_pull, reduce_impl<true>, sync_exit_pull).
+	stepsPullTwoShot = 4
 )
 
 // ratio is a*b/c in float, from integers (a byte share such as (n-1)/n x S).
@@ -223,11 +232,7 @@ func FusedARNorm(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.Kerne
 	default:
 		return dst, fmt.Errorf("fused all-reduce+norm: algorithm %d", inst.Algo)
 	}
-	if env.Chip != nil {
-		if major, ok := env.Chip.CapabilityMajor(); ok && major == 10 {
-			w.LinkSteps += trtform.FusedWait
-		}
-	}
+	w.LinkSteps += pushWait(env)
 	w.L2 = w.HBM
 	w.CC = float64(fiCC*s.M*s.N) / float64(sms)
 	w.Graph = motifs.Graph(&s)
@@ -236,6 +241,51 @@ func FusedARNorm(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.Kerne
 		dst = append(dst, norm(&s, 0))
 	}
 	return dst, nil
+}
+
+// pushWait is the round trips a push-based all-reduce waits for the slowest GPU (trtform.FusedWait).
+func pushWait(env *motif.Env) float64 {
+	if capability10(env) {
+		return trtform.FusedWait
+	}
+	return 0
+}
+
+func capability10(env *motif.Env) bool {
+	if env.Chip == nil {
+		return false
+	}
+	major, ok := env.Chip.CapabilityMajor()
+	return ok && major == 10
+}
+
+// jitAR is SGLang's JIT all-reduce over blocks of one per SM (the pushes) or a fixed count (the pull). A push needs no
+// barrier: its data are their own signal, so the only link latency is the write's.
+func jitAR(algo uint8, n, S int64, env *motif.Env) (motif.Work, error) {
+	sms := int64(env.SMs)
+	if sms < 1 {
+		return motif.Work{}, fmt.Errorf("custom all-reduce: %d SMs", sms)
+	}
+	w := motif.NewWork()
+	blocks := sms
+	switch algo {
+	case AlgoPushOneShot: // reads S, receives n S in its own memory, writes S
+		w.HBM = float64((n + 2) * S)
+		w.LinkBytes, w.LinkSteps = float64((n-1)*S), stepsPush+pushWait(env)
+	case AlgoPushTwoShot: // reads S, receives S of parts and S of sums, writes S
+		w.HBM = float64(4 * S)
+		w.LinkBytes, w.LinkSteps = ratio(2*(n-1), S, n), stepsTwoShotPush+pushWait(env)
+	case AlgoPullTwoShot: // its peers read S and write S back; its own chunk's sum is written once
+		w.HBM = ratio(2*n+1, S, n)
+		w.LinkBytes, w.LinkSteps = ratio(2*(n-1), S, n), stepsPullTwoShot
+		blocks = pullCTAs90
+		if capability10(env) {
+			blocks = pullCTAs
+		}
+	}
+	w.Grid, w.Units, w.CommSMs = float64(blocks), float64(blocks), float64(blocks)
+	w.Dep = 1
+	return w, nil
 }
 
 // CustomAR is KernelCustomAR (shared.allreduce "custom", lower_comm_misc.ca_vllm_kernel): blocks
@@ -247,6 +297,17 @@ func CustomAR(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFa
 		return dst, err
 	}
 	g := motifs.Graph(&s)
+	if inst.Algo >= AlgoPushOneShot && inst.Algo <= AlgoPullTwoShot {
+		w, err := jitAR(inst.Algo, n, S, env)
+		if err != nil {
+			return dst, err
+		}
+		if g == 0 && inst.Algo == AlgoPullTwoShot { // the pushes read their input where it is
+			dst = append(dst, copyLaunch(S, int64(env.SMs), 0))
+		}
+		w.L2, w.Graph = w.HBM, g
+		return withNorm(&s, append(dst, w)), nil
+	}
 	if g == 0 {
 		dst = append(dst, copyLaunch(S, int64(env.SMs), 0))
 	}

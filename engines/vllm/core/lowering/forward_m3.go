@@ -67,8 +67,6 @@ func minimaxM3Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	june11, june18 := f.eng.VLLMBuild == engineconfig.BuildMiniMaxM3June11, f.eng.VLLMBuild == engineconfig.BuildMiniMaxM3June18
 	v024 := june11 || f.eng.VLLMBuild == engineconfig.BuildMiniMaxM3v024
 	old := v024 || june18
-	// The June images run FlashInfer's CUTLASS GEMM for the MXFP8 linears. No public table times it, so it takes the price
-	// of the CuTe DSL one.
 	hopper, dense := !computeCapability10(f.arch), rowCuteDSLLinear
 	if hopper {
 		if f.arch != "sm_90a" || !v024 {

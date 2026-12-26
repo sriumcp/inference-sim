@@ -161,7 +161,7 @@ class Source:
                     shape = header[k]['shape']
                     one = torch.frombuffer(data, dtype=TYPES[header[k]['dtype']], count=int(np.prod(shape)), offset=a - start).reshape(shape)
                     out[k] = one if len(run) == 1 else one.clone()
-        return out
+        return unpacked(out)
 
     def rows(self, key, wanted, block=1 << 14):
         """The wanted rows of a table, in rising order, without holding the whole table."""
@@ -175,6 +175,16 @@ class Source:
                 data = self.range(name, base + start + first * width, base + start + min(first + block, count) * width)
                 out.append(torch.frombuffer(data, dtype=kind).reshape(-1, header[key]['shape'][1])[inside - first])
         return torch.cat(out)
+
+
+def unpacked(tensors):
+    """compressed-tensors' names for NVFP4 (weight_packed, weight_global_scale) under NVIDIA's: its matrix scale divides where weight_scale_2
+    multiplies."""
+    for k in [k for k in tensors if k.endswith('.weight_packed')]:
+        stem = k.removesuffix('_packed')
+        tensors[stem] = tensors.pop(k)
+        tensors[stem + '_scale_2'] = 1 / tensors.pop(stem + '_global_scale').float()
+    return tensors
 
 
 class Table:

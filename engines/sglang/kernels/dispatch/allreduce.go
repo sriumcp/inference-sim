@@ -9,17 +9,19 @@
 //     v2 (device_communicators/custom_all_reduce.py:385-410, SGLANG_OPT_USE_CUSTOM_ALL_REDUCE_V2
 //     default on, environ.py:1779), whose workspace caps a message at
 //     SGLANG_CUSTOM_ALL_REDUCE_V2_MAX_SIZE_KB, 16 MiB by default (environ.py:1784, 261-266;
-//     custom_all_reduce_v2.py:97, 213-244), 16-byte multiples only (:434-447). Its algorithm on sm90
-//     with 8 ranks is 1shot_push to 128 KiB, then 2shot_pull (configs/custom_all_reduce_v2.py:300-
-//     350; custom_all_reduce_v2.py:137-152); the multicast form of 2shot_pull depends on the
-//     process's multicast lease, which code cannot read, and is priced as the plain one
-//     (kernels/BASIS.md). The motif prices 1shot_push and 2shot_pull as the one-stage and
-//     two-stage custom all-reduce (motif/coll CustomAR).
+//     custom_all_reduce_v2.py:97, 213-244), 16-byte multiples only (:434-447). It pushes small messages in one shot, on
+//     Blackwell larger ones in two, and pulls the rest (configs/custom_all_reduce_v2.py). The multicast form of 2shot_pull
+//     depends on the process's multicast lease, which code cannot read, and is priced as the plain one (kernels/BASIS.md).
+//
+// v2 became the default in SGLang v0.5.12; before it the custom all-reduce was the wheel's, vLLM's kernel, which opens and
+// closes with a barrier. A row's version names the build whose choice it runs (ARWheel, ARTuned12, ARTuned16).
 package dispatch
 
 import (
 	"fmt"
+	"strings"
 
+	"github.com/inference-sim/inference-sim/engines/sglang/config"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
@@ -37,20 +39,81 @@ const (
 	customAlign    = 16
 )
 
-// oneShotPush is the sm90 table's 1shot_push threshold by group (configs/custom_all_reduce_v2.py:
-// 300-350, graph and eager rows); a group the table does not name runs NCCL.
-func oneShotPush(n int64, graph bool) (int64, bool) {
-	type row struct{ graph, eager int64 }
-	t := map[int64]row{2: {16 * mib, 32 * mib}, 3: {1280 * kib, 3 * mib}, 4: {384 * kib, 896 * kib},
-		5: {192 * kib, 384 * kib}, 6: {128 * kib, 192 * kib}, 7: {128 * kib, 128 * kib}, 8: {128 * kib, 128 * kib}}
-	r, ok := t[n]
-	if !ok {
+// The versions a row states for an all-reduce of an older SGLang.
+const (
+	// ARWheel is sgl-kernel's CustomAllreduce, the default to v0.5.11.
+	ARWheel = config.AllReduceWheel
+	// ARTuned12 is v2 with the thresholds of v0.5.12 to v0.5.15 (THRESHOLD_2_SHOT_MAP, custom_all_reduce_v2.py:175-200).
+	ARTuned12 = config.AllReduceV12
+	// ARTuned16 is v2 with the thresholds of v0.5.16 to v0.5.22 (configs/custom_all_reduce_v2.py:113-165@v0.5.16).
+	ARTuned16 = config.AllReduceV16
+)
+
+// pushMax is the most bytes v2 pushes in one shot and in two, for a CUDA graph and an eager call; a group no table names
+// runs NCCL.
+type pushMax struct{ graph, eager, two int64 }
+
+var (
+	push90 = map[int64]pushMax{2: {16 * mib, 32 * mib, 0}, 3: {1280 * kib, 3 * mib, 0}, 4: {384 * kib, 896 * kib, 0},
+		5: {192 * kib, 384 * kib, 0}, 6: {128 * kib, 192 * kib, 0}, 7: {128 * kib, 128 * kib, 0}, 8: {128 * kib, 128 * kib, 0}}
+	push100 = map[int64]pushMax{2: {8 * mib, 16 * mib, 0}, 3: {4 * mib, 8 * mib, 0}, 4: {640 * kib, 640 * kib, 8 * mib},
+		5: {1536 * kib, 2 * mib, 0}, 6: {mib, 1280 * kib, 0}, 7: {640 * kib, mib, 0}, 8: {256 * kib, 256 * kib, 8 * mib}}
+	push100v16 = map[int64]pushMax{2: {8 * mib, 16 * mib, 0}, 3: {4 * mib, 8 * mib, 0}, 4: {2304 * kib, 3 * mib, 0},
+		5: {1536 * kib, 2 * mib, 0}, 6: {mib, 1280 * kib, 0}, 7: {640 * kib, mib, 0}, 8: {512 * kib, 768 * kib, 0}}
+	push90v12 = map[int64]pushMax{2: {2 * mib, 2 * mib, 0}, 3: {512 * kib, 512 * kib, 0}, 4: {384 * kib, 384 * kib, 0},
+		5: {256 * kib, 256 * kib, 0}, 6: {192 * kib, 192 * kib, 0}, 7: {192 * kib, 192 * kib, 0}, 8: {160 * kib, 160 * kib, 0}}
+	push100v12 = map[int64]pushMax{2: {4 * mib, 4 * mib, 0}, 3: {4 * mib, 4 * mib, 0}, 4: {2 * mib, 2 * mib, 0},
+		5: {2 * mib, 2 * mib, 0}, 6: {mib, mib, 0}, 7: {896 * kib, 896 * kib, 0}, 8: {720 * kib, 720 * kib, 0}}
+)
+
+// wheelMax and the one-stage bounds are the wheel's all-reduce's (custom_all_reduce.py max_size; custom_all_reduce.cuh).
+const (
+	wheelMax       = 8 * mib
+	wheelOneStage4 = 512 * kib
+	wheelOneStage8 = 256 * kib
+)
+
+// customAR is the algorithm of the custom all-reduce of S bytes over n ranks on row r, or false where NCCL runs instead.
+func customAR(r facts.Row, n, S int64, graph bool) (uint8, bool) {
+	if S%customAlign != 0 {
 		return 0, false
 	}
-	if graph {
-		return r.graph, true
+	if r.Version == ARWheel {
+		if n != 2 && n != 4 && n != 6 && n != 8 || S >= wheelMax {
+			return 0, false
+		}
+		if n == 2 || n <= 4 && S < wheelOneStage4 || S < wheelOneStage8 {
+			return coll.AlgoOneStage, true
+		}
+		return coll.AlgoTwoStage, true
 	}
-	return r.eager, true
+	hopper := strings.HasPrefix(r.Arch, "sm_9")
+	t := push100
+	switch {
+	case r.Version == ARTuned12 && hopper:
+		t = push90v12
+	case r.Version == ARTuned12:
+		t = push100v12
+	case hopper:
+		t = push90
+	case r.Version == ARTuned16:
+		t = push100v16
+	}
+	m, ok := t[n]
+	if !ok || S > customMaxBytes {
+		return 0, false
+	}
+	one := m.eager
+	if graph {
+		one = m.graph
+	}
+	switch {
+	case S <= one:
+		return coll.AlgoPushOneShot, true
+	case S <= m.two:
+		return coll.AlgoPushTwoShot, true
+	}
+	return coll.AlgoPullTwoShot, true
 }
 
 // fusedAlgo is FlashInfer v0.7.4's own one-shot/two-shot choice for trtllm_allreduce_fusion, which
@@ -106,12 +169,7 @@ func AllReduce(fused bool, nccl rules.Rule) rules.Rule {
 			}
 			return dispatch.NewKernelChoice(facts.Instance{Kernel: coll.KernelFusedARNorm, Algo: a}), nil
 		}
-		one, ok := oneShotPush(n, s.Flags&motifs.FlagGraph != 0)
-		if ok && S <= customMaxBytes && S%customAlign == 0 {
-			a := coll.AlgoTwoStage
-			if S <= one {
-				a = coll.AlgoOneStage
-			}
+		if a, ok := customAR(q.Row, n, S, s.Flags&motifs.FlagGraph != 0); ok {
 			return dispatch.NewKernelChoice(facts.Instance{Kernel: coll.KernelCustomAR, Algo: a}), nil
 		}
 		return nccl(q, env)

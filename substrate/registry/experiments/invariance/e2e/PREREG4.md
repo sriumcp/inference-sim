@@ -1075,3 +1075,40 @@ Qwen3.5, and draft layers on GB300.
 
 **Outcome (opened once, 25 December, after commit 15c0b2573).** TTFT / TPOT / latency: Tripod 13.6 / 16.4 / 14.3%, BLIS 17.6 / 18.7 / 14.9%; intervals of the difference -11.0 to 3.5, -9.9 to 3.2, -6.3 to 4.6. On AISimulate's 132 setups:
 Tripod 18.7 / 16.6 / 15.1%, AISimulate 19.7 / 21.4 / 20.4%; intervals -13.3 to 7.0, -10.5 to 3.3, -11.2 to -0.2. YY3 holds. YY1, YY2 and YY4 fail. YY5 fails on TPOT.
+
+## Amendment ZZ (2026-12-26): the accuracy track, after every opening
+
+The blind results above stay as they were opened. From here the aim is the smallest error on the public runs, and every number is "after opening". Each change is listed as a code repair (it follows the source of the release that ran) or a
+small refit (a constant moved toward measured end-to-end runs).
+
+**The floor.** On 6,163 public runs, a run and its neighbours on the same load curve disagree by about 1.5% in TPOT, 1.5% in throughput and 3.9% in TTFT once a smooth curve is removed. No simulator can be asked for less than that.
+
+**Code repairs.**
+1. SGLang's custom all-reduce follows the release: which of the one-stage, pushed and pulled exchanges runs at which size, and the tuning table of the wheel that the release installs (the SGLang engine's release table, `AllReduceBuild`).
+2. SGLang v0.5.8 to v0.5.11 (4-bit linears) and MiniMax-M3's preview vLLM images (8-bit linears) run FlashInfer's CUTLASS linear on Blackwell, which grows with depth and hardly with rows; the CuTe DSL one came later. Its form is fitted on
+   20,128 public TensorRT-LLM kernel timings on B200 (`theta/family_bw/fit/nvfp4_linear_cutlass.py`; median 7.9%, 12.6% on B300, 8.6% on GB200, 13.0% on GB300) and on no end-to-end run. The 8-bit one is timed nowhere: it takes the difference that
+   the two instructions show in the later kernel.
+3. vLLM v0.22.0 to v0.26.0 and the nightly 3f0a91b route the padding rows of a data-parallel rank through the experts on DeepSeek-V4-Pro (`VLLM_MOE_SKIP_PADDING`, absent before v0.25.0, 0 until v0.27.0). BLIS gets the same repair.
+4. SGLang from v0.5.15 (decode) and v0.5.19 (prefill) picks the top blocks of GLM-5's sparse attention with the kernel that DeepSeek-V4 uses, not with one block a row (the SGLang engine's release table, `OneCTATopK` and `OneCTAPrefillTopK`).
+5. MiniMax-M3's gate on SGLang runs on 16-bit weights (`SGLANG_OPT_USE_BF16_ROUTER_GEMM`, on in every release that has the model); Tripod had priced it on 32-bit ones, 0.65 ms a step.
+
+**CPU measurements, no serving run read.**
+1. Expert use of GLM-5.2 (spread 0.717, median loss 0.035) and GLM-5.3 (0.637, 0.038), 2,560 answer tokens each (`cpu_measure/measure.py`). They had none, so every expert was taken as equally likely. MiniMax-M3.1-Flash was measured too (0.755), but the model's
+   loss on the texts is 4.4, against 0.4 to 1.5 for MiniMax-M3, so the pass fails its check and the value is not used.
+2. Tokens that a request verifies in a row pick alike. Over the picks of six models, g consecutive tokens of an answer (4 to 8) reach as many experts as g to the power 0.82 to 0.86 random ones (`cpu_measure/runs.py`). All models take 0.84
+   (`runExponent`), which was fixed before the seventh, GLM-5.3, was counted (0.82). BLIS does not get it.
+
+**Small refit (SGLang on every server, five numbers).** Pairs of public runs of one setup on two SGLang releases show that a newer release takes a few tenths of a millisecond less a step, about as much on every setup, where no kernel change
+that Tripod prices explains it. The gap grows with the number of kernel launches of a step.
+1. `LaunchShare` (the SGLang engine's release table): the device's time to start one launch, as a share of the kernel timings' own. 1.27 for v0.5.8 to v0.5.10 (images of CUDA 12.9 and PyTorch 2.9; v0.5.11 moves to CUDA 13.0 and PyTorch 2.11),
+   1 for v0.5.11 to v0.5.13, 0.89 for v0.5.14 and v0.5.15, 0.68 from v0.5.16 (from 11 runs; carried to v0.5.23, which no run of the fit used). Fitted on 161 light runs of Qwen3.5-397B without speculation (at most 8 clients), median time per token.
+   The cause is not proven: the steps after v0.5.11 have no single change of image to go with them.
+2. `t_settle`, 550 us a speculative step on B200 and B300: what a step takes beside its passes. Fitted after item 1 on 117 light speculative runs of Qwen3.5-397B. H100 and H200 have no value: the runs there disagree.
+
+DeepSeek-R1 and GLM-5 took no part. Median TPOT error at 32 clients or fewer, without the refit and with it: DeepSeek-R1 speculative on Blackwell 6.6% to 4.5% (96 runs), GLM-5 speculative 5.9% to 3.8% (92), GLM-5 without speculation 9.4% to 8.0% (82), DeepSeek-R1
+without speculation 3.5% to 3.6% (201). Worse: Qwen3.5 speculative on H100 and H200, 11.1% to 12.4% (52). All 1,108 light runs: 5.0% to 3.6%.
+
+**Ruled out.** The benchmark forces the accepted length of its agentic runs, but keeps the real draft tokens (`SGLANG_SIMULATE_ACC_TOKEN_MODE=real-draft-token` in every recorded launch), so the forcing does not repeat one token. GLM-5.2 and Qwen3.5 runs without the forcing, on the same GPU and release, show the same excess (33.3% against 32.2% on B300, SGLang v0.5.20).
+
+**Known and left alone.** 79 MiniMax-M3 runs on the vLLM nightly 93d8f834 miss 0.7 to 1.0 ms a step, as they would with repair 2, but that nightly's source puts the later kernel first. DeepSeek-V4-Pro on vLLM v0.20 and v0.21 stalls for about
+90 ms once per request while decoding; the scheduler, cache, core and model-runner changes up to v0.22.0 do not explain it. Kimi-K2.5 INT4 on vLLM v0.16 to v0.22 runs FlashInfer's MXINT4 kernel, which costs about 1.3 times our price there, though the same price agrees with SGLang's public timings of it.

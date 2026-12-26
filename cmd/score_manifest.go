@@ -222,30 +222,38 @@ func (c *scoreCell) sglangBuildEntry(t *translation) (score.Entry, bool) {
 	}
 	build := fmt.Sprintf("v%d.%d.%d", major, minor, patch)
 	differs := strings.HasPrefix(c.Model, "qwen3.5") || strings.HasPrefix(c.Model, "glm-5") ||
-		strings.HasPrefix(c.Model, "deepseek-r1") && t.Engine["speculative_algorithm"] != nil // its drafter's experts
+		strings.HasPrefix(c.Model, "deepseek-r1") // its drafter's experts and its 4-bit linears
 	if _, stated := t.Engine[sglangBuildKey]; stated || !differs || !namedSGLangBuild(build) {
 		return score.Entry{}, false
 	}
 	t.Engine[sglangBuildKey] = build
 	return score.Entry{Key: "engine.release_layers", Run: build, BLIS: build, Knob: "scenario engine." + sglangBuildKey, Class: score.ClassExpressed,
-		Source: "SGLang source by release: models/qwen3_5.py, layers/layernorm.py (v0.5.9, v0.5.10); python/pyproject.toml flashinfer_python (v0.5.9 to v0.5.18)"}, true
+		Source: "SGLang source by release: models/qwen3_5.py, layers/layernorm.py (v0.5.9, v0.5.10); python/pyproject.toml flashinfer_python (v0.5.9 to v0.5.18); layers/quantization/fp4_utils.py (v0.5.11, v0.5.12)"}, true
 }
 
-// deepSeekV4BuildEntry states DeepSeek-V4's layer by release up to v0.21 (engineconfig.BuildDeepSeekV4v020, BuildDeepSeekV4v021).
+// deepSeekV4BuildEntry states DeepSeek-V4's layer by release up to v0.26 (engineconfig.BuildDeepSeekV4v020, BuildDeepSeekV4v021,
+// BuildDeepSeekV4v026) and in the nightly between them that InferenceX ran.
 func (c *scoreCell) deepSeekV4BuildEntry(t *translation) (score.Entry, bool) {
 	const key = "vllm_build"
 	v := score.Text(c.Version)
 	var maj, min int
-	if n, _ := fmt.Sscanf(v, "%d.%d.", &maj, &min); c.Engine != "vllm" || !strings.HasPrefix(c.Model, "deepseek-v4") || n != 2 || maj > 0 || min > 21 {
+	n, _ := fmt.Sscanf(v, "%d.%d.", &maj, &min)
+	if v == "nightly-3f0a91b" {
+		n, min = 2, 26
+	}
+	if c.Engine != "vllm" || !strings.HasPrefix(c.Model, "deepseek-v4") || n != 2 || maj > 0 || min > 26 {
 		return score.Entry{}, false
 	}
-	build := "deepseek-v4-v0.21"
-	if min < 21 {
+	build := "deepseek-v4-v0.26"
+	switch {
+	case min < 21:
 		build = "deepseek-v4-v0.20"
+	case min == 21:
+		build = "deepseek-v4-v0.21"
 	}
 	t.Engine[key] = build
 	return score.Entry{Key: "engine.deepseek_v4_layer", Run: "v" + v, BLIS: build, Knob: "scenario engine." + key, Class: score.ClassExpressed,
-		Source: "vLLM source by release: model_executor/models/deepseek_v4.py, layers/mhc.py, layers/deepseek_v4_attention.py, layers/fused_moe/utils.py (v0.20.0, v0.21.0, v0.22.0)"}, true
+		Source: "vLLM source by release: model_executor/models/deepseek_v4.py, layers/mhc.py, layers/deepseek_v4_attention.py, layers/fused_moe/utils.py (v0.20.0, v0.21.0, v0.22.0); envs.py VLLM_MOE_SKIP_PADDING (v0.22.0, v0.25.0, v0.26.0, v0.27.0)"}, true
 }
 
 // int4ExpertsEntry states the backend of gated-SiLU int4 experts by release. On compute capability 10 the class named for Marlin

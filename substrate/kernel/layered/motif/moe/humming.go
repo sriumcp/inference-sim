@@ -116,7 +116,7 @@ func Humming(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFac
 	if s.Groups%ep != 0 {
 		return dst, fmt.Errorf("humming: %d experts over %d ranks on instance %+v", s.Groups, ep, inst)
 	}
-	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread, L: s.Groups / ep, Busy: s.Busy}
+	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread, Fresh: s.Fresh, L: s.Groups / ep, Busy: s.Busy}
 	pairs, reads := r.Pairs(), rowsRead(&s, r)
 	if contiguous {
 		pairs = int64(math.Ceil(r.LocalPairs()))

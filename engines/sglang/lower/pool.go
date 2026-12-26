@@ -242,6 +242,9 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 		if err := lowerForward(&low.Plan, &res.Args, in.Model, in.Draft, in.Chip, rel); err != nil {
 			return nil, err
 		}
+		stateAllReduceBuild(&low.Plan, rel.AllReduceBuild)
+		low.Plan.Host.LaunchShare = rel.LaunchShare
+		low.Plan.Drafts.SettlesOnDevice = low.Plan.Drafts.Chain > 0
 		switch d, h := &low.Plan.Drafts, &low.Plan.HostActions; {
 		case d.Chain == 0:
 		case !res.Args.DisableOverlapSchedule:

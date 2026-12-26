@@ -194,3 +194,5 @@ AdmissionCounts.Serial # kernelmodel: TestEachAdmissionCountMovesTheLayeredAdmis
 HostActions.Admission # kernelmodel: TestEachAdmissionCountMovesTheLayeredAdmissionPrice
 DraftPolicy.HostAwaitsVerify # kernelmodel: TestAHostThatAwaitsTheVerifyDelaysTheNextStep
 DraftPolicy.FirstPassUncaptured # kernelmodel: TestAHostThatAwaitsTheVerifyDelaysTheNextStep
+DraftPolicy.SettlesOnDevice # kernelmodel: TestSettlingAVerifyIsChargedToTheStepsThatVerify
+HostPlan.LaunchShare # kernelmodel: TestTheStepFollowsTheLaunchTimeOfTheEngineBuild

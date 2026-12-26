@@ -22,9 +22,11 @@ func TestBlackwellLinearsGrowWithTheirShape(t *testing.T) {
 		in   plan.Dtype
 		rows int64 // rows of a tile
 	}{
-		"nvfp4":  {gemm.FP4Linear, facts.Instance{Kernel: gemm.KernelFP4Linear}, plan.DtypeNVFP4, 128},
-		"trtllm": {gemm.TRTLinear, facts.Instance{Kernel: gemm.KernelTRTLinear, Tile: [3]uint16{128, 16}}, plan.DtypeFP8, 16},
-		"triton": {gemm.TritonFP8, facts.Instance{Kernel: gemm.KernelTritonFP8}, plan.DtypeFP8, 64},
+		"nvfp4":         {gemm.FP4Linear, facts.Instance{Kernel: gemm.KernelFP4Linear}, plan.DtypeNVFP4, 128},
+		"nvfp4 cutlass": {gemm.FP4Linear, facts.Instance{Kernel: gemm.KernelFP4Linear, Algo: gemm.AlgoCUTLASS}, plan.DtypeNVFP4, 128},
+		"mxfp8 cutlass": {gemm.FP4Linear, facts.Instance{Kernel: gemm.KernelFP4Linear, Algo: gemm.AlgoCUTLASS}, plan.DtypeFP8, 128},
+		"trtllm":        {gemm.TRTLinear, facts.Instance{Kernel: gemm.KernelTRTLinear, Tile: [3]uint16{128, 16}}, plan.DtypeFP8, 16},
+		"triton":        {gemm.TritonFP8, facts.Instance{Kernel: gemm.KernelTritonFP8}, plan.DtypeFP8, 64},
 	} {
 		price := func(m, n, k int64) motif.Work {
 			ws, err := c.fn(c.inst, motif.Shape{M: m, N: n, K: k, In: c.in, Out: plan.DtypeBF16}, motif.Load{}, facts.KernelFacts{}, env, nil)
@@ -51,6 +53,40 @@ func TestBlackwellLinearsGrowWithTheirShape(t *testing.T) {
 		}
 		if _, err := c.fn(c.inst, motif.Shape{M: 1, N: 128, K: 128, In: plan.DtypeBF16, Out: plan.DtypeBF16}, motif.Load{}, facts.KernelFacts{}, env, nil); err == nil {
 			t.Errorf("%s: priced bf16 operands", name)
+		}
+	}
+}
+
+// GIVEN FlashInfer's two builds of the 4- and 8-bit linears, CUTLASS and CuTe DSL
+// WHEN a decode step of a few tokens runs each at the widths of a sharded layer
+// THEN the CUTLASS build never takes fewer clocks, its lead grows with depth, and MXFP8 costs at least NVFP4 on both.
+func TestTheCUTLASSLinearCostsMoreWithDepth(t *testing.T) {
+	env := &motif.Env{SMs: 148}
+	clocks := func(algo uint8, in plan.Dtype, m, n, k int64) float64 {
+		ws, err := gemm.FP4Linear(facts.Instance{Kernel: gemm.KernelFP4Linear, Algo: algo}, motif.Shape{M: m, N: n, K: k, In: in, Out: plan.DtypeBF16},
+			motif.Load{}, facts.KernelFacts{}, env, nil)
+		if err != nil || len(ws) != 1 {
+			t.Fatalf("%d launches, %v", len(ws), err)
+		}
+		return ws[0].Clocks
+	}
+	for _, m := range []int64{1, 32, 128} {
+		for _, n := range []int64{768, 1536, 6144} {
+			for _, in := range []plan.Dtype{plan.DtypeNVFP4, plan.DtypeFP8} {
+				last := 0.0
+				for _, k := range []int64{1536, 3072, 6144} {
+					lead := clocks(gemm.AlgoCUTLASS, in, m, n, k) - clocks(0, in, m, n, k)
+					if lead <= last {
+						t.Errorf("%s %d x %d x %d: CUTLASS leads by %v clocks, by %v at half the depth", in, m, n, k, lead, last)
+					}
+					last = lead
+				}
+			}
+			for _, algo := range []uint8{0, gemm.AlgoCUTLASS} {
+				if a, b := clocks(algo, plan.DtypeNVFP4, m, n, 6144), clocks(algo, plan.DtypeFP8, m, n, 6144); b < a {
+					t.Errorf("algo %d %d x %d: MXFP8 %v clocks, NVFP4 %v", algo, m, n, b, a)
+				}
+			}
 		}
 	}
 }

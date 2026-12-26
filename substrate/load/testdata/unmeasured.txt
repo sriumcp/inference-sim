@@ -23,18 +23,11 @@ glm-5.1-fp8: expert use is not measured, so every expert is taken as equally lik
 glm-5.1-fp8: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
 glm-5.1-nvfp4: expert use is not measured, so every expert is taken as equally likely
 glm-5.1-nvfp4: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
-glm-5.2: expert use is not measured, so every expert is taken as equally likely
 glm-5.2: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
-glm-5.2-fp8: expert use is not measured, so every expert is taken as equally likely
-glm-5.2-nvfp4: expert use is not measured, so every expert is taken as equally likely
 glm-5.2-nvfp4: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
-glm-5.2-nvfp4-fp8: expert use is not measured, so every expert is taken as equally likely
 glm-5.2-nvfp4-fp8: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
-glm-5.3: expert use is not measured, so every expert is taken as equally likely
 glm-5.3-flash-nvfp4: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
-glm-5.3-mxfp4: expert use is not measured, so every expert is taken as equally likely
 glm-5.3-mxfp4: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
-glm-5.3-nvfp4: expert use is not measured, so every expert is taken as equally likely
 gpt-oss-120b: accept rate with eagle3-gpt-oss-120b-bf16 is not measured, so a run borrows one and records it, or states its own
 gpt-oss-20b: expert use is not measured, so every expert is taken as equally likely
 hy3-fp8: expert use is not measured, so every expert is taken as equally likely

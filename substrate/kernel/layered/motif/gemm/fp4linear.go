@@ -16,6 +16,9 @@ import (
 // blockscaled GEMM; vLLM FlashInferCuteDslNvFp4LinearKernel, SGLang's ModelOpt FP4 linear).
 const KernelFP4Linear facts.KernelID = 117
 
+// AlgoCUTLASS is the Instance.Algo of FlashInfer's CUTLASS build of that linear (mm_fp4, mm_mxfp8 with backend "cutlass").
+const AlgoCUTLASS uint8 = 1
+
 // The bits of an NVFP4 element: 4 and its share of an 8-bit scale per 16 elements, as a ratio over a byte.
 const (
 	fp4Num = 9
@@ -26,11 +29,17 @@ const (
 )
 
 // FP4Linear (KernelFP4Linear). Shape: M tokens, N, K, In nvfp4 (or fp8, for MXFP8), Out bf16; FlagGraph. Tiles run in whole waves over the SMs.
-func FP4Linear(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
+func FP4Linear(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	m, n, k := max(s.M, 1), s.N, s.K
 	f, num, den := &trtform.FP4Linear, int64(fp4Num), int64(fp4Den)
 	if s.In == plan.DtypeFP8 {
 		f, num, den = &trtform.MXFP8Linear, mx8Num, mx8Den
+	}
+	if inst.Algo == AlgoCUTLASS {
+		f = &trtform.FP4LinearCutlass
+		if s.In == plan.DtypeFP8 {
+			f = &trtform.MXFP8LinearCutlass
+		}
 	}
 	if s.In != plan.DtypeNVFP4 && s.In != plan.DtypeFP8 || n <= 0 || k <= 0 || env == nil || env.SMs <= 0 {
 		return dst, fmt.Errorf("layer 3 (cost): nvfp4 or mxfp8 linear N %d, K %d, input %q", n, k, s.In)

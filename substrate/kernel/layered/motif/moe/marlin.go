@@ -81,7 +81,7 @@ func Marlin(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	if err != nil {
 		return dst, err
 	}
-	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread, A: s.Alike, Balanced: BalancedRouting}
+	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread, Fresh: s.Fresh, A: s.Alike, Balanced: BalancedRouting}
 	bm := motifs.Cdiv(bsm, 16) * 16 // thread_m_blocks x 16 rows
 	rows := bm
 	if MarlinBlock8Rows && bsm == 8 {

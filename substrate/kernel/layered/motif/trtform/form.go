@@ -107,6 +107,16 @@ var FP4Linear = FP4LinearForm{Rows: 128, Cols: 64, Depth: 128, Trips: 29.9, Step
 // gemm_perf, commit 8ae6b658; theta/family_bw/fit/mxfp8_linear.py): median error 12.3%, B300 12.6%, GB200 14.3%, GB300 16.6%.
 var MXFP8Linear = FP4LinearForm{Rows: 128, Cols: 64, Depth: 128, Trips: 29.9, Step: 234.9, Tile: 1104, IO: 0.906}
 
+// FP4LinearCutlass is FlashInfer's CUTLASS NVFP4 linear, which the engines ran before the CuTe DSL one: its time grows with
+// depth and hardly with the rows of a small step. It is fitted on 20128 B200 rows of AISimulate's gemm_perf (trtllm 1.3.0rc29
+// torch_flow, commit 8ae6b658; theta/family_bw/fit/nvfp4_linear_cutlass.py): median error 7.9%, B300 12.6%, GB200 8.6%,
+// GB300 13.0%.
+var FP4LinearCutlass = FP4LinearForm{Rows: 128, Cols: 128, Depth: 128, Trips: 30.5, Step: 407.7, Tile: 0, IO: 1.266}
+
+// MXFP8LinearCutlass is that launcher's MXFP8 linear, which no public table times: FP4LinearCutlass with the clocks the fp8
+// instruction takes beyond the 4-bit one in MXFP8Linear, over tiles twice as wide.
+var MXFP8LinearCutlass = FP4LinearForm{Rows: 128, Cols: 128, Depth: 128, Trips: 30.5, Step: 591.5, Tile: 0, IO: 1.266}
+
 // BlockSparseForm is vLLM's MiniMax-M3 attention: the index scores, the block top-k and the attention over the chosen
 // blocks. SM clocks unless said otherwise; an index head is one key-value head.
 type BlockSparseForm struct {

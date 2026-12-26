@@ -176,6 +176,7 @@ layer_kinds:
     k: 6144
     experts: 256
     top_k: 8
+    routing_spread: 0.637
   - op: GEMM
     role: shared_gate_up
     n: 4096
@@ -276,6 +277,7 @@ layer_kinds:
     k: 6144
     experts: 256
     top_k: 8
+    routing_spread: 0.637
   - op: GEMM
     role: shared_gate_up
     n: 4096
@@ -395,6 +397,7 @@ layer_kinds:
     k: 6144
     experts: 256
     top_k: 8
+    routing_spread: 0.637
   - op: GEMM
     role: shared_gate_up
     n: 4096

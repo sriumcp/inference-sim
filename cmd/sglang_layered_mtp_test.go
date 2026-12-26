@@ -3,6 +3,7 @@
 package cmd
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -155,8 +156,8 @@ func TestAVerifysAttentionCoversEveryDraftedRow(t *testing.T) {
 
 // GIVEN a release that runs the draft layer's experts on Triton where the target's run on FlashInfer (up to v0.5.11), and v0.5.12,
 // over block-FP8 and unquantized draft layers
-// WHEN a pool speculates and when it does not, on kernels that otherwise do not change between the two
-// THEN only the speculating pool's steps change with the release, and only by a small part; and a request more is never
+// WHEN a pool speculates and when it does not, on kernels of which only the all-reduce otherwise changes between the two
+// THEN the speculating pool's steps change with the release by a small part, and the other pool's by less than a quarter of that; and a request more is never
 // cheaper on Triton either.
 func TestAnOlderReleaseRunsTheDraftExpertsOnTriton(t *testing.T) {
 	pools := map[string][]string{
@@ -173,14 +174,15 @@ func TestAnOlderReleaseRunsTheDraftExpertsOnTriton(t *testing.T) {
 
 			oldPlain, newPlain := price("v0.5.11", ""), price("v0.5.12", "")
 			old, now, first := price("v0.5.11", mtpThree+", "), price("v0.5.12", mtpThree+", "), price("v0.5.8", mtpThree+", ")
-			if a, b := oldPlain(decodeBatch(8, 8000)), newPlain(decodeBatch(8, 8000)); name == "deepseek-r1" && a != b {
-				t.Errorf("a decode without drafts takes %.4f ms at v0.5.11, %.4f at v0.5.12", a, b)
-			}
 			v := rowsBatch(8, 4, 8000)
+			a, b := oldPlain(decodeBatch(8, 8000)), newPlain(decodeBatch(8, 8000))
+			if drafting := math.Abs(old(v) - now(v)); name == "deepseek-r1" && math.Abs(a-b) > drafting/4 {
+				t.Errorf("a decode without drafts takes %.4f ms at v0.5.11, %.4f at v0.5.12; a verify changes by %.4f", a, b, drafting)
+			}
 			if a, b := old(v), now(v); a == b || a < 0.9*b || a > 1.15*b {
 				t.Errorf("a verify takes %.4f ms at v0.5.11, %.4f at v0.5.12", a, b)
 			}
-			if a, b := first(v), old(v); name == "deepseek-r1" && a != b {
+			if a, b := first(v), old(v); name == "deepseek-r1" && (a <= b || a > 1.1*b) { // its launches are dearer
 				t.Errorf("a verify takes %.4f ms at v0.5.8, %.4f at v0.5.11", a, b)
 			}
 			last := 0.0

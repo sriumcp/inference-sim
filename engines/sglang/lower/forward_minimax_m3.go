@@ -23,7 +23,6 @@ var mxfp8Format = units.QuantFormat{PayloadBits: 8, ScaleBits: 8, BlockElements:
 
 const (
 	pushPlaneBytes    = 4 << 20 // one slot of the fused all-reduce's workspace (M3 precompile_kernels_after_loading)
-	gateLinear        = 1       // op/forward/gate AboveLinear: a ReplicatedLinear over fp32 weights
 	nativeSparseHeads = 16      // query heads per key-value head the kernels that read a packed cache take (MSA qmul4)
 	blockTopK         = 16      // the blocks a query reads (MSA _TOPK)
 	scoreBuffer       = 1       // op/forward/csa ScoreBuffer
@@ -205,7 +204,7 @@ func (f *minimaxM3Forward) attention(i int, kind *model.LayerKind) error {
 	return nil
 }
 
-// mlp is a layer's boundary after its attention and its dense MLP or MiniMaxM3MoE: the fp32 gate, SGLang's own top-k and the
+// mlp is a layer's boundary after its attention and its dense MLP or MiniMaxM3MoE: the bf16 gate (SGLANG_OPT_USE_BF16_ROUTER_GEMM, on in every release that has the model), SGLang's own top-k and the
 // routed experts, and the shared expert, which a captured decode runs beside them on a second stream. It reports whether the
 // output stays split over the ranks. Under MegaMoE the attention's output is scattered as it is summed, each rank routes its
 // share of the rows and runs the shared expert whole on them, and the launch sends every token to the ranks that hold its
@@ -245,7 +244,7 @@ func (f *minimaxM3Forward) mlp(i int, kind *model.LayerKind) (split bool, err er
 		f.boundary(i)
 	}
 	f.opens = true
-	own(f.entry(i, plan.RoleGateFP32, rowCublas, plan.PrimitiveShape{N: router.N, K: f.H, Heads: gateLinear, Format: fp32Format}, false))
+	own(f.entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: f.H, Format: bf16Format}, false))
 	if f.mega {
 		own(f.entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: f.H, M: ex.TopK, Format: nvfp4Format}, true))
 	}
