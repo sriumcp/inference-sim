@@ -237,3 +237,21 @@ func TestMarlinLockstepFlattensTheTPTrend(t *testing.T) {
 	}
 	t.Logf("TP1 - TP8 signed median log error: off %.3f, on %.3f", off, on)
 }
+
+// GIVEN the Marlin experts of one 8,192-token prefill on H200, on one GPU and split over eight
+// WHEN they are priced
+// THEN eight GPUs do not take an eighth of the time: every GPU writes the whole model width of each token's result, and no
+// tensor work hides that write. (The public timings of the same kernel shrink by 5.9 to 6.2.)
+func TestMarlinExpertsShrinkLessThanTheirWeights(t *testing.T) {
+	m := marlinRowModel(t, marlinRowsGptOss)
+	price := func(tp int) float64 {
+		s, err := marlinRowPrice(m, marlinRow{H: 3584, I: 3072, E: 896, Topk: 16, TP: tp, T: 8192}, m.layered.theta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if got := price(1) / price(8); got < 5.5 || got > 6.5 {
+		t.Errorf("one GPU takes %.2f times the time of eight, want about 6", got)
+	}
+}

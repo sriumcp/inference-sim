@@ -191,6 +191,9 @@ func price(w, r *motif.Work, env *motif.Env, v *theta.View, before, limit float6
 	if s := serial(w, v, c.SharedMemoryBytesPerClockPerSM, fp32/(S*fp32FlopsPerClockPerSM)); s != 0 {
 		comp += waves * s
 	}
+	if w.SerialHBM != 0 {
+		comp += w.SerialHBM / bw
+	}
 	dep := 0.0
 	if w.Dep != 0 {
 		dep = w.Dep * v.At(theta.Lat)

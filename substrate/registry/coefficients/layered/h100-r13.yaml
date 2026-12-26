@@ -332,7 +332,7 @@ coefficients:
       rationale: >-
         One interpreter-held pass over one element of a prompt's token list.
   - t_admit:
-      value: 13490.0
+      value: 9280.0
       units: us_per_request
       method: transferred
       transferred_from: "hardware=h200"
@@ -345,6 +345,7 @@ coefficients:
       sources:
       - {kind: measured_case, cite: "the median, over 14 gpt-oss-120b InferenceX vLLM v0.20-v0.22 records on h200 with 1,024-token prompts at concurrency 8 or less, of measured median TTFT less this set's prediction with no admission delay", role: primary}
       rationale: >-
+        Refitted by the same rule after the Marlin experts of those records were repriced (e2e/PREREG4.md, amendment ZZ).
         Refitted by the same rule after t_tok and t_pyelem took over the work per prompt token (e2e/PREREG4.md, amendment OO).
         The registry's 16 ms was fitted against the other core's prefill price and holds what that price lacks. Reproduce
         with theta/family_bw/fit/admission.py.

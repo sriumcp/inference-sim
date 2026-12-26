@@ -93,6 +93,7 @@ func Marlin(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	sms := int64(env.SMs)
 	kt := motifs.Cdiv(s.K, tk)
 	w := motif.NewWork()
+	hopperRate := onHopper(env) && inst.Config&MarlinClassicStripes == 0
 	if !MarlinStripes {
 		kp := min(float64(kt), max(1, math.Ceil(float64(sms*bps)/g.work)))
 		units := g.work * kp
@@ -109,6 +110,9 @@ func Marlin(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 		if err != nil {
 			return dst, err
 		}
+		if hopperRate {
+			w.SerialTrips = 0 // the wait for a slice's first loads is already w.Dep's
+		}
 		if MarlinLockstep {
 			bs, bt := marlinBlockSyncs, marlinBlockTrips // counts per MoE block
 			w.SerialChain += blocks * float64(bs)
@@ -123,11 +127,33 @@ func Marlin(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 		w.CC *= f
 	}
 	w.Occ = float64(bps)
+	if hopperRate {
+		w.TCBF16 *= MarlinHopper.Tensor
+		w.SerialHBM = MarlinHopper.Output * float64(g.pairs*g.n*bf16)
+	}
 	w.HBM, w.L2 = g.hbm, max(g.l2, g.hbm)
 	w.MMAV2 = 1
 	w.Graph = motifs.Graph(&s)
 	return append(dst, w), nil
 }
+
+// MarlinHopper is vLLM's grouped GEMM's own rate on compute capability 9 (SGLang's build partitions its work by the classic
+// stripes and keeps eps_mma2's, which its rows agree with): Tensor its tensor time as a share of what eps_mma2
+// gives (that constant is shared with the kernels of other libraries), and Output the times its result tiles move to DRAM
+// while the slices that wrote them do no tensor work. Two numbers fitted on 492 H200 rows of vLLM 0.24.0 to 0.30.0 with at
+// least one row to an expert (MXFP4 and int4, 1 to 8 GPUs): median error 4.8% to 0.9% where a tile has 8 rows, 7.9% to 2.9%
+// above. H100's 492 rows, which took no part: 4.9% to 3.6% and 7.9% to 2.7% (experiments/invariance/e2e/PREREG4.md).
+var MarlinHopper = struct{ Tensor, Output float64 }{Tensor: 0.784, Output: 2}
+
+func onHopper(env *motif.Env) bool {
+	if env.Chip == nil {
+		return false
+	}
+	major, ok := env.Chip.CapabilityMajor()
+	return ok && major == hopperCapability
+}
+
+const hopperCapability = 9
 
 // stripes sets w's units and their serial path under Marlin's own partition of g's tiles, kt k-tiles deep, over grid
 // persistent CTAs, for weights of bits bits. It returns the MoE blocks the busiest CTA loads, which a dense GEMM has none of.
