@@ -1162,7 +1162,7 @@ Also rejected: charging every kernel launch in place of every counted operation.
 
 On the second test the code repairs raise TPOT (8.5 to 9.0). In the first test 16 runs that repeat a configuration keep the prediction of an older version in the code-repaired column.
 
-Agentic sessions, 1,330 runs, in the order TTFT, TPOT, interactivity, request time, throughput: code repaired 13.9 / 14.4 / 13.2 / 14.8 / 4.9, small refit 14.0 / 12.5 / 12.7 / 13.9 / 5.6, BLIS 20.8 / 37.6 / 31.4 / 34.9 / 9.5. These runs were not repeated with code repair 10 or the default graph sizes by release. Two builds took part: of six replays run on both, three are identical and three differ by a few percent.
+Agentic sessions, 1,330 runs, in the order TTFT, TPOT, interactivity, request time, throughput: code repaired 13.9 / 14.4 / 13.2 / 14.8 / 4.9, small refit 14.0 / 12.5 / 12.7 / 13.9 / 5.6, BLIS 20.8 / 37.6 / 31.4 / 34.9 / 9.5. These runs were not repeated with code repair 10 or the default graph sizes by release, and neither concerns them: all are on SGLang, with an accept length forced by a launch argument. Two builds took part: of six replays run on both, three are identical and three differ by a few percent.
 
 AISimulate answers 88 of the agentic runs, all of Qwen3.5 on SGLang with the cache in GPU memory: 85.2 / 10.3 / 9.9 / 24.8 / 7.5, against 9.5 / 7.2 / 7.3 / 8.3 / 5.7 for Tripod code repaired. A further 24 replays, of 48 sessions and more, exceeded the 16 GB of our machine.
 
