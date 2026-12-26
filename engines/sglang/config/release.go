@@ -4,6 +4,7 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -58,7 +59,7 @@ type Release struct {
 	NoBlackwellFlashInferVerify bool
 	// AwaitsVerify: the overlap scheduler of a speculating server blocks on the GPU before it prepares the next pass, until
 	// the last verify has finished (ScheduleBatch.maybe_wait_verify_done, managers/schedule_batch.py:2175-2270@v0.5.10,
-	// :2400-2495@v0.5.12); v0.5.13 has no such wait.
+	// :2400-2495@v0.5.12); from v0.5.13 it waits for some attention backends alone (ReadsHostLengths).
 	AwaitsVerify bool
 	// UncapturedDraftExtend: FlashInfer's attention has no CUDA graph for the pass that extends the drafter over a verify's
 	// tokens (supports_cuda_draft_extend_graph, speculative/eagle_worker_v2.py:296@v0.5.10, :313@v0.5.12, :369@v0.5.13), and
@@ -96,6 +97,11 @@ type Release struct {
 	// LaunchShare is the time the device takes to start one launch under the release's image, as a share of the kernel
 	// timings' (plan.HostPlan.LaunchShare). It is fitted, not read from source (launchShare).
 	LaunchShare float64
+	// LengthsOnGPU are the attention backends that take a step's sequence lengths from the GPU, by the names of
+	// attention_backend. For any other, the overlap scheduler of a speculating server copies the lengths to the host before
+	// it prepares a step, and so waits until the last verify has published them (decide_needs_cpu_seq_lens and
+	// FutureMap.resolve_seq_lens_cpu, managers/overlap_utils.py:26-51, 515-567@v0.5.19).
+	LengthsOnGPU []string
 }
 
 var releases = map[string]Release{
@@ -148,6 +154,27 @@ func launchShare(name string) float64 {
 	return 0.68
 }
 
+// lengthsOnGPU is each release's list: the backend classes of layers/attention/ that state needs_cpu_seq_lens = False.
+// Before v0.5.13 the scheduler waits whatever the backend (Release.AwaitsVerify).
+func lengthsOnGPU(name string) []string {
+	switch name {
+	case "v0.5.8", "v0.5.9", "v0.5.10", "v0.5.11", "v0.5.12":
+		return nil
+	case "v0.5.13":
+		return []string{"triton", "trtllm_mla"}
+	case "v0.5.14":
+		return []string{"triton", "trtllm_mla", "trtllm_mha"}
+	case "v0.5.15":
+		return []string{"triton", "trtllm_mla", "trtllm_mha", "dsa"}
+	}
+	return []string{"triton", "trtllm_mla", "trtllm_mha", "dsa", "cutedsl_mla", "flashmla", "fa3", "fa4", "hpc_ops", "dsv4"}
+}
+
+// ReadsHostLengths is whether an attention backend makes the release's scheduler wait for each verify's lengths.
+func (r Release) ReadsHostLengths(backend string) bool {
+	return !slices.Contains(r.LengthsOnGPU, backend)
+}
+
 // beforeV19 is r with what v0.5.19, v0.5.22 and v0.5.23 changed, and beforeV15 with what v0.5.15 to v0.5.18 changed too.
 func beforeV19(r Release) Release {
 	r.SplitDecodeConv, r.NoHopperFlashInferPrefill, r.WholePromptTokenizer, r.SecondTokenizerPass = true, true, true, true
@@ -163,10 +190,10 @@ func beforeV15(r Release) Release {
 // ReleaseOf is the named release's differences.
 func ReleaseOf(name string) (Release, error) {
 	if name == "" {
-		return Release{LaunchShare: launchShare(name)}, nil
+		return Release{LaunchShare: launchShare(name), LengthsOnGPU: lengthsOnGPU(name)}, nil
 	}
 	r, ok := releases[name]
-	r.AllReduceBuild, r.LaunchShare = allReduceBuilds[name], launchShare(name)
+	r.AllReduceBuild, r.LaunchShare, r.LengthsOnGPU = allReduceBuilds[name], launchShare(name), lengthsOnGPU(name)
 	if !ok {
 		known := make([]string, 0, len(releases))
 		for k := range releases {

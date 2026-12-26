@@ -204,3 +204,24 @@ func TestHopperRunsFlashInfersDeltaRuleOnAnFP32State(t *testing.T) {
 		t.Errorf("a verify of 2 tokens takes %.1f us, of 4 %.1f, and %.1f on Triton", two, four, tri)
 	}
 }
+
+// GIVEN Qwen3.5 with its drafter, whose attention runs on FlashInfer on H100 and on TRT-LLM's kernels on B200
+// WHEN verifies are priced
+// THEN the host's work shows in the step on H100, where the scheduler reads the verify's lengths on the host, and grows with
+// the requests it walks over; and B200's step hides the work of more requests.
+func TestTheHostWaitsForAVerifyWhoseLengthsItReads(t *testing.T) {
+	shown := func(hopper bool, requests int) float64 { // the step's time beyond its device time, in microseconds
+		k, err := deltaNet(t, hopper, "v0.5.19", chain4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := k.StepTime(rowsBatch(requests, 4, 2000))
+		return (e.Overlap - (e.NoOverlap - e.PerResource[kernel.ResourceHost])).Seconds() * 1e6
+	}
+	if few, many := shown(true, 1), shown(true, 16); few <= 0 || many <= few {
+		t.Errorf("H100: host work adds %.1f us to a verify of 1 request, %.1f of 16", few, many)
+	}
+	if few, many := shown(false, 1), shown(false, 16); many > few {
+		t.Errorf("B200: host work adds %.1f us to a verify of 1 request, %.1f of 16", few, many)
+	}
+}

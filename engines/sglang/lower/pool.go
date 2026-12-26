@@ -249,7 +249,7 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 		case d.Chain == 0:
 		case !res.Args.DisableOverlapSchedule:
 			d.FirstPassUncaptured = rel.UncapturedDraftExtend && !draftsBlock(&res.Args) && draftExtendAttention(&res.Args) == "flashinfer"
-			d.HostAwaitsVerify = rel.AwaitsVerify || d.FirstPassUncaptured
+			d.HostAwaitsVerify = rel.AwaitsVerify || d.FirstPassUncaptured || awaitsLengths(&res.Args, rel)
 		case rel.SerialDraftWorker:
 			h.Chain, h.ChainPerRequest = h.Chain.Add(serialDraftWorker), h.ChainPerRequest.Add(serialDraftWorkerPerRequest)
 		}
@@ -269,6 +269,19 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 // copies KV a page at a time per layer, which sustains a lower rate that no measurement here states.
 const hicacheCopyReason = "the registry's cpu_dram rates were measured on vLLM's swap_blocks over contiguous blocks of 1 MiB and more; " +
 	"HiCache copies a page at a time per layer (mem_cache/l2_transfer.py, pool_host/mha.py), whose rate has no measurement in the registry, so a load-back or a backup is priced faster than it runs"
+
+// awaitsLengths is whether a backend that a speculative step runs, of the target or the drafter, reads the sequence lengths
+// on the host (spec_v2_attn_backends, speculative/eagle_worker_v2.py:1122-1130@v0.5.19). MiniMax-M3's block-sparse backend,
+// which no attention_backend names, does too; its steps are priced without the wait (e2e/PREREG4.md, amendment ZZ).
+func awaitsLengths(a *config.ServerArgs, rel config.Release) bool {
+	_, decode := AttentionBackends(a)
+	for _, b := range []string{decode, draftExtendAttention(a)} {
+		if b != "" && !draftsBlock(a) && rel.ReadsHostLengths(b) {
+			return true
+		}
+	}
+	return false
+}
 
 // draftExtendAttention is the attention backend of the drafter's pass over a verify's tokens: the drafter's own, or the
 // one that runs prefills (draft_attn_backend, speculative/draft_utils.py:21@v0.5.12); "" where none is resolved.

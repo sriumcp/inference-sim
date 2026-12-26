@@ -72,12 +72,6 @@ func (r Routing) beta() (a, b float64) {
 	return a, a * float64(r.E-r.K) / float64(r.K)
 }
 
-// runExponent says how far a run of consecutive tokens spreads over the experts: g tokens in a row of one answer reach as
-// many experts as g^runExponent tokens taken at random. Counted on a CPU over the picks of six models (DeepSeek-R1 0.86,
-// GLM-5 0.82, GLM-5.2 0.82, GLM-5.3-Flash 0.82, Kimi-K2.5 0.84, MiniMax-M3 0.86, for runs of 4 to 8; GLM-5.3, counted after, 0.82),
-// with no serving run read: substrate/registry/experiments/invariance/e2e/cpu_measure/runs.py.
-const runExponent = 0.84
-
 // FreshOfRuns is Routing.Fresh of a step of tokens rows, of which verified rows come in runs, one a request.
 func FreshOfRuns(tokens, verified, requests int64) int64 {
 	verified = min(verified, tokens)
@@ -85,8 +79,8 @@ func FreshOfRuns(tokens, verified, requests int64) int64 {
 		return 0
 	}
 	run := float64(verified) / float64(requests)
-	fresh := float64(tokens-verified) + float64(verified)*math.Pow(run, runExponent-1)
-	return max(int64(math.Round(1000*fresh/float64(tokens))), 1)
+	fresh := float64(tokens-verified) + float64(requests)*plan.IndependentOfRun(run)
+	return max(int64(math.Round(fresh/float64(tokens)/plan.SpreadOf(1))), 1)
 }
 
 // independent is how many independent tokens reach as many experts as n of the step's do.
@@ -94,7 +88,7 @@ func (r Routing) independent(n int64) float64 {
 	if r.Fresh <= 0 || r.Fresh >= 1000 {
 		return float64(n)
 	}
-	return max(float64(n)*float64(r.Fresh)/1000, min(float64(n), 1))
+	return max(float64(n)*plan.SpreadOf(r.Fresh), min(float64(n), 1))
 }
 
 // logMiss is log P(an expert receives none of n independent tokens).

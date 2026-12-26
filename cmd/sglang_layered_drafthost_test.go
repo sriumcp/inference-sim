@@ -69,10 +69,10 @@ func TestOnlyFlashInfersOverlappedDraftPassIsUncaptured(t *testing.T) {
 	}
 }
 
-// GIVEN Blackwell servers whose every pass is captured WHEN the older release's host waits for the verify and the next one's
-// does not THEN no verify is cheaper in the older, and none is dearer by more than the host's own work, a millisecond or so.
+// GIVEN Blackwell servers whose every pass is captured WHEN the older release's host waits for the verify and that of v0.5.14,
+// whose TRT-LLM attention reads no lengths on the host, does not THEN no verify is cheaper in the older, and none is dearer by more than the host's own work, a millisecond or so.
 func TestAHostThatAwaitsTheVerifyCostsAtMostItsOwnWork(t *testing.T) {
-	extra := extraVerify(t, blackwellQwen, "v0.5.12", "v0.5.13", "")
+	extra := extraVerify(t, blackwellQwen, "v0.5.12", "v0.5.14", "")
 	some := false
 	for _, n := range []int{1, 4, 16, 64} {
 		x := extra(n, 8000)

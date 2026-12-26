@@ -19,6 +19,7 @@ package plan
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 
@@ -600,6 +601,15 @@ type PrimitiveShape struct {
 
 // SpreadOf is the spread a PrimitiveShape.Spread states in thousandths.
 func SpreadOf(milli int64) float64 { return float64(milli) / 1000 }
+
+// runExponent says how far a run of consecutive tokens spreads over the experts, a property of served text. Counted on a CPU
+// over the picks of six models (DeepSeek-R1 0.86, GLM-5 0.82, GLM-5.2 0.82, GLM-5.3-Flash 0.82, Kimi-K2.5 0.84, MiniMax-M3
+// 0.86, for runs of 4 to 8; GLM-5.3, counted after, 0.82), with no serving run read:
+// substrate/registry/experiments/invariance/e2e/cpu_measure/runs.py.
+const runExponent = 0.84
+
+// IndependentOfRun is how many tokens taken at random reach as many experts as run tokens in a row of one answer do.
+func IndependentOfRun(run float64) float64 { return math.Pow(run, runExponent) }
 
 // Collective is a collective's group, message and whether it leaves its node.
 type Collective struct {

@@ -1091,12 +1091,15 @@ small refit (a constant moved toward measured end-to-end runs).
 3. vLLM v0.22.0 to v0.26.0 and the nightly 3f0a91b route the padding rows of a data-parallel rank through the experts on DeepSeek-V4-Pro (`VLLM_MOE_SKIP_PADDING`, absent before v0.25.0, 0 until v0.27.0). BLIS gets the same repair.
 4. SGLang from v0.5.15 (decode) and v0.5.19 (prefill) picks the top blocks of GLM-5's sparse attention with the kernel that DeepSeek-V4 uses, not with one block a row (the SGLang engine's release table, `OneCTATopK` and `OneCTAPrefillTopK`).
 5. MiniMax-M3's gate on SGLang runs on 16-bit weights (`SGLANG_OPT_USE_BF16_ROUTER_GEMM`, on in every release that has the model); Tripod had priced it on 32-bit ones, 0.65 ms a step.
+6. From v0.5.13 the overlap scheduler of a speculating SGLang server waits for the last verify only where an attention backend reads the sequence lengths on the host (`needs_cpu_seq_lens`, `FutureMap.resolve_seq_lens_cpu`): FlashInfer's on every release, others up
+   to v0.5.15 (`LengthsOnGPU`). The host then prepares the next step beside the drafter's first pass alone. Tripod had dropped the wait for every backend. Light speculative Qwen3.5 runs, median TPOT error, with the refit below in both: H100 11.0% to 4.1% (12 runs), H200 12.2%
+   to 6.2% (8); DeepSeek-R1 on H200 3.8% to 8.1% (4). MiniMax-M3's block-sparse backend also reads the lengths; its steps are already priced too long, and the wait is not applied to them.
 
 **CPU measurements, no serving run read.**
 1. Expert use of GLM-5.2 (spread 0.717, median loss 0.035) and GLM-5.3 (0.637, 0.038), 2,560 answer tokens each (`cpu_measure/measure.py`). They had none, so every expert was taken as equally likely. MiniMax-M3.1-Flash was measured too (0.755), but the model's
    loss on the texts is 4.4, against 0.4 to 1.5 for MiniMax-M3, so the pass fails its check and the value is not used.
 2. Tokens that a request verifies in a row pick alike. Over the picks of six models, g consecutive tokens of an answer (4 to 8) reach as many experts as g to the power 0.82 to 0.86 random ones (`cpu_measure/runs.py`). All models take 0.84
-   (`runExponent`), which was fixed before the seventh, GLM-5.3, was counted (0.82). BLIS does not get it.
+   (`plan.IndependentOfRun`), which was fixed before the seventh, GLM-5.3, was counted (0.82). BLIS does not get it.
 
 **Small refit (SGLang on every server, five numbers).** Pairs of public runs of one setup on two SGLang releases show that a newer release takes a few tenths of a millisecond less a step, about as much on every setup, where no kernel change
 that Tripod prices explains it. The gap grows with the number of kernel launches of a step.
@@ -1106,7 +1109,7 @@ that Tripod prices explains it. The gap grows with the number of kernel launches
 2. `t_settle`, 550 us a speculative step on B200 and B300: what a step takes beside its passes. Fitted after item 1 on 117 light speculative runs of Qwen3.5-397B. H100 and H200 have no value: the runs there disagree.
 
 DeepSeek-R1 and GLM-5 took no part. Median TPOT error at 32 clients or fewer, without the refit and with it: DeepSeek-R1 speculative on Blackwell 6.6% to 4.5% (96 runs), GLM-5 speculative 5.9% to 3.8% (92), GLM-5 without speculation 9.4% to 8.0% (82), DeepSeek-R1
-without speculation 3.5% to 3.6% (201). Worse: Qwen3.5 speculative on H100 and H200, 11.1% to 12.4% (52). All 1,108 light runs: 5.0% to 3.6%.
+without speculation 3.5% to 3.6% (201). Worse: Qwen3.5 speculative on H100 and H200, 11.1% to 12.4% (52), before repair 6. All 1,108 light runs: 5.0% to 3.6%.
 
 **Ruled out.** The benchmark forces the accepted length of its agentic runs, but keeps the real draft tokens (`SGLANG_SIMULATE_ACC_TOKEN_MODE=real-draft-token` in every recorded launch), so the forcing does not repeat one token. GLM-5.2 and Qwen3.5 runs without the forcing, on the same GPU and release, show the same excess (33.3% against 32.2% on B300, SGLang v0.5.20).
 
