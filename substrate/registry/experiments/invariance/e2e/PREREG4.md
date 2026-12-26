@@ -1107,7 +1107,7 @@ small refit (a constant moved toward measured end-to-end runs).
 
 **Small refit (SGLang on every server, five numbers).** Pairs of public runs of one setup on two SGLang releases show that a newer release takes a few tenths of a millisecond less a step, about as much on every setup, where no kernel change
 that Tripod prices explains it. The gap grows with the number of kernel launches of a step.
-1. `LaunchShare` (the SGLang engine's release table): the device's time to start one launch, as a share of the kernel timings' own. 1.27 for v0.5.8 to v0.5.10 (images of CUDA 12.9 and PyTorch 2.9; v0.5.11 moves to CUDA 13.0 and PyTorch 2.11),
+1. `LaunchShare` (the SGLang engine's release table; since moved, unchanged, to coefficients/layered/sglang-builds.yaml): the device's time to start one launch, as a share of the kernel timings' own. 1.27 for v0.5.8 to v0.5.10 (images of CUDA 12.9 and PyTorch 2.9; v0.5.11 moves to CUDA 13.0 and PyTorch 2.11),
    1 for v0.5.11 to v0.5.13, 0.89 for v0.5.14 and v0.5.15, 0.68 from v0.5.16 (from 11 runs; carried to v0.5.23, which no run of the fit used). Fitted on 161 light runs of Qwen3.5-397B without speculation (at most 8 clients), median time per token.
    The cause is not proven: the steps after v0.5.11 have no single change of image to go with them.
 2. `t_settle`, 550 us a speculative step on B200 and B300: what a step takes beside its passes. Fitted after item 1 on 117 light speculative runs of Qwen3.5-397B. H100 and H200 have no value: the runs there disagree.

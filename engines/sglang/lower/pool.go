@@ -235,7 +235,7 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 		}
 	}
 	if layered {
-		rel, err := ReleaseOf(in)
+		rel, build, err := releaseOf(in)
 		if err != nil {
 			return nil, err
 		}
@@ -243,7 +243,7 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 			return nil, err
 		}
 		stateAllReduceBuild(&low.Plan, rel.AllReduceBuild)
-		low.Plan.Host.LaunchShare = rel.LaunchShare
+		low.Plan.Host.Build = build
 		// A block drafter's head samples inside its captured pass, and one fused kernel accepts its block into buffers made
 		// beforehand (dflash_worker_v2.py _next_accept_bonus_buffers), so only a drafter of one pass a token settles so.
 		low.Plan.Drafts.SettlesOnDevice = low.Plan.Drafts.Chain > 0 && !draftsBlock(&res.Args)
@@ -298,11 +298,21 @@ func draftExtendAttention(a *config.ServerArgs) string {
 
 // ReleaseOf is what the release the pool's engine block names runs where the pin runs something else.
 func ReleaseOf(in PoolInput) (config.Release, error) {
+	rel, _, err := releaseOf(in)
+	return rel, err
+}
+
+// releaseOf is ReleaseOf with the build's name, the pin's own where the block names none.
+func releaseOf(in PoolInput) (config.Release, string, error) {
 	_, name, err := argsAndBuild(in)
 	if err != nil {
-		return config.Release{}, err
+		return config.Release{}, "", err
 	}
-	return config.ReleaseOf(name)
+	rel, err := config.ReleaseOf(name)
+	if name == "" {
+		name = blissglang.Upstream.Tag
+	}
+	return rel, blissglang.Kind + "-" + name, err
 }
 
 // Lower is Pool over arguments already resolved, for a pool with no separate drafter checkpoint.

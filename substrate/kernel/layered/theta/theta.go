@@ -89,6 +89,10 @@ const (
 	// TSettle is the time a speculative step takes, beside its passes, to accept a verify's tokens and hand them to the
 	// next pass, in an engine that does so outside its graphs (plan.DraftPolicy.SettlesOnDevice). Optional.
 	TSettle
+	// LaunchShare is t_launch under an engine build's own runtime (its CUDA and framework), as a share of the t_launch the
+	// kernels were timed under. Resolve needs an entry for a build the engine names and folds it into
+	// t_launch, so no price reads it apart; an engine that names none launches as the kernels were timed.
+	LaunchShare
 	numTerms
 )
 
@@ -97,11 +101,12 @@ const (
 type Scope uint8
 
 // The scopes. Every entry states hardware; a fabric term also states fabric, a host term
-// host_cpu.
+// host_cpu, an engine build term engine_build.
 const (
 	ScopeHardware Scope = iota + 1
 	ScopeFabric
 	ScopeHostCPU
+	ScopeEngineBuild
 )
 
 func (s Scope) String() string {
@@ -112,6 +117,8 @@ func (s Scope) String() string {
 		return "fabric"
 	case ScopeHostCPU:
 		return "host_cpu"
+	case ScopeEngineBuild:
+		return "engine_build"
 	}
 	return fmt.Sprintf("scope(%d)", uint8(s))
 }
@@ -196,6 +203,7 @@ var specs = [numTerms]spec{
 	TIssue:           {name: "t_issue", unit: vocab.UnitMicrosecondsPerLaunch, scope: ScopeHostCPU, cost: CostHost, optional: true},
 	TEagerMultimodal: {name: "t_eager_multimodal", unit: vocab.UnitMicrosecondsPerRequest, scope: ScopeHostCPU, cost: CostHost, optional: true},
 	TSettle:          {name: "t_settle", unit: vocab.UnitMicrosecondsPerStep, scope: ScopeHostCPU, cost: CostHost, optional: true},
+	LaunchShare:      {name: "launch_share", unit: vocab.UnitDimensionless, scope: ScopeEngineBuild, cost: CostLaunch, optional: true},
 }
 
 // Name is the term's registry entry name.
@@ -225,7 +233,7 @@ func (t Term) Slower(f float64) float64 {
 	return f
 }
 
-// Optional reports whether θ may lack t (t_frame, t_view, t_tok, t_pyelem, t_admit, t_issue, t_eager_multimodal, t_settle): Resolve leaves it unresolved, not an error.
+// Optional reports whether θ may lack t (t_frame, t_view, t_tok, t_pyelem, t_admit, t_issue, t_eager_multimodal, t_settle, launch_share): Resolve leaves it unresolved, not an error.
 func (t Term) Optional() bool { return specs[t].optional }
 
 // Valid reports whether t names a term.
@@ -255,8 +263,8 @@ func ByName(name string) (Term, bool) {
 type Target struct {
 	Chip   *hardware.Chip
 	Fabric *hardware.Fabric
-	// LaunchShare scales t_launch to the engine build's runtime (plan.HostPlan.LaunchShare); 0 is 1.
-	LaunchShare float64
+	// Build is the engine build that runs (plan.HostPlan.Build); "" where the engine names none.
+	Build string
 }
 
 func (t Target) String() string {
@@ -344,7 +352,7 @@ func Resolve(sets []*coefficient.Set, target Target) (*Theta, error) {
 	if target.Chip == nil || target.Chip.Name == "" {
 		return nil, fmt.Errorf("layer 1 (θ): no chip to resolve θ for")
 	}
-	point := coefficient.Point{Hardware: target.Chip.Name, HostCPU: target.Chip.HostCPU}
+	point := coefficient.Point{Hardware: target.Chip.Name, HostCPU: target.Chip.HostCPU, EngineBuild: target.Build}
 	if target.Fabric != nil {
 		point.Fabric = target.Fabric.Name
 	}
@@ -373,6 +381,10 @@ func Resolve(sets []*coefficient.Set, target Target) (*Theta, error) {
 	th := &Theta{}
 	for _, t := range Terms() {
 		if len(match[t]) == 0 {
+			if t == LaunchShare && target.Build != "" {
+				problems = append(problems, fmt.Sprintf("no entry for %s on %s under the engine build %s", t.Name(), target, target.Build))
+				continue
+			}
 			if t.Optional() || (t.Scope() == ScopeFabric && target.Fabric == nil) {
 				continue
 			}
@@ -392,8 +404,11 @@ func Resolve(sets []*coefficient.Set, target Target) (*Theta, error) {
 			th.trust[t] = kernel.Trust{Rank: r, Method: string(c.Entry.Method), Entry: c.Entry.Name}
 		}
 	}
-	if target.LaunchShare > 0 {
-		th.v[TLaunch] *= target.LaunchShare
+	if th.has.Has(LaunchShare) {
+		th.v[TLaunch] *= th.v[LaunchShare]
+		if th.trust[LaunchShare].Rank > th.trust[TLaunch].Rank {
+			th.trust[TLaunch] = th.trust[LaunchShare]
+		}
 	}
 	if len(problems) > 0 {
 		sort.Strings(problems)
@@ -410,6 +425,9 @@ func scopeProblem(t Term, s coefficient.Scope) string {
 	if len(s.Hardware) == 0 {
 		return "states no hardware"
 	}
+	if len(s.EngineBuild) > 0 && t.Scope() != ScopeEngineBuild {
+		return "only " + LaunchShare.Name() + " is scoped by engine build; the entry states " + s.Describe()
+	}
 	switch t.Scope() {
 	case ScopeFabric:
 		if len(s.Fabric) == 0 {
@@ -418,6 +436,10 @@ func scopeProblem(t Term, s coefficient.Scope) string {
 	case ScopeHostCPU:
 		if len(s.HostCPU) == 0 {
 			return "a host term states no host_cpu"
+		}
+	case ScopeEngineBuild:
+		if len(s.EngineBuild) == 0 {
+			return "an engine build term states no engine_build"
 		}
 	}
 	return ""

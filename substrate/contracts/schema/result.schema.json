@@ -114,6 +114,12 @@
     "coefficient.Scope": {
       "additionalProperties": false,
       "properties": {
+        "engine_build": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "ep": {
           "items": {
             "type": "integer"

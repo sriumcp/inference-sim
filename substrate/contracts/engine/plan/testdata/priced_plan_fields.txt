@@ -196,4 +196,4 @@ HostActions.Admission # kernelmodel: TestEachAdmissionCountMovesTheLayeredAdmiss
 DraftPolicy.HostAwaitsVerify # kernelmodel: TestAHostThatAwaitsTheVerifyDelaysTheNextStep
 DraftPolicy.FirstPassUncaptured # kernelmodel: TestAHostThatAwaitsTheVerifyDelaysTheNextStep
 DraftPolicy.SettlesOnDevice # kernelmodel: TestSettlingAVerifyIsChargedToTheStepsThatVerify
-HostPlan.LaunchShare # kernelmodel: TestTheStepFollowsTheLaunchTimeOfTheEngineBuild
+HostPlan.Build # kernelmodel: TestTheStepFollowsTheLaunchTimeOfTheEngineBuild

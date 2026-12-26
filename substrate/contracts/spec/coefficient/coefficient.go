@@ -335,6 +335,11 @@ type Scope struct {
 	// that scales with the prompt's tokens moves with the tokenizer's code and vocabulary, not with the
 	// model's name. A point whose model pins no tokenizer is outside a tokenizer-scoped entry.
 	Tokenizer []string `yaml:"tokenizer,omitempty"`
+	// EngineBuild lists the engine builds the value holds under, by the name the engine states
+	// (plan.HostPlan.Build): a release ships its own CUDA runtime and framework, which move a cost that
+	// neither the chip nor the engine's own code decides. Matched without regard to case. A point whose
+	// engine names no build is outside a build-scoped entry.
+	EngineBuild []string `yaml:"engine_build,omitempty"`
 }
 
 // UnmarshalYAML rejects unknown scope keys before decoding. The typed fields alone would
@@ -359,7 +364,7 @@ func (s *Scope) UnmarshalYAML(node *yaml.Node) error {
 func (s Scope) Empty() bool {
 	return len(s.Hardware) == 0 && len(s.Model) == 0 && len(s.TP) == 0 &&
 		len(s.EP) == 0 && len(s.NodesSpanned) == 0 && len(s.Fabric) == 0 && len(s.HostCPU) == 0 &&
-		len(s.Tokenizer) == 0
+		len(s.Tokenizer) == 0 && len(s.EngineBuild) == 0
 }
 
 // Key returns a canonical string identifying this scope, for use as a map key.
@@ -405,6 +410,7 @@ func (s Scope) Key() string {
 	writeStrings("fabric", s.Fabric)
 	writeStrings("host_cpu", s.HostCPU)
 	writeStrings("tokenizer", s.Tokenizer)
+	writeStrings("engine_build", s.EngineBuild)
 	return b.String()
 }
 

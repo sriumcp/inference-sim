@@ -96,9 +96,6 @@ type Release struct {
 	// AllReduceBuild names the custom all-reduce of a release that runs another than the pin's (kernels/dispatch
 	// customAR): the wheel's to v0.5.11, then the JIT one with the thresholds of v0.5.12 and of v0.5.16.
 	AllReduceBuild string
-	// LaunchShare is the time the device takes to start one launch under the release's image, as a share of the kernel
-	// timings' (plan.HostPlan.LaunchShare). It is fitted, not read from source (changes).
-	LaunchShare float64
 	// LengthsOnGPU are the attention backends that take a step's sequence lengths from the GPU, by the names of
 	// attention_backend. For any other, the overlap scheduler of a speculating server copies the lengths to the host before
 	// it prepares a step, and so waits until the last verify has published them (decide_needs_cpu_seq_lens and
@@ -130,23 +127,17 @@ type change struct {
 // changes is every difference between the releases, one line for each span of them; Release's fields say what each is and
 // where it was read. A repair that goes with a release is added here and nowhere else.
 //
-// LaunchShare is the one that is not read from source. The kernel timings were taken on images of CUDA 13.0 and PyTorch 2.11,
-// and the images to v0.5.10 hold CUDA 12.9 and PyTorch 2.9. A SMALL REFIT: one number for each of four groups of releases,
-// the median that closes the time per token of 161 light runs of Qwen3.5 (at most 8 clients, no speculation); DeepSeek-R1's
-// and GLM-5's runs took no part (e2e/PREREG4.md, amendment ZZ).
-//
 // LengthsOnGPU is the backend classes of layers/attention/ that state needs_cpu_seq_lens = False; before v0.5.13 the
 // scheduler waits whatever the backend (AwaitsVerify). The all-reduce is dispatch_custom_allreduce's choice
 // (distributed/device_communicators/custom_all_reduce.py; v0.5.12 turns SGLANG_OPT_USE_CUSTOM_ALL_REDUCE_V2 on).
 var changes = []change{
 	{"", "v0.5.9", func(r *Release) { r.SplitDeltaNet, r.IndexedStateCommit, r.NoGemmaFusion = true, true, true }},
-	{"", "v0.5.10", func(r *Release) { r.LaunchShare = 1.27 }},
 	{"v0.5.10", "v0.5.12", func(r *Release) { r.NoWholeGLMPrefill = true }},
 	{"", "v0.5.11", func(r *Release) {
 		r.WideDeepGEMM, r.SplitIndexScale, r.TritonDraftExperts, r.CutlassFP4Linears = true, true, true, true
 		r.AllReduceBuild = AllReduceWheel
 	}},
-	{"v0.5.11", "v0.5.13", func(r *Release) { r.PadsAllHeads, r.LaunchShare = true, 1 }},
+	{"v0.5.11", "v0.5.13", func(r *Release) { r.PadsAllHeads = true }},
 	{"", "v0.5.12", func(r *Release) {
 		r.SerialDraftWorker, r.AwaitsVerify, r.NoBlackwellFlashInferVerify = true, true, true
 		r.LengthsOnGPU = nil
@@ -156,7 +147,6 @@ var changes = []change{
 	{"v0.5.13", "v0.5.13", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla"} }},
 	{"", "v0.5.14", func(r *Release) { r.SplitQueryKeyNorm, r.OneCTATopK = true, true }},
 	{"v0.5.14", "v0.5.14", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla", "trtllm_mha"} }},
-	{"v0.5.14", "v0.5.15", func(r *Release) { r.LaunchShare = 0.89 }},
 	{"", "v0.5.15", func(r *Release) { r.NoFlashInferPrefill = true }},
 	{"v0.5.15", "v0.5.15", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla", "trtllm_mha", "dsa"} }},
 	{"v0.5.16", "v0.5.22", func(r *Release) { r.AllReduceBuild = AllReduceV16 }},
@@ -171,7 +161,6 @@ var changes = []change{
 // pin is the pinned release.
 func pin() Release {
 	return Release{
-		LaunchShare:  0.68,
 		LengthsOnGPU: []string{"triton", "trtllm_mla", "trtllm_mha", "dsa", "cutedsl_mla", "flashmla", "fa3", "fa4", "hpc_ops", "dsv4"},
 	}
 }

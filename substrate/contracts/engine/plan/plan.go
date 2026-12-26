@@ -787,9 +787,9 @@ type HostPlan struct {
 	// its work to finish before it returns, so the host cannot run ahead of the device and each
 	// launch pays a synchronisation round trip the asynchronous run hides.
 	BlockingLaunch bool
-	// LaunchShare is how long the device's front end takes to start one launch under the engine build's runtime (its CUDA
-	// and PyTorch), as a share of the cost model's own launch time. 0 means not stated, and is 1.
-	LaunchShare float64
+	// Build names the engine build that runs, for a cost that its image's CUDA runtime and framework move and its
+	// source does not show (coefficient.Scope.EngineBuild). Empty means not stated: no such cost is priced.
+	Build string
 	// Admission is the shape of the queue a request waits in before the engine admits it: the
 	// host work of tokenizing it, which only so many requests do at once. The engine states it
 	// from its own settings; what a request asks of it is the cost model's answer

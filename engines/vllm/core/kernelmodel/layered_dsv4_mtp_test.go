@@ -315,19 +315,24 @@ func TestSettlingAVerifyIsChargedToTheStepsThatVerify(t *testing.T) {
 	}
 }
 
-// GIVEN an engine build whose runtime starts a launch in a share of the timed launches' time WHEN a decode step is priced
-// THEN the step is cheaper the smaller the share, in proportion to it, and a share of 1 is what a plan that states none gets.
+// GIVEN engine builds the registry states a launch share for (1.27, 1 and 0.68 of the timed launches' time) WHEN a decode step
+// is priced THEN the step is cheaper the smaller the share, in proportion to it, a plan that names no build launches as the
+// kernels were timed, and a build the registry does not state is refused by name.
 func TestTheStepFollowsTheLaunchTimeOfTheEngineBuild(t *testing.T) {
 	m := openDSV4(t, dsv4ScenarioDoc)
-	price := func(share float64) float64 {
+	under := func(build string) *plan.PoolPlan {
 		low := m.Lowered()
 		p := clonePlan(&low.Plan)
-		p.Host.LaunchShare = share
-		return corePrice(t, m, p, uniformDecodes(8, 4000))
+		p.Host.Build = build
+		return p
 	}
-	base, half, tenth := price(0), price(0.5), price(0.1)
-	if base != price(1) || half >= base || math.Abs((base-tenth)/(base-half)-1.8) > 0.01 {
-		t.Errorf("a decode step takes %g s, %g at half the launch time, %g at a tenth, %g at 1", base, half, tenth, price(1))
+	price := func(build string) float64 { return corePrice(t, m, under(build), uniformDecodes(8, 4000)) }
+	slow, timed, fast := price("sglang-v0.5.10"), price("sglang-v0.5.12"), price("sglang-v0.5.18")
+	if price("") != timed || slow <= timed || fast >= timed || math.Abs((slow-timed)/(timed-fast)-0.27/0.32) > 0.01 {
+		t.Errorf("a decode step takes %g s under no named build, %g at 1.27 of the launch time, %g at 1, %g at 0.68", price(""), slow, timed, fast)
+	}
+	if _, err := m.layered.core(under("sglang-v9")); err == nil || !strings.Contains(err.Error(), "sglang-v9") {
+		t.Errorf("a build with no launch share: %v, want a refusal that names it", err)
 	}
 }
 

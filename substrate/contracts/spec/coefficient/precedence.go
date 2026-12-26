@@ -23,6 +23,8 @@ type Point struct {
 	// Tokenizer is the SHA-256 of the model's tokenizer file as its catalog entry pins it, or "" when
 	// the entry pins none.
 	Tokenizer string
+	// EngineBuild is the build the engine names, or "" when it names none.
+	EngineBuild string
 	// SameCheckpoint are the other catalog names of the model's checkpoint: entries whose graph is
 	// the model's in every field but the name. A model-scoped entry names a checkpoint by one of its
 	// catalog names, and covers the checkpoint under any of them (design §9).
@@ -59,6 +61,9 @@ func (s Scope) Admits(p Point) bool {
 	if len(s.Tokenizer) > 0 && (p.Tokenizer == "" || !containsFold(s.Tokenizer, p.Tokenizer)) {
 		return false
 	}
+	if len(s.EngineBuild) > 0 && (p.EngineBuild == "" || !containsFold(s.EngineBuild, p.EngineBuild)) {
+		return false
+	}
 	return true
 }
 
@@ -76,10 +81,10 @@ func (s Scope) Admits(p Point) bool {
 // The model comes first, as the cost model's lookup has always had it: a value fitted on one
 // model is a narrower claim than a part-wide one, whichever part it names. The tokenizer is next:
 // a value that holds for one tokenizer is narrower than one for every model. Then the chip, the
-// layout widths (tp, ep), the nodes spanned, the fabric, and last the host CPU, which narrows a
+// layout widths (tp, ep), the nodes spanned, the fabric, the engine build, and last the host CPU, which narrows a
 // value the GPU-side dimensions have already placed. Two entries equal on every dimension are
 // not ordered either.
-var PrecedenceOrder = []string{"model", "tokenizer", "hardware", "tp", "ep", "nodes_spanned", "fabric", "host_cpu"}
+var PrecedenceOrder = []string{"model", "tokenizer", "hardware", "tp", "ep", "nodes_spanned", "fabric", "engine_build", "host_cpu"}
 
 // ComparePrecedence orders two scopes by PrecedenceOrder. It returns -1 when a is chosen
 // over b, +1 when b is chosen over a, and ordered=false when the order does not choose.
@@ -103,6 +108,8 @@ func ComparePrecedence(a, b Scope) (cmp int, ordered bool) {
 			sa, sb = a.Fabric, b.Fabric
 		case "host_cpu":
 			sa, sb = a.HostCPU, b.HostCPU
+		case "engine_build":
+			sa, sb = a.EngineBuild, b.EngineBuild
 		}
 		switch {
 		case len(sa) == 0 && len(sb) == 0:
