@@ -200,3 +200,26 @@ func TestTheBusiestExpertRankReachesTheLayeredCore(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN MiniMax-M2.5 at TP 8 with its experts sliced by tensor parallelism, whose shard no longer
+// fills the FP8 scale blocks (not lowered) WHEN its pool is opened THEN it is refused there,
+// naming the experts, not at the run's first step; on the standard core it opens.
+func TestADeploymentWhoseStepsCannotBePricedIsRefusedAtOpen(t *testing.T) {
+	doc := strings.NewReplacer("TP", "8", "enable_expert_parallel: true", "enable_expert_parallel: false").Replace(minimaxEPScenarioDoc)
+	open := func(doc string) error {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "s.yaml"), []byte(doc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		r := DefaultRepos()
+		r.Scenarios = dir
+		_, err := Open("s.yaml", r)
+		return err
+	}
+	if err := open(doc); err == nil || !strings.Contains(err.Error(), "experts entry") {
+		t.Errorf("got %v, want a refusal naming the experts entry", err)
+	}
+	if err := open(strings.Replace(doc, "core: layered", "core: standard", 1)); err != nil {
+		t.Errorf("the standard core refuses it: %v", err)
+	}
+}

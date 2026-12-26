@@ -8,6 +8,7 @@ package cache
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -225,12 +226,9 @@ func (k Key) matchAt(other Key, offset, page int) int {
 	}
 	raw0, raw1 := k.Tokens, other.Tokens
 	n := min(len(raw0), len(raw1)-offset)
-	matched := n
-	for i := 0; i < n; i++ {
-		if raw0[i] != raw1[offset+i] {
-			matched = i
-			break
-		}
+	matched := 0
+	if n > 0 {
+		matched = commonPrefix(raw0[:n], raw1[offset:offset+n])
 	}
 	if k.Bigram {
 		m := max(0, min(matched-1, k.Len(), other.Len()-offset))
@@ -241,6 +239,21 @@ func (k Key) matchAt(other Key, offset, page int) int {
 	}
 	matched = min(matched, k.Len(), other.Len()-offset)
 	return matched / page * page
+}
+
+// commonPrefix is how many leading tokens a and b, of one length, share. Whole blocks are compared
+// at once: the prompts of a conversation agree over tens of thousands of tokens.
+func commonPrefix(a, b []int64) int {
+	const block = 64
+	i := 0
+	for ; i+block <= len(a); i += block {
+		if [block]int64(a[i:i+block]) != [block]int64(b[i:i+block]) {
+			break
+		}
+	}
+	for ; i < len(a) && a[i] == b[i]; i++ {
+	}
+	return i
 }
 
 // --- matching ---
@@ -363,6 +376,13 @@ func (t *treeCore) emptyMatch() MatchResult {
 
 // CollectFullDeviceIndices is collect_full_device_indices (:1078-1094).
 func (t *treeCore) CollectFullDeviceIndices(from, until NodeID) []int64 {
+	out, _ := t.DeviceIndicesFrom(from, until, 0)
+	return out
+}
+
+// DeviceIndicesFrom is collect_full_device_indices past its first skip slots, and the whole's
+// length: only the nodes the suffix reaches are copied.
+func (t *treeCore) DeviceIndicesFrom(from, until NodeID, skip int) ([]int64, int) {
 	stop := t.node(until)
 	var chunks [][]int64
 	total := 0
@@ -373,11 +393,17 @@ func (t *treeCore) CollectFullDeviceIndices(from, until NodeID) []int64 {
 		chunks = append(chunks, n.value)
 		total += len(n.value)
 	}
-	out := make([]int64, 0, total)
-	for i := len(chunks) - 1; i >= 0; i-- {
-		out = append(out, chunks[i]...)
+	out := make([]int64, max(0, total-skip))
+	end := len(out)
+	for _, c := range chunks {
+		if end == 0 {
+			break
+		}
+		c = c[max(0, len(c)-end):]
+		end -= len(c)
+		copy(out[end:], c)
 	}
-	return out
+	return out, total
 }
 
 // splitNode is _split_node (:1467-1530): child's first splitLen units become a new parent. When
@@ -611,7 +637,10 @@ func (t *treeCore) incHitCount(n *node) bool {
 func (t *treeCore) addNewNode(parent *node, key Key, value []int64, priority int, sessionID *string) *node {
 	n := t.newNode(priority)
 	n.parent = parent
+	// The node owns its tokens, as it owns its slots: a slice of the request's would keep the
+	// whole prompt alive for as long as the node lives.
 	n.key = key
+	n.key.Tokens = slices.Clone(key.Tokens)
 	n.value = append([]int64{}, value...)
 	parent.setChild(key.childKey(0, t.pageSize), n)
 	t.evictable += len(n.value)

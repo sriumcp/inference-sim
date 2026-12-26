@@ -66,6 +66,7 @@ func (h *lazyHeap) Push(x any)        { *h = append(*h, x.(lazyEvent)) }
 func (h *lazyHeap) Pop() any {
 	old := *h
 	x := old[len(old)-1]
+	old[len(old)-1] = lazyEvent{} // or the array keeps the request alive
 	*h = old[:len(old)-1]
 	return x
 }

@@ -39,6 +39,7 @@ package layered
 import (
 	"fmt"
 	"math"
+	"runtime"
 	"slices"
 	"time"
 
@@ -576,6 +577,37 @@ type slot struct {
 
 // Clone is a core sharing c's plan, θ, layers and memo tables, with its own scratch.
 func (c *Core) Clone() *Core { return &Core{shared: c.shared} }
+
+// Probe prices one short prompt and one decode step on a clone and returns what a layer cannot
+// answer about them. The layers are asked for a price only when a step needs it, so a plan New
+// accepts can still hold a layer nothing prices; an engine asks here as it opens the core, and so
+// refuses the deployment at its start, naming the layer, where the run's first step would panic.
+// It changes no price: c's own state is untouched and the memo tables hold what a step would
+// compute. decodeThreshold is the engine's Batch.DecodeThreshold.
+func (c *Core) Probe(decodeThreshold int) (err error) {
+	defer func() {
+		p := recover()
+		if p == nil {
+			return
+		}
+		e, ok := p.(error)
+		if _, bug := p.(runtime.Error); bug || !ok {
+			panic(p)
+		}
+		err = fmt.Errorf("the layered core cannot price this deployment's steps: %w", e)
+	}()
+	probe := c.Clone()
+	for _, r := range [...]kernel.ReqShape{
+		{Scheduled: probeTokens, PromptLen: probeTokens},
+		{Scheduled: 1, Computed: probeTokens, PromptLen: probeTokens},
+	} {
+		probe.StepTime(kernel.Batch{Reqs: []kernel.ReqShape{r}, DecodeThreshold: decodeThreshold})
+	}
+	return nil
+}
+
+// probeTokens is the length of the prompt Probe prices: short enough for every engine's step.
+const probeTokens = 32
 
 // DecodeBounds are the bounds the operators' context problems sum over decoders
 // (kernel.DecodeTotaler): a caller states steady decoders as totals against them.

@@ -221,7 +221,31 @@ type Req struct {
 	// MambaBranchingSeqlen is req.mamba_branching_seqlen: the length at which the tree branches, where a
 	// hybrid model's state is published (schedule_batch.py@c4af57ff).
 	MambaBranchingSeqlen *int
+	// tokens is the prompt in the array Tokens built, the output behind it in the same array.
+	tokens []int64
 }
+
+// Tokens is the prompt then the output, in one array the request keeps them in: OriginInputIDs and
+// OutputIDs are views of it, so the output grows in place and a long prompt is copied once, not
+// each time the cache reads the request. The caller must not write into it. A token already
+// written is never changed, so what was returned earlier stays right as the output grows.
+func (r *Req) Tokens() []int64 {
+	p, n := len(r.OriginInputIDs), len(r.OriginInputIDs)+len(r.OutputIDs)
+	if n == p {
+		return r.OriginInputIDs[:p:p]
+	}
+	if len(r.tokens) != p || cap(r.tokens) < n || &r.tokens[:n][p] != &r.OutputIDs[0] || (p > 0 && &r.tokens[0] != &r.OriginInputIDs[0]) {
+		// Room for the output to double, and for a short one to grow.
+		t := make([]int64, n, n+max(n-p, minOutputRoom))
+		copy(t, r.OriginInputIDs)
+		copy(t[p:], r.OutputIDs)
+		r.tokens, r.OriginInputIDs, r.OutputIDs = t[:p], t[:p:p], t[p:]
+	}
+	return r.tokens[:n:n]
+}
+
+// minOutputRoom is the least room Tokens leaves for more output.
+const minOutputRoom = 64
 
 // PrefixCache is BasePrefixCache (base_prefix_cache.py:390-741@297e54fd): what the scheduler
 // calls on its tree cache. The lengths are tokens.
@@ -373,6 +397,9 @@ type TreeCore interface {
 	MatchPrefix(p MatchPrefixParams) MatchResult
 	SupportsFastMatchPrefix() bool
 	CollectFullDeviceIndices(from, until NodeID) []int64
+	// DeviceIndicesFrom is CollectFullDeviceIndices past its first skip slots, and the length of
+	// the whole: what a request that already holds the first skip slots reads.
+	DeviceIndicesFrom(from, until NodeID, skip int) ([]int64, int)
 	BeginInsert(p InsertParams) InsertStep
 	ResumeInsert() InsertStep
 	HasOngoingInsert() bool

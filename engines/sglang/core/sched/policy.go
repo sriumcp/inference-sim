@@ -307,9 +307,8 @@ func sortByRoutingKey(queue []*Req, running *Batch) {
 	})
 }
 
-func (r *Req) allIDs() []int64 {
-	return append(append([]int64{}, r.C.OriginInputIDs...), r.C.OutputIDs...)
-}
+// allIDs is the prompt then the output. The caller must not write into it.
+func (r *Req) allIDs() []int64 { return r.C.Tokens() }
 
 // lpmKey is _sort_by_longest_prefix's key (:441-451): the longest match first, a request
 // deprioritized by the in-batch prefix check last.
