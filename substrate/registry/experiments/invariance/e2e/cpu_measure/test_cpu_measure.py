@@ -240,14 +240,16 @@ def test_sampled_drafts_are_accepted_at_the_overlap_of_the_two_distributions():
 EXPERTS, PICKED = 32, 4
 
 
-def expert_model(folder, seed=0):
-    """transformers' DeepSeek-V3 with random weights, uneven routers and a draft layer, stored under the published names."""
-    from transformers import DeepseekV3Config, DeepseekV3ForCausalLM
+def expert_model(folder, seed=0, indexed=False):
+    """transformers' DeepSeek-V3 with random weights, uneven routers and a draft layer, stored under the published names. indexed: GLM-5,
+    the same with an index in its attention."""
+    from transformers import DeepseekV3Config, DeepseekV3ForCausalLM, GlmMoeDsaConfig, GlmMoeDsaForCausalLM
     torch.manual_seed(seed)
-    c = DeepseekV3Config(vocab_size=128, hidden_size=32, intermediate_size=64, moe_intermediate_size=16, num_hidden_layers=4, num_attention_heads=4, num_key_value_heads=4,
+    c = (GlmMoeDsaConfig if indexed else DeepseekV3Config)(vocab_size=128, hidden_size=32, intermediate_size=64, moe_intermediate_size=16, num_hidden_layers=4, num_attention_heads=4, num_key_value_heads=4,
                          n_shared_experts=1, n_routed_experts=EXPERTS, num_experts_per_tok=PICKED, first_k_dense_replace=1, n_group=1, topk_group=1, kv_lora_rank=8,
-                         q_lora_rank=16, qk_rope_head_dim=8, v_head_dim=8, qk_nope_head_dim=8, max_position_embeddings=128, attn_implementation='sdpa')
-    model = DeepseekV3ForCausalLM(c).eval()
+                         q_lora_rank=16, qk_rope_head_dim=8, v_head_dim=8, qk_nope_head_dim=8, max_position_embeddings=128, attn_implementation='sdpa',
+                         **dict(index_topk=64, index_n_heads=2, index_head_dim=8) if indexed else {})
+    model = (GlmMoeDsaForCausalLM if indexed else DeepseekV3ForCausalLM)(c).eval()
     for i, layer in enumerate(model.model.layers):
         if i:
             layer.mlp.gate.weight.normal_(0, .3)
@@ -259,8 +261,13 @@ def expert_model(folder, seed=0):
     draft = {'model.layers.4.' + k[len(last):]: v.clone() for k, v in tensors.items() if k.startswith(last)}
     draft |= {f'model.layers.4.{n}.weight': torch.ones(32) for n in ('enorm', 'hnorm', 'shared_head.norm')}
     draft['model.layers.4.eh_proj.weight'] = torch.randn(32, 64)
-    config = c.to_dict() | dict(model_type='deepseek_v3')
+    config = c.to_dict() | dict(model_type='glm_moe_dsa' if indexed else 'deepseek_v3')
     return write_model(folder, tensors | draft, config), model
+
+
+@pytest.fixture(autouse=True)
+def draft_layer_runs_on_part_of_the_texts(monkeypatch):
+    monkeypatch.setattr(expert_use.Pass, 'drafts_at_once', 4)
 
 
 def texts(n=6, length=48, seed=2):
@@ -353,9 +360,10 @@ def test_a_stopped_run_resumes_to_the_same_result(tmp_path):
     assert layers == [3, 4] and got == want
 
 
-def test_every_start_at_once_equals_one_start_alone(tmp_path):
+@pytest.mark.parametrize('indexed', [False, True])
+def test_every_start_at_once_equals_one_start_alone(tmp_path, indexed):
     """The draft from start s must not notice the rest of the text: cutting the text after what it reads changes nothing."""
-    folder, _ = expert_model(tmp_path)
+    folder, _ = expert_model(tmp_path, indexed=indexed)
     ids = texts(2, 24)
 
     def drafts(ids, depth):

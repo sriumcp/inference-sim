@@ -5,10 +5,6 @@ beam-1.0-501b-a23b: accept rate with beam-1.0-501b-a23b-dflash2 is not measured,
 beam-1.0-501b-a23b-fp8: expert use is not measured, so every expert is taken as equally likely
 beam-1.0-501b-a23b-fp8: accept rate with beam-1.0-501b-a23b-dflash2 is not measured, so a run borrows one and records it, or states its own
 beam-1.0-501b-a23b-nvfp4: expert use is not measured, so every expert is taken as equally likely
-deepseek-r1-0528: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
-deepseek-r1-0528-fp4: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
-deepseek-r1-0528-fp4-v2: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
-deepseek-r1-0528-nvfp4-v2: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
 deepseek-v2-lite: expert use is not measured, so every expert is taken as equally likely
 deepseek-v3: expert use is not measured, so every expert is taken as equally likely
 deepseek-v3: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
@@ -23,8 +19,6 @@ gemma-4-26b-a4b-it: expert use is not measured, so every expert is taken as equa
 gemma-4-26b-a4b-it-fp8-dynamic: expert use is not measured, so every expert is taken as equally likely
 glm-4.6: expert use is not measured, so every expert is taken as equally likely
 glm-4.6: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
-glm-5: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
-glm-5-nvfp4: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
 glm-5.1-fp8: expert use is not measured, so every expert is taken as equally likely
 glm-5.1-fp8: accept rate with its own draft layer is not measured, so a run borrows one and records it, or states its own
 glm-5.1-nvfp4: expert use is not measured, so every expert is taken as equally likely

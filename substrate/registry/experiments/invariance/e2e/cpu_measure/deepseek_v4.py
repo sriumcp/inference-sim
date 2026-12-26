@@ -181,24 +181,19 @@ class Pass(expert_use.Pass):
     def final_state(self):
         return self.joined(self.state, self.source.get(['hc_head_fn', 'hc_head_scale', 'hc_head_base', 'norm.weight']))
 
-    drafts_at_once = 14  # texts
-
-    def draft_steps_of(self, texts):
-        """draft_steps for some of the texts. The streams of the others wait on disk."""
+    def keep_only(self, texts):
+        """The draft layer reads all streams, so those of the other texts wait on disk."""
         path = self.source.folder + '/streams.pt'
         if texts.start == 0:
             torch.save(self.state, path)
         self.state = torch.load(path, mmap=True)[texts].clone()
-        self.texts = self.rows = len(self.state)
-        self.picks = np.full((self.config.num_hidden_layers + 1, self.rows, *self.picks.shape[2:]), -1, np.int16)
-        return self.draft_steps(None)
 
     def draft_steps(self, final):
         """As in the parent. The draft layer reads all streams, before they are joined (vLLM c1d9eef4: deepseek_v4/nvidia/mtp.py)."""
         assert self.shares == [None], 'the accept rate needs every expert'
         c, prefix = self.config, 'mtp.0.'
         w, table = self.read(prefix), self.embedding()
-        self.on_disk, self.at_once = self.source.folder + '/draft_experts', 8
+        self.on_disk = self.source.folder + '/draft_experts'
         x, pasts, self.state = self.state, {}, None  # the streams of all texts take gigabytes: one copy, changed in place, a text at a time
         for one in x:
             one.copy_(torch.cat([torch.zeros_like(one[:1]), one[:-1]]))

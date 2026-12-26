@@ -8,12 +8,15 @@ The same pass can run the model's built-in draft layer on the last layer's state
 the price of one more layer. It then uses every expert, because leaving some out makes the accept rate too low."""
 import concurrent.futures as cf
 import ctypes
+import contextlib
 import importlib
 import json
 import os
 import re
 import types
 from math import lgamma
+import unittest.mock
+import zlib
 
 import numpy as np
 import torch
@@ -65,7 +68,7 @@ def keep_heaviest(picked, weight, experts, share):
 
 class Pass:
     """One pass over the layers. shares: one track per entry, None for all experts; tracks run side by side on shared downloads."""
-    at_once = IN_MEMORY  # experts held at once
+    at_once, drafts_at_once = IN_MEMORY, 10  # experts held at once, texts in one run of the draft layer
 
     def __init__(self, source, ids, shares, half_precision=True, keep_states=()):
         """keep_states: layers whose incoming state is kept, for a drafter that reads inner states."""
@@ -216,7 +219,7 @@ class Pass:
         linear = getattr(layer, 'block_type', '') == 'linear_attention'
         mixer = layer.linear_attn if hasattr(layer, 'linear_attn') and linear else layer.self_attn
         chunk = dict(chunk_size=8) if linear and 'chunk_size' in mixer.forward.__code__.co_varnames else {}
-        mixer.forward = few_at_a_time(mixer.forward, self.rows, 4 if linear else 8, chunk)
+        mixer.forward = few_at_a_time(mixer.forward, self.rows, 4 if linear else max(1, 512 // self.config.num_attention_heads), chunk)
         extra = dict(prev_topk_indices=self.previous) if 'prev_topk_indices' in layer.forward.__code__.co_varnames else {}
         indexed = self.index_mask is not None and c.layer_types[kind] == 'indexed_attention'
         mask = None if linear else self.index_mask if indexed else self.mask
@@ -267,6 +270,19 @@ class Pass:
         name = next((k for k in self.source.where if k.endswith('lm_head.weight')), self.prefix + 'embed_tokens.weight')
         return self.source.get([name])[name].bfloat16()
 
+    def draft_steps_of(self, texts, final):
+        """draft_steps for some of the texts, in the order of the texts. What the others need waits on disk or is not made yet."""
+        self.keep_only(texts)
+        self.texts = self.rows = len(self.state)
+        self.picks = np.full((len(self.picks), self.rows, *self.picks.shape[2:]), -1, np.int16)
+        self.at_once = 8
+        return self.draft_steps(final[texts])
+
+    def keep_only(self, texts):
+        self.state = torch.zeros(len(range(self.ids.shape[0])[texts]), *self.state.shape[1:2], 1)  # only its shape is read from here on
+        if self.positions.dim() == 2:
+            self.positions = self.positions[:1].expand(len(self.state), -1)  # the same for every text
+
     def draft_steps(self, final):
         """step(tokens, depth) for draft_curve.replay, with the model's built-in draft layer. At depth 1 the layer reads a token and the
         model's state before it; at depth d, the d-1 further tokens and its own last output (vLLM c1d9eef4: deepseek_mtp.py, qwen3_5_mtp.py)."""
@@ -282,9 +298,10 @@ class Pass:
         table = self.embedding()
         project = dense(self.source.get([k for k in self.source.where if k.startswith(join + '.')]), join).T
         module = importlib.import_module(type(layer).__module__)
-        layer.self_attn.forward = by_parts(layer.self_attn.forward, self.rows)
+        layer.self_attn.forward = by_parts(layer.self_attn.forward, self.rows, max(1, 128 // c.num_attention_heads))
         before = torch.cat([torch.zeros_like(final[:, :1]), final[:, :-1]], 1)
         memory = dict(state=before)
+        mask_of = lambda depth: torch.zeros(self.length, self.length * depth).masked_fill(~depth_mask(self.length, depth), float('-inf'))[None, None]
         indexed = hasattr(getattr(layer, 'self_attn', None), 'indexer')
 
         def step(tokens, depth):
@@ -293,13 +310,13 @@ class Pass:
                 token[:, 0] = 0
             x = torch.cat([self.norm(token, embed_norm + '.weight'), self.norm(memory['state'], state_norm + '.weight')], -1) @ project
             positions = self.positions + depth - 1
-            mask = torch.zeros(self.length, self.length * depth).masked_fill(~depth_mask(self.length, depth), float('-inf'))[None, None]
+            mask = mask_of(depth)
             if indexed:  # these texts are shorter than the number of tokens the index keeps, so attention sees them all
                 assert self.length + depth <= c.index_topk
                 layer.self_attn.indexer = NoIndex()
-                module.build_attention_mask_from_topk = lambda *_, **__: mask
             rotary = self.make_rotary(self.state, positions[None].expand(3, -1, -1) if self.multimodal else positions)
-            with torch.autocast('cpu', torch.bfloat16, enabled=self.half_precision):
+            masks = dict(build_attention_mask_from_topk=lambda *_, kv_length, **__: mask_of(kv_length // self.length)) if indexed else {}  # for earlier steps too
+            with unittest.mock.patch.multiple(module, **masks) if masks else contextlib.nullcontext(), torch.autocast('cpu', torch.bfloat16, enabled=self.half_precision):
                 out = layer(x, position_embeddings=rotary, attention_mask=mask, position_ids=positions, cache=DynamicCache())
             out = self.norm((out[0] if isinstance(out, tuple) else out).float(), last_norm + '.weight')
             memory['state'] = out
@@ -326,6 +343,20 @@ def few_at_a_time(attention, texts, size, fixed):
     return forward
 
 
+def attention_products(needed, queries=128):
+    """The product of a draft step with the keys of all steps, for a few queries at a time; or no product at all."""
+    whole = torch.nn.functional.scaled_dot_product_attention
+
+    def some(q, k, v, attn_mask=None, **rest):
+        if not needed:
+            return q.new_zeros(*q.shape[:-1], v.shape[-1])
+        if attn_mask is None:
+            return whole(q, k, v, **rest)
+        rows = torch.arange(q.shape[-2]).split(queries)
+        return torch.cat([whole(q[..., r, :], k, v, attn_mask=attn_mask[..., r, :], **rest) for r in rows], -2)
+    return unittest.mock.patch.object(torch.nn.functional, 'scaled_dot_product_attention', some)
+
+
 def by_parts(attention, texts, size=4):
     """A draft step attends to every step before it. The keys of all steps, heads and texts do not fit in memory, so only the inputs of the
     earlier steps are kept, and the keys are made again for a few texts at a time."""
@@ -336,9 +367,12 @@ def by_parts(attention, texts, size=4):
         out = []
         for i in range(0, texts, size):
             cache = DynamicCache()
-            for hidden, k in steps:
-                last = attention(hidden_states=hidden[i:i + size], **{n: part(v, i, size, texts, cache) for n, v in k.items()})
+            for n_step, (hidden, k) in enumerate(steps, 1):
+                with attention_products(needed=n_step == len(steps)):  # an earlier step runs again for its keys alone
+                    last = attention(hidden_states=hidden[i:i + size], **{n: part(v, i, size, texts, cache) for n, v in k.items()})
             out.append(last[0] if isinstance(last, tuple) else last)
+            del cache
+            release_memory()  # the keys of all steps for these texts
         return (torch.cat(out), *[None] * (len(last) - 1)) if isinstance(last, tuple) else torch.cat(out)
     return forward
 
@@ -429,18 +463,26 @@ def measure(source, ids, start, accept_rate=False, shares=None, half_precision=T
         def separate(name):  # read only now: its score table is as large as the model's
             d, states = eagle3.Drafter(drafters[name]), [torch.load(z) if isinstance(z, str) else z for z in (run.kept[i] for i in reads[name])]
             table = eagle3.own_table(d, ids) or run.embedding()
-            return in_parts(5, lambda t: eagle3.steps(d, table, [z[t] for z in states]), d.unembed)
+            return in_parts(name, 5, lambda t: eagle3.steps(d, table, [z[t] for z in states]), d.unembed)
 
-        def in_parts(size, steps, draft_unembed=None):  # what all draft steps of all texts need would not fit in memory
+        def in_parts(name, size, steps, draft_unembed=None):  # what all draft steps of all texts need would not fit in memory
             parts = [slice(i, i + size) for i in range(0, run.texts, size)]
             weight = [sum(run.length - s for s in start[t]) for t in parts]
-            greedy, sampled, own = zip(*[draft_curve.replay(steps(t), final[t], unembed, ids[t], start[t], draft_unembed=draft_unembed) for t in parts])
+
+            def one(name, t):  # kept on disk, so that a run that is stopped goes on from the next part
+                path = f'{save}.{name}.{zlib.crc32(ids.numpy().tobytes()):x}.{t.start}.pt'
+                if not save or not os.path.exists(path):
+                    done = draft_curve.replay(steps(t), final[t], unembed, ids[t], start[t], draft_unembed=draft_unembed)
+                    if not save:
+                        return done
+                    torch.save(done, path)
+                return torch.load(path, weights_only=False)
+            greedy, sampled, own = zip(*[one(name, t) for t in parts])
             share = np.average([o['share_of_text_the_model_would_write'] for o in own], weights=weight)
             return np.concatenate(greedy), np.concatenate(sampled), dict(median_loss=tracks[0]['median_loss'], share_of_text_the_model_would_write=float(share))
         result['accept_rate'], ways = {}, {n: lambda n=n: separate(n) for n in drafters}
         if run.has_draft_layer():
-            ways['built-in'] = (lambda: in_parts(run.drafts_at_once, run.draft_steps_of)) if hasattr(run, 'draft_steps_of') else \
-                lambda: draft_curve.replay(run.draft_steps(final), final, unembed, ids, start)
+            ways['built-in'] = lambda: in_parts('built-in', run.drafts_at_once, lambda t: run.draft_steps_of(t, final))
         assert ways, 'the model has no draft layer of its own and no drafter was given'
         for name, way in ways.items():
             greedy, sampled, own = way()

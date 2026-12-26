@@ -15,6 +15,918 @@ caveats:
 - 'Measured, but left out because a published measurement exists: deepseek-v4-pro, minimax-m3+minimax-m3-eagle3,
   minimax-m3+minimax-m3-eagle3-gqa, qwen3.5-397b-a17b-nvfp4.'
 profiles:
+- model: deepseek-r1-0528-nvfp4-v2
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 1
+  thinking: 'on'
+  category: coding
+  acceptance_length: 1.7513
+  per_position_rates:
+  - 0.7513
+  method: measured
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 1.734 to 1.767
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528-nvfp4-v2
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 2
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.1872
+  per_position_rates:
+  - 0.7423
+  - 0.4449
+  method: measured
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.143 to 2.230
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528-nvfp4-v2
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 3
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.3723
+  per_position_rates:
+  - 0.7339
+  - 0.4292
+  - 0.2092
+  method: measured
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.306 to 2.435
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528-nvfp4-v2
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 4
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.4624
+  per_position_rates:
+  - 0.7318
+  - 0.4284
+  - 0.2102
+  - 0.092
+  method: measured
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.387 to 2.537
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528-nvfp4-v2
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 5
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.495
+  per_position_rates:
+  - 0.7321
+  - 0.4256
+  - 0.2092
+  - 0.0909
+  - 0.0372
+  method: measured
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.414 to 2.576
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528-nvfp4-v2
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 6
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.5084
+  per_position_rates:
+  - 0.7312
+  - 0.4246
+  - 0.2095
+  - 0.0914
+  - 0.0377
+  - 0.014
+  method: measured
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.426 to 2.591
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528-nvfp4-v2
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 7
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.5123
+  per_position_rates:
+  - 0.7317
+  - 0.4247
+  - 0.2093
+  - 0.0914
+  - 0.0376
+  - 0.0138
+  - 0.0038
+  method: measured
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.429 to 2.596
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528-nvfp4-v2
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 8
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.5116
+  per_position_rates:
+  - 0.7315
+  - 0.4241
+  - 0.2091
+  - 0.091
+  - 0.0376
+  - 0.0138
+  - 0.0038
+  - 0.0007
+  method: measured
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.428 to 2.595
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 1
+  thinking: 'on'
+  category: coding
+  acceptance_length: 1.7513
+  per_position_rates:
+  - 0.7513
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k1/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 1.73 to 1.77.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 1.734 to 1.767
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 2
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.1872
+  per_position_rates:
+  - 0.7423
+  - 0.4449
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k2/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 2.14 to 2.23.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.143 to 2.230
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 3
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.3723
+  per_position_rates:
+  - 0.7339
+  - 0.4292
+  - 0.2092
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k3/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 2.31 to 2.43.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.306 to 2.435
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 4
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.4624
+  per_position_rates:
+  - 0.7318
+  - 0.4284
+  - 0.2102
+  - 0.092
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k4/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 2.39 to 2.54.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.387 to 2.537
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 5
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.495
+  per_position_rates:
+  - 0.7321
+  - 0.4256
+  - 0.2092
+  - 0.0909
+  - 0.0372
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k5/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 2.41 to 2.58.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.414 to 2.576
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 6
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.5084
+  per_position_rates:
+  - 0.7312
+  - 0.4246
+  - 0.2095
+  - 0.0914
+  - 0.0377
+  - 0.014
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k6/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 2.43 to 2.59.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.426 to 2.591
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 7
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.5123
+  per_position_rates:
+  - 0.7317
+  - 0.4247
+  - 0.2093
+  - 0.0914
+  - 0.0376
+  - 0.0138
+  - 0.0038
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k7/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 2.43 to 2.60.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.429 to 2.596
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 8
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.5116
+  per_position_rates:
+  - 0.7315
+  - 0.4241
+  - 0.2091
+  - 0.091
+  - 0.0376
+  - 0.0138
+  - 0.0038
+  - 0.0007
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k8/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 2.43 to 2.60.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.428 to 2.595
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528-fp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 1
+  thinking: 'on'
+  category: coding
+  acceptance_length: 1.7513
+  per_position_rates:
+  - 0.7513
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k1/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 1.73 to 1.77.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 1.734 to 1.767
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528-fp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 2
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.1872
+  per_position_rates:
+  - 0.7423
+  - 0.4449
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k2/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 2.14 to 2.23.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.143 to 2.230
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528-fp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 3
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.3723
+  per_position_rates:
+  - 0.7339
+  - 0.4292
+  - 0.2092
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k3/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 2.31 to 2.43.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.306 to 2.435
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528-fp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 4
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.4624
+  per_position_rates:
+  - 0.7318
+  - 0.4284
+  - 0.2102
+  - 0.092
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k4/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 2.39 to 2.54.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.387 to 2.537
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528-fp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 5
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.495
+  per_position_rates:
+  - 0.7321
+  - 0.4256
+  - 0.2092
+  - 0.0909
+  - 0.0372
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k5/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 2.41 to 2.58.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.414 to 2.576
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528-fp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 6
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.5084
+  per_position_rates:
+  - 0.7312
+  - 0.4246
+  - 0.2095
+  - 0.0914
+  - 0.0377
+  - 0.014
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k6/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 2.43 to 2.59.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.426 to 2.591
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528-fp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 7
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.5123
+  per_position_rates:
+  - 0.7317
+  - 0.4247
+  - 0.2093
+  - 0.0914
+  - 0.0376
+  - 0.0138
+  - 0.0038
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k7/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 2.43 to 2.60.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.429 to 2.596
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528-fp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 8
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.5116
+  per_position_rates:
+  - 0.7315
+  - 0.4241
+  - 0.2091
+  - 0.091
+  - 0.0376
+  - 0.0138
+  - 0.0038
+  - 0.0007
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k8/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 2.43 to 2.60.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.428 to 2.595
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528-fp4-v2
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 1
+  thinking: 'on'
+  category: coding
+  acceptance_length: 1.7513
+  per_position_rates:
+  - 0.7513
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k1/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 1.73 to 1.77.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 1.734 to 1.767
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528-fp4-v2
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 2
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.1872
+  per_position_rates:
+  - 0.7423
+  - 0.4449
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k2/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 2.14 to 2.23.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.143 to 2.230
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528-fp4-v2
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 3
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.3723
+  per_position_rates:
+  - 0.7339
+  - 0.4292
+  - 0.2092
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k3/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 2.31 to 2.43.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.306 to 2.435
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528-fp4-v2
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 4
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.4624
+  per_position_rates:
+  - 0.7318
+  - 0.4284
+  - 0.2102
+  - 0.092
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k4/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 2.39 to 2.54.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.387 to 2.537
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528-fp4-v2
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 5
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.495
+  per_position_rates:
+  - 0.7321
+  - 0.4256
+  - 0.2092
+  - 0.0909
+  - 0.0372
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k5/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 2.41 to 2.58.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.414 to 2.576
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528-fp4-v2
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 6
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.5084
+  per_position_rates:
+  - 0.7312
+  - 0.4246
+  - 0.2095
+  - 0.0914
+  - 0.0377
+  - 0.014
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k6/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 2.43 to 2.59.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.426 to 2.591
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528-fp4-v2
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 7
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.5123
+  per_position_rates:
+  - 0.7317
+  - 0.4247
+  - 0.2093
+  - 0.0914
+  - 0.0376
+  - 0.0138
+  - 0.0038
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k7/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 2.43 to 2.60.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.429 to 2.596
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
+- model: deepseek-r1-0528-fp4-v2
+  draft_sampler: greedy
+  verifier: standard
+  architecture: DeepseekV3ForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 8
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.5116
+  per_position_rates:
+  - 0.7315
+  - 0.4241
+  - 0.2091
+  - 0.091
+  - 0.0376
+  - 0.0138
+  - 0.0038
+  - 0.0007
+  method: transferred
+  transferred_from: deepseek-r1-0528-nvfp4-v2/mtp/k8/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on deepseek-r1-0528-nvfp4-v2, 95% interval 2.43 to 2.60.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/sequelbox/Mitakihara-DeepSeek-R1-0528
+    prompts: 40
+    weights: nvidia/DeepSeek-R1-0528-NVFP4-v2@25a138f28f49022958b9f2d205f9b7de0cdb6e18
+    date: '2026-12-26'
+    settings:
+      tokens: '22656'
+      interval_95: 2.428 to 2.595
+      texts_sha256: c1a0c4f0785a19526ac99be15b4b0526e6c3e6256c9bcad66c101a3e20fba643
 - model: deepseek-v4-pro-nvfp4
   draft_sampler: greedy
   verifier: standard
@@ -251,6 +1163,446 @@ profiles:
       tokens: '22629'
       interval_95: 2.122 to 2.206
       texts_sha256: b6d3415d71cc0848c182b3df98139f60f0d2c0d6687d968c2d8bf08d7779de4e
+- model: glm-5-nvfp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: GlmMoeDsaForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 1
+  thinking: 'on'
+  category: coding
+  acceptance_length: 1.8151
+  per_position_rates:
+  - 0.8151
+  method: measured
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/Madras1/glm-5-code-distilled2.6k
+    prompts: 40
+    weights: nvidia/GLM-5-NVFP4@dc54ff55a7e9e71b85db953d8bc22eca894b44c6
+    date: '2026-12-25'
+    settings:
+      tokens: '17034'
+      interval_95: 1.799 to 1.832
+      texts_sha256: b6b7ef3d5fb52579b469ec1b01deaa9337e7254f0dc38bdf7ca5e5468343cfa2
+- model: glm-5-nvfp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: GlmMoeDsaForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 2
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.4498
+  per_position_rates:
+  - 0.8104
+  - 0.6394
+  method: measured
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/Madras1/glm-5-code-distilled2.6k
+    prompts: 40
+    weights: nvidia/GLM-5-NVFP4@dc54ff55a7e9e71b85db953d8bc22eca894b44c6
+    date: '2026-12-25'
+    settings:
+      tokens: '17034'
+      interval_95: 2.409 to 2.492
+      texts_sha256: b6b7ef3d5fb52579b469ec1b01deaa9337e7254f0dc38bdf7ca5e5468343cfa2
+- model: glm-5-nvfp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: GlmMoeDsaForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 3
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.8908
+  per_position_rates:
+  - 0.8018
+  - 0.6208
+  - 0.4682
+  method: measured
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/Madras1/glm-5-code-distilled2.6k
+    prompts: 40
+    weights: nvidia/GLM-5-NVFP4@dc54ff55a7e9e71b85db953d8bc22eca894b44c6
+    date: '2026-12-25'
+    settings:
+      tokens: '17034'
+      interval_95: 2.818 to 2.965
+      texts_sha256: b6b7ef3d5fb52579b469ec1b01deaa9337e7254f0dc38bdf7ca5e5468343cfa2
+- model: glm-5-nvfp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: GlmMoeDsaForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 4
+  thinking: 'on'
+  category: coding
+  acceptance_length: 3.1881
+  per_position_rates:
+  - 0.7964
+  - 0.6125
+  - 0.4539
+  - 0.3253
+  method: measured
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/Madras1/glm-5-code-distilled2.6k
+    prompts: 40
+    weights: nvidia/GLM-5-NVFP4@dc54ff55a7e9e71b85db953d8bc22eca894b44c6
+    date: '2026-12-25'
+    settings:
+      tokens: '17034'
+      interval_95: 3.097 to 3.283
+      texts_sha256: b6b7ef3d5fb52579b469ec1b01deaa9337e7254f0dc38bdf7ca5e5468343cfa2
+- model: glm-5-nvfp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: GlmMoeDsaForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 5
+  thinking: 'on'
+  category: coding
+  acceptance_length: 3.3888
+  per_position_rates:
+  - 0.7931
+  - 0.6073
+  - 0.4426
+  - 0.3153
+  - 0.2305
+  method: measured
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/Madras1/glm-5-code-distilled2.6k
+    prompts: 40
+    weights: nvidia/GLM-5-NVFP4@dc54ff55a7e9e71b85db953d8bc22eca894b44c6
+    date: '2026-12-25'
+    settings:
+      tokens: '17034'
+      interval_95: 3.267 to 3.518
+      texts_sha256: b6b7ef3d5fb52579b469ec1b01deaa9337e7254f0dc38bdf7ca5e5468343cfa2
+- model: glm-5-nvfp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: GlmMoeDsaForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 6
+  thinking: 'on'
+  category: coding
+  acceptance_length: 3.5225
+  per_position_rates:
+  - 0.7919
+  - 0.5978
+  - 0.4373
+  - 0.3097
+  - 0.2238
+  - 0.162
+  method: measured
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/Madras1/glm-5-code-distilled2.6k
+    prompts: 40
+    weights: nvidia/GLM-5-NVFP4@dc54ff55a7e9e71b85db953d8bc22eca894b44c6
+    date: '2026-12-25'
+    settings:
+      tokens: '17034'
+      interval_95: 3.377 to 3.673
+      texts_sha256: b6b7ef3d5fb52579b469ec1b01deaa9337e7254f0dc38bdf7ca5e5468343cfa2
+- model: glm-5-nvfp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: GlmMoeDsaForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 7
+  thinking: 'on'
+  category: coding
+  acceptance_length: 3.5922
+  per_position_rates:
+  - 0.7864
+  - 0.5915
+  - 0.4309
+  - 0.3026
+  - 0.2153
+  - 0.1541
+  - 0.1114
+  method: measured
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/Madras1/glm-5-code-distilled2.6k
+    prompts: 40
+    weights: nvidia/GLM-5-NVFP4@dc54ff55a7e9e71b85db953d8bc22eca894b44c6
+    date: '2026-12-25'
+    settings:
+      tokens: '17034'
+      interval_95: 3.439 to 3.752
+      texts_sha256: b6b7ef3d5fb52579b469ec1b01deaa9337e7254f0dc38bdf7ca5e5468343cfa2
+- model: glm-5-nvfp4
+  draft_sampler: greedy
+  verifier: standard
+  architecture: GlmMoeDsaForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 8
+  thinking: 'on'
+  category: coding
+  acceptance_length: 3.6433
+  per_position_rates:
+  - 0.7853
+  - 0.5901
+  - 0.4235
+  - 0.297
+  - 0.2132
+  - 0.1514
+  - 0.1081
+  - 0.0747
+  method: measured
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/Madras1/glm-5-code-distilled2.6k
+    prompts: 40
+    weights: nvidia/GLM-5-NVFP4@dc54ff55a7e9e71b85db953d8bc22eca894b44c6
+    date: '2026-12-25'
+    settings:
+      tokens: '17034'
+      interval_95: 3.483 to 3.818
+      texts_sha256: b6b7ef3d5fb52579b469ec1b01deaa9337e7254f0dc38bdf7ca5e5468343cfa2
+- model: glm-5
+  draft_sampler: greedy
+  verifier: standard
+  architecture: GlmMoeDsaForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 1
+  thinking: 'on'
+  category: coding
+  acceptance_length: 1.8151
+  per_position_rates:
+  - 0.8151
+  method: transferred
+  transferred_from: glm-5-nvfp4/mtp/k1/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on glm-5-nvfp4, 95% interval 1.80 to 1.83.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/Madras1/glm-5-code-distilled2.6k
+    prompts: 40
+    weights: nvidia/GLM-5-NVFP4@dc54ff55a7e9e71b85db953d8bc22eca894b44c6
+    date: '2026-12-25'
+    settings:
+      tokens: '17034'
+      interval_95: 1.799 to 1.832
+      texts_sha256: b6b7ef3d5fb52579b469ec1b01deaa9337e7254f0dc38bdf7ca5e5468343cfa2
+- model: glm-5
+  draft_sampler: greedy
+  verifier: standard
+  architecture: GlmMoeDsaForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 2
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.4498
+  per_position_rates:
+  - 0.8104
+  - 0.6394
+  method: transferred
+  transferred_from: glm-5-nvfp4/mtp/k2/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on glm-5-nvfp4, 95% interval 2.41 to 2.49.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/Madras1/glm-5-code-distilled2.6k
+    prompts: 40
+    weights: nvidia/GLM-5-NVFP4@dc54ff55a7e9e71b85db953d8bc22eca894b44c6
+    date: '2026-12-25'
+    settings:
+      tokens: '17034'
+      interval_95: 2.409 to 2.492
+      texts_sha256: b6b7ef3d5fb52579b469ec1b01deaa9337e7254f0dc38bdf7ca5e5468343cfa2
+- model: glm-5
+  draft_sampler: greedy
+  verifier: standard
+  architecture: GlmMoeDsaForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 3
+  thinking: 'on'
+  category: coding
+  acceptance_length: 2.8908
+  per_position_rates:
+  - 0.8018
+  - 0.6208
+  - 0.4682
+  method: transferred
+  transferred_from: glm-5-nvfp4/mtp/k3/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on glm-5-nvfp4, 95% interval 2.82 to 2.97.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/Madras1/glm-5-code-distilled2.6k
+    prompts: 40
+    weights: nvidia/GLM-5-NVFP4@dc54ff55a7e9e71b85db953d8bc22eca894b44c6
+    date: '2026-12-25'
+    settings:
+      tokens: '17034'
+      interval_95: 2.818 to 2.965
+      texts_sha256: b6b7ef3d5fb52579b469ec1b01deaa9337e7254f0dc38bdf7ca5e5468343cfa2
+- model: glm-5
+  draft_sampler: greedy
+  verifier: standard
+  architecture: GlmMoeDsaForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 4
+  thinking: 'on'
+  category: coding
+  acceptance_length: 3.1881
+  per_position_rates:
+  - 0.7964
+  - 0.6125
+  - 0.4539
+  - 0.3253
+  method: transferred
+  transferred_from: glm-5-nvfp4/mtp/k4/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on glm-5-nvfp4, 95% interval 3.10 to 3.28.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/Madras1/glm-5-code-distilled2.6k
+    prompts: 40
+    weights: nvidia/GLM-5-NVFP4@dc54ff55a7e9e71b85db953d8bc22eca894b44c6
+    date: '2026-12-25'
+    settings:
+      tokens: '17034'
+      interval_95: 3.097 to 3.283
+      texts_sha256: b6b7ef3d5fb52579b469ec1b01deaa9337e7254f0dc38bdf7ca5e5468343cfa2
+- model: glm-5
+  draft_sampler: greedy
+  verifier: standard
+  architecture: GlmMoeDsaForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 5
+  thinking: 'on'
+  category: coding
+  acceptance_length: 3.3888
+  per_position_rates:
+  - 0.7931
+  - 0.6073
+  - 0.4426
+  - 0.3153
+  - 0.2305
+  method: transferred
+  transferred_from: glm-5-nvfp4/mtp/k5/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on glm-5-nvfp4, 95% interval 3.27 to 3.52.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/Madras1/glm-5-code-distilled2.6k
+    prompts: 40
+    weights: nvidia/GLM-5-NVFP4@dc54ff55a7e9e71b85db953d8bc22eca894b44c6
+    date: '2026-12-25'
+    settings:
+      tokens: '17034'
+      interval_95: 3.267 to 3.518
+      texts_sha256: b6b7ef3d5fb52579b469ec1b01deaa9337e7254f0dc38bdf7ca5e5468343cfa2
+- model: glm-5
+  draft_sampler: greedy
+  verifier: standard
+  architecture: GlmMoeDsaForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 6
+  thinking: 'on'
+  category: coding
+  acceptance_length: 3.5225
+  per_position_rates:
+  - 0.7919
+  - 0.5978
+  - 0.4373
+  - 0.3097
+  - 0.2238
+  - 0.162
+  method: transferred
+  transferred_from: glm-5-nvfp4/mtp/k6/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on glm-5-nvfp4, 95% interval 3.38 to 3.67.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/Madras1/glm-5-code-distilled2.6k
+    prompts: 40
+    weights: nvidia/GLM-5-NVFP4@dc54ff55a7e9e71b85db953d8bc22eca894b44c6
+    date: '2026-12-25'
+    settings:
+      tokens: '17034'
+      interval_95: 3.377 to 3.673
+      texts_sha256: b6b7ef3d5fb52579b469ec1b01deaa9337e7254f0dc38bdf7ca5e5468343cfa2
+- model: glm-5
+  draft_sampler: greedy
+  verifier: standard
+  architecture: GlmMoeDsaForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 7
+  thinking: 'on'
+  category: coding
+  acceptance_length: 3.5922
+  per_position_rates:
+  - 0.7864
+  - 0.5915
+  - 0.4309
+  - 0.3026
+  - 0.2153
+  - 0.1541
+  - 0.1114
+  method: transferred
+  transferred_from: glm-5-nvfp4/mtp/k7/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on glm-5-nvfp4, 95% interval 3.44 to 3.75.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/Madras1/glm-5-code-distilled2.6k
+    prompts: 40
+    weights: nvidia/GLM-5-NVFP4@dc54ff55a7e9e71b85db953d8bc22eca894b44c6
+    date: '2026-12-25'
+    settings:
+      tokens: '17034'
+      interval_95: 3.439 to 3.752
+      texts_sha256: b6b7ef3d5fb52579b469ec1b01deaa9337e7254f0dc38bdf7ca5e5468343cfa2
+- model: glm-5
+  draft_sampler: greedy
+  verifier: standard
+  architecture: GlmMoeDsaForCausalLM
+  speculative_method: mtp
+  num_spec_tokens: 8
+  thinking: 'on'
+  category: coding
+  acceptance_length: 3.6433
+  per_position_rates:
+  - 0.7853
+  - 0.5901
+  - 0.4235
+  - 0.297
+  - 0.2132
+  - 0.1514
+  - 0.1081
+  - 0.0747
+  method: transferred
+  transferred_from: glm-5-nvfp4/mtp/k8/thinking-on/coding/draft-greedy/verify-standard
+  transfer_rule: the same model at another weight precision; the accept rate follows the text, which the
+    precision hardly changes
+  rationale: Measured on glm-5-nvfp4, 95% interval 3.48 to 3.82.
+  provenance:
+    source: https://github.com/inference-sim/inference-sim/blob/main/substrate/registry/experiments/invariance/e2e/cpu_measure/README.md
+    benchmark: https://huggingface.co/datasets/Madras1/glm-5-code-distilled2.6k
+    prompts: 40
+    weights: nvidia/GLM-5-NVFP4@dc54ff55a7e9e71b85db953d8bc22eca894b44c6
+    date: '2026-12-25'
+    settings:
+      tokens: '17034'
+      interval_95: 3.483 to 3.818
+      texts_sha256: b6b7ef3d5fb52579b469ec1b01deaa9337e7254f0dc38bdf7ca5e5468343cfa2
 - model: minimax-m3-nvfp4
   drafter: minimax-m3-eagle3
   draft_sampler: greedy
