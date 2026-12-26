@@ -107,7 +107,13 @@ type Release struct {
 	LengthsOnGPU []string
 }
 
+// releases are the named releases. v0.5.3 to v0.5.7 state what v0.5.8 does: their images hold the same CUDA 12.9 and sgl-kernel
+// wheels older than its own (docker/Dockerfile, python/pyproject.toml), and each later repair is absent from them.
 var releases = map[string]Release{
+	"v0.5.3":  beforeV15(Release{CutlassFP4Linears: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, IndexedStateCommit: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
+	"v0.5.5":  beforeV15(Release{CutlassFP4Linears: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, IndexedStateCommit: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
+	"v0.5.6":  beforeV15(Release{CutlassFP4Linears: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, IndexedStateCommit: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
+	"v0.5.7":  beforeV15(Release{CutlassFP4Linears: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, IndexedStateCommit: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
 	"v0.5.8":  beforeV15(Release{CutlassFP4Linears: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, IndexedStateCommit: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
 	"v0.5.9":  beforeV15(Release{CutlassFP4Linears: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, IndexedStateCommit: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
 	"v0.5.10": beforeV15(Release{CutlassFP4Linears: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true, NoWholeGLMPrefill: true}),
@@ -135,6 +141,7 @@ const (
 // allReduceBuilds is each release's all-reduce where it is not the pin's (dispatch_custom_allreduce,
 // distributed/device_communicators/custom_all_reduce.py; v0.5.12 turns SGLANG_OPT_USE_CUSTOM_ALL_REDUCE_V2 on).
 var allReduceBuilds = map[string]string{
+	"v0.5.3": AllReduceWheel, "v0.5.5": AllReduceWheel, "v0.5.6": AllReduceWheel, "v0.5.7": AllReduceWheel,
 	"v0.5.8": AllReduceWheel, "v0.5.9": AllReduceWheel, "v0.5.10": AllReduceWheel, "v0.5.11": AllReduceWheel,
 	"v0.5.12": AllReduceV12, "v0.5.13": AllReduceV12, "v0.5.14": AllReduceV12, "v0.5.15": AllReduceV12,
 	"v0.5.16": AllReduceV16, "v0.5.17": AllReduceV16, "v0.5.18": AllReduceV16, "v0.5.19": AllReduceV16,
@@ -147,7 +154,7 @@ var allReduceBuilds = map[string]string{
 // DeepSeek-R1's and GLM-5's runs took no part (e2e/PREREG4.md, amendment ZZ).
 func launchShare(name string) float64 {
 	switch name {
-	case "v0.5.8", "v0.5.9", "v0.5.10":
+	case "v0.5.3", "v0.5.5", "v0.5.6", "v0.5.7", "v0.5.8", "v0.5.9", "v0.5.10":
 		return 1.27
 	case "v0.5.11", "v0.5.12", "v0.5.13":
 		return 1
@@ -161,7 +168,7 @@ func launchShare(name string) float64 {
 // Before v0.5.13 the scheduler waits whatever the backend (Release.AwaitsVerify).
 func lengthsOnGPU(name string) []string {
 	switch name {
-	case "v0.5.8", "v0.5.9", "v0.5.10", "v0.5.11", "v0.5.12":
+	case "v0.5.3", "v0.5.5", "v0.5.6", "v0.5.7", "v0.5.8", "v0.5.9", "v0.5.10", "v0.5.11", "v0.5.12":
 		return nil
 	case "v0.5.13":
 		return []string{"triton", "trtllm_mla"}

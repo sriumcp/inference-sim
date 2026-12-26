@@ -264,6 +264,26 @@ func TestScore_MiniMaxM3FollowsTheRunRelease(t *testing.T) {
 	}
 }
 
+// GIVEN a run on a SGLang release this build models WHEN its cell is translated THEN the scenario names that release, whatever the
+// model; a release it does not model, and one the cell states itself, are left as they are.
+func TestScore_SGLangRunsNameTheirRelease(t *testing.T) {
+	for _, model := range []string{"qwen3.5-397b-a17b", "glm-5", "deepseek-r1-0528", "deepseek-v4-pro", "gpt-oss-120b"} {
+		for version, want := range map[string]any{"0.5.5": "v0.5.5", "0.5.7": "v0.5.7", "0.5.11": "v0.5.11", "0.5.14.post1": "v0.5.14", "0.4.0": nil} {
+			c, tr := a1Cell(nil), &translation{Engine: map[string]any{}}
+			c.Engine, c.Model, c.Version = "sglang", model, version
+			c.sglangBuildEntry(tr)
+			if got := tr.Engine[sglangBuildKey]; got != want {
+				t.Errorf("%s on %s runs release %v, want %v", model, version, got, want)
+			}
+		}
+	}
+	c, tr := a1Cell(nil), &translation{Engine: map[string]any{sglangBuildKey: "v0.5.9"}}
+	c.Engine, c.Model, c.Version = "sglang", "deepseek-v4-pro", "0.5.11"
+	if _, ok := c.sglangBuildEntry(tr); ok || tr.Engine[sglangBuildKey] != "v0.5.9" {
+		t.Errorf("a cell that states its release runs %v", tr.Engine[sglangBuildKey])
+	}
+}
+
 // GIVEN a Kimi-K2.5 cell WHEN its release is v0.16.0 or before THEN the scenario names the layer whose all-reduce is apart from the
 // normalization, and v0.15 runs the INT4 experts on Marlin on Blackwell, where v0.16 to v0.22 run FlashInfer's.
 func TestScore_KimiLayerFollowsTheRunRelease(t *testing.T) {

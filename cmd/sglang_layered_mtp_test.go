@@ -185,6 +185,11 @@ func TestAnOlderReleaseRunsTheDraftExpertsOnTriton(t *testing.T) {
 			if a, b := first(v), old(v); name == "deepseek-r1" && (a <= b || a > 1.1*b) { // its launches are dearer
 				t.Errorf("a verify takes %.4f ms at v0.5.8, %.4f at v0.5.11", a, b)
 			}
+			for _, before := range []string{"v0.5.3", "v0.5.5", "v0.5.6", "v0.5.7"} { // images as old as v0.5.8's: no step is cheaper
+				if a, b := price(before, "")(decodeBatch(8, 8000)), price("v0.5.8", "")(decodeBatch(8, 8000)); a < b {
+					t.Errorf("a decode takes %.4f ms at %s, %.4f at v0.5.8", a, before, b)
+				}
+			}
 			last := 0.0
 			for _, n := range []int{1, 2, 8, 32, 64} {
 				x := old(rowsBatch(n, 4, 8000))
