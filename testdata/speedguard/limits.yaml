@@ -103,4 +103,4 @@ limits:
         serve: {statements: 43219764, objects: 230297, bytes: 44995960}
     qwen3.8-sglang-mixed/tripod:
         start: {statements: 4923231, objects: 474244, bytes: 64337600}
-        serve: {statements: 54714282, objects: 125793, bytes: 98908192}
+        serve: {statements: 54714282, objects: 121808, bytes: 98908192}
