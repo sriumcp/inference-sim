@@ -64,6 +64,9 @@ const (
 	// TView is one tensor-metadata or view binding (shape, dtype, stride, slice) on the host. Optional, as
 	// TFrame: without it bindings are priced as operations, at t_pyop.
 	TView
+	// TUnrecorded is what issuing one operation costs the host in a pass that replays no recorded graph, beyond its dispatch
+	// (plan.HostCount.Unrecorded). Optional: without it such a pass costs its dispatches, bindings and frames alone.
+	TUnrecorded
 	// TTok is the host's tokenizer encode per prompt token (the Rust BPE encode that runs with the
 	// interpreter lock released, on one render worker). Optional: without it the layered core's
 	// admission reads today's host_admission_per_token coefficient (R10).
@@ -159,35 +162,36 @@ type spec struct {
 }
 
 var specs = [numTerms]spec{
-	EpsBF16:   {name: "eps_bf16", unit: vocab.UnitDimensionless, scope: ScopeHardware, cost: CostCompute},
-	EpsFP8:    {name: "eps_fp8", unit: vocab.UnitDimensionless, scope: ScopeHardware, cost: CostCompute},
-	EpsTF32:   {name: "eps_tf32", unit: vocab.UnitDimensionless, scope: ScopeHardware, cost: CostCompute},
-	EpsCC:     {name: "eps_cc", unit: vocab.UnitDimensionless, scope: ScopeHardware, cost: CostCompute},
-	SFURate:   {name: "sfu_rate", unit: vocab.UnitOperationsPerMicrosecond, scope: ScopeHardware, cost: CostCompute},
-	EtaHBM:    {name: "eta_hbm", unit: vocab.UnitDimensionless, scope: ScopeHardware, cost: CostMemory},
-	BWSM:      {name: "bw_sm", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware, cost: CostMemory},
-	L2BW:      {name: "l2bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware, cost: CostMemory},
-	Lat:       {name: "lat", unit: vocab.UnitMicrosecondsPerDependency, scope: ScopeHardware, cost: CostLaunch},
-	CCTA:      {name: "c_cta", unit: vocab.UnitMicrosecondsPerWave, scope: ScopeHardware, cost: CostLaunch},
-	TLaunch:   {name: "t_launch", unit: vocab.UnitMicrosecondsPerLaunch, scope: ScopeHardware, cost: CostLaunch},
-	THost:     {name: "t_host", unit: vocab.UnitMicrosecondsPerLaunch, scope: ScopeHostCPU, cost: CostHost},
-	LinkBW:    {name: "link_bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware, cost: CostLink},
-	LinkAlpha: {name: "link_alpha", unit: vocab.UnitMicrosecondsPerHop, scope: ScopeHardware, cost: CostLink},
-	NVLSBW:    {name: "nvls_bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware, cost: CostLink},
-	NetBW:     {name: "net_bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeFabric, cost: CostLink},
-	NetAlpha:  {name: "net_alpha", unit: vocab.UnitMicrosecondsPerHop, scope: ScopeFabric, cost: CostLink},
-	PCIeBW:    {name: "pcie_bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware, cost: CostLink},
-	PCIeAlpha: {name: "pcie_alpha", unit: vocab.UnitMicrosecondsPerHop, scope: ScopeHardware, cost: CostLink},
-	CommBWSM:  {name: "comm_bw_sm", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware, cost: CostLink},
-	EpsMMA2:   {name: "eps_mma2", unit: vocab.UnitDimensionless, scope: ScopeHardware, cost: CostCompute},
-	TPyop:     {name: "t_pyop", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU, cost: CostHost},
-	TChain:    {name: "t_chain", unit: vocab.UnitMicrosecondsPerDependency, scope: ScopeHardware, cost: CostLaunch},
-	P:         {name: "p", unit: vocab.UnitDimensionless, scope: ScopeHardware, cost: CostShape},
-	TFrame:    {name: "t_frame", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU, cost: CostHost, optional: true},
-	TView:     {name: "t_view", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU, cost: CostHost, optional: true},
-	TTok:      {name: "t_tok", unit: vocab.UnitMicrosecondsPerToken, scope: ScopeHostCPU, cost: CostHost, optional: true},
-	TPyElem:   {name: "t_pyelem", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU, cost: CostHost, optional: true},
-	TAdmit:    {name: "t_admit", unit: vocab.UnitMicrosecondsPerRequest, scope: ScopeHostCPU, cost: CostHost, optional: true},
+	EpsBF16:     {name: "eps_bf16", unit: vocab.UnitDimensionless, scope: ScopeHardware, cost: CostCompute},
+	EpsFP8:      {name: "eps_fp8", unit: vocab.UnitDimensionless, scope: ScopeHardware, cost: CostCompute},
+	EpsTF32:     {name: "eps_tf32", unit: vocab.UnitDimensionless, scope: ScopeHardware, cost: CostCompute},
+	EpsCC:       {name: "eps_cc", unit: vocab.UnitDimensionless, scope: ScopeHardware, cost: CostCompute},
+	SFURate:     {name: "sfu_rate", unit: vocab.UnitOperationsPerMicrosecond, scope: ScopeHardware, cost: CostCompute},
+	EtaHBM:      {name: "eta_hbm", unit: vocab.UnitDimensionless, scope: ScopeHardware, cost: CostMemory},
+	BWSM:        {name: "bw_sm", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware, cost: CostMemory},
+	L2BW:        {name: "l2bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware, cost: CostMemory},
+	Lat:         {name: "lat", unit: vocab.UnitMicrosecondsPerDependency, scope: ScopeHardware, cost: CostLaunch},
+	CCTA:        {name: "c_cta", unit: vocab.UnitMicrosecondsPerWave, scope: ScopeHardware, cost: CostLaunch},
+	TLaunch:     {name: "t_launch", unit: vocab.UnitMicrosecondsPerLaunch, scope: ScopeHardware, cost: CostLaunch},
+	THost:       {name: "t_host", unit: vocab.UnitMicrosecondsPerLaunch, scope: ScopeHostCPU, cost: CostHost},
+	LinkBW:      {name: "link_bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware, cost: CostLink},
+	LinkAlpha:   {name: "link_alpha", unit: vocab.UnitMicrosecondsPerHop, scope: ScopeHardware, cost: CostLink},
+	NVLSBW:      {name: "nvls_bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware, cost: CostLink},
+	NetBW:       {name: "net_bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeFabric, cost: CostLink},
+	NetAlpha:    {name: "net_alpha", unit: vocab.UnitMicrosecondsPerHop, scope: ScopeFabric, cost: CostLink},
+	PCIeBW:      {name: "pcie_bw", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware, cost: CostLink},
+	PCIeAlpha:   {name: "pcie_alpha", unit: vocab.UnitMicrosecondsPerHop, scope: ScopeHardware, cost: CostLink},
+	CommBWSM:    {name: "comm_bw_sm", unit: vocab.UnitBytesPerMicrosecond, scope: ScopeHardware, cost: CostLink},
+	EpsMMA2:     {name: "eps_mma2", unit: vocab.UnitDimensionless, scope: ScopeHardware, cost: CostCompute},
+	TPyop:       {name: "t_pyop", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU, cost: CostHost},
+	TChain:      {name: "t_chain", unit: vocab.UnitMicrosecondsPerDependency, scope: ScopeHardware, cost: CostLaunch},
+	P:           {name: "p", unit: vocab.UnitDimensionless, scope: ScopeHardware, cost: CostShape},
+	TFrame:      {name: "t_frame", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU, cost: CostHost, optional: true},
+	TView:       {name: "t_view", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU, cost: CostHost, optional: true},
+	TUnrecorded: {name: "t_unrecorded", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU, cost: CostHost, optional: true},
+	TTok:        {name: "t_tok", unit: vocab.UnitMicrosecondsPerToken, scope: ScopeHostCPU, cost: CostHost, optional: true},
+	TPyElem:     {name: "t_pyelem", unit: vocab.UnitMicrosecondsPerHostOp, scope: ScopeHostCPU, cost: CostHost, optional: true},
+	TAdmit:      {name: "t_admit", unit: vocab.UnitMicrosecondsPerRequest, scope: ScopeHostCPU, cost: CostHost, optional: true},
 
 	TIssue:           {name: "t_issue", unit: vocab.UnitMicrosecondsPerLaunch, scope: ScopeHostCPU, cost: CostHost, optional: true},
 	TEagerMultimodal: {name: "t_eager_multimodal", unit: vocab.UnitMicrosecondsPerRequest, scope: ScopeHostCPU, cost: CostHost, optional: true},

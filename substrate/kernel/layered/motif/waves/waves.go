@@ -61,6 +61,9 @@ func hostOps(w *motif.Work, v *theta.View) float64 {
 	} else {
 		atPyop += w.HostFrames
 	}
+	if w.HostUnrecorded != 0 && v.Has(theta.TUnrecorded) {
+		own += w.HostUnrecorded * v.At(theta.TUnrecorded)
+	}
 	if atPyop == 0 {
 		return own
 	}

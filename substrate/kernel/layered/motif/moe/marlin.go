@@ -93,7 +93,7 @@ func Marlin(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	sms := int64(env.SMs)
 	kt := motifs.Cdiv(s.K, tk)
 	w := motif.NewWork()
-	hopperRate := onHopper(env) && inst.Config&MarlinClassicStripes == 0
+	hopperRate := MarlinHopperRate && onHopper(env) && inst.Config&MarlinClassicStripes == 0
 	if !MarlinStripes {
 		kp := min(float64(kt), max(1, math.Ceil(float64(sms*bps)/g.work)))
 		units := g.work * kp
@@ -128,22 +128,14 @@ func Marlin(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	}
 	w.Occ = float64(bps)
 	if hopperRate {
-		w.TCBF16 *= MarlinHopper.Tensor
-		w.SerialHBM = MarlinHopper.Output * float64(g.pairs*g.n*bf16)
+		w.TCBF16 *= marlinHopperTensor
+		w.SerialHBM = marlinHopperOutput * float64(g.pairs*g.n*bf16)
 	}
 	w.HBM, w.L2 = g.hbm, max(g.l2, g.hbm)
 	w.MMAV2 = 1
 	w.Graph = motifs.Graph(&s)
 	return append(dst, w), nil
 }
-
-// MarlinHopper is vLLM's grouped GEMM's own rate on compute capability 9 (SGLang's build partitions its work by the classic
-// stripes and keeps eps_mma2's, which its rows agree with): Tensor its tensor time as a share of what eps_mma2
-// gives (that constant is shared with the kernels of other libraries), and Output the times its result tiles move to DRAM
-// while the slices that wrote them do no tensor work. Two numbers fitted on 492 H200 rows of vLLM 0.24.0 to 0.30.0 with at
-// least one row to an expert (MXFP4 and int4, 1 to 8 GPUs): median error 4.8% to 0.9% where a tile has 8 rows, 7.9% to 2.9%
-// above. H100's 492 rows, which took no part: 4.9% to 3.6% and 7.9% to 2.7% (experiments/invariance/e2e/PREREG4.md).
-var MarlinHopper = struct{ Tensor, Output float64 }{Tensor: 0.784, Output: 2}
 
 func onHopper(env *motif.Env) bool {
 	if env.Chip == nil {
@@ -255,6 +247,10 @@ var MarlinLockstep = marlinLockstepBuild != "0"
 // marlinLockstepBuild turns MarlinLockstep off in an experiment build (-ldflags
 // "-X github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe.marlinLockstepBuild=0").
 var marlinLockstepBuild string
+
+// MarlinHopperRate gives vLLM's Marlin its own rate on compute capability 9 (marlin_form.go). Off, it
+// takes the rate the other expert kernels share, which the checks against round 3's frozen prices need.
+var MarlinHopperRate = true
 
 // MarlinIssue is PREREG4 amendment Q: a CTA's non-tensor work is the instructions its warps issue in the
 // compiled k-loop (facts.MarlinSliceIssue), not round 3's hand count of dequantisation operations. It is

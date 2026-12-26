@@ -165,6 +165,7 @@ HostActions.Update # kernelmodel: TestEachHostActionCountMovesTheLayeredPrice
 HostActions.UpdatePerRequest # kernelmodel: TestEachHostActionCountMovesTheLayeredPrice
 HostCount.Frames # kernelmodel: TestEachHostActionCountMovesTheLayeredPrice
 HostCount.Ops # kernelmodel: TestEachHostActionCountMovesTheLayeredPrice
+HostCount.Unrecorded # kernelmodel: TestPassWithoutARecordedGraphWaitsForTheHost
 HostCount.Views # kernelmodel: TestEachHostActionCountMovesTheLayeredPrice
 HostTerm.Count # kernelmodel: TestEachEagerHostTermFieldMovesTheLayeredPrice
 HostTerm.Decode # kernelmodel: TestEachEagerHostTermFieldMovesTheLayeredPrice

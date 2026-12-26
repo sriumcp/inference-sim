@@ -219,8 +219,13 @@ const formFile = "substrate/kernel/layered/motif/waves/form.go"
 // (motif/trtform/form.go): counts of clocks, round trips and bytes, none a time.
 const trtformFile = "substrate/kernel/layered/motif/trtform/form.go"
 
+// marlinFormFile is the fitted form of Marlin's grouped GEMM on compute capability 9
+// (motif/moe/marlin_form.go): a rate share and a byte multiple, neither a time.
+const marlinFormFile = "substrate/kernel/layered/motif/moe/marlin_form.go"
+
 func allowlisted(name string) bool {
-	return strings.HasSuffix(name, unitsFile) || strings.HasSuffix(name, formFile) || strings.HasSuffix(name, trtformFile)
+	return strings.HasSuffix(name, unitsFile) || strings.HasSuffix(name, formFile) || strings.HasSuffix(name, trtformFile) ||
+		strings.HasSuffix(name, marlinFormFile)
 }
 
 // checkP1 is rule (c) over one package's files and their type information. Syntactically: no use

@@ -495,6 +495,17 @@ coefficients:
       - {kind: measured_case, cite: "substrate/registry/experiments/invariance/theta/r14/hostcpu.py (sha256 a47aee4b1e02b4741a7920bff504ff4f12f873c4cac2b9aa74580a925ccd1faf), torch 2.16.0 on an Intel Xeon at 2.10 GHz, CPU only: the mean of the 60 bindings counted in attrib/host_counts_l6.json attn.forward_flashinfer_xqa, 0.35 to 0.37 us", role: primary}
     rationale: >-
       one tensor-metadata or view binding on the host (plan.HostCount.Views), apart from an operation's dispatch (t_pyop). Not fitted to any serving run.
+- t_unrecorded:
+    value: 52.4
+    units: us_per_host_op
+    method: measured
+    fitted: false
+    plausible: [2.0, 150.0]
+    scope: {hardware: [b200], host_cpu: [x86]}
+    sources:
+      - {kind: measured_case, cite: "substrate/registry/experiments/invariance/theta/unrecorded/fit.py (sha256 ef66c8f901fa965b7fdce8c974adefe78312bf95d0339435a47e8b0c84dceb72): the time per recorded graph size in the start-up logs of 63 MiniMax-M3 and 34 MiniMax-M2.5 vLLM servers of InferenceX on b200, mean of the two models", role: primary}
+    rationale: >-
+      what issuing one operation costs the host in a pass that replays no recorded graph, beyond its dispatch (plan.HostCount.Unrecorded). Read from start-up, before any request is served; no benchmark result enters.
 - t_tok:
     value: 2.18
     units: us_per_token

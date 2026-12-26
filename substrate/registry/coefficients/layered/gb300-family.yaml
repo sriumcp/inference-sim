@@ -483,6 +483,26 @@ coefficients:
       cite: the b200 entry of the same name (layered/b200-family.yaml); no GB300 record is used
       role: primary
     rationale: one tensor-metadata or view binding on the host (plan.HostCount.Views), apart from an operation's dispatch (t_pyop).
+- t_unrecorded:
+    value: 24.1
+    units: us_per_host_op
+    method: transferred
+    transferred_from: hardware=b300
+    transfer_rule: 'unchanged: the same Python path; no Grace measurement of this cost is public'
+    fitted: false
+    plausible:
+    - 2.0
+    - 150.0
+    scope:
+      hardware:
+      - gb300
+      host_cpu:
+      - grace
+    sources:
+    - kind: measured_case
+      cite: the b300 entry of the same name (layered/b300-family.yaml); no GB300 record is used
+      role: primary
+    rationale: what issuing one operation costs the host in a pass that replays no recorded graph, beyond its dispatch (plan.HostCount.Unrecorded).
 - t_tok:
     value: 2.77
     units: us_per_token

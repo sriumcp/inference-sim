@@ -218,6 +218,7 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		}
 	}
 	last := len(stack) - 1
+	unrecorded(*into, eagerMin)
 	// The head (step/recipes/vllm-0.35.0.py head_ops): final norm, lm_head over the sampled rows,
 	// the logits all-gather (logits_processor.py:91-96,126-137), the sampler and the input
 	// preparation (model_runner.py:1491-1721,2288-2493; eager), then the step's host actions.

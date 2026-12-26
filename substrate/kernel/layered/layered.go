@@ -154,7 +154,7 @@ type choiceKey struct {
 func (k *choiceKey) hash() uint64 {
 	s := &k.desc.Shape
 	h := uint64(k.row)<<32 | uint64(k.desc.Kind)<<16 | uint64(len(k.ctx.Launch))
-	for _, v := range [...]int64{s.M, s.N, s.K, s.Batch, s.Groups, int64(s.Flags), s.Coll.Bytes, s.Wide[0], s.HostFrames, s.HostViews, s.Alike, s.Busy} {
+	for _, v := range [...]int64{s.M, s.N, s.K, s.Batch, s.Groups, int64(s.Flags), s.Coll.Bytes, s.Wide[0], s.HostFrames, s.HostViews, s.HostUnrecorded, s.Alike, s.Busy} {
 		h = memo.Mix(h, uint64(v))
 	}
 	return h

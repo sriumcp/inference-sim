@@ -1349,15 +1349,20 @@ const (
 // frames. Each class is priced by its own θ HostCPU term; a count holds no time.
 type HostCount struct {
 	Ops, Views, Frames float64
+	// Unrecorded counts the operations of a pass that replays no recorded graph, for what issuing one costs there beyond
+	// its dispatch, which Ops counts: the launch, the tensors it allocates, the argument checks.
+	Unrecorded float64
 }
 
 // Add is h plus o, class by class.
 func (h HostCount) Add(o HostCount) HostCount {
-	return HostCount{h.Ops + o.Ops, h.Views + o.Views, h.Frames + o.Frames}
+	return HostCount{h.Ops + o.Ops, h.Views + o.Views, h.Frames + o.Frames, h.Unrecorded + o.Unrecorded}
 }
 
 // Scale is h with every class multiplied by f.
-func (h HostCount) Scale(f float64) HostCount { return HostCount{h.Ops * f, h.Views * f, h.Frames * f} }
+func (h HostCount) Scale(f float64) HostCount {
+	return HostCount{h.Ops * f, h.Views * f, h.Frames * f, h.Unrecorded * f}
+}
 
 // HostActions are the host's actions around one forward pass, as counts (EXPERIMENTAL, DESIGN_R4
 // Layer 6, §4: counts from the plan, time from θ HostCPU).

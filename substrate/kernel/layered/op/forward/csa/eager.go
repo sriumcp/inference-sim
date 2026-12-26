@@ -33,7 +33,7 @@ func eagerHost(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.P
 		return dst, err
 	}
 	n := eagerCount(l, max(o.Padded(&s.Counts), 1), geometryFor(o, s))
-	if n.Ops+n.Views+n.Frames == 0 {
+	if n.Ops+n.Views+n.Frames+n.Unrecorded == 0 {
 		return dst, nil
 	}
 	var p op.Problem
@@ -41,7 +41,7 @@ func eagerHost(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.P
 	// Frames ride as frames, so a θ holding t_frame prices them there (waves.hostOps); without it the
 	// sum is priced at t_pyop as before, to the bit (the counts are whole numbers).
 	p.Desc = dispatch.ProblemDesc{Kind: dispatch.ProblemNone, Shape: motif.Shape{M: int64(math.Round(n.Ops)), HostViews: int64(math.Round(n.Views)),
-		HostFrames: int64(math.Round(n.Frames)), Groups: motif.HostStep}}
+		HostFrames: int64(math.Round(n.Frames)), HostUnrecorded: int64(math.Round(n.Unrecorded)), Groups: motif.HostStep}}
 	return append(dst, p), nil
 }
 

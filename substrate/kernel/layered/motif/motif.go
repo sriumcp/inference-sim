@@ -46,6 +46,8 @@ type Work struct {
 	// overlapping its device work), HostUpdate (the previous step's output processing, overlapping
 	// this step) or HostSerial (in series with the step).
 	HostViews, HostFrames, Replays, HostChannel float64
+	// HostUnrecorded is the operations a pass without a graph issues, priced beside HostOps (theta.TUnrecorded).
+	HostUnrecorded float64
 	// MemSerial is the fraction (0..1) of the launch's memory time that lies on each unit's
 	// latency path: operand loads a unit issues only once its previous tile is done and waits for
 	// before computing (a pipeline that drains at every work tile), so its own compute cannot hide
@@ -136,6 +138,8 @@ type Shape struct {
 	HostFrames int64
 	// HostViews is the tensor-metadata and view bindings of that work, apart for the same reason (t_view).
 	HostViews int64
+	// HostUnrecorded is the operations of that work in a pass that replays no graph (t_unrecorded).
+	HostUnrecorded int64
 	// Alike are the rows of M that carry one input and so route alike, one top-k pattern (a
 	// grouped expert GEMM over a data-parallel group's dummy rows, kernel.Batch.GroupAlikeTokens;
 	// 0 elsewhere): the experts see M − Alike independent tokens and one pattern of Alike rows.
