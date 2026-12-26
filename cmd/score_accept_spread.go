@@ -4,13 +4,13 @@ import "strings"
 
 // acceptSpreads are how much acceptance differs between requests, by model: the coefficient of variation of the
 // verifies an output token takes. Each is read from the accept lengths that servers of the model logged while they
-// ran at most 8 requests at once; no measured speed is read
-// (substrate/registry/experiments/invariance/e2e/accept_spread).
+// ran at most 8 requests at once (substrate/registry/experiments/invariance/e2e/accept_spread). DeepSeek-R1's logs fail
+// the check there, so its value is the one that its records' own percentiles of the time per token imply.
 var acceptSpreads = []struct {
 	model  string // a prefix of the cell's model
 	spread float64
 }{
-	{"deepseek-r1-0528", 0.186},
+	{"deepseek-r1-0528", 0.07},
 	{"deepseek-v4-pro", 0.179},
 	{"glm-5", 0.104},
 	{"minimax-m3", 0.236},
