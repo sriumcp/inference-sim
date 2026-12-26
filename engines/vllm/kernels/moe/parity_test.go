@@ -303,8 +303,8 @@ func loadMarlin(t *testing.T) *r3.Fixture {
 // round trips are that convention's, where lower_moe.py ew gave them one each; the raw difference
 // is reported.
 func TestMarlinExpertsMatchRound3(t *testing.T) {
-	defer func(s, i bool) { mm.MarlinStripes, mm.MarlinIssue = s, i }(mm.MarlinStripes, mm.MarlinIssue)
-	mm.MarlinStripes, mm.MarlinIssue = false, false // round 3's schedule and its estimate of the instructions
+	defer func(s, i, h bool) { mm.MarlinStripes, mm.MarlinIssue, mm.MarlinHopperRate = s, i, h }(mm.MarlinStripes, mm.MarlinIssue, mm.MarlinHopperRate)
+	mm.MarlinStripes, mm.MarlinIssue, mm.MarlinHopperRate = false, false, false // round 3's schedule, its estimate of the instructions and its rate
 	fx := loadMarlin(t)
 	c0 := layeredtest.Chip(t)
 	me := &motif.Env{Chip: c0, SMs: c0.SMCount}

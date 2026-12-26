@@ -255,7 +255,7 @@ func New(in Inputs) (*Core, error) {
 	case in.Layers.Ops == nil:
 		return nil, &MissingLayerError{5, "operators, op.Lowerer"}
 	}
-	th, err := theta.Resolve(in.Theta, theta.Target{Chip: in.Chip, Fabric: in.Fabric, LaunchShare: in.Plan.Host.LaunchShare})
+	th, err := theta.Resolve(in.Theta, theta.Target{Chip: in.Chip, Fabric: in.Fabric, Build: in.Plan.Host.Build})
 	if err != nil {
 		return nil, err
 	}

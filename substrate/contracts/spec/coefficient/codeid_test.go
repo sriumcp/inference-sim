@@ -176,3 +176,18 @@ func TestPrecedenceHostCPU(t *testing.T) {
 		t.Errorf("host_cpu should be the last precedence dimension: %v", PrecedenceOrder)
 	}
 }
+
+// GIVEN a value scoped to some engine builds WHEN a deployment runs one of them, another, or names none
+// THEN it holds for the first alone, and there it is chosen over a value that states no build.
+func TestAnEngineBuildScopeHoldsForItsBuildsAlone(t *testing.T) {
+	open := Scope{Hardware: []string{"h200"}}
+	built := Scope{Hardware: []string{"h200"}, EngineBuild: []string{"sglang-v0.5.14", "sglang-v0.5.15"}}
+	for build, want := range map[string]bool{"sglang-v0.5.15": true, "SGLang-v0.5.14": true, "sglang-v0.5.16": false, "": false} {
+		if got := built.Admits(Point{Hardware: "h200", EngineBuild: build}); got != want {
+			t.Errorf("build %q admitted %v, want %v", build, got, want)
+		}
+	}
+	if cmp, ok := ComparePrecedence(built, open); !ok || cmp != -1 {
+		t.Errorf("stating engine_build should win: cmp=%d ordered=%v", cmp, ok)
+	}
+}
