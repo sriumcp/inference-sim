@@ -38,8 +38,7 @@ func TestMiniMaxEagerStepPaysTheCustomOpsPython(t *testing.T) {
 					layers++
 				case plan.RoleEagerHost:
 					eager++
-					if len(l.EagerHostTerms()) != 2 || l.EagerHostTerms()[0].Count != tc.base || l.EagerHostTerms()[0].MinTokens != 513 ||
-						l.EagerHostTerms()[1].MinTokens != 2049 {
+					if h := pythonTerms(l); len(h) != 2 || h[0].Count != tc.base || h[0].MinTokens != 513 || h[1].MinTokens != 2049 {
 						t.Fatalf("layer %d's eager terms %+v", l.Layer, l.EagerHostTerms())
 					}
 				}
@@ -90,6 +89,18 @@ func withoutEagerHost(p plan.PoolPlan) plan.PoolPlan {
 	for _, l := range p.Forward {
 		if l.Role != plan.RoleEagerHost {
 			out.Forward = append(out.Forward, l)
+		}
+	}
+	return out
+}
+
+// pythonTerms is a layer's host terms without the wait of an unrecorded pass, which
+// TestPassWithoutARecordedGraphWaitsForTheHost covers.
+func pythonTerms(l *plan.LoweredLayer) []plan.HostTerm {
+	var out []plan.HostTerm
+	for _, h := range l.EagerHostTerms() {
+		if h.Count.Unrecorded == 0 {
+			out = append(out, h)
 		}
 	}
 	return out
