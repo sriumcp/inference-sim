@@ -1151,3 +1151,19 @@ Also rejected: charging every kernel launch in place of every counted operation.
 **Correction to code repair 10, 2026-12-26, after opening.** DeepSeek-R1's spread was first set to 0.186 from 6 server logs. That value fails a check that the other four models pass: it implies a 99th percentile of the time per token 1.53 times the median, and the records show 1.16. It is now 0.07, the value those percentiles imply (`accept_spread/README.md`). We looked because its first tokens had come out 14% too short on 129 SGLang runs.
 
 **Known and left alone: DeepSeek-V4-Pro's steps on SGLang v0.5.11 to v0.5.14, 2026-12-26, after opening.** On 136 public runs a TP 8 decode step is 1 to 2.3 ms shorter than measured at every load, one client included (about 20 to 35 us a layer), more on v0.5.11, whose runs used images built before the model reached a release. The layer's launches are the same in v0.5.12, v0.5.14 and the pin, and their settings have the same defaults. The simulator lets the attention's four streams overlap fully, which vLLM's version of the layer does not do and which no public timing checks. No term is added.
+
+**Results after opening, on the newest version of this branch, 2026-12-26.** Median absolute error in percent, in the order TTFT, ITL, TPOT, throughput. The blind results stay as recorded above. "Code repaired" keeps every fitted constant as frozen; "small refit" adds the refits listed above.
+
+| Test | Setup repaired | Code repaired | Small refit | BLIS, repaired |
+|---|---|---|---|---|
+| First, 2,073 runs | 11.6 / 10.9 / 8.8 / 9.0 | 8.7 / 5.6 / 5.1 / 5.0 | 7.7 / 5.1 / 4.6 / 4.2 | 13.1 / 11.4 / 9.8 / 9.4 |
+| Second, 667 runs | 12.0 / 10.4 / 8.5 / 9.9 | 10.9 / 8.5 / 9.0 / 8.4 | 10.7 / 8.4 / 7.9 / 7.1 | 16.6 / 14.1 / 14.4 / 15.0 |
+| Third, 2,190 runs | 14.5 / 10.2 / 9.8 / 12.1 | 12.3 / 8.4 / 8.1 / 9.2 | 10.2 / 7.9 / 7.4 / 8.5 | 14.8 / 12.3 / 11.0 / 12.3 |
+
+On the second test the code repairs raise TPOT (8.5 to 9.0). In the first test 16 runs that repeat a configuration keep the prediction of an older version in the code-repaired column.
+
+Agentic sessions, 1,330 runs, in the order TTFT, TPOT, interactivity, request time, throughput: code repaired 13.9 / 14.4 / 13.2 / 14.8 / 4.9, small refit 14.0 / 12.5 / 12.7 / 13.9 / 5.6, BLIS 20.8 / 37.6 / 31.4 / 34.9 / 9.5. These runs were not repeated with code repair 10 or the default graph sizes by release. Two builds took part: of six replays run on both, three are identical and three differ by a few percent.
+
+AISimulate answers 88 of the agentic runs, all of Qwen3.5 on SGLang with the cache in GPU memory: 85.2 / 10.3 / 9.9 / 24.8 / 7.5, against 9.5 / 7.2 / 7.3 / 8.3 / 5.7 for Tripod code repaired. A further 24 replays, of 48 sessions and more, exceeded the 16 GB of our machine.
+
+**A trap in the records.** Between 87 and 115 run ids, by the pair of tests, occur in two tests with different records. A prediction must be compared with the record of its own test.
