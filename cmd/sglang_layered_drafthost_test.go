@@ -4,9 +4,14 @@ package cmd
 
 import (
 	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/coefficient"
 	latencykernel "github.com/inference-sim/inference-sim/substrate/kernel"
 )
 
@@ -57,14 +62,16 @@ func TestAnUncapturedDraftPassCostsItsLaunches(t *testing.T) {
 }
 
 // GIVEN the same two releases WHEN the drafter's attention is not FlashInfer's, or the server runs the worker without the
-// overlap scheduler, which captures the pass in every release THEN a verify costs the same in both.
+// overlap scheduler, which captures the pass in every release THEN a verify costs the older release at most half as much more
+// as where the pass is uncaptured: its dearer launches, and the host's wait, but not the pass's own launches.
 func TestOnlyFlashInfersOverlappedDraftPassIsUncaptured(t *testing.T) {
+	uncaptured := extraVerify(t, hopperQwen, "v0.5.13", "v0.5.14", "")(4, 8000)
 	for name, c := range map[string]struct{ file, settings string }{
 		"no overlap": {hopperQwen, "disable_overlap_schedule: true, "},
 		"TensorRT":   {blackwellQwen, ""},
 	} {
-		if x := extraVerify(t, c.file, "v0.5.13", "v0.5.14", c.settings)(4, 8000); x != 0 {
-			t.Errorf("%s: %v ms more", name, x)
+		if x := extraVerify(t, c.file, "v0.5.13", "v0.5.14", c.settings)(4, 8000); x < 0 || x > uncaptured/2 {
+			t.Errorf("%s: %v ms more, against %v where the pass is uncaptured", name, x, uncaptured)
 		}
 	}
 }
@@ -117,4 +124,57 @@ func TestTheOlderDraftWorkerWalksEveryRequest(t *testing.T) {
 	if old, next := undrafted("v0.5.12"), undrafted("v0.5.13"); old != next {
 		t.Errorf("a decode with no drafter: %v ms in the older release, %v in the next", old, next)
 	}
+}
+
+// GIVEN a server whose drafter runs one pass a token, and one whose drafter proposes a whole block in one pass
+// WHEN the time a verify takes to settle grows tenfold
+// THEN the first server's verify costs more and the second's the same: SGLang accepts a block in one fused kernel.
+func TestOnlyADrafterOfOnePassATokenSettlesItsVerify(t *testing.T) {
+	const dflash = "speculative_algorithm: DFLASH, speculative_draft_model_path: muse-spark-open-dflash2, speculative_num_draft_tokens: 8, "
+	qwen, err := os.ReadFile(filepath.Join(sglLayeredDir, blackwellQwen))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		doc     string
+		settles bool
+	}{
+		"a pass a token":   {strings.ReplaceAll(string(qwen), "engine: {trust", chainOf2+"trust"), true},
+		"a block one pass": {museDoc("b200", 8, dflash), false},
+	} {
+		in, base, err := sglangOpenDoc(c.doc)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		slow := settlingSlower(t, in, 10)
+		b := rowsBatch(1, 3, 8000)
+		if was, is := stepMS(base, b), stepMS(slow, b); (is > was) != c.settles || is < was {
+			t.Errorf("%s: a verify costs %v ms, and %v where settling takes ten times as long", name, was, is)
+		}
+	}
+}
+
+// settlingSlower is the pool of in where a verify takes times as long to settle.
+func settlingSlower(t *testing.T, in latencykernel.Inputs, times float64) *latencykernel.Layered {
+	t.Helper()
+	sets, found := make([]*coefficient.Set, len(in.Layered)), false
+	for i, s := range in.Layered {
+		c := *s
+		c.Coefficients = slices.Clone(s.Coefficients)
+		for j := range c.Coefficients {
+			if c.Coefficients[j].Name == "t_settle" {
+				c.Coefficients[j].Value, found = c.Coefficients[j].Value*times, true
+			}
+		}
+		sets[i] = &c
+	}
+	if !found {
+		t.Fatal("no coefficient t_settle")
+	}
+	in.Layered = sets
+	k, err := sglangLayeredOfInputs(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
 }

@@ -244,7 +244,9 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 		}
 		stateAllReduceBuild(&low.Plan, rel.AllReduceBuild)
 		low.Plan.Host.LaunchShare = rel.LaunchShare
-		low.Plan.Drafts.SettlesOnDevice = low.Plan.Drafts.Chain > 0
+		// A block drafter's head samples inside its captured pass, and one fused kernel accepts its block into buffers made
+		// beforehand (dflash_worker_v2.py _next_accept_bonus_buffers), so only a drafter of one pass a token settles so.
+		low.Plan.Drafts.SettlesOnDevice = low.Plan.Drafts.Chain > 0 && !draftsBlock(&res.Args)
 		switch d, h := &low.Plan.Drafts, &low.Plan.HostActions; {
 		case d.Chain == 0:
 		case !res.Args.DisableOverlapSchedule:

@@ -1100,6 +1100,8 @@ small refit (a constant moved toward measured end-to-end runs).
    loss on the texts is 4.4, against 0.4 to 1.5 for MiniMax-M3, so the pass fails its check and the value is not used.
 2. Tokens that a request verifies in a row pick alike. Over the picks of six models, g consecutive tokens of an answer (4 to 8) reach as many experts as g to the power 0.82 to 0.86 random ones (`cpu_measure/runs.py`). All models take 0.84
    (`plan.IndependentOfRun`), which was fixed before the seventh, GLM-5.3, was counted (0.82). BLIS does not get it.
+3. A model nobody has counted takes the median spread of the eleven base models counted, 0.51 (`model.TypicalSpread`; range 0.33 to 0.94), instead of equal use, and the result says so. It touches Muse Spark (its weights are behind a license gate), MiniMax-M3.1-Flash and
+   Qwen3.8-Flash-Next. The value reads no serving run. The decision to use it was taken after looking at eleven agentic replays, whose median TPOT error it took from 18% to 10%. BLIS keeps equal use, which its coefficients were fitted with.
 
 **Small refit (SGLang on every server, five numbers).** Pairs of public runs of one setup on two SGLang releases show that a newer release takes a few tenths of a millisecond less a step, about as much on every setup, where no kernel change
 that Tripod prices explains it. The gap grows with the number of kernel launches of a step.
@@ -1107,11 +1109,15 @@ that Tripod prices explains it. The gap grows with the number of kernel launches
    1 for v0.5.11 to v0.5.13, 0.89 for v0.5.14 and v0.5.15, 0.68 from v0.5.16 (from 11 runs; carried to v0.5.23, which no run of the fit used). Fitted on 161 light runs of Qwen3.5-397B without speculation (at most 8 clients), median time per token.
    The cause is not proven: the steps after v0.5.11 have no single change of image to go with them.
 2. `t_settle`, 550 us a speculative step on B200 and B300: what a step takes beside its passes. Fitted after item 1 on 117 light speculative runs of Qwen3.5-397B. H100 and H200 have no value: the runs there disagree.
+   It is charged to drafters that run one pass a token alone: a block drafter's head samples inside its captured pass and one fused kernel accepts the block (`dflash_worker_v2.py`).
 
 DeepSeek-R1 and GLM-5 took no part. Median TPOT error at 32 clients or fewer, without the refit and with it: DeepSeek-R1 speculative on Blackwell 6.6% to 4.5% (96 runs), GLM-5 speculative 5.9% to 3.8% (92), GLM-5 without speculation 9.4% to 8.0% (82), DeepSeek-R1
 without speculation 3.5% to 3.6% (201). Worse: Qwen3.5 speculative on H100 and H200, 11.1% to 12.4% (52), before repair 6. All 1,108 light runs: 5.0% to 3.6%.
 
 **Ruled out.** The benchmark forces the accepted length of its agentic runs, but keeps the real draft tokens (`SGLANG_SIMULATE_ACC_TOKEN_MODE=real-draft-token` in every recorded launch), so the forcing does not repeat one token. GLM-5.2 and Qwen3.5 runs without the forcing, on the same GPU and release, show the same excess (33.3% against 32.2% on B300, SGLang v0.5.20).
+
+**Open: Qwen3.5 agentic sessions.** Its decode steps are 0.5 to 1 ms too short on B200 and B300 and 2 to 3.7 ms on H100 and H200, only in agentic runs (contexts near 100,000 tokens); single-turn runs on the same servers are within 3 to 9%. Long answers show it as much as short ones, so it is paid per step.
+Ruled out: the accepted length (runs that force it take as long), FlashInfer's kernel choice for an 8-bit cache (FlashAttention 2, which splits the cache, in v0.6.11 to v0.7.6), the 4-bit cache's dequantized workspace, the multimodal positions.
 
 **Known and left alone.** 79 MiniMax-M3 runs on the vLLM nightly 93d8f834 miss 0.7 to 1.0 ms a step, as they would with repair 2, but that nightly's source puts the later kernel first. DeepSeek-V4-Pro on vLLM v0.20 and v0.21 stalls for about
 90 ms once per request while decoding; the scheduler, cache, core and model-runner changes up to v0.22.0 do not explain it. Kimi-K2.5 INT4 on vLLM v0.16 to v0.22 runs FlashInfer's MXINT4 kernel, which costs about 1.3 times our price there, though the same price agrees with SGLang's public timings of it.

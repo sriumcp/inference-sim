@@ -28,7 +28,7 @@ type Unmeasured struct {
 
 func (u Unmeasured) String() string {
 	if u.Quantity == ExpertUse {
-		return fmt.Sprintf("%s: %s is not measured, so every expert is taken as equally likely", u.Model, u.Quantity)
+		return fmt.Sprintf("%s: %s is not measured, so the layered core takes the median of the models measured", u.Model, u.Quantity)
 	}
 	with := "its own draft layer"
 	if u.Drafter != "" {

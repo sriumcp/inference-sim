@@ -100,20 +100,26 @@ func sglangOpenDoc(doc string) (in latencykernel.Inputs, lk *latencykernel.Layer
 		}
 	}
 	in.DraftFirstPassRows, in.DraftPassRequests = in.Lowered.Plan.Drafts.FirstPassRows, in.Lowered.Plan.Drafts.PassRequests
+	lk, err = sglangLayeredOfInputs(in)
+	return in, lk, err
+}
+
+// sglangLayeredOfInputs is the layered core of a lowered pool.
+func sglangLayeredOfInputs(in latencykernel.Inputs) (*latencykernel.Layered, error) {
 	k, err := latencykernel.NewGrouped(in, latencykernel.GroupWith(in.Rules))
 	if err != nil {
-		return in, nil, err
+		return nil, err
 	}
 	l, err := sglangLayeredKernel(in, k, sglangLayers{Rules: sgldispatch.Set, Facts: sgldispatch.Facts{Next: motifs.FactFree{}},
 		Aliases: sglanglower.LayeredAliases(), RoleAliases: sglanglower.LayeredRoleAliases()})
 	if err != nil {
-		return in, nil, err
+		return nil, err
 	}
 	lk, ok := l.(*latencykernel.Layered)
 	if !ok {
-		return in, nil, fmt.Errorf("the kernel is %T, not the layered core", l)
+		return nil, fmt.Errorf("the kernel is %T, not the layered core", l)
 	}
-	return in, lk, nil
+	return lk, nil
 }
 
 var sglLayerRefusal = regexp.MustCompile(`^layer [1-6] \(|is not lowered \(inference-sim/inference-sim#[0-9]+\)`)

@@ -480,8 +480,8 @@ type Node struct {
 	Experts int   `yaml:"experts,omitempty"`
 	TopK    int   `yaml:"top_k,omitempty"`
 	// RoutingSpread says how unevenly routed experts are used: an expert's chance of being picked by a
-	// token is Beta(a, a(E/k - 1)), of mean k/E, with a = RoutingSpread. Smaller is more uneven; 0 (not
-	// stated) is every expert equally likely. A fact of the weights and the text, not of a chip or an
+	// token is Beta(a, a(E/k - 1)), of mean k/E, with a = RoutingSpread. Smaller is more uneven; 0 is not
+	// stated (SpreadUsed says what is taken), UniformSpread every expert equally likely. A fact of the weights and the text, not of a chip or an
 	// engine: it is measured by counting picks, never fitted to a time.
 	RoutingSpread float64 `yaml:"routing_spread,omitempty"`
 	// SharedExperts are experts every token passes through, in addition to the
@@ -701,5 +701,26 @@ type RopeBlock struct {
 	OriginalMaxPositionEmbeddings *int `yaml:"original_max_position_embeddings,omitempty"`
 }
 
-// SpreadMilli is RoutingSpread in thousandths, the integer form shapes and cache keys carry (0: uniform).
-func (n *Node) SpreadMilli() int { return int(math.Round(n.RoutingSpread * 1000)) }
+const (
+	// TypicalSpread is the median RoutingSpread of the eleven base models whose expert use was counted on a CPU: DeepSeek-V4-Pro
+	// 0.327, gpt-oss-120b 0.33, Qwen3.5 0.37, MiniMax-M3 0.46, MiniMax-M2.5 0.47, Kimi-K2.5 0.51, GLM-5.3 0.637,
+	// GLM-5.3-Flash 0.663, GLM-5 0.68, GLM-5.2 0.717, DeepSeek-R1 0.943 (expert_use of each model.yaml). No time was read.
+	TypicalSpread = 0.51
+	// UniformSpread, the largest RoutingSpread a graph may state, says every expert is equally likely.
+	UniformSpread = 1000
+)
+
+// SpreadUsed is the spread the source-derived core prices a stated RoutingSpread with, 0 being uniform. A model nobody has
+// counted takes the typical one: every model counted uses its experts unevenly, so equal use is the one value known to be wrong.
+func SpreadUsed(stated float64) float64 {
+	switch {
+	case stated == 0:
+		return TypicalSpread
+	case stated >= UniformSpread:
+		return 0
+	}
+	return stated
+}
+
+// SpreadMilli is SpreadUsed of the node in thousandths, the integer form shapes and cache keys carry (0: uniform).
+func (n *Node) SpreadMilli() int { return int(math.Round(SpreadUsed(n.RoutingSpread) * 1000)) }

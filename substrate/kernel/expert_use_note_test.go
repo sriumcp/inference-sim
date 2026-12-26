@@ -55,3 +55,39 @@ func TestAMeasuredExpertUseMovesNoPriceAndIsSaid(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN a routed expert's stated use: none, the typical, every expert alike, or a measurement
+// WHEN the layered core asks what to price
+// THEN none is the typical, "every expert alike" is uniform (0), a measurement is itself, and the typical lies among the
+// catalog's own measurements, as many base models below it as above.
+func TestAnUncountedModelIsPricedWithTheTypicalExpertUse(t *testing.T) {
+	for stated, want := range map[float64]float64{0: model.TypicalSpread, model.TypicalSpread: model.TypicalSpread, model.UniformSpread: 0, 0.33: 0.33} {
+		if got := model.SpreadUsed(stated); got != want {
+			t.Errorf("stated %v: priced with %v, want %v", stated, got, want)
+		}
+	}
+	d, err := load.Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	below, above := map[float64]bool{}, map[float64]bool{} // the quantizations of one model state one value
+	for _, name := range d.Models() {
+		m, err := d.Model(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, kind := range m.LayerKinds {
+			for i := range kind.Nodes {
+				switch s := kind.Nodes[i].RoutingSpread; {
+				case s > model.TypicalSpread:
+					above[s] = true
+				case s > 0 && s < model.TypicalSpread:
+					below[s] = true
+				}
+			}
+		}
+	}
+	if len(below) != len(above) {
+		t.Errorf("%d measured values lie below the typical %v and %d above: take their median again", len(below), model.TypicalSpread, len(above))
+	}
+}
