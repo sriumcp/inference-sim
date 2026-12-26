@@ -61,3 +61,22 @@ func TestSegmentCache_NoMessageBoundaries(t *testing.T) {
 		t.Errorf("encoded %d then %d, want 64 then 0", a, b)
 	}
 }
+
+func TestLongestPiece_NeverMoreThanThePromptNorLessThanItsShare(t *testing.T) {
+	was := 0
+	for _, tokens := range []int{0, 1, 5000, 8191, 8192, 40000, 200000, 1000000} {
+		got := LongestPiece(tokens)
+		if got > tokens || got*maxPieces < tokens {
+			t.Errorf("a prompt of %d tokens has a longest piece of %d", tokens, got)
+		}
+		if tokens < 8000 && got != tokens {
+			t.Errorf("a prompt of %d tokens is cut, to %d", tokens, got)
+		}
+		if tokens >= 40000 && got < was {
+			t.Errorf("%d tokens encode sooner than a shorter prompt: %d after %d", tokens, got, was)
+		}
+		if tokens >= 40000 {
+			was = got
+		}
+	}
+}

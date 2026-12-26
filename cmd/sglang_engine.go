@@ -451,6 +451,8 @@ type sglangHostDemand struct {
 	segments *frontend.SegmentCache
 	// secondPass: the frontend tokenizes a chat prompt once more, whole (config.Release.SecondTokenizerPass).
 	secondPass bool
+	// inPieces: the frontend encodes a long chat prompt in pieces, all at once (config.Release.SerialPromptTokenizer).
+	inPieces bool
 }
 
 var _ env.Environment = sglangHostDemand{}
@@ -463,8 +465,11 @@ func (e sglangHostDemand) PromptHostDemand(p plan.PoolPlan, prompt, messageStart
 	h, err := e.HostDemand(p, len(prompt))
 	if err == nil && e.k.TokenizeDemand(1) > 0 {
 		tokens := len(prompt)
-		if e.segments != nil {
+		switch {
+		case e.segments != nil:
 			tokens = e.segments.Encode(prompt, messageStarts)
+		case e.inPieces && len(messageStarts) > 0:
+			tokens = frontend.LongestPiece(tokens)
 		}
 		h.Service += e.k.TokenizeDemand(tokens)
 		if e.secondPass && len(messageStarts) > 0 {
@@ -527,6 +532,7 @@ func sglangHostEnvironment(_ env.Environment, pool int) env.Environment {
 	if !release.WholePromptTokenizer && frontend.RendersSegments(graph.Global.Architecture, graph.Name) {
 		host.segments = frontend.NewSegmentCache()
 	}
+	host.inPieces = !release.SerialPromptTokenizer && frontend.EncodesInPieces(graph.Global.Architecture)
 	return host
 }
 

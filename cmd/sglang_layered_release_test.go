@@ -162,3 +162,35 @@ func TestAnOlderFrontendTokenizesAMultimodalChatTwice(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN a long chat with a model that reads text alone WHEN v0.5.22 tokenizes it THEN its host work is a small part of
+// v0.5.21's, as its pieces are encoded at once. A short chat, a plain completion and a multimodal model's chat, whose
+// frontend keeps to one thread, are encoded from end to end by both.
+func TestANewerFrontendEncodesALongTextChatInPieces(t *testing.T) {
+	service := func(file, build string, tokens int, starts []int32) time.Duration {
+		openSGLangRelease(t, file, build)
+		h, err := sglangHostEnvironment(nil, 0).(env.PromptDemander).PromptHostDemand(plan.PoolPlan{}, make([]int32, tokens), starts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h.Service
+	}
+	const text, multimodal = "glm-5-fp8-h200-tp8-sglang.yaml", "qwen3.5-nvfp4-b200-tp2-sglang.yaml"
+	chat := []int32{0, 3000}
+	for _, c := range []struct {
+		name, file, older string
+		tokens            int
+		starts            []int32
+		faster            bool
+	}{
+		{"a long text chat", text, "v0.5.21", 80000, chat, true},
+		{"a short text chat", text, "v0.5.21", 4000, chat, false},
+		{"a long text completion", text, "v0.5.21", 80000, nil, false},
+		{"a long multimodal chat", multimodal, "", 80000, chat, false},
+	} {
+		was, is := service(c.file, c.older, c.tokens, c.starts), service(c.file, "v0.5.22", c.tokens, c.starts)
+		if c.faster && is > was/2 || !c.faster && is != was {
+			t.Errorf("%s: %v of host work on v0.5.22 and %v on the other release", c.name, is, was)
+		}
+	}
+}
