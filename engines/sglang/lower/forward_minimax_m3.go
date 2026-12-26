@@ -8,6 +8,7 @@ package lower
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/hardware"
@@ -25,8 +26,6 @@ const (
 	pushPlaneBytes    = 4 << 20 // one slot of the fused all-reduce's workspace (M3 precompile_kernels_after_loading)
 	nativeSparseHeads = 16      // query heads per key-value head the kernels that read a packed cache take (MSA qmul4)
 	blockTopK         = 16      // the blocks a query reads (MSA _TOPK)
-	scoreBuffer       = 1       // op/forward/csa ScoreBuffer
-	rowsAlone         = 2       // op/forward/attention RowsAlone
 	markovOps         = 8       // the bias, the noise and the comparison of a drafted token's logits, per element
 	markovBlock       = 1024    // the vocabulary block each of whose best candidates the ranks exchange (kernels/ops/speculative/dspark/markov_sample.py)
 	candidateElements = 4       // a candidate's value and index, in bf16 elements
@@ -198,7 +197,7 @@ func (f *minimaxM3Forward) attention(i int, kind *model.LayerKind) error {
 	normed, stored := (hq+hk+hi+1)*d, (2*hk+1)*d
 	f.stream(i, rowJIT, normed, normed*bf16Bytes, (hq+hi)*d+(hk+1)*d*bf16Bytes, normOps+streamOps)
 	f.stream(i, rowJIT, stored, stored*bf16Bytes, stored*packedGroupBytes/packedGroup, fp4QuantOps)
-	f.entry(i, plan.RoleBlockSparseAttention, rowJIT, plan.PrimitiveShape{M: scoreBuffer, K: d * packedGroupBytes / packedGroup, Heads: hq, KVHeads: hk,
+	f.entry(i, plan.RoleBlockSparseAttention, rowJIT, plan.PrimitiveShape{M: shapeflag.ScoreBuffer, K: d * packedGroupBytes / packedGroup, Heads: hq, KVHeads: hk,
 		HeadDim: d, Window: blockTopK, Dtype: plan.DtypeNVFP4}, false)
 	f.dense(i, f.H, hq*d, o.WeightDType)
 	return nil
@@ -232,12 +231,12 @@ func (f *minimaxM3Forward) mlp(i int, kind *model.LayerKind) (split bool, err er
 		return l
 	}
 	width, side := shared.N/2/f.tp, f.decodeMax
-	n, heads := ex.N/f.tp, separateSelection
+	n, heads := ex.N/f.tp, shapeflag.SeparateSelection
 	if f.ep > 1 { // a rank holds its share of the experts whole
-		n, heads = ex.N, heads|ownTokens
+		n, heads = ex.N, heads|shapeflag.OwnTokens
 	}
 	if f.mega {
-		width, side, heads = shared.N/2, (f.decodeMax+f.tp-1)/f.tp, separateSelection
+		width, side, heads = shared.N/2, (f.decodeMax+f.tp-1)/f.tp, shapeflag.SeparateSelection
 		own(f.entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: f.H}, true))
 		own(f.entry(i, plan.RoleAllReduceNorm, rowJITAR, plan.PrimitiveShape{N: f.H}, false))
 	} else {
@@ -367,7 +366,7 @@ func (f *minimaxM3Forward) windowed(i int, kind *model.LayerKind, cache plan.Dty
 	qk, kv := (hq+hk)*d, 2*hk*d
 	f.stream(i, rowJIT, qk, qk*bf16Bytes, qk*bf16Bytes, normOps+streamOps)
 	f.stream(i, rowAt, kv, kv*bf16Bytes, kv*cache.Bits()/8, 1)
-	f.entry(i, plan.RoleAttention, rowTRTAttention, plan.PrimitiveShape{M: rowsAlone, Heads: hq, KVHeads: hk, HeadDim: d, Window: att.Window, Dtype: cache}, false)
+	f.entry(i, plan.RoleAttention, rowTRTAttention, plan.PrimitiveShape{M: shapeflag.RowsAlone, Heads: hq, KVHeads: hk, HeadDim: d, Window: att.Window, Dtype: cache}, false)
 	f.dense(i, f.H, hq*d, o.WeightDType)
 	return nil
 }

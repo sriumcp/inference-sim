@@ -1,6 +1,7 @@
 package csa_test
 
 import (
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"math/rand"
 	"reflect"
 	"testing"
@@ -10,7 +11,6 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
-	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/csa"
 )
 
 const (
@@ -59,7 +59,7 @@ func scored(t *testing.T, ps []op.Problem) int64 {
 // THEN the attention's launches stop changing once a context holds more, while the index scores every pool, and scores none
 // where all of them fit; and an 8-bit index moves fewer bytes to score them.
 func TestSelectedAttentionReadsItsSelectionAndTheIndexEveryPool(t *testing.T) {
-	o, index, attention := pooled(t, csa.SelectFused, 0, plan.DtypeBF16, plan.DtypeBF16)
+	o, index, attention := pooled(t, shapeflag.SelectFused, 0, plan.DtypeBF16, plan.DtypeBF16)
 	short, full, long := decoders(8, 300), decoders(8, 16000), decoders(8, 128000)
 	if a, b := problems(t, o, attention, full), problems(t, o, attention, long); !reflect.DeepEqual(a, b) {
 		t.Errorf("the attention on 16,000 tokens %+v, on 128,000 %+v", a, b)
@@ -70,7 +70,7 @@ func TestSelectedAttentionReadsItsSelectionAndTheIndexEveryPool(t *testing.T) {
 	if a, b, c := problems(t, o, index, short), problems(t, o, index, full), problems(t, o, index, long); len(a) >= len(b) || len(b) != len(c) || scored(t, b) >= scored(t, c) {
 		t.Errorf("the index on 300 tokens runs %d launches, on 16,000 %d, on 128,000 %d, moving %d and %d bytes", len(a), len(b), len(c), scored(t, b), scored(t, c))
 	}
-	o8, index8, _ := pooled(t, csa.SelectFused, 0, plan.DtypeFP8, plan.DtypeBF16)
+	o8, index8, _ := pooled(t, shapeflag.SelectFused, 0, plan.DtypeFP8, plan.DtypeBF16)
 	if a, b := scored(t, problems(t, o8, index8, long)), scored(t, problems(t, o, index, long)); a > b*6/10 {
 		t.Errorf("an 8-bit index of 128,000 tokens moves %d bytes, a bf16 one %d", a, b)
 	}
@@ -79,8 +79,8 @@ func TestSelectedAttentionReadsItsSelectionAndTheIndexEveryPool(t *testing.T) {
 // GIVEN a drafter that keeps its first pass's selection WHEN its passes are lowered
 // THEN the first runs the index and the later ones none of it, though they still attend; one that selects anew runs it in each.
 func TestALaterDraftPassKeepsTheFirstSelection(t *testing.T) {
-	for reuse, later := range map[int]bool{csa.ReusedSelection: false, 0: true} {
-		o, index, attention := pooled(t, csa.SelectApart, reuse, plan.DtypeBF16, plan.DtypeBF16)
+	for reuse, later := range map[int]bool{shapeflag.ReusedSelection: false, 0: true} {
+		o, index, attention := pooled(t, shapeflag.SelectApart, reuse, plan.DtypeBF16, plan.DtypeBF16)
 		for _, pass := range []int{1, 2, 3} {
 			s := decoders(4, 9000)
 			s.Pass = pass
@@ -103,10 +103,10 @@ func TestGatheringApartTakesMoreLaunches(t *testing.T) {
 		return len(problems(t, o, attention, s))
 	}
 	d, p := decoders(8, 9000), listed(1, 5000, 0)
-	if a, b, c := launches(csa.SelectFused, d), launches(csa.SelectApart, d), launches(csa.SelectVarlen, d); a >= b || b >= c {
+	if a, b, c := launches(shapeflag.SelectFused, d), launches(shapeflag.SelectApart, d), launches(shapeflag.SelectVarlen, d); a >= b || b >= c {
 		t.Errorf("decoders take %d launches fused, %d apart, %d at varying lengths", a, b, c)
 	}
-	if a, b, c := launches(csa.SelectFused, p), launches(csa.SelectApart, p), launches(csa.SelectVarlen, p); a != b || b != c {
+	if a, b, c := launches(shapeflag.SelectFused, p), launches(shapeflag.SelectApart, p), launches(shapeflag.SelectVarlen, p); a != b || b != c {
 		t.Errorf("a prefill takes %d, %d and %d launches", a, b, c)
 	}
 }
@@ -116,7 +116,7 @@ func TestGatheringApartTakesMoreLaunches(t *testing.T) {
 // THEN they lower to the same launches; and a verify stated by totals has the key and the launches of the same one listed.
 func TestStepsOfOneKeyLowerAlike(t *testing.T) {
 	r := rand.New(rand.NewSource(8))
-	o, index, attention := pooled(t, csa.SelectFused, csa.ReusedSelection, plan.DtypeBF16, plan.DtypeFP8)
+	o, index, attention := pooled(t, shapeflag.SelectFused, shapeflag.ReusedSelection, plan.DtypeBF16, plan.DtypeFP8)
 	type seen struct {
 		s  *op.Shape
 		ps []op.Problem

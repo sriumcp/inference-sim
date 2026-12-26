@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -59,7 +60,7 @@ func minimaxEntry(tp int) plan.LoweredLayer {
 	l := plan.LoweredLayer{Primitive: plan.PrimMoEGroupedGEMM, KernelImpl: rowTriton, Role: plan.RoleExperts}
 	l.Shape.M, l.Shape.N, l.Shape.K, l.Shape.Experts = mmTopK, mmInter/tp, mmHidden, mmExperts
 	l.Shape.Format = experts.FP8Block128
-	l.Shape.Heads = experts.ScoringSigmoidBias
+	l.Shape.Heads = shapeflag.ScoringSigmoidBias
 	return l
 }
 

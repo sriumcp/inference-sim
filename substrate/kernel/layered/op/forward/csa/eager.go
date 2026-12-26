@@ -4,6 +4,7 @@ package csa
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"math"
 	"sync"
 
@@ -17,15 +18,12 @@ import (
 // engineHost is the row the host's actions outside any launch run on (the engine's host row).
 var engineHost = Row{"vllm", "engine-host"}
 
-// OwnLaunches is the Shape.Window of an eager-host entry whose layer launches the same way in every step.
-const OwnLaunches = 1
-
 // eagerHost (plan.RoleEagerHost) is a layer's Python host work in a step that is not one CUDA graph:
 // the sum of the entry's EagerHost terms whose conditions hold at the step, as one host problem on
 // the step's launch channel (motifs.Host); nothing inside a graph. A drafter's entry states Shape.Window
 // OwnLaunches: the drafter never replays the target's full graph, so its host work runs beside one too.
 func eagerHost(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
-	if s.Launch == plan.LaunchGraph && l.Shape.Window != OwnLaunches {
+	if s.Launch == plan.LaunchGraph && l.Shape.Window != shapeflag.OwnLaunches {
 		return dst, nil
 	}
 	h, err := row(o, engineHost)

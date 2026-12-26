@@ -6,6 +6,7 @@ package lowering
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"strconv"
 	"strings"
 
@@ -27,8 +28,10 @@ type forwardBuilder struct {
 	entry func(layer int, role string, r forwardRow, s plan.PrimitiveShape, coll bool, eager bool)
 	H, tp int
 	// ep is the expert-parallel width (1: none).
-	ep    int
-	eng   vllmsettings.Settings
+	ep  int
+	eng vllmsettings.Settings
+	// build is what the pool's named build runs where the pin runs something else.
+	build engineconfig.Runs
 	extra map[forwardRow]bool
 	base  []forwardRow
 	// head, when a layer sets it, adds the architecture's head entries after the sampler's.
@@ -126,10 +129,10 @@ func gptOssLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	}
 	library := 0
 	if moe == rowOAIMoE {
-		library = oaiLibrary[f.eng.VLLMBuild]
+		library = oaiLibrary(f.build)
 	}
-	if moe == rowTRTLLMMoE && f.eng.VLLMBuild == engineconfig.BuildFlashInfer068 {
-		library = 1 // op/forward/experts TRTStepRate
+	if moe == rowTRTLLMMoE && f.build.UntunedStepRate {
+		library = shapeflag.TRTStepRate
 	}
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: (hq + 2*hk) * d, K: H, Format: bf16Format}, false, false)
 	entry(i, plan.RoleRotary, rowInductor, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d}, false, false)
@@ -144,15 +147,14 @@ func gptOssLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 }
 
 // allReduceNorm is a residual all-reduce and the RMS norm after it: one FlashInfer call, or, in a release whose
-// optimization levels leave fuse_allreduce_rms off (engineconfig.BuildGptOssV016), vLLM's own all-reduce, then the norm.
+// optimization levels leave fuse_allreduce_rms off (engineconfig.Runs.AllReduceApart), vLLM's own all-reduce, then the norm.
 func (f *forwardBuilder) allReduceNorm(layer, h int) {
-	switch f.eng.VLLMBuild {
-	case engineconfig.BuildGptOssV016, engineconfig.BuildKimiK2v016, engineconfig.BuildMiniMaxM2v016:
+	if f.build.AllReduceApart {
 		f.entry(layer, plan.RoleAllReduce, rowCustomAR, plan.PrimitiveShape{N: h}, true, false)
 		f.entry(layer, plan.RoleTokenStream, rowInductor, plan.PrimitiveShape{N: h, K: 2 * h * bf16Bytes, M: 2 * h * bf16Bytes, Heads: rmsNormOps}, false, false)
-	default:
-		f.entry(layer, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: h}, true, false)
+		return
 	}
+	f.entry(layer, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: h}, true, false)
 }
 
 const (
@@ -160,32 +162,21 @@ const (
 	rmsNormOps = 5 // an RMS norm's CUDA-core operations per element (square, sum, scale, weight, add)
 )
 
-// oaiLibrary states, in the matmul_ogs experts' Shape.Heads, a build's triton_kernels v3.6.0 in place of the pin's v3.5.1
-// (op/forward/experts OAILibrary36) and with it the second routing of v0.20 and v0.21 (OAILibrary36Rebuild).
-var oaiLibrary = map[string]int{engineconfig.BuildTritonKernels36: 1, engineconfig.BuildTritonKernels36v021: 2}
+// oaiLibrary is a matmul_ogs entry's Shape.Heads: which triton_kernels the build runs, and whether it routes twice.
+func oaiLibrary(r engineconfig.Runs) int {
+	switch {
+	case r.RoutesTwice:
+		return shapeflag.OAILibrary36Rebuild
+	case r.TritonKernels36:
+		return shapeflag.OAILibrary36
+	}
+	return 0
+}
 
 // fp32GateMaxTokensSM90 is the most tokens fp32_router_gemm takes on sm90 when the bf16x3 kernel is
 // allowed (gate_linear.py:443-445 _SM90_FP32_ROUTER_GEMM_MAX_TOKENS, :572-587@3b3ffc97); the
 // fp32 kernel exists for these (hidden, experts) only (:54-60 FP32_SUPPORTED_SHAPES).
 const fp32GateMaxTokensSM90 = 24
-
-// routerSigmoidBias states the experts' routing as sigmoid scores with a correction bias
-// (minimax_m2.py: scoring_func sigmoid, e_score_correction_bias; the experts role reads it from
-// Shape.Heads: 0 softmax, 1 sigmoid+bias, as op/forward/experts triton.go states).
-const routerSigmoidBias = 1
-
-// separateSelection, packInTorch, untunedExperts and tunedBelow are op/forward/experts SeparateSelection, PackInTorch,
-// Untuned and TunedBelow.
-const (
-	separateSelection = 2
-	packInTorch       = 4
-	untunedExperts    = 16
-	tunedBelow        = 32
-)
-
-// gateAboveLinear states, in the fp32 gate's Shape.Heads, that above its bound the gate runs F.linear over the fp32
-// weight (op/forward/gate AboveLinear).
-const gateAboveLinear = 1
 
 // fp32LinearGate is gateAboveLinear, or op/forward/gate's AboveLinearTF32 where VLLM_FLOAT32_MATMUL_PRECISION lets
 // torch round fp32 products to TF32: the worker passes it to torch.set_float32_matmul_precision
@@ -193,9 +184,9 @@ const gateAboveLinear = 1
 func (f *forwardBuilder) fp32LinearGate() (int, error) {
 	switch p := f.eng.Float32MatmulPrecision; p {
 	case "", "highest":
-		return gateAboveLinear, nil
+		return shapeflag.AboveLinear, nil
 	case "high", "medium":
-		return gateAboveLinear + 1, nil
+		return shapeflag.AboveLinearTF32, nil
 	default:
 		return 0, fmt.Errorf("layer 6 (engine lowering): env VLLM_FLOAT32_MATMUL_PRECISION=%q is not highest, high or medium (vllm/envs.py)", p)
 	}
@@ -256,7 +247,7 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	}
 	entry(i, plan.RoleLinear, qkvRow, plan.PrimitiveShape{N: (hq + 2*hk) * d, K: H, Format: linearFormat}, false, false)
 	qkNorm := rowLamportQK
-	if b := f.eng.VLLMBuild; b == engineconfig.BuildMiniMaxM2v022 || b == engineconfig.BuildMiniMaxM2v020 || b == engineconfig.BuildMiniMaxM2v016 {
+	if f.build.QKNormApart {
 		qkNorm = rowTritonEW // the variances cross vLLM's own all-reduce between two Inductor kernels
 	}
 	entry(i, plan.RoleQKNorm, qkNorm, plan.PrimitiveShape{N: (hq + hk) * d}, true, false)
@@ -276,16 +267,16 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	if err != nil {
 		return err
 	}
-	switch f.eng.VLLMBuild { // F.linear over fp32 weights in place of the bf16x3 kernel (engineconfig/builds.go)
-	case engineconfig.BuildMiniMaxM2v022, engineconfig.BuildMiniMaxM2v020, engineconfig.BuildMiniMaxM2v016, engineconfig.BuildMiniMaxM2v022QK:
-		gateMax, gateAbove = 0, linearGate
-	case engineconfig.BuildMiniMaxM2v025:
-		gateMax, gateAbove = 32, linearGate
+	if f.build.LinearGate {
+		gateMax, gateAbove = f.build.LinearGateRows, linearGate
 	}
 	entry(i, plan.RoleGateFP32, rowFP32Router, plan.PrimitiveShape{M: gateMax, N: router.N, K: H, Heads: gateAbove, Format: fp32Format}, false, false)
-	scoring := routerSigmoidBias
-	if experts == rowTRTLLMMoE && f.eng.VLLMBuild == engineconfig.BuildMiniMaxM2v020 {
-		scoring |= separateSelection | packInTorch
+	scoring := shapeflag.ScoringSigmoidBias
+	if experts == rowTRTLLMMoE {
+		scoring = shapeflag.OwnTokens
+	}
+	if experts == rowTRTLLMMoE && f.build.PacksExpertsInTorch {
+		scoring |= shapeflag.SeparateSelection | shapeflag.PackInTorch
 		f.addBase(rowMoERouting)
 		f.addBase(rowAten)
 	}
@@ -296,7 +287,7 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		if experts != rowTRTLLMMoE {
 			return fmt.Errorf("layer 6 (engine lowering): MiniMax-M2's experts across data-parallel ranks are lowered on FlashInfer's TRT-LLM kernels only")
 		}
-		scoring &^= routerSigmoidBias // the group's tokens, not this rank's own (op/forward/experts OwnTokens)
+		scoring &^= shapeflag.OwnTokens // the group's tokens, not this rank's own
 		f.addBase(rowGather)
 		f.addBase(rowReduceScatter)
 		entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: H, M: ex.TopK}, false, false)
@@ -574,7 +565,7 @@ func minimaxExperts(f *forwardBuilder, n int) (forwardRow, int, error) {
 		}
 		return rowFICutlassMoE, n, nil
 	}
-	if (b == "" || b == "auto") && f.eng.VLLMBuild == engineconfig.BuildMiniMaxM2v016 {
+	if (b == "" || b == "auto") && f.build.CutlassExperts {
 		return rowFICutlassMoE, n / f.tp, nil
 	}
 	if b != "" && b != "triton" && b != "auto" {

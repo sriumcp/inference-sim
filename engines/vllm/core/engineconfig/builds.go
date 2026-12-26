@@ -19,6 +19,33 @@ type Build struct {
 	Head string
 	// Keys are the engine block settings the build takes that the pin refuses (notInVLLM).
 	Keys []string
+	// Runs is what the build's kernels and layers do that the pin's do not.
+	Runs Runs
+}
+
+// Runs is what a named build runs where the pin runs something else, one field a difference. The lowering asks these and not
+// the build's name, so a build that shares a difference with another states it here. The zero value is the pin.
+type Runs struct {
+	// AllReduceApart: a residual all-reduce is vLLM's own and the RMS norm a launch after it, not FlashInfer's one call.
+	AllReduceApart bool
+	// QKNormApart: MiniMax-M2's q/k norm is two Inductor kernels around vLLM's all-reduce, not the Lamport kernel.
+	QKNormApart bool
+	// LinearGate: above LinearGateRows tokens an fp32 gate is a full fp32 GEMM (F.linear), not the bf16x3 kernel.
+	LinearGate     bool
+	LinearGateRows int
+	// PacksExpertsInTorch: vLLM selects MiniMax-M2's experts itself and packs the selection for TRT-LLM in torch.
+	PacksExpertsInTorch bool
+	// CutlassExperts: MiniMax-M2's experts default to FlashInfer's CUTLASS kernel, not Triton's.
+	CutlassExperts bool
+	// CutlassLinears: the NVFP4 and MXFP8 linears run FlashInfer's CUTLASS GEMM, not its CuTe DSL one.
+	CutlassLinears bool
+	// TritonKernels36 is the triton_kernels v3.6.0 of the OAI experts, in place of v3.5.1; RoutesTwice adds the routing data
+	// that v0.20 and v0.21 make a second time.
+	TritonKernels36, RoutesTwice bool
+	// UntunedStepRate: FlashInfer's tuned expert configurations run no faster than its default one.
+	UntunedStepRate bool
+	// RoutesPadding: a data-parallel rank's padding rows go through the experts.
+	RoutesPadding bool
 }
 
 // Named builds.
@@ -87,27 +114,30 @@ var builds = map[string]Build{
 	BuildDraftKVPool: {PR: 72024, Head: "6cec31a283237fa7de954aa80f7b370e25aa4c15",
 		Keys: []string{"draft_kv_pool", "draft_kv_pool_cache_fraction"}},
 	BuildMegaMoESP:           {PR: 71223, Head: "42df5c5d3588efcce8cd643aa311da26443c223f"},
-	BuildMiniMaxM2v022:       {Head: "0decac0d96c42b49572498019f0a0e3600f50398"},
-	BuildMiniMaxM2v025:       {Head: "702f4814fe54fabff350d43cb753ae3e47c0c276"},
-	BuildTritonKernels36:     {Head: "2a69949bdadf0e8942b7a1619b229cb475beef20"},
-	BuildTritonKernels36v021: {Head: "ad7125a431e176d4161099480a66f0169609a690"},
+	BuildMiniMaxM2v022:       {Head: "0decac0d96c42b49572498019f0a0e3600f50398", Runs: Runs{QKNormApart: true, LinearGate: true}},
+	BuildMiniMaxM2v025:       {Head: "702f4814fe54fabff350d43cb753ae3e47c0c276", Runs: Runs{LinearGate: true, LinearGateRows: 32}},
+	BuildTritonKernels36:     {Head: "2a69949bdadf0e8942b7a1619b229cb475beef20", Runs: Runs{TritonKernels36: true}},
+	BuildTritonKernels36v021: {Head: "ad7125a431e176d4161099480a66f0169609a690", Runs: Runs{TritonKernels36: true, RoutesTwice: true}},
 	BuildMiniMaxM3v024:       {Head: "93d8f834dd8acf33eb0e2a75b2711b628cb6e226"},
-	BuildMiniMaxM3June11:     {Head: "454b47db8"},
-	BuildMiniMaxM3June18:     {Head: "8b00f4123"},
-	BuildGptOssV016:          {Head: "89a77b10846fd96273cce78d86d2556ea582d26e"},
-	BuildLlamaV016:           {Head: "89a77b10846fd96273cce78d86d2556ea582d26e"},
-	BuildKimiK2v016:          {Head: "89a77b10846fd96273cce78d86d2556ea582d26e"},
-	BuildMiniMaxM2v016:       {Head: "89a77b10846fd96273cce78d86d2556ea582d26e"},
-	BuildMiniMaxM2v022QK:     {Head: "0decac0d96c42b49572498019f0a0e3600f50398"},
-	BuildMiniMaxM2v020:       {Head: "bc150f50299199599673614f80d12a196f377655"},
+	BuildMiniMaxM3June11:     {Head: "454b47db8", Runs: Runs{CutlassLinears: true}},
+	BuildMiniMaxM3June18:     {Head: "8b00f4123", Runs: Runs{CutlassLinears: true}},
+	BuildGptOssV016:          {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{AllReduceApart: true}},
+	BuildLlamaV016:           {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{AllReduceApart: true}},
+	BuildKimiK2v016:          {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{AllReduceApart: true}},
+	BuildMiniMaxM2v016:       {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{AllReduceApart: true, QKNormApart: true, LinearGate: true, CutlassExperts: true}},
+	BuildMiniMaxM2v022QK:     {Head: "0decac0d96c42b49572498019f0a0e3600f50398", Runs: Runs{LinearGate: true}},
+	BuildMiniMaxM2v020:       {Head: "bc150f50299199599673614f80d12a196f377655", Runs: Runs{QKNormApart: true, LinearGate: true, PacksExpertsInTorch: true}},
 	BuildDeepSeekV4v021:      {Head: "ad7125a431e176d4161099480a66f0169609a690"},
 	BuildDeepSeekV4v020:      {Head: "88d34c6409e9fb3c7b8ca0c04756f061d2099eb1"},
-	BuildDeepSeekV4v026:      {Head: "568afb3a13806beb53bb2e6bd518269357b237c0"},
-	BuildFlashInfer068:       {Head: "ad7125a431e176d4161099480a66f0169609a690"},
+	BuildDeepSeekV4v026:      {Head: "568afb3a13806beb53bb2e6bd518269357b237c0", Runs: Runs{RoutesPadding: true}},
+	BuildFlashInfer068:       {Head: "ad7125a431e176d4161099480a66f0169609a690", Runs: Runs{UntunedStepRate: true}},
 }
 
 // RunsPinMegaMoE is whether the named build launches DeepGEMM's MegaMoE as the pin does.
 func RunsPinMegaMoE(name string) bool { return name == "" || name == BuildDeepSeekV4v026 }
+
+// RunsOf is what the named build runs where the pin runs something else; the pin and an unknown name differ in nothing.
+func RunsOf(name string) Runs { return builds[name].Runs }
 
 // LookupBuild is the named build, false for an unknown name. The empty name is the pin.
 func LookupBuild(name string) (Build, bool) {

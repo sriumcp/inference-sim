@@ -8,6 +8,7 @@ package lower
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 
 	blissglang "github.com/inference-sim/inference-sim/engines/sglang"
 	"github.com/inference-sim/inference-sim/engines/sglang/config"
@@ -25,8 +26,6 @@ const (
 
 	cutlassPad   = 128 // MX:476-477, 492: FlashInfer's MXFP4 experts take widths padded to 128
 	fp8BlockEdge = 128 // the rows a block-FP8 scale covers: a rank's expert rows must be a multiple (layers/quantization/fp8.py:1787-1800@c4af57ff)
-	clampedGLU   = 2   // op/forward/experts ActivationClampedGLU
-	linearTF32   = 2   // op/forward/gate AboveLinearTF32: the resolution turns TF32 products on for MiniMax-M2
 	sumSquareOps = 2   // square and accumulate per element
 	rmsApplyOps  = 3   // scale, weight and convert per element
 	// the sums are padded to a multiple of 16 bytes, so that SGLang's own all-reduce takes them (M2:213-218)
@@ -77,7 +76,7 @@ func lowerGQAMoE(p *plan.PoolPlan, a *config.ServerArgs, g, draft *model.Graph, 
 	sm := map[int]string{9: "sm_90a", 10: "sm_100a"}[major]
 	f := gqaMoEForward{arch: arch, V: g.Global.VocabSize, sm90: major == 9}
 	f.deepseekForward = deepseekForward{into: &p.Forward, p: p, tp: tp, attnTP: par.AttnTPSize, dp: dp, ep: max(a.EpSize, 1), headTP: tp, fp8Row: rowDeepGEMM,
-		stored: stored, H: g.Global.HiddenSize, arRow: rowJITAR, cache: plan.DtypeBF16, rel: rel, expertsRow: rowTritonMoE, mode: scoringSigmoidBias, aligned: alignedUntuned, attentionRow: rowTRTAttention}
+		stored: stored, H: g.Global.HiddenSize, arRow: rowJITAR, cache: plan.DtypeBF16, rel: rel, expertsRow: rowTritonMoE, mode: shapeflag.ScoringSigmoidBias, aligned: shapeflag.AlwaysAlignedUntuned, attentionRow: rowTRTAttention}
 	if dp && a.EnableDpLmHead {
 		f.headTP = 1
 	}
@@ -85,9 +84,9 @@ func lowerGQAMoE(p *plan.PoolPlan, a *config.ServerArgs, g, draft *model.Graph, 
 		f.attentionRow = rowFA3GQA
 	}
 	if gptOss {
-		f.expertsRow, f.mode, f.aligned = rowTRTExperts, 0, blockActGroup
+		f.expertsRow, f.mode, f.aligned = rowTRTExperts, 0, shapeflag.ActFP8Group
 		if f.sm90 {
-			f.expertsRow, f.aligned = rowFICutlass, clampedGLU
+			f.expertsRow, f.aligned = rowFICutlass, shapeflag.ActivationClampedGLU
 		}
 	}
 	if b := a.FlashinferAllreduceFusionBackend; b != nil && *b == "auto" && tp > 1 {
@@ -225,7 +224,7 @@ func (f *gqaMoEForward) block(i int, kind *model.LayerKind) error {
 			return fmt.Errorf("layer 6 (engine lowering): layer kind %q: a rank's %d expert rows are no whole number of the checkpoint's scale blocks, which SGLang refuses; serve with --ep %d", kind.ID, s.N, f.tp)
 		}
 		// the gate's weight and input are fp32 (M2:572-579, 607)
-		f.entry(i, plan.RoleGateFP32, rowCublas, plan.PrimitiveShape{N: router.N, K: f.H, Heads: linearTF32, Format: units.QuantFormat{PayloadBits: 32}}, false)
+		f.entry(i, plan.RoleGateFP32, rowCublas, plan.PrimitiveShape{N: router.N, K: f.H, Heads: shapeflag.AboveLinearTF32, Format: units.QuantFormat{PayloadBits: 32}}, false)
 		f.entry(i, plan.RoleExperts, f.expertsRow, s, false)
 		return nil
 	}

@@ -8,6 +8,7 @@ package lower
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/hardware"
@@ -31,10 +32,6 @@ const (
 	dsv4Rope                              = 64  // the rotary part of a 512-wide head
 	dsv4RotateOps, dsv4StoreOps           = 3, 8
 	flashMLAHeads                         = 64 // FlashMLA takes 64 or 128 query heads
-
-	// op/forward/csa's TokenRows and HeadFinalPost, op/forward/experts' SeparateSelection and ActFP8Group.
-	tokenRows, headFinalPost         = 1, 1
-	separateSelection, blockActGroup = 2, 128
 )
 
 // lowerDeepseekV4 states the forward of a pool that serves DeepSeek-V4: tensor parallel, or attention data parallel with the
@@ -69,7 +66,7 @@ func lowerDeepseekV4(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chi
 	}
 	sm := map[int]string{9: "sm_90a", 10: "sm_100a"}[major]
 	f := deepseekV4Forward{rel: rel, V: g.Global.VocabSize, mega: mega, streamMax: dsv4StreamTokens10}
-	f.deepseekForward = deepseekForward{into: &p.Forward, mode: separateSelection, aligned: blockActGroup, expertsRow: rowTRTExperts, p: p, tp: tp, attnTP: par.AttnTPSize,
+	f.deepseekForward = deepseekForward{into: &p.Forward, mode: shapeflag.SeparateSelection, aligned: shapeflag.ActFP8Group, expertsRow: rowTRTExperts, p: p, tp: tp, attnTP: par.AttnTPSize,
 		dp: dp, ep: 1, fp8Row: rowDeepGEMM, stored: g.Global.WeightDType, H: g.Global.HiddenSize}
 	if major == 9 {
 		f.mode, f.aligned, f.expertsRow, f.streamMax = 0, 0, rowJITMoE, dsv4StreamTokens9
@@ -138,9 +135,9 @@ func (f *deepseekV4Forward) stream(i int, r forwardRow, n, rd, wr, ops int) {
 // reduceMix is the all-reduce of the sub-block before (all but the first) where its ranks share a tensor, its post-mix and
 // the pre-mix with the next one's norm, two launches in every release (SGLANG_OPT_FUSE_MHC_POST_PRE is off by default).
 func (f *deepseekV4Forward) reduceMix(i int, second bool) {
-	s := plan.PrimitiveShape{N: f.H, K: f.hc, M: sinkhornIters, Window: normFused, Heads: separateMix}
+	s := plan.PrimitiveShape{N: f.H, K: f.hc, M: sinkhornIters, Window: shapeflag.NormFused, Heads: shapeflag.SeparateMix}
 	if i == 0 && !second {
-		s.Heads = firstBlock
+		s.Heads = shapeflag.FirstBlock
 	} else if !f.dp {
 		f.entry(i, plan.RoleAllReduce, rowJITAR, plan.PrimitiveShape{N: f.H}, true)
 	}
@@ -170,7 +167,7 @@ func (f *deepseekV4Forward) target(stack []string, kinds map[string]*model.Layer
 		return fmt.Errorf("layer 6 (engine lowering): layer kind %q lacks its attention", first.ID)
 	}
 	// Once a step: the window's indices, the paged logits' schedule and FlashMLA's tile plan for each compression ratio.
-	f.entry(0, plan.RoleSparseMetadata, rowTritonEW, plan.PrimitiveShape{Window: att.Window, M: 2, KVHeads: tokenRows}, false).Eager = true
+	f.entry(0, plan.RoleSparseMetadata, rowTritonEW, plan.PrimitiveShape{Window: att.Window, M: 2, KVHeads: shapeflag.TokenRows}, false).Eager = true
 	for i, id := range stack {
 		if kinds[id] == nil {
 			return fmt.Errorf("layer 6 (engine lowering): layer %d's kind %q is not in the graph", i, id)
@@ -290,7 +287,7 @@ func (f *deepseekV4Forward) attention(i int, kind *model.LayerKind) error {
 			return err
 		}
 		on(index, f.entry(i, plan.RoleCompressor, rowJIT, plan.PrimitiveShape{HeadDim: ix.HeadDim, N: save, K: store, Window: ix.CompressRatio}, false))
-		on(index, f.entry(i, plan.RoleSparseIndexer, rowDeepGEMM, plan.PrimitiveShape{Heads: ix.NumQHeads, HeadDim: ix.HeadDim, M: att.IndexTopK, KVHeads: tokenRows}, false))
+		on(index, f.entry(i, plan.RoleSparseIndexer, rowDeepGEMM, plan.PrimitiveShape{Heads: ix.NumQHeads, HeadDim: ix.HeadDim, M: att.IndexTopK, KVHeads: shapeflag.TokenRows}, false))
 	}
 	if att.CompressRatio > 0 {
 		wkv, save := gemm("compressor_fused_wkv_wgate"), state("compressor_save_state")
@@ -304,7 +301,7 @@ func (f *deepseekV4Forward) attention(i int, kind *model.LayerKind) error {
 		on(records, f.entry(i, plan.RoleCompressor, rowJIT, plan.PrimitiveShape{HeadDim: d, N: save, K: store, Window: att.CompressRatio}, false))
 	}
 	f.opens = true
-	f.entry(i, plan.RoleSparseMLA, rowFlashMLA, plan.PrimitiveShape{Heads: padded, HeadDim: d, KVHeads: tokenRows, Window: att.Window, K: att.CompressRatio, M: att.IndexTopK, N: dsv4CacheBytes}, false)
+	f.entry(i, plan.RoleSparseMLA, rowFlashMLA, plan.PrimitiveShape{Heads: padded, HeadDim: d, KVHeads: shapeflag.TokenRows, Window: att.Window, K: att.CompressRatio, M: att.IndexTopK, N: dsv4CacheBytes}, false)
 	// The output: the inverse rotation in place, then its block-FP8 quantization with the grouped product, and wo_b.
 	f.stream(i, rowJIT, hl*dsv4Rope, hl*dsv4Rope*bf16Bytes, hl*dsv4Rope*bf16Bytes, dsv4RotateOps)
 	f.entry(i, plan.RoleGroupedOProj, rowDeepGEMM, plan.PrimitiveShape{Heads: hl, HeadDim: d, Experts: gl, N: ol}, false)
@@ -356,7 +353,7 @@ func (f *deepseekV4Forward) drafter(stack []string, kinds map[string]*model.Laye
 	f.opens = false
 	const width = bf16Bytes
 	f.entry(0, plan.RoleEmbedding, rowTritonGat, plan.PrimitiveShape{N: f.H}, true)
-	f.entry(0, plan.RoleSparseMetadata, rowTritonEW, plan.PrimitiveShape{Window: att.Window, M: 1, Heads: 1, KVHeads: tokenRows}, false).Eager = true
+	f.entry(0, plan.RoleSparseMetadata, rowTritonEW, plan.PrimitiveShape{Window: att.Window, M: 1, Heads: 1, KVHeads: shapeflag.TokenRows}, false).Eager = true
 	for _, x := range []struct {
 		n    *model.Node
 		rows int
@@ -373,7 +370,7 @@ func (f *deepseekV4Forward) drafter(stack []string, kinds map[string]*model.Laye
 		return err
 	}
 	f.entry(0, plan.RoleAllReduce, rowJITAR, plan.PrimitiveShape{N: f.H}, true)
-	f.entry(0, plan.RoleHyperHead, rowTileLang, plan.PrimitiveShape{N: f.H, K: f.hc, M: headFinalPost}, false)
+	f.entry(0, plan.RoleHyperHead, rowTileLang, plan.PrimitiveShape{N: f.H, K: f.hc, M: shapeflag.HeadFinalPost}, false)
 	f.stream(0, rowAt, f.hc*f.H, f.hc*f.H*width, f.H*width, 2*f.hc)
 	f.stream(0, rowJIT, f.H, f.H*width, f.H*width, normOps)
 	f.head(0, false)

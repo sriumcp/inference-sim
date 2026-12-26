@@ -7,6 +7,7 @@ package lower
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
@@ -35,9 +36,6 @@ const (
 	mixOps            = 2    // an element of the sigmoid-weighted mean, beside its sigmoid
 
 	poolHeadsPadded  = 8 // the paged scores' kernel takes heads in multiples of 8
-	reusedSelection  = 1 // op/forward/csa ReusedSelection
-	selectApart      = 1 // op/forward/csa SelectApart
-	selectVarlen     = 2 // op/forward/csa SelectVarlen
 	convStateColumns = 9 // the dilated convolution's columns of history, 3 taps of dilation 3
 	qkNormRopeOps    = normOps + streamOps
 )
@@ -279,11 +277,11 @@ func (x *qwen4ExpForward) attend(i int, kind *model.LayerKind) error {
 	index.Join = true
 	attention := plan.PrimitiveShape{Heads: hq, KVHeads: hkv, HeadDim: d, M: att.IndexTopK + pool - 1, Dtype: x.cache}
 	if x.drafting {
-		index.Shape.Window = reusedSelection
-		attention.Window, attention.Dtype = selectApart, x.draftKV
+		index.Shape.Window = shapeflag.ReusedSelection
+		attention.Window, attention.Dtype = shapeflag.SelectApart, x.draftKV
 	}
 	if x.major == 9 {
-		attention.Window = selectVarlen
+		attention.Window = shapeflag.SelectVarlen
 	}
 	whole := *qkv
 	whole.N = 2 * (hq + hkv) * d // the key and value heads are replicated where there are fewer than ranks

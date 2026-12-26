@@ -6,6 +6,7 @@ package experts
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/units"
@@ -26,39 +27,10 @@ func BlockFP8(edge int) units.QuantFormat {
 // FP8Block128 is BlockFP8(128), the checkpoint format (fp8_w8a8, block_shape [128, 128]).
 var FP8Block128 = BlockFP8(128)
 
-// The router scoring functions a Triton experts entry states in Shape.Heads (the plan has no field for it).
-const (
-	// ScoringSoftmax: topk_softmax (FusedTopKRouter).
-	ScoringSoftmax = 0
-	// ScoringSigmoidBias: topk_sigmoid with a score-correction bias (fused_topk_bias,
-	// router/fused_topk_bias_router.py:144-236@3b3ffc97), over fp32 router logits (MiniMax-M2's fp32 gate).
-	ScoringSigmoidBias = 1
-)
-
 // naiveFactor is _prepare_expert_assignment's sparsity margin (fused_moe.py:1787-1797@3b3ffc97): with no expert
 // map, weights in device memory, a discrete GPU and not wNa16, naive block assignment runs when
 // tokens·top_k·4 <= experts.
 const naiveFactor = 4
-
-// ActQuantFused, in a Triton experts entry's Shape.HeadDim, states that DeepGEMM's E8M0 scales are not in
-// use (is_deep_gemm_e8m0_used false, utils/deep_gemm.py:196-217@3b3ffc97), so a gated SiLU over 128-edge
-// blocks runs the fused silu_and_mul_per_block_quant (triton_moe.py:661-673); 0 is the default env (E8M0
-// in use: silu_and_mul, then the quantization).
-const ActQuantFused = 1
-
-// AlwaysAligned, in a Triton experts entry's Shape.HeadDim, is SGLang's launch sequence: the blocks are aligned at every
-// size (no naive assignment, _prepare_fused_moe_run, fused_moe_triton/fused_moe.py:387@v0.5.12), the activation and the
-// quantization are two launches, and under expert parallelism the activation skips other ranks' rows (silu_and_mul's
-// expert_ids, fused_moe.py:596-606).
-const AlwaysAligned = 2
-
-// AlwaysAlignedUntuned is AlwaysAligned on a device the engine has no tuned config file for.
-const AlwaysAlignedUntuned = 3
-
-// SummedInDown, added to either, is --enable-fused-moe-sum-all-reduce above two experts a token: the second GEMM adds
-// its rows into the output, which one launch zeroes before it, and no launch sums over top_k (SGLang
-// moe_runner/triton_utils/fused_moe.py:662-670,952-954,1053-1060 and fused_moe_triton_kernels.py:692-698@c4af57ff).
-const SummedInDown = 4
 
 // summedAbove is the experts a token above which SGLang sums in the second GEMM.
 const summedAbove = 2
@@ -105,7 +77,7 @@ func edgeOf(f units.QuantFormat) int64 {
 // block edge (no TP-shard padding, oracle/fp8.py pad_tp_shard_to_weight_blocks, is lowered).
 func triton(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, e int64, g uint32, dst []op.Problem) ([]op.Problem, error) {
 	edge, in := edgeOf(l.Shape.Format), plan.DtypeFP8
-	unquantized := l.Shape.Format == bf16Weight && l.Shape.HeadDim >= AlwaysAligned
+	unquantized := l.Shape.Format == bf16Weight && l.Shape.HeadDim >= shapeflag.AlwaysAligned
 	if unquantized {
 		edge, in = 1, plan.DtypeBF16
 	}
@@ -120,8 +92,8 @@ func triton(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 	var lb plan.Dtype
 	var rflag uint32
 	switch l.Shape.Heads {
-	case ScoringSoftmax:
-	case ScoringSigmoidBias:
+	case shapeflag.ScoringSoftmax:
+	case shapeflag.ScoringSigmoidBias:
 		lb, rflag = plan.DtypeFP32, mm.FlagBias
 	default:
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): router scoring %d has no lowering", l.Layer, l.Shape.Heads)
@@ -145,16 +117,16 @@ func triton(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 	}
 	naive := t*k*naiveFactor <= e
 	mode, summed := l.Shape.HeadDim, false
-	if mode >= SummedInDown {
-		mode, summed = mode-SummedInDown, k > summedAbove
+	if mode >= shapeflag.SummedInDown {
+		mode, summed = mode-shapeflag.SummedInDown, k > summedAbove
 	}
 	switch mode {
 	case 0:
-	case ActQuantFused:
+	case shapeflag.ActQuantFused:
 		fused = edge == 128
-	case AlwaysAligned, AlwaysAlignedUntuned:
+	case shapeflag.AlwaysAligned, shapeflag.AlwaysAlignedUntuned:
 		naive = false
-		if mode == AlwaysAlignedUntuned {
+		if mode == shapeflag.AlwaysAlignedUntuned {
 			blk |= mm.FlagUntuned
 		}
 	default:
@@ -162,7 +134,7 @@ func triton(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 	}
 	row := o.Row(l)
 	ep := max(int64(l.Shape.KVHeads), 1)
-	if e%ep != 0 || !mm.EPWidthOK(ep) || ep > 1 && l.Shape.HeadDim < AlwaysAligned {
+	if e%ep != 0 || !mm.EPWidthOK(ep) || ep > 1 && l.Shape.HeadDim < shapeflag.AlwaysAligned {
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): %d experts over %d ranks are not lowered on %s", l.Layer, e, ep, TritonMoE.Variant)
 	}
 	tl := busiestRankTokens(c, t, k, ep)

@@ -1,0 +1,224 @@
+// Package shapeflag holds what a lowered entry's shape says beside its sizes: an engine's lowering writes these values into a
+// PrimitiveShape and the operator that prices the entry reads them, so each has one definition, here, and neither side writes
+// the number. A flag means what its comment says for the entries and the field the comment names; two flags of different
+// entries or fields may share a value.
+package shapeflag
+
+// Experts entries.
+
+// OwnTokens is a TRT-LLM entry's Shape.Heads where its KVHeads ranks split the experts inside one tensor-parallel
+// group: every rank holds every token already and the layer's all-reduce adds the ranks' shares, so no rank takes
+// another's tokens.
+const OwnTokens = 1
+
+// SeparateSelection, a bit of a TRT-LLM entry's Shape.Heads, says vLLM selects the experts itself and hands FlashInfer the
+// ids and weights (TrtLlm*ExpertsModular, fused_moe/experts/trtllm_*_moe.py): its own top-k launch, then
+// trtllm_moe_pack_topk_ids_weights, one Triton kernel from v0.22.0. PackInTorch says the pack is v0.21.0's and before: a shift,
+// a cast and an or, each a launch.
+// GroupedSelection says that top-k is the grouped router's over the gate's bf16 scores (_moe_C.grouped_topk).
+// Untuned says FlashInfer's autotuner did not run at start-up, so its default configuration serves. TunedBelow says the
+// tuner timed powers of two of the tokens up to the entry's Window (0: no bound) and a step runs the configuration of the
+// largest it holds (flashinfer/fused_moe/core.py get_last_power_of_2_num_tokens_buckets and last_positive_power_of_2 at
+// 0.6.8.post1; from 0.6.11 the buckets are finer and a step rounds up).
+const (
+	SeparateSelection = 2
+	PackInTorch       = 4
+	GroupedSelection  = 8
+	Untuned           = 16
+	TunedBelow        = 32
+)
+
+// RouterGrouped is the entry's Shape.Heads for the grouped top-k router (use_grouped_topk,
+// GroupedTopKRouter, fused_moe/router/router_factory.py:172-215@3b3ffc97); 0 is topk_softmax and 1
+// sigmoid with a correction bias (ScoringSigmoidBias).
+const RouterGrouped = 2
+
+// OAILibrary36, in the Shape.Heads of an experts entry on the OAI row, says the engine's release built triton_kernels
+// v3.6.0; 0 is v3.5.1. OAILibrary36Rebuild adds the routing data vLLM v0.20 and v0.21 make a second time.
+const (
+	OAILibrary36        = 1
+	OAILibrary36Rebuild = 2
+)
+
+// TRTStepRate, in the Shape.Heads of an experts entry on the TRTLLM row, says the engine's release runs FlashInfer's tuned
+// configurations at the untuned rows' rate per step (moe.FlagStepRate).
+const TRTStepRate = 1
+
+// ActFP8Group is a Humming entry's Shape.HeadDim for block-FP8 activations: e4m3 in groups of 128
+// elements of a row with an fp32 scale each (W4A8, kFp8Dynamic128Sym; DeepSeek-V4's MXFP8 MoE
+// activations on sm_90, oracle/mxfp4.py:644-667@3b3ffc97). 0: bf16 activations.
+const ActFP8Group = 128
+
+// MarlinSigmoid and MarlinOwnTokens are bits of the Shape.Heads of an MXFP8 entry on the Marlin row: the router scores with
+// a sigmoid and a correction bias over fp32 logits, and the expert-parallel ranks (Shape.KVHeads) split the experts inside
+// one tensor-parallel group, as OwnTokens on the TRT-LLM row.
+const (
+	MarlinSigmoid   = 1
+	MarlinOwnTokens = 4
+)
+
+// ActivationNonGated is the entry's Shape.HeadDim for a non-gated expert activation (relu², Nemotron-H's
+// mlp_hidden_act relu2): w13 is the up projection alone (N the intermediate) and doActivation reads N per row.
+// 0 is gated SiLU (w13 N 2·intermediate).
+const ActivationNonGated = 1
+
+// ActivationClampedGLU is the entry's Shape.HeadDim for gpt-oss's clamped SwiGLU (swiglu_limit, alpha and beta).
+const ActivationClampedGLU = 2
+
+// The router scoring functions a Triton experts entry states in Shape.Heads (the plan has no field for it).
+const (
+	// ScoringSoftmax: topk_softmax (FusedTopKRouter).
+	ScoringSoftmax = 0
+	// ScoringSigmoidBias: topk_sigmoid with a score-correction bias (fused_topk_bias,
+	// router/fused_topk_bias_router.py:144-236@3b3ffc97), over fp32 router logits (MiniMax-M2's fp32 gate).
+	ScoringSigmoidBias = 1
+)
+
+// ActQuantFused, in a Triton experts entry's Shape.HeadDim, states that DeepGEMM's E8M0 scales are not in
+// use (is_deep_gemm_e8m0_used false, utils/deep_gemm.py:196-217@3b3ffc97), so a gated SiLU over 128-edge
+// blocks runs the fused silu_and_mul_per_block_quant (triton_moe.py:661-673); 0 is the default env (E8M0
+// in use: silu_and_mul, then the quantization).
+const ActQuantFused = 1
+
+// AlwaysAligned, in a Triton experts entry's Shape.HeadDim, is SGLang's launch sequence: the blocks are aligned at every
+// size (no naive assignment, _prepare_fused_moe_run, fused_moe_triton/fused_moe.py:387@v0.5.12), the activation and the
+// quantization are two launches, and under expert parallelism the activation skips other ranks' rows (silu_and_mul's
+// expert_ids, fused_moe.py:596-606).
+const AlwaysAligned = 2
+
+// AlwaysAlignedUntuned is AlwaysAligned on a device the engine has no tuned config file for.
+const AlwaysAlignedUntuned = 3
+
+// SummedInDown, added to either, is --enable-fused-moe-sum-all-reduce above two experts a token: the second GEMM adds
+// its rows into the output, which one launch zeroes before it, and no launch sums over top_k (SGLang
+// moe_runner/triton_utils/fused_moe.py:662-670,952-954,1053-1060 and fused_moe_triton_kernels.py:692-698@c4af57ff).
+const SummedInDown = 4
+
+// Gate entries.
+
+// AboveLinear, in the entry's Shape.Heads, states that above the bound the gate is F.linear over the fp32 weight (an
+// fp32 GEMM and the cast of its input) instead of the bf16x3 kernel; its bound may be 0 (no other kernel).
+const AboveLinear = 1
+
+// AboveLinearTF32 is AboveLinear on a server that lets torch round fp32 products to TF32.
+const AboveLinearTF32 = 2
+
+// Attention entries.
+
+// MaskedVerify, in an attention entry's Shape.M, says that the engine runs a speculative verify under a full custom mask,
+// on a kernel of its own (motifs.FlagMaskedVerify).
+const MaskedVerify = 1
+
+// RowsAlone is an entry's Shape.M where each row of a verify, a block drafter's among them, runs as a one-token decode over
+// all of its request's keys (SGLang's TRT-LLM backend for a layer whose block attends itself both ways).
+const RowsAlone = 2
+
+// Sparse attention and hyper-connection entries (DeepSeek-V4, MiniMax-M3, GLM).
+
+// What a hyper-connection entry states.
+const (
+	// FirstBlock, its Shape.Heads: the first sub-block, which has none before it to post (mhc_pre).
+	FirstBlock = 1
+	// SeparateMix, its Shape.Heads: the post-mix and the pre-mix stay two launches whatever the tokens.
+	SeparateMix = 2
+	// NormFused, its Shape.Window: the next RMSNorm runs inside the big fuse.
+	NormFused = 1
+)
+
+// The parts of hyperHead an entry of a drafter runs (its Shape.M).
+const (
+	// HeadFinalPost is the final mhc_post alone, over the pass's tokens.
+	HeadFinalPost = 1
+	// HeadSampled is the hc head mix and the head's RMSNorm over the sampled rows alone: a drafter defers both to
+	// compute_logits, which the proposer calls on one row a request (deepseek_v4_mtp.py compute_logits).
+	HeadSampled = 2
+)
+
+// The kinds of a candidateBlocks entry (its Shape.Heads).
+const (
+	// CandidateScores publishes the best blocks of the keys a layer scored.
+	CandidateScores = 1
+	// CandidateMask sets the scores outside the published blocks to -inf before a later layer's top-k.
+	CandidateMask = 2
+)
+
+// PairedRows is a sparseIndexer entry's Shape.Window where the paged-logits kernel scores a request's rows two at a time.
+const PairedRows = 2
+
+// Bits of an index entry's Shape.Window.
+const (
+	// IndexSplitScale: the head weights are scaled in two launches.
+	IndexSplitScale = 1
+	// IndexPagedTopK: the paged rows' top-k is DeepSeek-V4's (kernels/ops/attention/dsv4/topk.py topk_transform_paged_v2),
+	// a cluster of CTAs a row up to topkClusters rows; without it, fast_topk_transform_fused, one CTA a row.
+	IndexPagedTopK = 2
+	// IndexRaggedTopK: a prefill's too (topk_transform_ragged_v2), always one CTA a row.
+	IndexRaggedTopK = 4
+)
+
+// OwnLaunches is the Shape.Window of an eager-host entry whose layer launches the same way in every step.
+const OwnLaunches = 1
+
+// LibraryBlocks is a block-sparse attention entry's Shape.M where the MSA library attends and scores and none of ScoreBuffer,
+// TritonBlocks and TritonScore holds.
+const LibraryBlocks = 0
+
+// ScoreBuffer is the entry's Shape.M where one buffer holds every token's scores (motif/csa FlagScoreBuffer).
+const ScoreBuffer = 1
+
+// TritonBlocks is the entry's Shape.M where Triton kernels run the attention and its index (compute capability 9.0).
+const TritonBlocks = 2
+
+// TritonScore is the entry's Shape.M where the MSA library attends and a Triton kernel scores a prefill's blocks (compute
+// capability 10.0 before indexer_msa.py).
+const TritonScore = 3
+
+// The variants of a selectedAttention entry (its Shape.Window) for the rows that attend pages.
+const (
+	// SelectFused: one kernel stores the new keys and values and gathers each row's selected ones, which a paged kernel reads.
+	SelectFused = 0
+	// SelectApart: the store, the count of each row's tokens and the gather are launches of their own.
+	SelectApart = 1
+	// SelectVarlen: as SelectApart, with the rows' offsets summed for a kernel over rows of varying length.
+	SelectVarlen = 2
+)
+
+// ReusedSelection is a pooledIndex entry's Shape.Window where a drafter's passes after its first read the first one's selection.
+const ReusedSelection = 1
+
+// TokenRows is the Shape.KVHeads of a sparse indexer, sparse attention or sparse metadata entry whose rows are the step's
+// new tokens, whichever request brings them.
+const TokenRows = 1
+
+// Linear attention entries (Gated DeltaNet, Kimi delta attention).
+
+// TrackEach is a Triton entry's Shape.Window when the radix cache keeps recurrent states: a prefill chunk copies each
+// request's state and convolution window out (_track_mamba_state_extend, hybrid_linear_attn_backend.py).
+const TrackEach = 1
+
+// A gdn_core entry's Shape.M is bits. PrefillTriton: SGLang's core, whose kernels are flash-linear-attention's in Triton
+// but where another bit says FlashInfer's (--linear-attn-{decode,prefill,verify}-backend): the one-token update, the
+// chunked delta rule, a verify's walk. FusedProjection: the core splits the projections' outputs too, a decode's
+// in the convolution's launch (fused_qkvzba_causal_conv1d_update_contiguous), any other's in one of its own.
+const (
+	PrefillTriton     = 1
+	DecodeFlashInfer  = 2
+	PrefillFlashInfer = 4
+	VerifyFlashInfer  = 8
+	FusedProjection   = 16
+	// Under --enable-linear-replayssm-spec a verify keeps no state a token: it records what the commit replays, Kimi
+	// delta attention its inputs, Gated DeltaNet its updates, whatever the verify backend (gdn_backend.py:1580@c4af57ff).
+	VerifyRecordsInputs  = 32
+	VerifyRecordsUpdates = 64
+)
+
+// Commit entries of a hybrid model's verify.
+
+// CommitIndexed is a commit entry's Shape.Window when the engine copies with PyTorch's advanced indexing (a gather, then a
+// put) instead of one fused kernel.
+const CommitIndexed = 1
+
+// CommitFoldsRecord is a commit entry's Shape.Window when the live state takes a request's recorded updates only once its
+// record might not hold two more verifies (_advance_gdn_spec_cursors_kernel without fold_every_commit, SGLang
+// kernels/ops/attention/linear/gdn_replayssm_spec_decode.py:925-940@c4af57ff); the convolution windows still go at once.
+const CommitFoldsRecord = 2

@@ -14,6 +14,7 @@ package gate
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
@@ -30,16 +31,9 @@ var BF16x3 = [2]string{"vllm-csrc", "cute_dsl.linear[jit]"}
 // Linear is the row torch.nn.functional.linear runs on.
 var Linear = [2]string{"cublas", "cublasLtMatmul[precompiled]"}
 
-// AboveLinear, in the entry's Shape.Heads, states that above the bound the gate is F.linear over the fp32 weight (an
-// fp32 GEMM and the cast of its input) instead of the bf16x3 kernel; its bound may be 0 (no other kernel).
-const AboveLinear = 1
-
-// AboveLinearTF32 is AboveLinear on a server that lets torch round fp32 products to TF32.
-const AboveLinearTF32 = 2
-
 func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
 	e, h, bound := int64(l.Shape.N), int64(l.Shape.K), int64(l.Shape.M)
-	linear := l.Shape.Heads == AboveLinear || l.Shape.Heads == AboveLinearTF32
+	linear := l.Shape.Heads == shapeflag.AboveLinear || l.Shape.Heads == shapeflag.AboveLinearTF32
 	if e <= 0 || h <= 0 || bound < 0 || bound == 0 && !linear {
 		return dst, fmt.Errorf("layer 5 (operators): fp32 gate entry (layer %d): experts %d, hidden %d, token bound %d", l.Layer, e, h, bound)
 	}
@@ -50,7 +44,7 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 		if linear {
 			above = Linear
 		}
-		if l.Shape.Heads == AboveLinearTF32 {
+		if l.Shape.Heads == shapeflag.AboveLinearTF32 {
 			flags |= gate.FlagTF32
 		}
 		var err error

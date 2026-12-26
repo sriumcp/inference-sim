@@ -38,6 +38,7 @@ package lowering
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
@@ -350,7 +351,7 @@ func (q *qwen35) moeFFN(i int, kind *model.LayerKind) error {
 		format = nvfp4Format
 	}
 	if experts == rowTRTLLMMoE && f.ep > 1 {
-		heads = routerSigmoidBias // op/forward/experts OwnTokens
+		heads = shapeflag.OwnTokens
 	}
 	actQuant, err := f.tritonActQuant(experts)
 	if err != nil {

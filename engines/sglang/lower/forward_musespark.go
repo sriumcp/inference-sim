@@ -7,6 +7,7 @@ package lower
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/hardware"
@@ -23,9 +24,8 @@ var (
 )
 
 const (
-	gateLinearTF32 = 2  // op/forward/gate AboveLinearTF32: Muse Spark's override sets enable_tf32_matmul
-	boundaryOps    = 12 // the fused post-norm, gated residual and next pre-norm, per element
-	fp4QuantOps    = 7  // the pre-expert norm with NVFP4's scale and round, per element
+	boundaryOps = 12 // the fused post-norm, gated residual and next pre-norm, per element
+	fp4QuantOps = 7  // the pre-expert norm with NVFP4's scale and round, per element
 )
 
 // projectionGather is the most tokens for which a decode splits the experts' down and up projections over the ranks and
@@ -68,9 +68,9 @@ func lowerMuseSpark(p *plan.PoolPlan, a *config.ServerArgs, g, draft *model.Grap
 		return refuse("with decode graphs %s and prefill graphs %s", p.Graphs.Decode, p.Graphs.Other)
 	}
 	const sm = "sm_100a"
-	mode := ownTokens | separateSelection
+	mode := shapeflag.OwnTokens | shapeflag.SeparateSelection
 	if a.FlashinferAutotuneSkipOps != nil { // config accepts the 4-bit experts' kernel alone
-		mode |= untunedExperts
+		mode |= shapeflag.Untuned
 	}
 	f := museSparkForward{sharded: a.EnableLayernormSp, gather: projectionGather(tp, chip.ComputeCapability)}
 	f.deepseekForward = deepseekForward{into: &p.Forward, mode: mode, p: p, tp: tp, attnTP: tp, ep: tp, rel: rel, stored: g.Global.WeightDType,
@@ -240,7 +240,7 @@ func (f *museSparkForward) layer(i int, kind *model.LayerKind) error {
 	// The router runs on the side stream beside the projection down (MuseSpark1xMoE._forward_experts).
 	f.opens = true
 	f.split(func() {
-		f.entry(i, plan.RoleGateFP32, rowCublas, plan.PrimitiveShape{N: router.N, K: H, Heads: gateLinearTF32, Format: fp32Format}, false).Stream = 1
+		f.entry(i, plan.RoleGateFP32, rowCublas, plan.PrimitiveShape{N: router.N, K: H, Heads: shapeflag.AboveLinearTF32, Format: fp32Format}, false).Stream = 1
 	})
 	f.projection(i, down)
 	stored := L * (format.PayloadBits*max(format.BlockElements, 1) + format.ScaleBits) / max(format.BlockElements, 1) / 8
@@ -253,7 +253,7 @@ func (f *museSparkForward) layer(i int, kind *model.LayerKind) error {
 	if f.sharded {
 		on := func(l *plan.LoweredLayer) { l.When, l.Ranks = prefill, f.tp }
 		on(f.entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: L, M: ex.TopK, Format: format}, true))
-		shape.Heads = separateSelection // DeepGEMM's MegaMoE, which FlashInfer does not tune
+		shape.Heads = shapeflag.SeparateSelection // DeepGEMM's MegaMoE, which FlashInfer does not tune
 		on(f.entry(i, plan.RoleExperts, rowTRTExperts, shape, false))
 		on(f.entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: L}, true))
 	}

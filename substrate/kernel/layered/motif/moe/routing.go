@@ -6,6 +6,7 @@ import (
 	"math"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
 )
 
 // Routing is what a step's routing does to its experts under uniform routing: each of T tokens
@@ -79,7 +80,7 @@ func FreshOfRuns(tokens, verified, requests int64) int64 {
 		return 0
 	}
 	run := float64(verified) / float64(requests)
-	fresh := float64(tokens-verified) + float64(requests)*plan.IndependentOfRun(run)
+	fresh := float64(tokens-verified) + float64(requests)*model.IndependentOfRun(run)
 	return max(int64(math.Round(fresh/float64(tokens)/plan.SpreadOf(1))), 1)
 }
 

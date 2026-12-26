@@ -6,6 +6,7 @@ package lowering
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
@@ -123,7 +124,7 @@ func kimiLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 			// vLLM's own grouped top-k selects the experts for Humming and Marlin. FlashInfer's TRT-LLM kernels route inside their
 			// one call: the monolithic classes (fused_moe/experts/trtllm_nvfp4_moe.py, trtllm_mxint4_moe.py), which lead the modular
 			// ones wherever one tensor-parallel group holds every expert.
-			heads := routerGrouped
+			heads := shapeflag.RouterGrouped
 			if moe == rowTRTLLMMoE {
 				heads = 0
 			}
@@ -157,9 +158,9 @@ func kimiLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 //     (prepare_finalize/naive_dp_ep.py), the pack of the ids and weights, FlashInfer's call and the reduce-scatter.
 func (f *forwardBuilder) kimiExpertParallel(i int, ex *model.Node, H int) {
 	across := f.tp == 1
-	heads := routerSigmoidBias // op/forward/experts OwnTokens
+	heads := shapeflag.OwnTokens
 	if across {
-		heads = separateSelection | groupedSelection
+		heads = shapeflag.SeparateSelection | shapeflag.GroupedSelection
 		f.addBase(rowGather)
 		f.addBase(rowReduceScatter)
 		f.entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: H, M: ex.TopK, Format: nvfp4Format}, false, false)
@@ -172,10 +173,3 @@ func (f *forwardBuilder) kimiExpertParallel(i int, ex *model.Node, H int) {
 		f.last().Collective = &plan.Collective{Group: f.ep}
 	}
 }
-
-// groupedSelection is op/forward/experts GroupedSelection.
-const groupedSelection = 8
-
-// routerGrouped is the experts entry's Shape.Heads for the grouped top-k router (op/forward/experts
-// RouterGrouped).
-const routerGrouped = 2

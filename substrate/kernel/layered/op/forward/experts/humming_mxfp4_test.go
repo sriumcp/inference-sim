@@ -1,6 +1,7 @@
 package experts_test
 
 import (
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -40,7 +41,7 @@ func TestHummingMXFP4ExpertsQuantizeEachGEMMsInputUnderBlockFP8(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			a8, err := hummingMXFP4Problems(t, n, experts.ActFP8Group, tok)
+			a8, err := hummingMXFP4Problems(t, n, shapeflag.ActFP8Group, tok)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -78,7 +79,7 @@ func TestHummingMXFP4ExpertsQuantizeEachGEMMsInputUnderBlockFP8(t *testing.T) {
 func TestHummingUnderExpertParallelismServesTheGroupsTokens(t *testing.T) {
 	problems := func(e, tok, group int) ([]op.Problem, error) {
 		l := plan.LoweredLayer{Role: plan.RoleExperts, KernelImpl: impl(experts.Humming, plan.PrimGEMM),
-			Shape: plan.PrimitiveShape{M: 6, N: 3072, K: 7168, Experts: e, Format: experts.MXFP4, HeadDim: experts.ActFP8Group, KVHeads: 8}}
+			Shape: plan.PrimitiveShape{M: 6, N: 3072, K: 7168, Experts: e, Format: experts.MXFP4, HeadDim: shapeflag.ActFP8Group, KVHeads: 8}}
 		p := &plan.PoolPlan{Forward: []plan.LoweredLayer{l, {Role: plan.RoleMoEDispatch, KernelImpl: impl(experts.Elementwise, ""),
 			Shape: plan.PrimitiveShape{N: 7168, M: 6}, Collective: &plan.Collective{Group: 8}}}, ForwardRows: []plan.KernelImpl{
 			impl(experts.Routing, ""), impl(experts.Activation, ""), impl(experts.Elementwise, ""), impl(experts.Quant, "")}}

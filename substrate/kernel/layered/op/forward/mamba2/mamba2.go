@@ -38,6 +38,7 @@ package mamba2
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"sync"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -309,15 +310,6 @@ func norm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Probl
 		motif.Shape{M: t, N: n, K: g, Flags: forward.GraphFlag(l, c.Launch)})), nil
 }
 
-// CommitIndexed is a commit entry's Shape.Window when the engine copies with PyTorch's advanced indexing (a gather, then a
-// put) instead of one fused kernel.
-const CommitIndexed = 1
-
-// CommitFoldsRecord is a commit entry's Shape.Window when the live state takes a request's recorded updates only once its
-// record might not hold two more verifies (_advance_gdn_spec_cursors_kernel without fold_every_commit, SGLang
-// kernels/ops/attention/linear/gdn_replayssm_spec_decode.py:925-940@c4af57ff); the convolution windows still go at once.
-const CommitFoldsRecord = 2
-
 // commit (plan.RoleMamba2Commit): after a verify step, each verifying request's accepted state and conv
 // window scattered from the intermediate buffers into the cache, one launch each over every Mamba layer.
 // Entry Shape: Experts the Mamba layers, Heads H, HeadDim P, M the state S, N the conv channels C, K the
@@ -332,12 +324,12 @@ func commit(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Prob
 		return dst, nil
 	}
 	folds := n
-	if room := forward.ReplayRing - 2*width; l.Shape.Window == CommitFoldsRecord && width <= room {
+	if room := forward.ReplayRing - 2*width; l.Shape.Window == shapeflag.CommitFoldsRecord && width <= room {
 		folds = motifs.Cdiv(n*width, room+1) // as if every draft were accepted, which fills the record soonest
 	}
 	gr, r := forward.GraphFlag(l, s.Launch), o.Row(l)
 	var indexed int64
-	if l.Shape.Window == CommitIndexed {
+	if l.Shape.Window == shapeflag.CommitIndexed {
 		indexed = 1
 	}
 	state := mm2.KernelStateScatter
@@ -351,7 +343,7 @@ func commit(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Prob
 
 func commitKey(_ *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
 	n, width, _ := forward.VerifiesOf(s)
-	if l.Shape.Window != CommitFoldsRecord {
+	if l.Shape.Window != shapeflag.CommitFoldsRecord {
 		width = 0
 	}
 	return op.ContextKey{n, width}, true

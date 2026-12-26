@@ -575,7 +575,7 @@ func construct(in Inputs) (*Kernel, error) {
 	k.noteWorldSharded()
 	k.noteRowShardedSampling()
 	k.adoptRouting(in.Routing, k.totalExperts > 0)
-	k.noteExpertUse(in)
+	k.resolveExpertUse(in)
 	if err := k.liftTiers(coeffs, in); err != nil {
 		return nil, err
 	}
@@ -3015,33 +3015,36 @@ func refusalOf(c *resolve.Coefficients, name string) string {
 // routingImbalance names the assumption adoptRouting records where it fills in the busiest rank's load.
 const routingImbalance = "routing_imbalance"
 
-// noteExpertUse states the expert use a pool is priced with. The layered core reads the catalog's measurement, and takes
-// the measured models' median where there is none (model.SpreadUsed), which is recorded. The standard core takes every routed expert as equally likely although the
-// catalog holds the model's measured expert use (model.Identity.ExpertUse). The layered core reads
-// it; this core's coefficients were fitted on whole steps under uniform use and hold its error
-// (inference-sim#3205), so it states the value it leaves out rather than dropping it in silence.
-func (k *Kernel) noteExpertUse(in Inputs) {
+// resolveExpertUse settles how unevenly each layer's experts are used, and records what it assumed. The layered core reads
+// the catalog's measurement (model.Identity.ExpertUse), and takes the measured models' median where there is none
+// (model.SpreadUsed). The standard core takes every routed expert as equally likely: its coefficients were fitted on whole
+// steps under uniform use and hold its error (inference-sim#3205), so it says which measurement it leaves out.
+func (k *Kernel) resolveExpertUse(in Inputs) {
 	layered := in.Deployment != nil && in.Deployment.PricingCore() == deployment.PricingLayered
-	spread, typical := 0.0, false
+	unused, typical := 0.0, false
 	for i := range k.plan.Layers {
-		switch l := &k.plan.Layers[i]; {
-		case l.TopK <= 0:
+		l := &k.plan.Layers[i]
+		if l.TopK <= 0 {
+			continue
+		}
+		stated := l.RoutingSpread
+		switch {
 		case layered:
-			typical = typical || l.RoutingSpread == 0
-			l.RoutingSpread = model.SpreadUsed(l.RoutingSpread)
-		case l.RoutingSpread >= model.UniformSpread:
+			typical = typical || stated == 0
+			l.RoutingSpread = model.SpreadUsed(stated)
+		case stated >= model.UniformSpread:
 			l.RoutingSpread = 0
 		default:
-			spread = math.Max(spread, l.RoutingSpread)
+			unused = math.Max(unused, stated)
 		}
 	}
 	if typical {
 		k.assume("expert_use", "typical", fmt.Sprintf("the catalog holds no measured expert use of this model, so it is priced with "+
 			"the median of the models measured (routing_spread %g)", model.TypicalSpread))
 	}
-	if spread > 0 {
+	if unused > 0 {
 		k.assume("expert_use", "uniform", fmt.Sprintf("the catalog's measured expert use (routing_spread %g) is not used: "+
-			"this core's coefficients were fitted with every expert equally likely (inference-sim#3205)", spread))
+			"this core's coefficients were fitted with every expert equally likely (inference-sim#3205)", unused))
 	}
 }
 

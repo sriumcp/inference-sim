@@ -8,6 +8,7 @@ package lower
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/hardware"
@@ -97,10 +98,9 @@ func LayeredRoleAliases() map[string]map[[2]string][2]string {
 var auxRows = []forwardRow{rowCublas, rowAt, rowJIT, rowTritonEW, rowSumReduce, rowJITAR}
 
 var (
-	bf16Format   = units.QuantFormat{PayloadBits: 16}
-	int4G32      = units.QuantFormat{PayloadBits: 4, ScaleBits: 16, BlockElements: 32}
-	kimiArchs    = map[string]bool{"KimiK25ForConditionalGeneration": true}
-	routerGroupd = 2 // op/forward/experts RouterGrouped
+	bf16Format = units.QuantFormat{PayloadBits: 16}
+	int4G32    = units.QuantFormat{PayloadBits: 4, ScaleBits: 16, BlockElements: 32}
+	kimiArchs  = map[string]bool{"KimiK25ForConditionalGeneration": true}
 )
 
 // wideDeepGEMM is DeepGEMM's row as the wheel sglang-kernel 0.4.2 carried it (config.Release.WideDeepGEMM).
@@ -391,7 +391,7 @@ func kimiLayer(entry func(int, string, forwardRow, plan.PrimitiveShape, bool, bo
 		}
 		entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: H, Format: bf16Format}, false, false)
 		entry(i, plan.RoleExperts, rowJITMoE, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: int4G32,
-			Heads: routerGroupd}, false, false)
+			Heads: shapeflag.RouterGrouped}, false, false)
 		entry(i, plan.RoleGatedMLP, rowCublas, plan.PrimitiveShape{N: sg.N / 2 / tp, K: H, M: dualMax, Format: bf16Format}, false, false)
 		return nil
 	}

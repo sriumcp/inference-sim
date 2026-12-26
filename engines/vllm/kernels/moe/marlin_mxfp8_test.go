@@ -1,6 +1,7 @@
 package moe_test
 
 import (
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"math"
 	"testing"
 
@@ -223,9 +224,9 @@ func ofKind(ls []launch, k dispatch.ProblemKind) (out []launch) {
 func TestMarlinMXFP8UnderExpertParallelism(t *testing.T) {
 	for _, own := range []bool{true, false} {
 		for _, n := range []int{1, 3, 5, 8, 30, 64, 1000} {
-			heads, group := experts.MarlinSigmoid, 8*n
+			heads, group := shapeflag.MarlinSigmoid, 8*n
 			if own {
-				heads, group = heads|experts.MarlinOwnTokens, n
+				heads, group = heads|shapeflag.MarlinOwnTokens, n
 			}
 			ls, err := hopper(t, m3Moe(experts.Marlin, 3072, 8, heads), tokens(n))
 			if err != nil {
@@ -251,7 +252,7 @@ func TestMarlinMXFP8UnderExpertParallelism(t *testing.T) {
 			if rows := int(gemms[0].desc.Shape.M * 4); rows < share || rows >= share+4 {
 				t.Errorf("%d tokens, shared %v: the rank's experts run %d rows, want %d", n, own, rows, share)
 			}
-			alone, err := hopper(t, m3Moe(experts.Marlin, 3072, 1, experts.MarlinSigmoid), tokens(n))
+			alone, err := hopper(t, m3Moe(experts.Marlin, 3072, 1, shapeflag.MarlinSigmoid), tokens(n))
 			if err != nil {
 				t.Fatal(err)
 			}

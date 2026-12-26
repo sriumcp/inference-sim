@@ -708,7 +708,15 @@ const (
 	TypicalSpread = 0.51
 	// UniformSpread, the largest RoutingSpread a graph may state, says every expert is equally likely.
 	UniformSpread = 1000
+	// runExponent is IndependentOfRun's: the median over the picks of six models, counted on a CPU with no serving run read
+	// (DeepSeek-R1 0.86, GLM-5 0.82, GLM-5.2 0.82, GLM-5.3-Flash 0.82, Kimi-K2.5 0.84, MiniMax-M3 0.86, for runs of 4 to 8;
+	// GLM-5.3, counted after, 0.82): substrate/registry/experiments/invariance/e2e/cpu_measure/runs.py.
+	runExponent = 0.84
 )
+
+// IndependentOfRun is how many tokens taken at random reach as many experts as run tokens in a row of one answer do, a
+// property of served text.
+func IndependentOfRun(run float64) float64 { return math.Pow(run, runExponent) }
 
 // SpreadUsed is the spread the source-derived core prices a stated RoutingSpread with, 0 being uniform. A model nobody has
 // counted takes the typical one: every model counted uses its experts unevenly, so equal use is the one value known to be wrong.

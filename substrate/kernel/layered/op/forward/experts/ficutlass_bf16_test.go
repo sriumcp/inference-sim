@@ -1,6 +1,7 @@
 package experts_test
 
 import (
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -22,7 +23,7 @@ func fiBF16Problems(t *testing.T, n, act, tok int) ([]op.Problem, error) {
 func fiProblems(t *testing.T, weights units.QuantFormat, n, act, tok int) ([]op.Problem, error) {
 	t.Helper()
 	l := plan.LoweredLayer{Role: plan.RoleExperts, KernelImpl: impl(experts.FICutlass, plan.PrimMoEGroupedGEMM),
-		Shape: plan.PrimitiveShape{M: 22, N: n, K: 1024, Experts: 512, Format: weights, Heads: experts.ScoringSigmoidBias, HeadDim: act}}
+		Shape: plan.PrimitiveShape{M: 22, N: n, K: 1024, Experts: 512, Format: weights, Heads: shapeflag.ScoringSigmoidBias, HeadDim: act}}
 	p := &plan.PoolPlan{Forward: []plan.LoweredLayer{l}, ForwardRows: []plan.KernelImpl{impl(experts.Routing, "")}}
 	o, err := forward.New(p)
 	if err != nil {
@@ -40,7 +41,7 @@ func TestFICutlassBF16RunsTheNonGatedSequence(t *testing.T) {
 	want := []dispatch.ProblemKind{dispatch.ProblemReduction, dispatch.ProblemScan, dispatch.ProblemCopy, dispatch.ProblemGroupedGEMM,
 		dispatch.ProblemElementwise, dispatch.ProblemGroupedGEMM, dispatch.ProblemReduction}
 	for _, tok := range []int{1, 64, 8192} {
-		ps, err := fiBF16Problems(t, 336, experts.ActivationNonGated, tok)
+		ps, err := fiBF16Problems(t, 336, shapeflag.ActivationNonGated, tok)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -60,7 +61,7 @@ func TestFICutlassBF16RunsTheNonGatedSequence(t *testing.T) {
 		if act.N != 336 || act.Flags&mm.FlagNonGated == 0 {
 			t.Fatalf("tok %d: activation %+v", tok, act)
 		}
-		dbl, err := fiBF16Problems(t, 672, experts.ActivationNonGated, tok)
+		dbl, err := fiBF16Problems(t, 672, shapeflag.ActivationNonGated, tok)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -85,11 +86,11 @@ func TestFICutlassBF16RefusesTheGatedActivation(t *testing.T) {
 // with the other's activation is refused.
 func TestFICutlassMXFP4RunsTheClampedGatedSequence(t *testing.T) {
 	for _, tok := range []int{1, 64, 8192} {
-		ps, err := fiProblems(t, experts.MXFP4, 384, experts.ActivationClampedGLU, tok)
+		ps, err := fiProblems(t, experts.MXFP4, 384, shapeflag.ActivationClampedGLU, tok)
 		if err != nil {
 			t.Fatal(err)
 		}
-		plain, err := fiBF16Problems(t, 384, experts.ActivationNonGated, tok)
+		plain, err := fiBF16Problems(t, 384, shapeflag.ActivationNonGated, tok)
 		if err != nil || len(ps) != len(plain) {
 			t.Fatalf("%d launches, %d over bf16 weights (%v)", len(ps), len(plain), err)
 		}
@@ -109,12 +110,12 @@ func TestFICutlassMXFP4RunsTheClampedGatedSequence(t *testing.T) {
 			}
 		}
 	}
-	for _, act := range []int{0, experts.ActivationNonGated} {
+	for _, act := range []int{0, shapeflag.ActivationNonGated} {
 		if _, err := fiProblems(t, experts.MXFP4, 384, act, 8); err == nil {
 			t.Errorf("MXFP4 experts lowered with activation %d", act)
 		}
 	}
-	if _, err := fiBF16Problems(t, 384, experts.ActivationClampedGLU, 8); err == nil {
+	if _, err := fiBF16Problems(t, 384, shapeflag.ActivationClampedGLU, 8); err == nil {
 		t.Error("bf16 experts lowered with the clamped activation")
 	}
 }

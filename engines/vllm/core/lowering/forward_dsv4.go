@@ -15,6 +15,7 @@ package lowering
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 
 	"github.com/inference-sim/inference-sim/engines/vllm/core/engineconfig"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -49,10 +50,6 @@ const (
 	// (the graph's caches bytes_per_entry).
 	dsv4CacheBytes = 584
 )
-
-// dsv4HummingActGroup is the experts entry's Shape.HeadDim for Humming's and TRT-LLM's block-FP8 activations
-// (op/forward/experts ActFP8Group).
-const dsv4HummingActGroup = 128
 
 // dsv4Layer: one DeepSeek-V4 decoder layer (nvidia/model.py:866-938): mHC before attention (the
 // attention RMSNorm fused into the big fuse, kernels/mhc/tilelang.py:90-257,326-554); the input GEMMs
@@ -91,12 +88,12 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 	// take norm_weight), and v0.20 has neither mhc_fused_post_pre nor the parallel input GEMMs (layers/mhc.py,
 	// models/deepseek_v4.py, layers/deepseek_v4_attention.py at v0.20.0 and v0.21.0).
 	v20, v21 := f.eng.VLLMBuild == engineconfig.BuildDeepSeekV4v020, f.eng.VLLMBuild == engineconfig.BuildDeepSeekV4v021
-	normFused, mix := 1, 0
+	normFused, mix := shapeflag.NormFused, 0
 	if v20 || v21 {
 		normFused = 0
 	}
 	if v20 {
-		mix = dsv4SeparateMix
+		mix = shapeflag.SeparateMix
 	}
 	experts, err := f.dsv4Experts(v20, v21)
 	if err != nil {
@@ -137,7 +134,7 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 	// mHC before attention; the first layer runs mhc_pre (no post-mapping).
 	first := mix
 	if i == 0 { // the draft layer's block too: its pre-mix has nothing to fuse with
-		first = 1
+		first = shapeflag.FirstBlock
 	}
 	entry(i, plan.RoleHyperConn, rowTileLang, plan.PrimitiveShape{N: H, K: hc, M: dsv4SinkhornIters, Heads: first, Window: normFused}, false, false)
 	f.join()
@@ -308,20 +305,20 @@ func (f *forwardBuilder) dsv4Experts(v20, v21 bool) (dsv4ExpertsKernel, error) {
 		if computeCapability10(f.arch) && (mega || f.eng.MoEBackend == "" || f.eng.MoEBackend == "auto") {
 			// FLASHINFER_TRTLLM_MXFP4_MXFP8 leads the list on compute capability 10 (oracle/mxfp4.py:292-303,587-655 at
 			// v0.22.0; trtllm_mxfp4_moe.py _supports_current_device), with block-FP8 activations.
-			moe, moeShape.HeadDim = rowTRTLLMMoE, dsv4HummingActGroup
+			moe, moeShape.HeadDim = rowTRTLLMMoE, shapeflag.ActFP8Group
 			// No monolithic class takes the checkpoint's sqrtsoftplus scoring (config.json scoring_func).
-			moeShape.Heads = separateSelection
+			moeShape.Heads = shapeflag.SeparateSelection
 			if (v21 || v20) && !mega {
-				moeShape.Heads |= packInTorch
+				moeShape.Heads |= shapeflag.PackInTorch
 			}
 			// v0.21.0 leaves FlashInfer's start-up tuning off (config/vllm.py enable_flashinfer_autotune False at levels 0
 			// to 2, kernel_warmup.py); v0.20's FlashInfer 0.6.8 times the powers of two up to the capture ceiling
 			// (tune_max_num_tokens, trtllm_mxfp4_moe.py) and serves a step at the one below its tokens.
 			if v21 && !mega {
-				moeShape.Heads |= untunedExperts
+				moeShape.Heads |= shapeflag.Untuned
 			}
 			if v20 && !mega {
-				moeShape.Heads |= tunedBelow
+				moeShape.Heads |= shapeflag.TunedBelow
 				moeShape.Window = max(f.eagerMin-1, 0)
 			}
 		}
@@ -329,7 +326,7 @@ func (f *forwardBuilder) dsv4Experts(v20, v21 bool) (dsv4ExpertsKernel, error) {
 		if f.ep > 1 && (v20 || v21) {
 			return dsv4ExpertsKernel{}, fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's experts on Humming's grouped GEMM under expert parallelism are lowered at the pin only")
 		}
-		moe, moeShape.HeadDim = rowHumming, dsv4HummingActGroup
+		moe, moeShape.HeadDim = rowHumming, shapeflag.ActFP8Group
 		f.base = append(f.base, rowHumming)
 	default:
 		return dsv4ExpertsKernel{}, fmt.Errorf("layer 6 (engine lowering): at the pin DeepSeek-V4's MXFP4 experts on this part run the %s backend, which the "+
@@ -362,7 +359,7 @@ func (f *forwardBuilder) dsv4FFN(entry entryFunc, i int, kind *model.LayerKind, 
 	if across {
 		dispatched := units.QuantFormat{}
 		if x.row == rowHumming {
-			dispatched = units.QuantFormat{PayloadBits: 8, ScaleBits: 32, BlockElements: dsv4HummingActGroup}
+			dispatched = units.QuantFormat{PayloadBits: 8, ScaleBits: 32, BlockElements: shapeflag.ActFP8Group}
 		}
 		// Expert parallelism across data-parallel ranks: prepare's dispatch gathers
 		// the group's tokens, the experts hold e/ep each unsharded, finalize's combine reduce-scatters
@@ -398,7 +395,7 @@ func (f *forwardBuilder) dsv4FFN(entry entryFunc, i int, kind *model.LayerKind, 
 				return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's experts under expert parallelism inside one tensor-parallel " +
 					"group are lowered on FlashInfer's TRT-LLM kernels only")
 			}
-			x.shape.Heads |= routerSigmoidBias // op/forward/experts OwnTokens
+			x.shape.Heads |= shapeflag.OwnTokens
 		}
 		entry(i, plan.RoleExperts, x.row, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: mxfp4Format,
 			Heads: x.shape.Heads, HeadDim: x.shape.HeadDim, KVHeads: f.ep}, false, false)
@@ -427,11 +424,8 @@ func (f *forwardBuilder) pairedRows() int {
 	if s == nil || s.NumSpecTokens <= 0 || !computeCapability10(f.arch) && s.NumSpecTokens != 1 {
 		return 0
 	}
-	return csaPairedRows
+	return shapeflag.PairedRows
 }
-
-// csaPairedRows is op/forward/csa PairedRows.
-const csaPairedRows = 2
 
 // roleNode is the layer's node of role.
 func roleNode(k *model.LayerKind, role string) *model.Node {
@@ -500,8 +494,6 @@ const (
 	// dsv4MHCMaxFused is the token count up to which mHC runs the one fused tilelang kernel
 	// (mhc_fused_tilelang) instead of the post kernel, the prenorm GEMM and the big fuse.
 	dsv4MHCMaxFused = 16
-	// dsv4SeparateMix is op/forward/csa separateMix: the post kernel and the pre kernels never fuse.
-	dsv4SeparateMix = 2
 	// dsv4ChunkReqs is the sparse-MLA prefill chunk (PREFILL_CHUNK_SIZE 4 requests).
 	dsv4ChunkReqs = 4
 )

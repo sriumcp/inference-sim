@@ -1,12 +1,12 @@
 package moe_test
 
 import (
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest/r3"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
-	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/experts"
 )
 
 // oaiPrice is the device time, in microseconds, of gpt-oss-120b's experts on matmul_ogs for tokens at tp.
@@ -47,8 +47,8 @@ func TestTritonExpertsHaveTheMeasuredShape(t *testing.T) {
 // GIVEN the same experts WHEN the engine's release built triton_kernels v3.6.0 THEN each layer costs about 20 us more at
 // small batches (two launches) and about 11% more at large ones.
 func TestTritonExpertsOfVersion36CostMore(t *testing.T) {
-	small := oaiLibraryPrice(t, 1, 1, experts.OAILibrary36) - oaiPrice(t, 1, 1)
-	large := oaiLibraryPrice(t, 65536, 1, experts.OAILibrary36) / oaiPrice(t, 65536, 1)
+	small := oaiLibraryPrice(t, 1, 1, shapeflag.OAILibrary36) - oaiPrice(t, 1, 1)
+	large := oaiLibraryPrice(t, 65536, 1, shapeflag.OAILibrary36) / oaiPrice(t, 65536, 1)
 	if small < 20 || small > 32 || large < 1.08 || large > 1.14 {
 		t.Errorf("v3.6.0 over v3.5.1: %.1f us at one token, want 20 to 32; ratio %.3f at 65536, want 1.08 to 1.14", small, large)
 	}

@@ -1,6 +1,7 @@
 package experts_test
 
 import (
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"reflect"
 	"testing"
 
@@ -18,7 +19,7 @@ func tritonProblems(t *testing.T, tok, aq int) ([]op.Problem, []experts.Row) {
 	t.Helper()
 	l := plan.LoweredLayer{Role: plan.RoleExperts, KernelImpl: impl(experts.TritonMoE, plan.PrimMoEGroupedGEMM),
 		Shape: plan.PrimitiveShape{M: 8, N: 384, K: 3072, Experts: 256, Format: experts.FP8Block128,
-			Heads: experts.ScoringSigmoidBias, KVHeads: 1, HeadDim: aq}}
+			Heads: shapeflag.ScoringSigmoidBias, KVHeads: 1, HeadDim: aq}}
 	rows := []experts.Row{experts.TritonMoE, experts.Routing, experts.Activation, experts.Quant, experts.Elementwise}
 	p := &plan.PoolPlan{Forward: []plan.LoweredLayer{l}}
 	for _, r := range rows[1:] {
@@ -85,7 +86,7 @@ func TestNaiveBlockAssignmentFillsInPlaceOfTheAlignment(t *testing.T) {
 func TestTheFusedActivationQuantReplacesTwoLaunches(t *testing.T) {
 	for _, tok := range []int{2, 64} {
 		un, ur := tritonProblems(t, tok, 0)
-		fu, fr := tritonProblems(t, tok, experts.ActQuantFused)
+		fu, fr := tritonProblems(t, tok, shapeflag.ActQuantFused)
 		if len(fu) != len(un)-1 || count(ur, experts.Quant) != 2 || count(fr, experts.Quant) != 1 {
 			t.Fatalf("tokens %d: %d vs %d launches, quant launches %d vs %d", tok, len(fu), len(un), count(fr, experts.Quant), count(ur, experts.Quant))
 		}
@@ -129,7 +130,7 @@ func TestTheFusedActivationQuantReplacesTwoLaunches(t *testing.T) {
 func TestSGLangsTritonSequenceAlwaysAligns(t *testing.T) {
 	at := func(tok, ep int) []op.Problem {
 		l := plan.LoweredLayer{Role: plan.RoleExperts, KernelImpl: impl(experts.TritonMoE, plan.PrimMoEGroupedGEMM),
-			Shape: plan.PrimitiveShape{M: 8, N: 384, K: 3072, Experts: 256, Format: experts.FP8Block128, KVHeads: ep, HeadDim: experts.AlwaysAligned}}
+			Shape: plan.PrimitiveShape{M: 8, N: 384, K: 3072, Experts: 256, Format: experts.FP8Block128, KVHeads: ep, HeadDim: shapeflag.AlwaysAligned}}
 		p := &plan.PoolPlan{Forward: []plan.LoweredLayer{l}}
 		for _, r := range []experts.Row{experts.Routing, experts.Activation, experts.Quant, experts.Elementwise} {
 			p.ForwardRows = append(p.ForwardRows, impl(r, ""))
@@ -184,11 +185,11 @@ func TestSummingInTheSecondGEMMDropsTheSum(t *testing.T) {
 		}
 		return probs
 	}
-	for _, base := range []int{experts.AlwaysAligned, experts.AlwaysAlignedUntuned} {
-		if a, b := at(2, base), at(2, base+experts.SummedInDown); !reflect.DeepEqual(a, b) {
+	for _, base := range []int{shapeflag.AlwaysAligned, shapeflag.AlwaysAlignedUntuned} {
+		if a, b := at(2, base), at(2, base+shapeflag.SummedInDown); !reflect.DeepEqual(a, b) {
 			t.Errorf("sequence %d, two experts: %+v, summed %+v", base, a, b)
 		}
-		a, b := at(8, base), at(8, base+experts.SummedInDown)
+		a, b := at(8, base), at(8, base+shapeflag.SummedInDown)
 		n := len(a)
 		if len(b) != n || !reflect.DeepEqual(a[:n-2], b[:n-2]) || !reflect.DeepEqual(a[n-2], b[n-1]) {
 			t.Fatalf("sequence %d, eight experts: %+v, summed %+v", base, a, b)

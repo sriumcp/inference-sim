@@ -17,10 +17,6 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 )
 
-// TokenRows is the Shape.KVHeads of a sparse indexer, sparse attention or sparse metadata entry whose rows are the step's
-// new tokens, whichever request brings them.
-const TokenRows = 1
-
 // Up to topkClusters rows, each row's top-k runs on a cluster of its own (topk_v2.cuh kNumClusters, kClusterSize).
 const topkClusters = 15
 

@@ -504,7 +504,7 @@ const megaMoEActivationBytes = 2
 func pinMegaMoENotes(arch, at string) func(vllmsettings.Settings, bool, func(name, value, reason string)) {
 	return func(eng vllmsettings.Settings, sp bool, note func(name, value, reason string)) {
 		padding := "are not routed (prepare_megamoe.py:110-158@3b3ffc97)"
-		if eng.VLLMBuild == engineconfig.BuildDeepSeekV4v026 {
+		if engineconfig.RunsOf(eng.VLLMBuild).RoutesPadding {
 			padding = "are routed like the others (VLLM_MOE_SKIP_PADDING, vllm/envs.py at v0.22.0 to v0.26.0)"
 		}
 		note("mega_moe", "priced as its parts",
@@ -563,5 +563,5 @@ var ergoMegaMoERule = megaMoE{
 // stated VLLM_MOE_SKIP_PADDING is refused as not modelled (fields.json), so the default is the only
 // value a pool can run; an older release, whose default was 0, is its named build. family is the part's compute capability major.
 func MoESkipsPadding(g *model.Graph, e engineconfig.Engine, family int) bool {
-	return e.VLLMBuild != engineconfig.BuildDeepSeekV4v026 && g != nil && stackRoutedExperts(g) > 0 && megaMoEOf(g, vllmsettings.Of(e), family) != nil
+	return !engineconfig.RunsOf(e.VLLMBuild).RoutesPadding && g != nil && stackRoutedExperts(g) > 0 && megaMoEOf(g, vllmsettings.Of(e), family) != nil
 }
