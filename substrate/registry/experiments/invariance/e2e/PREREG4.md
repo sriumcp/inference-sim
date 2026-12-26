@@ -1167,3 +1167,13 @@ Agentic sessions, 1,330 runs, in the order TTFT, TPOT, interactivity, request ti
 AISimulate answers 88 of the agentic runs, all of Qwen3.5 on SGLang with the cache in GPU memory: 85.2 / 10.3 / 9.9 / 24.8 / 7.5, against 9.5 / 7.2 / 7.3 / 8.3 / 5.7 for Tripod code repaired. A further 24 replays, of 48 sessions and more, exceeded the 16 GB of our machine.
 
 **A trap in the records.** Between 87 and 115 run ids, by the pair of tests, occur in two tests with different records. A prediction must be compared with the record of its own test.
+
+**Set V3, 25 and 26 December: predictions registered, speeds unread.** 14 runs of vLLM's nightly benchmark, the same seven setups on both days (gpt-oss-120b, MiniMax-M2.5, Kimi-K2.5, Qwen3.5 FP8 and gemma-4-31B on H200; gpt-oss-120b and MiniMax-M3 NVFP4 on B200). As VV1 says of set V1, these are new builds, not new setups, so the test has seven distinct values. Besides the frozen version (b6fb29ef) that amendment promised, two versions of this branch predict them (commit d3b45b178, code repaired without refit, and with the small refit); the repairs predate the reading, not the runs. BLIS is run by the same three binaries. Hashes of the prediction files (id, core, metrics):
+
+- frozen: 28 lines, sha256 c37f9e42df80649d476344da107493e04c74ca0bb34b43afb65020d8f473286a
+- norefit: 28 lines, sha256 c37f9e42df80649d476344da107493e04c74ca0bb34b43afb65020d8f473286a
+- refit: 28 lines, sha256 9143a6e047996ef6872d88254a7444304cadccd7e46934323fb59495fe961f80
+
+Opening: once, together with the runs that the daily listing adds until 3 January, on that day. The version that counts for "blind" is the frozen one; the other two answer whether the repairs hold on runs that no repair saw. Reported whatever they show.
+
+**Not predicted: GLM-5.4** (public agentic runs since 25 December on GB200, GB300 and B300, speeds unread). It runs 28 of its 78 layers twice, the second time over a window of recent positions, and SGLang's first release for it adds about a dozen kernels written for this model (sparse and windowed decode attention, block-FP8 experts, small matrix products). None of them is lowered here. Pricing them as their predecessors would measure the substitution and not the method, so Tripod refuses the model until they are read.
