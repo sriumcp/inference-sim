@@ -58,6 +58,13 @@ type EngineDriverConfig struct {
 	// compatibility engine's deterministic carry: a mean of α x drafts per step, no RNG
 	// (commitDecodeTokens). Zero accepts none.
 	Acceptance float64
+	// AcceptanceSpread is how far a request's own acceptance lies from the run's: the coefficient
+	// of variation, over requests, of the verifies one output token takes. The driver then gives
+	// each request a rate of its own (acceptanceLevels), whose mean over requests is Acceptance's.
+	// Zero gives every request Acceptance. AcceptanceDrafts is the drafts a verify checks, which
+	// bounds the rates; the spread needs it.
+	AcceptanceSpread float64
+	AcceptanceDrafts int
 	// ResumeGapFromLastToken measures the gap before a preempted request's first token after it
 	// resumes from its last token's emission (its arrival plus its TTFT and ITL so far), as the
 	// compatibility engine's executeBatchStep does for a resumed prefill; off, from the end of
@@ -205,8 +212,13 @@ type EngineDriver struct {
 	// already priced: its demand on the fabric (the Environment's answer to the engine's Move),
 	// which the host shares among the pulls in flight and completes (LandRemote). The driver
 	// prices; the host only decides when the pull ends.
-	remote       map[string]*Request
-	pulls        map[string]engine.TransferID
+	remote map[string]*Request
+	pulls  map[string]engine.TransferID
+	// levels are the acceptance rates requests take in turn (acceptanceLevels), nil when all take the
+	// run's; accepting counts the requests given one; remoteRates holds a handoff's until it lands.
+	levels       []float64
+	accepting    int
+	remoteRates  map[string]float64
 	holds        map[string]engine.Handoff
 	OnPullPriced func(req *Request, pulledTokens, blocks int64, demand kernel.TransferDemand, at int64)
 	// OnTierPriced, when set, receives an offload-tier copy at the instant it starts moving, with
@@ -273,6 +285,7 @@ type driverReq struct {
 	clientEnd    int64      // the end of the step that delivered the last of them
 	exact        *rand.Rand // the draws of StreamExact, nil before the first
 	acceptCarry  float64    // the fraction of an accepted draft the request is owed
+	acceptance   float64    // the request's own acceptance rate, 0 for the run's
 	resumed      bool       // preempted after its first token, not yet emitting again
 	// A run of one-token decode steps not yet written to the request's ITL, ClientITL and
 	// ClientChunk lists (flushRun): the steps are endLog[runStart:runStart+runLen], the first
@@ -476,7 +489,7 @@ func (d *EngineDriver) applySteady(b engine.Batch, res engine.Result, seq, cur i
 				// the request finished (its output may end before what it accepted) or its row
 				// emitted nothing (retracted, or finished, while the pass ran).
 				var n int
-				r.acceptCarry, n = d.delta.rule.AcceptStep(r.acceptCarry, w-1)
+				r.acceptCarry, n = d.delta.rule.For(r.acceptance).AcceptStep(r.acceptCarry, w-1)
 				if got := res.Emitted[id]; got != 0 && got != 1+n && !finishedIn(res, id) {
 					panic(fmt.Sprintf("engine driver: batch %d: steady drafter %s emitted %d, its carry accepts %d drafts", b.ID, id, got, n))
 				}
@@ -592,7 +605,7 @@ func (d *EngineDriver) steadyTokens(r *driverReq, q int) int {
 	k := 1
 	if w := int(d.delta.widths[q]); w > 1 {
 		var n int
-		r.acceptCarry, n = d.delta.rule.AcceptStep(r.acceptCarry, w-1)
+		r.acceptCarry, n = d.delta.rule.For(r.acceptance).AcceptStep(r.acceptCarry, w-1)
 		k += n
 	}
 	return k
@@ -702,6 +715,7 @@ func NewEngineDriver(eng engine.Engine, cfg EngineDriverConfig) *EngineDriver {
 			d.stage = stage
 		}
 	}
+	d.levels = acceptanceLevels(cfg.Acceptance, cfg.AcceptanceDrafts, cfg.AcceptanceSpread)
 	return d
 }
 
@@ -1023,7 +1037,7 @@ func (e *driverQueuedEvent) run(d *EngineDriver) {
 		d.Metrics.EngineAccepted++
 	}
 	req.State = StateQueued
-	dr := &driverReq{req: req, prefillLeg: leg != nil && leg.prefill}
+	dr := &driverReq{req: req, prefillLeg: leg != nil && leg.prefill, acceptance: er.Acceptance}
 	if leg.isDecode() {
 		dr.remote, dr.lookedUp = true, true
 	}
@@ -1048,6 +1062,7 @@ func (d *EngineDriver) engineRequest(req *Request) engine.Request {
 		MaxOutputTokens: req.MaxOutputLen,
 		ArrivalTime:     req.ArrivalTime,
 		Adapter:         req.Adapter,
+		Acceptance:      d.nextAcceptance(),
 	}
 	if d.cfg.PriorityOf != nil {
 		er.Priority = d.cfg.PriorityOf(req.SLOClass)
@@ -1162,7 +1177,7 @@ func (d *EngineDriver) outcome(fb driverBatch) engine.Outcome {
 			d.settle(r, fb.seq)
 		}
 		var n int
-		r.acceptCarry, n = engine.SteadyOutcome{Alpha: d.cfg.Acceptance}.AcceptStep(r.acceptCarry, s.Drafts)
+		r.acceptCarry, n = engine.SteadyOutcome{Alpha: d.cfg.Acceptance}.For(r.acceptance).AcceptStep(r.acceptCarry, s.Drafts)
 		if n > 0 {
 			if out.Accepted == nil {
 				out.Accepted = map[string]int{}

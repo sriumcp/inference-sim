@@ -160,7 +160,7 @@ func lockstep(t *testing.T, w diffWorkload, alpha float64) (quiet, drafters int)
 	rule := engine.SteadyOutcome{Alpha: alpha}
 	del := &fullOfDelta{Engine: dEng}
 	if alpha > 0 {
-		del.read.Rule = &rule
+		del.read.Rule, del.read.Rate = &rule, enginetest.OwnRate
 	}
 	carry := map[string]float64{}
 	type flight struct {
@@ -174,6 +174,9 @@ func lockstep(t *testing.T, w diffWorkload, alpha float64) (quiet, drafters int)
 	for step := 0; step < 200000; step++ {
 		for next < len(w.arrivals) && w.arrivals[next].At <= now {
 			a := w.arrivals[next]
+			if alpha > 0 {
+				a.Req.Acceptance = enginetest.OwnRate(a.Req.ID)
+			}
 			e1, e2 := ref.Add(a.Req, now), del.Add(a.Req, now)
 			if (e1 == nil) != (e2 == nil) {
 				t.Fatalf("%s: Add %s: %v vs %v", w.name, a.Req.ID, e1, e2)
@@ -225,7 +228,7 @@ func lockstep(t *testing.T, w diffWorkload, alpha float64) (quiet, drafters int)
 		for _, s := range f1.b.Reqs {
 			if s.Drafts > 0 && alpha > 0 {
 				var n int
-				carry[s.ID], n = rule.AcceptStep(carry[s.ID], s.Drafts)
+				carry[s.ID], n = rule.For(enginetest.OwnRate(s.ID)).AcceptStep(carry[s.ID], s.Drafts)
 				if o.Accepted == nil {
 					o.Accepted = map[string]int{}
 				}

@@ -42,6 +42,12 @@ func (d *EngineDriver) AddRemote(req *Request, peer plan.Endpoint, remoteTokens 
 		d.remote, d.pulls = map[string]*Request{}, map[string]engine.TransferID{}
 	}
 	d.remote[req.ID] = req
+	if er.Acceptance > 0 {
+		if d.remoteRates == nil {
+			d.remoteRates = map[string]float64{}
+		}
+		d.remoteRates[req.ID] = er.Acceptance
+	}
 	if before.Waiting == 0 && before.Running == 0 {
 		d.kick(now)
 		return
@@ -120,7 +126,8 @@ func (d *EngineDriver) LandRemote(req *Request, now int64) {
 	}
 	req.State = StateQueued
 	// A remote-prefilled request's prompt was looked up on its prefill engine: none is recorded here.
-	dr := &driverReq{req: req, remote: true, lookedUp: true}
+	dr := &driverReq{req: req, remote: true, lookedUp: true, acceptance: d.remoteRates[req.ID]}
+	delete(d.remoteRates, req.ID)
 	d.reqs[req.ID] = dr
 	if req.Deadline > 0 && req.Deadline <= d.Horizon {
 		dr.timeout = &driverTimeoutEvent{at: req.Deadline, req: req}
@@ -164,6 +171,7 @@ func (d *EngineDriver) endRemote(req *Request, now int64) {
 	id, pulling := d.pulls[req.ID]
 	delete(d.pulls, req.ID)
 	delete(d.remote, req.ID)
+	delete(d.remoteRates, req.ID)
 	if err := d.eng.Finish(req.ID, engine.FinishAbort, now); err != nil {
 		panic(fmt.Sprintf("engine driver: Finish(%s, abort): %v", req.ID, err))
 	}

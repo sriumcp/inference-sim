@@ -178,6 +178,8 @@ type SteadyTracker struct {
 	pending map[BatchID]pendingSteady
 	// alpha is the rule the carries follow, from the first result of drafters.
 	alpha *SteadyOutcome
+	// Rate is a request's own acceptance rate (Request.Acceptance), nil when no request has one.
+	Rate func(id string) float64
 }
 
 type drafterCarry struct {
@@ -186,6 +188,7 @@ type drafterCarry struct {
 	// fewer than its steady ones.
 	drafts []int
 	carry  float64
+	own    float64 // Request.Acceptance
 }
 
 type pendingSteady struct {
@@ -198,7 +201,7 @@ type pendingSteady struct {
 // returns what it accepted.
 func (d *drafterCarry) step(rule SteadyOutcome) int {
 	var n int
-	d.carry, n = rule.AcceptStep(d.carry, d.drafts[0])
+	d.carry, n = rule.For(d.own).AcceptStep(d.carry, d.drafts[0])
 	d.drafts = d.drafts[1:]
 	d.carried++
 	return n
@@ -211,6 +214,9 @@ func (t *SteadyTracker) drafter(id string) *drafterCarry {
 	d := t.drafters[id]
 	if d == nil {
 		d = &drafterCarry{}
+		if t.Rate != nil {
+			d.own = t.Rate(id)
+		}
 		t.drafters[id] = d
 	}
 	return d
@@ -236,7 +242,7 @@ func (t *SteadyTracker) Batch(b Batch) (full Batch, steady []string, err error) 
 			if t.drafters == nil {
 				t.drafters = map[string]*drafterCarry{}
 			}
-			lt = &SteadyTracker{drafters: t.drafters}
+			lt = &SteadyTracker{drafters: t.drafters, Rate: t.Rate}
 			t.lanes[d.Lane] = lt
 		}
 		d0 := *d

@@ -316,10 +316,10 @@ func (d *deltaState) verifies(pb pendingBatch, o engine.Outcome, reqs map[string
 		}
 		var acc int
 		if pb.steady[i] {
-			st.carry, acc = rule.AcceptStep(st.carry, k)
+			st.carry, acc = rule.For(st.req.Acceptance).AcceptStep(st.carry, k)
 			st.acc, st.accOf = acc, pb.b.ID+1
 		} else {
-			st.carry, _ = rule.AcceptStep(st.carry, k)
+			st.carry, _ = rule.For(st.req.Acceptance).AcceptStep(st.carry, k)
 			acc = o.Accepted[id]
 		}
 		st.since += 1 + acc // read at its next steady entry, which a join resets

@@ -462,14 +462,14 @@ func (e *Engine) steadyAccepted(f *flight, o engine.Outcome) (map[string]int, er
 		}
 		k := f.ordinal[i]
 		for st.carried < k-1 {
-			st.carry, _ = rule.AcceptStep(st.carry, drafts)
+			st.carry, _ = rule.For(st.own).AcceptStep(st.carry, drafts)
 			st.carried++
 		}
 		if st.carried != k-1 {
 			return nil, fmt.Errorf("sglang: steady drafter %s's verify %d completed after verify %d", id, k, st.carried)
 		}
 		var n int
-		st.carry, n = rule.AcceptStep(st.carry, drafts)
+		st.carry, n = rule.For(st.own).AcceptStep(st.carry, drafts)
 		st.carried++
 		if m, ok := o.Accepted[id]; ok && m != n {
 			return nil, fmt.Errorf("sglang: steady drafter %s accepted %d by the rule %+v, %d by the outcome", id, n, rule, m)

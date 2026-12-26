@@ -16,7 +16,7 @@ import (
 // as one-token decoders do. What each accepts is still a function of one number: the host's
 // acceptance rule (engine.SteadyOutcome) steps a request's carry once per verify it takes part in,
 // from zero, by the same drafts every time, so the drafts its k-th verify accepts are the same for
-// every request. One table (acceptTable) holds them, and its prefix sums C(x), the tokens a
+// every request of one acceptance rate. One table for each rate (acceptTable) holds them, and its prefix sums C(x), the tokens a
 // request's first x verifies commit, give any member's committed length and output at any result
 // in O(1): a member that last synced at done clock d0 holds C(off+d)-C(off+d0) more at d, where off
 // is its verify count less the prep clock. Its finish, its length finish under the overlap loop and
@@ -46,7 +46,28 @@ func (s *Scheduler) SetAcceptance(rule engine.SteadyOutcome) {
 		}
 		return
 	}
-	t.set, t.rule, t.drafts, t.c = true, rule, s.cfg.SpecNumDraftTokens-1, []int{0}
+	*t = acceptTable{set: true, rule: rule, drafts: s.cfg.SpecNumDraftTokens - 1, c: []int{0}}
+}
+
+// acceptance is the table of r's verifies: the host's rule at r's own rate, one table for each rate.
+func (s *Scheduler) acceptance(r *Req) *acceptTable {
+	lz := &s.lz
+	if r.lz.acc != nil {
+		return r.lz.acc
+	}
+	r.lz.acc = &lz.acc
+	if r.lz.own > 0 {
+		t := lz.accOwn[r.lz.own]
+		if t == nil {
+			t = &acceptTable{set: true, rule: lz.acc.rule.For(r.lz.own), drafts: lz.acc.drafts, c: []int{0}}
+			if lz.accOwn == nil {
+				lz.accOwn = map[float64]*acceptTable{}
+			}
+			lz.accOwn[r.lz.own] = t
+		}
+		r.lz.acc = t
+	}
+	return r.lz.acc
 }
 
 // extend grows the table through verify x.
@@ -82,14 +103,14 @@ func (t *acceptTable) after(x0, k int) int {
 
 // specAdv is the tokens member r's results commit from its last sync to done clock d.
 func (s *Scheduler) specAdv(r *Req, d int) int {
-	t := &s.lz.acc
+	t := s.acceptance(r)
 	return t.C(r.lz.off+d) - t.C(r.lz.off+r.lz.done0)
 }
 
 // specAt is the least done clock at or past from by which member r's results since from commit at
 // least k tokens.
 func (s *Scheduler) specAt(r *Req, from, k int) int {
-	return s.lz.acc.after(r.lz.off+from, k) - r.lz.off
+	return s.acceptance(r).after(r.lz.off+from, k) - r.lz.off
 }
 
 // specCommitted is member r's committed KV at done clock d.

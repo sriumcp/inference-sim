@@ -258,7 +258,7 @@ func openPoolChip(path, pool, chip string) *poolChip {
 // the variant of the chip its pool placed it on (cfg.GPU), or by def for the scenario's own
 // chip. Each variant's factory is built over its own scenario, kernel and host overheads.
 func withPoolChips(def func(int, sim.InstanceConfig) (*sim.EngineDriver, error), variants map[string]*poolChip,
-	ref engineRef, horizon, seed int64, acceptance float64) func(int, sim.InstanceConfig) (*sim.EngineDriver, error) {
+	ref engineRef, horizon, seed int64, acceptance speculativeConfig) func(int, sim.InstanceConfig) (*sim.EngineDriver, error) {
 	if len(variants) == 0 {
 		return def
 	}

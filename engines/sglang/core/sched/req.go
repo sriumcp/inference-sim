@@ -209,6 +209,8 @@ type Arrival struct {
 	RoutingKey string
 	// BootstrapRoom is the room a P/D request names (bootstrap_room); nil when the client sent none.
 	BootstrapRoom *int64
+	// Acceptance is the request's own draft acceptance rate; zero takes the host's rule's.
+	Acceptance float64
 }
 
 func (a Arrival) String() string { return fmt.Sprintf("%s(%d tokens)", a.RID, len(a.Prompt)) }

@@ -196,6 +196,7 @@ type PDOutput struct {
 type AcceptanceRecord struct {
 	Length      float64         `json:"length"`
 	Rate        float64         `json:"rate"`
+	Spread      float64         `json:"spread,omitempty"`
 	SourceLayer string          `json:"source_layer"`
 	Entry       AcceptanceEntry `json:"entry"`
 }

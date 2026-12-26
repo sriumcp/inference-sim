@@ -110,6 +110,7 @@ type scripted struct {
 	// committed since it was last a steady drafter's entry.
 	verifies, carried, committed int
 	carry                        float64
+	own                          float64 // engine.Request.Acceptance
 }
 
 type flight struct {
@@ -294,7 +295,7 @@ func (e *Engine) Add(r engine.Request, now engine.Time) error {
 		// A prefill leg's one token is the request's first, not its last: the decode leg decides where the output ends.
 		script[n-1] = e.cfg.EOSTokenIDs[0]
 	}
-	a := sched.Arrival{RID: r.ID, Prompt: widen(prompt), MaxNewTokens: maxNew, IgnoreEOS: ignoreEOS, Script: script, CacheSalt: r.CacheSalt}
+	a := sched.Arrival{RID: r.ID, Prompt: widen(prompt), MaxNewTokens: maxNew, IgnoreEOS: ignoreEOS, Script: script, CacheSalt: r.CacheSalt, Acceptance: r.Acceptance}
 	if e.cfg.EnablePriorityScheduling {
 		p := r.Priority
 		if !e.cfg.ScheduleLowPriorityValuesFirst {
@@ -313,7 +314,7 @@ func (e *Engine) Add(r engine.Request, now engine.Time) error {
 	if err != nil {
 		return err
 	}
-	e.scripts[r.ID] = &scripted{budgetEnds: budgetEnds, promptLen: len(prompt), id: r.ID}
+	e.scripts[r.ID] = &scripted{budgetEnds: budgetEnds, promptLen: len(prompt), id: r.ID, own: r.Acceptance}
 	e.collect()
 	return nil
 }

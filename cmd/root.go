@@ -1164,8 +1164,8 @@ func inferenceCommand(cmd *cobra.Command, command string, evaluate func(*inferen
 		InstanceLifecycle:              bundleInstanceLifecycle,
 		WeightLoadTime:                 weightLoader(kernelOpened, poolChips),
 		ClusterAutoscaler:              clusterAutoscalerOf(bundle),
-		NewEngine: withPoolChips(engineDriverFactory(scenarioEngine, simulationHorizon, seed, lr.KernelModel, ec.Speculative.Acceptance),
-			poolChips, scenarioEngine, simulationHorizon, seed, ec.Speculative.Acceptance),
+		NewEngine: withPoolChips(engineDriverFactory(scenarioEngine, simulationHorizon, seed, lr.KernelModel, ec.Speculative),
+			poolChips, scenarioEngine, simulationHorizon, seed, ec.Speculative),
 	}
 	stateInstanceGPUs(&config)
 	// Session callback installation (Constraint 3 fix):

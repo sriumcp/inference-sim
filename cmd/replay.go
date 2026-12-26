@@ -575,7 +575,7 @@ func replayCommand(cmd *cobra.Command, command string, evaluate func(*replaySess
 		// A contract-built release replays on the engine it ran on, built the same way as in
 		// run (INV-13); a compatibility release keeps the compatibility engine.
 		WeightLoadTime: weightLoader(kernelOpened, nil),
-		NewEngine:      engineDriverFactory(scenarioEngine, replayHorizon, seed, lr.KernelModel, ec.Speculative.Acceptance),
+		NewEngine:      engineDriverFactory(scenarioEngine, replayHorizon, seed, lr.KernelModel, ec.Speculative),
 	}
 
 	// Run simulation — wire SessionManager for closed-loop, nil for fixed mode

@@ -25,6 +25,7 @@ const (
 	acceptanceThinkingFlag = acceptanceThinkingFlagName
 	acceptanceCategoryFlag = acceptanceCategoryFlagName
 	acceptanceFallbackFlag = acceptanceFallbackFlagName
+	acceptanceSpreadFlag   = "speculative-acceptance-spread"
 )
 
 var (
@@ -32,6 +33,7 @@ var (
 	speculativeThinking         string  // --speculative-thinking (on|off): selects the profile
 	speculativeCategory         string  // --speculative-category: selects the profile
 	speculativeFallbackCategory string  // --speculative-fallback-category: recorded substitute
+	speculativeSpread           float64 // --speculative-acceptance-spread: how far requests' acceptance differs
 	speculativeRealisation      string  // --speculative-acceptance-realisation: natural|synthetic
 
 	// scenarioShape is the scenario's deployment shape and its acceptance and workload terms,
@@ -58,6 +60,7 @@ func registerAcceptanceFlags(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&speculativeThinking, "speculative-thinking", "", "Speculative decoding: whether the target runs with thinking on ("+strings.Join(acceptance.AllThinkingModes(), "|")+"); with --"+acceptanceCategoryFlag+" it selects the registry's acceptance profile, overriding the workload's own selectors.")
 	cmd.Flags().StringVar(&speculativeCategory, "speculative-category", "", "Speculative decoding: the workload category (e.g. coding) that selects the registry's acceptance profile, overriding the workload's own.")
 	cmd.Flags().StringVar(&speculativeRealisation, "speculative-acceptance-realisation", "", "Speculative decoding: how the acceptance that --"+acceptanceRateFlag+" or --"+acceptanceLengthFlag+" states was realised ("+strings.Join(acceptance.AllRealisations(), "|")+"). natural: the rate was measured with real verification, so it is spread over the draft positions with the registry's fitted decay for the speculative method (an estimate). synthetic, or unset: the engine forced the acceptance, so it is spread with the engine's minimum-variance schedule. Only with --"+acceptanceRateFlag+" or --"+acceptanceLengthFlag+".")
+	cmd.Flags().Float64Var(&speculativeSpread, acceptanceSpreadFlag, 0, "Speculative decoding: how much acceptance differs from request to request, as the coefficient of variation of the verification steps one output token takes, in [0,1). Requests then finish at different speeds around the run's stated acceptance, as a server's accept statistics show. 0 gives every request the same acceptance.")
 	cmd.Flags().StringVar(&speculativeFallbackCategory, "speculative-fallback-category", "", "Speculative decoding: a category whose profile to use, recorded as a fallback, when the workload's category has none. Without it an unmatched category is refused. Unlike the acceptance value, where the CLI is highest, a scenario pin's own fallback_category wins over this flag, as the substrate's acceptance.Resolve applies them.")
 }
 
@@ -67,6 +70,7 @@ func acceptanceRecordOf(r acceptance.Resolution, c speculativeConfig) *sim.Accep
 	rec := &sim.AcceptanceRecord{
 		Length:      c.EffectiveTokensPerStep(),
 		Rate:        c.Acceptance,
+		Spread:      speculativeSpread,
 		SourceLayer: string(r.Layer),
 		Entry: sim.AcceptanceEntry{
 			Set:              r.Set,
@@ -161,8 +165,11 @@ func logAcceptance(r *sim.AcceptanceRecord, k int) {
 }
 
 // checkRealisationFlag refuses --speculative-acceptance-realisation without the rate or length
-// it qualifies, and a value that is not a realisation.
+// it qualifies, a value that is not a realisation, and a spread out of range.
 func checkRealisationFlag(fl interface{ Changed(string) bool }) error {
+	if !(speculativeSpread >= 0 && speculativeSpread < 1) {
+		return fmt.Errorf("--%s %v is not in [0, 1)", acceptanceSpreadFlag, speculativeSpread)
+	}
 	if !fl.Changed("speculative-acceptance-realisation") {
 		return nil
 	}

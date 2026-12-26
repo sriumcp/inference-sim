@@ -26,7 +26,7 @@ import (
 // from the scenario's first pool and driven by a sim.EngineDriver; the host overheads (queueing,
 // per-token output processing, post-decode) are the latency model's, and the API-server front
 // end (--renderer-num-workers, --api-server-count) is the run's.
-func engineDriverFactory(ref engineRef, horizon, seed int64, latency latencyModel, acceptance float64) func(int, sim.InstanceConfig) (*sim.EngineDriver, error) {
+func engineDriverFactory(ref engineRef, horizon, seed int64, latency latencyModel, acceptance speculativeConfig) func(int, sim.InstanceConfig) (*sim.EngineDriver, error) {
 	version := ref.String()
 	// The contract path builds one engine per instance from its pool: the colocated pool, or
 	// for a disaggregated topology the prefill or decode pool the instance's role takes (each
@@ -92,7 +92,7 @@ func engineDriverFactory(ref engineRef, horizon, seed int64, latency latencyMode
 			// Each P/D pool's host overheads are its own kernel's, and its requests advance by
 			// its own speculative acceptance (inference-sim#2125).
 			m = engineConfigIn(ic).LatencyModel
-			accept = engineConfigIn(ic).Acceptance
+			accept = engineConfigIn(ic).SpeculativeConfig
 		}
 		streamInterval, err := streamIntervalOf(m)
 		if err != nil {
@@ -145,7 +145,8 @@ func engineDriverFactory(ref engineRef, horizon, seed int64, latency latencyMode
 			}
 			s.EnableServerSeries(iv)
 		}
-		cfg := sim.EngineDriverConfig{PriorityOf: priorityOf, Horizon: horizon, Acceptance: accept, StreamInterval: streamInterval,
+		cfg := sim.EngineDriverConfig{PriorityOf: priorityOf, Horizon: horizon, Acceptance: accept.Acceptance,
+			AcceptanceSpread: speculativeSpread, AcceptanceDrafts: accept.K, StreamInterval: streamInterval,
 			Environment: kernelPDOpened.environmentOf(ic, kernelOpened)}
 		if hc, ok := m.(hostCosts); ok {
 			cfg.StreamExact = hc.streamExact

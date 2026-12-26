@@ -83,6 +83,7 @@ var flagHomes = map[string]flagHome{
 	"speculative-acceptance-length":      {"workload", "acceptance.value.acceptance_length", flagPending},
 	"speculative-acceptance-rate":        {"workload", "acceptance.value.rate", flagPending},
 	"speculative-acceptance-realisation": {"workload", "acceptance.value.realisation", flagPending},
+	"speculative-acceptance-spread":      {"workload", "acceptance.value.spread", flagPending},
 	"speculative-category":               {"workload", "acceptance.category", flagPending},
 	"speculative-thinking":               {"workload", "acceptance.thinking", flagPending},
 	"speculative-fallback-category":      {"workload", "acceptance.fallback_category", flagPending},

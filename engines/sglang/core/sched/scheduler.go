@@ -408,6 +408,7 @@ func (s *Scheduler) handleGenerateRequest(a Arrival) {
 	}
 	r := &Req{MaxNewTokens: a.MaxNewTokens, IgnoreEOS: a.IgnoreEOS, RoutingKey: a.RoutingKey, Script: a.Script,
 		BootstrapRoom: a.BootstrapRoom, MetadataBufferIndex: -1}
+	r.lz.own = a.Acceptance
 	if a.Priority != nil {
 		r.Priority = *a.Priority
 		r.HasPriority = true
@@ -1156,7 +1157,7 @@ func (s *Scheduler) processSpecDecode(b *Batch) {
 		if b.specOrd != nil {
 			// A fast verify dissolved in flight: each row's acceptance is its verify's in the
 			// rule's table (spec_lazy.go).
-			accepted = s.lz.acc.accepted(b.specOrd[i])
+			accepted = s.acceptance(r).accepted(b.specOrd[i])
 		} else {
 			accepted = min(max(s.acceptedDrafts(r.RID()), 0), drafts)
 		}

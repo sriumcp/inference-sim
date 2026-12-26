@@ -48,6 +48,10 @@ type lazyReq struct {
 	// off is, under speculation, the request's verify count less the prep clock, fixed while it
 	// is a member (spec_lazy.go).
 	off int
+	// own is the request's own acceptance rate (Arrival.Acceptance), and acc the table of its
+	// verifies, kept from its first use.
+	own float64
+	acc *acceptTable
 }
 
 // lazyEvent is a member's event at a clock value.
@@ -157,6 +161,7 @@ type lazyState struct {
 	// events on the done clock; due the members whose next verify extends their allocation;
 	// extender takes that KV by count.
 	acc      acceptTable
+	accOwn   map[float64]*acceptTable // the tables of requests with a rate of their own (Scheduler.acceptance)
 	page     lazyHeap
 	due      []*Req
 	extender cache.ExtendTaker
@@ -882,7 +887,7 @@ func (s *Scheduler) fastComplete(b *Batch, p *lazyPass) Completion {
 		if s.cfg.speculative() {
 			// A finishing row, synced to the result before this one (a row that left in flight was
 			// synced when it left, and prepared in no verify after this one).
-			got := s.specRow(&s.lz.rowB, 0, r, s.lz.acc.accepted(x.ord))
+			got := s.specRow(&s.lz.rowB, 0, r, s.acceptance(r).accepted(x.ord))
 			if !r.Finished() {
 				panic("sched: a member's finish event does not match its result")
 			}

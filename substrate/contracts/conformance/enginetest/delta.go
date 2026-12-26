@@ -239,6 +239,14 @@ func (f *DeltaFIFO) ScheduleDelta(now engine.Time) (engine.Batch, error) {
 	return db, nil
 }
 
+// own is request id's own acceptance rate, 0 for one the FIFO no longer holds.
+func (f *DeltaFIFO) own(id string) float64 {
+	if q := f.byID[id]; q != nil {
+		return q.r.Acceptance
+	}
+	return 0
+}
+
 // CompleteDelta implements engine.DeltaCompleter.
 func (f *DeltaFIFO) CompleteDelta(id engine.BatchID, o engine.Outcome, end engine.Time) (engine.Result, error) {
 	if f.differ.Width > 1 {
@@ -255,7 +263,7 @@ func (f *DeltaFIFO) CompleteDelta(id engine.BatchID, o engine.Outcome, end engin
 		for _, s := range f.listed[id] {
 			if s.Drafts > 0 {
 				var n int
-				f.carry[s.ID], n = rule.AcceptStep(f.carry[s.ID], s.Drafts)
+				f.carry[s.ID], n = rule.For(f.own(s.ID)).AcceptStep(f.carry[s.ID], s.Drafts)
 				if q := f.byID[s.ID]; q != nil && !q.done && n != o.Accepted[s.ID] {
 					// A request the host dropped is read with none.
 					return engine.Result{}, fmt.Errorf("deltafifo: %s accepted %d, its carry %d", s.ID, o.Accepted[s.ID], n)
@@ -267,7 +275,7 @@ func (f *DeltaFIFO) CompleteDelta(id engine.BatchID, o engine.Outcome, end engin
 		f.differ.Accepted = map[string]int{}
 		for _, sid := range f.differ.steady[id] {
 			var n int
-			f.carry[sid], n = rule.AcceptStep(f.carry[sid], f.differ.Width-1)
+			f.carry[sid], n = rule.For(f.own(sid)).AcceptStep(f.carry[sid], f.differ.Width-1)
 			full[sid], f.differ.Accepted[sid] = n, n
 		}
 		o = engine.Outcome{Accepted: full}
@@ -285,6 +293,16 @@ var (
 	_ engine.DeltaCompleter    = (*DeltaFIFO)(nil)
 )
 
+// OwnRate is a request's own acceptance rate in a test whose requests accept at different rates: a
+// function of its ID, zero (the rule's rate) for some.
+func OwnRate(id string) float64 {
+	n := 0
+	for _, c := range id {
+		n = 31*n + int(c)
+	}
+	return []float64{0, 0.15, 0.55, 0.9}[(n%4+4)%4]
+}
+
 // FullReader reads a delta engine's batches and results back in their full forms
 // (engine.SteadyTracker), keeping each batch's steady decoders until its result. A wrapper that
 // calls it from Schedule and Complete drives a delta engine through the full methods' names, so
@@ -296,6 +314,8 @@ type FullReader struct {
 	// acceptance rule Complete states to it (engine.Outcome.Steady), as a driver does: the full
 	// outcome's counts for the batch's steady decoders are dropped, and the rule stands for them.
 	Rule *engine.SteadyOutcome
+	// Rate is a request's own acceptance rate (engine.SteadyTracker.Rate), nil when none has one.
+	Rate func(id string) float64
 }
 
 // Schedule is s's ScheduleDelta in its full form.
@@ -304,6 +324,7 @@ func (f *FullReader) Schedule(s engine.DeltaScheduler, now engine.Time) (engine.
 	if err != nil {
 		return b, err
 	}
+	f.tracker.Rate = f.Rate
 	full, steady, err := f.tracker.Batch(b)
 	if err != nil {
 		return engine.Batch{}, err

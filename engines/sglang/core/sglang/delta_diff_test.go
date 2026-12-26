@@ -356,6 +356,9 @@ func runTwins(t *testing.T, c deltaCase, kit twinKit) (passes, covered, fast, pr
 	}
 	delta := &fullOfDelta{deltaTwin: de}
 	delta.read.Rule = kit.rule
+	if kit.rule != nil {
+		delta.read.Rate = func(id string) float64 { return ownRate(*kit.rule, id) }
+	}
 	law := &windowLaw{}
 	law.void()
 	engines := []stepper{full, delta}
@@ -376,6 +379,9 @@ func runTwins(t *testing.T, c deltaCase, kit twinKit) (passes, covered, fast, pr
 		for next < len(pr.arrivals) && pr.arrivals[next].At <= now {
 			a := pr.arrivals[next]
 			law.void()
+			if kit.rule != nil {
+				a.Req.Acceptance = ownRate(*kit.rule, a.Req.ID)
+			}
 			e1, e2 := full.Add(a.Req, now), delta.Add(a.Req, now)
 			if (e1 == nil) != (e2 == nil) {
 				t.Fatalf("%s: Add %s: %v vs %v", c.name, a.Req.ID, e1, e2)

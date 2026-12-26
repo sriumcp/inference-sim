@@ -197,7 +197,7 @@ func (s *Scheduler) Complete(l *Launched, accepted map[string]int) (c Completion
 			break
 		}
 		id := r.RID()
-		if n, ok := c.Emitted[id]; ok && n == 1+s.lz.acc.accepted(ord[i]) && before[r] > 0 && !slices.Contains(s.finishedThisStep, id) {
+		if n, ok := c.Emitted[id]; ok && n == 1+s.acceptance(r).accepted(ord[i]) && before[r] > 0 && !slices.Contains(s.finishedThisStep, id) {
 			delete(c.Emitted, id)
 			continue
 		}

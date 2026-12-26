@@ -248,6 +248,9 @@ type Request struct {
 	// whose cut of the prompt differs from the peer's loads what the peer computed. Zero states
 	// nothing, and the engine loads by its own cut; it is zero on every other request.
 	RemoteTokens int
+	// Acceptance is the request's own draft acceptance rate, for a run whose requests accept at
+	// different rates; zero takes the rate the outcome's rule states (SteadyOutcome.For).
+	Acceptance float64
 }
 
 // Validate reports a request that cannot exist: an adapter path with no adapter to belong
@@ -453,6 +456,14 @@ type Outcome struct {
 // function of its own verify count alone, so an engine or a reader replays it for any request.
 type SteadyOutcome struct {
 	Alpha float64
+}
+
+// For is the rule as a request whose own rate is own follows it (Request.Acceptance): the rule itself when own is zero.
+func (o SteadyOutcome) For(own float64) SteadyOutcome {
+	if own > 0 {
+		o.Alpha = own
+	}
+	return o
 }
 
 // AcceptStep is one verify of drafts drafts under the rule: the carry after it and how many it

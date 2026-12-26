@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/inference-sim/inference-sim/substrate/contracts/conformance/enginetest"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 
@@ -105,6 +106,14 @@ func specCases(t *testing.T, seeds int) []deltaCase {
 	return out
 }
 
+// ownRate is request id's own acceptance rate under rule: none accepts under a rule of zero.
+func ownRate(rule engine.SteadyOutcome, id string) float64 {
+	if rule.Alpha <= 0 {
+		return 0
+	}
+	return enginetest.OwnRate(id)
+}
+
 // driverOutcome is the driver's acceptance (sim.EngineDriver.outcome): each request that verifies
 // drafts accrues its carry by the rule and is told the whole part.
 func driverOutcome(rule engine.SteadyOutcome) func(engine.Batch) engine.Outcome {
@@ -115,7 +124,7 @@ func driverOutcome(rule engine.SteadyOutcome) func(engine.Batch) engine.Outcome 
 			if s.Drafts <= 0 {
 				continue
 			}
-			c, n := rule.AcceptStep(carry[s.ID], s.Drafts)
+			c, n := rule.For(ownRate(rule, s.ID)).AcceptStep(carry[s.ID], s.Drafts)
 			carry[s.ID] = c
 			if n > 0 {
 				if o.Accepted == nil {
