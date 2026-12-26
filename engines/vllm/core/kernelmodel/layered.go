@@ -69,6 +69,9 @@ func layeredKernel(in latencykernel.Inputs, k *latencykernel.Kernel) (kernel.Ker
 	if err != nil {
 		return nil, env, err
 	}
+	if err := core.Probe(decodeThresholdOf(k)); err != nil {
+		return nil, env, err
+	}
 	return latencykernel.NewLayered(k, core), env, nil
 }
 

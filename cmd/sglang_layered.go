@@ -90,5 +90,9 @@ func sglangLayeredKernel(in latencykernel.Inputs, k *latencykernel.Kernel, s sgl
 	if err != nil {
 		return nil, err
 	}
+	// SGLang has no short-chunk attention class (sglangengine's batches state no threshold but a verify's width).
+	if err := core.Probe(1); err != nil {
+		return nil, err
+	}
 	return latencykernel.NewLayered(k, core), nil
 }
