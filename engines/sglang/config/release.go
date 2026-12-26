@@ -5,7 +5,6 @@ package config
 import (
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -14,7 +13,7 @@ import (
 // resolved, and the requests scheduled, as the pin does. It is not a ServerArgs field and never reaches their resolution.
 const BuildKey = "sglang_build"
 
-// Release is what a named release runs where the pin runs something else. The zero value is the pin.
+// Release is what a release runs (ReleaseOf). Each bool is something the pin does not do.
 type Release struct {
 	// SplitDeltaNet: Qwen3.5's gated delta net projects query-key-value, z, b and a one by one, with no fused split,
 	// and its attention gates the output with a chunk, a sigmoid and a product; the pin projects them in two and fuses
@@ -98,7 +97,7 @@ type Release struct {
 	// customAR): the wheel's to v0.5.11, then the JIT one with the thresholds of v0.5.12 and of v0.5.16.
 	AllReduceBuild string
 	// LaunchShare is the time the device takes to start one launch under the release's image, as a share of the kernel
-	// timings' (plan.HostPlan.LaunchShare). It is fitted, not read from source (launchShare).
+	// timings' (plan.HostPlan.LaunchShare). It is fitted, not read from source (changes).
 	LaunchShare float64
 	// LengthsOnGPU are the attention backends that take a step's sequence lengths from the GPU, by the names of
 	// attention_backend. For any other, the overlap scheduler of a speculating server copies the lengths to the host before
@@ -107,28 +106,11 @@ type Release struct {
 	LengthsOnGPU []string
 }
 
-// releases are the named releases. v0.5.3 to v0.5.7 state what v0.5.8 does: their images hold the same CUDA 12.9 and sgl-kernel
-// wheels older than its own (docker/Dockerfile, python/pyproject.toml), and each later repair is absent from them.
-var releases = map[string]Release{
-	"v0.5.3":  beforeV15(Release{CutlassFP4Linears: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, IndexedStateCommit: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
-	"v0.5.5":  beforeV15(Release{CutlassFP4Linears: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, IndexedStateCommit: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
-	"v0.5.6":  beforeV15(Release{CutlassFP4Linears: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, IndexedStateCommit: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
-	"v0.5.7":  beforeV15(Release{CutlassFP4Linears: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, IndexedStateCommit: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
-	"v0.5.8":  beforeV15(Release{CutlassFP4Linears: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, IndexedStateCommit: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
-	"v0.5.9":  beforeV15(Release{CutlassFP4Linears: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, SplitDeltaNet: true, IndexedStateCommit: true, NoGemmaFusion: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true}),
-	"v0.5.10": beforeV15(Release{CutlassFP4Linears: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true, NoWholeGLMPrefill: true}),
-	"v0.5.11": beforeV15(Release{CutlassFP4Linears: true, PadsAllHeads: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, WideDeepGEMM: true, SplitIndexScale: true, TritonDraftExperts: true, NoWholeGLMPrefill: true}),
-	"v0.5.12": beforeV15(Release{PadsAllHeads: true, SerialDraftWorker: true, AwaitsVerify: true, UncapturedDraftExtend: true, NoBlackwellFlashInferVerify: true, NoWholeGLMPrefill: true}),
-	"v0.5.13": beforeV15(Release{PadsAllHeads: true, UncapturedDraftExtend: true}),
-	"v0.5.14": beforeV15(Release{}),
-	"v0.5.15": beforeV19(Release{SlowMaskedVerify: true, NoFlashInferPrefill: true}),
-	"v0.5.16": beforeV19(Release{SlowMaskedVerify: true}),
-	"v0.5.17": beforeV19(Release{SlowMaskedVerify: true}),
-	"v0.5.18": beforeV19(Release{}),
-	"v0.5.19": {WholePromptTokenizer: true, SecondTokenizerPass: true, SerialPromptTokenizer: true},
-	"v0.5.20": {WholePromptTokenizer: true, SecondTokenizerPass: true, SerialPromptTokenizer: true},
-	"v0.5.21": {WholePromptTokenizer: true, SecondTokenizerPass: true, SerialPromptTokenizer: true},
-	"v0.5.22": {WholePromptTokenizer: true},
+// named are the releases a pool may state, oldest first. A release's images are its own; what no change below tells apart, it
+// runs as the pin does.
+var named = []string{
+	"v0.5.3", "v0.5.5", "v0.5.6", "v0.5.7", "v0.5.8", "v0.5.9", "v0.5.10", "v0.5.11", "v0.5.12", "v0.5.13", "v0.5.14",
+	"v0.5.15", "v0.5.16", "v0.5.17", "v0.5.18", "v0.5.19", "v0.5.20", "v0.5.21", "v0.5.22",
 }
 
 // The all-reduce builds a release's rows name.
@@ -138,46 +120,60 @@ const (
 	AllReduceV16   = "jit-ar-v0.5.16"
 )
 
-// allReduceBuilds is each release's all-reduce where it is not the pin's (dispatch_custom_allreduce,
-// distributed/device_communicators/custom_all_reduce.py; v0.5.12 turns SGLANG_OPT_USE_CUSTOM_ALL_REDUCE_V2 on).
-var allReduceBuilds = map[string]string{
-	"v0.5.3": AllReduceWheel, "v0.5.5": AllReduceWheel, "v0.5.6": AllReduceWheel, "v0.5.7": AllReduceWheel,
-	"v0.5.8": AllReduceWheel, "v0.5.9": AllReduceWheel, "v0.5.10": AllReduceWheel, "v0.5.11": AllReduceWheel,
-	"v0.5.12": AllReduceV12, "v0.5.13": AllReduceV12, "v0.5.14": AllReduceV12, "v0.5.15": AllReduceV12,
-	"v0.5.16": AllReduceV16, "v0.5.17": AllReduceV16, "v0.5.18": AllReduceV16, "v0.5.19": AllReduceV16,
-	"v0.5.20": AllReduceV16, "v0.5.21": AllReduceV16, "v0.5.22": AllReduceV16,
+// change is what the releases from one to another, both included, run where the pin runs something else. No from is the
+// first release.
+type change struct {
+	from, to string
+	set      func(*Release)
 }
 
-// launchShare is each release's launch time as a share of the kernel timings', which were taken on images of CUDA 13.0 and
-// PyTorch 2.11. The images to v0.5.10 hold CUDA 12.9 and PyTorch 2.9. A SMALL REFIT: one number for each of four groups of
-// releases, the median that closes the time per token of 161 light runs of Qwen3.5 (at most 8 clients, no speculation);
-// DeepSeek-R1's and GLM-5's runs took no part (e2e/PREREG4.md, amendment ZZ).
-func launchShare(name string) float64 {
-	switch name {
-	case "v0.5.3", "v0.5.5", "v0.5.6", "v0.5.7", "v0.5.8", "v0.5.9", "v0.5.10":
-		return 1.27
-	case "v0.5.11", "v0.5.12", "v0.5.13":
-		return 1
-	case "v0.5.14", "v0.5.15":
-		return 0.89
-	}
-	return 0.68
+// changes is every difference between the releases, one line for each span of them; Release's fields say what each is and
+// where it was read. A repair that goes with a release is added here and nowhere else.
+//
+// LaunchShare is the one that is not read from source. The kernel timings were taken on images of CUDA 13.0 and PyTorch 2.11,
+// and the images to v0.5.10 hold CUDA 12.9 and PyTorch 2.9. A SMALL REFIT: one number for each of four groups of releases,
+// the median that closes the time per token of 161 light runs of Qwen3.5 (at most 8 clients, no speculation); DeepSeek-R1's
+// and GLM-5's runs took no part (e2e/PREREG4.md, amendment ZZ).
+//
+// LengthsOnGPU is the backend classes of layers/attention/ that state needs_cpu_seq_lens = False; before v0.5.13 the
+// scheduler waits whatever the backend (AwaitsVerify). The all-reduce is dispatch_custom_allreduce's choice
+// (distributed/device_communicators/custom_all_reduce.py; v0.5.12 turns SGLANG_OPT_USE_CUSTOM_ALL_REDUCE_V2 on).
+var changes = []change{
+	{"", "v0.5.9", func(r *Release) { r.SplitDeltaNet, r.IndexedStateCommit, r.NoGemmaFusion = true, true, true }},
+	{"", "v0.5.10", func(r *Release) { r.LaunchShare = 1.27 }},
+	{"v0.5.10", "v0.5.12", func(r *Release) { r.NoWholeGLMPrefill = true }},
+	{"", "v0.5.11", func(r *Release) {
+		r.WideDeepGEMM, r.SplitIndexScale, r.TritonDraftExperts, r.CutlassFP4Linears = true, true, true, true
+		r.AllReduceBuild = AllReduceWheel
+	}},
+	{"v0.5.11", "v0.5.13", func(r *Release) { r.PadsAllHeads, r.LaunchShare = true, 1 }},
+	{"", "v0.5.12", func(r *Release) {
+		r.SerialDraftWorker, r.AwaitsVerify, r.NoBlackwellFlashInferVerify = true, true, true
+		r.LengthsOnGPU = nil
+	}},
+	{"v0.5.12", "v0.5.15", func(r *Release) { r.AllReduceBuild = AllReduceV12 }},
+	{"", "v0.5.13", func(r *Release) { r.UncapturedDraftExtend = true }},
+	{"v0.5.13", "v0.5.13", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla"} }},
+	{"", "v0.5.14", func(r *Release) { r.SplitQueryKeyNorm, r.OneCTATopK = true, true }},
+	{"v0.5.14", "v0.5.14", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla", "trtllm_mha"} }},
+	{"v0.5.14", "v0.5.15", func(r *Release) { r.LaunchShare = 0.89 }},
+	{"", "v0.5.15", func(r *Release) { r.NoFlashInferPrefill = true }},
+	{"v0.5.15", "v0.5.15", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla", "trtllm_mha", "dsa"} }},
+	{"v0.5.16", "v0.5.22", func(r *Release) { r.AllReduceBuild = AllReduceV16 }},
+	{"", "v0.5.17", func(r *Release) { r.SlowMaskedVerify = true }},
+	{"", "v0.5.18", func(r *Release) {
+		r.SplitDecodeConv, r.NoHopperFlashInferPrefill, r.OneCTAPrefillTopK = true, true, true
+	}},
+	{"", "v0.5.21", func(r *Release) { r.SecondTokenizerPass, r.SerialPromptTokenizer = true, true }},
+	{"", "v0.5.22", func(r *Release) { r.WholePromptTokenizer = true }},
 }
 
-// lengthsOnGPU is each release's list: the backend classes of layers/attention/ that state needs_cpu_seq_lens = False.
-// Before v0.5.13 the scheduler waits whatever the backend (Release.AwaitsVerify).
-func lengthsOnGPU(name string) []string {
-	switch name {
-	case "v0.5.3", "v0.5.5", "v0.5.6", "v0.5.7", "v0.5.8", "v0.5.9", "v0.5.10", "v0.5.11", "v0.5.12":
-		return nil
-	case "v0.5.13":
-		return []string{"triton", "trtllm_mla"}
-	case "v0.5.14":
-		return []string{"triton", "trtllm_mla", "trtllm_mha"}
-	case "v0.5.15":
-		return []string{"triton", "trtllm_mla", "trtllm_mha", "dsa"}
+// pin is the pinned release.
+func pin() Release {
+	return Release{
+		LaunchShare:  0.68,
+		LengthsOnGPU: []string{"triton", "trtllm_mla", "trtllm_mha", "dsa", "cutedsl_mla", "flashmla", "fa3", "fa4", "hpc_ops", "dsv4"},
 	}
-	return []string{"triton", "trtllm_mla", "trtllm_mha", "dsa", "cutedsl_mla", "flashmla", "fa3", "fa4", "hpc_ops", "dsv4"}
 }
 
 // ReadsHostLengths is whether an attention backend makes the release's scheduler wait for each verify's lengths.
@@ -185,32 +181,29 @@ func (r Release) ReadsHostLengths(backend string) bool {
 	return !slices.Contains(r.LengthsOnGPU, backend)
 }
 
-// beforeV19 is r with what v0.5.19, v0.5.22 and v0.5.23 changed, and beforeV15 with what v0.5.15 to v0.5.18 changed too.
-func beforeV19(r Release) Release {
-	r.SplitDecodeConv, r.NoHopperFlashInferPrefill, r.WholePromptTokenizer, r.SecondTokenizerPass = true, true, true, true
-	r.OneCTAPrefillTopK, r.SerialPromptTokenizer = true, true
-	return r
-}
-
-func beforeV15(r Release) Release {
-	r.SplitQueryKeyNorm, r.NoFlashInferPrefill, r.SlowMaskedVerify, r.OneCTATopK = true, true, true, true
-	return beforeV19(r)
-}
-
-// ReleaseOf is the named release's differences.
+// ReleaseOf is what the named release runs; the empty name is the pin.
 func ReleaseOf(name string) (Release, error) {
+	r := pin()
 	if name == "" {
-		return Release{LaunchShare: launchShare(name), LengthsOnGPU: lengthsOnGPU(name)}, nil
+		return r, nil
 	}
-	r, ok := releases[name]
-	r.AllReduceBuild, r.LaunchShare, r.LengthsOnGPU = allReduceBuilds[name], launchShare(name), lengthsOnGPU(name)
-	if !ok {
-		known := make([]string, 0, len(releases))
-		for k := range releases {
-			known = append(known, k)
+	at := slices.Index(named, name)
+	if at < 0 {
+		return r, fmt.Errorf("%s %q is not a release this build models beside its pin; known: %s (unset runs the pin)", BuildKey, name, strings.Join(named, ", "))
+	}
+	for _, c := range changes {
+		if (c.from == "" || at >= place(c.from)) && at <= place(c.to) {
+			c.set(&r)
 		}
-		sort.Strings(known)
-		return r, fmt.Errorf("%s %q is not a release this build models beside its pin; known: %s (unset runs the pin)", BuildKey, name, strings.Join(known, ", "))
 	}
 	return r, nil
+}
+
+// place is where a release stands among the named ones. A change that names none is a mistake in the table, not a run's.
+func place(name string) int {
+	at := slices.Index(named, name)
+	if at < 0 {
+		panic("config: a change names the release " + name + ", which is not among the named ones")
+	}
+	return at
 }
