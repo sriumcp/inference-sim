@@ -92,8 +92,8 @@ type BoundEnv interface {
 	// Contenders are the candidates of a problem like the query's that can win at any M of r:
 	// cands less those that range (a motif's works at every M between, as field bounds) and the prices
 	// θ gives show dearer than another at every such M. They keep cands' order and are remembered, so
-	// cands is called once for each geometry and range. False where prices cannot be bounded.
-	Contenders(r Range, cands func() []facts.Instance, bound RangeFunc) ([]facts.Instance, bool, error)
+	// cands, given the problem's depth K, is called once for each geometry and range. False where prices cannot be bounded.
+	Contenders(r Range, cands func(k int64, dst []facts.Instance) []facts.Instance, bound RangeFunc) ([]facts.Instance, bool, error)
 }
 
 // Range is the values of M from Lo to Hi, the Index-th of the ranges that part them.

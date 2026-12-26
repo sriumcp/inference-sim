@@ -78,12 +78,11 @@ var diagnoseCmd = &cobra.Command{
 }
 
 func init() {
-	f := diagnoseCmd.Flags()
-	f.StringVar(&diagnoseCmdV.cells, "cells", "", "the cells file of the measured runs")
-	f.StringArrayVar(&diagnoseCmdV.measured, "measured", nil, "measured data: a vLLM CI perf-eval directory or a rows JSON file (repeatable)")
-	f.StringVar(&diagnoseCmdV.derived, "derived", "", "derived settings applied to the cells (e2e/derived_settings.yaml)")
-	f.IntVar(&diagnoseCmdV.jobs, "jobs", 0, "worker processes running cells (default GOMAXPROCS)")
-	f.StringSliceVar(&diagnoseBy, "by", []string{"model", "engine", "hardware"}, "the cell fields that form a group: "+strings.Join(sortedFieldNames(), ", "))
+	diagnoseCmd.Flags().StringVar(&diagnoseCmdV.cells, "cells", "", "the cells file of the measured runs")
+	diagnoseCmd.Flags().StringArrayVar(&diagnoseCmdV.measured, "measured", nil, "measured data: a vLLM CI perf-eval directory or a rows JSON file (repeatable)")
+	diagnoseCmd.Flags().StringVar(&diagnoseCmdV.derived, "derived", "", "derived settings applied to the cells (e2e/derived_settings.yaml)")
+	diagnoseCmd.Flags().IntVar(&diagnoseCmdV.jobs, "jobs", 0, "worker processes running cells (default GOMAXPROCS)")
+	diagnoseCmd.Flags().StringSliceVar(&diagnoseBy, "by", []string{"model", "engine", "hardware"}, "the cell fields that form a group: "+strings.Join(sortedFieldNames(), ", "))
 	registerDataFlags(diagnoseCmd)
 	rootCmd.AddCommand(diagnoseCmd)
 }

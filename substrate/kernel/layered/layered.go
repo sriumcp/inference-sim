@@ -1676,7 +1676,7 @@ func (c *Core) contest(row facts.RowID) *contest {
 }
 
 // Contenders are the candidates that can win at any M of range r (dispatch.BoundEnv).
-func (e *env) Contenders(r dispatch.Range, cands func() []facts.Instance, bound dispatch.RangeFunc) ([]facts.Instance, bool, error) {
+func (e *env) Contenders(r dispatch.Range, cands func(k int64, dst []facts.Instance) []facts.Instance, bound dispatch.RangeFunc) ([]facts.Instance, bool, error) {
 	c := e.c
 	if !memo.On || c.bounder == nil || c.surfaces[e.row] != nil {
 		return nil, false, nil
@@ -1690,7 +1690,7 @@ func (e *env) Contenders(r dispatch.Range, cands func() []facts.Instance, bound 
 	}
 	s := c.q.Desc.Shape
 	s.M = r.Lo
-	all := cands()
+	all := cands(s.K, nil)
 	// least are the candidates' lower bounds and ceil the least upper bound: a candidate is out once its
 	// lower bound passes ceil. The last winner goes first, for a close ceil.
 	least, ceil := make([]float64, len(all)), math.Inf(1)

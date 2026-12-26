@@ -91,7 +91,7 @@ func (e boundedEnv) PriceUnder(i facts.Instance, limit float64) (motif.Priced, b
 	*e.full++
 	return p, true, nil
 }
-func (e boundedEnv) Contenders(Range, func() []facts.Instance, RangeFunc) ([]facts.Instance, bool, error) {
+func (e boundedEnv) Contenders(Range, func(int64, []facts.Instance) []facts.Instance, RangeFunc) ([]facts.Instance, bool, error) {
 	return nil, false, nil
 }
 

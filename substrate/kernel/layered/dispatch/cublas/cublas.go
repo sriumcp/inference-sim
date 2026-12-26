@@ -111,8 +111,7 @@ func Round3(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) 
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s %s runs GEMMs, not problem kind %d", q.Row.Library, q.Row.Variant, q.Desc.Kind)
 	}
 	if b, ok := env.(dispatch.BoundEnv); ok {
-		k := q.Desc.Shape.K
-		in, ok, err := b.Contenders(dispatch.RangeOf(q.Desc.Shape.M), func() []facts.Instance { return Candidates(k, nil) }, gemm.CublasRange)
+		in, ok, err := b.Contenders(dispatch.RangeOf(q.Desc.Shape.M), Candidates, gemm.CublasRange)
 		if err != nil {
 			return dispatch.KernelChoice{}, err
 		}
