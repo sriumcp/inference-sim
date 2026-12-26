@@ -602,12 +602,12 @@ jobs:
             runner: "ubuntu-24.04-arm"
             flag: bytegate
           # Every other package with tests: the substrate data roots, the stack record, the
-          # saturation detectors, the input validators (sim/check) and the invariant scan (the
+          # saturation detectors, the error tracing (sim/diagnose), the input validators (sim/check) and the invariant scan (the
           # offline scoring tools moved to tools/, which "kernel backend" runs). A new entry, not a
           # renamed one, since the entries' names are required checks; this one is not.
           # scripts' TestEveryPackageWithTestsRunsInCI fails if a package with tests is in none.
           - name: "other packages"
-            packages: "./internal/substratedata ./internal/kernelfixtures ./internal/stack/... ./sim/saturation ./sim/check ./sim/fpmath ./internal/invariantscan ./internal/val8 ./internal/protocol ./internal/ratchetcheck/..."
+            packages: "./internal/substratedata ./internal/kernelfixtures ./internal/stack/... ./sim/saturation ./sim/diagnose ./sim/check ./sim/fpmath ./internal/invariantscan ./internal/val8 ./internal/protocol ./internal/ratchetcheck/..."
             timeout: "5m"
             flag: other
           # The laws that keep pricing fast by construction, on the engines' lowering
