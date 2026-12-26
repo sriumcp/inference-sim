@@ -19,7 +19,11 @@ tolerance:
         bytes: 0.1
         objects: 0.1
         statements: 0.1
-raised: []
+raised:
+    - cases:
+        - minimax-m3.1-sglang-drafts/tripod
+        - muse-spark-sglang-block-drafts/tripod
+      reason: 'expert use of a model nobody has counted is priced as uneven (a8557605) and the tokens of a verify share experts (a11315d3): the experts'' sums run where the uniform closed form did, and a verify''s shape depends on its requests'
 limits:
     deepseek-r1-sglang-mixed/tripod:
         start: {statements: 3500244, objects: 443399, bytes: 57868288}
@@ -80,7 +84,7 @@ limits:
         serve: {statements: 25297650, objects: 170331, bytes: 92701176}
     minimax-m3.1-sglang-drafts/tripod:
         start: {statements: 2609035, objects: 455249, bytes: 59747416}
-        serve: {statements: 37215912, objects: 311775, bytes: 45749984}
+        serve: {statements: 38064858, objects: 311775, bytes: 45749984}
     minimax-vllm-data-parallel/blis:
         start: {statements: 3406837, objects: 357966, bytes: 65013632}
         serve: {statements: 49222001, objects: 192578, bytes: 50011728}
@@ -95,7 +99,7 @@ limits:
         serve: {statements: 41290856, objects: 213409, bytes: 53885536}
     muse-spark-sglang-block-drafts/tripod:
         start: {statements: 3781446, objects: 444370, bytes: 62485768}
-        serve: {statements: 49830575, objects: 230297, bytes: 47539232}
+        serve: {statements: 50856826, objects: 230297, bytes: 47539232}
     qwen3.8-sglang-mixed/tripod:
         start: {statements: 4923231, objects: 474244, bytes: 64337600}
         serve: {statements: 84400858, objects: 125793, bytes: 98908192}
