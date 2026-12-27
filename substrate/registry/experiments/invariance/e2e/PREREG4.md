@@ -1184,3 +1184,10 @@ Opening: once, together with the runs that the daily listing adds until 3 Januar
 - The processor is in no record. B200 servers have 80 or 112 threads, and seven setups of Kimi-K2.5 on v0.15.1 take 28 to 36% longer per token on the first kind.
 - MiniMax-M3 in June: steps about 0.4 ms short on B300 and 0.8 ms on B200, which follows the cost of a host operation. Suspected, not shown: polling of the GPU driver, which vLLM PR 47081 removed. No public timing gives its cost, so no term was added.
 - Kimi-K2.5: our price for the int4 expert kernel agrees with SGLang's public timings of it (8.9% on B300, not fitted). No cause found.
+
+**Corrections after an outside review (27 December; no prediction changed).**
+- The control for our own bug in the frozen BLIS had been reported on 379 rows that included 16 repeats, and its repaired figure (17.1% on the first token) also held the setup repair. On the 357 runs of the first test that the comparison counts, the bug alone takes that error from 21.2% to 20.1%.
+- "BLIS, setup repaired" on the second and third tests also held a code repair that BLIS shares with Tripod, accepted lengths that vary between requests. Setup repair alone: 18.2/16.7/13.7/16.7 (second), 14.7/13.0/11.1/12.6 (third); with the shared repair 16.6/14.1/14.4/15.0 and 14.8/12.3/11.0/12.3, as given above.
+- Pooled after opening, the 4,930 runs of the three tests, nothing refitted: Tripod 10.5/7.1/6.7/7.0, BLIS 14.3/12.1/10.9/11.3.
+- The seven Kimi-K2.5 setups on two kinds of B200 server also differ in prefix caching, so the 28 to 36% cannot be put down to the processor.
+- Planted errors: all 12 failures above the theorem's limit are host cost of gpt-oss-120b on vLLM and Hopper. Tripod's response there leaves 2.0 noise units beside the best multiple of its signature, the most of the 27 cases (median 0.7).
