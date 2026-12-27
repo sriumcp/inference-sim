@@ -106,8 +106,8 @@ type Release struct {
 // named are the releases a pool may state, oldest first. A release's images are its own; what no change below tells apart, it
 // runs as the pin does.
 var named = []string{
-	"v0.5.3", "v0.5.5", "v0.5.6", "v0.5.7", "v0.5.8", "v0.5.9", "v0.5.10", "v0.5.11", "v0.5.12", "v0.5.13", "v0.5.14",
-	"v0.5.15", "v0.5.16", "v0.5.17", "v0.5.18", "v0.5.19", "v0.5.20", "v0.5.21", "v0.5.22",
+	"v0.5.3", "v0.5.4", "v0.5.5", "v0.5.6", "v0.5.7", "v0.5.8", "v0.5.9", "v0.5.10", "v0.5.11", "v0.5.12", "v0.5.13", "v0.5.14",
+	"v0.5.15", "v0.5.16", "v0.5.17", "v0.5.18", "v0.5.19", "v0.5.20", "v0.5.21", "v0.5.22", "v0.5.23", "v1.0.0",
 }
 
 // The all-reduce builds a release's rows name.

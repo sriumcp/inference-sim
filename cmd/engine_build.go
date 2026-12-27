@@ -237,6 +237,28 @@ func poolAcceptanceInputs(m *engineModel, in build.AcceptanceInputs) build.Accep
 	return in
 }
 
+// vllmReleaseSettings are the engine settings that make the pin run as vLLM v0.<minor> does for a catalog model on a GPU:
+// what a pool gets whose vllm_build names that release. read is whether the model's layers were read release by release.
+func vllmReleaseSettings(minor int, model, hardware string, launch vllmLaunch) (settings []kernelmodel.ReleaseSetting, read bool, err error) {
+	d, err := runData()
+	if err != nil {
+		return nil, false, err
+	}
+	graph, err := d.Model(model)
+	if err != nil {
+		return nil, false, err
+	}
+	chip, err := d.Chip(hardware)
+	if err != nil {
+		return nil, false, err
+	}
+	settings, read = kernelmodel.ReleaseSettings(minor, graph, chip, launch)
+	return settings, read, nil
+}
+
+// vllmLaunch is what a launch states that a release's defaults depend on.
+type vllmLaunch = kernelmodel.ReleaseLaunch
+
 // The P/D pools (build.OpenPools and its pricing), as the run uses them.
 
 // kernelPools is a disaggregated kernel run's per-role wiring: one kernel per pool.
@@ -444,6 +466,18 @@ func requirePullPricing(p *kernelPools, contention, autoscaled bool) {
 				logrus.Fatalf("scenario %q: a KV handoff from prefill rank %d to decode rank %d: %v", kernelScenario, i, j, err)
 			}
 		}
+	}
+}
+
+// adoptRendererWorkers is the renderer threads of a run whose command line states none: the default of the vLLM release the
+// pool runs.
+func adoptRendererWorkers(cmd *cobra.Command, m *engineModel) {
+	if cmd.Flags().Changed("renderer-num-workers") {
+		return
+	}
+	rendererNumWorkers = defaultRendererNumWorkers
+	if n := m.ReleaseRendererWorkers(); n > 0 {
+		rendererNumWorkers = n
 	}
 }
 

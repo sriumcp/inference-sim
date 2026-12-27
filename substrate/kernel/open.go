@@ -52,6 +52,10 @@ type Repos struct {
 	// none: the engine model's reading of a block the kernel does not open itself. Open loads
 	// that model's graph as Inputs.Draft. Required, as Rules is.
 	DraftModel func(dep *deployment.Deployment, pool int, target *model.Graph) (string, error)
+	// EngineBlock is the block a pool runs, from the one it states: an engine that lets a pool name an older release
+	// returns that release's settings beside the stated ones. Open applies it to every pool before anything reads a block.
+	// Nil runs every block as stated.
+	EngineBlock func(dep *deployment.Deployment, pool int, target *model.Graph, chip *hardware.Chip) (deployment.EngineBlock, error)
 	// Lower is the engine's lowering of one pool: from the loaded documents, the pool's plan
 	// with every setting the engine resolved (Inputs.Lowered). Open sets Inputs.Lowered from
 	// it; a caller of OpenInputs that lowers the pool itself leaves it nil.
@@ -347,6 +351,13 @@ func OpenInputsIn(scenario string, r Repos, poolIndex int, nodePool string) (Inp
 		return Inputs{}, fmt.Errorf("%s: no engine model: Repos.DraftModel is unset, and the kernel "+
 			"opens no engine block itself. Pass the engine model's reading of the block (for "+
 			"vLLM, the engine's kernel adapter)", scenario)
+	}
+	if r.EngineBlock != nil {
+		for i := range dep.Pools {
+			if dep.Pools[i].Engine, err = r.EngineBlock(dep, i, graph, chip); err != nil {
+				return Inputs{}, fmt.Errorf("%s: pool %d's engine block: %w", scenario, i, err)
+			}
+		}
 	}
 	name, err := r.DraftModel(dep, poolIndex, graph)
 	if err != nil {

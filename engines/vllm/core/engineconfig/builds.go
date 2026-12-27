@@ -11,7 +11,8 @@ import (
 // Build is a named vLLM build a deployment may run instead of the pin: the pin
 // 3b3ffc977c2acdaebfd3b02ac61ad88584266408 plus one open vLLM PR's diff, or with one operator as an older release ran it (git diff <merge-base>
 // <head>, applied cleanly). A deployment names it in the engine block's vllm_build; without it the
-// pool runs the pin, and every setting the build adds is refused as the pin refuses it.
+// pool runs the pin, and every setting the build adds is refused as the pin refuses it. A deployment may also name an older
+// release (ReleaseOf), which becomes one of these and that release's defaults (Release.Settings).
 type Build struct {
 	// PR is the vLLM pull request number, 0 for an older release's behaviour (Head is then that release).
 	PR int
@@ -162,10 +163,13 @@ func checkBuild(name string) error {
 	if _, ok := builds[name]; ok {
 		return nil
 	}
+	if _, named, err := ReleaseOf(name); named {
+		return err
+	}
 	known := make([]string, 0, len(builds))
 	for k := range builds {
 		known = append(known, k)
 	}
 	sort.Strings(known)
-	return fmt.Errorf("vllm_build %q is not a named vLLM build; known: %s (unset runs the pin)", name, strings.Join(known, ", "))
+	return fmt.Errorf("vllm_build %q is not a named vLLM build; known: %s, and the releases v0.%d to v0.%d as v0.N.P (unset runs the pin)", name, strings.Join(known, ", "), firstRelease, lastRelease)
 }

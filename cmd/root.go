@@ -327,6 +327,7 @@ func adoptKernelDeployment(cmd *cobra.Command) {
 	}
 	m, settings := a.Model, a.Settings
 	kernelOpened = m
+	adoptRendererWorkers(cmd, m)
 	adoptSchedulingPolicy(m)
 	dep := a.Deployment
 	model = strings.ToLower(dep.Model)

@@ -120,11 +120,6 @@ func (c *scoreCell) runFacts(logs []serverLog, notes []runFact) []runFact {
 	return out
 }
 
-// rendererWorkersUntil is the first vLLM release whose renderer_num_workers default is 4
-// (93bb688f48, #69041, first in v0.35.0); every release before it defaults to 1 (vllm/config/model.py:
-// `renderer_num_workers: int = 1` at v0.20.2:304, v0.21.0:309, v0.22.0:332, v0.25.1:333).
-const rendererWorkersUntil = 35
-
 // rendererWorkersFact states the run version's renderer_num_workers default (PREREG3 amendment 10,
 // rule 2) for a vLLM cell run on a release before v0.35.0. A cell on a development build near the
 // pin (0.35.0-dev) has the pin's 4, which the engine resolves unstated. InferenceX's custom
@@ -137,7 +132,7 @@ func (c *scoreCell) rendererWorkersFact() (runFact, bool) {
 	v := score.Text(c.Version)
 	var maj, min int
 	if n, _ := fmt.Sscanf(v, "%d.%d.", &maj, &min); n == 2 {
-		if maj > 0 || min >= rendererWorkersUntil {
+		if maj > 0 || min >= 35 {
 			return runFact{}, false
 		}
 	} else if c.Measured.Source != "inferencex" {
@@ -147,231 +142,100 @@ func (c *scoreCell) rendererWorkersFact() (runFact, bool) {
 		Source: "vLLM " + v + " default (vllm/config/model.py renderer_num_workers: int = 1 before 93bb688f48, v0.35.0)"}, true
 }
 
-// miniMaxM2BuildEntry states the MiniMax-M2 layer of a run's own release, where the pin's kernels differ: the fp32 gate
-// up to v0.25.0, and the q/k norm up to v0.22.1 (engineconfig.BuildMiniMaxM2v022, BuildMiniMaxM2v025).
-func (c *scoreCell) miniMaxM2BuildEntry(t *translation) (score.Entry, bool) {
-	const key = "vllm_build"
+// cellReleases are the InferenceX nightlies whose layers are an older release's, with that release's minor number; layersRead
+// are those whose layers were read and are the pin's.
+var (
+	cellReleases = map[string]int{"nightly-3f0a91b": 26, "nightly-93d8f83": 24}
+	layersRead   = map[string]bool{"nightly-4080263": true}
+)
+
+// vllmRelease is the minor number of the vLLM release a cell ran on, false for a version that stands for none.
+// layersOnly is a nightly's: its layers are the release's, and its defaults are left as the pin's.
+func (c *scoreCell) vllmRelease() (minor int, layersOnly, ok bool) {
 	v := score.Text(c.Version)
-	var maj, min int
-	if n, _ := fmt.Sscanf(v, "%d.%d.", &maj, &min); c.Engine != "vllm" || !strings.HasPrefix(c.Model, "minimax-m2") || n != 2 || maj > 0 || min > 25 {
-		return score.Entry{}, false
+	if minor, ok = cellReleases[v]; ok {
+		return minor, true, true
 	}
-	build := "minimax-m2-v0.25"
-	_, qk := t.Engine[key]
-	switch {
-	case min <= 16:
-		build = "minimax-m2-v0.16"
-	case min <= 22 && qk:
-		return score.Entry{}, false // the cell states the q/k norm its launch turned on
-	case min <= 20:
-		build = "minimax-m2-v0.20"
-	case min <= 22:
-		build = "minimax-m2-v0.22"
-	}
-	t.Engine[key] = build
-	return score.Entry{Key: "engine.minimax_m2_layer", Run: "v" + v, BLIS: build, Knob: "scenario engine." + key, Class: score.ClassExpressed,
-		Source: "vLLM source by release: minimax_m2.py (v0.22.1), minimax_rms_norm/rms_norm_tp.py (v0.23.0), fused_moe/router/gate_linear.py (v0.25.0, v0.26.0)"}, true
-}
-
-// miniMaxM3BuildEntry states MiniMax-M3's layer where the run's release is older than the pin's (engineconfig.BuildMiniMaxM3v024):
-// v0.24.0 and the nightly of 2026-06-30 InferenceX ran.
-func (c *scoreCell) miniMaxM3BuildEntry(t *translation) (score.Entry, bool) {
-	const key, build = "vllm_build", "minimax-m3-v0.24"
-	v := score.Text(c.Version)
-	if c.Engine != "vllm" || !strings.HasPrefix(c.Model, "minimax-m3") || !strings.HasPrefix(v, "0.24.") && v != "nightly-93d8f83" {
-		return score.Entry{}, false
-	}
-	if _, stated := t.Engine[key]; stated { // a preview image's own layer (engineconfig.BuildMiniMaxM3June11)
-		return score.Entry{}, false
-	}
-	t.Engine[key] = build
-	if _, stated := t.Engine["enable_extensible_kv_cache"]; !stated && (c.Hardware == "h100" || c.Hardware == "h200") {
-		// The release sizes the KV cache from its profile (build.PredatesExtensibleKVCache). Stated where the layer's
-		// kernels are compute capability 9.0's; the Blackwell cells' frozen predictions were made without it.
-		t.Engine["enable_extensible_kv_cache"] = false
-	}
-	return score.Entry{Key: "engine.minimax_m3_layer", Run: v, BLIS: build, Knob: "scenario engine." + key, Class: score.ClassExpressed,
-		Source: "vLLM source at 93d8f834dd and 4080263bb2: vllm/models/minimax_m3/nvidia/indexer_msa.py, model.py"}, true
-}
-
-// kimiK2BuildEntry states Kimi-K2's layer, or Llama's, up to v0.16.0, whose all-reduce is apart from the normalization
-// (engineconfig.BuildKimiK2v016, BuildLlamaV016).
-func (c *scoreCell) kimiK2BuildEntry(t *translation) (score.Entry, bool) {
-	const key = "vllm_build"
-	build := "kimi-k2-v0.16"
-	llama := strings.HasPrefix(c.Model, "llama-3")
-	if llama {
-		build = "llama-v0.16"
-	}
-	v := score.Text(c.Version)
-	var maj, min int
-	if n, _ := fmt.Sscanf(v, "%d.%d.", &maj, &min); c.Engine != "vllm" || !llama && !strings.HasPrefix(c.Model, "kimi-k2") || n != 2 || maj > 0 || min > 16 {
-		return score.Entry{}, false
-	}
-	t.Engine[key] = build
-	return score.Entry{Key: "engine.allreduce_norm_fusion", Run: "v" + v, BLIS: build, Knob: "scenario engine." + key, Class: score.ClassExpressed,
-		Source: "vLLM source by release: vllm/config/vllm.py OPTIMIZATION_LEVEL_02 fuse_allreduce_rms (False at v0.16.0, enable_allreduce_rms_fusion at v0.17.0)"}, true
-}
-
-// sglangBuildEntry states the layers of a run's own SGLang release, where they differ from the pin's (sglangBuildKey).
-func (c *scoreCell) sglangBuildEntry(t *translation) (score.Entry, bool) {
-	var major, minor, patch int
-	v := strings.TrimPrefix(score.Text(c.Version), "v")
-	if n, _ := fmt.Sscanf(v, "%d.%d.%d", &major, &minor, &patch); c.Engine != "sglang" || n != 3 {
-		return score.Entry{}, false
-	}
-	build := fmt.Sprintf("v%d.%d.%d", major, minor, patch)
-	if _, stated := t.Engine[sglangBuildKey]; stated || !namedSGLangBuild(build) {
-		return score.Entry{}, false
-	}
-	t.Engine[sglangBuildKey] = build
-	return score.Entry{Key: "engine.release_layers", Run: build, BLIS: build, Knob: "scenario engine." + sglangBuildKey, Class: score.ClassExpressed,
-		Source: "SGLang source by release: models/qwen3_5.py, layers/layernorm.py (v0.5.9, v0.5.10); python/pyproject.toml flashinfer_python (v0.5.9 to v0.5.18); layers/quantization/fp4_utils.py (v0.5.11, v0.5.12)"}, true
-}
-
-// deepSeekV4BuildEntry states DeepSeek-V4's layer by release up to v0.26 (engineconfig.BuildDeepSeekV4v020, BuildDeepSeekV4v021,
-// BuildDeepSeekV4v026) and in the nightly between them that InferenceX ran.
-func (c *scoreCell) deepSeekV4BuildEntry(t *translation) (score.Entry, bool) {
-	const key = "vllm_build"
-	v := score.Text(c.Version)
-	var maj, min int
-	n, _ := fmt.Sscanf(v, "%d.%d.", &maj, &min)
-	if v == "nightly-3f0a91b" {
-		n, min = 2, 26
-	}
-	if c.Engine != "vllm" || !strings.HasPrefix(c.Model, "deepseek-v4") || n != 2 || maj > 0 || min > 26 {
-		return score.Entry{}, false
-	}
-	build := "deepseek-v4-v0.26"
-	switch {
-	case min < 21:
-		build = "deepseek-v4-v0.20"
-	case min == 21:
-		build = "deepseek-v4-v0.21"
-	}
-	t.Engine[key] = build
-	return score.Entry{Key: "engine.deepseek_v4_layer", Run: "v" + v, BLIS: build, Knob: "scenario engine." + key, Class: score.ClassExpressed,
-		Source: "vLLM source by release: model_executor/models/deepseek_v4.py, layers/mhc.py, layers/deepseek_v4_attention.py, layers/fused_moe/utils.py (v0.20.0, v0.21.0, v0.22.0); envs.py VLLM_MOE_SKIP_PADDING (v0.22.0, v0.25.0, v0.26.0, v0.27.0)"}, true
-}
-
-// int4ExpertsEntry states the backend of gated-SiLU int4 experts by release. On compute capability 10 the class named for Marlin
-// ran FlashInfer's TRT-LLM kernel from v0.16 to v0.22; the v0.23 oracle's FlashInfer entry refused SiLU, leaving Marlin, until v0.25
-// accepted it. Elsewhere Marlin runs in all of them, and Humming comes ahead of Marlin only in releases after v0.25.
-func (c *scoreCell) int4ExpertsEntry(t *translation) (score.Entry, bool) {
-	const key = "moe_backend"
-	v := score.Text(c.Version)
-	var maj, min int
-	if n, _ := fmt.Sscanf(v, "%d.%d.", &maj, &min); c.Engine != "vllm" || c.Model != "kimi-k2.5" || n != 2 || maj > 0 || min > 25 {
-		return score.Entry{}, false
-	}
-	if _, stated := t.Engine[key]; stated {
-		return score.Entry{}, false
-	}
-	backend, h := "marlin", score.Text(c.Hardware)
-	if min > 15 && min != 23 && min != 24 && (strings.HasPrefix(h, "b200") || strings.HasPrefix(h, "b300") || strings.HasPrefix(h, "gb")) {
-		backend = "flashinfer_trtllm"
-	}
-	t.Engine[key] = backend
-	return score.Entry{Key: "engine.int4_experts", Run: "v" + v, BLIS: backend, Knob: "scenario engine." + key, Class: score.ClassExpressed,
-		Source: "vLLM source by release: vllm/model_executor/layers/quantization/compressed_tensors/compressed_tensors_moe/compressed_tensors_moe_wna16_marlin.py use_flashinfer_mxint4_moe (v0.21.0, v0.22.0), vllm/model_executor/layers/fused_moe/experts/trtllm_mxint4_moe.py _supports_activation (v0.23.0, v0.24.0, v0.25.0)"}, true
-}
-
-// releaseExpertsEntry states the experts' backend where the run's release selected another than the pin does:
-// DeepSeek-V4's MXFP4 experts ran Marlin on Hopper until Humming came ahead of it after v0.25, and v0.17.0 ran
-// MiniMax-M2's block-FP8 experts on Triton on Blackwell. Both are what the servers' logs name. Up to v0.11.2 a build held no
-// triton_kernels (setup.py packs it from v0.12.0), so gpt-oss's MXFP4 experts ran Marlin on Hopper with no setting
-// (quantization/mxfp4.py get_mxfp4_backend: "or not has_triton_kernels()").
-func (c *scoreCell) releaseExpertsEntry(t *translation) (score.Entry, bool) {
-	const key = "moe_backend"
-	v, h := score.Text(c.Version), score.Text(c.Hardware)
-	var maj, min int
-	if n, _ := fmt.Sscanf(v, "%d.%d.", &maj, &min); c.Engine != "vllm" || n != 2 || maj > 0 {
-		return score.Entry{}, false
-	}
-	if _, stated := t.Engine[key]; stated {
-		return score.Entry{}, false
-	}
-	hopper, backend := strings.HasPrefix(h, "h100") || strings.HasPrefix(h, "h200"), ""
-	switch {
-	case strings.HasPrefix(c.Model, "gpt-oss") && hopper && min <= 11:
-		t.Engine[key] = "marlin"
-		return score.Entry{Key: "engine.release_experts", Run: "v" + v, BLIS: "marlin", Knob: "scenario engine." + key, Class: score.ClassExpressed,
-			Source: "vLLM source by release: vllm/model_executor/layers/quantization/mxfp4.py get_mxfp4_backend and setup.py, which packs triton_kernels from v0.12.0 (read at v0.11.0, v0.11.2, v0.12.0)"}, true
-	case c.Model == "deepseek-v4-pro" && hopper && min <= 25:
-		backend = "marlin"
-	case c.Model == "minimax-m2.5" && !hopper && min == 17:
-		backend = "triton"
-	default:
-		return score.Entry{}, false
-	}
-	t.Engine[key] = backend
-	return score.Entry{Key: "engine.release_experts", Run: "v" + v, BLIS: backend, Knob: "scenario engine." + key, Class: score.ClassExpressed,
-		Source: "InferenceX server logs: [mxfp4.py] \"Using 'MARLIN' Mxfp4 MoE backend\" (v0.21.0, v0.25.1), [fp8.py] \"Using TRITON Fp8 MoE backend\" (v0.17.0)"}, true
-}
-
-// tritonKernelsEntry states the triton_kernels version of gpt-oss's experts where the run's release built another than the
-// pin's and launches it: compute capability 9 without Marlin (engineconfig.BuildTritonKernels36).
-func (c *scoreCell) tritonKernelsEntry(t *translation) (score.Entry, bool) {
-	const key = "vllm_build"
-	build := "triton-kernels-v3.6.0"
-	v := score.Text(c.Version)
-	var maj, min int
-	if n, _ := fmt.Sscanf(v, "%d.%d.", &maj, &min); c.Engine != "vllm" || !strings.HasPrefix(c.Model, "gpt-oss") || n != 2 || maj > 0 || min > 21 {
-		return score.Entry{}, false
-	}
-	h := score.Text(c.Hardware)
-	if min <= 16 {
-		t.Engine[key] = "gpt-oss-v0.16"
-		return score.Entry{Key: "engine.allreduce_norm_fusion", Run: "v" + v, BLIS: "gpt-oss-v0.16", Knob: "scenario engine." + key, Class: score.ClassExpressed,
-			Source: "vLLM source by release: vllm/config/vllm.py OPTIMIZATION_LEVEL_02 fuse_allreduce_rms (False at v0.16.0, enable_allreduce_rms_fusion at v0.17.0)"}, true
-	}
-	if min == 21 && (strings.HasPrefix(h, "b200") || strings.HasPrefix(h, "b300") || strings.HasPrefix(h, "gb")) {
-		t.Engine[key] = "flashinfer-0.6.8"
-		return score.Entry{Key: "engine.flashinfer_experts", Run: "v" + v, BLIS: "flashinfer-0.6.8", Knob: "scenario engine." + key, Class: score.ClassExpressed,
-			Source: "InferenceX server logs: v0.21.0 \"Skipping FlashInfer autotune because it is disabled\"; v0.15.1, v0.20.2 and v0.22.0 run it"}, true
-	}
-	if min < 18 || !strings.HasPrefix(h, "h100") && !strings.HasPrefix(h, "h200") || score.Text(c.Env["VLLM_MXFP4_USE_MARLIN"]) == "1" {
-		return score.Entry{}, false
-	}
-	if min >= 20 {
-		build = "triton-kernels-v3.6.0-rebuild"
-	}
-	t.Engine[key] = build
-	return score.Entry{Key: "engine.triton_kernels", Run: "v3.6.0", BLIS: build, Knob: "scenario engine." + key, Class: score.ClassExpressed,
-		Source: "vLLM source by release: cmake/external_projects/triton_kernels.cmake DEFAULT_TRITON_KERNELS_TAG, v3.6.0 from v0.18.0 to v0.21.0, v3.5.1 before and after"}, true
-}
-
-// captureDefaultEntry states the largest recorded graph of a run that states none, where its release resolves another than the
-// pin: on Blackwell, min(max_num_seqs * decode width * 2, 512) tokens up to v0.27 and 1,024 up to v0.33, in place of the
-// pin's 8,192-token prefill grid. A pass above it replays no graph.
-func (c *scoreCell) captureDefaultEntry(t *translation) (score.Entry, bool) {
-	const key = "max_cudagraph_capture_size"
-	v, h := score.Text(c.Version), score.Text(c.Hardware)
-	var major, minor int
+	var major int
 	n, _ := fmt.Sscanf(v, "%d.%d.", &major, &minor)
-	if c.Engine != "vllm" || n != 2 || major > 0 || minor > 33 || strings.HasPrefix(h, "h100") || strings.HasPrefix(h, "h200") {
-		return score.Entry{}, false
+	return minor, false, n == 2 && major == 0
+}
+
+// heldReleaseSettings are the release defaults that `blis run` takes and a cell does not state yet, by the difference each is
+// (the vLLM engine's Release.Settings): stating them moves predictions already reported.
+var heldReleaseSettings = map[string]bool{"kv_cache_sizing": true, "all_to_all": true, "scheduling": true}
+
+// releaseEntries makes a vLLM cell run as its own release, by the settings `blis run` takes for a pool that names one
+// (vllmReleaseSettings): each one the run does not state is stated, and recorded with where it was read.
+func (c *scoreCell) releaseEntries(t *translation) []score.Entry {
+	if c.Engine != "vllm" {
+		return nil
 	}
-	if t.Engine[key] != nil || t.Engine["cudagraph_capture_sizes"] != nil {
-		return score.Entry{}, false
+	v := score.Text(c.Version)
+	minor, layersOnly, ok := c.vllmRelease()
+	if layersRead[v] {
+		return nil
 	}
-	flat, size := c.flatSettings(), 512
-	if minor > 27 {
-		size = 1024
+	if !ok || minor > 35 {
+		return []score.Entry{unreadRelease(v)}
 	}
+	if minor == 35 {
+		return nil // the pin's
+	}
+	flat := c.flatSettings()
 	count := func(key string) (k int) {
 		_, _ = fmt.Sscan(score.Text(flat[key]), &k)
 		return k
 	}
-	if seqs := count("max_num_seqs"); seqs > 0 {
-		size = min(size, 2*seqs*(1+count("speculative_config.num_speculative_tokens")))
+	settings, read, err := vllmReleaseSettings(minor, c.Model, c.Hardware, vllmLaunch{Marlin: score.Text(c.Env["VLLM_MXFP4_USE_MARLIN"]) == "1",
+		MaxNumSeqs: count("max_num_seqs"), MaxNumBatchedTokens: count("max_num_batched_tokens"),
+		DraftTokens: count("speculative_config.num_speculative_tokens")})
+	if err != nil {
+		return nil // an unknown model or GPU: opening the scenario reports it
 	}
-	if budget := count("max_num_batched_tokens"); budget > 0 {
-		size = min(size, budget)
+	// MiniMax-M3's Hopper cells of v0.24.0 already state how the release sizes its KV cache.
+	profiled := minor == 24 && strings.HasPrefix(c.Model, "minimax-m3") && (c.Hardware == "h100" || c.Hardware == "h200")
+	var out []score.Entry
+	for _, s := range settings {
+		_, stated := t.Engine[s.Key]
+		held := heldReleaseSettings[s.Difference] || layersOnly && s.Key != "vllm_build"
+		if held && (s.Difference != "kv_cache_sizing" || !profiled) ||
+			stated || s.Difference == "default_capture" && t.Engine["cudagraph_capture_sizes"] != nil {
+			continue
+		}
+		t.Engine[s.Key] = s.Value
+		out = append(out, score.Entry{Key: "engine." + s.Difference, Run: "v" + strings.TrimPrefix(v, "v"), BLIS: score.Text(s.Value),
+			Knob: "scenario engine." + s.Key, Class: score.ClassExpressed, Source: s.Source})
 	}
-	t.Engine[key] = size
-	return score.Entry{Key: "engine.default_capture", Run: "v" + v, BLIS: strconv.Itoa(size), Knob: "scenario engine." + key, Class: score.ClassExpressed,
-		Source: "vLLM source by release: vllm/config/vllm.py _set_cudagraph_sizes (v0.16.0, v0.27.0, v0.28.0, v0.29.0); InferenceX server logs name the size"}, true
+	if !read {
+		out = append(out, unreadRelease(v))
+	}
+	return out
+}
+
+// unreadRelease records that a run's own release was not read for what it runs, so it is scored as the pin.
+func unreadRelease(version string) score.Entry {
+	return score.Entry{Key: "engine.release_layers", Run: version, BLIS: "the pin", Class: score.ClassUnverified,
+		Reason: "this build has not read what the run's release does differently for this model, so the run is scored with the pin's layers",
+		Gap:    "the release's differences, read from its source"}
+}
+
+// sglangBuildEntry states the layers of a run's own SGLang release (sglangBuildKey). A release this build does not model is
+// scored as the pin, and the entry says so.
+func (c *scoreCell) sglangBuildEntry(t *translation) (score.Entry, bool) {
+	if _, stated := t.Engine[sglangBuildKey]; stated || c.Engine != "sglang" {
+		return score.Entry{}, false
+	}
+	var major, minor, patch int
+	version := score.Text(c.Version)
+	n, _ := fmt.Sscanf(strings.TrimPrefix(version, "v"), "%d.%d.%d", &major, &minor, &patch)
+	build := fmt.Sprintf("v%d.%d.%d", major, minor, patch)
+	if n != 3 || !namedSGLangBuild(build) {
+		return unreadRelease(version), true
+	}
+	t.Engine[sglangBuildKey] = build
+	return score.Entry{Key: "engine.release_layers", Run: build, BLIS: build, Knob: "scenario engine." + sglangBuildKey, Class: score.ClassExpressed,
+		Source: "SGLang source by release: models/qwen3_5.py, layers/layernorm.py (v0.5.9, v0.5.10); python/pyproject.toml flashinfer_python (v0.5.9 to v0.5.18); layers/quantization/fp4_utils.py (v0.5.11, v0.5.12)"}, true
 }
 
 // rendererMicrobatchEntry records the one part of the one-worker renderer BLIS does not model.
@@ -824,31 +688,8 @@ func (c *scoreCell) translateCell(list fields.FieldList, dir, core string) (*tra
 	if e, ok := c.rendererMicrobatchEntry(); ok {
 		t.Diff.Add(e)
 	}
-	if e, ok := c.miniMaxM2BuildEntry(t); ok {
-		t.Diff.Add(e)
-	}
-	if e, ok := c.kimiK2BuildEntry(t); ok {
-		t.Diff.Add(e)
-	}
-	if e, ok := c.deepSeekV4BuildEntry(t); ok {
-		t.Diff.Add(e)
-	}
-	if e, ok := c.miniMaxM3BuildEntry(t); ok {
-		t.Diff.Add(e)
-	}
+	t.Diff.Add(c.releaseEntries(t)...)
 	if e, ok := c.sglangBuildEntry(t); ok {
-		t.Diff.Add(e)
-	}
-	if e, ok := c.releaseExpertsEntry(t); ok {
-		t.Diff.Add(e)
-	}
-	if e, ok := c.int4ExpertsEntry(t); ok {
-		t.Diff.Add(e)
-	}
-	if e, ok := c.tritonKernelsEntry(t); ok {
-		t.Diff.Add(e)
-	}
-	if e, ok := c.captureDefaultEntry(t); ok {
 		t.Diff.Add(e)
 	}
 	t.Diff.Add(noteEntries...)

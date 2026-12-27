@@ -212,8 +212,9 @@ func TestScore_TritonKernelsFollowTheRunRelease(t *testing.T) {
 			c.Env["VLLM_MXFP4_USE_MARLIN"] = tc.marlin
 		}
 		tr := &translation{Engine: map[string]any{}}
-		if _, ok := c.tritonKernelsEntry(tr); ok != (tc.want != "") || ok && tr.Engine["vllm_build"] != tc.want {
-			t.Errorf("%+v: entry %v, build %v", tc, ok, tr.Engine["vllm_build"])
+		c.releaseEntries(tr)
+		if got, _ := tr.Engine["vllm_build"].(string); got != tc.want {
+			t.Errorf("%+v: build %q", tc, got)
 		}
 	}
 }
@@ -230,7 +231,7 @@ func TestScore_GptOssRunsMarlinWhereItsReleaseHoldsNoTritonKernels(t *testing.T)
 		if tc.stated != "" {
 			tr.Engine["moe_backend"] = tc.stated
 		}
-		c.releaseExpertsEntry(tr)
+		c.releaseEntries(tr)
 		if got, _ := tr.Engine["moe_backend"].(string); got != tc.want {
 			t.Errorf("v%s on %s: experts %q, want %q", tc.version, tc.hardware, got, tc.want)
 		}
@@ -238,19 +239,19 @@ func TestScore_GptOssRunsMarlinWhereItsReleaseHoldsNoTritonKernels(t *testing.T)
 }
 
 // GIVEN a MiniMax-M2 cell WHEN its vLLM release is up to v0.22 or up to v0.25 THEN the scenario names the build with that
-// release's layer, and for a later release, or another model, it states no build.
+// release's layer, and for a later release it states no build.
 func TestScore_MiniMaxLayerFollowsTheRunRelease(t *testing.T) {
 	for _, tc := range []struct{ model, version, want string }{
 		{"minimax-m2.5", "0.16.0", "minimax-m2-v0.16"}, {"minimax-m2.5", "0.19.0", "minimax-m2-v0.20"}, {"minimax-m2.5", "0.21.0", "minimax-m2-v0.22"}, {"minimax-m2.5", "0.22.1", "minimax-m2-v0.22"},
 		{"minimax-m2.5", "0.23.0", "minimax-m2-v0.25"}, {"minimax-m2.5", "0.25.0", "minimax-m2-v0.25"},
-		{"minimax-m2.5", "0.26.0", ""}, {"minimax-m2.5", "0.35.0", ""}, {"gpt-oss-120b", "0.21.0", ""},
+		{"minimax-m2.5", "0.26.0", ""}, {"minimax-m2.5", "0.35.0", ""},
 	} {
 		c := a1Cell(nil)
 		c.Model, c.Version = tc.model, tc.version
 		tr := &translation{Engine: map[string]any{}}
-		_, ok := c.miniMaxM2BuildEntry(tr)
-		if got, _ := tr.Engine["vllm_build"].(string); got != tc.want || ok != (tc.want != "") {
-			t.Errorf("%s %s: build %q, entry %v; want %q", tc.model, tc.version, got, ok, tc.want)
+		c.releaseEntries(tr)
+		if got, _ := tr.Engine["vllm_build"].(string); got != tc.want {
+			t.Errorf("%s %s: build %q; want %q", tc.model, tc.version, got, tc.want)
 		}
 	}
 }
@@ -271,29 +272,38 @@ func TestScore_MiniMaxM3FollowsTheRunRelease(t *testing.T) {
 		if tc.stated != nil {
 			tr.Engine["enable_extensible_kv_cache"] = tc.stated
 		}
-		c.miniMaxM3BuildEntry(tr)
+		c.releaseEntries(tr)
 		if build, _ := tr.Engine["vllm_build"].(string); build != tc.build || tr.Engine["enable_extensible_kv_cache"] != tc.extensible {
 			t.Errorf("%s on %s: %v, want build %q, extensible KV cache %v", tc.version, tc.hardware, tr.Engine, tc.build, tc.extensible)
 		}
 	}
 	c, tr := a1Cell(nil), &translation{Engine: map[string]any{"vllm_build": "minimax-m3-0611"}}
 	c.Model, c.Version, c.Hardware = "minimax-m3-mxfp8", "0.24.0", "b200"
-	if _, ok := c.miniMaxM3BuildEntry(tr); ok || tr.Engine["vllm_build"] != "minimax-m3-0611" {
+	if c.releaseEntries(tr); tr.Engine["vllm_build"] != "minimax-m3-0611" {
 		t.Errorf("a cell that states its build runs %v", tr.Engine["vllm_build"])
 	}
 }
 
 // GIVEN a run on a SGLang release this build models WHEN its cell is translated THEN the scenario names that release, whatever the
-// model; a release it does not model, and one the cell states itself, are left as they are.
+// model; one the cell states itself is left as it is.
 func TestScore_SGLangRunsNameTheirRelease(t *testing.T) {
 	for _, model := range []string{"qwen3.5-397b-a17b", "glm-5", "deepseek-r1-0528", "deepseek-v4-pro", "gpt-oss-120b"} {
-		for version, want := range map[string]any{"0.5.5": "v0.5.5", "0.5.7": "v0.5.7", "0.5.11": "v0.5.11", "0.5.14.post1": "v0.5.14", "0.4.0": nil} {
+		for version, want := range map[string]any{"0.5.5": "v0.5.5", "0.5.7": "v0.5.7", "0.5.11": "v0.5.11", "0.5.14.post1": "v0.5.14", "0.5.23": "v0.5.23", "1.0.0": "v1.0.0"} {
 			c, tr := a1Cell(nil), &translation{Engine: map[string]any{}}
 			c.Engine, c.Model, c.Version = "sglang", model, version
 			c.sglangBuildEntry(tr)
 			if got := tr.Engine[sglangBuildKey]; got != want {
 				t.Errorf("%s on %s runs release %v, want %v", model, version, got, want)
 			}
+		}
+	}
+	// One it does not model is scored as the pin, and the manifest says that it is.
+	for _, version := range []string{"0.4.0", "1.0.1", "main"} {
+		c, tr := a1Cell(nil), &translation{Engine: map[string]any{}}
+		c.Engine, c.Model, c.Version = "sglang", "glm-5", version
+		e, ok := c.sglangBuildEntry(tr)
+		if tr.Engine[sglangBuildKey] != nil || !ok || e.Class != score.ClassUnverified || e.Run != version || e.Blocks() {
+			t.Errorf("%s: engine %v, entry %+v; want the pin, disclosed", version, tr.Engine, e)
 		}
 	}
 	c, tr := a1Cell(nil), &translation{Engine: map[string]any{sglangBuildKey: "v0.5.9"}}
@@ -313,8 +323,7 @@ func TestScore_KimiLayerFollowsTheRunRelease(t *testing.T) {
 		c := a1Cell(nil)
 		c.Model, c.Version, c.Hardware = "kimi-k2.5", tc.version, tc.hardware
 		tr := &translation{Engine: map[string]any{}}
-		c.kimiK2BuildEntry(tr)
-		c.int4ExpertsEntry(tr)
+		c.releaseEntries(tr)
 		build, _ := tr.Engine["vllm_build"].(string)
 		if backend, _ := tr.Engine["moe_backend"].(string); build != tc.build || backend != tc.backend {
 			t.Errorf("v%s on %s: build %q, experts %q; want %q, %q", tc.version, tc.hardware, build, backend, tc.build, tc.backend)
@@ -337,14 +346,14 @@ func TestScore_DefaultCaptureFollowsTheRunRelease(t *testing.T) {
 		c := a1Cell(nil)
 		c.Version, c.Hardware, c.Settings = tc.version, tc.hardware, tc.settings
 		tr := &translation{Engine: map[string]any{}}
-		c.captureDefaultEntry(tr)
+		c.releaseEntries(tr)
 		if got := tr.Engine["max_cudagraph_capture_size"]; got != tc.want {
 			t.Errorf("v%s on %s with %v captures up to %v, want %v", tc.version, tc.hardware, tc.settings, got, tc.want)
 		}
 	}
 	c, tr := a1Cell(nil), &translation{Engine: map[string]any{"max_cudagraph_capture_size": 2048}}
 	c.Version, c.Hardware = "0.17.0", "b200"
-	if c.captureDefaultEntry(tr); tr.Engine["max_cudagraph_capture_size"] != 2048 {
+	if c.releaseEntries(tr); tr.Engine["max_cudagraph_capture_size"] != 2048 {
 		t.Errorf("a cell that states its size captures up to %v", tr.Engine["max_cudagraph_capture_size"])
 	}
 }
@@ -356,9 +365,31 @@ func TestScore_LlamaLayerFollowsTheRunRelease(t *testing.T) {
 		c := a1Cell(nil)
 		c.Model, c.Version, c.Hardware = "llama-3.3-70b-instruct-fp8", version, "h200"
 		tr := &translation{Engine: map[string]any{}}
-		c.kimiK2BuildEntry(tr)
+		c.releaseEntries(tr)
 		if build, _ := tr.Engine["vllm_build"].(string); build != want {
 			t.Errorf("v%s: build %q, want %q", version, build, want)
+		}
+	}
+}
+
+// GIVEN a vLLM run WHEN this build has not read its release for its model THEN the manifest says that the pin's layers stand in, and
+// where it has, or the run is the pin's, it does not.
+func TestScore_VLLMRunsSayWhenThePinStandsIn(t *testing.T) {
+	for _, tc := range []struct {
+		model, version string
+		disclosed      bool
+	}{
+		{"glm-5", "0.22.0", true}, {"gpt-oss-120b", "0.36.0", true}, {"gpt-oss-120b", "nightly-0000000", true},
+		{"gpt-oss-120b", "0.22.0", false}, {"glm-5", "0.35.0", false}, {"minimax-m3-mxfp8", "nightly-4080263", false},
+	} {
+		c, tr := a1Cell(nil), &translation{Engine: map[string]any{}}
+		c.Model, c.Version = tc.model, tc.version
+		disclosed := false
+		for _, e := range c.releaseEntries(tr) {
+			disclosed = disclosed || e.Class == score.ClassUnverified && e.Run == tc.version
+		}
+		if disclosed != tc.disclosed {
+			t.Errorf("%s on %s: disclosed %v, want %v", tc.model, tc.version, disclosed, tc.disclosed)
 		}
 	}
 }

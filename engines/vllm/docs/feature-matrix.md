@@ -185,6 +185,8 @@ by name with its reason, is listed in that section's second row.
 
 ## Named vLLM builds (`vllm_build`, opt-in)
 
+`vllm_build: v0.N.P` names an older vLLM release, v0.10 to v0.34, on `blis run` and `blis replay`; `blis score` makes a run of that release the same way. The pool then runs that release's layers, where they were read (GPT-OSS, MiniMax-M2 and M3, Kimi-K2.5, DeepSeek-V4, Llama), and its defaults for the settings the block does not state (`core/engineconfig/release.go`). The Result lists what was taken from the release under `engine_assumptions`, and says so where a model's layers were not read. The scheduler and the accepted settings stay the pin's. Any other release is refused.
+
 In `fields.json`, a field with `core/engineconfig/testdata/build-only/<build>.yaml` in `evidence.traces` is available only on the builds named by those paths. The `vllm_build` selector cites every named build.
 
 A named build is the pin plus one open vLLM PR's diff at a recorded head (`core/engineconfig/builds.go`). A pool runs one build: there is no build with both PRs. Without `vllm_build` the pool runs the pin, every setting below is refused or unread as the pin does, and every Result is unchanged. Each row below is opt-in under its build only. The oracle runs each build on the pin's wheel with the PR's changed files overlaid: `oracle/overlay/overlay.py` fetches the head and the merge base by commit and checks the diff and every file by sha256 against `oracle/overlay/<PR>/manifest.json` (no vLLM file is committed).

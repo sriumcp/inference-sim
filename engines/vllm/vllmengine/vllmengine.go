@@ -235,6 +235,9 @@ func open(s engine.Spec, given *load.Data) (pool, error) {
 	if err != nil {
 		return pool{}, err
 	}
+	if b := m.ReleaseBlock(); b != nil {
+		node = *b
+	}
 	shape, err := kernelmodel.ShapeOf(filepath.Base(path), repos)
 	if err != nil {
 		return pool{}, fmt.Errorf("vllmengine: %w", err)

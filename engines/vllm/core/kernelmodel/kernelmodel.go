@@ -62,6 +62,8 @@ import (
 	"strings"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/inference-sim/inference-sim/engines/vllm/core/engineconfig"
 	"github.com/inference-sim/inference-sim/engines/vllm/core/lower"
 	"github.com/inference-sim/inference-sim/engines/vllm/core/lowering"
@@ -187,6 +189,8 @@ type Model struct {
 	// assumed are the pricing assumptions this package discloses beside the kernel's own
 	// (EngineAssumptions), each "name = value: reason".
 	assumed []string
+	// releaseBlock is the block the pool runs where it names an older release (ReleaseEngineBlock), nil otherwise.
+	releaseBlock *yaml.Node
 	// substitutions are the execution modes priced in place of the ones the deployment states
 	// (Provenance().Substitutions).
 	substitutions []sim.Substitution
@@ -426,6 +430,14 @@ func Open(scenario string, r Repos) (*Model, error) {
 // the question.
 func OpenPool(scenario string, r Repos, poolIndex int) (*Model, error) {
 	r = withEngineRules(r)
+	var release []string // what the pool takes from an older release it names
+	r.EngineBlock = func(dep *deployment.Deployment, pool int, target *model.Graph, chip *hardware.Chip) (deployment.EngineBlock, error) {
+		block, notes, err := ReleaseEngineBlock(dep.Pools[pool], target, chip)
+		if pool == poolIndex {
+			release = notes
+		}
+		return block, err
+	}
 	in, err := latencykernel.OpenInputs(scenario, r, poolIndex)
 	if err != nil {
 		return nil, err
@@ -446,7 +458,15 @@ func OpenPool(scenario string, r Repos, poolIndex int) (*Model, error) {
 	if in.Acceptance, err = resolveAcceptance(in, engine, r.Data, acceptanceOverrides); err != nil {
 		return nil, fmt.Errorf("%s: %w", scenario, err)
 	}
-	return fromDecoded(in, engine, r.Data)
+	m, err := fromDecoded(in, engine, r.Data)
+	if err != nil {
+		return nil, err
+	}
+	if release != nil {
+		m.assumed = append(m.assumed, release...)
+		m.releaseBlock = in.Deployment.Pools[in.PoolIndex].Engine.Node()
+	}
+	return m, nil
 }
 
 // fromInputs builds and adapts the kernel for loaded Inputs, decoding the priced pool's engine
