@@ -11,6 +11,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gemm"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 )
 
 // size is a weight's outputs by its depth; split a tile of the split product: outputs, tokens and blocks over the depth.
@@ -42,6 +43,9 @@ var splitsV20 = map[size]map[int64]split{
 // bf16Products is the kernel SGLang runs a bf16 product of m tokens on where it is not cuBLAS's, in the build a row's version
 // names (config.Release.SmallProducts): _bf16_gemm_dispatch_impl, layers/quantization/unquant.py@v0.5.19.
 func bf16Products(build string, m, n, k int64) (facts.Instance, bool) {
+	if r, ok := ringOf(build, m, n, k); ok {
+		return r.instance(), true
+	}
 	t, tuned := splitOf(build, m, n, k)
 	switch {
 	case tuned && direct(m, n, k):
@@ -58,11 +62,14 @@ func bf16Products(build string, m, n, k int64) (facts.Instance, bool) {
 func splitOf(build string, m, n, k int64) (split, bool) {
 	var t split
 	ok := false
-	if build == config.SmallProductsV19 || build == config.SmallProductsV20 {
+	switch build {
+	case config.SmallProductsV20, config.SmallProductsV23, config.SmallProductsV100:
+		if t, ok = splitsV20[size{n, k}][m]; ok {
+			return t, ok
+		}
+		fallthrough
+	case config.SmallProductsV19:
 		t, ok = splitsV19[size{n, k}][m]
-	}
-	if !ok && build == config.SmallProductsV20 {
-		t, ok = splitsV20[size{n, k}][m]
 	}
 	return t, ok
 }
@@ -80,7 +87,7 @@ var measured = map[size]bool{{6144, 7168}: true, {6016, 7168}: true, {7168, 1536
 // v0.5.16's has no shapes timed apart.
 func tiledWins(build string, m, n, k int64) bool {
 	switch build { // a row of cuBLAS's carries the library's version instead
-	case config.SmallProductsV16, config.SmallProductsV17, config.SmallProductsV19, config.SmallProductsV20:
+	case config.SmallProductsV16, config.SmallProductsV17, config.SmallProductsV19, config.SmallProductsV20, config.SmallProductsV23, config.SmallProductsV100:
 	default:
 		return false
 	}
@@ -132,12 +139,12 @@ func tileOf(m, n int64) facts.Instance {
 	return best
 }
 
-// OwnUpTo is the most tokens up to which every step's product of an n x k weight runs on SGLang's own kernels in a build; 0
+// OwnUpTo is the most tokens up to which every captured step's product of an n x k weight runs on SGLang's own kernels in a build; 0
 // where one token's does not.
 func OwnUpTo(build string, n, k int64) int {
 	m := int64(1)
 	for ; m <= mostOwn; m++ {
-		if _, tuned := splitOf(build, m, n, k); !tuned && !tiledWins(build, m, n, k) {
+		if _, own := bf16Products(build, m, n, k); !own && !captured(build, m, n, k) {
 			break
 		}
 	}
@@ -151,6 +158,9 @@ const mostOwn = 513
 func bf16Rule(cublas rules.Rule) rules.Rule {
 	return func(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
 		if s := &q.Desc.Shape; q.Row.Version != "" && q.Desc.Kind == dispatch.ProblemGEMM && s.In == plan.DtypeBF16 && s.Out == plan.DtypeBF16 {
+			if s.Flags&motifs.FlagGraph != 0 && captured(q.Row.Version, s.M, s.N, s.K) {
+				return dispatch.NewKernelChoice(defaultRing(s.M, s.N, s.K, int64(q.Ctx.SMs)).instance()), nil
+			}
 			if i, ok := bf16Products(q.Row.Version, s.M, s.N, s.K); ok {
 				return dispatch.NewKernelChoice(i), nil
 			}

@@ -109,8 +109,9 @@ type Release struct {
 	FlashInferLinears string
 	// SmallProducts names the bf16 products of few tokens a release runs on kernels of its own on Blackwell
 	// (layers/quantization/unquant.py; kernels/dispatch bf16Products): none up to v0.5.15; v0.5.16 has the tiled kernel
-	// where --bf16-gemm-backend asks for it, and cuBLAS under auto; v0.5.17 takes it under auto and for more shapes, v0.5.19 the split and the direct ones, v0.5.20 more split shapes. v0.5.23 also
-	// times others at start-up for up to 16 tokens, which are priced as v0.5.20's.
+	// where --bf16-gemm-backend asks for it, and cuBLAS under auto; v0.5.17 takes it under auto and for more shapes, v0.5.19
+	// the split and the direct ones, v0.5.20 more split shapes, v0.5.23 Muse Spark's
+	// on a third kernel, and v1.0.0 runs that kernel for every product of up to 16 tokens in a captured pass.
 	SmallProducts string
 	// CopiesExpertScales: the block scales of the experts' activations are copied to one row a block after the quantizer;
 	// v0.5.14's quantizer writes them so (moe_runner/flashinfer_trtllm.py a_sf_t).
@@ -153,6 +154,11 @@ type Release struct {
 	// own; v0.5.23 runs both in the all-reduce behind them where that is one kernel (layer_boundary/fusions/custom_all_reduce_fusion.py).
 	M3FinalizesApart bool
 
+	// MuseStepsApart: Muse Spark sums a token's expert rows and reduces them over the ranks, and gathers the way back up and norms
+	// it, in two launches each; v0.5.23 runs each pair as one (layers/communication/muse_spark_finalize_workspace.py,
+	// kernels/ops/communication/muse_spark_all_gather_norm_residual.py).
+	MuseStepsApart bool
+
 	// AllReduceBuild names the custom all-reduce of a release that runs another than the pin's (kernels/dispatch
 	// customAR): the wheel's to v0.5.11, then the JIT one with the thresholds of v0.5.12 and of v0.5.16.
 	AllReduceBuild string
@@ -183,10 +189,12 @@ const (
 
 // The kernels for small bf16 products a release's rows name.
 const (
-	SmallProductsV16 = "bf16-v0.5.16"
-	SmallProductsV17 = "bf16-v0.5.17"
-	SmallProductsV19 = "bf16-v0.5.19"
-	SmallProductsV20 = "bf16-v0.5.20"
+	SmallProductsV16  = "bf16-v0.5.16"
+	SmallProductsV17  = "bf16-v0.5.17"
+	SmallProductsV19  = "bf16-v0.5.19"
+	SmallProductsV20  = "bf16-v0.5.20"
+	SmallProductsV23  = "bf16-v0.5.23"
+	SmallProductsV100 = "bf16-v1.0.0"
 )
 
 // The few-token gates (Release.FewTokenGate).
@@ -250,10 +258,12 @@ var changes = []change{
 	{"", "v0.5.21", func(r *Release) { r.SecondTokenizerPass, r.SerialPromptTokenizer = true, true }},
 	{"", "v0.5.22", func(r *Release) { r.WholePromptTokenizer, r.MLAPrefillGraph = true, 2048 }},
 	{"", "v0.5.23", func(r *Release) { r.GathersEachGroup = true }},
+	{"v0.5.20", "v0.5.22", func(r *Release) { r.SmallProducts = SmallProductsV20 }},
+	{"v0.5.23", "v0.5.23", func(r *Release) { r.SmallProducts = SmallProductsV23 }},
 	{"", "v0.5.19", func(r *Release) { r.FewTokenGate = GateOneWidth }},
 	{"v0.5.20", "v0.5.23", func(r *Release) { r.FewTokenGate = GateTiny }},
 	{"", "v0.5.21", func(r *Release) { r.M3WholeGate = true }},
-	{"", "v0.5.22", func(r *Release) { r.M3FinalizesApart = true }},
+	{"", "v0.5.22", func(r *Release) { r.M3FinalizesApart, r.MuseStepsApart = true, true }},
 }
 
 // pin is the pinned release.
@@ -261,7 +271,7 @@ func pin() Release {
 	return Release{
 		MLAPrefillGraph: 8192,
 		FewTokenGate:    GateTinyTensor,
-		SmallProducts:   SmallProductsV20,
+		SmallProducts:   SmallProductsV100,
 		LengthsOnGPU:    []string{"triton", "trtllm_mla", "trtllm_mha", "dsa", "cutedsl_mla", "flashmla", "fa3", "fa4", "hpc_ops", "dsv4"},
 	}
 }
