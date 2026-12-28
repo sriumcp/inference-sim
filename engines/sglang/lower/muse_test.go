@@ -127,7 +127,7 @@ func TestMuseSparkRunsTwoStepsOfALayerInsideOthers(t *testing.T) {
 				layers++
 			}
 		}
-		if len(now) != len(old) || oldSums+oldNorms != 0 {
+		if len(now) != len(old) || oldSums != sums || oldNorms != 0 {
 			t.Fatalf("%+v: %d entries, %d before; %d and %d inside others before", step, len(now), len(old), oldSums, oldNorms)
 		}
 		wantSums, wantNorms := layers, layers-1

@@ -97,8 +97,9 @@ const maxProblemsPerLowering = 16
 // every step's contexts new (the context memos keyed by what a class reads hit only by chance, so
 // this is nearly the most work a step does), fixed, and growing a token a step. Then:
 //
-//   - a step visits the same (segment group, class) positions at every batch, and none where it is
-//     the step just asked: the plan's structure, not the batch, sets it;
+//   - a step visits no more (segment group, class) positions than a batch of 8 does, and none
+//     where it is the step just asked: the plan's structure sets how many there are, and a batch
+//     past the token count that an entry runs to (plan.StepWhen) only leaves some out;
 //
 //   - a visit lowers at most once and a lowering returns at most maxProblemsPerLowering problems
 //     (a problem per decoder would return a thousand);
@@ -131,7 +132,7 @@ func CheckSteadyWorkIsFlat(t T, name string, k Priced) {
 			t.Errorf("%s %dx%d: no context problem lowered in the worst case; the law is vacuous", name, sh.n, sh.ctx)
 			continue
 		}
-		if worst.ContextVisits*refFresh != ref.ContextVisits*fresh {
+		if worst.ContextVisits*refFresh > ref.ContextVisits*fresh {
 			t.Errorf("%s: %d steady steps visit %d context positions at %dx%d but %d visit %d at %dx%d", name, refFresh, ref.ContextVisits, shapes[0].n, shapes[0].ctx, fresh, worst.ContextVisits, sh.n, sh.ctx)
 		}
 		if worst.ContextProblems > maxProblemsPerLowering*worst.ContextLowered {
@@ -155,7 +156,7 @@ func CheckSteadyWorkIsFlat(t T, name string, k Priced) {
 			switch {
 			case w.TokenBuilds != 0:
 				t.Errorf("%s %s %dx%d: %d token-count builds over %d steady steps", name, form.name, sh.n, sh.ctx, w.TokenBuilds, measure)
-			case w.ContextVisits*refFresh != ref.ContextVisits*n, w.ContextLowered > w.ContextVisits-w.ContextReplays, w.ProblemsPriced > w.ContextProblems:
+			case w.ContextVisits*refFresh > ref.ContextVisits*n, w.ContextLowered > w.ContextVisits-w.ContextReplays, w.ProblemsPriced > w.ContextProblems:
 				t.Errorf("%s %s %dx%d: a step's work exceeds what its %d context visits allow: %+v", name, form.name, sh.n, sh.ctx, w.ContextVisits, w)
 			}
 		}

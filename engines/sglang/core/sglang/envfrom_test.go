@@ -24,7 +24,7 @@ func TestEnvFromSetsTheVariablesTheSchedulerReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Env{InitNewTokenRatio: 0.5, MinNewTokenRatioFactor: 0.2, NewTokenRatioDecaySteps: 300, RetractDecodeSteps: 7,
-		ClipMaxNewTokens: 100, DisableOverlapAfterPrefill: true, MegaMoETokensPerRank: 32768}
+		ClipMaxNewTokens: 100, DisableOverlapAfterPrefill: true, MegaMoETokensPerRank: 32768, DecodeLengthSplits: 1}
 	if got != want {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
