@@ -2086,6 +2086,28 @@
     },
     {
       "primitive": "moe.grouped_gemm",
+      "selection": "FlashInfer CuTe DSL fused MoE over bf16 weights (sm90)",
+      "library": "flashinfer",
+      "library_version": "0.7.6.post1",
+      "variant": "cute_dsl_fused_moe_bf16[cute-dsl]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc/moe_utils_binding.cu blob f5905393c4e1ddb0f0c8fa5f1625d064afe62b90",
+        "flashinfer/fused_moe/cute_dsl/hopper tree 0f9468359cb30c7cfd8e6b0d5a6645aa458c8171",
+        "flashinfer/fused_moe/cute_dsl/sm90_contiguous_gather_grouped_gemm_act_fusion.py blob 4131bc2ed7ef135cd2ce85f3bb64ebde921d6ef6",
+        "flashinfer/fused_moe/cute_dsl/sm90_contiguous_grouped_gemm_finalize_fusion.py blob ccf2b64bd77b9a9297161deda3d92970a00982bb",
+        "flashinfer/fused_moe/cute_dsl/sm90_fused_moe.py blob 620db072216cda3d4f078771c0cf7f265448b2bd",
+        "flashinfer/fused_moe/cute_dsl/sm90_tuner.py blob fb222dea3fd552b4ba3571c12d80f2e3136b427b"
+      ],
+      "code_hash": "701fea6a15e4f7f888c54589d6ad57ea6bbbfbf4f1c4a485b3328e3c7d444b3a",
+      "toolkit": "nvidia-cutlass-dsl==4.8.0",
+      "selected_by": [
+        "vllm/model_executor/layers/fused_moe/experts/flashinfer_cutedsl_sm90_moe.py:235@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "moe.grouped_gemm",
       "selection": "FlashInfer TRT-LLM-gen MoE routing/finalize and CuTe DSL MoE",
       "library": "flashinfer",
       "library_version": "0.7.6.post1",

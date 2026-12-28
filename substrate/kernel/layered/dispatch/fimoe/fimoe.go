@@ -12,7 +12,8 @@
 // takes expected_m = shape_m, the call's token count (FCM:3226-3230, FIB:254); 32 or more takes the GroupedWithOffset
 // kernel at get_best_gemm_config(expected_m, N, K, local experts), fewer the swap-AB kernel at
 // get_best_gemm_config(N, expected_m, K, local experts, swap). The threshold is 32 on any device but a 78-SM H20
-// (FIK:1480-1481). Engine-neutral: vLLM's FlashInferExperts and SGLang's flashinfer_cutlass runner call it.
+// (FIK:1480-1481). Engine-neutral: vLLM's FlashInferExperts and SGLang's flashinfer_cutlass runner call it. Weights with no
+// block scales, and the CuTe DSL MoE's row, are unscaled.go's.
 package fimoe
 
 import (
@@ -40,11 +41,16 @@ func Threshold(sms int64) int64 {
 	return 32
 }
 
-// Set is the row's rule.
-func Set() rules.Set { return rules.Set{ByRow: map[rules.RowKey]rules.Rule{Row: rule}} }
+// Set is the rows' rules.
+func Set() rules.Set {
+	return rules.Set{ByRow: map[rules.RowKey]rules.Rule{Row: rule, CuteDSLRow: cuteDSL}}
+}
 
-func rule(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
+func rule(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
 	s := &q.Desc.Shape
+	if perTensorFP8(q.Desc.Kind, s) {
+		return Unscaled(q, env)
+	}
 	switch q.Desc.Kind {
 	case dispatch.ProblemScan:
 		return dispatch.NewKernelChoice(facts.Instance{Kernel: mm.KernelFIPrologue}), nil

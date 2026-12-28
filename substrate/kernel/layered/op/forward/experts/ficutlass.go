@@ -41,7 +41,7 @@ var FICutlass = Row{"flashinfer", "cutlass_fused_moe"}
 // scale block only (the DeepSeek block-scale runner); hidden and intermediate multiples of 128.
 func ficutlass(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, e int64, g uint32, dst []op.Problem) ([]op.Problem, error) {
 	ep := max(int64(l.Shape.KVHeads), 1)
-	if l.Shape.Format == BF16 || l.Shape.Format == MXFP4 {
+	if l.Shape.Format == BF16 || l.Shape.Format == MXFP4 || l.Shape.Format == FP8PerTensor {
 		return ficutlassBF16(o, l, c, t, k, n, h, e, ep, g, dst)
 	}
 	if l.Shape.HeadDim != 0 {
@@ -108,17 +108,25 @@ func busiestRankTokens(c *op.Counts, t, k, ep int64) int64 {
 // BF16 is the unquantized bf16 weight (no scale).
 var BF16 = units.QuantFormat{PayloadBits: 16}
 
-// ficutlassBF16 is FlashInfer's CUTLASS fused MoE over unquantized bf16 or MXFP4 weights (SGLang FlashInferCutlassMoE on
+// FP8PerTensor is an fp8 weight with one scale for the whole of it.
+var FP8PerTensor = units.QuantFormat{PayloadBits: 8}
+
+// ficutlassBF16 is FlashInfer's CUTLASS fused MoE over unquantized bf16, MXFP4 or per-tensor FP8 weights (SGLang FlashInferCutlassMoE on
 // sm90, moe_runner/flashinfer_cutlass.py, at FlashInfer v0.7.4; motif/moe/ficutlass_bf16.go): the router's top-k,
 // the row sort, expandInputRows, the w13 grouped GEMM (with the strides kernel), doActivation, the w2 grouped
-// GEMM and finalizeMoeRouting, over bf16 activations. Two pairs of weight and activation are lowered: bf16
-// with a non-gated activation (Nemotron-H) and MXFP4 with the clamped SwiGLU (gpt-oss, _fused_experts_flashinfer_mxfp4_cutlass,
-// whose pad and trim of the hidden width are entries of their own); the experts are tensor-parallel over the intermediate (N the per-rank intermediate) or
+// GEMM and finalizeMoeRouting, over bf16 activations. Three pairs of weight and activation are lowered: bf16
+// with a non-gated activation (Nemotron-H), MXFP4 with the clamped SwiGLU (gpt-oss, _fused_experts_flashinfer_mxfp4_cutlass,
+// whose pad and trim of the hidden width are entries of their own) and per-tensor FP8 with a non-gated activation, whose
+// rows are fp8 already (vLLM 3b3ffc97 quantizes them ahead of the call, an entry of its own: fused_moe/prepare_finalize/
+// no_dp_ep.py _quantize_input) and whose activation writes fp8 for the w2 GEMM; the experts are tensor-parallel over the intermediate (N the per-rank intermediate) or
 // expert-parallel at KVHeads.
 func ficutlassBF16(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, e, ep int64, g uint32, dst []op.Problem) ([]op.Problem, error) {
-	weights, up, act := plan.DtypeBF16, n, mm.FlagNonGated
-	if l.Shape.Format == MXFP4 {
+	weights, up, act, rows := plan.DtypeBF16, n, mm.FlagNonGated, plan.DtypeBF16
+	switch l.Shape.Format {
+	case MXFP4:
 		weights, up, act = plan.DtypeMXFP4, 2*n, mm.FlagClampedGLU
+	case FP8PerTensor:
+		weights, rows = plan.DtypeFP8, plan.DtypeFP8
 	}
 	if gated := weights == plan.DtypeMXFP4; gated && l.Shape.HeadDim != shapeflag.ActivationClampedGLU || !gated && l.Shape.HeadDim != shapeflag.ActivationNonGated {
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): %s over %s weights with activation %d has no lowering",
@@ -146,6 +154,11 @@ func ficutlassBF16(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k,
 	shAt := func(m, nn, kk int64, flags uint32) motif.Shape {
 		return motif.Shape{M: m, N: nn, K: kk, Batch: k, Groups: e, Spread: int64(l.Shape.Spread), SpreadGrowth: int64(l.Shape.SpreadGrowth), In: weights, Out: plan.DtypeBF16, Flags: f | flags}
 	}
+	kept := func(m, nn, kk int64, flags uint32) motif.Shape { // a launch over the rows as they are stored between the GEMMs
+		s := shAt(m, nn, kk, flags)
+		s.Out = rows
+		return s
+	}
 	tl := busiestRankTokens(c, t, k, ep)
 	busy := func(p op.Problem) op.Problem {
 		p.Desc.Shape.Busy = tl
@@ -153,10 +166,47 @@ func ficutlassBF16(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k,
 	}
 	return append(dst,
 		problem(rRoute, dispatch.ProblemReduction, motif.Shape{M: t, Batch: k, Groups: e, In: lb, Flags: g | rflag}),
-		problem(row, dispatch.ProblemScan, shAt(t, 0, 0, 0)),
-		busy(problem(row, dispatch.ProblemCopy, shAt(t, 0, h, 0))),
+		problem(row, dispatch.ProblemScan, kept(t, 0, 0, 0)),
+		busy(problem(row, dispatch.ProblemCopy, kept(t, 0, h, 0))),
 		busy(problem(row, dispatch.ProblemGroupedGEMM, shAt(t, up, h, 0))),
-		busy(problem(row, dispatch.ProblemElementwise, shAt(t, n, 0, act))),
+		busy(problem(row, dispatch.ProblemElementwise, kept(t, n, 0, act))),
 		busy(problem(row, dispatch.ProblemGroupedGEMM, shAt(t, h, n, mm.FlagDown))),
 		problem(row, dispatch.ProblemReduction, shAt(t, h, 0, 0))), nil
+}
+
+// FICuteDSL is FlashInfer's CuTe DSL fused MoE on Hopper (vLLM FlashInferCuteDSLSm90Experts, experts/
+// flashinfer_cutedsl_sm90_moe.py@3b3ffc97): the backend vLLM ranks first for bf16 experts on compute capability 9
+// (fused_moe/oracle/unquantized.py).
+var FICuteDSL = Row{"flashinfer", "cute_dsl_fused_moe_bf16[cute-dsl]"}
+
+// ficuteDSL is that backend over bf16 weights with a non-gated activation: the router's top-k, then moe_sort, the gathering
+// w13 GEMM with the activation inside, the w2 GEMM and moe_unpermute (motif/moe/cutedsl_sm90.go). No row is expanded and no
+// launch activates. Entry Shape: as ficutlass's.
+func ficuteDSL(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, e int64, g uint32, dst []op.Problem) ([]op.Problem, error) {
+	ep := max(int64(l.Shape.KVHeads), 1)
+	if l.Shape.Format != BF16 || l.Shape.HeadDim != shapeflag.ActivationNonGated || l.Shape.Heads != shapeflag.ScoringSigmoidBias ||
+		n%8 != 0 || h%8 != 0 || e%ep != 0 || !mm.EPWidthOK(ep) {
+		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): intermediate %d, hidden %d, %d experts over %d ranks, "+
+			"weight format %+v, activation %d, scoring %d are not lowered on %s", l.Layer, n, h, e, ep, l.Shape.Format, l.Shape.HeadDim, l.Shape.Heads, FICuteDSL.Variant)
+	}
+	rRoute, err := o.RowIn(l, Routing.Library, Routing.Variant)
+	if err != nil {
+		return dst, err
+	}
+	row := o.Row(l)
+	sh := func(nn, kk int64, flags uint32) motif.Shape {
+		return motif.Shape{M: t, N: nn, K: kk, Batch: k, Groups: e, Spread: int64(l.Shape.Spread), SpreadGrowth: int64(l.Shape.SpreadGrowth),
+			In: plan.DtypeBF16, Out: plan.DtypeBF16, Flags: g | mm.EPFlags(ep) | flags}
+	}
+	gemm := func(nn, kk int64, flags uint32) op.Problem {
+		s := sh(nn, kk, flags)
+		s.Busy = busiestRankTokens(c, t, k, ep)
+		return problem(row, dispatch.ProblemGroupedGEMM, s)
+	}
+	return append(dst,
+		problem(rRoute, dispatch.ProblemReduction, motif.Shape{M: t, Batch: k, Groups: e, In: plan.DtypeFP32, Flags: g | mm.FlagBias}),
+		problem(row, dispatch.ProblemScan, sh(0, 0, 0)),
+		gemm(n, h, mm.FlagNonGated),
+		gemm(h, n, mm.FlagDown),
+		problem(row, dispatch.ProblemReduction, sh(h, 0, 0))), nil
 }

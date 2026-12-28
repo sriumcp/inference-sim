@@ -119,3 +119,68 @@ func TestFICutlassMXFP4RunsTheClampedGatedSequence(t *testing.T) {
 		t.Error("bf16 experts lowered with the clamped activation")
 	}
 }
+
+// GIVEN Nemotron-3 Super's experts whole on one of eight expert-parallel ranks, over per-tensor FP8 weights on the CUTLASS row and
+// over bf16 ones on the CuTe DSL row
+// WHEN Layer 5 lowers them
+// THEN the FP8 entry runs the bf16 one's launches with the rows it copies and activates stored in fp8, and the CuTe DSL entry
+// runs five: the choice, the sort, the two products and the sum, with no copy and no activation of its own; and each refuses
+// the gated activation.
+func TestExpertParallelNonGatedSequences(t *testing.T) {
+	lower := func(row experts.Row, f units.QuantFormat, act, tok int) ([]op.Problem, error) {
+		l := plan.LoweredLayer{Role: plan.RoleExperts, KernelImpl: impl(row, plan.PrimMoEGroupedGEMM),
+			Shape: plan.PrimitiveShape{M: 22, N: 2688, K: 1024, Experts: 512, Format: f, Heads: shapeflag.ScoringSigmoidBias, HeadDim: act, KVHeads: 8}}
+		o, err := forward.New(&plan.PoolPlan{Forward: []plan.LoweredLayer{l}, ForwardRows: []plan.KernelImpl{impl(experts.Routing, "")}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o.Counts(&l, &op.Counts{Tokens: tok, Padded: tok, Requests: tok, Launch: plan.LaunchEager, ExpertRankTokens: 8 * tok}, nil)
+	}
+	for _, tok := range []int{1, 192, 8192} {
+		q, err := lower(experts.FICutlass, experts.FP8PerTensor, shapeflag.ActivationNonGated, tok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := lower(experts.FICutlass, experts.BF16, shapeflag.ActivationNonGated, tok)
+		if err != nil || len(q) != len(b) {
+			t.Fatalf("%d launches, %d over bf16 (%v)", len(q), len(b), err)
+		}
+		for i := 1; i < len(q); i++ {
+			want := b[i].Desc
+			want.Shape.In = plan.DtypeFP8
+			if k := want.Kind; k == dispatch.ProblemScan || k == dispatch.ProblemCopy || k == dispatch.ProblemElementwise {
+				want.Shape.Out = plan.DtypeFP8
+			}
+			if q[i].Desc != want {
+				t.Errorf("%d tokens, launch %d: %+v, want %+v", tok, i, q[i].Desc, want)
+			}
+		}
+		c, err := lower(experts.FICuteDSL, experts.BF16, shapeflag.ActivationNonGated, tok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kinds := []dispatch.ProblemKind{dispatch.ProblemReduction, dispatch.ProblemScan, dispatch.ProblemGroupedGEMM, dispatch.ProblemGroupedGEMM, dispatch.ProblemReduction}
+		if len(c) != len(kinds) {
+			t.Fatalf("%d CuTe DSL launches, want %d", len(c), len(kinds))
+		}
+		for i := range c {
+			if c[i].Desc.Kind != kinds[i] {
+				t.Errorf("CuTe DSL launch %d is a %v, want %v", i, c[i].Desc.Kind, kinds[i])
+			}
+		}
+		if up, busy := c[2].Desc.Shape, b[3].Desc.Shape.Busy; up.Busy != busy || busy <= int64(tok) {
+			t.Errorf("%d tokens: the busiest rank's load is %d on the CuTe DSL row, %d on CUTLASS's", tok, up.Busy, busy)
+		}
+	}
+	for _, x := range []struct {
+		row experts.Row
+		f   units.QuantFormat
+	}{{experts.FICutlass, experts.FP8PerTensor}, {experts.FICuteDSL, experts.BF16}} {
+		if _, err := lower(x.row, x.f, 0, 8); err == nil {
+			t.Errorf("gated experts lowered on %s", x.row.Variant)
+		}
+	}
+	if _, err := lower(experts.FICuteDSL, experts.FP8PerTensor, shapeflag.ActivationNonGated, 8); err == nil {
+		t.Error("fp8 weights lowered on the CuTe DSL row")
+	}
+}

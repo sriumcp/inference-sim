@@ -186,6 +186,7 @@ const (
 	trtRouteOne, trtRouteCluster = 16, 256
 	trtApartCluster              = 1024
 	trtClusterBlocks             = 8
+	trtSortTrips                 = 4 // the dependent round trips of the sort over the whole GPU
 	trtTwoLaunchExperts          = 160
 )
 
@@ -221,7 +222,7 @@ func trtRoutingApart(r Routing, sms int, graph float64, dst []motif.Work) []moti
 	choose.Clocks = math.Ceil(motifs.Ratio(r.T, int64(sms))) * trtTopK(r)
 	on, trips := trtClusterBlocks, 2
 	if r.T > trtApartCluster {
-		on, trips = sms-trtClusterBlocks, 4
+		on, trips = sms-trtClusterBlocks, trtSortTrips
 	}
 	sort.Grid, sort.Units, sort.Dep, sort.Graph = float64(on), float64(on), float64(trips), graph
 	return append(dst, choose, sort)

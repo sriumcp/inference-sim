@@ -174,3 +174,111 @@ func TestFIActivationClampsInMoreOperations(t *testing.T) {
 		t.Errorf("clamped: %g bytes and %g operations; SiLU: %g and %g", glu.HBM, glu.CC, silu.HBM, silu.CC)
 	}
 }
+
+// GIVEN the CUTLASS sequence over per-tensor FP8 weights and over bf16 ones, at Nemotron-3 Super's experts on one of eight ranks
+// WHEN each launch runs T tokens at the same tiles
+// THEN the two do the same multiplications, the fp8 ones on the fp8 rate; every stored number the products read is half as
+// long (their bf16 output is not); the expanded rows and what the activation writes are fp8; and only the block-scaled path
+// pads an empty rank.
+func TestPerTensorFP8HalvesWhatTheProductsRead(t *testing.T) {
+	fp := func(T, n, k int64, flags uint32, out plan.Dtype) motif.Shape {
+		s := bf16Shape(T, n, k, flags|moe.EPFlags(8))
+		s.In, s.Out = plan.DtypeFP8, out
+		return s
+	}
+	bf := func(T, n, k int64, flags uint32) motif.Shape { return bf16Shape(T, n, k, flags|moe.EPFlags(8)) }
+	run := func(ws []motif.Work, err error) []motif.Work {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ws
+	}
+	none, facts0 := motif.Load{}, facts.KernelFacts{}
+	for _, T := range []int64{1, 128, 8192} {
+		rows := moe.Routing{T: T, E: 512, K: 22, L: 64}.LocalPairs()
+		for _, p := range []struct {
+			n, k  int64
+			flags uint32
+		}{{2688, 1024, 0}, {1024, 2688, moe.FlagDown}} {
+			inst := facts.Instance{Tile: [3]uint16{128, 64, 128}, Algo: moe.AlgoSwapAB}
+			q := run(moe.FIGroupedBF16(inst, fp(T, p.n, p.k, p.flags, plan.DtypeBF16), none, facts0, fiEnv, nil))
+			inst.Tile[2] = 64
+			b := run(moe.FIGroupedBF16(inst, bf(T, p.n, p.k, p.flags), none, facts0, fiEnv, nil))
+			x, y := q[len(q)-1], b[len(b)-1]
+			if x.TCBF16 != 0 || rel(x.TCFP8*x.Units, tensorOps(y)) > 1e-12 {
+				t.Errorf("T %d N %d: fp8 %g on the fp8 rate and %g on bf16's, want %g", T, p.n, x.TCFP8*x.Units, x.TCBF16, tensorOps(y))
+			}
+			written := rows * float64(2*p.n)
+			if rel(2*(x.HBM-written), y.HBM-written) > 1e-12 {
+				t.Errorf("T %d N %d: reads %g bytes, bf16 %g", T, p.n, x.HBM-written, y.HBM-written)
+			}
+		}
+		e := run(moe.FIExpand(facts.Instance{}, fp(T, 0, 1024, 0, plan.DtypeFP8), none, facts0, fiEnv, nil))
+		if want := (float64(T) + rows) * 1024; rel(e[0].HBM, want) > 1e-12 {
+			t.Errorf("T %d: the expansion moves %g bytes, want %g", T, e[0].HBM, want)
+		}
+		a := run(moe.FIActNonGated(facts.Instance{}, fp(T, 2688, 0, moe.FlagNonGated, plan.DtypeFP8), none, facts0, fiEnv, nil))
+		if want := rows * 2688 * 3; rel(a[0].HBM, want) > 1e-12 {
+			t.Errorf("T %d: the activation moves %g bytes, want %g", T, a[0].HBM, want)
+		}
+		plain := run(moe.FIPrologue(facts.Instance{}, fp(T, 0, 0, 0, plan.DtypeFP8), none, facts0, fiEnv, nil))
+		padded := run(moe.FIPrologue(facts.Instance{}, fp(T, 0, 0, 0, plan.DtypeBF16), none, facts0, fiEnv, nil))
+		if len(padded) != len(plain)+1 {
+			t.Errorf("T %d: %d launches sort the rows, %d with the block-scaled path's pad", T, len(plain), len(padded))
+		}
+	}
+}
+
+// GIVEN the CuTe DSL products over bf16 weights beside the CUTLASS ones at an unswapped tile of the same size
+// WHEN they run T tokens
+// THEN they multiply the same padded tiles; the first reads each token's row once out of the T rows it gathers from, however
+// many experts chose it, where CUTLASS reads the expanded copies, and activates in the same launch; and the sort moves no row:
+// its bytes do not depend on the hidden size.
+func TestCuteDSLGathersInsteadOfExpanding(t *testing.T) {
+	none, facts0 := motif.Load{}, facts.KernelFacts{}
+	for _, T := range []int64{1, 200, 3000, 8192} {
+		inst := facts.Instance{Tile: [3]uint16{128, 128, 64}}
+		up, down := bf16Shape(T, 2688, 1024, moe.EPFlags(8)), bf16Shape(T, 1024, 2688, moe.EPFlags(8)|moe.FlagDown)
+		cut, err := moe.FIGroupedBF16(inst, up, none, facts0, fiEnv, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		up.Flags |= moe.FlagNonGated
+		a, err := moe.CDGroupedBF16(inst, up, none, facts0, fiEnv, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := moe.CDGroupedBF16(inst, down, none, facts0, fiEnv, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(a) != 1 || len(b) != 1 || rel(tensorOps(a[0]), tensorOps(cut[1])) > 1e-12 || a[0].CC <= 0 || b[0].CC != 0 {
+			t.Errorf("T %d: up %+v, down %+v, want CUTLASS's product %+v with the activation in the first alone", T, a, b, cut[1])
+		}
+		rows := moe.Routing{T: T, E: 512, K: 22, L: 64}.LocalPairs()
+		if saved := (rows - min(rows, float64(T))) * 1024 * 2; math.Abs(cut[1].HBM-a[0].HBM-saved) > 1e-9*cut[1].HBM {
+			t.Errorf("T %d: reads %g bytes fewer than the expanded rows, want %g", T, cut[1].HBM-a[0].HBM, saved)
+		}
+		s, err := moe.CDSort(facts.Instance{}, up, none, facts0, fiEnv, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		up.K, up.N = 4*up.K, 4*up.N
+		wide, _ := moe.CDSort(facts.Instance{}, up, none, facts0, fiEnv, nil)
+		if want := 1 + btoi(T > 4096); len(s) != want || s[len(s)-1].HBM != wide[len(wide)-1].HBM {
+			t.Errorf("T %d: %d sort launches, want %d, of the same bytes at any width", T, len(s), want)
+		}
+	}
+	bad := bf16Shape(8, 2688, 1024, 0)
+	if _, err := moe.CDGroupedBF16(facts.Instance{Tile: [3]uint16{128, 128, 64}}, bad, none, facts0, fiEnv, nil); err == nil {
+		t.Error("a gated first product priced")
+	}
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}

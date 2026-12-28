@@ -14,7 +14,8 @@
 //     _moe_C.routing), Marlin w13, the activation (vllm-csrc _C.act_and_mul), Marlin w2, the top-k
 //     sum and the output slice (pytorch aten);
 //   - vllm-csrc triton.moe[jit] (TritonExperts, moe_backend triton, block-FP8 weights): see triton.go;
-//   - flashinfer cutlass_fused_moe (FlashInferExperts, block-FP8 weights under expert parallelism): see ficutlass.go;
+//   - flashinfer cutlass_fused_moe (FlashInferExperts, block-FP8 weights under expert parallelism, or per-tensor FP8
+//     ones) and cute_dsl_fused_moe_bf16[cute-dsl] (FlashInferCuteDSLSm90Experts, bf16 weights): see ficutlass.go;
 //   - sgl-deep-gemm m_grouped_fp8_gemm[jit] (SGLang's DeepGEMM experts) and deep_gemm
 //     m_grouped_fp8_gemm_nt_contiguous[jit] (vLLM's): see deepgemm.go.
 //
@@ -322,7 +323,7 @@ func problems(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.P
 	t := max(o.Padded(c), 1)
 	g := forward.GraphFlag(l, c.Launch)
 	entry := Row{l.KernelImpl.Library, l.KernelImpl.Variant}
-	for _, r := range []Row{TRTLLM, TritonMoE, FICutlass, DeepGEMM, OAI, Marlin, Humming} {
+	for _, r := range []Row{TRTLLM, TritonMoE, FICutlass, FICuteDSL, DeepGEMM, OAI, Marlin, Humming} {
 		if o.Stands(l, r.Library, r.Variant) {
 			entry = r // an engine's own row for a launch sequence the role names (forward.Lowerer.Aliases)
 			break
@@ -335,6 +336,8 @@ func problems(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.P
 		return triton(o, l, c, t, k, n, h, e, g, dst)
 	case FICutlass:
 		return ficutlass(o, l, c, t, k, n, h, e, g, dst)
+	case FICuteDSL:
+		return ficuteDSL(o, l, c, t, k, n, h, e, g, dst)
 	case DeepGEMM:
 		return deepGEMM(o, l, c, t, k, n, h, e, g, dst)
 	case DeepGEMMContiguous:

@@ -75,3 +75,42 @@ func TestGroupedWavesCountTheGroups(t *testing.T) {
 		t.Errorf("rule chose %dx%d, grouped config %dx%d", bm, bn, g.BlockM, g.BlockN)
 	}
 }
+
+// GIVEN the products of weights with no block scales on both rows (top 22 of 512 experts, 64 of them on this rank)
+// WHEN the tokens grow
+// THEN the token tile never shrinks, holds the rows an active expert expects up to 128 of them, and is one the library has:
+// 16 to 256 on the CUTLASS row, 64 or 128 on the CuTe DSL one; and fp8 weights with a scale block still take the
+// block-scaled kernel.
+func TestTheUnscaledTokenTileHoldsAnExpertsRows(t *testing.T) {
+	for _, r := range []struct {
+		row   func(*dispatch.Query, dispatch.Env) (dispatch.KernelChoice, error)
+		in    plan.Dtype
+		tiles map[uint16]bool
+	}{{rule, plan.DtypeFP8, map[uint16]bool{16: true, 32: true, 64: true, 128: true}}, {cuteDSL, plan.DtypeBF16, map[uint16]bool{64: true, 128: true}}} {
+		last, seen := uint16(0), map[uint16]bool{}
+		for m := int64(1); m < 20000; m += 1 + m/9 {
+			q := dispatch.Query{Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemGroupedGEMM, Shape: motif.Shape{M: m, N: 2688, K: 1024, Batch: 22, Groups: 512,
+				In: r.in, Out: plan.DtypeBF16, Flags: mm.EPFlags(8)}}, Ctx: dispatch.Ctx{SMs: 132}}
+			c, err := r.row(&q, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := c.Instance()
+			tok := in.Tile[0]
+			if in.Algo == mm.AlgoSwapAB {
+				tok = in.Tile[1]
+			}
+			pairs := m * 22 / 8
+			if rows := pairs / max(min(pairs, 64), 1); tok < last || !r.tiles[tok] || int64(tok) < min(rows, 128) {
+				t.Fatalf("%d tokens: token tile %d after %d, for %d rows an expert", m, tok, last, rows)
+			}
+			last, seen[tok] = tok, true
+		}
+		if len(seen) != len(r.tiles) {
+			t.Errorf("tiles taken %v, want all of %v", seen, r.tiles)
+		}
+	}
+	if bm, _, _ := choose(t, 512, 1024, 2688, 8, 132); bm == 0 {
+		t.Error("block-scaled weights took an unscaled product")
+	}
+}

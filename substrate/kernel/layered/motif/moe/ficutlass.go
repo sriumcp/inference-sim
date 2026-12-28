@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
@@ -149,7 +150,8 @@ func ewF(elems, rd, wr, l2 float64, cc, sfu int64, maxGrid int64, graph float64)
 // sort is one CTA (round 3's counts: 8 operations, 12 bytes per routed id, the L+1 offsets); otherwise the three
 // prefix-sum kernels at the grids computeNumTokensPerBlock gives (FCM:652-661,700-730,830-840,960-992): L x
 // ceil(T / n) CTAs of n threads (each reading its tokens' k ids and scanning), one CTA over the L x blocks counts,
-// L x blocks CTAs scattering the rows. Under expert parallelism the pad kernel (one CTA, the L+1 offsets) follows.
+// L x blocks CTAs scattering the rows. Under expert parallelism the pad kernel (one CTA, the L+1 offsets) follows, but
+// for the rows of per-tensor FP8 (Out fp8), which the block-scale path's pad does not concern.
 func FIPrologue(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	c, err := fiRouting(&s)
 	if err != nil {
@@ -181,7 +183,7 @@ func FIPrologue(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFac
 		hbmM := float64(cells*idx*fiRW) + times(c.pairs, idx*fiScatterWords)
 		dst = append(dst, smallF(cf, n, times(c.pairs, fiScatterWords), hbmM, hbmM, fiScanDep, g))
 	}
-	if EPOf(s.Flags) > 1 {
+	if EPOf(s.Flags) > 1 && s.Out != plan.DtypeFP8 {
 		hbm := float64((l + 1) * idx64 * fiRW)
 		dst = append(dst, smallF(1, fiPadThreads, float64(l+1), hbm, hbm, fiScanDep, g))
 	}
@@ -191,14 +193,19 @@ func FIPrologue(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFac
 // FIExpand (KernelFIExpand): expandInputRows. Shape: M tokens, K hidden, Batch top_k, Groups experts, EPFlags;
 // FlagGraph. It reads each token's bf16 row once and writes it to each of its local rows (bf16: the block-scale path
 // takes the unquantized activation, vLLM experts/flashinfer_cutlass_moe.py:387-396@3b3ffc97, and the GEMMs' 1x128
-// quantization reads bf16, FIK:1538); grid at most SMs x 8 (round 3).
+// quantization reads bf16, FIK:1538), or fp8 rows where the activation was quantized to fp8 first (Out fp8); grid at most
+// SMs x 8 (round 3).
 func FIExpand(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	c, err := fiRouting(&s)
 	if err != nil || s.K <= 0 {
 		return dst, fmt.Errorf("flashinfer cutlass moe expand: hidden %d: %v", s.K, err)
 	}
 	rows := c.pairs * float64(s.K)
-	return append(dst, ewF(rows, float64(c.t*s.K*bf16), times(rows, bf16), times(rows, bf16*fiRW), 1, 0, int64(env.SMs)*8, motifs.Graph(&s))), nil
+	el := int64(bf16)
+	if s.Out == plan.DtypeFP8 {
+		el = fp8
+	}
+	return append(dst, ewF(rows, float64(c.t*s.K*el), times(rows, el), times(rows, el*fiRW), 1, 0, int64(env.SMs)*8, motifs.Graph(&s))), nil
 }
 
 // FIActivation (KernelFIActivation): doActivation, gated SiLU over the local rows. Shape: N the intermediate per
