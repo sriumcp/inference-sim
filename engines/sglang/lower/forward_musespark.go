@@ -250,7 +250,7 @@ func (f *museSparkForward) layer(i int, last bool, kind *model.LayerKind) error 
 	shape := plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: L, Heads: f.mode | shapeflag.QuantizedApart, KVHeads: f.ep, Experts: ex.Experts, Spread: ex.SpreadMilli(), SpreadGrowth: ex.GrowthMilli(), Format: format}
 	f.entry(i, plan.RoleExperts, rowTRTExperts, shape, false).When = decode
 	sum := plan.PrimitiveShape{N: L} // before the norm: the ranks hold different experts
-	if (f.tp == 4 || f.tp == 8) && !f.rel.MuseStepsApart {
+	if f.tp == 4 || f.tp == 8 {
 		sum.M = shapeflag.SameLaunch // muse_spark_finalize_workspace.py: a generation step's rows are summed where they are pushed
 		f.entry(i, plan.RoleAllReduce, f.arRow, sum, true).When = plan.StepWhen{NoPrompt: true}
 		sum.M = 0
@@ -270,7 +270,7 @@ func (f *museSparkForward) layer(i int, last bool, kind *model.LayerKind) error 
 	f.projection(i, up)
 	from := len(*f.into)
 	f.split(func() { f.stream(i, H, residual+hidden, residual+hidden, boundaryOps) })
-	if f.tp > 1 && !last && !f.rel.MuseStepsApart && f.gather > 0 {
+	if f.tp > 1 && !last && !f.rel.MuseNormsApart && f.gather > 0 {
 		// all_gather_norm_residual: the ranks' columns are gathered by the kernel that norms and adds them.
 		l := &(*f.into)[from]
 		one := *l

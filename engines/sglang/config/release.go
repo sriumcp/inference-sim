@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // BuildKey is the engine block's key that names the SGLang release whose layers a pool runs, for a comparison with a run
@@ -154,10 +155,9 @@ type Release struct {
 	// own; v0.5.23 runs both in the all-reduce behind them where that is one kernel (layer_boundary/fusions/custom_all_reduce_fusion.py).
 	M3FinalizesApart bool
 
-	// MuseStepsApart: Muse Spark sums a token's expert rows and reduces them over the ranks, and gathers the way back up and norms
-	// it, in two launches each; v0.5.23 runs each pair as one (layers/communication/muse_spark_finalize_workspace.py,
-	// kernels/ops/communication/muse_spark_all_gather_norm_residual.py).
-	MuseStepsApart bool
+	// MuseNormsApart: Muse Spark gathers the way back up from its experts and norms it in two launches; v0.5.23 does both in one
+	// (kernels/ops/communication/muse_spark_all_gather_norm_residual.py).
+	MuseNormsApart bool
 
 	// AllReduceBuild names the custom all-reduce of a release that runs another than the pin's (kernels/dispatch
 	// customAR): the wheel's to v0.5.11, then the JIT one with the thresholds of v0.5.12 and of v0.5.16.
@@ -205,11 +205,18 @@ const (
 )
 
 // change is what the releases from one to another, both included, run where the pin runs something else. No from is the
-// first release.
+// first release. since and until are the days main took it and dropped it, for a nightly build (nightly), which stands between
+// its release and the next: a nightly of the last release before from that is no older than since runs it, and one of to that is
+// no older than until does not. Without a day a nightly runs as its release does.
 type change struct {
-	from, to string
-	set      func(*Release)
+	from, to     string
+	set          func(*Release)
+	since, until string
 }
+
+// nightly separates a release from the day of main a nightly build is of, YYYYMMDD: v0.5.22+20261021 is main of 21 October 2026,
+// whose newest release is v0.5.22.
+const nightly = "+"
 
 // changes is every difference between the releases, one line for each span of them; Release's fields say what each is and
 // where it was read. A repair that goes with a release is added here and nowhere else.
@@ -220,50 +227,52 @@ type change struct {
 var changes = []change{
 	{"", "v0.5.9", func(r *Release) {
 		r.SplitDeltaNet, r.IndexedStateCommit, r.NoGemmaFusion, r.NoPrefillGraph = true, true, true, true
-	}},
-	{"", "v0.5.10", func(r *Release) { r.RoutesApart, r.NoDraftPrefillGraph = true, true }},
-	{"v0.5.10", "v0.5.12", func(r *Release) { r.NoWholeGLMPrefill = true }},
+	}, "", ""},
+	{"", "v0.5.10", func(r *Release) { r.RoutesApart, r.NoDraftPrefillGraph = true, true }, "", ""},
+	{"v0.5.10", "v0.5.12", func(r *Release) { r.NoWholeGLMPrefill = true }, "", ""},
 	{"", "v0.5.11", func(r *Release) {
 		r.WideDeepGEMM, r.SplitIndexScale, r.TritonDraftExperts, r.ApartDeepSeekV4 = true, true, true, true
 		r.AllReduceBuild, r.FlashInferLinears, r.SerialFP4Quantizer = AllReduceWheel, "cutlass", true
-	}},
-	{"v0.5.11", "v0.5.13", func(r *Release) { r.PadsAllHeads = true }},
+	}, "", ""},
+	{"v0.5.11", "v0.5.13", func(r *Release) { r.PadsAllHeads = true }, "", ""},
 	{"", "v0.5.12", func(r *Release) {
 		r.SerialDraftWorker, r.AwaitsVerify, r.NoBlackwellFlashInferVerify = true, true, true
 		r.LengthsOnGPU = nil
 		r.SerialDeepGEMM, r.CastsRoutingScores, r.ActivatesApart = true, true, true
-	}},
-	{"v0.5.12", "v0.5.15", func(r *Release) { r.AllReduceBuild, r.FlashInferLinears = AllReduceV12, "0.6.12" }},
+	}, "", ""},
+	{"v0.5.12", "v0.5.15", func(r *Release) { r.AllReduceBuild, r.FlashInferLinears = AllReduceV12, "0.6.12" }, "", ""},
 	{"", "v0.5.13", func(r *Release) {
 		r.UncapturedDraftExtend, r.CopiesExpertScales, r.CastsRoutingBias, r.SerialTriton = true, true, true, true
-	}},
-	{"v0.5.13", "v0.5.13", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla"} }},
-	{"", "v0.5.14", func(r *Release) { r.SplitQueryKeyNorm, r.OneCTATopK, r.OneShapeFewRows = true, true, true }},
-	{"v0.5.14", "v0.5.14", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla", "trtllm_mha"} }},
-	{"", "v0.5.15", func(r *Release) { r.NoFlashInferPrefill, r.SerialQuantizer = true, true }},
-	{"", "v0.5.16", func(r *Release) { r.SerialLatentDecode = true }},
-	{"v0.5.15", "v0.5.15", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla", "trtllm_mha", "dsa"} }},
-	{"v0.5.16", "v0.5.22", func(r *Release) { r.AllReduceBuild = AllReduceV16 }},
-	{"v0.5.16", "v0.5.16", func(r *Release) { r.FlashInferLinears = "0.6.14" }},
-	{"", "v0.5.15", func(r *Release) { r.SmallProducts = "" }},
-	{"v0.5.16", "v0.5.16", func(r *Release) { r.SmallProducts = SmallProductsV16 }},
-	{"v0.5.17", "v0.5.18", func(r *Release) { r.SmallProducts = SmallProductsV17 }},
-	{"v0.5.19", "v0.5.19", func(r *Release) { r.SmallProducts = SmallProductsV19 }},
-	{"v0.5.17", "v0.5.17", func(r *Release) { r.FlashInferLinears = "0.6.15" }},
-	{"", "v0.5.17", func(r *Release) { r.SlowMaskedVerify, r.AddsSharedApart = true, true }},
-	{"v0.5.18", "v0.5.20", func(r *Release) { r.AddsSharedAtAnySize = true }},
-	{"", "v0.5.18", func(r *Release) {
-		r.SplitDecodeConv, r.NoHopperFlashInferPrefill, r.OneCTAPrefillTopK = true, true, true
-	}},
-	{"", "v0.5.21", func(r *Release) { r.SecondTokenizerPass, r.SerialPromptTokenizer = true, true }},
-	{"", "v0.5.22", func(r *Release) { r.WholePromptTokenizer, r.MLAPrefillGraph = true, 2048 }},
-	{"", "v0.5.23", func(r *Release) { r.GathersEachGroup = true }},
-	{"v0.5.20", "v0.5.22", func(r *Release) { r.SmallProducts = SmallProductsV20 }},
-	{"v0.5.23", "v0.5.23", func(r *Release) { r.SmallProducts = SmallProductsV23 }},
-	{"", "v0.5.19", func(r *Release) { r.FewTokenGate = GateOneWidth }},
-	{"v0.5.20", "v0.5.23", func(r *Release) { r.FewTokenGate = GateTiny }},
-	{"", "v0.5.21", func(r *Release) { r.M3WholeGate = true }},
-	{"", "v0.5.22", func(r *Release) { r.M3FinalizesApart, r.MuseStepsApart = true, true }},
+	}, "", ""},
+	{"v0.5.13", "v0.5.13", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla"} }, "", ""},
+	{"", "v0.5.14", func(r *Release) { r.SplitQueryKeyNorm, r.OneCTATopK, r.OneShapeFewRows = true, true, true }, "", ""},
+	{"v0.5.14", "v0.5.14", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla", "trtllm_mha"} }, "", ""},
+	{"", "v0.5.15", func(r *Release) { r.NoFlashInferPrefill, r.SerialQuantizer = true, true }, "", ""},
+	{"", "v0.5.16", func(r *Release) { r.SerialLatentDecode = true }, "", ""},
+	{"v0.5.15", "v0.5.15", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla", "trtllm_mha", "dsa"} }, "", ""},
+	{"v0.5.16", "v0.5.22", func(r *Release) { r.AllReduceBuild = AllReduceV16 }, "", "20261016"},
+	{"v0.5.16", "v0.5.16", func(r *Release) { r.FlashInferLinears = "0.6.14" }, "", ""},
+	{"", "v0.5.15", func(r *Release) { r.SmallProducts = "" }, "", ""},
+	{"v0.5.16", "v0.5.16", func(r *Release) { r.SmallProducts = SmallProductsV16 }, "", ""},
+	{"v0.5.17", "v0.5.18", func(r *Release) { r.SmallProducts = SmallProductsV17 }, "", ""},
+	{"v0.5.19", "v0.5.19", func(r *Release) { r.SmallProducts = SmallProductsV19 }, "", "20260908"},
+	{"v0.5.17", "v0.5.17", func(r *Release) { r.FlashInferLinears = "0.6.15" }, "", ""},
+	{"", "v0.5.17", func(r *Release) { r.SlowMaskedVerify = true }, "", "20260812"},
+	{"", "v0.5.17", func(r *Release) { r.AddsSharedApart = true }, "", "20260805"},
+	{"v0.5.18", "v0.5.20", func(r *Release) { r.AddsSharedAtAnySize = true }, "20260805", ""},
+	{"", "v0.5.18", func(r *Release) { r.SplitDecodeConv, r.NoHopperFlashInferPrefill = true, true }, "", ""},
+	{"", "v0.5.18", func(r *Release) { r.OneCTAPrefillTopK = true }, "", "20260821"},
+	{"", "v0.5.21", func(r *Release) { r.SecondTokenizerPass, r.SerialPromptTokenizer = true, true }, "", "20261009"},
+	{"", "v0.5.22", func(r *Release) { r.WholePromptTokenizer = true }, "", "20261024"},
+	{"", "v0.5.22", func(r *Release) { r.MLAPrefillGraph = 2048 }, "", "20261021"},
+	{"", "v0.5.23", func(r *Release) { r.GathersEachGroup = true }, "", "20261105"},
+	{"v0.5.20", "v0.5.22", func(r *Release) { r.SmallProducts = SmallProductsV20 }, "20260908", "20261018"},
+	{"v0.5.23", "v0.5.23", func(r *Release) { r.SmallProducts = SmallProductsV23 }, "20261018", "20261110"},
+	{"", "v0.5.19", func(r *Release) { r.FewTokenGate = GateOneWidth }, "", "20260901"},
+	{"v0.5.20", "v0.5.23", func(r *Release) { r.FewTokenGate = GateTiny }, "20260901", "20261105"},
+	{"", "v0.5.21", func(r *Release) { r.M3WholeGate = true }, "", "20261008"},
+	{"", "v0.5.22", func(r *Release) { r.M3FinalizesApart = true }, "", "20261025"},
+	{"", "v0.5.22", func(r *Release) { r.MuseNormsApart = true }, "", "20261020"},
 }
 
 // pin is the pinned release.
@@ -295,12 +304,19 @@ func ReleaseOf(name string) (Release, error) {
 	if name == "" {
 		return r, nil
 	}
-	at := slices.Index(named, name)
-	if at < 0 {
-		return r, fmt.Errorf("%s %q is not a release this build models beside its pin; known: %s (unset runs the pin)", BuildKey, name, strings.Join(named, ", "))
+	release, day, _ := strings.Cut(name, nightly)
+	at := slices.Index(named, release)
+	if _, err := time.Parse("20060102", day); at < 0 || name != release && err != nil {
+		return r, fmt.Errorf("%s %q is not a release this build models beside its pin; known: %s, each also with a day of main after it, as v0.5.22+20261021 (unset runs the pin)", BuildKey, name, strings.Join(named, ", "))
 	}
 	for _, c := range changes {
-		if (c.from == "" || at >= place(c.from)) && at <= place(c.to) {
+		from, to := 0, place(c.to)
+		if c.from != "" {
+			from = place(c.from)
+		}
+		early := day != "" && c.since != "" && at == from-1 && day >= c.since
+		ended := day != "" && c.until != "" && at == to && day >= c.until
+		if (early || at >= from) && at <= to && !ended {
 			c.set(&r)
 		}
 	}
