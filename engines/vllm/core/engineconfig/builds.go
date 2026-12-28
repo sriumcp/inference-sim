@@ -78,6 +78,10 @@ type Runs struct {
 	RoutesApart bool
 	// NoSmallRouter: a gate of DeepSeek's width runs torch's product at every size (before gate_linear.py, v0.17.0).
 	NoSmallRouter bool
+	// ScalesExperts: MiniMax-M3's routed experts' output is multiplied by routed_scaling_factor in a launch of its own before the
+	// shared expert's is added (fused_moe/runner/moe_runner.py _maybe_apply_routed_scale_to_output); from #47408 of 2026-07-07
+	// the routing scales its weights instead.
+	ScalesExperts bool
 	// EncodeWork is how many encodes of a compiled tokenizer the model's own takes per token, where the release's transformers
 	// library makes it more than the one the lowering counts; 0 is one. A micro-benchmark on one core states it.
 	EncodeWork float64
@@ -200,9 +204,9 @@ var builds = map[string]Build{
 	BuildCutlassLinears:      {Head: "v0.23.0", Runs: Runs{FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
 	BuildTritonKernels36:     {Head: "2a69949bdadf0e8942b7a1619b229cb475beef20", Runs: Runs{TritonKernels36: true}},
 	BuildTritonKernels36v021: {Head: "ad7125a431e176d4161099480a66f0169609a690", Runs: Runs{TritonKernels36: true, RoutesTwice: true}},
-	BuildMiniMaxM3v024:       {Head: "93d8f834dd8acf33eb0e2a75b2711b628cb6e226", Runs: Runs{FlashInfer: "0.6.13"}},
-	BuildMiniMaxM3June11:     {Head: "454b47db8", Runs: Runs{FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
-	BuildMiniMaxM3June18:     {Head: "8b00f4123", Runs: Runs{FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildMiniMaxM3v024:       {Head: "93d8f834dd8acf33eb0e2a75b2711b628cb6e226", Runs: Runs{ScalesExperts: true, FlashInfer: "0.6.13"}},
+	BuildMiniMaxM3June11:     {Head: "454b47db8", Runs: Runs{ScalesExperts: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildMiniMaxM3June18:     {Head: "8b00f4123", Runs: Runs{ScalesExperts: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
 	BuildGptOssV016:          {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{TunesPowersOfTwo: true, TunesToCapture: true, AllReduceApart: true, PadsExperts: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
 	BuildGptOssV016Fused:     {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{TunesPowersOfTwo: true, TunesToCapture: true, PadsExperts: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
 	BuildGptOssV012Fused:     {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{TunesPowersOfTwo: true, TunesToCapture: true, PadsExperts: true, ClonesReduced: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},

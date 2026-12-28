@@ -229,6 +229,10 @@ func m3Experts(f *forwardBuilder, i int, kind *model.LayerKind, ex *model.Node, 
 		f.last().Collective = &plan.Collective{Group: f.ep}
 	}
 	f.entry(i, plan.RoleGatedMLP, dense, plan.PrimitiveShape{N: sg.N / 2 / f.tp, K: f.H, M: sharedExpertSideStreamTokens, Format: mxfp8Format}, false, false)
-	f.addShared(i, f.H, rowInductor, 1)
+	steps := 1
+	if f.build.ScalesExperts {
+		steps = 2
+	}
+	f.addShared(i, f.H, rowAten, steps) // moe_runner.py forward: no pass compiles the model
 	return nil
 }
