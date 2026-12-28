@@ -457,13 +457,29 @@ func (f *deepseekForward) fewRows(n, k int) bool {
 // The gate of DeepSeek's width runs a kernel written for it up to smallRouterTokens tokens (deepseek_v2.py MoEGate.forward).
 const smallRouterTokens, smallRouterWidth = 16, 7168
 
+// tinyGate is the form of tiny_gemm.py a release's gate over experts experts of width h runs at few tokens, 0 where it has none
+// (deepseek_common/utils.py tiny_router_gemm_max_tokens).
+func tinyGate(rel config.Release, experts, h int) int {
+	if h%512 != 0 || h > 16384 || h <= experts {
+		return 0
+	}
+	switch rel.FewTokenGate {
+	case config.GateTiny:
+		return shapeflag.TinyGate
+	case config.GateTinyTensor:
+		return shapeflag.TinyGateTensor
+	}
+	return 0
+}
+
 // router is the gate over experts experts and, where casts, the cast of its bf16 scores to the fp32 the routing takes; the small
 // kernel writes fp32.
 func (f *deepseekForward) router(i, experts int, casts bool) {
 	var above plan.StepWhen
 	opens := f.opens
-	if f.H == smallRouterWidth && (experts == 256 || experts == 384) {
-		f.entry(i, plan.RoleGateFP32, rowJIT, plan.PrimitiveShape{M: smallRouterTokens, N: experts, K: f.H, Format: bf16Format}, false).When.MaxTokens = smallRouterTokens
+	tiny := tinyGate(f.rel, experts, f.H)
+	if tiny != 0 || f.rel.FewTokenGate == config.GateOneWidth && f.H == smallRouterWidth && (experts == 256 || experts == 384) {
+		f.entry(i, plan.RoleGateFP32, rowJIT, plan.PrimitiveShape{M: smallRouterTokens, N: experts, K: f.H, Heads: tiny, Format: bf16Format}, false).When.MaxTokens = smallRouterTokens
 		above.MinTokens, f.opens = smallRouterTokens+1, opens
 	}
 	f.entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: experts, K: f.H, Format: bf16Format}, false).When = above

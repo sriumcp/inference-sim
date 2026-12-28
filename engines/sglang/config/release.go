@@ -143,6 +143,12 @@ type Release struct {
 	// grows with the context; v0.5.15 runs DeepSeek-V4's top-k on decodes and verifies, a cluster of CTAs a row, and v0.5.19 on
 	// prefills (OneCTAPrefillTopK; layers/attention/dsa/dsa_topk_backend.py topk_transform).
 	OneCTATopK, OneCTAPrefillTopK bool
+	// FewTokenGate is what the DeepSeek family's gate, and from v0.5.22 MiniMax M3's (M3WholeGate: before it), runs at up to 16
+	// tokens: DeepSeek's own kernel at the width it is written for (GateOneWidth), from v0.5.20 a product for most widths
+	// (GateTiny, kernels/ops/gemm/tiny_gemm.py), and from v1.0.0 that with a form on mma.sync beside it (GateTinyTensor).
+	FewTokenGate string
+	M3WholeGate  bool
+
 	// AllReduceBuild names the custom all-reduce of a release that runs another than the pin's (kernels/dispatch
 	// customAR): the wheel's to v0.5.11, then the JIT one with the thresholds of v0.5.12 and of v0.5.16.
 	AllReduceBuild string
@@ -177,6 +183,13 @@ const (
 	SmallProductsV17 = "bf16-v0.5.17"
 	SmallProductsV19 = "bf16-v0.5.19"
 	SmallProductsV20 = "bf16-v0.5.20"
+)
+
+// The few-token gates (Release.FewTokenGate).
+const (
+	GateOneWidth   = "dsv3_router_gemm"
+	GateTiny       = "tiny_gemm"
+	GateTinyTensor = "tiny_gemm+mma"
 )
 
 // change is what the releases from one to another, both included, run where the pin runs something else. No from is the
@@ -233,12 +246,16 @@ var changes = []change{
 	{"", "v0.5.21", func(r *Release) { r.SecondTokenizerPass, r.SerialPromptTokenizer = true, true }},
 	{"", "v0.5.22", func(r *Release) { r.WholePromptTokenizer, r.MLAPrefillGraph = true, 2048 }},
 	{"", "v0.5.23", func(r *Release) { r.GathersEachGroup = true }},
+	{"", "v0.5.19", func(r *Release) { r.FewTokenGate = GateOneWidth }},
+	{"v0.5.20", "v0.5.23", func(r *Release) { r.FewTokenGate = GateTiny }},
+	{"", "v0.5.21", func(r *Release) { r.M3WholeGate = true }},
 }
 
 // pin is the pinned release.
 func pin() Release {
 	return Release{
 		MLAPrefillGraph: 8192,
+		FewTokenGate:    GateTinyTensor,
 		SmallProducts:   SmallProductsV20,
 		LengthsOnGPU:    []string{"triton", "trtllm_mla", "trtllm_mha", "dsa", "cutedsl_mla", "flashmla", "fa3", "fa4", "hpc_ops", "dsv4"},
 	}

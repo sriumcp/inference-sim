@@ -54,7 +54,7 @@ func TestMiniMaxM3MXFP8OnHopperIsRefusedByName(t *testing.T) {
 
 // GIVEN MiniMax-M3.1-Flash, whose gate SGLang keeps in bf16 (minimax_m3.py _compute_router_logits, SGLANG_OPT_USE_BF16_ROUTER_GEMM)
 // WHEN it is lowered for the layered core
-// THEN every layer with routed experts routes once, on weights of 16 bits, half of what a 32-bit gate reads.
+// THEN every layer with routed experts routes once, at few tokens and at many, on weights of 16 bits, half of what a 32-bit gate reads.
 func TestMiniMaxM3RoutesOnSixteenBitWeights(t *testing.T) {
 	d := pool(t, 4, "moe_runner_backend: flashinfer_trtllm_routed\n")
 	d.Pricing = &deployment.Pricing{Core: deployment.PricingLayered}
@@ -62,19 +62,24 @@ func TestMiniMaxM3RoutesOnSixteenBitWeights(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gates, experts := 0, 0
-	for _, l := range low.Plan.Forward {
-		switch {
-		case l.Role == plan.RoleExperts:
-			experts++
-		case l.Shape.N == 128 && l.Shape.K == 6144:
-			gates++
-			if l.Shape.Format.PayloadBits != 16 {
-				t.Errorf("layer %d routes on weights of %v bits, SGLang keeps 16", l.Layer, l.Shape.Format.PayloadBits)
+	for _, tokens := range []int{1, 16, 17, 4096} {
+		gates, experts := 0, 0
+		for _, l := range low.Plan.Forward {
+			if tokens < l.When.MinTokens || l.When.MaxTokens > 0 && tokens > l.When.MaxTokens {
+				continue
+			}
+			switch {
+			case l.Role == plan.RoleExperts:
+				experts++
+			case l.Shape.N == 128 && l.Shape.K == 6144:
+				gates++
+				if l.Shape.Format.PayloadBits != 16 {
+					t.Errorf("layer %d routes on weights of %v bits, SGLang keeps 16", l.Layer, l.Shape.Format.PayloadBits)
+				}
 			}
 		}
-	}
-	if gates == 0 || gates != experts {
-		t.Errorf("%d gates for %d layers of routed experts", gates, experts)
+		if gates == 0 || gates != experts {
+			t.Errorf("%d tokens: %d gates for %d layers of routed experts", tokens, gates, experts)
+		}
 	}
 }

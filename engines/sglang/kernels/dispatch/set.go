@@ -65,10 +65,13 @@ func byKind(row string, m map[dispatch.ProblemKind]rules.Rule) rules.Rule {
 }
 
 // fewRows is the two bf16 products SGLang writes for steps of at most 16 tokens, told apart by their output: DeepSeek's small gate
-// writes fp32 (dsv3_router_gemm), the latent projection bf16 (dsv3_fused_a_gemm).
+// writes fp32 (dsv3_router_gemm, or tiny_gemm.py after it), the latent projection bf16 (dsv3_fused_a_gemm).
 func fewRows(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 	if q.Desc.Shape.Out == plan.DtypeBF16 {
 		return dispatch.NewKernelChoice(facts.Instance{Kernel: gate.KernelFewRows}), nil
+	}
+	if q.Desc.Shape.Flags&gate.FlagTiny != 0 {
+		return tinyGEMM(q), nil
 	}
 	return dispatch.NewKernelChoice(facts.Instance{Kernel: gate.KernelFP32Router}), nil
 }

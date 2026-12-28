@@ -242,8 +242,14 @@ func (f *minimaxM3Forward) mlp(i int, kind *model.LayerKind) (split bool, err er
 	} else {
 		f.boundary(i)
 	}
+	var above plan.StepWhen
+	if tiny := tinyGate(f.rel, router.N, f.H); tiny != 0 && !f.rel.M3WholeGate { // minimax_m3.py _router_logits
+		f.opens = true
+		own(f.entry(i, plan.RoleGateFP32, rowJIT, plan.PrimitiveShape{M: smallRouterTokens, N: router.N, K: f.H, Heads: tiny, Format: bf16Format}, false)).When.MaxTokens = smallRouterTokens
+		above.MinTokens = smallRouterTokens + 1
+	}
 	f.opens = true
-	own(f.entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: f.H, Format: bf16Format}, false))
+	own(f.entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: f.H, Format: bf16Format}, false)).When = above
 	if f.mega {
 		own(f.entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: f.H, M: ex.TopK, Format: nvfp4Format}, true))
 	}

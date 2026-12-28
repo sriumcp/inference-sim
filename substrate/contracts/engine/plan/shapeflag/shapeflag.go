@@ -109,6 +109,13 @@ const AboveLinear = 1
 // AboveLinearTF32 is AboveLinear on a server that lets torch round fp32 products to TF32.
 const AboveLinearTF32 = 2
 
+// TinyGate states that a gate over bf16 weights runs SGLang's product for a handful of token rows, on the CUDA cores, and
+// TinyGateTensor that its release also has the form on mma.sync.
+const (
+	TinyGate       = 3
+	TinyGateTensor = 4
+)
+
 // Attention entries.
 
 // MaskedVerify, in an attention entry's Shape.M, says that the engine runs a speculative verify under a full custom mask,

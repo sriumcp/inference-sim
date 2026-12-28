@@ -53,6 +53,12 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 			return dst, err
 		}
 	}
+	switch l.Shape.Heads {
+	case shapeflag.TinyGate:
+		flags |= gate.FlagTiny
+	case shapeflag.TinyGateTensor:
+		flags |= gate.FlagTiny | gate.FlagTinyTensor
+	}
 	in := plan.DtypeFP32
 	if l.Shape.Format.PayloadBits == 16 {
 		in = plan.DtypeBF16
