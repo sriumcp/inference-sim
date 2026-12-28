@@ -18,8 +18,10 @@ type DecodeTile struct {
 }
 
 // DecodeTiles are fmhaSm100fKernel_...H128PagedKv...{Q8,Q16,Q32}Kv128PersistentSwapsAbForGen and {Q64,Q128}...KeepsAbForGen.
+// Every generation kernel steps 256 keys (flashInferMetaInfo.h mStepKv; 128 is the context kernels'). Its softmax loop runs an
+// inner pass a key tile inside an outer pass a step, so Score is the inner pass and half of what the outer one adds.
 var DecodeTiles = [...]DecodeTile{
-	{8, 256, 731, 1291, 3.13}, {16, 256, 954, 1771, 4.12}, {32, 256, 1525, 2766, 6.45}, {64, 128, 1714, 1286, 2.48}, {128, 128, 1595, 1756, 2.86},
+	{8, 256, 627, 1291, 3.13}, {16, 256, 739, 1771, 4.12}, {32, 256, 1060, 2766, 6.45}, {64, 256, 1018, 1286, 2.48}, {128, 256, 1714, 1756, 2.86},
 }
 
 // LatentTiles are the same for ...HQk576HV512...: 8, 16 and 32 heads swapped, 64 in one block, 64 of 128 in each of a pair.
