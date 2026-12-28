@@ -73,7 +73,7 @@ var (
 var allRows = []forwardRow{rowCublas, rowInductor, rowKVWrite, rowFA3, rowOAIMoE, rowTRTLLMMoE, rowMarlinMoE, rowARNorm, rowCustomAR,
 	rowEmbedding, rowGather, rowTritonEW, rowMoERouting, rowActAndMul, rowAten, rowLamportQK, rowFP32Router,
 	rowCuteDSLLinear, rowFISampler, rowTritonMoE, rowTileLang, rowDeepGEMM, rowFlashMLA, rowAttnAux, rowHumming, rowFICutlassMoE,
-	rowTritonRecur, rowFIGDN, rowGemmaNorm, rowXQA, rowTRTAttn, rowFA4Cute, rowMarlinLinear, rowDeepGEMMMoE}
+	rowTritonRecur, rowFIGDN, rowGemmaNorm, rowXQA, rowTRTAttn, rowFA4Cute, rowMarlinLinear, rowDeepGEMMMoE, rowRMSNorm, rowLamportGather, rowLamportScatter}
 
 // Host-action counts of the serve loop at 3b3ffc97, each one framework action (t_pyop), as the pin
 // recipe counts them (step/recipes/vllm-0.35.0.py:1160 HOST_COUNTS; step/shared.py:309
@@ -166,6 +166,8 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		}
 	case "KimiK25ForConditionalGeneration":
 		layer = kimiLayer
+	case "GlmMoeDsaForCausalLM":
+		layer = glmLayer(p, g)
 	case "Qwen3_5ForConditionalGeneration", "Qwen3_5MoeForConditionalGeneration":
 		var err error
 		if layer, err = qwen35Layer(p, g, len(g.Stack.Expand()), eng.EnablePrefixCaching == nil || *eng.EnablePrefixCaching); err != nil {
@@ -285,6 +287,9 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		context, drafter := func() error { return eagle3Context(f, p, draft, last) }, func() error { return eagle3Drafter(f, draft) }
 		if g.Global.Architecture == "DeepseekV4ForCausalLM" && draft == nil {
 			context, drafter = func() error { return dsv4DraftContext(f, p, g) }, func() error { return dsv4Drafter(f, p, g) }
+		}
+		if g.Global.Architecture == "GlmMoeDsaForCausalLM" && draft == nil {
+			context, drafter = func() error { return glmDraftContext(f, p, g) }, func() error { return glmDrafter(f, g) }
 		}
 		if g.Global.Architecture == enginefacts.ArchDeepseekV41 {
 			context, drafter = func() error { return dsv41DraftContext(f, p, g) }, func() error { return dsv41Drafter(f, p, g) }
