@@ -15,7 +15,8 @@
 //     sum and the output slice (pytorch aten);
 //   - vllm-csrc triton.moe[jit] (TritonExperts, moe_backend triton, block-FP8 weights): see triton.go;
 //   - flashinfer cutlass_fused_moe (FlashInferExperts, block-FP8 weights under expert parallelism): see ficutlass.go;
-//   - sgl-deep-gemm m_grouped_fp8_gemm[jit] (SGLang's DeepGEMM experts): see deepgemm.go.
+//   - sgl-deep-gemm m_grouped_fp8_gemm[jit] (SGLang's DeepGEMM experts) and deep_gemm
+//     m_grouped_fp8_gemm_nt_contiguous[jit] (vLLM's): see deepgemm.go.
 //
 // Under expert parallelism (Shape.KVHeads the expert-parallel width, at least 2) the Marlin MXFP4 or MXFP8
 // entry runs on the data-parallel expert group's tokens (marlinEP), as Humming's MXFP4 one with block-FP8
@@ -316,6 +317,8 @@ func problems(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.P
 		return ficutlass(o, l, c, t, k, n, h, e, g, dst)
 	case DeepGEMM:
 		return deepGEMM(o, l, c, t, k, n, h, e, g, dst)
+	case DeepGEMMContiguous:
+		return deepGEMMContiguous(o, l, c, t, k, n, h, e, g, dst)
 	}
 	ep := int64(max(l.Shape.KVHeads, 1))
 	if ep > 1 && (Row{l.KernelImpl.Library, l.KernelImpl.Variant}) == Marlin && (l.Shape.Format == MXFP4 || l.Shape.Format == MXFP8) {

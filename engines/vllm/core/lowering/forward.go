@@ -63,6 +63,8 @@ var (
 	rowCuteDSLLinear = forwardRow{plan.PrimGEMM, "vllm-csrc", "cute_dsl.linear[jit]"}
 	rowFISampler     = forwardRow{plan.PrimElementwise, "flashinfer", "top_k_top_p_sampling_from_logits"}
 	rowTritonMoE     = forwardRow{plan.PrimMoEGroupedGEMM, "vllm-csrc", "triton.moe[jit]"}
+	// rowDeepGEMMMoE is DeepGEMM's grouped GEMM, MiniMax-M3's MXFP8 experts in an early build (forward_m3.go).
+	rowDeepGEMMMoE = forwardRow{plan.PrimMoEGroupedGEMM, "deep_gemm", "m_grouped_fp8_gemm_nt_contiguous[jit]"}
 	// FlashInfer's CUTLASS fused MoE (block-FP8 experts under expert parallelism, forward_arch.go minimaxExperts).
 	rowFICutlassMoE = forwardRow{plan.PrimMoEGroupedGEMM, "flashinfer", "cutlass_fused_moe"}
 )
@@ -71,7 +73,7 @@ var (
 var allRows = []forwardRow{rowCublas, rowInductor, rowKVWrite, rowFA3, rowOAIMoE, rowTRTLLMMoE, rowMarlinMoE, rowARNorm, rowCustomAR,
 	rowEmbedding, rowGather, rowTritonEW, rowMoERouting, rowActAndMul, rowAten, rowLamportQK, rowFP32Router,
 	rowCuteDSLLinear, rowFISampler, rowTritonMoE, rowTileLang, rowDeepGEMM, rowFlashMLA, rowAttnAux, rowHumming, rowFICutlassMoE,
-	rowTritonRecur, rowFIGDN, rowGemmaNorm, rowXQA, rowTRTAttn, rowFA4Cute, rowMarlinLinear}
+	rowTritonRecur, rowFIGDN, rowGemmaNorm, rowXQA, rowTRTAttn, rowFA4Cute, rowMarlinLinear, rowDeepGEMMMoE}
 
 // Host-action counts of the serve loop at 3b3ffc97, each one framework action (t_pyop), as the pin
 // recipe counts them (step/recipes/vllm-0.35.0.py:1160 HOST_COUNTS; step/shared.py:309

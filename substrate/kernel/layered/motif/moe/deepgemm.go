@@ -7,6 +7,7 @@ import (
 
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gemm"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 )
 
@@ -44,4 +45,32 @@ func DeepGEMMMasked(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.Ke
 	return append(dst, persistentGrouped(&c, &s, bm, bn, false, mcA, mcB, env)), nil
 }
 
-func init() { motifs.Register(KernelDeepGEMMMasked, DeepGEMMMasked) }
+// KernelDeepGEMMContiguous is DeepGEMM's grouped GEMM over a contiguous layout on compute capability 10
+// (gemm.DeepGEMMContiguous), as vLLM's DeepGemmExperts call it inside a CUDA graph.
+const KernelDeepGEMMContiguous facts.KernelID = 190
+
+// contiguousAlign is the rows an expert's are padded to (get_mk_alignment_for_contiguous_layout).
+const contiguousAlign = 128
+
+// ContiguousRows is the rows of the buffer for tokens tokens of topk experts each on a rank of experts experts, whose counts
+// the host does not know: the most any routing can fill (fused_moe/deep_gemm_utils.py compute_aligned_M).
+func ContiguousRows(tokens, topk, experts int64) int64 {
+	return motifs.Cdiv(tokens*topk+experts*(contiguousAlign-1), contiguousAlign) * contiguousAlign
+}
+
+// DeepGEMMContiguous (KernelDeepGEMMContiguous). Shape as DeepGEMMMasked's, MXFP8 (FlagMicroscaled).
+func DeepGEMMContiguous(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
+	c, err := fiRouting(&s)
+	if err != nil {
+		return dst, err
+	}
+	if s.N <= 0 || s.K <= 0 || s.In.Bits() != 8 || s.Flags&FlagMicroscaled == 0 || env == nil {
+		return dst, fmt.Errorf("deepgemm contiguous grouped gemm: shape %+v (MXFP8 only)", s)
+	}
+	return append(dst, gemm.DeepGEMMContiguous(ContiguousRows(c.t, c.k, c.l), c.nAct, &s, env)), nil
+}
+
+func init() {
+	motifs.Register(KernelDeepGEMMMasked, DeepGEMMMasked)
+	motifs.Register(KernelDeepGEMMContiguous, DeepGEMMContiguous)
+}

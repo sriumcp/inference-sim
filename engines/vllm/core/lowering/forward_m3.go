@@ -181,9 +181,15 @@ func m3Experts(f *forwardBuilder, i int, kind *model.LayerKind, ex *model.Node, 
 	if router == nil || sg == nil || ex.TopK <= 0 || ex.N%f.tp != 0 || sg.N%(2*f.tp) != 0 {
 		return fmt.Errorf("layer 6 (engine lowering): MiniMax-M3 layer kind %q lacks its router or shared expert, or does not shard over %d ranks", kind.ID, f.tp)
 	}
-	marlin, row, backend := dense == rowMarlinLinear || f.eng.VLLMBuild == engineconfig.BuildMiniMaxM3June11, rowTRTLLMMoE, "flashinfer_trtllm"
+	marlin, row, backend := dense == rowMarlinLinear, rowTRTLLMMoE, "flashinfer_trtllm"
+	if f.eng.VLLMBuild == engineconfig.BuildMiniMaxM3June11 && !marlin {
+		// oracle/mxfp8.py tries the TRT-LLM kernels, which refuse M3's activation in this build, then DeepGEMM's, then Marlin's.
+		if marlin = f.eng.MoEBackend == "marlin"; !marlin {
+			row, backend = rowDeepGEMMMoE, "deep_gemm"
+		}
+	}
 	if marlin {
-		row, backend = rowMarlinMoE, "marlin" // fused_moe/oracle/mxfp8.py: the TRT-LLM kernels need compute capability 10
+		row, backend = rowMarlinMoE, "marlin" // fused_moe/oracle/mxfp8.py: the other two need compute capability 10
 	}
 	if b := f.eng.MoEBackend; b != "" && b != "auto" && b != backend {
 		return fmt.Errorf("layer 6 (engine lowering): MiniMax-M3's experts are lowered on %s for %s; moe_backend %q is not", backend, f.arch, b)
@@ -205,6 +211,14 @@ func m3Experts(f *forwardBuilder, i int, kind *model.LayerKind, ex *model.Node, 
 		}
 		if ex.WeightDType == model.DTypeNVFP4 {
 			return fmt.Errorf("layer 6 (engine lowering): MiniMax-M3's NVFP4 experts are lowered on the TRT-LLM kernels, not Marlin's (%s, build %q)", f.arch, f.eng.VLLMBuild)
+		}
+	}
+	if row == rowDeepGEMMMoE {
+		if heads = shapeflag.MarlinSigmoid; f.ep > 1 && !across {
+			heads |= shapeflag.MarlinOwnTokens
+		}
+		if ex.WeightDType == model.DTypeNVFP4 {
+			return fmt.Errorf("layer 6 (engine lowering): MiniMax-M3's NVFP4 experts are lowered on the TRT-LLM kernels, not DeepGEMM's (%s, build %q)", f.arch, f.eng.VLLMBuild)
 		}
 	}
 	format := mxfp8Format // the TRT-LLM kernels tell it from fp32 block scales (Fp8QuantizationType.MxFp8)

@@ -2173,6 +2173,42 @@
     },
     {
       "primitive": "moe.grouped_gemm",
+      "selection": "fp8 and MXFP8 MoE: DeepGemmExperts -> deep_gemm m_grouped_fp8_gemm_nt_contiguous (JIT)",
+      "library": "deep_gemm",
+      "library_version": "e9ba7349966c8fb96d89a2d3475d36d7b62feb7c",
+      "variant": "m_grouped_fp8_gemm_nt_contiguous[jit]",
+      "target_arch": "sm_100a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc tree b9738f8f806ee772e3c6b871632bf082bca24310",
+        "deep_gemm/include tree c34a43624016ba41ad54891afe945f0f21119d24"
+      ],
+      "code_hash": "cb1ac0b4f87d39ee484a7723b8f5b1358c882c1dc983e5831878698e554a13c3",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/model_executor/layers/fused_moe/experts/deep_gemm_moe.py:443@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "moe.grouped_gemm",
+      "selection": "fp8 and MXFP8 MoE: DeepGemmExperts -> deep_gemm m_grouped_fp8_gemm_nt_contiguous (JIT)",
+      "library": "deep_gemm",
+      "library_version": "e9ba7349966c8fb96d89a2d3475d36d7b62feb7c",
+      "variant": "m_grouped_fp8_gemm_nt_contiguous[jit]",
+      "target_arch": "sm_90a",
+      "hash_basis": "source",
+      "hash_inputs": [
+        "csrc tree b9738f8f806ee772e3c6b871632bf082bca24310",
+        "deep_gemm/include tree c34a43624016ba41ad54891afe945f0f21119d24"
+      ],
+      "code_hash": "7864fd037a4d039a0fd4fc2d1ea176790ecdbb24c356bd8cc46092f593adf940",
+      "toolkit": "cuda 13.2.1",
+      "selected_by": [
+        "vllm/model_executor/layers/fused_moe/experts/deep_gemm_moe.py:443@3b3ffc97"
+      ]
+    },
+    {
+      "primitive": "moe.grouped_gemm",
       "selection": "gpt-oss MoE: OAI triton_kernels matmul_ogs (Triton JIT)",
       "library": "triton_kernels",
       "library_version": "3ef5021860f07f76820cce2e4c8e92d5e834bf39",

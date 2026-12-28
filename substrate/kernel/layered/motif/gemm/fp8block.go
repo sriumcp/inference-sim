@@ -180,6 +180,24 @@ func DeepGEMM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFa
 	return append(dst, fp8Main(tiles, bm, bn, motifs.Cdiv(k, FP8BK), mcA, mcB, ilp, m, n, fp8U2(m, n, k), int64(inst.Stages), &s)), nil
 }
 
+// The tile of DeepGEMM's grouped GEMMs on compute capability 10, whatever the shape: swapped, 128 rows by 128 columns, in
+// clusters of two along N where N has an even number of tiles (heuristics/sm100.hpp get_layout_candidates@88965b0).
+const groupedTile = 128
+
+// DeepGEMMContiguous is DeepGEMM's grouped product on compute capability 10 over rows token rows laid end to end, each expert's
+// padded to 128 (m_grouped_fp8_fp4_gemm_nt_contiguous, impls/sm100_fp8_fp4_gemm_1d1d.cuh@88965b0), with a scale to 32
+// elements. Its scheduler walks every tile of the buffer: the test for a row that belongs to no expert is Hopper's
+// (scheduler/gemm.cuh is_computation_valid, "For SM90 only"), so tiles that hold no token are multiplied with expert 0's
+// weights. experts is the experts whose weights are read.
+func DeepGEMMContiguous(rows int64, experts float64, s *motif.Shape, env *motif.Env) motif.Work {
+	n, k := s.N, s.K
+	t := tiled{tiles: motifs.Cdiv(rows, groupedTile) * motifs.Cdiv(n, groupedTile), rows: groupedTile, cols: groupedTile,
+		flops: trtform.FP8Flops, num: block8Num, den: block8Den, in: [2]int64{rows, n}}
+	w := t.work(rows, n, k, env, s)
+	w.HBM = (float64(rows)+experts*float64(n))*float64(k*block8Num)/float64(block8Den) + float64(rows*n*outBytes)
+	return w
+}
+
 // The launch of DeepGEMM's pack_fp32_into_ue8m0 (csrc/jit_kernels/impls/smxx_layout.hpp:233-262@891d57b,
 // DeepGEMM): blocks of 128 rows by 16 packed words, 512 threads. Rows that are no multiple of 4 leave the
 // column-major scales unaligned, and PyTorch does the work instead (:155-184: a shift, a cast, a fill

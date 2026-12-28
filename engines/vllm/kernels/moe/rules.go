@@ -29,6 +29,8 @@ var (
 	RowOAI     = rules.RowKey{Library: "triton_kernels", Variant: "matmul_ogs[jit]"}
 	RowMarlin  = rules.RowKey{Library: "vllm-csrc", Variant: "_moe_C.moe_wna16_marlin_gemm[ptx-jit]"}
 	RowRouting = rules.RowKey{Library: "vllm-csrc", Variant: "_moe_C.routing"}
+	// RowDeepGEMM is DeepGEMM's grouped GEMM (DeepGemmExperts), lowered on compute capability 10, where it has one layout.
+	RowDeepGEMM = rules.RowKey{Library: "deep_gemm", Variant: "m_grouped_fp8_gemm_nt_contiguous[jit]"}
 	// RowHumming is the Humming kernels (HummingIndexedExperts), which a WNA16 MoE runs ahead of Marlin
 	// on compute capability 9.0 (quantization/utils/humming/priority.py:11-49@3b3ffc97), from
 	// humming-kernels 0.1.20 (requirements/cuda.txt:33): Humming's own selection (humming.go) and
@@ -48,6 +50,7 @@ func Rules() rules.Set {
 		RowTriton:       triton,
 		RowTRTLLM:       trtllm,
 		RowMarlinLinear: marlinLinear,
+		RowDeepGEMM:     deepGEMM,
 	}}
 }
 
@@ -65,6 +68,13 @@ func hummingRow(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, err
 		return marlin(q, env)
 	}
 	return humming(q, env)
+}
+
+func deepGEMM(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
+	if q.Desc.Kind != dispatch.ProblemGroupedGEMM || q.Ctx.Capability != 10 {
+		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s runs grouped GEMMs on compute capability 10, not problem kind %d on %d", q.Row, q.Desc.Kind, q.Ctx.Capability)
+	}
+	return dispatch.NewKernelChoice(facts.Instance{Kernel: mm.KernelDeepGEMMContiguous}), nil
 }
 
 // smemOptin is cudaDevAttrMaxSharedMemoryPerBlockOptin by architecture: the shared memory a block

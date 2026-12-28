@@ -8,6 +8,7 @@ import (
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
@@ -17,8 +18,10 @@ import (
 // DeepGEMM is the grouped GEMM of SGLang's DeepGEMM experts (moe_runner_backend deep_gemm), and AttentionAux the row of an
 // engine's own Triton kernels that gather and scatter rows.
 var (
-	DeepGEMM     = Row{"sgl-deep-gemm", "m_grouped_fp8_gemm[jit]"}
-	AttentionAux = Row{"vllm-csrc", "_C.attention_aux"}
+	DeepGEMM = Row{"sgl-deep-gemm", "m_grouped_fp8_gemm[jit]"}
+	// DeepGEMMContiguous is the row of vLLM's DeepGEMM experts (moe_backend deep_gemm).
+	DeepGEMMContiguous = Row{"deep_gemm", "m_grouped_fp8_gemm_nt_contiguous[jit]"}
+	AttentionAux       = Row{"vllm-csrc", "_C.attention_aux"}
 )
 
 // maskedRows is the multiple the masked layout's rows an expert are rounded to (moe_ep_deepgemm_preprocess: m_max).
@@ -81,4 +84,57 @@ func deepGEMM(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h
 		stream(rAct, own*n, own*2*n*bf16, quantized(own, n), 6+5, 2, g),
 		gemm(h, n, mm.FlagDown),
 		stream(rMove, t*h, own*h*bf16, t*h*bf16, k, 0, g)), nil
+}
+
+// deepGEMMContiguous is vLLM's DeepGemmExperts over MXFP8 weights on compute capability 10, inside a CUDA graph
+// (fused_moe/experts/deep_gemm_moe.py apply, fused_moe/deep_gemm_utils.py, at 454b47db):
+//
+//   - the router's top-k over the rank's own tokens, and their quantization, ahead of any dispatch;
+//   - the tokens each of the rank's experts gets, counted; the buffer's ids filled with -1; the experts' places in it, and
+//     every token's rows copied there with their scales packed (Triton);
+//   - the grouped GEMM w13, the activation with its quantization and the grouped GEMM w2, over the whole buffer: as many rows as
+//     any routing could fill (mm.ContiguousRows), since a graph cannot depend on the counts;
+//   - the weighted sum of a token's rows.
+func deepGEMMContiguous(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, e int64, g uint32, dst []op.Problem) ([]op.Problem, error) {
+	ep := max(int64(l.Shape.KVHeads), 1)
+	if l.Shape.Format != MXFP8 || e%ep != 0 || !mm.EPWidthOK(ep) {
+		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d) on %s: format %+v, %d experts over %d ranks are not lowered",
+			l.Layer, DeepGEMMContiguous.Variant, l.Shape.Format, e, ep)
+	}
+	var rows [3]facts.RowID
+	for i, r := range []Row{Routing, Activation, Elementwise} {
+		var err error
+		if rows[i], err = o.RowIn(l, r.Library, r.Variant); err != nil {
+			return dst, err
+		}
+	}
+	rRoute, rAct, rEw := rows[0], rows[1], rows[2]
+	const (
+		word     = 4
+		quantOps = 5 // the group quantization's operations per element, as humming's
+	)
+	tg := t
+	if ep > 1 && l.Shape.Heads&shapeflag.MarlinOwnTokens == 0 {
+		tg = o.GroupTokens(c, int(ep))
+	}
+	busy := (int64(c.ExpertRankTokens)*ep + k - 1) / k // as trtllm's: Batch.ExpertRankTokens counts the group's tokens
+	all, own := tg*k, max((max(tg, busy)*k+ep-1)/ep, 1)
+	buffer := mm.ContiguousRows(tg, k, e/ep)
+	quantized := func(rows, width int64) int64 { return rows * (width + width/32) }
+	gemm := func(nn, kk int64, flags uint32) op.Problem {
+		return problem(o.Row(l), dispatch.ProblemGroupedGEMM, motif.Shape{M: tg, N: nn, K: kk, Batch: k, Groups: e, Busy: busy,
+			Spread: int64(l.Shape.Spread), SpreadGrowth: int64(l.Shape.SpreadGrowth), In: plan.DtypeFP8, Out: plan.DtypeBF16,
+			Flags: g | flags | mm.FlagMicroscaled | mm.EPFlags(ep)})
+	}
+	return append(dst,
+		problem(rRoute, dispatch.ProblemReduction, marlinRouter(l, motif.Shape{M: t, Batch: k, Groups: e, Flags: g})),
+		stream(rEw, t*h, t*h*bf16, quantized(t, h), quantOps, 0, g),
+		stream(rEw, all*e/ep, all*word, e/ep*word, 1, 0, g), // utils.py _count_expert_num_tokens: every expert reads every id
+		stream(rEw, buffer, 0, buffer*word, 0, 0, g),
+		stream(rEw, own, e/ep*word, own*word, 1, 0, g),
+		stream(rEw, tg*h, quantized(tg, h), quantized(own, h), 1, 0, g),
+		gemm(2*n, h, 0),
+		stream(rAct, buffer*n, buffer*2*n*bf16, quantized(buffer, n), 6+quantOps, 2, g),
+		gemm(h, n, mm.FlagDown),
+		stream(rEw, tg*h, own*h*bf16, tg*h*bf16, k, 0, g)), nil
 }
