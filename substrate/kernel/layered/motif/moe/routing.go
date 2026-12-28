@@ -30,6 +30,9 @@ type Routing struct {
 	T, E, K int64
 	L       int64
 	A       int64
+	// Picks above 0, on a rank of an expert-parallel group, makes the statistics those of the rank that holds the pattern:
+	// that many of its k picks, in thousandths, are on this rank's experts (motif.Shape.AlikePicks).
+	Picks int64
 	// Balanced is AISimulate's balanced routing (collector/helper.py balanced_logits@8ae6b658): the T·k
 	// token-expert rows spread evenly over min(E, T·k) experts, no draw. The exact counts, not the
 	// binomial expectation. Alike is not read.
@@ -128,6 +131,65 @@ func (r Routing) alike() (a, free int64) {
 	return a, r.T - a
 }
 
+// crowded is the rank that holds the alike pattern: the statistics of the independent tokens alone there, the pattern's rows and
+// its picks on that rank. ok is false where no rank is singled out, or where the rank busiest with independent tokens has
+// more rows than this one.
+func (r Routing) crowded() (free Routing, a int64, picks float64, ok bool) {
+	a, n := r.alike()
+	if a == 0 || r.Picks <= 0 || r.Balanced || r.local() >= r.E {
+		return r, 0, 0, false
+	}
+	picks = float64(r.Picks) / 1000
+	free = r
+	free.T, free.A, free.Picks, free.Busy = n, 0, 0, 0
+	if r.Busy > r.T { // the busiest rank's rows were stated over every token alike
+		busy := free
+		busy.Busy = int64(math.Round(float64(n) * float64(r.Busy) / float64(r.T)))
+		if n > 0 && busy.LocalPairs() >= free.LocalPairs()+picks*float64(a) {
+			return busy, 0, 0, true
+		}
+	}
+	return free, a, picks, true
+}
+
+// MostPicks is the expected number of k distinct experts of e, drawn without preference, that fall on the rank that holds the
+// most of them, of ranks that hold l each.
+func MostPicks(e, l, k int64) float64 {
+	if l <= 0 || l >= e || k <= 0 || k >= e {
+		return float64(min(k, max(l, 0)))
+	}
+	ranks, most := e/l, 0.0
+	all := 1.0 // the ways to draw k of e, as the coefficient below at m = l
+	for i := range k {
+		all *= float64(e-i) / float64(i+1)
+	}
+	for m := int64(0); m < min(k, l); m++ { // P(no rank holds more than m)
+		one := make([]float64, min(m, k)+1)
+		for j, c := int64(0), 1.0; j < int64(len(one)); j++ {
+			one[j] = c
+			c *= float64(l-j) / float64(j+1)
+		}
+		sum := []float64{1}
+		for range ranks {
+			next := make([]float64, min(int64(len(sum)+len(one)-1), k+1))
+			for a, x := range sum {
+				for b, y := range one {
+					if a+b < len(next) {
+						next[a+b] += x * y
+					}
+				}
+			}
+			sum = next
+		}
+		p := 0.0
+		if int64(len(sum)) > k {
+			p = sum[k] / all
+		}
+		most += 1 - p
+	}
+	return most
+}
+
 // local is the experts this rank holds: L, or E when L is 0.
 func (r Routing) local() int64 {
 	if r.L > 0 {
@@ -139,6 +201,9 @@ func (r Routing) local() int64 {
 // LocalPairs is the token-expert rows this rank's experts receive, in expectation: T·k·L/E (T·k on
 // one rank).
 func (r Routing) LocalPairs() float64 {
+	if free, a, picks, ok := r.crowded(); ok {
+		return free.LocalPairs() + picks*float64(a)
+	}
 	t := r.T
 	if r.uneven() {
 		t = r.Busy
@@ -160,6 +225,13 @@ func (r Routing) p() (p, lp, lq float64) {
 func (r Routing) Active() float64 {
 	if r.T <= 0 || r.K <= 0 {
 		return 0
+	}
+	if free, a, picks, ok := r.crowded(); ok {
+		if a == 0 {
+			return free.Active()
+		}
+		had := free.Active()
+		return had + picks*(1-had/float64(r.local()))
 	}
 	if r.uneven() {
 		return r.busiest()
@@ -187,6 +259,12 @@ func (r Routing) Active() float64 {
 func (r Routing) Tiles(bm int64) float64 {
 	if r.T <= 0 || r.K <= 0 || bm <= 0 {
 		return 0
+	}
+	if free, a, picks, ok := r.crowded(); ok {
+		if a == 0 {
+			return free.Tiles(bm)
+		}
+		return free.Tiles(bm) + picks*(free.tiles(free.T, a, bm)-free.tiles(free.T, 0, bm))
 	}
 	if r.uneven() {
 		// The busiest rank's rows over its own experts: an even rank's tiles at its rows, spread over the more

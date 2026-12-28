@@ -283,5 +283,5 @@ func TRTLLM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 
 // trtRoutingOf is the routing s states.
 func trtRoutingOf(s *motif.Shape) Routing {
-	return Routing{T: max(s.M, 1), E: s.Groups, L: s.Groups / max(EPOf(s.Flags), 1), K: s.Batch, A: s.Alike, Spread: s.Spread, Growth: s.SpreadGrowth, Fresh: s.Fresh, Busy: s.Busy, Balanced: BalancedRouting}
+	return Routing{T: max(s.M, 1), E: s.Groups, L: s.Groups / max(EPOf(s.Flags), 1), K: s.Batch, A: s.Alike, Picks: s.AlikePicks, Spread: s.Spread, Growth: s.SpreadGrowth, Fresh: s.Fresh, Busy: s.Busy, Balanced: BalancedRouting}
 }

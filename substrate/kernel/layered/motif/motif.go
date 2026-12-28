@@ -191,6 +191,9 @@ type Shape struct {
 	// grouped expert GEMM over a data-parallel group's dummy rows, kernel.Batch.GroupAlikeTokens;
 	// 0 elsewhere): the experts see M − Alike independent tokens and one pattern of Alike rows.
 	Alike int64
+	// AlikePicks is how many of that pattern's top-k picks fall on the experts of the busiest expert-parallel rank, in
+	// thousandths of a pick (moe.MostPicks where the ranks share them by chance); 0 prices the mean rank's share.
+	AlikePicks int64
 	// Spread is how unevenly the experts are used, in thousandths (plan.PrimitiveShape.Spread; a grouped
 	// expert GEMM's, 0 is uniform), and SpreadGrowth how fast it grows with the tokens.
 	Spread, SpreadGrowth int64

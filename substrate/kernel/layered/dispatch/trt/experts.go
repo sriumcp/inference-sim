@@ -74,7 +74,10 @@ func Experts(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 	n := TRTTile(max(s.M, 1), s.Batch, local, largest)
 	if TRTAutotuned && (s.Wide[0] > 0 || s.In == plan.DtypeMXFP4 || s.In == plan.DtypeNVFP4) && s.Flags&mm.FlagUntuned == 0 {
 		if s.Wide[0] > 0 { // the tokens the tuner timed the step's configuration at, evenly routed
-			s.M, s.Fresh, s.Busy, s.Alike, s.Spread, s.SpreadGrowth = s.Wide[0], 0, 0, 0, 0, 0
+			s.M, s.Fresh, s.Busy, s.Alike, s.AlikePicks, s.Spread, s.SpreadGrowth = s.Wide[0], 0, 0, 0, 0, 0, 0
+		}
+		if s.AlikePicks > 0 {
+			s.Alike, s.AlikePicks = 0, 0 // the tuner times independent rows (make_random_topk_ids, flashinfer/fused_moe/core.py)
 		}
 		lo, hi := trtCandidates(max(s.M, 1), s.Batch, local, largest)
 		i, err := mm.TRTTile(&s, int(q.Ctx.SMs), lo, hi)

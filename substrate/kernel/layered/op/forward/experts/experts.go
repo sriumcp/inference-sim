@@ -31,6 +31,7 @@ package experts
 import (
 	"fmt"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
+	"math"
 	"math/bits"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -107,6 +108,9 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 	if ep := int64(l.Shape.KVHeads); ep > 1 {
 		if l.Shape.Heads&shapeflag.OwnTokens == 0 {
 			s.M = o.GroupTokens(c, int(ep))
+			if picks := alikePicks(l, k, e, ep); picks > 0 {
+				s.Alike, s.AlikePicks = min(int64(c.GroupAlikeTokens), s.M), picks
+			}
 		}
 		s.Flags |= mm.EPFlags(ep)
 		// The rows of the busiest rank over the group's tokens (Batch.ExpertRankTokens counts them so).
@@ -158,6 +162,18 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 		return append(dst, experts), nil
 	}
 	return modular(o, l, t, k, h, e, g, s.M, experts, dst)
+}
+
+// alikePicks is how many of the k picks of the group's alike rows the busiest of ep ranks holds, in thousandths, as the entry
+// states them; 0 where it does not.
+func alikePicks(l *plan.LoweredLayer, k, e, ep int64) int64 {
+	switch {
+	case l.Shape.Heads&shapeflag.AlikeFirst != 0:
+		return 1000 * min(k, e/ep)
+	case l.Shape.Heads&shapeflag.AlikeByBias != 0:
+		return int64(math.Round(1000 * mm.MostPicks(e, e/ep, k)))
+	}
+	return 0
 }
 
 // below is the largest power of two of at most tokens (last_positive_power_of_2).
@@ -557,6 +573,10 @@ func marlinEP(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h
 	rows := (tg*k + ep - 1) / ep
 	if c.ExpertRankTokens > 0 {
 		rows = max(rows, int64(c.ExpertRankTokens))
+	}
+	alike, picks := min(int64(c.GroupAlikeTokens), tg), alikePicks(l, k, e, ep)
+	if picks > 0 && alike > 0 {
+		rows = max(rows, ((tg-alike)*k+ep-1)/ep+(alike*picks+999)/1000) // the rank that holds the most of their picks
 	}
 	tl := max((rows+k-1)/k, 1) // the local GEMMs' token count: tl·k rows over el experts
 	in, wflags := plan.DtypeMXFP4, uint32(0)

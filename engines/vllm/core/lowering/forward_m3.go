@@ -205,9 +205,20 @@ func m3Experts(f *forwardBuilder, i int, kind *model.LayerKind, ex *model.Node, 
 		// InferenceX's servers name the monolithic class at 93d8f834 and the modular one at 4080263b and 5e35a6fe.
 		heads |= shapeflag.SeparateSelection
 	}
+	if across {
+		// Across ranks the FP8 experts keep the monolithic class, whose call routes by the gathered scores; the NVFP4 class refuses
+		// them there (trtllm_nvfp4_moe.py _supports_parallel_config), so vLLM's own top-k picks.
+		heads |= f.paddingPicks(false)
+		if ex.WeightDType == model.DTypeNVFP4 {
+			heads = shapeflag.SeparateSelection | f.paddingPicks(true)
+		}
+	}
 	if marlin {
 		if heads = shapeflag.MarlinSigmoid; f.ep > 1 && !across {
 			heads |= shapeflag.MarlinOwnTokens
+		}
+		if across {
+			heads |= f.paddingPicks(true)
 		}
 		if ex.WeightDType == model.DTypeNVFP4 {
 			return fmt.Errorf("layer 6 (engine lowering): MiniMax-M3's NVFP4 experts are lowered on the TRT-LLM kernels, not Marlin's (%s, build %q)", f.arch, f.eng.VLLMBuild)

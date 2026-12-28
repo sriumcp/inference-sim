@@ -353,6 +353,7 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 			return fmt.Errorf("layer 6 (engine lowering): MiniMax-M2's experts across data-parallel ranks are lowered on FlashInfer's TRT-LLM kernels only")
 		}
 		scoring &^= shapeflag.OwnTokens // the group's tokens, not this rank's own
+		scoring |= f.paddingPicks(!f.build.PacksExpertsInTorch)
 		f.addBase(rowGather)
 		f.addBase(rowReduceScatter)
 		entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: H, M: ex.TopK}, false, false)

@@ -45,6 +45,14 @@ const (
 	DefaultPast   = 1 << 18
 )
 
+// AlikeFirst and AlikeByBias, bits of an experts entry's Shape.Heads across data-parallel ranks, say which experts the group's
+// alike rows (kernel.Batch.GroupAlikeTokens) pick, whose scores order nothing: the first top_k, which one rank holds, or
+// those the router's bias puts first, which differ from layer to layer and fall on the ranks by chance.
+const (
+	AlikeFirst  = 8192
+	AlikeByBias = 16384
+)
+
 // RouterGrouped is the entry's Shape.Heads for the grouped top-k router (use_grouped_topk,
 // GroupedTopKRouter, fused_moe/router/router_factory.py:172-215@3b3ffc97); 0 is topk_softmax and 1
 // sigmoid with a correction bias (ScoringSigmoidBias).

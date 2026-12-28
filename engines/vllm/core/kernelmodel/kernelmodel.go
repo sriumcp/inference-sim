@@ -72,6 +72,7 @@ import (
 	"github.com/inference-sim/inference-sim/engines/vllm/core/vllmsettings"
 	blisschemas "github.com/inference-sim/inference-sim/substrate/contracts"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"github.com/inference-sim/inference-sim/substrate/contracts/enginefacts"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/acceptance"
@@ -640,6 +641,9 @@ func fromDecoded(in latencykernel.Inputs, engine engineconfig.Engine, data *load
 	g := k.Graph()
 	m.graph = &g
 	m.pad.unrouted = lowering.MoESkipsPadding(m.graph, engine, m.id.capabilityMajor)
+	m.pad.alike = slices.ContainsFunc(m.lowered.Plan.Forward, func(l plan.LoweredLayer) bool {
+		return l.Role == plan.RoleExperts && l.Shape.Heads&(shapeflag.AlikeFirst|shapeflag.AlikeByBias) != 0
+	})
 	if in.Rules != nil {
 		m.cacheDType = in.Rules.ResolveCacheDType(architectureOf(in.Model), m.id.capabilityMajor,
 			max(pool.Parallel.TP, 1), engine.CacheDType)

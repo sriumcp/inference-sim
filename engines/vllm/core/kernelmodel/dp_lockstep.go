@@ -31,6 +31,8 @@ type dpPadding struct {
 	// unrouted is whether the pool's MoE routes no padding row (lowering.MoESkipsPadding): the
 	// group's experts and dispatch then run over its real tokens only.
 	unrouted bool
+	// alike is whether the experts' entries say which experts the padding rows pick (lowering paddingPicks).
+	alike bool
 }
 
 // dpPaddingOf resolves the padding from the kernel. It fails closed: a kernel that does not
@@ -79,6 +81,12 @@ func dpPaddingOf(k kernel.Kernel, specTokens int) (dpPadding, error) {
 // layers. The total stays at least the rank's own padded count, as the batch contract requires
 // (Batch.GroupTokens): that floor binds only where the group's real tokens are fewer than one rank's
 // padded ones.
+//
+// Padding rows that are routed all pick the same experts. Inside a graph the attention writes no output for them
+// (torch.empty_like(q), minimax_m3/nvidia/model.py forward, and the backends' own output), so their hidden states are
+// whatever the memory held and their scores are not numbers: "NaN gating (from degenerate hidden states in CUDA graph
+// padding)", csrc/libtorch_stable/moe/topk_softmax_kernels.cu topkGating at v0.24.0. They are the group's alike rows
+// (Batch.GroupAlikeTokens), and the experts' entry says which experts those pick (shapeflag.AlikeFirst, AlikeByBias).
 //
 // This used to have a []*sim.Request-shaped sibling, StepTimesAcrossDP, which built its
 // kernel.Batch with m.batchOf directly and so never ran the decoder replay that
@@ -163,6 +171,8 @@ func (m *Model) lockstepBatches(ranks [][]ReqShape, totals []*kernel.DecodeTotal
 		kbs[i].GroupTokens = groupTokens
 		if m.pad.unrouted {
 			kbs[i].GroupTokens = max(realTokens, kbs[i].PaddedTokens())
+		} else if padded && m.pad.alike {
+			kbs[i].GroupAlikeTokens = groupTokens - realTokens
 		}
 	}
 	return kbs

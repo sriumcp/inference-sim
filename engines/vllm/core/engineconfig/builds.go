@@ -68,7 +68,7 @@ type Runs struct {
 	// 0.6.9, v0.21.0 and before). TunesToCapture: the MXFP4 experts are tuned up to the capture ceiling, not up to
 	// fi_moe_largest_bucket (trtllm_mxfp4_moe.py tune_max_num_tokens, v0.27 and before).
 	TunesPowersOfTwo, TunesToCapture bool
-	// RoutesPadding: a data-parallel rank's padding rows go through the experts.
+	// RoutesPadding: a data-parallel rank's padding rows go through the experts (VLLM_MOE_SKIP_PADDING off, or not there yet).
 	RoutesPadding bool
 	// CastsRoutingBias: DeepSeek's routing takes the bias in bf16 on every step (trtllm_nvfp4_moe.py, v0.20 to v0.22).
 	CastsRoutingBias bool
@@ -192,10 +192,10 @@ var builds = map[string]Build{
 	BuildDraftKVPool: {PR: 72024, Head: "6cec31a283237fa7de954aa80f7b370e25aa4c15",
 		Keys: []string{"draft_kv_pool", "draft_kv_pool_cache_fraction"}},
 	BuildMegaMoESP:           {PR: 71223, Head: "42df5c5d3588efcce8cd643aa311da26443c223f"},
-	BuildMiniMaxM2v022:       {Head: "0decac0d96c42b49572498019f0a0e3600f50398", Runs: Runs{QKNormApart: true, LinearGate: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
-	BuildMiniMaxM2v021:       {Head: "ad7125a431e176d4161099480a66f0169609a690", Runs: Runs{UntunedExperts: true, QKNormApart: true, LinearGate: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
-	BuildMiniMaxM2v025:       {Head: "702f4814fe54fabff350d43cb753ae3e47c0c276", Runs: Runs{LinearGate: true, LinearGateRows: 32, FlashInfer: "0.6.13", SerialBlockQuantizer: true}},
-	BuildMiniMaxM2v023:       {Head: "v0.23.0", Runs: Runs{LinearGate: true, LinearGateRows: 32, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildMiniMaxM2v022:       {Head: "0decac0d96c42b49572498019f0a0e3600f50398", Runs: Runs{RoutesPadding: true, QKNormApart: true, LinearGate: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildMiniMaxM2v021:       {Head: "ad7125a431e176d4161099480a66f0169609a690", Runs: Runs{RoutesPadding: true, UntunedExperts: true, QKNormApart: true, LinearGate: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildMiniMaxM2v025:       {Head: "702f4814fe54fabff350d43cb753ae3e47c0c276", Runs: Runs{RoutesPadding: true, LinearGate: true, LinearGateRows: 32, FlashInfer: "0.6.13", SerialBlockQuantizer: true}},
+	BuildMiniMaxM2v023:       {Head: "v0.23.0", Runs: Runs{RoutesPadding: true, LinearGate: true, LinearGateRows: 32, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
 	BuildLinears0612:         {Head: "v0.24.0", Runs: Runs{FlashInfer: "0.6.12"}},
 	BuildLinears0613:         {Head: "v0.25.0", Runs: Runs{FlashInfer: "0.6.13"}},
 	BuildLinears0614:         {Head: "v0.26.0", Runs: Runs{FlashInfer: "0.6.14"}},
@@ -204,9 +204,9 @@ var builds = map[string]Build{
 	BuildCutlassLinears:      {Head: "v0.23.0", Runs: Runs{FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
 	BuildTritonKernels36:     {Head: "2a69949bdadf0e8942b7a1619b229cb475beef20", Runs: Runs{TritonKernels36: true}},
 	BuildTritonKernels36v021: {Head: "ad7125a431e176d4161099480a66f0169609a690", Runs: Runs{TritonKernels36: true, RoutesTwice: true}},
-	BuildMiniMaxM3v024:       {Head: "93d8f834dd8acf33eb0e2a75b2711b628cb6e226", Runs: Runs{ScalesExperts: true, FlashInfer: "0.6.13"}},
-	BuildMiniMaxM3June11:     {Head: "454b47db8", Runs: Runs{ScalesExperts: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
-	BuildMiniMaxM3June18:     {Head: "8b00f4123", Runs: Runs{ScalesExperts: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildMiniMaxM3v024:       {Head: "93d8f834dd8acf33eb0e2a75b2711b628cb6e226", Runs: Runs{RoutesPadding: true, ScalesExperts: true, FlashInfer: "0.6.13"}},
+	BuildMiniMaxM3June11:     {Head: "454b47db8", Runs: Runs{RoutesPadding: true, ScalesExperts: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildMiniMaxM3June18:     {Head: "8b00f4123", Runs: Runs{RoutesPadding: true, ScalesExperts: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
 	BuildGptOssV016:          {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{TunesPowersOfTwo: true, TunesToCapture: true, AllReduceApart: true, PadsExperts: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
 	BuildGptOssV016Fused:     {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{TunesPowersOfTwo: true, TunesToCapture: true, PadsExperts: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
 	BuildGptOssV012Fused:     {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{TunesPowersOfTwo: true, TunesToCapture: true, PadsExperts: true, ClonesReduced: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
@@ -219,8 +219,8 @@ var builds = map[string]Build{
 	BuildKimiK2v020:          {Head: "88d34c6409e9fb3c7b8ca0c04756f061d2099eb1", Runs: Runs{TunesPowersOfTwo: true, TunesToCapture: true, EncodeWork: 1.8, FlashInfer: cutlassLinears, CastsRoutingBias: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
 	BuildKimiK2v019:          {Head: "2a69949bdadf0e8942b7a1619b229cb475beef20", Runs: Runs{TunesPowersOfTwo: true, TunesToCapture: true, FlashInfer: cutlassLinears, RoutesApart: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
 	BuildMiniMaxM2v016:       {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{TunesPowersOfTwo: true, TunesToCapture: true, AllReduceApart: true, QKNormApart: true, LinearGate: true, CutlassExperts: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
-	BuildMiniMaxM2v022QK:     {Head: "0decac0d96c42b49572498019f0a0e3600f50398", Runs: Runs{LinearGate: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
-	BuildMiniMaxM2v020:       {Head: "bc150f50299199599673614f80d12a196f377655", Runs: Runs{TunesPowersOfTwo: true, TunesToCapture: true, QKNormApart: true, LinearGate: true, PacksExpertsInTorch: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildMiniMaxM2v022QK:     {Head: "0decac0d96c42b49572498019f0a0e3600f50398", Runs: Runs{RoutesPadding: true, LinearGate: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildMiniMaxM2v020:       {Head: "bc150f50299199599673614f80d12a196f377655", Runs: Runs{RoutesPadding: true, TunesPowersOfTwo: true, TunesToCapture: true, QKNormApart: true, LinearGate: true, PacksExpertsInTorch: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
 	BuildDeepSeekV4v021:      {Head: "ad7125a431e176d4161099480a66f0169609a690", Runs: Runs{UntunedExperts: true, SerialDeepGEMM: true, SerialBlockQuantizer: true, SerialHyperConn: true}},
 	BuildDeepSeekV4v020:      {Head: "88d34c6409e9fb3c7b8ca0c04756f061d2099eb1", Runs: Runs{TunesPowersOfTwo: true, TunesToCapture: true, SerialDeepGEMM: true, SerialBlockQuantizer: true, SerialHyperConn: true}},
 	BuildDeepSeekV4v026:      {Head: "568afb3a13806beb53bb2e6bd518269357b237c0", Runs: Runs{TunesToCapture: true, RoutesPadding: true, SerialBlockQuantizer: true}},
