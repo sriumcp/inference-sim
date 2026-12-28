@@ -98,12 +98,15 @@ type Env struct {
 	// MegaMoETokensPerRank is SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK (environ.py:1705@c4af57ff): the tokens
 	// MegaMoE's buffer holds on a rank, which bounds the step the server may run (config.CheckMegaMoEBudget).
 	MegaMoETokensPerRank int
+	// DecodeLengthSplits is SGLANG_TRTLLM_MHA_DECODE_SEQ_LEN_SPLITS (environ.py:1465@c4af57ff): the groups by length that
+	// TensorRT-LLM's decode attention cuts its requests into, one launch a group (lower.stateLengthGroups).
+	DecodeLengthSplits int
 }
 
 // DefaultEnv is the environment of a process that sets none of them.
 func DefaultEnv() Env {
 	return Env{InitNewTokenRatio: 0.7, MinNewTokenRatioFactor: 0.14, NewTokenRatioDecaySteps: 600,
-		RetractDecodeSteps: 20, ClipMaxNewTokens: 4096, MegaMoETokensPerRank: 8192}
+		RetractDecodeSteps: 20, ClipMaxNewTokens: 4096, MegaMoETokensPerRank: 8192, DecodeLengthSplits: 1}
 }
 
 // Runtime is what SGLang's model runner and model config hand the scheduler: the pool sizes the

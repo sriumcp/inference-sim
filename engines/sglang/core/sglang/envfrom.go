@@ -54,6 +54,10 @@ func EnvFrom(base Env, raw map[string]any) (Env, error) {
 			out.ClipMaxNewTokens, err = envInt(name, text)
 		case "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK":
 			out.MegaMoETokensPerRank, err = envInt(name, text)
+		case "SGLANG_TRTLLM_MHA_DECODE_SEQ_LEN_SPLITS":
+			if out.DecodeLengthSplits, err = envInt(name, text); err == nil && out.DecodeLengthSplits < 1 {
+				err = fmt.Errorf("%s must be at least 1, got %d", name, out.DecodeLengthSplits) // trtllm_mha_backend.py:464
+			}
 		case "SGLANG_DISABLE_OVERLAP_AFTER_PREFILL":
 			out.DisableOverlapAfterPrefill, err = envBool(name, text)
 		case "SGLANG_ENABLE_JIT_DEEPGEMM":

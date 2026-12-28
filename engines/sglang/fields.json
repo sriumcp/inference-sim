@@ -16533,7 +16533,8 @@
       "name": "SGLANG_TRTLLM_MHA_DECODE_SEQ_LEN_SPLITS",
       "source": "env",
       "write_as": {
-        "in": "none"
+        "in": "engine.env",
+        "path": "SGLANG_TRTLLM_MHA_DECODE_SEQ_LEN_SPLITS"
       },
       "status": "not_modelled",
       "evidence": {

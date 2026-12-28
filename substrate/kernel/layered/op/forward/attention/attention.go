@@ -86,6 +86,15 @@ func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Pro
 			verify = motifs.FlagMaskedVerify
 		}
 	}
+	if groups := int64(l.Shape.N); groups > 1 && bp == int64(s.Verifies.Count) && (bd == 0 || bp == 0) { // no prompt tokens
+		b, q, k, longest, f := bd, qd, kd, kdMax, flags
+		if bp > 0 {
+			b, q, k, longest, f = bp, qp, kp, kpMax, flags|verify
+		}
+		if groups = min(groups, b); groups > 1 {
+			return grouped(o, l, b, mean(q, b), k, longest, groups, f, dst)
+		}
+	}
 	add := func(b, q, k int64, flags uint32) {
 		if b == 0 {
 			return
@@ -102,10 +111,77 @@ func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Pro
 	return dst, nil
 }
 
+// grouped is an entry's attention in groups of requests by length (SGLang's trtllm_mha_backend.py _run_decode): the requests in
+// order of their keys, cut into groups of equal count, one launch a group with its own longest request, and the launches that
+// put the requests in that order and back. A step states its requests' keys by their count, sum and longest, so the lengths in
+// order are taken as a line up to the longest, or, where the longest is over twice the mean, as the power of the rank that has
+// both.
+func grouped(o *forward.Lowerer, l *plan.LoweredLayer, b, rows, keys, longest, groups int64, flags uint32, dst []op.Problem) ([]op.Problem, error) {
+	at, err := o.RowFor("pytorch", "at")
+	if err != nil {
+		return dst, err
+	}
+	copies := func(n, bytes int64) {
+		var p op.Problem
+		p.Row = at
+		p.Desc = dispatch.ProblemDesc{Kind: dispatch.ProblemElementwise, Shape: motif.Shape{M: n, N: bytes, K: bytes, Batch: 1, Flags: flags & motifs.FlagGraph}}
+		dst = append(dst, p)
+	}
+	const bf16, index = 2, 4
+	width, each := rows*int64(l.Shape.Heads)*int64(l.Shape.HeadDim), l.Shape.K == shapeflag.GathersEachGroup
+	if each {
+		copies(b, b*index) // the sort
+	} else {
+		copies(b*width, b*width*bf16)
+	}
+	upTo, end := lengths(float64(keys)/float64(b), float64(longest))
+	for from := int64(0); from < b; {
+		n := b / groups
+		if from < b%groups*(n+1) {
+			n++
+		}
+		u, v := float64(from)/float64(b), float64(from+n)/float64(b)
+		k := max(int64(math.RoundToEven((upTo(v)-upTo(u))*float64(b)/float64(n))), rows)
+		if each {
+			copies(n*width, n*width*bf16)
+			copies(n, n*index)
+			copies(n, n*index)
+		}
+		var p op.Problem
+		p.Row = o.Row(l)
+		p.Desc = dispatch.ProblemDesc{Kind: dispatch.ProblemAttention, Shape: motif.Shape{
+			Batch: n, M: rows, K: k, N: int64(l.Shape.HeadDim), Groups: int64(l.Shape.Heads)<<16 | int64(l.Shape.KVHeads),
+			In: l.Shape.Dtype, Out: l.Shape.Dtype, Flags: flags, Wide: [3]int64{rows, max(int64(math.RoundToEven(end(v))), k), n}}}
+		dst = append(dst, p)
+		if each {
+			copies(n*width, n*width*bf16)
+		}
+		from += n
+	}
+	if !each {
+		copies(b*width, b*width*bf16)
+	}
+	return dst, nil
+}
+
+// lengths is a step's requests in order of their keys, by the share of them that comes before: upTo is the keys of that share
+// over all the requests, at the keys of the one there. Their mean and their longest are the step's.
+func lengths(mean, longest float64) (upTo, at func(float64) float64) {
+	if longest > 2*mean {
+		a := longest/mean - 1
+		return func(x float64) float64 { return mean * math.Pow(x, a+1) }, func(x float64) float64 { return longest * math.Pow(x, a) }
+	}
+	rise := 2 * max(longest-mean, 0)
+	least := mean - rise/2
+	return func(x float64) float64 { return x * (least + rise*x/2) }, func(x float64) float64 { return least + rise*x }
+}
+
 func mean(sum, n int64) int64 { return int64(math.RoundToEven(float64(sum) / float64(n))) }
 
 // class: layers of one window, head dim and verify form share their context prices.
-func class(l *plan.LoweredLayer) int { return l.Shape.M<<36 | l.Shape.Window<<12 | l.Shape.HeadDim }
+func class(l *plan.LoweredLayer) int {
+	return l.Shape.K<<60 | l.Shape.N<<44 | l.Shape.M<<36 | l.Shape.Window<<12 | l.Shape.HeadDim
+}
 
 func init() {
 	forward.RegisterRole(plan.RoleAttention, forward.Role{Context: context, Class: class})

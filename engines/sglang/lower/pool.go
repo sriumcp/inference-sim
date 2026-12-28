@@ -246,6 +246,11 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 		if err := lowerForward(&low.Plan, &res.Args, in.Model, in.Draft, in.Chip, rel); err != nil {
 			return nil, err
 		}
+		groups, err := lengthGroups(in)
+		if err != nil {
+			return nil, err
+		}
+		stateLengthGroups(low.Plan.Forward, groups, rel.GathersEachGroup)
 		stateAllReduceBuild(&low.Plan, rel.AllReduceBuild)
 		if major, _ := in.Chip.CapabilityMajor(); major == 10 && !res.Args.EnableDeterministicInference {
 			if build := rel.SmallProductsUnder(res.Args.Bf16GemmBackend); build != "" {

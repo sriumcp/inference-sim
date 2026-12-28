@@ -135,6 +135,10 @@ type Release struct {
 	// SerialTriton: the Triton kernels of Qwen3.5's gated norm and of the sum of its shared and routed experts are launched when
 	// the kernel before them ends; v0.5.14 makes them dependent launches (fla/layernorm_gated.py, layers/elementwise.py launch_pdl).
 	SerialTriton bool
+	// GathersEachGroup: TensorRT-LLM's decode attention over groups by length (SGLANG_TRTLLM_MHA_DECODE_SEQ_LEN_SPLITS) sorts the
+	// lengths in every layer, and each group gathers its query, page table and lengths and puts its output back in launches of
+	// its own; v1.0.0 sorts once a step, and gathers and puts back once a layer (trtllm_mha_decode_groups.py).
+	GathersEachGroup bool
 	// OneCTATopK: DeepSeek sparse attention picks a row's 2,048 cache rows in one CTA (fast_topk_transform_fused), whose time
 	// grows with the context; v0.5.15 runs DeepSeek-V4's top-k on decodes and verifies, a cluster of CTAs a row, and v0.5.19 on
 	// prefills (OneCTAPrefillTopK; layers/attention/dsa/dsa_topk_backend.py topk_transform).
@@ -228,6 +232,7 @@ var changes = []change{
 	}},
 	{"", "v0.5.21", func(r *Release) { r.SecondTokenizerPass, r.SerialPromptTokenizer = true, true }},
 	{"", "v0.5.22", func(r *Release) { r.WholePromptTokenizer, r.MLAPrefillGraph = true, 2048 }},
+	{"", "v0.5.23", func(r *Release) { r.GathersEachGroup = true }},
 }
 
 // pin is the pinned release.

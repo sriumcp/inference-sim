@@ -130,6 +130,10 @@ const LinkedDecode = 2
 // result, which the down product takes as it is (SGLang's nvfp4_gemm_swiglu_nvfp4_quant).
 const FusedActivation = 1
 
+// GathersEachGroup is the Shape.K of an attention entry that runs its requests in Shape.N groups by length, where each group
+// sorts, gathers and puts back in launches of its own (SGLang up to v0.5.23). 0: one gather and one put back for all of them.
+const GathersEachGroup = 1
+
 // Sparse attention and hyper-connection entries (DeepSeek-V4, MiniMax-M3, GLM).
 
 // What a hyper-connection entry states.
