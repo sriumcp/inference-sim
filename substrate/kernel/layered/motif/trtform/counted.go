@@ -99,12 +99,14 @@ var (
 		Up:   [...]ExpertKernel{{670, 4, 512, 1, false}, {826, 4, 512, 1, false}, {1173, 4, 512, 1, false}, {2368, 4, 512, 2, false}, {4985, 4, 512, 2, false}},
 		Down: [...]ExpertKernel{{366, 2, 512, 1, false}, {427, 2, 512, 1, false}, {522, 2, 512, 2, false}, {647, 2, 512, 1, false}, {984, 3, 256, 2, false}}}
 	// MXFP8 activations, with MXFP8 and with MXFP4 weights: one final stage, two stored sizes.
-	ExpertsMXFP8  = microscaled(33. / 32)
-	ExpertsMXFP48 = microscaled(17. / 32)
+	ExpertsMXFP8  = microscaled(33./32, 128)
+	ExpertsMXFP48 = microscaled(17./32, 256)
 )
 
-func microscaled(weight float64) ExpertFormat {
-	return ExpertFormat{Weight: weight, Streamed: 33. / 32, Activation: 33. / 32, Written: 33. / 32, Flops: FP8Flops, Inter: 256, Hidden: 256, Deep: 32, Largest: 256,
+// microscaled takes the multiple the intermediate size has to be: nobody pads MXFP8 weights beyond the launcher's own 128
+// (trtllm_fused_moe_kernel_launcher.cu:767; vLLM's _shuffle_mxfp8_moe_weights stores them as loaded).
+func microscaled(weight float64, inter int64) ExpertFormat {
+	return ExpertFormat{Weight: weight, Streamed: 33. / 32, Activation: 33. / 32, Written: 33. / 32, Flops: FP8Flops, Inter: inter, Hidden: 256, Deep: 32, Largest: 256,
 		Up:   [...]ExpertKernel{{749, 4, 512, 1, false}, {882, 4, 256, 1, false}, {1138, 4, 256, 1, false}, {1709, 4, 256, 2, false}, {3866, 4, 256, 2, false}},
 		Down: [...]ExpertKernel{{400, 2, 512, 1, false}, {406, 2, 256, 1, false}, {442, 2, 256, 1, false}, {499, 2, 256, 2, false}, {760, 2, 256, 2, false}}}
 }
