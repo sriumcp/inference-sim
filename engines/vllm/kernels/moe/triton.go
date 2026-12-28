@@ -109,7 +109,7 @@ func gcd(a, b int64) int64 {
 // SelectTritonConfig is try_get_optimal_moe_config (fused_moe.py:1594-1659@3b3ffc97) for fp8_w8a8 with a square
 // block edge on an H200: the tuned file E=<experts>,N=<intermediate>,...,dtype=fp8_w8a8,block_shape=[edge,edge]
 // and its entry nearest the token count, else get_default_config; the source names the file or "default". The
-// same config runs both GEMMs (triton_moe.py:729-736: the down config only with the sorted-A TMA path).
+// same config runs both GEMMs, but where the second reads sorted rows (sortedDown).
 // BLOCK_SIZE_K is capped at the block edge for block-FP8 (round 3: min(BK, 128)).
 func SelectTritonConfig(tokens, experts, intermediate, edge int64) (TunedTile, string) {
 	t := tunedFor(experts, intermediate, edge)
@@ -121,18 +121,50 @@ func SelectTritonConfig(tokens, experts, intermediate, edge int64) (TunedTile, s
 	return DefaultConfigFP8Block(tokens, [2]int64{edge, edge}), "default"
 }
 
-// sortedTMADownApplies is whether the sorted-A TMA down path (triton_moe.py:470-500@3b3ffc97) could run: a
-// _down.json exists for the (E, N) and the hidden size is at least 4096. It is not lowered, so the rule refuses.
-func sortedTMADownApplies(experts, intermediate, hidden, edge int64) bool {
-	return tunedFor(experts, intermediate, edge).down && edge == 128 && hidden >= 4096
+// sortedDown is where TritonExperts runs its second GEMM over the first one's rows as the experts sort them, loaded with TMA
+// (triton_moe.py:458-498@3b3ffc97 use_sorted_a), and that GEMM's configuration: a _down.json exists for the (E, N), its
+// entry nearest the tokens says USE_TMA, and the hidden size is at least 4096. The blocks of rows stay the first GEMM's. The
+// kernel is fused_moe_kernel, whose tiles do the same work: only the loads differ (a stage fewer in flight, no gather).
+func sortedDown(tokens, experts, intermediate, hidden, edge int64) (TunedTile, bool) {
+	t := tunedFor(experts, intermediate, edge)
+	if t.down == nil || edge != 128 || hidden < 4096 {
+		return TunedTile{}, false
+	}
+	c := Nearest(t.down, tokens)
+	return c, c.BM > 0
+}
+
+// SortedDownTokens is the range of token counts sortedDown holds in for experts experts of that intermediate and hidden size
+// a rank, (0, 0) if none. There the activation between the two GEMMs and its fp8 conversion are one launch over the sorted
+// rows (triton_moe.py:641-659 _silu_mul_quant_sorted_kernel).
+func SortedDownTokens(experts, intermediate, hidden, edge int64) (from, to int64) {
+	t := tunedFor(experts, intermediate, edge)
+	if len(t.down) == 0 {
+		return 0, 0
+	}
+	for m := int64(1); m <= t.down[len(t.down)-1].M; m++ {
+		if _, ok := sortedDown(m, experts, intermediate, hidden, edge); ok {
+			if from == 0 {
+				from = m
+			}
+			to = m
+		}
+	}
+	return from, to
+}
+
+// downUnsorted is the token counts at which a _down.json says USE_TMA false, which the generated table leaves out, in the
+// files' order (vllm/model_executor/layers/fused_moe/configs@3b3ffc97).
+var downUnsorted = map[string][]int64{
+	"E=256,N=256,device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128,128]_down.json": {512, 4096},
+	"E=256,N=512,device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128,128]_down.json": {512, 1023, 4096},
 }
 
 // tuned is what the config directory holds for one (E, N, block): the file's name, its tiles (nil: no
-// file) and whether its _down.json exists.
+// file) and its _down.json's, those without USE_TMA with no block (nil: no file).
 type tuned struct {
-	name  string
-	tiles []TunedTile
-	down  bool
+	name        string
+	tiles, down []TunedTile
 }
 
 // tunedFiles remembers tunedFor ([3]int64 to tuned): a model asks a few keys.
@@ -145,7 +177,14 @@ func tunedFor(experts, intermediate, edge int64) tuned {
 	}
 	t := tuned{name: ConfigFileName(experts, intermediate, "fp8_w8a8", [2]int64{edge, edge})}
 	t.tiles = tunedH200[t.name]
-	_, t.down = tunedH200[strings.TrimSuffix(t.name, ".json")+"_down.json"]
+	down := strings.TrimSuffix(t.name, ".json") + "_down.json"
+	if tiles, ok := tunedH200[down]; ok {
+		t.down = append(t.down, tiles...)
+		for _, m := range downUnsorted[down] {
+			t.down = append(t.down, TunedTile{M: m})
+		}
+		sort.Slice(t.down, func(i, j int) bool { return t.down[i].M < t.down[j].M })
+	}
 	tunedFiles.Store(k, t)
 	return t
 }
@@ -174,11 +213,11 @@ func triton(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 	if s.Flags&mm.FlagDown == 0 {
 		inter, hidden = s.N/2, s.K
 	}
-	if sortedTMADownApplies(s.Groups, inter, hidden, edge) {
-		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s: E=%d N=%d hidden %d may run the sorted-A TMA down "+
-			"GEMM (triton_moe.py:470-500@3b3ffc97), which is not lowered", q.Row, s.Groups, inter, hidden)
-	}
 	c, _ := SelectTritonConfig(max(s.M, 1), s.Groups, inter, edge)
+	if d, sorted := sortedDown(max(s.M, 1), s.Groups, inter, hidden, edge); sorted && s.Flags&mm.FlagDown != 0 {
+		d.BM = c.BM
+		c = d
+	}
 	tc := TritonConfig{BM: c.BM, BN: c.BN, BK: c.BK, Warps: c.Warps, Stages: c.Stages, Down: s.Flags&mm.FlagDown != 0}
 	return dispatch.NewKernelChoice(facts.Instance{Kernel: mm.KernelFusedMoE, Config: TritonConfigID(tc),
 		Tile: [3]uint16{uint16(c.BM), uint16(c.BN), uint16(c.BK)}, Warps: uint8(c.Warps), Stages: uint8(c.Stages), Split: 1}), nil

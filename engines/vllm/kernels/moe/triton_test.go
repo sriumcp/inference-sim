@@ -143,3 +143,17 @@ func TestTritonExpertsRefuse(t *testing.T) {
 		t.Fatalf("MXFP4 on the Triton row: %v", err)
 	}
 }
+
+// GIVEN the experts of a 256-expert model of hidden size 6144 on 8 and 4 ranks, whose down configurations on H200 name TMA at
+// 1024 and 3072 tokens and not at 512 (nor, at 512 wide, 1023) or 4096
+// WHEN the token count grows
+// THEN the second GEMM reads sorted rows from where 1024 is the nearest entry to where 4096 is, a tie going to the lower; its
+// blocks keep the first GEMM's rows there; and a hidden size under 4096, or a size with no such file, never does.
+func TestTheSortedDownWindowFollowsTheNearestConfiguration(t *testing.T) {
+	for _, x := range []struct{ experts, inter, hidden, from, to int64 }{
+		{256, 256, 6144, 769, 3584}, {256, 512, 6144, 1024, 3584}, {256, 256, 3072, 0, 0}, {256, 384, 6144, 0, 0}, {128, 256, 6144, 0, 0}} {
+		if from, to := moe.SortedDownTokens(x.experts, x.inter, x.hidden, 128); from != x.from || to != x.to {
+			t.Errorf("%+v: from %d to %d", x, from, to)
+		}
+	}
+}
