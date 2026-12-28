@@ -74,10 +74,16 @@ func Valid(inst facts.Instance, k int64) bool {
 }
 
 // Cublas is KernelCublas's launches for Shape {M, N, K, In bf16, Out bf16, Flags FlagGraph}: the
-// main loop, and with a split the splitkreduce kernel. M below 1 runs as 1.
+// main loop, and with a split the splitkreduce kernel. M below 1 runs as 1. An AlgoTiled candidate also takes In fp8, one
+// scale a tensor (FlashInfer's bmm_fp8, csrc/bmm_fp8.cu, calls cuBLASLt): the same blocks on one-byte operands.
 func Cublas(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
-	if s.In != plan.DtypeBF16 || s.Out != plan.DtypeBF16 {
-		return dst, fmt.Errorf("layer 3 (cost): cuBLAS GEMM motif prices bf16 only, not %q -> %q", s.In, s.Out)
+	fp8 := s.In == plan.DtypeFP8 && inst.Algo&AlgoTiled != 0
+	if s.In != plan.DtypeBF16 && !fp8 || s.Out != plan.DtypeBF16 {
+		return dst, fmt.Errorf("layer 3 (cost): cuBLAS GEMM motif prices bf16, and fp8 on compute capability 10, not %q -> %q", s.In, s.Out)
+	}
+	operand := int64(bf16Bytes)
+	if fp8 {
+		operand = fp8Bytes
 	}
 	bm, bn, bk := int64(inst.Tile[0]), int64(inst.Tile[1]), int64(inst.Tile[2])
 	if bm <= 0 || bn <= 0 || bk != BK {
@@ -100,7 +106,7 @@ func Cublas(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 		mcB = 2
 	}
 	out := m * n * bf16Bytes
-	u := (m*k+k*n)*bf16Bytes + out
+	u := (m*k+k*n)*operand + out
 	if sp > 1 {
 		u += 2 * sp * m * n * partialBytes
 	}
@@ -122,11 +128,14 @@ func Cublas(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 		if env == nil || env.SMs <= 0 {
 			return dst, fmt.Errorf("layer 3 (cost): cuBLAS GEMM on compute capability 10 needs the chip's SMs")
 		}
-		t := tiledOf(inst, m, n)
+		t := tiledOf(inst, s.In, m, n)
 		w = t.work(m, n, motifs.Cdiv(k, sp), env, &s)
 		w.HBM = float64(u)
 		w.OwnStart, w.Dep, w.UGdep = true, 0, 0
 		w.Outside = exceptions.HGEMM.Beyond(m, n, k)
+		if fp8 {
+			w.Outside = &exceptions.HGEMM // its step was timed on bf16 products alone
+		}
 	}
 	dst = append(dst, w)
 	if sp > 1 {
@@ -166,11 +175,15 @@ func CublasRange(inst facts.Instance, s motif.Shape, hi int64, env *motif.Env, l
 	return los, his, nil
 }
 
-// tiledOf is an AlgoTiled candidate's product at m rows of tokens and n of weights.
-func tiledOf(inst facts.Instance, m, n int64) tiled {
+// tiledOf is an AlgoTiled candidate's product of operands stored as in, at m rows of tokens and n of weights.
+func tiledOf(inst facts.Instance, in plan.Dtype, m, n int64) tiled {
 	bm, bn := int64(inst.Tile[0]), int64(inst.Tile[1])
-	return tiled{tiles: motifs.Cdiv(m, bm) * motifs.Cdiv(n, bn) * int64(max(inst.Split, 1)), rows: bn, cols: bm, in: [2]int64{n, m},
+	t := tiled{tiles: motifs.Cdiv(m, bm) * motifs.Cdiv(n, bn) * int64(max(inst.Split, 1)), rows: bn, cols: bm, in: [2]int64{n, m},
 		flops: trtform.ProductFlops, num: bf16Bytes, den: 1, static: inst.Algo&1 == 0, paired: true, step: motifs.Ratio(tiledDepth, BK) * exceptions.HGEMM.Clocks}
+	if in == plan.DtypeFP8 {
+		t.flops, t.num = trtform.FP8Flops, fp8Bytes
+	}
+	return t
 }
 
 // CublasFloor is a time KernelCublas's launches at every M from s.M on surely take, for little work: an AlgoTiled
@@ -179,7 +192,7 @@ func CublasFloor(inst facts.Instance, s *motif.Shape, env *motif.Env) float64 {
 	if inst.Algo&AlgoTiled == 0 || env.SMs <= 0 || env.Chip.SMClockMHz <= 0 {
 		return 0
 	}
-	t := tiledOf(inst, max(s.M, 1), s.N)
+	t := tiledOf(inst, s.In, max(s.M, 1), s.N)
 	c := t.clocks(motifs.Cdiv(s.K, int64(max(inst.Split, 1))), int64(env.SMs))
 	return (c.body + c.tail) / theta.FromMega(env.Chip.SMClockMHz)
 }

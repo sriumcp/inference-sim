@@ -16,6 +16,8 @@ const BuildKey = "sglang_build"
 
 // Release is what a release runs (ReleaseOf). Each bool is something the pin does not do.
 type Release struct {
+	// Name is the name the release was asked for by; empty is the pin.
+	Name string
 	// SplitDeltaNet: Qwen3.5's gated delta net projects query-key-value, z, b and a one by one, with no fused split,
 	// and its attention gates the output with a chunk, a sigmoid and a product; the pin projects them in two and fuses
 	// the rest (models/qwen3_5.py:252-299, 606-640@v0.5.9; _forward_input_proj@v0.5.10).
@@ -328,6 +330,7 @@ func ReleaseOf(name string) (Release, error) {
 	if name == "" {
 		return r, nil
 	}
+	r.Name = name
 	release, day, _ := strings.Cut(name, nightly)
 	at := slices.Index(named, release)
 	if _, err := time.Parse("20060102", day); at < 0 || name != release && err != nil {

@@ -125,13 +125,22 @@ with attention data parallelism. Assumptions:
 - Under attention data parallelism each rank mixes its own tokens and the experts run over the group's, between a gather and a scatter
   (as GLM-5.2). FA3 on Hopper is vLLM's decision at page 1.
 
-### Nemotron-H (Nemotron-3 Super, bf16, tp 8)
+### Nemotron-H (Nemotron-3 Super)
 
-`lower/forward_nemotron_h.go` lowers NemotronH on sm_90 at tensor parallelism alone, with the radix
-cache off, fa3, page size 1, bf16 KV, Triton Mamba over an fp32 state, `flashinfer_cutlass` experts
-and either no speculative decoding or the checkpoint's own MTP drafter as an EAGLE/NEXTN chain at
-top-k 1 (`num_draft_tokens` = steps + 1, single-layer). Every other deployment is refused naming
-Layer 6. Assumptions:
+`lower/forward_nemotron_h.go` lowers NemotronH at tensor parallelism alone, with the radix cache off, Triton Mamba over an
+fp32 state and either no speculative decoding or the checkpoint's own MTP drafter as an EAGLE/NEXTN chain at top-k 1
+(`num_draft_tokens` = steps + 1, single-layer): on sm_90 in bf16 with fa3, page size 1, bf16 KV and `flashinfer_cutlass`
+experts; on sm_100, at c4af57ff alone, in bf16 or NVFP4 with `trtllm_mha`, page size 64, bf16 or fp8 KV and
+`flashinfer_trtllm` experts. Every other deployment is refused naming Layer 6. Assumptions on sm_100:
+
+- A checkpoint's graph does not record a KV-cache algorithm, which `kv_cache_dtype auto` would follow. `auto` is priced as bf16.
+- FlashInfer's per-tensor `bmm_fp8` is cuBLASLt's product, closed. It runs the bf16 product's tiles at the fp8 tensor rate, with
+  the bf16 product's measured loop step; every price is marked extrapolated.
+- The experts' relu2 is inside the up product (`trtform.ExpertFormat.Ungated`, counted). The routing with the fp32 bias and the
+  scaling are inside FlashInfer's call. The bf16 experts take its default tile, as every format but the 4-bit ones here.
+- The prefill is eager: `supports_hybrid_prefill_graph` (`models/nemotron_h.py:853-862`) reads the user's own flag, None by default.
+
+Assumptions on both, and on sm_90:
 
 - The chunked scan's kernels (chunk state, bmm, chunk scan, state passing, cumsum) are autotuned on
   the head dims, so the process keeps the config fastest at its warm-up request; the rule takes the

@@ -82,9 +82,12 @@ type ExpertFormat struct {
 	Inter, Hidden               int64
 	Deep, Largest               int64
 	Up, Down                    [len(ExpertRows)]ExpertKernel
+	Ungated                     [len(ExpertRows)]ExpertKernel // the up product that applies relu squared and writes every row (Depth 0: not counted)
 }
 
 // The generated expert kernels of the same wheel. The 128-row down product of int4 is not in it; its 64-row one stands in.
+// Ungated are its bmm_..._relu2_..._sm100f kernels: the wait counts of the final stage's loop, without the block that polls
+// again. The same count over the SwiGLU kernels gives 429 to 1587 clocks in bf16 and 687 to 4573 in NVFP4 beside Up's.
 var (
 	ExpertsMXFP4 = ExpertFormat{Weight: 17. / 32, Activation: 2, Written: 2, Flops: ProductFlops, Wait: 415, Inter: 256, Hidden: 256, Deep: 16, Largest: 64,
 		Up:   [...]ExpertKernel{{572, 4, 256, 1, false}, {638, 4, 256, 1, false}, {777, 4, 256, 1, false}, {1107, 4, 256, 1, false}, {2429, 0, 256, 2, true}},
@@ -93,11 +96,13 @@ var (
 		Up:   [...]ExpertKernel{{388, 3, 256, 1, false}, {495, 2, 256, 1, false}, {593, 2, 256, 1, false}, {881, 2, 256, 1, false}, {1618, 2, 128, 2, false}},
 		Down: [...]ExpertKernel{{172, 1, 256, 1, false}, {180, 1, 256, 1, false}, {180, 1, 256, 1, false}, {172, 1, 256, 1, false}, {172, 1, 128, 2, false}}}
 	ExpertsBF16 = ExpertFormat{Weight: 2, Activation: 2, Written: 2, Flops: ProductFlops, Inter: 128, Hidden: 1, Deep: 16, Largest: 128,
-		Up:   [...]ExpertKernel{{445, 2, 128, 1, false}, {503, 2, 128, 1, false}, {648, 2, 128, 1, false}, {858, 2, 128, 2, false}, {1574, 3, 64, 2, false}},
-		Down: [...]ExpertKernel{{169, 1, 128, 1, false}, {173, 1, 128, 1, false}, {178, 1, 128, 1, false}, {165, 1, 128, 2, false}, {342, 1, 64, 2, false}}}
+		Up:      [...]ExpertKernel{{445, 2, 128, 1, false}, {503, 2, 128, 1, false}, {648, 2, 128, 1, false}, {858, 2, 128, 2, false}, {1574, 3, 64, 2, false}},
+		Down:    [...]ExpertKernel{{169, 1, 128, 1, false}, {173, 1, 128, 1, false}, {178, 1, 128, 1, false}, {165, 1, 128, 2, false}, {342, 1, 64, 2, false}},
+		Ungated: [...]ExpertKernel{{257, 1, 128, 1, false}, {285, 1, 128, 1, false}, {329, 1, 128, 1, false}, {411, 1, 128, 2, false}, {700, 1, 64, 2, false}}}
 	ExpertsNVFP4 = ExpertFormat{Weight: 9. / 16, Activation: 9. / 16, Written: 9. / 16, Flops: FP4Flops, Inter: 16, Hidden: 256, Deep: 64, Largest: 256,
-		Up:   [...]ExpertKernel{{670, 4, 512, 1, false}, {826, 4, 512, 1, false}, {1173, 4, 512, 1, false}, {2368, 4, 512, 2, false}, {4985, 4, 512, 2, false}},
-		Down: [...]ExpertKernel{{366, 2, 512, 1, false}, {427, 2, 512, 1, false}, {522, 2, 512, 2, false}, {647, 2, 512, 1, false}, {984, 3, 256, 2, false}}}
+		Up:      [...]ExpertKernel{{670, 4, 512, 1, false}, {826, 4, 512, 1, false}, {1173, 4, 512, 1, false}, {2368, 4, 512, 2, false}, {4985, 4, 512, 2, false}},
+		Down:    [...]ExpertKernel{{366, 2, 512, 1, false}, {427, 2, 512, 1, false}, {522, 2, 512, 2, false}, {647, 2, 512, 1, false}, {984, 3, 256, 2, false}},
+		Ungated: [...]ExpertKernel{{525, 2, 512, 1, false}, {617, 2, 512, 1, false}, {859, 2, 512, 1, false}, {1454, 2, 512, 2, false}, {2721, 2, 512, 2, false}}}
 	// MXFP8 activations, with MXFP8 and with MXFP4 weights: one final stage, two stored sizes.
 	ExpertsMXFP8  = microscaled(33./32, 128)
 	ExpertsMXFP48 = microscaled(17./32, 256)

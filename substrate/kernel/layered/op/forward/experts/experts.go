@@ -93,6 +93,9 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 	if l.Shape.Format == MXFP8 {
 		s.Flags |= mm.FlagMicroscaled // Fp8QuantizationType.MxFp8 (trtllm_fp8_moe.py@3b3ffc97)
 	}
+	if l.Shape.HeadDim == shapeflag.ActivationNonGated {
+		s.Flags |= mm.FlagNonGated
+	}
 	if l.Shape.Heads&shapeflag.Untuned != 0 {
 		s.Flags |= mm.FlagUntuned
 	}

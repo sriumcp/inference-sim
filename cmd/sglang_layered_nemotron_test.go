@@ -122,7 +122,13 @@ func TestSGLangLayeredNemotronPlanIsComplete(t *testing.T) {
 // prefill tokens (within one all-reduce backend), and the composed step never exceeds the serial sum
 // of its terms.
 func TestSGLangLayeredNemotronStepLaws(t *testing.T) {
-	_, l := nemotronLayered(t, nil)
+	for _, name := range []string{sglLayeredNemotron, "nemotron-3-super-bf16-b200-tp8-sglang.yaml", "nemotron-3-super-nvfp4-b200-tp8-sglang.yaml"} {
+		t.Run(name, func(t *testing.T) { nemotronStepLaws(t, name) })
+	}
+}
+
+func nemotronStepLaws(t *testing.T, name string) {
+	_, _, l := sglangLayeredOf(t, name)
 	for _, ctx := range []int{1024, 8192, 8704} {
 		prev := kernel.StepEstimate{}
 		for _, b := range []int{1, 2, 4, 8, 16, 64} {
@@ -247,8 +253,16 @@ const sglLayeredNemotronMTP = "nemotron-3-super-bf16-h200-tp8-sglang-mtp.yaml"
 // and runs the drafter's 3 passes) and never less with more requests; and a prefill step costs at least
 // the plain one (the drafter's extend over the prompt rides on it).
 func TestSGLangLayeredNemotronMTPStepLaws(t *testing.T) {
-	_, _, l := sglangLayeredOf(t, sglLayeredNemotronMTP)
-	_, _, base := sglangLayeredOf(t, sglLayeredNemotron)
+	for _, names := range [][2]string{{sglLayeredNemotronMTP, sglLayeredNemotron},
+		{"nemotron-3-super-bf16-b200-tp8-sglang-mtp.yaml", "nemotron-3-super-bf16-b200-tp8-sglang.yaml"},
+		{"nemotron-3-super-nvfp4-b200-tp8-sglang-mtp.yaml", "nemotron-3-super-nvfp4-b200-tp8-sglang.yaml"}} {
+		t.Run(names[0], func(t *testing.T) { nemotronMTPStepLaws(t, names[0], names[1]) })
+	}
+}
+
+func nemotronMTPStepLaws(t *testing.T, mtp, plain string) {
+	_, _, l := sglangLayeredOf(t, mtp)
+	_, _, base := sglangLayeredOf(t, plain)
 	const ctx, w = 8400, 4
 	var prev time.Duration
 	for _, b := range []int{1, 2, 3, 8, 16, 32} {

@@ -515,7 +515,7 @@ func LowerWithDraft(a *config.ServerArgs, g, draft *model.Graph, chip *hardware.
 	// is captured per token count.
 	p.Graphs.Decode = launchOf(decode.Backend)
 	p.Graphs.Other = launchOf(a.CudaGraphConfig.Prefill.Backend)
-	if p.Graphs.Other != plan.LaunchEager && prefillGraphDisabled(g, chip) {
+	if p.Graphs.Other != plan.LaunchEager && prefillGraphDisabled(a, g, chip) {
 		p.Graphs.Other = plan.LaunchEager
 		note("prefill_cuda_graph", "disabled", "SGLang disables the prefill CUDA graph at start-up when some decoder layer has no attention or Mamba mixer and the model does not support the hybrid prefill graph on this chip (model_runner_components/cuda_graph_setup.py:700-722; models/nemotron_h.py:853-862@c4af57ff)")
 	}
@@ -806,16 +806,19 @@ const allreduceFusionMaxTokens = 2048
 // for Nemotron-H's MoE-only layers, so has_standard_gqa_for_all_local_layers fails. The graph then
 // stays on only where the model supports the hybrid prefill graph: NemotronH on SM120, or on SM100
 // with the breakable backend and every layer an attention or MoE handler (nemotron_h.py:853-862;
-// cuda_graph_setup.py:99-117), where it is left as the configuration states. No other architecture
+// cuda_graph_setup.py:99-117), where it is left as the configuration states. On SM100 the model reads the
+// flag itself, get_exec().graph.cuda_graph_backend_prefill, which stays None unless the user states
+// --cuda-graph-backend-prefill breakable: the default the resolved cuda_graph_config holds is never
+// written back to it, so a deployment that states nothing runs its prefill eager. No other architecture
 // this lowering serves has a layer without such a handler.
-func prefillGraphDisabled(g *model.Graph, chip *hardware.Chip) bool {
+func prefillGraphDisabled(a *config.ServerArgs, g *model.Graph, chip *hardware.Chip) bool {
 	if g.Global.Architecture != "NemotronHForCausalLM" {
 		return false
 	}
 	if chip == nil {
 		return false
 	}
-	if major, ok := chip.CapabilityMajor(); !ok || major >= 10 {
+	if major, ok := chip.CapabilityMajor(); !ok || major > 10 || major == 10 && a.CudaGraphBackendPrefill != nil && *a.CudaGraphBackendPrefill == "breakable" {
 		return false
 	}
 	for _, k := range mainStackKinds(g) {

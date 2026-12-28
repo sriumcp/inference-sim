@@ -167,7 +167,7 @@ func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g, draft *model.Graph,
 	p.Host.AdmitsOnScheduler = true
 	arch := g.Global.Architecture
 	if nemotronHArchs[arch] {
-		return lowerNemotronH(p, a, g, chip)
+		return lowerNemotronH(p, a, g, chip, rel)
 	}
 	if qwen35Archs[arch] || qwen4ExpArchs[arch] {
 		return lowerQwen35Forward(p, a, g, chip, rel)

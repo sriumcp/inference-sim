@@ -128,23 +128,25 @@ func TestStatedModeloptMixedIsTheCheckpointsOwnMethod(t *testing.T) {
 
 // GIVEN SGLang's start-up check on the prefill CUDA graph (cuda_graph_setup.py:700-722@c4af57ff): a
 // decoder layer with no attention or Mamba mixer turns it off unless the model supports the hybrid
-// prefill graph, which Nemotron-H does only on SM120 and on SM100 with the breakable backend
-// (nemotron_h.py:853-862)
+// prefill graph, which Nemotron-H does only on SM120 and on SM100 where the user states the breakable
+// backend (nemotron_h.py:853-862 reads get_exec().graph.cuda_graph_backend_prefill, None by default)
 // WHEN Nemotron-3-Super (whose MoE-only layers have no such mixer) and a model whose every layer
 // attends are lowered with the breakable prefill backend on the H200 and the B200
-// THEN Nemotron's prefill runs eager on the H200 and the plan notes why; on the B200 it keeps the
-// breakable graph; the all-attention model keeps it on both.
+// THEN Nemotron's prefill runs eager on the H200, and on the B200 unless the deployment states breakable, and the
+// plan notes why; the all-attention model keeps the graph on both.
 func TestAMoEOnlyLayerTurnsTheSM90PrefillGraphOff(t *testing.T) {
 	for _, tc := range []struct {
-		model, chip string
-		eager       bool
+		model, chip, stated string
+		eager               bool
 	}{
-		{"nemotron-3-super-120b-a12b-bf16", "h200", true},
-		{"nemotron-3-super-120b-a12b-bf16", "b200", false},
-		{"kimi-k2.5", "h200", false},
-		{"kimi-k2.5", "b200", false},
+		{"nemotron-3-super-120b-a12b-bf16", "h200", "", true},
+		{"nemotron-3-super-120b-a12b-bf16", "h200", "cuda_graph_backend_prefill: breakable\n", true},
+		{"nemotron-3-super-120b-a12b-bf16", "b200", "", true},
+		{"nemotron-3-super-120b-a12b-bf16", "b200", "cuda_graph_backend_prefill: breakable\n", false},
+		{"kimi-k2.5", "h200", "", false},
+		{"kimi-k2.5", "b200", "", false},
 	} {
-		in := PoolInput{Deployment: pool(t, 8, "mem_fraction_static: 0.85\ndisable_radix_cache: true\ntrust_remote_code: true\n"),
+		in := PoolInput{Deployment: pool(t, 8, "mem_fraction_static: 0.85\ndisable_radix_cache: true\ntrust_remote_code: true\n"+tc.stated),
 			Model: catalogGraph(t, tc.model), Chip: chipFile(t, tc.chip)}
 		res, err := Resolve(in)
 		if err != nil {
@@ -323,5 +325,129 @@ func TestQwen35MTPStatesItsDrafterAndTheStateCommit(t *testing.T) {
 	q := lower(base)
 	if c := commits(q); len(c) != 0 || len(q.DraftLayers) != 0 {
 		t.Errorf("without speculation: commits %v, %d drafter entries", c, len(q.DraftLayers))
+	}
+}
+
+// GIVEN Nemotron-3-Super's bf16 and NVFP4 checkpoints (the second stores its linears in bf16, per-tensor FP8 and NVFP4, layer by
+// layer) on the B200 at tensor parallelism 8 and 4, as SGLang's nightly and weekly tests serve them, with and without MTP
+// WHEN the pool is lowered
+// THEN the attention and the experts are TRT-LLM's; every FP8 product follows the quantization of its own input, on its own stream,
+// and no other product does; an FP8 projection back to the hidden size leaves the shared expert's sum to a launch behind it; the
+// stored weights of the layers' linears are the graph's; and the drafter's experts are bf16, as its checkpoint's.
+func TestNemotronSuperOnTheB200RunsEachWeightOnItsOwnKernels(t *testing.T) {
+	const mtp = "speculative_algorithm: EAGLE\nspeculative_num_steps: 3\nspeculative_eagle_topk: 1\nspeculative_num_draft_tokens: 4\nmax_running_requests: 512\n"
+	for _, tc := range []struct {
+		model   string
+		tp      int
+		extra   string
+		experts int // bits a weight
+	}{
+		{"nemotron-3-super-120b-a12b-bf16", 8, "", 16}, {"nemotron-3-super-120b-a12b-bf16", 8, mtp, 16},
+		{"nemotron-3-super-120b-a12b-nvfp4", 8, "", 4}, {"nemotron-3-super-120b-a12b-nvfp4", 4, mtp, 4},
+	} {
+		g := catalogGraph(t, tc.model)
+		d := pool(t, tc.tp, "mem_fraction_static: 0.75\ndisable_radix_cache: true\n"+tc.extra)
+		d.Pricing = &deployment.Pricing{Core: deployment.PricingLayered}
+		low, err := Pool(PoolInput{Deployment: d, Model: g, Chip: chipFile(t, "b200")})
+		if err != nil {
+			t.Fatalf("%s tp %d: %v", tc.model, tc.tp, err)
+		}
+		stored := map[string]int{} // products by weight type, of the layers' linears but the routers
+		kinds := map[string]*model.LayerKind{}
+		for i := range g.LayerKinds {
+			kinds[g.LayerKinds[i].ID] = &g.LayerKinds[i]
+		}
+		sums := 0
+		for _, id := range g.Stack.Expand() {
+			for _, n := range kinds[id].Nodes {
+				if n.Op == model.Op("GEMM") && n.Role != "router" {
+					w := string(n.WeightDType)
+					if w == "" {
+						w = "bf16"
+					}
+					stored[w]++
+					if n.Role == "routed_expert_up_proj" && w == "fp8" {
+						sums++
+					}
+				}
+			}
+		}
+		check := func(ls []plan.LoweredLayer, bits int) (got map[string]int, added int) {
+			got = map[string]int{}
+			for i := range ls {
+				l := &ls[i]
+				switch l.Role {
+				case plan.RoleAttention:
+					if l.KernelImpl.Variant != "trtllm_fmha" {
+						t.Errorf("%s: attention on %s", tc.model, l.KernelImpl.Variant)
+					}
+				case plan.RoleExperts:
+					if l.KernelImpl.Variant != "trtllm_fused_moe" || l.Shape.Format.PayloadBits != bits || l.Shape.N != 2688/tc.tp {
+						t.Errorf("%s: experts on %s, %d bits, intermediate %d", tc.model, l.KernelImpl.Variant, l.Shape.Format.PayloadBits, l.Shape.N)
+					}
+				case plan.RoleLinear:
+					q := &ls[i-1]
+					quantized := q.Role == plan.RoleTokenStream && q.Stream == l.Stream && q.Shape.N == l.Shape.K && q.Shape.K == 2*q.Shape.M && q.KernelImpl.Library == "sglang"
+					fp8 := l.Shape.Format.PayloadBits == 8
+					if fp8 != quantized {
+						t.Errorf("%s layer %d: a product of %d-bit weights over %d inputs follows a %s of %d elements", tc.model, l.Layer, l.Shape.Format.PayloadBits, l.Shape.K, q.Role, q.Shape.N)
+					}
+					got[map[int]string{16: "bf16", 8: "fp8", 4: "nvfp4"}[l.Shape.Format.PayloadBits]]++
+					if fp8 && i+1 < len(ls) && ls[i+1].Role == plan.RoleTokenStream && ls[i+1].KernelImpl.Library == "pytorch" {
+						added++
+					}
+				}
+			}
+			return got, added
+		}
+		got, added := check(low.Plan.Forward, tc.experts)
+		for w, n := range stored {
+			if got[w] != n {
+				t.Errorf("%s tp %d: %d %s products, the checkpoint has %d", tc.model, tc.tp, got[w], w, n)
+			}
+		}
+		if added != sums {
+			t.Errorf("%s tp %d: %d sums behind an FP8 projection, want %d", tc.model, tc.tp, added, sums)
+		}
+		if got, _ := check(low.Plan.DraftLayers, 16); (tc.extra != "") != (got["bf16"] > 0) || got["fp8"]+got["nvfp4"] > 0 {
+			t.Errorf("%s tp %d: the drafter's products %v", tc.model, tc.tp, got)
+		}
+	}
+}
+
+// GIVEN the B200 forward of Nemotron-H, read at the pin for the arguments SGLang resolves
+// WHEN a deployment states another release, another GEMM runner, a prefill graph, deterministic kernels or FP8 routed experts
+// THEN it is refused by name; and an fp8 KV cache, which its attention kernels read, lowers with half the cache write.
+func TestNemotronHOnTheB200RefusesWhatWasNotRead(t *testing.T) {
+	lower := func(m, extra string) (*plan.Lowered, error) {
+		d := pool(t, 8, "mem_fraction_static: 0.85\ndisable_radix_cache: true\n"+extra)
+		d.Pricing = &deployment.Pricing{Core: deployment.PricingLayered}
+		return Pool(PoolInput{Deployment: d, Model: catalogGraph(t, m), Chip: chipFile(t, "b200")})
+	}
+	const bf16 = "nemotron-3-super-120b-a12b-bf16"
+	for _, extra := range []string{"sglang_build: v0.5.14\n", "sglang_build: v1.0.0\n", "fp8_gemm_runner_backend: triton\n", "cuda_graph_backend_prefill: breakable\n",
+		"enable_deterministic_inference: true\n", "attention_backend: triton\n"} {
+		if _, err := lower(bf16, extra); err == nil {
+			t.Errorf("%q: lowered", extra)
+		}
+	}
+	if _, err := lower("nemotron-3-super-120b-a12b-fp8", ""); err == nil {
+		t.Errorf("FP8 routed experts lowered: FlashInfer has no non-gated kernel for them")
+	}
+	writes := func(extra string) (bytes int, dtype plan.Dtype) {
+		low, err := lower(bf16, extra)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, l := range low.Plan.Forward {
+			if l.Role == plan.RoleAttention {
+				return low.Plan.Forward[i-1].Shape.M, l.Shape.Dtype
+			}
+		}
+		return 0, ""
+	}
+	full, _ := writes("")
+	if half, d := writes("kv_cache_dtype: fp8_e4m3\n"); 2*half != full || d != plan.DtypeFP8 {
+		t.Errorf("an fp8 cache takes %d bytes a token as %q, a bf16 one %d", half, d, full)
 	}
 }

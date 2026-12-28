@@ -4,6 +4,7 @@
 package moe
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -77,6 +78,9 @@ func trtProducts(s *motif.Shape, i int) ([2]trtProduct, error) {
 	n := trtform.ExpertRows[i]
 	rows, tileM := float64(n), int64(trtTileM)
 	if !native {
+		if s.Flags&FlagNonGated != 0 {
+			return [2]trtProduct{}, errors.New("trtllm experts: FlashInfer activates block-scaled fp8 experts with SwiGLU alone")
+		}
 		half := func(out, in int64) trtProduct {
 			steps := float64(motifs.Cdiv(in, scaledRows))
 			load := scaledBytes((scaledRows + n) * scaledRows)
@@ -115,8 +119,15 @@ func trtProducts(s *motif.Shape, i int) ([2]trtProduct, error) {
 		p.weight, p.activation, p.wrote = float64(out*in)*f.Weight, float64(in)*f.Activation, wrote
 		return p
 	}
+	up, gates := &f.Up[i], int64(2)
+	if s.Flags&FlagNonGated != 0 {
+		up, gates = &f.Ungated[i], 1
+	}
+	if up.Depth == 0 {
+		return [2]trtProduct{}, fmt.Errorf("trtllm experts: the non-gated kernel for %q weights with %q activations is not counted", s.In, s.Out)
+	}
 	return [2]trtProduct{
-		half(&f.Up[i], 2*inter, hidden, float64(inter)*f.Written),
+		half(up, gates*inter, hidden, float64(inter)*f.Written),
 		half(&f.Down[i], hidden, inter, float64(hidden*bf16)),
 	}, nil
 }

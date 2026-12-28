@@ -73,7 +73,9 @@ func smallProductEnds(l *plan.LoweredLayer) plan.LaunchEnds {
 
 // tritonEnds is the ends of a Triton kernel, known by its work, as few of them pass launch_pdl or trigger (kernels/ops@v0.5.22): the
 // gated norm after the linear attention and the sum of the shared and the routed experts do both from v0.5.14
-// (config.Release.SerialTriton); the fused norms and rotary embedding of the queries and keys only trigger.
+// (config.Release.SerialTriton); the fused norms and rotary embedding of the queries and keys only trigger. Nemotron-H's Mamba2
+// decode does both, the convolution's step and the state's (kernels/ops/mamba/triton_ops/causal_conv1d_triton.py:787,1323 and
+// mamba_ssm.py:167,348,498@c4af57ff), and its gated norm is the linear attention's.
 func tritonEnds(l *plan.LoweredLayer, rel config.Release) plan.LaunchEnds {
 	s := &l.Shape
 	switch {
@@ -81,6 +83,8 @@ func tritonEnds(l *plan.LoweredLayer, rel config.Release) plan.LaunchEnds {
 		return plan.LaunchEnds{First: true, Last: true}
 	case l.Role == plan.RoleGDNStream && s.Heads == gatedNormOps, l.Role == plan.RoleTokenStream && l.Join && s.Heads == streamOps:
 		return plan.LaunchEnds{First: !rel.SerialTriton, Last: !rel.SerialTriton}
+	case l.Role == plan.RoleMamba2Core, l.Role == plan.RoleMamba2Norm:
+		return plan.LaunchEnds{First: true, Last: true}
 	case l.Role == plan.RoleTokenStream && s.Heads == qkNormRopeOps && s.K > s.M: // the embedding's angles are read beside the values
 		return plan.LaunchEnds{Last: true}
 	}

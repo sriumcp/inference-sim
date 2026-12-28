@@ -213,14 +213,18 @@ func core(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Proble
 	gr := forward.GraphFlag(l, s.Launch)
 	r := o.Row(l)
 	wide := [3]int64{e.p, e.st}
+	// SGLang's two decode kernels are dependent launches (sg causal_conv1d_triton.py:1323, mamba_ssm.py:498, launch_pdl, and each
+	// triggers), so in a captured step the state's update is prepared under the convolution's.
+	linked := e.sglang && gr != 0
+	first := linked && l.Linked > 0 && o.Padded(&s.Counts) <= int64(l.Linked)
 	if g.Vn > 0 {
 		b := g.Vn
 		if gr != 0 {
 			b = max(b, o.Padded(&s.Counts)/g.Vw) // a graph replays its captured requests
 		}
 		return append(dst,
-			tagged(r, dispatch.ProblemScan, mm2.KernelConvUpdate, motif.Shape{M: b, N: e.c, K: e.w, Batch: g.Vw, Groups: 1, Flags: gr}),
-			tagged(r, dispatch.ProblemScan, mm2.KernelSSU, motif.Shape{M: b, N: e.h, K: e.g, Batch: g.Vw, Groups: 1, Wide: wide, Flags: gr})), nil
+			tagged(r, dispatch.ProblemScan, mm2.KernelConvUpdate, motif.Shape{M: b, N: e.c, K: e.w, Batch: g.Vw, Groups: 1, Linked: first, Flags: gr}),
+			tagged(r, dispatch.ProblemScan, mm2.KernelSSU, motif.Shape{M: b, N: e.h, K: e.g, Batch: g.Vw, Groups: 1, Wide: wide, Linked: linked, Flags: gr})), nil
 	}
 	if g.Bd > 0 {
 		b := g.Bd
@@ -228,8 +232,8 @@ func core(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Proble
 			b = max(b, o.Padded(&s.Counts)) // a graph replays its captured rows
 		}
 		dst = append(dst,
-			tagged(r, dispatch.ProblemScan, mm2.KernelConvUpdate, motif.Shape{M: b, N: e.c, K: e.w, Flags: gr}),
-			tagged(r, dispatch.ProblemScan, mm2.KernelSSU, motif.Shape{M: b, N: e.h, K: e.g, Wide: wide, Flags: gr}))
+			tagged(r, dispatch.ProblemScan, mm2.KernelConvUpdate, motif.Shape{M: b, N: e.c, K: e.w, Linked: first, Flags: gr}),
+			tagged(r, dispatch.ProblemScan, mm2.KernelSSU, motif.Shape{M: b, N: e.h, K: e.g, Wide: wide, Linked: linked, Flags: gr}))
 	}
 	if g.T == 0 {
 		return dst, nil
@@ -284,7 +288,7 @@ func key(_ *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, 
 func class(l *plan.LoweredLayer) int {
 	mu.Lock()
 	defer mu.Unlock()
-	k := fmt.Sprint(l.Shape, l.KernelImpl, l.Eager)
+	k := fmt.Sprint(l.Shape, l.KernelImpl, l.Eager, l.Linked)
 	c, ok := classes[k]
 	if !ok {
 		c = len(classes)
