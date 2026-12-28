@@ -49,3 +49,15 @@ var (
 	serialDraftWorker           = plan.HostCount{Ops: 19 + 20 + 17, Views: 10 + 5 + 10, Frames: 40 + 40 + 40}
 	serialDraftWorkerPerRequest = plan.HostCount{Views: 2, Frames: 3 + 7}
 )
+
+// attentionPlans is what the host does for FlashInfer's compiled attention in a speculative step while the GPU waits
+// (layers/attention/flashinfer_backend.py init_forward_metadata_out_graph@v0.5.16; FlashInfer v0.6.12): it lays out and plans
+// each captured pass's attention before the pass is replayed.
+//
+//   - draft (call_begin_forward; decode.py fast_decode_plan): 3 operators for the cache indices, 4 for the host's offsets, 4
+//     copies into the graph's buffers, 11 in the plan; 6 slices; 8 frames.
+//   - verify (eagle_info.py generate_attn_arg_prefill; prefill.py plan): 7 operators for the indices, 13 to read the offsets
+//     back and measure them, 19 to place and pack the mask, 7 to copy and plan; 20 slices; 14 frames.
+//
+// The drafter's pass over the accepted tokens is planned beside the verify, which hides it.
+var attentionPlans = plan.HostCount{Ops: 22 + 46, Views: 6 + 20, Frames: 8 + 14}

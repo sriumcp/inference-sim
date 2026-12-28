@@ -247,6 +247,11 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 			return nil, err
 		}
 		stateAllReduceBuild(&low.Plan, rel.AllReduceBuild)
+		if major, _ := in.Chip.CapabilityMajor(); major == 10 && !res.Args.EnableDeterministicInference {
+			if build := rel.SmallProductsUnder(res.Args.Bf16GemmBackend); build != "" {
+				stateSmallProducts(&low.Plan, build)
+			}
+		}
 		ends := func(l *plan.LoweredLayer) plan.LaunchEnds { return endsOf(l, rel) }
 		plan.LinkLaunches(low.Plan.Forward, ends)
 		plan.LinkLaunches(low.Plan.DraftLayers, ends)
@@ -258,6 +263,9 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 		case !res.Args.DisableOverlapSchedule:
 			d.FirstPassUncaptured = rel.UncapturedDraftExtend && !draftsBlock(&res.Args) && draftExtendAttention(&res.Args) == "flashinfer"
 			d.HostAwaitsVerify = rel.AwaitsVerify || d.FirstPassUncaptured || awaitsLengths(&res.Args, rel)
+			if _, attention := AttentionBackends(&res.Args); d.HostAwaitsVerify && attention == "flashinfer" && !draftsBlock(&res.Args) {
+				h.Chain = h.Chain.Add(attentionPlans)
+			}
 		case rel.SerialDraftWorker:
 			h.Chain, h.ChainPerRequest = h.Chain.Add(serialDraftWorker), h.ChainPerRequest.Add(serialDraftWorkerPerRequest)
 		}

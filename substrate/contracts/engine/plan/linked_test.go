@@ -9,7 +9,7 @@ import (
 // GIVEN random layers of entries, some in part of the steps, some on a second stream, some issued eagerly
 // WHEN LinkLaunches states where each entry's first launch is a dependent one
 // THEN at every number of tokens up to that limit the kernel that ran last before it on the default stream triggers, at the first
-// number above it that kernel does not, and an entry that is eager, runs aside or starts no dependent launch is never linked.
+// number above it that kernel does not or the entry's own is no dependent launch, and an entry that is eager, runs aside or starts no dependent launch is never linked.
 func TestALaunchIsLinkedExactlyWhileTheKernelBeforeItTriggers(t *testing.T) {
 	const most = 40
 	rng := rand.New(rand.NewSource(1))
@@ -20,6 +20,10 @@ func TestALaunchIsLinkedExactlyWhileTheKernelBeforeItTriggers(t *testing.T) {
 		for i := range ls {
 			l := &ls[i]
 			ends[l] = LaunchEnds{First: rng.Intn(3) > 0, Last: rng.Intn(3) > 0}
+			if e := ends[l]; rng.Intn(3) == 0 { // a kernel of few tokens at either end
+				e.FirstUpTo, e.LastUpTo = rng.Intn(most), rng.Intn(most) // 0 is every step
+				ends[l] = e
+			}
 			l.Eager = rng.Intn(8) == 0
 			switch rng.Intn(6) {
 			case 0:
@@ -48,14 +52,14 @@ func TestALaunchIsLinkedExactlyWhileTheKernelBeforeItTriggers(t *testing.T) {
 			triggers := func(n int) bool {
 				for j := i - 1; j >= 0; j-- {
 					if b := &ls[j]; b.When.Holds(false, int64(n)) && !aside(b, n) {
-						return !b.Eager && ends[b].Last
+						return !b.Eager && ends[b].Last && (ends[b].LastUpTo == 0 || n <= ends[b].LastUpTo)
 					}
 				}
 				return false
 			}
 			want := math.MaxInt32
 			for n := 1; n <= most+2; n++ {
-				if !triggers(n) {
+				if up := ends[l].FirstUpTo; !triggers(n) || up > 0 && n > up {
 					want = n - 1
 					break
 				}

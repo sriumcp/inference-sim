@@ -116,8 +116,8 @@ func mlaGuard(r, other rules.Rule) rules.Rule {
 	}
 }
 
-// cublasRule is the shared cuBLAS rule of the precompiled cuBLASLt row, with the latent path's
+// cublasRule is the shared cuBLAS rule of the precompiled cuBLASLt row, behind SGLang's own kernels for small products, with the latent path's
 // batched matmuls (torch.bmm over the heads) answered as mla.KernelBMM.
 func cublasRule() rules.Rule {
-	return mlaGuard(rules.Fixed(mm.KernelBMM), cublas.Set().ByRow[rules.RowKey{Library: cublas.Library, Variant: cublas.Precompiled}])
+	return mlaGuard(rules.Fixed(mm.KernelBMM), bf16Rule(cublas.Set().ByRow[rules.RowKey{Library: cublas.Library, Variant: cublas.Precompiled}]))
 }

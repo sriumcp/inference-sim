@@ -194,7 +194,7 @@ func (f *gqaMoEForward) attention(i int, kind *model.LayerKind, in, width int) e
 		}
 		f.stream(i, rowTritonEW, w, 2*w*bf16Bytes+qkNormSumsBytesPerToken, w*bf16Bytes, rmsApplyOps, 0)
 	}
-	f.entry(i, plan.RoleRotary, rowTritonEW, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d}, false)
+	f.entry(i, plan.RoleRotary, rowTritonEW, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d}, false) // jit_kernel's rope
 	kv := 2 * hk * d * bf16Bytes
 	f.stream(i, rowJIT, 2*hk*d, kv, kv, 1, 0)
 	f.entry(i, plan.RoleAttention, f.attentionRow, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d, Window: att.Window, Dtype: f.cache}, false)

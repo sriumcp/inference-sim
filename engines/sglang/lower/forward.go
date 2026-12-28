@@ -136,6 +136,24 @@ func stateAllReduceBuild(p *plan.PoolPlan, build string) {
 	}
 }
 
+// stateSmallProducts names the release's own kernels for small bf16 products on every cuBLAS row but the head's, whose product is
+// a plain matmul (srt/layers/logits_processor.py).
+func stateSmallProducts(p *plan.PoolPlan, build string) {
+	cublas := func(k *plan.KernelImpl) bool { return k.Library == rowCublas.lib && k.Variant == rowCublas.variant }
+	for _, ls := range [][]plan.LoweredLayer{p.Forward, p.DraftLayers} {
+		for i := range ls {
+			if cublas(&ls[i].KernelImpl) && ls[i].Role != plan.RoleLMHead {
+				ls[i].KernelImpl.Version = build
+			}
+		}
+	}
+	for i := range p.ForwardRows {
+		if cublas(&p.ForwardRows[i]) {
+			p.ForwardRows[i].Version = build
+		}
+	}
+}
+
 // fusesAllReduce is whether FlashInfer fuses an all-reduce with the residual sum and norm after it.
 func fusesAllReduce(a *config.ServerArgs) bool {
 	b := a.FlashinferAllreduceFusionBackend

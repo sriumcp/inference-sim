@@ -59,7 +59,8 @@ func (t *tiled) work(m, n, k int64, env *motif.Env, s *motif.Shape) motif.Work {
 	w.Tail = c.tail
 	if t.static {
 		// A wave is a block an SM: it is launched, fetches its arguments and first tile, and writes its last.
-		w.Grid, w.Units = float64(t.tiles), float64(t.tiles)
+		w.Grid = float64(t.tiles * max(t.slices, 1))
+		w.Units = w.Grid
 		w.Clocks, w.Load, w.Fetches, w.Tail = w.Clocks/c.waves, w.Load/c.waves, w.Fetches/c.waves, w.Tail/c.waves
 		w.UGdep = tiledTrips
 	} else {

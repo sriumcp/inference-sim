@@ -107,6 +107,11 @@ type Release struct {
 	// build up to v0.5.11; v0.5.12 puts the CuTe DSL one first on Blackwell, and FlashInfer changed its tile rule in the versions
 	// v0.5.16 and v0.5.18 require (python/pyproject.toml).
 	FlashInferLinears string
+	// SmallProducts names the bf16 products of few tokens a release runs on kernels of its own on Blackwell
+	// (layers/quantization/unquant.py; kernels/dispatch bf16Products): none up to v0.5.15; v0.5.16 has the tiled kernel
+	// where --bf16-gemm-backend asks for it, and cuBLAS under auto; v0.5.17 takes it under auto and for more shapes, v0.5.19 the split and the direct ones, v0.5.20 more split shapes. v0.5.23 also
+	// times others at start-up for up to 16 tokens, which are priced as v0.5.20's.
+	SmallProducts string
 	// CopiesExpertScales: the block scales of the experts' activations are copied to one row a block after the quantizer;
 	// v0.5.14's quantizer writes them so (moe_runner/flashinfer_trtllm.py a_sf_t).
 	CopiesExpertScales bool
@@ -127,6 +132,9 @@ type Release struct {
 	// SerialDeepGEMM: DeepGEMM's products wait for the quantization before them to end; v0.5.13 turns its dependent launches on
 	// (environ.py SGLANG_DEEPGEMM_PDL).
 	SerialDeepGEMM bool
+	// SerialTriton: the Triton kernels of Qwen3.5's gated norm and of the sum of its shared and routed experts are launched when
+	// the kernel before them ends; v0.5.14 makes them dependent launches (fla/layernorm_gated.py, layers/elementwise.py launch_pdl).
+	SerialTriton bool
 	// OneCTATopK: DeepSeek sparse attention picks a row's 2,048 cache rows in one CTA (fast_topk_transform_fused), whose time
 	// grows with the context; v0.5.15 runs DeepSeek-V4's top-k on decodes and verifies, a cluster of CTAs a row, and v0.5.19 on
 	// prefills (OneCTAPrefillTopK; layers/attention/dsa/dsa_topk_backend.py topk_transform).
@@ -159,6 +167,14 @@ const (
 	AllReduceV16   = "jit-ar-v0.5.16"
 )
 
+// The kernels for small bf16 products a release's rows name.
+const (
+	SmallProductsV16 = "bf16-v0.5.16"
+	SmallProductsV17 = "bf16-v0.5.17"
+	SmallProductsV19 = "bf16-v0.5.19"
+	SmallProductsV20 = "bf16-v0.5.20"
+)
+
 // change is what the releases from one to another, both included, run where the pin runs something else. No from is the
 // first release.
 type change struct {
@@ -189,7 +205,9 @@ var changes = []change{
 		r.SerialDeepGEMM, r.CastsRoutingScores, r.ActivatesApart = true, true, true
 	}},
 	{"v0.5.12", "v0.5.15", func(r *Release) { r.AllReduceBuild, r.FlashInferLinears = AllReduceV12, "0.6.12" }},
-	{"", "v0.5.13", func(r *Release) { r.UncapturedDraftExtend, r.CopiesExpertScales, r.CastsRoutingBias = true, true, true }},
+	{"", "v0.5.13", func(r *Release) {
+		r.UncapturedDraftExtend, r.CopiesExpertScales, r.CastsRoutingBias, r.SerialTriton = true, true, true, true
+	}},
 	{"v0.5.13", "v0.5.13", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla"} }},
 	{"", "v0.5.14", func(r *Release) { r.SplitQueryKeyNorm, r.OneCTATopK, r.OneShapeFewRows = true, true, true }},
 	{"v0.5.14", "v0.5.14", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla", "trtllm_mha"} }},
@@ -198,6 +216,10 @@ var changes = []change{
 	{"v0.5.15", "v0.5.15", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla", "trtllm_mha", "dsa"} }},
 	{"v0.5.16", "v0.5.22", func(r *Release) { r.AllReduceBuild = AllReduceV16 }},
 	{"v0.5.16", "v0.5.16", func(r *Release) { r.FlashInferLinears = "0.6.14" }},
+	{"", "v0.5.15", func(r *Release) { r.SmallProducts = "" }},
+	{"v0.5.16", "v0.5.16", func(r *Release) { r.SmallProducts = SmallProductsV16 }},
+	{"v0.5.17", "v0.5.18", func(r *Release) { r.SmallProducts = SmallProductsV17 }},
+	{"v0.5.19", "v0.5.19", func(r *Release) { r.SmallProducts = SmallProductsV19 }},
 	{"v0.5.17", "v0.5.17", func(r *Release) { r.FlashInferLinears = "0.6.15" }},
 	{"", "v0.5.17", func(r *Release) { r.SlowMaskedVerify, r.AddsSharedApart = true, true }},
 	{"v0.5.18", "v0.5.20", func(r *Release) { r.AddsSharedAtAnySize = true }},
@@ -212,8 +234,17 @@ var changes = []change{
 func pin() Release {
 	return Release{
 		MLAPrefillGraph: 8192,
+		SmallProducts:   SmallProductsV20,
 		LengthsOnGPU:    []string{"triton", "trtllm_mla", "trtllm_mha", "dsa", "cutedsl_mla", "flashmla", "fa3", "fa4", "hpc_ops", "dsv4"},
 	}
+}
+
+// SmallProductsUnder is SmallProducts under a --bf16-gemm-backend: v0.5.16 runs its own only where asked by name.
+func (r Release) SmallProductsUnder(backend string) string {
+	if r.SmallProducts == SmallProductsV16 && backend != "cutedsl" {
+		return ""
+	}
+	return r.SmallProducts
 }
 
 // ReadsHostLengths is whether an attention backend makes the release's scheduler wait for each verify's lengths.

@@ -67,7 +67,7 @@ func TestEachMergedLaunchMakesItsOwnStepsCheaper(t *testing.T) {
 		merges                 bool
 	}{
 		{"v0.5.14", "v0.5.15", bf16State, true},
-		{"v0.5.16", "v0.5.18", bf16State, false},
+		{"v0.5.16", "v0.5.18", bf16State + "bf16_gemm_backend: cutedsl, ", false}, // v0.5.17 picks these kernels unasked
 		{"v0.5.18", "v0.5.19", bf16State, true},
 		{"v0.5.19", "", bf16State, false},
 		{"v0.5.19", "", bf16State + prefillFI + decodeFI, false},

@@ -9,7 +9,7 @@ import (
 )
 
 // endsOf is an entry's ends in the build, read from each kernel's launcher and body (csrc/libtorch_stable, vllm/utils/deep_gemm.py,
-// vllm/kernels, FlashInfer's launchers). A row that is not named has neither: Triton, Inductor, PyTorch, NCCL, cuBLAS, FlashMLA and
+// vllm/kernels, FlashInfer's launchers). A row that is not named has neither: Inductor, most Triton kernels, PyTorch, NCCL, cuBLAS, FlashMLA and
 // vLLM's own all-reduce launch no dependents.
 func endsOf(l *plan.LoweredLayer, build engineconfig.Runs, blackwell bool) plan.LaunchEnds {
 	switch (forwardRow{l.Primitive, l.KernelImpl.Library, l.KernelImpl.Variant}) {
@@ -19,6 +19,17 @@ func endsOf(l *plan.LoweredLayer, build engineconfig.Runs, blackwell bool) plan.
 		return plan.LaunchEnds{First: true, Last: true}
 	case rowLamportQK: // minimax_reduce_rms_kernel.cu, fused_{deepseek_v4_qnorm,minimax_m3_qknorm}_rope_kv_insert_kernel.cu
 		return plan.LaunchEnds{First: true, Last: true}
+	case rowGemmaNorm, rowXQA: // vllm/models/minimax_m3/nvidia/model.py, and flashinfer.py: enable_pdl unset, on where the GPU has it
+		return plan.LaunchEnds{First: true, Last: true}
+	case rowTRTAttn: // trtllm_batch_decode_with_kv_cache, likewise; latent attention begins and ends in other kernels
+		on := l.Role == plan.RoleAttention
+		return plan.LaunchEnds{First: on, Last: on}
+	case rowTritonEW: // MiniMax-M3's decode: index_topk.py scores unless the library does, sparse_attn.py merges last, both with launch_pdl
+		if l.Role == plan.RoleBlockSparseAttention {
+			decode := l.Shape.M&shapeflag.TritonDecode != 0 || l.Shape.M == shapeflag.TritonBlocks
+			scored := l.Shape.M&^(shapeflag.TritonDecode|shapeflag.FillsBuffer) == shapeflag.ScoreBuffer
+			return plan.LaunchEnds{First: decode && !scored, Last: decode}
+		}
 	case rowTileLang:
 		return plan.LaunchEnds{First: !build.SerialHyperConn, Last: !build.SerialHyperConn}
 	case rowCuteDSLLinear:

@@ -107,7 +107,7 @@ limits:
         serve: {statements: 22952717, objects: 170331, bytes: 92701176}
     minimax-m3.1-sglang-drafts/tripod:
         start: {statements: 3280201, objects: 455249, bytes: 59747416}
-        serve: {statements: 47200836, objects: 311775, bytes: 50050744}
+        serve: {statements: 45782094, objects: 311775, bytes: 50050744}
     minimax-vllm-data-parallel/blis:
         start: {statements: 3406837, objects: 357966, bytes: 65013632}
         serve: {statements: 44342728, objects: 192578, bytes: 50011728}
@@ -122,7 +122,7 @@ limits:
         serve: {statements: 23523285, objects: 213409, bytes: 53885536}
     muse-spark-sglang-block-drafts/tripod:
         start: {statements: 5728566, objects: 444370, bytes: 62485768}
-        serve: {statements: 86755261, objects: 230297, bytes: 52850296}
+        serve: {statements: 82870785, objects: 230297, bytes: 52850296}
     qwen3.8-sglang-mixed/tripod:
         start: {statements: 5479917, objects: 474244, bytes: 64337600}
         serve: {statements: 58719410, objects: 126098, bytes: 98908192}
