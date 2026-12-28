@@ -1503,6 +1503,8 @@ func (c *Core) costUnder(p *op.Problem, inst facts.Instance, f facts.KernelFacts
 	}
 	if first := slices.IndexFunc(c.works, func(w motif.Work) bool { return w != motif.Work{} }); p.Desc.Shape.Linked && first >= 0 {
 		c.works[first].Linked = true
+	} else if p.Desc.Shape.Within && first >= 0 {
+		c.works[first].Within = true
 	}
 	var out priced
 	var res kernel.Resource

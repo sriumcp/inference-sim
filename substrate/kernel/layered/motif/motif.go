@@ -202,6 +202,8 @@ type Shape struct {
 	Busy int64
 	// Linked is whether the problem's first launch is a dependent one behind the problem before it (plan.LoweredLayer.Linked).
 	Linked bool
+	// Within is whether the problem's first launch is a phase of the launch before it (motif.Work.Within).
+	Within bool
 }
 
 // Load is what a context problem (attention) reads of the step's contexts: the exact totals and

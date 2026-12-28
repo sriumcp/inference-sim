@@ -98,7 +98,7 @@ func lowerMuseSpark(p *plan.PoolPlan, a *config.ServerArgs, g, draft *model.Grap
 		if kinds[id] == nil {
 			return fmt.Errorf("layer 6 (engine lowering): layer %d's kind %q is not in the graph", i, id)
 		}
-		if err := f.layer(i, kinds[id]); err != nil {
+		if err := f.layer(i, i == last, kinds[id]); err != nil {
 			return err
 		}
 	}
@@ -204,7 +204,7 @@ func (f *museSparkForward) projection(i int, n *model.Node) {
 // output projection with its all-reduce; the boundary (post-norm, gated residual, next pre-norm) in one kernel; and the
 // routed experts between a projection down to their width and one back up. A sharded prefill scatters the output
 // projection's sums and gathers the next layer's input, which moves the all-reduce's bytes.
-func (f *museSparkForward) layer(i int, kind *model.LayerKind) error {
+func (f *museSparkForward) layer(i int, last bool, kind *model.LayerKind) error {
 	gemm := func(role string) *model.Node { return nodeOf(kind, model.Op("GEMM"), role) }
 	att, qkv, o, router := cacheAttention(kind), gemm("qkv_gate_proj"), gemm("o_proj"), gemm("router")
 	down, up, ex := gemm("routed_expert_down_proj"), gemm("routed_expert_up_proj"), nodeOf(kind, model.Op("GroupedGEMM"), "experts")
@@ -249,7 +249,17 @@ func (f *museSparkForward) layer(i int, kind *model.LayerKind) error {
 	decode, prefill := plan.StepWhen{NoPrompt: f.sharded}, plan.StepWhen{Prompt: true}
 	shape := plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: L, Heads: f.mode | shapeflag.QuantizedApart, KVHeads: f.ep, Experts: ex.Experts, Spread: ex.SpreadMilli(), SpreadGrowth: ex.GrowthMilli(), Format: format}
 	f.entry(i, plan.RoleExperts, rowTRTExperts, shape, false).When = decode
-	f.entry(i, plan.RoleAllReduce, f.arRow, plan.PrimitiveShape{N: L}, true).When = decode // before the norm: the ranks hold different experts
+	sum := plan.PrimitiveShape{N: L} // before the norm: the ranks hold different experts
+	if (f.tp == 4 || f.tp == 8) && !f.rel.MuseStepsApart {
+		sum.M = shapeflag.SameLaunch // muse_spark_finalize_workspace.py: a generation step's rows are summed where they are pushed
+		f.entry(i, plan.RoleAllReduce, f.arRow, sum, true).When = plan.StepWhen{NoPrompt: true}
+		sum.M = 0
+		if !f.sharded {
+			f.entry(i, plan.RoleAllReduce, f.arRow, sum, true).When = prefill
+		}
+	} else {
+		f.entry(i, plan.RoleAllReduce, f.arRow, sum, true).When = decode
+	}
 	if f.sharded {
 		on := func(l *plan.LoweredLayer) { l.When, l.Ranks = prefill, f.tp }
 		on(f.entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: L, M: ex.TopK, Format: format}, true))
@@ -258,6 +268,22 @@ func (f *museSparkForward) layer(i int, kind *model.LayerKind) error {
 		on(f.entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: L}, true))
 	}
 	f.projection(i, up)
+	from := len(*f.into)
 	f.split(func() { f.stream(i, H, residual+hidden, residual+hidden, boundaryOps) })
+	if f.tp > 1 && !last && !f.rel.MuseStepsApart && f.gather > 0 {
+		// all_gather_norm_residual: the ranks' columns are gathered by the kernel that norms and adds them.
+		l := &(*f.into)[from]
+		one := *l
+		one.When.NoPrompt, one.When.MaxTokens, one.Shape.Window = true, f.gather, shapeflag.SameLaunch
+		many := *l
+		many.When.NoPrompt, many.When.MinTokens = true, f.gather+1
+		rest := append([]plan.LoweredLayer(nil), (*f.into)[from+1:]...)
+		if !f.sharded {
+			p := *l
+			p.When = plan.StepWhen{Prompt: true}
+			rest = append(rest, p)
+		}
+		*f.into = append(append((*f.into)[:from], one, many), rest...)
+	}
 	return nil
 }

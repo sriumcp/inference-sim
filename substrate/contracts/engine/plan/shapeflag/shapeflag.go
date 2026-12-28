@@ -119,6 +119,10 @@ const (
 	TinyGateTensor = 4
 )
 
+// SameLaunch says that an entry is a phase of the launch before it, one kernel to the GPU: an all-reduce's Shape.M (the sum of a
+// token's expert rows before it) and a token stream's Shape.Window (the gather of its input before it).
+const SameLaunch = 1
+
 // Attention entries.
 
 // MaskedVerify, in an attention entry's Shape.M, says that the engine runs a speculative verify under a full custom mask,
