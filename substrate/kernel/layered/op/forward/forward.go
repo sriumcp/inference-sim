@@ -389,8 +389,13 @@ func (o *Lowerer) GatheredRows(c *op.Counts, n int, sampled bool) *op.Counts {
 // Counts is l's token-count problems.
 func (o *Lowerer) Counts(l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
 	r := roles[l.Role]
-	if r.Counts == nil {
+	if r.Counts == nil || l.When.FirstPass && c.Pass > 1 || l.When.LaterPasses && c.Pass <= 1 {
 		return dst, nil
+	}
+	if o.replays(c) {
+		cc := *c
+		cc.Launch = plan.LaunchGraph
+		c = &cc
 	}
 	ranks := c.RowRanks
 	if l.Ranks > 1 {
@@ -432,6 +437,11 @@ func (o *Lowerer) Counts(l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) (
 		dst[n].Desc.Shape.Linked = true
 	}
 	return dst, err
+}
+
+// replays is whether c is a drafter's pass that replays a graph where the step does not (plan.DraftPolicy.LaterPassesCaptured).
+func (o *Lowerer) replays(c *op.Counts) bool {
+	return c.Pass > 1 && o.Plan.Drafts.LaterPassesCaptured && c.Launch != plan.LaunchGraph && c.DraftRequests <= int(o.Plan.Graphs.Ceiling)
 }
 
 // sampledRoles are the roles whose rows are the step's sampled rows (op.Counts.SampledRows).
@@ -497,6 +507,11 @@ func (o *Lowerer) Context(l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) (
 	r := roles[l.Role]
 	if r.Context == nil {
 		return dst, nil
+	}
+	if o.replays(&s.Counts) {
+		ss := *s
+		ss.Launch = plan.LaunchGraph
+		s = &ss
 	}
 	n := len(dst)
 	dst, err := r.Context(o, l, s, dst)

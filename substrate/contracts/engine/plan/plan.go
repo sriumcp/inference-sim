@@ -468,15 +468,17 @@ func (l *LoweredLayer) EagerHostTerms() []HostTerm {
 
 // StepWhen names the steps that run an entry: those with prompt tokens (Prompt), those with none
 // (NoPrompt), neither for both, and within them the padded tokens from MinTokens to MaxTokens
-// (0: unbounded), counted before the rows are split.
+// (0: unbounded), counted before the rows are split. Of an autoregressive drafter's passes, FirstPass is the first alone and
+// LaterPasses the others (neither: every pass).
 type StepWhen struct {
-	Prompt, NoPrompt     bool
-	MinTokens, MaxTokens int
+	Prompt, NoPrompt       bool
+	FirstPass, LaterPasses bool // beside the other two, where they take no room: a plan holds thousands of entries
+	MinTokens, MaxTokens   int
 }
 
 // Valid reports whether some step runs the entry.
 func (w StepWhen) Valid() bool {
-	return (!w.Prompt || !w.NoPrompt) && w.MinTokens >= 0 && w.MaxTokens >= 0 && (w.MaxTokens == 0 || w.MinTokens <= w.MaxTokens)
+	return (!w.Prompt || !w.NoPrompt) && (!w.FirstPass || !w.LaterPasses) && w.MinTokens >= 0 && w.MaxTokens >= 0 && (w.MaxTokens == 0 || w.MinTokens <= w.MaxTokens)
 }
 
 // Holds reports whether a step of tokens padded tokens, with or without prompt tokens, runs the entry.
@@ -706,6 +708,9 @@ type DraftPolicy struct {
 	// SettlesOnDevice is true when the engine accepts and commits a verify's tokens between the passes of a step, outside
 	// every captured graph, so that no other work overlaps it; the cost model prices it once a speculative step.
 	SettlesOnDevice bool
+	// LaterPassesCaptured is true when an autoregressive drafter's passes after its first replay a full graph of their own
+	// whatever the target's step runs: they are uniform decodes of one row a request.
+	LaterPassesCaptured bool
 	// BlockQueries is the query rows a parallel-block drafter's pass runs for each request: its
 	// Chain draft positions, plus any query that predicts no draft token of its own, such as a
 	// bonus query ahead of the mask queries. The pass's head runs over the Chain rows that
@@ -1235,6 +1240,7 @@ var ForwardRoles = []string{
 	RoleDPGather, RoleDPScatter, RoleAllGather, RoleHostGather,
 	RoleMamba2Core, RoleMamba2Norm, RoleMamba2Commit,
 	RoleDSAIndexer, RoleDSAAttention, RoleBlockSparseAttention,
+	RoleTokenIndex, RoleTokenAttention, RoleTokenSchedule, RoleReduceScatter,
 	RoleRowGEMM, RoleHostGather, RolePooledIndex, RoleSelectedAttention,
 }
 
@@ -1290,6 +1296,13 @@ const (
 	// RoleDSAAttention is the latent attention that reads the indexer's keys: every row, a prefill's included, runs the
 	// absorbed path over at most Shape.Window cached rows.
 	RoleDSAAttention = "dsa_attention"
+	// RoleTokenIndex is the scoring of DeepSeek sparse attention's indexer where every token has a cached key, apart from its
+	// projections, its cache write and its queries' preparation: the logits over the cached keys and the top-k. RoleTokenAttention
+	// is the latent attention over the rows it chose, whose long prompts the tensor-parallel ranks may split by tokens, and
+	// RoleTokenSchedule what the two read of a step, built once ahead of the layers.
+	RoleTokenIndex     = "token_index"
+	RoleTokenAttention = "token_attention"
+	RoleTokenSchedule  = "token_schedule"
 	// RoleBlockSparseAttention is MiniMax-M3's attention: the scores of the cached index keys, the choice of the
 	// Shape.Window best 128-key blocks of each token, and the grouped-query attention over them. Outside a
 	// full CUDA graph HostActions.EagerAttention is its Python work.
@@ -1323,8 +1336,10 @@ const (
 	// RoleAllGather is the all-gather of a value every token of the step has, across the Collective's ranks (Shape.N the
 	// gathered width in 16-bit elements), and RoleHostGather a lookup in a table held in host memory, whose rows cross
 	// the host link (Shape.N rows per token on this rank, K the bytes of a row that cross it).
-	RoleAllGather  = "all_gather"
-	RoleHostGather = "host_gather"
+	RoleAllGather = "all_gather"
+	// RoleReduceScatter is the sum of such a value over the ranks, of which each keeps its share of the tokens.
+	RoleReduceScatter = "reduce_scatter"
+	RoleHostGather    = "host_gather"
 	// The Mamba2 family (Mamba2 mixer layers: Nemotron-H). RoleMamba2Core is the mixer's core between
 	// in_proj and the gated norm: the causal conv and the selective state space (decode: the conv update
 	// and the state update; prefill: the conv and the chunked scan), with Shape Heads the heads, HeadDim

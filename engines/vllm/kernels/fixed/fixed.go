@@ -14,6 +14,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/ficutedsl"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/coll"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gate"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gemm"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
@@ -70,7 +71,7 @@ func Set() rules.Set {
 			map[dispatch.ProblemKind]facts.KernelID{dispatch.ProblemCollective: norm.KernelLamportARRMS}),
 		{Library: "vllm-csrc", Variant: "triton.elementwise[jit]"}: byKind("triton.elementwise[jit]",
 			map[dispatch.ProblemKind]facts.KernelID{dispatch.ProblemReduction: norm.KernelRowNorm, dispatch.ProblemElementwise: motifs.KernelStream,
-				dispatch.ProblemCopy: motifs.KernelH2D}),
+				dispatch.ProblemCopy: motifs.KernelH2D, dispatch.ProblemCollective: coll.KernelTokenPush}),
 		{Library: "vllm-csrc", Variant: "_C.fp32_router_gemm+dsv3_fused_a_gemm"}: byKind("fp32_router_gemm",
 			map[dispatch.ProblemKind]facts.KernelID{dispatch.ProblemGEMM: gate.KernelFP32Router}),
 		{Library: "vllm-csrc", Variant: "cute_dsl.linear[jit]"}: bf16x3,

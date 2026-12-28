@@ -171,7 +171,8 @@ func heads(s *motif.Shape) (hq, hk int64) { return s.Groups >> 16, s.Groups & 0x
 // Absorbed (KernelAbsorbed): FA3 with q = q_pe (rope dim), q_v = the absorbed q_nope (the latent
 // width) over one shared latent KV head, PackGQA, causal. Shape: Batch requests, M query rows per
 // request, K keys, N the latent width (dv), Groups Hq<<16 | 1, In the cache type, the rope dim in
-// Flags (Dim); FlagGraph. Instance: Tile (BM, BN), Split. The critical path is FA3's first consumer
+// Flags (Dim); FlagGraph. Instance: Tile (BM, BN), Split. Wide[0], where stated, is how many different rows of the cache the
+// requests may read together (as TRTDecode's), each fetched from GPU memory once. The critical path is FA3's first consumer
 // warpgroup: (dqk + dv) / (dqk + dv/2) of the tensor work in parallel, one P hand-off per KV block.
 func Absorbed(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	hq, hk := heads(&s)
@@ -184,7 +185,7 @@ func Absorbed(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFa
 	g := motifs.Graph(&s)
 	dst = append(dst, tiny(g))
 	return tiles(dst, inst, env, tileArgs{b: s.Batch, hk: 1, g: hq, lq: s.M, lk: s.K, dqk: dqk, dv: dv,
-		packed: true, causal: true, kvRow: dqk * elemBytes(&s), graph: g, ilp: ilp, chain: 1, dynamic: true})
+		packed: true, causal: true, kvRow: dqk * elemBytes(&s), distinct: s.Wide[0], graph: g, ilp: ilp, chain: 1, dynamic: true})
 }
 
 // Prefill (KernelPrefill): FA3's varlen causal MHA prefill over the new tokens. Shape: Batch
@@ -219,7 +220,7 @@ func elemBytes(s *motif.Shape) int64 { return max(int64(s.In.Bits()/8), 1) }
 type tileArgs struct {
 	b, hk, g, lq, lk, dqk, dv int64
 	packed, causal, dynamic   bool
-	kvRow                     int64
+	kvRow, distinct           int64 // a cached row's bytes, and the different rows read (0: every request its own)
 	graph, ilp, chain         float64
 }
 
@@ -249,6 +250,9 @@ func tiles(dst []motif.Work, inst facts.Instance, env *motif.Env, a tileArgs) ([
 	ntok := a.b * hq * a.lq
 	qb := float64(ntok * a.dqk * bf16)
 	kvb := float64(a.b * a.hk * a.lk * a.kvRow)
+	if a.distinct > 0 {
+		kvb = math.Min(kvb, float64(a.distinct*a.kvRow))
+	}
 	ob := float64(ntok * a.dv * bf16)
 	part := 0.0
 	if sp > 1 {

@@ -181,6 +181,8 @@ LoweredLayer.Join # kernelmodel: TestTheLayerStreamStructureMovesTheLayeredPrice
 LoweredLayer.DraftPart # layered: TestTheDraftPartOfAnEntryDecidesThePassThatPricesIt
 LoweredLayer.Ranks # forward: TestAnEntrySplitOverRanksPricesItsShareOfThePrompt
 LoweredLayer.When # forward: TestAnEntryRunsOnlyInTheStepsItStates
+StepWhen.FirstPass # forward: TestADraftersEntryRunsInThePassesItStates
+StepWhen.LaterPasses # forward: TestADraftersEntryRunsInThePassesItStates
 StepWhen.MaxTokens # forward: TestAnEntryRunsOnlyInTheStepsItStates
 StepWhen.MinTokens # forward: TestAnEntryRunsOnlyInTheStepsItStates
 StepWhen.NoPrompt # forward: TestAnEntryRunsOnlyInTheStepsItStates
@@ -197,3 +199,4 @@ HostActions.Admission # kernelmodel: TestEachAdmissionCountMovesTheLayeredAdmiss
 DraftPolicy.HostAwaitsVerify # kernelmodel: TestAHostThatAwaitsTheVerifyDelaysTheNextStep
 DraftPolicy.FirstPassUncaptured # kernelmodel: TestAHostThatAwaitsTheVerifyDelaysTheNextStep
 DraftPolicy.SettlesOnDevice # kernelmodel: TestSettlingAVerifyIsChargedToTheStepsThatVerify
+DraftPolicy.LaterPassesCaptured # forward: TestALaterDraftPassReplaysItsOwnGraph

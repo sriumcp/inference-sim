@@ -48,6 +48,10 @@ const (
 	// KernelNCCL is one NCCL collective kernel (Algo the NCCL algorithm, Config the protocol,
 	// Split the channels, Tile the chunk loops).
 	KernelNCCL facts.KernelID = 44
+	// KernelLamport is vLLM's all-gather or, by FlagReduceScatter, reduce-scatter over multicast symmetric memory (lamport.go).
+	KernelLamport facts.KernelID = 45
+	// KernelTokenPush is a launch that writes rows straight into the other ranks' memory, between two meetings of the ranks.
+	KernelTokenPush facts.KernelID = 46
 )
 
 // Motif flags (bits 8 and up; motifs.FlagGraph is bit 0).
@@ -59,6 +63,10 @@ const (
 	// FlagReduceScatter: an NCCL reduce-scatter (else an all-reduce); exclusive with FlagAllGather.
 	FlagReduceScatter
 )
+
+// FlagTokenPush: the group's ranks exchange rows by writing them into each other's memory (TokenPush). It is clear of bits
+// 8-15, which name motif/gdn's kernels on the row the push runs on.
+const FlagTokenPush uint32 = 1 << 16
 
 // Algorithms (facts.Instance.Algo) of the custom and symmetric-memory all-reduces.
 const (

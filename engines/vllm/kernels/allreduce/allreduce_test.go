@@ -6,6 +6,7 @@ import (
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/allreduce"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/coll"
@@ -122,6 +123,47 @@ func TestCeilingsFollowTheArchitecture(t *testing.T) {
 		got := chooseOn(t, c.arch, c.n, c.S, c.flags)
 		if got.Kernel != c.want || c.want != coll.KernelNCCL && uint8(got.Algo) != c.algo {
 			t.Errorf("%s n %d S %d flags %#x: kernel %d algo %d, want %d and %d", c.arch, c.n, c.S, c.flags, got.Kernel, got.Algo, c.want, c.algo)
+		}
+	}
+}
+
+// GIVEN the all-gathers and reduce-scatters vLLM runs itself over 8 ranks (custom_all_reduce.py@3b3ffc97: at most 2 MiB a
+// rank gathered, 16 MiB scattered in all, 16-byte aligned a rank)
+// WHEN the row's rule chooses
+// THEN its own kernel runs up to each ceiling and NCCL's just above, or where a part is not aligned; and another group's size,
+// another collective or two nodes are refused.
+func TestVLLMsOwnExchangesEndAtTheirCeilings(t *testing.T) {
+	rule := allreduce.Set().ByRow[rules.RowKey{Library: "vllm-csrc", Variant: "_C.mnnvl_lamport"}]
+	if rule == nil {
+		t.Fatal("the row has no rule")
+	}
+	on := func(n int32, S int64, flags uint32, crosses bool) (facts.KernelID, error) {
+		c, err := rule(&dispatch.Query{Row: facts.Row{Library: "vllm-csrc", Variant: "_C.mnnvl_lamport", Arch: "sm_90a"},
+			Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemCollective, Shape: motif.Shape{In: plan.DtypeBF16, Flags: flags,
+				Coll: motif.Collective{Group: n, Bytes: S, CrossesNodes: crosses}}}, Ctx: dispatch.Ctx{SMs: 132}}, nil)
+		if err != nil {
+			return 0, err
+		}
+		return c.Instance().Kernel, nil
+	}
+	const g, s = coll.FlagAllGather, coll.FlagReduceScatter
+	for _, x := range []struct {
+		S     int64
+		flags uint32
+		want  facts.KernelID
+	}{{16 * mib, g, coll.KernelLamport}, {16*mib + 128, g, coll.KernelNCCL}, {8 * 1000, g, coll.KernelNCCL}, {8 * 1008, g, coll.KernelLamport},
+		{16 * mib, s, coll.KernelLamport}, {16*mib + 128, s, coll.KernelNCCL}} {
+		if got, err := on(8, x.S, x.flags, false); err != nil || got != x.want {
+			t.Errorf("%d bytes, flags %#x: kernel %d (%v), want %d", x.S, x.flags, got, err, x.want)
+		}
+	}
+	for name, err := range map[string]error{
+		"4 ranks":         func() error { _, err := on(4, mib, g, false); return err }(),
+		"an all-reduce":   func() error { _, err := on(8, mib, 0, false); return err }(),
+		"over the fabric": func() error { _, err := on(8, mib, g, true); return err }(),
+	} {
+		if err == nil {
+			t.Errorf("%s: not refused", name)
 		}
 	}
 }

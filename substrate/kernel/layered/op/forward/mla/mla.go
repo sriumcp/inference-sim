@@ -183,6 +183,11 @@ func attention(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, qv bool, d
 			pre = r
 		}
 	}
+	if o.Stands(l, FlashMLA[0], FlashMLA[1]) { // likewise, vLLM's
+		if pre, err = rowOf(o, VLLMFA3); err != nil {
+			return dst, err
+		}
+	}
 	if o.Stands(l, TileLang[0], TileLang[1]) { // a sparse kernel: a prefill that attends whole is FlashAttention's
 		if pre, err = rowOf(o, SGLangFA3); err != nil {
 			return dst, err

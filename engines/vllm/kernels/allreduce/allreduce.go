@@ -168,6 +168,33 @@ func Rule(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
 	return c, nil
 }
 
+// Lamport's ceilings at 8 ranks: a rank's part of a gather, and the whole input of a reduce-scatter
+// (custom_all_reduce.py max_mnnvl_all_gather_size, max_mnnvl_reduce_scatter_size@3b3ffc97). No other group is read.
+const (
+	lamportRanks      = 8
+	lamportGatherMax  = 2 * mib
+	lamportScatterMax = 16 * mib
+)
+
+// lamportRule is CudaCommunicator's all-gather and reduce-scatter where a model asks for vLLM's own first
+// (custom_all_gather, custom_reduce_scatter, else pynccl): the kernels over multicast symmetric memory up to their ceilings,
+// 16-byte aligned a rank, and NCCL's above.
+func lamportRule(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
+	s := &q.Desc.Shape
+	n, S := int64(s.Coll.Group), s.Coll.Bytes
+	if q.Desc.Kind != dispatch.ProblemCollective || s.Flags&(coll.FlagAllGather|coll.FlagReduceScatter) == 0 || n != lamportRanks || s.Coll.CrossesNodes {
+		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (vllm symmetric-memory exchange): only an all-gather or reduce-scatter over %d ranks of one node is modelled (kind %d, %d ranks)", lamportRanks, q.Desc.Kind, n)
+	}
+	part, limit := S/n, int64(lamportGatherMax)
+	if s.Flags&coll.FlagReduceScatter != 0 {
+		limit = lamportScatterMax / n
+	}
+	if part > 0 && part <= limit && part%customAlign == 0 {
+		return choice(facts.Instance{Kernel: coll.KernelLamport})
+	}
+	return ncclsel.Rule(q, env)
+}
+
 func choice(inst facts.Instance) (dispatch.KernelChoice, error) {
 	return dispatch.NewKernelChoice(inst), nil
 }
@@ -181,6 +208,7 @@ func Set() rules.Set {
 			{Library: "vllm-csrc", Variant: "_C.custom_all_reduce"}:     Rule,
 			{Library: "flashinfer", Variant: "trtllm_allreduce_fusion"}: Rule,
 			{Library: "pytorch", Variant: "symmetric_memory"}:           Rule,
+			{Library: "vllm-csrc", Variant: "_C.mnnvl_lamport"}:         lamportRule,
 		},
 		ByKind: map[dispatch.ProblemKind]rules.Rule{dispatch.ProblemCollective: Rule},
 	}

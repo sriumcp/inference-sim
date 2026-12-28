@@ -303,3 +303,21 @@ const CommitIndexed = 1
 // record might not hold two more verifies (_advance_gdn_spec_cursors_kernel without fold_every_commit, SGLang
 // kernels/ops/attention/linear/gdn_replayssm_spec_decode.py:925-940@c4af57ff); the convolution windows still go at once.
 const CommitFoldsRecord = 2
+
+// The token-wise sparse attention entries (plan.RoleTokenIndex, plan.RoleTokenAttention).
+
+// A token_index entry's Shape.K is bits. TokenPairedRows: the paged-logits kernel multiplies a verify's rows two a block.
+// TokenSkipsWhole: a step of prompts alone, all within the top-k and with no graph, scores nothing, since the attention
+// reads every row of them. TokenFirstPass: a drafter's passes after its first read the rows the first one chose.
+const (
+	TokenPairedRows = 1
+	TokenSkipsWhole = 2
+	TokenFirstPass  = 4
+)
+
+// TokenRemapped, in a token_attention entry's Shape.Experts above the ranks (TokenRanks) that split a long prompt's tokens,
+// says that a layer before it has turned the chosen rows into cache rows where the step only decodes.
+const (
+	TokenRanks    = 1<<8 - 1
+	TokenRemapped = 1 << 8
+)

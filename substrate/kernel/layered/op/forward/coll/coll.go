@@ -16,6 +16,7 @@
 //	                   problem); KernelImpl NCCL's ncclDevKernel all_gather row.
 //	RoleAllGather      Shape.N the gathered width in bf16 elements; Collective.Group the ranks;
 //	                   KernelImpl NCCL's all_gather row.
+//	RoleReduceScatter  as RoleAllGather, the summed width; KernelImpl the reduce-scatter's row.
 //
 // Activations are bf16 (2 bytes per element), as round 3 lowers them.
 package coll
@@ -101,7 +102,22 @@ func allGather(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.
 	return append(dst, problem(o.Row(l), o.Padded(c), int64(l.Shape.N), n, f, l.Collective.CrossesNodes)), nil
 }
 
+// reduceScatter is the sum over the entry's group of every token's row of Shape.N bf16-wide elements, of which each rank keeps
+// the rows of its share of the padded tokens, rounded up to equal shares (a group of one: no problem).
+func reduceScatter(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
+	n := group(l)
+	if l.Shape.N <= 0 {
+		return dst, fmt.Errorf("layer 5 (operators): reduce-scatter entry (layer %d) states width %d", l.Layer, l.Shape.N)
+	}
+	if n <= 1 {
+		return dst, nil
+	}
+	f := forward.GraphFlag(l, c.Launch) | mcoll.FlagReduceScatter
+	return append(dst, problem(o.Row(l), uniformRows(o.Padded(c), n), int64(l.Shape.N), n, f, l.Collective.CrossesNodes)), nil
+}
+
 func init() {
+	forward.RegisterRole(plan.RoleReduceScatter, forward.Role{Counts: reduceScatter})
 	forward.RegisterRole(plan.RoleAllGather, forward.Role{Counts: allGather})
 	forward.RegisterRole(plan.RoleAllReduceNorm, forward.Role{Counts: allReduceNorm})
 	forward.RegisterRole(plan.RoleLogitsGather, forward.Role{Counts: logitsGather})
