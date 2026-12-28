@@ -66,7 +66,11 @@ func allReduceNorm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst [
 	}
 	crosses := l.Collective != nil && l.Collective.CrossesNodes
 	f := forward.GraphFlag(l, c.Launch) | mcoll.FlagNorm
-	return append(dst, problem(o.Row(l), o.Padded(c), int64(l.Shape.N), group(l), f, crosses)), nil
+	p := problem(o.Row(l), o.Padded(c), int64(l.Shape.N), group(l), f, crosses)
+	if l.Shape.M > 0 { // shapeflag.HandsOverRows
+		p.Desc.Shape.Batch, p.Desc.Shape.Groups = int64(l.Shape.M), int64(max(l.Shape.KVHeads, 1))
+	}
+	return append(dst, p), nil
 }
 
 // logitsGather is the all-gather of the sampled rows' logits over the full vocabulary

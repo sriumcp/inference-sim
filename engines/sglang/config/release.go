@@ -149,6 +149,10 @@ type Release struct {
 	FewTokenGate string
 	M3WholeGate  bool
 
+	// M3FinalizesApart: MiniMax M3's experts sum each token's rows, and the shared expert's row is added, in launches of their
+	// own; v0.5.23 runs both in the all-reduce behind them where that is one kernel (layer_boundary/fusions/custom_all_reduce_fusion.py).
+	M3FinalizesApart bool
+
 	// AllReduceBuild names the custom all-reduce of a release that runs another than the pin's (kernels/dispatch
 	// customAR): the wheel's to v0.5.11, then the JIT one with the thresholds of v0.5.12 and of v0.5.16.
 	AllReduceBuild string
@@ -249,6 +253,7 @@ var changes = []change{
 	{"", "v0.5.19", func(r *Release) { r.FewTokenGate = GateOneWidth }},
 	{"v0.5.20", "v0.5.23", func(r *Release) { r.FewTokenGate = GateTiny }},
 	{"", "v0.5.21", func(r *Release) { r.M3WholeGate = true }},
+	{"", "v0.5.22", func(r *Release) { r.M3FinalizesApart = true }},
 }
 
 // pin is the pinned release.

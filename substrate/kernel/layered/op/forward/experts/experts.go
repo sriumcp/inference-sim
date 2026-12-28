@@ -97,6 +97,9 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 	if l.Shape.Heads&shapeflag.PaddedToTile != 0 {
 		s.Flags |= mm.FlagPaddedToTile
 	}
+	if l.Shape.Heads&shapeflag.HandsOverRows != 0 {
+		s.Flags |= mm.FlagHandsOverRows
+	}
 	if l.Shape.Heads&shapeflag.RoutesApart != 0 {
 		s.Flags |= mm.FlagRoutesApart
 	}

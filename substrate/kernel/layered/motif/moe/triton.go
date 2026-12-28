@@ -46,7 +46,9 @@ const (
 	FlagMegaMoE uint32 = 1 << 26
 	// FlagRoutesApart is FlashInfer up to 0.6.7 on DeepSeek's routing: the choice of the experts is a launch before the sort.
 	FlagRoutesApart uint32 = 1 << 27
-	blockShift             = 16
+	// FlagHandsOverRows ends the experts' launches with the second product: a later kernel adds each token's rows.
+	FlagHandsOverRows uint32 = 1 << 28
+	blockShift               = 16
 )
 
 // BlockFlags states the weight's square scale block edge (block-FP8: 128, or the refined edge) in a shape's

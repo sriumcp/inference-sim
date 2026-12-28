@@ -268,6 +268,9 @@ func TRTLLM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 			dst = append(dst, a)
 		}
 	}
+	if s.Flags&FlagHandsOverRows != 0 {
+		return dst, nil
+	}
 	// The reduction, a block a token: its rows read and added in fp32, and one row written.
 	t, h, mine := float64(r.T), float64(s.K), pairs/float64(r.T)
 	units := max(min(t, sms), 1)

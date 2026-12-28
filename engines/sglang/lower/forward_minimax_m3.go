@@ -35,6 +35,8 @@ const (
 type minimaxM3Forward struct {
 	deepseekForward
 	mega bool // the routed experts run on DeepGEMM's MegaMoE, over hidden rows split across the ranks
+	// handed is what the layer before handed over for the next all-reduce to add (shapeflag.HandsOverRows): M and KVHeads.
+	handed plan.PrimitiveShape
 }
 
 // lowerMiniMaxM3 states the forward of a tensor-parallel pool of MiniMax-M3 under quantization minimax_m3_nvfp4: MXFP8
@@ -147,20 +149,31 @@ func (f *minimaxM3Forward) dense(i, N, K int, d model.DType) {
 	f.entry(i, plan.RoleLinear, r, plan.PrimitiveShape{N: N, K: K, Format: format}, false)
 }
 
+// pushes is whether the ranks sum on the push plane (minimax_m3.py _uses_push_plane_fusion wants no all-to-all backend), and
+// mostFused the most tokens a slot of it holds.
+func (f *minimaxM3Forward) pushes() bool   { return !f.mega && f.tp > 1 }
+func (f *minimaxM3Forward) mostFused() int { return pushPlaneBytes / (f.H * bf16Bytes) }
+
 // boundary is the sum of the ranks' partial outputs, the residual and the next norm (LB fusions/custom_all_reduce_fusion.py):
 // one kernel for a decode or a verify whose rows fit its workspace, and an all-reduce and a norm otherwise.
 //
-// Taken as separate: the last kernel of the routed experts, which SGLang folds into this one where it runs.
+// Where the layer before handed its experts' rows over (handOver), that kernel adds them too (moe_finalize_all_reduce_residual_norm).
 func (f *minimaxM3Forward) boundary(i int) {
-	most := pushPlaneBytes / (f.H * bf16Bytes)
+	most := f.mostFused()
 	on := func(r forwardRow, w plan.StepWhen) {
 		f.entry(i, plan.RoleAllReduceNorm, r, plan.PrimitiveShape{N: f.H}, true).When = w
 	}
-	if f.mega || f.tp < 2 { // _uses_push_plane_fusion wants no all-to-all backend
+	if !f.pushes() {
 		on(rowJITAR, plan.StepWhen{})
 		return
 	}
+	joins := f.opens
 	on(rowARFusion, plan.StepWhen{NoPrompt: true, MaxTokens: most})
+	if f.handed.M > 0 {
+		l := &(*f.into)[len(*f.into)-1]
+		l.Shape.M, l.Shape.KVHeads = f.handed.M, f.handed.KVHeads
+		f.handed, f.opens = plan.PrimitiveShape{}, joins
+	}
 	on(rowJITAR, plan.StepWhen{NoPrompt: true, MinTokens: most + 1})
 	on(rowJITAR, plan.StepWhen{Prompt: true})
 }
@@ -253,14 +266,34 @@ func (f *minimaxM3Forward) mlp(i int, kind *model.LayerKind) (split bool, err er
 	if f.mega {
 		own(f.entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: f.H, M: ex.TopK, Format: nvfp4Format}, true))
 	}
-	own(f.entry(i, plan.RoleExperts, rowTRTExperts, plan.PrimitiveShape{M: ex.TopK, N: n, K: f.H, Heads: heads, KVHeads: f.ep,
-		Experts: ex.Experts, Spread: ex.SpreadMilli(), SpreadGrowth: ex.GrowthMilli(), Format: nvfp4Format}, false))
+	experts := plan.PrimitiveShape{M: ex.TopK, N: n, K: f.H, Heads: heads, KVHeads: f.ep,
+		Experts: ex.Experts, Spread: ex.SpreadMilli(), SpreadGrowth: ex.GrowthMilli(), Format: nvfp4Format}
+	fused := plan.StepWhen{NoPrompt: true, MaxTokens: f.mostFused()}
+	handsOver := f.pushes() && !f.rel.M3FinalizesApart
+	if handsOver {
+		last := experts
+		last.Heads |= shapeflag.HandsOverRows
+		f.entry(i, plan.RoleExperts, rowTRTExperts, last, false).When = fused
+		f.entry(i, plan.RoleExperts, rowTRTExperts, experts, false).When = plan.StepWhen{NoPrompt: true, MinTokens: fused.MaxTokens + 1}
+		f.entry(i, plan.RoleExperts, rowTRTExperts, experts, false).When.Prompt = true
+	} else {
+		own(f.entry(i, plan.RoleExperts, rowTRTExperts, experts, false))
+	}
 	if f.mega {
 		own(f.entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: f.H}, true))
 	}
 	own(f.entry(i, plan.RoleGatedMLP, rowFP4Linear, plan.PrimitiveShape{N: width, K: f.H, M: side, Format: mxfp8Format}, false))
-	f.opens = true
-	own(f.stream(i, rowAt, f.H, 2*f.H*bf16Bytes, f.H*bf16Bytes, 1))
+	sum := func() *plan.LoweredLayer {
+		f.opens = true
+		return own(f.stream(i, rowAt, f.H, 2*f.H*bf16Bytes, f.H*bf16Bytes, 1))
+	}
+	if !handsOver {
+		sum()
+		return f.mega, nil
+	}
+	sum().When.Prompt = true
+	sum().When = plan.StepWhen{NoPrompt: true, MinTokens: fused.MaxTokens + 1}
+	f.handed, f.opens = plan.PrimitiveShape{M: ex.TopK, KVHeads: f.ep}, true
 	return f.mega, nil
 }
 

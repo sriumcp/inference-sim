@@ -206,6 +206,9 @@ func AddRMSNorm(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFac
 // AlgoTwoShot (allreduce_fusion_kernel_twoshot_sync) copies S into the rank's own buffer, one rank's part after another;
 // meets the others; reads its part from every rank and writes the sum to every rank; meets them again; and walks the n
 // parts a second time for the norm. A barrier writes barrierFlags flags, whatever the blocks launched.
+//
+// Batch, where not 0, is the experts a token takes, Groups the ranks that share them: their last reduction and the shared
+// expert's sum run in this launch (SGLang kernels/ops/communication/all_reduce_fusion.py moe_finalize_all_reduce_residual_norm).
 func FusedARNorm(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	n, S, err := group(&s)
 	if err != nil {
@@ -236,6 +239,15 @@ func FusedARNorm(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.Kerne
 	w.Grid, w.Units, w.CommSMs = float64(blocks), float64(blocks), float64(sms)
 	w.L2 = w.HBM
 	w.CC = float64(fiCC*s.M*s.N) / float64(blocks)
+	if s.Batch > 0 {
+		// The routed experts' rows of a token and the shared expert's, converted and added where one summed row was read, behind
+		// the read of where they lie.
+		rows := float64(s.Batch) / float64(max(s.Groups, 1))
+		w.HBM += rows * float64(S)
+		w.L2 = w.HBM
+		w.CC += 2 * (rows + 1) * float64(s.M*s.N) / float64(blocks)
+		w.LocalTrips++
+	}
 	w.Graph = motifs.Graph(&s)
 	dst = append(dst, w)
 	if w.Graph == 0 {

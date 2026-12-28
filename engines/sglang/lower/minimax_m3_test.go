@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/deployment"
 )
 
@@ -62,10 +63,10 @@ func TestMiniMaxM3RoutesOnSixteenBitWeights(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tokens := range []int{1, 16, 17, 4096} {
+	for _, tokens := range []int64{1, 16, 17, 4096} {
 		gates, experts := 0, 0
 		for _, l := range low.Plan.Forward {
-			if tokens < l.When.MinTokens || l.When.MaxTokens > 0 && tokens > l.When.MaxTokens {
+			if !l.When.Holds(false, tokens) {
 				continue
 			}
 			switch {
@@ -80,6 +81,54 @@ func TestMiniMaxM3RoutesOnSixteenBitWeights(t *testing.T) {
 		}
 		if gates == 0 || gates != experts {
 			t.Errorf("%d tokens: %d gates for %d layers of routed experts", tokens, gates, experts)
+		}
+	}
+}
+
+// GIVEN MiniMax-M3.1-Flash on the pin and on the release before the fused finalize
+// WHEN a generation step, a large one and a prompt step pick their launches
+// THEN every routed layer's rows are summed once: by the all-reduce behind it, with no sum for the shared expert, only in the
+// pin's generation steps that fit the push plane, and by the experts themselves with that sum otherwise.
+func TestMiniMaxM3SumsEachLayersExpertsOnce(t *testing.T) {
+	for _, build := range []string{"", "v0.5.22"} {
+		d := pool(t, 4, "moe_runner_backend: flashinfer_trtllm_routed\n")
+		d.Pricing = &deployment.Pricing{Core: deployment.PricingLayered}
+		if build != "" {
+			d = pool(t, 4, "moe_runner_backend: flashinfer_trtllm_routed\nsglang_build: "+build+"\n")
+			d.Pricing = &deployment.Pricing{Core: deployment.PricingLayered}
+		}
+		low, err := Pool(PoolInput{Deployment: d, Model: catalogGraph(t, "minimax-m3.1-flash"), Chip: chipFile(t, "b200")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, step := range []struct {
+			prompt bool
+			tokens int64
+			fused  bool
+		}{{false, 1, true}, {false, 341, true}, {false, 342, false}, {true, 1, false}, {true, 8000, false}} {
+			experts, own, joined, sums := 0, 0, 0, 0
+			for _, l := range low.Plan.Forward {
+				if !l.When.Holds(step.prompt, step.tokens) {
+					continue
+				}
+				switch {
+				case l.Role == plan.RoleExperts && l.Shape.Heads&shapeflag.HandsOverRows == 0:
+					experts, own = experts+1, own+1
+				case l.Role == plan.RoleExperts:
+					experts++
+				case l.Role == plan.RoleAllReduceNorm && l.Shape.M > 0:
+					joined++
+				case l.Role == plan.RoleTokenStream && l.Shape.K == 2*l.Shape.M && l.Shape.N == 6144 && l.Shape.Heads == 1:
+					sums++
+				}
+			}
+			want := 0
+			if step.fused && build == "" {
+				want = experts
+			}
+			if experts == 0 || joined != want || own != experts-want || sums != own {
+				t.Errorf("build %q, %+v: %d routed layers, %d sum their own rows, %d all-reduces do, %d sums of the shared expert", build, step, experts, own, joined, sums)
+			}
 		}
 	}
 }
